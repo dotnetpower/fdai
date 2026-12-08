@@ -171,6 +171,8 @@ pub struct ShieldEvaluationResponse {
     pub delivered_count: usize,
     pub invariant_violations_count: usize,
     pub counterfactual_blast_nodes: usize,
+    #[serde(default)]
+    pub ontology_causal_hot: Option<super::ontology_causal_hot_bridge::SubscriptionOntologyCausalHotSummary>,
 }
 
 /// Preserved observation context from the latest `predict` call so `verify-probes`
@@ -213,6 +215,8 @@ pub(super) struct ShieldLedger {
     pub(super) exemptions: BTreeMap<String, Vec<SecurityExemption>>,
     pub(super) candidates: BTreeMap<String, GovernanceCandidateRecord>,
     pub(super) hot_causal_reports: BTreeMap<String, AzureResourceHotCausalReportContract>,
+    pub(super) ontology_causal_hot_summaries:
+        BTreeMap<String, super::ontology_causal_hot_bridge::SubscriptionOntologyCausalHotSummary>,
     pub(super) hot_causal_contexts: BTreeMap<String, StoredHotCausalContext>,
     pub(super) hot_probe_outcomes: BTreeMap<String, Vec<AzureReadOnlyProbeOutcomeContract>>,
     pub(super) hot_probe_last_run_ms: BTreeMap<String, i64>,
@@ -238,6 +242,7 @@ impl Default for ShieldLedger {
             exemptions: BTreeMap::new(),
             candidates: BTreeMap::new(),
             hot_causal_reports: BTreeMap::new(),
+            ontology_causal_hot_summaries: BTreeMap::new(),
             hot_causal_contexts: BTreeMap::new(),
             hot_probe_outcomes: BTreeMap::new(),
             hot_probe_last_run_ms: BTreeMap::new(),
@@ -1242,6 +1247,7 @@ pub(super) fn evaluate_and_record(
                 guard.breakout_states.remove(&oldest_key);
                 guard.novelty_states.remove(&oldest_key);
                 guard.sensor_heartbeats.remove(&oldest_key);
+                guard.ontology_causal_hot_summaries.remove(&oldest_key);
             }
         }
         let cd_map = guard
@@ -1304,6 +1310,39 @@ pub(super) fn evaluate_and_record(
             .insert(snapshot.subscription_id.clone(), assessment.clone());
     }
 
+    let ontology_causal_hot = if let Ok(mut guard) = state.ledger.write() {
+        let h2_seq = guard.reserve_hot_ticket_block(1);
+        let ShieldLedger {
+            ref mut hot_calibration,
+            ref hot_negative_ledger,
+            ref mut hot_causal_reports,
+            ref mut ontology_causal_hot_summaries,
+            ..
+        } = *guard;
+        let (summary, maybe_hot_report) =
+            super::ontology_causal_hot_bridge::evaluate_snapshot_ontology_causal_and_hot(
+                &snapshot,
+                &invariant_records,
+                hot_calibration,
+                hot_negative_ledger,
+                h2_seq,
+            );
+        if let Some(hot_rep) = maybe_hot_report {
+            if hot_causal_reports.len() >= MAX_TRACKED_SUBSCRIPTIONS
+                && !hot_causal_reports.contains_key(&snapshot.subscription_id)
+            {
+                if let Some(oldest) = hot_causal_reports.keys().next().cloned() {
+                    hot_causal_reports.remove(&oldest);
+                }
+            }
+            hot_causal_reports.insert(snapshot.subscription_id.clone(), hot_rep);
+        }
+        ontology_causal_hot_summaries.insert(snapshot.subscription_id.clone(), summary.clone());
+        Some(summary)
+    } else {
+        None
+    };
+
     Ok(ShieldEvaluationResponse {
         assessment,
         dispatch_receipts: receipts,
@@ -1311,6 +1350,7 @@ pub(super) fn evaluate_and_record(
         delivered_count,
         invariant_violations_count,
         counterfactual_blast_nodes,
+        ontology_causal_hot,
     })
 }
 

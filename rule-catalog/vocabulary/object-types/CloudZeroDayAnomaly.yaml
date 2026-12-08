@@ -1,0 +1,34 @@
+schema_version: 1.0.0
+name: CloudZeroDayAnomaly
+version: 1.0.0
+key: anomaly_key
+description: Generalized Zero-Day cloud anomaly (INV-07..INV-11) covering cost velocity, consumption surge, rare-region stealth persistence, governance bypass, and agent recursion budget abuse.
+properties:
+  anomaly_key:
+    type: string
+    required: true
+    description: Deterministic cloud zero-day anomaly identifier.
+  invariant_id:
+    type: string
+    required: true
+    description: Violated generalized invariant identifier (INV-07 through INV-11).
+  anomaly_axis:
+    type: string
+    required: true
+    description: Causal anomaly axis (cost_velocity, consumption_surge, stealth_persistence, governance_bypass, agent_recursion).
+  estimated_hourly_cost_cents:
+    type: integer
+    required: false
+    description: Estimated hourly cost impact in cents for FinOps denial-of-wallet severity.
+  calibrated_confidence:
+    type: number
+    required: false
+    description: Second-order HOT calibrated confidence in [0.0, 1.0].
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: object-type:CloudZeroDayAnomaly@1.0.0
+  content_hash: sha256:8d43c57f0e0f6f7e3c0f9a1243d76c05f2a3e1f6c4d9e0a1b3c2f5d7e9a1c3d4
+  license: MIT
+  retrieved_at: '2026-12-08T00:00:00Z'
+authority_class: projection_owned
+freshness_max_age_seconds: 300

@@ -490,6 +490,38 @@ pub(super) async fn handle_collect_arg_uami_pool(
     };
     let distilled = distill_multilayer_vuln_to_ontology(&ontology_ev, TraversalBudget::new(8, 64, 32));
     let rung3 = evaluate_multilayer_distilled_causal_rung3(&distilled);
+    let (pool_brier_ema, pool_h2_seq) = state
+        .ledger
+        .write()
+        .map(|mut g| (g.hot_calibration.rolling_brier_ema, g.reserve_hot_ticket_block(1)))
+        .unwrap_or((0.15, 1));
+    let pool_hot =
+        fdai_domain_core::unified_vuln_ontology_causality::evaluate_multilayer_ontology_causal_with_hot(
+            &distilled,
+            &rung3,
+            pool_brier_ema,
+            pool_h2_seq,
+        );
+    for sub_id in req.pool.target_subscriptions.iter().take(16) {
+        let pair = state.ledger.read().ok().and_then(|g| {
+            g.ontology_causal_hot_summaries
+                .get(sub_id)
+                .cloned()
+                .map(|s| (s, g.hot_causal_reports.get(sub_id).cloned()))
+        });
+        if let Some((ont_sum, hot_rep)) = pair {
+            if !super::ontology_causal_hot_bridge::sync_ontology_hot_to_operator_if_configured(
+                &state,
+                sub_id,
+                &ont_sum,
+                hot_rep.as_ref(),
+            )
+            .await
+            {
+                break;
+            }
+        }
+    }
     let top_interventions: Vec<Value> = rung3
         .ranked_interventions
         .iter()
@@ -522,6 +554,15 @@ pub(super) async fn handle_collect_arg_uami_pool(
                 "edges_count": distilled.causal_edges.len(),
                 "baseline_risk": rung3.baseline_risk,
                 "ranked_interventions": top_interventions,
+            },
+            "hot_metacognition": {
+                "awareness_ignited": pool_hot.hot_binding.awareness_ignited,
+                "misrepresentation_blocked": pool_hot.hot_binding.misrepresentation_blocked,
+                "tot_active": pool_hot.pre_reasoning.tot_active,
+                "calibrated_confidence": pool_hot.hot_binding.calibrated_confidence,
+                "adjusted_verdict": pool_hot.adjusted_verdict,
+                "receipt_digest": pool_hot.hot_binding.receipt_digest,
+                "invariants_hold": pool_hot.invariants_hold(),
             },
             "autonomy_mode": SHADOW_AUTONOMY_MODE,
             "requires_hil_approval": true,

@@ -822,6 +822,22 @@ pub(super) async fn handle_ingest_multi_surface(
                     &coverage_receipt,
                 )
                 .await;
+            let hot_report_clone = state
+                .ledger
+                .read()
+                .ok()
+                .and_then(|g| g.hot_causal_reports.get(&req.subscription_id).cloned());
+            let ontology_hot_synced = if let Some(ref ont_sum) = resp.ontology_causal_hot {
+                super::ontology_causal_hot_bridge::sync_ontology_hot_to_operator_if_configured(
+                    &state,
+                    &req.subscription_id,
+                    ont_sum,
+                    hot_report_clone.as_ref(),
+                )
+                .await
+            } else {
+                false
+            };
             let mut val = json!(resp);
             if let Some(obj) = val.as_object_mut() {
                 obj.insert(
@@ -832,6 +848,7 @@ pub(super) async fn handle_ingest_multi_surface(
                         "complete_coverage": blind_spots.is_empty(),
                         "inventory_hydrated": inventory_hydrated,
                         "operator_sync_pushed": operator_sync_pushed,
+                        "ontology_hot_synced": ontology_hot_synced,
                     }),
                 );
             }

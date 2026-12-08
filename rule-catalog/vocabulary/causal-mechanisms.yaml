@@ -166,3 +166,39 @@ mechanisms:
     refutation_reads:
       - unimproved_post_rescan_attack_path_count
       - alternative_unsevered_attack_path_present
+  - id: shadow_ai_provisioning_precedes_usage_surge
+    required_evidence:
+      - arg_5s_delta_create_receipt
+      - azure_monitor_zscore_surge_window
+      - active_change_window_confounder_check
+      - pearl_rung3_counterfactual_intervention_receipt
+    refutation_reads:
+      - approved_change_window_matching_principal
+      - baseline_peer_aoai_token_consumption
+  - id: cost_velocity_surge_precedes_denial_of_wallet
+    required_evidence:
+      - open_world_sku_capacity_delta_receipt
+      - hourly_cost_velocity_threshold_breach
+      - confounder_check
+      - reverse_direction_check
+    refutation_reads:
+      - preapproved_finops_capacity_reservation
+      - unchanged_peer_subscription_cost_velocity
+  - id: stealth_persistence_or_bypass_enables_privilege_retention
+    required_evidence:
+      - rare_region_or_credential_mutation_receipt
+      - policy_exemption_or_quota_change_delta
+      - tri_state_guard_probe_receipt
+      - confounder_check
+    refutation_reads:
+      - verified_change_ticket_for_exemption_or_federation
+      - revoked_principal_post_remediation_probe
+  - id: agentic_killchain_breakout_precedes_ransomware_or_exfil
+    required_evidence:
+      - multi_surface_l7_entra_xdr_pii_receipt
+      - long_horizon_denied_to_success_breakout_window
+      - hot_second_order_ignition_receipt
+      - confounder_check
+    refutation_reads:
+      - trusted_azure_backup_actor_attestation
+      - isolated_benign_pentest_change_window

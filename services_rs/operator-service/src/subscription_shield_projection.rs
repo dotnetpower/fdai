@@ -32,6 +32,7 @@ struct ProjectionStore {
     assessments: BTreeMap<String, SubscriptionDefenseAssessment>,
     hot_causal_reports: BTreeMap<String, AzureResourceHotCausalReportContract>,
     multi_surface_coverages: BTreeMap<String, Value>,
+    ontology_causal_hot_summaries: BTreeMap<String, Value>,
     threat_intel_dynamic_rules: Option<Value>,
 }
 
@@ -136,6 +137,7 @@ impl SubscriptionShieldProjectionState {
             if let Some(oldest) = guard.assessments.keys().next().cloned() {
                 guard.assessments.remove(&oldest);
                 guard.multi_surface_coverages.remove(&oldest);
+                guard.ontology_causal_hot_summaries.remove(&oldest);
             }
         }
         guard
@@ -168,6 +170,43 @@ impl SubscriptionShieldProjectionState {
         guard
             .multi_surface_coverages
             .insert(subscription_id.to_string(), coverage);
+        Ok(())
+    }
+
+    pub fn upsert_ontology_causal_hot(
+        &self,
+        subscription_id: &str,
+        summary: Value,
+    ) -> Result<(), &'static str> {
+        if !is_valid_sub_id(subscription_id) {
+            return Err("invalid subscription_id");
+        }
+        if !summary.is_object() {
+            return Err("ontology_causal_hot must be a JSON object");
+        }
+        if summary.get("execution_authority").and_then(Value::as_bool) != Some(false)
+            || summary
+                .get("phenomenal_consciousness_proven")
+                .and_then(Value::as_bool)
+                != Some(false)
+        {
+            return Err("ontology_causal_hot constitutional invariants violated");
+        }
+        let Ok(mut guard) = self.store.write() else {
+            return Err("projection store lock poisoned");
+        };
+        if guard.ontology_causal_hot_summaries.len() >= MAX_PROJECTED_SUBSCRIPTIONS
+            && !guard
+                .ontology_causal_hot_summaries
+                .contains_key(subscription_id)
+        {
+            if let Some(oldest) = guard.ontology_causal_hot_summaries.keys().next().cloned() {
+                guard.ontology_causal_hot_summaries.remove(&oldest);
+            }
+        }
+        guard
+            .ontology_causal_hot_summaries
+            .insert(subscription_id.to_string(), summary);
         Ok(())
     }
 
@@ -276,6 +315,7 @@ async fn handle_overview(
         .values()
         .map(|a| {
             let cov = guard.multi_surface_coverages.get(&a.subscription_id);
+            let ont_hot = guard.ontology_causal_hot_summaries.get(&a.subscription_id);
             json!({
                 "subscription_id": a.subscription_id,
                 "observed_at_ms": a.observed_at_ms,
@@ -287,6 +327,7 @@ async fn handle_overview(
                 "posture_grade": a.posture_grade,
                 "stale_evidence_abstained": a.stale_evidence_abstained,
                 "multi_surface_coverage": cov,
+                "ontology_causal_hot": ont_hot,
             })
         })
         .collect();
@@ -348,6 +389,7 @@ async fn handle_subscription_detail(
         );
     };
     let coverage = guard.multi_surface_coverages.get(&subscription_id);
+    let ont_hot = guard.ontology_causal_hot_summaries.get(&subscription_id);
     match guard.assessments.get(&subscription_id) {
         Some(a) => json_no_store(
             StatusCode::OK,
@@ -355,6 +397,7 @@ async fn handle_subscription_detail(
                 "measurement_status": "measured",
                 "assessment": a,
                 "multi_surface_coverage": coverage,
+                "ontology_causal_hot": ont_hot,
             }),
         ),
         None => json_no_store(
@@ -363,6 +406,7 @@ async fn handle_subscription_detail(
                 "measurement_status": "not-measured",
                 "subscription_id": subscription_id,
                 "multi_surface_coverage": coverage,
+                "ontology_causal_hot": ont_hot,
             }),
         ),
     }
@@ -875,6 +919,45 @@ async fn handle_multi_surface_sync(
     }
 }
 
+async fn handle_ontology_hot_sync(
+    State(state): State<SubscriptionShieldProjectionState>,
+    headers: HeaderMap,
+    Json(payload): Json<Value>,
+) -> Response {
+    if let Err((status, msg)) = state.verify_sync_token(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
+    let Some(sub_id) = payload
+        .get("subscription_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| is_valid_sub_id(s))
+    else {
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "invalid or missing subscription_id" }),
+        );
+    };
+    let Some(ont_hot) = payload.get("ontology_causal_hot").cloned() else {
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "missing ontology_causal_hot object" }),
+        );
+    };
+    match state.upsert_ontology_causal_hot(sub_id, ont_hot) {
+        Ok(()) => json_no_store(
+            StatusCode::OK,
+            json!({
+                "status": "synced",
+                "subscription_id": sub_id,
+                "read_only_projection": true,
+                "autonomy_mode": SHADOW_AUTONOMY_MODE,
+            }),
+        ),
+        Err(msg) => json_no_store(StatusCode::BAD_REQUEST, json!({ "error": msg })),
+    }
+}
+
 pub fn build_subscription_shield_projection_routes(
     state: SubscriptionShieldProjectionState,
 ) -> Router {
@@ -918,6 +1001,10 @@ pub fn build_subscription_shield_projection_routes(
         .route(
             "/api/v1/operator/security/subscription-shield/multi-surface/sync",
             post(handle_multi_surface_sync),
+        )
+        .route(
+            "/api/v1/operator/security/subscription-shield/ontology-hot/sync",
+            post(handle_ontology_hot_sync),
         )
         .route(
             "/api/v1/operator/security/subscription-shield/threat-intel/sync",
@@ -1214,6 +1301,63 @@ mod tests {
         let det_bytes = det_resp.into_body().collect().await.map_err(|e| e.to_string())?.to_bytes();
         let det_json: Value = fdai_http_runtime::serde_json::from_slice(&det_bytes).map_err(|e| e.to_string())?;
         assert_eq!(det_json["multi_surface_coverage"]["discovered_workspaces"][0], json!("00000000-0000-0000-0000-000000000777"));
+
+        // Ontology + Pearl Rung-3 + HOT sync rejects tampered execution_authority=true (400)
+        let bad_ont = Request::builder()
+            .method(Method::POST)
+            .uri(format!("http://{addr}/api/v1/operator/security/subscription-shield/ontology-hot/sync"))
+            .header(HEADER_OPERATOR_TOKEN, "op-ms-secret")
+            .header("content-type", "application/json")
+            .body(Full::new(Bytes::from(
+                json!({
+                    "subscription_id": "sub-ms-01",
+                    "ontology_causal_hot": {
+                        "entities_count": 3,
+                        "hot_awareness_ignited": true,
+                        "execution_authority": true,
+                        "phenomenal_consciousness_proven": false
+                    }
+                })
+                .to_string(),
+            )))
+            .map_err(|e| e.to_string())?;
+        assert_eq!(client.request(bad_ont).await.map_err(|e| e.to_string())?.status(), StatusCode::BAD_REQUEST);
+
+        // Valid ontology_causal_hot sync projects to overview and subscription detail
+        let good_ont = Request::builder()
+            .method(Method::POST)
+            .uri(format!("http://{addr}/api/v1/operator/security/subscription-shield/ontology-hot/sync"))
+            .header(HEADER_OPERATOR_TOKEN, "op-ms-secret")
+            .header("content-type", "application/json")
+            .body(Full::new(Bytes::from(
+                json!({
+                    "subscription_id": "sub-ms-01",
+                    "ontology_causal_hot": {
+                        "subscription_id": "sub-ms-01",
+                        "entities_count": 3,
+                        "entity_kinds": ["AgenticKillchainEvent", "CloudZeroDayAnomaly"],
+                        "hot_awareness_ignited": true,
+                        "hot_adjusted_verdict": "hil",
+                        "execution_authority": false,
+                        "phenomenal_consciousness_proven": false
+                    }
+                })
+                .to_string(),
+            )))
+            .map_err(|e| e.to_string())?;
+        assert_eq!(client.request(good_ont).await.map_err(|e| e.to_string())?.status(), StatusCode::OK);
+
+        let det2_req = Request::builder()
+            .method(Method::GET)
+            .uri(format!("http://{addr}/api/v1/operator/security/subscription-shield/subscriptions/sub-ms-01"))
+            .header(HEADER_OPERATOR_TOKEN, "op-ms-secret")
+            .body(Full::new(Bytes::new()))
+            .map_err(|e| e.to_string())?;
+        let det2_resp = client.request(det2_req).await.map_err(|e| e.to_string())?;
+        let det2_bytes = det2_resp.into_body().collect().await.map_err(|e| e.to_string())?.to_bytes();
+        let det2_json: Value = fdai_http_runtime::serde_json::from_slice(&det2_bytes).map_err(|e| e.to_string())?;
+        assert_eq!(det2_json["ontology_causal_hot"]["hot_awareness_ignited"], json!(true));
+        assert_eq!(det2_json["ontology_causal_hot"]["entities_count"], json!(3));
 
         srv.abort();
         Ok(())

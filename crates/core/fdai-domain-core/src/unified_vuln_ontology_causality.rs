@@ -22,11 +22,19 @@ use fdai_contracts::vuln_proof_contract::{
     TruncatedBudgetReceipt,
 };
 
+use fdai_contracts::subscription_security::{ActivitySignalKind, SubscriptionSecuritySnapshot};
+
 use crate::causal_ontology::CausalGraph;
 use crate::cloud_tac_multihop::TacMultihopReport;
-use crate::higher_order_monitor::compute_hot_canonical_digest_hex;
+use crate::higher_order_monitor::{
+    apply_hot_subtractive_risk_gate, bind_higher_order_thought, compute_hot_canonical_digest_hex,
+    compute_recurrent_convergence, evaluate_pre_reasoning_meta, HotBindingContract,
+    HotPreReasoningContract, HotRiskGateAdjustmentContract, DEFAULT_IGNITION_THRESHOLD,
+};
 use crate::provenance_anomaly::ProvenanceAnomalyReport;
 use crate::security_pipeline_orchestrator::IntegratedSecurityPipelineReport;
+use crate::unknown_vuln_discovery::InvariantViolationRecord;
+use crate::GateVerdict;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CicdTaintEdgeHint {
@@ -109,6 +117,153 @@ impl UnifiedVulnLayerEvidence {
             crown_jewel_node: crown_jewel_node.into(),
             ..Self::default()
         }
+    }
+
+    /// Distills a live `SubscriptionSecuritySnapshot` and its evaluated `INV-01..INV-15` records
+    /// into Shadow-AI (`AP-15`), Open-World Cloud/Cost/Stealth (`INV-07..11`), and Agentic
+    /// Kill-Chain / ARTEX (`INV-12..15`) ontology hints for Pearl Rung-3 + HOT evaluation.
+    #[must_use]
+    pub fn from_snapshot_and_invariants(
+        snapshot: &SubscriptionSecuritySnapshot,
+        invariants: &[InvariantViolationRecord],
+        crown_jewel_node: impl Into<String>,
+    ) -> Self {
+        let mut ev = Self {
+            crown_jewel_node: crown_jewel_node.into(),
+            ..Self::default()
+        };
+        ev.merge_snapshot_and_invariants(snapshot, invariants);
+        ev
+    }
+
+    /// Appends Shadow-AI (`AP-15`), Open-World Cloud (`INV-07..11`), and Agentic Kill-Chain
+    /// (`INV-12..15`) hints from a subscription snapshot into this multi-layer evidence bundle.
+    pub fn merge_snapshot_and_invariants(
+        &mut self,
+        snapshot: &SubscriptionSecuritySnapshot,
+        invariants: &[InvariantViolationRecord],
+    ) {
+        let (actor_id, target_id) = snapshot
+            .activity_signals
+            .iter()
+            .max_by_key(|s| s.anomaly_score_x100)
+            .map(|s| (s.actor_id.clone(), s.target_node_id.clone()))
+            .or_else(|| {
+                snapshot
+                    .nodes
+                    .first()
+                    .map(|n| (String::from("subscription-posture"), n.node_id.clone()))
+            })
+            .unwrap_or_else(|| {
+                (
+                    String::from("subscription-posture"),
+                    snapshot.subscription_id.clone(),
+                )
+            });
+
+        let prov_count = snapshot
+            .activity_signals
+            .iter()
+            .filter(|s| {
+                matches!(
+                    s.kind,
+                    ActivitySignalKind::UnapprovedAiResourceCreated
+                        | ActivitySignalKind::UnauthorizedModelDeploymentBurst
+                )
+            })
+            .count();
+        let spike_max_z = snapshot
+            .activity_signals
+            .iter()
+            .filter(|s| s.kind == ActivitySignalKind::AiEndpointUsageSpike)
+            .map(|s| f64::from(s.anomaly_score_x100) / 100.0)
+            .fold(0.0_f64, f64::max);
+        if prov_count > 0 || spike_max_z >= 3.0 {
+            let aoai_target = snapshot
+                .activity_signals
+                .iter()
+                .find(|s| {
+                    matches!(
+                        s.kind,
+                        ActivitySignalKind::UnapprovedAiResourceCreated
+                            | ActivitySignalKind::UnauthorizedModelDeploymentBurst
+                            | ActivitySignalKind::AiEndpointUsageSpike
+                    )
+                })
+                .map(|s| s.target_node_id.clone())
+                .unwrap_or_else(|| target_id.clone());
+            self.shadow_ai_hints.push(ShadowAiAgentAbuseHint {
+                account_id: aoai_target,
+                actor_id: actor_id.clone(),
+                model_deployments_count: prov_count.max(1),
+                usage_z_score: if spike_max_z > 0.0 { spike_max_z } else { 3.5 },
+                is_malicious_pattern: prov_count > 0 && spike_max_z >= 3.0,
+                local_auth_enabled: snapshot.nodes.iter().any(|n| n.local_auth_enabled),
+                public_exposed: snapshot
+                    .nodes
+                    .iter()
+                    .any(|n| n.is_internet_exposed || n.public_network_access_enabled),
+            });
+        }
+
+        let max_z = snapshot
+            .activity_signals
+            .iter()
+            .map(|s| f64::from(s.anomaly_score_x100) / 100.0)
+            .fold(0.0_f64, f64::max);
+        let total_cost = snapshot
+            .nodes
+            .iter()
+            .fold(0_u64, |acc, n| acc.saturating_add(n.estimated_hourly_cost_cents));
+
+        for inv in invariants.iter().filter(|r| r.violated) {
+            let (axis, mitre) = match inv.invariant_id.as_str() {
+                "INV-07" => ("cost_velocity", "T1496"),
+                "INV-08" => ("consumption_surge", "AML.T0048"),
+                "INV-09" => ("stealth_persistence", "T1535/T1098.001"),
+                "INV-10" => ("governance_bypass", "T1562.001"),
+                "INV-11" => ("agent_recursion", "AML.T0103"),
+                "INV-12" => ("breakout_phase_transition", "T1110/T1190"),
+                "INV-13" => ("agentic_ransomware", "T1486/T1490"),
+                "INV-14" => ("polymorphic_drift", "T1027/T1530"),
+                "INV-15" => ("tainted_two_hop_exfil", "AML.T0051.001"),
+                _ => continue,
+            };
+            self.cloud_anomaly_hints.push(CloudAnomalyAbuseHint {
+                anomaly_axis: String::from(axis),
+                invariant_id: inv.invariant_id.clone(),
+                actor_id: actor_id.clone(),
+                target_resource_id: target_id.clone(),
+                usage_z_score: max_z,
+                estimated_hourly_cost_cents: total_cost,
+                mitre_technique: String::from(mitre),
+            });
+        }
+    }
+}
+
+/// Second-order Higher-Order Thought (HOT) metacognitive binding attached to a multi-layer
+/// distilled security ontology + Pearl Rung-3 causal evaluation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MultilayerHotCausalBinding {
+    pub pre_reasoning: HotPreReasoningContract,
+    pub hot_binding: HotBindingContract,
+    pub risk_gate_adjustment: HotRiskGateAdjustmentContract,
+    pub adjusted_verdict: String,
+    pub execution_authority: bool,
+    pub self_reward: f64,
+    pub phenomenal_consciousness_proven: bool,
+}
+
+impl MultilayerHotCausalBinding {
+    #[must_use]
+    pub fn invariants_hold(&self) -> bool {
+        !self.execution_authority
+            && self.self_reward == 0.0
+            && !self.phenomenal_consciousness_proven
+            && !self.pre_reasoning.execution_authority
+            && self.hot_binding.validate_invariants().is_ok()
+            && self.hot_binding.calibrated_confidence <= self.hot_binding.s1_claimed_confidence + 1e-9
     }
 }
 
@@ -516,11 +671,18 @@ pub fn distill_multilayer_vuln_to_ontology(
             _ => "cost_resource",
         };
         let target_n = format!("{prefix}::{}", ca.target_resource_id);
+        let (entity_kind, cwe_id) = match ca.anomaly_axis.as_str() {
+            "breakout_phase_transition"
+            | "agentic_ransomware"
+            | "polymorphic_drift"
+            | "tainted_two_hop_exfil" => ("AgenticKillchainEvent", "CWE-284"),
+            _ => ("CloudZeroDayAnomaly", "CWE-400"),
+        };
         push_entity(
             &mut entity_map,
-            "CloudZeroDayAnomaly",
+            entity_kind,
             format!("cloudanom:{}:{}:{}", ca.invariant_id, ca.actor_id, ca.target_resource_id),
-            Some("CWE-400"),
+            Some(cwe_id),
             None,
             &ca.target_resource_id,
         );
@@ -757,6 +919,102 @@ pub fn evaluate_multilayer_distilled_causal_rung3(
     }
 }
 
+/// Evaluates second-order Higher-Order Thought (HOT) metacognition over a multi-layer distilled
+/// ontology + Pearl Rung-3 causal report using `higher_order_monitor` (`evaluate_pre_reasoning_meta`,
+/// `compute_recurrent_convergence`, `bind_higher_order_thought`, `apply_hot_subtractive_risk_gate`).
+/// Subtractive-only: never raises confidence or grants execution authority.
+#[must_use]
+pub fn evaluate_multilayer_ontology_causal_with_hot(
+    distilled: &MultilayerOntologyDistillationReport,
+    rung3: &MultilayerCausalRung3Report,
+    domain_brier_ema: f64,
+    h2_seq: u64,
+) -> MultilayerHotCausalBinding {
+    let entity_count = distilled.entities.len();
+    let edge_count = distilled.causal_edges.len();
+    let proven_edges = distilled
+        .causal_edges
+        .iter()
+        .filter(|e| e.confirmed_by_proof)
+        .count();
+    let expected_edges = entity_count.max(1);
+    let depth_hint = u8::try_from(distilled.layers_present.len().clamp(1, 5)).unwrap_or(1);
+    let s1_id = format!("s1-ont-causal-{}", distilled.crown_jewel_node);
+
+    let pre = evaluate_pre_reasoning_meta(
+        &s1_id,
+        entity_count,
+        entity_count.max(1),
+        edge_count,
+        expected_edges,
+        domain_brier_ema,
+        depth_hint,
+    );
+
+    let s1_claimed_confidence = if edge_count == 0 {
+        0.20
+    } else {
+        let proof_ratio = proven_edges as f64 / edge_count as f64;
+        let risk_signal = (rung3.baseline_risk / (1.0 + rung3.baseline_risk)).clamp(0.0, 1.0);
+        (0.55 + 0.30 * proof_ratio + 0.12 * risk_signal).clamp(0.0, 0.96)
+    };
+    let verify_pass_rate = if edge_count == 0 {
+        None
+    } else {
+        Some((proven_edges as f64 / edge_count as f64).clamp(0.0, 1.0))
+    };
+    let unresolved = usize::from(distilled.budget_receipt.truncated)
+        + usize::from(rung3.ranked_interventions.is_empty() && edge_count > 0);
+    let steps = distilled.layers_present.len().max(usize::from(edge_count > 0))
+        + usize::from(!rung3.ranked_interventions.is_empty());
+
+    let convergence = compute_recurrent_convergence(
+        steps,
+        s1_claimed_confidence,
+        verify_pass_rate,
+        unresolved,
+        rung3.inhibited_edges_count > 0,
+    );
+
+    let hot_binding = bind_higher_order_thought(
+        &pre,
+        s1_claimed_confidence,
+        convergence,
+        DEFAULT_IGNITION_THRESHOLD,
+        domain_brier_ema,
+        h2_seq,
+    );
+
+    let base_verdict = if edge_count == 0 {
+        GateVerdict::Abstain
+    } else {
+        GateVerdict::Hil
+    };
+    let (adj_verdict, risk_gate_adjustment) = apply_hot_subtractive_risk_gate(
+        base_verdict,
+        hot_binding.calibrated_confidence,
+        &hot_binding,
+        domain_brier_ema,
+        false,
+    );
+    let adjusted_verdict = match adj_verdict {
+        GateVerdict::Auto => String::from("auto"),
+        GateVerdict::Hil => String::from("hil"),
+        GateVerdict::Abstain => String::from("abstain"),
+        GateVerdict::Deny => String::from("deny"),
+    };
+
+    MultilayerHotCausalBinding {
+        pre_reasoning: pre,
+        hot_binding,
+        risk_gate_adjustment,
+        adjusted_verdict,
+        execution_authority: false,
+        self_reward: 0.0,
+        phenomenal_consciousness_proven: false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -922,5 +1180,67 @@ mod tests {
             .ranked_interventions
             .iter()
             .any(|r| r.action_kind == "do(remove_unauthorized_policy_exemption_or_quota)"));
+
+        // Verify ARTEX / AgenticKillchainEvent (INV-12..15) + Shadow-AI + HOT binding end-to-end
+        let mut artex_snap =
+            SubscriptionSecuritySnapshot::new("00000000-0000-0000-0000-000000000777", 1_750_000_000_000);
+        artex_snap.activity_signals.push(fdai_contracts::subscription_security::SecurityActivitySignal {
+            signal_id: String::from("sig-artex-1"),
+            event_time_ms: 1_750_000_000_000,
+            actor_id: String::from("spn-artex-agent"),
+            target_node_id: String::from("kv-prod-01"),
+            kind: ActivitySignalKind::TaintedIndirectExfilAttempt,
+            anomaly_score_x100: 540,
+            detail: String::from("2-hop XPIA exfil"),
+        });
+        let invs = vec![
+            InvariantViolationRecord {
+                invariant_id: String::from("INV-12"),
+                violated: true,
+                severity_score: 98,
+                evidence_summary: String::from("breakout"),
+            },
+            InvariantViolationRecord {
+                invariant_id: String::from("INV-15"),
+                violated: true,
+                severity_score: 96,
+                evidence_summary: String::from("2-hop XPIA"),
+            },
+        ];
+        let ev_artex = UnifiedVulnLayerEvidence::from_snapshot_and_invariants(
+            &artex_snap,
+            &invs,
+            "cj::artex_tenant",
+        );
+        let dist_artex = distill_multilayer_vuln_to_ontology(&ev_artex, TraversalBudget::new(8, 64, 32));
+        assert!(dist_artex
+            .entities
+            .iter()
+            .any(|e| e.entity_kind == "AgenticKillchainEvent"));
+        let rung3_artex = evaluate_multilayer_distilled_causal_rung3(&dist_artex);
+        assert!(rung3_artex
+            .ranked_interventions
+            .iter()
+            .any(|r| r.action_kind == "do(isolate_breakout_principal_and_patch_cve)"));
+        assert!(rung3_artex
+            .ranked_interventions
+            .iter()
+            .any(|r| r.action_kind == "do(downgrade_tainted_agent_tools_and_revoke_egress)"));
+
+        let hot = evaluate_multilayer_ontology_causal_with_hot(&dist_artex, &rung3_artex, 0.12, 7);
+        assert!(hot.invariants_hold());
+        assert!(hot.hot_binding.awareness_ignited);
+        assert!(!hot.hot_binding.misrepresentation_blocked);
+        assert_eq!(hot.adjusted_verdict, "hil");
+
+        // Empty ontology must abstain via HOT subtractive risk gate
+        let empty_dist = distill_multilayer_vuln_to_ontology(
+            &UnifiedVulnLayerEvidence::default(),
+            TraversalBudget::new(8, 64, 32),
+        );
+        let empty_rung3 = evaluate_multilayer_distilled_causal_rung3(&empty_dist);
+        let empty_hot = evaluate_multilayer_ontology_causal_with_hot(&empty_dist, &empty_rung3, 0.12, 8);
+        assert!(empty_hot.invariants_hold());
+        assert_eq!(empty_hot.adjusted_verdict, "abstain");
     }
 }

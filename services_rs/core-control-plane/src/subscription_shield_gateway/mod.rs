@@ -60,6 +60,7 @@ pub mod dynamic_rules_runtime;
 mod handlers_core;
 pub mod threat_intel_cycle;
 mod invariant_alert_bridge;
+mod ontology_causal_hot_bridge;
 mod shield_persistence_and_discovery;
 mod uami_pool_routes;
 #[allow(unused_imports)]
