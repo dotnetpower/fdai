@@ -832,21 +832,10 @@ pub(super) fn parse_stream_request(val: &Value) -> ParsedStreamRequest {
         || focus_context_contains_mutation_attempt;
 
     ParsedStreamRequest {
-        request_id,
-        session_id,
-        prompt,
-        raw_prompt: redacted_raw,
-        typo_corrections,
-        mode,
-        tier,
-        context,
-        selected_node,
-        busy_mode,
-        attachments,
-        mutation_blocked,
-        include_visuals,
-        focus_context,
-        prior_user_prompt: None,
+        request_id, session_id, prompt, raw_prompt: redacted_raw, typo_corrections,
+        mode, tier, context, selected_node, busy_mode, attachments,
+        attachment_analysis_token: extract_attachment_token_from_json(val),
+        mutation_blocked, include_visuals, focus_context, prior_user_prompt: None,
     }
 }
 

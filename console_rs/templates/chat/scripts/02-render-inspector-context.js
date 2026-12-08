@@ -1404,8 +1404,10 @@
         : state.stagedFile
         ? [state.stagedFile]
         : [];
+      const stagedFileObj = !Array.isArray(opts.attachments) ? state.stagedFileObj || null : opts.attachmentFile || null;
       if (!Array.isArray(opts.attachments)) {
         state.stagedFile = null;
+        state.stagedFileObj = null;
         if (attachmentChipEl) attachmentChipEl.hidden = true;
       }
 
@@ -1413,7 +1415,7 @@
       if (state.streaming && !opts.bypassQueue) {
         const busyMode = busyModeEl ? busyModeEl.value : "queue";
         if (busyMode === "steer") {
-          state.steerNext = { text, attachments };
+          state.steerNext = { text, attachments, attachmentFile: stagedFileObj };
           state.stopRequested = false;
           if (state.abortController) {
             try { state.abortController.abort(); } catch (_e) { window.__fdaiReportDiag?.("chat", _e); }
@@ -1426,7 +1428,7 @@
           }
           state.queueSeq += 1;
           state.queuePaused = false;
-          state.promptQueue.push({ qid: "q-" + state.queueSeq, text, attachments });
+          state.promptQueue.push({ qid: "q-" + state.queueSeq, text, attachments, attachmentFile: stagedFileObj });
           renderQueueBar();
           showMicroToast("예약 대기열에 추가했습니다 (" + state.promptQueue.length + "건)");
         }
@@ -1620,6 +1622,7 @@
           focusContext: state.focusContext || undefined,
           busyMode: busyModeEl ? busyModeEl.value : "queue",
           attachments: attachments,
+          attachmentFile: stagedFileObj,
           transcriptEl: turnsContainerEl,
           scrollerEl: smartScrollerProxy,
           signal: ctrl.signal,
@@ -1799,11 +1802,11 @@
           if (state.steerNext) {
             const nextSteer = state.steerNext;
             state.steerNext = null;
-            submitPrompt(nextSteer.text, { bypassQueue: true, attachments: nextSteer.attachments });
+            submitPrompt(nextSteer.text, { bypassQueue: true, attachments: nextSteer.attachments, attachmentFile: nextSteer.attachmentFile || null });
           } else if (!stoppedByUser && !streamFailed && state.promptQueue.length > 0) {
             const nextQueued = state.promptQueue.shift();
             renderQueueBar();
-            submitPrompt(nextQueued.text, { bypassQueue: true, attachments: nextQueued.attachments });
+            submitPrompt(nextQueued.text, { bypassQueue: true, attachments: nextQueued.attachments, attachmentFile: nextQueued.attachmentFile || null });
           } else {
             if ((stoppedByUser || streamFailed) && state.promptQueue.length > 0) {
               state.queuePaused = true;

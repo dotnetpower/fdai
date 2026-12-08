@@ -129,6 +129,12 @@ use part6_upstream_evidence_context::{build_upstream_evidence_context, is_englis
 mod part7_grounded_citations_and_follo;
 #[allow(unused_imports)]
 use part7_grounded_citations_and_follo::{build_grounded_citations_and_followups};
+mod chat_attachment_analyzer;
+#[allow(unused_imports)]
+use chat_attachment_analyzer::{
+    api_chat_analyze_attachment, emit_ephemeral_attachment_sse, extract_attachment_token_from_json,
+    take_ephemeral_analysis, MAX_CHAT_ATTACHMENT_BYTES,
+};
 mod chat_principal_quota;
 #[allow(unused_imports)]
 use chat_principal_quota::enforce_chat_principal_quota;

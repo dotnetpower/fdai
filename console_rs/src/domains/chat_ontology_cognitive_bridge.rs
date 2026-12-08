@@ -658,6 +658,7 @@ mod tests {
             selected_node: String::new(),
             busy_mode: String::from("normal"),
             attachments: Vec::new(),
+            attachment_analysis_token: None,
             mutation_blocked: false,
             include_visuals: true,
             focus_context: None,

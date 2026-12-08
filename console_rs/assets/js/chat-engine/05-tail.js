@@ -212,6 +212,7 @@
       attachments: Array.isArray(p.attachments) ? p.attachments : [],
       include_visuals: p.includeVisuals !== undefined ? !!p.includeVisuals : readVisualsEnabled(),
       ...(p.focusContext && typeof p.focusContext === "object" ? { focus_context: p.focusContext } : {}),
+      ...(p.attachmentAnalysisToken ? { attachment_analysis_token: String(p.attachmentAnalysisToken) } : {}),
     };
 
     let lastMeta = {};
@@ -397,6 +398,12 @@
     };
 
     try {
+      if (p.attachmentFile && typeof p.attachmentFile === "object" && typeof p.attachmentFile.size === "number") {
+        const up = await uploadAttachmentForAnalysis(p.attachmentFile, p.signal);
+        if (up && up.analysis_token) {
+          reqBody.attachment_analysis_token = String(up.analysis_token);
+        }
+      }
       const resp = await fetch("/api/v4/chat/stream", {
         method: "POST",
         headers: {
@@ -539,8 +546,41 @@
     }
   }
 
+  const MAX_CLIENT_ATTACHMENT_BYTES = 160 * 1024 * 1024;
+  async function uploadAttachmentForAnalysis(file, signal) {
+    if (!file || typeof file.size !== "number" || file.size <= 0) {
+      const e = new Error("empty_attachment");
+      e.publicMessage = tUi("첨부 파일이 비어 있습니다.", "Uploaded attachment is empty.");
+      throw e;
+    }
+    if (file.size > MAX_CLIENT_ATTACHMENT_BYTES) {
+      const e = new Error("attachment_too_large");
+      e.publicMessage = tUi("첨부 파일이 최대 인메모리 분석 한도(160 MiB)를 초과했습니다.", "Attachment exceeds maximum in-memory analysis limit (160 MiB).");
+      throw e;
+    }
+    const resp = await fetch("/api/v4/chat/analyze-attachment", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-FDAI-Filename": encodeURIComponent(String(file.name || "attachment.csv")),
+      },
+      body: file,
+      signal,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data || !data.ok || !data.analysis_token) {
+      const e = new Error(`attachment_http_${resp.status}`);
+      e.publicMessage =
+        (data && data.error && data.error.message) ||
+        tUi("첨부 파일 분석에 실패했습니다 (.csv, .xlsx, .json, .jsonl 지원).", "Attachment analysis failed (.csv, .xlsx, .json, .jsonl supported).");
+      throw e;
+    }
+    return data;
+  }
+
   window.fdaiChatEngine = {
     el,
+    uploadAttachmentForAnalysis,
     makeBadge,
     setBadge,
     safeInternalHref,

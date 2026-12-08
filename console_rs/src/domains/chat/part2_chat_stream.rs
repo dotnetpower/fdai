@@ -101,6 +101,8 @@ pub(super) async fn api_chat_stream(
             .find(|m| m.get("role").and_then(Value::as_str) == Some("user"))
             .and_then(|m| m.get("content").and_then(Value::as_str))
             .map(str::to_string);
+        let attachment_analysis = req.attachment_analysis_token.as_deref().and_then(take_ephemeral_analysis);
+        let has_attachment_analysis = attachment_analysis.is_some();
         let mut conv_kind = classify_conversational_kind(&req.prompt);
         let is_slash_cmd = req.prompt.trim().starts_with('/');
         let sk_intent = if !req.mutation_blocked && !is_slash_cmd {
@@ -151,20 +153,15 @@ pub(super) async fn api_chat_stream(
         } else {
             build_closed_evidence_pack(&sk_hits)
         };
-        let should_compile_form = !req.mutation_blocked
-            && !is_slash_cmd
-            && !is_pure_self_knowledge
-            && !conv_kind.skips_db_lookup()
-            && !can_skip_semantic_question_form(&req)
-            && state_bg.db.is_configured();
-
-        let status_label = if is_pure_self_knowledge {
+        let should_compile_form = !has_attachment_analysis && !req.mutation_blocked
+            && !is_slash_cmd && !is_pure_self_knowledge && !conv_kind.skips_db_lookup()
+            && !can_skip_semantic_question_form(&req) && state_bg.db.is_configured();
+        let status_label = if has_attachment_analysis {
+            "첨부 파일 인메모리 분석 결과 정리 중 (디스크·DB 비저장)…"
+        } else if is_pure_self_knowledge {
             "FDAI 증류 제품 지식(L0-Meta) · 최신 문서 변경 여부 확인 중…"
-        } else if should_compile_form {
-            "질문 의도 · 온톨로지 카탈로그 매핑 확인 중…"
-        } else {
-            "온톨로지 · 운영 원장 실측 조회 준비 중…"
-        };
+        } else if should_compile_form { "질문 의도 · 온톨로지 카탈로그 매핑 확인 중…" }
+        else { "온톨로지 · 운영 원장 실측 조회 준비 중…" };
         let _ = tx
             .send(make_sse_event("status", &json!({ "label": status_label })))
             .await;
@@ -232,9 +229,7 @@ pub(super) async fn api_chat_stream(
             req.prompt = effective_query_prompt.clone();
         }
         let effective_query_prompt = effective_query_prompt.as_str();
-        let should_query_db = !req.mutation_blocked
-            && !is_pure_self_knowledge
-            && state_bg.db.is_configured()
+        let should_query_db = !has_attachment_analysis && !req.mutation_blocked && !is_pure_self_knowledge && state_bg.db.is_configured()
             && (has_live_focus_target
                 || (!conv_kind.skips_db_lookup()
                     && (conv_kind == ConversationalKind::Operational
@@ -328,10 +323,7 @@ pub(super) async fn api_chat_stream(
         let inject_db_context = db_evidence
             .as_ref()
             .is_some_and(|ev| conv_kind == ConversationalKind::Operational || ev.keyword_matched || has_live_focus_target);
-        let skip_upstream = req.mutation_blocked
-            || is_pure_self_knowledge
-            || conv_kind.skips_db_lookup()
-            || (req.tier == "t1" && inject_db_context);
+        let skip_upstream = has_attachment_analysis || req.mutation_blocked || is_pure_self_knowledge || conv_kind.skips_db_lookup() || (req.tier == "t1" && inject_db_context);
         let t_prompt = Instant::now();
         let mut local_v_guard: Option<(VClaimInput, String)> = None;
         let upstream_payload = if skip_upstream {
@@ -606,8 +598,11 @@ pub(super) async fn api_chat_stream(
                 history_turns,
             )
         };
-        let t0_fast_path = is_pure_self_knowledge || t0_fast_answer.is_some();
-        let (mut upstream_res, streamed_deltas) = if is_pure_self_knowledge {
+        let t0_fast_path = has_attachment_analysis || is_pure_self_knowledge || t0_fast_answer.is_some();
+        let (mut upstream_res, streamed_deltas) = if let Some(ref att) = attachment_analysis {
+            let Some(res) = emit_ephemeral_attachment_sse(att, &req.prompt, is_english_dominant_prompt(&req.prompt), &tx).await else { return; };
+            (res, true)
+        } else if is_pure_self_knowledge {
             let sk_rev = sk_snap_opt.as_ref().map_or(1, |s| s.revision);
             let sk_fp = sk_snap_opt
                 .as_ref()

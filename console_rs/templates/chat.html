@@ -110,9 +110,6 @@
                     <button type="button" class="cd-icon-toggle is-icon-only" id="cdExportJsonlBtn" data-action-surface="download" aria-label="현재 대화 턴별 JSONL 내보내기" data-ut-title="턴별 JSONL 내보내기" data-ut-body="현재 대화 스레드를 턴별 JSONL 파일로 민감 정보 마스킹 후 저장합니다.">
                       <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h7"/></svg>
                     </button>
-                    <button type="button" class="cd-icon-toggle is-icon-only" id="cdHandoverBtn" data-action-surface="download" aria-label="교대 핸드오버 (.md) 다운로드" data-ut-title="교대 핸드오버 (.md)" data-ut-body="현재 대화와 주요 운영 상태를 교대 인수인계 마크다운(.md)으로 내려받습니다.">
-                      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.5h8.5L9.5 3.5M13 10.5H4.5l2 2"/></svg>
-                    </button>
                     <button type="button" class="cd-icon-toggle is-icon-only" id="cdExportMdBtn" data-action-surface="download" aria-label="현재 대화 마크다운 내보내기" data-ut-title="대화 마크다운(.md) 내보내기" data-ut-body="현재 대화 스레드 전체를 민감 정보 마스킹 후 마크다운(.md) 파일로 저장합니다.">
                       <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5h6.5L13 6v7.5H3z"/><path d="M9.5 2.5V6H13"/><path d="M5.5 9.5h5M5.5 11.5h3.5"/></svg>
                     </button>
@@ -289,7 +286,7 @@
                         <span id="cdAttachmentName"></span>
                         <button type="button" id="cdAttachmentRemove" data-action-surface="none" aria-label="첨부 파일 제거" data-ut-title="첨부 제거" data-ut-body="첨부된 참고 파일을 제거합니다." style="border:0;background:transparent;cursor:pointer;color:inherit;font-size:13px;line-height:1;">×</button>
                       </div>
-                      <input type="file" id="cdFileInput" hidden>
+                      <input type="file" id="cdFileInput" accept=".csv,.xlsx,.json,.jsonl" hidden>
                       <textarea class="chat-pill-textarea" id="cdInput" rows="1" placeholder="운영 현황·인시던트·리소스·감사 기록을 질문하세요 (/ 명령)" aria-label="질문 입력" aria-controls="cdSlashPopover" aria-expanded="false" aria-autocomplete="list"></textarea>
                       <div class="chat-pill-bar">
                         <div class="chat-pill-left">
