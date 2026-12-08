@@ -579,8 +579,9 @@ fn normalize_entity_token(raw: &str) -> String {
         let last = segs[segs.len() - 1];
         let prev = segs[segs.len() - 2];
         let last_is_pod_hash = last.len() == 5
-            && last.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-            && last.chars().any(|c| c.is_ascii_digit());
+            && last
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
         let prev_is_rs_hash = (8..=10).contains(&prev.len())
             && prev.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
             && prev.chars().any(|c| c.is_ascii_digit());
@@ -850,6 +851,7 @@ mod tests {
         assert_eq!(normalize_entity_token("shipping-deployment-1"), "shipping");
         assert_eq!(normalize_entity_token("ad-554b849958-fcl25"), "ad");
         assert_eq!(normalize_entity_token("valkey-cart-58df56c79c-4cvft"), "valkey-cart");
+        assert_eq!(normalize_entity_token("recommendation-5f45f75855-htttv"), "recommendation");
         let mut tokens = BTreeSet::new();
         tokens.insert(String::from("productcatalog"));
         tokens.insert(String::from("otel-demo-ad-memory-stress"));
