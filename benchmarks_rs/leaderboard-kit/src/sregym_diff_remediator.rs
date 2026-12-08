@@ -467,7 +467,7 @@ pub fn sanitize_k8s_backup_for_replace(raw_stdout: &str) -> Option<String> {
 }
 
 /// Executes a full fail-closed transactional K8s JSONPatch bundle directly from Rust:
-/// validate target & JSON -> pre-backup (stdout-only, sanitized) -> `--dry-run=server` ->
+/// validate target & JSON -> required pre-backup (stdout-only, sanitized) -> `--dry-run=server` ->
 /// apply -> rollout convergence (target + dependents) -> post-audit non-regression verdict ->
 /// auto-rollback (sanitized `kubectl replace` + workload `rollout undo` fallback) returning `Err`
 /// whenever rollback triggers.
@@ -527,6 +527,12 @@ pub fn execute_transactional_bundle(
         .ok()
         .filter(|(ok, _, _)| *ok)
         .and_then(|(_, stdout, _)| sanitize_k8s_backup_for_replace(&stdout));
+
+    if backup_json.is_none() {
+        return Err(format!(
+            "TX_BACKUP_UNAVAILABLE ({kind}/{name} in {namespace}): cannot establish rollback evidence"
+        ));
+    }
 
     // 2. Server-side dry-run gate BEFORE mutating live state
     let (dry_ok, dry_out, dry_err) = run_kc(
@@ -662,6 +668,25 @@ impl DeterministicT0ControlEngine for SregymMultilayerT0Engine {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn transactional_bundle_stops_before_dry_run_when_backup_is_unavailable() {
+        let absent_config = std::env::temp_dir().join(format!(
+            "fdai-missing-transaction-kubeconfig-{}",
+            std::process::id()
+        ));
+        assert!(!absent_config.exists());
+        let result = execute_transactional_bundle(
+            Some(&absent_config),
+            "deployment",
+            "test",
+            "service",
+            r#"[{"op":"replace","path":"/spec/replicas","value":2}]"#,
+            &[],
+        );
+        let error = result.expect_err("an unavailable backup must reject the transaction");
+        assert!(error.contains("TX_BACKUP_UNAVAILABLE"), "{error}");
+    }
 
     #[test]
     fn multilayer_state_diff_detects_all_deep_tiers_deterministically() {
