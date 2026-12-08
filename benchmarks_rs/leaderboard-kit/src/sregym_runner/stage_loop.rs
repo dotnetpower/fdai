@@ -546,11 +546,12 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                 {
                     evidence.push(format!(
                         "[T0 TRANSACTIONAL REMEDIATION CONTRACT (wall={}ms, iters={})]\n\
-                         - backup: {}\n- dry_run: {}\n- slo_verify: {}\n- rollback: {}",
+                         - backup: {}\n- dry_run: {}\n- apply: {}\n- slo_verify: {}\n- rollback: {}",
                         t0_budget.wall_timeout_ms,
                         t0_budget.max_inner_iters,
                         tx_bundle.backup_cmd,
                         tx_bundle.dry_run_cmd,
+                        tx_bundle.apply_cmd,
                         tx_bundle.slo_verify_cmd,
                         tx_bundle.rollback_cmd
                     ));
@@ -1313,11 +1314,18 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                                 last_cmd_sig = cmd_sig.clone();
                                 repeat_cmd_count = 0;
                             }
-                            let cmd_out = run_kubectl(
-                                cfg.kubeconfig.as_deref(),
-                                &decision.kubectl_args,
-                                decision.kubectl_stdin.as_deref(),
-                            );
+                            let cmd_out = if stage == "mitigation" && verb == "patch" && decision.kubectl_stdin.is_none() {
+                                if let Some((tk, tns, tn, tp)) = crate::sregym_diff_remediator::try_parse_json_patch_kubectl_args(&decision.kubectl_args, &app.namespace) {
+                                    match crate::sregym_diff_remediator::execute_transactional_bundle(cfg.kubeconfig.as_deref(), &tk, &tns, &tn, &tp, &[]) {
+                                        Ok(tx_out) => tx_out,
+                                        Err(tx_err) => format!("exit_code=1\n{tx_err}"),
+                                    }
+                                } else {
+                                    run_kubectl(cfg.kubeconfig.as_deref(), &decision.kubectl_args, decision.kubectl_stdin.as_deref())
+                                }
+                            } else {
+                                run_kubectl(cfg.kubeconfig.as_deref(), &decision.kubectl_args, decision.kubectl_stdin.as_deref())
+                            };
                             let loop_hint = if repeat_cmd_count >= 1
                                 || cmd_out.contains("(no change)")
                             {

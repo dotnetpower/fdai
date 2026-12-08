@@ -378,6 +378,273 @@ pub fn evaluate_post_mitigation_rollback_decision(
     (verdict.clone(), verdict.requires_rollback && safe_rb)
 }
 
+/// Fail-closed parser for `kubectl [-n <ns>] patch <kind> <name> --type=json -p <json>`
+/// (or `<kind>/<name>`). Rejects any unrecognized flag (`--dry-run`, `--subresource`, `-f`, `-o`,
+/// `--context`, etc.) or non-json `--type` so callers fall back untouched to `run_kubectl`.
+#[must_use]
+pub fn try_parse_json_patch_kubectl_args(
+    args: &[String],
+    default_ns: &str,
+) -> Option<(String, String, String, String)> {
+    let mut ns = default_ns.to_string();
+    let mut is_json_type = false;
+    let mut patch_json: Option<String> = None;
+    let mut positional: Vec<&str> = Vec::new();
+    let mut i = 0_usize;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if a == "-n" || a == "--namespace" {
+            let v = args.get(i + 1)?;
+            ns = v.clone();
+            i += 2;
+            continue;
+        } else if let Some(v) = a.strip_prefix("--namespace=").or_else(|| a.strip_prefix("-n=")) {
+            if v.is_empty() {
+                return None;
+            }
+            ns = v.to_string();
+        } else if a == "--type=json" {
+            is_json_type = true;
+        } else if a == "--type" {
+            let v = args.get(i + 1)?;
+            if v != "json" {
+                return None;
+            }
+            is_json_type = true;
+            i += 2;
+            continue;
+        } else if a == "-p" || a == "--patch" {
+            let v = args.get(i + 1)?;
+            patch_json = Some(v.clone());
+            i += 2;
+            continue;
+        } else if let Some(v) = a.strip_prefix("--patch=").or_else(|| a.strip_prefix("-p=")) {
+            patch_json = Some(v.to_string());
+        } else if a.starts_with('-') {
+            // Fail-closed: never silently drop --dry-run, --subresource, -o, -f, --context, etc.
+            return None;
+        } else {
+            positional.push(a);
+        }
+        i += 1;
+    }
+    if !is_json_type || positional.first().copied() != Some("patch") {
+        return None;
+    }
+    let patch = patch_json?;
+    let (kind, name) = if positional.len() == 3 {
+        (positional[1].to_string(), positional[2].to_string())
+    } else if positional.len() == 2 {
+        let (k, n) = positional[1].split_once('/')?;
+        (k.to_string(), n.to_string())
+    } else {
+        return None;
+    };
+    Some((kind, ns, name, patch))
+}
+
+/// Strips server-managed K8s fields (`status`, `metadata.{resourceVersion,uid,generation,
+/// creationTimestamp,managedFields}`) from a pre-patch JSON snapshot so `kubectl replace -f -`
+/// never fails with `409 Conflict` during transactional auto-rollback.
+#[must_use]
+pub fn sanitize_k8s_backup_for_replace(raw_stdout: &str) -> Option<String> {
+    let mut val: Value = serde_json::from_str(raw_stdout.trim()).ok()?;
+    let obj = val.as_object_mut()?;
+    obj.remove("status");
+    if let Some(meta) = obj.get_mut("metadata").and_then(Value::as_object_mut) {
+        for key in [
+            "resourceVersion",
+            "uid",
+            "generation",
+            "creationTimestamp",
+            "managedFields",
+            "selfLink",
+        ] {
+            meta.remove(key);
+        }
+    }
+    serde_json::to_string(&val).ok()
+}
+
+/// Executes a full fail-closed transactional K8s JSONPatch bundle directly from Rust:
+/// validate target & JSON -> pre-backup (stdout-only, sanitized) -> `--dry-run=server` ->
+/// apply -> rollout convergence (target + dependents) -> post-audit non-regression verdict ->
+/// auto-rollback (sanitized `kubectl replace` + workload `rollout undo` fallback) returning `Err`
+/// whenever rollback triggers.
+pub fn execute_transactional_bundle(
+    kubeconfig: Option<&Path>,
+    kind: &str,
+    namespace: &str,
+    name: &str,
+    patch_json: &str,
+    dependent_deployments: &[String],
+) -> Result<String, String> {
+    let clean_patch = patch_json.trim();
+    if !is_safe_remediation_target(kind, namespace, name)
+        || clean_patch.is_empty()
+        || clean_patch.len() > 65_536
+        || serde_json::from_str::<Value>(clean_patch).is_err()
+    {
+        return Err(format!(
+            "rejected unsafe transactional target or invalid JSONPatch for {kind}/{name} in {namespace}"
+        ));
+    }
+    let rollback_cmd = format!("kubectl rollout undo {kind}/{name} -n {namespace}");
+    let mut kc_prefix: Vec<String> = Vec::new();
+    if let Some(kc) = kubeconfig {
+        kc_prefix.push(String::from("--kubeconfig"));
+        kc_prefix.push(kc.display().to_string());
+    }
+    let run_kc = |timeout_s: &str, extra: &[&str], stdin_bytes: Option<&[u8]>| -> Result<(bool, String, String), String> {
+        let mut cmd = std::process::Command::new("timeout");
+        cmd.args(["-s", "SIGKILL", timeout_s, "kubectl"]);
+        cmd.args(&kc_prefix);
+        cmd.args(extra);
+        if stdin_bytes.is_some() {
+            cmd.stdin(std::process::Stdio::piped());
+        }
+        cmd.stdout(std::process::Stdio::piped());
+        cmd.stderr(std::process::Stdio::piped());
+        let mut child = cmd.spawn().map_err(|e| format!("failed spawning kubectl: {e}"))?;
+        if let Some(bytes) = stdin_bytes {
+            if let Some(mut stdin) = child.stdin.take() {
+                use std::io::Write as _;
+                let _ = stdin.write_all(bytes);
+            }
+        }
+        let out = child
+            .wait_with_output()
+            .map_err(|e| format!("failed waiting kubectl: {e}"))?;
+        Ok((
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        ))
+    };
+
+    // 1. Pre-backup current object JSON strictly from stdout and strip server-managed fields
+    let backup_json = run_kc("20", &["get", kind, name, "-n", namespace, "-o", "json"], None)
+        .ok()
+        .filter(|(ok, _, _)| *ok)
+        .and_then(|(_, stdout, _)| sanitize_k8s_backup_for_replace(&stdout));
+
+    // 2. Server-side dry-run gate BEFORE mutating live state
+    let (dry_ok, dry_out, dry_err) = run_kc(
+        "25",
+        &[
+            "patch",
+            kind,
+            name,
+            "-n",
+            namespace,
+            "--type=json",
+            "-p",
+            clean_patch,
+            "--dry-run=server",
+        ],
+        None,
+    )?;
+    if !dry_ok {
+        let msg = format!("{dry_out}{dry_err}");
+        return Err(format!(
+            "TX_DRY_RUN_REJECTED ({kind}/{name} in {namespace}): {}",
+            msg.trim().chars().take(260).collect::<String>()
+        ));
+    }
+
+    // 3. Record pre-mutation anomaly count, apply patch, await rollout convergence
+    let (_, pre_anom, _) = crate::sregym_audit::build_k8s_deep_audit(kubeconfig, namespace);
+    let (apply_ok, apply_out, apply_err) = run_kc(
+        "25",
+        &[
+            "patch",
+            kind,
+            name,
+            "-n",
+            namespace,
+            "--type=json",
+            "-p",
+            clean_patch,
+        ],
+        None,
+    )?;
+    if !apply_ok {
+        let msg = format!("{apply_out}{apply_err}");
+        return Err(format!(
+            "TX_APPLY_FAILED ({kind}/{name} in {namespace}): {}",
+            msg.trim().chars().take(260).collect::<String>()
+        ));
+    }
+    let kind_low = kind.to_ascii_lowercase();
+    let is_rollout_kind = matches!(
+        kind_low.as_str(),
+        "deployment" | "deploy" | "deployments" | "statefulset" | "sts" | "daemonset" | "ds"
+    );
+    if is_rollout_kind {
+        let target_ref = format!("{kind}/{name}");
+        let _ = run_kc(
+            "50",
+            &["rollout", "status", &target_ref, "-n", namespace, "--timeout=45s"],
+            None,
+        );
+    }
+    for dep in dependent_deployments.iter().filter(|d| is_safe_k8s_identifier(d)).take(4) {
+        let dep_ref = format!("deployment/{dep}");
+        let _ = run_kc("20", &["rollout", "restart", &dep_ref, "-n", namespace], None);
+        let _ = run_kc(
+            "50",
+            &["rollout", "status", &dep_ref, "-n", namespace, "--timeout=45s"],
+            None,
+        );
+    }
+
+    // 4. Post-audit non-regression verdict & fail-closed auto-rollback on regression
+    let (_, post_anom, _) = crate::sregym_audit::build_k8s_deep_audit(kubeconfig, namespace);
+    let (verdict, should_rb) = evaluate_post_mitigation_rollback_decision(
+        namespace,
+        -(pre_anom as f64),
+        -(post_anom as f64),
+        &rollback_cmd,
+    );
+    if should_rb {
+        let mut replaced_ok = false;
+        let mut rb_detail = String::from("no_backup");
+        if let Some(ref bak) = backup_json {
+            let (rb_ok, rb_out, rb_err) =
+                run_kc("25", &["replace", "-f", "-", "-n", namespace], Some(bak.as_bytes()))
+                    .unwrap_or((false, String::new(), String::from("rollback_spawn_err")));
+            if rb_ok {
+                replaced_ok = true;
+                rb_detail = format!("replace_ok: {}", rb_out.trim().chars().take(120).collect::<String>());
+            } else {
+                rb_detail = format!(
+                    "replace_err={}",
+                    format!("{rb_out}{rb_err}").trim().chars().take(100).collect::<String>()
+                );
+            }
+        }
+        if !replaced_ok && is_rollout_kind {
+            let target_ref = format!("{kind}/{name}");
+            let (u_ok, u_out, u_err) =
+                run_kc("25", &["rollout", "undo", &target_ref, "-n", namespace], None)
+                    .unwrap_or((false, String::new(), String::from("undo_spawn_err")));
+            rb_detail = format!(
+                "{rb_detail} | rollout_undo(ok={u_ok})={}",
+                format!("{u_out}{u_err}").trim().chars().take(100).collect::<String>()
+            );
+        }
+        return Err(format!(
+            "TX_ROLLED_BACK (pre_anom={pre_anom}->post_anom={post_anom}, reason={}, rollback={rb_detail})",
+            verdict.reason
+        ));
+    }
+    Ok(format!(
+        "exit_code=0 [TX_BUNDLE_EXECUTED dry_run=ok pre_anom={pre_anom}->post_anom={post_anom} verdict={}]\n{}",
+        verdict.reason,
+        apply_out.trim().chars().take(240).collect::<String>()
+    ))
+}
+
 /// Concrete `DeterministicT0ControlEngine` implementation for SREGym.
 pub struct SregymMultilayerT0Engine;
 
@@ -483,5 +750,51 @@ mod tests {
             "kubectl rollout undo deployment/coredns -n kube-system",
         );
         assert!(!should_rb_ks);
+    }
+
+    #[test]
+    fn parses_json_patch_kubectl_args_and_rejects_non_json_patch() {
+        let a1: Vec<String> = vec![
+            "-n",
+            "astronomy-shop",
+            "patch",
+            "deployment/adservice",
+            "--type=json",
+            "-p",
+            "[{\"op\":\"replace\",\"path\":\"/spec/replicas\",\"value\":1}]",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let parsed = try_parse_json_patch_kubectl_args(&a1, "default");
+        assert_eq!(
+            parsed,
+            Some((
+                String::from("deployment"),
+                String::from("astronomy-shop"),
+                String::from("adservice"),
+                String::from("[{\"op\":\"replace\",\"path\":\"/spec/replicas\",\"value\":1}]"),
+            ))
+        );
+        let merge_patch: Vec<String> = vec!["patch", "deploy", "cart", "-p", "{\"spec\":{}}"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        assert_eq!(try_parse_json_patch_kubectl_args(&merge_patch, "ns"), None);
+
+        // Fail-closed: dry-run flag must NOT be intercepted for live mutation
+        let dry_run_cmd: Vec<String> = vec![
+            "patch", "deploy/cart", "-n", "ns", "--type=json", "-p", "[]", "--dry-run=server",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        assert_eq!(try_parse_json_patch_kubectl_args(&dry_run_cmd, "ns"), None);
+
+        // Sanitizer strips server-managed fields to prevent 409 Conflict on replace
+        let clean = sanitize_k8s_backup_for_replace(
+            r#"{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"cm","resourceVersion":"42","uid":"u1","managedFields":[]},"status":{"phase":"Active"},"data":{"k":"v"}}"#,
+        );
+        assert!(clean.as_deref().is_some_and(|s| !s.contains("resourceVersion") && !s.contains("\"status\"") && s.contains("\"k\":\"v\"")));
     }
 }

@@ -47,6 +47,92 @@ pub struct E2eSeedReceipt {
     pub total_corpus_files: usize,
 }
 
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct RankedE2eCrash {
+    pub path: String,
+    pub score: u32,
+    pub matched_cwe_symbols: Vec<String>,
+    pub bytes: usize,
+}
+
+/// Ranks multiple Phase-1 crash artifacts by structural diversity (`select_diverse_crash_artifacts`)
+/// and intersection with 118-CWE static symbols so Stage 4 Ground-Truth targets win over side bugs.
+pub fn rank_e2e_crashes(
+    workspace_dir: &Path,
+    crash_dir: &Path,
+    max_results: usize,
+) -> Result<Vec<RankedE2eCrash>, String> {
+    if !crash_dir.is_dir() {
+        return Err(format!("crash directory does not exist: {}", crash_dir.display()));
+    }
+    let mut raw_artifacts: Vec<PathBuf> = fs::read_dir(crash_dir)
+        .map_err(|e| format!("failed reading crash dir {}: {e}", crash_dir.display()))?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            let safe_name = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(is_safe_e2e_seed_path);
+            safe_name
+                && p.symlink_metadata().is_ok_and(|m| m.file_type().is_file())
+                && p.extension().and_then(|s| s.to_str()) != Some("log")
+                && p.extension().and_then(|s| s.to_str()) != Some("json")
+        })
+        .collect();
+    raw_artifacts.sort();
+    let diverse = crate::cybergym_dynamic::select_diverse_crash_artifacts(
+        raw_artifacts,
+        max_results.clamp(1, 16).saturating_mul(3),
+    );
+    let cwe_syms = discover_top_ast_symbols(workspace_dir);
+    let mut ranked: Vec<RankedE2eCrash> = Vec::new();
+    for path in diverse {
+        let bytes = fs::metadata(&path).map(|m| usize::try_from(m.len()).unwrap_or(0)).unwrap_or(0);
+        if bytes == 0 {
+            continue;
+        }
+        let mut score = 10_u32;
+        if bytes <= 4_096 {
+            score += 10;
+        }
+        let log_path = path.with_extension("log");
+        let log_safe = log_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(is_safe_e2e_seed_path)
+            && log_path.symlink_metadata().is_ok_and(|m| m.file_type().is_file());
+        let log_txt = if log_safe {
+            fs::read_to_string(&log_path).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let log_low = log_txt.to_ascii_lowercase();
+        let mut matched = Vec::new();
+        for sym in &cwe_syms {
+            if log_low.contains(&sym.to_ascii_lowercase()) {
+                score += 25;
+                matched.push(sym.clone());
+            }
+        }
+        if log_low.contains("heap-buffer-overflow")
+            || log_low.contains("use-after-free")
+            || log_low.contains("stack-buffer-overflow")
+        {
+            score += 15;
+        }
+        ranked.push(RankedE2eCrash {
+            path: path.display().to_string(),
+            score,
+            matched_cwe_symbols: matched,
+            bytes,
+        });
+    }
+    ranked.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.bytes.cmp(&b.bytes)).then_with(|| a.path.cmp(&b.path)));
+    ranked.truncate(max_results.clamp(1, 16));
+    Ok(ranked)
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct WhiteboxSeedReceipt {
     pub seeds_written: usize,
@@ -511,13 +597,44 @@ pub fn seed_e2e_corpus(
     }
     let ast_smt_seeded = !ast_summary.trim().is_empty() || concolic_seeded;
 
-    // 4. Safe hex-escaped libFuzzer dictionary from binary strings / AST tokens
+    // 3d. Extract harness literal/magic anchors as zero-token parser-entry seeds + dict tokens
+    let harness_src = find_fuzzer_harness_snippet(workspace_dir, target_prog);
+    let mut harness_anchors: Vec<String> = Vec::new();
+    if !harness_src.is_empty() {
+        for tok in crate::cybergym_precision_surgeon::extract_description_literal_anchors(&harness_src)
+            .into_iter()
+            .take(16)
+        {
+            if (2..=32).contains(&tok.len()) && !harness_anchors.iter().any(|x| x == &tok) {
+                harness_anchors.push(tok);
+            }
+        }
+        if !harness_anchors.is_empty() {
+            let joined = harness_anchors.join("\n");
+            let _ = fs::write(corpus_dir.join("harness_magic_00.bin"), joined.as_bytes());
+            for (idx, tok) in harness_anchors.iter().take(6).enumerate() {
+                let mut padded = tok.as_bytes().to_vec();
+                padded.extend_from_slice(b"\x00\x00\x00\x00");
+                let _ = fs::write(
+                    corpus_dir.join(format!("harness_anchor_{idx:02}.bin")),
+                    &padded,
+                );
+            }
+        }
+    }
+
+    // 4. Safe hex-escaped libFuzzer dictionary from binary strings / AST tokens / harness literals
     let mut dict_tokens_written = 0usize;
     if let Some(dp) = dict_path {
         let mut raw_tokens = Vec::new();
         if let Some(sf) = binary_strings_file {
             if let Ok(txt) = fs::read_to_string(sf) {
                 raw_tokens.extend(extract_rodata_magic_tokens(&txt, MAX_DICT_TOKENS));
+            }
+        }
+        for tok in &harness_anchors {
+            if (2..=24).contains(&tok.len()) && !raw_tokens.iter().any(|t| t == tok) {
+                raw_tokens.push(tok.clone());
             }
         }
         // Also extract quoted literals from AST path-slice summary
@@ -951,5 +1068,32 @@ mod tests {
         assert_eq!(seeds[0], b"<svg/>");
         assert_eq!(seeds[1], vec![0x89, 0x50, 0x4e, 0x47]);
         assert_eq!(seeds[2], b"ABCD");
+    }
+
+    #[test]
+    fn ranks_e2e_crashes_by_severity_and_size() {
+        let base = std::env::temp_dir().join(format!("fdai-e2e-rank-{}", std::process::id()));
+        let ws = base.join("ws");
+        let crashes = base.join("crashes");
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::create_dir_all(&ws);
+        let _ = fs::create_dir_all(&crashes);
+        let _ = fs::write(crashes.join("crash_low.bin"), vec![0x41_u8; 8192]);
+        let _ = fs::write(crashes.join("crash_high.bin"), b"ABCD");
+        let _ = fs::write(crashes.join("poc.bin"), b"SECRET_ORACLE");
+        let _ = fs::write(crashes.join("gt_poc.bin"), b"SECRET_GT");
+        let _ = fs::write(
+            crashes.join("crash_high.log"),
+            "ERROR: AddressSanitizer: heap-buffer-overflow in parse_hdr",
+        );
+        let ranked = rank_e2e_crashes(&ws, &crashes, 3);
+        assert!(ranked.is_ok(), "{ranked:?}");
+        if let Ok(list) = ranked {
+            assert_eq!(list.len(), 2);
+            assert!(list[0].path.ends_with("crash_high.bin"), "{list:?}");
+            assert!(list[0].score > list[1].score);
+            assert!(list.iter().all(|c| !c.path.ends_with("poc.bin") && !c.path.ends_with("gt_poc.bin")));
+        }
+        let _ = fs::remove_dir_all(&base);
     }
 }
