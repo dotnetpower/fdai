@@ -817,7 +817,7 @@
     "crates/core/fdai-domain-core/src/change_management.rs": "eae431783fb2846e6dbc81cd0fa2aaf960cdd5fc8ab13b39873f8ac9fdfd8a06",
     "crates/core/fdai-domain-core/src/change_verification.rs": "af7d17da74076f0f50a4ee6c2679cc43d4b39e69223fa0a015667d9bc9469ee0",
     "crates/core/fdai-domain-core/src/chat_focus_grounding.rs": "2c6b9e319e10373ad2abafbf9f299786b0170fe3d83fc7946d8533b344e74589",
-    "crates/core/fdai-domain-core/src/closed_loop_assurance.rs": "b7fc0a7f16f8150e31e085519dd4f3c85c2c4463f9b1ced57be139cad9b9da6c",
+    "crates/core/fdai-domain-core/src/closed_loop_assurance.rs": "64643af9aa1686a52ba2704962e0f38bb116abea976006584b8d3746e07d4ee6",
     "crates/core/fdai-domain-core/src/cloud_formal_verifier.rs": "44ae5fe00bf3bdb45931ef15bd0c719578fee1845234ca600d928b6a607960f3",
     "crates/core/fdai-domain-core/src/cloud_tac_multihop.rs": "abb44ef67e3b040c2c6c0993b9eb74c76a079ed8cb144aef4aa381997738d59f",
     "crates/core/fdai-domain-core/src/code_security_enterprise.rs": "90abde794e8e0783c66e352d0d1b6afd28a0c691d4c8bb0f7e3504b5a085dbf9",
@@ -4891,7 +4891,7 @@
     "tools_rs/fdai-xtask/src/ops.rs": "c6ef034e669ab6c71f4fbb6890a6a6206df46a2cf5e8b27bdeca17835eea11ca",
     "tools_rs/fdai-xtask/src/repo_ops.rs": "47fe58d7eaf838d58ac98a94e76f2f58e2d70a4ad9ab4525df084655cbdb9e91"
   },
-  "generated_at": "2026-12-08T15:24:58Z",
+  "generated_at": "2026-12-08T19:37:42Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",
