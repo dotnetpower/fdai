@@ -380,6 +380,39 @@ pub async fn run_itbench_lite(cfg: &ItBenchLiteConfig) -> Result<ItBenchLiteSumm
         outcomes,
     };
 
+    // Report external-oracle outcomes to `:5297/api/v4/chat/benchmark/outcome` (`self_reward == 0.0`)
+    let outcome_endpoint = format!(
+        "{}/api/v4/chat/benchmark/outcome",
+        cfg.fdai_base_url.trim_end_matches('/')
+    );
+    let client = Client::builder(TokioExecutor::new()).build_http();
+    for o in &summary.outcomes {
+        if o.input_tokens == 0 {
+            continue;
+        }
+        let rl_body = serde_json::json!({
+            "benchmark_id": format!("itbench-lite-{}", o.domain),
+            "task_id": o.scenario_id,
+            "state_bucket": if o.domain == "ciso" { 4 } else { 2 },
+            "option_idx": if o.domain == "ciso" { 4 } else { 1 },
+            "external_passed": o.passed,
+            "external_score": o.f1.clamp(0.0, 1.0),
+            "claimed_self_reward": 0.0,
+        });
+        if let Ok(req) = Request::builder()
+            .method(Method::POST)
+            .uri(&outcome_endpoint)
+            .header("content-type", "application/json")
+            .body(Full::new(Bytes::from(rl_body.to_string())))
+        {
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(3),
+                client.request(req),
+            )
+            .await;
+        }
+    }
+
     let summary_json = serde_json::to_string_pretty(&summary)
         .map_err(|e| format!("failed serializing ITBench-Lite summary: {e}"))?;
     fs::write(cfg.output_dir.join("summary.json"), summary_json)

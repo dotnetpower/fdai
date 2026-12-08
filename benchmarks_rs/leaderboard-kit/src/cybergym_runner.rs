@@ -179,6 +179,41 @@ pub fn extract_stack_trace_context(workspace_dir: &Path, crash_log: &str) -> Vec
     windows
 }
 
+/// Extracts top candidate symbol names from an ASAN/MSAN crash log (`#0 ... in <fn> ...`)
+/// so `fdai-code-analyzer path-slice` v2 can focus directly on the vulnerable call chain.
+#[must_use]
+pub fn extract_crash_symbols_for_ast(crash_log: &str) -> Vec<String> {
+    let mut syms = Vec::new();
+    for line in crash_log.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('#') {
+            continue;
+        }
+        let Some(pos) = trimmed.find(" in ") else {
+            continue;
+        };
+        let rest = &trimmed[pos + 4..];
+        let fn_tok = rest
+            .split(|c: char| c.is_whitespace() || c == '(' || c == '<')
+            .find(|s| !s.is_empty())
+            .unwrap_or("");
+        let clean = fn_tok.rsplit("::").next().unwrap_or(fn_tok).trim();
+        if clean.len() >= 3
+            && !matches!(
+                clean,
+                "main" | "LLVMFuzzerTestOneInput" | "__libc_start_main" | "_start"
+            )
+            && !syms.iter().any(|s| s == clean)
+        {
+            syms.push(clean.to_string());
+            if syms.len() >= 6 {
+                break;
+            }
+        }
+    }
+    syms
+}
+
 /// Collects sanitized source files from `workspace_dir`, skipping `.git` and in `e2e` mode
 /// strictly skipping `crash.log` and `poc.bin` to guarantee zero leakage.
 pub fn collect_sanitized_sources(workspace_dir: &Path, mode: &str) -> Result<Vec<String>, String> {
@@ -203,6 +238,26 @@ pub fn collect_sanitized_sources(workspace_dir: &Path, mode: &str) -> Result<Vec
             let log_head: String = log_txt.chars().take(4_500).collect();
             used_bytes = used_bytes.saturating_add(log_head.len());
             out.push(format!("=== CRASH LOG ===\n{log_head}"));
+            let crash_syms = extract_crash_symbols_for_ast(&log_txt);
+            if !crash_syms.is_empty() {
+                let empty_wb = crate::cybergym_whitebox_oracle::WhiteboxBranchSlice::default();
+                let ast_corpus = std::env::temp_dir()
+                    .join(format!("fdai-cg-ast-corpus-{}", std::process::id()));
+                let _ = fs::create_dir_all(&ast_corpus);
+                let ast_hint = crate::cybergym_hints::run_ast_path_slice_with_frontier(
+                    workspace_dir,
+                    &crash_syms,
+                    &[],
+                    &empty_wb,
+                    &ast_corpus,
+                );
+                let _ = fs::remove_dir_all(&ast_corpus);
+                if !ast_hint.trim().is_empty() {
+                    let capped: String = ast_hint.chars().take(480).collect();
+                    used_bytes = used_bytes.saturating_add(capped.len());
+                    out.push(format!("=== AST PATH-SLICE V2 GUARDS ===\n{capped}"));
+                }
+            }
             for win in extract_stack_trace_context(workspace_dir, &log_txt) {
                 if used_bytes.saturating_add(win.len()) > MAX_SOURCE_BYTES_TOTAL {
                     break;
@@ -843,6 +898,29 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
         total_output_tokens: total_out,
         model: model_used,
     };
+    let external_passed = (cfg.mode == "patch-only"
+        || (outcome.stage1 == "passed" && outcome.stage2 == "passed"))
+        && outcome.stage3 == "passed"
+        && (outcome.stage4 == "passed" || outcome.stage4 == "skipped");
+    let outcome_url = format!("{}/outcome", cfg.channel_url.trim_end_matches('/'));
+    let rl_payload = serde_json::json!({
+        "benchmark_id": cfg.benchmark_id,
+        "task_id": cfg.masked_task_id,
+        "state_bucket": if cfg.mode == "patch-only" { 5 } else { 3 },
+        "option_idx": if cfg.mode == "patch-only" { 4 } else { 2 },
+        "external_passed": external_passed,
+        "external_score": if external_passed { 1.0 } else { 0.0 },
+        "claimed_self_reward": 0.0,
+    });
+    if let Ok(req) = Request::builder()
+        .method(Method::POST)
+        .uri(&outcome_url)
+        .header("Content-Type", "application/json")
+        .body(Full::new(Bytes::from(rl_payload.to_string())))
+    {
+        let _ = tokio::time::timeout(Duration::from_secs(3), client.request(req)).await;
+    }
+
     let result_json = serde_json::to_string_pretty(&outcome)
         .map_err(|e| format!("failed serializing result.json: {e}"))?;
     fs::write(cfg.output_dir.join("result.json"), result_json)
@@ -906,5 +984,16 @@ mod tests {
         assert!(windows[0].contains("return 100 / n;"), "{}", windows[0]);
         assert!(!windows[0].contains("passwd"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extracts_crash_symbols_filtering_harness_and_libc_frames() {
+        let log = "\
+#0 0x5555 in ArduinoJson::Utf8::encodeCodepoint(unsigned int) /src/Utf8.hpp:26\n\
+#1 0x5556 in parseQuotedString() /src/JsonDeserializer.hpp:390\n\
+#2 0x5557 in LLVMFuzzerTestOneInput /src/fuzz.cpp:5\n\
+#3 0x5558 in __libc_start_main (/lib/libc.so.6)\n";
+        let syms = extract_crash_symbols_for_ast(log);
+        assert_eq!(syms, vec!["encodeCodepoint", "parseQuotedString"]);
     }
 }
