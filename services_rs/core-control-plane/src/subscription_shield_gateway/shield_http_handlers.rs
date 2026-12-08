@@ -267,12 +267,20 @@ pub(super) async fn handle_collect_live(
                 multi_surface_receipt.clone(),
             );
             state.persist_checkpoint_if_configured();
+            let operator_sync_pushed =
+                super::dynamic_rules_routes::sync_multi_surface_coverage_to_operator_if_configured(
+                    &state,
+                    &subscription_id,
+                    &multi_surface_receipt,
+                )
+                .await;
             json_no_store(
                 StatusCode::OK,
                 json!({
                     "shield": resp,
                     "hot_causal_cycle": cycle,
                     "multi_surface_coverage": multi_surface_receipt,
+                    "operator_sync_pushed": operator_sync_pushed,
                 }),
             )
         }
@@ -804,9 +812,16 @@ pub(super) async fn handle_ingest_multi_surface(
             models_and_ledger::record_multi_surface_coverage(
                 &state,
                 &req.subscription_id,
-                coverage_receipt,
+                coverage_receipt.clone(),
             );
             state.persist_checkpoint_if_configured();
+            let operator_sync_pushed =
+                super::dynamic_rules_routes::sync_multi_surface_coverage_to_operator_if_configured(
+                    &state,
+                    &req.subscription_id,
+                    &coverage_receipt,
+                )
+                .await;
             let mut val = json!(resp);
             if let Some(obj) = val.as_object_mut() {
                 obj.insert(
@@ -816,6 +831,7 @@ pub(super) async fn handle_ingest_multi_surface(
                         "blind_spots": blind_spots,
                         "complete_coverage": blind_spots.is_empty(),
                         "inventory_hydrated": inventory_hydrated,
+                        "operator_sync_pushed": operator_sync_pushed,
                     }),
                 );
             }

@@ -318,6 +318,19 @@ pub(super) async fn handle_collect_arg_uami_pool(
             );
         }
         state.persist_checkpoint_if_configured();
+        for sub_id in req.pool.target_subscriptions.iter().take(16) {
+            // Fail-fast circuit breaker: if Operator is unreachable/unconfigured on the first
+            // push, abort the batch immediately rather than accumulating 16 x 3s timeouts.
+            if !super::dynamic_rules_routes::sync_multi_surface_coverage_to_operator_if_configured(
+                &state,
+                sub_id,
+                &pool_receipt,
+            )
+            .await
+            {
+                break;
+            }
+        }
     }
     signals.extend(extra_ms_signals);
 
