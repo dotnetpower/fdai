@@ -130,6 +130,7 @@ mod part7_grounded_citations_and_follo;
 #[allow(unused_imports)]
 use part7_grounded_citations_and_follo::{build_grounded_citations_and_followups};
 mod chat_attachment_analyzer;
+mod chat_attachment_m365;
 #[allow(unused_imports)]
 use chat_attachment_analyzer::{
     api_chat_analyze_attachment, emit_ephemeral_attachment_sse, extract_attachment_token_from_json,

@@ -34,6 +34,12 @@ pub use entra_signin_detector::{
     parse_risk_event_tokens_str, EntraSignInDetectionReport, EntraSignInDetectionSummary,
     EntraSignInErrorClass, EntraSignInRecord, MAX_CSV_ROWS_PARSED,
 };
+pub mod m365_audit_detector;
+pub use m365_audit_detector::{
+    evaluate_m365_audit_csv, evaluate_m365_audit_records, evaluate_m365_audit_rows,
+    is_m365_audit_headers, parse_m365_audit_record_from_json, M365AuditDetectionReport,
+    M365AuditDetectionSummary, M365AuditRecord,
+};
 pub mod offline_geoip;
 pub use offline_geoip::{
     parse_offline_geoip_csv, resolve_ip_offline, resolve_ip_offline_with_overrides,

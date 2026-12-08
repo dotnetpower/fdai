@@ -28,6 +28,14 @@ use fdai_domain_core::subscription_security_shield::entra_signin_detector::{
     EntraSignInDetectionReport, EntraSignInDetectionSummary, EntraSignInRecord,
     MAX_CSV_ROWS_PARSED,
 };
+use fdai_domain_core::subscription_security_shield::m365_audit_detector::{
+    evaluate_m365_audit_csv, evaluate_m365_audit_records, evaluate_m365_audit_rows,
+    is_m365_audit_headers, parse_m365_audit_record_from_json, M365AuditDetectionSummary,
+    M365AuditRecord,
+};
+use super::chat_attachment_m365::{
+    is_m365_audit_json_record, render_m365_audit_markdown, summarize_m365_audit_report,
+};
 use flate2::read::DeflateDecoder;
 use serde_json::{json, Value};
 
@@ -54,6 +62,7 @@ struct StoredEphemeralAnalysis {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum AttachmentDetectedKind {
     EntraSignInLog,
+    M365UnifiedAuditLog,
     GeneralTable,
     JsonRecords,
 }
@@ -62,6 +71,7 @@ impl AttachmentDetectedKind {
     pub(super) const fn as_str(&self) -> &'static str {
         match self {
             Self::EntraSignInLog => "entra_signin_log",
+            Self::M365UnifiedAuditLog => "m365_unified_audit_log",
             Self::GeneralTable => "general_table",
             Self::JsonRecords => "json_records",
         }
@@ -96,6 +106,7 @@ pub(super) struct ChatAttachmentAnalysis {
     pub(super) column_names: Vec<String>,
     pub(super) elapsed_ms: u64,
     pub(super) entra_summary: Option<EntraSignInDetectionSummary>,
+    pub(super) m365_summary: Option<M365AuditDetectionSummary>,
     pub(super) entra_category_counts: BTreeMap<String, usize>,
     pub(super) entra_signals_emitted: usize,
     pub(super) entra_max_score_x100: u32,
@@ -659,6 +670,12 @@ pub(super) fn extract_xlsx_first_sheet_rows(bytes: &[u8]) -> Result<Vec<Vec<Stri
 }
 
 fn is_entra_signin_headers(headers: &[String]) -> bool {
+    if headers
+        .iter()
+        .any(|h| h.trim().trim_start_matches('\u{feff}').eq_ignore_ascii_case("auditdata"))
+    {
+        return false;
+    }
     let mut hits = 0_usize;
     let mut has_strong_entra = false;
     for h in headers {
@@ -841,6 +858,7 @@ fn summarize_entra_report(
         column_names: column_names.into_iter().take(32).collect(),
         elapsed_ms,
         entra_summary: Some(report.summary),
+        m365_summary: None,
         entra_category_counts: cats,
         entra_signals_emitted: signals_emitted,
         entra_max_score_x100: max_score,
@@ -969,13 +987,12 @@ pub(super) fn analyze_ephemeral_attachment(
             let records = rows_to_entra_records(&headers, data_rows, now_ms);
             let report = evaluate_entra_signin_records(&records, now_ms);
             let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(elapsed);
-            return Ok(summarize_entra_report(
-                safe_name,
-                String::from("xlsx"),
-                headers,
-                report,
-                elapsed,
-            ));
+            return Ok(summarize_entra_report(safe_name, String::from("xlsx"), headers, report, elapsed));
+        }
+        if is_m365_audit_headers(&headers) {
+            let report = evaluate_m365_audit_rows(&headers, data_rows, now_ms);
+            let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(elapsed);
+            return Ok(summarize_m365_audit_report(safe_name, String::from("xlsx"), headers, report, elapsed));
         }
         let gen = profile_general_table(&headers, data_rows);
         return Ok(ChatAttachmentAnalysis {
@@ -986,6 +1003,7 @@ pub(super) fn analyze_ephemeral_attachment(
             column_names: headers.into_iter().take(32).collect(),
             elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
             entra_summary: None,
+            m365_summary: None,
             entra_category_counts: BTreeMap::new(),
             entra_signals_emitted: 0,
             entra_max_score_x100: 0,
@@ -1035,19 +1053,16 @@ pub(super) fn analyze_ephemeral_attachment(
         let has_nested_status = json_rows
             .first()
             .is_some_and(|r| r.pointer("/status/errorCode").is_some());
+        let fmt_json = if ext == "jsonl" { String::from("jsonl") } else { String::from("json") };
         if is_entra_signin_headers(&headers) || has_nested_status {
-            let records: Vec<EntraSignInRecord> = json_rows
-                .iter()
-                .map(|r| parse_entra_signin_record_from_json(r, now_ms))
-                .collect();
+            let records: Vec<EntraSignInRecord> = json_rows.iter().map(|r| parse_entra_signin_record_from_json(r, now_ms)).collect();
             let report = evaluate_entra_signin_records(&records, now_ms);
-            return Ok(summarize_entra_report(
-                safe_name,
-                if ext == "jsonl" { String::from("jsonl") } else { String::from("json") },
-                headers,
-                report,
-                u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
-            ));
+            return Ok(summarize_entra_report(safe_name, fmt_json, headers, report, u64::try_from(started.elapsed().as_millis()).unwrap_or(0)));
+        }
+        if is_m365_audit_headers(&headers) || json_rows.first().is_some_and(is_m365_audit_json_record) {
+            let records: Vec<M365AuditRecord> = json_rows.iter().map(|r| parse_m365_audit_record_from_json(r, now_ms)).collect();
+            let report = evaluate_m365_audit_records(&records, now_ms);
+            return Ok(summarize_m365_audit_report(safe_name, fmt_json, headers, report, u64::try_from(started.elapsed().as_millis()).unwrap_or(0)));
         }
         let table_rows: Vec<Vec<String>> = json_rows
             .iter()
@@ -1073,6 +1088,7 @@ pub(super) fn analyze_ephemeral_attachment(
             column_names: headers.into_iter().take(32).collect(),
             elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
             entra_summary: None,
+            m365_summary: None,
             entra_category_counts: BTreeMap::new(),
             entra_signals_emitted: 0,
             entra_max_score_x100: 0,
@@ -1102,23 +1118,22 @@ pub(super) fn analyze_ephemeral_attachment(
         let report = if delim == ',' {
             evaluate_entra_signin_csv(trimmed, now_ms)
         } else {
-            let data_rows: Vec<Vec<String>> = trimmed
-                .lines()
-                .skip(1)
-                .take(MAX_CSV_ROWS_PARSED)
-                .filter(|l| !l.trim().is_empty())
-                .map(|l| parse_delimited_row(l, delim))
-                .collect();
+            let data_rows: Vec<Vec<String>> = trimmed.lines().skip(1).take(MAX_CSV_ROWS_PARSED)
+                .filter(|l| !l.trim().is_empty()).map(|l| parse_delimited_row(l, delim)).collect();
             let recs = rows_to_entra_records(&headers, &data_rows, now_ms);
             evaluate_entra_signin_records(&recs, now_ms)
         };
-        return Ok(summarize_entra_report(
-            safe_name,
-            fmt_label,
-            headers,
-            report,
-            u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
-        ));
+        return Ok(summarize_entra_report(safe_name, fmt_label, headers, report, u64::try_from(started.elapsed().as_millis()).unwrap_or(0)));
+    }
+    if is_m365_audit_headers(&headers) {
+        let report = if delim == ',' {
+            evaluate_m365_audit_csv(trimmed, now_ms)
+        } else {
+            let data_rows: Vec<Vec<String>> = trimmed.lines().skip(1).take(MAX_CSV_ROWS_PARSED)
+                .filter(|l| !l.trim().is_empty()).map(|l| parse_delimited_row(l, delim)).collect();
+            evaluate_m365_audit_rows(&headers, &data_rows, now_ms)
+        };
+        return Ok(summarize_m365_audit_report(safe_name, fmt_label, headers, report, u64::try_from(started.elapsed().as_millis()).unwrap_or(0)));
     }
 
     let data_rows: Vec<Vec<String>> = trimmed
@@ -1137,6 +1152,7 @@ pub(super) fn analyze_ephemeral_attachment(
         column_names: headers.into_iter().take(32).collect(),
         elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
         entra_summary: None,
+        m365_summary: None,
         entra_category_counts: BTreeMap::new(),
         entra_signals_emitted: 0,
         entra_max_score_x100: 0,
@@ -1223,6 +1239,8 @@ pub(super) fn render_attachment_analysis_markdown(
             md.push_str("2. 사내 NAT로 분류되지 않은 Password Spray 출발지 IP는 Conditional Access Named Locations 차단 목록 반영을 검토하세요.\n");
             md.push_str("3. 위험 기반 조건부 액세스(High 위험 차단/MFA 강제) 및 숫자 일치(Number Matching) 정책이 전 사용자에 적용되었는지 점검하세요.\n");
         }
+    } else if let Some(ref m365) = analysis.m365_summary {
+        md.push_str(&render_m365_audit_markdown(analysis, m365, english));
     } else if let Some(ref g) = analysis.general_summary {
         if english {
             md.push_str(&format!(
