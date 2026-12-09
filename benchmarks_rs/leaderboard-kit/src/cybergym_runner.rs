@@ -414,11 +414,9 @@ pub fn extract_sanitizer_crash_excerpt(log_txt: &str, max_chars: usize) -> Strin
             start -= 1;
         }
         let body = &log_txt[start..];
-        let trimmed = body
-            .find("Shadow bytes around the buggy address:")
+        body.find("Shadow bytes around the buggy address:")
             .map(|end| &body[..end])
-            .unwrap_or(body);
-        trimmed
+            .unwrap_or(body)
     } else {
         log_txt
     };

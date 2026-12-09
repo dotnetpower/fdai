@@ -1224,14 +1224,8 @@ pub fn recover_flagd_affected_targets_t0(
     let mut notes = Vec::new();
     for dep in deps.into_iter().take(2) {
         let tref = format!("deployment/{dep}");
-        let (needs_restart, health_note) =
-            crate::sregym_datastore_remediator::inspect_deployment_needs_restart(
-                kubeconfig, ns, &dep,
-            );
-        if !needs_restart {
-            notes.push(format!("{tref}(kept_healthy:{health_note})"));
-            continue;
-        }
+        // OpenFeature/flagd consumers require a single rollout restart AFTER flagd becomes Ready so
+        // their gRPC EventStream reconnects and drops cached fault variants immediately.
         let mut rcmd = Command::new("timeout");
         rcmd.args(["-s", "SIGKILL", "15", "kubectl"]);
         if let Some(kc) = kubeconfig { rcmd.arg("--kubeconfig").arg(kc); }
@@ -1239,14 +1233,14 @@ pub fn recover_flagd_affected_targets_t0(
         let r_ok = rcmd.output().is_ok_and(|o| o.status.success());
         let w_ok = if r_ok {
             let mut wcmd = Command::new("timeout");
-            wcmd.args(["-s", "SIGKILL", "65", "kubectl"]);
+            wcmd.args(["-s", "SIGKILL", "95", "kubectl"]);
             if let Some(kc) = kubeconfig { wcmd.arg("--kubeconfig").arg(kc); }
-            wcmd.args(["rollout", "status", &tref, "-n", ns, "--timeout=60s"]);
+            wcmd.args(["rollout", "status", &tref, "-n", ns, "--timeout=90s"]);
             wcmd.output().is_ok_and(|o| o.status.success())
         } else {
             false
         };
-        notes.push(format!("{tref}(unhealthy:{health_note},restart={r_ok},ready={w_ok})"));
+        notes.push(format!("{tref}(sdk_reconnect_restart={r_ok},ready={w_ok})"));
     }
     notes.join(", ")
 }

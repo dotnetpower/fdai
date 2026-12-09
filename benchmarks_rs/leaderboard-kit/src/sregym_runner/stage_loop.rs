@@ -632,20 +632,15 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                 }
             }
             if session_flagd_mutated {
-                // `patch_json_configmap_key` already restarted `flagd` and awaited rollout convergence;
-                // only restart unhealthy/NotReady consumer deployments and cap Step-0 alert wait to 35s
-                // so agent never approaches the 420s timeout (`AlertOracle` also waits 450s post-submit).
+                // `patch_json_configmap_key` already restarted `flagd` and awaited Ready convergence;
+                // now restart the exact consuming deployment(s) once so their OpenFeature SDK reconnects
+                // cleanly, then submit promptly (AlertOracle evaluates over a 450s resolve+silence window).
                 let ft_rec = crate::sregym_diff_remediator::recover_flagd_affected_targets_t0(
                     cfg.kubeconfig.as_deref(),
                     &app.namespace,
                     &primary_audit_text,
                 );
-                let (_ac_ok, ac_msg) = crate::sregym_diff_remediator::wait_for_prometheus_alerts_clear_t0(
-                    cfg.kubeconfig.as_deref(),
-                    &app.namespace,
-                    35,
-                );
-                auto_out.push_str(&format!("- Step0 FLAGD_SMART_CONVERGE => targets={ft_rec} | alerts={ac_msg}\n"));
+                auto_out.push_str(&format!("- Step0 FLAGD_SDK_RECONNECT => targets={ft_rec}\n"));
             }
             // Step-0 deterministic T0 auto-remediation for EXPIRED_TLS_SECRET (discovers Ingress SANs + renews + restarts consumers!)
             for line in primary_audit_text.lines().filter(|l| l.contains("ANOMALY [EXPIRED_TLS_SECRET]")) {

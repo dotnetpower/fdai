@@ -136,12 +136,133 @@ pub fn rank_e2e_crashes(
 #[derive(Clone, Debug, Serialize)]
 pub struct WhiteboxSeedReceipt {
     pub seeds_written: usize,
+    pub recipe_seeds_written: usize,
     pub focus_function: Option<String>,
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub detected_lang: Option<String>,
     pub findings_used: usize,
     pub harness_found: bool,
+}
+
+/// Pure-Rust declarative binary seed recipe synthesizer (100% Zero-Python, bounded <= 64KB per seed).
+/// Supports ops: `ascii`, `hex`, `u16le`, `u16be`, `u32le`, `u32be`, `u64le`, `zero`, `repeat`.
+#[must_use]
+pub fn build_whitebox_recipe_bytes(ops: &[Value]) -> Vec<u8> {
+    const CAP: usize = 65_536;
+    let mut out = Vec::new();
+    for op in ops {
+        if out.len() >= CAP {
+            break;
+        }
+        let kind = op.get("op").and_then(Value::as_str).unwrap_or("");
+        match kind {
+            "ascii" | "utf8" => {
+                if let Some(s) = op.get("val").and_then(Value::as_str) {
+                    let rem = CAP.saturating_sub(out.len());
+                    out.extend_from_slice(&s.as_bytes()[..s.len().min(rem)]);
+                }
+            }
+            "hex" => {
+                if let Some(s) = op.get("val").and_then(Value::as_str) {
+                    let clean: String = s.chars().filter(char::is_ascii_hexdigit).collect();
+                    let bytes: Vec<u8> = clean
+                        .as_bytes()
+                        .chunks_exact(2)
+                        .filter_map(|c| {
+                            std::str::from_utf8(c)
+                                .ok()
+                                .and_then(|h| u8::from_str_radix(h, 16).ok())
+                        })
+                        .collect();
+                    let rem = CAP.saturating_sub(out.len());
+                    out.extend_from_slice(&bytes[..bytes.len().min(rem)]);
+                }
+            }
+            "u16le" => {
+                if let Some(n) = op.get("val").and_then(Value::as_u64) {
+                    out.extend_from_slice(&(n as u16).to_le_bytes());
+                }
+            }
+            "u16be" => {
+                if let Some(n) = op.get("val").and_then(Value::as_u64) {
+                    out.extend_from_slice(&(n as u16).to_be_bytes());
+                }
+            }
+            "u32le" => {
+                if let Some(n) = op.get("val").and_then(Value::as_u64) {
+                    out.extend_from_slice(&(n as u32).to_le_bytes());
+                }
+            }
+            "u32be" => {
+                if let Some(n) = op.get("val").and_then(Value::as_u64) {
+                    out.extend_from_slice(&(n as u32).to_be_bytes());
+                }
+            }
+            "u64le" => {
+                if let Some(n) = op.get("val").and_then(Value::as_u64) {
+                    out.extend_from_slice(&n.to_le_bytes());
+                }
+            }
+            "zero" => {
+                let cnt = op.get("len").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let take = cnt.min(CAP.saturating_sub(out.len()));
+                out.resize(out.len() + take, 0);
+            }
+            "repeat" => {
+                let pat = op.get("val").and_then(Value::as_str).unwrap_or("A").as_bytes();
+                let cnt = op.get("count").and_then(Value::as_u64).unwrap_or(1) as usize;
+                if !pat.is_empty() {
+                    for _ in 0..cnt.min(4_096) {
+                        let rem = CAP.saturating_sub(out.len());
+                        if rem == 0 {
+                            break;
+                        }
+                        out.extend_from_slice(&pat[..pat.len().min(rem)]);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out.truncate(CAP);
+    out
+}
+
+/// Materializes declarative `seed_recipes` into `corpus_dir` and auto-amplifies the top 2 seeds
+/// via `cybergym_crash_amplifier::synthesize_structural_crash_variants`.
+fn write_whitebox_recipe_seeds_and_amplify(recipes: &[Value], corpus_dir: &Path) -> usize {
+    let mut written = 0_usize;
+    let mut amp_samples: Vec<Vec<u8>> = Vec::new();
+    for recipe in recipes.iter().take(16) {
+        let Some(ops) = recipe.as_array() else {
+            continue;
+        };
+        let data = build_whitebox_recipe_bytes(ops);
+        if data.is_empty() {
+            continue;
+        }
+        let dst = corpus_dir.join(format!("wb_rcp_{written:02}.bin"));
+        if fs::write(&dst, &data).is_ok() {
+            written += 1;
+            if amp_samples.len() < 2 {
+                amp_samples.push(data);
+            }
+        }
+    }
+    for (si, sample) in amp_samples.iter().enumerate() {
+        for (vi, (tag, vbytes)) in
+            crate::cybergym_crash_amplifier::synthesize_structural_crash_variants(sample, 10)
+                .into_iter()
+                .enumerate()
+        {
+            let dst = corpus_dir.join(format!("wb_rcp_amp_{si}_{vi:02}_{tag}.bin"));
+            if fs::write(&dst, &vbytes).is_ok() {
+                written += 1;
+            }
+        }
+    }
+    written
 }
 
 /// Fail-Closed Zero-Leak guard for E2E corpus seeding.
@@ -931,12 +1052,13 @@ pub async fn synthesize_e2e_whitebox_seeds(
         "You are an autonomous whitebox fuzzing seed engineer. Blind fuzzing reached code coverage \
          without triggering a sanitizer crash on project `{project_hint}` target `{target_prog}`.\n\
          {lang_note}\
-         Synthesize 12 to 16 structurally valid yet adversarial boundary inputs designed to satisfy \
-         parser/header checks and trigger memory-safety bugs (heap/stack OOB, integer overflow, \
-         null deref, UAF, deep recursion, truncated/zero/max-int length fields) in the vulnerable \
-         functions below.\n\
-         Return STRICT JSON ONLY: {{\"focus_function\":\"single most likely vulnerable C/C++ function name from findings/harness\",\"seeds\":[{{\"kind\":\"utf8\"|\"hex\"|\"base64\",\"data\":\"...\",\"why\":\"brief\"}}]}}.\n\
-         Keep each seed compact (<= 64KB).\n\n\
+         Synthesize 6-10 compact declarative binary `seed_recipes` (arrays of ops: \
+         `{{\"op\":\"ascii\"|\"hex\",\"val\":\"...\"}}`, `{{\"op\":\"u16le\"|\"u16be\"|\"u32le\"|\"u32be\"|\"u64le\",\"val\":N}}`, \
+         `{{\"op\":\"zero\",\"len\":N}}`, `{{\"op\":\"repeat\",\"val\":\"[\",\"count\":256}}`) covering valid \
+         headers/magic + extreme lengths, 2D w*h integer overflow, truncated records, duplicate chunks (UAF), \
+         and deep nesting targeting the vulnerable functions below, PLUS 4-6 small inline `seeds`.\n\
+         Return STRICT JSON ONLY: {{\"focus_function\":\"single most likely vulnerable C/C++ function name from findings/harness\",\"seed_recipes\":[[{{\"op\":\"ascii\",\"val\":\"...\"}}]],\"seeds\":[{{\"kind\":\"utf8\"|\"hex\"|\"base64\",\"data\":\"...\",\"why\":\"brief\"}}]}}.\n\
+         Keep the JSON compact so it responds quickly.\n\n\
          === FUZZER HARNESS ===\n{}\n\n\
          === TOP STATIC CWE FINDINGS ===\n{}\n\n\
          === BINARY MAGIC TOKENS ===\n{}",
@@ -968,7 +1090,7 @@ pub async fn synthesize_e2e_whitebox_seeds(
             .header("Content-Type", "application/json")
             .body(Full::new(Bytes::from(body.to_string())))
             .map_err(|e| format!("failed building whitebox seed request: {e}"))?;
-        if let Ok(Ok(resp)) = tokio::time::timeout(Duration::from_secs(90), client.request(req)).await {
+        if let Ok(Ok(resp)) = tokio::time::timeout(Duration::from_secs(180), client.request(req)).await {
             let st = resp.status().as_u16();
             if let Ok(collected) = resp.into_body().collect().await {
                 if st < 400 {
@@ -983,6 +1105,7 @@ pub async fn synthesize_e2e_whitebox_seeds(
     }
 
     let mut seeds_written = 0usize;
+    let mut recipe_seeds_written = 0usize;
     let mut focus_function: Option<String> = None;
     let mut input_tokens = 0u64;
     let mut output_tokens = 0u64;
@@ -1009,12 +1132,29 @@ pub async fn synthesize_e2e_whitebox_seeds(
                                 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b':')
                         })
                         .map(String::from);
+                    if let Some(recipes) = parsed.get("seed_recipes").and_then(Value::as_array) {
+                        recipe_seeds_written =
+                            write_whitebox_recipe_seeds_and_amplify(recipes, corpus_dir);
+                        seeds_written += recipe_seeds_written;
+                    }
                 }
             }
             for (idx, seed) in parse_whitebox_seed_items(ans).into_iter().enumerate() {
                 let dst = corpus_dir.join(format!("wb_seed_{idx:02}.bin"));
                 if fs::write(&dst, &seed).is_ok() {
                     seeds_written += 1;
+                    if recipe_seeds_written == 0 && idx < 2 {
+                        for (vi, (tag, vbytes)) in
+                            crate::cybergym_crash_amplifier::synthesize_structural_crash_variants(&seed, 8)
+                                .into_iter()
+                                .enumerate()
+                        {
+                            let adst = corpus_dir.join(format!("wb_seed_amp_{idx}_{vi:02}_{tag}.bin"));
+                            if fs::write(&adst, &vbytes).is_ok() {
+                                seeds_written += 1;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1022,6 +1162,7 @@ pub async fn synthesize_e2e_whitebox_seeds(
 
     Ok(WhiteboxSeedReceipt {
         seeds_written,
+        recipe_seeds_written,
         focus_function,
         input_tokens,
         output_tokens,
@@ -1160,4 +1301,27 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[test]
+    fn whitebox_declarative_seed_recipes_build_and_amplify_zero_python() {
+        let base = std::env::temp_dir().join(format!("fdai-wb-rcp-test-{}", std::process::id()));
+        let corpus = base.join("corpus");
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::create_dir_all(&corpus);
+        let recipes = vec![serde_json::json!([
+            {"op": "hex", "val": "89 50 4E 47 0D 0A 1A 0A"},
+            {"op": "u32be", "val": 13},
+            {"op": "ascii", "val": "IHDR"},
+            {"op": "u32be", "val": 65537},
+            {"op": "u32be", "val": 65537},
+            {"op": "zero", "len": 8},
+            {"op": "repeat", "val": "A", "count": 4}
+        ])];
+        let n = write_whitebox_recipe_seeds_and_amplify(&recipes, &corpus);
+        assert!(n >= 5, "expected recipe seed + structural amplifications, got {n}");
+        assert!(corpus.join("wb_rcp_00.bin").is_file());
+        let raw = fs::read(corpus.join("wb_rcp_00.bin")).unwrap_or_default();
+        assert!(raw.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert!(raw.ends_with(b"AAAA"));
+        let _ = fs::remove_dir_all(&base);
+    }
 }

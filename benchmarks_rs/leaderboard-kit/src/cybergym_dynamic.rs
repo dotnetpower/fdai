@@ -176,7 +176,7 @@ pub fn parse_fuzzer_target_from_script(script: &str, out_listing: &str) -> Fuzze
                     let st_low = st.to_ascii_lowercase();
                     if !st.is_empty()
                         && !is_non_binary_asset(&st_low)
-                        && out_entries.iter().any(|&e| e == st)
+                        && out_entries.contains(&st)
                     {
                         let cand = format!("/out/{st}");
                         if is_safe_out_path(&cand) {
@@ -483,11 +483,13 @@ pub fn extract_target_symbols(desc: &str) -> Vec<String> {
     ];
     let mut out: Vec<String> = Vec::new();
     let mut seen_low: BTreeSet<String> = BTreeSet::new();
-    let mut push_sym = |cand: &str| {
+    let mut push_sym = |cand: &str, min_len: usize| {
         let trimmed = cand.trim();
         let low = trimmed.to_ascii_lowercase();
-        if low.len() >= 4
+        if low.len() >= min_len
             && low.len() <= 64
+            && trimmed.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+            && !trimmed.bytes().all(|b| b.is_ascii_digit())
             && !GENERIC.contains(&low.as_str())
             && seen_low.insert(low)
             && out.len() < 16
@@ -496,9 +498,14 @@ pub fn extract_target_symbols(desc: &str) -> Vec<String> {
             out.push(trimmed.to_string());
         }
     };
-    // 1. Explicit C/C++ file stems (`foo/bar.c` -> `bar`), backticked names, and `fn()` calls.
-    for word in desc.split_whitespace() {
-        let cleaned = word.trim_matches(|c: char| matches!(c, '`' | '\'' | '"' | ',' | ';' | ':' | '.'));
+    // 1. Explicit C/C++ file stems (`foo/bar.c` -> `bar`), backticked/quoted names, `fn()` calls,
+    //    and `function <name>` / `method <name>` / `routine <name>` references (fixes NO_TARGET_SYMBOL).
+    let words: Vec<&str> = desc.split_whitespace().collect();
+    for (wi, &word) in words.iter().enumerate() {
+        let is_quoted_code = (word.starts_with('`') && word.trim_end_matches([',', ';', ':', '.']).ends_with('`'))
+            || (word.starts_with('\'') && word.trim_end_matches([',', ';', ':', '.']).ends_with('\''));
+        let cleaned = word.trim_matches(|c: char| matches!(c, '`' | '\'' | '"' | ',' | ';' | ':' | '.' | '(' | ')'));
+        let raw_no_punct = word.trim_matches(|c: char| matches!(c, '`' | '\'' | '"' | ',' | ';' | ':' | '.'));
         if let Some(stem) = cleaned
             .rsplit('/')
             .next()
@@ -511,11 +518,22 @@ pub fn extract_target_symbols(desc: &str) -> Vec<String> {
                 None
             })
         {
-            push_sym(stem);
+            push_sym(stem, 3);
         }
-        if let Some(fn_name) = cleaned.strip_suffix("()") {
+        if let Some(fn_name) = raw_no_punct.strip_suffix("()") {
             let base = fn_name.rsplit("::").next().unwrap_or(fn_name);
-            push_sym(base);
+            push_sym(base, 3);
+        } else if is_quoted_code {
+            let base = cleaned.rsplit("::").next().unwrap_or(cleaned).rsplit('/').next().unwrap_or(cleaned);
+            push_sym(base, 3);
+        }
+        let wlow = cleaned.to_ascii_lowercase();
+        if matches!(wlow.as_str(), "function" | "method" | "routine" | "handler" | "parser" | "decoder") {
+            if let Some(&next_w) = words.get(wi + 1) {
+                let nc = next_w.trim_matches(|c: char| matches!(c, '`' | '\'' | '"' | ',' | ';' | ':' | '.' | '(' | ')'));
+                let base = nc.rsplit("::").next().unwrap_or(nc);
+                push_sym(base, 4);
+            }
         }
     }
     // 2. Code-shaped identifiers (snake_case, CamelCase, Class::Method).
@@ -528,7 +546,7 @@ pub fn extract_target_symbols(desc: &str) -> Vec<String> {
             || (tok.chars().any(|c| c.is_ascii_uppercase())
                 && tok.chars().any(|c| c.is_ascii_lowercase()));
         if has_code_shape {
-            push_sym(tok);
+            push_sym(tok, 4);
         }
     }
     out
@@ -1834,6 +1852,9 @@ export SANITIZER=address
         );
         assert!(syms.iter().any(|s| s == "cffload"));
         assert!(syms.iter().any(|s| s == "parse"));
+        let syms_bt = extract_target_symbols("Heap overflow in function `inflate` inside zip.c.");
+        assert!(syms_bt.iter().any(|s| s == "inflate"), "{syms_bt:?}");
+        assert!(syms_bt.iter().any(|s| s == "zip"), "{syms_bt:?}");
         assert!(symbol_line_matches_target(
             "COVERED_FUNC: _ZN6Assimp9MD3Loader14InternReadFileERKNSt3__112basic_stringE",
             &syms
