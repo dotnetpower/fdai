@@ -1404,6 +1404,19 @@ pub fn build_k8s_deep_audit(kubeconfig: Option<&Path>, ns: &str) -> (String, usi
         &core_items,
         &workload_items,
     ));
+    let mutator_anomalies =
+        crate::sregym_redis_cron_t0::probe_unmanaged_datastore_mutator_processes(
+            kubeconfig,
+            ns,
+            &core_items,
+            &anomalies,
+        );
+    // Prepend root-cause mutator origin so it always dominates the top of the diagnosis window.
+    if !mutator_anomalies.is_empty() {
+        let mut combined = mutator_anomalies;
+        combined.extend(anomalies);
+        anomalies = combined;
+    }
     anomalies.extend(crate::sregym_probes::probe_crashing_pod_upstream_db_errors(
         kubeconfig,
         ns,

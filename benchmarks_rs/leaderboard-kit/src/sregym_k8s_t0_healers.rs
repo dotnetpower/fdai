@@ -510,6 +510,13 @@ pub fn run_step0_k8s_and_fsync_t0_healers(
         log.push_str(&format!("- Step0 K8S_HEALERS_POST_RECOVER => {rec}\n"));
     }
 
+    let (rc_count, rc_log) =
+        crate::sregym_redis_cron_t0::run_step0_redis_and_cronjob_t0_healers(kubeconfig, ns, evidence);
+    if rc_count > 0 {
+        count += rc_count;
+        log.push_str(&rc_log);
+    }
+
     (count, log)
 }
 
