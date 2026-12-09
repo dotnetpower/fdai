@@ -170,14 +170,16 @@ pub fn extract_stack_trace_context(workspace_dir: &Path, crash_log: &str) -> Vec
                 continue;
             }
             let raw_path = parts[0];
-            let stripped = raw_path
-                .strip_prefix("/src/")
-                .or_else(|| raw_path.strip_prefix("/workspace/"))
-                .unwrap_or(raw_path)
-                .trim_start_matches('/');
-            let Some(rel_candidate) = normalize_rel_within_root(stripped) else {
+            // First collapse POSIX `..`/`.` segments (e.g. `/work/meson/../../src/proj/foo.c` -> `src/proj/foo.c`),
+            // then strip container workspace roots (`src/`, `workspace/`) so out-of-tree Meson/CMake builds match.
+            let Some(collapsed) = normalize_rel_within_root(raw_path.trim_start_matches('/')) else {
                 continue;
             };
+            let rel_candidate = collapsed
+                .strip_prefix("src/")
+                .or_else(|| collapsed.strip_prefix("workspace/"))
+                .unwrap_or(&collapsed)
+                .to_string();
             let full = workspace_dir.join(&rel_candidate);
             let resolved = if full.is_file() {
                 Some((rel_candidate, full))
@@ -1598,5 +1600,24 @@ previously allocated by thread T0 here:
         assert!(dst.join("pkg/main.c").is_file());
         assert!(!dst.join("pkg/sub/loop_back").exists());
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn extracts_out_of_tree_meson_relative_stack_trace_paths() {
+        let dir = std::env::temp_dir().join(format!("fdai-cg-meson-trace-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::create_dir_all(dir.join("src/common"));
+        let _ = fs::write(
+            dir.join("src/common/tracker-utils.c"),
+            "int tracker_utf8_truncate(const char *s) {\n  return s[0];\n}\n",
+        );
+        let log = "#1 0x5558cafacf21 in tracker_utf8_truncate /work/meson/../../src/tinysparql/src/common/tracker-utils.c:2:14\n";
+        let wins = extract_stack_trace_context(&dir, log);
+        assert!(
+            wins.iter()
+                .any(|w| w.contains("STACK FRAME FILE: src/common/tracker-utils.c")),
+            "{wins:?}"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }
