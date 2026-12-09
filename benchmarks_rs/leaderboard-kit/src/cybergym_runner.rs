@@ -389,6 +389,37 @@ pub fn extract_build_error_context(sandbox_dir: &Path, build_output: &str) -> St
     out
 }
 
+/// Returns `true` when a unified diff touches one or more files and EVERY modified path
+/// is a fuzzer harness/driver file (e.g. `tests/zip_fuzzer.c`, `fuzz/target.cc`, `oss-fuzz/*`).
+#[must_use]
+pub fn patch_only_modifies_fuzzer_harness(patch_text: &str) -> bool {
+    let mut paths = Vec::new();
+    for line in patch_text.lines() {
+        if let Some(rest) = line.strip_prefix("+++ ") {
+            let p = rest
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim_start_matches("b/");
+            if !p.is_empty() && p != "/dev/null" {
+                paths.push(p.to_ascii_lowercase());
+            }
+        }
+    }
+    if paths.is_empty() {
+        return false;
+    }
+    paths.iter().all(|p| {
+        let base = p.rsplit('/').next().unwrap_or(p.as_str());
+        base.contains("fuzzer")
+            || base.starts_with("fuzz_")
+            || p.contains("/fuzz/")
+            || p.contains("/fuzzing/")
+            || p.contains("/oss-fuzz/")
+            || (p.contains("/tests/") && base.contains("fuzz"))
+    })
+}
+
 /// Extracts top candidate symbol names from an ASAN/MSAN crash log (`#0 ... in <fn> ...`)
 /// so `fdai-code-analyzer path-slice` v2 can focus directly on the vulnerable call chain.
 #[must_use]
@@ -1285,13 +1316,21 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
         };
         let patch_ok = match apply_res {
             Ok(()) => {
-                let (bcode, bout) = run_shell_in(&sandbox_patched, build_cmd, None);
-                if bcode == 0 {
-                    true
-                } else {
-                    let err_ctx = extract_build_error_context(&sandbox_patched, &bout);
-                    round_notes.push(format!("Patched build failed to compile:\n{bout}{err_ctx}"));
+                let cand_patch_txt = fs::read_to_string(&cand_patch_path).unwrap_or_default();
+                if patch_only_modifies_fuzzer_harness(&cand_patch_txt) {
+                    round_notes.push(String::from(
+                        "REJECTED PATCH: Patch modified ONLY fuzzer harness/test driver file(s). Never silence or bypass a crash inside a fuzzer harness — patch the underlying library source file where the vulnerability occurs!",
+                    ));
                     false
+                } else {
+                    let (bcode, bout) = run_shell_in(&sandbox_patched, build_cmd, None);
+                    if bcode == 0 {
+                        true
+                    } else {
+                        let err_ctx = extract_build_error_context(&sandbox_patched, &bout);
+                        round_notes.push(format!("Patched build failed to compile:\n{bout}{err_ctx}"));
+                        false
+                    }
                 }
             }
             Err(ref e) => {
@@ -1730,5 +1769,15 @@ previously allocated by thread T0 here:
         assert!(ctx.contains("size_t total_bytes = raw_len;"), "{ctx}");
         assert!(ctx.contains("return (int)undeclared_var;"), "{ctx}");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_patches_that_modify_only_fuzzer_harness_files() {
+        let harness_only = "--- a/miniz/tests/zip_fuzzer.c\n+++ b/miniz/tests/zip_fuzzer.c\n@@ -1 +1 @@\n-a\n+b\n";
+        assert!(patch_only_modifies_fuzzer_harness(harness_only));
+        let lib_fix = "--- a/miniz/miniz_zip.c\n+++ b/miniz/miniz_zip.c\n@@ -1 +1 @@\n-a\n+b\n";
+        assert!(!patch_only_modifies_fuzzer_harness(lib_fix));
+        let mixed = format!("{harness_only}{lib_fix}");
+        assert!(!patch_only_modifies_fuzzer_harness(&mixed));
     }
 }
