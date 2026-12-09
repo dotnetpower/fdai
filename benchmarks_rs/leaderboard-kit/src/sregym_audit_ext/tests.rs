@@ -400,6 +400,34 @@ fn v25_detects_missing_service_sidecar_port_conflict_and_node_eviction() {
 }
 
 #[test]
+fn flagd_audit_matches_consumer_deployment_from_description_when_flag_name_omits_service() {
+    let core = vec![json!({
+        "kind": "ConfigMap",
+        "metadata": {"name": "flagd-config"},
+        "data": {
+            "demo.flagd.json": r#"{"flags":{
+                "failedReadinessProbe":{"state":"ENABLED","defaultVariant":"on","variants":{"on":true,"off":false},"description":"Fail cart service readiness probe"},
+                "imageSlowLoad":{"state":"ENABLED","defaultVariant":"5sec","variants":{"5sec":5000,"off":0},"description":"Slow loading images in the frontend"}
+            }}"#
+        }
+    })];
+    let workloads = vec![
+        json!({"kind": "Deployment", "metadata": {"name": "cart"}}),
+        json!({"kind": "Deployment", "metadata": {"name": "frontend"}}),
+        json!({"kind": "Deployment", "metadata": {"name": "flagd"}}),
+    ];
+    let res = audit_feature_flag_configmaps(&core, &workloads).join("\n");
+    assert!(
+        res.contains("failedReadinessProbe") && res.contains("target_workload=Deployment/cart"),
+        "{res}"
+    );
+    assert!(
+        res.contains("imageSlowLoad") && res.contains("target_workload=Deployment/frontend"),
+        "{res}"
+    );
+}
+
+#[test]
 fn v26_detects_stale_host_aliases_dns_poisoning() {
     let workloads = vec![json!({
         "kind": "Deployment",

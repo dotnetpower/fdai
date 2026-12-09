@@ -178,7 +178,7 @@ pub fn audit_feature_flag_configmaps(core_items: &[Value], workload_items: &[Val
                     let variants = fspec.get("variants").unwrap_or(&Value::Null);
                     let ftoks = split_ident_tokens(fname);
                     let fjoined = ftoks.join("-");
-                    let matched_deploys: Vec<String> = deploy_names
+                    let mut matched_deploys: Vec<String> = deploy_names
                         .iter()
                         .filter(|dn| {
                             let dlow = dn.to_ascii_lowercase();
@@ -189,6 +189,38 @@ pub fn audit_feature_flag_configmaps(core_items: &[Value], workload_items: &[Val
                         })
                         .map(|dn| format!("Deployment/{dn}"))
                         .collect();
+                    // Fallback: when the flag name omits the target service (e.g. `failedReadinessProbe`
+                    // or `imageSlowLoad`), match Deployment tokens against the flag's own `description`
+                    // text while ignoring infrastructure/telemetry deployments.
+                    if matched_deploys.is_empty() {
+                        if let Some(desc) = fspec.get("description").and_then(Value::as_str) {
+                            let desc_toks = split_ident_tokens(desc);
+                            matched_deploys = deploy_names
+                                .iter()
+                                .filter(|dn| {
+                                    let dlow = dn.to_ascii_lowercase();
+                                    if matches!(
+                                        dlow.as_str(),
+                                        "flagd"
+                                            | "load-generator"
+                                            | "loadgenerator"
+                                            | "prometheus"
+                                            | "grafana"
+                                            | "jaeger"
+                                            | "otel-collector"
+                                    ) {
+                                        return false;
+                                    }
+                                    let dtoks = split_ident_tokens(&dlow);
+                                    !dtoks.is_empty()
+                                        && dtoks.iter().all(|dt| {
+                                            dt.len() >= 2 && desc_toks.contains(dt)
+                                        })
+                                })
+                                .map(|dn| format!("Deployment/{dn}"))
+                                .collect();
+                        }
+                    }
                     let target_hint = if matched_deploys.is_empty() {
                         String::from("the affected target Deployment")
                     } else {

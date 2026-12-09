@@ -333,9 +333,48 @@ pub fn extract_build_error_context(sandbox_dir: &Path, build_output: &str) -> St
             if start > end || end == 0 {
                 continue;
             }
+            // Locate enclosing function signature + initial local declarations when the compiler
+            // error sits deep inside a long C/C++/Rust function (prevents undeclared-identifier patches).
+            let mut fn_header_start: Option<usize> = None;
+            if start > 2 {
+                let scan_floor = start.saturating_sub(140).max(1);
+                for ln in (scan_floor..start).rev() {
+                    let raw = lines[ln - 1];
+                    let trimmed = raw.trim();
+                    let indent = raw.len().saturating_sub(raw.trim_start().len());
+                    let is_ctrl = ["if", "for", "while", "switch", "else", "catch", "case", "return"]
+                        .iter()
+                        .any(|kw| trimmed.starts_with(kw) && !trimmed[kw.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'));
+                    if indent <= 2
+                        && !is_ctrl
+                        && !trimmed.starts_with("//")
+                        && !trimmed.starts_with('*')
+                        && !trimmed.starts_with('#')
+                        && trimmed.contains('(')
+                        && (trimmed.ends_with('{')
+                            || trimmed.ends_with(')')
+                            || trimmed.starts_with("fn ")
+                            || trimmed.starts_with("pub fn "))
+                    {
+                        fn_header_start = Some(ln);
+                        break;
+                    }
+                }
+            }
             out.push_str(&format!(
                 "\n=== COMPILER ERROR FILE: {rel} (lines {start}..{end}, error at line {line_no}) ===\n"
             ));
+            if let Some(fstart) = fn_header_start {
+                let fend = (fstart + 14).min(start - 1);
+                if fend >= fstart {
+                    out.push_str(&format!("--- Enclosing function signature & locals (lines {fstart}..{fend}) ---\n"));
+                    for (idx, src_line) in lines[fstart - 1..fend].iter().enumerate() {
+                        let ln = fstart + idx;
+                        out.push_str(&format!("{ln:5} | {src_line}\n"));
+                    }
+                    out.push_str("--- Error window ---\n");
+                }
+            }
             for (idx, src_line) in lines[start - 1..end].iter().enumerate() {
                 let ln = start + idx;
                 out.push_str(&format!("{ln:5} | {src_line}\n"));
@@ -1669,5 +1708,27 @@ previously allocated by thread T0 here:
         assert!(excerpt.contains("ERROR: AddressSanitizer: heap-use-after-free"), "{excerpt}");
         assert!(excerpt.contains("#0 0x10 in foo"), "{excerpt}");
         assert!(!excerpt.contains("Shadow bytes around the buggy address:"), "{excerpt}");
+    }
+
+    #[test]
+    fn build_error_context_includes_enclosing_function_signature_for_deep_errors() {
+        let dir = std::env::temp_dir().join(format!("fdai-cg-build-ctx-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::create_dir_all(dir.join("pkg"));
+        let mut src = String::from(
+            "int decode_image(const uint8_t* raw_buf, size_t raw_len) {\n  size_t total_bytes = raw_len;\n",
+        );
+        for i in 0..45 {
+            src.push_str(&format!("  int v{i} = {i};\n"));
+        }
+        src.push_str("  return (int)undeclared_var;\n}\n");
+        let _ = fs::write(dir.join("pkg/img.cc"), &src);
+        let err_out = "/src/pkg/img.cc:48:15: error: use of undeclared identifier 'undeclared_var'\n";
+        let ctx = extract_build_error_context(&dir, err_out);
+        assert!(ctx.contains("Enclosing function signature & locals"), "{ctx}");
+        assert!(ctx.contains("int decode_image(const uint8_t* raw_buf, size_t raw_len)"), "{ctx}");
+        assert!(ctx.contains("size_t total_bytes = raw_len;"), "{ctx}");
+        assert!(ctx.contains("return (int)undeclared_var;"), "{ctx}");
+        let _ = fs::remove_dir_all(&dir);
     }
 }
