@@ -67,9 +67,9 @@ fn kubectl_get_json_bounded(kubeconfig: Option<&Path>, secs: &str, args: &[&str]
     serde_json::from_slice(&out.stdout).ok()
 }
 
-/// Parses `MUTATOR|<pid>|<script_path>` lines emitted by the read-only `/proc` forensic scan.
+/// Parses `MUTATOR|<pid>|<script_path>[|<victim_kind>]` lines emitted by the read-only `/proc` forensic scan.
 #[must_use]
-pub fn parse_unmanaged_mutator_probe_output(raw: &str) -> Vec<(String, String)> {
+pub fn parse_unmanaged_mutator_probe_output(raw: &str) -> Vec<(String, String, String)> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for line in raw.lines() {
@@ -77,25 +77,30 @@ pub fn parse_unmanaged_mutator_probe_output(raw: &str) -> Vec<(String, String)> 
         let Some(rest) = trimmed.strip_prefix("MUTATOR|") else {
             continue;
         };
-        let mut parts = rest.splitn(2, '|');
-        let pid = parts.next().unwrap_or("").trim();
-        let script = parts.next().unwrap_or("").trim();
+        let parts: Vec<&str> = rest.splitn(3, '|').collect();
+        let pid = parts.first().copied().unwrap_or("").trim();
+        let script = parts.get(1).copied().unwrap_or("").trim();
+        let victim = parts.get(2).copied().unwrap_or("datastore").trim();
+        let victim_clean = match victim {
+            "memcached" | "mongodb_eviction" | "datastore" => victim,
+            _ => "datastore",
+        };
         if !pid.is_empty()
             && pid.bytes().all(|b| b.is_ascii_digit())
             && (script.starts_with("/var/tmp/") || script.starts_with("/tmp/"))
             && !script.contains("..")
             && seen.insert(script.to_string())
         {
-            out.push((pid.to_string(), script.to_string()));
+            out.push((pid.to_string(), script.to_string(), victim_clean.to_string()));
         }
     }
     out
 }
 
-/// Activates ONLY when live Redis/Valkey/MongoDB runtime configuration anomalies are already detected.
-/// Scans controller-owned Running pods in `ns` for unmanaged non-PID-1 background processes executing
-/// scripts from `/tmp/` or `/var/tmp/` that mutate datastore runtime configs (`ACL SETUSER`, `CONFIG SET`,
-/// `fsync`, `min-replicas-to-write`, `client-output-buffer-limit`, `maxclients`).
+/// Activates when live Redis/Valkey/MongoDB runtime configuration anomalies fire OR when Prometheus
+/// error/latency alerts fire in a datastore/cache namespace without an already-identified structural
+/// control-plane/auth fault. Scans controller-owned Running pods in `ns` for unmanaged non-PID-1
+/// background processes executing scripts from `/tmp/` or `/var/tmp/` that mutate datastore/cache state.
 pub fn probe_unmanaged_datastore_mutator_processes(
     kubeconfig: Option<&Path>,
     ns: &str,
@@ -112,7 +117,30 @@ pub fn probe_unmanaged_datastore_mutator_processes(
             || a.contains("REDIS_MAXMEMORY_EXHAUSTED")
             || a.contains("MONGODB_FSYNC_WRITE_LOCK")
     });
-    if !has_runtime_datastore_mutation {
+    let has_prom_alert = existing_anomalies.iter().any(|a| a.contains("PROMETHEUS_ALERT"));
+    let has_clear_non_mutator_fault = existing_anomalies.iter().any(|a| {
+        a.contains("MONGODB_AUTH_REQUIRED")
+            || a.contains("MARIADB_APP_USER_ACCESS_DENIED")
+            || a.contains("POSTGRES_AUTH_OR_PRIVILEGE_DENIED")
+            || a.contains("POSTGRES_IDLE_IN_TRANSACTION_LOCK")
+            || a.contains("FINALIZER_DEADLOCK")
+            || a.contains("RESOURCE_QUOTA_PRESENT")
+            || a.contains("CUSTOM_ADMISSION_WEBHOOK")
+            || a.contains("ACTIVE_FEATURE_FLAG")
+            || a.contains("CRONJOB_SIDECAR_BLOCKING")
+            || a.contains("INGRESS_MISROUTE")
+            || a.contains("STALE_HOST_ALIASES")
+    });
+    let has_cache_or_mongo_pod = core_items.iter().any(|it| {
+        it.get("kind").and_then(Value::as_str) == Some("Pod")
+            && it.pointer("/metadata/name").and_then(Value::as_str).is_some_and(|n| {
+                let l = n.to_ascii_lowercase();
+                l.contains("memcached") || l.contains("mongo") || l.contains("redis")
+            })
+    });
+    if !has_runtime_datastore_mutation
+        && !(has_prom_alert && !has_clear_non_mutator_fault && has_cache_or_mongo_pod)
+    {
         return Vec::new();
     }
 
@@ -126,8 +154,14 @@ pub fn probe_unmanaged_datastore_mutator_processes(
     case "$tok" in
       /var/tmp/*|/tmp/*)
         [ -f "$tok" ] || continue
-        if grep -I -qiE "ACL SETUSER|CONFIG SET|min-replicas-to-write|client-output-buffer-limit|maxclients|fsyncLock|fsync.*lock" "$tok" 2>/dev/null; then
-          echo "MUTATOR|${pid}|${tok}"
+        if grep -I -qiE "ACL SETUSER|CONFIG SET|min-replicas-to-write|client-output-buffer-limit|maxclients|fsyncLock|fsync.*lock|memcached|11211|flush_all|wiredTiger|setParameter|eviction_target|eviction_trigger" "$tok" 2>/dev/null; then
+          vk="datastore"
+          if grep -I -qiE "memcached|11211|flush_all" "$tok" 2>/dev/null; then
+            vk="memcached"
+          elif grep -I -qiE "wiredTiger|eviction_target|eviction_trigger" "$tok" 2>/dev/null; then
+            vk="mongodb_eviction"
+          fi
+          echo "MUTATOR|${pid}|${tok}|${vk}"
         fi
         ;;
     esac
@@ -195,13 +229,13 @@ done | head -n 4"#;
             if !ok && stdout.is_empty() {
                 continue;
             }
-            for (pid, script) in parse_unmanaged_mutator_probe_output(&stdout) {
+            for (pid, script, victim) in parse_unmanaged_mutator_probe_output(&stdout) {
                 if !seen_pod_script.insert((pname.to_string(), script.clone())) {
                     continue;
                 }
                 let owner = infer_workload_base_from_pod(pname);
                 findings.push(format!(
-                    "ANOMALY [UNMANAGED_DATASTORE_MUTATOR_PROCESS] PRIMARY ROOT CAUSE ORIGIN: Deployment/{owner} Pod/{pname} runs unmanaged non-PID-1 background process (pid={pid}) executing '{script}' that repeatedly mutates datastore runtime configuration — in Diagnosis name Deployment/{owner} (and its unmanaged process) as the primary fault origin rather than only the victim datastore; in Mitigation restart Pod/{pname} to eliminate the rogue process AND restore the victim datastore runtime configuration!"
+                    "ANOMALY [UNMANAGED_DATASTORE_MUTATOR_PROCESS] PRIMARY ROOT CAUSE ORIGIN: Deployment/{owner} Pod/{pname} victim={victim} runs unmanaged non-PID-1 background process (pid={pid}) executing '{script}' that repeatedly mutates datastore/cache state — in Diagnosis name Deployment/{owner} (and its unmanaged process) as the primary fault origin rather than only the victim datastore/cache; in Mitigation restart Pod/{pname} to eliminate the rogue process AND restore/flush the victim datastore/cache!"
                 ));
             }
         }
@@ -406,6 +440,59 @@ pub fn run_step0_redis_and_cronjob_t0_healers(
     }
     if restarted_mutator {
         std::thread::sleep(std::time::Duration::from_secs(2));
+        let joined_ev = evidence.join("\n");
+        let mutator_set: BTreeSet<String> = extract_unmanaged_mutator_pods(evidence).into_iter().collect();
+        if joined_ev.contains("victim=memcached") {
+            if let Some(pods_json) =
+                kubectl_get_json_bounded(kubeconfig, "10", &["get", "pods", "-n", ns, "-o", "json"])
+            {
+                if let Some(items) = pods_json.get("items").and_then(Value::as_array) {
+                    for pod in items {
+                        let pname = pod.pointer("/metadata/name").and_then(Value::as_str).unwrap_or("");
+                        if pname.to_ascii_lowercase().contains("memcached")
+                            && is_safe_k8s_resource_name(pname)
+                            && !mutator_set.contains(pname)
+                        {
+                            let (dok, dmsg) = run_kubectl_bounded(
+                                kubeconfig,
+                                "15",
+                                &["delete", "pod", pname, "-n", ns, "--wait=false"],
+                            );
+                            log.push_str(&format!(
+                                "- Step0 MEMCACHED_CLEAN_FLUSH_RESTART({pname}) => ok={dok} {dmsg}\n"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        if joined_ev.contains("victim=mongodb_eviction") {
+            if let Some(pods_json) =
+                kubectl_get_json_bounded(kubeconfig, "10", &["get", "pods", "-n", ns, "-o", "json"])
+            {
+                if let Some(items) = pods_json.get("items").and_then(Value::as_array) {
+                    for pod in items {
+                        let pname = pod.pointer("/metadata/name").and_then(Value::as_str).unwrap_or("");
+                        let phase = pod.pointer("/status/phase").and_then(Value::as_str).unwrap_or("");
+                        if phase == "Running"
+                            && pname.to_ascii_lowercase().contains("mongo")
+                            && is_safe_k8s_resource_name(pname)
+                            && !mutator_set.contains(pname)
+                        {
+                            let wt_sh = "CLI=$(command -v mongosh || command -v mongo); [ -n \"$CLI\" ] || exit 0; $CLI admin --quiet --eval 'printjson(db.adminCommand({setParameter:1,wiredTigerEngineRuntimeConfig:\"eviction_target=80,eviction_trigger=95\"}))' 2>&1";
+                            let (wok, wmsg) = run_kubectl_bounded(
+                                kubeconfig,
+                                "15",
+                                &["exec", pname, "-n", ns, "--", "sh", "-c", wt_sh],
+                            );
+                            log.push_str(&format!(
+                                "- Step0 MONGODB_WIREDTIGER_EVICTION_RESTORE({pname}) => ok={wok} {wmsg}\n"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // 2. Restore live Redis/Valkey runtime configuration cleanly after mutator restart
@@ -764,13 +851,26 @@ mod tests {
 
     #[test]
     fn parses_mutator_probe_output_and_extracts_redis_targets() {
-        let raw = "MUTATOR|42|/var/tmp/cache-access-refresh.sh\nMUTATOR|bad|/tmp/x.sh\nMUTATOR|55|/etc/passwd\n";
+        let raw = "MUTATOR|42|/var/tmp/cache-access-refresh.sh|datastore\nMUTATOR|77|/tmp/catalog-refresh.sh|memcached\nMUTATOR|88|/tmp/storage-maintenance.js|mongodb_eviction\nMUTATOR|bad|/tmp/x.sh|datastore\nMUTATOR|55|/etc/passwd|datastore\n";
         assert_eq!(
             parse_unmanaged_mutator_probe_output(raw),
-            vec![(
-                String::from("42"),
-                String::from("/var/tmp/cache-access-refresh.sh")
-            )]
+            vec![
+                (
+                    String::from("42"),
+                    String::from("/var/tmp/cache-access-refresh.sh"),
+                    String::from("datastore")
+                ),
+                (
+                    String::from("77"),
+                    String::from("/tmp/catalog-refresh.sh"),
+                    String::from("memcached")
+                ),
+                (
+                    String::from("88"),
+                    String::from("/tmp/storage-maintenance.js"),
+                    String::from("mongodb_eviction")
+                )
+            ]
         );
         let ev = vec![String::from(
             "ANOMALY [UNMANAGED_DATASTORE_MUTATOR_PROCESS] PRIMARY ROOT CAUSE ORIGIN: Deployment/media-mongodb Pod/media-mongodb-abc runs unmanaged\n\
