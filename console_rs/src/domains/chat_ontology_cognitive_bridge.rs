@@ -37,6 +37,9 @@ pub(super) struct OntologyGraphCausalReceipt {
     pub ps_est: f64,
     pub evidence_basis: &'static str,
     pub requires_telemetry_corroboration: bool,
+    pub feedback_loops_detected: usize,
+    pub feedback_converged: Option<bool>,
+    pub feedback_final_pressure: Option<f64>,
     pub whitelist_ids: Vec<String>,
 }
 
@@ -47,6 +50,9 @@ impl OntologyGraphCausalReceipt {
             "source": self.source,
             "evidence_basis": self.evidence_basis,
             "requires_telemetry_corroboration": self.requires_telemetry_corroboration,
+            "feedback_loops_detected": self.feedback_loops_detected,
+            "feedback_converged": self.feedback_converged,
+            "feedback_final_pressure": self.feedback_final_pressure.map(|v| (v * 10_000.0).round() / 10_000.0),
             "live_node_count": self.live_node_count,
             "live_edge_count": self.live_edge_count,
             "treatment_node": self.treatment_node,
@@ -182,6 +188,7 @@ pub(super) fn run_ontology_graph_causal_analysis(
     let mut out_degree: BTreeMap<String, usize> = BTreeMap::new();
     let mut in_degree: BTreeMap<String, usize> = BTreeMap::new();
     let mut seen_edges: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut cycle_edges: Vec<(String, String, f64)> = Vec::new();
     let mut whitelist_ids: Vec<String> = Vec::new();
     let mut first_edge_pair: Option<(String, String)> = None;
 
@@ -194,8 +201,19 @@ pub(super) fn run_ontology_graph_causal_analysis(
         if src.is_empty() || dst.is_empty() || src == dst {
             continue;
         }
-        // Strict k-hop DAG acyclicity guard: reject any edge whose reverse path already exists.
-        if seen_edges.contains(&(src.clone(), dst.clone())) || has_directed_path(&adj, &dst, &src) {
+        if seen_edges.contains(&(src.clone(), dst.clone())) {
+            continue;
+        }
+        // Strict k-hop DAG acyclicity guard: route cycle-closing edges to dynamical feedback solver
+        // instead of discarding feedback-loop topology signal.
+        if has_directed_path(&adj, &dst, &src) {
+            let cyc_w = e
+                .get("granger_r2_gain")
+                .or_else(|| e.get("causal_weight"))
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite() && *v > 0.0 && *v <= 1.0)
+                .unwrap_or_else(|| causal_weight_for_link_type(link_type));
+            cycle_edges.push((src, dst, cyc_w));
             continue;
         }
         let empirical_w = e
@@ -261,6 +279,9 @@ pub(super) fn run_ontology_graph_causal_analysis(
             ps_est: fb.probability_of_sufficiency_est,
             evidence_basis: "network_posture_fallback_unverified",
             requires_telemetry_corroboration: true,
+            feedback_loops_detected: 0,
+            feedback_converged: None,
+            feedback_final_pressure: None,
             whitelist_ids: wl,
         };
     }
@@ -366,6 +387,56 @@ pub(super) fn run_ontology_graph_causal_analysis(
         Err(_) => (0.0, 0.0, 0.0, 0.0, 0.0),
     };
 
+    let (feedback_converged, feedback_final_pressure) = if cycle_edges.is_empty() {
+        (None, None)
+    } else {
+        let mut dyn_edges: Vec<fdai_domain_core::causal_ontology::DynamicalCausalEdge> = graph
+            .edges
+            .iter()
+            .map(|e| fdai_domain_core::causal_ontology::DynamicalCausalEdge {
+                from: e.from.clone(),
+                to: e.to.clone(),
+                weight: e.weight,
+                polarity: fdai_domain_core::causal_ontology::CausalPolarity::Excitatory,
+                mechanism: fdai_domain_core::causal_ontology::CausalMechanismKind::Linear,
+                lag_steps: 1,
+                unless_inhibitors: e.unless_inhibitors.clone(),
+            })
+            .collect();
+        for (cs, cd, cw) in &cycle_edges {
+            dyn_edges.push(fdai_domain_core::causal_ontology::DynamicalCausalEdge {
+                from: cs.clone(),
+                to: cd.clone(),
+                weight: *cw,
+                polarity: fdai_domain_core::causal_ontology::CausalPolarity::Excitatory,
+                mechanism: fdai_domain_core::causal_ontology::CausalMechanismKind::PiecewiseSaturation {
+                    threshold: 0.80,
+                    knee_gain: 0.35,
+                },
+                lag_steps: 1,
+                unless_inhibitors: vec![String::from("zero_trust_nsg_guard")],
+            });
+        }
+        match fdai_domain_core::causal_ontology::simulate_time_unrolled_feedback(
+            &dyn_edges,
+            &observed,
+            &treatment_node,
+            0.05,
+            6,
+            0.65,
+            &inhibitors,
+        ) {
+            Ok(fb) => (
+                Some(fb.converged),
+                fb.final_values
+                    .get(&outcome_node)
+                    .copied()
+                    .filter(|v| v.is_finite()),
+            ),
+            Err(_) => (None, None),
+        }
+    };
+
     OntologyGraphCausalReceipt {
         source: "live_ontology_3hop_graph",
         live_node_count: graph.nodes.len(),
@@ -385,6 +456,9 @@ pub(super) fn run_ontology_graph_causal_analysis(
             "structural_topology_prior_unverified"
         },
         requires_telemetry_corroboration: !empirically_grounded,
+        feedback_loops_detected: cycle_edges.len(),
+        feedback_converged,
+        feedback_final_pressure,
         whitelist_ids,
     }
 }
@@ -678,6 +752,9 @@ mod tests {
         let res = run_ontology_graph_causal_analysis("impact of vnet-a", &cyclic, 1, 0, 1);
         assert_eq!(res.source, "live_ontology_3hop_graph");
         assert_eq!(res.live_edge_count, 2);
+        assert_eq!(res.feedback_loops_detected, 1);
+        assert!(res.feedback_converged.is_some());
+        assert!(res.feedback_final_pressure.is_some_and(f64::is_finite));
         assert_eq!(res.treatment_node, "vnet-a");
         assert_eq!(res.outcome_node, "psql-c");
         assert!(res.rung3_ite.is_finite());

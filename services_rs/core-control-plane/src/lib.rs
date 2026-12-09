@@ -17,6 +17,7 @@ pub mod subscription_shield_collector;
 pub mod subscription_shield_gateway;
 pub mod telemetry_gateway;
 pub mod telemetry_series_collector;
+pub mod temporal_causal_hypothesis_links;
 pub mod temporal_causal_worker;
 pub mod threat_intel_feed;
 pub mod telemetry_wave23_extensions;

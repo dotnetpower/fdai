@@ -168,12 +168,13 @@ impl ObservationCampaignCollectorsState {
         let now_iso = format_utc_rfc3339_now();
         let token_res = acquire_arm_token().await;
         let primary_sub = self.subscriptions.first().cloned();
+        let subs_slice: Vec<String> = self.subscriptions.iter().take(8).cloned().collect();
 
         let (rh, sh, (cost, daily_cost_usd), rec, net, guest) = tokio::join!(
-            probe_resource_health(primary_sub.as_deref(), token_res.as_deref().ok(), &now_iso),
-            probe_service_health(primary_sub.as_deref(), token_res.as_deref().ok(), &now_iso),
-            probe_cost_management(primary_sub.as_deref(), token_res.as_deref().ok(), &now_iso),
-            probe_recovery_vaults(primary_sub.as_deref(), token_res.as_deref().ok(), &now_iso),
+            probe_resource_health_multi(&subs_slice, token_res.as_deref().ok(), &now_iso),
+            probe_service_health_multi(&subs_slice, token_res.as_deref().ok(), &now_iso),
+            probe_cost_management_multi(&subs_slice, token_res.as_deref().ok(), &now_iso),
+            probe_recovery_vaults_multi(&subs_slice, token_res.as_deref().ok(), &now_iso),
             probe_network_config_from_pg(dsn, &now_iso),
             probe_guest_logs_from_pg(dsn, &now_iso),
         );
@@ -371,6 +372,80 @@ fn unconfigured_outcome(
         observed_at: now_iso.to_string(),
         error: Some(reason.to_string()),
     }
+}
+
+async fn probe_resource_health_multi(
+    subs: &[String],
+    token: Option<&str>,
+    now_iso: &str,
+) -> DomainCollectorOutcome {
+    if subs.is_empty() {
+        return probe_resource_health(None, token, now_iso).await;
+    }
+    let mut agg = probe_resource_health(Some(&subs[0]), token, now_iso).await;
+    for sub in subs.iter().skip(1) {
+        let next = probe_resource_health(Some(sub), token, now_iso).await;
+        agg.items_observed = agg.items_observed.saturating_add(next.items_observed);
+        agg.degraded_items = agg.degraded_items.saturating_add(next.degraded_items);
+        agg.duration_ms = agg.duration_ms.saturating_add(next.duration_ms);
+    }
+    agg
+}
+
+async fn probe_service_health_multi(
+    subs: &[String],
+    token: Option<&str>,
+    now_iso: &str,
+) -> DomainCollectorOutcome {
+    if subs.is_empty() {
+        return probe_service_health(None, token, now_iso).await;
+    }
+    let mut agg = probe_service_health(Some(&subs[0]), token, now_iso).await;
+    for sub in subs.iter().skip(1) {
+        let next = probe_service_health(Some(sub), token, now_iso).await;
+        agg.items_observed = agg.items_observed.saturating_add(next.items_observed);
+        agg.degraded_items = agg.degraded_items.saturating_add(next.degraded_items);
+        agg.duration_ms = agg.duration_ms.saturating_add(next.duration_ms);
+    }
+    agg
+}
+
+async fn probe_cost_management_multi(
+    subs: &[String],
+    token: Option<&str>,
+    now_iso: &str,
+) -> (DomainCollectorOutcome, Option<f64>) {
+    if subs.is_empty() {
+        return probe_cost_management(None, token, now_iso).await;
+    }
+    let (mut agg, mut total_cost) = probe_cost_management(Some(&subs[0]), token, now_iso).await;
+    for sub in subs.iter().skip(1) {
+        let (next, c_opt) = probe_cost_management(Some(sub), token, now_iso).await;
+        agg.items_observed = agg.items_observed.saturating_add(next.items_observed);
+        agg.duration_ms = agg.duration_ms.saturating_add(next.duration_ms);
+        if let Some(c) = c_opt.filter(|v| v.is_finite() && *v >= 0.0) {
+            total_cost = Some(total_cost.unwrap_or(0.0) + c);
+        }
+    }
+    (agg, total_cost)
+}
+
+async fn probe_recovery_vaults_multi(
+    subs: &[String],
+    token: Option<&str>,
+    now_iso: &str,
+) -> DomainCollectorOutcome {
+    if subs.is_empty() {
+        return probe_recovery_vaults(None, token, now_iso).await;
+    }
+    let mut agg = probe_recovery_vaults(Some(&subs[0]), token, now_iso).await;
+    for sub in subs.iter().skip(1) {
+        let next = probe_recovery_vaults(Some(sub), token, now_iso).await;
+        agg.items_observed = agg.items_observed.saturating_add(next.items_observed);
+        agg.degraded_items = agg.degraded_items.saturating_add(next.degraded_items);
+        agg.duration_ms = agg.duration_ms.saturating_add(next.duration_ms);
+    }
+    agg
 }
 
 async fn probe_resource_health(

@@ -19,7 +19,7 @@
 use fdai_domain_core::assurance_twin_core::{
     build_twin_preregistration_ticket, TwinBranchOutcome,
 };
-use fdai_domain_core::causal_ontology::{CausalGraph, ConformalInterval};
+use fdai_domain_core::causal_ontology::ConformalInterval;
 use fdai_domain_core::higher_order_monitor::{
     ExternalSettlementMeasurement, HotDomainCalibrationState,
 };
@@ -356,40 +356,17 @@ async fn run_worker_pass(
                     persisted_edges += 1;
                 }
             }
-            // Distill verified temporal-causal discoveries into first-class CausalHypothesis ontology nodes
-            if matches!(
-                verdict.grade,
-                CausalEvidenceGrade::TemporalGrangerSupported
-                    | CausalEvidenceGrade::QuasiExperimental
-                    | CausalEvidenceGrade::InterventionalVerified
-            ) {
-                let hyp_id = format!(
-                    "hyp:causal:{}:{}:{}",
-                    keys[i].0.chars().take(24).collect::<String>(),
-                    verdict.cause_concept.chars().take(40).collect::<String>(),
-                    verdict.effect_concept.chars().take(40).collect::<String>(),
-                );
-                let hyp_props = json!({
-                    "name": format!("{} -> {}", verdict.cause_concept, verdict.effect_concept),
-                    "cause_concept": verdict.cause_concept,
-                    "effect_concept": verdict.effect_concept,
-                    "evidence_grade": grade_slug(verdict.grade),
-                    "granger_r2_gain": verdict.forward_granger_r2_gain,
-                    "optimal_lag_steps": verdict.optimal_lag_steps,
-                    "confounder_controlled": !verdict.confounder_blocked,
-                    "evidence_cutoff": now_iso,
-                    "execution_authority": false,
-                });
-                let hid_q = fdai_http_runtime::pg_adapter::pg_quote_literal(&hyp_id);
-                let hprops_q = fdai_http_runtime::pg_adapter::pg_quote_literal(&hyp_props.to_string());
-                let hyp_sql = format!(
-                    "INSERT INTO ontology_resource (id, object_type, properties, created_at, updated_at) \
-                     VALUES ({hid_q}, 'CausalHypothesis', {hprops_q}::jsonb, NOW(), NOW()) \
-                     ON CONFLICT (id) DO UPDATE SET properties = EXCLUDED.properties, updated_at = NOW()"
-                );
-                if client.simple_query(&hyp_sql).await.is_ok() {
-                    hypotheses_distilled += 1;
-                }
+            if crate::temporal_causal_hypothesis_links::persist_causal_hypothesis_with_link(
+                &mut client,
+                &keys[i].0,
+                &verdict,
+                grade_slug(verdict.grade),
+                now_iso,
+            )
+            .await
+            .is_some()
+            {
+                hypotheses_distilled += 1;
             }
         }
     }

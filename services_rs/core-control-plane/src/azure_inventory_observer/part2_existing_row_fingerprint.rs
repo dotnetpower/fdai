@@ -159,7 +159,7 @@ impl AzureInventoryObserverState {
             },
         };
 
-        let _recent_changes = query_arg_paginated(
+        let recent_changes = query_arg_paginated(
             &arm_base,
             token,
             &subscriptions,
@@ -173,7 +173,7 @@ impl AzureInventoryObserverState {
         all_rows.extend(resources.rows);
         all_rows.extend(role_assignments.rows);
 
-        persist_observed_rows(
+        let mut report = persist_observed_rows(
             &self.config,
             SyncLane::ArgDeep,
             &subscriptions,
@@ -189,7 +189,27 @@ impl AzureInventoryObserverState {
             },
             seed,
         )
-        .await
+        .await?;
+        if let (Some(delta), Some(dsn)) = (recent_changes, self.config.database_url.as_deref()) {
+            if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
+                let now_iso = format_utc_rfc3339_now();
+                let arg_changed = super::delta_changes::persist_arg_delta_changes(
+                    &pg_cfg,
+                    &delta.rows,
+                    report.cycle_seq,
+                    &now_iso,
+                )
+                .await;
+                for rid in arg_changed {
+                    if report.changed_resource_ids.len() < 64
+                        && !report.changed_resource_ids.contains(&rid)
+                    {
+                        report.changed_resource_ids.push(rid);
+                    }
+                }
+            }
+        }
+        Ok(report)
     }
 }
 
