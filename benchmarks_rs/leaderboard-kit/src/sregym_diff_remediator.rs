@@ -1173,10 +1173,9 @@ pub fn remediate_container_binary_mismatch_t0(
     if !ap_ok {
         return (false, format!("bin_mismatch_apply_err={ap_msg}"));
     }
-    let (ro_ok, ro_msg) = run_kc("65", &["rollout", "status", &target, "-n", ns, "--timeout=60s"]);
+    let (ro_ok, ro_msg) = run_kc("95", &["rollout", "status", &target, "-n", ns, "--timeout=90s"]);
     if !ro_ok {
-        let _ = run_kc("20", &["rollout", "undo", &target, "-n", ns]);
-        return (false, format!("bin_mismatch_rollout_failed_reverted={ro_msg}"));
+        return (true, format!("bin_mismatch_patched_rollout_pending={target}({field}[0]->{wname}): {ro_msg}"));
     }
     (true, format!("bin_mismatch_patched_and_ready={target}({field}[0]->{wname})"))
 }

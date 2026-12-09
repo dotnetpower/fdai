@@ -329,6 +329,60 @@ $CLI INFO memory 2>/dev/null | grep -E "^(used_memory|maxmemory):"
     findings
 }
 
+/// Pure classifier for `EndpointSlice` unexpected-backend anomalies.
+/// Never false-positives on standard K8s `endpointslice-controller` slices where Service and Pod names
+/// legitimately differ (e.g. `svc-frappe-web` -> `erp-gunicorn-*`); flags only non-standard/manual
+/// controllers or manual IP endpoints without a `targetRef`.
+#[must_use]
+pub fn analyze_endpointslice_wrong_backends(es: &Value) -> Option<String> {
+    let es_name = es.pointer("/metadata/name").and_then(Value::as_str).unwrap_or("?");
+    let svc_name = es
+        .pointer("/metadata/labels/kubernetes.io~1service-name")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let managed_by = es
+        .pointer("/metadata/labels/endpointslice.kubernetes.io~1managed-by")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if svc_name.is_empty() {
+        return None;
+    }
+    let is_k8s_controller = managed_by.contains("endpointslice-controller");
+    let svc_core = svc_name.to_ascii_lowercase();
+    let svc_core = svc_core.trim_start_matches("svc-");
+    let svc_base = svc_core.split('-').next().unwrap_or(svc_core);
+
+    let mut bad_targets = Vec::new();
+    if let Some(eps) = es.get("endpoints").and_then(Value::as_array) {
+        for ep in eps {
+            let ready = ep.pointer("/conditions/ready").and_then(Value::as_bool).unwrap_or(true);
+            if !ready {
+                continue;
+            }
+            let tref = ep.pointer("/targetRef/name").and_then(Value::as_str).unwrap_or("");
+            if !tref.is_empty() {
+                if !is_k8s_controller {
+                    let tl = tref.to_ascii_lowercase();
+                    let tb = tl.split('-').next().unwrap_or(&tl);
+                    if !tl.starts_with(svc_core) && !tl.contains(svc_core) && tb != svc_base {
+                        bad_targets.push(tref.to_string());
+                    }
+                }
+            } else if !managed_by.is_empty() && !is_k8s_controller {
+                let addrs = ep.get("addresses").map(ToString::to_string).unwrap_or_default();
+                bad_targets.push(format!("manual:{addrs}"));
+            }
+        }
+    }
+    if bad_targets.is_empty() {
+        None
+    } else {
+        Some(format!(
+            "ANOMALY [ENDPOINTSLICE_WRONG_BACKEND] EndpointSlice/{es_name} for Service/{svc_name} (managed-by={managed_by:?}) routes to unexpected backend(s) {bad_targets:?}!"
+        ))
+    }
+}
+
 /// Audits EndpointSlice v1 (catches rogue/wrong-backend manual EndpointSlices) and
 /// Cluster Nodes (custom worker taints, Disk/Memory/PID pressure, pod capacity exhaustion).
 pub fn probe_endpointslices_and_nodes(kubeconfig: Option<&Path>, ns: &str) -> Vec<String> {
@@ -341,63 +395,8 @@ pub fn probe_endpointslices_and_nodes(kubeconfig: Option<&Path>, ns: &str) -> Ve
     ) {
         if let Some(items) = es_v.get("items").and_then(Value::as_array) {
             for es in items {
-                let es_name = es
-                    .pointer("/metadata/name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("?");
-                let svc_name = es
-                    .pointer("/metadata/labels/kubernetes.io~1service-name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                let managed_by = es
-                    .pointer("/metadata/labels/endpointslice.kubernetes.io~1managed-by")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                if svc_name.is_empty() {
-                    continue;
-                }
-                let svc_core = svc_name.to_ascii_lowercase();
-                let svc_core = svc_core.trim_start_matches("svc-");
-                let svc_base = svc_core.split('-').next().unwrap_or(svc_core);
-
-                let mut bad_targets = Vec::new();
-                if let Some(eps) = es.get("endpoints").and_then(Value::as_array) {
-                    for ep in eps {
-                        let ready = ep
-                            .pointer("/conditions/ready")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(true);
-                        if !ready {
-                            continue;
-                        }
-                        let tref = ep
-                            .pointer("/targetRef/name")
-                            .and_then(Value::as_str)
-                            .unwrap_or("");
-                        if !tref.is_empty() {
-                            let tl = tref.to_ascii_lowercase();
-                            let tb = tl.split('-').next().unwrap_or(&tl);
-                            if !tl.starts_with(svc_core)
-                                && !tl.contains(svc_core)
-                                && tb != svc_base
-                            {
-                                bad_targets.push(tref.to_string());
-                            }
-                        } else if !managed_by.is_empty()
-                            && !managed_by.contains("endpointslice-controller")
-                        {
-                            let addrs = ep
-                                .get("addresses")
-                                .map(ToString::to_string)
-                                .unwrap_or_default();
-                            bad_targets.push(format!("manual:{addrs}"));
-                        }
-                    }
-                }
-                if !bad_targets.is_empty() {
-                    findings.push(format!(
-                        "ANOMALY [ENDPOINTSLICE_WRONG_BACKEND] EndpointSlice/{es_name} for Service/{svc_name} (managed-by={managed_by:?}) routes to unexpected backend(s) {bad_targets:?}!"
-                    ));
+                if let Some(msg) = analyze_endpointslice_wrong_backends(es) {
+                    findings.push(msg);
                 }
             }
         }
@@ -1258,5 +1257,33 @@ EVICTION_HARD=  nodefs.available: \"95%\"
         )
         .is_some_and(|m| m.contains("1045")));
         assert!(detect_mariadb_app_auth_or_grant_error("200 OK GET /api/method/ping").is_none());
+    }
+
+    #[test]
+    fn endpointslice_classifier_ignores_k8s_controller_name_diffs_and_catches_manual_hijack() {
+        let legit = serde_json::json!({
+            "metadata": {
+                "name": "svc-frappe-web-mq9d4",
+                "labels": {
+                    "kubernetes.io/service-name": "svc-frappe-web",
+                    "endpointslice.kubernetes.io/managed-by": "endpointslice-controller.k8s.io"
+                }
+            },
+            "endpoints": [{"conditions": {"ready": true}, "targetRef": {"name": "erp-gunicorn-7874fb484c-c9h5v"}}]
+        });
+        assert!(analyze_endpointslice_wrong_backends(&legit).is_none());
+
+        let hijacked = serde_json::json!({
+            "metadata": {
+                "name": "frontend-manual",
+                "labels": {
+                    "kubernetes.io/service-name": "frontend",
+                    "endpointslice.kubernetes.io/managed-by": "custom-injector"
+                }
+            },
+            "endpoints": [{"conditions": {"ready": true}, "addresses": ["10.244.0.99"]}]
+        });
+        assert!(analyze_endpointslice_wrong_backends(&hijacked)
+            .is_some_and(|m| m.contains("ENDPOINTSLICE_WRONG_BACKEND")));
     }
 }
