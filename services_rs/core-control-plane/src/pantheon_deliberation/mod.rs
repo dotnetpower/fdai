@@ -68,6 +68,10 @@ mod part5_detect_situational_trigger;
 pub use part5_detect_situational_trigger::{evaluate_deliberation_hot_guard};
 #[allow(unused_imports)]
 use part5_detect_situational_trigger::{detect_situational_trigger, row_to_session_summary, col_str, col_i64, short_resource_label, current_unix_ms, current_local_parts};
+mod empirical_causal_tool;
+pub use empirical_causal_tool::{
+    EmpiricalCausalEdgeInput, run_causal_do_and_counterfactual_kernel_empirical,
+};
 mod continual_rl_bridge;
 #[allow(unused_imports)]
 pub use continual_rl_bridge::{

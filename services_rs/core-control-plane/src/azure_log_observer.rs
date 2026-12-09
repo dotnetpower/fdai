@@ -433,6 +433,32 @@ impl AzureLogObserverState {
                         entry.0 = entry.0.saturating_add(trows);
                         entry.1 = entry.1.saturating_add(terrs);
                     }
+                    // Wave 2: Resource-scoped error burst distillation into azure_telemetry_series
+                    if errs > 0 {
+                        let scoped_body = json!({
+                            "query": crate::azure_log_observer_telemetry::build_resource_scoped_log_error_kql(),
+                            "timespan": "PT30M"
+                        }).to_string();
+                        if let Ok(scoped_val) = http_json_request(Method::POST, &url, &token, Some(scoped_body)).await {
+                            let scoped_rows = crate::azure_log_observer_telemetry::parse_resource_scoped_log_errors(&scoped_val);
+                            if !scoped_rows.is_empty() {
+                                if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
+                                    if let Ok(mut c) = PgWireClient::connect(&pg_cfg).await {
+                                        let ws_hash = &sha256_hex(ws_id.as_bytes())[..12];
+                                        let ts_now = format_utc_rfc3339_now();
+                                        for (rid, tname, tot, e_cnt) in scoped_rows {
+                                            let rate = if tot > 0 { (e_cnt as f64) / (tot as f64) } else { 1.0 };
+                                            crate::azure_log_observer_telemetry::persist_telemetry_series_point(
+                                                &mut c, &format!("scope-log-{ws_hash}"), &rid, "observability.log-resource",
+                                                &format!("resource_log_error_rate_{tname}"), &ts_now, rate, "warning", None,
+                                            ).await;
+                                        }
+                                        let _ = c.terminate().await;
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 Err(err) => {
                     any_partial = true;

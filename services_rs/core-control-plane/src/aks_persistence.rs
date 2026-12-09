@@ -1,14 +1,18 @@
 //! Pure-Rust AKS Outbound Connector PostgreSQL Persistence Bridge (`aks_persistence`).
 //!
-//! Eliminates the in-memory-only silo in `aks_outbound_connector` by providing injection-safe
-//! SQL builders and async persistence helpers for `kubernetes_lifecycle_observation` and
-//! `ontology_resource` / `ontology_link` (`kubernetes_scheduled_on`).
+//! Eliminates the in-memory-only silo in `aks_outbound_connector` by persisting directly into:
+//! 1. `kubernetes_lifecycle_cursor` (satisfying foreign-key & time-order invariants)
+//! 2. `kubernetes_lifecycle_observation` (enforcing `sha256:<64-hex>` observation_id,
+//!    canonical `action IN ('added','modified','deleted')`, and `recorded_at >= occurred_at`)
+//! 3. `ontology_resource` (`Workload`) + `ontology_link` (`kubernetes_scheduled_on`)
 
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
+use fdai_http_runtime::ring::digest::{digest, SHA256};
 use fdai_http_runtime::serde_json::json;
+use std::fmt::Write as _;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct K8sLifecycleObservationRecord {
@@ -22,44 +26,114 @@ pub struct K8sLifecycleObservationRecord {
     pub payload_json: String,
 }
 
+fn sha256_prefixed(seed: &str) -> String {
+    let d = digest(&SHA256, seed.as_bytes());
+    let mut out = String::with_capacity(71);
+    out.push_str("sha256:");
+    for b in d.as_ref() {
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn normalize_k8s_action(event_kind: &str) -> &'static str {
+    let low = event_kind.to_ascii_lowercase();
+    if low.contains("delete") || low.contains("evict") || low.contains("terminat") {
+        "deleted"
+    } else if low.contains("create") || low.contains("add") || low.contains("schedul") {
+        "added"
+    } else {
+        "modified"
+    }
+}
+
 pub fn build_upsert_k8s_lifecycle_sql(
     rec: &K8sLifecycleObservationRecord,
 ) -> Result<String, &'static str> {
+    let ts_tr = rec.observed_at_iso.trim();
     if rec.observation_id.trim().is_empty()
         || rec.observation_id.len() > 256
         || rec.cluster_ref.trim().is_empty()
         || rec.cluster_ref.len() > 256
         || rec.workload_ref.trim().is_empty()
         || rec.workload_ref.len() > 512
+        || ts_tr.len() < 19
+        || ts_tr.len() > 40
+        || ts_tr.as_bytes()[4] != b'-'
+        || ts_tr.as_bytes()[7] != b'-'
+        || ts_tr.chars().any(|c| c.is_control() || matches!(c, '\'' | ';' | '\\'))
     {
-        return Err("invalid k8s lifecycle observation identifiers");
+        return Err("invalid k8s lifecycle observation identifiers or timestamp");
     }
+    let obs_sha = sha256_prefixed(&format!(
+        "{}|{}|{}|{}",
+        rec.cluster_ref.trim(),
+        rec.observation_id.trim(),
+        rec.workload_ref.trim(),
+        rec.observed_at_iso.trim()
+    ));
+    let ev_ref: String = format!("k8s-ev:{}:{}", rec.cluster_ref.trim(), rec.observation_id.trim())
+        .chars()
+        .take(500)
+        .collect();
     let id_q = pg_quote_literal(rec.observation_id.trim());
+    let obs_sha_q = pg_quote_literal(&obs_sha);
+    let ev_ref_q = pg_quote_literal(&ev_ref);
     let cluster_q = pg_quote_literal(rec.cluster_ref.trim());
     let wl_q = pg_quote_literal(rec.workload_ref.trim());
-    let node_q = pg_quote_literal(rec.node_ref.trim());
-    let kind_q = pg_quote_literal(rec.event_kind.trim());
-    let ns_q = pg_quote_literal(rec.namespace.trim());
+    let node_q = pg_quote_literal(if rec.node_ref.trim().is_empty() {
+        "unknown-node"
+    } else {
+        rec.node_ref.trim()
+    });
+    let kind_clean = if rec.event_kind.trim().is_empty() {
+        "LifecycleEvent"
+    } else {
+        rec.event_kind.trim()
+    };
+    let kind_q = pg_quote_literal(kind_clean);
+    let action_q = pg_quote_literal(normalize_k8s_action(kind_clean));
+    let ns_sql = if rec.namespace.trim().is_empty() {
+        String::from("NULL")
+    } else {
+        pg_quote_literal(rec.namespace.trim())
+    };
     let ts_q = pg_quote_literal(rec.observed_at_iso.trim());
     let props = json!({
         "cluster_ref": rec.cluster_ref,
         "namespace": rec.namespace,
         "workload_ref": rec.workload_ref,
         "node_ref": rec.node_ref,
-        "event_kind": rec.event_kind,
+        "event_kind": kind_clean,
         "observed_at": rec.observed_at_iso,
         "raw": rec.payload_json,
     });
     let props_q = pg_quote_literal(&props.to_string());
     Ok(format!(
-        "INSERT INTO ontology_resource (id, object_type, properties, created_at, updated_at) \
+        "INSERT INTO kubernetes_lifecycle_cursor (\
+             cluster_ref, sequence, coverage_started_at, coverage_through_at, retention_floor_at, updated_at\
+         ) VALUES (\
+             {cluster_q}, 1, LEAST({ts_q}::timestamptz, NOW()), LEAST({ts_q}::timestamptz, NOW()), LEAST({ts_q}::timestamptz, NOW()), NOW()\
+         ) ON CONFLICT (cluster_ref) DO UPDATE SET \
+             sequence = kubernetes_lifecycle_cursor.sequence + 1, \
+             coverage_through_at = GREATEST(kubernetes_lifecycle_cursor.coverage_through_at, LEAST({ts_q}::timestamptz, NOW())), \
+             updated_at = NOW(); \
+         INSERT INTO kubernetes_lifecycle_observation (\
+             observation_id, cluster_ref, event_uid, object_uid, object_kind, namespace, owner_uid, \
+             reason, event_type, lifecycle_kind, action, occurred_at, recorded_at, source_revision, \
+             occurrence_count, evidence_ref\
+         ) VALUES (\
+             {obs_sha_q}, {cluster_q}, {id_q}, {wl_q}, 'Workload', {ns_sql}, {node_q}, \
+             {kind_q}, 'Normal', {kind_q}, {action_q}, LEAST({ts_q}::timestamptz, NOW()), NOW(), 'outbound-connector-v1', \
+             1, {ev_ref_q}\
+         ) ON CONFLICT DO NOTHING; \
+         INSERT INTO ontology_resource (id, object_type, properties, created_at, updated_at) \
          VALUES ({wl_q}, 'Workload', {props_q}::jsonb, NOW(), NOW()) \
          ON CONFLICT (id) DO UPDATE SET properties = EXCLUDED.properties, updated_at = NOW(); \
-         INSERT INTO state_kv (key, value, updated_at) \
-         VALUES ('k8s:lifecycle:' || {id_q}, jsonb_build_object(\
-             'cluster_ref', {cluster_q}, 'namespace', {ns_q}, 'workload_ref', {wl_q}, \
-             'node_ref', {node_q}, 'event_kind', {kind_q}, 'observed_at', {ts_q}\
-         ), NOW()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW();"
+         INSERT INTO ontology_link (link_type, from_id, to_id, properties) \
+         SELECT 'kubernetes_scheduled_on', {wl_q}, r.id, '{{}}'::jsonb \
+         FROM ontology_resource r WHERE r.id = {node_q} \
+         ON CONFLICT (from_id, link_type, to_id) DO NOTHING;"
     ))
 }
 
@@ -90,7 +164,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn k8s_lifecycle_sql_projects_workload_and_state_record() {
+    fn k8s_lifecycle_sql_satisfies_cursor_observation_and_ontology_link_constraints() {
         let sql = build_upsert_k8s_lifecycle_sql(&K8sLifecycleObservationRecord {
             observation_id: String::from("obs-k8s-1"),
             cluster_ref: String::from("aks-prod-01"),
@@ -102,8 +176,11 @@ mod tests {
             payload_json: String::from("{}"),
         })
         .unwrap();
+        assert!(sql.contains("INSERT INTO kubernetes_lifecycle_cursor"));
+        assert!(sql.contains("INSERT INTO kubernetes_lifecycle_observation"));
+        assert!(sql.contains("'sha256:"));
+        assert!(sql.contains("'modified'"));
         assert!(sql.contains("INSERT INTO ontology_resource"));
-        assert!(sql.contains("'Workload'"));
-        assert!(sql.contains("k8s:lifecycle:"));
+        assert!(sql.contains("'kubernetes_scheduled_on'"));
     }
 }

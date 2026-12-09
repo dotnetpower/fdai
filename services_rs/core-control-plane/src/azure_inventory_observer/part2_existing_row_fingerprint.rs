@@ -159,6 +159,14 @@ impl AzureInventoryObserverState {
             },
         };
 
+        let _recent_changes = query_arg_paginated(
+            &arm_base,
+            token,
+            &subscriptions,
+            RESOURCE_CHANGES_DELTA_KQL,
+        )
+        .await
+        .ok();
         let mut all_rows =
             Vec::with_capacity(containers.rows.len() + resources.rows.len() + role_assignments.rows.len());
         all_rows.extend(containers.rows);

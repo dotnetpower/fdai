@@ -24,6 +24,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 
+mod empirical_causal_enrichment;
 mod part1_cachedchatsnapshot;
 #[allow(unused_imports)]
 pub use part1_cachedchatsnapshot::{ChatResourceRow, ChatResourceGroupRow, ChatResourceStateRow, ChatChangeSummaryRow, ChatTransitionRow, ChatKnowledgeDocRow, ChatRuleSummaryRow, ChatSecurityPostureRow, ChatLinkRow, ChatIncidentRow, ChatAuditRow, ChatExecutedQuery, ChatCodeSecurityRow, ChatRbacPrincipalRow, ChatRbacIdentityEvidence, ChatDbEvidence, human_object_type_ko, human_location_ko, clean_parens, short_resource_id, display_name_for_entity, is_clean_conversational_or_meta_prompt, is_iam_identity_prompt, is_resource_group_prompt, is_inventory_summary_prompt, is_resource_state_prompt, is_change_or_freshness_prompt, is_governance_rag_prompt, is_rule_prompt, is_security_prompt, fetch_chat_health, human_state_ko, human_vertical_ko, human_severity_ko, human_channel_ko, human_mode_ko, human_actor_ko, human_action_ko, human_rule_ko, human_remediation_ko, extract_incident_target_resource};

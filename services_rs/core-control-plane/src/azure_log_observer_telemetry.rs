@@ -11,7 +11,7 @@ use fdai_http_runtime::pg_adapter::temporal_causal_pg::{
     build_insert_azure_telemetry_point_sql, TelemetrySeriesInsertRecord,
 };
 use fdai_http_runtime::pg_adapter::{PgConnectionConfig, PgWireClient};
-use fdai_http_runtime::serde_json::{self, Value};
+use fdai_http_runtime::serde_json::Value;
 
 pub const MAX_METRIC_TARGETS_PER_CYCLE: usize = 24;
 pub const MAX_METRIC_CONCURRENCY: usize = 8;
@@ -244,6 +244,34 @@ pub async fn load_expanded_metric_targets_from_pg(dsn: &str) -> Vec<ExpandedMetr
     out
 }
 
+/// Parse resource-scoped Log Analytics error rows `(resource_id, table_type, total, errors)`.
+#[must_use]
+pub fn parse_resource_scoped_log_errors(val: &Value) -> Vec<(String, String, u64, u64)> {
+    let mut out = Vec::new();
+    let Some(rows) = val
+        .get("tables")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+        .and_then(|t| t.get("rows"))
+        .and_then(Value::as_array)
+    else {
+        return out;
+    };
+    for row in rows.iter().take(32) {
+        let Some(cols) = row.as_array() else {
+            continue;
+        };
+        let rid = cols.first().and_then(Value::as_str).unwrap_or("").trim();
+        let tname = cols.get(1).and_then(Value::as_str).unwrap_or("LogAnalytics").trim();
+        let tot = cols.get(2).and_then(Value::as_u64).unwrap_or(0);
+        let errs = cols.get(3).and_then(Value::as_u64).unwrap_or(0);
+        if !rid.is_empty() && errs > 0 {
+            out.push((rid.to_ascii_lowercase(), tname.to_string(), tot, errs));
+        }
+    }
+    out
+}
+
 /// Extract safe `nextLink` URL strictly on `https://management.azure.com/` for Activity Log pagination.
 #[must_use]
 pub fn extract_safe_arm_next_link(val: &Value, arm_base: &str) -> Option<String> {
@@ -294,8 +322,8 @@ mod tests {
 
     #[test]
     fn safe_next_link_blocks_off_origin_ssrf() {
-        let ok = serde_json::json!({"nextLink": "https://management.azure.com/subscriptions/s1?skiptoken=abc"});
-        let bad = serde_json::json!({"nextLink": "http://169.254.169.254/metadata/instance"});
+        let ok = fdai_http_runtime::serde_json::json!({"nextLink": "https://management.azure.com/subscriptions/s1?skiptoken=abc"});
+        let bad = fdai_http_runtime::serde_json::json!({"nextLink": "http://169.254.169.254/metadata/instance"});
         assert!(extract_safe_arm_next_link(&ok, "https://management.azure.com").is_some());
         assert!(extract_safe_arm_next_link(&bad, "https://management.azure.com").is_none());
     }

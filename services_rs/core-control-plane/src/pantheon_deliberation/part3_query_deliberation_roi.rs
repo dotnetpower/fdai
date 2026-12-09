@@ -560,27 +560,10 @@ pub async fn execute_research_tool(
         } else {
             pg_quote_literal(&format!("%{}%", escape_sql_like_literal(&arg)))
         };
-        let topo_sql = if like_lit.is_empty() {
-            "SELECT COALESCE(source_ref,''), COALESCE(relation_type,'depends_on'), COALESCE(target_ref,'') \
-             FROM ontology_topology_bitemporal WHERE valid_to IS NULL ORDER BY recorded_at DESC NULLS LAST LIMIT 24"
-                .to_string()
-        } else {
-            format!(
-                "SELECT COALESCE(source_ref,''), COALESCE(relation_type,'depends_on'), COALESCE(target_ref,'') \
-                 FROM ontology_topology_bitemporal WHERE valid_to IS NULL \
-                   AND (COALESCE(source_ref,'') ILIKE {like_lit} ESCAPE '\\' OR COALESCE(target_ref,'') ILIKE {like_lit} ESCAPE '\\') \
-                 ORDER BY recorded_at DESC NULLS LAST LIMIT 24"
-            )
-        };
-        let mut edges_raw: Vec<(String, String, String)> = Vec::new();
-        if let Ok(Ok(res)) = tokio::time::timeout(Duration::from_secs(2), client.simple_query(&topo_sql)).await {
-            for row in res.rows {
-                edges_raw.push((col_str(&row, 0), col_str(&row, 1), col_str(&row, 2)));
-            }
-        }
+        let edges_emp = super::empirical_causal_tool::query_empirical_causal_edges(client, &like_lit).await;
         let is_cf = clean_tool == "query_counterfactual_blast_radius";
         let (row_count, summary_ko, summary_en, samples) =
-            run_causal_do_and_counterfactual_kernel(&arg, &edges_raw, is_cf);
+            super::empirical_causal_tool::run_causal_do_and_counterfactual_kernel_empirical(&arg, &edges_emp, is_cf);
         return ResearchToolResult {
             tool: String::from(clean_tool),
             arg,

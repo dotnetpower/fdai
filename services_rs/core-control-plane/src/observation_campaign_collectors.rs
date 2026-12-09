@@ -169,7 +169,7 @@ impl ObservationCampaignCollectorsState {
         let token_res = acquire_arm_token().await;
         let primary_sub = self.subscriptions.first().cloned();
 
-        let (rh, sh, cost, rec, net, guest) = tokio::join!(
+        let (rh, sh, (cost, daily_cost_usd), rec, net, guest) = tokio::join!(
             probe_resource_health(primary_sub.as_deref(), token_res.as_deref().ok(), &now_iso),
             probe_service_health(primary_sub.as_deref(), token_res.as_deref().ok(), &now_iso),
             probe_cost_management(primary_sub.as_deref(), token_res.as_deref().ok(), &now_iso),
@@ -216,6 +216,20 @@ impl ObservationCampaignCollectorsState {
                         )
                         .await;
                     }
+                }
+                if let Some(cost_val) = daily_cost_usd.filter(|v| v.is_finite() && *v >= 0.0) {
+                    persist_telemetry_series_point(
+                        &mut client,
+                        &scope,
+                        &format!("{scope}/cost/daily-actual"),
+                        "finops.cost",
+                        "cost_daily_actual_usd",
+                        &now_iso,
+                        cost_val,
+                        "ok",
+                        None,
+                    )
+                    .await;
                 }
                 let _ = client.terminate().await;
             }
@@ -446,9 +460,9 @@ async fn probe_cost_management(
     sub_id: Option<&str>,
     token: Option<&str>,
     now_iso: &str,
-) -> DomainCollectorOutcome {
+) -> (DomainCollectorOutcome, Option<f64>) {
     let (Some(sub), Some(tok)) = (sub_id, token) else {
-        return unconfigured_outcome("cost", "cost", "Njord", now_iso, "cost_management_reader_missing");
+        return (unconfigured_outcome("cost", "cost", "Njord", now_iso, "cost_management_reader_missing"), None);
     };
     let started = Instant::now();
     let url = format!("{ARM_BASE_URL}/subscriptions/{sub}/providers/Microsoft.CostManagement/query?api-version=2023-11-01");
@@ -463,28 +477,40 @@ async fn probe_cost_management(
     .to_string();
     match arm_request_json(Method::POST, &url, tok, Some(body)).await {
         Ok(val) => {
-            let rows = val
+            let rows_slice = val
                 .pointer("/properties/rows")
                 .and_then(Value::as_array)
-                .map_or(0_u64, |a| a.len() as u64);
-            DomainCollectorOutcome {
-                source_id: String::from("cost"),
-                domain: String::from("cost"),
-                owner_agent: String::from("Njord"),
-                status: String::from("healthy"),
-                coverage: String::from("ready"),
-                freshness: String::from("fresh"),
-                items_observed: rows,
-                degraded_items: 0,
-                duration_ms: started.elapsed().as_millis() as u64,
-                observed_at: now_iso.to_string(),
-                error: None,
-            }
+                .map_or(&[][..], Vec::as_slice);
+            let latest_daily_cost = rows_slice
+                .last()
+                .and_then(Value::as_array)
+                .and_then(|r| r.first())
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite() && *v >= 0.0);
+            (
+                DomainCollectorOutcome {
+                    source_id: String::from("cost"),
+                    domain: String::from("cost"),
+                    owner_agent: String::from("Njord"),
+                    status: String::from("healthy"),
+                    coverage: String::from("ready"),
+                    freshness: String::from("fresh"),
+                    items_observed: rows_slice.len() as u64,
+                    degraded_items: 0,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    observed_at: now_iso.to_string(),
+                    error: None,
+                },
+                latest_daily_cost,
+            )
         }
-        Err(err) => DomainCollectorOutcome {
-            duration_ms: started.elapsed().as_millis() as u64,
-            ..unconfigured_outcome("cost", "cost", "Njord", now_iso, &err)
-        },
+        Err(err) => (
+            DomainCollectorOutcome {
+                duration_ms: started.elapsed().as_millis() as u64,
+                ..unconfigured_outcome("cost", "cost", "Njord", now_iso, &err)
+            },
+            None,
+        ),
     }
 }
 

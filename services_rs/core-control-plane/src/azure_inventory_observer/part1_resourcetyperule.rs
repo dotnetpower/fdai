@@ -45,7 +45,6 @@ pub(super) const AUTHORIZATION_RESOURCES_KQL: &str = concat!(
     "| project id, name, type, subscriptionId, resourceGroup, properties"
 );
 
-#[allow(dead_code)]
 pub const RESOURCE_CHANGES_DELTA_KQL: &str = concat!(
     "resourcechanges ",
     "| extend changeTime = todatetime(properties.changeAttributes.timestamp), ",

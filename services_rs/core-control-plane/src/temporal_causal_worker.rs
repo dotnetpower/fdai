@@ -67,6 +67,8 @@ pub struct TemporalCausalWorkerSnapshot {
     pub total_cycles: u64,
     pub causal_edges_evaluated: usize,
     pub causal_edges_persisted: usize,
+    pub causal_hypotheses_distilled: usize,
+    pub backdoor_confounders_checked: usize,
     pub preventive_gaps_persisted: usize,
     pub tickets_settled: usize,
     pub last_two_layer_rca_abstained: bool,
@@ -183,11 +185,14 @@ impl TemporalCausalWorkerState {
         let now_iso = format_utc_rfc3339_now();
         let now_ms = current_unix_ms();
 
-        let (evaluated, persisted_edges, persisted_gaps, settled_tickets, rca_abstained, err_opt) =
-            match PgConnectionConfig::from_dsn(dsn) {
-                Ok(cfg) => run_worker_pass(&cfg, &now_iso, now_ms).await,
-                Err(err) => (0, 0, 0, 0, true, Some(err)),
-            };
+        let pass = match PgConnectionConfig::from_dsn(dsn) {
+            Ok(cfg) => run_worker_pass(&cfg, &now_iso, now_ms).await,
+            Err(err) => WorkerPassStats {
+                rca_abstained: true,
+                err_opt: Some(err),
+                ..WorkerPassStats::default()
+            },
+        };
 
         let mut s = self.snapshot.write().await;
         s.running = false;
@@ -196,28 +201,50 @@ impl TemporalCausalWorkerState {
         s.phenomenal_consciousness_proven = false;
         s.last_run_at = Some(now_iso);
         s.total_cycles = s.total_cycles.saturating_add(1);
-        s.causal_edges_evaluated = evaluated;
-        s.causal_edges_persisted = persisted_edges;
-        s.preventive_gaps_persisted = persisted_gaps;
-        s.tickets_settled = settled_tickets;
-        s.last_two_layer_rca_abstained = rca_abstained;
-        s.last_error = err_opt;
+        s.causal_edges_evaluated = pass.evaluated;
+        s.causal_edges_persisted = pass.persisted_edges;
+        s.causal_hypotheses_distilled = pass.hypotheses_distilled;
+        s.backdoor_confounders_checked = pass.confounders_checked;
+        s.preventive_gaps_persisted = pass.persisted_gaps;
+        s.tickets_settled = pass.settled_tickets;
+        s.last_two_layer_rca_abstained = pass.rca_abstained;
+        s.last_error = pass.err_opt;
         s.clone()
     }
+}
+
+#[derive(Default)]
+struct WorkerPassStats {
+    evaluated: usize,
+    persisted_edges: usize,
+    hypotheses_distilled: usize,
+    confounders_checked: usize,
+    persisted_gaps: usize,
+    settled_tickets: usize,
+    rca_abstained: bool,
+    err_opt: Option<String>,
 }
 
 async fn run_worker_pass(
     cfg: &PgConnectionConfig,
     now_iso: &str,
     now_ms: u64,
-) -> (usize, usize, usize, usize, bool, Option<String>) {
+) -> WorkerPassStats {
     let mut client = match PgWireClient::connect(cfg).await {
         Ok(c) => c,
-        Err(err) => return (0, 0, 0, 0, true, Some(err)),
+        Err(err) => {
+            return WorkerPassStats {
+                rca_abstained: true,
+                err_opt: Some(err),
+                ..WorkerPassStats::default()
+            }
+        }
     };
 
     let mut evaluated = 0usize;
     let mut persisted_edges = 0usize;
+    let mut hypotheses_distilled = 0usize;
+    let mut confounders_checked = 0usize;
     let mut series_by_concept: BTreeMap<(String, String), Vec<TelemetryPoint>> = BTreeMap::new();
     let tel_sql = "SELECT subscription_id, metric_or_change_concept, \
                           (EXTRACT(EPOCH FROM valid_at) * 1000)::bigint, value \
@@ -241,6 +268,24 @@ async fn run_worker_pass(
         }
     }
 
+    // Load live bitemporal topology to discover true Pearl backdoor confounders
+    let mut live_topo_graph = build_azure_failure_ontology_graph();
+    let topo_sql = "SELECT source_ref, target_ref, weight \
+                    FROM ontology_topology_bitemporal \
+                    WHERE valid_to IS NULL ORDER BY recorded_at DESC LIMIT 256";
+    if let Ok(tqr) = client.simple_query(topo_sql).await {
+        for r in &tqr.rows {
+            let s = r.first().and_then(|c| c.as_deref()).unwrap_or("").trim();
+            let t = r.get(1).and_then(|c| c.as_deref()).unwrap_or("").trim();
+            let w = r.get(2).and_then(|c| c.as_deref()).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.7);
+            let sn = s.rsplit('/').next().unwrap_or(s);
+            let tn = t.rsplit('/').next().unwrap_or(t);
+            if !sn.is_empty() && !tn.is_empty() && sn != tn && w.is_finite() {
+                live_topo_graph.add_edge(sn, tn, w.clamp(-10.0, 10.0), &[]);
+            }
+        }
+    }
+
     let base_graph = build_azure_failure_ontology_graph();
     let cutoff_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
     let keys: Vec<(String, String)> = series_by_concept.keys().cloned().collect();
@@ -260,12 +305,30 @@ async fn run_worker_pass(
             if cause_s.points.len() < 8 || effect_s.points.len() < 8 {
                 continue;
             }
-            let mut g = CausalGraph::default();
+            let mut g = live_topo_graph.clone();
             g.add_edge(&cause_s.concept, &effect_s.concept, 0.7, &[]);
+            let backdoor_names = g.find_backdoor_adjustment_set(&cause_s.concept, &effect_s.concept);
+            let sibling_confs: Vec<MetricTimeSeries> = keys
+                .iter()
+                .enumerate()
+                .filter(|(k, (sub, con))| {
+                    *k != i
+                        && *k != j
+                        && sub == &keys[i].0
+                        && series_by_concept[&(sub.clone(), con.clone())].len() >= 8
+                        && (backdoor_names.is_empty() || backdoor_names.iter().any(|b| b == con))
+                })
+                .take(3)
+                .map(|(_, (sub, con))| MetricTimeSeries {
+                    concept: con.clone(),
+                    points: series_by_concept[&(sub.clone(), con.clone())].clone(),
+                })
+                .collect();
+            confounders_checked = confounders_checked.saturating_add(sibling_confs.len());
             let verdict = infer_temporal_causal_verdict(
                 &cause_s,
                 &effect_s,
-                &[],
+                &sibling_confs,
                 &g,
                 cutoff_ms,
                 300_000,
@@ -274,9 +337,9 @@ async fn run_worker_pass(
             evaluated += 1;
             let rec = CausalEdgeEvidenceRecord {
                 subscription_id: keys[i].0.clone(),
-                cause_concept: verdict.cause_concept,
+                cause_concept: verdict.cause_concept.clone(),
                 relation_type: String::from("temporal_causes"),
-                effect_concept: verdict.effect_concept,
+                effect_concept: verdict.effect_concept.clone(),
                 evidence_grade: String::from(grade_slug(verdict.grade)),
                 optimal_lag_seconds: i64::try_from(verdict.optimal_lag_steps.saturating_mul(300)).unwrap_or(0),
                 granger_r2_gain: verdict.forward_granger_r2_gain.clamp(0.0, 1.0),
@@ -291,6 +354,41 @@ async fn run_worker_pass(
             if let Ok(sql) = build_upsert_causal_edge_evidence_sql(&rec) {
                 if client.simple_query(&sql).await.is_ok() {
                     persisted_edges += 1;
+                }
+            }
+            // Distill verified temporal-causal discoveries into first-class CausalHypothesis ontology nodes
+            if matches!(
+                verdict.grade,
+                CausalEvidenceGrade::TemporalGrangerSupported
+                    | CausalEvidenceGrade::QuasiExperimental
+                    | CausalEvidenceGrade::InterventionalVerified
+            ) {
+                let hyp_id = format!(
+                    "hyp:causal:{}:{}:{}",
+                    keys[i].0.chars().take(24).collect::<String>(),
+                    verdict.cause_concept.chars().take(40).collect::<String>(),
+                    verdict.effect_concept.chars().take(40).collect::<String>(),
+                );
+                let hyp_props = json!({
+                    "name": format!("{} -> {}", verdict.cause_concept, verdict.effect_concept),
+                    "cause_concept": verdict.cause_concept,
+                    "effect_concept": verdict.effect_concept,
+                    "evidence_grade": grade_slug(verdict.grade),
+                    "granger_r2_gain": verdict.forward_granger_r2_gain,
+                    "optimal_lag_steps": verdict.optimal_lag_steps,
+                    "confounder_controlled": !verdict.confounder_blocked,
+                    "evidence_cutoff": now_iso,
+                    "execution_authority": false,
+                });
+                let hid_q = fdai_http_runtime::pg_adapter::pg_quote_literal(&hyp_id);
+                let hprops_q = fdai_http_runtime::pg_adapter::pg_quote_literal(&hyp_props.to_string());
+                let hyp_sql = format!(
+                    "INSERT INTO ontology_resource (id, object_type, properties, created_at, updated_at) \
+                     VALUES ({hid_q}, 'CausalHypothesis', {hprops_q}::jsonb, NOW(), NOW()) \
+                     ON CONFLICT (id) DO UPDATE SET properties = EXCLUDED.properties, updated_at = NOW()"
+                );
+                if client.simple_query(&hyp_sql).await.is_ok() {
+                    hypotheses_distilled += 1;
                 }
             }
         }
@@ -393,7 +491,16 @@ async fn run_worker_pass(
     let settled_tickets = settle_open_tickets_from_pg(&mut client, now_ms).await;
 
     let _ = client.terminate().await;
-    (evaluated, persisted_edges, persisted_gaps, settled_tickets, rca_abstained, None)
+    WorkerPassStats {
+        evaluated,
+        persisted_edges,
+        hypotheses_distilled,
+        confounders_checked,
+        persisted_gaps,
+        settled_tickets,
+        rca_abstained,
+        err_opt: None,
+    }
 }
 
 async fn settle_open_tickets_from_pg(client: &mut PgWireClient, now_ms: u64) -> usize {
@@ -427,23 +534,51 @@ async fn settle_open_tickets_from_pg(client: &mut PgWireClient, now_ms: u64) -> 
             continue;
         }
         let scope_q = fdai_http_runtime::pg_adapter::pg_quote_literal(scope);
-        let obs_sql = format!(
-            "SELECT value FROM azure_telemetry_series \
-             WHERE resource_id = {scope_q} \
-               AND (EXTRACT(EPOCH FROM valid_at) * 1000)::bigint >= {reg_ms} \
-             ORDER BY valid_at DESC LIMIT 1"
+        let escaped_scope: String = scope
+            .chars()
+            .flat_map(|c| match c {
+                '\\' | '%' | '_' => vec!['\\', c],
+                other => vec![other],
+            })
+            .collect();
+        let scope_like = fdai_http_runtime::pg_adapter::pg_quote_literal(&format!("%{escaped_scope}%"));
+        // 1st priority: independent_effect_observation table (authoritative post-action verification)
+        let ieo_sql = format!(
+            "SELECT outcome FROM independent_effect_observation \
+             WHERE outcome IN ('verified', 'failed') \
+               AND (observation_id ILIKE {scope_like} ESCAPE '\\' OR receipt::text ILIKE {scope_like} ESCAPE '\\') \
+               AND (EXTRACT(EPOCH FROM recorded_at) * 1000)::bigint >= {reg_ms} \
+             ORDER BY recorded_at DESC LIMIT 1"
         );
-        let Ok(obs_qr) = client.simple_query(&obs_sql).await else {
-            continue;
-        };
-        let Some(after_val) = obs_qr
-            .rows
-            .first()
-            .and_then(|r| r.first())
-            .and_then(|c| c.as_deref())
-            .and_then(|s| s.parse::<f64>().ok())
-            .filter(|v| v.is_finite())
-        else {
+        let mut independent_after: Option<f64> = None;
+        if let Ok(ieo_qr) = client.simple_query(&ieo_sql).await {
+            if let Some(outcome_str) = ieo_qr.rows.first().and_then(|r| r.first()).and_then(|c| c.as_deref()) {
+                independent_after = match outcome_str.trim() {
+                    "verified" => Some(0.0),
+                    "failed" => Some((pred_out + pred_gain).max(0.1) * 1.1),
+                    _ => None,
+                };
+            }
+        }
+        // 2nd priority: live azure_telemetry_series observation after registration timestamp
+        if independent_after.is_none() {
+            let obs_sql = format!(
+                "SELECT value FROM azure_telemetry_series \
+                 WHERE resource_id = {scope_q} \
+                   AND (EXTRACT(EPOCH FROM valid_at) * 1000)::bigint >= {reg_ms} \
+                 ORDER BY valid_at DESC LIMIT 1"
+            );
+            if let Ok(obs_qr) = client.simple_query(&obs_sql).await {
+                independent_after = obs_qr
+                    .rows
+                    .first()
+                    .and_then(|r| r.first())
+                    .and_then(|c| c.as_deref())
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .filter(|v| v.is_finite());
+            }
+        }
+        let Some(after_val) = independent_after else {
             continue;
         };
 

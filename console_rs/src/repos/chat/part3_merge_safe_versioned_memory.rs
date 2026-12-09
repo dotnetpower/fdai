@@ -333,6 +333,13 @@ pub async fn query_multihop_ontology_graph(
         }));
     }
 
+    let node_telemetry = super::empirical_causal_enrichment::enrich_multihop_graph_with_empirical_evidence(
+        db,
+        &nodes,
+        &mut edges,
+    )
+    .await;
+
     json!({
         "available": true,
         "max_hops": hops,
@@ -340,6 +347,8 @@ pub async fn query_multihop_ontology_graph(
         "seed_count": clean_seeds.len(),
         "node_count": nodes.len(),
         "edge_count": edges.len(),
+        "empirical_telemetry_nodes": node_telemetry.len(),
+        "node_telemetry": node_telemetry,
         "edges": edges,
     })
 }
