@@ -145,8 +145,57 @@ pub fn parse_mongodb_failed_auth_principal(logs: &str) -> Option<(String, String
                 }
             }
         }
+        // Priority 4: `not authorized on <target_db> to execute command` (revoked roles on authenticated user)
+        if let Some(npos) = line.find("not authorized on ") {
+            let raw_db = line[npos + "not authorized on ".len()..]
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .split('.')
+                .next()
+                .unwrap_or("")
+                .trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';' | '.' | '}' | '\\'));
+            if is_safe_mongo_identifier(raw_db) {
+                return Some((String::from("admin"), raw_db.to_string()));
+            }
+        }
     }
     None
+}
+
+/// Infers candidate target MongoDB database names (beyond `admin`) from logs and pod naming
+/// (e.g. `not authorized on rate-db`, or pod `mongodb-geo-...` -> `geo-db`).
+#[must_use]
+pub fn infer_mongodb_target_dbs(logs: &str, mongo_pod: &str, auth_db: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut push_db = |cand: &str| {
+        let c = cand.trim();
+        if is_safe_mongo_identifier(c) && !out.iter().any(|x: &String| x == c) {
+            out.push(c.to_string());
+        }
+    };
+    for line in logs.lines().rev() {
+        if let Some(npos) = line.find("not authorized on ") {
+            let raw = line[npos + "not authorized on ".len()..]
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .split('.')
+                .next()
+                .unwrap_or("")
+                .trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';' | '.' | '}' | '\\'));
+            push_db(raw);
+        }
+    }
+    let base = crate::sregym_probes::infer_workload_base_from_pod(mongo_pod);
+    if let Some(svc) = base.strip_prefix("mongodb-").or_else(|| base.strip_prefix("mongo-")) {
+        if is_safe_mongo_identifier(svc) {
+            push_db(&format!("{svc}-db"));
+            push_db(svc);
+        }
+    }
+    push_db(auth_db);
+    out
 }
 
 /// Extracts the configured MongoDB password for `user` from namespace ConfigMaps/Deployments
@@ -203,20 +252,34 @@ pub fn extract_mongodb_password_for_user(manifest_text: &str, user: &str) -> Opt
     None
 }
 
-/// Builds a strictly validated, idempotent MongoDB JS script to grant `readWrite` + `dbAdmin`
-/// on `db_name`. If `pass` is `Some(pw)`, creates the user only when absent (never overwriting
-/// an existing user's password); if `pass` is `None`, grants roles only when the user already exists.
+/// Builds a strictly validated, idempotent MongoDB JS script that manages `user` inside `auth_db`
+/// (e.g. `admin` when authenticating against `--authenticationDatabase admin`) and grants
+/// `readWrite` + `dbAdmin` across every validated `target_dbs` entry.
 #[must_use]
-pub fn build_mongodb_grant_eval_js(
-    db_name: &str,
+pub fn build_mongodb_grant_eval_js_for_dbs(
+    auth_db: &str,
+    target_dbs: &[String],
     user: &str,
     pass: Option<&str>,
 ) -> Option<String> {
-    let db = db_name.trim();
+    let adb = auth_db.trim();
     let u = user.trim();
-    if !is_safe_mongo_identifier(db) || !is_safe_mongo_identifier(u) {
+    if !is_safe_mongo_identifier(adb) || !is_safe_mongo_identifier(u) {
         return None;
     }
+    let mut role_items = Vec::new();
+    let mut seen_dbs = BTreeSet::new();
+    for tdb in target_dbs.iter().map(|s| s.trim()) {
+        if is_safe_mongo_identifier(tdb) && seen_dbs.insert(tdb.to_string()) {
+            role_items.push(format!("{{role:'readWrite', db:'{tdb}'}}"));
+            role_items.push(format!("{{role:'dbAdmin', db:'{tdb}'}}"));
+        }
+    }
+    if seen_dbs.insert(adb.to_string()) {
+        role_items.push(format!("{{role:'readWrite', db:'{adb}'}}"));
+        role_items.push(format!("{{role:'dbAdmin', db:'{adb}'}}"));
+    }
+    let roles_arr = role_items.join(", ");
     let create_branch = match pass {
         Some(raw_pw) => {
             let pw = raw_pw.trim();
@@ -225,21 +288,31 @@ pub fn build_mongodb_grant_eval_js(
             }
             let esc_pw = pw.replace('\\', "\\\\").replace('\'', "\\'");
             format!(
-                "try {{ d.createUser({{user:'{u}', pwd:'{esc_pw}', roles: roles}}); print('GRANT_OK:{u}@{db}'); }} \
-                 catch (e) {{ d.grantRolesToUser('{u}', roles); print('GRANT_OK:{u}@{db}'); }}"
+                "try {{ d.createUser({{user:'{u}', pwd:'{esc_pw}', roles: roles}}); print('GRANT_OK:{u}@{adb}'); }} \
+                 catch (e) {{ d.grantRolesToUser('{u}', roles); print('GRANT_OK:{u}@{adb}'); }}"
             )
         }
-        None => format!("print('MISSING_USER_NO_PASSWORD:{u}@{db}');"),
+        None => format!("print('MISSING_USER_NO_PASSWORD:{u}@{adb}');"),
     };
     Some(format!(
-        "var d = db.getSiblingDB('{db}'); \
-         var roles = [{{role:'readWrite', db:'{db}'}}, {{role:'dbAdmin', db:'{db}'}}]; \
+        "var d = db.getSiblingDB('{adb}'); \
+         var roles = [{roles_arr}]; \
          var existing = d.getUser('{u}'); \
          if (existing) {{ \
            d.grantRolesToUser('{u}', roles); \
-           print('GRANT_OK:{u}@{db}'); \
+           print('GRANT_OK:{u}@{adb}'); \
          }} else {{ {create_branch} }}"
     ))
+}
+
+/// Backward-compatible single-DB helper delegating to `build_mongodb_grant_eval_js_for_dbs`.
+#[must_use]
+pub fn build_mongodb_grant_eval_js(
+    db_name: &str,
+    user: &str,
+    pass: Option<&str>,
+) -> Option<String> {
+    build_mongodb_grant_eval_js_for_dbs(db_name, &[db_name.to_string()], user, pass)
 }
 
 /// Queries live deployment replicas, conditions, AND backing pods' max `restartCount` / container
@@ -379,12 +452,21 @@ pub fn remediate_mongodb_auth_t0(
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();
     let discovered_pw = extract_mongodb_password_for_user(&manifest_blob, &app_user);
-    let Some(eval_js) = build_mongodb_grant_eval_js(&app_db, &app_user, discovered_pw.as_deref())
+    // When `app_user` is `admin` or authenticating on `admin`, manage user in `admin` DB and grant
+    // roles on inferred `<service>-db` target databases (e.g. `rate-db`, `geo-db`).
+    let auth_db = if app_user == "admin" || app_db == "admin" {
+        "admin"
+    } else {
+        app_db.as_str()
+    };
+    let target_dbs = infer_mongodb_target_dbs(&logs, mp, &app_db);
+    let Some(eval_js) =
+        build_mongodb_grant_eval_js_for_dbs(auth_db, &target_dbs, &app_user, discovered_pw.as_deref())
     else {
-        return (false, format!("rejected_mongo_principal={app_user}@{app_db}"));
+        return (false, format!("rejected_mongo_principal={app_user}@{auth_db}"));
     };
     let exec_sh = "CLI=$(command -v mongosh || command -v mongo); [ -n \"$CLI\" ] || exit 1; \
-        for PAIR in \"${MONGO_INITDB_ROOT_USERNAME:-admin}:${MONGO_INITDB_ROOT_PASSWORD:-admin}\" \"admin:admin\" \"root:root\"; do \
+        for PAIR in \"root:root\" \"${MONGO_INITDB_ROOT_USERNAME:-admin}:${MONGO_INITDB_ROOT_PASSWORD:-admin}\" \"admin:admin\"; do \
           U=\"${PAIR%%:*}\"; P=\"${PAIR#*:}\"; \
           OUT=$($CLI --quiet --authenticationDatabase admin -u \"$U\" -p \"$P\" --eval \"$FDAI_MONGO_JS\" 2>&1) && { printf '%s' \"$OUT\"; exit 0; }; \
         done; \
@@ -506,5 +588,20 @@ mod tests {
             Some(String::from("rate_real_pw"))
         );
         assert_eq!(extract_mongodb_password_for_user("unrelated config", "rate_app"), None);
+
+        // Verify `not authorized on rate-db` parsing + cross-DB auth_db='admin' -> target_db='rate-db' grant
+        let na_log = "Command failed: not authorized on rate-db to execute command { count: \"inventory\" }";
+        assert_eq!(
+            parse_mongodb_failed_auth_principal(na_log),
+            Some((String::from("admin"), String::from("rate-db")))
+        );
+        let tdbs = infer_mongodb_target_dbs(na_log, "mongodb-rate-5c644cc9d5-x8b9q", "rate-db");
+        assert!(tdbs.iter().any(|d| d == "rate-db"), "{tdbs:?}");
+        let cross_js = build_mongodb_grant_eval_js_for_dbs("admin", &tdbs, "admin", None);
+        assert!(cross_js.as_deref().is_some_and(|s| {
+            s.contains("getSiblingDB('admin')")
+                && s.contains("{role:'readWrite', db:'rate-db'}")
+                && s.contains("grantRolesToUser('admin'")
+        }));
     }
 }
