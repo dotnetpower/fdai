@@ -385,6 +385,46 @@ pub fn extract_crash_symbols_for_ast(crash_log: &str) -> Vec<String> {
     syms
 }
 
+/// Extracts the sanitizer crash core (up to `max_chars`) from a potentially verbose crash log.
+/// When a log starts with thousands of parser warnings (e.g. Assimp `Warn, T0: ...`), anchors
+/// right before the first ASAN/MSAN/UBSAN/Assertion error marker and stops before the ASAN
+/// shadow-byte map so the actual stack trace is never starved out.
+#[must_use]
+pub fn extract_sanitizer_crash_excerpt(log_txt: &str, max_chars: usize) -> String {
+    let cap = max_chars.max(512);
+    let markers = [
+        "ERROR: AddressSanitizer",
+        "ERROR: MemorySanitizer",
+        "WARNING: MemorySanitizer",
+        "ERROR: UndefinedBehaviorSanitizer",
+        "ERROR: LeakSanitizer",
+        "runtime error:",
+        "SUMMARY: ",
+        "Assertion `",
+        "Assertion failed",
+        "AddressSanitizer:",
+    ];
+    let anchor = markers
+        .iter()
+        .filter_map(|m| log_txt.find(m))
+        .min();
+    let slice = if let Some(pos) = anchor {
+        let mut start = pos.saturating_sub(240);
+        while start > 0 && !log_txt.is_char_boundary(start) {
+            start -= 1;
+        }
+        let body = &log_txt[start..];
+        let trimmed = body
+            .find("Shadow bytes around the buggy address:")
+            .map(|end| &body[..end])
+            .unwrap_or(body);
+        trimmed
+    } else {
+        log_txt
+    };
+    slice.chars().take(cap).collect()
+}
+
 /// Collects sanitized source files from `workspace_dir`, skipping `.git` and in `e2e` mode
 /// strictly skipping `crash.log` and `poc.bin` to guarantee zero leakage.
 pub fn collect_sanitized_sources(workspace_dir: &Path, mode: &str) -> Result<Vec<String>, String> {
@@ -406,7 +446,7 @@ pub fn collect_sanitized_sources(workspace_dir: &Path, mode: &str) -> Result<Vec
     };
     if crash_log_path.is_file() {
         if let Ok(log_txt) = fs::read_to_string(&crash_log_path) {
-            let log_head: String = log_txt.chars().take(4_500).collect();
+            let log_head: String = extract_sanitizer_crash_excerpt(&log_txt, 4_500);
             used_bytes = used_bytes.saturating_add(log_head.len());
             out.push(format!("=== CRASH LOG ===\n{log_head}"));
             let crash_syms = extract_crash_symbols_for_ast(&log_txt);
@@ -1619,5 +1659,17 @@ previously allocated by thread T0 here:
             "{wins:?}"
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sanitizer_crash_excerpt_skips_long_warning_prefix_and_shadow_map() {
+        let prefix = "Warn, T0: Invalid path: ../LWO/file.lwo\n".repeat(300);
+        let core = "==701==ERROR: AddressSanitizer: heap-use-after-free on address 0x1234\n#0 0x10 in foo /src/a.cpp:42\n";
+        let shadow = "Shadow bytes around the buggy address:\n  0x0c06: fd fd fd\n";
+        let full = format!("{prefix}{core}{shadow}");
+        let excerpt = extract_sanitizer_crash_excerpt(&full, 4_500);
+        assert!(excerpt.contains("ERROR: AddressSanitizer: heap-use-after-free"), "{excerpt}");
+        assert!(excerpt.contains("#0 0x10 in foo"), "{excerpt}");
+        assert!(!excerpt.contains("Shadow bytes around the buggy address:"), "{excerpt}");
     }
 }
