@@ -43,9 +43,36 @@ pub fn is_safe_custom_webhook_to_delete(name: &str) -> bool {
     .any(|p| low.contains(p))
 }
 
-/// Extracts MongoDB pod names flagged with `MONGODB_FSYNC_WRITE_LOCK`.
+/// Returns `false` for protected cluster/system RBAC roles that must never be modified.
 #[must_use]
-pub fn extract_mongodb_fsync_lock_pods(evidence: &[String]) -> Vec<String> {
+pub fn is_safe_custom_role_to_patch(name: &str) -> bool {
+    if !is_safe_k8s_resource_name(name) {
+        return false;
+    }
+    let low = name.to_ascii_lowercase();
+    if matches!(low.as_str(), "cluster-admin" | "admin" | "edit" | "view") {
+        return false;
+    }
+    ![
+        "system:",
+        "kube-",
+        "calico",
+        "cilium",
+        "cert-manager",
+        "istio",
+        "coredns",
+        "ingress-nginx",
+        "metallb",
+        "kyverno",
+        "gatekeeper",
+    ]
+    .iter()
+    .any(|p| low.contains(p))
+}
+
+/// Extracts `(mongo_pod, optional_coordinator_pod)` pairs flagged with `MONGODB_FSYNC_WRITE_LOCK`.
+#[must_use]
+pub fn extract_mongodb_fsync_lock_targets(evidence: &[String]) -> Vec<(String, Option<String>)> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for item in evidence {
@@ -60,12 +87,122 @@ pub fn extract_mongodb_fsync_lock_pods(evidence: &[String]) -> Vec<String> {
                     .unwrap_or("")
                     .trim();
                 if is_safe_k8s_resource_name(pod) && seen.insert(pod.to_string()) {
-                    out.push(pod.to_string());
+                    let coord = line.find("coordinator_pod=").and_then(|cpos| {
+                        let cpod = line[cpos + "coordinator_pod=".len()..]
+                            .split(|c: char| {
+                                c.is_whitespace() || matches!(c, ',' | ')' | ':' | ']' | '!')
+                            })
+                            .next()
+                            .unwrap_or("")
+                            .trim();
+                        (is_safe_k8s_resource_name(cpod) && cpod != pod).then(|| cpod.to_string())
+                    });
+                    out.push((pod.to_string(), coord));
                 }
             }
         }
     }
     out
+}
+
+/// Extracts MongoDB pod names flagged with `MONGODB_FSYNC_WRITE_LOCK`.
+#[must_use]
+pub fn extract_mongodb_fsync_lock_pods(evidence: &[String]) -> Vec<String> {
+    extract_mongodb_fsync_lock_targets(evidence)
+        .into_iter()
+        .map(|(pod, _)| pod)
+        .collect()
+}
+
+/// Extracts `(role_kind_lower, role_name, resource_or_subresource, api_group)` from `FINALIZER_CONTROLLER_RBAC_DENIED`.
+#[must_use]
+pub fn extract_finalizer_rbac_denied_targets(
+    evidence: &[String],
+) -> Vec<(String, String, String, String)> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for item in evidence {
+        for line in item.lines() {
+            if !line.contains("FINALIZER_CONTROLLER_RBAC_DENIED") {
+                continue;
+            }
+            let role_pair = [
+                ("ClusterRole/", "clusterrole"),
+                ("Role/", "role"),
+            ]
+            .iter()
+            .find_map(|(prefix, kind)| {
+                let pos = line.find(prefix)?;
+                let name = line[pos + prefix.len()..]
+                    .split(|c: char| c.is_whitespace() || matches!(c, ',' | ')' | ':' | ']' | ';'))
+                    .next()
+                    .unwrap_or("")
+                    .trim();
+                is_safe_custom_role_to_patch(name).then(|| (kind.to_string(), name.to_string()))
+            });
+            let resource = line
+                .find("on resource '")
+                .and_then(|pos| {
+                    let after = &line[pos + "on resource '".len()..];
+                    let res = after.split('\'').next().unwrap_or("").trim();
+                    let slashes = res.bytes().filter(|&b| b == b'/').count();
+                    (!res.is_empty()
+                        && res.len() <= 80
+                        && slashes <= 1
+                        && !res.starts_with('/')
+                        && !res.ends_with('/')
+                        && res.bytes().all(|b| {
+                            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'/')
+                        }))
+                    .then(|| res.to_string())
+                })
+                .unwrap_or_else(|| String::from("configmaps"));
+            let api_group = line
+                .find("apiGroup='")
+                .and_then(|pos| {
+                    let after = &line[pos + "apiGroup='".len()..];
+                    let grp = after.split('\'').next().unwrap_or("").trim();
+                    (grp.len() <= 128
+                        && grp.bytes().all(|b| {
+                            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.')
+                        }))
+                    .then(|| grp.to_string())
+                })
+                .unwrap_or_default();
+            if let Some((rkind, rname)) = role_pair {
+                if seen.insert((rkind.clone(), rname.clone(), resource.clone(), api_group.clone())) {
+                    out.push((rkind, rname, resource, api_group));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Builds a non-destructive RFC6902 JSON Patch that sets `timeoutSeconds` to `1` and
+/// `failurePolicy` to `"Ignore"` across all entries of a custom AdmissionWebhookConfiguration,
+/// using `"op": "add"` (RFC 6902 creates if omitted and replaces if present) while preserving
+/// the webhook resource and policy-plane NetworkPolicy intact.
+#[must_use]
+pub fn build_non_destructive_webhook_patch_json(webhook_count: usize) -> Option<String> {
+    if webhook_count == 0 {
+        return None;
+    }
+    let capped = webhook_count.min(32);
+    let mut ops = Vec::with_capacity(capped * 2);
+    for idx in 0..capped {
+        ops.push(serde_json::json!({
+            "op": "add",
+            "path": format!("/webhooks/{idx}/timeoutSeconds"),
+            "value": 1
+        }));
+        ops.push(serde_json::json!({
+            "op": "add",
+            "path": format!("/webhooks/{idx}/failurePolicy"),
+            "value": "Ignore"
+        }));
+    }
+    serde_json::to_string(&ops).ok()
 }
 
 /// Extracts `(kind_lower, name)` pairs from `FINALIZER_DEADLOCK` anomalies (only safe app kinds).
@@ -213,66 +350,162 @@ pub fn run_step0_k8s_and_fsync_t0_healers(
     let mut count = 0_usize;
     let mut log = String::new();
     let mut needs_workload_recovery = false;
+    let mut cleared_quota = false;
 
-    // 1. MongoDB fsyncLock unlock
-    for mpod in extract_mongodb_fsync_lock_pods(evidence) {
+    // 1. MongoDB fsyncLock unlock (restart remote controller-owned lock coordinator pod first if identified)
+    for (mpod, coord_opt) in extract_mongodb_fsync_lock_targets(evidence) {
         count += 1;
+        if let Some(coord) = coord_opt {
+            let (cok, cmsg) = run_kubectl_short(
+                kubeconfig,
+                "15",
+                &["delete", "pod", &coord, "-n", ns, "--wait=false"],
+            );
+            log.push_str(&format!(
+                "- Step0 MONGODB_FSYNC_COORDINATOR_RESTART({coord}) => ok={cok} {cmsg}\n"
+            ));
+            if cok {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+            }
+        }
         let sh = "CLI=$(command -v mongosh || command -v mongo); [ -n \"$CLI\" ] || exit 1; \
-            $CLI admin --quiet --eval 'printjson(db.fsyncUnlock())' 2>&1 || \
-            $CLI admin --quiet --authenticationDatabase admin -u root -p root --eval 'printjson(db.fsyncUnlock())' 2>&1 || \
-            $CLI admin --quiet --authenticationDatabase admin -u admin -p admin --eval 'printjson(db.fsyncUnlock())' 2>&1";
+            JS='var i=0; var c=db.currentOp(); if (c.ok===0) quit(1); while (c.fsyncLock && i < 5) { var r=db.adminCommand({fsyncUnlock:1}); printjson(r); if (r.ok===0) quit(1); i++; c=db.currentOp(); } if (c.ok===0 || c.fsyncLock) quit(2); print(\"LOCKED=false\");'; \
+            $CLI admin --quiet --eval \"$JS\" 2>&1 || \
+            $CLI admin --quiet --authenticationDatabase admin -u root -p root --eval \"$JS\" 2>&1 || \
+            $CLI admin --quiet --authenticationDatabase admin -u admin -p admin --eval \"$JS\" 2>&1";
         let (ok, msg) = run_kubectl_short(kubeconfig, "20", &["exec", &mpod, "-n", ns, "--", "sh", "-c", sh]);
         log.push_str(&format!("- Step0 MONGODB_FSYNC_UNLOCK({mpod}) => ok={ok} {msg}\n"));
     }
 
-    // 2. Stuck finalizer deadlock clearance
-    for (kind, name) in extract_finalizer_deadlock_targets(evidence) {
+    // 2. Finalizer deadlock: restore controller RBAC non-destructively when 403/Forbidden is observed;
+    //    fall back to clearing `metadata.finalizers` if no RBAC denial exists or every RBAC patch fails.
+    let rbac_targets = extract_finalizer_rbac_denied_targets(evidence);
+    let mut any_rbac_restored = false;
+    for (rkind, rname, resource, api_group) in &rbac_targets {
         count += 1;
-        let (ok, msg) = run_kubectl_short(
-            kubeconfig,
-            "15",
-            &[
-                "patch",
-                &kind,
-                &name,
-                "-n",
-                ns,
-                "--type=merge",
-                "-p",
-                "{\"metadata\":{\"finalizers\":null}}",
-            ],
-        );
-        if ok {
-            needs_workload_recovery = true;
+        let mut get_role = Command::new("timeout");
+        get_role.args(["-s", "SIGKILL", "10", "kubectl"]);
+        if let Some(kc) = kubeconfig {
+            get_role.arg("--kubeconfig").arg(kc);
         }
-        log.push_str(&format!("- Step0 FINALIZER_CLEAR({kind}/{name}) => ok={ok} {msg}\n"));
+        if rkind == "role" {
+            get_role.args(["get", "role", rname, "-n", ns, "-o", "json"]);
+        } else {
+            get_role.args(["get", "clusterrole", rname, "-o", "json"]);
+        }
+        let has_rules_array = get_role
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok())
+            .is_some_and(|v| v.get("rules").is_some_and(serde_json::Value::is_array));
+        let rule = serde_json::json!({
+            "apiGroups": [api_group],
+            "resources": [resource],
+            "verbs": ["get", "list", "watch", "patch", "update"]
+        });
+        let patch = if has_rules_array {
+            serde_json::json!([{"op": "add", "path": "/rules/-", "value": rule}]).to_string()
+        } else {
+            serde_json::json!([{"op": "add", "path": "/rules", "value": [rule]}]).to_string()
+        };
+        let (ok, msg) = if rkind == "role" {
+            run_kubectl_short(
+                kubeconfig,
+                "15",
+                &["patch", "role", rname, "-n", ns, "--type=json", "-p", &patch],
+            )
+        } else {
+            run_kubectl_short(
+                kubeconfig,
+                "15",
+                &["patch", "clusterrole", rname, "--type=json", "-p", &patch],
+            )
+        };
+        if ok {
+            any_rbac_restored = true;
+            std::thread::sleep(std::time::Duration::from_secs(3));
+        }
+        log.push_str(&format!(
+            "- Step0 FINALIZER_RBAC_RESTORE({rkind}/{rname}, group='{api_group}', res='{resource}') => ok={ok} {msg}\n"
+        ));
+    }
+    if !any_rbac_restored {
+        for (kind, name) in extract_finalizer_deadlock_targets(evidence) {
+            count += 1;
+            let (ok, msg) = run_kubectl_short(
+                kubeconfig,
+                "15",
+                &[
+                    "patch",
+                    &kind,
+                    &name,
+                    "-n",
+                    ns,
+                    "--type=merge",
+                    "-p",
+                    "{\"metadata\":{\"finalizers\":null}}",
+                ],
+            );
+            if ok {
+                needs_workload_recovery = true;
+            }
+            log.push_str(&format!("- Step0 FINALIZER_CLEAR({kind}/{name}) => ok={ok} {msg}\n"));
+        }
     }
 
-    // 3. Blocking ResourceQuota clearance
+    // 3. Blocking ResourceQuota clearance (allow recovering 0/1 datastore StatefulSets afterwards)
     for rq in extract_blocking_resource_quotas(evidence) {
         count += 1;
         let (ok, msg) = run_kubectl_short(kubeconfig, "15", &["delete", "resourcequota", &rq, "-n", ns]);
         if ok {
             needs_workload_recovery = true;
+            cleared_quota = true;
         }
         log.push_str(&format!("- Step0 RESOURCE_QUOTA_DELETE({rq}) => ok={ok} {msg}\n"));
     }
 
-    // 4. Custom blocking AdmissionWebhook clearance (cluster-scoped)
+    // 4. Custom blocking AdmissionWebhook non-destructive patch (preserve webhook & policy plane)
     for (kind, name) in extract_custom_admission_webhooks(evidence) {
-        count += 1;
-        let (ok, msg) = run_kubectl_short(kubeconfig, "15", &["delete", &kind, &name]);
-        if ok {
-            needs_workload_recovery = true;
+        let mut get_cmd = Command::new("timeout");
+        get_cmd.args(["-s", "SIGKILL", "10", "kubectl"]);
+        if let Some(kc) = kubeconfig {
+            get_cmd.arg("--kubeconfig").arg(kc);
         }
-        log.push_str(&format!("- Step0 CUSTOM_WEBHOOK_DELETE({kind}/{name}) => ok={ok} {msg}\n"));
+        get_cmd.args(["get", &kind, &name, "-o", "json"]);
+        let wh_count = get_cmd
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok())
+            .and_then(|v| v.get("webhooks").and_then(serde_json::Value::as_array).map(Vec::len))
+            .unwrap_or(0);
+        if let Some(patch_json) = build_non_destructive_webhook_patch_json(wh_count) {
+            count += 1;
+            let (ok, msg) = run_kubectl_short(
+                kubeconfig,
+                "15",
+                &["patch", &kind, &name, "--type=json", "-p", &patch_json],
+            );
+            if ok {
+                needs_workload_recovery = true;
+            }
+            log.push_str(&format!(
+                "- Step0 CUSTOM_WEBHOOK_PATCH({kind}/{name}, n={wh_count}, timeoutSeconds=1, failurePolicy=Ignore) => ok={ok} {msg}\n"
+            ));
+        }
     }
 
     if needs_workload_recovery {
+        let excludes: &[&str] = if cleared_quota {
+            &[]
+        } else {
+            &["mongo", "mariadb", "mysql", "redis", "postgres"]
+        };
         let rec = crate::sregym_diff_remediator::recover_unready_workloads_excluding(
             kubeconfig,
             ns,
-            &["mongo", "mariadb", "mysql", "redis", "postgres"],
+            excludes,
         );
         log.push_str(&format!("- Step0 K8S_HEALERS_POST_RECOVER => {rec}\n"));
     }
@@ -318,6 +551,46 @@ mod tests {
             vec![(
                 String::from("validatingwebhookconfiguration"),
                 String::from("delay-webhook")
+            )]
+        );
+    }
+
+    #[test]
+    fn builds_non_destructive_webhook_patch_and_parses_rbac_and_coordinator_targets() {
+        let patch = build_non_destructive_webhook_patch_json(2).unwrap_or_default();
+        let arr: Vec<serde_json::Value> = serde_json::from_str(&patch).unwrap_or_default();
+        assert_eq!(arr.len(), 4);
+        assert_eq!(arr[0]["op"], "add");
+        assert_eq!(arr[0]["path"], "/webhooks/0/timeoutSeconds");
+        assert_eq!(arr[0]["value"], 1);
+        assert_eq!(arr[1]["op"], "add");
+        assert_eq!(arr[1]["path"], "/webhooks/0/failurePolicy");
+        assert_eq!(arr[1]["value"], "Ignore");
+        assert_eq!(arr[2]["path"], "/webhooks/1/timeoutSeconds");
+        assert_eq!(build_non_destructive_webhook_patch_json(0), None);
+
+        assert!(!is_safe_custom_role_to_patch("cluster-admin"));
+        assert!(!is_safe_custom_role_to_patch("system:controller:node-controller"));
+        assert!(is_safe_custom_role_to_patch("reservation-cleanup-role"));
+
+        let ev = vec![String::from(
+            "ANOMALY [MONGODB_FSYNC_WRITE_LOCK] Pod/post-storage-mongodb-abc has lock! coordinator_pod=media-mongodb-xyz\n\
+             ANOMALY [FINALIZER_CONTROLLER_RBAC_DENIED] Pod/ctrl-1 ServiceAccount/demo:ctrl-sa ClusterRole/reservation-cleanup-role denied 'patch' on resource 'deployments/finalizers' apiGroup='apps' while reconciling",
+        )];
+        assert_eq!(
+            extract_mongodb_fsync_lock_targets(&ev),
+            vec![(
+                String::from("post-storage-mongodb-abc"),
+                Some(String::from("media-mongodb-xyz"))
+            )]
+        );
+        assert_eq!(
+            extract_finalizer_rbac_denied_targets(&ev),
+            vec![(
+                String::from("clusterrole"),
+                String::from("reservation-cleanup-role"),
+                String::from("deployments/finalizers"),
+                String::from("apps")
             )]
         );
     }

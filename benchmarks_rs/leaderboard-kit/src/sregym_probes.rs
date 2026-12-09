@@ -776,8 +776,31 @@ pub fn probe_mongodb_and_mysql(
             );
             let ol = out.to_ascii_lowercase();
             if ol.contains("\"fsynclock\" : true") || ol.contains("fsynclock: true") {
+                let client_ips = run_kubectl(
+                    kubeconfig,
+                    &[
+                        String::from("exec"),
+                        pname.to_string(),
+                        String::from("-n"),
+                        ns.to_string(),
+                        String::from("--"),
+                        String::from("sh"),
+                        String::from("-c"),
+                        String::from(
+                            "CLI=$(command -v mongosh || command -v mongo); [ -z \"$CLI\" ] && exit 0; \
+                             JS='var cur=db.currentOp(true); if (cur.ok===0 || !Array.isArray(cur.inprog)) quit(1); cur.inprog.forEach(function(op){ if (!op.client) return; var app=String(op.appName||\"\").toLowerCase(); var ns=String(op.ns||\"\"); var cmd=op.command||{}; var isAdmin=(app.indexOf(\"mongo\")>=0 || ns===\"admin.$cmd\" || cmd.fsync || cmd.currentOp || cmd.fsyncUnlock); if (isAdmin) print(String(op.client).replace(/:[0-9]+$/,\"\").replace(/^\\[|\\]$/g,\"\")); });'; \
+                             $CLI admin --quiet --eval \"$JS\" 2>/dev/null || \
+                             $CLI admin --quiet --authenticationDatabase admin -u root -p root --eval \"$JS\" 2>/dev/null || \
+                             $CLI admin --quiet --authenticationDatabase admin -u admin -p admin --eval \"$JS\" 2>/dev/null | sort -u | head -n 20",
+                        ),
+                    ],
+                    None,
+                );
+                let coord_hint = match_remote_coordinator_pod_from_ips(pname, &client_ips, core_items)
+                    .map(|cp| format!(" coordinator_pod={cp} (remote admin session holding/re-acquiring write freeze from Pod/{cp})"))
+                    .unwrap_or_default();
                 findings.push(format!(
-                    "ANOMALY [MONGODB_FSYNC_WRITE_LOCK] Pod/{pname} has active MongoDB fsyncLock blocking all writes (`db.fsyncUnlock()` needed)!"
+                    "ANOMALY [MONGODB_FSYNC_WRITE_LOCK] Pod/{pname} has active MongoDB fsyncLock blocking all writes (`db.fsyncUnlock()` needed)!{coord_hint}"
                 ));
             } else {
                 // Always corroborate MongoDB pod logs for real client authentication/authorization failures
@@ -1126,6 +1149,267 @@ pub fn probe_container_binary_mismatch(workload_items: &[Value]) -> Vec<String> 
     out
 }
 
+/// Matches a remote MongoDB `currentOp` admin client IP against controller-owned `Running` Pods in `core_items`,
+/// strictly excluding `self_mongo_pod` and standalone unmanaged pods without `ownerReferences`.
+/// Indexes both `/status/podIP` and `/status/podIPs[*]/ip` and handles IPv4/IPv6 client addresses.
+#[must_use]
+pub fn match_remote_coordinator_pod_from_ips(
+    self_mongo_pod: &str,
+    client_ips_raw: &str,
+    core_items: &[Value],
+) -> Option<String> {
+    let mut ip_to_pod: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    for item in core_items {
+        if item.get("kind").and_then(Value::as_str) != Some("Pod") {
+            continue;
+        }
+        if item.pointer("/status/phase").and_then(Value::as_str) != Some("Running") {
+            continue;
+        }
+        let pname = item
+            .pointer("/metadata/name")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if pname.is_empty() || pname == self_mongo_pod {
+            continue;
+        }
+        let has_controller_owner = item
+            .pointer("/metadata/ownerReferences")
+            .and_then(Value::as_array)
+            .is_some_and(|refs| !refs.is_empty());
+        if !has_controller_owner {
+            continue;
+        }
+        if let Some(ip) = item.pointer("/status/podIP").and_then(Value::as_str) {
+            if !ip.is_empty() {
+                ip_to_pod.insert(ip.to_string(), pname.to_string());
+            }
+        }
+        if let Some(ips) = item.pointer("/status/podIPs").and_then(Value::as_array) {
+            for entry in ips {
+                if let Some(ip) = entry.get("ip").and_then(Value::as_str) {
+                    if !ip.is_empty() {
+                        ip_to_pod.insert(ip.to_string(), pname.to_string());
+                    }
+                }
+            }
+        }
+    }
+    for line in client_ips_raw.lines() {
+        let raw = line.trim();
+        let ip = raw
+            .parse::<std::net::SocketAddr>()
+            .map(|sa| sa.ip().to_string())
+            .unwrap_or_else(|_| raw.trim_start_matches('[').trim_end_matches(']').to_string());
+        if ip.is_empty() || ip == "127.0.0.1" || ip == "::1" {
+            continue;
+        }
+        if let Some(pod) = ip_to_pod.get(&ip) {
+            return Some(pod.clone());
+        }
+    }
+    None
+}
+
+/// Extracts `(sa_namespace, service_account, verb, resource_or_subresource, api_group)`
+/// from a Kubernetes API 403/Forbidden log line.
+#[must_use]
+pub fn parse_k8s_rbac_forbidden_line(
+    logs: &str,
+) -> Option<(String, String, String, String, String)> {
+    for line in logs.lines() {
+        let low = line.to_ascii_lowercase();
+        if !low.contains("forbidden") && !low.contains("403") {
+            continue;
+        }
+        let sa_pair = line.find("system:serviceaccount:").and_then(|pos| {
+            let rest = &line[pos + "system:serviceaccount:".len()..];
+            let token = rest.split(['"', '\'', ' ', ',', ')', ']']).next()?;
+            let (sa_ns, sa_name) = token.split_once(':')?;
+            let sa_ns = sa_ns.trim();
+            let sa_name = sa_name.trim();
+            (!sa_ns.is_empty() && !sa_name.is_empty())
+                .then(|| (sa_ns.to_string(), sa_name.to_string()))
+        });
+        let verb_res = ["cannot patch resource ", "cannot update resource "]
+            .iter()
+            .find_map(|pat| {
+                let pos = low.find(pat)?;
+                let verb = if pat.contains("patch") { "patch" } else { "update" };
+                let after = line[pos + pat.len()..].trim_start();
+                let res = after
+                    .trim_start_matches('"')
+                    .trim_start_matches('\'')
+                    .split(['"', '\'', ' ', ',', '.'])
+                    .next()
+                    .unwrap_or("")
+                    .trim();
+                let slash_count = res.bytes().filter(|&b| b == b'/').count();
+                let valid = !res.is_empty()
+                    && slash_count <= 1
+                    && !res.starts_with('/')
+                    && !res.ends_with('/')
+                    && res.bytes().all(|b| {
+                        b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'/')
+                    });
+                valid.then(|| (verb.to_string(), res.to_string()))
+            });
+        let api_group = low
+            .find("in api group ")
+            .map(|pos| {
+                let after = line[pos + "in api group ".len()..].trim_start();
+                let grp = after
+                    .trim_start_matches('"')
+                    .trim_start_matches('\'')
+                    .split(['"', '\'', ' ', ','])
+                    .next()
+                    .unwrap_or("")
+                    .trim();
+                if grp
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.'))
+                {
+                    grp.to_string()
+                } else {
+                    String::new()
+                }
+            })
+            .unwrap_or_default();
+        if let (Some((sa_ns, sa_name)), Some((verb, res))) = (sa_pair, verb_res) {
+            return Some((sa_ns, sa_name, verb, res, api_group));
+        }
+    }
+    None
+}
+
+/// Read-only probe that activates ONLY when a resource in `ns` has a `deletionTimestamp` + active `finalizers`.
+/// Scans Running app pod logs for Kubernetes 403/Forbidden finalizer reconciliation errors and traces
+/// `ServiceAccount -> ClusterRoleBinding/RoleBinding -> non-system ClusterRole/Role`.
+pub fn probe_finalizer_controller_rbac_denied(
+    kubeconfig: Option<&Path>,
+    ns: &str,
+    core_items: &[Value],
+    workload_items: &[Value],
+) -> Vec<String> {
+    let has_finalizer_deadlock = core_items.iter().chain(workload_items.iter()).any(|item| {
+        item.pointer("/metadata/deletionTimestamp").is_some()
+            && item
+                .pointer("/metadata/finalizers")
+                .and_then(Value::as_array)
+                .is_some_and(|a| !a.is_empty())
+    });
+    if !has_finalizer_deadlock {
+        return Vec::new();
+    }
+
+    let mut findings = Vec::new();
+    let mut checked = 0_usize;
+    let mut rb_cache: Option<Vec<(bool, Value)>> = None;
+
+    for item in core_items {
+        if checked >= 8 {
+            break;
+        }
+        if item.get("kind").and_then(Value::as_str) != Some("Pod") {
+            continue;
+        }
+        if item.pointer("/status/phase").and_then(Value::as_str) != Some("Running") {
+            continue;
+        }
+        let pname = item
+            .pointer("/metadata/name")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let plow = pname.to_ascii_lowercase();
+        if pname.is_empty()
+            || ["mongo", "mysql", "mariadb", "redis", "postgres", "valkey", "kafka"]
+                .iter()
+                .any(|db| plow.contains(db))
+        {
+            continue;
+        }
+        checked += 1;
+        let logs = run_kubectl(
+            kubeconfig,
+            &[
+                String::from("logs"),
+                pname.to_string(),
+                String::from("-n"),
+                ns.to_string(),
+                String::from("--tail=40"),
+            ],
+            None,
+        );
+        let Some((sa_ns, sa_from_log, verb, resource, api_group)) =
+            parse_k8s_rbac_forbidden_line(&logs)
+        else {
+            continue;
+        };
+        if sa_ns != ns || sa_from_log == "default" {
+            continue;
+        }
+        let pod_sa = item
+            .pointer("/spec/serviceAccountName")
+            .and_then(Value::as_str)
+            .unwrap_or("default");
+        if pod_sa != sa_from_log {
+            continue;
+        }
+        let bindings = rb_cache.get_or_insert_with(|| {
+            let mut all = Vec::new();
+            for (is_cluster, args) in [
+                (true, vec!["get", "clusterrolebindings", "-o", "json"]),
+                (false, vec!["get", "rolebindings", "-n", ns, "-o", "json"]),
+            ] {
+                if let Some(v) = kubectl_raw_json(kubeconfig, &args) {
+                    if let Some(arr) = v.get("items").and_then(Value::as_array) {
+                        all.extend(arr.iter().cloned().map(|b| (is_cluster, b)));
+                    }
+                }
+            }
+            all
+        });
+        for (is_cluster_binding, b) in bindings.iter() {
+            let matches_sa = b
+                .get("subjects")
+                .and_then(Value::as_array)
+                .is_some_and(|subs| {
+                    subs.iter().any(|s| {
+                        let subj_ns = s.get("namespace").and_then(Value::as_str);
+                        let ns_ok = if *is_cluster_binding {
+                            subj_ns == Some(sa_ns.as_str())
+                        } else {
+                            subj_ns.unwrap_or(ns) == sa_ns.as_str()
+                        };
+                        s.get("kind").and_then(Value::as_str) == Some("ServiceAccount")
+                            && s.get("name").and_then(Value::as_str) == Some(sa_from_log.as_str())
+                            && ns_ok
+                    })
+                });
+            if !matches_sa {
+                continue;
+            }
+            let rkind = b
+                .pointer("/roleRef/kind")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let rname = b
+                .pointer("/roleRef/name")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if !matches!(rkind, "ClusterRole" | "Role")
+                || !crate::sregym_k8s_t0_healers::is_safe_custom_role_to_patch(rname)
+            {
+                continue;
+            }
+            findings.push(format!(
+                "ANOMALY [FINALIZER_CONTROLLER_RBAC_DENIED] Pod/{pname} ServiceAccount/{sa_ns}:{sa_from_log} {rkind}/{rname} denied '{verb}' on resource '{resource}' apiGroup='{api_group}' while reconciling terminating finalizer (PRIMARY ROOT CAUSE: broken controller RBAC on {rkind}/{rname}; restore '{verb}'/'update' permission on {rkind}/{rname} so controller removes finalizer naturally instead of force-stripping finalizers)!"
+            ));
+        }
+    }
+    findings
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1318,5 +1602,61 @@ EVICTION_HARD=  nodefs.available: \"95%\"
         assert_eq!(infer_workload_base_from_pod("mongodb-rate-5c644cc9d5-x8b9q"), "mongodb-rate");
         assert_eq!(infer_workload_base_from_pod("mongodb-geo-0"), "mongodb-geo");
         assert_eq!(infer_workload_base_from_pod("frappe-mariadb-subchart-0"), "frappe-mariadb-subchart");
+    }
+
+    #[test]
+    fn matches_remote_coordinator_pod_excluding_self_and_unmanaged_pods() {
+        let core = vec![
+            serde_json::json!({
+                "kind": "Pod",
+                "metadata": {"name": "post-storage-mongodb-abc", "ownerReferences": [{"kind": "ReplicaSet", "name": "rs1"}]},
+                "status": {"phase": "Running", "podIP": "10.244.0.10"}
+            }),
+            serde_json::json!({
+                "kind": "Pod",
+                "metadata": {"name": "standalone-debug-pod"},
+                "status": {"phase": "Running", "podIP": "10.244.0.11"}
+            }),
+            serde_json::json!({
+                "kind": "Pod",
+                "metadata": {"name": "media-mongodb-def", "ownerReferences": [{"kind": "ReplicaSet", "name": "rs2"}]},
+                "status": {"phase": "Running", "podIP": "10.244.0.12"}
+            }),
+        ];
+        assert_eq!(
+            match_remote_coordinator_pod_from_ips(
+                "post-storage-mongodb-abc",
+                "127.0.0.1\n10.244.0.10\n10.244.0.11\n10.244.0.12\n",
+                &core
+            ),
+            Some(String::from("media-mongodb-def"))
+        );
+    }
+
+    #[test]
+    fn parses_k8s_rbac_forbidden_finalizer_log_lines() {
+        let log = r#"ERROR reconcile failed: configmaps "cleanup-token" is forbidden: User "system:serviceaccount:frappe:cleanup-controller-sa" cannot patch resource "configmaps" in API group "" in the namespace "frappe""#;
+        assert_eq!(
+            parse_k8s_rbac_forbidden_line(log),
+            Some((
+                String::from("frappe"),
+                String::from("cleanup-controller-sa"),
+                String::from("patch"),
+                String::from("configmaps"),
+                String::new(),
+            ))
+        );
+        let subres_log = r#"deployments.apps "web" is forbidden: User "system:serviceaccount:demo:ctrl-sa" cannot update resource "deployments/finalizers" in API group "apps" in the namespace "demo""#;
+        assert_eq!(
+            parse_k8s_rbac_forbidden_line(subres_log),
+            Some((
+                String::from("demo"),
+                String::from("ctrl-sa"),
+                String::from("update"),
+                String::from("deployments/finalizers"),
+                String::from("apps"),
+            ))
+        );
+        assert_eq!(parse_k8s_rbac_forbidden_line("200 OK healthy"), None);
     }
 }

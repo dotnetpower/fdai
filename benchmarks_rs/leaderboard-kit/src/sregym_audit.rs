@@ -545,6 +545,10 @@ pub fn analyze_cluster_snapshots(
             .pointer("/status/phase")
             .and_then(Value::as_str)
             .unwrap_or("Unknown");
+        // Completed one-shot Job pods (e.g. init/migration jobs) are not holding an active RWO mount.
+        if phase == "Succeeded" {
+            continue;
+        }
         let ready = pod
             .pointer("/status/containerStatuses")
             .and_then(Value::as_array)
@@ -1394,6 +1398,12 @@ pub fn build_k8s_deep_audit(kubeconfig: Option<&Path>, ns: &str) -> (String, usi
         ns,
         &core_items,
     ));
+    anomalies.extend(crate::sregym_probes::probe_finalizer_controller_rbac_denied(
+        kubeconfig,
+        ns,
+        &core_items,
+        &workload_items,
+    ));
     anomalies.extend(crate::sregym_probes::probe_crashing_pod_upstream_db_errors(
         kubeconfig,
         ns,
@@ -1548,5 +1558,60 @@ mod tests {
         assert!(joined.contains("RESOURCE_QUOTA_PRESENT"), "{joined}");
         assert!(joined.contains("CUSTOM_ADMISSION_WEBHOOK"), "{joined}");
         assert!(joined.contains("COREDNS_CUSTOM_RULE"), "{joined}");
+    }
+
+    #[test]
+    fn ignores_succeeded_job_pods_in_rwo_pvc_multi_mount_check() {
+        let workers = vec![String::from("w1")];
+        let pvc = json!({
+            "kind": "PersistentVolumeClaim",
+            "metadata": {"name": "app-media"},
+            "spec": {"accessModes": ["ReadWriteOnce"]}
+        });
+        let running_pod = json!({
+            "kind": "Pod",
+            "metadata": {"name": "app-api-0"},
+            "spec": {"volumes": [{"name": "m", "persistentVolumeClaim": {"claimName": "app-media"}}]},
+            "status": {"phase": "Running", "containerStatuses": [{"name": "api", "ready": true}]}
+        });
+        let succeeded_job = json!({
+            "kind": "Pod",
+            "metadata": {"name": "app-init-xyz"},
+            "spec": {"volumes": [{"name": "m", "persistentVolumeClaim": {"claimName": "app-media"}}]},
+            "status": {"phase": "Succeeded", "containerStatuses": [{"name": "init", "ready": false}]}
+        });
+        let (anom_ok, _) = analyze_cluster_snapshots(
+            "demo",
+            &workers,
+            &[pvc.clone(), running_pod.clone(), succeeded_job],
+            &[],
+            &[],
+            &[],
+            None,
+        );
+        assert!(
+            !anom_ok.iter().any(|a| a.contains("RWO_PVC_MULTI_MOUNT")),
+            "Completed Succeeded job pod must not trigger RWO_PVC_MULTI_MOUNT: {anom_ok:?}"
+        );
+
+        let pending_pod = json!({
+            "kind": "Pod",
+            "metadata": {"name": "app-api-1"},
+            "spec": {"volumes": [{"name": "m", "persistentVolumeClaim": {"claimName": "app-media"}}]},
+            "status": {"phase": "Pending"}
+        });
+        let (anom_bad, _) = analyze_cluster_snapshots(
+            "demo",
+            &workers,
+            &[pvc, running_pod, pending_pod],
+            &[],
+            &[],
+            &[],
+            None,
+        );
+        assert!(
+            anom_bad.iter().any(|a| a.contains("RWO_PVC_MULTI_MOUNT")),
+            "Pending pod sharing RWO PVC must still trigger RWO_PVC_MULTI_MOUNT: {anom_bad:?}"
+        );
     }
 }

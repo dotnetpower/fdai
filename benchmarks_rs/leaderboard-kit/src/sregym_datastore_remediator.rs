@@ -198,6 +198,23 @@ pub fn infer_mongodb_target_dbs(logs: &str, mongo_pod: &str, auth_db: &str) -> V
     out
 }
 
+fn collect_json_string_leaves(val: &serde_json::Value, out: &mut Vec<String>) {
+    match val {
+        serde_json::Value::String(s) => out.push(s.clone()),
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                collect_json_string_leaves(item, out);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for v in map.values() {
+                collect_json_string_leaves(v, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Extracts the configured MongoDB password for `user` from namespace ConfigMaps/Deployments
 /// (e.g. `mongodb://<user>:<pass>@...` connection URIs or `"<user>":"<pass>"` / `pwd: "<pass>"`).
 /// Returns `None` when no real password can be verified (never fabricates a guessed password).
@@ -206,11 +223,28 @@ pub fn extract_mongodb_password_for_user(manifest_text: &str, user: &str) -> Opt
     if !is_safe_mongo_identifier(user) {
         return None;
     }
+    // Losslessly decode JSON payloads (`kubectl get configmap,deployment -o json`) via serde_json
+    // so escaped shell/JS quotes inside ConfigMap data values are preserved without corrupting backslashes.
+    let decoded_storage: String;
+    let text = if let Ok(json_val) = serde_json::from_str::<serde_json::Value>(manifest_text) {
+        let mut leaves = Vec::new();
+        collect_json_string_leaves(&json_val, &mut leaves);
+        // Also strip one shell-quote layer (`\"` -> `"`) inside decoded script leaves.
+        let normalized: Vec<String> = leaves
+            .into_iter()
+            .map(|s| s.replace("\\\"", "\"").replace("\\'", "'").replace('\r', ""))
+            .collect();
+        decoded_storage = normalized.join("\n");
+        decoded_storage.as_str()
+    } else {
+        decoded_storage = manifest_text.replace('\r', "");
+        decoded_storage.as_str()
+    };
     // 1. URI form: mongodb://<user>:<pass>@ or mongodb+srv://<user>:<pass>@
     for scheme in ["mongodb://", "mongodb+srv://"] {
         let needle = format!("{scheme}{user}:");
-        if let Some(pos) = manifest_text.find(&needle) {
-            let after = &manifest_text[pos + needle.len()..];
+        if let Some(pos) = text.find(&needle) {
+            let after = &text[pos + needle.len()..];
             if let Some(at) = after.find('@') {
                 let pw = after[..at].trim();
                 if !pw.is_empty() && pw.len() <= 128 && !pw.contains('\n') && !pw.contains('\r') {
@@ -220,13 +254,13 @@ pub fn extract_mongodb_password_for_user(manifest_text: &str, user: &str) -> Opt
         }
     }
     // 2. JS/JSON user-creation, config object, or shell env assignment containing user + pwd/password nearby
-    for (idx, _) in manifest_text.match_indices(user) {
-        let end = (idx + 240).min(manifest_text.len());
+    for (idx, _) in text.match_indices(user) {
+        let end = (idx + 240).min(text.len());
         let mut safe_end = end;
-        while safe_end > idx && !manifest_text.is_char_boundary(safe_end) {
+        while safe_end > idx && !text.is_char_boundary(safe_end) {
             safe_end -= 1;
         }
-        let window = &manifest_text[idx..safe_end];
+        let window = &text[idx..safe_end];
         for key in [
             "\"pwd\"",
             "'pwd'",
@@ -623,6 +657,12 @@ mod tests {
             Some(String::from("rate_real_pw"))
         );
         assert_eq!(extract_mongodb_password_for_user("unrelated config", "rate_app"), None);
+        // Verify JSON-escaped ConfigMap payload from `kubectl get configmap -o json`
+        let json_cm = r#"{"data":{"init.sh":"mongo --eval \"db.createUser({user: 'admin', pwd: \\\"admin_pw99\\\", roles: []})\"\n"}}"#;
+        assert_eq!(
+            extract_mongodb_password_for_user(json_cm, "admin"),
+            Some(String::from("admin_pw99"))
+        );
 
         // Verify `not authorized on rate-db` parsing + cross-DB auth_db='admin' -> target_db='rate-db' grant
         let na_log = "Command failed: not authorized on rate-db to execute command { count: \"inventory\" }";

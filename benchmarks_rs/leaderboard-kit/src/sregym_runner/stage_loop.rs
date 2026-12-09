@@ -806,6 +806,15 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
             // PSA_RESTRICTED_ENFORCED, COREDNS_CONFIG_DRIFT, POSTGRES_LOCK_CONTENTION, etc. are now
             // natively auto-emitted inside `step0_t0.auto_intents` (12 Step-0 T0 rules).
             if auto_count > 0 {
+                append_jsonl(
+                    &cfg.trajectory_path,
+                    &serde_json::json!({
+                        "stage": stage,
+                        "event": "step0_auto_t0",
+                        "auto_count": auto_count,
+                        "auto_out": auto_out.chars().take(2_400).collect::<String>(),
+                    }),
+                );
                 let (post_audit, post_anom, _) =
                     crate::sregym_audit::build_k8s_deep_audit(cfg.kubeconfig.as_deref(), &app.namespace);
                 let before_health = -(pre_t0_anom_count as f64);
