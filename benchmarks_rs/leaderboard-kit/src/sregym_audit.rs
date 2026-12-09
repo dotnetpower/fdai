@@ -1444,6 +1444,22 @@ pub fn build_k8s_deep_audit(kubeconfig: Option<&Path>, ns: &str) -> (String, usi
         &workload_items,
     ));
     anomalies.extend(struct_anomalies);
+    // Stable-partition highest-signal root-cause anomalies to the top of the report so
+    // prompt budget truncation can never clip them before Diagnosis sees them.
+    let (mut p0_top, mut rest): (Vec<String>, Vec<String>) = anomalies.into_iter().partition(|a| {
+        a.contains("UNMANAGED_DATASTORE_MUTATOR_PROCESS")
+            || a.contains("CUSTOM_ADMISSION_WEBHOOK")
+            || a.contains("MONGODB_AUTH_REQUIRED")
+            || a.contains("FINALIZER_CONTROLLER_RBAC_DENIED")
+            || a.contains("RESOURCE_QUOTA_PRESENT")
+            || a.contains("ACTIVE_FEATURE_FLAG")
+            || a.contains("CRONJOB_SIDECAR_BLOCKING")
+            || a.contains("STALE_HOST_ALIASES")
+            || a.contains("PRIORITY_CLASS_GLOBAL_DEFAULT")
+            || a.contains("INGRESS_MISROUTE")
+    });
+    p0_top.append(&mut rest);
+    anomalies = p0_top;
 
     let mut report = String::from("[DETERMINISTIC K8S DEEP OPERATIONAL AUDIT — ANOMALIES FIRST]\n");
     report.push_str(&format!(

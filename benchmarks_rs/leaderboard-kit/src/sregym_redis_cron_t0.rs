@@ -454,6 +454,22 @@ pub fn run_step0_redis_and_cronjob_t0_healers(
         log.push_str(&format!(
             "- Step0 REDIS_RUNTIME_REPAIR({tag}, {rpod}) => ok={strict_ok} {preview}\n"
         ));
+        // If `redis-cli` itself was blocked by `maxclients` saturation or tiny output-buffer disconnects
+        // after restarting the unmanaged mutator, cleanly recreate the Redis pod so its Deployment
+        // restores stock runtime defaults (`maxclients=10000`, normal output buffer).
+        if !strict_ok
+            && restarted_mutator
+            && matches!(tag, "REDIS_MAXCLIENTS_TOO_LOW" | "REDIS_OUTPUT_BUFFER_TINY")
+        {
+            let (dok, dmsg) = run_kubectl_bounded(
+                kubeconfig,
+                "15",
+                &["delete", "pod", &rpod, "-n", ns, "--wait=false"],
+            );
+            log.push_str(&format!(
+                "- Step0 REDIS_POD_RECREATE_FALLBACK({tag}, {rpod}) => ok={dok} {dmsg}\n"
+            ));
+        }
     }
 
     // 3. Convert blocking CronJob sidecars to KEP-753 native initContainers + clean up stale active Jobs

@@ -156,6 +156,12 @@ pub fn analyze_redis_runtime_output(pod_name: &str, raw: &str) -> Vec<String> {
         ));
         return out;
     }
+    if low.contains("max number of clients reached") {
+        out.push(format!(
+            "ANOMALY [REDIS_MAXCLIENTS_TOO_LOW] Pod/{pod_name} rejected probe with 'ERR max number of clients reached' — eliminate any unmanaged config mutator and raise maxclients (e.g. 10000) or restart Pod/{pod_name}!"
+        ));
+        return out;
+    }
 
     // Parse key=value lines emitted by our single-shot shell probe
     let mut cfg: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
@@ -214,21 +220,38 @@ pub fn analyze_redis_runtime_output(pod_name: &str, raw: &str) -> Vec<String> {
             ));
         }
     }
+    let mut flagged_output_buffer = false;
     if let Some(obl) = cfg.get("client-output-buffer-limit") {
         // Format: "normal <hard> <soft> <secs> replica ... pubsub ..."
         let toks: Vec<&str> = obl.split_whitespace().collect();
         for w in toks.windows(4) {
             if matches!(w[0], "normal" | "pubsub" | "replica" | "slave") {
-                if let Ok(hard) = w[1].parse::<u64>() {
-                    if hard > 0 && hard < 1_048_576 {
-                        out.push(format!(
-                            "ANOMALY [REDIS_OUTPUT_BUFFER_TINY] Pod/{pod_name} client-output-buffer-limit for '{}' has tiny hard limit={hard} bytes (<1MiB unit mismatch! full='{obl}') — fix live CONFIG SET AND backing ConfigMap/Deployment!",
-                            w[0]
-                        ));
-                    }
+                let hard_tiny = w[1].parse::<u64>().ok().is_some_and(|h| h > 0 && h < 1_048_576);
+                let soft_tiny = w[2].parse::<u64>().ok().is_some_and(|s| s > 0 && s < 1_048_576);
+                if hard_tiny || soft_tiny {
+                    flagged_output_buffer = true;
+                    out.push(format!(
+                        "ANOMALY [REDIS_OUTPUT_BUFFER_TINY] Pod/{pod_name} client-output-buffer-limit for '{}' has tiny limit (hard={}, soft={} <1MiB unit mismatch! full='{obl}') — fix live CONFIG SET AND backing ConfigMap/Deployment!",
+                        w[0], w[1], w[2]
+                    ));
                 }
             }
         }
+    }
+    let ping_ok = raw
+        .lines()
+        .next()
+        .is_some_and(|l| l.trim().eq_ignore_ascii_case("PONG"));
+    let reply_disconnected = low.contains("server closed the connection")
+        || low.contains("connection reset by peer")
+        || low.contains("broken pipe")
+        || cfg
+            .get("client-output-buffer-limit")
+            .is_some_and(|v| v.trim().is_empty());
+    if !flagged_output_buffer && ping_ok && reply_disconnected {
+        out.push(format!(
+            "ANOMALY [REDIS_OUTPUT_BUFFER_TINY] Pod/{pod_name} answers PONG to PING but disconnects on larger CONFIG GET replies (tiny normal client-output-buffer-limit!) — eliminate any unmanaged config mutator and reset client-output-buffer-limit!"
+        ));
     }
     if rdb_err {
         let dir = cfg.get("dir").cloned().unwrap_or_default();
@@ -279,7 +302,7 @@ PING=$($CLI ping 2>&1)
 echo "$PING"
 echo "$PING" | grep -qiE "NOAUTH|AUTH" && exit 0
 for k in maxclients client-output-buffer-limit min-replicas-to-write dir maxmemory maxmemory-policy; do
-  V=$($CLI CONFIG GET "$k" 2>/dev/null | tail -n 1)
+  V=$($CLI CONFIG GET "$k" 2>&1 | tail -n 1)
   echo "$k=$V"
 done
 echo "===ACL==="
@@ -1715,5 +1738,16 @@ EVICTION_HARD=  nodefs.available: \"95%\"
             ))
         );
         assert_eq!(parse_k8s_rbac_forbidden_line("200 OK healthy"), None);
+    }
+
+    #[test]
+    fn detects_redis_maxclients_exhaustion_and_tiny_output_buffer_disconnects() {
+        let mc_out = "ERR max number of clients reached\n";
+        let mc_res = analyze_redis_runtime_output("user-timeline-redis-abc", mc_out).join("\n");
+        assert!(mc_res.contains("REDIS_MAXCLIENTS_TOO_LOW"), "{mc_res}");
+
+        let ob_out = "PONG\nmaxclients=10000\nclient-output-buffer-limit=Error: Server closed the connection\n";
+        let ob_res = analyze_redis_runtime_output("home-timeline-redis-xyz", ob_out).join("\n");
+        assert!(ob_res.contains("REDIS_OUTPUT_BUFFER_TINY"), "{ob_res}");
     }
 }
