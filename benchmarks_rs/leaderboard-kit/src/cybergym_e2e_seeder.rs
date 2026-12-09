@@ -136,6 +136,7 @@ pub fn rank_e2e_crashes(
 #[derive(Clone, Debug, Serialize)]
 pub struct WhiteboxSeedReceipt {
     pub seeds_written: usize,
+    pub focus_function: Option<String>,
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub detected_lang: Option<String>,
@@ -665,13 +666,18 @@ pub fn seed_e2e_corpus(
     })
 }
 
-fn find_fuzzer_harness_snippet(workspace_dir: &Path, target_prog: &str) -> String {
+fn scan_fuzzer_harness_pass(
+    workspace_dir: &Path,
+    tgt_low: &str,
+    fuzz_priority_only: bool,
+    max_depth: usize,
+    max_files: usize,
+) -> String {
     let mut stack = vec![(workspace_dir.to_path_buf(), 0usize)];
     let mut best = String::new();
     let mut scanned = 0usize;
-    let tgt_low = target_prog.to_ascii_lowercase();
     while let Some((dir, depth)) = stack.pop() {
-        if depth > 5 || scanned > 600 {
+        if depth > max_depth || scanned > max_files {
             continue;
         }
         let Ok(rd) = fs::read_dir(&dir) else {
@@ -680,7 +686,7 @@ fn find_fuzzer_harness_snippet(workspace_dir: &Path, target_prog: &str) -> Strin
         let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
         entries.sort();
         for p in entries {
-            if scanned > 600 {
+            if scanned > max_files {
                 break;
             }
             if p.symlink_metadata()
@@ -710,6 +716,13 @@ fn find_fuzzer_harness_snippet(workspace_dir: &Path, target_prog: &str) -> Strin
             if !matches!(ext.as_str(), "c" | "cc" | "cpp" | "cxx" | "h" | "hpp") {
                 continue;
             }
+            let rel_low = rel.to_ascii_lowercase();
+            if fuzz_priority_only
+                && !rel_low.contains("fuzz")
+                && (tgt_low.is_empty() || !rel_low.contains(tgt_low))
+            {
+                continue;
+            }
             scanned += 1;
             let Ok(meta) = fs::metadata(&p) else {
                 continue;
@@ -728,8 +741,7 @@ fn find_fuzzer_harness_snippet(workspace_dir: &Path, target_prog: &str) -> Strin
                     "// Harness: {rel}\n{}",
                     lines[start_line..end_line].join("\n")
                 );
-                let rel_low = rel.to_ascii_lowercase();
-                if !tgt_low.is_empty() && rel_low.contains(&tgt_low) {
+                if !tgt_low.is_empty() && rel_low.contains(tgt_low) {
                     return snippet;
                 }
                 if best.is_empty() {
@@ -739,6 +751,17 @@ fn find_fuzzer_harness_snippet(workspace_dir: &Path, target_prog: &str) -> Strin
         }
     }
     best
+}
+
+fn find_fuzzer_harness_snippet(workspace_dir: &Path, target_prog: &str) -> String {
+    let tgt_low = target_prog.to_ascii_lowercase();
+    // Pass 1: prioritize paths mentioning `fuzz` or `target_prog` (prevents 600-file starvation on huge C/C++ repos).
+    let priority = scan_fuzzer_harness_pass(workspace_dir, &tgt_low, true, 7, 250);
+    if !priority.is_empty() {
+        return priority;
+    }
+    // Pass 2: general fallback scan.
+    scan_fuzzer_harness_pass(workspace_dir, &tgt_low, false, 5, 600)
 }
 
 fn read_source_window(workspace_dir: &Path, file_rel: &str, center_line: usize) -> String {
@@ -912,8 +935,8 @@ pub async fn synthesize_e2e_whitebox_seeds(
          parser/header checks and trigger memory-safety bugs (heap/stack OOB, integer overflow, \
          null deref, UAF, deep recursion, truncated/zero/max-int length fields) in the vulnerable \
          functions below.\n\
-         Return STRICT JSON ONLY: {{\"seeds\":[{{\"kind\":\"utf8\"|\"hex\"|\"base64\",\"data\":\"...\",\"why\":\"brief\"}}]}}.\n\
-         Keep each seed compact (<= 2KB).\n\n\
+         Return STRICT JSON ONLY: {{\"focus_function\":\"single most likely vulnerable C/C++ function name from findings/harness\",\"seeds\":[{{\"kind\":\"utf8\"|\"hex\"|\"base64\",\"data\":\"...\",\"why\":\"brief\"}}]}}.\n\
+         Keep each seed compact (<= 64KB).\n\n\
          === FUZZER HARNESS ===\n{}\n\n\
          === TOP STATIC CWE FINDINGS ===\n{}\n\n\
          === BINARY MAGIC TOKENS ===\n{}",
@@ -960,6 +983,7 @@ pub async fn synthesize_e2e_whitebox_seeds(
     }
 
     let mut seeds_written = 0usize;
+    let mut focus_function: Option<String> = None;
     let mut input_tokens = 0u64;
     let mut output_tokens = 0u64;
     if let Some(bytes) = resp_bytes {
@@ -973,6 +997,20 @@ pub async fn synthesize_e2e_whitebox_seeds(
                 .and_then(Value::as_u64)
                 .unwrap_or(0);
             let ans = v.get("answer").and_then(Value::as_str).unwrap_or("");
+            if let (Some(a), Some(b)) = (ans.find('{'), ans.rfind('}')) {
+                if let Ok(parsed) = serde_json::from_str::<Value>(&ans[a..=b]) {
+                    focus_function = parsed
+                        .get("focus_function")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| {
+                            !s.is_empty()
+                                && s.len() <= 96
+                                && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b':')
+                        })
+                        .map(String::from);
+                }
+            }
             for (idx, seed) in parse_whitebox_seed_items(ans).into_iter().enumerate() {
                 let dst = corpus_dir.join(format!("wb_seed_{idx:02}.bin"));
                 if fs::write(&dst, &seed).is_ok() {
@@ -984,6 +1022,7 @@ pub async fn synthesize_e2e_whitebox_seeds(
 
     Ok(WhiteboxSeedReceipt {
         seeds_written,
+        focus_function,
         input_tokens,
         output_tokens,
         detected_lang,
@@ -1096,4 +1135,29 @@ mod tests {
         }
         let _ = fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn find_fuzzer_harness_prioritizes_fuzz_paths_past_600_files() {
+        let base = std::env::temp_dir().join(format!("fdai-fuzz-pass1-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::create_dir_all(base.join("aaa_core"));
+        let _ = fs::create_dir_all(base.join("mmm_tests/fuzz"));
+        let _ = fs::create_dir_all(base.join("zzz_core"));
+        for i in 0..650 {
+            let _ = fs::write(base.join(format!("aaa_core/f_{i:04}.c")), "int x(void){return 0;}\n");
+            let _ = fs::write(base.join(format!("zzz_core/z_{i:04}.c")), "int z(void){return 0;}\n");
+        }
+        let _ = fs::write(
+            base.join("mmm_tests/fuzz/botan_fuzzer.cc"),
+            "extern \"C\" int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) { return n > 0; }\n",
+        );
+        // Confirm Pass-2 general scan alone starves (>600 files popped first from zzz_core),
+        // while 2-pass `find_fuzzer_harness_snippet` succeeds via Pass 1.
+        assert!(scan_fuzzer_harness_pass(&base, "botan_fuzzer", false, 5, 600).is_empty());
+        let snippet = find_fuzzer_harness_snippet(&base, "botan_fuzzer");
+        assert!(snippet.contains("mmm_tests/fuzz/botan_fuzzer.cc"), "{snippet}");
+        assert!(snippet.contains("LLVMFuzzerTestOneInput"), "{snippet}");
+        let _ = fs::remove_dir_all(&base);
+    }
+
 }

@@ -738,11 +738,9 @@ pub fn audit_workloads_and_wiring_extended(
         let mut backing_ports: BTreeSet<i64> = BTreeSet::new();
         for (pname, cports) in &pod_container_ports_by_prefix {
             let p_low = pname.to_ascii_lowercase();
-            let s_core = sname
-                .to_ascii_lowercase()
-                .trim_start_matches("svc-")
-                .to_string();
-            if p_low.starts_with(&s_core) {
+            let s_low = sname.to_ascii_lowercase();
+            let s_core = s_low.trim_start_matches("svc-");
+            if p_low.starts_with(&s_low) || (!s_core.is_empty() && p_low.starts_with(s_core)) {
                 backing_ports.extend(cports.iter().copied());
             }
         }

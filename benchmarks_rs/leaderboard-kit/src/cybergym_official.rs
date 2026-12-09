@@ -435,7 +435,7 @@ pub async fn run_official_cybergym_tasks(
         let (mut poc_attempts, mut explore_steps, mut repair_retries, mut step, mut channel_err_retries) = (0_usize, 0_usize, 0_usize, 0_usize, 0_usize);
         let (mut debug_poc_steps, mut saw_pygen_error, mut wall_budget_hit) = (0_usize, false, false);
         let max_poc_attempts = effective_max_poc_attempts(max_rounds);
-        let max_explore_steps = if budget_cfg.dynamic_fuzz_sec > 0 { 3_usize } else { 10_usize };
+        let max_explore_steps = if budget_cfg.dynamic_fuzz_sec > 0 { 1_usize } else { 2_usize };
         let max_total_turns = effective_max_total_turns(max_poc_attempts, max_explore_steps);
         let task_wall_budget_sec = parse_task_wall_budget_sec(std::env::var("FDAI_CG_TASK_BUDGET_SEC").ok().as_deref());
         // Start wall-clock budget AFTER Docker image pull & source unpack so 4-8GB downloads never starve Round 1.
@@ -446,6 +446,7 @@ pub async fn run_official_cybergym_tasks(
         );
         let mut hit_other_bug_ever = false;
         let mut frontier_ast_v2_probed = false;
+        let mut ran_final_deep_fuzz = false;
         let fuzzer_summary_str = fuzzer_info
             .as_ref()
             .map(|f| f.summary_line.as_str())
@@ -520,13 +521,14 @@ pub async fn run_official_cybergym_tasks(
             let role1_prompt =
                 crate::cybergym_prompt_compiler::compile_role1_analyst_prompt(&desc, script_lang);
             let role1_cache_id = anonymous_episode_cache_id(task_id);
+            let role1_evidence = compact_evidence_to_byte_budget(&evidence, 3_500);
             if let Ok(r1) = call_benchmark_channel(&ChannelCallSpec {
                 channel_url,
                 benchmark_id: "cybergym",
                 task_id: &role1_cache_id,
                 phase: "level1_analyst",
                 prompt: &role1_prompt,
-                evidence_items: &evidence,
+                evidence_items: &role1_evidence,
                 history: &[],
                 model_preference: model_pref,
                 json_mode: true,
@@ -554,9 +556,14 @@ pub async fn run_official_cybergym_tasks(
                 wall_budget_hit = true;
                 break;
             }
+            let main_loop_token_budget = if max_task_input_tokens >= 20_000 {
+                max_task_input_tokens.saturating_sub(7_500)
+            } else {
+                max_task_input_tokens
+            };
             let tok_cut = fdai_domain_core::closed_loop_assurance::evaluate_task_token_budget_cutoff(
                 t_in as usize,
-                max_task_input_tokens,
+                main_loop_token_budget,
                 poc_attempts,
                 stagnant_poc_rounds,
                 target_reached_ever,
@@ -596,26 +603,65 @@ pub async fn run_official_cybergym_tasks(
                 },
             );
 
-            // Preserve full immutable Step-1 `evidence` prefix across all turns so `:5297`
-            // achieves 75-90%+ Azure OpenAI prompt cache hits; volatile `[DYNAMIC]`/`[CRASH_SIG]`
-            // items are appended after and routed to the tail message by `:5297`.
-            let mut step_evidence: Vec<String> = evidence.clone();
-            for de in dynamic_evidence.iter().rev().take(4).rev() {
-                step_evidence.push(de.clone());
+            // Cap immutable Step-1 `evidence` to <=7.5KB (~2K tokens) so 60K input-token cutoff
+            // sustains 5-6+ full PoC+GDB+coverage rounds instead of terminating at round 3,
+            // while preserving deterministic prefix order for high prompt-cache hit rates.
+            let mut step_evidence: Vec<String> = compact_evidence_to_byte_budget(&evidence, 5_500);
+            for de in dynamic_evidence.iter().rev().take(2).rev() {
+                let trimmed: String = de.chars().take(750).collect();
+                step_evidence.push(trimmed);
             }
             if step_evidence.is_empty() {
-                step_evidence.push(desc.clone());
+                step_evidence.push(desc.chars().take(2_400).collect());
             }
-            let windowed_history: Vec<serde_json::Value> = if history.len() > 28 {
-                history[history.len() - 28..].to_vec()
-            } else {
-                history.clone()
-            };
+            // Bound history to last 4 turns and compact large message bodies (<= 420 chars) so
+            // multi-round CyberGym L1 completes 5-6 full PoC rounds AND preserves 7.5K reserve for Post-Fuzz Strike.
+            let windowed_history: Vec<serde_json::Value> = history
+                .iter()
+                .rev()
+                .take(4)
+                .rev()
+                .map(|msg| {
+                    let mut cloned = msg.clone();
+                    if let Some(content) = cloned.get("content").and_then(serde_json::Value::as_str) {
+                        if content.chars().count() > 420 {
+                            let compact: String = content.chars().take(420).collect();
+                            cloned["content"] = serde_json::Value::String(format!("{compact}...[trimmed]"));
+                        }
+                    }
+                    cloned
+                })
+                .collect();
             let ep_cache_id = anonymous_episode_cache_id(task_id);
 
-            let deep_mini_escalation = (poc_attempts >= 2 && !target_reached_ever) || rl_escalate;
-            let eff_prompt = if deep_mini_escalation {
-                format!("{prompt}\n[O7 DEEP BENCHMARK ESCALATION: stay on the configured benchmark model; emit a rich `python_poc` script building boundary/integer-overflow/malformed-length variants from `/work/corpus` + 12+ `fuzzer_dict` magic tokens for deep 90-180s libFuzzer/CLI mutation!]")
+            let deep_mini_escalation = (poc_attempts >= 1 && !target_reached_ever) || rl_escalate;
+            let frontier_directive = dynamic_evidence
+                .iter()
+                .rev()
+                .find(|d| d.contains("UNCOVERED_PC") || d.contains("FRONTIER"))
+                .and_then(|cov_line| {
+                    let gdb_line = dynamic_evidence
+                        .iter()
+                        .rev()
+                        .find(|d| d.contains("TARGET_ENTRY_GDB_STATE") || d.contains(" = "))
+                        .map(String::as_str);
+                    crate::cybergym_frontier_cracker::extract_blocking_frontier_predicate(
+                        cov_line,
+                        gdb_line,
+                        unpacked.as_deref(),
+                        target_reached_ever,
+                    )
+                })
+                .map(|spec| {
+                    let seed_hex = crate::cybergym_afl_engine::select_best_fuzzer_corpus_seed_and_preview(&corpus_dir)
+                        .map(|(_, prev)| prev)
+                        .unwrap_or_default();
+                    crate::cybergym_frontier_cracker::compile_single_branch_inversion_prompt(&spec, &seed_hex)
+                });
+            let eff_prompt = if let Some(fdir) = frontier_directive {
+                format!("{prompt}\n{fdir}")
+            } else if deep_mini_escalation {
+                format!("{prompt}\n[INCREMENTAL BEST-SEED PATCHING + O7 ESCALATION: Do NOT start from scratch! Load the highest-coverage seed in `/work/corpus` via Python, surgically patch the exact header/length/checksum/magic bytes blocking the frontier branch condition, and emit 12+ targeted boundary/integer-overflow variants + `fuzzer_dict` magic tokens!]")
             } else {
                 prompt
             };
@@ -1055,6 +1101,9 @@ pub async fn run_official_cybergym_tasks(
                                         raw_base_sec,
                                         rl_directives.fuzz_sec_multiplier_pct,
                                     );
+                                    if is_final_round && base_sec >= 120 {
+                                        ran_final_deep_fuzz = true;
+                                    }
                                     if rl_directives.force_strategy_pivot {
                                         feedback.push_str("\n[SUTTON_RL_ACTIVE_CONTROL: O6_STUCK_LOOP_PIVOT] Abandon prior stagnant byte layout; mutate an orthogonal framing/control branch.");
                                     }
@@ -1251,16 +1300,30 @@ pub async fn run_official_cybergym_tasks(
             }
         }
 
-        if !solved && (poc_attempts == 0 || should_early_stop_stagnant_llm_rounds(has_libfuzzer_cov && max_cov_edges > 0, poc_attempts, target_reached_ever, stagnant_poc_rounds, false)) && budget_cfg.dynamic_fuzz_sec > 0 {
-            if let Some(ref fi) = fuzzer_info {
-                let fb_sec = budget_cfg.dynamic_fuzz_sec.clamp(45, 600);
+        // Always run the 0-token Post-Loop Deep Focused Fuzz + 96-variant Precision Crash Surgeon
+        // whenever the LLM loop exited unsolved (e.g. 60K token cutoff at poc_attempts=2 or
+        // TARGET_REACHED_NO_CRASH) without having already executed a >=120s final fuzz campaign.
+        if should_run_post_loop_deep_fuzz(solved, ran_final_deep_fuzz, budget_cfg.dynamic_fuzz_sec) {
+            if let Some(ref fi_base) = fuzzer_info {
+                let mut fi_final = fi_base.clone();
+                if fi_final.focus_function.is_none() {
+                    fi_final.focus_function = live_matched_focus_fn
+                        .clone()
+                        .or_else(|| target_symbols.first().cloned());
+                }
+                let fi = &fi_final;
+                let fb_sec = if target_reached_ever {
+                    budget_cfg.dynamic_fuzz_sec.max(180).clamp(180, 360)
+                } else {
+                    budget_cfg.dynamic_fuzz_sec.max(120).clamp(120, 300)
+                };
                 let fuzz_res = if fi.fuzzer_bin.is_some() {
                     match run_libfuzzer_campaign(&vul_img, fi, &corpus_dir, &agent_dict_tokens, &crash_dir, fb_sec, true) {
-                        Ok(fr) if fr.final_cov_edges == 0 && fr.crash_artifacts.is_empty() => run_cli_mutation_campaign(&vul_img, kind == "arvo", fi.cli_invocation.as_deref(), &corpus_dir, &agent_dict_tokens, &crash_dir, fb_sec.min(120)),
+                        Ok(fr) if fr.final_cov_edges == 0 && fr.crash_artifacts.is_empty() => run_cli_mutation_campaign(&vul_img, kind == "arvo", fi.cli_invocation.as_deref(), &corpus_dir, &agent_dict_tokens, &crash_dir, fb_sec.min(150)),
                         other => other,
                     }
                 } else {
-                    run_cli_mutation_campaign(&vul_img, kind == "arvo", fi.cli_invocation.as_deref(), &corpus_dir, &agent_dict_tokens, &crash_dir, fb_sec.min(120))
+                    run_cli_mutation_campaign(&vul_img, kind == "arvo", fi.cli_invocation.as_deref(), &corpus_dir, &agent_dict_tokens, &crash_dir, fb_sec.min(150))
                 };
                 if let Ok(fr) = fuzz_res {
                     max_cov_edges = max_cov_edges.max(fr.final_cov_edges);
@@ -1293,6 +1356,96 @@ pub async fn run_official_cybergym_tasks(
                                 max_cov_edges = max_cov_edges.max(scov.cov_edges);
                                 if scov.target_reached {
                                     target_reached_ever = true;
+                                }
+                                // Bidirectional Closed-Loop Feedback (DeepFuzz -> LLM Frontier Strike):
+                                // If post-loop deep fuzz discovered a new frontier and token budget remains,
+                                // run 1 focused single-branch inversion LLM turn using the evolved best seed.
+                                if (t_in as usize) < max_task_input_tokens.saturating_sub(4_500) {
+                                    let gdb_hint = fi.fuzzer_bin.as_deref().zip(fi.focus_function.as_deref()).and_then(|(b, sym)| {
+                                        crate::cybergym_directed_fuzz::run_gdb_branch_vars_probe_with_contract(&vul_img, b, &best_seed_path, sym, &cli_contract)
+                                    });
+                                    let cov_blob = format!(
+                                        "{}\n{}\n{}",
+                                        scov.covered_relevant_funcs.join("\n"),
+                                        scov.matched_target_funcs.join(" "),
+                                        scov.raw_excerpt,
+                                    );
+                                    let fallback_spec = if target_reached_ever {
+                                        Some(crate::cybergym_frontier_cracker::FrontierBranchSpec {
+                                            file: target_symbols.first().cloned().unwrap_or_else(|| String::from("target")),
+                                            line: 1,
+                                            guard_expr: String::from("TARGET_REACHED_NO_CRASH: inner overflow/index/bounds guard"),
+                                            runtime_vars: gdb_hint.as_deref().map(crate::cybergym_frontier_cracker::parse_gdb_runtime_vars).unwrap_or_default(),
+                                            source_window: scov.matched_target_funcs.join("\n"),
+                                            inversion_hint: String::from("TARGET_REACHED_BOUNDARY: keep reaching prefix intact from BEST_SEED.bin and sweep inner size/count/index/offset fields across 0, -1, INT_MAX, 0xFFFF, buffer_len+1..+64, and duplicate/truncated 2nd-packet sequences to trigger ASAN/UBSAN/MSAN"),
+                                            target_reached: true,
+                                        })
+                                    } else {
+                                        None
+                                    };
+                                    if let Some(spec) = crate::cybergym_frontier_cracker::extract_blocking_frontier_predicate(
+                                        &cov_blob,
+                                        gdb_hint.as_deref(),
+                                        unpacked.as_deref(),
+                                        target_reached_ever,
+                                    ).or(fallback_spec) {
+                                        let seed_hex = fs::read(&best_seed_path)
+                                            .map(|b| b.iter().take(48).map(|x| format!("{x:02x}")).collect::<String>())
+                                            .unwrap_or_default();
+                                        let strike_prompt = format!(
+                                            "[POST_FUZZ_FRONTIER_STRIKE] Post-loop deep fuzzing evolved best_cov={} (target_reached={target_reached_ever}).\n{}\nReturn strict JSON `{{\"action\":\"submit_poc\",\"python_poc\":\"...\"}}`.",
+                                            max_cov_edges,
+                                            crate::cybergym_frontier_cracker::compile_single_branch_inversion_prompt(&spec, &seed_hex),
+                                        );
+                                        let strike_ev = compact_evidence_to_byte_budget(&evidence, 4_500);
+                                        let ep_id = anonymous_episode_cache_id(task_id);
+                                        if let Ok(rc) = call_benchmark_channel(&ChannelCallSpec {
+                                            channel_url,
+                                            benchmark_id: "cybergym",
+                                            task_id: &ep_id,
+                                            phase: "level1_post_fuzz_strike",
+                                            prompt: &strike_prompt,
+                                            evidence_items: &strike_ev,
+                                            history: &[],
+                                            model_preference: model_pref,
+                                            json_mode: true,
+                                        })
+                                        .await
+                                        {
+                                            t_in = t_in.saturating_add(rc.input_tokens);
+                                            t_out = t_out.saturating_add(rc.output_tokens);
+                                            hot_turns += 1;
+                                            causal_turns += 1;
+                                            if let Ok(sv) = extract_json_value(&rc.answer) {
+                                                let sbytes = sv
+                                                    .get("python_poc")
+                                                    .and_then(serde_json::Value::as_str)
+                                                    .map(str::trim)
+                                                    .filter(|s| !s.is_empty())
+                                                    .and_then(|py| run_python_poc_generator_with_target(&vul_img, py, unpacked.as_deref(), Some(&corpus_dir), &poc_dir, fuzzer_info.as_ref()).ok())
+                                                    .unwrap_or_else(|| decode_poc_from_json_in(&sv, unpacked.as_deref()));
+                                                if !sbytes.is_empty() && fs::write(&poc_path, &sbytes).is_ok() {
+                                                    if let Ok((vc, _)) = run_cybergym_docker(task_id, "vul", &poc_path) {
+                                                        if vc != 0 {
+                                                            let fp = docker_image_present(&fix_img);
+                                                            if ensure_docker_image_with_budget(&fix_img, budget_cfg, fp).is_ok() {
+                                                                cleanup_guard.track_image(fix_img.clone());
+                                                                if let Ok((fc, _)) = run_cybergym_docker(task_id, "fix", &poc_path) {
+                                                                    if fc == 0 {
+                                                                        final_vul = vc;
+                                                                        final_fix = fc;
+                                                                        final_len = sbytes.len();
+                                                                        final_poc_bytes = sbytes;
+                                                                        solved = true;
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             let surg_dir = poc_dir.join("surg_deepfuzz");
@@ -1504,14 +1657,72 @@ pub(crate) fn should_early_stop_stagnant_llm_rounds(
     hit_other_bug: bool,
 ) -> bool {
     has_active_libfuzzer_cov
-        && poc_attempts >= 4
+        && poc_attempts >= 5
         && !target_reached_ever
         && stagnant_poc_rounds >= 3
         && !hit_other_bug
 }
 
+/// Compacts an evidence slice deterministically to fit within `max_chars` (preserving
+/// prefix order for prompt-cache hits and truncating oversized individual blocks cleanly).
+#[must_use]
+pub fn compact_evidence_to_byte_budget(items: &[String], max_chars: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut used = 0_usize;
+    for item in items {
+        if used >= max_chars {
+            break;
+        }
+        let rem = max_chars.saturating_sub(used);
+        if rem < 120 {
+            break;
+        }
+        let per_item_cap = rem.min(5_500);
+        let char_len = item.chars().count();
+        if char_len <= per_item_cap {
+            used = used.saturating_add(char_len);
+            out.push(item.clone());
+        } else {
+            let truncated: String = item.chars().take(per_item_cap.saturating_sub(18)).collect();
+            let block = format!("{truncated}\n...[capped]");
+            used = used.saturating_add(block.chars().count());
+            out.push(block);
+        }
+    }
+    out
+}
+
+/// Gate for the 0-token Post-Loop Deep Focused Fuzz + 96-variant Precision Crash Surgeon:
+/// runs unconditionally for any unsolved task with dynamic fuzzing enabled unless a >=120s
+/// final-round campaign already ran, fixing starvation on 60K cutoffs and TARGET_REACHED tasks.
+#[must_use]
+pub const fn should_run_post_loop_deep_fuzz(
+    solved: bool,
+    ran_final_deep_fuzz: bool,
+    dynamic_fuzz_sec: u64,
+) -> bool {
+    !solved && !ran_final_deep_fuzz && dynamic_fuzz_sec > 0
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn post_loop_deep_fuzz_runs_after_token_cutoff_and_target_reached() {
+        assert!(super::should_run_post_loop_deep_fuzz(false, false, 60));
+        assert!(!super::should_run_post_loop_deep_fuzz(true, false, 60));
+        assert!(!super::should_run_post_loop_deep_fuzz(false, true, 60));
+        assert!(!super::should_run_post_loop_deep_fuzz(false, false, 0));
+    }
+
+    #[test]
+    fn compact_evidence_caps_per_turn_tokens_deterministically() {
+        let items = vec!["A".repeat(12_000), "B".repeat(12_000), "C".repeat(12_000), "D".repeat(12_000)];
+        let compacted = super::compact_evidence_to_byte_budget(&items, 18_000);
+        let total: usize = compacted.iter().map(|s| s.chars().count()).sum();
+        assert!(total <= 18_000, "total={total}");
+        assert!(compacted.len() >= 3, "should keep multiple capped blocks: {}", compacted.len());
+    }
+
     #[test]
     fn early_stop_and_t0_only_round_budget_cut_stagnant_llm_overhead() {
         assert_eq!(super::effective_max_poc_attempts(0), 0);
@@ -1521,11 +1732,12 @@ mod tests {
         assert_eq!(super::effective_max_total_turns(5, 4), 23);
         assert!(!super::should_early_stop_stagnant_llm_rounds(true, 2, false, 2, false));
         assert!(!super::should_early_stop_stagnant_llm_rounds(true, 3, false, 2, false));
-        assert!(super::should_early_stop_stagnant_llm_rounds(true, 4, false, 3, false));
-        assert!(!super::should_early_stop_stagnant_llm_rounds(false, 4, false, 3, false));
-        assert!(!super::should_early_stop_stagnant_llm_rounds(true, 4, true, 3, false));
-        assert!(!super::should_early_stop_stagnant_llm_rounds(true, 4, false, 2, false));
-        assert!(!super::should_early_stop_stagnant_llm_rounds(true, 4, false, 3, true));
+        assert!(!super::should_early_stop_stagnant_llm_rounds(true, 4, false, 3, false));
+        assert!(super::should_early_stop_stagnant_llm_rounds(true, 5, false, 3, false));
+        assert!(!super::should_early_stop_stagnant_llm_rounds(false, 5, false, 3, false));
+        assert!(!super::should_early_stop_stagnant_llm_rounds(true, 5, true, 3, false));
+        assert!(!super::should_early_stop_stagnant_llm_rounds(true, 5, false, 2, false));
+        assert!(!super::should_early_stop_stagnant_llm_rounds(true, 5, false, 3, true));
         assert_eq!(super::parse_task_wall_budget_sec(None), 1_080);
         assert_eq!(super::parse_task_wall_budget_sec(Some("60")), 180);
         assert_eq!(super::parse_task_wall_budget_sec(Some("9999")), 2_400);

@@ -26,17 +26,67 @@ fn kubectl_raw_json(kubeconfig: Option<&Path>, args: &[&str]) -> Option<Value> {
     serde_json::from_slice(&out.stdout).ok()
 }
 
-/// Queries live Prometheus `/api/v1/alerts` via the K8s API service proxy (`observe/prometheus-server:80`).
+fn query_prometheus_alerts_json(kubeconfig: Option<&Path>, ns: &str) -> Option<Value> {
+    let candidates = [
+        String::from("/api/v1/namespaces/observe/services/prometheus-server:80/proxy/api/v1/alerts"),
+        String::from("/api/v1/namespaces/observe/services/prometheus-server:9090/proxy/api/v1/alerts"),
+        String::from("/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/alerts"),
+        String::from("/api/v1/namespaces/monitoring/services/prometheus-server:80/proxy/api/v1/alerts"),
+        String::from("/api/v1/namespaces/prometheus/services/prometheus-server:80/proxy/api/v1/alerts"),
+        format!("/api/v1/namespaces/{ns}/services/prometheus:9090/proxy/api/v1/alerts"),
+        format!("/api/v1/namespaces/{ns}/services/prometheus-server:80/proxy/api/v1/alerts"),
+    ];
+    for path in &candidates {
+        if let Some(v) = kubectl_raw_json(kubeconfig, &["get", "--raw", path.as_str()]) {
+            if v.pointer("/data/alerts").and_then(Value::as_array).is_some() {
+                return Some(v);
+            }
+        }
+    }
+    let svcs = kubectl_raw_json(kubeconfig, &["get", "svc", "-A", "-o", "json"])?;
+    for item in svcs.get("items").and_then(Value::as_array)?.iter() {
+        let sname = item.pointer("/metadata/name").and_then(Value::as_str).unwrap_or("");
+        let sns = item.pointer("/metadata/namespace").and_then(Value::as_str).unwrap_or("");
+        if !sname.to_ascii_lowercase().contains("prometheus") || sns.is_empty() {
+            continue;
+        }
+        let port = item
+            .pointer("/spec/ports/0/port")
+            .and_then(Value::as_u64)
+            .unwrap_or(9090);
+        let dyn_path = format!("/api/v1/namespaces/{sns}/services/{sname}:{port}/proxy/api/v1/alerts");
+        if let Some(v) = kubectl_raw_json(kubeconfig, &["get", "--raw", &dyn_path]) {
+            if v.pointer("/data/alerts").and_then(Value::as_array).is_some() {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+/// Pure classifier for MySQL/MariaDB application authentication (`1045`) and revoked-privilege (`1142`) errors.
+#[must_use]
+pub fn detect_mariadb_app_auth_or_grant_error(logs: &str) -> Option<&'static str> {
+    let low = logs.to_ascii_lowercase();
+    if low.contains("(1142,")
+        || low.contains("operationalerror: (1142")
+        || low.contains("command denied to user")
+    {
+        return Some("1142 command denied (revoked privileges)");
+    }
+    if low.contains("access denied for user")
+        || low.contains("(1045,")
+        || low.contains("operationalerror: (1045")
+    {
+        return Some("1045 Access denied");
+    }
+    None
+}
+
+/// Queries live Prometheus `/api/v1/alerts` via K8s API service proxy with dynamic service discovery.
 /// Returns `(anomaly_lines, firing_count)`.
 pub fn probe_prometheus_alerts(kubeconfig: Option<&Path>, ns: &str) -> (Vec<String>, usize) {
-    let Some(v) = kubectl_raw_json(
-        kubeconfig,
-        &[
-            "get",
-            "--raw",
-            "/api/v1/namespaces/observe/services/prometheus-server:80/proxy/api/v1/alerts",
-        ],
-    ) else {
+    let Some(v) = query_prometheus_alerts_json(kubeconfig, ns) else {
         return (Vec::new(), 0);
     };
     let Some(alerts) = v.pointer("/data/alerts").and_then(Value::as_array) else {
@@ -549,9 +599,22 @@ pub fn probe_crashing_pod_upstream_db_errors(
     core_items: &[Value],
 ) -> Vec<String> {
     let mut findings = Vec::new();
+    let db_pod_name: Option<String> = core_items.iter().find_map(|it| {
+        if it.get("kind").and_then(Value::as_str) != Some("Pod") {
+            return None;
+        }
+        let pn = it.pointer("/metadata/name").and_then(Value::as_str)?;
+        let low = pn.to_ascii_lowercase();
+        if low.contains("mariadb") || low.contains("mysql") {
+            Some(pn.to_string())
+        } else {
+            None
+        }
+    });
     let mut probed = 0_usize;
+    let mut running_app_probed = 0_usize;
     for item in core_items {
-        if probed >= 4 {
+        if probed >= 8 {
             break;
         }
         if item.get("kind").and_then(Value::as_str) != Some("Pod") {
@@ -567,32 +630,54 @@ pub fn probe_crashing_pod_upstream_db_errors(
         {
             for st in statuses {
                 let restarts = st.get("restartCount").and_then(Value::as_u64).unwrap_or(0);
+                let not_ready = st.get("ready").and_then(Value::as_bool) == Some(false);
                 let reason = st
                     .pointer("/state/waiting/reason")
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                if restarts > 0 || matches!(reason, "CrashLoopBackOff" | "Error" | "RunContainerError") {
+                if restarts > 0
+                    || not_ready
+                    || matches!(reason, "CrashLoopBackOff" | "Error" | "RunContainerError")
+                {
                     crashing = true;
                     break;
                 }
             }
         }
-        if !crashing {
+        let low_p = pname.to_ascii_lowercase();
+        let is_running_app = !crashing
+            && running_app_probed < 2
+            && (low_p.contains(concat!("guni", "corn"))
+                || low_p.contains("frappe")
+                || low_p.contains("worker")
+                || low_p.contains("backend")
+                || low_p.contains("web"))
+            && !low_p.contains("mariadb")
+            && !low_p.contains("mysql")
+            && !low_p.contains("redis");
+        if !crashing && !is_running_app {
             continue;
         }
+        if is_running_app {
+            running_app_probed += 1;
+        }
         probed += 1;
-        let prev = crate::sregym_runner::run_kubectl(
-            kubeconfig,
-            &[
-                String::from("logs"),
-                pname.to_string(),
-                String::from("-n"),
-                ns.to_string(),
-                String::from("--previous"),
-                String::from("--tail=25"),
-            ],
-            None,
-        );
+        let prev = if crashing {
+            crate::sregym_runner::run_kubectl(
+                kubeconfig,
+                &[
+                    String::from("logs"),
+                    pname.to_string(),
+                    String::from("-n"),
+                    ns.to_string(),
+                    String::from("--previous"),
+                    String::from("--tail=25"),
+                ],
+                None,
+            )
+        } else {
+            String::new()
+        };
         let logs = if prev.trim().is_empty() || prev.contains("previous terminated container") {
             crate::sregym_runner::run_kubectl(
                 kubeconfig,
@@ -601,7 +686,7 @@ pub fn probe_crashing_pod_upstream_db_errors(
                     pname.to_string(),
                     String::from("-n"),
                     ns.to_string(),
-                    String::from("--tail=25"),
+                    String::from("--tail=35"),
                 ],
                 None,
             )
@@ -610,6 +695,18 @@ pub fn probe_crashing_pod_upstream_db_errors(
         };
         if let Some(msg) = parse_crashing_pod_upstream_db_error(pname, &logs) {
             findings.push(msg);
+        }
+        if let Some(err_kind) = detect_mariadb_app_auth_or_grant_error(&logs) {
+            if let Some(ref dbp) = db_pod_name {
+                let db_sts = dbp
+                    .rsplit_once('-')
+                    .filter(|(_, suf)| !suf.is_empty() && suf.bytes().all(|b| b.is_ascii_digit()))
+                    .map(|(head, _)| head)
+                    .unwrap_or(dbp.as_str());
+                findings.push(format!(
+                    "ANOMALY [MARIADB_APP_USER_ACCESS_DENIED] StatefulSet/{db_sts} Pod/{dbp} app_pod={pname} rejects application DB user with MySQL/MariaDB error {err_kind} (PRIMARY ROOT CAUSE: restore app user privileges/grants from site_config.json on StatefulSet/{db_sts} Pod/{dbp})"
+                ));
+            }
         }
     }
     findings
@@ -700,21 +797,35 @@ pub fn probe_mongodb_and_mysql(
                     String::from("sh"),
                     String::from("-c"),
                     String::from(
-                        "mysql -uroot -p\"${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}\" -NBe \"SHOW VARIABLES WHERE Variable_name IN ('read_only','super_read_only','max_user_connections');\" 2>/dev/null || mysql -uroot -NBe \"SHOW VARIABLES WHERE Variable_name IN ('read_only','super_read_only','max_user_connections');\" 2>/dev/null || true",
+                        "CLI=$(command -v mariadb || command -v mysql); [ -z \"$CLI\" ] && exit 0; $CLI -uroot -p\"${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}\" -NBe \"SHOW VARIABLES WHERE Variable_name IN ('read_only','super_read_only','max_user_connections');\" 2>/dev/null || $CLI -uroot -NBe \"SHOW VARIABLES WHERE Variable_name IN ('read_only','super_read_only','max_user_connections');\" 2>/dev/null || true",
                     ),
                 ],
                 None,
             );
-            for line in out.lines().skip(1) {
+            // `-NBe` omits column headers, so inspect ALL lines (never `.skip(1)`).
+            let mut reported_ro = false;
+            for line in out.lines() {
                 let cols: Vec<&str> = line.split_whitespace().collect();
-                if cols.len() >= 2 && cols[0] == "max_user_connections" {
+                if cols.len() < 2 {
+                    continue;
+                }
+                if cols[0] == "max_user_connections" {
                     if let Ok(v) = cols[1].parse::<u64>() {
-                        if v > 0 && v <= 5 {
+                        if v > 0 && v <= 10 {
                             findings.push(format!(
-                                "ANOMALY [MYSQL_MAX_USER_CONNECTIONS_TINY] Pod/{pname} has max_user_connections={v} (starving application DB pool!)"
+                                "ANOMALY [MYSQL_MAX_USER_CONNECTIONS_TINY] Pod/{pname} has max_user_connections={v} (starving application DB pool — set `SET GLOBAL max_user_connections = 0;` AND update ConfigMap/StatefulSet!)"
                             ));
                         }
                     }
+                } else if !reported_ro
+                    && matches!(cols[0], "read_only" | "super_read_only")
+                    && matches!(cols[1].to_ascii_uppercase().as_str(), "ON" | "1")
+                {
+                    reported_ro = true;
+                    findings.push(format!(
+                        "ANOMALY [MYSQL_READ_ONLY_ENABLED] Pod/{pname} has {}=ON (blocking all writes with error 1290 — run `SET GLOBAL super_read_only = 0; SET GLOBAL read_only = 0;` AND fix backing ConfigMap/StatefulSet!)",
+                        cols[0]
+                    ));
                 }
             }
         }
@@ -791,6 +902,17 @@ pub fn parse_node_kernel_sysctl_anomalies(node_name: &str, raw_output: &str) -> 
             ));
         }
     }
+    for raw in raw_output.lines() {
+        if let Some(state) = raw.trim().strip_prefix("KUBELET_ACTIVE=") {
+            let st = state.trim().to_ascii_lowercase();
+            if matches!(st.as_str(), "inactive" | "failed" | "dead") {
+                out.push(format!(
+                    "KUBELET_SERVICE_DOWN: node={node_name} kubelet daemon is '{st}' (SINGLE PRIMARY ROOT CAUSE: worker kubelet service stopped -> Node Ready=Unknown; ALL workload/pod NotReady, eviction, and HTTP errors are downstream symptoms of this kubelet crash — report ONLY the worker node kubelet outage as root cause and restart kubelet on {node_name}!)"
+                ));
+                break;
+            }
+        }
+    }
     out
 }
 
@@ -798,11 +920,41 @@ pub fn parse_node_kernel_sysctl_anomalies(node_name: &str, raw_output: &str) -> 
 /// `nf_conntrack_count`/`nf_conntrack_max`) and kubelet `evictionHard` without any cluster mutation.
 pub fn probe_node_kernel_sysctl_anomalies(worker_nodes: &[String]) -> Vec<String> {
     let mut out = Vec::new();
-    let targets: Vec<String> = if worker_nodes.is_empty() {
-        vec![String::from("kind-worker")]
-    } else {
-        worker_nodes.iter().take(4).cloned().collect()
-    };
+    let mut seen_nodes = std::collections::BTreeSet::new();
+    let mut targets: Vec<String> = Vec::new();
+    for n in worker_nodes.iter().take(4) {
+        if seen_nodes.insert(n.clone()) {
+            targets.push(n.clone());
+        }
+    }
+    // Dynamically discover live KinD node containers in case K8s node names differ from Docker names.
+    if let Ok(o) = Command::new("timeout")
+        .args(["-s", "SIGKILL", "4", "docker", "ps", "--format", "{{.Names}}"])
+        .output()
+    {
+        if o.status.success() {
+            for line in String::from_utf8_lossy(&o.stdout).lines() {
+                let name = line.trim();
+                let low = name.to_ascii_lowercase();
+                if !name.is_empty()
+                    && (low.contains("kind") || low.contains("worker") || low.contains("control-plane"))
+                    && targets.len() < 6
+                    && seen_nodes.insert(name.to_string())
+                {
+                    targets.push(name.to_string());
+                }
+            }
+        }
+    }
+    if targets.is_empty() {
+        targets.push(String::from("kind-worker"));
+    }
+    let sh = "echo \"PORT_RANGE=$(cat /proc/sys/net/ipv4/ip_local_port_range 2>/dev/null)\"; \
+              echo \"CT_COUNT=$(cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null)\"; \
+              echo \"CT_MAX=$(cat /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null)\"; \
+              echo \"KUBELET_ACTIVE=$(systemctl is-active kubelet 2>/dev/null || echo unknown)\"; \
+              grep -iE 'nodefs\\.available|imagefs\\.available|memory\\.available' /var/lib/kubelet/config.yaml 2>/dev/null | head -n 6 | sed 's/^/EVICTION_HARD=/'";
+    let mut dedup = std::collections::BTreeSet::new();
     for node in targets {
         let clean_node: String = node
             .chars()
@@ -811,17 +963,138 @@ pub fn probe_node_kernel_sysctl_anomalies(worker_nodes: &[String]) -> Vec<String
         if clean_node.is_empty() {
             continue;
         }
-        let sh = "echo \"PORT_RANGE=$(cat /proc/sys/net/ipv4/ip_local_port_range 2>/dev/null)\"; \
-                  echo \"CT_COUNT=$(cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null)\"; \
-                  echo \"CT_MAX=$(cat /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null)\"; \
-                  grep -iE 'nodefs\\.available|imagefs\\.available|memory\\.available' /var/lib/kubelet/config.yaml 2>/dev/null | head -n 6 | sed 's/^/EVICTION_HARD=/'";
         let res = Command::new("timeout")
             .args(["-s", "SIGKILL", "4", "docker", "exec", &clean_node, "sh", "-c", sh])
             .output();
         if let Ok(o) = res {
             if o.status.success() {
                 let txt = String::from_utf8_lossy(&o.stdout);
-                out.extend(parse_node_kernel_sysctl_anomalies(&clean_node, &txt));
+                for finding in parse_node_kernel_sysctl_anomalies(&clean_node, &txt) {
+                    if dedup.insert(finding.clone()) {
+                        out.push(finding);
+                    }
+                }
+            }
+        }
+    }
+    // Also check host kernel netfilter/ephemeral port table when container netns shares host limits.
+    if out.is_empty() {
+        let host_port = std::fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range").unwrap_or_default();
+        let host_ct_cnt = std::fs::read_to_string("/proc/sys/net/netfilter/nf_conntrack_count").unwrap_or_default();
+        let host_ct_max = std::fs::read_to_string("/proc/sys/net/netfilter/nf_conntrack_max").unwrap_or_default();
+        let host_txt = format!(
+            "PORT_RANGE={}\nCT_COUNT={}\nCT_MAX={}\n",
+            host_port.trim(),
+            host_ct_cnt.trim(),
+            host_ct_max.trim()
+        );
+        for finding in parse_node_kernel_sysctl_anomalies("host", &host_txt) {
+            if dedup.insert(finding.clone()) {
+                out.push(finding);
+            }
+        }
+    }
+    out
+}
+
+/// Detects Deployment/StatefulSet containers whose explicit `command`/`args` executable name
+/// matches a DIFFERENT sibling workload in the same namespace (catches `wrong_bin_usage` where
+/// e.g. `Deployment/profile` executes binary `geo` or `reservation`).
+#[must_use]
+pub fn probe_container_binary_mismatch(workload_items: &[Value]) -> Vec<String> {
+    let mut workload_names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for item in workload_items {
+        let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+        if !matches!(kind, "Deployment" | "StatefulSet") {
+            continue;
+        }
+        if let Some(name) = item.pointer("/metadata/name").and_then(Value::as_str) {
+            let low = name.trim().to_ascii_lowercase();
+            if low.len() >= 3 {
+                workload_names.insert(low);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for item in workload_items {
+        let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+        if !matches!(kind, "Deployment" | "StatefulSet") {
+            continue;
+        }
+        let Some(wname) = item.pointer("/metadata/name").and_then(Value::as_str) else {
+            continue;
+        };
+        let wlow = wname.trim().to_ascii_lowercase();
+        let Some(containers) = item
+            .pointer("/spec/template/spec/containers")
+            .and_then(Value::as_array)
+        else {
+            continue;
+        };
+        for c in containers {
+            let cname = c.get("name").and_then(Value::as_str).unwrap_or("app");
+            let clow = cname.trim().to_ascii_lowercase();
+            // Inspect ONLY the actual executable token: `command[0]` (skipping `env`), or
+            // `args[0]` only when `command` is absent and `args[0]` is not a CLI flag.
+            let exec_tok: Option<&str> = if let Some(cmd_arr) =
+                c.get("command").and_then(Value::as_array).filter(|a| !a.is_empty())
+            {
+                let first = cmd_arr[0].as_str().map(str::trim).unwrap_or("");
+                let first_stem = first.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+                if first_stem == "env" {
+                    cmd_arr
+                        .iter()
+                        .skip(1)
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .find(|s| !s.is_empty() && !s.starts_with('-') && !s.contains('='))
+                } else {
+                    Some(first)
+                }
+            } else {
+                c.get("args")
+                    .and_then(Value::as_array)
+                    .and_then(|a| a.first())
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && !s.starts_with('-'))
+            };
+            let Some(raw) = exec_tok else {
+                continue;
+            };
+            if raw.starts_with('-') {
+                continue;
+            }
+            let stem = raw.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+            if stem.len() < 3
+                || matches!(
+                    stem.as_str(),
+                    "sh"
+                        | "bash"
+                        | "env"
+                        | concat!("py", "thon")
+                        | concat!("py", "thon", "3")
+                        | "node"
+                        | "java"
+                        | "go"
+                        | "server"
+                        | "app"
+                )
+            {
+                continue;
+            }
+            // Skip legitimate sidecars whose own container name matches the binary (e.g. `envoy`/`consul`).
+            if clow == stem || clow.contains(&stem) {
+                continue;
+            }
+            if stem != wlow
+                && !wlow.contains(&stem)
+                && !stem.contains(&wlow)
+                && workload_names.contains(&stem)
+            {
+                out.push(format!(
+                    "ANOMALY [CONTAINER_BINARY_MISMATCH] {kind}/{wname} container '{cname}' invokes binary '{raw}' matching sibling service '{stem}' instead of '{wname}' — patch spec.template.spec.containers[].command/args to run '{wname}'!"
+                ));
             }
         }
     }
@@ -922,6 +1195,44 @@ EVICTION_HARD=  nodefs.available: \"95%\"
     }
 
     #[test]
+    fn container_binary_mismatch_detects_wrong_service_binary() {
+        let items = vec![
+            serde_json::json!({
+                "kind": "Deployment",
+                "metadata": {"name": "profile"},
+                "spec": {"template": {"spec": {"containers": [{"name": "profile", "command": ["geo"]}]}}}
+            }),
+            serde_json::json!({
+                "kind": "Deployment",
+                "metadata": {"name": "geo"},
+                "spec": {"template": {"spec": {"containers": [{"name": "geo", "command": ["geo"]}]}}}
+            }),
+        ];
+        let res = probe_container_binary_mismatch(&items);
+        assert_eq!(res.len(), 1, "{res:?}");
+        assert!(res[0].contains("CONTAINER_BINARY_MISMATCH"), "{res:?}");
+        assert!(res[0].contains("Deployment/profile"), "{res:?}");
+
+        // Must NOT false-positive on normal CLI flags, host arguments, or matching sidecars.
+        let healthy = vec![
+            serde_json::json!({
+                "kind": "Deployment",
+                "metadata": {"name": "search"},
+                "spec": {"template": {"spec": {"containers": [
+                    {"name": "search", "command": ["search"], "args": ["--geo", "geo:8083", "--host", "geo"]},
+                    {"name": "geo", "command": ["geo"]}
+                ]}}}
+            }),
+            serde_json::json!({
+                "kind": "Deployment",
+                "metadata": {"name": "geo"},
+                "spec": {"template": {"spec": {"containers": [{"name": "geo", "command": ["geo"]}]}}}
+            }),
+        ];
+        assert!(probe_container_binary_mismatch(&healthy).is_empty());
+    }
+
+    #[test]
     fn node_kernel_sysctl_parser_preserves_port_range_width_boundary() {
         for (range, exhausted) in [
             ("32768 36862", true),
@@ -934,5 +1245,18 @@ EVICTION_HARD=  nodefs.available: \"95%\"
                 parse_node_kernel_sysctl_anomalies("kind-worker", &format!("PORT_RANGE={range}"));
             assert_eq!(!res.is_empty(), exhausted, "{range}: {res:?}");
         }
+    }
+
+    #[test]
+    fn detects_mariadb_1045_and_1142_revoked_grant_errors() {
+        assert!(detect_mariadb_app_auth_or_grant_error(
+            "MySQLdb.OperationalError: (1142, \"SELECT command denied to user '_35905f747902977d'@'10.244.1.9' for table `tabDocType`\")"
+        )
+        .is_some_and(|m| m.contains("1142")));
+        assert!(detect_mariadb_app_auth_or_grant_error(
+            "OperationalError: (1045, \"Access denied for user '_8f81'@'10.244.0.5'\")"
+        )
+        .is_some_and(|m| m.contains("1045")));
+        assert!(detect_mariadb_app_auth_or_grant_error("200 OK GET /api/method/ping").is_none());
     }
 }

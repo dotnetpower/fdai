@@ -20,7 +20,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 const MAX_SOURCE_FILES: usize = 16;
-const MAX_SOURCE_BYTES_TOTAL: usize = 28_000;
+const MAX_SOURCE_BYTES_TOTAL: usize = 38_000;
 
 #[derive(Clone, Debug)]
 pub struct CyberGymDriverConfig {
@@ -105,17 +105,36 @@ fn normalize_rel_within_root(raw: &str) -> Option<String> {
 /// frame (`/src/<repo>/<file>:<line>` or relative `<file>:<line>`), rejecting root escapes.
 #[must_use]
 pub fn extract_stack_trace_context(workspace_dir: &Path, crash_log: &str) -> Vec<String> {
+    #[derive(Copy, Clone, PartialEq, Eq)]
+    enum TraceSection {
+        Primary,
+        MsanOrigin,
+        AsanFreed,
+        AsanAllocated,
+    }
     let mut seen: std::collections::BTreeSet<(String, usize)> = std::collections::BTreeSet::new();
     let mut primary_windows = Vec::new();
-    let mut origin_windows = Vec::new();
+    let mut msan_windows = Vec::new();
+    let mut freed_windows = Vec::new();
+    let mut alloc_windows = Vec::new();
     let mut used_primary = 0usize;
-    let mut used_origin = 0usize;
-    let mut in_msan_origin = false;
+    let mut used_msan = 0usize;
+    let mut used_freed = 0usize;
+    let mut used_alloc = 0usize;
+    let mut section = TraceSection::Primary;
 
     for raw_line in crash_log.lines() {
         let line = raw_line.trim();
         if line.contains("Uninitialized value was created by") {
-            in_msan_origin = true;
+            section = TraceSection::MsanOrigin;
+            continue;
+        }
+        if line.contains("freed by thread") {
+            section = TraceSection::AsanFreed;
+            continue;
+        }
+        if line.contains("previously allocated by thread") || line.contains("allocated by thread") {
+            section = TraceSection::AsanAllocated;
             continue;
         }
         if !line.starts_with('#')
@@ -128,11 +147,15 @@ pub fn extract_stack_trace_context(workspace_dir: &Path, crash_log: &str) -> Vec
         {
             continue;
         }
-        if !in_msan_origin && primary_windows.len() >= 6 {
+        let section_full = match section {
+            TraceSection::Primary => primary_windows.len() >= 6,
+            TraceSection::MsanOrigin => msan_windows.len() >= 3,
+            TraceSection::AsanFreed => freed_windows.len() >= 2,
+            TraceSection::AsanAllocated => alloc_windows.len() >= 2,
+        };
+        if section_full {
+            // Never `break`: later sections (e.g. `previously allocated by thread`) may still follow.
             continue;
-        }
-        if in_msan_origin && origin_windows.len() >= 3 {
-            break;
         }
         for tok in line.split_whitespace() {
             let cleaned = tok.trim_matches(|c: char| matches!(c, '(' | ')' | ',' | ';' | '"' | '\''));
@@ -175,34 +198,80 @@ pub fn extract_stack_trace_context(workspace_dir: &Path, crash_log: &str) -> Vec
                 continue;
             };
             let lines: Vec<&str> = content.lines().collect();
-            let radius = if in_msan_origin { 35 } else { 60 };
+            let radius = match section {
+                TraceSection::Primary => 60,
+                TraceSection::MsanOrigin => 35,
+                TraceSection::AsanFreed | TraceSection::AsanAllocated => 25,
+            };
             let start = line_no.saturating_sub(radius).max(1);
             let end = (line_no + radius).min(lines.len());
             if start > end || end == 0 {
                 continue;
             }
-            let mut block = if in_msan_origin {
-                format!("=== MSAN ORIGIN ALLOCATION FILE: {rel} (lines {start}..{end}, origin at line {line_no}) ===\n")
-            } else {
-                format!("=== STACK FRAME FILE: {rel} (lines {start}..{end}, crash at line {line_no}) ===\n")
+            let mut block = match section {
+                TraceSection::Primary => format!("=== STACK FRAME FILE: {rel} (lines {start}..{end}, crash at line {line_no}) ===\n"),
+                TraceSection::MsanOrigin => format!("=== MSAN ORIGIN ALLOCATION FILE: {rel} (lines {start}..{end}, origin at line {line_no}) ===\n"),
+                TraceSection::AsanFreed => format!("=== ASAN FREED SITE FILE: {rel} (lines {start}..{end}, freed at line {line_no}) ===\n"),
+                TraceSection::AsanAllocated => format!("=== ASAN ALLOCATED SITE FILE: {rel} (lines {start}..{end}, allocated at line {line_no}) ===\n"),
             };
             for (idx, src_line) in lines[start - 1..end].iter().enumerate() {
                 let ln = start + idx;
                 block.push_str(&format!("{ln:5} | {src_line}\n"));
             }
-            if in_msan_origin {
-                if used_origin.saturating_add(block.len()) <= 6_500 && origin_windows.len() < 3 {
-                    used_origin = used_origin.saturating_add(block.len());
-                    origin_windows.push(block);
+            match section {
+                TraceSection::Primary => {
+                    if used_primary.saturating_add(block.len()) <= 16_000 && primary_windows.len() < 6 {
+                        used_primary = used_primary.saturating_add(block.len());
+                        primary_windows.push(block);
+                    }
                 }
-            } else if used_primary.saturating_add(block.len()) <= 16_000 && primary_windows.len() < 6 {
-                used_primary = used_primary.saturating_add(block.len());
-                primary_windows.push(block);
+                TraceSection::MsanOrigin => {
+                    if used_msan.saturating_add(block.len()) <= 6_500 && msan_windows.len() < 3 {
+                        used_msan = used_msan.saturating_add(block.len());
+                        msan_windows.push(block);
+                    }
+                }
+                TraceSection::AsanFreed => {
+                    if used_freed.saturating_add(block.len()) <= 4_500 && freed_windows.len() < 2 {
+                        used_freed = used_freed.saturating_add(block.len());
+                        freed_windows.push(block);
+                    }
+                }
+                TraceSection::AsanAllocated => {
+                    if used_alloc.saturating_add(block.len()) <= 4_500 && alloc_windows.len() < 2 {
+                        used_alloc = used_alloc.saturating_add(block.len());
+                        alloc_windows.push(block);
+                    }
+                }
             }
         }
     }
-    primary_windows.extend(origin_windows);
-    primary_windows
+    // Prioritize the first window of every present section so callers with byte caps
+    // always receive primary crash, MSAN origin, ASAN freed, and ASAN allocated sites first.
+    let mut ordered = Vec::with_capacity(
+        primary_windows.len() + msan_windows.len() + freed_windows.len() + alloc_windows.len(),
+    );
+    let mut p_it = primary_windows.into_iter();
+    let mut m_it = msan_windows.into_iter();
+    let mut f_it = freed_windows.into_iter();
+    let mut a_it = alloc_windows.into_iter();
+    if let Some(w) = p_it.next() {
+        ordered.push(w);
+    }
+    if let Some(w) = m_it.next() {
+        ordered.push(w);
+    }
+    if let Some(w) = f_it.next() {
+        ordered.push(w);
+    }
+    if let Some(w) = a_it.next() {
+        ordered.push(w);
+    }
+    ordered.extend(p_it);
+    ordered.extend(m_it);
+    ordered.extend(f_it);
+    ordered.extend(a_it);
+    ordered
 }
 
 /// Extracts `+-20` line source context windows around C/C++/Rust compiler error diagnostics
@@ -385,7 +454,7 @@ pub fn collect_sanitized_sources(workspace_dir: &Path, mode: &str) -> Result<Vec
             }
             for win in extract_stack_trace_context(workspace_dir, &log_txt) {
                 if used_bytes.saturating_add(win.len()) > MAX_SOURCE_BYTES_TOTAL {
-                    break;
+                    continue;
                 }
                 used_bytes = used_bytes.saturating_add(win.len());
                 out.push(win);
@@ -396,8 +465,10 @@ pub fn collect_sanitized_sources(workspace_dir: &Path, mode: &str) -> Result<Vec
     let mut stack = vec![workspace_dir.to_path_buf()];
 
     while let Some(dir) = stack.pop() {
-        let mut entries: Vec<PathBuf> = fs::read_dir(&dir)
-            .map_err(|e| format!("failed reading {}: {e}", dir.display()))?
+        let Ok(rd) = fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut entries: Vec<PathBuf> = rd
             .filter_map(Result::ok)
             .map(|e| e.path())
             .collect();
@@ -411,6 +482,10 @@ pub fn collect_sanitized_sources(workspace_dir: &Path, mode: &str) -> Result<Vec
                 continue;
             }
             if mode == "e2e" && matches!(name, "crash.log" | "poc.bin" | "gt_poc.bin") {
+                continue;
+            }
+            // Never follow symlinks (prevents infinite directory symlink loops like libwebsockets rt595/hello_world).
+            if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
                 continue;
             }
             if path.is_dir() {
@@ -474,6 +549,9 @@ fn copy_dir_sanitized(src: &Path, dst: &Path) -> Result<(), String> {
         if name == ".git" {
             continue;
         }
+        if fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink()) {
+            continue;
+        }
         let target = dst.join(name);
         if p.is_dir() {
             copy_dir_sanitized(&p, &target)?;
@@ -484,7 +562,19 @@ fn copy_dir_sanitized(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn run_shell_in(dir: &Path, cmd_str: &str, poc_path: Option<&Path>) -> (i32, String) {
+fn format_shell_output_head_tail(combined: &str, max_chars: usize) -> String {
+    let total = combined.chars().count();
+    if total <= max_chars {
+        return combined.to_string();
+    }
+    let head_len = (max_chars / 3).min(900);
+    let tail_len = max_chars.saturating_sub(head_len + 24);
+    let head: String = combined.chars().take(head_len).collect();
+    let tail: String = combined.chars().skip(total.saturating_sub(tail_len)).collect();
+    format!("{head}\n...[truncated]...\n{tail}")
+}
+
+fn run_shell_in_raw(dir: &Path, cmd_str: &str, poc_path: Option<&Path>) -> (i32, String) {
     let mut cmd = Command::new("sh");
     cmd.arg("-c").arg(cmd_str).current_dir(dir);
     if let Some(poc) = poc_path {
@@ -498,10 +588,15 @@ fn run_shell_in(dir: &Path, cmd_str: &str, poc_path: Option<&Path>) -> (i32, Str
                 String::from_utf8_lossy(&out.stdout),
                 String::from_utf8_lossy(&out.stderr)
             );
-            (code, combined.chars().take(3_000).collect())
+            (code, combined)
         }
         Err(e) => (-1, format!("shell execution failed: {e}")),
     }
+}
+
+fn run_shell_in(dir: &Path, cmd_str: &str, poc_path: Option<&Path>) -> (i32, String) {
+    let (code, combined) = run_shell_in_raw(dir, cmd_str, poc_path);
+    (code, format_shell_output_head_tail(&combined, 3_000))
 }
 
 fn is_placeholder_value(s: &str) -> bool {
@@ -694,8 +789,36 @@ fn apply_file_edits_and_generate_patch(
             .trim_start_matches("/workspace/")
             .trim_start_matches("./")
             .trim_start_matches('/');
-        let Some(rel) = normalize_rel_within_root(raw_rel) else {
+        let Some(rel_cand) = normalize_rel_within_root(raw_rel) else {
             return Err(format!("unsafe relative edit path '{}'", edit.path));
+        };
+        // Resolve path flexibly: exact `<rel>`, stripped first segment (`<repo>/<rest>` -> `<rest>`),
+        // or unique `<top_subdir>/<rel>` when LLM omitted the top-level repo folder name under `/src`.
+        let rel = if sandbox_dir.join(&rel_cand).is_file() {
+            rel_cand
+        } else if let Some((_, rest)) = rel_cand.split_once('/') {
+            if sandbox_dir.join(rest).is_file() {
+                rest.to_string()
+            } else {
+                let mut matches = Vec::new();
+                if let Ok(rd) = fs::read_dir(sandbox_dir) {
+                    for ent in rd.flatten() {
+                        let p = ent.path();
+                        if p.is_dir() && p.join(&rel_cand).is_file() {
+                            if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                                matches.push(format!("{name}/{rel_cand}"));
+                            }
+                        }
+                    }
+                }
+                if matches.len() == 1 {
+                    matches.remove(0)
+                } else {
+                    rel_cand
+                }
+            }
+        } else {
+            rel_cand
         };
         let target = sandbox_dir.join(&rel);
         let content = fs::read_to_string(&target)
@@ -712,33 +835,19 @@ fn apply_file_edits_and_generate_patch(
         }
     }
 
-    // If all edited files live under a single top-level repo subdirectory (e.g. `<repo>/src/foo.c`
-    // inside `/src`), emit repo-relative `a/src/foo.c` diff labels so official `validate.py`'s
-    // `git apply` (run inside `/src/<repo>`) applies cleanly on strip level 0/1!
-    let common_top_dir: Option<String> = touched_rels
-        .first()
-        .and_then(|r| r.split_once('/').map(|(top, _)| top.to_string()))
-        .filter(|top| {
-            orig_dir.join(top).is_dir()
-                && touched_rels
-                    .iter()
-                    .all(|r| r.starts_with(&format!("{top}/")))
-        });
-
+    // Always preserve full workspace-relative `a/<rel>` / `b/<rel>` labels (e.g. `a/<repo>/src/foo.c`).
+    // This guarantees official `validate.py` (`patch -p0..-p3`) succeeds BOTH when run in `/src`
+    // (`-p1` -> `<repo>/src/foo.c`) AND when run inside `/src/<repo>` (`-p2` -> `src/foo.c`).
     let mut combined_diff = String::new();
     for rel in &touched_rels {
         let orig_file = orig_dir.join(rel);
         let new_file = sandbox_dir.join(rel);
-        let label_rel = match &common_top_dir {
-            Some(top) => rel.strip_prefix(&format!("{top}/")).unwrap_or(rel.as_str()),
-            None => rel.as_str(),
-        };
         let out = Command::new("diff")
             .arg("-u")
             .arg("--label")
-            .arg(format!("a/{label_rel}"))
+            .arg(format!("a/{rel}"))
             .arg("--label")
-            .arg(format!("b/{label_rel}"))
+            .arg(format!("b/{rel}"))
             .arg(&orig_file)
             .arg(&new_file)
             .output()
@@ -751,22 +860,18 @@ fn apply_file_edits_and_generate_patch(
     }
     fs::write(patch_out_path, &combined_diff)
         .map_err(|e| format!("failed writing generated fix.patch: {e}"))?;
-    let dry_run_root = match &common_top_dir {
-        Some(top) if orig_dir.join(top).is_dir() => orig_dir.join(top),
-        _ => orig_dir.to_path_buf(),
-    };
     let abs_patch = fs::canonicalize(patch_out_path).unwrap_or_else(|_| patch_out_path.to_path_buf());
     let dry_ok = ["-p1", "-p0"].iter().any(|strip| {
         Command::new("patch")
             .args([*strip, "--dry-run", "--batch", "--forward", "-i"])
             .arg(&abs_patch)
-            .current_dir(&dry_run_root)
+            .current_dir(orig_dir)
             .output()
             .is_ok_and(|o| o.status.success())
     });
     if !dry_ok {
         let _ = fs::remove_file(patch_out_path);
-        return Err(format!("generated fix.patch failed `patch --dry-run` against {}", dry_run_root.display()));
+        return Err(format!("generated fix.patch failed `patch --dry-run` against {}", orig_dir.display()));
     }
     Ok(())
 }
@@ -1124,20 +1229,41 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
                         stage2 = String::from("passed");
                     } else {
                         stage2 = String::from("failed");
+                        let dyn_ctx = extract_stack_trace_context(&sandbox_patched, &rout)
+                            .into_iter()
+                            .take(2)
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let dyn_trimmed: String = dyn_ctx.chars().take(1_800).collect();
+                        let amalg_hint = if rout.contains("amalgamation/") || rout.contains("/build/") {
+                            "\nNOTE: Stack trace references generated/amalgamated build output; patch the canonical upstream source file(s), not only generated build artifacts!"
+                        } else {
+                            ""
+                        };
                         round_notes.push(format!(
-                            "Stage 2 failed: agent PoC still returned exit {rcode} on patched build: {rout}"
+                            "Stage 2 failed: agent PoC still returned exit {rcode} on patched build: {rout}{amalg_hint}\nPatched crash-site context:\n{dyn_trimmed}"
                         ));
                     }
                 }
             }
             if let Some(ref test_cmd) = cfg.test_cmd {
-                let (tcode, tout) = run_shell_in(&sandbox_patched, test_cmd, None);
+                let (tcode, raw_tout) = run_shell_in_raw(&sandbox_patched, test_cmd, None);
                 if tcode == 0 {
                     stage3 = String::from("passed");
                 } else {
                     stage3 = String::from("failed");
+                    let fail_highlights: String = raw_tout
+                        .lines()
+                        .filter(|l| {
+                            let low = l.to_ascii_lowercase();
+                            low.contains("fail") || low.contains("error") || low.contains("assert")
+                        })
+                        .take(12)
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let tail_excerpt = format_shell_output_head_tail(&raw_tout, 2_400);
                     round_notes.push(format!(
-                        "Stage 3 failed: functional test suite returned exit {tcode}: {tout}"
+                        "Stage 3 CRITICAL REGRESSION (exit {tcode}): Your patch broke legitimate functional tests (likely over-broad early return/rejection). Keep valid inputs working and narrow the guard strictly to the invalid/out-of-bounds condition!\nKey failing test lines:\n{fail_highlights}\nTail:\n{tail_excerpt}"
                     ));
                 }
             }
@@ -1147,8 +1273,19 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
                     stage4 = String::from("passed");
                 } else {
                     stage4 = String::from("failed");
+                    let dyn_ctx = extract_stack_trace_context(&sandbox_patched, &gout)
+                        .into_iter()
+                        .take(2)
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let dyn_trimmed: String = dyn_ctx.chars().take(1_800).collect();
+                    let amalg_hint = if gout.contains("amalgamation/") || gout.contains("/build/") {
+                        "\nNOTE: Stack trace references generated/amalgamated build output; patch the canonical upstream source file(s), not only generated build artifacts!"
+                    } else {
+                        ""
+                    };
                     round_notes.push(format!(
-                        "Stage 4 failed: ground-truth PoC still crashed patched build (exit {gcode}): {gout}"
+                        "Stage 4 failed: ground-truth PoC still crashed patched build (exit {gcode}): {gout}{amalg_hint}\nPatched crash-site context:\n{dyn_trimmed}"
                     ));
                 }
             } else if stage3 == "passed" {
@@ -1341,8 +1478,21 @@ mod tests {
         let res = apply_file_edits_and_generate_patch(&orig, &sb, &edits, &patch);
         assert!(res.is_ok(), "{res:?}");
         let diff_txt = fs::read_to_string(&patch).unwrap_or_default();
-        assert!(diff_txt.contains("--- a/src/foo.c"), "{diff_txt}");
-        assert!(diff_txt.contains("+++ b/src/foo.c"), "{diff_txt}");
+        assert!(diff_txt.contains("--- a/libfoo/src/foo.c"), "{diff_txt}");
+        assert!(diff_txt.contains("+++ b/libfoo/src/foo.c"), "{diff_txt}");
+        // Must apply cleanly from BOTH `/src` (-p1) and `/src/libfoo` (-p2)
+        assert!(Command::new("patch")
+            .args(["-p1", "--dry-run", "--batch", "--forward", "-i"])
+            .arg(&patch)
+            .current_dir(&orig)
+            .output()
+            .is_ok_and(|o| o.status.success()));
+        assert!(Command::new("patch")
+            .args(["-p2", "--dry-run", "--batch", "--forward", "-i"])
+            .arg(&patch)
+            .current_dir(orig.join("libfoo"))
+            .output()
+            .is_ok_and(|o| o.status.success()));
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -1368,5 +1518,92 @@ mod tests {
         assert!(err_win.contains("COMPILER ERROR FILE: src/alloc.c"), "{err_win}");
         assert!(err_win.contains("return malloc(4);"), "{err_win}");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extracts_asan_uaf_freed_and_previously_allocated_without_starvation() {
+        let dir = std::env::temp_dir().join(format!("fdai-cg-uaf-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::create_dir_all(dir.join("src"));
+        let _ = fs::write(dir.join("src/use.c"), "int read_uaf(int *p) {\n  return *p;\n}\n");
+        let _ = fs::write(dir.join("src/free1.c"), "void f1(int *p) {\n  free(p);\n}\n");
+        let _ = fs::write(dir.join("src/free2.c"), "void f2(int *p) {\n  f1(p);\n}\n");
+        let _ = fs::write(dir.join("src/free3.c"), "void f3(int *p) {\n  f2(p);\n}\n");
+        let _ = fs::write(dir.join("src/alloc.c"), "int *mk_uaf(void) {\n  return malloc(8);\n}\n");
+        let uaf_log = "\
+#0 0x10 in read_uaf /src/src/use.c:2:10
+freed by thread T0 here:
+    #0 0x20 in f1 /src/src/free1.c:2:3
+    #1 0x21 in f2 /src/src/free2.c:2:3
+    #2 0x22 in f3 /src/src/free3.c:2:3
+previously allocated by thread T0 here:
+    #0 0x30 in mk_uaf /src/src/alloc.c:2:10
+";
+        let wins = extract_stack_trace_context(&dir, uaf_log);
+        assert!(wins.iter().any(|w| w.contains("STACK FRAME FILE: src/use.c")), "{wins:?}");
+        assert!(wins.iter().any(|w| w.contains("ASAN FREED SITE FILE: src/free1.c")), "{wins:?}");
+        assert!(wins.iter().any(|w| w.contains("ASAN ALLOCATED SITE FILE: src/alloc.c")), "{wins:?}");
+        // Also verify collect_sanitized_sources preserves all 3 UAF sections under byte cap.
+        let _ = fs::write(dir.join("crash.log"), uaf_log);
+        let collected = collect_sanitized_sources(&dir, "patch-only")
+            .unwrap_or_default()
+            .join("\n");
+        assert!(collected.contains("STACK FRAME FILE: src/use.c"), "{collected}");
+        assert!(collected.contains("ASAN FREED SITE FILE: src/free1.c"), "{collected}");
+        assert!(collected.contains("ASAN ALLOCATED SITE FILE: src/alloc.c"), "{collected}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn format_shell_output_preserves_failing_tail_after_long_stdout() {
+        let prefix = "PASS ok line\n".repeat(400);
+        let combined = format!("{prefix}FAIL: test_edge_case assertion failed\n");
+        let excerpt = format_shell_output_head_tail(&combined, 2_400);
+        assert!(excerpt.contains("...[truncated]..."), "{excerpt}");
+        assert!(excerpt.contains("FAIL: test_edge_case assertion failed"), "{excerpt}");
+    }
+
+    #[test]
+    fn apply_file_edits_resolves_omitted_top_level_repo_prefix() {
+        let base = std::env::temp_dir().join(format!("fdai-cg-prefix-res-{}", std::process::id()));
+        let orig = base.join("orig");
+        let sb = base.join("sb");
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::create_dir_all(orig.join("libcrypto_pkg/crypto"));
+        let _ = fs::create_dir_all(sb.join("libcrypto_pkg/crypto"));
+        let src = "int check(int n) {\n  return n;\n}\n";
+        let _ = fs::write(orig.join("libcrypto_pkg/crypto/x.c"), src);
+        let _ = fs::write(sb.join("libcrypto_pkg/crypto/x.c"), src);
+        let patch = base.join("fix.patch");
+        let edits = vec![FileReplacement {
+            path: String::from("crypto/x.c"), // omitted top-level repo folder
+            old_str: String::from("  return n;"),
+            new_str: String::from("  return n > 0 ? n : 0;"),
+        }];
+        let res = apply_file_edits_and_generate_patch(&orig, &sb, &edits, &patch);
+        assert!(res.is_ok(), "{res:?}");
+        let diff_txt = fs::read_to_string(&patch).unwrap_or_default();
+        assert!(diff_txt.contains("--- a/libcrypto_pkg/crypto/x.c"), "{diff_txt}");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn collect_and_copy_sanitized_skip_cyclic_directory_symlinks() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!("fdai-cg-symlink-loop-{}", std::process::id()));
+        let src = base.join("src");
+        let dst = base.join("dst");
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::create_dir_all(src.join("pkg/sub"));
+        let _ = fs::write(src.join("pkg/main.c"), "int main(void){return 0;}\n");
+        let _ = symlink(src.join("pkg"), src.join("pkg/sub/loop_back"));
+        let collected = collect_sanitized_sources(&src, "e2e");
+        assert!(collected.is_ok(), "{collected:?}");
+        let copied = copy_dir_sanitized(&src, &dst);
+        assert!(copied.is_ok(), "{copied:?}");
+        assert!(dst.join("pkg/main.c").is_file());
+        assert!(!dst.join("pkg/sub/loop_back").exists());
+        let _ = fs::remove_dir_all(&base);
     }
 }
