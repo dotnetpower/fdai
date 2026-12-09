@@ -516,6 +516,12 @@ pub fn run_step0_k8s_and_fsync_t0_healers(
         count += rc_count;
         log.push_str(&rc_log);
     }
+    let (pg_count, pg_log) =
+        crate::sregym_postgres_t0::run_step0_postgres_t0_healers(kubeconfig, ns, evidence);
+    if pg_count > 0 {
+        count += pg_count;
+        log.push_str(&pg_log);
+    }
 
     (count, log)
 }

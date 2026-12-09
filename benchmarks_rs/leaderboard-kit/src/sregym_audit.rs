@@ -1406,6 +1406,11 @@ pub fn build_k8s_deep_audit(kubeconfig: Option<&Path>, ns: &str) -> (String, usi
         ns,
         &core_items,
     ));
+    anomalies.extend(crate::sregym_postgres_t0::probe_postgresql_deep(
+        kubeconfig,
+        ns,
+        &core_items,
+    ));
     anomalies.extend(crate::sregym_probes::probe_finalizer_controller_rbac_denied(
         kubeconfig,
         ns,
@@ -1457,6 +1462,8 @@ pub fn build_k8s_deep_audit(kubeconfig: Option<&Path>, ns: &str) -> (String, usi
             || a.contains("STALE_HOST_ALIASES")
             || a.contains("PRIORITY_CLASS_GLOBAL_DEFAULT")
             || a.contains("INGRESS_MISROUTE")
+            || a.contains("POSTGRES_IDLE_IN_TRANSACTION_LOCK")
+            || a.contains("POSTGRES_AUTH_OR_PRIVILEGE_DENIED")
     });
     p0_top.append(&mut rest);
     anomalies = p0_top;
