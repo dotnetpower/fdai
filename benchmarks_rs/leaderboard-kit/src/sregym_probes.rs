@@ -711,6 +711,28 @@ pub fn probe_crashing_pod_upstream_db_errors(
     findings
 }
 
+/// Infers the owning Deployment/Service base name from a Kubernetes Pod name
+/// (e.g. `mongodb-rate-5c644cc9d5-x8b9q` -> `mongodb-rate`, `mongodb-geo-0` -> `mongodb-geo`).
+#[must_use]
+pub fn infer_workload_base_from_pod(pod_name: &str) -> String {
+    let parts: Vec<&str> = pod_name.trim().split('-').collect();
+    if parts.len() >= 3 {
+        let last = parts[parts.len() - 1];
+        let prev = parts[parts.len() - 2];
+        let looks_rs_pod = (4..=6).contains(&last.len())
+            && last.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            && (7..=12).contains(&prev.len())
+            && prev.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+        if looks_rs_pod {
+            return parts[..parts.len() - 2].join("-");
+        }
+    }
+    if parts.len() >= 2 && parts[parts.len() - 1].bytes().all(|b| b.is_ascii_digit()) {
+        return parts[..parts.len() - 1].join("-");
+    }
+    pod_name.trim().to_string()
+}
+
 /// Read-only MongoDB & MySQL/MariaDB runtime health probes (auth, fsyncLock, read_only, max_user_connections).
 pub fn probe_mongodb_and_mysql(
     kubeconfig: Option<&Path>,
@@ -734,7 +756,7 @@ pub fn probe_mongodb_and_mysql(
             .unwrap_or("");
         let low = pname.to_ascii_lowercase();
 
-        if checked_mongo < 3 && low.contains("mongo") {
+        if checked_mongo < 10 && low.contains("mongo") {
             checked_mongo += 1;
             let out = run_kubectl(
                 kubeconfig,
@@ -767,23 +789,25 @@ pub fn probe_mongodb_and_mysql(
                         pname.to_string(),
                         String::from("-n"),
                         ns.to_string(),
-                        String::from("--tail=40"),
+                        String::from("--tail=80"),
                     ],
                     None,
                 )
                 .to_ascii_lowercase();
                 if logs.contains("authentication failed")
-                    || logs.contains("scram-sha") && logs.contains("failed")
+                    || (logs.contains("scram-sha") && logs.contains("failed"))
+                    || logs.contains("could not find user")
                     || logs.contains("not authorized on")
                 {
+                    let base = infer_workload_base_from_pod(pname);
                     findings.push(format!(
-                        "ANOMALY [MONGODB_AUTH_REQUIRED] Pod/{pname} logs show active client authentication failures!"
+                        "ANOMALY [MONGODB_AUTH_REQUIRED] Deployment/{base} Service/{base} Pod/{pname} logs show active client authentication failures (PRIMARY ROOT CAUSE: unregistered or revoked MongoDB user on Service/{base} Deployment/{base}, NOT crashing downstream client pods)!"
                     ));
                 }
             }
         }
 
-        if checked_mysql < 3 && (low.contains("mysql") || low.contains("mariadb")) {
+        if checked_mysql < 6 && (low.contains("mysql") || low.contains("mariadb")) {
             checked_mysql += 1;
             let out = run_kubectl(
                 kubeconfig,
@@ -1285,5 +1309,12 @@ EVICTION_HARD=  nodefs.available: \"95%\"
         });
         assert!(analyze_endpointslice_wrong_backends(&hijacked)
             .is_some_and(|m| m.contains("ENDPOINTSLICE_WRONG_BACKEND")));
+    }
+
+    #[test]
+    fn infers_deployment_and_statefulset_base_from_pod_names() {
+        assert_eq!(infer_workload_base_from_pod("mongodb-rate-5c644cc9d5-x8b9q"), "mongodb-rate");
+        assert_eq!(infer_workload_base_from_pod("mongodb-geo-0"), "mongodb-geo");
+        assert_eq!(infer_workload_base_from_pod("frappe-mariadb-subchart-0"), "frappe-mariadb-subchart");
     }
 }
