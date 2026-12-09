@@ -951,13 +951,21 @@ pub fn analyze_cluster_snapshots(
                             .get("namespaceSelector")
                             .map(ToString::to_string)
                             .unwrap_or_else(|| String::from("{}"));
-                        format!("{wn}(svc={sns}/{svc}, nsSel={nsel})")
+                        let tsec = w
+                            .get("timeoutSeconds")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(10);
+                        let fpol = w
+                            .get("failurePolicy")
+                            .and_then(Value::as_str)
+                            .unwrap_or("Fail");
+                        format!("{wn}(svc={sns}/{svc}, timeoutSeconds={tsec}s, failurePolicy={fpol}, nsSel={nsel})")
                     })
                     .collect()
             })
             .unwrap_or_default();
         anomalies.push(format!(
-            "ANOMALY [CUSTOM_ADMISSION_WEBHOOK] {kind}/{name} (cluster-scoped resource — NOT namespaced!): {hooks:?}"
+            "ANOMALY [CUSTOM_ADMISSION_WEBHOOK] P0 ROOT CAUSE candidate {kind}/{name} (cluster-scoped resource — NOT namespaced!; check cumulative timeoutSeconds or unreachable webhook backend blocking Pod CREATE!): {hooks:?}"
         ));
     }
 

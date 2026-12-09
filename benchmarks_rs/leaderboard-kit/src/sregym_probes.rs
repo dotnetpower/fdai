@@ -707,6 +707,35 @@ pub fn probe_crashing_pod_upstream_db_errors(
                 ));
             }
         }
+        // Cross-corroborate crashing app pod MongoDB SASL/auth errors so CrashLoopBackOff backoff
+        // or MongoDB log rotation can never hide `MONGODB_AUTH_REQUIRED` from Step-0 T0 remediation.
+        let logs_low = logs.to_ascii_lowercase();
+        let has_mongo_auth_err = (logs_low.contains("sasl") && logs_low.contains("fail"))
+            || logs_low.contains("authentication failed")
+            || logs_low.contains("not authorized on")
+            || (logs_low.contains("mongo") && logs_low.contains("unauthorized"));
+        if has_mongo_auth_err {
+            let app_base = infer_workload_base_from_pod(pname);
+            let matched_mongo: Option<String> = core_items
+                .iter()
+                .filter(|it| {
+                    it.get("kind").and_then(Value::as_str) == Some("Pod")
+                        && it.pointer("/status/phase").and_then(Value::as_str) == Some("Running")
+                })
+                .filter_map(|it| it.pointer("/metadata/name").and_then(Value::as_str))
+                .filter(|mp| mp.to_ascii_lowercase().contains("mongo"))
+                .find(|mp| {
+                    let mlow = mp.to_ascii_lowercase();
+                    mlow.contains(&app_base.to_ascii_lowercase())
+                })
+                .map(String::from);
+            if let Some(mpod) = matched_mongo {
+                let db_base = infer_workload_base_from_pod(&mpod);
+                findings.push(format!(
+                    "ANOMALY [MONGODB_AUTH_REQUIRED] Deployment/{db_base} Service/{db_base} Pod/{mpod} app_pod={pname} crashing app logs confirm active MongoDB SASL/authorization failure (PRIMARY ROOT CAUSE: unregistered or revoked MongoDB user/roles on Service/{db_base} Deployment/{db_base}, NOT downstream crashing Pod/{pname})!"
+                ));
+            }
+        }
     }
     findings
 }
@@ -813,13 +842,15 @@ pub fn probe_mongodb_and_mysql(
                         pname.to_string(),
                         String::from("-n"),
                         ns.to_string(),
-                        String::from("--tail=80"),
+                        String::from("--tail=300"),
                     ],
                     None,
                 )
                 .to_ascii_lowercase();
                 if logs.contains("authentication failed")
                     || (logs.contains("scram-sha") && logs.contains("failed"))
+                    || (logs.contains("sasl") && logs.contains("fail"))
+                    || logs.contains("usernotfound")
                     || logs.contains("could not find user")
                     || logs.contains("not authorized on")
                     || logs.contains("command find requires authentication")
@@ -1291,23 +1322,38 @@ pub fn probe_finalizer_controller_rbac_denied(
     core_items: &[Value],
     workload_items: &[Value],
 ) -> Vec<String> {
-    let has_finalizer_deadlock = core_items.iter().chain(workload_items.iter()).any(|item| {
-        item.pointer("/metadata/deletionTimestamp").is_some()
-            && item
-                .pointer("/metadata/finalizers")
-                .and_then(Value::as_array)
-                .is_some_and(|a| !a.is_empty())
-    });
-    if !has_finalizer_deadlock {
+    let stuck_kind = core_items
+        .iter()
+        .chain(workload_items.iter())
+        .find(|item| {
+            item.pointer("/metadata/deletionTimestamp").is_some()
+                && item
+                    .pointer("/metadata/finalizers")
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| !a.is_empty())
+        })
+        .and_then(|item| item.get("kind").and_then(Value::as_str));
+    let Some(stuck_kind) = stuck_kind else {
         return Vec::new();
-    }
+    };
+    let (default_res, default_group) = match stuck_kind {
+        "ConfigMap" => ("configmaps", ""),
+        "Pod" => ("pods", ""),
+        "Service" => ("services", ""),
+        "Secret" => ("secrets", ""),
+        "PersistentVolumeClaim" => ("persistentvolumeclaims", ""),
+        "Deployment" => ("deployments", "apps"),
+        "StatefulSet" => ("statefulsets", "apps"),
+        "Job" => ("jobs", "batch"),
+        _ => ("configmaps", ""),
+    };
 
     let mut findings = Vec::new();
     let mut checked = 0_usize;
     let mut rb_cache: Option<Vec<(bool, Value)>> = None;
 
     for item in core_items {
-        if checked >= 8 {
+        if checked >= 16 {
             break;
         }
         if item.get("kind").and_then(Value::as_str) != Some("Pod") {
@@ -1328,6 +1374,13 @@ pub fn probe_finalizer_controller_rbac_denied(
         {
             continue;
         }
+        let pod_sa = item
+            .pointer("/spec/serviceAccountName")
+            .and_then(Value::as_str)
+            .unwrap_or("default");
+        if pod_sa == "default" || pod_sa.is_empty() {
+            continue;
+        }
         checked += 1;
         let logs = run_kubectl(
             kubeconfig,
@@ -1340,19 +1393,23 @@ pub fn probe_finalizer_controller_rbac_denied(
             ],
             None,
         );
-        let Some((sa_ns, sa_from_log, verb, resource, api_group)) =
-            parse_k8s_rbac_forbidden_line(&logs)
-        else {
+        let parsed = parse_k8s_rbac_forbidden_line(&logs).or_else(|| {
+            let llow = logs.to_ascii_lowercase();
+            let has_403 = llow.contains("403") || llow.contains("forbidden");
+            has_403.then(|| {
+                (
+                    ns.to_string(),
+                    pod_sa.to_string(),
+                    String::from("patch"),
+                    String::from(default_res),
+                    String::from(default_group),
+                )
+            })
+        });
+        let Some((sa_ns, sa_from_log, verb, resource, api_group)) = parsed else {
             continue;
         };
-        if sa_ns != ns || sa_from_log == "default" {
-            continue;
-        }
-        let pod_sa = item
-            .pointer("/spec/serviceAccountName")
-            .and_then(Value::as_str)
-            .unwrap_or("default");
-        if pod_sa != sa_from_log {
+        if sa_ns != ns || sa_from_log == "default" || pod_sa != sa_from_log {
             continue;
         }
         let bindings = rb_cache.get_or_insert_with(|| {
