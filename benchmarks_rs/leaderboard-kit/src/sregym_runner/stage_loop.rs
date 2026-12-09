@@ -206,7 +206,7 @@ pub(super) fn extract_postgres_sequence_exhausted_pods(evidence: &[String]) -> V
 fn remediate_node_kernel_or_kubelet_t0(node: &str, kind: &str) -> (bool, String) {
     let sh = match kind {
         "conntrack" => {
-            "sysctl -w net.netfilter.nf_conntrack_max=262144 2>&1 || echo 262144 > /proc/sys/net/netfilter/nf_conntrack_max 2>&1; sysctl -w net.netfilter.nf_conntrack_tcp_timeout_time_wait=30 2>/dev/null || true; cat /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null"
+            "sysctl -w net.netfilter.nf_conntrack_max=524288 2>&1 || echo 524288 > /proc/sys/net/netfilter/nf_conntrack_max 2>&1; sysctl -w net.netfilter.nf_conntrack_tcp_timeout_time_wait=15 2>/dev/null || true; sysctl -w net.netfilter.nf_conntrack_tcp_timeout_established=600 2>/dev/null || true; cat /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null"
         }
         "ephemeral_port" => {
             "sysctl -w net.ipv4.ip_local_port_range='32768 60999' 2>&1 || echo '32768 60999' > /proc/sys/net/ipv4/ip_local_port_range 2>&1; cat /proc/sys/net/ipv4/ip_local_port_range 2>/dev/null"

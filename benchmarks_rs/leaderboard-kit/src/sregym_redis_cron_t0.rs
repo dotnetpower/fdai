@@ -514,7 +514,231 @@ pub fn run_step0_redis_and_cronjob_t0_healers(
         }
     }
 
+    // 4. Remove poisoning `spec.template.spec.hostAliases` on workloads flagged with STALE_HOST_ALIASES
+    for (kind, wname) in extract_stale_host_aliases_targets(evidence) {
+        count += 1;
+        let (ok, msg) = run_kubectl_bounded(
+            kubeconfig,
+            "15",
+            &[
+                "patch",
+                &kind,
+                &wname,
+                "-n",
+                ns,
+                "--type=merge",
+                "-p",
+                "{\"spec\":{\"template\":{\"spec\":{\"hostAliases\":null}}}}",
+            ],
+        );
+        log.push_str(&format!(
+            "- Step0 STALE_HOST_ALIASES_CLEAR({kind}/{wname}) => ok={ok} {msg}\n"
+        ));
+    }
+
+    // 5. Disable `globalDefault` on non-system PriorityClasses causing preemption cascades
+    for pc in extract_global_default_priority_classes(evidence) {
+        count += 1;
+        let (ok, msg) = run_kubectl_bounded(
+            kubeconfig,
+            "15",
+            &[
+                "patch",
+                "priorityclass",
+                &pc,
+                "--type=merge",
+                "-p",
+                "{\"globalDefault\":false}",
+            ],
+        );
+        log.push_str(&format!(
+            "- Step0 PRIORITY_CLASS_CLEAR_DEFAULT(PriorityClass/{pc}) => ok={ok} {msg}\n"
+        ));
+    }
+
+    // 6. Repair Ingress routes pointing to non-existent backend Service names when an unambiguous live Service matches
+    let ing_targets = extract_ingress_misroute_targets(evidence);
+    if !ing_targets.is_empty() {
+        let live_svcs: Vec<String> =
+            kubectl_get_json_bounded(kubeconfig, "10", &["get", "services", "-n", ns, "-o", "json"])
+                .and_then(|v| v.get("items").and_then(Value::as_array).cloned())
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|s| s.pointer("/metadata/name").and_then(Value::as_str).map(String::from))
+                .collect();
+        for (iname, missing_svc) in ing_targets {
+            let Some(ing_json) =
+                kubectl_get_json_bounded(kubeconfig, "10", &["get", "ingress", &iname, "-n", ns, "-o", "json"])
+            else {
+                continue;
+            };
+            let Some((resolved_svc, patch)) =
+                build_ingress_backend_repair_patch(&ing_json, &missing_svc, &live_svcs)
+            else {
+                continue;
+            };
+            count += 1;
+            let (ok, msg) = run_kubectl_bounded(
+                kubeconfig,
+                "15",
+                &["patch", "ingress", &iname, "-n", ns, "--type=merge", "-p", &patch],
+            );
+            log.push_str(&format!(
+                "- Step0 INGRESS_MISROUTE_PATCH(Ingress/{iname}: {missing_svc}->{resolved_svc}) => ok={ok} {msg}\n"
+            ));
+        }
+    }
+
     (count, log)
+}
+
+/// Extracts `(kind_lower, workload_name)` pairs from `ANOMALY [STALE_HOST_ALIASES]`.
+#[must_use]
+pub fn extract_stale_host_aliases_targets(evidence: &[String]) -> Vec<(String, String)> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for item in evidence {
+        for line in item.lines() {
+            if !line.contains("STALE_HOST_ALIASES") {
+                continue;
+            }
+            for (prefix, kind) in [("Deployment/", "deployment"), ("StatefulSet/", "statefulset")] {
+                if let Some(pos) = line.find(prefix) {
+                    let name = line[pos + prefix.len()..]
+                        .split([' ', '\t', ',', ')', ':', ']'])
+                        .next()
+                        .unwrap_or("")
+                        .trim();
+                    if is_safe_k8s_resource_name(name)
+                        && seen.insert((kind.to_string(), name.to_string()))
+                    {
+                        out.push((kind.to_string(), name.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Extracts non-system `PriorityClass` names from `ANOMALY [PRIORITY_CLASS_GLOBAL_DEFAULT]`.
+#[must_use]
+pub fn extract_global_default_priority_classes(evidence: &[String]) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for item in evidence {
+        for line in item.lines() {
+            if !line.contains("PRIORITY_CLASS_GLOBAL_DEFAULT") {
+                continue;
+            }
+            if let Some(pos) = line.find("PriorityClass/") {
+                let pc = line[pos + "PriorityClass/".len()..]
+                    .split([' ', '\t', ',', ')', ':', ']'])
+                    .next()
+                    .unwrap_or("")
+                    .trim();
+                let low = pc.to_ascii_lowercase();
+                let is_sys = low.starts_with("system-") || low.starts_with("kube-");
+                if !is_sys && is_safe_k8s_resource_name(pc) && seen.insert(pc.to_string()) {
+                    out.push(pc.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Extracts `(ingress_name, missing_service_name)` pairs from `ANOMALY [INGRESS_MISROUTE]`.
+#[must_use]
+pub fn extract_ingress_misroute_targets(evidence: &[String]) -> Vec<(String, String)> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for item in evidence {
+        for line in item.lines() {
+            if !line.contains("INGRESS_MISROUTE") {
+                continue;
+            }
+            let Some(ipos) = line.find("Ingress/") else {
+                continue;
+            };
+            let Some(spos) = line.find("Service/") else {
+                continue;
+            };
+            let ing = line[ipos + "Ingress/".len()..]
+                .split([' ', '\t', ',', ')', ':', ']'])
+                .next()
+                .unwrap_or("")
+                .trim();
+            let svc = line[spos + "Service/".len()..]
+                .split([' ', '\t', ',', ')', ':', ']', '!'])
+                .next()
+                .unwrap_or("")
+                .trim();
+            if is_safe_k8s_resource_name(ing)
+                && is_safe_k8s_resource_name(svc)
+                && seen.insert((ing.to_string(), svc.to_string()))
+            {
+                out.push((ing.to_string(), svc.to_string()));
+            }
+        }
+    }
+    out
+}
+
+/// Resolves an unambiguous live Service name for a misrouted Ingress backend (e.g.
+/// `recommendation-service` -> `recommendation`, `svc-foo-service` -> `svc-foo`) and returns
+/// `(resolved_service, merge_patch_json)` replacing matching backend service names in `spec.rules`.
+#[must_use]
+pub fn build_ingress_backend_repair_patch(
+    ing_json: &Value,
+    missing_svc: &str,
+    live_svcs: &[String],
+) -> Option<(String, String)> {
+    let base = missing_svc
+        .strip_suffix("-service")
+        .or_else(|| missing_svc.strip_suffix("-svc"))
+        .unwrap_or(missing_svc);
+    let mut cands: Vec<&String> = live_svcs
+        .iter()
+        .filter(|s| s.as_str() == base || s.as_str() == format!("svc-{base}"))
+        .collect();
+    if cands.is_empty() && base.len() >= 3 {
+        cands = live_svcs
+            .iter()
+            .filter(|s| {
+                let sl = s.to_ascii_lowercase();
+                !sl.contains("mongo")
+                    && !sl.contains("redis")
+                    && !sl.contains("mysql")
+                    && !sl.contains("mariadb")
+                    && !sl.contains("postgres")
+                    && (sl.starts_with(base) || base.starts_with(sl.as_str()))
+            })
+            .collect();
+    }
+    if cands.len() != 1 {
+        return None;
+    }
+    let resolved = cands[0].clone();
+    let mut rules = ing_json.pointer("/spec/rules").and_then(Value::as_array)?.clone();
+    let mut changed = false;
+    for r in &mut rules {
+        if let Some(paths) = r.pointer_mut("/http/paths").and_then(Value::as_array_mut) {
+            for p in paths {
+                if p.pointer("/backend/service/name").and_then(Value::as_str) == Some(missing_svc) {
+                    if let Some(svc_obj) = p.pointer_mut("/backend/service").and_then(Value::as_object_mut) {
+                        svc_obj.insert(String::from("name"), Value::String(resolved.clone()));
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    if !changed {
+        return None;
+    }
+    let patch = serde_json::json!({ "spec": { "rules": rules } });
+    serde_json::to_string(&patch).ok().map(|p| (resolved, p))
 }
 
 #[cfg(test)]
@@ -640,5 +864,52 @@ used_memory:1000000
                 .and_then(Value::as_str),
             Some("Always")
         );
+    }
+
+    #[test]
+    fn extracts_phase_s3_host_aliases_priority_class_and_ingress_misroute_patches() {
+        let ev = vec![String::from(
+            "ANOMALY [STALE_HOST_ALIASES] Deployment/frontend-proxy in astronomy-shop defines spec.template.spec.hostAliases=[10.255.255.1]\n\
+             ANOMALY [PRIORITY_CLASS_GLOBAL_DEFAULT] PriorityClass/platform-medium (cluster-scoped, value=5000) has globalDefault=true\n\
+             ANOMALY [PRIORITY_CLASS_GLOBAL_DEFAULT] PriorityClass/system-cluster-critical (cluster-scoped, value=2000000000) has globalDefault=true\n\
+             ANOMALY [INGRESS_MISROUTE] Ingress/hotel-reservation-ingress path '/api' routes to non-existent Service/recommendation-service in hotel-reservation!",
+        )];
+        assert_eq!(
+            extract_stale_host_aliases_targets(&ev),
+            vec![(String::from("deployment"), String::from("frontend-proxy"))]
+        );
+        assert_eq!(
+            extract_global_default_priority_classes(&ev),
+            vec![String::from("platform-medium")]
+        );
+        assert_eq!(
+            extract_ingress_misroute_targets(&ev),
+            vec![(
+                String::from("hotel-reservation-ingress"),
+                String::from("recommendation-service")
+            )]
+        );
+        let ing = json!({
+            "spec": {
+                "rules": [{
+                    "http": {
+                        "paths": [{
+                            "path": "/api",
+                            "backend": {"service": {"name": "recommendation-service", "port": {"number": 8085}}}
+                        }]
+                    }
+                }]
+            }
+        });
+        let live = vec![
+            String::from("frontend"),
+            String::from("recommendation"),
+            String::from("mongodb-recommendation"),
+        ];
+        let (resolved, patch_str) =
+            build_ingress_backend_repair_patch(&ing, "recommendation-service", &live)
+                .unwrap_or_default();
+        assert_eq!(resolved, "recommendation");
+        assert!(patch_str.contains("\"name\":\"recommendation\""), "{patch_str}");
     }
 }
