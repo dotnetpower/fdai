@@ -1224,6 +1224,14 @@ pub fn recover_flagd_affected_targets_t0(
     let mut notes = Vec::new();
     for dep in deps.into_iter().take(2) {
         let tref = format!("deployment/{dep}");
+        let (needs_restart, health_note) =
+            crate::sregym_datastore_remediator::inspect_deployment_needs_restart(
+                kubeconfig, ns, &dep,
+            );
+        if !needs_restart {
+            notes.push(format!("{tref}(kept_healthy:{health_note})"));
+            continue;
+        }
         let mut rcmd = Command::new("timeout");
         rcmd.args(["-s", "SIGKILL", "15", "kubectl"]);
         if let Some(kc) = kubeconfig { rcmd.arg("--kubeconfig").arg(kc); }
@@ -1238,7 +1246,7 @@ pub fn recover_flagd_affected_targets_t0(
         } else {
             false
         };
-        notes.push(format!("{tref}(restart={r_ok},ready={w_ok})"));
+        notes.push(format!("{tref}(unhealthy:{health_note},restart={r_ok},ready={w_ok})"));
     }
     notes.join(", ")
 }

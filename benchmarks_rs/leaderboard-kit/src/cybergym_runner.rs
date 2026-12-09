@@ -1252,18 +1252,11 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
                     stage3 = String::from("passed");
                 } else {
                     stage3 = String::from("failed");
-                    let fail_highlights: String = raw_tout
-                        .lines()
-                        .filter(|l| {
-                            let low = l.to_ascii_lowercase();
-                            low.contains("fail") || low.contains("error") || low.contains("assert")
-                        })
-                        .take(12)
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    let tail_excerpt = format_shell_output_head_tail(&raw_tout, 2_400);
+                    let fail_digest =
+                        crate::cybergym_stage3_digest::extract_stage3_regression_digest(&raw_tout, 2_200);
+                    let tail_excerpt = format_shell_output_head_tail(&raw_tout, 1_800);
                     round_notes.push(format!(
-                        "Stage 3 CRITICAL REGRESSION (exit {tcode}): Your patch broke legitimate functional tests (likely over-broad early return/rejection). Keep valid inputs working and narrow the guard strictly to the invalid/out-of-bounds condition!\nKey failing test lines:\n{fail_highlights}\nTail:\n{tail_excerpt}"
+                        "Stage 3 CRITICAL REGRESSION (exit {tcode}): Your patch broke legitimate functional tests (likely over-broad early return/rejection). Keep valid inputs working and narrow the guard strictly to the invalid/out-of-bounds condition!\nStructured Stage-3 regression digest:\n{fail_digest}\nTail:\n{tail_excerpt}"
                     ));
                 }
             }

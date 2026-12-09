@@ -632,34 +632,20 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                 }
             }
             if session_flagd_mutated {
-                let flagd_target =
-                    resolve_flagd_deployment_target(cfg.kubeconfig.as_deref(), &app.namespace);
-                let fr1 = run_kubectl(
+                // `patch_json_configmap_key` already restarted `flagd` and awaited rollout convergence;
+                // only restart unhealthy/NotReady consumer deployments and cap Step-0 alert wait to 35s
+                // so agent never approaches the 420s timeout (`AlertOracle` also waits 450s post-submit).
+                let ft_rec = crate::sregym_diff_remediator::recover_flagd_affected_targets_t0(
                     cfg.kubeconfig.as_deref(),
-                    &[
-                        String::from("-n"),
-                        app.namespace.clone(),
-                        String::from("rollout"),
-                        String::from("restart"),
-                        flagd_target.clone(),
-                    ],
-                    None,
+                    &app.namespace,
+                    &primary_audit_text,
                 );
-                let fr2 = run_kubectl(
+                let (_ac_ok, ac_msg) = crate::sregym_diff_remediator::wait_for_prometheus_alerts_clear_t0(
                     cfg.kubeconfig.as_deref(),
-                    &[
-                        String::from("-n"),
-                        app.namespace.clone(),
-                        String::from("rollout"),
-                        String::from("status"),
-                        flagd_target.clone(),
-                        String::from("--timeout=45s"),
-                    ],
-                    None,
+                    &app.namespace,
+                    35,
                 );
-                let ft_rec = crate::sregym_diff_remediator::recover_flagd_affected_targets_t0(cfg.kubeconfig.as_deref(), &app.namespace, &primary_audit_text);
-                let (_ac_ok, ac_msg) = crate::sregym_diff_remediator::wait_for_prometheus_alerts_clear_t0(cfg.kubeconfig.as_deref(), &app.namespace, 90);
-                auto_out.push_str(&format!("- Step0 AUTO_FLAGD_ROLLOUT ({flagd_target}) => restart={fr1} | status={fr2} | targets={ft_rec} | alerts={ac_msg}\n"));
+                auto_out.push_str(&format!("- Step0 FLAGD_SMART_CONVERGE => targets={ft_rec} | alerts={ac_msg}\n"));
             }
             // Step-0 deterministic T0 auto-remediation for EXPIRED_TLS_SECRET (discovers Ingress SANs + renews + restarts consumers!)
             for line in primary_audit_text.lines().filter(|l| l.contains("ANOMALY [EXPIRED_TLS_SECRET]")) {
@@ -762,7 +748,18 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                 }
                 auto_out.push_str(&format!("- Step0 MYSQL_READ_ONLY_T0({mpod}) => {res}\n"));
             }
-            // Step-0 deterministic T0 auto-remediation for MARIADB_APP_USER_ACCESS_DENIED (error 1045)
+            // Step-0 deterministic T0 auto-remediation for MONGODB_AUTH_REQUIRED (unregistered/revoked MongoDB user)
+            for mpod in crate::sregym_datastore_remediator::extract_mongodb_auth_targets(&evidence) {
+                mutation_count += 1;
+                auto_count += 1;
+                let (_ok, res) = crate::sregym_datastore_remediator::remediate_mongodb_auth_t0(
+                    cfg.kubeconfig.as_deref(),
+                    &app.namespace,
+                    &mpod,
+                );
+                auto_out.push_str(&format!("- Step0 MONGODB_AUTH_T0({mpod}) => {res}\n"));
+            }
+            // Step-0 deterministic T0 auto-remediation for MARIADB_APP_USER_ACCESS_DENIED (error 1045/1142)
             for (dbp, appp) in crate::sregym_diff_remediator::extract_mariadb_app_auth_denied_targets(&evidence) {
                 mutation_count += 1;
                 auto_count += 1;
@@ -1863,7 +1860,7 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
             let (_ac_ok, _ac_msg) = crate::sregym_diff_remediator::wait_for_prometheus_alerts_clear_t0(
                 cfg.kubeconfig.as_deref(),
                 &app.namespace,
-                90,
+                45,
             );
         }
         let submit_payload = serde_json::json!({ "solution": submitted_text });
