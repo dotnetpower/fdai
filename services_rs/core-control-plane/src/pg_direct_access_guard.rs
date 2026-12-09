@@ -743,6 +743,57 @@ async fn handle_azure_monitor_webhook(
     )
 }
 
+impl PgDirectAccessGuardState {
+    /// Periodically publishes `observation-campaign:source:pg-direct-access` heartbeat with a real
+    /// `observed_at` timestamp into PostgreSQL `state_kv` so freshness stays dynamically observable.
+    pub fn spawn_background_status_sync(&self) {
+        if tokio::runtime::Handle::try_current().is_err() {
+            return;
+        }
+        let dsn = std::env::var("FDAI_DATABASE_URL")
+            .or_else(|_| std::env::var("FDAI_STATE_STORE_DSN"))
+            .ok()
+            .filter(|s| !s.trim().is_empty());
+        let Some(dsn) = dsn else {
+            return;
+        };
+        let st = self.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(60));
+            loop {
+                ticker.tick().await;
+                let now_iso = fdai_http_runtime::format_utc_rfc3339_now();
+                let (alerts_count, not_measured) = st
+                    .inner
+                    .read()
+                    .map(|g| (g.recent_alerts.len(), g.readiness.not_measured_reason()))
+                    .unwrap_or((0, Some("pg_direct_access_guard_lock_unavailable")));
+                let ready = not_measured.is_none();
+                let val = json!({
+                    "source_id": "pg-direct-access",
+                    "domain": "logs",
+                    "owner_agent": "Heimdall",
+                    "status": if ready { "healthy" } else { "not-measured" },
+                    "coverage": if ready { "ready" } else { "partial" },
+                    "freshness": if ready { "fresh" } else { "unavailable" },
+                    "alerts_retained": alerts_count,
+                    "observed_at": now_iso,
+                    "reason_codes": not_measured.into_iter().collect::<Vec<_>>(),
+                });
+                if let Ok(cfg) = fdai_http_runtime::pg_adapter::PgConnectionConfig::from_dsn(&dsn) {
+                    let k = fdai_http_runtime::pg_adapter::pg_quote_literal("observation-campaign:source:pg-direct-access");
+                    let v = fdai_http_runtime::pg_adapter::pg_quote_literal(&val.to_string());
+                    let sql = format!(
+                        "INSERT INTO state_kv (key, value, updated_at) VALUES ({k}, {v}::jsonb, NOW()) \
+                         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()"
+                    );
+                    let _ = fdai_http_runtime::pg_adapter::PgWireClient::query_once(&cfg, &sql).await;
+                }
+            }
+        });
+    }
+}
+
 pub fn build_pg_direct_access_routes(state: PgDirectAccessGuardState) -> Router {
     Router::new()
         .route("/internal/security/pg-direct-access/status", get(handle_status))

@@ -34,6 +34,42 @@ const MAX_INGEST_POINTS_PER_REQUEST: usize = 256;
 const DEFAULT_COMPACT_INTERVAL_SECS: u64 = 6 * 3600;
 const MIN_COMPACT_INTERVAL_SECS: u64 = 300;
 
+pub const TEMPORAL_CAUSAL_SCHEMA_SQL: &str =
+    include_str!("../../../migrations/0002_temporal_causal_ontology.sql");
+pub const HOT_COLD_STORAGE_SCHEMA_SQL: &str =
+    include_str!("../../../migrations/0004_temporal_ontology_hot_cold.sql");
+pub const HOT_CALIBRATION_SCHEMA_SQL: &str =
+    include_str!("../../../migrations/0007_hot_calibration_and_runtime_observation.sql");
+
+/// Idempotently bootstraps bitemporal causal ontology, Hot/Warm/Cold storage, and HOT
+/// domain calibration tables (`0002`, `0004`, `0007`) on startup.
+pub async fn ensure_temporal_causal_schema(cfg: &PgConnectionConfig) -> Result<(), String> {
+    let mut client = PgWireClient::connect(cfg).await?;
+    for (label, sql) in [
+        ("0002_temporal_causal_ontology", TEMPORAL_CAUSAL_SCHEMA_SQL),
+        ("0004_temporal_ontology_hot_cold", HOT_COLD_STORAGE_SCHEMA_SQL),
+        ("0007_hot_calibration_and_runtime_observation", HOT_CALIBRATION_SCHEMA_SQL),
+    ] {
+        if let Err(err) = client.simple_query(sql).await {
+            let _ = client.terminate().await;
+            return Err(format!("schema bootstrap failed ({label}): {err}"));
+        }
+    }
+    let _ = client.terminate().await;
+    Ok(())
+}
+
+pub fn spawn_temporal_causal_schema_bootstrap() {
+    tokio::spawn(async move {
+        let Ok(cfg) = pg_config_from_env() else {
+            return;
+        };
+        if let Err(err) = ensure_temporal_causal_schema(&cfg).await {
+            eprintln!("[telemetry-series-collector] temporal causal schema bootstrap warning: {err}");
+        }
+    });
+}
+
 static LAST_COMPACTION_TELEMETRY: OnceLock<RwLock<Option<Value>>> = OnceLock::new();
 
 fn compaction_telemetry_store() -> &'static RwLock<Option<Value>> {
@@ -444,7 +480,11 @@ async fn handle_storage_tiers_status(headers: HeaderMap) -> impl IntoResponse {
         (SELECT count(*) FROM azure_telemetry_rollup_hourly), \
         (SELECT count(*) FROM ontology_cold_archive_manifest), \
         (SELECT count(*) FROM ontology_topology_bitemporal WHERE valid_to IS NULL), \
-        (SELECT count(*) FROM ontology_topology_bitemporal WHERE valid_to IS NOT NULL)";
+        (SELECT count(*) FROM ontology_topology_bitemporal WHERE valid_to IS NOT NULL), \
+        (SELECT count(*) FROM causal_edge_evidence), \
+        (SELECT count(*) FROM preventive_guard_gaps WHERE resolved_at IS NULL), \
+        (SELECT count(*) FROM hot_domain_calibration_state), \
+        (SELECT count(*) FROM hot_forecast_ticket WHERE settlement_status = 'open')";
     match PgWireClient::query_once(&cfg, sql).await {
         Ok(res) => {
             let parse_u64 = |idx: usize| -> u64 {
@@ -461,12 +501,17 @@ async fn handle_storage_tiers_status(headers: HeaderMap) -> impl IntoResponse {
                 Json(json!({
                     "status": "measured",
                     "execution_authority": false,
+                    "schema_bootstrapped": true,
                     "tiers": {
                         "hot_telemetry_rows": parse_u64(0),
                         "warm_rollup_hourly_rows": parse_u64(1),
                         "cold_archive_manifests": parse_u64(2),
                         "bitemporal_open_edges": parse_u64(3),
-                        "bitemporal_closed_edges": parse_u64(4)
+                        "bitemporal_closed_edges": parse_u64(4),
+                        "causal_edge_evidence_rows": parse_u64(5),
+                        "open_preventive_guard_gaps": parse_u64(6),
+                        "hot_calibration_domains": parse_u64(7),
+                        "open_hot_forecast_tickets": parse_u64(8)
                     },
                     "last_background_compaction": last_bg,
                     "policy": {

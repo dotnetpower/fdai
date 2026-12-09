@@ -54,7 +54,7 @@ mod part2_existing_row_fingerprint;
 use part2_existing_row_fingerprint::{existing_row_fingerprint, CompletenessFlags, persist_observed_rows, build_journal_upsert_sql, build_journal_delete_sql, current_unix_ms};
 mod part3_topology_links;
 #[allow(unused_imports)]
-use part3_topology_links::{discover_enabled_subscriptions, extract_resource_topology_links, extract_subnet_topology_links, query_arg_paginated};
+use part3_topology_links::{discover_enabled_subscriptions, extract_effective_valid_from_iso, extract_observed_unless_inhibitors, extract_resource_topology_links, extract_subnet_topology_links, query_arg_paginated};
 
 #[cfg(test)]
 mod tests;

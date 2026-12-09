@@ -12,6 +12,8 @@ pub use part1_parse_json_cell::{fetch_summary, fetch_live_inventory, fetch_live_
 pub(crate) use part1_parse_json_cell::{is_synthetic_gpu_observation, is_vm_power_state_stopped, infer_azure_gpu_model, normalize_security_priority, security_severity_rank, infer_code_ecosystem, extract_cvss_score};
 #[allow(unused_imports)]
 use part1_parse_json_cell::{parse_json_cell, str_field, num_field, extract_gpu_vm_sku, extract_vm_power_state};
+mod source_freshness;
+pub use source_freshness::compute_dynamic_source_freshness;
 mod background_tasks;
 pub use background_tasks::fetch_background_tasks;
 mod baselines;

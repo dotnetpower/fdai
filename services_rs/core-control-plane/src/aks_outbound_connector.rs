@@ -848,6 +848,29 @@ async fn handle_submit_events(
     };
     match state.submit_event_batch(&principal, &batch, now) {
         Ok(receipt) => {
+            if !receipt.idempotent_duplicate && !batch.observations.is_empty() {
+                if let Ok(dsn) = std::env::var("FDAI_DATABASE_URL").or_else(|_| std::env::var("FDAI_STATE_STORE_DSN")) {
+                    let obs_iso = fdai_http_runtime::format_utc_rfc3339_now();
+                    let recs: Vec<crate::aks_persistence::K8sLifecycleObservationRecord> = batch
+                        .observations
+                        .iter()
+                        .take(64)
+                        .map(|o| crate::aks_persistence::K8sLifecycleObservationRecord {
+                            observation_id: o.observation_id.clone(),
+                            cluster_ref: batch.cluster_ref.clone(),
+                            namespace: o.namespace.clone(),
+                            workload_ref: format!("k8s://{}/{}/{}", batch.cluster_ref, o.namespace, o.object_uid),
+                            node_ref: o.owner_uid.clone().unwrap_or_else(|| o.object_kind.clone()),
+                            event_kind: o.lifecycle_kind.clone(),
+                            observed_at_iso: obs_iso.clone(),
+                            payload_json: json!({"reason": o.reason, "action": o.action, "event_type": o.event_type}).to_string(),
+                        })
+                        .collect();
+                    tokio::spawn(async move {
+                        let _ = crate::aks_persistence::persist_k8s_lifecycle_batch(&dsn, &recs).await;
+                    });
+                }
+            }
             let status = if receipt.idempotent_duplicate {
                 StatusCode::OK
             } else {

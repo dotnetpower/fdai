@@ -8,7 +8,7 @@ pub const AZURE_ARM_BASE_URL: &str = "https://management.azure.com";
 pub const AZURE_ARM_RESOURCE_SCOPE: &str = "https://management.azure.com/";
 pub const OBSERVER_SOURCE_IDENTITY: &str = "fdai.delivery.azure_inventory_observer";
 pub const OBSERVER_STATUS_KV_KEY: &str = "inventory-observer:latest-status";
-pub const DEFAULT_FAST_OBSERVE_INTERVAL_SECS: u64 = 5;
+pub const DEFAULT_FAST_OBSERVE_INTERVAL_SECS: u64 = 30;
 pub(super) const MIN_FAST_OBSERVE_INTERVAL_SECS: u64 = 3;
 pub(super) const MAX_FAST_OBSERVE_INTERVAL_SECS: u64 = 60;
 pub const DEFAULT_SYNC_INTERVAL_SECS: u64 = 60;
@@ -234,6 +234,8 @@ pub struct InventoryStreamEvent {
     pub lane: String,
     pub emitted_at: String,
     pub delta_total: usize,
+    #[serde(default)]
+    pub changed_resource_ids: Vec<String>,
     pub snapshot: InventoryObserverSnapshot,
 }
 
@@ -510,6 +512,7 @@ impl AzureInventoryObserverState {
                     lane: String::from(lane.as_str()),
                     emitted_at: completed_iso,
                     delta_total,
+                    changed_resource_ids: report.changed_resource_ids.clone(),
                     snapshot: snap.clone(),
                 });
                 Ok(snap)
@@ -530,6 +533,7 @@ impl AzureInventoryObserverState {
                     lane: String::from(lane.as_str()),
                     emitted_at: completed_iso,
                     delta_total: 0,
+                    changed_resource_ids: Vec::new(),
                     snapshot: snap,
                 });
                 Err(err)
@@ -745,6 +749,7 @@ pub(super) async fn handle_observer_stream(
         lane: initial.last_sync_lane.clone(),
         emitted_at: format_utc_rfc3339_now(),
         delta_total: 0,
+        changed_resource_ids: Vec::new(),
         snapshot: initial,
     };
     let rx = state.subscribe();
@@ -1483,6 +1488,7 @@ pub(super) struct SyncCycleReport {
     pub(super) db_resource_groups_total: i64,
     pub(super) lanes: ObserverLanesSnapshot,
     pub(super) recent_cycles: Vec<LaneCycleRecord>,
+    pub(super) changed_resource_ids: Vec<String>,
 }
 
 #[derive(Clone, Debug)]

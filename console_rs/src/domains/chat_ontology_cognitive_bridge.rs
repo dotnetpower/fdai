@@ -35,6 +35,8 @@ pub(super) struct OntologyGraphCausalReceipt {
     pub rung3_ite: f64,
     pub pn_est: f64,
     pub ps_est: f64,
+    pub evidence_basis: &'static str,
+    pub requires_telemetry_corroboration: bool,
     pub whitelist_ids: Vec<String>,
 }
 
@@ -43,6 +45,8 @@ impl OntologyGraphCausalReceipt {
     pub(super) fn to_json(&self) -> Value {
         json!({
             "source": self.source,
+            "evidence_basis": self.evidence_basis,
+            "requires_telemetry_corroboration": self.requires_telemetry_corroboration,
             "live_node_count": self.live_node_count,
             "live_edge_count": self.live_edge_count,
             "treatment_node": self.treatment_node,
@@ -194,8 +198,25 @@ pub(super) fn run_ontology_graph_causal_analysis(
         if seen_edges.contains(&(src.clone(), dst.clone())) || has_directed_path(&adj, &dst, &src) {
             continue;
         }
-        let w = causal_weight_for_link_type(link_type);
-        graph.add_edge(&src, &dst, w, &["zero_trust_nsg_guard"]);
+        let empirical_w = e
+            .get("granger_r2_gain")
+            .or_else(|| e.get("causal_weight"))
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite() && *v > 0.0 && *v <= 10.0);
+        let w = empirical_w.unwrap_or_else(|| causal_weight_for_link_type(link_type));
+        let edge_inh_owned: Vec<String> = e
+            .get("unless_inhibitors")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(String::from)
+                    .collect()
+            })
+            .filter(|v: &Vec<String>| !v.is_empty())
+            .unwrap_or_else(|| vec![String::from("zero_trust_nsg_guard")]);
+        let edge_inh_refs: Vec<&str> = edge_inh_owned.iter().map(String::as_str).collect();
+        graph.add_edge(&src, &dst, w, &edge_inh_refs);
         adj.entry(src.clone()).or_default().push(dst.clone());
         seen_edges.insert((src.clone(), dst.clone()));
         *out_degree.entry(src.clone()).or_insert(0) += 1;
@@ -238,6 +259,8 @@ pub(super) fn run_ontology_graph_causal_analysis(
             rung3_ite: fb.rung3_individual_treatment_effect,
             pn_est: fb.probability_of_necessity_est,
             ps_est: fb.probability_of_sufficiency_est,
+            evidence_basis: "network_posture_fallback_unverified",
+            requires_telemetry_corroboration: true,
             whitelist_ids: wl,
         };
     }
@@ -264,10 +287,29 @@ pub(super) fn run_ontology_graph_causal_analysis(
         })
         .unwrap_or_else(|| String::from("ontology_target"));
 
+    let telemetry_map = multihop_graph
+        .get("node_telemetry")
+        .and_then(Value::as_object);
+    let has_empirical_edge_weights = edges_arr.iter().take(32).any(|e| {
+        e.get("granger_r2_gain")
+            .or_else(|| e.get("causal_weight"))
+            .and_then(Value::as_f64)
+            .is_some_and(|v| v.is_finite() && v > 0.0)
+    });
+    let mut empirical_nodes_matched = 0usize;
     let anomaly_pressure =
         ((overlap_count + failed_pe_count + unprotected_subnet_count) as f64 * 0.18).clamp(0.15, 0.90);
     let mut observed: BTreeMap<String, f64> = BTreeMap::new();
     for node in &graph.nodes {
+        if let Some(tv) = telemetry_map
+            .and_then(|m| m.get(node))
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite())
+        {
+            empirical_nodes_matched += 1;
+            observed.insert(node.clone(), tv.clamp(0.0, 1.0));
+            continue;
+        }
         let v = if node == &treatment_node {
             (0.45 + anomaly_pressure * 0.5).clamp(0.10, 0.95)
         } else if node == &outcome_node {
@@ -277,6 +319,7 @@ pub(super) fn run_ontology_graph_causal_analysis(
         };
         observed.insert(node.clone(), v);
     }
+    let empirically_grounded = has_empirical_edge_weights && empirical_nodes_matched >= 2;
 
     let mut inhibitors: BTreeMap<String, Option<bool>> = BTreeMap::new();
     let guard_state = if overlap_count == 0 && failed_pe_count == 0 && unprotected_subnet_count == 0
@@ -336,6 +379,12 @@ pub(super) fn run_ontology_graph_causal_analysis(
         rung3_ite: ite,
         pn_est,
         ps_est,
+        evidence_basis: if empirically_grounded {
+            "empirical_telemetry_and_causal_evidence"
+        } else {
+            "structural_topology_prior_unverified"
+        },
+        requires_telemetry_corroboration: !empirically_grounded,
         whitelist_ids,
     }
 }
@@ -640,8 +689,50 @@ mod tests {
         let empty = json!({ "available": false, "edges": [], "node_count": 0, "edge_count": 0 });
         let res = run_ontology_graph_causal_analysis("Check CIDR overlap impact", &empty, 2, 0, 0);
         assert_eq!(res.source, "network_posture_fallback");
+        assert_eq!(res.evidence_basis, "network_posture_fallback_unverified");
+        assert!(res.requires_telemetry_corroboration);
         assert_eq!(res.live_edge_count, 0);
         assert_eq!(res.treatment_node, "cidr_overlap_pressure");
+    }
+
+    #[test]
+    fn empirical_granger_and_node_telemetry_upgrade_evidence_basis_honestly() {
+        let empirical = json!({
+            "available": true,
+            "edges": [
+                {
+                    "from_id": "scope-1/vnet-a",
+                    "to_id": "scope-1/aks-b",
+                    "link_type": "depends_on",
+                    "granger_r2_gain": 0.62,
+                    "unless_inhibitors": ["zero_trust_nsg_guard", "private_endpoint_isolation"]
+                },
+                {
+                    "from_id": "scope-1/aks-b",
+                    "to_id": "scope-1/psql-c",
+                    "link_type": "depends_on",
+                    "granger_r2_gain": 0.54
+                }
+            ],
+            "node_telemetry": {
+                "vnet-a": 0.81,
+                "aks-b": 0.72,
+                "psql-c": 0.68
+            }
+        });
+        let emp_res = run_ontology_graph_causal_analysis("Analyze vnet-a impact on psql-c", &empirical, 1, 0, 0);
+        assert_eq!(emp_res.evidence_basis, "empirical_telemetry_and_causal_evidence");
+        assert!(!emp_res.requires_telemetry_corroboration);
+
+        let prior_only = json!({
+            "available": true,
+            "edges": [
+                { "from_id": "scope-1/vnet-a", "to_id": "scope-1/psql-c", "link_type": "depends_on" }
+            ]
+        });
+        let prior_res = run_ontology_graph_causal_analysis("Analyze vnet-a impact", &prior_only, 0, 0, 0);
+        assert_eq!(prior_res.evidence_basis, "structural_topology_prior_unverified");
+        assert!(prior_res.requires_telemetry_corroboration);
     }
 
     #[test]

@@ -389,7 +389,8 @@ fn v4_causal_ontology_do_counterfactual_rag_whitelist_and_hot_subtractive_guard(
     let (n_do, ko_do, _, samples_do) = run_causal_do_and_counterfactual_kernel("vm-ci-01", &edges, false);
     assert!(n_do >= 2);
     assert!(ko_do.contains("Rung-2"));
-    assert!(samples_do[0].contains("QUASI_EXPERIMENTAL"));
+    assert!(samples_do[0].contains("STRUCTURAL_TOPOLOGY_ONLY"));
+    assert!(!samples_do[0].contains("QUASI_EXPERIMENTAL"));
 
     let (n_cf, ko_cf, _, samples_cf) = run_causal_do_and_counterfactual_kernel("vm-ci-01", &edges, true);
     assert!(n_cf >= 2);

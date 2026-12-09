@@ -440,11 +440,10 @@ pub fn run_causal_do_and_counterfactual_kernel(
         let exog = BTreeMap::new();
         match g.do_intervention(&treat_node, 1.0, Some(&outcome_node), &exog, &inhibitors) {
             Ok(rec) => {
-                let grade = if used_live_edges >= 2 {
-                    "QUASI_EXPERIMENTAL"
-                } else {
-                    "PREDICTIVE_PRECEDENCE"
-                };
+                // Never fabricate QUASI_EXPERIMENTAL from static topology edge counts alone.
+                // Structural topology without empirical temporal/interventional evidence stays
+                // honestly graded as STRUCTURAL_TOPOLOGY_ONLY.
+                let grade = "STRUCTURAL_TOPOLOGY_ONLY";
                 let effect = rec.post_intervention_values.get(&outcome_node).copied().unwrap_or(0.0);
                 samples.push(format!(
                     "Pearl Rung-2 do({treat_node}=1.0) -> {outcome_node} effect={effect:.2} | severed_parents={} | backdoor_Z={:?} | unless_uncertain={} | grade={grade}",

@@ -1,0 +1,690 @@
+//! Pure-Rust Temporal-Causal Inference, Two-Layer RCA, Horizontal Preventive Gap Abduction,
+//! and HOT Two-Phase Forecast Pre-Registration -> External Settlement Closed-Loop Worker.
+//!
+//! Strictly read-only & non-executing (`execution_authority = false`, `self_reward = 0.0`,
+//! `phenomenal_consciousness_proven = false`):
+//! 1. Reads live `azure_telemetry_series` + `ontology_topology_bitemporal` to run
+//!    `fdai_domain_core::temporal_causal::infer_temporal_causal_verdict` and persists verified
+//!    causal grades into `causal_edge_evidence`.
+//! 2. Runs `diagnose_azure_incident_two_layer` and `abduce_horizontal_preventive_gaps` over
+//!    observed `ontology_resource` inventory and persists gaps into `preventive_guard_gaps`.
+//! 3. Closes the Higher-Order Thought (HOT) calibration loop: pre-registers Assurance Twin
+//!    forecast tickets (`build_twin_preregistration_ticket` -> `hot_forecast_ticket`) and settles
+//!    open tickets against independent external observations (`settle_post_step` ->
+//!    `hot_domain_calibration_state`).
+
+#![forbid(unsafe_code)]
+#![deny(clippy::all)]
+
+use fdai_domain_core::assurance_twin_core::{
+    build_twin_preregistration_ticket, TwinBranchOutcome,
+};
+use fdai_domain_core::causal_ontology::{CausalGraph, ConformalInterval};
+use fdai_domain_core::higher_order_monitor::{
+    ExternalSettlementMeasurement, HotDomainCalibrationState,
+};
+use fdai_domain_core::temporal_causal::{
+    abduce_horizontal_preventive_gaps, build_azure_failure_ontology_graph,
+    diagnose_azure_incident_two_layer, infer_temporal_causal_verdict, AzureFailureClass,
+    AzureResourceInventoryItem, CausalEvidenceGrade, MetricTimeSeries, TelemetryPoint,
+};
+use fdai_http_runtime::axum::{
+    extract::State,
+    http::StatusCode,
+    response::IntoResponse,
+    routing::{get, post},
+    Json, Router,
+};
+use fdai_http_runtime::format_utc_rfc3339_now;
+use fdai_http_runtime::pg_adapter::temporal_causal_pg::{
+    build_fetch_hot_calibration_state_sql, build_insert_hot_forecast_ticket_sql,
+    build_settle_hot_forecast_ticket_sql, build_upsert_causal_edge_evidence_sql,
+    build_upsert_hot_calibration_state_sql, build_upsert_preventive_guard_gap_sql,
+    CausalEdgeEvidenceRecord, HotCalibrationStateRecord, HotForecastTicketRecord,
+    PreventiveGuardGapRecord,
+};
+use fdai_http_runtime::pg_adapter::{PgConnectionConfig, PgWireClient};
+use fdai_http_runtime::serde::Serialize;
+use fdai_http_runtime::serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::sync::RwLock;
+
+const DEFAULT_CAUSAL_WORKER_INTERVAL_SECS: u64 = 300;
+const MIN_CAUSAL_WORKER_INTERVAL_SECS: u64 = 60;
+
+#[derive(Clone, Debug, Serialize, Default)]
+pub struct TemporalCausalWorkerSnapshot {
+    pub enabled: bool,
+    pub running: bool,
+    pub execution_authority: bool,
+    pub self_reward: f64,
+    pub phenomenal_consciousness_proven: bool,
+    pub interval_secs: u64,
+    pub last_run_at: Option<String>,
+    pub total_cycles: u64,
+    pub causal_edges_evaluated: usize,
+    pub causal_edges_persisted: usize,
+    pub preventive_gaps_persisted: usize,
+    pub tickets_settled: usize,
+    pub last_two_layer_rca_abstained: bool,
+    pub last_error: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct TemporalCausalWorkerState {
+    enabled: bool,
+    database_url: Option<String>,
+    interval_secs: u64,
+    in_flight: Arc<AtomicBool>,
+    snapshot: Arc<RwLock<TemporalCausalWorkerSnapshot>>,
+}
+
+struct WorkerFlagGuard<'a>(&'a AtomicBool);
+impl Drop for WorkerFlagGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+fn current_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+fn grade_slug(g: CausalEvidenceGrade) -> &'static str {
+    match g {
+        CausalEvidenceGrade::InsufficientEvidence => "insufficient_evidence",
+        CausalEvidenceGrade::AssociationOnly => "association_only",
+        CausalEvidenceGrade::Confounded => "confounded",
+        CausalEvidenceGrade::TemporalGrangerSupported => "temporal_granger_supported",
+        CausalEvidenceGrade::QuasiExperimental => "quasi_experimental",
+        CausalEvidenceGrade::InterventionalVerified => "interventional_verified",
+    }
+}
+
+impl TemporalCausalWorkerState {
+    #[must_use]
+    pub fn from_env() -> Self {
+        let enabled = std::env::var("FDAI_CAUSAL_WORKER_ENABLED")
+            .ok()
+            .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
+            .unwrap_or(true);
+        let database_url = std::env::var("FDAI_DATABASE_URL")
+            .ok()
+            .or_else(|| std::env::var("FDAI_STATE_STORE_DSN").ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let interval_secs = std::env::var("FDAI_CAUSAL_WORKER_INTERVAL_SECS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(DEFAULT_CAUSAL_WORKER_INTERVAL_SECS)
+            .max(MIN_CAUSAL_WORKER_INTERVAL_SECS);
+        let snap = TemporalCausalWorkerSnapshot {
+            enabled: enabled && database_url.is_some(),
+            running: false,
+            execution_authority: false,
+            self_reward: 0.0,
+            phenomenal_consciousness_proven: false,
+            interval_secs,
+            ..TemporalCausalWorkerSnapshot::default()
+        };
+        Self {
+            enabled,
+            database_url,
+            interval_secs,
+            in_flight: Arc::new(AtomicBool::new(false)),
+            snapshot: Arc::new(RwLock::new(snap)),
+        }
+    }
+
+    pub fn spawn_background_loop(&self) {
+        if !self.enabled
+            || self.database_url.is_none()
+            || tokio::runtime::Handle::try_current().is_err()
+        {
+            return;
+        }
+        let st = self.clone();
+        let interval = Duration::from_secs(self.interval_secs);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            let _ = st.run_cycle_once().await;
+            let mut ticker = tokio::time::interval(interval);
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                let _ = st.run_cycle_once().await;
+            }
+        });
+    }
+
+    pub async fn run_cycle_once(&self) -> TemporalCausalWorkerSnapshot {
+        if self
+            .in_flight
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return self.snapshot.read().await.clone();
+        }
+        let _guard = WorkerFlagGuard(&self.in_flight);
+        {
+            let mut s = self.snapshot.write().await;
+            s.running = true;
+        }
+        let Some(dsn) = self.database_url.as_deref() else {
+            let mut s = self.snapshot.write().await;
+            s.running = false;
+            return s.clone();
+        };
+        let now_iso = format_utc_rfc3339_now();
+        let now_ms = current_unix_ms();
+
+        let (evaluated, persisted_edges, persisted_gaps, settled_tickets, rca_abstained, err_opt) =
+            match PgConnectionConfig::from_dsn(dsn) {
+                Ok(cfg) => run_worker_pass(&cfg, &now_iso, now_ms).await,
+                Err(err) => (0, 0, 0, 0, true, Some(err)),
+            };
+
+        let mut s = self.snapshot.write().await;
+        s.running = false;
+        s.execution_authority = false;
+        s.self_reward = 0.0;
+        s.phenomenal_consciousness_proven = false;
+        s.last_run_at = Some(now_iso);
+        s.total_cycles = s.total_cycles.saturating_add(1);
+        s.causal_edges_evaluated = evaluated;
+        s.causal_edges_persisted = persisted_edges;
+        s.preventive_gaps_persisted = persisted_gaps;
+        s.tickets_settled = settled_tickets;
+        s.last_two_layer_rca_abstained = rca_abstained;
+        s.last_error = err_opt;
+        s.clone()
+    }
+}
+
+async fn run_worker_pass(
+    cfg: &PgConnectionConfig,
+    now_iso: &str,
+    now_ms: u64,
+) -> (usize, usize, usize, usize, bool, Option<String>) {
+    let mut client = match PgWireClient::connect(cfg).await {
+        Ok(c) => c,
+        Err(err) => return (0, 0, 0, 0, true, Some(err)),
+    };
+
+    let mut evaluated = 0usize;
+    let mut persisted_edges = 0usize;
+    let mut series_by_concept: BTreeMap<(String, String), Vec<TelemetryPoint>> = BTreeMap::new();
+    let tel_sql = "SELECT subscription_id, metric_or_change_concept, \
+                          (EXTRACT(EPOCH FROM valid_at) * 1000)::bigint, value \
+                   FROM azure_telemetry_series \
+                   WHERE valid_at >= NOW() - INTERVAL '24 hours' \
+                   ORDER BY valid_at ASC LIMIT 2000";
+    if let Ok(qr) = client.simple_query(tel_sql).await {
+        for row in &qr.rows {
+            let sub = row.first().and_then(|c| c.as_deref()).unwrap_or("").trim();
+            let con = row.get(1).and_then(|c| c.as_deref()).unwrap_or("").trim();
+            let ts = row.get(2).and_then(|c| c.as_deref()).and_then(|s| s.parse::<i64>().ok());
+            let val = row.get(3).and_then(|c| c.as_deref()).and_then(|s| s.parse::<f64>().ok());
+            if let (false, false, Some(valid_at_ms), Some(v)) = (sub.is_empty(), con.is_empty(), ts, val) {
+                if v.is_finite() {
+                    series_by_concept
+                        .entry((sub.to_string(), con.to_string()))
+                        .or_default()
+                        .push(TelemetryPoint { valid_at_ms, value: v });
+                }
+            }
+        }
+    }
+
+    let base_graph = build_azure_failure_ontology_graph();
+    let cutoff_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
+    let keys: Vec<(String, String)> = series_by_concept.keys().cloned().collect();
+    for i in 0..keys.len().min(12) {
+        for j in (i + 1)..keys.len().min(12) {
+            if keys[i].0 != keys[j].0 {
+                continue;
+            }
+            let cause_s = MetricTimeSeries {
+                concept: keys[i].1.clone(),
+                points: series_by_concept[&keys[i]].clone(),
+            };
+            let effect_s = MetricTimeSeries {
+                concept: keys[j].1.clone(),
+                points: series_by_concept[&keys[j]].clone(),
+            };
+            if cause_s.points.len() < 8 || effect_s.points.len() < 8 {
+                continue;
+            }
+            let mut g = CausalGraph::default();
+            g.add_edge(&cause_s.concept, &effect_s.concept, 0.7, &[]);
+            let verdict = infer_temporal_causal_verdict(
+                &cause_s,
+                &effect_s,
+                &[],
+                &g,
+                cutoff_ms,
+                300_000,
+                3,
+            );
+            evaluated += 1;
+            let rec = CausalEdgeEvidenceRecord {
+                subscription_id: keys[i].0.clone(),
+                cause_concept: verdict.cause_concept,
+                relation_type: String::from("temporal_causes"),
+                effect_concept: verdict.effect_concept,
+                evidence_grade: String::from(grade_slug(verdict.grade)),
+                optimal_lag_seconds: i64::try_from(verdict.optimal_lag_steps.saturating_mul(300)).unwrap_or(0),
+                granger_r2_gain: verdict.forward_granger_r2_gain.clamp(0.0, 1.0),
+                confounder_controlled: !verdict.confounder_blocked && verdict.unmeasured_confounders.is_empty(),
+                counterfactual_verified: matches!(
+                    verdict.grade,
+                    CausalEvidenceGrade::QuasiExperimental | CausalEvidenceGrade::InterventionalVerified
+                ),
+                evidence_cutoff_iso: now_iso.to_string(),
+                graph_digest: format!("sha256:{:016x}", now_ms),
+            };
+            if let Ok(sql) = build_upsert_causal_edge_evidence_sql(&rec) {
+                if client.simple_query(&sql).await.is_ok() {
+                    persisted_edges += 1;
+                }
+            }
+        }
+    }
+
+    let mut rca_abstained = true;
+    if let Some((first_key, pts)) = series_by_concept.iter().next() {
+        let sym = MetricTimeSeries {
+            concept: first_key.1.clone(),
+            points: pts.clone(),
+        };
+        let cands: Vec<MetricTimeSeries> = series_by_concept
+            .iter()
+            .skip(1)
+            .take(4)
+            .map(|((_, c), p)| MetricTimeSeries {
+                concept: c.clone(),
+                points: p.clone(),
+            })
+            .collect();
+        let rca = diagnose_azure_incident_two_layer(
+            &first_key.0,
+            &sym,
+            &cands,
+            &base_graph,
+            cutoff_ms,
+            now_ms.saturating_sub(60_000),
+            now_ms,
+            300_000,
+            &BTreeMap::new(),
+        );
+        rca_abstained = rca.abstained;
+    }
+
+    let mut persisted_gaps = 0usize;
+    let inv_sql = "SELECT id, COALESCE(properties->>'type', ''), \
+                          COALESCE(properties->'properties'->>'subscriptionId', 'default'), \
+                          COALESCE(properties::text, '{}') \
+                   FROM ontology_resource \
+                   WHERE object_type = 'Resource' \
+                     AND properties->>'type' IN ('compute.vm', 'postgresql-server', 'kubernetes-cluster', 'key-vault') \
+                   ORDER BY updated_at DESC LIMIT 64";
+    if let Ok(qr) = client.simple_query(inv_sql).await {
+        let mut inv_items: Vec<AzureResourceInventoryItem> = Vec::new();
+        for row in &qr.rows {
+            let rid = row.first().and_then(|c| c.as_deref()).unwrap_or("").trim();
+            let rtype = row.get(1).and_then(|c| c.as_deref()).unwrap_or("").trim();
+            let sub = row.get(2).and_then(|c| c.as_deref()).unwrap_or("default").trim();
+            let props_raw = row.get(3).and_then(|c| c.as_deref()).unwrap_or("{}");
+            if rid.is_empty() || rtype.is_empty() {
+                continue;
+            }
+            let mut guards = Vec::new();
+            if props_raw.contains("networkSecurityGroup") {
+                guards.push(String::from("zero_trust_nsg_guard"));
+            }
+            if props_raw.contains("enableAutoScaling") || props_raw.contains("autoScaleSettings") {
+                guards.push(String::from("azure_capacity_watermark_and_autoscale_guard"));
+            }
+            if props_raw.contains("workspaceResourceId") || props_raw.contains("WorkspaceResourceId") {
+                guards.push(String::from("azure_diagnostic_settings_and_telemetry_watchdog"));
+            }
+            let fc = match rtype {
+                "compute.vm" => AzureFailureClass::ComputeLivenessFailure,
+                "postgresql-server" | "kubernetes-cluster" => AzureFailureClass::CapacityExhaustionFailure,
+                "key-vault" => AzureFailureClass::CredentialOrCertExpiryFailure,
+                _ => AzureFailureClass::ObservabilityBlindspot,
+            };
+            inv_items.push(AzureResourceInventoryItem {
+                subscription_id: if sub.is_empty() { String::from("default") } else { sub.to_string() },
+                resource_id: rid.to_string(),
+                resource_type: rtype.to_string(),
+                failure_class: fc,
+                active_guards: guards,
+            });
+        }
+        for target_class in [
+            AzureFailureClass::ComputeLivenessFailure,
+            AzureFailureClass::CapacityExhaustionFailure,
+            AzureFailureClass::CredentialOrCertExpiryFailure,
+        ] {
+            for gap in abduce_horizontal_preventive_gaps(target_class, &inv_items).into_iter().take(24) {
+                let rec = PreventiveGuardGapRecord {
+                    subscription_id: gap.subscription_id,
+                    resource_id: gap.resource_id,
+                    resource_type: gap.resource_type,
+                    failure_class: String::from(gap.failure_class.slug()),
+                    missing_guard: gap.missing_guard,
+                    reason: gap.reason,
+                };
+                if let Ok(sql) = build_upsert_preventive_guard_gap_sql(&rec) {
+                    if client.simple_query(&sql).await.is_ok() {
+                        persisted_gaps += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    let settled_tickets = settle_open_tickets_from_pg(&mut client, now_ms).await;
+
+    let _ = client.terminate().await;
+    (evaluated, persisted_edges, persisted_gaps, settled_tickets, rca_abstained, None)
+}
+
+async fn settle_open_tickets_from_pg(client: &mut PgWireClient, now_ms: u64) -> usize {
+    let sql = "SELECT ticket_id, domain_slug, target_scope, action_type_id, \
+                      pre_registered_s1_conf, predicted_rel_gain, predicted_outcome, \
+                      registered_unix_ms, ttl_ms \
+               FROM hot_forecast_ticket \
+               WHERE settlement_status = 'open' \
+               ORDER BY registered_unix_ms ASC LIMIT 16";
+    let Ok(qr) = client.simple_query(sql).await else {
+        return 0;
+    };
+    let mut settled = 0usize;
+    for row in &qr.rows {
+        let tid = row.first().and_then(|c| c.as_deref()).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+        let domain = row.get(1).and_then(|c| c.as_deref()).unwrap_or("").trim();
+        let scope = row.get(2).and_then(|c| c.as_deref()).unwrap_or("").trim();
+        let action_id = row.get(3).and_then(|c| c.as_deref()).unwrap_or("").trim();
+        let s1_conf = row.get(4).and_then(|c| c.as_deref()).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.5);
+        let pred_gain = row.get(5).and_then(|c| c.as_deref()).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+        let pred_out = row.get(6).and_then(|c| c.as_deref()).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+        let reg_ms = row.get(7).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        let ttl_ms = row.get(8).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(1_800_000);
+        if tid < 1 || domain.is_empty() || scope.is_empty() {
+            continue;
+        }
+        if now_ms.saturating_sub(reg_ms) > ttl_ms {
+            if let Ok(exp_sql) = build_settle_hot_forecast_ticket_sql(tid, "expired", pred_out, 0.25) {
+                let _ = client.simple_query(&exp_sql).await;
+            }
+            continue;
+        }
+        let scope_q = fdai_http_runtime::pg_adapter::pg_quote_literal(scope);
+        let obs_sql = format!(
+            "SELECT value FROM azure_telemetry_series \
+             WHERE resource_id = {scope_q} \
+               AND (EXTRACT(EPOCH FROM valid_at) * 1000)::bigint >= {reg_ms} \
+             ORDER BY valid_at DESC LIMIT 1"
+        );
+        let Ok(obs_qr) = client.simple_query(&obs_sql).await else {
+            continue;
+        };
+        let Some(after_val) = obs_qr
+            .rows
+            .first()
+            .and_then(|r| r.first())
+            .and_then(|c| c.as_deref())
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+        else {
+            continue;
+        };
+
+        let mut cal = HotDomainCalibrationState::new(domain);
+        if let Ok(fetch_sql) = build_fetch_hot_calibration_state_sql(domain) {
+            if let Ok(cal_qr) = client.simple_query(&fetch_sql).await {
+                if let Some(cr) = cal_qr.rows.first() {
+                    if let Some(b) = cr.get(1).and_then(|c| c.as_deref()).and_then(|s| s.parse::<f64>().ok()).filter(|v| v.is_finite() && (0.0..=1.0).contains(v)) {
+                        cal.rolling_brier_ema = b;
+                    }
+                    cal.total_settlements = cr.get(3).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+                    cal.total_hot_vetoes = cr.get(4).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+                }
+            }
+        }
+        let outcome_stub = TwinBranchOutcome {
+            branch_id: format!("ticket-{tid}"),
+            action_type_id: action_id.to_string(),
+            predicted_outcome: pred_out,
+            conformal_interval: ConformalInterval {
+                lower: (pred_out - 0.1).max(0.0),
+                point: pred_out,
+                upper: pred_out + 0.1,
+                target_coverage: 0.90,
+            },
+            converged: true,
+            steps_executed: 1,
+            inhibited_edges: 0,
+            uncertain_edges: 0,
+            scenario_digest: format!("sha256:{tid:016x}"),
+        };
+        let mut ticket = build_twin_preregistration_ticket(
+            tid as u64,
+            domain,
+            scope,
+            &outcome_stub,
+            (pred_out + pred_gain).max(0.01),
+            true,
+            reg_ms,
+        );
+        ticket.pre_registered_s1_conf = s1_conf.clamp(0.05, 0.99);
+        let _ = cal.register_pre_step_ticket(ticket, reg_ms);
+        let meas = ExternalSettlementMeasurement {
+            before_loss: (pred_out + pred_gain).max(0.01),
+            after_loss: after_val.max(0.0),
+            external_holdout_evaluated: true,
+            canary_vetoed: false,
+            collateral_regression: false,
+            proposed_commit: false,
+            claimed_self_reward: 0.0,
+            evidence_tag: format!("telemetry-settle:{tid}:{now_ms}"),
+            track_key: scope.to_string(),
+        };
+        let post = cal.settle_post_step(tid as u64, s1_conf, &meas, now_ms);
+        let st_label = if post.hot_misrep_veto || post.hot_zombie_habit_veto {
+            "vetoed"
+        } else {
+            "settled"
+        };
+        if let Ok(set_sql) = build_settle_hot_forecast_ticket_sql(
+            tid,
+            st_label,
+            after_val,
+            post.hot_brier_error.clamp(0.0, 1.0),
+        ) {
+            if client.simple_query(&set_sql).await.is_ok() {
+                settled += 1;
+            }
+        }
+        let cal_rec = HotCalibrationStateRecord {
+            domain_slug: domain.to_string(),
+            rolling_brier_ema: cal.rolling_brier_ema.clamp(0.0, 1.0),
+            last_calibration_drift: cal.last_calibration_drift.clamp(0.0, 1.0),
+            total_settlements: i64::try_from(cal.total_settlements).unwrap_or(i64::MAX),
+            total_hot_vetoes: i64::try_from(cal.total_hot_vetoes).unwrap_or(i64::MAX),
+            zero_gain_streak: i32::try_from(cal.zero_gain_streak.min(64)).unwrap_or(64),
+            blind_repeat_streak: i32::try_from(cal.blind_repeat_streak.min(64)).unwrap_or(64),
+        };
+        if let Ok(up_sql) = build_upsert_hot_calibration_state_sql(&cal_rec) {
+            let _ = client.simple_query(&up_sql).await;
+        }
+    }
+    settled
+}
+
+async fn require_worker_operator(
+    headers: &fdai_http_runtime::axum::http::HeaderMap,
+) -> Result<(), (StatusCode, Json<Value>)> {
+    let auth = fdai_http_runtime::OperatorAuthenticator::from_env().map_err(|err| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"status": "auth_unavailable", "execution_authority": false, "error": err})),
+        )
+    })?;
+    let hdr = headers
+        .get(fdai_http_runtime::axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok());
+    auth.require_any(
+        hdr,
+        &[
+            fdai_http_runtime::OperatorRole::Contributor,
+            fdai_http_runtime::OperatorRole::Approver,
+            fdai_http_runtime::OperatorRole::Owner,
+        ],
+    )
+    .await
+    .map(|_| ())
+    .map_err(|err| {
+        let code = match err {
+            fdai_http_runtime::AuthError::Unauthenticated(_) => StatusCode::UNAUTHORIZED,
+            fdai_http_runtime::AuthError::Forbidden(_) => StatusCode::FORBIDDEN,
+        };
+        (
+            code,
+            Json(json!({"status": "denied", "execution_authority": false, "error": err.message()})),
+        )
+    })
+}
+
+async fn handle_preregister_twin_ticket(
+    State(st): State<TemporalCausalWorkerState>,
+    headers: fdai_http_runtime::axum::http::HeaderMap,
+    Json(body): Json<Value>,
+) -> impl IntoResponse {
+    if let Err(resp) = require_worker_operator(&headers).await {
+        return resp;
+    }
+    let Some(dsn) = st.database_url.as_deref() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"status": "store_unavailable", "execution_authority": false})),
+        );
+    };
+    let domain = body.get("domain_slug").and_then(Value::as_str).unwrap_or("assurance-twin");
+    let scope = body.get("target_scope").and_then(Value::as_str).unwrap_or("").trim();
+    let action_id = body.get("action_type_id").and_then(Value::as_str).unwrap_or("remediate");
+    let pred_out = body.get("predicted_outcome").and_then(Value::as_f64).unwrap_or(0.3);
+    let baseline = body.get("baseline_metric").and_then(Value::as_f64).unwrap_or(0.6);
+    let half_w = body.get("conformal_half_width").and_then(Value::as_f64).unwrap_or(0.1).max(0.0);
+    if scope.is_empty() || !pred_out.is_finite() || !baseline.is_finite() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"status": "invalid_payload", "execution_authority": false})),
+        );
+    }
+    let now_ms = current_unix_ms();
+    let ticket_id = body.get("ticket_id").and_then(Value::as_u64).unwrap_or(now_ms.max(1));
+    let outcome = TwinBranchOutcome {
+        branch_id: format!("twin-{ticket_id}"),
+        action_type_id: action_id.to_string(),
+        predicted_outcome: pred_out,
+        conformal_interval: ConformalInterval {
+            lower: pred_out - half_w,
+            point: pred_out,
+            upper: pred_out + half_w,
+            target_coverage: 0.90,
+        },
+        converged: true,
+        steps_executed: 1,
+        inhibited_edges: 0,
+        uncertain_edges: 0,
+        scenario_digest: format!("sha256:{ticket_id:016x}"),
+    };
+    let ticket = build_twin_preregistration_ticket(
+        ticket_id, domain, scope, &outcome, baseline, true, now_ms,
+    );
+    let rec = HotForecastTicketRecord {
+        ticket_id: i64::try_from(ticket.ticket_id.max(1)).unwrap_or(1),
+        domain_slug: ticket.domain_slug.clone(),
+        target_scope: ticket.target_scope.clone(),
+        action_type_id: ticket.action_type_id.clone(),
+        pre_registered_s1_conf: ticket.pre_registered_s1_conf,
+        predicted_rel_gain: ticket.predicted_rel_gain,
+        predicted_outcome: pred_out,
+        conformal_lower: pred_out - half_w,
+        conformal_upper: pred_out + half_w,
+        registered_unix_ms: i64::try_from(ticket.registered_unix_ms).unwrap_or(0),
+        ttl_ms: i64::try_from(ticket.ttl_ms).unwrap_or(1_800_000),
+    };
+    let persisted = match (PgConnectionConfig::from_dsn(dsn), build_insert_hot_forecast_ticket_sql(&rec)) {
+        (Ok(cfg), Ok(sql)) => PgWireClient::query_once(&cfg, &sql).await.is_ok(),
+        _ => false,
+    };
+    (
+        StatusCode::OK,
+        Json(json!({
+            "persisted": persisted,
+            "ticket": ticket,
+            "execution_authority": false,
+            "self_reward": 0.0,
+            "phenomenal_consciousness_proven": false
+        })),
+    )
+}
+
+pub fn build_temporal_causal_worker_routes(state: TemporalCausalWorkerState) -> Router {
+    Router::new()
+        .route(
+            "/internal/causal-worker/status",
+            get(|State(st): State<TemporalCausalWorkerState>| async move {
+                (StatusCode::OK, Json(st.snapshot.read().await.clone())).into_response()
+            }),
+        )
+        .route(
+            "/internal/causal-worker/run",
+            post(
+                |State(st): State<TemporalCausalWorkerState>,
+                 headers: fdai_http_runtime::axum::http::HeaderMap| async move {
+                    if let Err(resp) = require_worker_operator(&headers).await {
+                        return resp.into_response();
+                    }
+                    (StatusCode::OK, Json(st.run_cycle_once().await)).into_response()
+                },
+            ),
+        )
+        .route(
+            "/internal/causal-worker/preregister-twin",
+            post(handle_preregister_twin_ticket),
+        )
+        .layer(fdai_http_runtime::axum::extract::DefaultBodyLimit::max(64 * 1024))
+        .with_state(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn causal_worker_enforces_zero_execution_authority_and_zero_self_reward() {
+        let st = TemporalCausalWorkerState::from_env();
+        let snap = st.snapshot.try_read().unwrap();
+        assert!(!snap.execution_authority);
+        assert_eq!(snap.self_reward, 0.0);
+        assert!(!snap.phenomenal_consciousness_proven);
+    }
+
+    #[test]
+    fn grade_slug_matches_postgres_check_constraint_vocabulary() {
+        assert_eq!(grade_slug(CausalEvidenceGrade::InsufficientEvidence), "insufficient_evidence");
+        assert_eq!(grade_slug(CausalEvidenceGrade::TemporalGrangerSupported), "temporal_granger_supported");
+        assert_eq!(grade_slug(CausalEvidenceGrade::QuasiExperimental), "quasi_experimental");
+        assert_eq!(grade_slug(CausalEvidenceGrade::InterventionalVerified), "interventional_verified");
+    }
+}
