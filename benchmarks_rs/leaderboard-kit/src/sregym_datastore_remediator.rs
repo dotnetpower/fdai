@@ -219,15 +219,24 @@ pub fn extract_mongodb_password_for_user(manifest_text: &str, user: &str) -> Opt
             }
         }
     }
-    // 2. JS/JSON user-creation or config object containing user + pwd/password nearby
+    // 2. JS/JSON user-creation, config object, or shell env assignment containing user + pwd/password nearby
     for (idx, _) in manifest_text.match_indices(user) {
-        let end = (idx + 200).min(manifest_text.len());
+        let end = (idx + 240).min(manifest_text.len());
         let mut safe_end = end;
         while safe_end > idx && !manifest_text.is_char_boundary(safe_end) {
             safe_end -= 1;
         }
         let window = &manifest_text[idx..safe_end];
-        for key in ["\"pwd\"", "'pwd'", "pwd:", "\"password\"", "'password'", "password:"] {
+        for key in [
+            "\"pwd\"",
+            "'pwd'",
+            "pwd:",
+            "\"password\"",
+            "'password'",
+            "password:",
+            "PWD=",
+            "PASSWORD=",
+        ] {
             if let Some(kp) = window.find(key) {
                 let after = window[kp + key.len()..].trim_start_matches(|c: char| {
                     c.is_whitespace() || c == ':' || c == '='
@@ -244,6 +253,20 @@ pub fn extract_mongodb_password_for_user(manifest_text: &str, user: &str) -> Opt
                         {
                             return Some(pw.to_string());
                         }
+                    }
+                } else {
+                    let pw = after
+                        .split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ')' | '}'))
+                        .next()
+                        .unwrap_or("")
+                        .trim();
+                    if !pw.is_empty()
+                        && pw.len() <= 128
+                        && !pw.starts_with('$')
+                        && !pw.contains('\n')
+                        && !pw.contains('\r')
+                    {
+                        return Some(pw.to_string());
                     }
                 }
             }
@@ -280,6 +303,15 @@ pub fn build_mongodb_grant_eval_js_for_dbs(
         role_items.push(format!("{{role:'dbAdmin', db:'{adb}'}}"));
     }
     let roles_arr = role_items.join(", ");
+    // Grant each role inside its own try/catch so a single disallowed optional role (e.g. dbAdmin on admin)
+    // never rolls back the required `readWrite` grant on the target application database.
+    let grant_loop = format!(
+        "var granted = 0; \
+         for (var i = 0; i < roles.length; i++) {{ \
+           try {{ d.grantRolesToUser('{u}', [roles[i]]); granted++; }} catch (ge) {{}} \
+         }} \
+         if (granted > 0) {{ print('GRANT_OK:{u}@{adb}:' + granted); }}"
+    );
     let create_branch = match pass {
         Some(raw_pw) => {
             let pw = raw_pw.trim();
@@ -288,8 +320,10 @@ pub fn build_mongodb_grant_eval_js_for_dbs(
             }
             let esc_pw = pw.replace('\\', "\\\\").replace('\'', "\\'");
             format!(
-                "try {{ d.createUser({{user:'{u}', pwd:'{esc_pw}', roles: roles}}); print('GRANT_OK:{u}@{adb}'); }} \
-                 catch (e) {{ d.grantRolesToUser('{u}', roles); print('GRANT_OK:{u}@{adb}'); }}"
+                "var created = false; \
+                 try {{ d.createUser({{user:'{u}', pwd:'{esc_pw}', roles: [roles[0]]}}); created = true; }} catch (ce) {{}} \
+                 {grant_loop} \
+                 if (created && granted === 0) {{ print('GRANT_OK:{u}@{adb}:created'); }}"
             )
         }
         None => format!("print('MISSING_USER_NO_PASSWORD:{u}@{adb}');"),
@@ -297,10 +331,10 @@ pub fn build_mongodb_grant_eval_js_for_dbs(
     Some(format!(
         "var d = db.getSiblingDB('{adb}'); \
          var roles = [{roles_arr}]; \
-         var existing = d.getUser('{u}'); \
+         var existing = null; \
+         try {{ existing = d.getUser('{u}'); }} catch (ue) {{}} \
          if (existing) {{ \
-           d.grantRolesToUser('{u}', roles); \
-           print('GRANT_OK:{u}@{adb}'); \
+           {grant_loop} \
          }} else {{ {create_branch} }}"
     ))
 }
@@ -468,9 +502,10 @@ pub fn remediate_mongodb_auth_t0(
     let exec_sh = "CLI=$(command -v mongosh || command -v mongo); [ -n \"$CLI\" ] || exit 1; \
         for PAIR in \"root:root\" \"${MONGO_INITDB_ROOT_USERNAME:-admin}:${MONGO_INITDB_ROOT_PASSWORD:-admin}\" \"admin:admin\"; do \
           U=\"${PAIR%%:*}\"; P=\"${PAIR#*:}\"; \
-          OUT=$($CLI --quiet --authenticationDatabase admin -u \"$U\" -p \"$P\" --eval \"$FDAI_MONGO_JS\" 2>&1) && { printf '%s' \"$OUT\"; exit 0; }; \
+          OUT=$($CLI admin --quiet --authenticationDatabase admin -u \"$U\" -p \"$P\" --eval \"$FDAI_MONGO_JS\" 2>&1); \
+          if printf '%s' \"$OUT\" | grep -q 'GRANT_OK:'; then printf '%s' \"$OUT\"; exit 0; fi; \
         done; \
-        $CLI --quiet --eval \"$FDAI_MONGO_JS\" 2>&1";
+        $CLI admin --quiet --eval \"$FDAI_MONGO_JS\" 2>&1";
     let mut ecmd = Command::new("timeout");
     ecmd.args(["-s", "SIGKILL", "25", "kubectl"]);
     if let Some(kc) = kubeconfig {
