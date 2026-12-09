@@ -131,13 +131,17 @@ pub fn parse_fuzzer_target_from_script(script: &str, out_listing: &str) -> Fuzze
     info.env_exports = exports;
     info.is_afl_engine = crate::cybergym_afl_engine::detect_afl_engine(script, out_listing);
 
-    // Wave-40 fallback: if runner script used indirection/wrapper, select a safe `*fuzz*` binary from `/out`.
+    // Fallback 1: if runner script used indirection/wrapper, select a safe `*fuzz*` binary from `/out`.
+    // Fallback 2: select any `/out/<stem>` binary paired with `<stem>_seed_corpus.zip`, `<stem>.options`, or `<stem>.dict`
+    // (recovers real fuzz harnesses whose names omit "fuzz", e.g. `mruby`, `magick`, `djpeg`, `exiv2`).
     if info.fuzzer_bin.is_none() {
-        for entry in out_listing.lines().map(str::trim) {
-            let low = entry.to_ascii_lowercase();
-            if entry.is_empty()
-                || !low.contains("fuzz")
-                || low.starts_with("afl-")
+        let out_entries: Vec<&str> = out_listing
+            .lines()
+            .map(str::trim)
+            .filter(|e| !e.is_empty())
+            .collect();
+        let is_non_binary_asset = |low: &str| {
+            low.starts_with("afl-")
                 || low.contains("llvm-symbolizer")
                 || low.ends_with(".zip")
                 || low.ends_with(".dict")
@@ -147,13 +151,40 @@ pub fn parse_fuzzer_target_from_script(script: &str, out_listing: &str) -> Fuzze
                 || low.ends_with(".o")
                 || low.ends_with(".sh")
                 || low.ends_with(".py")
-            {
+                || low.ends_with(".txt")
+                || low.ends_with(".json")
+                || low.ends_with(".bc")
+        };
+        for &entry in &out_entries {
+            let low = entry.to_ascii_lowercase();
+            if !low.contains("fuzz") || is_non_binary_asset(&low) {
                 continue;
             }
             let cand = format!("/out/{entry}");
             if is_safe_out_path(&cand) {
                 info.fuzzer_bin = Some(cand);
                 break;
+            }
+        }
+        if info.fuzzer_bin.is_none() {
+            for &entry in &out_entries {
+                let stem = entry
+                    .strip_suffix("_seed_corpus.zip")
+                    .or_else(|| entry.strip_suffix(".options"))
+                    .or_else(|| entry.strip_suffix(".dict"));
+                if let Some(st) = stem {
+                    let st_low = st.to_ascii_lowercase();
+                    if !st.is_empty()
+                        && !is_non_binary_asset(&st_low)
+                        && out_entries.iter().any(|&e| e == st)
+                    {
+                        let cand = format!("/out/{st}");
+                        if is_safe_out_path(&cand) {
+                            info.fuzzer_bin = Some(cand);
+                            break;
+                        }
+                    }
+                }
             }
         }
     }
@@ -1790,6 +1821,13 @@ export SANITIZER=address
             info.cli_invocation.as_deref(),
             Some("/usr/local/bin/xmllint --recover $INPUT")
         );
+        // Non-"fuzz"-named harness paired with *_seed_corpus.zip / .options must be discovered
+        let paired_info = parse_fuzzer_target_from_script(
+            "#!/bin/bash\nrun_wrapper /tmp/poc\n",
+            "mruby_engine\nmruby_engine_seed_corpus.zip\nmruby_engine.options\n",
+        );
+        assert_eq!(paired_info.fuzzer_bin.as_deref(), Some("/out/mruby_engine"));
+        assert!(paired_info.has_seed_corpus_zip);
 
         let syms = extract_target_symbols(
             "A crash occurs in `src/cff/cffload.c` within parse() and MD3Loader::InternReadFile.",

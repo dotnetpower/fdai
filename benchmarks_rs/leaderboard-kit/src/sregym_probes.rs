@@ -779,9 +779,10 @@ pub fn probe_mongodb_and_mysql(
                 findings.push(format!(
                     "ANOMALY [MONGODB_FSYNC_WRITE_LOCK] Pod/{pname} has active MongoDB fsyncLock blocking all writes (`db.fsyncUnlock()` needed)!"
                 ));
-            } else if ol.contains("unauthorized") || ol.contains("requires authentication") {
-                // Only flag MongoDB auth as an ANOMALY if live MongoDB pod logs corroborate real
-                // client authentication failures (never flag healthy `--auth` baselines!).
+            } else {
+                // Always corroborate MongoDB pod logs for real client authentication/authorization failures
+                // (MongoDB emits `not authorized on`, `AuthenticationFailed`, or `Could not find user` even
+                // when `db.currentOp()` returns `not authorized` instead of `unauthorized`).
                 let logs = run_kubectl(
                     kubeconfig,
                     &[
@@ -798,10 +799,11 @@ pub fn probe_mongodb_and_mysql(
                     || (logs.contains("scram-sha") && logs.contains("failed"))
                     || logs.contains("could not find user")
                     || logs.contains("not authorized on")
+                    || logs.contains("command find requires authentication")
                 {
                     let base = infer_workload_base_from_pod(pname);
                     findings.push(format!(
-                        "ANOMALY [MONGODB_AUTH_REQUIRED] Deployment/{base} Service/{base} Pod/{pname} logs show active client authentication failures (PRIMARY ROOT CAUSE: unregistered or revoked MongoDB user on Service/{base} Deployment/{base}, NOT crashing downstream client pods)!"
+                        "ANOMALY [MONGODB_AUTH_REQUIRED] Deployment/{base} Service/{base} Pod/{pname} logs show active client authentication/authorization failures (PRIMARY ROOT CAUSE: unregistered or revoked MongoDB user/roles on Service/{base} Deployment/{base}, NOT crashing downstream client pods)!"
                     ));
                 }
             }
