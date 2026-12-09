@@ -40,6 +40,7 @@ pub mod sregym_audit_ext;
 pub mod sregym_causal_pruner;
 pub mod sregym_datastore_remediator;
 pub mod sregym_diff_remediator;
+pub mod sregym_k8s_t0_healers;
 pub mod sregym_probes;
 pub mod sregym_runner;
 pub mod sregym_t0_planner;

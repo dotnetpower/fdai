@@ -743,6 +743,17 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                 }
                 auto_out.push_str(&format!("- Step0 MYSQL_READ_ONLY_T0({mpod}) => {res}\n"));
             }
+            // Step-0 deterministic T0 healers for MongoDB fsyncLock, stuck finalizers, blocking quotas, and custom webhooks
+            let (k8s_h_cnt, k8s_h_log) = crate::sregym_k8s_t0_healers::run_step0_k8s_and_fsync_t0_healers(
+                cfg.kubeconfig.as_deref(),
+                &app.namespace,
+                &evidence,
+            );
+            if k8s_h_cnt > 0 {
+                mutation_count += k8s_h_cnt;
+                auto_count += k8s_h_cnt;
+                auto_out.push_str(&k8s_h_log);
+            }
             // Step-0 deterministic T0 auto-remediation for MONGODB_AUTH_REQUIRED (unregistered/revoked MongoDB user)
             for mpod in crate::sregym_datastore_remediator::extract_mongodb_auth_targets(&evidence) {
                 mutation_count += 1;
