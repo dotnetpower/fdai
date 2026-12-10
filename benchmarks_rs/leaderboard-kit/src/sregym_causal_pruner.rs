@@ -142,6 +142,10 @@ fn classify_layer_from_upper(up: &str, tag: &str) -> CausalLayer {
     if t.contains("KUBELET_")
         || t.contains("NODE_CONNTRACK")
         || t.contains("EPHEMERAL_PORT")
+        || t.contains("UNMANAGED_DATASTORE_MUTATOR")
+        || t.contains("CUSTOM_ADMISSION_WEBHOOK")
+        || t.contains("WEBHOOK_MISCONFIG")
+        || t.contains("PRIORITY_CLASS_GLOBAL_DEFAULT")
         || up.contains("KUBELET_SERVICE_DOWN")
         || up.contains("NODE_CONNTRACK_EXHAUSTION")
         || up.contains("EPHEMERAL_PORT_RANGE_EXHAUSTION")
@@ -171,6 +175,10 @@ fn classify_layer_from_upper(up: &str, tag: &str) -> CausalLayer {
         || t.contains("CONFIGMAP")
         || t.contains("SECRET")
         || t.contains("ENV_")
+        || t.contains("STALE_HOST_ALIASES")
+        || t.contains("RESOURCE_QUOTA_PRESENT")
+        || t.contains("FINALIZER_CONTROLLER_RBAC_DENIED")
+        || t.contains("FILE_DESCRIPTOR_EXHAUSTION")
     {
         return CausalLayer::L4ConfigFeatureFlag;
     }
@@ -332,5 +340,18 @@ ANOMALY [PROMETHEUS_ALERT] HighRequestErrorRate firing in hotel-reservation";
         assert_eq!(res.dominant_layer, Some(CausalLayer::L3WorkloadSpec));
         assert_eq!(res.primary_roots.len(), 1);
         assert_eq!(res.suppressed_symptoms.len(), 1);
+    }
+
+    #[test]
+    fn promotes_custom_admission_webhook_and_mutator_above_workload_and_endpoint_symptoms() {
+        let audit = "\
+ANOMALY [CUSTOM_ADMISSION_WEBHOOK] P0 ROOT CAUSE candidate MutatingWebhookConfiguration/audit-log-enforcer: [audit(timeoutSeconds=12s)]
+ANOMALY [REPLICASET_CREATE_BLOCKED] ReplicaSet/svc-auth-123 ReplicaFailure
+ANOMALY [SERVICE_ZERO_ENDPOINTS] Service/svc-auth has 0 ready endpoints";
+        let res = prune_causal_root_findings(audit);
+        assert_eq!(res.dominant_layer, Some(CausalLayer::L1NodeKernel));
+        assert_eq!(res.primary_roots.len(), 1);
+        assert_eq!(res.primary_roots[0].tag, "CUSTOM_ADMISSION_WEBHOOK");
+        assert_eq!(res.suppressed_symptoms.len(), 2);
     }
 }

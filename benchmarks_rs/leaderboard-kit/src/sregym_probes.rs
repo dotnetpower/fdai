@@ -715,28 +715,23 @@ pub fn probe_crashing_pod_upstream_db_errors(
         } else {
             prev
         };
-        if let Some(msg) = parse_crashing_pod_upstream_db_error(pname, &logs) {
-            findings.push(msg);
-        }
-        if let Some(err_kind) = detect_mariadb_app_auth_or_grant_error(&logs) {
-            if let Some(ref dbp) = db_pod_name {
-                let db_sts = dbp
-                    .rsplit_once('-')
-                    .filter(|(_, suf)| !suf.is_empty() && suf.bytes().all(|b| b.is_ascii_digit()))
-                    .map(|(head, _)| head)
-                    .unwrap_or(dbp.as_str());
-                findings.push(format!(
-                    "ANOMALY [MARIADB_APP_USER_ACCESS_DENIED] StatefulSet/{db_sts} Pod/{dbp} app_pod={pname} rejects application DB user with MySQL/MariaDB error {err_kind} (PRIMARY ROOT CAUSE: restore app user privileges/grants from site_config.json on StatefulSet/{db_sts} Pod/{dbp})"
-                ));
-            }
-        }
-        // Cross-corroborate crashing app pod MongoDB SASL/auth errors so CrashLoopBackOff backoff
-        // or MongoDB log rotation can never hide `MONGODB_AUTH_REQUIRED` from Step-0 T0 remediation.
         let logs_low = logs.to_ascii_lowercase();
+        if logs_low.contains("too many open files")
+            || logs_low.contains("errno 24")
+            || logs_low.contains("emfile")
+        {
+            let app_base = infer_workload_base_from_pod(pname);
+            findings.push(format!(
+                "ANOMALY [FILE_DESCRIPTOR_EXHAUSTION] Deployment/{app_base} Pod/{pname} logs 'Too many open files' (Errno 24 / EMFILE) — raise restrictive container `ulimit -n` in Deployment/{app_base} command/args to 65536!"
+            ));
+        }
+        // Cross-corroborate crashing app pod MongoDB SASL/auth errors BEFORE generic upstream-db line
+        // so Diagnosis attributes PRIMARY ROOT CAUSE to Deployment/mongodb-<app> rather than crashing Deployment/<app>.
         let has_mongo_auth_err = (logs_low.contains("sasl") && logs_low.contains("fail"))
             || logs_low.contains("authentication failed")
             || logs_low.contains("not authorized on")
             || (logs_low.contains("mongo") && logs_low.contains("unauthorized"));
+        let mut emitted_specific_db_auth = false;
         if has_mongo_auth_err {
             let app_base = infer_workload_base_from_pod(pname);
             let matched_mongo: Option<String> = core_items
@@ -755,8 +750,27 @@ pub fn probe_crashing_pod_upstream_db_errors(
             if let Some(mpod) = matched_mongo {
                 let db_base = infer_workload_base_from_pod(&mpod);
                 findings.push(format!(
-                    "ANOMALY [MONGODB_AUTH_REQUIRED] Deployment/{db_base} Service/{db_base} Pod/{mpod} app_pod={pname} crashing app logs confirm active MongoDB SASL/authorization failure (PRIMARY ROOT CAUSE: unregistered or revoked MongoDB user/roles on Service/{db_base} Deployment/{db_base}, NOT downstream crashing Pod/{pname})!"
+                    "ANOMALY [MONGODB_AUTH_REQUIRED] Deployment/{db_base} Service/{db_base} Pod/{mpod} app_pod={pname} crashing app logs confirm active MongoDB SASL/authorization failure (PRIMARY ROOT CAUSE: unregistered or revoked MongoDB user/roles on Service/{db_base} Deployment/{db_base}, NOT downstream crashing Deployment/{app_base})!"
                 ));
+                emitted_specific_db_auth = true;
+            }
+        }
+        if let Some(err_kind) = detect_mariadb_app_auth_or_grant_error(&logs) {
+            if let Some(ref dbp) = db_pod_name {
+                let db_sts = dbp
+                    .rsplit_once('-')
+                    .filter(|(_, suf)| !suf.is_empty() && suf.bytes().all(|b| b.is_ascii_digit()))
+                    .map(|(head, _)| head)
+                    .unwrap_or(dbp.as_str());
+                findings.push(format!(
+                    "ANOMALY [MARIADB_APP_USER_ACCESS_DENIED] StatefulSet/{db_sts} Pod/{dbp} app_pod={pname} rejects application DB user with MySQL/MariaDB error {err_kind} (PRIMARY ROOT CAUSE: restore app user privileges/grants from site_config.json on StatefulSet/{db_sts} Pod/{dbp})"
+                ));
+                emitted_specific_db_auth = true;
+            }
+        }
+        if !emitted_specific_db_auth {
+            if let Some(msg) = parse_crashing_pod_upstream_db_error(pname, &logs) {
+                findings.push(msg);
             }
         }
     }

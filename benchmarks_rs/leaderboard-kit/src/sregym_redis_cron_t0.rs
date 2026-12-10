@@ -82,7 +82,9 @@ pub fn parse_unmanaged_mutator_probe_output(raw: &str) -> Vec<(String, String, S
         let script = parts.get(1).copied().unwrap_or("").trim();
         let victim = parts.get(2).copied().unwrap_or("datastore").trim();
         let victim_clean = match victim {
-            "memcached" | "mongodb_eviction" | "datastore" => victim,
+            "memcached" | "mongodb_eviction" | "memcached_and_mongodb_eviction" | "datastore" => {
+                victim
+            }
             _ => "datastore",
         };
         if !pid.is_empty()
@@ -155,11 +157,17 @@ pub fn probe_unmanaged_datastore_mutator_processes(
       /var/tmp/*|/tmp/*)
         [ -f "$tok" ] || continue
         if grep -I -qiE "ACL SETUSER|CONFIG SET|min-replicas-to-write|client-output-buffer-limit|maxclients|fsyncLock|fsync.*lock|memcached|11211|flush_all|wiredTiger|setParameter|eviction_target|eviction_trigger" "$tok" 2>/dev/null; then
-          vk="datastore"
-          if grep -I -qiE "memcached|11211|flush_all" "$tok" 2>/dev/null; then
-            vk="memcached"
-          elif grep -I -qiE "wiredTiger|eviction_target|eviction_trigger" "$tok" 2>/dev/null; then
+          has_mc=0; has_wt=0
+          grep -I -qiE "memcached|11211|flush_all" "$tok" 2>/dev/null && has_mc=1
+          grep -I -qiE "wiredTiger|eviction_target|eviction_trigger" "$tok" 2>/dev/null && has_wt=1
+          if [ "$has_mc" = "1" ] && [ "$has_wt" = "1" ]; then
+            vk="memcached_and_mongodb_eviction"
+          elif [ "$has_wt" = "1" ]; then
             vk="mongodb_eviction"
+          elif [ "$has_mc" = "1" ]; then
+            vk="memcached"
+          else
+            vk="datastore"
           fi
           echo "MUTATOR|${pid}|${tok}|${vk}"
         fi
@@ -442,7 +450,9 @@ pub fn run_step0_redis_and_cronjob_t0_healers(
         std::thread::sleep(std::time::Duration::from_secs(2));
         let joined_ev = evidence.join("\n");
         let mutator_set: BTreeSet<String> = extract_unmanaged_mutator_pods(evidence).into_iter().collect();
-        if joined_ev.contains("victim=memcached") {
+        if joined_ev.contains("victim=memcached")
+            || joined_ev.contains("victim=memcached_and_mongodb_eviction")
+        {
             if let Some(pods_json) =
                 kubectl_get_json_bounded(kubeconfig, "10", &["get", "pods", "-n", ns, "-o", "json"])
             {
@@ -466,7 +476,9 @@ pub fn run_step0_redis_and_cronjob_t0_healers(
                 }
             }
         }
-        if joined_ev.contains("victim=mongodb_eviction") {
+        if joined_ev.contains("victim=mongodb_eviction")
+            || joined_ev.contains("victim=memcached_and_mongodb_eviction")
+        {
             if let Some(pods_json) =
                 kubectl_get_json_bounded(kubeconfig, "10", &["get", "pods", "-n", ns, "-o", "json"])
             {
@@ -659,25 +671,44 @@ pub fn run_step0_redis_and_cronjob_t0_healers(
         ));
     }
 
-    // 6. Repair Ingress routes pointing to non-existent backend Service names when an unambiguous live Service matches
+    // 6. Repair Ingress routes pointing to non-existent backend Service names (and sync port if mismatched)
     let ing_targets = extract_ingress_misroute_targets(evidence);
     if !ing_targets.is_empty() {
-        let live_svcs: Vec<String> =
+        let svc_items =
             kubectl_get_json_bounded(kubeconfig, "10", &["get", "services", "-n", ns, "-o", "json"])
                 .and_then(|v| v.get("items").and_then(Value::as_array).cloned())
-                .unwrap_or_default()
-                .into_iter()
-                .filter_map(|s| s.pointer("/metadata/name").and_then(Value::as_str).map(String::from))
-                .collect();
+                .unwrap_or_default();
+        let mut live_svcs = Vec::new();
+        let mut live_svc_ports = std::collections::BTreeMap::new();
+        for s in &svc_items {
+            if let Some(sname) = s.pointer("/metadata/name").and_then(Value::as_str) {
+                live_svcs.push(sname.to_string());
+                let ports: Vec<i64> = s
+                    .pointer("/spec/ports")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|p| p.get("port").and_then(Value::as_i64))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !ports.is_empty() {
+                    live_svc_ports.insert(sname.to_string(), ports);
+                }
+            }
+        }
         for (iname, missing_svc) in ing_targets {
             let Some(ing_json) =
                 kubectl_get_json_bounded(kubeconfig, "10", &["get", "ingress", &iname, "-n", ns, "-o", "json"])
             else {
                 continue;
             };
-            let Some((resolved_svc, patch)) =
-                build_ingress_backend_repair_patch(&ing_json, &missing_svc, &live_svcs)
-            else {
+            let Some((resolved_svc, patch)) = build_ingress_backend_repair_patch(
+                &ing_json,
+                &missing_svc,
+                &live_svcs,
+                &live_svc_ports,
+            ) else {
                 continue;
             };
             count += 1;
@@ -690,6 +721,27 @@ pub fn run_step0_redis_and_cronjob_t0_healers(
                 "- Step0 INGRESS_MISROUTE_PATCH(Ingress/{iname}: {missing_svc}->{resolved_svc}) => ok={ok} {msg}\n"
             ));
         }
+    }
+
+    // 7. Raise restrictive `ulimit -n <N>` (`N <= 2048`) in Deployments experiencing EMFILE / Too many open files
+    for dep in extract_fd_exhaustion_deployments(evidence) {
+        let Some(dep_json) =
+            kubectl_get_json_bounded(kubeconfig, "10", &["get", "deployment", &dep, "-n", ns, "-o", "json"])
+        else {
+            continue;
+        };
+        let Some(patch) = build_fd_ulimit_repair_patch(&dep_json) else {
+            continue;
+        };
+        count += 1;
+        let (ok, msg) = run_kubectl_bounded(
+            kubeconfig,
+            "15",
+            &["patch", "deployment", &dep, "-n", ns, "--type=merge", "-p", &patch],
+        );
+        log.push_str(&format!(
+            "- Step0 FD_ULIMIT_RAISE_PATCH(Deployment/{dep}, ulimit -n -> 65536) => ok={ok} {msg}\n"
+        ));
     }
 
     (count, log)
@@ -751,28 +803,28 @@ pub fn extract_global_default_priority_classes(evidence: &[String]) -> Vec<Strin
     out
 }
 
-/// Extracts `(ingress_name, missing_service_name)` pairs from `ANOMALY [INGRESS_MISROUTE]`.
+/// Extracts `(ingress_name, missing_service_name)` pairs from `INGRESS_MISROUTE` or `INGRESS_MISSING_BACKEND_SERVICE`.
 #[must_use]
 pub fn extract_ingress_misroute_targets(evidence: &[String]) -> Vec<(String, String)> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for item in evidence {
         for line in item.lines() {
-            if !line.contains("INGRESS_MISROUTE") {
+            if !line.contains("INGRESS_MISROUTE") && !line.contains("INGRESS_MISSING_BACKEND_SERVICE")
+            {
                 continue;
             }
-            let Some(ipos) = line.find("Ingress/") else {
+            let ipos = line.find("Ingress/").or_else(|| line.find("ingress/"));
+            let spos = line.find("Service/").or_else(|| line.find("service/"));
+            let (Some(ipos), Some(spos)) = (ipos, spos) else {
                 continue;
             };
-            let Some(spos) = line.find("Service/") else {
-                continue;
-            };
-            let ing = line[ipos + "Ingress/".len()..]
+            let ing = line[ipos + "ingress/".len()..]
                 .split([' ', '\t', ',', ')', ':', ']'])
                 .next()
                 .unwrap_or("")
                 .trim();
-            let svc = line[spos + "Service/".len()..]
+            let svc = line[spos + "service/".len()..]
                 .split([' ', '\t', ',', ')', ':', ']', '!'])
                 .next()
                 .unwrap_or("")
@@ -790,12 +842,13 @@ pub fn extract_ingress_misroute_targets(evidence: &[String]) -> Vec<(String, Str
 
 /// Resolves an unambiguous live Service name for a misrouted Ingress backend (e.g.
 /// `recommendation-service` -> `recommendation`, `svc-foo-service` -> `svc-foo`) and returns
-/// `(resolved_service, merge_patch_json)` replacing matching backend service names in `spec.rules`.
+/// `(resolved_service, merge_patch_json)` updating both service name and port when mismatched.
 #[must_use]
 pub fn build_ingress_backend_repair_patch(
     ing_json: &Value,
     missing_svc: &str,
     live_svcs: &[String],
+    live_svc_ports: &std::collections::BTreeMap<String, Vec<i64>>,
 ) -> Option<(String, String)> {
     let base = missing_svc
         .strip_suffix("-service")
@@ -823,6 +876,7 @@ pub fn build_ingress_backend_repair_patch(
         return None;
     }
     let resolved = cands[0].clone();
+    let target_ports = live_svc_ports.get(&resolved);
     let mut rules = ing_json.pointer("/spec/rules").and_then(Value::as_array)?.clone();
     let mut changed = false;
     for r in &mut rules {
@@ -831,6 +885,20 @@ pub fn build_ingress_backend_repair_patch(
                 if p.pointer("/backend/service/name").and_then(Value::as_str) == Some(missing_svc) {
                     if let Some(svc_obj) = p.pointer_mut("/backend/service").and_then(Value::as_object_mut) {
                         svc_obj.insert(String::from("name"), Value::String(resolved.clone()));
+                        if let Some(ports) = target_ports {
+                            let cur_port = svc_obj
+                                .get("port")
+                                .and_then(|pv| pv.get("number"))
+                                .and_then(Value::as_i64);
+                            if let Some(&first_port) = ports.first() {
+                                if cur_port.is_some_and(|cp| !ports.contains(&cp)) {
+                                    svc_obj.insert(
+                                        String::from("port"),
+                                        serde_json::json!({ "number": first_port }),
+                                    );
+                                }
+                            }
+                        }
                         changed = true;
                     }
                 }
@@ -842,6 +910,75 @@ pub fn build_ingress_backend_repair_patch(
     }
     let patch = serde_json::json!({ "spec": { "rules": rules } });
     serde_json::to_string(&patch).ok().map(|p| (resolved, p))
+}
+
+/// Extracts Deployment names flagged with `FILE_DESCRIPTOR_EXHAUSTION`.
+#[must_use]
+pub fn extract_fd_exhaustion_deployments(evidence: &[String]) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for item in evidence {
+        for line in item.lines() {
+            if !line.contains("FILE_DESCRIPTOR_EXHAUSTION") {
+                continue;
+            }
+            if let Some(pos) = line.find("Deployment/") {
+                let name = line[pos + "Deployment/".len()..]
+                    .split([' ', '\t', ',', ')', ':', ']'])
+                    .next()
+                    .unwrap_or("")
+                    .trim();
+                if is_safe_k8s_resource_name(name) && seen.insert(name.to_string()) {
+                    out.push(name.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Rewrites restrictive `ulimit -n <N>` (`N <= 2048`) inside Deployment container `command`/`args`
+/// to `ulimit -n 65536` and returns a safe `--type=merge` JSON patch.
+#[must_use]
+pub fn build_fd_ulimit_repair_patch(dep_json: &Value) -> Option<String> {
+    let mut containers = dep_json
+        .pointer("/spec/template/spec/containers")
+        .and_then(Value::as_array)?
+        .clone();
+    let mut changed = false;
+    for c in &mut containers {
+        for field in ["command", "args"] {
+            if let Some(arr) = c.get_mut(field).and_then(Value::as_array_mut) {
+                for val in arr.iter_mut() {
+                    if let Some(s) = val.as_str() {
+                        if let Some(pos) = s.find("ulimit -n ") {
+                            let after = &s[pos + "ulimit -n ".len()..];
+                            let digits: String =
+                                after.chars().take_while(char::is_ascii_digit).collect();
+                            if let Ok(n) = digits.parse::<u32>() {
+                                if n > 0 && n <= 2048 {
+                                    let updated = s.replacen(
+                                        &format!("ulimit -n {digits}"),
+                                        "ulimit -n 65536",
+                                        1,
+                                    );
+                                    *val = Value::String(updated);
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if !changed {
+        return None;
+    }
+    let patch = serde_json::json!({
+        "spec": { "template": { "spec": { "containers": containers } } }
+    });
+    serde_json::to_string(&patch).ok()
 }
 
 #[cfg(test)]
@@ -1022,10 +1159,32 @@ used_memory:1000000
             String::from("recommendation"),
             String::from("mongodb-recommendation"),
         ];
+        let mut ports = std::collections::BTreeMap::new();
+        ports.insert(String::from("recommendation"), vec![8085]);
         let (resolved, patch_str) =
-            build_ingress_backend_repair_patch(&ing, "recommendation-service", &live)
+            build_ingress_backend_repair_patch(&ing, "recommendation-service", &live, &ports)
                 .unwrap_or_default();
         assert_eq!(resolved, "recommendation");
         assert!(patch_str.contains("\"name\":\"recommendation\""), "{patch_str}");
+
+        let lc_ev = vec![String::from(
+            "ANOMALY [INGRESS_MISSING_BACKEND_SERVICE] ingress/hotel-reservation-ingress routes to non-existent service/recommendation-service",
+        )];
+        assert_eq!(
+            extract_ingress_misroute_targets(&lc_ev),
+            vec![(
+                String::from("hotel-reservation-ingress"),
+                String::from("recommendation-service")
+            )]
+        );
+
+        let dep = json!({
+            "spec": {"template": {"spec": {"containers": [{
+                "name": "api",
+                "args": ["ulimit -n 1024 && exec uvicorn app:app"]
+            }]}}}
+        });
+        let fd_patch = build_fd_ulimit_repair_patch(&dep).unwrap_or_default();
+        assert!(fd_patch.contains("ulimit -n 65536"), "{fd_patch}");
     }
 }

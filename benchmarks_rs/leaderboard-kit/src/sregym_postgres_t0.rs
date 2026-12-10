@@ -488,10 +488,11 @@ pub fn run_step0_postgres_t0_healers(
             }
         }
         let term_sh = format!(
-            "for pair in \"${{POSTGRES_USER:-}}:${{POSTGRES_PASSWORD:-}}:${{POSTGRES_DB:-postgres}}\" \"postgres:${{POSTGRES_POSTGRES_PASSWORD:-}}:postgres\" \"postgres::postgres\"; do \
+            "for pair in \"postgres:${{POSTGRES_POSTGRES_PASSWORD:-}}:postgres\" \"postgres::postgres\" \"${{POSTGRES_USER:-}}:${{POSTGRES_PASSWORD:-}}:${{POSTGRES_DB:-postgres}}\"; do \
              u=${{pair%%:*}}; rem=${{pair#*:}}; p=${{rem%%:*}}; d=${{rem#*:}}; [ -n \"$u\" ] || continue; [ -n \"$d\" ] || d=postgres; \
-             if [ -n \"$p\" ]; then OUT=$(PGPASSWORD=\"$p\" psql -U \"$u\" -d \"$d\" -t -A -c \"SELECT pg_terminate_backend({pid});\" 2>/dev/null) && {{ printf '%s\\n' \"$OUT\"; exit 0; }}; \
-             else OUT=$(psql -U \"$u\" -d \"$d\" -t -A -c \"SELECT pg_terminate_backend({pid});\" 2>/dev/null) && {{ printf '%s\\n' \"$OUT\"; exit 0; }}; fi; done; exit 1"
+             SQL=\"SELECT pg_terminate_backend({pid}); ALTER SYSTEM SET idle_in_transaction_session_timeout = '5s'; SELECT pg_reload_conf();\"; \
+             if [ -n \"$p\" ]; then OUT=$(PGPASSWORD=\"$p\" psql -U \"$u\" -d \"$d\" -t -A -c \"$SQL\" 2>/dev/null) && {{ printf '%s\\n' \"$OUT\"; exit 0; }}; \
+             else OUT=$(psql -U \"$u\" -d \"$d\" -t -A -c \"$SQL\" 2>/dev/null) && {{ printf '%s\\n' \"$OUT\"; exit 0; }}; fi; done; exit 1"
         );
         let mut args = vec!["exec", &pg_pod, "-n", ns];
         if let Some(ref cname) = c_opt {
@@ -515,52 +516,70 @@ pub fn run_step0_postgres_t0_healers(
             &["get", "deployment,statefulset,configmap,secret", "-n", ns, "-o", "json"],
         );
         for (pg_pod, c_opt, pref_user) in auth_pods {
-            let Some((user, pass, db)) = select_pg_dsn_credential(&manifests, pref_user.as_deref())
-            else {
-                continue;
-            };
-            let Some(sql) = build_pg_role_and_grant_sql(&user, &pass, &db) else {
-                continue;
-            };
-            count += 1;
-            // Buffer stdin once inside the shell, locate a verified superuser, then execute via builtin printf.
-            let exec_sh = format!(
-                "SQL=$(cat); [ -n \"$SQL\" ] || exit 1; \
-                 for pair in \"postgres:${{POSTGRES_POSTGRES_PASSWORD:-}}\" \"postgres:\" \"${{POSTGRES_USER:-}}:${{POSTGRES_PASSWORD:-}}\" \"${{POSTGRESQL_USERNAME:-}}:${{POSTGRESQL_PASSWORD:-}}\"; do \
-                 u=${{pair%%:*}}; p=${{pair#*:}}; [ -n \"$u\" ] || continue; \
-                 if [ -n \"$p\" ]; then IS_SU=$(PGPASSWORD=\"$p\" psql -U \"$u\" -d \"{db}\" -t -A -c \"SELECT current_setting('is_superuser');\" 2>/dev/null); \
-                 else IS_SU=$(psql -U \"$u\" -d \"{db}\" -t -A -c \"SELECT current_setting('is_superuser');\" 2>/dev/null); fi; \
-                 if [ \"$IS_SU\" = \"on\" ]; then \
-                 if [ -n \"$p\" ]; then printf '%s\\n' \"$SQL\" | PGPASSWORD=\"$p\" psql -v ON_ERROR_STOP=1 -U \"$u\" -d \"{db}\" -q && exit 0; \
-                 else printf '%s\\n' \"$SQL\" | psql -v ON_ERROR_STOP=1 -U \"$u\" -d \"{db}\" -q && exit 0; fi; \
-                 fi; done; exit 1"
-            );
-            let mut cmd = Command::new("timeout");
-            cmd.args(["-s", "SIGKILL", "20", "kubectl"]);
-            if let Some(kc) = kubeconfig {
-                cmd.arg("--kubeconfig").arg(kc);
-            }
-            cmd.args(["exec", "-i", &pg_pod, "-n", ns]);
-            if let Some(ref cname) = c_opt {
-                cmd.args(["-c", cname]);
-            }
-            cmd.args(["--", "sh", "-c", &exec_sh])
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped());
-            let ok = if let Ok(mut child) = cmd.spawn() {
-                if let Some(mut stdin) = child.stdin.take() {
-                    use std::io::Write as _;
-                    let _ = stdin.write_all(sql.as_bytes());
-                }
-                child.wait_with_output().is_ok_and(|o| o.status.success())
+            // When a specific failing username is known, restore that user first; when `priv_denied`
+            // has no single failing user in logs, restore ALL non-superuser app DSNs in the namespace
+            // (e.g. separate API + worker DB roles).
+            let targets: Vec<(String, String, String)> = if pref_user.is_some() {
+                select_pg_dsn_credential(&manifests, pref_user.as_deref())
+                    .into_iter()
+                    .collect()
             } else {
-                false
+                extract_all_pg_dsn_credentials(&manifests)
+                    .into_iter()
+                    .filter(|(u, _, _)| {
+                        let ul = u.to_ascii_lowercase();
+                        ul != "postgres" && !ul.contains("exporter") && !ul.contains("metrics")
+                    })
+                    .take(4)
+                    .collect()
             };
-            log.push_str(&format!(
-                "- Step0 POSTGRES_ROLE_AND_GRANT_RESTORE({pg_pod}, user={user}, db={db}) => ok={ok}\n"
-            ));
-            if ok {
+            let mut any_ok = false;
+            for (user, pass, db) in targets {
+                let Some(sql) = build_pg_role_and_grant_sql(&user, &pass, &db) else {
+                    continue;
+                };
+                count += 1;
+                let exec_sh = format!(
+                    "SQL=$(cat); [ -n \"$SQL\" ] || exit 1; \
+                     for pair in \"postgres:${{POSTGRES_POSTGRES_PASSWORD:-}}\" \"postgres:\" \"${{POSTGRES_USER:-}}:${{POSTGRES_PASSWORD:-}}\" \"${{POSTGRESQL_USERNAME:-}}:${{POSTGRESQL_PASSWORD:-}}\"; do \
+                     u=${{pair%%:*}}; p=${{pair#*:}}; [ -n \"$u\" ] || continue; \
+                     if [ -n \"$p\" ]; then IS_SU=$(PGPASSWORD=\"$p\" psql -U \"$u\" -d \"{db}\" -t -A -c \"SELECT current_setting('is_superuser');\" 2>/dev/null); \
+                     else IS_SU=$(psql -U \"$u\" -d \"{db}\" -t -A -c \"SELECT current_setting('is_superuser');\" 2>/dev/null); fi; \
+                     if [ \"$IS_SU\" = \"on\" ]; then \
+                     if [ -n \"$p\" ]; then printf '%s\\n' \"$SQL\" | PGPASSWORD=\"$p\" psql -v ON_ERROR_STOP=1 -U \"$u\" -d \"{db}\" -q && exit 0; \
+                     else printf '%s\\n' \"$SQL\" | psql -v ON_ERROR_STOP=1 -U \"$u\" -d \"{db}\" -q && exit 0; fi; \
+                     fi; done; exit 1"
+                );
+                let mut cmd = Command::new("timeout");
+                cmd.args(["-s", "SIGKILL", "20", "kubectl"]);
+                if let Some(kc) = kubeconfig {
+                    cmd.arg("--kubeconfig").arg(kc);
+                }
+                cmd.args(["exec", "-i", &pg_pod, "-n", ns]);
+                if let Some(ref cname) = c_opt {
+                    cmd.args(["-c", cname]);
+                }
+                cmd.args(["--", "sh", "-c", &exec_sh])
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped());
+                let ok = if let Ok(mut child) = cmd.spawn() {
+                    if let Some(mut stdin) = child.stdin.take() {
+                        use std::io::Write as _;
+                        let _ = stdin.write_all(sql.as_bytes());
+                    }
+                    child.wait_with_output().is_ok_and(|o| o.status.success())
+                } else {
+                    false
+                };
+                if ok {
+                    any_ok = true;
+                }
+                log.push_str(&format!(
+                    "- Step0 POSTGRES_ROLE_AND_GRANT_RESTORE({pg_pod}, user={user}, db={db}) => ok={ok}\n"
+                ));
+            }
+            if any_ok {
                 let rec = crate::sregym_diff_remediator::recover_unready_workloads_excluding(
                     kubeconfig,
                     ns,
