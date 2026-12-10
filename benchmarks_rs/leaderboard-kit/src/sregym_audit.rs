@@ -929,9 +929,14 @@ pub fn analyze_cluster_snapshots(
         let low = name.to_ascii_lowercase();
         if low.starts_with("kube-")
             || low.starts_with("calico")
+            || low.starts_with("cilium")
             || low.starts_with("openebs")
             || low.starts_with("ingress-nginx")
             || low.starts_with("cert-manager")
+            || low.contains("istio")
+            || low.contains("kyverno")
+            || low.contains("gatekeeper")
+            || low.contains("metallb")
         {
             continue;
         }
@@ -978,12 +983,29 @@ pub fn analyze_cluster_snapshots(
     }
     if custom_wh_total_timeout_s >= 25 && custom_wh_names.len() >= 2 {
         let bns: Vec<String> = custom_wh_backend_ns.into_iter().collect();
+        let blocked_deploys: Vec<String> = workload_items
+            .iter()
+            .filter(|w| w.get("kind").and_then(Value::as_str) == Some("Deployment"))
+            .filter(|w| {
+                let des = w.pointer("/spec/replicas").and_then(Value::as_i64).unwrap_or(1);
+                let avail = w.pointer("/status/availableReplicas").and_then(Value::as_i64).unwrap_or(0);
+                des > 0 && avail < des
+            })
+            .filter_map(|w| w.pointer("/metadata/name").and_then(Value::as_str))
+            .map(|n| format!("Deployment/{n} (namespace {ns})"))
+            .collect();
+        let victim_desc = if blocked_deploys.is_empty() {
+            format!("app Deployments in namespace {ns}")
+        } else {
+            blocked_deploys.join(", ")
+        };
         anomalies.push(format!(
-            "ANOMALY [CUSTOM_ADMISSION_WEBHOOK] P0 CUMULATIVE ADMISSION TIMEOUT ROOT CAUSE: {} custom webhooks ({}) sum to timeoutSeconds={}s (>30s kube-apiserver admission deadline) targeting backend namespace(s) {:?} — even with per-webhook failurePolicy=Ignore, unreachable/network-isolated webhook backends cause Pod CREATE context deadline exceeded! In Diagnosis name these cluster-scoped webhooks and backend namespace {:?} as PRIMARY ROOT CAUSE (the under-replicated app Deployment/ReplicaSet is ONLY an innocent victim)!",
+            "ANOMALY [CUSTOM_ADMISSION_WEBHOOK] P0 CUMULATIVE ADMISSION TIMEOUT ROOT CAUSE blocking Pod creation for {victim_desc}: {} cluster-scoped custom webhooks ({}) sum to timeoutSeconds={}s (>30s kube-apiserver admission deadline) targeting network-isolated/unreachable backend services in namespace(s) {:?} — even with per-webhook failurePolicy=Ignore, kube-apiserver exceeds its admission deadline! In Diagnosis name BOTH the blocked workload {victim_desc} AND the cluster-scoped webhook chain ({}) / backend namespace {:?}!",
             custom_wh_names.len(),
             custom_wh_names.join(", "),
             custom_wh_total_timeout_s,
             bns,
+            custom_wh_names.join(", "),
             bns
         ));
     }
@@ -1676,5 +1698,35 @@ mod tests {
             anom_bad.iter().any(|a| a.contains("RWO_PVC_MULTI_MOUNT")),
             "Pending pod sharing RWO PVC must still trigger RWO_PVC_MULTI_MOUNT: {anom_bad:?}"
         );
+    }
+
+    #[test]
+    fn filters_istio_webhook_and_summarizes_cumulative_timeout_with_blocked_deployment() {
+        let workers = vec![String::from("w1")];
+        let workloads = vec![json!({
+            "kind": "Deployment",
+            "metadata": {"name": "svc-auth"},
+            "spec": {"replicas": 1},
+            "status": {"availableReplicas": 0, "updatedReplicas": 0}
+        })];
+        let webhooks = vec![
+            json!({"kind": "MutatingWebhookConfiguration", "metadata": {"name": "istio-sidecar-injector"}, "webhooks": [{"name": "sidecar.istio.io", "timeoutSeconds": 10}]}),
+            json!({"kind": "MutatingWebhookConfiguration", "metadata": {"name": "audit-log-enforcer"}, "webhooks": [{"name": "a.policy", "timeoutSeconds": 12, "failurePolicy": "Ignore", "clientConfig": {"service": {"namespace": "policy-system", "name": "audit"}}}]}),
+            json!({"kind": "MutatingWebhookConfiguration", "metadata": {"name": "image-policy-checker"}, "webhooks": [{"name": "b.policy", "timeoutSeconds": 15, "failurePolicy": "Ignore", "clientConfig": {"service": {"namespace": "policy-system", "name": "img"}}}]}),
+        ];
+        let (anoms, _) = analyze_cluster_snapshots(
+            "slack-spine",
+            &workers,
+            &[],
+            &workloads,
+            &[],
+            &webhooks,
+            None,
+        );
+        let joined = anoms.join("\n");
+        assert!(!joined.contains("istio-sidecar-injector"), "{joined}");
+        assert!(joined.contains("P0 CUMULATIVE ADMISSION TIMEOUT ROOT CAUSE"), "{joined}");
+        assert!(joined.contains("Deployment/svc-auth"), "{joined}");
+        assert!(joined.contains("policy-system"), "{joined}");
     }
 }

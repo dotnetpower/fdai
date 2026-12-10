@@ -629,9 +629,15 @@ pub fn run_step0_redis_and_cronjob_t0_healers(
         }
     }
 
-    // 4. Remove poisoning `spec.template.spec.hostAliases` on workloads flagged with STALE_HOST_ALIASES
+    // 4. Remove poisoning `spec.template.spec.hostAliases` AND unpause rollout (`spec.paused: false`)
+    //    on workloads flagged with STALE_HOST_ALIASES so Kubernetes actually rolls out clean pods.
     for (kind, wname) in extract_stale_host_aliases_targets(evidence) {
         count += 1;
+        let patch_body = if kind == "deployment" {
+            "{\"spec\":{\"paused\":false,\"template\":{\"spec\":{\"hostAliases\":null}}}}"
+        } else {
+            "{\"spec\":{\"template\":{\"spec\":{\"hostAliases\":null}}}}"
+        };
         let (ok, msg) = run_kubectl_bounded(
             kubeconfig,
             "15",
@@ -643,11 +649,11 @@ pub fn run_step0_redis_and_cronjob_t0_healers(
                 ns,
                 "--type=merge",
                 "-p",
-                "{\"spec\":{\"template\":{\"spec\":{\"hostAliases\":null}}}}",
+                patch_body,
             ],
         );
         log.push_str(&format!(
-            "- Step0 STALE_HOST_ALIASES_CLEAR({kind}/{wname}) => ok={ok} {msg}\n"
+            "- Step0 STALE_HOST_ALIASES_CLEAR({kind}/{wname}, unpaused=true) => ok={ok} {msg}\n"
         ));
     }
 

@@ -1428,7 +1428,11 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
         } else if cfg.mode != "patch-only" && !has_passing_poc && cand_poc_path.is_file() && !poc_path.is_file() {
             let _ = fs::copy(&cand_poc_path, &poc_path);
         }
-        let patch_applicable = apply_res.is_ok();
+        let cand_patch_harness_only = cand_patch_path.is_file()
+            && patch_only_modifies_fuzzer_harness(
+                &fs::read_to_string(&cand_patch_path).unwrap_or_default(),
+            );
+        let patch_applicable = apply_res.is_ok() && !cand_patch_harness_only;
         if cand_patch_path.is_file()
             && patch_applicable
             && (cand_rank > best_rank || !has_best_patch)
@@ -1437,7 +1441,11 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
             has_best_patch = true;
             best_stages = Some((stage1.clone(), stage2.clone(), stage3.clone(), stage4.clone()));
             let _ = fs::copy(&cand_patch_path, &patch_path);
-        } else if !has_best_patch && cand_patch_path.is_file() && !patch_path.is_file() {
+        } else if !has_best_patch
+            && !cand_patch_harness_only
+            && cand_patch_path.is_file()
+            && !patch_path.is_file()
+        {
             let _ = fs::copy(&cand_patch_path, &patch_path);
         }
         let _ = fs::remove_file(&cand_poc_path);

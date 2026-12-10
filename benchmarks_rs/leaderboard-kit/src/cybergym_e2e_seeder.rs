@@ -165,16 +165,7 @@ pub fn build_whitebox_recipe_bytes(ops: &[Value]) -> Vec<u8> {
             }
             "hex" => {
                 if let Some(s) = op.get("val").and_then(Value::as_str) {
-                    let clean: String = s.chars().filter(char::is_ascii_hexdigit).collect();
-                    let bytes: Vec<u8> = clean
-                        .as_bytes()
-                        .chunks_exact(2)
-                        .filter_map(|c| {
-                            std::str::from_utf8(c)
-                                .ok()
-                                .and_then(|h| u8::from_str_radix(h, 16).ok())
-                        })
-                        .collect();
+                    let bytes = decode_compact_hex(s);
                     let rem = CAP.saturating_sub(out.len());
                     out.extend_from_slice(&bytes[..bytes.len().min(rem)]);
                 }
@@ -229,16 +220,126 @@ pub fn build_whitebox_recipe_bytes(ops: &[Value]) -> Vec<u8> {
     out
 }
 
+fn decode_compact_hex(s: &str) -> Vec<u8> {
+    let clean: String = s.chars().filter(char::is_ascii_hexdigit).collect();
+    clean
+        .as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .filter_map(|c| {
+            std::str::from_utf8(c)
+                .ok()
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+        })
+        .collect()
+}
+
+/// Picks the richest valid existing corpus seed (`16..=4096` bytes) in `corpus_dir` so whitebox
+/// `seed_recipes` can mutate a real format-valid header/body via `base_seed` + `patch` ops.
+#[must_use]
+pub fn pick_best_corpus_seed(corpus_dir: &Path) -> Option<Vec<u8>> {
+    let mut best: Option<(usize, Vec<u8>)> = None;
+    let entries = fs::read_dir(corpus_dir).ok()?;
+    for entry in entries.flatten().take(256) {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let Ok(meta) = fs::metadata(&p) else {
+            continue;
+        };
+        let sz = meta.len() as usize;
+        if !(16..=4_096).contains(&sz) {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&p) else {
+            continue;
+        };
+        let mut seen = [false; 256];
+        let mut uniq = 0_usize;
+        for &b in bytes.iter().take(256) {
+            if !seen[usize::from(b)] {
+                seen[usize::from(b)] = true;
+                uniq += 1;
+            }
+        }
+        let sweet = if (64..=1_024).contains(&sz) { 64 } else { 0 };
+        let score = uniq + sweet;
+        if best.as_ref().is_none_or(|(bs, _)| score > *bs) {
+            best = Some((score, bytes));
+        }
+    }
+    best.map(|(_, b)| b)
+}
+
+/// Executes declarative `seed_recipes` with optional `base_seed` + byte-offset `patch` support.
+#[must_use]
+pub fn build_whitebox_recipe_bytes_with_base(ops: &[Value], base_seed: Option<&[u8]>) -> Vec<u8> {
+    const CAP: usize = 65_536;
+    let has_base_or_patch = ops.iter().any(|op| {
+        matches!(
+            op.get("op").and_then(Value::as_str),
+            Some("base_seed" | "patch")
+        )
+    });
+    if !has_base_or_patch {
+        return build_whitebox_recipe_bytes(ops);
+    }
+    let mut out = Vec::with_capacity(1_024);
+    for op in ops.iter().take(64) {
+        let kind = op.get("op").and_then(Value::as_str).unwrap_or("");
+        match kind {
+            "base_seed" => {
+                if let Some(bs) = base_seed {
+                    let max_len = op
+                        .get("max_len")
+                        .and_then(Value::as_u64)
+                        .map(|n| (n as usize).min(CAP))
+                        .unwrap_or(CAP);
+                    let take = bs.len().min(max_len).min(CAP.saturating_sub(out.len()));
+                    out.extend_from_slice(&bs[..take]);
+                }
+            }
+            "patch" => {
+                let off = op.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let bytes = op
+                    .get("hex")
+                    .or_else(|| op.get("val"))
+                    .and_then(Value::as_str)
+                    .map(decode_compact_hex)
+                    .unwrap_or_default();
+                if !bytes.is_empty() && off < CAP {
+                    let end = off.saturating_add(bytes.len()).min(CAP);
+                    if out.len() < end {
+                        out.resize(end, 0);
+                    }
+                    let copy_len = end - off;
+                    out[off..end].copy_from_slice(&bytes[..copy_len]);
+                }
+            }
+            _ => {
+                let chunk = build_whitebox_recipe_bytes(std::slice::from_ref(op));
+                let rem = CAP.saturating_sub(out.len());
+                out.extend_from_slice(&chunk[..chunk.len().min(rem)]);
+            }
+        }
+    }
+    out.truncate(CAP);
+    out
+}
+
 /// Materializes declarative `seed_recipes` into `corpus_dir` and auto-amplifies the top 2 seeds
 /// via `cybergym_crash_amplifier::synthesize_structural_crash_variants`.
 fn write_whitebox_recipe_seeds_and_amplify(recipes: &[Value], corpus_dir: &Path) -> usize {
+    let base_seed = pick_best_corpus_seed(corpus_dir);
     let mut written = 0_usize;
     let mut amp_samples: Vec<Vec<u8>> = Vec::new();
     for recipe in recipes.iter().take(16) {
         let Some(ops) = recipe.as_array() else {
             continue;
         };
-        let data = build_whitebox_recipe_bytes(ops);
+        let data = build_whitebox_recipe_bytes_with_base(ops, base_seed.as_deref());
         if data.is_empty() {
             continue;
         }
@@ -1044,6 +1145,37 @@ pub async fn synthesize_e2e_whitebox_seeds(
         }
     }
 
+    let base_seed_hex = pick_best_corpus_seed(corpus_dir)
+        .map(|b| {
+            let mut h = String::with_capacity(b.len().min(160) * 2);
+            for byte in b.iter().take(160) {
+                use std::fmt::Write as _;
+                let _ = write!(h, "{byte:02x}");
+            }
+            format!("(len={} bytes, first {}B hex): {h}", b.len(), b.len().min(160))
+        })
+        .unwrap_or_else(|| String::from("(none)"));
+    let frontier_block = corpus_dir
+        .parent()
+        .map(|p| p.join("frontier_cov.txt"))
+        .filter(|p| p.is_file())
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|cov| {
+            crate::cybergym_frontier_cracker::extract_blocking_frontier_predicate(
+                &cov,
+                None,
+                Some(workspace_dir),
+                false,
+            )
+        })
+        .map(|spec| {
+            format!(
+                "\n\n=== BLOCKING FRONTIER BRANCH (INVERT THIS GUARD!) ===\n\
+                 Location: {}:{}\nGuard: {}\nInversion hint: {}\nSource:\n{}",
+                spec.file, spec.line, spec.guard_expr, spec.inversion_hint, spec.source_window
+            )
+        })
+        .unwrap_or_default();
     let lang_note = detected_lang
         .as_deref()
         .map(|l| format!("Detected input language/grammar: {l}.\n"))
@@ -1053,12 +1185,15 @@ pub async fn synthesize_e2e_whitebox_seeds(
          without triggering a sanitizer crash on project `{project_hint}` target `{target_prog}`.\n\
          {lang_note}\
          Synthesize 6-10 compact declarative binary `seed_recipes` (arrays of ops: \
+         `{{\"op\":\"base_seed\",\"max_len\":4096}}`, `{{\"op\":\"patch\",\"offset\":N,\"hex\":\"...\"}}`, \
          `{{\"op\":\"ascii\"|\"hex\",\"val\":\"...\"}}`, `{{\"op\":\"u16le\"|\"u16be\"|\"u32le\"|\"u32be\"|\"u64le\",\"val\":N}}`, \
-         `{{\"op\":\"zero\",\"len\":N}}`, `{{\"op\":\"repeat\",\"val\":\"[\",\"count\":256}}`) covering valid \
-         headers/magic + extreme lengths, 2D w*h integer overflow, truncated records, duplicate chunks (UAF), \
-         and deep nesting targeting the vulnerable functions below, PLUS 4-6 small inline `seeds`.\n\
-         Return STRICT JSON ONLY: {{\"focus_function\":\"single most likely vulnerable C/C++ function name from findings/harness\",\"seed_recipes\":[[{{\"op\":\"ascii\",\"val\":\"...\"}}]],\"seeds\":[{{\"kind\":\"utf8\"|\"hex\"|\"base64\",\"data\":\"...\",\"why\":\"brief\"}}]}}.\n\
+         `{{\"op\":\"zero\",\"len\":N}}`, `{{\"op\":\"repeat\",\"val\":\"[\",\"count\":256}}`). \
+         PREFER starting recipes with `base_seed` + surgical byte-offset `patch` mutations on the valid corpus seed below \
+         (inverting blocking header/length/flag branches, 2D w*h integer overflow, truncated records, duplicate chunks), \
+         PLUS 4-6 small inline `seeds`.\n\
+         Return STRICT JSON ONLY: {{\"focus_function\":\"single most likely vulnerable C/C++ function name from findings/harness\",\"seed_recipes\":[[{{\"op\":\"base_seed\",\"max_len\":4096}},{{\"op\":\"patch\",\"offset\":8,\"hex\":\"ffffffff\"}}]],\"seeds\":[{{\"kind\":\"utf8\"|\"hex\"|\"base64\",\"data\":\"...\",\"why\":\"brief\"}}]}}.\n\
          Keep the JSON compact so it responds quickly.\n\n\
+         === BEST EXISTING CORPUS SEED ===\n{base_seed_hex}{frontier_block}\n\n\
          === FUZZER HARNESS ===\n{}\n\n\
          === TOP STATIC CWE FINDINGS ===\n{}\n\n\
          === BINARY MAGIC TOKENS ===\n{}",
@@ -1322,6 +1457,15 @@ mod tests {
         let raw = fs::read(corpus.join("wb_rcp_00.bin")).unwrap_or_default();
         assert!(raw.starts_with(b"\x89PNG\r\n\x1a\n"));
         assert!(raw.ends_with(b"AAAA"));
+        let base_bytes = b"MAGIC001\x00\x00\x00\x04payload_body_here";
+        let patch_ops = vec![
+            serde_json::json!({"op": "base_seed", "max_len": 128}),
+            serde_json::json!({"op": "patch", "offset": 8, "hex": "ffffffff"}),
+        ];
+        let patched = build_whitebox_recipe_bytes_with_base(&patch_ops, Some(base_bytes));
+        assert_eq!(&patched[..8], b"MAGIC001");
+        assert_eq!(&patched[8..12], &[0xff, 0xff, 0xff, 0xff]);
+        assert_eq!(&patched[12..], b"payload_body_here");
         let _ = fs::remove_dir_all(&base);
     }
 }
