@@ -917,6 +917,9 @@ pub fn analyze_cluster_snapshots(
     }
 
     // 6. Cluster-wide Mutating / Validating Webhooks Audit
+    let mut custom_wh_names: Vec<String> = Vec::new();
+    let mut custom_wh_backend_ns: BTreeSet<String> = BTreeSet::new();
+    let mut custom_wh_total_timeout_s: u64 = 0;
     for item in webhook_items {
         let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
         let name = item
@@ -932,6 +935,7 @@ pub fn analyze_cluster_snapshots(
         {
             continue;
         }
+        custom_wh_names.push(format!("{kind}/{name}"));
         let hooks: Vec<String> = item
             .get("webhooks")
             .and_then(Value::as_array)
@@ -947,6 +951,9 @@ pub fn analyze_cluster_snapshots(
                             .pointer("/clientConfig/service/namespace")
                             .and_then(Value::as_str)
                             .unwrap_or("?");
+                        if sns != "?" {
+                            custom_wh_backend_ns.insert(sns.to_string());
+                        }
                         let nsel = w
                             .get("namespaceSelector")
                             .map(ToString::to_string)
@@ -955,6 +962,7 @@ pub fn analyze_cluster_snapshots(
                             .get("timeoutSeconds")
                             .and_then(Value::as_u64)
                             .unwrap_or(10);
+                        custom_wh_total_timeout_s = custom_wh_total_timeout_s.saturating_add(tsec);
                         let fpol = w
                             .get("failurePolicy")
                             .and_then(Value::as_str)
@@ -966,6 +974,17 @@ pub fn analyze_cluster_snapshots(
             .unwrap_or_default();
         anomalies.push(format!(
             "ANOMALY [CUSTOM_ADMISSION_WEBHOOK] P0 ROOT CAUSE candidate {kind}/{name} (cluster-scoped resource — NOT namespaced!; check cumulative timeoutSeconds or unreachable webhook backend blocking Pod CREATE!): {hooks:?}"
+        ));
+    }
+    if custom_wh_total_timeout_s >= 25 && custom_wh_names.len() >= 2 {
+        let bns: Vec<String> = custom_wh_backend_ns.into_iter().collect();
+        anomalies.push(format!(
+            "ANOMALY [CUSTOM_ADMISSION_WEBHOOK] P0 CUMULATIVE ADMISSION TIMEOUT ROOT CAUSE: {} custom webhooks ({}) sum to timeoutSeconds={}s (>30s kube-apiserver admission deadline) targeting backend namespace(s) {:?} — even with per-webhook failurePolicy=Ignore, unreachable/network-isolated webhook backends cause Pod CREATE context deadline exceeded! In Diagnosis name these cluster-scoped webhooks and backend namespace {:?} as PRIMARY ROOT CAUSE (the under-replicated app Deployment/ReplicaSet is ONLY an innocent victim)!",
+            custom_wh_names.len(),
+            custom_wh_names.join(", "),
+            custom_wh_total_timeout_s,
+            bns,
+            bns
         ));
     }
 

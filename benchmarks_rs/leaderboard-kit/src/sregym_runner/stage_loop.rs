@@ -505,12 +505,18 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
         // Pin immutable static SRE rules at evidence[0..2] (each <= 2,900 chars so `:5297`'s
         // MAX_BENCH_EVIDENCE_ITEM_CHARS=3000 never truncates a single rule!) AND lock
         // `static_evidence_len` so Message[1] stays 100% bit-identical across every turn!
+        let mut has_l1_causal_root = false;
         if stage == "diagnosis" {
             evidence.insert(0, String::from(SREGYM_DIAGNOSIS_STATIC_RULES));
-            let cdir = crate::sregym_causal_pruner::prune_causal_root_findings(&primary_audit_text)
-                .render_diagnosis_directive();
+            let pruned =
+                crate::sregym_causal_pruner::prune_causal_root_findings(&primary_audit_text);
+            has_l1_causal_root = pruned.dominant_layer
+                == Some(crate::sregym_causal_pruner::CausalLayer::L1NodeKernel);
+            let cdir = pruned.render_diagnosis_directive();
             if !cdir.is_empty() {
-                evidence.push(cdir);
+                // Pin dominant causal directive immediately after static rules so it is never dropped
+                // or overshadowed by downstream workload symptom summaries.
+                evidence.insert(1, cdir);
             }
         } else {
             evidence.insert(0, String::from(SREGYM_MITIGATION_STATIC_RULES_PART3));
@@ -527,7 +533,7 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
             &evidence,
             &topo_downstream_mediators,
         );
-        if stage == "diagnosis" {
+        if stage == "diagnosis" && !has_l1_causal_root {
             if let Some(ref bp) = step0_t0.checklist_diagnosis_blueprint {
                 evidence.push(format!(
                     "[T0 DETERMINISTIC DIAGNOSIS BLUEPRINT — VERIFY & SUBMIT]\n{bp}"
@@ -817,20 +823,30 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                 );
                 let (post_audit, post_anom, _) =
                     crate::sregym_audit::build_k8s_deep_audit(cfg.kubeconfig.as_deref(), &app.namespace);
-                let before_health = -(pre_t0_anom_count as f64);
-                let after_health = -(post_anom as f64);
+                // Exclude transient Prometheus alert noise when evaluating Step-0 structural T0 progress
+                // so a verified structural fix (e.g. Ingress backend repair) is never falsely rolled back.
+                let pre_struct_cnt = primary_audit_text
+                    .lines()
+                    .filter(|l| l.starts_with("ANOMALY [") && !l.contains("PROMETHEUS_ALERT"))
+                    .count();
+                let post_struct_cnt = post_audit
+                    .lines()
+                    .filter(|l| l.starts_with("ANOMALY [") && !l.contains("PROMETHEUS_ALERT"))
+                    .count();
+                let before_health = -(pre_struct_cnt as f64);
+                let after_health = -(post_struct_cnt as f64);
                 let t0_verdict = crate::t0_control_loop::evaluate_t0_closed_loop_verdict(
                     before_health,
                     after_health,
-                    post_anom == 0,
+                    post_struct_cnt == 0,
                     false,
                 );
                 let clean_hint = if fixed_redis_valkey || fixed_mysql_conns {
                     "\nLive DB/Redis runtime config was patched in Step 0, but backing ConfigMap/Deployment/StatefulSet manifests may still hold the faulty setting — inspect and persist the fix in the backing manifest before submitting!\n"
                 } else if t0_verdict.accepted {
-                    "\nALL CLUSTER ANOMALIES ARE NOW 0 (T0 closed-loop verdict=ACCEPTED)! Do NOT inspect or mutate unrelated workloads — verify once or return action=\"submit\" immediately!\n"
+                    "\nALL STRUCTURAL CLUSTER ANOMALIES ARE NOW 0 (T0 closed-loop verdict=ACCEPTED)! Do NOT roll back the Step-0 repair or mutate unrelated workloads — verify once or return action=\"submit\" immediately!\n"
                 } else if t0_verdict.requires_rollback {
-                    "\nWARNING (T0 closed-loop verdict=REGRESSION_DETECTED): Anomalies increased after Step-0 T0 action — inspect POST-T0 AUDIT and undo/rollback regressive mutation immediately!\n"
+                    "\nWARNING (T0 closed-loop verdict=REGRESSION_DETECTED): Structural anomalies increased after Step-0 T0 action — inspect POST-T0 AUDIT and undo/rollback regressive mutation immediately!\n"
                 } else {
                     ""
                 };
