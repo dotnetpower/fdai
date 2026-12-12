@@ -1,4 +1,4 @@
-/* Labs Component Catalog Showcase — All 8 Domains (14 Unified Right Drawers, DOM API only) */
+/* Labs Component Catalog Showcase - All 8 Domains (14 Unified Right Drawers, DOM API only) */
 (function () {
   "use strict";
 
@@ -1925,7 +1925,7 @@
       rich.appendChild(cbSec);
     }
 
-    // 10. Bottom Quick Shortcuts ("바로가기" — Primary 1 + Secondary up to 2)
+    // 10. Bottom Quick Shortcuts ("바로가기" - Primary 1 + Secondary up to 2)
     const quickList = Array.isArray(spec.quickActions) && spec.quickActions.length
       ? spec.quickActions
       : (spec.quickAction ? [{ label: spec.quickAction.label, href: spec.quickAction.href, primary: true }] : []);

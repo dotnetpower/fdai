@@ -785,7 +785,11 @@ fn overview_repo_effective_resource_state_stateless_and_failed_stopped_filters()
     );
     assert_eq!(
         overview_repo::classify_resource_status("Resource", "authorization.role-assignment", ""),
-        ("sec", "보안 관측", "tone-sec")
+        ("live", "정상 관측", "tone-live")
+    );
+    assert_eq!(
+        overview_repo::classify_resource_status("Resource", "authorization.role-assignment", "NonCompliant"),
+        ("sec", "보안 이상", "tone-sec")
     );
     assert_eq!(
         overview_repo::classify_resource_status("Resource", "static-web-app", ""),
