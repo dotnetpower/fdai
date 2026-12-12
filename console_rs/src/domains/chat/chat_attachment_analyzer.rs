@@ -19,6 +19,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use super::chat_attachment_m365::{
+    is_m365_audit_json_record, render_m365_audit_markdown, summarize_m365_audit_report,
+};
 use axum::body::Bytes;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
@@ -32,9 +35,6 @@ use fdai_domain_core::subscription_security_shield::m365_audit_detector::{
     evaluate_m365_audit_csv, evaluate_m365_audit_records, evaluate_m365_audit_rows,
     is_m365_audit_headers, parse_m365_audit_record_from_json, M365AuditDetectionSummary,
     M365AuditRecord,
-};
-use super::chat_attachment_m365::{
-    is_m365_audit_json_record, render_m365_audit_markdown, summarize_m365_audit_report,
 };
 use flate2::read::DeflateDecoder;
 use serde_json::{json, Value};
@@ -95,6 +95,8 @@ pub(super) struct GeneralTableSummary {
     pub(super) column_stats: Vec<GeneralColumnStat>,
     pub(super) error_row_count: usize,
     pub(super) warning_row_count: usize,
+    pub(super) threat_matched_rows: usize,
+    pub(super) threat_rule_hits: BTreeMap<String, usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -190,7 +192,9 @@ pub(super) async fn emit_ephemeral_attachment_sse(
             att.detected_kind.as_str()
         )
     });
-    let _ = tx.send(super::make_sse_event("trajectory", &att_step)).await;
+    let _ = tx
+        .send(super::make_sse_event("trajectory", &att_step))
+        .await;
     if tx
         .send(super::make_sse_event("delta", &json!({ "text": att_md })))
         .await
@@ -223,6 +227,7 @@ pub(super) async fn emit_ephemeral_attachment_sse(
             "fast_path": true,
             "execution_authority": false
         })),
+        prompt: None,
         elapsed_ms: att.elapsed_ms,
     })
 }
@@ -268,7 +273,8 @@ fn extract_zip_entries_bounded(
         }
         pos -= 1;
     }
-    let eocd = eocd_off.ok_or_else(|| String::from("XLSX ZIP End-of-Central-Directory not found"))?;
+    let eocd =
+        eocd_off.ok_or_else(|| String::from("XLSX ZIP End-of-Central-Directory not found"))?;
     let total_entries = usize::from(
         read_le_u16(zip_bytes, eocd + 10)
             .ok_or_else(|| String::from("truncated XLSX EOCD entry count"))?,
@@ -299,9 +305,11 @@ fn extract_zip_entries_bounded(
         let method = read_le_u16(zip_bytes, cursor + 10)
             .ok_or_else(|| String::from("truncated CD method"))?;
         let comp_size = read_le_u32(zip_bytes, cursor + 20)
-            .ok_or_else(|| String::from("truncated CD comp_size"))? as usize;
+            .ok_or_else(|| String::from("truncated CD comp_size"))?
+            as usize;
         let uncomp_size = read_le_u32(zip_bytes, cursor + 24)
-            .ok_or_else(|| String::from("truncated CD uncomp_size"))? as usize;
+            .ok_or_else(|| String::from("truncated CD uncomp_size"))?
+            as usize;
         let name_len = usize::from(
             read_le_u16(zip_bytes, cursor + 28)
                 .ok_or_else(|| String::from("truncated CD name_len"))?,
@@ -315,7 +323,8 @@ fn extract_zip_entries_bounded(
                 .ok_or_else(|| String::from("truncated CD comment_len"))?,
         );
         let local_off = read_le_u32(zip_bytes, cursor + 42)
-            .ok_or_else(|| String::from("truncated CD local_off"))? as usize;
+            .ok_or_else(|| String::from("truncated CD local_off"))?
+            as usize;
 
         let name_start = cursor + 46;
         let name_end = name_start
@@ -408,7 +417,9 @@ fn decode_xml_entities(raw: &str) -> String {
                     "quot" => Some('"'),
                     "apos" => Some('\''),
                     s if s.starts_with("#x") || s.starts_with("#X") => {
-                        u32::from_str_radix(&s[2..], 16).ok().and_then(char::from_u32)
+                        u32::from_str_radix(&s[2..], 16)
+                            .ok()
+                            .and_then(char::from_u32)
                     }
                     s if s.starts_with('#') => s[1..].parse::<u32>().ok().and_then(char::from_u32),
                     _ => None,
@@ -463,7 +474,9 @@ fn parse_shared_strings_xml(xml: &str) -> Vec<String> {
             let Some(t_close_rel) = si_body[val_start..].find("</t>") else {
                 break;
             };
-            combined.push_str(&decode_xml_entities(&si_body[val_start..val_start + t_close_rel]));
+            combined.push_str(&decode_xml_entities(
+                &si_body[val_start..val_start + t_close_rel],
+            ));
             tc = val_start + t_close_rel + 4;
         }
         out.push(combined);
@@ -664,16 +677,19 @@ pub(super) fn extract_xlsx_first_sheet_rows(bytes: &[u8]) -> Result<Vec<Vec<Stri
                 .find(|(k, _)| k.starts_with("xl/worksheets/sheet") && k.ends_with(".xml"))
                 .map(|(_, v)| v)
         })
-        .ok_or_else(|| String::from("XLSX workbook contains no worksheet XML (`xl/worksheets/sheet*.xml`)"))?;
+        .ok_or_else(|| {
+            String::from("XLSX workbook contains no worksheet XML (`xl/worksheets/sheet*.xml`)")
+        })?;
     let sheet_xml = String::from_utf8_lossy(sheet_bytes);
     Ok(parse_worksheet_xml(&sheet_xml, &shared_strings))
 }
 
 fn is_entra_signin_headers(headers: &[String]) -> bool {
-    if headers
-        .iter()
-        .any(|h| h.trim().trim_start_matches('\u{feff}').eq_ignore_ascii_case("auditdata"))
-    {
+    if headers.iter().any(|h| {
+        h.trim()
+            .trim_start_matches('\u{feff}')
+            .eq_ignore_ascii_case("auditdata")
+    }) {
         return false;
     }
     let mut hits = 0_usize;
@@ -733,7 +749,12 @@ fn rows_to_entra_records(
     let idx_upn = find(&["userprincipalname", "username"]);
     let idx_sp = find(&["serviceprincipalname"]);
     let idx_ip = find(&["ipaddress", "ip address"]);
-    let idx_err = find(&["status.errorcode", "resulttype", "sign-in error code", "errorcode"]);
+    let idx_err = find(&[
+        "status.errorcode",
+        "resulttype",
+        "sign-in error code",
+        "errorcode",
+    ]);
     let idx_ca = find(&["conditionalaccessstatus", "conditional access"]);
     let idx_rstate = find(&["riskstate", "risk state"]);
     let idx_rlvl = find(&["risklevelduringsignin", "risk level (sign-in)"]);
@@ -769,10 +790,13 @@ fn rows_to_entra_records(
             }
         };
         let err_raw = cell_str(row, idx_err);
-        let error_code = err_raw
-            .parse::<i64>()
-            .ok()
-            .or_else(|| err_raw.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.round() as i64));
+        let error_code = err_raw.parse::<i64>().ok().or_else(|| {
+            err_raw
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .map(|v| v.round() as i64)
+        });
         let mut risk_set = BTreeSet::new();
         for tok in parse_risk_event_tokens_str(cell_str(row, idx_rev2)) {
             risk_set.insert(tok);
@@ -780,8 +804,14 @@ fn rows_to_entra_records(
         for tok in parse_risk_event_tokens_str(cell_str(row, idx_rev)) {
             risk_set.insert(tok);
         }
-        let lat_opt = cell_str(row, idx_lat).parse::<f64>().ok().filter(|v| v.is_finite());
-        let lon_opt = cell_str(row, idx_lon).parse::<f64>().ok().filter(|v| v.is_finite());
+        let lat_opt = cell_str(row, idx_lat)
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite());
+        let lon_opt = cell_str(row, idx_lon)
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite());
         let (latitude, longitude) = match (lat_opt, lon_opt) {
             (Some(la), Some(lo)) if !(la == 0.0 && lo == 0.0) => (Some(la), Some(lo)),
             _ => (None, None),
@@ -898,6 +928,8 @@ fn profile_general_table(headers: &[String], rows: &[Vec<String>]) -> GeneralTab
     let mut error_rows = 0_usize;
     let mut warn_rows = 0_usize;
     let mut row_count = 0_usize;
+    let mut threat_matched_rows = 0_usize;
+    let mut threat_rule_hits: BTreeMap<String, usize> = BTreeMap::new();
 
     for row in rows.iter().take(MAX_GENERAL_TABLE_ROWS) {
         if row.iter().all(|c| c.trim().is_empty()) {
@@ -906,6 +938,20 @@ fn profile_general_table(headers: &[String], rows: &[Vec<String>]) -> GeneralTab
         row_count += 1;
         let mut row_err = false;
         let mut row_warn = false;
+        if row_count <= 4_000 {
+            let joined = row.join(" ");
+            let hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+                fdai_domain_core::subscription_security_shield::ThreatSurface::Any,
+                &joined,
+            );
+            if !hits.is_empty() {
+                threat_matched_rows += 1;
+                for m in hits.iter().take(3) {
+                    let key = format!("{} ({})", m.rule.id, m.rule.title);
+                    *threat_rule_hits.entry(key).or_insert(0) += 1;
+                }
+            }
+        }
         for (i, st) in stats.iter_mut().enumerate() {
             let val = row.get(i).map(String::as_str).unwrap_or("").trim();
             if val.is_empty() {
@@ -945,6 +991,8 @@ fn profile_general_table(headers: &[String], rows: &[Vec<String>]) -> GeneralTab
         column_stats: stats,
         error_row_count: error_rows,
         warning_row_count: warn_rows,
+        threat_matched_rows,
+        threat_rule_hits,
     }
 }
 
@@ -987,12 +1035,24 @@ pub(super) fn analyze_ephemeral_attachment(
             let records = rows_to_entra_records(&headers, data_rows, now_ms);
             let report = evaluate_entra_signin_records(&records, now_ms);
             let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(elapsed);
-            return Ok(summarize_entra_report(safe_name, String::from("xlsx"), headers, report, elapsed));
+            return Ok(summarize_entra_report(
+                safe_name,
+                String::from("xlsx"),
+                headers,
+                report,
+                elapsed,
+            ));
         }
         if is_m365_audit_headers(&headers) {
             let report = evaluate_m365_audit_rows(&headers, data_rows, now_ms);
             let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(elapsed);
-            return Ok(summarize_m365_audit_report(safe_name, String::from("xlsx"), headers, report, elapsed));
+            return Ok(summarize_m365_audit_report(
+                safe_name,
+                String::from("xlsx"),
+                headers,
+                report,
+                elapsed,
+            ));
         }
         let gen = profile_general_table(&headers, data_rows);
         return Ok(ChatAttachmentAnalysis {
@@ -1011,8 +1071,9 @@ pub(super) fn analyze_ephemeral_attachment(
         });
     }
 
-    let text = std::str::from_utf8(bytes)
-        .map_err(|_| String::from("unsupported binary file (expected .csv, .xlsx, .json, or .jsonl)"))?;
+    let text = std::str::from_utf8(bytes).map_err(|_| {
+        String::from("unsupported binary file (expected .csv, .xlsx, .json, or .jsonl)")
+    })?;
     let trimmed = text.trim_start_matches('\u{feff}').trim_start();
 
     if ext == "json" || ext == "jsonl" || trimmed.starts_with('{') || trimmed.starts_with('[') {
@@ -1043,7 +1104,9 @@ pub(super) fn analyze_ephemeral_attachment(
             }
         }
         if json_rows.is_empty() {
-            return Err(String::from("JSON/JSONL attachment contains no parseable records"));
+            return Err(String::from(
+                "JSON/JSONL attachment contains no parseable records",
+            ));
         }
         let headers: Vec<String> = json_rows
             .first()
@@ -1053,16 +1116,40 @@ pub(super) fn analyze_ephemeral_attachment(
         let has_nested_status = json_rows
             .first()
             .is_some_and(|r| r.pointer("/status/errorCode").is_some());
-        let fmt_json = if ext == "jsonl" { String::from("jsonl") } else { String::from("json") };
+        let fmt_json = if ext == "jsonl" {
+            String::from("jsonl")
+        } else {
+            String::from("json")
+        };
         if is_entra_signin_headers(&headers) || has_nested_status {
-            let records: Vec<EntraSignInRecord> = json_rows.iter().map(|r| parse_entra_signin_record_from_json(r, now_ms)).collect();
+            let records: Vec<EntraSignInRecord> = json_rows
+                .iter()
+                .map(|r| parse_entra_signin_record_from_json(r, now_ms))
+                .collect();
             let report = evaluate_entra_signin_records(&records, now_ms);
-            return Ok(summarize_entra_report(safe_name, fmt_json, headers, report, u64::try_from(started.elapsed().as_millis()).unwrap_or(0)));
+            return Ok(summarize_entra_report(
+                safe_name,
+                fmt_json,
+                headers,
+                report,
+                u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
+            ));
         }
-        if is_m365_audit_headers(&headers) || json_rows.first().is_some_and(is_m365_audit_json_record) {
-            let records: Vec<M365AuditRecord> = json_rows.iter().map(|r| parse_m365_audit_record_from_json(r, now_ms)).collect();
+        if is_m365_audit_headers(&headers)
+            || json_rows.first().is_some_and(is_m365_audit_json_record)
+        {
+            let records: Vec<M365AuditRecord> = json_rows
+                .iter()
+                .map(|r| parse_m365_audit_record_from_json(r, now_ms))
+                .collect();
             let report = evaluate_m365_audit_records(&records, now_ms);
-            return Ok(summarize_m365_audit_report(safe_name, fmt_json, headers, report, u64::try_from(started.elapsed().as_millis()).unwrap_or(0)));
+            return Ok(summarize_m365_audit_report(
+                safe_name,
+                fmt_json,
+                headers,
+                report,
+                u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
+            ));
         }
         let table_rows: Vec<Vec<String>> = json_rows
             .iter()
@@ -1074,6 +1161,9 @@ pub(super) fn analyze_ephemeral_attachment(
                         Some(Value::String(s)) => s.clone(),
                         Some(Value::Number(n)) => n.to_string(),
                         Some(Value::Bool(b)) => b.to_string(),
+                        Some(v @ (Value::Object(_) | Value::Array(_))) => {
+                            v.to_string().chars().take(1_024).collect()
+                        }
                         _ => String::new(),
                     })
                     .collect()
@@ -1082,7 +1172,11 @@ pub(super) fn analyze_ephemeral_attachment(
         let gen = profile_general_table(&headers, &table_rows);
         return Ok(ChatAttachmentAnalysis {
             filename: safe_name,
-            format: if ext == "jsonl" { String::from("jsonl") } else { String::from("json") },
+            format: if ext == "jsonl" {
+                String::from("jsonl")
+            } else {
+                String::from("json")
+            },
             detected_kind: AttachmentDetectedKind::JsonRecords,
             records_evaluated: json_rows.len(),
             column_names: headers.into_iter().take(32).collect(),
@@ -1118,22 +1212,44 @@ pub(super) fn analyze_ephemeral_attachment(
         let report = if delim == ',' {
             evaluate_entra_signin_csv(trimmed, now_ms)
         } else {
-            let data_rows: Vec<Vec<String>> = trimmed.lines().skip(1).take(MAX_CSV_ROWS_PARSED)
-                .filter(|l| !l.trim().is_empty()).map(|l| parse_delimited_row(l, delim)).collect();
+            let data_rows: Vec<Vec<String>> = trimmed
+                .lines()
+                .skip(1)
+                .take(MAX_CSV_ROWS_PARSED)
+                .filter(|l| !l.trim().is_empty())
+                .map(|l| parse_delimited_row(l, delim))
+                .collect();
             let recs = rows_to_entra_records(&headers, &data_rows, now_ms);
             evaluate_entra_signin_records(&recs, now_ms)
         };
-        return Ok(summarize_entra_report(safe_name, fmt_label, headers, report, u64::try_from(started.elapsed().as_millis()).unwrap_or(0)));
+        return Ok(summarize_entra_report(
+            safe_name,
+            fmt_label,
+            headers,
+            report,
+            u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
+        ));
     }
     if is_m365_audit_headers(&headers) {
         let report = if delim == ',' {
             evaluate_m365_audit_csv(trimmed, now_ms)
         } else {
-            let data_rows: Vec<Vec<String>> = trimmed.lines().skip(1).take(MAX_CSV_ROWS_PARSED)
-                .filter(|l| !l.trim().is_empty()).map(|l| parse_delimited_row(l, delim)).collect();
+            let data_rows: Vec<Vec<String>> = trimmed
+                .lines()
+                .skip(1)
+                .take(MAX_CSV_ROWS_PARSED)
+                .filter(|l| !l.trim().is_empty())
+                .map(|l| parse_delimited_row(l, delim))
+                .collect();
             evaluate_m365_audit_rows(&headers, &data_rows, now_ms)
         };
-        return Ok(summarize_m365_audit_report(safe_name, fmt_label, headers, report, u64::try_from(started.elapsed().as_millis()).unwrap_or(0)));
+        return Ok(summarize_m365_audit_report(
+            safe_name,
+            fmt_label,
+            headers,
+            report,
+            u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
+        ));
     }
 
     let data_rows: Vec<Vec<String>> = trimmed
@@ -1190,8 +1306,13 @@ pub(super) fn render_attachment_analysis_markdown(
                 analysis.entra_signals_emitted,
                 analysis.entra_max_score_x100
             ));
-            md.push_str("| Detection Dimension | Observed Count | Interpretation |\n|---|---:|---|\n");
-            md.push_str(&format!("| Successful sign-ins (`0`) | {} | Baseline authenticated traffic |\n", s.success_count));
+            md.push_str(
+                "| Detection Dimension | Observed Count | Interpretation |\n|---|---:|---|\n",
+            );
+            md.push_str(&format!(
+                "| Successful sign-ins (`0`) | {} | Baseline authenticated traffic |\n",
+                s.success_count
+            ));
             md.push_str(&format!("| Benign device/session/MFA-prompt noise suppressed (`50155`/`70044`/`50074`) | {} | Filtered out to prevent false-positive floods |\n", s.benign_noise_suppressed));
             md.push_str(&format!("| Credential / lockout failures (`50126`/`50053`/`50034`) | {} | Active brute-force / spray failure volume |\n", s.credential_failure_count));
             md.push_str(&format!("| High-risk Identity Protection events (compromised successes) | {} ({}) | `atRisk`/`high`, `maliciousIPAddress`, `anonymizedIPAddress`, `unlikelyTravel` |\n", s.high_risk_events, s.high_risk_compromises));
@@ -1200,7 +1321,9 @@ pub(super) fn render_attachment_analysis_markdown(
             md.push_str(&format!("| MFA Fatigue users (`500121` >= 3 in 30m) | {} | Repeated strong-auth denials |\n", s.mfa_fatigue_users));
             md.push_str(&format!("| Post-Denial Breakout users (`>= 5` cred fails -> success in 15m) | {} | Direct `INV-12` compromise transition indicator |\n", s.post_denial_breakout_users));
             md.push_str(&format!("| Account-targeted brute-force actors (`>= 15` cred fails) | {} | High-volume single-account targeting |\n\n", s.user_bruteforce_actors));
-            md.push_str("**Recommended next actions (Read-Only Advisory · HIL required for mutations):**\n");
+            md.push_str(
+                "**Recommended next actions (Read-Only Advisory · HIL required for mutations):**\n",
+            );
             md.push_str("1. Revoke refresh tokens and require MFA re-registration for accounts involved in **High-risk Compromises**, **Spray-with-Success**, and **Post-Denial Breakout**.\n");
             md.push_str("2. Block non-NAT Password Spray source IPs via Conditional Access Named Locations and verify Smart Lockout thresholds.\n");
             md.push_str("3. Enable Entra ID Risk-Based Conditional Access (`High` sign-in risk -> Block or Require MFA) and Number Matching to neutralize MFA Fatigue.\n");
@@ -1225,7 +1348,10 @@ pub(super) fn render_attachment_analysis_markdown(
                 analysis.entra_max_score_x100
             ));
             md.push_str("| 탐지 항목 | 실측 건수 | 해석 |\n|---|---:|---|\n");
-            md.push_str(&format!("| 정상 로그인 성공 (`0`) | {} | 기준 인증 트래픽 |\n", s.success_count));
+            md.push_str(&format!(
+                "| 정상 로그인 성공 (`0`) | {} | 기준 인증 트래픽 |\n",
+                s.success_count
+            ));
             md.push_str(&format!("| 정상 기기·세션·MFA 프롬프트 노이즈 억제 (`50155`/`70044`/`50074`) | {} | 오탐 폭주 방지를 위해 자동 분리 |\n", s.benign_noise_suppressed));
             md.push_str(&format!("| 자격증명·계정잠금 오류 (`50126`/`50053`/`50034`) | {} | 브루트포스·스프레이 핵심 실패 모수 |\n", s.credential_failure_count));
             md.push_str(&format!("| 고위험 Identity Protection 이벤트 (성공 동반 침해) | {} (**{}**) | `atRisk`/`high`, `maliciousIPAddress`, `anonymizedIPAddress`, `unlikelyTravel` |\n", s.high_risk_events, s.high_risk_compromises));
@@ -1256,10 +1382,25 @@ pub(super) fn render_attachment_analysis_markdown(
             md.push_str("| Column | Non-Empty | Numeric (Min..Max) | Error-Like Cells |\n|---|---:|---|---:|\n");
             for c in g.column_stats.iter().take(20) {
                 let num_range = match (c.numeric_min, c.numeric_max) {
-                    (Some(lo), Some(hi)) if c.numeric_count > 0 => format!("{} ({:.2}..{:.2})", c.numeric_count, lo, hi),
+                    (Some(lo), Some(hi)) if c.numeric_count > 0 => {
+                        format!("{} ({:.2}..{:.2})", c.numeric_count, lo, hi)
+                    }
                     _ => String::from("-"),
                 };
-                md.push_str(&format!("| `{}` | {} | {} | {} |\n", c.name, c.non_empty, num_range, c.error_like_count));
+                md.push_str(&format!(
+                    "| `{}` | {} | {} | {} |\n",
+                    c.name, c.non_empty, num_range, c.error_like_count
+                ));
+            }
+            if g.threat_matched_rows > 0 {
+                md.push_str(&format!(
+                    "\n#### Authoritative Threat Signature Scan ({} matched rows, {} rules active)\n\n| Rule ID & Signature | Matched Rows |\n|---|---:|\n",
+                    g.threat_matched_rows,
+                    fdai_domain_core::subscription_security_shield::total_threat_rule_count()
+                ));
+                for (rule_label, cnt) in g.threat_rule_hits.iter().take(15) {
+                    md.push_str(&format!("| `{rule_label}` | {cnt} |\n"));
+                }
             }
         } else {
             md.push_str(&format!(
@@ -1275,19 +1416,40 @@ pub(super) fn render_attachment_analysis_markdown(
             md.push_str("| 컬럼명 | 유효 셀 수 | 숫자 분포 (최소..최대) | 오류·실패성 셀 |\n|---|---:|---|---:|\n");
             for c in g.column_stats.iter().take(20) {
                 let num_range = match (c.numeric_min, c.numeric_max) {
-                    (Some(lo), Some(hi)) if c.numeric_count > 0 => format!("{} ({:.2}..{:.2})", c.numeric_count, lo, hi),
+                    (Some(lo), Some(hi)) if c.numeric_count > 0 => {
+                        format!("{} ({:.2}..{:.2})", c.numeric_count, lo, hi)
+                    }
                     _ => String::from("-"),
                 };
-                md.push_str(&format!("| `{}` | {} | {} | {} |\n", c.name, c.non_empty, num_range, c.error_like_count));
+                md.push_str(&format!(
+                    "| `{}` | {} | {} | {} |\n",
+                    c.name, c.non_empty, num_range, c.error_like_count
+                ));
+            }
+            if g.threat_matched_rows > 0 {
+                md.push_str(&format!(
+                    "\n#### 권위 보안 위협 시그니처 스캔 결과 (탐지 **{}행** · 내장 규칙 **{}종** 적용)\n\n| 규칙 ID · 위협 시그니처 | 탐지 행 수 |\n|---|---:|\n",
+                    g.threat_matched_rows,
+                    fdai_domain_core::subscription_security_shield::total_threat_rule_count()
+                ));
+                for (rule_label, cnt) in g.threat_rule_hits.iter().take(15) {
+                    md.push_str(&format!("| `{rule_label}` | {cnt} |\n"));
+                }
             }
         }
     }
     if !user_prompt.trim().is_empty() {
         let q_preview: String = user_prompt.trim().chars().take(120).collect();
         if english {
-            md.push_str(&format!("\n> Analyzed strictly against your prompt: *{}*\n", q_preview));
+            md.push_str(&format!(
+                "\n> Analyzed strictly against your prompt: *{}*\n",
+                q_preview
+            ));
         } else {
-            md.push_str(&format!("\n> 요청 질문(*{}*) 기준으로 첨부 파일의 실측 통계와 위협 패턴을 분석했습니다.\n", q_preview));
+            md.push_str(&format!(
+                "\n> 요청 질문(*{}*) 기준으로 첨부 파일의 실측 통계와 위협 패턴을 분석했습니다.\n",
+                q_preview
+            ));
         }
     }
     md
@@ -1312,10 +1474,7 @@ fn percent_decode_header_filename(raw: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
-pub(super) async fn api_chat_analyze_attachment(
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
+pub(super) async fn api_chat_analyze_attachment(headers: HeaderMap, body: Bytes) -> Response {
     if let Some(resp) = enforce_chat_principal_quota(&headers) {
         return resp;
     }
@@ -1337,10 +1496,9 @@ pub(super) async fn api_chat_analyze_attachment(
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
 
-    let analyzed = tokio::task::spawn_blocking(move || {
-        analyze_ephemeral_attachment(&raw_name, &body, now_ms)
-    })
-    .await;
+    let analyzed =
+        tokio::task::spawn_blocking(move || analyze_ephemeral_attachment(&raw_name, &body, now_ms))
+            .await;
 
     match analyzed {
         Ok(Ok(analysis)) => {

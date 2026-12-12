@@ -1,55 +1,55 @@
-          <section class="panel-view" data-panel-id="configuration-baselines" data-hub-root="code-security" data-panel-title="설정 기준선" data-panel-summary="구독·리소스 설정 기준선 대비 변경 감지(Drift) 및 Before/After Diff 검토" hidden>
+          <section class="panel-view" data-panel-id="configuration-baselines" data-hub-root="code-security" data-panel-title="설정 기준선" data-panel-summary="구독·리소스 설정 기준 대비 변경 감지 및 기준·현재 설정 비교 검토" hidden>
             <div class="ops-inline-bar">
               <div class="seg-group" role="tablist" aria-label="설정 기준 보기 전환" id="baselineModeTabs">
-                <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-bl-view="drift">변경 감지 (Drift)</button>
+                <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-bl-view="drift">설정 변경 감지</button>
                 <button type="button" role="tab" class="seg-btn" aria-selected="false" data-bl-view="baseline">활성 기준선</button>
-                <button type="button" role="tab" class="seg-btn" aria-selected="false" data-bl-view="review">검토 · 안전 제한</button>
+                <button type="button" role="tab" class="seg-btn" aria-selected="false" data-bl-view="review">운영 기준 검토</button>
               </div>
-              <span class="ops-muted">조회 전용: 기준선 대비 변경 내역만 비교하며 클라우드 설정을 자동 덮어쓰지 않습니다.</span>
+              <span class="ops-muted">조회 전용: 기준 설정과 현재 상태의 차이만 비교하며 클라우드 설정을 자동 덮어쓰지 않습니다.</span>
             </div>
 
-            <section class="ops-facet-3col" aria-label="설정 기준선 변경 목록 및 Diff 인스펙터">
+            <section class="ops-facet-3col" aria-label="설정 기준 변경 목록 및 상세 비교">
               <aside class="facet-rail wb-col-rail" data-no-float-open="1" aria-label="기준선 상태 필터">
                 <div class="tree-group-lbl">판정별 필터</div>
-                <button type="button" class="tree-node-btn is-active" data-bl-filter="all" data-no-float-open="1"><span>전체 리소스</span><span class="tab-count">-</span></button>
-                <button type="button" class="tree-node-btn" data-bl-filter="sec" data-no-float-open="1"><span>기준 이탈 (보안)</span><span class="tab-count">-</span></button>
-                <button type="button" class="tree-node-btn" data-bl-filter="sre" data-no-float-open="1"><span>기준 이탈 (운영)</span><span class="tab-count">-</span></button>
+                <button type="button" class="tree-node-btn is-active" data-bl-filter="all" data-no-float-open="1"><span>전체 항목</span><span class="tab-count">-</span></button>
+                <button type="button" class="tree-node-btn" data-bl-filter="sec" data-no-float-open="1"><span>보안 기준 이탈</span><span class="tab-count">-</span></button>
+                <button type="button" class="tree-node-btn" data-bl-filter="sre" data-no-float-open="1"><span>운영 기준 이탈</span><span class="tab-count">-</span></button>
                 <button type="button" class="tree-node-btn" data-bl-filter="live" data-no-float-open="1"><span>기준 일치</span><span class="tab-count">-</span></button>
                 <div class="insp-card" id="blMetaCard" style="margin-top:auto">
-                  <div class="insp-title">기준선 메타</div>
-                  <div class="insp-kv"><span>활성 세대</span><strong class="ops-mono">조회 중...</strong></div>
+                  <div class="insp-title">기준선 요약</div>
+                  <div class="insp-kv"><span>기준 버전</span><strong>조회 중...</strong></div>
                   <div class="insp-kv"><span>준수 / 이탈</span><strong>조회 중...</strong></div>
-                  <div class="insp-kv"><span>최근 평가</span><strong class="ops-mono">조회 중...</strong></div>
+                  <div class="insp-kv"><span>최근 확인</span><strong>조회 중...</strong></div>
                 </div>
               </aside>
 
               <div class="facet-main">
                 <div class="card-head">
                   <div>
-                    <h3 class="card-title" id="blViewHeading">설정 변경 감지 (Drift) 목록</h3>
+                    <h3 class="card-title" id="blViewHeading">설정 변경 감지 목록</h3>
                     <div class="ops-bl-chips" id="blKpiChips" aria-label="기준선 평가 요약 지표"></div>
-                    <p class="card-desc">행을 클릭하면 우측에 기준선(Before) 대비 현재 변경(After) Diff가 표시됩니다.</p>
+                    <p class="card-desc">항목을 선택하면 우측에 기준 설정과 현재 상태의 차이를 비교할 수 있습니다.</p>
                   </div>
                   <div class="toolbar-inline" style="flex-wrap:wrap;gap:6px">
-                    <div class="search-wrap" style="min-width:170px">
+                    <div class="search-wrap" style="min-width:165px">
                       <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                      <input type="search" class="cs-input search-input" id="blSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="리소스·기준선 검색" aria-label="설정 기준선 드리프트 검색" data-resource-autocomplete="1">
+                      <input type="search" class="cs-input search-input" id="blSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="리소스·기준 규칙 검색" aria-label="설정 기준 변경 검색" data-resource-autocomplete="1">
                     </div>
                     <span class="cs-badge tone-neutral" id="blActiveFilterSummary" aria-live="polite">필터: 전체</span>
                     <span id="blColPickerHost"></span>
-                    <button type="button" class="cs-btn cs-btn-sm" id="blExportCsvBtn" data-no-float-open="true" data-action-surface="download">CSV 내보내기</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="blExportJsonlBtn" data-no-float-open="true" data-action-surface="download">JSONL 내보내기</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="blExportCsvBtn" title="CSV 파일로 내보내기" data-no-float-open="true" data-action-surface="download">CSV</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="blExportJsonlBtn" title="JSONL 파일로 내보내기" data-no-float-open="true" data-action-surface="download">JSONL</button>
                   </div>
                 </div>
                 <div class="table-wrap">
-                  <table class="cs-table" id="blTable" data-sortable aria-label="설정 기준선 드리프트 목록">
-                    <thead><tr><th scope="col" data-sort-key="id">리소스 · 항목</th><th scope="col" data-sort-key="ver">기준 버전</th><th scope="col" data-sort-key="status">판정</th><th scope="col" data-sort-key="count">변경 건수</th><th scope="col" data-sort-key="time">관측 시각</th></tr></thead>
+                  <table class="cs-table" id="blTable" data-sortable aria-label="설정 기준 변경 목록">
+                    <thead><tr><th scope="col" data-sort-key="id">리소스 · 기준 규칙</th><th scope="col" data-sort-key="ver">기준 버전</th><th scope="col" data-sort-key="status">판정</th><th scope="col" data-sort-key="count">변경 건수</th><th scope="col" data-sort-key="time">확인 시각</th></tr></thead>
                     <tbody id="blTableBody"></tbody>
                   </table>
                 </div>
                 <div id="blTablePager"></div>
               </div>
 
-              <aside class="wb-col-inspector" id="blInspectorPane" aria-label="설정 기준 변경 Diff 인스펙터"></aside>
+              <aside class="wb-col-inspector" id="blInspectorPane" aria-label="설정 기준 상세 비교"></aside>
             </section>
           </section>

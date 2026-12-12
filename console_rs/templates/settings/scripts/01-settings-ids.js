@@ -925,39 +925,187 @@
       if (el) markSelectedElement(el);
     }
 
+    function formatDurationKo(sec) {
+      const n = Number(sec);
+      if (!Number.isFinite(n) || n <= 0) return "미지정";
+      if (n % 86400 === 0) return `${Math.round(n / 86400)}일`;
+      if (n % 3600 === 0) return `${Math.round(n / 3600)}시간`;
+      if (n >= 86400) return `${(n / 86400).toFixed(1)}일`;
+      if (n >= 3600) return `${(n / 3600).toFixed(1)}시간`;
+      return `${Math.round(n)}초`;
+    }
+
+    function sanitizeDrawerText(val) {
+      return String(val == null ? "" : val)
+        .replace(/\s*\(0m?s?\s*대체 금지\)/g, "")
+        .replace(/\s*\(0으로 대체하지 않음\)/g, "")
+        .replace(/·\s*0으로 대체하지 않음/g, "")
+        .replace(/^PostgreSQL\s*실측\s*·\s*/i, "")
+        .replace(/^도메인:\s*settings\s*·?\s*/i, "")
+        .trim();
+    }
+
+    function sanitizeDrawerFacts(rawFacts, titleText, badgeText) {
+      const cleaned = [];
+      const normTitle = String(titleText || "").trim();
+      const normBadge = String(badgeText || "").trim();
+      for (const pair of (Array.isArray(rawFacts) ? rawFacts : [])) {
+        if (!Array.isArray(pair) || pair.length < 2) continue;
+        const k = sanitizeDrawerText(pair[0]);
+        const v = sanitizeDrawerText(pair[1]);
+        if (!k || !v || v === "-" || v === "- · -" || v === "·") continue;
+        if (k === "도메인" && v === "settings") continue;
+        cleaned.push([k, v]);
+      }
+      if (cleaned.length > 1) {
+        return cleaned.filter(([k, v]) => {
+          if ((k === "현재 상태" || k === "항목") && (v === normBadge || v === normTitle)) return false;
+          return true;
+        });
+      }
+      return cleaned;
+    }
+
+    function humanizeAutonomyProfile(code) {
+      const map = {
+        "multi-operator-shadow": "다중 운영자 · 시범 관찰 기본",
+        "single-operator-prod": "단일 운영자 운영 모드 (비승인 차단 유지)",
+        "strict-readonly": "엄격 조회 전용 (모든 변경 차단)"
+      };
+      return map[String(code || "").trim()] || String(code || "다중 운영자 · 시범 관찰 기본");
+    }
+
     function buildFallbackDrawerOpts(el, itemId) {
       const modeTag = isLiveMode() ? "실측 모드" : "Sample 모드";
       if (itemId.startsWith("general:")) {
         const heading = el?.querySelector("strong")?.textContent?.trim() || "일반 설정 항목";
-        const desc = el?.querySelector(".wb-item-sub")?.textContent?.trim() || "브라우저 또는 계정별 일반 환경 설정 항목입니다.";
+        const desc = el?.querySelector(".wb-item-sub")?.textContent?.trim() || "브라우저 또는 계정별 일반 환경 설정입니다.";
         const inBrowser = Boolean(el?.closest('[data-sl-section="general:display"]'));
-        const scopeLabel = inBrowser ? "브라우저 범위" : "계정 범위";
+        const scopeLabel = inBrowser ? "이 브라우저 (즉시 반영)" : "계정 프로필 (다중 기기 동기화)";
         const sel = el?.querySelector("select");
-        const inp = el?.querySelector("input");
-        const sw = el?.querySelector("[data-sl-switch]");
-        const activeTheme = el?.querySelector("[data-sl-theme].is-active");
-        const curVal = activeTheme
-          ? activeTheme.textContent.trim()
+        const inp = el?.querySelector("input:not([type='file'])");
+        const sw = el?.querySelector("[data-sl-switch], [role='switch']");
+        const activeSeg = el?.querySelector(".seg-btn.is-active");
+        const curVal = activeSeg
+          ? activeSeg.textContent.trim()
           : (sel ? (sel.selectedOptions?.[0]?.textContent || sel.value)
             : (inp ? inp.value
               : (sw ? (sw.getAttribute("aria-checked") === "true" ? "활성" : "비활성") : "적용됨")));
+        const key = itemId.slice("general:".length);
+        const impactMap = {
+          theme: "콘솔 전체 색상 · 대비 즉시 전환",
+          density: "카드 · 테이블 행 간격 즉시 전환",
+          "font-scale": "본문 · 표 글꼴 크기 즉시 확대/복원",
+          contrast: "경계선 · 텍스트 가독성 대비 강화",
+          "display-timezone": "점검 · 배포 · 전송 · 감사 시각 기준 통일",
+          "refresh-interval": "실시간 관제 · 진단 자동 갱신 주기 제어",
+          "workspace-profile": "현재 브라우저 표시 설정 JSON 백업/복원",
+          "storage-doctor": "브라우저 로컬 저장소 용량 점검 및 임시 캐시 정리",
+          locale: "콘솔 UI 표시 언어 전환 (미번역 시 영문 폴백)",
+          "reduced-motion": "실시간 펄스 · 전환 애니메이션 최소화",
+          "collapse-trace": "채팅 응답의 근거 단계 기본 접힘 여부",
+          "show-token": "응답 하단 모델 티어 · 토큰 사용량 표기",
+          "capture-trace": "브라우저 대화 진단 추적 지표 표시",
+          "answer-detail": "새 AI 채팅 응답의 요약 길이와 근거 깊이",
+          "answer-format": "새 AI 채팅 응답의 서술/표/혼합 구조",
+          "opening-briefing": "접속 시 일일 운영 브리핑 자동 표시",
+          "briefing-hour": "일일 브리핑 생성 예약 시각",
+          "share-learner": "운영 교훈 요약의 학습 파이프라인 공유 범위"
+        };
         return {
           itemId,
           title: heading,
-          subtitle: `일반 설정 · ${scopeLabel} · ${modeTag}`,
-          badgeText: scopeLabel,
+          subtitle: `일반 설정 · ${inBrowser ? "브라우저" : "계정"}`,
+          badgeText: String(curVal || "기본값"),
           badgeTone: inBrowser ? "neutral" : "live",
           body: desc,
           facts: [
-            ["현재 설정 값", String(curVal || "기본값 적용")],
-            ["적용 범위", scopeLabel],
-            ["동기화 상태", document.getElementById("slGeneralStatusBadge")?.textContent?.trim() || modeTag],
-            ["권장 조치", inBrowser ? "이 브라우저에만 즉시 반영되며 변경 시 자동 저장됩니다." : "계정 단위 표시 환경설정에 자동 저장됩니다."]
+            ["저장 범위 · 반영", scopeLabel],
+            ["영향 영역", impactMap[key] || "선택한 환경 설정 항목에 즉시 적용"],
+            ["저장 방식", inBrowser ? "로컬 브라우저 자동 저장" : "변경 시 계정 저장소 자동 반영"]
           ],
-          techFacts: [
-            ["항목 식별자", itemId],
-            ["저장 범위 코드", inBrowser ? "browser" : "account"],
-            ["설정 API", "PATCH /api/v4/settings/general"]
+          techFacts: [],
+          footerLinks: [
+            { href: buildCrossPanelUrl("dashboard", null), label: "전체 현황 대시보드 →" },
+            { href: "/settings/runtime", label: "운영 정책 보기 →" }
+          ]
+        };
+      }
+      if (itemId.startsWith("model-policy:")) {
+        const key = itemId.slice("model-policy:".length);
+        const heading = el?.querySelector("strong")?.textContent?.trim() || "AI 모델 라우팅 정책";
+        const desc = el?.querySelector(".wb-item-sub")?.textContent?.trim() || "단계별 AI 모델 라우팅과 교차 검증 정책입니다.";
+        const sel = el?.querySelector("select");
+        const sw = el?.querySelector("[role='switch']");
+        const badge = el?.querySelector(".cs-badge, .cs-status-inline")?.textContent?.trim();
+        let curVal = sel
+          ? (sel.selectedOptions?.[0]?.textContent || sel.value)
+          : (sw ? (sw.getAttribute("aria-checked") === "true" ? "활성 (T0 우선)" : "비활성") : (badge || "적용 중"));
+        if (key === "t2-pair") {
+          const pSel = document.getElementById("slT2Primary");
+          const sSel = document.getElementById("slT2Secondary");
+          const pTxt = pSel?.selectedOptions?.[0]?.textContent?.trim() || "미지정";
+          const sTxt = sSel?.selectedOptions?.[0]?.textContent?.trim() || "미지정";
+          curVal = `${pTxt} / ${sTxt}`;
+        }
+        const tierLabel = key === "deterministic-first"
+          ? "T0 규칙 우선 → T1/T2 단계적 위임"
+          : (key === "t1-narrator" ? "T1 경량 요약 · 대화 내레이터" : "T2 심층 추론 · 독립 교차 검증");
+        const liveDetail = key === "t1-narrator"
+          ? (document.getElementById("slT1MetricLatency")?.textContent?.trim()
+            ? `현재 활성 ${document.getElementById("slT1MetricActiveModel")?.textContent?.trim() || "미측정"} · 지연 ${document.getElementById("slT1MetricLatency")?.textContent?.trim()}`
+            : "하단 T1 속도 점검에서 지연 기준(p50)과 자동 전환을 확인할 수 있습니다.")
+          : (key === "t2-pair"
+            ? (document.getElementById("slT2PairStatus")?.textContent?.trim() || "주 추론·검증 공급자 분리 유지")
+            : "반복 판단은 규칙 엔진으로 처리해 AI 호출 비용과 지연을 최소화합니다.");
+        return {
+          itemId,
+          title: heading,
+          subtitle: `AI 모델 · ${tierLabel}`,
+          badgeText: key === "mixed-model-verifier" ? "고정 보호" : "라우팅 정책",
+          badgeTone: key === "mixed-model-verifier" ? "human" : "live",
+          body: desc,
+          facts: [
+            ["적용 계층", tierLabel],
+            ["현재 적용 설정", curVal],
+            ["실측 상태 · 보호 경계", liveDetail]
+          ],
+          techFacts: [],
+          footerLinks: [
+            { href: "/settings/models#slT1ProbeGroup", label: "T1 연결 · 속도 점검 →" },
+            { href: buildCrossPanelUrl("llm-cost", null), label: "AI 비용 · 토큰 분석 →" },
+            { href: "/settings/runtime", label: "운영 정책 · 한도 →" }
+          ]
+        };
+      }
+      if (itemId.startsWith("model:t1-probe:")) {
+        const dep = el?.getAttribute("data-t1-deployment") || itemId.slice("model:t1-probe:".length);
+        const rank = el?.getAttribute("data-t1-rank") || "미배정";
+        const ttft = el?.getAttribute("data-t1-ttft") || "미측정";
+        const p50 = el?.getAttribute("data-t1-p50") || "미측정";
+        const samples = el?.getAttribute("data-t1-samples") || "0회";
+        const statusTxt = el?.getAttribute("data-t1-status") || "확인 중";
+        const maxMs = el?.getAttribute("data-t1-max-ms") || "2.5s";
+        const circuit = el?.getAttribute("data-t1-circuit") || "";
+        const isActive = statusTxt.includes("활성") || statusTxt.includes("정상");
+        return {
+          itemId,
+          title: dep,
+          subtitle: `AI 모델 · T1 경량 풀 · ${rank}순위`,
+          badgeText: statusTxt,
+          badgeTone: isActive ? "live" : (circuit ? "sre" : "neutral"),
+          body: "T1 경량 대화 요약·분류에 사용되는 배포 후보입니다. 지연 기준 초과 또는 오류 시 다음 우선순위로 자동 전환됩니다.",
+          facts: [
+            ["역할 · 우선순위", `T1 경량 내레이터 · ${rank}순위`],
+            ["응답 지연 (TTFT / p50)", `${ttft} / ${p50} (전환 기준 ${maxMs})`],
+            ["실측 표본 · 상태", `${samples} · ${circuit ? `서킷 일시 차단 (${circuit})` : statusTxt}`],
+            ["조치 가이드", isActive ? "정상 속도 유지 중 · [지금 속도 점검]으로 즉시 재측정 가능" : "지연 초과 또는 미측정 상태입니다. [지금 속도 점검]을 실행해 상태를 갱신하세요."]
+          ],
+          techFacts: [],
+          footerLinks: [
+            { href: "/settings/models#slT1ProbeGroup", label: "지금 속도 점검 위치 →" },
+            { href: buildCrossPanelUrl("llm-cost", dep), label: "AI 비용 · 토큰 분석 →" },
+            { href: "/settings/diagnostics", label: "시스템 상태 진단 →" }
           ]
         };
       }
@@ -971,44 +1119,91 @@
           badgeText: cells[2] || cells[3] || "권한 정의",
           badgeTone: isGroup ? "live" : "neutral",
           body: isGroup
-            ? `${cells[0] || "권한 그룹"}은(는) '${cells[1] || "정의된 작업"}' 범위만 허용하며 IAM 변경·리소스 그룹 삭제·시크릿 유출을 차단합니다.`
-            : `${cells[0] || "역할"}은(는) Entra 그룹 '${cells[1] || "-"}'에 매핑되며 권장 Azure 권한은 '${cells[2] || "-"}'입니다.`,
+            ? `${cells[0] || "권한 그룹"}은(는) '${cells[1] || "지정 작업"}' 범위만 허용하며 IAM 변경·리소스 그룹 삭제를 차단합니다.`
+            : `${cells[0] || "역할"}은(는) Entra 그룹 '${cells[1] || "-"}'에 매핑됩니다.`,
           facts: isGroup
-            ? [["할 수 있는 작업", cells[1] || "-"], ["할당 에이전트", cells[2] || "-"], ["기본 범위", cells[3] || "-"]]
+            ? [["할당 에이전트", cells[2] || "-"], ["기본 적용 범위", cells[3] || "-"]]
             : [["Entra 그룹", cells[1] || "-"], ["권장 Azure IAM", cells[2] || "-"], ["승인 권한", cells[3] || "-"]],
-          techFacts: [
-            ["항목 식별자", itemId],
-            ["검증 API", "/api/v4/settings/iam/azure-groups"]
+          techFacts: [],
+          footerLinks: [
+            { href: "/settings/scope", label: "관제 범위 설정 →" },
+            { href: buildCrossPanelUrl("audit", null), label: "운영 이력 보기 →" }
           ]
         };
       }
       if (itemId.startsWith("policy:")) {
         const heading = el?.querySelector("strong")?.textContent?.trim() || "운영 정책 항목";
-        const desc = el?.querySelector(".wb-item-sub")?.textContent?.trim() || "운영 제어 루프의 실행 안전 한도를 정의합니다.";
+        const desc = el?.querySelector(".wb-item-sub")?.textContent?.trim() || "운영 제어 루프의 실행 안전 한도입니다.";
         const sel = el?.querySelector("select");
-        const inp = el?.querySelector("input, textarea");
+        const inp = el?.querySelector("input");
+        const ta = el?.querySelector("textarea");
         const badge = el?.querySelector(".cs-badge, .cs-status-inline")?.textContent?.trim();
-        const curVal = sel ? (sel.selectedOptions?.[0]?.textContent || sel.value) : (inp ? inp.value : (badge || "활성"));
+        let curVal = sel
+          ? (sel.selectedOptions?.[0]?.textContent || sel.value)
+          : (inp ? `${inp.value}${itemId === "policy:turn-budget" ? "초" : ""}`
+            : (ta ? "JSON 정책 편집 가능" : (badge || "활성")));
+        if (itemId === "policy:autonomy-profile") {
+          curVal = humanizeAutonomyProfile(sel?.value || curVal);
+        }
+        if (itemId === "policy:availability-policy" && ta) {
+          try {
+            const parsed = JSON.parse(ta.value || "{}");
+            const enTxt = parsed.enabled ? "활성" : "비활성";
+            const ageSec = parsed.max_age_seconds ?? parsed.window_sec;
+            const resCnt = Array.isArray(parsed.resource_types) ? parsed.resource_types.length : 0;
+            curVal = `${enTxt}${ageSec != null ? ` · 최대 경과 ${ageSec}초` : ""}${resCnt > 0 ? ` · 대상 ${resCnt}종` : ""}`;
+          } catch (_e) {
+            curVal = "JSON 구문 확인 필요";
+          }
+        }
+        const isInvariant = itemId.includes("invariant");
+        const isHighImpact = itemId === "policy:autonomy-profile" || itemId === "policy:approval-expiry";
         return {
           itemId,
           title: heading,
-          subtitle: `운영 정책 · ${modeTag}`,
-          badgeText: badge || "정책 항목",
-          badgeTone: itemId.includes("invariant") ? "live" : "human",
+          subtitle: "운영 정책 · 실행 가드레일",
+          badgeText: isInvariant ? "잠금 불변식" : (isHighImpact ? "고영향 정책" : "실행 한도"),
+          badgeTone: isInvariant ? "live" : (isHighImpact ? "human" : "neutral"),
           body: desc,
           facts: [
-            ["현재 적용 값", String(curVal || "기본 안전 정책")],
-            ["적용 경계", itemId.includes("invariant") ? "헌법 불변식 (해제 불가)" : "고영향/실행 한도 정책"],
-            ["정책 리비전", document.getElementById("slRuntimeRevBadge")?.textContent?.trim() || "기본 안전 프로필"],
-            ["권장 조치", itemId.includes("invariant") ? "헌법 불변식으로 유지되며 별도 해제 작업이 금지됩니다." : "변경 시 고영향 위험 확인 체크 후 저장 요청을 검토하세요."]
+            ["현재 적용 값", String(curVal || "기본값")],
+            ["변경 경계", isInvariant ? "헌법 불변식 (해제 불가)" : (isHighImpact ? "고영향 · 위험 확인 체크 후 저장" : "일반 한도 · 변경 시 자동 저장")],
+            ["정책 리비전 · 상태", document.getElementById("slRuntimeRevBadge")?.textContent?.trim() || "확인 중"]
           ],
-          techFacts: [
-            ["항목 식별자", itemId],
-            ["정책 API", "PATCH /api/v4/settings/runtime"],
-            ["7대 안전장치", "항상 강제 (seven_safeguards_required)"]
-          ],
+          techFacts: [],
           footerLinks: [
-            { href: buildCrossPanelUrl("trust-routing", null), label: "신뢰 라우팅 보기 →" }
+            { href: "/settings/diagnostics", label: "시스템 상태 진단 →" },
+            { href: buildCrossPanelUrl("trust-routing", null), label: "신뢰 라우팅 정책 →" },
+            { href: "/settings/environment", label: "실행 환경 · 수집기 →" }
+          ]
+        };
+      }
+      if (itemId.startsWith("prov:") || itemId.startsWith("stage-")) {
+        const heading = el?.querySelector("strong")?.textContent?.trim() || "배포 단계";
+        const subText = el?.querySelector(".wb-item-sub")?.textContent?.trim() || "배포 재생 근거 및 선행 검증 단계입니다.";
+        const badge = el?.querySelector(".cs-status-inline, .cs-badge")?.textContent?.trim() || "확인 중";
+        const isDone = badge.includes("정상") || badge.includes("통과") || badge.includes("완료");
+        const rawRunId = document.getElementById("slProvRunId")?.textContent?.trim() || "";
+        const prog = document.getElementById("slProvProgressSummary")?.textContent?.trim() || "미측정";
+        const pathTitle = document.getElementById("slProvPathTitle")?.textContent?.trim() || "배포 경로";
+        const progVal = rawRunId && rawRunId !== "-" ? `${prog} (${rawRunId})` : prog;
+        return {
+          itemId,
+          title: heading,
+          subtitle: "배포 관리 · 단계 검증",
+          badgeText: badge,
+          badgeTone: isDone ? "live" : "neutral",
+          body: subText,
+          facts: [
+            ["선택 배포 경로", pathTitle],
+            ["전체 진행률", progVal],
+            ["조치 가이드", isDone ? "단계 검증 완료 · 변경 없이 운영 유지 가능" : "실행 환경·기동 프로브 또는 관제 범위에서 누락 조건을 보완하세요."]
+          ],
+          techFacts: [],
+          footerLinks: [
+            { href: "/settings/scope", label: "관제 범위 설정 →" },
+            { href: "/settings/environment", label: "실행 환경 · 수집기 →" },
+            { href: "/settings/diagnostics", label: "시스템 상태 진단 →" }
           ]
         };
       }
@@ -1017,46 +1212,45 @@
         const cells = Array.from(el?.querySelectorAll("td") || []).map((td) => td.textContent.trim());
         const koName = cells[0] || slHumanize.serviceName(svcKey);
         const portTxt = cells[1] || "포트 미지정";
-        const httpTxt = cells[2] && cells[2] !== "-" ? cells[2] : "미도달 (포트 비활성)";
-        const p95Txt = cells[3] && cells[3] !== "-" ? cells[3] : "미수집 (0ms 대체 금지)";
-        const rssTxt = cells[4] && cells[4] !== "-" ? cells[4] : "미수집";
-        const upTxt = cells[5] && cells[5] !== "-" ? cells[5] : "미수집";
-        const statusTxt = cells[6] || "상태 확인 중";
+        const httpTxt = cells[2] && cells[2] !== "-" ? cells[2] : "미응답 (로컬 포트 비활성)";
+        const p95Txt = cells[3] && cells[3] !== "-" ? cells[3] : "미측정";
+        const rssTxt = cells[4] && cells[4] !== "-" ? cells[4] : "미측정";
+        const upTxt = cells[5] && cells[5] !== "-" ? cells[5] : "미측정";
+        const statusTxt = cells[6] || "확인 중";
         const isLiveHealthy = statusTxt.includes("정상");
         const diagTs = document.getElementById("slDiagTimestamp")?.textContent?.trim();
         const obsLabel = diagTs && diagTs !== "-" ? diagTs : `${nowTime()} KST`;
         return {
           itemId,
           title: koName,
-          subtitle: `시스템 상태 진단 · 포트 ${portTxt} · ${modeTag}`,
+          subtitle: `시스템 상태 진단 · ${portTxt} · ${modeTag}`,
           badgeText: statusTxt,
           badgeTone: isLiveHealthy ? "live" : "neutral",
           body: slHumanize.serviceDesc(svcKey),
           facts: [
-            ["구성요소 · 포트", `${koName} (${portTxt})`],
-            ["연결 · 응답 상태", `${statusTxt} · HTTP ${httpTxt} · 응답 ${p95Txt}`],
-            ["세부 진단 · 지표", `메모리 ${rssTxt} · 가동 ${upTxt}`],
-            ["최근 관측 시각", obsLabel],
-            ["조치 안내", isLiveHealthy ? "정상 응답 중 · 별도 복구 조치 불필요" : "서비스 기동 후 상단 [지금 다시 진단]을 실행하세요."]
+            ["포트 · 헬스 경로", `${portTxt} /healthz (${svcKey})`],
+            ["응답 · 지연", isLiveHealthy ? `${httpTxt} · ${p95Txt}` : httpTxt],
+            ["메모리 · 가동", `${rssTxt} · ${upTxt}`],
+            ["확인 포인트", isLiveHealthy ? `최근 확인 ${obsLabel}` : "make rust-fullstack-up 또는 개별 서비스 기동 후 [지금 다시 진단]을 실행하세요."]
           ],
-          techFacts: [
-            ["원본 서비스 식별자", svcKey],
-            ["대상 포트", portTxt],
-            ["헬스체크 경로", "/healthz"]
-          ],
+          techFacts: [],
           footerLinks: [
-            { href: buildCrossPanelUrl("settings-environment", null), label: "실행 환경 · 수집기 보기 →" }
+            { href: "/settings/environment", label: "실행 환경 · 수집기 →" },
+            { href: buildCrossPanelUrl("live", null), label: "실시간 관제 →" }
           ]
         };
       }
       if (itemId.startsWith("infra:")) {
         const cid = itemId.slice("infra:".length);
         const heading = el?.querySelector("strong")?.textContent?.trim() || cid;
-        const subText = el?.querySelector(".wb-item-sub")?.textContent?.trim() || "핵심 인프라 연결 및 기동 점검 상태를 표시합니다.";
+        const subText = el?.querySelector(".wb-item-sub")?.textContent?.trim() || "핵심 인프라 연결 상태입니다.";
         const badge = el?.querySelector(".cs-badge, .cs-status-inline")?.textContent?.trim() || "진단 대기";
         const isHealthy = badge.includes("정상");
         const diagTs = document.getElementById("slDiagTimestamp")?.textContent?.trim();
         const obsLabel = diagTs && diagTs !== "-" ? diagTs : `${nowTime()} KST`;
+        const checkGuide = cid === "postgres"
+          ? ".fdai/local-runtime.env 및 localhost:5432 연결 상태를 확인하세요."
+          : (cid === "event-bus" ? "로컬 Redpanda 브로커 기동 및 왕복 프로브 상태를 확인하세요." : "기동 프로브 결과 확인 후 [지금 다시 진단]을 실행하세요.");
         return {
           itemId,
           title: heading,
@@ -1065,15 +1259,14 @@
           badgeTone: isHealthy ? "live" : "neutral",
           body: subText,
           facts: [
-            ["구성요소", heading],
-            ["연결 상태", isHealthy ? "정상 연결됨" : `${badge} (0 대체 금지)`],
-            ["세부 진단 · 지표", subText],
-            ["최근 관측 시각", obsLabel],
-            ["조치 안내", isHealthy ? "정상 동작 중 · 별도 복구 조치 불필요" : "인프라 기동 및 연결 확인 후 [지금 다시 진단]을 실행하세요."]
+            ["연결 상태", isHealthy ? "정상 연결됨" : `${badge} (미측정)`],
+            ["최근 확인", obsLabel],
+            ["확인 포인트", isHealthy ? "정상 동작 중" : checkGuide]
           ],
-          techFacts: [
-            ["인프라 컴포넌트 키", cid],
-            ["진단 API", "/api/v4/settings/diagnostics"]
+          techFacts: [],
+          footerLinks: [
+            { href: "/settings/environment", label: "실행 환경 · 수집기 →" },
+            { href: buildCrossPanelUrl("live", null), label: "실시간 관제 →" }
           ]
         };
       }
@@ -1081,45 +1274,46 @@
         const delivId = itemId.slice("deliv:".length);
         const cells = Array.from(el?.querySelectorAll("td") || []).map((td) => td.textContent.trim());
         const chTxt = cells[1] || "알림 채널";
-        const refTxt = cells[2] || "연계 알림 항목";
+        const refTxt = cells[2] || "연계 항목";
         const stTxt = cells[3] || "상태 확인";
-        const latTxt = cells[4] && cells[4] !== "-" ? cells[4] : "미수집 (0ms 대체 금지)";
-        const tmTxt = cells[5] && cells[5] !== "-" ? cells[5] : "시각 기록 대기";
+        const latTxt = cells[4] && cells[4] !== "-" ? cells[4] : "미측정";
+        const tmTxt = cells[5] && cells[5] !== "-" ? cells[5] : "미기록";
+        const isOk = stTxt.includes("성공") || stTxt.includes("완료");
         return {
           itemId,
           title: `${chTxt} 알림 전송 · ${delivId}`,
           subtitle: `외부 연동 · 알림 전송 이력 · ${modeTag}`,
           badgeText: stTxt,
-          badgeTone: stTxt.includes("성공") || stTxt.includes("완료") ? "live" : "sre",
-          body: `'${refTxt}' 항목의 ${chTxt} 단방향 알림 전송 기록입니다. 알림 전송은 A1 승인 권한을 부여하지 않습니다.`,
+          badgeTone: isOk ? "live" : "sre",
+          body: `'${refTxt}' 항목의 ${chTxt} 단방향 알림 전송 기록입니다.`,
           facts: [
-            ["전송 채널", chTxt],
-            ["연계 항목", refTxt],
-            ["전송 상태 · 재시도", stTxt],
-            ["응답 지연 · 시각", `${latTxt} · ${tmTxt}`]
+            ["전송 채널 · 대상", `${chTxt} · ${refTxt}`],
+            ["응답 지연 · 시각", `${latTxt} · ${tmTxt}`],
+            ["후속 확인", isOk ? "정상 전달 완료" : "서킷 브레이커 상태와 채널 웹훅·토큰 연결을 점검하세요."]
           ],
-          techFacts: [
-            ["전송 ID", delivId],
-            ["조회 API", "/api/v4/settings/integrations"]
+          techFacts: [],
+          footerLinks: [
+            { href: "/settings/integrations", label: "외부 채널 연동 설정 →" },
+            { href: buildCrossPanelUrl("audit", null), label: "운영 이력 보기 →" }
           ]
         };
       }
       if (itemId.startsWith("integration:")) {
         const heading = el?.querySelector(".insp-title, strong")?.textContent?.trim() || "외부 연동 항목";
-        const desc = el?.querySelector(".card-desc, .wb-item-sub")?.textContent?.trim() || "전송 경계와 시크릿 비노출 원칙을 준수하는 외부 연동 구성입니다.";
-        const badge = el?.querySelector(".cs-badge, .cs-status-inline")?.textContent?.trim() || "전송 경계";
+        const desc = el?.querySelector(".card-desc, .wb-item-sub")?.textContent?.trim() || "전송 경계와 시크릿 마스킹을 유지하는 외부 연동 구성입니다.";
+        const badge = el?.querySelector(".cs-badge, .cs-status-inline")?.textContent?.trim() || "연동 설정";
         const codeText = el?.querySelector(".sl-url-code")?.textContent?.trim();
         const primaryTr = document.getElementById("slIntPrimaryTransport")?.textContent?.trim();
+        const ocrEff = document.getElementById("slIntOcrEffective")?.textContent?.trim();
         const facts = [
-          ["경계 상태", badge],
-          ["시크릿 콘솔 노출", "원천 차단 (0건)"],
-          ["기본 전송 계층", primaryTr && primaryTr !== "-" ? primaryTr : "전송 계층 확인 대기"]
+          ["기본 전송 계층", primaryTr && primaryTr !== "-" ? primaryTr : "확인 대기"]
         ];
-        const techFacts = [
-          ["항목 식별자", itemId],
-          ["엔드포인트 API", "/api/v4/settings/integrations"]
-        ];
-        if (codeText) techFacts.push(["마스킹된 URL", codeText]);
+        if (codeText) facts.push(["마스킹 대상 URL", codeText]);
+        if (itemId === "integration:document-ocr" && ocrEff) facts.push(["활성 OCR 엔진", ocrEff]);
+        if (itemId === "integration:email-advisory") {
+          const recLine = document.getElementById("slEmailRecipientLine")?.textContent?.trim();
+          if (recLine) facts.push(["수신 대상", recLine.replace(/^수신 대상:\s*/, "")]);
+        }
         return {
           itemId,
           title: heading,
@@ -1128,7 +1322,11 @@
           badgeTone: itemId === "integration:a1-teams-approval" ? "human" : "neutral",
           body: desc,
           facts,
-          techFacts
+          techFacts: [],
+          footerLinks: [
+            { href: "/settings/integrations?tab=delivery", label: "알림 전송 이력 · 브레이커 →" },
+            { href: "/settings/models", label: "AI 모델 · OCR 확인 →" }
+          ]
         };
       }
       if (itemId.startsWith("collector:")) {
@@ -1137,24 +1335,28 @@
         const subText = el?.querySelector(".wb-item-sub")?.textContent?.trim() || slHumanize.probeDesc(rawId);
         const badge = el?.querySelector(".cs-badge, .cs-status-inline")?.textContent?.trim() || "확인 중";
         const isLive = badge.includes("정상");
+        const guide = rawId.startsWith("audit.")
+          ? "감사 저장소 연결 및 체인 무결성 상태를 확인하세요."
+          : (rawId.startsWith("identity.") ? "Azure 로그인 토큰 또는 관리 ID 권한을 확인하세요."
+            : (rawId.startsWith("kafka.") ? "Redpanda 브로커 기동 및 왕복 지연을 확인하세요."
+              : "수집기 자격 증명 · 환경변수 확인 후 [상태 다시 확인]을 실행하세요."));
         return {
           itemId,
           title: heading,
-          subtitle: `실행 환경 · 수집기 점검 · ${modeTag}`,
+          subtitle: "실행 환경 · 수집기 점검",
           badgeText: badge,
           badgeTone: isLive ? "live" : "neutral",
           body: subText,
           facts: [
-            ["수집기 상태", isLive ? `${badge} (정상 수집 중)` : `${badge} (0 대체 금지)`],
-            ["점검 요약", subText],
-            ["실행 환경", document.getElementById("slEnvVenueName")?.textContent?.trim() || modeTag],
-            ["권장 조치", isLive ? "정상 수집 중 · 별도 복구 조치 불필요" : "수집기 자격 증명·환경변수 확인 후 [새로고침]으로 재점검하세요."]
+            ["실행 환경", document.getElementById("slEnvVenue")?.textContent?.trim() || modeTag],
+            ["저장소 상태", document.getElementById("slEnvStore")?.textContent?.trim() || "확인 중"],
+            ["조치 가이드", isLive ? "정상 수집 중 · 추가 조치 불필요" : guide]
           ],
-          techFacts: [
-            ["수집기 식별자", rawId],
-            ["조회 API", "/api/v4/settings/environment"]
-          ],
-          footerLinks: [{ href: buildCrossPanelUrl("settings-diagnostics", "infra:postgres"), label: "시스템 상태 진단 보기 →" }]
+          techFacts: [],
+          footerLinks: [
+            { href: buildCrossPanelUrl("settings-diagnostics", "infra:postgres"), label: "시스템 상태 진단 →" },
+            { href: "/settings/scope", label: "관제 범위 설정 →" }
+          ]
         };
       }
       if (itemId.startsWith("model:")) {
@@ -1162,50 +1364,56 @@
         const cells = Array.from(el?.querySelectorAll("td") || []).map((td) => td.textContent.trim());
         const heading = cells[0] || capKey;
         const statusTxt = cells[5] || "상태 확인";
-        const isLive = statusTxt.includes("활성");
+        const isLive = statusTxt.includes("활성") || statusTxt.includes("등록");
+        const facts = [
+          ["역할 · 공급자", `${cells[4] || "AI 역할"}${cells[1] ? ` · ${cells[1]}` : ""}`]
+        ];
+        if (cells[2] && cells[2] !== "-") facts.push(["할당량 (SKU)", cells[2]]);
+        facts.push(["최근 호출 · 비용", cells[3] && cells[3] !== "-" ? cells[3] : "호출 이력 없음"]);
+        facts.push(["조치 가이드", isLive ? "활성 배포 확인됨 · 속도 점검에서 실시간 지연을 확인할 수 있습니다." : "리전 배포 상태 확인 후 T1/T2 역할에 바인딩하세요."]);
         return {
           itemId,
           title: heading,
-          subtitle: `AI 모델 카탈로그 · ${cells[1] || modeTag}`,
+          subtitle: `AI 모델 · ${cells[1] || "모델 카탈로그"}`,
           badgeText: statusTxt,
           badgeTone: isLive ? "live" : "neutral",
-          body: `'${heading}' 배포는 '${cells[4] || "AI 역할"}' 용도로 등록되어 있으며 관리 ID 인증을 통해 호출됩니다.`,
-          facts: [
-            ["공급자 · 단계", cells[1] || "공급자 확인 대기"],
-            ["처리 등급 · 한도", cells[2] && cells[2] !== "-" ? cells[2] : "기본 할당량 적용"],
-            ["응답 · 호출 지표", cells[3] && cells[3] !== "-" ? cells[3] : "호출 이력 대기 중 (0 대체 금지)"],
-            ["권장 조치", isLive ? "활성 상태 · T1/T2 교차 검증 규칙 준수 여부를 유지하세요." : "리전 배포 상태를 확인한 뒤 모델 바인딩을 적용하세요."]
-          ],
-          techFacts: [
-            ["모델 배포 키", capKey],
-            ["담당 역할", cells[4] || "지정 역할"],
-            ["조회 API", "/api/v4/settings/models"]
-          ],
-          footerLinks: [{ href: buildCrossPanelUrl("llm-cost", capKey), label: "AI 모델 비용 현황 보기 →" }]
+          body: `'${cells[4] || "AI 역할"}' 용도로 연결된 모델 배포입니다.`,
+          facts,
+          techFacts: [],
+          footerLinks: [
+            { href: "/settings/models#slT1ProbeGroup", label: "연결 · 속도 점검 →" },
+            { href: buildCrossPanelUrl("llm-cost", capKey), label: "AI 비용 · 토큰 분석 →" },
+            { href: "/settings/runtime", label: "운영 정책 보기 →" }
+          ]
         };
       }
       if (itemId.startsWith("steward:")) {
         const ag = itemId.slice("steward:".length);
         const cells = Array.from(el?.querySelectorAll("td") || []).map((td) => td.textContent.trim());
         const covTxt = cells[4] || "커버리지 확인";
+        const primary = cells[1] || "미배정";
+        const backup = cells[2] || "미배정";
+        const esc = cells[3] || "미배정";
+        const missingParts = [];
+        if (primary === "미배정") missingParts.push("주 담당");
+        if (backup === "미배정") missingParts.push("예비 담당");
         return {
           itemId,
-          title: `${ag} 에이전트 담당자 배정`,
-          subtitle: `사용자 · 권한 (IAM) · 15-판테온 스튜어드십 · ${modeTag}`,
+          title: `${ag} 에이전트 담당자`,
+          subtitle: `사용자 · 권한 (IAM) · 15-판테온 · ${modeTag}`,
           badgeText: covTxt,
           badgeTone: covTxt.includes("충분") ? "live" : (covTxt.includes("단일") ? "sre" : "neutral"),
-          body: `${ag} 에이전트의 주 담당·예비 담당·에스컬레이션 경로입니다. 담당자 배정은 책임·알림 라우팅이며 실행 권한을 부여하지 않습니다.`,
+          body: `${ag} 에이전트의 장애 알림·에스컬레이션 담당 체계입니다.`,
           facts: [
-            ["주 담당 (Primary)", cells[1] && cells[1] !== "미배정" ? cells[1] : "미배정 (상단 배정 폼에서 지정 가능)"],
-            ["예비 담당 (Backup)", cells[2] && cells[2] !== "미배정" ? cells[2] : "미배정 (예비 담당 추가 권장)"],
-            ["에스컬레이션", cells[3] && cells[3] !== "미배정" ? cells[3] : "미배정 (기본 Owner 에스컬레이션 적용)"],
-            ["권장 조치", covTxt.includes("충분") ? "이중 담당 체계 충족 · 정기 온콜 교대 시 갱신하세요." : "단일 장애 지점 해소를 위해 주 담당과 예비 담당을 함께 지정하세요."]
+            ["주 담당 / 예비 담당", `${primary} / ${backup}`],
+            ["에스컬레이션", esc === "미배정" ? "미배정 (기본 Owner 적용)" : esc],
+            ["보완 필요 항목", missingParts.length ? `${missingParts.join(" · ")} 미지정 (상단 배정 폼에서 지정)` : "이중 담당 충족"]
           ],
-          techFacts: [
-            ["에이전트 키", ag],
-            ["배정 API", "POST /api/v4/settings/iam/assignments"]
-          ],
-          footerLinks: [{ href: buildCrossPanelUrl("handover", ag), label: "인수인계 · 담당자 현황 →" }]
+          techFacts: [],
+          footerLinks: [
+            { href: buildCrossPanelUrl("handover", ag), label: "인수인계 · 담당자 현황 →" },
+            { href: buildCrossPanelUrl("audit", ag), label: "운영 이력 보기 →" }
+          ]
         };
       }
       if (itemId.startsWith("user:") || itemId.startsWith("actor:")) {
@@ -1221,24 +1429,21 @@
           subtitle: `사용자 · 권한 (IAM) · ${modeTag}`,
           badgeText: stTxt,
           badgeTone: roleTxt.includes("Owner") ? "human" : "live",
-          body: `${heading} 주체의 권한 역할 및 적용 범위입니다. 승인자 신원과 실행기 신원은 항상 분리되어 자가 승인이 차단됩니다.`,
+          body: `${heading} 주체의 역할과 적용 범위입니다.`,
           facts: [
-            ["권한 역할", roleTxt],
-            ["적용 범위 · 관측", scopeTxt],
-            ["주체 상태", stTxt],
-            ["권한 분리 불변식", "승인자 ≠ 실행자 · BreakGlass 콘솔 할당 차단"]
+            ["역할 · 적용 범위", `${roleTxt} · ${scopeTxt}`],
+            ["권한 분리 경계", "승인자 ≠ 실행자 · 자가 승인 차단"]
           ],
-          techFacts: [
-            ["주체 식별자", subId],
-            ["조회 API", "/api/v4/settings/iam"]
-          ],
-          footerLinks: [{ href: buildCrossPanelUrl("audit", subId), label: "운영 이력 보기 →" }]
+          techFacts: [],
+          footerLinks: [
+            { href: buildCrossPanelUrl("audit", subId), label: "운영 이력 보기 →" },
+            { href: "/settings/scope", label: "관제 범위 설정 →" }
+          ]
         };
       }
       if (itemId.startsWith("memory:")) {
-        const memId = itemId.slice("memory:".length);
         const heading = el?.querySelector("strong")?.textContent?.trim() || "저장된 운영 메모";
-        const subText = el?.querySelector(".wb-item-sub")?.textContent?.trim() || "참조 컨텍스트 전용 운영 메모입니다.";
+        const subText = el?.querySelector(".wb-item-sub")?.textContent?.trim() || "운영 참조 메모입니다.";
         const badge = el?.querySelector(".cs-badge, .cs-status-inline")?.textContent?.trim() || "보존 중";
         return {
           itemId,
@@ -1246,25 +1451,25 @@
           subtitle: `저장된 운영 메모 · ${modeTag}`,
           badgeText: badge,
           badgeTone: "neutral",
-          body: `${subText} (참조 컨텍스트 전용이며 실행·승인 권한을 부여하지 않습니다.)`,
+          body: subText,
           facts: [
             ["보존 상태", badge],
-            ["메모 요약", subText],
-            ["실행 권한", "참조 전용 (실행·승인 권한 미부여)"],
-            ["권장 조치", "만료 임박 시 연장 버튼으로 기한을 연장하거나 더 이상 불필요하면 2단계 확인 후 삭제하세요."]
+            ["관리 안내", "만료 임박 시 [+14일 연장]하거나 불필요 시 2단계 확인 후 삭제하세요."]
           ],
-          techFacts: [
-            ["메모 식별자", memId],
-            ["조회 API", "/api/v4/settings/memory"]
+          techFacts: [],
+          footerLinks: [
+            { href: buildCrossPanelUrl("ontology", null), label: "온톨로지 탐색기 →" }
           ]
         };
       }
       if (itemId.startsWith("onb:")) {
-        const onbId = itemId.slice("onb:".length);
         const heading = el?.querySelector("strong")?.textContent?.trim() || "초기 설정 점검 항목";
-        const subText = el?.querySelector(".wb-item-sub")?.textContent?.trim() || "배포 전후 필수 준비 항목의 실측 점검 상태입니다.";
+        const subText = el?.querySelector(".wb-item-sub")?.textContent?.trim() || "관제 준비 항목의 실측 점검 상태입니다.";
         const badge = el?.querySelector(".cs-status-inline")?.textContent?.trim() || "확인 필요";
         const isDone = badge.includes("완료");
+        const scopeSummary = document.getElementById("slAzScopeSummary")?.textContent?.trim()
+          || document.getElementById("slAzScopeBadgeText")?.textContent?.trim()
+          || "확인 중";
         return {
           itemId,
           title: heading,
@@ -1273,23 +1478,21 @@
           badgeTone: isDone ? "live" : "sre",
           body: subText,
           facts: [
-            ["점검 상태", isDone ? "완료 (준비 기준 충족)" : "보완 필요 (조치 대기)"],
-            ["전체 완료율", document.getElementById("slOnbPercentText")?.textContent?.trim() || "확인 중"],
-            ["누락 리소스 · 권한", `${document.getElementById("slOnbMissingRes")?.textContent?.trim() || "확인 중"} · RBAC ${document.getElementById("slOnbMissingRole")?.textContent?.trim() || "확인 중"}`],
-            ["권장 조치", isDone ? "준비 완료 상태 · 추가 조치 불필요" : "우측 빠른 이동 링크(IAM 요청 또는 배포 관리)에서 누락 항목을 보완하세요."]
+            ["연결된 Azure 범위", scopeSummary],
+            ["전체 완료율", document.getElementById("slOnbPercentText")?.textContent?.trim() || "미측정"],
+            ["누락 리소스 · RBAC", `${document.getElementById("slOnbMissingRes")?.textContent?.trim() || "미측정"} · RBAC ${document.getElementById("slOnbMissingRole")?.textContent?.trim() || "미측정"}`],
+            ["다음 조치", isDone ? "준비 기준 충족" : "IAM 권한 요청 또는 배포 관리에서 누락 항목을 보완하세요."]
           ],
-          techFacts: [
-            ["체크리스트 ID", onbId],
-            ["조회 API", "/api/v4/settings/environment"]
-          ],
+          techFacts: [],
           footerLinks: [
             { href: "/settings/iam", label: "사용자 · 권한 설정 →" },
-            { href: "/settings/environment", label: "실행 환경 · 수집기 보기 →" }
+            { href: "/settings/provision", label: "배포 관리 확인 →" },
+            { href: "/settings/environment", label: "실행 환경 · 수집기 →" }
           ]
         };
       }
       const titleText = el?.querySelector("strong, .cell-strong")?.textContent?.trim() || itemId;
-      const subText = el?.querySelector(".wb-item-sub, .cell-muted")?.textContent?.trim() || "선택한 설정 항목의 요약 정보입니다.";
+      const subText = el?.querySelector(".wb-item-sub, .cell-muted")?.textContent?.trim() || "선택한 설정 항목의 상태 요약입니다.";
       const badgeText = el?.querySelector(".cs-badge, .cs-status-inline")?.textContent?.trim() || modeTag;
       return {
         itemId,
@@ -1298,8 +1501,8 @@
         badgeText,
         badgeTone: "neutral",
         body: subText,
-        facts: [["현재 상태", badgeText], ["데이터 모드", modeTag]],
-        techFacts: [["항목 식별자", itemId]]
+        facts: [["현재 상태", badgeText]],
+        techFacts: []
       };
     }
 
@@ -1377,25 +1580,27 @@
       }
       const panelTitle = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`)?.getAttribute("data-panel-title") || "설정";
       const base = slItemRegistry.get(itemId) || buildFallbackDrawerOpts(el, itemId);
-      // R052 + R054 + R057: Normalize every settings item into the uniform 5-block drawer structure
-      const facts = Array.isArray(base.facts) && base.facts.length
-        ? base.facts.slice()
-        : [["현재 상태", base.badgeText || "확인됨"], ["설정 영역", panelTitle], ["데이터 모드", isLiveMode() ? "실측 모드" : "Sample 모드"]];
-      const deepUrl = buildCrossPanelUrl(panelId, itemId);
-      const techFacts = Array.isArray(base.techFacts) ? base.techFacts.slice() : [["항목 식별자", itemId]];
-      if (!techFacts.some(([k]) => k === "고유 딥링크")) {
-        techFacts.push(["고유 딥링크", deepUrl]);
-      }
-      const footerLinks = Array.isArray(base.footerLinks) && base.footerLinks.length
+      const cleanTitle = sanitizeDrawerText(base.title || itemId);
+      const cleanBadge = sanitizeDrawerText(base.badgeText || "");
+      const cleanSub = sanitizeDrawerText(base.subtitle || "");
+      const sanitizedFacts = sanitizeDrawerFacts(base.facts, cleanTitle, cleanBadge);
+      const facts = sanitizedFacts.length
+        ? sanitizedFacts
+        : [["설정 영역", panelTitle]];
+      // Keep drawer scannable: omit collapsible raw ID block unless explicitly populated
+      const techFacts = Array.isArray(base.techFacts) ? base.techFacts.slice() : [];
+      const rawLinks = Array.isArray(base.footerLinks) && base.footerLinks.length
         ? base.footerLinks
         : defaultCrossJourneyLinks(panelId);
+      // Enforce 1 primary + max 2 secondary actions (total <= 3)
+      const footerLinks = rawLinks.slice(0, 3);
       const factSummary = facts
         .slice(0, 4)
         .map(([k, v]) => `${k}: ${String(v || "").trim()}`)
         .filter((pair) => pair.length > 3)
         .join(" · ");
       const askChatPrompt = base.askChatPrompt
-        || `[설정 · ${panelTitle}] '${base.title || itemId}' (${base.badgeText || "설정 항목"})${factSummary ? ` [관측: ${factSummary}]` : ""} 항목의 현재 상태 근거와 안전한 권장 설정·조치를 설명해 줘.`;
+        || `[설정 · ${panelTitle}] '${cleanTitle}' (${cleanBadge || "설정 항목"})${factSummary ? ` [관측: ${factSummary}]` : ""} 항목의 현재 상태와 권장 조치를 설명해 줘.`;
       const focusContext = base.focusContext && typeof base.focusContext === "object"
         ? base.focusContext
         : {
@@ -1403,17 +1608,20 @@
             source_panel: panelId,
             entity_kind: itemId.includes(":") ? itemId.split(":")[0] : "setting",
             entity_id: itemId,
-            display_title: base.title || itemId,
-            raw_reason: slHumanize.cleanParens(base.body || "")
+            display_title: cleanTitle,
+            raw_reason: slHumanize.cleanParens(sanitizeDrawerText(base.body || ""))
           };
       const drawerOpts = Object.assign({}, base, {
         itemId,
+        title: cleanTitle,
+        subtitle: cleanSub,
+        badgeText: cleanBadge || base.badgeText,
         triggerEl: el,
         auto: isAuto,
         source: opts.source || (isAuto ? "deeplink" : "user"),
         userGesture: opts.userGesture === true,
         fromPulse: Boolean(opts.fromPulse),
-        body: slHumanize.cleanParens(base.body || ""),
+        body: slHumanize.cleanParens(sanitizeDrawerText(base.body || "")),
         facts,
         techFacts,
         footerLinks,
@@ -1422,14 +1630,16 @@
       });
       if (itemId === "infra:postgres" && lastLivePulsePayload && isLiveMode()) {
         const p = lastLivePulsePayload;
-        const extraTech = drawerOpts.techFacts.slice();
-        if (p.audit_latest_seq != null) extraTech.push(["최신 운영 이력 시퀀스", `#${Number(p.audit_latest_seq).toLocaleString()}`]);
-        if (p.journal_watermark != null) extraTech.push(["온톨로지 계통 워터마크", `#${Number(p.journal_watermark).toLocaleString()}`]);
-        if (p.latest_event && window.fdaiV4Humanize?.eventSummary) {
-          const evSum = window.fdaiV4Humanize.eventSummary(p.latest_event);
-          extraTech.push(["최신 관측 이벤트", evSum.title]);
+        const enrichedFacts = drawerOpts.facts.slice();
+        if (p.audit_latest_seq != null && !enrichedFacts.some(([k]) => k === "최신 감사 시퀀스")) {
+          const wmPart = p.journal_watermark != null ? ` · 온톨로지 #${Number(p.journal_watermark).toLocaleString()}` : "";
+          enrichedFacts.push(["최신 감사 시퀀스", `#${Number(p.audit_latest_seq).toLocaleString()}${wmPart}`]);
         }
-        drawerOpts.techFacts = extraTech;
+        if (p.latest_event && window.fdaiV4Humanize?.eventSummary && !enrichedFacts.some(([k]) => k === "최신 관측 이벤트")) {
+          const evSum = window.fdaiV4Humanize.eventSummary(p.latest_event);
+          enrichedFacts.push(["최신 관측 이벤트", evSum.title]);
+        }
+        drawerOpts.facts = enrichedFacts;
       }
       syncSettingsChatContext(drawerOpts);
       if (typeof window.fdaiOpenFloatingDrawer === "function") {

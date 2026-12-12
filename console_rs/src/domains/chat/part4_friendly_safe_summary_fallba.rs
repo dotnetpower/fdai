@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) fn build_friendly_safe_summary_fallback(
     req: &ParsedStreamRequest,
     ev: &ChatDbEvidence,
@@ -69,9 +68,15 @@ pub(super) fn build_friendly_safe_summary_fallback(
                 String::from("실측 코드 보안 매칭 항목")
             },
             if english {
-                format!("{} findings (scan & SARIF ledger)", ev.code_security_findings.len())
+                format!(
+                    "{} findings (scan & SARIF ledger)",
+                    ev.code_security_findings.len()
+                )
             } else {
-                format!("{}건 (실측 스캔 · SARIF 원장)", ev.code_security_findings.len())
+                format!(
+                    "{}건 (실측 스캔 · SARIF 원장)",
+                    ev.code_security_findings.len()
+                )
             },
         ));
         for (idx, f) in ev.code_security_findings.iter().take(4).enumerate() {
@@ -163,7 +168,11 @@ pub(super) fn build_friendly_safe_summary_fallback(
                 f.advisory_ids
                     .first()
                     .filter(|s| !s.is_empty())
-                    .or(if !f.issue_id.is_empty() { Some(&f.issue_id) } else { None })
+                    .or(if !f.issue_id.is_empty() {
+                        Some(&f.issue_id)
+                    } else {
+                        None
+                    })
             })
             .cloned()
             .unwrap_or_else(|| {
@@ -176,7 +185,9 @@ pub(super) fn build_friendly_safe_summary_fallback(
         followups = if english {
             [
                 format!("Summarize the patch version and affected files for {first_ref}"),
-                String::from("List the top 5 highest-priority code security findings in this repository"),
+                String::from(
+                    "List the top 5 highest-priority code security findings in this repository",
+                ),
             ]
         } else {
             [
@@ -204,9 +215,15 @@ pub(super) fn build_friendly_safe_summary_fallback(
                 String::from("연관 인시던트 · 운영 이력")
             },
             if english {
-                format!("{} incidents · {} audit entries", ev.incidents_total, ev.audits_total)
+                format!(
+                    "{} incidents · {} audit entries",
+                    ev.incidents_total, ev.audits_total
+                )
             } else {
-                format!("인시던트 {}건 · 운영 이력 {}건", ev.incidents_total, ev.audits_total)
+                format!(
+                    "인시던트 {}건 · 운영 이력 {}건",
+                    ev.incidents_total, ev.audits_total
+                )
             },
         ));
         if let Some(fl) = focus_ledger {
@@ -224,7 +241,9 @@ pub(super) fn build_friendly_safe_summary_fallback(
         followups = if english {
             [
                 String::from("Summarize pending items in the Approval Queue and their risk levels"),
-                String::from("Explain the 7 safeguards required before executing a change approval"),
+                String::from(
+                    "Explain the 7 safeguards required before executing a change approval",
+                ),
             ]
         } else {
             [
@@ -246,7 +265,9 @@ pub(super) fn build_friendly_safe_summary_fallback(
                     format!("{}건 실측 수집됨", ev.focus_cost_export_count)
                 }
             } else if english {
-                String::from("Unmeasured (0 FOCUS cost exports ingested · cost figures are not estimated)")
+                String::from(
+                    "Unmeasured (0 FOCUS cost exports ingested · cost figures are not estimated)",
+                )
             } else {
                 String::from("미수집 (FOCUS 비용 내보내기 0건 · 미측정 금액은 추정하지 않음)")
             },
@@ -423,6 +444,42 @@ pub(super) fn build_friendly_safe_summary_fallback(
                 )
             },
         ));
+        if ev.rule_findings_total > 0 && !ev.rule_finding_counts.is_empty() {
+            rows.push((
+                if english {
+                    String::from("Measured rule violations (ontology_finding)")
+                } else {
+                    String::from("실측 규칙 위반 현황 (ontology_finding)")
+                },
+                if english {
+                    format!(
+                        "{} findings across {} rules",
+                        ev.rule_findings_total,
+                        ev.rule_finding_counts.len()
+                    )
+                } else {
+                    format!(
+                        "총 {}건 ({}개 규칙)",
+                        ev.rule_findings_total,
+                        ev.rule_finding_counts.len()
+                    )
+                },
+            ));
+            for (rid, sev, cnt) in ev.rule_finding_counts.iter().take(4) {
+                rows.push((
+                    if english {
+                        format!("Top violated rule `{rid}`")
+                    } else {
+                        format!("주요 위반 규칙 `{rid}`")
+                    },
+                    if english {
+                        format!("{cnt} findings · severity {sev}")
+                    } else {
+                        format!("위반 {cnt}건 · 심각도 {}", human_severity_ko(sev))
+                    },
+                ));
+            }
+        }
         for rule in ev.observed_rules.iter().take(4) {
             let desc = if english || rule.title_ko.is_empty() {
                 if english {
@@ -440,7 +497,10 @@ pub(super) fn build_friendly_safe_summary_fallback(
                     format!("규칙 `{}`", rule.rule_id)
                 },
                 if english {
-                    format!("target `{}` · severity {} · {desc}", rule.resource_type, rule.severity)
+                    format!(
+                        "target `{}` · severity {} · {desc}",
+                        rule.resource_type, rule.severity
+                    )
                 } else {
                     format!(
                         "대상 `{}` · 심각도 {} · {desc}",
@@ -481,9 +541,17 @@ pub(super) fn build_friendly_safe_summary_fallback(
                 String::from("전체 관측 리소스")
             },
             if english {
-                format!("{} ({} types)", ev.resources_total, ev.resource_type_counts.len())
+                format!(
+                    "{} ({} types)",
+                    ev.resources_total,
+                    ev.resource_type_counts.len()
+                )
             } else {
-                format!("{}건 ({}개 유형)", ev.resources_total, ev.resource_type_counts.len())
+                format!(
+                    "{}건 ({}개 유형)",
+                    ev.resources_total,
+                    ev.resource_type_counts.len()
+                )
             },
         ));
         let failed_preview: Vec<String> = ev
@@ -515,9 +583,17 @@ pub(super) fn build_friendly_safe_summary_fallback(
                     format!("{}건", ev.failed_resources_total)
                 }
             } else if english {
-                format!("{} ({})", ev.failed_resources_total, failed_preview.join(", "))
+                format!(
+                    "{} ({})",
+                    ev.failed_resources_total,
+                    failed_preview.join(", ")
+                )
             } else {
-                format!("{}건 ({})", ev.failed_resources_total, failed_preview.join(", "))
+                format!(
+                    "{}건 ({})",
+                    ev.failed_resources_total,
+                    failed_preview.join(", ")
+                )
             },
         ));
         if !ev.scoped_rg_name.is_empty() {
@@ -576,15 +652,23 @@ pub(super) fn build_friendly_safe_summary_fallback(
                 String::from("연관 인시던트 · 운영 이력")
             },
             if english {
-                format!("{} incidents · {} audit entries", ev.incidents_total, ev.audits_total)
+                format!(
+                    "{} incidents · {} audit entries",
+                    ev.incidents_total, ev.audits_total
+                )
             } else {
-                format!("인시던트 {}건 · 운영 이력 {}건", ev.incidents_total, ev.audits_total)
+                format!(
+                    "인시던트 {}건 · 운영 이력 {}건",
+                    ev.incidents_total, ev.audits_total
+                )
             },
         ));
         followups = if english {
             [
                 String::from("List currently failed or degraded resources only"),
-                String::from("Summarize key resource changes and audit events in the last 24 hours"),
+                String::from(
+                    "Summarize key resource changes and audit events in the last 24 hours",
+                ),
             ]
         } else {
             [
@@ -678,7 +762,11 @@ pub(super) fn build_friendly_safe_summary_fallback(
     out
 }
 
-pub(super) fn attach_humanized_fallback_note(base_fallback: &str, violations: &[String], snapshot_kst: &str) -> String {
+pub(super) fn attach_humanized_fallback_note(
+    base_fallback: &str,
+    violations: &[String],
+    snapshot_kst: &str,
+) -> String {
     if violations.is_empty() {
         return base_fallback.to_string();
     }
@@ -841,7 +929,9 @@ pub(super) async fn run_console_secondary_grounding_guard(
         if let Some(tx) = live_tx {
             if let Some(suffix) = annotated.strip_prefix(up_ans.trim_end()) {
                 if !suffix.is_empty() {
-                    let _ = tx.send(make_sse_event("delta", &json!({ "text": suffix }))).await;
+                    let _ = tx
+                        .send(make_sse_event("delta", &json!({ "text": suffix })))
+                        .await;
                 }
             }
         }
@@ -889,7 +979,9 @@ pub(super) async fn run_console_secondary_grounding_guard(
                 );
             }
             let repair_res = relay_upstream_chat_stream(upstream, &repair_payload, auth).await;
-            upstream_res.elapsed_ms = upstream_res.elapsed_ms.saturating_add(repair_res.elapsed_ms);
+            upstream_res.elapsed_ms = upstream_res
+                .elapsed_ms
+                .saturating_add(repair_res.elapsed_ms);
             // VCG-RT-05: Always accumulate token usage from repair attempt and sync model/source
             upstream_res.usage = merge_upstream_usage(upstream_res.usage.take(), repair_res.usage);
             if repair_res.reachable {
@@ -939,7 +1031,8 @@ pub(super) async fn run_console_secondary_grounding_guard(
     // Step 3: Safe summary fallback (only when Hard violations remain after Repair or retry unavailable)
     record_safe_summary_fallback_metrics(&final_violations);
 
-    let english_fc = fc_md.contains("### Confirmed operational data summary") || fc_md.contains("> Note:");
+    let english_fc =
+        fc_md.contains("### Confirmed operational data summary") || fc_md.contains("> Note:");
     let humanized_violations: Vec<String> = final_violations
         .iter()
         .map(|v| humanize_grounding_violation(v, english_fc))
@@ -974,6 +1067,7 @@ pub(super) async fn relay_upstream_chat_stream_live(
         source: None,
         usage: None,
         verification: None,
+        prompt: None,
         elapsed_ms: elapsed_now(s),
     };
     let base_url = upstream.base_url();
@@ -1097,7 +1191,10 @@ pub(super) async fn relay_upstream_chat_stream_live(
                 if let Some(tx) = live_tx {
                     loop {
                         let slice = &raw_buf[parsed_offset..];
-                        let lf = slice.windows(2).position(|w| w == b"\n\n").map(|i| (i, 2usize));
+                        let lf = slice
+                            .windows(2)
+                            .position(|w| w == b"\n\n")
+                            .map(|i| (i, 2usize));
                         let crlf = slice
                             .windows(4)
                             .position(|w| w == b"\r\n\r\n")
@@ -1123,7 +1220,9 @@ pub(super) async fn relay_upstream_chat_stream_live(
                                 data_lines.push(rest.trim_start());
                             }
                         }
-                        if matches!(ev_name.as_str(), "delta" | "token" | "chunk") && !data_lines.is_empty() {
+                        if matches!(ev_name.as_str(), "delta" | "token" | "chunk")
+                            && !data_lines.is_empty()
+                        {
                             let joined = data_lines.join("\n");
                             if let Ok(parsed) = serde_json::from_str::<Value>(&joined) {
                                 if let Some(txt) = parsed
@@ -1141,7 +1240,10 @@ pub(super) async fn relay_upstream_chat_stream_live(
                                         );
                                         delta_idx += 1;
                                         if tx.send(ev).await.is_err() {
-                                            return (empty_res(true, status, &started), streamed_deltas);
+                                            return (
+                                                empty_res(true, status, &started),
+                                                streamed_deltas,
+                                            );
                                         }
                                     }
                                 }
@@ -1228,6 +1330,7 @@ pub(super) fn parse_upstream_sse_payload(raw_text: &str, status: u16) -> Upstrea
             source: Some("operator-service".to_string()),
             usage: None,
             verification: None,
+            prompt: None,
             elapsed_ms: 0,
         }
     } else {
@@ -1239,6 +1342,7 @@ pub(super) fn parse_upstream_sse_payload(raw_text: &str, status: u16) -> Upstrea
             source: None,
             usage: None,
             verification: None,
+            prompt: None,
             elapsed_ms: 0,
         }
     }
@@ -1280,6 +1384,7 @@ pub(super) fn extract_done_fields(
         }
     }
     let verification = done_val.get("verification").cloned();
+    let prompt = done_val.get("prompt").filter(|v| v.is_object()).cloned();
 
     UpstreamStreamResult {
         reachable: true,
@@ -1289,6 +1394,7 @@ pub(super) fn extract_done_fields(
         source,
         usage,
         verification,
+        prompt,
         elapsed_ms: 0,
     }
 }
@@ -1347,7 +1453,10 @@ pub(super) fn classify_conversational_kind(prompt: &str) -> ConversationalKind {
     if trimmed.is_empty() || trimmed.starts_with('/') {
         return ConversationalKind::Operational;
     }
-    if trimmed.contains("퇴근해도") || trimmed.contains("요금 0원") || trimmed.contains("클라우드 요금") {
+    if trimmed.contains("퇴근해도")
+        || trimmed.contains("요금 0원")
+        || trimmed.contains("클라우드 요금")
+    {
         return ConversationalKind::Operational;
     }
     if trimmed.contains("축하해")
@@ -1375,46 +1484,300 @@ pub(super) fn classify_conversational_kind(prompt: &str) -> ConversationalKind {
 
     // Operational / infrastructure / FDAI keywords always route to grounded operational analysis
     const OPS_KO: &[&str] = &[
-        "리소스", "온톨로지", "계통", "인시던트", "장애", "알림", "오류", "에러", "리스크",
-        "위험", "승인", "안전장치", "롤백", "감사", "원장", "추적", "규칙", "정책", "위반",
-        "비용", "예산", "미수집", "미측정", "클러스터", "노드", "파드", "서버", "디스크",
-        "네트워크", "보안", "취약점", "배포", "현황", "상태", "요약", "분석", "점검", "조회",
-        "연결", "목록", "분포", "지표", "메트릭", "예측", "관측", "수집", "토론", "대시보드",
-        "구독", "예외", "만료", "워크플로", "에이전트", "모델", "토큰", "지연", "트래픽", "로그",
-        "데이터베이스", "가상 머신", "가상머신", "중지", "멈춰", "멈춘", "할당 해제", "할당해제",
-        "실패", "비정상", "저하", "변경", "변화", "24시간", "유형", "종류", "리전", "지역",
-        "그룹", "스토리지", "키볼트", "서브넷", "피어링", "방화벽", "컨테이너", "함수",
-        "헬스", "용량", "신선도", "오래된 데이터", "원인", "영향", "종속", "의존", "타임라인",
-        "인벤토리", "전원", "프로비저닝", "문서", "업로드", "런북", "가이드", "지침", "매뉴얼",
-        "핸드오버", "인수인계", "규정", "절차", "표준", "지식", "청크", "근거", "증거", "완화",
-        "권한", "범위", "서비스", "워크로드", "호스트", "운영", "할당", "응답 시간", "목표",
-        "호출", "경로", "문제", "라우팅", "네임스페이스", "동기화", "종료", "조사", "기억",
-        "해결", "검토", "제안", "관리 id", "인증서", "백엔드", "스왑", "캐시", "역할", "계정",
-        "표로", "중단",
+        "리소스",
+        "온톨로지",
+        "계통",
+        "인시던트",
+        "장애",
+        "알림",
+        "오류",
+        "에러",
+        "리스크",
+        "위험",
+        "승인",
+        "안전장치",
+        "롤백",
+        "감사",
+        "원장",
+        "추적",
+        "규칙",
+        "정책",
+        "위반",
+        "비용",
+        "예산",
+        "미수집",
+        "미측정",
+        "클러스터",
+        "노드",
+        "파드",
+        "서버",
+        "디스크",
+        "네트워크",
+        "보안",
+        "취약점",
+        "배포",
+        "현황",
+        "상태",
+        "요약",
+        "분석",
+        "점검",
+        "조회",
+        "연결",
+        "목록",
+        "분포",
+        "관찰",
+        "승격",
+        "권한",
+        "도구",
+        "스킬",
+        "지원 기능",
+        "파라미터",
+        "지표",
+        "메트릭",
+        "예측",
+        "관측",
+        "수집",
+        "토론",
+        "대시보드",
+        "구독",
+        "예외",
+        "만료",
+        "워크플로",
+        "에이전트",
+        "모델",
+        "토큰",
+        "지연",
+        "트래픽",
+        "로그",
+        "데이터베이스",
+        "가상 머신",
+        "가상머신",
+        "중지",
+        "멈춰",
+        "멈춘",
+        "할당 해제",
+        "할당해제",
+        "실패",
+        "비정상",
+        "저하",
+        "변경",
+        "변화",
+        "24시간",
+        "유형",
+        "종류",
+        "리전",
+        "지역",
+        "그룹",
+        "스토리지",
+        "키볼트",
+        "서브넷",
+        "피어링",
+        "방화벽",
+        "컨테이너",
+        "함수",
+        "헬스",
+        "용량",
+        "신선도",
+        "오래된 데이터",
+        "원인",
+        "영향",
+        "종속",
+        "의존",
+        "타임라인",
+        "인벤토리",
+        "전원",
+        "프로비저닝",
+        "문서",
+        "업로드",
+        "런북",
+        "가이드",
+        "지침",
+        "매뉴얼",
+        "핸드오버",
+        "인수인계",
+        "규정",
+        "절차",
+        "표준",
+        "지식",
+        "청크",
+        "근거",
+        "증거",
+        "완화",
+        "권한",
+        "범위",
+        "서비스",
+        "워크로드",
+        "호스트",
+        "운영",
+        "할당",
+        "응답 시간",
+        "목표",
+        "호출",
+        "경로",
+        "문제",
+        "라우팅",
+        "네임스페이스",
+        "동기화",
+        "종료",
+        "조사",
+        "기억",
+        "해결",
+        "검토",
+        "제안",
+        "관리 id",
+        "인증서",
+        "백엔드",
+        "스왑",
+        "캐시",
+        "역할",
+        "계정",
+        "표로",
+        "중단",
     ];
     if OPS_KO.iter().any(|k| trimmed.contains(k)) {
         return ConversationalKind::Operational;
     }
 
     const OPS_EN: &[&str] = &[
-        "aks", "vm", "vms", "sql", "iql", "db", "dbs", "postgres", "postgresql", "mysql",
-        "cosmos", "redis", "azure", "k8s", "kubernetes", "pod", "node", "cpu", "memory",
-        "disk", "cost", "rule", "policy", "audit", "incident", "hil", "slo", "sla", "rca",
-        "status", "health", "summary", "grafana", "dashboard", "vault", "storage", "container",
-        "subscription", "focus-cost-export", "mcsb", "wara", "rg-", "inc-", "corr-", "prod-",
-        "dev-", "aks-", "vm-", "kv-", "pg-", "ontology", "lineage", "approval", "risk",
-        "alert", "error", "metric", "trace", "deploy", "rollback", "security", "cluster",
-        "resource", "database", "databases", "stopped", "paused", "deallocated", "failed",
-        "degraded", "unhealthy", "unavailable", "changed", "changes", "24h", "hours",
-        "inventory", "region", "location", "vnet", "subnet", "nsg", "peering", "firewall",
-        "endpoint", "function", "freshness", "stale", "oldest", "capacity", "dependency",
-        "dependencies", "blast radius", "rg", "rgs", "runbook", "document", "documents",
-        "uploaded", "playbook", "guideline", "handover", "knowledge", "rag", "sop", "sops",
-        "quota", "headroom", "telemetry", "insights", "analytics", "workspace", "retention",
-        "ingestion", "connectivity", "dns", "service", "services", "workload", "hpa", "scale",
-        "pool", "gateway", "listener", "statefulset", "pvc", "gitops", "safest", "next step",
-        "reusable", "lesson", "evidence", "mitigation", "proposal", "private", "cognitive",
-        "account", "failure", "failures",
+        "aks",
+        "vm",
+        "vms",
+        "sql",
+        "iql",
+        "db",
+        "dbs",
+        "postgres",
+        "postgresql",
+        "mysql",
+        "cosmos",
+        "redis",
+        "azure",
+        "k8s",
+        "kubernetes",
+        "pod",
+        "node",
+        "cpu",
+        "memory",
+        "disk",
+        "cost",
+        "rule",
+        "policy",
+        "audit",
+        "incident",
+        "hil",
+        "slo",
+        "sla",
+        "rca",
+        "status",
+        "health",
+        "summary",
+        "grafana",
+        "dashboard",
+        "vault",
+        "storage",
+        "container",
+        "subscription",
+        "focus-cost-export",
+        "mcsb",
+        "wara",
+        "rg-",
+        "inc-",
+        "corr-",
+        "prod-",
+        "dev-",
+        "aks-",
+        "vm-",
+        "kv-",
+        "pg-",
+        "ontology",
+        "lineage",
+        "approval",
+        "risk",
+        "alert",
+        "error",
+        "metric",
+        "trace",
+        "deploy",
+        "rollback",
+        "security",
+        "cluster",
+        "resource",
+        "database",
+        "databases",
+        "stopped",
+        "paused",
+        "deallocated",
+        "failed",
+        "degraded",
+        "unhealthy",
+        "unavailable",
+        "changed",
+        "changes",
+        "24h",
+        "hours",
+        "inventory",
+        "region",
+        "location",
+        "vnet",
+        "subnet",
+        "nsg",
+        "peering",
+        "firewall",
+        "endpoint",
+        "function",
+        "freshness",
+        "stale",
+        "oldest",
+        "capacity",
+        "dependency",
+        "dependencies",
+        "blast radius",
+        "rg",
+        "rgs",
+        "runbook",
+        "document",
+        "documents",
+        "uploaded",
+        "playbook",
+        "guideline",
+        "handover",
+        "knowledge",
+        "rag",
+        "sop",
+        "sops",
+        "quota",
+        "headroom",
+        "telemetry",
+        "insights",
+        "analytics",
+        "workspace",
+        "retention",
+        "ingestion",
+        "connectivity",
+        "dns",
+        "service",
+        "services",
+        "workload",
+        "hpa",
+        "scale",
+        "pool",
+        "gateway",
+        "listener",
+        "statefulset",
+        "pvc",
+        "gitops",
+        "safest",
+        "next step",
+        "reusable",
+        "lesson",
+        "evidence",
+        "mitigation",
+        "proposal",
+        "private",
+        "cognitive",
+        "account",
+        "failure",
+        "failures",
     ];
     let has_ops_en = OPS_EN.iter().any(|k| {
         if k.ends_with('-') || k.contains('-') || k.len() >= 4 {
@@ -1437,10 +1800,34 @@ pub(super) fn classify_conversational_kind(prompt: &str) -> ConversationalKind {
     let char_count = cleaned.chars().count();
 
     const GREETING_EXACT_OR_PREFIX: &[&str] = &[
-        "안녕", "안녕하세요", "안녕하십니까", "안녕하셔요", "안뇽", "하이", "헬로", "헬로우",
-        "반가워", "반가워요", "반갑습니다", "좋은 아침", "좋은 오후", "좋은 저녁", "굿모닝",
-        "잘 지내", "잘 지냈어", "잘 있었어", "거기 있어", "hi", "hello", "hey", "howdy",
-        "good morning", "good afternoon", "good evening", "greetings", "how are you",
+        "안녕",
+        "안녕하세요",
+        "안녕하십니까",
+        "안녕하셔요",
+        "안뇽",
+        "하이",
+        "헬로",
+        "헬로우",
+        "반가워",
+        "반가워요",
+        "반갑습니다",
+        "좋은 아침",
+        "좋은 오후",
+        "좋은 저녁",
+        "굿모닝",
+        "잘 지내",
+        "잘 지냈어",
+        "잘 있었어",
+        "거기 있어",
+        "hi",
+        "hello",
+        "hey",
+        "howdy",
+        "good morning",
+        "good afternoon",
+        "good evening",
+        "greetings",
+        "how are you",
     ];
     let is_multi_clause = trimmed.contains(',')
         || trimmed.contains('?')
@@ -1461,11 +1848,44 @@ pub(super) fn classify_conversational_kind(prompt: &str) -> ConversationalKind {
     }
 
     const THANKS_OR_ACK: &[&str] = &[
-        "고마워", "고마워요", "고맙습니다", "감사해", "감사해요", "감사합니다", "땡큐",
-        "오케이", "알겠어", "알겠어요", "알겠습니다", "네", "응", "ㅇㅇ", "좋아", "좋아요",
-        "좋습니다", "수고", "수고해", "수고했어", "수고하세요", "잘가", "바이", "잘자",
-        "다음에 봐", "thanks", "thank you", "thx", "ty", "ok", "okay", "got it", "great",
-        "cool", "nice", "bye", "goodbye", "see you",
+        "고마워",
+        "고마워요",
+        "고맙습니다",
+        "감사해",
+        "감사해요",
+        "감사합니다",
+        "땡큐",
+        "오케이",
+        "알겠어",
+        "알겠어요",
+        "알겠습니다",
+        "네",
+        "응",
+        "ㅇㅇ",
+        "좋아",
+        "좋아요",
+        "좋습니다",
+        "수고",
+        "수고해",
+        "수고했어",
+        "수고하세요",
+        "잘가",
+        "바이",
+        "잘자",
+        "다음에 봐",
+        "thanks",
+        "thank you",
+        "thx",
+        "ty",
+        "ok",
+        "okay",
+        "got it",
+        "great",
+        "cool",
+        "nice",
+        "bye",
+        "goodbye",
+        "see you",
     ];
     if !is_multi_clause
         && char_count <= 24
@@ -1477,19 +1897,48 @@ pub(super) fn classify_conversational_kind(prompt: &str) -> ConversationalKind {
     }
 
     const USER_IDENTITY_PATTERNS: &[&str] = &[
-        "내가 누구", "나는 누구", "난 누구", "나 누구", "내 이름", "내가 누군",
-        "나를 알아", "날 알아", "나 알아", "who am i", "what is my name",
-        "do you know who i am", "do you know me",
+        "내가 누구",
+        "나는 누구",
+        "난 누구",
+        "나 누구",
+        "내 이름",
+        "내가 누군",
+        "나를 알아",
+        "날 알아",
+        "나 알아",
+        "who am i",
+        "what is my name",
+        "do you know who i am",
+        "do you know me",
     ];
     if USER_IDENTITY_PATTERNS.iter().any(|p| cleaned.contains(p)) {
         return ConversationalKind::UserIdentity;
     }
 
     const IDENTITY_PATTERNS: &[&str] = &[
-        "너 누구", "넌 누구", "누구야", "누구니", "누구세요", "이름이 뭐", "자기소개",
-        "소개해", "뭐 할 수 있", "무엇을 할 수 있", "뭘 할 수 있", "할 수 있는 일",
-        "할 수 있는 것", "어떻게 쓰", "어떻게 사용", "사용법", "도움말", "who are you",
-        "what are you", "your name", "what can you do", "help me", "how do i use",
+        "너 누구",
+        "넌 누구",
+        "누구야",
+        "누구니",
+        "누구세요",
+        "이름이 뭐",
+        "자기소개",
+        "소개해",
+        "뭐 할 수 있",
+        "무엇을 할 수 있",
+        "뭘 할 수 있",
+        "할 수 있는 일",
+        "할 수 있는 것",
+        "어떻게 쓰",
+        "어떻게 사용",
+        "사용법",
+        "도움말",
+        "who are you",
+        "what are you",
+        "your name",
+        "what can you do",
+        "help me",
+        "how do i use",
     ];
     if IDENTITY_PATTERNS.iter().any(|p| cleaned.contains(p)) {
         return ConversationalKind::IdentityOrCapability;
@@ -1502,152 +1951,4 @@ pub(super) fn classify_conversational_kind(prompt: &str) -> ConversationalKind {
 
     ConversationalKind::GeneralOpenEnded
 }
-
-pub(super) fn build_conversational_reply(
-    req: &ParsedStreamRequest,
-    kind: ConversationalKind,
-    history_turns: usize,
-) -> (String, Vec<Value>, Option<Value>, Vec<String>, &'static str) {
-    let english = is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
-    let followups = if english {
-        vec![
-            "/risks Summarize active incidents and top risks".to_string(),
-            "/ontology Inspect observed resource topology".to_string(),
-            "/approvals Check pending approvals and safeguards".to_string(),
-        ]
-    } else {
-        vec![
-            "/risks 현재 진행 중인 인시던트와 우선 리스크 요약해 줘".to_string(),
-            "/ontology 관측 중인 리소스 분포와 연결 관계 알려줘".to_string(),
-            "/approvals 승인 대기 항목과 7대 안전장치 확인해 줘".to_string(),
-        ]
-    };
-
-    let answer = match kind {
-        ConversationalKind::Greeting => {
-            if english {
-                if history_turns > 0 {
-                    "Hello again! I'm **Bragi**, your FDAI operations assistant. What would you like to check next: active incidents, resource topology, pending approvals, or recent audit records?".to_string()
-                } else {
-                    "Hello! I'm **Bragi**, the FDAI operational assistant.\n\nFeel free to ask me naturally about your environment, or try a quick command:\n- `/risks`: Active incidents and top operational risks\n- `/approvals`: Pending human approvals and the 7 safeguards\n- `/ontology`: Observed resources and dependency lineage\n- `/trace`: Recent audit ledger and policy activity\n\nWhat can I help you look into today?".to_string()
-                }
-            } else if history_turns > 0 {
-                "안녕하세요! 계속 이어서 도와드릴게요. 현재 진행 중인 인시던트, 리소스 연결 관계, 승인 대기 항목, 최근 감사 기록 중 어떤 내용을 먼저 살펴볼까요?".to_string()
-            } else {
-                "안녕하세요! FDAI 운영 어시스턴트 **Bragi**입니다.\n\n운영 현황이나 궁금한 점을 편하게 말씀해 주세요. 바로 확인하실 수 있는 대표 질문은 다음과 같습니다:\n- `/risks`: 진행 중인 인시던트와 우선 대응 리스크 요약\n- `/approvals`: 승인 대기 항목과 7대 안전장치 상태 점검\n- `/ontology`: 관측 중인 리소스 분포와 연결 계통 조회\n- `/trace`: 최근 운영 이력 활동과 운영 규칙 확인\n\n무엇부터 살펴볼까요?".to_string()
-            }
-        }
-        ConversationalKind::ThanksOrAck => {
-            if english {
-                "You're welcome! Let me know anytime if you want to inspect incidents, resource relationships, approvals, or audit history.".to_string()
-            } else {
-                "네, 도움이 되어 다행입니다! 추가로 점검할 리소스나 인시던트, 감사 기록이 있으면 언제든 편하게 물어봐 주세요.".to_string()
-            }
-        }
-        ConversationalKind::IdentityOrCapability => {
-            if english {
-                "I'm **Bragi**, FDAI's read-only operational explanation assistant.\n\nI can help you inspect live observed resources and topology (`/ontology`), summarize active incidents and risks (`/risks`), check pending approval requests and the 7 safeguards (`/approvals`), and trace audit ledger events (`/trace`). I never mutate infrastructure directly from chat; any change goes through the approval queue (`/operations/hil-queue`).".to_string()
-            } else {
-                "저는 FDAI 자율 운영 제어 평면의 조회 전용 어시스턴트 **Bragi**입니다.\n\n- **리소스 · 계통 조회** (`/ontology`): 실측 온톨로지 리소스와 연결 관계(IQL) 확인\n- **리스크 · 인시던트 요약** (`/risks`): 진행 중인 인시던트와 우선 대응 항목 정리\n- **승인 · 안전장치 확인** (`/approvals`): 7대 안전장치 검증 상태와 승인 대기열 안내\n- **감사 · 실행 추적** (`/trace`): 2단계 운영 이력과 발동된 운영 규칙 요약\n\n채팅에서는 인프라를 직접 변경하지 않으며, 모든 변경은 승인 대기열(`/operations/hil-queue`)의 명시적 승인을 통해서만 실행됩니다.".to_string()
-            }
-        }
-        ConversationalKind::UserIdentity => {
-            if english {
-                "For privacy and least-privilege boundaries, AI Chat does not read, store, or guess your personal identity, email, private notes, or cross-session personal memory.\n\nYou are connected to the FDAI Operations Console as an active **operator session** (with access scoped to this session's conversation history only). To inspect your signed-in account, role bindings, and permissions, open **Settings > Users & Access (`/settings/iam`)**.\n\nAsk me anytime if you'd like to check active incidents, observed resources, pending approvals, or audit history!".to_string()
-            } else {
-                "채팅 세션은 최소 권한·프라이버시 경계에 따라 사용자님의 개인 이름, 이메일, 팀원 명단, 개인 메모나 이전 세션의 사적인 기억을 임의로 읽거나 추측하지 않습니다.\n\n현재 FDAI 운영 콘솔에 연결된 **운영자 세션**으로 대화 중이며(현재 세션 내 대화 문맥만 참조), 로그인된 계정·역할·권한 정보는 **설정 > 사용자 · 권한 (`/settings/iam`)** 화면에서 직접 확인하실 수 있습니다.\n\n진행 중인 인시던트, 리소스 현황, 승인 대기 항목이나 궁금한 점이 있으면 편하게 말씀해 주세요!".to_string()
-            }
-        }
-        ConversationalKind::PingOrTest => {
-            if english {
-                "Loud and clear! Bragi chat is responsive and ready. Ask me anything about your operational posture whenever you're ready.".to_string()
-            } else {
-                "잘 들리고 있습니다! Bragi 채팅 응답 채널이 정상 동작 중입니다. 점검하고 싶은 운영 현황이나 질문을 입력해 주세요.".to_string()
-            }
-        }
-        ConversationalKind::GeneralOpenEnded | ConversationalKind::Operational => {
-            let preview: String = req.prompt.trim().chars().take(60).collect();
-            if english {
-                format!(
-                    "I received your message (\"{preview}\").\n\nRight now Console v4 is running in **local operational ledger mode** without an active upstream conversational AI model (`operator-service` LLM), so open-ended general Q&A isn't available in this standalone mode. I can still answer live operational questions about your observed resources, incidents, approvals, policies, and audit records right away!"
-                )
-            } else {
-                format!(
-                    "말씀하신 내용(\"{preview}\")을 확인했습니다.\n\n현재 Console v4는 상위 AI 대화 모델(`operator-service` LLM) 없이 **로컬 운영 원장 조회 모드**로 단독 실행 중이라, 일반적인 자유 주제 대화에는 직접 답하기 어렵습니다.\n\n대신 현재 연결된 실측 운영 데이터를 바탕으로 인시던트, 리소스 연결 관계, 승인 대기, 운영 이력 질문에는 바로 답변해 드릴 수 있습니다. 아래 추천 질문을 눌러보시거나 운영 관련 질문을 입력해 주세요."
-                )
-            }
-        }
-    };
-
-    let topic = if matches!(kind, ConversationalKind::GeneralOpenEnded) {
-        "general_chat"
-    } else {
-        "chitchat"
-    };
-    (answer, Vec::new(), None, followups, topic)
-}
-
-pub(super) fn intent_label_for_topic(topic: &str) -> &'static str {
-    match topic {
-        "chitchat" => "일반 대화 · 인사",
-        "general_chat" => "일반 대화 · 안내",
-        "help" => "명령 및 사용 안내",
-        "resource_groups" => "리소스 그룹 목록 · 분포 조회",
-        "inventory_types" => "리소스 유형 · 리전별 인벤토리 집계",
-        "resource_states" => "리소스 운영 · 전원 · 장애 상태 점검",
-        "recent_changes" => "최근 24시간 변경 · 데이터 신선도 조회",
-        "governance_rag" => "거버넌스 문서 · RAG 근거 검색",
-        "security" => "보안 · 컴플라이언스 포스처 점검",
-        "iam_identity" => "구독 RBAC · 사용자 주체 현황 및 미관측 경계",
-        "risks" => "리스크 · 인시던트 우선순위 분석",
-        "hil" => "승인 요청 · 7대 안전장치 검증",
-        "rules" => "운영 규칙 · 정책 준수 평가",
-        "trace" => "운영 이력 · 실행 추적 조회",
-        "live_monitor" => "실시간 모니터링 · 관측 소스 헬스 요약",
-        "telemetry_unavailable" => "미수집 실시간 지표 경계 진단",
-        "unavailable" => "미수집 지표 진단",
-        "policy_blocked" => "조회 전용 경계 차단",
-        _ => "온톨로지 리소스 · 계통 분석",
-    }
-}
-
-pub(super) fn iql_quote_literal(raw: &str) -> String {
-    let escaped = raw.replace('\\', "\\\\").replace('\'', "\\'");
-    format!("'{escaped}'")
-}
-
-pub(super) fn derive_ontology_iql(q: &crate::repos::chat::ChatExecutedQuery, ev: &ChatDbEvidence) -> String {
-    if q.stage == "ontology_links" {
-        if !ev.matched_resources.is_empty() {
-            let ids: Vec<String> = ev
-                .matched_resources
-                .iter()
-                .take(5)
-                .map(|r| iql_quote_literal(&r.id))
-                .collect();
-            let in_list = ids.join(", ");
-            return format!(
-                "ontology_link\n| where from_id in ({in_list}) or to_id in ({in_list})\n| sort created_at desc\n| limit 8"
-            );
-        }
-        return "ontology_link\n| sort created_at desc\n| limit 6".to_string();
-    }
-    if ev.keywords.is_empty() {
-        "ontology_resource\n| where object_type == 'Resource'\n| sort updated_at desc\n| limit 6"
-            .to_string()
-    } else {
-        let conds: Vec<String> = ev
-            .keywords
-            .iter()
-            .take(4)
-            .map(|kw| {
-                let lit = iql_quote_literal(kw);
-                format!("(name ~ {lit} or object_type ~ {lit} or id ~ {lit})")
-            })
-            .collect();
-        format!(
-            "ontology_resource\n| where {}\n| sort updated_at desc\n| limit 6",
-            conds.join(" or ")
-        )
-    }
-}
+include!("part4_friendly_safe_summary_fallba_tail.rs");

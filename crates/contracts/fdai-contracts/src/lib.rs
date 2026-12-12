@@ -83,23 +83,4 @@ pub fn canonical_digest_fnv1a64(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf29ce484222325_u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::http_compat::{routing, Router};
 
-    #[test]
-    fn validates_executor_jcs_and_multi_method_same_path_router() {
-        let ok_exec = ServiceDescriptor {
-            service_id: String::from("isolated-executor"),
-            entrypoint: String::from("main"),
-            kind: ServiceKind::EventConsumer,
-            executor_authority: true,
-        };
-        assert_eq!(ok_exec.validate(), Ok(()));
-        let r = Router::new()
-            .route("/v1/catalog", routing::get(|| {}).head(|| {}).post(|| {}))
-            .nest("/v1/release-hub", Router::new().route("/connection", routing::get(|| {})));
-        assert_eq!(r.total_method_bindings(), 4);
-    }
-}

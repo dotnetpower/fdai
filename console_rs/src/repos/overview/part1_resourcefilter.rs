@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 #[derive(Debug, Clone, Default)]
 pub struct ResourceFilter<'a> {
     pub subscription: &'a str,
@@ -353,9 +352,9 @@ pub fn resource_type_label_ko(raw: &str) -> String {
         "resource-group" => "리소스 그룹".to_string(),
         "kubernetes-cluster" => "Kubernetes 클러스터".to_string(),
         "kubernetes-node-pool" => "AKS 노드 풀".to_string(),
-        "compute.vm-scale-set"
-        | "vm-scale-set"
-        | "microsoft.compute/virtualmachinescalesets" => "가상 머신 확장 집합".to_string(),
+        "compute.vm-scale-set" | "vm-scale-set" | "microsoft.compute/virtualmachinescalesets" => {
+            "가상 머신 확장 집합".to_string()
+        }
         "compute.vm"
         | "virtual-machine"
         | "virtualmachine"
@@ -395,9 +394,15 @@ pub fn resource_type_label_ko(raw: &str) -> String {
         "managed-identity" => "관리 ID".to_string(),
         "authorization.role-assignment" => "역할 할당".to_string(),
         "log-workspace" | "observability.log-workspace" => "로그 분석 작업 영역".to_string(),
-        "application-insights" | "observability.application-insights" => "앱 성능 모니터링".to_string(),
-        "data-collection-rule" | "observability.data-collection-rule" => "데이터 수집 규칙".to_string(),
-        "anomaly-alert-rule" | "action-group" | "observability.action-group" => "알림 작업 그룹".to_string(),
+        "application-insights" | "observability.application-insights" => {
+            "앱 성능 모니터링".to_string()
+        }
+        "data-collection-rule" | "observability.data-collection-rule" => {
+            "데이터 수집 규칙".to_string()
+        }
+        "anomaly-alert-rule" | "action-group" | "observability.action-group" => {
+            "알림 작업 그룹".to_string()
+        }
         "rule" => "운영 규칙".to_string(),
         "policyartifact" => "정책 규칙".to_string(),
         "actiontype" => "운영 조치 유형".to_string(),
@@ -420,7 +425,11 @@ pub fn resource_type_label_ko(raw: &str) -> String {
 /// Maps canonical FDAI `resource_type`, Azure `provider_type`, and ontology `object_type`
 /// to an exact, verified `/azure-icons/*.svg` asset path without substring collisions.
 #[must_use]
-pub fn resource_icon_for(resource_type: &str, provider_type: &str, object_type: &str) -> &'static str {
+pub fn resource_icon_for(
+    resource_type: &str,
+    provider_type: &str,
+    object_type: &str,
+) -> &'static str {
     let rt = resource_type.trim().to_ascii_lowercase();
     let pt = provider_type.trim().to_ascii_lowercase();
     let ot = object_type.trim().to_ascii_lowercase();
@@ -431,7 +440,9 @@ pub fn resource_icon_for(resource_type: &str, provider_type: &str, object_type: 
         "resource-group" => return "/azure-icons/resource-groups.svg",
         "authorization.role-assignment" => return "/azure-icons/users.svg",
         "managed-identity" => return "/azure-icons/managed-identity.svg",
-        "kubernetes-cluster" | "kubernetes-node-pool" => return "/azure-icons/kubernetes-services.svg",
+        "kubernetes-cluster" | "kubernetes-node-pool" => {
+            return "/azure-icons/kubernetes-services.svg"
+        }
         "container-registry" => return "/azure-icons/container-registry.svg",
         "compute.container-app"
         | "compute.container-app-job"
@@ -490,23 +501,44 @@ pub fn resource_icon_for(resource_type: &str, provider_type: &str, object_type: 
     let combined = format!("{pt} {rt}");
     if combined.contains("microsoft.resources/subscriptions") {
         "/azure-icons/subscriptions.svg"
-    } else if combined.contains("microsoft.resources/resourcegroups") || combined.contains("resource-group") {
+    } else if combined.contains("microsoft.resources/resourcegroups")
+        || combined.contains("resource-group")
+    {
         "/azure-icons/resource-groups.svg"
-    } else if combined.contains("microsoft.authorization/roleassignments") || combined.contains("role-assignment") {
+    } else if combined.contains("microsoft.authorization/roleassignments")
+        || combined.contains("role-assignment")
+    {
         "/azure-icons/users.svg"
-    } else if combined.contains("microsoft.managedidentity") || combined.contains("managed-identity") {
+    } else if combined.contains("microsoft.managedidentity")
+        || combined.contains("managed-identity")
+    {
         "/azure-icons/managed-identity.svg"
-    } else if combined.contains("microsoft.containerservice") || combined.contains("kubernetes") || combined.contains("managedcluster") {
+    } else if combined.contains("microsoft.containerservice")
+        || combined.contains("kubernetes")
+        || combined.contains("managedcluster")
+    {
         "/azure-icons/kubernetes-services.svg"
-    } else if combined.contains("microsoft.containerregistry") || combined.contains("container-registry") {
+    } else if combined.contains("microsoft.containerregistry")
+        || combined.contains("container-registry")
+    {
         "/azure-icons/container-registry.svg"
-    } else if combined.contains("microsoft.app/agents") || combined.contains("accounts/projects") || combined.contains("ai-foundry") {
+    } else if combined.contains("microsoft.app/agents")
+        || combined.contains("accounts/projects")
+        || combined.contains("ai-foundry")
+    {
         "/azure-icons/ai-foundry.svg"
-    } else if combined.contains("microsoft.app/") || combined.contains("container-app") || combined.contains("containerapp") {
+    } else if combined.contains("microsoft.app/")
+        || combined.contains("container-app")
+        || combined.contains("containerapp")
+    {
         "/azure-icons/container-apps.svg"
-    } else if combined.contains("virtualmachinescal") || combined.contains("vm-scale-set") || combined.contains("vmss") {
+    } else if combined.contains("virtualmachinescal")
+        || combined.contains("vm-scale-set")
+        || combined.contains("vmss")
+    {
         "/azure-icons/vm-scale-sets.svg"
-    } else if combined.contains("microsoft.compute/snapshots") || combined.contains("disk-snapshot") {
+    } else if combined.contains("microsoft.compute/snapshots") || combined.contains("disk-snapshot")
+    {
         "/azure-icons/disk-snapshots.svg"
     } else if combined.contains("microsoft.compute/disks") {
         "/azure-icons/disks.svg"
@@ -516,7 +548,9 @@ pub fn resource_icon_for(resource_type: &str, provider_type: &str, object_type: 
         "/azure-icons/postgresql.svg"
     } else if combined.contains("microsoft.dbformysql") || combined.contains("mysql") {
         "/azure-icons/mysql-server.svg"
-    } else if combined.contains("microsoft.sql/servers/databases") || combined.contains("microsoft.sql/managedinstances") {
+    } else if combined.contains("microsoft.sql/servers/databases")
+        || combined.contains("microsoft.sql/managedinstances")
+    {
         "/azure-icons/sql-database.svg"
     } else if combined.contains("microsoft.sql/servers") {
         "/azure-icons/sql-server.svg"
@@ -526,24 +560,36 @@ pub fn resource_icon_for(resource_type: &str, provider_type: &str, object_type: 
         "/azure-icons/cache-redis.svg"
     } else if combined.contains("microsoft.keyvault") || combined.contains("key-vault") {
         "/azure-icons/key-vault.svg"
-    } else if combined.contains("microsoft.network/networksecuritygroups") || combined.contains("nsg") {
+    } else if combined.contains("microsoft.network/networksecuritygroups")
+        || combined.contains("nsg")
+    {
         "/azure-icons/network-security-group.svg"
     } else if combined.contains("microsoft.network/firewallpolicies")
         || combined.contains("wafpolic")
         || combined.contains("ddosprotection")
     {
         "/azure-icons/waf-policy.svg"
-    } else if combined.contains("microsoft.network/azurefirewalls") || combined.contains("firewall") {
+    } else if combined.contains("microsoft.network/azurefirewalls") || combined.contains("firewall")
+    {
         "/azure-icons/firewall.svg"
     } else if combined.contains("microsoft.network/dnsresolvers") {
         "/azure-icons/dns-private-resolver.svg"
-    } else if combined.contains("privatednszone") || combined.contains("dnszone") || combined.contains("domainregistration") {
+    } else if combined.contains("privatednszone")
+        || combined.contains("dnszone")
+        || combined.contains("domainregistration")
+    {
         "/azure-icons/dns-zones.svg"
-    } else if combined.contains("microsoft.network/privateendpoints") || combined.contains("private-endpoint") {
+    } else if combined.contains("microsoft.network/privateendpoints")
+        || combined.contains("private-endpoint")
+    {
         "/azure-icons/private-endpoint.svg"
-    } else if combined.contains("microsoft.network/publicipaddresses") || combined.contains("public-ip") {
+    } else if combined.contains("microsoft.network/publicipaddresses")
+        || combined.contains("public-ip")
+    {
         "/azure-icons/public-ip.svg"
-    } else if combined.contains("microsoft.network/virtualnetworks/subnets") || combined.contains("subnet") {
+    } else if combined.contains("microsoft.network/virtualnetworks/subnets")
+        || combined.contains("subnet")
+    {
         "/azure-icons/subnet.svg"
     } else if combined.contains("microsoft.network/virtualnetworkgateways")
         || combined.contains("vpngateway")
@@ -558,15 +604,21 @@ pub fn resource_icon_for(resource_type: &str, provider_type: &str, object_type: 
         "/azure-icons/virtual-wan.svg"
     } else if combined.contains("microsoft.network/virtualnetworks") {
         "/azure-icons/virtual-network.svg"
-    } else if combined.contains("microsoft.network/natgateways") || combined.contains("nat-gateway") {
+    } else if combined.contains("microsoft.network/natgateways") || combined.contains("nat-gateway")
+    {
         "/azure-icons/nat.svg"
-    } else if combined.contains("microsoft.network/loadbalancers") || combined.contains("load-balancer") {
+    } else if combined.contains("microsoft.network/loadbalancers")
+        || combined.contains("load-balancer")
+    {
         "/azure-icons/load-balancer.svg"
     } else if combined.contains("microsoft.network/bastionhosts") || combined.contains("bastion") {
         "/azure-icons/bastion.svg"
-    } else if combined.contains("microsoft.network/routetables") || combined.contains("route-table") {
+    } else if combined.contains("microsoft.network/routetables") || combined.contains("route-table")
+    {
         "/azure-icons/route-table.svg"
-    } else if combined.contains("microsoft.network/networkinterfaces") || combined.contains("network.interface") {
+    } else if combined.contains("microsoft.network/networkinterfaces")
+        || combined.contains("network.interface")
+    {
         "/azure-icons/network-interface.svg"
     } else if combined.contains("microsoft.network/applicationgateways") {
         "/azure-icons/application-gateway.svg"
@@ -588,13 +640,17 @@ pub fn resource_icon_for(resource_type: &str, provider_type: &str, object_type: 
         "/azure-icons/logic-apps.svg"
     } else if combined.contains("microsoft.storage") || combined.contains("netapp") {
         "/azure-icons/storage-account.svg"
-    } else if combined.contains("microsoft.cognitiveservices") || combined.contains("machinelearningservices") {
+    } else if combined.contains("microsoft.cognitiveservices")
+        || combined.contains("machinelearningservices")
+    {
         "/azure-icons/azure-openai.svg"
     } else if combined.contains("microsoft.communication") {
         "/azure-icons/communication-services.svg"
     } else if combined.contains("microsoft.dashboard/grafana") {
         "/azure-icons/managed-grafana.svg"
-    } else if combined.contains("datacollectionrules") || combined.contains("datacollectionendpoints") {
+    } else if combined.contains("datacollectionrules")
+        || combined.contains("datacollectionendpoints")
+    {
         "/azure-icons/data-collection-rules.svg"
     } else if combined.contains("alertsmanagement")
         || combined.contains("actiongroups")
@@ -631,7 +687,11 @@ pub fn resource_icon_for(resource_type: &str, provider_type: &str, object_type: 
     }
 }
 
-pub(super) fn resource_category_for(resource_type: &str, provider_type: &str, object_type: &str) -> &'static str {
+pub(super) fn resource_category_for(
+    resource_type: &str,
+    provider_type: &str,
+    object_type: &str,
+) -> &'static str {
     let low = format!(
         "{} {} {}",
         resource_type.to_ascii_lowercase(),
@@ -647,22 +707,37 @@ pub(super) fn resource_category_for(resource_type: &str, provider_type: &str, ob
             || low.contains("vmss"))
     {
         "vm"
-    } else if low.contains("kubernetes") || low.contains("managedcluster") || low.contains("aks")
+    } else if low.contains("kubernetes")
+        || low.contains("managedcluster")
+        || low.contains("aks")
         || low.contains("container")
     {
         "aks"
-    } else if low.contains("postgres") || low.contains("redis") || low.contains("sql")
-        || low.contains("database") || low.contains("cosmos")
+    } else if low.contains("postgres")
+        || low.contains("redis")
+        || low.contains("sql")
+        || low.contains("database")
+        || low.contains("cosmos")
     {
         "db"
-    } else if low.contains("network") || low.contains("nsg") || low.contains("vnet")
-        || low.contains("subnet") || low.contains("dns") || low.contains("gateway")
-        || low.contains("public-ip") || low.contains("private-endpoint")
+    } else if low.contains("network")
+        || low.contains("nsg")
+        || low.contains("vnet")
+        || low.contains("subnet")
+        || low.contains("dns")
+        || low.contains("gateway")
+        || low.contains("public-ip")
+        || low.contains("private-endpoint")
     {
         "network"
-    } else if low.contains("keyvault") || low.contains("key-vault") || low.contains("identity")
-        || low.contains("authorization") || low.contains("role") || low.contains("policy")
-        || low.contains("frameworkcontrol") || low.contains("security")
+    } else if low.contains("keyvault")
+        || low.contains("key-vault")
+        || low.contains("identity")
+        || low.contains("authorization")
+        || low.contains("role")
+        || low.contains("policy")
+        || low.contains("frameworkcontrol")
+        || low.contains("security")
     {
         "security"
     } else if low.contains("storage") || low.contains("disk") {
@@ -745,16 +820,14 @@ pub fn classify_resource_status(
         ("stopped", "중지됨", "tone-neutral")
     } else if matches!(
         ps.as_str(),
+        "noncompliant" | "violated" | "exposed" | "quarantined" | "alert"
+    ) {
+        ("sec", "보안 이상", "tone-sec")
+    } else if matches!(
+        ps.as_str(),
         "succeeded" | "running" | "active" | "enabled" | "ready"
     ) {
         ("live", "정상 관측", "tone-live")
-    } else if rt.contains("nsg")
-        || rt.contains("vault")
-        || rt.contains("role-assignment")
-        || rt.contains("managed-identity")
-        || object_type.eq_ignore_ascii_case("PolicyArtifact")
-    {
-        ("sec", "보안 관측", "tone-sec")
     } else if object_type.eq_ignore_ascii_case("Resource") && ps.is_empty() {
         if is_stateless_arm_resource_type(&rt) {
             ("live", "정상 관측", "tone-live")
@@ -762,7 +835,7 @@ pub fn classify_resource_status(
             ("neutral", "상태 미수집", "tone-neutral")
         }
     } else {
-        ("live", "카탈로그 관측", "tone-live")
+        ("live", "정상 관측", "tone-live")
     }
 }
 
@@ -776,14 +849,24 @@ pub fn build_resource_where_sql(filter: &ResourceFilter<'_>) -> String {
     if !sub.is_empty() && !sub.eq_ignore_ascii_case("all") {
         let q_exact = pg_quote_literal(sub);
         let q_like = quote_like_contains(sub);
+        let scope_hash = subscription_scope_hash(sub);
+        let q_scope_exact = pg_quote_literal(&scope_hash);
+        let q_scope_like = quote_like_contains(&scope_hash);
         clauses.push(format!(
-            "(COALESCE(properties->'properties'->>'subscriptionId', '') = {q_exact} \
+            "(COALESCE(properties->>'subscription_id', '') = {q_exact} \
+             OR COALESCE(properties->'properties'->>'subscriptionId', '') = {q_exact} \
+             OR id = {q_scope_exact} \
+             OR id ILIKE {q_scope_like} ESCAPE '\\' \
              OR COALESCE(properties->'properties'->>'resourceGroup', '') ILIKE {q_like} ESCAPE '\\' \
              OR id ILIKE {q_like} ESCAPE '\\')"
         ));
     }
 
-    if let Some(rg) = filter.resource_group.map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all")) {
+    if let Some(rg) = filter
+        .resource_group
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
+    {
         let q_exact = pg_quote_literal(rg);
         let q_like = quote_like_contains(rg);
         clauses.push(format!(
@@ -794,11 +877,19 @@ pub fn build_resource_where_sql(filter: &ResourceFilter<'_>) -> String {
         ));
     }
 
-    if let Some(env_val) = filter.env.map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all")) {
+    if let Some(env_val) = filter
+        .env
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
+    {
         clauses.push(resource_env_clause(env_val));
     }
 
-    if let Some(tag_val) = filter.tag.map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all")) {
+    if let Some(tag_val) = filter
+        .tag
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
+    {
         clauses.push(resource_tag_clause(tag_val));
     }
 
@@ -812,12 +903,7 @@ pub fn build_resource_where_sql(filter: &ResourceFilter<'_>) -> String {
         let eff_state = effective_resource_state_sql();
         let stateless_ok = stateless_arm_collected_sql();
         let sec_cond = format!(
-            "({eff_state} NOT IN ('succeeded', 'running', 'active', 'enabled', 'ready', 'failed', 'degraded', 'unhealthy', 'stopped', 'deallocated', 'disabled') \
-             AND (COALESCE(properties->>'type', '') ILIKE '%nsg%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%vault%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%role-assignment%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%managed-identity%' \
-             OR object_type = 'PolicyArtifact'))"
+            "({eff_state} IN ('noncompliant', 'violated', 'exposed', 'quarantined', 'alert'))"
         );
         match status.to_ascii_lowercase().as_str() {
             "sre" | "failed" | "degraded" | "unhealthy" => clauses.push(format!(
@@ -830,12 +916,12 @@ pub fn build_resource_where_sql(filter: &ResourceFilter<'_>) -> String {
             "neutral" | "uncollected" | "unobserved" | "delayed" => clauses.push(format!(
                 "(object_type = 'Resource' \
                  AND {eff_state} = '' \
-                 AND NOT {stateless_ok} \
-                 AND NOT {sec_cond})"
+                 AND NOT {stateless_ok})"
             )),
             "live" | "healthy" | "succeeded" => clauses.push(format!(
                 "({eff_state} IN ('succeeded', 'running', 'active', 'enabled', 'ready') \
-                 OR (NOT {sec_cond} AND ({stateless_ok} OR (object_type <> 'Resource' AND object_type <> 'PolicyArtifact'))))"
+                 OR ({eff_state} = '' AND {stateless_ok}) \
+                 OR ({eff_state} NOT IN ('', 'failed', 'degraded', 'unhealthy', 'stopped', 'deallocated', 'disabled', 'noncompliant', 'violated', 'exposed', 'quarantined', 'alert')))"
             )),
             _ => {}
         }
@@ -882,7 +968,10 @@ pub(crate) fn expand_resource_search_aliases(raw: &str) -> Vec<String> {
     let mut terms = vec![trimmed.to_string()];
     let low = trimmed.to_lowercase();
     const KO_ALIASES: &[(&str, &[&str])] = &[
-        ("가상머신", &["virtualmachine", "virtual-machine", "compute.vm", "vm"]),
+        (
+            "가상머신",
+            &["virtualmachine", "virtual-machine", "compute.vm", "vm"],
+        ),
         ("쿠버네티스", &["kubernetes", "aks", "managedclusters"]),
         ("키볼트", &["keyvault", "key-vault", "vault"]),
         ("스토리지", &["storage", "object-storage", "blob"]),
@@ -1150,6 +1239,15 @@ pub(crate) fn resource_freetext_clause(q: &str) -> String {
     )
 }
 
+pub(crate) fn subscription_scope_hash(raw: &str) -> String {
+    let norm = raw.trim().to_ascii_lowercase();
+    if norm.starts_with("scope-") && norm.len() > 6 {
+        return norm;
+    }
+    let hex = crate::domains::agent_gateway::sha256_hex(&norm);
+    format!("scope-{}", hex.get(..16).unwrap_or(&hex))
+}
+
 pub(crate) fn parse_structured_search_token(raw_tok: &str) -> Option<String> {
     let (prefix, val) = raw_tok.split_once(':')?;
     let val = val.trim();
@@ -1168,8 +1266,14 @@ pub(crate) fn parse_structured_search_token(raw_tok: &str) -> Option<String> {
         }
         "sub" | "subscription" => {
             let pat = quote_like_contains(val);
+            let scope_hash = subscription_scope_hash(val);
+            let scope_exact = pg_quote_literal(&scope_hash);
+            let scope_pat = quote_like_contains(&scope_hash);
             Some(format!(
-                "(COALESCE(properties->'properties'->>'subscriptionId', '') ILIKE {pat} ESCAPE '\\' \
+                "(COALESCE(properties->>'subscription_id', '') ILIKE {pat} ESCAPE '\\' \
+                 OR COALESCE(properties->'properties'->>'subscriptionId', '') ILIKE {pat} ESCAPE '\\' \
+                 OR id = {scope_exact} \
+                 OR id ILIKE {scope_pat} ESCAPE '\\' \
                  OR id ILIKE {pat} ESCAPE '\\')"
             ))
         }
@@ -1197,8 +1301,11 @@ pub(crate) fn parse_structured_search_token(raw_tok: &str) -> Option<String> {
 
 pub(super) fn classify_rule_vertical(rule_ref: &str) -> &'static str {
     let low = rule_ref.to_ascii_lowercase();
-    if low.contains("cost") || low.contains("finops") || low.contains("budget")
-        || low.contains("idle") || low.contains("cost-center")
+    if low.contains("cost")
+        || low.contains("finops")
+        || low.contains("budget")
+        || low.contains("idle")
+        || low.contains("cost-center")
     {
         "cost-governance"
     } else if low.contains("identity")
@@ -1309,15 +1416,20 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
              ) sub ORDER BY prio ASC, ts DESC LIMIT 1"
         ),
         db.query_single_readonly(
-            "SELECT COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''), split_part(id, '/', 3)) AS sub_key, \
-             count(*) \
+            "SELECT COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''), CASE WHEN id LIKE 'scope-%' THEN split_part(id, '/', 1) WHEN id LIKE '/subscriptions/%' THEN split_part(id, '/', 3) ELSE '' END) AS sub_key, \
+             count(*), \
+             COALESCE(NULLIF(MAX(CASE WHEN LOWER(COALESCE(properties->>'type','')) = 'subscription' THEN COALESCE(properties->>'name','') END), ''), '') \
              FROM ontology_resource WHERE object_type = 'Resource' \
              GROUP BY 1 ORDER BY 2 DESC LIMIT 20"
         ),
     );
 
     let (Ok(a), Ok(r), Ok(i)) = (audit, resources, incidents) else {
-        return db.not_measured("overview", "/api/v4/overview/summary", "postgres_unreachable");
+        return db.not_measured(
+            "overview",
+            "/api/v4/overview/summary",
+            "postgres_unreachable",
+        );
     };
 
     let ar = a.rows.first().map(Vec::as_slice).unwrap_or(&[]);
@@ -1339,14 +1451,19 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
                         return None;
                     }
                     let cnt = cell_i64(row, 1).unwrap_or(0);
+                    let display_name = cell_str(row, 2);
                     let prefix: String = trimmed.chars().take(8).collect();
-                    let masked = if trimmed.len() > 10 {
+                    let masked = if !display_name.is_empty() && display_name != trimmed {
+                        display_name.clone()
+                    } else if trimmed.len() > 10 {
                         format!("sub-{prefix}…")
                     } else {
                         trimmed.to_string()
                     };
                     Some(json!({
                         "id": trimmed,
+                        "name": if display_name.is_empty() { Value::Null } else { json!(display_name) },
+                        "scope_id": subscription_scope_hash(trimmed),
                         "label": format!("{masked} ({cnt}개 리소스)"),
                         "resource_count": cnt
                     }))

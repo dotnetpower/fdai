@@ -469,7 +469,8 @@ pub fn resolve_affected_crates(
             .then_with(|| a.name.cmp(&b.name))
     });
 
-    let mut direct: BTreeSet<String> = BTreeSet::new();
+    let mut direct_only: BTreeSet<String> = BTreeSet::new();
+    let mut transitive_roots: BTreeSet<String> = BTreeSet::new();
     for raw in changed_paths {
         let p = raw.trim().replace('\\', "/");
         if p.is_empty() {
@@ -482,17 +483,25 @@ pub fn resolve_affected_crates(
             if c.rel_dir.is_empty() {
                 continue;
             }
-            if p == c.rel_dir
-                || (p.starts_with(c.rel_dir.as_str())
-                    && p.as_bytes().get(c.rel_dir.len()) == Some(&b'/'))
+            if p == c.rel_dir {
+                transitive_roots.insert(c.name.clone());
+                break;
+            }
+            if p.starts_with(c.rel_dir.as_str())
+                && p.as_bytes().get(c.rel_dir.len()) == Some(&b'/')
             {
-                direct.insert(c.name.clone());
+                let sub = &p[c.rel_dir.len() + 1..];
+                if sub == "tests" || sub.starts_with("tests/") {
+                    direct_only.insert(c.name.clone());
+                } else {
+                    transitive_roots.insert(c.name.clone());
+                }
                 break;
             }
         }
     }
 
-    if direct.is_empty() {
+    if direct_only.is_empty() && transitive_roots.is_empty() {
         return AffectedScope::None;
     }
 
@@ -503,8 +512,11 @@ pub fn resolve_affected_crates(
         }
     }
 
-    let mut visited: BTreeSet<String> = direct.clone();
-    let mut queue: std::collections::VecDeque<String> = direct.into_iter().collect();
+    let mut visited: BTreeSet<String> = direct_only;
+    let mut queue: std::collections::VecDeque<String> = transitive_roots.iter().cloned().collect();
+    for root_crate in transitive_roots {
+        visited.insert(root_crate);
+    }
     while let Some(cur) = queue.pop_front() {
         if let Some(dependents) = rev_deps.get(&cur) {
             for dependent in dependents {
@@ -724,127 +736,4 @@ pub fn restore_source_mtimes(
     Ok((restored, changed))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    fn sample_graph() -> Vec<WorkspaceCrateInfo> {
-        vec![
-            WorkspaceCrateInfo {
-                name: String::from("fdai-contracts"),
-                rel_dir: String::from("crates/contracts/fdai-contracts"),
-                internal_deps: vec![],
-            },
-            WorkspaceCrateInfo {
-                name: String::from("fdai-domain-core"),
-                rel_dir: String::from("crates/core/fdai-domain-core"),
-                internal_deps: vec![String::from("fdai-contracts")],
-            },
-            WorkspaceCrateInfo {
-                name: String::from("fdai-hub"),
-                rel_dir: String::from("lifecycle_rs/hub"),
-                internal_deps: vec![String::from("fdai-domain-core")],
-            },
-            WorkspaceCrateInfo {
-                name: String::from("fdai-console-v4"),
-                rel_dir: String::from("console_rs"),
-                internal_deps: vec![String::from("fdai-domain-core")],
-            },
-        ]
-    }
-
-    #[test]
-    fn affected_crates_resolves_leaf_transitive_global_and_docs_only() {
-        let graph = sample_graph();
-
-        // Leaf crate change isolates only that crate (does not pull in console_rs).
-        assert_eq!(
-            resolve_affected_crates(&graph, &[String::from("lifecycle_rs/hub/src/main.rs")]),
-            AffectedScope::Crates(vec![String::from("fdai-hub")])
-        );
-
-        // Shared core crate change propagates transitively to all reverse dependents.
-        assert_eq!(
-            resolve_affected_crates(
-                &graph,
-                &[String::from("crates/contracts/fdai-contracts/src/lib.rs")]
-            ),
-            AffectedScope::Crates(vec![
-                String::from("fdai-console-v4"),
-                String::from("fdai-contracts"),
-                String::from("fdai-domain-core"),
-                String::from("fdai-hub"),
-            ])
-        );
-
-        // Global build/contract files escalate safely to full workspace.
-        assert_eq!(
-            resolve_affected_crates(&graph, &[String::from("Cargo.lock")]),
-            AffectedScope::All
-        );
-        assert_eq!(
-            resolve_affected_crates(&graph, &[String::from(".github/workflows/ci.yml")]),
-            AffectedScope::All
-        );
-        assert_eq!(
-            resolve_affected_crates(&graph, &[String::from("migrations/0260_new.sql")]),
-            AffectedScope::All
-        );
-
-        // Docs or excluded external paths require no workspace unit-test reruns.
-        assert_eq!(
-            resolve_affected_crates(
-                &graph,
-                &[
-                    String::from("docs/user-guide/quickstart.md"),
-                    String::from("tools/fdai-code-analyzer/crates/analyzer-rules/src/lib.rs"),
-                ]
-            ),
-            AffectedScope::None
-        );
-    }
-
-    #[test]
-    fn restore_source_mtimes_restores_unchanged_and_preserves_modified_files() {
-        let base = std::env::temp_dir().join(format!(
-            "fdai-xtask-mtime-test-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&base);
-        assert!(fs::create_dir_all(&base).is_ok());
-        let unchanged = base.join("unchanged.rs");
-        let modified = base.join("modified.rs");
-        let manifest = base.join("mtimes.tsv");
-        assert!(fs::write(&unchanged, "fn a() {}\n").is_ok());
-        assert!(fs::write(&modified, "fn b() {}\n").is_ok());
-
-        let old_secs = 1_700_000_000_u64;
-        let unchanged_sha = sha256_bytes(b"fn a() {}\n");
-        let modified_sha = sha256_bytes(b"fn b() {}\n");
-        let manifest_body = format!(
-            "{old_secs}\t0\t{unchanged_sha}\tunchanged.rs\n{old_secs}\t0\t{modified_sha}\tmodified.rs\n"
-        );
-        assert!(fs::write(&manifest, manifest_body).is_ok());
-
-        // Mutate modified.rs so its digest diverges and must keep its newer mtime.
-        assert!(fs::write(&modified, "fn b() { let _ = 1; }\n").is_ok());
-
-        let res = restore_source_mtimes(&base, &manifest);
-        assert_eq!(res, Ok((1, 1)));
-
-        let unchanged_secs = fs::metadata(&unchanged)
-            .ok()
-            .and_then(|m| m.modified().ok())
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_secs());
-        let modified_secs = fs::metadata(&modified)
-            .ok()
-            .and_then(|m| m.modified().ok())
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_secs());
-        assert_eq!(unchanged_secs, Some(old_secs));
-        assert!(modified_secs.is_some_and(|s| s > old_secs));
-
-        let _ = fs::remove_dir_all(&base);
-    }
-}

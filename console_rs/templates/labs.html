@@ -8,6 +8,9 @@
   <style>
 /* @include: labs/style.css */
 /* @include: components/threat-map.css */
+/* @include: components/catalog-extra.css */
+/* @include: components/ocr-compare-workbench.css */
+/* @include: labs/components.css */
   </style>
   <style data-fdai-block="fdai-top-level-panels">
 /* <fdai-top-level-panels> Close affordance and 390px header wrap for top-level drawers and modals. */
@@ -46,29 +49,29 @@
                 <span class="breadcrumb-sep" aria-hidden="true">/</span>
                 <span id="activePanelTitle">실험실 개요</span>
               </h2>
-              <p class="page-subtitle" id="activePanelSubtitle">개발 전용 격리 검증 워크스페이스: 5개 특화 실험 모듈 런처</p>
+              <p class="page-subtitle" id="activePanelSubtitle">개발 전용 격리 검증 공간: 7개 실험 모듈 런처</p>
             </div>
             <div class="page-head-actions">
-              <span class="cs-badge tone-neutral" id="slLiveStatusBadge" data-ut-title="실험실 실시간 측정 상태" data-ut-body="실측 관측 원장 응답에 따라 연결 상태 또는 미측정을 정직하게 표시합니다 (0 대체 금지)." data-ut-tone="neutral"><span class="cs-dot"></span>실측 상태 점검 중...</span>
-              <button type="button" class="cs-btn cs-btn-sm" id="slLabsRefreshBtn" data-action-surface="none" data-ut-title="실험실 데이터 다시 불러오기" data-ut-body="현재 열린 실험 화면의 최신 실측 기록을 다시 불러옵니다." data-ut-tone="auto">새로고침 ↻</button>
+              <span class="cs-badge tone-neutral" id="slLiveStatusBadge" data-ut-title="실험실 실시간 측정 상태" data-ut-body="실제 관측 기록 응답에 따라 연결 상태 또는 미측정을 정직하게 표시합니다 (0 대체 금지)." data-ut-tone="neutral"><span class="cs-dot"></span>실측 상태 점검 중...</span>
+              <button type="button" class="cs-btn cs-btn-sm" id="slLabsRefreshBtn" data-action-surface="none" data-ut-title="실험실 데이터 다시 불러오기" data-ut-body="현재 열린 실험 화면의 최신 관측 기록을 다시 불러옵니다." data-ut-tone="auto">새로고침 ↻</button>
               <button type="button" class="cs-btn cs-btn-accent" data-open-chat-context data-action-surface="chat">이 화면 질문하기</button>
             </div>
           </header>
-          <p class="sl-form-hint" role="note">운영 리소스 무영향 · 샌드박스 전용. Live는 기록 조회만, Sample 모의훈련은 브라우저 화면 변경만 수행합니다.</p>
+          <p class="sl-form-hint" role="note">운영 환경 무영향 · 읽기 전용 격리 공간입니다. Live는 실제 기록 조회만, Sample 모의훈련은 브라우저 화면 시연만 수행합니다.</p>
 
           <div class="sample-boundary-bar" id="sampleBoundaryBar" role="note" hidden>
             <span class="cs-badge tone-human"><span class="cs-dot"></span>Sample 모드</span>
-            <span>현재 시뮬레이션 표본 데이터를 표시 중입니다. 운영 근거 링크는 Live 원장을 기준으로 열리며 샘플 값을 입증하지 않습니다.</span>
+            <span>현재 시연용 표본 데이터를 표시 중입니다. 운영 확인 링크는 실제 기록을 기준으로 열리며 샘플 값을 입증하지 않습니다.</span>
           </div>
 
-          <div class="sl-live-boundary-bar" id="slLiveBoundaryBar" role="status" aria-live="polite" data-pulse-status="connecting" data-pulse-tick="0">
+          <div class="sl-live-boundary-bar" id="slLiveBoundaryBar" role="status" aria-live="polite" data-pulse-status="connecting" data-pulse-tick="0" data-sandbox-scope="lab-sandbox">
             <div class="sl-live-bar-left">
               <span class="cs-badge tone-live" id="slLivePulseBadge"><span class="cs-dot"></span>실시간 관측 중</span>
               <span class="sl-live-pulse-text" id="slLivePulseText">실시간 관측 연결 중 · KST 동기화 대기</span>
-              <time class="cell-mono cell-muted sl-probe-reltime" id="slLastProbeTime" data-live-reltime="" data-fdai-reltime="" datetime="" aria-live="polite">최종 프로브 대기</time>
+              <time class="cell-muted sl-probe-reltime sl-num-cell" id="slLastProbeTime" data-live-reltime="" data-fdai-reltime="" datetime="" aria-live="polite">최근 확인 대기</time>
             </div>
             <div class="sl-live-bar-right">
-              <span class="cell-mono cell-muted sl-live-pulse-meta" id="slLivePulseMeta">lab-sandbox · 운영 변이 0건</span>
+              <span class="cell-muted sl-live-pulse-meta sl-num-cell" id="slLivePulseMeta">읽기 전용 격리 · 운영 변경 없음</span>
               <button type="button" class="cs-btn cs-btn-sm" id="slLiveProbeRetryBtn" data-action-surface="none" hidden>다시 시도</button>
               <button type="button" class="cs-btn cs-btn-sm" id="slLiveSyncNowBtn" data-action-surface="none" hidden>지금 동기화</button>
             </div>
@@ -86,8 +89,8 @@
           </div>
 
           <div class="sl-scope-bar">
-            <span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>개발 전용 실험실 (8)</span>
-            <span id="slScopeHint" class="cell-muted" style="font-size:12.5px">읽기 전용 실측 원장 · 운영 리소스 무변경</span>
+            <span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>개발 전용 실험실 (7)</span>
+            <span id="slScopeHint" class="cell-muted" style="font-size:12.5px">읽기 전용 관측 · 운영 리소스 변경 없음</span>
           </div>
 
           <nav class="sl-lab-tabs" id="slLabTabs" role="tablist" aria-label="개발 전용 실험실 메뉴">
@@ -98,7 +101,9 @@
             <button type="button" role="tab" tabindex="-1" class="sl-lab-tab" aria-selected="false" data-lab-tab="conversation-assurance">대화 품질 점검</button>
             <button type="button" role="tab" tabindex="-1" class="sl-lab-tab" aria-selected="false" data-lab-tab="context-selection-comparisons">참조 정보 비교</button>
             <button type="button" role="tab" tabindex="-1" class="sl-lab-tab" aria-selected="false" data-lab-tab="agent-gateway">MCP · A2A 에이전트 연동</button>
-            <button type="button" role="tab" tabindex="-1" class="sl-lab-tab" aria-selected="false" data-lab-tab="threat-map">실시간 해킹 탐지</button>
+            <button type="button" role="tab" tabindex="-1" class="sl-lab-tab" aria-selected="false" data-lab-tab="threat-map">실시간 위협 탐지</button>
+            <button type="button" role="tab" tabindex="-1" class="sl-lab-tab" aria-selected="false" data-lab-tab="components-overview">컴포넌트</button>
+            <button type="button" role="tab" tabindex="-1" class="sl-lab-tab" aria-selected="false" data-lab-tab="components-drawer">우측 사이드바</button>
           </nav>
 
           <!-- 1. labs (Default active panel on /labs) -->
@@ -122,11 +127,29 @@
           <!-- 7. agent-gateway (MCP + A2A Lab) -->
 <!-- @include: labs/panels/agent-gateway.html -->
 
-          <!-- 8. threat-map (WebGL2 Live Threat Detection Lab) -->
+          <!-- 8. threat-map (2D/3D Live Threat Detection Lab) -->
 <!-- @include: labs/panels/threat-map.html -->
 
+          <!-- 9. components-overview (Component Catalog Overview & Design Tokens) -->
+<!-- @include: labs/panels/components-overview.html -->
+
+          <!-- 10. components-drawer (1:1 Right Drawer Specimen) -->
+<!-- @include: labs/panels/components-drawer.html -->
+
+          <!-- 11. components-actions (Action Affordance & Buttons) -->
+<!-- @include: labs/panels/components-actions.html -->
+
+          <!-- 12. components-data (Cards, Badges & Tables) -->
+<!-- @include: labs/panels/components-data.html -->
+
+          <!-- 13. components-chat (Chat UI, Route Buttons & Code Blocks) -->
+<!-- @include: labs/panels/components-chat.html -->
+
+          <!-- 14. components-visuals (Live Monitoring & Runtime Primitives) -->
+<!-- @include: labs/panels/components-visuals.html -->
+
           <div class="principle-bar" role="note">
-            <span>측정 기준: 수집되지 않은 값은 0으로 추정하지 않음 · 격리 범위: lab-sandbox · 운영 변이 0건</span>
+            <span>측정 기준: 수집되지 않은 값은 0으로 추정하지 않음 · 실행 환경: 읽기 전용 격리 · 운영 변경 없음</span>
             <span>도메인: 개발 전용 실험실 (8개 격리 검증 도구)</span>
           </div>
         </div>
@@ -167,6 +190,7 @@
 /* @include: labs/scripts/06-agent-gateway.js */
 /* @include: labs/scripts/07-assurance-twin-sim.js */
 /* @include: labs/scripts/05-map-live-twin-review.js */
+/* @include: labs/scripts/08-components-showcase.js */
   </script>
 </body>
 </html>

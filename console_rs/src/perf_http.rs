@@ -84,32 +84,47 @@ pub fn short_content_hash(bytes: &[u8]) -> String {
 
 #[must_use]
 pub fn accepts_gzip_encoding(header_val: &str) -> bool {
+    // RFC 9110 §12.5.3: explicit `gzip` quality overrides wildcard `*`;
+    // reject non-finite / out-of-range / <= 0.0 quality factors.
+    let mut explicit_gzip: Option<f32> = None;
+    let mut wildcard: Option<f32> = None;
     for raw_item in header_val.split(',') {
         let mut parts = raw_item.split(';');
         let Some(enc) = parts.next().map(str::trim) else {
             continue;
         };
-        if !enc.eq_ignore_ascii_case("gzip") && enc != "*" {
+        let is_gzip = enc.eq_ignore_ascii_case("gzip");
+        let is_wild = enc == "*";
+        if !is_gzip && !is_wild {
             continue;
         }
-        let mut q_allowed = true;
+        let mut q_val: Option<f32> = Some(1.0);
         for param in parts {
             let trimmed = param.trim();
             if let Some((k, v)) = trimmed.split_once('=') {
                 if k.trim().eq_ignore_ascii_case("q") {
-                    if let Ok(q) = v.trim().parse::<f32>() {
-                        if q <= 0.0 {
-                            q_allowed = false;
+                    match v.trim().parse::<f32>() {
+                        Ok(q) if q.is_finite() && (0.0..=1.0).contains(&q) => {
+                            q_val = Some(q);
+                        }
+                        _ => {
+                            q_val = None;
                         }
                     }
                 }
             }
         }
-        if q_allowed {
-            return true;
+        let effective = q_val.unwrap_or(0.0);
+        if is_gzip {
+            explicit_gzip = Some(explicit_gzip.map_or(effective, |prev| prev.max(effective)));
+        } else {
+            wildcard = Some(wildcard.map_or(effective, |prev| prev.max(effective)));
         }
     }
-    false
+    if let Some(q) = explicit_gzip {
+        return q > 0.0;
+    }
+    wildcard.is_some_and(|q| q > 0.0)
 }
 
 #[must_use]
@@ -162,11 +177,45 @@ pub fn gzip_compress_bytes(input: &[u8], level: Compression) -> Option<Vec<u8>> 
 
 /// Bounded in-memory TTL cache with per-key singleflight deduplication.
 /// Prevents thundering-herd DB/upstream storms when concurrent tabs request the same endpoint.
+/// Uses an RAII drop guard on a non-async `std::sync::Mutex` so cancelled or dropped
+/// futures never leak keys inside `inflight`.
 pub struct SingleflightTtlCache<K, V> {
     ttl: Duration,
     max_entries: usize,
     entries: RwLock<HashMap<K, (Instant, V)>>,
-    inflight: Mutex<HashMap<K, Arc<Mutex<()>>>>,
+    inflight: Arc<std::sync::Mutex<HashMap<K, Arc<Mutex<()>>>>>,
+}
+
+struct InflightCleanupGuard<K: Eq + Hash> {
+    inflight: Arc<std::sync::Mutex<HashMap<K, Arc<Mutex<()>>>>>,
+    key: Option<K>,
+    key_lock: Option<Arc<Mutex<()>>>,
+}
+
+impl<K: Eq + Hash> Drop for InflightCleanupGuard<K> {
+    fn drop(&mut self) {
+        let Some(key) = self.key.take() else {
+            return;
+        };
+        let Some(held_lock) = self.key_lock.take() else {
+            return;
+        };
+        if let Ok(mut map) = self.inflight.lock() {
+            let matches_entry = map
+                .get(&key)
+                .is_some_and(|stored| Arc::ptr_eq(stored, &held_lock));
+            // Drop our Arc while still holding `map` so no concurrent Drop on another thread
+            // can observe an intermediate strong_count and orphan the entry (TOCTOU-free).
+            drop(held_lock);
+            if matches_entry
+                && map
+                    .get(&key)
+                    .is_some_and(|stored| Arc::strong_count(stored) == 1)
+            {
+                map.remove(&key);
+            }
+        }
+    }
 }
 
 impl<K, V> SingleflightTtlCache<K, V>
@@ -180,8 +229,35 @@ where
             ttl,
             max_entries: max_entries.max(1),
             entries: RwLock::new(HashMap::new()),
-            inflight: Mutex::new(HashMap::new()),
+            inflight: Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
+    }
+
+    fn acquire_inflight_lock(&self, key: &K) -> InflightCleanupGuard<K> {
+        let mut map = self
+            .inflight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if map.len() > self.max_entries.saturating_mul(2) {
+            map.retain(|_, v| Arc::strong_count(v) > 1);
+        }
+        let key_lock = Arc::clone(
+            map.entry(key.clone())
+                .or_insert_with(|| Arc::new(Mutex::new(()))),
+        );
+        InflightCleanupGuard {
+            inflight: Arc::clone(&self.inflight),
+            key: Some(key.clone()),
+            key_lock: Some(key_lock),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn inflight_len(&self) -> usize {
+        self.inflight
+            .lock()
+            .map(|m| m.len())
+            .unwrap_or(0)
     }
 
     pub async fn get_or_load<F, Fut>(&self, key: K, bypass_cache: bool, loader: F) -> V
@@ -196,14 +272,8 @@ where
             }
         }
 
-        let key_lock = {
-            let mut map = self.inflight.lock().await;
-            Arc::clone(
-                map.entry(key.clone())
-                    .or_insert_with(|| Arc::new(Mutex::new(()))),
-            )
-        };
-        let _flight_guard = key_lock.lock().await;
+        let cleanup = self.acquire_inflight_lock(&key);
+        let _flight_guard = cleanup.key_lock.as_ref().expect("lock present").lock().await;
 
         if !bypass_cache {
             if let Some(hit) = self.read_fresh(&key).await {
@@ -214,12 +284,7 @@ where
 
         record_cache_miss();
         let value = loader().await;
-        self.insert(key.clone(), value.clone()).await;
-
-        let mut map = self.inflight.lock().await;
-        if Arc::strong_count(&key_lock) <= 2 {
-            map.remove(&key);
-        }
+        self.insert(key, value.clone()).await;
         value
     }
 
@@ -242,14 +307,8 @@ where
             }
         }
 
-        let key_lock = {
-            let mut map = self.inflight.lock().await;
-            Arc::clone(
-                map.entry(key.clone())
-                    .or_insert_with(|| Arc::new(Mutex::new(()))),
-            )
-        };
-        let _flight_guard = key_lock.lock().await;
+        let cleanup = self.acquire_inflight_lock(&key);
+        let _flight_guard = cleanup.key_lock.as_ref().expect("lock present").lock().await;
 
         if !bypass_cache {
             if let Some(hit) = self.read_fresh(&key).await {
@@ -261,12 +320,7 @@ where
         record_cache_miss();
         let res = loader().await;
         if let Ok(ref value) = res {
-            self.insert(key.clone(), value.clone()).await;
-        }
-
-        let mut map = self.inflight.lock().await;
-        if Arc::strong_count(&key_lock) <= 2 {
-            map.remove(&key);
+            self.insert(key, value.clone()).await;
         }
         res
     }
@@ -315,7 +369,10 @@ mod tests {
         assert!(etag.starts_with('"') && etag.ends_with('"'));
         assert_eq!(etag, fnv1a_etag_hex(b"console-asset-body"));
         assert_ne!(etag, fnv1a_etag_hex(b"other"));
-        assert!(etag_matches_if_none_match(&format!("W/{etag}, \"other\""), &etag));
+        assert!(etag_matches_if_none_match(
+            &format!("W/{etag}, \"other\""),
+            &etag
+        ));
         assert!(etag_matches_if_none_match("*", &etag));
         assert!(!etag_matches_if_none_match("\"other\"", &etag));
     }
@@ -325,10 +382,18 @@ mod tests {
         assert!(accepts_gzip_encoding("br, gzip, deflate"));
         assert!(accepts_gzip_encoding("GZIP;q=0.8"));
         assert!(!accepts_gzip_encoding("gzip;q=0, br"));
+        assert!(!accepts_gzip_encoding("gzip;q=0, *;q=1"));
+        assert!(!accepts_gzip_encoding("*;q=1, gzip;q=0"));
+        assert!(!accepts_gzip_encoding("gzip;q=NaN"));
+        assert!(!accepts_gzip_encoding("gzip;q=-0.5"));
+        assert!(!accepts_gzip_encoding("gzip;q=1.5"));
+        assert!(accepts_gzip_encoding("*;q=0.5"));
         assert!(!accepts_gzip_encoding("deflate"));
         assert!(is_compressible_content_type("text/html; charset=utf-8"));
         assert!(is_compressible_content_type("application/json"));
-        assert!(is_compressible_content_type("application/javascript; charset=utf-8"));
+        assert!(is_compressible_content_type(
+            "application/javascript; charset=utf-8"
+        ));
         assert!(!is_compressible_content_type("text/event-stream"));
         assert!(!is_compressible_content_type("application/pdf"));
         assert!(!is_compressible_content_type("image/png"));
@@ -369,5 +434,25 @@ mod tests {
         }
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(results, vec![1; 8]);
+        assert_eq!(cache.inflight_len(), 0);
+    }
+
+    #[tokio::test]
+    async fn singleflight_cache_prunes_inflight_entry_when_future_is_cancelled() {
+        let cache: Arc<SingleflightTtlCache<String, usize>> =
+            Arc::new(SingleflightTtlCache::new(Duration::from_secs(5), 8));
+        let c = Arc::clone(&cache);
+        let handle = tokio::spawn(async move {
+            c.get_or_load(String::from("cancel-key"), false, || async {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                42
+            })
+            .await
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(cache.inflight_len(), 1);
+        handle.abort();
+        let _ = handle.await;
+        assert_eq!(cache.inflight_len(), 0);
     }
 }

@@ -196,10 +196,10 @@
         const getTxt = (id) => (document.getElementById(id)?.textContent || "").trim() || "미측정";
         const md = [
           `## FDAI 운영 성과 요약 (${getTxt("ovOutKpiPeriodTag")})`,
-          `- 규칙 탐지 문제: **${getTxt("ovOutKpiDetected")}** (${getTxt("ovOutKpiBreakdown")})`,
-          `- 사람에게 보낸 핵심 알림: **${getTxt("ovOutKpiAlerts")}** (${getTxt("ovOutKpiSuppress")})`,
-          `- 핵심 알림 정밀도: **${getTxt("ovOutKpiPrecision")}** (${getTxt("ovOutKpiPrecMeta")})`,
-          `- 자율 해결 (권한 부여 범위): **${getTxt("ovOutKpiAuto")}**`,
+          `- ${getTxt("ovOutKpiDetectLabel")}: **${getTxt("ovOutKpiDetected")}** (${getTxt("ovOutKpiBreakdown")})`,
+          `- ${getTxt("ovOutKpiAlertLabel")}: **${getTxt("ovOutKpiAlerts")}** (${getTxt("ovOutKpiSuppress")})`,
+          `- ${getTxt("ovOutKpiPrecLabel")}: **${getTxt("ovOutKpiPrecision")}** (${getTxt("ovOutKpiPrecMeta")})`,
+          `- ${getTxt("ovOutKpiAutoLabel")}: **${getTxt("ovOutKpiAuto")}** (${getTxt("ovOutKpiAutoMeta")})`,
         ].join("\n");
         if (typeof window.fdaiCopyText === "function") {
           window.fdaiCopyText(md, "운영 성과 마크다운 요약");
@@ -869,7 +869,10 @@
       }
 
       let liveOutData = null;
+      let liveCtrlData = null;
+      let liveVertData = null;
       let liveVertDetails = null;
+      let liveCostData = null;
       let liveLlmData = null;
 
       document.getElementById("ovLlmCsvBtn")?.addEventListener("click", () => {

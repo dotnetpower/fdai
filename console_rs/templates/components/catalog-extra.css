@@ -1,4 +1,4 @@
-/* Pure-Rust Console v4 Catalog Extension Styles (WebGL2 Studio + Missing Runtime Components)
+/* Native Console v4 Catalog Extension Styles (WebGL2 Studio + Missing Runtime Components)
  * Matches actual Console v4 styles (fdai-console-shared.css, governance/style.css,
  * overview/style.css, operations/style.css, fdai-subscription-shield-inline.js).
  * Invariants: font-size >= 12px (px only), neutral 1px borders (no colored left/top rails),
@@ -85,7 +85,7 @@ textarea {
   color: var(--cs-text);
   border-color: var(--cs-hairline);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--cs-ink) 6%, transparent);
 }
 
 /* Disclosure parity for both v1 (/components) and v2 (/components-v2) */
@@ -426,11 +426,11 @@ textarea {
 .cat-hm-cell[data-lv="3"] { background: color-mix(in srgb, var(--sig-live) 76%, var(--cs-card)); border-color: color-mix(in srgb, var(--sig-live) 72%, transparent); }
 .cat-hm-cell[data-lv="4"] { background: var(--sig-live); border-color: var(--sig-live); }
 
-:root[data-theme="dark"] .cat-hm-cell[data-lv="0"] { background: rgba(148, 163, 184, 0.12); }
-:root[data-theme="dark"] .cat-hm-cell[data-lv="1"] { background: rgba(16, 185, 129, 0.28); }
-:root[data-theme="dark"] .cat-hm-cell[data-lv="2"] { background: rgba(16, 185, 129, 0.48); }
-:root[data-theme="dark"] .cat-hm-cell[data-lv="3"] { background: rgba(16, 185, 129, 0.72); }
-:root[data-theme="dark"] .cat-hm-cell[data-lv="4"] { background: rgba(52, 211, 153, 0.92); }
+:root[data-theme="dark"] .cat-hm-cell[data-lv="0"] { background: color-mix(in srgb, var(--cs-muted) 12%, transparent); }
+:root[data-theme="dark"] .cat-hm-cell[data-lv="1"] { background: color-mix(in srgb, var(--sig-live) 28%, transparent); }
+:root[data-theme="dark"] .cat-hm-cell[data-lv="2"] { background: color-mix(in srgb, var(--sig-live) 48%, transparent); }
+:root[data-theme="dark"] .cat-hm-cell[data-lv="3"] { background: color-mix(in srgb, var(--sig-live) 72%, transparent); }
+:root[data-theme="dark"] .cat-hm-cell[data-lv="4"] { background: color-mix(in srgb, var(--sig-live) 92%, transparent); }
 
 .cat-hm-cell.is-selected {
   outline: 2px solid var(--cs-text);
@@ -760,7 +760,7 @@ textarea {
 }
 
 .cat-chat3-left { border-right: 1px solid var(--cs-hairline); }
-.cat-chat3-right { border-left: 1px solid var(--cs-hairline); }
+.cat-chat3-right { border-inline-start: 1px solid var(--cs-hairline); }
 
 .cat-chat3-pills {
   display: flex;
@@ -1322,7 +1322,7 @@ textarea {
 
 .cat-switch-btn[aria-checked="true"] .cat-switch-knob {
   transform: translateX(16px);
-  background: #ffffff;
+  background: var(--cs-card);
 }
 
 .cat-radio-grid {
@@ -1379,7 +1379,7 @@ textarea {
     grid-template-columns: 1fr;
   }
   .cat-chat3-left { border-right: 0; border-bottom: 1px solid var(--cs-hairline); }
-  .cat-chat3-right { border-left: 0; border-top: 1px solid var(--cs-hairline); }
+  .cat-chat3-right { border-inline-start: 0; border-top: 1px solid var(--cs-hairline); }
   .cat-live-top2 { grid-template-columns: 1fr; }
   .cat-tile-wall { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cat-stat-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1454,7 +1454,7 @@ textarea {
 }
 .cs-btn-accent .cs-act-write-dot {
   background: #fde68a;
-  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.25);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--cs-ink) 25%, transparent);
 }
 .cs-act-sr-only {
   position: absolute;
@@ -1564,7 +1564,7 @@ textarea {
   border: 1px solid var(--cs-hairline);
   border-radius: 8px;
   background: var(--cs-card);
-  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.14);
+  box-shadow: 0 10px 26px color-mix(in srgb, var(--cs-ink) 14%, transparent);
   z-index: 40;
   display: flex;
   flex-direction: column;
@@ -1594,7 +1594,7 @@ textarea {
 .cat-aff-modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.42);
+  background: color-mix(in srgb, var(--cs-ink) 42%, transparent);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1608,7 +1608,7 @@ textarea {
   border: 1px solid var(--cs-hairline);
   border-radius: 10px;
   background: var(--cs-card);
-  box-shadow: 0 20px 48px rgba(15, 23, 42, 0.24);
+  box-shadow: 0 20px 48px color-mix(in srgb, var(--cs-ink) 24%, transparent);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1641,7 +1641,7 @@ textarea {
 .cat-aff-drawer-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.32);
+  background: color-mix(in srgb, var(--cs-ink) 32%, transparent);
   display: flex;
   justify-content: flex-end;
   z-index: 1200;
@@ -1649,9 +1649,9 @@ textarea {
 .cat-aff-drawer {
   width: min(420px, 92vw);
   height: 100%;
-  border-left: 1px solid var(--cs-hairline);
+  border-inline-start: 1px solid var(--cs-hairline);
   background: var(--cs-card);
-  box-shadow: -12px 0 32px rgba(15, 23, 42, 0.16);
+  box-shadow: -12px 0 32px color-mix(in srgb, var(--cs-ink) 16%, transparent);
   display: flex;
   flex-direction: column;
   justify-content: space-between;

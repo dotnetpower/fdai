@@ -378,7 +378,46 @@ pub(super) async fn dispatch_axum_request_tail(
                     return json_api_response(StatusCode::FORBIDDEN, &err, entitlement, &[], false);
                 }
             }
-            let graph = fdai_domain_core::temporal_causal::build_azure_failure_ontology_graph();
+            let mut graph = fdai_domain_core::causal_ontology::CausalGraph::default();
+            let mut topology_source = "static_template_fallback";
+            let mut live_topology_edges = 0usize;
+            if let Some(sub_id) = parsed
+                .get("subscription_id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let as_of = parsed
+                    .get("as_of")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or(&now_iso);
+                let eff = parsed
+                    .get("effective_at")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or(as_of);
+                if let Some(edges) = state
+                    .infra
+                    .query_bitemporal_causal_topology(sub_id, as_of, eff, &now_iso)
+                    .await
+                {
+                    for (from, to, weight, inh) in &edges {
+                        let inh_refs: Vec<&str> = inh.iter().map(String::as_str).collect();
+                        graph.add_edge(from, to, *weight, &inh_refs);
+                        live_topology_edges += 1;
+                    }
+                }
+            }
+            if live_topology_edges > 0 {
+                topology_source = "bitemporal_postgres";
+                // Merge canonical failure mechanisms so change_concept always has typed downstream linkage
+                let base_tpl = fdai_domain_core::temporal_causal::build_azure_failure_ontology_graph();
+                for e in base_tpl.edges {
+                    let inh_refs: Vec<&str> = e.unless_inhibitors.iter().map(String::as_str).collect();
+                    graph.add_edge(&e.from, &e.to, e.weight, &inh_refs);
+                }
+            } else {
+                graph = fdai_domain_core::temporal_causal::build_azure_failure_ontology_graph();
+            }
             let pred = fdai_domain_core::temporal_causal::predict_azure_change_risk(
                 resource_id,
                 change_concept,
@@ -405,6 +444,8 @@ pub(super) async fn dispatch_axum_request_tail(
             }
             let body = serde_json::json!({
                 "execution_authority": false,
+                "topology_source": topology_source,
+                "live_topology_edges": live_topology_edges,
                 "gap_persisted": gap_persisted,
                 "resource_id": pred.resource_id,
                 "change_concept": pred.change_concept,

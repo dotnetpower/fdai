@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::build_router;
 use axum::{body::Body, http::Request};
@@ -64,7 +63,10 @@ async fn operations_page_renders_all_15_panels_without_legacy_links() -> Result<
         .await
         .map_err(|e| e.to_string())?
         .to_bytes();
-    let html = String::from_utf8(bytes.to_vec()).map_err(|e| e.to_string())?;
+    let html = crate::shell::domain_contract_document(
+        "operations",
+        &String::from_utf8(bytes.to_vec()).map_err(|e| e.to_string())?,
+    );
     for panel in panel_ids() {
         let marker = format!("data-panel-id=\"{panel}\"");
         assert!(html.contains(&marker), "missing panel section {marker}");
@@ -77,7 +79,10 @@ async fn operations_page_renders_all_15_panels_without_legacy_links() -> Result<
         "scheduled-continuations",
     ] {
         let marker = format!("data-panel-id=\"{retired}\"");
-        assert!(!html.contains(&marker), "retired panel section should be removed: {marker}");
+        assert!(
+            !html.contains(&marker),
+            "retired panel section should be removed: {marker}"
+        );
     }
     assert!(!html.contains("mockup-evidence.html"));
     assert!(!html.contains("mockup-governance.html"));
@@ -191,7 +196,10 @@ async fn operations_live_stream_emits_sse_snapshot() -> Result<(), String> {
         .ok_or_else(|| "expected SSE data frame".to_string())?;
     let text = String::from_utf8(data_bytes.to_vec()).map_err(|e| e.to_string())?;
     assert!(text.contains("event: snapshot"), "frame was: {text}");
-    assert!(text.contains("retry: 3000"), "missing retry directive: {text}");
+    assert!(
+        text.contains("retry: 3000"),
+        "missing retry directive: {text}"
+    );
     assert!(LIVE_SSE_INTERVAL_SECS >= 1 && LIVE_SSE_INTERVAL_SECS <= 4);
     assert!(MAX_LIVE_SSE_TICKS >= 60);
     assert!(
@@ -220,7 +228,10 @@ async fn operations_hil_decision_validates_and_fails_closed() -> Result<(), Stri
     let resp_bad = send_oneshot(app, short_reason).await;
     assert_eq!(resp_bad.status(), StatusCode::BAD_REQUEST);
     let bad_json = read_json(resp_bad).await?;
-    assert_eq!(bad_json.get("recorded").and_then(Value::as_bool), Some(false));
+    assert_eq!(
+        bad_json.get("recorded").and_then(Value::as_bool),
+        Some(false)
+    );
 
     let app2 = build_router(offline_state());
     let bad_decision = Request::builder()
@@ -343,7 +354,10 @@ async fn operations_endpoints_proxy_measured_upstream_data() -> Result<(), Strin
     let resp_hil = send_oneshot(app_hil, req_hil).await;
     assert_eq!(resp_hil.status(), StatusCode::OK);
     let json_hil = read_json(resp_hil).await?;
-    assert_eq!(json_hil.get("recorded").and_then(Value::as_bool), Some(true));
+    assert_eq!(
+        json_hil.get("recorded").and_then(Value::as_bool),
+        Some(true)
+    );
     assert_eq!(
         json_hil.get("measurement_state").and_then(Value::as_str),
         Some("measured")
@@ -354,8 +368,8 @@ async fn operations_endpoints_proxy_measured_upstream_data() -> Result<(), Strin
 }
 
 #[tokio::test]
-async fn operations_hil_decision_blocks_path_traversal_and_supports_fallback(
-) -> Result<(), String> {
+async fn operations_hil_decision_blocks_path_traversal_and_supports_fallback() -> Result<(), String>
+{
     let app = build_router(offline_state());
     let bad_id = Request::builder()
         .method("POST")
@@ -428,7 +442,10 @@ async fn operations_incident_intervention_and_partial_summary() -> Result<(), St
             .to_string(),
         ))
         .map_err(|e| e.to_string())?;
-    assert_eq!(send_oneshot(app, bad_action).await.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        send_oneshot(app, bad_action).await.status(),
+        StatusCode::BAD_REQUEST
+    );
 
     let mock_partial = Router::new()
         .route(
@@ -486,7 +503,10 @@ async fn operations_incident_intervention_and_partial_summary() -> Result<(), St
     let resp_int = send_oneshot(app_int, req_int).await;
     assert_eq!(resp_int.status(), StatusCode::OK);
     let int_json = read_json(resp_int).await?;
-    assert_eq!(int_json.get("recorded").and_then(Value::as_bool), Some(true));
+    assert_eq!(
+        int_json.get("recorded").and_then(Value::as_bool),
+        Some(true)
+    );
 
     handle.abort();
     Ok(())
@@ -617,7 +637,10 @@ async fn operations_create_incident_validates_and_proxies() -> Result<(), String
             .to_string(),
         ))
         .map_err(|e| e.to_string())?;
-    assert_eq!(send_oneshot(app_bad, req_bad).await.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        send_oneshot(app_bad, req_bad).await.status(),
+        StatusCode::BAD_REQUEST
+    );
 
     // Valid payload fails closed (503) when offline
     let app_off = build_router(offline_state());
@@ -640,8 +663,14 @@ async fn operations_create_incident_validates_and_proxies() -> Result<(), String
     let resp_off = send_oneshot(app_off, req_off).await;
     assert_eq!(resp_off.status(), StatusCode::SERVICE_UNAVAILABLE);
     let off_json = read_json(resp_off).await?;
-    assert_eq!(off_json.get("recorded").and_then(Value::as_bool), Some(false));
-    assert_eq!(off_json.get("fail_closed").and_then(Value::as_bool), Some(true));
+    assert_eq!(
+        off_json.get("recorded").and_then(Value::as_bool),
+        Some(false)
+    );
+    assert_eq!(
+        off_json.get("fail_closed").and_then(Value::as_bool),
+        Some(true)
+    );
 
     // Proxies to upstream when reachable
     let mock_up = Router::new().route(
@@ -713,10 +742,8 @@ async fn operations_sse_tracks_active_lease_drop_guard() -> Result<(), String> {
 #[tokio::test]
 async fn operations_db_write_path_enforces_bearer_and_runtime_guard() -> Result<(), String> {
     let mut state = offline_state();
-    state.db = crate::db::DbHandle::from_dsn_opt(
-        Some("postgresql://fdai:fdai@127.0.0.1:5432/fdai"),
-        true,
-    );
+    state.db =
+        crate::db::DbHandle::from_dsn_opt(Some("postgresql://fdai:fdai@127.0.0.1:5432/fdai"), true);
 
     // Missing Bearer token is rejected with 401 UNAUTHORIZED
     let app_no_auth = build_router(state.clone());
@@ -1041,22 +1068,41 @@ fn code_security_priority_and_sarif_helpers_are_consistent() {
     assert_eq!(ops_repo::normalize_security_priority("undetermined"), "TBD");
     assert_eq!(ops_repo::normalize_security_priority(""), "TBD");
 
-    assert_eq!(ops_repo::infer_code_ecosystem("src/ai-service/requirements.txt"), "Python");
-    assert_eq!(ops_repo::infer_code_ecosystem("src/store-front/package-lock.json"), "Node.js");
-    assert_eq!(ops_repo::infer_code_ecosystem("src/product-service/Dockerfile"), "Dockerfile");
-    assert_eq!(ops_repo::infer_code_ecosystem("aks-store-all-in-one.yaml"), "Kubernetes YAML");
-    assert_eq!(ops_repo::infer_code_ecosystem("src/makeline-service/go.mod"), "Go");
+    assert_eq!(
+        ops_repo::infer_code_ecosystem("src/ai-service/requirements.txt"),
+        "Python"
+    );
+    assert_eq!(
+        ops_repo::infer_code_ecosystem("src/store-front/package-lock.json"),
+        "Node.js"
+    );
+    assert_eq!(
+        ops_repo::infer_code_ecosystem("src/product-service/Dockerfile"),
+        "Dockerfile"
+    );
+    assert_eq!(
+        ops_repo::infer_code_ecosystem("aks-store-all-in-one.yaml"),
+        "Kubernetes YAML"
+    );
+    assert_eq!(
+        ops_repo::infer_code_ecosystem("src/makeline-service/go.mod"),
+        "Go"
+    );
 
     assert_eq!(
         ops_repo::extract_cvss_score("advisory CVSS base score reported by producers: Trivy=9.5"),
         Some(9.5)
     );
     assert_eq!(
-        ops_repo::extract_cvss_score("advisory CVSS base score reported by producers: Trivy=7.2, osv-scanner=8.4"),
+        ops_repo::extract_cvss_score(
+            "advisory CVSS base score reported by producers: Trivy=7.2, osv-scanner=8.4"
+        ),
         Some(8.4)
     );
     assert_eq!(
-        ops_repo::extract_cvss_score("severity rubric 1.1.0: impact=unknown; floor -4.0 (low), ceiling 10.0 (critical)"),
+        ops_repo::extract_cvss_score(
+            "severity rubric 1.1.0: impact=unknown; floor -4.0 (low), ceiling 10.0 (critical)"
+        ),
         None
     );
 }
@@ -1064,7 +1110,10 @@ fn code_security_priority_and_sarif_helpers_are_consistent() {
 #[test]
 fn merge_db_live_fields_enriches_without_overwriting_upstream() {
     let mut target = Map::new();
-    target.insert("incidents".to_string(), json!({"items": [{"incident_id": "inc-1"}]}));
+    target.insert(
+        "incidents".to_string(),
+        json!({"items": [{"incident_id": "inc-1"}]}),
+    );
     target.insert("data_sources".to_string(), json!({"sources": []}));
     let db_measured = json!({
         "measurement_status": "measured",
@@ -1074,7 +1123,10 @@ fn merge_db_live_fields_enriches_without_overwriting_upstream() {
         "source_health": [{"source_id": "inventory", "status": "healthy"}]
     });
     merge_db_live_fields(&mut target, &db_measured);
-    assert!(target.get("incidents").and_then(|v| v.get("items")).is_some());
+    assert!(target
+        .get("incidents")
+        .and_then(|v| v.get("items"))
+        .is_some());
     assert_eq!(target["active_snapshot"]["resource_count"], 42);
     assert_eq!(target["hil_pending_count"], 3);
     assert_eq!(target["source_health"][0]["source_id"], "inventory");
@@ -1125,7 +1177,10 @@ fn enrich_upstream_object_from_db_fills_empty_and_missing_fields_across_panels()
     // 3. summary: nested hil_queue/incidents + top-level code_security/effective_scope
     let mut sum = Map::new();
     sum.insert("hil_queue".to_string(), json!({"items": [], "total": 0}));
-    sum.insert("incidents".to_string(), json!({"items": [{"incident_id": "inc-1"}]}));
+    sum.insert(
+        "incidents".to_string(),
+        json!({"items": [{"incident_id": "inc-1"}]}),
+    );
     let db_sum = json!({
         "measurement_status": "measured",
         "incidents": {"total": 2, "open": 1},
@@ -1229,7 +1284,10 @@ fn enterprise_code_security_core_and_fail_closed_invariants() {
         .unwrap()
         .to_path_buf();
     let (providers, state) = cs_ent::load_approved_export_providers(&root);
-    assert!(providers.is_empty(), "upstream config/code-security-agent-providers.yaml must fail closed by default");
+    assert!(
+        providers.is_empty(),
+        "upstream config/code-security-agent-providers.yaml must fail closed by default"
+    );
     assert_eq!(state, "fail_closed_empty_allowlist");
     let bundle = build_fix_groups_and_evaluate_export(&[], &providers, Some("copilot"));
     assert!(!bundle.export_allowed);
@@ -1333,14 +1391,30 @@ async fn enterprise_code_security_routes_enforce_hardening_guards() {
 
     // 1d. Built-in Pure-Rust SAST/Secrets/IaC, fdai-code-analyzer, fdai-sca, and SARIF importer appear in scanner inventory (no Semgrep)
     let inv = cs_ent::detect_installed_scanners_with_root(&root);
-    assert!(inv.iter().any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("fdai-code-analyzer")));
-    assert!(inv.iter().any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("fdai-sca")));
-    assert!(inv.iter().any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("fdai-image-scanner")));
-    assert!(inv.iter().any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("fdai-rust-sast")));
-    assert!(!inv.iter().any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("semgrep")));
-    assert!(inv.iter().any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("fdai-rust-secrets")));
-    assert!(inv.iter().any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("fdai-rust-iac")));
-    assert!(inv.iter().any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("sarif-import")));
+    assert!(inv
+        .iter()
+        .any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("fdai-code-analyzer")));
+    assert!(inv
+        .iter()
+        .any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("fdai-sca")));
+    assert!(inv
+        .iter()
+        .any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("fdai-image-scanner")));
+    assert!(inv
+        .iter()
+        .any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("fdai-rust-sast")));
+    assert!(!inv
+        .iter()
+        .any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("semgrep")));
+    assert!(inv
+        .iter()
+        .any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("fdai-rust-secrets")));
+    assert!(inv
+        .iter()
+        .any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("fdai-rust-iac")));
+    assert!(inv
+        .iter()
+        .any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("sarif-import")));
 
     // 1e. OSV DB refresh & container image scan reject unauthenticated requests with 401
     let req_osv_unauth = Request::builder()
@@ -1355,7 +1429,9 @@ async fn enterprise_code_security_routes_enforce_hardening_guards() {
         .method("POST")
         .uri("/api/v4/operations/code-security/scan-image")
         .header("content-type", "application/json")
-        .body(Body::from(json!({"image_target": "docker://alpine:3.20"}).to_string()))
+        .body(Body::from(
+            json!({"image_target": "docker://alpine:3.20"}).to_string(),
+        ))
         .unwrap();
     let res_img_unauth = app.clone().oneshot(req_img_unauth).await.unwrap();
     assert_eq!(res_img_unauth.status(), StatusCode::UNAUTHORIZED);
@@ -1367,7 +1443,9 @@ async fn enterprise_code_security_routes_enforce_hardening_guards() {
         .header("content-type", "application/json")
         .header("x-fdai-operator", "alice")
         .header("x-requested-with", "XMLHttpRequest")
-        .body(Body::from(json!({"image_target": "/tmp/../etc/passwd"}).to_string()))
+        .body(Body::from(
+            json!({"image_target": "/tmp/../etc/passwd"}).to_string(),
+        ))
         .unwrap();
     let res_img_trav = app.clone().oneshot(req_img_trav).await.unwrap();
     assert_eq!(res_img_trav.status(), StatusCode::BAD_REQUEST);
@@ -1415,7 +1493,10 @@ async fn enterprise_code_security_routes_enforce_hardening_guards() {
     let body_bytes = to_bytes(res_exp.into_body(), 64 * 1024).await.unwrap();
     let parsed: Value = serde_json::from_slice(&body_bytes).unwrap();
     assert_eq!(parsed["data"]["export_allowed"], json!(false));
-    assert!(parsed["data"]["pack_digest"].as_str().unwrap_or("").starts_with("sha256:"));
+    assert!(parsed["data"]["pack_digest"]
+        .as_str()
+        .unwrap_or("")
+        .starts_with("sha256:"));
 
     // 3b. Empty issue_ids rejected with 400 (CS-RT-08)
     let req_empty_ids = Request::builder()
@@ -1466,13 +1547,18 @@ async fn enterprise_code_security_routes_enforce_hardening_guards() {
     assert!(is_non_resource_concept_label("opa/evaluation-result"));
     assert!(is_non_resource_concept_label("rego-policy"));
     let sum = parse_t0_opa_eval_reason(&focus.raw_reason);
-    assert!(sum.parsed && sum.resources_evaluated == 244 && sum.open_findings == 209 && sum.newly_opened == 1);
+    assert!(
+        sum.parsed
+            && sum.resources_evaluated == 244
+            && sum.open_findings == 209
+            && sum.newly_opened == 1
+    );
 }
 
 #[test]
 fn chat_focus_redteam_hardening_invariants() {
-    use fdai_domain_core::chat_focus_grounding::*;
     use crate::repos::chat_focus_resolver::redact_ledger_snippet;
+    use fdai_domain_core::chat_focus_grounding::*;
 
     // 1. Spoofed client focus_context without DB evidence MUST NOT suppress AbsenceProofReceipt
     let spoofed = ChatFocusContext {
@@ -1499,12 +1585,15 @@ fn chat_focus_redteam_hardening_invariants() {
     assert!(!redacted.contains("abcdef1234567890"));
     assert!(redacted.contains("[REDACTED_SECRET]"));
     let pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIE...";
-    assert_eq!(redact_ledger_snippet(pem, 200), "[REDACTED_PRIVATE_KEY_BLOCK]");
+    assert_eq!(
+        redact_ledger_snippet(pem, 200),
+        "[REDACTED_PRIVATE_KEY_BLOCK]"
+    );
 }
 
 #[tokio::test]
-async fn operations_threat_map_api_enforces_zero_fabrication_and_merges_upstream_alerts()
--> Result<(), String> {
+async fn operations_threat_map_api_enforces_zero_fabrication_and_merges_upstream_alerts(
+) -> Result<(), String> {
     // 1. Offline DB + offline upstream -> fail-closed not-measured with Cache-Control: no-store
     let mut off_state = offline_state();
     off_state.db = crate::db::DbHandle::from_dsn_opt(None, false);
@@ -1587,6 +1676,206 @@ async fn operations_threat_map_api_enforces_zero_fabrication_and_merges_upstream
     assert_eq!(evs[0]["origin_ip"], "198.51.100.42");
     assert_eq!(evs[1]["telemetry_kind"], "exposure_surface");
     assert_eq!(evs[1]["hub_code"], "WUS3");
-    assert!(evs[1]["origin_ip"].is_null(), "exposure alert must never fabricate an attacker IP");
+    assert!(
+        evs[1]["origin_ip"].is_null(),
+        "exposure alert must never fabricate an attacker IP"
+    );
     Ok(())
+}
+
+#[test]
+fn live_monitoring_plain_korean_and_calendar_heatmap_invariants() {
+    for required in [
+        "수집기 연결 상태",
+        "실시간 운영 활동 피드",
+        "운영 이력 전체 보기",
+        "운영 데이터 저장소",
+        "isCalendarWeek",
+        "is-future",
+        "formatLatencyKo",
+        "연결 품질",
+    ] {
+        assert!(
+            TEMPLATE.contains(required),
+            "live monitoring missing required hardening token: {required}"
+        );
+    }
+    for forbidden in [
+        "드롭 프레임",
+        "타일 월",
+        "Live SSE 연결 준비 중",
+        "감사 로그 전체 보기",
+        "관측 소스 헬스 · 수집기 신선도",
+        "정책 규칙 번들 (OPA/Rego)",
+    ] {
+        assert!(
+            !TEMPLATE.contains(forbidden),
+            "live monitoring still exposes forbidden raw jargon: {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn incidents_accuracy_and_plain_korean_invariants() {
+    for required in [
+        "data-inc-sev=\"low\"",
+        "unresolved: \"미해결만\"",
+        "correlation_id: cur.correlationId || cur.id",
+        "involved_agents",
+        "장애 목록",
+        "+ 장애 등록",
+        "확인된 사실",
+        "연결 리소스 영향",
+        "요약 데이터 복사",
+    ] {
+        assert!(
+            TEMPLATE.contains(required),
+            "incidents missing required hardening token: {required}"
+        );
+    }
+    for forbidden in [
+        "장애 인박스",
+        "+ 인시던트 생성",
+        "새 인시던트 직접 생성",
+        "장애 근거 JSON 복사",
+        "감사 로그 (Audit)",
+        "실행 추적 (Trace) 열기",
+        "원인 분석 (RCA) 열기",
+    ] {
+        assert!(
+            !TEMPLATE.contains(forbidden),
+            "incidents still exposes forbidden raw jargon: {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn hil_queue_expiry_and_plain_korean_invariants() {
+    for required in [
+        "기한 만료 (자동 거부)",
+        "만료 · 완료",
+        "요청 상세 메타 정보",
+        "단일 리소스",
+        "요청 번호 복사",
+        "대상 리소스 복사",
+        "명시적 담당자 승인",
+        "effectiveExpMs <= nowEpochMs",
+    ] {
+        assert!(
+            TEMPLATE.contains(required),
+            "hil-queue missing required hardening token: {required}"
+        );
+    }
+    for forbidden in [
+        "승인 요청 페이로드 원문 (JSON)",
+        "명시적 인간 승인",
+        "\"사전 모의 검증\", it.dry_run_status ? hCleanParens(hMode(it.dry_run_status)) : \"운영 이력 확인됨\"",
+    ] {
+        assert!(
+            !TEMPLATE.contains(forbidden),
+            "hil-queue still exposes forbidden jargon or fabricated safeguard: {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn security_and_vuln_risk_accuracy_and_plain_korean_invariants() {
+    for required in [
+        "보안 이슈 · 도달성",
+        "심각도별 현황",
+        "전체 이슈",
+        "코드 보안 · 의존성 점검 목록",
+        "확인 신뢰도",
+        "실행 입증",
+        "규칙 검증",
+        "교차 확인",
+        "스캐너 보고",
+        "사전 검토 수정 팩",
+        "외부 내보내기 차단",
+        "table-layout: fixed; width: 100%;",
+        "baseVrId",
+        "pkgDisplay",
+    ] {
+        assert!(
+            TEMPLATE.contains(required),
+            "security/vuln-risk missing required hardening token: {required}"
+        );
+    }
+    for forbidden in [
+        "취약점 인박스 · 도달성",
+        "심각도 스코어카드",
+        "노출 상태 (Exposure)",
+        "입증됨 (proven)",
+        "검증됨 (verified)",
+        "교차확인 (corroborated)",
+        "결정론적 검증 (verified)",
+        "모의 수정 팩 (Shadow)",
+        "외부 Export 차단 (Fail-Closed)",
+        "영향 경로(Hops)",
+    ] {
+        assert!(
+            !TEMPLATE.contains(forbidden),
+            "security/vuln-risk still exposes forbidden raw jargon: {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn vulnerability_risk_cve_tier_and_inspector_invariants() {
+    for required in [
+        "선택 항목 상세 분석",
+        "2. 영향 경로 및 확산 단계",
+        "영향 경로 복사",
+        "3. 확인 수준 및 경계",
+        "점검 범위 요약",
+        "vrTargetLabel",
+    ] {
+        assert!(
+            TEMPLATE.contains(required),
+            "vulnerability-risk missing required hardening token: {required}"
+        );
+    }
+    for forbidden in [
+        "2. 영향 경로 · 확산 단계 (Hops)",
+        "text: \"경로 JSON 복사\"",
+        "보안 사각지대",
+        "관측·감사 사각지대",
+        "실측 커버리지 경계",
+    ] {
+        assert!(
+            !TEMPLATE.contains(forbidden),
+            "vulnerability-risk still exposes forbidden raw jargon: {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn baselines_classification_and_plain_korean_invariants() {
+    for required in [
+        "isSecurityBaselineRule",
+        "보안 기준 이탈",
+        "운영 기준 이탈",
+        "준수 리소스",
+        "비교 내용 복사",
+        "기준 설정",
+        "현재 상태",
+        "#blTable { table-layout: fixed; width: 100%; }",
+    ] {
+        assert!(
+            TEMPLATE.contains(required),
+            "configuration-baselines missing required hardening token: {required}"
+        );
+    }
+    for forbidden in [
+        "text: \"Diff 복사\"",
+        "text: \"요약 JSON 복사\"",
+        "기준선 메타 (실측)",
+        "기준선 (Before)",
+        "현재 관측 (After)",
+    ] {
+        assert!(
+            !TEMPLATE.contains(forbidden),
+            "configuration-baselines still exposes forbidden raw jargon: {forbidden}"
+        );
+    }
 }

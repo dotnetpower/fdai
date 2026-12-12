@@ -55,6 +55,7 @@ struct GatewayLedger {
     accepted_observations: BTreeMap<String, usize>,
     snapshot_generations: BTreeMap<String, (u64, String)>,
     configured_plans: BTreeMap<String, ConfiguredDeploymentPlan>,
+    threat_rule_hits: BTreeMap<String, VecDeque<String>>,
 }
 
 /// Shared, thread-safe Pure-Rust state for the AKS Outbound Connector Gateway.
@@ -518,6 +519,25 @@ impl ConnectorGatewayState {
                 .entry(batch.cluster_ref.clone())
                 .or_insert(0);
             *total = total.saturating_add(receipt.accepted_observations);
+            for obs in &batch.observations {
+                let raw_obs = fdai_http_runtime::serde_json::to_string(obs).unwrap_or_default();
+                let hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+                    fdai_domain_core::subscription_security_shield::ThreatSurface::KubernetesSupplyChain,
+                    &raw_obs,
+                );
+                if !hits.is_empty() {
+                    let ring = guard
+                        .threat_rule_hits
+                        .entry(batch.cluster_ref.clone())
+                        .or_default();
+                    for m in hits.iter().take(2) {
+                        if ring.len() >= 64 {
+                            ring.pop_front();
+                        }
+                        ring.push_back(String::from(m.rule.id));
+                    }
+                }
+            }
             if let Some(ref gap) = batch.incomplete_coverage_segment {
                 let ring = guard
                     .coverage_gaps
@@ -690,6 +710,11 @@ impl ConnectorGatewayState {
         let accepted = guard.accepted_observations.get(cluster_ref).copied().unwrap_or(0);
         let gap_count = guard.coverage_gaps.get(cluster_ref).map_or(0, VecDeque::len);
         let snap = guard.snapshot_generations.get(cluster_ref);
+        let threat_hits: Vec<String> = guard
+            .threat_rule_hits
+            .get(cluster_ref)
+            .map(|r| r.iter().cloned().collect())
+            .unwrap_or_default();
         json!({
             "status": if cursor.is_some() || snap.is_some() { "observing" } else { "unobserved" },
             "cluster_ref": cluster_ref,
@@ -697,6 +722,8 @@ impl ConnectorGatewayState {
             "resume_token": cursor.and_then(|c| c.resume_token.clone()),
             "accepted_observations": accepted,
             "coverage_gap_count": gap_count,
+            "threat_signature_hits": threat_hits.len(),
+            "recent_threat_rule_ids": threat_hits,
             "snapshot_generation": snap.map_or(0, |(g, _)| *g),
             "snapshot_digest": snap.map(|(_, d)| d.clone()),
             "execution_authority": false
@@ -821,6 +848,29 @@ async fn handle_submit_events(
     };
     match state.submit_event_batch(&principal, &batch, now) {
         Ok(receipt) => {
+            if !receipt.idempotent_duplicate && !batch.observations.is_empty() {
+                if let Ok(dsn) = std::env::var("FDAI_DATABASE_URL").or_else(|_| std::env::var("FDAI_STATE_STORE_DSN")) {
+                    let obs_iso = fdai_http_runtime::format_utc_rfc3339_now();
+                    let recs: Vec<crate::aks_persistence::K8sLifecycleObservationRecord> = batch
+                        .observations
+                        .iter()
+                        .take(64)
+                        .map(|o| crate::aks_persistence::K8sLifecycleObservationRecord {
+                            observation_id: o.observation_id.clone(),
+                            cluster_ref: batch.cluster_ref.clone(),
+                            namespace: o.namespace.clone(),
+                            workload_ref: format!("k8s://{}/{}/{}", batch.cluster_ref, o.namespace, o.object_uid),
+                            node_ref: o.owner_uid.clone().unwrap_or_else(|| o.object_kind.clone()),
+                            event_kind: o.lifecycle_kind.clone(),
+                            observed_at_iso: obs_iso.clone(),
+                            payload_json: json!({"reason": o.reason, "action": o.action, "event_type": o.event_type}).to_string(),
+                        })
+                        .collect();
+                    tokio::spawn(async move {
+                        let _ = crate::aks_persistence::persist_k8s_lifecycle_batch(&dsn, &recs).await;
+                    });
+                }
+            }
             let status = if receipt.idempotent_duplicate {
                 StatusCode::OK
             } else {

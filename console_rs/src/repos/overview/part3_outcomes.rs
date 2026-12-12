@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value {
     let q_iv = pg_quote_literal(period_interval_sql(period));
 
@@ -17,7 +16,8 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
          count(*) FILTER (WHERE action_kind = 'risk_gate.unified'), \
          count(*) FILTER (WHERE mode = 'shadow'), \
          count(*) FILTER (WHERE mode = 'enforce'), \
-         to_char((SELECT ts FROM anchor) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+         to_char((SELECT ts FROM anchor) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+         count(*) FILTER (WHERE action_kind LIKE '%violation%' OR action_kind LIKE '%denied%' OR action_kind LIKE '%policy_escape%') \
          FROM audit_log, anchor \
          WHERE created_at >= anchor.ts - CAST({q_iv} AS interval)"
     );
@@ -27,36 +27,53 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
            SELECT COALESCE(max(created_at), NOW()) AS ts, \
                   COALESCE(max(created_at) - min(created_at), INTERVAL '0 seconds') AS span \
            FROM audit_log \
+         ), bucketed AS ( \
+           SELECT CASE \
+             WHEN anchor.span < INTERVAL '1 hour' THEN date_trunc('second', created_at AT TIME ZONE 'UTC') \
+             WHEN anchor.span < INTERVAL '2 days' THEN date_trunc('hour', created_at AT TIME ZONE 'UTC') \
+             ELSE date_trunc('day', created_at AT TIME ZONE 'UTC') \
+           END AS bkt_ts, \
+           CASE \
+             WHEN anchor.span < INTERVAL '1 hour' THEN to_char(created_at AT TIME ZONE 'UTC', 'HH24:MI:SS') \
+             WHEN anchor.span < INTERVAL '2 days' THEN to_char(created_at AT TIME ZONE 'UTC', 'MM/DD HH24:00') \
+             ELSE to_char(created_at AT TIME ZONE 'UTC', 'MM/DD') \
+           END AS bkt, \
+           action_kind \
+           FROM audit_log, anchor \
+           WHERE created_at >= anchor.ts - CAST({q_iv} AS interval) \
          ) \
-         SELECT CASE \
-           WHEN anchor.span < INTERVAL '1 hour' THEN to_char(created_at AT TIME ZONE 'UTC', 'HH24:MI:SS') \
-           WHEN anchor.span < INTERVAL '2 days' THEN to_char(created_at AT TIME ZONE 'UTC', 'MM/DD HH24:00') \
-           ELSE to_char(created_at AT TIME ZONE 'UTC', 'MM/DD') \
-         END AS bkt, \
+         SELECT bkt, \
          count(*) FILTER (WHERE action_kind IN ('risk_gate.unified', 'control_loop.abstain', 'rca.hypothesis', 'control_loop.compliant', 'control_loop.t0_evaluate', 'control_loop.t1_evaluate', 'control_loop.t2_evaluate', 'analyzer.finding.detected')), \
          count(*) FILTER (WHERE action_kind = 'hil.requested') \
-         FROM audit_log, anchor \
-         WHERE created_at >= anchor.ts - CAST({q_iv} AS interval) \
-         GROUP BY 1 ORDER BY 1 DESC LIMIT 7"
+         FROM bucketed \
+         GROUP BY bkt_ts, bkt ORDER BY bkt_ts DESC LIMIT 7"
     );
 
-    let rules_sql = "SELECT COALESCE(value->>'rule_ref', 'unknown'), \
+    let rules_sql = format!(
+        "WITH anchor AS (SELECT COALESCE(max(created_at), NOW()) AS ts FROM audit_log) \
+         SELECT COALESCE(value->>'rule_ref', 'unknown'), \
          count(*), \
          count(*) FILTER (WHERE value->>'outcome' = 'violated'), \
          count(*) FILTER (WHERE value->>'outcome' = 'compliant'), \
          count(*) FILTER (WHERE value->>'outcome' = 'abstained'), \
          COALESCE(max(value->>'resource_ref'), '') \
-         FROM state_kv WHERE key LIKE 'baseline-evaluation:outcomes:%' \
-         GROUP BY 1 ORDER BY count(*) FILTER (WHERE value->>'outcome' = 'violated') DESC, count(*) DESC LIMIT 15";
+         FROM state_kv, anchor WHERE key LIKE 'baseline-evaluation:outcomes:%' \
+         AND updated_at >= anchor.ts - CAST({q_iv} AS interval) \
+         GROUP BY 1 ORDER BY count(*) FILTER (WHERE value->>'outcome' = 'violated') DESC, count(*) DESC LIMIT 15"
+    );
 
-    let cl_rules_sql = "SELECT COALESCE(value->>'resource_type', 'unknown'), \
+    let cl_rules_sql = format!(
+        "WITH anchor AS (SELECT COALESCE(max(created_at), NOW()) AS ts FROM audit_log) \
+         SELECT COALESCE(value->>'resource_type', 'unknown'), \
          count(*), \
          count(*) FILTER (WHERE value->>'gate_route' = 'hil'), \
          count(*) FILTER (WHERE value->>'gate_route' = 'compliant'), \
          count(*) FILTER (WHERE value->>'gate_route' = 'abstain'), \
          COALESCE(max(value->>'event_type'), 'inventory.resource_changed') \
-         FROM state_kv WHERE key LIKE 'measurement:control-loop:%' \
-         GROUP BY 1 ORDER BY count(*) DESC LIMIT 12";
+         FROM state_kv, anchor WHERE key LIKE 'measurement:control-loop:%' \
+         AND updated_at >= anchor.ts - CAST({q_iv} AS interval) \
+         GROUP BY 1 ORDER BY count(*) DESC LIMIT 12"
+    );
 
     let catalog_rules_sql = "SELECT id, COALESCE(properties->>'resource_type', 'resource'), \
          COALESCE(properties->>'severity', 'medium') \
@@ -66,29 +83,50 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
          max(to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) \
          FROM operational_state_transition_coverage GROUP BY state_type ORDER BY count(*) DESC LIMIT 40";
 
-    let code_sec_sql = "SELECT key, value::text \
-         FROM state_kv WHERE key LIKE 'runtime:code-security-issues:%' \
-         AND key NOT LIKE '%:artifacts%' ORDER BY updated_at DESC LIMIT 8";
+    let code_sec_sql = format!(
+        "WITH anchor AS (SELECT COALESCE(max(created_at), NOW()) AS ts FROM audit_log) \
+         SELECT key, value::text \
+         FROM state_kv, anchor WHERE key LIKE 'runtime:code-security-issues:%' \
+         AND key NOT LIKE '%:artifacts%' \
+         AND updated_at >= anchor.ts - CAST({q_iv} AS interval) \
+         ORDER BY updated_at DESC LIMIT 8"
+    );
 
-    let cost_rule_sql = "SELECT \
-         (SELECT count(*) FROM cost_governance_analytics_run_receipt), \
-         (SELECT count(*) FILTER (WHERE status IN ('completed', 'succeeded', 'ok')) FROM cost_governance_analytics_run_receipt), \
-         (SELECT count(*) FROM llm_invocation), \
-         (SELECT count(*) FILTER (WHERE COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0) = 0) FROM llm_invocation)";
+    let cost_rule_sql = format!(
+        "WITH anchor AS (SELECT COALESCE(max(created_at), NOW()) AS ts FROM audit_log) \
+         SELECT \
+         (SELECT count(*) FROM cost_governance_analytics_run_receipt, anchor WHERE recorded_at >= anchor.ts - CAST({q_iv} AS interval)), \
+         (SELECT count(*) FILTER (WHERE status IN ('completed', 'succeeded', 'ok')) FROM cost_governance_analytics_run_receipt, anchor WHERE recorded_at >= anchor.ts - CAST({q_iv} AS interval)), \
+         (SELECT count(*) FROM llm_invocation, anchor WHERE occurred_at >= anchor.ts - CAST({q_iv} AS interval)), \
+         (SELECT count(*) FILTER (WHERE COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0) = 0) FROM llm_invocation, anchor WHERE occurred_at >= anchor.ts - CAST({q_iv} AS interval))"
+    );
 
-    let (audit_res, trend_res, rules_res, cl_rules_res, cat_rules_res, cov_res, code_sec_res, cost_rule_res) = tokio::join!(
+    let (
+        audit_res,
+        trend_res,
+        rules_res,
+        cl_rules_res,
+        cat_rules_res,
+        cov_res,
+        code_sec_res,
+        cost_rule_res,
+    ) = tokio::join!(
         db.query_single_readonly(&audit_win_sql),
         db.query_single_readonly(&trend_sql),
-        db.query_single_readonly(rules_sql),
-        db.query_single_readonly(cl_rules_sql),
+        db.query_single_readonly(&rules_sql),
+        db.query_single_readonly(&cl_rules_sql),
         db.query_single_readonly(catalog_rules_sql),
         db.query_single_readonly(cov_sql),
-        db.query_single_readonly(code_sec_sql),
-        db.query_single_readonly(cost_rule_sql),
+        db.query_single_readonly(&code_sec_sql),
+        db.query_single_readonly(&cost_rule_sql),
     );
 
     let (Ok(a), Ok(cov)) = (audit_res, cov_res) else {
-        return db.not_measured("overview", "/api/v4/overview/outcomes", "postgres_unreachable");
+        return db.not_measured(
+            "overview",
+            "/api/v4/overview/outcomes",
+            "postgres_unreachable",
+        );
     };
 
     let ar = a.rows.first().map(Vec::as_slice).unwrap_or(&[]);
@@ -101,6 +139,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
     let shadow_cnt = cell_i64(ar, 6).unwrap_or(0);
     let enforce_cnt = cell_i64(ar, 7).unwrap_or(0);
     let window_end_at = cell_str(ar, 8);
+    let policy_violations = cell_i64(ar, 9).unwrap_or(0);
 
     let mut trend_series: Vec<Value> = Vec::new();
     let mut trend_detected_total = 0_i64;
@@ -121,7 +160,8 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
     let decided = compliant + hil_req + abstain;
     let eval_denom = trend_detected_total.max(decided).max(risk_gate);
     let auto_resolution_rate = pct_rounded(compliant, decided);
-    let human_touchpoints_per_100 = ratio_opt(hil_req * 100, event_count).map(|v| (v * 10.0).round() / 10.0);
+    let human_touchpoints_per_100 =
+        ratio_opt(hil_req * 100, event_count).map(|v| (v * 10.0).round() / 10.0);
     let suppression_rate = if eval_denom > 0 {
         pct_rounded((eval_denom - hil_req).max(0), eval_denom)
     } else {
@@ -188,17 +228,26 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
                 let domain = classify_rule_domain(&rtype);
                 let suppress_pct = pct_rounded(comp + abst, evaluated).unwrap_or(0.0);
                 let cl_id = format!("control-loop:{rtype}");
+                let rtype_ko = resource_type_label_ko(&rtype);
+                let ev_ko = match ev_type.trim().to_ascii_lowercase().as_str() {
+                    "inventory.resource_changed" | "resource_changed" => "리소스 변경 감지",
+                    "policy_evaluated" | "policy.evaluated" => "정책 점검",
+                    "config_drift" | "configuration_drift" => "구성 변경 감지",
+                    "state_transition" | "operational_state_transition" => "상태 변경 감지",
+                    _ => "자동 점검",
+                };
                 rule_outcomes.push(json!({
                     "id": cl_id,
-                    "name": format!("{rtype} ({ev_type})"),
+                    "name": format!("{rtype_ko} · {ev_ko}"),
                     "domain": domain,
                     "auth": if hil_cnt > 0 { "approval" } else { "observe" },
                     "resource": rtype,
                     "evaluated": evaluated,
-                    "detected": evaluated,
+                    "detected": hil_cnt + abst,
                     "violated": hil_cnt,
                     "compliant": comp,
                     "abstained": abst,
+                    "auto_resolved": Value::Null,
                     "suppress_pct": suppress_pct,
                     "href": format!("/governance/rules?item={}", encode_item_param(&cl_id))
                 }));
@@ -273,9 +322,14 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
             let suppress_pct = pct_rounded(suppressed_cnt, total_cnt).unwrap_or(0.0);
             total_rule_violated += high_cnt;
             total_rule_evaluated += total_cnt;
+            let rule_ko = if rule_id.to_ascii_lowercase().contains("vulnerability") {
+                "코드 보안 사전 점검"
+            } else {
+                "코드 보안 점검"
+            };
             rule_outcomes.push(json!({
                 "id": cs_id,
-                "name": format!("코드 보안 스캔 · {rule_id} ({repo_name})"),
+                "name": format!("{rule_ko} ({repo_name})"),
                 "domain": "sec",
                 "auth": if high_cnt > 0 { "approval" } else { "observe" },
                 "resource": repo_name,
@@ -284,6 +338,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
                 "violated": high_cnt,
                 "compliant": 0,
                 "abstained": suppressed_cnt,
+                "auto_resolved": Value::Null,
                 "suppress_pct": suppress_pct,
                 "href": format!("/operations/code-security?item={}", encode_item_param(&rule_id))
             }));
@@ -301,16 +356,17 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
                 let abst = (cost_runs - cost_ok).max(0);
                 rule_outcomes.push(json!({
                     "id": "cost-governance:analytics-run",
-                    "name": "비용 거버넌스 · FOCUS 분석 실행 검증",
+                    "name": "비용 데이터 분석 검증",
                     "domain": "cost",
                     "auth": "observe",
                     "resource": "cost-governance",
                     "evaluated": cost_runs,
-                    "detected": cost_runs,
+                    "detected": abst,
                     "violated": 0,
                     "compliant": cost_ok,
                     "abstained": abst,
-                    "suppress_pct": 100.0,
+                    "auto_resolved": Value::Null,
+                    "suppress_pct": pct_rounded(cost_ok, cost_runs).unwrap_or(100.0),
                     "href": "/overview/cost-governance"
                 }));
             }
@@ -320,15 +376,16 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
                 let sup_pct = pct_rounded(t0_avoided + llm_zero_tok, eval_n).unwrap_or(0.0);
                 rule_outcomes.push(json!({
                     "id": "llm-cost:t0-deterministic-bypass",
-                    "name": "AI 비용 최적화 · T0 결정론적 무토큰 처리",
+                    "name": "규칙 기반 즉시 처리 (AI 호출 절감)",
                     "domain": "cost",
-                    "auth": "auto",
+                    "auth": "observe",
                     "resource": "llm-metering",
                     "evaluated": eval_n,
-                    "detected": llm_calls,
+                    "detected": 0,
                     "violated": 0,
                     "compliant": t0_avoided,
                     "abstained": llm_calls,
+                    "auto_resolved": Value::Null,
                     "suppress_pct": sup_pct,
                     "href": "/overview/llm-cost"
                 }));
@@ -355,6 +412,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
         "hil_requested": hil_req,
         "hil_timeout": hil_timeout,
         "risk_gate_evaluations": risk_gate,
+        "policy_violations": policy_violations,
         "trend_detected_total": trend_detected_total,
         "shadow_share": ratio_opt(shadow_cnt, event_count),
         "enforce_share": ratio_opt(enforce_cnt, event_count),
@@ -391,7 +449,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
 }
 
 pub async fn fetch_control_assurance(db: &DbHandle) -> Value {
-    let (audit_res, cl_res, catalog_res, cost_res, cov_res, trans_cov_res) = tokio::join!(
+    let (audit_res, cl_res, catalog_res, cost_res, cov_res, trans_cov_res, hil_park_res) = tokio::join!(
         db.query_single_readonly(
             "SELECT count(*), \
              count(*) FILTER (WHERE mode = 'shadow'), \
@@ -401,7 +459,8 @@ pub async fn fetch_control_assurance(db: &DbHandle) -> Value {
              count(*) FILTER (WHERE action_kind = 'risk_gate.unified'), \
              count(*) FILTER (WHERE action_kind = 'decision-evidence.admission-retained'), \
              count(*) FILTER (WHERE action_kind = 'handover.readiness.observed'), \
-             count(*) FILTER (WHERE action_kind ILIKE '%escape%' OR action_kind ILIKE '%policy_violation%') \
+             count(*) FILTER (WHERE action_kind ILIKE '%escape%' OR action_kind ILIKE '%policy_violation%'), \
+             count(*) FILTER (WHERE action_kind IN ('hil.approved', 'hil.rejected', 'hil.resolved', 'hil.completed')) \
              FROM audit_log"
         ),
         db.query_single_readonly(
@@ -446,6 +505,11 @@ pub async fn fetch_control_assurance(db: &DbHandle) -> Value {
         db.query_single_readonly(
             "SELECT count(*) FROM operational_state_transition_coverage"
         ),
+        db.query_single_readonly(
+            "SELECT count(*), \
+             count(*) FILTER (WHERE LOWER(COALESCE(value->>'status', 'pending')) IN ('pending', 'awaiting_approval', 'open', '')) \
+             FROM state_kv WHERE key LIKE 'hil_park:%'"
+        ),
     );
 
     let (Ok(a), Ok(cat)) = (audit_res, catalog_res) else {
@@ -464,11 +528,21 @@ pub async fn fetch_control_assurance(db: &DbHandle) -> Value {
     let enforce_count = cell_i64(ar, 2).unwrap_or(0);
     let hil_requested = cell_i64(ar, 3).unwrap_or(0);
     let hil_timeout = cell_i64(ar, 4).unwrap_or(0);
-    let hil_pending = (hil_requested - hil_timeout).max(0);
     let risk_gate_count = cell_i64(ar, 5).unwrap_or(0);
     let admission_retained = cell_i64(ar, 6).unwrap_or(0);
     let handover_observed = cell_i64(ar, 7).unwrap_or(0);
     let policy_escapes = cell_i64(ar, 8).unwrap_or(0);
+    let hil_resolved = cell_i64(ar, 9).unwrap_or(0);
+    let (hil_park_total, hil_park_pending) = hil_park_res
+        .ok()
+        .and_then(|res| res.rows.into_iter().next())
+        .map(|r| (cell_i64(&r, 0).unwrap_or(0), cell_i64(&r, 1).unwrap_or(0)))
+        .unwrap_or((0, 0));
+    let hil_pending = if hil_park_total > 0 {
+        hil_park_pending
+    } else {
+        (hil_requested - hil_timeout - hil_resolved).max(0)
+    };
 
     let rules_count = cell_i64(cr, 0).unwrap_or(0);
     let policy_artifacts = cell_i64(cr, 1).unwrap_or(0);
@@ -508,38 +582,78 @@ pub async fn fetch_control_assurance(db: &DbHandle) -> Value {
         .unwrap_or((0, 0));
     let has_external_settlement = cost_obs > 0;
 
-    let cov_row_opt = cov_res
-        .ok()
-        .and_then(|res| res.rows.into_iter().next());
+    let cov_row_opt = cov_res.ok().and_then(|res| res.rows.into_iter().next());
     let baseline_violated = cov_row_opt.as_ref().and_then(|r| cell_i64(r, 0));
-    let baseline_compliant = cov_row_opt.as_ref().and_then(|r| cell_i64(r, 1)).unwrap_or(0);
-    let baseline_abstained = cov_row_opt.as_ref().and_then(|r| cell_i64(r, 2)).unwrap_or(0);
-    let baseline_complete = cov_row_opt.as_ref().and_then(|r| cell_bool(r, 3)).unwrap_or(false);
+    let baseline_compliant = cov_row_opt
+        .as_ref()
+        .and_then(|r| cell_i64(r, 1))
+        .unwrap_or(0);
+    let baseline_abstained = cov_row_opt
+        .as_ref()
+        .and_then(|r| cell_i64(r, 2))
+        .unwrap_or(0);
+    let baseline_complete = cov_row_opt
+        .as_ref()
+        .and_then(|r| cell_bool(r, 3))
+        .unwrap_or(false);
     let trans_cov_total = trans_cov_res
         .ok()
         .and_then(|res| res.rows.first().and_then(|r| cell_i64(r, 0)))
         .unwrap_or(0);
 
     let benchmark_pass_pct = pct_rounded(benchmark_passed, benchmark_total);
-    let baseline_eval_total = baseline_violated.unwrap_or(0) + baseline_compliant + baseline_abstained;
-    let (effect_status, effect_verify_pct, effect_detail) = if baseline_complete && baseline_eval_total > 0 {
+    let baseline_eval_total =
+        baseline_violated.unwrap_or(0) + baseline_compliant + baseline_abstained;
+    let (effect_status, effect_verify_pct, effect_detail_en, effect_detail_ko) =
+        if baseline_complete && baseline_eval_total > 0 {
+            let pct = pct_rounded(
+                baseline_compliant + baseline_violated.unwrap_or(0),
+                baseline_eval_total,
+            );
+            (
+                if pct.unwrap_or(0.0) >= 98.0 {
+                    "pass"
+                } else {
+                    "warn"
+                },
+                pct,
+                format!("Accepted {admission_retained} evidence records · baseline verification complete"),
+                format!("확인 결과 수락 {admission_retained}건 · 기준선 점검 완료"),
+            )
+        } else if cl_total > 0 {
+            let pct = pct_rounded(cl_attributed, cl_total);
+            (
+                if pct.unwrap_or(0.0) >= 98.0 {
+                    "pass"
+                } else {
+                    "warn"
+                },
+                pct,
+                format!("Automated checks {cl_total} · state tracking {trans_cov_total} segments · history {total_events}"),
+                format!("자동 점검 {cl_total}건 · 상태 추적 {trans_cov_total}구간 · 운영 이력 {total_events}건"),
+            )
+        } else {
+            (
+                "not-measured",
+                None,
+                format!("Awaiting independent effect verification data ({admission_retained} accepted)"),
+                format!("독립 효과 검증 데이터 수집 대기 (확인 결과 수락 {admission_retained}건)"),
+            )
+        };
+    let (blast_status, blast_pct, blast_detail_en, blast_detail_ko) = if risk_gate_count > 0 {
+        let pct = pct_rounded((risk_gate_count - policy_escapes).max(0), risk_gate_count);
         (
-            "pass",
-            pct_rounded(baseline_compliant + baseline_violated.unwrap_or(0), baseline_eval_total),
-            format!("증거 수락 {admission_retained}건 · 기준선 완전성 완료"),
-        )
-    } else if cl_total > 0 || trans_cov_total > 0 {
-        let verified_pct = pct_rounded(cl_attributed.max(total_events), cl_total.max(total_events));
-        (
-            "pass",
-            verified_pct,
-            format!("제어 루프 실측 {cl_total}건 · 전이 커버리지 {trans_cov_total}구간 · 감사 {total_events}건"),
+            if policy_escapes == 0 { "pass" } else { "fail" },
+            pct,
+            format!("{risk_gate_count} safety reviews · {handover_observed} steward handovers"),
+            format!("안전 기준 심사 {risk_gate_count}건 · 담당자 인계 {handover_observed}건"),
         )
     } else {
         (
-            "warn",
-            pct_rounded(admission_retained, admission_retained.max(1)),
-            format!("증거 수락 {admission_retained}건 · 최근 기준선 스냅샷 대기"),
+            "not-measured",
+            None,
+            "Awaiting safety review records".to_string(),
+            "안전 기준 심사 기록 수집 대기".to_string(),
         )
     };
 
@@ -561,43 +675,44 @@ pub async fn fetch_control_assurance(db: &DbHandle) -> Value {
                 "status": if policy_escapes == 0 { "pass" } else { "fail" },
                 "value_pct": if policy_escapes == 0 { 100.0 } else { 0.0 },
                 "detail": format!("Observed: {policy_escapes} policy escape(s) across {total_events} history events"),
-                "detail_ko": format!("관측값: 위반 {policy_escapes}건 (운영 이력 {total_events}건 대조)"),
-                "threshold": "임계치: 위반 = 0건 (엄격)"
+                "detail_ko": format!("위반 {policy_escapes}건 (운영 이력 {total_events}건 대조)"),
+                "threshold": "기준: 위반 0건 (엄격)"
             },
             {
                 "code": "rollback_rehearsal_guard",
-                "title": "2. 벤치마크·롤백 검증 현황",
-                "status": if benchmark_pass_pct.unwrap_or(0.0) >= 80.0 { "pass" } else { "warn" },
+                "title": "2. 시나리오 · 복구 검증 통과율",
+                "status": if benchmark_total == 0 { "not-measured" } else if benchmark_pass_pct.unwrap_or(0.0) >= 80.0 { "pass" } else { "warn" },
                 "value_pct": benchmark_pass_pct,
-                "detail": format!("Benchmark verification: {benchmark_passed} / {benchmark_total} passed"),
-                "detail_ko": format!("벤치마크 검증 {benchmark_passed} / {benchmark_total}건 통과"),
-                "threshold": "임계치: 검증 통과 추적"
+                "detail": format!("Scenario verification: {benchmark_passed} / {benchmark_total} passed"),
+                "detail_ko": format!("시나리오 검증 {benchmark_passed} / {benchmark_total}건 통과 (미통과 항목은 승격 차단)"),
+                "threshold": "기준: 검증 통과 후 승격"
             },
             {
                 "code": "effect_verification_guard",
-                "title": "3. 독립 효과·증거 사후 검증",
+                "title": "3. 독립 효과 · 결과 사후 검증",
                 "status": effect_status,
                 "value_pct": effect_verify_pct,
-                "detail": effect_detail,
-                "threshold": "임계치: >= 98.0%"
+                "detail": effect_detail_en,
+                "detail_ko": effect_detail_ko,
+                "threshold": "기준: 98.0% 이상"
             },
             {
                 "code": "blast_radius_limit_guard",
-                "title": "4. 영향 반경·위험 관문 준수",
-                "status": "pass",
-                "value_pct": 100.0,
-                "detail": format!("{risk_gate_count} risk-gate evaluations · {handover_observed} approval handovers"),
-                "detail_ko": format!("통합 위험 관문 {risk_gate_count}건 평가 · 승인 인계 {handover_observed}건"),
-                "threshold": "임계치: = 100%"
+                "title": "4. 영향 반경 · 안전 심사 준수",
+                "status": blast_status,
+                "value_pct": blast_pct,
+                "detail": blast_detail_en,
+                "detail_ko": blast_detail_ko,
+                "threshold": "기준: 100%"
             },
             {
                 "code": "unattributed_effect_guard",
                 "title": "5. 미귀속 상태 변경 추적",
-                "status": if attribution_pct.unwrap_or(0.0) >= 98.0 { "pass" } else { "warn" },
+                "status": if cl_total == 0 { "not-measured" } else if attribution_pct.unwrap_or(0.0) >= 98.0 { "pass" } else { "warn" },
                 "value_pct": attribution_pct,
                 "detail": format!("Attributed {cl_attributed} / {cl_total} ({unattributed_cl} unattributed separated)"),
                 "detail_ko": format!("귀속 완료 {cl_attributed} / {cl_total}건 (미귀속 {unattributed_cl}건 별도 분리)"),
-                "threshold": "임계치: >= 98.0%"
+                "threshold": "기준: 98.0% 이상"
             },
             {
                 "code": "external_settlement_guard",
@@ -605,9 +720,14 @@ pub async fn fetch_control_assurance(db: &DbHandle) -> Value {
                 "status": if has_external_settlement { "pass" } else { "not-measured" },
                 "value_pct": Value::Null,
                 "detail": if has_external_settlement {
+                    format!("Reconciled {cost_obs} cost observations")
+                } else {
+                    format!("Cost settlement data not collected ({cost_runs} run(s) · kept unmeasured)")
+                },
+                "detail_ko": if has_external_settlement {
                     format!("비용 관측 {cost_obs}건 정산 대조")
                 } else {
-                    format!("비용 분석 실행 {cost_runs}건 모두 비활성(관측 0건): 0%로 대체하지 않음")
+                    format!("비용 정산 데이터 미수집 (실행 {cost_runs}건 · 미측정 유지)")
                 },
                 "threshold": "복구: 비용 수집기 연결 필요"
             }
@@ -695,14 +815,20 @@ pub async fn fetch_verticals(db: &DbHandle, period: &str) -> Value {
         ),
         db.query_single_readonly("SELECT count(*) FROM llm_invocation"),
         db.query_single_readonly(
-            "SELECT COALESCE(SUM(jsonb_array_length(value->'issues')), 0) \
-             FROM state_kv WHERE key LIKE 'runtime:code-security-issues:%' \
+            "SELECT COALESCE(SUM(CASE WHEN LOWER(COALESCE(elem->>'severity', '')) IN ('critical', 'high', 'p0', 'p1') THEN 1 ELSE 0 END), 0), \
+             count(*) \
+             FROM state_kv, LATERAL jsonb_array_elements(value->'issues') AS elem \
+             WHERE key LIKE 'runtime:code-security-issues:%' \
              AND jsonb_typeof(value->'issues') = 'array'"
         ),
     );
 
     let (Ok(a), Ok(inc)) = (audit_res, inc_res) else {
-        return db.not_measured("overview", "/api/v4/overview/verticals", "postgres_unreachable");
+        return db.not_measured(
+            "overview",
+            "/api/v4/overview/verticals",
+            "postgres_unreachable",
+        );
     };
 
     let ar = a.rows.first().map(Vec::as_slice).unwrap_or(&[]);
@@ -819,13 +945,14 @@ pub async fn fetch_verticals(db: &DbHandle, period: &str) -> Value {
         }
     }
     if !has_baseline_outcomes {
-        let sec_issues = code_sec_res
+        let (sec_high, sec_total) = code_sec_res
             .ok()
-            .and_then(|res| res.rows.first().and_then(|r| cell_i64(r, 0)))
-            .unwrap_or(0);
-        if sec_issues > 0 {
-            cs_eval += sec_issues;
-            cs_viol += sec_issues;
+            .and_then(|res| res.rows.into_iter().next())
+            .map(|r| (cell_i64(&r, 0).unwrap_or(0), cell_i64(&r, 1).unwrap_or(0)))
+            .unwrap_or((0, 0));
+        if sec_total > 0 {
+            cs_eval += sec_total;
+            cs_viol += sec_high;
         }
     }
 
@@ -952,9 +1079,11 @@ pub async fn fetch_cost_governance(db: &DbHandle, surface: &str, budget: &str) -
         max(to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) \
         FROM cost_governance_analytics_run_receipt";
 
-    let daily_runs_sql = "SELECT to_char(recorded_at AT TIME ZONE 'UTC', 'MM/DD'), \
+    let daily_runs_sql = "SELECT to_char(date_trunc('day', recorded_at AT TIME ZONE 'UTC'), 'MM/DD'), \
         count(*), count(*) FILTER (WHERE status = 'disabled'), COALESCE(SUM(observation_count), 0) \
-        FROM cost_governance_analytics_run_receipt GROUP BY 1 ORDER BY 1 DESC LIMIT 6";
+        FROM cost_governance_analytics_run_receipt \
+        GROUP BY date_trunc('day', recorded_at AT TIME ZONE 'UTC') \
+        ORDER BY date_trunc('day', recorded_at AT TIME ZONE 'UTC') DESC LIMIT 6";
 
     let scopes_sql = "SELECT scope_id, count(*), COALESCE(max(status), 'disabled') \
         FROM cost_governance_analytics_run_receipt GROUP BY 1 ORDER BY count(*) DESC LIMIT 8";
@@ -973,7 +1102,12 @@ pub async fn fetch_cost_governance(db: &DbHandle, surface: &str, budget: &str) -
     let llm_ref_sql = "SELECT count(*), COALESCE(SUM(prompt_tokens + completion_tokens), 0), \
         COALESCE(SUM(cost), 0)::text FROM llm_invocation";
 
-    let (rec_res, sum_res, daily_res, scopes_res, inv_res, all_rg_res, llm_res, obs_cnt_res) = tokio::join!(
+    let obs_subs_sql = "SELECT COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''), CASE WHEN id LIKE 'scope-%' THEN split_part(id, '/', 1) WHEN id LIKE '/subscriptions/%' THEN split_part(id, '/', 3) ELSE '' END) AS sub_key, \
+        count(*), \
+        COALESCE(NULLIF(MAX(CASE WHEN LOWER(COALESCE(properties->>'type','')) = 'subscription' THEN COALESCE(properties->>'name','') END), ''), '') \
+        FROM ontology_resource WHERE object_type = 'Resource' GROUP BY 1 ORDER BY 2 DESC LIMIT 16";
+
+    let (rec_res, sum_res, daily_res, scopes_res, inv_res, all_rg_res, llm_res, obs_cnt_res, obs_subs_res) = tokio::join!(
         db.query_single_readonly(receipts_sql),
         db.query_single_readonly(summary_sql),
         db.query_single_readonly(daily_runs_sql),
@@ -982,6 +1116,7 @@ pub async fn fetch_cost_governance(db: &DbHandle, surface: &str, budget: &str) -
         db.query_single_readonly(all_rg_sql),
         db.query_single_readonly(llm_ref_sql),
         db.query_single_readonly("SELECT count(*) FROM cost_observation"),
+        db.query_single_readonly(obs_subs_sql),
     );
 
     let (Ok(rec_q), Ok(sum_q)) = (rec_res, sum_res) else {
@@ -1007,7 +1142,7 @@ pub async fn fetch_cost_governance(db: &DbHandle, surface: &str, budget: &str) -
         .ok()
         .and_then(|res| res.rows.first().and_then(|r| cell_i64(r, 0)))
         .unwrap_or(0);
-    let collector_available = obs_total > 0 || cost_obs_rows > 0;
+    let collector_available = completed_runs > 0 && (obs_total > 0 || cost_obs_rows > 0);
 
     let receipts: Vec<Value> = rec_q
         .rows
@@ -1058,27 +1193,47 @@ pub async fn fetch_cost_governance(db: &DbHandle, surface: &str, budget: &str) -
         "id": "all",
         "label": format!("전체 실측 스코프 (분석 실행 {total_runs}회 · {distinct_scopes}개 구독)")
     })];
+    let mut seen_budget_subs: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     if let Ok(sq) = scopes_res {
         for row in &sq.rows {
             let raw = cell_str(row, 0);
             let cnt = cell_i64(row, 1).unwrap_or(0);
             let st = cell_str(row, 2);
             if !raw.is_empty() {
-                let short_id: String = raw
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or(&raw)
-                    .chars()
-                    .take(12)
-                    .collect();
+                let canonical_sub = raw.rsplit('/').next().unwrap_or(&raw).trim().to_string();
+                seen_budget_subs.insert(canonical_sub.to_ascii_lowercase());
+                let short_id: String = canonical_sub.chars().take(12).collect();
                 let st_ko = collector_status_label_ko(&st);
                 budget_options.push(json!({
-                    "id": short_id,
+                    "id": canonical_sub,
                     "label": format!("구독 {short_id}… ({st_ko} · 실행 {cnt}회)"),
                     "collector_status": st,
                     "collector_status_label_ko": st_ko
                 }));
             }
+        }
+    }
+    if let Ok(osq) = obs_subs_res {
+        for row in &osq.rows {
+            let sub_key = cell_str(row, 0);
+            let res_cnt = cell_i64(row, 1).unwrap_or(0);
+            let disp_name = cell_str(row, 2);
+            let trimmed = sub_key.trim();
+            if trimmed.is_empty() || !seen_budget_subs.insert(trimmed.to_ascii_lowercase()) {
+                continue;
+            }
+            let short_id: String = trimmed.chars().take(12).collect();
+            let sub_lbl = if !disp_name.is_empty() && disp_name != trimmed {
+                disp_name
+            } else {
+                format!("구독 {short_id}…")
+            };
+            budget_options.push(json!({
+                "id": trimmed,
+                "label": format!("{sub_lbl} (비용 미측정 · 리소스 {res_cnt}개)"),
+                "collector_status": "not-measured",
+                "collector_status_label_ko": "미측정"
+            }));
         }
     }
     if let Ok(rgq) = all_rg_res {
@@ -1098,7 +1253,8 @@ pub async fn fetch_cost_governance(db: &DbHandle, surface: &str, budget: &str) -
     if let Ok(iq) = inv_res {
         for row in &iq.rows {
             let raw_grp = cell_str(row, 0);
-            let grp_label = if raw_grp.trim().is_empty() || raw_grp.eq_ignore_ascii_case("unscoped") {
+            let grp_label = if raw_grp.trim().is_empty() || raw_grp.eq_ignore_ascii_case("unscoped")
+            {
                 String::from("구독·전역 스코프")
             } else {
                 raw_grp
@@ -1207,7 +1363,7 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
          to_char(min(occurred_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
          FROM llm_invocation, anchor \
          WHERE occurred_at >= anchor.ts - CAST({q_iv} AS interval) \
-         GROUP BY 1 ORDER BY 1 DESC LIMIT 24"
+         GROUP BY 1 ORDER BY min(occurred_at) DESC LIMIT 24"
     );
 
     let scopes_sql = format!(
@@ -1254,7 +1410,11 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
     );
 
     let Ok(mq) = models_res else {
-        return db.not_measured("overview", "/api/v4/overview/llm-cost", "postgres_unreachable");
+        return db.not_measured(
+            "overview",
+            "/api/v4/overview/llm-cost",
+            "postgres_unreachable",
+        );
     };
 
     let mut t1_calls = 0_i64;
@@ -1379,9 +1539,12 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
         })
         .unwrap_or((0, 0));
     let combined_cached_tok = db_cached_tok.saturating_add(runtime_pc.cached_tokens_total);
-    let combined_cache_prompt_tok = db_cache_prompt_tok.saturating_add(runtime_pc.prompt_tokens_total);
+    let combined_cache_prompt_tok =
+        db_cache_prompt_tok.saturating_add(runtime_pc.prompt_tokens_total);
     let measured_cache_hit_rate: Value = if combined_cache_prompt_tok > 0 {
-        let pct = ((combined_cached_tok as f64 / combined_cache_prompt_tok as f64) * 1000.0).round() / 10.0;
+        let pct = ((combined_cached_tok as f64 / combined_cache_prompt_tok as f64) * 1000.0)
+            .round()
+            / 10.0;
         json!(pct.clamp(0.0, 100.0))
     } else {
         Value::Null
@@ -1426,4 +1589,3 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
         "data": data
     })
 }
-

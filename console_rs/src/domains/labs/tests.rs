@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::build_router;
 use axum::body::Body;
@@ -55,10 +54,18 @@ fn labs_panel_ids_match_exact_eight_panels() {
             "context-selection-comparisons",
             "agent-gateway",
             "threat-map",
+            "components-overview",
+            "components-drawer",
+            "components-actions",
+            "components-data",
+            "components-chat",
+            "components-visuals",
         ]
     );
     assert!(TEMPLATE.contains("data-panel-id=\"threat-map\""));
     assert!(TEMPLATE.contains("id=\"opsThreatMapWebglCanvas\""));
+    assert!(TEMPLATE.contains("data-panel-id=\"components-overview\""));
+    assert!(TEMPLATE.contains("data-panel-id=\"components-drawer\""));
 }
 
 #[test]
@@ -103,6 +110,7 @@ async fn labs_page_renders_labs_as_default_panel_with_sandbox_bootstrap() {
     let res = get_raw(&app, "/labs").await;
     assert!(res.is_some(), "GET /labs failed");
     if let Some((status, _headers, html)) = res {
+        let html = crate::shell::domain_contract_document("labs", &html);
         assert_eq!(status, StatusCode::OK);
         assert!(
             html.contains("\"defaultPanel\":\"labs\""),
@@ -342,7 +350,10 @@ async fn labs_all_six_apis_return_measured_when_mock_upstream_responds_200() {
         );
 
     let listener_res = tokio::net::TcpListener::bind("127.0.0.1:0").await;
-    assert!(listener_res.is_ok(), "failed to bind ephemeral mock upstream");
+    assert!(
+        listener_res.is_ok(),
+        "failed to bind ephemeral mock upstream"
+    );
     if let Ok(listener) = listener_res {
         let addr_res = listener.local_addr();
         assert!(addr_res.is_ok(), "failed to read mock upstream addr");
@@ -515,7 +526,10 @@ fn labs_summary_db_enrichment_preserves_upstream_sources_and_fills_module_metric
     assert!(upstream["sources"].is_array());
     assert_eq!(upstream["ontology_resource_count"], 2221);
     assert_eq!(upstream["transition_batch_count"], 885);
-    assert_eq!(upstream["module_metrics"]["aks-commerce"]["badge"], "전환 35건");
+    assert_eq!(
+        upstream["module_metrics"]["aks-commerce"]["badge"],
+        "전환 35건"
+    );
     assert!(upstream.get("source").is_none());
 }
 
@@ -539,7 +553,12 @@ fn labs_template_enforces_local_clock_humanizers_and_honest_visuals() {
         !TEMPLATE.contains("투명 프로즈"),
         "labs template must not contain awkward translationese"
     );
-    for required_id in ["slHmLegend1", "slHmLegend2", "slHmLegend3", "slTwinRawType"] {
+    for required_id in [
+        "slHmLegend1",
+        "slHmLegend2",
+        "slHmLegend3",
+        "slTwinImpactMeta",
+    ] {
         assert!(
             body_markup.contains(&format!("id=\"{required_id}\"")),
             "labs template must include #{required_id}"
@@ -689,7 +708,10 @@ fn labs_template_wave1_zero_overlap_typography_and_alignment_contract() {
                 .chars()
                 .take_while(|c| c.is_ascii_digit() || *c == '.')
                 .collect();
-            if let (Ok(px), true) = (num_str.parse::<f64>(), after[num_str.len()..].starts_with("px")) {
+            if let (Ok(px), true) = (
+                num_str.parse::<f64>(),
+                after[num_str.len()..].starts_with("px"),
+            ) {
                 assert!(
                     px >= 12.0,
                     "labs template font-size must be >= 12px, found {px}px in: {line}"
@@ -745,7 +767,7 @@ fn labs_template_wave2_cognitive_diet_and_heatmap_delegation_contract() {
         "id=\"slTwinMoreBar\"",
         "id=\"slConvMoreBar\"",
         "id=\"slAbMoreBar\"",
-        "id=\"slAksTechDetails\"",
+        "id=\"slTwinImpactMeta\"",
         "예측 +1~2h",
         "변경 사전 검증 · 적용 전/후 정책 비교",
         "기준 정책 (A)",
@@ -867,7 +889,6 @@ fn labs_template_wave5_interaction_sort_csv_keyboard_and_race_guard_contract() {
         "id=\"slTwinActiveFilterBtn\"",
         "id=\"slConvActiveFilterBtn\"",
         "id=\"slAbActiveFilterBtn\"",
-        "id=\"slTwinCopyHashBtn\"",
         "id=\"slDisputeSubmitBtn\"",
         "id=\"slDisputeValidationHint\"",
         "function flashButtonMicroFeedback(",
@@ -998,7 +1019,9 @@ fn labs_template_wave9_responsive_dark_a11y_motion_and_print_contract() {
         );
     }
     assert!(
-        !style_block.contains("#fff") && !style_block.contains("#000") && !style_block.contains("rgba("),
+        !style_block.contains("#fff")
+            && !style_block.contains("#000")
+            && !style_block.contains("rgba("),
         "labs scoped CSS must rely on theme CSS variables without hardcoded hex/rgba colors"
     );
 }
@@ -1038,7 +1061,7 @@ fn labs_template_wave10_zero_defect_security_shimmer_and_final_lock_contract() {
         "#fdaiMain .agent-prose",
         "background: transparent;",
         "lab-sandbox",
-        "운영 변이 0건",
+        "운영 변경 없음",
     ] {
         assert!(
             TEMPLATE.contains(required),
@@ -1103,7 +1126,10 @@ async fn labs_assurance_twin_simulate_executes_cow_branches_with_zero_authority(
             if let Some(branches) = body["data"]["branches"].as_array() {
                 for b in branches {
                     let pred = b["predicted_outcome"].as_f64().unwrap_or(0.0);
-                    assert!(pred >= 25.0, "predicted_outcome must respect physical baseline floor: {pred}");
+                    assert!(
+                        pred >= 25.0,
+                        "predicted_outcome must respect physical baseline floor: {pred}"
+                    );
                 }
             }
         }
@@ -1204,5 +1230,63 @@ fn labs_template_wave8_domain_refinement_contract() {
     assert!(
         !style_block.contains("border-left:"),
         "labs scoped CSS must not add colored left accent rails"
+    );
+}
+
+#[test]
+fn labs_overview_plain_korean_and_seven_module_parity_contract() {
+    let ssr = TEMPLATE.split("<script").next().unwrap_or(TEMPLATE);
+    let overview_panel = ssr
+        .split("data-panel-id=\"labs\"")
+        .nth(1)
+        .and_then(|s| s.split("data-panel-id=\"aks-commerce\"").next())
+        .unwrap_or("");
+    assert!(
+        !overview_panel.is_empty(),
+        "labs overview panel section must exist in TEMPLATE"
+    );
+    assert!(
+        overview_panel.contains("sl-iso-summary-strip"),
+        "labs overview must promote #slIsoSummaryCard to top summary strip"
+    );
+    assert!(
+        !overview_panel.contains("slQuickJumpBar"),
+        "labs overview must remove redundant quick-jump link bar duplicating launcher cards"
+    );
+    assert!(
+        !overview_panel.contains("slLabsCopySummaryJsonBtn")
+            && !overview_panel.contains("slLabsExportJsonlBtn"),
+        "labs overview header toolbar must not expose raw JSON/JSONL developer dump buttons"
+    );
+    for forbidden in [
+        "운영 변이",
+        "운영 DB 요약",
+        "실시간 해킹 탐지 (WebGL2)",
+        "최종 프로브 대기",
+        "5개 특화 실험 모듈",
+    ] {
+        assert!(
+            !ssr.contains(forbidden),
+            "labs overview SSR must replace raw/outdated wording: {forbidden}"
+        );
+    }
+    for required_filter in [
+        "data-run-filter=\"all\"",
+        "data-run-filter=\"aks-commerce\"",
+        "data-run-filter=\"assurance-twin\"",
+        "data-run-filter=\"forecast-learning\"",
+        "data-run-filter=\"conversation-assurance\"",
+        "data-run-filter=\"context-selection-comparisons\"",
+        "data-run-filter=\"agent-gateway\"",
+        "data-run-filter=\"threat-map\"",
+    ] {
+        assert!(
+            overview_panel.contains(required_filter),
+            "labs overview recent runs filter must cover all 7 modules: missing {required_filter}"
+        );
+    }
+    assert!(
+        TEMPLATE.contains("agent-gateway\": {") && TEMPLATE.contains("threat-map\": {"),
+        "SAMPLE_SUMMARY.modules must isolate all 7 lab modules in Sample mode"
     );
 }

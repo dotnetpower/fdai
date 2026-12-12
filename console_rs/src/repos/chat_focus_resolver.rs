@@ -48,7 +48,8 @@ fn extract_structured_domain_tokens(text: &str) -> Vec<String> {
                 ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | '"' | '\'' | '`' | '|' | '/'
             )
     }) {
-        let clean = raw.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_' && c != '.');
+        let clean = raw
+            .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_' && c != '.');
         if clean.len() < 4 {
             continue;
         }
@@ -125,15 +126,39 @@ pub fn redact_ledger_snippet(raw: &str, max_chars: usize) -> String {
 
 fn resolve_focus_window_days(question: &str, default_days: u32) -> u32 {
     let low = question.to_ascii_lowercase();
-    if question.contains("1년") || question.contains("작년") || low.contains("365d") || low.contains("last year") {
+    if question.contains("1년")
+        || question.contains("작년")
+        || low.contains("365d")
+        || low.contains("last year")
+    {
         365
-    } else if question.contains("분기") || question.contains("90일") || question.contains("3개월") || low.contains("90d") || low.contains("quarter") {
+    } else if question.contains("분기")
+        || question.contains("90일")
+        || question.contains("3개월")
+        || low.contains("90d")
+        || low.contains("quarter")
+    {
         90
-    } else if question.contains("한 달") || question.contains("한달") || question.contains("지난달") || question.contains("30일") || low.contains("30d") || low.contains("last month") {
+    } else if question.contains("한 달")
+        || question.contains("한달")
+        || question.contains("지난달")
+        || question.contains("30일")
+        || low.contains("30d")
+        || low.contains("last month")
+    {
         30
-    } else if question.contains("일주일") || question.contains("지난주") || question.contains("7일") || low.contains("7d") || low.contains("last week") {
+    } else if question.contains("일주일")
+        || question.contains("지난주")
+        || question.contains("7일")
+        || low.contains("7d")
+        || low.contains("last week")
+    {
         7
-    } else if question.contains("24시간") || question.contains("오늘") || low.contains("24h") || low.contains("today") {
+    } else if question.contains("24시간")
+        || question.contains("오늘")
+        || low.contains("24h")
+        || low.contains("today")
+    {
         1
     } else {
         default_days.clamp(1, 365)
@@ -157,7 +182,10 @@ pub async fn fetch_focus_ledger_evidence(
         opa_summary = parse_t0_opa_eval_reason(question);
     }
 
-    if !classification.is_non_resource_ledger && focus_opt.is_none() && classification.secondary_domains.is_empty() {
+    if !classification.is_non_resource_ledger
+        && focus_opt.is_none()
+        && classification.secondary_domains.is_empty()
+    {
         return FocusLedgerEvidence {
             classification,
             opa_summary,
@@ -188,7 +216,11 @@ pub async fn fetch_focus_ledger_evidence(
                 Some("incident")
             } else if up.starts_with("HIL-") {
                 Some("hil_approval")
-            } else if up.starts_with("CVE-") || up.starts_with("CWE-") || up.starts_with("CS-SEC-") || up.starts_with("GHSA-") {
+            } else if up.starts_with("CVE-")
+                || up.starts_with("CWE-")
+                || up.starts_with("CS-SEC-")
+                || up.starts_with("GHSA-")
+            {
                 Some("code_finding")
             } else if up.starts_with("RULE-") || up.starts_with("POL-") {
                 Some("policy_evaluation")
@@ -301,7 +333,10 @@ pub async fn fetch_focus_ledger_evidence(
     // enter observed_identifiers across all 10 Console domains (code_security, incidents, hil,
     // change_requests, rules, audit, cost, agents, labs, settings).
     if ledger_found {
-        push_unique_id(&mut observed_identifiers, &classification.extracted_identifier);
+        push_unique_id(
+            &mut observed_identifiers,
+            &classification.extracted_identifier,
+        );
         push_unique_id(&mut observed_identifiers, &focus.entity_id);
         if !focus.entity_id.is_empty() {
             push_unique_id(&mut observed_identifiers, short_leaf(&focus.entity_id));
@@ -459,7 +494,10 @@ async fn resolve_policy_evaluation_ledger(
     if let Ok(on) = onto_newest_res {
         if !on.rows.is_empty() {
             found = true;
-            let _ = writeln!(out, "- newest_open_ontology_findings (most recently detected / +1 candidates):");
+            let _ = writeln!(
+                out,
+                "- newest_open_ontology_findings (most recently detected / +1 candidates):"
+            );
             for r in &on.rows {
                 let rule = cell_str(r, 0);
                 let res_ref = cell_str(r, 1);
@@ -496,10 +534,7 @@ async fn resolve_policy_evaluation_ledger(
                     .get("severity")
                     .and_then(Value::as_str)
                     .unwrap_or("medium");
-                let res_ref = v
-                    .get("resource_ref")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
+                let res_ref = v.get("resource_ref").and_then(Value::as_str).unwrap_or("");
                 let obs = redact_ledger_snippet(
                     v.get("observation").and_then(Value::as_str).unwrap_or(""),
                     120,
@@ -519,14 +554,16 @@ async fn resolve_policy_evaluation_ledger(
                     ));
                 }
             }
-            let _ = writeln!(out, "- recent_analyzer_findings (sampled {} rows):", finds.rows.len());
+            let _ = writeln!(
+                out,
+                "- recent_analyzer_findings (sampled {} rows):",
+                finds.rows.len()
+            );
             for line in recent_items {
                 let _ = writeln!(out, "{line}");
             }
-            let mut ranked: Vec<(String, usize, String)> = by_rule
-                .into_iter()
-                .map(|(k, (c, s))| (k, c, s))
-                .collect();
+            let mut ranked: Vec<(String, usize, String)> =
+                by_rule.into_iter().map(|(k, (c, s))| (k, c, s)).collect();
             ranked.sort_by(|a, b| b.1.cmp(&a.1));
             let top_str: Vec<String> = ranked
                 .into_iter()
@@ -565,7 +602,9 @@ async fn resolve_policy_evaluation_ledger(
                             .join(",")
                     })
                     .unwrap_or_default();
-                degraded.push(format!("{src_name}(status={st},coverage={cov},reason={reasons})"));
+                degraded.push(format!(
+                    "{src_name}(status={st},coverage={cov},reason={reasons})"
+                ));
             }
         }
         let _ = writeln!(
@@ -699,10 +738,14 @@ async fn resolve_observer_source_ledger(
         let v = parse_json_str(&cell_str(r, 1));
         let updated = cell_str(r, 2);
         let st = v.get("status").and_then(Value::as_str).unwrap_or("unknown");
-        let cov = v.get("coverage").and_then(Value::as_str).unwrap_or("unknown");
+        let cov = v
+            .get("coverage")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
         if st.eq_ignore_ascii_case("healthy")
             || st.eq_ignore_ascii_case("ready")
-            || (st.eq_ignore_ascii_case("completed") && (cov.is_empty() || cov.eq_ignore_ascii_case("ready")))
+            || (st.eq_ignore_ascii_case("completed")
+                && (cov.is_empty() || cov.eq_ignore_ascii_case("ready")))
         {
             healthy_sources += 1;
         }
@@ -712,7 +755,10 @@ async fn resolve_observer_source_ledger(
             v.get("duration_ms").and_then(Value::as_i64).unwrap_or(-1),
             redact_ledger_snippet(&v.get("reason_codes").cloned().unwrap_or(Value::Null).to_string(), 100)
         );
-        if !id_low.is_empty() && (id_low.contains(&src_name.to_ascii_lowercase()) || src_name.to_ascii_lowercase().contains(&id_low)) {
+        if !id_low.is_empty()
+            && (id_low.contains(&src_name.to_ascii_lowercase())
+                || src_name.to_ascii_lowercase().contains(&id_low))
+        {
             focused_lines.push(line);
         } else {
             other_lines.push(line);
@@ -805,7 +851,10 @@ async fn resolve_hil_approval_ledger(
     if let Ok(res) = list_res {
         if !res.rows.is_empty() {
             found = true;
-            let _ = writeln!(out, "- recent_hil_queue (target_matched={hil_target_matched}):");
+            let _ = writeln!(
+                out,
+                "- recent_hil_queue (target_matched={hil_target_matched}):"
+            );
             for r in res.rows.iter().take(6) {
                 let k = cell_str(r, 0);
                 let v = parse_json_str(&cell_str(r, 1));
@@ -986,27 +1035,33 @@ fn parse_sarif_code_findings(
             continue;
         };
 
-        by_id.entry(key_id).or_insert_with(|| SarifCodeFindingDetail {
-            issue_id,
-            repo: repo_name.to_string(),
-            rule_id,
-            severity: prop_str(&["severity", "level"]),
-            priority: prop_str(&["priority", "priority_tier"]),
-            file_path,
-            start_line,
-            package_name: prop_str(&["package", "package_name", "dependency", "component"]),
-            package_version: prop_str(&[
-                "package_version",
-                "installed_version",
-                "version",
-                "current_version",
-            ]),
-            fixed_version: prop_str(&["fixed_version", "patched_version", "recommended_version"]),
-            advisory_ids,
-            cwe_ids,
-            message,
-            remediation,
-        });
+        by_id
+            .entry(key_id)
+            .or_insert_with(|| SarifCodeFindingDetail {
+                issue_id,
+                repo: repo_name.to_string(),
+                rule_id,
+                severity: prop_str(&["severity", "level"]),
+                priority: prop_str(&["priority", "priority_tier"]),
+                file_path,
+                start_line,
+                package_name: prop_str(&["package", "package_name", "dependency", "component"]),
+                package_version: prop_str(&[
+                    "package_version",
+                    "installed_version",
+                    "version",
+                    "current_version",
+                ]),
+                fixed_version: prop_str(&[
+                    "fixed_version",
+                    "patched_version",
+                    "recommended_version",
+                ]),
+                advisory_ids,
+                cwe_ids,
+                message,
+                remediation,
+            });
     }
 }
 
@@ -1135,7 +1190,10 @@ async fn resolve_code_finding_ledger(
         push_unique_id(id_buf, &det.rule_id);
         push_unique_id(id_buf, &det.package_name);
         if !det.package_name.is_empty() && !det.package_version.is_empty() {
-            push_unique_id(id_buf, &format!("{}=={}", det.package_name, det.package_version));
+            push_unique_id(
+                id_buf,
+                &format!("{}=={}", det.package_name, det.package_version),
+            );
         }
         push_unique_id(id_buf, &det.fixed_version);
         push_unique_id(id_buf, &det.repo);
@@ -1195,7 +1253,10 @@ async fn resolve_code_finding_ledger(
         let rem_part = if det.remediation.is_empty() {
             String::new()
         } else {
-            format!(" | remediation={}", redact_ledger_snippet(&det.remediation, 180))
+            format!(
+                " | remediation={}",
+                redact_ledger_snippet(&det.remediation, 180)
+            )
         };
         let _ = writeln!(
             out_buf,
@@ -1278,7 +1339,8 @@ async fn resolve_code_finding_ledger(
                         }
                     };
                     let file_path = {
-                        let fp = normalize_code_file_path(&get_item_str(&["file_path", "path", "file"]));
+                        let fp =
+                            normalize_code_file_path(&get_item_str(&["file_path", "path", "file"]));
                         if !fp.is_empty() {
                             fp
                         } else {
@@ -1286,11 +1348,14 @@ async fn resolve_code_finding_ledger(
                         }
                     };
                     let package_name = {
-                        let pkg = get_item_str(&["package", "package_name", "dependency", "component"]);
+                        let pkg =
+                            get_item_str(&["package", "package_name", "dependency", "component"]);
                         if !pkg.is_empty() {
                             pkg
                         } else {
-                            sarif_opt.map(|s| s.package_name.clone()).unwrap_or_default()
+                            sarif_opt
+                                .map(|s| s.package_name.clone())
+                                .unwrap_or_default()
                         }
                     };
                     let package_version = {
@@ -1298,15 +1363,23 @@ async fn resolve_code_finding_ledger(
                         if !pv.is_empty() {
                             pv
                         } else {
-                            sarif_opt.map(|s| s.package_version.clone()).unwrap_or_default()
+                            sarif_opt
+                                .map(|s| s.package_version.clone())
+                                .unwrap_or_default()
                         }
                     };
                     let fixed_version = {
-                        let fv = get_item_str(&["fixed_version", "patched_version", "recommended_version"]);
+                        let fv = get_item_str(&[
+                            "fixed_version",
+                            "patched_version",
+                            "recommended_version",
+                        ]);
                         if !fv.is_empty() {
                             fv
                         } else {
-                            sarif_opt.map(|s| s.fixed_version.clone()).unwrap_or_default()
+                            sarif_opt
+                                .map(|s| s.fixed_version.clone())
+                                .unwrap_or_default()
                         }
                     };
                     let message = {
@@ -1318,7 +1391,12 @@ async fn resolve_code_finding_ledger(
                         }
                     };
                     let remediation = {
-                        let rem = get_item_str(&["remediation", "recommendation", "fix", "patch_guidance"]);
+                        let rem = get_item_str(&[
+                            "remediation",
+                            "recommendation",
+                            "fix",
+                            "patch_guidance",
+                        ]);
                         if !rem.is_empty() {
                             rem
                         } else {
@@ -1336,7 +1414,9 @@ async fn resolve_code_finding_ledger(
                         file_path.as_str(),
                     ];
                     if matches_any_key(&hay)
-                        && !matched_issue_ids.iter().any(|x| x.eq_ignore_ascii_case(iid))
+                        && !matched_issue_ids
+                            .iter()
+                            .any(|x| x.eq_ignore_ascii_case(iid))
                     {
                         if !iid.is_empty() {
                             matched_issue_ids.push(iid.to_string());
@@ -1522,7 +1602,10 @@ async fn resolve_incident_ledger(
     };
 
     let mut found = false;
-    let _ = writeln!(out, "[INCIDENT LEDGER EVIDENCE — REAL POSTGRESQL (window={safe_days}d)]");
+    let _ = writeln!(
+        out,
+        "[INCIDENT LEDGER EVIDENCE — REAL POSTGRESQL (window={safe_days}d)]"
+    );
     match inc_res {
         Ok(res) => {
             for r in &res.rows {
@@ -1548,7 +1631,9 @@ async fn resolve_incident_ledger(
             }
         }
         Err(err) => {
-            eprintln!("[chat_focus_resolver] resolve_incident_ledger projection query failed: {err}");
+            eprintln!(
+                "[chat_focus_resolver] resolve_incident_ledger projection query failed: {err}"
+            );
         }
     }
     if let Ok(aud) = aud_res {

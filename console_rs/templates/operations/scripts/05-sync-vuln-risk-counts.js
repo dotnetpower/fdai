@@ -36,15 +36,13 @@
           covEl.replaceChildren(
             mkBadge("neutral", "확인된 취약점 미측정", true),
             mkBadge("neutral", "노출 · 연계 위험 미측정", true),
-            mkBadge("neutral", "사전 점검 신호 미측정", true),
-            mkBadge("neutral", "미스캔 항목 0건 안전 대체 금지", true)
+            mkBadge("neutral", "사전 점검 신호 미측정", true)
           );
         } else {
           covEl.replaceChildren(
-            mkBadge("sec", `확인된 취약점 ${opsFormatNumber(confCnt)}건 (${isLiveDataMode() ? "PostgreSQL 실측" : "CVE·KEV"})`, true),
+            mkBadge("sec", `확인된 취약점 ${opsFormatNumber(confCnt)}건 (${isLiveDataMode() ? "실측" : "CVE·KEV"})`, true),
             mkBadge("sre", `노출 · 연계 위험 ${opsFormatNumber(latCnt)}건 (의존성·경로)`, true),
-            mkBadge("human", `사전 점검 신호 ${opsFormatNumber(predCnt)}건 (취약점 미합산)`, true),
-            mkBadge("neutral", "미스캔 항목 0건 안전 대체 금지", true)
+            mkBadge("human", `사전 점검 신호 ${opsFormatNumber(predCnt)}건 (취약점 미합산)`, true)
           );
         }
       }
@@ -58,7 +56,7 @@
           mkEmptyBox(
             "선택된 위험 항목 없음",
             !VR_ITEMS.length && isLiveDataMode()
-              ? "PostgreSQL에서 수집된 취약점·분석기 신호가 없습니다. 미스캔 대상은 0건 안전으로 간주하지 않습니다."
+              ? "수집된 취약점·노출 위험 신호가 없습니다 (미측정)."
               : "필터 조건을 조정하거나 검색어를 초기화하세요."
           )
         );
@@ -70,18 +68,24 @@
         : cur.tier === "latent"
         ? "노출 · 연계 위험 (구성·권한 경로)"
         : "사전 점검 신호 (조기 주의 · 취약점 미합산)";
+      const vrTargetLabel = (() => {
+        const raw = String(cur.resource || "").trim();
+        if (!raw) return "대상 미지정";
+        if (raw.includes(" · ") || raw.includes("/")) return raw;
+        return hRes(raw);
+      })();
       const verifyRows = Array.isArray(cur.verificationChecks) && cur.verificationChecks.length
         ? cur.verificationChecks
         : [
-            ["탐지 근거", cur.confLabel || cur.conf || "관측 기록"],
-            ["노출 · 경계", `${cur.expLabel} (${hRes(cur.resource)})`],
+            ["탐지 출처", cur.confLabel || cur.conf || "점검 기록"],
+            ["노출 · 경계", `${cur.expLabel} (${vrTargetLabel})`],
             ["확인 수준", cur.tier === "confirmed" ? "확인된 취약점 · 패치 우선 검토" : (cur.tier === "latent" ? "노출 · 구성 연계 위험 · 선제 완화 권고" : "사전 점검 신호 · 읽기 전용 조사 및 검토 대상")],
           ];
       const stepList = Array.isArray(cur.recommendedSteps) && cur.recommendedSteps.length
         ? cur.recommendedSteps
         : (cur.tier === "confirmed"
           ? [
-              "코드 보안 Diff 화면에서 취약 코드 위치와 권장 패치 버전을 확인하세요.",
+              "코드 보안 화면에서 취약 코드 위치와 권장 패치 버전을 확인하세요.",
               "외부 노출·도달성 범위를 점검하고 패치 PR 및 테스트 검증을 진행하세요.",
               "배포 후 재스캔으로 취약점 해소를 최종 확인하세요.",
             ]
@@ -97,13 +101,9 @@
               "필요 시 감시 전용 검토를 거쳐 승인 절차로 완화 정책을 반영하세요.",
             ]);
       const techPairs = [
-        ["항목 ID", cur.id],
-        ["원본 대상", cur.rawTargetId || cur.resource],
-        ["근거 등급 코드", cur.conf],
-        ["관측 시각", opsFormatTime(cur.time)],
-      ];
-      if (cur.rawSignal) techPairs.push(["원본 규칙 · 신호 키", cur.rawSignal]);
-      if (cur.rawObservation) techPairs.push(["원본 관측 문구", cur.rawObservation]);
+        ["CVE / 규칙 ID", cur.rawSignal || cur.id],
+        (cur.rawTargetId || cur.resource) ? ["대상 리소스 ID", cur.rawTargetId || cur.resource] : null,
+      ].filter(Boolean).slice(0, 2);
 
       replaceInspectorBody(
         insp,
@@ -112,7 +112,7 @@
           { className: "insp-card" },
           domEl("div", { className: "ops-tile-head" }, mkBadge(cur.tone, cur.tierLabel, true), mkCopyLinkBtn("vulnerability-risk", cur.id)),
           domEl("strong", { style: "font-size:14px;line-height:1.4", text: cur.humanTitle || cur.title }),
-          domEl("span", { className: "ops-muted insp-kv-wrap", attrs: { "data-ut-tip": cur.rawTargetId || cur.resource }, text: `영향 대상: ${hRes(cur.resource)} · ${cur.expLabel}` })
+          domEl("span", { className: "ops-muted insp-kv-wrap", attrs: { "data-ut-tip": cur.rawTargetId || cur.resource }, text: `영향 대상: ${vrTargetLabel} · ${cur.expLabel}` })
         ),
         domEl(
           "div",
@@ -122,9 +122,9 @@
         ),
         mkKvGrid([
           ["위험 계층", tierCategoryLabel],
-          ["영향 대상", hRes(cur.resource), cur.rawTargetId || cur.resource],
+          ["영향 대상", vrTargetLabel, cur.rawTargetId || cur.resource],
           ["노출 상태", cur.expLabel],
-          ["근거 신뢰도", cur.confLabel],
+          ["확인 신뢰도", cur.confLabel],
           ["담당 에이전트", (cur.agents || []).map(hActor).join(", ")],
         ]),
         domEl(
@@ -133,11 +133,11 @@
           domEl(
             "div",
             { className: "ops-tile-head" },
-            domEl("div", { className: "insp-title", style: "margin:0", text: "2. 영향 경로 · 확산 단계 (Hops)" }),
+            domEl("div", { className: "insp-title", style: "margin:0", text: "2. 영향 경로 및 확산 단계" }),
             domEl("button", {
               type: "button",
               className: "cs-btn cs-btn-sm",
-              text: "경로 JSON 복사",
+              text: "영향 경로 복사",
               attrs: { "data-no-float-open": "true", "data-action-surface": "copy" },
               on: {
                 click: (ev) => opsCopyJson({
@@ -153,7 +153,7 @@
                   recommended_steps: stepList,
                   limitation: cur.limitation,
                   time: cur.time,
-                }, "영향 경로 JSON", ev.currentTarget),
+                }, "영향 경로 요약", ev.currentTarget),
               },
             })
           ),
@@ -162,7 +162,7 @@
         domEl(
           "div",
           { className: "insp-card" },
-          domEl("div", { className: "insp-title", text: "3. 현재 확인 수준 (확인됨 vs 사전 신호 경계)" }),
+          domEl("div", { className: "insp-title", text: "3. 확인 수준 및 경계" }),
           ...verifyRows.map(([k, v]) => mkKv(k, v, { wrap: true }))
         ),
         domEl(
@@ -255,8 +255,8 @@
       if (!rows.some((r) => r.id === selectedVrId)) selectedVrId = pageRows[0].id;
       if (sum) {
         sum.textContent = rows.length > VR_PAGE_SIZE
-          ? `표시 ${pageStart + 1}–${pageStart + pageRows.length} / 필터 ${rows.length}건 (전체 ${VR_ITEMS.length}건) · 항목을 클릭하면 우측에 영향 경로(Hops)·근거 한계·권장 조치가 열립니다.`
-          : `표시 ${rows.length} / 전체 ${VR_ITEMS.length}건 · 항목을 클릭하면 우측에 영향 경로(Hops)·근거 한계·권장 조치가 열립니다.`;
+          ? `표시 ${pageStart + 1}–${pageStart + pageRows.length} / 필터 ${rows.length}건 (전체 ${VR_ITEMS.length}건) · 항목을 선택하면 우측에 영향 경로·판단 한계·권장 조치가 열립니다.`
+          : `표시 ${rows.length} / 전체 ${VR_ITEMS.length}건 · 항목을 선택하면 우측에 영향 경로·판단 한계·권장 조치가 열립니다.`;
       }
       const frag = document.createDocumentFragment();
       pageRows.forEach((it) => {
@@ -276,8 +276,9 @@
         };
         const rowTitle = it.humanTitle || it.title;
         const rowHint = it.listHint || (String(it.evidence || "").split(/(?<=[.!?])\s+/)[0] || "");
-        const showCodePrefix = /^(?:CVE-|GHSA-|CWE-|LATENT-|PRED-)/i.test(String(it.id || "")) && !String(rowTitle).includes(String(it.id));
-        const displayTitle = showCodePrefix ? `${it.id} · ${rowTitle}` : rowTitle;
+        const baseVrId = String(it.id || "").replace(/#\d+$/, "");
+        const showCodePrefix = /^(?:CVE-|GHSA-|CWE-|LATENT-|PRED-)/i.test(baseVrId) && !String(rowTitle).includes(baseVrId);
+        const displayTitle = showCodePrefix ? `${baseVrId} · ${rowTitle}` : rowTitle;
         frag.appendChild(
           domEl(
             "tr",
@@ -318,7 +319,7 @@
               domEl("div", { className: "ops-muted ops-mono", style: "font-size:12px;margin-top:2px", attrs: { "data-ut-tip": it.rawTargetId || it.resource }, text: it.resource })
             ),
             domEl("td", null, mkStatusInline(expTone, it.expLabel, true)),
-            domEl("td", { className: "ops-mono", text: it.confLabel }),
+            domEl("td", { text: it.confLabel }),
             domEl("td", { className: "ops-mono", text: it.time })
           )
         );
@@ -540,7 +541,7 @@
             domEl("p", {
               className: "insp-summary",
               text: isLiveLoading
-                ? "실측 기준선 드리프트 조회 중... PostgreSQL에서 최신 설정 기준 평가 원장을 불러오고 있습니다."
+                ? "최신 설정 기준 평가 원장을 불러오는 중입니다..."
                 : "현재 실측된 기준선 이탈(Drift) 항목이 없습니다. 조회 전용 경계가 유지되며 미수집 항목은 0건으로 대체하지 않습니다.",
             })
           )
@@ -550,15 +551,15 @@
       const copyDiffBtn = domEl("button", {
         type: "button",
         className: "cs-btn cs-btn-sm",
-        text: "Diff 복사",
+        text: "비교 내용 복사",
         attrs: { "data-no-float-open": "true", "data-action-surface": "copy" },
         on: {
           click: async (ev) => {
             const diffText = [
               `# ${cur.humanTitle || cur.id} (${cur.label})`,
-              `--- Before (${cur.ver || "baseline"})`,
+              `--- 기준 설정 (${cur.ver || "baseline"})`,
               String(cur.before || ""),
-              "+++ After (Observed)",
+              "+++ 현재 상태",
               String(cur.after || ""),
             ].join("\n");
             try {
@@ -566,7 +567,7 @@
                 await navigator.clipboard.writeText(diffText);
               }
               flashBtnFeedback(ev.currentTarget, "복사됨 ✓", 1600);
-              showToast("설정 기준선 드리프트 Diff를 클립보드에 복사했습니다.");
+              showToast("설정 비교 내용을 클립보드에 복사했습니다.");
             } catch (_e) {
               window.__fdaiReportDiag?.("operations", _e);
             }
@@ -576,7 +577,7 @@
       const copyBaselineJsonBtn = domEl("button", {
         type: "button",
         className: "cs-btn cs-btn-sm",
-        text: "요약 JSON 복사",
+        text: "요약 데이터 복사",
         attrs: { "data-no-float-open": "true", "data-action-surface": "copy" },
         on: {
           click: (ev) => opsCopyJson({
@@ -589,7 +590,7 @@
             note: cur.note,
             before: cur.before,
             after: cur.after,
-          }, "설정 기준선 드리프트 요약 JSON", ev.currentTarget),
+          }, "설정 기준 요약 데이터", ev.currentTarget),
         },
       });
       const chkBaselineBtn = domEl("button", {
@@ -616,17 +617,15 @@
         mkKvGrid([
           ["평가 판정", cur.label],
           ["변경 건수", cur.count],
-          ["기준 세대", cur.ver],
-          ["평가 시각", opsFormatTime(cur.time)],
+          ["기준 버전", cur.ver],
+          ["확인 시각", opsFormatTime(cur.time)],
         ]),
-        domEl("div", { className: "insp-card" }, createOpsCodeBlock(cur.before, "yaml", "기준선 (Before)")),
-        domEl("div", { className: "insp-card" }, createOpsCodeBlock(cur.after, "yaml", "현재 관측 (After)")),
+        domEl("div", { className: "insp-card" }, createOpsCodeBlock(cur.before, "yaml", "기준 설정")),
+        domEl("div", { className: "insp-card" }, createOpsCodeBlock(cur.after, "yaml", "현재 상태")),
         mkTechDetails([
-          ["항목 키", cur.id],
-          ["원본 규칙", cur.rawRuleRef || "-"],
-          ["원본 리소스", cur.rawResourceRef || "-"],
-          ["사유 코드", cur.rawReasonCode || "-"],
-        ])
+          cur.rawRuleRef ? ["규칙 ID", cur.rawRuleRef] : null,
+          cur.rawResourceRef ? ["대상 리소스 ID", cur.rawResourceRef] : null,
+        ].filter(Boolean).slice(0, 2))
       );
     }
     let blPage = 1;
@@ -675,7 +674,7 @@
             domEl(
               "td",
               { attrs: { colspan: "5" } },
-              domEl("div", { className: "cs-empty-state ops-wb-empty fdai-empty-elegant" }, domEl("span", { text: "최근 7일 실측 기준 또는 선택한 판정 조건에 해당하는 기준선 이탈 항목이 없습니다 (미수집 0 대체 금지)." }))
+              domEl("div", { className: "cs-empty-state ops-wb-empty fdai-empty-elegant" }, domEl("span", { text: "최근 7일 범위 또는 선택한 조건에 해당하는 기준선 이탈 항목이 없습니다." }))
             )
           )
         );
@@ -700,7 +699,7 @@
           renderBaselineInspector(b);
           clearDeepLinkNotFound("configuration-baselines");
           reflectSelectedItemUrl(b.id);
-          openInlineInspectorPane(insp, triggerEl);
+          openInlineInspectorPane(insp, triggerEl, { userGesture: true });
         };
         frag.appendChild(
           domEl(
@@ -733,10 +732,15 @@
                 },
               },
             },
-            domEl("td", null, domEl("span", { className: "ops-inline-flex" }, mkIcon(b.icon, "ops-ico-sm", "/azure-icons/key-vault.svg"), domEl("strong", { className: "ops-mono", attrs: { title: b.humanTitle || b.id } }, opsHighlightNode(b.id, blQuery)))),
+            domEl(
+              "td",
+              null,
+              domEl("div", { className: "ops-inline-flex" }, mkIcon(b.icon, "ops-ico-sm", "/azure-icons/key-vault.svg"), domEl("strong", { attrs: { title: b.humanTitle || b.id } }, opsHighlightNode(b.ruleLabel || b.humanTitle || b.id, blQuery))),
+              b.resourceLeaf ? domEl("div", { className: "ops-muted ops-mono", style: "font-size:12px;margin-top:2px", attrs: { title: b.rawResourceRef || b.resourceLeaf } }, opsHighlightNode(b.resourceLeaf, blQuery)) : null
+            ),
             domEl("td", { className: "ops-mono", text: b.ver }),
             domEl("td", null, mkStatusInline(b.tone, b.label, true)),
-            domEl("td", { className: "ops-mono", text: b.count }),
+            domEl("td", { text: b.count }),
             domEl("td", { className: "ops-mono", text: opsFormatTime(b.time) })
           )
         );
@@ -793,7 +797,7 @@
       const genTag = isLiveDataMode()
         ? (baselineCoverageFromDb?.generation_id ? String(baselineCoverageFromDb.generation_id).slice(0, 12) : "미측정")
         : "v2026.11.24";
-      if (h) h.textContent = v === "baseline" ? `활성 기준선 스냅샷 (${genTag})` : v === "review" ? "기준선 검토 및 안전 제한 현황" : "설정 변경 감지 (Drift) 목록";
+      if (h) h.textContent = v === "baseline" ? `활성 기준선 (${genTag})` : v === "review" ? "운영 기준 이탈 검토 목록" : "설정 변경 감지 목록";
       const nextFilter = v === "review" ? "sre" : "all";
       blFilter = nextFilter;
       blPage = 1;
@@ -863,7 +867,7 @@
           box.replaceChildren(
             domEl("strong", { text: `제안 미리보기 (${axisMap[axis] || axis})` }),
             domEl("div", { className: "diff-line-del", text: `- ${ruleLabel} (기존 기준 유지)` }),
-            domEl("div", { className: "diff-line-add", text: `+ ${ruleLabel} → ${val || "(값 입력 필요)"} (모의 실행 검토 초안)` })
+            domEl("div", { className: "diff-line-add", text: `+ ${ruleLabel} → ${val || "(값 입력 필요)"} (관찰 전용 검토 초안)` })
           );
         }
       }
@@ -1041,7 +1045,7 @@
                   "div",
                   { className: "ops-inline-flex", attrs: { "data-ut-title": `${r.type} · 평가율 미측정`, "data-ut-val": "미수집 (0% 아님)", "data-ut-meta": "관측 소스가 연결되지 않아 0%로 대체하지 않았습니다.", "data-ut-tone": "neutral" } },
                   domEl("div", { className: "ops-meter-track cs-track-unmeasured", style: "width:68px" }),
-                  domEl("span", { className: "ops-mono ops-muted", text: r.pctLabel || "미측정" })
+                  domEl("span", { className: "ops-muted", text: r.pctLabel || "미수집" })
                 )
           )
         );
@@ -1067,37 +1071,14 @@
         ),
         mkSummaryCard(cur.detail || `${cur.type} 대상의 ${detSel.col} 신호 커버리지를 실측 기준으로 점검합니다.`),
         mkKvGrid([
-          ["대상 리소스 유형", cur.type],
           ["선택 신호 원천", detSel.col || "메트릭"],
-          ["평가율 · 커버리지", hasCurPct ? `${curPct}% (${cur.count})` : (cur.pctLabel || cur.count || "미측정 (0%와 구분)")],
+          ["평가율 · 커버리지", hasCurPct ? `${curPct}% (${cur.count})` : (cur.pctLabel || cur.count || "미측정")],
           ["신호별 실측 상태", signalSummary || "미측정"],
-          ["관측 한계 · 권장 조치", cur.rawLimitation ? `${cur.rawLimitation} · 수집 권한·규칙 연결 점검 필요` : "수집 파이프라인 정상 · 정기 커버리지 유지"],
-        ]),
-        mkEmptyBox("미측정 항목 안내 (0 대체 금지)", "진단 로그 또는 메트릭 권한이 누락된 소스는 0건 정상으로 집계하지 않고 공백으로 분리 표시합니다."),
-        mkTechDetails([
-          ["항목 식별자", cur.rawId || cur.type],
-          ["선택 신호 열", detSel.col || "메트릭"],
-          ["원본 한계 사유", cur.rawLimitation || "없음"],
+          ["복구 · 점검 포인트", cur.rawLimitation ? `${cur.rawLimitation} · 수집 권한·규칙 연결 점검 필요` : "수집 파이프라인 정상 · 정기 커버리지 유지"],
         ]),
         domEl(
           "div",
           { className: "toolbar-inline", style: "flex-wrap:wrap;gap:6px" },
-          domEl("a", {
-            className: "cs-btn cs-btn-sm",
-            href: cur.rawId
-              ? `/settings/scope?item=${encodeURIComponent(String(cur.rawId))}`
-              : "/settings/scope",
-            attrs: { "data-action-surface": "navigate" },
-            text: "초기 설정에서 수집 권한 확인",
-          }),
-          domEl("a", {
-            className: "cs-btn cs-btn-sm",
-            href: cur.rawId
-              ? `/governance/rules?q=${encodeURIComponent(String(cur.rawId))}`
-              : "/governance/rules",
-            attrs: { "data-action-surface": "navigate" },
-            text: "대응 규칙 보기",
-          }),
           domEl("button", {
             type: "button",
             className: "cs-btn cs-btn-sm cs-btn-accent",
@@ -1109,12 +1090,24 @@
                 { source_domain: "operations", source_panel: "detection-readiness", entity_id: cur.rawId || cur.type }
               ),
             },
+          }),
+          domEl("a", {
+            className: "cs-btn cs-btn-sm",
+            href: cur.rawId
+              ? `/settings/scope?item=${encodeURIComponent(String(cur.rawId))}`
+              : "/settings/scope",
+            attrs: { "data-action-surface": "navigate" },
+            text: "수집 권한 확인",
+          }),
+          domEl("a", {
+            className: "cs-btn cs-btn-sm",
+            href: cur.rawId
+              ? `/governance/rules?q=${encodeURIComponent(String(cur.rawId))}`
+              : "/governance/rules",
+            attrs: { "data-action-surface": "navigate" },
+            text: "대응 규칙 보기",
           })
-        ),
-        mkTechDetails([
-          ["원천 식별자", cur.rawId || cur.type],
-          ["원본 상태/한계", cur.rawLimitation || cur.count],
-        ])
+        )
       );
     }
     const detSearch = document.getElementById("detSearchInput");
@@ -1196,21 +1189,15 @@
                     `${r.ch} 채널 알림 전송 · ${r.status}`,
                     `전송 시각 ${r.time} · 채널 ${r.ch}`,
                     [
-                      ["전송 채널", r.ch],
-                      ["전송 상태", r.status],
                       ["연계 항목", r.ref],
                       ["완료/지연", r.latency],
                     ],
-                    `${r.ch} 채널을 통해 운영 알림이 처리되었습니다. 조회 전용 기록이며 중복 전송 방지 키로 추적됩니다.`,
+                    `${r.ch} 채널 알림 전송 결과(${r.status})입니다.`,
                     {
                       itemId: r.id,
                       badgeText: r.status,
                       badgeTone: r.tone,
-                      techFacts: [
-                        ["전송 ID", r.id],
-                        ["원본 연계 참조", r.rawRef || r.ref],
-                        ["전송 시각", r.time],
-                      ],
+                      techFacts: [["전송 ID", r.id]],
                       footerLinks: [{ label: "대화 검색에서 보기 →", href: buildPanelItemUrl("conversation-search", r.rawConversationId || r.id) }],
                     }
                   );
@@ -1242,8 +1229,8 @@
 
     /* ---------------- 10. WORKFLOW-APPS KANBAN ---------------- */
     const WF_CARDS = [
-      { col: "대기 · 계획", mode: "shadow", tone: "neutral", status: "모의 실행", title: "wf-kv-acl-reconcile", meta: "Forseti · kv-prod-kr", desc: "만료된 방화벽 예외 일일 기준선 점검" },
-      { col: "대기 · 계획", mode: "shadow", tone: "neutral", status: "모의 실행", title: "wf-idle-disk-audit", meta: "Njord · 주간 FinOps", desc: "미연결 디스크 비용 절감 후보 집계" },
+      { col: "대기 · 계획", mode: "shadow", tone: "neutral", status: "감시 전용", title: "wf-kv-acl-reconcile", meta: "Forseti · kv-prod-kr", desc: "만료된 방화벽 예외 일일 기준선 점검" },
+      { col: "대기 · 계획", mode: "shadow", tone: "neutral", status: "감시 전용", title: "wf-idle-disk-audit", meta: "Njord · 주간 FinOps", desc: "미연결 디스크 비용 절감 후보 집계" },
       { col: "실행 중", mode: "enforce", tone: "sre", status: "실행 78%", title: "wf-aks-capacity-forecast", meta: "Freyr · prod-aks-02", desc: "EWMA 추세 기반 5분 포화 사전 예측" },
       { col: "실행 중", mode: "enforce", tone: "live", status: "실행 중", title: "wf-ontology-sync", meta: "Muninn · 3개 구독", desc: "리소스 관계 그래프 증분 동기화" },
       { col: "승인 요청 대기", mode: "enforce", tone: "human", status: "12분 남음", title: "wf-pg-pool-scale (HIL-8841)", meta: "Var · pg-orders-kr", desc: "연결 풀 증설 150 → 240 승인 대기" },
@@ -1275,7 +1262,7 @@
         const m = btn.getAttribute("data-wf-mode") || "all";
         if (m === "all") btn.textContent = `전체 (${WF_CARDS.length})`;
         else if (m === "enforce") btn.textContent = `실제 적용 (${enforceCnt})`;
-        else if (m === "shadow") btn.textContent = `모의 실행 (${shadowCnt})`;
+        else if (m === "shadow") btn.textContent = `감시 전용 (${shadowCnt})`;
         else if (m === "failed") btn.textContent = `실패 · 주의 (${failedCnt})`;
         const on = m === wfMode;
         btn.classList.toggle("is-active", on);
@@ -1283,7 +1270,7 @@
       });
       const sumEl = document.getElementById("wfFilterSummary");
       if (sumEl) {
-        const modeLbl = wfMode === "all" ? "전체" : (wfMode === "enforce" ? "실제 적용" : (wfMode === "failed" ? "실패 · 주의" : "모의 실행"));
+        const modeLbl = wfMode === "all" ? "전체" : (wfMode === "enforce" ? "실제 적용" : (wfMode === "failed" ? "실패 · 주의" : "관찰 전용"));
         const viewLbl = wfViewMode === "schedule" ? "스케줄 타임라인" : "단계 보드";
         sumEl.textContent = `표시 ${filtered.length} / 전체 ${WF_CARDS.length}건 · 모드: ${modeLbl} · 보기: ${viewLbl}`;
       }
@@ -1315,20 +1302,15 @@
                 `${c.col} · ${c.meta}`,
                 [
                   ["실행 단계", c.col],
-                  ["실행 모드", c.mode === "enforce" ? "실제 적용 (Enforce)" : "모의 실행 (Shadow)"],
-                  ["권한 경계", "승격 등록 기반 · 조회 전용"],
-                  ["안전 원칙", "롤백·효과 검증 완료 필수"],
+                  ["운영 모드", c.mode === "enforce" ? "실제 적용 (Enforce)" : "감시 전용 (Shadow)"],
+                  ["출처 · 범위", c.meta],
                 ],
                 c.desc,
                 {
                   itemId: wfId,
                   badgeText: hCleanParens(c.status),
                   badgeTone: c.tone,
-                  techFacts: [
-                    ["워크플로 ID", wfId],
-                    c.rawSlug ? ["원본 슬러그", c.rawSlug] : null,
-                    ["출처·공개 범위", c.meta],
-                  ].filter(Boolean),
+                  techFacts: [["워크플로 ID", wfId]],
                   footerLinks: [{ label: "실행 중인 작업 보기 →", href: buildPanelItemUrl("processes", wfId) }],
                 }
               );
@@ -1386,7 +1368,7 @@
               }),
               domEl("span", { className: "ops-slot-pill", text: hCleanParens(c.status) }),
               domEl("span", { className: "ops-slot-pill", text: c.meta }),
-              domEl("span", { className: "ops-slot-pill is-future", text: c.mode === "enforce" ? "실제 적용" : "모의 실행" })
+              domEl("span", { className: "ops-slot-pill is-future", text: c.mode === "enforce" ? "실제 적용" : "관찰 전용" })
             )
           )
         );
@@ -1527,8 +1509,8 @@
     const BLUEPRINTS = [
       { id: "bp-sre-01", state: "materialized", tone: "live", stateLabel: "승격 완료", title: "AKS 파드 OOMKill 원인 분석 · 롤백 초안", scope: "prod-core-kr/aks", iso: "엄격 샌드박스 격리 (60초)", tools: "쿠버네티스 조회, 메트릭 조회", cost: "$0.012/회", mode: "실제 적용 (Enforce)" },
       { id: "bp-sec-04", state: "materialized", tone: "live", stateLabel: "승격 완료", title: "Key Vault 만료 방화벽 예외 점검 및 회수 제안", scope: "sec-shared-hub/kv", iso: "보안 샌드박스 격리 (45초)", tools: "접근 권한 조회, 정책 평가", cost: "$0.008/회", mode: "실제 적용 (Enforce)" },
-      { id: "bp-fin-02", state: "draft", tone: "neutral", stateLabel: "초안 · 모의 실행", title: "야간 유휴 배치 노드 풀 비용 절감 제안", scope: "prod-data-platform/aks", iso: "조회 전용 격리 (90초)", tools: "비용 조회, 노드 풀 조회", cost: "$0.015/회", mode: "모의 실행 (Shadow)" },
-      { id: "bp-db-07", state: "draft", tone: "sre", stateLabel: "심사 대기", title: "PostgreSQL 연결 풀 포화 대응 사전 검증", scope: "prod-core-kr/postgres", iso: "DB 샌드박스 격리 (60초)", tools: "DB 통계 조회, 모의 검증", cost: "$0.011/회", mode: "모의 실행 (Shadow)" },
+      { id: "bp-fin-02", state: "draft", tone: "neutral", stateLabel: "초안 · 관찰 전용", title: "야간 유휴 배치 노드 풀 비용 절감 제안", scope: "prod-data-platform/aks", iso: "조회 전용 격리 (90초)", tools: "비용 조회, 노드 풀 조회", cost: "$0.015/회", mode: "관찰 전용 (Shadow)" },
+      { id: "bp-db-07", state: "draft", tone: "sre", stateLabel: "심사 대기", title: "PostgreSQL 연결 풀 포화 대응 사전 검증", scope: "prod-core-kr/postgres", iso: "DB 샌드박스 격리 (60초)", tools: "DB 통계 조회, 모의 검증", cost: "$0.011/회", mode: "관찰 전용 (Shadow)" },
     ];
     function renderBlueprints() {
       const grid = document.getElementById("bpCardGrid");
@@ -1567,12 +1549,12 @@
                     bp.title,
                     `상태: ${bp.stateLabel} · ${bp.mode}`,
                     [["적용 범위", bp.scope], ["격리 프로필", bp.iso], ["허용 도구", bp.tools], ["추정 비용", bp.cost]],
-                    "자동화 템플릿 후보의 격리 프로필과 허용 도구 경계를 확인합니다. 신규 템플릿은 기본 모의 실행 (Shadow) 모드로 시작합니다.",
+                    "자동화 템플릿 후보의 격리 프로필과 허용 도구 경계입니다. 신규 템플릿은 기본 감시 전용 (Shadow) 모드로 시작합니다.",
                     {
                       itemId: bp.id,
                       badgeText: bp.stateLabel,
                       badgeTone: bp.tone,
-                      techFacts: [["템플릿 ID", bp.id], ["격리 프로필", bp.iso], ["도구 목록", bp.tools]],
+                      techFacts: [["템플릿 ID", bp.id]],
                       footerLinks: [{ label: "승격 게이트 확인 →", href: buildPanelItemUrl("promotion-gates", bp.id) }],
                     }
                   );
@@ -1634,7 +1616,7 @@
       lastProcDagSig = nextSig;
       if (!allIds.length) {
         if (selEl) selEl.replaceChildren(domEl("span", { className: "ops-muted", text: "실행 중인 프로세스 없음" }));
-        if (dag) dag.replaceChildren(mkEmptyBox("실행 중인 프로세스 없음 (미측정 또는 0건)", "운영 프로세스 원장에 기록된 활성·최근 프로세스가 없습니다."));
+        if (dag) dag.replaceChildren(mkEmptyBox("실행 중인 작업 없음", "운영 이력에 기록된 활성·최근 실행 작업이 없습니다."));
         if (rooms) rooms.replaceChildren();
         if (meta) replaceInspectorBody(meta, mkEmptyBox("선택된 프로세스 없음", "실행 인스턴스가 기록되면 대상 리소스, 워크플로 버전 및 저널 리비전이 표시됩니다."));
         return;
@@ -1721,12 +1703,12 @@
         domEl(
           "div",
           { className: "diff-box" },
-          domEl("strong", { text: "조사실 (Investigation Room · Mimir)" }),
-          mkKv("조사 라운드", p.rounds, { mono: true }),
-          mkKv(p.queriesLabel || "관측 쿼리", p.queries, { mono: true }),
-          mkKv(p.costLabel || "비용 예산", p.cost, { mono: true })
+          domEl("strong", { text: "조사 단계 (Mimir)" }),
+          mkKv("조사 현황", p.rounds),
+          mkKv(p.queriesLabel || "확인 항목", p.queries),
+          mkKv(p.costLabel || "리비전 · 예산", p.cost)
         ),
-        domEl("div", { className: "diff-box" }, domEl("strong", { text: "계획실 (Planning Room · 후보 비교)" }), ...candRows)
+        domEl("div", { className: "diff-box" }, domEl("strong", { text: "계획 단계 (후보 비교)" }), ...candRows)
       );
       replaceInspectorBody(
         meta,
@@ -1742,14 +1724,14 @@
           ["조사 · 단계", `${p.rounds} · ${p.queries}`],
           ["워크플로", p.workflow],
         ]),
-        domEl("a", { className: "insp-action-item", href: buildPanelItemUrl("trace", p.correlationId || selectedProcId), attrs: { "data-action-surface": "navigate" } }, domEl("span", { text: "실행 추적 워터폴 보기" })),
+        domEl("a", { className: "insp-action-item", href: buildPanelItemUrl("trace", p.correlationId || selectedProcId), attrs: { "data-action-surface": "navigate" } }, domEl("span", { text: "실행 추적 보기" })),
         domEl(
           "div",
           { className: "toolbar-inline", style: "flex-wrap:wrap;gap:6px" },
           domEl("button", {
             type: "button",
             className: "cs-btn cs-btn-sm",
-            text: "상세 JSON 복사",
+            text: "요약 데이터 복사",
             attrs: { "data-no-float-open": "true", "data-action-surface": "copy" },
             on: {
               click: (ev) => opsCopyJson({
@@ -1763,7 +1745,7 @@
                 cost: p.cost,
                 revision: p.revision,
                 steps: p.steps || [],
-              }, "프로세스 상세 JSON", ev.currentTarget),
+              }, "작업 실행 요약 데이터", ev.currentTarget),
             },
           }),
           domEl("button", {
@@ -1794,10 +1776,8 @@
         ),
         mkTechDetails([
           ["프로세스 ID", selectedProcId],
-          ["원본 대상", p.target],
-          ["워크플로 버전", p.rawWorkflow || p.workflow],
-          ["저널 리비전", p.revision],
-        ])
+          p.correlationId ? ["상관 ID", p.correlationId] : (p.target ? ["대상 리소스 ID", p.target] : null),
+        ].filter(Boolean).slice(0, 2))
       );
     }
     const procSearch = document.getElementById("procSearchInput");

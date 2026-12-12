@@ -57,7 +57,11 @@ pub async fn fetch_baselines(db: &DbHandle) -> Value {
         db.query_single_readonly(ont_find_sql),
         db.query_single_readonly(snap_sql),
     ) else {
-        return db.not_measured("operations", "/api/v4/operations/baselines", "postgres_unreachable");
+        return db.not_measured(
+            "operations",
+            "/api/v4/operations/baselines",
+            "postgres_unreachable",
+        );
     };
 
     let mut coverage = latest

@@ -1,0 +1,16 @@
+[package]
+name = "fdai-table-vision"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Pure-Rust Candle FP32 visual table detection and structure recognition runtime (local model weights only)"
+
+[lints]
+workspace = true
+
+[dependencies]
+candle-core = "0.11"
+candle-nn = "0.11"
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = "2"

@@ -1156,6 +1156,7 @@ fn patch_json_configmap_key(
         "patch_json_configmap_key updated ConfigMap/{ns}/{cm_name}['{data_key}'] at '{json_path}'={raw_val:?} (all sibling keys preserved):\n{res}"
     );
     if res.starts_with("exit_code=0") && cm_name.to_ascii_lowercase().contains("flagd") {
+        let flagd_target = resolve_flagd_deployment_target(kubeconfig, ns);
         let fr1 = run_kubectl(
             kubeconfig,
             &[
@@ -1163,7 +1164,7 @@ fn patch_json_configmap_key(
                 ns.to_string(),
                 String::from("rollout"),
                 String::from("restart"),
-                String::from("deployment/flagd"),
+                flagd_target.clone(),
             ],
             None,
         );
@@ -1174,13 +1175,13 @@ fn patch_json_configmap_key(
                 ns.to_string(),
                 String::from("rollout"),
                 String::from("status"),
-                String::from("deployment/flagd"),
+                flagd_target.clone(),
                 String::from("--timeout=45s"),
             ],
             None,
         );
         notes.push_str(&format!(
-            "\n[AUTO FLAGD ROLLOUT — deployment/flagd ONLY; consumer JVM Deployments intentionally NOT restarted to avoid HighRequestLatency cold-start spikes]\n{fr1}\n{fr2}"
+            "\n[AUTO FLAGD ROLLOUT — {flagd_target} ONLY; consumer JVM Deployments intentionally NOT restarted to avoid HighRequestLatency cold-start spikes]\n{fr1}\n{fr2}"
         ));
     } else if res.starts_with("exit_code=0") {
         notes.push_str(&kick_unready_deployments_after_dependency_fix(kubeconfig, ns));
@@ -1682,6 +1683,7 @@ fn kick_unready_deployments_after_dependency_fix(kubeconfig: Option<&Path>, ns: 
     }
 }
 
+include!("stage_loop_helpers.rs");
 include!("stage_loop.rs");
 
 #[cfg(test)]

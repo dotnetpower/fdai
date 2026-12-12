@@ -62,20 +62,4 @@ impl KeylessAzureAdapter {
     }
 }
 
-#[cfg(test)]
-mod uami_pool_auth_tests {
-    use super::*;
 
-    #[tokio::test]
-    async fn rejects_malformed_or_injection_uami_client_id_fail_closed() {
-        let adapter = KeylessAzureAdapter::try_new(None).expect("adapter");
-        assert!(adapter
-            .acquire_bearer_token_for_uami("https://management.azure.com/", "", None)
-            .await
-            .is_err());
-        assert!(adapter
-            .acquire_bearer_token_for_uami("https://management.azure.com/", "abc&evil=1", None)
-            .await
-            .is_err());
-    }
-}

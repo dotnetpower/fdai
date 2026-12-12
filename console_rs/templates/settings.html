@@ -13,6 +13,7 @@
   </style>
   <style data-fdai-block="fdai-settings-integrations">
 /* @include: settings/integrations.css */
+/* @include: components/ocr-compare-workbench.css */
   </style>
   <style data-fdai-block="fdai-top-level-panels">
 /* <fdai-top-level-panels> Close affordance and 390px header wrap for top-level drawers and modals. */
@@ -56,7 +57,7 @@
             <div class="page-head-actions">
               <span class="sl-header-live-chip" id="slHeaderLiveChip" hidden data-ut-title="실측 연결 상태" data-ut-body="미측정 항목은 0으로 대체하지 않습니다." data-ut-tone="neutral">
                 <span class="cs-dot" aria-hidden="true"></span>
-                <span class="cell-mono" id="slLivePulseSummary">실시간 연결됨</span>
+                <span class="cell-num" id="slLivePulseSummary">실시간 연결됨</span>
               </span>
               <button type="button" class="cs-btn cs-btn-sm" data-open-chat-context data-action-surface="chat">이 화면 질문하기</button>
               <button type="button" class="cs-btn cs-btn-sm sl-close-btn" id="slCloseSettingsBtn" data-action-surface="none" aria-label="설정 닫기 (Esc)" data-ut-title="설정 닫기 (Esc)" data-ut-body="설정을 닫고 이전 화면으로 돌아갑니다. 미저장 변경이 있으면 먼저 확인합니다." data-ut-tone="neutral">
@@ -191,6 +192,7 @@
     </div>
   </div>
 <!-- @include: settings/panels/azure-scope-dialog.html -->
+<!-- @include: settings/panels/ocr-benchmark-dialog.html -->
   <script defer src="/assets/fdai-console-shell.js"></script>
   <script>
 /* @include: settings/scripts/00-settings-i18n.js */
@@ -214,6 +216,9 @@
   </script>
   <script>
 /* @include: settings/scripts/09-azure-scope.js */
+  </script>
+  <script>
+/* @include: settings/scripts/10-ocr-benchmark.js */
   </script>
 </body>
 </html>

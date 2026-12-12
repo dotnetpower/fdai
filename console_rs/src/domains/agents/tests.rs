@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::build_router;
 use axum::body::Body;
@@ -33,9 +32,18 @@ fn agents_pantheon_catalog_preserves_15_agent_invariants() {
         .collect();
     assert_eq!(roots, vec!["Odin"]);
 
-    let forseti_count = PANTHEON_CATALOG.iter().filter(|a| a.branch == "forseti").count();
-    let thor_count = PANTHEON_CATALOG.iter().filter(|a| a.branch == "thor").count();
-    let staff_count = PANTHEON_CATALOG.iter().filter(|a| a.branch == "staff").count();
+    let forseti_count = PANTHEON_CATALOG
+        .iter()
+        .filter(|a| a.branch == "forseti")
+        .count();
+    let thor_count = PANTHEON_CATALOG
+        .iter()
+        .filter(|a| a.branch == "thor")
+        .count();
+    let staff_count = PANTHEON_CATALOG
+        .iter()
+        .filter(|a| a.branch == "staff")
+        .count();
     assert_eq!((forseti_count, thor_count, staff_count), (6, 4, 4));
 
     let hard_deps: Vec<&str> = PANTHEON_CATALOG
@@ -83,7 +91,11 @@ fn agents_pantheon_catalog_preserves_15_agent_invariants() {
         .unwrap_or_else(|| PathBuf::from("."));
     let icons_dir = {
         let rust_owned = root.join("console_rs/assets/agent-icons");
-        if rust_owned.is_dir() { rust_owned } else { root.join("console/public/agent-icons") }
+        if rust_owned.is_dir() {
+            rust_owned
+        } else {
+            root.join("console/public/agent-icons")
+        }
     };
     for agent in PANTHEON_CATALOG {
         let icon_file = icons_dir.join(format!("{}.svg", agent.slug));
@@ -104,7 +116,7 @@ async fn agents_page_contains_all_6_panels_15_icons_and_zero_legacy_links(
     let resp = app.oneshot(req).await?;
     assert_eq!(resp.status(), StatusCode::OK);
     let bytes = resp.into_body().collect().await?.to_bytes();
-    let html = String::from_utf8_lossy(&bytes);
+    let html = crate::shell::domain_contract_document("agents", &String::from_utf8_lossy(&bytes));
 
     for pid in PANELS {
         let needle = format!("data-panel-id=\"{pid}\"");
@@ -162,18 +174,26 @@ async fn agents_all_json_endpoints_return_200_and_not_measured_when_offline(
         let resp = app.oneshot(req).await?;
         assert_eq!(resp.status(), StatusCode::OK, "non-200 for {uri}");
         assert_eq!(
-            resp.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()),
+            resp.headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
             Some("no-store"),
             "missing Cache-Control: no-store on {uri}"
         );
         assert_eq!(
-            resp.headers().get(header::X_CONTENT_TYPE_OPTIONS).and_then(|v| v.to_str().ok()),
+            resp.headers()
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .and_then(|v| v.to_str().ok()),
             Some("nosniff"),
             "missing X-Content-Type-Options: nosniff on {uri}"
         );
         let bytes = resp.into_body().collect().await?.to_bytes();
         let parsed: Value = serde_json::from_slice(&bytes)?;
-        assert_eq!(parsed["domain"], json!("agents"), "domain mismatch on {uri}");
+        assert_eq!(
+            parsed["domain"],
+            json!("agents"),
+            "domain mismatch on {uri}"
+        );
         assert_eq!(
             parsed["measurement_state"],
             json!("not-measured"),
@@ -197,7 +217,8 @@ async fn agents_redteam_input_validation_and_single_pantheon_lookup(
         .body(Body::empty())?;
     let resp_bad = app_bad.oneshot(req_bad).await?;
     assert_eq!(resp_bad.status(), StatusCode::BAD_REQUEST);
-    let bad_json: Value = serde_json::from_slice(&resp_bad.into_body().collect().await?.to_bytes())?;
+    let bad_json: Value =
+        serde_json::from_slice(&resp_bad.into_body().collect().await?.to_bytes())?;
     assert_eq!(bad_json["error"], json!("invalid_agent_name"));
 
     // Single agent lookup: known -> 200, unknown -> 404
@@ -241,11 +262,15 @@ async fn agents_sse_stream_returns_event_stream_with_initial_snapshot(
     let resp = app.oneshot(req).await?;
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(
-        resp.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()),
+        resp.headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
         Some("no-store")
     );
     assert_eq!(
-        resp.headers().get(header::X_CONTENT_TYPE_OPTIONS).and_then(|v| v.to_str().ok()),
+        resp.headers()
+            .get(header::X_CONTENT_TYPE_OPTIONS)
+            .and_then(|v| v.to_str().ok()),
         Some("nosniff")
     );
     let ct = resp
@@ -282,7 +307,10 @@ fn agents_pantheon_loki_autonomous_upstream_and_attribution_invariants() {
         Some("Mimir")
     );
     assert_eq!(
-        repos::agents::attribute_pantheon_agent("fdai.system", "decision-evidence.admission-retained"),
+        repos::agents::attribute_pantheon_agent(
+            "fdai.system",
+            "decision-evidence.admission-retained"
+        ),
         Some("Muninn")
     );
     assert_eq!(
@@ -435,7 +463,7 @@ async fn agents_page_uses_humanize_local_clock_shimmer_and_zero_synthetic_scope(
     let resp = app.oneshot(req).await?;
     assert_eq!(resp.status(), StatusCode::OK);
     let bytes = resp.into_body().collect().await?.to_bytes();
-    let html = String::from_utf8_lossy(&bytes);
+    let html = crate::shell::domain_contract_document("agents", &String::from_utf8_lossy(&bytes));
 
     let (static_markup, script_part) = html
         .split_once("<script>")
@@ -469,7 +497,7 @@ async fn agents_round2_calm_slate_invariants_and_6panel_upgrades(
     let resp = app.oneshot(req).await?;
     assert_eq!(resp.status(), StatusCode::OK);
     let bytes = resp.into_body().collect().await?.to_bytes();
-    let html = String::from_utf8_lossy(&bytes);
+    let html = crate::shell::domain_contract_document("agents", &String::from_utf8_lossy(&bytes));
 
     let (static_markup, script_part) = html
         .split_once("<script>")
@@ -619,14 +647,14 @@ async fn agents_round2_calm_slate_invariants_and_6panel_upgrades(
 }
 
 #[tokio::test]
-async fn agents_wave10_final_zero_defect_hardening_lock(
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn agents_wave10_final_zero_defect_hardening_lock() -> Result<(), Box<dyn std::error::Error>>
+{
     let app = build_router(offline_state());
     let req = Request::builder().uri("/agents").body(Body::empty())?;
     let resp = app.oneshot(req).await?;
     assert_eq!(resp.status(), StatusCode::OK);
     let bytes = resp.into_body().collect().await?.to_bytes();
-    let html = String::from_utf8_lossy(&bytes);
+    let html = crate::shell::domain_contract_document("agents", &String::from_utf8_lossy(&bytes));
     let (static_markup, script_part) = html
         .split_once("<script>")
         .ok_or("missing inline script in /agents HTML")?;
@@ -653,11 +681,8 @@ async fn agents_wave10_final_zero_defect_hardening_lock(
     );
 
     // R094: Core 15-Pantheon governance invariants clearly surfaced
-    for invariant_cue in [
-        "승인(Var) ≠ 실행(Thor)",
-        "Loki",
-        "5단계 준비 · 권한 분리",
-    ] {
+    for invariant_cue in ["승인(Var) ≠ 실행(Thor)", "Loki", "5단계 준비 · 권한 분리"]
+    {
         assert!(
             html.contains(invariant_cue),
             "missing 15-Pantheon governance invariant cue `{invariant_cue}`"
@@ -716,7 +741,10 @@ fn agents_merge_db_enrichment_fills_empty_upstream_without_overwriting_valid_val
         }],
         "correlations": [{"correlation_id": "corr-1", "event_count": 3}]
     });
-    assert!(merge_agents_db_enrichment(&mut empty_activity, &db_activity));
+    assert!(merge_agents_db_enrichment(
+        &mut empty_activity,
+        &db_activity
+    ));
     assert_eq!(empty_activity["items"].as_array().map(Vec::len), Some(1));
     assert_eq!(empty_activity["total_matching"], json!(42));
     assert_eq!(empty_activity["returned"], json!(1));
@@ -740,7 +768,10 @@ fn agents_merge_db_enrichment_fills_empty_upstream_without_overwriting_valid_val
         "actors": [{"actor": "Odin", "event_count": 12}],
         "items": [{"seq": 1, "actor": "db-should-not-overwrite"}]
     });
-    assert!(merge_agents_db_enrichment(&mut partial_summary, &db_summary));
+    assert!(merge_agents_db_enrichment(
+        &mut partial_summary,
+        &db_summary
+    ));
     assert_eq!(partial_summary["items"][0]["seq"], json!(999));
     assert_eq!(partial_summary["audit_total"], json!(7));
     assert_eq!(partial_summary["status_counts"]["working"], json!(2));
@@ -798,10 +829,7 @@ fn agents_supplementary_attribution_and_recency_status_are_honest() {
         Some("Muninn")
     );
     assert_eq!(
-        repos::agents::attribute_pantheon_agent(
-            "console-v4-operator",
-            "settings.general.patch"
-        ),
+        repos::agents::attribute_pantheon_agent("console-v4-operator", "settings.general.patch"),
         Some("Saga")
     );
     assert_eq!(
@@ -839,9 +867,33 @@ fn agents_supplementary_attribution_and_recency_status_are_honest() {
         ),
         Some("Mimir")
     );
+    assert_eq!(
+        repos::agents::attribute_pantheon_agent("console-chat", "conversation.turn"),
+        Some("Bragi")
+    );
+    assert_eq!(
+        repos::agents::attribute_pantheon_agent(
+            "fdai-model-provision-executor",
+            "model.provision.execute"
+        ),
+        Some("Thor")
+    );
+    assert_eq!(
+        repos::agents::attribute_pantheon_agent("fdai-live-cve-sync", "cve.sync.tick"),
+        Some("Huginn")
+    );
+    assert_eq!(
+        repos::agents::attribute_pantheon_agent("fdai-cve-sync-worker", "cve.sync.worker"),
+        Some("Huginn")
+    );
     let forseti_where = repos::agents::build_agent_where_clause("Forseti");
     assert!(forseti_where.contains("'fdai.pantheon.forseti'"));
     assert!(forseti_where.contains("'fdai.pantheon.forseti.%'"));
+    assert!(repos::agents::build_agent_where_clause("Bragi").contains("'console-chat'"));
+    assert!(
+        repos::agents::build_agent_where_clause("Thor").contains("'fdai-model-provision-executor'")
+    );
+    assert!(repos::agents::build_agent_where_clause("Huginn").contains("'fdai-live-cve-sync'"));
 
     let now_ms: i64 = 1_795_900_000_000;
     assert_eq!(
@@ -849,19 +901,11 @@ fn agents_supplementary_attribution_and_recency_status_are_honest() {
         "idle"
     );
     assert_eq!(
-        repos::agents::classify_agent_status_with_recency(
-            5,
-            now_ms - 2 * 3_600_000,
-            now_ms
-        ),
+        repos::agents::classify_agent_status_with_recency(5, now_ms - 2 * 3_600_000, now_ms),
         "working"
     );
     assert_eq!(
-        repos::agents::classify_agent_status_with_recency(
-            156,
-            now_ms - 72 * 3_600_000,
-            now_ms
-        ),
+        repos::agents::classify_agent_status_with_recency(156, now_ms - 72 * 3_600_000, now_ms),
         "watching"
     );
 }
@@ -913,8 +957,10 @@ async fn agents_deliberations_endpoints_and_ui_invariants_when_offline(
         .oneshot(Request::builder().uri("/agents").body(Body::empty())?)
         .await?;
     assert_eq!(html_resp.status(), StatusCode::OK);
-    let html = String::from_utf8_lossy(&html_resp.into_body().collect().await?.to_bytes())
-        .into_owned();
+    let html = crate::shell::domain_contract_document(
+        "agents",
+        &String::from_utf8_lossy(&html_resp.into_body().collect().await?.to_bytes()),
+    );
     for needle in [
         "data-act-view=\"deliberations\"",
         "id=\"actPaneDeliberations\"",
@@ -1003,8 +1049,10 @@ async fn agents_wave8_invariants_zero_onclick_emdash_and_full_maxlength(
         .oneshot(Request::builder().uri("/agents").body(Body::empty())?)
         .await?;
     assert_eq!(resp.status(), StatusCode::OK);
-    let html = String::from_utf8_lossy(&resp.into_body().collect().await?.to_bytes())
-        .into_owned();
+    let html = crate::shell::domain_contract_document(
+        "agents",
+        &String::from_utf8_lossy(&resp.into_body().collect().await?.to_bytes()),
+    );
     for hook in [
         "fdai-empty-elegant",
         "fdai-copy-chip",

@@ -583,6 +583,24 @@ impl PantheonControlLoopState {
                     let observed_fields = usize::from(!verdict_ev.observation.trim().is_empty())
                         + usize::from(!verdict_ev.reason.trim().is_empty())
                         + usize::from(!verdict_ev.resource_type.trim().is_empty());
+                    let mut loaded_from_pg = None;
+                    if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
+                        if let Ok(sql) = fdai_http_runtime::pg_adapter::temporal_causal_pg::build_fetch_hot_calibration_state_sql(&verdict_ev.rule_id) {
+                            if let Ok(qr) = PgWireClient::query_once(&pg_cfg, &sql).await {
+                                if let Some(row) = qr.rows.first() {
+                                    let brier = row.get(1).and_then(|c| c.as_deref()).and_then(|s| s.parse::<f64>().ok()).filter(|v| v.is_finite() && (0.0..=1.0).contains(v));
+                                    let drift = row.get(2).and_then(|c| c.as_deref()).and_then(|s| s.parse::<f64>().ok()).filter(|v| v.is_finite() && (0.0..=1.0).contains(v)).unwrap_or(0.0);
+                                    let settlements = row.get(3).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+                                    let vetoes = row.get(4).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+                                    let zg = row.get(5).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0).min(64);
+                                    let br = row.get(6).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0).min(64);
+                                    if let Some(b) = brier {
+                                        loaded_from_pg = Some((b, drift, settlements, vetoes, zg, br));
+                                    }
+                                }
+                            }
+                        }
+                    }
                     let domain_brier_ema = {
                         let mut cal_map = self.hot_calibration.write().await;
                         let cal = cal_map
@@ -592,6 +610,14 @@ impl PantheonControlLoopState {
                                     &verdict_ev.rule_id,
                                 )
                             });
+                        if let Some((b, drift, settlements, vetoes, zg, br)) = loaded_from_pg {
+                            cal.rolling_brier_ema = b;
+                            cal.last_calibration_drift = drift;
+                            cal.total_settlements = settlements;
+                            cal.total_hot_vetoes = vetoes;
+                            cal.zero_gain_streak = zg;
+                            cal.blind_repeat_streak = br;
+                        }
                         cal.rolling_brier_ema
                     };
                     let hot_seq = self.hot_seq.fetch_add(1, Ordering::Relaxed);
@@ -603,6 +629,34 @@ impl PantheonControlLoopState {
                         domain_brier_ema,
                         hot_seq,
                     );
+                    if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
+                        let rec = {
+                            let mut cal_map = self.hot_calibration.write().await;
+                            let cal = cal_map
+                                .entry(verdict_ev.rule_id.clone())
+                                .or_insert_with(|| {
+                                    fdai_domain_core::higher_order_monitor::HotDomainCalibrationState::new(
+                                        &verdict_ev.rule_id,
+                                    )
+                                });
+                            cal.last_calibration_drift = hot_binding.live_state_drift_linf.clamp(0.0, 1.0);
+                            if hot_adj.downgraded || hot_binding.misrepresentation_blocked {
+                                cal.total_hot_vetoes = cal.total_hot_vetoes.saturating_add(1);
+                            }
+                            fdai_http_runtime::pg_adapter::temporal_causal_pg::HotCalibrationStateRecord {
+                                domain_slug: verdict_ev.rule_id.clone(),
+                                rolling_brier_ema: cal.rolling_brier_ema.clamp(0.0, 1.0),
+                                last_calibration_drift: cal.last_calibration_drift.clamp(0.0, 1.0),
+                                total_settlements: i64::try_from(cal.total_settlements).unwrap_or(i64::MAX),
+                                total_hot_vetoes: i64::try_from(cal.total_hot_vetoes).unwrap_or(i64::MAX),
+                                zero_gain_streak: i32::try_from(cal.zero_gain_streak.min(64)).unwrap_or(64),
+                                blind_repeat_streak: i32::try_from(cal.blind_repeat_streak.min(64)).unwrap_or(64),
+                            }
+                        };
+                        if let Ok(up_sql) = fdai_http_runtime::pg_adapter::temporal_causal_pg::build_upsert_hot_calibration_state_sql(&rec) {
+                            let _ = PgWireClient::query_once(&pg_cfg, &up_sql).await;
+                        }
+                    }
                     let env = PantheonEnvelope {
                         event_id: ev_id,
                         correlation_id: correlation_id.to_string(),

@@ -754,11 +754,67 @@
       });
     }
 
+    /* Tooltip necessity policy (single decision point for the whole console).
+       A tooltip must ADD information. It is shown only for:
+         1. text that is actually clipped (ellipsis / line clamp)  -> [data-ut-trunc] or auto overflow detection,
+         2. icon-only controls (no visible text, aria-label)       -> icon-only branch,
+         3. supplementary content the screen does not already show -> structured data-ut-title/body/val/meta,
+            or a plain tip whose text differs from the visible text (abbreviated code, hash, id).
+       A plain tip / native title that only repeats the visible text is suppressed unless that text is clipped. */
+    function utNormText(s) {
+      return String(s == null ? "" : s).replace(/\s+/g, " ").trim().toLowerCase();
+    }
+
+    function utIsClipped(node) {
+      if (!(node instanceof Element)) return false;
+      const clipX = node.scrollWidth > node.clientWidth + 1 && node.clientWidth > 8;
+      const clipY = node.scrollHeight > node.clientHeight + 1 && node.clientHeight > 8;
+      if (!clipX && !clipY) return false;
+      const cs = window.getComputedStyle(node);
+      if (clipX && (cs.overflowX === "hidden" || cs.overflowX === "clip" || cs.textOverflow === "ellipsis")) return true;
+      const clamp = cs.webkitLineClamp || cs.getPropertyValue("-webkit-line-clamp");
+      return clipY && Boolean(clamp) && clamp !== "none" && (cs.overflowY === "hidden" || cs.overflowY === "clip");
+    }
+
+    // Returns the element whose text is clipped: the host itself or one of its first descendants.
+    function utFindClipped(host) {
+      if (!(host instanceof Element)) return null;
+      if (utIsClipped(host)) return host;
+      const kids = host.querySelectorAll("*");
+      const max = Math.min(kids.length, 24);
+      for (let i = 0; i < max; i++) {
+        if (utIsClipped(kids[i])) return kids[i];
+      }
+      return null;
+    }
+
+    // True when `tip` only repeats what the element already shows in full.
+    function utTipIsRedundant(el, tip) {
+      if (!(el instanceof Element) || el.closest("svg")) return false;
+      const shown = utNormText(el.textContent);
+      if (!shown) return false; // icon-only / graphic element: the tip is the only label
+      const t = utNormText(tip);
+      if (!t) return true;
+      if (!shown.includes(t)) return false; // supplementary information (full id, hash, description)
+      return !utFindClipped(el);
+    }
+
+    // Full text of a [data-ut-trunc] element (explicit value wins over rendered text).
+    function utTruncText(el) {
+      return (el.getAttribute("data-ut-trunc") || "").trim() || (el.textContent || "").replace(/\s+/g, " ").trim();
+    }
+
     function upgradeNativeTitles(root) {
       root.querySelectorAll("[title]").forEach((el) => {
         const t = (el.getAttribute("title") || "").trim();
         if (t && !el.hasAttribute("data-ut-tip") && !el.hasAttribute("data-ut-title")) {
-          el.setAttribute("data-ut-tip", t);
+          const shown = utNormText(el.textContent);
+          if (shown && shown.includes(utNormText(t)) && !el.closest("svg")) {
+            // The title repeats visible text: keep it only as a truncation-conditional marker.
+            if (!el.hasAttribute("data-ut-trunc")) el.setAttribute("data-ut-trunc", "");
+          } else {
+            el.setAttribute("data-ut-tip", t);
+          }
         }
         el.removeAttribute("title");
       });
@@ -895,9 +951,26 @@
         if (!(el instanceof Element)) break;
         if (el.id === "fdaiUltraTip") return null;
 
+        // Truncation-conditional text: shown only while the text is actually clipped.
+        if (el.hasAttribute("data-ut-trunc")) {
+          if (utFindClipped(el)) {
+            return { el, payload: { title: utTruncText(el), meta: "전체 원문" } };
+          }
+        } else if (depth === 0 && el.matches("a, button, [role='button'], [tabindex]")) {
+          // Keyboard focus lands on the row, not on its clipped label.
+          const marked = Array.from(el.querySelectorAll("[data-ut-trunc]")).find((n) => utFindClipped(n));
+          if (marked) {
+            return { el: marked, payload: { title: utTruncText(marked), meta: "전체 원문" } };
+          }
+        }
+
         // Explicit structured attributes (with rich multi-row chart enrichment)
         const utTitle = el.getAttribute("data-ut-title");
-        const utTip = el.getAttribute("data-ut-tip") || el.getAttribute("data-tip") || el.getAttribute("data-tip-text") || el.getAttribute("data-cal-tip");
+        const utTipRaw = el.getAttribute("data-ut-tip") || el.getAttribute("data-tip") || el.getAttribute("data-tip-text") || el.getAttribute("data-cal-tip");
+        const utStructured = Boolean(utTitle) || el.classList.contains("domain-bar-row")
+          || el.hasAttribute("data-ut-val") || el.hasAttribute("data-ut-meta") || el.hasAttribute("data-ut-body");
+        // A plain tip that only repeats fully visible text is not a tooltip.
+        const utTip = utTipRaw && !utStructured && utTipIsRedundant(el, utTipRaw) ? "" : utTipRaw;
         if (utTitle || utTip || el.classList.contains("domain-bar-row")) {
           const base = {
             title: utTitle || utTip || "",
@@ -934,9 +1007,13 @@
         const rawNativeTitle = el.getAttribute("title");
         if (rawNativeTitle && rawNativeTitle.trim()) {
           const cleanTitle = rawNativeTitle.trim();
-          el.setAttribute("data-ut-tip", cleanTitle);
           el.removeAttribute("title");
-          return { el, payload: { title: cleanTitle } };
+          if (!utTipIsRedundant(el, cleanTitle)) {
+            el.setAttribute("data-ut-tip", cleanTitle);
+            return { el, payload: { title: cleanTitle } };
+          }
+          // Redundant with visible text: no browser tooltip either. Keep it truncation-conditional for later resizes.
+          if (!el.hasAttribute("data-ut-trunc")) el.setAttribute("data-ut-trunc", "");
         }
 
         // Domain glossary badges / pills

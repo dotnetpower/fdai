@@ -235,8 +235,14 @@ mod tests {
 
     #[test]
     fn translate_key_returns_localized_values_and_none_for_unknown() {
-        assert_eq!(translate_key(Locale::En, "status.not_measured"), Some("Not measured"));
-        assert_eq!(translate_key(Locale::Ko, "status.not_measured"), Some("미측정"));
+        assert_eq!(
+            translate_key(Locale::En, "status.not_measured"),
+            Some("Not measured")
+        );
+        assert_eq!(
+            translate_key(Locale::Ko, "status.not_measured"),
+            Some("미측정")
+        );
         assert_eq!(translate_key(Locale::En, "unknown.key"), None);
     }
 }

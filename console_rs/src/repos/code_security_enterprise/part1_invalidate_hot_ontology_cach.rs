@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) const MAX_SCAN_FILES: usize = 1500;
 pub(super) const MAX_FILE_BYTES: u64 = 256 * 1024;
 pub(super) const MAX_SBOM_COMPONENTS: usize = 300;
@@ -14,10 +13,12 @@ pub(super) const MAX_CONCURRENT_CODE_SCANS: usize = 2;
 
 pub(super) static CODE_SCAN_SEM: OnceLock<Semaphore> = OnceLock::new();
 pub(super) static OSV_REFRESH_SEM: OnceLock<Semaphore> = OnceLock::new();
-pub(super) static SCANNER_INVENTORY_CACHE: OnceLock<std::sync::RwLock<Option<(Instant, PathBuf, Vec<Value>)>>> =
-    OnceLock::new();
-pub(super) static HOT_ONTOLOGY_CACHE: OnceLock<std::sync::RwLock<Option<(Instant, HotOntologySecurityReport)>>> =
-    OnceLock::new();
+pub(super) static SCANNER_INVENTORY_CACHE: OnceLock<
+    std::sync::RwLock<Option<(Instant, PathBuf, Vec<Value>)>>,
+> = OnceLock::new();
+pub(super) static HOT_ONTOLOGY_CACHE: OnceLock<
+    std::sync::RwLock<Option<(Instant, HotOntologySecurityReport)>>,
+> = OnceLock::new();
 pub(super) static HOT_ONTOLOGY_SINGLEFLIGHT: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 pub(super) const HOT_ONTOLOGY_CACHE_TTL_SECS: u64 = 30;
 
@@ -256,8 +257,8 @@ pub(super) fn sanitize_local_repo_path(raw: &str) -> Result<String, String> {
             return Err(String::from("invalid_local_path_symlink_forbidden"));
         }
     }
-    let canon = std::fs::canonicalize(p)
-        .map_err(|_| String::from("invalid_local_path_not_accessible"))?;
+    let canon =
+        std::fs::canonicalize(p).map_err(|_| String::from("invalid_local_path_not_accessible"))?;
     let canon_str = canon.to_string_lossy().to_string();
     let forbidden_prefixes = [
         "/etc", "/proc", "/sys", "/dev", "/boot", "/root", "/var", "/usr", "/bin", "/sbin", "/lib",
@@ -395,8 +396,7 @@ pub fn detect_installed_scanners() -> Vec<Value> {
 /// with strict non-symlink directory verification.
 pub(super) fn resolve_offline_osv_db_dir() -> Option<PathBuf> {
     let is_safe_dir = |p: &Path| {
-        std::fs::symlink_metadata(p)
-            .is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir())
+        std::fs::symlink_metadata(p).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir())
     };
     if let Ok(explicit) = std::env::var("FDAI_OSV_DB_DIR") {
         let p = PathBuf::from(explicit.trim());
@@ -447,7 +447,10 @@ pub fn read_osv_db_freshness() -> Value {
         if !m.file_type().is_symlink() && m.is_file() && m.len() <= 256 * 1024 {
             if let Ok(raw) = std::fs::read(&meta_path) {
                 if let Ok(v) = serde_json::from_slice::<Value>(&raw) {
-                    let built_s = v.get("built_at_unix_s").and_then(Value::as_i64).unwrap_or(0);
+                    let built_s = v
+                        .get("built_at_unix_s")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
                     let now_s = now_epoch_s();
                     let age_days = if built_s > 0 && now_s >= built_s {
                         (now_s - built_s) / 86_400
@@ -511,7 +514,8 @@ pub async fn refresh_offline_osv_db(repo_root: &Path) -> Result<Value, String> {
         return Err(String::from("osv_db_refresh_failed"));
     }
     invalidate_scanner_inventory_cache();
-    let parsed: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| json!({ "ok": true }));
+    let parsed: Value =
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|_| json!({ "ok": true }));
     Ok(json!({
         "refreshed": true,
         "update_receipt": parsed,
@@ -796,8 +800,14 @@ pub async fn fetch_live_ontology_workloads(db: &DbHandle) -> Vec<OntologyWorkloa
             .pointer("/configuration/ingress/external")
             .and_then(Value::as_bool)
             .unwrap_or(false)
-            || inner.get("fqdn").and_then(Value::as_str).is_some_and(|s| !s.is_empty())
-            || inner.get("defaultHostName").and_then(Value::as_str).is_some_and(|s| !s.is_empty());
+            || inner
+                .get("fqdn")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty())
+            || inner
+                .get("defaultHostName")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty());
 
         let internet_exposed = !private_only && (has_ingress || pub_net == "enabled");
         let rg = extract_resource_group(&rid).unwrap_or_default();
@@ -871,7 +881,11 @@ pub async fn fetch_policy(db: &DbHandle) -> (PrGatePolicy, Value) {
             let updated_by = cell_str(r, 10);
             let updated_at = cell_str(r, 11);
             let policy = PrGatePolicy {
-                mode: if mode.is_empty() { String::from("shadow") } else { mode.clone() },
+                mode: if mode.is_empty() {
+                    String::from("shadow")
+                } else {
+                    mode.clone()
+                },
                 block_on_p0: b_p0,
                 block_on_kev: b_kev,
                 block_on_active_secret: b_sec,
@@ -921,7 +935,10 @@ pub async fn fetch_policy(db: &DbHandle) -> (PrGatePolicy, Value) {
 }
 
 /// Registers or updates a repository in `code_security_repository`.
-pub async fn register_repository(db: &DbHandle, req: &RegisterRepoRequest) -> Result<Value, String> {
+pub async fn register_repository(
+    db: &DbHandle,
+    req: &RegisterRepoRequest,
+) -> Result<Value, String> {
     let repo_id = req.repo_id.trim();
     if !is_safe_identifier(repo_id) {
         return Err(String::from("invalid_repo_id"));
@@ -1047,7 +1064,8 @@ pub async fn list_repositories(db: &DbHandle) -> Vec<Value> {
     }
 
     // Include observed historical state_kv repos so operators see them transparently.
-    let kv_sql = "SELECT key, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+    let kv_sql =
+        "SELECT key, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                   FROM state_kv WHERE key LIKE 'runtime:code-security-issues:%' \
                   AND key NOT LIKE '%:artifacts%' ORDER BY updated_at DESC LIMIT 20";
     if let Ok(kv) = db.query_single_readonly(kv_sql).await {

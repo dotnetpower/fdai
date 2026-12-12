@@ -80,10 +80,19 @@
       if (!sk) return "A0";
       const explicit = String(sk.riskTier || sk.risk_class || sk.riskClass || "").trim().toUpperCase();
       if (/^A[0-4]$/.test(explicit)) return explicit;
-      const raw = `${sk.id || ""} ${sk.summary || ""} ${sk.kind || ""}`.toLowerCase();
+      const sch = sk.schema && typeof sk.schema === "object" ? sk.schema : {};
+      const op = String(sk.operation || sch.operation || "").trim().toLowerCase();
+      const irreversible = Boolean(sk.irreversible || sch.irreversible);
+      if (irreversible || op === "delete" || op === "purge" || op === "destroy") return "A4";
+      if (["failover", "quarantine", "rotate", "restart", "revert", "disable"].includes(op)) return "A3";
+      if (["create", "update", "scale", "enable", "attach", "detach", "execute"].includes(op)) return "A2";
+      if (["tag", "notify", "ticket"].includes(op)) return "A1";
+      if (op === "read") return "A0";
+      if (sk.kind === "workflow" || String(sk.id || "").startsWith("workflow:")) return "A2";
+      const raw = `${sk.id || ""} ${sk.summary || ""}`.toLowerCase();
       if (raw.includes("delete") || raw.includes("destroy") || raw.includes("purge") || raw.includes("a4")) return "A4";
       if (raw.includes("chaos") || raw.includes("rehearse") || raw.includes("fault") || raw.includes("mutate") || raw.includes("restart") || raw.includes("a3")) return "A3";
-      if (raw.includes("propose") || raw.includes("scale") || raw.includes("workflow") || raw.includes("a2")) return "A2";
+      if (raw.includes("propose") || raw.includes("scale") || raw.includes("a2")) return "A2";
       if (raw.includes("tag") || raw.includes("notify") || raw.includes("ticket") || raw.includes("a1")) return "A1";
       return "A0";
     }
@@ -91,7 +100,7 @@
     function updateSkillFacetCounts() {
       const liveMode = isLiveModeNow();
       const measured = !liveMode || skillState.measured;
-      const setTxt = (id, n) => { const el = document.getElementById(id); if (el) el.textContent = measured ? String(n) : "—"; };
+      const setTxt = (id, n) => { const el = document.getElementById(id); if (el) el.textContent = measured ? String(n) : "-"; };
       setTxt("skillFacetAllCnt", SKILLS.length);
       setTxt("skillFacetEligibleCnt", SKILLS.filter((s) => s.status === "eligible").length);
       setTxt("skillFacetBlockedCnt", SKILLS.filter((s) => s.status === "blocked").length);
@@ -108,11 +117,12 @@
       });
       const riskSummaryEl = document.getElementById("skillRiskSummaryLine");
       if (riskSummaryEl) {
-        const gatedCnt = Math.max(0, SKILLS.length - readOnlyCnt);
+        const a4Cnt = SKILLS.filter((s) => inferSkillRiskTier(s) === "A4").length;
+        const approvalCnt = Math.max(0, SKILLS.length - readOnlyCnt - a4Cnt);
         setBadgeTextSafe(
           riskSummaryEl,
-          measured ? (gatedCnt > 0 ? "human" : "live") : "neutral",
-          measured ? `읽기(A0) ${readOnlyCnt} · 승인경계(A1~A4) ${gatedCnt}` : "위험등급 미측정"
+          measured ? (a4Cnt > 0 ? "sre" : approvalCnt > 0 ? "human" : "live") : "neutral",
+          measured ? `읽기(A0) ${readOnlyCnt} · 승인 필요(A1~A3) ${approvalCnt} · 비가역·차단(A4) ${a4Cnt}` : "위험등급 미측정"
         );
       }
 
@@ -227,7 +237,7 @@
         if (list.length === 0) {
           frag.appendChild(createEmptyStateEl({
             title: !measured
-              ? "수집된 에이전트 도구 카탈로그가 없습니다 (미측정)"
+              ? "수집된 에이전트 도구 목록이 없습니다 (미측정)"
               : (SKILLS.length === 0 ? "등록된 에이전트 도구가 없습니다." : "조건에 일치하는 도구가 없습니다."),
             desc: !measured ? humanizeErrorReason(panelLastError.skills) : "필터를 초기화하면 전체 등록 도구 목록을 다시 볼 수 있습니다.",
             actionLabel: SKILLS.length > 0 ? "필터 초기화" : "",
@@ -327,7 +337,7 @@
       if (!sk) {
         setInspectorContent(inspHost, createEl("div", { className: "insp-card" },
           createSummaryCallout(!measured
-            ? "수집된 도구(스킬) 카탈로그 데이터가 없습니다 (미측정)."
+            ? "수집된 에이전트 도구 목록이 없습니다 (미측정)."
             : "표시할 도구(스킬)를 선택해 주세요.")
         ));
         return;
@@ -338,6 +348,7 @@
         allowedWrap.appendChild(createEl("button", {
           type: "button",
           className: "ag-agent-chip-btn",
+          attrs: { "data-action-surface": "none" },
           onClick: () => filterSkillsByAgent(nm)
         },
           createIconEl(nm, "ag-icon ag-icon-sm"),
@@ -345,48 +356,125 @@
         ));
       });
 
+      const riskTier = inferSkillRiskTier(sk);
+      const isReadOnlySkill = riskTier === "A0";
+      const sch = sk.schema && typeof sk.schema === "object" ? sk.schema : {};
       const missingVal = sk.missingTools && sk.missingTools.length
         ? createBadgeEl("sre", `${sk.missingTools.length}건 확인 필요`)
-        : "없음";
+        : "충족";
+      const SCOPE_KO = { global: "전역 (모든 구독)", any: "전체 환경", resource_group: "리소스 그룹 범위", subscription: "구독 범위", tenant: "테넌트 범위" };
+      const OP_KO = {
+        read: "조회", update: "변경", create: "생성", delete: "삭제", execute: "실행",
+        attach: "연결", detach: "분리", disable: "비활성화", enable: "활성화",
+        failover: "장애 조치 전환", purge: "완전 삭제", restart: "재시작",
+        revert: "이전 상태 복원", rotate: "자격 증명 순환", scale: "규모 조정",
+        quarantine: "격리", tag: "태그 지정"
+      };
+      const ROLLBACK_KO = {
+        pr_revert: "PR 되돌리기", snapshot_restore: "스냅샷 복구",
+        scripted: "자동 복구 스크립트", required: "검증 복구 필수",
+        irreversible: "되돌릴 수 없음 (비가역)", none: "비변경 (복구 불필요)"
+      };
+      const scopeRaw = String(sk.kind === "workflow" ? (sch.visibility || "global") : (sch.env_scope || "any")).toLowerCase();
+      const opRaw = String(sch.operation || "read").toLowerCase();
+      const opOrModeVal = sk.kind === "workflow"
+        ? `${SCOPE_KO[scopeRaw] || scopeRaw} · ${H.modeShort(sch.lifecycle || "shadow")}`
+        : `${SCOPE_KO[scopeRaw] || scopeRaw} · ${OP_KO[opRaw] || opRaw}`;
+      const rollbackRaw = (sk.requiredTools || []).find((t) => String(t).startsWith("rollback:"));
+      const rollbackKey = rollbackRaw ? String(rollbackRaw).slice("rollback:".length) : "";
+      const rollbackKo = ROLLBACK_KO[rollbackKey] || (sch.irreversible ? "되돌릴 수 없음 (비가역)" : "사전 모의 검증 · 복구 절차 필수");
+      const approvalOrPathVal = sk.kind === "workflow"
+        ? `${isReadOnlySkill ? "조회 전용" : "담당자 승인 후 적용"} · 연계 작업 ${Object.keys(sch.resolved_action_versions || {}).length}종`
+        : `${sch.irreversible ? "소유자 명시적 승인 필수" : (Array.isArray(sch.hil_tiers) && sch.hil_tiers.length ? "담당자 승인 필요" : "사전 검토 필요")} · ${rollbackKo}`;
+      const allowedActivitySum = (sk.allowedAgents || []).reduce((acc, nm) => {
+        const ag = AGENT_MAP[nm];
+        if (ag && typeof ag.liveEventCount7d === "number") {
+          acc.has7d = true;
+          acc.sum7d += ag.liveEventCount7d;
+        }
+        if (ag && typeof ag.liveEventCount === "number") {
+          acc.hasAll = true;
+          acc.sumAll += ag.liveEventCount;
+        }
+        return acc;
+      }, { has7d: false, sum7d: 0, hasAll: false, sumAll: 0 });
+      const recentUsageVal = isLiveModeNow()
+        ? (allowedActivitySum.has7d
+            ? `담당 에이전트 7일 활동 ${allowedActivitySum.sum7d.toLocaleString()}건`
+            : allowedActivitySum.hasAll
+              ? `담당 에이전트 누적 활동 ${allowedActivitySum.sumAll.toLocaleString()}건`
+              : "집계 조회 중")
+        : "예시 표본";
 
-      const copyShaBtn = createEl("button", {
-        type: "button", className: "cs-btn cs-btn-sm", id: "skillCopyShaBtn", attrs: { "data-action-surface": "copy" }, text: "검증 해시 복사",
-        onClick: (ev) => copyText(sk.sha256, "도구 검증 해시", ev.currentTarget)
-      });
-      const copySkillJsonBtn = createEl("button", {
-        type: "button", className: "cs-btn cs-btn-sm", id: "skillCopyJsonBtn",
-        attrs: { "data-action-surface": "copy", "aria-label": `${sk.id} 스키마 및 권한 요약 JSON 복사` },
-        text: "스키마 · 권한 JSON 복사",
-        onClick: (ev) => {
-          const payload = {
-            id: sk.id, version: sk.version, publisher: sk.publisher,
-            status: sk.status, riskTier: inferSkillRiskTier(sk),
-            allowedAgents: sk.allowedAgents || [], requiredTools: sk.requiredTools || [],
-            missingTools: sk.missingTools || [], schema: sk.schema || {}
-          };
-          if (typeof window.fdaiCopyJson === "function") {
-            window.fdaiCopyJson(payload, ev.currentTarget);
+      const relatedItems = sk.kind === "workflow"
+        ? Object.keys(sch.resolved_action_versions || {}).map((actKey) => {
+            const match = SKILLS.find((x) => x.id === actKey);
+            return { id: actKey, label: (match && match.displayTitle) || actKey, clickable: Boolean(match) };
+          })
+        : SKILLS.filter((w) => w.kind === "workflow" && w.schema && w.schema.resolved_action_versions && Object.prototype.hasOwnProperty.call(w.schema.resolved_action_versions, sk.id))
+            .map((w) => ({ id: w.id, label: w.displayTitle || w.id, clickable: true }));
+
+      const relatedWrap = createEl("div", { className: "ag-code-chips" });
+      if (relatedItems.length > 0) {
+        relatedItems.forEach((rel) => {
+          if (rel.clickable) {
+            relatedWrap.appendChild(createEl("button", {
+              type: "button",
+              className: "ag-agent-chip-btn",
+              attrs: { "data-action-surface": "none", title: rel.id },
+              text: rel.label,
+              onClick: () => {
+                skillState.selected = rel.id;
+                Sel.syncIfActive("skills", rel.id);
+                renderSkillsPanel();
+              }
+            }));
           } else {
-            copyText(JSON.stringify(payload, null, 2), "도구 스키마 · 권한 JSON", ev.currentTarget);
+            relatedWrap.appendChild(createEl("code", { className: "ag-code-chip", text: rel.label }));
+          }
+        });
+      } else {
+        relatedWrap.appendChild(createEl("span", { style: "font-size:12px;color:var(--cs-text-soft)", text: "직접 연결된 워크플로 없음" }));
+      }
+
+      const schemaJson = JSON.stringify(sch, null, 2);
+      const codeMod = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+      const schemaBlock = codeMod && typeof codeMod.createBlock === "function"
+        ? codeMod.createBlock(schemaJson, "json", { title: "도구 설정 형식", maxHeight: "260px", compact: true, copyable: true })
+        : createAgentCodeBlock(schemaJson, "json", "도구 설정 형식");
+      const schemaDetails = document.createElement("details");
+      schemaDetails.className = "drawer-tech-details";
+      schemaDetails.appendChild(createEl("summary", null,
+        createEl("span", { text: "입력 · 출력 상세 형식" }),
+        createEl("span", { className: "drawer-tech-hint", text: "펼쳐서 확인" })
+      ));
+      const schemaList = createEl("div", { className: "drawer-tech-list" }, schemaBlock);
+      schemaDetails.appendChild(schemaList);
+
+      const primaryNavLink = createEl("a", {
+        className: "cs-btn cs-btn-sm cs-btn-accent",
+        attrs: { "data-action-surface": "navigate" },
+        href: Sel.buildUrl(sk.kind === "workflow" ? "workflow-builder" : "promotion-gates", sk.id),
+        text: sk.kind === "workflow" ? "워크플로 편집기 열기" : "자동화 승격 심사"
+      });
+      const secCopyBtn = createEl("button", {
+        type: "button", className: "cs-btn cs-btn-sm", id: "skillCopyJsonBtn",
+        attrs: { "data-action-surface": "copy", "aria-label": `${sk.id} 설정 형식 복사` },
+        text: "설정 형식 복사",
+        onClick: (ev) => {
+          if (typeof window.fdaiCopyJson === "function") {
+            window.fdaiCopyJson(sch, ev.currentTarget);
+          } else {
+            copyText(schemaJson, "도구 설정 형식", ev.currentTarget);
           }
         }
       });
-
-      const techRows = [
-        ["도구 원본 ID", sk.id],
-        ["게시자 · 버전", `${sk.publisher} · v${sk.version}`],
-        ["필수 도구 키", (sk.requiredTools || []).join(", ") || "—"],
-        ["누락/조건 키", (sk.missingTools || []).join(", ") || "없음"],
-        ["검증 해시", String(sk.sha256 || "")]
-      ];
-      const techDetails = createTechDetailsEl(techRows, [
-        createEl("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px" },
-          createEl("span", { style: "font-size:12px;color:var(--cs-text-soft);font-weight:600", text: "입력 형식 명세" }),
-          copyShaBtn
-        ),
-        createAgentCodeBlock(JSON.stringify(sk.schema, null, 2), "json", "스킬 스키마"),
-        sk.rules && sk.rules.length ? createCodeChipsEl(sk.rules) : null
-      ]);
+      const secAskBtn = createEl("button", {
+        type: "button", className: "cs-btn cs-btn-sm",
+        attrs: { "data-action-surface": "chat" },
+        text: "사용법 질문",
+        onClick: () => askInChat(`'${sk.displayTitle || sk.id}'(${sk.id}, 위험등급 ${riskTier}) 도구의 입력 파라미터, 승인 요건, 안전한 운영 활용 절차를 설명해 줘.`)
+      });
 
       setInspectorContent(inspHost, [
         createEl("div", { className: "insp-card" },
@@ -399,11 +487,10 @@
           ),
           createSummaryCallout(sk.summary),
           createKvGridEl([
-            ["위험등급", createBadgeEl(inferSkillRiskTier(sk) === "A0" ? "live" : (inferSkillRiskTier(sk) === "A4" || inferSkillRiskTier(sk) === "A3" ? "sec" : "human"), `${inferSkillRiskTier(sk)} · ${inferSkillRiskTier(sk) === "A0" ? "읽기 전용" : "쓰기/승인 경계"}`)],
-            ["실행 권한", "권한 부여 없음"],
-            ["권한 승격", "해당 없음 (진단 전용)"],
-            ["허용 에이전트", `${sk.allowedAgents.length}명`],
-            ["누락 도구", missingVal]
+            ["위험등급 · 변경", createBadgeEl(isReadOnlySkill ? "live" : (riskTier === "A4" || riskTier === "A3" ? "sec" : "human"), `${riskTier} · ${isReadOnlySkill ? "읽기 전용" : "변경 수반 · 승인 필요"}`)],
+            ["실행 대상 · 범위", opOrModeVal],
+            ["제약 · 승인 조건", approvalOrPathVal],
+            ["최근 활용 · 요건", typeof missingVal === "string" ? `${recentUsageVal} · 요건 ${missingVal}` : missingVal]
           ])
         ),
         createEl("div", { className: "ag-dr-section cs-dr-section cs-subpanel" },
@@ -412,33 +499,17 @@
           ),
           allowedWrap
         ),
-        techDetails,
-        createEl("div", { className: "insp-card" },
-          createEl("div", { className: "insp-title", text: "연계 메뉴 · 공유" }),
-          createEl("a", {
-            className: "insp-action-item",
-            attrs: { "data-action-surface": "navigate" },
-            href: Sel.buildUrl(sk.kind === "workflow" ? "workflow-builder" : "promotion-gates", sk.id)
-          },
-            createEl("span", { text: sk.kind === "workflow" ? "워크플로 편집기에서 보기" : "자동화 승격 심사 보기" })
+        createEl("div", { className: "ag-dr-section cs-dr-section cs-subpanel" },
+          createEl("div", { className: "ag-dr-sec-head" },
+            createEl("span", { className: "cs-dr-section-title", text: sk.kind === "workflow" ? `포함 실행 작업 (${relatedItems.length})` : `연계 워크플로 (${relatedItems.length})` })
           ),
-          createEl("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-top:6px" },
-            copySkillJsonBtn,
-            createEl("button", {
-              type: "button", className: "cs-btn cs-btn-sm",
-              attrs: { "data-action-surface": "none", "aria-label": `${sk.id} 고위험 점검 체크리스트 추가` },
-              text: "고위험 점검 체크리스트 추가",
-              onClick: (ev) => {
-                addAgentsChecklistItem(
-                  `[도구·스킬] ${sk.displayTitle || sk.id} (${inferSkillRiskTier(sk)}) 권한 점검`,
-                  `허용 에이전트: ${(sk.allowedAgents || []).join(", ") || "—"} · 누락 도구: ${(sk.missingTools || []).join(", ") || "없음"}`,
-                  ev.currentTarget
-                );
-              }
-            }),
-            createCopyLinkBtn("skills", sk.id, "도구(스킬) 고유 링크")
-          )
-        )
+          relatedWrap
+        ),
+        createEl("div", { className: "insp-card cs-subpanel" },
+          createEl("div", { className: "insp-title", text: "즉시 행동" }),
+          createEl("div", { className: "ag-insp-action-bar" }, primaryNavLink, secCopyBtn, secAskBtn)
+        ),
+        schemaDetails
       ]);
     }
 
@@ -510,7 +581,7 @@
       exportJsonlSafe("fdai-agent-skills.jsonl", list);
       pushAgentsActivity("skills.export.jsonl", `${list.length}건`);
       flashButtonFeedback(ev.currentTarget, "내보냄 ✓", 1800);
-      showLocalToast(`에이전트 도구 카탈로그 ${list.length}건을 JSONL로 내보냈습니다.`);
+      showLocalToast(`에이전트 도구 목록 ${list.length}건을 파일로 다운로드했습니다.`);
     });
 
     /* =======================================================================
@@ -574,7 +645,7 @@
         states: {
           declared: { label: "선언됨", tone: "live" },
           runtime: { label: "데이터 없음 (미수집)", tone: "neutral" },
-          binding: { label: "미연결 (0 대체 금지)", tone: "sre" },
+          binding: { label: "미연결 (커넥터 대기)", tone: "sre" },
           role: { label: "요구 역할 충족 (Reader)", tone: "live" },
           execution: { label: "권한 부여 없음", tone: "neutral" }
         },
@@ -621,7 +692,7 @@
       const liveMode = isLiveModeNow();
       const measured = !liveMode || capState.measured;
 
-      const setPromoCnt = (id, n) => { const el = document.getElementById(id); if (el) el.textContent = measured ? String(n) : "—"; };
+      const setPromoCnt = (id, n) => { const el = document.getElementById(id); if (el) el.textContent = measured ? String(n) : "-"; };
       const isEnforceCap = (c) => {
         const m = `${c.defaultMode || ""} ${c.promotionStage || ""}`.toLowerCase();
         return m.includes("enforce") && !m.includes("미승격");
@@ -630,9 +701,9 @@
       const shadowCount = CAPABILITIES.length - enforceCount;
       setPromoCnt("capPromoAllCnt", CAPABILITIES.length);
       const enfEl = document.getElementById("capPromoEnforceCnt");
-      if (enfEl) enfEl.textContent = measured && CAPABILITIES.length > 0 ? `${enforceCount} (${fmtAgentsPct(enforceCount, CAPABILITIES.length)})` : "—";
+      if (enfEl) enfEl.textContent = measured && CAPABILITIES.length > 0 ? `${enforceCount} (${fmtAgentsPct(enforceCount, CAPABILITIES.length)})` : "-";
       const shEl = document.getElementById("capPromoShadowCnt");
-      if (shEl) shEl.textContent = measured && CAPABILITIES.length > 0 ? `${shadowCount} (${fmtAgentsPct(shadowCount, CAPABILITIES.length)})` : "—";
+      if (shEl) shEl.textContent = measured && CAPABILITIES.length > 0 ? `${shadowCount} (${fmtAgentsPct(shadowCount, CAPABILITIES.length)})` : "-";
 
       const q = capState.q.trim().toLowerCase();
       const list = CAPABILITIES.filter((c) => {
@@ -686,7 +757,7 @@
         if (list.length === 0) {
           frag.appendChild(createEmptyStateEl({
             title: !measured
-              ? "수집된 지원 기능 카탈로그 데이터가 없습니다 (미측정)"
+              ? "수집된 지원 기능 목록이 없습니다 (미측정)"
               : (CAPABILITIES.length === 0 ? "등록된 지원 기능이 없습니다." : "조건에 일치하는 지원 기능이 없습니다."),
             desc: !measured ? humanizeErrorReason(panelLastError.capabilities) : "필터를 초기화하면 전체 등록 지원 기능을 다시 볼 수 있습니다.",
             actionLabel: CAPABILITIES.length > 0 ? "필터 초기화" : "",
@@ -741,8 +812,9 @@
                 capState.selected = c.id;
                 Sel.syncIfActive("capabilities", c.id);
                 renderCapabilitiesPanel();
+                const freshBtn = document.querySelector(`button.ag-cat-row[data-pick-cap="${CSS.escape(c.id)}"]`) || ev.currentTarget;
                 Shimmer.border(document.getElementById("capDetailInspector"), 850);
-                openDomainInspector("capDetailInspector", ev.currentTarget);
+                openDomainInspector("capDetailInspector", freshBtn, { userGesture: true });
               }
             },
               createEl("div", { className: "ag-cat-row-head" },
@@ -783,44 +855,36 @@
       if (!cap) {
         setInspectorContent(inspHost, createEl("div", { className: "insp-card" },
           createSummaryCallout(!measured
-            ? "수집된 지원 기능 카탈로그 데이터가 없습니다 (미측정)."
+            ? "수집된 지원 기능 목록이 없습니다 (미측정)."
             : "표시할 지원 기능을 선택해 주세요.")
         ));
         return;
       }
 
-      const copyIdBtn = createEl("button", {
-        type: "button", className: "cs-btn cs-btn-sm", id: "capCopyIdBtn", text: "ID 복사",
-        onClick: (ev) => copyText(cap.id, "기능 ID", ev.currentTarget)
-      });
-
       const gateSpecs = [
-        ["등록", "1. 목록 등록", cap.states.declared],
-        ["동작", "2. 실제 동작", cap.states.runtime],
-        ["연결", "3. 연결 상태", cap.states.binding],
-        ["권한", "4. 권한 요건", cap.states.role],
-        ["실행", "5. 실행 권한", cap.states.execution]
+        ["등록", cap.states.declared],
+        ["동작", cap.states.runtime],
+        ["연결", cap.states.binding],
+        ["권한", cap.states.role],
+        ["실행", cap.states.execution]
       ];
-      const gateStepper = createEl("div", { className: "cs-stepper", style: "margin-bottom:6px" });
-      gateSpecs.forEach(([shortLbl, _fullLbl, st], idx) => {
+      const gateStepper = createEl("div", { className: "cs-stepper" });
+      gateSpecs.forEach(([shortLbl, st], idx) => {
         if (idx > 0) gateStepper.appendChild(createEl("span", { className: "cs-step-sep", attrs: { "aria-hidden": "true" }, text: "→" }));
         const tone = safeTone(st && st.tone);
         const dotBg = tone === "live" ? "var(--sig-live)" : tone === "human" ? "var(--sig-human)" : tone === "sre" ? "var(--sig-sre)" : "var(--cs-text-soft)";
         gateStepper.appendChild(createEl("span", {
           className: `cs-step${tone === "live" ? " is-done" : ""}`,
-          attrs: { title: (st && st.label) || "미측정" }
-        }, createEl("span", { className: "cs-dot", style: `background:${dotBg}` }), createEl("span", { text: shortLbl })));
+          attrs: { "data-ut-tip": `${shortLbl}: ${(st && st.label) || "미측정"}` }
+        }, createEl("span", { className: "cs-dot", style: `background:${dotBg}` }), createEl("span", { text: `${shortLbl} · ${(st && st.label) || "미측정"}` })));
       });
-      const stateRows = gateSpecs.map(([_s, lbl, st]) => createEl("div", { className: "ag-state-row" },
-        createEl("span", { text: lbl }),
-        createStatusInlineEl(st.tone, st.label)
-      ));
 
       const agentsWrap = createEl("div", { className: "ag-code-chips" });
       cap.agents.forEach((nm) => {
         const slug = safeAgentSlug(nm);
         agentsWrap.appendChild(createEl("a", {
           className: "ag-agent-chip-btn",
+          attrs: { "data-action-surface": "navigate" },
           href: Sel.buildUrl("agents", slug)
         },
           createIconEl(nm, "ag-icon ag-icon-sm"),
@@ -828,20 +892,73 @@
         ));
       });
 
-      const techRows = [
-        ["기능 원본 ID", cap.id],
-        ["원본 분류", cap.rawCategory || cap.category],
-        ["기본 모드 키", cap.defaultMode],
-        ["승격 계약 상태", cap.promotionStage]
-      ];
-      const techDetails = createTechDetailsEl(techRows, [
-        createEl("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px" },
-          createEl("span", { style: "font-size:12px;color:var(--cs-text-soft);font-weight:600", text: "입력 형식 명세" }),
-          copyIdBtn
-        ),
-        createAgentCodeBlock(JSON.stringify(cap.schema, null, 2), "json", "지원 기능 스키마"),
-        cap.evidence && cap.evidence.length ? createCodeChipsEl(cap.evidence) : null
-      ]);
+      const rawCatLow = String(cap.rawCategory || cap.category || "").toLowerCase();
+      const capAgentsSet = new Set(cap.agents || []);
+      const relatedSkills = (typeof SKILLS !== "undefined" && Array.isArray(SKILLS))
+        ? SKILLS.filter((sk) => {
+            const pubLow = String(sk.publisher || "").toLowerCase();
+            if (rawCatLow && pubLow.includes(rawCatLow)) return true;
+            return Array.isArray(sk.allowedAgents) && sk.allowedAgents.some((ag) => capAgentsSet.has(ag));
+          }).slice(0, 4)
+        : [];
+      const relatedWrap = createEl("div", { className: "ag-code-chips" });
+      if (relatedSkills.length > 0) {
+        relatedSkills.forEach((sk) => {
+          relatedWrap.appendChild(createEl("button", {
+            type: "button",
+            className: "ag-agent-chip-btn",
+            attrs: { "data-action-surface": "navigate", title: sk.id },
+            text: sk.displayTitle || sk.id,
+            onClick: () => {
+              skillState.selected = sk.id;
+              renderSkillsPanel();
+              jumpToTab("skills");
+              Sel.set(sk.id);
+            }
+          }));
+        });
+      } else {
+        relatedWrap.appendChild(createEl("span", { style: "font-size:12px;color:var(--cs-text-soft)", text: "직접 연결된 도구·워크플로 없음" }));
+      }
+
+      const approvalText = cap.effect === "mutating"
+        ? `${H.role(cap.requiredRole)} · 승인 필수`
+        : `${H.role(cap.requiredRole)} · 자동 조회`;
+      const runtimeLabel = (cap.states && cap.states.runtime && cap.states.runtime.label) || "미측정";
+
+      const primaryPromoLink = createEl("a", {
+        className: "cs-btn cs-btn-sm cs-btn-accent",
+        attrs: { "data-action-surface": "navigate" },
+        href: `/governance/promotion-gates?item=${encodeURIComponent(cap.id)}`,
+        text: "자동화 승격 심사"
+      });
+      const secIamLink = createEl("a", {
+        className: "cs-btn cs-btn-sm",
+        attrs: { "data-action-surface": "navigate" },
+        href: Sel.buildUrl("settings-iam", cap.requiredRole),
+        text: "접근 권한 확인"
+      });
+      const secAskBtn = createEl("button", {
+        type: "button", className: "cs-btn cs-btn-sm",
+        attrs: { "data-action-surface": "chat" },
+        text: "기능 적용 질문",
+        onClick: () => {
+          const promptText = `'${cap.name}'(${cap.id}) 지원 기능의 변경 영향(${cap.effectLabel}), 승인 요건(${approvalText}), 현재 환경 적용 가능성을 설명해 줘.`;
+          const fc = {
+            source_domain: "agents",
+            source_panel: "capabilities",
+            entity_kind: "capability",
+            entity_id: String(cap.id || ""),
+            display_title: String(cap.name || ""),
+            raw_reason: `${H.category(cap.rawCategory || cap.category)} · ${cap.effectLabel} · ${approvalText}`
+          };
+          if (typeof window.fdaiAskChatWithContext === "function") {
+            window.fdaiAskChatWithContext(promptText, fc);
+          } else {
+            askInChat(promptText);
+          }
+        }
+      });
 
       setInspectorContent(inspHost, [
         createEl("div", { className: "insp-card" },
@@ -854,67 +971,28 @@
           ),
           createSummaryCallout(cap.summary || "등록된 지원 기능입니다."),
           createKvGridEl([
-            ["필요 권한", H.role(cap.requiredRole)],
-            ["기본 모드", H.modeShort(cap.defaultMode)],
-            ["변경 영향", cap.effectLabel],
-            ["참여 에이전트", `${cap.agents.length}명`]
+            ["실행 대상 · 영역", `${H.category(cap.rawCategory || cap.category)} · ${cap.effectLabel}`],
+            ["제약 · 승인 조건", approvalText],
+            ["동작 모드 · 상태", `${H.modeShort(cap.defaultMode)} · ${runtimeLabel}`],
+            ["연계 도구 · 워크플로", skillState.measured || !isLiveModeNow() ? `${relatedSkills.length}건` : "조회 중"]
           ])
         ),
         createEl("div", { className: "ag-dr-section cs-dr-section cs-subpanel" },
           createEl("div", { className: "ag-dr-sec-head" },
-            createEl("span", { className: "cs-dr-section-title", text: "5단계 준비 · 권한 점검" })
+            createEl("span", { className: "cs-dr-section-title", text: "준비 상태" })
           ),
-          gateStepper,
-          createEl("div", { className: "ag-state-matrix" }, ...stateRows)
+          gateStepper
         ),
         createEl("div", { className: "ag-dr-section cs-dr-section cs-subpanel" },
           createEl("div", { className: "ag-dr-sec-head" },
-            createEl("span", { className: "cs-dr-section-title", text: `참여 에이전트 (${cap.agents.length} · 클릭 시 이동)` })
+            createEl("span", { className: "cs-dr-section-title", text: `참여 에이전트 (${cap.agents.length}) · 연계 도구` })
           ),
-          agentsWrap
+          agentsWrap,
+          createEl("div", { style: "margin-top:6px" }, relatedWrap)
         ),
-        techDetails,
-        createEl("div", { className: "insp-card" },
-          createEl("div", { className: "insp-title", text: "연계 메뉴 · 공유" }),
-          createEl("a", { className: "insp-action-item", attrs: { "data-action-surface": "navigate" }, href: `/governance/promotion-gates?item=${encodeURIComponent(cap.id)}` },
-            createEl("span", { text: "자동화 승격 심사 보기" })
-          ),
-          createEl("a", { className: "insp-action-item", attrs: { "data-action-surface": "navigate" }, href: Sel.buildUrl("settings-iam", cap.requiredRole) },
-            createEl("span", { text: "IAM 역할 · 접근 권한 확인" })
-          ),
-          createEl("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
-            createEl("button", {
-              type: "button", className: "cs-btn cs-btn-sm",
-              attrs: { "data-action-surface": "copy", "aria-label": `${cap.name} 요약 마크다운 복사` },
-              text: "기능 요약 마크다운 복사",
-              onClick: (ev) => {
-                const md = [
-                  `## ${cap.name} (\`${cap.id}\`)`,
-                  `- 운영 영역: ${H.category(cap.rawCategory || cap.category)}`,
-                  `- 변경 영향: ${cap.effectLabel}`,
-                  `- 기본 모드: ${H.modeShort(cap.defaultMode)}`,
-                  `- 필요 권한: ${H.role(cap.requiredRole)}`,
-                  `- 참여 에이전트: ${(cap.agents || []).join(", ") || "—"}`,
-                  `- 요약: ${cap.summary || "—"}`
-                ].join("\n");
-                copyText(md, `${cap.name} 마크다운 요약`, ev.currentTarget);
-                pushAgentsActivity("capabilities.copy_markdown", cap.id);
-              }
-            }),
-            createEl("button", {
-              type: "button", className: "cs-btn cs-btn-sm",
-              attrs: { "aria-label": `${cap.name} 승급 검토 체크리스트 추가` },
-              text: "승급 검토 체크리스트 추가",
-              onClick: (ev) => {
-                addAgentsChecklistItem(
-                  `[지원 기능] ${cap.name} (${H.modeShort(cap.defaultMode)}) 승급 검토`,
-                  `ID: ${cap.id} · 변경 영향: ${cap.effectLabel} · 필요 권한: ${H.role(cap.requiredRole)}`,
-                  ev.currentTarget
-                );
-              }
-            }),
-            createCopyLinkBtn("capabilities", cap.id, "지원 기능 고유 링크")
-          )
+        createEl("div", { className: "insp-card cs-subpanel" },
+          createEl("div", { className: "insp-title", text: "즉시 행동" }),
+          createEl("div", { className: "ag-insp-action-bar" }, primaryPromoLink, secIamLink, secAskBtn)
         )
       ]);
     }
@@ -1009,7 +1087,7 @@
       exportJsonlSafe("fdai-agent-capabilities.jsonl", list);
       pushAgentsActivity("capabilities.export.jsonl", `${list.length}건`);
       flashButtonFeedback(ev.currentTarget, "내보냄 ✓", 1800);
-      showLocalToast(`지원 기능 카탈로그 ${list.length}건을 JSONL로 내보냈습니다.`);
+      showLocalToast(`지원 기능 목록 ${list.length}건을 파일로 다운로드했습니다.`);
     });
 
     let pendingDeepLinkItem = "";

@@ -47,7 +47,9 @@ async fn threat_intel_candidate_rule_validates_closed_ast_and_preserves_45_rule_
             String::from("http://169.254.169.254/dropped-non-https"),
         ],
         corroboration_tier: Some(String::from("tier1_plus_tier2")),
-        deliberation_summary_ko: Some(String::from("Heimdall/Norns <-> Mimir <-> Forseti/Tyr 합의")),
+        deliberation_summary_ko: Some(String::from(
+            "Heimdall/Norns <-> Mimir <-> Forseti/Tyr 합의",
+        )),
         pearl_rung3_action: Some(String::from("do(restrict_network_and_isolate_workload)")),
         declarative_ast: Some(valid_ast),
     };
@@ -94,5 +96,8 @@ async fn threat_intel_candidate_rule_validates_closed_ast_and_preserves_45_rule_
     // 3. Static 45 constitutional rules remain strictly intact
     let static_rules = gov_repo::load_subscription_security_operational_rules();
     assert_eq!(static_rules.len(), 45);
-    assert_eq!(static_rules.iter().filter(|r| r.locked_mandatory).count(), 26);
+    assert_eq!(
+        static_rules.iter().filter(|r| r.locked_mandatory).count(),
+        26
+    );
 }

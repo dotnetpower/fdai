@@ -334,7 +334,7 @@
             }
           }
           if (opts2.techRows && opts2.techRows.length) {
-            listHtml += '<details class="drawer-tech-details"><summary><span>' + escHtml(tUi("기술 상세 · 원천 메타데이터", "Technical details & provenance")) + '</span><span class="drawer-tech-hint">' + escHtml(tUi("펼치기", "Expand")) + '</span></summary><div class="drawer-tech-list">' +
+            listHtml += '<details class="drawer-tech-details"><summary><span>' + escHtml(tUi("상세 내역 · 출처 메타데이터", "Details & provenance")) + '</span><span class="drawer-tech-hint">' + escHtml(tUi("펼치기", "Expand")) + '</span></summary><div class="drawer-tech-list">' +
               opts2.techRows.map(function (tr) {
                 return '<div class="drawer-tech-row"><span>' + escHtml(tr[0]) + '</span><span class="ops-mono">' + escHtml(tr[1]) + "</span></div>";
               }).join("") + "</div></details>";
@@ -469,7 +469,7 @@
         var aItems = st.simulationOn
           ? t2Events.map(function (ev) { return { title: ev.vector, tone: "human", badge: "A3 승인 대기", sub: ev.resource + " (" + ev.hubCode + ")", meta: ev.ts }; })
           : (t2Audit.length
-              ? t2Audit.map(function (a) { return { title: a.action_kind, tone: "human", badge: "T2 · HIL", sub: (a.actor || "Forseti") + " · " + (a.target || "-"), meta: String(a.created_at || "").slice(11, 19) }; })
+              ? t2Audit.map(function (a) { return { title: a.action_kind, tone: "human", badge: tUi("T2 · 담당자 승인", "T2 · Approval"), sub: (a.actor || "Forseti") + " · " + (a.target || "-"), meta: String(a.created_at || "").slice(11, 19) }; })
               : t2Events.map(function (ev) { return { title: ev.vector, tone: "human", badge: "A3 승인 대기", sub: ev.resource + " (" + ev.hubCode + ")", meta: ev.ts }; }));
         openDetailInspector(
           tUi("담당자 승인 대기 (T2 · A3)", "Human Approval Pending (T2 · A3)"),
@@ -499,9 +499,21 @@
       var originText = ev.srcIp
         ? ((ev.originCountry ? (ev.originCountry + " ") : "") + "(" + ev.srcIp + ")")
         : tUi("내부 보안 노출 관측 (외부 공격 IP 없음)", "Internal security exposure scan (no external attacker IP)");
+      var mitreLabel = (function (m) {
+        var s = String(m || "");
+        if (/T1552/.test(s)) return tUi("T1552 · 자격 증명 및 키 볼트 보호", s);
+        if (/T1190/.test(s)) return tUi("T1190 · 외부 공개 노출 보호", s);
+        if (/T1078/.test(s)) return tUi("T1078 · 클라우드 ID · 권한 경계", s);
+        if (/T1562/.test(s)) return tUi("T1562.008 · 클라우드 로그 · 관측성", s);
+        if (/T1499/.test(s)) return tUi("T1499 · 가용성 · 복원력 보호", s);
+        if (/T1486/.test(s)) return tUi("T1486 · 악성코드 · 컨테이너 방어", s);
+        if (/T1528/.test(s)) return tUi("T1528 · 자격 증명 · 토큰 방어", s);
+        if (/T1498/.test(s)) return tUi("T1498 · 네트워크 가용성 방어", s);
+        return s;
+      })(ev.mitre);
       openDetailInspector(
         ev.vector,
-        ev.id + " · " + ev.ts + " UTC · " + ev.mitre,
+        ev.ts + " UTC · " + mitreLabel,
         [
           [tUi("데이터 출처 구분", "Data provenance"), ev.synthetic ? tUi("시뮬레이션 표본 (RFC 5737)", "Synthetic sample (RFC 5737)") : tUi("실제 운영 관측 (" + (ev.sourceTable || "postgres") + ")", "Live operational telemetry (" + (ev.sourceTable || "postgres") + ")")],
           [tUi("관측 형태", "Telemetry kind"), ev.telemetryKind === "live_trajectory" ? tUi("실시간 외부 궤적", "Live external trajectory") : tUi("클라우드 보안 노출 표면", "Cloud security exposure surface")],
@@ -513,7 +525,7 @@
         ],
         ev.synthetic
           ? tUi("시뮬레이션 예시(RFC 5737) 이벤트입니다. 실제 클라우드 리소스나 방화벽 규칙을 변경하지 않습니다.", "Synthetic example event (RFC 5737). No cloud resource or firewall rule is modified.")
-          : (ev.observation || tUi("실제 운영 원장에서 탐지된 보안 이벤트입니다. 고위험 격리·차단 조치는 담당자 승인 대기함(A3)을 거쳐 실행됩니다.", "Live telemetry threat event. High-risk containment routes through human approval (A3).")),
+          : (ev.observation || tUi("실제 운영 DB에서 탐지된 보안 이벤트입니다. 고위험 격리·차단 조치는 담당자 승인 대기함(A3)을 거쳐 실행됩니다.", "Live telemetry threat event. High-risk containment routes through human approval (A3).")),
         { lon: ev.dstLon, lat: ev.dstLat },
         {
           badges: [
@@ -521,11 +533,11 @@
             { tone: ev.tone || "sec", label: ev.tier + " · " + ev.cat.toUpperCase() }
           ],
           techRows: [
-            ["Event ID", ev.id],
-            ["Rule / Vector", ev.vector],
-            ["MITRE", ev.mitre],
-            ["GeoIP Engine", ev.geoPrecision ? ("Offline Pure-Rust (" + ev.geoPrecision + (ev.originNetworkClass ? (" · " + ev.originNetworkClass) : "") + ")") : "None (Internal Posture)"],
-            ["Target Scope", ev.subscription + " / " + ev.resource]
+            [tUi("이벤트 ID", "Event ID"), ev.id],
+            [tUi("규칙 · 탐지 유형", "Rule / Vector"), ev.vector],
+            [tUi("MITRE 분류", "MITRE"), mitreLabel],
+            [tUi("위치 조회 엔진", "GeoIP Engine"), ev.geoPrecision ? tUi("오프라인 내장 (" + ev.geoPrecision + ")", "Offline Pure-Rust (" + ev.geoPrecision + ")") : tUi("내부 상태 점검 (외부 IP 없음)", "None (Internal Posture)")],
+            [tUi("대상 범위", "Target Scope"), ev.subscription + " / " + ev.resource]
           ],
           href: "/operations/vulnerability-risk",
           hrefLabel: tUi("취약점 · 노출 위험 열기 →", "Open Vulnerabilities & Exposure Risk →")
@@ -692,8 +704,8 @@
         setText("[data-tm-kpi-t0-title]", isEnf ? tUi("자동 차단 · 보안 가드", "Auto-Block & Guard") : tUi("T0 규칙 평가 · 보안 가드", "T0 Rule Eval & Guard"));
         setText("[data-tm-kpi-t0-badge]", isEnf ? tUi("보안 기준 충족", "Baseline Met") : tUi("Shadow 평가", "Shadow Eval"));
         var t0FootText = isEnf
-          ? tUi("T0 자동 차단 " + st.tierCounts.T0.toLocaleString() + "건", "T0 blocked " + st.tierCounts.T0.toLocaleString())
-          : tUi("Shadow 평가 " + st.tierCounts.T0.toLocaleString() + "건 · 실제 차단 0건", "Shadow eval " + st.tierCounts.T0.toLocaleString() + " · 0 blocks");
+          ? tUi("T0 자동 차단 " + st.tierCounts.T0.toLocaleString() + " / 전체 " + totalTier.toLocaleString() + "건", "T0 blocked " + st.tierCounts.T0.toLocaleString() + " / " + totalTier.toLocaleString())
+          : tUi("Shadow 평가 " + st.tierCounts.T0.toLocaleString() + " / 전체 " + totalTier.toLocaleString() + "건", "Shadow eval " + st.tierCounts.T0.toLocaleString() + " / " + totalTier.toLocaleString());
         setText("[data-tm-kpi-t0-foot]", t0FootText);
 
         var covHost = rootEl.querySelector("[data-tm-cov-pills]");
@@ -702,7 +714,10 @@
           var geoMode = (st.geoipEngine && st.geoipEngine.custom_csv_loaded)
             ? tUi("오프라인 GeoIP (사내 CSV 적용)", "Offline GeoIP (Custom CSV)")
             : tUi("오프라인 GeoIP (내장 RIR 테이블)", "Offline GeoIP (Embedded RIR)");
-          setText("[data-tm-cov-summary]", tUi(obsCnt + "/" + st.surfaceCoverage.length + " 채널 관측 중 · " + geoMode, obsCnt + "/" + st.surfaceCoverage.length + " observed · " + geoMode));
+          var ruleTotal = (st.ruleCatalogSummary && Number(st.ruleCatalogSummary.total_rules || 0)) || 0;
+          var ruleSuffix = ruleTotal > 0 ? tUi(" · 권위 규칙 " + ruleTotal + "종 활성", " · " + ruleTotal + " authoritative rules") : "";
+          setText("[data-tm-cov-summary]", tUi(obsCnt + "/" + st.surfaceCoverage.length + " 채널 관측 중" + ruleSuffix + " · " + geoMode, obsCnt + "/" + st.surfaceCoverage.length + " observed" + ruleSuffix + " · " + geoMode));
+          if (ruleTotal > 0) setText("[data-tm-rules-btn]", tUi("권위 규칙 " + ruleTotal + "종 보기", "View " + ruleTotal + " Rules"));
           var covSig = st.surfaceCoverage.map(function (c) { return c.id + ":" + c.status + ":" + c.signal_count; }).join("|");
           if (covSig !== st.lastCovSig) {
             st.lastCovSig = covSig;
@@ -941,6 +956,7 @@
           st.tierBreakdown = sum.tier_breakdown || null;
           st.surfaceCoverage = Array.isArray(body.surface_coverage) ? body.surface_coverage : [];
           st.geoipEngine = body.geoip_engine || null;
+          st.ruleCatalogSummary = body.threat_signature_catalog || null;
           st.auditRecords = Array.isArray(body.audit_history) ? body.audit_history : [];
 
           var rankings = body.rankings || {};
@@ -1489,6 +1505,50 @@
         st.subFilter = subSel.value || "all";
         if (!st.simulationOn) hydrateLiveData();
         else syncFullUi();
+      });
+    }
+
+    var rulesBtn = rootEl.querySelector("[data-tm-rules-btn]");
+    if (rulesBtn) {
+      rulesBtn.addEventListener("click", function () {
+        fetch("/api/v4/operations/threat-map/rules", { headers: { Accept: "application/json" } })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .catch(function () { return null; })
+          .then(function (resp) {
+            var sum = (resp && resp.summary) || st.ruleCatalogSummary || {};
+            var rules = (resp && Array.isArray(resp.rules)) ? resp.rules : [];
+            var fwObj = sum.by_framework || {};
+            var fwRows = Object.keys(fwObj).map(function (k) { return [k, String(fwObj[k]) + tUi("개 규칙", " rules")]; });
+            openDetailInspector(
+              tUi("권위 있는 위협 탐지 규칙 카탈로그 (" + (sum.total_rules || rules.length) + "종)", "Authoritative Threat Signature Catalog (" + (sum.total_rules || rules.length) + " Rules)"),
+              tUi("외부 의존성 0 · 100% Pure-Rust 폐쇄망 내장 엔진", "Zero external deps · 100% Pure-Rust Air-Gapped Engine"),
+              [
+                [tUi("전체 권위 규칙 수", "Total rules"), String(sum.total_rules || rules.length) + tUi("종", "")],
+                [tUi("커버리지 표면", "Covered surfaces"), "8 (" + tUi("WAF/KEV · IAM · K8s · EDR · DDoS · AI/MCP · 온톨로지 · 코드보안", "WAF/KEV · IAM · K8s · EDR · DDoS · AI/MCP · Posture · CodeSec") + ")"],
+                [tUi("오탐 교정", "FP calibration"), tUi("양성 100% 발화 + 정상 트래픽 오탐 0% 검증", "100% positive trigger + 0% FP benign verified")],
+                [tUi("실행 에이전트", "Accountable agents"), "Heimdall (T0) · Vidar (T1) · Forseti (T2)"]
+              ],
+              tUi("MITRE ATT&CK v18 Cloud/Enterprise, OWASP Top 10 (2025) & CRS 4.x, OWASP API Top 10, CISA KEV, Microsoft K8s Threat Matrix, Sigma EDR, OWASP LLM Top 10 (2025) 및 MITRE ATLAS 표준 패턴을 단일 Pure-Rust 엔진으로 통합해 Core Control Plane과 Console 전체에서 동일하게 실행합니다.", "Unifies MITRE ATT&CK v18, OWASP Top 10/CRS/API/LLM 2025, CISA KEV, Microsoft K8s Threat Matrix, Sigma EDR, and MITRE ATLAS in one Pure-Rust engine shared across Core Control Plane and Console."),
+              null,
+              {
+                badges: [
+                  { tone: "live", label: tUi("폐쇄망 내장 " + (sum.total_rules || rules.length) + "종", (sum.total_rules || rules.length) + " Air-Gapped Rules") },
+                  { tone: "sec", label: "MITRE · OWASP · CISA KEV · ATLAS" }
+                ],
+                itemsTitle: tUi("대표 권위 탐지 규칙 샘플 (상위 8종 · 전체 /api/v4/operations/threat-map/rules)", "Representative Rules (Top 8 · Full API available)"),
+                items: rules.slice(0, 8).map(function (r) {
+                  return {
+                    title: r.rule_id + " · " + r.title,
+                    tone: r.severity === "critical" ? "sec" : (r.severity === "high" ? "sre" : "neutral"),
+                    badge: r.tier + " · " + String(r.severity || "high").toUpperCase(),
+                    sub: r.framework + " (" + r.standard_ref + ")",
+                    meta: r.owner_agent || "Heimdall"
+                  };
+                }),
+                techRows: fwRows
+              }
+            );
+          });
       });
     }
 

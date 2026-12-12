@@ -1,0 +1,1526 @@
+//! Unified Operational Alert & Notification Dispatcher (`operational_alert_dispatcher`).
+//!
+//! Converges high-signal events from all FDAI observation, distillation, and analysis layers
+//! (`two_layer_rca`, `preventive_guard_gap`, `unauthorized_change`, `service_health_outage`,
+//! `cost_anomaly_spike`, `backup_job_failure`, `nsg_risky_port`, `log_error_burst`,
+//! `k8s_workload_anomaly`, `realtime_ingress`) into one fail-safe pipeline:
+//! 1. State-delta & escalation gate (0s first/escalation emit, 300s identical-repeat coalescing).
+//! 2. Durable PostgreSQL feed (`state_kv` `runtime:operational-alert:*`) + `pg_notify('fdai_operational_alerts', ...)`.
+//! 3. Bounded 3s HTTPS-only SSRF-guarded one-way Webhook / Slack dispatch (`secrets_exposed = false`,
+//!    `execution_authority = false`).
+//! 4. Operator HTTP endpoints (`GET /internal/alerts/status`, `GET /internal/alerts/recent`,
+//!    `POST /internal/alerts/ack`).
+
+#![forbid(unsafe_code)]
+#![deny(clippy::all)]
+
+use fdai_http_runtime::axum::{
+    extract::DefaultBodyLimit,
+    http::{header, HeaderMap, StatusCode},
+    response::IntoResponse,
+    routing::{get, post},
+    Json, Router,
+};
+use fdai_http_runtime::http_body_util::{BodyExt, Full, Limited};
+use fdai_http_runtime::hyper::{body::Bytes, Method, Request};
+use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
+use fdai_http_runtime::hyper_util::{client::legacy::Client, rt::TokioExecutor};
+use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgWireClient};
+use fdai_http_runtime::ring::digest::{digest, SHA256};
+use fdai_http_runtime::serde::{Deserialize, Serialize};
+use fdai_http_runtime::serde_json::{json, Value};
+use fdai_http_runtime::{format_utc_rfc3339_now, AuthError, OperatorAuthenticator, OperatorRole};
+use std::collections::{BTreeMap, VecDeque};
+use std::fmt::Write as _;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub const OPERATIONAL_ALERT_NOTIFY_CHANNEL: &str = "fdai_operational_alerts";
+const ALERT_COOLDOWN_SECS: u64 = 300;
+const STEADY_STATE_COOLDOWN_SECS: u64 = 3600;
+const BURST_WINDOW_SECS: u64 = 60;
+const BURST_MAX_PER_KIND: usize = 3;
+const BURST_MAX_GLOBAL: usize = 6;
+const WEBHOOK_TIMEOUT_SECS: u64 = 5;
+const WEBHOOK_ERROR_BODY_LIMIT: usize = 1024;
+const CIRCUIT_PERMANENT_4XX_COOLDOWN_SECS: u64 = 900;
+const CIRCUIT_TRANSIENT_COOLDOWN_SECS: u64 = 180;
+const CIRCUIT_TRANSIENT_THRESHOLD: u32 = 3;
+const MAX_DEDUP_KEYS: usize = 2048;
+const MAX_RECENT_ALERTS: usize = 128;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AlertSeverity {
+    Low = 1,
+    Medium = 2,
+    High = 3,
+    Critical = 4,
+}
+
+impl AlertSeverity {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Critical => "critical",
+        }
+    }
+
+    #[must_use]
+    pub fn parse_lossy(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "critical" | "sev0" | "sev1" | "p0" => Self::Critical,
+            "high" | "sev2" | "p1" | "error" => Self::High,
+            "medium" | "sev3" | "p2" | "warning" => Self::Medium,
+            _ => Self::Low,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct OperationalAlertEvent {
+    pub source: String,
+    pub alert_kind: String,
+    pub severity: AlertSeverity,
+    pub subscription_id: String,
+    pub resource_id: String,
+    pub title: String,
+    pub summary: String,
+    pub recommended_guard: Option<String>,
+    pub evidence_digest: String,
+    pub observed_at: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlertDeltaDecision {
+    EmitFirst,
+    EmitEscalated,
+    EmitCooldownExpired,
+    SuppressCooldown,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct StoredOperationalAlert {
+    pub alert_id: String,
+    pub event: OperationalAlertEvent,
+    pub decision: &'static str,
+    pub webhook_dispatched: bool,
+    pub acknowledged: bool,
+    pub recorded_at: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct WebhookDispatchOutcome {
+    pub ok: bool,
+    pub http_status: Option<u16>,
+    pub error_code: Option<String>,
+    pub error_detail: Option<String>,
+    pub latency_ms: u64,
+    pub permanent_client_error: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+struct ChannelCircuitState {
+    mode: String,
+    consecutive_failures: u32,
+    opened_until_unix: u64,
+    last_http_status: Option<u16>,
+    last_error_code: Option<String>,
+    last_error_detail: Option<String>,
+    last_latency_ms: u64,
+    last_attempt_at: String,
+    total_ok: u64,
+    total_failed: u64,
+    total_circuit_skipped: u64,
+}
+
+#[derive(Default)]
+struct AlertDispatcherLedger {
+    last_seen: BTreeMap<String, (u64, AlertSeverity)>,
+    last_digest: BTreeMap<String, String>,
+    burst_by_kind: BTreeMap<String, VecDeque<u64>>,
+    burst_global: VecDeque<u64>,
+    channel_circuits: BTreeMap<String, ChannelCircuitState>,
+    recent: VecDeque<StoredOperationalAlert>,
+    total_emitted: u64,
+    total_suppressed: u64,
+    total_burst_suppressed: u64,
+    total_webhook_ok: u64,
+    total_webhook_failed: u64,
+    total_webhook_circuit_skipped: u64,
+    last_webhook_channel: Option<String>,
+    last_webhook_http_status: Option<u16>,
+    last_webhook_error_code: Option<String>,
+    last_webhook_error: Option<String>,
+    last_webhook_failed_at: Option<String>,
+}
+
+static ALERT_LEDGER: OnceLock<Mutex<AlertDispatcherLedger>> = OnceLock::new();
+
+fn ledger() -> &'static Mutex<AlertDispatcherLedger> {
+    ALERT_LEDGER.get_or_init(|| Mutex::new(AlertDispatcherLedger::default()))
+}
+
+fn current_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn sha256_hex(input: &str) -> String {
+    let d = digest(&SHA256, input.as_bytes());
+    let mut out = String::with_capacity(64);
+    for b in d.as_ref() {
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+#[must_use]
+pub fn evaluate_alert_delta_gate(
+    prev: Option<(u64, AlertSeverity)>,
+    now_secs: u64,
+    severity: AlertSeverity,
+    cooldown_secs: u64,
+) -> AlertDeltaDecision {
+    match prev {
+        None => AlertDeltaDecision::EmitFirst,
+        Some((_, prev_sev)) if severity > prev_sev => AlertDeltaDecision::EmitEscalated,
+        Some((last_secs, _)) if now_secs.saturating_sub(last_secs) >= cooldown_secs => {
+            AlertDeltaDecision::EmitCooldownExpired
+        }
+        Some(_) => AlertDeltaDecision::SuppressCooldown,
+    }
+}
+
+/// Evaluates state-delta gating while suppressing identical steady-state evidence repeats
+/// for `steady_state_cooldown_secs` (1h) instead of re-firing every sweep interval.
+#[must_use]
+pub fn evaluate_alert_delta_gate_with_digest(
+    prev: Option<(u64, AlertSeverity)>,
+    prev_digest: Option<&str>,
+    now_secs: u64,
+    severity: AlertSeverity,
+    current_digest: &str,
+    cooldown_secs: u64,
+    steady_state_cooldown_secs: u64,
+) -> AlertDeltaDecision {
+    match prev {
+        None => AlertDeltaDecision::EmitFirst,
+        Some((_, prev_sev)) if severity > prev_sev => AlertDeltaDecision::EmitEscalated,
+        Some((last_secs, _)) => {
+            let elapsed = now_secs.saturating_sub(last_secs);
+            let same_digest = !current_digest.trim().is_empty()
+                && prev_digest.is_some_and(|d| d.trim() == current_digest.trim());
+            let effective_cooldown = if same_digest {
+                steady_state_cooldown_secs.max(cooldown_secs)
+            } else {
+                cooldown_secs
+            };
+            if elapsed >= effective_cooldown {
+                AlertDeltaDecision::EmitCooldownExpired
+            } else {
+                AlertDeltaDecision::SuppressCooldown
+            }
+        }
+    }
+}
+
+/// Extracts structured error code and sanitized message from a webhook HTTP error body.
+#[must_use]
+pub fn parse_webhook_error_body(status: u16, body: &str) -> (String, String, bool) {
+    let trimmed = body.trim();
+    let parsed = fdai_http_runtime::serde_json::from_str::<Value>(trimmed).ok();
+    let code = parsed
+        .as_ref()
+        .and_then(|v| {
+            v.pointer("/error/code")
+                .or_else(|| v.get("code"))
+                .or_else(|| v.get("error"))
+                .and_then(Value::as_str)
+        })
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(64).collect::<String>())
+        .unwrap_or_else(|| format!("http_{status}"));
+    let raw_msg = parsed
+        .as_ref()
+        .and_then(|v| {
+            v.pointer("/error/message")
+                .or_else(|| v.get("message"))
+                .and_then(Value::as_str)
+        })
+        .unwrap_or(trimmed);
+    let detail: String = raw_msg
+        .chars()
+        .filter(|c| !c.is_control() || *c == ' ')
+        .take(220)
+        .collect();
+    let permanent_4xx = matches!(status, 400 | 401 | 403 | 404 | 405 | 410 | 422)
+        || code.eq_ignore_ascii_case("WorkflowTriggerIsNotEnabled");
+    (
+        code,
+        if detail.is_empty() {
+            format!("HTTP {status}")
+        } else {
+            detail
+        },
+        permanent_4xx,
+    )
+}
+
+fn check_and_record_burst_gate(
+    ledger: &mut AlertDispatcherLedger,
+    kind_key: &str,
+    now_secs: u64,
+) -> bool {
+    let cutoff = now_secs.saturating_sub(BURST_WINDOW_SECS);
+    while ledger.burst_global.front().is_some_and(|&ts| ts < cutoff) {
+        ledger.burst_global.pop_front();
+    }
+    let kind_queue = ledger.burst_by_kind.entry(kind_key.to_string()).or_default();
+    while kind_queue.front().is_some_and(|&ts| ts < cutoff) {
+        kind_queue.pop_front();
+    }
+    if kind_queue.len() >= BURST_MAX_PER_KIND || ledger.burst_global.len() >= BURST_MAX_GLOBAL {
+        ledger.total_burst_suppressed = ledger.total_burst_suppressed.saturating_add(1);
+        ledger.total_suppressed = ledger.total_suppressed.saturating_add(1);
+        return false;
+    }
+    kind_queue.push_back(now_secs);
+    ledger.burst_global.push_back(now_secs);
+    true
+}
+
+fn is_channel_circuit_open(ledger: &mut AlertDispatcherLedger, channel: &str, now_secs: u64) -> bool {
+    let Some(st) = ledger.channel_circuits.get_mut(channel) else {
+        return false;
+    };
+    if st.mode == "open" && now_secs < st.opened_until_unix {
+        st.total_circuit_skipped = st.total_circuit_skipped.saturating_add(1);
+        ledger.total_webhook_circuit_skipped = ledger.total_webhook_circuit_skipped.saturating_add(1);
+        return true;
+    }
+    if st.mode == "open" && now_secs >= st.opened_until_unix {
+        st.mode = String::from("half_open");
+    }
+    false
+}
+
+fn record_channel_outcome(
+    ledger: &mut AlertDispatcherLedger,
+    channel: &str,
+    outcome: &WebhookDispatchOutcome,
+    now_secs: u64,
+    now_iso: &str,
+) -> (String, String) {
+    let st = ledger
+        .channel_circuits
+        .entry(channel.to_string())
+        .or_insert_with(|| ChannelCircuitState {
+            mode: String::from("closed"),
+            ..ChannelCircuitState::default()
+        });
+    st.last_http_status = outcome.http_status;
+    st.last_error_code = outcome.error_code.clone();
+    st.last_error_detail = outcome.error_detail.clone();
+    st.last_latency_ms = outcome.latency_ms;
+    st.last_attempt_at = now_iso.to_string();
+    if outcome.ok {
+        st.mode = String::from("closed");
+        st.consecutive_failures = 0;
+        st.opened_until_unix = 0;
+        st.total_ok = st.total_ok.saturating_add(1);
+        ledger.total_webhook_ok = ledger.total_webhook_ok.saturating_add(1);
+        return (String::from("closed"), String::from("healthy"));
+    }
+    st.consecutive_failures = st.consecutive_failures.saturating_add(1);
+    st.total_failed = st.total_failed.saturating_add(1);
+    ledger.total_webhook_failed = ledger.total_webhook_failed.saturating_add(1);
+    ledger.last_webhook_channel = Some(channel.to_string());
+    ledger.last_webhook_http_status = outcome.http_status;
+    ledger.last_webhook_error_code = outcome.error_code.clone();
+    ledger.last_webhook_error = outcome.error_detail.clone();
+    ledger.last_webhook_failed_at = Some(now_iso.to_string());
+    let reason = match (&outcome.error_code, outcome.http_status) {
+        (Some(code), Some(http)) => format!("{code} (HTTP {http})"),
+        (Some(code), None) => code.clone(),
+        (None, Some(http)) => format!("http_{http}"),
+        (None, None) => String::from("webhook_failed"),
+    };
+    if outcome.permanent_client_error {
+        st.mode = String::from("open");
+        st.opened_until_unix = now_secs.saturating_add(CIRCUIT_PERMANENT_4XX_COOLDOWN_SECS);
+    } else if st.consecutive_failures >= CIRCUIT_TRANSIENT_THRESHOLD {
+        st.mode = String::from("open");
+        st.opened_until_unix = now_secs.saturating_add(CIRCUIT_TRANSIENT_COOLDOWN_SECS);
+    }
+    (st.mode.clone(), reason)
+}
+
+#[must_use]
+pub fn validate_outbound_webhook_url(raw: &str) -> Result<String, &'static str> {
+    let s = raw.trim();
+    if s.is_empty() || s.len() > 1024 || s.chars().any(char::is_control) {
+        return Err("invalid_webhook_url");
+    }
+    if !s.starts_with("https://") {
+        return Err("webhook_requires_https");
+    }
+    let after = &s["https://".len()..];
+    let authority = after.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return Err("webhook_authority_rejected");
+    }
+    let host = if authority.starts_with('[') {
+        authority
+            .split(']')
+            .next()
+            .map(|s| format!("{s}]"))
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+    } else {
+        authority
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    };
+    let is_rfc1918_172 = host
+        .strip_prefix("172.")
+        .and_then(|rest| rest.split('.').next())
+        .and_then(|oct| oct.parse::<u8>().ok())
+        .is_some_and(|n| (16..=31).contains(&n));
+    let is_private_v6 = host == "[::1]"
+        || host == "[::]"
+        || host.starts_with("[fe80:")
+        || host.starts_with("[fc")
+        || host.starts_with("[fd");
+    if host.is_empty()
+        || host == "localhost"
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+        || host.starts_with("127.")
+        || host.starts_with("10.")
+        || host.starts_with("169.254.")
+        || host.starts_with("192.168.")
+        || is_rfc1918_172
+        || is_private_v6
+        || host == "0.0.0.0"
+    {
+        return Err("webhook_ssrf_host_blocked");
+    }
+    Ok(s.to_string())
+}
+
+#[must_use]
+pub fn evict_oldest_dedup_key(last_seen: &mut BTreeMap<String, (u64, AlertSeverity)>) -> Option<String> {
+    let oldest = last_seen
+        .iter()
+        .min_by_key(|(_, (ts, _))| *ts)
+        .map(|(k, _)| k.clone())?;
+    last_seen.remove(&oldest);
+    Some(oldest)
+}
+
+#[must_use]
+pub fn sanitize_console_base_url(raw: &str) -> Option<String> {
+    let s = raw.trim().trim_end_matches('/');
+    if s.is_empty() || s.len() > 512 || s.chars().any(char::is_control) {
+        return None;
+    }
+    if s.starts_with("https://")
+        || s.starts_with("http://127.0.0.1")
+        || s.starts_with("http://localhost")
+    {
+        return Some(s.to_string());
+    }
+    None
+}
+
+#[must_use]
+pub fn build_console_alert_deep_link(
+    base_url: Option<&str>,
+    alert_id: &str,
+    ev: &OperationalAlertEvent,
+) -> String {
+    let kind = ev.alert_kind.trim().to_ascii_lowercase();
+    let route = if kind.contains("nsg")
+        || kind.contains("security")
+        || kind.contains("database_direct_access")
+        || kind.contains("vuln")
+    {
+        "/operations/vulnerability-risk"
+    } else if kind.contains("cost") {
+        "/overview/cost-governance"
+    } else if kind.contains("guard") || kind.contains("unauthorized") || kind.contains("policy") {
+        "/governance/rules"
+    } else {
+        "/operations/live"
+    };
+    let clean_id: String = alert_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(64)
+        .collect();
+    let path = format!("{route}?alert={clean_id}");
+    match base_url.and_then(sanitize_console_base_url) {
+        Some(base) => format!("{base}{path}"),
+        None => path,
+    }
+}
+
+#[must_use]
+pub fn build_teams_adaptive_card_payload(
+    alert_id: &str,
+    ev: &OperationalAlertEvent,
+    console_url: &str,
+) -> Value {
+    let sev = ev.severity.as_str().to_ascii_uppercase();
+    let guard = ev.recommended_guard.as_deref().unwrap_or("review_in_console");
+    let mut actions = Vec::new();
+    if console_url.starts_with("https://") || console_url.starts_with("http://") {
+        actions.push(json!({
+            "type": "Action.OpenUrl",
+            "title": "Open in FDAI Console",
+            "url": console_url,
+        }));
+    }
+    let mut card_content = json!({
+        "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+        "type": "AdaptiveCard",
+        "version": "1.4",
+        "body": [
+            {
+                "type": "TextBlock",
+                "size": "Medium",
+                "weight": "Bolder",
+                "text": format!("[FDAI {sev}] {}", ev.title),
+            },
+            {
+                "type": "TextBlock",
+                "wrap": true,
+                "text": ev.summary,
+            },
+            {
+                "type": "FactSet",
+                "facts": [
+                    {"title": "Alert ID", "value": alert_id},
+                    {"title": "Kind", "value": ev.alert_kind},
+                    {"title": "Target", "value": ev.resource_id},
+                    {"title": "Recommended Guard", "value": guard},
+                    {"title": "Observed At", "value": ev.observed_at},
+                    {"title": "Console Link", "value": console_url},
+                ],
+            }
+        ],
+    });
+    if !actions.is_empty() {
+        if let Some(obj) = card_content.as_object_mut() {
+            obj.insert(String::from("actions"), Value::Array(actions));
+        }
+    }
+    json!({
+        "type": "message",
+        "attachments": [{
+            "contentType": "application/vnd.microsoft.card.adaptive",
+            "contentUrl": Value::Null,
+            "content": card_content
+        }],
+        "execution_authority": false,
+    })
+}
+
+#[must_use]
+pub fn build_email_relay_payload(
+    alert_id: &str,
+    ev: &OperationalAlertEvent,
+    console_url: &str,
+    recipients: &[String],
+) -> Value {
+    let sev = ev.severity.as_str().to_ascii_uppercase();
+    let guard = ev.recommended_guard.as_deref().unwrap_or("review_in_console");
+    json!({
+        "channel": "email",
+        "alert_id": alert_id,
+        "severity": ev.severity.as_str(),
+        "to": recipients,
+        "subject": format!("[FDAI {sev}] {} ({})", ev.title, ev.alert_kind),
+        "body_text": format!(
+            "Severity: {sev}\nAlert ID: {alert_id}\nKind: {}\nTarget: {}\nSummary: {}\nRecommended Guard: {guard}\nObserved At: {}\nConsole Detail: {console_url}\n",
+            ev.alert_kind, ev.resource_id, ev.summary, ev.observed_at
+        ),
+        "console_url": console_url,
+        "execution_authority": false,
+    })
+}
+
+#[must_use]
+pub fn build_operational_alert_persist_sql(
+    alert_id: &str,
+    ev: &OperationalAlertEvent,
+) -> String {
+    let console_base = std::env::var("FDAI_CONSOLE_PUBLIC_URL")
+        .ok()
+        .or_else(|| std::env::var("FDAI_CONSOLE_ORIGIN").ok());
+    let console_url = build_console_alert_deep_link(console_base.as_deref(), alert_id, ev);
+    let kv_key = format!("runtime:operational-alert:{alert_id}");
+    let kv_val = json!({
+        "id": format!("ALT-{alert_id}"),
+        "alert_id": alert_id,
+        "detected_at": ev.observed_at,
+        "source_table": ev.source,
+        "surface": ev.source,
+        "telemetry_kind": "operational_alert",
+        "category": ev.alert_kind,
+        "severity": ev.severity.as_str(),
+        "state": "open",
+        "rule_id": format!("fdai.alert.{}", ev.alert_kind),
+        "vector": ev.title,
+        "observation": ev.summary,
+        "recommended_guard": ev.recommended_guard,
+        "evidence_digest": ev.evidence_digest,
+        "subscription": ev.subscription_id,
+        "resource": ev.resource_id,
+        "resource_ref": ev.resource_id,
+        "console_url": console_url,
+        "execution_authority": false,
+        "secrets_exposed": false,
+        "synthetic": false,
+    });
+    let notify_payload = json!({
+        "alert_id": alert_id,
+        "source": ev.source,
+        "kind": ev.alert_kind,
+        "severity": ev.severity.as_str(),
+        "resource_id": ev.resource_id,
+        "title": ev.title,
+        "console_url": console_url,
+        "observed_at": ev.observed_at,
+    })
+    .to_string();
+    let k_q = pg_quote_literal(&kv_key);
+    let v_q = pg_quote_literal(&kv_val.to_string());
+    let ch_q = pg_quote_literal(OPERATIONAL_ALERT_NOTIFY_CHANNEL);
+    let p_q = pg_quote_literal(&notify_payload);
+    format!(
+        "INSERT INTO state_kv (key, value, updated_at) VALUES ({k_q}, {v_q}::jsonb, NOW()) \
+         ON CONFLICT (key) DO UPDATE SET \
+         value = CASE \
+             WHEN COALESCE(state_kv.value->>'state', 'open') = 'acknowledged' THEN \
+                 EXCLUDED.value \
+                 || jsonb_build_object(\
+                     'state', 'acknowledged', \
+                     'acknowledged_by', COALESCE(state_kv.value->'acknowledged_by', '\"operator\"'::jsonb), \
+                     'acknowledged_at', COALESCE(state_kv.value->'acknowledged_at', to_jsonb(NOW()::text))\
+                 ) \
+             ELSE EXCLUDED.value \
+         END, \
+         updated_at = NOW(); \
+         SELECT pg_notify({ch_q}, {p_q});"
+    )
+}
+
+#[must_use]
+pub fn build_operational_alert_ack_sql(alert_id: &str, acked_at_iso: &str) -> Option<String> {
+    let clean = alert_id.trim();
+    if clean.is_empty() || clean.len() > 64 || !clean.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return None;
+    }
+    let kv_key = format!("runtime:operational-alert:{clean}");
+    let k_q = pg_quote_literal(&kv_key);
+    let ts_q = pg_quote_literal(acked_at_iso);
+    let ch_q = pg_quote_literal(OPERATIONAL_ALERT_NOTIFY_CHANNEL);
+    let p_q = pg_quote_literal(&json!({"alert_id": clean, "state": "acknowledged", "acknowledged_at": acked_at_iso}).to_string());
+    Some(format!(
+        "UPDATE state_kv \
+         SET value = jsonb_set(jsonb_set(value, '{{state}}', '\"acknowledged\"'::jsonb, true), '{{acknowledged_at}}', to_jsonb({ts_q}::text), true), \
+             updated_at = NOW() \
+         WHERE key = {k_q}; \
+         SELECT pg_notify({ch_q}, {p_q});"
+    ))
+}
+
+#[must_use]
+pub fn build_operational_alert_resolve_sql(alert_id: &str, resolved_at_iso: &str) -> Option<String> {
+    let clean = alert_id.trim();
+    if clean.is_empty() || clean.len() > 64 || !clean.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return None;
+    }
+    let kv_key = format!("runtime:operational-alert:{clean}");
+    let k_q = pg_quote_literal(&kv_key);
+    let ts_q = pg_quote_literal(resolved_at_iso);
+    let ch_q = pg_quote_literal(OPERATIONAL_ALERT_NOTIFY_CHANNEL);
+    let p_q = pg_quote_literal(&json!({"alert_id": clean, "state": "resolved", "resolved_at": resolved_at_iso}).to_string());
+    Some(format!(
+        "UPDATE state_kv \
+         SET value = jsonb_set(jsonb_set(value, '{{state}}', '\"resolved\"'::jsonb, true), '{{resolved_at}}', to_jsonb({ts_q}::text), true), \
+             updated_at = NOW() \
+         WHERE key = {k_q} AND COALESCE(value->>'state', 'open') = 'open'; \
+         SELECT pg_notify({ch_q}, {p_q});"
+    ))
+}
+
+/// Auto-resolves a previously open operational alert once its triggering condition returns to healthy,
+/// clearing the dedup cooldown slot so future recurrences emit immediately.
+pub async fn resolve_operational_alert(
+    pg_client: Option<&mut PgWireClient>,
+    source: &str,
+    alert_kind: &str,
+    resource_id: &str,
+) -> bool {
+    let dedup_key = format!(
+        "{}|{}|{}",
+        source.trim().to_ascii_lowercase(),
+        alert_kind.trim().to_ascii_lowercase(),
+        resource_id.trim().to_ascii_lowercase()
+    );
+    let alert_id = sha256_hex(&dedup_key)[..16].to_string();
+    let had_active = ledger()
+        .lock()
+        .map(|mut g| {
+            g.last_digest.remove(&dedup_key);
+            g.last_seen.remove(&dedup_key).is_some()
+        })
+        .unwrap_or(false);
+    if !had_active {
+        return false;
+    }
+    let now_iso = format_utc_rfc3339_now();
+    let Some(sql) = build_operational_alert_resolve_sql(&alert_id, &now_iso) else {
+        return false;
+    };
+    if let Some(client) = pg_client {
+        let _ = client.simple_query(&sql).await;
+    } else if let Ok(dsn) = std::env::var("FDAI_DATABASE_URL").or_else(|_| std::env::var("FDAI_STATE_STORE_DSN")) {
+        if let Ok(cfg) = fdai_http_runtime::pg_adapter::PgConnectionConfig::from_dsn(dsn.trim()) {
+            if let Ok(mut c) = PgWireClient::connect(&cfg).await {
+                let _ = c.simple_query(&sql).await;
+                let _ = c.terminate().await;
+            }
+        }
+    }
+    true
+}
+
+/// Extracts validated custom alert email from Console `settings:integrations:v1` JSON payload.
+#[must_use]
+pub fn extract_console_custom_email_from_json(raw: &str) -> Option<String> {
+    let val = fdai_http_runtime::serde_json::from_str::<Value>(raw).ok()?;
+    if val.get("email_mode").and_then(Value::as_str) != Some("custom") {
+        return None;
+    }
+    let addr = val.get("custom_email").and_then(Value::as_str)?.trim();
+    if addr.len() <= 254
+        && !addr.chars().any(|c| c.is_control() || c.is_whitespace())
+        && addr.contains('@')
+        && addr.split('@').count() == 2
+    {
+        Some(addr.to_string())
+    } else {
+        None
+    }
+}
+
+async fn load_console_custom_alert_email() -> Option<String> {
+    let dsn = std::env::var("FDAI_DATABASE_URL")
+        .or_else(|_| std::env::var("FDAI_STATE_STORE_DSN"))
+        .ok()?;
+    let cfg = fdai_http_runtime::pg_adapter::PgConnectionConfig::from_dsn(dsn.trim()).ok()?;
+    let mut c = PgWireClient::connect(&cfg).await.ok()?;
+    let res = c
+        .simple_query(
+            "SELECT value::text FROM state_kv WHERE key = 'settings:integrations:v1' LIMIT 1",
+        )
+        .await
+        .ok();
+    let _ = c.terminate().await;
+    let raw = res?
+        .rows
+        .first()
+        .and_then(|r| r.first())
+        .and_then(|v| v.as_deref())?
+        .to_string();
+    extract_console_custom_email_from_json(&raw)
+}
+
+#[must_use]
+pub fn build_alert_delivery_receipt_sql(
+    delivery_id: &str,
+    alert_id: &str,
+    channel: &str,
+    state: &str,
+    outcome: &WebhookDispatchOutcome,
+    scope_ref: &str,
+    now_iso: &str,
+) -> String {
+    let kv_key = format!("runtime:alert-delivery:{delivery_id}");
+    let kv_val = json!({
+        "delivery_id": delivery_id,
+        "alert_id": alert_id,
+        "channel_kind": channel,
+        "state": state,
+        "attempt_count": 1,
+        "scope_ref": scope_ref,
+        "conversation_id": format!("alert:{alert_id}"),
+        "http_status": outcome.http_status,
+        "last_error_code": outcome.error_code.clone().unwrap_or_default(),
+        "error_detail": outcome.error_detail.clone().unwrap_or_default(),
+        "latency_ms": outcome.latency_ms,
+        "duplicate_risk": false,
+        "created_at": now_iso,
+        "terminal_at": now_iso,
+        "execution_authority": false,
+        "secrets_exposed": false,
+    });
+    let k_q = pg_quote_literal(&kv_key);
+    let v_q = pg_quote_literal(&kv_val.to_string());
+    format!(
+        "INSERT INTO state_kv (key, value, updated_at) VALUES ({k_q}, {v_q}::jsonb, NOW()) \
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW();"
+    )
+}
+
+#[must_use]
+pub fn build_channel_breaker_upsert_sql(
+    channel: &str,
+    mode: &str,
+    reason: &str,
+    now_iso: &str,
+) -> String {
+    let clean_ch = match channel {
+        "teams" | "slack" | "webhook" | "email" => channel,
+        _ => "webhook",
+    };
+    let adapter_id = format!("adapter:{clean_ch}-primary");
+    let kv_key = format!("runtime:alert-channel-breaker:{clean_ch}");
+    let kv_val = json!({
+        "adapter_id": adapter_id,
+        "channel_kind": clean_ch,
+        "mode": mode,
+        "reason": reason,
+        "updated_at": now_iso,
+        "execution_authority": false,
+        "secrets_exposed": false,
+    });
+    let k_q = pg_quote_literal(&kv_key);
+    let v_q = pg_quote_literal(&kv_val.to_string());
+    let aid_q = pg_quote_literal(&adapter_id);
+    let ch_q = pg_quote_literal(clean_ch);
+    let mode_q = pg_quote_literal(mode);
+    let reason_q = pg_quote_literal(reason);
+    format!(
+        "INSERT INTO state_kv (key, value, updated_at) VALUES ({k_q}, {v_q}::jsonb, NOW()) \
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW(); \
+         INSERT INTO conversation_adapter_breaker (adapter_id, channel_kind, mode, failure_timestamps, revision, updated_at, updated_by, reason) \
+         VALUES ({aid_q}, {ch_q}, {mode_q}, '[]'::jsonb, 1, NOW(), 'core-alert-dispatcher', {reason_q}) \
+         ON CONFLICT (adapter_id) DO UPDATE SET mode = EXCLUDED.mode, revision = conversation_adapter_breaker.revision + 1, updated_at = NOW(), updated_by = 'core-alert-dispatcher', reason = EXCLUDED.reason;"
+    )
+}
+
+async fn post_webhook_bounded(url: &str, payload: &Value) -> WebhookDispatchOutcome {
+    let started = Instant::now();
+    let valid_url = match validate_outbound_webhook_url(url) {
+        Ok(u) => u,
+        Err(code) => {
+            return WebhookDispatchOutcome {
+                ok: false,
+                http_status: None,
+                error_code: Some(code.to_string()),
+                error_detail: Some(code.to_string()),
+                latency_ms: 0,
+                permanent_client_error: true,
+            };
+        }
+    };
+    let https = HttpsConnectorBuilder::new()
+        .with_webpki_roots()
+        .https_only()
+        .enable_http1()
+        .build();
+    let client = Client::builder(TokioExecutor::new()).build::<_, Full<Bytes>>(https);
+    let Ok(req) = Request::builder()
+        .method(Method::POST)
+        .uri(&valid_url)
+        .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
+        .header(header::USER_AGENT, "fdai-operational-alert-dispatcher/1.0")
+        .body(Full::new(Bytes::from(payload.to_string())))
+    else {
+        return WebhookDispatchOutcome {
+            ok: false,
+            http_status: None,
+            error_code: Some(String::from("webhook_request_build_failed")),
+            error_detail: Some(String::from("Failed to construct outbound webhook HTTP request")),
+            latency_ms: started.elapsed().as_millis() as u64,
+            permanent_client_error: true,
+        };
+    };
+    match tokio::time::timeout(Duration::from_secs(WEBHOOK_TIMEOUT_SECS), client.request(req)).await
+    {
+        Ok(Ok(resp)) => {
+            let status = resp.status().as_u16();
+            let ok = resp.status().is_success();
+            let body_text = match tokio::time::timeout(
+                Duration::from_millis(1200),
+                Limited::new(resp.into_body(), WEBHOOK_ERROR_BODY_LIMIT).collect(),
+            )
+            .await
+            {
+                Ok(Ok(collected)) => String::from_utf8_lossy(&collected.to_bytes()).to_string(),
+                _ => String::new(),
+            };
+            let latency_ms = started.elapsed().as_millis() as u64;
+            if ok {
+                WebhookDispatchOutcome {
+                    ok: true,
+                    http_status: Some(status),
+                    error_code: None,
+                    error_detail: None,
+                    latency_ms,
+                    permanent_client_error: false,
+                }
+            } else {
+                let (code, detail, permanent) = parse_webhook_error_body(status, &body_text);
+                WebhookDispatchOutcome {
+                    ok: false,
+                    http_status: Some(status),
+                    error_code: Some(code),
+                    error_detail: Some(detail),
+                    latency_ms,
+                    permanent_client_error: permanent,
+                }
+            }
+        }
+        Ok(Err(err)) => WebhookDispatchOutcome {
+            ok: false,
+            http_status: None,
+            error_code: Some(String::from("webhook_transport_error")),
+            error_detail: Some(err.to_string().chars().take(180).collect()),
+            latency_ms: started.elapsed().as_millis() as u64,
+            permanent_client_error: false,
+        },
+        Err(_) => WebhookDispatchOutcome {
+            ok: false,
+            http_status: None,
+            error_code: Some(String::from("webhook_timeout")),
+            error_detail: Some(format!(
+                "Outbound webhook request timed out after {WEBHOOK_TIMEOUT_SECS}s"
+            )),
+            latency_ms: started.elapsed().as_millis() as u64,
+            permanent_client_error: false,
+        },
+    }
+}
+
+async fn execute_alert_pg_sql(pg_client: Option<&mut PgWireClient>, sql: &str) {
+    if let Some(client) = pg_client {
+        let _ = client.simple_query(sql).await;
+    } else if let Ok(dsn) =
+        std::env::var("FDAI_DATABASE_URL").or_else(|_| std::env::var("FDAI_STATE_STORE_DSN"))
+    {
+        if let Ok(cfg) = fdai_http_runtime::pg_adapter::PgConnectionConfig::from_dsn(dsn.trim()) {
+            if let Ok(mut c) = PgWireClient::connect(&cfg).await {
+                let _ = c.simple_query(sql).await;
+                let _ = c.terminate().await;
+            }
+        }
+    }
+}
+
+pub async fn dispatch_operational_alert(
+    mut pg_client: Option<&mut PgWireClient>,
+    event: OperationalAlertEvent,
+) -> AlertDeltaDecision {
+    let now_secs = current_unix_secs();
+    let dedup_key = format!(
+        "{}|{}|{}",
+        event.source.trim().to_ascii_lowercase(),
+        event.alert_kind.trim().to_ascii_lowercase(),
+        event.resource_id.trim().to_ascii_lowercase()
+    );
+    let kind_key = format!(
+        "{}|{}",
+        event.source.trim().to_ascii_lowercase(),
+        event.alert_kind.trim().to_ascii_lowercase()
+    );
+    let alert_id = sha256_hex(&dedup_key)[..16].to_string();
+
+    let (decision, allow_webhook_burst) = if let Ok(mut guard) = ledger().lock() {
+        let prev = guard.last_seen.get(&dedup_key).copied();
+        let prev_digest = guard.last_digest.get(&dedup_key).map(String::as_str);
+        let dec = evaluate_alert_delta_gate_with_digest(
+            prev,
+            prev_digest,
+            now_secs,
+            event.severity,
+            &event.evidence_digest,
+            ALERT_COOLDOWN_SECS,
+            STEADY_STATE_COOLDOWN_SECS,
+        );
+        if dec == AlertDeltaDecision::SuppressCooldown {
+            guard.total_suppressed = guard.total_suppressed.saturating_add(1);
+            return dec;
+        }
+        if guard.last_seen.len() >= MAX_DEDUP_KEYS && !guard.last_seen.contains_key(&dedup_key) {
+            if let Some(evicted) = evict_oldest_dedup_key(&mut guard.last_seen) {
+                guard.last_digest.remove(&evicted);
+            }
+        }
+        guard.last_seen.insert(dedup_key.clone(), (now_secs, event.severity));
+        guard
+            .last_digest
+            .insert(dedup_key, event.evidence_digest.clone());
+        guard.total_emitted = guard.total_emitted.saturating_add(1);
+        let burst_ok = if event.severity >= AlertSeverity::High {
+            check_and_record_burst_gate(&mut guard, &kind_key, now_secs)
+        } else {
+            false
+        };
+        (dec, burst_ok)
+    } else {
+        (AlertDeltaDecision::EmitFirst, true)
+    };
+
+    let persist_sql = build_operational_alert_persist_sql(&alert_id, &event);
+    execute_alert_pg_sql(pg_client.as_deref_mut(), &persist_sql).await;
+
+    let mut webhook_ok = false;
+    if event.severity >= AlertSeverity::High && allow_webhook_burst {
+        let console_base = std::env::var("FDAI_CONSOLE_PUBLIC_URL")
+            .ok()
+            .or_else(|| std::env::var("FDAI_CONSOLE_ORIGIN").ok());
+        let console_url = build_console_alert_deep_link(console_base.as_deref(), &alert_id, &event);
+        let webhook_payload = json!({
+            "text": format!(
+                "[FDAI {}] {} ({}) — {} | target={} | detail={}",
+                event.severity.as_str().to_ascii_uppercase(),
+                event.title,
+                event.alert_kind,
+                event.summary,
+                event.resource_id,
+                console_url
+            ),
+            "alert_id": alert_id,
+            "severity": event.severity.as_str(),
+            "source": event.source,
+            "alert_kind": event.alert_kind,
+            "resource_id": event.resource_id,
+            "recommended_guard": event.recommended_guard,
+            "console_url": console_url,
+            "observed_at": event.observed_at,
+            "execution_authority": false,
+        });
+        let mut seen_urls = std::collections::BTreeSet::<String>::new();
+        let mut dispatch_targets: Vec<(&'static str, String, Value)> = Vec::new();
+        for (env_key, channel) in [
+            ("FDAI_ALERT_WEBHOOK_URL", "webhook"),
+            ("FDAI_SLACK_OPS_WEBHOOK_URL", "slack"),
+            ("FDAI_SLACK_WEBHOOK_URL", "slack"),
+        ] {
+            if let Ok(raw_url) = std::env::var(env_key) {
+                let trimmed = raw_url.trim().to_string();
+                if !trimmed.is_empty() && seen_urls.insert(trimmed.clone()) {
+                    dispatch_targets.push((channel, trimmed, webhook_payload.clone()));
+                }
+            }
+        }
+        for env_key in ["FDAI_TEAMS_OPS_ENDPOINT", "FDAI_TEAMS_WEBHOOK_URL"] {
+            if let Ok(teams_url) = std::env::var(env_key) {
+                let trimmed = teams_url.trim().to_string();
+                if !trimmed.is_empty() && seen_urls.insert(trimmed.clone()) {
+                    let card = build_teams_adaptive_card_payload(&alert_id, &event, &console_url);
+                    dispatch_targets.push(("teams", trimmed, card));
+                }
+            }
+        }
+        if let Ok(email_url) = std::env::var("FDAI_EMAIL_WEBHOOK_URL") {
+            let trimmed = email_url.trim().to_string();
+            if !trimmed.is_empty() && seen_urls.insert(trimmed.clone()) {
+                let mut recipients: Vec<String> = std::env::var("FDAI_ALERT_EMAIL_TO")
+                    .unwrap_or_default()
+                    .split([',', ';'])
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty() && s.contains('@'))
+                    .collect();
+                if recipients.is_empty() {
+                    if let Some(custom_email) = load_console_custom_alert_email().await {
+                        recipients.push(custom_email);
+                    }
+                }
+                let mail_payload =
+                    build_email_relay_payload(&alert_id, &event, &console_url, &recipients);
+                dispatch_targets.push(("email", trimmed, mail_payload));
+            }
+        }
+
+        for (channel, url, payload) in dispatch_targets {
+            let circuit_open = ledger()
+                .lock()
+                .map(|mut g| is_channel_circuit_open(&mut g, channel, now_secs))
+                .unwrap_or(false);
+            if circuit_open {
+                continue;
+            }
+            let outcome = post_webhook_bounded(&url, &payload).await;
+            let now_iso = format_utc_rfc3339_now();
+            if outcome.ok {
+                webhook_ok = true;
+            } else {
+                eprintln!(
+                    "[operational-alert-dispatcher] channel={} alert={} http={:?} code={} latency_ms={} detail={}",
+                    channel,
+                    alert_id,
+                    outcome.http_status,
+                    outcome.error_code.as_deref().unwrap_or("unknown"),
+                    outcome.latency_ms,
+                    outcome.error_detail.as_deref().unwrap_or("")
+                );
+            }
+            let (breaker_mode, breaker_reason) = ledger()
+                .lock()
+                .map(|mut g| record_channel_outcome(&mut g, channel, &outcome, now_secs, &now_iso))
+                .unwrap_or_else(|_| (String::from("closed"), String::from("ledger_poisoned")));
+            let delivery_id = format!(
+                "dlv-{channel}-{alert_id}-{}",
+                now_secs
+            );
+            let delivery_state = if outcome.ok { "delivered" } else { "failed" };
+            let receipt_sql = build_alert_delivery_receipt_sql(
+                &delivery_id,
+                &alert_id,
+                channel,
+                delivery_state,
+                &outcome,
+                &event.subscription_id,
+                &now_iso,
+            );
+            let breaker_sql =
+                build_channel_breaker_upsert_sql(channel, &breaker_mode, &breaker_reason, &now_iso);
+            let combined_sql = format!("{receipt_sql} {breaker_sql}");
+            execute_alert_pg_sql(pg_client.as_deref_mut(), &combined_sql).await;
+        }
+    }
+
+    let decision_label = match decision {
+        AlertDeltaDecision::EmitFirst => "emit_first",
+        AlertDeltaDecision::EmitEscalated => "emit_escalated",
+        AlertDeltaDecision::EmitCooldownExpired => "emit_cooldown_expired",
+        AlertDeltaDecision::SuppressCooldown => "suppress_cooldown",
+    };
+    if let Ok(mut guard) = ledger().lock() {
+        if guard.recent.len() >= MAX_RECENT_ALERTS {
+            guard.recent.pop_front();
+        }
+        guard.recent.push_back(StoredOperationalAlert {
+            alert_id,
+            event,
+            decision: decision_label,
+            webhook_dispatched: webhook_ok,
+            acknowledged: false,
+            recorded_at: format_utc_rfc3339_now(),
+        });
+    }
+    decision
+}
+
+async fn require_alert_operator(
+    headers: &HeaderMap,
+    required: &[OperatorRole],
+) -> Result<(), (StatusCode, Json<Value>)> {
+    let auth = OperatorAuthenticator::from_env().map_err(|err| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"status": "auth_unavailable", "execution_authority": false, "error": err})),
+        )
+    })?;
+    let hdr = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok());
+    auth.require_any(hdr, required)
+        .await
+        .map(|_| ())
+        .map_err(|err| {
+            let code = match err {
+                AuthError::Unauthenticated(_) => StatusCode::UNAUTHORIZED,
+                AuthError::Forbidden(_) => StatusCode::FORBIDDEN,
+            };
+            (code, Json(json!({"status": "denied", "execution_authority": false, "error": err.message()})))
+        })
+}
+
+pub fn build_operational_alert_routes() -> Router {
+    Router::new()
+        .route(
+            "/internal/alerts/status",
+            get(|| async {
+                let check_env = |k: &str| {
+                    std::env::var(k)
+                        .ok()
+                        .is_some_and(|v| validate_outbound_webhook_url(&v).is_ok())
+                };
+                let slack_configured =
+                    check_env("FDAI_SLACK_OPS_WEBHOOK_URL") || check_env("FDAI_SLACK_WEBHOOK_URL");
+                let teams_configured =
+                    check_env("FDAI_TEAMS_OPS_ENDPOINT") || check_env("FDAI_TEAMS_WEBHOOK_URL");
+                let email_configured = check_env("FDAI_EMAIL_WEBHOOK_URL");
+                let webhook_configured =
+                    check_env("FDAI_ALERT_WEBHOOK_URL") || slack_configured || teams_configured || email_configured;
+                let console_url_configured = std::env::var("FDAI_CONSOLE_PUBLIC_URL")
+                    .ok()
+                    .or_else(|| std::env::var("FDAI_CONSOLE_ORIGIN").ok())
+                    .is_some_and(|v| sanitize_console_base_url(&v).is_some());
+                let snap = ledger()
+                    .lock()
+                    .map(|g| {
+                        json!({
+                            "status": "ready",
+                            "notify_channel": OPERATIONAL_ALERT_NOTIFY_CHANNEL,
+                            "cooldown_secs": ALERT_COOLDOWN_SECS,
+                            "steady_state_cooldown_secs": STEADY_STATE_COOLDOWN_SECS,
+                            "burst_window_secs": BURST_WINDOW_SECS,
+                            "burst_max_per_kind": BURST_MAX_PER_KIND,
+                            "burst_max_global": BURST_MAX_GLOBAL,
+                            "max_dedup_keys": MAX_DEDUP_KEYS,
+                            "webhook_configured": webhook_configured,
+                            "slack_configured": slack_configured,
+                            "teams_configured": teams_configured,
+                            "email_configured": email_configured,
+                            "console_public_url_configured": console_url_configured,
+                            "secrets_exposed": false,
+                            "execution_authority": false,
+                            "total_emitted": g.total_emitted,
+                            "total_suppressed": g.total_suppressed,
+                            "total_burst_suppressed": g.total_burst_suppressed,
+                            "total_webhook_ok": g.total_webhook_ok,
+                            "total_webhook_failed": g.total_webhook_failed,
+                            "total_webhook_circuit_skipped": g.total_webhook_circuit_skipped,
+                            "last_webhook_channel": g.last_webhook_channel,
+                            "last_webhook_http_status": g.last_webhook_http_status,
+                            "last_webhook_error_code": g.last_webhook_error_code,
+                            "last_webhook_error": g.last_webhook_error,
+                            "last_webhook_failed_at": g.last_webhook_failed_at,
+                            "channel_breakers": g.channel_circuits,
+                            "recent_count": g.recent.len(),
+                        })
+                    })
+                    .unwrap_or_else(|_| {
+                        json!({
+                            "status": "ready",
+                            "notify_channel": OPERATIONAL_ALERT_NOTIFY_CHANNEL,
+                            "secrets_exposed": false,
+                            "execution_authority": false,
+                        })
+                    });
+                (StatusCode::OK, Json(snap))
+            }),
+        )
+        .route(
+            "/internal/alerts/recent",
+            get(|headers: HeaderMap| async move {
+                if let Err(resp) = require_alert_operator(
+                    &headers,
+                    &[OperatorRole::Reader, OperatorRole::Contributor, OperatorRole::Approver, OperatorRole::Owner],
+                )
+                .await
+                {
+                    return resp.into_response();
+                }
+                let mut items: Vec<Value> = ledger()
+                    .lock()
+                    .map(|g| g.recent.iter().rev().filter_map(|x| fdai_http_runtime::serde_json::to_value(x).ok()).collect())
+                    .unwrap_or_default();
+                if items.is_empty() {
+                    if let Ok(dsn) = std::env::var("FDAI_DATABASE_URL").or_else(|_| std::env::var("FDAI_STATE_STORE_DSN")) {
+                        if let Ok(cfg) = fdai_http_runtime::pg_adapter::PgConnectionConfig::from_dsn(dsn.trim()) {
+                            if let Ok(mut c) = PgWireClient::connect(&cfg).await {
+                                let sql = "SELECT value::text FROM state_kv \
+                                           WHERE key LIKE 'runtime:operational-alert:%' \
+                                           ORDER BY updated_at DESC LIMIT 32";
+                                if let Ok(qr) = c.simple_query(sql).await {
+                                    for r in qr.rows {
+                                        if let Some(raw) = r.first().and_then(|v| v.as_deref()) {
+                                            if let Ok(v) = fdai_http_runtime::serde_json::from_str::<Value>(raw) {
+                                                items.push(v);
+                                            }
+                                        }
+                                    }
+                                }
+                                let _ = c.terminate().await;
+                            }
+                        }
+                    }
+                }
+                (StatusCode::OK, Json(json!({"items": items, "execution_authority": false}))).into_response()
+            }),
+        )
+        .route(
+            "/internal/alerts/ack",
+            post(|headers: HeaderMap, Json(body): Json<Value>| async move {
+                if let Err(resp) = require_alert_operator(
+                    &headers,
+                    &[OperatorRole::Contributor, OperatorRole::Approver, OperatorRole::Owner],
+                )
+                .await
+                {
+                    return resp.into_response();
+                }
+                let target_id = body.get("alert_id").and_then(Value::as_str).unwrap_or("").trim();
+                let mut found = false;
+                if !target_id.is_empty() {
+                    if let Ok(mut g) = ledger().lock() {
+                        for item in &mut g.recent {
+                            if item.alert_id == target_id {
+                                item.acknowledged = true;
+                                found = true;
+                            }
+                        }
+                    }
+                    if let Some(ack_sql) = build_operational_alert_ack_sql(target_id, &format_utc_rfc3339_now()) {
+                        if let Ok(dsn) = std::env::var("FDAI_DATABASE_URL").or_else(|_| std::env::var("FDAI_STATE_STORE_DSN")) {
+                            if let Ok(cfg) = fdai_http_runtime::pg_adapter::PgConnectionConfig::from_dsn(dsn.trim()) {
+                                if let Ok(mut c) = PgWireClient::connect(&cfg).await {
+                                    if c.simple_query(&ack_sql).await.is_ok() {
+                                        found = true;
+                                    }
+                                    let _ = c.terminate().await;
+                                }
+                            }
+                        }
+                    }
+                }
+                (StatusCode::OK, Json(json!({"acknowledged": found, "alert_id": target_id, "execution_authority": false}))).into_response()
+            }),
+        )
+        .layer(DefaultBodyLimit::max(64 * 1024))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alert_delta_gate_suppresses_repeats_and_immediately_emits_escalations() {
+        assert_eq!(evaluate_alert_delta_gate(None, 1000, AlertSeverity::Medium, 300), AlertDeltaDecision::EmitFirst);
+        assert_eq!(
+            evaluate_alert_delta_gate(Some((1000, AlertSeverity::Medium)), 1120, AlertSeverity::Medium, 300),
+            AlertDeltaDecision::SuppressCooldown
+        );
+        assert_eq!(
+            evaluate_alert_delta_gate(Some((1000, AlertSeverity::Medium)), 1005, AlertSeverity::High, 300),
+            AlertDeltaDecision::EmitEscalated
+        );
+        assert_eq!(
+            evaluate_alert_delta_gate(Some((1000, AlertSeverity::Medium)), 1301, AlertSeverity::Medium, 300),
+            AlertDeltaDecision::EmitCooldownExpired
+        );
+    }
+
+    #[test]
+    fn outbound_webhook_validator_enforces_https_and_blocks_ssrf_targets() {
+        assert!(validate_outbound_webhook_url("https://hooks.slack.com/services/T00/B00/XXX").is_ok());
+        assert!(validate_outbound_webhook_url("http://hooks.slack.com/services/T00/B00/XXX").is_err());
+        assert!(validate_outbound_webhook_url("https://169.254.169.254/metadata").is_err());
+        assert!(validate_outbound_webhook_url("https://127.0.0.1:8080/hook").is_err());
+        assert!(validate_outbound_webhook_url("https://user:pass@hooks.example.com/a").is_err());
+        assert!(validate_outbound_webhook_url("https://172.16.0.1/hook").is_err());
+        assert!(validate_outbound_webhook_url("https://172.31.255.1/hook").is_err());
+        assert!(validate_outbound_webhook_url("https://[fe80::1]/hook").is_err());
+        assert!(validate_outbound_webhook_url("https://[fd12:3456::1]:8443/hook").is_err());
+        assert!(validate_outbound_webhook_url("https://[::1]:8443/hook").is_err());
+    }
+
+    #[test]
+    fn operational_alert_sql_upserts_kv_and_notifies_pg_channel() {
+        let ev = OperationalAlertEvent {
+            source: String::from("temporal_causal_worker"),
+            alert_kind: String::from("two_layer_rca"),
+            severity: AlertSeverity::High,
+            subscription_id: String::from("scope-1"),
+            resource_id: String::from("scope-1/vm-a"),
+            title: String::from("Root cause identified"),
+            summary: String::from("cpu_saturation -> latency_degradation"),
+            recommended_guard: Some(String::from("azure_capacity_watermark_and_autoscale_guard")),
+            evidence_digest: String::from("sha256:0000"),
+            observed_at: String::from("2026-12-09T01:00:00Z"),
+        };
+        let sql = build_operational_alert_persist_sql("abc1234567890def", &ev);
+        assert!(sql.contains("runtime:operational-alert:abc1234567890def"));
+        assert!(sql.contains("pg_notify('fdai_operational_alerts'"));
+        assert!(sql.contains("\"execution_authority\":false"));
+        assert!(sql.contains("COALESCE(state_kv.value->>'state', 'open') = 'acknowledged'"));
+
+        let ack_sql = build_operational_alert_ack_sql("abc1234567890def", "2026-12-09T01:05:00Z").unwrap();
+        assert!(ack_sql.contains("\"acknowledged\""));
+        assert!(ack_sql.contains("runtime:operational-alert:abc1234567890def"));
+        assert!(build_operational_alert_ack_sql("bad;sql", "2026-12-09T01:05:00Z").is_none());
+
+        let res_sql = build_operational_alert_resolve_sql("abc1234567890def", "2026-12-09T01:10:00Z").unwrap();
+        assert!(res_sql.contains("\"resolved\""));
+        assert!(res_sql.contains("COALESCE(value->>'state', 'open') = 'open'"));
+    }
+
+    #[test]
+    fn console_deep_link_routes_security_cost_governance_and_live_alerts() {
+        let base_ev = OperationalAlertEvent {
+            source: String::from("shield"),
+            alert_kind: String::from("nsg_risky_port"),
+            severity: AlertSeverity::Critical,
+            subscription_id: String::from("scope-1"),
+            resource_id: String::from("scope-1/nsg-prod"),
+            title: String::from("Public SSH exposed"),
+            summary: String::from("0.0.0.0/0 -> 22"),
+            recommended_guard: Some(String::from("restrict_nsg_source")),
+            evidence_digest: String::from("sha256:1111"),
+            observed_at: String::from("2026-12-11T00:00:00Z"),
+        };
+        assert_eq!(
+            build_console_alert_deep_link(Some("https://console.example.com/"), "alt01", &base_ev),
+            "https://console.example.com/operations/vulnerability-risk?alert=alt01"
+        );
+        let mut cost_ev = base_ev.clone();
+        cost_ev.alert_kind = String::from("cost_anomaly_spike");
+        assert_eq!(
+            build_console_alert_deep_link(None, "alt02", &cost_ev),
+            "/overview/cost-governance?alert=alt02"
+        );
+        let mut gov_ev = base_ev.clone();
+        gov_ev.alert_kind = String::from("unauthorized_change");
+        assert_eq!(
+            build_console_alert_deep_link(Some("http://evil.example.com"), "alt03", &gov_ev),
+            "/governance/rules?alert=alt03"
+        );
+        let card = build_teams_adaptive_card_payload(
+            "alt01",
+            &base_ev,
+            "https://console.example.com/operations/vulnerability-risk?alert=alt01",
+        );
+        assert_eq!(card["execution_authority"], json!(false));
+        assert_eq!(
+            card["attachments"][0]["content"]["actions"][0]["url"],
+            json!("https://console.example.com/operations/vulnerability-risk?alert=alt01")
+        );
+        let email = build_email_relay_payload(
+            "alt01",
+            &base_ev,
+            "https://console.example.com/operations/vulnerability-risk?alert=alt01",
+            &[String::from("oncall@example.com")],
+        );
+        assert_eq!(email["execution_authority"], json!(false));
+        assert_eq!(email["to"][0], json!("oncall@example.com"));
+    }
+
+    #[test]
+    fn dedup_ledger_evicts_oldest_timestamp_not_lexicographical_first() {
+        let mut map = BTreeMap::new();
+        map.insert(String::from("aaa|first"), (2000, AlertSeverity::High));
+        map.insert(String::from("zzz|oldest"), (1000, AlertSeverity::Medium));
+        map.insert(String::from("mmm|newest"), (3000, AlertSeverity::Critical));
+        let evicted = evict_oldest_dedup_key(&mut map);
+        assert_eq!(evicted.as_deref(), Some("zzz|oldest"));
+        assert!(map.contains_key("aaa|first"));
+        assert!(map.contains_key("mmm|newest"));
+    }
+
+    #[test]
+    fn console_custom_email_extractor_validates_mode_and_blocks_injection() {
+        assert_eq!(
+            extract_console_custom_email_from_json(r#"{"email_mode":"custom","custom_email":"ops@example.com"}"#).as_deref(),
+            Some("ops@example.com")
+        );
+        assert!(extract_console_custom_email_from_json(r#"{"email_mode":"login","custom_email":"ops@example.com"}"#).is_none());
+        assert!(extract_console_custom_email_from_json(r#"{"email_mode":"custom","custom_email":"ops@example.com\nBcc:evil@x.com"}"#).is_none());
+    }
+
+    #[test]
+    fn digest_gate_suppresses_steady_state_repeats_and_emits_on_change_or_escalation() {
+        assert_eq!(
+            evaluate_alert_delta_gate_with_digest(
+                Some((1000, AlertSeverity::High)),
+                Some("digest-a"),
+                1600,
+                AlertSeverity::High,
+                "digest-a",
+                300,
+                3600,
+            ),
+            AlertDeltaDecision::SuppressCooldown
+        );
+        assert_eq!(
+            evaluate_alert_delta_gate_with_digest(
+                Some((1000, AlertSeverity::High)),
+                Some("digest-a"),
+                1600,
+                AlertSeverity::High,
+                "digest-b",
+                300,
+                3600,
+            ),
+            AlertDeltaDecision::EmitCooldownExpired
+        );
+        assert_eq!(
+            evaluate_alert_delta_gate_with_digest(
+                Some((1000, AlertSeverity::High)),
+                Some("digest-a"),
+                1050,
+                AlertSeverity::Critical,
+                "digest-a",
+                300,
+                3600,
+            ),
+            AlertDeltaDecision::EmitEscalated
+        );
+    }
+
+    #[test]
+    fn burst_gate_and_permanent_4xx_circuit_breaker_suppress_storms() {
+        let mut l = AlertDispatcherLedger::default();
+        assert!(check_and_record_burst_gate(&mut l, "obs|unavail", 1000));
+        assert!(check_and_record_burst_gate(&mut l, "obs|unavail", 1001));
+        assert!(check_and_record_burst_gate(&mut l, "obs|unavail", 1002));
+        assert!(!check_and_record_burst_gate(&mut l, "obs|unavail", 1003));
+        assert_eq!(l.total_burst_suppressed, 1);
+        assert_eq!(l.total_suppressed, 1);
+
+        let (code, detail, permanent) = parse_webhook_error_body(
+            400,
+            r#"{"error":{"code":"WorkflowTriggerIsNotEnabled","message":"trigger 'manual' with state 'Suspended'"}}"#,
+        );
+        assert_eq!(code, "WorkflowTriggerIsNotEnabled");
+        assert!(detail.contains("Suspended"));
+        assert!(permanent);
+
+        let outcome = WebhookDispatchOutcome {
+            ok: false,
+            http_status: Some(400),
+            error_code: Some(code),
+            error_detail: Some(detail),
+            latency_ms: 820,
+            permanent_client_error: true,
+        };
+        let (mode, reason) = record_channel_outcome(&mut l, "teams", &outcome, 2000, "2026-12-11T12:00:00Z");
+        assert_eq!(mode, "open");
+        assert!(reason.contains("WorkflowTriggerIsNotEnabled"));
+        assert!(is_channel_circuit_open(&mut l, "teams", 2100));
+        assert_eq!(l.total_webhook_circuit_skipped, 1);
+    }
+
+    #[test]
+    fn teams_card_includes_content_url_null_and_omits_empty_actions() {
+        let ev = OperationalAlertEvent {
+            source: String::from("obs"),
+            alert_kind: String::from("service_health_outage"),
+            severity: AlertSeverity::Critical,
+            subscription_id: String::from("scope-1"),
+            resource_id: String::from("scope-1/vm-1"),
+            title: String::from("Outage"),
+            summary: String::from("Service degraded"),
+            recommended_guard: None,
+            evidence_digest: String::from("d1"),
+            observed_at: String::from("2026-12-11T12:00:00Z"),
+        };
+        let card = build_teams_adaptive_card_payload("alt99", &ev, "/operations/live?alert=alt99");
+        assert_eq!(card["attachments"][0]["contentUrl"], Value::Null);
+        assert!(card["attachments"][0]["content"].get("actions").is_none());
+    }
+}

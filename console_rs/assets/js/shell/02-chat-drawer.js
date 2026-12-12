@@ -171,6 +171,9 @@
       });
     });
     const triggerNewChat = () => {
+      window.__fdaiPendingPrefillFocus = null;
+      window.__fdaiPendingPrefillText = "";
+      if (typeof setChatFocusIndicator === "function") setChatFocusIndicator(null);
       if (isShellLiveMode()) {
         liveChatActiveId = `conv-${Date.now()}`;
         renderActiveThread(null);
@@ -273,7 +276,12 @@
       if (!text) return;
       input.value = "";
       autoGrowShellInput();
-      appendUserAndAgentTurn(text);
+      const prefillFc = window.__fdaiPendingPrefillFocus || null;
+      const prefillTxt = String(window.__fdaiPendingPrefillText || "").trim();
+      window.__fdaiPendingPrefillFocus = null;
+      window.__fdaiPendingPrefillText = "";
+      const reusePrefillFocus = prefillFc && prefillTxt && (text === prefillTxt || (prefillFc.display_title && text.includes(prefillFc.display_title)));
+      appendUserAndAgentTurn(text, reusePrefillFocus ? { focusContext: prefillFc } : undefined);
     });
     document.getElementById("chatInput")?.addEventListener("input", (ev) => {
       autoGrowShellInput();
@@ -341,13 +349,26 @@
     const t = String(title || "").toLowerCase();
     const id = String(itemId || "").toLowerCase();
     if (p === "rules" || p === "change-policies" || t.includes("t0_opa_eval") || t.includes("*.rego") || t.includes("정책·보안 일괄 점검")) return "policy_evaluation";
+    if (p === "promotion-gates" || p === "trust-routing") return "rule";
     if (t.includes("삭제 감지") || t.includes("resource_deleted")) return "deleted_resource";
     if (p === "hil-queue" || id.startsWith("hil:") || id.startsWith("hil-")) return "hil_approval";
+    if (p === "change-requests" || p === "change-calendar" || id.startsWith("chg-")) return "change_request";
     if (p === "incidents" || id.startsWith("inc:") || id.startsWith("inc-")) return "incident";
     if (p === "code-security" || p === "vulnerability-risk" || id.startsWith("cve-") || id.startsWith("cs-")) return "code_finding";
     if (p === "audit" || p === "trace" || p === "rca" || id.startsWith("audit:") || id.startsWith("audit-")) return "audit_event";
-    if (t.includes("azure-monitor-metrics") || t.includes("관측 소스")) return "observer_source";
-    return "azure_resource";
+    if (p === "reports" || p === "browser-evidence" || p === "conversation-search") return "report";
+    if (p === "capabilities") return "capability";
+    if (p === "agents" || p === "pantheon" || p === "handover" || p === "agent-activity") return "agent";
+    if (p === "skills") return "skill";
+    if (p === "documents" || p === "knowledge" || p === "github" || p === "gitlab" || p === "azure-devops") return "governance_doc";
+    if (p === "workflow-apps" || p === "workflow-builder" || p === "automation-blueprints" || p === "processes" || p === "scheduler-runs" || p === "background-tasks") return "workflow";
+    if (p === "configuration-baselines" || p === "alert-quality" || p === "detection-readiness") return "baseline";
+    if (p === "cost-governance" || p === "llm-cost") return "cost_governance";
+    if (p === "labs" || p === "aks-commerce" || p === "assurance-twin" || p === "forecast-learning" || p === "conversation-assurance" || p === "context-selection-comparisons" || p === "agent-gateway") return "lab_experiment";
+    if (p.startsWith("settings-")) return "setting";
+    if (p === "live" || p === "gpu" || t.includes("azure-monitor-metrics") || t.includes("관측 소스")) return "observer_source";
+    if (p === "ontology" || p === "architecture" || p === "blast-radius" || p === "scope" || id.startsWith("/subscriptions/")) return "azure_resource";
+    return "panel";
   }
 
   function sanitizeClientFocusContext(fc) {
@@ -379,6 +400,7 @@
       host.setAttribute("title", `${focusContext.entity_kind || "context"} · ${focusContext.display_title}`);
     } else if (host.dataset.origLabel) {
       host.textContent = host.dataset.origLabel;
+      host.removeAttribute("title");
       delete host.dataset.origLabel;
     }
   }
@@ -389,6 +411,11 @@
     const busy = document.getElementById("chatBusyControls");
     if (!inner) return;
     const focusContext = sanitizeClientFocusContext(extraOpts && typeof extraOpts.focusContext === "object" ? extraOpts.focusContext : null);
+    if (extraOpts && extraOpts.freshSession && isShellLiveMode()) {
+      liveChatActiveId = `conv-${Date.now()}`;
+      inner.innerHTML = "";
+      syncShellChatUrl();
+    }
     setChatFocusIndicator(focusContext);
     const attachedFiles = stagedFile ? [stagedFile] : [];
     const attachedFileObj = stagedFileObj;
@@ -437,7 +464,9 @@
           mode: chatMode,
           tier: chatTier,
           context: `${activeDomainLabel} / ${currentPanelTitle}`,
-          selectedNode: currentPanelId || "active-scope",
+          selectedNode: (focusContext && focusContext.entity_kind === "azure_resource" && focusContext.entity_id)
+            ? focusContext.entity_id
+            : "active-scope",
           busyMode: busyModeVal,
           attachments: attachedFiles,
           attachmentFile: attachedFileObj,
@@ -505,7 +534,11 @@
           session_id: liveChatActiveId || "active",
           panel_id: currentPanelId,
           domain: activeDomain,
+          selected_node: (focusContext && focusContext.entity_kind === "azure_resource" && focusContext.entity_id)
+            ? focusContext.entity_id
+            : "active-scope",
           context: `${activeDomainLabel} / ${currentPanelTitle}`,
+          focus_context: focusContext || undefined,
           mode: chatMode,
           tier: chatTier,
         }),
@@ -523,10 +556,26 @@
           }
           const answer = res.ok && res.data && (res.data.reply || res.data.answer || res.data.content || res.data.message);
           if (answer) {
-            grounding.innerHTML = `
-              <div class="chat-turn-meta"><strong>Bragi</strong><span class="cs-badge tone-live"><span class="cs-dot"></span>로컬 DB 실측</span></div>
-              <div class="agent-prose"><p>${escapeShellHtml(answer)}</p></div>
-            `;
+            const metaDiv = document.createElement("div");
+            metaDiv.className = "chat-turn-meta";
+            const st = document.createElement("strong");
+            st.textContent = "Bragi";
+            const bdg = document.createElement("span");
+            bdg.className = "cs-badge tone-live";
+            const dot = document.createElement("span");
+            dot.className = "cs-dot";
+            bdg.append(dot, document.createTextNode("로컬 DB 실측"));
+            metaDiv.append(st, bdg);
+            const proseDiv = document.createElement("div");
+            proseDiv.className = "agent-prose";
+            const p = document.createElement("p");
+            if (window.fdaiCodeHighlight && typeof window.fdaiCodeHighlight.renderInlineMarkdown === "function") {
+              window.fdaiCodeHighlight.renderInlineMarkdown(p, String(answer));
+            } else {
+              p.textContent = String(answer);
+            }
+            proseDiv.appendChild(p);
+            grounding.replaceChildren(metaDiv, proseDiv);
           } else {
             const reason = (res.data && (res.data.reason || res.data.error || res.data.detail)) || (res.status ? `HTTP ${res.status}` : "실측 백엔드 미연결");
             grounding.innerHTML = `
@@ -1624,24 +1673,32 @@
         return [pair.slice(0, idx).trim(), pair.slice(idx + 1).trim()];
       });
       const primaryRows = [];
-      const autoTechRows = [...techPairs];
+      const isEmptyTechVal = (v) => {
+        const s = String(v ?? "").trim();
+        return !s || s === "-" || s === "null" || s === "undefined" || s === "N/A";
+      };
+      const autoTechRows = techPairs.filter(([k, v]) => Boolean(String(k || "").trim()) && !isEmptyTechVal(v));
       pairs.forEach(([k, v]) => {
         const isTechKey = /식별자|원본|해시|sha256|시퀀스|키|ID|URI|ARN|ARM/i.test(k);
-        if (isTechKey && !rawTech) autoTechRows.push([k, v]);
-        else primaryRows.push([k, v]);
+        if (isTechKey && !rawTech) {
+          if (!isEmptyTechVal(v)) autoTechRows.push([k, v]);
+        } else primaryRows.push([k, v]);
       });
 
       const gridHtml = primaryRows.length
-        ? `<div class="drawer-kv-grid" data-drawer-block="facts">${primaryRows.map(([k, v]) => `
-            <div class="drawer-kv-cell">
+        ? `<div class="drawer-kv-grid" data-drawer-block="facts">${primaryRows.map(([k, v]) => {
+            const fullCls = String(tD(v) || "").length >= 26 ? " is-full" : "";
+            return `
+            <div class="drawer-kv-cell${fullCls}">
               <dt>${escD(tD(k))}</dt>
               <dd>${escD(tD(v) || "-")}</dd>
-            </div>`).join("")}</div>`
+            </div>`;
+          }).join("")}</div>`
         : "";
 
       const techHtml = autoTechRows.length
         ? `<details class="drawer-tech-details" data-drawer-block="evidence">
-            <summary><span>${escD(tD(`기술 상세 (${autoTechRows.length}개 항목)`))}</span><span class="drawer-tech-hint">${escD(tD("펼쳐서 확인"))}</span></summary>
+            <summary><span>${escD(tD(`추적 참조 ID (${autoTechRows.length}건)`))}</span><span class="drawer-tech-hint">${escD(tD("펼쳐서 확인"))}</span></summary>
             <div class="drawer-tech-list">${autoTechRows.map(([k, v]) => `
               <div class="drawer-tech-row"><span>${escD(tD(k))}</span><code class="cell-mono">${escD(v || "-")}</code></div>`).join("")}
             </div>

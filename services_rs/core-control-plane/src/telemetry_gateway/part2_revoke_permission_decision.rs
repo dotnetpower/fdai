@@ -117,7 +117,8 @@ pub(super) async fn handle_schema_refresh(
                 .into_response();
         }
     };
-    if state.config.envelope.check_arm_scope(&canonical_ws_arm) != ScopeMembership::InsideEnvelope {
+    let eff_env = state.effective_envelope().await;
+    if eff_env.check_arm_scope(&canonical_ws_arm) != ScopeMembership::InsideEnvelope {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({ "error": "workspace_outside_approved_envelope" })),

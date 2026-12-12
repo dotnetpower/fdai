@@ -252,7 +252,112 @@ pub(super) async fn sync_ontology_hot_to_operator_if_configured(
         }
     }
 
+    if persist_shield_ontology_to_pg_if_configured(subscription_id, summary).await {
+        synced_any = true;
+    }
+
     synced_any
+}
+
+async fn persist_shield_ontology_to_pg_if_configured(
+    subscription_id: &str,
+    summary: &SubscriptionOntologyCausalHotSummary,
+) -> bool {
+    let Ok(dsn) = std::env::var("FDAI_DATABASE_URL").or_else(|_| std::env::var("FDAI_STATE_STORE_DSN")) else {
+        return false;
+    };
+    let Ok(cfg) = fdai_http_runtime::pg_adapter::PgConnectionConfig::from_dsn(dsn.trim()) else {
+        return false;
+    };
+    let Ok(mut client) = fdai_http_runtime::pg_adapter::PgWireClient::connect(&cfg).await else {
+        return false;
+    };
+    let now_iso = fdai_http_runtime::format_utc_rfc3339_now();
+    let posture_id = format!("shield:posture:{subscription_id}");
+    let props = json!({
+        "name": format!("Subscription Shield Posture ({subscription_id})"),
+        "subscription_id": subscription_id,
+        "entities_count": summary.entities_count,
+        "entity_kinds": summary.entity_kinds,
+        "causal_edges_count": summary.causal_edges_count,
+        "layers_present": summary.layers_present,
+        "rung3_baseline_risk_x1000": summary.rung3_baseline_risk_x1000,
+        "hot_adjusted_verdict": summary.hot_adjusted_verdict,
+        "hot_awareness_ignited": summary.hot_awareness_ignited,
+        "hot_misrepresentation_blocked": summary.hot_misrepresentation_blocked,
+        "hot_receipt_digest": summary.hot_receipt_digest,
+        "observed_at": now_iso,
+        "execution_authority": false,
+        "self_reward": 0.0,
+    });
+    let pid_q = fdai_http_runtime::pg_adapter::pg_quote_literal(&posture_id);
+    let props_q = fdai_http_runtime::pg_adapter::pg_quote_literal(&props.to_string());
+    let sub_q = fdai_http_runtime::pg_adapter::pg_quote_literal(subscription_id);
+    let sql = format!(
+        "INSERT INTO ontology_resource (id, object_type, properties, created_at, updated_at) \
+         VALUES ({pid_q}, 'SecurityPosture', {props_q}::jsonb, NOW(), NOW()) \
+         ON CONFLICT (id) DO UPDATE SET properties = EXCLUDED.properties, updated_at = NOW(); \
+         INSERT INTO ontology_link (link_type, from_id, to_id, properties) \
+         SELECT 'protects_scope', {pid_q}, r.id, '{{}}'::jsonb \
+         FROM ontology_resource r \
+         WHERE r.object_type = 'Resource' \
+           AND (COALESCE(r.properties->'properties'->>'subscriptionId', '') = {sub_q} OR r.id LIKE 'scope-%') \
+         ORDER BY CASE WHEN COALESCE(r.properties->'properties'->>'subscriptionId', '') = {sub_q} THEN 0 ELSE 1 END, r.updated_at DESC \
+         LIMIT 1 \
+         ON CONFLICT (from_id, link_type, to_id) DO NOTHING;"
+    );
+    let mut ok = client.simple_query(&sql).await.is_ok();
+    for inter in summary.rung3_top_interventions.iter().take(5) {
+        let edge_rec = fdai_http_runtime::pg_adapter::temporal_causal_pg::BitemporalTopologyEdgeRecord {
+            subscription_id: subscription_id.to_string(),
+            source_ref: posture_id.clone(),
+            relation_type: String::from("shield_intervention_targets"),
+            target_ref: inter.target_node.clone(),
+            weight: ((inter.risk_reduction_pct_x100 as f64) / 10_000.0).clamp(0.05, 1.0),
+            unless_inhibitors_json: json!([inter.action_kind]).to_string(),
+            graph_generation: 1,
+            valid_from_iso: now_iso.clone(),
+        };
+        if let Ok(esql) = fdai_http_runtime::pg_adapter::temporal_causal_pg::build_insert_bitemporal_topology_edge_sql(&edge_rec) {
+            if client.simple_query(&esql).await.is_ok() {
+                ok = true;
+            }
+        }
+    }
+    if summary.hot_awareness_ignited || summary.rung3_baseline_risk_x1000 >= 500 {
+        let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
+            Some(&mut client),
+            crate::operational_alert_dispatcher::OperationalAlertEvent {
+                source: String::from("subscription_shield_gateway"),
+                alert_kind: String::from("shield_attack_path"),
+                severity: if summary.rung3_baseline_risk_x1000 >= 800 || summary.hot_misrepresentation_blocked {
+                    crate::operational_alert_dispatcher::AlertSeverity::Critical
+                } else {
+                    crate::operational_alert_dispatcher::AlertSeverity::High
+                },
+                subscription_id: subscription_id.to_string(),
+                resource_id: posture_id,
+                title: format!(
+                    "Subscription Shield Risk ({:.1}% baseline, {} entities)",
+                    (summary.rung3_baseline_risk_x1000 as f64) / 10.0,
+                    summary.entities_count
+                ),
+                summary: format!(
+                    "verdict={} layers={:?} hot_ignited={} misrep_blocked={}",
+                    summary.hot_adjusted_verdict,
+                    summary.layers_present,
+                    summary.hot_awareness_ignited,
+                    summary.hot_misrepresentation_blocked
+                ),
+                recommended_guard: summary.rung3_top_interventions.first().map(|i| i.action_kind.clone()),
+                evidence_digest: summary.hot_receipt_digest.clone(),
+                observed_at: now_iso,
+            },
+        )
+        .await;
+    }
+    let _ = client.terminate().await;
+    ok
 }
 
 #[cfg(test)]

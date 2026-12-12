@@ -867,7 +867,7 @@
           <div class="adv-rail-ring-row" role="list" aria-label="Well-Architected 6대 영역 원형 점수">${pillarRings.join("")}</div>
           <div class="adv-rail-qw-list">
             ${qw.length ? qw.map((r) => `
-              <button type="button" class="adv-rail-qw-item" data-adv-open="${esc(r.id)}">
+              <button type="button" class="adv-rail-qw-item" data-adv-open="${esc(r.id)}" data-action-surface="sidebar">
                 <span class="adv-rail-qw-title">${esc(r.title_ko)}</span>
                 <span class="adv-rail-qw-meta">
                   <span>${esc(r.pillar_label_ko)} · ${r.active_count}/${r.total_evaluated}</span>

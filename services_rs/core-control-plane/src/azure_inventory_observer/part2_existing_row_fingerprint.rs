@@ -72,7 +72,9 @@ impl AzureInventoryObserverState {
 
         let mut any_sub_succeeded = false;
         let mut last_rg_err: Option<String> = None;
+        let mut failed_subscriptions: Vec<String> = Vec::new();
         for sub_id in &subscriptions {
+            let mut sub_failed = false;
             let rg_url = format!(
                 "{arm_base}/subscriptions/{sub_id}/resourcegroups?api-version=2021-04-01"
             );
@@ -84,6 +86,7 @@ impl AzureInventoryObserverState {
                 }
                 Err(err) => {
                     rgs_complete = false;
+                    sub_failed = true;
                     last_rg_err = Some(err);
                 }
             }
@@ -98,8 +101,20 @@ impl AzureInventoryObserverState {
                 }
                 Err(_) => {
                     res_complete = false;
+                    sub_failed = true;
                 }
             }
+            if sub_failed {
+                failed_subscriptions.push(scope_prefix_for_subscription(sub_id));
+            }
+        }
+        if !failed_subscriptions.is_empty() && any_sub_succeeded {
+            eprintln!(
+                "[azure-inventory-observer] arm-fast partial failure on {}/{} subscriptions: {:?}",
+                failed_subscriptions.len(),
+                subscriptions.len(),
+                failed_subscriptions
+            );
         }
         if !any_sub_succeeded {
             if let Some(err) = last_rg_err {
@@ -159,13 +174,21 @@ impl AzureInventoryObserverState {
             },
         };
 
+        let recent_changes = query_arg_paginated(
+            &arm_base,
+            token,
+            &subscriptions,
+            RESOURCE_CHANGES_DELTA_KQL,
+        )
+        .await
+        .ok();
         let mut all_rows =
             Vec::with_capacity(containers.rows.len() + resources.rows.len() + role_assignments.rows.len());
         all_rows.extend(containers.rows);
         all_rows.extend(resources.rows);
         all_rows.extend(role_assignments.rows);
 
-        persist_observed_rows(
+        let mut report = persist_observed_rows(
             &self.config,
             SyncLane::ArgDeep,
             &subscriptions,
@@ -181,7 +204,27 @@ impl AzureInventoryObserverState {
             },
             seed,
         )
-        .await
+        .await?;
+        if let (Some(delta), Some(dsn)) = (recent_changes, self.config.database_url.as_deref()) {
+            if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
+                let now_iso = format_utc_rfc3339_now();
+                let arg_changed = super::delta_changes::persist_arg_delta_changes(
+                    &pg_cfg,
+                    &delta.rows,
+                    report.cycle_seq,
+                    &now_iso,
+                )
+                .await;
+                for rid in arg_changed {
+                    if report.changed_resource_ids.len() < 64
+                        && !report.changed_resource_ids.contains(&rid)
+                    {
+                        report.changed_resource_ids.push(rid);
+                    }
+                }
+            }
+        }
+        Ok(report)
     }
 }
 
@@ -472,6 +515,49 @@ pub(super) async fn persist_observed_rows(
                     &now_iso,
                     &run_rev,
                 ));
+                if matches!(
+                    rec.neutral_type.as_str(),
+                    "compute.vm" | "compute.vm-scale-set" | "postgresql-server" | "kubernetes-cluster"
+                    | "app-service" | "database.sql" | "network.application-gateway"
+                ) {
+                    let st_low = rec
+                        .envelope_json
+                        .pointer("/properties/state")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_ascii_lowercase();
+                    if matches!(st_low.as_str(), "failed" | "degraded" | "unhealthy" | "stopped" | "error") {
+                        let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
+                            Some(&mut client),
+                            crate::operational_alert_dispatcher::OperationalAlertEvent {
+                                source: String::from("azure_inventory_observer"),
+                                alert_kind: String::from("resource_state_degraded"),
+                                severity: if st_low == "failed" || st_low == "unhealthy" {
+                                    crate::operational_alert_dispatcher::AlertSeverity::High
+                                } else {
+                                    crate::operational_alert_dispatcher::AlertSeverity::Medium
+                                },
+                                subscription_id: rec.scope_prefix.clone(),
+                                resource_id: rec.neutral_id.clone(),
+                                title: format!("Resource {} entered '{}' state", rec.neutral_type, st_low),
+                                summary: format!("30s inventory sync observed {} in state '{}'", rec.neutral_id, st_low),
+                                recommended_guard: Some(String::from("azure_health_probe_and_availability_alert")),
+                                evidence_digest: format!("inv-state:{}:{}", &sha256_hex(rec.neutral_id.as_bytes())[..12], st_low),
+                                observed_at: now_iso.clone(),
+                            },
+                        )
+                        .await;
+                    } else if matches!(st_low.as_str(), "running" | "succeeded" | "available" | "online") {
+                        let _ = crate::operational_alert_dispatcher::resolve_operational_alert(
+                            Some(&mut client),
+                            "azure_inventory_observer",
+                            "resource_state_degraded",
+                            &rec.neutral_id,
+                        )
+                        .await;
+                    }
+                }
             }
 
             // Cold-start safe catalog metadata: fall back to resource metadata or NULL pair
@@ -583,6 +669,25 @@ pub(super) async fn persist_observed_rows(
                         .next()
                         .filter(|s| !s.is_empty())
                         .unwrap_or("default");
+                    let src_env = projected_by_id.get(&link.from_id).map(|r| &r.envelope_json);
+                    let dst_env = projected_by_id.get(&link.to_id).map(|r| &r.envelope_json);
+                    let mut inh_set: BTreeSet<String> = BTreeSet::new();
+                    if let Some(env) = src_env {
+                        for g in extract_observed_unless_inhibitors(env) {
+                            inh_set.insert(g);
+                        }
+                    }
+                    if let Some(env) = dst_env {
+                        for g in extract_observed_unless_inhibitors(env) {
+                            inh_set.insert(g);
+                        }
+                    }
+                    let inh_vec: Vec<String> = inh_set.into_iter().collect();
+                    let inh_json = serde_json::to_string(&inh_vec).unwrap_or_else(|_| String::from("[]"));
+                    let valid_from_iso = src_env
+                        .map(|e| extract_effective_valid_from_iso(e, &now_iso))
+                        .unwrap_or_else(|| now_iso.clone());
+                    let bitemp_gen = i64::try_from(seed.cycle_seq.saturating_add(1).max(1)).unwrap_or(1);
                     if let Ok(bitemp_sql) = build_insert_bitemporal_topology_edge_sql(
                         &BitemporalTopologyEdgeRecord {
                             subscription_id: sub_scope.to_string(),
@@ -590,9 +695,9 @@ pub(super) async fn persist_observed_rows(
                             relation_type: link.link_type.clone(),
                             target_ref: link.to_id.clone(),
                             weight: 1.0,
-                            unless_inhibitors_json: String::from("[]"),
-                            graph_generation: 1,
-                            valid_from_iso: now_iso.clone(),
+                            unless_inhibitors_json: inh_json,
+                            graph_generation: bitemp_gen,
+                            valid_from_iso,
                         },
                     ) {
                         client.simple_query("SAVEPOINT bitemp_edge").await?;
@@ -835,6 +940,49 @@ pub(super) async fn persist_observed_rows(
 
     let _ = client.terminate().await;
 
+    // P2: Distill first-class dynamic `Change` objects + `change_targets_resource` links (bounded <= 32)
+    let mut changed_resource_ids: Vec<String> = Vec::new();
+    for rec in to_insert.iter().chain(to_update.iter()).take(64) {
+        changed_resource_ids.push(rec.neutral_id.clone());
+    }
+    for (del_id, _, _) in to_delete.iter().take(64_usize.saturating_sub(changed_resource_ids.len())) {
+        changed_resource_ids.push(del_id.clone());
+    }
+    if !changed_resource_ids.is_empty() {
+        if let Ok(mut chg_client) = PgWireClient::connect(&pg_cfg).await {
+            for (idx, rid) in changed_resource_ids.iter().take(32).enumerate() {
+                let chg_id = format!("change:inv:{next_seq}:{idx}:{}", &sha256_hex(rid.as_bytes())[..12]);
+                let chg_props = json!({
+                    "name": format!("Inventory delta cycle {next_seq}"),
+                    "type": "inventory.delta",
+                    "target_resource_id": rid,
+                    "lane": lane.as_str(),
+                    "effective_at": now_iso,
+                    "source": OBSERVER_SOURCE_IDENTITY,
+                });
+                let chg_id_lit = pg_quote_literal(&chg_id);
+                let chg_props_lit = pg_quote_literal(&chg_props.to_string());
+                let rid_lit = pg_quote_literal(rid);
+                // HOLE-1 guard: insert Change + change_targets_resource ONLY when target resource exists
+                // in ontology_resource so tombstoned/deleted resources never create dangling links.
+                let ins_chg_and_lnk = format!(
+                    "INSERT INTO ontology_resource (id, object_type, properties, created_at, updated_at) \
+                     SELECT {chg_id_lit}, 'Change', {chg_props_lit}::jsonb, NOW(), NOW() \
+                     WHERE EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = {rid_lit}) \
+                     ON CONFLICT (id) DO NOTHING; \
+                     INSERT INTO ontology_link (link_type, from_id, to_id, properties) \
+                     SELECT 'change_targets_resource', {chg_id_lit}, r.id, '{{}}'::jsonb \
+                     FROM ontology_resource r \
+                     WHERE r.id = {rid_lit} \
+                       AND EXISTS (SELECT 1 FROM ontology_resource c WHERE c.id = {chg_id_lit}) \
+                     ON CONFLICT (from_id, link_type, to_id) DO NOTHING;"
+                );
+                let _ = chg_client.simple_query(&ins_chg_and_lnk).await;
+            }
+            let _ = chg_client.terminate().await;
+        }
+    }
+
     Ok(SyncCycleReport {
         cycle_seq: next_seq,
         duration_ms,
@@ -851,6 +999,7 @@ pub(super) async fn persist_observed_rows(
         db_resource_groups_total,
         lanes,
         recent_cycles,
+        changed_resource_ids,
     })
 }
 

@@ -254,6 +254,26 @@ pub(super) async fn forseti_evaluate_with_opa(
                 pg_quote_literal(now_iso),
             );
             let _ = client.simple_query(&ins_sql).await;
+            let alert_sev = crate::operational_alert_dispatcher::AlertSeverity::parse_lossy(&rule.severity);
+            if alert_sev >= crate::operational_alert_dispatcher::AlertSeverity::High {
+                let sub_scope = proj.resource_ref.split('/').next().unwrap_or("scope-opa").to_string();
+                let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
+                    Some(&mut client),
+                    crate::operational_alert_dispatcher::OperationalAlertEvent {
+                        source: String::from("pantheon_forseti_opa"),
+                        alert_kind: String::from("forseti_opa_violation"),
+                        severity: alert_sev,
+                        subscription_id: sub_scope,
+                        resource_id: proj.resource_ref.clone(),
+                        title: format!("Forseti T0 OPA Violation: {}", rule.title),
+                        summary: observation.clone(),
+                        recommended_guard: Some(rule.rule_id.clone()),
+                        evidence_digest: format!("opa:{}:{}", rule.rule_id, proj.resource_name),
+                        observed_at: now_iso.to_string(),
+                    },
+                )
+                .await;
+            }
             verdict_events.push(VerdictEvent {
                 action_kind: String::from("control_loop.t0_evaluate"),
                 tier: String::from("t0"),

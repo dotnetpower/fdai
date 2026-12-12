@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) async fn api_operations_incident_intervention(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -85,7 +84,9 @@ pub(super) async fn api_operations_incident_intervention(
         "action": action,
         "reason": reason
     });
-    if let (Some(key), Value::Object(ref mut map)) = (req.idempotency_key.as_deref(), &mut payload_body) {
+    if let (Some(key), Value::Object(ref mut map)) =
+        (req.idempotency_key.as_deref(), &mut payload_body)
+    {
         map.insert("idempotency_key".to_string(), json!(key.trim()));
     }
     let up = state
@@ -620,7 +621,10 @@ pub(super) async fn api_operations_detection_readiness(
     )
 }
 
-pub(super) async fn api_operations_gpu(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_operations_gpu(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let auth = auth_header_str(&headers);
     let db_fut = async {
         if state.db.is_configured() {
@@ -686,36 +690,77 @@ pub(super) async fn api_code_security_source_context(
     Query(query): Query<SourceContextQuery>,
 ) -> Response {
     static SOURCE_REQUESTS: OnceLock<Semaphore> = OnceLock::new();
-    let unavailable = |status, reason: &str| json_no_store_response(status, json!({
-        "measurement_status": "not-measured", "reason": reason, "execution_authority": false
-    }));
-    let Ok(_permit) = SOURCE_REQUESTS.get_or_init(|| Semaphore::new(4)).try_acquire() else {
-        return unavailable(StatusCode::TOO_MANY_REQUESTS, "source_request_capacity_exceeded");
+    let unavailable = |status, reason: &str| {
+        json_no_store_response(
+            status,
+            json!({
+                "measurement_status": "not-measured", "reason": reason, "execution_authority": false
+            }),
+        )
+    };
+    let Ok(_permit) = SOURCE_REQUESTS
+        .get_or_init(|| Semaphore::new(4))
+        .try_acquire()
+    else {
+        return unavailable(
+            StatusCode::TOO_MANY_REQUESTS,
+            "source_request_capacity_exceeded",
+        );
     };
     if !state.db.is_configured() {
-        return unavailable(StatusCode::SERVICE_UNAVAILABLE, "source_database_unavailable");
+        return unavailable(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "source_database_unavailable",
+        );
     }
     let payload = ops_repo::fetch_security_with_root(&state.db, &state.workspace_root).await;
     if payload.get("measurement_status").and_then(Value::as_str) != Some("measured") {
-        return unavailable(StatusCode::SERVICE_UNAVAILABLE, "source_findings_unavailable");
+        return unavailable(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "source_findings_unavailable",
+        );
     }
-    let Some(issue) = payload.get("code_security_issues").and_then(Value::as_array)
-        .and_then(|issues| issues.iter().find(|it| it.get("issue_id").and_then(Value::as_str) == Some(&issue_id))) else {
+    let Some(issue) = payload
+        .get("code_security_issues")
+        .and_then(Value::as_array)
+        .and_then(|issues| {
+            issues
+                .iter()
+                .find(|it| it.get("issue_id").and_then(Value::as_str) == Some(&issue_id))
+        })
+    else {
         return unavailable(StatusCode::NOT_FOUND, "source_issue_not_found");
     };
     let repos = cs_ent::list_repositories(&state.db).await;
-    let root = repos.iter().find(|repo| repo.get("repo_id") == issue.get("repo"))
-        .and_then(|repo| repo.get("local_path")).and_then(Value::as_str).filter(|path| !path.is_empty());
+    let root = repos
+        .iter()
+        .find(|repo| repo.get("repo_id") == issue.get("repo"))
+        .and_then(|repo| repo.get("local_path"))
+        .and_then(Value::as_str)
+        .filter(|path| !path.is_empty());
     let result = if let Some(root) = root {
         crate::code_security_source::read_source_context(
-            std::path::Path::new(root), issue, query.step, query.line, query.radius.unwrap_or(12),
-        ).await
+            std::path::Path::new(root),
+            issue,
+            query.step,
+            query.line,
+            query.radius.unwrap_or(12),
+        )
+        .await
     } else {
         let workspace = state.workspace_root.clone();
         let issue = issue.clone();
-        tokio::task::spawn_blocking(move || crate::code_security_snapshot::read_retained_snapshot(
-            &workspace, &issue, query.step, query.line, query.radius.unwrap_or(12),
-        )).await.unwrap_or_else(|_| Err("source_snapshot_read_task_failed".into()))
+        tokio::task::spawn_blocking(move || {
+            crate::code_security_snapshot::read_retained_snapshot(
+                &workspace,
+                &issue,
+                query.step,
+                query.line,
+                query.radius.unwrap_or(12),
+            )
+        })
+        .await
+        .unwrap_or_else(|_| Err("source_snapshot_read_task_failed".into()))
     };
     match result {
         Ok(context) => json_no_store_response(StatusCode::OK, json!({"data": context})),
@@ -735,7 +780,32 @@ pub(super) async fn api_operations_security(
     let findings_path = with_optional_query("/findings", &uri);
     let db_fut = async {
         if state.db.is_configured() {
-            Some(ops_repo::fetch_security_with_root(&state.db, &state.workspace_root).await)
+            static OPS_SECURITY_DB_CACHE: std::sync::OnceLock<
+                crate::perf_http::SingleflightTtlCache<u64, Value>,
+            > = std::sync::OnceLock::new();
+            let cache = OPS_SECURITY_DB_CACHE.get_or_init(|| {
+                crate::perf_http::SingleflightTtlCache::new(
+                    std::time::Duration::from_secs(15),
+                    8,
+                )
+            });
+            let db_scope = state.db.cache_scope_key();
+            let db = state.db.clone();
+            let ws_root = state.workspace_root.clone();
+            let val = match cache
+                .get_or_try_load(db_scope, false, || async move {
+                    let v = ops_repo::fetch_security_with_root(&db, &ws_root).await;
+                    if v.get("measurement_status").and_then(Value::as_str) == Some("measured") {
+                        Ok(v)
+                    } else {
+                        Err(v)
+                    }
+                })
+                .await
+            {
+                Ok(v) | Err(v) => v,
+            };
+            Some(val)
         } else {
             None
         }
@@ -778,10 +848,16 @@ pub(super) struct SbomQueryParams {
 /// Enforces operator authentication / CSRF-safe write identity on all 5 Code Security mutation routes.
 /// Accepts either `Authorization: Bearer <token>` or loopback Console AJAX header
 /// (`x-fdai-operator` + `x-requested-with: XMLHttpRequest`) and derives the authoritative actor ID.
-pub(super) fn enforce_code_security_write_auth(headers: &HeaderMap, state: &AppState) -> Result<String, Response> {
+pub(super) fn enforce_code_security_write_auth(
+    headers: &HeaderMap,
+    state: &AppState,
+) -> Result<String, Response> {
     if let Some(auth) = auth_header_str(headers) {
         let trimmed = auth.trim();
-        if let Some(tok) = trimmed.strip_prefix("Bearer ").or_else(|| trimmed.strip_prefix("bearer ")) {
+        if let Some(tok) = trimmed
+            .strip_prefix("Bearer ")
+            .or_else(|| trimmed.strip_prefix("bearer "))
+        {
             let clean_tok = tok.trim();
             if clean_tok.len() >= 8 && !clean_tok.chars().any(char::is_control) {
                 let explicit_op = headers
@@ -792,7 +868,8 @@ pub(super) fn enforce_code_security_write_auth(headers: &HeaderMap, state: &AppS
                 if let Some(op) = explicit_op {
                     return Ok(op.to_string());
                 }
-                let hash = fdai_domain_core::code_security_enterprise::sha256_hex(clean_tok.as_bytes());
+                let hash =
+                    fdai_domain_core::code_security_enterprise::sha256_hex(clean_tok.as_bytes());
                 return Ok(format!("bearer-{}", &hash[..12]));
             }
         }
@@ -818,7 +895,10 @@ pub(super) fn enforce_code_security_write_auth(headers: &HeaderMap, state: &AppS
         .unwrap_or(true);
 
     if let Some(op) = op_hdr {
-        if xrw && same_origin_ok && (!state.db.is_configured() || state.db.settings_mutations_allowed()) {
+        if xrw
+            && same_origin_ok
+            && (!state.db.is_configured() || state.db.settings_mutations_allowed())
+        {
             return Ok(op.to_string());
         }
     }
@@ -1344,7 +1424,10 @@ pub(super) async fn api_cs_adjudicate_issue(
             )
         }
         Err(err) => {
-            let status = if err.starts_with("db_") || err.starts_with("non_loopback") || err.starts_with("pg_") {
+            let status = if err.starts_with("db_")
+                || err.starts_with("non_loopback")
+                || err.starts_with("pg_")
+            {
                 StatusCode::SERVICE_UNAVAILABLE
             } else {
                 StatusCode::BAD_REQUEST
@@ -1374,7 +1457,8 @@ pub(super) async fn api_cs_remediation_pack(
         Err(resp) => return resp,
     };
     req.actor_oid = Some(verified_actor);
-    match cs_ent::generate_remediation_pack(&state.db, &state.workspace_root, &group_id, &req).await {
+    match cs_ent::generate_remediation_pack(&state.db, &state.workspace_root, &group_id, &req).await
+    {
         Ok((code, val)) => {
             let status = if code == 403 {
                 StatusCode::FORBIDDEN
@@ -1394,7 +1478,10 @@ pub(super) async fn api_cs_remediation_pack(
             )
         }
         Err(err) => {
-            let status = if err.starts_with("db_") || err.starts_with("non_loopback") || err.starts_with("pg_") {
+            let status = if err.starts_with("db_")
+                || err.starts_with("non_loopback")
+                || err.starts_with("pg_")
+            {
                 StatusCode::SERVICE_UNAVAILABLE
             } else {
                 StatusCode::BAD_REQUEST
@@ -1482,7 +1569,10 @@ pub(super) async fn api_cs_update_policy(
     }
 }
 
-pub(super) async fn api_operations_baselines(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_operations_baselines(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let auth = auth_header_str(&headers);
     let db_fut = async {
         if state.db.is_configured() {
@@ -1518,9 +1608,7 @@ pub(super) async fn api_operations_conversation_delivery(
         }
     };
     let (up, db_fallback) = tokio::join!(
-        state
-            .upstream
-            .get_json("/notifications/deliveries", auth),
+        state.upstream.get_json("/notifications/deliveries", auth),
         db_fut,
     );
     single_upstream_response(
@@ -1535,7 +1623,10 @@ pub(super) async fn api_operations_conversation_delivery(
     )
 }
 
-pub(super) async fn api_operations_automation(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_operations_automation(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let auth = auth_header_str(&headers);
     let db_fut = async {
         if state.db.is_configured() {
@@ -1613,9 +1704,7 @@ pub(super) async fn api_operations_automation_blueprints(
         }
     };
     let (up, db_fallback) = tokio::join!(
-        state
-            .upstream
-            .get_json("/automation/blueprints", auth),
+        state.upstream.get_json("/automation/blueprints", auth),
         db_fut,
     );
     single_upstream_response(
@@ -1628,7 +1717,10 @@ pub(super) async fn api_operations_automation_blueprints(
     )
 }
 
-pub(super) async fn api_operations_processes(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_operations_processes(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let auth = auth_header_str(&headers);
     let db_fut = async {
         if state.db.is_configured() {

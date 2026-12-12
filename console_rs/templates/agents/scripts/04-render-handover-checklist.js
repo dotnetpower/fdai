@@ -7,12 +7,83 @@
         AGENTS.forEach((a) => {
           const opt = document.createElement("option");
           opt.value = a.name;
-          const primLabel = (!liveMode || a.stewardMeasured) ? a.primary : "미측정";
-          opt.textContent = `${a.name} · ${a.shortRole} (주: ${primLabel})`;
+          const primLabel = (!liveMode || a.stewardMeasured)
+            ? (a.name === "Loki" || a.isAutonomousOnly ? "자율 예외" : (isPrimaryUnassignedAgent(a) ? "미배정" : a.primary))
+            : "미측정";
+          opt.textContent = `${a.name} · ${a.shortRole} (${primLabel})`;
           optFrag.appendChild(opt);
         });
         targetSel.replaceChildren(optFrag);
         targetSel.value = hoState.target;
+      }
+
+      // Practical summary box: core domain, authority tier, 7d live audit activity, steward/escalation, and recent issues
+      const summaryBox = document.getElementById("hoAgentSummaryBox");
+      if (summaryBox) {
+        const ta = AGENT_MAP[hoState.target];
+        const sumFrag = document.createDocumentFragment();
+        if (ta) {
+          if (liveMode && !Array.isArray(ta.liveRecentItems) && typeof fetchAgentRecentEvents === "function") {
+            fetchAgentRecentEvents(ta.name);
+          }
+          const isLoki = ta.name === "Loki" || Boolean(ta.isAutonomousOnly);
+          const primMissing = !isLoki && (!ta.primary || Boolean(ta.isPlaceholderSteward) || String(ta.primary).startsWith("미지정") || ta.primary === "미측정");
+          const bkpMissing = !isLoki && (!ta.backup || ta.backup === "미지정" || ta.backup === "미측정");
+          const auth = typeof getAgentAuthoritySummary === "function"
+            ? getAgentAuthoritySummary(ta)
+            : { label: ta.authority || "읽기 전용", tone: "live", desc: ta.separation || "" };
+          const ownsKoList = Array.isArray(ta.owns) && ta.owns.length > 0
+            ? ta.owns.map((o) => H.objectType(o)).join(" · ")
+            : ta.branchLabel;
+          const ev7d = typeof ta.liveEventCount7d === "number" ? ta.liveEventCount7d : null;
+          const evAll = typeof ta.liveEventCount === "number" ? ta.liveEventCount : null;
+          const activityText = ev7d != null
+            ? `${ev7d.toLocaleString()}건${evAll != null && evAll > ev7d ? ` (누적 ${evAll.toLocaleString()}건)` : ""}${ta.observed && ta.since && ta.since !== "-" ? ` · 최근 ${ta.since}` : ""}`
+            : (evAll != null
+                ? `${evAll.toLocaleString()}건 (누적)${ta.observed && ta.since && ta.since !== "-" ? ` · 최근 ${ta.since}` : ""}`
+                : (liveMode ? "실측 집계 조회 중" : "Sample 표본"));
+          const primTxt = !measured ? "미측정" : (isLoki ? "자율 운영 예외" : (primMissing ? "미배정" : ta.primary));
+          const bkpTxt = !measured ? "미측정" : (isLoki ? "플랫폼 관리자" : (bkpMissing ? "미배정" : ta.backup));
+          const slaTxt = !measured ? "미측정" : (ta.sla || "15분 내 2차 호출");
+          const escPath = isLoki
+            ? `담당자 승인 후 진행 → 플랫폼 관리자 (${slaTxt})`
+            : `${primMissing ? "주 담당자 미배정" : primTxt} → ${bkpMissing ? "백업 미배정" : bkpTxt} → 플랫폼 관리자 (${slaTxt})`;
+          const recentIssueTxt = !ta.observed
+            ? (liveMode ? "최근 활동 이력 조회 중" : (ta.incidentLabel || "표본 기준 대기"))
+            : (Array.isArray(ta.liveRecentItems) && ta.liveRecentItems.length > 0
+                ? ta.liveRecentItems.slice(0, 2).map((r) => {
+                    const c = H.composeIncidentCopy({
+                      agent: ta.name, actor: r.actor || ta.name, action_kind: r.action_kind || "",
+                      target_resource_name: r.target_resource_name || "", rule_id: r.rule_id || "", severity: r.severity || ""
+                    });
+                    return c.headline;
+                  }).join(" · ")
+                : (ta.incidentLabel || ta.work || "최근 특이 이슈 없음"));
+
+          sumFrag.appendChild(createSummaryCallout(
+            `${ta.name}(${ta.shortRole}) · ${ta.branchLabel} 소속. ${auth.desc || ta.separation}`
+          ));
+          sumFrag.appendChild(createKvGridEl([
+            ["주요 담당 영역", ownsKoList],
+            ["권한 등급", createBadgeEl(auth.tone, auth.label)],
+            ["최근 7일 운영 활동", activityText],
+            ["주 / 백업 담당자", (primMissing || bkpMissing) && measured
+              ? createBadgeEl("sre", `주 ${primTxt} · 백업 ${bkpTxt}`)
+              : `주 ${primTxt} · 백업 ${bkpTxt}`],
+            ["비상 연락 경로", escPath],
+            ["최근 주요 활동", recentIssueTxt]
+          ]));
+
+          const primEditBtn = document.getElementById("hoPrimaryEditBtn");
+          const saveBtn = document.getElementById("hoSaveBtn");
+          if (primEditBtn) {
+            const needsAssign = measured && (primMissing || bkpMissing);
+            primEditBtn.textContent = needsAssign ? "담당자 지정 · 편집" : "담당자 매핑 편집";
+            primEditBtn.classList.toggle("cs-btn-accent", needsAssign);
+            if (saveBtn) saveBtn.classList.toggle("cs-btn-accent", !needsAssign);
+          }
+        }
+        summaryBox.replaceChildren(sumFrag);
       }
 
       // Context box showing real coverage.findings or Loki autonomous exception for the selected agent
@@ -34,32 +105,44 @@
               onClick: (ev) => { probePanelEndpoint("handover", { force: true }); flashButtonFeedback(ev.currentTarget, "재조회 중...", 1200); }
             }));
           }
-        } else if (agFindings.length > 0 || (targetAgent && !targetAgent.backup)) {
+        } else if (Boolean(hoState.overrides && hoState.overrides[hoState.target]) && targetAgent && !isPrimaryUnassignedAgent(targetAgent) && Boolean(targetAgent.backup)) {
+          frag.appendChild(createEl("strong", { text: `${hoState.target} 2인 담당 체계 충족 (임시 변경안)` }));
+          frag.appendChild(createEl("span", { text: "주·백업 2인 배정 변경안이 작성되었습니다. 상단 '변경안 복사'로 운영 설정에 반영하세요." }));
+        } else if (isPrimaryUnassignedAgent(targetAgent) || agFindings.some((f) => f && f.severity !== "info") || (targetAgent && !targetAgent.backup)) {
           const FINDING_KO = {
-            backup_missing: "백업 담당자 미지정: 1명 부재 시 대응 공백 위험",
-            bus_factor_one: "단독 담당 위험(1인 집중): 최소 2인 담당 체계 권장",
-            duty_derived: "버전 1 순서 기준으로 주·백업 책임이 자동 유도되었습니다"
+            backup_missing: "백업 담당자 미배정: 1명 부재 시 대응 공백 위험",
+            bus_factor_one: "단독 담당 위험(1인 집중): 주·백업 2인 담당 체계 권장",
+            over_assigned: "단일 담당자에게 과다 배정됨: 담당 분산을 권장합니다",
+            autonomous_no_steward: "자율 운영 예외: 실행 시 담당자 승인 및 플랫폼 관리자 알림 적용"
           };
-          frag.appendChild(createEl("strong", { text: `${hoState.target} 담당 체계 보완 권장 (${Math.max(1, agFindings.length)}건)` }));
-          if (agFindings.length > 0) {
-            agFindings.slice(0, 3).forEach((f) => {
-              const msg = FINDING_KO[f.code] || f.message || f.code || "점검 항목";
-              frag.appendChild(createEl("span", { text: `· ${msg}` }));
+          const primMissingTarget = isPrimaryUnassignedAgent(targetAgent);
+          const warnItems = agFindings.filter((f) => f && f.severity !== "info" && f.code !== "duty_derived");
+          const lines = [];
+          if (primMissingTarget) {
+            lines.push("주 담당자 미배정: 초기 기본값 상태이므로 실 담당자 지정이 필요합니다.");
+            lines.push("백업 담당자 미배정: 부재 시 대응 공백 방지를 위해 2인 체계를 권장합니다.");
+          } else if (warnItems.length > 0) {
+            warnItems.slice(0, 3).forEach((f) => {
+              lines.push(FINDING_KO[f.code] || "담당자 구성 보완이 필요한 항목입니다.");
             });
           } else {
-            frag.appendChild(createEl("span", { text: "· 백업 담당자가 아직 지정되지 않았습니다." }));
+            lines.push("백업 담당자가 아직 지정되지 않았습니다.");
           }
-          if (targetAgent && !targetAgent.backup) {
+          frag.appendChild(createEl("strong", { text: `${hoState.target} 담당 체계 보완 권장 (${lines.length}건)` }));
+          lines.forEach((msg) => {
+            frag.appendChild(createEl("span", { text: `· ${msg}` }));
+          });
+          if (targetAgent && (primMissingTarget || !targetAgent.backup)) {
             frag.appendChild(createEl("button", {
               type: "button", className: "cs-btn cs-btn-sm cs-btn-accent",
               style: "justify-self:start;margin-top:4px",
-              text: "지금 백업 담당자 지정 →",
+              text: primMissingTarget ? "지금 주 · 백업 담당자 지정 →" : "지금 백업 담당자 지정 →",
               onClick: () => openHandoverEditFor(hoState.target)
             }));
           }
         } else {
-          frag.appendChild(createEl("strong", { text: `${hoState.target} 커버리지 양호` }));
-          frag.appendChild(createEl("span", { text: "보고된 단독 담당 위험 또는 커버리지 경고가 없습니다." }));
+          frag.appendChild(createEl("strong", { text: `${hoState.target} 담당 체계 양호` }));
+          frag.appendChild(createEl("span", { text: "보고된 단독 담당 위험 또는 배정 경고가 없습니다." }));
         }
         findBox.replaceChildren(frag);
       }
@@ -78,8 +161,8 @@
 
       if (!measured || total === 0) {
         if (badge) setBadgeTextSafe(badge, "neutral", "미측정");
-        if (meta) meta.textContent = `${hoState.target} · 프로젝션 미측정`;
-        if (pctEl) pctEl.textContent = "—";
+        if (meta) meta.textContent = `${hoState.target} · 담당자 현황 미측정`;
+        if (pctEl) pctEl.textContent = "-";
         if (fill) fill.style.width = "0%";
         if (saved) saved.textContent = "마지막 기록: 미측정";
         if (memo && document.activeElement !== memo) memo.value = hoState.memos[hoState.target] || "";
@@ -87,7 +170,7 @@
           ul.replaceChildren(createEl("li", {
             className: "ag-check-item",
             style: "justify-content:center;color:var(--cs-text-soft);font-size:12.5px"
-          }, createEl("span", { text: "수집된 인수인계 프로젝션 데이터가 없습니다 (미측정)." })));
+          }, createEl("span", { text: "수집된 담당자 · 인수인계 데이터가 없습니다 (미측정)." })));
         }
         return;
       }
@@ -99,7 +182,7 @@
       if (meta) meta.textContent = `${hoState.target} · ${revLabel} · ${doneCount === total ? "인계 준비 완료" : "검토 진행 중"}`;
       if (pctEl) pctEl.textContent = `${pct}%`;
       if (fill) fill.style.width = `${pct}%`;
-      if (saved) saved.textContent = `마지막 기록: ${hoState.lastSaved || "—"} (${revLabel})`;
+      if (saved) saved.textContent = `마지막 기록: ${hoState.lastSaved || "-"} (${revLabel})`;
       if (memo && document.activeElement !== memo) memo.value = hoState.memos[hoState.target] || "";
 
       if (ul) {
@@ -162,9 +245,9 @@
       const lines = rows.map((a) => {
         const pri = (isLiveModeNow() && !a.stewardMeasured) ? "미측정" : (a.primary || "미지정");
         const bak = (isLiveModeNow() && !a.stewardMeasured) ? "미측정" : (a.backup || (a.name === "Loki" ? "자율 예외" : "미지정"));
-        return `${a.name} (${a.shortRole}) | 주: ${pri} | 백업: ${bak} | 기준: ${a.sla || "—"}`;
+        return `${a.name} (${a.shortRole}) | 주: ${pri} | 백업: ${bak} | 기준: ${a.sla || "-"}`;
       });
-      copyText(lines.join("\n"), `에스컬레이션 요약 (${rows.length}건)`, ev.currentTarget);
+      copyText(lines.join("\n"), `비상 연락 요약 (${rows.length}건)`, ev.currentTarget);
     });
     document.getElementById("hoIncompleteOnlyBtn")?.addEventListener("click", (ev) => {
       hoState.incompleteOnly = !hoState.incompleteOnly;
@@ -182,7 +265,7 @@
         `## ${target.name} (${target.shortRole}) 교대 인수인계 요약`,
         `- 주 담당자: ${target.primary || "미지정"}`,
         `- 백업 담당자: ${target.backup || (target.name === "Loki" ? "자율 예외" : "미지정")}`,
-        `- 에스컬레이션: ${target.sla || "—"}`,
+        `- 비상 연락 기준: ${target.sla || "-"}`,
         "",
         "### 체크리스트",
         ...checks.map((c) => `- [${c.done ? "x" : " "}] ${c.title}`),
@@ -193,12 +276,20 @@
       copyText(mdLines.join("\n"), `${target.name} 인수인계 마크다운 요약`, ev.currentTarget);
       pushAgentsActivity("handover.copy_markdown", target.name);
     });
-    document.getElementById("hoPrintBtn")?.addEventListener("click", () => {
-      pushAgentsActivity("handover.print", hoState.target || "all");
-      if (typeof window.fdaiPrintView === "function") {
-        try { window.fdaiPrintView({ title: `${hoState.target || "에이전트"} 인수인계 체크리스트` }); return; } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
+    document.getElementById("hoPrimaryEditBtn")?.addEventListener("click", () => {
+      openHandoverEditFor(hoState.target || "Odin");
+    });
+    document.getElementById("hoViewActBtn")?.addEventListener("click", () => {
+      const targetName = hoState.target || "Odin";
+      actState.agent = targetName;
+      const sel = document.getElementById("actAgentSelect");
+      if (sel) sel.value = targetName;
+      renderActivityPanel();
+      if (isLiveModeNow() && typeof probeActivityWithFilters === "function") {
+        probeActivityWithFilters();
       }
-      window.print();
+      jumpToTab("agent-activity");
+      Sel.set(safeAgentSlug(targetName));
     });
     document.getElementById("hoShiftPkgBtn")?.addEventListener("click", (ev) => {
       pushAgentsActivity("handover.shift_package.download", hoState.target || "all");
@@ -214,7 +305,7 @@
           `# FDAI 교대 인수인계 패키지 (${formatLocalTime(Date.now())})`,
           "",
           "## 15개 에이전트 주 · 백업 담당자",
-          ...AGENTS.map((a) => `- **${a.name}** (${a.shortRole}): 주 ${a.primary || "미지정"} / 백업 ${a.backup || (a.name === "Loki" ? "자율 예외" : "미지정")} · ${a.sla || "—"}`)
+          ...AGENTS.map((a) => `- **${a.name}** (${a.shortRole}): 주 ${a.primary || "미지정"} / 백업 ${a.backup || (a.name === "Loki" ? "자율 예외" : "미지정")} · ${a.sla || "-"}`)
         ];
         const blob = new Blob([lines.join("\n") + "\n"], { type: "text/markdown;charset=utf-8" });
         const url = URL.createObjectURL(blob);
@@ -226,37 +317,48 @@
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
         flashButtonFeedback(ev.currentTarget, "다운로드 ✓", 1800);
-        showLocalToast("교대 인수인계 패키지(.md)를 다운로드했습니다.");
+        showLocalToast("교대 인수인계 문서(.md)를 다운로드했습니다.");
       } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
     });
     document.getElementById("hoBulkChecklistBtn")?.addEventListener("click", (ev) => {
       const targets = AGENTS.filter((a) =>
-        a.name !== "Loki" && !a.isAutonomousOnly && (
-          !a.primary || a.primary === "미지정" || a.primary === "미측정" || isBusFactorRiskAgent(a)
-        )
+        a.name !== "Loki" && !a.isAutonomousOnly && (isPrimaryUnassignedAgent(a) || isBusFactorRiskAgent(a))
       );
       if (targets.length === 0) {
-        showLocalToast("미배정 또는 단독 담당 위험 에이전트가 없습니다.");
+        showLocalToast("미배정 또는 단독 담당 에이전트가 없습니다.");
         return;
       }
       targets.forEach((a) => {
-        const reason = (!a.primary || a.primary === "미지정" || a.primary === "미측정") ? "주 담당자 미배정" : "백업 미지정(단독 위험)";
-        addAgentsChecklistItem(`[인수인계] ${a.name} ${reason} 해소`, `${a.shortRole} · 에스컬레이션: ${a.sla || "—"}`);
+        const reason = isPrimaryUnassignedAgent(a) ? "주 담당자 미배정" : "백업 미배정(단독 담당)";
+        addAgentsChecklistItem(`[인수인계] ${a.name} ${reason} 해소`, `${a.shortRole} · 비상 연락: ${a.sla || "-"}`);
       });
       flashButtonFeedback(ev.currentTarget, `${targets.length}건 추가 ✓`, 1800);
-      showLocalToast(`미배정·단독 위험 담당자 ${targets.length}건을 운영 체크리스트에 일괄 추가했습니다.`);
+      showLocalToast(`미배정·단독 담당 ${targets.length}건을 운영 체크리스트에 추가했습니다.`);
+    });
+    document.getElementById("hoQuickUnassigned")?.addEventListener("click", () => {
+      hoState.filter = hoState.filter === "unassigned" ? "all" : "unassigned";
+      const sel = document.getElementById("hoFilterSelect");
+      if (sel) sel.value = hoState.filter;
+      syncAgentUrlParams({ filter: hoState.filter === "all" ? null : hoState.filter });
+      renderHandoverTable();
+      const unCount = AGENTS.filter((a) => isPrimaryUnassignedAgent(a)).length;
+      showLocalToast(
+        hoState.filter === "unassigned"
+          ? `담당자 미배정 에이전트 ${unCount}명만 표시합니다.`
+          : `전체 ${AGENTS.length}개 에이전트 담당자 현황을 표시합니다.`
+      );
     });
     document.getElementById("hoQuickBusFactor")?.addEventListener("click", () => {
       hoState.filter = hoState.filter === "risk" ? "all" : "risk";
       const sel = document.getElementById("hoFilterSelect");
       if (sel) sel.value = hoState.filter;
-      syncAgentUrlParams({ filter: hoState.filter });
+      syncAgentUrlParams({ filter: hoState.filter === "all" ? null : hoState.filter });
       renderHandoverTable();
       const riskCount = AGENTS.filter((a) => isBusFactorRiskAgent(a)).length;
       showLocalToast(
         hoState.filter === "risk"
-          ? `단독 담당 위험(Bus-Factor) ${riskCount}개 에이전트만 표시합니다 (Loki 자율 예외 제외).`
-          : `전체 ${AGENTS.length}개 판테온 에이전트 담당자 매핑을 표시합니다.`
+          ? `단독 담당(백업 없음) 에이전트 ${riskCount}명만 표시합니다.`
+          : `전체 ${AGENTS.length}개 에이전트 담당자 현황을 표시합니다.`
       );
     });
     document.getElementById("hoEditCancel")?.addEventListener("click", () => {
@@ -265,7 +367,7 @@
       if (box) box.hidden = true;
       renderHandoverTable();
     });
-    document.getElementById("hoEditApply")?.addEventListener("click", () => {
+    document.getElementById("hoEditApply")?.addEventListener("click", async () => {
       if (!hoState.editing) return;
       const a = AGENT_MAP[hoState.editing];
       if (!a) return;
@@ -302,7 +404,55 @@
         window.fdaiAnnounce?.(msg, "assertive");
         return;
       }
+      let persistedServer = false;
+      if (isLiveModeNow()) {
+        const applyBtn = document.getElementById("hoEditApply");
+        if (applyBtn) applyBtn.disabled = true;
+        try {
+          const resp = await fetch("/api/v4/agents/handover/stewards", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ agent: a.name, primary: pVal, backup: bVal, sla: sVal }),
+          });
+          const body = await resp.json().catch(() => ({}));
+          if (resp.ok && body.persisted) {
+            persistedServer = true;
+            delete hoState.overrides[a.name];
+            saveHoPersistedState();
+            a.stewardMeasured = true;
+            a.isPlaceholderSteward = false;
+            a.primary = pVal;
+            a.backup = bVal;
+            a.sla = sVal;
+            a.proposal = !bVal;
+            hoState.checksByAgent[a.name] = buildDefaultChecksForAgent(a.name);
+            hoState.editing = null;
+            const box = document.getElementById("hoEditBox");
+            if (box) box.hidden = true;
+            if (body.data && typeof applyLiveHandover === "function") {
+              applyLiveHandover({ data: body.data }, { fromPulse: false });
+            } else {
+              renderHandoverTable();
+              renderHandoverChecklist();
+              renderOrgInspector(orgState.selected);
+            }
+            const okMsg = `${a.name} 담당자 배정이 운영 DB에 영속 저장되었습니다 (실행 권한 미변경).`;
+            showLocalToast(okMsg);
+            window.fdaiAnnounce?.(okMsg);
+          } else {
+            const msg = body.message || `담당자 저장 실패 (HTTP ${resp.status})`;
+            if (errEl) { errEl.textContent = msg; errEl.hidden = false; }
+          }
+        } catch (_err) {
+          const msg = "담당자 저장 요청 중 네트워크 오류가 발생했습니다.";
+          if (errEl) { errEl.textContent = msg; errEl.hidden = false; }
+        } finally {
+          if (applyBtn) applyBtn.disabled = false;
+        }
+        if (persistedServer) return;
+      }
       a.stewardMeasured = true;
+      a.isPlaceholderSteward = false;
       a.primary = pVal;
       a.backup = bVal;
       a.sla = sVal;
@@ -367,6 +517,9 @@
         a.backup = base.backup;
         a.sla = base.sla;
         a.proposal = base.proposal;
+        if (typeof base.isPlaceholderSteward === "boolean") {
+          a.isPlaceholderSteward = base.isPlaceholderSteward;
+        }
         if (typeof base.stewardMeasured === "boolean") {
           a.stewardMeasured = base.stewardMeasured;
         }
@@ -620,7 +773,7 @@
         inspEl.removeAttribute("data-inspected-item");
         const msg = isLiveModeNow() && !actState.activityMeasured
           ? "수집된 에이전트 작업 이력 데이터가 없습니다 (미측정)."
-          : "스윔레인에서 단계를 선택하면 처리 요약과 기술 상세를 표시합니다.";
+          : "스윔레인에서 단계를 선택하면 핵심 판단 요약과 페이로드를 표시합니다.";
         setInspectorContent(inspEl, createEl("div", { className: "insp-card" },
           createSummaryCallout(msg)
         ));
@@ -632,124 +785,107 @@
         ? `log-${activeLogRow.rowIndex}::${traj.id}::${step.id}`
         : `${traj.id}::${step.id}`;
       inspEl.setAttribute("data-inspected-item", stepItemId);
-      const actionKo = (activeLogRow && activeLogRow.headline) || step.actionLabel || H.action(step.topic);
+      const rawAction = (activeLogRow && activeLogRow.headline) || step.actionLabel || "";
+      const actionKo = (rawAction && /[가-힣]/.test(rawAction)) ? rawAction : H.action(step.topic || rawAction);
       const targetKo = (activeLogRow && activeLogRow.target) || step.targetLabel || "특정 리소스 미지정";
       const modeKo = step.modeShortLabel || H.modeShort(step.dur);
       const ruleKo = step.ruleLabel || "기록 없음";
-      const remedKo = step.remediationLabel || actionKo;
       const sevKo = step.severityLabel || "미기록";
-      const summarySentence = (activeLogRow && activeLogRow.summary) || step.humanSummary || step.summary || `${step.agent}에서 '${actionKo}' 작업을 처리했습니다.`;
-      const effSeq = activeLogRow && activeLogRow.seq != null ? activeLogRow.seq : step.seq;
+      const rawStepResult = String(step.result || "").trim();
+      const distinctResult = (!rawStepResult || rawStepResult === rawAction || rawStepResult === step.topic || rawStepResult === actionKo)
+        ? H.stage(step.stage || step.dur || "recorded")
+        : rawStepResult;
+      const summarySentence = (activeLogRow && activeLogRow.summary && /[가-힣]/.test(activeLogRow.summary) && !activeLogRow.summary.includes("'live_"))
+        ? activeLogRow.summary
+        : `${step.agent} 에이전트가 ${targetKo} 대상으로 '${actionKo}' 작업을 처리했습니다 (${distinctResult}).`;
       const effTime = (activeLogRow && activeLogRow.time) || step.time;
-      const fullRefText = effSeq != null ? `${traj.id} · #${effSeq}` : `${traj.id} · ${step.id}`;
-      const refBadge = createEl("span", {
-        className: "insp-kv-wrap",
-        attrs: { "data-ut-tip": fullRefText },
-        text: fullRefText
-      });
       const headTitle = activeLogRow
-        ? `실시간 로그 #${activeLogRow.rowIndex} · ${step.agent} · ${step.result}`
-        : `${step.agent} · ${step.result}`;
-      const kvRows = activeLogRow
-        ? [
-            ["선택 로그 행", `#${activeLogRow.rowIndex}${effSeq != null ? ` (시퀀스 #${effSeq})` : ""}`],
-            ["이벤트 제목", actionKo],
-            ["상관 작업 ID", refBadge],
-            ["대상 리소스", targetKo],
-            ["발동 규칙", ruleKo],
-            ["실행 모드", modeKo],
-            ["발생 시각", effTime]
-          ]
-        : [
-            ["상관 작업 ID", refBadge],
-            ["대상 리소스", targetKo],
-            ["발동 규칙", ruleKo],
-            ["수행 · 제안 조치", remedKo],
-            ["실제 심각도", sevKo],
-            ["실행 모드", modeKo],
-            ["발생 시각", effTime]
-          ];
+        ? `로그 #${activeLogRow.rowIndex} · ${step.agent}`
+        : `${step.agent} · ${distinctResult}`;
+      const outcomeSummary = [
+        distinctResult,
+        ruleKo !== "기록 없음" ? ruleKo : "",
+        sevKo !== "미기록" ? sevKo : ""
+      ].filter(Boolean).join(" · ");
+      const stepConstraint = String(step.dur || "").toLowerCase().includes("enforce")
+        ? `실행 적용 · 상관 작업 ${traj.steps.length}단계`
+        : `관찰 전용 (리소스 미변경) · 상관 작업 ${traj.steps.length}단계`;
 
       const cardHead = createEl("div", { className: "insp-card" },
         createEl("div", { className: "ag-insp-head" },
           createEl("span", { className: "ag-avatar" }, createIconEl(step.agent)),
           createEl("div", null,
             createEl("h4", { text: headTitle }),
-            createEl("p", { text: `${step.headline || actionKo} · ${effTime}` })
+            createEl("p", { text: `${effTime} · ${modeKo}` })
           )
         ),
         createSummaryCallout(summarySentence),
-        createKvGridEl(kvRows)
+        createKvGridEl([
+          ["누가 · 모드", `${step.agent} (${modeKo})`],
+          ["실행 대상 · 작업", `${actionKo} · ${targetKo}`],
+          ["판단 · 결과", outcomeSummary || distinctResult],
+          ["제약 · 실행 경계", stepConstraint]
+        ])
       );
 
-      const techRows = [
-        ["상관 작업 ID", traj.id],
-        ["이벤트 토픽 / 액션 키", step.topic],
-        ["원본 대상 참조", step.targetRef || step.target || "미기록"],
-        ["원본 규칙 ID", step.rawRuleId || "미기록"],
-        ["원본 조치 키", step.rawRemediation || "미기록"],
-        ["감사 해시", step.hash]
-      ];
-      if (step.incidentNumber) techRows.push(["연결 인시던트", step.incidentNumber]);
-      if (step.seq != null) techRows.push(["원장 시퀀스", `#${step.seq}`]);
-      if (step.rawActor) techRows.push(["원본 행위자", step.rawActor]);
-      if (step.elapsedLabel) techRows.push(["상대 경과", step.elapsedLabel]);
+      // Collapsible JSON payload via shared window.FdaiCodeBlock (no redundant metadata dump)
+      const payloadJson = JSON.stringify(step.payload || {}, null, 2);
+      const codeMod = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+      const payloadBlock = codeMod && typeof codeMod.createBlock === "function"
+        ? codeMod.createBlock(payloadJson, "json", { title: "이벤트 페이로드", maxHeight: "260px", compact: true, copyable: true })
+        : createAgentCodeBlock(payloadJson, "json", "이벤트 페이로드");
+      const payloadDetails = document.createElement("details");
+      payloadDetails.className = "drawer-tech-details";
+      payloadDetails.appendChild(createEl("summary", null,
+        createEl("span", { text: "이벤트 페이로드 (JSON)" }),
+        createEl("span", { className: "drawer-tech-hint", text: "펼쳐서 확인" })
+      ));
+      const payloadList = createEl("div", { className: "drawer-tech-list" });
+      if (step.hash) {
+        const shortHash = String(step.hash).length > 20 ? `${String(step.hash).slice(0, 16)}…` : String(step.hash);
+        payloadList.appendChild(createEl("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px" },
+          createEl("code", { className: "cell-mono", style: "font-size:12px;color:var(--cs-text-soft)", attrs: { "data-ut-tip": step.hash }, text: `감사 해시: ${shortHash}` }),
+          createEl("button", {
+            type: "button", className: "cs-btn cs-btn-sm", id: "actCopyHashBtn", attrs: { "data-action-surface": "copy" }, text: "해시 복사",
+            onClick: (ev) => copyText(step.hash, "감사 해시", ev.currentTarget)
+          })
+        ));
+      }
+      payloadList.appendChild(payloadBlock);
+      payloadDetails.appendChild(payloadList);
 
-      const copyHashBtn = createEl("button", {
-        type: "button", className: "cs-btn cs-btn-sm", id: "actCopyHashBtn", attrs: { "data-action-surface": "copy" }, text: "감사 해시 복사",
-        onClick: (ev) => copyText(step.hash, "감사 해시", ev.currentTarget)
+      // Core immediate actions: 1 primary + 2 secondary
+      const primaryAskBtn = createEl("button", {
+        type: "button", className: "cs-btn cs-btn-accent cs-btn-sm", id: "actAskStepBtn",
+        attrs: { "data-action-surface": "chat" }, text: "근거 질문하기",
+        onClick: () => askInChat(`${step.agent} 에이전트의 '${actionKo}'(${targetKo}) 판단 근거와 다음 안전 절차를 설명해 줘.`)
       });
-      const techDetails = createTechDetailsEl(techRows, [
-        createEl("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px" },
-          createEl("span", { style: "font-size:12px;color:var(--cs-text-soft);font-weight:600", text: "이벤트 버스 페이로드 (JSON)" }),
-          copyHashBtn
-        ),
-        createAgentCodeBlock(JSON.stringify(step.payload, null, 2), "json", "이벤트 페이로드")
-      ]);
-
-      const agentProfileLink = createEl("a", {
-        className: "insp-action-item",
+      const secTraceLink = createEl("a", {
+        className: "cs-btn cs-btn-sm",
         attrs: { "data-action-surface": "navigate" },
-        href: Sel.buildUrl("agents", safeAgentSlug(step.agent))
-      },
-        createEl("span", { text: `${step.agent} 에이전트 현황 보기` })
-      );
-      const traceLink = createEl("a", {
-        className: "insp-action-item",
-        attrs: { "data-action-surface": "navigate" },
-        href: Sel.buildUrl("trace", traj.id)
-      },
-        createEl("span", { text: "분산 추적(Trace)에서 열기" })
-      );
-      const auditLink = createEl("a", {
-        className: "insp-action-item",
-        attrs: { "data-action-surface": "navigate" },
-        href: Sel.buildUrl("audit", step.seq != null ? String(step.seq) : step.id)
-      },
-        createEl("span", { text: "운영 이력(Audit)에서 열기" })
-      );
-      const hilLink = (step.agent === "Var" || String(step.topic || "").includes("hil") || String(step.topic || "").includes("approval"))
+        href: Sel.buildUrl("trace", traj.baseCorrelationId || traj.id),
+        text: "분산 추적"
+      });
+      const isHilEvent = step.agent === "Var" || String(step.topic || "").includes("hil") || String(step.topic || "").includes("approval");
+      const secAuditOrHilLink = isHilEvent
         ? createEl("a", {
-            className: "insp-action-item",
+            className: "cs-btn cs-btn-sm",
             attrs: { "data-action-surface": "navigate" },
-            href: Sel.buildUrl("hil-queue", traj.id)
-          },
-            createEl("span", { text: "승인 요청 대기열에서 보기" })
-          )
-        : null;
-      const actionRow = createEl("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
-        createCopyLinkBtn("agent-activity", stepItemId, "작업 단계 고유 링크"),
-        createEl("button", {
-          type: "button", className: "cs-btn cs-btn-accent cs-btn-sm", id: "actAskStepBtn", attrs: { "data-action-surface": "chat" }, text: "근거 질문하기",
-          onClick: () => askInChat(`${step.agent} 에이전트의 '${actionKo}'(${step.targetLabel || step.target || "대상 미지정"}) 판단 근거와 다음 안전 절차를 설명해 줘.`)
-        })
-      );
+            href: Sel.buildUrl("hil-queue", traj.id),
+            text: "승인 요청 대기열"
+          })
+        : createEl("a", {
+            className: "cs-btn cs-btn-sm",
+            attrs: { "data-action-surface": "navigate" },
+            href: Sel.buildUrl("audit", step.seq != null ? String(step.seq) : step.id),
+            text: "운영 이력(Audit)"
+          });
       const cardLinks = createEl("div", { className: "insp-card cs-subpanel" },
-        createEl("div", { className: "insp-title", text: "연계 추적 · 공유" }),
-        agentProfileLink, traceLink, auditLink, hilLink, actionRow
+        createEl("div", { className: "insp-title", text: "즉시 행동" }),
+        createEl("div", { className: "ag-insp-action-bar" }, primaryAskBtn, secTraceLink, secAuditOrHilLink)
       );
 
-      setInspectorContent(inspEl, [cardHead, techDetails, cardLinks]);
+      setInspectorContent(inspEl, [cardHead, cardLinks, payloadDetails]);
     }
 
     const REASON_KO = {
@@ -787,6 +923,10 @@
 
     function stepCategoryInfo(step) {
       const ak = String(step.topic || "").toLowerCase();
+      if (ak.startsWith("observation_campaign.")) {
+        if (ak === "observation_campaign.rules") return { id: "decision", label: "정책 판정", glyph: "◆" };
+        return { id: "intake", label: "수집 · 점검", glyph: "●" };
+      }
       if (ak.includes("hil") || ak.includes("approval")) return { id: "approval", label: "승인 중재", glyph: "◎" };
       if (ak.includes("risk_gate")) return { id: "risk", label: "위험 평가", glyph: "▲" };
       if (ak.includes("rca") || ak.includes("hypothesis") || ak.startsWith("ontology.resource")) return { id: "evidence", label: "조회 · 분석", glyph: "⌕" };
@@ -797,12 +937,12 @@
       ) return { id: "decision", label: "정책 판정", glyph: "◆" };
       if (ak.includes("rollback") || ak.includes("recovery") || ak.includes("aks_observer.bundle") || ak.includes("aks_observer.job")) return { id: "recovery", label: "실행 · 복구", glyph: "↺" };
       if (ak.includes("effect.verified") || ak.includes("image.verify")) return { id: "verification", label: "효과 · 서명 검증", glyph: "✓" };
-      if (ak.includes("audit") || ak.startsWith("settings.")) return { id: "record", label: "감사 봉인", glyph: "§" };
+      if (ak.includes("audit") || ak.startsWith("settings.")) return { id: "record", label: "이력 기록", glyph: "§" };
       if (
         ak.includes("measurement") || ak.includes("event") || ak.includes("anomaly")
         || ak.includes("drift") || ak.includes("forecast") || ak.startsWith("observation_campaign")
         || ak.startsWith("azure.") || ak.startsWith("inventory.") || ak.startsWith("microsoft.")
-      ) return { id: "intake", label: "수집 · 관측", glyph: "●" };
+      ) return { id: "intake", label: "수집 · 점검", glyph: "●" };
       return { id: "activity", label: "운영 활동", glyph: "•" };
     }
 
@@ -936,6 +1076,7 @@
         handoffs,
         flagged,
         highRisk,
+        started: steps[0] ? (steps[0].time || "") : "",
         tiers: [...tiers],
         modes: [...modes]
       };

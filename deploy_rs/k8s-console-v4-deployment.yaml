@@ -34,6 +34,8 @@ spec:
               value: "http://fdai-core-control-plane:8014"
             - name: FDAI_STENCIL_ENFORCE_INACTIVE_MENUS
               value: "1"
+            - name: FDAI_CONSOLE_V4_ALLOW_DB_WRITES
+              value: "1"
           livenessProbe:
             httpGet:
               path: /healthz
@@ -58,3 +60,9 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+          volumeMounts:
+            - name: console-tmp
+              mountPath: /tmp
+      volumes:
+        - name: console-tmp
+          emptyDir: {}

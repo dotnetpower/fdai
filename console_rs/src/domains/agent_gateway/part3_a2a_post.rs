@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) async fn handle_a2a_post(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -163,7 +162,12 @@ pub(super) async fn handle_a2a_post(
             let Some(skill) = a2a_skill_catalog().iter().find(|s| s.id == skill_id) else {
                 return json_gateway_response(
                     StatusCode::BAD_REQUEST,
-                    jsonrpc_err(id, -32601, "Unknown A2A skill", json!({ "skillId": skill_id })),
+                    jsonrpc_err(
+                        id,
+                        -32601,
+                        "Unknown A2A skill",
+                        json!({ "skillId": skill_id }),
+                    ),
                 );
             };
 
@@ -238,7 +242,12 @@ pub(super) async fn handle_a2a_post(
                 .get("sessionId")
                 .and_then(Value::as_str)
                 .map(String::from)
-                .unwrap_or_else(|| format!("a2a-sess-{}", &correlation_id[correlation_id.len().saturating_sub(8)..]));
+                .unwrap_or_else(|| {
+                    format!(
+                        "a2a-sess-{}",
+                        &correlation_id[correlation_id.len().saturating_sub(8)..]
+                    )
+                });
 
             let auth = extract_auth(&headers);
             let task = run_a2a_task_execution(
@@ -367,7 +376,12 @@ pub(super) async fn handle_a2a_post(
         }
         _ => json_gateway_response(
             StatusCode::OK,
-            jsonrpc_err(id, -32601, "Unsupported A2A method", json!({ "method": method })),
+            jsonrpc_err(
+                id,
+                -32601,
+                "Unsupported A2A method",
+                json!({ "method": method }),
+            ),
         ),
     }
 }
@@ -640,7 +654,9 @@ pub(super) async fn api_labs_agent_gateway_config_patch(
             .map(|c| {
                 c.trim()
                     .chars()
-                    .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '@' | ':'))
+                    .filter(|ch| {
+                        ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '@' | ':')
+                    })
                     .take(96)
                     .collect::<String>()
             })

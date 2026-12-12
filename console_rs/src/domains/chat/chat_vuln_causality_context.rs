@@ -28,19 +28,35 @@ pub(super) struct ChatVulnCausalitySummary {
 pub(super) fn summarize_chat_code_security_pipeline_and_rung3(
     findings: &[ChatCodeSecurityRow],
 ) -> ChatVulnCausalitySummary {
-    let hints: Vec<fdai_domain_core::security_pipeline_orchestrator::HotPipelineFindingHint> = findings
-        .iter()
-        .take(16)
-        .map(|f| fdai_domain_core::security_pipeline_orchestrator::HotPipelineFindingHint {
-            finding_id: if f.issue_id.is_empty() { f.rule_id.clone() } else { f.issue_id.clone() },
-            file_path: if f.file_path.is_empty() { f.repo.clone() } else { f.file_path.clone() },
-            rule_id: f.rule_id.clone(),
-            severity: f.severity.clone(),
-            s1_confidence: if f.severity.eq_ignore_ascii_case("critical") { 0.90 } else { 0.75 },
-            cwe_ids: f.advisory_ids.clone(),
-        })
-        .collect();
-    let mut hot_rep = fdai_domain_core::code_security_hot_ontology::HotOntologySecurityReport::default();
+    let hints: Vec<fdai_domain_core::security_pipeline_orchestrator::HotPipelineFindingHint> =
+        findings
+            .iter()
+            .take(16)
+            .map(
+                |f| fdai_domain_core::security_pipeline_orchestrator::HotPipelineFindingHint {
+                    finding_id: if f.issue_id.is_empty() {
+                        f.rule_id.clone()
+                    } else {
+                        f.issue_id.clone()
+                    },
+                    file_path: if f.file_path.is_empty() {
+                        f.repo.clone()
+                    } else {
+                        f.file_path.clone()
+                    },
+                    rule_id: f.rule_id.clone(),
+                    severity: f.severity.clone(),
+                    s1_confidence: if f.severity.eq_ignore_ascii_case("critical") {
+                        0.90
+                    } else {
+                        0.75
+                    },
+                    cwe_ids: f.advisory_ids.clone(),
+                },
+            )
+            .collect();
+    let mut hot_rep =
+        fdai_domain_core::code_security_hot_ontology::HotOntologySecurityReport::default();
     hot_rep.calibration.rolling_brier_ema = 0.14;
     hot_rep.calibration.findings_evaluated = hints.len();
     hot_rep.calibration.ignited_count = hints.len();
@@ -53,10 +69,11 @@ pub(super) fn summarize_chat_code_security_pipeline_and_rung3(
         &pipe,
         "cj::chat_code_security",
     );
-    let dist = fdai_domain_core::unified_vuln_ontology_causality::distill_multilayer_vuln_to_ontology(
-        &layer_ev,
-        fdai_contracts::vuln_proof_contract::TraversalBudget::default(),
-    );
+    let dist =
+        fdai_domain_core::unified_vuln_ontology_causality::distill_multilayer_vuln_to_ontology(
+            &layer_ev,
+            fdai_contracts::vuln_proof_contract::TraversalBudget::default(),
+        );
     let rung3 = fdai_domain_core::unified_vuln_ontology_causality::evaluate_multilayer_distilled_causal_rung3(&dist);
     let hot = fdai_domain_core::unified_vuln_ontology_causality::evaluate_multilayer_ontology_causal_with_hot(
         &dist,
@@ -67,7 +84,12 @@ pub(super) fn summarize_chat_code_security_pipeline_and_rung3(
     let top_act = rung3
         .ranked_interventions
         .first()
-        .map(|r| format!("{} -> {} (-{:.1}%)", r.action_kind, r.target_node, r.risk_reduction_pct))
+        .map(|r| {
+            format!(
+                "{} -> {} (-{:.1}%)",
+                r.action_kind, r.target_node, r.risk_reduction_pct
+            )
+        })
         .unwrap_or_else(|| String::from("none"));
     let rp = crate::repos::code_security_enterprise::research_proof_scorecard::research_proof_scorecard_json();
     let rp_pass = rp

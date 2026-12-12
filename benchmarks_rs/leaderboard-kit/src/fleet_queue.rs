@@ -221,8 +221,9 @@ impl UnifiedCrossBenchScheduler {
 
     /// Handles Azure Spot VM eviction: marks `worker_id` evicted, returns its in-flight task
     /// to the front of its priority queue, and promotes a standby VM (same region first).
+    /// Unknown or already evicted workers return `None` without changing the fleet or queue.
     pub fn handle_spot_eviction(&mut self, worker_id: &str) -> Option<EvictionFailoverEvent> {
-        let pos = self.workers.iter().position(|w| w.worker_id == worker_id)?;
+        let pos = self.workers.iter().position(|w| w.worker_id == worker_id && w.role != WorkerRole::Evicted)?;
         let evicted_region = self.workers[pos].region.clone();
         self.workers[pos].role = WorkerRole::Evicted;
 
@@ -331,6 +332,11 @@ mod tests {
         }
         assert_eq!(sched.active_worker_count(), 24);
         assert_eq!(sched.standby_worker_count(), 5);
+
+        assert!(sched.handle_spot_eviction("cg-scus-01").is_none());
+        assert_eq!(sched.active_worker_count(), 24);
+        assert_eq!(sched.standby_worker_count(), 5);
+        assert_eq!(sched.pending_count(), 1);
 
         let re_leased = sched.lease_next_for_worker("cg-scus-sb01");
         assert_eq!(

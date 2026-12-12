@@ -97,14 +97,28 @@ pub(super) fn extract_progress_payload_summary(payload: &Value) -> Value {
         return Value::Null;
     };
     let mut out = Map::new();
-    for key in ["scope_id", "subscription_id", "source", "summary", "message"] {
+    for key in [
+        "scope_id",
+        "subscription_id",
+        "source",
+        "summary",
+        "message",
+    ] {
         if let Some(s) = obj.get(key).and_then(Value::as_str).map(str::trim) {
             if !s.is_empty() {
-                out.insert(key.to_string(), Value::String(s.chars().take(180).collect()));
+                out.insert(
+                    key.to_string(),
+                    Value::String(s.chars().take(180).collect()),
+                );
             }
         }
     }
-    for key in ["resource_count", "observed_count", "link_count", "subscription_count"] {
+    for key in [
+        "resource_count",
+        "observed_count",
+        "link_count",
+        "subscription_count",
+    ] {
         if let Some(n) = obj.get(key).and_then(Value::as_i64) {
             if n >= 0 {
                 out.insert(key.to_string(), Value::from(n));

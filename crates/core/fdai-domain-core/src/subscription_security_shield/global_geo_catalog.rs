@@ -281,7 +281,7 @@ fn lookup_country_or_city(norm: &str) -> Option<GlobalGeoLocation> {
         "vn" | "vnm" | "vietnam" | "hanoi" => Some(loc("VN", "Vietnam (Hanoi)", "Country", "VN", 105.85, 21.03)),
         "th" | "tha" | "thailand" | "bangkok" => Some(loc("TH", "Thailand (Bangkok)", "Country", "TH", 100.50, 13.76)),
         "id" | "idn" | "indonesia" | "jakarta" => Some(loc("ID", "Indonesia (Jakarta)", "Country", "ID", 106.85, -6.21)),
-        "my" | "mys" | "malaysia" | "kualalumpur" => Some(loc("MY", "Malaysia (Kuala Lumpur)", "Country", "MY", 101.69, 3.14)),
+        "my" | "mys" | "malaysia" | "kualalumpur" => Some(loc("MY", "Malaysia (Kuala Lumpur)", "Country", "MY", 101.69, 3.139)),
         "ph" | "phl" | "philippines" | "manila" => Some(loc("PH", "Philippines (Manila)", "Country", "PH", 120.98, 14.60)),
         // South & Central Asia + Oceania
         "in" | "ind" | "india" | "mumbai" | "delhi" => Some(loc("IN", "India (Mumbai)", "Country", "IN", 72.88, 19.08)),

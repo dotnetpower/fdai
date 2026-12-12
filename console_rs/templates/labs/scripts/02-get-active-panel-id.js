@@ -162,7 +162,7 @@
         el.setAttribute("data-fdai-reltime", stamp);
         el.setAttribute("datetime", stamp);
         el.dataset.tzClockOnly = "1";
-        labStampTzEl(el, stamp, probeOk ? "최종 프로브 " : "프로브 실패 ", "");
+        labStampTzEl(el, stamp, probeOk ? "최근 확인 " : "확인 실패 ", "");
       }
       if (retryBtn) retryBtn.hidden = Boolean(probeOk);
     }
@@ -259,6 +259,25 @@
       const badge = document.getElementById("slLiveStatusBadge");
       const targetSection = document.querySelector(`.panel-view[data-panel-id="${pid}"]`);
       const bar = document.getElementById("slLiveBoundaryBar");
+      const isCatalogPanel = String(pid || "").startsWith("components-");
+      document.body.classList.toggle("is-labs-catalog-view", isCatalogPanel);
+      if (isCatalogPanel) {
+        setApiErrorBanner(false);
+        labSetBusy(targetSection, false);
+        labSetBusy(bar, false);
+        if (badge) {
+          setBadge(badge, "tone-live", "디자인 시스템 · 표준 카탈로그");
+          badge.setAttribute("data-ut-val", "표준 컴포넌트");
+          badge.setAttribute("data-ut-body", "Calm Slate 디자인 시스템의 1:1 실측 UI 표본과 툴팁·버튼 동작을 검증하는 화면입니다.");
+          badge.setAttribute("data-ut-tone", "live");
+          badge.setAttribute("data-hydrated-panel", pid);
+          badge.setAttribute("data-hydrated-source", "catalog");
+        }
+        if (typeof window.fdaiInitLabsComponentPanel === "function") {
+          window.fdaiInitLabsComponentPanel(pid);
+        }
+        return { ok: true, status: 200, data: null, skippedForCatalog: true };
+      }
       if (!isLabLiveMode()) {
         setApiErrorBanner(false);
         labSetBusy(targetSection, false);
@@ -346,11 +365,13 @@
           if (pid === "threat-map" && window.fdaiThreatMapEngine && typeof window.fdaiThreatMapEngine.refreshAll === "function") {
             window.fdaiThreatMapEngine.refreshAll();
           }
-          const srcLabel = src === "postgres-direct" ? "로컬 DB 실측" : "실측 연결";
-          setBadge(badge, "tone-live", `Live: ${srcLabel} (${scope})`);
-          badge.setAttribute("data-ut-val", `${srcLabel} (${scope})`);
-          badge.setAttribute("data-ut-body", `실측 데이터 소스에서 최신 실험실 관측 상태를 수신했습니다.`);
-          badge.setAttribute("data-ut-meta", `원본 소스: ${src} · 경로: ${url}`);
+          const srcLabel = src === "postgres-direct" ? "로컬 실측 연결" : "실측 연결";
+          const scopeLabel = scope === "lab-sandbox" ? "읽기 전용" : scope;
+          setBadge(badge, "tone-live", `Live · ${srcLabel} (${scopeLabel})`);
+          badge.setAttribute("data-sandbox-scope", scope);
+          badge.setAttribute("data-ut-val", `${srcLabel} (${scopeLabel})`);
+          badge.setAttribute("data-ut-body", `실제 관측 데이터 소스에서 최신 실험실 상태를 수신했습니다.`);
+          badge.setAttribute("data-ut-meta", `연결 상태: ${srcLabel} · 격리 범위: 읽기 전용`);
           badge.setAttribute("data-ut-tone", "live");
           lastHydratedAt[digestKey] = Date.now();
           pendingPanelRender.delete(pid);
@@ -389,9 +410,16 @@
         } else {
           syncStreamingIndicators(false);
           const isDbDown = reasonCode === "postgres_unreachable" || reasonCode === "db_unreachable";
+          const rawReason = String(res.data.reason || "").trim();
           const reasonMsg = isDbDown
-            ? "로컬 관측 데이터베이스에 연결할 수 없습니다"
-            : (res.data.reason || "상위 수집기 미연결");
+            ? "로컬 관측 데이터베이스 미연결"
+            : (reasonCode === "upstream_unreachable" || /operator-service|offline|unreachable/i.test(rawReason)
+              ? "운영 API 미연결"
+              : (/unauthenticated|unauthorized|401|403/i.test(rawReason)
+                ? "운영 API 인증 필요"
+                : (/timeout|timed out/i.test(rawReason)
+                  ? "운영 API 응답 시간 초과"
+                  : (rawReason && !/[A-Za-z]{4,}/.test(rawReason) ? rawReason : "상위 수집기 미연결"))));
           if (isDbDown) {
             setApiErrorBanner(true, "로컬 관측 데이터베이스 연결 끊김", "로컬 관측 저장소 연결이 복구되면 [다시 시도]를 누르거나, Sample 모드에서 예시 데이터를 확인할 수 있습니다.");
             updateLastProbeReltime(new Date().toISOString(), false);
@@ -399,14 +427,15 @@
             setApiErrorBanner(false);
             updateLastProbeReltime(new Date().toISOString(), true);
           }
-          setBadge(badge, "tone-neutral", `Live: 데이터 없음 (${scope})`);
+          const nmScopeLabel = scope === "lab-sandbox" ? "읽기 전용" : scope;
+          setBadge(badge, "tone-neutral", `Live · 데이터 없음 (${nmScopeLabel})`);
           badge.setAttribute("data-ut-val", "미측정");
-          badge.setAttribute("data-ut-body", `${reasonMsg} · 0으로 추정하지 않음`);
+          badge.setAttribute("data-ut-body", `${reasonMsg} · 실측 데이터 수신 대기`);
           badge.setAttribute("data-ut-meta", `사유 코드: ${reasonCode}`);
           badge.setAttribute("data-ut-tone", "neutral");
           delete lastHydratedDigest[`${pid}::${querySuffix || ""}`];
           if (typeof LIVE_EMPTY_RENDERERS[pid] === "function") {
-            LIVE_EMPTY_RENDERERS[pid](`미측정 (${reasonMsg})`);
+            LIVE_EMPTY_RENDERERS[pid](`미측정 · ${reasonMsg}`);
           }
           if (activeSection) activeSection.setAttribute("data-live-hydrated", "not-measured");
           badge.setAttribute("data-hydrated-panel", pid);
@@ -660,20 +689,24 @@
       const deltaAudit = Number(payload.delta_audit || 0);
       const deltaWm = Number(payload.delta_watermark || 0);
       const hasDelta = deltaAudit > 0 || deltaWm > 0;
-      const resTxt = payload.ontology_resources_total != null ? `${Number(payload.ontology_resources_total).toLocaleString()}개` : "미측정";
+      const ontTxt = payload.ontology_resources_total != null ? `${Number(payload.ontology_resources_total).toLocaleString()}건` : "미측정";
+      const cloudResCnt = typeof lastLabsSummaryData?.cloud_resource_count === "number" ? lastLabsSummaryData.cloud_resource_count : null;
+      const scopeSummaryTxt = cloudResCnt != null
+        ? `관측 리소스 ${cloudResCnt.toLocaleString()}개 (전체 항목 ${ontTxt})`
+        : `전체 항목 ${ontTxt}`;
       const techMeta = [
-        payload.audit_latest_seq != null ? `감사 시퀀스 #${payload.audit_latest_seq}` : null,
-        payload.journal_watermark != null ? `계통 워터마크 #${payload.journal_watermark}` : null,
-        tickNum !== null ? `펄스 #${tickNum}` : null
+        payload.audit_latest_seq != null ? `운영 이력 순번 #${payload.audit_latest_seq}` : null,
+        payload.journal_watermark != null ? `동기화 기준 #${payload.journal_watermark}` : null,
+        tickNum !== null ? `확인 #${tickNum}` : null
       ].filter(Boolean).join(" · ");
 
       bar.setAttribute("data-pulse-status", status);
       bar.setAttribute("data-pulse-tick", tickNum !== null ? String(tickNum) : "0");
-      bar.setAttribute("data-ut-title", "실시간 관측 상태 (실험실 격리)");
-      bar.setAttribute("data-ut-val", status === "measured" ? `DB 응답 ${dbLat}` : "미측정");
+      bar.setAttribute("data-ut-title", "실시간 관측 상태 (읽기 전용 격리)");
+      bar.setAttribute("data-ut-val", status === "measured" ? `응답 ${dbLat}` : "미측정");
       bar.setAttribute("data-ut-body", status === "measured"
-        ? `관측 리소스 ${resTxt} 기준으로 실험실 데이터가 자동 동기화됩니다. 운영 리소스와는 완전히 격리되어 있습니다.`
-        : "로컬 관측 원장 연결을 기다리는 중입니다.");
+        ? `${scopeSummaryTxt} 기준으로 실험실 데이터가 자동 동기화됩니다. 운영 환경과는 완전히 격리되어 있습니다.`
+        : "로컬 관측 기록 연결을 기다리는 중입니다.");
       if (techMeta) bar.setAttribute("data-ut-meta", techMeta);
       bar.setAttribute("data-ut-tone", status === "measured" ? "live" : "neutral");
       bar.classList.add("is-pulse-beat");
@@ -692,12 +725,12 @@
             pulseTxtEl,
             syncIso,
             hasDelta ? "새 관측 변경 감지 · 동기화 " : "실시간 관측 연결됨 · 동기화 ",
-            ` · DB 응답 ${dbLat}`
+            ` · 응답 ${dbLat}`
           );
         }
         const rightMeta = hasDelta
-          ? `변경 +${deltaAudit + deltaWm}건 반영 · 관측 리소스 ${resTxt} · lab-sandbox`
-          : `관측 리소스 ${resTxt} · lab-sandbox · 운영 승격 분리`;
+          ? `변경 +${deltaAudit + deltaWm}건 반영 · ${scopeSummaryTxt} · 읽기 전용 격리`
+          : `${scopeSummaryTxt} · 읽기 전용 격리 · 운영 변경 없음`;
         setTxt("slLivePulseMeta", rightMeta);
         syncStreamingIndicators(true);
         const busySurface = isLabInteractiveSurfaceBusy();
@@ -722,9 +755,9 @@
         setBadge(badge, "tone-neutral", "실시간 관측 미측정");
         setTxt(
           "slLivePulseText",
-          "실시간 관측 미측정 · 로컬 원장 연결 대기 중 · 샌드박스 격리 유지 (0 대체 금지)"
+          "실시간 관측 미측정 · 로컬 관측 기록 연결 대기 중 · 읽기 전용 격리 유지 (0 대체 금지)"
         );
-        setTxt("slLivePulseMeta", "lab-sandbox · 운영 승격 분리");
+        setTxt("slLivePulseMeta", "읽기 전용 격리 · 운영 변경 없음");
         syncStreamingIndicators(false);
       }
     }
@@ -865,31 +898,55 @@
         "context-selection-comparisons": {
           badge: "토큰 -45%",
           badgeTone: "tone-live",
-          sub: "기준 정책(A)과 후보 정책(B)의 정확도·토큰 절감·응답 지연·근거 보존을 나란히 비교합니다.",
+          sub: "기준 정책(A)과 후보 정책(B)의 정확도·토큰 절감·응답 지연·핵심 정보 보존을 나란히 비교합니다.",
           label: "누락 관계",
           value: "0건 (채택 후보)",
           utTitle: "참조 정보 비교 · 정책 A/B 효율 대조",
           utVal: "토큰 -45.2%",
-          utBody: "기준 정책(A)과 관계 우선 후보 정책(B)의 정확도·토큰·지연·고정 근거 보존을 비교합니다.",
+          utBody: "기준 정책(A)과 관계 우선 후보 정책(B)의 정확도·토큰·지연·핵심 정보 보존을 비교합니다.",
           utTone: "live"
+        },
+        "agent-gateway": {
+          badge: "도구 23 · 스킬 7",
+          badgeTone: "tone-live",
+          sub: "외부 에이전트 연동 카탈로그와 개발 도구용 구현·테스트 프롬프트를 시연합니다.",
+          label: "연동 카탈로그 · 이력",
+          value: "MCP 23 · A2A 7 (Sample)",
+          utTitle: "MCP · A2A 에이전트 연동 · 시연 카탈로그",
+          utVal: "MCP 23 · A2A 7",
+          utBody: "읽기 전용 격리 환경에서 외부 에이전트 연동 도구·스킬과 프롬프트 생성을 시연합니다.",
+          utTone: "live"
+        },
+        "threat-map": {
+          badge: "탐지 18건 (Sample)",
+          badgeTone: "tone-sec",
+          sub: "리전별 보안 노출 신호와 단계별 자동 방어 시연 데이터를 2D·3D 지도로 확인합니다.",
+          label: "보안 탐지 · 활성 신호",
+          value: "표본 탐지 18 · 활성 4",
+          utTitle: "실시간 위협 탐지 지도 · 시연 데이터",
+          utVal: "표본 탐지 18건",
+          utBody: "브라우저 격리 시연 모드로 글로벌 위협 궤적과 리전별 보안 노출을 확인합니다.",
+          utTone: "sec"
         }
       },
       runs: [
         { run_id: "lab-run-1126-01", display_title: "AKS 주문 서비스 3단계 장애 모의훈련", module_id: "aks-commerce", module_label: "AKS 데모 환경", sandbox_scope: "lab-sandbox", summary: "메모리 초과(OOM) 3단계 훈련 · 자동 복구 19초", side_effects: 0, status_tone: "live", status_label: "통과" },
-        { run_id: "lab-run-1126-02", display_title: "AKS 네트워크 정책 완화안 사전 검증", module_id: "assurance-twin", module_label: "변경 영향 시뮬레이션", sandbox_scope: "lab-sandbox", summary: "owner/infra#412 · 신규 탐지 2건 사전 경고 (그림자 검증)", side_effects: 0, status_tone: "sre", status_label: "검토 필요" },
+        { run_id: "lab-run-1126-02", display_title: "AKS 네트워크 정책 완화안 사전 검증", module_id: "assurance-twin", module_label: "변경 영향 시뮬레이션", sandbox_scope: "lab-sandbox", summary: "owner/infra#412 · 신규 탐지 2건 사전 경고 (사전 영향 검증)", side_effects: 0, status_tone: "sre", status_label: "검토 필요" },
         { run_id: "lab-run-1126-03", display_title: "14일 주기 예측 모델 정확도 집계", module_id: "forecast-learning", module_label: "예측 모델 학습", sandbox_scope: "lab-sandbox", summary: "14일 주기 검증 · 평균 오차 0.031 · 완료율 94.2%", side_effects: 0, status_tone: "live", status_label: "양호" },
-        { run_id: "lab-run-1125-01", display_title: "관계 그래프 베타 참조 비교 (미수집)", module_id: "context-selection-comparisons", module_label: "참조 정보 비교", sandbox_scope: "lab-sandbox", summary: "평가 실행 시간 초과: 0으로 추정하지 않음", side_effects: 0, status_tone: "neutral", status_label: "미수집" }
+        { run_id: "lab-run-1125-01", display_title: "관계 그래프 베타 참조 비교 (미수집)", module_id: "context-selection-comparisons", module_label: "참조 정보 비교", sandbox_scope: "lab-sandbox", summary: "평가 실행 시간 초과: 0으로 추정하지 않음", side_effects: 0, status_tone: "neutral", status_label: "미수집" },
+        { run_id: "lab-run-1125-02", display_title: "MCP · A2A 연동 카탈로그 응답 점검", module_id: "agent-gateway", module_label: "MCP · A2A 에이전트 연동", sandbox_scope: "lab-sandbox", summary: "MCP 도구 23종 · A2A 스킬 7종 읽기 전용 카탈로그 시연 확인", side_effects: 0, status_tone: "live", status_label: "정상" },
+        { run_id: "lab-run-1125-03", display_title: "리전별 위협 노출 신호 시연 점검", module_id: "threat-map", module_label: "실시간 위협 탐지 지도", sandbox_scope: "lab-sandbox", summary: "표본 탐지 18건 · 활성 신호 4건 · 2D·3D 지도 표시 확인", side_effects: 0, status_tone: "sre", status_label: "시연" }
       ]
     };
 
     const LIVE_DEFAULT_LAUNCHER_SUBS = {
-      "aks-commerce": "커머스 서비스 흐름과 상태 전환·장애 모의훈련 안전성을 확인합니다.",
-      "assurance-twin": "변경 적용 전/후 보안·정책 차이와 영향 리소스를 사전 점검합니다.",
+      "aks-commerce": "커머스 서비스 흐름과 상태 변경·장애 모의훈련 안전성을 확인합니다.",
+      "assurance-twin": "변경 적용 전후 보안·정책 차이와 영향 리소스를 사전 점검합니다.",
       "forecast-learning": "예측 정확도 검증 곡선과 요일·시간대별 관측 밀도를 분석합니다.",
-      "conversation-assurance": "에이전트 응답의 근거 충실도·환각 여부·안전 경계 준수를 심사합니다.",
-      "context-selection-comparisons": "기준 정책(A)과 후보 정책(B)의 정확도·토큰 절감·근거 보존을 비교합니다.",
-      "agent-gateway": "구독 내 외부 에이전트가 FDAI를 MCP·A2A로 연동하고 개발 도구용 구현·테스트 프롬프트를 복사합니다.",
-      "threat-map": "글로벌 공격 궤적과 Azure 리전 보안 노출을 2D/3D WebGL2 지도로 시각화·개선합니다."
+      "conversation-assurance": "에이전트 응답의 사실 일치도·환각 여부·안전 경계 준수를 심사합니다.",
+      "context-selection-comparisons": "기준 정책(A)과 후보 정책(B)의 정확도·토큰 절감·핵심 정보 보존을 비교합니다.",
+      "agent-gateway": "외부 에이전트 연동 카탈로그와 개발 도구용 구현·테스트 프롬프트를 검증합니다.",
+      "threat-map": "글로벌 공격 궤적과 Azure 리전 보안 노출 현황을 2D·3D 지도로 관측합니다."
     };
 
     /* --- Panel 2: AKS Commerce (Live read-only vs Sample 3-step chaos rehearsal) --- */
@@ -1017,7 +1074,6 @@
         meta: info.meta,
         summary: info.body,
         primaryFacts: info.facts,
-        techFacts: info.techFacts || [["노드 키", nodeKey], ["서비스 시나리오", activeAksService]],
         itemId: nodeKey,
         skipUrl: !!(opts && opts.skipUrl),
         href: Sel.buildUrl("architecture", nodeKey),
@@ -1189,11 +1245,6 @@
           ["직전 기준선", sig.baseline || "미측정"],
           ["수집 출처", srcLabel]
         ],
-        techFacts: [
-          ["원본 지표 키", sig.name || "-"],
-          ["원본 출처 키", sig.source || "-"],
-          ["서비스 시나리오", activeAksService]
-        ],
         itemId,
         skipUrl: !!(opts && opts.skipUrl),
         href: Sel.buildUrl("live", ""),
@@ -1239,12 +1290,6 @@
           ["상태 변화", `${fromKo} → ${toKo}`],
           ["근거 완전성", Number.isFinite(trItem.completeness_pct) ? `${trItem.completeness_pct.toFixed(1)}%` : "미측정"]
         ],
-        techFacts: [
-          ["전환 ID", trItem.raw_transition_id || tid],
-          ["원본 상태 유형 키", trItem.state_type || "-"],
-          ["원본 상태 전이", `${trItem.from_state || "-"} → ${trItem.to_state || "-"}`],
-          ["원본 기록 시각", trItem.recorded_at || "-"]
-        ],
         itemId: `tr:${tid}`,
         skipUrl: !!(opts && opts.skipUrl),
         href: Sel.buildUrl("audit", ""),
@@ -1280,12 +1325,12 @@
           nameCell.setAttribute("data-ut-meta", `원본 지표 키: ${s.name} · 원본 출처: ${s.source || "-"}`);
           nameCell.setAttribute("data-ut-tone", isGap ? "neutral" : "live");
         }
-        const curCell = makeCell(s.current, isGap ? "cell-muted" : "cell-mono");
+        const curCell = makeCell(s.current, isGap ? "cell-muted" : "sl-num-cell");
         if (s.id) curCell.id = s.id;
         tr.append(
           nameCell,
           curCell,
-          makeCell(s.baseline, isGap ? "cell-muted" : "cell-mono"),
+          makeCell(s.baseline, isGap ? "cell-muted" : "sl-num-cell"),
           makeCell(srcLabel, "")
         );
         frag.appendChild(tr);

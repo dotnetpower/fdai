@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 /// Runs Pure-Rust 0-CVE Deep Container Image Security Analysis (`fdai-code-analyzer scan-image`)
 /// against a local Docker tar, OCI multi-arch layout, Docker daemon image, or ACR Registry v2 image,
 /// persisting findings, SBOM components, Ghost Secrets, Binary Reachability, and Base-Image Fix Groups.
@@ -65,8 +64,8 @@ pub async fn run_container_image_scan(
     }
     let sarif_text =
         String::from_utf8(out.stdout).map_err(|_| String::from("image_scan_utf8_error"))?;
-    let sarif_doc: Value = serde_json::from_str(&sarif_text)
-        .map_err(|_| String::from("image_scan_invalid_sarif"))?;
+    let sarif_doc: Value =
+        serde_json::from_str(&sarif_text).map_err(|_| String::from("image_scan_invalid_sarif"))?;
 
     let inv_props = sarif_doc
         .pointer("/runs/0/invocations/0/properties")
@@ -95,7 +94,8 @@ pub async fn run_container_image_scan(
     let mut curr_fps: Vec<String> = Vec::new();
     for f in parsed.findings {
         let mut item = f.to_json("live-scan");
-        let reach = evaluate_code_to_cloud_reachability(repo_id, f.package_name.as_deref(), &workloads);
+        let reach =
+            evaluate_code_to_cloud_reachability(repo_id, f.package_name.as_deref(), &workloads);
         let prio = compute_enterprise_priority(&f.severity, &f.confidence, false, None, &reach);
         let code_reach = f.code_reachability.as_deref().unwrap_or("");
         let (adj_prio, adj_score, adj_rationale, adj_due) =
@@ -217,7 +217,10 @@ pub async fn run_container_image_scan(
         }
         let name = comp.get("name").and_then(Value::as_str).unwrap_or("");
         let version = comp.get("version").and_then(Value::as_str).unwrap_or("");
-        let eco = comp.get("ecosystem").and_then(Value::as_str).unwrap_or("oci");
+        let eco = comp
+            .get("ecosystem")
+            .and_then(Value::as_str)
+            .unwrap_or("oci");
         let lic = comp
             .get("license_spdx")
             .and_then(Value::as_str)
@@ -297,7 +300,9 @@ pub async fn record_adjudication(
         .filter(|s| !s.is_empty())
         .unwrap_or("operator");
     let now_s = now_epoch_s();
-    let expires_at_epoch_s = req.expires_in_days.map(|d| now_s.saturating_add(d.saturating_mul(86_400)));
+    let expires_at_epoch_s = req
+        .expires_in_days
+        .map(|d| now_s.saturating_add(d.saturating_mul(86_400)));
     let domain_req = AdjudicationRequest {
         issue_id: iid.to_string(),
         decision: req.decision.clone(),
@@ -369,7 +374,8 @@ pub(super) async fn resolve_real_issues_for_pack(
     requested_ids: &[String],
 ) -> Vec<EnterpriseIssueSummary> {
     let mut by_id: BTreeMap<String, Value> = BTreeMap::new();
-    let runs_sql = "SELECT issues_json::text FROM code_security_scan_run ORDER BY started_at DESC LIMIT 10";
+    let runs_sql =
+        "SELECT issues_json::text FROM code_security_scan_run ORDER BY started_at DESC LIMIT 10";
     if let Ok(res) = db.query_single_readonly(runs_sql).await {
         for r in &res.rows {
             if let Some(arr) = parse_json_cell(r, 0).as_array() {
@@ -381,11 +387,15 @@ pub(super) async fn resolve_real_issues_for_pack(
             }
         }
     }
-    let kv_sql = "SELECT value::text FROM state_kv WHERE key LIKE 'runtime:code-security-issues:%' \
+    let kv_sql =
+        "SELECT value::text FROM state_kv WHERE key LIKE 'runtime:code-security-issues:%' \
                   AND key NOT LIKE '%:artifacts%' ORDER BY updated_at DESC LIMIT 5";
     if let Ok(res) = db.query_single_readonly(kv_sql).await {
         for r in &res.rows {
-            if let Some(arr) = parse_json_cell(r, 0).get("issues").and_then(Value::as_array) {
+            if let Some(arr) = parse_json_cell(r, 0)
+                .get("issues")
+                .and_then(Value::as_array)
+            {
                 for it in arr {
                     if let Some(iid) = it.get("issue_id").and_then(Value::as_str) {
                         by_id.entry(iid.to_string()).or_insert_with(|| it.clone());
@@ -517,39 +527,50 @@ pub async fn generate_remediation_pack(
         req.approver_oid.as_deref(),
     );
 
-    let wants_external_export = mode_req == "export" || req.provider_id.as_deref().is_some_and(|s| !s.trim().is_empty());
-    let (status_code, final_mode, denied_reason) = if wants_external_export && !bundle.export_allowed {
-        (403_u16, String::from("export_blocked"), bundle.export_deny_reason.clone())
-    } else if !pr_verdict.diff_guard_violations.is_empty() {
-        (403_u16, String::from("export_blocked"), Some(pr_verdict.diff_guard_violations.join(", ")))
-    } else if mode_req == "patch_pr_proposed" && !pr_verdict.approver_distinct_ok {
-        (
-            403_u16,
-            String::from("export_blocked"),
-            Some(String::from("approver_must_differ_from_actor_for_patch_pr")),
-        )
-    } else if mode_req == "patch_pr_proposed" && pr_verdict.blocked {
-        (
-            403_u16,
-            String::from("export_blocked"),
-            Some(format!("pr_gate_enforce_blocked:{}", pr_verdict.violations.join(","))),
-        )
-    } else if mode_req == "patch_pr_proposed" {
-        (200_u16, String::from("patch_pr_proposed"), None)
-    } else if wants_external_export {
-        (200_u16, String::from("exported"), None)
-    } else {
-        (200_u16, String::from("shadow_draft"), None)
-    };
+    let wants_external_export = mode_req == "export"
+        || req
+            .provider_id
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
+    let (status_code, final_mode, denied_reason) =
+        if wants_external_export && !bundle.export_allowed {
+            (
+                403_u16,
+                String::from("export_blocked"),
+                bundle.export_deny_reason.clone(),
+            )
+        } else if !pr_verdict.diff_guard_violations.is_empty() {
+            (
+                403_u16,
+                String::from("export_blocked"),
+                Some(pr_verdict.diff_guard_violations.join(", ")),
+            )
+        } else if mode_req == "patch_pr_proposed" && !pr_verdict.approver_distinct_ok {
+            (
+                403_u16,
+                String::from("export_blocked"),
+                Some(String::from("approver_must_differ_from_actor_for_patch_pr")),
+            )
+        } else if mode_req == "patch_pr_proposed" && pr_verdict.blocked {
+            (
+                403_u16,
+                String::from("export_blocked"),
+                Some(format!(
+                    "pr_gate_enforce_blocked:{}",
+                    pr_verdict.violations.join(",")
+                )),
+            )
+        } else if mode_req == "patch_pr_proposed" {
+            (200_u16, String::from("patch_pr_proposed"), None)
+        } else if wants_external_export {
+            (200_u16, String::from("exported"), None)
+        } else {
+            (200_u16, String::from("shadow_draft"), None)
+        };
 
     let pack_id = format!("pack-{}", now_epoch_ms());
-    let pack_digest = deterministic_hex_digest(&[
-        &pack_id,
-        gid,
-        &final_mode,
-        actor,
-        &req.issue_ids.join(","),
-    ]);
+    let pack_digest =
+        deterministic_hex_digest(&[&pack_id, gid, &final_mode, actor, &req.issue_ids.join(",")]);
     let safeguards = json!({
         "stop_condition": true,
         "tested_rollback": true,
@@ -614,7 +635,11 @@ pub async fn update_policy(db: &DbHandle, req: &UpdatePolicyRequest) -> Result<V
         return Err(String::from("pr_gate_mode_must_be_shadow_or_enforce"));
     }
     if let Some(ref lics) = req.forbidden_licenses {
-        if lics.len() > 32 || lics.iter().any(|l| l.len() > 64 || l.chars().any(char::is_control)) {
+        if lics.len() > 32
+            || lics
+                .iter()
+                .any(|l| l.len() > 64 || l.chars().any(char::is_control))
+        {
             return Err(String::from("invalid_forbidden_licenses"));
         }
     }
@@ -655,8 +680,16 @@ pub async fn update_policy(db: &DbHandle, req: &UpdatePolicyRequest) -> Result<V
         pg_quote_literal(&mode),
         if req.block_on_p0 { "TRUE" } else { "FALSE" },
         if req.block_on_kev { "TRUE" } else { "FALSE" },
-        if req.block_on_active_secret { "TRUE" } else { "FALSE" },
-        if req.block_on_forbidden_license { "TRUE" } else { "FALSE" },
+        if req.block_on_active_secret {
+            "TRUE"
+        } else {
+            "FALSE"
+        },
+        if req.block_on_forbidden_license {
+            "TRUE"
+        } else {
+            "FALSE"
+        },
         p0,
         p1,
         p2,
@@ -672,7 +705,10 @@ pub async fn update_policy(db: &DbHandle, req: &UpdatePolicyRequest) -> Result<V
 /// Queries SBOM components with optional package/CVE/repo/license filter for instant blast-radius lookup.
 pub async fn query_sbom(db: &DbHandle, query: Option<&str>, repo_filter: Option<&str>) -> Value {
     let mut clauses: Vec<String> = Vec::new();
-    if let Some(repo) = repo_filter.map(str::trim).filter(|s| !s.is_empty() && *s != "all") {
+    if let Some(repo) = repo_filter
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "all")
+    {
         clauses.push(format!("repo_id = {}", pg_quote_literal(repo)));
     }
     if let Some(q) = query.map(str::trim).filter(|s| !s.is_empty()) {
@@ -777,10 +813,22 @@ pub async fn enrich_and_build_enterprise_posture(
 
     let policy_sla_due_days = |prio: &str| -> i64 {
         match prio {
-            "P0" => policy_json.get("sla_p0_days").and_then(Value::as_i64).unwrap_or(3),
-            "P1" => policy_json.get("sla_p1_days").and_then(Value::as_i64).unwrap_or(14),
-            "P2" => policy_json.get("sla_p2_days").and_then(Value::as_i64).unwrap_or(30),
-            _ => policy_json.get("sla_p3_days").and_then(Value::as_i64).unwrap_or(90),
+            "P0" => policy_json
+                .get("sla_p0_days")
+                .and_then(Value::as_i64)
+                .unwrap_or(3),
+            "P1" => policy_json
+                .get("sla_p1_days")
+                .and_then(Value::as_i64)
+                .unwrap_or(14),
+            "P2" => policy_json
+                .get("sla_p2_days")
+                .and_then(Value::as_i64)
+                .unwrap_or(30),
+            _ => policy_json
+                .get("sla_p3_days")
+                .and_then(Value::as_i64)
+                .unwrap_or(90),
         }
     };
 
@@ -789,8 +837,16 @@ pub async fn enrich_and_build_enterprise_posture(
         .and_then(Value::as_array)
         .map(|arr| {
             arr.iter()
-                .filter(|c| c.get("license_forbidden").and_then(Value::as_bool).unwrap_or(false))
-                .filter_map(|c| c.get("repo_id").and_then(Value::as_str).map(ToOwned::to_owned))
+                .filter(|c| {
+                    c.get("license_forbidden")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                })
+                .filter_map(|c| {
+                    c.get("repo_id")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned)
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -800,15 +856,29 @@ pub async fn enrich_and_build_enterprise_posture(
     // remain visible alongside local multi-scanner scans and corroborate overlapping locations.
     let mut existing_ids: BTreeSet<String> = code_issues
         .iter()
-        .filter_map(|v| v.get("issue_id").and_then(Value::as_str).map(ToOwned::to_owned))
+        .filter_map(|v| {
+            v.get("issue_id")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned)
+        })
         .collect();
     let mut loc_idx: BTreeMap<String, usize> = BTreeMap::new();
     for (idx, item) in code_issues.iter().enumerate() {
-        let rp = item.get("repo").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
-        let fp = item.get("file_path").and_then(Value::as_str).unwrap_or("").replace('\\', "/");
+        let rp = item
+            .get("repo")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let fp = item
+            .get("file_path")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .replace('\\', "/");
         let ln = item.get("start_line").and_then(Value::as_i64).unwrap_or(0);
         let wc = canonical_weakness_class(
-            item.get("weakness_class").and_then(Value::as_str).unwrap_or(""),
+            item.get("weakness_class")
+                .and_then(Value::as_str)
+                .unwrap_or(""),
         );
         if !rp.is_empty() && !fp.is_empty() && ln > 0 && !wc.is_empty() {
             let key = if wc == "vulnerable_dependency" {
@@ -859,60 +929,92 @@ pub async fn enrich_and_build_enterprise_posture(
                         if iid.is_empty() {
                             continue;
                         }
-                        let rp = item.get("repo").and_then(Value::as_str).unwrap_or(&repo_id).to_ascii_lowercase();
-                        let fp = item.get("file_path").and_then(Value::as_str).unwrap_or("").replace('\\', "/");
+                        let rp = item
+                            .get("repo")
+                            .and_then(Value::as_str)
+                            .unwrap_or(&repo_id)
+                            .to_ascii_lowercase();
+                        let fp = item
+                            .get("file_path")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .replace('\\', "/");
                         let ln = item.get("start_line").and_then(Value::as_i64).unwrap_or(0);
                         let wc = canonical_weakness_class(
-                            item.get("weakness_class").and_then(Value::as_str).unwrap_or(""),
+                            item.get("weakness_class")
+                                .and_then(Value::as_str)
+                                .unwrap_or(""),
                         );
-                        let loc_key = if !rp.is_empty() && !fp.is_empty() && ln > 0 && !wc.is_empty() {
-                            if wc == "vulnerable_dependency" {
-                                let adv = item
-                                    .get("advisory_ids")
-                                    .and_then(Value::as_array)
-                                    .and_then(|a| a.first())
-                                    .and_then(Value::as_str)
-                                    .or_else(|| item.get("rule_id").and_then(Value::as_str))
-                                    .unwrap_or("")
-                                    .to_ascii_lowercase();
-                                let pkg_k = item
-                                    .get("package_name")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("")
-                                    .to_ascii_lowercase();
-                                Some(format!("{rp}|{fp}|{ln}|{wc}|{adv}|{pkg_k}"))
+                        let loc_key =
+                            if !rp.is_empty() && !fp.is_empty() && ln > 0 && !wc.is_empty() {
+                                if wc == "vulnerable_dependency" {
+                                    let adv = item
+                                        .get("advisory_ids")
+                                        .and_then(Value::as_array)
+                                        .and_then(|a| a.first())
+                                        .and_then(Value::as_str)
+                                        .or_else(|| item.get("rule_id").and_then(Value::as_str))
+                                        .unwrap_or("")
+                                        .to_ascii_lowercase();
+                                    let pkg_k = item
+                                        .get("package_name")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("")
+                                        .to_ascii_lowercase();
+                                    Some(format!("{rp}|{fp}|{ln}|{wc}|{adv}|{pkg_k}"))
+                                } else {
+                                    Some(format!("{rp}|{fp}|{ln}|{wc}"))
+                                }
                             } else {
-                                Some(format!("{rp}|{fp}|{ln}|{wc}"))
-                            }
-                        } else {
-                            None
-                        };
+                                None
+                            };
                         if let Some(ref lk) = loc_key {
                             if let Some(&ex_idx) = loc_idx.get(lk) {
-                                if let Some(Value::Object(ref mut ex_map)) = code_issues.get_mut(ex_idx) {
+                                if let Some(Value::Object(ref mut ex_map)) =
+                                    code_issues.get_mut(ex_idx)
+                                {
                                     let new_prods: Vec<String> = item
                                         .get("producers")
                                         .and_then(Value::as_array)
-                                        .map(|a| a.iter().filter_map(Value::as_str).map(ToOwned::to_owned).collect())
+                                        .map(|a| {
+                                            a.iter()
+                                                .filter_map(Value::as_str)
+                                                .map(ToOwned::to_owned)
+                                                .collect()
+                                        })
                                         .unwrap_or_default();
                                     let mut merged_prods: Vec<String> = ex_map
                                         .get("producers")
                                         .and_then(Value::as_array)
-                                        .map(|a| a.iter().filter_map(Value::as_str).map(ToOwned::to_owned).collect())
+                                        .map(|a| {
+                                            a.iter()
+                                                .filter_map(Value::as_str)
+                                                .map(ToOwned::to_owned)
+                                                .collect()
+                                        })
                                         .unwrap_or_default();
                                     for p in new_prods {
-                                        if !merged_prods.iter().any(|ep| ep.eq_ignore_ascii_case(&p)) {
+                                        if !merged_prods
+                                            .iter()
+                                            .any(|ep| ep.eq_ignore_ascii_case(&p))
+                                        {
                                             merged_prods.push(p);
                                         }
                                     }
                                     let promoted_corroborated = merged_prods.len() >= 2
-                                        && ex_map.get("confidence").and_then(Value::as_str) == Some("reported");
+                                        && ex_map.get("confidence").and_then(Value::as_str)
+                                            == Some("reported");
                                     if promoted_corroborated {
-                                        ex_map.insert("confidence".to_string(), json!("corroborated"));
+                                        ex_map.insert(
+                                            "confidence".to_string(),
+                                            json!("corroborated"),
+                                        );
                                     }
                                     ex_map.insert("producers".to_string(), json!(merged_prods));
                                     if promoted_corroborated {
-                                        let reach = evaluate_code_to_cloud_reachability(&repo_id, None, &workloads);
+                                        let reach = evaluate_code_to_cloud_reachability(
+                                            &repo_id, None, &workloads,
+                                        );
                                         recompute_corroborated_priority(ex_map, &reach);
                                     }
                                 }
@@ -922,7 +1024,8 @@ pub async fn enrich_and_build_enterprise_posture(
                         if existing_ids.insert(iid.to_string()) {
                             let mut cloned = item.clone();
                             if let Value::Object(ref mut m) = cloned {
-                                if m.get("observed_at").and_then(Value::as_str) == Some("live-scan") {
+                                if m.get("observed_at").and_then(Value::as_str) == Some("live-scan")
+                                {
                                     m.insert("observed_at".to_string(), json!(started_at));
                                 }
                                 m.insert("scan_run_id".to_string(), json!(run_id));
@@ -1086,7 +1189,10 @@ pub async fn enrich_and_build_enterprise_posture(
         map.insert("license_forbidden".to_string(), json!(lic_forb));
 
         if let Some(adj) = adj_by_issue.get(&iid) {
-            map.insert("triage_state".to_string(), adj.get("decision").cloned().unwrap_or(json!("open")));
+            map.insert(
+                "triage_state".to_string(),
+                adj.get("decision").cloned().unwrap_or(json!("open")),
+            );
             map.insert("adjudication".to_string(), adj.clone());
         } else {
             map.insert("triage_state".to_string(), json!("open"));
@@ -1118,7 +1224,10 @@ pub async fn enrich_and_build_enterprise_posture(
             priority: prio.priority,
             known_exploited: kev,
             license_forbidden: lic_forb,
-            active_secret: map.get("active_secret").and_then(Value::as_bool).unwrap_or(false),
+            active_secret: map
+                .get("active_secret")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             runtime_exposed: reach.internet_exposed,
         });
     }
@@ -1195,12 +1304,21 @@ pub async fn enrich_and_build_enterprise_posture(
     let mut img_base_fix_groups_count: usize = 0;
     for run in &scan_runs {
         if let Some(cov) = run.get("coverage_receipt") {
-            img_ghost_secrets_total = img_ghost_secrets_total
-                .saturating_add(cov.get("ghost_secrets_count").and_then(Value::as_u64).unwrap_or(0));
-            img_ep_reachable_total = img_ep_reachable_total
-                .saturating_add(cov.get("entrypoint_reachable_vulns").and_then(Value::as_u64).unwrap_or(0));
-            img_unused_total = img_unused_total
-                .saturating_add(cov.get("installed_unused_vulns").and_then(Value::as_u64).unwrap_or(0));
+            img_ghost_secrets_total = img_ghost_secrets_total.saturating_add(
+                cov.get("ghost_secrets_count")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+            );
+            img_ep_reachable_total = img_ep_reachable_total.saturating_add(
+                cov.get("entrypoint_reachable_vulns")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+            );
+            img_unused_total = img_unused_total.saturating_add(
+                cov.get("installed_unused_vulns")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+            );
             if let Some(arr) = cov.get("base_image_fix_groups").and_then(Value::as_array) {
                 img_base_fix_groups_count = img_base_fix_groups_count.saturating_add(arr.len());
             }
@@ -1208,7 +1326,10 @@ pub async fn enrich_and_build_enterprise_posture(
     }
 
     let mut env = Map::new();
-    env.insert("ontology_workloads_evaluated".to_string(), json!(workloads.len()));
+    env.insert(
+        "ontology_workloads_evaluated".to_string(),
+        json!(workloads.len()),
+    );
     env.insert(
         "image_security_summary".to_string(),
         json!({
@@ -1232,7 +1353,10 @@ pub async fn enrich_and_build_enterprise_posture(
     );
     env.insert("repositories".to_string(), json!(repos));
     env.insert("scan_runs".to_string(), json!(scan_runs));
-    env.insert("fix_groups_count".to_string(), json!(fg_bundle.fix_groups.len()));
+    env.insert(
+        "fix_groups_count".to_string(),
+        json!(fg_bundle.fix_groups.len()),
+    );
     env.insert("fix_groups".to_string(), json!(fix_groups_json));
     env.insert("adjudications".to_string(), json!(adjudications_list));
     env.insert("remediation_packs".to_string(), json!(remediation_packs));
@@ -1276,63 +1400,49 @@ pub async fn enrich_and_build_enterprise_posture(
 #[must_use]
 pub fn cwe_coverage_catalog_json() -> Value {
     const COVERED_CWES: &[&str] = &[
-        "CWE-20", "CWE-22", "CWE-23", "CWE-36", "CWE-59", "CWE-73",
-        "CWE-74", "CWE-77", "CWE-78", "CWE-79", "CWE-89", "CWE-90",
-        "CWE-91", "CWE-94", "CWE-95", "CWE-99", "CWE-113", "CWE-114",
-        "CWE-116", "CWE-117", "CWE-118", "CWE-119", "CWE-120", "CWE-121",
-        "CWE-122", "CWE-123", "CWE-124", "CWE-125", "CWE-126", "CWE-127",
-        "CWE-129", "CWE-131", "CWE-134", "CWE-135", "CWE-138", "CWE-170",
-        "CWE-176", "CWE-178", "CWE-180", "CWE-190", "CWE-191", "CWE-193",
-        "CWE-194", "CWE-195", "CWE-196", "CWE-197", "CWE-200", "CWE-201",
-        "CWE-203", "CWE-208", "CWE-209", "CWE-212", "CWE-215", "CWE-226",
-        "CWE-241", "CWE-242", "CWE-244", "CWE-248", "CWE-250", "CWE-252",
-        "CWE-255", "CWE-256", "CWE-259", "CWE-264", "CWE-266", "CWE-269",
-        "CWE-272", "CWE-273", "CWE-276", "CWE-280", "CWE-281", "CWE-284",
-        "CWE-285", "CWE-286", "CWE-287", "CWE-288", "CWE-290", "CWE-291",
-        "CWE-294", "CWE-295", "CWE-297", "CWE-299", "CWE-302", "CWE-304",
-        "CWE-305", "CWE-306", "CWE-307", "CWE-310", "CWE-311", "CWE-312",
-        "CWE-313", "CWE-314", "CWE-315", "CWE-319", "CWE-320", "CWE-321",
-        "CWE-322", "CWE-323", "CWE-325", "CWE-326", "CWE-327", "CWE-328",
-        "CWE-329", "CWE-330", "CWE-331", "CWE-335", "CWE-336", "CWE-337",
-        "CWE-338", "CWE-340", "CWE-345", "CWE-346", "CWE-347", "CWE-348",
-        "CWE-349", "CWE-350", "CWE-352", "CWE-353", "CWE-354", "CWE-358",
-        "CWE-359", "CWE-362", "CWE-367", "CWE-369", "CWE-377", "CWE-378",
-        "CWE-384", "CWE-385", "CWE-390", "CWE-396", "CWE-400", "CWE-404",
-        "CWE-407", "CWE-412", "CWE-415", "CWE-416", "CWE-419", "CWE-425",
-        "CWE-426", "CWE-427", "CWE-428", "CWE-430", "CWE-434", "CWE-436",
-        "CWE-444", "CWE-451", "CWE-457", "CWE-470", "CWE-472", "CWE-476",
-        "CWE-489", "CWE-494", "CWE-497", "CWE-501", "CWE-502", "CWE-506",
-        "CWE-521", "CWE-522", "CWE-523", "CWE-524", "CWE-525", "CWE-532",
-        "CWE-538", "CWE-539", "CWE-540", "CWE-548", "CWE-565", "CWE-598",
-        "CWE-601", "CWE-602", "CWE-611", "CWE-613", "CWE-614", "CWE-615",
-        "CWE-617", "CWE-620", "CWE-636", "CWE-639", "CWE-640", "CWE-642",
-        "CWE-643", "CWE-653", "CWE-665", "CWE-668", "CWE-672", "CWE-674",
-        "CWE-676", "CWE-682", "CWE-693", "CWE-703", "CWE-704", "CWE-706",
-        "CWE-732", "CWE-749", "CWE-754", "CWE-755", "CWE-757", "CWE-770",
-        "CWE-776", "CWE-778", "CWE-780", "CWE-787", "CWE-798", "CWE-799",
-        "CWE-807", "CWE-829", "CWE-840", "CWE-841", "CWE-862", "CWE-863",
-        "CWE-908", "CWE-915", "CWE-916", "CWE-917", "CWE-918", "CWE-922",
-        "CWE-942", "CWE-943", "CWE-1004", "CWE-1021", "CWE-1022", "CWE-1059",
-        "CWE-1275", "CWE-1321", "CWE-1333", "CWE-1336", "CWE-1357", "CWE-1395",
-        "CWE-185", "CWE-187", "CWE-243", "CWE-253", "CWE-267", "CWE-268",
-        "CWE-274", "CWE-277", "CWE-282", "CWE-283", "CWE-364", "CWE-366",
-        "CWE-391", "CWE-401", "CWE-459", "CWE-460", "CWE-467", "CWE-468",
-        "CWE-479", "CWE-480", "CWE-543", "CWE-562", "CWE-567", "CWE-609",
-        "CWE-61", "CWE-75", "CWE-80", "CWE-88", "CWE-93", "CWE-98",
-        "CWE-115", "CWE-183", "CWE-184", "CWE-204", "CWE-214", "CWE-223",
-        "CWE-247", "CWE-257", "CWE-270", "CWE-271", "CWE-279", "CWE-296",
-        "CWE-298", "CWE-300", "CWE-308", "CWE-316", "CWE-324", "CWE-339",
-        "CWE-668", "CWE-697", "CWE-835", "CWE-909", "CWE-924", "CWE-940",
-        "CWE-1188", "CWE-1236", "CWE-1259", "CWE-1270", "CWE-1284", "CWE-1289",
-        "CWE-1390", "CWE-1391", "CWE-1392", "CWE-1393", "CWE-1420", "CWE-1421",
-        "CWE-1426", "CWE-1427", "CWE-1428", "CWE-1429", "CWE-1431", "CWE-1434",
-        "CWE-760", "CWE-202", "CWE-205", "CWE-210", "CWE-213", "CWE-221",
-        "CWE-222", "CWE-224", "CWE-228", "CWE-229", "CWE-230", "CWE-233",
-        "CWE-234", "CWE-235", "CWE-237", "CWE-238", "CWE-240", "CWE-245",
-        "CWE-246", "CWE-260", "CWE-261", "CWE-293", "CWE-303", "CWE-309",
-        "CWE-317", "CWE-318", "CWE-332", "CWE-334", "CWE-341", "CWE-342",
-        "CWE-343", "CWE-344", "CWE-351", "CWE-356", "CWE-357", "CWE-360",
-        "CWE-368", "CWE-371", "CWE-372", "CWE-374", "CWE-375", "CWE-379",
+        "CWE-20", "CWE-22", "CWE-23", "CWE-36", "CWE-59", "CWE-73", "CWE-74", "CWE-77", "CWE-78",
+        "CWE-79", "CWE-89", "CWE-90", "CWE-91", "CWE-94", "CWE-95", "CWE-99", "CWE-113", "CWE-114",
+        "CWE-116", "CWE-117", "CWE-118", "CWE-119", "CWE-120", "CWE-121", "CWE-122", "CWE-123",
+        "CWE-124", "CWE-125", "CWE-126", "CWE-127", "CWE-129", "CWE-131", "CWE-134", "CWE-135",
+        "CWE-138", "CWE-170", "CWE-176", "CWE-178", "CWE-180", "CWE-190", "CWE-191", "CWE-193",
+        "CWE-194", "CWE-195", "CWE-196", "CWE-197", "CWE-200", "CWE-201", "CWE-203", "CWE-208",
+        "CWE-209", "CWE-212", "CWE-215", "CWE-226", "CWE-241", "CWE-242", "CWE-244", "CWE-248",
+        "CWE-250", "CWE-252", "CWE-255", "CWE-256", "CWE-259", "CWE-264", "CWE-266", "CWE-269",
+        "CWE-272", "CWE-273", "CWE-276", "CWE-280", "CWE-281", "CWE-284", "CWE-285", "CWE-286",
+        "CWE-287", "CWE-288", "CWE-290", "CWE-291", "CWE-294", "CWE-295", "CWE-297", "CWE-299",
+        "CWE-302", "CWE-304", "CWE-305", "CWE-306", "CWE-307", "CWE-310", "CWE-311", "CWE-312",
+        "CWE-313", "CWE-314", "CWE-315", "CWE-319", "CWE-320", "CWE-321", "CWE-322", "CWE-323",
+        "CWE-325", "CWE-326", "CWE-327", "CWE-328", "CWE-329", "CWE-330", "CWE-331", "CWE-335",
+        "CWE-336", "CWE-337", "CWE-338", "CWE-340", "CWE-345", "CWE-346", "CWE-347", "CWE-348",
+        "CWE-349", "CWE-350", "CWE-352", "CWE-353", "CWE-354", "CWE-358", "CWE-359", "CWE-362",
+        "CWE-367", "CWE-369", "CWE-377", "CWE-378", "CWE-384", "CWE-385", "CWE-390", "CWE-396",
+        "CWE-400", "CWE-404", "CWE-407", "CWE-412", "CWE-415", "CWE-416", "CWE-419", "CWE-425",
+        "CWE-426", "CWE-427", "CWE-428", "CWE-430", "CWE-434", "CWE-436", "CWE-444", "CWE-451",
+        "CWE-457", "CWE-470", "CWE-472", "CWE-476", "CWE-489", "CWE-494", "CWE-497", "CWE-501",
+        "CWE-502", "CWE-506", "CWE-521", "CWE-522", "CWE-523", "CWE-524", "CWE-525", "CWE-532",
+        "CWE-538", "CWE-539", "CWE-540", "CWE-548", "CWE-565", "CWE-598", "CWE-601", "CWE-602",
+        "CWE-611", "CWE-613", "CWE-614", "CWE-615", "CWE-617", "CWE-620", "CWE-636", "CWE-639",
+        "CWE-640", "CWE-642", "CWE-643", "CWE-653", "CWE-665", "CWE-668", "CWE-672", "CWE-674",
+        "CWE-676", "CWE-682", "CWE-693", "CWE-703", "CWE-704", "CWE-706", "CWE-732", "CWE-749",
+        "CWE-754", "CWE-755", "CWE-757", "CWE-770", "CWE-776", "CWE-778", "CWE-780", "CWE-787",
+        "CWE-798", "CWE-799", "CWE-807", "CWE-829", "CWE-840", "CWE-841", "CWE-862", "CWE-863",
+        "CWE-908", "CWE-915", "CWE-916", "CWE-917", "CWE-918", "CWE-922", "CWE-942", "CWE-943",
+        "CWE-1004", "CWE-1021", "CWE-1022", "CWE-1059", "CWE-1275", "CWE-1321", "CWE-1333",
+        "CWE-1336", "CWE-1357", "CWE-1395", "CWE-185", "CWE-187", "CWE-243", "CWE-253", "CWE-267",
+        "CWE-268", "CWE-274", "CWE-277", "CWE-282", "CWE-283", "CWE-364", "CWE-366", "CWE-391",
+        "CWE-401", "CWE-459", "CWE-460", "CWE-467", "CWE-468", "CWE-479", "CWE-480", "CWE-543",
+        "CWE-562", "CWE-567", "CWE-609", "CWE-61", "CWE-75", "CWE-80", "CWE-88", "CWE-93",
+        "CWE-98", "CWE-115", "CWE-183", "CWE-184", "CWE-204", "CWE-214", "CWE-223", "CWE-247",
+        "CWE-257", "CWE-270", "CWE-271", "CWE-279", "CWE-296", "CWE-298", "CWE-300", "CWE-308",
+        "CWE-316", "CWE-324", "CWE-339", "CWE-668", "CWE-697", "CWE-835", "CWE-909", "CWE-924",
+        "CWE-940", "CWE-1188", "CWE-1236", "CWE-1259", "CWE-1270", "CWE-1284", "CWE-1289",
+        "CWE-1390", "CWE-1391", "CWE-1392", "CWE-1393", "CWE-1420", "CWE-1421", "CWE-1426",
+        "CWE-1427", "CWE-1428", "CWE-1429", "CWE-1431", "CWE-1434", "CWE-760", "CWE-202",
+        "CWE-205", "CWE-210", "CWE-213", "CWE-221", "CWE-222", "CWE-224", "CWE-228", "CWE-229",
+        "CWE-230", "CWE-233", "CWE-234", "CWE-235", "CWE-237", "CWE-238", "CWE-240", "CWE-245",
+        "CWE-246", "CWE-260", "CWE-261", "CWE-293", "CWE-303", "CWE-309", "CWE-317", "CWE-318",
+        "CWE-332", "CWE-334", "CWE-341", "CWE-342", "CWE-343", "CWE-344", "CWE-351", "CWE-356",
+        "CWE-357", "CWE-360", "CWE-368", "CWE-371", "CWE-372", "CWE-374", "CWE-375", "CWE-379",
         "CWE-382", "CWE-392", "CWE-393", "CWE-394", "CWE-395", "CWE-397",
     ];
     const RULE_PACKS: &[&str] = &[

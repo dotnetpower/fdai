@@ -3,11 +3,29 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) fn cell_f64(row: &[Option<String>], idx: usize) -> Option<f64> {
     row.get(idx)
         .and_then(|v| v.as_deref())
         .and_then(|s| s.parse::<f64>().ok())
+}
+
+pub(super) fn format_int_commas(n: i64) -> String {
+    let neg = n < 0;
+    let digits = n.unsigned_abs().to_string();
+    let mut groups: Vec<&str> = Vec::with_capacity(digits.len() / 3 + 1);
+    let mut end = digits.len();
+    while end > 3 {
+        let start = end - 3;
+        groups.push(&digits[start..end]);
+        end = start;
+    }
+    groups.push(&digits[..end]);
+    groups.reverse();
+    if neg {
+        format!("-{}", groups.join(","))
+    } else {
+        groups.join(",")
+    }
 }
 
 pub(super) fn short_subject_name(subject_ref: &str) -> String {
@@ -69,9 +87,7 @@ pub(super) fn humanize_state_type_ko(raw: &str) -> &'static str {
 
 pub(super) fn humanize_mechanism_ko(raw: &str) -> String {
     match raw.trim() {
-        "kubernetes_dependency_evaluation_provider" => {
-            String::from("쿠버네티스 의존성 평가")
-        }
+        "kubernetes_dependency_evaluation_provider" => String::from("쿠버네티스 의존성 평가"),
         "kubernetes_pod_security_restricted_mismatch_candidate" => {
             String::from("쿠버네티스 Pod 보안 제한 불일치 점검")
         }
@@ -81,21 +97,11 @@ pub(super) fn humanize_mechanism_ko(raw: &str) -> String {
         "kubernetes_missing_webhook_exact_namespace_scope" => {
             String::from("웹훅 네임스페이스 범위 누락 점검")
         }
-        "kubernetes_custom_owner_evidence" => {
-            String::from("쿠버네티스 커스텀 소유자 근거 검증")
-        }
-        "reasoning_model_completion_compatibility" => {
-            String::from("추론 모델 호환성 검증")
-        }
-        "kubernetes_webhook_failure_source_candidate" => {
-            String::from("웹훅 장애 원인 후보 분석")
-        }
-        "kubernetes_direct_admission_condition_evidence" => {
-            String::from("직접 어드미션 조건 근거")
-        }
-        "kubernetes_bounded_evidence_budgeting" => {
-            String::from("제한 근거 예산 제어")
-        }
+        "kubernetes_custom_owner_evidence" => String::from("쿠버네티스 커스텀 소유자 근거 검증"),
+        "reasoning_model_completion_compatibility" => String::from("추론 모델 호환성 검증"),
+        "kubernetes_webhook_failure_source_candidate" => String::from("웹훅 장애 원인 후보 분석"),
+        "kubernetes_direct_admission_condition_evidence" => String::from("직접 어드미션 조건 근거"),
+        "kubernetes_bounded_evidence_budgeting" => String::from("제한 근거 예산 제어"),
         other => other.replace('_', " "),
     }
 }
@@ -218,7 +224,7 @@ pub(super) fn humanize_rule_ko(rule_id: &str, rtype: &str) -> String {
     }
 }
 
-/// Panel 1 (`labs`): Summary across all 5 sandbox experiment workbenches.
+/// Panel 1 (`labs`): Summary across all 7 sandbox experiment workbenches.
 pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
     let (batches, trans_total, trans, coverage, ontology, llm, conv_eval, kv_counts, extra_counts) =
         tokio::join!(
@@ -251,7 +257,8 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
                 "SELECT count(*), \
                  count(*) FILTER (WHERE tier = 'T1'), \
                  count(*) FILTER (WHERE tier = 'T2'), \
-                 COALESCE(SUM(prompt_tokens + completion_tokens), 0) \
+                 COALESCE(SUM(prompt_tokens + completion_tokens), 0), \
+                 count(*) FILTER (WHERE occurred_at >= now() - interval '7 days') \
                  FROM llm_invocation",
             ),
             db.query_single_readonly("SELECT count(*) FROM conversation_assurance_assessment"),
@@ -272,7 +279,8 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
                  (SELECT count(*) FROM inventory_observation_correction_receipt), \
                  (SELECT count(*) FROM audit_log), \
                  (SELECT count(*) FROM ontology_finding), \
-                 (SELECT count(*) FROM mcp_catalog_state)",
+                 (SELECT count(*) FROM mcp_catalog_state), \
+                 (SELECT COALESCE(MAX(revision), 0) FROM mcp_catalog_state)",
             ),
         );
 
@@ -312,6 +320,7 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
     let llm_t1 = l.rows.first().and_then(|r| cell_i64(r, 1)).unwrap_or(0);
     let llm_t2 = l.rows.first().and_then(|r| cell_i64(r, 2)).unwrap_or(0);
     let llm_tokens = l.rows.first().and_then(|r| cell_i64(r, 3)).unwrap_or(0);
+    let llm_7d = l.rows.first().and_then(|r| cell_i64(r, 4)).unwrap_or(0);
 
     let conv_eval_count = c.rows.first().and_then(|r| cell_i64(r, 0)).unwrap_or(0);
     let baseline_outcomes = kv.rows.first().and_then(|r| cell_i64(r, 0)).unwrap_or(0);
@@ -327,6 +336,31 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
     let audit_total = ex.rows.first().and_then(|r| cell_i64(r, 2)).unwrap_or(0);
     let ontology_findings = ex.rows.first().and_then(|r| cell_i64(r, 3)).unwrap_or(0);
     let mcp_catalog_count = ex.rows.first().and_then(|r| cell_i64(r, 4)).unwrap_or(0);
+    let mcp_catalog_rev = ex.rows.first().and_then(|r| cell_i64(r, 5)).unwrap_or(0);
+
+    let batch_fmt = format_int_commas(batch_count);
+    let trans_fmt = format_int_commas(transition_count);
+    let cov_fmt = format_int_commas(coverage_total);
+    let ont_total_fmt = format_int_commas(ont_total);
+    let ont_res_fmt = format_int_commas(ont_resources);
+    let bench_total_fmt = format_int_commas(bench_total);
+    let bench_passed_fmt = format_int_commas(bench_passed);
+    let rule_fmt = format_int_commas(rule_count);
+    let llm_total_fmt = format_int_commas(llm_total);
+    let llm_7d_fmt = format_int_commas(llm_7d);
+    let llm_t1_fmt = format_int_commas(llm_t1);
+    let llm_t2_fmt = format_int_commas(llm_t2);
+    let conv_eval_fmt = format_int_commas(conv_eval_count);
+    let sem_fmt = format_int_commas(semantic_results);
+    let base_out_fmt = format_int_commas(baseline_outcomes);
+    let base_viol_fmt = format_int_commas(baseline_violated);
+    let dec_adm_fmt = format_int_commas(decision_admissions);
+    let cl_meas_fmt = format_int_commas(control_loop_measurements);
+    let act_find_fmt = format_int_commas(active_findings);
+    let ont_links_fmt = format_int_commas(ontology_links);
+    let corr_fmt = format_int_commas(correction_receipts);
+    let audit_fmt = format_int_commas(audit_total);
+    let ont_find_fmt = format_int_commas(ontology_findings);
 
     let recent_transitions: Vec<Value> = t
         .rows
@@ -350,34 +384,61 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
         .collect();
 
     let twin_summary = if baseline_outcomes > 0 {
-        format!("기준선 평가 {baseline_outcomes}건 · 위반 {baseline_violated}건 · 규칙 {rule_count}종")
+        format!("기준선 평가 {base_out_fmt}건 · 위반 {base_viol_fmt}건 · 규칙 {rule_fmt}종")
     } else {
-        format!("규칙 {rule_count}종 · 활성 탐지 {active_findings}건 · 제어루프 측정 {control_loop_measurements}건")
+        format!("규칙 {rule_fmt}종 · 활성 점검 신호 {act_find_fmt}건 · 자동 점검 측정 {cl_meas_fmt}건")
     };
     let twin_metric_val = if baseline_outcomes > 0 {
-        format!("{baseline_outcomes}건 (위반 {baseline_violated})")
+        format!("{base_out_fmt}건 (위반 {base_viol_fmt})")
     } else {
-        format!("활성 탐지 {active_findings}건 · 측정 {control_loop_measurements}건")
+        format!("활성 신호 {act_find_fmt}건 · 측정 {cl_meas_fmt}건")
     };
     let conv_badge = if semantic_results > 0 {
-        format!("대화 평가 {semantic_results}턴")
+        format!("대화 평가 {sem_fmt}턴")
+    } else if llm_7d > 0 {
+        format!("최근 7일 {llm_7d_fmt}회")
     } else {
-        format!("최근7일 {llm_total}호출")
+        format!("누적 {llm_total_fmt}회")
     };
-    let conv_summary = if semantic_results > 0 {
-        format!("대화 평가 턴 {semantic_results}건 · 모델 호출 {llm_total}회 · 평가표 {conv_eval_count}건")
+    let conv_metric_label = if semantic_results > 0 || conv_eval_count > 0 {
+        "대화 평가 · 모델 호출"
+    } else if llm_7d > 0 {
+        "최근 7일 · 누적 호출"
     } else {
-        format!("최근 7일 모델 호출 {llm_total}회 (임베딩 {llm_t1} · 추론 {llm_t2}) · 평가표 {conv_eval_count}건")
+        "누적 모델 호출"
+    };
+    let conv_metric_value = if conv_eval_count > 0 {
+        format!("호출 {llm_total_fmt}회 · 평가 {conv_eval_fmt}건")
+    } else if semantic_results > 0 {
+        format!("호출 {llm_total_fmt}회 · 응답 평가 {sem_fmt}건")
+    } else if llm_7d > 0 {
+        format!("7일 {llm_7d_fmt}회 · 누적 {llm_total_fmt}회")
+    } else {
+        format!("누적 {llm_total_fmt}회 (정식 평가 미수집)")
+    };
+    let conv_summary = if conv_eval_count > 0 || semantic_results > 0 {
+        format!("대화 응답 평가 {sem_fmt}건 · 누적 모델 호출 {llm_total_fmt}회 · 평가 기록 {conv_eval_fmt}건")
+    } else if llm_7d > 0 {
+        format!("최근 7일 호출 {llm_7d_fmt}회 (누적 {llm_total_fmt}회: 임베딩 {llm_t1_fmt} · AI 응답 {llm_t2_fmt}) · 정식 평가 미수집")
+    } else {
+        format!("누적 모델 호출 {llm_total_fmt}회 (임베딩 {llm_t1_fmt} · AI 응답 {llm_t2_fmt}) · 정식 평가 미수집")
     };
     let ctx_badge = if decision_admissions > 0 {
-        format!("채택 {decision_admissions}건")
+        format!("채택 {dec_adm_fmt}건")
     } else {
-        format!("측정 {control_loop_measurements}건")
+        format!("측정 {cl_meas_fmt}건")
     };
     let ctx_summary = if decision_admissions > 0 {
-        format!("증거 채택 영수증 {decision_admissions}건 · T1 {llm_t1}회 vs T2 {llm_t2}회")
+        format!("근거 채택 기록 {dec_adm_fmt}건 · 임베딩 {llm_t1_fmt}회 · AI 응답 {llm_t2_fmt}회")
     } else {
-        format!("제어루프 측정 {control_loop_measurements}건 · 보정 영수증 {correction_receipts}건 · 관계 {ontology_links}건")
+        format!("자동 점검 측정 {cl_meas_fmt}건 · 보정 기록 {corr_fmt}건 · 관계 {ont_links_fmt}건")
+    };
+    let gateway_catalog_label = if mcp_catalog_rev > 0 {
+        format!("카탈로그 v{mcp_catalog_rev}")
+    } else if mcp_catalog_count > 0 {
+        String::from("카탈로그 활성")
+    } else {
+        String::from("기본 카탈로그")
     };
 
     let mut recent_runs: Vec<Value> = Vec::new();
@@ -415,16 +476,20 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
             "tech_details": [
                 ["원본 전환 ID", tid],
                 ["상태 유형 키", st_type],
-                ["원본 상태 전이", format!("{from_s} → {to_s}")],
-                ["격리 범위", "lab-sandbox"]
+                ["원본 상태 변경", format!("{from_s} → {to_s}")],
+                ["실행 환경", "읽기 전용 격리"]
             ]
         }));
     }
-    if rule_count > 0 || baseline_outcomes > 0 || active_findings > 0 || control_loop_measurements > 0 {
+    if rule_count > 0
+        || baseline_outcomes > 0
+        || active_findings > 0
+        || control_loop_measurements > 0
+    {
         recent_runs.push(json!({
             "run_id": format!("twin-rev-{ont_revision}"),
             "raw_id": format!("ontology-rev-{ont_revision}"),
-            "display_title": format!("기준선 #{ont_revision} 보안·정책 상태 점검"),
+            "display_title": format!("기준 스냅샷 #{ont_revision} 보안·정책 상태 점검"),
             "module_id": "assurance-twin",
             "module_label": "변경 영향 시뮬레이션",
             "sandbox_scope": "lab-sandbox",
@@ -434,9 +499,9 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
             "status_label": if baseline_violated > 0 || active_findings > 0 { "검토 필요" } else { "통과" },
             "tech_details": [
                 ["실행 식별자", format!("twin-rev-{ont_revision}")],
-                ["온톨로지 리비전", format!("rev-{ont_revision}")],
-                ["규칙 수", format!("{rule_count}종")],
-                ["격리 범위", "lab-sandbox"]
+                ["기준 스냅샷", format!("#{ont_revision}")],
+                ["규칙 수", format!("{rule_fmt}종")],
+                ["실행 환경", "읽기 전용 격리"]
             ]
         }));
     }
@@ -444,19 +509,19 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
         recent_runs.push(json!({
             "run_id": format!("fc-batch-{batch_count}"),
             "raw_id": format!("forecast-batch-{batch_count}"),
-            "display_title": "예측 커버리지 · 벤치마크 보정 집계",
+            "display_title": "예측 관측 범위 · 벤치마크 보정 집계",
             "module_id": "forecast-learning",
             "module_label": "예측 모델 학습",
             "sandbox_scope": "lab-sandbox",
-            "summary": format!("전환 배치 {batch_count}건 · 커버리지 {coverage_total}건 · 벤치마크 {bench_passed}/{bench_total}"),
+            "summary": format!("상태 변경 집계 {batch_fmt}건 · 관측 항목 {cov_fmt}건 · 벤치마크 {bench_passed_fmt}/{bench_total_fmt}"),
             "side_effects": 0,
             "status_tone": "live",
             "status_label": "실측 연결",
             "tech_details": [
                 ["실행 식별자", format!("fc-batch-{batch_count}")],
-                ["전환 배치", format!("{batch_count}건")],
-                ["커버리지 총계", format!("{coverage_total}건")],
-                ["격리 범위", "lab-sandbox"]
+                ["상태 변경 집계", format!("{batch_fmt}건")],
+                ["관측 항목 총계", format!("{cov_fmt}건")],
+                ["실행 환경", "읽기 전용 격리"]
             ]
         }));
     }
@@ -464,7 +529,7 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
         recent_runs.push(json!({
             "run_id": format!("conv-llm-{llm_total}"),
             "raw_id": format!("conversation-llm-{llm_total}"),
-            "display_title": "최근 7일 대화 품질 · 모델 호출 점검",
+            "display_title": "대화 품질 · 모델 호출 점검",
             "module_id": "conversation-assurance",
             "module_label": "대화 품질 점검",
             "sandbox_scope": "lab-sandbox",
@@ -474,17 +539,22 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
             "status_label": "실측 연결",
             "tech_details": [
                 ["실행 식별자", format!("conv-llm-{llm_total}")],
-                ["LLM 호출 수", format!("{llm_total}회")],
-                ["평가 원장", format!("{conv_eval_count}건")],
-                ["격리 범위", "lab-sandbox"]
+                ["누적 모델 호출", format!("{llm_total_fmt}회")],
+                ["최근 7일 호출", format!("{llm_7d_fmt}회")],
+                ["정식 평가 기록", if conv_eval_count > 0 { format!("{conv_eval_fmt}건") } else { String::from("미수집") }],
+                ["실행 환경", "읽기 전용 격리"]
             ]
         }));
     }
-    if decision_admissions > 0 || control_loop_measurements > 0 || correction_receipts > 0 || llm_total > 0 {
+    if decision_admissions > 0
+        || control_loop_measurements > 0
+        || correction_receipts > 0
+        || llm_total > 0
+    {
         recent_runs.push(json!({
             "run_id": format!("ctx-meas-{control_loop_measurements}"),
             "raw_id": format!("context-measurement-{control_loop_measurements}"),
-            "display_title": "참조 정보 선택 · 근거 채택 효율 비교",
+            "display_title": "참조 정보 선택 · 채택 효율 비교",
             "module_id": "context-selection-comparisons",
             "module_label": "참조 정보 비교",
             "sandbox_scope": "lab-sandbox",
@@ -494,20 +564,64 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
             "status_label": "실측 연결",
             "tech_details": [
                 ["실행 식별자", format!("ctx-meas-{control_loop_measurements}")],
-                ["제어루프 측정", format!("{control_loop_measurements}건")],
-                ["보정 영수증", format!("{correction_receipts}건")],
-                ["격리 범위", "lab-sandbox"]
+                ["자동 점검 측정", format!("{cl_meas_fmt}건")],
+                ["보정 기록", format!("{corr_fmt}건")],
+                ["실행 환경", "읽기 전용 격리"]
+            ]
+        }));
+    }
+    if mcp_catalog_count > 0 || audit_total > 0 {
+        recent_runs.push(json!({
+            "run_id": format!("gw-rev-{mcp_catalog_rev}"),
+            "raw_id": format!("agent-gateway-rev-{mcp_catalog_rev}"),
+            "display_title": "MCP · A2A 연동 카탈로그 및 운영 이력 점검",
+            "module_id": "agent-gateway",
+            "module_label": "MCP · A2A 에이전트 연동",
+            "sandbox_scope": "lab-sandbox",
+            "summary": format!("{gateway_catalog_label} · 위변조 방지 운영 이력 {audit_fmt}건 연결 확인"),
+            "side_effects": 0,
+            "status_tone": "live",
+            "status_label": "실측 연결",
+            "tech_details": [
+                ["실행 식별자", format!("gw-rev-{mcp_catalog_rev}")],
+                ["카탈로그 상태", gateway_catalog_label.clone()],
+                ["운영 이력", format!("{audit_fmt}건")],
+                ["실행 환경", "읽기 전용 격리"]
+            ]
+        }));
+    }
+    if ontology_findings > 0 || active_findings > 0 {
+        recent_runs.push(json!({
+            "run_id": format!("threat-obs-{ontology_findings}"),
+            "raw_id": format!("threat-map-findings-{ontology_findings}"),
+            "display_title": "리전별 보안 탐지 · 활성 노출 신호 점검",
+            "module_id": "threat-map",
+            "module_label": "실시간 위협 탐지 지도",
+            "sandbox_scope": "lab-sandbox",
+            "summary": format!("누적 보안 탐지 {ont_find_fmt}건 · 활성 점검 신호 {act_find_fmt}건 관측 중"),
+            "side_effects": 0,
+            "status_tone": if active_findings > 0 { "sre" } else { "live" },
+            "status_label": if active_findings > 0 { "신호 관측" } else { "실측 연결" },
+            "tech_details": [
+                ["실행 식별자", format!("threat-obs-{ontology_findings}")],
+                ["누적 보안 탐지", format!("{ont_find_fmt}건")],
+                ["활성 점검 신호", format!("{act_find_fmt}건")],
+                ["실행 환경", "읽기 전용 격리"]
             ]
         }));
     }
 
     let aks_has_data = transition_count > 0 || batch_count > 0 || ont_resources > 0;
-    let twin_has_data =
-        rule_count > 0 || baseline_outcomes > 0 || active_findings > 0 || control_loop_measurements > 0;
+    let twin_has_data = rule_count > 0
+        || baseline_outcomes > 0
+        || active_findings > 0
+        || control_loop_measurements > 0;
     let fc_has_data = coverage_total > 0 || bench_total > 0 || batch_count > 0;
     let conv_has_data = llm_total > 0 || semantic_results > 0 || conv_eval_count > 0;
-    let ctx_has_data =
-        decision_admissions > 0 || control_loop_measurements > 0 || correction_receipts > 0 || llm_total > 0;
+    let ctx_has_data = decision_admissions > 0
+        || control_loop_measurements > 0
+        || correction_receipts > 0
+        || llm_total > 0;
 
     json!({
         "measurement_status": "measured",
@@ -523,12 +637,14 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
         "ontology_link_count": ontology_links,
         "correction_receipt_count": correction_receipts,
         "audit_log_count": audit_total,
+        "mcp_catalog_revision": mcp_catalog_rev,
         "state_kv_count": state_kv_total,
         "benchmark_validation_count": bench_total,
         "benchmark_validation_passed": bench_passed,
         "rule_count": rule_count,
         "ontology_revision": ont_revision,
         "llm_invocation_count": llm_total,
+        "llm_invocation_7d_count": llm_7d,
         "llm_t1_count": llm_t1,
         "llm_t2_count": llm_t2,
         "llm_total_tokens": llm_tokens,
@@ -542,28 +658,28 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
         "module_metrics": {
             "aks-commerce": if aks_has_data {
                 json!({
-                    "badge": format!("전환 {transition_count}건"),
+                    "badge": format!("전환 {trans_fmt}건"),
                     "badge_tone": "tone-live",
-                    "metric_label": "관측 리소스 · 배치",
-                    "metric_value": format!("리소스 {ont_resources} · 배치 {batch_count}"),
-                    "description": format!("관측 리소스 {ont_resources}개와 상태 전환 배치 {batch_count}건을 격리 경계(lab-sandbox)에서 확인합니다.")
+                    "metric_label": "관측 리소스 · 집계",
+                    "metric_value": format!("리소스 {ont_res_fmt} · 집계 {batch_fmt}"),
+                    "description": format!("관측 리소스 {ont_res_fmt}개와 상태 변경 집계 {batch_fmt}건을 읽기 전용 격리 환경에서 확인합니다.")
                 })
             } else {
                 json!({
                     "badge": "미측정",
                     "badge_tone": "tone-neutral",
-                    "metric_label": "관측 리소스 · 배치",
+                    "metric_label": "관측 리소스 · 집계",
                     "metric_value": "수집된 데이터 없음",
-                    "description": "수집된 AKS 데모 온톨로지 및 상태 전환 기록이 없습니다."
+                    "description": "수집된 AKS 데모 리소스 및 상태 변경 기록이 없습니다."
                 })
             },
             "assurance-twin": if twin_has_data {
                 json!({
-                    "badge": format!("규칙 {rule_count}종"),
+                    "badge": format!("규칙 {rule_fmt}종"),
                     "badge_tone": if baseline_violated > 0 || active_findings > 0 { "tone-sre" } else { "tone-live" },
                     "metric_label": if baseline_outcomes > 0 { "기준선 평가" } else { "보안·정책 탐지" },
                     "metric_value": twin_metric_val,
-                    "description": format!("기준선 #{ont_revision}(리소스 {ont_resources}개 · 온톨로지 {ont_total}건)과 정책 규칙 {rule_count}종 기준으로 변경 영향을 사전 점검합니다.")
+                    "description": format!("기준 스냅샷 #{ont_revision} (리소스 {ont_res_fmt}개 · 전체 항목 {ont_total_fmt}건)과 정책 규칙 {rule_fmt}종으로 변경 영향을 사전 점검합니다.")
                 })
             } else {
                 json!({
@@ -576,11 +692,11 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
             },
             "forecast-learning": if fc_has_data {
                 json!({
-                    "badge": format!("커버리지 {coverage_total}"),
+                    "badge": format!("관측 {cov_fmt}건"),
                     "badge_tone": "tone-live",
                     "metric_label": "벤치마크 검증",
-                    "metric_value": if bench_total > 0 { format!("{bench_passed} / {bench_total} 통과") } else { String::from("벤치마크 미수집") },
-                    "description": format!("관측 범위 {coverage_total}건과 벤치마크 검증 {bench_total}건의 예측 정확도와 시간대 분포를 분석합니다.")
+                    "metric_value": if bench_total > 0 { format!("{bench_passed_fmt} / {bench_total_fmt} 통과") } else { String::from("벤치마크 미수집") },
+                    "description": format!("관측 항목 {cov_fmt}건과 벤치마크 검증 {bench_total_fmt}건의 예측 정확도와 시간대 분포를 분석합니다.")
                 })
             } else {
                 json!({
@@ -588,29 +704,29 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
                     "badge_tone": "tone-neutral",
                     "metric_label": "벤치마크 검증",
                     "metric_value": "수집된 기록 없음",
-                    "description": "수집된 예측 커버리지 및 벤치마크 검증 기록이 없습니다."
+                    "description": "수집된 예측 관측 항목 및 벤치마크 검증 기록이 없습니다."
                 })
             },
             "conversation-assurance": if conv_has_data {
                 json!({
                     "badge": conv_badge,
                     "badge_tone": "tone-live",
-                    "metric_label": "모델 호출 (7일)",
-                    "metric_value": format!("{llm_total}회 · 평가표 {conv_eval_count}건"),
-                    "description": format!("최근 7일 모델 호출 {llm_total}회, 대화 평가 턴 {semantic_results}건, 평가 원장 {conv_eval_count}건을 점검합니다.")
+                    "metric_label": conv_metric_label,
+                    "metric_value": conv_metric_value,
+                    "description": conv_summary
                 })
             } else {
                 json!({
                     "badge": "미측정",
                     "badge_tone": "tone-neutral",
-                    "metric_label": "모델 호출 (7일)",
+                    "metric_label": "모델 호출 현황",
                     "metric_value": "수집된 기록 없음",
                     "description": "수집된 대화 품질 평가 및 모델 호출 기록이 없습니다."
                 })
             },
             "context-selection-comparisons": if ctx_has_data {
-                let ctx_metric_val = format!("임베딩 {llm_t1} · 추론 {llm_t2} · 관계 {ontology_links}");
-                let ctx_desc = format!("규칙·AI 단계별 제어루프 측정 {control_loop_measurements}건, 보정 영수증 {correction_receipts}건 기준 참조 효율을 비교합니다.");
+                let ctx_metric_val = format!("임베딩 {llm_t1_fmt} · AI 응답 {llm_t2_fmt} · 관계 {ont_links_fmt}");
+                let ctx_desc = format!("규칙·AI 단계별 자동 점검 측정 {cl_meas_fmt}건, 보정 기록 {corr_fmt}건 기준으로 참조 효율을 비교합니다.");
                 json!({
                     "badge": ctx_badge,
                     "badge_tone": "tone-live",
@@ -624,40 +740,40 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
                     "badge_tone": "tone-neutral",
                     "metric_label": "규칙·AI 참조 비교",
                     "metric_value": "수집된 기록 없음",
-                    "description": "수집된 참조 정보 비교 및 근거 채택 영수증이 없습니다."
+                    "description": "수집된 참조 정보 비교 및 채택 기록이 없습니다."
                 })
             },
             "agent-gateway": if mcp_catalog_count > 0 || audit_total > 0 {
                 json!({
-                    "badge": format!("감사 {audit_total}건"),
+                    "badge": format!("운영 이력 {audit_fmt}건"),
                     "badge_tone": "tone-live",
-                    "metric_label": "MCP · A2A 카탈로그",
-                    "metric_value": format!("카탈로그 {mcp_catalog_count} · 감사 {audit_total}"),
-                    "description": format!("MCP·A2A 카탈로그 {mcp_catalog_count}건과 해시체인 감사 이력 {audit_total}건을 격리 경계에서 검증합니다.")
+                    "metric_label": "연동 카탈로그 · 이력",
+                    "metric_value": format!("{gateway_catalog_label} · 이력 {audit_fmt}건"),
+                    "description": format!("MCP·A2A 외부 연동({gateway_catalog_label})과 위변조 방지 운영 이력 {audit_fmt}건을 격리 환경에서 검증합니다.")
                 })
             } else {
                 json!({
                     "badge": "미측정",
                     "badge_tone": "tone-neutral",
-                    "metric_label": "MCP · A2A 카탈로그",
+                    "metric_label": "연동 카탈로그 · 이력",
                     "metric_value": "수집된 기록 없음",
-                    "description": "수집된 MCP·A2A 카탈로그 및 감사 기록이 없습니다."
+                    "description": "수집된 MCP·A2A 카탈로그 및 운영 이력 기록이 없습니다."
                 })
             },
             "threat-map": if ontology_findings > 0 || active_findings > 0 {
-                let threat_badge_cnt = ontology_findings.max(active_findings);
+                let threat_badge_cnt = format_int_commas(ontology_findings.max(active_findings));
                 json!({
                     "badge": format!("탐지 {threat_badge_cnt}건"),
                     "badge_tone": if active_findings > 0 { "tone-sec" } else { "tone-live" },
-                    "metric_label": "보안 탐지 · 활성 노출",
-                    "metric_value": format!("온톨로지 {ontology_findings} · 활성 {active_findings}"),
-                    "description": format!("온톨로지 보안 탐지 {ontology_findings}건과 활성 분석 탐지 {active_findings}건을 2D/3D WebGL2 지도로 관측합니다.")
+                    "metric_label": "보안 탐지 · 활성 신호",
+                    "metric_value": format!("누적 탐지 {ont_find_fmt} · 활성 {act_find_fmt}"),
+                    "description": format!("누적 보안 탐지 {ont_find_fmt}건과 활성 점검 신호 {act_find_fmt}건을 2D·3D 위협 지도로 관측합니다.")
                 })
             } else {
                 json!({
                     "badge": "미측정",
                     "badge_tone": "tone-neutral",
-                    "metric_label": "보안 탐지 · 활성 노출",
+                    "metric_label": "보안 탐지 · 활성 신호",
                     "metric_value": "수집된 기록 없음",
                     "description": "수집된 보안 탐지 및 활성 노출 기록이 없습니다."
                 })
@@ -888,31 +1004,35 @@ pub async fn fetch_aks_commerce(db: &DbHandle, service_id: &str) -> Value {
         None => ("tone-neutral", "미측정"),
     };
 
+    let cov_fmt = format_int_commas(coverage_total);
+    let batches_fmt = format_int_commas(total_batches);
+    let trans_fmt = format_int_commas(total_transitions);
+    let res_fmt = format_int_commas(total_resources);
     let signals = if has_aks_data {
         vec![
             json!({
                 "name": "transition_batches",
-                "display_name": "상태 전환 관측 배치",
-                "current": format!("{total_batches}건"),
-                "baseline": format!("커버리지 {coverage_total}건"),
+                "display_name": "상태 변경 관측 집계",
+                "current": format!("{batches_fmt}건"),
+                "baseline": format!("관측 항목 {cov_fmt}건"),
                 "source": "postgres:operational_state_transition_batch",
-                "display_source": "로컬 상태 원장"
+                "display_source": "로컬 상태 기록"
             }),
             json!({
                 "name": "state_transitions_recent",
-                "display_name": "최근 상태 전환 횟수",
-                "current": format!("{total_transitions}건"),
+                "display_name": "최근 상태 변경 횟수",
+                "current": format!("{trans_fmt}건"),
                 "baseline": format!("정상 회복 {healthy_transitions_i64}건"),
                 "source": "postgres:operational_state_transition",
-                "display_source": "로컬 상태 원장"
+                "display_source": "로컬 상태 기록"
             }),
             json!({
                 "name": "ontology_resources",
-                "display_name": "온톨로지 관측 리소스",
-                "current": format!("{total_resources}개"),
+                "display_name": "관측 클라우드 리소스",
+                "current": format!("{res_fmt}개"),
                 "baseline": "실측 스냅샷 기준",
                 "source": "postgres:ontology_resource",
-                "display_source": "온톨로지 그래프"
+                "display_source": "리소스 관계 그래프"
             }),
             json!({
                 "name": "inventory_replica_lag",
@@ -943,9 +1063,9 @@ pub async fn fetch_aks_commerce(db: &DbHandle, service_id: &str) -> Value {
         "effect_badge_label": if total_transitions > 0 { "실측 기준선" } else { "미측정" },
         "action_name": "없음 (읽기 전용 관측)",
         "effect_text": if total_transitions > 0 {
-            format!("상태 전환 기록 {total_transitions}건 · 수집 회차 {total_batches}회 관측 중")
+            format!("상태 변경 기록 {trans_fmt}건 · 수집 회차 {batches_fmt}회 관측 중")
         } else {
-            String::from("아직 수집된 상태 전환 기록이 없습니다")
+            String::from("아직 수집된 상태 변경 기록이 없습니다")
         },
         "topology_nodes": {
             "gateway": {
@@ -954,9 +1074,9 @@ pub async fn fetch_aks_commerce(db: &DbHandle, service_id: &str) -> Value {
                 "status": if edge_count > 0 { "관측됨" } else { "미측정" },
                 "tone": if edge_count > 0 { "tone-live" } else { "tone-neutral" },
                 "facts": [
-                    ["온톨로지 에지 리소스", if edge_count > 0 { format!("{edge_count}건") } else { String::from("미측정") }],
-                    ["최근 LB 상태 전환", latest_lb_state],
-                    ["격리 범위", "lab-sandbox (운영 변이 0건)"]
+                    ["관측 에지 리소스", if edge_count > 0 { format!("{edge_count}건") } else { String::from("미측정") }],
+                    ["최근 LB 상태 변경", latest_lb_state],
+                    ["실행 환경", "읽기 전용 격리 (운영 변경 없음)"]
                 ]
             },
             "orders": {
@@ -977,19 +1097,19 @@ pub async fn fetch_aks_commerce(db: &DbHandle, service_id: &str) -> Value {
                 "tone": if durable_count > 0 { "tone-live" } else { "tone-neutral" },
                 "facts": [
                     ["DB/스토리지 리소스", if durable_count > 0 { format!("{durable_count}건") } else { String::from("미측정") }],
-                    ["최근 DB 상태 전환", latest_pg_state],
-                    ["전환 배치 수", if total_batches > 0 { format!("{total_batches}건") } else { String::from("미측정") }]
+                    ["최근 DB 상태 변경", latest_pg_state],
+                    ["상태 변경 집계", if total_batches > 0 { format!("{batches_fmt}건") } else { String::from("미측정") }]
                 ]
             },
             "redis": {
                 "title": "네트워크 · 캐시 계층",
-                "metric": if network_cache_count > 0 || coverage_total > 0 { format!("네트워크/캐시 {network_cache_count}개 · 커버리지 {coverage_total}") } else { String::from("미측정 (네트워크/캐시 없음)") },
+                "metric": if network_cache_count > 0 || coverage_total > 0 { format!("네트워크/캐시 {network_cache_count}개 · 관측 항목 {cov_fmt}건") } else { String::from("미측정 (네트워크/캐시 없음)") },
                 "status": if network_cache_count > 0 || coverage_total > 0 { "관측됨" } else { "미측정" },
                 "tone": if network_cache_count > 0 || coverage_total > 0 { "tone-live" } else { "tone-neutral" },
                 "facts": [
                     ["네트워크/DNS/PE 리소스", if network_cache_count > 0 { format!("{network_cache_count}건") } else { String::from("미측정") }],
-                    ["상태 전환 커버리지", if coverage_total > 0 { format!("{coverage_total}건") } else { String::from("미측정") }],
-                    ["격리 보증", "lab-sandbox 전용"]
+                    ["상태 변경 관측 범위", if coverage_total > 0 { format!("{cov_fmt}건") } else { String::from("미측정") }],
+                    ["실행 환경", "읽기 전용 격리"]
                 ]
             }
         },
@@ -1108,7 +1228,7 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
              count(*) FILTER (WHERE action_kind = 'risk_gate.unified'), \
              COALESCE(MAX(entry_hash), ''), \
              (SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%'), \
-             COALESCE(to_char(MAX(recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
+             COALESCE(to_char(MAX(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
              FROM audit_log",
         ),
         db.query_single_readonly(
@@ -1235,14 +1355,14 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
             "finding_count": violated_total,
             "freshness": "최신",
             "before": [
-                format!("- 온톨로지 기준선: 리비전 {max_rev} (리소스 {ont_total}건)"),
-                format!("- 평가 정책 규칙: {rule_count}종 · 정책 아티팩트 {policy_count}건"),
-                format!("- 기준선 준수 결과: {compliant_total}건")
+                format!("- 기준 스냅샷: #{max_rev} (전체 항목 {}건)", format_int_commas(ont_total)),
+                format!("- 평가 정책 규칙: {}종 · 정책 수집 자료 {}건", format_int_commas(rule_count), format_int_commas(policy_count)),
+                format!("- 기준선 준수 결과: {}건", format_int_commas(compliant_total))
             ],
             "after": [
                 format!("+ 코드 보안 리뷰 대상: {repo_slug} ({short_sha})"),
-                format!("+ 기준선 위반: {violated_total}건 · 정직 보류: {abstained_total}건"),
-                "+ 운영 차단 여부: 없음 (격리 검증 · 운영 변이 0건)"
+                format!("+ 기준선 위반: {}건 · 정직 보류: {}건", format_int_commas(violated_total), format_int_commas(abstained_total)),
+                "+ 운영 차단 여부: 없음 (읽기 전용 격리 · 운영 변경 없음)"
             ],
             "resources": [
                 {
@@ -1288,14 +1408,14 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
                 "finding_count": issue_cnt,
                 "freshness": "최신",
                 "before": [
-                    format!("- 온톨로지 기준선: 리비전 {max_rev} (리소스 {ont_total}건)"),
-                    format!("- 등록 정책 규칙: {rule_count}종 · 정책 아티팩트 {policy_count}건"),
-                    format!("- 최근 7일 기준선 준수: {compliant_total}건")
+                    format!("- 기준 스냅샷: #{max_rev} (전체 항목 {}건)", format_int_commas(ont_total)),
+                    format!("- 등록 정책 규칙: {}종 · 정책 수집 자료 {}건", format_int_commas(rule_count), format_int_commas(policy_count)),
+                    format!("- 기준선 준수 기록: {}건", format_int_commas(compliant_total))
                 ],
                 "after": [
                     format!("+ 코드 보안 이슈: {issue_cnt}건 ({repo_slug})"),
-                    format!("+ 활성 분석 탐지: {active_finding_cnt}건 · 정직 보류: {abstained_total}건"),
-                    "+ 운영 차단 여부: 없음 (격리 검증 · 운영 변이 0건)"
+                    format!("+ 활성 점검 신호: {}건 · 정직 보류: {}건", format_int_commas(active_finding_cnt), format_int_commas(abstained_total)),
+                    "+ 운영 차단 여부: 없음 (읽기 전용 격리 · 운영 변경 없음)"
                 ],
                 "resources": [
                     {
@@ -1384,9 +1504,21 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
         let rule_ko = humanize_rule_ko(short_rule, "");
 
         let (verdict, verdict_label, verdict_tone, sev, sev_cls) = if viol_cnt > 0 {
-            ("needs_review", "검토 필요", "tone-sre", "위반 탐지", "tone-sec")
+            (
+                "needs_review",
+                "검토 필요",
+                "tone-sre",
+                "위반 탐지",
+                "tone-sec",
+            )
         } else if abst_cnt > 0 && comp_cnt == 0 {
-            ("unmeasured", "정직 보류", "tone-neutral", "보류", "tone-neutral")
+            (
+                "unmeasured",
+                "정직 보류",
+                "tone-neutral",
+                "보류",
+                "tone-neutral",
+            )
         } else {
             ("clear", "이상 없음", "tone-live", "준수", "tone-live")
         };

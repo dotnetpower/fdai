@@ -103,7 +103,10 @@ async fn api_private_aks_configure(
             } else {
                 StatusCode::BAD_REQUEST
             };
-            json_no_store(status, json!({ "error": msg, "execution_authority": false }))
+            json_no_store(
+                status,
+                json!({ "error": msg, "execution_authority": false }),
+            )
         }
     }
 }
@@ -118,12 +121,9 @@ async fn api_private_aks_job_status(
     State(state): State<AppState>,
     Path(cluster_ref): Path<String>,
 ) -> Response {
-    let payload = private_aks::fetch_private_aks_job_status(
-        &state.db,
-        &state.private_aks_jobs,
-        &cluster_ref,
-    )
-    .await;
+    let payload =
+        private_aks::fetch_private_aks_job_status(&state.db, &state.private_aks_jobs, &cluster_ref)
+            .await;
     json_no_store(StatusCode::OK, payload)
 }
 
@@ -309,7 +309,10 @@ mod tests {
             .to_bytes();
         let val: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         assert_eq!(val.get("configured").and_then(Value::as_bool), Some(true));
-        assert_eq!(val.get("hil_persisted").and_then(Value::as_bool), Some(false));
+        assert_eq!(
+            val.get("hil_persisted").and_then(Value::as_bool),
+            Some(false)
+        );
         assert!(val
             .pointer("/plan/plan_digest")
             .and_then(Value::as_str)
@@ -386,10 +389,8 @@ mod tests {
     #[tokio::test]
     async fn private_aks_owner_immediate_approve_requires_reason_and_exports_bundle(
     ) -> Result<(), String> {
-        let tmp_dir = std::env::temp_dir().join(format!(
-            "fdai-priv-aks-owner-test-{}",
-            std::process::id()
-        ));
+        let tmp_dir =
+            std::env::temp_dir().join(format!("fdai-priv-aks-owner-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp_dir);
         std::fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
 
@@ -454,7 +455,9 @@ mod tests {
             .method("POST")
             .uri("/api/v4/operations/private-aks/configure")
             .header("content-type", "application/json")
-            .body(Body::from(serde_json::to_vec(&bad_req).map_err(|e| e.to_string())?))
+            .body(Body::from(
+                serde_json::to_vec(&bad_req).map_err(|e| e.to_string())?,
+            ))
             .map_err(|e| e.to_string())?;
         let Ok(resp_bad) = app.clone().oneshot(req_bad).await;
         assert_eq!(resp_bad.status(), StatusCode::BAD_REQUEST);
@@ -476,7 +479,9 @@ mod tests {
             .method("POST")
             .uri("/api/v4/operations/private-aks/configure")
             .header("content-type", "application/json")
-            .body(Body::from(serde_json::to_vec(&ok_req).map_err(|e| e.to_string())?))
+            .body(Body::from(
+                serde_json::to_vec(&ok_req).map_err(|e| e.to_string())?,
+            ))
             .map_err(|e| e.to_string())?;
         let Ok(resp_ok) = app.oneshot(req_ok).await;
         assert_eq!(resp_ok.status(), StatusCode::CREATED);

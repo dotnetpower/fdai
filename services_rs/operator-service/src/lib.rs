@@ -1,5 +1,6 @@
 pub mod migrated;
 pub mod slack_bidirectional_gateway;
+pub mod slack_channel_formatter;
 pub mod sse_guard;
 pub mod strangler_oracle;
 pub mod subscription_shield_projection;

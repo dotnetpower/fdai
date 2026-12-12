@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 const HOT_CALIBRATION_KV_KEY: &str = "settings:code-security:hot-calibration:v1";
 const HOT_BASELINE_KV_KEY: &str = "settings:code-security:attack-path-baseline:v1";
 
@@ -39,13 +38,21 @@ pub async fn evaluate_live_code_to_cloud_attack_paths_json(db: &DbHandle) -> Val
     let signals = fetch_recent_security_finding_signals(db).await.0;
     let has_kev = signals.iter().any(|s| s.is_kev || s.msrc_exploited);
     let (_, policy_val) = fetch_policy(db).await;
-    let block_on_p0 = policy_val.get("block_on_p0").and_then(Value::as_bool).unwrap_or(true);
-    let block_on_kev = policy_val.get("block_on_kev").and_then(Value::as_bool).unwrap_or(true);
+    let block_on_p0 = policy_val
+        .get("block_on_p0")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let block_on_kev = policy_val
+        .get("block_on_kev")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
     let joint_bundles = compute_joint_counterfactual_bundles_rung3(&report.attack_paths, 3);
     let dnf_risk = compute_crown_jewel_dnf_risk(&report.attack_paths);
-    let policy_gate = evaluate_code_security_policy_gate_with_hot(&report, block_on_p0, block_on_kev, has_kev);
+    let policy_gate =
+        evaluate_code_security_policy_gate_with_hot(&report, block_on_p0, block_on_kev, has_kev);
     let probe_plans = plan_readonly_probes_for_uncertain_code_paths(&report.attack_paths);
-    let unified_entities = distill_unified_security_ontology_entities(&signals, &report.attack_paths);
+    let unified_entities =
+        distill_unified_security_ontology_entities(&signals, &report.attack_paths);
     json!({
         "schema_version": "fdai.code_to_cloud_attack_paths.v2",
         "cache_hit": cache_hit,
@@ -74,12 +81,19 @@ pub async fn evaluate_live_hot_attack_paths_json(db: &DbHandle) -> Value {
     let signals = fetch_recent_security_finding_signals(db).await.0;
     let has_kev = signals.iter().any(|s| s.is_kev || s.msrc_exploited);
     let (_, policy_val) = fetch_policy(db).await;
-    let block_on_p0 = policy_val.get("block_on_p0").and_then(Value::as_bool).unwrap_or(true);
-    let block_on_kev = policy_val.get("block_on_kev").and_then(Value::as_bool).unwrap_or(true);
+    let block_on_p0 = policy_val
+        .get("block_on_p0")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let block_on_kev = policy_val
+        .get("block_on_kev")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
     let joint_bundles = compute_joint_counterfactual_bundles_rung3(&report.attack_paths, 3);
     let dnf_risk = compute_crown_jewel_dnf_risk(&report.attack_paths);
     let probes = plan_readonly_probes_for_uncertain_code_paths(&report.attack_paths);
-    let policy_gate = evaluate_code_security_policy_gate_with_hot(&report, block_on_p0, block_on_kev, has_kev);
+    let policy_gate =
+        evaluate_code_security_policy_gate_with_hot(&report, block_on_p0, block_on_kev, has_kev);
     json!({
         "cache_hit": cache_hit,
         "attack_paths": report.attack_paths,
@@ -103,9 +117,16 @@ pub async fn evaluate_code_security_policy_gate_json(db: &DbHandle) -> Value {
     let signals = fetch_recent_security_finding_signals(db).await.0;
     let has_kev = signals.iter().any(|s| s.is_kev || s.msrc_exploited);
     let (_, policy_val) = fetch_policy(db).await;
-    let block_on_p0 = policy_val.get("block_on_p0").and_then(Value::as_bool).unwrap_or(true);
-    let block_on_kev = policy_val.get("block_on_kev").and_then(Value::as_bool).unwrap_or(true);
-    let gate = evaluate_code_security_policy_gate_with_hot(&report, block_on_p0, block_on_kev, has_kev);
+    let block_on_p0 = policy_val
+        .get("block_on_p0")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let block_on_kev = policy_val
+        .get("block_on_kev")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let gate =
+        evaluate_code_security_policy_gate_with_hot(&report, block_on_p0, block_on_kev, has_kev);
     let probes = plan_readonly_probes_for_uncertain_code_paths(&report.attack_paths);
     json!({
         "cache_hit": cache_hit,
@@ -124,17 +145,21 @@ pub async fn evaluate_code_security_policy_gate_json(db: &DbHandle) -> Value {
 pub async fn evaluate_live_pipeline_readiness_json(db: &DbHandle) -> Value {
     let (report, cache_hit) = evaluate_live_hot_ontology_security_cached(db).await;
     let signals = fetch_recent_security_finding_signals(db).await.0;
-    let finding_hints: Vec<fdai_domain_core::security_pipeline_orchestrator::HotPipelineFindingHint> = signals
+    let finding_hints: Vec<
+        fdai_domain_core::security_pipeline_orchestrator::HotPipelineFindingHint,
+    > = signals
         .iter()
         .take(16)
-        .map(|s| fdai_domain_core::security_pipeline_orchestrator::HotPipelineFindingHint {
-            finding_id: s.finding_id.clone(),
-            file_path: s.repository.clone(),
-            rule_id: s.rule_id.clone(),
-            severity: s.severity.clone(),
-            s1_confidence: s.s1_confidence,
-            cwe_ids: s.cwe_ids.clone(),
-        })
+        .map(
+            |s| fdai_domain_core::security_pipeline_orchestrator::HotPipelineFindingHint {
+                finding_id: s.finding_id.clone(),
+                file_path: s.repository.clone(),
+                rule_id: s.rule_id.clone(),
+                severity: s.severity.clone(),
+                s1_confidence: s.s1_confidence,
+                cwe_ids: s.cwe_ids.clone(),
+            },
+        )
         .collect();
     let catalog = fdai_domain_core::specialist_auditor_ensemble::build_specialist_auditor_catalog();
     let mut families = std::collections::BTreeMap::<String, usize>::new();
@@ -150,10 +175,11 @@ pub async fn evaluate_live_pipeline_readiness_json(db: &DbHandle) -> Value {
         &live_pipe,
         "cj::console_code_security",
     );
-    let distilled = fdai_domain_core::unified_vuln_ontology_causality::distill_multilayer_vuln_to_ontology(
-        &layer_ev,
-        fdai_contracts::vuln_proof_contract::TraversalBudget::default(),
-    );
+    let distilled =
+        fdai_domain_core::unified_vuln_ontology_causality::distill_multilayer_vuln_to_ontology(
+            &layer_ev,
+            fdai_contracts::vuln_proof_contract::TraversalBudget::default(),
+        );
     let rung3 = fdai_domain_core::unified_vuln_ontology_causality::evaluate_multilayer_distilled_causal_rung3(&distilled);
     let as_of_iso = unix_s_to_rfc3339_utc(
         std::time::SystemTime::now()
@@ -259,9 +285,18 @@ pub async fn export_sbom_cyclonedx_json(db: &DbHandle, repo_filter: Option<&str>
             let purl = c.get("purl").and_then(Value::as_str).unwrap_or("");
             let name = c.get("name").and_then(Value::as_str).unwrap_or("");
             let ver = c.get("version").and_then(Value::as_str).unwrap_or("");
-            let eco = c.get("ecosystem").and_then(Value::as_str).unwrap_or("unknown");
-            let lic = c.get("license_spdx").and_then(Value::as_str).unwrap_or("UNKNOWN");
-            let vex = c.get("vex_status").and_then(Value::as_str).unwrap_or("not_affected");
+            let eco = c
+                .get("ecosystem")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown");
+            let lic = c
+                .get("license_spdx")
+                .and_then(Value::as_str)
+                .unwrap_or("UNKNOWN");
+            let vex = c
+                .get("vex_status")
+                .and_then(Value::as_str)
+                .unwrap_or("not_affected");
             let bom_ref = if purl.is_empty() {
                 format!("pkg:generic/{name}@{ver}")
             } else {
@@ -271,7 +306,10 @@ pub async fn export_sbom_cyclonedx_json(db: &DbHandle, repo_filter: Option<&str>
             if let Some(vids) = c.get("vulnerability_ids").and_then(Value::as_array) {
                 for v in vids {
                     if let Some(vs) = v.as_str() {
-                        vuln_affects.entry(vs.to_string()).or_default().push(bom_ref.clone());
+                        vuln_affects
+                            .entry(vs.to_string())
+                            .or_default()
+                            .push(bom_ref.clone());
                     }
                 }
             }
@@ -335,20 +373,38 @@ pub async fn export_sbom_cyclonedx_json(db: &DbHandle, repo_filter: Option<&str>
 pub(super) fn sanitize_spdx_token(raw: &str) -> String {
     let s: String = raw
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '.' { c } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '.' {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect();
-    if s.is_empty() { String::from("pkg") } else { s }
+    if s.is_empty() {
+        String::from("pkg")
+    } else {
+        s
+    }
 }
 
 pub(super) fn classify_spdx_category(lic: &str) -> &'static str {
     let up = lic.trim().to_ascii_uppercase();
     if up.is_empty() || up == "UNKNOWN" || up == "NOASSERTION" {
         "Unknown"
-    } else if up.contains("AGPL") || (up.contains("GPL-") && !up.contains("LGPL")) || up.contains("SSPL") {
+    } else if up.contains("AGPL")
+        || (up.contains("GPL-") && !up.contains("LGPL"))
+        || up.contains("SSPL")
+    {
         "StrongCopyleft"
     } else if up.contains("LGPL") || up.contains("MPL-") || up.contains("EPL-") {
         "WeakCopyleft"
-    } else if up.contains("MIT") || up.contains("APACHE") || up.contains("BSD") || up.contains("ISC") || up.contains("CC0") {
+    } else if up.contains("MIT")
+        || up.contains("APACHE")
+        || up.contains("BSD")
+        || up.contains("ISC")
+        || up.contains("CC0")
+    {
         "Permissive"
     } else {
         "Unknown"
@@ -384,11 +440,25 @@ pub async fn export_sbom_spdx_2_3_json(db: &DbHandle, repo_filter: Option<&str>)
     for (idx, c) in comps_raw.iter().enumerate() {
         let name = c.get("name").and_then(Value::as_str).unwrap_or("");
         let ver = c.get("version").and_then(Value::as_str).unwrap_or("");
-        let eco = c.get("ecosystem").and_then(Value::as_str).unwrap_or("unknown");
+        let eco = c
+            .get("ecosystem")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
         let purl = c.get("purl").and_then(Value::as_str).unwrap_or("");
-        let lic = c.get("license_spdx").and_then(Value::as_str).unwrap_or("UNKNOWN");
-        let lic_val = if lic.is_empty() || lic == "UNKNOWN" { "NOASSERTION" } else { lic };
-        let pid = format!("SPDXRef-Pkg-{}-{}", idx + 1, sanitize_spdx_token(&format!("{name}-{ver}")));
+        let lic = c
+            .get("license_spdx")
+            .and_then(Value::as_str)
+            .unwrap_or("UNKNOWN");
+        let lic_val = if lic.is_empty() || lic == "UNKNOWN" {
+            "NOASSERTION"
+        } else {
+            lic
+        };
+        let pid = format!(
+            "SPDXRef-Pkg-{}-{}",
+            idx + 1,
+            sanitize_spdx_token(&format!("{name}-{ver}"))
+        );
         packages.push(json!({
             "SPDXID": pid,
             "name": name,
@@ -437,9 +507,17 @@ pub async fn compliance_summary_json(db: &DbHandle) -> Value {
     let mut forbidden_count = 0_usize;
     let mut affected_components = 0_usize;
     for c in &comps {
-        let lic = c.get("license_spdx").and_then(Value::as_str).unwrap_or("UNKNOWN");
-        *lic_counts.entry(classify_spdx_category(lic).to_string()).or_insert(0) += 1;
-        if c.get("license_forbidden").and_then(Value::as_bool).unwrap_or(false) {
+        let lic = c
+            .get("license_spdx")
+            .and_then(Value::as_str)
+            .unwrap_or("UNKNOWN");
+        *lic_counts
+            .entry(classify_spdx_category(lic).to_string())
+            .or_insert(0) += 1;
+        if c.get("license_forbidden")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
             forbidden_count += 1;
         }
         if c.get("vex_status").and_then(Value::as_str) == Some("affected") {
@@ -483,18 +561,23 @@ pub async fn compliance_summary_json(db: &DbHandle) -> Value {
 /// Compares two container image scan report payloads (`base` vs `head`) for CVE, package, and forensic drift.
 #[must_use]
 pub fn compare_container_image_reports_json(base: &Value, head: &Value) -> Value {
-    let extract_set = |doc: &Value, array_key: &str, id_key: &str, sub_key: &str| -> BTreeSet<String> {
-        doc.get(array_key)
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|item| {
-                let a = item.get(id_key).and_then(Value::as_str)?;
-                let b = item.get(sub_key).and_then(Value::as_str).unwrap_or("");
-                Some(if b.is_empty() { a.to_string() } else { format!("{a}@{b}") })
-            })
-            .collect()
-    };
+    let extract_set =
+        |doc: &Value, array_key: &str, id_key: &str, sub_key: &str| -> BTreeSet<String> {
+            doc.get(array_key)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|item| {
+                    let a = item.get(id_key).and_then(Value::as_str)?;
+                    let b = item.get(sub_key).and_then(Value::as_str).unwrap_or("");
+                    Some(if b.is_empty() {
+                        a.to_string()
+                    } else {
+                        format!("{a}@{b}")
+                    })
+                })
+                .collect()
+        };
     let base_cves = extract_set(base, "vulnerabilities", "rule_id", "package_name");
     let head_cves = extract_set(head, "vulnerabilities", "rule_id", "package_name");
     let base_pkgs = extract_set(base, "sbom_components", "name", "version");
@@ -534,7 +617,13 @@ pub async fn fetch_live_ontology_security_subgraph(
 
 async fn fetch_live_ontology_security_subgraph_with_meta(
     db: &DbHandle,
-) -> (Vec<OntologySecurityNode>, Vec<OntologySecurityEdge>, String, String, Option<u64>) {
+) -> (
+    Vec<OntologySecurityNode>,
+    Vec<OntologySecurityEdge>,
+    String,
+    String,
+    Option<u64>,
+) {
     let as_of_iso = unix_s_to_rfc3339_utc(now_epoch_s().max(0) as u64);
     let res_sql = "SELECT id, \
                           COALESCE(properties->>'name', id), \
@@ -550,7 +639,8 @@ async fn fetch_live_ontology_security_subgraph_with_meta(
                    FROM ontology_resource \
                    WHERE object_type = 'Resource' \
                    ORDER BY updated_at DESC LIMIT 600";
-    let bitemp_sql = "SELECT source_ref, target_ref, relation_type, COALESCE(unless_inhibitors::text, '[]') \
+    let bitemp_sql =
+        "SELECT source_ref, target_ref, relation_type, COALESCE(unless_inhibitors::text, '[]') \
                       FROM ontology_topology_bitemporal \
                       WHERE valid_to IS NULL \
                       ORDER BY graph_generation DESC, recorded_at DESC LIMIT 1200";
@@ -564,7 +654,18 @@ async fn fetch_live_ontology_security_subgraph_with_meta(
     );
     let mut nodes: Vec<OntologySecurityNode> = Vec::new();
     let mut waf_rgs: BTreeSet<String> = BTreeSet::new();
-    type RawOntologyRow = (String, String, String, String, String, String, String, String, String, String);
+    type RawOntologyRow = (
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+    );
     let mut raw_rows: Vec<RawOntologyRow> = Vec::new();
     let mut min_age_s: Option<u64> = None;
 
@@ -589,13 +690,33 @@ async fn fetch_live_ontology_security_subgraph_with_meta(
                 }
             }
             raw_rows.push((
-                rid, name, rtype, cell_str(row, 3), cell_str(row, 4), cell_str(row, 5),
-                cell_str(row, 6), cell_str(row, 7), cell_str(row, 8), cell_str(row, 9),
+                rid,
+                name,
+                rtype,
+                cell_str(row, 3),
+                cell_str(row, 4),
+                cell_str(row, 5),
+                cell_str(row, 6),
+                cell_str(row, 7),
+                cell_str(row, 8),
+                cell_str(row, 9),
             ));
         }
     }
 
-    for (rid, name, rtype, priv_s, pub_net_s, ext_ing_s, host_s, netpol_s, repo_hint, image_digest) in raw_rows {
+    for (
+        rid,
+        name,
+        rtype,
+        priv_s,
+        pub_net_s,
+        ext_ing_s,
+        host_s,
+        netpol_s,
+        repo_hint,
+        image_digest,
+    ) in raw_rows
+    {
         let rlow = rtype.to_ascii_lowercase();
         let nlow = name.to_ascii_lowercase();
         let non_workload = is_non_workload_scope_type(&rtype, &rid);
@@ -603,7 +724,8 @@ async fn fetch_live_ontology_security_subgraph_with_meta(
         let pub_net = pub_net_s.to_ascii_lowercase();
         let private_only = private_cluster || pub_net == "disabled";
         let has_ingress = ext_ing_s.eq_ignore_ascii_case("true") || !host_s.trim().is_empty();
-        let internet_exposed = !non_workload && !private_only && (has_ingress || pub_net == "enabled");
+        let internet_exposed =
+            !non_workload && !private_only && (has_ingress || pub_net == "enabled");
         let rg = extract_resource_group(&rid).unwrap_or_default();
         let waf_protected = if !rg.is_empty() && waf_rgs.contains(&rg) {
             Some(true)
@@ -653,7 +775,8 @@ async fn fetch_live_ontology_security_subgraph_with_meta(
             let src = cell_str(row, 0);
             let dst = cell_str(row, 1);
             let rel = cell_str(row, 2);
-            if src.is_empty() || dst.is_empty() || src == dst || !is_attack_relevant_relation(&rel) {
+            if src.is_empty() || dst.is_empty() || src == dst || !is_attack_relevant_relation(&rel)
+            {
                 continue;
             }
             if !seen_edges.insert((src.clone(), dst.clone(), rel.clone())) {
@@ -674,7 +797,12 @@ async fn fetch_live_ontology_security_subgraph_with_meta(
                         None
                     }
                 });
-            edges.push(OntologySecurityEdge { src_id: src, dst_id: dst, relation_type: rel, inhibitor_key: inh });
+            edges.push(OntologySecurityEdge {
+                src_id: src,
+                dst_id: dst,
+                relation_type: rel,
+                inhibitor_key: inh,
+            });
         }
     }
 
@@ -683,7 +811,8 @@ async fn fetch_live_ontology_security_subgraph_with_meta(
             let src = cell_str(row, 0);
             let dst = cell_str(row, 1);
             let rel = cell_str(row, 2);
-            if src.is_empty() || dst.is_empty() || src == dst || !is_attack_relevant_relation(&rel) {
+            if src.is_empty() || dst.is_empty() || src == dst || !is_attack_relevant_relation(&rel)
+            {
                 continue;
             }
             if !seen_edges.insert((src.clone(), dst.clone(), rel.clone())) {
@@ -695,7 +824,12 @@ async fn fetch_live_ontology_security_subgraph_with_meta(
             } else {
                 None
             };
-            edges.push(OntologySecurityEdge { src_id: src, dst_id: dst, relation_type: rel, inhibitor_key: inh });
+            edges.push(OntologySecurityEdge {
+                src_id: src,
+                dst_id: dst,
+                relation_type: rel,
+                inhibitor_key: inh,
+            });
         }
     }
 
@@ -707,33 +841,102 @@ async fn fetch_live_ontology_security_subgraph_with_meta(
     (nodes, edges, topo_src, as_of_iso, min_age_s)
 }
 
-pub(super) async fn fetch_recent_security_finding_signals(db: &DbHandle) -> (Vec<SecurityFindingSignal>, bool, usize) {
+pub(super) async fn fetch_recent_security_finding_signals(
+    db: &DbHandle,
+) -> (Vec<SecurityFindingSignal>, bool, usize) {
     let mut signals: Vec<SecurityFindingSignal> = Vec::new();
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut omitted: usize = 0;
 
     let extract_issue = |item: &Value, repo_fallback: &str| -> Option<SecurityFindingSignal> {
-        let fid = item.get("issue_id").or_else(|| item.get("id")).and_then(Value::as_str)?.to_string();
-        let rule_id = item.get("rule_id").or_else(|| item.get("cwe")).and_then(Value::as_str).unwrap_or("fdai-security").to_string();
-        let repo = item.get("repo").or_else(|| item.get("repository")).or_else(|| item.get("repo_id")).and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or(repo_fallback).to_string();
-        let severity = item.get("severity").and_then(Value::as_str).unwrap_or("medium").to_string();
+        let fid = item
+            .get("issue_id")
+            .or_else(|| item.get("id"))
+            .and_then(Value::as_str)?
+            .to_string();
+        let rule_id = item
+            .get("rule_id")
+            .or_else(|| item.get("cwe"))
+            .and_then(Value::as_str)
+            .unwrap_or("fdai-security")
+            .to_string();
+        let repo = item
+            .get("repo")
+            .or_else(|| item.get("repository"))
+            .or_else(|| item.get("repo_id"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(repo_fallback)
+            .to_string();
+        let severity = item
+            .get("severity")
+            .and_then(Value::as_str)
+            .unwrap_or("medium")
+            .to_string();
         let cvss_score = item.get("cvss_score").and_then(Value::as_f64);
-        let is_kev = item.get("is_kev").or_else(|| item.get("known_exploited")).and_then(Value::as_bool).unwrap_or(false);
-        let reach_str = item.get("code_reachability").or_else(|| item.get("image_reachability")).or_else(|| item.pointer("/reachability/code_reachability")).or_else(|| item.pointer("/reachability/status")).and_then(Value::as_str).unwrap_or("");
-        let code_or_elf_reachable = matches!(reach_str, "reachable" | "entrypoint_reachable" | "code_reachable" | "deployed_internet_exposed" | "deployed_internal_only");
-        let steps = item.get("flow_steps").or_else(|| item.get("steps")).and_then(Value::as_array).map_or(0, Vec::len);
+        let is_kev = item
+            .get("is_kev")
+            .or_else(|| item.get("known_exploited"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let reach_str = item
+            .get("code_reachability")
+            .or_else(|| item.get("image_reachability"))
+            .or_else(|| item.pointer("/reachability/code_reachability"))
+            .or_else(|| item.pointer("/reachability/status"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let code_or_elf_reachable = matches!(
+            reach_str,
+            "reachable"
+                | "entrypoint_reachable"
+                | "code_reachable"
+                | "deployed_internet_exposed"
+                | "deployed_internal_only"
+        );
+        let steps = item
+            .get("flow_steps")
+            .or_else(|| item.get("steps"))
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
         let hm = item.get("hotMonitor").filter(|v| v.is_object());
         let cscm = item.get("causalScm").filter(|v| v.is_object());
-        let causal_verdict = cscm.and_then(|c| c.get("verdict")).and_then(Value::as_str).unwrap_or("").to_string();
-        let causal_pn = cscm.and_then(|c| c.get("probabilityOfNecessity")).and_then(Value::as_f64).unwrap_or(0.0);
-        let causal_ps = cscm.and_then(|c| c.get("probabilityOfSufficiency")).and_then(Value::as_f64).unwrap_or(0.0);
-        let smt_verified = item.get("smt_verified").and_then(Value::as_bool).unwrap_or(false)
+        let causal_verdict = cscm
+            .and_then(|c| c.get("verdict"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let causal_pn = cscm
+            .and_then(|c| c.get("probabilityOfNecessity"))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let causal_ps = cscm
+            .and_then(|c| c.get("probabilityOfSufficiency"))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let smt_verified = item
+            .get("smt_verified")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
             || causal_verdict.eq_ignore_ascii_case("verified_causal")
             || (cscm.is_some() && causal_pn >= 0.90);
-        let has_competing_sanitizer = hm.and_then(|h| h.get("competingSanitizerDetected")).and_then(Value::as_bool).unwrap_or(false)
-            || cscm.and_then(|c| c.get("confounderDetected")).and_then(Value::as_bool).unwrap_or(false);
-        let repeated_unimproved_scans = item.get("seen_count").or_else(|| item.get("repeat_count")).and_then(Value::as_u64).and_then(|v| u32::try_from(v).ok()).unwrap_or(0);
-        let s1_confidence = hm.and_then(|h| h.get("calibratedConfidence")).and_then(Value::as_f64)
+        let has_competing_sanitizer = hm
+            .and_then(|h| h.get("competingSanitizerDetected"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            || cscm
+                .and_then(|c| c.get("confounderDetected"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+        let repeated_unimproved_scans = item
+            .get("seen_count")
+            .or_else(|| item.get("repeat_count"))
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+            .unwrap_or(0);
+        let s1_confidence = hm
+            .and_then(|h| h.get("calibratedConfidence"))
+            .and_then(Value::as_f64)
             .or_else(|| item.get("confidence").and_then(Value::as_f64))
             .filter(|c| c.is_finite() && (0.0..=1.0).contains(c))
             .unwrap_or_else(|| {
@@ -743,17 +946,39 @@ pub(super) async fn fetch_recent_security_finding_signals(db: &DbHandle) -> (Vec
                     "medium" | "warning" => 0.62,
                     _ => 0.45,
                 };
-                if smt_verified { (base + 0.08_f64).min(0.95) } else { base }
+                if smt_verified {
+                    (base + 0.08_f64).min(0.95)
+                } else {
+                    base
+                }
             });
         let str_arr = |k: &str| -> Vec<String> {
-            item.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(ToOwned::to_owned).collect()).unwrap_or_default()
+            item.get(k)
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(ToOwned::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default()
         };
-        let mut cve_ids: Vec<String> = str_arr("advisory_ids").into_iter().filter(|a| a.starts_with("CVE-")).collect();
+        let mut cve_ids: Vec<String> = str_arr("advisory_ids")
+            .into_iter()
+            .filter(|a| a.starts_with("CVE-"))
+            .collect();
         if rule_id.starts_with("CVE-") && !cve_ids.contains(&rule_id) {
             cve_ids.insert(0, rule_id.clone());
         }
-        let deployed_workloads: Vec<String> = item.pointer("/reachability/matched_workloads").and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).map(ToOwned::to_owned).collect())
+        let deployed_workloads: Vec<String> = item
+            .pointer("/reachability/matched_workloads")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(ToOwned::to_owned)
+                    .collect()
+            })
             .unwrap_or_default();
         Some(SecurityFindingSignal {
             finding_id: fid,
@@ -766,27 +991,75 @@ pub(super) async fn fetch_recent_security_finding_signals(db: &DbHandle) -> (Vec
             code_flow_steps: steps,
             smt_verified,
             code_or_elf_reachable,
-            image_digest: item.get("image_digest").and_then(Value::as_str).unwrap_or("").to_string(),
-            package_name: item.get("package_name").or_else(|| item.get("package")).and_then(Value::as_str).unwrap_or("").to_string(),
+            image_digest: item
+                .get("image_digest")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            package_name: item
+                .get("package_name")
+                .or_else(|| item.get("package"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
             has_competing_sanitizer_hypothesis: has_competing_sanitizer,
             repeated_unimproved_scans,
             causal_verdict,
             causal_pn,
             causal_ps,
-            bipolar_support_damped: hm.and_then(|h| h.get("bipolarSupportDamped")).and_then(Value::as_f64).unwrap_or(0.0),
-            bipolar_refute_damped: hm.and_then(|h| h.get("bipolarRefuteDamped")).and_then(Value::as_f64).unwrap_or(0.0),
-            net_bipolar_margin: hm.and_then(|h| h.get("netBipolarMargin")).and_then(Value::as_f64).unwrap_or(0.0),
-            distinct_support_lineages: hm.and_then(|h| h.get("distinctSupportLineages")).and_then(Value::as_u64).and_then(|v| u8::try_from(v).ok()).unwrap_or(0),
-            distinct_refute_lineages: hm.and_then(|h| h.get("distinctRefuteLineages")).and_then(Value::as_u64).and_then(|v| u8::try_from(v).ok()).unwrap_or(0),
-            lexical_certain_blocked: hm.and_then(|h| h.get("lexicalCertainBlocked")).and_then(Value::as_bool).unwrap_or(false),
-            chokepoint_id: cscm.and_then(|c| c.get("chokepointId")).and_then(Value::as_str).unwrap_or("").to_string(),
-            cwe_pillar: cscm.and_then(|c| c.get("cwePillar")).and_then(Value::as_str).unwrap_or("").to_string(),
-            unless_prevention_gap: cscm.and_then(|c| c.get("unlessPreventionGap")).and_then(Value::as_str).unwrap_or("").to_string(),
-            spoofed_sanitizer_detected: cscm.and_then(|c| c.get("spoofedSanitizerDetected")).and_then(Value::as_bool).unwrap_or(false),
+            bipolar_support_damped: hm
+                .and_then(|h| h.get("bipolarSupportDamped"))
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0),
+            bipolar_refute_damped: hm
+                .and_then(|h| h.get("bipolarRefuteDamped"))
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0),
+            net_bipolar_margin: hm
+                .and_then(|h| h.get("netBipolarMargin"))
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0),
+            distinct_support_lineages: hm
+                .and_then(|h| h.get("distinctSupportLineages"))
+                .and_then(Value::as_u64)
+                .and_then(|v| u8::try_from(v).ok())
+                .unwrap_or(0),
+            distinct_refute_lineages: hm
+                .and_then(|h| h.get("distinctRefuteLineages"))
+                .and_then(Value::as_u64)
+                .and_then(|v| u8::try_from(v).ok())
+                .unwrap_or(0),
+            lexical_certain_blocked: hm
+                .and_then(|h| h.get("lexicalCertainBlocked"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            chokepoint_id: cscm
+                .and_then(|c| c.get("chokepointId"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            cwe_pillar: cscm
+                .and_then(|c| c.get("cwePillar"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            unless_prevention_gap: cscm
+                .and_then(|c| c.get("unlessPreventionGap"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            spoofed_sanitizer_detected: cscm
+                .and_then(|c| c.get("spoofedSanitizerDetected"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             deployed_workloads,
             cwe_ids: str_arr("cwe_ids"),
             cve_ids,
-            purl: item.get("purl").and_then(Value::as_str).unwrap_or("").to_string(),
+            purl: item
+                .get("purl")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
             msrc_exploited: is_kev,
         })
     };
@@ -819,7 +1092,10 @@ pub(super) async fn fetch_recent_security_finding_signals(db: &DbHandle) -> (Vec
             let key = cell_str(row, 0);
             let repo = key.split(':').nth(2).unwrap_or("fdai").to_string();
             let payload = parse_json_cell(row, 1);
-            if let Some(arr) = payload.as_array().or_else(|| payload.get("issues").and_then(Value::as_array)) {
+            if let Some(arr) = payload
+                .as_array()
+                .or_else(|| payload.get("issues").and_then(Value::as_array))
+            {
                 for item in arr {
                     if let Some(sig) = extract_issue(item, &repo) {
                         if seen.insert(sig.finding_id.clone()) {
@@ -853,7 +1129,8 @@ pub(super) async fn fetch_live_adjudication_brier_outcomes(
         let st = cell_str(row, 1).to_ascii_lowercase();
         let pred_conf = conf_by_issue.get(&iid).copied().unwrap_or(0.75);
         match st.as_str() {
-            "verified_fixed" | "fix_claimed" | "in_progress" | "triaged" | "accepted_risk" | "confirmed" => {
+            "verified_fixed" | "fix_claimed" | "in_progress" | "triaged" | "accepted_risk"
+            | "confirmed" => {
                 out.push(AdjudicationOutcomeSignal {
                     predicted_confidence: pred_conf,
                     confirmed_true_positive: true,
@@ -868,14 +1145,25 @@ pub(super) async fn fetch_live_adjudication_brier_outcomes(
             _ => {}
         }
     }
-    let status = if out.is_empty() { String::from("empty") } else { String::from("ok") };
+    let status = if out.is_empty() {
+        String::from("empty")
+    } else {
+        String::from("ok")
+    };
     (out, status)
 }
 
 async fn load_persisted_hot_kv(db: &DbHandle, key: &str) -> Option<Value> {
-    let sql = format!("SELECT value::text FROM state_kv WHERE key = {} LIMIT 1", pg_quote_literal(key));
+    let sql = format!(
+        "SELECT value::text FROM state_kv WHERE key = {} LIMIT 1",
+        pg_quote_literal(key)
+    );
     let res = db.query_single_readonly(&sql).await.ok()?;
-    let raw = res.rows.first().map(|r| cell_str(r, 0)).filter(|s| !s.is_empty())?;
+    let raw = res
+        .rows
+        .first()
+        .map(|r| cell_str(r, 0))
+        .filter(|s| !s.is_empty())?;
     serde_json::from_str::<Value>(&raw).ok()
 }
 
@@ -907,14 +1195,14 @@ async fn project_pipeline_clusters_to_canonical_ontology(
         if cause.is_empty() || effect.is_empty() {
             continue;
         }
-        let r2 = pc.confidence_score.clamp(0.0, 1.0);
+        // Static SAST/SCA reachability is NEVER an empirical Granger or interventional experiment:
+        // record honestly as `association_only` with `granger_r2_gain = 0.0` so operational telemetry edges are never crowded out.
         sql.push_str(&format!(
             " INSERT INTO causal_edge_evidence (subscription_id, cause_concept, relation_type, effect_concept, evidence_grade, optimal_lag_seconds, granger_r2_gain, confounder_controlled, counterfactual_verified, evidence_cutoff, graph_digest) \
-              VALUES ('code-security', {}, 'patch_cluster_exposes', {}, 'quasi_experimental', 0, {:.4}, TRUE, TRUE, {}::timestamptz, {}) \
-              ON CONFLICT (subscription_id, cause_concept, relation_type, effect_concept) DO UPDATE SET granger_r2_gain = EXCLUDED.granger_r2_gain, counterfactual_verified = TRUE, evidence_cutoff = EXCLUDED.evidence_cutoff, graph_digest = EXCLUDED.graph_digest, updated_at = NOW();",
+              VALUES ('code-security', {}, 'patch_cluster_exposes', {}, 'association_only', 0, 0.0000, FALSE, FALSE, {}::timestamptz, {}) \
+              ON CONFLICT (subscription_id, cause_concept, relation_type, effect_concept) DO UPDATE SET evidence_grade = 'association_only', granger_r2_gain = 0.0000, confounder_controlled = FALSE, counterfactual_verified = FALSE, evidence_cutoff = EXCLUDED.evidence_cutoff, graph_digest = EXCLUDED.graph_digest, updated_at = NOW();",
             pg_quote_literal(&cause),
             pg_quote_literal(&effect),
-            r2,
             pg_quote_literal(as_of_iso),
             pg_quote_literal(&pc.t0_t1_proof_digest)
         ));
@@ -937,25 +1225,28 @@ async fn project_attack_paths_to_canonical_ontology(
     let mut sql = String::from("BEGIN;");
     let mut count = 0_usize;
     for p in rep.attack_paths.iter().take(16) {
-        let cause = p.rule_id.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(*c, '_' | '-' | ':' | '.')).take(96).collect::<String>();
-        let effect = p.crown_jewel_target.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(*c, '_' | '-' | ':' | '.')).take(96).collect::<String>();
+        let cause = p
+            .rule_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(*c, '_' | '-' | ':' | '.'))
+            .take(96)
+            .collect::<String>();
+        let effect = p
+            .crown_jewel_target
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(*c, '_' | '-' | ':' | '.'))
+            .take(96)
+            .collect::<String>();
         if cause.is_empty() || effect.is_empty() {
             continue;
         }
-        let grade = if p.hot_verdict.causal_verdict == "verified_causal" {
-            "interventional_verified"
-        } else {
-            "quasi_experimental"
-        };
         let r2 = p.effective_exposure_score.clamp(0.0, 1.0);
         sql.push_str(&format!(
             " INSERT INTO causal_edge_evidence (subscription_id, cause_concept, relation_type, effect_concept, evidence_grade, optimal_lag_seconds, granger_r2_gain, confounder_controlled, counterfactual_verified, evidence_cutoff, graph_digest) \
-              VALUES ('code-security', {}, 'attack_path_targets', {}, {}, 0, {:.4}, TRUE, TRUE, {}::timestamptz, {}) \
-              ON CONFLICT (subscription_id, cause_concept, relation_type, effect_concept) DO UPDATE SET evidence_grade = EXCLUDED.evidence_grade, granger_r2_gain = EXCLUDED.granger_r2_gain, counterfactual_verified = TRUE, evidence_cutoff = EXCLUDED.evidence_cutoff, graph_digest = EXCLUDED.graph_digest, updated_at = NOW();",
+              VALUES ('code-security', {}, 'attack_path_targets', {}, 'association_only', 0, 0.0000, FALSE, FALSE, {}::timestamptz, {}) \
+              ON CONFLICT (subscription_id, cause_concept, relation_type, effect_concept) DO UPDATE SET evidence_grade = 'association_only', granger_r2_gain = 0.0000, confounder_controlled = FALSE, counterfactual_verified = FALSE, evidence_cutoff = EXCLUDED.evidence_cutoff, graph_digest = EXCLUDED.graph_digest, updated_at = NOW();",
             pg_quote_literal(&cause),
             pg_quote_literal(&effect),
-            pg_quote_literal(grade),
-            r2,
             pg_quote_literal(as_of_iso),
             pg_quote_literal(&p.path_id)
         ));
@@ -1020,14 +1311,26 @@ pub async fn auto_settle_open_hot_tickets_after_rescan(
                     {
                         return None;
                     }
-                    let tid = v.get("ticket_id").and_then(Value::as_u64).or_else(|| k.parse().ok())?;
+                    let tid = v
+                        .get("ticket_id")
+                        .and_then(Value::as_u64)
+                        .or_else(|| k.parse().ok())?;
                     Some((
                         tid,
                         scope.to_owned(),
-                        v.get("action_type_id").and_then(Value::as_str).unwrap_or("rescan_verify").to_owned(),
-                        v.get("predicted_s1_conf").and_then(Value::as_f64).unwrap_or(0.80),
-                        v.get("predicted_risk_reduction").and_then(Value::as_f64).unwrap_or(0.50),
-                        v.get("registered_at_ms").and_then(Value::as_u64).unwrap_or(0),
+                        v.get("action_type_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("rescan_verify")
+                            .to_owned(),
+                        v.get("predicted_s1_conf")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.80),
+                        v.get("predicted_risk_reduction")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.50),
+                        v.get("registered_at_ms")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0),
                     ))
                 })
                 .collect()
@@ -1042,7 +1345,15 @@ pub async fn auto_settle_open_hot_tickets_after_rescan(
     let mut settled_cnt = 0_usize;
     for (tid, scope, action_id, p_conf, p_gain, reg_ms) in matching_ids {
         let mut cal = HotDomainCalibrationState::new("code-security-hot-ontology");
-        let _ = create_security_prereg_ticket(&mut cal, tid, &scope, &action_id, p_conf, p_gain, reg_ms.max(1));
+        let _ = create_security_prereg_ticket(
+            &mut cal,
+            tid,
+            &scope,
+            &action_id,
+            p_conf,
+            p_gain,
+            reg_ms.max(1),
+        );
         let receipt = settle_security_prereg_ticket(
             &mut cal,
             tid,
@@ -1056,7 +1367,9 @@ pub async fn auto_settle_open_hot_tickets_after_rescan(
             if let Some(open_map) = obj.get_mut("open_tickets").and_then(Value::as_object_mut) {
                 open_map.remove(&tid.to_string());
             }
-            let arr = obj.entry(String::from("settled_outcomes")).or_insert_with(|| json!([]));
+            let arr = obj
+                .entry(String::from("settled_outcomes"))
+                .or_insert_with(|| json!([]));
             if let Some(list) = arr.as_array_mut() {
                 list.push(json!({
                     "ticket_id": tid,
@@ -1105,7 +1418,11 @@ pub async fn evaluate_live_hot_ontology_security_cached(
             }
         }
     }
-    let ((nodes, edges, topo_src, as_of_iso, topo_age_s), (signals, sig_trunc, sig_omitted), cal_kv) = tokio::join!(
+    let (
+        (nodes, edges, topo_src, as_of_iso, topo_age_s),
+        (signals, sig_trunc, sig_omitted),
+        cal_kv,
+    ) = tokio::join!(
         fetch_live_ontology_security_subgraph_with_meta(db),
         fetch_recent_security_finding_signals(db),
         load_persisted_hot_kv(db, HOT_CALIBRATION_KV_KEY)
@@ -1114,13 +1431,23 @@ pub async fn evaluate_live_hot_ontology_security_cached(
         .iter()
         .map(|s| (s.finding_id.clone(), s.s1_confidence))
         .collect();
-    let (mut adj_outcomes, adj_status) = fetch_live_adjudication_brier_outcomes(db, &conf_by_issue).await;
+    let (mut adj_outcomes, adj_status) =
+        fetch_live_adjudication_brier_outcomes(db, &conf_by_issue).await;
     if let Some(ref kv) = cal_kv {
         if let Some(arr) = kv.get("settled_outcomes").and_then(Value::as_array) {
             for item in arr {
-                let p = item.get("predicted_confidence").and_then(Value::as_f64).unwrap_or(0.8);
-                let y = item.get("verified_gain").and_then(Value::as_bool).unwrap_or(true);
-                adj_outcomes.push(AdjudicationOutcomeSignal { predicted_confidence: p, confirmed_true_positive: y });
+                let p = item
+                    .get("predicted_confidence")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.8);
+                let y = item
+                    .get("verified_gain")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                adj_outcomes.push(AdjudicationOutcomeSignal {
+                    predicted_confidence: p,
+                    confirmed_true_positive: y,
+                });
             }
         }
     }
@@ -1142,7 +1469,10 @@ pub async fn evaluate_live_hot_ontology_security_cached(
     rep.calibration.topology_stale = topo_age_s.is_some_and(|a| a > 900);
 
     project_attack_paths_to_canonical_ontology(db, &rep, &as_of_iso).await;
-    if load_persisted_hot_kv(db, HOT_BASELINE_KV_KEY).await.is_none() {
+    if load_persisted_hot_kv(db, HOT_BASELINE_KV_KEY)
+        .await
+        .is_none()
+    {
         let base_payload = json!({
             "recorded_at": as_of_iso,
             "base_brier": rep.calibration.rolling_brier_ema,
@@ -1166,18 +1496,38 @@ pub async fn evaluate_live_hot_ontology_security_cached(
 }
 
 pub async fn preregister_hot_security_ticket_json(db: &DbHandle, body: &Value) -> Value {
-    let target_scope = body.get("target_scope").and_then(Value::as_str).unwrap_or("code-security-workspace");
-    let action_type_id = body.get("action_type_id").and_then(Value::as_str).unwrap_or("remediate_attack_path");
-    let predicted_conf = body.get("predicted_s1_conf").and_then(Value::as_f64).unwrap_or(0.80);
-    let predicted_gain = body.get("predicted_risk_reduction").and_then(Value::as_f64).unwrap_or(0.50);
+    let target_scope = body
+        .get("target_scope")
+        .and_then(Value::as_str)
+        .unwrap_or("code-security-workspace");
+    let action_type_id = body
+        .get("action_type_id")
+        .and_then(Value::as_str)
+        .unwrap_or("remediate_attack_path");
+    let predicted_conf = body
+        .get("predicted_s1_conf")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.80);
+    let predicted_gain = body
+        .get("predicted_risk_reduction")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.50);
     let now_ms = (now_epoch_s().max(0) as u64).saturating_mul(1000);
 
-    let mut kv = load_persisted_hot_kv(db, HOT_CALIBRATION_KV_KEY).await.unwrap_or_else(|| json!({
-        "next_ticket_id": 1,
-        "open_tickets": {},
-        "settled_outcomes": []
-    }));
-    let next_id = kv.get("next_ticket_id").and_then(Value::as_u64).unwrap_or(1).max(1);
+    let mut kv = load_persisted_hot_kv(db, HOT_CALIBRATION_KV_KEY)
+        .await
+        .unwrap_or_else(|| {
+            json!({
+                "next_ticket_id": 1,
+                "open_tickets": {},
+                "settled_outcomes": []
+            })
+        });
+    let next_id = kv
+        .get("next_ticket_id")
+        .and_then(Value::as_u64)
+        .unwrap_or(1)
+        .max(1);
     let mut cal_state = HotDomainCalibrationState::new("code-security-hot-ontology");
     let ticket = create_security_prereg_ticket(
         &mut cal_state,
@@ -1191,8 +1541,13 @@ pub async fn preregister_hot_security_ticket_json(db: &DbHandle, body: &Value) -
     let mut persisted = false;
     if let Some(ref t) = ticket {
         if let Some(obj) = kv.as_object_mut() {
-            obj.insert(String::from("next_ticket_id"), json!(next_id.saturating_add(1)));
-            let open = obj.entry(String::from("open_tickets")).or_insert_with(|| json!({}));
+            obj.insert(
+                String::from("next_ticket_id"),
+                json!(next_id.saturating_add(1)),
+            );
+            let open = obj
+                .entry(String::from("open_tickets"))
+                .or_insert_with(|| json!({}));
             if let Some(open_map) = open.as_object_mut() {
                 open_map.insert(
                     t.ticket_id.to_string(),
@@ -1229,35 +1584,89 @@ pub async fn preregister_hot_security_ticket_json(db: &DbHandle, body: &Value) -
 
 pub async fn evaluate_hot_external_settlement_json(db: &DbHandle, body: &Value) -> Value {
     let req_tid = body.get("ticket_id").and_then(Value::as_u64);
-    let mut kv = load_persisted_hot_kv(db, HOT_CALIBRATION_KV_KEY).await.unwrap_or_else(|| json!({
-        "next_ticket_id": 1,
-        "open_tickets": {},
-        "settled_outcomes": []
-    }));
+    let mut kv = load_persisted_hot_kv(db, HOT_CALIBRATION_KV_KEY)
+        .await
+        .unwrap_or_else(|| {
+            json!({
+                "next_ticket_id": 1,
+                "open_tickets": {},
+                "settled_outcomes": []
+            })
+        });
     let open_entry = req_tid.and_then(|tid| kv.pointer(&format!("/open_tickets/{tid}")).cloned());
-    let target_scope = open_entry.as_ref().and_then(|e| e.get("target_scope")).and_then(Value::as_str)
+    let target_scope = open_entry
+        .as_ref()
+        .and_then(|e| e.get("target_scope"))
+        .and_then(Value::as_str)
         .or_else(|| body.get("target_scope").and_then(Value::as_str))
         .unwrap_or("code-security-workspace")
         .to_string();
-    let action_type_id = open_entry.as_ref().and_then(|e| e.get("action_type_id")).and_then(Value::as_str)
+    let action_type_id = open_entry
+        .as_ref()
+        .and_then(|e| e.get("action_type_id"))
+        .and_then(Value::as_str)
         .or_else(|| body.get("action_type_id").and_then(Value::as_str))
         .unwrap_or("remediate_attack_path")
         .to_string();
-    let predicted_conf = open_entry.as_ref().and_then(|e| e.get("predicted_s1_conf")).and_then(Value::as_f64)
+    let predicted_conf = open_entry
+        .as_ref()
+        .and_then(|e| e.get("predicted_s1_conf"))
+        .and_then(Value::as_f64)
         .or_else(|| body.get("predicted_s1_conf").and_then(Value::as_f64))
         .unwrap_or(0.80);
-    let predicted_gain = open_entry.as_ref().and_then(|e| e.get("predicted_risk_reduction")).and_then(Value::as_f64)
+    let predicted_gain = open_entry
+        .as_ref()
+        .and_then(|e| e.get("predicted_risk_reduction"))
+        .and_then(Value::as_f64)
         .or_else(|| body.get("predicted_risk_reduction").and_then(Value::as_f64))
         .unwrap_or(0.50);
-    let before_risk = body.get("before_risk").and_then(Value::as_f64).unwrap_or(1.0);
-    let after_risk = body.get("after_risk").and_then(Value::as_f64).unwrap_or(0.2);
-    let evidence_tag = body.get("evidence_tag").and_then(Value::as_str).unwrap_or("external-post-scan");
+    let before_risk = body
+        .get("before_risk")
+        .and_then(Value::as_f64)
+        .unwrap_or(1.0);
+    let after_risk = body
+        .get("after_risk")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.2);
+    let evidence_tag = body
+        .get("evidence_tag")
+        .and_then(Value::as_str)
+        .unwrap_or("external-post-scan");
 
     let now_ms = (now_epoch_s().max(0) as u64).saturating_mul(1000);
-    let reg_ms = open_entry.as_ref().and_then(|e| e.get("registered_at_ms")).and_then(Value::as_u64).unwrap_or(now_ms.saturating_sub(1_000));
-    let tid = req_tid.unwrap_or_else(|| kv.get("next_ticket_id").and_then(Value::as_u64).unwrap_or(1));
+    let reg_ms = open_entry
+        .as_ref()
+        .and_then(|e| e.get("registered_at_ms"))
+        .and_then(Value::as_u64)
+        .unwrap_or(now_ms.saturating_sub(1_000));
+    let tid = req_tid.unwrap_or_else(|| {
+        kv.get("next_ticket_id")
+            .and_then(Value::as_u64)
+            .unwrap_or(1)
+    });
     let mut cal_state = HotDomainCalibrationState::new("code-security-hot-ontology");
-    let ticket = create_security_prereg_ticket(&mut cal_state, tid, &target_scope, &action_type_id, predicted_conf, predicted_gain, reg_ms);
+    if let Some(prev_brier) = kv
+        .get("rolling_brier_ema")
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
+    {
+        cal_state.rolling_brier_ema = prev_brier;
+    }
+    if let Some(prev_set) = kv.get("total_settlements").and_then(Value::as_u64) {
+        cal_state.total_settlements = prev_set;
+    }
+    if let Some(prev_vet) = kv.get("total_hot_vetoes").and_then(Value::as_u64) {
+        cal_state.total_hot_vetoes = prev_vet;
+    }
+    let ticket = create_security_prereg_ticket(
+        &mut cal_state,
+        tid,
+        &target_scope,
+        &action_type_id,
+        predicted_conf,
+        predicted_gain,
+        reg_ms,
+    );
     let settlement = settle_security_prereg_ticket(
         &mut cal_state,
         ticket.as_ref().map_or(tid, |t| t.ticket_id),
@@ -1268,10 +1677,30 @@ pub async fn evaluate_hot_external_settlement_json(db: &DbHandle, body: &Value) 
         now_ms.max(reg_ms.saturating_add(1_000)),
     );
     if let Some(obj) = kv.as_object_mut() {
+        obj.insert(
+            String::from("rolling_brier_ema"),
+            json!(cal_state.rolling_brier_ema),
+        );
+        obj.insert(
+            String::from("last_calibration_drift"),
+            json!(cal_state.last_calibration_drift),
+        );
+        obj.insert(
+            String::from("total_settlements"),
+            json!(cal_state.total_settlements),
+        );
+        obj.insert(
+            String::from("total_hot_vetoes"),
+            json!(cal_state.total_hot_vetoes),
+        );
+    }
+    if let Some(obj) = kv.as_object_mut() {
         if let Some(open_map) = obj.get_mut("open_tickets").and_then(Value::as_object_mut) {
             open_map.remove(&tid.to_string());
         }
-        let arr = obj.entry(String::from("settled_outcomes")).or_insert_with(|| json!([]));
+        let arr = obj
+            .entry(String::from("settled_outcomes"))
+            .or_insert_with(|| json!([]));
         if let Some(list) = arr.as_array_mut() {
             list.push(json!({
                 "ticket_id": tid,
@@ -1310,22 +1739,33 @@ pub async fn evaluate_hot_external_settlement_json(db: &DbHandle, body: &Value) 
 }
 
 pub async fn evaluate_hot_attack_path_drift_json(db: &DbHandle, body: &Value) -> Value {
-    let parse_paths = |src: &Value, key: &str| -> Vec<fdai_contracts::code_security_hot::ChainedAttackPathContract> {
+    let parse_paths = |src: &Value,
+                       key: &str|
+     -> Vec<fdai_contracts::code_security_hot::ChainedAttackPathContract> {
         src.get(key)
             .and_then(Value::as_array)
-            .map(|arr| arr.iter().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| serde_json::from_value(v.clone()).ok())
+                    .collect()
+            })
             .unwrap_or_default()
     };
     let (base_paths, base_brier, baseline_source) = if body.get("base_paths").is_some() {
         (
             parse_paths(body, "base_paths"),
-            body.get("base_brier").and_then(Value::as_f64).unwrap_or(0.14),
+            body.get("base_brier")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.14),
             "request_payload",
         )
     } else if let Some(saved) = load_persisted_hot_kv(db, HOT_BASELINE_KV_KEY).await {
         (
             parse_paths(&saved, "base_paths"),
-            saved.get("base_brier").and_then(Value::as_f64).unwrap_or(0.14),
+            saved
+                .get("base_brier")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.14),
             "persisted_baseline_snapshot",
         )
     } else {
@@ -1334,7 +1774,9 @@ pub async fn evaluate_hot_attack_path_drift_json(db: &DbHandle, body: &Value) ->
     let (head_paths, head_brier) = if body.get("head_paths").is_some() {
         (
             parse_paths(body, "head_paths"),
-            body.get("head_brier").and_then(Value::as_f64).unwrap_or(0.14),
+            body.get("head_brier")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.14),
         )
     } else {
         let (live, _) = evaluate_live_hot_ontology_security_cached(db).await;

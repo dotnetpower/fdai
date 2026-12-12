@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub async fn fetch_security_governance_posture(db: &DbHandle) -> Value {
     let (effective, cs) = tokio::join!(
         load_effective_cve_catalog_async(db),
@@ -18,24 +17,34 @@ pub async fn fetch_security_governance_posture(db: &DbHandle) -> Value {
     );
 
     let rules_db_ok = rules_res.is_ok();
-    let (total_rules, sec_rules, active_sec_rules, kube_bench_cnt, azure_policy_cnt, mcsb_rules_cnt) =
-        rules_res
-            .ok()
-            .map(|s| {
-                (
-                    s.details_total as i64,
-                    s.details_security_cnt,
-                    s.details_active_security_cnt,
-                    s.details_kube_bench_cnt,
-                    s.details_azure_policy_cnt,
-                    s.details_mcsb_cnt,
-                )
-            })
-            .unwrap_or((0, 0, 0, 0, 0, 0));
+    let (
+        total_rules,
+        sec_rules,
+        active_sec_rules,
+        kube_bench_cnt,
+        azure_policy_cnt,
+        mcsb_rules_cnt,
+    ) = rules_res
+        .ok()
+        .map(|s| {
+            (
+                s.details_total as i64,
+                s.details_security_cnt,
+                s.details_active_security_cnt,
+                s.details_kube_bench_cnt,
+                s.details_azure_policy_cnt,
+                s.details_mcsb_cnt,
+            )
+        })
+        .unwrap_or((0, 0, 0, 0, 0, 0));
 
     let (_msrc_proj_cnt, runtime_cves, rt_db_ok) = proj_rt;
     let db_available = rules_db_ok || rt_db_ok;
-    let db_status = if db_available { "measured" } else { "not-measured" };
+    let db_status = if db_available {
+        "measured"
+    } else {
+        "not-measured"
+    };
     let msrc_runtime_matched = msrc
         .cves
         .iter()
@@ -47,7 +56,8 @@ pub async fn fetch_security_governance_posture(db: &DbHandle) -> Value {
         .unwrap_or(0);
 
     let wilson_lb95 = wilson_assurance_lb95(sec_rules.max(0) as u64, total_rules.max(0) as u64);
-    let sec_share_ratio = security_coverage_ratio(sec_rules.max(0) as u64, total_rules.max(0) as u64);
+    let sec_share_ratio =
+        security_coverage_ratio(sec_rules.max(0) as u64, total_rules.max(0) as u64);
     let kst_audit_date = format_kst_ymd_date(now_unix_secs());
 
     let assurance = SecurityGovernanceAssurance {
@@ -87,7 +97,7 @@ pub async fn fetch_security_governance_posture(db: &DbHandle) -> Value {
             "source_revision": msrc.source_revision,
             "total_cves": msrc.cves.len(),
             "total_advisories": msrc.total_advisories,
-            "urgent_advisories_count": msrc.cves.iter().filter(|c| is_urgent_msrc_advisory(c, &runtime_cves)).count(),
+            "urgent_advisories_count": msrc.cves.iter().filter(|c| is_urgent_msrc_advisory(c, &runtime_cves)).count() + runtime_cves.len().saturating_sub(msrc_runtime_matched.try_into().unwrap()),
             "exploited_count": msrc.exploited_count,
             "publicly_disclosed_count": msrc.publicly_disclosed_count,
             "critical_count": msrc.critical_count,
@@ -107,7 +117,11 @@ pub async fn fetch_security_governance_posture(db: &DbHandle) -> Value {
 // Full-Node Ontology Data Lineage DAG (WebGL2 + 2D Canvas Fallback Backend)
 // ============================================================================
 
-pub(super) fn intern_dict(dict: &mut Vec<String>, map: &mut HashMap<String, usize>, label: &str) -> usize {
+pub(super) fn intern_dict(
+    dict: &mut Vec<String>,
+    map: &mut HashMap<String, usize>,
+    label: &str,
+) -> usize {
     if let Some(&idx) = map.get(label) {
         return idx;
     }
@@ -181,7 +195,9 @@ pub(super) fn lineage_audit_action_label_ko(action: &str) -> &'static str {
         "handover.readiness.observed" => "에이전트 인수인계 점검",
         "governance.rule.activation.updated" => "운영 규칙 활성화 변경",
         "governance.rule.enforce_mandatory" => "필수 규칙 일괄 동기화",
-        _ if trimmed.starts_with("observation_campaign.") || trimmed.starts_with("observation-campaign.") => {
+        _ if trimmed.starts_with("observation_campaign.")
+            || trimmed.starts_with("observation-campaign.") =>
+        {
             "정기 관측 캠페인"
         }
         _ => "운영 이력 이벤트",
@@ -190,7 +206,10 @@ pub(super) fn lineage_audit_action_label_ko(action: &str) -> &'static str {
 
 pub(super) fn lineage_audit_concept_group(action: &str) -> (&'static str, &'static str) {
     let a = action.trim();
-    if a.starts_with("control_loop.") || a.starts_with("measurement.") || a.starts_with("analyzer.finding.") {
+    if a.starts_with("control_loop.")
+        || a.starts_with("measurement.")
+        || a.starts_with("analyzer.finding.")
+    {
         ("audit-control", "자율 제어 · 정책 판정")
     } else if a.starts_with("hil.") || a.starts_with("risk_gate.") {
         ("audit-hil", "담당자 승인 · 위험 게이트")
@@ -221,7 +240,11 @@ pub(super) fn classify_lineage_resource_type_and_domain(
     // 1. Resolve clean non-empty Korean type name (ZERO empty strings allowed!)
     let type_ko: String = if !known.is_empty() {
         known.to_string()
-    } else if low_obj == "actiontype" || low_id.starts_with("governance.") || low_id.starts_with("ops.") || low_id.starts_with("remediate.") {
+    } else if low_obj == "actiontype"
+        || low_id.starts_with("governance.")
+        || low_id.starts_with("ops.")
+        || low_id.starts_with("remediate.")
+    {
         if low_id.starts_with("governance.") {
             "거버넌스 조치 유형".to_string()
         } else if low_id.starts_with("ops.") {
@@ -243,21 +266,48 @@ pub(super) fn classify_lineage_resource_type_and_domain(
         "알림 작업 그룹 (Action Group)".to_string()
     } else if low_raw.contains("alert") || low_id.contains("alerts/") {
         "모니터링 알림 규칙".to_string()
-    } else if low_raw.contains("insights") || low_raw.contains("log") || low_raw.contains("workspace") || low_id.contains("microsoft.operationalinsights") {
+    } else if low_raw.contains("insights")
+        || low_raw.contains("log")
+        || low_raw.contains("workspace")
+        || low_id.contains("microsoft.operationalinsights")
+    {
         "로그 · 관측 워크스페이스".to_string()
     } else if low_raw.contains("storage") || low_id.contains("microsoft.storage") {
         "스토리지 계정".to_string()
-    } else if low_raw.contains("keyvault") || low_raw.contains("vault") || low_id.contains("microsoft.keyvault") {
+    } else if low_raw.contains("keyvault")
+        || low_raw.contains("vault")
+        || low_id.contains("microsoft.keyvault")
+    {
         "키 자격 증명 모음 (Key Vault)".to_string()
-    } else if low_raw.contains("postgres") || low_raw.contains("sql") || low_raw.contains("cosmos") || low_raw.contains("redis") || low_raw.contains("cache") {
+    } else if low_raw.contains("postgres")
+        || low_raw.contains("sql")
+        || low_raw.contains("cosmos")
+        || low_raw.contains("redis")
+        || low_raw.contains("cache")
+    {
         "관리형 데이터베이스 · 캐시".to_string()
-    } else if low_raw.contains("virtualnetwork") || low_raw.contains("vnet") || low_raw.contains("subnet") || low_raw.contains("dns") || low_raw.contains("route") || low_raw.contains("firewall") || low_raw.contains("network") {
+    } else if low_raw.contains("virtualnetwork")
+        || low_raw.contains("vnet")
+        || low_raw.contains("subnet")
+        || low_raw.contains("dns")
+        || low_raw.contains("route")
+        || low_raw.contains("firewall")
+        || low_raw.contains("network")
+    {
         "가상 네트워크 · 라우팅".to_string()
     } else if low_raw.contains("containerregistry") || low_raw.contains("registry") {
         "컨테이너 레지스트리 (ACR)".to_string()
-    } else if low_raw.contains("kubernetes") || low_raw.contains("container") || low_raw.contains("site") || low_raw.contains("web") || low_raw.contains("compute") {
+    } else if low_raw.contains("kubernetes")
+        || low_raw.contains("container")
+        || low_raw.contains("site")
+        || low_raw.contains("web")
+        || low_raw.contains("compute")
+    {
         "클라우드 컴퓨팅 워크로드".to_string()
-    } else if low_raw.contains("authorization") || low_raw.contains("identity") || low_raw.contains("role") {
+    } else if low_raw.contains("authorization")
+        || low_raw.contains("identity")
+        || low_raw.contains("role")
+    {
         "ID · 접근 권한 리소스".to_string()
     } else if low_obj == "resource" {
         "Azure 관리 리소스".to_string()
@@ -407,7 +457,19 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
         let idx = nodes.len();
         let y = 0.22 + 0.56 * lineage_stage_ratio(i as u64 + 1, src_total + 1);
         let disp = lineage_source_label_ko(sid);
-        nodes.push(json!([idx, format!("src:{sid}"), disp, t_source, 0, *cnt, 0.118, (y * 10000.0).round() / 10000.0, "", 1, -1]));
+        nodes.push(json!([
+            idx,
+            format!("src:{sid}"),
+            disp,
+            t_source,
+            0,
+            *cnt,
+            0.118,
+            (y * 10000.0).round() / 10000.0,
+            "",
+            1,
+            -1
+        ]));
         src_indices.push(idx);
     }
 
@@ -428,7 +490,11 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
         })
         .unwrap_or_default();
     if snap_rows.is_empty() {
-        snap_rows.push(("snapshot-active".to_string(), "active".to_string(), rq.rows.len() as i64));
+        snap_rows.push((
+            "snapshot-active".to_string(),
+            "active".to_string(),
+            rq.rows.len() as i64,
+        ));
     }
     let t_snap = intern_dict(&mut type_dict, &mut type_map, "인벤토리 스냅샷");
     let mut snap_indices: Vec<usize> = Vec::new();
@@ -436,9 +502,25 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
     for (i, (snap_id, status, cnt)) in snap_rows.iter().enumerate() {
         let idx = nodes.len();
         let y = 0.25 + 0.50 * lineage_stage_ratio(i as u64 + 1, snap_total + 1);
-        let st_ko = if status == "active" { "활성" } else { status.as_str() };
+        let st_ko = if status == "active" {
+            "활성"
+        } else {
+            status.as_str()
+        };
         let lbl = format!("인벤토리 스냅샷 ({st_ko})");
-        nodes.push(json!([idx, format!("snap:{snap_id}"), lbl, t_snap, 1, *cnt, 0.295, (y * 10000.0).round() / 10000.0, "", 1, -1]));
+        nodes.push(json!([
+            idx,
+            format!("snap:{snap_id}"),
+            lbl,
+            t_snap,
+            1,
+            *cnt,
+            0.295,
+            (y * 10000.0).round() / 10000.0,
+            "",
+            1,
+            -1
+        ]));
         snap_indices.push(idx);
         for (si, &s_idx) in src_indices.iter().enumerate() {
             let w = src_rows.get(si).map(|(_, c)| *c).unwrap_or(1).max(1);
@@ -474,11 +556,7 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
             .or_default()
             .entry(type_ko)
             .or_default()
-            .push(RawResRow {
-                id: rid,
-                label,
-                rg,
-            });
+            .push(RawResRow { id: rid, label, rg });
     }
 
     let total_resources = rq.rows.len();
@@ -512,7 +590,10 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
             continue;
         };
         let dom_total_res: usize = type_groups.values().map(Vec::len).sum();
-        let dom_label = domain_labels.get(dom_key).copied().unwrap_or("클라우드 도메인");
+        let dom_label = domain_labels
+            .get(dom_key)
+            .copied()
+            .unwrap_or("클라우드 도메인");
 
         // Stage 2 (LOD 1): L1 Conceptual Domain Supernode (x = 0.51)
         let d_idx = nodes.len();
@@ -531,7 +612,13 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
             primary_snap_idx
         ]));
         domain_node_idx.insert(dom_key, d_idx);
-        edges.push(json!([primary_snap_idx, d_idx, e_domain, 1, dom_total_res.max(1)]));
+        edges.push(json!([
+            primary_snap_idx,
+            d_idx,
+            e_domain,
+            1,
+            dom_total_res.max(1)
+        ]));
 
         // Sort L2 resource types inside this domain
         let mut sorted_types: Vec<(&String, &Vec<RawResRow>)> = type_groups.iter().collect();
@@ -564,7 +651,13 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
                 2,
                 d_idx
             ]));
-            edges.push(json!([d_idx, l2_idx, e_type_split, 2, members.len().max(1)]));
+            edges.push(json!([
+                d_idx,
+                l2_idx,
+                e_type_split,
+                2,
+                members.len().max(1)
+            ]));
 
             for m in *members {
                 res_id_to_l2_idx.insert(m.id.clone(), l2_idx);
@@ -614,18 +707,25 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
         let ltype = cell_str(row, 2);
         let ek = intern_dict(&mut edge_dict, &mut edge_map, &ltype);
 
-        if let (Some(&fd), Some(&td)) = (res_id_to_dom_idx.get(&from_id), res_id_to_dom_idx.get(&to_id)) {
+        if let (Some(&fd), Some(&td)) = (
+            res_id_to_dom_idx.get(&from_id),
+            res_id_to_dom_idx.get(&to_id),
+        ) {
             if fd != td {
                 *l1_link_counts.entry((fd, td)).or_insert(0) += 1;
             }
         }
-        if let (Some(&fc), Some(&tc)) = (res_id_to_l2_idx.get(&from_id), res_id_to_l2_idx.get(&to_id)) {
+        if let (Some(&fc), Some(&tc)) =
+            (res_id_to_l2_idx.get(&from_id), res_id_to_l2_idx.get(&to_id))
+        {
             if fc != tc {
                 *l2_link_counts.entry((fc, tc, ek)).or_insert(0) += 1;
             }
         }
         if norm_mode == "full" {
-            if let (Some(&fi), Some(&ti)) = (res_id_to_l3_idx.get(&from_id), res_id_to_l3_idx.get(&to_id)) {
+            if let (Some(&fi), Some(&ti)) =
+                (res_id_to_l3_idx.get(&from_id), res_id_to_l3_idx.get(&to_id))
+            {
                 if fi != ti {
                     edges.push(json!([fi, ti, ek, 3, 1]));
                     linked_resources.insert(fi);
@@ -660,7 +760,8 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
         aud_rows.push(("measurement.control_loop.v1".to_string(), 0));
     }
 
-    let mut aud_by_group: BTreeMap<&'static str, (&'static str, Vec<(String, i64)>)> = BTreeMap::new();
+    let mut aud_by_group: BTreeMap<&'static str, (&'static str, Vec<(String, i64)>)> =
+        BTreeMap::new();
     for (ak, cnt) in &aud_rows {
         let (gk, glbl) = lineage_audit_concept_group(ak);
         aud_by_group
@@ -786,7 +887,8 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
 // - Pearl Rung 1-3 Causal Inference via `fdai_domain_core::causal_ontology::CausalGraph`
 // ============================================================================
 
-pub(super) const OPERATIONAL_DOCS_KV_KEY: &str = "operator-state:governance:operational-documents:v1";
+pub(super) const OPERATIONAL_DOCS_KV_KEY: &str =
+    "operator-state:governance:operational-documents:v1";
 pub(super) const MAX_OPERATIONAL_DOCS: usize = 256;
 pub(super) const MAX_VERSIONS_PER_DOC: usize = 64;
 pub(super) const MAX_UPLOAD_RAW_BYTES: usize = 4 * 1024 * 1024;

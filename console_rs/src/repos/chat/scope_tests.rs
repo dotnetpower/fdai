@@ -1,4 +1,6 @@
-
+use super::part3_merge_safe_versioned_memory::{
+    build_multihop_graph_walk_sql, ontology_peer_priority_sql,
+};
 use super::{chat_scope_query_value, extract_query_keywords, is_resource_group_prompt};
 
 #[test]
@@ -57,4 +59,67 @@ fn other_scope_identifiers_are_preserved() {
         assert_eq!(chat_scope_query_value(scope), scope);
     }
     assert_eq!(chat_scope_query_value("RG: "), "");
+}
+
+#[test]
+fn multihop_graph_walk_sql_prioritizes_peer_resource_types_before_id_sort() {
+    let prio = ontology_peer_priority_sql("rp", "rs");
+    for expected in [
+        "= 'subscription' AND",
+        "= 'resource-group' THEN 0",
+        "'compute.vm'",
+        "'kubernetes-cluster'",
+        "'postgresql-server'",
+        "LIKE 'compute.container-app%' THEN 0",
+        "'network.vnet'",
+        "'log-workspace'",
+        "'application-insights') THEN 1",
+        "'managed-identity') THEN 2",
+        "'disk'",
+        "'network.interface'",
+        "'compute.vm-extension') THEN 3",
+        "'authorization.role-assignment'",
+        "'inventory.delta'",
+        "LIKE 'arm.resourcechange.%' THEN 4",
+    ] {
+        assert!(
+            prio.contains(expected),
+            "peer priority SQL missing expected tier clause: {expected}"
+        );
+    }
+
+    let sql = build_multihop_graph_walk_sql("'scope-example'", 2);
+    let out_pos = sql
+        .find("LEFT JOIN ontology_resource rp ON rp.id = l2.to_id")
+        .expect("outbound lateral join must join peer ontology_resource");
+    let out_to_id = sql[out_pos..]
+        .find("l2.to_id ASC")
+        .expect("outbound lateral must retain l2.to_id tie-breaker");
+    let out_prio = sql[out_pos..]
+        .find("LIKE 'compute.container-app%' THEN 0")
+        .expect("outbound lateral must include peer priority");
+    assert!(
+        out_prio < out_to_id,
+        "outbound peer priority must precede l2.to_id ASC"
+    );
+
+    let in_pos = sql
+        .find("LEFT JOIN ontology_resource rp ON rp.id = l2.from_id")
+        .expect("inbound lateral join must join peer ontology_resource");
+    let in_from_id = sql[in_pos..]
+        .find("l2.from_id ASC")
+        .expect("inbound lateral must retain l2.from_id tie-breaker");
+    let in_prio = sql[in_pos..]
+        .find("LIKE 'compute.container-app%' THEN 0")
+        .expect("inbound lateral must include peer priority");
+    assert!(
+        in_prio < in_from_id,
+        "inbound peer priority must precede l2.from_id ASC"
+    );
+
+    assert!(
+        sql.contains("ORDER BY noise_rank ASC, gw.hop_depth ASC, peer_prio ASC, link_prio ASC, gw.root_id ASC, gw.from_id ASC, gw.to_id ASC")
+            && sql.contains("LIMIT 40"),
+        "final SELECT must prioritize non-noise and peer_prio before alphabetical IDs"
+    );
 }

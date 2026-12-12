@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 #[cfg(test)]
 pub(super) const TEMPLATE: &str = crate::template_loader::EMBEDDED_SETTINGS;
 
@@ -48,7 +47,8 @@ pub(super) const ALLOWED_AUTONOMY_PROFILES: [&str; 6] = [
     "strict-readonly",
     "enforced-guarded",
 ];
-pub(super) const ALLOWED_MEMORY_SCOPES: [&str; 4] = ["all", "subscription", "resource-group", "resource"];
+pub(super) const ALLOWED_MEMORY_SCOPES: [&str; 4] =
+    ["all", "subscription", "resource-group", "resource"];
 pub(super) const ALLOWED_IANA_AREAS: [&str; 11] = [
     "Africa",
     "America",
@@ -120,7 +120,10 @@ pub(super) fn is_empty_for_enrichment(val: &Value, treat_zero_as_empty: bool) ->
 /// Enriches `target` object with non-empty fields from `fallback` without overwriting
 /// populated upstream values or booleans. Preserves array vs numeric types when filling
 /// empty `[]` or `0` count fields from upstream responses.
-pub(super) fn enrich_json_object(target: &mut Map<String, Value>, fallback: &Map<String, Value>) -> bool {
+pub(super) fn enrich_json_object(
+    target: &mut Map<String, Value>,
+    fallback: &Map<String, Value>,
+) -> bool {
     let mut enriched = false;
     for (key, fb_val) in fallback {
         if is_empty_for_enrichment(fb_val, false) {
@@ -229,7 +232,10 @@ pub fn router() -> Router<AppState> {
             "/api/v4/settings/general",
             get(api_settings_general_get).patch(api_settings_general_patch),
         )
-        .route("/api/v4/settings/environment", get(api_settings_environment))
+        .route(
+            "/api/v4/settings/environment",
+            get(api_settings_environment),
+        )
         .route(
             "/api/v4/settings/models",
             get(api_settings_models).patch(api_settings_models_patch),
@@ -336,12 +342,56 @@ pub fn router() -> Router<AppState> {
             post(api_settings_integrations_test),
         )
         .route(
+            "/api/v4/settings/integrations/ocr-benchmark/samples",
+            get(api_settings_integrations_ocr_samples),
+        )
+        .route(
+            "/api/v4/settings/integrations/ocr-benchmark",
+            post(api_settings_integrations_ocr_benchmark),
+        )
+        .route(
             "/api/v4/settings/integrations/a1-channel",
             get(api_settings_a1_channel_get).patch(api_settings_a1_channel_patch),
         )
         .route(
             "/api/v4/settings/integrations/a1-channel/slack-tokens",
             post(api_settings_a1_slack_tokens_post),
+        )
+        .route(
+            "/api/v4/settings/integrations/a1-channel/slack-channels",
+            get(api_settings_a1_slack_channels_get),
+        )
+        .route(
+            "/api/v4/settings/integrations/a1-channel/slack-channel-select",
+            post(api_settings_a1_slack_channel_select_post),
+        )
+        .route(
+            "/api/v4/settings/integrations/a1-channel/slack-auto-map-self",
+            post(api_settings_a1_slack_auto_map_self_post),
+        )
+        .route(
+            "/api/v4/settings/integrations/a1-channel/slack-send-test",
+            post(api_settings_a1_slack_send_test_post),
+        )
+        .route(
+            "/api/v4/settings/integrations/a1-channel/teams-config",
+            post(api_settings_a1_teams_config_post),
+        )
+        .route(
+            "/api/v4/settings/integrations/a1-channel/teams-send-test",
+            post(api_settings_a1_teams_send_test_post),
+        )
+        .route(
+            "/api/v4/settings/integrations/a1-channel/teams-parse-link",
+            post(api_settings_a1_teams_parse_link_post),
+        )
+        .route(
+            "/api/v4/settings/integrations/a1-channel/teams-bot-provision/plan",
+            post(api_settings_a1_teams_bot_provision_plan_post),
+        )
+        .route(
+            "/api/v4/settings/integrations/a1-channel/teams-bot-provision/apply",
+            post(api_settings_a1_teams_bot_provision_apply_post),
         )
         .route(
             "/api/v4/settings/integrations/webhooks",
@@ -363,7 +413,10 @@ pub fn router() -> Router<AppState> {
             "/api/v4/settings/integrations/slack/oauth/callback",
             get(api_settings_slack_oauth_callback),
         )
-        .route("/api/v4/settings/diagnostics", get(api_settings_diagnostics))
+        .route(
+            "/api/v4/settings/diagnostics",
+            get(api_settings_diagnostics),
+        )
         .route(
             "/api/v4/settings/memory",
             get(api_settings_memory).post(api_settings_memory_create),
@@ -647,9 +700,7 @@ pub(super) fn is_safe_webhook_url(raw: &str) -> bool {
     }
     // Block hex/octal IPv4 encodings (e.g. `0x7f000001`, `0177.0.0.1`) that bypass standard IpAddr parsing.
     let lower_pre = normalized.to_ascii_lowercase();
-    if lower_pre.starts_with("0x")
-        && lower_pre[2..].chars().all(|c| c.is_ascii_hexdigit())
-    {
+    if lower_pre.starts_with("0x") && lower_pre[2..].chars().all(|c| c.is_ascii_hexdigit()) {
         return false;
     }
     if lower_pre.split('.').all(|seg| {
@@ -816,7 +867,10 @@ pub(super) async fn page_settings(State(state): State<AppState>) -> Response {
     crate::shell::html_response_with_stencil_injected(html)
 }
 
-pub(super) async fn api_settings_overlay(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_settings_overlay(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let auth = extract_auth(&headers);
     let iam_up = state.upstream.get_json("/iam/self", auth).await;
     if iam_up.reachable && iam_up.status == 200 {
@@ -866,7 +920,10 @@ pub(super) async fn api_settings_overlay(State(state): State<AppState>, headers:
     )
 }
 
-pub(super) async fn api_settings_summary(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_settings_summary(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let auth = extract_auth(&headers);
     let (iam_up, me_up, rt_up, ds_up) = tokio::join!(
         state.upstream.get_json("/iam/self", auth),
@@ -893,10 +950,8 @@ pub(super) async fn api_settings_summary(State(state): State<AppState>, headers:
         });
         if state.db.is_configured() {
             let mut pg_sum = repos::settings::fetch_settings_summary(&state.db).await;
-            let is_pg_measured = pg_sum
-                .get("measurement_status")
-                .and_then(Value::as_str)
-                == Some("measured");
+            let is_pg_measured =
+                pg_sum.get("measurement_status").and_then(Value::as_str) == Some("measured");
             if is_pg_measured {
                 if let Some(pg_obj) = pg_sum.as_object_mut() {
                     pg_obj.remove("source");
@@ -905,7 +960,10 @@ pub(super) async fn api_settings_summary(State(state): State<AppState>, headers:
                 }
                 let enriched = enrich_json_value(&mut resp, &pg_sum);
                 if let Some(obj) = resp.as_object_mut() {
-                    obj.insert("db_writes_allowed".to_string(), json!(state.db.settings_mutations_allowed()));
+                    obj.insert(
+                        "db_writes_allowed".to_string(),
+                        json!(state.db.settings_mutations_allowed()),
+                    );
                     if enriched {
                         obj.insert("source".to_string(), json!("operator-service+postgres"));
                     }
@@ -917,19 +975,24 @@ pub(super) async fn api_settings_summary(State(state): State<AppState>, headers:
 
     if state.db.is_configured() {
         let mut pg_sum = repos::settings::fetch_settings_summary(&state.db).await;
-        let is_pg_measured = pg_sum
-            .get("measurement_status")
-            .and_then(Value::as_str)
-            == Some("measured");
+        let is_pg_measured =
+            pg_sum.get("measurement_status").and_then(Value::as_str) == Some("measured");
         if let Some(obj) = pg_sum.as_object_mut() {
             obj.insert("domain".to_string(), json!("settings"));
             obj.insert("panels".to_string(), json!(PANELS));
             obj.insert("overlay_contract".to_string(), overlay_contract_json());
             obj.insert(
                 "measurement_state".to_string(),
-                json!(if is_pg_measured { "measured" } else { "not-measured" }),
+                json!(if is_pg_measured {
+                    "measured"
+                } else {
+                    "not-measured"
+                }),
             );
-            obj.insert("db_writes_allowed".to_string(), json!(state.db.settings_mutations_allowed()));
+            obj.insert(
+                "db_writes_allowed".to_string(),
+                json!(state.db.settings_mutations_allowed()),
+            );
         }
         return settings_json_response(StatusCode::OK, pg_sum);
     }
@@ -947,7 +1010,10 @@ pub(super) async fn api_settings_summary(State(state): State<AppState>, headers:
     settings_json_response(StatusCode::OK, env)
 }
 
-pub(super) async fn api_settings_general_get(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_settings_general_get(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let auth = extract_auth(&headers);
     let scopes = json!({
         "browser": ["theme", "locale", "reduced_motion", "collapse_chat_trace", "show_token_usage", "capture_model_trace"],
@@ -1013,7 +1079,10 @@ pub(super) async fn api_settings_general_get(State(state): State<AppState>, head
             });
             if state.db.is_configured() {
                 if let Some(obj) = resp.as_object_mut() {
-                    obj.insert("db_writes_allowed".to_string(), json!(state.db.settings_mutations_allowed()));
+                    obj.insert(
+                        "db_writes_allowed".to_string(),
+                        json!(state.db.settings_mutations_allowed()),
+                    );
                 }
             }
             return settings_json_response(StatusCode::OK, resp);
@@ -1256,7 +1325,10 @@ pub(super) async fn api_settings_general_patch(
     )
 }
 
-pub(super) async fn api_settings_environment(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_settings_environment(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let auth = extract_auth(&headers);
     let (ds_up, routes_up) = tokio::join!(
         state.upstream.get_json("/system/data-sources", auth),
@@ -1317,7 +1389,10 @@ pub(super) async fn api_settings_environment(State(state): State<AppState>, head
     settings_json_response(StatusCode::OK, env)
 }
 
-pub(super) async fn api_settings_models(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_settings_models(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let auth = extract_auth(&headers);
     let up = state.upstream.get_json("/models/settings", auth).await;
     let invariants = json!({

@@ -18,8 +18,8 @@
 
     function csEntPackModeLabel(mode) {
       const m = {
-        shadow_draft: csEntT("모의 수정 팩 (Shadow)", "Dry-Run Pack (Shadow)"),
-        export_blocked: csEntT("외부 Export 차단 (Fail-Closed)", "Export Blocked (Fail-Closed)"),
+        shadow_draft: csEntT("사전 검토 수정 팩", "Dry-Run Patch Pack"),
+        export_blocked: csEntT("외부 내보내기 차단", "External Export Blocked"),
         exported: csEntT("서명 내보내기 완료", "Signed Exported"),
         patch_pr_proposed: csEntT("안전 패치 PR 제안됨", "Safe Patch PR Proposed"),
         verified_fixed: csEntT("재스캔 검증 완료", "Verified Fixed"),
@@ -139,7 +139,7 @@
       const ent = CS_ENTERPRISE_STATE;
       if (!ent) {
         strip.replaceChildren(
-          domEl("span", { className: "cs-badge tone-neutral", text: csEntT("실측 온톨로지 도달성 대기 중", "Awaiting Live Reachability") })
+          domEl("span", { className: "cs-badge tone-neutral", text: csEntT("실시간 도달성 확인 대기 중", "Awaiting Live Reachability") })
         );
         return;
       }
@@ -246,7 +246,7 @@
 
       // 1. Repository Registration Form Card
       const idInput = domEl("input", { className: "cs-input", attrs: { type: "text", placeholder: "repo_id (예: fdai)", value: "fdai", "aria-label": "저장소 ID" } });
-      const pathInput = domEl("input", { className: "cs-input", attrs: { type: "text", placeholder: "절대 로컬 경로 (예: /home/moonchoi/dev/fdai)", "aria-label": "로컬 저장소 경로" } });
+      const pathInput = domEl("input", { className: "cs-input", attrs: { type: "text", placeholder: "절대 로컬 경로 (예: /workspace/my-repo)", "aria-label": "로컬 저장소 경로" } });
       const scmSel = domEl(
         "select",
         { className: "cs-select", attrs: { "aria-label": "SCM 제공자" } },
@@ -1134,7 +1134,7 @@
               `Evaluate fail-closed export gate for [${groupId}] remediation pack to provider (${providerId || "none"}).`
             )
           : csEntT(
-              `[${groupId}] Fix Group의 모의 실행 수정 팩과 7대 안전장치 패치 PR 초안을 생성합니다.`,
+              `[${groupId}] Fix Group의 사전 검증 (Dry-Run) 수정 팩과 7대 안전장치 패치 PR 초안을 생성합니다.`,
               `Generate dry-run remediation pack and 7-safeguard patch PR draft for [${groupId}].`
             ),
         liveOnly: true,
@@ -1197,7 +1197,7 @@
       const modeSel = domEl(
         "select",
         { className: "cs-select", attrs: { "aria-label": "PR 게이트 모드" } },
-        domEl("option", { attrs: { value: "shadow", ...(String(pol.pr_gate_mode || "shadow") === "shadow" ? { selected: "selected" } : {}) }, text: csEntT("모의 실행 · Shadow (PR 코멘트 권고)", "Shadow Mode (PR Advisory Comment)") }),
+        domEl("option", { attrs: { value: "shadow", ...(String(pol.pr_gate_mode || "shadow") === "shadow" ? { selected: "selected" } : {}) }, text: csEntT("감시 전용 · Shadow (PR 코멘트 권고)", "Shadow Mode (PR Advisory Comment)") }),
         domEl("option", { attrs: { value: "enforce", ...(String(pol.pr_gate_mode || "") === "enforce" ? { selected: "selected" } : {}) }, text: csEntT("적용 · Enforce (신규 P0/KEV/시크릿 차단)", "Enforce Mode (Block New P0/KEV/Secrets)") })
       );
       const savePolBtn = domEl("button", { type: "submit", className: "cs-btn cs-btn-accent", text: csEntT("정책 저장", "Save Policy") });

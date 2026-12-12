@@ -304,7 +304,7 @@ pub fn render_inner_loop_helper_py(
         .unwrap_or_default();
     let cli_json = serde_json::to_string(&cli_parts).unwrap_or_else(|_| String::from("[]"));
     format!(
-        r#"import glob, json, os, struct, subprocess
+        r#"import glob, json, os, struct, subprocess, time
 
 FUZZER_BIN = {fbin:?}
 CLI_ARGV = json.loads({cli_json:?})

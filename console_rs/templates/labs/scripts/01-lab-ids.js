@@ -9,7 +9,13 @@
       "conversation-assurance",
       "context-selection-comparisons",
       "agent-gateway",
-      "threat-map"
+      "threat-map",
+      "components-overview",
+      "components-drawer",
+      "components-actions",
+      "components-data",
+      "components-chat",
+      "components-visuals"
     ]);
 
     const LAB_API_MAP = {
@@ -1258,6 +1264,7 @@
         badge.textContent = r.sev || "미측정";
 
         const openResDrawer = () => {
+          const curTwin = activeTwinPrKey ? activeTwinPrMap[activeTwinPrKey] : null;
           openUpgradedDrawer({
             triggerEl: row,
             itemId: activeTwinPrKey || r.name || "",
@@ -1265,17 +1272,13 @@
             title: r.name || "영향받는 리소스",
             badge: r.sev || "미측정",
             tone: r.cls || "tone-neutral",
-            meta: "변경 영향 시뮬레이션 · lab-sandbox",
+            meta: `변경 영향 분석 · ${curTwin?.rev || "기준선 확인"}`,
             summary: r.sub || "변경 영향 분석 대상 리소스입니다.",
             primaryFacts: [
               ["대상 리소스", r.name || "-"],
               ["영향 수준", r.sev || "미측정"],
-              ["연관 리뷰", activeTwinPrKey || "-"],
-              ["격리 범위", "lab-sandbox (운영 변이 0건)"]
-            ],
-            techFacts: [
-              ["원본 리뷰 키", document.getElementById("slTwinRawKey")?.textContent || "-"],
-              ["원본 리소스 유형", document.getElementById("slTwinRawType")?.textContent || "-"]
+              ["연관 리뷰 · 규칙", curTwin?.displayRef || activeTwinPrKey || "-"],
+              ["판정 · 탐지", curTwin ? `${curTwin.verdict || "미측정"} (${curTwin.afterCount || "-"})` : "미측정"]
             ],
             href: Sel.buildUrl("ontology", r.name || ""),
             hrefLabel: "온톨로지 보기 →"
@@ -1718,7 +1721,7 @@
       if (hintEl) {
         hintEl.textContent = sub
           ? `범위 요청: ${humanizeDisplayText(sub)} · 실험실 원장은 범위별 필터 미지원`
-          : "읽기 전용 실측 원장 · 운영 리소스 무변경";
+          : "읽기 전용 운영 DB · 운영 리소스 무변경";
       }
       const changed = signature !== lastSyncedSubFilter;
       lastSyncedSubFilter = signature;
@@ -1856,26 +1859,14 @@
           });
           frag.appendChild(grid);
         }
-        const tech = Array.isArray(cfg.techFacts) ? cfg.techFacts.filter((r) => Array.isArray(r) && r[0]) : [];
-        if (tech.length > 0) {
-          const details = document.createElement("details");
-          details.className = "drawer-tech-details";
-          const sum = document.createElement("summary");
-          const sumLbl = document.createElement("span");
-          sumLbl.textContent = `기술 상세 (${tech.length}개 항목)`;
-          const sumHint = document.createElement("span");
-          sumHint.className = "drawer-tech-hint";
-          sumHint.textContent = "펼쳐서 확인";
-          sum.append(sumLbl, sumHint);
-          const list = document.createElement("div");
-          list.className = "drawer-tech-list";
-          list.hidden = true;
-          renderTechList(list, tech);
-          details.addEventListener("toggle", () => {
-            list.hidden = !details.open;
-          });
-          details.append(sum, list);
-          frag.appendChild(details);
+        if (cfg.codePayload && cfg.codePayload.src) {
+          frag.appendChild(
+            createLabCodeBlock(
+              cfg.codePayload.src,
+              cfg.codePayload.lang || "json",
+              cfg.codePayload.title || "검증 페이로드"
+            )
+          );
         }
         factsEl.replaceChildren(frag);
       }

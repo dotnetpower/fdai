@@ -136,6 +136,8 @@ pub struct LogObserverSnapshot {
     pub metrics_duration_ms: Option<u64>,
     pub metrics_error: Option<String>,
     pub total_cycles: u64,
+    pub threat_signature_hits: usize,
+    pub threat_signature_catalog_rules: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -151,6 +153,7 @@ pub struct AzureLogObserverState {
     in_flight: Arc<AtomicBool>,
     log_token_cache: Arc<RwLock<Option<CachedToken>>>,
     arm_token_cache: Arc<RwLock<Option<CachedToken>>>,
+    anomaly_tx: tokio::sync::broadcast::Sender<Vec<String>>,
 }
 
 struct InFlightGuard<'a>(&'a AtomicBool);
@@ -188,6 +191,8 @@ impl AzureLogObserverState {
             } else {
                 String::from("unconfigured")
             },
+            threat_signature_catalog_rules:
+                fdai_domain_core::subscription_security_shield::total_threat_rule_count(),
             ..LogObserverSnapshot::default()
         };
         Self {
@@ -196,7 +201,11 @@ impl AzureLogObserverState {
             in_flight: Arc::new(AtomicBool::new(false)),
             log_token_cache: Arc::new(RwLock::new(None)),
             arm_token_cache: Arc::new(RwLock::new(None)),
+            anomaly_tx: tokio::sync::broadcast::channel(32).0,
         }
+    }
+    pub fn subscribe_anomalies(&self) -> tokio::sync::broadcast::Receiver<Vec<String>> {
+        self.anomaly_tx.subscribe()
     }
 
     pub fn spawn_background_loop(&self) {
@@ -298,7 +307,7 @@ impl AzureLogObserverState {
         let now_iso = format_utc_rfc3339_now();
         let (logs_outcome, activity_outcome, metrics_outcome) = tokio::join!(
             self.probe_log_analytics(dsn),
-            self.probe_activity_log(),
+            self.probe_activity_log(dsn),
             self.probe_azure_metrics(dsn),
         );
 
@@ -311,7 +320,11 @@ impl AzureLogObserverState {
                     let _ = persist_activity_outcome(&mut client, ao, &now_iso).await;
                 }
                 if let Some(ref mo) = metrics_outcome {
-                    let _ = persist_metrics_outcome(&mut client, mo, &now_iso).await;
+                    if let Ok(crit_rids) = persist_metrics_outcome(&mut client, mo, &now_iso).await {
+                        if !crit_rids.is_empty() {
+                            let _ = self.anomaly_tx.send(crit_rids);
+                        }
+                    }
                 }
                 let _ = client.terminate().await;
             }
@@ -331,6 +344,19 @@ impl AzureLogObserverState {
         if let Some(ao) = activity_outcome {
             s.activity_status = ao.status;
             s.activity_events_observed = ao.events.len() as u64;
+            s.threat_signature_hits = ao
+                .events
+                .iter()
+                .map(|e| {
+                    fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+                        fdai_domain_core::subscription_security_shield::ThreatSurface::Any,
+                        &format!("{} {} {} {}", e.operation, e.resource_type, e.operation_status, e.level),
+                    )
+                    .len()
+                })
+                .sum();
+            s.threat_signature_catalog_rules =
+                fdai_domain_core::subscription_security_shield::total_threat_rule_count();
             s.activity_duration_ms = Some(ao.duration_ms);
             s.activity_error = ao.error;
         }
@@ -368,10 +394,7 @@ impl AzureLogObserverState {
             }
         };
 
-        let kql = "union isfuzzy=true AzureDiagnostics, AzureActivity, ContainerLogV2, KubeEvents, AppExceptions, AppRequests, AppDependencies, AppTraces, Syslog, Heartbeat \
-                   | where TimeGenerated > ago(30m) \
-                   | summarize total=count(), errors=countif(tostring(column_ifexists('Level', '')) in~ ('Error','Critical','Fatal') or tostring(column_ifexists('ActivityStatusValue', '')) =~ 'Failed' or tostring(column_ifexists('LogLevel', '')) in~ ('Error','Critical') or tostring(column_ifexists('Success', '')) =~ 'false' or toint(column_ifexists('SeverityLevel', 0)) >= 3 or Type =~ 'AppExceptions') by Type \
-                   | top 16 by total desc";
+        let kql = crate::azure_log_observer_telemetry::build_log_analytics_summary_kql();
         let body = json!({
             "query": kql,
             "timespan": "PT30M"
@@ -386,7 +409,16 @@ impl AzureLogObserverState {
         let mut any_partial = false;
         let mut first_err: Option<String> = None;
 
+        let now_secs = crate::azure_log_observer_telemetry::current_unix_secs_now();
+        let mut isolated_count = 0usize;
         for ws_id in &workspaces {
+            if let Some(reason) = crate::azure_log_observer_telemetry::is_workspace_circuit_open(ws_id, now_secs) {
+                isolated_count += 1;
+                if first_err.is_none() {
+                    first_err = Some(format!("workspace_circuit_isolated({ws_id}): {reason}"));
+                }
+                continue;
+            }
             let url = format!("{LOG_ANALYTICS_BASE_URL}/v1/workspaces/{ws_id}/query");
             let mut resp = http_json_request(Method::POST, &url, &token, Some(body.clone())).await;
             if let Err(ref err) = resp {
@@ -400,6 +432,7 @@ impl AzureLogObserverState {
             }
             match resp {
                 Ok(val) => {
+                    crate::azure_log_observer_telemetry::clear_workspace_circuit(ws_id);
                     any_succeeded = true;
                     let health = fdai_domain_core::telemetry_governance::parse_log_analytics_response_health(&val);
                     if health.has_partial_error || health.truncated {
@@ -416,9 +449,53 @@ impl AzureLogObserverState {
                         entry.0 = entry.0.saturating_add(trows);
                         entry.1 = entry.1.saturating_add(terrs);
                     }
+                    // Wave 2: Resource-scoped error burst distillation into azure_telemetry_series
+                    let has_guest_rows = merged_tables.keys().any(|k| matches!(k.as_str(), "Syslog" | "Event" | "Heartbeat" | "Perf"));
+                    if errs > 0 || has_guest_rows {
+                        let scoped_body = json!({
+                            "query": crate::azure_log_observer_telemetry::build_resource_scoped_log_error_kql(),
+                            "timespan": "PT30M"
+                        }).to_string();
+                        if let Ok(scoped_val) = http_json_request(Method::POST, &url, &token, Some(scoped_body)).await {
+                            let scoped_rows = crate::azure_log_observer_telemetry::parse_resource_scoped_log_errors(&scoped_val);
+                            if !scoped_rows.is_empty() {
+                                if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
+                                    if let Ok(mut c) = PgWireClient::connect(&pg_cfg).await {
+                                        let fallback_scope = self
+                                            .config
+                                            .subscription_id
+                                            .as_deref()
+                                            .map(|s| format!("scope-{}", &sha256_hex(s.as_bytes())[..16]))
+                                            .unwrap_or_else(|| format!("scope-log-{}", &sha256_hex(ws_id.as_bytes())[..12]));
+                                        let ts_now = format_utc_rfc3339_now();
+                                        let mut relayed = Vec::new();
+                                        for (rid, tname, tot, e_cnt) in scoped_rows {
+                                            let rate = if tot > 0 { (e_cnt as f64) / (tot as f64) } else { 1.0 };
+                                            let neutral_rid = crate::azure_inventory_observer::to_neutral_id(&rid);
+                                            let (eff_scope, eff_rid) = if !neutral_rid.is_empty() && neutral_rid.starts_with("scope-") {
+                                                (neutral_rid.split('/').next().unwrap_or(&fallback_scope).to_string(), neutral_rid)
+                                            } else {
+                                                (fallback_scope.clone(), neutralize_arm_resource_id(&rid, &fallback_scope))
+                                            };
+                                            if rate >= 0.05 && relayed.len() < 16 { relayed.push(eff_rid.clone()); }
+                                            crate::azure_log_observer_telemetry::persist_telemetry_series_point(&mut c, &eff_scope, &eff_rid, "observability.log-resource", &format!("resource_log_error_rate_{tname}"), &ts_now, rate, if e_cnt > 0 { "warning" } else { "ok" }, None).await;
+                                            if rate >= 0.15 && e_cnt >= 5 { crate::azure_log_observer_telemetry::dispatch_log_or_activity_alert(&mut c, "log_error_burst", crate::operational_alert_dispatcher::AlertSeverity::High, &eff_scope, &eff_rid, format!("Log error burst on {tname} ({e_cnt}/{tot})"), format!("Resource {eff_rid} error rate {:.1}% in {tname}", rate * 100.0), format!("logburst:{tname}:{e_cnt}"), &ts_now).await; }
+                                        }
+                                        if !relayed.is_empty() { let _ = self.anomaly_tx.send(relayed); }
+                                        let _ = c.terminate().await;
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 Err(err) => {
-                    any_partial = true;
+                    if crate::azure_log_observer_telemetry::is_permanent_workspace_error(&err) {
+                        crate::azure_log_observer_telemetry::trip_workspace_circuit(ws_id, now_secs, &err);
+                        isolated_count += 1;
+                    } else {
+                        any_partial = true;
+                    }
                     if first_err.is_none() {
                         first_err = Some(err);
                     }
@@ -451,10 +528,11 @@ impl AzureLogObserverState {
                 error: if any_partial { first_err } else { None },
             })
         } else {
+            let cov = if isolated_count >= workspaces.len() { "isolated" } else { "unreachable" };
             Some(LogAnalyticsOutcome {
                 workspace_id: primary_ws,
                 status: String::from("degraded"),
-                coverage: String::from("unreachable"),
+                coverage: String::from(cov),
                 freshness: String::from("unavailable"),
                 duration_ms,
                 total_rows: 0,
@@ -465,14 +543,31 @@ impl AzureLogObserverState {
         }
     }
 
-    async fn probe_activity_log(&self) -> Option<ActivityLogOutcome> {
-        let sub_id = self.config.subscription_id.as_deref()?;
+    async fn probe_activity_log(&self, dsn: &str) -> Option<ActivityLogOutcome> {
+        let mut sub_ids = load_saved_scope_subscriptions_from_pg(dsn).await;
+        let mut seen: std::collections::BTreeSet<String> = sub_ids
+            .iter()
+            .map(|s| s.to_ascii_lowercase())
+            .collect();
+        for env_sub in crate::azure_log_observer_telemetry::parse_all_configured_subscriptions() {
+            if seen.insert(env_sub.to_ascii_lowercase()) {
+                sub_ids.push(env_sub);
+            }
+        }
+        if sub_ids.is_empty() {
+            if let Some(primary) = self.config.subscription_id.as_deref() {
+                sub_ids.push(primary.to_string());
+            } else {
+                return None;
+            }
+        }
+        let primary_sub = sub_ids[0].clone();
         let started = Instant::now();
         let token = match Self::acquire_cached_token(&self.arm_token_cache, ARM_SCOPE, false).await {
             Ok(t) => t,
             Err(err) => {
                 return Some(ActivityLogOutcome {
-                    subscription_id: sub_id.to_string(),
+                    subscription_id: primary_sub,
                     status: String::from("degraded"),
                     coverage: String::from("unreachable"),
                     freshness: String::from("unavailable"),
@@ -484,81 +579,98 @@ impl AzureLogObserverState {
         };
 
         let since_iso = format_utc_rfc3339_offset_secs(-1800);
-        let rg_scopes = match parse_authorized_rg_scopes_for_subscription(sub_id) {
-            Ok(scopes) => scopes,
-            Err(err) => {
-                return Some(ActivityLogOutcome {
-                    subscription_id: sub_id.to_string(),
-                    status: String::from("degraded"),
-                    coverage: String::from("restricted"),
-                    freshness: String::from("unavailable"),
-                    duration_ms: started.elapsed().as_millis() as u64,
-                    events: Vec::new(),
-                    error: Some(err),
-                });
-            }
-        };
-        let rg_scope_truncated = rg_scopes.as_ref().is_some_and(|rgs| rgs.len() > 8);
-        let filter = match rg_scopes {
-            Some(rgs) if rgs.len() == 1 => {
-                format!("eventTimestamp ge '{since_iso}' and resourceGroupName eq '{}'", rgs[0])
-            }
-            Some(rgs) => {
-                let rg_clauses: Vec<String> = rgs
-                    .iter()
-                    .take(8)
-                    .map(|rg| format!("resourceGroupName eq '{rg}'"))
-                    .collect();
-                format!("eventTimestamp ge '{since_iso}' and ({})", rg_clauses.join(" or "))
-            }
-            None => format!("eventTimestamp ge '{since_iso}'"),
-        };
-        let encoded_filter = encode_odata_query_value(&filter);
-        let url = format!(
-            "{ARM_BASE_URL}/subscriptions/{sub_id}/providers/Microsoft.Insights/eventtypes/management/values?api-version=2015-04-01&$filter={encoded_filter}&$top=15"
-        );
-        let mut resp = http_json_request(Method::GET, &url, &token, None).await;
-        if let Err(ref err) = resp {
-            if is_auth_token_error(err) {
-                if let Ok(refreshed) =
-                    Self::acquire_cached_token(&self.arm_token_cache, ARM_SCOPE, true).await
-                {
-                    resp = http_json_request(Method::GET, &url, &refreshed, None).await;
+        let mut all_events: Vec<ActivityLogEventItem> = Vec::new();
+        let active_tok = token;
+        let mut any_ok = false;
+        let mut first_err: Option<String> = None;
+        let active_subs: Vec<String> = sub_ids
+            .iter()
+            .take(crate::azure_log_observer_telemetry::MAX_ACTIVITY_LOG_SUBSCRIPTIONS)
+            .cloned()
+            .collect();
+        let run_pass = |tok_in: &str| {
+            let sem = Arc::new(tokio::sync::Semaphore::new(
+                crate::azure_log_observer_telemetry::MAX_ACTIVITY_LOG_SUB_CONCURRENCY,
+            ));
+            let futs = active_subs.iter().cloned().map(|sub_id| {
+                let sem_c = Arc::clone(&sem);
+                let tok = tok_in.to_string();
+                let since = since_iso.clone();
+                async move {
+                    let _permit = sem_c.acquire_owned().await;
+                    let rg_scopes = match parse_authorized_rg_scopes_for_subscription(&sub_id) {
+                        Ok(scopes) => scopes,
+                        Err(err) => return (false, Vec::new(), Some(err)),
+                    };
+                    let mut sub_events = Vec::new();
+                    let mut sub_ok = false;
+                    let mut sub_err: Option<String> = None;
+                    for batch in crate::azure_log_observer_telemetry::build_activity_log_rg_batches(rg_scopes.as_deref()) {
+                        let filter = match batch {
+                            Some(rgs) if rgs.len() == 1 => format!("eventTimestamp ge '{since}' and resourceGroupName eq '{}'", rgs[0]),
+                            Some(rgs) => format!("eventTimestamp ge '{since}' and ({})", rgs.iter().map(|rg| format!("resourceGroupName eq '{rg}'")).collect::<Vec<_>>().join(" or ")),
+                            None => format!("eventTimestamp ge '{since}'"),
+                        };
+                        let mut next_url = Some(format!("{ARM_BASE_URL}/subscriptions/{sub_id}/providers/Microsoft.Insights/eventtypes/management/values?api-version=2015-04-01&$filter={}&$top=50", encode_odata_query_value(&filter)));
+                        let mut page = 0usize;
+                        while let Some(url) = next_url.take() {
+                            if page >= crate::azure_log_observer_telemetry::MAX_ACTIVITY_LOG_PAGES { break; }
+                            page += 1;
+                            match http_json_request(Method::GET, &url, &tok, None).await {
+                                Ok(val) => { sub_ok = true; sub_events.extend(parse_activity_log_events(&val, &sub_id)); next_url = crate::azure_log_observer_telemetry::extract_safe_arm_next_link(&val, ARM_BASE_URL); }
+                                Err(err) => { if sub_err.is_none() { sub_err = Some(err); } }
+                            }
+                        }
+                    }
+                    (sub_ok, sub_events, sub_err)
                 }
+            });
+            futures_util::future::join_all(futs)
+        };
+        let mut results = run_pass(&active_tok).await;
+        if !results.is_empty() && results.iter().all(|(ok, _, e)| !ok && e.as_deref().is_some_and(is_auth_token_error)) {
+            if let Ok(refreshed) = Self::acquire_cached_token(&self.arm_token_cache, ARM_SCOPE, true).await {
+                results = run_pass(&refreshed).await;
             }
         }
+        for (sub_ok, sub_events, sub_err) in results {
+            if sub_ok { any_ok = true; }
+            all_events.extend(sub_events);
+            if first_err.is_none() && sub_err.is_some() { first_err = sub_err; }
+        }
         let duration_ms = started.elapsed().as_millis() as u64;
-        match resp {
-            Ok(val) => {
-                let events = parse_activity_log_events(&val, sub_id);
-                Some(ActivityLogOutcome {
-                    subscription_id: sub_id.to_string(),
-                    status: String::from(if rg_scope_truncated { "partial" } else { "healthy" }),
-                    coverage: String::from(if rg_scope_truncated { "partial" } else { "ready" }),
-                    freshness: String::from("fresh"),
-                    duration_ms,
-                    events,
-                    error: if rg_scope_truncated {
-                        Some(String::from("rg_scope_truncated_over_8_groups"))
-                    } else {
-                        None
-                    },
-                })
-            }
-            Err(err) => Some(ActivityLogOutcome {
-                subscription_id: sub_id.to_string(),
+        if any_ok {
+            Some(ActivityLogOutcome {
+                subscription_id: primary_sub,
+                status: String::from(if first_err.is_some() { "partial" } else { "healthy" }),
+                coverage: String::from(if first_err.is_some() { "partial" } else { "ready" }),
+                freshness: String::from("fresh"),
+                duration_ms,
+                events: all_events,
+                error: first_err,
+            })
+        } else {
+            Some(ActivityLogOutcome {
+                subscription_id: primary_sub,
                 status: String::from("degraded"),
                 coverage: String::from("unreachable"),
                 freshness: String::from("unavailable"),
                 duration_ms,
                 events: Vec::new(),
-                error: Some(err),
-            }),
+                error: first_err,
+            })
         }
     }
 
     async fn probe_azure_metrics(&self, dsn: &str) -> Option<MetricsOutcome> {
-        let sub_id = self.config.subscription_id.as_deref()?;
+        let saved_subs = load_saved_scope_subscriptions_from_pg(dsn).await;
+        let all_subs = crate::azure_log_observer_telemetry::parse_all_configured_subscriptions();
+        let sub_id = saved_subs
+            .first()
+            .map(String::as_str)
+            .or(self.config.subscription_id.as_deref())
+            .or_else(|| all_subs.first().map(String::as_str))
+            .unwrap_or("multi-subscription");
         let started = Instant::now();
         let token = match Self::acquire_cached_token(&self.arm_token_cache, ARM_SCOPE, false).await {
             Ok(t) => t,
@@ -595,12 +707,17 @@ impl AzureLogObserverState {
         }
 
         let probe_with_token = |targets_in: &[MetricTarget], tok_in: &str| {
+            let sem = Arc::new(tokio::sync::Semaphore::new(
+                crate::azure_log_observer_telemetry::MAX_METRIC_CONCURRENCY,
+            ));
             let futs = targets_in.iter().cloned().map(|t| {
                 let tok = tok_in.to_string();
+                let permit_sem = Arc::clone(&sem);
                 async move {
+                    let _permit = permit_sem.acquire_owned().await;
                     let encoded_metric = t.metric_name.replace(' ', "%20");
                     let url = format!(
-                        "{ARM_BASE_URL}{}/providers/Microsoft.Insights/metrics?api-version=2023-10-01&timespan=PT30M&interval=PT5M&metricnames={encoded_metric}&aggregation=Average",
+                        "{ARM_BASE_URL}{}/providers/Microsoft.Insights/metrics?api-version=2023-10-01&timespan=PT30M&interval=PT5M&metricnames={encoded_metric}&aggregation=Average,Maximum,Total",
                         t.arm_id
                     );
                     match http_json_request(Method::GET, &url, &tok, None).await {
@@ -644,6 +761,7 @@ impl AzureLogObserverState {
                         latest_value: parsed.latest_value,
                         latest_timestamp: parsed.latest_timestamp,
                         points: parsed.points,
+                        series_points: parsed.series_points,
                     });
                 }
                 Err((_target, err)) => {
@@ -699,24 +817,10 @@ struct MetricTarget {
 }
 
 #[derive(Debug, Clone)]
-struct ParsedMetricSample {
-    unit: String,
-    latest_value: Option<f64>,
-    latest_timestamp: String,
-    points: usize,
-}
+struct ParsedMetricSample { unit: String, latest_value: Option<f64>, latest_timestamp: String, points: usize, series_points: Vec<(String, f64)> }
 
 #[derive(Debug, Clone)]
-struct MetricSampleItem {
-    resource_id: String,
-    resource_name: String,
-    resource_type: String,
-    metric_name: String,
-    unit: String,
-    latest_value: Option<f64>,
-    latest_timestamp: String,
-    points: usize,
-}
+struct MetricSampleItem { resource_id: String, resource_name: String, resource_type: String, metric_name: String, unit: String, latest_value: Option<f64>, latest_timestamp: String, points: usize, series_points: Vec<(String, f64)> }
 
 #[derive(Debug, Clone)]
 struct MetricsOutcome {
@@ -930,37 +1034,60 @@ async fn http_json_request(
         .enable_http1()
         .build();
     let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build(https);
-    let mut req_builder = Request::builder()
-        .method(method)
-        .uri(url)
-        .header(header::AUTHORIZATION, format!("Bearer {bearer_token}"))
-        .header(header::ACCEPT, "application/json");
-    let req_body = if let Some(b) = body {
-        req_builder = req_builder.header(header::CONTENT_TYPE, "application/json");
-        Full::new(Bytes::from(b))
-    } else {
-        Full::new(Bytes::new())
-    };
-    let req = req_builder
-        .body(req_body)
-        .map_err(|e| format!("request build error: {e}"))?;
+    let payload = body.map(Bytes::from).unwrap_or_default();
+    let has_body = !payload.is_empty();
+    for attempt in 0..crate::azure_log_observer_telemetry::MAX_AZURE_HTTP_ATTEMPTS {
+        let mut req_builder = Request::builder()
+            .method(method.clone())
+            .uri(url)
+            .header(header::AUTHORIZATION, format!("Bearer {bearer_token}"))
+            .header(header::ACCEPT, "application/json");
+        if has_body {
+            req_builder = req_builder.header(header::CONTENT_TYPE, "application/json");
+        }
+        let req = req_builder
+            .body(Full::new(payload.clone()))
+            .map_err(|e| format!("request build error: {e}"))?;
 
-    let resp = tokio::time::timeout(Duration::from_secs(HTTP_TIMEOUT_SECS), client.request(req))
-        .await
-        .map_err(|_| String::from("http request timed out"))?
-        .map_err(|e| format!("http transport error: {e}"))?;
-    let status = resp.status();
-    let bytes = Limited::new(resp.into_body(), MAX_HTTP_BODY_BYTES)
-        .collect()
-        .await
-        .map_err(|e| format!("body read error: {e}"))?
-        .to_bytes();
-    if !status.is_success() {
+        let resp = tokio::time::timeout(Duration::from_secs(HTTP_TIMEOUT_SECS), client.request(req))
+            .await
+            .map_err(|_| String::from("http request timed out"))?
+            .map_err(|e| format!("http transport error: {e}"))?;
+        let status = resp.status();
+        let retry_after = resp
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .map(String::from);
+        let quota_reset = resp
+            .headers()
+            .get("x-ms-user-quota-resets-after")
+            .and_then(|v| v.to_str().ok())
+            .map(String::from);
+        let bytes = Limited::new(resp.into_body(), MAX_HTTP_BODY_BYTES)
+            .collect()
+            .await
+            .map_err(|e| format!("body read error: {e}"))?
+            .to_bytes();
+        if status.is_success() {
+            return serde_json::from_slice::<Value>(&bytes).map_err(|e| format!("json parse error: {e}"));
+        }
+        if crate::azure_log_observer_telemetry::is_retryable_azure_status(status.as_u16())
+            && attempt + 1 < crate::azure_log_observer_telemetry::MAX_AZURE_HTTP_ATTEMPTS
+        {
+            let wait_secs = crate::azure_log_observer_telemetry::parse_retry_after_secs(
+                retry_after.as_deref(),
+                quota_reset.as_deref(),
+                attempt,
+            );
+            tokio::time::sleep(Duration::from_secs(wait_secs)).await;
+            continue;
+        }
         let preview = String::from_utf8_lossy(&bytes);
         let short: String = preview.chars().take(240).collect();
         return Err(format!("http {}: {short}", status.as_u16()));
     }
-    serde_json::from_slice::<Value>(&bytes).map_err(|e| format!("json parse error: {e}"))
+    Err(String::from("http retry exhausted"))
 }
 
 fn encode_odata_query_value(raw: &str) -> String {
@@ -1030,13 +1157,32 @@ async fn discover_approved_log_workspaces(dsn: &str, default_ws: Option<&str>) -
     };
 
     let gw_cfg = crate::telemetry_gateway::TelemetryGatewayConfig::from_env();
-    let envelope = &gw_cfg.envelope;
+    let mut envelope = gw_cfg.envelope.clone();
     let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) else {
         return Vec::new();
     };
     let Ok(mut client) = PgWireClient::connect(&pg_cfg).await else {
         return Vec::new();
     };
+    if let Ok(scope_q) = client
+        .simple_query(
+            "SELECT value::text FROM state_kv WHERE key = 'settings:onboarding:azure-scope:v1' LIMIT 1",
+        )
+        .await
+    {
+        if let Some(raw) = scope_q
+            .rows
+            .first()
+            .and_then(|r| r.first())
+            .and_then(|v| v.as_deref())
+        {
+            for sub in crate::azure_inventory_observer::parse_saved_azure_scope_subscription_ids(raw) {
+                envelope
+                    .approved_subscriptions
+                    .insert(sub.to_ascii_lowercase());
+            }
+        }
+    }
 
     let now_secs = current_unix_secs() as i64;
     let mut denied_scopes = std::collections::BTreeSet::new();
@@ -1255,148 +1401,75 @@ fn parse_activity_log_events(val: &Value, subscription_id: &str) -> Vec<Activity
     out
 }
 
-fn default_metric_for_resource_type(rt: &str) -> Option<&'static str> {
-    match rt {
-        "compute.vm" | "compute.vm-scale-set" => Some("Percentage CPU"),
-        "postgresql-server" => Some("cpu_percent"),
-        "object-storage" => Some("Availability"),
-        "kubernetes-cluster" => Some("node_cpu_usage_percentage"),
-        _ => None,
-    }
-}
-
-async fn load_metric_targets_from_pg(dsn: &str) -> Vec<MetricTarget> {
+async fn load_saved_scope_subscriptions_from_pg(dsn: &str) -> Vec<String> {
     let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) else {
         return Vec::new();
     };
     let Ok(mut client) = PgWireClient::connect(&pg_cfg).await else {
         return Vec::new();
     };
-    let sql = "SELECT id, \
-                      COALESCE(properties->>'name', ''), \
-                      COALESCE(properties->>'type', ''), \
-                      COALESCE(properties->'properties'->>'subscriptionId', ''), \
-                      COALESCE(properties->'properties'->>'resourceGroup', ''), \
-                      COALESCE(properties->'properties'->>'providerType', '') \
-               FROM ontology_resource \
-               WHERE object_type = 'Resource' \
-                 AND properties->>'type' IN ('compute.vm', 'object-storage', 'postgresql-server', 'kubernetes-cluster', 'compute.vm-scale-set') \
-               ORDER BY CASE properties->>'type' \
-                          WHEN 'compute.vm' THEN 1 \
-                          WHEN 'object-storage' THEN 2 \
-                          WHEN 'postgresql-server' THEN 3 \
-                          WHEN 'kubernetes-cluster' THEN 4 \
-                          ELSE 5 END, \
-                        updated_at DESC \
-               LIMIT 12";
-    let mut out = Vec::new();
-    let mut per_type_count: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
-    if let Ok(res) = client.simple_query(sql).await {
-        for row in &res.rows {
-            if out.len() >= 6 {
-                break;
-            }
-            let neutral_id = row.first().and_then(|v| v.as_deref()).unwrap_or("").trim();
-            let name = row.get(1).and_then(|v| v.as_deref()).unwrap_or("").trim();
-            let rtype = row.get(2).and_then(|v| v.as_deref()).unwrap_or("").trim();
-            let sub = row.get(3).and_then(|v| v.as_deref()).unwrap_or("").trim();
-            let rg = row.get(4).and_then(|v| v.as_deref()).unwrap_or("").trim();
-            let ptype = row.get(5).and_then(|v| v.as_deref()).unwrap_or("").trim();
-            let Some(metric_name) = default_metric_for_resource_type(rtype) else {
-                continue;
-            };
-            if neutral_id.is_empty() || name.is_empty() || sub.is_empty() || rg.is_empty() || ptype.is_empty() {
-                continue;
-            }
-            let arm_id = format!("/subscriptions/{sub}/resourceGroups/{rg}/providers/{ptype}/{name}");
-            let envelope = crate::telemetry_gateway::TelemetryGatewayConfig::from_env().envelope;
-            if envelope.check_arm_scope(&arm_id)
-                != fdai_domain_core::telemetry_governance::ScopeMembership::InsideEnvelope
-            {
-                continue;
-            }
-            let cnt = per_type_count.entry(rtype.to_string()).or_insert(0);
-            if *cnt >= 2 {
-                continue;
-            }
-            *cnt += 1;
-            out.push(MetricTarget {
-                neutral_id: neutral_id.to_string(),
-                arm_id,
-                name: name.to_string(),
-                resource_type: rtype.to_string(),
-                metric_name: metric_name.to_string(),
-            });
-        }
-    }
+    let res = client
+        .simple_query(
+            "SELECT value::text FROM state_kv WHERE key = 'settings:onboarding:azure-scope:v1' LIMIT 1",
+        )
+        .await;
     let _ = client.terminate().await;
-    out
+    let Ok(q) = res else {
+        return Vec::new();
+    };
+    let Some(raw) = q
+        .rows
+        .first()
+        .and_then(|r| r.first())
+        .and_then(|v| v.as_deref())
+    else {
+        return Vec::new();
+    };
+    crate::azure_inventory_observer::parse_saved_azure_scope_subscription_ids(raw)
+}
+
+async fn load_metric_targets_from_pg(dsn: &str) -> Vec<MetricTarget> {
+    crate::azure_log_observer_telemetry::load_expanded_metric_targets_from_pg(dsn)
+        .await
+        .into_iter()
+        .map(|t| MetricTarget {
+            neutral_id: t.neutral_id,
+            arm_id: t.arm_id,
+            name: t.name,
+            resource_type: t.resource_type,
+            metric_name: t.metric_name,
+        })
+        .collect()
 }
 
 fn parse_azure_metric_sample(val: &Value) -> ParsedMetricSample {
-    let Some(first) = val
-        .get("value")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.first())
-    else {
-        return ParsedMetricSample {
-            unit: String::new(),
-            latest_value: None,
-            latest_timestamp: String::new(),
-            points: 0,
-        };
+    let Some(first) = val.get("value").and_then(Value::as_array).and_then(|arr| arr.first()) else {
+        return ParsedMetricSample { unit: String::new(), latest_value: None, latest_timestamp: String::new(), points: 0, series_points: Vec::new() };
     };
-    let unit = first
-        .get("unit")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let data = first
-        .get("timeseries")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.first())
-        .and_then(|ts| ts.get("data"))
-        .and_then(Value::as_array);
-    let Some(rows) = data else {
-        return ParsedMetricSample {
-            unit,
-            latest_value: None,
-            latest_timestamp: String::new(),
-            points: 0,
-        };
+    let unit = first.get("unit").and_then(Value::as_str).unwrap_or("").to_string();
+    let Some(rows) = first.get("timeseries").and_then(Value::as_array).and_then(|arr| arr.first()).and_then(|ts| ts.get("data")).and_then(Value::as_array) else {
+        return ParsedMetricSample { unit, latest_value: None, latest_timestamp: String::new(), points: 0, series_points: Vec::new() };
     };
-    let mut points = 0usize;
-    let mut latest_value: Option<f64> = None;
-    let mut latest_timestamp = String::new();
+    let (mut points, mut latest_value, mut latest_timestamp, mut series_points) = (0usize, None, String::new(), Vec::new());
     for pt in rows {
-        let v = pt
-            .get("average")
-            .or_else(|| pt.get("total"))
-            .or_else(|| pt.get("maximum"))
-            .or_else(|| pt.get("count"))
-            .and_then(Value::as_f64)
-            .filter(|n| n.is_finite());
+        let v = pt.get("average").or_else(|| pt.get("total")).or_else(|| pt.get("maximum")).or_else(|| pt.get("count")).and_then(Value::as_f64).filter(|n| n.is_finite());
         if let Some(num) = v {
             points += 1;
             latest_value = Some(num);
             if let Some(ts) = pt.get("timeStamp").and_then(Value::as_str) {
                 latest_timestamp = ts.to_string();
+                if series_points.len() < 12 { series_points.push((ts.to_string(), num)); }
             }
         }
     }
-    ParsedMetricSample {
-        unit,
-        latest_value,
-        latest_timestamp,
-        points,
-    }
+    ParsedMetricSample { unit, latest_value, latest_timestamp, points, series_points }
 }
 
 async fn persist_metrics_outcome(
     client: &mut PgWireClient,
     outcome: &MetricsOutcome,
     now_iso: &str,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
     let reason_codes: Vec<&str> = if outcome.error.is_some() {
         vec!["metrics_query_error"]
     } else {
@@ -1437,8 +1510,24 @@ async fn persist_metrics_outcome(
     upsert_state_kv(client, "observation-campaign:source:metrics", &val).await?;
 
     if outcome.error.is_none() && outcome.targets_succeeded > 0 {
-        let slot_5m = current_unix_secs() / 300;
         let sub_hash = &sha256_hex(outcome.subscription_id.as_bytes())[..16];
+        let fallback_scope = format!("scope-{sub_hash}");
+        let mut critical_rids = Vec::new();
+        for s in &outcome.samples {
+            let sample_scope = s
+                .resource_id
+                .split('/')
+                .next()
+                .filter(|seg| seg.starts_with("scope-") && seg.len() > 6)
+                .unwrap_or(&fallback_scope);
+            if crate::azure_log_observer_telemetry::persist_metric_series_points(
+                client, sample_scope, &s.resource_id, &s.resource_type, &s.metric_name,
+                &s.series_points, s.latest_value, &s.latest_timestamp, now_iso,
+            ).await && critical_rids.len() < 16 {
+                critical_rids.push(s.resource_id.clone());
+            }
+        }
+        let slot_5m = current_unix_secs() / 300;
         let idem_key = format!("azure-metrics-observer:{sub_hash}:{slot_5m}");
         let props_str = json!({
             "kind": "azure_monitor_metrics",
@@ -1462,8 +1551,9 @@ async fn persist_metrics_outcome(
             now_iso,
         )
         .await;
+        return Ok(critical_rids);
     }
-    Ok(())
+    Ok(Vec::new())
 }
 
 fn neutralize_arm_resource_id(raw_rid: &str, scope_ref: &str) -> String {
@@ -1511,8 +1601,21 @@ async fn persist_logs_outcome(
     upsert_state_kv(client, "observation-campaign:source:logs", &val).await?;
 
     if outcome.error.is_none() {
-        let slot_5m = current_unix_secs() / 300;
         let ws_hash = &sha256_hex(outcome.workspace_id.as_bytes())[..12];
+        let configured_subs = crate::azure_log_observer_telemetry::parse_all_configured_subscriptions();
+        let aligned_scope = if configured_subs.len() == 1 {
+            format!("scope-{}", &sha256_hex(configured_subs[0].as_bytes())[..16])
+        } else {
+            format!("scope-log-{ws_hash}")
+        };
+        for (tbl, tot, errs) in &outcome.tables {
+            let rate = if *tot > 0 { (*errs as f64) / (*tot as f64) } else { 0.0 };
+            crate::azure_log_observer_telemetry::persist_telemetry_series_point(
+                client, &aligned_scope, &format!("log-analytics/{ws_hash}/{tbl}"), "observability.log-analytics",
+                &format!("log_error_rate_{tbl}"), now_iso, rate, if *errs > 0 { "warning" } else { "ok" }, None,
+            ).await;
+        }
+        let slot_5m = current_unix_secs() / 300;
         let subject_ref = format!("log-analytics/{ws_hash}");
         let idem_key = format!("azure-log-observer:logs:{ws_hash}:{slot_5m}");
         let props_str = json!({
@@ -1583,20 +1686,53 @@ async fn persist_activity_outcome(
                 ev.timestamp.as_str()
             };
             if let Err(err) = insert_observation_journal(
-                client,
-                &idem_key,
-                &ev.resource_id,
-                &ev.resource_type,
-                "upsert",
-                &props_str,
-                &ev.scope_ref,
-                &ev.operation,
-                &ev.operation_status,
-                obs_ts,
-            )
-            .await
-            {
+                client, &idem_key, &ev.resource_id, &ev.resource_type, "upsert",
+                &props_str, &ev.scope_ref, &ev.operation, &ev.operation_status, obs_ts,
+            ).await {
                 eprintln!("[azure-log-observer] activity journal insert error: {err}");
+            }
+            let act_val = if ev.operation_status.eq_ignore_ascii_case("failed") { -1.0 } else { 1.0 };
+            crate::azure_log_observer_telemetry::persist_telemetry_series_point(
+                client, &ev.scope_ref, &ev.resource_id, &ev.resource_type,
+                &format!("activity_{}", ev.operation), obs_ts, act_val, &ev.operation_status.to_ascii_lowercase(), Some(&ev.event_id),
+            ).await;
+            let threat_hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+                fdai_domain_core::subscription_security_shield::ThreatSurface::Any,
+                &format!("{} {} {} {}", ev.operation, ev.resource_type, ev.operation_status, ev.level),
+            );
+            if let Some(top_hit) = threat_hits.first() {
+                let clean_eid: String = ev
+                    .event_id
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                    .take(64)
+                    .collect();
+                if !clean_eid.is_empty() {
+                    let kv_key = format!("runtime:threat-event:observer:{clean_eid}");
+                    let kv_val = json!({
+                        "id": format!("OBS-{clean_eid}"),
+                        "detected_at": obs_ts,
+                        "source_table": "azure_log_observer",
+                        "surface": top_hit.rule.surface.as_str(),
+                        "telemetry_kind": "exposure_surface",
+                        "category": top_hit.rule.category.as_str(),
+                        "severity": top_hit.rule.severity.as_str(),
+                        "state": "open",
+                        "rule_id": top_hit.rule.id,
+                        "vector": top_hit.rule.title,
+                        "observation": format!("Heimdall Activity Log observer matched {} ({}): {}", top_hit.rule.id, top_hit.rule.standard_ref, ev.operation),
+                        "mitre": top_hit.rule.mitre,
+                        "tier": top_hit.rule.tier.as_str(),
+                        "agent": top_hit.rule.owner_agent,
+                        "region": "global",
+                        "subscription": ev.scope_ref,
+                        "resource": ev.resource_id,
+                        "resource_ref": ev.resource_id,
+                        "synthetic": false
+                    });
+                    let _ = upsert_state_kv(client, &kv_key, &kv_val).await;
+                    crate::azure_log_observer_telemetry::dispatch_log_or_activity_alert(client, "activity_threat_hit", crate::operational_alert_dispatcher::AlertSeverity::parse_lossy(top_hit.rule.severity.as_str()), &ev.scope_ref, &ev.resource_id, format!("Activity Threat {}: {}", top_hit.rule.id, top_hit.rule.title), format!("{} on {} ({})", ev.operation, ev.resource_id, top_hit.rule.mitre), clean_eid, obs_ts).await;
+                }
             }
         }
         if outcome.events.is_empty() {

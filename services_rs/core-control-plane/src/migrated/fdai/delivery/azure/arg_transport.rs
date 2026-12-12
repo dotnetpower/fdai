@@ -97,7 +97,7 @@ pub async fn fetch_arg_row_pages(mut identity: String, mut http_client: String, 
     for page in 0_i64..(max_pages).clamp(0, 10_000) {
         let mut body: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::from([(String::from("subscriptions"), String::new()), (String::from("query"), query.clone()), (String::from("options"), String::new())]);
         if let Some(mut skip_token) = skip_token.clone() {
-            body.insert(String::from("options\"][\"$skipToken"), skip_token.clone());
+            body.insert(String::from("$skipToken"), skip_token.clone());
         }
         let mut response_limit: Option<i64> = max_response_bytes.clone();
         let truncated: bool = result_is_truncated(std::collections::BTreeMap::new(), error_type.clone(), result_name.clone(), page).unwrap_or_else(|_| false);

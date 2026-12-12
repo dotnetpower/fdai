@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 #[derive(Clone, Debug, Default)]
 pub struct CodeSecurityCatalogCache {
     pub lenses: Vec<UnknownVulnLensEntry>,
@@ -360,8 +359,12 @@ pub(super) fn build_msrc_csaf_catalog() -> MsrcCsafCatalogCache {
                     .get("publicly_disclosed")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                let (priority_tier, kev_sla_tier, kev_sla_ko) =
-                    classify_cve_priority_and_sla(&severity, &exploit_status, publicly_disclosed, cvss_base);
+                let (priority_tier, kev_sla_tier, kev_sla_ko) = classify_cve_priority_and_sla(
+                    &severity,
+                    &exploit_status,
+                    publicly_disclosed,
+                    cvss_base,
+                );
 
                 let affected_ids: Vec<String> = v
                     .get("known_affected_product_ids")
@@ -403,7 +406,9 @@ pub(super) fn build_msrc_csaf_catalog() -> MsrcCsafCatalogCache {
                                 remediation_summary = det.trim().to_string();
                             }
                         }
-                        if let Some(act) = rem.get("recommended_action_type").and_then(Value::as_str) {
+                        if let Some(act) =
+                            rem.get("recommended_action_type").and_then(Value::as_str)
+                        {
                             let s = act.trim().to_string();
                             if !s.is_empty() && !recommended_actions.contains(&s) {
                                 recommended_actions.push(s);
@@ -419,12 +424,7 @@ pub(super) fn build_msrc_csaf_catalog() -> MsrcCsafCatalogCache {
 
                 let search_blob = format!(
                     "{} {} {} {} {} {}",
-                    cve_id,
-                    tracking_id,
-                    title,
-                    primary_product_name,
-                    severity,
-                    exploit_status
+                    cve_id, tracking_id, title, primary_product_name, severity, exploit_status
                 )
                 .to_ascii_lowercase();
 
@@ -535,10 +535,7 @@ pub(super) fn parse_inline_yaml_list(raw: &str) -> Vec<String> {
 }
 
 pub(super) fn strip_yaml_quotes(raw: &str) -> String {
-    raw.trim()
-        .trim_matches('"')
-        .trim_matches('\'')
-        .to_string()
+    raw.trim().trim_matches('"').trim_matches('\'').to_string()
 }
 
 pub(super) fn parse_lenses_yaml(
@@ -798,7 +795,8 @@ pub(super) fn summarize_policy_yaml(
             id = strip_yaml_quotes(v);
         } else if let Some(v) = tr.strip_prefix("version:") {
             version = strip_yaml_quotes(v);
-        } else if tr.starts_with("- id:") || tr.starts_with("- name:") || tr.starts_with("- band:") {
+        } else if tr.starts_with("- id:") || tr.starts_with("- name:") || tr.starts_with("- band:")
+        {
             item_count += 1;
         } else if (line.starts_with("  ") && !line.starts_with("    "))
             && tr.ends_with(':')
@@ -869,13 +867,13 @@ pub(super) fn build_code_security_governance_cache() -> CodeSecurityCatalogCache
             "severity-rubric.yaml",
             "fdai.code-security.severity-rubric",
             "심각도 결정 기준표 (Severity Rubric)",
-            "영향도·공격 벡터·복잡도·권한 요건·사용자 개입 페널티로 결정론적 심각도 상/하한 산정",
+            "영향도·공격 벡터·복잡도·권한 요건·사용자 개입 페널티로 규칙 기반 심각도 상/하한 산정",
         ),
         (
             "priority-policy.yaml",
             "fdai.code-security.priority-policy",
             "우선순위 · KEV/EPSS 조치 기한 정책",
-            "KEV 악용 여부·외부 노출도·신뢰도 계단을 결합해 P0~P3 조치 기한을 결정론적으로 배정",
+            "KEV 악용 여부·외부 노출도·신뢰도 계단을 결합해 P0~P3 조치 기한을 규칙 기반으로 배정",
         ),
         (
             "weakness-classes.yaml",
@@ -908,7 +906,9 @@ pub(super) fn build_code_security_governance_cache() -> CodeSecurityCatalogCache
     }
 }
 
-pub(super) async fn fetch_msrc_projection_and_runtime_cves(db: &DbHandle) -> (i64, HashSet<String>, bool) {
+pub(super) async fn fetch_msrc_projection_and_runtime_cves(
+    db: &DbHandle,
+) -> (i64, HashSet<String>, bool) {
     let proj_sql = "SELECT COALESCE(jsonb_array_length(value->'controls'), 0) \
         FROM state_kv WHERE key = 'operator-projection:workflow:msrc-csaf.list' LIMIT 1";
     let runtime_cve_sql = "SELECT COALESCE((sk.value->'issues')::text, '[]') \
@@ -916,11 +916,21 @@ pub(super) async fn fetch_msrc_projection_and_runtime_cves(db: &DbHandle) -> (i6
         WHERE sk.key LIKE 'runtime:code-security-issues:%' \
           AND sk.key NOT LIKE '%:artifacts%' \
         LIMIT 32";
-    let (proj_res, rt_res) = tokio::join!(
+    let art_cve_sql = "SELECT COALESCE(sk.value::jsonb->>'sarif', '') \
+        FROM state_kv sk \
+        WHERE sk.key LIKE 'runtime:code-security-issues:%:artifacts%' \
+        ORDER BY updated_at DESC LIMIT 10";
+    let (proj_res, rt_res, art_res, ops_sec) = tokio::join!(
         db.query_single_readonly(proj_sql),
         db.query_single_readonly(runtime_cve_sql),
+        db.query_single_readonly(art_cve_sql),
+        crate::repos::operations::fetch_security(db),
     );
-    let db_ok = proj_res.is_ok() || rt_res.is_ok();
+    let ops_sec_ok = ops_sec
+        .get("measurement_status")
+        .and_then(Value::as_str)
+        == Some("measured");
+    let db_ok = proj_res.is_ok() || rt_res.is_ok() || art_res.is_ok() || ops_sec_ok;
     let proj_cnt = proj_res
         .ok()
         .and_then(|q| q.rows.first().and_then(|r| cell_i64(r, 0)))
@@ -947,6 +957,56 @@ pub(super) async fn fetch_msrc_projection_and_runtime_cves(db: &DbHandle) -> (i6
             }
         }
     }
+    if let Ok(aq) = art_res {
+        for row in &aq.rows {
+            let sarif_raw = cell_str(row, 0);
+            if sarif_raw.is_empty() {
+                continue;
+            }
+            let Ok(sarif) = serde_json::from_str::<Value>(&sarif_raw) else {
+                continue;
+            };
+            let Some(results) = sarif.pointer("/runs/0/results").and_then(Value::as_array) else {
+                continue;
+            };
+            for res in results.iter().take(300) {
+                if let Some(advs) = res.pointer("/properties/advisory_ids").and_then(Value::as_array)
+                {
+                    for a in advs {
+                        if let Some(raw) = a.as_str() {
+                            let cid = raw.trim().to_ascii_uppercase();
+                            if cid.starts_with("CVE-") {
+                                rt_set.insert(cid);
+                                if rt_set.len() >= 5000 {
+                                    return (proj_cnt, rt_set, db_ok);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(issues) = ops_sec
+        .get("code_security_issues")
+        .and_then(Value::as_array)
+    {
+        for iss in issues {
+            if let Some(advs) = iss.get("advisory_ids").and_then(Value::as_array) {
+                for a in advs {
+                    if let Some(raw) = a.as_str() {
+                        let cid = raw.trim().to_ascii_uppercase();
+                        if cid.starts_with("CVE-") {
+                            rt_set.insert(cid);
+                            if rt_set.len() >= 5000 {
+                                return (proj_cnt, rt_set, db_ok);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     (proj_cnt, rt_set, db_ok)
 }
 
@@ -960,22 +1020,46 @@ pub(super) fn humanize_msrc_title_ko(raw_title: &str, primary_product: &str) -> 
     }
     let mut s = trimmed.to_string();
     for (en, ko) in [
-        ("Remote Code Execution Vulnerability", "원격 코드 실행(RCE) 취약점"),
-        ("Elevation of Privilege Vulnerability", "권한 상승(EoP) 취약점"),
-        ("Privilege Escalation Vulnerability", "권한 상승(EoP) 취약점"),
-        ("Security Feature Bypass Vulnerability", "보안 기능 우회 취약점"),
-        ("Information Disclosure Vulnerability", "민감 정보 노출 취약점"),
+        (
+            "Remote Code Execution Vulnerability",
+            "원격 코드 실행(RCE) 취약점",
+        ),
+        (
+            "Elevation of Privilege Vulnerability",
+            "권한 상승(EoP) 취약점",
+        ),
+        (
+            "Privilege Escalation Vulnerability",
+            "권한 상승(EoP) 취약점",
+        ),
+        (
+            "Security Feature Bypass Vulnerability",
+            "보안 기능 우회 취약점",
+        ),
+        (
+            "Information Disclosure Vulnerability",
+            "민감 정보 노출 취약점",
+        ),
         ("Denial of Service Vulnerability", "서비스 거부(DoS) 취약점"),
         ("Spoofing Vulnerability", "스푸핑(위장) 취약점"),
         ("Tampering Vulnerability", "데이터 변조 취약점"),
         ("Memory Corruption Vulnerability", "메모리 손상 취약점"),
-        ("Cross-site Scripting Vulnerability", "크로스 사이트 스크립팅(XSS) 취약점"),
-        ("Cross-Site Scripting Vulnerability", "크로스 사이트 스크립팅(XSS) 취약점"),
+        (
+            "Cross-site Scripting Vulnerability",
+            "크로스 사이트 스크립팅(XSS) 취약점",
+        ),
+        (
+            "Cross-Site Scripting Vulnerability",
+            "크로스 사이트 스크립팅(XSS) 취약점",
+        ),
         ("SQL Injection Vulnerability", "SQL 인젝션 취약점"),
         ("Command Injection Vulnerability", "명령어 인젝션 취약점"),
         ("Path Traversal Vulnerability", "경로 순회 취약점"),
         ("Buffer Overflow Vulnerability", "버퍼 오버플로 취약점"),
-        ("Use After Free Vulnerability", "메모리 해제 후 재사용(UAF) 취약점"),
+        (
+            "Use After Free Vulnerability",
+            "메모리 해제 후 재사용(UAF) 취약점",
+        ),
         ("Authentication Bypass Vulnerability", "인증 우회 취약점"),
         ("Legacy TLS Downgrade", "레거시 TLS 다운그레이드 취약점"),
         ("Elevation of Privilege", "권한 상승(EoP) 취약점"),
@@ -1215,133 +1299,13 @@ pub async fn fetch_security_cves(
     let ops_sec_ok = ops_sec.get("measurement_status").and_then(Value::as_str) == Some("measured");
     let db_available = rt_proj_ok || ops_sec_ok;
 
-    let msrc_title_by_cve: HashMap<&str, &MsrcCveEntry> = catalog
-        .cves
-        .iter()
-        .map(|c| (c.cve_id.as_str(), c))
-        .collect();
-
-    let mut runtime_cve_rows: Vec<Value> = Vec::new();
-    let mut seen_rt_cves: HashSet<String> = HashSet::new();
-    if let Some(issues) = ops_sec.get("code_security_issues").and_then(Value::as_array) {
-        let q_low = clean_opt(search).map(str::to_ascii_lowercase);
-        for iss in issues {
-            let issue_id = iss.get("issue_id").and_then(Value::as_str).unwrap_or("").to_string();
-            let rule_id = iss.get("rule_id").and_then(Value::as_str).unwrap_or("").to_string();
-            let weakness_class = iss
-                .get("weakness_class")
-                .and_then(Value::as_str)
-                .unwrap_or(&rule_id)
-                .to_string();
-            let sarif_title = iss.get("sarif_title").and_then(Value::as_str).unwrap_or("").to_string();
-            let sev = iss
-                .get("severity")
-                .and_then(Value::as_str)
-                .unwrap_or("undetermined")
-                .to_ascii_lowercase();
-            let conf = iss
-                .get("confidence")
-                .and_then(Value::as_str)
-                .unwrap_or("reported")
-                .to_ascii_lowercase();
-            let repo = iss.get("repo").and_then(Value::as_str).unwrap_or("").to_string();
-            let file_path = iss.get("file_path").and_then(Value::as_str).unwrap_or("").to_string();
-            let pkg = iss.get("package").and_then(Value::as_str).unwrap_or("").to_string();
-            let lang = iss.get("language").and_then(Value::as_str).unwrap_or("").to_string();
-            let pri = iss.get("priority").and_then(Value::as_str).unwrap_or("P2").to_string();
-            let kev = iss.get("known_exploited").and_then(Value::as_bool).unwrap_or(false);
-            let cvss_val = iss.get("cvss_score").and_then(Value::as_f64).unwrap_or(0.0);
-            let rationale = iss
-                .get("severity_rationale")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let producer = iss
-                .get("producers")
-                .and_then(Value::as_array)
-                .and_then(|arr| arr.first())
-                .and_then(Value::as_str)
-                .unwrap_or("unattributed")
-                .to_string();
-            let cve_list: Vec<String> = iss
-                .get("advisory_ids")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_ascii_uppercase)
-                        .filter(|s| s.starts_with("CVE-"))
-                        .collect()
-                })
-                .unwrap_or_default();
-            for cve_id in cve_list {
-                runtime_cves.insert(cve_id.clone());
-                if !seen_rt_cves.insert(cve_id.clone()) {
-                    continue;
-                }
-                let title_ko = if let Some(msrc_hit) = msrc_title_by_cve.get(cve_id.as_str()) {
-                    humanize_msrc_title_ko(&msrc_hit.title, &msrc_hit.primary_product_name)
-                } else {
-                    humanize_runtime_cve_title_ko(
-                        &cve_id,
-                        &sarif_title,
-                        &weakness_class,
-                        &pkg,
-                        &lang,
-                        &file_path,
-                        cvss_val,
-                        &producer,
-                    )
-                };
-                if let Some(ref q) = q_low {
-                    let blob = format!(
-                        "{cve_id} {title_ko} {sarif_title} {repo} {pkg} {file_path} {rule_id} {weakness_class} {lang}"
-                    )
-                    .to_ascii_lowercase();
-                    if !blob.contains(q.as_str()) {
-                        continue;
-                    }
-                }
-                if let Some(s) = clean_opt(severity) {
-                    let sl = s.to_ascii_lowercase();
-                    if sl != "all" && sev != sl {
-                        continue;
-                    }
-                }
-                runtime_cve_rows.push(json!({
-                    "cve_id": cve_id,
-                    "issue_id": issue_id,
-                    "rule_id": rule_id,
-                    "weakness_class": weakness_class,
-                    "title": title_ko,
-                    "title_ko": title_ko,
-                    "title_en": sarif_title,
-                    "severity": sev,
-                    "confidence": conf,
-                    "repo": repo,
-                    "file_path": file_path,
-                    "package": pkg,
-                    "language": lang,
-                    "producer": producer,
-                    "severity_rationale": rationale,
-                    "priority": pri,
-                    "known_exploited": kev,
-                    "cvss_score": if cvss_val > 0.0 { json!(cvss_val) } else { Value::Null },
-                    "source": "runtime-code-security",
-                    "operations_link": format!("/operations/code-security?item={}", encode_query_component(&issue_id))
-                }));
-            }
-        }
-    }
-    runtime_cve_rows.sort_by_key(|v| {
-        (
-            severity_sort_rank(v.get("severity").and_then(Value::as_str).unwrap_or("low")),
-            v.get("cve_id")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
-        )
-    });
+    let mut runtime_cve_rows = collect_runtime_cve_rows_from_ops_security(
+        &ops_sec,
+        catalog,
+        search,
+        severity,
+        &mut runtime_cves,
+    );
 
     let page = query_msrc_cves_from_cache(
         catalog,
@@ -1362,110 +1326,8 @@ pub async fn fetch_security_cves(
         .filter(|c| runtime_cves.contains(&c.cve_id))
         .count();
 
-    // Unify runtime-detected CVEs (Trivy/OSV-Scanner) not already in MSRC CSAF so runtime_only=1 and CVE search never miss them.
-    let exp_filter = clean_opt(exploit).map(str::to_ascii_lowercase);
-    let pri_filter = clean_opt(priority).map(str::to_ascii_uppercase);
-    let mut extra_runtime_entries: Vec<Value> = Vec::new();
-    for rc in &runtime_cve_rows {
-        let cid = rc.get("cve_id").and_then(Value::as_str).unwrap_or("");
-        if msrc_cve_ids.contains(cid) {
-            continue;
-        }
-        let kev = rc.get("known_exploited").and_then(Value::as_bool).unwrap_or(false);
-        let exploit_st = if kev { "exploited" } else { "unproven" };
-        if let Some(ref e) = exp_filter {
-            if e != "all" && e != exploit_st {
-                continue;
-            }
-        }
-        let sev = rc.get("severity").and_then(Value::as_str).unwrap_or("medium");
-        let cvss = rc.get("cvss_score").and_then(Value::as_f64).unwrap_or(0.0);
-        let (ptier, ksla, kslako) = classify_cve_priority_and_sla(sev, exploit_st, false, cvss);
-        let rc_pri = rc
-            .get("priority")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(ptier)
-            .to_ascii_uppercase();
-        if let Some(ref p) = pri_filter {
-            if p != "ALL" && rc_pri != *p {
-                continue;
-            }
-        }
-        let sev_ko = match sev {
-            "critical" => "긴급",
-            "high" => "높음",
-            "medium" => "보통",
-            "low" => "낮음",
-            _ => "미분류",
-        };
-        let repo = rc.get("repo").and_then(Value::as_str).unwrap_or("");
-        let pkg = rc.get("package").and_then(Value::as_str).unwrap_or("");
-        let fpath = rc.get("file_path").and_then(Value::as_str).unwrap_or("");
-        let prod_label = if !repo.is_empty() && !pkg.is_empty() {
-            format!("{repo} · {pkg}")
-        } else if !pkg.is_empty() {
-            pkg.to_string()
-        } else if !repo.is_empty() && !fpath.is_empty() {
-            format!("{repo} · {fpath}")
-        } else if !fpath.is_empty() {
-            fpath.to_string()
-        } else {
-            repo.to_string()
-        };
-        let title_ko = rc
-            .get("title_ko")
-            .or_else(|| rc.get("title"))
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or("오픈소스 종속성 보안 취약점");
-        let title_en = rc.get("title_en").and_then(Value::as_str).unwrap_or("");
-        let rationale = rc
-            .get("severity_rationale")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let producer = rc.get("producer").and_then(Value::as_str).unwrap_or("Trivy");
-        let rem_text = if !pkg.is_empty() {
-            format!(
-                "운영 코드 보안 스캔({producer})이 {repo} 저장소({fpath})의 {pkg} 패키지에서 실측 탐지했습니다.{} 최신 보안 패치 버전으로 업그레이드하고 회귀 검증하세요.",
-                if rationale.is_empty() { String::new() } else { format!(" ({rationale})") }
-            )
-        } else {
-            format!(
-                "운영 코드 보안 스캔({producer})이 {repo} 저장소({fpath})에서 실측 탐지했습니다. 취약 종속성/코드를 보안 패치 버전으로 업데이트하세요."
-            )
-        };
-        extra_runtime_entries.push(json!({
-            "cve_id": cid,
-            "tracking_id": rc.get("issue_id").and_then(Value::as_str).unwrap_or(""),
-            "title": title_ko,
-            "title_ko": title_ko,
-            "title_en": title_en,
-            "severity": sev,
-            "severity_ko": sev_ko,
-            "cvss_base_score": cvss,
-            "cvss_temporal_score": cvss,
-            "cvss_vector": "",
-            "exploit_status": exploit_st,
-            "exploit_status_ko": if kev { "실제 악용 확인 (KEV)" } else { "런타임 스캐너 탐지" },
-            "publicly_disclosed": false,
-            "priority_tier": rc_pri,
-            "kev_sla_tier": ksla,
-            "kev_sla_ko": kslako,
-            "kev_watermark_alert": kev,
-            "runtime_detected": true,
-            "release_date": "",
-            "source_url": "",
-            "signature_verified": false,
-            "primary_product_name": prod_label,
-            "affected_products": if pkg.is_empty() { json!([]) } else { json!([pkg]) },
-            "canonical_resource_types": [],
-            "remediation_summary": rem_text,
-            "recommended_actions": [],
-            "operations_link": rc.get("operations_link").and_then(Value::as_str).unwrap_or("/operations/code-security"),
-            "source": "runtime-code-security"
-        }));
-    }
+    let extra_runtime_entries =
+        build_extra_runtime_cve_entries(&runtime_cve_rows, &msrc_cve_ids, exploit, priority);
 
     let extra_cnt = extra_runtime_entries.len();
     let total_filtered = extra_cnt + page.total_filtered;
@@ -1515,112 +1377,29 @@ pub async fn fetch_security_cves(
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        let sev = item
-            .get("severity")
-            .and_then(Value::as_str)
-            .unwrap_or("low")
-            .to_string();
-        let exploit_st = item
-            .get("exploit_status")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let pub_disc = item
-            .get("publicly_disclosed")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
         let rt_hit = item
             .get("runtime_detected")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let prod = item
-            .get("primary_product_name")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let mut hints: Vec<String> = item
-            .get("canonical_resource_types")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
-            .unwrap_or_default();
-        if !prod.trim().is_empty() {
-            hints.push(prod.clone());
-        }
-        if let Some(prods) = item.get("affected_products").and_then(Value::as_array) {
-            for p in prods.iter().filter_map(Value::as_str).take(6) {
-                hints.push(p.to_string());
-            }
-        }
-        let obs_ev = build_observation_evidence_json(
-            &onto_index,
-            &hints,
-            rt_hit,
-            &[],
-            &[],
-            &[],
-            i64::from(rt_hit),
-            0,
-            0,
-            "fdai.pantheon.tyr",
-            0,
-            12,
-            if rt_hit {
-                None
-            } else {
-                Some("Azure 컨트롤 플레인만으로 게스트 OS·컨테이너 내부 패치 버전을 확정할 수 없습니다.")
-            },
-        );
-        let obs_tier = obs_ev
-            .get("observability_tier")
-            .and_then(Value::as_str)
-            .unwrap_or("unobservable_manual");
-        if obs_tier == "auto_observed" {
+        let assessed = build_msrc_advisory_assessment(item, &onto_index, &interviews, 12);
+        if assessed.obs_tier == "auto_observed" {
             cve_auto_observed_cnt += 1;
-        } else if obs_tier == "not_in_scope" {
+        } else if assessed.state.assessment_state == "not_in_scope" {
             cve_not_in_scope_cnt += 1;
         }
-        let iv_key = format!("msrc:{}", cve_id.to_ascii_uppercase());
-        let interview = interviews
-            .get(&iv_key)
-            .or_else(|| interviews.get(&format!("cve:{}", cve_id.to_ascii_uppercase())))
-            .cloned();
-        let high_risk = is_high_or_critical_severity(&sev)
-            || exploit_st == "exploited"
-            || pub_disc;
-        let needs_interview = high_risk
-            && !rt_hit
-            && matches!(obs_tier, "partially_observed" | "unobservable_manual")
-            && interview.is_none();
-        if needs_interview {
+        if assessed.state.needs_interview {
             cve_interview_required_cnt += 1;
         }
-        let iv_req = if needs_interview || interview.is_some() {
-            json!({
-                "request_id": iv_key,
-                "domain_kind": "vulnerability",
-                "assessment_key": "msrc",
-                "control_id": cve_id,
-                "severity": sev,
-                "status": if interview.is_some() { "answered" } else { "open" },
-                "reason_unobservable_ko": if obs_tier == "partially_observed" {
-                    "구독 내 후보 리소스가 식별되었으나 게스트 OS/내부 패키지 패치 여부가 자동 관측 불가해 운영자 확인을 요청합니다."
-                } else {
-                    "고위험/KEV 취약점이나 자동 스캐너 관측 기록이 없어 최소 확인 인터뷰를 요청합니다."
-                },
-                "question_ko": format!("{} ({})에 대한 실제 워크로드 영향·패치 또는 완화 조치 적용 여부를 확인해 주세요.", cve_id, if prod.is_empty() { "관련 제품" } else { prod.as_str() }),
-                "choices": standard_cve_interview_choices(),
-                "cadence_days": 30,
-                "execution_authority": false
-            })
-        } else {
-            Value::Null
-        };
         if let Some(obj) = item.as_object_mut() {
             let src_feed = effective
                 .entry_source_feeds
                 .get(&cve_id)
                 .map(String::as_str)
-                .unwrap_or(if rt_hit { "runtime_code_security" } else { "msrc_csaf_baseline" });
+                .unwrap_or(if rt_hit {
+                    "runtime_code_security"
+                } else {
+                    "msrc_csaf_baseline"
+                });
             let is_cisa_kev = effective.entry_cisa_kev.contains(&cve_id);
             let kev_due = effective
                 .entry_kev_due_dates
@@ -1631,9 +1410,13 @@ pub async fn fetch_security_cves(
             obj.insert("source_feed".to_string(), json!(src_feed));
             obj.insert("cisa_kev".to_string(), json!(is_cisa_kev));
             obj.insert("kev_due_date".to_string(), kev_due);
-            obj.insert("observation_evidence".to_string(), obs_ev);
-            obj.insert("interview".to_string(), interview.unwrap_or(Value::Null));
-            obj.insert("interview_request".to_string(), iv_req);
+            obj.insert("satisfaction".to_string(), json!(assessed.state.satisfaction));
+            obj.insert("assessment_state".to_string(), json!(assessed.state.assessment_state));
+            obj.insert("automation_tier".to_string(), json!(assessed.state.automation_tier));
+            obj.insert("in_scope".to_string(), json!(assessed.state.in_scope));
+            obj.insert("observation_evidence".to_string(), assessed.observation_evidence);
+            obj.insert("interview".to_string(), assessed.interview.unwrap_or(Value::Null));
+            obj.insert("interview_request".to_string(), assessed.interview_request);
         }
     }
 
@@ -1648,7 +1431,11 @@ pub async fn fetch_security_cves(
     if runtime_cves_truncated {
         runtime_cve_rows.truncate(MAX_RUNTIME_CVE_ROWS);
     }
-    let db_status = if db_available { "measured" } else { "not-measured" };
+    let db_status = if db_available {
+        "measured"
+    } else {
+        "not-measured"
+    };
     let source_label = match (db_available, effective.live_meta.synced_at_unix > 0) {
         (true, true) => "msrc-csaf-catalog+live-feeds+postgres",
         (false, true) => "msrc-csaf-catalog+live-feeds",

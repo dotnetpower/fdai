@@ -237,15 +237,46 @@
         pre.classList.toggle("has-lines", lineNumbers);
         if (langHint) pre.setAttribute("data-lang", langHint);
       }
+      const sanitizePromptPreviewBackticks = () => {
+        if (langHint !== "prompt") return;
+        codeEl.querySelectorAll(".hl-code").forEach((span) => {
+          const raw = span.textContent || "";
+          const cleaned = raw.replace(/^`+|`+$/g, "");
+          span.textContent = cleaned;
+          span.classList.add("cs-inline-code");
+        });
+        const walker = document.createTreeWalker(codeEl, NodeFilter.SHOW_TEXT);
+        const nodes = [];
+        let cur;
+        while ((cur = walker.nextNode())) {
+          if (cur.nodeValue && cur.nodeValue.includes("`")) nodes.push(cur);
+        }
+        nodes.forEach((tn) => {
+          const v = tn.nodeValue || "";
+          tn.nodeValue = v
+            .replace(/```([a-zA-Z0-9_-]+)/g, (_, lang) => `[${String(lang).toUpperCase()}]`)
+            .replace(/```/g, "")
+            .replace(/`([^`]+)`/g, "$1")
+            .replace(/`/g, "");
+        });
+      };
       const hl = window.FdaiCodeBlock || window.fdaiCodeHighlight;
       if (hl && typeof hl.paint === "function") {
         hl.paint(codeEl, src, langHint, { lineNumbers });
+        sanitizePromptPreviewBackticks();
       } else {
-        codeEl.textContent = src;
+        codeEl.textContent = langHint === "prompt"
+          ? src
+              .replace(/```([a-zA-Z0-9_-]+)/g, (_, lang) => `[${String(lang).toUpperCase()}]`)
+              .replace(/```/g, "")
+              .replace(/`([^`]+)`/g, "$1")
+              .replace(/`/g, "")
+          : src;
         window.setTimeout(() => {
           const deferredHl = window.FdaiCodeBlock || window.fdaiCodeHighlight;
           if (deferredHl && typeof deferredHl.paint === "function") {
             deferredHl.paint(codeEl, src, langHint, { lineNumbers });
+            sanitizePromptPreviewBackticks();
           }
         }, 80);
       }
@@ -682,7 +713,7 @@
         }
         const schemaJson = JSON.stringify(t.input_schema || { type: "object", properties: {} });
         const schemaBytes = typeof TextEncoder === "function" ? new TextEncoder().encode(schemaJson).length : schemaJson.length;
-        metaRow.appendChild(agEl("span", "ag-pin-chip cell-mono", `스키마 ${labFormatBytes(schemaBytes)}`));
+        metaRow.appendChild(agEl("span", "ag-pin-chip sl-num-cell", `스키마 ${labFormatBytes(schemaBytes)}`));
         tdDesc.appendChild(metaRow);
 
         const tdPin = agEl("td", "ag-col-nowrap");
@@ -1012,7 +1043,18 @@
           const agents = Array.isArray(s.pantheon_agents) ? s.pantheon_agents.join(", ") : "-";
           tdAgents.appendChild(agEl("span", "cell-mono", agents));
 
-          const tdDesc = agEl("td", "", s.description || "");
+          const A2A_SKILL_DESC_KO = {
+            "sre.incident.investigate": "텔레메트리·인시던트·원인 분석 자료와 담당자 정보를 교차 연계해 근거 기반 조사 보고서를 생성합니다.",
+            "change.safety.review": "배포 또는 인프라 변경 전 영향 반경·점검 창·정책 준수 여부를 사전 심사합니다.",
+            "security.subscription.assess": "지정 범위 내 핵심 공격 경로·보안 알림·외부 도구 위험 신호를 읽기 전용으로 점검합니다.",
+            "finops.optimization.analyze": "신뢰성 제약을 우선 유지하면서 비용 권고·서비스 은퇴·용량 예측을 통합 분석합니다.",
+            "knowledge.evidence.brief": "온톨로지 사실·운영 이력·운영 문서를 종합하며 근거 부족 항목은 명시적으로 보류합니다.",
+            "ops.remediation.propose": "롤백 조건을 포함한 제한적 조치 초안을 작성해 담당자 승인 대기열에 올립니다.",
+            "labs.twin.simulate": "운영 환경에 영향 없이 읽기 전용 격리 트윈으로 정책 변경 전후를 시뮬레이션합니다.",
+          };
+          const isEnLang = !!(window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn());
+          const descText = (!isEnLang && A2A_SKILL_DESC_KO[s.id]) ? A2A_SKILL_DESC_KO[s.id] : (s.description || "");
+          const tdDesc = agEl("td", "", descText);
 
           const tdTry = document.createElement("td");
           const tryBtn = agEl("button", "cs-btn cs-btn-sm ag-try-btn", "시험 ▶");
@@ -1141,7 +1183,7 @@
       setTxt("agKpiA2aSkills", `${counts.enabled_a2a_skills ?? 0} / ${counts.total_a2a_skills ?? 0}`);
       setTxt("agKpiTier3Blocked", `${counts.blocked_tier3 ?? 0}개 잠금`);
       setTxt("agKpiCalls", `${(counts.total_mcp_calls ?? 0) + (counts.total_a2a_tasks ?? 0)} / ${counts.total_blocked_calls ?? 0}`);
-      setTxt("agKpiTaintSub", `오염 탐지 ${counts.total_taint_blocks ?? 0}건 · 부작용 0건`);
+      setTxt("agKpiTaintSub", `오염 탐지 ${counts.total_taint_blocks ?? 0}건 · 운영 영향 없음`);
 
       const mcpCb = document.getElementById("agToggleMcp");
       const a2aCb = document.getElementById("agToggleA2a");

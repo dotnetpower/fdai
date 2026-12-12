@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(crate) fn short_scope_label_ko(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("all") {
@@ -40,7 +39,9 @@ pub(crate) fn short_scope_label_ko(raw: &str) -> String {
 }
 
 pub(super) async fn fetch_connected_scopes(db: &DbHandle) -> (i64, Vec<Value>) {
-    let sub_sql = "SELECT split_part(id, '/', 1) AS scope_id, count(*) \
+    let sub_sql = "SELECT split_part(id, '/', 1) AS scope_id, count(*), \
+        COALESCE(NULLIF(MAX(CASE WHEN LOWER(COALESCE(properties->>'type','')) = 'subscription' THEN COALESCE(properties->>'name','') END), ''), ''), \
+        COALESCE(NULLIF(MAX(COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''))), ''), '') \
         FROM ontology_resource \
         WHERE object_type = 'Resource' AND id LIKE 'scope-%' \
         GROUP BY 1 ORDER BY 2 DESC LIMIT 8";
@@ -58,13 +59,21 @@ pub(super) async fn fetch_connected_scopes(db: &DbHandle) -> (i64, Vec<Value>) {
         for r in &sr.rows {
             let sid = cell_str(r, 0);
             let cnt = cell_i64(r, 1).unwrap_or(0);
+            let disp_name = cell_str(r, 2);
+            let sub_uuid = cell_str(r, 3);
             if sid.is_empty() {
                 continue;
             }
             total_resources = total_resources.saturating_add(cnt);
-            let short_sid = short_scope_label_ko(&sid);
+            let short_sid = if !disp_name.is_empty() && disp_name != sid {
+                disp_name.clone()
+            } else {
+                short_scope_label_ko(&sid)
+            };
             scopes.push(json!({
                 "id": sid,
+                "subscription_id": if sub_uuid.is_empty() { Value::Null } else { json!(sub_uuid) },
+                "subscription_name": if disp_name.is_empty() { Value::Null } else { json!(disp_name) },
                 "kind": "subscription_scope",
                 "label": format!("{short_sid} ({cnt}개 리소스)"),
                 "resource_count": cnt
@@ -105,10 +114,18 @@ pub async fn fetch_evidence_summary(db: &DbHandle) -> Value {
         fetch_connected_scopes(db),
     );
     let Ok(cr) = counts_res else {
-        return db.not_measured("evidence", "/api/v4/evidence/summary", "postgres_unreachable");
+        return db.not_measured(
+            "evidence",
+            "/api/v4/evidence/summary",
+            "postgres_unreachable",
+        );
     };
     let Some(row) = cr.rows.first() else {
-        return db.not_measured("evidence", "/api/v4/evidence/summary", "empty_summary_result");
+        return db.not_measured(
+            "evidence",
+            "/api/v4/evidence/summary",
+            "empty_summary_result",
+        );
     };
 
     let audit_total = cell_i64(row, 0).unwrap_or(0);
@@ -119,30 +136,41 @@ pub async fn fetch_evidence_summary(db: &DbHandle) -> Value {
     let browser_artifacts = cell_i64(row, 5).unwrap_or(0);
     let conversations = cell_i64(row, 6).unwrap_or(0);
 
-    let (integrity_status, integrity_verified, integrity_alert, gaps_json, checked_window, latest_seq, reason_json) =
-        match head_res {
-            Some((gaps, cw, lseq)) => {
-                let verified = gaps == 0;
-                (
-                    if verified { "verified" } else { "tampered" },
-                    verified,
-                    !verified,
-                    json!(gaps),
-                    cw,
-                    lseq,
-                    if verified { Value::Null } else { json!("hash_chain_gap_detected") },
-                )
-            }
-            None => (
-                "not-measured",
-                false,
-                false,
-                Value::Null,
-                0,
-                None,
-                json!("integrity_check_not_measured"),
-            ),
-        };
+    let (
+        integrity_status,
+        integrity_verified,
+        integrity_alert,
+        gaps_json,
+        checked_window,
+        latest_seq,
+        reason_json,
+    ) = match head_res {
+        Some((gaps, cw, lseq)) => {
+            let verified = gaps == 0;
+            (
+                if verified { "verified" } else { "tampered" },
+                verified,
+                !verified,
+                json!(gaps),
+                cw,
+                lseq,
+                if verified {
+                    Value::Null
+                } else {
+                    json!("hash_chain_gap_detected")
+                },
+            )
+        }
+        None => (
+            "not-measured",
+            false,
+            false,
+            Value::Null,
+            0,
+            None,
+            json!("integrity_check_not_measured"),
+        ),
+    };
 
     json!({
         "measurement_status": "measured",
@@ -203,8 +231,17 @@ pub(crate) fn humanize_trace_corr_ko(corr: &str) -> String {
         return format!("장애 원인 분석 흐름{suffix}");
     }
     let short = short_resource_name(trimmed);
-    if short.len() > 22 {
-        format!("운영 실행 흐름 · {}", &short[..18])
+    let is_uuid_like = short.len() == 36
+        && short.chars().filter(|&c| c == '-').count() == 4
+        && short
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || c == '-');
+    if is_uuid_like {
+        let tail = &short[short.len().saturating_sub(6)..];
+        format!("운영 실행 흐름 (#{tail})")
+    } else if short.len() > 22 {
+        let tail = &short[short.len().saturating_sub(6)..];
+        format!("운영 실행 흐름 (#{tail})")
     } else {
         format!("운영 실행 흐름 ({short})")
     }
@@ -216,7 +253,9 @@ pub(crate) fn humanize_step_id_ko(step: &str) -> String {
         return String::new();
     }
     let low = trimmed.to_ascii_lowercase();
-    if low.contains("production") && (low.contains("approv") || low.contains("gate") || low.contains("deploy")) {
+    if low.contains("production")
+        && (low.contains("approv") || low.contains("gate") || low.contains("deploy"))
+    {
         return String::from("운영 배포 승인");
     }
     if low.contains("arch") && low.contains("review") {
@@ -262,14 +301,17 @@ pub(super) fn classify_trace_lifecycle_stage(kind: &str, step_id: &str) -> &'sta
         || k.contains("waiting")
         || s.contains("approv")
         || s.contains("hil")
+        || s.contains("gate")
     {
         "approval"
     } else if k.starts_with("risk_gate")
         || k.starts_with("policy.")
         || k.starts_with("rule.")
+        || k.contains("t0_evaluate")
+        || k.contains("t1_evaluate")
+        || k.contains("evaluate")
         || k.contains("abstain")
         || k.contains("compliant")
-        || k.contains("t1_evaluate")
         || s.contains("risk_gate")
         || s.contains("policy")
     {
@@ -284,16 +326,19 @@ pub(super) fn classify_trace_lifecycle_stage(kind: &str, step_id: &str) -> &'sta
 pub(super) fn classify_decision_tier(kind: &str, source_table: &str) -> &'static str {
     let k = kind.trim().to_ascii_lowercase();
     if k.contains("t2") || k.contains("llm") {
-        "T2 AI 검토"
+        "AI 정밀 검토"
     } else if k.contains("t1") {
-        "T1 유사사례"
+        "유사 사례 비교"
     } else if k.starts_with("risk_gate")
         || k.starts_with("policy.")
         || k.starts_with("hil.")
+        || k.contains("t0_evaluate")
+        || k.contains("t0_")
+        || k.contains("evaluate")
         || k.contains("compliant")
         || k.contains("abstain")
     {
-        "T0 규칙"
+        "규칙 기반 점검"
     } else if source_table == "process_event" {
         "워크플로 제어"
     } else {
@@ -301,7 +346,55 @@ pub(super) fn classify_decision_tier(kind: &str, source_table: &str) -> &'static
     }
 }
 
-pub(super) fn build_honest_lifecycle_summary(spans: &[Value], integrity_status: &str) -> Vec<Value> {
+fn parse_iso_utc_epoch_ms(ts: &str) -> Option<i64> {
+    let s = ts.trim();
+    if s.len() < 19 {
+        return None;
+    }
+    let bytes = s.as_bytes();
+    if bytes.get(4) != Some(&b'-')
+        || bytes.get(7) != Some(&b'-')
+        || bytes.get(13) != Some(&b':')
+        || bytes.get(16) != Some(&b':')
+    {
+        return None;
+    }
+    let y: i64 = s[0..4].parse().ok()?;
+    let m: i64 = s[5..7].parse().ok()?;
+    let d: i64 = s[8..10].parse().ok()?;
+    let hh: i64 = s[11..13].parse().ok()?;
+    let mm: i64 = s[14..16].parse().ok()?;
+    let ss: i64 = s[17..19].parse().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 59 {
+        return None;
+    }
+    let frac_ms: i64 = if bytes.get(19) == Some(&b'.') {
+        let digits: String = s[20..].chars().take_while(|c| c.is_ascii_digit()).collect();
+        if digits.is_empty() {
+            0
+        } else {
+            let mut norm = digits.chars().take(3).collect::<String>();
+            while norm.len() < 3 {
+                norm.push('0');
+            }
+            norm.parse::<i64>().unwrap_or(0)
+        }
+    } else {
+        0
+    };
+    let y_adj = if m <= 2 { y - 1 } else { y };
+    let era = if y_adj >= 0 { y_adj } else { y_adj - 399 } / 400;
+    let yoe = y_adj - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    Some(((days * 86400 + hh * 3600 + mm * 60 + ss) * 1000) + frac_ms)
+}
+
+pub(super) fn build_honest_lifecycle_summary(
+    spans: &[Value],
+    integrity_status: &str,
+) -> Vec<Value> {
     let stage_count = |stage: &str| -> usize {
         spans
             .iter()
@@ -316,7 +409,10 @@ pub(super) fn build_honest_lifecycle_summary(spans: &[Value], integrity_status: 
     let has_waiting = spans.iter().any(|s| {
         let st = s.get("status").and_then(Value::as_str).unwrap_or("");
         let kd = s.get("kind").and_then(Value::as_str).unwrap_or("");
-        st.contains("대기") || st.contains("요청") || kd.contains("waiting") || kd.contains("hil.requested")
+        st.contains("대기")
+            || st.contains("요청")
+            || kd.contains("waiting")
+            || kd.contains("hil.requested")
     });
     let has_blocked = spans.iter().any(|s| {
         let st = s.get("status").and_then(Value::as_str).unwrap_or("");
@@ -325,11 +421,14 @@ pub(super) fn build_honest_lifecycle_summary(spans: &[Value], integrity_status: 
     });
     let all_shadow = !spans.is_empty()
         && spans.iter().all(|s| {
-            let m = s.get("mode_label_ko").and_then(Value::as_str).unwrap_or("감시 전용");
+            let m = s
+                .get("mode_label_ko")
+                .and_then(Value::as_str)
+                .unwrap_or("감시 전용");
             m == "감시 전용"
         });
     let audit_state = match integrity_status {
-        "verified" => "봉인 완료",
+        "verified" => "검증 완료",
         "tampered" => "무결성 경고",
         _ if !spans.is_empty() => "기록됨",
         _ => "미측정",
@@ -400,11 +499,11 @@ pub(super) fn build_honest_lifecycle_summary(spans: &[Value], integrity_status: 
         }),
         json!({
             "key": "audit",
-            "step": "6. 운영 이력 봉인",
+            "step": "6. 운영 이력 기록",
             "owner": "Saga",
             "span_count": spans.len(),
             "state": audit_state,
-            "current": !has_waiting && !spans.is_empty()
+            "current": false
         }),
     ]
 }
@@ -487,8 +586,14 @@ pub(crate) fn build_trace_from_audit_items(
             let mut ordered = group.clone();
             ordered.sort_by_key(|v| v.get("seq").and_then(Value::as_i64).unwrap_or(0));
             for (idx, it) in ordered.iter().enumerate() {
-                let kind = it.get("action_kind").and_then(Value::as_str).unwrap_or("audit.record");
-                let kind_ko = it.get("action_label_ko").and_then(Value::as_str).unwrap_or("운영 기록");
+                let kind = it
+                    .get("action_kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("audit.record");
+                let kind_ko = it
+                    .get("action_label_ko")
+                    .and_then(Value::as_str)
+                    .unwrap_or("운영 기록");
                 let rule_id = it.get("rule_id").and_then(Value::as_str).unwrap_or("");
                 let actor_role = it
                     .get("actor_role")
@@ -503,7 +608,10 @@ pub(crate) fn build_trace_from_audit_items(
                     .get("agent_icon")
                     .and_then(Value::as_str)
                     .unwrap_or("/agent-icons/saga.svg");
-                let mode_ko = it.get("mode_label_ko").and_then(Value::as_str).unwrap_or("감시 전용");
+                let mode_ko = it
+                    .get("mode_label_ko")
+                    .and_then(Value::as_str)
+                    .unwrap_or("감시 전용");
                 let recorded_at = it
                     .get("recorded_at")
                     .or_else(|| it.get("timestamp"))
@@ -515,19 +623,37 @@ pub(crate) fn build_trace_from_audit_items(
                     .or_else(|| it.get("title_ko"))
                     .and_then(Value::as_str)
                     .unwrap_or(kind_ko);
-                let status = it.get("status_ko").and_then(Value::as_str).unwrap_or("기록 완료");
-                let seq = it.get("seq").and_then(Value::as_i64).unwrap_or((idx + 1) as i64);
+                let status = it
+                    .get("status_ko")
+                    .and_then(Value::as_str)
+                    .unwrap_or("기록 완료");
+                let seq = it
+                    .get("seq")
+                    .and_then(Value::as_i64)
+                    .unwrap_or((idx + 1) as i64);
                 if target_ref.is_empty() {
-                    if let Some(tr) = it.get("target_resource_ref").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    if let Some(tr) = it
+                        .get("target_resource_ref")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                    {
                         target_ref = tr.to_string();
                     }
                 }
                 if target_label.is_empty() {
-                    if let Some(tl) = it.get("target_label_ko").and_then(Value::as_str).filter(|s| !s.is_empty() && *s != "대상 미지정") {
+                    if let Some(tl) = it
+                        .get("target_label_ko")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty() && *s != "대상 미지정")
+                    {
                         target_label = tl.to_string();
                     }
                 }
-                if let Some(ti) = it.get("target_icon").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                if let Some(ti) = it
+                    .get("target_icon")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
                     target_icon = ti.to_string();
                 }
                 let stage = classify_trace_lifecycle_stage(kind, rule_id);
@@ -552,7 +678,8 @@ pub(crate) fn build_trace_from_audit_items(
                     "status": status,
                     "recorded_at": recorded_at,
                     "timestamp": recorded_at,
-                    "epoch_s": idx as i64,
+                    "epoch_ms": parse_iso_utc_epoch_ms(recorded_at).unwrap_or((idx as i64) * 1000),
+                    "epoch_s": parse_iso_utc_epoch_ms(recorded_at).map(|ms| ms / 1000).unwrap_or(idx as i64),
                     "summary": summary
                 }));
             }
@@ -596,20 +723,22 @@ pub async fn fetch_trace(
 ) -> Value {
     let lim = clamp_limit(limit, 40, 100);
     let proc_list_sql = "SELECT correlation_id, count(*), \
-        to_char(min(recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-        to_char(max(recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+        to_char(min(recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+        to_char(max(recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+        COALESCE(max(NULLIF(COALESCE(payload->>'target_resource_ref', payload->>'resource_id', ''), '')), '') \
         FROM process_event \
         WHERE correlation_id IS NOT NULL AND correlation_id <> '' \
         GROUP BY correlation_id \
-        ORDER BY max(seq) DESC LIMIT 10";
+        ORDER BY max(recorded_at) DESC, max(seq) DESC LIMIT 10";
     let audit_list_sql = "SELECT correlation_id, count(*), \
-        to_char(min(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-        to_char(max(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-        max(action_kind) \
-        FROM (SELECT correlation_id, created_at, action_kind, seq FROM audit_log ORDER BY seq DESC LIMIT 200) recent \
+        to_char(min(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+        to_char(max(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+        max(action_kind), \
+        COALESCE(max(NULLIF(COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', entry->>'subject_ref', ''), '')), '') \
+        FROM (SELECT correlation_id, created_at, action_kind, entry, seq FROM audit_log ORDER BY seq DESC LIMIT 240) recent \
         WHERE correlation_id IS NOT NULL AND correlation_id <> '' \
         GROUP BY correlation_id \
-        ORDER BY count(*) DESC, max(seq) DESC LIMIT 12";
+        ORDER BY max(created_at) DESC, max(seq) DESC LIMIT 16";
 
     let hil_map_sql = "SELECT COALESCE(value->>'correlation_id', ''), \
         COALESCE(value->'action'->>'target_resource_ref', value->>'target_resource_ref', ''), \
@@ -644,18 +773,20 @@ pub async fn fetch_trace(
         }
     }
 
-    let mut available: Vec<Value> = Vec::new();
-    let mut seen_ids: Vec<String> = Vec::new();
+    let mut available_by_cid: HashMap<String, Value> = HashMap::new();
 
     for r in &pl.rows {
         let cid = cell_str(r, 0);
-        if cid.is_empty() || seen_ids.contains(&cid) {
+        if cid.is_empty() {
             continue;
         }
-        seen_ids.push(cid.clone());
         let cnt = cell_i64(r, 1).unwrap_or(0);
+        let started_at = cell_str(r, 2);
+        let ended_at = cell_str(r, 3);
+        let raw_target = cell_str(r, 4);
         let corr_ko = humanize_trace_corr_ko(&cid);
-        let (target_ko, label) = if let Some((res_name, rule_ko, _)) = hil_target_by_corr.get(&cid) {
+        let (target_ko, label) = if let Some((res_name, rule_ko, _)) = hil_target_by_corr.get(&cid)
+        {
             let t_ko = if !res_name.is_empty() {
                 humanize_target_ko(res_name)
             } else {
@@ -667,31 +798,62 @@ pub async fn fetch_trace(
                 format!("{t_ko} · 워크플로 ({cnt}단계)")
             };
             (t_ko, lbl)
+        } else if !raw_target.is_empty() {
+            let t_ko = humanize_target_ko(&short_resource_name(&raw_target));
+            (t_ko.clone(), format!("{corr_ko} · {t_ko} ({cnt}단계)"))
         } else {
             (corr_ko.clone(), format!("{corr_ko} ({cnt}단계)"))
         };
-        available.push(json!({
-            "correlation_id": cid,
-            "span_count": cnt,
-            "started_at": cell_str(r, 2),
-            "ended_at": cell_str(r, 3),
-            "target_label_ko": target_ko,
-            "label": label,
-            "origin": "process_event"
-        }));
+        available_by_cid.insert(
+            cid.clone(),
+            json!({
+                "correlation_id": cid,
+                "span_count": cnt,
+                "started_at": started_at,
+                "ended_at": ended_at,
+                "target_label_ko": target_ko,
+                "label": label,
+                "origin": "process_event"
+            }),
+        );
     }
     for r in &al.rows {
         let cid = cell_str(r, 0);
-        if cid.is_empty() || seen_ids.contains(&cid) {
+        if cid.is_empty() {
             continue;
         }
-        seen_ids.push(cid.clone());
-        let corr_ko = humanize_trace_corr_ko(&cid);
-        let act_label = humanize_action_ko(&cell_str(r, 4));
         let cnt = cell_i64(r, 1).unwrap_or(0);
-        let (target_ko, label) = if let Some((res_name, rule_ko, _)) = hil_target_by_corr.get(&cid) {
+        let started_at = cell_str(r, 2);
+        let ended_at = cell_str(r, 3);
+        let act_label = humanize_action_ko(&cell_str(r, 4));
+        let raw_target = cell_str(r, 5);
+        let short_target = short_resource_name(&raw_target);
+        if let Some(existing) = available_by_cid.get_mut(&cid) {
+            let prev_cnt = existing.get("span_count").and_then(Value::as_i64).unwrap_or(0);
+            let total_cnt = prev_cnt + cnt;
+            existing["span_count"] = json!(total_cnt);
+            let prev_end = existing.get("ended_at").and_then(Value::as_str).unwrap_or("");
+            if ended_at.as_str() > prev_end {
+                existing["ended_at"] = json!(ended_at);
+            }
+            let prev_start = existing.get("started_at").and_then(Value::as_str).unwrap_or("");
+            if !started_at.is_empty() && (prev_start.is_empty() || started_at.as_str() < prev_start) {
+                existing["started_at"] = json!(started_at);
+            }
+            if let Some(lbl) = existing.get("label").and_then(Value::as_str).map(String::from) {
+                if let Some((prefix, _)) = lbl.rsplit_once('(') {
+                    existing["label"] = json!(format!("{}({total_cnt}단계)", prefix));
+                }
+            }
+            continue;
+        }
+        let corr_ko = humanize_trace_corr_ko(&cid);
+        let (target_ko, label) = if let Some((res_name, rule_ko, _)) = hil_target_by_corr.get(&cid)
+        {
             let t_ko = if !res_name.is_empty() {
                 humanize_target_ko(res_name)
+            } else if !short_target.is_empty() {
+                humanize_target_ko(&short_target)
             } else {
                 String::new()
             };
@@ -703,25 +865,51 @@ pub async fn fetch_trace(
                 format!("{act_label} · {corr_ko} ({cnt}단계)")
             };
             (t_ko, lbl)
+        } else if !short_target.is_empty() {
+            let t_ko = humanize_target_ko(&short_target);
+            (t_ko.clone(), format!("{act_label} · {t_ko} ({cnt}단계)"))
         } else {
-            (String::new(), format!("{act_label} · {corr_ko} ({cnt}단계)"))
+            (
+                String::new(),
+                format!("{act_label} · {corr_ko} ({cnt}단계)"),
+            )
         };
-        available.push(json!({
-            "correlation_id": cid,
-            "span_count": cnt,
-            "started_at": cell_str(r, 2),
-            "ended_at": cell_str(r, 3),
-            "target_label_ko": if target_ko.is_empty() { Value::Null } else { json!(target_ko) },
-            "label": label,
-            "origin": "audit_log"
-        }));
+        available_by_cid.insert(
+            cid.clone(),
+            json!({
+                "correlation_id": cid,
+                "span_count": cnt,
+                "started_at": started_at,
+                "ended_at": ended_at,
+                "target_label_ko": if target_ko.is_empty() { Value::Null } else { json!(target_ko) },
+                "label": label,
+                "origin": "audit_log"
+            }),
+        );
     }
+
+    let mut available: Vec<Value> = available_by_cid.into_values().collect();
+    available.sort_by(|a, b| {
+        let eb = b.get("ended_at").and_then(Value::as_str).unwrap_or("");
+        let ea = a.get("ended_at").and_then(Value::as_str).unwrap_or("");
+        eb.cmp(ea).then_with(|| {
+            let cb = b.get("span_count").and_then(Value::as_i64).unwrap_or(0);
+            let ca = a.get("span_count").and_then(Value::as_i64).unwrap_or(0);
+            cb.cmp(&ca)
+        })
+    });
+    available.truncate(20);
 
     let selected_cid = correlation_id
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(String::from)
-        .or_else(|| seen_ids.first().cloned());
+        .or_else(|| {
+            available
+                .first()
+                .and_then(|v| v.get("correlation_id").and_then(Value::as_str))
+                .map(String::from)
+        });
 
     let mut spans: Vec<Value> = Vec::new();
     let mut trace_target_ref = String::new();
@@ -735,18 +923,18 @@ pub async fn fetch_trace(
         let q_cid = pg_quote_literal(cid);
         let p_sql = format!(
             "SELECT seq, event_id, process_id, kind, COALESCE(step_id, ''), attempt, \
-             to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+             to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
              COALESCE(payload->>'reason', payload->>'step_kind', payload->>'workflow_ref', ''), \
-             EXTRACT(EPOCH FROM recorded_at)::bigint, \
+             (EXTRACT(EPOCH FROM recorded_at) * 1000)::bigint, \
              COALESCE(payload->>'target_resource_ref', payload->>'resource_id', '') \
              FROM process_event WHERE correlation_id = {q_cid} ORDER BY seq ASC LIMIT {lim}"
         );
         let a_sql = format!(
             "SELECT seq, event_id::text, actor, action_kind, mode, \
-             to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+             to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
              COALESCE(entry->>'rule_id', entry->>'stage', ''), \
              COALESCE(entry->>'rca_cause', entry->>'reason', entry->>'t1_reason', ''), \
-             EXTRACT(EPOCH FROM created_at)::bigint, \
+             (EXTRACT(EPOCH FROM created_at) * 1000)::bigint, \
              COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', entry->>'subject_ref', ''), \
              COALESCE(entry->>'resource_type', '') \
              FROM audit_log WHERE correlation_id = {q_cid} ORDER BY seq ASC LIMIT {lim}"
@@ -764,7 +952,8 @@ pub async fn fetch_trace(
                 let step = cell_str(r, 4);
                 let recorded_at = cell_str(r, 6);
                 let detail = cell_str(r, 7);
-                let epoch = cell_i64(r, 8).unwrap_or(0);
+                let epoch_ms = cell_i64(r, 8).unwrap_or(0);
+                let epoch_s = epoch_ms / 1000;
                 let p_target = cell_str(r, 9);
                 if trace_target_ref.is_empty() && !p_target.is_empty() {
                     trace_target_ref = p_target;
@@ -787,7 +976,7 @@ pub async fn fetch_trace(
                 let stage = classify_trace_lifecycle_stage(&kind, &step);
                 let tier = classify_decision_tier(&kind, "process_event");
                 merged.push((
-                    epoch,
+                    epoch_ms,
                     seq,
                     json!({
                         "source_table": "process_event",
@@ -807,7 +996,8 @@ pub async fn fetch_trace(
                         "status": status,
                         "recorded_at": recorded_at,
                         "timestamp": recorded_at,
-                        "epoch_s": epoch,
+                        "epoch_ms": epoch_ms,
+                        "epoch_s": epoch_s,
                         "summary": if detail_ko.is_empty() {
                             if step_ko.is_empty() {
                                 format!("{kind_ko} 단계가 워크플로에 기록되었습니다.")
@@ -830,7 +1020,8 @@ pub async fn fetch_trace(
                 let recorded_at = cell_str(r, 5);
                 let stage = cell_str(r, 6);
                 let reason = cell_str(r, 7);
-                let epoch = cell_i64(r, 8).unwrap_or(0);
+                let epoch_ms = cell_i64(r, 8).unwrap_or(0);
+                let epoch_s = epoch_ms / 1000;
                 let a_target = cell_str(r, 9);
                 let a_rtype = cell_str(r, 10);
                 if trace_target_ref.is_empty() && !a_target.is_empty() {
@@ -858,7 +1049,7 @@ pub async fn fetch_trace(
                 let lifecycle_stage = classify_trace_lifecycle_stage(&action_kind, &stage);
                 let decision_tier = classify_decision_tier(&action_kind, "audit_log");
                 merged.push((
-                    epoch,
+                    epoch_ms,
                     seq,
                     json!({
                         "source_table": "audit_log",
@@ -888,7 +1079,8 @@ pub async fn fetch_trace(
                         },
                         "recorded_at": recorded_at,
                         "timestamp": recorded_at,
-                        "epoch_s": epoch,
+                        "epoch_ms": epoch_ms,
+                        "epoch_s": epoch_s,
                         "summary": summary
                     }),
                 ));
@@ -897,6 +1089,99 @@ pub async fn fetch_trace(
 
         merged.sort_by_key(|(ep, seq, _)| (*ep, *seq));
         spans = merged.into_iter().map(|(_, _, v)| v).collect();
+
+        if spans.is_empty() {
+            let act_payload = crate::repos::agents::fetch_activity(db, None, Some(cid), Some(lim)).await;
+            if let Some(items) = act_payload.get("items").and_then(Value::as_array) {
+                let mut fallback_merged: Vec<(i64, i64, Value)> = Vec::new();
+                for item in items {
+                    let seq = item.get("seq").and_then(Value::as_i64).unwrap_or(0);
+                    let actor = item.get("actor").and_then(Value::as_str).unwrap_or("");
+                    let action_kind = item.get("action_kind").and_then(Value::as_str).unwrap_or("activity.observed");
+                    let mode = item.get("mode").and_then(Value::as_str).unwrap_or("shadow");
+                    let recorded_at = item
+                        .get("created_at")
+                        .or_else(|| item.get("timestamp"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let epoch_ms = item.get("created_at_ms").and_then(Value::as_i64).unwrap_or(0);
+                    let epoch_s = epoch_ms / 1000;
+                    let stage = item.get("stage").and_then(Value::as_str).unwrap_or("");
+                    let target_ref = item
+                        .get("target_resource_ref")
+                        .or_else(|| item.get("target"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    if trace_target_ref.is_empty() && !target_ref.is_empty() {
+                        trace_target_ref = target_ref.to_string();
+                    }
+                    let (actor_label, actor_role, agent_icon) = human_actor_meta(actor);
+                    let mode_ko = mode_label_ko(mode);
+                    let kind_ko = humanize_action_ko(action_kind);
+                    let step_ko = if stage.is_empty() {
+                        String::new()
+                    } else {
+                        humanize_rule_id_ko(stage)
+                    };
+                    let summary = item
+                        .get("summary")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                        .map(String::from)
+                        .unwrap_or_else(|| format!("{actor_label}에서 '{kind_ko}' 관측 단계를 기록했습니다."));
+                    let lifecycle_stage = classify_trace_lifecycle_stage(action_kind, stage);
+                    let decision_tier = classify_decision_tier(action_kind, "agent_activity");
+                    let src_tbl = item.get("source").and_then(Value::as_str).unwrap_or("agent_activity");
+                    fallback_merged.push((
+                        epoch_ms,
+                        seq,
+                        json!({
+                            "source_table": src_tbl,
+                            "seq": seq,
+                            "event_id": item.get("id").and_then(Value::as_str).unwrap_or(""),
+                            "kind": action_kind,
+                            "kind_ko": kind_ko,
+                            "step_id": stage,
+                            "step_label_ko": step_ko,
+                            "actor": actor_role,
+                            "actor_label": actor_label,
+                            "raw_actor": actor,
+                            "agent_icon": agent_icon,
+                            "mode_label_ko": mode_ko,
+                            "lifecycle_stage": lifecycle_stage,
+                            "decision_tier": decision_tier,
+                            "authority_boundary": "읽기 전용 · 감시",
+                            "status": "기록 완료",
+                            "recorded_at": recorded_at,
+                            "timestamp": recorded_at,
+                            "epoch_ms": epoch_ms,
+                            "epoch_s": epoch_s,
+                            "summary": summary
+                        }),
+                    ));
+                }
+                fallback_merged.sort_by_key(|(ep, seq, _)| (*ep, *seq));
+                spans = fallback_merged.into_iter().map(|(_, _, v)| v).collect();
+                if !spans.is_empty() && !available.iter().any(|x| x.get("correlation_id").and_then(Value::as_str) == Some(cid.as_str())) {
+                    let started_at = spans.first().and_then(|s| s.get("recorded_at")).and_then(Value::as_str).unwrap_or("");
+                    let ended_at = spans.last().and_then(|s| s.get("recorded_at")).and_then(Value::as_str).unwrap_or("");
+                    let corr_ko = humanize_trace_corr_ko(cid);
+                    let cnt = spans.len();
+                    available.insert(
+                        0,
+                        json!({
+                            "correlation_id": cid,
+                            "span_count": cnt,
+                            "started_at": started_at,
+                            "ended_at": ended_at,
+                            "target_label_ko": corr_ko,
+                            "label": format!("{corr_ko} ({cnt}단계)"),
+                            "origin": "agent_activity"
+                        }),
+                    );
+                }
+            }
+        }
     }
 
     let target_short = short_resource_name(&trace_target_ref);
@@ -995,21 +1280,33 @@ pub(crate) fn humanize_incident_text_ko(raw: &str) -> String {
             format!("{res_label} 구성 기준선 편차(Drift) 확인")
         };
     }
-    if low.contains("connection pool") && (low.contains("exhaust") || low.contains("saturat") || low.contains("spike")) {
+    if low.contains("connection pool")
+        && (low.contains("exhaust") || low.contains("saturat") || low.contains("spike"))
+    {
         return if res_label.is_empty() {
             String::from("데이터베이스 커넥션 풀 포화 감지")
         } else {
             format!("{res_label} 커넥션 풀 포화 감지")
         };
     }
-    if low.contains("cpu") && (low.contains("high") || low.contains("saturat") || low.contains("spike") || low.contains("elevated")) {
+    if low.contains("cpu")
+        && (low.contains("high")
+            || low.contains("saturat")
+            || low.contains("spike")
+            || low.contains("elevated"))
+    {
         return if res_label.is_empty() {
             String::from("CPU 사용률 임계치 초과 감지")
         } else {
             format!("{res_label} CPU 사용률 임계치 초과")
         };
     }
-    if low.contains("memory") && (low.contains("high") || low.contains("saturat") || low.contains("pressure") || low.contains("oom")) {
+    if low.contains("memory")
+        && (low.contains("high")
+            || low.contains("saturat")
+            || low.contains("pressure")
+            || low.contains("oom"))
+    {
         return if res_label.is_empty() {
             String::from("메모리 사용률 급증 및 압박 감지")
         } else {

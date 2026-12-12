@@ -219,9 +219,9 @@ fn project_arg_row_distills_cross_resource_topology_links_beyond_contains() {
         }
     });
     let (_recs, links) = project_arg_row(&vnet_row);
-    assert!(links.iter().any(|l| l.link_type == "depends_on" && l.to_id == to_neutral_id(&peer_vnet)));
+    assert!(links.iter().any(|l| l.link_type == "peered_with" && l.to_id == to_neutral_id(&peer_vnet)));
     assert!(links.iter().any(|l| l.link_type == "attached_to" && l.from_id == to_neutral_id(&snet_id) && l.to_id == to_neutral_id(&nsg_id)));
-    assert!(links.iter().any(|l| l.link_type == "depends_on" && l.from_id == to_neutral_id(&snet_id) && l.to_id == to_neutral_id(&rt_id)));
+    assert!(links.iter().any(|l| l.link_type == "routes_to" && l.from_id == to_neutral_id(&snet_id) && l.to_id == to_neutral_id(&rt_id)));
 
     let pe_target = format!("/subscriptions/{sub}/resourceGroups/rg-demo/providers/Microsoft.DBforPostgreSQL/flexibleServers/pg-orders");
     let pe_row = json!({
@@ -275,8 +275,54 @@ fn project_arg_row_distills_cross_resource_topology_links_beyond_contains() {
         }
     });
     let (_, appi_links) = project_arg_row(&appi_row);
-    assert!(appi_links.iter().any(|l| l.link_type == "depends_on" && l.to_id == to_neutral_id(&law_id)));
+    assert!(appi_links.iter().any(|l| l.link_type == "emits_to" && l.to_id == to_neutral_id(&law_id)));
 
     let nat_subnet_links = extract_subnet_topology_links(&json!({ "natGateway": { "id": nat_id } }), &to_neutral_id(&snet_id));
     assert!(nat_subnet_links.iter().any(|l| l.link_type == "depends_on" && l.to_id == to_neutral_id(&nat_id)));
+}
+
+#[test]
+fn bitemporal_valid_from_and_observed_inhibitors_distill_real_arm_properties() {
+    let env = json!({
+        "properties": {
+            "properties": {
+                "changedTime": "2026-12-08T11:22:33Z",
+                "networkSecurityGroup": { "id": "/subscriptions/s1/resourceGroups/rg/providers/Microsoft.Network/networkSecurityGroups/nsg-1" },
+                "publicNetworkAccess": "Disabled",
+                "enableSoftDelete": true,
+                "privateEndpointConnections": [{ "id": "pe-1" }],
+                "workspaceResourceId": "/subscriptions/s1/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/law-1"
+            }
+        }
+    });
+    assert_eq!(
+        extract_effective_valid_from_iso(&env, "2026-12-09T00:00:00Z"),
+        "2026-12-08T11:22:33Z"
+    );
+    let inh = extract_observed_unless_inhibitors(&env);
+    assert!(inh.iter().any(|g| g == "zero_trust_nsg_guard"));
+    assert!(inh.iter().any(|g| g == "private_endpoint_isolation"));
+    assert!(inh.iter().any(|g| g == "public_network_disabled"));
+    assert!(inh.iter().any(|g| g == "soft_delete_and_purge_guard"));
+    assert!(inh.iter().any(|g| g == "azure_diagnostic_settings_and_telemetry_watchdog"));
+}
+
+#[test]
+fn parse_saved_azure_scope_extracts_all_unique_subscriptions_and_honors_disconnect() {
+    let payload = r#"{
+        "version": 1,
+        "scopes": [
+            {"subscriptionId": "635f8861-9d50-4b05-b1f9-1ae35cf98389", "mode": "all"},
+            {"subscriptionId": "DA48D69B-FE60-44B7-8B9C-19FFD5C6CC36", "mode": "all"},
+            {"subscriptionId": "da48d69b-fe60-44b7-8b9c-19ffd5c6cc36", "mode": "all"},
+            {"subscriptionId": "bad;injection", "mode": "all"}
+        ]
+    }"#;
+    let subs = parse_saved_azure_scope_subscription_ids(payload);
+    assert_eq!(subs.len(), 2);
+    assert_eq!(subs[0], "635f8861-9d50-4b05-b1f9-1ae35cf98389");
+    assert_eq!(subs[1], "DA48D69B-FE60-44B7-8B9C-19FFD5C6CC36");
+
+    let disconnected = r#"{"version": 1, "disconnected": true, "scopes": [{"subscriptionId": "635f8861-9d50-4b05-b1f9-1ae35cf98389"}]}"#;
+    assert!(parse_saved_azure_scope_subscription_ids(disconnected).is_empty());
 }

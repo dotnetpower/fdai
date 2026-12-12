@@ -3,15 +3,24 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) -> Value {
     let sub_clean = subscription.trim();
-    let res_where = if !sub_clean.is_empty() && !sub_clean.eq_ignore_ascii_case("all") {
+    let is_sub_filtered = !sub_clean.is_empty() && !sub_clean.eq_ignore_ascii_case("all");
+    let sub_scope_hash = if is_sub_filtered {
+        subscription_scope_hash(sub_clean)
+    } else {
+        String::new()
+    };
+    let res_where = if is_sub_filtered {
         let q_exact = pg_quote_literal(sub_clean);
         let q_like = quote_like_contains(sub_clean);
+        let q_scope_exact = pg_quote_literal(&sub_scope_hash);
+        let q_scope_like = quote_like_contains(&sub_scope_hash);
         format!(
             "WHERE (COALESCE(properties->>'subscription_id', '') = {q_exact} \
              OR COALESCE(properties->'properties'->>'subscriptionId', '') = {q_exact} \
+             OR id = {q_scope_exact} \
+             OR id ILIKE {q_scope_like} ESCAPE '\\' \
              OR COALESCE(properties->'properties'->>'resourceGroup', '') ILIKE {q_like} ESCAPE '\\' \
              OR id ILIKE {q_like} ESCAPE '\\')"
         )
@@ -32,7 +41,9 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
          FROM ontology_resource {res_where}"
     );
     let failed_where = if res_where.is_empty() {
-        format!("WHERE object_type = 'Resource' AND {eff_state} IN ('failed', 'degraded', 'unhealthy')")
+        format!(
+            "WHERE object_type = 'Resource' AND {eff_state} IN ('failed', 'degraded', 'unhealthy')"
+        )
     } else {
         format!("{res_where} AND object_type = 'Resource' AND {eff_state} IN ('failed', 'degraded', 'unhealthy')")
     };
@@ -59,14 +70,26 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
          FROM ontology_resource {stopped_where} \
          ORDER BY updated_at DESC, id ASC LIMIT 5"
     );
-    let top_findings_sql = "WITH ranked AS ( \
+    let finding_sub_pred = if is_sub_filtered {
+        let q_exact = pg_quote_literal(sub_clean);
+        let q_like = quote_like_contains(sub_clean);
+        let q_scope_exact = pg_quote_literal(&sub_scope_hash);
+        let q_scope_like = quote_like_contains(&sub_scope_hash);
+        format!(
+            "AND (resource_ref = {q_scope_exact} OR resource_ref ILIKE {q_scope_like} ESCAPE '\\' OR resource_ref ILIKE {q_like} ESCAPE '\\' OR EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = ontology_finding.resource_ref AND (COALESCE(r.properties->>'subscription_id','') = {q_exact} OR COALESCE(r.properties->'properties'->>'subscriptionId','') = {q_exact})))"
+        )
+    } else {
+        String::new()
+    };
+    let top_findings_sql = format!(
+        "WITH ranked AS ( \
            SELECT rule_id, severity, resource_ref, detected_at, \
                   row_number() OVER (PARTITION BY rule_id, severity ORDER BY detected_at DESC) AS rn \
-           FROM ontology_finding WHERE state = 'open' \
+           FROM ontology_finding WHERE state = 'open' {finding_sub_pred} \
          ), \
          agg AS ( \
            SELECT rule_id, severity, count(*) AS cnt \
-           FROM ontology_finding WHERE state = 'open' \
+           FROM ontology_finding WHERE state = 'open' {finding_sub_pred} \
            GROUP BY rule_id, severity \
          ), \
          samples AS ( \
@@ -78,13 +101,8 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
          SELECT a.rule_id, a.severity, a.cnt, COALESCE(s.refs, '') \
          FROM agg a LEFT JOIN samples s ON a.rule_id = s.rule_id AND a.severity = s.severity \
          ORDER BY CASE LOWER(a.severity) WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, a.cnt DESC, a.rule_id ASC \
-         LIMIT 5";
-    let finding_sev_sql = "SELECT \
-         count(*) FILTER (WHERE LOWER(severity) IN ('critical', 'high')), \
-         count(*) FILTER (WHERE LOWER(severity) = 'medium'), \
-         count(*) FILTER (WHERE LOWER(severity) NOT IN ('critical', 'high', 'medium')) \
-         FROM ontology_finding WHERE state = 'open'";
-
+         LIMIT 5"
+    );
     let q_win_iv = pg_quote_literal(dashboard_window_interval_sql(window));
     let win_bucket_secs: i64 = match window {
         "1m" => 10,
@@ -178,133 +196,147 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
          COALESCE(value->>'idempotency_key', '') \
          FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 120";
 
-    let (
-        audit_res,
-        buckets_res,
-        actions_res,
-        res_stats,
-        incidents_res,
-        control_loop_res,
-        baseline_cov_res,
-        findings_res,
-        subs_res,
-        rules_dom_res,
-        cost_runs_res,
-        cl_dom_res,
-        code_sec_res,
-        links_res,
-        scatter_res,
-        journal_res,
-        hil_park_res,
-        failed_samples_res,
-    ) = tokio::join!(
-        db.query_single_readonly(
-            "SELECT count(*), \
-             count(*) FILTER (WHERE mode = 'shadow'), \
-             count(*) FILTER (WHERE mode = 'enforce'), \
-             COALESCE(min(seq), 0), COALESCE(max(seq), 0), \
-             max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')), \
-             count(*) FILTER (WHERE action_kind = 'hil.requested'), \
-             count(*) FILTER (WHERE action_kind = 'hil.timeout'), \
-             count(*) FILTER (WHERE LOWER(COALESCE(entry->>'tier', '')) = 't0'), \
-             GREATEST(count(*) FILTER (WHERE LOWER(COALESCE(entry->>'tier', '')) = 't1'), COALESCE((SELECT count(*) FILTER (WHERE UPPER(tier) = 'T1') FROM llm_invocation), 0)), \
-             GREATEST(count(*) FILTER (WHERE LOWER(COALESCE(entry->>'tier', '')) = 't2'), COALESCE((SELECT count(*) FILTER (WHERE UPPER(tier) = 'T2') FROM llm_invocation), 0)), \
-             count(*) FILTER (WHERE action_kind = 'control_loop.compliant'), \
-             count(*) FILTER (WHERE action_kind = 'control_loop.abstain'), \
-             count(*) FILTER (WHERE action_kind = 'risk_gate.unified'), \
-             count(*) FILTER (WHERE action_kind ILIKE '%escape%' OR action_kind ILIKE '%policy_violation%') \
-             FROM audit_log"
-        ),
-        db.query_single_readonly(&buckets_sql),
-        db.query_single_readonly(
-            "SELECT action_kind, count(*) FROM audit_log GROUP BY action_kind ORDER BY count(*) DESC LIMIT 10"
-        ),
-        db.query_single_readonly(&res_stats_sql),
-        db.query_single_readonly(
-            "SELECT correlation_id, COALESCE(projected_state, 'unknown'), \
-             COALESCE(projected_vertical, 'unattributed'), COALESCE(projected_severity, 'medium'), \
-             COALESCE(group_history_count, 0), COALESCE(canonical_opened_at, ''), \
-             COALESCE(canonical_incident_number, ''), COALESCE(search_document, '') \
-             FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 20"
-        ),
-        db.query_single_readonly(
-            "SELECT COALESCE(value->>'gate_route', 'unknown'), count(*) \
-             FROM state_kv WHERE key LIKE 'measurement:control-loop:%' \
-             GROUP BY 1 ORDER BY count(*) DESC LIMIT 16"
-        ),
-        db.query_single_readonly(
-            "SELECT violated, compliant, abstained, completed_at FROM ( \
-               SELECT COALESCE((value->>'violated_count')::bigint, 0) AS violated, \
-                      COALESCE((value->>'compliant_count')::bigint, 0) AS compliant, \
-                      COALESCE((value->>'abstained_count')::bigint, 0) AS abstained, \
-                      COALESCE(value->>'completed_at', '') AS completed_at, \
-                      0 AS prio, updated_at AS ts \
-               FROM state_kv WHERE key = 'baseline-evaluation:latest' OR key LIKE 'baseline-evaluation:coverage:%' \
-               UNION ALL \
-               SELECT count(*) FILTER (WHERE state = 'open') AS violated, \
-                      count(*) FILTER (WHERE state = 'resolved') AS compliant, \
-                      0::bigint AS abstained, \
-                      COALESCE(to_char(max(detected_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS completed_at, \
-                      1 AS prio, COALESCE(max(detected_at), NOW()) AS ts \
-               FROM ontology_finding \
-               HAVING count(*) > 0 \
-             ) sub ORDER BY prio ASC, ts DESC LIMIT 1"
-        ),
-        db.query_single_readonly(
-            "SELECT COALESCE(value->>'signal', 'signal'), \
-             COALESCE(value->>'assessed_by', 'analyzer'), \
-             COALESCE(value->>'resource_ref', key), \
-             COALESCE(value->>'publication', 'recorded'), \
-             COALESCE(value->>'recorded_at', to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) \
-             FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-receipt:%' \
-             ORDER BY updated_at DESC LIMIT 8"
-        ),
-        db.query_single_readonly(
-            "SELECT COALESCE(properties->'properties'->>'resourceGroup', '') AS rg, count(*) \
-             FROM ontology_resource WHERE object_type = 'Resource' \
-             AND COALESCE(properties->'properties'->>'resourceGroup', '') <> '' \
-             GROUP BY 1 ORDER BY count(*) DESC LIMIT 8"
-        ),
-        db.query_single_readonly(
-            "SELECT COALESCE(value->>'rule_ref', ''), \
-             count(*), \
-             count(*) FILTER (WHERE value->>'outcome' = 'compliant'), \
-             count(*) FILTER (WHERE value->>'outcome' = 'violated'), \
-             count(*) FILTER (WHERE value->>'outcome' = 'abstained') \
-             FROM state_kv WHERE key LIKE 'baseline-evaluation:outcomes:%' \
-             GROUP BY 1 ORDER BY count(*) DESC LIMIT 200"
-        ),
-        db.query_single_readonly(
-            "SELECT count(*) FROM cost_governance_analytics_run_receipt"
-        ),
-        db.query_single_readonly(
-            "SELECT COALESCE(value->>'resource_type', ''), \
-             count(*), \
-             count(*) FILTER (WHERE value->>'gate_route' = 'compliant'), \
-             count(*) FILTER (WHERE value->>'gate_route' = 'hil'), \
-             count(*) FILTER (WHERE value->>'gate_route' = 'abstain') \
-             FROM state_kv WHERE key LIKE 'measurement:control-loop:%' \
-             GROUP BY 1 ORDER BY count(*) DESC LIMIT 100"
-        ),
-        db.query_single_readonly(
-            "SELECT COALESCE(SUM(jsonb_array_length(value->'issues')), 0) \
-             FROM state_kv WHERE key LIKE 'runtime:code-security-issues:%' \
-             AND jsonb_typeof(value->'issues') = 'array'"
-        ),
-        db.query_single_readonly("SELECT count(*) FROM ontology_link"),
-        db.query_single_readonly(&scatter_sql),
-        db.query_single_readonly(&journal_sql),
-        db.query_single_readonly(hil_park_sql),
-        db.query_single_readonly(&failed_samples_sql),
-    );
-    let (stopped_samples_res, top_findings_res, finding_sev_res) = tokio::join!(
-        db.query_single_readonly(&stopped_samples_sql),
-        db.query_single_readonly(top_findings_sql),
-        db.query_single_readonly(finding_sev_sql),
+    let audit_summary_sql = "SELECT count(*), \
+         count(*) FILTER (WHERE mode = 'shadow'), \
+         count(*) FILTER (WHERE mode = 'enforce'), \
+         COALESCE(min(seq), 0), COALESCE(max(seq), 0), \
+         max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')), \
+         count(*) FILTER (WHERE action_kind = 'hil.requested'), \
+         count(*) FILTER (WHERE action_kind = 'hil.timeout'), \
+         count(*) FILTER (WHERE LOWER(COALESCE(entry->>'tier', '')) = 't0'), \
+         GREATEST(count(*) FILTER (WHERE LOWER(COALESCE(entry->>'tier', '')) = 't1'), COALESCE((SELECT count(*) FILTER (WHERE UPPER(tier) = 'T1') FROM llm_invocation), 0)), \
+         GREATEST(count(*) FILTER (WHERE LOWER(COALESCE(entry->>'tier', '')) = 't2'), COALESCE((SELECT count(*) FILTER (WHERE UPPER(tier) = 'T2') FROM llm_invocation), 0)), \
+         count(*) FILTER (WHERE action_kind = 'control_loop.compliant'), \
+         count(*) FILTER (WHERE action_kind = 'control_loop.abstain'), \
+         count(*) FILTER (WHERE action_kind = 'risk_gate.unified'), \
+         count(*) FILTER (WHERE action_kind ILIKE '%escape%' OR action_kind ILIKE '%policy_violation%') \
+         FROM audit_log";
+    let actions_sql = "SELECT action_kind, count(*) FROM audit_log GROUP BY action_kind ORDER BY count(*) DESC LIMIT 10";
+    let incidents_sql = if is_sub_filtered {
+        let q_like = quote_like_contains(sub_clean);
+        let q_scope_like = quote_like_contains(&sub_scope_hash);
+        format!(
+            "SELECT correlation_id, COALESCE(projected_state, 'unknown'), COALESCE(projected_vertical, 'unattributed'), COALESCE(projected_severity, 'medium'), COALESCE(group_history_count, 0), COALESCE(canonical_opened_at, ''), COALESCE(canonical_incident_number, ''), COALESCE(search_document, '') FROM operator_incident_projection WHERE COALESCE(search_document, '') ILIKE {q_like} ESCAPE '\\' OR COALESCE(search_document, '') ILIKE {q_scope_like} ESCAPE '\\' OR COALESCE(history::text, '') ILIKE {q_like} ESCAPE '\\' OR COALESCE(history::text, '') ILIKE {q_scope_like} ESCAPE '\\' ORDER BY last_seq DESC LIMIT 20"
+        )
+    } else {
+        "SELECT correlation_id, COALESCE(projected_state, 'unknown'), COALESCE(projected_vertical, 'unattributed'), COALESCE(projected_severity, 'medium'), COALESCE(group_history_count, 0), COALESCE(canonical_opened_at, ''), COALESCE(canonical_incident_number, ''), COALESCE(search_document, '') FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 20".to_string()
+    };
+    let control_loop_sql = "SELECT COALESCE(value->>'gate_route', 'unknown'), count(*) FROM state_kv WHERE key LIKE 'measurement:control-loop:%' GROUP BY 1 ORDER BY count(*) DESC LIMIT 16";
+    let baseline_cov_sql = if is_sub_filtered {
+        let q_exact = pg_quote_literal(sub_clean);
+        let q_like = quote_like_contains(sub_clean);
+        let q_scope_exact = pg_quote_literal(&sub_scope_hash);
+        let q_scope_like = quote_like_contains(&sub_scope_hash);
+        format!(
+            "SELECT count(*) FILTER (WHERE f.state = 'open') AS violated, count(*) FILTER (WHERE f.state = 'resolved') AS compliant, 0::bigint AS abstained, COALESCE(to_char(max(f.detected_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS completed_at FROM ontology_finding f LEFT JOIN ontology_resource r ON r.id = f.resource_ref WHERE f.resource_ref = {q_scope_exact} OR f.resource_ref ILIKE {q_scope_like} ESCAPE '\\' OR f.resource_ref ILIKE {q_like} ESCAPE '\\' OR COALESCE(r.properties->>'subscription_id', '') = {q_exact} OR COALESCE(r.properties->'properties'->>'subscriptionId', '') = {q_exact}"
+        )
+    } else {
+        "SELECT violated, compliant, abstained, completed_at FROM (SELECT COALESCE((value->>'violated_count')::bigint, 0) AS violated, COALESCE((value->>'compliant_count')::bigint, 0) AS compliant, COALESCE((value->>'abstained_count')::bigint, 0) AS abstained, COALESCE(value->>'completed_at', '') AS completed_at, 0 AS prio, updated_at AS ts FROM state_kv WHERE key = 'baseline-evaluation:latest' OR key LIKE 'baseline-evaluation:coverage:%' UNION ALL SELECT count(*) FILTER (WHERE state = 'open') AS violated, count(*) FILTER (WHERE state = 'resolved') AS compliant, 0::bigint AS abstained, COALESCE(to_char(max(detected_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS completed_at, 1 AS prio, COALESCE(max(detected_at), NOW()) AS ts FROM ontology_finding HAVING count(*) > 0) sub ORDER BY prio ASC, ts DESC LIMIT 1".to_string()
+    };
+    let findings_sql = "SELECT COALESCE(value->>'signal', 'signal'), COALESCE(value->>'assessed_by', 'analyzer'), COALESCE(value->>'resource_ref', key), COALESCE(value->>'publication', 'recorded'), COALESCE(value->>'recorded_at', to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-receipt:%' ORDER BY updated_at DESC LIMIT 8";
+    let subs_sql = if res_where.is_empty() {
+        "SELECT COALESCE(properties->'properties'->>'resourceGroup', '') AS rg, count(*) FROM ontology_resource WHERE object_type = 'Resource' AND COALESCE(properties->'properties'->>'resourceGroup', '') <> '' GROUP BY 1 ORDER BY count(*) DESC LIMIT 8".to_string()
+    } else {
+        format!(
+            "SELECT COALESCE(properties->'properties'->>'resourceGroup', '') AS rg, count(*) FROM ontology_resource {res_where} AND object_type = 'Resource' AND COALESCE(properties->'properties'->>'resourceGroup', '') <> '' GROUP BY 1 ORDER BY count(*) DESC LIMIT 8"
+        )
+    };
+    let rules_dom_sql = "SELECT COALESCE(value->>'rule_ref', ''), count(*), count(*) FILTER (WHERE value->>'outcome' = 'compliant'), count(*) FILTER (WHERE value->>'outcome' = 'violated'), count(*) FILTER (WHERE value->>'outcome' = 'abstained') FROM state_kv WHERE key LIKE 'baseline-evaluation:outcomes:%' GROUP BY 1 ORDER BY count(*) DESC LIMIT 200";
+    let cost_runs_sql = "SELECT count(*) FROM cost_governance_analytics_run_receipt";
+    let cl_dom_sql = "SELECT COALESCE(value->>'resource_type', ''), count(*), count(*) FILTER (WHERE value->>'gate_route' = 'compliant'), count(*) FILTER (WHERE value->>'gate_route' = 'hil'), count(*) FILTER (WHERE value->>'gate_route' = 'abstain') FROM state_kv WHERE key LIKE 'measurement:control-loop:%' GROUP BY 1 ORDER BY count(*) DESC LIMIT 100";
+    let code_sec_sql = "SELECT COALESCE(SUM(jsonb_array_length(value->'issues')), 0) FROM state_kv WHERE key LIKE 'runtime:code-security-issues:%' AND jsonb_typeof(value->'issues') = 'array'";
+    let links_sql = if is_sub_filtered {
+        let q_scope_like = quote_like_contains(&sub_scope_hash);
+        let q_like = quote_like_contains(sub_clean);
+        format!(
+            "SELECT count(*) FROM ontology_link WHERE from_id ILIKE {q_scope_like} ESCAPE '\\' OR to_id ILIKE {q_scope_like} ESCAPE '\\' OR from_id ILIKE {q_like} ESCAPE '\\' OR to_id ILIKE {q_like} ESCAPE '\\'"
+        )
+    } else {
+        "SELECT count(*) FROM ontology_link".to_string()
+    };
+    let finding_sev_sql = format!(
+        "SELECT count(*) FILTER (WHERE LOWER(severity) IN ('critical', 'high')), count(*) FILTER (WHERE LOWER(severity) = 'medium'), count(*) FILTER (WHERE LOWER(severity) NOT IN ('critical', 'high', 'medium')) FROM ontology_finding WHERE state = 'open' {finding_sub_pred}"
     );
 
+    let audit_queries = [audit_summary_sql, &buckets_sql, actions_sql];
+    let resource_queries = [
+        res_stats_sql.as_str(),
+        failed_samples_sql.as_str(),
+        stopped_samples_sql.as_str(),
+        subs_sql.as_str(),
+        links_sql.as_str(),
+        top_findings_sql.as_str(),
+        finding_sev_sql.as_str(),
+    ];
+    let incident_queries = [
+        incidents_sql.as_str(),
+        control_loop_sql,
+        baseline_cov_sql.as_str(),
+        findings_sql,
+    ];
+    let control_queries = [rules_dom_sql, cost_runs_sql, cl_dom_sql, code_sec_sql];
+    let journal_queries = [journal_sql.as_str(), hil_park_sql];
+    let (audit_batch, resource_batch, incident_batch, control_batch, scatter_res, journal_batch) = tokio::join!(
+        db.query_many_readonly(&audit_queries),
+        db.query_many_readonly(&resource_queries),
+        db.query_many_readonly(&incident_queries),
+        db.query_many_readonly(&control_queries),
+        db.query_single_readonly(&scatter_sql),
+        db.query_many_readonly(&journal_queries),
+    );
+    let audit_batch = audit_batch.unwrap_or_default();
+    let resource_batch = resource_batch.unwrap_or_default();
+    let incident_batch = incident_batch.unwrap_or_default();
+    let control_batch = control_batch.unwrap_or_default();
+    let journal_batch = journal_batch.unwrap_or_default();
+    let audit_res = audit_batch.first().cloned().ok_or("audit_summary_missing");
+    let buckets_res = audit_batch.get(1).cloned().ok_or("audit_buckets_missing");
+    let actions_res = audit_batch.get(2).cloned().ok_or("audit_actions_missing");
+    let res_stats = resource_batch
+        .first()
+        .cloned()
+        .ok_or("resource_stats_missing");
+    let failed_samples_res = resource_batch
+        .get(1)
+        .cloned()
+        .ok_or("failed_samples_missing");
+    let stopped_samples_res = resource_batch
+        .get(2)
+        .cloned()
+        .ok_or("stopped_samples_missing");
+    let subs_res = resource_batch
+        .get(3)
+        .cloned()
+        .ok_or("subscription_samples_missing");
+    let links_res = resource_batch.get(4).cloned().ok_or("link_count_missing");
+    let top_findings_res = resource_batch.get(5).cloned().ok_or("top_findings_missing");
+    let finding_sev_res = resource_batch
+        .get(6)
+        .cloned()
+        .ok_or("finding_severity_missing");
+    let incidents_res = incident_batch.first().cloned().ok_or("incidents_missing");
+    let control_loop_res = incident_batch.get(1).cloned().ok_or("control_loop_missing");
+    let baseline_cov_res = incident_batch
+        .get(2)
+        .cloned()
+        .ok_or("baseline_coverage_missing");
+    let findings_res = incident_batch.get(3).cloned().ok_or("findings_missing");
+    let rules_dom_res = control_batch.first().cloned().ok_or("rule_domains_missing");
+    let cost_runs_res = control_batch.get(1).cloned().ok_or("cost_runs_missing");
+    let cl_dom_res = control_batch
+        .get(2)
+        .cloned()
+        .ok_or("control_domains_missing");
+    let code_sec_res = control_batch.get(3).cloned().ok_or("code_security_missing");
+    let journal_res = journal_batch.first().cloned().ok_or("journal_missing");
+    let hil_park_res = journal_batch.get(1).cloned().ok_or("hil_park_missing");
+
     let (Ok(a), Ok(r)) = (audit_res, res_stats) else {
-        return db.not_measured("overview", "/api/v4/overview/dashboard", "postgres_unreachable");
+        return db.not_measured(
+            "overview",
+            "/api/v4/overview/dashboard",
+            "postgres_unreachable",
+        );
     };
 
     let ar = a.rows.first().map(Vec::as_slice).unwrap_or(&[]);
@@ -335,7 +367,10 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
     let unobserved_resources = cell_i64(rr, 5).unwrap_or(0);
     let stopped_resources = cell_i64(rr, 6).unwrap_or(0);
     let coverage_pct = if azure_resources > 0 {
-        pct_rounded((azure_resources - unobserved_resources).max(0), azure_resources)
+        pct_rounded(
+            (azure_resources - unobserved_resources).max(0),
+            azure_resources,
+        )
     } else {
         None
     };
@@ -580,10 +615,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
     let baseline_violated = br_opt.as_ref().and_then(|r| cell_i64(r, 0));
     let baseline_compliant = br_opt.as_ref().and_then(|r| cell_i64(r, 1));
     let baseline_abstained = br_opt.as_ref().and_then(|r| cell_i64(r, 2));
-    let baseline_completed_at = br_opt
-        .as_ref()
-        .map(|r| cell_str(r, 3))
-        .unwrap_or_default();
+    let baseline_completed_at = br_opt.as_ref().map(|r| cell_str(r, 3)).unwrap_or_default();
     let code_security_issues = code_sec_res
         .ok()
         .and_then(|res| res.rows.first().and_then(|r| cell_i64(r, 0)))
@@ -659,7 +691,9 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
                 hil_by_corr.entry(corr_id).or_insert_with(|| entry.clone());
             }
             if !approval_id.is_empty() {
-                hil_by_id.entry(approval_id).or_insert_with(|| entry.clone());
+                hil_by_id
+                    .entry(approval_id)
+                    .or_insert_with(|| entry.clone());
             }
             if !idem_key.is_empty() {
                 hil_by_idem.entry(idem_key).or_insert(entry);
@@ -808,7 +842,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
             let approval_id = hil_match
                 .filter(|h| !h.approval_id.is_empty())
                 .map(|h| h.approval_id.clone())
-                .or_else(|| {
+                .or({
                     if !entry_approval_id.is_empty() {
                         Some(entry_approval_id)
                     } else {
@@ -1006,7 +1040,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         .unwrap_or(0);
     let server_now_sec = (server_now_epoch_ms as f64) / 1000.0;
     let anchor_epoch_ms = anchor_epoch
-        .or_else(|| if n_pts > 0 { Some(max_ep) } else { None })
+        .or(if n_pts > 0 { Some(max_ep) } else { None })
         .map(|ep| (ep * 1000.0).round() as i64);
     let earliest_epoch_ms = if n_pts > 0 {
         Some((min_ep * 1000.0).round() as i64)
@@ -1014,11 +1048,11 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         None
     };
     let has_recent_events = anchor_epoch
-        .or_else(|| if n_pts > 0 { Some(max_ep) } else { None })
+        .or(if n_pts > 0 { Some(max_ep) } else { None })
         .is_some_and(|a_ep| (server_now_sec - a_ep).abs() <= win_secs);
 
     let anchor_sec = anchor_epoch
-        .or_else(|| if n_pts > 0 { Some(max_ep) } else { None })
+        .or(if n_pts > 0 { Some(max_ep) } else { None })
         .unwrap_or(server_now_sec);
     let window_start_sec = anchor_sec - win_secs;
     let window_start_epoch_ms = (window_start_sec * 1000.0).round() as i64;
@@ -1111,8 +1145,9 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
 
     let az_subs_res = db
         .query_single_readonly(
-            "SELECT COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''), split_part(id, '/', 3)) AS sub_key, \
-             count(*) \
+            "SELECT COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''), CASE WHEN id LIKE 'scope-%' THEN split_part(id, '/', 1) WHEN id LIKE '/subscriptions/%' THEN split_part(id, '/', 3) ELSE '' END) AS sub_key, \
+             count(*), \
+             COALESCE(NULLIF(MAX(CASE WHEN LOWER(COALESCE(properties->>'type','')) = 'subscription' THEN COALESCE(properties->>'name','') END), ''), '') \
              FROM ontology_resource WHERE object_type = 'Resource' \
              GROUP BY 1 ORDER BY 2 DESC LIMIT 20",
         )
@@ -1129,14 +1164,19 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
                         return None;
                     }
                     let cnt = cell_i64(row, 1).unwrap_or(0);
+                    let display_name = cell_str(row, 2);
                     let prefix: String = trimmed.chars().take(8).collect();
-                    let masked = if trimmed.len() > 10 {
+                    let masked = if !display_name.is_empty() && display_name != trimmed {
+                        display_name.clone()
+                    } else if trimmed.len() > 10 {
                         format!("sub-{prefix}…")
                     } else {
                         trimmed.to_string()
                     };
                     Some(json!({
                         "id": trimmed,
+                        "name": if display_name.is_empty() { Value::Null } else { json!(display_name) },
+                        "scope_id": subscription_scope_hash(trimmed),
                         "label": format!("{masked} ({cnt}개 리소스)"),
                         "resource_count": cnt
                     }))
@@ -1332,7 +1372,30 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
 pub async fn fetch_resources(db: &DbHandle, filter: &ResourceFilter<'_>) -> Value {
     let lim = clamp_limit(filter.limit, 50, 200);
     let off = filter.offset.unwrap_or(0).min(100_000);
-    let where_sql = build_resource_where_sql(filter);
+    let base_where_sql = build_resource_where_sql(filter);
+    let where_sql = if base_where_sql.is_empty() {
+        "WHERE object_type = 'Resource'".to_string()
+    } else {
+        format!("{base_where_sql} AND object_type = 'Resource'")
+    };
+    let sub_scope_filter = ResourceFilter {
+        subscription: filter.subscription,
+        resource_group: None,
+        resource_type: "all",
+        status: "all",
+        env: None,
+        tag: None,
+        search: None,
+        lens: filter.lens,
+        limit: None,
+        offset: None,
+    };
+    let sub_where_sql = build_resource_where_sql(&sub_scope_filter);
+    let scope_where_sql = if sub_where_sql.is_empty() {
+        "WHERE object_type = 'Resource'".to_string()
+    } else {
+        format!("{sub_where_sql} AND object_type = 'Resource'")
+    };
 
     let eff_state = effective_resource_state_sql();
     let stateless_ok = stateless_arm_collected_sql();
@@ -1350,59 +1413,62 @@ pub async fn fetch_resources(db: &DbHandle, filter: &ResourceFilter<'_>) -> Valu
          to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
          COALESCE((properties->'properties'->'tags')::text, (properties->'tags')::text, '{{}}') \
          FROM ontology_resource {where_sql} \
-         ORDER BY CASE WHEN object_type = 'Resource' THEN 0 ELSE 1 END, updated_at DESC, id ASC \
+         ORDER BY updated_at DESC, id ASC \
          LIMIT {lim} OFFSET {off}"
     );
 
     let sec_cond = format!(
-        "({eff_state} NOT IN ('succeeded', 'running', 'active', 'enabled', 'ready', 'failed', 'degraded', 'unhealthy', 'stopped', 'deallocated', 'disabled') \
-         AND (COALESCE(properties->>'type', '') ILIKE '%nsg%' \
-         OR COALESCE(properties->>'type', '') ILIKE '%vault%' \
-         OR COALESCE(properties->>'type', '') ILIKE '%role-assignment%' \
-         OR COALESCE(properties->>'type', '') ILIKE '%managed-identity%' \
-         OR object_type = 'PolicyArtifact'))"
+        "({eff_state} IN ('noncompliant', 'violated', 'exposed', 'quarantined', 'alert'))"
     );
     let status_summary_sql = format!(
         "SELECT count(*), \
-         count(*) FILTER (WHERE object_type = 'Resource'), \
+         count(*), \
          count(*) FILTER (WHERE {eff_state} IN ('failed', 'degraded', 'unhealthy')), \
-         count(*) FILTER (WHERE {eff_state} IN ('succeeded', 'running', 'active', 'enabled', 'ready') OR (NOT {sec_cond} AND ({stateless_ok} OR (object_type <> 'Resource' AND object_type <> 'PolicyArtifact')))), \
+         count(*) FILTER (WHERE {eff_state} IN ('succeeded', 'running', 'active', 'enabled', 'ready') OR ({eff_state} = '' AND {stateless_ok}) OR ({eff_state} NOT IN ('', 'failed', 'degraded', 'unhealthy', 'stopped', 'deallocated', 'disabled', 'noncompliant', 'violated', 'exposed', 'quarantined', 'alert'))), \
          count(*) FILTER (WHERE {sec_cond}), \
-         count(*) FILTER (WHERE object_type = 'Resource' AND {eff_state} = '' AND NOT {stateless_ok} AND NOT {sec_cond}), \
+         count(*) FILTER (WHERE {eff_state} = '' AND NOT {stateless_ok}), \
          COALESCE(to_char(MAX(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
-         count(*) FILTER (WHERE object_type = 'Resource' AND {eff_state} IN ('stopped', 'deallocated', 'disabled')) \
-         FROM ontology_resource"
+         count(*) FILTER (WHERE {eff_state} IN ('stopped', 'deallocated', 'disabled')) \
+         FROM ontology_resource {scope_where_sql}"
     );
 
-    let cat_summary_sql = "SELECT \
+    let cat_summary_sql = format!(
+        "SELECT \
         count(*) FILTER (WHERE (COALESCE(properties->>'type', '') ILIKE '%virtual-machine%' OR COALESCE(properties->>'type', '') ILIKE '%virtualmachine%' OR COALESCE(properties->>'type', '') ILIKE '%compute.vm%' OR COALESCE(properties->>'type', '') ILIKE '%vm-scale-set%' OR COALESCE(properties->>'type', '') ILIKE '%vmss%' OR COALESCE(properties->'properties'->>'providerType', '') ILIKE '%virtualmachines%') AND COALESCE(properties->'properties'->>'providerType', '') NOT ILIKE '%/extensions%' AND COALESCE(properties->>'type', '') NOT ILIKE '%vm-extension%'), \
         count(*) FILTER (WHERE COALESCE(properties->>'type', '') ILIKE '%aks%' OR COALESCE(properties->>'type', '') ILIKE '%kubernetes%' OR COALESCE(properties->>'type', '') ILIKE '%container%' OR COALESCE(properties->'properties'->>'providerType', '') ILIKE '%containerservice%'), \
         count(*) FILTER (WHERE COALESCE(properties->>'type', '') ILIKE '%postgres%' OR COALESCE(properties->>'type', '') ILIKE '%redis%' OR COALESCE(properties->>'type', '') ILIKE '%sql%' OR COALESCE(properties->>'type', '') ILIKE '%database%'), \
         count(*) FILTER (WHERE COALESCE(properties->>'type', '') ILIKE '%network%' OR COALESCE(properties->>'type', '') ILIKE '%nsg%' OR COALESCE(properties->>'type', '') ILIKE '%vnet%' OR COALESCE(properties->>'type', '') ILIKE '%subnet%' OR COALESCE(properties->>'type', '') ILIKE '%dns%'), \
-        count(*) FILTER (WHERE COALESCE(properties->>'type', '') ILIKE '%identity%' OR COALESCE(properties->>'type', '') ILIKE '%authorization%' OR COALESCE(properties->>'type', '') ILIKE '%vault%' OR COALESCE(properties->>'type', '') ILIKE '%security%' OR object_type IN ('PolicyArtifact', 'FrameworkControl')), \
+        count(*) FILTER (WHERE COALESCE(properties->>'type', '') ILIKE '%identity%' OR COALESCE(properties->>'type', '') ILIKE '%authorization%' OR COALESCE(properties->>'type', '') ILIKE '%vault%' OR COALESCE(properties->>'type', '') ILIKE '%security%'), \
         count(*) FILTER (WHERE COALESCE(properties->>'type', '') ILIKE '%storage%' OR COALESCE(properties->>'type', '') ILIKE '%disk%'), \
         count(*) FILTER (WHERE COALESCE(properties->>'type', '') ILIKE '%monitor%' OR COALESCE(properties->>'type', '') ILIKE '%insight%' OR COALESCE(properties->>'type', '') ILIKE '%loganalytics%' OR COALESCE(properties->>'type', '') ILIKE '%diagnostic%') \
-        FROM ontology_resource";
+        FROM ontology_resource {scope_where_sql}"
+    );
+
+    let rg_sql = format!(
+        "SELECT COALESCE(NULLIF(properties->'properties'->>'resourceGroup', ''), NULLIF(properties->>'resource_group', ''), ''), count(*) \
+         FROM ontology_resource {scope_where_sql} \
+         AND COALESCE(NULLIF(properties->'properties'->>'resourceGroup', ''), NULLIF(properties->>'resource_group', ''), '') <> '' \
+         GROUP BY 1 ORDER BY count(*) DESC LIMIT 50"
+    );
 
     let (summary_res, cnt_res, list_res, rg_res, cov_res, cat_res) = tokio::join!(
         db.query_single_readonly(&status_summary_sql),
         db.query_single_readonly(&filtered_count_sql),
         db.query_single_readonly(&list_sql),
-        db.query_single_readonly(
-            "SELECT COALESCE(NULLIF(properties->'properties'->>'resourceGroup', ''), NULLIF(properties->>'resource_group', ''), ''), count(*) \
-             FROM ontology_resource WHERE object_type = 'Resource' \
-             AND COALESCE(NULLIF(properties->'properties'->>'resourceGroup', ''), NULLIF(properties->>'resource_group', ''), '') <> '' \
-             GROUP BY 1 ORDER BY count(*) DESC LIMIT 50"
-        ),
+        db.query_single_readonly(&rg_sql),
         db.query_single_readonly(
             "SELECT state_type, count(*), count(*) FILTER (WHERE complete = true) \
              FROM operational_state_transition_coverage GROUP BY state_type ORDER BY count(*) DESC LIMIT 40"
         ),
-        db.query_single_readonly(cat_summary_sql),
+        db.query_single_readonly(&cat_summary_sql),
     );
 
     let (Ok(sum_q), Ok(cnt_q), Ok(list_q)) = (summary_res, cnt_res, list_res) else {
-        return db.not_measured("overview", "/api/v4/overview/resources", "postgres_unreachable");
+        return db.not_measured(
+            "overview",
+            "/api/v4/overview/resources",
+            "postgres_unreachable",
+        );
     };
 
     let sr = sum_q.rows.first().map(Vec::as_slice).unwrap_or(&[]);
@@ -1429,11 +1495,7 @@ pub async fn fetch_resources(db: &DbHandle, filter: &ResourceFilter<'_>) -> Valu
         "telemetry": cell_i64(&cr, 6).unwrap_or(0),
     });
 
-    let filtered_total = cnt_q
-        .rows
-        .first()
-        .and_then(|r| cell_i64(r, 0))
-        .unwrap_or(0);
+    let filtered_total = cnt_q.rows.first().and_then(|r| cell_i64(r, 0)).unwrap_or(0);
 
     let items: Vec<Value> = list_q
         .rows
@@ -1480,32 +1542,39 @@ pub async fn fetch_resources(db: &DbHandle, filter: &ResourceFilter<'_>) -> Valu
                     format!("sub-{prefix}"),
                     "subscription",
                     "/azure-icons/subscriptions.svg",
-                    "구독 스코프",
+                    "구독",
                 )
             } else {
                 (
                     object_type.clone(),
                     "ontology",
                     "/azure-icons/resource-graph.svg",
-                    "온톨로지 카탈로그",
+                    "리소스 카탈로그",
                 )
             };
             let rg_display = if rg.is_empty() {
                 if !sub_id.is_empty() {
-                    "구독 루트 스코프".to_string()
+                    "구독 최상위".to_string()
                 } else {
-                    format!("ontology/{object_type}")
+                    "기본 그룹".to_string()
                 }
             } else {
                 rg.clone()
             };
-            let prov_display = if prov_state.is_empty() {
-                "미수집 (0 대체 금지)".to_string()
-            } else {
-                prov_state.clone()
+            let prov_display = match prov_state.trim().to_ascii_lowercase().as_str() {
+                "" => "미수집".to_string(),
+                "succeeded" => "정상 완료".to_string(),
+                "running" | "active" | "enabled" | "ready" => "실행 중".to_string(),
+                "failed" => "배포 실패".to_string(),
+                "degraded" | "unhealthy" => "상태 저하".to_string(),
+                "stopped" | "deallocated" | "disabled" => "중지됨".to_string(),
+                "noncompliant" | "violated" | "exposed" | "quarantined" | "alert" => {
+                    "보안 점검 필요".to_string()
+                }
+                other => other.to_string(),
             };
             let loc_display = if location.is_empty() {
-                "global".to_string()
+                "전역".to_string()
             } else {
                 location.clone()
             };
@@ -1514,7 +1583,7 @@ pub async fn fetch_resources(db: &DbHandle, filter: &ResourceFilter<'_>) -> Valu
                 let prefix: String = sub_id.chars().take(8).collect();
                 format!("sub-{prefix}...")
             } else {
-                format!("ontology/{object_type}")
+                "연결 구독".to_string()
             };
 
             json!({
@@ -1525,6 +1594,7 @@ pub async fn fetch_resources(db: &DbHandle, filter: &ResourceFilter<'_>) -> Valu
                 "resource_type": rtype,
                 "category": category,
                 "sub": sub_display,
+                "subscription_id": if sub_id.is_empty() { Value::Null } else { json!(sub_id) },
                 "subscription_display": subscription_display,
                 "group_kind": group_kind,
                 "group_icon": group_icon,
@@ -1538,13 +1608,24 @@ pub async fn fetch_resources(db: &DbHandle, filter: &ResourceFilter<'_>) -> Valu
                 "icon": icon,
                 "revision": revision,
                 "updated_at": updated_at,
-                "lineage": format!("{object_type} · {loc_display} · rev {revision}"),
+                "lineage": format!("{loc_display} · 갱신 {revision}회"),
                 "axes": {
                     "resource": format!("{status_label} · {}", resource_type_label_ko(&rtype)),
-                    "operation": if status == "sre" { "저하 관측" } else if status == "live" { "정상 관측" } else { "관측 대기" },
+                    "operation": match status {
+                        "sre" => "저하 관측",
+                        "sec" => "보안 점검 필요",
+                        "stopped" => "중지 상태",
+                        "live" => "정상 관측",
+                        _ => "관측 대기",
+                    },
                     "provisioning": prov_display,
-                    "serving": format!("{loc_display} · 리비전 {revision}"),
-                    "availability": if status == "sre" { "주의 필요" } else { "추적 중" },
+                    "serving": format!("{loc_display} · 갱신 {revision}회"),
+                    "availability": match status {
+                        "sre" => "주의 필요",
+                        "sec" => "보안 확인 필요",
+                        "stopped" => "중지됨",
+                        _ => "정상 추적",
+                    },
                     "observation": if updated_at.is_empty() { "미수집".to_string() } else { updated_at.clone() }
                 },
                 "note": format!("실시간 관측 중인 {}입니다 (갱신 {revision}회).", resource_type_label_ko(&rtype)),

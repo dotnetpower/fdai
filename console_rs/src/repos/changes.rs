@@ -85,7 +85,16 @@ pub async fn fetch_change_overview(db: &DbHandle) -> Value {
         COUNT(*) AS total_requests, \
         COUNT(*) FILTER (WHERE state = 'pending_approval') AS pending_approval, \
         COUNT(*) FILTER (WHERE state = 'rolled_back') AS rolled_back, \
-        COUNT(*) FILTER (WHERE change_model = 'emergency') AS emergency_count \
+        COUNT(*) FILTER (WHERE change_model = 'emergency') AS emergency_count, \
+        (SELECT COUNT(*) FROM ontology_resource c \
+         WHERE c.object_type = 'Change' \
+           AND c.created_at >= NOW() - INTERVAL '90 days' \
+           AND NOT EXISTS ( \
+               SELECT 1 FROM change_request cr \
+               WHERE cr.state IN ('approved', 'implementing', 'verifying', 'closed') \
+                 AND (cr.target_scope = COALESCE(c.properties->>'target_resource_id', '') \
+                      OR COALESCE(c.properties->>'target_resource_id', '') LIKE cr.target_scope || '%') \
+           )) AS policy_escapes_90d \
         FROM change_request";
     match db.query_readonly(sql).await {
         Ok(res) => {
@@ -94,6 +103,7 @@ pub async fn fetch_change_overview(db: &DbHandle) -> Value {
             let pending = cell_i64(row, 1).unwrap_or(0);
             let rolled_back = cell_i64(row, 2).unwrap_or(0);
             let emergency = cell_i64(row, 3).unwrap_or(0);
+            let policy_escapes = cell_i64(row, 4).unwrap_or(0).max(0);
             json!({
                 "schema_version": CHANGE_SCHEMA_VERSION,
                 "measurement_status": "measured",
@@ -102,7 +112,7 @@ pub async fn fetch_change_overview(db: &DbHandle) -> Value {
                     "pending_approval": pending,
                     "rolled_back": rolled_back,
                     "emergency_count": emergency,
-                    "policy_escapes_90d": 0,
+                    "policy_escapes_90d": policy_escapes,
                     "standard_templates_catalog_count": default_standard_templates().len(),
                 }
             })

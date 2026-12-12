@@ -8,12 +8,184 @@
         || low.includes("role-assignment");
     }
 
-    function workloadHubPriority(rtRaw) {
-      const low = String(rtRaw || "").toLowerCase();
-      if (isPassiveOntologyContainer(low)) return 3;
-      if (/(managedclusters|kubernetes|containerapps|postgresql|sql|cosmos|applicationgateways|apimanagement|frontdoor|loadbalancer|keyvault|secret-store|virtualmachines|vm-scale-set|cache\/redis|redis|storageaccounts|object-storage)/.test(low)) return 0;
-      if (/(virtualnetworks|vnet|networksecuritygroups|nsg|privateendpoint|firewall|containerregistry|managedidentity)/.test(low)) return 1;
+    const ONTO_PRIORITY_TIER4 = new Set([
+      "authorization.role-assignment",
+      "roleassignment",
+      "inventory.delta"
+    ]);
+    const ONTO_PRIORITY_TIER3 = new Set([
+      "disk",
+      "network.interface",
+      "network.public-ip",
+      "network.private-dns-zone-link",
+      "network.private-dns-zone-group",
+      "compute.vm-extension",
+      "compute.vm-run-command",
+      "compute.vm-shutdown-schedule",
+      "compute.image",
+      "compute.gallery-image",
+      "compute.gallery-image-version",
+      "compute.image-gallery"
+    ]);
+    const ONTO_PRIORITY_TIER0 = new Set([
+      "kubernetes-cluster",
+      "kubernetes-node-pool",
+      "compute.vm",
+      "compute.vm-scale-set",
+      "compute.container-app",
+      "compute.container-app-environment",
+      "compute.container-app-job",
+      "compute.function",
+      "app-service-plan",
+      "static-web-app",
+      "workflow.logic-app",
+      "postgresql-server",
+      "object-storage",
+      "event-hub",
+      "event-grid-topic",
+      "container-registry",
+      "ai-project",
+      "llm-endpoint",
+      "llm-model-deployment",
+      "managed-sre-agent",
+      "secret-store",
+      "api-gateway",
+      "network.load-balancer",
+      "network.firewall",
+      "communication-service",
+      "email-service",
+      "email-domain",
+      "microsoft.codesigning/codesigningaccounts"
+    ]);
+    const ONTO_PRIORITY_TIER1 = new Set([
+      "network.vnet",
+      "network.subnet",
+      "network.nsg",
+      "network.firewall-policy",
+      "network.nat-gateway",
+      "network.bastion-host",
+      "network.private-endpoint",
+      "network.route-table",
+      "network.dns-zone",
+      "network.private-dns-zone",
+      "network.registered-domain",
+      "log-workspace",
+      "application-insights",
+      "anomaly-alert-rule",
+      "action-group",
+      "data-collection-rule",
+      "observability.network-monitor"
+    ]);
+
+    function isSubscriptionCenter(centerItem) {
+      if (!centerItem) return false;
+      if (centerItem === true || centerItem.centerIsSubscription === true) return true;
+      const rt = String(centerItem.resource_type || centerItem.object_type || "").trim().toLowerCase();
+      if (rt === "subscription" || rt.endsWith("/subscriptions")) return true;
+      const cid = String(centerItem.id || "").trim().toLowerCase();
+      return cid.startsWith("scope-") && !cid.includes("/");
+    }
+
+    function workloadHubPriority(rtRaw, ctx) {
+      const low = String(rtRaw || "").trim().toLowerCase();
+      if (
+        ONTO_PRIORITY_TIER4.has(low)
+        || low.startsWith("arm.resourcechange.")
+        || low.includes("role-assignment")
+        || low.includes("roleassignment")
+      ) return 4;
+      if (
+        ONTO_PRIORITY_TIER3.has(low)
+        || /(microsoft\.compute\/disks|networkinterfaces|publicipaddresses|virtualnetworklinks|privatednszonegroups|virtualmachines\/extensions)/.test(low)
+      ) return 3;
+      if (
+        isSubscriptionCenter(ctx)
+        && (low === "resource-group" || low === "resourcegroup" || low.endsWith("/resourcegroups"))
+      ) return 0;
+      if (
+        ONTO_PRIORITY_TIER0.has(low)
+        || /(virtualmachines|managedclusters|storageaccounts|keyvault|dbforpostgresql|sql|cosmos|redis|applicationgateways|apimanagement|frontdoor)/.test(low)
+      ) return 0;
+      if (
+        ONTO_PRIORITY_TIER1.has(low)
+        || /(virtualnetworks|subnets|networksecuritygroups|firewallpolicies|natgateways|bastionhosts|privateendpoints|routetables|dnszones|privatednszones|operationalinsights|insights\/components|metricalerts|actiongroups|datacollectionrules)/.test(low)
+      ) return 1;
       return 2;
+    }
+
+    function ontologyLinkPriority(linkTypeRaw, centerIsSub) {
+      const lt = String(linkTypeRaw || "").trim().toLowerCase();
+      if (centerIsSub) {
+        if (lt === "contains") return 0;
+        if (lt === "attached_to") return 1;
+        if (lt === "depends_on") return 2;
+        if (lt === "peered_with") return 3;
+        if (lt === "routes_to") return 4;
+        if (lt === "authorization_targets") return 9;
+        return 5;
+      }
+      if (lt === "attached_to") return 0;
+      if (lt === "depends_on") return 1;
+      if (lt === "peered_with") return 2;
+      if (lt === "routes_to") return 3;
+      if (lt === "contains") return 4;
+      if (lt === "authorization_targets") return 9;
+      return 5;
+    }
+
+    function prioritizeOntologyNeighbors(items, centerItem) {
+      const list = Array.isArray(items) ? items.slice() : [];
+      if (list.length <= 1) return list;
+      const centerIsSub = isSubscriptionCenter(centerItem);
+      const itemLinkPrio = (it) => {
+        const rels = Array.isArray(it?._rels) && it._rels.length
+          ? it._rels
+          : [it?.link_type || it?.rel || ""];
+        return rels.reduce((best, r) => Math.min(best, ontologyLinkPriority(r, centerIsSub)), 99);
+      };
+      const itemName = (it) => String(it?.display_name || it?.name || it?.other || it?.id || "").toLowerCase();
+      return list.sort((a, b) => {
+        const pa = workloadHubPriority(a?.resource_type || a?.object_type || a?.other, centerItem);
+        const pb = workloadHubPriority(b?.resource_type || b?.object_type || b?.other, centerItem);
+        if (pa !== pb) return pa - pb;
+        const la = itemLinkPrio(a);
+        const lb = itemLinkPrio(b);
+        if (la !== lb) return la - lb;
+        return itemName(a).localeCompare(itemName(b));
+      });
+    }
+
+    function selectDiverseTopNeighbors(sortedItems, limit, centerItem) {
+      const list = Array.isArray(sortedItems) ? sortedItems : [];
+      const cap = Math.max(0, Number(limit || 0));
+      if (!cap || list.length <= cap) return list.slice(0, cap || list.length);
+      const pickedIdx = new Set();
+      const seenTypes = new Set();
+      for (let i = 0; i < list.length && pickedIdx.size < cap; i++) {
+        const it = list[i];
+        const rtRaw = it?.resource_type || it?.object_type || it?.other || "";
+        const prio = workloadHubPriority(rtRaw, centerItem);
+        if (prio > 1) continue;
+        const typeKey = String(rtRaw || "unknown").trim().toLowerCase();
+        if (!seenTypes.has(typeKey)) {
+          seenTypes.add(typeKey);
+          pickedIdx.add(i);
+        }
+      }
+      const nameTypeCounts = new Map();
+      const ntKey = (it) => `${String(it?.display_name || it?.name || "").trim().toLowerCase()}|${String(it?.resource_type || it?.object_type || "").trim().toLowerCase()}`;
+      pickedIdx.forEach((idx) => { const k = ntKey(list[idx]); nameTypeCounts.set(k, (nameTypeCounts.get(k) || 0) + 1); });
+      for (let i = 0; i < list.length && pickedIdx.size < cap; i++) {
+        if (pickedIdx.has(i)) continue;
+        const k = ntKey(list[i]);
+        if ((nameTypeCounts.get(k) || 0) >= 2) continue;
+        pickedIdx.add(i);
+        nameTypeCounts.set(k, (nameTypeCounts.get(k) || 0) + 1);
+      }
+      for (let i = 0; i < list.length && pickedIdx.size < cap; i++) {
+        if (!pickedIdx.has(i)) pickedIdx.add(i);
+      }
+      return Array.from(pickedIdx).sort((a, b) => a - b).map((idx) => list[idx]);
     }
 
     function syncOntoInstHubSelector(suggestedHubs, currentCenter) {
@@ -55,9 +227,18 @@
       }
       if (workloads.length) {
         const grp = mkEl("optgroup", { label: isEn ? "Core Workload Hubs" : "핵심 워크로드 허브" });
+        const wlNameCounts = new Map();
         workloads.forEach((h) => {
+          const baseName = String(h.name || shortRefName(h.id));
+          wlNameCounts.set(baseName, (wlNameCounts.get(baseName) || 0) + 1);
+        });
+        workloads.forEach((h) => {
+          const baseName = String(h.name || shortRefName(h.id));
+          const dupTag = (wlNameCounts.get(baseName) || 0) > 1
+            ? ` · ${h.resource_group || String(h.id).slice(-6)}`
+            : "";
           const lk = typeof h.link_count === "number" ? ` · ${h.link_count}` : "";
-          const opt = mkEl("option", { value: String(h.id) }, `${h.name || shortRefName(h.id)} (${h.resource_type_ko || hResourceType(h.resource_type)}${lk})`);
+          const opt = mkEl("option", { value: String(h.id) }, `${baseName}${dupTag} (${h.resource_type_ko || hResourceType(h.resource_type)}${lk})`);
           if (currentCenter && currentCenter.id === h.id) opt.selected = true;
           grp.appendChild(opt);
         });
@@ -252,7 +433,7 @@
         ControlObjective: "통제 목표",
         Rule: "탐지 운영 규칙",
         RuleObjectiveBinding: "규칙-목표 매핑",
-        PolicyArtifact: "정책 아티팩트",
+        PolicyArtifact: "정책 기준 자료",
         BenchmarkValidation: "벤치마크 검증",
         DiagnosticMechanism: "진단 메커니즘",
         SignalType: "관측 신호 유형",
@@ -321,7 +502,7 @@
         Budget: "예산 한도",
         Decision: "운영 의사결정",
         DecisionCase: "의사결정 케이스",
-        EvidenceArtifact: "감사 증거 아티팩트",
+        EvidenceArtifact: "운영 증적 자료",
         EvidenceConflict: "증거 충돌 기록",
         CausalHypothesis: "원인 가설",
         RecoveryPlan: "복구 계획",
@@ -336,7 +517,7 @@
         Signal: "관측 신호",
         Approval: "승인 기록",
         SecurityEvent: "보안 이벤트",
-        PolicyArtifact: "정책 아티팩트",
+        PolicyArtifact: "정책 기준 자료",
         ControlObjective: "통제 목표",
         RuleCandidate: "규칙 후보",
         PostTurnReview: "응답 사후 검토",
@@ -681,12 +862,7 @@
                 cl.label,
                 `중심 포커스 · 유입 ${egoIn.length}건 · 유출 ${egoOut.length}건`,
                 `직접 연결 ${deg}개 (유입 ${egoIn.length} · 유출 ${egoOut.length})`,
-                [
-                  ["원본 ObjectType", nid],
-                  ["클러스터 도메인", cl.label],
-                  ["직접 관계 집계", `유입 ${egoIn.length}건 · 유출 ${egoOut.length}건`],
-                  ["설명", String((pos.get(nid)?.node || {}).description || "표준 운영 온톨로지 중심 개념")]
-                ]
+                [["원본 ObjectType", nid]]
               );
               openKgAside();
               return;
@@ -817,7 +993,7 @@
       }
 
       const sel = pos.get(liveKgSelectedId)?.node || rawNodes[0];
-      const selId = String(sel.id || liveKgSelectedId || "—");
+      const selId = String(sel.id || liveKgSelectedId || "-");
       const selCl = classifySchemaCluster(selId);
       const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
       setT("ontoKgInspName", humanizeSchemaTypeKo(selId));
@@ -825,11 +1001,7 @@
       setT("ontoKgInspComm", `표준 스키마 · ${graphData.object_type_count ?? rawNodes.length}개 개념 유형`);
       setT("ontoKgInspDeg", `${degMap.get(liveKgSelectedId) || 0}개 연결`);
       const kgCard = document.getElementById("ontoKgInspName")?.closest(".insp-card");
-      renderInspectorTechDetails(kgCard, [
-        ["원본 ObjectType", selId],
-        ["클러스터 도메인", selCl.label],
-        ["설명", String(sel.description || "표준 운영 온톨로지 객체 정의")]
-      ], "ontoKgTechDetails");
+      renderInspectorTechDetails(kgCard, [["원본 ObjectType", selId]], "ontoKgTechDetails");
       const relBox = document.getElementById("ontoKgInspRels");
       if (relBox) {
         clearEl(relBox);
@@ -840,7 +1012,15 @@
           if (liveOntologyGraphData) renderLiveOntologySchemaSvg(liveOntologyGraphData);
         });
         relBox.appendChild(jumpSchemaBtn);
-        const rels = (adjMap.get(liveKgSelectedId) || []).slice(0, 12);
+        const rels = prioritizeOntologyNeighbors(
+          (adjMap.get(liveKgSelectedId) || []).map((r) => ({
+            ...r,
+            object_type: r.other,
+            link_type: r.rel,
+            name: humanizeSchemaTypeKo(r.other)
+          })),
+          { id: selId, object_type: selId }
+        ).slice(0, 12);
         if (!rels.length) {
           relBox.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, "직접 연결된 스키마 링크가 없습니다."));
         } else {
@@ -1182,12 +1362,12 @@
       clearEl(tripleWrap);
       const edges = Array.isArray(graphData.edges) ? graphData.edges : [];
       const head = mkEl("div", { className: "semantic-band-head" });
-      head.appendChild(mkEl("span", {}, `5. 시맨틱 의미 관계 트리플 탐색기 (Subject ── 관계 ──▶ Object · ${edges.length}건)`));
-      const inp = mkEl("input", { type: "search", className: "cs-input", placeholder: "객체 또는 관계 검색 (예: 리소스, 정책, 승인)...", "aria-label": "시맨틱 트리플 검색", style: "height:30px;width:240px;font-size:12px" });
+      head.appendChild(mkEl("span", {}, `5. 개념 간 허용 관계 목록 (주어 → 관계 → 대상 · ${edges.length}건)`));
+      const inp = mkEl("input", { type: "search", className: "cs-input", placeholder: "개념 또는 관계 검색 (예: 리소스, 정책, 승인)...", "aria-label": "허용 관계 검색", style: "height:30px;width:240px;font-size:12px" });
       head.appendChild(inp);
       tripleWrap.appendChild(head);
 
-      const list = mkEl("div", { style: "display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:8px;margin-top:8px" });
+      const list = mkEl("div", { style: "display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:8px;margin-top:8px" });
       tripleWrap.appendChild(list);
 
       let ontoSemanticShowAll = false;
@@ -1220,20 +1400,20 @@
           const tripleTitle = `${sKo} · ${rKo} → ${tKo}`;
           const card = mkEl("button", {
             type: "button",
-            className: "gov-sec-card gov-rule-row",
+            className: "gov-sec-card gov-rule-row onto-triple-card",
             "data-no-float-open": "1",
             "data-gnode-name": tripleTitle,
-            "data-gnode-type": `시맨틱 관계 · ${rKo}`,
+            "data-gnode-type": `허용 관계 · ${rKo}`,
             "data-gnode-status": `${sKo} → ${tKo}`,
-            "data-gnode-lineage": `${sId} ── ${rId} ──▶ ${tId}`,
+            "data-gnode-lineage": `${sId} -> ${rId} -> ${tId}`,
             "data-gnode-note": String(e?.description || `${sKo} 개념이 '${rKo}' 관계를 통해 ${tKo} 개념과 연결됩니다.`),
-            style: "text-align:left;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px"
+            title: tripleTitle
           });
           const sSpan = mkEl("span", { style: "display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:12.5px;color:var(--cs-text)" });
           sSpan.appendChild(mkEl("img", { src: safeAssetPath(iconForSchemaType(sId)), width: "16", height: "16", alt: "" }));
-          sSpan.appendChild(document.createTextNode(truncateAsciiEllipsis(sKo, 14)));
-          const rBadge = mkEl("span", { className: "cs-badge tone-neutral", style: "flex-shrink:0" }, `${truncateAsciiEllipsis(rKo, 10)} →`);
-          const tSpan = mkEl("span", { style: "font-weight:600;font-size:12.5px;color:var(--sig-live-text)" }, truncateAsciiEllipsis(tKo, 14));
+          sSpan.appendChild(document.createTextNode(sKo));
+          const rBadge = mkEl("span", { className: "cs-badge tone-neutral", style: "flex-shrink:0" }, `${rKo} →`);
+          const tSpan = mkEl("span", { style: "font-weight:600;font-size:12.5px;color:var(--sig-live-text)" }, tKo);
           card.appendChild(sSpan);
           card.appendChild(rBadge);
           card.appendChild(tSpan);
@@ -1348,11 +1528,8 @@
             hd.appendChild(mkEl("span", { className: "cs-badge tone-live" }, hMode(s.status || "active")));
             hd.appendChild(mkEl("span", { className: "cell-muted" }, hTimestamp(s.completed_at)));
             it.appendChild(hd);
-            it.appendChild(mkEl("strong", null, `인벤토리 스냅샷 (리소스 ${s.resource_count ?? "—"} · 링크 ${s.link_count ?? "—"})`));
-            renderInspectorTechDetails(it, [
-              ["스냅샷 ID", String(s.id || "—")],
-              ["수집 소스", String(s.source || "arg")]
-            ]);
+            it.appendChild(mkEl("strong", null, `인벤토리 스냅샷 (리소스 ${s.resource_count ?? "-"} · 링크 ${s.link_count ?? "-"})`));
+            it.appendChild(mkEl("span", { className: "cell-mono", style: "font-size:12px;color:var(--cs-text-soft)" }, `${String(s.source || "arg")} · ${String(s.id || "-")}`));
             body.appendChild(it);
           });
         }
@@ -1367,12 +1544,7 @@
             hd.appendChild(mkEl("span", { className: "cell-muted" }, hTimestamp(o.observed_at)));
             it.appendChild(hd);
             it.appendChild(mkEl("strong", null, `${shortRefName(o.subject_ref)} (${hResourceType(o.subject_type || "Resource")})`));
-            it.appendChild(mkEl("span", { style: "color:var(--cs-text-soft)" }, hActor(o.source_identity || "fdai.delivery.inventory_delta")));
-            renderInspectorTechDetails(it, [
-              ["원본 대상 경로", String(o.subject_ref || "—")],
-              ["관측 워터마크", `#${o.watermark ?? "—"}`],
-              ["원본 변동 키", String(o.mutation_kind || "—")]
-            ]);
+            it.appendChild(mkEl("span", { style: "color:var(--cs-text-soft)" }, `${hActor(o.source_identity || "fdai.delivery.inventory_delta")} · #${o.watermark ?? "-"}`));
             body.appendChild(it);
           });
         }
@@ -1383,11 +1555,7 @@
           obs.slice(0, 8).forEach((o) => {
             const it = mkEl("div", { className: "lin-tl-item" });
             it.appendChild(mkEl("strong", null, `${hMode(o.mutation_kind || "upsert")} · ${shortRefName(o.subject_ref)}`));
-            it.appendChild(mkEl("span", { style: "color:var(--cs-text-soft)" }, `${hResourceType(o.subject_type)} · ${hTimestamp(o.observed_at)}`));
-            renderInspectorTechDetails(it, [
-              ["관측 ID", String(o.observation_id || "—")],
-              ["워터마크", `#${o.watermark ?? "—"}`]
-            ]);
+            it.appendChild(mkEl("span", { style: "color:var(--cs-text-soft)" }, `${hResourceType(o.subject_type)} · ${hTimestamp(o.observed_at)} · #${o.watermark ?? "-"}`));
             body.appendChild(it);
           });
         }
@@ -1402,12 +1570,7 @@
             hd.appendChild(mkEl("span", { className: "cell-muted" }, hTimestamp(a.created_at)));
             it.appendChild(hd);
             it.appendChild(mkEl("strong", null, hAction(a.action_kind || "audit_event")));
-            it.appendChild(mkEl("span", { style: "color:var(--cs-text-soft)" }, hActor(a.actor || "system")));
-            renderInspectorTechDetails(it, [
-              ["감사 시퀀스", `#${a.seq ?? "—"}`],
-              ["원본 액션 키", String(a.action_kind || "—")],
-              ["원본 행위자", String(a.actor || "—")]
-            ]);
+            it.appendChild(mkEl("span", { style: "color:var(--cs-text-soft)" }, `${hActor(a.actor || "system")} · #${a.seq ?? "-"}`));
             body.appendChild(it);
           });
         }
@@ -1443,7 +1606,7 @@
       allBtn.appendChild(mkEl("img", { src: "/azure-icons/resource-groups.svg", alt: "", "aria-hidden": "true" }));
       const allWrap = mkEl("span", { style: "display:grid;min-width:0" });
       allWrap.appendChild(mkEl("span", { className: "lin-inst-name" }, `전체 ${Number(totalRes ?? items.length).toLocaleString("ko-KR")}개 통합 계통`));
-      allWrap.appendChild(mkEl("span", { className: "lin-inst-sub" }, isSample ? "표본 계통 데이터" : `PostgreSQL 실DB · 링크 ${linkCnt != null ? Number(linkCnt).toLocaleString("ko-KR") : "—"}건`));
+      allWrap.appendChild(mkEl("span", { className: "lin-inst-sub" }, isSample ? "표본 계통 데이터" : `실시간 원장 · 링크 ${linkCnt != null ? Number(linkCnt).toLocaleString("ko-KR") : "-"}건`));
       allBtn.appendChild(allWrap);
       allBtn.appendChild(mkEl("span", { className: "cs-dot", style: "background:var(--sig-live)" }));
       allRow.appendChild(allBtn);
@@ -1452,7 +1615,7 @@
       filtered.slice(0, 60).forEach((it) => {
         const nm = String(it.display_name || it.name || shortRefName(it.id));
         const rt = String(it.resource_type || it.object_type || "Resource");
-        const sub = String(it.subscription || "—");
+        const sub = String(it.subscription || "-");
         const rid = String(it.id || nm);
         const row = mkEl("div", { className: "lin-vrow" });
         const btn = mkEl("button", {
@@ -1560,7 +1723,7 @@
                     ? []
                     : (Array.isArray(syncRes.items) ? syncRes.items.map(toOntoAcItem) : []);
                   if (countEl) {
-                    if (q) { countEl.textContent = `실DB 검색 ${items.length}건`; countEl.hidden = false; }
+                    if (q) { countEl.textContent = `운영 검색 ${items.length}건`; countEl.hidden = false; }
                     else countEl.hidden = true;
                   }
                   return {
@@ -1592,7 +1755,7 @@
               if (seq !== ontoSearchSeq || res?.aborted || !isGovernanceLiveMode()) return [];
               const found = res && res.ok && res.data && res.data.data && Array.isArray(res.data.data.items) ? res.data.data.items : [];
               if (countEl) {
-                if (q) { countEl.textContent = `실DB 검색 ${found.length}건`; countEl.hidden = false; }
+                if (q) { countEl.textContent = `운영 검색 ${found.length}건`; countEl.hidden = false; }
                 else countEl.hidden = true;
               }
               return found.map(toOntoAcItem);
@@ -1745,16 +1908,16 @@
         if (rid === "__all__") {
           liveLineageTargetDetail = null;
           const tot = isGovernanceLiveMode() ? liveOntologyTotalRes : 2213;
-          if (lt) lt.textContent = `전체 ${tot != null ? Number(tot).toLocaleString("ko-KR") : "—"}개 온톨로지 통합 계통`;
-          if (ls) ls.textContent = isGovernanceLiveMode() ? "PostgreSQL 실DB 통합 관측 계통" : "표본 통합 계통";
-          setBadgeEl(lb, "live", isGovernanceLiveMode() ? "PG 실DB" : "Sample", true);
-          setBadgeEl(activeBadge, "live", `전체 ${tot != null ? Number(tot).toLocaleString("ko-KR") : "—"}개 리소스`, true);
+          if (lt) lt.textContent = `전체 ${tot != null ? Number(tot).toLocaleString("ko-KR") : "-"}개 온톨로지 통합 계통`;
+          if (ls) ls.textContent = isGovernanceLiveMode() ? "실시간 통합 관측 계통" : "표본 통합 계통";
+          setBadgeEl(lb, "live", isGovernanceLiveMode() ? "실제 운영 DB" : "Sample", true);
+          setBadgeEl(activeBadge, "live", `전체 ${tot != null ? Number(tot).toLocaleString("ko-KR") : "-"}개 리소스`, true);
           renderLineageInspectorTab();
           return;
         }
         const nm = btn.getAttribute("data-lin-live-name") || rid;
         const rt = btn.getAttribute("data-lin-live-type") || "Resource";
-        const sub = btn.getAttribute("data-lin-live-sub") || "—";
+        const sub = btn.getAttribute("data-lin-live-sub") || "-";
         if (lt) lt.textContent = nm;
         if (ls) ls.textContent = `${hResourceType(rt)} · ${sub}`;
         if (activeGovernancePanelId() === "ontology") selSetItem(`lin:${rid}`);

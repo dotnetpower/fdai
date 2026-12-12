@@ -1,8 +1,9 @@
 //! Pure-Rust PostgreSQL v3 Wire Protocol + TLS + SCRAM-SHA-256 (RFC 5802) + pgvector Adapter.
 pub mod ontology_catalog_pg;
+pub mod retention_pg;
 pub mod temporal_causal_pg;
-use fdai_ports::TransactionalOutboxPort;
 use base64::Engine as _;
+use fdai_ports::TransactionalOutboxPort;
 use ring::{digest, hmac, pbkdf2, rand::SecureRandom as _};
 use rustls::pki_types::ServerName;
 use std::collections::{BTreeSet, HashMap};
@@ -16,9 +17,12 @@ use tokio_rustls::TlsConnector;
 
 const PG_IO_TIMEOUT: Duration = Duration::from_secs(15);
 const PG_POOL_MAX_IDLE_PER_DSN: usize = 24;
+const PG_POOL_MAX_DSN_KEYS: usize = 32;
 const PG_POOL_IDLE_TTL: Duration = Duration::from_secs(60);
 const PG_READ_BUF_CAPACITY: usize = 16 * 1024;
 const PG_MAX_FRAME_BYTES: i32 = 16 * 1024 * 1024;
+const MAX_QUERY_ROWS: usize = 250_000;
+const MAX_QUERY_COLUMNS: usize = 4_096;
 const MAX_ERROR_DRAIN_FRAMES: usize = 64;
 
 struct PooledPgConn {
@@ -32,15 +36,27 @@ fn pg_idle_pool() -> &'static TokioMutex<HashMap<String, Vec<PooledPgConn>>> {
 }
 
 fn pg_pool_key(cfg: &PgConnectionConfig) -> String {
-    format!("{}:{}:{}:{}:{:?}", cfg.host, cfg.port, cfg.user, cfg.database, cfg.ssl_mode)
+    format!(
+        "{}:{}:{}:{}:{:?}",
+        cfg.host, cfg.port, cfg.user, cfg.database, cfg.ssl_mode
+    )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PgSslMode { Disable, Prefer, Require }
+pub enum PgSslMode {
+    Disable,
+    Prefer,
+    Require,
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct PgConnectionConfig {
-    pub host: String, pub port: u16, pub user: String, pub password: String, pub database: String, pub ssl_mode: PgSslMode,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub password: String,
+    pub database: String,
+    pub ssl_mode: PgSslMode,
 }
 
 impl std::fmt::Debug for PgConnectionConfig {
@@ -100,32 +116,52 @@ impl PgConnectionConfig {
             if base == "postgresql" || base == "postgres" {
                 rest
             } else {
-                return Err(String::from("DSN must start with postgres:// or postgresql://"));
+                return Err(String::from(
+                    "DSN must start with postgres:// or postgresql://",
+                ));
             }
         } else {
-            return Err(String::from("DSN must start with postgres:// or postgresql://"));
+            return Err(String::from(
+                "DSN must start with postgres:// or postgresql://",
+            ));
         };
         let (main_part, query_part) = stripped.split_once('?').unwrap_or((stripped, ""));
-        let (auth_part, host_db) = main_part.rsplit_once('@').unwrap_or(("postgres", main_part));
+        let (auth_part, host_db) = main_part
+            .rsplit_once('@')
+            .unwrap_or(("postgres", main_part));
         let (user_raw, password_raw) = auth_part.split_once(':').unwrap_or((auth_part, ""));
         let (host_port, db) = host_db.split_once('/').unwrap_or((host_db, "postgres"));
         let (host, port) = if let Some(rest) = host_port.strip_prefix('[') {
-            let (h, after) = rest.split_once(']').ok_or_else(|| String::from("unclosed IPv6 bracket in postgres DSN"))?;
+            let (h, after) = rest
+                .split_once(']')
+                .ok_or_else(|| String::from("unclosed IPv6 bracket in postgres DSN"))?;
             let p = match after.strip_prefix(':') {
-                Some(ps) => ps.parse::<u16>().map_err(|_| String::from("invalid postgres port"))?,
+                Some(ps) => ps
+                    .parse::<u16>()
+                    .map_err(|_| String::from("invalid postgres port"))?,
                 None => 5432,
             };
             (h.to_string(), p)
         } else if let Some((h, p)) = host_port.rsplit_once(':') {
-            (h.to_string(), p.parse::<u16>().map_err(|_| String::from("invalid postgres port"))?)
+            (
+                h.to_string(),
+                p.parse::<u16>()
+                    .map_err(|_| String::from("invalid postgres port"))?,
+            )
         } else {
             (host_port.to_string(), 5432)
         };
-        if host.is_empty() { return Err(String::from("postgres DSN host must not be empty")); }
+        if host.is_empty() {
+            return Err(String::from("postgres DSN host must not be empty"));
+        }
         let mut ssl_mode = PgSslMode::Prefer;
         for kv in query_part.split('&') {
             if let Some(v) = kv.strip_prefix("sslmode=") {
-                ssl_mode = match v { "disable" => PgSslMode::Disable, "require" | "verify-ca" | "verify-full" => PgSslMode::Require, _ => PgSslMode::Prefer };
+                ssl_mode = match v {
+                    "disable" => PgSslMode::Disable,
+                    "require" | "verify-ca" | "verify-full" => PgSslMode::Require,
+                    _ => PgSslMode::Prefer,
+                };
             }
         }
         Ok(Self {
@@ -157,7 +193,10 @@ impl PgStream {
         Self::Plain(BufReader::with_capacity(PG_READ_BUF_CAPACITY, tcp))
     }
     fn tls(tls: tokio_rustls::client::TlsStream<TcpStream>) -> Self {
-        Self::Tls(Box::new(BufReader::with_capacity(PG_READ_BUF_CAPACITY, tls)))
+        Self::Tls(Box::new(BufReader::with_capacity(
+            PG_READ_BUF_CAPACITY,
+            tls,
+        )))
     }
     async fn write_all(&mut self, buf: &[u8]) -> Result<(), String> {
         tokio::time::timeout(PG_IO_TIMEOUT, async {
@@ -171,8 +210,16 @@ impl PgStream {
     }
     async fn read_exact_unbounded(&mut self, buf: &mut [u8]) -> Result<(), String> {
         match self {
-            Self::Plain(s) => s.read_exact(buf).await.map(|_| ()).map_err(|e| e.to_string()),
-            Self::Tls(s) => s.read_exact(buf).await.map(|_| ()).map_err(|e| e.to_string()),
+            Self::Plain(s) => s
+                .read_exact(buf)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+            Self::Tls(s) => s
+                .read_exact(buf)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
         }
     }
 }
@@ -197,7 +244,12 @@ fn build_tls_connector() -> &'static TlsConnector {
 fn encode_startup_message(user: &str, database: &str) -> Vec<u8> {
     let mut body = Vec::new();
     body.extend_from_slice(&196_608_i32.to_be_bytes());
-    for (k, v) in [("user", user), ("database", database), ("application_name", "fdai-rust"), ("options", "-c statement_timeout=8000 -c lock_timeout=3000")] {
+    for (k, v) in [
+        ("user", user),
+        ("database", database),
+        ("application_name", "fdai-rust"),
+        ("options", "-c statement_timeout=8000 -c lock_timeout=3000"),
+    ] {
         body.extend_from_slice(k.as_bytes());
         body.push(0);
         body.extend_from_slice(v.as_bytes());
@@ -230,30 +282,73 @@ pub fn scram_sha256_client_final(
     let mut salt_b64 = "";
     let mut iters: u32 = 0;
     for part in server_first.split(',') {
-        if let Some(v) = part.strip_prefix("r=") { r_nonce = v; }
-        else if let Some(v) = part.strip_prefix("s=") { salt_b64 = v; }
-        else if let Some(v) = part.strip_prefix("i=") { iters = v.parse::<u32>().map_err(|_| String::from("invalid scram iterations"))?; }
+        if let Some(v) = part.strip_prefix("r=") {
+            r_nonce = v;
+        } else if let Some(v) = part.strip_prefix("s=") {
+            salt_b64 = v;
+        } else if let Some(v) = part.strip_prefix("i=") {
+            iters = v
+                .parse::<u32>()
+                .map_err(|_| String::from("invalid scram iterations"))?;
+        }
     }
-    if client_nonce.is_empty() || !r_nonce.starts_with(client_nonce) || r_nonce.len() <= client_nonce.len() {
-        return Err(String::from("SCRAM server nonce does not extend client_nonce (RFC 5802 §5.1)"));
+    if client_nonce.is_empty()
+        || !r_nonce.starts_with(client_nonce)
+        || r_nonce.len() <= client_nonce.len()
+    {
+        return Err(String::from(
+            "SCRAM server nonce does not extend client_nonce (RFC 5802 §5.1)",
+        ));
     }
     if !(4_096..=600_000).contains(&iters) {
-        return Err(format!("SCRAM PBKDF2 iterations {iters} outside safe 4096..=600000 range"));
+        return Err(format!(
+            "SCRAM PBKDF2 iterations {iters} outside safe 4096..=600000 range"
+        ));
     }
-    let Some(nz_iters) = NonZeroU32::new(iters) else { return Err(String::from("scram iterations must be > 0")); };
-    let salt = base64::engine::general_purpose::STANDARD.decode(salt_b64).map_err(|e| format!("invalid scram salt: {e}"))?;
+    let Some(nz_iters) = NonZeroU32::new(iters) else {
+        return Err(String::from("scram iterations must be > 0"));
+    };
+    let salt = base64::engine::general_purpose::STANDARD
+        .decode(salt_b64)
+        .map_err(|e| format!("invalid scram salt: {e}"))?;
     let mut salted_pw = [0_u8; 32];
-    pbkdf2::derive(pbkdf2::PBKDF2_HMAC_SHA256, nz_iters, &salt, password.as_bytes(), &mut salted_pw);
-    let client_key = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, &salted_pw), b"Client Key");
+    pbkdf2::derive(
+        pbkdf2::PBKDF2_HMAC_SHA256,
+        nz_iters,
+        &salt,
+        password.as_bytes(),
+        &mut salted_pw,
+    );
+    let client_key = hmac::sign(
+        &hmac::Key::new(hmac::HMAC_SHA256, &salted_pw),
+        b"Client Key",
+    );
     let stored_key = digest::digest(&digest::SHA256, client_key.as_ref());
-    let server_key = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, &salted_pw), b"Server Key");
+    let server_key = hmac::sign(
+        &hmac::Key::new(hmac::HMAC_SHA256, &salted_pw),
+        b"Server Key",
+    );
     let client_final_without_proof = format!("c=biws,r={r_nonce}");
     let auth_msg = format!("{client_first_bare},{server_first},{client_final_without_proof}");
-    let client_sig = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, stored_key.as_ref()), auth_msg.as_bytes());
-    let server_sig = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, server_key.as_ref()), auth_msg.as_bytes());
+    let client_sig = hmac::sign(
+        &hmac::Key::new(hmac::HMAC_SHA256, stored_key.as_ref()),
+        auth_msg.as_bytes(),
+    );
+    let server_sig = hmac::sign(
+        &hmac::Key::new(hmac::HMAC_SHA256, server_key.as_ref()),
+        auth_msg.as_bytes(),
+    );
     let mut proof = [0_u8; 32];
-    for (i, slot) in proof.iter_mut().enumerate() { *slot = client_key.as_ref()[i] ^ client_sig.as_ref()[i]; }
-    Ok((format!("{client_final_without_proof},p={}", base64::engine::general_purpose::STANDARD.encode(proof)), server_sig.as_ref().to_vec()))
+    for (i, slot) in proof.iter_mut().enumerate() {
+        *slot = client_key.as_ref()[i] ^ client_sig.as_ref()[i];
+    }
+    Ok((
+        format!(
+            "{client_final_without_proof},p={}",
+            base64::engine::general_purpose::STANDARD.encode(proof)
+        ),
+        server_sig.as_ref().to_vec(),
+    ))
 }
 
 impl PgWireClient {
@@ -282,10 +377,13 @@ impl PgWireClient {
             if reply[0] == b'S' {
                 let server_name = ServerName::try_from(cfg.host.clone())
                     .map_err(|_| String::from("invalid postgres TLS SNI host"))?;
-                let tls = tokio::time::timeout(PG_IO_TIMEOUT, build_tls_connector().connect(server_name, tcp))
-                    .await
-                    .map_err(|_| String::from("postgres TLS handshake timeout"))?
-                    .map_err(|e| format!("postgres TLS handshake failed: {e}"))?;
+                let tls = tokio::time::timeout(
+                    PG_IO_TIMEOUT,
+                    build_tls_connector().connect(server_name, tcp),
+                )
+                .await
+                .map_err(|_| String::from("postgres TLS handshake timeout"))?
+                .map_err(|e| format!("postgres TLS handshake failed: {e}"))?;
                 PgStream::tls(tls)
             } else if cfg.ssl_mode == PgSslMode::Require {
                 return Err(String::from("postgres server refused required SSL/TLS"));
@@ -295,8 +393,13 @@ impl PgWireClient {
         } else {
             PgStream::plain(tcp)
         };
-        stream.write_all(&encode_startup_message(&cfg.user, &cfg.database)).await?;
-        let mut client = Self { stream, tx_status: b'I' };
+        stream
+            .write_all(&encode_startup_message(&cfg.user, &cfg.database))
+            .await?;
+        let mut client = Self {
+            stream,
+            tx_status: b'I',
+        };
         client.complete_handshake(cfg).await?;
         Ok(client)
     }
@@ -347,8 +450,11 @@ impl PgWireClient {
                         }
                         10 => {
                             let mut nonce_raw = [0_u8; 18];
-                            ring::rand::SystemRandom::new().fill(&mut nonce_raw).map_err(|_| String::from("CSPRNG failed for SCRAM nonce"))?;
-                            client_nonce = base64::engine::general_purpose::STANDARD.encode(nonce_raw);
+                            ring::rand::SystemRandom::new()
+                                .fill(&mut nonce_raw)
+                                .map_err(|_| String::from("CSPRNG failed for SCRAM nonce"))?;
+                            client_nonce =
+                                base64::engine::general_purpose::STANDARD.encode(nonce_raw);
                             scram_client_first_bare = format!("n=,r={client_nonce}");
                             let init_msg = format!("n,,{scram_client_first_bare}");
                             let mut p = Vec::new();
@@ -359,17 +465,42 @@ impl PgWireClient {
                         }
                         11 => {
                             let srv = String::from_utf8_lossy(&body[4..]).to_string();
-                            let (final_msg, srv_sig) = scram_sha256_client_final(&cfg.password, &client_nonce, &scram_client_first_bare, &srv)?;
+                            let (final_msg, srv_sig) = scram_sha256_client_final(
+                                &cfg.password,
+                                &client_nonce,
+                                &scram_client_first_bare,
+                                &srv,
+                            )?;
                             expected_server_sig = Some(srv_sig);
-                            self.stream.write_all(&encode_typed_msg(b'p', final_msg.as_bytes())).await?;
+                            self.stream
+                                .write_all(&encode_typed_msg(b'p', final_msg.as_bytes()))
+                                .await?;
                         }
                         12 => {
                             let srv_final = String::from_utf8_lossy(&body[4..]);
-                            let v_b64 = srv_final.split(',').find_map(|p| p.strip_prefix("v=")).ok_or_else(|| String::from("SCRAM server final missing v= signature"))?;
-                            let got_sig = base64::engine::general_purpose::STANDARD.decode(v_b64.trim()).map_err(|_| String::from("invalid SCRAM server signature base64"))?;
-                            let Some(ref exp_sig) = expected_server_sig else { return Err(String::from("unexpected SCRAM final before server-first")); };
-                            if !bool::from(subtle::ConstantTimeEq::ct_eq(exp_sig.as_slice(), got_sig.as_slice())) {
-                                return Err(String::from("SCRAM server signature mismatch (possible MITM)"));
+                            let v_b64 = srv_final
+                                .split(',')
+                                .find_map(|p| p.strip_prefix("v="))
+                                .ok_or_else(|| {
+                                    String::from("SCRAM server final missing v= signature")
+                                })?;
+                            let got_sig = base64::engine::general_purpose::STANDARD
+                                .decode(v_b64.trim())
+                                .map_err(|_| {
+                                    String::from("invalid SCRAM server signature base64")
+                                })?;
+                            let Some(ref exp_sig) = expected_server_sig else {
+                                return Err(String::from(
+                                    "unexpected SCRAM final before server-first",
+                                ));
+                            };
+                            if !bool::from(subtle::ConstantTimeEq::ct_eq(
+                                exp_sig.as_slice(),
+                                got_sig.as_slice(),
+                            )) {
+                                return Err(String::from(
+                                    "SCRAM server signature mismatch (possible MITM)",
+                                ));
                             }
                         }
                         other => return Err(format!("unsupported PGv3 auth code: {other}")),
@@ -377,7 +508,12 @@ impl PgWireClient {
                 }
                 b'S' | b'K' | b'N' => {}
                 b'Z' => return Ok(()),
-                b'E' => return Err(format!("postgres auth error: {}", String::from_utf8_lossy(&body))),
+                b'E' => {
+                    return Err(format!(
+                        "postgres auth error: {}",
+                        String::from_utf8_lossy(&body)
+                    ))
+                }
                 _ => {}
             }
         }
@@ -386,7 +522,9 @@ impl PgWireClient {
     pub async fn simple_query(&mut self, sql: &str) -> Result<PgQueryResult, String> {
         let mut payload = sql.as_bytes().to_vec();
         payload.push(0);
-        self.stream.write_all(&encode_typed_msg(b'Q', &payload)).await?;
+        self.stream
+            .write_all(&encode_typed_msg(b'Q', &payload))
+            .await?;
         tokio::time::timeout(PG_IO_TIMEOUT, self.read_simple_query_response())
             .await
             .map_err(|_| String::from("postgres read timeout"))?
@@ -398,22 +536,56 @@ impl PgWireClient {
             let (tag, body) = self.read_frame().await?;
             match tag {
                 b'T' if body.len() >= 2 => {
-                    let ncols = i16::from_be_bytes([body[0], body[1]]) as usize;
+                    let ncols_i16 = i16::from_be_bytes([body[0], body[1]]);
+                    let Ok(ncols) = usize::try_from(ncols_i16) else {
+                        self.tx_status = b'E';
+                        return Err(format!("invalid negative PGv3 column count: {ncols_i16}"));
+                    };
+                    if ncols > MAX_QUERY_COLUMNS {
+                        self.tx_status = b'E';
+                        return Err(format!(
+                            "postgres column count exceeded limit: {ncols} > {MAX_QUERY_COLUMNS}"
+                        ));
+                    }
                     let mut pos = 2_usize;
                     for _ in 0..ncols {
                         if let Some(nul) = body[pos..].iter().position(|&b| b == 0) {
-                            res.columns.push(String::from_utf8_lossy(&body[pos..pos + nul]).to_string());
+                            res.columns
+                                .push(String::from_utf8_lossy(&body[pos..pos + nul]).to_string());
                             pos = (pos + nul + 1 + 18).min(body.len());
                         }
                     }
                 }
                 b'D' if body.len() >= 2 => {
-                    let ncols = i16::from_be_bytes([body[0], body[1]]) as usize;
+                    if res.rows.len() >= MAX_QUERY_ROWS {
+                        self.tx_status = b'E';
+                        return Err(format!(
+                            "postgres query row limit exceeded (>{MAX_QUERY_ROWS})"
+                        ));
+                    }
+                    let ncols_i16 = i16::from_be_bytes([body[0], body[1]]);
+                    let Ok(ncols) = usize::try_from(ncols_i16) else {
+                        self.tx_status = b'E';
+                        return Err(format!("invalid negative PGv3 data column count: {ncols_i16}"));
+                    };
+                    if ncols > MAX_QUERY_COLUMNS {
+                        self.tx_status = b'E';
+                        return Err(format!(
+                            "postgres data column count exceeded limit: {ncols} > {MAX_QUERY_COLUMNS}"
+                        ));
+                    }
                     let mut pos = 2_usize;
                     let mut row = Vec::with_capacity(ncols);
                     for _ in 0..ncols {
-                        if pos + 4 > body.len() { break; }
-                        let flen = i32::from_be_bytes([body[pos], body[pos + 1], body[pos + 2], body[pos + 3]]);
+                        if pos + 4 > body.len() {
+                            break;
+                        }
+                        let flen = i32::from_be_bytes([
+                            body[pos],
+                            body[pos + 1],
+                            body[pos + 2],
+                            body[pos + 3],
+                        ]);
                         pos += 4;
                         if flen < 0 {
                             row.push(None);
@@ -425,14 +597,19 @@ impl PgWireClient {
                     }
                     res.rows.push(row);
                 }
-                b'C' => res.command_tag = String::from_utf8_lossy(&body).trim_end_matches('\0').to_string(),
+                b'C' => {
+                    res.command_tag = String::from_utf8_lossy(&body)
+                        .trim_end_matches('\0')
+                        .to_string()
+                }
                 b'Z' => {
                     self.tx_status = body.first().copied().unwrap_or(b'E');
                     return Ok(res);
                 }
                 b'E' => {
                     // Drain up to MAX_ERROR_DRAIN_FRAMES until ReadyForQuery so connection state is known.
-                    let err_msg = format!("postgres query error: {}", String::from_utf8_lossy(&body));
+                    let err_msg =
+                        format!("postgres query error: {}", String::from_utf8_lossy(&body));
                     self.tx_status = b'E';
                     let mut drained = 0_usize;
                     while drained < MAX_ERROR_DRAIN_FRAMES {
@@ -455,13 +632,22 @@ impl PgWireClient {
 
     async fn pop_pooled(key: &str) -> Option<Self> {
         let mut guard = pg_idle_pool().lock().await;
-        let list = guard.get_mut(key)?;
-        while let Some(entry) = list.pop() {
-            if entry.returned_at.elapsed() < PG_POOL_IDLE_TTL {
-                return Some(entry.client);
+        let found = if let Some(list) = guard.get_mut(key) {
+            let mut hit = None;
+            while let Some(entry) = list.pop() {
+                if entry.returned_at.elapsed() < PG_POOL_IDLE_TTL {
+                    hit = Some(entry.client);
+                    break;
+                }
             }
+            hit
+        } else {
+            None
+        };
+        if guard.get(key).is_some_and(Vec::is_empty) {
+            guard.remove(key);
         }
-        None
+        found
     }
 
     async fn return_pooled(key: String, client: Self) {
@@ -470,14 +656,36 @@ impl PgWireClient {
             return;
         }
         let mut guard = pg_idle_pool().lock().await;
+        if !guard.contains_key(&key) && guard.len() >= PG_POOL_MAX_DSN_KEYS {
+            for list in guard.values_mut() {
+                list.retain(|e| e.returned_at.elapsed() < PG_POOL_IDLE_TTL);
+            }
+            guard.retain(|_, list| !list.is_empty());
+            if guard.len() >= PG_POOL_MAX_DSN_KEYS {
+                drop(guard);
+                let _ = client.terminate().await;
+                return;
+            }
+        }
         let list = guard.entry(key).or_default();
         list.retain(|e| e.returned_at.elapsed() < PG_POOL_IDLE_TTL);
         if list.len() < PG_POOL_MAX_IDLE_PER_DSN {
-            list.push(PooledPgConn { client, returned_at: Instant::now() });
+            list.push(PooledPgConn {
+                client,
+                returned_at: Instant::now(),
+            });
         } else {
             drop(guard);
             let _ = client.terminate().await;
         }
+    }
+
+    fn is_non_retryable_limit_or_protocol_error(err: &str) -> bool {
+        err.starts_with("postgres query row limit exceeded")
+            || err.starts_with("postgres column count exceeded")
+            || err.starts_with("postgres data column count exceeded")
+            || err.starts_with("invalid negative PGv3")
+            || err.starts_with("invalid PGv3 frame length")
     }
 
     pub async fn query_once(cfg: &PgConnectionConfig, sql: &str) -> Result<PgQueryResult, String> {
@@ -491,6 +699,11 @@ impl PgWireClient {
                 Err(err) if err.starts_with("postgres query error:") => {
                     // SQL-level error (not transport error): return clean idle conn if still idle and propagate error.
                     Self::return_pooled(key, pooled).await;
+                    return Err(err);
+                }
+                Err(err) if Self::is_non_retryable_limit_or_protocol_error(&err) => {
+                    // Row/column cap or protocol violation desynchronizes the stream: drop conn and do NOT retry.
+                    let _ = pooled.terminate().await;
                     return Err(err);
                 }
                 Err(_) => {
@@ -514,7 +727,11 @@ impl PgWireClient {
     }
 }
 
-pub fn build_pgvector_cosine_query(table: &str, embedding: &[f32], limit: usize) -> Result<String, &'static str> {
+pub fn build_pgvector_cosine_query(
+    table: &str,
+    embedding: &[f32],
+    limit: usize,
+) -> Result<String, &'static str> {
     let safe_table: String = table
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
@@ -525,7 +742,11 @@ pub fn build_pgvector_cosine_query(table: &str, embedding: &[f32], limit: usize)
     if embedding.is_empty() || embedding.len() > 4096 || embedding.iter().any(|v| !v.is_finite()) {
         return Err("embedding vector must be non-empty, <= 4096 dims, and finite");
     }
-    let vec_lit = embedding.iter().map(|v| format!("{v:.6}")).collect::<Vec<_>>().join(",");
+    let vec_lit = embedding
+        .iter()
+        .map(|v| format!("{v:.6}"))
+        .collect::<Vec<_>>()
+        .join(",");
     Ok(format!(
         "SELECT id, 1 - (embedding <=> '[{vec_lit}]'::vector) AS cosine_sim FROM {safe_table} ORDER BY embedding <=> '[{vec_lit}]'::vector LIMIT {}",
         limit.clamp(1, 500)
@@ -566,13 +787,25 @@ mod tests {
 
     #[test]
     fn scram_and_pgvector_reject_invalid_inputs() {
-        assert!(scram_sha256_client_final("pw", "cnonce", "n=,r=cnonce", "r=wrong,s=AAAA,i=4096").is_err());
-        assert!(scram_sha256_client_final("pw", "cnonce", "n=,r=cnonce", "r=cnoncesrv,s=AAAA,i=10").is_err());
+        assert!(
+            scram_sha256_client_final("pw", "cnonce", "n=,r=cnonce", "r=wrong,s=AAAA,i=4096")
+                .is_err()
+        );
+        assert!(scram_sha256_client_final(
+            "pw",
+            "cnonce",
+            "n=,r=cnonce",
+            "r=cnoncesrv,s=AAAA,i=10"
+        )
+        .is_err());
         assert!(build_pgvector_cosine_query("bad;drop", &[0.1], 5).is_err());
         assert!(build_pgvector_cosine_query("docs", &[], 5).is_err());
         assert!(build_pgvector_cosine_query("docs", &[0.1, 0.2], 5).is_ok());
-        assert!(PgConnectionConfig::from_dsn("postgres://u:p@[::1]:5432/db?sslmode=disable").is_ok());
-        let psy = PgConnectionConfig::from_dsn("postgresql+psycopg://u:s%40cret@127.0.0.1:5432/fdai");
+        assert!(
+            PgConnectionConfig::from_dsn("postgres://u:p@[::1]:5432/db?sslmode=disable").is_ok()
+        );
+        let psy =
+            PgConnectionConfig::from_dsn("postgresql+psycopg://u:s%40cret@127.0.0.1:5432/fdai");
         assert!(psy.is_ok());
         if let Ok(cfg) = psy {
             assert_eq!(cfg.password, "s@cret");
@@ -585,16 +818,22 @@ mod tests {
 
     #[tokio::test]
     async fn pg_wire_client_roundtrips_real_tcp_simple_query() -> Result<(), String> {
-        let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         let srv = tokio::spawn(async move {
             if let Ok((mut s, _)) = listener.accept().await {
                 let mut hdr = [0_u8; 4];
-                if s.read_exact(&mut hdr).await.is_err() { return; }
+                if s.read_exact(&mut hdr).await.is_err() {
+                    return;
+                }
                 let len = i32::from_be_bytes(hdr) as usize;
                 let mut body = vec![0_u8; len.saturating_sub(4)];
                 let _ = s.read_exact(&mut body).await;
-                let _ = s.write_all(&encode_typed_msg(b'R', &0_i32.to_be_bytes())).await;
+                let _ = s
+                    .write_all(&encode_typed_msg(b'R', &0_i32.to_be_bytes()))
+                    .await;
                 let _ = s.write_all(&encode_typed_msg(b'Z', b"I")).await;
                 let mut qtag = [0_u8; 5];
                 if s.read_exact(&mut qtag).await.is_ok() && qtag[0] == b'Q' {
@@ -614,7 +853,9 @@ mod tests {
                 }
             }
         });
-        let cfg = PgConnectionConfig::from_dsn(&format!("postgres://app:secret@127.0.0.1:{port}/fdai?sslmode=disable"))?;
+        let cfg = PgConnectionConfig::from_dsn(&format!(
+            "postgres://app:secret@127.0.0.1:{port}/fdai?sslmode=disable"
+        ))?;
         let mut client = PgWireClient::connect(&cfg).await?;
         let res = client.simple_query("SELECT 1 AS ok").await?;
         assert_eq!(res.columns, vec![String::from("ok")]);

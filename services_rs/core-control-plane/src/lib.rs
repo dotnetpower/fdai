@@ -1,19 +1,27 @@
 pub mod aks_outbound_connector;
+pub mod aks_persistence;
 pub mod ai_mcp_and_rule_evolution;
 pub mod autonomous_proof_governance;
 pub mod azure_hot_causal_agent_orchestrator;
 pub mod azure_inventory_observer;
 pub mod azure_log_observer;
+pub mod azure_log_observer_telemetry;
+pub mod observation_campaign_collectors;
 pub mod catalog_materializer;
 pub mod llm_budget_lease;
 pub mod ontology_catalog_sync;
+pub mod operational_alert_dispatcher;
 pub mod pantheon_control_loop;
+pub mod realtime_event_ingress;
 pub mod pantheon_deliberation;
 pub mod pg_direct_access_guard;
 pub mod subscription_shield_collector;
 pub mod subscription_shield_gateway;
+pub mod telemetry_concept_map;
 pub mod telemetry_gateway;
 pub mod telemetry_series_collector;
+pub mod temporal_causal_hypothesis_links;
+pub mod temporal_causal_worker;
 pub mod threat_intel_feed;
 pub mod telemetry_wave23_extensions;
 pub mod migrated;
@@ -120,8 +128,23 @@ pub fn build_service_axum_routes_with_deliberation(
         .merge(azure_log_observer::build_log_observer_routes(
             log_observer_state,
         ))
-        .merge(pg_direct_access_guard::build_pg_direct_access_routes(
-            pg_guard_state,
+        .merge({
+            let ext_state = observation_campaign_collectors::ObservationCampaignCollectorsState::from_env();
+            ext_state.spawn_background_loop();
+            observation_campaign_collectors::build_extended_collectors_routes(ext_state)
+        })
+        .merge({
+            pg_guard_state.spawn_background_status_sync();
+            pg_direct_access_guard::build_pg_direct_access_routes(pg_guard_state)
+        })
+        .merge({
+            let causal_worker = temporal_causal_worker::TemporalCausalWorkerState::from_env();
+            causal_worker.spawn_background_loop();
+            temporal_causal_worker::build_temporal_causal_worker_routes(causal_worker)
+        })
+        .merge(operational_alert_dispatcher::build_operational_alert_routes())
+        .merge(realtime_event_ingress::build_realtime_ingress_routes(
+            realtime_event_ingress::RealtimeIngressState::from_env(Some(pantheon_state.relay_sender())),
         ))
         .merge(pantheon_control_loop::build_pantheon_control_loop_routes(
             pantheon_state,

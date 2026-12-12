@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) async fn api_overview_cost_governance(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -15,7 +14,9 @@ pub(super) async fn api_overview_cost_governance(
     let surface_path = format!("/cost-governance/{upstream_surface}");
 
     let (availability, surface_out, finops) = tokio::join!(
-        state.upstream.get_json("/cost-governance/availability", auth),
+        state
+            .upstream
+            .get_json("/cost-governance/availability", auth),
         state.upstream.get_json(&surface_path, auth),
         state.upstream.get_json("/finops", auth),
     );
@@ -28,8 +29,7 @@ pub(super) async fn api_overview_cost_governance(
 
     if !sources.iter().any(|(_, o)| is_measured(o)) {
         if should_fallback_to_db(&state, &sources) {
-            let db_val =
-                overview_repo::fetch_cost_governance(&state.db, ui_surface, &budget).await;
+            let db_val = overview_repo::fetch_cost_governance(&state.db, ui_surface, &budget).await;
             let uncollected: &[&str] = if db_val
                 .pointer("/data/collector_available")
                 .and_then(Value::as_bool)

@@ -28,9 +28,9 @@
         AUDIT_RECORDS = [];
         auditState.selectedSeq = null;
         setAuditDrawerOpen(false);
-        applyAuditKpiCard("evAuditKpiAll", "미측정", rTxt, "전체 감사 기록 (미측정)", "not-measured", "실시간 운영 이력에 연결할 수 없어 미측정으로 표시합니다. (0 대체 금지)");
-        applyAuditKpiCard("evAuditKpiApproval", "미측정", "미측정 (0 대체 금지)", "담당자 승인 · 정책 차단 (미측정)", "not-measured", rTxt);
-        applyAuditKpiCard("evAuditKpiAction", "미측정", "미측정 (0 대체 금지)", "실행 완료 · 롤백 복구 (미측정)", "not-measured", rTxt);
+        applyAuditKpiCard("evAuditKpiAll", "미측정", rTxt, "전체 감사 기록 (미측정)", "not-measured", "실시간 운영 이력에 연결할 수 없어 미측정으로 표시합니다.");
+        applyAuditKpiCard("evAuditKpiApproval", "미측정", "미측정", "담당자 승인 · 정책 차단 (미측정)", "not-measured", rTxt);
+        applyAuditKpiCard("evAuditKpiAction", "미측정", "미측정", "실행 완료 · 롤백 복구 (미측정)", "not-measured", rTxt);
         applyAuditKpiCard("evAuditKpiIntegrity", "미측정", "원장 무결성 확인 불가", "원장 무결성 (미측정)", "not-measured", rTxt);
         renderAuditRatioBar(null, false);
         setSelectOptions(document.getElementById("evAuditAgent"), [{ value: "all", label: "주체: 전체" }], "all");
@@ -140,8 +140,8 @@
       setSelectOptions(document.getElementById("evTraceSelector"), SAMPLE_TRACE_OPTIONS, "corr-8a91f");
       var tc = document.getElementById("evTraceStatCount");
       if (tc) tc.textContent = "12,840개";
-      setPillDrawerAttrs("evTraceStatCount", "최근 24시간 · Saga 원장 기준 (Sample)", "전체 추적 구간|12,840개;상관 ID 연결률|100%;누락 링크|0건");
-      setPillDrawerAttrs("evTraceStatDuration", "실시간 워터폴 측정 (Sample)", "현재 선택 추적|corr-8a91f;총 소요 시간|4.8초;목표 기준|5.0초 이내");
+      setPillDrawerAttrs("evTraceStatCount", "최근 24시간 · 운영 이력 기준 (Sample)", "전체 추적 사건|12,840개;사건 추적 연결률|100%;누락 링크|0건");
+      setPillDrawerAttrs("evTraceStatDuration", "단계별 소요 시간 집계 (Sample)", "현재 선택 추적|corr-8a91f;총 소요 시간|4.8초;목표 기준|5.0초 이내");
       setPillDrawerAttrs("evTraceStatComplete", "입력 → 규칙 → 온톨로지 → 판정 → 감사 (Sample)", "계통 단절|0건;출처 신선도|12초 이내;결정론적 처리|T0/T1 우선");
 
       rcaState = { caseId: "rca-441", selectedId: "root", showExcluded: true };
@@ -153,7 +153,7 @@
       if (rcaRate) rcaRate.textContent = "92.8%";
       if (rcaTime) rcaTime.textContent = "42초";
       setPillDrawerAttrs("evRcaStatDone", "최근 7일 · Mimir 인과 그래프 (Sample · 표본 2건 로드)", "완료된 분석|14건 (표본 2건 로드);근거 확정|13건;근거 부족 보류|1건");
-      setPillDrawerAttrs("evRcaStatRate", "헌법 제3조 상관≠인과 준수 (Sample)", "근거 충족률|92.8%;원인 제외 분리|100%;미측정 신뢰도|0 대체 금지");
+      setPillDrawerAttrs("evRcaStatRate", "상관·인과 분리 검증 (Sample)", "근거 충족률|92.8%;원인 제외 분리|100%;판단 보류|1건");
       setPillDrawerAttrs("evRcaStatTime", "토폴로지·시계열 상관 탐색 (Sample)", "평균 분석 시간|42초;목표|60초 이내;주 분석 에이전트|Mimir · Muninn");
 
       beState.selectedId = "art-2026-901";
@@ -291,7 +291,7 @@
       var statusClean = (item.status_ko === "원장 기록 완료") ? "기록됨" : (item.status_ko || "기록됨");
       return {
         seq: seq,
-        dateGroup: datePart + " (실측 원장 · 로컬 시각)",
+        dateGroup: datePart + " (운영 DB)",
         action: item.action_kind || "audit.record",
         actionLabel: actionLabel,
         actionType: actionType,
@@ -362,7 +362,7 @@
       applyAuditKpiCard(
         "evAuditKpiAll",
         fmtNum(total) + "건",
-        winLabel + " 실 DB " + AUDIT_RECORDS.length + "건 로드 · 클릭하여 전체 보기",
+        winLabel + " 운영 이력 " + AUDIT_RECORDS.length + "건 로드 · 클릭하여 전체 보기",
         "전체 감사 기록 (" + winLabel + " 실측 원장)",
         fmtNum(total) + "건",
         "PostgreSQL 운영 이력 실측 집계 (" + winLabel + " " + fmtNum(total) + "건). 클릭하면 전체 보기로 전환합니다."
@@ -370,7 +370,7 @@
       applyAuditKpiCard(
         "evAuditKpiApproval",
         approval === null ? "미측정" : (fmtNum(approval) + "건"),
-        approval === null ? "미측정 (0 대체 금지)" : "승인 요청 · 위험 게이트 실측 집계",
+        approval === null ? "미측정" : "승인 요청 · 위험 게이트 실측 집계",
         "담당자 승인 · 정책 차단 (실측)",
         approval === null ? "미측정" : (fmtNum(approval) + "건"),
         "PostgreSQL 운영 이력에서 집계된 담당자 승인 요청 및 위험 정책 평가 기록입니다."
@@ -378,7 +378,7 @@
       applyAuditKpiCard(
         "evAuditKpiAction",
         action === null ? "미측정" : (fmtNum(action) + "건 실행"),
-        action === null ? "미측정 (0 대체 금지)" : (action === 0 ? "감시 전용 기준 · 자동 변경 0건" : "실측 실행 · 독립 효과 검증 연동"),
+        action === null ? "미측정" : (action === 0 ? "감시 전용 기준 · 자동 변경 0건" : "실측 실행 · 독립 효과 검증 연동"),
         "실행 완료 · 롤백 복구 (실측)",
         action === null ? "미측정" : (fmtNum(action) + "건"),
         action === null ? "실행 집계 미제공 (0으로 대체하지 않음)." : (action === 0 ? "현재 선택 범위에서 기록된 상태 변경 실행이 0건입니다." : "운영 원장에 기록된 실행 및 복구 건수입니다.")
@@ -388,7 +388,7 @@
         : (verified ? ("검증됨 · 결손 0건") : ("경고 · 결손 " + gaps + "건"));
       var intSub = intStatus === "not-measured" || gaps === null
         ? "무결성 검사 미수행 (0으로 대체하지 않음)"
-        : ("검증 시각 " + lastAuditVerifiedAt + " (KST) · 결손 " + gaps + "건");
+        : ("점검 시각 " + (String(lastAuditVerifiedAt || "").includes("KST") ? lastAuditVerifiedAt : (lastAuditVerifiedAt + " KST")) + " · 결손 " + gaps + "건");
       applyAuditKpiCard(
         "evAuditKpiIntegrity",
         intLabel,
@@ -740,51 +740,70 @@
         setSelectOptions(sel, opts, cid);
       }
 
-      function formatTraceOffsetKo(sec) {
-        var s = Math.max(0, Math.round(Number(sec || 0)));
-        if (s === 0) return "시작";
-        if (s < 60) return "+" + s + "초";
-        var m = Math.floor(s / 60);
-        var rem = s % 60;
-        if (m < 60) return rem > 0 ? ("+" + m + "분 " + rem + "초") : ("+" + m + "분");
+      function formatTraceDurationKo(ms) {
+        var n = Math.max(0, Math.round(Number(ms || 0)));
+        if (n < 1000) return n + "ms";
+        if (n < 60000) {
+          var sec = n / 1000;
+          return (sec % 1 === 0 ? String(sec) : sec.toFixed(1)) + "초";
+        }
+        var totalS = Math.round(n / 1000);
+        var m = Math.floor(totalS / 60);
+        var remS = totalS % 60;
+        if (m < 60) return remS > 0 ? (m + "분 " + remS + "초") : (m + "분");
         var h = Math.floor(m / 60);
         var rm = m % 60;
-        return rm > 0 ? ("+" + h + "시간 " + rm + "분") : ("+" + h + "시간");
+        return rm > 0 ? (h + "시간 " + rm + "분") : (h + "시간");
+      }
+      function formatTraceOffsetMsKo(ms) {
+        var n = Math.max(0, Math.round(Number(ms || 0)));
+        if (n === 0) return "시작";
+        return "+" + formatTraceDurationKo(n);
+      }
+      function spanEpochMsOf(sp, fallbackIdx) {
+        if (typeof sp.epoch_ms === "number" && Number.isFinite(sp.epoch_ms) && sp.epoch_ms > 0) {
+          return sp.epoch_ms;
+        }
+        var dt = parseIsoDateSafe(pickEventTimestamp(sp));
+        if (dt && Number.isFinite(dt.getTime())) return dt.getTime();
+        if (typeof sp.epoch_s === "number" && Number.isFinite(sp.epoch_s) && sp.epoch_s > 0) {
+          return sp.epoch_s * 1000;
+        }
+        return fallbackIdx * 1000;
       }
 
-      var minEpoch = spans.length ? Math.min.apply(null, spans.map(function (s) { return Number(s.epoch_s || 0); })) : 0;
-      var maxEpoch = spans.length ? Math.max.apply(null, spans.map(function (s) { return Number(s.epoch_s || 0); })) : 0;
-      var totalSec = Math.max(0, maxEpoch - minEpoch);
-      var durLabel = spans.length === 0 ? "-" : (totalSec >= 60 ? (Math.floor(totalSec / 60) + "분" + (totalSec % 60 > 0 ? (" " + (totalSec % 60) + "초") : "")) : (totalSec > 0 ? (totalSec + "초") : "< 1초"));
+      var spanEpochsMs = spans.map(function (s, i) { return spanEpochMsOf(s, i); });
+      var minEpochMs = spanEpochsMs.length ? Math.min.apply(null, spanEpochsMs) : 0;
+      var maxEpochMs = spanEpochsMs.length ? Math.max.apply(null, spanEpochsMs) : 0;
+      var totalMs = Math.max(0, maxEpochMs - minEpochMs);
+      var durLabel = spans.length === 0 ? "-" : (totalMs > 0 ? formatTraceDurationKo(totalMs) : "1ms 미만");
 
       var mappedSpans = spans.map(function (sp, idx) {
-        var ep = Number(sp.epoch_s || minEpoch);
-        var rel = Math.max(0, ep - minEpoch);
-        var rawDurMs = Number(
+        var epMs = spanEpochsMs[idx];
+        var relMs = Math.max(0, epMs - minEpochMs);
+        var explicitDurMs = Number(
           sp.duration_ms != null ? sp.duration_ms
             : (sp.latency_ms != null ? sp.latency_ms
               : (sp.elapsed_ms != null ? sp.elapsed_ms
                 : (sp.entry && sp.entry.duration_ms != null ? sp.entry.duration_ms : NaN)))
         );
-        if (!Number.isFinite(rawDurMs) && idx > 0) {
-          var prevD = parseIsoDateSafe(pickEventTimestamp(spans[idx - 1]));
-          var curD = parseIsoDateSafe(pickEventTimestamp(sp));
-          if (prevD && curD) {
-            var deltaMs = curD.getTime() - prevD.getTime();
-            if (Number.isFinite(deltaMs) && deltaMs >= 0 && deltaMs <= 86400000) {
-              rawDurMs = deltaMs;
-            }
+        var isMeasuredDur = Number.isFinite(explicitDurMs) && explicitDurMs >= 0;
+        var rawDurMs = explicitDurMs;
+        if (!isMeasuredDur && idx > 0) {
+          var deltaMs = epMs - spanEpochsMs[idx - 1];
+          if (Number.isFinite(deltaMs) && deltaMs >= 0 && deltaMs <= 86400000) {
+            rawDurMs = deltaMs;
           }
         }
         var durationMs = (Number.isFinite(rawDurMs) && rawDurMs >= 0) ? Math.round(rawDurMs) : null;
-        var latencyLabel = durationMs !== null ? safeFormatDurationMs(durationMs) : "";
+        var latencyLabel = durationMs !== null ? formatTraceDurationKo(durationMs) : "";
         var leftPct = spans.length === 1
           ? 6
-          : (totalSec > 0 ? Math.min(76, Math.round((rel / totalSec) * 74)) : Math.min(74, idx * Math.floor(74 / Math.max(1, spans.length))));
+          : (totalMs > 0 ? Math.min(76, Math.round((relMs / totalMs) * 74)) : Math.min(74, idx * Math.floor(74 / Math.max(1, spans.length))));
         var widthPct = spans.length === 1
           ? 28
-          : (durationMs !== null && totalSec > 0
-            ? Math.max(6, Math.min(34, Math.round((durationMs / (totalSec * 1000)) * 74)))
+          : (durationMs !== null && totalMs > 0
+            ? Math.max(6, Math.min(34, Math.round((durationMs / totalMs) * 74)))
             : Math.max(10, Math.min(24, Math.floor(82 / Math.max(1, spans.length)))));
         var stageKey = sp.lifecycle_stage || (function () {
           var kd = String(sp.kind || "").toLowerCase();
@@ -832,11 +851,13 @@
           left: leftPct,
           width: widthPct,
           color: toneColor,
-          offset: formatTraceOffsetKo(rel),
+          offset: formatTraceOffsetMsKo(relMs),
           durationMs: durationMs,
+          durationMeasured: isMeasuredDur,
           latencyLabel: latencyLabel,
           dur: latencyLabel || stepLabelKo || "즉시 기록",
           tier: (sp.mode_label_ko || "감시 전용") + " · " + decisionTier + " · " + sourceKo,
+          sourceLabel: sourceKo,
           status: sp.status || "기록 완료",
           lineageKey: stageKey,
           body: cleanBody,
@@ -850,7 +871,7 @@
         if (dlRawTrace) {
           setPanelDeepLinkNotice("trace", {
             tone: "human",
-            text: "요청한 실행 추적 항목(" + parseDeepLinkItem("trace", dlRawTrace) + ")을 현재 원장 범위에서 찾을 수 없습니다.",
+            text: "요청한 실행 추적 항목(" + parseDeepLinkItem("trace", dlRawTrace) + ")을 현재 조회된 운영 이력 범위에서 찾을 수 없습니다.",
             actionLabel: "최근 목록으로 복귀",
             onAction: function () {
               if (lookupReset) lookupReset.click();
@@ -886,18 +907,18 @@
       var wfTicks;
       if (spans.length === 0) {
         wfTicks = ["-"];
-      } else if (totalSec > 0) {
+      } else if (totalMs > 0) {
         wfTicks = [
           "시작",
-          formatTraceOffsetKo(Math.round(totalSec * 0.25)),
-          formatTraceOffsetKo(Math.round(totalSec * 0.5)),
-          formatTraceOffsetKo(Math.round(totalSec * 0.75)),
-          formatTraceOffsetKo(totalSec)
+          formatTraceOffsetMsKo(Math.round(totalMs * 0.25)),
+          formatTraceOffsetMsKo(Math.round(totalMs * 0.5)),
+          formatTraceOffsetMsKo(Math.round(totalMs * 0.75)),
+          formatTraceOffsetMsKo(totalMs)
         ];
       } else if (spans.length === 1) {
-        wfTicks = ["시작", "단일 기록 (< 1초)", "완료"];
+        wfTicks = ["시작", "단일 기록", "완료"];
       } else {
-        wfTicks = ["시작", "단계 1", "단계 " + Math.ceil(spans.length / 2), "단계 " + spans.length, "완료 (< 1초)"];
+        wfTicks = ["시작", "단계 1", "단계 " + Math.ceil(spans.length / 2), "단계 " + spans.length, "완료"];
       }
 
       var trIntStatus = (d.audit_integrity && d.audit_integrity.status) || "not-measured";
@@ -912,16 +933,16 @@
             { key: "approval", step: "3. 담당자 승인", state: hasWait ? "승인 대기" : (hasStage("approval") ? "승인 기록" : "해당 없음 (감시 전용)"), current: hasWait && !hasDone },
             { key: "execute", step: "4. 안전 실행", state: hasStage("execute") ? "실행 기록됨" : "해당 없음 (감시 전용)", current: false },
             { key: "verify", step: "5. 독립 효과 검증", state: hasStage("verify") ? "검증 완료" : "미수행", current: false },
-            { key: "audit", step: "6. 운영 이력 봉인", state: trIntStatus === "verified" ? "봉인 완료" : "기록됨", current: !hasWait && spans.length > 0 }
+            { key: "audit", step: "6. 운영 이력 기록", state: trIntStatus === "verified" ? "검증 완료" : "기록됨", current: false }
           ];
       var stageCountOf = function (key) {
         return mappedSpans.filter(function (s) { return s.lineageKey === key; }).length;
       };
       TRACES[cid] = {
-        title: firstKindKo + " · 실행 추적 워터폴 (" + spans.length + "개 단계 · " + durLabel + ")",
+        title: firstKindKo + " · 단계별 실행 타임라인 (" + spans.length + "개 단계 · " + durLabel + ")",
         duration: durLabel,
         complete: trIntStatus === "verified" ? "정상 검증됨 (누락 0건)" : (trIntStatus === "not-measured" ? "미측정" : "무결성 확인 필요"),
-        badge: "실시간 연결 · " + spans.length + "개 단계",
+        badge: "실제 운영 데이터 · " + spans.length + "개 단계",
         badgeTone: spans.length > 0 ? "live" : "neutral",
         target: traceTargetDisplay,
         targetRef: data.target_resource_ref || cid,
@@ -931,19 +952,26 @@
         lifecycle: honestLifecycle,
         spans: mappedSpans,
         lineage: [
-          { key: "observe", stage: "1단계 감지·관측", title: "사건 감지 및 상태 관측 (Heimdall · Odin)", meta: "관측·시작 기록 " + stageCountOf("observe") + "건 · 상관관계와 인과관계를 구분해 수집합니다." },
-          { key: "policy", stage: "2단계 정책·위험 평가", title: "규칙 기반 정책 및 위험도 판정 (Forseti · Mimir)", meta: stageCountOf("policy") > 0 ? ("정책·위험 평가 기록 " + stageCountOf("policy") + "건이 규칙 기반(T0/T1)으로 평가되었습니다.") : "이 사건에는 별도 정책 위반 판정 단계가 기록되지 않았습니다." },
-          { key: "approval", stage: "3단계 담당자 승인 경계", title: "명시적 승인 확인 (Var · 미응답 시 실행 없음)", meta: stageCountOf("approval") > 0 ? ("승인 절차 기록 " + stageCountOf("approval") + "건 · 승인자와 실행자 신원을 분리합니다.") : "감시 전용 또는 상태 변경이 없어 승인 요청이 발생하지 않았습니다." },
-          { key: "execute", stage: "4~5단계 실행·독립 검증", title: "안전 실행 및 독립 효과 검증 (Thor · Vidar)", meta: (stageCountOf("execute") + stageCountOf("verify")) > 0 ? ("실행 " + stageCountOf("execute") + "건 · 독립 검증 " + stageCountOf("verify") + "건 (실행 성공과 효과 검증을 분리)") : "실제 리소스 변경 실행 없음 (조회·감시 전용 안전 경계 유지)" },
-          { key: "audit", stage: "6단계 운영 이력 봉인", title: "변경 불가 운영 이력 기록 (Saga)", meta: "기록 무결성: " + (trIntStatus === "verified" ? "정상 검증됨 (누락 0건)" : (trIntStatus === "not-measured" ? "미측정" : "무결성 점검 필요")) }
+          { key: "observe", stage: "1단계 감지·관측", title: "사건 감지 및 상태 관측 (Heimdall · Odin)", meta: "관측·시작 기록 " + stageCountOf("observe") + "건 · 상관관계와 원인을 구분해 수집합니다." },
+          { key: "policy", stage: "2단계 정책·위험 평가", title: "규칙 기반 정책 및 위험도 판정 (Forseti · Mimir)", meta: stageCountOf("policy") > 0 ? ("정책·위험 평가 기록 " + stageCountOf("policy") + "건이 규칙 기반으로 점검되었습니다.") : "이 사건에는 별도 정책 위반 판정 단계가 기록되지 않았습니다." },
+          { key: "approval", stage: "3단계 담당자 승인", title: "명시적 승인 확인 (Var · 미응답 시 실행 없음)", meta: stageCountOf("approval") > 0 ? ("승인 절차 기록 " + stageCountOf("approval") + "건 · 승인자와 실행자 신원을 분리합니다.") : "감시 전용 또는 상태 변경이 없어 승인 요청이 발생하지 않았습니다." },
+          { key: "execute", stage: "4~5단계 실행·검증", title: "안전 실행 및 독립 효과 검증 (Thor · Vidar)", meta: (stageCountOf("execute") + stageCountOf("verify")) > 0 ? ("실행 " + stageCountOf("execute") + "건 · 독립 검증 " + stageCountOf("verify") + "건 (실행 성공과 효과 검증 분리)") : "실제 리소스 변경 실행 없음 (조회·감시 전용 안전 경계 유지)" },
+          { key: "audit", stage: "6단계 운영 이력", title: "변경 불가 운영 이력 기록 (Saga)", meta: "기록 위변조 점검: " + (trIntStatus === "verified" ? "정상 검증됨 (누락 0건)" : (trIntStatus === "not-measured" ? "미측정" : "점검 필요")) }
         ]
       };
 
+      window.__evLiveTraceCorrelations = avail.slice(0, 12);
       var cntEl = document.getElementById("evTraceStatCount");
       if (cntEl) cntEl.textContent = fmtNum(avail.length) + "개 사건 (" + fmtNum(spans.length) + "단계)";
-      setPillDrawerAttrs("evTraceStatCount", "실시간 실행 추적 집계", "식별된 추적 사건|" + fmtNum(avail.length) + "개;현재 선택 단계|" + fmtNum(spans.length) + "개", "조회 원천|워크플로·운영 이력");
-      setPillDrawerAttrs("evTraceStatDuration", "실시간 실행 추적 집계", "총 소요 시간|" + durLabel + ";단계 수|" + fmtNum(spans.length) + "개", "사건 추적 번호|" + cid);
-      setPillDrawerAttrs("evTraceStatComplete", "실시간 실행 추적 집계", "무결성 상태|" + TRACES[cid].complete + ";권한 상태|조회 전용", "조회 원천|실시간 운영 DB");
+      var bnSpan = mappedSpans.reduce(function (best, sp) {
+        var curMs = typeof sp.durationMs === "number" ? sp.durationMs : 0;
+        var bestMs = best && typeof best.durationMs === "number" ? best.durationMs : -1;
+        return curMs > bestMs ? sp : best;
+      }, null);
+      var bnLabel = bnSpan ? (bnSpan.name + " (" + (typeof bnSpan.durationMs === "number" ? formatTraceDurationKo(bnSpan.durationMs) : (bnSpan.dur || "-")) + ")") : "단일 단계";
+      setPillDrawerAttrs("evTraceStatCount", "실시간 실행 추적 집계", "식별된 추적 사건|" + fmtNum(avail.length) + "개;현재 선택 사건|" + traceTargetDisplay + ";단계 수|" + fmtNum(spans.length) + "개", "사건 추적 번호|" + cid);
+      setPillDrawerAttrs("evTraceStatDuration", "실시간 실행 추적 집계", "총 소요 시간|" + durLabel + ";단계 수|" + fmtNum(spans.length) + "개;최장 구간|" + bnLabel, "사건 추적 번호|" + cid);
+      setPillDrawerAttrs("evTraceStatComplete", "실시간 실행 추적 집계", "무결성 상태|" + TRACES[cid].complete + ";권한 경계|조회 전용 (재실행 불가);대상|" + traceTargetDisplay, "사건 추적 번호|" + cid);
 
       var prevSpanIdx = fromPulse && traceState.id === cid ? traceState.spanIdx : 0;
       traceState.id = cid;
@@ -966,23 +994,23 @@
       setPillDrawerAttrs(
         "evRcaStatDone",
         "실시간 원인 분석 집계",
-        "전체 사건|" + fmtNum(totalCases) + "건;근거 확인|" + fmtNum(groundedCnt) + "건;근거 부족 보류|" + fmtNum(abstainedCnt) + "건",
-        "원천 투영|인시던트·가설 원장"
+        "전체 사건|" + fmtNum(totalCases) + "건;근거 확인|" + fmtNum(groundedCnt) + "건;판단 보류|" + fmtNum(abstainedCnt) + "건",
+        ""
       );
       var rateLabel = totalCases > 0 ? ((groundedCnt / totalCases) * 100).toFixed(1) + "%" : "미측정";
       if (rateEl) rateEl.textContent = rateLabel;
       setPillDrawerAttrs(
         "evRcaStatRate",
-        "실측 집계 (헌법 제3조 상관≠인과)",
-        "근거 충족률|" + rateLabel + ";관측 상태 전이|" + fmtNum(transCnt) + "건;미측정 신뢰도|0 대체 금지",
-        "원천 투영|상태 전이 기록"
+        "상관·인과 분리 실측 집계",
+        "근거 충족률|" + rateLabel + ";관측 상태 전이|" + fmtNum(transCnt) + "건;판단 보류|" + fmtNum(abstainedCnt) + "건",
+        ""
       );
       if (timeEl) timeEl.textContent = "미측정";
       setPillDrawerAttrs(
         "evRcaStatTime",
-        "실측 집계 (분석 소요 시간 미계측)",
-        "평균 분석 시간|미측정 (계측값 없음);최근 원인 분석 가설|" + fmtNum(hypCnt) + "건",
-        "원천 투영|운영 이력 가설 기록"
+        "원인 분석 소요 계측 현황",
+        "평균 분석 시간|미측정 (계측값 없음);최근 원인 가설|" + fmtNum(hypCnt) + "건;관측 상태 전이|" + fmtNum(transCnt) + "건",
+        ""
       );
     }
 
@@ -1120,7 +1148,7 @@
                 verdictLabel: isGrounded ? "근거 확인" : "근거 부족 보류",
                 title: titleKo,
                 supporting: summaryKo + " (" + actorKo + ")",
-                missingOrRefuting: isGrounded ? "운영 이력 및 관측 기록과 일치" : "사건 correlation_id와 직접 연결된 상태 전이·배포 변경 이력 미수집 (0 대체 금지)"
+                missingOrRefuting: isGrounded ? "운영 이력 및 관측 기록과 일치" : "사건 correlation_id와 직접 연결된 상태 전이·배포 변경 이력 미수집"
               }
             ].concat(exclSource.slice(0, 2).map(function (ex) {
               return {
@@ -1230,7 +1258,7 @@
           abstainedTitle: isGrounded ? "추가 가설 보류 · 상관관계 ≠ 인과관계" : "근거 부족 보류 · 자동 확정 차단",
           abstainedBody: isGrounded
             ? ("실측 근거 범위: 관측 상태 전이 " + transitions.length + "건 대조 완료. 직접 연결 근거가 없는 동시 전이는 원인으로 단정하지 않고 제외 영역으로 분리했습니다.")
-            : ("실측 근거 범위: 관측 상태 전이 " + transitions.length + "건을 대조했으나 직접 인과 경로가 입증되지 않아 추측성 원인 확정을 보류했습니다. (확신도 미측정 · 0 대체 금지)")
+            : ("실측 근거 범위: 관측 상태 전이 " + transitions.length + "건을 대조했으나 직접 인과 경로가 입증되지 않아 추측성 원인 확정을 보류했습니다. (확신도 미측정)")
         };
         selOpts.push({ value: key, label: key + " · " + shortTitle + " (" + (isGrounded ? "근거 확인" : "보류") + ")" });
       });
@@ -1274,7 +1302,7 @@
             causalGates: [
               { key: "temporal", label: "시간 선행성 (Δt)", status: "not-measured", detail: "단일 정책 평가 기록(#" + hSeq + ") · 선행 전이 Δt 미측정" },
               { key: "topology", label: "온톨로지 의존 경로", status: hTarget ? "met" : "not-measured", detail: hTarget ? ("규칙 " + (hRule || "OPA") + " · 대상 " + hTarget + " 매칭") : ("규칙 " + (hRule || "OPA") + " 유형 매칭 · 개별 인스턴스 경로 미측정") },
-              { key: "evidence", label: "독립 관측 근거", status: "met", detail: "audit_log #" + hSeq + " (rca.hypothesis) 불변 봉인 · 반복 " + repeatCount + "건" },
+              { key: "evidence", label: "독립 관측 근거", status: "met", detail: "운영 이력 #" + hSeq + " (원인 분석 가설) 검증 완료 · 반복 " + repeatCount + "건" },
               { key: "exclusion", label: "비인과 이벤트 배제", status: "met", detail: "무관한 동시 상태 전이 " + Math.min(3, transitions.length) + "건 분리" }
             ],
             timelineEvents: [

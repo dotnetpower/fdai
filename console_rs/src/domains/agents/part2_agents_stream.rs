@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) async fn api_agents_stream(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -231,7 +230,10 @@ pub(super) async fn api_agents_stream(
         .into_response()
 }
 
-pub(super) async fn api_agents_skills(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_agents_skills(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let auth = extract_auth(&headers);
     let up = state.upstream.get_json("/skills", auth).await;
     if up.reachable && up.status == 200 {
@@ -239,7 +241,9 @@ pub(super) async fn api_agents_skills(State(state): State<AppState>, headers: He
             let mut source = "operator-service";
             let needs_skills_db = match payload.as_object() {
                 None => true,
-                Some(obj) => !has_non_empty_array(obj, &["workflows", "action_types", "skills", "items"]),
+                Some(obj) => {
+                    !has_non_empty_array(obj, &["workflows", "action_types", "skills", "items"])
+                }
             };
             if state.db.is_configured() && needs_skills_db {
                 let db_val = repos::agents::fetch_skills(&state.db).await;
@@ -307,7 +311,10 @@ pub(super) async fn api_agents_skills(State(state): State<AppState>, headers: He
     json_no_store(StatusCode::OK, env)
 }
 
-pub(super) async fn api_agents_capabilities(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_agents_capabilities(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let auth = extract_auth(&headers);
     let up = state.upstream.get_json("/capabilities", auth).await;
     if up.reachable && up.status == 200 {
@@ -342,7 +349,27 @@ pub(super) async fn api_agents_capabilities(State(state): State<AppState>, heade
     }
 
     if state.db.is_configured() {
-        let db_val = repos::agents::fetch_capabilities(&state.db).await;
+        static CAPABILITIES_DB_CACHE: std::sync::OnceLock<
+            crate::perf_http::SingleflightTtlCache<u64, Value>,
+        > = std::sync::OnceLock::new();
+        let cache = CAPABILITIES_DB_CACHE.get_or_init(|| {
+            crate::perf_http::SingleflightTtlCache::new(std::time::Duration::from_secs(15), 8)
+        });
+        let scope = state.db.cache_scope_key();
+        let db = state.db.clone();
+        let db_val = match cache
+            .get_or_try_load(scope, false, || async move {
+                let v = repos::agents::fetch_capabilities(&db).await;
+                if is_db_measured(&v) {
+                    Ok(v)
+                } else {
+                    Err(v)
+                }
+            })
+            .await
+        {
+            Ok(v) | Err(v) => v,
+        };
         if is_db_measured(&db_val) {
             return json_no_store(
                 StatusCode::OK,
@@ -406,7 +433,8 @@ pub(super) fn resolve_core_base_url(operator_url: &str) -> Option<String> {
 pub(super) const MAX_CORE_DELIB_RESP_BYTES: usize = 2 * 1024 * 1024;
 pub(super) const MAX_DELIB_REQ_JSON_BYTES: usize = 16 * 1024;
 
-pub(super) static CORE_DELIB_HTTP_CLIENT: OnceLock<HyperClient<HttpConnector, Full<Bytes>>> = OnceLock::new();
+pub(super) static CORE_DELIB_HTTP_CLIENT: OnceLock<HyperClient<HttpConnector, Full<Bytes>>> =
+    OnceLock::new();
 pub(super) static CORE_DELIB_COOLDOWN_UNTIL_SECS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
@@ -465,7 +493,9 @@ pub(super) fn require_deliberation_write_guard(
         let has_bearer = headers
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
-            .is_some_and(|s| s.trim_start().len() > 7 && s.trim_start()[..7].eq_ignore_ascii_case("bearer "));
+            .is_some_and(|s| {
+                s.trim_start().len() > 7 && s.trim_start()[..7].eq_ignore_ascii_case("bearer ")
+            });
         if !is_loopback_origin(origin_str) && !has_bearer {
             return Err(json_no_store(
                 StatusCode::FORBIDDEN,
@@ -477,7 +507,9 @@ pub(super) fn require_deliberation_write_guard(
         let has_bearer = headers
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
-            .is_some_and(|s| s.trim_start().len() > 7 && s.trim_start()[..7].eq_ignore_ascii_case("bearer "));
+            .is_some_and(|s| {
+                s.trim_start().len() > 7 && s.trim_start()[..7].eq_ignore_ascii_case("bearer ")
+            });
         if !has_bearer {
             return Err(json_no_store(
                 StatusCode::UNAUTHORIZED,
@@ -514,21 +546,22 @@ pub(super) async fn core_json_request(
         builder = builder.header(header::CONTENT_TYPE, "application/json");
     }
     let req = builder.body(Full::new(bytes)).ok()?;
-    let resp = match tokio::time::timeout(Duration::from_secs(timeout_secs), client.request(req)).await {
-        Ok(Ok(r)) => {
-            if is_loopback {
-                CORE_DELIB_COOLDOWN_UNTIL_SECS.store(0, Ordering::Relaxed);
+    let resp =
+        match tokio::time::timeout(Duration::from_secs(timeout_secs), client.request(req)).await {
+            Ok(Ok(r)) => {
+                if is_loopback {
+                    CORE_DELIB_COOLDOWN_UNTIL_SECS.store(0, Ordering::Relaxed);
+                }
+                r
             }
-            r
-        }
-        _ => {
-            if is_loopback {
-                CORE_DELIB_COOLDOWN_UNTIL_SECS
-                    .store(unix_epoch_secs().saturating_add(15), Ordering::Relaxed);
+            _ => {
+                if is_loopback {
+                    CORE_DELIB_COOLDOWN_UNTIL_SECS
+                        .store(unix_epoch_secs().saturating_add(15), Ordering::Relaxed);
+                }
+                return None;
             }
-            return None;
-        }
-    };
+        };
     let status = resp.status().as_u16();
     let collected = tokio::time::timeout(
         Duration::from_secs(timeout_secs),
@@ -556,7 +589,9 @@ pub(super) fn normalize_deliberation_artifact_routes(val: &mut Value) {
                     *route = String::from("/operations/hil-queue");
                 } else if route.starts_with("/governance/approvals?") {
                     *route = route.replacen("/governance/approvals", "/operations/hil-queue", 1);
-                } else if route == "/agents/deliberations" || route.starts_with("/agents/deliberations?") {
+                } else if route == "/agents/deliberations"
+                    || route.starts_with("/agents/deliberations?")
+                {
                     *route = String::from("/agents/agent-activity?view=deliberations");
                 }
             }
@@ -771,10 +806,7 @@ pub(super) async fn api_agents_deliberation_feedback(
     let payload_val: Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(_) => {
-            return json_no_store(
-                StatusCode::BAD_REQUEST,
-                json!({ "error": "invalid_json" }),
-            );
+            return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": "invalid_json" }));
         }
     };
     let path = format!("/internal/deliberations/{trimmed}/feedback");
@@ -897,8 +929,8 @@ fn postgres_direct_delib_sse_response(lease: DelibSseProxyLease) -> Response {
         let ev = Event::default().comment("keep-alive");
         Some((Ok::<Event, Infallible>(ev), (lease, tick + 1)))
     });
-    let combined = stream::once(async move { Ok::<Event, Infallible>(initial_event) })
-        .chain(keepalive_stream);
+    let combined =
+        stream::once(async move { Ok::<Event, Infallible>(initial_event) }).chain(keepalive_stream);
     let sse = Sse::new(combined).keep_alive(
         KeepAlive::new()
             .interval(Duration::from_secs(SSE_POLL_BASE_SECS))
@@ -924,7 +956,9 @@ pub(super) async fn api_agents_deliberation_stream(
         let has_bearer = headers
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
-            .is_some_and(|s| s.trim_start().len() > 7 && s.trim_start()[..7].eq_ignore_ascii_case("bearer "));
+            .is_some_and(|s| {
+                s.trim_start().len() > 7 && s.trim_start()[..7].eq_ignore_ascii_case("bearer ")
+            });
         if !has_bearer {
             return json_no_store(
                 StatusCode::UNAUTHORIZED,
@@ -1016,10 +1050,7 @@ pub(super) async fn api_agents_deliberation_intervene(
     let payload_val: Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(_) => {
-            return json_no_store(
-                StatusCode::BAD_REQUEST,
-                json!({ "error": "invalid_json" }),
-            );
+            return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": "invalid_json" }));
         }
     };
     let path = format!("/internal/deliberations/{trimmed}/intervene");
@@ -1046,8 +1077,14 @@ pub(super) async fn api_agents_deliberation_intervene(
 }
 
 pub(super) async fn api_agents_deliberation_policy_get(State(state): State<AppState>) -> Response {
-    if let Some((200, payload)) =
-        core_json_request(&state.operator_url, "GET", "/internal/deliberations/policy", None, 4).await
+    if let Some((200, payload)) = core_json_request(
+        &state.operator_url,
+        "GET",
+        "/internal/deliberations/policy",
+        None,
+        4,
+    )
+    .await
     {
         return json_no_store(
             StatusCode::OK,
@@ -1200,4 +1237,3 @@ pub(super) async fn api_agents_deliberation_calibrate(
         json!({ "ok": false, "error": "core_deliberation_unavailable" }),
     )
 }
-

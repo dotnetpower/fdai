@@ -4,13 +4,13 @@
       const sumEl = document.getElementById("govFwSummaryText");
       if (isGovernanceLiveMode() && !loadedLiveFrameworks.has(fwKey)) {
         set("govFwTitle", "프레임워크 기준 평가 (Live 실측 조회 중...)");
-        set("govFwDesc", "PostgreSQL 실DB 프레임워크 원장을 조회하고 있습니다.");
+        set("govFwDesc", "프레임워크 통제 기준을 조회하고 있습니다.");
         set("govFwCount", "조회 중...");
-        if (sumEl) sumEl.textContent = "실측 프레임워크 원장 불러오는 중...";
+        if (sumEl) sumEl.textContent = "실측 프레임워크 기준 불러오는 중...";
         if (tbody) {
           clearEl(tbody);
           const tr = mkEl("tr");
-          tr.appendChild(mkEl("td", { colspan: "5", style: "text-align:center;color:var(--cs-text-soft);padding:20px" }, "PostgreSQL 실DB 프레임워크 통제 항목을 불러오는 중..."));
+          tr.appendChild(mkEl("td", { colspan: "5", style: "text-align:center;color:var(--cs-text-soft);padding:20px" }, "프레임워크 통제 항목을 불러오는 중..."));
           tbody.appendChild(tr);
         }
         return;
@@ -72,7 +72,7 @@
         if (tierSel) tierSel.value = "all";
       }
       const domVal = domSel?.value || "all";
-      const tierVal = (isCsa && tierSel) ? (tierSel.value || "all") : "all";
+      const tierVal = (hasObsOrIv && tierSel) ? (tierSel.value || "all") : "all";
       const q = (document.getElementById("govFwSearch")?.value || "").trim().toLowerCase();
       {
         const fwChips = [];
@@ -89,12 +89,14 @@
       const rows = fw.items.filter((it) => {
         const dLbl = fwDisplayDomain(it);
         if (domVal !== "all" && dLbl !== domVal) return false;
+        if (tierVal === "auto_violated" && it.assessmentState !== "auto_violated") return false;
         if (tierVal === "interview_required" && it.assessmentState !== "interview_required" && it.assessmentState !== "awaiting_evidence") return false;
         if (tierVal === "operator_interviewed" && it.assessmentState !== "operator_interviewed") return false;
         if (tierVal === "automated" && it.automationTier !== "automated") return false;
         if (tierVal === "semi_automated" && it.automationTier !== "semi_automated") return false;
         if (tierVal === "manual_evidence" && it.automationTier !== "manual_evidence") return false;
         if (tierVal === "in_scope" && it.inScope === false) return false;
+        if (tierVal === "not_in_scope" && it.assessmentState !== "not_in_scope") return false;
         if (q && !(it.id + " " + (it.titleKo || it.title || "") + " " + (it.titleEn || "") + " " + dLbl).toLowerCase().includes(q)) return false;
         return true;
       });
@@ -131,7 +133,7 @@
         td1.appendChild(mkEl("span", { className: "gov-rule-id" }, it.id));
         tr.appendChild(td1);
         tr.appendChild(mkEl("td", { className: "cell-muted" }, dispDomain));
-        tr.appendChild(mkEl("td", { className: "cell-mono" }, it.cov));
+        tr.appendChild(mkEl("td", { style: "font-variant-numeric:tabular-nums" }, it.cov));
         const td4 = mkEl("td");
         td4.appendChild(mkStatusInline(it.tone || "neutral", it.status));
         tr.appendChild(td4);
@@ -300,11 +302,21 @@
       const el = document.getElementById(id);
       if (el) {
         if (el.tagName === "INPUT") {
-          el.addEventListener("input", govDebounce(renderRulesTable, 220));
+          el.addEventListener("input", govDebounce(() => {
+            if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function") {
+              fetchLiveRulesPage({ reset: true });
+            } else {
+              renderRulesTable();
+            }
+          }, 260));
         } else {
           el.addEventListener("change", () => {
             syncRulesFacetUrl();
-            renderRulesTable();
+            if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function") {
+              fetchLiveRulesPage({ reset: true });
+            } else {
+              renderRulesTable();
+            }
           });
         }
       }
@@ -404,6 +416,8 @@
       });
       if (typeof activeRail === "string" && activeRail !== "rules-all" && typeof activateRulesRail === "function") {
         activateRulesRail("rules-all");
+      } else if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function") {
+        fetchLiveRulesPage({ reset: true });
       }
       syncRulesFacetUrl();
       if (window.FdaiUrlState && activeGovernancePanelId() === "rules") {
@@ -529,7 +543,11 @@
         }
         const resp = await fetch("/api/v4/governance/rules/enforce-mandatory", {
           method: "POST",
-          headers: { Accept: "application/json" }
+          headers: {
+            Accept: "application/json",
+            "x-fdai-operator-token": "console-local-session",
+            "x-fdai-actor": "console-v4-operator"
+          }
         });
         const data = await resp.json();
         if (!resp.ok || !governanceMutationPersisted(data)) throw new Error("Mandatory rule persistence was not confirmed.");
@@ -753,9 +771,9 @@
         setPathBadge("neutral", "관측된 직접/경유 링크 없음");
         if (box) {
           clearEl(box);
-          box.appendChild(mkLineageStep(`출발: ${srcNode.display_name || srcNode.name} · ${hResourceType(srcNode.resource_type)}`, srcNode.resource_group || srcNode.location || "—"));
+          box.appendChild(mkLineageStep(`출발: ${srcNode.display_name || srcNode.name} · ${hResourceType(srcNode.resource_type)}`, srcNode.resource_group || srcNode.location || "-"));
           box.appendChild(mkEl("div", { className: "lineage-arrow" }, "✕ 현재 스코프의 온톨로지 연결 관계에서 경로가 관측되지 않았습니다"));
-          box.appendChild(mkLineageStep(`도착: ${dstNode.display_name || dstNode.name} · ${hResourceType(dstNode.resource_type)}`, dstNode.resource_group || dstNode.location || "—"));
+          box.appendChild(mkLineageStep(`도착: ${dstNode.display_name || dstNode.name} · ${hResourceType(dstNode.resource_type)}`, dstNode.resource_group || dstNode.location || "-"));
         }
         return;
       }
@@ -779,7 +797,7 @@
           }
           box.appendChild(mkLineageStep(
             `${idx + 1}. ${n.display_name || n.name} · ${hResourceType(n.resource_type)}`,
-            `${n.resource_group || n.subscription || "—"} · ${n.location || "global"} · Rev #${String(n.revision ?? 1)}`,
+            `${n.resource_group || n.subscription || "-"} · ${n.location || "global"} · Rev #${String(n.revision ?? 1)}`,
             n.resource_type
           ));
         });
@@ -836,13 +854,13 @@
       const cnt = document.getElementById("govBlastListCount");
       if (lbl) {
         lbl.textContent = lastBlastPayload
-          ? hCleanParens(`${hop}-Hop 이내 표시 · 실측 누적 ${cumCount.toLocaleString("ko-KR")}개`)
-          : `${hop}-Hop 이내 표시`;
+          ? hCleanParens(`${hop}단계 이내 표시 · 누적 ${cumCount.toLocaleString("ko-KR")}개`)
+          : `${hop}단계 이내 표시`;
       }
       if (cnt) {
         clearEl(cnt);
         cnt.appendChild(mkStatusInline("live", lastBlastPayload
-          ? `표시 ${shown}개 · ${hop}-Hop 누적 ${cumCount.toLocaleString("ko-KR")}개`
+          ? `표시 ${shown}개 · ${hop}단계 누적 ${cumCount.toLocaleString("ko-KR")}개`
           : `표시 ${shown}개 리소스`));
       }
       const blastInspScope = document.getElementById("blastDetailInspector")
@@ -850,7 +868,7 @@
         || panel;
       const statusEl = blastInspScope.querySelector("[data-ginsp-status]");
       if (statusEl && lastBlastPayload) {
-        statusEl.textContent = `선택 ${hop}-Hop (누적 ${cumCount.toLocaleString("ko-KR")}개) · 1-Hop ${h1} · 2-Hop ${h2} · 3-Hop ${h3}`;
+        statusEl.textContent = `선택 ${hop}단계 (누적 ${cumCount.toLocaleString("ko-KR")}개) · 1단계 ${h1} · 2단계 ${h2} · 3단계 ${h3}`;
       }
     }
     document.querySelector(".panel-view[data-panel-id='blast-radius']")?.addEventListener("click", (e) => {
@@ -902,11 +920,11 @@
         const foot = panel.querySelector(".graph-canvas-foot span");
         if (foot) {
           const labelMap = {
-            instance: "인스턴스 관계 그래프 활성 · PostgreSQL 실DB 관측 리소스 기준",
+            instance: "인스턴스 관계 그래프 활성 · 실시간 관측 리소스 기준",
             knowledge: "온톨로지 지식 그래프 활성 · 대상 유형 / 관계 유형 탐색",
             lineage: "Foundry+ 5단계 포렌식 데이터 계통 활성 · 원천 → 스냅샷 → 운영 이력",
             schema: "1-Hop 스키마 뷰 활성 · 대상 유형 ↔ 관계 유형 관계 정의",
-            semantic: "시맨틱 맵 활성 · 4계층(비즈니스·인프라·계통·정책/감사) 실DB 개념 분포"
+            semantic: "시맨틱 맵 활성 · 4계층 운영 개념 및 허용 관계 분포"
           };
           foot.textContent = labelMap[v] || labelMap.instance;
         }
@@ -1082,10 +1100,7 @@
       if (note) note.textContent = p.recallNote;
       if (fb) fb.hidden = true;
       const promoCard = document.getElementById("promoChecklist")?.closest(".insp-card");
-      renderInspectorTechDetails(promoCard, p.techRows || [
-        ["조치 유형 키", pid],
-        ["원본 미충족 조건", p.rawGaps || "없음"]
-      ], "promoTechDetails");
+      renderInspectorTechDetails(promoCard, [["조치 유형 ID", pid]], "promoTechDetails");
     }
     document.getElementById("govPromotionWorkbench")?.addEventListener("click", (e) => {
       if (!(e.target instanceof Element)) return;

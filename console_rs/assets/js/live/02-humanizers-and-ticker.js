@@ -311,7 +311,10 @@
       const es = new EventSource("/api/v4/live/pulse");
       es.addEventListener("pulse", (ev) => {
         try {
-          const payload = JSON.parse(ev.data);
+          const frame = JSON.parse(ev.data);
+          const payload = frame && frame.kind === "delta"
+            ? Object.assign({}, globalLastPulse || {}, frame)
+            : frame;
           globalLastPulse = payload;
           globalLastPulseRxAt = Date.now();
           globalPulseErrorCount = 0;
@@ -394,26 +397,26 @@
      - Clickable links both inline and inside the hover popover
      ========================================================================= */
   const GLOBAL_TICKER_STATIC_CATALOG = [
-    { id: "s01", priority: "highlight", badge: "실측 연동", tone: "live", text: "로컬 PostgreSQL 실측 원장과 직접 연동되었습니다. 미수집 필드는 0이나 예제 값으로 대체하지 않습니다." },
-    { id: "s02", priority: "info", badge: "운영 원칙", tone: "live", text: "결정론 규칙(T0)으로 반복 이벤트를 우선 처리하고, 잔여 모호성만 근거 검증을 거쳐 AI(T1/T2)로 분석합니다.", href: "/governance/trust-routing", linkText: "신뢰 라우팅" },
+    { id: "s01", priority: "highlight", badge: "실측 연동", tone: "live", text: "로컬 PostgreSQL 운영 DB와 직접 연동되었습니다. 미수집 항목은 0이나 예제 값으로 대체하지 않습니다." },
+    { id: "s02", priority: "info", badge: "운영 원칙", tone: "live", text: "규칙 기반(T0)으로 반복 이벤트를 우선 처리하고, 잔여 모호성만 확인을 거쳐 AI(T1/T2)로 분석합니다.", href: "/governance/trust-routing", linkText: "신뢰 라우팅" },
     { id: "s03", priority: "info", badge: "안전 경계", tone: "sec", text: "모든 상태 변경은 담당자의 명시적 승인이나 사전 위임 없이는 실행되지 않으며, 미응답 항목은 자동 승인되지 않습니다.", href: "/operations/hil-queue", linkText: "승인 대기열" },
     { id: "s04", priority: "info", badge: "7대 안전장치", tone: "live", text: "모든 변경 조치에는 중단 조건·검증 롤백·영향 제한·사전 시뮬레이션·잠금·멱등키·2단계 감사가 적용됩니다.", href: "/overview/control-assurance", linkText: "안전 통제" },
     { id: "s05", priority: "info", badge: "관찰 우선", tone: "auto", text: "신규 자동화 기능은 관찰(Shadow) 모드로 시작하며, 승격 게이트 증거 또는 승인된 전환으로만 실행 단계에 진입합니다.", href: "/governance/promotion-gates", linkText: "승격 심사" },
-    { id: "s06", priority: "info", badge: "역할 분리", tone: "human", text: "사람 승인자(Var)와 변경 실행자(Thor)의 정체성은 항상 분리 기록되어 단일 권한 오남용을 차단합니다.", href: "/agents/pantheon", linkText: "에이전트 구성" },
-    { id: "s07", priority: "info", badge: "결과 검증", tone: "live", text: "API 호출 성공이나 요청 접수는 완료로 간주하지 않으며, 독립된 권위 관측으로 실제 효과를 검증합니다.", href: "/evidence/audit", linkText: "감사 원장" },
+    { id: "s06", priority: "info", badge: "역할 분리", tone: "human", text: "담당자 승인(Var)과 변경 실행(Thor)의 주체는 항상 분리 기록되어 단일 권한 오남용을 차단합니다.", href: "/agents/pantheon", linkText: "에이전트 구성" },
+    { id: "s07", priority: "info", badge: "결과 검증", tone: "live", text: "API 호출 성공이나 요청 접수는 완료로 간주하지 않으며, 독립 관측으로 실제 효과를 검증합니다.", href: "/evidence/audit", linkText: "운영 이력" },
     { id: "s08", priority: "info", badge: "온톨로지", tone: "auto", text: "모든 리소스·관계·근거·조치는 표준 운영 온톨로지에 근거하며, 온톨로지는 의미를 검증하되 권한을 부여하지 않습니다.", href: "/governance/ontology", linkText: "온톨로지" },
     { id: "s09", priority: "info", badge: "인과 분리", tone: "sre", text: "시계열 상관관계와 원인은 엄격히 구분하며, 근거가 부족하거나 오래된 경우 추정 대신 보류·확인을 선택합니다.", href: "/evidence/rca", linkText: "원인 분석" },
     { id: "s10", priority: "info", badge: "시간축 안내", tone: "live", text: "대시보드 차트·툴팁·드로어 시각은 모두 브라우저 로컬 시간대 기준으로 통일되어 표시됩니다.", href: "/overview/dashboard", linkText: "대시보드" },
     { id: "s11", priority: "info", badge: "예측 영역", tone: "auto", text: "실측 예측 모델 결과가 없는 경우 미래(+5m) 예측 구간은 예제 점 없이 미측정 상태로 정직하게 비워둡니다." },
     { id: "s12", priority: "info", badge: "즉시 회수", tone: "sec", text: "이상 징후나 회귀가 감지되면 즉시 회수(Recall)와 자동 강등(Demotion)이 모든 운영자 예외보다 최우선 적용됩니다.", href: "/overview/control-assurance", linkText: "회수 현황" },
-    { id: "s13", priority: "info", badge: "감사 무결성", tone: "live", text: "감사 원장은 추가 전용(Append-only) 해시 체인으로 기록되어 사후 변조 검증과 타임라인 재생을 지원합니다.", href: "/evidence/audit", linkText: "감사 원장" },
+    { id: "s13", priority: "info", badge: "기록 위변조 점검", tone: "live", text: "운영 이력은 변경 불가 해시 체인으로 기록되어 사후 변조 점검과 타임라인 재생을 지원합니다.", href: "/evidence/audit", linkText: "운영 이력" },
     { id: "s14", priority: "info", badge: "단축키 팁", tone: "auto", text: "어느 화면에서나 Ctrl+K(⌘K)로 전체 메뉴를 빠르게 검색하고 Ctrl+J로 AI 운영 채팅을 열 수 있습니다." },
     { id: "s15", priority: "info", badge: "링크 공유", tone: "auto", text: "카드·행·산점도 항목을 선택하면 주소창에 고유 ?item= URL이 반영되어 팀원에게 동일 상태를 바로 공유할 수 있습니다." },
-    { id: "s16", priority: "info", badge: "Live / Sample", tone: "live", text: "상단 Live / Sample 토글로 실측 PostgreSQL 원장 화면과 교육용 예제 화면을 데이터 혼합 없이 전환할 수 있습니다." },
+    { id: "s16", priority: "info", badge: "Live / Sample", tone: "live", text: "상단 Live / Sample 토글로 실제 PostgreSQL 운영 DB 화면과 교육용 예제 화면을 데이터 혼합 없이 전환할 수 있습니다." },
     { id: "s17", priority: "info", badge: "스코프 필터", tone: "auto", text: "구독·리소스 그룹 필터를 변경하면 대시보드 지표·관측 항목·시계열이 선택한 범위에 맞춰 즉시 재집계됩니다." },
     { id: "s18", priority: "info", badge: "영향 반경", tone: "sre", text: "변경 전 Blast Radius(영향 반경) 시뮬레이션으로 다운스트림 의존성과 동시 장애 위험을 사전에 확인하세요.", href: "/governance/blast-radius", linkText: "영향 반경" },
     { id: "s19", priority: "info", badge: "비용 거버넌스", tone: "auto", text: "미수집 과금·절감 지표는 0원으로 표시하지 않고 미측정으로 유지하며, 확인된 비용 항목만 집계합니다.", href: "/overview/cost-governance", linkText: "비용 거버넌스" },
-    { id: "s20", priority: "info", badge: "AI 토큰 절감", tone: "live", text: "결정론 규칙(T0) 비중이 높을수록 AI 추론 비용과 응답 지연이 동시에 감소합니다. 모델별 호출 분포를 점검하세요.", href: "/overview/llm-cost", linkText: "AI 모델 비용" },
+    { id: "s20", priority: "info", badge: "AI 토큰 절감", tone: "live", text: "규칙 기반(T0) 비중이 높을수록 AI 추론 비용과 응답 지연이 동시에 감소합니다. 모델별 호출 분포를 점검하세요.", href: "/overview/llm-cost", linkText: "AI 모델 비용" },
     { id: "s21", priority: "info", badge: "관측 신선도", tone: "auto", text: "Heimdall 관측 수집기는 리소스 상태의 유효 시각·수집 시각·기록 시각을 분리해 신선도 저하를 즉시 알립니다.", href: "/overview/resources", linkText: "리소스 현황" },
     { id: "s22", priority: "info", badge: "보안 기준선", tone: "sec", text: "구성 드리프트와 보안 기준선 이탈 항목은 구성 기준선 화면에서 정책별 준수 상태와 근거를 함께 확인할 수 있습니다.", href: "/operations/configuration-baselines", linkText: "구성 기준선" },
     { id: "s23", priority: "info", badge: "취약점 위험", tone: "sec", text: "코드·컨테이너 취약점은 실제 노출 경로와 운영 중요도를 함께 평가해 우선순위를 산정합니다.", href: "/operations/vulnerability-risk", linkText: "취약점 위험" },
@@ -1052,7 +1055,9 @@
       });
 
       window.setTimeout(() => {
-        if (!dashboardIngested) hydrateFromBackgroundDashboard();
+        if (!dashboardIngested && location.pathname === "/overview/dashboard") {
+          hydrateFromBackgroundDashboard();
+        }
       }, 750);
     }
 
@@ -1101,10 +1106,14 @@
       if (document.visibilityState === "hidden") {
         stopHeartbeatScrollLoop();
         stopGlobalAgeTimer();
+        if (globalPulseEs) {
+          try { globalPulseEs.close(); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _e); }
+          globalPulseEs = null;
+        }
       } else {
         renderGlobalPulsePill();
         syncHeartbeatScrollLoop();
-        if (globalPulseEs) startGlobalAgeTimer();
+        startGlobalLivePulse();
       }
     });
     window.addEventListener("beforeunload", stopGlobalLivePulse);
@@ -1287,7 +1296,7 @@
   function isSkippedInPlaceControl(el) {
     if (el.getAttribute("data-action-surface") === "none") return true;
     if (el.closest(".cat-aff-no-auto")) return true;
-    if (el.matches(".seg-btn, .hub-tab, .cat-tab, .tree-node-btn, .icon-btn, .search-clear, .cs-ac-clear, .rail-btn, .explorer-link, .explorer-more-btn, .pill-btn, .filter-chip, .chip-btn, .tab-pill, .top-pill, .chat-header-trigger, .fdai-heartbeat-indicator, .cat-pill-chip, .cat-stat-pill, .cat-series-chip, .cat-th-sort-btn, .cat-switch-btn")) {
+    if (el.matches(".seg-btn, .hub-tab, .cat-tab, .tree-node-btn, .icon-btn, .search-clear, .cs-ac-clear, .rail-btn, .explorer-link, .explorer-more-btn, .pill-btn, .filter-chip, .chip-btn, .tab-pill, .top-pill, .chat-header-trigger, .fdai-heartbeat-indicator, .cat-pill-chip, .cat-stat-pill, .cat-series-chip, .cat-th-sort-btn, .cat-switch-btn, .kpi-card, .stat-pill, .kanban-card, .ov-guard-row")) {
       return true;
     }
     const role = (el.getAttribute("role") || "").toLowerCase();
@@ -1347,6 +1356,17 @@
       }
     }
 
+    // 7. Right Detail Sidebar / Drawer Triggers across all 8 domains
+    if (
+      el.hasAttribute("data-adv-open") ||
+      el.hasAttribute("data-adv-drawer-jump") ||
+      el.hasAttribute("data-drawer-item-id") ||
+      el.hasAttribute("data-drawer-title") ||
+      el.hasAttribute("data-open-drawer")
+    ) {
+      return "sidebar";
+    }
+
     return null;
   }
 
@@ -1359,7 +1379,7 @@
       if (surface) el.setAttribute("data-action-surface", surface);
     }
     if (!surface || !ACTION_SURFACE_META[surface]) return;
-    if (el.dataset.csActDecorated === surface) return;
+    if (el.dataset.csActDecorated === surface && el.querySelector(":scope > .cs-act-ico")) return;
 
     const meta = ACTION_SURFACE_META[surface];
     const isEn = (document.documentElement.lang || "").toLowerCase().startsWith("en");
@@ -1428,7 +1448,7 @@
     if (!root || typeof root.querySelectorAll !== "function") return;
     const autoInfer = !opts || opts.autoInfer !== false;
     const selector = autoInfer
-      ? "button.cs-btn, a.cs-btn, a.insp-action-item, button.insp-action-item, a[target='_blank'], a[download], [data-action-surface]"
+      ? "button.cs-btn, a.cs-btn, a.insp-action-item, button.insp-action-item, button.signal-chip, button.ov-fact-link, button.adv-rail-qw-item, button.adv-rec-btn, button[data-adv-open], button[data-adv-drawer-jump], button[data-drawer-title], button[data-drawer-item-id], a[target='_blank'], a[download], [data-action-surface]"
       : "[data-action-surface]";
     root.querySelectorAll(selector).forEach((el) => enhanceOneActionAffordance(el, { autoInfer }));
   }

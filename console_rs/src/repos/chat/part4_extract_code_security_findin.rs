@@ -3,8 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
-
 pub(super) async fn extract_code_security_findings_stage(
     db: &DbHandle,
     prompt: &str,
@@ -29,11 +27,7 @@ pub(super) async fn extract_code_security_findings_stage(
                 let Ok(sarif) = serde_json::from_str::<Value>(&sarif_raw) else {
                     continue;
                 };
-                let repo_name = key
-                    .split(':')
-                    .nth(2)
-                    .unwrap_or("repository")
-                    .to_string();
+                let repo_name = key.split(':').nth(2).unwrap_or("repository").to_string();
                 let Some(runs) = sarif.get("runs").and_then(Value::as_array) else {
                     continue;
                 };
@@ -42,111 +36,123 @@ pub(super) async fn extract_code_security_findings_stage(
                         continue;
                     };
                     for res in results {
-                    let props = res.get("properties").and_then(Value::as_object);
-                    let prop_str = |keys: &[&str]| -> String {
-                        if let Some(p) = props {
-                            for k in keys {
-                                if let Some(s) = p.get(*k).and_then(Value::as_str) {
-                                    let t = s.trim();
-                                    if !t.is_empty() {
-                                        return t.to_string();
+                        let props = res.get("properties").and_then(Value::as_object);
+                        let prop_str = |keys: &[&str]| -> String {
+                            if let Some(p) = props {
+                                for k in keys {
+                                    if let Some(s) = p.get(*k).and_then(Value::as_str) {
+                                        let t = s.trim();
+                                        if !t.is_empty() {
+                                            return t.to_string();
+                                        }
                                     }
                                 }
                             }
-                        }
-                        String::new()
-                    };
-                    let prop_arr = |key: &str| -> Vec<String> {
-                        props
-                            .and_then(|p| p.get(key))
-                            .and_then(Value::as_array)
-                            .map(|arr| {
-                                arr.iter()
-                                    .filter_map(Value::as_str)
-                                    .map(|s| s.trim().to_string())
-                                    .filter(|s| !s.is_empty())
-                                    .collect()
+                            String::new()
+                        };
+                        let prop_arr = |key: &str| -> Vec<String> {
+                            props
+                                .and_then(|p| p.get(key))
+                                .and_then(Value::as_array)
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter_map(Value::as_str)
+                                        .map(|s| s.trim().to_string())
+                                        .filter(|s| !s.is_empty())
+                                        .collect()
+                                })
+                                .unwrap_or_default()
+                        };
+                        let issue_id = prop_str(&["issue_id", "id"]);
+                        let rule_id = res
+                            .get("ruleId")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .unwrap_or("")
+                            .to_string();
+                        let file_path = res
+                            .pointer("/locations/0/physicalLocation/artifactLocation/uri")
+                            .and_then(Value::as_str)
+                            .map(|s| {
+                                s.trim()
+                                    .trim_start_matches("./")
+                                    .trim_start_matches('/')
+                                    .to_string()
                             })
-                            .unwrap_or_default()
-                    };
-                    let issue_id = prop_str(&["issue_id", "id"]);
-                    let rule_id = res
-                        .get("ruleId")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .unwrap_or("")
-                        .to_string();
-                    let file_path = res
-                        .pointer("/locations/0/physicalLocation/artifactLocation/uri")
-                        .and_then(Value::as_str)
-                        .map(|s| s.trim().trim_start_matches("./").trim_start_matches('/').to_string())
-                        .unwrap_or_default();
-                    let line = res
-                        .pointer("/locations/0/physicalLocation/region/startLine")
-                        .and_then(Value::as_i64);
-                    let title = res
-                        .pointer("/message/text")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(String::from)
-                        .unwrap_or_else(|| prop_str(&["title", "summary", "description"]));
-                    let remediation = prop_str(&[
-                        "remediation",
-                        "recommendation",
-                        "fix",
-                        "patch_guidance",
-                        "severity_rationale",
-                    ]);
-                    let mut advisory_ids = prop_arr("advisory_ids");
-                    for cwe in prop_arr("cwe_ids") {
-                        if !advisory_ids.iter().any(|x| x.eq_ignore_ascii_case(&cwe)) {
-                            advisory_ids.push(cwe);
+                            .unwrap_or_default();
+                        let line = res
+                            .pointer("/locations/0/physicalLocation/region/startLine")
+                            .and_then(Value::as_i64);
+                        let title = res
+                            .pointer("/message/text")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(String::from)
+                            .unwrap_or_else(|| prop_str(&["title", "summary", "description"]));
+                        let remediation = prop_str(&[
+                            "remediation",
+                            "recommendation",
+                            "fix",
+                            "patch_guidance",
+                            "severity_rationale",
+                        ]);
+                        let mut advisory_ids = prop_arr("advisory_ids");
+                        for cwe in prop_arr("cwe_ids") {
+                            if !advisory_ids.iter().any(|x| x.eq_ignore_ascii_case(&cwe)) {
+                                advisory_ids.push(cwe);
+                            }
                         }
-                    }
-                    for tok in extract_code_sec_advisory_tokens(&title)
-                        .into_iter()
-                        .chain(extract_code_sec_advisory_tokens(&remediation))
-                        .chain(extract_code_sec_advisory_tokens(&rule_id))
-                    {
-                        if !advisory_ids.iter().any(|x| x.eq_ignore_ascii_case(&tok)) {
-                            advisory_ids.push(tok);
+                        for tok in extract_code_sec_advisory_tokens(&title)
+                            .into_iter()
+                            .chain(extract_code_sec_advisory_tokens(&remediation))
+                            .chain(extract_code_sec_advisory_tokens(&rule_id))
+                        {
+                            if !advisory_ids.iter().any(|x| x.eq_ignore_ascii_case(&tok)) {
+                                advisory_ids.push(tok);
+                            }
                         }
-                    }
-                    let dedup_key = if !issue_id.is_empty() {
-                        issue_id.clone()
-                    } else if let Some(first_adv) = advisory_ids.first() {
-                        format!("{first_adv}@{file_path}")
-                    } else if !rule_id.is_empty() {
-                        format!("{rule_id}@{file_path}")
-                    } else {
-                        continue;
-                    };
-                    sarif_by_id.entry(dedup_key).or_insert_with(|| ChatCodeSecurityRow {
-                        repo: repo_name.clone(),
-                        issue_id,
-                        rule_id,
-                        severity: prop_str(&["severity", "level"]),
-                        priority: prop_str(&["priority", "priority_tier"]),
-                        package_name: prop_str(&["package", "package_name", "dependency", "component"]),
-                        package_version: prop_str(&[
-                            "package_version",
-                            "installed_version",
-                            "version",
-                            "current_version",
-                        ]),
-                        fixed_version: prop_str(&[
-                            "fixed_version",
-                            "patched_version",
-                            "recommended_version",
-                        ]),
-                        file_path,
-                        line,
-                        advisory_ids,
-                        title,
-                        remediation,
-                        updated_at: updated_at.clone(),
-                    });
+                        let dedup_key = if !issue_id.is_empty() {
+                            issue_id.clone()
+                        } else if let Some(first_adv) = advisory_ids.first() {
+                            format!("{first_adv}@{file_path}")
+                        } else if !rule_id.is_empty() {
+                            format!("{rule_id}@{file_path}")
+                        } else {
+                            continue;
+                        };
+                        sarif_by_id
+                            .entry(dedup_key)
+                            .or_insert_with(|| ChatCodeSecurityRow {
+                                repo: repo_name.clone(),
+                                issue_id,
+                                rule_id,
+                                severity: prop_str(&["severity", "level"]),
+                                priority: prop_str(&["priority", "priority_tier"]),
+                                package_name: prop_str(&[
+                                    "package",
+                                    "package_name",
+                                    "dependency",
+                                    "component",
+                                ]),
+                                package_version: prop_str(&[
+                                    "package_version",
+                                    "installed_version",
+                                    "version",
+                                    "current_version",
+                                ]),
+                                fixed_version: prop_str(&[
+                                    "fixed_version",
+                                    "patched_version",
+                                    "recommended_version",
+                                ]),
+                                file_path,
+                                line,
+                                advisory_ids,
+                                title,
+                                remediation,
+                                updated_at: updated_at.clone(),
+                            });
                     }
                 }
             }
@@ -170,7 +176,9 @@ pub(super) async fn extract_code_security_findings_stage(
             if !rule_lc.is_empty() && prompt_lc.contains(&rule_lc) {
                 score += 70;
             }
-            if !row.package_name.is_empty() && prompt_lc.contains(&row.package_name.to_ascii_lowercase()) {
+            if !row.package_name.is_empty()
+                && prompt_lc.contains(&row.package_name.to_ascii_lowercase())
+            {
                 score += 50;
             }
             if !row.file_path.is_empty() {
@@ -190,9 +198,15 @@ pub(super) async fn extract_code_security_findings_stage(
                 if kw_lc.len() < 3 {
                     continue;
                 }
-                if row.advisory_ids.iter().any(|a| a.to_ascii_lowercase().contains(&kw_lc)) {
+                if row
+                    .advisory_ids
+                    .iter()
+                    .any(|a| a.to_ascii_lowercase().contains(&kw_lc))
+                {
                     score += 35;
-                } else if !row.package_name.is_empty() && row.package_name.to_ascii_lowercase().contains(&kw_lc) {
+                } else if !row.package_name.is_empty()
+                    && row.package_name.to_ascii_lowercase().contains(&kw_lc)
+                {
                     score += 25;
                 } else if title_lc.contains(&kw_lc) || rule_lc.contains(&kw_lc) {
                     score += 10;
@@ -201,7 +215,8 @@ pub(super) async fn extract_code_security_findings_stage(
             score
         };
 
-        let mut seen_issue_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let mut seen_issue_ids: std::collections::BTreeSet<String> =
+            std::collections::BTreeSet::new();
         let mut scored: Vec<(i32, ChatCodeSecurityRow)> = Vec::new();
         if let Some(cs_res) = code_sec_q {
             for row in &cs_res.rows {
@@ -211,11 +226,7 @@ pub(super) async fn extract_code_security_findings_stage(
                 let Ok(parsed) = serde_json::from_str::<Value>(&raw_val) else {
                     continue;
                 };
-                let repo_name = key
-                    .split(':')
-                    .nth(2)
-                    .unwrap_or("repository")
-                    .to_string();
+                let repo_name = key.split(':').nth(2).unwrap_or("repository").to_string();
                 let Some(issues) = parsed.get("issues").and_then(Value::as_array) else {
                     continue;
                 };
@@ -235,7 +246,8 @@ pub(super) async fn extract_code_security_findings_stage(
                         String::new()
                     };
                     let issue_id = get_str(&["issue_id", "id"]);
-                    if !issue_id.is_empty() && !seen_issue_ids.insert(issue_id.to_ascii_lowercase()) {
+                    if !issue_id.is_empty() && !seen_issue_ids.insert(issue_id.to_ascii_lowercase())
+                    {
                         continue;
                     }
                     let sarif_opt = if issue_id.is_empty() {
@@ -246,9 +258,16 @@ pub(super) async fn extract_code_security_findings_stage(
                     let mut rule_id = get_str(&["rule_id", "rule"]);
                     let mut severity = get_str(&["severity", "level"]);
                     let mut priority = get_str(&["priority", "priority_tier"]);
-                    let mut package_name = get_str(&["package_name", "package", "dependency", "component"]);
-                    let mut package_version = get_str(&["package_version", "installed_version", "version", "current_version"]);
-                    let mut fixed_version = get_str(&["fixed_version", "patched_version", "recommended_version"]);
+                    let mut package_name =
+                        get_str(&["package_name", "package", "dependency", "component"]);
+                    let mut package_version = get_str(&[
+                        "package_version",
+                        "installed_version",
+                        "version",
+                        "current_version",
+                    ]);
+                    let mut fixed_version =
+                        get_str(&["fixed_version", "patched_version", "recommended_version"]);
                     let mut file_path = {
                         let direct = get_str(&["file_path", "path", "file", "artifact_uri"]);
                         if !direct.is_empty() {
@@ -281,13 +300,16 @@ pub(super) async fn extract_code_security_findings_stage(
                         .unwrap_or_default();
                     if let Some(cwe_arr) = obj.get("cwe_ids").and_then(Value::as_array) {
                         for cwe in cwe_arr.iter().filter_map(Value::as_str).map(str::trim) {
-                            if !cwe.is_empty() && !advisory_ids.iter().any(|x| x.eq_ignore_ascii_case(cwe)) {
+                            if !cwe.is_empty()
+                                && !advisory_ids.iter().any(|x| x.eq_ignore_ascii_case(cwe))
+                            {
                                 advisory_ids.push(cwe.to_string());
                             }
                         }
                     }
                     let mut title = get_str(&["title", "summary", "message", "description"]);
-                    let mut remediation = get_str(&["remediation", "recommendation", "fix", "patch_guidance"]);
+                    let mut remediation =
+                        get_str(&["remediation", "recommendation", "fix", "patch_guidance"]);
 
                     if let Some(s) = sarif_opt {
                         if rule_id.is_empty() {
@@ -353,9 +375,15 @@ pub(super) async fn extract_code_security_findings_stage(
                     };
                     let mut score = score_finding(&candidate);
                     if score > 0 || wants_cs {
-                        if matches!(candidate.severity.to_ascii_lowercase().as_str(), "critical" | "p0") {
+                        if matches!(
+                            candidate.severity.to_ascii_lowercase().as_str(),
+                            "critical" | "p0"
+                        ) {
                             score += 5;
-                        } else if matches!(candidate.severity.to_ascii_lowercase().as_str(), "high" | "p1") {
+                        } else if matches!(
+                            candidate.severity.to_ascii_lowercase().as_str(),
+                            "high" | "p1"
+                        ) {
                             score += 3;
                         }
                         scored.push((score, candidate));
@@ -374,7 +402,8 @@ pub(super) async fn extract_code_security_findings_stage(
                 for row in &sr.rows {
                     let repo_name = cell_str(row, 0);
                     let updated_at = cell_str(row, 2);
-                    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&cell_str(row, 1)) else {
+                    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&cell_str(row, 1))
+                    else {
                         continue;
                     };
                     for iss in items.iter().take(200) {
@@ -413,7 +442,9 @@ pub(super) async fn extract_code_security_findings_stage(
                         if (rule_id.starts_with("CVE-")
                             || rule_id.starts_with("GHSA-")
                             || rule_id.starts_with("RUSTSEC-"))
-                            && !advisory_ids.iter().any(|x| x.eq_ignore_ascii_case(&rule_id))
+                            && !advisory_ids
+                                .iter()
+                                .any(|x| x.eq_ignore_ascii_case(&rule_id))
                         {
                             advisory_ids.insert(0, rule_id.clone());
                         }
@@ -424,7 +455,9 @@ pub(super) async fn extract_code_security_findings_stage(
                         }
                         let fixed_version = get_s(&["fixed_version", "patched_version"]);
                         let remediation = if !fixed_version.is_empty() {
-                            format!("권고 패치 버전 {fixed_version} 이상으로 업그레이드 후 재스캔 검증")
+                            format!(
+                                "권고 패치 버전 {fixed_version} 이상으로 업그레이드 후 재스캔 검증"
+                            )
                         } else {
                             get_s(&["priority_rationale"])
                         };
@@ -448,9 +481,15 @@ pub(super) async fn extract_code_security_findings_stage(
                         if code_reach == "reachable" {
                             score += 12;
                         }
-                        if matches!(candidate.severity.to_ascii_lowercase().as_str(), "critical" | "p0") {
+                        if matches!(
+                            candidate.severity.to_ascii_lowercase().as_str(),
+                            "critical" | "p0"
+                        ) {
                             score += 5;
-                        } else if matches!(candidate.severity.to_ascii_lowercase().as_str(), "high" | "p1") {
+                        } else if matches!(
+                            candidate.severity.to_ascii_lowercase().as_str(),
+                            "high" | "p1"
+                        ) {
                             score += 3;
                         }
                         scored.push((score.max(1), candidate));
@@ -468,16 +507,26 @@ pub(super) async fn extract_code_security_findings_stage(
             }
             let mut score = score_finding(&sarif_row);
             if score > 0 || wants_cs {
-                if matches!(sarif_row.severity.to_ascii_lowercase().as_str(), "critical" | "p0") {
+                if matches!(
+                    sarif_row.severity.to_ascii_lowercase().as_str(),
+                    "critical" | "p0"
+                ) {
                     score += 5;
-                } else if matches!(sarif_row.severity.to_ascii_lowercase().as_str(), "high" | "p1") {
+                } else if matches!(
+                    sarif_row.severity.to_ascii_lowercase().as_str(),
+                    "high" | "p1"
+                ) {
                     score += 3;
                 }
                 scored.push((score, sarif_row));
             }
         }
         if wants_cs {
-            let (hot_rep, _) = crate::repos::code_security_enterprise::evaluate_live_hot_ontology_security_cached(db).await;
+            let (hot_rep, _) =
+                crate::repos::code_security_enterprise::evaluate_live_hot_ontology_security_cached(
+                    db,
+                )
+                .await;
             for ap in hot_rep.attack_paths.iter().take(3) {
                 let top_rem = hot_rep
                     .counterfactual_remediations
@@ -493,14 +542,20 @@ pub(super) async fn extract_code_security_findings_stage(
                         severity: ap.escalated_severity.clone(),
                         priority: String::from(if ap.escalated_to_toxic_p0 { "P0" } else { "P1" }),
                         package_name: ap.crown_jewel_target.clone(),
-                        package_version: format!("hops={} brier={:.4}", ap.hop_count, hot_rep.calibration.rolling_brier_ema),
+                        package_version: format!(
+                            "hops={} brier={:.4}",
+                            ap.hop_count, hot_rep.calibration.rolling_brier_ema
+                        ),
                         fixed_version: String::new(),
                         file_path: ap.node_chain.join(" -> "),
                         line: None,
                         advisory_ids: vec![ap.finding_id.clone()],
                         title: format!(
                             "[HOT×Causal AttackPath] {} -> {} (exposure={:.2}, anchor={})",
-                            ap.finding_id, ap.crown_jewel_target, ap.effective_exposure_score, ap.anchor_quality
+                            ap.finding_id,
+                            ap.crown_jewel_target,
+                            ap.effective_exposure_score,
+                            ap.anchor_quality
                         ),
                         remediation: top_rem,
                         updated_at: hot_rep.calibration.bitemporal_as_of_iso.clone(),
@@ -509,7 +564,11 @@ pub(super) async fn extract_code_security_findings_stage(
             }
         }
         scored.sort_by(|a, b| b.0.cmp(&a.0));
-        scored.into_iter().take(8).map(|(_, r)| r).collect::<Vec<_>>()
+        scored
+            .into_iter()
+            .take(8)
+            .map(|(_, r)| r)
+            .collect::<Vec<_>>()
     };
 
     code_security_findings

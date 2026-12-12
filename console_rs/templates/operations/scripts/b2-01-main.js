@@ -413,7 +413,7 @@
           stepsList.hidden = true;
 
           const techDetails = document.createElement("details");
-          const techSummary = el("summary", "ops-muted", "기술 상세 · 무결성 코드 · 수동 참고");
+          const techSummary = el("summary", "ops-muted", "무결성 코드 · 수동 참고");
           techSummary.style.cursor = "pointer";
           const techHost = el("div");
           techHost.style.margin = "6px 0 0";
@@ -432,7 +432,7 @@
             const showLineNumbers = content.split("\n").length >= 3;
             if (cb?.createBlock) {
               techHost.replaceChildren(cb.createBlock(content, lang, {
-                title: title || "기술 상세",
+                title: title || "추적 참조",
                 maxHeight: "320px",
                 wrap: true,
                 lineNumbers: showLineNumbers,

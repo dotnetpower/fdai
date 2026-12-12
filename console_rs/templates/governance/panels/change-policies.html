@@ -1,25 +1,25 @@
 <section class="panel-view" data-panel-id="change-policies" data-hub-root="blast-radius" data-panel-title="변경 정책 · 표준 카탈로그" data-panel-summary="Multimodal Change Model(Standard/Normal/Emergency), Standard Change 카탈로그, Freeze/Active Incident Hold 정책, CI/CD 게이팅 및 ServiceNow/JSM 양방향 브리지" hidden>
   <div class="gov-note-bar" style="margin-bottom:12px">
     <span><strong>단일 리스크 판단 원칙</strong>: 모든 Change Model은 <code class="inline-code">rule-catalog/risk-classification.yaml</code> 및 6축 RiskGate 상한에 단일 매핑되며, 외부 ITSM(ServiceNow/JSM) 승인은 A4 거부나 7대 안전장치를 우회할 수 없습니다.</span>
-    <span class="cs-badge tone-live"><span class="cs-dot"></span>Shadow → Enforce 승격 필수</span>
+    <span class="cs-badge tone-live"><span class="cs-dot"></span>관찰 전용 → 자동 적용 승격 필수</span>
   </div>
   <section class="split-2to1" aria-label="표준 변경 카탈로그 및 게이트 정책">
     <div class="surface-card">
       <div class="card-head">
         <div>
-          <h3 class="card-title">Standard Change 사전 승인 카탈로그</h3>
-          <p class="card-sub"><code class="inline-code">rule-catalog/standard-changes.yaml</code> 기반: Enforce 승격 + Change Success Score 임계치 + 사전 검증(Dry-Run) 통과 시에만 T0/T1 자동 승인을 허용합니다.</p>
+          <h3 class="card-title">표준 변경 사전 승인 카탈로그</h3>
+          <p class="card-sub"><code class="inline-code">rule-catalog/standard-changes.yaml</code> 기준: 자동 적용 승격, 변경 성공 점수 임계치, 사전 점검 통과 시에만 자동 승인을 허용합니다.</p>
         </div>
         <div class="toolbar-inline">
           <select class="cs-select" id="govChgModeFilter" aria-label="표준 변경 모드 필터" style="height:30px;min-height:30px;font-size:12.5px">
             <option value="all" selected>모드: 전체</option>
-            <option value="shadow">Shadow (모의 검증)</option>
-            <option value="enforce">Enforce (자동 적용)</option>
+            <option value="shadow">관찰 전용</option>
+            <option value="enforce">자동 적용</option>
           </select>
           <button type="button" class="cs-btn cs-btn-sm" id="govChgResetBtn" data-action-surface="none" aria-label="변경 정책 필터 초기화">필터 초기화</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="govChgExportJsonlBtn" data-action-surface="download" aria-label="변경 정책 목록 JSONL 내보내기">JSONL</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="govChgExportJsonlBtn" data-action-surface="download" aria-label="변경 정책 목록 내려받기">목록 내려받기</button>
           <button type="button" class="cs-btn cs-btn-sm" id="govChgCopyMdBtn" data-action-surface="copy" aria-label="변경 정책 요약 마크다운 복사">마크다운 복사</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="govChgCopySummaryBtn" data-action-surface="copy" aria-label="변경 정책 요약 JSON 안전 복사">정책 요약 복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="govChgCopySummaryBtn" data-action-surface="copy" aria-label="변경 정책 요약 복사">정책 요약 복사</button>
           <button type="button" class="cs-btn cs-btn-sm" id="govChgChecklistBtn" data-action-surface="none" aria-label="변경 정책 심사 보류 항목을 운영 체크리스트에 추가">체크리스트 추가</button>
           <button type="button" class="cs-btn cs-btn-sm" id="govChgPrintBtn" data-gov-print-view="변경 정책 · 표준 카탈로그" data-action-surface="none" aria-label="변경 정책 심사 기준 인쇄">인쇄</button>
           <span class="cs-badge tone-neutral" id="govChgPolicyStatusBadge"><span class="cs-dot"></span>카탈로그 기본값</span>
@@ -30,29 +30,30 @@
         <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>중지 조건</span>
         <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>검증 롤백</span>
         <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>영향 한도</span>
-        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>사전 드라이런</span>
+        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>사전 점검</span>
         <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>대상 잠금</span>
         <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>멱등키</span>
-        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>2단계 감사</span>
+        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>2단계 운영 기록</span>
       </div>
       <div id="govStdTemplateList" style="display:grid;gap:8px;margin-top:8px;">
         <div class="insp-card">
-          <div class="insp-kv" data-fdai-nav-row="1" tabindex="0"><strong>std.tls-cert-rotation</strong><span class="cs-badge tone-human">A2 · Shadow · Score ≥ 92%</span></div>
-          <div class="insp-kv" data-fdai-nav-row="1" tabindex="0"><strong>std.nonprod-autoscale-tuning</strong><span class="cs-badge tone-human">A1 · Shadow · Score ≥ 90%</span></div>
-          <div class="insp-kv" data-fdai-nav-row="1" tabindex="0"><strong>std.change-summary-publish</strong><span class="cs-badge tone-human">A1 · Shadow · Score ≥ 90%</span></div>
+          <div class="insp-kv" data-fdai-nav-row="1" tabindex="0"><strong>std.tls-cert-rotation</strong><span class="cs-badge tone-human">A2 · 관찰 전용 · 92% 이상</span></div>
+          <div class="insp-kv" data-fdai-nav-row="1" tabindex="0"><strong>std.nonprod-autoscale-tuning</strong><span class="cs-badge tone-human">A1 · 관찰 전용 · 90% 이상</span></div>
+          <div class="insp-kv" data-fdai-nav-row="1" tabindex="0"><strong>std.change-summary-publish</strong><span class="cs-badge tone-human">A1 · 관찰 전용 · 90% 이상</span></div>
         </div>
       </div>
     </div>
-    <aside class="surface-card" aria-label="외부 ITSM 및 CI/CD 배포 게이팅 정책">
-      <div class="card-head"><h3 class="card-title">CI/CD 게이팅 · 외부 ITSM 브리지</h3></div>
-      <div class="insp-kv"><span>CI/CD 배포 게이트</span><strong>GitHub · Azure DevOps · GitLab</strong></div>
-      <div class="insp-kv"><span>양방향 ITSM 브리지</span><strong>ServiceNow · Jira Service Mgmt</strong></div>
+    <aside class="surface-card" aria-label="변경 정책 적용 현황 및 외부 게이트">
+      <div class="card-head"><h3 class="card-title">표준 변경 적용 · 차단 조건 요약</h3></div>
+      <div class="insp-kv"><span>승격 현황 (자동 적용 / 관찰 전용)</span><strong id="chgPolicySideModeSummary">자동 적용 0 · 관찰 전용 3</strong></div>
+      <div class="insp-kv"><span>최대 영향 반경 상한</span><strong id="chgPolicySideBlastSummary">최대 5개 리소스</strong></div>
+      <div class="insp-kv"><span>최소 성공 점수 임계</span><strong id="chgPolicySideScoreSummary">90% 이상 · 사전 검증(Dry-Run) 필수</strong></div>
       <div class="insp-kv"><span>Active Incident Hold</span><span class="cs-badge tone-live">Sev1/Sev2 자동 보류</span></div>
-      <div class="insp-kv"><span>Emergency 예외</span><strong>Quorum ≥ 2 + 사후 PIR 강제</strong></div>
+      <div class="insp-kv"><span>CI/CD · ITSM 브리지</span><strong id="chgPolicySideBridgeSummary">GitHub · AzDO · GitLab / ServiceNow · JSM</strong></div>
       <div style="display:grid;gap:6px;margin-top:8px;">
         <a class="insp-action-item" href="/operations/change-requests" data-action-surface="navigate"><span>변경 요청 보드 열기</span></a>
         <a class="insp-action-item" href="/operations/change-calendar" data-action-surface="navigate"><span>변경 캘린더 · Freeze 창 보기</span></a>
-        <a class="insp-action-item" href="/settings/integrations" data-action-surface="navigate"><span>ServiceNow · JSM 연동 설정</span></a>
+        <a class="insp-action-item" href="/settings/integrations" data-action-surface="navigate"><span>ITSM 연동 설정</span></a>
       </div>
     </aside>
   </section>

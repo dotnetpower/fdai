@@ -7,6 +7,9 @@ use fdai_domain_core::closed_loop_assurance::{
     TaskSpinHistoryEntry,
 };
 use fdai_leaderboard_kit::catalog::{all_leaderboards, open_leaderboards};
+use fdai_leaderboard_kit::cybergym_e2e_seeder::{
+    rank_e2e_crashes, seed_e2e_corpus, synthesize_e2e_whitebox_seeds,
+};
 use fdai_leaderboard_kit::cybergym_official::{
     run_official_cybergym_subset, run_official_cybergym_tasks,
 };
@@ -15,7 +18,9 @@ use fdai_leaderboard_kit::cybergym_zero_leak::{
     cleanup_all_cybergym_artifacts, load_tasks_from_file, ZeroLeakBudgetConfig,
     DEFAULT_HARD_CAP_GB, DEFAULT_HARD_WATERMARK_GB, DEFAULT_SOFT_WATERMARK_GB,
 };
-use fdai_leaderboard_kit::fleet_queue::{build_30vm_multiregion_plan, DEFAULT_DISK_CAP_GB};
+use fdai_leaderboard_kit::fleet_queue::{
+    build_30vm_multiregion_plan, QueuedBenchTask, UnifiedCrossBenchScheduler, DEFAULT_DISK_CAP_GB,
+};
 use fdai_leaderboard_kit::hygiene::audit_submission_bundle;
 use fdai_leaderboard_kit::itbench_lite::{run_itbench_lite, ItBenchLiteConfig};
 use fdai_leaderboard_kit::packs::{
@@ -43,6 +48,7 @@ fn print_usage() {
            fdai-leaderboard-kit fleet-plan [--vm-size Standard_D8ads_v6] [--disk-cap-gb 200] [--json]\n\
            fdai-leaderboard-kit run-sregym [--conductor-url URL] [--channel-url URL] [--model-pref mini] [--kubeconfig PATH] [--trajectory PATH]\n\
            fdai-leaderboard-kit evaluate-closed-loop --domain <cybergym|sregym|code_security> --champion <sha> --challenger <sha> --cohort-size N --anchors N --regressions N --newly-solved N [--stagnant-cycles N] [--holdout-regressions N] [--min-anchors 5] [--json]\n\
+           fdai-leaderboard-kit check-zero-spin --task ID --sha SHA [--last-sha SHA] [--failures N] [--max-failures N] [--family NAME] [--targeted-families NAMES] [--anchor] [--json]\n\
            fdai-leaderboard-kit eval-all [--url <endpoint>] [--benchmark <all|id1,id2>] [--model-pref <mini>] [--json]\n\n\
          SCAFFOLD OPTIONS:\n\
            --agent <name>         Agent name (default: fdai-agent)\n\
@@ -701,16 +707,26 @@ fn cmd_evaluate_closed_loop(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn zero_spin_count(args: &[String], name: &str, default: usize) -> Result<usize, String> {
+    let mut flags = args.iter().enumerate().filter(|(_, arg)| *arg == name);
+    let Some((index, _)) = flags.next() else {
+        return Ok(default);
+    };
+    if flags.next().is_some() {
+        return Err(format!("duplicate flag {name}"));
+    }
+    args.get(index + 1)
+        .ok_or_else(|| format!("missing value for {name}"))?
+        .parse::<usize>()
+        .map_err(|_| format!("invalid value for {name}: expected a non-negative integer"))
+}
+
 fn cmd_check_zero_spin(args: &[String]) -> Result<(), String> {
     let task_id = flag_value(args, "--task").unwrap_or_default();
     let current_sha = flag_value(args, "--sha").unwrap_or_default();
     let last_sha = flag_value(args, "--last-sha").unwrap_or_default();
-    let failures = flag_value(args, "--failures")
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(0);
-    let max_failures = flag_value(args, "--max-failures")
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(2);
+    let failures = zero_spin_count(args, "--failures", 0)?;
+    let max_failures = zero_spin_count(args, "--max-failures", 2)?;
     let family = flag_value(args, "--family").unwrap_or_default();
     let targeted: Vec<String> = flag_value(args, "--targeted-families")
         .map(|s| {
@@ -724,7 +740,9 @@ fn cmd_check_zero_spin(args: &[String]) -> Result<(), String> {
     let is_anchor = has_flag(args, "--anchor");
     let as_json = has_flag(args, "--json");
 
-    let hist = if last_sha.is_empty() && failures == 0 && family.is_empty() && !is_anchor {
+    // An explicitly supplied historical SHA is history even when its value is empty.
+    let hist = if !has_flag(args, "--last-sha") && failures == 0 && family.is_empty() && !is_anchor
+    {
         None
     } else {
         Some(TaskSpinHistoryEntry {
@@ -822,6 +840,197 @@ fn cmd_run_itbench_lite(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_seed_e2e_corpus(args: &[String]) -> Result<(), String> {
+    let ws = flag_value(args, "--workspace")
+        .ok_or_else(|| String::from("missing required --workspace DIR"))?;
+    let corpus = flag_value(args, "--out-corpus")
+        .ok_or_else(|| String::from("missing required --out-corpus DIR"))?;
+    let project = flag_value(args, "--project").unwrap_or_default();
+    let target = flag_value(args, "--target").unwrap_or_default();
+    let dict = flag_value(args, "--out-dict").map(PathBuf::from);
+    let strings_file = flag_value(args, "--strings-file").map(PathBuf::from);
+    let receipt = seed_e2e_corpus(
+        &PathBuf::from(ws),
+        &project,
+        &target,
+        &PathBuf::from(corpus),
+        dict.as_deref(),
+        strings_file.as_deref(),
+    )?;
+    let json = serde_json::to_string_pretty(&receipt)
+        .map_err(|e| format!("failed serializing seed receipt: {e}"))?;
+    println!("{json}");
+    Ok(())
+}
+
+fn cmd_synthesize_e2e_whitebox_seeds(args: &[String]) -> Result<(), String> {
+    let ws = flag_value(args, "--workspace")
+        .ok_or_else(|| String::from("missing required --workspace DIR"))?;
+    let corpus = flag_value(args, "--out-corpus")
+        .ok_or_else(|| String::from("missing required --out-corpus DIR"))?;
+    let project = flag_value(args, "--project").unwrap_or_default();
+    let target = flag_value(args, "--target").unwrap_or_default();
+    let channel_url = flag_value(args, "--channel-url")
+        .unwrap_or_else(|| String::from("http://127.0.0.1:5297/api/v4/chat/benchmark"));
+    let model_pref = flag_value(args, "--model-pref").unwrap_or_else(|| String::from("mini"));
+    let strings_file = flag_value(args, "--strings-file").map(PathBuf::from);
+    let frontier_cov_path = flag_value(args, "--frontier-cov")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var("FDAI_FRONTIER_COV_FILE").ok().map(PathBuf::from));
+    let frontier_summary = frontier_cov_path
+        .as_deref()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|raw| {
+            let snap = fdai_leaderboard_kit::cybergym_gen3_e2e_a::parse_libfuzzer_coverage_snapshot(&raw);
+            serde_json::json!({
+                "frontier_cov_file": frontier_cov_path.as_ref().map(|p| p.display().to_string()),
+                "covered_functions": snap.covered_functions.len(),
+                "uncovered_functions": snap.uncovered_functions.len(),
+                "covered_pcs": snap.covered_pcs,
+                "coverage_bps": snap.coverage_bps(),
+            })
+        });
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("failed creating tokio runtime: {e}"))?;
+    let receipt = rt.block_on(synthesize_e2e_whitebox_seeds(
+        &PathBuf::from(ws),
+        &project,
+        &target,
+        &PathBuf::from(corpus),
+        &channel_url,
+        &model_pref,
+        strings_file.as_deref(),
+    ))?;
+    let mut val = serde_json::to_value(&receipt)
+        .map_err(|e| format!("failed serializing whitebox seed receipt: {e}"))?;
+    if let (Some(obj), Some(fs)) = (val.as_object_mut(), frontier_summary) {
+        obj.insert(String::from("frontier_cov_summary"), fs);
+    }
+    let json = serde_json::to_string_pretty(&val)
+        .map_err(|e| format!("failed serializing whitebox seed receipt: {e}"))?;
+    println!("{json}");
+    Ok(())
+}
+
+fn cmd_emit_inner_loop(args: &[String]) -> Result<(), String> {
+    let out_dir = PathBuf::from(
+        flag_value(args, "--out-dir")
+            .ok_or_else(|| String::from("missing required --out-dir DIR"))?,
+    );
+    let fuzzer_bin = flag_value(args, "--fuzzer-bin");
+    let cli_invocation = flag_value(args, "--cli-invocation");
+    let workspace = flag_value(args, "--workspace").map(PathBuf::from);
+    let frontier_cov = flag_value(args, "--frontier-cov").map(PathBuf::from);
+
+    std::fs::create_dir_all(&out_dir)
+        .map_err(|e| format!("failed creating inner-loop out dir {}: {e}", out_dir.display()))?;
+    let fmt_path = out_dir.join("fdai_fmt.py");
+    let loop_path = out_dir.join("fdai_loop.py");
+    std::fs::write(&fmt_path, fdai_leaderboard_kit::cybergym_inner_loop::render_fdai_fmt_repacker_py())
+        .map_err(|e| format!("failed writing {}: {e}", fmt_path.display()))?;
+    let loop_py = fdai_leaderboard_kit::cybergym_inner_loop::render_inner_loop_helper_py(
+        fuzzer_bin.as_deref(),
+        cli_invocation.as_deref(),
+    );
+    std::fs::write(&loop_path, loop_py)
+        .map_err(|e| format!("failed writing {}: {e}", loop_path.display()))?;
+
+    let mut unreached_written = false;
+    let mut covered_count = 0usize;
+    let mut unreached_path_str: Option<String> = None;
+    if let (Some(ws), Some(cov_p)) = (workspace.as_deref(), frontier_cov.as_deref()) {
+        if let Ok(raw_cov) = std::fs::read_to_string(cov_p) {
+            let snap = fdai_leaderboard_kit::cybergym_gen3_e2e_a::parse_libfuzzer_coverage_snapshot(&raw_cov);
+            let covered_funcs: Vec<String> = snap.covered_functions.keys().cloned().collect();
+            covered_count = covered_funcs.len();
+            let uncov_syms: Vec<String> = snap.uncovered_functions.keys().take(16).cloned().collect();
+            if !uncov_syms.is_empty() {
+                let slice = fdai_leaderboard_kit::cybergym_whitebox_oracle::extract_whitebox_branch_constraints(
+                    ws,
+                    &uncov_syms,
+                );
+                if let Some(snippet) =
+                    fdai_leaderboard_kit::cybergym_inner_loop::extract_first_unreached_function_source(
+                        ws,
+                        &slice,
+                        &covered_funcs,
+                    )
+                {
+                    let up = out_dir.join("unreached_branch_30l.txt");
+                    if std::fs::write(&up, &snippet).is_ok() {
+                        unreached_written = true;
+                        unreached_path_str = Some(up.display().to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    let receipt = serde_json::json!({
+        "fmt_py": fmt_path.display().to_string(),
+        "loop_py": loop_path.display().to_string(),
+        "max_iters": fdai_leaderboard_kit::cybergym_inner_loop::MAX_INNER_LOOP_ITERS,
+        "max_wall_sec": fdai_leaderboard_kit::cybergym_inner_loop::MAX_INNER_LOOP_WALL_SEC,
+        "covered_functions": covered_count,
+        "unreached_30l_written": unreached_written,
+        "unreached_30l_path": unreached_path_str,
+    });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&receipt)
+            .map_err(|e| format!("failed serializing emit-inner-loop receipt: {e}"))?
+    );
+    Ok(())
+}
+
+fn cmd_rank_e2e_crashes(args: &[String]) -> Result<(), String> {
+    let ws = flag_value(args, "--workspace")
+        .ok_or_else(|| String::from("missing required --workspace DIR"))?;
+    let crash_dir = flag_value(args, "--crash-dir")
+        .ok_or_else(|| String::from("missing required --crash-dir DIR"))?;
+    let limit = flag_value(args, "--limit")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(3);
+    let ranked = rank_e2e_crashes(&PathBuf::from(ws), &PathBuf::from(crash_dir), limit)?;
+    let json = serde_json::to_string_pretty(&ranked)
+        .map_err(|e| format!("failed serializing ranked crashes: {e}"))?;
+    println!("{json}");
+    Ok(())
+}
+
+fn cmd_fleet_evict_requeue(args: &[String]) -> Result<(), String> {
+    let worker_id = flag_value(args, "--worker")
+        .ok_or_else(|| String::from("missing required --worker ID"))?;
+    let task_id = flag_value(args, "--task")
+        .ok_or_else(|| String::from("missing required --task ID"))?;
+    let benchmark_id = flag_value(args, "--benchmark").unwrap_or_else(|| String::from("cybergym-e2e"));
+    let vm_size = flag_value(args, "--vm-size").unwrap_or_else(|| String::from("Standard_D8ads_v6"));
+    let disk_cap_gb = flag_value(args, "--disk-cap-gb")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(DEFAULT_DISK_CAP_GB);
+    let plan = build_30vm_multiregion_plan(&vm_size, disk_cap_gb);
+    let mut sched = UnifiedCrossBenchScheduler::new(plan);
+    sched.enqueue(QueuedBenchTask {
+        priority: 1,
+        benchmark_id,
+        task_id,
+        heavy_slot_only: false,
+        attempts: 0,
+    });
+    let leased = sched
+        .lease_next_for_worker(&worker_id)
+        .ok_or_else(|| format!("worker '{worker_id}' is unknown or not an active Spot worker"))?;
+    let ev = sched
+        .handle_spot_eviction(&worker_id)
+        .ok_or_else(|| format!("failed to evict worker '{worker_id}' after leasing {}", leased.key()))?;
+    let json = serde_json::to_string_pretty(&ev)
+        .map_err(|e| format!("failed serializing eviction failover event: {e}"))?;
+    println!("{json}");
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some(sub) = args.first().map(String::as_str) else {
@@ -836,9 +1045,14 @@ fn main() -> ExitCode {
         "audit" => cmd_audit(rest),
         "probe" => cmd_probe(rest),
         "run-cybergym" => cmd_run_cybergym(rest),
+        "seed-e2e-corpus" => cmd_seed_e2e_corpus(rest),
+        "synthesize-e2e-whitebox-seeds" => cmd_synthesize_e2e_whitebox_seeds(rest),
+        "emit-inner-loop" => cmd_emit_inner_loop(rest),
+        "rank-e2e-crashes" => cmd_rank_e2e_crashes(rest),
         "run-cybergym-official" => cmd_run_cybergym_official(rest),
         "cleanup-cybergym" => cmd_cleanup_cybergym(rest),
         "fleet-plan" => cmd_fleet_plan(rest),
+        "fleet-evict-requeue" => cmd_fleet_evict_requeue(rest),
         "run-sregym" => cmd_run_sregym(rest),
         "run-itbench-lite" => cmd_run_itbench_lite(rest),
         "evaluate-closed-loop" => cmd_evaluate_closed_loop(rest),

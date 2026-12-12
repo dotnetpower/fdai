@@ -19,13 +19,8 @@ pub fn canonical_panel_path(panel_id: &str) -> String {
         "command-deck-chat" => "/chat".to_string(),
         "agents" => "/agents".to_string(),
         "labs" => "/labs".to_string(),
-        "dashboard"
-        | "resources"
-        | "operating-outcomes"
-        | "control-assurance"
-        | "verticals"
-        | "cost-governance"
-        | "llm-cost" => format!("/overview/{panel_id}"),
+        "dashboard" | "resources" | "operating-outcomes" | "control-assurance" | "verticals"
+        | "cost-governance" | "llm-cost" => format!("/overview/{panel_id}"),
         "live"
         | "gpu"
         | "incidents"
@@ -63,19 +58,22 @@ pub fn canonical_panel_path(panel_id: &str) -> String {
         | "gitlab"
         | "azure-devops"
         | "documents" => format!("/governance/{panel_id}"),
-        "audit"
-        | "trace"
-        | "rca"
-        | "browser-evidence"
-        | "conversation-search"
-        | "reports" => format!("/evidence/{panel_id}"),
+        "audit" | "trace" | "rca" | "browser-evidence" | "conversation-search" | "reports" => {
+            format!("/evidence/{panel_id}")
+        }
         "aks-commerce"
         | "assurance-twin"
         | "forecast-learning"
         | "conversation-assurance"
         | "context-selection-comparisons"
         | "agent-gateway"
-        | "threat-map" => format!("/labs/{panel_id}"),
+        | "threat-map"
+        | "components-overview"
+        | "components-drawer"
+        | "components-actions"
+        | "components-data"
+        | "components-chat"
+        | "components-visuals" => format!("/labs/{panel_id}"),
         id if id.starts_with("settings-") => {
             format!("/settings/{}", id.trim_start_matches("settings-"))
         }
@@ -154,9 +152,18 @@ fn normalize_and_split_template(raw_html: &str) -> PreNormalizedTemplate {
         .replace("mockup-governance.html", "/governance")
         .replace("mockup-evidence.html", "/evidence")
         .replace("mockup-settings-labs.html#tab=labs", "/labs")
-        .replace("mockup-settings-labs.html#tab=aks-commerce", "/labs/aks-commerce")
-        .replace("mockup-settings-labs.html#tab=assurance-twin", "/labs/assurance-twin")
-        .replace("mockup-settings-labs.html#tab=forecast-learning", "/labs/forecast-learning")
+        .replace(
+            "mockup-settings-labs.html#tab=aks-commerce",
+            "/labs/aks-commerce",
+        )
+        .replace(
+            "mockup-settings-labs.html#tab=assurance-twin",
+            "/labs/assurance-twin",
+        )
+        .replace(
+            "mockup-settings-labs.html#tab=forecast-learning",
+            "/labs/forecast-learning",
+        )
         .replace(
             "mockup-settings-labs.html#tab=conversation-assurance",
             "/labs/conversation-assurance",
@@ -175,15 +182,15 @@ fn normalize_and_split_template(raw_html: &str) -> PreNormalizedTemplate {
         Some(pos) => (rewritten[..pos].to_string(), &rewritten[pos..], true),
         None => (String::new(), rewritten.as_str(), false),
     };
-    let (between_head_and_body, after_body_close, has_body_close) = match after_head.rfind("</body>")
-    {
-        Some(pos) => (
-            after_head[..pos].to_string(),
-            after_head[pos + "</body>".len()..].to_string(),
-            true,
-        ),
-        None => (after_head.to_string(), String::new(), false),
-    };
+    let (between_head_and_body, after_body_close, has_body_close) =
+        match after_head.rfind("</body>") {
+            Some(pos) => (
+                after_head[..pos].to_string(),
+                after_head[pos + "</body>".len()..].to_string(),
+                true,
+            ),
+            None => (after_head.to_string(), String::new(), false),
+        };
 
     PreNormalizedTemplate {
         before_head_close,
@@ -214,7 +221,8 @@ fn cached_normalized_template(domain: &str) -> Option<&'static PreNormalizedTemp
             "components_v2",
         ] {
             let embedded = crate::template_loader::embedded_domain_html(key);
-            m.insert(key, normalize_and_split_template(embedded));
+            let extracted = crate::domain_inline_assets::extract_domain_inline_assets(embedded);
+            m.insert(key, normalize_and_split_template(&extracted.html));
         }
         m
     });
@@ -224,8 +232,11 @@ fn cached_normalized_template(domain: &str) -> Option<&'static PreNormalizedTemp
 fn build_deferred_scripts_for_domain(domain: &str) -> String {
     let live_v = crate::assets::asset_version_token("fdai-console-live.js");
     let i18n_v = crate::assets::asset_version_token("fdai-console-i18n.js");
+    let domain_v = crate::assets::domain_asset_version_token(domain, "js");
     let mut out = format!(
-        "<script defer src=\"/assets/fdai-console-live.js?v={live_v}\"></script>\n<script defer src=\"/assets/fdai-console-i18n.js?v={i18n_v}\"></script>\n"
+        "<script defer src=\"/assets/fdai-domain/{domain}.js?v={domain_v}\"></script>\n\
+         <script defer src=\"/assets/fdai-console-live.js?v={live_v}\"></script>\n\
+         <script defer src=\"/assets/fdai-console-i18n.js?v={i18n_v}\"></script>\n"
     );
     if domain == "chat" {
         let chat_v = crate::assets::asset_version_token("fdai-chat-engine.js");
@@ -233,7 +244,10 @@ fn build_deferred_scripts_for_domain(domain: &str) -> String {
             "<script defer src=\"/assets/fdai-chat-engine.js?v={chat_v}\"></script>\n"
         ));
     }
-    if matches!(domain, "overview" | "governance" | "operations" | "settings") {
+    if matches!(
+        domain,
+        "overview" | "governance" | "operations" | "settings"
+    ) {
         let adv_v = crate::assets::asset_version_token("fdai-advisor-inline.js");
         out.push_str(&format!(
             "<script defer src=\"/assets/fdai-advisor-inline.js?v={adv_v}\"></script>\n"
@@ -264,21 +278,19 @@ pub fn finalize_v4_html_with_stencil(
     extra_bootstrap: Value,
     stencil_script: Option<&str>,
 ) -> String {
+    let extracted = crate::domain_inline_assets::extract_domain_inline_assets(raw_html);
+    let effective_html = extracted.html.as_str();
     let owned_fallback;
+    let embedded = crate::template_loader::embedded_domain_html(domain);
     let parts = if let Some(cached) = cached_normalized_template(domain) {
-        if raw_html.len() == crate::template_loader::embedded_domain_html(domain).len()
-            && std::ptr::eq(
-                raw_html.as_ptr(),
-                crate::template_loader::embedded_domain_html(domain).as_ptr(),
-            )
-        {
+        if raw_html.len() == embedded.len() && std::ptr::eq(raw_html.as_ptr(), embedded.as_ptr()) {
             cached
         } else {
-            owned_fallback = normalize_and_split_template(raw_html);
+            owned_fallback = normalize_and_split_template(effective_html);
             &owned_fallback
         }
     } else {
-        owned_fallback = normalize_and_split_template(raw_html);
+        owned_fallback = normalize_and_split_template(effective_html);
         &owned_fallback
     };
 
@@ -302,11 +314,15 @@ pub fn finalize_v4_html_with_stencil(
     let deferred_scripts = build_deferred_scripts_for_domain(domain);
     let body_closing = if parts.has_body_close { "</body>" } else { "" };
     let inject_body = format!(
-        "<script>window.__FDAI_V4_BOOTSTRAP__={safe_json};(function(){{try{{var p=JSON.parse(localStorage.getItem(\"fdai-console-browser-prefs\")||\"{{}}\");if(p&&(p.lang===\"en\"||p.lang===\"ko\")){{document.documentElement.lang=p.lang;document.documentElement.setAttribute(\"data-locale\",p.lang);}}}}catch(_e){{}}}})();</script>\n{deferred_scripts}{body_closing}"
+        "<script>window.__FDAI_V4_BOOTSTRAP__={safe_json};(function(){{try{{var p=JSON.parse(localStorage.getItem(\"fdai-console-browser-prefs\")||\"{{}}\");if(p&&(p.lang===\"en\"||p.lang===\"ko\")){{document.documentElement.lang=p.lang;document.documentElement.setAttribute(\"data-locale\",p.lang);}}}}catch(_e){{}}try{{var b=window.__FDAI_V4_BOOTSTRAP__;var pid=b&&b.defaultPanel;if(pid){{var pv=document.querySelector('.panel-view[data-panel-id=\"'+pid+'\"]');if(pv){{var all=document.querySelectorAll('.panel-view[data-panel-id]');for(var i=0;i<all.length;i++){{var on=all[i]===pv;all[i].hidden=!on;all[i].classList.toggle('is-active',on);}}}}}}}}catch(_e){{}}}})();</script>\n{deferred_scripts}{body_closing}"
     );
 
     const HEAD_BOOT_DEDUP: &str = "<script>(function(){try{var l=new URLSearchParams(location.search||'').get('lang');if(l==='en'||l==='ko'){document.documentElement.lang=l;document.documentElement.setAttribute('data-locale',l);}}catch(_e){}if(typeof window!=='undefined'&&typeof window.fetch==='function'&&!window.__fdaiGetDedupInstalled){window.__fdaiGetDedupInstalled=true;var of=window.fetch.bind(window),inf=new Map(),rec=new Map(),TTL=6000;window.fetch=function(inp,init){var u=typeof inp==='string'?inp:(inp&&typeof inp.url==='string'?inp.url:String(inp||''));var m=String((init&&init.method)||(inp&&inp.method)||'GET').toUpperCase();var i=u.indexOf('/api/v4/'),k=i>=0?u.slice(i):'';if(m!=='GET'||!k||/\\/(stream|events|health|ping)/.test(k)||(init&&init.cache==='reload'))return of(inp,init);var c=rec.get(k);if(c&&Date.now()-c.ts<TTL)return Promise.resolve(c.r.clone());if(inf.has(k))return inf.get(k).then(function(r){return r.clone();});var sh=init?Object.assign({},init):{};delete sh.signal;var p=of(inp,sh).then(function(r){if(r&&r.ok){rec.set(k,{ts:Date.now(),r:r.clone()});if(rec.size>64){var k0=rec.keys().next().value;if(k0)rec.delete(k0);}}return r;}).finally(function(){inf.delete(k);});inf.set(k,p);return p.then(function(r){return r.clone();});};}})();</script>\n";
-    let head_inject = stencil_script.unwrap_or("");
+    let domain_css_v = crate::assets::domain_asset_version_token(domain, "css");
+    let domain_css = format!(
+        "<link rel=\"stylesheet\" href=\"/assets/fdai-domain/{domain}.css?v={domain_css_v}\">\n"
+    );
+    let head_inject = format!("{domain_css}{}", stencil_script.unwrap_or(""));
     let total_len = parts.before_head_close.len()
         + HEAD_BOOT_DEDUP.len()
         + head_inject.len()
@@ -317,11 +333,11 @@ pub fn finalize_v4_html_with_stencil(
     if parts.has_head_close {
         out.push_str(&parts.before_head_close);
         out.push_str(HEAD_BOOT_DEDUP);
-        out.push_str(head_inject);
+        out.push_str(&head_inject);
         out.push_str(&parts.between_head_and_body);
     } else {
         out.push_str(HEAD_BOOT_DEDUP);
-        out.push_str(head_inject);
+        out.push_str(&head_inject);
         out.push_str(&parts.between_head_and_body);
     }
     out.push_str(&inject_body);
@@ -383,8 +399,14 @@ pub fn plain_korean_ui_text(input: &str) -> String {
         (" (HIL)", ""),
         ("(HIL)", ""),
         ("조회 전용 실측 투영", "실제 운영 데이터 기준 (읽기 전용)"),
-        ("실시간 운영 데이터베이스 읽기 전용 투영", "실제 운영 데이터 (읽기 전용)"),
-        ("실시간 운영 DB 읽기 전용 투영", "실제 운영 데이터 (읽기 전용)"),
+        (
+            "실시간 운영 데이터베이스 읽기 전용 투영",
+            "실제 운영 데이터 (읽기 전용)",
+        ),
+        (
+            "실시간 운영 DB 읽기 전용 투영",
+            "실제 운영 데이터 (읽기 전용)",
+        ),
         ("읽기 전용 투영", "읽기 전용 조회"),
         ("조회 전용 투영", "읽기 전용 조회"),
         ("실측 투영", "실제 운영 데이터"),
@@ -446,6 +468,26 @@ pub fn html_response_with_stencil_injected(body: String) -> Response {
 }
 
 #[cfg(test)]
+pub fn domain_contract_document(domain: &str, rendered_html: &str) -> String {
+    let template = crate::template_loader::domain_html(domain);
+    let assets = crate::domain_inline_assets::extract_domain_inline_assets(&template);
+    let style = format!("<style>{}</style>\n", assets.css);
+    let script = format!("<script>{}</script>\n", assets.js);
+    rendered_html
+        .find("<script")
+        .map(|pos| {
+            format!(
+                "{}{}{}{}",
+                &rendered_html[..pos],
+                style,
+                &rendered_html[pos..],
+                script
+            )
+        })
+        .unwrap_or_else(|| format!("{rendered_html}\n{style}{script}"))
+}
+
+#[cfg(test)]
 mod tests {
     use super::{attach_particle, html_response, plain_korean_ui_text, ParticlePair};
 
@@ -453,8 +495,15 @@ mod tests {
     fn html_response_sets_baseline_security_headers() {
         let resp = html_response("<!doctype html><html></html>".to_string());
         let h = resp.headers();
-        assert_eq!(h.get("x-content-type-options").and_then(|v| v.to_str().ok()), Some("nosniff"));
-        assert_eq!(h.get("x-frame-options").and_then(|v| v.to_str().ok()), Some("SAMEORIGIN"));
+        assert_eq!(
+            h.get("x-content-type-options")
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
+        assert_eq!(
+            h.get("x-frame-options").and_then(|v| v.to_str().ok()),
+            Some("SAMEORIGIN")
+        );
         assert_eq!(
             h.get("referrer-policy").and_then(|v| v.to_str().ok()),
             Some("strict-origin-when-cross-origin")

@@ -169,6 +169,38 @@ impl TelemetryGatewayState {
         &self.config
     }
 
+    pub(super) async fn effective_envelope(&self) -> AuthorizedScopeEnvelope {
+        let mut env = self.config.envelope.clone();
+        let Some(dsn) = self.config.database_url.as_deref() else {
+            return env;
+        };
+        let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) else {
+            return env;
+        };
+        let Ok(mut client) = PgWireClient::connect(&pg_cfg).await else {
+            return env;
+        };
+        if let Ok(q) = client
+            .simple_query(
+                "SELECT value::text FROM state_kv WHERE key = 'settings:onboarding:azure-scope:v1' LIMIT 1",
+            )
+            .await
+        {
+            if let Some(raw) = q
+                .rows
+                .first()
+                .and_then(|r| r.first())
+                .and_then(|v| v.as_deref())
+            {
+                for sub in crate::azure_inventory_observer::parse_saved_azure_scope_subscription_ids(raw) {
+                    env.approved_subscriptions.insert(sub.to_ascii_lowercase());
+                }
+            }
+        }
+        let _ = client.terminate().await;
+        env
+    }
+
     pub(crate) async fn acquire_scoped_token(&self, scope: &str) -> Result<String, String> {
         let adapter = KeylessAzureAdapter::try_new(None).map_err(String::from)?;
         let imds_override = std::env::var("FDAI_AZURE_IMDS_ENDPOINT").ok();
@@ -460,13 +492,14 @@ pub(super) async fn handle_gateway_status(
         }
     }
 
+    let eff_env = state.effective_envelope().await;
     (
         StatusCode::OK,
         Json(json!({
             "status": "ready",
             "execution_authority": false,
             "policy_revision": state.config.policy_revision,
-            "approved_subscription_count": state.config.envelope.approved_subscriptions.len(),
+            "approved_subscription_count": eff_env.approved_subscriptions.len(),
             "rg_scoped": !state.config.envelope.authorized_resource_groups.is_empty(),
             "authorized_rg_count": state.config.envelope.authorized_resource_groups.len(),
             "enrolled_oss_origin_count": state.config.envelope.enrolled_oss_origins.len(),
@@ -889,7 +922,8 @@ pub async fn execute_governed_query(
             }
         }
     } else if let Some(ws_arm) = canonical_ws_arm.as_deref() {
-        if state.config.envelope.check_arm_scope(ws_arm) != ScopeMembership::InsideEnvelope {
+        let eff_env = state.effective_envelope().await;
+        if eff_env.check_arm_scope(ws_arm) != ScopeMembership::InsideEnvelope {
             return record_and_return(
                 state,
                 caller_principal,
@@ -912,7 +946,8 @@ pub async fn execute_governed_query(
             .await;
         }
     } else if let Some(res_arm) = req.resource_arm_id.as_deref() {
-        if state.config.envelope.check_arm_scope(res_arm) != ScopeMembership::InsideEnvelope {
+        let eff_env = state.effective_envelope().await;
+        if eff_env.check_arm_scope(res_arm) != ScopeMembership::InsideEnvelope {
             return record_and_return(
                 state,
                 caller_principal,

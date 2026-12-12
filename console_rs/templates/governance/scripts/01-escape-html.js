@@ -246,10 +246,9 @@
       "nat gateway": "NAT 게이트웨이", "nat-gateway": "NAT 게이트웨이", "natgateway": "NAT 게이트웨이",
       "postgresql server": "PostgreSQL 서버", "postgresql-server": "PostgreSQL 서버", "postgres-server": "PostgreSQL 서버",
       "static web app": "정적 웹 앱", "static-web-app": "정적 웹 앱", "staticwebapp": "정적 웹 앱",
-      "billing.licenses": "라이선스",
-      "accounts": "계정",
-      "account": "계정",
-      "azure.accounts": "계정",
+      "billing.licenses": "라이선스", "licenses": "라이선스", "azure.hybridcompute.licenses": "하이브리드 라이선스", "accounts": "계정", "account": "계정", "azure.accounts": "계정", "azure.maps.accounts": "Azure Maps 계정",
+      "frontdoors": "Azure Front Door", "azure.network.frontdoors": "Azure Front Door", "frontdoorwebapplicationfirewallpolicies": "Front Door WAF 정책", "azure.network.frontdoorwebapplicationfirewallpolicies": "Front Door WAF 정책", "networkinterfaces": "네트워크 인터페이스 (NIC)", "azure.network.networkinterfaces": "네트워크 인터페이스 (NIC)",
+      "vaults": "복구 서비스 자격 증명 모음", "recoveryservices": "복구 서비스 자격 증명 모음", "azure.recoveryservices.vaults": "복구 서비스 자격 증명 모음", "outboundtraffic": "아웃바운드 트래픽", "azure.datafactory.data.factories.outboundtraffic": "Data Factory 아웃바운드 트래픽", "azure.subscription-graph": "Azure 구독 그래프", "azure.resource": "전체 Azure 리소스",
       "storageaccounts": "스토리지 계정",
       "storage-accounts": "스토리지 계정",
       "storage accounts": "스토리지 계정",
@@ -312,7 +311,8 @@
       "reliability": "신뢰성",
       "resilience": "복원력",
       "security": "보안",
-      "config_drift": "구성 드리프트",
+      "compliance": "규정 준수",
+      "config_drift": "변경 안전",
       "change_safety": "변경 안전",
       "cost": "비용",
       "operations": "운영",
@@ -413,16 +413,25 @@
       pulls_signed: "서명 이미지 참조", traffic: "트래픽 연결", governs: "정책 적용", protects: "보안 보호"
     };
     const EXTRA_MODE_KO = {
+      "enforce": "자동 적용",
+      "shadow": "관찰 전용",
+      "advise": "권고 안내",
+      "disabled": "비활성",
       "abstain": "근거 부족 보류",
       "compliant": "규칙 준수",
+      "satisfied": "충족",
+      "violated": "위반 탐지",
+      "failed": "점검 실패",
+      "unverified": "확인 필요",
+      "not_applicable": "해당 없음",
+      "mitigated": "완화 적용",
+      "unknown": "미측정",
       "hil": "담당자 승인 요청",
       "observed": "관측됨",
       "upsert": "상태 갱신",
       "delete": "삭제 감지",
       "state_change": "상태 전환",
       "upstream": "표준 카탈로그",
-      "disabled": "비활성",
-      "advise": "권고 전용",
       "included": "포함 (허용)",
       "excluded": "제외 (차단)",
       "subscription": "구독 단위",
@@ -707,8 +716,14 @@
     function hLinkType(raw) {
       const s = String(raw || "").trim();
       if (!s) return "연결 관계";
+      if (s.includes("·")) {
+        const parts = s.split("·").map((p) => p.trim()).filter(Boolean).map((p) => hLinkType(p));
+        const uniq = Array.from(new Set(parts));
+        if (uniq.length) return uniq.join(" · ");
+      }
       const low = s.toLowerCase().replace(/[\s-]+/g, "_");
       if (LINK_TYPE_KO[low]) return LINK_TYPE_KO[low];
+      if (low.startsWith("depends_on")) return "의존 관계";
       const extra = {
         applies_to: "적용 대상",
         assigned_to: "할당 대상",
@@ -789,7 +804,7 @@
 
     function hShortResId(raw) {
       const s = String(raw || "").trim();
-      if (!s) return "—";
+      if (!s) return "-";
       if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.shortResourceId === "function") {
         return window.fdaiV4Humanize.shortResourceId(s);
       }
@@ -921,11 +936,15 @@
 
     function mkGovCopyChip(value, label) {
       const raw = String(value || "").trim();
+      const targetName = shortRefName(raw) || raw;
+      const ariaName = (!label || String(label).trim() === "복사")
+        ? `${targetName} 복사`
+        : `${label} (${targetName}) 복사`;
       const btn = mkEl("button", {
         type: "button",
         className: "fdai-copy-chip",
         "data-copy-value": raw,
-        "aria-label": `${label || raw} 복사`
+        "aria-label": ariaName
       }, String(label || raw));
       return btn;
     }
@@ -1113,8 +1132,8 @@
       if (!valid.length) return;
       const det = mkEl("details", { className: "drawer-tech-details", "data-gov-tech": "1", id: detailsId || null, style: "margin-top:8px" });
       const sum = mkEl("summary");
-      sum.appendChild(mkEl("span", null, `기술 상세 (${valid.length}개 항목)`));
-      sum.appendChild(mkEl("span", { className: "drawer-tech-hint" }, "펼쳐서 확인"));
+      sum.appendChild(mkEl("span", null, valid.length === 1 ? "식별자 참조" : `식별자 참조 (${valid.length})`));
+      sum.appendChild(mkEl("span", { className: "drawer-tech-hint" }, "복사·대조용"));
       det.appendChild(sum);
       const list = mkEl("div", { className: "drawer-tech-list" });
       valid.forEach(([k, v]) => {

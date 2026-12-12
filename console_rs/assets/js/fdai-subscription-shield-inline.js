@@ -221,6 +221,12 @@
     const measured = ovData.measurement_status === "measured";
     const subs = Array.isArray(ovData.subscriptions) ? ovData.subscriptions : [];
     const cps = Array.isArray(cpData.choke_points) ? cpData.choke_points : [];
+    const crossCps = Array.isArray(ovData.cross_subscription_choke_points) ? ovData.cross_subscription_choke_points : [];
+    const crossPaths = Array.isArray(ovData.cross_subscription_paths) ? ovData.cross_subscription_paths : [];
+    const crossLinkCount = Number(ovData.cross_subscription_link_count || 0);
+    const subFreshness = Array.isArray(ovData.subscription_freshness) ? ovData.subscription_freshness : [];
+    const staleSubCount = Number(ovData.stale_subscription_count || 0);
+    const missingSubCount = Number(ovData.missing_subscription_count || 0);
     const alerts = Array.isArray(alData.alerts) ? alData.alerts : [];
 
     const worstGrade = subs.some((s) => s.posture_grade === "ACTIVE_THREAT")
@@ -278,8 +284,30 @@
         `;
       }).join("");
 
+      const freshnessBadges = subFreshness.slice(0, 6).map((sf) => {
+        const stTone = sf.status === "fresh" ? "tone-live" : sf.status === "stale" ? "tone-human" : "tone-sec";
+        const stTxt = sf.status === "fresh"
+          ? tShield("신선", "Fresh")
+          : sf.status === "stale"
+            ? tShield(`지연 ${Math.round((Number(sf.freshness_seconds || 0)) / 60)}분`, `Stale ${Math.round((Number(sf.freshness_seconds || 0)) / 60)}m`)
+            : tShield("미수집", "Missing");
+        const label = sf.subscription_name || (String(sf.subscription_id || "").slice(0, 14) + "…");
+        return `<span class="cs-badge ${stTone}" title="${esc(sf.subscription_id || "")}"><span class="cs-dot"></span>${esc(label)} · ${esc(stTxt)} (${esc(sf.resource_count ?? 0)})</span>`;
+      }).join(" ");
+
+      const crossSummaryCard = (subs.length > 1 || crossLinkCount > 0 || staleSubCount > 0 || missingSubCount > 0)
+        ? `<article class="fdai-choke-point-card">
+            <div class="fdai-shield-row">
+              <strong>${esc(tShield(`멀티 구독 경계 (${subs.length}개 관측)`, `Multi-Subscription Boundary (${subs.length} observed)`))}</strong>
+              <span class="cs-badge ${crossPaths.length > 0 ? "tone-sec" : (staleSubCount > 0 || missingSubCount > 0) ? "tone-human" : "tone-live"}"><span class="cs-dot"></span>${esc(tShield(`교차 링크 ${crossLinkCount} · 다중홉 경로 ${crossPaths.length} · 초크포인트 ${crossCps.length}`, `Cross links ${crossLinkCount} · Paths ${crossPaths.length} · Choke points ${crossCps.length}`))}</span>
+            </div>
+            ${freshnessBadges ? `<div class="fdai-shield-row" style="flex-wrap:wrap;gap:6px;margin-top:6px;">${freshnessBadges}</div>` : ""}
+          </article>`
+        : "";
+
       bodyHtml = `
         <div class="fdai-shield-grid">
+          ${crossSummaryCard}
           ${cpCards || '<div class="fdai-choke-point-card"><span>탐지된 핵심 차단 지점이 없습니다 (보안 기준 충족).</span></div>'}
         </div>
         ${alertRows ? `<div class="fdai-shield-list">${alertRows}</div>` : ""}

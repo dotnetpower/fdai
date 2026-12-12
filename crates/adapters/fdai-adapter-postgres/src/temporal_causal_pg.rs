@@ -40,7 +40,9 @@ fn is_valid_iso_ts(ts: &str) -> bool {
         && tr.len() <= 40
         && tr.as_bytes()[4] == b'-'
         && tr.as_bytes()[7] == b'-'
-        && !tr.chars().any(|c| c.is_control() || matches!(c, '\'' | ';' | '\\'))
+        && !tr
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\'' | ';' | '\\'))
 }
 
 fn is_valid_concept_slug(s: &str) -> bool {
@@ -235,8 +237,8 @@ impl PgTemporalCausalAdapter {
         subscription_id: &str,
         limit: usize,
     ) -> Result<PgQueryResult, String> {
-        let sql = build_fetch_causal_edge_evidence_sql(subscription_id, limit)
-            .map_err(String::from)?;
+        let sql =
+            build_fetch_causal_edge_evidence_sql(subscription_id, limit).map_err(String::from)?;
         PgWireClient::query_once(&self.config, &sql).await
     }
 }
@@ -432,7 +434,12 @@ pub fn build_insert_azure_telemetry_point_sql(
     let con_q = pg_quote_literal(rec.metric_or_change_concept.trim());
     let vat_q = pg_quote_literal(rec.valid_at_iso.trim());
     let st_q = pg_quote_literal(status);
-    let dig_sql = match rec.change_digest.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let dig_sql = match rec
+        .change_digest
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(d) if d.len() <= 128 => pg_quote_literal(d),
         Some(_) => return Err("change_digest exceeds 128 chars"),
         None => String::from("NULL"),
@@ -445,6 +452,202 @@ pub fn build_insert_azure_telemetry_point_sql(
              {sub_q}, {res_q}, {rt_q}, {con_q}, {vat_q}::timestamptz, {:.8}, {st_q}, {dig_sql}\
          )",
         rec.value
+    ))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct HotCalibrationStateRecord {
+    pub domain_slug: String,
+    pub rolling_brier_ema: f64,
+    pub last_calibration_drift: f64,
+    pub total_settlements: i64,
+    pub total_hot_vetoes: i64,
+    pub zero_gain_streak: i32,
+    pub blind_repeat_streak: i32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct HotForecastTicketRecord {
+    pub ticket_id: i64,
+    pub domain_slug: String,
+    pub target_scope: String,
+    pub action_type_id: String,
+    pub pre_registered_s1_conf: f64,
+    pub predicted_rel_gain: f64,
+    pub predicted_outcome: f64,
+    pub conformal_lower: f64,
+    pub conformal_upper: f64,
+    pub registered_unix_ms: i64,
+    pub ttl_ms: i64,
+}
+
+pub fn build_upsert_hot_calibration_state_sql(
+    rec: &HotCalibrationStateRecord,
+) -> Result<String, &'static str> {
+    if !is_valid_concept_slug(&rec.domain_slug) {
+        return Err("invalid domain_slug");
+    }
+    if !rec.rolling_brier_ema.is_finite()
+        || !(0.0..=1.0).contains(&rec.rolling_brier_ema)
+        || !rec.last_calibration_drift.is_finite()
+        || !(0.0..=1.0).contains(&rec.last_calibration_drift)
+    {
+        return Err("calibration metrics must be finite within 0.0..=1.0");
+    }
+    if rec.total_settlements < 0
+        || rec.total_hot_vetoes < 0
+        || !(0..=64).contains(&rec.zero_gain_streak)
+        || !(0..=64).contains(&rec.blind_repeat_streak)
+    {
+        return Err("calibration counters out of valid range");
+    }
+    let dom_q = pg_quote_literal(rec.domain_slug.trim());
+    Ok(format!(
+        "INSERT INTO hot_domain_calibration_state (\
+             domain_slug, rolling_brier_ema, last_calibration_drift, \
+             total_settlements, total_hot_vetoes, zero_gain_streak, blind_repeat_streak, updated_at\
+         ) VALUES (\
+             {dom_q}, {:.6}, {:.6}, {}, {}, {}, {}, NOW()\
+         ) ON CONFLICT (domain_slug) DO UPDATE SET \
+             rolling_brier_ema = EXCLUDED.rolling_brier_ema, \
+             last_calibration_drift = EXCLUDED.last_calibration_drift, \
+             total_settlements = EXCLUDED.total_settlements, \
+             total_hot_vetoes = EXCLUDED.total_hot_vetoes, \
+             zero_gain_streak = EXCLUDED.zero_gain_streak, \
+             blind_repeat_streak = EXCLUDED.blind_repeat_streak, \
+             updated_at = NOW()",
+        rec.rolling_brier_ema,
+        rec.last_calibration_drift,
+        rec.total_settlements,
+        rec.total_hot_vetoes,
+        rec.zero_gain_streak,
+        rec.blind_repeat_streak
+    ))
+}
+
+pub fn build_fetch_hot_calibration_state_sql(domain_slug: &str) -> Result<String, &'static str> {
+    if !is_valid_concept_slug(domain_slug) {
+        return Err("invalid domain_slug");
+    }
+    let dom_q = pg_quote_literal(domain_slug.trim());
+    Ok(format!(
+        "SELECT domain_slug, rolling_brier_ema, last_calibration_drift, \
+                total_settlements, total_hot_vetoes, zero_gain_streak, blind_repeat_streak \
+         FROM hot_domain_calibration_state \
+         WHERE domain_slug = {dom_q} \
+         LIMIT 1"
+    ))
+}
+
+pub fn build_insert_hot_forecast_ticket_sql(
+    rec: &HotForecastTicketRecord,
+) -> Result<String, &'static str> {
+    if rec.ticket_id < 1 || !is_valid_concept_slug(&rec.domain_slug) {
+        return Err("invalid ticket_id or domain_slug");
+    }
+    if rec.target_scope.trim().is_empty()
+        || rec.target_scope.len() > 512
+        || rec.action_type_id.trim().is_empty()
+        || rec.action_type_id.len() > 128
+    {
+        return Err("invalid target_scope or action_type_id");
+    }
+    if !rec.pre_registered_s1_conf.is_finite()
+        || !(0.0..=1.0).contains(&rec.pre_registered_s1_conf)
+        || !rec.predicted_rel_gain.is_finite()
+        || !(0.0..=1.0).contains(&rec.predicted_rel_gain)
+        || !rec.predicted_outcome.is_finite()
+        || !rec.conformal_lower.is_finite()
+        || !rec.conformal_upper.is_finite()
+        || rec.conformal_upper < rec.conformal_lower
+    {
+        return Err("invalid non-finite or out-of-bounds forecast ticket values");
+    }
+    if rec.registered_unix_ms < 0 || rec.ttl_ms < 1_000 {
+        return Err("invalid registered_unix_ms or ttl_ms");
+    }
+    let dom_q = pg_quote_literal(rec.domain_slug.trim());
+    let scope_q = pg_quote_literal(rec.target_scope.trim());
+    let act_q = pg_quote_literal(rec.action_type_id.trim());
+    Ok(format!(
+        "INSERT INTO hot_forecast_ticket (\
+             ticket_id, domain_slug, target_scope, action_type_id, \
+             pre_registered_s1_conf, predicted_rel_gain, predicted_outcome, \
+             conformal_lower, conformal_upper, registered_unix_ms, ttl_ms\
+         ) VALUES (\
+             {}, {dom_q}, {scope_q}, {act_q}, {:.6}, {:.6}, {:.6}, {:.6}, {:.6}, {}, {}\
+         ) ON CONFLICT (ticket_id) DO NOTHING",
+        rec.ticket_id,
+        rec.pre_registered_s1_conf,
+        rec.predicted_rel_gain,
+        rec.predicted_outcome,
+        rec.conformal_lower,
+        rec.conformal_upper,
+        rec.registered_unix_ms,
+        rec.ttl_ms
+    ))
+}
+
+pub fn build_settle_hot_forecast_ticket_sql(
+    ticket_id: i64,
+    status: &str,
+    observed_outcome: f64,
+    brier_error: f64,
+) -> Result<String, &'static str> {
+    if ticket_id < 1 {
+        return Err("invalid ticket_id");
+    }
+    let st = status.trim();
+    if !matches!(st, "settled" | "vetoed" | "expired") {
+        return Err("invalid settlement status");
+    }
+    if !observed_outcome.is_finite()
+        || !brier_error.is_finite()
+        || !(0.0..=1.0).contains(&brier_error)
+    {
+        return Err("invalid observed_outcome or brier_error");
+    }
+    let st_q = pg_quote_literal(st);
+    Ok(format!(
+        "UPDATE hot_forecast_ticket \
+         SET settlement_status = {st_q}, \
+             observed_outcome = {:.6}, \
+             brier_error = {:.6}, \
+             settled_at = NOW() \
+         WHERE ticket_id = {} AND settlement_status = 'open'",
+        observed_outcome, brier_error, ticket_id
+    ))
+}
+
+pub fn build_fetch_latest_telemetry_by_resources_sql(
+    resource_ids: &[String],
+    max_age_minutes: i64,
+    limit: usize,
+) -> Result<String, &'static str> {
+    if resource_ids.is_empty() || resource_ids.len() > 64 {
+        return Err("resource_ids must contain 1..=64 items");
+    }
+    let mut quoted = Vec::with_capacity(resource_ids.len());
+    for rid in resource_ids {
+        let tr = rid.trim();
+        if tr.is_empty() || tr.len() > 512 {
+            return Err("invalid resource_id in telemetry lookup");
+        }
+        quoted.push(pg_quote_literal(tr));
+    }
+    let mins = max_age_minutes.clamp(1, 10_080);
+    let lim = limit.clamp(1, 512);
+    Ok(format!(
+        "SELECT DISTINCT ON (resource_id, metric_or_change_concept) \
+                resource_id, metric_or_change_concept, value, \
+                (EXTRACT(EPOCH FROM valid_at) * 1000)::bigint AS valid_at_ms, \
+                status_tag \
+         FROM azure_telemetry_series \
+         WHERE resource_id IN ({}) \
+           AND valid_at >= NOW() - INTERVAL '{mins} minutes' \
+         ORDER BY resource_id, metric_or_change_concept, valid_at DESC \
+         LIMIT {lim}",
+        quoted.join(", ")
     ))
 }
 
@@ -643,7 +846,10 @@ pub fn build_enforce_hot_scope_cap_sql(max_hot_rows_per_scope: u64) -> String {
 }
 
 /// Summarize expired Warm rollups into content-addressed Cold archive manifests and purge Warm.
-pub fn build_archive_warm_to_cold_sql(warm_retention_days: u32, cold_retention_days: u32) -> String {
+pub fn build_archive_warm_to_cold_sql(
+    warm_retention_days: u32,
+    cold_retention_days: u32,
+) -> String {
     let warm = warm_retention_days.clamp(7, 365);
     let cold = cold_retention_days.clamp(warm, 3650);
     format!(
@@ -778,8 +984,14 @@ pub async fn run_ontology_hot_cold_compaction(
 
     let mut receipt = HotColdCompactionReceipt::default();
     let step_sqls = [
-        ("hot_to_warm", build_rollup_hot_to_warm_sql(policy.hot_retention_days)),
-        ("hot_cap", build_enforce_hot_scope_cap_sql(policy.max_hot_rows_per_scope)),
+        (
+            "hot_to_warm",
+            build_rollup_hot_to_warm_sql(policy.hot_retention_days),
+        ),
+        (
+            "hot_cap",
+            build_enforce_hot_scope_cap_sql(policy.max_hot_rows_per_scope),
+        ),
         (
             "warm_to_cold",
             build_archive_warm_to_cold_sql(policy.warm_retention_days, policy.cold_retention_days),
@@ -798,7 +1010,10 @@ pub async fn run_ontology_hot_cold_compaction(
                 policy.cold_retention_days,
             ),
         ),
-        ("cold_expire", String::from(build_expire_cold_archives_sql())),
+        (
+            "cold_expire",
+            String::from(build_expire_cold_archives_sql()),
+        ),
     ];
 
     for (tag, sql) in step_sqls {
@@ -853,7 +1068,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn postgres_temporal_causal_sql_enforces_as_of_and_rejects_injection() -> Result<(), &'static str> {
+    fn postgres_temporal_causal_sql_enforces_as_of_and_rejects_injection(
+    ) -> Result<(), &'static str> {
         let topo = build_bitemporal_topology_as_of_sql(
             "sub-prod-01",
             "2026-10-01T10:15:00Z",
@@ -906,7 +1122,9 @@ mod tests {
         };
         let up = build_upsert_causal_edge_evidence_sql(&rec)?;
         assert!(up.contains("INSERT INTO causal_edge_evidence"));
-        assert!(up.contains("ON CONFLICT (subscription_id, cause_concept, relation_type, effect_concept)"));
+        assert!(up.contains(
+            "ON CONFLICT (subscription_id, cause_concept, relation_type, effect_concept)"
+        ));
 
         let ins = build_insert_azure_telemetry_point_sql(&TelemetrySeriesInsertRecord {
             subscription_id: String::from("sub-prod-01"),
@@ -934,6 +1152,47 @@ mod tests {
         assert!(build_enforce_hot_scope_cap_sql(250_000).contains("rn > 250000"));
         assert!(build_archive_warm_to_cold_sql(90, 365).contains("ontology_cold_archive_manifest"));
         assert!(build_expire_cold_archives_sql().contains("legal_hold = FALSE"));
+
+        let cal_sql = build_upsert_hot_calibration_state_sql(&HotCalibrationStateRecord {
+            domain_slug: String::from("forseti-opa-verdict"),
+            rolling_brier_ema: 0.145,
+            last_calibration_drift: 0.08,
+            total_settlements: 12,
+            total_hot_vetoes: 1,
+            zero_gain_streak: 0,
+            blind_repeat_streak: 0,
+        })?;
+        assert!(cal_sql.contains("INSERT INTO hot_domain_calibration_state"));
+        assert!(
+            build_fetch_hot_calibration_state_sql("forseti-opa-verdict")?
+                .contains("FROM hot_domain_calibration_state")
+        );
+        assert!(
+            build_insert_hot_forecast_ticket_sql(&HotForecastTicketRecord {
+                ticket_id: 42,
+                domain_slug: String::from("assurance-twin"),
+                target_scope: String::from("scope-abc/vm-01"),
+                action_type_id: String::from("scale.out"),
+                pre_registered_s1_conf: 0.82,
+                predicted_rel_gain: 0.25,
+                predicted_outcome: 0.31,
+                conformal_lower: 0.21,
+                conformal_upper: 0.41,
+                registered_unix_ms: 1_700_000_000_000,
+                ttl_ms: 1_800_000,
+            })?
+            .contains("INSERT INTO hot_forecast_ticket")
+        );
+        assert!(
+            build_settle_hot_forecast_ticket_sql(42, "settled", 0.33, 0.04)?
+                .contains("WHERE ticket_id = 42 AND settlement_status = 'open'")
+        );
+        assert!(build_fetch_latest_telemetry_by_resources_sql(
+            &[String::from("scope-1/vm-1")],
+            60,
+            64,
+        )?
+        .contains("FROM azure_telemetry_series"));
         Ok(())
     }
 }

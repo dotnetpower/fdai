@@ -21,6 +21,14 @@
             el("div", "cs-empty-state cd-empty-compact is-left", "Sample 시뮬레이션 모드 (실측 DB 격리됨) · Live로 전환하면 실측 데이터 소스가 표시됩니다."),
           );
         }
+        ["inspKpiRes", "inspKpiInc", "inspKpiHil", "inspKpiConn"].forEach((id) => {
+          const n = document.getElementById(id);
+          if (n) n.textContent = "Sample";
+        });
+        const subListSample = document.getElementById("inspSubList");
+        if (subListSample) subListSample.replaceChildren();
+        renderInspectorMemory(null);
+        syncInspectorFocusResource([]);
         renderSampleSessions();
         if (turnsContainerEl && !turnsContainerEl.children.length) {
           const sp = new URLSearchParams(window.location.search || "");
@@ -55,9 +63,10 @@
       try {
         const fetchOpt = { force: Boolean(forceRefresh) };
         const requestedNode = state.selectedNode;
-        const [hRes, cRes] = await Promise.all([
+        const [hRes, cRes, mRes] = await Promise.all([
           fetchJsonDedup(CHAT_API.health, fetchOpt),
           fetchJsonDedup(CHAT_API.context + "?panel=command-deck-chat&node=" + encodeURIComponent(requestedNode), fetchOpt),
+          fetchJsonDedup(CHAT_API.memory, fetchOpt),
         ]);
         if (!isLiveMode() || myCtxSeq !== state.contextLoadSeq || requestedNode !== state.selectedNode) return;
         if (hRes) {
@@ -90,6 +99,8 @@
         } else {
           markMetricsUnmeasured();
         }
+        if (forceRefresh) state.memorySignature = "";
+        renderInspectorMemory(mRes);
         if (cRes) {
           if (forceRefresh) state.contextSignature = "";
           renderInspectorContext(cRes);
@@ -409,6 +420,36 @@
       } catch (_e) {
         window.__fdaiReportDiag?.("chat", _e);
         showMicroToast(chatT("교대 핸드오버를 생성하지 못했습니다", "Could not generate shift handover"));
+      }
+    });
+
+    document.getElementById("cdExportBriefBtn")?.addEventListener("click", () => {
+      const title = String(stageTitleEl?.textContent || chatT("운영 대화", "Operations chat")).trim();
+      const scope = String(scopeLabelEl?.textContent || chatT("전체 관측 범위", "Full observation scope")).trim();
+      recordChatActivity("export_brief", title);
+      try {
+        const turns = turnsContainerEl ? Array.from(turnsContainerEl.querySelectorAll(".chat-turn-user, .chat-turn-agent")) : [];
+        const lines = [
+          "# " + chatT("운영 요약 브리핑: ", "Operations Brief: ") + title,
+          "",
+          "- " + chatT("조회 범위: ", "Scope: ") + scope,
+          "- " + chatT("생성 시각: ", "Generated: ") + formatKstTime(new Date().toISOString()),
+          "- " + chatT("권한 경계: 조회 전용 (실행 권한 없음)", "Boundary: Read-only (no execution authority)"),
+          "",
+        ];
+        const agentTurns = turns.filter((n) => n.classList.contains("chat-turn-agent"));
+        if (agentTurns.length) {
+          lines.push("## " + chatT("핵심 답변 요약", "Key Findings"), "", extractTurnMarkdown(agentTurns[agentTurns.length - 1]), "");
+        } else {
+          lines.push(chatT("아직 기록된 응답이 없습니다.", "No responses recorded yet."), "");
+        }
+        const safeId = String(state.activeSessionId || "brief").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48);
+        if (downloadTextFile("fdai-brief-" + safeId + ".md", redactSecretsClient(lines.join("\n")), "text/markdown;charset=utf-8")) {
+          showMicroToast(chatT("요약 브리핑 (.md)을 내려받았습니다", "Downloaded brief (.md)"));
+        }
+      } catch (_e) {
+        window.__fdaiReportDiag?.("chat", _e);
+        showMicroToast(chatT("요약 브리핑을 생성하지 못했습니다", "Could not generate brief"));
       }
     });
 
@@ -919,7 +960,6 @@
             }
           : null,
         resetActionLabel: "전체 관측 범위로 재설정",
-        techDetails: ctx.summary || ctx,
       });
       const label = el("label", "drawer-kv-k", "조회 범위 선택");
       label.htmlFor = "cdScopeSelect";
@@ -1537,11 +1577,13 @@
       state.sessionsSignature = "";
       state.citesSignature = "";
       state.contextSignature = "";
+      state.memorySignature = "";
       state.lastContext = null;
+      state.lastMemory = null;
       state.showAllRefSessions = false;
       syncActiveFilterBar();
       const techMeta = document.getElementById("inspTechMetaPre");
-      if (techMeta) techMeta.textContent = isLiveMode() ? "연결 정보 조회 대기" : "Sample · Live 연결 메타데이터는 표시하지 않습니다";
+      if (techMeta) techMeta.textContent = isLiveMode() ? "연결 요약 조회 대기" : "Sample · Live 연결 메타데이터는 표시하지 않습니다";
       closeDetailDrawer();
       drawerBodyEl?.replaceChildren();
       if (attachmentChipEl) attachmentChipEl.hidden = true;

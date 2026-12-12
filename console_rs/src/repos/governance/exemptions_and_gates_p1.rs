@@ -14,12 +14,7 @@ pub(super) fn has_forbidden_control_chars(raw: &str) -> bool {
 
 pub(super) fn is_wildcard_exemption_scope(raw: &str) -> bool {
     let s = raw.trim().to_ascii_lowercase();
-    s.is_empty()
-        || s == "*"
-        || s == "all"
-        || s == "%"
-        || s.contains('*')
-        || s.contains('%')
+    s.is_empty() || s == "*" || s == "all" || s == "%" || s.contains('*') || s.contains('%')
 }
 
 pub(super) fn is_strict_candidate_id(raw: &str) -> bool {
@@ -194,7 +189,10 @@ pub async fn create_governance_exemption(
         }));
     }
 
-    let kv_key = format!("operator-state:governance:exemption:{}", req.exemption_id.trim());
+    let kv_key = format!(
+        "operator-state:governance:exemption:{}",
+        req.exemption_id.trim()
+    );
     match db
         .execute_audited_kv_mutation(
             &kv_key,
@@ -273,7 +271,11 @@ pub async fn revoke_governance_exemption(
         })),
         Err(reason_code) => Err((
             503,
-            db.not_measured("governance", "/api/v4/governance/exemptions/revoke", &reason_code),
+            db.not_measured(
+                "governance",
+                "/api/v4/governance/exemptions/revoke",
+                &reason_code,
+            ),
         )),
     }
 }
@@ -613,24 +615,42 @@ pub async fn promote_candidate_rule(
         obj.insert(String::from("candidate_id"), json!(cid));
         obj.insert(
             String::from("origin"),
-            json!(if target_mode == "enforce" { "active" } else { "candidate" }),
+            json!(if target_mode == "enforce" {
+                "active"
+            } else {
+                "candidate"
+            }),
         );
         obj.insert(String::from("autonomy_mode"), json!(target_mode));
         obj.insert(
             String::from("mode"),
-            json!(if target_mode == "enforce" { "Enforce" } else { "Shadow" }),
+            json!(if target_mode == "enforce" {
+                "Enforce"
+            } else {
+                "Shadow"
+            }),
         );
         obj.insert(
             String::from("status"),
-            json!(if target_mode == "enforce" { "enforce_active" } else { "shadow_active" }),
+            json!(if target_mode == "enforce" {
+                "enforce_active"
+            } else {
+                "shadow_active"
+            }),
         );
         obj.insert(String::from("requires_hil_approval"), json!(true));
         obj.insert(String::from("approved_by"), json!(req.approved_by.trim()));
-        obj.insert(String::from("var_approval_id"), json!(req.var_approval_id.trim()));
+        obj.insert(
+            String::from("var_approval_id"),
+            json!(req.var_approval_id.trim()),
+        );
         obj.insert(String::from("shadow_verified"), json!(req.shadow_verified));
         obj.insert(
             String::from("reason"),
-            json!(req.reason.as_deref().unwrap_or("Var HIL promotion review approved")),
+            json!(req
+                .reason
+                .as_deref()
+                .unwrap_or("Var HIL promotion review approved")),
         );
     }
     if !db.is_configured() || !db.mutations_allowed() {
@@ -809,12 +829,22 @@ pub async fn fetch_trust_routing(db: &DbHandle, window: Option<&str>) -> Value {
                     let rtype = cell_str(row, 6);
                     let rtype_slug: String = rtype
                         .chars()
-                        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+                        .map(|c| {
+                            if c.is_ascii_alphanumeric() {
+                                c.to_ascii_lowercase()
+                            } else {
+                                '-'
+                            }
+                        })
                         .collect();
                     let event_key = format!(
                         "route-{}-{}-{}",
                         tier_up.to_ascii_lowercase(),
-                        if rtype_slug.is_empty() { "event" } else { rtype_slug.as_str() },
+                        if rtype_slug.is_empty() {
+                            "event"
+                        } else {
+                            rtype_slug.as_str()
+                        },
                         idx + 1
                     );
                     json!({
@@ -904,16 +934,19 @@ pub async fn fetch_trust_routing(db: &DbHandle, window: Option<&str>) -> Value {
 pub async fn fetch_scope(db: &DbHandle, axis_filter: Option<&str>) -> Value {
     let kv_sql = "SELECT value::text, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                   FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
+    let settings_scope_sql = "SELECT value::text, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                              FROM state_kv WHERE key = 'settings:onboarding:azure-scope:v1' LIMIT 1";
     let obs_sql = "SELECT split_part(id, '/', 1) AS scope_prefix, count(*) \
-                   FROM ontology_resource WHERE object_type = 'Resource' \
+                   FROM ontology_resource WHERE object_type = 'Resource' AND id LIKE 'scope-%' \
                    GROUP BY 1 ORDER BY 2 DESC LIMIT 20";
     let rg_sql = "SELECT split_part(id, '/', 3) AS rg, count(*) \
                   FROM ontology_resource \
                   WHERE object_type = 'Resource' AND split_part(id, '/', 2) = 'resource-group' \
                   GROUP BY 1 ORDER BY 2 DESC LIMIT 30";
 
-    let (kv_res, obs_res, rg_res) = tokio::join!(
+    let (kv_res, settings_scope_res, obs_res, rg_res) = tokio::join!(
         db.query_single_readonly(kv_sql),
+        db.query_single_readonly(settings_scope_sql),
         db.query_single_readonly(obs_sql),
         db.query_single_readonly(rg_sql),
     );
@@ -929,8 +962,8 @@ pub async fn fetch_scope(db: &DbHandle, axis_filter: Option<&str>) -> Value {
         .rows
         .first()
         .map(|row| {
-            let parsed = serde_json::from_str::<Value>(&cell_str(row, 0))
-                .unwrap_or_else(|_| json!({}));
+            let parsed =
+                serde_json::from_str::<Value>(&cell_str(row, 0)).unwrap_or_else(|_| json!({}));
             (parsed, cell_str(row, 1))
         })
         .unwrap_or_else(|| (json!({}), String::new()));
@@ -963,12 +996,86 @@ pub async fn fetch_scope(db: &DbHandle, axis_filter: Option<&str>) -> Value {
         })
         .unwrap_or_default();
 
+    let mut monitoring_val = scope_val
+        .get("monitoring")
+        .cloned()
+        .unwrap_or_else(|| json!({"axis": "monitoring", "entries": []}));
+    if let Ok(sq) = settings_scope_res {
+        if let Some(srow) = sq.rows.first() {
+            let s_parsed =
+                serde_json::from_str::<Value>(&cell_str(srow, 0)).unwrap_or_else(|_| json!({}));
+            if !s_parsed
+                .get("disconnected")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                if let Some(saved_scopes) = s_parsed.get("scopes").and_then(Value::as_array) {
+                    if !saved_scopes.is_empty() {
+                        let mut merged_entries: Vec<Value> = Vec::new();
+                        let mut seen_addr = std::collections::BTreeSet::new();
+                        for sc in saved_scopes {
+                            let Some(sub_id) = sc
+                                .get("subscriptionId")
+                                .or_else(|| sc.get("subscription_id"))
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                            else {
+                                continue;
+                            };
+                            let mode = sc.get("mode").and_then(Value::as_str).unwrap_or("all");
+                            let rgs = sc
+                                .get("resourceGroups")
+                                .and_then(Value::as_array)
+                                .map(|a| {
+                                    a.iter()
+                                        .filter_map(Value::as_str)
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty())
+                                        .collect::<Vec<_>>()
+                                })
+                                .unwrap_or_default();
+                            if mode == "resourceGroups" && !rgs.is_empty() {
+                                for rg in rgs {
+                                    let addr = format!("{sub_id}/{rg}");
+                                    if seen_addr.insert(addr.to_ascii_lowercase()) {
+                                        merged_entries.push(json!({
+                                            "subscription": sub_id,
+                                            "address": addr,
+                                            "level": "resource_group",
+                                            "resource_group": rg,
+                                            "state": "included"
+                                        }));
+                                    }
+                                }
+                            } else if seen_addr.insert(sub_id.to_ascii_lowercase()) {
+                                merged_entries.push(json!({
+                                    "subscription": sub_id,
+                                    "address": sub_id,
+                                    "level": "subscription",
+                                    "resource_group": Value::Null,
+                                    "state": "included"
+                                }));
+                            }
+                        }
+                        if !merged_entries.is_empty() {
+                            monitoring_val = json!({
+                                "axis": "monitoring",
+                                "entries": merged_entries
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
         "axis_filter": clean_opt(axis_filter),
         "updated_at": updated_at,
-        "monitoring": scope_val.get("monitoring").cloned().unwrap_or_else(|| json!({"axis": "monitoring", "entries": []})),
+        "monitoring": monitoring_val,
         "action": scope_val.get("action").cloned().unwrap_or_else(|| json!({"axis": "action", "entries": []})),
         "executor_boundary": scope_val.get("executor_boundary").cloned().unwrap_or_else(|| json!({})),
         "observed_scopes": observed_scopes,
@@ -990,7 +1097,11 @@ pub(super) fn extract_real_cidr(props: &Value) -> String {
     if let Some(arr) = inner
         .get("addressSpace")
         .and_then(|v| v.get("addressPrefixes"))
-        .or_else(|| props.get("addressSpace").and_then(|v| v.get("addressPrefixes")))
+        .or_else(|| {
+            props
+                .get("addressSpace")
+                .and_then(|v| v.get("addressPrefixes"))
+        })
         .and_then(Value::as_array)
     {
         let joined: Vec<&str> = arr
@@ -1016,9 +1127,7 @@ pub(super) fn classify_arch_edge_category(
         return "peering";
     }
     let is_pe = |t: &str| {
-        t.contains("private-endpoint")
-            || t.contains("private-dns")
-            || t.contains("privatelink")
+        t.contains("private-endpoint") || t.contains("private-dns") || t.contains("privatelink")
     };
     if is_pe(src_type) || is_pe(dst_type) {
         return "pe";
@@ -1042,7 +1151,10 @@ pub(super) fn extract_arch_rg_from_item(raw: &str) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    if let Some(rest) = trimmed.strip_prefix("rg:").or_else(|| trimmed.strip_prefix("RG:")) {
+    if let Some(rest) = trimmed
+        .strip_prefix("rg:")
+        .or_else(|| trimmed.strip_prefix("RG:"))
+    {
         let rg = rest.trim();
         return (!rg.is_empty()).then(|| rg.to_string());
     }
@@ -1050,7 +1162,12 @@ pub(super) fn extract_arch_rg_from_item(raw: &str) -> Option<String> {
     for marker in ["/resource-group/", "/resourcegroups/"] {
         if let Some(idx) = lower.find(marker) {
             let after = &trimmed[idx + marker.len()..];
-            if let Some(rg) = after.split('/').next().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(rg) = after
+                .split('/')
+                .next()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 return Some(rg.to_string());
             }
         }
@@ -1109,9 +1226,7 @@ pub async fn fetch_architecture(
             }
         }
     }
-    let raw_scope = explicit_scope
-        .or(auto_rg_scope.as_deref())
-        .unwrap_or("all");
+    let raw_scope = explicit_scope.or(auto_rg_scope.as_deref()).unwrap_or("all");
     let mut clauses: Vec<String> = vec!["object_type = 'Resource'".to_string()];
     let mut active_scope_id = "all".to_string();
     if !raw_scope.eq_ignore_ascii_case("all") {
@@ -1159,7 +1274,8 @@ pub async fn fetch_architecture(
                       WHERE object_type = 'Resource' AND split_part(id, '/', 2) = 'resource-group' \
                       GROUP BY 1 ORDER BY 2 DESC LIMIT 30";
     let all_total_sql = "SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'";
-    let link_sql = "SELECT link_type, count(*) FROM ontology_link GROUP BY 1 ORDER BY 2 DESC LIMIT 15";
+    let link_sql =
+        "SELECT link_type, count(*) FROM ontology_link GROUP BY 1 ORDER BY 2 DESC LIMIT 15";
     let snap_sql = "SELECT id, status, source, resource_count, link_count, \
                     to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                     FROM inventory_snapshot WHERE status = 'active' ORDER BY completed_at DESC LIMIT 1";
@@ -1274,10 +1390,7 @@ pub async fn fetch_architecture(
         .and_then(|r| r.rows.first().and_then(|row| cell_i64(row, 0)))
         .unwrap_or(0);
     let sum_row = sum_res.ok().and_then(|r| r.rows.first().cloned());
-    let total_resources = sum_row
-        .as_ref()
-        .and_then(|r| cell_i64(r, 0))
-        .unwrap_or(0);
+    let total_resources = sum_row.as_ref().and_then(|r| cell_i64(r, 0)).unwrap_or(0);
     let vnet_count = sum_row.as_ref().and_then(|r| cell_i64(r, 1)).unwrap_or(0);
     let subnet_count = sum_row.as_ref().and_then(|r| cell_i64(r, 2)).unwrap_or(0);
     let pe_count = sum_row.as_ref().and_then(|r| cell_i64(r, 3)).unwrap_or(0);
@@ -1473,13 +1586,26 @@ pub async fn fetch_architecture(
     if !raw_nodes.is_empty() {
         let quoted_ids: Vec<String> = raw_nodes.iter().map(|n| pg_quote_literal(&n.id)).collect();
         let in_list = quoted_ids.join(", ");
+        let from_prio_sql = sql_ontology_resource_priority_case(
+            "COALESCE(rf.properties->>'type', rf.properties->>'resource_type', rf.object_type, '')",
+            false,
+        );
+        let to_prio_sql = sql_ontology_resource_priority_case(
+            "COALESCE(rt.properties->>'type', rt.properties->>'resource_type', rt.object_type, '')",
+            false,
+        );
         let edges_sql = format!(
-            "SELECT id::text, from_id, to_id, link_type \
-             FROM ontology_link \
-             WHERE link_type IN ('contains', 'attached_to', 'depends_on', 'peered_with', 'routes_to') \
-               AND from_id IN ({in_list}) \
-               AND to_id IN ({in_list}) \
-             ORDER BY link_type ASC, from_id ASC LIMIT 160"
+            "SELECT l.id::text, l.from_id, l.to_id, l.link_type \
+             FROM ontology_link l \
+             LEFT JOIN ontology_resource rf ON rf.id = l.from_id \
+             LEFT JOIN ontology_resource rt ON rt.id = l.to_id \
+             WHERE l.link_type IN ('contains', 'attached_to', 'depends_on', 'peered_with', 'routes_to') \
+               AND l.from_id IN ({in_list}) \
+               AND l.to_id IN ({in_list}) \
+             ORDER BY LEAST({from_prio_sql}, {to_prio_sql}) ASC, \
+                      GREATEST({from_prio_sql}, {to_prio_sql}) ASC, \
+                      CASE l.link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 4 ELSE 5 END ASC, \
+                      l.from_id ASC, l.to_id ASC LIMIT 160"
         );
         if let Ok(eq) = db.query_single_readonly(&edges_sql).await {
             for row in &eq.rows {
@@ -1704,294 +1830,5 @@ pub async fn fetch_architecture(
         "link_summary": link_summary,
         "top_resources": top_resources,
         "sample_links": sample_links
-    })
-}
-
-pub(super) fn is_blast_radius_meta_node(object_type: &str, resource_type: &str, link_type: &str) -> bool {
-    object_type.trim().eq_ignore_ascii_case("ResourceType")
-        || resource_type.trim().eq_ignore_ascii_case("ResourceType")
-        || link_type.trim().eq_ignore_ascii_case("resource_classified_as")
-}
-
-pub async fn fetch_blast_radius(
-    db: &DbHandle,
-    target: Option<&str>,
-    hop: Option<usize>,
-) -> Value {
-    let max_hop = hop.unwrap_or(3).clamp(1, 3);
-
-    let target_sql = match clean_opt(target) {
-        Some(t) => {
-            let exact = pg_quote_literal(t);
-            let pat = quote_like_contains(t);
-            format!(
-                "SELECT id, COALESCE(properties->>'name', id), COALESCE(properties->>'type', object_type), \
-                 COALESCE(properties->>'location', '') \
-                 FROM ontology_resource \
-                 WHERE object_type <> 'ResourceType' \
-                   AND COALESCE(properties->>'type', object_type) <> 'ResourceType' \
-                   AND (id = {exact} OR COALESCE(properties->>'name','') = {exact} OR id ILIKE {pat} ESCAPE '\\' OR COALESCE(properties->>'name','') ILIKE {pat} ESCAPE '\\') \
-                 ORDER BY CASE WHEN id = {exact} THEN 0 WHEN COALESCE(properties->>'name','') = {exact} THEN 1 ELSE 2 END \
-                 LIMIT 1"
-            )
-        }
-        None => "SELECT r.id, COALESCE(r.properties->>'name', r.id), COALESCE(r.properties->>'type', r.object_type), \
-                 COALESCE(r.properties->>'location', '') \
-                 FROM ontology_resource r \
-                 JOIN ontology_link l ON (l.from_id = r.id OR l.to_id = r.id) AND l.link_type <> 'resource_classified_as' \
-                 JOIN ontology_resource r2 ON r2.id = CASE WHEN l.from_id = r.id THEN l.to_id ELSE l.from_id END \
-                 WHERE r.object_type = 'Resource' \
-                   AND COALESCE(r.properties->>'type', r.object_type) <> 'ResourceType' \
-                   AND r2.object_type <> 'ResourceType' \
-                   AND COALESCE(r2.properties->>'type', r2.object_type) <> 'ResourceType' \
-                 GROUP BY r.id, r.properties, r.object_type \
-                 ORDER BY count(l.id) DESC \
-                 LIMIT 1"
-            .to_string(),
-    };
-
-    let cand_sql = "SELECT r.id, COALESCE(r.properties->>'name', r.id), \
-                    COALESCE(r.properties->>'type', r.object_type), count(l.id) AS deg \
-                    FROM ontology_resource r \
-                    JOIN ontology_link l ON (l.from_id = r.id OR l.to_id = r.id) AND l.link_type <> 'resource_classified_as' \
-                    JOIN ontology_resource r2 ON r2.id = CASE WHEN l.from_id = r.id THEN l.to_id ELSE l.from_id END \
-                    WHERE r.object_type = 'Resource' \
-                      AND COALESCE(r.properties->>'type', r.object_type) <> 'ResourceType' \
-                      AND r2.object_type <> 'ResourceType' \
-                      AND COALESCE(r2.properties->>'type', r2.object_type) <> 'ResourceType' \
-                    GROUP BY r.id, r.properties, r.object_type \
-                    ORDER BY deg DESC LIMIT 12";
-
-    let (t_res, c_res) = tokio::join!(
-        db.query_single_readonly(&target_sql),
-        db.query_single_readonly(cand_sql),
-    );
-    let Ok(tq) = t_res else {
-        return db.not_measured(
-            "governance",
-            "/api/v4/governance/blast-radius",
-            "postgres_unreachable",
-        );
-    };
-
-    let candidates: Vec<Value> = c_res
-        .map(|r| {
-            r.rows
-                .iter()
-                .map(|row| {
-                    json!({
-                        "id": cell_str(row, 0),
-                        "name": cell_str(row, 1),
-                        "resource_type": cell_str(row, 2),
-                        "degree": cell_i64(row, 3),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let Some(t_row) = tq.rows.first() else {
-        return json!({
-            "measurement_status": "measured",
-            "source": "postgres-direct",
-            "target": target,
-            "max_hop": max_hop,
-            "hop_1": 0,
-            "hop_2": 0,
-            "hop_3": 0,
-            "affected_resources": [],
-            "type_breakdown": [],
-            "candidates": candidates
-        });
-    };
-
-    let target_id = cell_str(t_row, 0);
-    let target_name = cell_str(t_row, 1);
-    let target_type = cell_str(t_row, 2);
-    let target_loc = cell_str(t_row, 3);
-    let q_tid = pg_quote_literal(&target_id);
-
-    let cte_sql = format!(
-        "WITH \
-         valid_links AS ( \
-            SELECT l.from_id, l.to_id, l.link_type \
-            FROM ontology_link l \
-            JOIN ontology_resource rf ON rf.id = l.from_id \
-            JOIN ontology_resource rt ON rt.id = l.to_id \
-            WHERE l.link_type <> 'resource_classified_as' \
-              AND rf.object_type <> 'ResourceType' \
-              AND rt.object_type <> 'ResourceType' \
-              AND COALESCE(rf.properties->>'type', rf.object_type) <> 'ResourceType' \
-              AND COALESCE(rt.properties->>'type', rt.object_type) <> 'ResourceType' \
-         ), \
-         h1 AS ( \
-            SELECT CASE WHEN from_id = {q_tid} THEN to_id ELSE from_id END AS node_id, \
-                   min(link_type) AS via_link \
-            FROM valid_links \
-            WHERE from_id = {q_tid} OR to_id = {q_tid} \
-            GROUP BY 1 \
-         ), \
-         h2 AS ( \
-            SELECT CASE WHEN l.from_id = h1.node_id THEN l.to_id ELSE l.from_id END AS node_id, \
-                   min(l.link_type) AS via_link \
-            FROM h1 \
-            JOIN valid_links l ON l.from_id = h1.node_id OR l.to_id = h1.node_id \
-            WHERE CASE WHEN l.from_id = h1.node_id THEN l.to_id ELSE l.from_id END <> {q_tid} \
-              AND NOT EXISTS (SELECT 1 FROM h1 x WHERE x.node_id = CASE WHEN l.from_id = h1.node_id THEN l.to_id ELSE l.from_id END) \
-            GROUP BY 1 \
-         ), \
-         h3 AS ( \
-            SELECT CASE WHEN l.from_id = h2.node_id THEN l.to_id ELSE l.from_id END AS node_id, \
-                   min(l.link_type) AS via_link \
-            FROM h2 \
-            JOIN valid_links l ON l.from_id = h2.node_id OR l.to_id = h2.node_id \
-            WHERE CASE WHEN l.from_id = h2.node_id THEN l.to_id ELSE l.from_id END <> {q_tid} \
-              AND NOT EXISTS (SELECT 1 FROM h1 x WHERE x.node_id = CASE WHEN l.from_id = h2.node_id THEN l.to_id ELSE l.from_id END) \
-              AND NOT EXISTS (SELECT 1 FROM h2 x WHERE x.node_id = CASE WHEN l.from_id = h2.node_id THEN l.to_id ELSE l.from_id END) \
-            GROUP BY 1 \
-         ), \
-         best AS ( \
-            SELECT node_id, 1 AS hop, via_link FROM h1 \
-            UNION ALL \
-            SELECT node_id, 2 AS hop, via_link FROM h2 WHERE {max_hop} >= 2 \
-            UNION ALL \
-            SELECT node_id, 3 AS hop, via_link FROM h3 WHERE {max_hop} >= 3 \
-         )"
-    );
-
-    let counts_sql = format!(
-        "{cte_sql} \
-         SELECT \
-            count(*) FILTER (WHERE hop = 1), \
-            count(*) FILTER (WHERE hop = 2), \
-            count(*) FILTER (WHERE hop = 3) \
-         FROM best"
-    );
-    let sample_sql = format!(
-        "{cte_sql}, ranked AS ( \
-            SELECT b.node_id, b.hop, b.via_link, \
-                   COALESCE(r.object_type, 'Resource') AS ot, \
-                   COALESCE(r.properties->>'type', r.object_type, 'Resource') AS rtype, \
-                   COALESCE(r.properties::text, '{{}}') AS props_txt, \
-                   ROW_NUMBER() OVER ( \
-                       PARTITION BY b.hop \
-                       ORDER BY CASE \
-                           WHEN COALESCE(r.properties->>'type', '') ILIKE '%role-assignment%' \
-                             OR COALESCE(r.properties->>'type', '') ILIKE '%roleassignment%' THEN 1 \
-                           ELSE 0 \
-                       END ASC, \
-                       b.node_id ASC \
-                   ) AS rn \
-            FROM best b \
-            JOIN ontology_resource r ON r.id = b.node_id \
-            WHERE r.object_type <> 'ResourceType' \
-              AND COALESCE(r.properties->>'type', r.object_type) <> 'ResourceType' \
-         ) \
-         SELECT k.node_id, k.hop, k.via_link, k.ot, k.rtype, k.props_txt \
-         FROM ranked k \
-         WHERE k.rn <= 45 \
-         ORDER BY k.hop ASC, k.rn ASC"
-    );
-    let breakdown_sql = format!(
-        "{cte_sql} \
-         SELECT COALESCE(r.properties->>'type', r.object_type, 'Resource') AS rtype, \
-                b.hop, \
-                count(*) AS cnt \
-         FROM best b \
-         JOIN ontology_resource r ON r.id = b.node_id \
-         WHERE r.object_type <> 'ResourceType' \
-           AND COALESCE(r.properties->>'type', r.object_type) <> 'ResourceType' \
-         GROUP BY 1, 2 \
-         ORDER BY b.hop ASC, cnt DESC, rtype ASC \
-         LIMIT 60"
-    );
-
-    let (cnt_res, bq_res, brk_res) = tokio::join!(
-        db.query_single_readonly(&counts_sql),
-        db.query_single_readonly(&sample_sql),
-        db.query_single_readonly(&breakdown_sql),
-    );
-    let (Ok(cnt_q), Ok(bq)) = (cnt_res, bq_res) else {
-        return db.not_measured(
-            "governance",
-            "/api/v4/governance/blast-radius",
-            "postgres_unreachable",
-        );
-    };
-
-    let cnt_row = cnt_q.rows.first();
-    let hop_1 = cnt_row.and_then(|r| cell_i64(r, 0)).unwrap_or(0).max(0) as usize;
-    let hop_2 = cnt_row.and_then(|r| cell_i64(r, 1)).unwrap_or(0).max(0) as usize;
-    let hop_3 = cnt_row.and_then(|r| cell_i64(r, 2)).unwrap_or(0).max(0) as usize;
-    let total_affected = hop_1 + hop_2 + hop_3;
-
-    let mut affected = Vec::with_capacity(bq.rows.len());
-    for row in &bq.rows {
-        let nid = cell_str(row, 0);
-        let h = cell_i64(row, 1).unwrap_or(1);
-        let link_type = cell_str(row, 2);
-        let ot = cell_str(row, 3);
-        let rtype = cell_str(row, 4);
-        if is_blast_radius_meta_node(&ot, &rtype, &link_type) {
-            continue;
-        }
-        let props: Value =
-            serde_json::from_str(&cell_str(row, 5)).unwrap_or_else(|_| json!({}));
-        let dname = resolve_ontology_display_name(&nid, &ot, &props);
-        affected.push(json!({
-            "id": nid,
-            "hop": h,
-            "link_type": link_type,
-            "object_type": ot,
-            "object_type_ko": ontology_type_label_ko(&ot),
-            "name": dname,
-            "display_name": dname,
-            "resource_type": rtype,
-        }));
-    }
-
-    let type_breakdown: Vec<Value> = brk_res
-        .map(|r| {
-            r.rows
-                .iter()
-                .filter_map(|row| {
-                    let rtype = cell_str(row, 0);
-                    if rtype.eq_ignore_ascii_case("ResourceType") {
-                        return None;
-                    }
-                    Some(json!({
-                        "resource_type": rtype,
-                        "hop": cell_i64(row, 1).unwrap_or(1),
-                        "count": cell_i64(row, 2).unwrap_or(0),
-                    }))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let risk_class = if hop_1 >= 10 || (hop_1 + hop_2) >= 25 {
-        "A3"
-    } else if hop_1 >= 3 {
-        "A2"
-    } else {
-        "A1"
-    };
-
-    json!({
-        "measurement_status": "measured",
-        "source": "postgres-direct",
-        "target": target_name,
-        "target_id": target_id,
-        "target_type": target_type,
-        "target_location": target_loc,
-        "max_hop": max_hop,
-        "risk_class": risk_class,
-        "hop_1": hop_1,
-        "hop_2": hop_2,
-        "hop_3": hop_3,
-        "total_affected": total_affected,
-        "affected_resources": affected,
-        "type_breakdown": type_breakdown,
-        "candidates": candidates
     })
 }

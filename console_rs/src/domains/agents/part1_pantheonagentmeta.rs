@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) const PANELS: [&str; 6] = [
     "agents",
     "pantheon",
@@ -22,13 +21,8 @@ pub(super) const LIFECYCLE_PHASES: [&str; 6] = [
     "audit",
 ];
 
-pub(super) const CAPABILITY_FIVE_STATES: [&str; 5] = [
-    "declared",
-    "runtime",
-    "binding",
-    "role",
-    "execution",
-];
+pub(super) const CAPABILITY_FIVE_STATES: [&str; 5] =
+    ["declared", "runtime", "binding", "role", "execution"];
 
 pub(super) const MAX_AUTH_HEADER_LEN: usize = 4096;
 pub(super) const MAX_SSE_HEARTBEATS: u64 = 240;
@@ -306,7 +300,10 @@ pub fn panel_ids() -> &'static [&'static str] {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/agents", get(page_agents))
-        .route("/agents/agents", get(|| async { axum::response::Redirect::permanent("/agents") }))
+        .route(
+            "/agents/agents",
+            get(|| async { axum::response::Redirect::permanent("/agents") }),
+        )
         .route("/agents/deliberations", get(page_agents_deliberations))
         .route(
             "/agents/deliberations/{session_id}",
@@ -314,13 +311,23 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/v4/agents/summary", get(api_agents_summary))
         .route("/api/v4/agents/pantheon", get(api_agents_pantheon))
-        .route("/api/v4/agents/pantheon/{slug}", get(api_agents_pantheon_one))
+        .route(
+            "/api/v4/agents/pantheon/{slug}",
+            get(api_agents_pantheon_one),
+        )
         .route("/api/v4/agents/handover", get(api_agents_handover))
+        .route(
+            "/api/v4/agents/handover/stewards",
+            post(api_agents_handover_steward_upsert),
+        )
         .route("/api/v4/agents/activity", get(api_agents_activity))
         .route("/api/v4/agents/stream", get(api_agents_stream))
         .route("/api/v4/agents/skills", get(api_agents_skills))
         .route("/api/v4/agents/capabilities", get(api_agents_capabilities))
-        .route("/api/v4/agents/deliberations", get(api_agents_deliberations))
+        .route(
+            "/api/v4/agents/deliberations",
+            get(api_agents_deliberations),
+        )
         .route(
             "/api/v4/agents/deliberations/policy",
             get(api_agents_deliberation_policy_get).put(api_agents_deliberation_policy_put),
@@ -589,8 +596,11 @@ pub(super) const AGENT_DB_COUNT_KEYS: &[&str] = &[
 ];
 
 pub(super) fn has_non_empty_array(obj: &serde_json::Map<String, Value>, keys: &[&str]) -> bool {
-    keys.iter()
-        .any(|k| obj.get(*k).and_then(Value::as_array).is_some_and(|a| !a.is_empty()))
+    keys.iter().any(|k| {
+        obj.get(*k)
+            .and_then(Value::as_array)
+            .is_some_and(|a| !a.is_empty())
+    })
 }
 
 pub(super) fn upstream_summary_needs_db_enrichment(payload: &Value) -> bool {
@@ -701,12 +711,18 @@ pub(super) fn merge_agents_db_enrichment(target: &mut Value, db_payload: &Value)
         return true;
     }
     let allow_zero_count_override = target.as_object().is_some_and(|obj| {
-        !has_non_empty_array(obj, &["items", "events", "agents", "actors", "trajectories"])
+        !has_non_empty_array(
+            obj,
+            &["items", "events", "agents", "actors", "trajectories"],
+        )
     });
     merge_db_value_recursive(target, db_payload, allow_zero_count_override)
 }
 
-pub(super) async fn api_agents_summary(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_agents_summary(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let auth = extract_auth(&headers);
     let up = state.upstream.get_json("/agents/activity", auth).await;
     if up.reachable && up.status == 200 {
@@ -786,7 +802,10 @@ pub(super) async fn api_agents_summary(State(state): State<AppState>, headers: H
     json_no_store(StatusCode::OK, env)
 }
 
-pub(super) async fn api_agents_pantheon(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_agents_pantheon(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let auth = extract_auth(&headers);
     let up = state.upstream.get_json("/agents/activity", auth).await;
     if up.reachable && up.status == 200 {
@@ -825,7 +844,27 @@ pub(super) async fn api_agents_pantheon(State(state): State<AppState>, headers: 
     }
 
     if state.db.is_configured() {
-        let db_val = repos::agents::fetch_actor_summary(&state.db).await;
+        static PANTHEON_DB_CACHE: std::sync::OnceLock<
+            crate::perf_http::SingleflightTtlCache<u64, Value>,
+        > = std::sync::OnceLock::new();
+        let cache = PANTHEON_DB_CACHE.get_or_init(|| {
+            crate::perf_http::SingleflightTtlCache::new(std::time::Duration::from_secs(10), 8)
+        });
+        let scope = state.db.cache_scope_key();
+        let db = state.db.clone();
+        let db_val = match cache
+            .get_or_try_load(scope, false, || async move {
+                let v = repos::agents::fetch_actor_summary(&db).await;
+                if is_db_measured(&v) {
+                    Ok(v)
+                } else {
+                    Err(v)
+                }
+            })
+            .await
+        {
+            Ok(v) | Err(v) => v,
+        };
         if is_db_measured(&db_val) {
             return json_no_store(
                 StatusCode::OK,
@@ -904,7 +943,8 @@ pub(super) async fn api_agents_pantheon_one(
         if let Some(mut payload) = up.payload {
             let mut source = "operator-service";
             if state.db.is_configured() && upstream_agent_detail_needs_db_enrichment(&payload) {
-                let db_val = repos::agents::fetch_agent_detail(&state.db, agent.name, Some(20)).await;
+                let db_val =
+                    repos::agents::fetch_agent_detail(&state.db, agent.name, Some(20)).await;
                 if merge_agents_db_enrichment(&mut payload, &db_val) {
                     source = "operator-service+postgres";
                 }
@@ -974,7 +1014,10 @@ pub(super) async fn api_agents_pantheon_one(
     )
 }
 
-pub(super) async fn api_agents_handover(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_agents_handover(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let auth = extract_auth(&headers);
     let up = state.upstream.get_json("/stewardship", auth).await;
     let policy = json!({
@@ -1015,6 +1058,9 @@ pub(super) async fn api_agents_handover(State(state): State<AppState>, headers: 
                 if merge_agents_db_enrichment(&mut payload, &db_val) {
                     source = "operator-service+postgres";
                 }
+            }
+            if state.db.is_configured() {
+                repos::agents::apply_handover_steward_overrides(&state.db, &mut payload).await;
             }
             return json_no_store(
                 StatusCode::OK,
@@ -1074,6 +1120,29 @@ pub(super) async fn api_agents_handover(State(state): State<AppState>, headers: 
         obj.insert("agent_slots".to_string(), json!(slots));
     }
     json_no_store(StatusCode::OK, env)
+}
+
+pub(super) async fn api_agents_handover_steward_upsert(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let agent = body.get("agent").and_then(Value::as_str).unwrap_or("");
+    let primary = body.get("primary").and_then(Value::as_str).unwrap_or("");
+    let backup = body.get("backup").and_then(Value::as_str).unwrap_or("");
+    let sla = body.get("sla").and_then(Value::as_str).unwrap_or("");
+    let actor = headers
+        .get("x-fdai-operator")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("console-operator");
+    let (code, payload) = repos::agents::upsert_handover_steward_assignment(
+        &state.db, agent, primary, backup, sla, actor,
+    )
+    .await;
+    let st = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    json_no_store(st, payload)
 }
 
 pub(super) async fn api_agents_activity(
@@ -1222,11 +1291,11 @@ pub(super) async fn resolve_stream_probe(
     state: &AppState,
     auth: Option<&str>,
 ) -> AgentsProbeResult {
-    static AGENTS_PROBE_CACHE: OnceLock<crate::perf_http::SingleflightTtlCache<u64, AgentsProbeResult>> =
-        OnceLock::new();
-    let cache = AGENTS_PROBE_CACHE.get_or_init(|| {
-        crate::perf_http::SingleflightTtlCache::new(Duration::from_secs(4), 16)
-    });
+    static AGENTS_PROBE_CACHE: OnceLock<
+        crate::perf_http::SingleflightTtlCache<u64, AgentsProbeResult>,
+    > = OnceLock::new();
+    let cache = AGENTS_PROBE_CACHE
+        .get_or_init(|| crate::perf_http::SingleflightTtlCache::new(Duration::from_secs(4), 16));
     let key = crate::perf_http::fnv1a_64(auth.unwrap_or("").as_bytes())
         ^ state.db.cache_scope_key()
         ^ crate::perf_http::fnv1a_64(state.operator_url.as_bytes());
@@ -1254,7 +1323,8 @@ pub(super) async fn resolve_stream_probe(
                             source = "operator-service+postgres";
                         }
                     }
-                    let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    let latency_ms =
+                        u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
                     return Ok((source, true, up.status, latency_ms, payload));
                 }
             }
@@ -1375,8 +1445,7 @@ pub(super) fn ensure_observer_relay_started(operator_url: &str) {
                 if tx.receiver_count() == 0 {
                     break;
                 }
-                let next_frame =
-                    tokio::time::timeout(Duration::from_secs(35), body.frame()).await;
+                let next_frame = tokio::time::timeout(Duration::from_secs(35), body.frame()).await;
                 match next_frame {
                     Ok(Some(Ok(frame))) => {
                         if let Some(chunk) = frame.data_ref() {
@@ -1421,7 +1490,8 @@ pub(super) fn ensure_observer_relay_started(operator_url: &str) {
 }
 
 pub(super) const MAX_AGENTS_SSE_CONNECTIONS: usize = 32;
-pub(super) static AGENTS_SSE_LIMITER: OnceLock<std::sync::Arc<tokio::sync::Semaphore>> = OnceLock::new();
+pub(super) static AGENTS_SSE_LIMITER: OnceLock<std::sync::Arc<tokio::sync::Semaphore>> =
+    OnceLock::new();
 
 pub(super) fn agents_sse_limiter() -> std::sync::Arc<tokio::sync::Semaphore> {
     std::sync::Arc::clone(AGENTS_SSE_LIMITER.get_or_init(|| {

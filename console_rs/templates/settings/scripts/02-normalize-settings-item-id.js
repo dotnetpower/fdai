@@ -1863,7 +1863,7 @@
           if (!isErr) res.setAttribute("data-sl-tested", "true");
           const timeEl = document.createElement("time");
           timeEl.id = "slWebhookLastTime";
-          timeEl.className = "cell-mono";
+          timeEl.className = "cell-num";
           timeEl.setAttribute("data-fdai-reltime", isoNow);
           timeEl.textContent = ts;
           res.replaceChildren(
@@ -1875,7 +1875,7 @@
         };
         const urlId = testBtn.getAttribute("data-sl-url-target");
         const urlEl = urlId ? document.getElementById(urlId) : null;
-        const testUrl = urlEl?.getAttribute("data-revealed") || urlEl?.getAttribute("data-masked") || "";
+        const testUrl = urlEl?.getAttribute("data-probe-url") || urlEl?.getAttribute("data-revealed") || urlEl?.getAttribute("data-masked") || "";
         const res = document.getElementById("slWebhookLastResult");
         if (!isLiveMode()) {
           const safe = isSafeSampleWebhookUrl(testUrl);

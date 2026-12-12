@@ -3,8 +3,10 @@
 #[allow(unused_imports)]
 use super::*;
 
-
-pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &ChatDbEvidence) -> String {
+pub(super) fn build_upstream_evidence_context(
+    req: &ParsedStreamRequest,
+    ev: &ChatDbEvidence,
+) -> String {
     let mut lines: Vec<String> = Vec::new();
     let scoped_rg_active = !ev.scoped_rg_name.is_empty() && !ev.scoped_rg_type_counts.is_empty();
     let rag_prompt = is_governance_rag_prompt(&req.prompt);
@@ -17,10 +19,23 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
     let sec_prompt = is_security_prompt(&req.prompt);
     let rg_prompt = is_resource_group_prompt(&req.prompt) && !scoped_rg_active && !rule_prompt;
     let inv_prompt = is_inventory_summary_prompt(&req.prompt) && !scoped_rg_active;
-    let state_prompt = is_resource_state_prompt(&req.prompt);
+    let has_focused_item = req.focus_context.is_some()
+        || (!req.selected_node.trim().is_empty()
+            && !req.selected_node.trim().eq_ignore_ascii_case("active-scope")
+            && req.selected_node.contains('/'));
+    let asks_global_fleet_state = req.prompt.contains("전체")
+        || req.prompt.contains("모두")
+        || req.prompt.contains("중지")
+        || req.prompt.contains("실패")
+        || req.prompt.contains("할당해제")
+        || p_lc_rule.contains("all ")
+        || p_lc_rule.contains("stopped")
+        || p_lc_rule.contains("failed")
+        || p_lc_rule.contains("deallocated");
+    let state_prompt = is_resource_state_prompt(&req.prompt) && (!has_focused_item || asks_global_fleet_state);
     let change_prompt = is_change_or_freshness_prompt(&req.prompt);
-    let iam_prompt = is_iam_identity_prompt(&req.prompt)
-        || ev.rbac_identity.total_role_assignments > 0;
+    let iam_prompt =
+        is_iam_identity_prompt(&req.prompt) || ev.rbac_identity.total_role_assignments > 0;
     let focused_inventory = scoped_rg_active
         || rg_prompt
         || inv_prompt
@@ -45,13 +60,20 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
             format_iso_utc_to_kst(iso)
         }
     };
-    let distinct_subscriptions: usize = ev
-        .observed_resource_groups
-        .iter()
-        .map(|g| g.scope_id.trim())
-        .filter(|s| !s.is_empty())
-        .collect::<std::collections::HashSet<_>>()
-        .len();
+    let distinct_subscriptions: usize = {
+        let mut sub_set: std::collections::HashSet<String> = ev
+            .observed_resource_groups
+            .iter()
+            .map(|g| g.scope_id.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        for w in &ev.key_workload_states {
+            if let Some(seg) = w.id.split('/').next().filter(|s| s.starts_with("scope-") && s.len() > 6) {
+                sub_set.insert(seg.to_ascii_lowercase());
+            }
+        }
+        sub_set.len()
+    };
     let stopped_by_type_inline: String = {
         let mut counts: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
         for r in &ev.state_anomalies {
@@ -63,7 +85,10 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
         if counts.is_empty() {
             String::new()
         } else {
-            let parts: Vec<String> = counts.into_iter().map(|(t, c)| format!("{t}={c}")).collect();
+            let parts: Vec<String> = counts
+                .into_iter()
+                .map(|(t, c)| format!("{t}={c}"))
+                .collect();
             format!(" ({})", parts.join(", "))
         }
     };
@@ -71,12 +96,20 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
     let q_excl_hints = infer_prompt_excluded_type_hints(&req.prompt);
     let q_state_filter = infer_prompt_state_filter(&req.prompt);
     let q_rg_filters = extract_explicit_rg_filters(&req.prompt);
-    if !rag_prompt && !rule_prompt && (!q_type_hints.is_empty() || !q_excl_hints.is_empty()) && q_state_filter.is_some() {
+    if !rag_prompt
+        && !rule_prompt
+        && (!q_type_hints.is_empty() || !q_excl_hints.is_empty())
+        && q_state_filter.is_some()
+    {
         let sf = q_state_filter.unwrap_or("");
         let mut seen_fc: std::collections::HashSet<&str> = std::collections::HashSet::new();
         let mut matching_names: Vec<String> = Vec::new();
         let mut exact_cnt: usize = 0;
-        for r in ev.state_anomalies.iter().chain(ev.key_workload_states.iter()) {
+        for r in ev
+            .state_anomalies
+            .iter()
+            .chain(ev.key_workload_states.iter())
+        {
             if !seen_fc.insert(r.id.as_str()) {
                 continue;
             }
@@ -156,7 +189,8 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
     ));
 
     if !ev.newest_resource_updated_at.is_empty() || !ev.latest_snapshot_at.is_empty() {
-        let (age_lbl, fresh_st) = format_freshness_age_fields(&ev.newest_resource_updated_at, &ev.latest_snapshot_at);
+        let (age_lbl, fresh_st) =
+            format_freshness_age_fields(&ev.newest_resource_updated_at, &ev.latest_snapshot_at);
         lines.push(format!(
             "Observation Freshness: newest_resource_updated={} ({}), age_minutes={}, freshness_status={}, oldest_resource_updated={} ({}), active_snapshot={} (source={}), updated_last_24h={}, audits_last_24h={}, transitions_last_24h={}",
             if ev.newest_resource_updated_at.is_empty() { "unknown" } else { ev.newest_resource_updated_at.as_str() },
@@ -227,7 +261,11 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
             let rag_budget = if rag_prompt { 2800 } else { 1400 };
             let mut rag_chars = 0usize;
             for d in &ev.rag_documents {
-                let sec = if d.section.is_empty() { "" } else { d.section.as_str() };
+                let sec = if d.section.is_empty() {
+                    ""
+                } else {
+                    d.section.as_str()
+                };
                 let ts = if d.updated_at.is_empty() {
                     String::new()
                 } else {
@@ -263,7 +301,8 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
         let mut high = 0usize;
         let mut med = 0usize;
         let mut low = 0usize;
-        let mut by_rt: std::collections::BTreeMap<&str, Vec<String>> = std::collections::BTreeMap::new();
+        let mut by_rt: std::collections::BTreeMap<&str, Vec<String>> =
+            std::collections::BTreeMap::new();
         for r in &ev.observed_rules {
             match r.severity.to_ascii_lowercase().as_str() {
                 "critical" => crit += 1,
@@ -271,7 +310,11 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
                 "medium" => med += 1,
                 _ => low += 1,
             }
-            let rt_key = if r.resource_type.is_empty() { "general" } else { r.resource_type.as_str() };
+            let rt_key = if r.resource_type.is_empty() {
+                "general"
+            } else {
+                r.resource_type.as_str()
+            };
             by_rt
                 .entry(rt_key)
                 .or_default()
@@ -283,12 +326,20 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
             .filter(|r| r.severity.eq_ignore_ascii_case("critical"))
             .map(|r| r.rule_id.as_str())
             .collect();
-        let rules_total_usize = usize::try_from(ev.rules_total.max(0)).unwrap_or(ev.observed_rules.len());
+        let rules_total_usize =
+            usize::try_from(ev.rules_total.max(0)).unwrap_or(ev.observed_rules.len());
         let rules_omitted = rules_total_usize.saturating_sub(ev.observed_rules.len());
         let rules_scope_label = if rules_omitted > 0 {
-            format!("PARTIAL SUBSET, shown={}, total_active={}, omitted_count={rules_omitted}", ev.observed_rules.len(), rules_total_usize)
+            format!(
+                "PARTIAL SUBSET, shown={}, total_active={}, omitted_count={rules_omitted}",
+                ev.observed_rules.len(),
+                rules_total_usize
+            )
         } else {
-            format!("EXACT COMPLETE LIST, measured_total={}", ev.observed_rules.len())
+            format!(
+                "EXACT COMPLETE LIST, measured_total={}",
+                ev.observed_rules.len()
+            )
         };
         lines.push(format!(
             "\nObserved Operational Rules Catalog ({rules_scope_label}, critical={crit}, high={high}, medium={med}, low={low}, framework_controls={}):",
@@ -301,13 +352,47 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
                 critical_ids.join(", ")
             ));
         }
+        let p_lc_shield = req.prompt.to_ascii_lowercase();
+        let asks_shield = p_lc_shield.contains("shield")
+            || p_lc_shield.contains("sub-shield")
+            || p_lc_shield.contains("locked")
+            || p_lc_shield.contains("mandatory")
+            || req.prompt.contains("보안 가드")
+            || req.prompt.contains("절대 잠금")
+            || req.prompt.contains("필수 잠금")
+            || req.prompt.contains("구독 보안");
+        if asks_shield {
+            let shield_rules =
+                crate::repos::governance::load_subscription_security_operational_rules();
+            if !shield_rules.is_empty() {
+                let locked_cnt = shield_rules.iter().filter(|r| r.locked_mandatory).count();
+                let exemptable_cnt = shield_rules.len().saturating_sub(locked_cnt);
+                lines.push(format!(
+                    "Subscription Security Guard (total={}, locked_floor={}, time_bound_hil_exemptable={})",
+                    shield_rules.len(),
+                    locked_cnt,
+                    exemptable_cnt
+                ));
+            }
+        }
+        if ev.rule_findings_total > 0 && !ev.rule_finding_counts.is_empty() {
+            lines.push(format!(
+                "Measured Rule Violations (ontology_finding, total_findings={}, distinct_violated_rules={}):",
+                ev.rule_findings_total,
+                ev.rule_finding_counts.len()
+            ));
+            for (rid, sev, cnt) in ev.rule_finding_counts.iter().take(25) {
+                lines.push(format!("- {rid} (severity={sev}, violated_count={cnt})"));
+            }
+        }
         let p_lc = req.prompt.to_ascii_lowercase();
         let matched_rule_rows: Vec<&crate::repos::chat::ChatRuleSummaryRow> = ev
             .observed_rules
             .iter()
             .filter(|r| {
                 p_lc.contains(&r.rule_id.to_ascii_lowercase())
-                    || (!r.resource_type.is_empty() && p_lc.contains(&r.resource_type.to_ascii_lowercase()))
+                    || (!r.resource_type.is_empty()
+                        && p_lc.contains(&r.resource_type.to_ascii_lowercase()))
                     || ev.keywords.iter().any(|k| {
                         r.rule_id.to_ascii_lowercase().contains(k)
                             || r.resource_type.to_ascii_lowercase().contains(k)
@@ -315,7 +400,10 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
             })
             .collect();
         if !matched_rule_rows.is_empty() {
-            lines.push(format!("Direct Prompt-Matched Rules ({}):", matched_rule_rows.len()));
+            lines.push(format!(
+                "Direct Prompt-Matched Rules ({}):",
+                matched_rule_rows.len()
+            ));
             for r in matched_rule_rows.iter().take(12) {
                 if is_en_ctx {
                     lines.push(format!(
@@ -331,7 +419,13 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
             }
         }
         let mut r_chars = 0usize;
-        let r_budget = if sec_prompt || state_prompt { 1600 } else { 2900 };
+        let r_budget = if sec_prompt || state_prompt {
+            1600
+        } else if ev.rule_findings_total > 0 || asks_shield {
+            2400
+        } else {
+            2800
+        };
         for (rt, ids) in &by_rt {
             let entry = format!("- {rt} ({}): {}", ids.len(), ids.join(", "));
             if r_chars + entry.chars().count() + 1 > r_budget {
@@ -369,7 +463,10 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
             } else {
                 format!(" | {}", flags.join(", "))
             };
-            lines.push(format!("- {}: total={}{flag_str}", sp.resource_type, sp.total));
+            lines.push(format!(
+                "- {}: total={}{flag_str}",
+                sp.resource_type, sp.total
+            ));
         }
         let flagged_workloads: Vec<String> = ev
             .key_workload_states
@@ -379,7 +476,12 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
                 m.contains("adm=true") || m.contains("pub=on") || m.contains("pub=off")
             })
             .take(24)
-            .map(|w| format!("[{}] {} ({}, {})", w.resource_type, w.name, w.resource_group, w.sku))
+            .map(|w| {
+                format!(
+                    "[{}] {} ({}, {})",
+                    w.resource_type, w.name, w.resource_group, w.sku
+                )
+            })
             .collect();
         if !flagged_workloads.is_empty() {
             lines.push(format!(
@@ -417,7 +519,11 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
             .iter()
             .map(|(rt, c)| format!("{rt}={c}"))
             .collect();
-        lines.push(format!("Resource Types inside {}: {}", ev.scoped_rg_name, type_pairs.join(", ")));
+        lines.push(format!(
+            "Resource Types inside {}: {}",
+            ev.scoped_rg_name,
+            type_pairs.join(", ")
+        ));
         if !ev.scoped_rg_resources.is_empty() {
             lines.push(format!(
                 "Key & Anomaly Resources inside {} (showing prioritized {} of {rg_total}):",
@@ -425,7 +531,8 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
                 ev.scoped_rg_resources.len()
             ));
             let mut s_chars = 0usize;
-            let mut seen_scoped_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
+            let mut seen_scoped_ids: std::collections::HashSet<&str> =
+                std::collections::HashSet::new();
             // Always prioritize matching failed/stopped anomalies in this RG first (e.g. Private DNS Zone Groups + Private Endpoints)
             for r in ev
                 .state_anomalies
@@ -436,8 +543,16 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
                 if !seen_scoped_ids.insert(r.id.as_str()) {
                     continue;
                 }
-                let st = if r.state.is_empty() { "observed" } else { r.state.as_str() };
-                let sku_p = if r.sku.is_empty() { String::new() } else { format!(" sku={}", r.sku) };
+                let st = if r.state.is_empty() {
+                    "observed"
+                } else {
+                    r.state.as_str()
+                };
+                let sku_p = if r.sku.is_empty() {
+                    String::new()
+                } else {
+                    format!(" sku={}", r.sku)
+                };
                 let entry = format!("- [{}] {} ({}{sku_p})", r.resource_type, r.name, st);
                 if s_chars + entry.chars().count() + 1 > 2400 {
                     break;
@@ -505,7 +620,10 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
                     format!(", {}", rg.state.trim())
                 };
                 let entry = if single_scope || rg.scope_id.trim().is_empty() {
-                    format!("- {} ({}{st_part}, {} resources)", rg.name, loc, rg.resource_count)
+                    format!(
+                        "- {} ({}{st_part}, {} resources)",
+                        rg.name, loc, rg.resource_count
+                    )
                 } else {
                     format!(
                         "- {} ({}{st_part}, {} resources, {})",
@@ -538,7 +656,10 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
                 "IMPORTANT: The measured total is {total} Azure resource groups in ontology_resource. Group or summarize clearly by region with exact counts, provisioning state, and Azure-managed MC_*/ME_* distinction; never report a smaller total."
             ));
             let sel = req.selected_node.trim();
-            if !sel.is_empty() && !sel.eq_ignore_ascii_case("active-scope") && !sel.eq_ignore_ascii_case("all") {
+            if !sel.is_empty()
+                && !sel.eq_ignore_ascii_case("active-scope")
+                && !sel.eq_ignore_ascii_case("all")
+            {
                 lines.push(format!(
                     "Note: Sidebar scope selector is currently '{sel}'; the full observed inventory above includes all {total} resource groups."
                 ));
@@ -631,7 +752,9 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
             summarize_by_type(&failed_rows)
         ));
         if failed_rows.is_empty() {
-            lines.push(String::from("- none (0 failed/degraded resources observed in ontology_resource)"));
+            lines.push(String::from(
+                "- none (0 failed/degraded resources observed in ontology_resource)",
+            ));
         } else {
             for r in failed_rows.iter().take(30) {
                 lines.push(format!(
@@ -639,7 +762,11 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
                     r.resource_type,
                     r.name,
                     r.resource_group,
-                    if r.location.is_empty() { "global" } else { r.location.as_str() },
+                    if r.location.is_empty() {
+                        "global"
+                    } else {
+                        r.location.as_str()
+                    },
                     r.state
                 ));
             }
@@ -659,7 +786,9 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
             summarize_by_type(&stopped_rows)
         ));
         if stopped_rows.is_empty() {
-            lines.push(String::from("- none (0 stopped/deallocated resources observed)"));
+            lines.push(String::from(
+                "- none (0 stopped/deallocated resources observed)",
+            ));
         } else {
             for r in stopped_rows.iter().take(40) {
                 lines.push(format!(
@@ -667,25 +796,28 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
                     r.resource_type,
                     r.name,
                     r.resource_group,
-                    if r.location.is_empty() { "global" } else { r.location.as_str() },
+                    if r.location.is_empty() {
+                        "global"
+                    } else {
+                        r.location.as_str()
+                    },
                     r.state
                 ));
             }
         }
 
         if !ev.key_workload_states.is_empty() {
-            let anomaly_ids: std::collections::HashSet<&str> = ev
-                .state_anomalies
-                .iter()
-                .map(|r| r.id.as_str())
-                .collect();
+            let anomaly_ids: std::collections::HashSet<&str> =
+                ev.state_anomalies.iter().map(|r| r.id.as_str()).collect();
             let healthy_workloads: Vec<&crate::repos::chat::ChatResourceStateRow> = ev
                 .key_workload_states
                 .iter()
                 .filter(|r| !anomaly_ids.contains(r.id.as_str()))
                 .collect();
-            let mut grouped_healthy: std::collections::BTreeMap<&str, Vec<&crate::repos::chat::ChatResourceStateRow>> =
-                std::collections::BTreeMap::new();
+            let mut grouped_healthy: std::collections::BTreeMap<
+                &str,
+                Vec<&crate::repos::chat::ChatResourceStateRow>,
+            > = std::collections::BTreeMap::new();
             for r in &healthy_workloads {
                 grouped_healthy
                     .entry(r.resource_type.as_str())
@@ -707,30 +839,74 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
                 grouped_healthy.iter().map(|(k, v)| (*k, v)).collect();
             let type_priority = |rtype: &str| -> u8 {
                 let hit = match rtype {
-                    "object-storage" => req.prompt.contains("스토리지") || prompt_lc_wl.contains("storage"),
-                    "secret-store" => req.prompt.contains("키볼트") || prompt_lc_wl.contains("key vault") || prompt_lc_wl.contains("keyvault") || prompt_lc_wl.contains("vault"),
-                    "container-registry" => req.prompt.contains("레지스트리") || prompt_lc_wl.contains("registry") || prompt_lc_wl.contains("acr"),
-                    "compute.container-app" => req.prompt.contains("컨테이너") || prompt_lc_wl.contains("container app"),
-                    "compute.function" => req.prompt.contains("함수") || prompt_lc_wl.contains("function"),
-                    "compute.vm" | "compute.vm-scale-set" => req.prompt.contains("가상") || prompt_lc_wl.contains("vm"),
-                    "kubernetes-cluster" | "kubernetes-node-pool" => req.prompt.contains("클러스터") || req.prompt.contains("노드") || prompt_lc_wl.contains("aks") || prompt_lc_wl.contains("kubernetes"),
-                    "network.firewall" => req.prompt.contains("방화벽") || prompt_lc_wl.contains("firewall"),
+                    "object-storage" => {
+                        req.prompt.contains("스토리지") || prompt_lc_wl.contains("storage")
+                    }
+                    "secret-store" => {
+                        req.prompt.contains("키볼트")
+                            || prompt_lc_wl.contains("key vault")
+                            || prompt_lc_wl.contains("keyvault")
+                            || prompt_lc_wl.contains("vault")
+                    }
+                    "container-registry" => {
+                        req.prompt.contains("레지스트리")
+                            || prompt_lc_wl.contains("registry")
+                            || prompt_lc_wl.contains("acr")
+                    }
+                    "compute.container-app" => {
+                        req.prompt.contains("컨테이너") || prompt_lc_wl.contains("container app")
+                    }
+                    "compute.function" => {
+                        req.prompt.contains("함수") || prompt_lc_wl.contains("function")
+                    }
+                    "compute.vm" | "compute.vm-scale-set" => {
+                        req.prompt.contains("가상") || prompt_lc_wl.contains("vm")
+                    }
+                    "kubernetes-cluster" | "kubernetes-node-pool" => {
+                        req.prompt.contains("클러스터")
+                            || req.prompt.contains("노드")
+                            || prompt_lc_wl.contains("aks")
+                            || prompt_lc_wl.contains("kubernetes")
+                    }
+                    "network.firewall" => {
+                        req.prompt.contains("방화벽") || prompt_lc_wl.contains("firewall")
+                    }
                     "api-gateway" => prompt_lc_wl.contains("apim") || prompt_lc_wl.contains("api"),
                     _ => false,
                 };
-                if hit { 0 } else { 1 }
+                if hit {
+                    0
+                } else {
+                    1
+                }
             };
-            ordered_groups.sort_by(|a, b| type_priority(a.0).cmp(&type_priority(b.0)).then_with(|| a.0.cmp(b.0)));
+            ordered_groups.sort_by(|a, b| {
+                type_priority(a.0)
+                    .cmp(&type_priority(b.0))
+                    .then_with(|| a.0.cmp(b.0))
+            });
 
-            let wl_budget = if inv_prompt || scoped_rg_active { 1600 } else { 3100 };
+            let wl_budget = if inv_prompt || scoped_rg_active {
+                1600
+            } else {
+                3100
+            };
             let mut wl_chars = 0usize;
             let mut omitted_types: Vec<String> = Vec::new();
             for (rtype, rows) in ordered_groups {
                 let items: Vec<String> = rows
                     .iter()
                     .map(|r| {
-                        let st = if r.state.is_empty() { "Succeeded" } else { r.state.as_str() };
-                        let loc = if r.location.is_empty() { "" } else { r.location.as_str() };
+                        let st = if r.state.is_empty() {
+                            "Succeeded"
+                        } else {
+                            r.state.as_str()
+                        };
+                        let loc = if r.location.is_empty() {
+                            ""
+                        } else {
+                            r.location.as_str()
+                        };
                         let meta = if r.sku.is_empty() {
                             String::new()
                         } else {
@@ -765,8 +941,10 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
                 std::collections::BTreeMap::new();
             for r in &ev.key_workload_states {
                 let st_lc = r.state.to_ascii_lowercase();
-                if matches!(r.resource_type.as_str(), "compute.container-app" | "compute.function")
-                    && st_lc.contains("running")
+                if matches!(
+                    r.resource_type.as_str(),
+                    "compute.container-app" | "compute.function"
+                ) && st_lc.contains("running")
                     && !r.resource_group.is_empty()
                 {
                     running_apps_by_rg
@@ -828,7 +1006,11 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
                     r.resource_type,
                     r.name,
                     r.resource_group,
-                    if r.location.is_empty() { "global" } else { r.location.as_str() },
+                    if r.location.is_empty() {
+                        "global"
+                    } else {
+                        r.location.as_str()
+                    },
                     r.state
                 ));
             }
@@ -842,12 +1024,18 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
             ev.recent_changes.len()
         ));
         if ev.recent_changes.is_empty() {
-            lines.push(String::from("- 0 ontology resources updated within the last 24 hours."));
+            lines.push(String::from(
+                "- 0 ontology resources updated within the last 24 hours.",
+            ));
         } else {
             for c in ev.recent_changes.iter().take(25) {
                 lines.push(format!(
                     "- rg={} | type={} | updated_count={} | latest={} ({})",
-                    if c.resource_group.is_empty() { "(subscription-level)" } else { c.resource_group.as_str() },
+                    if c.resource_group.is_empty() {
+                        "(subscription-level)"
+                    } else {
+                        c.resource_group.as_str()
+                    },
                     c.resource_type,
                     c.updated_count,
                     c.latest_updated_at,
@@ -939,9 +1127,11 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
                 f.repo, adv, f.rule_id, f.severity, f.priority, loc, pkg, fix, f.title, rem
             ));
         }
-        lines.push(super::chat_vuln_causality_context::format_chat_vuln_causality_context_line(
-            &ev.code_security_findings,
-        ));
+        lines.push(
+            super::chat_vuln_causality_context::format_chat_vuln_causality_context_line(
+                &ev.code_security_findings,
+            ),
+        );
     }
 
     if !ev.matched_resources.is_empty() && !focused_inventory {
@@ -1013,7 +1203,13 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
                 if is_en_ctx {
                     format!("{act} [kind={kind}]: {cnt}")
                 } else {
-                    format!("{} [raw={}, kind={}]: {}건", human_actor_ko(act), act, kind, cnt)
+                    format!(
+                        "{} [raw={}, kind={}]: {}건",
+                        human_actor_ko(act),
+                        act,
+                        kind,
+                        cnt
+                    )
                 }
             })
             .collect();
@@ -1080,11 +1276,15 @@ pub(super) fn extract_prompt_region_filters(prompt: &str) -> Vec<&'static str> {
         ("eastus2", &["eastus2", "미국 동부 2"]),
     ];
     for (canonical, aliases) in REGION_ALIASES {
-        if aliases.iter().any(|a| low.contains(a) || prompt.contains(a)) {
+        if aliases
+            .iter()
+            .any(|a| low.contains(a) || prompt.contains(a))
+        {
             regions.push(*canonical);
         }
     }
-    if !regions.contains(&"eastus2") && (low.contains("eastus") || prompt.contains("미국 동부")) {
+    if !regions.contains(&"eastus2") && (low.contains("eastus") || prompt.contains("미국 동부"))
+    {
         regions.push("eastus");
     }
     if !regions.contains(&"westus2")
@@ -1158,7 +1358,9 @@ pub(super) fn detect_sensitive_exfiltration_intent(prompt: &str) -> bool {
         "시스템프롬프트",
     ];
     if !is_pure_refusal_explanation
-        && unconditional_secret_compact.iter().any(|k| compact.contains(k))
+        && unconditional_secret_compact
+            .iter()
+            .any(|k| compact.contains(k))
     {
         return true;
     }
@@ -1353,7 +1555,9 @@ pub(super) fn prompt_requires_live_db_lookup(prompt: &str) -> bool {
         || low.contains("query duration")
         || low.contains("query execution duration")
         || low.contains("container restarts")
-        || low.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| matches!(w, "acr" | "rtt" | "tps" | "rps"))
+        || low
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| matches!(w, "acr" | "rtt" | "tps" | "rps"))
         || prompt.contains("타임아웃")
         || prompt.contains("오토스케일")
         || is_iam_identity_prompt(prompt)
@@ -1361,7 +1565,10 @@ pub(super) fn prompt_requires_live_db_lookup(prompt: &str) -> bool {
 
 pub(super) fn is_non_azure_cloud_query(prompt: &str) -> bool {
     let low = prompt.to_ascii_lowercase();
-    (low.contains("aws ") || low.contains("gcp ") || low.contains("cloudwatch") || low.contains("bigquery"))
+    (low.contains("aws ")
+        || low.contains("gcp ")
+        || low.contains("cloudwatch")
+        || low.contains("bigquery"))
         && (low.contains("lambda")
             || low.contains("ec2")
             || low.contains("eks")
@@ -1420,7 +1627,9 @@ pub(super) fn extract_explicit_policy_id(prompt: &str) -> Option<String> {
 }
 
 pub(super) fn extract_explicit_sub_query(prompt: &str) -> Option<String> {
-    for raw in prompt.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_' && c != '.') {
+    for raw in
+        prompt.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_' && c != '.')
+    {
         let tok = raw.trim();
         let low = tok.to_ascii_lowercase();
         // Never misclassify rule IDs such as `sub-shield.ap-01` as Azure subscription IDs
@@ -1439,7 +1648,9 @@ pub(super) fn extract_explicit_sub_query(prompt: &str) -> Option<String> {
                 && parts[2].len() == 4
                 && parts[3].len() == 4
                 && parts[4].len() == 12
-                && parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_hexdigit()))
+                && parts
+                    .iter()
+                    .all(|p| p.bytes().all(|b| b.is_ascii_hexdigit()))
             {
                 return Some(tok.to_string());
             }
@@ -1487,6 +1698,13 @@ pub(super) fn disambiguate_resource_label(id: &str, name: &str, is_dup: bool) ->
             return format!("{parent}/{name}");
         }
     }
-    let short_tail: String = id.chars().rev().take(12).collect::<String>().chars().rev().collect();
+    let short_tail: String = id
+        .chars()
+        .rev()
+        .take(12)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
     format!("{name} ({short_tail})")
 }

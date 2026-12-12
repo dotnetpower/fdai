@@ -12,8 +12,14 @@ pub(super) async fn handle_catalog(
     if let Err((status, msg)) = state.verify_operator_token(&headers) {
         return json_no_store(status, json!({ "error": msg }));
     }
-    let parsed: Value = fdai_http_runtime::serde_json::from_str(EMBEDDED_ATTACK_PATH_CATALOG_JSON)
+    let mut parsed: Value = fdai_http_runtime::serde_json::from_str(EMBEDDED_ATTACK_PATH_CATALOG_JSON)
         .unwrap_or_else(|_| json!({ "error": "catalog_parse_failed" }));
+    if let Value::Object(ref mut map) = parsed {
+        map.insert(
+            String::from("threat_signature_catalog"),
+            fdai_domain_core::subscription_security_shield::threat_catalog_summary_json(),
+        );
+    }
     json_no_store(StatusCode::OK, parsed)
 }
 
@@ -715,6 +721,10 @@ pub(super) struct MultiSurfaceIngestRequest {
     #[serde(default)]
     pub(super) l7_flood_aggregates: Option<Value>,
     #[serde(default)]
+    pub(super) k8s_audit_logs: Option<Value>,
+    #[serde(default)]
+    pub(super) ai_agent_logs: Option<Value>,
+    #[serde(default)]
     pub(super) available_channels: Option<Vec<String>>,
 }
 
@@ -913,6 +923,18 @@ pub(super) async fn handle_ingest_multi_surface(
         blind_spots.push(String::from("ddos_l3_l4_and_l7_flood:SkippedUnconfigured"));
         SurfaceObservationStatus::SkippedUnconfigured
     };
+    if let Some(ref k8s) = req.k8s_audit_logs {
+        surfaces_ingested.push("k8s_and_supply_chain");
+        signals.extend(
+            crate::subscription_shield_collector::parse_k8s_and_supply_chain_logs(k8s, now_ms),
+        );
+    }
+    if let Some(ref ai) = req.ai_agent_logs {
+        surfaces_ingested.push("ai_llm_and_mcp");
+        signals.extend(
+            crate::subscription_shield_collector::parse_ai_llm_and_mcp_logs(ai, now_ms),
+        );
+    }
     signals.truncate(MAX_BUNDLE_RESOURCES);
     let signals_collected = signals.len();
     let coverage_receipt = MultiSurfaceCollectReceipt {
@@ -1011,14 +1033,21 @@ pub(super) async fn handle_mcp_audit(
         req.previous_approved_sha256.as_deref(),
         req.oauth_auth_url.as_deref(),
     );
+    let canonical_hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+        fdai_domain_core::subscription_security_shield::ThreatSurface::AiLlmMcp,
+        &format!("{} {} {}", req.tool_name, req.description, req.json_schema),
+    );
+    let canonical_rule_ids: Vec<&'static str> = canonical_hits.iter().map(|m| m.rule.id).collect();
+    let approval_invalidated = v.approval_invalidated || !canonical_rule_ids.is_empty();
     json_no_store(
         StatusCode::OK,
         json!({
             "tool_name": v.tool_name,
             "pinned_sha256": v.pinned_sha256,
             "rug_pull_detected": v.rug_pull_detected,
-            "approval_invalidated": v.approval_invalidated,
+            "approval_invalidated": approval_invalidated,
             "poisoning_indicators": v.poisoning_indicators,
+            "canonical_threat_rules": canonical_rule_ids,
             "oauth_url_safe": v.oauth_url_safe,
         }),
     )

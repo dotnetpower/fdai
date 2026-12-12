@@ -162,3 +162,65 @@ fn v21_allows_leading_namespace_flag_before_kubectl_verb_in_diag_and_mit() {
             && d.kubectl_args.get(1).map(String::as_str) == Some("flagd-config")
     }));
 }
+
+#[test]
+fn token_budget_reserves_mitigation_and_synthesizes_grounded_fallback_submission() {
+    assert!(!is_stage_near_token_budget("diagnosis", 15_000, 60_000));
+    assert!(is_stage_near_token_budget("diagnosis", 20_000, 60_000));
+    assert!(!is_stage_near_token_budget("mitigation", 35_000, 60_000));
+    assert!(is_stage_near_token_budget("mitigation", 46_000, 60_000));
+
+    let from_bp = synthesize_t0_fallback_submission(
+        "diagnosis",
+        "hotel-reservation",
+        Some("Primary active fault: Node conntrack table nf_conntrack_max exhausted on worker-1."),
+        Some("Deployment/frontend"),
+        &[],
+        0,
+        "hard_token_cap_reached",
+    );
+    assert!(from_bp.contains("nf_conntrack_max"));
+    assert!(!from_bp.contains("closing stage cleanly"));
+
+    let from_ev = synthesize_t0_fallback_submission(
+        "diagnosis",
+        "hotel-reservation",
+        None,
+        Some("Deployment/rate"),
+        &[String::from(
+            "ANOMALY [NODE_KERNEL_SYSCTL_CONNTRACK] net.netfilter.nf_conntrack_max=64 exhausted",
+        )],
+        0,
+        "hard_token_cap_reached",
+    );
+    assert!(from_ev.contains("Deployment/rate"));
+    assert!(from_ev.contains("NODE_KERNEL_SYSCTL_CONNTRACK"));
+    assert!(!from_ev.contains("closing stage cleanly"));
+
+    assert_eq!(
+        parse_flagd_deployment_from_kubectl_names(
+            "exit_code=0\ndeployment.apps/ad\ndeployment.apps/astronomy-shop-flagd\n"
+        ),
+        Some(String::from("deployment/astronomy-shop-flagd"))
+    );
+    assert_eq!(
+        parse_flagd_deployment_from_kubectl_names("deployment.apps/flagd\n"),
+        Some(String::from("deployment/flagd"))
+    );
+
+    let ev_node = vec![
+        String::from("NODE_CONNTRACK_EXHAUSTION: node=kind-worker2 net.netfilter.nf_conntrack_max=64"),
+        String::from("EPHEMERAL_PORT_RANGE_EXHAUSTION: node=kind-worker net.ipv4.ip_local_port_range='50000 50010'"),
+        String::from("KUBELET_EVICTION_THRESHOLD_MISCONFIG: node=kind-worker3 evictionHard='nodefs.available<95%'"),
+        String::from("ANOMALY [POSTGRES_SEQUENCE_EXHAUSTED] Pod/postgresql-6bd9b846cb-9bd6f in astronomy-shop has sequence near max_value"),
+    ];
+    let node_targets = extract_node_sysctl_remediation_targets(&ev_node);
+    assert_eq!(node_targets.len(), 3);
+    assert_eq!(node_targets[0], (String::from("kind-worker2"), "conntrack"));
+    assert_eq!(node_targets[1], (String::from("kind-worker"), "ephemeral_port"));
+    assert_eq!(node_targets[2], (String::from("kind-worker3"), "kubelet_eviction"));
+    assert_eq!(
+        extract_postgres_sequence_exhausted_pods(&ev_node),
+        vec![String::from("postgresql-6bd9b846cb-9bd6f")]
+    );
+}

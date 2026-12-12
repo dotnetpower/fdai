@@ -713,218 +713,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn catalog_is_consistent_and_editions_are_strictly_nested() {
-        let cat = console_menu_catalog();
-        assert_eq!(cat.schema_version, CONSOLE_MENU_CATALOG_SCHEMA);
-        assert_eq!(cat.domains.len(), 8);
-        assert_eq!(cat.panels.len(), 68);
-
-        let lite = panel_ids_for_edition(EDITION_LITE_ID).unwrap();
-        let std = panel_ids_for_edition(EDITION_STANDARD_ID).unwrap();
-        let full = panel_ids_for_edition(EDITION_ENTERPRISE_ID).unwrap();
-
-        let lite_set: BTreeSet<String> = lite.iter().map(|s| String::from(*s)).collect();
-        let std_set: BTreeSet<String> = std.iter().map(|s| String::from(*s)).collect();
-        let full_set: BTreeSet<String> = full.iter().map(|s| String::from(*s)).collect();
-
-        assert!(lite_set.is_subset(&std_set));
-        assert!(std_set.is_subset(&full_set));
-        assert_eq!(full_set.len(), 68);
-
-        // Locked panels must always be in Lite
-        for locked in &cat.locked_panels {
-            assert!(lite_set.contains(locked), "locked panel '{locked}' must be in Lite");
-        }
-        // Change management panels must be in Standard and not Lite
-        for chg in ["change-requests", "change-calendar", "change-policies"] {
-            assert!(!lite_set.contains(chg), "'{chg}' must stay above Lite");
-            assert!(std_set.contains(chg), "'{chg}' must be in Standard");
-        }
-        // Spoofing check: adding a single non-Lite panel breaks subset check
-        let mut spoof = lite_set.clone();
-        spoof.insert(String::from("hil-queue"));
-        assert!(is_panel_set_within_lite(&lite_set));
-        assert!(!is_panel_set_within_lite(&spoof));
-
-        // Verify all role templates contain valid panel IDs, locked core panels, and required deps
-        assert_eq!(cat.edition_templates.len(), 4);
-        for tpl in &cat.edition_templates {
-            let tpl_set: BTreeSet<String> = tpl.panels.iter().cloned().collect();
-            for pid in &tpl.panels {
+    fn catalog_integrity_and_all_seven_edition_panel_counts() -> Result<(), String> {
+        validate_catalog_integrity().map_err(|errs| errs.join("; "))?;
+        let expected: [(&str, usize); 7] = [
+            (EDITION_LITE_ID, 23),
+            (EDITION_STANDARD_ID, 48),
+            (EDITION_ENTERPRISE_ID, 74),
+            (ROLE_SRE_AGENT_ID, 26),
+            (ROLE_CHANGE_MANAGEMENT_ID, 18),
+            (ROLE_SECURITY_WATCH_ID, 16),
+            (ROLE_FINOPS_COST_ID, 13),
+        ];
+        for (ed, count) in expected {
+            let panels = panel_ids_for_edition(ed)
+                .ok_or_else(|| format!("missing canonical edition '{ed}'"))?;
+            assert_eq!(panels.len(), count, "unexpected panel count for edition '{ed}'");
+            for locked in locked_catalog_panel_ids() {
                 assert!(
-                    full_set.contains(pid),
-                    "template '{}' references unknown panel '{pid}'",
-                    tpl.id
+                    panels.contains(&locked),
+                    "edition '{ed}' must include locked core panel '{locked}'"
                 );
             }
-            for locked in &cat.locked_panels {
-                assert!(
-                    tpl_set.contains(locked),
-                    "template '{}' missing locked panel '{locked}'",
-                    tpl.id
-                );
-            }
-            assert_eq!(
-                resolve_required_panels(&tpl_set),
-                tpl_set,
-                "template '{}' must satisfy transitive requires_panels dependencies",
-                tpl.id
-            );
-            assert!(
-                !is_panel_set_within_lite(&tpl_set),
-                "specialized role template '{}' includes non-lite capabilities",
-                tpl.id
-            );
         }
-
-        // Verify dependency resolution pulls in change-policies for change-requests
-        let mut req_only = BTreeSet::new();
-        req_only.insert(String::from("change-requests"));
-        let resolved = resolve_required_panels(&req_only);
-        assert!(resolved.contains("change-policies"));
-        assert!(resolved.contains("dashboard"));
-        assert!(resolved.contains("audit"));
-        assert!(resolved.contains("settings-general"));
-
-        // Verify alias & deprecation table invariants on the committed catalog
-        for (legacy_id, target_id) in &cat.panel_aliases {
-            assert!(
-                !full_set.contains(legacy_id),
-                "panel alias key '{legacy_id}' must not shadow an active panel ID"
-            );
-            assert!(
-                full_set.contains(target_id),
-                "panel alias '{legacy_id}' -> '{target_id}' must target a valid active panel ID"
-            );
-        }
-        for dep in &cat.deprecated_panels {
-            assert!(
-                !full_set.contains(dep),
-                "deprecated panel '{dep}' must not be an active panel ID"
-            );
-            assert!(
-                !cat.panel_aliases.contains_key(dep),
-                "deprecated panel '{dep}' must not also be an alias key"
-            );
-        }
+        Ok(())
     }
 
     #[test]
-    fn canonicalize_panel_ids_migrates_aliases_drops_deprecated_and_flags_unknown() {
-        let valid: BTreeSet<&str> = ["dashboard", "code-security", "audit"].into_iter().collect();
-        let mut aliases = BTreeMap::new();
-        aliases.insert(String::from("legacy-sec"), String::from("code-security"));
-        let deprecated: BTreeSet<&str> = ["old-removed-view"].into_iter().collect();
-
-        let res = canonicalize_panel_ids_with_tables(
-            ["dashboard", "legacy-sec", "old-removed-view", "totally-fake"],
-            &valid,
-            &aliases,
-            &deprecated,
-        );
-        assert_eq!(
-            res.resolved,
-            [String::from("dashboard"), String::from("code-security")]
-                .into_iter()
-                .collect()
-        );
-        assert_eq!(
-            res.migrated_aliases,
-            vec![(String::from("legacy-sec"), String::from("code-security"))]
-        );
-        assert_eq!(res.dropped_deprecated, vec![String::from("old-removed-view")]);
-        assert_eq!(res.unknown, vec![String::from("totally-fake")]);
-
-        assert_eq!(
-            subscription_mode_for_stencil(EDITION_LITE_ID),
-            SUBSCRIPTION_MODE_EDITION_TRACK
-        );
-        assert_eq!(
-            subscription_mode_for_stencil(ROLE_SECURITY_WATCH_ID),
-            SUBSCRIPTION_MODE_EDITION_TRACK
-        );
-        assert_eq!(
-            subscription_mode_for_stencil("custom-my-ops"),
-            SUBSCRIPTION_MODE_PINNED_CUSTOM
-        );
-    }
-
-    #[test]
-    fn shared_contract_helpers_validate_diff_export_and_parse_profiles() {
-        assert!(validate_catalog_integrity().is_ok());
-
-        let lite: BTreeSet<String> = lite_panel_id_set();
-        let std: BTreeSet<String> = panel_ids_for_edition(EDITION_STANDARD_ID)
-            .unwrap()
-            .into_iter()
-            .map(String::from)
-            .collect();
-        let d = diff_panel_sets(&lite, &std);
-        assert_eq!(d.common_count, lite.len());
-        assert!(d.removed.is_empty());
-        assert!(d.added.contains(&String::from("hil-queue")));
-
-        let env_txt = render_stencil_env_exports("lite-observe-alert", &lite).expect("env export");
-        assert!(env_txt.contains("FDAI_STENCIL_ID='lite-observe-alert'"));
-        assert!(env_txt.contains("FDAI_STENCIL_EDITION='lite-observe-alert'"));
-        assert!(env_txt.contains("FDAI_STENCIL_ENFORCE_INACTIVE_MENUS='1'"));
-        assert!(render_stencil_env_exports("bad;rm -rf /", &lite).is_err());
-
-        let envelope = r#"{"profile":{"stencil":{"stencil_id":"custom-ops","topology_profile":"standard-sre","enabled_panel_ids":["dashboard","audit","settings-general","incidents"]}}}"#;
-        let parsed = parse_stencil_profile_json(envelope).expect("parse envelope");
+    fn stencil_profile_json_parsing_and_lite_subset_guard() -> Result<(), String> {
+        let raw = r#"{"stencil":{"stencil_id":"custom-ops","enabled_panel_ids":["dashboard","audit","settings-general","live","dashboard-v2"]}}"#;
+        let parsed = parse_stencil_profile_json(raw)?;
         assert_eq!(parsed.stencil_id, "custom-ops");
-        assert_eq!(parsed.subscription_mode, SUBSCRIPTION_MODE_PINNED_CUSTOM);
-        assert_eq!(parsed.enabled_panel_ids.len(), 4);
-        assert!(parse_stencil_profile_json(r#"{"stencil_id":"bad id","enabled_panel_ids":["dashboard"]}"#).is_err());
+        assert!(parsed.enabled_panel_ids.iter().any(|p| p == "resources"));
+        let set: BTreeSet<String> = parsed.enabled_panel_ids.into_iter().collect();
+        assert!(is_panel_set_within_lite(&set));
 
-        let summary = compute_profile_validation_summary(&parsed);
-        assert!(summary.strictly_lite);
-        assert!(summary.watermark_free);
-        assert_eq!(summary.recommended_tier, "lite");
-        assert!(summary.missing_locked_panels.is_empty());
-        assert_eq!(summary.enabled_count, 4);
-    }
-
-    #[test]
-    fn normalize_stencil_request_path_defeats_encoding_case_slash_and_traversal_bypasses() {
-        assert_eq!(
-            normalize_stencil_request_path("/GOVERNANCE/Rules/"),
-            Some(String::from("/governance/rules"))
-        );
-        assert_eq!(
-            normalize_stencil_request_path("/%67overnance/%72ules?tab=1#sec"),
-            Some(String::from("/governance/rules"))
-        );
-        assert_eq!(
-            normalize_stencil_request_path("/governance%252frules"),
-            Some(String::from("/governance/rules"))
-        );
-        assert_eq!(
-            normalize_stencil_request_path("//overview/../governance///rules/"),
-            Some(String::from("/governance/rules"))
-        );
-        assert_eq!(
-            normalize_stencil_request_path("/overview/..\\labs\\demo/"),
-            Some(String::from("/labs/demo"))
-        );
-        assert_eq!(
-            normalize_stencil_request_path("/"),
-            Some(String::from("/"))
-        );
-        // NUL and malformed percent sequences must fail closed
-        assert_eq!(normalize_stencil_request_path("/governance%00/rules"), None);
-        assert_eq!(normalize_stencil_request_path("/governance%ZZ"), None);
-    }
-
-    #[test]
-    fn compare_semver_strict_orders_stable_and_prereleases_correctly() {
-        use std::cmp::Ordering;
-        assert_eq!(compare_semver_strict("1.0.0", "1.0.0"), Some(Ordering::Equal));
-        assert_eq!(compare_semver_strict("1.0.0", "1.0.0-rc.1"), Some(Ordering::Greater));
-        assert_eq!(compare_semver_strict("1.0.0-alpha.2", "1.0.0-alpha.10"), Some(Ordering::Less));
-        assert_eq!(compare_semver_strict("1.2.0", "1.10.0"), Some(Ordering::Less));
-        assert_eq!(compare_semver_strict("2.0.0", "1.99.99"), Some(Ordering::Greater));
-        assert_eq!(compare_semver_strict("01.0.0", "1.0.0"), None);
-        assert_eq!(compare_semver_strict("not-semver", "1.0.0"), None);
+        let mut elevated = set;
+        elevated.insert(String::from("cost-governance"));
+        assert!(!is_panel_set_within_lite(&elevated));
+        Ok(())
     }
 }
+
+

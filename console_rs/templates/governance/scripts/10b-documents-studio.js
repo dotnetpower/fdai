@@ -349,7 +349,7 @@
           top.appendChild(revBtn);
         }
         card.appendChild(top);
-        card.appendChild(mkEl("div", { style: "font-size:12.5px" }, String(v.commit_message || "—")));
+        card.appendChild(mkEl("div", { style: "font-size:12.5px" }, String(v.commit_message || "-")));
         const metaParts = [
           v.author || "operator",
           v.created_at ? String(v.created_at).slice(0, 19).replace("T", " ") : "",
@@ -1136,7 +1136,7 @@
         clearEl(metaRow);
         metaRow.appendChild(mkEl("span", { className: "cs-badge tone-live" }, analysis.scan_verdict || "ClamAV 통과"));
         metaRow.appendChild(mkEl("span", { className: "cs-badge tone-neutral" }, `${String(analysis.format || "").toUpperCase()} · ${Math.max(1, Math.round((analysis.size_bytes || 0) / 1024))}KB`));
-        metaRow.appendChild(mkEl("span", { className: "cs-badge tone-neutral" }, `청크 ${(analysis.chunks || []).length}개`));
+        metaRow.appendChild(mkEl("span", { className: "cs-badge tone-neutral" }, `단락 ${(analysis.chunks || []).length}개`));
         if (analysis.masked_secret_count > 0) {
           metaRow.appendChild(mkEl("span", { className: "cs-badge tone-human" }, `민감정보 ${analysis.masked_secret_count}건 마스킹`));
         }
@@ -1187,7 +1187,7 @@
         candWrap.appendChild(mkOptionCard(
           null,
           docT("신규 운영 문서(v1)로 독립 등록", "Register as New Independent Document (v1)"),
-          docT(`정규화 계통 스템: ${analysis.normalized_stem || "—"}`, `Normalized lineage stem: ${analysis.normalized_stem || "—"}`),
+          docT(`정규화 계통 스템: ${analysis.normalized_stem || "-"}`, `Normalized lineage stem: ${analysis.normalized_stem || "-"}`),
           null
         ));
       }

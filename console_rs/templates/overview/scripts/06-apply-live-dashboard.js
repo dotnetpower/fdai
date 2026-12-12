@@ -65,17 +65,17 @@
           if (foots[1]) foots[1].textContent = resBreakdownParts.length ? resBreakdownParts.join(" · ") : "미수집 분리";
           setDrawerAttrs(cards[0], {
             title: "관측 중인 Azure 리소스 현황",
-            badge: covPct !== null ? `커버리지 ${covPct.toFixed(1)}%` : "실측 연동",
-            tone: (failedRes !== null && failedRes > 0) ? "sre" : (covPct !== null ? "live" : "neutral"),
-            meta: `전체 ${fmtNum(obsRes)}개 · Azure ${fmtNum(azRes)}개`,
+            badge: covPct !== null ? `수집률 ${covPct.toFixed(1)}%` : "실측 연동",
+            tone: covPct !== null ? "live" : "neutral",
+            meta: `Azure ${fmtNum(azRes)}개 · 전체 관측 ${fmtNum(obsRes)}개`,
             facts: "",
             tech: "",
             body: failedRes !== null && failedRes > 0
-              ? `프로비저닝 실패 ${failedRes.toLocaleString()}건과 중지 ${fmtNum(stoppedRes)}건의 실제 대상 리소스를 아래에서 바로 점검할 수 있습니다.`
-              : `Azure 실리소스 ${fmtNum(azRes)}개를 정상 관측 중이며, 리소스 밀집 그룹별 상세 화면으로 바로 이동할 수 있습니다.`,
+              ? `프로비저닝 실패 ${failedRes.toLocaleString()}건과 중지된 리소스 ${fmtNum(stoppedRes)}건을 아래에서 바로 확인할 수 있습니다.`
+              : `Azure 리소스 ${fmtNum(azRes)}개를 정상 관측 중이며, 주요 리소스 그룹별 상세 화면으로 이동할 수 있습니다.`,
             itemId: "kpi:resources",
             href: (failedRes !== null && failedRes > 0) ? "/overview/resources?status=failed" : ovBuildItemUrl("resources", ""),
-            hrefLabel: (failedRes !== null && failedRes > 0) ? `실패 리소스 ${failedRes.toLocaleString()}건 바로 점검 →` : "리소스 현황 맵으로 이동 →",
+            hrefLabel: (failedRes !== null && failedRes > 0) ? `실패 리소스 ${failedRes.toLocaleString()}건 보기 →` : "리소스 전체 보기 →",
           });
         }
 
@@ -333,7 +333,7 @@
                 track.append(sAuto, sSre, sHum);
               }
               row.appendChild(track);
-              row.appendChild(createEl("span", "cell-mono", tot > 0 ? tot.toLocaleString() : "0"));
+              row.appendChild(createEl("span", "ov-num-cell", tot > 0 ? tot.toLocaleString() : "0"));
               frag.appendChild(row);
             });
             domainBars.replaceChildren(frag);
@@ -355,7 +355,11 @@
           dot.style.background = dotColor;
           btn.appendChild(dot);
           btn.appendChild(document.createTextNode(label));
+          btn.setAttribute("data-action-surface", "sidebar");
           setDrawerAttrs(btn, opts);
+          if (typeof window.fdaiEnhanceActionAffordances === "function") {
+            window.fdaiEnhanceActionAffordances(btn.parentElement || btn, { autoInfer: true });
+          }
         }
         if (sigChips[0]) {
           if (hil !== null) {
@@ -476,7 +480,7 @@
           }
         }
 
-        const tMono = sec.querySelector(".decision-ticker .cell-mono");
+        const tMono = sec.querySelector(".decision-ticker .ov-num-cell, .decision-ticker .cell-mono");
         const tBadge = sec.querySelector(".decision-ticker .cs-badge");
         const tText = sec.querySelector(".decision-ticker .ticker-text");
         const tLink = sec.querySelector(".decision-ticker a.cs-btn");
@@ -502,7 +506,7 @@
           if (tLink) {
             tLink.setAttribute("href", ovBuildItemUrl(first.deep_link_panel || "audit", first.deep_link_item || first.id || ""));
           }
-          if (discSum) discSum.textContent = `실측 주요 관측 항목 및 감사 드릴다운 (${obs.length}건)`;
+          if (discSum) discSum.textContent = `실측 주요 관측 항목 및 상세 분석 (${obs.length}건)`;
 
           if (tbody) {
             const frag = document.createDocumentFragment();
@@ -538,9 +542,9 @@
               setInlineStatus(stEl, item.tone || "live", item.badge_label || item.status || "관측");
               tdSt.appendChild(stEl);
 
-              const tdTime = createEl("td", "cell-mono", timeKo);
+              const tdTime = createEl("td", "ov-num-cell", timeKo);
               const tdAct = document.createElement("td");
-              tdAct.appendChild(makeDrawerButton("근거 보기", {
+              tdAct.appendChild(makeDrawerButton("상세 보기", {
                 title: `${targetKo}${item.incident_number ? ` (${item.incident_number})` : ""}`,
                 badge: item.badge_label || item.status || "관측",
                 tone: item.tone || "live",
@@ -549,7 +553,7 @@
                 tech: itemId
                   ? ovFormatKv([[dlPanel === "incidents" ? "연관 추적 ID" : "대상 리소스 ID", itemId]])
                   : "",
-                body: item.summary || "실측 원장에서 조회된 주요 관측 항목입니다.",
+                body: item.summary || "운영 DB에서 조회된 주요 관측 항목입니다.",
                 itemId,
                 href: dlHref,
                 hrefLabel: dlHrefLabel,
@@ -600,10 +604,10 @@
           const rg = r.rg || r.resource_group || "";
           const sub = r.sub || rg || "";
           const stRaw = String(r.status || "").toLowerCase();
-          const normStatus = (stRaw === "live" || stRaw === "sre" || stRaw === "sec" || stRaw === "delayed" || stRaw === "uncollected")
+          const normStatus = (stRaw === "live" || stRaw === "sre" || stRaw === "sec" || stRaw === "stopped" || stRaw === "delayed" || stRaw === "uncollected")
             ? stRaw
-            : (stRaw.includes("fail") || stRaw.includes("error") || stRaw.includes("degrad") ? "sre" : (stRaw ? "live" : "uncollected"));
-          const statusLabel = r.statusLabel || (normStatus === "sre" ? "SRE 주의" : normStatus === "uncollected" ? "상태 미수집" : "정상 관측");
+            : (stRaw.includes("fail") || stRaw.includes("error") || stRaw.includes("degrad") ? "sre" : (stRaw.includes("stop") || stRaw.includes("dealloc") || stRaw.includes("disabl") ? "stopped" : (stRaw ? "live" : "uncollected")));
+          const statusLabel = r.statusLabel || (normStatus === "sre" ? "SRE 주의" : normStatus === "stopped" ? "중지됨" : normStatus === "uncollected" ? "상태 미수집" : "정상 관측");
           return Object.assign({}, r, {
             rg,
             sub,
@@ -626,7 +630,7 @@
         if (data.filters && typeof data.filters.offset === "number") liveResState.offset = data.filters.offset;
 
         const sc = data.status_counts && typeof data.status_counts === "object" ? data.status_counts : {};
-        ["all", "live", "sre", "sec", "delayed", "uncollected"].forEach((k) => {
+        ["all", "live", "sre", "sec", "stopped", "delayed", "uncollected"].forEach((k) => {
           const strong = document.querySelector(`#ovResStatStrip [data-res-quick="${k}"] strong`);
           if (strong) strong.textContent = typeof sc[k] === "number" ? sc[k].toLocaleString() : "-";
         });
@@ -701,11 +705,14 @@
           }
         }
 
+        const unBanner = document.getElementById("ovResUncollectedBanner");
         const unbox = document.querySelector('.panel-view[data-panel-id="resources"] .ov-uncollected-copy strong');
-        if (unbox) {
-          unbox.textContent = typeof data.unobserved_count === "number"
-            ? `상태 미수집 리소스 안내 (${data.unobserved_count.toLocaleString()}개)`
-            : "상태 미수집 리소스 안내 (확인 중)";
+        if (typeof data.unobserved_count === "number") {
+          if (unBanner) unBanner.hidden = data.unobserved_count === 0;
+          if (unbox) unbox.textContent = `상태 미수집 리소스 안내 (${data.unobserved_count.toLocaleString()}개)`;
+        } else {
+          if (unBanner) unBanner.hidden = false;
+          if (unbox) unbox.textContent = "상태 미수집 리소스 안내 (확인 중)";
         }
 
         renderResourceViews();
@@ -719,23 +726,57 @@
         const periodLabel = outPeriod === "1d" ? "1일" : outPeriod === "7d" ? "7일" : outPeriod === "90d" ? "90일" : "30일";
         const q = outSearch.trim().toLowerCase();
         const allRules = Array.isArray(data.rule_outcomes) ? data.rule_outcomes : [];
+        const humanizeLiveRuleName = (r) => {
+          const idStr = String(r.id || "");
+          const resKo = ovHumanize.resourceType(r.resource || r.name || r.id);
+          if (idStr.startsWith("control-loop:")) {
+            return `${resKo} · 자동 점검`;
+          }
+          if (idStr.startsWith("code-security:")) {
+            const repo = String(r.resource || "").trim();
+            return repo ? `코드 보안 사전 점검 (${repo})` : "코드 보안 사전 점검";
+          }
+          if (idStr === "cost-governance:analytics-run") {
+            return "비용 데이터 분석 검증";
+          }
+          if (idStr === "llm-cost:t0-deterministic-bypass") {
+            return "규칙 기반 즉시 처리 (AI 호출 절감)";
+          }
+          const rawName = String(r.name || "").trim();
+          if (!rawName || /^[a-z0-9_.:-]+$/i.test(rawName)) {
+            return `${resKo} 운영 규칙`;
+          }
+          return rawName
+            .replace(/제어 루프 평가/g, "자동 점검")
+            .replace(/코드 보안 스캔\s*·\s*code-security\.vulnerability/gi, "코드 보안 사전 점검")
+            .replace(/비용 거버넌스\s*·\s*FOCUS 분석 실행 검증/g, "비용 데이터 분석 검증")
+            .replace(/AI 비용 최적화\s*·\s*T0 결정론적 무토큰 처리/g, "규칙 기반 즉시 처리 (AI 호출 절감)");
+        };
+        const effectiveDetected = (r) => {
+          const idStr = String(r.id || "");
+          if (idStr === "llm-cost:t0-deterministic-bypass") return 0;
+          if (idStr === "cost-governance:analytics-run") return Number(r.abstained || 0);
+          if (idStr.startsWith("control-loop:")) return Number(r.violated || 0) + Number(r.abstained || 0);
+          return Number(r.detected || 0);
+        };
         const allByDom = { sre: 0, sec: 0, cfg: 0, cost: 0 };
         let allTotDet = 0;
         allRules.forEach((r) => {
-          const det = Number(r.detected || 0);
+          const det = effectiveDetected(r);
           allTotDet += det;
           allByDom[r.domain] = (allByDom[r.domain] || 0) + det;
         });
 
         const filtered = allRules.filter((r) => {
           if (outDomain !== "all" && r.domain !== outDomain) return false;
-          if (q && !(String(r.name || "").toLowerCase().includes(q) || String(r.id || "").toLowerCase().includes(q) || String(r.resource || "").toLowerCase().includes(q))) return false;
+          const label = humanizeLiveRuleName(r).toLowerCase();
+          if (q && !(label.includes(q) || String(r.name || "").toLowerCase().includes(q) || String(r.id || "").toLowerCase().includes(q) || String(r.resource || "").toLowerCase().includes(q))) return false;
           return true;
         });
 
         let totDet = 0, totViol = 0, totComp = 0, totAbst = 0, totEval = 0;
         filtered.forEach((r) => {
-          totDet += Number(r.detected || 0);
+          totDet += effectiveDetected(r);
           totViol += Number(r.violated || 0);
           totComp += Number(r.compliant || 0);
           totAbst += Number(r.abstained || 0);
@@ -745,6 +786,7 @@
         const hasRulesMeasured = Array.isArray(data.rule_outcomes) && data.rule_outcomes.length > 0 && data.measurement_status !== "unmeasured";
         const hilReq = typeof data.hil_requested === "number" ? data.hil_requested : null;
         const evCnt = typeof data.event_count === "number" ? data.event_count : null;
+        const policyViol = typeof data.policy_violations === "number" ? data.policy_violations : null;
         const autoInfo = data.autonomy || {};
         const domLabel = OUT_DOMAIN_LABELS[outDomain] || "전체";
 
@@ -775,51 +817,53 @@
         const cmpBadge = document.getElementById("ovOutPeriodCompareBadge");
         if (cmpBadge) {
           if (supNum === null || supRate === "미측정") {
-            setBadgeWithDot(cmpBadge, "cs-badge tone-neutral", `${periodLabel} 기준 · 노이즈 억제 미측정`);
+            setBadgeWithDot(cmpBadge, "cs-badge tone-neutral", `${periodLabel} 기준 · 불필요 알림 억제 미측정`);
           } else if (supNum >= 70) {
-            setBadgeWithDot(cmpBadge, "cs-badge tone-live", `${periodLabel} 기준 · 노이즈 ${supRate} 억제`);
+            setBadgeWithDot(cmpBadge, "cs-badge tone-live", `${periodLabel} 기준 · 불필요 알림 ${supRate} 억제`);
           } else {
-            setBadgeWithDot(cmpBadge, "cs-badge tone-sre", `${periodLabel} 기준 · 노이즈 ${supRate} 억제 (점검 필요)`);
+            setBadgeWithDot(cmpBadge, "cs-badge tone-sre", `${periodLabel} 기준 · 불필요 알림 ${supRate} 억제 (점검 필요)`);
           }
         }
 
+        set("ovOutKpiDetectLabel", "규칙 탐지 · 확인 대상");
         set("ovOutKpiPeriodTag", isFilteredDom ? `${periodLabel} · ${domLabel}` : periodLabel);
         set("ovOutKpiDetected", hasRulesMeasured ? `${totDet.toLocaleString()}건` : "미측정");
         set(
           "ovOutKpiBreakdown",
           !hasRulesMeasured
-            ? "실측 규칙 평가 원장 미수집 (0 대체 금지)"
+            ? "실제 운영 데이터 규칙 점검 미수집"
             : isFilteredDom
               ? `${domLabel} ${totDet.toLocaleString()}건 / 전체 ${allTotDet.toLocaleString()}건 (SRE ${allByDom.sre} · 보안 ${allByDom.sec} · 설정 ${allByDom.cfg} · 비용 ${allByDom.cost})`
               : `SRE ${allByDom.sre} · 보안 ${allByDom.sec} · 설정 ${allByDom.cfg} · 비용 ${allByDom.cost}`
         );
+        set("ovOutKpiAlertLabel", isFilteredDom ? "확인·승인 필요" : "담당자 핵심 알림");
         set("ovOutKpiAlerts", kpiAlertsVal !== null ? `${kpiAlertsVal.toLocaleString()}건` : "미측정");
-        set("ovOutKpiSuppress", supRate === "미측정" ? "노이즈 억제 미측정" : `노이즈 ${supRate} 억제`);
+        set("ovOutKpiSuppress", supRate === "미측정" ? "알림 억제 미측정" : `불필요 알림 ${supRate} 억제`);
         set(
           "ovOutKpiAlertSplit",
           isFilteredDom
-            ? (hasRulesMeasured ? `${domLabel} 평가 ${totEval.toLocaleString()}건 중 위반·승인 ${totViol.toLocaleString()}건` : "미측정")
+            ? (hasRulesMeasured ? `${domLabel} 점검 ${totEval.toLocaleString()}건 중 확인·승인 ${totViol.toLocaleString()}건` : "미측정")
             : (evalDenom > 0 && hilReq !== null
-                ? `규칙 평가 ${evalDenom.toLocaleString()}건 중 ${hilReq.toLocaleString()}건 선별 (위험 관문 ${fmtNum(data.risk_gate_evaluations)}건)`
-                : `위험 관문 ${fmtNum(data.risk_gate_evaluations)}건 중 선별`)
+                ? `규칙 점검 ${evalDenom.toLocaleString()}건 중 ${hilReq.toLocaleString()}건 선별 (안전 심사 ${fmtNum(data.risk_gate_evaluations)}건)`
+                : `안전 심사 ${fmtNum(data.risk_gate_evaluations)}건 중 선별`)
         );
-        set("ovOutKpiPrecLabel", "3. 제어 루프 준수율");
-        set("ovOutKpiPrecTag", "제어 루프 판정");
+        set("ovOutKpiPrecLabel", "자동 점검 준수율");
+        set("ovOutKpiPrecTag", "점검 판정");
         set("ovOutKpiPrecision", effAutoRate !== null ? `${effAutoRate.toFixed(1)}%` : "미측정");
         set(
           "ovOutKpiPrecMeta",
           effDecided !== null && effDecided > 0
-            ? `준수 ${fmtNum(effComp)} · 승인 ${fmtNum(effHil)} · 보류 ${fmtNum(effAbst)} (총 ${effDecided.toLocaleString()}건)`
-            : `규칙 준수 ${effComp !== null ? fmtNum(effComp) + "건" : "미측정"} · 보류 ${effAbst !== null ? fmtNum(effAbst) + "건" : "미측정"}`
+            ? `정상 준수 ${fmtNum(effComp)} · 승인 요청 ${fmtNum(effHil)} · 보류 ${fmtNum(effAbst)} (총 ${effDecided.toLocaleString()}건)`
+            : `정상 준수 ${effComp !== null ? fmtNum(effComp) + "건" : "미측정"} · 보류 ${effAbst !== null ? fmtNum(effAbst) + "건" : "미측정"}`
         );
-        set("ovOutKpiAutoLabel", "4. 규칙 준수 (관찰 우선)");
+        set("ovOutKpiAutoLabel", "정상 준수 건수");
         set("ovOutKpiAuthState", typeof data.enforce_share === "number" && data.enforce_share > 0 ? "실행 포함" : "관찰 우선");
         set("ovOutKpiAuto", effComp !== null ? `${fmtNum(effComp)}건` : "미측정");
         const trendTip = document.getElementById("ovOutcomeTrendTip");
         if (trendTip) {
           trendTip.textContent = hasRulesMeasured
-            ? `${periodLabel} (${domLabel}) 실측 요약: 탐지 ${totDet.toLocaleString()}건 · 핵심 알림 ${kpiAlertsVal !== null ? kpiAlertsVal.toLocaleString() + "건" : "미측정"} · 노이즈 억제 ${supRate}`
-            : `${periodLabel} 실측 운영 성과가 미수집 상태입니다. 미측정 지표는 0으로 대체하지 않습니다.`;
+            ? `${periodLabel} (${domLabel}) 실측 요약: 확인 대상 ${totDet.toLocaleString()}건 · 담당자 알림 ${kpiAlertsVal !== null ? kpiAlertsVal.toLocaleString() + "건" : "미측정"} · 불필요 알림 억제 ${supRate}`
+            : `${periodLabel} 실제 운영 성과 데이터가 아직 수집되지 않았습니다. 미측정 지표는 0으로 대체하지 않습니다.`;
         }
         /* W4-026: Push anomaly notification once per period/domain signature when violations or low auto rate detected */
         if (hasRulesMeasured && window.fdaiNotifications && typeof window.fdaiNotifications.push === "function") {
@@ -828,7 +872,7 @@
             window.__ovLastOutcomeNotifSig = anomalySig;
             window.fdaiNotifications.push({
               title: `운영 성과 주의 지표 감지 (${periodLabel} · ${domLabel})`,
-              body: `위반·승인 필요 ${totViol.toLocaleString()}건 · 제어 루프 준수율 ${effAutoRate !== null ? effAutoRate.toFixed(1) + "%" : "미측정"}`,
+              body: `확인·승인 필요 ${totViol.toLocaleString()}건 · 자동 점검 준수율 ${effAutoRate !== null ? effAutoRate.toFixed(1) + "%" : "미측정"}`,
               tone: "sre",
               href: "/overview/operating-outcomes",
             });
@@ -840,8 +884,8 @@
         set(
           "ovOutKpiAutoMeta",
           !isFilteredDom && ctrlViolCnt > 0 && codeSecViolCnt > 0
-            ? `관찰 모드 ${shadowPctTxt} · 위반·승인 ${totViol.toLocaleString()}건 (제어 루프 ${ctrlViolCnt.toLocaleString()} · 코드 보안 ${codeSecViolCnt.toLocaleString()})`
-            : `관찰 모드 ${shadowPctTxt} · 위반·승인 ${totViol.toLocaleString()}건`
+            ? `안전 관찰 ${shadowPctTxt} · 확인·승인 ${totViol.toLocaleString()}건 (운영 점검 ${ctrlViolCnt.toLocaleString()} · 코드 보안 ${codeSecViolCnt.toLocaleString()})`
+            : `안전 관찰 ${shadowPctTxt} · 확인·승인 ${totViol.toLocaleString()}건`
         );
         const covArr = Array.isArray(data.coverage_by_state) ? data.coverage_by_state : [];
         const covTotal = covArr.reduce((acc, c) => acc + Number(c.coverage_segments || 0), 0);
@@ -849,126 +893,102 @@
 
         const hilReqTxt = hilReq !== null ? `${hilReq.toLocaleString()}건` : "미측정";
         setDrawerAttrs(document.getElementById("ovOutKpiDetectCard"), {
-          title: `규칙 탐지 · 평가 현황 (${periodLabel} · ${domLabel})`,
-          badge: `${totDet.toLocaleString()}건 평가`,
+          title: `규칙 탐지 · 확인 대상 현황 (${periodLabel} · ${domLabel})`,
+          badge: `${totDet.toLocaleString()}건 확인 대상`,
           tone: "live",
-          meta: "운영 성과 · 실측 집계",
-          facts: ovFormatKv([
-            ["조회 기간 · 영역", `${periodLabel} · ${domLabel}`],
-            ["선택 영역 평가", `${totDet.toLocaleString()}건`],
-            ["SRE 영역", `${allByDom.sre}건`],
-            ["보안 영역", `${allByDom.sec}건`],
-            ["설정 · 변경", `${allByDom.cfg}건`],
-            ["비용 거버넌스", `${allByDom.cost}건`],
-          ]),
-          tech: ovFormatKv([
-            ["항목 식별자", `outcome-kpi:detected:${outPeriod}`],
-            ["출처 원장", "운영 상태 저장소 (기준선 · 제어 루프)"],
-          ]),
-          body: "활성 운영 규칙과 제어 루프에서 실제 평가된 전체 문제 탐지 건수입니다.",
+          meta: `${periodLabel} · ${domLabel} 실제 운영 데이터`,
+          facts: "",
+          tech: "",
+          body: "영역별 규칙 점검에서 정상 준수를 제외하고 확인·보류·승인 대상으로 분류된 항목 분포입니다.",
           itemId: `outcome-kpi:detected:${outPeriod}`,
           href: ovBuildItemUrl("rules", ""),
           hrefLabel: "운영 규칙 카탈로그 열기 →",
         });
         setDrawerAttrs(document.getElementById("ovOutKpiAlertCard"), {
-          title: `담당자 승인 요청 선별 현황 (${periodLabel})`,
-          badge: `요청 ${hilReqTxt}`,
+          title: `담당자 핵심 알림 선별 현황 (${periodLabel})`,
+          badge: `선별 ${hilReqTxt}`,
           tone: "sre",
-          meta: "운영 성과 · 승인 워크플로 원장",
-          facts: ovFormatKv([
-            ["조회 기간", periodLabel],
-            ["규칙 평가 총합", evalDenom > 0 ? `${evalDenom.toLocaleString()}건` : "미측정"],
-            ["담당자 승인 요청", hilReqTxt],
-            ["응답 시간 만료", `${fmtNum(data.hil_timeout)}건`],
-            ["위험 관문 평가", `${fmtNum(data.risk_gate_evaluations)}건`],
-            ["노이즈 억제율", supRate],
-          ]),
-          tech: ovFormatKv([
-            ["항목 식별자", `outcome-kpi:alerts:${outPeriod}`],
-            ["출처 원장", "운영 이력 (승인 요청 · 위험 관문)"],
-          ]),
-          body: "규칙·관문 평가 전체 중 운영자 확인이 필요한 핵심 요청만 선별해 전달한 결과입니다.",
+          meta: `불필요 알림 억제율 ${supRate}`,
+          facts: "",
+          tech: "",
+          body: "전체 규칙 점검 중 운영자 확인이 필요한 담당자 승인 요청으로 선별된 현황입니다.",
           itemId: `outcome-kpi:alerts:${outPeriod}`,
           href: ovBuildItemUrl("hil-queue", ""),
-          hrefLabel: "승인 요청 큐 열기 →",
+          hrefLabel: "승인 대기함 열기 →",
         });
         setDrawerAttrs(document.getElementById("ovOutKpiPrecCard"), {
-          title: `제어 루프 준수율 (${periodLabel})`,
+          title: `자동 점검 준수율 (${periodLabel})`,
           badge: effAutoRate !== null ? `${effAutoRate.toFixed(1)}%` : "미측정",
           tone: "live",
-          meta: "운영 성과 · 제어 루프 판정",
-          facts: ovFormatKv([
-            ["제어 루프 준수율", effAutoRate !== null ? `${effAutoRate.toFixed(1)}%` : "미측정"],
-            ["규칙 준수", `${fmtNum(effComp)}건`],
-            ["승인 요청", `${fmtNum(effHil)}건`],
-            ["검토 보류", `${fmtNum(effAbst)}건`],
-            ["전체 판정 분모", effDecided !== null ? `${effDecided.toLocaleString()}건` : "미측정"],
-          ]),
-          tech: ovFormatKv([
-            ["항목 식별자", `outcome-kpi:precision:${outPeriod}`],
-            ["출처 원장", "운영 이력 (규칙 준수 · 승인 요청 · 보류 판정)"],
-          ]),
-          body: "제어 루프 전체 판정(준수 + 승인 + 보류) 중 규칙 준수로 완료된 비율입니다.",
+          meta: `정상 준수 ${fmtNum(effComp)}건 · 승인 요청 ${fmtNum(effHil)}건`,
+          facts: "",
+          tech: "",
+          body: "자동 점검 판정 전체 중 기준을 정상 준수한 비율과 보류·승인 요청 분포입니다.",
           itemId: `outcome-kpi:precision:${outPeriod}`,
           href: ovBuildItemUrl("audit", ""),
           hrefLabel: "운영 이력 보기 →",
         });
         setDrawerAttrs(document.getElementById("ovOutKpiAutoCard"), {
-          title: `규칙 준수 (관찰 우선 · ${periodLabel})`,
+          title: `정상 준수 · 안전 관찰 현황 (${periodLabel})`,
           badge: `${fmtNum(effComp)}건 준수`,
           tone: "human",
-          meta: "운영 성과 · 자율성 범위",
-          facts: ovFormatKv([
-            ["규칙 준수", `${fmtNum(effComp)}건`],
-            ["위반 · 승인 합계", `${totViol.toLocaleString()}건`],
-            ["제어 루프 승인", `${ctrlViolCnt.toLocaleString()}건`],
-            ["코드 보안 위반", `${codeSecViolCnt.toLocaleString()}건`],
-            ["관찰 모드 (Shadow)", shadowPctTxt],
-          ]),
-          tech: ovFormatKv([
-            ["항목 식별자", `outcome-kpi:auto:${outPeriod}`],
-            ["출처 원장", "운영 이력"],
-          ]),
-          body: "관찰 모드(Shadow) 우선 정책 아래에서 실제 규칙 준수 및 위반·승인 건수를 집계한 결과입니다.",
+          meta: `안전 관찰 ${shadowPctTxt} · 확인·승인 ${totViol.toLocaleString()}건`,
+          facts: "",
+          tech: "",
+          body: "안전 관찰 우선 정책 아래 실제 규칙을 정상 준수한 건수와 자동화 적용 심사 대상 현황입니다.",
           itemId: `outcome-kpi:auto:${outPeriod}`,
           href: ovBuildItemUrl("promotion-gates", ""),
           hrefLabel: "자동화 적용 심사 열기 →",
         });
 
-        set("ovOutRuleCountBadge", `${domLabel} · ${filtered.length}개 실측 규칙`);
+        set("ovOutRuleCountBadge", `${domLabel} · ${filtered.length}개 점검 규칙`);
         set(
           "ovOutcomeTrendTitle",
           isFilteredDom
-            ? `${domLabel} · ${periodLabel} 규칙별 탐지 vs 위반·승인 요청`
-            : `${periodLabel} 규칙 평가 추이 vs 담당자 승인 요청`
+            ? `${domLabel} · ${periodLabel} 규칙별 점검 건수 vs 확인·승인 필요`
+            : `${periodLabel} 규칙 점검 추이 vs 담당자 승인 요청`
         );
         set(
-          "ovOutAlertSub",
-          `${domLabel} · ${periodLabel} 규칙 평가 ${evalDenom > 0 ? evalDenom.toLocaleString() + "건" : "미측정"} 중 주요 위반·승인 요청 상위 항목`
+          "ovOutcomeTrendDesc",
+          isFilteredDom
+            ? "연한 막대는 선택한 영역의 규칙별 점검 횟수, 진한 선·점은 담당자 확인·승인이 필요한 건수입니다."
+            : "연한 막대는 기간 내 전체 규칙 점검 건수, 진한 선·점은 담당자 승인·확인이 필요해 선별된 핵심 알림입니다."
         );
+        set("ovOutcomeLegendBar", "규칙 점검 건수");
+        set("ovOutcomeLegendLine", isFilteredDom ? "확인·승인 필요" : "담당자 승인 요청");
+        set("ovOutColEval", "점검 횟수");
+        set("ovOutColAlert", "확인·승인");
+        set("ovOutColSuppress", "정상·억제율");
+        set("ovOutColComp", "정상 준수");
+        set("ovOutTopAlertsTitle", "우선 확인 필요 항목");
+        set(
+          "ovOutAlertSub",
+          `${domLabel} · ${periodLabel} 확인·승인 요청이 발생한 상위 항목`
+        );
+        set("ovOutSummaryCardTitle", "운영 점검 · 안전 현황 요약");
 
         const outSec = document.querySelector('.panel-view[data-panel-id="operating-outcomes"]');
         const chLabels = outSec ? outSec.querySelectorAll("aside .ov-inspector-card:nth-child(2) .insp-kv > span") : [];
-        if (chLabels[0]) chLabels[0].textContent = "위험 관문 평가";
-        if (chLabels[1]) chLabels[1].textContent = "승인 요청 큐";
-        if (chLabels[2]) chLabels[2].textContent = "상태 전이 커버리지";
-        if (chLabels[3]) chLabels[3].textContent = "관찰 모드 비중";
+        if (chLabels[0]) chLabels[0].textContent = "안전 기준 심사";
+        if (chLabels[1]) chLabels[1].textContent = "승인 대기함";
+        if (chLabels[2]) chLabels[2].textContent = "상태 추적 이력";
+        if (chLabels[3]) chLabels[3].textContent = "안전 관찰 비중";
         set("ovOutChChat", `${fmtNum(data.risk_gate_evaluations)}건`);
         set("ovOutChHil", `요청 ${hilReqTxt} (만료 ${fmtNum(data.hil_timeout)}건)`);
         set("ovOutChPager", `${covTotal.toLocaleString()}구간`);
         set("ovOutChShadow", `${shadowPctTxt} (안전 관찰 우선)`);
-        set("ovOutAutoTierMeta", `준수 ${fmtNum(data.compliant_count)}건 · 승인 ${hilReqTxt} · 보류 ${fmtNum(data.abstained_count)}건 · 정책 위반 0건`);
+        const pvTxt = policyViol !== null ? `정책 위반 ${fmtNum(policyViol)}건` : "정책 위반 미측정";
+        set("ovOutAutoTierMeta", `준수 ${fmtNum(data.compliant_count)}건 · 승인 요청 ${hilReqTxt} · 보류 ${fmtNum(data.abstained_count)}건 · ${pvTxt}`);
 
         const metaEl = document.getElementById("ovOutcomeEvidenceMeta");
         if (metaEl) {
           const evTxt = evCnt !== null ? `${evCnt.toLocaleString()}건` : "미측정";
           const evalTxt = evalDenom > 0 ? `${evalDenom.toLocaleString()}건` : "미측정";
           metaEl.replaceChildren(
-            document.createTextNode(`${isFilteredDom ? `영역: ${domLabel} · ` : ""}표본 `),
+            document.createTextNode(`${isFilteredDom ? `영역: ${domLabel} · ` : ""}운영 기록 `),
             createEl("strong", "", evTxt),
-            document.createTextNode(" · 규칙 평가 "),
-            createEl("strong", "", evalTxt),
-            document.createTextNode(` · 전이 커버리지 ${covTotal.toLocaleString()}구간`)
+            document.createTextNode(" · 규칙 점검 "),
+            createEl("strong", "", evalTxt)
           );
         }
 
@@ -984,14 +1004,17 @@
             }
           });
         }
+        set("ovCmpLabelAuto", "1. 자동 점검 준수율");
+        set("ovCmpLabelHuman", "2. 100건당 담당자 확인 요청 (낮을수록 좋음)");
+        set("ovCmpLabelMttr", "3. 평균 복구 시간");
         const barAuto = document.getElementById("ovCmpBarAuto");
         if (typeof autoInfo.auto_resolution_rate === "number") {
           set("ovCmpValAuto", `${autoInfo.auto_resolution_rate.toFixed(1)}%`);
-          set("ovCmpDeltaAuto", `실측 표본 ${evCnt.toLocaleString()}건`);
+          set("ovCmpDeltaAuto", evCnt !== null ? `운영 기록 ${evCnt.toLocaleString()}건 기준` : "실제 운영 데이터 기준");
           if (barAuto) barAuto.style.width = `${Math.min(100, Math.max(4, autoInfo.auto_resolution_rate))}%`;
         } else {
           set("ovCmpValAuto", "미측정");
-          set("ovCmpDeltaAuto", "미측정 (0 대체 금지)");
+          set("ovCmpDeltaAuto", "미측정");
           if (barAuto) barAuto.style.width = "0%";
         }
         const barHuman = document.getElementById("ovCmpBarHuman");
@@ -1001,17 +1024,17 @@
           if (barHuman) barHuman.style.width = `${Math.min(100, Math.max(4, autoInfo.human_touchpoints_per_100 * 4))}%`;
         } else {
           set("ovCmpValHuman", "미측정");
-          set("ovCmpDeltaHuman", "미측정 (0 대체 금지)");
+          set("ovCmpDeltaHuman", "미측정");
           if (barHuman) barHuman.style.width = "0%";
         }
         const barMttr = document.getElementById("ovCmpBarMttr");
         if (typeof autoInfo.mttr_seconds === "number") {
-          set("ovCmpValMttr", `${Math.round(autoInfo.mttr_seconds)}s`);
-          set("ovCmpDeltaMttr", "실측 MTTR");
+          set("ovCmpValMttr", `${Math.round(autoInfo.mttr_seconds)}초`);
+          set("ovCmpDeltaMttr", "실측 복구 시간");
           if (barMttr) barMttr.style.width = "35%";
         } else {
           set("ovCmpValMttr", "미측정");
-          set("ovCmpDeltaMttr", "0 대체 금지 (MTTR 소스 대기)");
+          set("ovCmpDeltaMttr", "미측정 (복구 시간 수집 대기)");
           if (barMttr) barMttr.style.width = "0%";
         }
 
@@ -1020,22 +1043,21 @@
           const frag = document.createDocumentFragment();
           if (!filtered.length) {
             const tr = createEl("tr", "empty-row");
-            const td = createEl("td", "", "선택한 영역·검색 조건에 해당하는 실측 규칙 성과가 없습니다.");
+            const td = createEl("td", "", "선택한 영역·검색 조건에 해당하는 실제 규칙 성과가 없습니다.");
             td.colSpan = 8;
             tr.appendChild(td);
             frag.appendChild(tr);
           } else {
             filtered.forEach((r) => {
               const dom = OUTCOME_DOMAIN_META[r.domain] || OUTCOME_DOMAIN_META.sre;
-              const auth = OUTCOME_AUTH_META[r.auth] || OUTCOME_AUTH_META.observe;
+              const authKey = String(r.id || "") === "llm-cost:t0-deterministic-bypass" ? "observe" : r.auth;
+              const auth = OUTCOME_AUTH_META[authKey] || OUTCOME_AUTH_META.observe;
               const tr = document.createElement("tr");
               tr.setAttribute("data-rule-id", r.id || "");
               tr.tabIndex = 0;
 
               const resKo = ovHumanize.resourceType(r.resource || r.name || r.id);
-              const ruleLabel = String(r.id || "").startsWith("control-loop:")
-                ? `${resKo} · 제어 루프 평가`
-                : (r.name && !/^[a-z0-9_.:-]+$/i.test(String(r.name)) ? r.name : `${resKo} 운영 규칙`);
+              const ruleLabel = humanizeLiveRuleName(r);
 
               tr.appendChild(createEl("td", "cell-strong", ruleLabel));
               const tdDom = document.createElement("td");
@@ -1047,7 +1069,7 @@
               tr.appendChild(tdDom);
 
               const tdAuth = document.createElement("td");
-              if (r.auth === "approval" || r.auth === "auto") {
+              if (authKey === "approval" || authKey === "auto") {
                 const ab = createEl("span", `cs-badge tone-${auth.tone}`);
                 setBadgeWithDot(ab, `cs-badge tone-${auth.tone}`, auth.label);
                 tdAuth.appendChild(ab);
@@ -1056,10 +1078,10 @@
               }
               tr.appendChild(tdAuth);
 
-              tr.appendChild(createEl("td", "cell-mono", `${fmtNum(r.detected)}건`));
-              tr.appendChild(createEl("td", "cell-mono cell-strong", `${fmtNum(r.violated)}건`));
-              tr.appendChild(createEl("td", "cell-mono", `${r.suppress_pct != null ? r.suppress_pct : 0}%`));
-              tr.appendChild(createEl("td", "cell-mono", `${fmtNum(r.compliant)}건`));
+              tr.appendChild(createEl("td", "ov-num-cell", `${fmtNum(r.evaluated != null ? r.evaluated : r.detected)}건`));
+              tr.appendChild(createEl("td", "ov-num-cell cell-strong", `${fmtNum(r.violated)}건`));
+              tr.appendChild(createEl("td", "ov-num-cell", `${r.suppress_pct != null ? r.suppress_pct : 0}%`));
+              tr.appendChild(createEl("td", "ov-num-cell", `${fmtNum(r.compliant)}건`));
 
               const ruleId = String(r.id || r.name || "");
               const tdAct = document.createElement("td");
@@ -1067,21 +1089,10 @@
                 title: ruleLabel,
                 badge: `${dom.label} · ${auth.label}`,
                 tone: dom.tone,
-                meta: `조회 기간 ${periodLabel} · 실측 규칙 성과`,
-                facts: ovFormatKv([
-                  ["대상 리소스 유형", resKo],
-                  ["운영 영역", dom.label],
-                  ["조치 권한", auth.label],
-                  ["총 평가 건수", `${fmtNum(r.evaluated)}건`],
-                  ["위반 / 승인 요청", `${fmtNum(r.violated)}건`],
-                  ["규칙 준수 / 보류", `준수 ${fmtNum(r.compliant)}건 · 보류 ${fmtNum(r.abstained)}건`],
-                ]),
-                tech: ovFormatKv([
-                  ["규칙 식별자", ruleId],
-                  ["원본 규칙명", r.name || ""],
-                  ["원본 리소스 키", r.resource || ""],
-                ]),
-                body: `${resKo} 대상으로 ${periodLabel} 동안 ${fmtNum(r.evaluated)}회 규칙 평가가 수행되었습니다. 준수 ${fmtNum(r.compliant)}건, 위반·승인 요청 ${fmtNum(r.violated)}건, 보류 ${fmtNum(r.abstained)}건이 기록되었습니다.`,
+                meta: `${dom.label} · ${auth.label} · ${periodLabel}`,
+                facts: "",
+                tech: ruleId ? ovFormatKv([["규칙 ID", ruleId]]) : "",
+                body: `${resKo} 대상으로 ${periodLabel} 동안 ${fmtNum(r.evaluated)}회 점검 중 정상 준수 ${fmtNum(r.compliant)}건, 확인·승인 필요 ${fmtNum(r.violated)}건, 보류 ${fmtNum(r.abstained)}건이 기록되었습니다.`,
                 itemId: ruleId,
                 href: r.href || ovBuildItemUrl("rules", ruleId),
                 hrefLabel: r.domain === "sec" ? "코드 보안 상세 열기 →" : r.domain === "cost" ? "비용 거버넌스 열기 →" : "운영 규칙 카탈로그 열기 →",
@@ -1100,7 +1111,7 @@
           set("ovOutTopAlertCount", `${topViol.length}건`);
           const frag = document.createDocumentFragment();
           if (!topViol.length) {
-            const msg = createEl("div", "", "선택한 조건에서 기준선 위반 항목이 없습니다.");
+            const msg = createEl("div", "", "선택한 조건에서 확인·승인이 필요한 항목이 없습니다.");
             msg.style.fontSize = "12.5px";
             msg.style.color = "var(--cs-text-soft)";
             msg.style.padding = "8px 0";
@@ -1109,9 +1120,7 @@
             topViol.forEach((r) => {
               const dom = OUTCOME_DOMAIN_META[r.domain] || OUTCOME_DOMAIN_META.sre;
               const resKo = ovHumanize.resourceType(r.resource || r.name || r.id);
-              const ruleLabel = String(r.id || "").startsWith("control-loop:")
-                ? `${resKo} · 제어 루프 평가`
-                : (r.name && !/^[a-z0-9_.:-]+$/i.test(String(r.name)) ? r.name : `${resKo} 운영 규칙`);
+              const ruleLabel = humanizeLiveRuleName(r);
               const ruleId = String(r.id || r.name || "");
               const btn = createEl("button", "insp-action-item");
               btn.type = "button";
@@ -1124,22 +1133,13 @@
                 title: ruleLabel,
                 badge: `${dom.label} · ${fmtNum(r.violated)}건`,
                 tone: dom.tone,
-                meta: `주요 위반·승인 요청 상위 규칙 · ${periodLabel}`,
-                facts: ovFormatKv([
-                  ["대상 리소스 유형", resKo],
-                  ["위반 / 승인 요청", `${fmtNum(r.violated)}건`],
-                  ["전체 평가", `${fmtNum(r.evaluated)}건`],
-                  ["준수 / 보류", `준수 ${fmtNum(r.compliant)}건 · 보류 ${fmtNum(r.abstained)}건`],
-                ]),
-                tech: ovFormatKv([
-                  ["규칙 식별자", ruleId],
-                  ["원본 규칙명", r.name || ""],
-                  ["원본 리소스 키", r.resource || ""],
-                ]),
-                body: `${periodLabel} 동안 ${resKo} 대상에서 ${fmtNum(r.violated)}건의 위반 또는 승인 요청이 기록되었습니다.`,
+                meta: `우선 확인 항목 · ${periodLabel}`,
+                facts: "",
+                tech: ruleId ? ovFormatKv([["규칙 ID", ruleId]]) : "",
+                body: `${periodLabel} 동안 ${resKo} 대상에서 ${fmtNum(r.violated)}건의 확인 또는 승인 요청이 기록되었습니다.`,
                 itemId: `top-rule:${ruleId}`,
-                href: ovBuildItemUrl("rules", ruleId),
-                hrefLabel: "운영 규칙 상세 열기 →",
+                href: r.href || ovBuildItemUrl("rules", ruleId),
+                hrefLabel: r.domain === "sec" ? "코드 보안 상세 열기 →" : "운영 규칙 상세 열기 →",
               });
 
               const topRow = createEl("span");
@@ -1151,7 +1151,7 @@
               topRow.appendChild(createEl("strong", "", ruleLabel));
               topRow.appendChild(createEl("span", `cs-badge tone-${dom.tone}`, `${fmtNum(r.violated)}건`));
 
-              const sub = createEl("span", "", `평가 ${fmtNum(r.evaluated)}건 · 준수 ${fmtNum(r.compliant)}건 · 보류 ${fmtNum(r.abstained)}건`);
+              const sub = createEl("span", "", `점검 ${fmtNum(r.evaluated)}건 · 준수 ${fmtNum(r.compliant)}건 · 보류 ${fmtNum(r.abstained)}건`);
               sub.style.fontSize = "12px";
               sub.style.color = "var(--cs-text-soft)";
               btn.append(topRow, sub);
@@ -1168,7 +1168,7 @@
               const resKo = ovHumanize.resourceType(r.resource || r.name || r.id);
               const shortLbl = String(r.id || "").startsWith("control-loop:")
                 ? resKo
-                : (String(r.name || resKo).replace(/^코드 보안 스캔\s*·\s*/, "").replace(/^AI 비용 최적화\s*·\s*/, "").replace(/^비용 거버넌스\s*·\s*/, ""));
+                : humanizeLiveRuleName(r);
               return {
                 label: shortLbl.length > 16 ? `${shortLbl.slice(0, 15)}…` : shortLbl,
                 detected: Number(r.evaluated || r.detected || 0),
@@ -1179,7 +1179,7 @@
         if (svg && !series.length) {
           clearSvgRenderSig(svg);
           setSvgViewBox(svg, 880, 198);
-          buildEmptySvgMessage(svg, 880, 198, `${domLabel} 영역에서 조건에 일치하는 규칙 평가가 없습니다`, "검색어를 지우거나 다른 운영 영역을 선택하세요.");
+          buildEmptySvgMessage(svg, 880, 198, `${domLabel} 영역에서 조건에 일치하는 규칙 점검이 없습니다`, "검색어를 지우거나 다른 운영 영역을 선택하세요.");
         } else if (svg && series.length) {
           const outSig = `out:${outPeriod}:${outDomain}:${q}:${series.map((s) => `${s.label}:${s.detected}:${s.alerts}`).join("|")}`;
           if (shouldRedrawSvg(svg, outSig)) {
@@ -1189,8 +1189,8 @@
           const barW = Math.min(50, Math.max(22, Math.floor(500 / Math.max(series.length, 1))));
           const frag = document.createDocumentFragment();
           frag.appendChild(createSvgEl("line", { x1: 48, y1: 158, x2: 856, y2: 158, stroke: "var(--cs-hairline)" }));
-          frag.appendChild(createSvgEl("line", { x1: 48, y1: 93, x2: 856, y2: 93, stroke: "var(--cs-hairline-soft)", "stroke-dasharray": "3 4" }));
-          frag.appendChild(createSvgEl("line", { x1: 48, y1: 28, x2: 856, y2: 28, stroke: "var(--cs-hairline-soft)", "stroke-dasharray": "3 4" }));
+          frag.appendChild(createSvgEl("line", { x1: 48, y1: 93, x2: 856, y2: 93, stroke: "var(--cs-hairline-soft)" }));
+          frag.appendChild(createSvgEl("line", { x1: 48, y1: 28, x2: 856, y2: 28, stroke: "var(--cs-hairline-soft)" }));
           const t0 = createSvgEl("text", { x: 40, y: 162, "text-anchor": "end", fill: "var(--cs-text-soft)", "font-size": 12 });
           t0.textContent = "0";
           const tMid = createSvgEl("text", { x: 40, y: 97, "text-anchor": "end", fill: "var(--cs-text-soft)", "font-size": 12 });
@@ -1221,7 +1221,7 @@
               rx: 3,
               fill: "var(--sig-auto)",
               "fill-opacity": i === peakDetIdx ? "0.55" : "0.38",
-              "data-ut-title": `${pt.label} · 제어 루프 평가`,
+              "data-ut-title": `${pt.label} · 규칙 자동 점검`,
               "data-ut-val": `${det.toLocaleString()}건`,
               "data-ut-body": `담당자 승인 요청 ${alt.toLocaleString()}건 선별`,
               "data-ut-tone": "live",
@@ -1256,7 +1256,7 @@
               "stroke-width": "1.6",
               "data-ut-title": `${c.label} · 담당자 승인 요청`,
               "data-ut-val": `${c.alt.toLocaleString()}건`,
-              "data-ut-body": `전체 평가 ${c.det.toLocaleString()}건 중 핵심 승인 선별`,
+              "data-ut-body": `전체 점검 ${c.det.toLocaleString()}건 중 핵심 승인 선별`,
               "data-ut-tone": "human",
             }));
             if (i === 0 || isLast || i % outTickStep === 0) {

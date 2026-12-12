@@ -16,12 +16,12 @@
                   <div class="sl-venue-item"><span>인간 접근</span><strong id="slIamHumanAccess">확인 중</strong></div>
                   <div class="sl-venue-item"><span>등록 사용자 · 그룹</span><strong id="slIamManagedCount">4명</strong></div>
                   <div class="sl-venue-item"><span>대기 권한 요청</span><strong id="slIamPendingSummary">2건</strong></div>
-                  <div class="sl-venue-item"><span>감사 기록</span><strong class="cell-mono" id="slIamAuditTotal">-</strong></div>
+                  <div class="sl-venue-item"><span>감사 기록</span><strong class="cell-num" id="slIamAuditTotal">-</strong></div>
                 </div>
                 <div class="cs-subtabs" role="tablist" aria-label="사용자 및 권한 세부 탭" id="slIamSubtabs">
                   <button type="button" role="tab" class="cs-subtab is-active" aria-selected="true" aria-controls="slIamPanel-actors" data-iam-subtab="iam-actors">사용자 · 역할 관리</button>
-                  <button type="button" role="tab" class="cs-subtab" aria-selected="false" aria-controls="slIamPanel-assignments" data-iam-subtab="iam-assignments">15-에이전트 담당자</button>
-                  <button type="button" role="tab" class="cs-subtab" aria-selected="false" aria-controls="slIamPanel-requests" data-iam-subtab="iam-requests">권한 요청 · 인박스</button>
+                  <button type="button" role="tab" class="cs-subtab" aria-selected="false" aria-controls="slIamPanel-assignments" data-iam-subtab="iam-assignments">운영 에이전트 담당자</button>
+                  <button type="button" role="tab" class="cs-subtab" aria-selected="false" aria-controls="slIamPanel-requests" data-iam-subtab="iam-requests">권한 요청 · 승인 대기</button>
                   <button type="button" role="tab" class="cs-subtab" aria-selected="false" aria-controls="slIamPanel-azure" data-iam-subtab="iam-azure">Azure IAM 권한 그룹</button>
                   <button type="button" role="tab" class="cs-subtab" aria-selected="false" aria-controls="slIamPanel-matrix" data-iam-subtab="iam-matrix">권한 매트릭스 · 불변식</button>
                 </div>
@@ -65,7 +65,7 @@
                       <div class="wb-item-sub">구독 단위 기본 생성 · Entra ID 무료/P1 호환 · 권한 변경·리소스 그룹 삭제·비밀값 유출 상시 차단</div>
                     </div>
                     <div class="toolbar-inline">
-                      <input type="search" class="cs-input sl-inline-search" id="slIamGroupSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="권한 그룹 검색..." aria-label="Azure 권한 그룹 검색">
+                      <input type="search" class="cs-input sl-inline-search" id="slIamGroupSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="그룹 검색" aria-label="Azure 권한 그룹 검색">
                       <div class="sl-col-picker-wrap">
                         <button type="button" class="cs-btn cs-btn-sm" id="slIamGroupColPickerBtn" data-action-surface="menu" aria-expanded="false" aria-controls="slIamGroupColPickerMenu">컬럼 선택</button>
                         <div class="sl-col-picker-menu" id="slIamGroupColPickerMenu" role="menu" hidden></div>
@@ -175,7 +175,7 @@ dev_gateway_executor_iam_group = "operator"
                 <div class="settings-group" id="slVmForensicDangerZoneSection">
                   <div class="card-head">
                     <div>
-                      <div class="insp-title">Danger Zone · 비승인 직접 배포(VM) 포렌식 코드 검사 (Dual-Lock 옵트인)</div>
+                      <div class="insp-title">고위험 고급 설정 · 비승인 직접 배포(VM) 포렌식 코드 검사 (이중 잠금 옵트인)</div>
                       <div class="wb-item-sub" id="slVmDzInvMeta">정상 IaC 배포 VM은 무접속(Zero-Touch)으로 유지하며, 3중 감지(Activity Log · SSH/FIM · 증명/하트비트 결손)로 비승인 직접 배포가 포착된 VM에만 조건부 검사를 수행합니다. 직접 SSH 및 공용 SAS는 영구 차단됩니다.</div>
                     </div>
                     <div class="toolbar-inline">
@@ -216,16 +216,16 @@ dev_gateway_executor_iam_group = "operator"
                     </div>
                     <div class="settings-row">
                       <div><strong>승인된 IaC 배포 주체 Allowlist (쉼표 구분)</strong><div class="wb-item-sub">등록된 OIDC/CI-CD 주체 외의 VM 쓰기 호출은 즉시 비승인 직접 배포로 판정합니다.</div></div>
-                      <input type="text" class="cs-input" id="slVmDzIacPrincipals" maxlength="256" placeholder="예: spn-github-actions-oidc, mi-terraform-runner" aria-label="승인된 IaC 배포 주체 목록" aria-describedby="slVmDzFeedback">
+                      <input type="text" class="cs-input" id="slVmDzIacPrincipals" maxlength="256" placeholder="예: spn-ci-oidc" aria-label="승인된 IaC 배포 주체 목록" aria-describedby="slVmDzFeedback">
                     </div>
                     <div class="settings-row">
                       <div><strong>대상 리소스 그룹 / VM Allowlist (쉼표 구분 · * 및 구독 전체 차단)</strong><div class="wb-item-sub">옵트인 활성화 시 허용된 특정 RG 또는 VM ARM ID만 검사 대상으로 인정합니다.</div></div>
-                      <input type="text" class="cs-input" id="slVmDzScopeAllowlist" maxlength="256" data-resource-autocomplete="1" data-ac-value="rg-csv" placeholder="예: rg-prod-kr-app, rg-staging-web" aria-label="Danger Zone 대상 범위 목록" aria-describedby="slVmDzFeedback">
+                      <input type="text" class="cs-input" id="slVmDzScopeAllowlist" maxlength="256" data-resource-autocomplete="1" data-ac-value="rg-csv" placeholder="예: rg-prod-kr" aria-label="Danger Zone 대상 범위 목록" aria-describedby="slVmDzFeedback">
                     </div>
                     <div class="settings-row">
                       <div><strong>Private DiskAccess ARM ID (선택) · 권한 유효 시간(시간) · 에이전트 하트비트 한도(초)</strong><div class="wb-item-sub">AMPLS 미연결 또는 하트비트 초과 시 텔레메트리 수집 공백(신호 미수신)으로 자동 판정합니다.</div></div>
                       <div class="toolbar-inline" style="flex-wrap:wrap">
-                        <input type="text" class="cs-input" id="slVmDzDiskAccessId" maxlength="256" data-resource-autocomplete="1" data-ac-value="id" placeholder="/subscriptions/.../diskAccesses/da-fdai" aria-label="DiskAccess ARM 리소스 ID" style="min-width:220px">
+                        <input type="text" class="cs-input" id="slVmDzDiskAccessId" maxlength="256" data-resource-autocomplete="1" data-ac-value="id" placeholder="DiskAccess ID" aria-label="DiskAccess ARM 리소스 ID" style="min-width:220px">
                         <input type="number" class="cs-input" id="slVmDzTtlHours" min="1" max="720" maxlength="4" value="24" aria-label="권한 유효 시간(시간)" style="width:84px">
                         <input type="number" class="cs-input" id="slVmDzHeartbeatSec" min="60" max="86400" maxlength="6" value="600" aria-label="AMA 하트비트 최대 허용 지연(초)" style="width:96px">
                       </div>
@@ -238,8 +238,8 @@ dev_gateway_executor_iam_group = "operator"
                     </div>
                     <div class="settings-row">
                       <div>
-                        <strong>규칙 기반 시뮬레이션 (Dry-Run)</strong>
-                        <div class="wb-item-sub cell-mono" id="slVmDzEvalResult" role="status" aria-live="polite">시나리오를 선택해 IaC 무접속 · 사설망 FIM 드리프트 · AMPLS 미연결 블라인드스팟 판정을 확인하세요.</div>
+                        <strong>규칙 기반 사전 검증 시뮬레이션 (Dry-Run)</strong>
+                        <div class="wb-item-sub" id="slVmDzEvalResult" role="status" aria-live="polite">시나리오를 선택해 IaC 무접속 · 사설망 FIM 드리프트 · AMPLS 미연결 블라인드스팟 판정을 확인하세요.</div>
                       </div>
                       <div class="toolbar-inline">
                         <select class="cs-select" id="slVmDzEvalScenario" aria-label="시뮬레이션 시나리오">
@@ -276,7 +276,7 @@ vm_forensic_inspection_mode    = "off"</pre>
                   <div class="sl-iam-form-grid" id="slIamAssignUserForm">
                     <label class="sl-field-stack" for="slIamUserSubject">
                       <span>사용자 이메일 · 그룹 ID</span>
-                      <input type="text" class="cs-input" id="slIamUserSubject" maxlength="200" placeholder="예: ops.lead@company.com 또는 fdai-approvers" aria-label="사용자 또는 그룹 식별자">
+                      <input type="text" class="cs-input" id="slIamUserSubject" maxlength="200" placeholder="사용자·그룹 ID" aria-label="사용자 또는 그룹 식별자">
                     </label>
                     <label class="sl-field-stack" for="slIamUserDisplayName">
                       <span>표시 이름 (선택)</span>
@@ -311,7 +311,7 @@ vm_forensic_inspection_mode    = "off"</pre>
                     </label>
                     <label class="sl-field-stack sl-iam-span-full" for="slIamUserReason">
                       <span>할당 사유 (최소 10자 필수 · <span id="slIamUserReasonChar" aria-live="polite">0 / 10자</span>)</span>
-                      <input type="text" class="cs-input" id="slIamUserReason" maxlength="200" aria-describedby="slIamAssignUserFeedback" placeholder="예: 온콜 교대 운영자 승인 권한 배정 및 감사 근거 기록" aria-label="역할 할당 사유">
+                      <input type="text" class="cs-input" id="slIamUserReason" maxlength="200" aria-describedby="slIamAssignUserFeedback" placeholder="할당 사유 입력" aria-label="역할 할당 사유">
                     </label>
                   </div>
                   <div class="card-head" style="align-items:center">
@@ -409,7 +409,7 @@ vm_forensic_inspection_mode    = "off"</pre>
                     </label>
                     <label class="sl-field-stack sl-iam-span-full" for="slIamStewardReason">
                       <span>배정 사유 (최소 10자 필수 · <span id="slIamStewardReasonChar" aria-live="polite">0 / 10자</span>)</span>
-                      <input type="text" class="cs-input" id="slIamStewardReason" maxlength="200" aria-describedby="slIamStewardFeedback" placeholder="예: 프로덕션 온콜 교대 체계에 따라 주 담당자 배정" aria-label="담당자 배정 사유">
+                      <input type="text" class="cs-input" id="slIamStewardReason" maxlength="200" aria-describedby="slIamStewardFeedback" placeholder="배정 사유 입력" aria-label="담당자 배정 사유">
                     </label>
                   </div>
                   <div class="card-head" style="align-items:center">
@@ -487,7 +487,7 @@ vm_forensic_inspection_mode    = "off"</pre>
                 </div>
                 <div class="settings-group">
                     <div class="card-head">
-                      <div class="insp-title" id="slIamInboxTitle">대기 권한 요청 인박스 (2건)</div>
+                      <div class="insp-title" id="slIamInboxTitle">대기 중인 권한 요청 (2건)</div>
                       <span class="cs-status-inline tone-human" id="slIamPendingCount"><span class="cs-dot"></span>대기 2건</span>
                     </div>
                     <div id="slIamInboxList" style="display:grid;gap:10px">

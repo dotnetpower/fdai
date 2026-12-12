@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 /// Append/merge a learning entry into Safe Versioned Chat Memory (`chat:memory:versioned`).
 /// Always reads existing entries first and preserves prior revisions when updating an existing topic.
 pub async fn merge_safe_versioned_memory(
@@ -68,7 +67,10 @@ pub async fn merge_safe_versioned_memory(
             obj.insert(String::from("content"), Value::String(clean_learning));
             obj.insert(String::from("version"), json!(next_ver));
             obj.insert(String::from("updated_epoch_s"), json!(now_epoch));
-            obj.insert(String::from("source_session"), Value::String(source_session.to_string()));
+            obj.insert(
+                String::from("source_session"),
+                Value::String(source_session.to_string()),
+            );
             obj.insert(String::from("prior_revisions"), Value::Array(prior_revs));
         }
     } else {
@@ -145,8 +147,14 @@ pub async fn save_chat_live_report(
     }
     let key = format!("chat:live-report:{clean}");
     let idem = format!("chat-report-{clean}");
-    db.execute_audited_kv_mutation(&key, &serialized, "console-chat", "chat_live_report_save", &idem)
-        .await?;
+    db.execute_audited_kv_mutation(
+        &key,
+        &serialized,
+        "console-chat",
+        "chat_live_report_save",
+        &idem,
+    )
+    .await?;
     Ok(payload.clone())
 }
 
@@ -170,9 +178,104 @@ pub(super) const MAX_NORNS_RULE_BYTES: usize = 65_536;
 pub(super) const MAX_PERSISTED_NORNS_RULES: i64 = 64;
 pub(super) const MAX_BITEMPORAL_NAME_CHARS: usize = 180;
 
+/// Build a SQL `CASE` expression that ranks a peer `ontology_resource` node by
+/// operational importance (`0` core workloads/data/gateways, `1` core networking
+/// & observability, `2` structural/identity, `3` sub-resources, `4` RBAC/change noise).
+/// When traversing from a `subscription`, child `resource-group` nodes are promoted to `0`.
+pub(super) fn ontology_peer_priority_sql(peer_alias: &str, src_alias: &str) -> String {
+    let pt = format!(
+        "LOWER(COALESCE(NULLIF({peer_alias}.properties->>'type', ''), {peer_alias}.object_type, ''))"
+    );
+    let st = format!(
+        "LOWER(COALESCE(NULLIF({src_alias}.properties->>'type', ''), {src_alias}.object_type, ''))"
+    );
+    format!(
+        "CASE \
+         WHEN {st} = 'subscription' AND {pt} = 'resource-group' THEN 0 \
+         WHEN {pt} IN ('compute.vm', 'kubernetes-cluster', 'kubernetes-node-pool', \
+                       'compute.vm-scale-set', 'postgresql-server', 'object-storage', \
+                       'secret-store', 'api-gateway', 'llm-endpoint', 'event-hub', \
+                       'container-registry', 'network.load-balancer', 'network.firewall') \
+              OR {pt} LIKE 'compute.container-app%' THEN 0 \
+         WHEN {pt} IN ('network.vnet', 'network.subnet', 'subnet', 'network.nsg', 'nsg', \
+                       'network.private-endpoint', 'private-endpoint', \
+                       'network.nat-gateway', 'nat-gateway', \
+                       'log-workspace', 'application-insights') THEN 1 \
+         WHEN {pt} IN ('resource-group', 'subscription', 'managed-identity') THEN 2 \
+         WHEN {pt} IN ('disk', 'network.interface', 'network.public-ip', \
+                       'network.private-dns-zone-link', 'compute.vm-extension') THEN 3 \
+         WHEN {pt} IN ('authorization.role-assignment', 'inventory.delta') \
+              OR {pt} LIKE 'arm.resourcechange.%' THEN 4 \
+         ELSE 2 END"
+    )
+}
+
+/// Build the bounded multi-hop `WITH RECURSIVE graph_walk` SQL query with
+/// peer resource-type prioritization applied before alphabetical tie-breaking.
+pub(super) fn build_multihop_graph_walk_sql(seed_list: &str, hops: usize) -> String {
+    let peer_prio = ontology_peer_priority_sql("rp", "rs");
+    let link_prio_l2 = "CASE l2.link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 \
+                        WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 9 ELSE 5 END";
+    let link_prio_gw = "CASE gw.link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 \
+                        WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 9 ELSE 5 END";
+    format!(
+        "WITH RECURSIVE graph_walk (root_id, cur_id, from_id, to_id, link_type, direction, hop_depth, path_ids) AS ( \
+             SELECT CASE WHEN l.from_id IN ({seed_list}) THEN l.from_id ELSE l.to_id END AS root_id, \
+                    CASE WHEN l.from_id IN ({seed_list}) THEN l.to_id ELSE l.from_id END AS cur_id, \
+                    l.from_id, l.to_id, l.link_type, \
+                    CASE WHEN l.from_id IN ({seed_list}) THEN 'outbound' ELSE 'inbound' END AS direction, \
+                    1 AS hop_depth, \
+                    CASE WHEN l.from_id IN ({seed_list}) THEN ARRAY[l.from_id, l.to_id] ELSE ARRAY[l.to_id, l.from_id] END AS path_ids \
+             FROM ontology_link l \
+             WHERE l.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
+               AND (l.from_id IN ({seed_list}) OR l.to_id IN ({seed_list})) \
+           UNION ALL \
+             SELECT g.root_id, \
+                    CASE WHEN l.from_id = g.cur_id THEN l.to_id ELSE l.from_id END AS cur_id, \
+                    l.from_id, l.to_id, l.link_type, \
+                    CASE WHEN l.from_id = g.cur_id THEN 'outbound' ELSE 'inbound' END AS direction, \
+                    g.hop_depth + 1 AS hop_depth, \
+                    g.path_ids || (CASE WHEN l.from_id = g.cur_id THEN l.to_id ELSE l.from_id END) AS path_ids \
+             FROM graph_walk g \
+             JOIN LATERAL ( \
+                 (SELECT l2.from_id, l2.to_id, l2.link_type \
+                  FROM ontology_link l2 \
+                  LEFT JOIN ontology_resource rs ON rs.id = l2.from_id \
+                  LEFT JOIN ontology_resource rp ON rp.id = l2.to_id \
+                  WHERE l2.from_id = g.cur_id \
+                    AND l2.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
+                  ORDER BY ({peer_prio}) ASC, {link_prio_l2} ASC, l2.to_id ASC \
+                  LIMIT 8) \
+                 UNION ALL \
+                 (SELECT l2.from_id, l2.to_id, l2.link_type \
+                  FROM ontology_link l2 \
+                  LEFT JOIN ontology_resource rs ON rs.id = l2.to_id \
+                  LEFT JOIN ontology_resource rp ON rp.id = l2.from_id \
+                  WHERE l2.to_id = g.cur_id \
+                    AND l2.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
+                  ORDER BY ({peer_prio}) ASC, {link_prio_l2} ASC, l2.from_id ASC \
+                  LIMIT 8) \
+             ) l ON TRUE \
+             WHERE g.hop_depth < {hops} \
+               AND NOT (g.link_type = 'contains' AND g.direction = 'inbound') \
+               AND NOT ((CASE WHEN l.from_id = g.cur_id THEN l.to_id ELSE l.from_id END) = ANY(g.path_ids)) \
+         ) \
+         SELECT DISTINCT gw.root_id, gw.from_id, gw.to_id, gw.link_type, gw.direction, gw.hop_depth, \
+                array_to_string(gw.path_ids, ' -> '), \
+                {link_prio_gw} AS link_prio, \
+                ({peer_prio}) AS peer_prio, \
+                CASE WHEN ({peer_prio}) >= 4 THEN 1 ELSE 0 END AS noise_rank \
+         FROM graph_walk gw \
+         LEFT JOIN ontology_resource rs ON rs.id = (CASE WHEN gw.direction = 'outbound' THEN gw.from_id ELSE gw.to_id END) \
+         LEFT JOIN ontology_resource rp ON rp.id = gw.cur_id \
+         ORDER BY noise_rank ASC, gw.hop_depth ASC, peer_prio ASC, link_prio ASC, gw.root_id ASC, gw.from_id ASC, gw.to_id ASC \
+         LIMIT 40"
+    )
+}
+
 /// Pillar 1: 3-hop `WITH RECURSIVE` ontology graph traversal over `ontology_link`,
 /// resolving short resource names to canonical IDs, filtering taxonomy hubs, and bounding
-/// per-hop fan-out via `JOIN LATERAL ... LIMIT 12` to prevent large-graph DoS.
+/// per-hop fan-out via `JOIN LATERAL ... LIMIT 8` with peer resource-type priority.
 pub async fn query_multihop_ontology_graph(
     db: &DbHandle,
     seed_ids: &[String],
@@ -248,50 +351,7 @@ pub async fn query_multihop_ontology_graph(
         .collect::<Vec<_>>()
         .join(", ");
 
-    let sql = format!(
-        "WITH RECURSIVE graph_walk (root_id, cur_id, from_id, to_id, link_type, direction, hop_depth, path_ids) AS ( \
-             SELECT CASE WHEN l.from_id IN ({seed_list}) THEN l.from_id ELSE l.to_id END AS root_id, \
-                    CASE WHEN l.from_id IN ({seed_list}) THEN l.to_id ELSE l.from_id END AS cur_id, \
-                    l.from_id, l.to_id, l.link_type, \
-                    CASE WHEN l.from_id IN ({seed_list}) THEN 'outbound' ELSE 'inbound' END AS direction, \
-                    1 AS hop_depth, \
-                    CASE WHEN l.from_id IN ({seed_list}) THEN ARRAY[l.from_id, l.to_id] ELSE ARRAY[l.to_id, l.from_id] END AS path_ids \
-             FROM ontology_link l \
-             WHERE l.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
-               AND (l.from_id IN ({seed_list}) OR l.to_id IN ({seed_list})) \
-           UNION ALL \
-             SELECT g.root_id, \
-                    CASE WHEN l.from_id = g.cur_id THEN l.to_id ELSE l.from_id END AS cur_id, \
-                    l.from_id, l.to_id, l.link_type, \
-                    CASE WHEN l.from_id = g.cur_id THEN 'outbound' ELSE 'inbound' END AS direction, \
-                    g.hop_depth + 1 AS hop_depth, \
-                    g.path_ids || (CASE WHEN l.from_id = g.cur_id THEN l.to_id ELSE l.from_id END) AS path_ids \
-             FROM graph_walk g \
-             JOIN LATERAL ( \
-                 (SELECT l2.from_id, l2.to_id, l2.link_type \
-                  FROM ontology_link l2 \
-                  WHERE l2.from_id = g.cur_id \
-                    AND l2.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
-                  ORDER BY CASE l2.link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 9 ELSE 5 END ASC, l2.to_id ASC \
-                  LIMIT 8) \
-                 UNION ALL \
-                 (SELECT l2.from_id, l2.to_id, l2.link_type \
-                  FROM ontology_link l2 \
-                  WHERE l2.to_id = g.cur_id \
-                    AND l2.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
-                  ORDER BY CASE l2.link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 9 ELSE 5 END ASC, l2.from_id ASC \
-                  LIMIT 8) \
-             ) l ON TRUE \
-             WHERE g.hop_depth < {hops} \
-               AND NOT (g.link_type = 'contains' AND g.direction = 'inbound') \
-               AND NOT ((CASE WHEN l.from_id = g.cur_id THEN l.to_id ELSE l.from_id END) = ANY(g.path_ids)) \
-         ) \
-         SELECT DISTINCT root_id, from_id, to_id, link_type, direction, hop_depth, array_to_string(path_ids, ' -> '), \
-                CASE link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 9 ELSE 5 END AS link_prio \
-         FROM graph_walk \
-         ORDER BY hop_depth ASC, link_prio ASC, root_id ASC, from_id ASC \
-         LIMIT 40"
-    );
+    let sql = build_multihop_graph_walk_sql(&seed_list, hops);
 
     let Ok(tbl) = db.query_single_readonly(&sql).await else {
         return json!({
@@ -333,6 +393,12 @@ pub async fn query_multihop_ontology_graph(
         }));
     }
 
+    let enriched =
+        super::empirical_causal_enrichment::enrich_multihop_graph_with_empirical_evidence(
+            db, &nodes, &mut edges,
+        )
+        .await;
+
     json!({
         "available": true,
         "max_hops": hops,
@@ -340,6 +406,14 @@ pub async fn query_multihop_ontology_graph(
         "seed_count": clean_seeds.len(),
         "node_count": nodes.len(),
         "edge_count": edges.len(),
+        "empirical_telemetry_nodes": enriched.node_telemetry.len(),
+        "node_telemetry": enriched.node_telemetry,
+        "node_telemetry_metrics": enriched.node_telemetry_metrics,
+        "observed_inhibitor_states": enriched.observed_inhibitor_states,
+        "hot_calibration_brier_ema": enriched.hot_calibration_brier_ema,
+        "open_preventive_guard_gaps": enriched.open_preventive_guard_gaps,
+        "active_operational_alerts": enriched.active_operational_alerts,
+        "unauthorized_changes_open": enriched.unauthorized_changes_open,
         "edges": edges,
     })
 }
@@ -505,7 +579,9 @@ pub async fn save_norns_shadow_rule_draft(db: &DbHandle, rule: &Value) -> Result
     }
     let serialized = serde_json::to_string(&sanitized).map_err(|e| e.to_string())?;
     if serialized.len() > MAX_NORNS_RULE_BYTES {
-        return Err(format!("norns rule payload exceeds {MAX_NORNS_RULE_BYTES} bytes"));
+        return Err(format!(
+            "norns rule payload exceeds {MAX_NORNS_RULE_BYTES} bytes"
+        ));
     }
     let key = format!("norns:shadow-rule:{rule_id}");
     let q_key_check = pg_quote_literal(&key);
@@ -598,10 +674,7 @@ pub async fn fetch_chat_session_turns_from_db(db: &DbHandle, session_id: &str) -
                 .await
                 .map(|r| r.rows)
                 .unwrap_or_default();
-            let recorded_at = audits
-                .first()
-                .map(|r| cell_str(r, 5))
-                .unwrap_or_default();
+            let recorded_at = audits.first().map(|r| cell_str(r, 5)).unwrap_or_default();
             let recorded_at_kst = format_iso_utc_to_kst(&recorded_at);
 
             let title = if target_res.is_empty() {
@@ -647,7 +720,9 @@ pub async fn fetch_chat_session_turns_from_db(db: &DbHandle, session_id: &str) -
                     md.push_str(&format!("- **#{seq}** ({ts_kst}): {sent}\n"));
                 }
             } else {
-                md.push_str("\n- 이 상관 ID로 연결된 추가 감사 로그는 현재 기록되어 있지 않습니다.\n");
+                md.push_str(
+                    "\n- 이 상관 ID로 연결된 추가 감사 로그는 현재 기록되어 있지 않습니다.\n",
+                );
             }
             md.push_str("\n> 참고: AI 채팅은 조회 전용으로 동작하며, 변경 조치는 7대 안전장치 검증 후 승인 대기열(`/operations/hil-queue`)에서만 실행됩니다.");
 
@@ -778,12 +853,16 @@ pub async fn fetch_chat_session_turns_from_db(db: &DbHandle, session_id: &str) -
                     }
                 });
 
-            let title = if summary.is_empty() || summary.eq_ignore_ascii_case("Operational posture notification delivered") {
+            let title = if summary.is_empty()
+                || summary.eq_ignore_ascii_case("Operational posture notification delivered")
+            {
                 format!("{channel_ko} · 운영 안내 ({created_at_kst})")
             } else {
                 format!("{channel_ko} · {summary}")
             };
-            let user_msg = format!("{channel_ko} 운영 안내({conv_label})의 전달 상태와 기록 내용을 확인해 줘.");
+            let user_msg = format!(
+                "{channel_ko} 운영 안내({conv_label})의 전달 상태와 기록 내용을 확인해 줘."
+            );
             let md = format!(
                 "### {channel_ko} 운영 안내 전달 기록\n\n\
                  | 항목 | 실측 기록 |\n\
@@ -895,15 +974,17 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
                             COALESCE(entry->>'remediation_action', entry->>'action_type', ''), \
                             COALESCE(entry->>'severity', '') \
                             FROM audit_log ORDER BY seq DESC LIMIT 5";
-    let inc_sql = "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
+    let inc_sql =
+        "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
                    COALESCE(canonical_incident_number, correlation_id), \
                    COALESCE(search_document, '') \
                    FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 10";
     let meta_sql = "SELECT (SELECT count(*) FROM conversation_outbound_delivery), \
                     (SELECT count(*) FROM llm_invocation), \
                     (SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%')";
-    let subs_sql = "SELECT COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''), split_part(id, '/', 3)) AS sub_key, \
-                    count(*) \
+    let subs_sql = "SELECT COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''), CASE WHEN id LIKE 'scope-%' THEN split_part(id, '/', 1) WHEN id LIKE '/subscriptions/%' THEN split_part(id, '/', 3) ELSE '' END) AS sub_key, \
+                    count(*), \
+                    COALESCE(NULLIF(MAX(CASE WHEN LOWER(COALESCE(properties->>'type','')) = 'subscription' THEN COALESCE(properties->>'name','') END), ''), '') \
                     FROM ontology_resource WHERE object_type = 'Resource' \
                     GROUP BY 1 ORDER BY 2 DESC LIMIT 10";
     let rules_sample_sql = format!(
@@ -1230,14 +1311,19 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
                         return None;
                     }
                     let cnt = cell_i64(row, 1).unwrap_or(0);
+                    let disp_name = cell_str(row, 2);
                     let prefix: String = trimmed.chars().take(8).collect();
-                    let masked = if trimmed.len() > 10 {
+                    let masked = if !disp_name.is_empty() && disp_name != trimmed {
+                        disp_name.clone()
+                    } else if trimmed.len() > 10 {
                         format!("sub-{prefix}…")
                     } else {
                         trimmed.to_string()
                     };
                     Some(json!({
                         "id": trimmed,
+                        "name": if disp_name.is_empty() { Value::Null } else { json!(disp_name) },
+                        "scope_id": crate::repos::overview::subscription_scope_hash(trimmed),
                         "masked": masked,
                         "label": format!("{masked} ({cnt}개 리소스)"),
                         "resource_count": cnt
@@ -1456,17 +1542,26 @@ pub async fn fetch_full_catalog_snapshot(db: &DbHandle) -> Option<CatalogSnapsho
         match kind.as_str() {
             "type" => observed_resource_types.push((label, cnt)),
             "loc" => {
-                if !observed_locations.iter().any(|x| x.eq_ignore_ascii_case(&label)) {
+                if !observed_locations
+                    .iter()
+                    .any(|x| x.eq_ignore_ascii_case(&label))
+                {
                     observed_locations.push(label);
                 }
             }
             "rg" => {
-                if !observed_resource_groups.iter().any(|x| x.eq_ignore_ascii_case(&label)) {
+                if !observed_resource_groups
+                    .iter()
+                    .any(|x| x.eq_ignore_ascii_case(&label))
+                {
                     observed_resource_groups.push(label);
                 }
             }
             "link" => {
-                if !observed_link_types.iter().any(|x| x.eq_ignore_ascii_case(&label)) {
+                if !observed_link_types
+                    .iter()
+                    .any(|x| x.eq_ignore_ascii_case(&label))
+                {
                     observed_link_types.push(label);
                 }
             }

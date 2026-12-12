@@ -55,8 +55,7 @@ fn generate_oauth_state_token() -> String {
         let seq = OAUTH_FALLBACK_SEQ.fetch_add(1, Ordering::Relaxed);
         let pid = u64::from(std::process::id());
         let seed_a = (nanos as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ seq.rotate_left(17);
-        let seed_b = ((nanos >> 64) as u64)
-            .wrapping_add(pid.wrapping_mul(0xBF58_476D_1CE4_E5B9))
+        let seed_b = ((nanos >> 64) as u64).wrapping_add(pid.wrapping_mul(0xBF58_476D_1CE4_E5B9))
             ^ seq.rotate_right(11);
         let seed_c = seed_a.rotate_left(29) ^ seed_b.wrapping_mul(0x94D0_49BB_1331_11EB);
         bytes[..8].copy_from_slice(&seed_a.to_le_bytes());
@@ -166,9 +165,11 @@ pub(super) fn is_valid_slack_client_id(raw: &str) -> bool {
         return false;
     }
     let lower = trimmed.to_ascii_lowercase();
-    if ["xoxb-", "xoxp-", "xapp-", "xoxa-", "xoxr-", "xoxe-", "xoxs-", "xoxo-"]
-        .iter()
-        .any(|p| lower.starts_with(p))
+    if [
+        "xoxb-", "xoxp-", "xapp-", "xoxa-", "xoxr-", "xoxe-", "xoxs-", "xoxo-",
+    ]
+    .iter()
+    .any(|p| lower.starts_with(p))
         || contains_secret_pattern(trimmed)
     {
         return false;
@@ -250,7 +251,7 @@ fn infer_https_redirect_from_headers(headers: &HeaderMap) -> Option<String> {
     }
 }
 
-fn resolve_slack_oauth_state(
+pub(super) fn resolve_slack_oauth_state(
     headers: &HeaderMap,
     saved_kv: Option<&Value>,
 ) -> (Option<String>, Option<String>, String, bool, bool) {
@@ -405,7 +406,9 @@ pub(super) fn detect_env_notification_webhooks() -> Vec<Value> {
         let valid_ch = ch_t.len() >= 9
             && ch_t.len() <= 15
             && ch_t.starts_with(['C', 'D', 'G'])
-            && ch_t.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
+            && ch_t
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
         if !tok_t.is_empty() && valid_ch {
             items.push(json!({
                 "id": "slack-bot-ops-prd",
@@ -416,6 +419,8 @@ pub(super) fn detect_env_notification_webhooks() -> Vec<Value> {
                 "boundary": "notification_only",
                 "source": "env_bot_token",
                 "env_var_name": "FDAI_SLACK_BOT_TOKEN + FDAI_SLACK_OPS_CHANNEL_ID",
+                "probe_url": "https://slack.com/api/chat.postMessage",
+                "managed_by_primary_channel": true,
                 "url_masked": format!("https://slack.com/api/chat.postMessage (channel: {ch_t} · token masked)"),
                 "secrets_exposed": false
             }));
@@ -444,10 +449,7 @@ pub(super) fn detect_env_notification_webhooks() -> Vec<Value> {
                     .get("kind")
                     .and_then(Value::as_str)
                     .unwrap_or("webhook");
-                let enabled = spec
-                    .get("enabled")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(true);
+                let enabled = spec.get("enabled").and_then(Value::as_bool).unwrap_or(true);
                 if !enabled {
                     continue;
                 }
@@ -496,7 +498,7 @@ pub(super) fn detect_env_notification_webhooks() -> Vec<Value> {
     items
 }
 
-fn parse_env_file_value(path: &Path, key: &str) -> Option<String> {
+pub(super) fn parse_env_file_value(path: &Path, key: &str) -> Option<String> {
     let meta = std::fs::metadata(path).ok()?;
     if meta.len() > 65_536 {
         return None;
@@ -520,7 +522,7 @@ fn parse_env_file_value(path: &Path, key: &str) -> Option<String> {
     None
 }
 
-fn is_valid_slack_channel_id(raw: &str) -> bool {
+pub(super) fn is_valid_slack_channel_id(raw: &str) -> bool {
     let t = raw.trim();
     t.len() >= 9
         && t.len() <= 15
@@ -597,6 +599,8 @@ pub(super) fn detect_local_fdai_notification_webhooks(workspace_root: &Path) -> 
                 "boundary": "notification_only",
                 "source": "local_fdai_env",
                 "env_var_name": "FDAI_SLACK_BOT_TOKEN (.fdai/local-channel-edge.env)",
+                "probe_url": "https://slack.com/api/chat.postMessage",
+                "managed_by_primary_channel": true,
                 "url_masked": format!("https://slack.com/api/chat.postMessage (channel: {ch} · token masked)"),
                 "secrets_exposed": false
             }));
@@ -751,14 +755,13 @@ pub(super) async fn api_settings_slack_oauth_config_patch(
             .map(ToString::to_string),
     };
 
-    let app_display_name = sanitize_manifest_app_name(
-        req.app_display_name.as_deref().or_else(|| {
+    let app_display_name =
+        sanitize_manifest_app_name(req.app_display_name.as_deref().or_else(|| {
             existing
                 .as_ref()
                 .and_then(|v| v.get("app_display_name"))
                 .and_then(Value::as_str)
-        }),
-    );
+        }));
 
     let normalized = json!({
         "client_id": client_id,
@@ -801,7 +804,9 @@ pub(super) async fn api_settings_slack_oauth_config_patch(
                     }),
                 );
             }
-            Err(err_code) => return settings_persistence_failure("settings-integrations", &err_code),
+            Err(err_code) => {
+                return settings_persistence_failure("settings-integrations", &err_code)
+            }
         }
     }
 
@@ -953,8 +958,10 @@ pub(super) async fn api_settings_slack_oauth_callback(
 
     let state_param = query.state.as_deref().map(str::trim).unwrap_or("");
     let Some(pending) = take_oauth_state(state_param) else {
-        return Redirect::to("/settings/integrations?slack_oauth=error&reason=invalid_or_expired_state")
-            .into_response();
+        return Redirect::to(
+            "/settings/integrations?slack_oauth=error&reason=invalid_or_expired_state",
+        )
+        .into_response();
     };
 
     let code = query.code.as_deref().map(str::trim).unwrap_or("");
@@ -981,7 +988,11 @@ pub(super) async fn api_settings_slack_oauth_callback(
     });
     let up = state
         .upstream
-        .post_json("/runtime/integrations/slack/oauth/exchange", exchange_body, auth)
+        .post_json(
+            "/runtime/integrations/slack/oauth/exchange",
+            exchange_body,
+            auth,
+        )
         .await;
 
     if up.reachable && up.status == 200 {
@@ -1022,8 +1033,10 @@ pub(super) async fn api_settings_slack_oauth_callback(
         }
     }
 
-    Redirect::to("/settings/integrations?slack_oauth=pending_exchange&reason=operator_exchange_unavailable")
-        .into_response()
+    Redirect::to(
+        "/settings/integrations?slack_oauth=pending_exchange&reason=operator_exchange_unavailable",
+    )
+    .into_response()
 }
 
 async fn upsert_webhook_metadata_record(
@@ -1355,7 +1368,9 @@ pub(super) fn build_slack_bidirectional_manifest_yaml(
 
     let mut yaml = String::from("display_information:\n");
     yaml.push_str(&format!("  name: {safe_name}\n"));
-    yaml.push_str("  description: FDAI bidirectional A1 approval, A3 chat, and A2/A4 operational alerts\n");
+    yaml.push_str(
+        "  description: FDAI bidirectional A1 approval, A3 chat, and A2/A4 operational alerts\n",
+    );
     yaml.push_str("  background_color: \"#334155\"\n");
     yaml.push_str("features:\n");
     yaml.push_str("  app_home:\n");
@@ -1371,25 +1386,36 @@ pub(super) fn build_slack_bidirectional_manifest_yaml(
         yaml.push_str("      description: Ask FDAI operations assistant or inspect status\n");
         yaml.push_str("      usage_hint: status | ask <question>\n");
         if use_https_events {
-            yaml.push_str(&format!("      url: {base_trimmed}/webhooks/slack/commands\n"));
+            yaml.push_str(&format!(
+                "      url: {base_trimmed}/webhooks/slack/commands\n"
+            ));
         }
         yaml.push_str("      should_escape: false\n");
     }
     yaml.push_str("oauth_config:\n");
     if use_https_events {
         yaml.push_str("  redirect_urls:\n");
-        yaml.push_str(&format!("    - {base_trimmed}{SLACK_OAUTH_CALLBACK_PATH}\n"));
+        yaml.push_str(&format!(
+            "    - {base_trimmed}{SLACK_OAUTH_CALLBACK_PATH}\n"
+        ));
     }
     yaml.push_str("  scopes:\n");
     yaml.push_str("    bot:\n");
     for scope in [
         "incoming-webhook",
         "chat:write",
+        "reactions:write",
         "app_mentions:read",
         "im:history",
         "im:read",
         "im:write",
         "channels:history",
+        "groups:history",
+        "channels:read",
+        "groups:read",
+        "channels:join",
+        "users:read",
+        "users:read.email",
         "commands",
     ] {
         yaml.push_str(&format!("      - {scope}\n"));
@@ -1397,15 +1423,21 @@ pub(super) fn build_slack_bidirectional_manifest_yaml(
     yaml.push_str("settings:\n");
     yaml.push_str("  event_subscriptions:\n");
     if use_https_events {
-        yaml.push_str(&format!("    request_url: {base_trimmed}/webhooks/slack/events\n"));
+        yaml.push_str(&format!(
+            "    request_url: {base_trimmed}/webhooks/slack/events\n"
+        ));
     }
     yaml.push_str("    bot_events:\n");
     yaml.push_str("      - app_mention\n");
     yaml.push_str("      - message.im\n");
+    yaml.push_str("      - message.channels\n");
+    yaml.push_str("      - message.groups\n");
     yaml.push_str("  interactivity:\n");
     yaml.push_str("    is_enabled: true\n");
     if use_https_events {
-        yaml.push_str(&format!("    request_url: {base_trimmed}/webhooks/slack/interactions\n"));
+        yaml.push_str(&format!(
+            "    request_url: {base_trimmed}/webhooks/slack/interactions\n"
+        ));
     }
     yaml.push_str("  org_deploy_enabled: false\n");
     yaml.push_str(&format!(
@@ -1445,22 +1477,22 @@ pub(super) fn build_a1_bidirectional_summary(
         None
     };
 
-    let bot_token_val =
-        lookup_local("FDAI_SLACK_BOT_TOKEN").filter(|v| v.starts_with("xoxb-"));
+    let bot_token_val = lookup_local("FDAI_SLACK_BOT_TOKEN").filter(|v| v.starts_with("xoxb-"));
     let bot_token_configured = bot_token_val.is_some();
     let bot_token_masked = bot_token_val.as_deref().map(mask_slack_secret_token);
     let signing_secret_configured = lookup_local("FDAI_SLACK_SIGNING_SECRET").is_some();
-    let app_token_val =
-        lookup_local("FDAI_SLACK_APP_TOKEN").filter(|v| v.starts_with("xapp-"));
+    let app_token_val = lookup_local("FDAI_SLACK_APP_TOKEN").filter(|v| v.starts_with("xapp-"));
     let app_token_configured = app_token_val.is_some();
     let app_token_masked = app_token_val.as_deref().map(mask_slack_secret_token);
-    let detected_team_id = lookup_local("FDAI_SLACK_TEAM_ID")
-        .filter(|s| is_valid_slack_team_id(s));
+    let detected_team_id = lookup_local("FDAI_SLACK_TEAM_ID").filter(|s| is_valid_slack_team_id(s));
     let team_id_configured = detected_team_id.is_some();
     let principal_map_count = lookup_local("FDAI_SLACK_PRINCIPAL_MAP_JSON")
         .map_or(0, |raw| count_principal_map_entries(&raw));
     let principal_map_configured = principal_map_count > 0;
 
+    let xapp_embedded_app_id = app_token_val
+        .as_deref()
+        .and_then(extract_app_id_from_xapp_token);
     let saved_app_id = saved_kv
         .and_then(|v| v.get("slack_app_id"))
         .and_then(Value::as_str)
@@ -1475,7 +1507,12 @@ pub(super) fn build_a1_bidirectional_summary(
                 .and_then(|d| std::fs::read_to_string(d.join("slack-app-id")).ok())
                 .map(|s| s.trim().to_string())
         })
-        .filter(|s| is_valid_slack_app_id(s));
+        .filter(|s| is_valid_slack_app_id(s))
+        .or_else(|| xapp_embedded_app_id.clone());
+    let app_id_mismatch = detected_app_id
+        .as_deref()
+        .zip(xapp_embedded_app_id.as_deref())
+        .is_some_and(|(a, b)| a != b);
     let (socket_mode_url, app_level_tokens_url, oauth_tokens_url) =
         build_slack_app_settings_urls(detected_team_id.as_deref(), detected_app_id.as_deref());
 
@@ -1560,14 +1597,18 @@ pub(super) fn build_a1_bidirectional_summary(
     let a1_approval_ready =
         bot_token_configured && signing_secret_configured && principal_map_configured;
 
+    let teams_summary = build_teams_summary(headers, saved_kv, workspace_root);
     json!({
         "active_provider": active_provider,
         "mutual_exclusion_enforced": true,
         "magic_link_approval_prohibited": true,
         "secrets_exposed": false,
+        "teams": teams_summary,
         "slack": {
             "team_id": detected_team_id,
             "app_id": detected_app_id,
+            "xapp_embedded_app_id": xapp_embedded_app_id,
+            "app_id_mismatch": app_id_mismatch,
             "app_display_name": app_display_name,
             "inbound_mode": slack_inbound_mode,
             "bot_token_configured": bot_token_configured,
@@ -1579,6 +1620,7 @@ pub(super) fn build_a1_bidirectional_summary(
             "principal_map_configured": principal_map_configured,
             "principal_map_count": principal_map_count,
             "channel_id": detected_channel_id,
+            "channel_url": build_slack_channel_url(detected_team_id.as_deref(), detected_channel_id.as_deref()),
             "socket_mode_url": socket_mode_url,
             "app_level_tokens_url": app_level_tokens_url,
             "oauth_tokens_url": oauth_tokens_url,
@@ -1613,7 +1655,8 @@ pub(super) async fn api_settings_a1_channel_get(
     } else {
         None
     };
-    let summary = build_a1_bidirectional_summary(&headers, saved_kv.as_ref(), root_opt);
+    let mut summary = build_a1_bidirectional_summary(&headers, saved_kv.as_ref(), root_opt);
+    enrich_a1_bidirectional_live(&mut summary, &state, &headers, root_opt).await;
     settings_json_response(
         StatusCode::OK,
         json!({
@@ -1749,14 +1792,13 @@ pub(super) async fn api_settings_a1_channel_patch(
             .map(ToString::to_string),
     };
 
-    let app_display_name = sanitize_manifest_app_name(
-        req.app_display_name.as_deref().or_else(|| {
+    let app_display_name =
+        sanitize_manifest_app_name(req.app_display_name.as_deref().or_else(|| {
             existing
                 .as_ref()
                 .and_then(|v| v.get("app_display_name"))
                 .and_then(Value::as_str)
-        }),
-    );
+        }));
 
     let normalized = json!({
         "provider": provider,
@@ -1788,8 +1830,9 @@ pub(super) async fn api_settings_a1_channel_patch(
             .await
         {
             Ok(receipt) => {
-                let summary =
+                let mut summary =
                     build_a1_bidirectional_summary(&headers, Some(&normalized), root_opt);
+                enrich_a1_bidirectional_live(&mut summary, &state, &headers, root_opt).await;
                 return settings_json_response(
                     StatusCode::OK,
                     json!({
@@ -1806,11 +1849,14 @@ pub(super) async fn api_settings_a1_channel_patch(
                     }),
                 );
             }
-            Err(err_code) => return settings_persistence_failure("settings-integrations", &err_code),
+            Err(err_code) => {
+                return settings_persistence_failure("settings-integrations", &err_code)
+            }
         }
     }
 
-    let summary = build_a1_bidirectional_summary(&headers, Some(&normalized), root_opt);
+    let mut summary = build_a1_bidirectional_summary(&headers, Some(&normalized), root_opt);
+    enrich_a1_bidirectional_live(&mut summary, &state, &headers, root_opt).await;
     settings_json_response(
         StatusCode::OK,
         json!({

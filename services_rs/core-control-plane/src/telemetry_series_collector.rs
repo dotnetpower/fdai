@@ -16,6 +16,9 @@ use fdai_http_runtime::axum::{
     routing::{get, post},
     Json, Router,
 };
+use fdai_http_runtime::pg_adapter::retention_pg::{
+    run_retention_sweep, DEFAULT_PURGE_AFTER_DAYS, DEFAULT_RETENTION_BATCH_LIMIT,
+};
 use fdai_http_runtime::pg_adapter::temporal_causal_pg::{
     build_fetch_storage_tier_policy_sql, build_insert_azure_telemetry_point_sql,
     run_ontology_hot_cold_compaction, HotColdCompactionConfig, HotColdCompactionReceipt,
@@ -23,9 +26,7 @@ use fdai_http_runtime::pg_adapter::temporal_causal_pg::{
 };
 use fdai_http_runtime::pg_adapter::{PgConnectionConfig, PgWireClient};
 use fdai_http_runtime::serde_json::{json, Value};
-use fdai_http_runtime::{
-    format_utc_rfc3339_now, AuthError, OperatorAuthenticator, OperatorRole,
-};
+use fdai_http_runtime::{format_utc_rfc3339_now, AuthError, OperatorAuthenticator, OperatorRole};
 use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::sync::RwLock;
@@ -33,6 +34,50 @@ use tokio::sync::RwLock;
 const MAX_INGEST_POINTS_PER_REQUEST: usize = 256;
 const DEFAULT_COMPACT_INTERVAL_SECS: u64 = 6 * 3600;
 const MIN_COMPACT_INTERVAL_SECS: u64 = 300;
+
+pub const TEMPORAL_CAUSAL_SCHEMA_SQL: &str =
+    include_str!("../../../migrations/0002_temporal_causal_ontology.sql");
+pub const HOT_COLD_STORAGE_SCHEMA_SQL: &str =
+    include_str!("../../../migrations/0004_temporal_ontology_hot_cold.sql");
+pub const HOT_CALIBRATION_SCHEMA_SQL: &str =
+    include_str!("../../../migrations/0007_hot_calibration_and_runtime_observation.sql");
+
+/// Idempotently bootstraps bitemporal causal ontology, Hot/Warm/Cold storage, and HOT
+/// domain calibration tables (`0002`, `0004`, `0007`) on startup.
+pub async fn ensure_temporal_causal_schema(cfg: &PgConnectionConfig) -> Result<(), String> {
+    let mut client = PgWireClient::connect(cfg).await?;
+    for (label, sql) in [
+        ("0002_temporal_causal_ontology", TEMPORAL_CAUSAL_SCHEMA_SQL),
+        (
+            "0004_temporal_ontology_hot_cold",
+            HOT_COLD_STORAGE_SCHEMA_SQL,
+        ),
+        (
+            "0007_hot_calibration_and_runtime_observation",
+            HOT_CALIBRATION_SCHEMA_SQL,
+        ),
+    ] {
+        if let Err(err) = client.simple_query(sql).await {
+            let _ = client.terminate().await;
+            return Err(format!("schema bootstrap failed ({label}): {err}"));
+        }
+    }
+    let _ = client.terminate().await;
+    Ok(())
+}
+
+pub fn spawn_temporal_causal_schema_bootstrap() {
+    tokio::spawn(async move {
+        let Ok(cfg) = pg_config_from_env() else {
+            return;
+        };
+        if let Err(err) = ensure_temporal_causal_schema(&cfg).await {
+            eprintln!(
+                "[telemetry-series-collector] temporal causal schema bootstrap warning: {err}"
+            );
+        }
+    });
+}
 
 static LAST_COMPACTION_TELEMETRY: OnceLock<RwLock<Option<Value>>> = OnceLock::new();
 
@@ -133,9 +178,7 @@ pub fn compaction_config_from_env() -> HotColdCompactionConfig {
     }
 }
 
-pub async fn load_effective_compaction_config(
-    cfg: &PgConnectionConfig,
-) -> HotColdCompactionConfig {
+pub async fn load_effective_compaction_config(cfg: &PgConnectionConfig) -> HotColdCompactionConfig {
     let fallback = compaction_config_from_env();
     let Ok(sql) = build_fetch_storage_tier_policy_sql("default") else {
         return fallback;
@@ -184,6 +227,17 @@ pub async fn compact_ontology_storage_from_env() -> Result<HotColdCompactionRece
     run_ontology_hot_cold_compaction(&cfg, policy).await
 }
 
+pub async fn sweep_operator_retention_from_env(
+) -> Result<fdai_http_runtime::pg_adapter::retention_pg::RetentionSweepReceipt, String> {
+    let cfg = pg_config_from_env()?;
+    run_retention_sweep(
+        &cfg,
+        DEFAULT_RETENTION_BATCH_LIMIT,
+        DEFAULT_PURGE_AFTER_DAYS,
+    )
+    .await
+}
+
 pub fn spawn_background_compaction_loop() {
     let interval_secs = std::env::var("FDAI_ONTOLOGY_COMPACT_INTERVAL_SECS")
         .ok()
@@ -195,6 +249,24 @@ pub fn spawn_background_compaction_loop() {
         ticker.tick().await;
         loop {
             ticker.tick().await;
+            match sweep_operator_retention_from_env().await {
+                Ok(receipt) => {
+                    record_compaction_telemetry(
+                        "retention_ok",
+                        json!({
+                            "blueprints_expired": receipt.blueprints_expired,
+                            "deliveries_purged": receipt.deliveries_purged,
+                            "anchors_expired": receipt.anchors_expired,
+                            "anchors_purged": receipt.anchors_purged,
+                            "inventory_observations_purged": receipt.inventory_observations_purged
+                        }),
+                    )
+                    .await;
+                }
+                Err(err) => {
+                    record_compaction_telemetry("retention_error", json!({"error": err})).await;
+                }
+            }
             match compact_ontology_storage_from_env().await {
                 Ok(receipt) => {
                     record_compaction_telemetry(
@@ -359,7 +431,9 @@ async fn handle_ingest_telemetry(
             let _ = client.terminate().await;
             return (
                 StatusCode::UNPROCESSABLE_ENTITY,
-                Json(json!({"status": "ingest_failed", "execution_authority": false, "error": err})),
+                Json(
+                    json!({"status": "ingest_failed", "execution_authority": false, "error": err}),
+                ),
             );
         }
     }
@@ -435,7 +509,9 @@ async fn handle_storage_tiers_status(headers: HeaderMap) -> impl IntoResponse {
         Err(err) => {
             return (
                 StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({"status": "store_unavailable", "execution_authority": false, "error": err})),
+                Json(
+                    json!({"status": "store_unavailable", "execution_authority": false, "error": err}),
+                ),
             );
         }
     };
@@ -444,7 +520,11 @@ async fn handle_storage_tiers_status(headers: HeaderMap) -> impl IntoResponse {
         (SELECT count(*) FROM azure_telemetry_rollup_hourly), \
         (SELECT count(*) FROM ontology_cold_archive_manifest), \
         (SELECT count(*) FROM ontology_topology_bitemporal WHERE valid_to IS NULL), \
-        (SELECT count(*) FROM ontology_topology_bitemporal WHERE valid_to IS NOT NULL)";
+        (SELECT count(*) FROM ontology_topology_bitemporal WHERE valid_to IS NOT NULL), \
+        (SELECT count(*) FROM causal_edge_evidence), \
+        (SELECT count(*) FROM preventive_guard_gaps WHERE resolved_at IS NULL), \
+        (SELECT count(*) FROM hot_domain_calibration_state), \
+        (SELECT count(*) FROM hot_forecast_ticket WHERE settlement_status = 'open')";
     match PgWireClient::query_once(&cfg, sql).await {
         Ok(res) => {
             let parse_u64 = |idx: usize| -> u64 {
@@ -461,12 +541,17 @@ async fn handle_storage_tiers_status(headers: HeaderMap) -> impl IntoResponse {
                 Json(json!({
                     "status": "measured",
                     "execution_authority": false,
+                    "schema_bootstrapped": true,
                     "tiers": {
                         "hot_telemetry_rows": parse_u64(0),
                         "warm_rollup_hourly_rows": parse_u64(1),
                         "cold_archive_manifests": parse_u64(2),
                         "bitemporal_open_edges": parse_u64(3),
-                        "bitemporal_closed_edges": parse_u64(4)
+                        "bitemporal_closed_edges": parse_u64(4),
+                        "causal_edge_evidence_rows": parse_u64(5),
+                        "open_preventive_guard_gaps": parse_u64(6),
+                        "hot_calibration_domains": parse_u64(7),
+                        "open_hot_forecast_tickets": parse_u64(8)
                     },
                     "last_background_compaction": last_bg,
                     "policy": {

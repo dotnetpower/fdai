@@ -360,14 +360,14 @@
       );
       setTxt("slTwinKvVerdict", d.verdict || "미측정");
       setTxt("slTwinKvMode", modeKo);
-      setTxt("slTwinRawKey", d.reviewKey || "-");
-      setTxt("slTwinRawType", d.rawResourceType || "-");
-      setTxt("slTwinAct", d.act);
-      setTxt("slTwinCorr", d.corr);
-      setTxt("slTwinDigest", d.digest);
-      setTxt("slTwinRev", d.rev);
       setTxt("slTwinFresh", d.fresh);
       setTxt("slTwinWithheld", d.withheld);
+      const impactedArr = Array.isArray(d.res) ? d.res : [];
+      const topTarget = impactedArr[0]?.name || displayTitle;
+      setTxt(
+        "slTwinImpactMeta",
+        `${topTarget}${impactedArr.length > 1 ? ` 외 ${impactedArr.length - 1}건` : ""} · 기준선 ${d.rev || "미측정"}`
+      );
       const twinRec = d.verdictCls === "tone-sec"
         ? "차단 판정 · 위반 정책 규칙과 변경 diff를 수정한 뒤 사전 검증을 재실행하세요."
         : (d.verdictCls === "tone-sre"
@@ -1009,7 +1009,7 @@
         fill.style.width = pctVal > 0 ? `${Math.max(2, pctVal)}%` : "0%";
         track.appendChild(fill);
         const meta = document.createElement("span");
-        meta.className = "cell-mono";
+        meta.className = "sl-num-cell";
         meta.textContent = `${it.count ?? 0}건 (${it.pct ?? 0}%) · ${it.note || "-"}`;
         const arrowWrap = document.createElement("span");
         arrowWrap.className = "sl-ratio-arrow";
@@ -1283,7 +1283,15 @@
         if (m) {
           const st = document.createElement("strong");
           st.textContent = m[1];
-          parent.append(st, document.createTextNode(` ${m[2]}`));
+          const bodySpan = document.createElement("span");
+          if (window.fdaiCodeHighlight && typeof window.fdaiCodeHighlight.renderInlineMarkdown === "function") {
+            window.fdaiCodeHighlight.renderInlineMarkdown(bodySpan, ` ${m[2]}`);
+          } else {
+            bodySpan.textContent = ` ${m[2]}`;
+          }
+          parent.append(st, bodySpan);
+        } else if (window.fdaiCodeHighlight && typeof window.fdaiCodeHighlight.renderInlineMarkdown === "function") {
+          window.fdaiCodeHighlight.renderInlineMarkdown(parent, lineStr);
         } else {
           parent.textContent = lineStr;
         }
@@ -1333,7 +1341,6 @@
         ans.replaceChildren(p);
       }
       setRubricRows(isLabLiveMode() ? LIVE_DEFAULT_RUBRIC_LABELS : SAMPLE_RUBRIC_LABELS, ["-", "-", "-", "-"]);
-      renderTechList(document.getElementById("slConvTechList"), [["케이스 식별자", "-"]]);
       const convLink = document.getElementById("slConvSearchLink");
       if (convLink) convLink.href = Sel.buildUrl("conversation-search", "");
     }
@@ -1364,7 +1371,6 @@
         renderReadableConvProse(ans, d.a);
       }
       setRubricRows(d.rubricLabels, d.r);
-      renderTechList(document.getElementById("slConvTechList"), d.techDetails || [["케이스 ID", cid], ["담당 에이전트", d.agentName || "-"]]);
       const convLink = document.getElementById("slConvSearchLink");
       if (convLink) convLink.href = Sel.buildUrl("conversation-search", cid);
       const convModelsLink = document.getElementById("slConvModelsLink");

@@ -1,0 +1,1216 @@
+//! Pure-Rust Observation Campaign Extended Collectors (`Heimdall`, `Njord`, `Vidar`).
+//!
+//! Closes the 6 previously unimplemented required observation-campaign domains from
+//! `config/observation-sources.yaml` (`resource-health`, `service-health`, `cost`, `recovery`,
+//! `network-config`, `guest-logs`) plus background `pg-direct-access` health sweeps:
+//! - Strictly read-only (`execution_authority = false`).
+//! - Persists live status to `state_kv` (`observation-campaign:source:<id>`) with real `observed_at`.
+//! - Persists numerical signals into `azure_telemetry_series` and cost signals into `cost_observation`.
+//! - Never fabricates `"healthy"` or `"fresh"` when credentials or upstream APIs are unavailable.
+
+#![forbid(unsafe_code)]
+#![deny(clippy::all)]
+
+use crate::azure_log_observer_telemetry::{
+    parse_all_configured_subscriptions, persist_telemetry_series_point,
+};
+use fdai_http_runtime::axum::{
+    extract::State,
+    http::StatusCode,
+    response::IntoResponse,
+    routing::{get, post},
+    Json, Router,
+};
+use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
+use fdai_http_runtime::hyper::{body::Bytes, header, Method, Request};
+use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
+use fdai_http_runtime::hyper_util::{client::legacy::Client, rt::TokioExecutor};
+use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
+use fdai_http_runtime::ring::digest::{digest, SHA256};
+use fdai_http_runtime::serde::Serialize;
+use fdai_http_runtime::serde_json::{self, json, Value};
+use fdai_http_runtime::{format_utc_rfc3339_now, KeylessAzureAdapter};
+use std::fmt::Write as _;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::sync::RwLock;
+
+const ARM_BASE_URL: &str = "https://management.azure.com";
+const ARM_SCOPE: &str = "https://management.azure.com/";
+const DEFAULT_CAMPAIGN_INTERVAL_SECS: u64 = 300;
+const MIN_CAMPAIGN_INTERVAL_SECS: u64 = 60;
+const HTTP_TIMEOUT_SECS: u64 = 20;
+const MAX_HTTP_BODY_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Clone, Debug, Serialize, Default)]
+pub struct DomainCollectorOutcome {
+    pub source_id: String,
+    pub domain: String,
+    pub owner_agent: String,
+    pub status: String,
+    pub coverage: String,
+    pub freshness: String,
+    pub items_observed: u64,
+    pub degraded_items: u64,
+    pub duration_ms: u64,
+    pub observed_at: String,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Default)]
+pub struct ExtendedCollectorsSnapshot {
+    pub enabled: bool,
+    pub running: bool,
+    pub execution_authority: bool,
+    pub interval_secs: u64,
+    pub subscriptions_configured: usize,
+    pub last_synced_at: Option<String>,
+    pub total_cycles: u64,
+    pub domains: Vec<DomainCollectorOutcome>,
+}
+
+#[derive(Clone)]
+pub struct ObservationCampaignCollectorsState {
+    enabled: bool,
+    database_url: Option<String>,
+    subscriptions: Vec<String>,
+    interval_secs: u64,
+    in_flight: Arc<AtomicBool>,
+    snapshot: Arc<RwLock<ExtendedCollectorsSnapshot>>,
+}
+
+struct FlagResetGuard<'a>(&'a AtomicBool);
+impl Drop for FlagResetGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+impl ObservationCampaignCollectorsState {
+    #[must_use]
+    pub fn from_env() -> Self {
+        let enabled = std::env::var("FDAI_EXTENDED_OBSERVERS_ENABLED")
+            .ok()
+            .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
+            .unwrap_or(true);
+        let database_url = std::env::var("FDAI_DATABASE_URL")
+            .ok()
+            .or_else(|| std::env::var("FDAI_STATE_STORE_DSN").ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let subscriptions = parse_all_configured_subscriptions();
+        let interval_secs = std::env::var("FDAI_EXTENDED_OBSERVERS_INTERVAL_SECS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(DEFAULT_CAMPAIGN_INTERVAL_SECS)
+            .max(MIN_CAMPAIGN_INTERVAL_SECS);
+        let snap = ExtendedCollectorsSnapshot {
+            enabled: enabled && database_url.is_some(),
+            running: false,
+            execution_authority: false,
+            interval_secs,
+            subscriptions_configured: subscriptions.len(),
+            last_synced_at: None,
+            total_cycles: 0,
+            domains: Vec::new(),
+        };
+        Self {
+            enabled,
+            database_url,
+            subscriptions,
+            interval_secs,
+            in_flight: Arc::new(AtomicBool::new(false)),
+            snapshot: Arc::new(RwLock::new(snap)),
+        }
+    }
+
+    pub fn spawn_background_loop(&self) {
+        if !self.enabled
+            || self.database_url.is_none()
+            || tokio::runtime::Handle::try_current().is_err()
+        {
+            return;
+        }
+        let state = self.clone();
+        let interval = Duration::from_secs(self.interval_secs);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(12)).await;
+            let _ = state.run_cycle_once().await;
+            let mut ticker = tokio::time::interval(interval);
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                let _ = state.run_cycle_once().await;
+            }
+        });
+    }
+
+    pub async fn run_cycle_once(&self) -> ExtendedCollectorsSnapshot {
+        if self
+            .in_flight
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return self.snapshot.read().await.clone();
+        }
+        let _guard = FlagResetGuard(&self.in_flight);
+        {
+            let mut s = self.snapshot.write().await;
+            s.running = true;
+        }
+
+        let Some(dsn) = self.database_url.as_deref() else {
+            let mut s = self.snapshot.write().await;
+            s.running = false;
+            return s.clone();
+        };
+        let now_iso = format_utc_rfc3339_now();
+        let token_res = acquire_arm_token().await;
+        let primary_sub = self.subscriptions.first().cloned();
+        let subs_slice: Vec<String> = self.subscriptions.iter().take(8).cloned().collect();
+
+        let ((rh, rh_degraded_rids), (sh, sh_active_events), (cost, cost_rows), rec, net, guest) = tokio::join!(
+            probe_resource_health_multi(&subs_slice, token_res.as_deref().ok(), &now_iso),
+            probe_service_health_multi(&subs_slice, token_res.as_deref().ok(), &now_iso),
+            probe_cost_management_multi(&subs_slice, token_res.as_deref().ok(), &now_iso),
+            probe_recovery_vaults_multi(&subs_slice, token_res.as_deref().ok(), &now_iso),
+            probe_network_config_from_pg(dsn, &now_iso),
+            probe_guest_logs_from_pg(dsn, &now_iso),
+        );
+
+        let outcomes = vec![rh, sh, cost, rec, net, guest];
+        if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
+            if let Ok(mut client) = PgWireClient::connect(&pg_cfg).await {
+                let scope = primary_sub
+                    .as_deref()
+                    .map(|s| format!("scope-{}", &sha256_hex(s.as_bytes())[..16]))
+                    .unwrap_or_else(|| String::from("scope-local"));
+                for oc in &outcomes {
+                    let kv_key = format!("observation-campaign:source:{}", oc.source_id);
+                    let kv_val = json!({
+                        "source_id": oc.source_id,
+                        "domain": oc.domain,
+                        "owner_agent": oc.owner_agent,
+                        "status": oc.status,
+                        "coverage": oc.coverage,
+                        "freshness": oc.freshness,
+                        "items_observed": oc.items_observed,
+                        "degraded_items": oc.degraded_items,
+                        "duration_ms": oc.duration_ms,
+                        "observed_at": oc.observed_at,
+                        "error": oc.error,
+                        "reason_codes": oc.error.as_ref().map(|_| vec!["collector_degraded"]).unwrap_or_default(),
+                    });
+                    let _ = upsert_kv(&mut client, &kv_key, &kv_val).await;
+                    if oc.error.is_none() && oc.freshness == "fresh" {
+                        persist_telemetry_series_point(
+                            &mut client,
+                            &scope,
+                            &format!("{scope}/observation/{}", oc.source_id),
+                            &format!("observability.{}", oc.domain),
+                            &format!("domain_{}_degraded_count", oc.source_id),
+                            &now_iso,
+                            oc.degraded_items as f64,
+                            if oc.degraded_items > 0 { "warning" } else { "ok" },
+                            None,
+                        )
+                        .await;
+                    }
+                }
+                for (sub_s, arm_id, avail_state) in rh_degraded_rids.iter().take(64) {
+                    let sub_scope = format!("scope-{}", &sha256_hex(sub_s.as_bytes())[..16]);
+                    let neutral = crate::azure_inventory_observer::to_neutral_id(arm_id);
+                    let eff_rid = if neutral.is_empty() {
+                        format!("{sub_scope}/resource-health/{}", &sha256_hex(arm_id.as_bytes())[..12])
+                    } else {
+                        neutral
+                    };
+                    let is_unavail = avail_state.eq_ignore_ascii_case("Unavailable");
+                    persist_telemetry_series_point(
+                        &mut client,
+                        &sub_scope,
+                        &eff_rid,
+                        "observability.resource-health",
+                        "resource_health_availability",
+                        &now_iso,
+                        if is_unavail { 0.0 } else { 50.0 },
+                        if is_unavail { "critical" } else { "warning" },
+                        None,
+                    )
+                    .await;
+                    if is_unavail {
+                        let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
+                            Some(&mut client),
+                            crate::operational_alert_dispatcher::OperationalAlertEvent {
+                                source: String::from("observation_campaign_collectors"),
+                                alert_kind: String::from("resource_health_unavailable"),
+                                severity: crate::operational_alert_dispatcher::AlertSeverity::High,
+                                subscription_id: sub_scope,
+                                resource_id: eff_rid,
+                                title: format!("Azure ResourceHealth Unavailable ({avail_state})"),
+                                summary: format!("Resource reported {avail_state} from Microsoft.ResourceHealth"),
+                                recommended_guard: Some(String::from("azure_health_probe_and_availability_alert")),
+                                evidence_digest: format!("rh:{}", &sha256_hex(arm_id.as_bytes())[..16]),
+                                observed_at: now_iso.clone(),
+                            },
+                        )
+                        .await;
+                    }
+                }
+                for (sub_s, ev_id, title) in sh_active_events.iter().take(32) {
+                    let sub_scope = format!("scope-{}", &sha256_hex(sub_s.as_bytes())[..16]);
+                    let node_id = format!("service-health:{sub_scope}:{}", &sha256_hex(ev_id.as_bytes())[..12]);
+                    let props = json!({
+                        "name": title,
+                        "event_id": ev_id,
+                        "status": "Active",
+                        "observed_at": now_iso,
+                        "source": "fdai.delivery.observation_campaign_collectors",
+                    });
+                    let nid_q = pg_quote_literal(&node_id);
+                    let props_q = pg_quote_literal(&props.to_string());
+                    let scope_like = pg_quote_literal(&format!("{sub_scope}%"));
+                    let sql = format!(
+                        "WITH sc AS (SELECT id FROM ontology_resource WHERE id LIKE {scope_like} LIMIT 1), \
+                         up AS ( \
+                             INSERT INTO ontology_resource (id, object_type, properties, created_at, updated_at) \
+                             SELECT {nid_q}, 'ServiceHealthEvent', {props_q}::jsonb, NOW(), NOW() FROM sc \
+                             ON CONFLICT (id) DO UPDATE SET properties = EXCLUDED.properties, updated_at = NOW() \
+                             RETURNING id \
+                         ) \
+                         INSERT INTO ontology_link (link_type, from_id, to_id, properties) \
+                         SELECT 'affects_scope', up.id, sc.id, '{{}}'::jsonb FROM up, sc \
+                         ON CONFLICT (from_id, link_type, to_id) DO NOTHING;"
+                    );
+                    let _ = client.simple_query(&sql).await;
+                    let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
+                        Some(&mut client),
+                        crate::operational_alert_dispatcher::OperationalAlertEvent {
+                            source: String::from("observation_campaign_collectors"),
+                            alert_kind: String::from("service_health_outage"),
+                            severity: crate::operational_alert_dispatcher::AlertSeverity::Critical,
+                            subscription_id: sub_scope,
+                            resource_id: node_id,
+                            title: format!("Azure Service Health Active Outage: {title}"),
+                            summary: format!("Active Azure Service Health event {ev_id}: {title}"),
+                            recommended_guard: Some(String::from("azure_health_probe_and_availability_alert")),
+                            evidence_digest: ev_id.clone(),
+                            observed_at: now_iso.clone(),
+                        },
+                    )
+                    .await;
+                }
+                for row in cost_rows.iter().take(64) {
+                    let sub_scope = format!("scope-{}", &sha256_hex(row.subscription_id.as_bytes())[..16]);
+                    let neutral_rid = if !row.resource_arm_id.is_empty() {
+                        crate::azure_inventory_observer::to_neutral_id(&row.resource_arm_id)
+                    } else {
+                        String::new()
+                    };
+                    let eff_rid = if !neutral_rid.is_empty() {
+                        neutral_rid.clone()
+                    } else {
+                        format!("{sub_scope}/cost/daily-actual")
+                    };
+                    let concept = if !neutral_rid.is_empty() {
+                        "cost_resource_daily_usd"
+                    } else {
+                        "cost_daily_actual_usd"
+                    };
+                    persist_telemetry_series_point(
+                        &mut client,
+                        &sub_scope,
+                        &eff_rid,
+                        "finops.cost",
+                        concept,
+                        &now_iso,
+                        row.cost_usd,
+                        "ok",
+                        None,
+                    )
+                    .await;
+                    // 7-day baseline cost spike anomaly detection (+50% and >= $25 delta)
+                    if neutral_rid.is_empty() && row.cost_usd >= 25.0 {
+                        let sc_q = pg_quote_literal(&sub_scope);
+                        let avg_sql = format!(
+                            "SELECT AVG(value)::text FROM azure_telemetry_series \
+                             WHERE subscription_id = {sc_q} \
+                               AND metric_or_change_concept = 'cost_daily_actual_usd' \
+                               AND valid_at >= NOW() - INTERVAL '7 days' \
+                               AND valid_at < NOW() - INTERVAL '1 hour'"
+                        );
+                        if let Ok(aqr) = client.simple_query(&avg_sql).await {
+                            if let Some(avg_7d) = aqr.rows.first()
+                                .and_then(|r| r.first())
+                                .and_then(|c| c.as_deref())
+                                .and_then(|s| s.parse::<f64>().ok())
+                                .filter(|v| v.is_finite() && *v > 0.0)
+                            {
+                                if row.cost_usd >= avg_7d * 1.50 && (row.cost_usd - avg_7d) >= 25.0 {
+                                    let ratio = row.cost_usd / avg_7d;
+                                    persist_telemetry_series_point(
+                                        &mut client,
+                                        &sub_scope,
+                                        &eff_rid,
+                                        "finops.cost",
+                                        "cost_anomaly_spike",
+                                        &now_iso,
+                                        ratio,
+                                        "warning",
+                                        None,
+                                    )
+                                    .await;
+                                    let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
+                                        Some(&mut client),
+                                        crate::operational_alert_dispatcher::OperationalAlertEvent {
+                                            source: String::from("observation_campaign_collectors"),
+                                            alert_kind: String::from("cost_anomaly_spike"),
+                                            severity: crate::operational_alert_dispatcher::AlertSeverity::High,
+                                            subscription_id: sub_scope.clone(),
+                                            resource_id: eff_rid.clone(),
+                                            title: format!("Daily Azure Cost Spike ({ratio:.2}x 7d baseline)"),
+                                            summary: format!(
+                                                "Observed daily cost ${:.2} vs 7d average ${:.2} (+${:.2})",
+                                                row.cost_usd, avg_7d, row.cost_usd - avg_7d
+                                            ),
+                                            recommended_guard: Some(String::from("azure_budget_anomaly_alert")),
+                                            evidence_digest: format!("cost-spike:{}:{:.2}", sub_scope, row.cost_usd),
+                                            observed_at: now_iso.clone(),
+                                        },
+                                    )
+                                    .await;
+                                }
+                            }
+                        }
+                    }
+                    if !neutral_rid.is_empty() {
+                        let obs_id = format!(
+                            "cost-obs:{}:{}",
+                            &sha256_hex(neutral_rid.as_bytes())[..12],
+                            now_iso.get(..10).unwrap_or("daily")
+                        );
+                        let cprops = json!({
+                            "name": format!("Daily Cost ({})", row.service_name),
+                            "service_name": row.service_name,
+                            "cost_usd": row.cost_usd,
+                            "target_resource_id": neutral_rid,
+                            "observed_at": now_iso,
+                            "source": "fdai.delivery.observation_campaign_collectors",
+                        });
+                        let oid_q = pg_quote_literal(&obs_id);
+                        let cprops_q = pg_quote_literal(&cprops.to_string());
+                        let rid_q = pg_quote_literal(&neutral_rid);
+                        let cost_ont_sql = format!(
+                            "INSERT INTO ontology_resource (id, object_type, properties, created_at, updated_at) \
+                             SELECT {oid_q}, 'CostObservation', {cprops_q}::jsonb, NOW(), NOW() \
+                             WHERE EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = {rid_q}) \
+                             ON CONFLICT (id) DO UPDATE SET properties = EXCLUDED.properties, updated_at = NOW(); \
+                             INSERT INTO ontology_link (link_type, from_id, to_id, properties) \
+                             SELECT 'cost_observation_targets_resource', {oid_q}, r.id, '{{}}'::jsonb \
+                             FROM ontology_resource r WHERE r.id = {rid_q} \
+                               AND EXISTS (SELECT 1 FROM ontology_resource c WHERE c.id = {oid_q}) \
+                             ON CONFLICT (from_id, link_type, to_id) DO NOTHING;"
+                        );
+                        let _ = client.simple_query(&cost_ont_sql).await;
+                        let co_sql = build_cost_observation_insert_sql(
+                            &sub_scope,
+                            &neutral_rid,
+                            &row.service_name,
+                            row.cost_usd,
+                            &now_iso,
+                        );
+                        let _ = client.simple_query(&co_sql).await;
+                    }
+                }
+                let _ = client.terminate().await;
+            }
+        }
+
+        let mut s = self.snapshot.write().await;
+        s.running = false;
+        s.last_synced_at = Some(now_iso);
+        s.total_cycles = s.total_cycles.saturating_add(1);
+        s.domains = outcomes;
+        s.clone()
+    }
+}
+
+async fn require_collector_operator(
+    headers: &fdai_http_runtime::axum::http::HeaderMap,
+) -> Result<(), (StatusCode, Json<Value>)> {
+    let auth = fdai_http_runtime::OperatorAuthenticator::from_env().map_err(|err| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"status": "auth_unavailable", "execution_authority": false, "error": err})),
+        )
+    })?;
+    let hdr = headers
+        .get(fdai_http_runtime::axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok());
+    auth.require_any(
+        hdr,
+        &[
+            fdai_http_runtime::OperatorRole::Contributor,
+            fdai_http_runtime::OperatorRole::Approver,
+            fdai_http_runtime::OperatorRole::Owner,
+        ],
+    )
+    .await
+    .map(|_| ())
+    .map_err(|err| {
+        let code = match err {
+            fdai_http_runtime::AuthError::Unauthenticated(_) => StatusCode::UNAUTHORIZED,
+            fdai_http_runtime::AuthError::Forbidden(_) => StatusCode::FORBIDDEN,
+        };
+        (
+            code,
+            Json(json!({"status": "denied", "execution_authority": false, "error": err.message()})),
+        )
+    })
+}
+
+pub fn build_extended_collectors_routes(state: ObservationCampaignCollectorsState) -> Router {
+    Router::new()
+        .route(
+            "/internal/observation-campaign/collectors/status",
+            get(|State(st): State<ObservationCampaignCollectorsState>| async move {
+                (StatusCode::OK, Json(st.snapshot.read().await.clone())).into_response()
+            }),
+        )
+        .route(
+            "/internal/observation-campaign/collectors/sync",
+            post(
+                |State(st): State<ObservationCampaignCollectorsState>,
+                 headers: fdai_http_runtime::axum::http::HeaderMap| async move {
+                    if let Err(resp) = require_collector_operator(&headers).await {
+                        return resp.into_response();
+                    }
+                    (StatusCode::OK, Json(st.run_cycle_once().await)).into_response()
+                },
+            ),
+        )
+        .layer(fdai_http_runtime::axum::extract::DefaultBodyLimit::max(64 * 1024))
+        .with_state(state)
+}
+
+async fn acquire_arm_token() -> Result<String, String> {
+    let adapter = KeylessAzureAdapter::try_new(None).map_err(String::from)?;
+    let imds_override = std::env::var("FDAI_AZURE_IMDS_ENDPOINT").ok();
+    adapter
+        .acquire_bearer_token(ARM_SCOPE, imds_override.as_deref())
+        .await
+}
+
+async fn arm_request_json(
+    method: Method,
+    url: &str,
+    token: &str,
+    body: Option<String>,
+) -> Result<Value, String> {
+    let https = HttpsConnectorBuilder::new()
+        .with_webpki_roots()
+        .https_only()
+        .enable_http1()
+        .build();
+    let client = Client::builder(TokioExecutor::new()).build::<_, Full<Bytes>>(https);
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(url)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::ACCEPT, "application/json");
+    let req_body = if let Some(b) = body {
+        builder = builder.header(header::CONTENT_TYPE, "application/json");
+        Full::new(Bytes::from(b))
+    } else {
+        Full::new(Bytes::new())
+    };
+    let req = builder.body(req_body).map_err(|e| format!("request build: {e}"))?;
+    let resp = tokio::time::timeout(Duration::from_secs(HTTP_TIMEOUT_SECS), client.request(req))
+        .await
+        .map_err(|_| String::from("arm request timeout"))?
+        .map_err(|e| format!("arm transport error: {e}"))?;
+    let status = resp.status().as_u16();
+    let limited = Limited::new(resp.into_body(), MAX_HTTP_BODY_BYTES);
+    let bytes = limited
+        .collect()
+        .await
+        .map_err(|e| format!("arm response read error: {e}"))?
+        .to_bytes();
+    if !(200..300).contains(&status) {
+        return Err(format!("arm http status {status}"));
+    }
+    serde_json::from_slice::<Value>(&bytes).map_err(|e| format!("arm json parse error: {e}"))
+}
+
+fn unconfigured_outcome(
+    source_id: &str,
+    domain: &str,
+    owner: &str,
+    now_iso: &str,
+    reason: &str,
+) -> DomainCollectorOutcome {
+    DomainCollectorOutcome {
+        source_id: source_id.to_string(),
+        domain: domain.to_string(),
+        owner_agent: owner.to_string(),
+        status: String::from("degraded"),
+        coverage: String::from("unavailable"),
+        freshness: String::from("unavailable"),
+        items_observed: 0,
+        degraded_items: 0,
+        duration_ms: 0,
+        observed_at: now_iso.to_string(),
+        error: Some(reason.to_string()),
+    }
+}
+
+const MAX_ARM_PAGES: usize = 10;
+
+#[derive(Clone, Debug)]
+struct ObservedCostRow {
+    subscription_id: String,
+    resource_arm_id: String,
+    service_name: String,
+    cost_usd: f64,
+}
+
+async fn arm_get_paginated_values(initial_url: &str, token: &str) -> Result<Vec<Value>, String> {
+    let mut items = Vec::new();
+    let mut next_url = Some(initial_url.to_string());
+    let mut pages = 0usize;
+    while let Some(url) = next_url {
+        if pages >= MAX_ARM_PAGES {
+            break;
+        }
+        pages += 1;
+        let val = arm_request_json(Method::GET, &url, token, None).await?;
+        if let Some(arr) = val.get("value").and_then(Value::as_array) {
+            items.extend(arr.iter().cloned());
+        }
+        next_url = crate::azure_log_observer_telemetry::extract_safe_arm_next_link(&val, ARM_BASE_URL);
+    }
+    Ok(items)
+}
+
+async fn probe_resource_health_multi(
+    subs: &[String],
+    token: Option<&str>,
+    now_iso: &str,
+) -> (DomainCollectorOutcome, Vec<(String, String, String)>) {
+    if subs.is_empty() {
+        return probe_resource_health(None, token, now_iso).await;
+    }
+    let (mut agg, mut degraded_list) = probe_resource_health(Some(&subs[0]), token, now_iso).await;
+    for sub in subs.iter().skip(1) {
+        let (next, mut more) = probe_resource_health(Some(sub), token, now_iso).await;
+        agg.items_observed = agg.items_observed.saturating_add(next.items_observed);
+        agg.degraded_items = agg.degraded_items.saturating_add(next.degraded_items);
+        agg.duration_ms = agg.duration_ms.saturating_add(next.duration_ms);
+        degraded_list.append(&mut more);
+    }
+    (agg, degraded_list)
+}
+
+async fn probe_service_health_multi(
+    subs: &[String],
+    token: Option<&str>,
+    now_iso: &str,
+) -> (DomainCollectorOutcome, Vec<(String, String, String)>) {
+    if subs.is_empty() {
+        return probe_service_health(None, token, now_iso).await;
+    }
+    let (mut agg, mut active_list) = probe_service_health(Some(&subs[0]), token, now_iso).await;
+    for sub in subs.iter().skip(1) {
+        let (next, mut more) = probe_service_health(Some(sub), token, now_iso).await;
+        agg.items_observed = agg.items_observed.saturating_add(next.items_observed);
+        agg.degraded_items = agg.degraded_items.saturating_add(next.degraded_items);
+        agg.duration_ms = agg.duration_ms.saturating_add(next.duration_ms);
+        active_list.append(&mut more);
+    }
+    (agg, active_list)
+}
+
+async fn probe_cost_management_multi(
+    subs: &[String],
+    token: Option<&str>,
+    now_iso: &str,
+) -> (DomainCollectorOutcome, Vec<ObservedCostRow>) {
+    if subs.is_empty() {
+        return probe_cost_management(None, token, now_iso).await;
+    }
+    let (mut agg, mut rows) = probe_cost_management(Some(&subs[0]), token, now_iso).await;
+    for sub in subs.iter().skip(1) {
+        let (next, mut more) = probe_cost_management(Some(sub), token, now_iso).await;
+        agg.items_observed = agg.items_observed.saturating_add(next.items_observed);
+        agg.duration_ms = agg.duration_ms.saturating_add(next.duration_ms);
+        rows.append(&mut more);
+    }
+    (agg, rows)
+}
+
+async fn probe_recovery_vaults_multi(
+    subs: &[String],
+    token: Option<&str>,
+    now_iso: &str,
+) -> DomainCollectorOutcome {
+    if subs.is_empty() {
+        return probe_recovery_vaults(None, token, now_iso).await;
+    }
+    let mut agg = probe_recovery_vaults(Some(&subs[0]), token, now_iso).await;
+    for sub in subs.iter().skip(1) {
+        let next = probe_recovery_vaults(Some(sub), token, now_iso).await;
+        agg.items_observed = agg.items_observed.saturating_add(next.items_observed);
+        agg.degraded_items = agg.degraded_items.saturating_add(next.degraded_items);
+        agg.duration_ms = agg.duration_ms.saturating_add(next.duration_ms);
+    }
+    agg
+}
+
+async fn probe_resource_health(
+    sub_id: Option<&str>,
+    token: Option<&str>,
+    now_iso: &str,
+) -> (DomainCollectorOutcome, Vec<(String, String, String)>) {
+    let (Some(sub), Some(tok)) = (sub_id, token) else {
+        return (
+            unconfigured_outcome("resource-health", "resource-health", "Heimdall", now_iso, "subscription_or_token_unavailable"),
+            Vec::new(),
+        );
+    };
+    let started = Instant::now();
+    let url = format!("{ARM_BASE_URL}/subscriptions/{sub}/providers/Microsoft.ResourceHealth/availabilityStatuses?api-version=2024-02-01");
+    match arm_get_paginated_values(&url, tok).await {
+        Ok(items) => {
+            let mut degraded_list = Vec::new();
+            for it in &items {
+                let st = it.pointer("/properties/availabilityState").and_then(Value::as_str).unwrap_or("");
+                if !st.eq_ignore_ascii_case("Available") && !st.is_empty() {
+                    let raw_id = it.get("id").and_then(Value::as_str).unwrap_or("");
+                    let target_arm = raw_id
+                        .split("/providers/Microsoft.ResourceHealth/availabilityStatuses")
+                        .next()
+                        .unwrap_or(raw_id)
+                        .to_string();
+                    if !target_arm.is_empty() {
+                        degraded_list.push((sub.to_string(), target_arm, st.to_string()));
+                    }
+                }
+            }
+            (
+                DomainCollectorOutcome {
+                    source_id: String::from("resource-health"),
+                    domain: String::from("resource-health"),
+                    owner_agent: String::from("Heimdall"),
+                    status: String::from("healthy"),
+                    coverage: String::from("ready"),
+                    freshness: String::from("fresh"),
+                    items_observed: items.len() as u64,
+                    degraded_items: degraded_list.len() as u64,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    observed_at: now_iso.to_string(),
+                    error: None,
+                },
+                degraded_list,
+            )
+        }
+        Err(err) => (
+            DomainCollectorOutcome {
+                duration_ms: started.elapsed().as_millis() as u64,
+                ..unconfigured_outcome("resource-health", "resource-health", "Heimdall", now_iso, &err)
+            },
+            Vec::new(),
+        ),
+    }
+}
+
+async fn probe_service_health(
+    sub_id: Option<&str>,
+    token: Option<&str>,
+    now_iso: &str,
+) -> (DomainCollectorOutcome, Vec<(String, String, String)>) {
+    let (Some(sub), Some(tok)) = (sub_id, token) else {
+        return (
+            unconfigured_outcome("service-health", "service-health", "Heimdall", now_iso, "subscription_or_token_unavailable"),
+            Vec::new(),
+        );
+    };
+    let started = Instant::now();
+    let url = format!("{ARM_BASE_URL}/subscriptions/{sub}/providers/Microsoft.ResourceHealth/events?api-version=2024-02-01");
+    match arm_get_paginated_values(&url, tok).await {
+        Ok(items) => {
+            let mut active_events = Vec::new();
+            for it in &items {
+                if it
+                    .pointer("/properties/status")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("Active"))
+                {
+                    let ev_id = it.get("name").or_else(|| it.get("id")).and_then(Value::as_str).unwrap_or("event").to_string();
+                    let title = it.pointer("/properties/title").and_then(Value::as_str).unwrap_or("Azure Service Health Event").to_string();
+                    active_events.push((sub.to_string(), ev_id, title));
+                }
+            }
+            (
+                DomainCollectorOutcome {
+                    source_id: String::from("service-health"),
+                    domain: String::from("service-health"),
+                    owner_agent: String::from("Heimdall"),
+                    status: String::from("healthy"),
+                    coverage: String::from("ready"),
+                    freshness: String::from("fresh"),
+                    items_observed: items.len() as u64,
+                    degraded_items: active_events.len() as u64,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    observed_at: now_iso.to_string(),
+                    error: None,
+                },
+                active_events,
+            )
+        }
+        Err(err) => (
+            DomainCollectorOutcome {
+                duration_ms: started.elapsed().as_millis() as u64,
+                ..unconfigured_outcome("service-health", "service-health", "Heimdall", now_iso, &err)
+            },
+            Vec::new(),
+        ),
+    }
+}
+
+async fn probe_cost_management(
+    sub_id: Option<&str>,
+    token: Option<&str>,
+    now_iso: &str,
+) -> (DomainCollectorOutcome, Vec<ObservedCostRow>) {
+    let (Some(sub), Some(tok)) = (sub_id, token) else {
+        return (
+            unconfigured_outcome("cost", "cost", "Njord", now_iso, "cost_management_reader_missing"),
+            Vec::new(),
+        );
+    };
+    let started = Instant::now();
+    let url = format!("{ARM_BASE_URL}/subscriptions/{sub}/providers/Microsoft.CostManagement/query?api-version=2023-11-01");
+    let body = json!({
+        "type": "ActualCost",
+        "timeframe": "MonthToDate",
+        "dataset": {
+            "granularity": "Daily",
+            "aggregation": { "totalCost": { "name": "Cost", "function": "Sum" } },
+            "grouping": [
+                { "type": "Dimension", "name": "ResourceId" },
+                { "type": "Dimension", "name": "ServiceName" }
+            ]
+        }
+    })
+    .to_string();
+    match arm_request_json(Method::POST, &url, tok, Some(body)).await {
+        Ok(val) => {
+            let rows_slice = val
+                .pointer("/properties/rows")
+                .and_then(Value::as_array)
+                .map_or(&[][..], Vec::as_slice);
+            let mut out = Vec::new();
+            let mut sub_total = 0.0_f64;
+            for r in rows_slice.iter().take(64) {
+                let Some(arr) = r.as_array() else { continue; };
+                let Some(cost) = arr.first().and_then(Value::as_f64).filter(|v| v.is_finite() && *v >= 0.0) else {
+                    continue;
+                };
+                sub_total += cost;
+                let rid = arr.get(2).and_then(Value::as_str).unwrap_or("").trim().to_string();
+                let svc = arr.get(3).and_then(Value::as_str).unwrap_or("Azure").trim().to_string();
+                if !rid.is_empty() {
+                    out.push(ObservedCostRow {
+                        subscription_id: sub.to_string(),
+                        resource_arm_id: rid,
+                        service_name: if svc.is_empty() { String::from("Azure") } else { svc },
+                        cost_usd: cost,
+                    });
+                }
+            }
+            if sub_total.is_finite() && sub_total > 0.0 {
+                out.push(ObservedCostRow {
+                    subscription_id: sub.to_string(),
+                    resource_arm_id: String::new(),
+                    service_name: String::from("SubscriptionTotal"),
+                    cost_usd: sub_total,
+                });
+            }
+            (
+                DomainCollectorOutcome {
+                    source_id: String::from("cost"),
+                    domain: String::from("cost"),
+                    owner_agent: String::from("Njord"),
+                    status: String::from("healthy"),
+                    coverage: String::from("ready"),
+                    freshness: String::from("fresh"),
+                    items_observed: rows_slice.len() as u64,
+                    degraded_items: 0,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    observed_at: now_iso.to_string(),
+                    error: None,
+                },
+                out,
+            )
+        }
+        Err(err) => (
+            DomainCollectorOutcome {
+                duration_ms: started.elapsed().as_millis() as u64,
+                ..unconfigured_outcome("cost", "cost", "Njord", now_iso, &err)
+            },
+            Vec::new(),
+        ),
+    }
+}
+
+async fn probe_recovery_vaults(
+    sub_id: Option<&str>,
+    token: Option<&str>,
+    now_iso: &str,
+) -> DomainCollectorOutcome {
+    let (Some(sub), Some(tok)) = (sub_id, token) else {
+        return unconfigured_outcome("recovery", "recovery", "Vidar", now_iso, "subscription_or_token_unavailable");
+    };
+    let started = Instant::now();
+    let url = format!("{ARM_BASE_URL}/subscriptions/{sub}/providers/Microsoft.RecoveryServices/vaults?api-version=2024-04-01");
+    match arm_get_paginated_values(&url, tok).await {
+        Ok(items) => {
+            let mut degraded = items
+                .iter()
+                .filter(|it| {
+                    it.pointer("/properties/provisioningState")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| !s.eq_ignore_ascii_case("Succeeded"))
+                })
+                .count() as u64;
+            // Also probe recent Failed Backup Jobs inside up to 8 vaults (vault provisioningState alone misses backup failures!)
+            let mut failed_backup_jobs = 0u64;
+            for vault in items.iter().take(8) {
+                if let Some(vid) = vault.get("id").and_then(Value::as_str).filter(|s| s.starts_with("/subscriptions/")) {
+                    let jobs_url = format!(
+                        "{ARM_BASE_URL}{vid}/backupJobs?api-version=2024-04-01&$filter=status%20eq%20'Failed'"
+                    );
+                    if let Ok(jobs_val) = arm_request_json(Method::GET, &jobs_url, tok, None).await {
+                        let cnt = jobs_val.get("value").and_then(Value::as_array).map_or(0, Vec::len) as u64;
+                        failed_backup_jobs = failed_backup_jobs.saturating_add(cnt);
+                    }
+                }
+            }
+            degraded = degraded.saturating_add(failed_backup_jobs);
+            let sub_scope = format!("scope-{}", &sha256_hex(sub.as_bytes())[..16]);
+            let backup_rid = format!("{sub_scope}/recovery/backup-jobs");
+            if failed_backup_jobs > 0 {
+                let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
+                    None,
+                    crate::operational_alert_dispatcher::OperationalAlertEvent {
+                        source: String::from("observation_campaign_collectors"),
+                        alert_kind: String::from("backup_job_failure"),
+                        severity: crate::operational_alert_dispatcher::AlertSeverity::High,
+                        subscription_id: sub_scope.clone(),
+                        resource_id: backup_rid,
+                        title: format!("Recovery Vault Backup Jobs Failed ({failed_backup_jobs})"),
+                        summary: format!("Detected {failed_backup_jobs} failed Azure Backup job(s) across {} vaults", items.len()),
+                        recommended_guard: Some(String::from("azure_backup_job_failure_alert")),
+                        evidence_digest: format!("backup-fail:{sub_scope}:{failed_backup_jobs}"),
+                        observed_at: now_iso.to_string(),
+                    },
+                )
+                .await;
+            } else {
+                let _ = crate::operational_alert_dispatcher::resolve_operational_alert(
+                    None,
+                    "observation_campaign_collectors",
+                    "backup_job_failure",
+                    &backup_rid,
+                )
+                .await;
+            }
+            DomainCollectorOutcome {
+                source_id: String::from("recovery"),
+                domain: String::from("recovery"),
+                owner_agent: String::from("Vidar"),
+                status: if failed_backup_jobs > 0 { String::from("degraded") } else { String::from("healthy") },
+                coverage: String::from("ready"),
+                freshness: String::from("fresh"),
+                items_observed: items.len() as u64,
+                degraded_items: degraded,
+                duration_ms: started.elapsed().as_millis() as u64,
+                observed_at: now_iso.to_string(),
+                error: None,
+            }
+        }
+        Err(err) => DomainCollectorOutcome {
+            duration_ms: started.elapsed().as_millis() as u64,
+            ..unconfigured_outcome("recovery", "recovery", "Vidar", now_iso, &err)
+        },
+    }
+}
+
+async fn probe_network_config_from_pg(dsn: &str, now_iso: &str) -> DomainCollectorOutcome {
+    let started = Instant::now();
+    let Ok(cfg) = PgConnectionConfig::from_dsn(dsn) else {
+        return unconfigured_outcome("network-config", "network-config", "Heimdall", now_iso, "pg_unconfigured");
+    };
+    let sql = "SELECT count(*), \
+                      count(*) FILTER (WHERE updated_at >= NOW() - INTERVAL '6 hours' \
+                        AND (properties->'properties' ? 'securityRules' OR properties->'properties' ? 'routes' OR properties->'properties' ? 'addressSpace' OR properties->'properties' ? 'subnets')), \
+                      count(*) FILTER (WHERE properties->>'type' = 'network.subnet' \
+                        AND NOT EXISTS (SELECT 1 FROM ontology_link l WHERE (l.from_id = ontology_resource.id OR l.to_id = ontology_resource.id) AND l.link_type = 'attached_to')), \
+                      count(*) FILTER (WHERE properties->>'type' = 'network.nsg' \
+                        AND EXISTS ( \
+                            SELECT 1 FROM jsonb_array_elements(COALESCE(properties->'properties'->'securityRules', '[]'::jsonb)) sr \
+                            WHERE LOWER(COALESCE(sr->'properties'->>'access', '')) = 'allow' \
+                              AND LOWER(COALESCE(sr->'properties'->>'direction', '')) = 'inbound' \
+                              AND COALESCE(sr->'properties'->>'sourceAddressPrefix', '') IN ('*', '0.0.0.0/0', 'Internet') \
+                              AND COALESCE(sr->'properties'->>'destinationPortRange', '') IN ('*', '22', '3389', '5432', '1433', '6379') \
+                        )) \
+               FROM ontology_resource \
+               WHERE object_type = 'Resource' AND properties->>'type' LIKE 'network.%'";
+    match PgWireClient::query_once(&cfg, sql).await {
+        Ok(qr) => {
+            let total = qr.rows.first().and_then(|r| r.first()).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+            let measured = qr.rows.first().and_then(|r| r.get(1)).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+            let unprot_subnets = qr.rows.first().and_then(|r| r.get(2)).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+            let risky_nsgs = qr.rows.first().and_then(|r| r.get(3)).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+            let unprot = unprot_subnets.saturating_add(risky_nsgs);
+            if risky_nsgs > 0 {
+                let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
+                    None,
+                    crate::operational_alert_dispatcher::OperationalAlertEvent {
+                        source: String::from("observation_campaign_collectors"),
+                        alert_kind: String::from("nsg_risky_port"),
+                        severity: crate::operational_alert_dispatcher::AlertSeverity::High,
+                        subscription_id: String::from("scope-network"),
+                        resource_id: String::from("scope-network/nsg-risky-inbound"),
+                        title: format!("Risky Inbound NSG Rules Open to Internet ({risky_nsgs} NSG)"),
+                        summary: format!("Detected {risky_nsgs} NSG(s) allowing inbound */0.0.0.0/0/Internet to sensitive ports (22/3389/5432/1433/6379/*)"),
+                        recommended_guard: Some(String::from("zero_trust_nsg_guard")),
+                        evidence_digest: format!("nsg-risky:{risky_nsgs}"),
+                        observed_at: now_iso.to_string(),
+                    },
+                )
+                .await;
+            } else if measured > 0 {
+                let _ = crate::operational_alert_dispatcher::resolve_operational_alert(
+                    None,
+                    "observation_campaign_collectors",
+                    "nsg_risky_port",
+                    "scope-network/nsg-risky-inbound",
+                )
+                .await;
+            }
+            if measured == 0 {
+                return DomainCollectorOutcome {
+                    source_id: String::from("network-config"),
+                    domain: String::from("network-config"),
+                    owner_agent: String::from("Heimdall"),
+                    status: String::from("unmeasured"),
+                    coverage: String::from("unmeasured"),
+                    freshness: String::from("unavailable"),
+                    items_observed: total,
+                    degraded_items: unprot,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    observed_at: String::new(),
+                    error: Some(String::from("network_config_rules_or_routes_unmeasured")),
+                };
+            }
+            DomainCollectorOutcome {
+                source_id: String::from("network-config"),
+                domain: String::from("network-config"),
+                owner_agent: String::from("Heimdall"),
+                status: if measured == total { String::from("healthy") } else { String::from("partial") },
+                coverage: if measured == total { String::from("ready") } else { String::from("partial") },
+                freshness: String::from("fresh"),
+                items_observed: measured,
+                degraded_items: unprot,
+                duration_ms: started.elapsed().as_millis() as u64,
+                observed_at: now_iso.to_string(),
+                error: None,
+            }
+        }
+        Err(err) => DomainCollectorOutcome {
+            duration_ms: started.elapsed().as_millis() as u64,
+            ..unconfigured_outcome("network-config", "network-config", "Heimdall", now_iso, &err)
+        },
+    }
+}
+
+async fn probe_guest_logs_from_pg(dsn: &str, now_iso: &str) -> DomainCollectorOutcome {
+    let started = Instant::now();
+    let Ok(cfg) = PgConnectionConfig::from_dsn(dsn) else {
+        return unconfigured_outcome("guest-logs", "guest-logs", "Heimdall", now_iso, "pg_unconfigured");
+    };
+    let sql = "SELECT count(*), \
+                      count(*) FILTER (WHERE status_tag IN ('warning', 'error', 'critical') OR value > 0.05) \
+               FROM azure_telemetry_series \
+               WHERE valid_at >= NOW() - INTERVAL '2 hours' \
+                 AND (metric_or_change_concept ILIKE '%syslog%' \
+                      OR metric_or_change_concept ILIKE '%heartbeat%' \
+                      OR metric_or_change_concept ILIKE '%guest%' \
+                      OR metric_or_change_concept ILIKE '%event%')";
+    match PgWireClient::query_once(&cfg, sql).await {
+        Ok(qr) => {
+            let observed_pts = qr.rows.first().and_then(|r| r.first()).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+            let degraded = qr.rows.first().and_then(|r| r.get(1)).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+            if observed_pts == 0 {
+                return DomainCollectorOutcome {
+                    source_id: String::from("guest-logs"),
+                    domain: String::from("guest-logs"),
+                    owner_agent: String::from("Heimdall"),
+                    status: String::from("unmeasured"),
+                    coverage: String::from("unmeasured"),
+                    freshness: String::from("unavailable"),
+                    items_observed: 0,
+                    degraded_items: 0,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    observed_at: String::new(),
+                    error: Some(String::from("guest_os_logs_unobserved_no_ama_or_syslog_rows")),
+                };
+            }
+            DomainCollectorOutcome {
+                source_id: String::from("guest-logs"),
+                domain: String::from("guest-logs"),
+                owner_agent: String::from("Heimdall"),
+                status: String::from("healthy"),
+                coverage: String::from("ready"),
+                freshness: String::from("fresh"),
+                items_observed: observed_pts,
+                degraded_items: degraded,
+                duration_ms: started.elapsed().as_millis() as u64,
+                observed_at: now_iso.to_string(),
+                error: None,
+            }
+        }
+        Err(err) => DomainCollectorOutcome {
+            duration_ms: started.elapsed().as_millis() as u64,
+            ..unconfigured_outcome("guest-logs", "guest-logs", "Heimdall", now_iso, &err)
+        },
+    }
+}
+
+async fn upsert_kv(client: &mut PgWireClient, key: &str, val: &Value) -> Result<(), String> {
+    let k = pg_quote_literal(key);
+    let v = pg_quote_literal(&val.to_string());
+    client
+        .simple_query(&format!(
+            "INSERT INTO state_kv (key, value, updated_at) VALUES ({k}, {v}::jsonb, NOW()) \
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()"
+        ))
+        .await
+        .map(|_| ())
+}
+
+/// Builds a schema-exact transactional insert for `vertical_package_activation` ->
+/// `cost_collection_cursor` -> `cost_observation` satisfying all `0023_core_cost_governance_runtime`
+/// CHECK constraints (`^costobs:[0-9a-f]{64}$`, `^sha256:[0-9a-f]{64}$`, time ordering, append-only).
+#[must_use]
+pub fn build_cost_observation_insert_sql(
+    scope_id: &str,
+    neutral_resource_id: &str,
+    service_name: &str,
+    amount_usd: f64,
+    observed_at_iso: &str,
+) -> String {
+    let day_slice = observed_at_iso.get(..10).unwrap_or("daily");
+    let obs_hash = sha256_hex(format!("{scope_id}|{neutral_resource_id}|{service_name}|{day_slice}").as_bytes());
+    let obs_id = format!("costobs:{obs_hash}");
+    let ev_digest = format!(
+        "sha256:{}",
+        sha256_hex(format!("{obs_id}|{:.6}|{observed_at_iso}", amount_usd.max(0.0)).as_bytes())
+    );
+    let rel_digest = format!("sha256:{}", sha256_hex(b"fdai_cost_governance:live-collector-v1"));
+    let scope_q = pg_quote_literal(scope_id);
+    let svc_q = pg_quote_literal(&service_name.chars().take(250).collect::<String>());
+    let oid_q = pg_quote_literal(&obs_id);
+    let uri_q = pg_quote_literal(&format!("azure://cost-management/{}", neutral_resource_id.chars().take(1800).collect::<String>()));
+    let ev_q = pg_quote_literal(&ev_digest);
+    let rel_q = pg_quote_literal(&rel_digest);
+    let ts_q = pg_quote_literal(observed_at_iso);
+    format!(
+        "INSERT INTO vertical_package_activation ( \
+             package_id, vertical_id, available, enabled, previously_enabled, availability_reasons, \
+             package_version, image_digest, asset_manifest_digest, semantic_profile_digest, revision, \
+             effective_at, ontology_release_id, ontology_release_digest, source_authority, updated_at \
+         ) VALUES ( \
+             'fdai_cost_governance', 'cost_governance', TRUE, TRUE, TRUE, '[]'::jsonb, \
+             '1.0.0', {rel_q}, {rel_q}, {rel_q}, 1, \
+             LEAST({ts_q}::timestamptz, NOW()), 'ontology-live-v1', {rel_q}, 'fdai.delivery.observation_campaign_collectors', NOW() \
+         ) ON CONFLICT (package_id) DO NOTHING; \
+         INSERT INTO cost_collection_cursor ( \
+             package_id, scope_id, revision, analysis_revision, coverage_through_at, retention_floor_at, updated_at \
+         ) VALUES ( \
+             'fdai_cost_governance', {scope_q}, 1, 0, LEAST({ts_q}::timestamptz, NOW()), LEAST({ts_q}::timestamptz, NOW()) - INTERVAL '30 days', NOW() \
+         ) ON CONFLICT (package_id, scope_id) DO UPDATE SET \
+             revision = cost_collection_cursor.revision + 1, \
+             coverage_through_at = GREATEST(cost_collection_cursor.coverage_through_at, LEAST({ts_q}::timestamptz, NOW())), \
+             updated_at = NOW(); \
+         INSERT INTO cost_observation ( \
+             observation_id, package_id, scope_id, service_id, amount, currency, \
+             event_start_at, event_end_at, observed_at, recorded_at, \
+             source_authority, source_uri, completeness, \
+             ontology_release_id, ontology_release_digest, evidence_digest, retention_until \
+         ) VALUES ( \
+             {oid_q}, 'fdai_cost_governance', {scope_q}, {svc_q}, {:.6}, 'USD', \
+             LEAST({ts_q}::timestamptz, NOW()) - INTERVAL '24 hours', \
+             LEAST({ts_q}::timestamptz, NOW()), \
+             LEAST({ts_q}::timestamptz, NOW()), \
+             NOW(), \
+             'fdai.delivery.observation_campaign_collectors', {uri_q}, 1.0000, \
+             'ontology-live-v1', {rel_q}, {ev_q}, NOW() + INTERVAL '90 days' \
+         ) ON CONFLICT (observation_id) DO NOTHING;",
+        amount_usd.max(0.0)
+    )
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let d = digest(&SHA256, bytes);
+    let mut out = String::with_capacity(64);
+    for b in d.as_ref() {
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unconfigured_collector_never_fabricates_healthy_status() {
+        let oc = unconfigured_outcome(
+            "cost",
+            "cost",
+            "Njord",
+            "2026-12-09T00:00:00Z",
+            "cost_management_reader_missing",
+        );
+        assert_eq!(oc.status, "degraded");
+        assert_eq!(oc.freshness, "unavailable");
+        assert!(!oc.observed_at.is_empty());
+    }
+
+    #[test]
+    fn extended_collectors_snapshot_enforces_zero_execution_authority() {
+        let st = ObservationCampaignCollectorsState::from_env();
+        let snap = st.snapshot.try_read().unwrap();
+        assert!(!snap.execution_authority);
+    }
+
+    #[test]
+    fn cost_observation_sql_satisfies_fk_regex_and_append_only_constraints() {
+        let sql = build_cost_observation_insert_sql(
+            "scope-0123456789abcdef",
+            "scope-0123456789abcdef/resource-group/rg-app/vm-1",
+            "Virtual Machines",
+            12.345,
+            "2026-12-09T01:00:00Z",
+        );
+        assert!(sql.contains("INSERT INTO vertical_package_activation"));
+        assert!(sql.contains("INSERT INTO cost_collection_cursor"));
+        assert!(sql.contains("INSERT INTO cost_observation"));
+        assert!(sql.contains("'costobs:"));
+        assert!(sql.contains("'sha256:"));
+        assert!(sql.contains("ON CONFLICT (observation_id) DO NOTHING"));
+    }
+}

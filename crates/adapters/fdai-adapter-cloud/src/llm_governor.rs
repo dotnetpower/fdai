@@ -650,6 +650,37 @@ pub fn current_workload_scope() -> Option<CallerWorkloadScope> {
     CALLER_WORKLOAD_SCOPE.try_with(Clone::clone).ok()
 }
 
+tokio::task_local! {
+    static REASONING_EFFORT_OVERRIDE: Option<&'static str>;
+}
+
+/// Normalizes an optional OpenAI/Azure reasoning effort label into a canonical static token.
+#[must_use]
+pub fn normalize_reasoning_effort(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "minimal" => Some("minimal"),
+        "low" => Some("low"),
+        "medium" => Some("medium"),
+        "high" => Some("high"),
+        "xhigh" => Some("xhigh"),
+        _ => None,
+    }
+}
+
+/// Runs an async block under an explicit per-request `reasoning_effort` override so callers can
+/// route fast probes at `medium` and escalate deep code/mitigation rounds to `high`.
+pub async fn with_reasoning_effort_override<F, T>(effort: Option<&'static str>, fut: F) -> T
+where
+    F: std::future::Future<Output = T>,
+{
+    REASONING_EFFORT_OVERRIDE.scope(effort, fut).await
+}
+
+#[must_use]
+pub fn current_reasoning_effort_override() -> Option<&'static str> {
+    REASONING_EFFORT_OVERRIDE.try_with(|v| *v).ok().flatten()
+}
+
 #[must_use]
 pub fn global_llm_governor() -> &'static Arc<GlobalLlmGovernor> {
     GLOBAL_LLM_GOVERNOR.get_or_init(|| Arc::new(GlobalLlmGovernor::from_env()))
@@ -717,6 +748,157 @@ pub fn feed_sse_lines_to_degenerate_detector(
         }
     }
     false
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct LiveSseAccumulated {
+    pub text: String,
+    pub model: Option<String>,
+    pub prompt_tokens: Option<u64>,
+    pub completion_tokens: Option<u64>,
+    pub cached_tokens: Option<u64>,
+    pub reasoning_tokens: Option<u64>,
+    pub total_tokens: Option<u64>,
+    pub aborted_degenerate: bool,
+}
+
+fn process_live_sse_line(
+    line: &str,
+    acc: &mut LiveSseAccumulated,
+    detector: &mut DegenerateStreamDetector,
+    extract_cached_fn: fn(&serde_json::Value) -> Option<u64>,
+    delta_tx: Option<&tokio::sync::mpsc::UnboundedSender<String>>,
+) -> bool {
+    let trimmed = line.trim();
+    let Some(data) = trimmed.strip_prefix("data:") else {
+        return false;
+    };
+    let d = data.trim();
+    if d.is_empty() || d == "[DONE]" {
+        return false;
+    }
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(d) else {
+        return false;
+    };
+    if acc.model.is_none() {
+        if let Some(m) = v
+            .get("model")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            acc.model = Some(m.to_string());
+        }
+    }
+    if v.get("usage").is_some() {
+        if let Some(pt) = v.pointer("/usage/prompt_tokens").and_then(serde_json::Value::as_u64) {
+            acc.prompt_tokens = Some(pt);
+        }
+        if let Some(ct) = v.pointer("/usage/completion_tokens").and_then(serde_json::Value::as_u64) {
+            acc.completion_tokens = Some(ct);
+        }
+        if let Some(rt) = v
+            .pointer("/usage/completion_tokens_details/reasoning_tokens")
+            .and_then(serde_json::Value::as_u64)
+        {
+            acc.reasoning_tokens = Some(rt);
+        }
+        if let Some(cached) = extract_cached_fn(&v) {
+            acc.cached_tokens = Some(cached);
+        }
+        if let Some(tt) = v.pointer("/usage/total_tokens").and_then(serde_json::Value::as_u64) {
+            acc.total_tokens = Some(tt);
+        }
+    }
+    if let Some(delta) = v
+        .pointer("/choices/0/delta/content")
+        .and_then(serde_json::Value::as_str)
+    {
+        if !delta.is_empty() {
+            if detector.push_and_check(delta) {
+                global_llm_governor().record_degenerate_stream_abort();
+                acc.aborted_degenerate = true;
+                return true;
+            }
+            acc.text.push_str(delta);
+            if let Some(tx) = delta_tx {
+                let _ = tx.send(delta.to_string());
+            }
+        }
+    }
+    false
+}
+
+pub async fn read_sse_stream_live(
+    mut body: hyper::body::Incoming,
+    max_bytes: usize,
+    extract_cached_fn: fn(&serde_json::Value) -> Option<u64>,
+    delta_tx: Option<&tokio::sync::mpsc::UnboundedSender<String>>,
+) -> Result<LiveSseAccumulated, String> {
+    let mut acc = LiveSseAccumulated::default();
+    let mut byte_buf: Vec<u8> = Vec::with_capacity(2048);
+    let mut raw_fallback: Vec<u8> = Vec::new();
+    let mut total_bytes: usize = 0;
+    let mut detector = DegenerateStreamDetector::new();
+    while let Some(frame_res) = body.frame().await {
+        let frame = frame_res.map_err(|e| format!("Azure OpenAI stream error: {e}"))?;
+        if let Some(chunk) = frame.data_ref() {
+            total_bytes = total_bytes.saturating_add(chunk.len());
+            if total_bytes > max_bytes {
+                return Err(String::from("Azure OpenAI response body exceeded 4 MiB cap"));
+            }
+            byte_buf.extend_from_slice(chunk);
+            if acc.text.is_empty() && raw_fallback.len() < 65_536 {
+                let remain = 65_536usize.saturating_sub(raw_fallback.len());
+                raw_fallback.extend_from_slice(&chunk[..chunk.len().min(remain)]);
+            }
+            while let Some(nl) = byte_buf.iter().position(|&b| b == b'\n') {
+                let line_bytes: Vec<u8> = byte_buf.drain(..=nl).collect();
+                let line = String::from_utf8_lossy(&line_bytes);
+                if process_live_sse_line(&line, &mut acc, &mut detector, extract_cached_fn, delta_tx) {
+                    return Ok(acc);
+                }
+            }
+        }
+    }
+    if !byte_buf.is_empty() {
+        let line = String::from_utf8_lossy(&byte_buf);
+        let _ = process_live_sse_line(&line, &mut acc, &mut detector, extract_cached_fn, delta_tx);
+    }
+    if acc.text.is_empty() && !raw_fallback.is_empty() {
+        let raw_str = String::from_utf8_lossy(&raw_fallback);
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw_str.trim()) {
+            if let Some(msg) = v.pointer("/choices/0/message/content").and_then(serde_json::Value::as_str) {
+                if !msg.is_empty() {
+                    acc.text.push_str(msg);
+                    if let Some(tx) = delta_tx {
+                        let _ = tx.send(msg.to_string());
+                    }
+                }
+            }
+            if acc.model.is_none() {
+                acc.model = v.get("model").and_then(serde_json::Value::as_str).map(String::from);
+            }
+            if acc.prompt_tokens.is_none() {
+                acc.prompt_tokens = v.pointer("/usage/prompt_tokens").and_then(serde_json::Value::as_u64);
+            }
+            if acc.completion_tokens.is_none() {
+                acc.completion_tokens = v.pointer("/usage/completion_tokens").and_then(serde_json::Value::as_u64);
+            }
+            if acc.reasoning_tokens.is_none() {
+                acc.reasoning_tokens = v
+                    .pointer("/usage/completion_tokens_details/reasoning_tokens")
+                    .and_then(serde_json::Value::as_u64);
+            }
+            if acc.cached_tokens.is_none() {
+                acc.cached_tokens = extract_cached_fn(&v);
+            }
+            if acc.total_tokens.is_none() {
+                acc.total_tokens = v.pointer("/usage/total_tokens").and_then(serde_json::Value::as_u64);
+            }
+        }
+    }
+    Ok(acc)
 }
 
 pub async fn read_sse_body_with_midstream_guard(

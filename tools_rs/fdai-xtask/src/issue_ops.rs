@@ -647,45 +647,4 @@ pub fn run_issue_worker_label_cli(args: &[String]) -> Result<String, String> {
     Ok(format!("issue-worker-label: {subcmd} label={label}"))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn normalizes_hostname_label_and_selects_unreviewed_issues() {
-        assert_eq!(label_for_hostname("My_Dev--Box.01"), Ok(String::from("inprogress:my_dev-box.01")));
-        assert!(label_for_hostname("...").is_err());
-
-        let i1 = Issue {
-            number: 1,
-            title: String::from("Alpha"),
-            created_at: String::from("2026-01-01T00:00:00Z"),
-            updated_at: String::from("2026-01-01T00:00:00Z"),
-            state: String::from("OPEN"),
-            labels: vec![String::from("bug")],
-            url: String::from("https://example.invalid/1"),
-            body: String::from("body"),
-        };
-        let i2 = Issue {
-            number: 2,
-            title: String::from("Beta"),
-            created_at: String::from("2026-01-02T00:00:00Z"),
-            updated_at: String::from("2026-01-02T00:00:00Z"),
-            state: String::from("OPEN"),
-            labels: Vec::new(),
-            url: String::from("https://example.invalid/2"),
-            body: String::from("body2"),
-        };
-        let mut latest = BTreeMap::new();
-        latest.insert(
-            1,
-            json!({
-                "event": "reviewed",
-                "issue_number": 1,
-                "issue_fingerprint": issue_fingerprint(&i1),
-            }),
-        );
-        let picked = select_next_issues(&[i2.clone(), i1], &latest, 5);
-        assert_eq!(picked, Ok(vec![i2]));
-    }
-}

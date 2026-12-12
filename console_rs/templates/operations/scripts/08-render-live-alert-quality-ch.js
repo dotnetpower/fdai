@@ -3,8 +3,8 @@
       const descEl = document.getElementById("aqChartDesc");
       const hostEl = document.getElementById("aqChartHost");
       if (!hostEl) return;
-      if (titleEl) titleEl.textContent = "규칙별 실측 알림 전달 · 에피소드 현황 (PostgreSQL)";
-      if (descEl) descEl.textContent = "PostgreSQL 알림 품질 평가 리포트의 실측 전달 건수·에피소드 수 기준입니다. 일별 7일 시계열 미수집 구간은 임의 생성하지 않습니다.";
+      if (titleEl) titleEl.textContent = "규칙별 알림 전달 · 발생 현황";
+      if (descEl) descEl.textContent = "실제 알림 품질 평가 리포트의 전달 건수·발생 건수 기준입니다. 미수집 시계열 구간은 임의 생성하지 않습니다.";
 
       const bars = [];
       (reports || []).slice(0, 3).forEach((rep) => {
@@ -37,7 +37,7 @@
       if (!bars.length) {
         const msg = (analyzerFindings || []).length
           ? `평가 리포트 시계열은 미수집 상태입니다 (활성 분석기 신호 ${analyzerFindings.length}건은 하단 표 참조).`
-          : "수집된 알림 품질 평가 리포트가 없습니다 (미측정 · 0 대체 금지).";
+          : "수집된 알림 품질 평가 리포트가 없습니다 (미측정).";
         hostEl.replaceChildren(mkEmptyBox("실측 알림 품질 그래프 데이터 없음", msg));
         return;
       }
@@ -87,18 +87,20 @@
               ruleLabelKo,
               `알림 품질 실측 · 전달 ${b.deliveries}건 / 에피소드 ${b.episodes}건`,
               [
-                ["규칙 이름", ruleLabelKo],
-                ["관측 전달 건수", `${b.deliveries}건`],
-                ["원천 에피소드", `${b.episodes}건`],
+                ["관측 전달 / 에피소드", `${b.deliveries}건 / ${b.episodes}건`],
                 ["규칙 보호 여부", b.protected ? "보호 규칙 (운영 필수)" : "조정 검토 가능"],
-                ["판정 사유", reasonKo],
+                ["노이즈 원인", reasonKo],
               ],
-              `${ruleLabelKo} 규칙에서 총 ${b.episodes}건의 원천 에피소드 중 ${b.deliveries}건의 알림이 전달되었습니다(사유: ${reasonKo}). 우측 '알림 개선 초안 만들기' 폼에서 사전 검증 모드 기준으로 임계치·억제 규칙을 안전하게 검토할 수 있습니다.`,
+              `${ruleLabelKo} 규칙에서 총 ${b.episodes}건의 원천 에피소드 중 ${b.deliveries}건의 알림이 전달되었습니다(원인: ${reasonKo}). 우측 초안 폼에서 임계치·억제 규칙을 검토할 수 있습니다.`,
               {
                 itemId: b.fullRule,
                 badgeText: b.protected ? "보호 규칙" : "알림 품질",
                 badgeTone: b.protected ? "live" : "sre",
-                techFacts: [["원본 규칙 키", b.fullRule]],
+                techFacts: [],
+                footerLinks: [
+                  { label: "운영 규칙 상세 보기 →", href: buildPanelItemUrl("rules", b.fullRule) },
+                  { label: "관련 운영 이력 검색 →", href: buildAuditSearchUrl(b.fullRule) },
+                ],
                 focusContext: { source_domain: "operations", source_panel: "alert-quality", entity_id: b.fullRule, display_title: ruleLabelKo },
               }
             );
@@ -236,6 +238,8 @@
       }
 
       const aqAckBadge = document.getElementById("aqAckBadge");
+      const opAlerts = Array.isArray(d?.operational_alerts) ? d.operational_alerts : [];
+      const ackSummary = d?.ack_summary && typeof d.ack_summary === "object" ? d.ack_summary : null;
       let ackSummaryTxt = "확인 응답률 미측정";
       if (aqAckBadge) {
         const assess = reports[0]?.payload?.assessment;
@@ -249,17 +253,105 @@
             domEl("span", { className: "cs-dot" }),
             document.createTextNode(`확인 응답률 ${pct}% (${ack} / ${conf}건 · 실측)`)
           );
+        } else if (ackSummary && Number(ackSummary.total) > 0) {
+          const handled = Number(ackSummary.handled || 0);
+          const total = Number(ackSummary.total || 0);
+          const pct = ((handled / total) * 100).toFixed(1);
+          ackSummaryTxt = `운영 알림 확인·해결률 ${pct}% (${handled}/${total}건)`;
+          aqAckBadge.className = `cs-badge tone-${Number(pct) >= 50 ? "live" : "sre"}`;
+          aqAckBadge.replaceChildren(
+            domEl("span", { className: "cs-dot" }),
+            document.createTextNode(`확인·해결률 ${pct}% (확인 ${ackSummary.acknowledged || 0} · 해결 ${ackSummary.resolved || 0} / ${total}건)`)
+          );
         } else {
           aqAckBadge.className = "cs-badge tone-neutral";
           aqAckBadge.replaceChildren(
             domEl("span", { className: "cs-dot" }),
-            document.createTextNode("확인 응답률: 미측정 (0 대체 금지)")
+            document.createTextNode("확인 응답률: 미측정")
           );
         }
       }
       const aqGuideDesc = document.getElementById("aqGuideDesc");
       if (aqGuideDesc) {
         aqGuideDesc.textContent = `${ackSummaryTxt} · 반복 소음 알림 규칙을 선택해 안전한 개선 초안을 만들 수 있습니다.`;
+      }
+
+      const liveTbody = document.getElementById("aqLiveAlertsTableBody");
+      const liveBadge = document.getElementById("aqLiveAlertsCountBadge");
+      if (liveBadge) {
+        const openCnt = ackSummary ? Number(ackSummary.open || 0) : opAlerts.filter((a) => (a.state || "open") === "open").length;
+        const ackCnt = ackSummary ? Number(ackSummary.acknowledged || 0) : opAlerts.filter((a) => a.state === "acknowledged").length;
+        liveBadge.className = `cs-badge tone-${openCnt > 0 ? "sre" : "live"}`;
+        liveBadge.replaceChildren(
+          domEl("span", { className: "cs-dot" }),
+          document.createTextNode(`열림 ${openCnt}건 · 확인 ${ackCnt}건 (총 ${opAlerts.length}건)`)
+        );
+      }
+      if (liveTbody) {
+        if (!opAlerts.length) {
+          liveTbody.replaceChildren(
+            domEl("tr", null, domEl("td", { attrs: { colspan: "5" }, style: "text-align:center;padding:16px;color:var(--cs-text-soft)", text: "수집된 실시간 운영 알림이 없습니다 (0건)." }))
+          );
+        } else {
+          const lfrag = document.createDocumentFragment();
+          opAlerts.slice(0, 25).forEach((al) => {
+            const aid = String(al.alert_id || "");
+            const st = String(al.state || "open").toLowerCase();
+            const sev = String(al.severity || "high").toLowerCase();
+            const stTone = st === "resolved" ? "live" : st === "acknowledged" ? "neutral" : "sre";
+            const stLabel = st === "resolved" ? "해결됨" : st === "acknowledged" ? "확인됨 (Ack)" : "열림";
+            const sevTone = sev === "critical" || sev === "high" ? "sre" : "neutral";
+            const actionCell = st === "open"
+              ? domEl("button", {
+                  type: "button",
+                  className: "cs-btn cs-btn-sm",
+                  attrs: { "data-aq-ack-id": aid },
+                  text: "확인 (Ack)",
+                  on: {
+                    click: async (ev) => {
+                      const btn = ev.currentTarget;
+                      if (!btn || btn.disabled) return;
+                      btn.disabled = true;
+                      btn.textContent = "처리 중...";
+                      try {
+                        const resp = await fetch("/api/v4/operations/observability-closed-loop/ack", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json", Accept: "application/json" },
+                          body: JSON.stringify({ alert_id: aid }),
+                        });
+                        const body = await resp.json().catch(() => ({}));
+                        if (resp.ok && body.acknowledged) {
+                          showToast(`알림 ${aid} 확인(Ack) 완료`);
+                          const refreshed = await fetch("/api/v4/operations/alert-quality", { cache: "no-store" }).then((r) => r.json()).catch(() => null);
+                          if (refreshed?.data) hydrateAlertQualityPanel(refreshed.data);
+                        } else {
+                          btn.disabled = false;
+                          btn.textContent = "확인 (Ack)";
+                          showToast(`알림 확인 실패: ${body.status || resp.status}`);
+                        }
+                      } catch (_err) {
+                        btn.disabled = false;
+                        btn.textContent = "확인 (Ack)";
+                        showToast("알림 확인 요청 중 네트워크 오류가 발생했습니다.");
+                      }
+                    },
+                  },
+                })
+              : domEl("span", { style: "color:var(--cs-text-soft);font-size:12px", text: al.acknowledged_by ? `처리: ${al.acknowledged_by}` : stLabel });
+            lfrag.appendChild(
+              domEl(
+                "tr",
+                { attrs: { "data-alert-id": aid } },
+                domEl("td", null, domEl("span", { className: `cs-badge tone-${sevTone}` }, domEl("span", { className: "cs-dot" }), document.createTextNode(hSev(sev)))),
+                domEl("td", { className: "cell-strong", text: String(al.title || al.observation || aid).slice(0, 120) }),
+                domEl("td", { text: `${al.category || "-"} · ${al.source || "-"}` }),
+                domEl("td", null, domEl("span", { className: `cs-badge tone-${stTone}` }, domEl("span", { className: "cs-dot" }), document.createTextNode(stLabel))),
+                domEl("td", null, actionCell)
+              )
+            );
+          });
+          liveTbody.replaceChildren(lfrag);
+        }
       }
 
       renderLiveAlertQualityChart(reports, analyzerFindings);
@@ -386,11 +478,9 @@
       const frag = document.createDocumentFragment();
       deduped.forEach((r) => {
         const techFacts = [
-          ["원본 규칙 키", r.rule],
-          ["제안 프리셋", r.pick],
-        ];
-        if (r.rawResourceRef) techFacts.push(["원본 리소스 참조", r.rawResourceRef]);
-        if (r.rawObservation) techFacts.push(["원본 관측 문구", r.rawObservation]);
+          ["규칙 ID", r.rule],
+          r.rawResourceRef ? ["대상 리소스 ID", r.rawResourceRef] : null,
+        ].filter(Boolean).slice(0, 2);
         frag.appendChild(
           domEl(
             "tr",
@@ -406,12 +496,11 @@
                     ruleKo,
                     `알림 품질 진단 · ${r.count}`,
                     [
-                      ["규칙 이름", ruleKo],
                       ["원인 분류", r.reason],
                       ["관측 / 억제 현황", r.count],
                       ["권장 조정", r.rec],
                     ],
-                    `${ruleKo} 규칙의 알림 품질 진단 결과입니다. 우측 '알림 개선 초안 만들기' 폼에 반영해 감시 전용 (Shadow) 초안을 검토할 수 있습니다.`,
+                    `${ruleKo} 규칙의 알림 품질 진단 결과입니다. 우측 초안 폼에 반영해 관찰 모드 기준으로 임계치·억제 조정을 검토할 수 있습니다.`,
                     {
                       itemId: r.rule,
                       badgeText: "알림 품질",
@@ -434,7 +523,7 @@
             },
             domEl("td", { className: "cell-strong", text: hRule(r.rule) }),
             domEl("td", { text: r.reason }),
-            domEl("td", { className: "ops-mono", text: r.count }),
+            domEl("td", { text: r.count }),
             domEl("td", { text: r.rec }),
             domEl("td", null, domEl("button", { type: "button", className: "cs-btn cs-btn-sm", style: "white-space:nowrap", text: "제안에 반영", attrs: { "data-aq-pick": r.pick, "data-no-float-open": "true" } }))
           )
@@ -446,12 +535,21 @@
       if (sel) {
         const uniqueRuleOpts = [];
         const seenRuleVals = new Set();
+        const labelCounts = new Map();
         allMatched.forEach((r) => {
           if (seenRuleVals.has(r.rule)) return;
           seenRuleVals.add(r.rule);
-          uniqueRuleOpts.push({ value: r.rule, label: hRule(r.rule) });
+          const lbl = hRule(r.rule);
+          labelCounts.set(lbl, (labelCounts.get(lbl) || 0) + 1);
+          uniqueRuleOpts.push({ value: r.rule, label: lbl });
         });
-        setSelectOptions(sel, uniqueRuleOpts);
+        const disambiguatedRuleOpts = uniqueRuleOpts.map((o) => {
+          if ((labelCounts.get(o.label) || 0) <= 1) return o;
+          const v = String(o.value || "");
+          const kind = v.startsWith("analyzer:") ? "분석기" : (v.startsWith("rule:") ? "규칙" : v.split(":")[0] || "항목");
+          return { value: o.value, label: `[${kind}] ${o.label} · ${v}` };
+        });
+        setSelectOptions(sel, disambiguatedRuleOpts);
         const vEl = document.getElementById("aqValueInput");
         if (vEl && !vEl.value) vEl.value = planThreshold;
         updateAqPreview();
@@ -472,9 +570,9 @@
       const sumEl = document.getElementById("detCoverageSummaryItems");
       if (sumEl) {
         sumEl.replaceChildren(
-          mkBadge("live", `실측 커버리지 레코드 ${totalRecs.toLocaleString()}건 (완전 ${completeRecs.toLocaleString()}건)`, true),
-          domEl("span", { className: "ops-coverage-item" }, "K8s 커서 ", domEl("strong", { text: `${cursors.length}개` })),
-          mkBadge(degradedSources > 0 ? "sre" : "live", `지연/미측정 소스 ${degradedSources}개 (0 대체 금지)`, true)
+          mkBadge("live", `탐지 평가 ${totalRecs.toLocaleString()}건 (완료 ${completeRecs.toLocaleString()}건)`, true),
+          domEl("span", { className: "ops-coverage-item" }, "쿠버네티스 수집기 ", domEl("strong", { text: `${cursors.length}개` })),
+          mkBadge(degradedSources > 0 ? "sre" : "live", `점검 필요 수집기 ${degradedSources}개`, true)
         );
       }
       const nextRows = [];
@@ -483,10 +581,12 @@
         "guest_logs": "게스트 로그",
         "guest logs": "게스트 로그",
         "logs": "진단 로그",
-        "metrics": "메트릭 수집기",
+        "metrics": "성능 지표 수집기",
         "activity-log": "활동 로그 수집기",
-        "cost": "비용 거버넌스 수집기",
-        "inventory": "인벤토리 수집기",
+        "cost": "비용 데이터 수집기",
+        "inventory": "리소스 목록 수집기",
+        "pg-direct-access": "운영 데이터 저장소",
+        "pg_direct_access": "운영 데이터 저장소",
         "azure static web app default environment": "Azure Static Web App 기본 환경",
         "azure-static-web-app-default-environment": "Azure Static Web App 기본 환경",
       };
@@ -632,7 +732,7 @@
                 { className: "ops-ratio-row" },
                 domEl("strong", { text: `${ch} 채널` }),
                 domEl("div", { className: "ops-meter-track" }, domEl("div", { className: `ops-meter-fill ${pct < 95 ? "is-sre" : ""}`, style: `width:${pct}%` })),
-                domEl("span", { className: "ops-mono", text: `${pct}% · ${g.total}건` })
+                domEl("span", { text: `${pct}% · ${g.total}건` })
               )
             );
           });
@@ -937,7 +1037,7 @@
         srcBadge.className = `cs-badge tone-${totalSlots > 0 ? "live" : "neutral"}`;
         srcBadge.replaceChildren(
           domEl("span", { className: "cs-dot" }),
-          document.createTextNode("영구 스케줄러 원장 · 실측 연결")
+          document.createTextNode("정기 스케줄러 연결됨")
         );
       }
       const metEl = document.getElementById("schedMetricsSummary");
@@ -971,7 +1071,7 @@
 
     function hydrateBgTasksPanel(d) {
       const desc = document.getElementById("bgWorkerSummary");
-      if (desc) desc.textContent = "PostgreSQL 실측 비동기 조사 · 인벤토리 수집 진행 원장 기준 (워커 수 미측정 · 조회 전용).";
+      if (desc) desc.textContent = "비동기 조사 · 리소스 동기화 진행 이력 기준 (워커 수 미수집 · 조회 전용).";
       const next = [];
       (d?.operator_tasks || []).forEach((t) => {
         const done = t.status === "succeeded" || t.status === "completed";
@@ -1000,7 +1100,7 @@
           id: String(r.run_id || ""),
           taskSource: "inventory_progress",
           summary: `${hRunName(r.run_id)} (${stageKo})`,
-          humanSub: stepCount != null ? `인벤토리 수집 진행 원장 · ${stepCount}단계` : "인벤토리 수집 진행 원장",
+          humanSub: stepCount != null ? `리소스 동기화 진행 이력 · ${stepCount}단계` : "리소스 동기화 진행 이력",
           agent: "Huginn",
           tone: done ? "live" : "sre",
           status: done ? "완료됨" : hMode(r.state || "진행 중"),
@@ -1124,13 +1224,7 @@
             ["활성 스냅샷", snapTxt],
             ["사용 권한 상태", entLabel],
           ]),
-          domEl("div", { className: "cs-subpanel" }, domEl("div", { className: "insp-title", text: `기동 준비 프로브 (${passedProbes} / ${totalProbes})` }), ...probeRows, moreProbesBtn),
-          mkTechDetails([
-            runId ? ["최근 실행 ID", runId] : null,
-            snaps[0]?.id ? ["스냅샷 ID", snaps[0].id] : null,
-            ["대상 구독 범위", subLabel],
-            pf[0]?.key ? ["사전 점검 키", pf[0].key] : null,
-          ].filter(Boolean))
+          domEl("div", { className: "cs-subpanel" }, domEl("div", { className: "insp-title", text: `기동 준비 프로브 (${passedProbes} / ${totalProbes})` }), ...probeRows, moreProbesBtn)
         );
       }
 
@@ -1252,7 +1346,7 @@
         return m ? hMode(m) : "미측정";
       };
       const probeDesc = document.getElementById("onbProbeModeDesc");
-      if (probeDesc) probeDesc.textContent = `프로브 상태: ${probeModeKo(onb.probe_mode)} · PostgreSQL 실측`;
+      if (probeDesc) probeDesc.textContent = `프로브 상태: ${probeModeKo(onb.probe_mode)}`;
 
       const tupleCard = document.getElementById("onbMissingTupleCard");
       if (tupleCard) {

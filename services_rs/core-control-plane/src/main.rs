@@ -102,6 +102,7 @@ async fn main() {
         false,
         &args,
     );
+    fdai_core_control_plane::telemetry_series_collector::spawn_temporal_causal_schema_bootstrap();
     fdai_core_control_plane::catalog_materializer::spawn_startup_catalog_bootstrap();
     let observer_state =
         fdai_core_control_plane::azure_inventory_observer::AzureInventoryObserverState::from_env();
@@ -123,16 +124,64 @@ async fn main() {
             loop {
                 match obs_rx.recv().await {
                     Ok(ev) if ev.delta_total > 0 => {
+                        if ev.changed_resource_ids.is_empty() {
+                            let _ = relay_tx.try_send(
+                                fdai_core_control_plane::pantheon_control_loop::RelayChangeNotification {
+                                    resource_id: String::from("*"),
+                                    resource_type: format!("inventory.{}", ev.lane),
+                                    change_kind: String::from("delta"),
+                                    source: String::from("fdai.delivery.azure_inventory_observer"),
+                                },
+                            );
+                        } else {
+                            for rid in ev.changed_resource_ids.iter().take(64) {
+                                let _ = relay_tx.try_send(
+                                    fdai_core_control_plane::pantheon_control_loop::RelayChangeNotification {
+                                        resource_id: rid.clone(),
+                                        resource_type: format!("inventory.{}", ev.lane),
+                                        change_kind: String::from("delta"),
+                                        source: String::from("fdai.delivery.azure_inventory_observer"),
+                                    },
+                                );
+                            }
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                        eprintln!("[inventory-relay] broadcast lagged by {skipped} events; requesting resync");
                         let _ = relay_tx.try_send(
                             fdai_core_control_plane::pantheon_control_loop::RelayChangeNotification {
                                 resource_id: String::from("*"),
-                                resource_type: format!("inventory.{}", ev.lane),
-                                change_kind: String::from("delta"),
+                                resource_type: String::from("inventory.resync"),
+                                change_kind: String::from("lag_resync"),
                                 source: String::from("fdai.delivery.azure_inventory_observer"),
                             },
                         );
                     }
-                    Ok(_) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+    }
+    // Mechanical relay: bridge Azure Log Observer error-burst resources into Huginn ingress.
+    {
+        let mut log_rx = log_observer_state.subscribe_anomalies();
+        let relay_tx = pantheon_state.relay_sender();
+        tokio::spawn(async move {
+            loop {
+                match log_rx.recv().await {
+                    Ok(rids) => {
+                        for rid in rids.into_iter().take(16) {
+                            let _ = relay_tx.try_send(
+                                fdai_core_control_plane::pantheon_control_loop::RelayChangeNotification {
+                                    resource_id: rid,
+                                    resource_type: String::from("observability.log-error-burst"),
+                                    change_kind: String::from("anomaly"),
+                                    source: String::from("fdai.delivery.azure_log_observer"),
+                                },
+                            );
+                        }
+                    }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }

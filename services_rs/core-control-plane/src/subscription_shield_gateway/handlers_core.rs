@@ -92,10 +92,16 @@ pub(super) async fn handle_taint_check(
         &req.input_text,
         &req.candidate_output,
     );
-    let two_hop_exfil = v.tainted
+    let canonical_hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+        fdai_domain_core::subscription_security_shield::ThreatSurface::AiLlmMcp,
+        &format!("{} {}", req.input_text, req.candidate_output),
+    );
+    let canonical_rule_ids: Vec<&'static str> = canonical_hits.iter().map(|m| m.rule.id).collect();
+    let two_hop_exfil = (v.tainted || !canonical_rule_ids.is_empty())
         && (!v.exfil_urls_blocked.is_empty()
             || !v.dlp_pii_leaks_blocked.is_empty()
-            || !v.injection_markers_found.is_empty());
+            || !v.injection_markers_found.is_empty()
+            || !canonical_rule_ids.is_empty());
     let inv15_alerts_delivered = if two_hop_exfil {
         req.subscription_id
             .as_deref()
@@ -117,11 +123,12 @@ pub(super) async fn handle_taint_check(
     json_no_store(
         StatusCode::OK,
         json!({
-            "tainted": v.tainted,
+            "tainted": v.tainted || !canonical_rule_ids.is_empty(),
             "crescendo_escalation_detected": false,
-            "write_tools_allowed": v.write_tools_allowed,
+            "write_tools_allowed": v.write_tools_allowed && canonical_rule_ids.is_empty(),
             "exfil_urls_blocked": v.exfil_urls_blocked,
             "injection_markers_found": v.injection_markers_found,
+            "canonical_threat_rules": canonical_rule_ids,
             "dlp_pii_leaks_blocked": v.dlp_pii_leaks_blocked,
             "inv15_alerts_delivered": inv15_alerts_delivered,
             "reason_ko": v.reason_ko,

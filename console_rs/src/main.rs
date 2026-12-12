@@ -27,13 +27,14 @@ fn detect_repo_root() -> PathBuf {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut host = std::env::var("FDAI_CONSOLE_V4_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
+    let mut host =
+        std::env::var("FDAI_CONSOLE_V4_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
     let mut port: u16 = std::env::var("FDAI_CONSOLE_V4_PORT")
         .ok()
         .and_then(|v| v.parse::<u16>().ok())
         .unwrap_or(5290);
-    let mut operator_url = std::env::var("FDAI_OPERATOR_URL")
-        .unwrap_or_else(|_| "http://127.0.0.1:8010".to_string());
+    let mut operator_url =
+        std::env::var("FDAI_OPERATOR_URL").unwrap_or_else(|_| "http://127.0.0.1:8010".to_string());
     let mut check_only = false;
 
     let args: Vec<String> = std::env::args().collect();
@@ -90,6 +91,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if db_configured {
         fdai_console_v4::spawn_live_pulse_recorder(state.db.clone());
         fdai_console_v4::resource_index::spawn_warmup(state.db.clone());
+        fdai_console_v4::repos::governance::spawn_rule_catalog_warmup(state.db.clone());
         fdai_console_v4::repos::governance::spawn_document_projection_reconciler(state.db.clone());
     }
     fdai_console_v4::repos::model_provision_executor::spawn_t1_latency_probe_worker(

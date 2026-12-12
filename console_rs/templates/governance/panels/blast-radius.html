@@ -1,21 +1,21 @@
 <section class="panel-view" data-panel-id="blast-radius" data-hub-root="blast-radius" data-panel-title="변경 영향 분석" data-panel-summary="대상 리소스 변경 시 1~3홉 의존성 파급 영향 반경 조회 전용 시뮬레이션" hidden>
   <div class="stat-strip" aria-label="변경 영향 분석 핵심 요약">
-    <button type="button" class="stat-pill" data-drawer-title="변경 영향 분석 · 시뮬레이션 대상" data-drawer-meta="도메인: governance · 상태: 깊이 1~3홉 탐색" data-drawer-facts="항목|시뮬레이션 대상;현재 값|pg-orders-kr;상태|깊이 1~3홉 탐색;설명|조회 전용 분석;보조|선택됨" data-drawer-body="대상 리소스 변경 시 1~3홉 의존성 파급 영향 반경 조회 전용 시뮬레이션"><span class="cs-dot" style="background:var(--sig-sre)"></span><span class="stat-pill-k">시뮬레이션 대상</span><span class="stat-pill-v">pg-orders-kr</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="변경 영향 분석 · 직접 영향 (1홉)" data-drawer-meta="도메인: governance · 상태: 주문·결제 API 포함" data-drawer-facts="항목|직접 영향 (1홉);현재 값|4개;상태|주문·결제 API 포함;설명|즉시 영향 범위;보조|주의" data-drawer-body="대상 리소스 변경 시 1~3홉 의존성 파급 영향 반경 조회 전용 시뮬레이션"><span class="cs-dot" style="background:var(--sig-sre)"></span><span class="stat-pill-k">직접 영향 (1홉)</span><span class="stat-pill-v">4개</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="변경 영향 분석 · 간접 영향 (2홉)" data-drawer-meta="도메인: governance · 상태: 게이트웨이·모니터 포함" data-drawer-facts="항목|간접 영향 (2홉);현재 값|11개;상태|게이트웨이·모니터 포함;설명|재시도 흡수 가능;보조|검토" data-drawer-body="대상 리소스 변경 시 1~3홉 의존성 파급 영향 반경 조회 전용 시뮬레이션"><span class="cs-dot" style="background:var(--sig-human)"></span><span class="stat-pill-k">간접 영향 (2홉)</span><span class="stat-pill-v">11개</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="변경 영향 분석 · 예상 위험 등급" data-drawer-meta="도메인: governance · 상태: 인간 승인 필수" data-drawer-facts="항목|예상 위험 등급;현재 값|A3 (높음);상태|인간 승인 필수;설명|7대 안전장치 적용;보조|승인 필수" data-drawer-body="대상 리소스 변경 시 1~3홉 의존성 파급 영향 반경 조회 전용 시뮬레이션"><span class="cs-dot" style="background:var(--sig-sec)"></span><span class="stat-pill-k">예상 위험 등급</span><span class="stat-pill-v">A3 (높음)</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="변경 영향 분석 · 시뮬레이션 대상" data-drawer-meta="변경 영향 분석 · 1~3홉 의존성 탐색" data-drawer-badge="조회 전용" data-drawer-tone="sre" data-drawer-facts="시뮬레이션 대상|pg-orders-kr;탐색 깊이|1~3홉 의존성 그래프;예상 위험 등급|A3 (높음);분석 성격|실제 변경 없는 조회 전용 사전 분석" data-drawer-body="선택한 대상 리소스에 변경을 적용할 경우 직접·간접 연결된 상위·하위 서비스로 전파되는 영향 반경을 사전에 계산합니다." data-drawer-href="/governance/ontology" data-drawer-href-label="대상 리소스 온톨로지 열기"><span class="cs-dot" style="background:var(--sig-sre)"></span><span class="stat-pill-k">시뮬레이션 대상</span><span class="stat-pill-v">pg-orders-kr</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="변경 영향 분석 · 직접 영향 (1홉)" data-drawer-meta="변경 영향 분석 · 즉시 영향 범위" data-drawer-badge="주의" data-drawer-tone="sre" data-drawer-facts="직접 영향 리소스|4개;주요 연결 대상|주문·결제 API 포함;영향 특성|대상 변경 시 즉시 오류·지연 전파 가능;권장 선행 조치|변경 전 대상 서비스 헬스 체크 및 롤백 검증" data-drawer-body="대상 리소스와 직접 연결된 1홉 의존 리소스입니다. 변경 작업 시 가장 먼저 영향이 나타나므로 사전 점검과 중지 조건 설정이 필요합니다." data-drawer-href="/governance/architecture" data-drawer-href-label="시스템 구성도에서 확인"><span class="cs-dot" style="background:var(--sig-sre)"></span><span class="stat-pill-k">직접 영향 (1홉)</span><span class="stat-pill-v">4개</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="변경 영향 분석 · 간접 영향 (2홉)" data-drawer-meta="변경 영향 분석 · 2차 파급 범위" data-drawer-badge="검토" data-drawer-tone="human" data-drawer-facts="간접 영향 리소스|11개;포함 계층|게이트웨이 · 모니터링 · 연계 서비스;영향 특성|재시도·캐시로 일부 완화 가능하나 지연 누적 주의;권장 확인|파급 리소스 알림 임계치 사전 공유" data-drawer-body="1홉 리소스를 거쳐 간접적으로 연결된 2홉 의존 리소스입니다. 변경 중 연쇄 지연이나 경보 폭주가 발생하지 않도록 함께 모니터링하세요." data-drawer-href="/governance/change-policies" data-drawer-href-label="변경 승인 정책 확인"><span class="cs-dot" style="background:var(--sig-human)"></span><span class="stat-pill-k">간접 영향 (2홉)</span><span class="stat-pill-v">11개</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="변경 영향 분석 · 예상 위험 등급" data-drawer-meta="변경 영향 분석 · 승인 · 안전장치 기준" data-drawer-badge="승인 필수" data-drawer-tone="sec" data-drawer-facts="예상 위험 등급|A3 (높음);승인 요건|담당자 명시 승인 필수;필수 안전장치|중지 조건 · 롤백 · 사전 검증(Dry-Run) · 잠금 · 멱등키;실행 제한|시뮬레이션 화면에서는 변경 실행 불가" data-drawer-body="영향 리소스 수와 연결 계층을 바탕으로 산출된 위험 등급입니다. A3 이상 변경은 7대 안전장치와 담당자 승인 통과 후에만 진행됩니다." data-drawer-href="/operations/hil-queue" data-drawer-href-label="승인 대기열 열기"><span class="cs-dot" style="background:var(--sig-sec)"></span><span class="stat-pill-k">예상 위험 등급</span><span class="stat-pill-v">A3 (높음)</span></button>
   </div>
   <section class="graph-wb" data-graph-wb aria-label="변경 영향 분석 파급 시뮬레이터">
     <div class="graph-toolbar">
       <div class="seg-group" role="group" aria-label="영향 반경 깊이">
-        <button type="button" class="seg-btn is-active" aria-pressed="true" data-hop-btn="1">1-Hop (직접 4)</button>
-        <button type="button" class="seg-btn" aria-pressed="false" data-hop-btn="2">2-Hop (간접 11)</button>
-        <button type="button" class="seg-btn" aria-pressed="false" data-hop-btn="3">3-Hop (전체 19)</button>
+        <button type="button" class="seg-btn is-active" aria-pressed="true" data-hop-btn="1">1단계 직접 영향 (4)</button>
+        <button type="button" class="seg-btn" aria-pressed="false" data-hop-btn="2">2단계 간접 영향 (11)</button>
+        <button type="button" class="seg-btn" aria-pressed="false" data-hop-btn="3">3단계 전체 영향 (19)</button>
       </div>
       <div class="toolbar-inline" style="gap:8px">
-        <span class="cs-badge tone-human" id="blastToolbarBadge"><span class="cs-dot"></span>A3 고위험 · 드라이런 통과 · 롤백 18초 검증</span>
-        <button type="button" class="cs-btn cs-btn-sm" id="blastChecklistBtn" data-action-surface="none" aria-label="고영향 변경 검토 항목을 운영 체크리스트에 원클릭 추가">검토 체크리스트 추가</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="blastCopyJsonBtn" data-action-surface="copy" aria-label="변경 영향도 분석 결과 JSON 안전 복사">영향도 JSON 복사</button>
+        <span class="cs-badge tone-human" id="blastToolbarBadge"><span class="cs-dot"></span>A3 높음 · 조회 전용 사전 분석</span>
+        <button type="button" class="cs-btn cs-btn-sm" id="blastChecklistBtn" data-action-surface="none" aria-label="고영향 변경 검토 항목을 운영 체크리스트에 추가">체크리스트 추가</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="blastCopyJsonBtn" data-action-surface="copy" aria-label="변경 영향 분석 결과 복사">분석 결과 복사</button>
       </div>
     </div>
     <div class="graph-grid">
@@ -23,7 +23,7 @@
         <div class="blast-tree-search-wrap">
           <div class="search-wrap" style="width:100%">
             <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-            <input type="search" class="cs-input search-input" id="blastTargetSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="대상 리소스 검색 (전체 실측)..." aria-label="변경 영향 분석 대상 리소스 검색">
+            <input type="search" class="cs-input search-input" id="blastTargetSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="대상 리소스 검색" aria-label="변경 영향 분석 대상 리소스 검색">
           </div>
           <div class="cell-muted blast-tree-search-meta" id="blastTargetSearchMeta" hidden></div>
         </div>
@@ -78,15 +78,15 @@
           <div class="cs-canvas-hud cs-canvas-hud--bl">
             <div class="cs-canvas-hud-pill onto-kg-footer-legend" aria-label="영향 반경 범례">
               <span><i style="background:var(--sig-human)"></i>변경 중심</span>
-              <span><i style="background:var(--sig-sre)"></i>1-Hop 직접 영향</span>
-              <span><i style="background:var(--sig-auto)"></i>2-Hop 간접 영향</span>
-              <span><i style="background:var(--cs-text-soft)"></i>3-Hop 확장 영향</span>
+              <span><i style="background:var(--sig-sre)"></i>1단계 직접 영향</span>
+              <span><i style="background:var(--sig-auto)"></i>2단계 간접 영향</span>
+              <span><i style="background:var(--cs-text-soft)"></i>3단계 확장 영향</span>
             </div>
           </div>
         </div>
-        <div class="graph-canvas-foot"><span id="blastCanvasFoot">7대 안전장치: 중지 조건 · 검증된 롤백 · 영향 반경 한도 · 드라이런 · 잠금 · 멱등키 · 2단계 감사</span><span>시뮬레이션 전용</span></div>
+        <div class="graph-canvas-foot"><span id="blastCanvasFoot">7대 안전장치: 중지 조건 · 검증된 롤백 · 영향 반경 한도 · 사전 점검 · 잠금 · 멱등키 · 2단계 운영 기록</span><span>조회 전용 사전 분석</span></div>
       </div>
-      <aside class="wb-col-inspector" id="blastDetailInspector" data-blast-inspector="1" data-float-scrim="none" aria-label="영향 반경 안전장치 인스펙터">
+      <aside class="wb-col-inspector" id="blastDetailInspector" data-blast-inspector="1" data-float-scrim="none" aria-label="영향 반경 안전장치 상세 패널">
         <div class="insp-card">
           <div class="insp-title">기본 식별 · 위치</div>
           <div class="insp-kv insp-kv-wrap"><span>대상 리소스</span><strong data-ginsp-name>pg-orders-kr 풀 증설</strong></div>
@@ -108,15 +108,14 @@
           </div>
         </div>
         <div class="insp-card" id="blastInspSafeguardCard">
-          <div class="insp-title">권장 사전 점검 · 7대 안전장치</div>
-          <p class="insp-summary" data-ginsp-note>조회 전용 시뮬레이션입니다. 실제 변경 전 7대 안전장치(중지 조건·검증된 롤백·영향 반경 한도·드라이런·대상 잠금·멱등키·2단계 감사) 및 담당자 승인이 필수입니다.</p>
+          <div class="insp-title">사전 점검 체크리스트 (7대 안전장치)</div>
+          <p class="insp-summary" data-ginsp-note hidden></p>
           <div class="blast-insp-safeguard-list" id="blastInspSafeguardList"></div>
         </div>
         <div class="insp-card">
-          <div class="insp-title">연계 이동</div>
+          <div class="insp-title">연계 뷰</div>
           <a class="insp-action-item" id="blastOntoLink" href="/governance/ontology" data-action-surface="navigate"><span>온톨로지 계통에서 보기</span></a>
           <a class="insp-action-item" id="blastArchLink" href="/governance/architecture" data-action-surface="navigate"><span>시스템 구성도에서 경로 보기</span></a>
-          <a class="insp-action-item" href="/operations/hil-queue" data-action-surface="navigate"><span>관련 승인 대기열 보기</span></a>
         </div>
         <div class="cs-float-foot blast-insp-sticky-foot">
           <button type="button" class="cs-btn cs-btn-sm" id="blastResimTargetBtn" data-action-surface="none" hidden>이 리소스를 변경 중심으로 재시뮬레이션 ↻</button>
@@ -125,36 +124,41 @@
       </aside>
     </div>
   </section>
-  <section class="gov-blast-list" aria-label="영향 리소스별 상세 목록 (Hop 필터 연동)">
+  <section class="gov-blast-list" aria-label="영향 리소스별 상세 목록 (단계 필터 연동)">
     <div class="card-head" style="margin:0">
       <div>
-        <h3 class="card-title">영향 리소스별 상세 목록 · <span id="govBlastListLabel">1-Hop 이내 표시</span></h3>
-        <p class="card-desc">상단 1-Hop / 2-Hop / 3-Hop 깊이를 전환하거나 아래 검색·필터로 파급 리소스를 탐색하고 행 클릭 시 우측 인스펙터에서 상세를 확인합니다.</p>
+        <h3 class="card-title">영향 리소스별 상세 목록 · <span id="govBlastListLabel">1단계 이내 표시</span></h3>
+        <p class="card-desc">상단 1~3단계 깊이를 전환하거나 검색·필터로 파급 리소스를 탐색하고 행 클릭 시 우측 상세 패널에서 확인합니다.</p>
       </div>
       <span class="cs-status-inline" id="govBlastListCount"><span class="cs-dot" style="background:var(--sig-live)"></span><span>표시 3개 리소스</span></span>
     </div>
     <div class="toolbar-inline" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
       <div class="search-wrap" style="min-width:220px;flex:1 1 260px">
         <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-        <input type="search" class="cs-input search-input" id="blastAffSearch" maxlength="200" autocomplete="off" spellcheck="false" data-resource-autocomplete="1" placeholder="영향 리소스명 · 관계 유형 검색..." aria-label="영향 리소스 검색">
+        <input type="search" class="cs-input search-input" id="blastAffSearch" maxlength="200" autocomplete="off" spellcheck="false" data-resource-autocomplete="1" placeholder="영향 리소스 검색" aria-label="영향 리소스 검색">
       </div>
       <select class="cs-select" id="blastAffHopFilter" aria-label="영향 깊이 필터" style="height:32px;min-height:32px;font-size:12.5px">
-        <option value="all">표시 깊이: 현재 홉 범위 전체</option>
-        <option value="1">1-Hop 직접 영향만</option>
-        <option value="2">2-Hop 간접 영향만</option>
-        <option value="3">3-Hop 확장 영향만</option>
+        <option value="all">표시 깊이: 현재 단계 전체</option>
+        <option value="1">1단계 직접 영향만</option>
+        <option value="2">2단계 간접 영향만</option>
+        <option value="3">3단계 확장 영향만</option>
       </select>
-      <button type="button" class="cs-quick-chip" id="blastHighImpactChip" aria-pressed="false" aria-label="1-Hop 및 핵심 인프라·의존성 고영향 리소스만 필터링">고영향 리소스만</button>
+      <button type="button" class="cs-quick-chip" id="blastHighImpactChip" aria-pressed="false" aria-label="1단계 및 핵심 인프라·의존성 고영향 리소스만 필터링">고영향 리소스만</button>
       <span id="blastColPickerHost" class="toolbar-inline" style="gap:4px"></span>
-      <button type="button" class="cs-btn cs-btn-sm" id="blastExportJsonlBtn" data-action-surface="download" aria-label="영향 리소스 목록 JSONL 내보내기">JSONL</button>
-      <button type="button" class="cs-btn cs-btn-sm" data-gov-export-table="tbl-blast-affected" data-gov-export-name="governance-blast-radius.csv" data-action-surface="download" aria-label="1~3홉 영향 리소스 목록 CSV 내보내기" data-ut-tip="영향 리소스 목록을 CSV로 내려받습니다">CSV</button>
+      <details class="gov-export-menu" id="blastExportMenu">
+        <summary class="cs-btn cs-btn-sm" aria-label="영향 리소스 내보내기 메뉴 열기">내보내기 ▾</summary>
+        <div class="gov-export-popover">
+          <button type="button" class="cs-btn cs-btn-sm" data-gov-export-table="tbl-blast-affected" data-gov-export-name="governance-blast-radius.csv" data-action-surface="download" aria-label="1~3단계 영향 리소스 목록 CSV 내보내기">CSV 내려받기</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="blastExportJsonlBtn" data-action-surface="download" aria-label="영향 리소스 목록 JSONL 내보내기">JSONL 내려받기</button>
+        </div>
+      </details>
     </div>
     <div id="blastActiveFilters" class="cs-active-filters" hidden></div>
     <div class="table-wrap">
       <table class="cs-table" id="tbl-blast-affected" data-sortable aria-label="영향 리소스 상세">
-        <thead><tr><th scope="col">영향 리소스</th><th scope="col" data-sort-type="num">깊이</th><th scope="col">연결 관계</th><th scope="col">근거 상태</th><th scope="col">영향 요약</th></tr></thead>
+        <thead><tr><th scope="col">영향 리소스</th><th scope="col" data-sort-type="num">단계</th><th scope="col">연결 관계</th><th scope="col">확인 상태</th><th scope="col">영향 요약</th></tr></thead>
         <tbody>
-          <tr data-blast-hop="1"><td colspan="5" style="text-align:center;color:var(--cs-text-soft);padding:16px">PostgreSQL 온톨로지 연결 1~3홉 실측 영향 반경을 불러오는 중...</td></tr>
+          <tr data-blast-hop="1"><td colspan="5" style="text-align:center;color:var(--cs-text-soft);padding:16px">온톨로지 연결 기반 1~3홉 영향 반경을 불러오는 중...</td></tr>
         </tbody>
       </table>
     </div>

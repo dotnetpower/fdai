@@ -169,14 +169,18 @@
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(body);
     }
-    const resp = await fetch(url, opts);
-    let data = null;
     try {
-      data = await resp.json();
-    } catch {
-      data = null;
+      const resp = await fetch(url, opts);
+      let data = null;
+      try {
+        data = await resp.json();
+      } catch {
+        data = null;
+      }
+      return { ok: resp.ok, status: resp.status, data };
+    } catch (_err) {
+      return { ok: false, status: 0, data: null };
     }
-    return { ok: resp.ok, status: resp.status, data };
   }
 
   // ---- 1. T1 Priority & Periodic Latency Auto-Routing ----
@@ -420,18 +424,24 @@
       upBtn.className = "cs-rank-btn";
       upBtn.disabled = !rank || rank <= 1;
       upBtn.setAttribute("data-rank-move", "up");
+      upBtn.setAttribute("data-action-risk", "write");
+      upBtn.setAttribute("data-no-float-open", "true");
       upBtn.setAttribute("aria-label", t(`${c.deployment} 우선순위 올리기`, `Move ${c.deployment} up`));
+      upBtn.title = upBtn.disabled ? t("이미 최상위(1순위)입니다", "Already top priority (rank 1)") : t("우선순위 올리기", "Move up");
       upBtn.appendChild(createChevronSvg("up"));
-      upBtn.addEventListener("click", () => moveT1Priority(c.deployment, -1));
+      upBtn.addEventListener("click", (ev) => { ev.stopPropagation(); moveT1Priority(c.deployment, -1); });
 
       const dnBtn = document.createElement("button");
       dnBtn.type = "button";
       dnBtn.className = "cs-rank-btn";
       dnBtn.disabled = !rank || rank >= totalCount;
       dnBtn.setAttribute("data-rank-move", "down");
+      dnBtn.setAttribute("data-action-risk", "write");
+      dnBtn.setAttribute("data-no-float-open", "true");
       dnBtn.setAttribute("aria-label", t(`${c.deployment} 우선순위 내리기`, `Move ${c.deployment} down`));
+      dnBtn.title = dnBtn.disabled ? t("이미 최하위 순위입니다", "Already lowest priority") : t("우선순위 내리기", "Move down");
       dnBtn.appendChild(createChevronSvg("down"));
-      dnBtn.addEventListener("click", () => moveT1Priority(c.deployment, 1));
+      dnBtn.addEventListener("click", (ev) => { ev.stopPropagation(); moveT1Priority(c.deployment, 1); });
 
       btnGroup.append(upBtn, dnBtn);
       stepper.append(badge, btnGroup);
@@ -540,6 +550,19 @@
       }
       tdStatus.appendChild(st);
 
+      const depKey = String(c.deployment || `rank-${rank ?? 0}`);
+      tr.classList.add("sl-selectable");
+      tr.tabIndex = 0;
+      tr.setAttribute("data-sl-item-id", `model:t1-probe:${depKey}`);
+      tr.setAttribute("data-t1-deployment", depKey);
+      tr.setAttribute("data-t1-rank", rank != null ? String(rank) : "미배정");
+      tr.setAttribute("data-t1-ttft", c.ttft_p50_ms != null ? fmtDurShort(c.ttft_p50_ms) : "미측정");
+      tr.setAttribute("data-t1-p50", c.total_p50_ms != null ? fmtDurShort(c.total_p50_ms) : "미측정");
+      tr.setAttribute("data-t1-samples", `${fmtNum(c.samples || 0)}/${fmtNum(8)}회`);
+      tr.setAttribute("data-t1-status", st.textContent.trim() || "대기");
+      tr.setAttribute("data-t1-max-ms", `${(maxLatMs / 1000).toFixed(1)}s`);
+      if (circuitRem > 0) tr.setAttribute("data-t1-circuit", `${circuitRem}초`);
+
       tr.append(tdRank, tdDep, tdTtft, tdTot, tdSamples, tdStatus);
       tbody.appendChild(tr);
     });
@@ -569,12 +592,41 @@
     }
   }
 
-  async function loadT1ProbeStatus() {
+  let t1ProbeInflight = null;
+  let t1ProbeLastAt = 0;
+  function isModelsPanelVisible() {
+    const pv = document.querySelector('.panel-view[data-panel-id="settings-models"]');
+    if (pv && !pv.hidden) return true;
+    const path = String(location.pathname || "").replace(/\/+$/, "");
+    return path === "/settings/models";
+  }
+  async function loadT1ProbeStatus(force) {
     if (!isLive()) return;
-    const res = await apiJson("/api/v4/settings/models/t1-probe", "GET");
-    if (res.ok && res.data) {
-      renderT1ProbeState(res.data);
+    const isForced = force === true;
+    if (!isForced && !isModelsPanelVisible()) return;
+    const now = Date.now();
+    const globalLast = Number(window.__fdaiT1ProbeLastAt || 0);
+    if (!isForced && (t1ProbeInflight || window.__fdaiT1ProbeInflight)) {
+      return t1ProbeInflight || window.__fdaiT1ProbeInflight;
     }
+    if (!isForced && (now - Math.max(t1ProbeLastAt, globalLast) < 15000)) return;
+    t1ProbeLastAt = now;
+    window.__fdaiT1ProbeLastAt = now;
+    const req = apiJson("/api/v4/settings/models/t1-probe", "GET")
+      .then((res) => {
+        t1ProbeLastAt = Date.now();
+        window.__fdaiT1ProbeLastAt = t1ProbeLastAt;
+        if (res.ok && res.data) {
+          renderT1ProbeState(res.data);
+        }
+      })
+      .finally(() => {
+        t1ProbeInflight = null;
+        window.__fdaiT1ProbeInflight = null;
+      });
+    t1ProbeInflight = req;
+    window.__fdaiT1ProbeInflight = req;
+    return req;
   }
 
   async function saveT1ProbeConfig(patch) {
@@ -1241,12 +1293,16 @@
   }
 
   function initWhenModelsVisible() {
+    if (window.__fdaiT1ProbeInitDone) return;
+    window.__fdaiT1ProbeInitDone = true;
     bindEvents();
-    loadT1ProbeStatus();
+    if (isModelsPanelVisible()) {
+      loadT1ProbeStatus(false);
+    }
     // Re-load when user switches to settings-models panel via unified nav
     document.getElementById("slUnifiedNav")?.addEventListener("click", (ev) => {
       const btn = ev.target?.closest?.('[data-sl-nav="settings-models"]');
-      if (btn) setTimeout(loadT1ProbeStatus, 150);
+      if (btn) setTimeout(() => loadT1ProbeStatus(false), 150);
     });
   }
 

@@ -5,7 +5,7 @@
         <strong id="evRepLibTitle">보고서 라이브러리</strong>
         <div class="search-wrap" style="width:100%">
           <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-          <input type="search" class="cs-input search-input" style="width:100%" id="evRepSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="보고서 이름, 유형 검색..." aria-label="운영 보고서 검색">
+          <input type="search" class="cs-input search-input" style="width:100%" id="evRepSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="보고서 검색" aria-label="운영 보고서 검색">
         </div>
         <div class="ev-filter-row">
           <span id="evRepCount">보고서 불러오는 중...</span>
@@ -168,18 +168,16 @@
         </div>
 
         <div class="cs-subpanel" id="evRepCrossLinks" role="region" aria-label="관련 화면 바로가기">
-          <div class="insp-title">관련 화면 바로가기 · 상세 확인</div>
+          <div class="insp-title">즉시 후속 액션</div>
           <div class="ev-cross-links-row">
-            <button type="button" class="cs-btn cs-btn-sm" id="evRepToAudit" data-action-surface="navigate" data-ut-title="운영 이력에서 자세히 보기" data-ut-body="보고서 집계 출처인 변경 불가 운영 이력 화면으로 이동합니다. (읽기 전용)" data-ut-tone="auto">운영 이력에서 확인</button>
-            <a class="cs-btn cs-btn-sm" href="/operations/hil-queue" data-action-surface="navigate" data-ut-title="승인 대기함 이동" data-ut-body="보고서에 포함된 담당자 승인 대기 요청 목록으로 이동합니다." data-ut-tone="human">승인 대기함</a>
+            <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="evRepToAudit" data-action-surface="navigate" data-ut-title="운영 이력에서 자세히 보기" data-ut-body="보고서 집계 출처인 변경 불가 운영 이력 화면으로 이동합니다." data-ut-tone="auto">운영 이력에서 확인</button>
             <a class="cs-btn cs-btn-sm" href="/operations/incidents" data-action-surface="navigate" data-ut-title="장애 대응 현황 이동" data-ut-body="진행 중 및 최근 장애 대응 화면으로 이동합니다." data-ut-tone="sre">장애 대응 현황</a>
-            <a class="cs-btn cs-btn-sm" href="/governance/ontology" data-action-surface="navigate" data-ut-title="자산 관계도 이동" data-ut-body="연결된 클라우드 자산과 의존성 관계도를 조회합니다. (읽기 전용)" data-ut-tone="neutral">자산 관계도</a>
             <button type="button" class="cs-btn cs-btn-sm" data-open-chat-context data-action-surface="chat" data-ut-title="AI에게 보고서 핵심 질문" data-ut-body="선택한 운영 보고서의 기간·범위·핵심 리스크 질문을 AI 채팅 입력창에 자동으로 채웁니다." data-ut-tone="auto">AI에게 보고서 핵심 질문하기</button>
           </div>
         </div>
 
         <details class="drawer-tech-details" id="evRepTechDetails">
-          <summary><span>기술 상세 · 문서 위변조 확인 코드 및 출처별 연결 상태</span><span class="drawer-tech-hint" id="evRepSourceCount">0개 출처</span></summary>
+          <summary><span>위변조 확인 코드 · 출처 연결 상태 (SHA-256)</span><span class="drawer-tech-hint" id="evRepSourceCount">0개 출처</span></summary>
           <div class="drawer-tech-list">
             <div class="ev-hash-row">
               <span><strong>문서 위변조 확인 코드 (SHA-256)</strong></span>

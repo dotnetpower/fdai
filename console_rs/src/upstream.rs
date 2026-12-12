@@ -106,7 +106,11 @@ impl UpstreamClient {
             if let Some(cached) = self.local_cli_session.read().await.clone() {
                 return Some(cached);
             }
-            if self.local_cli_probe_backoff_until_ms.load(Ordering::Relaxed) > now_epoch_ms() {
+            if self
+                .local_cli_probe_backoff_until_ms
+                .load(Ordering::Relaxed)
+                > now_epoch_ms()
+            {
                 return None;
             }
         } else {
@@ -177,7 +181,11 @@ impl UpstreamClient {
             .map(|tok| format!("Bearer {tok}"))
     }
 
-    pub async fn get_json(&self, path_and_query: &str, auth_header: Option<&str>) -> UpstreamOutcome {
+    pub async fn get_json(
+        &self,
+        path_and_query: &str,
+        auth_header: Option<&str>,
+    ) -> UpstreamOutcome {
         self.request_json(Method::GET, path_and_query, None, auth_header)
             .await
     }
@@ -443,7 +451,9 @@ mod tests {
                         (
                             StatusCode::OK,
                             [(LOCAL_SESSION_HEADER, tok)],
-                            axum::Json(json!({"username": "dev@example.com", "source": "azure-cli"})),
+                            axum::Json(
+                                json!({"username": "dev@example.com", "source": "azure-cli"}),
+                            ),
                         )
                     }
                 }),
@@ -461,7 +471,10 @@ mod tests {
                         if got == expected {
                             (StatusCode::OK, axum::Json(json!({"status": "ok"}))).into_response()
                         } else {
-                            (StatusCode::UNAUTHORIZED, axum::Json(json!({"error": "unauth"})))
+                            (
+                                StatusCode::UNAUTHORIZED,
+                                axum::Json(json!({"error": "unauth"})),
+                            )
                                 .into_response()
                         }
                     }

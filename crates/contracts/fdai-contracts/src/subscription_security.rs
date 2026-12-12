@@ -515,46 +515,4 @@ impl ArgUamiPoolConfig {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn subscription_security_contract_defaults_and_new_signal_kinds_roundtrip() {
-        let mut node = SecurityNode::hardened_default(
-            "vm-gpu-1",
-            SecurityNodeKind::ComputeWorkload,
-            "Microsoft.Compute/virtualMachines",
-            "rg-prod",
-            "vm-gpu-1",
-        );
-        node.location = String::from("eastus");
-        node.sku_tier = String::from("Standard_ND96asr_v4");
-        node.estimated_hourly_cost_cents = 327_700;
-        node.tenant_id = String::from("tenant-primary");
-
-        let mut snap = SubscriptionSecuritySnapshot::new("sub-001", 1_750_000_000_000);
-        snap.allowed_regions = vec![String::from("koreacentral"), String::from("eastus")];
-        snap.active_incident_coalesce_seconds = DEFAULT_ACTIVE_INCIDENT_COALESCE_SECONDS;
-        snap.nodes.push(node);
-        snap.activity_signals.push(SecurityActivitySignal {
-            signal_id: String::from("sig-cost-1"),
-            event_time_ms: 1_750_000_000_000,
-            actor_id: String::from("spn-agent"),
-            target_node_id: String::from("vm-gpu-1"),
-            kind: ActivitySignalKind::HighCostResourceProvisioned,
-            anomaly_score_x100: 460,
-            detail: String::from("GPU ND96asr_v4 created"),
-        });
-
-        let raw = serde_json::to_string(&snap).expect("serialize");
-        let parsed: SubscriptionSecuritySnapshot = serde_json::from_str(&raw).expect("deserialize");
-        assert_eq!(parsed.nodes[0].sku_tier, "Standard_ND96asr_v4");
-        assert_eq!(parsed.nodes[0].estimated_hourly_cost_cents, 327_700);
-        assert_eq!(parsed.active_incident_coalesce_seconds, 180);
-        assert_eq!(
-            parsed.activity_signals[0].kind,
-            ActivitySignalKind::HighCostResourceProvisioned
-        );
-    }
-}

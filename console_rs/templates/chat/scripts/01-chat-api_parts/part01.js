@@ -11,6 +11,7 @@
       health: "/api/v4/chat/health",
       sessions: "/api/v4/chat/sessions",
       context: "/api/v4/chat/context",
+      memory: "/api/v4/chat/memory",
       stream: "/api/v4/chat/stream",
     };
 
@@ -350,8 +351,10 @@
       sessionsSignature: "",
       citesSignature: "",
       contextSignature: "",
+      memorySignature: "",
       sessionsError: false,
       lastContext: null,
+      lastMemory: null,
       lastWelcomeSummary: null,
       lastTurnCount: 0,
       lastEvidence: null,
@@ -447,12 +450,12 @@
       if (!help && button.hasAttribute("data-slash")) help = [button.getAttribute("data-cmd"), "이 조회 명령의 질문을 즉시 전송합니다. 리소스 변경은 실행하지 않습니다."];
       if (!help && button.hasAttribute("data-starter")) help = [label, "표시된 예시 질문을 즉시 전송합니다. 리소스 변경은 실행하지 않습니다."];
       if (!help && button.hasAttribute("data-queue-remove")) help = [label, "확인 후 이 예약 질문만 취소합니다. 현재 답변은 유지합니다."];
-      if (!help && button.classList.contains("cd-insp-item-btn")) help = [label || "상세 자료", "선택한 자료의 출처와 기술 상세를 드로어에서 확인합니다."];
+      if (!help && button.classList.contains("cd-insp-item-btn")) help = [label || "상세 자료", "선택한 항목의 출처와 이동 경로를 드로어에서 확인합니다."];
       if (!help && button.classList.contains("ed-refs-toggle")) help = ["참조한 내용 펼치기 · 접기", "이 답변에 기록된 조회와 인용 출처를 펼치거나 접습니다."];
       if (!help && (label === "도움됨" || label === "Helpful")) help = ["도움됨 표시", "이 화면에서 긍정 피드백을 선택하거나 해제합니다. 서버에 영구 저장하지 않습니다."];
       if (!help && (label === "보완 필요" || label === "Needs work")) help = ["보완 필요 표시", "이 화면에서 보완 요청을 선택하거나 해제합니다. 서버에 영구 저장하지 않습니다."];
       if (!help && (label === "다시 질문" || label === "Ask again")) help = ["같은 질문 다시 전송", "이 답변의 원래 질문을 즉시 다시 전송합니다."];
-      if (!help && (label.startsWith("기술 상세") || label.startsWith("Technical details"))) help = ["기술 상세 펼치기 · 접기", "이 답변의 요청·세션·출처 메타데이터를 펼치거나 접습니다."];
+      if (!help && (label.startsWith("근거 요약") || label.startsWith("Evidence summary"))) help = ["근거 요약 펼치기 · 접기", "이 답변의 요청·세션·출처 요약을 펼치거나 접습니다."];
       if (!help && (/다시 시도|Retry/i).test(label)) help = [label, "실패한 요청을 다시 시도합니다."];
       if (help) {
         button.setAttribute("data-ut-title", chatT(help[0]));
@@ -463,8 +466,9 @@
 
     function createChatCodeBlock(source, language, title) {
       const clean = redactSecretsClient(source);
-      if (window.fdaiCodeHighlight?.createBlock) {
-        const block = window.fdaiCodeHighlight.createBlock(clean, language || "", { title });
+      const codeBlockApi = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+      if (codeBlockApi?.createBlock) {
+        const block = codeBlockApi.createBlock(clean, language || "", { title });
         block.querySelectorAll("button").forEach(annotateChatButton);
         return block;
       }
@@ -763,7 +767,8 @@
         .replace(/\bread_only_mutation_blocked\b/gi, isEn ? "read-only safety boundary" : "조회 전용 안전 경계")
         .replace(/\bt0_opa_eval\b/gi, isEn ? "policy evaluation" : "정책 평가")
         .replace(/\boperator_incident_projection\b/gi, isEn ? "incident ledger" : "인시던트 원장")
-        .replace(/\bstate_kv\b/gi, isEn ? "runtime ledger" : "운영 상태 저장소");
+        .replace(/\bstate_kv\b/gi, isEn ? "runtime ledger" : "운영 상태 저장소")
+        .replace(/섀도\s*모드/g, isEn ? "observation mode" : "관찰 모드");
     }
 
     function extractTurnMarkdown(turnEl) {
@@ -901,7 +906,7 @@
           const list = techPop.querySelector(".drawer-tech-list");
           if (list) {
             const det = el("details", "ed-verify-tech");
-            const sum = el("summary", "ed-eyebrow", chatT("검증 · 실행 기술 상세", "Verification & runtime tech details"));
+            const sum = el("summary", "ed-eyebrow", chatT("검증 · 실행 근거 요약", "Verification & runtime evidence"));
             det.append(sum, list);
             techPop.replaceChildren(det);
           }
@@ -1506,14 +1511,6 @@
               status: "done",
               duration_ms: 14,
               summary: "빠른 데이터 분석 · 입력 분량 약 310토큰 · 안전 규칙과 실측 요약 정리 완료",
-              prompt: {
-                model_route: "빠른 데이터 분석 (예시)",
-                estimated_tokens: 310,
-                history_turns: 0,
-                system_prompt: "[FDAI Grounded Operations Prompt · Read-Only]\n당신은 FDAI 자율 운영 제어 평면의 설명 에이전트 Bragi입니다. 관측된 사실만 인용하고 미측정 값은 추정하지 마세요. 상태 변경은 7대 안전장치 검증 후 승인 대기열에서만 허용됩니다.",
-                grounding_context: "- 리소스: 샘플 AKS 노드 풀 (CPU 91% 예측)\n- 연관 DB: 샘플 주문 PostgreSQL (연결 풀 92%)\n- 승인 대기: 노드 풀 확장 (A3 고위험 · 롤백 18초 검증)",
-                user_prompt: "현재 프로덕션 클러스터 CPU 급증 원인과 승인 대기 중인 조치를 요약해 줘",
-              },
             },
             {
               step: 5,
@@ -1523,6 +1520,14 @@
               status: "done",
               duration_ms: 106,
               summary: "참고 출처 3건 연결 · 마크다운 표 포함 고속 스트리밍 완료",
+              prompt: {
+                model_route: "빠른 데이터 분석 (예시)",
+                estimated_tokens: 310,
+                history_turns: 0,
+                system_prompt: "[FDAI Grounded Operations Prompt · Read-Only]\n당신은 FDAI 자율 운영 제어 평면의 설명 에이전트 Bragi입니다. 관측된 사실만 인용하고 미측정 값은 추정하지 마세요. 상태 변경은 7대 안전장치 검증 후 승인 대기열에서만 허용됩니다.",
+                grounding_context: "- 리소스: 샘플 AKS 노드 풀 (CPU 91% 예측)\n- 연관 DB: 샘플 주문 PostgreSQL (연결 풀 92%)\n- 승인 대기: 노드 풀 확장 (A3 고위험 · 롤백 18초 검증)",
+                user_prompt: "현재 프로덕션 클러스터 CPU 급증 원인과 승인 대기 중인 조치를 요약해 줘",
+              },
             },
           ],
           answer: [

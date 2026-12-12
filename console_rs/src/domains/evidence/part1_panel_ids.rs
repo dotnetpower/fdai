@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 #[cfg(test)]
 pub(super) const TEMPLATE: &str = crate::template_loader::EMBEDDED_EVIDENCE;
 
@@ -44,7 +43,8 @@ pub(super) const AUDIT_QUERY_KEYS: [&str; 16] = [
 ];
 
 pub(super) const AUDIT_ALLOWED_MODES: [&str; 4] = ["shadow", "enforce", "auto", "all"];
-pub(super) const AUDIT_ALLOWED_CATEGORIES: [&str; 5] = ["all", "approval", "action", "observe", "shadow"];
+pub(super) const AUDIT_ALLOWED_CATEGORIES: [&str; 5] =
+    ["all", "approval", "action", "observe", "shadow"];
 pub(super) const AUDIT_ALLOWED_WINDOWS: [&str; 5] = ["24h", "7d", "30d", "90d", "all"];
 pub(super) const RCA_QUERY_KEYS: [&str; 2] = ["correlation_id", "case_id"];
 pub(super) const BROWSER_QUERY_KEYS: [&str; 5] = ["retention", "finding", "cursor", "limit", "q"];
@@ -56,9 +56,11 @@ pub(super) const BROWSER_ALLOWED_RETENTION: [&str; 5] = [
     "expired_pending_purge",
 ];
 pub(super) const BROWSER_ALLOWED_FINDING: [&str; 3] = ["all", "present", "clear"];
-pub(super) const CONVERSATION_QUERY_KEYS: [&str; 6] = ["q", "mode", "role", "channel", "cursor", "limit"];
+pub(super) const CONVERSATION_QUERY_KEYS: [&str; 6] =
+    ["q", "mode", "role", "channel", "cursor", "limit"];
 pub(super) const CONVERSATION_ALLOWED_MODES: [&str; 3] = ["terms", "phrase", "prefix"];
-pub(super) const CONVERSATION_ALLOWED_ROLES: [&str; 5] = ["all", "operator", "assistant", "tool", "system"];
+pub(super) const CONVERSATION_ALLOWED_ROLES: [&str; 5] =
+    ["all", "operator", "assistant", "tool", "system"];
 pub(super) const REPORT_QUERY_KEYS: [&str; 3] = ["report_id", "window", "scope"];
 pub(super) const REPORT_ALLOWED_WINDOWS: [&str; 4] = ["24h", "7d", "30d", "90d"];
 
@@ -144,7 +146,10 @@ pub(super) async fn page_evidence(State(state): State<AppState>) -> Response {
     crate::shell::html_response_with_stencil_injected(html)
 }
 
-pub(super) async fn api_evidence_summary(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_evidence_summary(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let auth = extract_auth(&headers);
     let (mut audit_up, mut browser_up, mut rca_up) = tokio::join!(
         state.upstream.get_json("/audit?limit=25", auth),
@@ -224,7 +229,11 @@ pub(super) async fn api_evidence_summary(State(state): State<AppState>, headers:
     let mut browser_source = source_status_json("/browser-evidence", &browser_up);
     let mut rca_source = source_status_json("/rca", &rca_up);
 
-    let mut audit_data = if audit_measured { audit_up.payload.take() } else { None };
+    let mut audit_data = if audit_measured {
+        audit_up.payload.take()
+    } else {
+        None
+    };
     let mut sanitized_browser = if browser_measured {
         browser_up
             .payload
@@ -233,7 +242,11 @@ pub(super) async fn api_evidence_summary(State(state): State<AppState>, headers:
     } else {
         None
     };
-    let mut rca_data = if rca_measured { rca_up.payload.take() } else { None };
+    let mut rca_data = if rca_measured {
+        rca_up.payload.take()
+    } else {
+        None
+    };
 
     let mut audit_ok = audit_measured;
     let mut browser_ok = browser_measured;
@@ -305,9 +318,10 @@ pub(super) async fn api_evidence_summary(State(state): State<AppState>, headers:
                 }
             }
             if let Some(db_browser) = db_browser_opt.filter(is_db_measured) {
-                let upstream_stub_or_missing_summary = sanitized_browser
-                    .as_ref()
-                    .map_or(true, |p| is_migrated_stub_payload(p) || p.get("summary").is_none());
+                let upstream_stub_or_missing_summary =
+                    sanitized_browser.as_ref().map_or(true, |p| {
+                        is_migrated_stub_payload(p) || p.get("summary").is_none()
+                    });
                 if !browser_measured
                     || payload_has_non_empty_array(&db_browser, &["items"])
                     || upstream_stub_or_missing_summary
@@ -327,7 +341,10 @@ pub(super) async fn api_evidence_summary(State(state): State<AppState>, headers:
             if let Some(db_rca) = db_rca_opt.filter(is_db_measured) {
                 let upstream_stub = rca_data.as_ref().map_or(true, is_migrated_stub_payload);
                 if !rca_measured
-                    || payload_has_non_empty_array(&db_rca, &["cases", "transitions", "recent_hypotheses"])
+                    || payload_has_non_empty_array(
+                        &db_rca,
+                        &["cases", "transitions", "recent_hypotheses"],
+                    )
                     || upstream_stub
                 {
                     rca_data = Some(db_rca);
@@ -425,10 +442,19 @@ pub(super) async fn api_evidence_audit(
     if let Err(err) = validate_search_query(&pairs, "search") {
         return err.into_response();
     }
-    if let Err(err) = validate_optional_identifier(&pairs, "correlation_id", "invalid_correlation_id") {
+    if let Err(err) =
+        validate_optional_identifier(&pairs, "correlation_id", "invalid_correlation_id")
+    {
         return err.into_response();
     }
-    for key in ["cursor", "action_kind", "agent", "outcome", "tier", "vertical"] {
+    for key in [
+        "cursor",
+        "action_kind",
+        "agent",
+        "outcome",
+        "tier",
+        "vertical",
+    ] {
         if let Err(err) = validate_optional_identifier(&pairs, key, "invalid_query_parameter") {
             return err.into_response();
         }
@@ -477,8 +503,12 @@ pub(super) async fn api_evidence_audit(
                 && (has_rich_db_filter || payload_is_empty_items_or_stub(&payload))
                 && state.db.is_configured()
             {
-                upstream_audit_fallback_payload =
-                    Some((payload, audit_integrity, integrity_verified, integrity_alert));
+                upstream_audit_fallback_payload = Some((
+                    payload,
+                    audit_integrity,
+                    integrity_verified,
+                    integrity_alert,
+                ));
             } else {
                 if state.db.is_configured() {
                     crate::repos::evidence::enrich_upstream_audit_payload(&state.db, &mut payload)
@@ -531,7 +561,8 @@ pub(super) async fn api_evidence_audit(
             before_seq: effective_before,
             limit: limit_val,
         };
-        let db_payload = crate::repos::evidence::fetch_audit_chain_filtered(&state.db, &filter).await;
+        let db_payload =
+            crate::repos::evidence::fetch_audit_chain_filtered(&state.db, &filter).await;
         if is_db_measured(&db_payload) {
             let prefer_db = has_rich_db_filter
                 || upstream_audit_fallback_payload
@@ -666,11 +697,19 @@ pub(super) async fn api_evidence_trace(
                 && (lacks_trace_projection || payload_is_empty_trace_or_stub(&payload))
                 && state.db.is_configured()
             {
-                upstream_trace_fallback_payload =
-                    Some((payload, audit_integrity, integrity_verified, integrity_alert));
+                upstream_trace_fallback_payload = Some((
+                    payload,
+                    audit_integrity,
+                    integrity_verified,
+                    integrity_alert,
+                ));
             } else {
                 normalize_upstream_trace_timestamps(&mut payload);
-                enrich_trace_payload_from_audit_items_if_needed(&mut payload, corr, &audit_integrity);
+                enrich_trace_payload_from_audit_items_if_needed(
+                    &mut payload,
+                    corr,
+                    &audit_integrity,
+                );
                 return json_api_response(
                     StatusCode::OK,
                     json!({
@@ -701,14 +740,15 @@ pub(super) async fn api_evidence_trace(
         let limit_val = find_query(&pairs, "limit").and_then(|v| v.parse::<usize>().ok());
         let db_payload = crate::repos::evidence::fetch_trace(&state.db, corr, limit_val).await;
         if is_db_measured(&db_payload) {
-            let prefer_db = upstream_trace_fallback_payload
-                .as_ref()
-                .map_or(true, |(up_p, _, _, _)| {
-                    payload_has_non_empty_array(
-                        &db_payload,
-                        &["spans", "available_correlations", "items"],
-                    ) || is_migrated_stub_payload(up_p)
-                });
+            let prefer_db =
+                upstream_trace_fallback_payload
+                    .as_ref()
+                    .map_or(true, |(up_p, _, _, _)| {
+                        payload_has_non_empty_array(
+                            &db_payload,
+                            &["spans", "available_correlations", "items"],
+                        ) || is_migrated_stub_payload(up_p)
+                    });
             if prefer_db {
                 let audit_integrity = extract_audit_integrity(&db_payload);
                 let (integrity_verified, integrity_alert) = audit_integrity_flags(&audit_integrity);
@@ -802,7 +842,9 @@ pub(super) async fn api_evidence_rca(
     uri: Uri,
 ) -> Response {
     let pairs = parse_query_pairs(uri.query());
-    if let Err(err) = validate_optional_identifier(&pairs, "correlation_id", "invalid_correlation_id") {
+    if let Err(err) =
+        validate_optional_identifier(&pairs, "correlation_id", "invalid_correlation_id")
+    {
         return err.into_response();
     }
     if let Err(err) = validate_optional_identifier(&pairs, "case_id", "invalid_case_id") {
@@ -849,8 +891,10 @@ pub(super) async fn api_evidence_rca(
         .await;
         if is_db_measured(&db_payload) {
             let prefer_db = upstream_rca_fallback_payload.as_ref().map_or(true, |up_p| {
-                payload_has_non_empty_array(&db_payload, &["cases", "transitions", "recent_hypotheses"])
-                    || is_migrated_stub_payload(up_p)
+                payload_has_non_empty_array(
+                    &db_payload,
+                    &["cases", "transitions", "recent_hypotheses"],
+                ) || is_migrated_stub_payload(up_p)
             });
             if prefer_db {
                 return json_api_response(
@@ -1084,7 +1128,8 @@ pub(super) async fn api_evidence_conversations(
     }
 
     let auth = extract_auth(&headers);
-    let search_path = build_forwarded_path("/conversations/search", &pairs, &CONVERSATION_QUERY_KEYS);
+    let search_path =
+        build_forwarded_path("/conversations/search", &pairs, &CONVERSATION_QUERY_KEYS);
     let mut primary = state.upstream.get_json(&search_path, auth).await;
 
     let mut upstream_conv_fallback_payload: Option<(String, u16, Value)> = None;
@@ -1313,7 +1358,8 @@ pub(super) async fn api_evidence_reports(
                 });
             if prefer_db {
                 enrich_reports_summary_rules_from_upstream(&state, auth, &mut db_payload).await;
-                let (effective_integrity, effective_verified, effective_alert) = if integrity_alert {
+                let (effective_integrity, effective_verified, effective_alert) = if integrity_alert
+                {
                     (audit_integrity, integrity_verified, integrity_alert)
                 } else {
                     let db_integrity = extract_audit_integrity(&db_payload);
@@ -1450,7 +1496,8 @@ pub(super) async fn enrich_reports_summary_rules_from_upstream(
     for item in items {
         if let Some(rows) = item.get_mut("rows").and_then(Value::as_array_mut) {
             for r in rows {
-                if r.get("item").and_then(Value::as_str) == Some("운영 규칙 카탈로그 · 평가") {
+                if r.get("item").and_then(Value::as_str) == Some("운영 규칙 카탈로그 · 평가")
+                {
                     if let Some(res) = r.get("result").and_then(Value::as_str) {
                         let replaced = res.replace(
                             "활성 0 / 전체 0개 (필수 잠금 0개)",
@@ -1537,13 +1584,17 @@ pub(super) async fn enrich_operational_rules_from_upstream(
                 if let Some(sko) = d.get("summary_ko").and_then(Value::as_str) {
                     let old_ko = format!("활성 규칙 {cur_active}개");
                     let new_ko = format!("활성 규칙 {final_active}개");
-                    let updated = sko.replace(&old_ko, &new_ko).replace("활성 규칙 0개", &new_ko);
+                    let updated = sko
+                        .replace(&old_ko, &new_ko)
+                        .replace("활성 규칙 0개", &new_ko);
                     d["summary_ko"] = json!(updated);
                 }
                 if let Some(sen) = d.get("summary_en").and_then(Value::as_str) {
                     let old_en = format!("{cur_active} active rules");
                     let new_en = format!("{final_active} active rules");
-                    let updated = sen.replace(&old_en, &new_en).replace("0 active rules", &new_en);
+                    let updated = sen
+                        .replace(&old_en, &new_en)
+                        .replace("0 active rules", &new_en);
                     d["summary_en"] = json!(updated);
                 }
             }
@@ -1567,7 +1618,11 @@ pub(super) async fn api_evidence_reports_detailed(
         return err.into_response();
     }
 
-    let endpoint = build_forwarded_path("/api/v4/evidence/reports/detailed", &pairs, &REPORT_QUERY_KEYS);
+    let endpoint = build_forwarded_path(
+        "/api/v4/evidence/reports/detailed",
+        &pairs,
+        &REPORT_QUERY_KEYS,
+    );
     if !state.db.is_configured() {
         return json_api_response(
             StatusCode::OK,
@@ -1597,7 +1652,8 @@ pub(super) async fn api_evidence_reports_detailed(
     .await;
 
     if is_db_measured(&db_payload) {
-        enrich_operational_rules_from_upstream(&state, extract_auth(&headers), &mut db_payload).await;
+        enrich_operational_rules_from_upstream(&state, extract_auth(&headers), &mut db_payload)
+            .await;
         let integrity = db_payload
             .pointer("/governance_assurance/integrity")
             .cloned()

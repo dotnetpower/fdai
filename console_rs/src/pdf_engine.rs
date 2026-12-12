@@ -32,8 +32,7 @@ const IMG_CH02_ARCHITECTURE: &[u8] =
 const IMG_CH04_GOVERNANCE: &[u8] =
     include_bytes!("../assets/editorial/reports/ch04-governance.jpg");
 const IMG_FDAI_LOGO: &[u8] = include_bytes!("../assets/brand/fdai-logo.png");
-const EDITORIAL_CREDITS_JSON: &str =
-    include_str!("../assets/editorial/reports/credits.json");
+const EDITORIAL_CREDITS_JSON: &str = include_str!("../assets/editorial/reports/credits.json");
 
 /// A caller-supplied virtual asset (such as a vector SVG chart) exposed inside the Typst world.
 #[derive(Clone, Debug)]
@@ -166,9 +165,7 @@ impl World for InMemoryTypstWorld {
             return Ok(self.main_source.clone());
         }
         let Some(bytes) = self.lookup_bytes(id) else {
-            return Err(FileError::NotFound(
-                id.vpath().get_with_slash().into(),
-            ));
+            return Err(FileError::NotFound(id.vpath().get_with_slash().into()));
         };
         let text = std::str::from_utf8(bytes.as_slice()).map_err(|_| FileError::InvalidUtf8)?;
         Ok(Source::new(id, text.to_string()))
@@ -184,10 +181,7 @@ impl World for InMemoryTypstWorld {
     }
 
     fn today(&self, offset: Option<Duration>) -> Option<Datetime> {
-        let now_secs = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .ok()?
-            .as_secs() as i64;
+        let now_secs = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
         let offset_secs = offset.map(|d| d.seconds().round() as i64).unwrap_or(0);
         let adjusted = now_secs.saturating_add(offset_secs);
         let days = adjusted.div_euclid(86_400);
@@ -278,7 +272,9 @@ mod tests {
         let slots: Vec<&str> = credits.iter().map(|c| c.slot.as_str()).collect();
         assert_eq!(slots, vec!["horizon", "architecture", "governance"]);
         assert!(credits.iter().all(|c| c.license == "Unsplash License"));
-        assert!(credits.iter().all(|c| c.url.starts_with("https://unsplash.com/photos/")));
+        assert!(credits
+            .iter()
+            .all(|c| c.url.starts_with("https://unsplash.com/photos/")));
     }
 
     #[test]
@@ -305,7 +301,11 @@ mod tests {
         assert!(pdf.is_ok(), "typst compile failed: {:?}", pdf.err());
         if let Ok(bytes) = pdf {
             assert!(bytes.starts_with(b"%PDF-"), "missing PDF magic header");
-            assert!(bytes.len() > 20_000, "unexpectedly small PDF: {} bytes", bytes.len());
+            assert!(
+                bytes.len() > 20_000,
+                "unexpectedly small PDF: {} bytes",
+                bytes.len()
+            );
         }
     }
 

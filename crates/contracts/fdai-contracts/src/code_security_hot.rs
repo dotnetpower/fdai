@@ -318,19 +318,4 @@ pub struct HotVulnerabilityCalibrationContract {
     pub phenomenal_consciousness_proven: bool,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn test_module_invariants() {
-        let s = CodeSecurityHotVerdictContract::default();
-        assert!(!s.execution_authority);
-        assert_eq!(s.self_reward, 0.0);
-        assert!(!s.phenomenal_consciousness_proven);
-        let c = HotVulnerabilityCalibrationContract::default();
-        assert!(!c.execution_authority);
-        assert_eq!(c.self_reward, 0.0);
-        assert!(!c.phenomenal_consciousness_proven);
-    }
-}

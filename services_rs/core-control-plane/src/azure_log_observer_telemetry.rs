@@ -1,0 +1,673 @@
+//! SRP Submodule `azure_log_observer_telemetry`:
+//! - Direct `azure_telemetry_series` ingestion for observed metrics, log error rates, and activity changes
+//! - Expanded multi-resource, multi-SLO metric target catalog (VM, VMSS, AKS, PostgreSQL, Storage,
+//!   App Service, Container Apps, Key Vault, Load Balancer, App Gateway, Redis, Cosmos DB, OpenAI)
+//! - Multi-subscription & RG-batched Activity Log query builders (no >8 RG silent truncation)
+//! - Resource-scoped Log Analytics error-burst KQL builder
+
+#![deny(clippy::all)]
+
+use fdai_http_runtime::pg_adapter::temporal_causal_pg::{
+    build_insert_azure_telemetry_point_sql, TelemetrySeriesInsertRecord,
+};
+use fdai_http_runtime::pg_adapter::{PgConnectionConfig, PgWireClient};
+use fdai_http_runtime::serde_json::Value;
+
+pub const MAX_METRIC_TARGETS_PER_CYCLE: usize = 96;
+pub const MAX_ACTIVITY_LOG_SUBSCRIPTIONS: usize = 256;
+pub const MAX_ACTIVITY_LOG_SUB_CONCURRENCY: usize = 8;
+pub const MAX_AZURE_HTTP_ATTEMPTS: usize = 4;
+pub const MAX_RETRY_AFTER_SECS: u64 = 30;
+pub const LOG_WORKSPACE_CIRCUIT_TTL_SECS: u64 = 900;
+
+static LOG_WORKSPACE_CIRCUITS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::BTreeMap<String, (u64, String)>>,
+> = std::sync::OnceLock::new();
+
+fn workspace_circuits() -> &'static std::sync::Mutex<std::collections::BTreeMap<String, (u64, String)>> {
+    LOG_WORKSPACE_CIRCUITS.get_or_init(|| std::sync::Mutex::new(std::collections::BTreeMap::new()))
+}
+
+#[must_use]
+pub fn current_unix_secs_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+#[must_use]
+pub fn is_retryable_azure_status(status_code: u16) -> bool {
+    matches!(status_code, 429 | 502 | 503 | 504)
+}
+
+#[must_use]
+pub fn parse_hhmmss_reset_secs(raw: &str) -> Option<u64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parts: Vec<&str> = trimmed.split(':').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let h = parts[0].parse::<u64>().ok()?;
+    let m = parts[1].parse::<u64>().ok()?;
+    let s_float = parts[2].parse::<f64>().ok()?;
+    if !s_float.is_finite() || s_float < 0.0 {
+        return None;
+    }
+    let total = h
+        .saturating_mul(3600)
+        .saturating_add(m.saturating_mul(60))
+        .saturating_add(s_float.ceil() as u64);
+    Some(total.clamp(1, MAX_RETRY_AFTER_SECS))
+}
+
+#[must_use]
+pub fn parse_retry_after_secs(
+    retry_after: Option<&str>,
+    quota_resets_after: Option<&str>,
+    attempt: usize,
+) -> u64 {
+    if let Some(raw) = retry_after {
+        if let Ok(secs) = raw.trim().parse::<u64>() {
+            return secs.clamp(1, MAX_RETRY_AFTER_SECS);
+        }
+    }
+    if let Some(raw) = quota_resets_after {
+        if let Some(secs) = parse_hhmmss_reset_secs(raw) {
+            return secs;
+        }
+    }
+    (1u64 << attempt.min(4)).clamp(1, MAX_RETRY_AFTER_SECS)
+}
+
+#[must_use]
+pub fn is_permanent_workspace_error(err: &str) -> bool {
+    let low = err.to_ascii_lowercase();
+    low.contains("http 404")
+        || low.contains("workspacenotfounderror")
+        || low.contains("pathnotfound")
+        || low.contains("http 403")
+        || low.contains("insufficientaccesserror")
+        || low.contains("authorizationfailed")
+}
+
+#[must_use]
+pub fn is_workspace_circuit_open(ws_id: &str, now_secs: u64) -> Option<String> {
+    let key = ws_id.trim().to_ascii_lowercase();
+    let Ok(mut guard) = workspace_circuits().lock() else {
+        return None;
+    };
+    if let Some((opened_at, reason)) = guard.get(&key).cloned() {
+        if now_secs.saturating_sub(opened_at) < LOG_WORKSPACE_CIRCUIT_TTL_SECS {
+            return Some(reason);
+        }
+        guard.remove(&key);
+    }
+    None
+}
+
+pub fn trip_workspace_circuit(ws_id: &str, now_secs: u64, reason: &str) {
+    let key = ws_id.trim().to_ascii_lowercase();
+    if key.is_empty() {
+        return;
+    }
+    if let Ok(mut guard) = workspace_circuits().lock() {
+        if guard.len() >= 256 && !guard.contains_key(&key) {
+            if let Some(oldest_key) = guard
+                .iter()
+                .min_by_key(|(_, (ts, _))| *ts)
+                .map(|(k, _)| k.clone())
+            {
+                guard.remove(&oldest_key);
+            }
+        }
+        guard.insert(key, (now_secs, reason.chars().take(180).collect()));
+    }
+}
+
+pub fn clear_workspace_circuit(ws_id: &str) {
+    let key = ws_id.trim().to_ascii_lowercase();
+    if let Ok(mut guard) = workspace_circuits().lock() {
+        guard.remove(&key);
+    }
+}
+
+/// Persists all observed `(timeStamp, value)` series points (or falls back to `latest_value`)
+/// into `azure_telemetry_series`, deriving each target's exact subscription scope from its neutral ID.
+/// Persists all observed `(timeStamp, value)` series points, evaluates directional stress on the
+/// latest point to trigger `metric_stress_critical` alerts (>= 0.90) or auto-resolve (<= 0.65),
+/// and returns `true` when critical stress was breached (for immediate Huginn relay).
+#[allow(clippy::too_many_arguments)]
+pub async fn persist_metric_series_points(
+    client: &mut PgWireClient,
+    default_scope: &str,
+    resource_id: &str,
+    resource_type: &str,
+    metric_name: &str,
+    series_points: &[(String, f64)],
+    latest_value: Option<f64>,
+    latest_timestamp: &str,
+    fallback_now_iso: &str,
+) -> bool {
+    let eff_scope = resource_id
+        .split('/')
+        .next()
+        .filter(|p| p.starts_with("scope-"))
+        .unwrap_or(default_scope);
+    let mut latest_observed: Option<(String, f64)> = None;
+    if !series_points.is_empty() {
+        for (ts, val) in series_points {
+            if val.is_finite() {
+                let eff_ts = if ts.trim().is_empty() { fallback_now_iso } else { ts.as_str() };
+                let st = crate::telemetry_concept_map::normalize_metric_stress(metric_name, *val);
+                let tag = if st >= 0.90 { "critical" } else if st >= 0.75 { "warning" } else { "ok" };
+                persist_telemetry_series_point(
+                    client, eff_scope, resource_id, resource_type, metric_name, eff_ts, *val, tag, None,
+                )
+                .await;
+                latest_observed = Some((eff_ts.to_string(), *val));
+            }
+        }
+    } else if let Some(val) = latest_value.filter(|v| v.is_finite()) {
+        let eff_ts = if latest_timestamp.trim().is_empty() { fallback_now_iso } else { latest_timestamp };
+        let st = crate::telemetry_concept_map::normalize_metric_stress(metric_name, val);
+        let tag = if st >= 0.90 { "critical" } else if st >= 0.75 { "warning" } else { "ok" };
+        persist_telemetry_series_point(
+            client, eff_scope, resource_id, resource_type, metric_name, eff_ts, val, tag, None,
+        )
+        .await;
+        latest_observed = Some((eff_ts.to_string(), val));
+    }
+    if let Some((obs_ts, val)) = latest_observed {
+        let stress = crate::telemetry_concept_map::normalize_metric_stress(metric_name, val);
+        if stress >= 0.90 {
+            dispatch_log_or_activity_alert(
+                client,
+                "metric_stress_critical",
+                crate::operational_alert_dispatcher::AlertSeverity::High,
+                eff_scope,
+                resource_id,
+                format!("Critical Azure Monitor stress on {metric_name}"),
+                format!("{resource_id} ({resource_type}) {metric_name}={val:.2} (normalized stress={stress:.2})"),
+                format!("azmon:{metric_name}:{val:.2}"),
+                &obs_ts,
+            )
+            .await;
+            return true;
+        } else if stress <= 0.65 {
+            let _ = crate::operational_alert_dispatcher::resolve_operational_alert(
+                Some(client),
+                "azure_log_observer",
+                "metric_stress_critical",
+                resource_id,
+            )
+            .await;
+        }
+    }
+    false
+}
+pub const MAX_METRIC_CONCURRENCY: usize = 8;
+pub const MAX_ACTIVITY_LOG_PAGES: usize = 5;
+pub const ACTIVITY_LOG_RG_BATCH_SIZE: usize = 8;
+
+/// Expanded multi-SLO metric vector per canonical neutral resource type.
+#[must_use]
+pub fn default_metrics_for_resource_type(rt: &str) -> &'static [&'static str] {
+    match rt {
+        "compute.vm" | "compute.vm-scale-set" => &["Percentage CPU", "Available Memory Bytes"],
+        "postgresql-server" => &["cpu_percent", "active_connections", "memory_percent"],
+        "object-storage" => &["Availability", "Transactions", "SuccessE2ELatency"],
+        "kubernetes-cluster" => &["node_cpu_usage_percentage", "node_memory_working_set_percentage"],
+        "app-service" | "web-app" | "function-app" => &["Http5xx", "AverageResponseTime", "Requests"],
+        "container-app" => &["Requests", "CpuPercentage", "MemoryPercentage"],
+        "key-vault" => &["ServiceApiHit", "ServiceApiLatency", "Availability"],
+        "network.load-balancer" => &["DipAvailability", "PacketCount"],
+        "network.application-gateway" => &["FailedRequests", "TotalRequests", "BackendResponseStatus"],
+        "cache.redis" => &["percentProcessorTime", "usedmemorypercentage", "errors"],
+        "database.cosmos" => &["NormalizedRUConsumption", "TotalRequests"],
+        "database.sql" => &["cpu_percent", "dtu_consumption_percent", "connection_failed"],
+        "ai.openai" | "ai.cognitive-services" => &["TotalCalls", "ClientErrors", "Latency"],
+        _ => &[],
+    }
+}
+
+/// Primary single metric fallback for backward compatibility.
+#[must_use]
+pub fn primary_metric_for_resource_type(rt: &str) -> Option<&'static str> {
+    default_metrics_for_resource_type(rt).first().copied()
+}
+
+/// Split authorized resource groups into OData-safe batches of <= 8 so >8 RGs are NEVER silently dropped.
+#[must_use]
+pub fn build_activity_log_rg_batches(rgs: Option<&[String]>) -> Vec<Option<Vec<String>>> {
+    match rgs {
+        None => vec![None],
+        Some(list) if list.is_empty() => vec![None],
+        Some(list) => list
+            .chunks(ACTIVITY_LOG_RG_BATCH_SIZE)
+            .map(|chunk| Some(chunk.to_vec()))
+            .collect(),
+    }
+}
+
+/// Parse all configured Azure subscription IDs from environment (deduplicated, bounded to 32).
+#[must_use]
+pub fn parse_all_configured_subscriptions() -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for key in [
+        "FDAI_AZURE_SUBSCRIPTION_IDS",
+        "FDAI_AZURE_SUBSCRIPTION_ID",
+        "AZURE_SUBSCRIPTION_ID",
+        "FDAI_AZURE_READER_SUBSCRIPTION_ID",
+    ] {
+        if let Ok(raw) = std::env::var(key) {
+            for tok in raw.split([',', ';', ' ']).map(str::trim) {
+                if !tok.is_empty()
+                    && tok.len() <= 128
+                    && tok
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+                    && seen.insert(tok.to_ascii_lowercase())
+                {
+                    out.push(tok.to_string());
+                    if out.len() >= MAX_ACTIVITY_LOG_SUBSCRIPTIONS {
+                        return out;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Resource-scoped Log Analytics KQL preserving `_ResourceId` error counts so causal/ontology
+/// correlation can map log error bursts back to exact cloud resources.
+static METRIC_ROTATION_CURSOR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Computes the rotating SQL `OFFSET` for large subscriptions so resources beyond the per-cycle
+/// cap (`MAX_METRIC_TARGETS_PER_CYCLE`) are continuously sampled in round-robin order without starvation.
+#[must_use]
+pub fn next_metric_rotation_offset(total_eligible: usize, window_size: usize) -> usize {
+    if total_eligible <= window_size || window_size == 0 {
+        return 0;
+    }
+    let step = METRIC_ROTATION_CURSOR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let pages = total_eligible.div_ceil(window_size).max(1);
+    (step % pages) * window_size
+}
+
+/// Full summary KQL spanning infrastructure, container, application, Windows/Linux guest OS,
+/// and Entra ID / Security logs so zero Log Analytics surfaces are blind.
+#[must_use]
+pub fn build_log_analytics_summary_kql() -> &'static str {
+    "union isfuzzy=true AzureDiagnostics, AzureActivity, ContainerLogV2, KubeEvents, AppExceptions, AppRequests, AppDependencies, AppTraces, Syslog, Heartbeat, Event, Perf, SecurityEvent, SigninLogs, AuditLogs \
+     | where TimeGenerated > ago(30m) \
+     | summarize total=count(), errors=countif(tostring(column_ifexists('Level', '')) in~ ('Error','Critical','Fatal') or tostring(column_ifexists('SeverityLevel', '')) in~ ('err','crit','alert','emerg') or tostring(column_ifexists('EventLevelName', '')) in~ ('Error','Critical') or tostring(column_ifexists('ActivityStatusValue', '')) =~ 'Failed' or tostring(column_ifexists('LogLevel', '')) in~ ('Error','Critical') or tostring(column_ifexists('Success', '')) =~ 'false' or toint(column_ifexists('SeverityLevel', 0)) >= 3 or toint(column_ifexists('ResultType', '0')) != 0 or Type =~ 'AppExceptions') by Type \
+     | top 24 by total desc"
+}
+
+/// Dispatches high-signal Log Analytics error bursts and Activity Log threat hits into the
+/// unified operational alert pipeline (`state_kv` + `pg_notify` + Webhook/Slack).
+pub async fn dispatch_log_or_activity_alert(
+    client: &mut PgWireClient,
+    alert_kind: &str,
+    severity: crate::operational_alert_dispatcher::AlertSeverity,
+    scope: &str,
+    resource_id: &str,
+    title: String,
+    summary: String,
+    evidence_digest: String,
+    observed_at: &str,
+) {
+    let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
+        Some(client),
+        crate::operational_alert_dispatcher::OperationalAlertEvent {
+            source: String::from("azure_log_observer"),
+            alert_kind: alert_kind.to_string(),
+            severity,
+            subscription_id: scope.to_string(),
+            resource_id: resource_id.to_string(),
+            title,
+            summary,
+            recommended_guard: Some(String::from("azure_diagnostic_settings_and_telemetry_watchdog")),
+            evidence_digest,
+            observed_at: observed_at.to_string(),
+        },
+    )
+    .await;
+}
+
+pub fn build_resource_scoped_log_error_kql() -> &'static str {
+    "union isfuzzy=true AzureDiagnostics, AzureActivity, ContainerLogV2, KubeEvents, AppExceptions, AppRequests, AppDependencies, Syslog, Event, Perf, Heartbeat \
+     | where TimeGenerated > ago(30m) \
+     | extend rid = tostring(coalesce(column_ifexists('_ResourceId', ''), column_ifexists('ResourceId', ''))) \
+     | where isnotempty(rid) \
+     | summarize total=count(), errors=countif(tostring(column_ifexists('Level', '')) in~ ('Error','Critical','Fatal') or tostring(column_ifexists('SeverityLevel', '')) in~ ('err','crit','alert','emerg') or tostring(column_ifexists('EventLevelName', '')) in~ ('Error','Critical') or tostring(column_ifexists('ActivityStatusValue', '')) =~ 'Failed' or tostring(column_ifexists('LogLevel', '')) in~ ('Error','Critical') or tostring(column_ifexists('Success', '')) =~ 'false' or toint(column_ifexists('SeverityLevel', 0)) >= 3 or Type =~ 'AppExceptions') by rid, Type \
+     | where errors > 0 or Type in~ ('Syslog', 'Event', 'Heartbeat') \
+     | top 48 by errors desc"
+}
+
+#[must_use]
+pub fn sanitize_telemetry_concept_slug(raw: &str) -> String {
+    let slug: String = raw
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ':' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(120)
+        .collect();
+    let trimmed = slug.trim_matches('_');
+    if trimmed.is_empty() {
+        String::from("telemetry_signal")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn persist_telemetry_series_point(
+    client: &mut PgWireClient,
+    subscription_id: &str,
+    resource_id: &str,
+    resource_type: &str,
+    concept: &str,
+    valid_at_iso: &str,
+    value: f64,
+    status_tag: &str,
+    change_digest: Option<&str>,
+) {
+    if !value.is_finite() {
+        return;
+    }
+    let rec = TelemetrySeriesInsertRecord {
+        subscription_id: subscription_id.chars().take(128).collect(),
+        resource_id: resource_id.chars().take(512).collect(),
+        resource_type: resource_type.chars().take(256).collect(),
+        metric_or_change_concept: sanitize_telemetry_concept_slug(concept),
+        valid_at_iso: valid_at_iso.to_string(),
+        value,
+        status_tag: status_tag.chars().take(64).collect(),
+        change_digest: change_digest.map(|d| d.chars().take(128).collect()),
+    };
+    if let Ok(sql) = build_insert_azure_telemetry_point_sql(&rec) {
+        let _ = client.simple_query(&sql).await;
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ExpandedMetricTarget {
+    pub neutral_id: String,
+    pub arm_id: String,
+    pub name: String,
+    pub resource_type: String,
+    pub metric_name: String,
+}
+
+/// Load expanded metric targets across all supported resource types (up to 24 targets,
+/// up to 4 per resource type, primary + secondary SLO metrics, strictly inside scope envelope).
+/// Builds a subscription-fair SQL query using `ROW_NUMBER() OVER (PARTITION BY subscriptionId ...)`
+/// so large subscriptions never starve the remaining 50+ subscriptions during metric rotation.
+#[must_use]
+pub fn build_fair_multi_sub_metric_targets_sql(offset: usize) -> String {
+    format!(
+        "SELECT id, name, rtype, sub_id, rg, ptype FROM ( \
+           SELECT id, \
+                  COALESCE(properties->>'name', '') AS name, \
+                  COALESCE(properties->>'type', '') AS rtype, \
+                  COALESCE(properties->'properties'->>'subscriptionId', '') AS sub_id, \
+                  COALESCE(properties->'properties'->>'resourceGroup', '') AS rg, \
+                  COALESCE(properties->'properties'->>'providerType', '') AS ptype, \
+                  updated_at, \
+                  ROW_NUMBER() OVER ( \
+                    PARTITION BY COALESCE(properties->'properties'->>'subscriptionId', '') \
+                    ORDER BY updated_at DESC \
+                  ) AS sub_rank \
+           FROM ontology_resource \
+           WHERE object_type = 'Resource' \
+             AND properties->>'type' IN ( \
+               'compute.vm', 'compute.vm-scale-set', 'object-storage', 'postgresql-server', \
+               'kubernetes-cluster', 'app-service', 'web-app', 'function-app', 'container-app', \
+               'key-vault', 'network.load-balancer', 'network.application-gateway', \
+               'cache.redis', 'database.cosmos', 'database.sql', 'ai.openai', 'ai.cognitive-services' \
+             ) \
+         ) ranked \
+         ORDER BY sub_rank ASC, updated_at DESC \
+         LIMIT 128 OFFSET {offset}"
+    )
+}
+
+pub async fn load_expanded_metric_targets_from_pg(dsn: &str) -> Vec<ExpandedMetricTarget> {
+    let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) else {
+        return Vec::new();
+    };
+    let Ok(mut client) = PgWireClient::connect(&pg_cfg).await else {
+        return Vec::new();
+    };
+    let count_sql = "SELECT count(*) FROM ontology_resource \
+                     WHERE object_type = 'Resource' \
+                       AND properties->>'type' IN ( \
+                         'compute.vm', 'compute.vm-scale-set', 'object-storage', 'postgresql-server', \
+                         'kubernetes-cluster', 'app-service', 'web-app', 'function-app', 'container-app', \
+                         'key-vault', 'network.load-balancer', 'network.application-gateway', \
+                         'cache.redis', 'database.cosmos', 'database.sql', 'ai.openai', 'ai.cognitive-services' \
+                       )";
+    let total_eligible = client
+        .simple_query(count_sql)
+        .await
+        .ok()
+        .and_then(|q| q.rows.first().and_then(|r| r.first()).and_then(|c| c.as_deref()).and_then(|s| s.parse::<usize>().ok()))
+        .unwrap_or(0);
+    let offset = next_metric_rotation_offset(total_eligible, 128);
+    let sql = build_fair_multi_sub_metric_targets_sql(offset);
+    let mut envelope = crate::telemetry_gateway::TelemetryGatewayConfig::from_env().envelope;
+    if let Ok(scope_q) = client
+        .simple_query(
+            "SELECT value::text FROM state_kv WHERE key = 'settings:onboarding:azure-scope:v1' LIMIT 1",
+        )
+        .await
+    {
+        if let Some(raw) = scope_q
+            .rows
+            .first()
+            .and_then(|r| r.first())
+            .and_then(|v| v.as_deref())
+        {
+            for sub in crate::azure_inventory_observer::parse_saved_azure_scope_subscription_ids(raw) {
+                envelope
+                    .approved_subscriptions
+                    .insert(sub.to_ascii_lowercase());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut per_type_count: std::collections::BTreeMap<String, usize> =
+        std::collections::BTreeMap::new();
+    if let Ok(res) = client.simple_query(&sql).await {
+        for row in &res.rows {
+            if out.len() >= MAX_METRIC_TARGETS_PER_CYCLE {
+                break;
+            }
+            let neutral_id = row.first().and_then(|v| v.as_deref()).unwrap_or("").trim();
+            let name = row.get(1).and_then(|v| v.as_deref()).unwrap_or("").trim();
+            let rtype = row.get(2).and_then(|v| v.as_deref()).unwrap_or("").trim();
+            let sub = row.get(3).and_then(|v| v.as_deref()).unwrap_or("").trim();
+            let rg = row.get(4).and_then(|v| v.as_deref()).unwrap_or("").trim();
+            let ptype = row.get(5).and_then(|v| v.as_deref()).unwrap_or("").trim();
+            let metrics = default_metrics_for_resource_type(rtype);
+            if metrics.is_empty()
+                || neutral_id.is_empty()
+                || name.is_empty()
+                || sub.is_empty()
+                || rg.is_empty()
+                || ptype.is_empty()
+            {
+                continue;
+            }
+            let arm_id =
+                format!("/subscriptions/{sub}/resourceGroups/{rg}/providers/{ptype}/{name}");
+            if envelope.check_arm_scope(&arm_id)
+                != fdai_domain_core::telemetry_governance::ScopeMembership::InsideEnvelope
+            {
+                continue;
+            }
+            let cnt = per_type_count.entry(rtype.to_string()).or_insert(0);
+            if *cnt >= 8 {
+                continue;
+            }
+            *cnt += 1;
+            for &metric_name in metrics.iter().take(2) {
+                if out.len() >= MAX_METRIC_TARGETS_PER_CYCLE {
+                    break;
+                }
+                out.push(ExpandedMetricTarget {
+                    neutral_id: neutral_id.to_string(),
+                    arm_id: arm_id.clone(),
+                    name: name.to_string(),
+                    resource_type: rtype.to_string(),
+                    metric_name: metric_name.to_string(),
+                });
+            }
+        }
+    }
+    let _ = client.terminate().await;
+    out
+}
+
+/// Parse resource-scoped Log Analytics error rows `(resource_id, table_type, total, errors)`.
+#[must_use]
+pub fn parse_resource_scoped_log_errors(val: &Value) -> Vec<(String, String, u64, u64)> {
+    let mut out = Vec::new();
+    let Some(rows) = val
+        .get("tables")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+        .and_then(|t| t.get("rows"))
+        .and_then(Value::as_array)
+    else {
+        return out;
+    };
+    for row in rows.iter().take(32) {
+        let Some(cols) = row.as_array() else {
+            continue;
+        };
+        let rid = cols.first().and_then(Value::as_str).unwrap_or("").trim();
+        let tname = cols.get(1).and_then(Value::as_str).unwrap_or("LogAnalytics").trim();
+        let tot = cols.get(2).and_then(Value::as_u64).unwrap_or(0);
+        let errs = cols.get(3).and_then(Value::as_u64).unwrap_or(0);
+        if !rid.is_empty() && errs > 0 {
+            out.push((rid.to_ascii_lowercase(), tname.to_string(), tot, errs));
+        }
+    }
+    out
+}
+
+/// Extract safe `nextLink` URL strictly on `https://management.azure.com/` for Activity Log pagination.
+#[must_use]
+pub fn extract_safe_arm_next_link(val: &Value, arm_base: &str) -> Option<String> {
+    let raw = val.get("nextLink").and_then(Value::as_str)?.trim();
+    if raw.is_empty() || raw.len() > 2048 || raw.chars().any(char::is_control) {
+        return None;
+    }
+    if raw.starts_with(arm_base) {
+        Some(raw.to_string())
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expanded_metrics_cover_web_container_kv_and_ai_resources() {
+        assert!(default_metrics_for_resource_type("app-service").contains(&"Http5xx"));
+        assert!(default_metrics_for_resource_type("container-app").contains(&"CpuPercentage"));
+        assert!(default_metrics_for_resource_type("key-vault").contains(&"ServiceApiLatency"));
+        assert!(default_metrics_for_resource_type("ai.openai").contains(&"ClientErrors"));
+        assert!(default_metrics_for_resource_type("postgresql-server").len() >= 2);
+    }
+
+    #[test]
+    fn rg_batches_split_over_eight_without_silent_truncation() {
+        let rgs: Vec<String> = (1..=19).map(|i| format!("rg-{i}")).collect();
+        let batches = build_activity_log_rg_batches(Some(&rgs));
+        assert_eq!(batches.len(), 3);
+        let total: usize = batches.iter().filter_map(|b| b.as_ref().map(Vec::len)).sum();
+        assert_eq!(total, 19);
+    }
+
+    #[test]
+    fn sanitize_telemetry_slug_rejects_spaces_and_sql_chars() {
+        assert_eq!(
+            sanitize_telemetry_concept_slug("Percentage CPU"),
+            "percentage_cpu"
+        );
+        assert_eq!(
+            sanitize_telemetry_concept_slug("Microsoft.Compute/virtualMachines/write"),
+            "microsoft.compute_virtualmachines_write"
+        );
+    }
+
+    #[test]
+    fn safe_next_link_blocks_off_origin_ssrf() {
+        let ok = fdai_http_runtime::serde_json::json!({"nextLink": "https://management.azure.com/subscriptions/s1?skiptoken=abc"});
+        let bad = fdai_http_runtime::serde_json::json!({"nextLink": "http://169.254.169.254/metadata/instance"});
+        assert!(extract_safe_arm_next_link(&ok, "https://management.azure.com").is_some());
+        assert!(extract_safe_arm_next_link(&bad, "https://management.azure.com").is_none());
+    }
+
+    #[test]
+    fn guest_kql_includes_syslog_event_heartbeat_and_rotation_covers_all_pages() {
+        let kql = build_resource_scoped_log_error_kql();
+        assert!(kql.contains("Syslog") && kql.contains("Event") && kql.contains("Heartbeat"));
+        assert_eq!(next_metric_rotation_offset(32, 64), 0);
+        let o1 = next_metric_rotation_offset(192, 64);
+        let o2 = next_metric_rotation_offset(192, 64);
+        assert_ne!(o1, o2);
+    }
+
+    #[test]
+    fn retry_after_parser_honors_numeric_quota_and_exponential_backoff() {
+        assert!(is_retryable_azure_status(429));
+        assert!(is_retryable_azure_status(503));
+        assert!(!is_retryable_azure_status(404));
+        assert_eq!(parse_retry_after_secs(Some("7"), None, 0), 7);
+        assert_eq!(parse_retry_after_secs(Some("120"), None, 0), MAX_RETRY_AFTER_SECS);
+        assert_eq!(parse_retry_after_secs(None, Some("00:00:04.2"), 0), 5);
+        assert_eq!(parse_retry_after_secs(None, None, 0), 1);
+        assert_eq!(parse_retry_after_secs(None, None, 2), 4);
+    }
+
+    #[test]
+    fn workspace_circuit_breaker_isolates_404_and_recovers_after_ttl() {
+        assert!(is_permanent_workspace_error("http 404: WorkspaceNotFoundError"));
+        assert!(is_permanent_workspace_error("http 403: InsufficientAccessError"));
+        assert!(!is_permanent_workspace_error("http 429: too many requests"));
+        let ws = "ws-test-404-isolation";
+        clear_workspace_circuit(ws);
+        assert!(is_workspace_circuit_open(ws, 1000).is_none());
+        trip_workspace_circuit(ws, 1000, "http 404: WorkspaceNotFoundError");
+        assert!(is_workspace_circuit_open(ws, 1200).is_some());
+        assert!(is_workspace_circuit_open(ws, 1000 + LOG_WORKSPACE_CIRCUIT_TTL_SECS).is_none());
+    }
+
+    #[test]
+    fn activity_log_subscription_limit_supports_50_plus_subscriptions() {
+        assert!(MAX_ACTIVITY_LOG_SUBSCRIPTIONS >= 128);
+        assert!(MAX_METRIC_TARGETS_PER_CYCLE >= 64);
+        let sql = build_fair_multi_sub_metric_targets_sql(0);
+        assert!(sql.contains("ROW_NUMBER() OVER"));
+        assert!(sql.contains("PARTITION BY COALESCE(properties->'properties'->>'subscriptionId', '')"));
+        assert!(sql.contains("ORDER BY sub_rank ASC, updated_at DESC"));
+    }
+}

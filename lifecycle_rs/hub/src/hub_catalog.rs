@@ -131,6 +131,61 @@ pub async fn fetch_http_get_bounded(url: &str, max_bytes: usize) -> Result<(u16,
     Ok((status, headers, bytes))
 }
 
+pub fn extract_release_stencil_summary(rel: &Value) -> Value {
+    let parsed_manifest: Value = match rel.get("manifest") {
+        Some(Value::Object(map)) => Value::Object(map.clone()),
+        Some(Value::String(raw)) => serde_json::from_str::<Value>(raw).unwrap_or_else(|_| json!({})),
+        _ => json!({}),
+    };
+    let stencil_obj = parsed_manifest
+        .get("stencil")
+        .or_else(|| rel.get("stencil"));
+    let stencil_id = stencil_obj
+        .and_then(|s| s.get("stencil_id"))
+        .and_then(Value::as_str)
+        .or_else(|| rel.get("stencil_id").and_then(Value::as_str))
+        .map(String::from);
+    let title = stencil_obj
+        .and_then(|s| s.get("title"))
+        .and_then(Value::as_str)
+        .map(String::from);
+    let title_ko = stencil_obj
+        .and_then(|s| s.get("title_ko"))
+        .and_then(Value::as_str)
+        .map(String::from);
+    let enabled_workloads: Vec<String> = stencil_obj
+        .and_then(|s| s.get("enabled_workloads"))
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(Value::as_str).map(String::from).collect())
+        .unwrap_or_default();
+    let enabled_panel_ids: Vec<String> = stencil_obj
+        .and_then(|s| s.get("enabled_panel_ids"))
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(Value::as_str).map(String::from).collect())
+        .unwrap_or_default();
+    let mut component_digests = Map::new();
+    if let Some(comps) = parsed_manifest.get("components").and_then(Value::as_object) {
+        for (k, v) in comps {
+            if let Some(d) = v
+                .as_str()
+                .or_else(|| v.get("digest").and_then(Value::as_str))
+                .or_else(|| v.get("image_digest").and_then(Value::as_str))
+            {
+                component_digests.insert(k.clone(), Value::String(d.to_string()));
+            }
+        }
+    }
+    json!({
+        "stencil_id": stencil_id,
+        "title": title,
+        "title_ko": title_ko,
+        "enabled_workloads": enabled_workloads,
+        "enabled_panel_ids": enabled_panel_ids,
+        "enabled_panel_count": enabled_panel_ids.len(),
+        "component_digests": Value::Object(component_digests),
+    })
+}
+
 pub async fn fetch_release_hub_catalog_preview(
     endpoint: &str,
     enrolled_installations: &[String],
@@ -156,6 +211,14 @@ pub async fn fetch_release_hub_catalog_preview(
             Ok(doc) => {
                 let releases_val = doc.get("releases").cloned().unwrap_or_else(|| json!([]));
                 let release_count = releases_val.as_array().map_or(0, Vec::len);
+                let mut release_details = Map::new();
+                if let Some(arr) = releases_val.as_array() {
+                    for rel in arr {
+                        if let Some(rid) = rel.get("id").and_then(Value::as_str) {
+                            release_details.insert(rid.to_string(), extract_release_stencil_summary(rel));
+                        }
+                    }
+                }
                 json!({
                     "reachable": true,
                     "trusted": false,
@@ -170,6 +233,7 @@ pub async fn fetch_release_hub_catalog_preview(
                     "export_sha256": doc.get("export_sha256"),
                     "release_count": release_count,
                     "releases": releases_val,
+                    "release_details": Value::Object(release_details),
                     "channels": doc.get("channels").cloned().unwrap_or_else(|| json!({})),
                     "enrolled_installations": enrolled_installations,
                 })
@@ -484,6 +548,7 @@ pub fn provision_from_release_catalog(
     if !ch_list.contains(&rel_id.to_string()) {
         ch_list.push(rel_id.to_string());
     }
+    let summary = extract_release_stencil_summary(rel);
     let eval = st.evaluate_and_plan_locked(data, inst_id)?;
     LifecycleHubState::append_audit(data, "release_hub_provision", inst_id, rel_id);
     Ok(json!({
@@ -493,6 +558,11 @@ pub fn provision_from_release_catalog(
         "endpoint": endpoint,
         "plan_id": eval.plan_id,
         "outcome": eval.outcome,
+        "stencil_id": summary.get("stencil_id").cloned().unwrap_or(Value::Null),
+        "enabled_workloads": summary.get("enabled_workloads").cloned().unwrap_or_else(|| json!([])),
+        "enabled_panel_ids": summary.get("enabled_panel_ids").cloned().unwrap_or_else(|| json!([])),
+        "enabled_panel_count": summary.get("enabled_panel_count").and_then(Value::as_u64).unwrap_or(0),
+        "component_digests": summary.get("component_digests").cloned().unwrap_or_else(|| json!({})),
         "effect_verified": false,
     }))
 }

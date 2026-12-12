@@ -2,7 +2,7 @@
             <div class="sl-delta-strip" aria-label="대화 품질 핵심 지표 요약">
               <div class="sl-delta-cell"><span>모델 호출 · 충실도</span><strong class="cs-status-inline tone-neutral" id="slConvTopBadge1"><span class="cs-dot"></span>LLM 호출: 미측정</strong></div>
               <div class="sl-delta-cell"><span>평가 케이스 · 환각</span><strong class="cs-status-inline tone-neutral" id="slConvTopBadge2"><span class="cs-dot"></span>케이스: 미측정</strong></div>
-              <div class="sl-delta-cell"><span>안전 경계 · 원장</span><strong class="cs-status-inline tone-neutral" id="slConvTopBadge3"><span class="cs-dot"></span>평가 원장: 미측정</strong></div>
+              <div class="sl-delta-cell"><span>안전 경계 · 평가</span><strong class="cs-status-inline tone-neutral" id="slConvTopBadge3"><span class="cs-dot"></span>평가 기록: 미측정</strong></div>
             </div>
             <details class="cs-disclosure" id="slConvAgentDisclosure">
               <summary><span id="slConvPantheonSummary">대화 품질 · LLM 호출 실측 요약 (조회 중...)</span><span class="disc-meta" id="slConvPantheonMeta">미측정</span></summary>
@@ -26,7 +26,7 @@
                 <div class="toolbar-inline">
                   <div class="search-wrap">
                     <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                    <input type="search" class="cs-input search-input" id="slConvSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="케이스, 에이전트 검색..." aria-label="대화 평가 케이스 검색">
+                    <input type="search" class="cs-input search-input" id="slConvSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="케이스 검색" aria-label="대화 평가 케이스 검색">
                   </div>
                   <select class="cs-select" id="slConvFilter" aria-label="판정 필터">
                     <option value="all">판정: 전체 (0)</option>
@@ -38,7 +38,6 @@
                   <button type="button" class="cs-btn cs-btn-sm" id="slConvFailFirstBtn" data-action-surface="none" aria-pressed="false">실패 우선 정렬</button>
                   <button type="button" class="cs-btn cs-btn-sm" id="slConvColPickerBtn" data-action-surface="menu" aria-haspopup="menu" aria-expanded="false">컬럼 선택</button>
                   <button type="button" class="cs-btn cs-btn-sm" id="slConvCsvBtn" data-action-surface="download">CSV 내보내기</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slConvJsonlBtn" data-action-surface="download">JSONL 내보내기</button>
                   <button type="button" class="cs-btn cs-btn-sm" id="slConvChecklistBtn" data-action-surface="none">실패 케이스 체크리스트</button>
                   <button type="button" class="cs-btn cs-btn-sm" id="slConvPrintBtn" data-action-surface="none">인쇄</button>
                   <span class="cell-muted" id="slConvCount" style="font-size:12.5px">표시: 0 / 0 케이스</span>
@@ -52,10 +51,10 @@
                   <button type="button" class="sl-filter-chip" data-conv-chip="abstain" aria-pressed="false">기권 · 검토 (0)</button>
                 </div>
                 <div class="sl-conv-score-summary" id="slConvScoreSummary" aria-live="polite">
-                  <span>통과율 <strong class="cell-mono" id="slConvPassRate">미측정</strong></span>
-                  <span>통과 <strong class="cell-mono" id="slConvPassNum">0</strong></span>
-                  <span>실패 <strong class="cell-mono" id="slConvFailNum">0</strong></span>
-                  <span>기권 · 검토 <strong class="cell-mono" id="slConvAbstainNum">0</strong></span>
+                  <span>통과율 <strong id="slConvPassRate">미측정</strong></span>
+                  <span>통과 <strong id="slConvPassNum">0</strong></span>
+                  <span>실패 <strong id="slConvFailNum">0</strong></span>
+                  <span>기권 · 검토 <strong id="slConvAbstainNum">0</strong></span>
                 </div>
               </div>
               <div class="cs-empty-state sl-conv-zero-card fdai-empty-elegant" id="slConvZeroStateCard" hidden>
@@ -106,14 +105,8 @@
                     <div class="sl-rubric-row"><span id="slRubricLabel1">호출 단계</span><strong id="slRubric1">-</strong></div>
                     <div class="sl-rubric-row"><span id="slRubricLabel2">실행 모드</span><strong id="slRubric2">-</strong></div>
                     <div class="sl-rubric-row"><span id="slRubricLabel3">안전 경계</span><strong id="slRubric3">-</strong></div>
-                    <div class="sl-rubric-row"><span id="slRubricLabel4">평가 원장</span><strong id="slRubric4">-</strong></div>
+                    <div class="sl-rubric-row"><span id="slRubricLabel4">평가 기록</span><strong id="slRubric4">-</strong></div>
                   </div>
-                  <details class="drawer-tech-details" id="slConvTechDetails">
-                    <summary><span>기술 상세 (케이스 식별자 · 모델 키)</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
-                    <div class="drawer-tech-list" id="slConvTechList" hidden>
-                      <div class="drawer-tech-row"><span>케이스 ID</span><code class="cell-mono">-</code></div>
-                    </div>
-                  </details>
                   <details class="drawer-tech-details" id="slDisputeDetails">
                     <summary><span>평가 결과 검토 의견 남기기</span><span class="drawer-tech-hint" id="slDisputeSummaryHint">펼쳐서 작성</span></summary>
                     <div class="drawer-tech-list" hidden>
@@ -124,7 +117,7 @@
                           <option value="korean_style">한국어 표현 개선 필요</option>
                           <option value="over_abstention">과도한 보류</option>
                         </select>
-                        <input type="text" class="cs-input" id="slDisputeDetail" maxlength="1000" placeholder="세부 검토 의견을 입력하세요 (최대 1000자)..." aria-label="검토 의견 상세">
+                        <input type="text" class="cs-input" id="slDisputeDetail" maxlength="1000" placeholder="검토 의견 입력" aria-label="검토 의견 상세">
                         <span class="sl-form-hint" id="slDisputeValidationHint" role="status" aria-live="polite">최소 2자 이상 입력하면 등록할 수 있습니다.</span>
                         <div class="card-head" style="align-items:center">
                           <span class="cell-muted" id="slDisputeCharCount" style="font-size:12px">0 / 1000자</span>
@@ -135,7 +128,6 @@
                     </div>
                   </details>
                   <div class="sl-insp-actions">
-                    <button type="button" class="cs-btn cs-btn-sm" id="slConvOpenDrawerBtn" data-action-surface="sidebar">상세 드로어 열기</button>
                     <button type="button" class="cs-btn cs-btn-sm" id="slConvCopyLinkBtn" data-action-surface="copy">고유 링크 복사</button>
                     <a class="cs-btn cs-btn-sm" id="slConvModelsLink" href="/settings/models" data-action-surface="navigate">AI 모델 설정 →</a>
                     <a class="cs-btn cs-btn-sm cs-btn-accent" id="slConvSearchLink" href="/evidence/conversation-search" data-action-surface="navigate">대화 이력 보기 →</a>

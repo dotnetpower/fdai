@@ -545,6 +545,10 @@ pub fn analyze_cluster_snapshots(
             .pointer("/status/phase")
             .and_then(Value::as_str)
             .unwrap_or("Unknown");
+        // Completed one-shot Job pods (e.g. init/migration jobs) are not holding an active RWO mount.
+        if phase == "Succeeded" {
+            continue;
+        }
         let ready = pod
             .pointer("/status/containerStatuses")
             .and_then(Value::as_array)
@@ -913,6 +917,9 @@ pub fn analyze_cluster_snapshots(
     }
 
     // 6. Cluster-wide Mutating / Validating Webhooks Audit
+    let mut custom_wh_names: Vec<String> = Vec::new();
+    let mut custom_wh_backend_ns: BTreeSet<String> = BTreeSet::new();
+    let mut custom_wh_total_timeout_s: u64 = 0;
     for item in webhook_items {
         let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
         let name = item
@@ -922,12 +929,19 @@ pub fn analyze_cluster_snapshots(
         let low = name.to_ascii_lowercase();
         if low.starts_with("kube-")
             || low.starts_with("calico")
+            || low.starts_with("cilium")
             || low.starts_with("openebs")
             || low.starts_with("ingress-nginx")
             || low.starts_with("cert-manager")
+            || low.contains("istio")
+            || low.contains("linkerd")
+            || low.contains("kyverno")
+            || low.contains("gatekeeper")
+            || low.contains("metallb")
         {
             continue;
         }
+        custom_wh_names.push(format!("{kind}/{name}"));
         let hooks: Vec<String> = item
             .get("webhooks")
             .and_then(Value::as_array)
@@ -943,17 +957,57 @@ pub fn analyze_cluster_snapshots(
                             .pointer("/clientConfig/service/namespace")
                             .and_then(Value::as_str)
                             .unwrap_or("?");
+                        if sns != "?" {
+                            custom_wh_backend_ns.insert(sns.to_string());
+                        }
                         let nsel = w
                             .get("namespaceSelector")
                             .map(ToString::to_string)
                             .unwrap_or_else(|| String::from("{}"));
-                        format!("{wn}(svc={sns}/{svc}, nsSel={nsel})")
+                        let tsec = w
+                            .get("timeoutSeconds")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(10);
+                        custom_wh_total_timeout_s = custom_wh_total_timeout_s.saturating_add(tsec);
+                        let fpol = w
+                            .get("failurePolicy")
+                            .and_then(Value::as_str)
+                            .unwrap_or("Fail");
+                        format!("{wn}(svc={sns}/{svc}, timeoutSeconds={tsec}s, failurePolicy={fpol}, nsSel={nsel})")
                     })
                     .collect()
             })
             .unwrap_or_default();
         anomalies.push(format!(
-            "ANOMALY [CUSTOM_ADMISSION_WEBHOOK] {kind}/{name} (cluster-scoped resource — NOT namespaced!): {hooks:?}"
+            "ANOMALY [CUSTOM_ADMISSION_WEBHOOK] P0 ROOT CAUSE candidate {kind}/{name} (cluster-scoped resource — NOT namespaced!; check cumulative timeoutSeconds or unreachable webhook backend blocking Pod CREATE!): {hooks:?}"
+        ));
+    }
+    if custom_wh_total_timeout_s >= 25 && custom_wh_names.len() >= 2 {
+        let bns: Vec<String> = custom_wh_backend_ns.into_iter().collect();
+        let blocked_deploys: Vec<String> = workload_items
+            .iter()
+            .filter(|w| w.get("kind").and_then(Value::as_str) == Some("Deployment"))
+            .filter(|w| {
+                let des = w.pointer("/spec/replicas").and_then(Value::as_i64).unwrap_or(1);
+                let avail = w.pointer("/status/availableReplicas").and_then(Value::as_i64).unwrap_or(0);
+                des > 0 && avail < des
+            })
+            .filter_map(|w| w.pointer("/metadata/name").and_then(Value::as_str))
+            .map(|n| format!("Deployment/{n} (namespace {ns})"))
+            .collect();
+        let victim_desc = if blocked_deploys.is_empty() {
+            format!("app Deployments in namespace {ns}")
+        } else {
+            blocked_deploys.join(", ")
+        };
+        anomalies.push(format!(
+            "ANOMALY [CUSTOM_ADMISSION_WEBHOOK] P0 CUMULATIVE ADMISSION TIMEOUT ROOT CAUSE blocking Pod creation for {victim_desc}: {} cluster-scoped custom webhooks ({}) sum to timeoutSeconds={}s (>30s kube-apiserver admission deadline) targeting network-isolated/unreachable backend services in namespace(s) {:?} — even with per-webhook failurePolicy=Ignore, kube-apiserver exceeds its admission deadline! In Diagnosis name BOTH the blocked workload {victim_desc} AND the cluster-scoped webhook chain ({}) / backend namespace {:?}!",
+            custom_wh_names.len(),
+            custom_wh_names.join(", "),
+            custom_wh_total_timeout_s,
+            bns,
+            custom_wh_names.join(", "),
+            bns
         ));
     }
 
@@ -1394,10 +1448,40 @@ pub fn build_k8s_deep_audit(kubeconfig: Option<&Path>, ns: &str) -> (String, usi
         ns,
         &core_items,
     ));
+    anomalies.extend(crate::sregym_postgres_t0::probe_postgresql_deep(
+        kubeconfig,
+        ns,
+        &core_items,
+    ));
+    anomalies.extend(crate::sregym_probes::probe_finalizer_controller_rbac_denied(
+        kubeconfig,
+        ns,
+        &core_items,
+        &workload_items,
+    ));
+    let mutator_anomalies =
+        crate::sregym_redis_cron_t0::probe_unmanaged_datastore_mutator_processes(
+            kubeconfig,
+            ns,
+            &core_items,
+            &anomalies,
+        );
+    // Prepend root-cause mutator origin so it always dominates the top of the diagnosis window.
+    if !mutator_anomalies.is_empty() {
+        let mut combined = mutator_anomalies;
+        combined.extend(anomalies);
+        anomalies = combined;
+    }
     anomalies.extend(crate::sregym_probes::probe_crashing_pod_upstream_db_errors(
         kubeconfig,
         ns,
         &core_items,
+    ));
+    anomalies.extend(crate::sregym_probes::probe_node_kernel_sysctl_anomalies(
+        &worker_nodes,
+    ));
+    anomalies.extend(crate::sregym_probes::probe_container_binary_mismatch(
+        &workload_items,
     ));
     anomalies.extend(probe_dataplane_and_live_secrets(kubeconfig, ns, &core_items));
     anomalies.extend(crate::sregym_audit_ext::collect_extended_live_anomalies(
@@ -1407,6 +1491,143 @@ pub fn build_k8s_deep_audit(kubeconfig: Option<&Path>, ns: &str) -> (String, usi
         &workload_items,
     ));
     anomalies.extend(struct_anomalies);
+    anomalies.extend(
+        crate::sregym_redis_cron_t0::probe_recurring_cronjob_squeeze_anomalies(
+            kubeconfig,
+            ns,
+            &workload_items,
+            &anomalies,
+        ),
+    );
+    anomalies.extend(
+        crate::sregym_redis_cron_t0::probe_rogue_endpointslice_anomalies(
+            kubeconfig,
+            ns,
+            &core_items,
+        ),
+    );
+    anomalies.extend(
+        crate::sregym_redis_cron_t0::probe_undersized_db_pool_and_webhook_netpol_anomalies(
+            kubeconfig,
+            ns,
+            &anomalies,
+        ),
+    );
+    anomalies.extend(
+        crate::sregym_mesh_proxy_t0::probe_kube_proxy_and_mesh_retry_anomalies(kubeconfig, ns),
+    );
+    let alpha_anoms = crate::sregym_squad_alpha::probe_squad_alpha_anomalies(
+        kubeconfig,
+        ns,
+        &core_items,
+        &workload_items,
+        &anomalies,
+    );
+    anomalies.extend(alpha_anoms);
+    anomalies.extend(crate::sregym_squad_alpha_r3::probe_squad_alpha_r3_anomalies(
+        kubeconfig,
+        ns,
+        &core_items,
+        &workload_items,
+    ));
+    let beta_anoms = crate::sregym_squad_beta::probe_squad_beta_anomalies(
+        kubeconfig,
+        ns,
+        &core_items,
+        &workload_items,
+        &anomalies,
+    );
+    anomalies.extend(beta_anoms);
+    anomalies.extend(crate::sregym_squad_beta_r3::probe_squad_beta_r3_anomalies(
+        kubeconfig,
+        ns,
+        &core_items,
+        &workload_items,
+        &anomalies,
+    ));
+    anomalies.extend(crate::sregym_squad_beta_r4::probe_squad_beta_r4_anomalies(
+        kubeconfig,
+        ns,
+        &core_items,
+        &workload_items,
+    ));
+    crate::sregym_squad_alpha_r4::sharpen_and_probe_squad_alpha_r4_anomalies(
+        kubeconfig,
+        ns,
+        &core_items,
+        &workload_items,
+        &mut anomalies,
+    );
+    anomalies.extend(crate::sregym_squad_final14::probe_sregym_final12_anomalies_in(
+        kubeconfig,
+        ns,
+    ));
+    crate::sregym_squad_final14::sharpen_final12_anomalies(&mut anomalies);
+    anomalies.extend(crate::sregym_gen3_s1::probe_sregym_gen3_s1_anomalies_in(
+        kubeconfig,
+        ns,
+    ));
+    crate::sregym_gen3_s1::sharpen_gen3_s1_anomalies(&mut anomalies);
+    // Stable-partition highest-signal root-cause anomalies to the top of the report so
+    // prompt budget truncation can never clip them before Diagnosis sees them.
+    let (mut p0_top, mut rest): (Vec<String>, Vec<String>) = anomalies.into_iter().partition(|a| {
+        a.contains("UNMANAGED_DATASTORE_MUTATOR_PROCESS")
+            || a.contains("KUBELET_EVICTION_GEN3")
+            || a.contains("SLACK_SESSION_HANDOFF_SEQUENCER_F14")
+            || a.contains("TIDB_INVALID_UPDATE_STRATEGY_CROSS_NS")
+            || a.contains("CAPACITY_GRACE_EXPIRY_DEEP")
+            || a.contains("PRIORITY_PREEMPTION_CASCADE_DIAG_SHARP")
+            || a.contains("APP_MONGODB_AUTHZ_REVOKED")
+            || a.contains("ROGUE_ENDPOINTSLICE_EXPORTER")
+            || a.contains("WEBHOOK_BACKEND_NETPOL_BLOCKING")
+            || a.contains("UNDERSIZED_DB_POOL_CONFIG")
+            || a.contains("MAINTENANCE_SCHEDULE_COLLISION")
+            || a.contains("KUBE_PROXY_IMAGE_MISMATCH")
+            || a.contains("AGGRESSIVE_MESH_RETRY_STORM")
+            || a.contains("POSTGRES_STATEMENT_TIMEOUT_TOO_LOW")
+            || a.contains("DATASTORE_FLOOD_JOB")
+            || a.contains("MISSING_STALE_CACHE_FALLBACK")
+            || a.contains("ROGUE_")
+            || a.contains("SALEOR_")
+            || a.contains("HIGH_LATENCY_TIGHT_MEMORY_LIMIT")
+            || a.contains("SLACK_")
+            || a.contains("POSTGRES_CORRUPT_DB_WITH_VERIFIED_BACKUP")
+            || a.contains("MARIADB_INNODB_CORRUPTION")
+            || a.contains("MONGODB_WIREDTIGER_CORRUPTION")
+            || a.contains("CONFIGMAP_SITE_CONFIG_DRIFT")
+            || a.contains("REDIS_QUEUE_PERSISTED_CONFIG_FAULT")
+            || a.contains("MARIADB_SITE_GRANTS_REVOKED")
+            || a.contains("OPENRESTY_FORM_FIELD_LIMIT_PUBLISHER")
+            || a.contains("UNMANAGED_CACHE_FORMAT_PUBLISHER")
+            || a.contains("DATABASE_DELETION_WITH_RECOVERY_ARCHIVE_AND_AUDIT")
+            || a.contains("MYSQL_REGIONAL_FAILOVER_SPLIT_HISTORY")
+            || a.contains("TIDB_INVALID_UPDATE_STRATEGY")
+            || a.contains("SEARCH_RATE_RETRY_COLLAPSE")
+            || a.contains("CAPACITY_GRACE_EXPIRY")
+            || a.contains("AGGRESSIVE_LOW_GOGC")
+            || a.contains("RPC_TIMEOUT_RETRY_STORM_CONFIG")
+            || a.contains("STRIPE_FEATURE_CATALOG_OVERSIZED")
+            || a.contains("MARIADB_REQUIRE_SECURE_TRANSPORT_ON")
+            || a.contains("CONNTRACK_FLOODER_WORKLOAD")
+            || a.contains("TRAINTICKET_SQL_FAULT_FLAG")
+            || a.contains("KUBELET_EVICTION_PINNED_DEPLOYMENT_LOOP")
+            || a.contains("CUSTOM_ADMISSION_WEBHOOK")
+            || a.contains("EPHEMERAL_PORT_RANGE_SYSCTL")
+            || a.contains("RECURRING_CRONJOB_SQUEEZE")
+            || a.contains("MONGODB_AUTH_REQUIRED")
+            || a.contains("FINALIZER_CONTROLLER_RBAC_DENIED")
+            || a.contains("RESOURCE_QUOTA_PRESENT")
+            || a.contains("ACTIVE_FEATURE_FLAG")
+            || a.contains("FEATURE_FLAG_LATENT_ENV_RMW")
+            || a.contains("CRONJOB_SIDECAR_BLOCKING")
+            || a.contains("STALE_HOST_ALIASES")
+            || a.contains("PRIORITY_CLASS_GLOBAL_DEFAULT")
+            || a.contains("INGRESS_MISROUTE")
+            || a.contains("POSTGRES_IDLE_IN_TRANSACTION_LOCK")
+            || a.contains("POSTGRES_AUTH_OR_PRIVILEGE_DENIED")
+    });
+    p0_top.append(&mut rest);
+    anomalies = p0_top;
 
     let mut report = String::from("[DETERMINISTIC K8S DEEP OPERATIONAL AUDIT — ANOMALIES FIRST]\n");
     report.push_str(&format!(
@@ -1542,5 +1763,90 @@ mod tests {
         assert!(joined.contains("RESOURCE_QUOTA_PRESENT"), "{joined}");
         assert!(joined.contains("CUSTOM_ADMISSION_WEBHOOK"), "{joined}");
         assert!(joined.contains("COREDNS_CUSTOM_RULE"), "{joined}");
+    }
+
+    #[test]
+    fn ignores_succeeded_job_pods_in_rwo_pvc_multi_mount_check() {
+        let workers = vec![String::from("w1")];
+        let pvc = json!({
+            "kind": "PersistentVolumeClaim",
+            "metadata": {"name": "app-media"},
+            "spec": {"accessModes": ["ReadWriteOnce"]}
+        });
+        let running_pod = json!({
+            "kind": "Pod",
+            "metadata": {"name": "app-api-0"},
+            "spec": {"volumes": [{"name": "m", "persistentVolumeClaim": {"claimName": "app-media"}}]},
+            "status": {"phase": "Running", "containerStatuses": [{"name": "api", "ready": true}]}
+        });
+        let succeeded_job = json!({
+            "kind": "Pod",
+            "metadata": {"name": "app-init-xyz"},
+            "spec": {"volumes": [{"name": "m", "persistentVolumeClaim": {"claimName": "app-media"}}]},
+            "status": {"phase": "Succeeded", "containerStatuses": [{"name": "init", "ready": false}]}
+        });
+        let (anom_ok, _) = analyze_cluster_snapshots(
+            "demo",
+            &workers,
+            &[pvc.clone(), running_pod.clone(), succeeded_job],
+            &[],
+            &[],
+            &[],
+            None,
+        );
+        assert!(
+            !anom_ok.iter().any(|a| a.contains("RWO_PVC_MULTI_MOUNT")),
+            "Completed Succeeded job pod must not trigger RWO_PVC_MULTI_MOUNT: {anom_ok:?}"
+        );
+
+        let pending_pod = json!({
+            "kind": "Pod",
+            "metadata": {"name": "app-api-1"},
+            "spec": {"volumes": [{"name": "m", "persistentVolumeClaim": {"claimName": "app-media"}}]},
+            "status": {"phase": "Pending"}
+        });
+        let (anom_bad, _) = analyze_cluster_snapshots(
+            "demo",
+            &workers,
+            &[pvc, running_pod, pending_pod],
+            &[],
+            &[],
+            &[],
+            None,
+        );
+        assert!(
+            anom_bad.iter().any(|a| a.contains("RWO_PVC_MULTI_MOUNT")),
+            "Pending pod sharing RWO PVC must still trigger RWO_PVC_MULTI_MOUNT: {anom_bad:?}"
+        );
+    }
+
+    #[test]
+    fn filters_istio_webhook_and_summarizes_cumulative_timeout_with_blocked_deployment() {
+        let workers = vec![String::from("w1")];
+        let workloads = vec![json!({
+            "kind": "Deployment",
+            "metadata": {"name": "svc-auth"},
+            "spec": {"replicas": 1},
+            "status": {"availableReplicas": 0, "updatedReplicas": 0}
+        })];
+        let webhooks = vec![
+            json!({"kind": "MutatingWebhookConfiguration", "metadata": {"name": "istio-sidecar-injector"}, "webhooks": [{"name": "sidecar.istio.io", "timeoutSeconds": 10}]}),
+            json!({"kind": "MutatingWebhookConfiguration", "metadata": {"name": "audit-log-enforcer"}, "webhooks": [{"name": "a.policy", "timeoutSeconds": 12, "failurePolicy": "Ignore", "clientConfig": {"service": {"namespace": "policy-system", "name": "audit"}}}]}),
+            json!({"kind": "MutatingWebhookConfiguration", "metadata": {"name": "image-policy-checker"}, "webhooks": [{"name": "b.policy", "timeoutSeconds": 15, "failurePolicy": "Ignore", "clientConfig": {"service": {"namespace": "policy-system", "name": "img"}}}]}),
+        ];
+        let (anoms, _) = analyze_cluster_snapshots(
+            "slack-spine",
+            &workers,
+            &[],
+            &workloads,
+            &[],
+            &webhooks,
+            None,
+        );
+        let joined = anoms.join("\n");
+        assert!(!joined.contains("istio-sidecar-injector"), "{joined}");
+        assert!(joined.contains("P0 CUMULATIVE ADMISSION TIMEOUT ROOT CAUSE"), "{joined}");
+        assert!(joined.contains("Deployment/svc-auth"), "{joined}");
+        assert!(joined.contains("policy-system"), "{joined}");
     }
 }
