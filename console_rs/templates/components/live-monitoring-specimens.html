@@ -13,7 +13,7 @@
             <button type="button" class="seg-btn is-active" data-cat-live-hm="week" aria-pressed="true">일주일</button>
             <button type="button" class="seg-btn" data-cat-live-hm="day" aria-pressed="false">하루</button>
           </div>
-          <span class="cs-badge tone-live"><span class="cs-dot"></span>실측 표본</span>
+          <span class="cs-status-inline tone-live"><span class="cs-dot"></span>실측 표본</span>
         </div>
       </div>
       <div class="cat-live-hm-scroll">
@@ -48,24 +48,24 @@
       <div class="cat-source-list">
         <div class="cat-source-row">
           <span class="cat-source-name"><img src="/azure-icons/kubernetes-services.svg" alt="" width="18" height="18" / decoding="async" loading="lazy">AKS 관측 수집기 (Huginn)</span>
-          <span class="cs-badge tone-live"><span class="cs-dot"></span>정상 · 2초 전</span>
+          <span class="cs-status-inline tone-live"><span class="cs-dot"></span>정상 · 2초 전</span>
         </div>
         <div class="cat-source-row">
           <span class="cat-source-name"><img src="/azure-icons/monitor.svg" alt="" width="18" height="18" / decoding="async" loading="lazy">Azure Monitor 메트릭 (Heimdall)</span>
-          <span class="cs-badge tone-live"><span class="cs-dot"></span>정상 · 5초 전</span>
+          <span class="cs-status-inline tone-live"><span class="cs-dot"></span>정상 · 5초 전</span>
         </div>
         <div class="cat-source-row">
           <span class="cat-source-name"><img src="/azure-icons/key-vault.svg" alt="" width="18" height="18" / decoding="async" loading="lazy">Key Vault 보안 감사 (Forseti)</span>
-          <span class="cs-badge tone-live"><span class="cs-dot"></span>정상 · 11초 전</span>
+          <span class="cs-status-inline tone-live"><span class="cs-dot"></span>정상 · 11초 전</span>
         </div>
         <div class="cat-source-row">
           <span class="cat-source-name"><img src="/azure-icons/waf-policy.svg" alt="" width="18" height="18" / decoding="async" loading="lazy">Front Door WAF 로그</span>
-          <span class="cs-badge tone-sre"><span class="cs-dot"></span>지연 42초</span>
+          <span class="cs-status-inline tone-sre"><span class="cs-dot"></span>지연 42초</span>
         </div>
         <div class="cat-unmeasured-box">
           <div class="cat-shield-row">
             <strong>sub-example-staging</strong>
-            <span class="cs-badge tone-neutral"><span class="cs-dot"></span>데이터 없음 (미수집)</span>
+            <span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>데이터 없음 (미수집)</span>
           </div>
           <p class="cat-webgl-sub">읽기 권한 수집기가 연결되지 않았습니다. 미수집 상태는 0으로 표시하지 않습니다.</p>
         </div>
@@ -96,32 +96,32 @@
     </div>
     <div class="cat-tile-wall" id="catTileWall" data-view="flow">
       <div class="cat-live-tile" data-tile-kind="control hil">
-        <div class="cat-shield-row"><span class="cat-runtime-src">T1 · A3-H · SHADOW</span><span class="cs-badge tone-human"><span class="cs-dot"></span>승인 요청</span></div>
+        <div class="cat-shield-row"><span class="cat-runtime-src">T1 · A3-H · SHADOW</span><span class="cs-status-inline tone-human"><span class="cs-dot"></span>승인 요청</span></div>
         <strong>aks-example-01 노드 풀 확장 초안</strong>
         <p class="cat-webgl-sub">Var 승인 대기 · 7대 안전장치 사전 검증 통과 · 침묵 시 자동 거부</p>
       </div>
       <div class="cat-live-tile" data-tile-kind="control">
-        <div class="cat-shield-row"><span class="cat-runtime-src">T0 · A2 · ENFORCE</span><span class="cs-badge tone-live"><span class="cs-dot"></span>자동 처리 완료</span></div>
+        <div class="cat-shield-row"><span class="cat-runtime-src">T0 · A2 · ENFORCE</span><span class="cs-status-inline tone-live"><span class="cs-dot"></span>자동 처리 완료</span></div>
         <strong>cache-example-kr 연결 지연 자동 회복</strong>
         <p class="cat-webgl-sub">Heimdall 독립 관측 p95 14ms 정상화 확인 · Saga 운영 이력 기록됨</p>
       </div>
       <div class="cat-live-tile" data-tile-kind="control deny">
-        <div class="cat-shield-row"><span class="cat-runtime-src">T2 · A4 · 차단</span><span class="cs-badge tone-sec"><span class="cs-dot"></span>정책 차단</span></div>
+        <div class="cat-shield-row"><span class="cat-runtime-src">T2 · A4 · 차단</span><span class="cs-status-inline tone-sec"><span class="cs-dot"></span>정책 차단</span></div>
         <strong>kv-example-core 광범위 접근 정책 거부</strong>
         <p class="cat-webgl-sub">Forseti Rego 정책 위반 탐지 · 무승인 변경 즉시 차단 (Fail-Closed)</p>
       </div>
       <div class="cat-live-tile" data-tile-kind="source">
-        <div class="cat-shield-row"><span class="cat-runtime-src">SOURCE · HUGINN</span><span class="cs-badge tone-live"><span class="cs-dot"></span>스냅샷 동기화</span></div>
+        <div class="cat-shield-row"><span class="cat-runtime-src">SOURCE · HUGINN</span><span class="cs-status-inline tone-live"><span class="cs-dot"></span>스냅샷 동기화</span></div>
         <strong>Azure Resource Graph 증분 동기화</strong>
         <p class="cat-webgl-sub">2,222개 온톨로지 인스턴스 갱신 · 깨진 링크 0건</p>
       </div>
       <div class="cat-live-tile" data-tile-kind="control">
-        <div class="cat-shield-row"><span class="cat-runtime-src">T0 · A1 · SHADOW</span><span class="cs-badge tone-sre"><span class="cs-dot"></span>사전 예측 +5m</span></div>
+        <div class="cat-shield-row"><span class="cat-runtime-src">T0 · A1 · SHADOW</span><span class="cs-status-inline tone-sre"><span class="cs-dot"></span>사전 예측 +5m</span></div>
         <strong>pg-example-01 커넥션 풀 포화 추세</strong>
         <p class="cat-webgl-sub">Norns EWMA 추세 감지 · 읽기 복제본 분산 권고 생성</p>
       </div>
       <div class="cat-live-tile" data-tile-kind="source">
-        <div class="cat-shield-row"><span class="cat-runtime-src">SOURCE · HEIMDALL</span><span class="cs-badge tone-neutral"><span class="cs-dot"></span>신선도 점검</span></div>
+        <div class="cat-shield-row"><span class="cat-runtime-src">SOURCE · HEIMDALL</span><span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>신선도 점검</span></div>
         <strong>Azure Monitor 메트릭 60초 창 집계</strong>
         <p class="cat-webgl-sub">드롭 프레임 0건 · 완료된 초 단위 표본 46.8/s 처리</p>
       </div>

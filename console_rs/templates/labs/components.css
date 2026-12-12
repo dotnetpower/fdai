@@ -1,4 +1,4 @@
-/* FDAI Console v4 — Labs Component Catalog & 1:1 Right Drawer Specimen Styles
+/* FDAI Console v4 - Labs Component Catalog & 1:1 Right Drawer Specimen Styles
    Exact parity with #fdaiDrawerPanel (fdai-console-shared.css + overview/style.css) */
 
 body.is-labs-catalog-view .sl-form-hint,
@@ -265,11 +265,11 @@ body.is-labs-catalog-view #slLabTabs {
   padding: 0 0 0 18px;
   border: 1px solid var(--cs-hairline);
   border-radius: 10px;
-  background: rgba(17, 24, 39, 0.22);
+  background: color-mix(in srgb, var(--cs-ink) 22%, transparent);
   overflow-x: auto;
 }
 :root[data-theme="dark"] .cd-stage-frame {
-  background: rgba(0, 0, 0, 0.48);
+  background: color-mix(in srgb, var(--cs-ink) 48%, transparent);
 }
 
 /* Specimen frame only. The specimen is a real .drawer-panel: head, body, foot and every .ov-dr-* block
@@ -280,7 +280,7 @@ body.is-labs-catalog-view #slLabTabs {
   max-width: 100%;
   height: min(768px, calc(100vh - 180px));
   min-height: 580px;
-  border-left: 1px solid var(--cs-hairline);
+  border-inline-start: 1px solid var(--cs-hairline);
   animation: none;
   transform: none;
 }
@@ -324,7 +324,7 @@ body.is-labs-catalog-view #slLabTabs {
 }
 .cd-spec-row:first-child {
   padding-top: 0;
-  border-top: 0;
+  border-block-start: 0;
 }
 .cd-spec-row dt {
   color: var(--cs-text-soft);
