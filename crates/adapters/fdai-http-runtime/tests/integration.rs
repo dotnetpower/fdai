@@ -35,11 +35,15 @@ async fn remote_auth_allows_safe_release_hub_downloads_and_blocks_traversal_and_
     assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/checksums.txt", true).await.is_ok());
     assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/fdai-hub/linux-x86_64", true).await.is_ok());
 
+    assert!(enforce_hub_remote_auth(&auth, &lh_policy, &headers, &Method::GET, "/setup", false).await.is_ok());
+    assert!(enforce_hub_remote_auth(&auth, &lh_policy, &headers, &Method::GET, "/setup/setup.js", false).await.is_ok());
+
     for (pol, method, path, is_rh) in [
         (&rh_policy, Method::GET, "/v1/downloads/FDAI-HUB/linux-x86_64", true),
         (&rh_policy, Method::GET, "/v1/downloads/..%2fetc/passwd", true),
         (&rh_policy, Method::POST, "/install", true),
-        (&lh_policy, Method::GET, "/setup", false),
+        (&lh_policy, Method::POST, "/setup", false),
+        (&lh_policy, Method::GET, "/setup/api/status", false),
         (&lh_policy, Method::POST, "/setup/api/actions", false),
     ] {
         let res = enforce_hub_remote_auth(&auth, pol, &headers, &method, path, is_rh).await;

@@ -269,7 +269,7 @@ fn catalog_is_consistent_and_editions_are_strictly_nested() -> Result<(), String
     let cat = console_menu_catalog();
     assert_eq!(cat.schema_version, CONSOLE_MENU_CATALOG_SCHEMA);
     assert_eq!(cat.domains.len(), 8);
-    assert_eq!(cat.panels.len(), 68);
+    assert_eq!(cat.panels.len(), 74);
 
     let lite = panel_ids_for_edition(EDITION_LITE_ID).ok_or("missing lite edition")?;
     let std = panel_ids_for_edition(EDITION_STANDARD_ID).ok_or("missing standard edition")?;
@@ -281,7 +281,7 @@ fn catalog_is_consistent_and_editions_are_strictly_nested() -> Result<(), String
 
     assert!(lite_set.is_subset(&std_set));
     assert!(std_set.is_subset(&full_set));
-    assert_eq!(full_set.len(), 68);
+    assert_eq!(full_set.len(), 74);
 
     for locked in &cat.locked_panels {
         assert!(lite_set.contains(locked), "locked panel '{locked}' must be in Lite");

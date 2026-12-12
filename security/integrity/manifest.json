@@ -822,7 +822,7 @@
     "crates/contracts/fdai-contracts/src/subscription_security.rs": "218a315a758fbd901e40db3d08d088df89b2e720e91872a85d3076aef625f40f",
     "crates/contracts/fdai-contracts/src/threat_pattern_ast.rs": "b6917cdae2f0ef1cee6bc6b96c1dd889c60df097fcaaaa5482bfcf7bab213fff",
     "crates/contracts/fdai-contracts/src/vuln_proof_contract.rs": "98ee3a48e4b38ad2696b8019f0518ce2376f0e0f3ed1266c5808299fb54a172a",
-    "crates/contracts/fdai-contracts/tests/integration.rs": "5ab1ad4000e2716248449a48e50b1f599e1e3556681e419d43476317225d0c40",
+    "crates/contracts/fdai-contracts/tests/integration.rs": "317c799236b28a54c9223566aaddd168f80cf913421892baf6cd8bb9cc082501",
     "crates/core/fdai-domain-core/Cargo.toml": "e2df3be77f8ce9793c4d491d13a9147c5a4b2a8f57a15ba3f9b954fa44c3a638",
     "crates/core/fdai-domain-core/data/autonomy/verified_error_recipes.json": "0b7e116fd368ea5bb5d6bb7299acaa2ad36a31815fb77c1f948b7270cf7f7a0f",
     "crates/core/fdai-domain-core/src/adversarial_multimodel_debate_hot.rs": "90adeda16a2d18b9e03c5383d41a089d26ff6c1b66c3a3dcf83f7ff1d20edf26",
@@ -4935,7 +4935,7 @@
     "tools_rs/fdai-xtask/src/repo_ops.rs": "f1e471fb9ebf22de2f23591cf7cb1320f11b1f7edd699d62e7c6214afcaa5863",
     "tools_rs/fdai-xtask/tests/integration.rs": "25b252567dfbce4d21baff61f9f0f082ce0dc4904ba7fa4956e54ad6fc047cd7"
   },
-  "generated_at": "2026-12-12T02:28:48Z",
+  "generated_at": "2026-12-12T02:39:12Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",
