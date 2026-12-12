@@ -19,7 +19,8 @@ const TOKENS_PER_10S_PER_WEIGHT: u64 = 42_000;
 const MAX_INFLIGHT_PER_WEIGHT: usize = 4;
 
 static DEPLOYMENT_429_COOLDOWN_UNTIL_MS: OnceLock<RwLock<BTreeMap<String, u64>>> = OnceLock::new();
-static DEPLOYMENT_PACER_STATE: OnceLock<RwLock<BTreeMap<String, DeploymentPacer>>> = OnceLock::new();
+static DEPLOYMENT_PACER_STATE: OnceLock<RwLock<BTreeMap<String, DeploymentPacer>>> =
+    OnceLock::new();
 
 #[derive(Default)]
 struct DeploymentPacer {
@@ -124,20 +125,34 @@ pub(super) fn parse_retry_after_ms(err: &str) -> Option<u64> {
 }
 
 #[must_use]
-pub(super) fn estimate_request_tokens(system_len: usize, history_len: usize, user_len: usize) -> u64 {
-    let approx_prompt = (system_len.saturating_add(history_len).saturating_add(user_len) as u64) / 4;
+pub(super) fn estimate_request_tokens(
+    system_len: usize,
+    history_len: usize,
+    user_len: usize,
+) -> u64 {
+    let approx_prompt = (system_len
+        .saturating_add(history_len)
+        .saturating_add(user_len) as u64)
+        / 4;
     // Account for ~55% prompt cache discount on repeated prefixes plus 2048 completion reservation
     (approx_prompt / 2).saturating_add(2_048)
 }
 
-pub(super) fn mark_deployment_429_cooldown(deployment: &str, retry_after_ms: Option<u64>, now_ms: u64) {
+pub(super) fn mark_deployment_429_cooldown(
+    deployment: &str,
+    retry_after_ms: Option<u64>,
+    now_ms: u64,
+) {
     let key = deployment.trim().to_ascii_lowercase();
     if key.is_empty() {
         return;
     }
     let dur_ms = retry_after_ms
         .unwrap_or(MIN_DEPLOYMENT_429_COOLDOWN_MS)
-        .clamp(MIN_DEPLOYMENT_429_COOLDOWN_MS, MAX_DEPLOYMENT_429_COOLDOWN_MS);
+        .clamp(
+            MIN_DEPLOYMENT_429_COOLDOWN_MS,
+            MAX_DEPLOYMENT_429_COOLDOWN_MS,
+        );
     let until = now_ms.saturating_add(dur_ms);
     if let Ok(mut map) = cooldown_store().write() {
         let cur = map.get(&key).copied().unwrap_or(0);
@@ -162,17 +177,25 @@ pub(super) fn clear_deployment_cooldown(deployment: &str) {
 }
 
 pub(super) fn sticky_target_start_index(key: &str, len: usize) -> usize {
-    if len <= 1 { return 0; }
-    key.bytes().fold(0_usize, |acc, b| acc.wrapping_mul(31).wrapping_add(usize::from(b))) % len
+    if len <= 1 {
+        return 0;
+    }
+    key.bytes().fold(0_usize, |acc, b| {
+        acc.wrapping_mul(31).wrapping_add(usize::from(b))
+    }) % len
 }
 
 pub(super) fn sticky_weighted_target_start_index(key: &str, weights: &[u8]) -> usize {
-    if weights.len() <= 1 { return 0; }
+    if weights.len() <= 1 {
+        return 0;
+    }
     let total: usize = weights.iter().map(|&w| usize::from(w.max(1))).sum();
     let mut slot = sticky_target_start_index(key, total.max(1));
     for (idx, &w) in weights.iter().enumerate() {
         let span = usize::from(w.max(1));
-        if slot < span { return idx; }
+        if slot < span {
+            return idx;
+        }
         slot -= span;
     }
     0

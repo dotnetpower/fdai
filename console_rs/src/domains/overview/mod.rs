@@ -14,7 +14,6 @@
 //! Preserves honest `not-measured` semantics: unreachable, unauthenticated, or
 //! unconfigured upstream collectors never fabricate `0` values.
 
-
 use axum::{
     extract::{OriginalUri, Path, Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
@@ -25,19 +24,27 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::{
-    repos::overview as overview_repo,
-    upstream::UpstreamOutcome,
-    AppState,
-};
+use crate::{repos::overview as overview_repo, upstream::UpstreamOutcome, AppState};
 
 mod part1_panel_ids;
-pub use part1_panel_ids::{panel_ids, router};
-#[allow(unused_imports)]
-use part1_panel_ids::{PANELS, API_ENDPOINTS, DashboardQuery, ResourcesQuery, OutcomesQuery, VerticalsQuery, CostGovernanceQuery, LlmCostQuery, MAX_AUTH_HEADER_BYTES, auth_header, sanitize_window, sanitize_period, sanitize_llm_range, sanitize_outcome_metric, sanitize_lens, sanitize_cost_surface, sanitize_filter_token, sanitize_search_query, percent_encode_query, hex_nibble, encode_resource_subpath_segments, is_measured, source_record, failure_reason, with_security_headers, json_ok_no_store, summarize_upstream_status, build_envelope, should_fallback_to_db, should_enrich_with_db, is_zero_override_count_key, json_is_zero_number, json_is_positive_number, merge_db_enrichment, build_enriched_envelope, build_db_envelope, value_u64, value_f64, page_overview, page_overview_resource, redirect_short_resource, api_overview_summary, api_overview_dashboard, api_overview_resources, api_overview_outcomes, api_overview_control_assurance, api_overview_verticals};
 #[cfg(test)]
 #[allow(unused_imports)]
-use part1_panel_ids::{TEMPLATE};
+use part1_panel_ids::TEMPLATE;
+#[allow(unused_imports)]
+use part1_panel_ids::{
+    api_overview_control_assurance, api_overview_dashboard, api_overview_outcomes,
+    api_overview_resources, api_overview_summary, api_overview_verticals, auth_header,
+    build_db_envelope, build_enriched_envelope, build_envelope, encode_resource_subpath_segments,
+    failure_reason, hex_nibble, is_measured, is_zero_override_count_key, json_is_positive_number,
+    json_is_zero_number, json_ok_no_store, merge_db_enrichment, page_overview,
+    page_overview_resource, percent_encode_query, redirect_short_resource, sanitize_cost_surface,
+    sanitize_filter_token, sanitize_lens, sanitize_llm_range, sanitize_outcome_metric,
+    sanitize_period, sanitize_search_query, sanitize_window, should_enrich_with_db,
+    should_fallback_to_db, source_record, summarize_upstream_status, value_f64, value_u64,
+    with_security_headers, CostGovernanceQuery, DashboardQuery, LlmCostQuery, OutcomesQuery,
+    ResourcesQuery, VerticalsQuery, API_ENDPOINTS, MAX_AUTH_HEADER_BYTES, PANELS,
+};
+pub use part1_panel_ids::{panel_ids, router};
 mod part2_overview_cost_governance;
 #[allow(unused_imports)]
 use part2_overview_cost_governance::{api_overview_cost_governance, api_overview_llm_cost};

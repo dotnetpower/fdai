@@ -127,6 +127,52 @@ pub(super) async fn persist_arg_delta_changes(
                 Some(&chg_id),
             )
             .await;
+            // Reconcile against approved `change_request` windows; record unmatched changes as
+            // `unauthorized_change_finding` (0003_change_management.sql) and emit operational alert.
+            let finding_id = format!("unchg:{}", &sha256_hex(chg_id.as_bytes())[..24]);
+            let fid_q = pg_quote_literal(&finding_id);
+            let sev = if ch.change_type == "delete" { "critical" } else { "high" };
+            let sev_q = pg_quote_literal(sev);
+            let unchg_sql = format!(
+                "INSERT INTO unauthorized_change_finding (finding_id, resource_id, actor_principal, source_feed, severity) \
+                 SELECT {fid_q}, {rid_q}, 'azure-arm-delta', 'azure_inventory_observer', {sev_q} \
+                 WHERE NOT EXISTS ( \
+                     SELECT 1 FROM change_request cr \
+                     WHERE cr.state IN ('approved', 'implementing', 'verifying', 'closed') \
+                       AND ({rid_q} = cr.target_scope OR {rid_q} LIKE cr.target_scope || '%') \
+                 ) \
+                 ON CONFLICT (finding_id) DO NOTHING \
+                 RETURNING finding_id;"
+            );
+            let is_unauthorized = client
+                .simple_query(&unchg_sql)
+                .await
+                .is_ok_and(|q| !q.rows.is_empty());
+            if is_unauthorized {
+                let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
+                    Some(&mut client),
+                    crate::operational_alert_dispatcher::OperationalAlertEvent {
+                        source: String::from("azure_inventory_observer"),
+                        alert_kind: String::from("unauthorized_change"),
+                        severity: if ch.change_type == "delete" {
+                            crate::operational_alert_dispatcher::AlertSeverity::Critical
+                        } else {
+                            crate::operational_alert_dispatcher::AlertSeverity::High
+                        },
+                        subscription_id: ch.scope_prefix.clone(),
+                        resource_id: ch.neutral_resource_id.clone(),
+                        title: format!("Unauthorized ARM {} detected", ch.change_type),
+                        summary: format!(
+                            "Observed ARM {} on {} with no matching approved change_request",
+                            ch.change_type, ch.neutral_resource_id
+                        ),
+                        recommended_guard: Some(String::from("azure_policy_change_gate_and_drift_alert")),
+                        evidence_digest: finding_id,
+                        observed_at: ch.change_time_iso.clone(),
+                    },
+                )
+                .await;
+            }
             changed_ids.push(ch.neutral_resource_id.clone());
         }
         let _ = client.terminate().await;

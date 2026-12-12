@@ -1,7 +1,11 @@
 use std::process::{Command, Output};
 
 fn check(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_fdai-leaderboard-kit"))
+    let bin = option_env!("CARGO_BIN_EXE_fdai-leaderboard-kit")
+        .map(String::from)
+        .or_else(|| std::env::var("CARGO_BIN_EXE_fdai-leaderboard-kit").ok())
+        .expect("CARGO_BIN_EXE_fdai-leaderboard-kit must be set when running cargo test");
+    Command::new(bin)
         .args(["check-zero-spin", "--task", "admission", "--sha", "current"])
         .args(args)
         .arg("--json")

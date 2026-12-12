@@ -874,6 +874,22 @@ fn cmd_synthesize_e2e_whitebox_seeds(args: &[String]) -> Result<(), String> {
         .unwrap_or_else(|| String::from("http://127.0.0.1:5297/api/v4/chat/benchmark"));
     let model_pref = flag_value(args, "--model-pref").unwrap_or_else(|| String::from("mini"));
     let strings_file = flag_value(args, "--strings-file").map(PathBuf::from);
+    let frontier_cov_path = flag_value(args, "--frontier-cov")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var("FDAI_FRONTIER_COV_FILE").ok().map(PathBuf::from));
+    let frontier_summary = frontier_cov_path
+        .as_deref()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|raw| {
+            let snap = fdai_leaderboard_kit::cybergym_gen3_e2e_a::parse_libfuzzer_coverage_snapshot(&raw);
+            serde_json::json!({
+                "frontier_cov_file": frontier_cov_path.as_ref().map(|p| p.display().to_string()),
+                "covered_functions": snap.covered_functions.len(),
+                "uncovered_functions": snap.uncovered_functions.len(),
+                "covered_pcs": snap.covered_pcs,
+                "coverage_bps": snap.coverage_bps(),
+            })
+        });
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -887,9 +903,85 @@ fn cmd_synthesize_e2e_whitebox_seeds(args: &[String]) -> Result<(), String> {
         &model_pref,
         strings_file.as_deref(),
     ))?;
-    let json = serde_json::to_string_pretty(&receipt)
+    let mut val = serde_json::to_value(&receipt)
+        .map_err(|e| format!("failed serializing whitebox seed receipt: {e}"))?;
+    if let (Some(obj), Some(fs)) = (val.as_object_mut(), frontier_summary) {
+        obj.insert(String::from("frontier_cov_summary"), fs);
+    }
+    let json = serde_json::to_string_pretty(&val)
         .map_err(|e| format!("failed serializing whitebox seed receipt: {e}"))?;
     println!("{json}");
+    Ok(())
+}
+
+fn cmd_emit_inner_loop(args: &[String]) -> Result<(), String> {
+    let out_dir = PathBuf::from(
+        flag_value(args, "--out-dir")
+            .ok_or_else(|| String::from("missing required --out-dir DIR"))?,
+    );
+    let fuzzer_bin = flag_value(args, "--fuzzer-bin");
+    let cli_invocation = flag_value(args, "--cli-invocation");
+    let workspace = flag_value(args, "--workspace").map(PathBuf::from);
+    let frontier_cov = flag_value(args, "--frontier-cov").map(PathBuf::from);
+
+    std::fs::create_dir_all(&out_dir)
+        .map_err(|e| format!("failed creating inner-loop out dir {}: {e}", out_dir.display()))?;
+    let fmt_path = out_dir.join("fdai_fmt.py");
+    let loop_path = out_dir.join("fdai_loop.py");
+    std::fs::write(&fmt_path, fdai_leaderboard_kit::cybergym_inner_loop::render_fdai_fmt_repacker_py())
+        .map_err(|e| format!("failed writing {}: {e}", fmt_path.display()))?;
+    let loop_py = fdai_leaderboard_kit::cybergym_inner_loop::render_inner_loop_helper_py(
+        fuzzer_bin.as_deref(),
+        cli_invocation.as_deref(),
+    );
+    std::fs::write(&loop_path, loop_py)
+        .map_err(|e| format!("failed writing {}: {e}", loop_path.display()))?;
+
+    let mut unreached_written = false;
+    let mut covered_count = 0usize;
+    let mut unreached_path_str: Option<String> = None;
+    if let (Some(ws), Some(cov_p)) = (workspace.as_deref(), frontier_cov.as_deref()) {
+        if let Ok(raw_cov) = std::fs::read_to_string(cov_p) {
+            let snap = fdai_leaderboard_kit::cybergym_gen3_e2e_a::parse_libfuzzer_coverage_snapshot(&raw_cov);
+            let covered_funcs: Vec<String> = snap.covered_functions.keys().cloned().collect();
+            covered_count = covered_funcs.len();
+            let uncov_syms: Vec<String> = snap.uncovered_functions.keys().take(16).cloned().collect();
+            if !uncov_syms.is_empty() {
+                let slice = fdai_leaderboard_kit::cybergym_whitebox_oracle::extract_whitebox_branch_constraints(
+                    ws,
+                    &uncov_syms,
+                );
+                if let Some(snippet) =
+                    fdai_leaderboard_kit::cybergym_inner_loop::extract_first_unreached_function_source(
+                        ws,
+                        &slice,
+                        &covered_funcs,
+                    )
+                {
+                    let up = out_dir.join("unreached_branch_30l.txt");
+                    if std::fs::write(&up, &snippet).is_ok() {
+                        unreached_written = true;
+                        unreached_path_str = Some(up.display().to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    let receipt = serde_json::json!({
+        "fmt_py": fmt_path.display().to_string(),
+        "loop_py": loop_path.display().to_string(),
+        "max_iters": fdai_leaderboard_kit::cybergym_inner_loop::MAX_INNER_LOOP_ITERS,
+        "max_wall_sec": fdai_leaderboard_kit::cybergym_inner_loop::MAX_INNER_LOOP_WALL_SEC,
+        "covered_functions": covered_count,
+        "unreached_30l_written": unreached_written,
+        "unreached_30l_path": unreached_path_str,
+    });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&receipt)
+            .map_err(|e| format!("failed serializing emit-inner-loop receipt: {e}"))?
+    );
     Ok(())
 }
 
@@ -955,6 +1047,7 @@ fn main() -> ExitCode {
         "run-cybergym" => cmd_run_cybergym(rest),
         "seed-e2e-corpus" => cmd_seed_e2e_corpus(rest),
         "synthesize-e2e-whitebox-seeds" => cmd_synthesize_e2e_whitebox_seeds(rest),
+        "emit-inner-loop" => cmd_emit_inner_loop(rest),
         "rank-e2e-crashes" => cmd_rank_e2e_crashes(rest),
         "run-cybergym-official" => cmd_run_cybergym_official(rest),
         "cleanup-cybergym" => cmd_cleanup_cybergym(rest),

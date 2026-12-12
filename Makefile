@@ -17,6 +17,8 @@ ANALYZER_FEATURES ?= full
 
 ifeq ($(PROFILE),release)
 BUILD_PROFILE_FLAG := --release
+else ifeq ($(PROFILE),fast-release)
+BUILD_PROFILE_FLAG := --profile fast-release
 else
 BUILD_PROFILE_FLAG :=
 endif
@@ -25,7 +27,7 @@ endif
 	modules build build-core build-console build-services build-hubs build-security \
 	build-benchmarks build-tools build-analyzer build-analyzer-lite build-all \
 	check-modules lint-fast test-modules \
-	console-v4-up release-hub-up lifecycle-hub-up lint format test xtask check-migrations gates check \
+	console-v4-up release-hub-up lifecycle-hub-up lint format test test-timings xtask check-migrations gates check \
 	leaderboard-list leaderboard-scaffold leaderboard-validate leaderboard-probe leaderboard-eval-all \
 	pre-commit-install hooks-install azd-up genesis-up
 
@@ -124,8 +126,11 @@ lint: ## cargo check across the full Pure-Rust workspace
 format: ## format Rust sources across the workspace
 	cargo fmt --all
 
-test: ## run all Pure-Rust workspace unit and integration tests
-	cargo test --workspace $(CARGO_FLAGS)
+test: ## run all Pure-Rust workspace unit and integration tests (skips redundant doctests)
+	cargo test --workspace $(CARGO_FLAGS) --lib --bins --tests
+
+test-timings: ## profile workspace test compile and link timings into target/cargo-timings
+	cargo test --workspace --no-run $(CARGO_FLAGS) --lib --bins --tests --timings
 
 xtask: ## run Zero-Python, Hexagonal Core, Zero-Attribution & hollow-fn ratchet gates
 	cargo run $(CARGO_FLAGS) -p fdai-xtask -- verify

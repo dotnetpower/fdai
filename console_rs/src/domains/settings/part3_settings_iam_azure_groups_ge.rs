@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) async fn api_settings_iam_azure_groups_get(State(state): State<AppState>) -> Response {
     let saved_profile = if state.db.is_configured() {
         repos::settings::fetch_kv_exact(&state.db, "settings:iam:azure-groups:v1")
@@ -162,7 +161,10 @@ pub(super) async fn api_settings_iam_azure_groups_patch(
     )
 }
 
-pub(super) async fn api_settings_iam(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_settings_iam(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let auth = extract_auth(&headers);
     let (iam_up, self_up) = tokio::join!(
         state.upstream.get_json("/iam", auth),
@@ -208,7 +210,10 @@ pub(super) async fn api_settings_iam(State(state): State<AppState>, headers: Hea
         });
         if state.db.is_configured() {
             if let Some(obj) = resp.as_object_mut() {
-                obj.insert("db_writes_allowed".to_string(), json!(state.db.settings_mutations_allowed()));
+                obj.insert(
+                    "db_writes_allowed".to_string(),
+                    json!(state.db.settings_mutations_allowed()),
+                );
             }
         }
         return settings_json_response(StatusCode::OK, resp);
@@ -1043,6 +1048,20 @@ pub(super) async fn api_settings_iam_assignment_upsert(
     )
 }
 
+fn filter_auxiliary_webhooks(webhooks: Vec<Value>, a1_bidirectional: &Value) -> Vec<Value> {
+    let primary_slack_bot_active = a1_bidirectional
+        .pointer("/slack/bot_token_configured")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !primary_slack_bot_active {
+        return webhooks;
+    }
+    webhooks
+        .into_iter()
+        .filter(|wh| wh.get("id").and_then(Value::as_str) != Some("slack-bot-ops-prd"))
+        .collect()
+}
+
 pub(super) async fn api_settings_integrations_get(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1077,48 +1096,29 @@ pub(super) async fn api_settings_integrations_get(
             "runtime_settings": rt_up.payload.unwrap_or(Value::Null),
             "notifications_inbox": if inbox_up.reachable && inbox_up.status == 200 { inbox_up.payload.unwrap_or(Value::Null) } else { Value::Null }
         });
-        let mut channels_boundary = json!({
-            "a1_approval": {
-                "channel": "microsoft-teams-bidirectional",
-                "boundary": "a1_approval_callback",
-                "configured": false,
-                "status": "not-measured",
-                "secrets_exposed": false
-            },
-            "a2_a4_notifications": merge_configured_webhooks(None, Some(&state.workspace_root))
-        });
         let mut resolved_email_preview = email_preview.clone();
         let mut slack_oauth = build_slack_oauth_summary(&headers, None);
         let mut a1_bidirectional =
             build_a1_bidirectional_summary(&headers, None, Some(&state.workspace_root));
         let mut db_enriched = false;
+        let mut raw_webhooks = merge_configured_webhooks(None, Some(&state.workspace_root));
+        let mut primary_configured = false;
         if state.db.is_configured() {
             if let Some(db_data) = repos::settings::fetch_settings_integrations(&state.db).await {
-                let primary_configured = db_data
+                primary_configured = db_data
                     .pointer("/channel_links/primary_transport_configured")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                let configured_webhooks = merge_configured_webhooks(
+                raw_webhooks = merge_configured_webhooks(
                     db_data.get("configured_webhooks"),
                     Some(&state.workspace_root),
                 );
-                slack_oauth =
-                    build_slack_oauth_summary(&headers, db_data.get("slack_oauth_saved"));
+                slack_oauth = build_slack_oauth_summary(&headers, db_data.get("slack_oauth_saved"));
                 a1_bidirectional = build_a1_bidirectional_summary(
                     &headers,
                     db_data.get("a1_bidirectional_saved"),
                     Some(&state.workspace_root),
                 );
-                channels_boundary = json!({
-                    "a1_approval": {
-                        "channel": "microsoft-teams-bidirectional",
-                        "boundary": "a1_approval_callback",
-                        "configured": primary_configured,
-                        "status": "not-measured",
-                        "secrets_exposed": false
-                    },
-                    "a2_a4_notifications": configured_webhooks
-                });
                 if let Some(lp) = db_data.get("live_preview") {
                     if lp.get("subject").and_then(Value::as_str).is_some() {
                         resolved_email_preview = json!({
@@ -1136,6 +1136,25 @@ pub(super) async fn api_settings_integrations_get(
                 db_enriched = enrich_json_value(&mut data, &db_data);
             }
         }
+        enrich_a1_bidirectional_live(
+            &mut a1_bidirectional,
+            &state,
+            &headers,
+            Some(&state.workspace_root),
+        )
+        .await;
+        let configured_webhooks = filter_auxiliary_webhooks(raw_webhooks, &a1_bidirectional);
+        let channels_boundary = json!({
+            "a1_approval": {
+                "channel": a1_bidirectional.get("active_provider").and_then(Value::as_str).unwrap_or("teams"),
+                "boundary": "a1_approval_callback",
+                "configured": primary_configured
+                    || a1_bidirectional.pointer("/slack/bot_token_configured").and_then(Value::as_bool).unwrap_or(false),
+                "status": a1_bidirectional.pointer("/slack/gateway_status/live_connection_state").and_then(Value::as_str).unwrap_or("not-measured"),
+                "secrets_exposed": false
+            },
+            "a2_a4_notifications": configured_webhooks
+        });
         let mut resp = json!({
             "source": if db_enriched { "operator-service+postgres" } else { "operator-service" },
             "domain": "settings",
@@ -1151,35 +1170,62 @@ pub(super) async fn api_settings_integrations_get(
         });
         if state.db.is_configured() {
             if let Some(obj) = resp.as_object_mut() {
-                obj.insert("db_writes_allowed".to_string(), json!(state.db.settings_mutations_allowed()));
+                obj.insert(
+                    "db_writes_allowed".to_string(),
+                    json!(state.db.settings_mutations_allowed()),
+                );
             }
         }
         return settings_json_response(StatusCode::OK, resp);
     }
 
     if state.db.is_configured() {
-        if let Some(db_data) = repos::settings::fetch_settings_integrations(&state.db).await {
+        static SETTINGS_INT_DB_CACHE: std::sync::OnceLock<
+            crate::perf_http::SingleflightTtlCache<u64, Value>,
+        > = std::sync::OnceLock::new();
+        let cache = SETTINGS_INT_DB_CACHE.get_or_init(|| {
+            crate::perf_http::SingleflightTtlCache::new(std::time::Duration::from_secs(5), 8)
+        });
+        let scope = state.db.cache_scope_key();
+        let db = state.db.clone();
+        let cached_opt = cache
+            .get_or_try_load(scope, false, || async move {
+                repos::settings::fetch_settings_integrations(&db)
+                    .await
+                    .ok_or(Value::Null)
+            })
+            .await
+            .ok();
+        if let Some(db_data) = cached_opt {
             let primary_configured = db_data
                 .pointer("/channel_links/primary_transport_configured")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            let configured_webhooks = merge_configured_webhooks(
+            let raw_webhooks = merge_configured_webhooks(
                 db_data.get("configured_webhooks"),
                 Some(&state.workspace_root),
             );
-            let slack_oauth =
-                build_slack_oauth_summary(&headers, db_data.get("slack_oauth_saved"));
-            let a1_bidirectional = build_a1_bidirectional_summary(
+            let slack_oauth = build_slack_oauth_summary(&headers, db_data.get("slack_oauth_saved"));
+            let mut a1_bidirectional = build_a1_bidirectional_summary(
                 &headers,
                 db_data.get("a1_bidirectional_saved"),
                 Some(&state.workspace_root),
             );
+            enrich_a1_bidirectional_live(
+                &mut a1_bidirectional,
+                &state,
+                &headers,
+                Some(&state.workspace_root),
+            )
+            .await;
+            let configured_webhooks = filter_auxiliary_webhooks(raw_webhooks, &a1_bidirectional);
             let db_channels_boundary = json!({
                 "a1_approval": {
-                    "channel": "microsoft-teams-bidirectional",
+                    "channel": a1_bidirectional.get("active_provider").and_then(Value::as_str).unwrap_or("teams"),
                     "boundary": "a1_approval_callback",
-                    "configured": primary_configured,
-                    "status": "not-measured",
+                    "configured": primary_configured
+                        || a1_bidirectional.pointer("/slack/bot_token_configured").and_then(Value::as_bool).unwrap_or(false),
+                    "status": a1_bidirectional.pointer("/slack/gateway_status/live_connection_state").and_then(Value::as_str).unwrap_or("not-measured"),
                     "secrets_exposed": false
                 },
                 "a2_a4_notifications": configured_webhooks
@@ -1227,7 +1273,10 @@ pub(super) async fn api_settings_integrations_get(
         obj.insert("panel".to_string(), json!("settings-integrations"));
         obj.insert("secrets_exposed".to_string(), json!(false));
         obj.insert("channels_boundary".to_string(), base_channels_boundary);
-        obj.insert("slack_oauth".to_string(), build_slack_oauth_summary(&headers, None));
+        obj.insert(
+            "slack_oauth".to_string(),
+            build_slack_oauth_summary(&headers, None),
+        );
         obj.insert(
             "a1_bidirectional".to_string(),
             build_a1_bidirectional_summary(&headers, None, None),
@@ -1433,7 +1482,8 @@ pub(super) async fn api_settings_integrations_test(
     }
 
     let masked_url = if let Some(ref url) = req.webhook_url {
-        if !url.trim().is_empty() && !is_safe_webhook_url(url) {
+        let normalized_url = normalize_test_webhook_url(url);
+        if !normalized_url.is_empty() && !is_safe_webhook_url(normalized_url) {
             return settings_json_response(
                 StatusCode::BAD_REQUEST,
                 json!({
@@ -1442,7 +1492,7 @@ pub(super) async fn api_settings_integrations_test(
                 }),
             );
         }
-        Some(mask_webhook_url(url))
+        Some(mask_webhook_url(normalized_url))
     } else {
         None
     };
@@ -1455,10 +1505,52 @@ pub(super) async fn api_settings_integrations_test(
     let auth = extract_auth(&headers);
     let rt_up = state.upstream.get_json("/runtime/settings", auth).await;
     let upstream_ok = rt_up.reachable && rt_up.status == 200;
-    let delivery_status = if upstream_ok {
-        "verified_boundary"
+
+    let is_slack_channel = channel.to_ascii_lowercase().contains("slack");
+    let slack_probe = if is_slack_channel {
+        let root_opt = Some(state.workspace_root.as_path());
+        let saved_kv = if state.db.is_configured() {
+            repos::settings::fetch_kv_exact(&state.db, A1_BIDIRECTIONAL_KV_KEY)
+                .await
+                .ok()
+                .flatten()
+                .map(|(v, _)| v)
+        } else {
+            None
+        };
+        let mut summary = build_a1_bidirectional_summary(&headers, saved_kv.as_ref(), root_opt);
+        enrich_a1_bidirectional_live(&mut summary, &state, &headers, root_opt).await;
+        Some(summary)
     } else {
-        "not-measured"
+        None
+    };
+
+    let gateway_status = slack_probe
+        .as_ref()
+        .and_then(|s| s.pointer("/slack/gateway_status"))
+        .cloned();
+    let slack_live_state = gateway_status
+        .as_ref()
+        .and_then(|g| g.get("live_connection_state"))
+        .and_then(Value::as_str);
+    let slack_has_config_gap = slack_probe.as_ref().is_some_and(|s| {
+        s.pointer("/slack/app_id_mismatch")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            || s.pointer("/slack/missing_required_scopes")
+                .and_then(Value::as_array)
+                .is_some_and(|arr| !arr.is_empty())
+    });
+    let delivery_status = if slack_has_config_gap {
+        "config_mismatch"
+    } else {
+        match slack_live_state {
+            Some("connected") => "verified_boundary",
+            Some("operator_offline") => "operator_offline",
+            Some("socket_disconnected") => "socket_disconnected",
+            _ if upstream_ok => "verified_boundary",
+            _ => "not-measured",
+        }
     };
 
     let masked_receipt = json!({
@@ -1467,7 +1559,8 @@ pub(super) async fn api_settings_integrations_test(
         "url_masked": masked_url,
         "secrets_exposed": false,
         "ssrf_guard": "enforced",
-        "delivery_status": delivery_status
+        "delivery_status": delivery_status,
+        "gateway_status": gateway_status
     });
     if state.db.settings_mutations_allowed() {
         let seg = sanitize_kv_segment(channel);
@@ -1499,12 +1592,14 @@ pub(super) async fn api_settings_integrations_test(
                         "secrets_exposed": false,
                         "ssrf_guard": "enforced",
                         "delivery_status": delivery_status,
+                        "gateway_status": gateway_status,
+                        "a1_bidirectional": slack_probe,
                         "persisted": true,
                         "db_receipt": receipt,
                         "note": if upstream_ok {
                             "Channel boundary validated against operator-service and masked receipt recorded in PostgreSQL without exposing secrets."
                         } else {
-                            "Masked boundary receipt recorded in PostgreSQL; remote webhook delivery remains not-measured while operator-service is offline."
+                            "Masked boundary receipt recorded in PostgreSQL; operator-service is offline so live delivery remains unverified."
                         }
                     }),
                 )
@@ -1539,6 +1634,8 @@ pub(super) async fn api_settings_integrations_test(
             "secrets_exposed": false,
             "ssrf_guard": "enforced",
             "delivery_status": delivery_status,
+            "gateway_status": gateway_status,
+            "a1_bidirectional": slack_probe,
             "persisted": false,
             "note": if upstream_ok {
                 "Channel boundary validated against operator-service runtime configuration without exposing secrets."
@@ -1584,11 +1681,11 @@ pub(super) async fn probe_service_healthz(name: &'static str, port: u16, base_ur
     };
 
     let started = Instant::now();
-    let res = timeout(Duration::from_millis(300), http.request(req)).await;
+    let res = timeout(Duration::from_millis(150), http.request(req)).await;
     match res {
         Ok(Ok(resp)) => {
             let code = resp.status().as_u16();
-            let _ = timeout(Duration::from_millis(150), resp.into_body().collect()).await;
+            let _ = timeout(Duration::from_millis(100), resp.into_body().collect()).await;
             let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
             json!({
                 "service": name,

@@ -349,21 +349,24 @@ pub(super) async fn api_settings_azure_scope_put(
             )
             .await
         {
-            Ok(receipt) => settings_json_response(
-                StatusCode::OK,
-                json!({
-                    "domain": "settings",
-                    "panel": AZURE_SCOPE_PANEL,
-                    "source": "state_kv",
-                    "validated": true,
-                    "persisted": true,
-                    "connected": true,
-                    "scopes": scopes,
-                    "summary": summary,
-                    "receipt": receipt,
-                    "execution_authority": false
-                }),
-            ),
+            Ok(receipt) => {
+                mirror_azure_scopes_to_effective_scope(&state.db, &scopes, &idem).await;
+                settings_json_response(
+                    StatusCode::OK,
+                    json!({
+                        "domain": "settings",
+                        "panel": AZURE_SCOPE_PANEL,
+                        "source": "state_kv",
+                        "validated": true,
+                        "persisted": true,
+                        "connected": true,
+                        "scopes": scopes,
+                        "summary": summary,
+                        "receipt": receipt,
+                        "execution_authority": false
+                    }),
+                )
+            }
             Err(error) => settings_persistence_failure(AZURE_SCOPE_PANEL, &error),
         };
     }
@@ -409,21 +412,24 @@ pub(super) async fn api_settings_azure_scope_delete(
             )
             .await
         {
-            Ok(receipt) => settings_json_response(
-                StatusCode::OK,
-                json!({
-                    "domain": "settings",
-                    "panel": AZURE_SCOPE_PANEL,
-                    "source": "state_kv",
-                    "disconnected": true,
-                    "persisted": true,
-                    "connected": false,
-                    "scopes": [],
-                    "summary": summary,
-                    "receipt": receipt,
-                    "execution_authority": false
-                }),
-            ),
+            Ok(receipt) => {
+                mirror_azure_scopes_to_effective_scope(&state.db, &empty, &idem).await;
+                settings_json_response(
+                    StatusCode::OK,
+                    json!({
+                        "domain": "settings",
+                        "panel": AZURE_SCOPE_PANEL,
+                        "source": "state_kv",
+                        "disconnected": true,
+                        "persisted": true,
+                        "connected": false,
+                        "scopes": [],
+                        "summary": summary,
+                        "receipt": receipt,
+                        "execution_authority": false
+                    }),
+                )
+            }
             Err(error) => settings_persistence_failure(AZURE_SCOPE_PANEL, &error),
         };
     }
@@ -444,6 +450,69 @@ pub(super) async fn api_settings_azure_scope_delete(
     )
 }
 
+async fn mirror_azure_scopes_to_effective_scope(
+    db: &crate::db::DbHandle,
+    scopes: &[AzureScopeEntry],
+    idem_base: &str,
+) {
+    const EFFECTIVE_SCOPE_KEY: &str = "operator-projection:operations:scope.effective";
+    let existing = repos::settings::fetch_kv_exact(db, EFFECTIVE_SCOPE_KEY)
+        .await
+        .ok()
+        .flatten()
+        .map(|(v, _)| v)
+        .unwrap_or_else(|| json!({}));
+    let action = existing
+        .get("action")
+        .cloned()
+        .unwrap_or_else(|| json!({ "axis": "action", "entries": [] }));
+    let executor_boundary = existing.get("executor_boundary").cloned().unwrap_or_else(|| {
+        json!({
+            "note": "Execution scope is governed separately from inventory observation scope.",
+            "resource_groups": []
+        })
+    });
+    let mut entries: Vec<Value> = Vec::new();
+    for s in scopes {
+        if matches!(s.mode, AzureScopeMode::ResourceGroups) && !s.resource_groups.is_empty() {
+            for rg in &s.resource_groups {
+                entries.push(json!({
+                    "subscription": s.subscription_id,
+                    "address": format!("{}/{}", s.subscription_id, rg),
+                    "level": "resource_group",
+                    "resource_group": rg,
+                    "state": "included"
+                }));
+            }
+        } else {
+            entries.push(json!({
+                "subscription": s.subscription_id,
+                "address": s.subscription_id,
+                "level": "subscription",
+                "resource_group": Value::Null,
+                "state": "included"
+            }));
+        }
+    }
+    let merged = json!({
+        "monitoring": {
+            "axis": "monitoring",
+            "entries": entries
+        },
+        "action": action,
+        "executor_boundary": executor_boundary
+    });
+    let mirror_idem = format!("{idem_base}:effective-scope-mirror");
+    let _ = db
+        .execute_audited_kv_mutation(
+            EFFECTIVE_SCOPE_KEY,
+            &merged.to_string(),
+            "console-v4-operator",
+            "settings.onboarding.effective_scope_mirror",
+            &mirror_idem,
+        )
+        .await;
+}
 
 fn azure_listing_unavailable(reason: &str) -> Response {
     settings_json_response(
@@ -555,7 +624,10 @@ pub(super) fn classify_role_names<'a>(names: impl IntoIterator<Item = &'a str>) 
         let (level, label) = if name.eq_ignore_ascii_case("Owner") {
             (AzureScopeRoleLevel::Owner, String::from("Owner"))
         } else if name.eq_ignore_ascii_case("Contributor") {
-            (AzureScopeRoleLevel::Contributor, String::from("Contributor"))
+            (
+                AzureScopeRoleLevel::Contributor,
+                String::from("Contributor"),
+            )
         } else if name.eq_ignore_ascii_case("Reader") {
             (AzureScopeRoleLevel::Reader, String::from("Reader"))
         } else {
@@ -595,7 +667,16 @@ pub(super) fn is_safe_assignee(value: &str) -> bool {
 /// Microsoft Graph answers, otherwise the account's sign-in name or application id.
 async fn resolve_signed_in_principal() -> Result<String, &'static str> {
     if let Ok(Value::String(object_id)) = run_az_json(
-        &["ad", "signed-in-user", "show", "--query", "id", "--only-show-errors", "-o", "json"],
+        &[
+            "ad",
+            "signed-in-user",
+            "show",
+            "--query",
+            "id",
+            "--only-show-errors",
+            "-o",
+            "json",
+        ],
         AZ_PRINCIPAL_TIMEOUT,
     )
     .await
@@ -606,7 +687,15 @@ async fn resolve_signed_in_principal() -> Result<String, &'static str> {
         }
     }
     match run_az_json(
-        &["account", "show", "--query", "user.name", "--only-show-errors", "-o", "json"],
+        &[
+            "account",
+            "show",
+            "--query",
+            "user.name",
+            "--only-show-errors",
+            "-o",
+            "json",
+        ],
         AZ_PRINCIPAL_TIMEOUT,
     )
     .await
@@ -621,7 +710,9 @@ async fn resolve_signed_in_principal() -> Result<String, &'static str> {
 ///
 /// Each call has its own deadline and the whole batch shares one budget. A subscription whose
 /// lookup fails, times out, or exceeds the batch limit is reported as not measured.
-async fn lookup_subscription_roles(subscription_ids: &[String]) -> BTreeMap<String, AzureRoleLookup> {
+async fn lookup_subscription_roles(
+    subscription_ids: &[String],
+) -> BTreeMap<String, AzureRoleLookup> {
     let mut out: BTreeMap<String, AzureRoleLookup> = BTreeMap::new();
     if subscription_ids.is_empty() {
         return out;
@@ -638,7 +729,10 @@ async fn lookup_subscription_roles(subscription_ids: &[String]) -> BTreeMap<Stri
     let measured_count = subscription_ids.len().min(MAX_ROLE_LOOKUPS);
     let (measured_ids, skipped_ids) = subscription_ids.split_at(measured_count);
     for id in skipped_ids {
-        out.insert(id.clone(), AzureRoleLookup::NotMeasured("role_lookup_limit"));
+        out.insert(
+            id.clone(),
+            AzureRoleLookup::NotMeasured("role_lookup_limit"),
+        );
     }
     let principal = principal.as_str();
     let mut pending: FuturesUnordered<_> = measured_ids
@@ -665,7 +759,9 @@ async fn lookup_subscription_roles(subscription_ids: &[String]) -> BTreeMap<Stri
             )
             .await;
             let lookup = match result {
-                Ok(Value::Array(rows)) => classify_role_names(rows.iter().filter_map(Value::as_str)),
+                Ok(Value::Array(rows)) => {
+                    classify_role_names(rows.iter().filter_map(Value::as_str))
+                }
                 Ok(_) => AzureRoleLookup::NotMeasured("azure_cli_output_invalid"),
                 Err(reason) => AzureRoleLookup::NotMeasured(reason),
             };
@@ -720,7 +816,9 @@ pub(super) fn project_subscriptions(
             .get("state")
             .and_then(Value::as_str)
             .map(str::trim)
-            .filter(|s| !s.is_empty() && s.len() <= 32 && s.chars().all(|c| c.is_ascii_alphanumeric()))
+            .filter(|s| {
+                !s.is_empty() && s.len() <= 32 && s.chars().all(|c| c.is_ascii_alphanumeric())
+            })
             .unwrap_or("Unknown");
         let enabled = state == "Enabled";
         let lookup = roles.get(&id);
@@ -731,8 +829,18 @@ pub(super) fn project_subscriptions(
             Some(AzureRoleLookup::NotMeasured(reason)) => {
                 (Value::Null, Value::Null, "not-measured", json!(reason))
             }
-            None if enabled => (Value::Null, Value::Null, "not-measured", json!("role_lookup_skipped")),
-            None => (Value::Null, Value::Null, "not-measured", json!("subscription_not_enabled")),
+            None if enabled => (
+                Value::Null,
+                Value::Null,
+                "not-measured",
+                json!("role_lookup_skipped"),
+            ),
+            None => (
+                Value::Null,
+                Value::Null,
+                "not-measured",
+                json!("subscription_not_enabled"),
+            ),
         };
         let unavailable_reason = if !enabled {
             Some("subscription_not_enabled")
@@ -801,10 +909,9 @@ pub(super) fn project_resource_groups(rows: &[Value]) -> Vec<Value> {
         if !seen.insert(name.to_lowercase()) {
             continue;
         }
-        let location = row
-            .get("location")
-            .and_then(Value::as_str)
-            .filter(|l| !l.is_empty() && l.len() <= 64 && l.chars().all(|c| c.is_ascii_alphanumeric()));
+        let location = row.get("location").and_then(Value::as_str).filter(|l| {
+            !l.is_empty() && l.len() <= 64 && l.chars().all(|c| c.is_ascii_alphanumeric())
+        });
         out.push(json!({ "name": name, "location": location }));
     }
     out
@@ -821,7 +928,9 @@ fn should_bypass_cache(refresh: Option<&str>) -> bool {
 
 fn shared_arm_scope_adapter() -> Option<&'static fdai_adapter_cloud::KeylessAzureAdapter> {
     ARM_SCOPE_ADAPTER
-        .get_or_init(|| fdai_adapter_cloud::KeylessAzureAdapter::try_new(None).map_err(String::from))
+        .get_or_init(|| {
+            fdai_adapter_cloud::KeylessAzureAdapter::try_new(None).map_err(String::from)
+        })
         .as_ref()
         .ok()
 }
@@ -912,11 +1021,17 @@ pub(super) fn builtin_azure_role_name(role_def_id: &str) -> Option<&'static str>
         "ba92f5b4-2d11-453d-a403-e96b0029c9fe" => Some("Storage Blob Data Contributor"),
         "21090545-7ca7-4776-b22c-e363652d74d2" => Some("Key Vault Reader"),
         "00482a5a-887f-4fb3-b363-3b7fe8e74483" => Some("Key Vault Administrator"),
-        "4abbcc35-e782-43d8-92c5-2d3f1bd2253f" => Some("Azure Kubernetes Service Cluster User Role"),
-        "0ab0b1a8-8aac-4efd-b8c2-3ee1fb270be8" => Some("Azure Kubernetes Service Cluster Admin Role"),
+        "4abbcc35-e782-43d8-92c5-2d3f1bd2253f" => {
+            Some("Azure Kubernetes Service Cluster User Role")
+        }
+        "0ab0b1a8-8aac-4efd-b8c2-3ee1fb270be8" => {
+            Some("Azure Kubernetes Service Cluster Admin Role")
+        }
         "7f6c6a51-bcf8-42ba-9220-52d62157d7db" => Some("Azure Kubernetes Service RBAC Reader"),
         "3498e952-d568-435e-9b2c-8d77e338d7f7" => Some("Azure Kubernetes Service RBAC Admin"),
-        "b1ff04bb-8a4e-4dc4-8eb5-8693973ce19b" => Some("Azure Kubernetes Service RBAC Cluster Admin"),
+        "b1ff04bb-8a4e-4dc4-8eb5-8693973ce19b" => {
+            Some("Azure Kubernetes Service RBAC Cluster Admin")
+        }
         _ => None,
     }
 }
@@ -960,7 +1075,10 @@ async fn resolve_role_definition_name_via_arm(
         return Some(cached);
     }
     let path = format!("{clean_path}?api-version=2022-04-01");
-    let obj = adapter.arm_get_object_with_bearer(&path, bearer).await.ok()?;
+    let obj = adapter
+        .arm_get_object_with_bearer(&path, bearer)
+        .await
+        .ok()?;
     let role_name = obj
         .pointer("/properties/roleName")
         .and_then(Value::as_str)
@@ -1264,7 +1382,8 @@ mod azure_scope_tests {
             value,
             json!({ "subscriptionId": SUB_A, "mode": "resourceGroups", "resourceGroups": ["rg-app"] })
         );
-        let all = serde_json::to_value(entry(SUB_B, AzureScopeMode::All, &[])).unwrap_or(Value::Null);
+        let all =
+            serde_json::to_value(entry(SUB_B, AzureScopeMode::All, &[])).unwrap_or(Value::Null);
         assert_eq!(
             all,
             json!({ "subscriptionId": SUB_B, "mode": "all", "resourceGroups": [] })
@@ -1286,8 +1405,16 @@ mod azure_scope_tests {
     #[test]
     fn normalize_accepts_mixed_modes_and_canonicalizes_ids() {
         let result = normalize_azure_scopes(vec![
-            entry("00000000-0000-0000-0000-00000000000A", AzureScopeMode::All, &[]),
-            entry(SUB_B, AzureScopeMode::ResourceGroups, &[" rg-app ", "rg_data.(prod)"]),
+            entry(
+                "00000000-0000-0000-0000-00000000000A",
+                AzureScopeMode::All,
+                &[],
+            ),
+            entry(
+                SUB_B,
+                AzureScopeMode::ResourceGroups,
+                &[" rg-app ", "rg_data.(prod)"],
+            ),
         ]);
         let scopes = result.unwrap_or_default();
         assert_eq!(scopes.len(), 2);
@@ -1302,19 +1429,32 @@ mod azure_scope_tests {
     #[test]
     fn normalize_rejects_every_invalid_selection() {
         let long_name = "a".repeat(MAX_RESOURCE_GROUP_NAME_CHARS + 1);
-        let many: Vec<String> = (0..=MAX_SCOPE_RESOURCE_GROUPS).map(|i| format!("rg-{i}")).collect();
+        let many: Vec<String> = (0..=MAX_SCOPE_RESOURCE_GROUPS)
+            .map(|i| format!("rg-{i}"))
+            .collect();
         let many_refs: Vec<&str> = many.iter().map(String::as_str).collect();
         let cases: Vec<(Vec<AzureScopeEntry>, AzureScopeError)> = vec![
             (vec![], AzureScopeError::NoSubscription),
-            (vec![entry("not-a-guid", AzureScopeMode::All, &[])], AzureScopeError::InvalidSubscriptionId),
             (
-                vec![entry("--subscription-0000-0000-0000-000000000000", AzureScopeMode::All, &[])],
+                vec![entry("not-a-guid", AzureScopeMode::All, &[])],
+                AzureScopeError::InvalidSubscriptionId,
+            ),
+            (
+                vec![entry(
+                    "--subscription-0000-0000-0000-000000000000",
+                    AzureScopeMode::All,
+                    &[],
+                )],
                 AzureScopeError::InvalidSubscriptionId,
             ),
             (
                 vec![
                     entry(SUB_A, AzureScopeMode::All, &[]),
-                    entry("00000000-0000-0000-0000-00000000000A", AzureScopeMode::All, &[]),
+                    entry(
+                        "00000000-0000-0000-0000-00000000000A",
+                        AzureScopeMode::All,
+                        &[],
+                    ),
                 ],
                 AzureScopeError::DuplicateSubscription,
             ),
@@ -1343,11 +1483,19 @@ mod azure_scope_tests {
                 AzureScopeError::InvalidResourceGroupName,
             ),
             (
-                vec![entry(SUB_A, AzureScopeMode::ResourceGroups, &[long_name.as_str()])],
+                vec![entry(
+                    SUB_A,
+                    AzureScopeMode::ResourceGroups,
+                    &[long_name.as_str()],
+                )],
                 AzureScopeError::InvalidResourceGroupName,
             ),
             (
-                vec![entry(SUB_A, AzureScopeMode::ResourceGroups, &["rg-app", "RG-APP"])],
+                vec![entry(
+                    SUB_A,
+                    AzureScopeMode::ResourceGroups,
+                    &["rg-app", "RG-APP"],
+                )],
                 AzureScopeError::DuplicateResourceGroup,
             ),
         ];
@@ -1355,7 +1503,13 @@ mod azure_scope_tests {
             assert_eq!(normalize_azure_scopes(input), Err(expected));
         }
         let too_many: Vec<AzureScopeEntry> = (0..=MAX_SCOPE_SUBSCRIPTIONS)
-            .map(|i| entry(&format!("00000000-0000-0000-0000-{i:012x}"), AzureScopeMode::All, &[]))
+            .map(|i| {
+                entry(
+                    &format!("00000000-0000-0000-0000-{i:012x}"),
+                    AzureScopeMode::All,
+                    &[],
+                )
+            })
             .collect();
         assert_eq!(
             normalize_azure_scopes(too_many),
@@ -1374,15 +1528,22 @@ mod azure_scope_tests {
         ]});
         assert!(parse_stored_azure_scopes(&tampered).is_none());
         assert!(parse_stored_azure_scopes(&json!({ "deleted": true })).is_none());
-        assert!(!is_azure_scope_disconnect_record(&json!({ "deleted": true })));
-        assert!(!is_azure_scope_disconnect_record(&json!({ "version": 1, "scopes": [] })));
+        assert!(!is_azure_scope_disconnect_record(
+            &json!({ "deleted": true })
+        ));
+        assert!(!is_azure_scope_disconnect_record(
+            &json!({ "version": 1, "scopes": [] })
+        ));
         assert!(!is_azure_scope_disconnect_record(&tampered));
     }
 
     #[test]
     fn disconnect_record_is_a_measured_not_connected_tombstone() {
         let record = azure_scope_disconnect_record();
-        assert_eq!(record, json!({ "version": 1, "scopes": [], "disconnected": true }));
+        assert_eq!(
+            record,
+            json!({ "version": 1, "scopes": [], "disconnected": true })
+        );
         assert!(is_azure_scope_disconnect_record(&record));
         // The tombstone carries no scope, so it never parses as a connected selection.
         assert!(parse_stored_azure_scopes(&record).is_none());
@@ -1416,13 +1577,19 @@ mod azure_scope_tests {
         );
         assert_eq!(
             classify_role_names(["Reader", "User Access Administrator"]),
-            measured(AzureScopeRoleLevel::Other, Some("User Access Administrator"))
+            measured(
+                AzureScopeRoleLevel::Other,
+                Some("User Access Administrator")
+            )
         );
         assert_eq!(
             classify_role_names(["", "  ", "bad\u{0007}name"]),
             measured(AzureScopeRoleLevel::None, None)
         );
-        assert_eq!(classify_role_names([]), measured(AzureScopeRoleLevel::None, None));
+        assert_eq!(
+            classify_role_names([]),
+            measured(AzureScopeRoleLevel::None, None)
+        );
         let long = "x".repeat(MAX_ROLE_NAME_CHARS + 20);
         match classify_role_names([long.as_str()]) {
             AzureRoleLookup::Measured { level, role } => {
@@ -1431,8 +1598,14 @@ mod azure_scope_tests {
             }
             AzureRoleLookup::NotMeasured(_) => panic!("a role list is always measured"),
         }
-        assert_eq!(AzureScopeRoleLevel::Reader.insufficient_reason(), Some("insufficient_role"));
-        assert_eq!(AzureScopeRoleLevel::None.insufficient_reason(), Some("no_role_assignment"));
+        assert_eq!(
+            AzureScopeRoleLevel::Reader.insufficient_reason(),
+            Some("insufficient_role")
+        );
+        assert_eq!(
+            AzureScopeRoleLevel::None.insufficient_reason(),
+            Some("no_role_assignment")
+        );
         for level in [
             AzureScopeRoleLevel::Other,
             AzureScopeRoleLevel::Contributor,
@@ -1444,11 +1617,23 @@ mod azure_scope_tests {
 
     #[test]
     fn assignee_argument_cannot_be_read_as_a_cli_option() {
-        for good in ["user@example.com", "00000000-0000-0000-0000-00000000000a", "user_name#EXT#@example.com"] {
+        for good in [
+            "user@example.com",
+            "00000000-0000-0000-0000-00000000000a",
+            "user_name#EXT#@example.com",
+        ] {
             assert!(is_safe_assignee(good), "{good}");
         }
         let long = "a".repeat(MAX_ASSIGNEE_CHARS + 1);
-        for bad in ["", "--help", "-o", "user name@example.com", "user;rm@example.com", "a\nb", long.as_str()] {
+        for bad in [
+            "",
+            "--help",
+            "-o",
+            "user name@example.com",
+            "user;rm@example.com",
+            "a\nb",
+            long.as_str(),
+        ] {
             assert!(!is_safe_assignee(bad), "{bad}");
         }
     }
@@ -1469,7 +1654,10 @@ mod azure_scope_tests {
         roles.insert(SUB_A.to_string(), classify_role_names(["Owner"]));
         roles.insert(SUB_B.to_string(), classify_role_names(["Reader"]));
         roles.insert(SUB_C.to_string(), classify_role_names([]));
-        roles.insert(SUB_D.to_string(), AzureRoleLookup::NotMeasured("azure_cli_timeout"));
+        roles.insert(
+            SUB_D.to_string(),
+            AzureRoleLookup::NotMeasured("azure_cli_timeout"),
+        );
         // A role measured for a disabled subscription must not make it selectable.
         roles.insert(SUB_E.to_string(), classify_role_names(["Owner"]));
         let subscriptions = project_subscriptions(&rows, &roles);
@@ -1483,13 +1671,19 @@ mod azure_scope_tests {
 
         assert_eq!(subscriptions[1]["role"], json!("Reader"));
         assert_eq!(subscriptions[1]["selectable"], json!(false));
-        assert_eq!(subscriptions[1]["unavailableReason"], json!("insufficient_role"));
+        assert_eq!(
+            subscriptions[1]["unavailableReason"],
+            json!("insufficient_role")
+        );
 
         assert_eq!(subscriptions[2]["role"], Value::Null);
         assert_eq!(subscriptions[2]["roleLevel"], json!("none"));
         assert_eq!(subscriptions[2]["roleStatus"], json!("measured"));
         assert_eq!(subscriptions[2]["selectable"], json!(false));
-        assert_eq!(subscriptions[2]["unavailableReason"], json!("no_role_assignment"));
+        assert_eq!(
+            subscriptions[2]["unavailableReason"],
+            json!("no_role_assignment")
+        );
 
         // A failed lookup is reported, never turned into a role, and never blocks selection.
         assert_eq!(subscriptions[3]["role"], Value::Null);
@@ -1499,11 +1693,19 @@ mod azure_scope_tests {
         assert_eq!(subscriptions[3]["selectable"], json!(true));
 
         assert_eq!(subscriptions[4]["selectable"], json!(false));
-        assert_eq!(subscriptions[4]["unavailableReason"], json!("subscription_not_enabled"));
+        assert_eq!(
+            subscriptions[4]["unavailableReason"],
+            json!("subscription_not_enabled")
+        );
 
         assert_eq!(
             enabled_subscription_ids(&subscriptions),
-            vec![SUB_A.to_string(), SUB_B.to_string(), SUB_C.to_string(), SUB_D.to_string()]
+            vec![
+                SUB_A.to_string(),
+                SUB_B.to_string(),
+                SUB_C.to_string(),
+                SUB_D.to_string()
+            ]
         );
         assert_eq!(role_measurement_status(&subscriptions), "partial");
         assert_eq!(role_measurement_status(&subscriptions[..3]), "measured");
@@ -1524,7 +1726,12 @@ mod azure_scope_tests {
         }
         let response = api_settings_azure_scope_delete(State(state), HeaderMap::new()).await;
         assert_eq!(response.status(), StatusCode::OK);
-        let bytes = response.into_body().collect().await.map(|b| b.to_bytes()).unwrap_or_default();
+        let bytes = response
+            .into_body()
+            .collect()
+            .await
+            .map(|b| b.to_bytes())
+            .unwrap_or_default();
         let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         assert_eq!(body["connected"], json!(false));
         assert_eq!(body["persisted"], json!(false));
@@ -1550,7 +1757,10 @@ mod azure_scope_tests {
         assert_eq!(subscriptions[0]["role"], Value::Null);
         assert_eq!(subscriptions[0]["roleStatus"], json!("not-measured"));
         assert_eq!(subscriptions[1]["selectable"], json!(false));
-        assert_eq!(subscriptions[1]["unavailableReason"], json!("subscription_not_enabled"));
+        assert_eq!(
+            subscriptions[1]["unavailableReason"],
+            json!("subscription_not_enabled")
+        );
 
         let groups = project_resource_groups(&[
             json!({ "name": "rg-app", "location": "koreacentral" }),
@@ -1558,7 +1768,10 @@ mod azure_scope_tests {
             json!({ "name": "bad name" }),
             json!({ "location": "koreacentral" }),
         ]);
-        assert_eq!(groups, vec![json!({ "name": "rg-app", "location": "koreacentral" })]);
+        assert_eq!(
+            groups,
+            vec![json!({ "name": "rg-app", "location": "koreacentral" })]
+        );
     }
 
     #[tokio::test]
@@ -1598,7 +1811,12 @@ mod azure_scope_tests {
             )
             .await;
             assert_eq!(accepted.status(), StatusCode::OK);
-            let bytes = accepted.into_body().collect().await.map(|b| b.to_bytes()).unwrap_or_default();
+            let bytes = accepted
+                .into_body()
+                .collect()
+                .await
+                .map(|b| b.to_bytes())
+                .unwrap_or_default();
             let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
             assert_eq!(body["persisted"], json!(false));
             assert_eq!(body["source"], json!("local-validator"));
@@ -1608,11 +1826,12 @@ mod azure_scope_tests {
 
     #[tokio::test]
     async fn resource_group_listing_rejects_a_non_guid_subscription_before_any_cli_call() {
-        let response = api_settings_azure_scope_resource_groups(Query(AzureScopeResourceGroupQuery {
-            subscription_id: Some("--help".to_string()),
-            refresh: None,
-        }))
-        .await;
+        let response =
+            api_settings_azure_scope_resource_groups(Query(AzureScopeResourceGroupQuery {
+                subscription_id: Some("--help".to_string()),
+                refresh: None,
+            }))
+            .await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 

@@ -1,27 +1,27 @@
-<section class="panel-view" data-panel-id="control-assurance" data-hub-root="operating-outcomes" data-panel-title="안전 통제 현황" data-panel-summary="Shadow → Enforce 성숙도 게이지, 6대 결정론적 가드 임계값 미터, 개입 필요 신호 및 카오스 롤백 검증" hidden>
-  <!-- Top Priority Status Banner (neutral border, localized dot, zero colored left/top bar) -->
-  <div class="ov-banner" role="status" aria-live="polite">
-    <div class="ov-icon-row">
+<section class="panel-view" data-panel-id="control-assurance" data-hub-root="operating-outcomes" data-panel-title="안전 통제 현황" data-panel-summary="관찰 → 실행 모드 전환 성숙도, 6대 안전 기준 준수 현황, 우선 확인 항목 및 자동 복구 검증" hidden>
+  <!-- Top Priority Status Banner (neutral border, localized dot, balanced single-row desktop layout) -->
+  <div class="ov-banner ov-ctrl-banner" role="status" aria-live="polite">
+    <div class="ov-icon-row ov-ctrl-banner-copy">
       <span class="cs-badge tone-live"><span class="cs-dot"></span>정상 유지</span>
-      <strong>필수 결정론적 안전 가드 4/4 통과 · 안전 정책 위반 0건 · 승인 요청 12건 검토 대기</strong>
+      <strong>필수 규칙 기반 안전 기준 4/4 통과 · 안전 정책 위반 0건 · 승인 요청 12건 검토 대기</strong>
     </div>
-    <div class="toolbar-inline">
-      <button type="button" class="cs-btn cs-btn-sm" id="ovCtrlChecklistBtn" aria-label="미충족 통제 항목 체크리스트 등록" data-ut-title="미충족 통제 체크리스트 추가" data-ut-body="임계치 미충족·추적 중 안전 통제 항목을 런북 체크리스트에 원클릭 등록합니다.">체크리스트 추가</button>
-      <a class="cs-btn cs-btn-sm cs-btn-accent" href="/operations/hil-queue" data-action-surface="navigate">승인 요청 검토하기</a>
+    <div class="toolbar-inline ov-ctrl-banner-actions">
+      <button type="button" class="cs-btn cs-btn-sm" id="ovCtrlChecklistBtn" aria-label="미충족 통제 항목 체크리스트 등록" data-ut-title="미충족 통제 체크리스트 추가" data-ut-body="기준 미충족·추적 중 안전 통제 항목을 대응 체크리스트에 등록합니다.">체크리스트 추가</button>
+      <a class="cs-btn cs-btn-sm cs-btn-accent" href="/operations/hil-queue" data-action-surface="navigate">승인 대기함 검토</a>
       <a class="cs-btn cs-btn-sm" href="/governance/promotion-gates" data-action-surface="navigate">자동화 적용 심사</a>
     </div>
   </div>
 
-  <!-- Shadow -> Enforce Maturity Gauge -->
-  <section class="surface-card" data-ov-section="maturity" aria-label="Shadow에서 Enforce로의 자율성 성숙도 게이지">
+  <!-- Observe -> Execute Maturity Gauge -->
+  <section class="surface-card" data-ov-section="maturity" aria-label="관찰 모드에서 실행 모드로의 자율성 성숙도 게이지">
     <div class="card-head">
       <div>
         <h3 class="card-title">
-          <span class="ov-tip-wrap"><span>관찰 모드 → 실행 모드 자율성 성숙도</span><button type="button" class="ov-tip-btn" aria-label="관찰 모드에서 실행 모드 승격 설명 보기" data-ut-title="관찰 모드 → 실행 모드 승격 원칙" data-ut-body="새 자동화는 먼저 관찰 모드로 안전을 확인한 뒤, 정책 위반 0건과 복구 검증을 통과해야 실행 모드로 전환됩니다. 이상이 생기면 즉시 자동 중단됩니다." data-ut-tone="live">?</button></span>
+          <span class="ov-tip-wrap"><span>관찰 모드 → 실행 모드 전환 성숙도</span><button type="button" class="ov-tip-btn" aria-label="관찰 모드에서 실행 모드 승격 설명 보기" data-ut-title="관찰 모드 → 실행 모드 전환 원칙" data-ut-body="새 자동화는 먼저 관찰 모드로 안전을 확인한 뒤, 정책 위반 0건과 복구 검증을 통과해야 실행 모드로 전환됩니다. 이상이 생기면 즉시 자동 중단됩니다." data-ut-tone="live">?</button></span>
         </h3>
         <p class="card-desc">승격 준비 완료 3/4 기능 · 심사 차단 1기능</p>
       </div>
-      <span class="cs-status-inline"><span class="cs-dot" style="background:var(--sig-live)"></span><span>즉시 회수(Recall) 활성</span></span>
+      <span class="cs-status-inline"><span class="cs-dot" style="background:var(--sig-live)"></span><span>즉시 자동 중단(회수) 활성</span></span>
     </div>
     <div class="ov-dist-block">
       <div class="ov-dist-head"><span>관찰 모드 62.0%</span><span>실행 모드 38.0%</span></div>
@@ -38,88 +38,90 @@
     </div>
   </section>
 
-  <!-- 2:1 Asymmetric Split: 6 Deterministic Guard Threshold Matrix + Intervention Signal Sidebar -->
+  <!-- 2:1 Asymmetric Split: 6 Safety Standard Compliance Matrix + Priority Signals Sidebar -->
   <div class="ov-bento-2to1">
-    <section class="surface-card" data-ov-section="guards" aria-label="6대 결정론적 안전 가드 임계값 매트릭스">
-      <div class="card-head">
-        <div>
-          <h3 class="card-title">6대 결정론적 안전 가드 임계값 매트릭스</h3>
-          <p class="card-desc">가드 행을 클릭하면 실측 근거와 기술 상세를 드로어로 확인할 수 있습니다.</p>
-        </div>
-        <div class="toolbar-inline">
-          <div class="search-wrap" style="min-width:210px">
-            <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-            <input type="search" class="cs-input search-input" id="ovCtrlGuardSearch" maxlength="200" placeholder="통제 축 · 가드 검색 (Esc)" aria-label="통제 축 및 안전 가드 검색" autocomplete="off" spellcheck="false">
-            <button type="button" class="search-clear" id="ovCtrlGuardSearchClear" aria-label="통제 축 검색어 지우기" hidden>×</button>
+    <section class="surface-card" data-ov-section="guards" aria-label="6대 안전 기준 준수 현황">
+      <div class="card-head ov-ctrl-guard-head">
+        <div class="ov-ctrl-guard-title-wrap">
+          <div class="ov-icon-row" style="flex-wrap:wrap;gap:8px 12px">
+            <h3 class="card-title">6대 안전 기준 준수 현황</h3>
+            <span class="cs-status-inline" id="ovCtrlGuardMeta" role="status" aria-live="polite"><span class="cs-dot" style="background:var(--sig-live)"></span><span>미측정 1건 분리</span></span>
           </div>
-          <button type="button" class="seg-btn" id="ovCtrlUnmetChip" aria-pressed="false" data-ut-title="미충족 항목만 보기" data-ut-body="임계치 미충족·추적 중·미측정 안전 가드만 필터링해 표시합니다.">미충족 항목만 보기</button>
+          <p class="card-desc">항목을 클릭하면 상세 확인 결과와 관련 운영 이력을 볼 수 있습니다.</p>
+        </div>
+        <div class="toolbar-inline ov-ctrl-guard-tools">
+          <div class="search-wrap" style="min-width:190px;max-width:230px">
+            <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+            <input type="search" class="cs-input search-input" id="ovCtrlGuardSearch" maxlength="200" placeholder="안전 기준 검색" aria-label="안전 기준 검색" autocomplete="off" spellcheck="false">
+            <button type="button" class="search-clear" id="ovCtrlGuardSearchClear" aria-label="안전 기준 검색어 지우기" hidden>×</button>
+          </div>
+          <button type="button" class="seg-btn" id="ovCtrlUnmetChip" aria-pressed="false" data-ut-title="미충족 항목만 보기" data-ut-body="기준 미충족·추적 중·미측정 안전 항목만 필터링해 표시합니다.">미충족 항목만 보기</button>
           <button type="button" class="ov-active-filter-chip" id="ovCtrlResetFilterBtn" hidden data-ut-title="안전 통제 필터 초기화" data-ut-body="검색어와 미충족 필터를 기본값으로 되돌립니다.">필터 초기화 ×</button>
-          <span class="cs-status-inline" id="ovCtrlGuardMeta" role="status" aria-live="polite"><span class="cs-dot" style="background:var(--sig-live)"></span><span>미측정 1건 분리</span></span>
         </div>
       </div>
 
       <div class="ov-guard-list">
-        <div class="ov-guard-row" tabindex="0" role="button" data-guard-code="policy_escape_zero_guard" data-drawer-title="1. 안전 정책 위반 차단" data-drawer-badge="통과 · 0.0%" data-drawer-tone="live" data-drawer-meta="안전 통제 현황 · 결정론적 안전 가드" data-drawer-facts="평가 상태|통과;관측값|위반 0건 (준수 100%);안전 임계치|위반 = 0건 (엄격)" data-drawer-tech="가드 코드|policy_escape_zero_guard;항목 식별자|guard:policy_escape_zero_guard" data-drawer-body="모든 자동화 실행 전후 안전 정책 위반 0건 불변식을 상시 검증합니다." data-drawer-item-id="guard:policy_escape_zero_guard" data-drawer-href="/evidence/audit" data-drawer-href-label="운영 이력에서 근거 확인 →">
+        <div class="ov-guard-row" tabindex="0" role="button" data-guard-code="policy_escape_zero_guard" data-drawer-title="1. 안전 정책 위반 차단" data-drawer-badge="통과 · 100.0%" data-drawer-tone="live" data-drawer-meta="안전 통제 현황 · 규칙 기반 안전 기준" data-drawer-facts="평가 상태|통과;확인 결과|위반 0건 (준수 100%);안전 기준|위반 0건 (엄격)" data-drawer-tech="기준 코드|policy_escape_zero_guard;항목 식별자|guard:policy_escape_zero_guard" data-drawer-body="모든 자동화 실행 전후 안전 정책 위반 0건 원칙을 상시 검증합니다." data-drawer-item-id="guard:policy_escape_zero_guard" data-drawer-href="/evidence/audit" data-drawer-href-label="운영 이력에서 상세 확인 →">
           <div class="ov-guard-head">
             <div class="ov-guard-title"><strong>1. 안전 정책 위반 차단</strong></div>
-            <span class="cs-badge tone-live"><span class="cs-dot"></span>통과 · 0.0%</span>
+            <span class="cs-badge tone-live"><span class="cs-dot"></span>통과 · 100.0%</span>
           </div>
-          <div class="ov-meter-wrap" role="progressbar" aria-label="안전 정책 위반 차단 준수율 100%" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" data-ut-title="1. 안전 정책 위반 차단" data-ut-val="준수 100% (위반 0건)" data-ut-body="기준선 99.6% · 임계치: 위반 = 0건 (엄격)" data-ut-tone="live">
+          <div class="ov-meter-wrap" role="progressbar" aria-label="안전 정책 위반 차단 준수율 100%" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" data-ut-title="1. 안전 정책 위반 차단" data-ut-val="준수 100% (위반 0건)" data-ut-body="도입 전 99.6% · 기준: 위반 0건 (엄격)" data-ut-tone="live">
             <div class="ov-meter-fill" style="width:100%;background:var(--sig-live)"></div>
             <div class="ov-meter-threshold" style="left:99%" aria-hidden="true"></div>
           </div>
-          <div class="ov-guard-meta"><span>관측값: 위반 0건 (준수 100%) · 기준선 99.6%</span><span>임계치: 위반 = 0건 (엄격)</span></div>
+          <div class="ov-guard-meta"><span>위반 0건 (준수 100%) · 도입 전 99.6%</span><span>기준: 위반 0건 (엄격)</span></div>
         </div>
 
-        <div class="ov-guard-row" tabindex="0" role="button" data-guard-code="rollback_rehearsal_guard" data-drawer-title="2. 장애 주입 자동 롤백 검증" data-drawer-badge="통과 · 99.5%" data-drawer-tone="live" data-drawer-meta="안전 통제 현황 · 결정론적 안전 가드" data-drawer-facts="평가 상태|통과;관측값|99.5% (8/8 통과);안전 임계치|>= 98.0%" data-drawer-tech="가드 코드|rollback_rehearsal_guard;항목 식별자|guard:rollback_rehearsal_guard" data-drawer-body="카오스 장애 주입 리허설을 통해 자동 롤백 성공률과 복구 시간을 검증합니다." data-drawer-item-id="guard:rollback_rehearsal_guard" data-drawer-href="/labs/assurance-twin" data-drawer-href-label="카오스 검증 화면 열기 →">
+        <div class="ov-guard-row" tabindex="0" role="button" data-guard-code="rollback_rehearsal_guard" data-drawer-title="2. 시나리오 · 복구 검증 통과율" data-drawer-badge="통과 · 99.5%" data-drawer-tone="live" data-drawer-meta="안전 통제 현황 · 규칙 기반 안전 기준" data-drawer-facts="평가 상태|통과;확인 결과|99.5% (8/8 통과);안전 기준|98.0% 이상" data-drawer-tech="기준 코드|rollback_rehearsal_guard;항목 식별자|guard:rollback_rehearsal_guard" data-drawer-body="장애 시뮬레이션과 복구 리허설을 통해 자동 복구 성공률과 복구 시간을 검증합니다." data-drawer-item-id="guard:rollback_rehearsal_guard" data-drawer-href="/labs/assurance-twin" data-drawer-href-label="복구 검증 화면 열기 →">
           <div class="ov-guard-head">
-            <div class="ov-guard-title"><strong>2. 장애 주입 자동 롤백 검증</strong></div>
+            <div class="ov-guard-title"><strong>2. 시나리오 · 복구 검증 통과율</strong></div>
             <span class="cs-badge tone-live"><span class="cs-dot"></span>통과 · 99.5%</span>
           </div>
-          <div class="ov-meter-wrap" role="progressbar" aria-label="장애 주입 자동 롤백 성공률 99.5%" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" data-ut-title="2. 장애 주입 자동 롤백 검증" data-ut-val="99.5%" data-ut-body="최근 14일 8/8 통과 · 평균 19초 · 임계치 >= 98.0%" data-ut-tone="live">
+          <div class="ov-meter-wrap" role="progressbar" aria-label="시나리오 및 복구 검증 통과율 99.5%" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" data-ut-title="2. 시나리오 · 복구 검증 통과율" data-ut-val="99.5%" data-ut-body="최근 14일 8/8 통과 · 평균 19초 · 기준: 98.0% 이상" data-ut-tone="live">
             <div class="ov-meter-fill" style="width:99.5%;background:var(--sig-live)"></div>
             <div class="ov-meter-threshold" style="left:98%" aria-hidden="true"></div>
           </div>
-          <div class="ov-guard-meta"><span>관측값: 99.5% (최근 14일 8/8 통과 · 평균 19초)</span><span>임계치: &gt;= 98.0%</span></div>
+          <div class="ov-guard-meta"><span>99.5% (최근 14일 8/8 통과 · 평균 19초)</span><span>기준: 98.0% 이상</span></div>
         </div>
 
-        <div class="ov-guard-row" tabindex="0" role="button" data-guard-code="effect_verification_guard" data-drawer-title="3. 독립 효과 사후 검증" data-drawer-badge="통과 · 99.2%" data-drawer-tone="live" data-drawer-meta="안전 통제 현황 · 결정론적 안전 가드" data-drawer-facts="평가 상태|통과;관측값|99.2% (운영 이력 대조);안전 임계치|>= 98.0%" data-drawer-tech="가드 코드|effect_verification_guard;항목 식별자|guard:effect_verification_guard" data-drawer-body="실행 API 응답과 독립된 권위 관측을 대조해 실제 운영 효과를 검증합니다." data-drawer-item-id="guard:effect_verification_guard" data-drawer-href="/evidence/audit" data-drawer-href-label="운영 이력 열기 →">
+        <div class="ov-guard-row" tabindex="0" role="button" data-guard-code="effect_verification_guard" data-drawer-title="3. 독립 효과 · 결과 사후 검증" data-drawer-badge="통과 · 99.2%" data-drawer-tone="live" data-drawer-meta="안전 통제 현황 · 규칙 기반 안전 기준" data-drawer-facts="평가 상태|통과;확인 결과|99.2% (운영 이력 대조);안전 기준|98.0% 이상" data-drawer-tech="기준 코드|effect_verification_guard;항목 식별자|guard:effect_verification_guard" data-drawer-body="조치 실행 응답과 독립 관측 결과를 대조해 실제 운영 효과를 사후 검증합니다." data-drawer-item-id="guard:effect_verification_guard" data-drawer-href="/evidence/audit" data-drawer-href-label="운영 이력 열기 →">
           <div class="ov-guard-head">
-            <div class="ov-guard-title"><strong>3. 독립 효과 사후 검증</strong></div>
+            <div class="ov-guard-title"><strong>3. 독립 효과 · 결과 사후 검증</strong></div>
             <span class="cs-badge tone-live"><span class="cs-dot"></span>통과 · 99.2%</span>
           </div>
-          <div class="ov-meter-wrap" role="progressbar" aria-label="독립 효과 사후 검증률 99.2%" aria-valuemin="0" aria-valuemax="100" aria-valuenow="99" data-ut-title="3. 독립 효과 사후 검증" data-ut-val="99.2%" data-ut-body="운영 이력 대조 · 기준선 95.0% · 임계치 >= 98.0%" data-ut-tone="live">
+          <div class="ov-meter-wrap" role="progressbar" aria-label="독립 효과 사후 검증률 99.2%" aria-valuemin="0" aria-valuemax="100" aria-valuenow="99" data-ut-title="3. 독립 효과 · 결과 사후 검증" data-ut-val="99.2%" data-ut-body="운영 이력 대조 · 도입 전 95.0% · 기준: 98.0% 이상" data-ut-tone="live">
             <div class="ov-meter-fill" style="width:99.2%;background:var(--sig-live)"></div>
             <div class="ov-meter-threshold" style="left:98%" aria-hidden="true"></div>
           </div>
-          <div class="ov-guard-meta"><span>관측값: 99.2% (운영 이력 대조) · 기준선 95.0%</span><span>임계치: &gt;= 98.0%</span></div>
+          <div class="ov-guard-meta"><span>99.2% (운영 이력 대조) · 도입 전 95.0%</span><span>기준: 98.0% 이상</span></div>
         </div>
 
-        <div class="ov-guard-row" tabindex="0" role="button" data-guard-code="blast_radius_limit_guard" data-drawer-title="4. 영향 반경 상한 준수" data-drawer-badge="통과 · 100%" data-drawer-tone="live" data-drawer-meta="안전 통제 현황 · 결정론적 안전 가드" data-drawer-facts="평가 상태|통과;관측값|100% (사전 모의검증 통과);안전 임계치|= 100%" data-drawer-tech="가드 코드|blast_radius_limit_guard;항목 식별자|guard:blast_radius_limit_guard" data-drawer-body="모든 변경 실행 전 영향 반경 상한과 사전 시뮬레이션을 확인합니다." data-drawer-item-id="guard:blast_radius_limit_guard" data-drawer-href="/governance/blast-radius" data-drawer-href-label="영향 반경 화면 열기 →">
+        <div class="ov-guard-row" tabindex="0" role="button" data-guard-code="blast_radius_limit_guard" data-drawer-title="4. 영향 반경 · 안전 심사 준수" data-drawer-badge="통과 · 100%" data-drawer-tone="live" data-drawer-meta="안전 통제 현황 · 규칙 기반 안전 기준" data-drawer-facts="평가 상태|통과;확인 결과|100% (사전 안전 검증 통과);안전 기준|100%" data-drawer-tech="기준 코드|blast_radius_limit_guard;항목 식별자|guard:blast_radius_limit_guard" data-drawer-body="모든 변경 실행 전 영향 반경 상한과 사전 시뮬레이션을 확인합니다." data-drawer-item-id="guard:blast_radius_limit_guard" data-drawer-href="/governance/blast-radius" data-drawer-href-label="영향 반경 화면 열기 →">
           <div class="ov-guard-head">
-            <div class="ov-guard-title"><strong>4. 영향 반경 상한 준수</strong></div>
+            <div class="ov-guard-title"><strong>4. 영향 반경 · 안전 심사 준수</strong></div>
             <span class="cs-badge tone-live"><span class="cs-dot"></span>통과 · 100%</span>
           </div>
-          <div class="ov-meter-wrap" role="progressbar" aria-label="영향 반경 상한 준수율 100%" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" data-ut-title="4. 영향 반경 상한 준수" data-ut-val="100%" data-ut-body="모든 실행 사전 모의검증 통과 · 임계치 = 100%" data-ut-tone="live">
+          <div class="ov-meter-wrap" role="progressbar" aria-label="영향 반경 및 안전 심사 준수율 100%" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" data-ut-title="4. 영향 반경 · 안전 심사 준수" data-ut-val="100%" data-ut-body="모든 실행 사전 안전 검증 통과 · 기준: 100%" data-ut-tone="live">
             <div class="ov-meter-fill" style="width:100%;background:var(--sig-live)"></div>
             <div class="ov-meter-threshold" style="left:99%" aria-hidden="true"></div>
           </div>
-          <div class="ov-guard-meta"><span>관측값: 100% (모든 실행 사전 모의검증 통과)</span><span>임계치: = 100%</span></div>
+          <div class="ov-guard-meta"><span>100% (모든 실행 사전 안전 검증 통과)</span><span>기준: 100%</span></div>
         </div>
 
-        <div class="ov-guard-row" tabindex="0" role="button" data-guard-code="unattributed_effect_guard" data-drawer-title="5. 미귀속 상태 변경 추적" data-drawer-badge="추적 중 · 97.2%" data-drawer-tone="sre" data-drawer-meta="안전 통제 현황 · 결정론적 안전 가드" data-drawer-facts="평가 상태|추적 중;관측값|97.2% (미귀속 2건 재검증);안전 임계치|>= 98.0%" data-drawer-tech="가드 코드|unattributed_effect_guard;항목 식별자|guard:unattributed_effect_guard" data-drawer-body="소유 영역이 불명확한 상태 변경을 운영 이력과 대조해 분리 추적합니다." data-drawer-item-id="guard:unattributed_effect_guard" data-drawer-href="/evidence/audit" data-drawer-href-label="운영 이력에서 추적 →">
+        <div class="ov-guard-row" tabindex="0" role="button" data-guard-code="unattributed_effect_guard" data-drawer-title="5. 미귀속 상태 변경 추적" data-drawer-badge="추적 중 · 97.2%" data-drawer-tone="sre" data-drawer-meta="안전 통제 현황 · 미귀속 변경 추적" data-drawer-facts="평가 상태|추적 중 (승격 보류);확인 결과|97.2% (미귀속 2건 재검증);안전 기준|98.0% 이상 (-0.8%p)" data-drawer-tech="기준 코드|unattributed_effect_guard;항목 식별자|guard:unattributed_effect_guard" data-drawer-body="소유자가 확인되지 않은 상태 변경 2건을 별도 추적 중이며 98.0% 충족 전까지 관련 승격을 차단합니다." data-drawer-item-id="guard:unattributed_effect_guard" data-drawer-href="/evidence/audit" data-drawer-href-label="운영 이력에서 미귀속 확인 →">
           <div class="ov-guard-head">
             <div class="ov-guard-title"><strong>5. 미귀속 상태 변경 추적</strong></div>
             <span class="cs-badge tone-sre"><span class="cs-dot"></span>추적 중 · 97.2%</span>
           </div>
-          <div class="ov-meter-wrap" role="progressbar" aria-label="상태 변경 귀속률 97.2%" aria-valuemin="0" aria-valuemax="100" aria-valuenow="97" data-ut-title="5. 미귀속 상태 변경 추적" data-ut-val="97.2%" data-ut-body="미귀속 2건 재검증 중 · 임계치 >= 98.0% 대비 -0.8%p" data-ut-tone="sre">
+          <div class="ov-meter-wrap" role="progressbar" aria-label="상태 변경 귀속률 97.2%" aria-valuemin="0" aria-valuemax="100" aria-valuenow="97" data-ut-title="5. 미귀속 상태 변경 추적" data-ut-val="97.2%" data-ut-body="미귀속 2건 재검증 중 · 기준 98.0% 대비 -0.8%p" data-ut-tone="sre">
             <div class="ov-meter-fill" style="width:97.2%;background:var(--sig-sre)"></div>
             <div class="ov-meter-threshold" style="left:98%" aria-hidden="true"></div>
           </div>
-          <div class="ov-guard-meta"><span>관측값: 97.2% (미귀속 2건 재검증 중 · 임계 대비 -0.8%p)</span><span>임계치: &gt;= 98.0%</span></div>
+          <div class="ov-guard-meta"><span>97.2% (미귀속 2건 재검증 중 · 기준 대비 -0.8%p)</span><span>기준: 98.0% 이상</span></div>
         </div>
 
-        <div class="ov-guard-row is-unmeasured" tabindex="0" role="button" data-guard-code="external_settlement_guard" data-drawer-title="6. 외부 비용 정산 일치율" data-drawer-badge="미측정" data-drawer-tone="neutral" data-drawer-meta="안전 통제 현황 · 수집기 연동 대기" data-drawer-facts="평가 상태|미측정 (0% 대체 없음);원인|Azure 비용 내보내기(FOCUS) 미연결;조치|비용 수집기 연결 후 자동 평가" data-drawer-tech="가드 코드|external_settlement_guard;항목 식별자|guard:external_settlement_guard" data-drawer-body="외부 비용 정산 데이터가 아직 연결되지 않아 정산 일치율을 미측정으로 유지합니다." data-drawer-item-id="guard:external_settlement_guard" data-drawer-href="/settings/integrations" data-drawer-href-label="수집기 연동 설정 →">
+        <div class="ov-guard-row is-unmeasured" tabindex="0" role="button" data-guard-code="external_settlement_guard" data-drawer-title="6. 외부 비용 정산 일치율" data-drawer-badge="미측정" data-drawer-tone="neutral" data-drawer-meta="안전 통제 현황 · 수집기 연동 대기" data-drawer-facts="평가 상태|미측정 (0% 대체 없음);원인|Azure 비용 내보내기 미연결;조치|비용 수집기 연결 후 자동 평가" data-drawer-tech="기준 코드|external_settlement_guard;항목 식별자|guard:external_settlement_guard" data-drawer-body="외부 비용 정산 데이터가 아직 연결되지 않아 정산 일치율을 미측정으로 유지합니다." data-drawer-item-id="guard:external_settlement_guard" data-drawer-href="/settings/integrations" data-drawer-href-label="수집기 연동 설정 →">
           <div class="ov-guard-head">
             <div class="ov-guard-title"><strong>6. 외부 비용 정산 일치율</strong></div>
             <span class="cs-status-inline"><span class="cs-dot" style="background:var(--sig-auto)"></span><span>미측정</span></span>
@@ -140,38 +142,38 @@
       </div>
     </section>
 
-    <aside class="ov-stack cs-sticky-inspector ov-sticky-aside" aria-label="개입 필요 신호 및 제어 경로">
+    <aside class="ov-stack cs-sticky-inspector ov-sticky-aside" aria-label="우선 확인 필요 항목 및 자동 점검 처리 비율">
       <div class="ov-inspector-card">
-        <div class="insp-title">개입 필요 신호 (최우선 순위)</div>
+        <div class="insp-title">우선 확인 필요 항목</div>
         <div class="ov-fact-list">
-          <a class="ov-fact-link" href="/operations/hil-queue"><span>1. 담당자 승인 요청 대기</span><span class="cs-badge tone-human" id="ovCtrlHilCount">12건 →</span></a>
+          <a class="ov-fact-link" href="/operations/hil-queue"><span>1. 담당자 승인 대기</span><span class="cs-badge tone-human" id="ovCtrlHilCount">12건 →</span></a>
           <a class="ov-fact-link" href="/governance/promotion-gates"><span>2. 승격 심사 차단 항목</span><span class="cs-badge tone-sre">1건 →</span></a>
-          <button type="button" class="ov-fact-link" data-drawer-item-id="guard:unattributed_effect_guard:sidebar" data-drawer-title="미귀속 상태 변경 2건" data-drawer-meta="미귀속 변경 추적 · 추적 중" data-drawer-facts="상태|추적 중 (97.2%);임계치|>= 98.0%;미귀속 건수|2건;담당|Saga(감사 기록)" data-drawer-body="귀속 정보가 누락된 변경 이벤트 2건을 감사 기록과 대조해 보강 중입니다." data-drawer-href="/evidence/audit" data-drawer-href-label="감사 로그에서 추적 →"><span>3. 미귀속 변경 재검증</span><span class="cs-badge tone-sre">2건</span></button>
+          <button type="button" class="ov-fact-link" data-drawer-item-id="guard:unattributed_effect_guard:sidebar" data-drawer-title="미귀속 상태 변경 2건" data-drawer-meta="미귀속 변경 추적 · 추적 중" data-drawer-facts="상태|추적 중 (97.2%);안전 기준|98.0% 이상;미귀속 건수|2건;담당|Saga (운영 이력)" data-drawer-body="소유자가 확인되지 않은 변경 이벤트 2건을 운영 이력과 대조해 보강 중입니다." data-drawer-href="/evidence/audit" data-drawer-href-label="운영 이력에서 확인 →"><span>3. 미귀속 변경 재검증</span><span class="cs-badge tone-sre">2건</span></button>
         </div>
       </div>
 
       <div class="ov-inspector-card">
         <div class="insp-title">
-          <span class="ov-icon-row"><img class="ov-agent-ico" src="/agent-icons/loki.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>카오스 복원력 검증 (Loki)</span></span>
+          <span class="ov-icon-row"><img class="ov-agent-ico" src="/agent-icons/loki.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>복구 탄력성 검증 (Loki)</span></span>
         </div>
-        <div class="insp-kv"><span>최근 14일 실험</span><strong>8건</strong></div>
-        <div class="insp-kv"><span>롤백 검증 완료</span><strong>8 / 8 (100%)</strong></div>
-        <div class="insp-kv"><span>감지 공백 · 롤백 실패</span><strong>0건 · 0건</strong></div>
+        <div class="insp-kv"><span>최근 14일 검증</span><strong>8건</strong></div>
+        <div class="insp-kv"><span>복구 검증 완료</span><strong>8 / 8 (100%)</strong></div>
+        <div class="insp-kv"><span>감지 공백 · 복구 실패</span><strong>0건 · 0건</strong></div>
         <div class="insp-kv"><span>평균 자동 복구</span><strong>19초</strong></div>
       </div>
 
       <div class="ov-inspector-card">
-        <div class="insp-title">제어 경로 분포</div>
+        <div class="insp-title">자동 점검 처리 비율</div>
         <div class="ov-dist-block">
-          <div class="ov-dist-head"><span>자동 처리</span><span class="cell-mono">72.0%</span></div>
+          <div class="ov-dist-head"><span>자동 처리</span><span class="ov-num-cell">72.0%</span></div>
           <div class="ov-bar-rail"><div class="ov-bar-fill" style="width:72%;background:var(--sig-auto)"></div></div>
         </div>
         <div class="ov-dist-block">
-          <div class="ov-dist-head"><span>승인 요청</span><span class="cell-mono">11.4%</span></div>
+          <div class="ov-dist-head"><span>승인 요청</span><span class="ov-num-cell">11.4%</span></div>
           <div class="ov-bar-rail"><div class="ov-bar-fill" style="width:11.4%;background:var(--sig-human)"></div></div>
         </div>
         <div class="ov-dist-block">
-          <div class="ov-dist-head"><span>검토 보류 · 정책 거부</span><span class="cell-mono">16.6%</span></div>
+          <div class="ov-dist-head"><span>검토 보류 · 정책 거부</span><span class="ov-num-cell">16.6%</span></div>
           <div class="ov-bar-rail"><div class="ov-bar-fill" style="width:16.6%;background:var(--sig-sre)"></div></div>
         </div>
       </div>

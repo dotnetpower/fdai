@@ -49,28 +49,20 @@
           ]),
           mk("dl", { className: "drawer-kv-grid ev-rca-insp-kv" }, [
             mk("div", { className: "drawer-kv-cell insp-kv" }, [
-              mk("dt", { text: pickedHyp ? "지지 근거" : "근본 원인 · 요약" }),
+              mk("dt", { text: pickedHyp ? "추정 원인 · 지지 근거" : "추정 원인 · 요약" }),
               mk("dd", { className: "insp-kv-wrap", "data-ut-tip": pickedHyp ? (pickedHyp.supporting || "-") : ((rootNodeInsp && rootNodeInsp.detail) || c.sub || "-"), text: pickedHyp ? (pickedHyp.supporting || "-") : ((rootNodeInsp && rootNodeInsp.detail) || c.sub || "-") })
             ]),
-            pickedHyp ? mk("div", { className: "drawer-kv-cell insp-kv" }, [
-              mk("dt", { text: "결여 · 반증 사유" }),
-              mk("dd", { className: "insp-kv-wrap", "data-ut-tip": pickedHyp.missingOrRefuting || pickedHyp.missing_or_refuting || "-", text: pickedHyp.missingOrRefuting || pickedHyp.missing_or_refuting || "-" })
-            ]) : null,
             mk("div", { className: "drawer-kv-cell insp-kv" }, [
-              mk("dt", { text: "타임라인 (T0)" }),
+              mk("dt", { text: pickedHyp ? "미확인 · 반증 경계" : "근거 경계" }),
+              mk("dd", { className: "insp-kv-wrap", "data-ut-tip": pickedHyp ? (pickedHyp.missingOrRefuting || pickedHyp.missing_or_refuting || "추가 반증 없음") : (c.abstainedTitle || "미확인 항목 없음"), text: pickedHyp ? (pickedHyp.missingOrRefuting || pickedHyp.missing_or_refuting || "추가 반증 없음") : (c.abstainedTitle || "미확인 항목 없음") })
+            ]),
+            mk("div", { className: "drawer-kv-cell insp-kv" }, [
+              mk("dt", { text: "연관 상태 전이 (T0)" }),
               mk("dd", { className: "insp-kv-wrap", "data-ut-tip": tlSummaryTxt, text: tlSummaryTxt })
             ]),
             mk("div", { className: "drawer-kv-cell insp-kv" }, [
               mk("dt", { text: "영향 범위" }),
               mk("dd", { className: "insp-kv-wrap", "data-ut-tip": blastSummaryTxt, text: blastSummaryTxt })
-            ]),
-            mk("div", { className: "drawer-kv-cell insp-kv" }, [
-              mk("dt", { text: "기록 시각" }),
-              mk("dd", { className: "insp-kv-wrap", text: c.openedAt ? safeFormatTimezone(c.openedAt, "full") : "시각 미측정" })
-            ]),
-            mk("div", { className: "drawer-kv-cell insp-kv" }, [
-              mk("dt", { text: "권장 후속 조치" }),
-              mk("dd", { className: "insp-kv-wrap", "data-ut-tip": pickedHyp ? (pickedHyp.verdict === "adopted" ? "채택된 인과 근거와 연관 운영 이력을 교차 확인한 뒤 승인 흐름으로 대응하세요." : "근거 부족/반증 가설이므로 자동 조치 없이 아래 추가 관측 항목을 먼저 확인하세요.") : (c.actionNote || "읽기 전용 원인 분석입니다. 상태 변경은 담당자 승인 흐름을 거칩니다."), text: pickedHyp ? (pickedHyp.verdict === "adopted" ? "채택된 인과 근거와 연관 운영 이력을 교차 확인한 뒤 승인 흐름으로 대응하세요." : "근거 부족/반증 가설이므로 자동 조치 없이 아래 추가 관측 항목을 먼저 확인하세요.") : (c.actionNote || "읽기 전용 원인 분석입니다. 상태 변경은 담당자 승인 흐름을 거칩니다.") })
             ])
           ].filter(Boolean))
         ];
@@ -132,7 +124,13 @@
         );
       }
 
-      document.getElementById("evRcaActionNote").textContent = c.actionNote;
+      var rcaNoteEl = document.getElementById("evRcaActionNote");
+      if (rcaNoteEl) {
+        var noteTxt = String(c.actionNote || "").trim();
+        var isGenericNote = !noteTxt || /읽기 전용 원인 분석/.test(noteTxt);
+        rcaNoteEl.hidden = isGenericNote;
+        rcaNoteEl.textContent = isGenericNote ? "" : noteTxt;
+      }
       var linkedHilHost = document.getElementById("evRcaLinkedHil");
       if (linkedHilHost) {
         var hilList = Array.isArray(c.linkedHil) ? c.linkedHil : [];
@@ -173,7 +171,7 @@
       }
       actHost.replaceChildren.apply(
         actHost,
-        effectiveRcaActions.map(function (ac) {
+        effectiveRcaActions.slice(0, 3).map(function (ac) {
           if (ac.href) {
             return mk("a", { className: "insp-action-item", "data-action-surface": "navigate", href: safeInternalHref(ac.href) }, [
               mk("span", { text: ac.label })
@@ -525,7 +523,7 @@
           mk("p", {
             className: "cs-empty-state-desc",
             text: isLiveZero
-              ? "현재 운영 환경에 저장된 외부 웹 수집 아티팩트가 없습니다. 외부 웹 수집이 실행되면 원문 HTML·스크립트 실행을 차단하고 민감정보 마스킹 후 3종 지문(스크린샷·텍스트·화면 구조)과 법적 보류 정책을 자동 기록합니다."
+              ? "현재 운영 환경에 저장된 외부 웹 수집 자료가 없습니다. 외부 웹 수집이 실행되면 원문 HTML·스크립트 실행을 차단하고 민감정보 마스킹 후 3종 지문(스크린샷·텍스트·화면 구조)과 법적 보류 정책을 자동 기록합니다."
               : subText
           })
         ];
@@ -541,7 +539,7 @@
         setPanelBusy("browser-evidence", true);
         renderBrowserEmpty(
           "웹 수집 기록 불러오는 중...",
-          "격리 브라우저 수집 보관소에서 실측 아티팩트를 조회하고 있습니다.",
+          "격리 브라우저 수집 보관소에서 수집 자료를 조회하고 있습니다.",
           "실측 조회 중",
           "실시간 웹 수집 기록을 불러오는 중입니다...",
           false,
@@ -575,13 +573,13 @@
       if (list.length === 0) {
         var isLiveEmpty = ARTIFACTS.length === 0 && isEvidenceLiveMode() && !hasBeFilter;
         renderBrowserEmpty(
-          isLiveEmpty ? "저장된 웹 수집 아티팩트 없음 (0건 · 실측)" : "조건에 맞는 웹 수집 기록 없음",
+          isLiveEmpty ? "저장된 웹 수집 자료 없음 (0건 · 실측)" : "조건에 맞는 웹 수집 기록 없음",
           isLiveEmpty
-            ? "현재 웹 수집 보관소에 저장된 아티팩트가 없습니다. 외부 웹 수집이 발생하면 3종 검증 지문이 자동 기록됩니다."
-            : "필터를 초기화하거나 다른 검색 조건을 입력해 아티팩트를 선택하세요.",
+            ? "현재 웹 수집 보관소에 저장된 수집 자료가 없습니다. 외부 웹 수집이 발생하면 3종 검증 지문이 자동 기록됩니다."
+            : "필터를 초기화하거나 다른 검색 조건을 입력해 수집 자료를 선택하세요.",
           isLiveEmpty ? "안전 경계 활성 · 0건" : "일치 항목 없음",
           isLiveEmpty
-            ? "실시간 조회 완료 · 보관 아티팩트 0건"
+            ? "실시간 조회 완료 · 보관 자료 0건"
             : "조건에 맞는 웹 수집 기록이 없습니다.",
           hasBeFilter,
           isLiveEmpty
@@ -742,7 +740,8 @@
         }
       }
 
-      document.getElementById("evBePreviewDesc").textContent = item.previewDesc;
+      var bePreviewDescEl = document.getElementById("evBePreviewDesc");
+      if (bePreviewDescEl) bePreviewDescEl.textContent = item.previewDesc;
       var beHashEl = document.getElementById("evBeArtifactHash");
       if (beHashEl) {
         beHashEl.classList.add("insp-kv-wrap");
@@ -779,22 +778,6 @@
       var beSizeEl = document.getElementById("evBeSizeVal");
       if (beSizeEl) beSizeEl.textContent = safeFormatBytes(item.sizeBytes);
       document.getElementById("evBeCustodyVal").textContent = item.runtime;
-      renderHighlightedCodeInto(
-        document.getElementById("evBeJsonBlock"),
-        JSON.stringify({
-          artifact_id: item.id,
-          source_host: item.host,
-          final_host: item.finalHost,
-          policy: item.policy,
-          retention: item.retention,
-          injection_blocked_count: item.injectionCount,
-          digests_present: item.digests,
-          content_digest_sha256: item.hash,
-          raw_html_exposed: false
-        }, null, 2),
-        "json",
-        { title: "아티팩트 검증 지문 메타 (원문 비노출 · JSON)", maxHeight: "180px" }
-      );
     }
 
     var onBeSearchDebounced = debounce(function () {
@@ -1018,7 +1001,7 @@
         return mk("div", { className: "chat-turn-user", "data-turn-role": "operator" }, [
           mk("div", { className: "chat-turn-meta" }, [
             mk("strong", { text: turn.author }),
-            mk("span", { className: "cell-mono", text: turn.time })
+            mk("span", { className: "ev-num-tabular", text: turn.time })
           ]),
           bubble
         ]);
@@ -1029,7 +1012,7 @@
         mk("div", { className: "chat-turn-meta" }, [
           mk("img", { className: "ev-icon-sm", src: safeAssetSrc(turn.icon || "/agent-icons/bragi.svg"), alt: "" }),
           mk("strong", { text: turn.author + " · 에이전트" }),
-          mk("span", { className: "cell-mono", text: turn.time })
+          mk("span", { className: "ev-num-tabular", text: turn.time })
         ]),
         proseHost
       ]);
@@ -1127,7 +1110,7 @@
       });
 
       var convCountMsg = isEvidenceLiveMode()
-        ? ("일치 대화 " + safeFormatNumber(list.length) + " / 실측 " + safeFormatNumber(CONVERSATIONS.length) + "건 · PostgreSQL 전달 기록")
+        ? ("일치 대화 " + safeFormatNumber(list.length) + " / 전체 " + safeFormatNumber(CONVERSATIONS.length) + "건 · 운영 대화 기록")
         : ("일치 대화 " + safeFormatNumber(list.length) + "건 · Sample 표본 (색인 " + safeFormatNumber(1084) + "턴)");
       countEl.textContent = convCountMsg;
       if (q || convState.role !== "all" || convState.mode !== "terms") {
@@ -1138,7 +1121,7 @@
         var hasConvFilter = !!(q || convState.role !== "all" || convState.mode !== "terms" || convActorQ || convStatusQ || (convSevQ && convSevQ !== "all"));
         var isConvLiveZero = CONVERSATIONS.length === 0 && isEvidenceLiveMode() && !hasConvFilter;
         var emptyMsg = isConvLiveZero
-          ? "수집된 대화 전달 기록이 없습니다 (0건 · 실측)."
+          ? "수집된 대화 기록이 없습니다 (0건)."
           : "검색어 또는 역할 필터와 일치하는 대화 이력이 없습니다.";
         listEl.replaceChildren(mk("div", { className: "ev-empty-box" }, [mk("span", { text: emptyMsg })]));
         clearConversationDetail("일치하는 대화 없음", emptyMsg, isConvLiveZero ? "수집 항목 없음" : "일치 없음");
@@ -1300,20 +1283,6 @@
         }
         convMetaTimeEl.textContent = safeFormatTimezone(item.time, "full");
       }
-      renderHighlightedCodeInto(
-        document.getElementById("evConvJsonBlock"),
-        JSON.stringify({
-          conversation_id: item.id,
-          correlation_id: item.corr || null,
-          channel: item.channel || null,
-          status: item.status || null,
-          recorded_at: item.time || null,
-          references: Array.isArray(item.refs) ? item.refs : [],
-          secret_masking: true
-        }, null, 2),
-        "json",
-        { title: "대화 근거 메타 (JSON)", maxHeight: "170px" }
-      );
       var convEvidenceNodes = [];
       if (openSessHref) {
         convEvidenceNodes.push(
@@ -1380,7 +1349,7 @@
       );
       document.getElementById("evConvMetaEvidence").replaceChildren.apply(
         document.getElementById("evConvMetaEvidence"),
-        convEvidenceNodes
+        convEvidenceNodes.slice(0, 2)
       );
 
       var incTitleEl = document.getElementById("evConvIncidentTitle");
@@ -1654,7 +1623,7 @@
           "90d": [
             { k: "장애 주입 · 감지", v: "74 / 74 (100%)", note: "분기 누적 복원력", unavail: false },
             { k: "자동 롤백 성공", v: "74 / 74 (평균 22초)", note: "회귀 누출 0건", unavail: false },
-            { k: "멀티 리전 페일오버", v: "데이터 없음 (미수집)", note: "미실시 (0 대체 금지)", unavail: true }
+            { k: "멀티 리전 페일오버", v: "데이터 없음 (미수집)", note: "미실시", unavail: true }
           ]
         },
         rows: [

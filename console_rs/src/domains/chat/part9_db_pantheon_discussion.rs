@@ -3,12 +3,12 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) fn build_db_pantheon_discussion(
     req: &ParsedStreamRequest,
     ev: &ChatDbEvidence,
 ) -> Vec<Value> {
-    let is_en = is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
+    let is_en =
+        is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
     let top_res = ev
         .matched_resources
         .first()
@@ -18,7 +18,13 @@ pub(super) fn build_db_pantheon_discussion(
         .incidents
         .first()
         .map(|i| i.incident_number.clone())
-        .unwrap_or_else(|| if is_en { "none".to_string() } else { "없음".to_string() });
+        .unwrap_or_else(|| {
+            if is_en {
+                "none".to_string()
+            } else {
+                "없음".to_string()
+            }
+        });
     if is_en {
         return vec![
             json!({
@@ -103,17 +109,23 @@ pub(super) fn build_offline_read_only_reply(
     req: &ParsedStreamRequest,
 ) -> (String, Vec<Value>, Option<Value>, Vec<String>, &'static str) {
     let lower = req.prompt.to_ascii_lowercase();
-    let is_en = is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
+    let is_en =
+        is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
     let (citations, proposal, followups, topic) = build_domain_evidence(req, false);
 
     let target_scope = human_target_scope(&req.selected_node);
     if is_en {
-        let target_scope_en = if req.selected_node == "active-scope" || req.selected_node == "dashboard" {
-            "active scope"
-        } else {
-            req.selected_node.as_str()
-        };
-        let ctx_en = if req.context.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c)) {
+        let target_scope_en =
+            if req.selected_node == "active-scope" || req.selected_node == "dashboard" {
+                "active scope"
+            } else {
+                req.selected_node.as_str()
+            };
+        let ctx_en = if req
+            .context
+            .chars()
+            .any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c))
+        {
             "active operational scope"
         } else {
             req.context.as_str()
@@ -183,7 +195,8 @@ pub(super) fn build_offline_read_only_reply(
         format!(
             "{prefix} 운영 규칙(MCSB/WARA) 평가와 예외 만료 검증은 운영 이력(/evidence/audit)에서 무결성 해시와 함께 확인할 수 있습니다. 실시간 위반 건수는 서비스 또는 DB 연결 후 표시됩니다."
         )
-    } else if lower.contains("/trace") || req.prompt.contains("감사") || req.prompt.contains("추적") {
+    } else if lower.contains("/trace") || req.prompt.contains("감사") || req.prompt.contains("추적")
+    {
         format!(
             "{prefix} 실행 추적과 2단계 감사 기록 무결성 검증은 감사 · 이력(/evidence/trace)에서 확인할 수 있습니다. 조회 범위({})의 읽기 전용 경계는 정상 유지 중입니다.",
             req.context
@@ -215,7 +228,8 @@ pub(super) fn build_domain_evidence(
     measured: bool,
 ) -> (Vec<Value>, Option<Value>, Vec<String>, &'static str) {
     let lower = req.prompt.to_ascii_lowercase();
-    let is_en = is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
+    let is_en =
+        is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
     let state_tag = if measured { "measured" } else { "not-measured" };
 
     let topic = if lower.starts_with("/help") {
@@ -238,7 +252,8 @@ pub(super) fn build_domain_evidence(
         "ontology"
     };
 
-    let target_scope_en = if req.selected_node == "active-scope" || req.selected_node == "dashboard" {
+    let target_scope_en = if req.selected_node == "active-scope" || req.selected_node == "dashboard"
+    {
         "active scope"
     } else {
         req.selected_node.as_str()
@@ -364,10 +379,19 @@ pub(super) fn build_lineage_preview(selected_node: &str) -> Value {
 }
 
 pub(super) fn build_pantheon_discussion(req: &ParsedStreamRequest, measured: bool) -> Vec<Value> {
-    let is_en = is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
+    let is_en =
+        is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
     if is_en {
-        let state_label = if measured { "measured data" } else { "unmeasured (not-measured) boundary" };
-        let ctx_en = if req.context.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c)) {
+        let state_label = if measured {
+            "measured data"
+        } else {
+            "unmeasured (not-measured) boundary"
+        };
+        let ctx_en = if req
+            .context
+            .chars()
+            .any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c))
+        {
             "active operational scope"
         } else {
             req.context.as_str()
@@ -402,7 +426,11 @@ pub(super) fn build_pantheon_discussion(req: &ParsedStreamRequest, measured: boo
             }),
         ];
     }
-    let state_label = if measured { "실측 자료" } else { "미측정(not-measured) 경계" };
+    let state_label = if measured {
+        "실측 자료"
+    } else {
+        "미측정(not-measured) 경계"
+    };
     vec![
         json!({
             "agent": "Muninn",

@@ -273,7 +273,8 @@ pub(super) async fn api_chat_ui_action(
                 .map(|n| n as usize)
                 .unwrap_or(3)
                 .clamp(1, 3);
-            let graph = query_multihop_ontology_graph(&state.db, &[node_id.to_string()], hops).await;
+            let graph =
+                query_multihop_ontology_graph(&state.db, &[node_id.to_string()], hops).await;
             let edge_inputs = parse_graph_edges_from_value(&graph);
             let surface = build_topology_graph_surface("topo-expanded", &edge_inputs, &now_kst)
                 .map(|s| s.to_json());
@@ -346,7 +347,8 @@ pub(super) async fn api_chat_ui_action(
                     .and_then(Value::as_str)
                     .unwrap_or("ontology-resource"),
             );
-            let rule = distill_norns_t0_rego_shadow_rule(&slug, &title, &kind, "verified finding > 0");
+            let rule =
+                distill_norns_t0_rego_shadow_rule(&slug, &title, &kind, "verified finding > 0");
             secure_json_response(
                 StatusCode::OK,
                 json!({
@@ -507,8 +509,12 @@ pub(super) async fn api_chat_support_draft(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let session_id = sanitize_session_id(parsed.get("session_id").and_then(Value::as_str), "active");
-    let turn_index = parsed.get("turn_index").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let session_id =
+        sanitize_session_id(parsed.get("session_id").and_then(Value::as_str), "active");
+    let turn_index = parsed
+        .get("turn_index")
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as usize;
     let skip_live_lookup = parsed
         .get("skip_live_lookup")
         .and_then(Value::as_bool)
@@ -590,7 +596,10 @@ pub(super) async fn api_chat_support_draft(
     let mut llm_refined = false;
     let mut custom_title: Option<String> = None;
     let mut custom_description: Option<String> = None;
-    if use_llm && !skip_live_lookup && (!assistant_answer.trim().is_empty() || refinement_instruction.is_some()) {
+    if use_llm
+        && !skip_live_lookup
+        && (!assistant_answer.trim().is_empty() || refinement_instruction.is_some())
+    {
         let auth = extract_safe_auth_headers(&headers);
         let lang_inst = if draft_lang == "en" {
             "Write strictly in clear, polite, engineer-to-engineer professional English for Microsoft Azure Support engineers."
@@ -682,11 +691,17 @@ pub(super) async fn api_chat_support_draft(
     };
     let contact_first = str_or(
         "contact_first_name",
-        profile.get("first_name").and_then(Value::as_str).unwrap_or(""),
+        profile
+            .get("first_name")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
     );
     let contact_last = str_or(
         "contact_last_name",
-        profile.get("last_name").and_then(Value::as_str).unwrap_or(""),
+        profile
+            .get("last_name")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
     );
     let contact_email = str_or(
         "contact_email",
@@ -695,7 +710,10 @@ pub(super) async fn api_chat_support_draft(
     let contact_phone = str_or("contact_phone", "");
     let contact_country = str_or(
         "contact_country",
-        profile.get("country").and_then(Value::as_str).unwrap_or("KOR"),
+        profile
+            .get("country")
+            .and_then(Value::as_str)
+            .unwrap_or("KOR"),
     );
     let additional_emails: Vec<String> = parsed
         .get("additional_emails")
@@ -833,10 +851,7 @@ pub(super) async fn api_chat_support_draft(
 /// 4) Safe default dry-run (`checkNameAvailability`) unless `FDAI_ALLOW_AZURE_SUPPORT_SUBMIT=1` is explicitly armed.
 pub(super) async fn api_chat_support_submit(headers: HeaderMap, body: Body) -> Response {
     if let Err(code) = validate_same_origin_write_request(&headers) {
-        return secure_json_response(
-            StatusCode::FORBIDDEN,
-            json!({ "ok": false, "error": code }),
-        );
+        return secure_json_response(StatusCode::FORBIDDEN, json!({ "ok": false, "error": code }));
     }
     let Some(_lease) = try_acquire_chat_write_lease() else {
         return secure_json_response(
@@ -922,7 +937,10 @@ pub(super) async fn api_chat_support_submit(headers: HeaderMap, body: Body) -> R
 
     let draft = build_azure_support_ticket_draft(&AzureSupportDraftInput {
         session_id: sanitize_session_id(parsed.get("session_id").and_then(Value::as_str), "active"),
-        turn_index: parsed.get("turn_index").and_then(Value::as_u64).unwrap_or(0) as usize,
+        turn_index: parsed
+            .get("turn_index")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as usize,
         user_question: str_f("title", ""),
         assistant_answer: str_f("description", ""),
         severity,
@@ -990,4 +1008,3 @@ pub(super) async fn api_chat_support_submit(headers: HeaderMap, body: Body) -> R
         ),
     }
 }
-

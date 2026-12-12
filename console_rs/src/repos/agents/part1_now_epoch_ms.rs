@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) const RECENT_ACTIVE_WINDOW_MS: i64 = 24 * 3600 * 1000;
 pub(super) const WINDOW_7D_MS: i64 = 7 * 24 * 3600 * 1000;
 
@@ -16,21 +15,8 @@ pub(super) fn now_epoch_ms() -> i64 {
 }
 
 pub(super) const PANTHEON_NAMES: [&str; 15] = [
-    "Odin",
-    "Thor",
-    "Forseti",
-    "Huginn",
-    "Heimdall",
-    "Vidar",
-    "Var",
-    "Bragi",
-    "Saga",
-    "Mimir",
-    "Muninn",
-    "Norns",
-    "Njord",
-    "Freyr",
-    "Loki",
+    "Odin", "Thor", "Forseti", "Huginn", "Heimdall", "Vidar", "Var", "Bragi", "Saga", "Mimir",
+    "Muninn", "Norns", "Njord", "Freyr", "Loki",
 ];
 
 /// Map a runtime `audit_log` `(actor, action_kind)` pair onto its owning
@@ -94,13 +80,16 @@ pub fn attribute_pantheon_agent(actor: &str, action_kind: &str) -> Option<&'stat
             }
         }
         "fdai.delivery.rule_evaluator" => Some("Mimir"),
-        "fdai.delivery.azure_inventory_observer" | "fdai.delivery.inventory_delta" => {
-            Some("Huginn")
-        }
+        "fdai.delivery.azure_inventory_observer"
+        | "fdai.delivery.inventory_delta"
+        | "fdai-live-cve-sync"
+        | "fdai-cve-sync-worker" => Some("Huginn"),
         "fdai.delivery.ontology_projection" | "fdai.ontology.writer" => Some("Muninn"),
         "fdai.core.rca" => Some("Norns"),
         "fdai.core.hil_resume" | "fdai.core.hil_resume.load_control" => Some("Var"),
+        "console-chat" => Some("Bragi"),
         "handover-readiness-observer" | "runtime.startup" => Some("Odin"),
+        "fdai-model-provision-executor" => Some("Thor"),
         "fdai-aks-observer-provision-executor" => {
             if kind_low.contains("image.verify") || kind_low.contains("security") {
                 Some("Vidar")
@@ -174,8 +163,14 @@ pub fn attribute_pantheon_agent(actor: &str, action_kind: &str) -> Option<&'stat
 #[must_use]
 pub fn build_agent_where_clause(agent_name: &str) -> String {
     let q_direct = pg_quote_literal(agent_name);
-    let pantheon_exact = pg_quote_literal(&format!("fdai.pantheon.{}", agent_name.to_ascii_lowercase()));
-    let pantheon_prefix = pg_quote_literal(&format!("fdai.pantheon.{}.%", agent_name.to_ascii_lowercase()));
+    let pantheon_exact = pg_quote_literal(&format!(
+        "fdai.pantheon.{}",
+        agent_name.to_ascii_lowercase()
+    ));
+    let pantheon_prefix = pg_quote_literal(&format!(
+        "fdai.pantheon.{}.%",
+        agent_name.to_ascii_lowercase()
+    ));
     let base = format!(
         "lower(actor) = lower({q_direct}) OR lower(actor) = {pantheon_exact} OR lower(actor) LIKE {pantheon_prefix}"
     );
@@ -217,11 +212,24 @@ pub fn build_agent_where_clause(agent_name: &str) -> String {
             pg_quote_literal("decision-evidence.%")
         ),
         "Huginn" => format!(
-            "({base} OR actor IN ({}, {}) OR (actor = {} AND action_kind LIKE {}))",
+            "({base} OR actor IN ({}, {}, {}, {}, {}, {}) OR (actor = {} AND action_kind LIKE {}))",
             pg_quote_literal("fdai.delivery.observation_campaign:inventory"),
             pg_quote_literal("fdai.delivery.observation_campaign:activity-log"),
+            pg_quote_literal("fdai.delivery.azure_inventory_observer"),
+            pg_quote_literal("fdai.delivery.inventory_delta"),
+            pg_quote_literal("fdai-live-cve-sync"),
+            pg_quote_literal("fdai-cve-sync-worker"),
             pg_quote_literal("fdai.system"),
             pg_quote_literal("observer.%")
+        ),
+        "Bragi" => format!(
+            "({base} OR actor = {})",
+            pg_quote_literal("console-chat")
+        ),
+        "Thor" => format!(
+            "({base} OR actor IN ({}, {}))",
+            pg_quote_literal("fdai-model-provision-executor"),
+            pg_quote_literal("fdai-aks-observer-provision-executor")
         ),
         "Njord" => format!(
             "({base} OR actor = {})",
@@ -470,7 +478,11 @@ pub(super) fn format_compact_json_val(v: &Value) -> String {
     }
 }
 
-pub(super) fn extract_kv_pairs(obj: Option<&Value>, max_items: usize, skip_keys: &[&str]) -> Vec<Value> {
+pub(super) fn extract_kv_pairs(
+    obj: Option<&Value>,
+    max_items: usize,
+    skip_keys: &[&str],
+) -> Vec<Value> {
     let Some(map) = obj.and_then(Value::as_object) else {
         return Vec::new();
     };
@@ -629,9 +641,7 @@ pub fn classify_agent_status_with_recency(
         && now_ms.saturating_sub(last_seen_epoch_ms) <= RECENT_ACTIVE_WINDOW_MS
     {
         "working"
-    } else if last_seen_epoch_ms <= 0
-        || now_ms.saturating_sub(last_seen_epoch_ms) <= WINDOW_7D_MS
-    {
+    } else if last_seen_epoch_ms <= 0 || now_ms.saturating_sub(last_seen_epoch_ms) <= WINDOW_7D_MS {
         "watching"
     } else {
         "idle"
@@ -921,8 +931,7 @@ pub(super) async fn fetch_supplementary_activities(
             let target_ref = first_json_str(&parsed, &[&["key"], &["target_ref"], &["target"]]);
             let target_name = extract_kv_target_name(&target_ref);
             let idem = first_json_str(&parsed, &[&["idempotency_key"]]);
-            let canonical_agent =
-                attribute_pantheon_agent(&actor, &action_kind).unwrap_or("Saga");
+            let canonical_agent = attribute_pantheon_agent(&actor, &action_kind).unwrap_or("Saga");
             let mode = if action_kind.starts_with("settings.")
                 || action_kind.starts_with("hil.")
                 || action_kind.contains("execute")
@@ -1001,10 +1010,7 @@ pub(super) async fn fetch_supplementary_activities(
                 .get("delta_total")
                 .and_then(Value::as_i64)
                 .unwrap_or_else(|| inserted.saturating_add(updated).saturating_add(deleted));
-            let cycle_seq = parsed
-                .get("cycle_seq")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
+            let cycle_seq = parsed.get("cycle_seq").and_then(Value::as_u64).unwrap_or(0);
             let duration_ms = parsed
                 .get("duration_ms")
                 .and_then(Value::as_u64)
@@ -1038,13 +1044,17 @@ pub(super) async fn fetch_supplementary_activities(
                 "db_azure_resources_total": total_res,
                 "status": "ok"
             });
-            let lanes_val = parsed.get("lanes").filter(|v| v.is_object()).cloned().unwrap_or_else(|| {
-                if lane == "arg-deep" {
-                    json!({ "arm_fast": Value::Null, "arg_deep": fallback_cycle })
-                } else {
-                    json!({ "arm_fast": fallback_cycle, "arg_deep": Value::Null })
-                }
-            });
+            let lanes_val = parsed
+                .get("lanes")
+                .filter(|v| v.is_object())
+                .cloned()
+                .unwrap_or_else(|| {
+                    if lane == "arg-deep" {
+                        json!({ "arm_fast": Value::Null, "arg_deep": fallback_cycle })
+                    } else {
+                        json!({ "arm_fast": fallback_cycle, "arg_deep": Value::Null })
+                    }
+                });
             let recent_cycles_val = parsed
                 .get("recent_cycles")
                 .filter(|v| v.is_array())
@@ -1120,38 +1130,82 @@ pub(super) async fn fetch_supplementary_activities(
                 domain
             };
             let owner_raw = first_json_str(&parsed, &[&["owner_agent"]]);
-            let canonical_agent = attribute_pantheon_agent(&owner_raw, "").unwrap_or(
-                match domain.as_str() {
+            let canonical_agent =
+                attribute_pantheon_agent(&owner_raw, "").unwrap_or(match domain.as_str() {
                     "rules" => "Forseti",
                     "inventory" | "activity-log" => "Huginn",
                     "cost" => "Njord",
                     "recovery" => "Vidar",
                     _ => "Heimdall",
-                },
-            );
+                });
             let status = first_json_str(&parsed, &[&["status"]]);
             let coverage = first_json_str(&parsed, &[&["coverage"]]);
+            let domain_ko = match domain.as_str() {
+                "rules" => "정책 규칙",
+                "metrics" => "성능 지표",
+                "logs" => "운영 로그",
+                "guest-logs" => "게스트 로그",
+                "activity-log" => "활동 기록",
+                "inventory" => "자산 목록",
+                "cost" => "비용",
+                "recovery" => "복구 검증",
+                "network-config" => "네트워크 구성",
+                "service-health" => "서비스 상태",
+                "resource-health" => "리소스 상태",
+                _ => domain.as_str(),
+            };
+            let status_ko = match status.to_ascii_lowercase().as_str() {
+                "healthy" | "ok" | "pass" | "passed" | "ready" => "정상",
+                "degraded" | "warn" | "warning" => "주의",
+                "unhealthy" | "error" | "failed" => "이상",
+                "" | "unmeasured" | "unknown" => "미측정",
+                _ => status.as_str(),
+            };
+            let coverage_ko = match coverage.to_ascii_lowercase().as_str() {
+                "ready" | "full" | "complete" => "준비됨",
+                "partial" | "degraded" => "부분 수집",
+                "" | "unmeasured" | "unknown" | "none" => "미측정",
+                _ => coverage.as_str(),
+            };
             let day = created_at.get(..10).unwrap_or("recent");
             let summary = match domain.as_str() {
                 "rules" => {
-                    let open = parsed.get("open_findings").and_then(Value::as_i64).unwrap_or(0);
-                    let scanned = parsed.get("resources_scanned").and_then(Value::as_i64).unwrap_or(0);
-                    format!("OPA 규칙 전수 평가 완료 (리소스 {scanned}건 스캔 · 탐지 {open}건)")
+                    let open = parsed
+                        .get("open_findings")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
+                    let scanned = parsed
+                        .get("resources_scanned")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
+                    format!("정책 규칙 전체 점검 완료 (리소스 {scanned}건 확인 · 탐지 {open}건)")
                 }
                 "metrics" => {
-                    let probed = parsed.get("targets_probed").and_then(Value::as_i64).unwrap_or(0);
-                    let ok = parsed.get("targets_succeeded").and_then(Value::as_i64).unwrap_or(0);
-                    format!("Azure Monitor 메트릭 관측 완료 (대상 {ok}/{probed}건 응답)")
+                    let probed = parsed
+                        .get("targets_probed")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
+                    let ok = parsed
+                        .get("targets_succeeded")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
+                    format!("성능 지표 정기 수집 완료 (대상 {ok}/{probed}건 응답)")
                 }
                 "activity-log" => {
-                    let evs = parsed.get("event_count").and_then(Value::as_i64).unwrap_or(0);
-                    format!("Azure 활동 로그 수집 완료 ({evs}건)")
+                    let evs = parsed
+                        .get("event_count")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
+                    format!("활동 기록 정기 수집 완료 ({evs}건)")
                 }
                 "inventory" => {
-                    let obs = parsed.get("observed_resources_count").and_then(Value::as_i64).unwrap_or(0);
-                    format!("인벤토리 관측 캠페인 동기화 완료 ({obs}건)")
+                    let obs = parsed
+                        .get("observed_resources_count")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
+                    format!("자산 목록 정기 동기화 완료 ({obs}건)")
                 }
-                _ => format!("{domain} 관측 캠페인 완료 (상태: {status}, 커버리지: {coverage})"),
+                _ => format!("{domain_ko} 정기 점검 완료 (상태: {status_ko} · 수집: {coverage_ko})"),
             };
             camp_count += 1;
             events.push(SupplementaryActivity {
@@ -1162,11 +1216,15 @@ pub(super) async fn fetch_supplementary_activities(
                 action_kind: format!("observation_campaign.{domain}"),
                 mode: "shadow".to_string(),
                 entry_hash: String::new(),
-                stage: if status.is_empty() { "observed".to_string() } else { status },
+                stage: if status.is_empty() {
+                    "observed".to_string()
+                } else {
+                    status
+                },
                 reason: String::new(),
                 source: "observation-campaign".to_string(),
                 target: format!("campaign:{domain}"),
-                target_resource_name: format!("관측 캠페인 ({domain})"),
+                target_resource_name: format!("정기 점검 ({domain_ko})"),
                 target_resource_ref: kv_key,
                 resource_type: "observation.campaign".to_string(),
                 rule_id: String::new(),
@@ -1222,7 +1280,11 @@ pub(super) async fn fetch_supplementary_activities(
                 stage: "evaluated".to_string(),
                 reason: String::new(),
                 source: "analyzer-finding".to_string(),
-                target: if res_ref.is_empty() { kv_key.clone() } else { res_ref.clone() },
+                target: if res_ref.is_empty() {
+                    kv_key.clone()
+                } else {
+                    res_ref.clone()
+                },
                 target_resource_name: target_name,
                 target_resource_ref: res_ref,
                 resource_type: first_json_str(&parsed, &[&["resource_kind"]]),
@@ -1311,7 +1373,10 @@ pub(super) async fn fetch_supplementary_activities(
             let cid = if !source_rev.is_empty() {
                 source_rev
             } else {
-                format!("inventory-journal:{}", created_at.get(..10).unwrap_or("recent"))
+                format!(
+                    "inventory-journal:{}",
+                    created_at.get(..10).unwrap_or("recent")
+                )
             };
             let target_name = extract_resource_name(&subject_ref);
             journal_loaded += 1;

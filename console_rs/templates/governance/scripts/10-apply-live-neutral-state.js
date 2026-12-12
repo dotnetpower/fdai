@@ -1,11 +1,11 @@
     function applyLiveNeutralState(panelId, isNotMeasured) {
-      const val = isNotMeasured ? "미측정" : "—";
-      const meta = isNotMeasured ? "도메인: governance · API 미측정 (0 대체 금지)" : "도메인: governance · Live 실측 불러오는 중...";
+      const val = isNotMeasured ? "미측정" : "-";
+      const meta = isNotMeasured ? "운영 집계 · 연결 대기" : "운영 집계 · 실시간 불러오는 중";
       const body = isNotMeasured
-        ? "실측 DB/API에 연결할 수 없어 예제 데이터나 0으로 대체하지 않고 미측정 상태로 표시합니다."
-        : "PostgreSQL 실DB 및 Pure-Rust API에서 실측 데이터를 불러오고 있습니다.";
+        ? "실시간 운영 데이터를 불러오지 못해 미측정 상태로 표시합니다. 연결 상태를 확인하거나 잠시 후 다시 시도하세요."
+        : "최신 운영 현황 데이터를 불러오고 있습니다.";
       const msg = isNotMeasured
-        ? "미측정 · 실측 DB/API에서 데이터를 불러올 수 없습니다."
+        ? "미측정 · 실시간 데이터를 불러올 수 없습니다."
         : "실측 데이터를 불러오는 중...";
 
       if (panelId === "rules") {
@@ -20,7 +20,7 @@
         selectedRuleId = "";
         ["govFwCountMcsb", "govFwCountCaf", "govFwCountWara", "govFwCountMsrc", "govFwCountWaf"].forEach((id) => {
           const el = document.getElementById(id);
-          if (el) el.textContent = "—";
+          if (el) el.textContent = "-";
         });
         renderRulesTable();
         if (activeRail.startsWith("fw-")) {
@@ -78,7 +78,7 @@
         liveLineageTargetDetail = null;
         liveLineageSelectedId = "__all__";
         setNeutralStatPills("ontology", val, meta, body);
-        setBadgeEl(document.getElementById("govOntologyIntegrityBadge"), "neutral", isNotMeasured ? "미측정 · 온톨로지 원장 연결 대기" : "PostgreSQL 온톨로지 실측 동기화 중...", true);
+        setBadgeEl(document.getElementById("govOntologyIntegrityBadge"), "neutral", isNotMeasured ? "미측정 · 온톨로지 연결 대기" : "온톨로지 실시간 동기화 중...", true);
         const kgCanvas = document.getElementById("fdaiOntologyKgCanvas");
         const kgLiveSvg = document.getElementById("fdaiOntologyKgLiveSvg");
         if (kgCanvas) kgCanvas.hidden = true;
@@ -219,7 +219,7 @@
         if (b2) b2.textContent = `2-Hop (${val})`;
         if (b3) b3.textContent = `3-Hop (${val})`;
         const foot = document.getElementById("blastCanvasFoot");
-        if (foot) foot.textContent = "7대 안전장치: 중지 조건 · 검증된 롤백 · 영향 반경 한도 · 드라이런 · 잠금 · 멱등키 · 2단계 감사";
+        if (foot) foot.textContent = "7대 안전장치: 중지 조건 · 검증된 롤백 · 영향 반경 한도 · 사전 점검 · 잠금 · 멱등키 · 2단계 운영 기록";
         const listHost = panel.querySelector("#blastTargetListHost") || panel.querySelector(".graph-tree");
         if (listHost) { clearEl(listHost); listHost.appendChild(mkEl("div", { className: "tree-group-lbl" }, msg)); }
         const svg = panel.querySelector("svg.graph-canvas-svg");
@@ -280,7 +280,7 @@
         if (sel) { clearEl(sel); sel.appendChild(mkEl("option", { value: "" }, isNotMeasured ? "미측정 (워크플로 없음)" : "실측 워크플로 불러오는 중...")); }
         const set = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
         set("wfActiveName", isNotMeasured ? "미측정" : "실측 워크플로 불러오는 중...");
-        setBadgeEl(document.getElementById("wfModeBadge"), "neutral", "Shadow 잠금", true);
+        setBadgeEl(document.getElementById("wfModeBadge"), "neutral", "관찰 전용 잠금", true);
         setBadgeEl(document.getElementById("wfDryRunBadge"), "neutral", val, true);
         renderGovCodeHost("wfYamlPreview", `# ${msg}`, "yaml", "워크플로 YAML 정의", "360px");
         showWfValidation("");
@@ -365,7 +365,7 @@
         selectedDocId = "";
         docsLiveStatusText = msg;
         setNeutralStatPills("documents", val, meta, body);
-        document.querySelectorAll("#govDocWorkbench [data-doc-col] .gov-rail-count").forEach((c) => { c.textContent = "—"; });
+        document.querySelectorAll("#govDocWorkbench [data-doc-col] .gov-rail-count").forEach((c) => { c.textContent = "-"; });
         renderDocsTable();
         return;
       }
@@ -574,7 +574,7 @@
       renderPromoDetail("aks-scale");
 
       // Workflow Builder
-      setBadgeEl(document.getElementById("wfModeBadge"), "human", "Shadow 잠금", true);
+      setBadgeEl(document.getElementById("wfModeBadge"), "human", "관찰 전용 잠금", true);
       setBadgeEl(document.getElementById("wfDryRunBadge"), "neutral", "Sample · Dry-Run 미실행", true);
       applyWfTemplate("pg-pool");
       bindLiveGraphTreeClicks(document.querySelector('.panel-view[data-panel-id="workflow-builder"]'));
@@ -1347,7 +1347,7 @@
       const md = [
         "## 변경 정책 · 표준 카탈로그 요약",
         `- 원장 상태: ${status} (모드 필터: ${modeVal})`,
-        "- 필수 불변식: 7대 안전장치 충족 · Shadow → Enforce 승격 필수",
+        "- 필수 불변식: 7대 안전장치 충족 · 관찰 전용 → 자동 적용 승격 필수",
         ...rows
       ].join("\n");
       govCopyMarkdownSafe(md, "변경 정책 마크다운 요약", ev.currentTarget);
@@ -1387,7 +1387,7 @@
         setBadgeEl(
           badge,
           statusRaw === "measured" ? "live" : "neutral",
-          statusRaw === "measured" ? (syncTs ? `PostgreSQL 실DB · ${syncTs}` : "PostgreSQL 실DB 기준") : "카탈로그 기본값",
+          statusRaw === "measured" ? (syncTs ? `실시간 기준 · ${syncTs}` : "실시간 기준") : "카탈로그 기본값",
           true
         );
       }
@@ -1395,6 +1395,14 @@
       if (templates.length) {
         window.__govChgPolicyTemplates = templates;
         renderChangePolicyTemplates(templates);
+        const enfCnt = templates.filter((t) => String(t.promotion_mode || "shadow").toLowerCase() === "enforce").length;
+        const shdCnt = templates.length - enfCnt;
+        const maxBlast = templates.reduce((m, t) => Math.max(m, Number(t.max_blast_radius_resources || 0)), 0);
+        const minScore = templates.reduce((m, t) => Math.min(m, Number(t.min_success_score_pct || 100)), 100);
+        const setSide = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+        setSide("chgPolicySideModeSummary", `자동 적용 ${enfCnt}건 · 관찰 전용 ${shdCnt}건`);
+        setSide("chgPolicySideBlastSummary", maxBlast > 0 ? `최대 ${maxBlast}개 리소스` : "미측정");
+        setSide("chgPolicySideScoreSummary", minScore <= 100 ? `${minScore}% 이상 · 사전 검증(Dry-Run) 필수` : "미측정");
       }
     }
 
@@ -1488,12 +1496,13 @@
           else if (panelId === "trust-routing") hydrateLiveTrustRouting(payload);
           else if (panelId === "ontology") {
             hydrateLiveOntology(payload);
+            if (panel) panel.setAttribute("aria-busy", "false");
             const activeOntoTab = panel?.getAttribute("data-active-graph-view") || "instance";
-            await Promise.all([
+            void Promise.all([
               probeLiveOntologyStates(),
               probeLiveLineageSummary(),
               (activeOntoTab !== "instance" ? ensureOntologyTabHydrated(activeOntoTab) : Promise.resolve())
-            ]);
+            ]).catch(() => {});
             if (!isGovernanceLiveMode()) return;
           }
           else if (panelId === "scope") hydrateLiveScope(payload);

@@ -732,9 +732,9 @@
           if (b) {
             const pKo = p === "1d" ? "1일" : p === "7d" ? "7일" : p === "90d" ? "90일" : "30일";
             if (isLiveModeActive()) {
-              setBadgeWithDot(b, "cs-badge tone-neutral", `${pKo} 기준 · 실측 조회 중...`);
+              setBadgeWithDot(b, "cs-badge tone-neutral", `${pKo} 기준 · 실제 데이터 조회 중...`);
             } else {
-              setBadgeWithDot(b, "cs-badge tone-live", `${pKo} 기준 · 노이즈 억제 유지`);
+              setBadgeWithDot(b, "cs-badge tone-live", `${pKo} 기준 · 불필요 알림 억제 유지`);
             }
           }
         });
@@ -802,24 +802,48 @@
         const suppressPct = totDet > 0 ? (((totDet - totAlt) / totDet) * 100).toFixed(1) : "100.0";
         const obsShare = totDet > 0 ? ((totObsOnly / totDet) * 100).toFixed(1) : "0.0";
 
+        set("ovOutKpiDetectLabel", "규칙 탐지 문제");
         set("ovOutKpiPeriodTag", p.label);
         set("ovOutKpiDetected", `${totDet.toLocaleString()}건`);
         set("ovOutKpiBreakdown", `SRE ${byDom.sre} · 보안 ${byDom.sec} · 설정 ${byDom.cfg} · 비용 ${byDom.cost}`);
+        set("ovOutKpiAlertLabel", "담당자 핵심 알림");
         set("ovOutKpiAlerts", `${totAlt.toLocaleString()}건`);
-        set("ovOutKpiSuppress", `노이즈 ${suppressPct}% 억제`);
+        set("ovOutKpiSuppress", `불필요 알림 ${suppressPct}% 억제`);
         set("ovOutKpiAlertSplit", `중복·일시 알림 ${Math.max(0, totDet - totAlt)}건 자동 억제`);
+        set("ovOutKpiPrecLabel", "핵심 알림 정밀도");
+        set("ovOutKpiPrecTag", "유효 대응률");
         set("ovOutKpiPrecision", p.precision);
         set("ovOutKpiPrecMeta", p.validTxt);
+        set("ovOutKpiAutoLabel", "자율 해결 (권한 범위)");
+        set("ovOutKpiAuthState", "권한 부여 범위");
         set("ovOutKpiAuto", totAuto > 0 ? `${totAuto.toLocaleString()}건` : "미실행");
         set("ovOutKpiAutoMeta", `감시 전용 ${totObsOnly}건은 변경 미실행`);
         set("ovOutRuleCountBadge", `${filtered.length}개 활성 규칙`);
-        set("ovOutAlertSub", `${p.label} 동안 운영자에게 전달된 최우선 문제`);
+        set("ovOutTopAlertsTitle", "우선 확인 필요 항목");
+        set("ovOutAlertSub", `${p.label} 동안 담당자에게 전달된 최우선 항목`);
+        set("ovOutSummaryCardTitle", "알림 전달 채널 · 응답 요약");
+        const outSec = document.querySelector('.panel-view[data-panel-id="operating-outcomes"]');
+        const chLabels = outSec ? outSec.querySelectorAll("aside .ov-inspector-card:nth-child(2) .insp-kv > span") : [];
+        if (chLabels[0]) chLabels[0].textContent = "Teams / Slack 핵심 알림";
+        if (chLabels[1]) chLabels[1].textContent = "승인 대기함 (승인 후 조치)";
+        if (chLabels[2]) chLabels[2].textContent = "긴급 호출 (온콜)";
+        if (chLabels[3]) chLabels[3].textContent = "감시 전용(변경 미실행) 비중";
         set("ovOutChChat", p.chChat);
         set("ovOutChHil", p.chHil);
         set("ovOutChPager", p.chPager);
         set("ovOutChShadow", `${obsShare}% (안전 관찰 우선)`);
         set("ovOutAutoTierMeta", `권한 부여 ${totAuto}건 기준 · 감시 전용 규칙 제외 · 정책 위반 0건`);
-        set("ovOutcomeTrendTitle", `${p.label} 규칙 탐지 문제 vs 사람에게 보낸 핵심 알림`);
+        set("ovOutcomeTrendTitle", `${p.label} 규칙 탐지 문제 vs 담당자 핵심 알림`);
+        set("ovOutcomeTrendDesc", "연한 막대는 규칙으로 포착한 전체 항목, 진한 선·점은 중복·경미 경보를 걸러 담당자에게 전달한 핵심 알림입니다.");
+        set("ovOutcomeLegendBar", "규칙 탐지 문제");
+        set("ovOutcomeLegendLine", "담당자 핵심 알림");
+        set("ovOutColEval", "탐지");
+        set("ovOutColAlert", "핵심 알림");
+        set("ovOutColSuppress", "알림 억제율");
+        set("ovOutColComp", "자동 조치");
+        set("ovCmpLabelAuto", "1. 권한 부여 범위 자동 해결률");
+        set("ovCmpLabelHuman", "2. 100건당 담당자 확인 요청 (낮을수록 좋음)");
+        set("ovCmpLabelMttr", "3. 평균 복구 시간");
 
         set("ovCmpValAuto", p.auto.v);
         set("ovCmpDeltaAuto", p.auto.d);
@@ -838,10 +862,10 @@
           const strongS = document.createElement("strong");
           strongS.textContent = String(p.samples || "");
           const monoS = document.createElement("span");
-          monoS.className = "cell-mono";
-          monoS.textContent = "실시간 감사 기록";
+          monoS.className = "ov-num-cell";
+          monoS.textContent = "샘플 운영 이력";
           metaEl.replaceChildren(
-            document.createTextNode("표본 "),
+            document.createTextNode("운영 기록 "),
             strongS,
             document.createTextNode(" · 출처 "),
             monoS,
@@ -884,9 +908,9 @@
               tdAuth.appendChild(authBadge);
               tr.appendChild(tdAuth);
 
-              tr.appendChild(createEl("td", "cell-mono", `${c.det}건`));
-              tr.appendChild(createEl("td", "cell-mono cell-strong", `${c.alt}건`));
-              tr.appendChild(createEl("td", "cell-mono", `${c.suppress}%`));
+              tr.appendChild(createEl("td", "ov-num-cell", `${c.det}건`));
+              tr.appendChild(createEl("td", "ov-num-cell cell-strong", `${c.alt}건`));
+              tr.appendChild(createEl("td", "ov-num-cell", `${c.suppress}%`));
 
               const tdAuto = document.createElement("td");
               if (c.autoN === null) {
@@ -894,7 +918,7 @@
                 muted.setAttribute("data-tip", "감시 전용 규칙: 변경 권한 없음");
                 tdAuto.appendChild(muted);
               } else {
-                tdAuto.appendChild(createEl("span", "cell-strong cell-mono", `${c.autoN}건`));
+                tdAuto.appendChild(createEl("span", "cell-strong ov-num-cell", `${c.autoN}건`));
               }
               tr.appendChild(tdAuto);
 

@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub async fn fetch_settings_diagnostics_db(db: &DbHandle) -> Option<Value> {
     let started = std::time::Instant::now();
     let pg_sql = "SELECT pg_size_pretty(pg_database_size(current_database())), \
@@ -330,7 +329,10 @@ pub async fn fetch_settings_memory(
         });
         let scope_ok = scope_filter == "all" || scope_kind.eq_ignore_ascii_case(scope_filter);
         let text_ok = search_lower.is_empty()
-            || item.to_string().to_ascii_lowercase().contains(&search_lower);
+            || item
+                .to_string()
+                .to_ascii_lowercase()
+                .contains(&search_lower);
         if scope_ok && text_ok {
             items.push(item);
         }
@@ -363,7 +365,10 @@ pub async fn fetch_settings_memory(
         });
         let scope_ok = scope_filter == "all" || scope_filter == "resource";
         let text_ok = search_lower.is_empty()
-            || item.to_string().to_ascii_lowercase().contains(&search_lower);
+            || item
+                .to_string()
+                .to_ascii_lowercase()
+                .contains(&search_lower);
         if scope_ok && text_ok {
             items.push(item);
         }
@@ -400,7 +405,10 @@ pub async fn fetch_settings_memory(
         });
         let scope_ok = scope_filter == "all" || scope_kind.eq_ignore_ascii_case(scope_filter);
         let text_ok = search_lower.is_empty()
-            || item.to_string().to_ascii_lowercase().contains(&search_lower);
+            || item
+                .to_string()
+                .to_ascii_lowercase()
+                .contains(&search_lower);
         if scope_ok && text_ok {
             items.push(item);
         }
@@ -463,4 +471,3 @@ pub async fn fetch_settings_memory(
         "recent_actions": recent_actions
     }))
 }
-

@@ -83,13 +83,7 @@
         };
         body.appendChild(mkNeighborCard("◀ 상류 계통 (Upstream)", inList));
         body.appendChild(mkNeighborCard("하류 계통 (Downstream) ▶", outList));
-        renderInspectorTechDetails(body, [
-          ["노드 ID", n.id],
-          ["계층 단계", lodNames[n.lod] || String(n.lod)],
-          ["유형", typeName],
-          ["리소스 그룹", n.rg || "—"],
-          ["좌표 (DAG)", `(${n.x.toFixed(3)}, ${n.y.toFixed(3)})`]
-        ], "linWebglTechDetails");
+        renderInspectorTechDetails(body, [["노드 ID", n.id]], "linWebglTechDetails");
       }
       if (opts.openDrawer === true) {
         const aside = document.querySelector('.panel-view[data-panel-id="ontology"] .lin-inspector, body > .lin-inspector.is-float-open');
@@ -474,7 +468,9 @@
       if (cntEl) cntEl.textContent = `${totRes.toLocaleString("ko-KR")}개 · ${Number(d.concept_domain_count || 7)}개 개념 도메인`;
       if (!preserveView || linGraphState.selectedIdx < 0) {
         const targetBadge = document.getElementById("linActiveTargetBadge");
-        if (targetBadge) setBadgeEl(targetBadge, "live", `전체 ${totRes.toLocaleString("ko-KR")}개 리소스 · Ctrl+스크롤 자동 상세 확장`, true);
+        const fullTotal = typeof liveOntologyTotalRes === "number" && liveOntologyTotalRes > totRes ? liveOntologyTotalRes : totRes;
+        const capHint = fullTotal > totRes ? ` (전체 ${fullTotal.toLocaleString("ko-KR")}건 중)` : "";
+        if (targetBadge) setBadgeEl(targetBadge, "live", `계통 표시 ${totRes.toLocaleString("ko-KR")}개${capHint} · Ctrl+스크롤 확대`, true);
       }
 
       if (!preserveView || !document.querySelector("#linInstanceList details.lin-acc-group")) {
@@ -486,8 +482,8 @@
 
     function loadSampleLineageWebgl() {
       applyLineageGraphPayload({
-        types: ["원천 수집기", "인벤토리 스냅샷", "개념 도메인", "AKS 쿠버네티스 클러스터", "네트워크 보안 그룹 (NSG)", "감사 · 제어 원장"],
-        edge_kinds: ["관측 수집", "도메인 분류", "유형 세분화", "인스턴스 소속", "감사 · 제어 계통"],
+        types: ["원천 수집기", "인벤토리 스냅샷", "개념 도메인", "AKS 쿠버네티스 클러스터", "네트워크 보안 그룹 (NSG)", "운영 이력 · 제어"],
+        edge_kinds: ["관측 수집", "도메인 분류", "유형 세분화", "인스턴스 소속", "운영 이력 · 제어 계통"],
         concept_domain_count: 2,
         metrics: { total_resources: 42, total_nodes: 10, total_edges: 9 },
         nodes: [
@@ -556,34 +552,61 @@
       const primaryRg = obsRgs[0]?.resource_group || "";
       const subCount = Math.max(monEntries.length, obsScopes.length);
 
+      const topRgTxt = obsRgs.slice(0, 3)
+        .map((r) => `${r.resource_group || "-"}${typeof r.resource_count === "number" ? ` (${r.resource_count})` : ""}`)
+        .join(" · ") || "관측 그룹 없음";
+      const totalRgRes = obsRgs.reduce((acc, r) => acc + Number(r.resource_count || 0), 0);
+      const scopeNamesTxt = [...new Set([
+        ...monEntries.map((m) => m.subscription || m.address || ""),
+        ...obsScopes.map((s) => s.scope || "")
+      ].filter(Boolean))].slice(0, 2).join(" · ") || "미등록";
+      const scopeUpdatedTxt = payload.updated_at ? hTimestamp(payload.updated_at) : "실시간 동기화";
+      const actTargetsTxt = actEntries.length > 0
+        ? actEntries.slice(0, 3).map((a) => a.resource_group || a.subscription || a.address || "조건부 범위").join(" · ")
+        : "없음 (전체 조회 전용 · 자동 변경 차단)";
+
       setPanelStatPillMeta(
         "scope", 0,
         `${subCount}개`,
-        "도메인: governance · PostgreSQL 실측 스코프",
-        `항목|등록 구독;현재 값|${subCount}개;관측 엔트리|${monEntries.length}건;관측 스코프|${obsScopes.length}건`,
-        "PostgreSQL scope.effective 프로젝션 및 온톨로지 관측 스코프 실측 수입니다."
+        "관리 대상 범위 · 등록 구독 현황",
+        `등록 구독|${subCount}개;관측 정책 항목|${monEntries.length}건;관측 스코프|${obsScopes.length}개;주요 스코프|${scopeNamesTxt};최근 동기화|${scopeUpdatedTxt}`,
+        `현재 명시적 허용 목록으로 ${subCount}개 구독(${obsRgs.length}개 리소스 그룹)을 관측 중이며, 미등록 구독은 관측과 변경 모두에서 자동 제외됩니다.`,
+        null,
+        { href: "/governance/architecture", hrefLabel: "구독 시스템 구성도 보기", badge: subCount > 0 ? "관측 활성" : "미등록", tone: subCount > 0 ? "live" : "neutral" }
       );
       setPanelStatPillMeta(
         "scope", 1,
         `${obsRgs.length}개`,
-        "도메인: governance · Monitoring 축 실측",
-        `항목|관측 허용 그룹;현재 값|${obsRgs.length}개;기준 시각|${payload.updated_at ? hTimestamp(payload.updated_at) : "PostgreSQL 실DB"}`,
-        "읽기 전용 관측(Monitoring) 축에서 실측된 리소스 그룹 수입니다."
+        "관리 대상 범위 · 관측 허용 축",
+        `관측 허용 그룹|${obsRgs.length}개;관측 리소스 합계|${totalRgRes > 0 ? `${totalRgRes.toLocaleString("ko-KR")}개` : "집계 중"};주요 리소스 그룹|${topRgTxt};권한 수준|읽기 전용 수집 (변경 불가);기준 시각|${scopeUpdatedTxt}`,
+        `읽기 전용 관측 축에서 ${obsRgs.length}개 리소스 그룹을 수집 중입니다. 관측 허용은 진단·보안 점검만 가능하며 변경 권한을 포함하지 않습니다.`,
+        null,
+        { href: "/governance/ontology", hrefLabel: "온톨로지 리소스 탐색", badge: "읽기 전용", tone: "live" }
       );
       setPanelStatPillMeta(
         "scope", 2,
         `${actEntries.length}개`,
-        "도메인: governance · Action 축 실측",
-        `항목|조치 허용 그룹;현재 값|${actEntries.length}개;원칙|명시적 승인 필수`,
-        "조치(Action) 축에 등록된 허용 범위 수입니다."
+        "관리 대상 범위 · 조치 허용 축",
+        `조치 허용 범위|${actEntries.length}개;허용 대상|${actTargetsTxt};필수 승인 조건|담당자 명시 승인 + 7대 안전장치;등록 구독|${subCount}개`,
+        actEntries.length > 0
+          ? `조건부 조치 허용 범위 ${actEntries.length}건이 등록되어 있으며, 실제 변경은 사전 검증(Dry-Run)과 담당자 승인 완료 후에만 실행됩니다.`
+          : "현재 조치 허용 범위가 비어 있어 모든 구독이 조회 전용으로 보호됩니다. 변경 작업이 필요하면 범위 초안을 작성해 승인 후 등록하세요.",
+        null,
+        { href: "/operations/hil-queue", hrefLabel: "승인 대기열 열기", badge: actEntries.length > 0 ? "승인 필수" : "조회 전용", tone: actEntries.length > 0 ? "human" : "live" }
       );
       setPanelStatPillMeta(
         "scope", 3,
         "미측정",
-        "도메인: governance · 별도 차단 이벤트 집계 미수집",
-        "항목|범위 이탈 시도;현재 값|미측정;규칙|미수집 시 0 대체 금지",
-        "범위 이탈 차단 시도 카운터는 현재 별도 프로젝션으로 수집되지 않아 0으로 대체하지 않고 미측정으로 표시합니다."
+        "관리 대상 범위 · 경계 보호 현황",
+        `범위 이탈 시도|미측정 (별도 집계 수집 대기);정책 펜스 상태|활성 (허용 범위 외 변경 차단);관측 허용 그룹|${obsRgs.length}개;조치 허용 그룹|${actEntries.length}개`,
+        "범위 이탈 차단 카운터는 별도 집계 연결 전까지 미측정으로 표시합니다. 허용 목록 밖 리소스에 대한 변경 요청은 실행 전 정책 펜스에서 차단됩니다.",
+        null,
+        { href: "/governance/change-policies", hrefLabel: "변경 승인 정책 보기", badge: "경계 보호", tone: "neutral" }
       );
+      const sideMon = document.getElementById("scopeSideMonSummary");
+      if (sideMon) sideMon.textContent = `구독 ${subCount}개 · 리소스 그룹 ${obsRgs.length}개`;
+      const sideAct = document.getElementById("scopeSideActSummary");
+      if (sideAct) sideAct.textContent = actEntries.length > 0 ? `조건부 허용 ${actEntries.length}건 (승인 필수)` : "조회 전용 (자동 조치 차단)";
       const scopeBadge = document.getElementById("scopePolicyBadge");
       if (scopeBadge) {
         clearEl(scopeBadge);
@@ -678,7 +701,7 @@
             const scopeSlice = filteredRgs.slice(0, window.__govScopeLimit);
             const frag = document.createDocumentFragment();
             scopeSlice.forEach((rg) => {
-              const rgName = rg.resource_group || "—";
+              const rgName = rg.resource_group || "-";
               const scopeKey = `scope:${rgName}`;
               const tr = mkEl("tr", {
                 className: "gov-rule-row",
@@ -691,7 +714,7 @@
               const rgSpan = mkEl("span");
               govHighlightInto(rgSpan, `${rgName}`, qVal);
               wrap.appendChild(rgSpan);
-              if (typeof mkGovCopyChip === "function" && rgName && rgName !== "—") {
+              if (typeof mkGovCopyChip === "function" && rgName && rgName !== "-") {
                 wrap.appendChild(mkGovCopyChip(rgName, "복사"));
               }
               if (typeof mkGovRelTime === "function" && (rg.updated_at || rg.last_observed_at)) {
@@ -748,7 +771,7 @@
           } else if (monEntries.length > 0) {
           const frag = document.createDocumentFragment();
           monEntries.forEach((m) => {
-            const addr = m.subscription || m.address || "—";
+            const addr = m.subscription || m.address || "-";
             const tr = mkEl("tr", {
               className: "gov-rule-row",
               tabindex: "0",
@@ -1010,14 +1033,8 @@
       setField("[data-ginsp-type]", rtypeKo);
       setField("[data-ginsp-status]", `${loc} · ${hMode(node.status || "observed")}`);
       setField("[data-ginsp-lineage]", `${rg} · 검증 연결 ${connected.length}건`);
-      setField("[data-ginsp-note]", `${dname}(${rtypeKo})은 '${rg}' 영역에 위치하며 현재 ${connected.length}개의 리소스와 연결되어 있습니다.`);
       const archNoteCard = (inspScope.querySelector("[data-ginsp-note]") || panel.querySelector("[data-ginsp-note]"))?.closest(".insp-card");
-      renderInspectorTechDetails(archNoteCard, [
-        ["온톨로지 ID", node.id],
-        ["원본 리소스 유형", rtype],
-        ["컨테이너 ID", node.container_id || rg],
-        ["리비전", `Rev #${node.revision ?? 1}`]
-      ], "archTechDetails");
+      renderInspectorTechDetails(archNoteCard, [["원본 리소스 ID", node.id]], "archTechDetails");
       const archAskBtn = inspScope.querySelector("#archAskChatBtn") || document.getElementById("archAskChatBtn");
       if (archAskBtn) {
         if (archAskBtn.__archAskHandler) archAskBtn.removeEventListener("click", archAskBtn.__archAskHandler);
@@ -1040,7 +1057,7 @@
       }
       if (opts && opts.openInspector && archAside) {
         if (typeof window.fdaiOpenInlineInspector === "function") {
-          window.fdaiOpenInlineInspector(archAside, opts.triggerEl || null);
+          window.fdaiOpenInlineInspector(archAside, opts.triggerEl || null, { userGesture: true });
         } else {
           const inspTrigger = panel.querySelector("[data-float-open-inspector]");
           if (inspTrigger && !archAside.classList.contains("is-float-open")) {
@@ -1056,7 +1073,25 @@
       if (edgeListEl) {
         clearEl(edgeListEl);
         if (connected.length > 0) {
-          connected.slice(0, 12).forEach((e) => {
+          const centerIsSub = typeof isSubscriptionCenter === "function" && isSubscriptionCenter(node);
+          const prioritizedConnected = connected.slice().sort((a, b) => {
+            const aOtherId = a.source === node.id ? a.target : a.source;
+            const bOtherId = b.source === node.id ? b.target : b.source;
+            const aOther = archNodesById.get(aOtherId);
+            const bOther = archNodesById.get(bOtherId);
+            const aRt = aOther ? (aOther.resource_type || aOther.object_type || "") : "";
+            const bRt = bOther ? (bOther.resource_type || bOther.object_type || "") : "";
+            const aP = typeof workloadHubPriority === "function" ? workloadHubPriority(aRt, node) : 2;
+            const bP = typeof workloadHubPriority === "function" ? workloadHubPriority(bRt, node) : 2;
+            if (aP !== bP) return aP - bP;
+            const aL = typeof ontologyLinkPriority === "function" ? ontologyLinkPriority(a.link_type, centerIsSub) : 5;
+            const bL = typeof ontologyLinkPriority === "function" ? ontologyLinkPriority(b.link_type, centerIsSub) : 5;
+            if (aL !== bL) return aL - bL;
+            const aNm = String(aOther?.display_name || aOther?.name || shortRefName(aOtherId)).toLowerCase();
+            const bNm = String(bOther?.display_name || bOther?.name || shortRefName(bOtherId)).toLowerCase();
+            return aNm.localeCompare(bNm);
+          });
+          prioritizedConnected.slice(0, 12).forEach((e) => {
             const isOut = e.source === node.id;
             const otherId = isOut ? e.target : e.source;
             const other = archNodesById.get(otherId);
@@ -1146,9 +1181,9 @@
             "data-gnode-lineage": n.resource_group || n.subscription || "-",
             "data-gnode-note": `${dname} · ${rtypeKo}`
           });
-          const left = mkEl("span", { className: "tree-node-label-wrap" });
+          const left = mkEl("span", { className: "tree-node-label-wrap", title: dname });
           left.appendChild(mkEl("img", { src: archIco, width: "18", height: "18", alt: "" }));
-          left.appendChild(mkEl("span", null, dname));
+          left.appendChild(mkEl("span", { title: dname, "data-ut-tip": `${dname} · ${rtypeKo}` }, dname));
           btn.appendChild(left);
           btn.appendChild(mkEl("span", { className: "cs-dot", style: "background:var(--sig-live)" }));
           frag.appendChild(btn);
@@ -1209,7 +1244,7 @@
 
       if (!nodes.length) {
         svg.setAttribute("viewBox", "0 0 1180 280");
-        svg.appendChild(mkSvgEl("text", { x: "590", y: "140", "text-anchor": "middle", "font-size": "13", fill: "var(--cs-text-soft)" }, "선택된 스코프에 관측된 리소스가 없습니다 (0 대체 금지)"));
+        svg.appendChild(mkSvgEl("text", { x: "590", y: "140", "text-anchor": "middle", "font-size": "13", fill: "var(--cs-text-soft)" }, "선택된 스코프에 관측된 리소스가 없습니다."));
         return;
       }
 
@@ -1327,7 +1362,7 @@
               "data-gnode-name": dname,
               "data-gnode-type": rtypeKo,
               "data-gnode-status": `${loc} · ${hMode(n.status || "observed")}`,
-              "data-gnode-lineage": n.resource_group || n.subscription || "—",
+              "data-gnode-lineage": n.resource_group || n.subscription || "-",
               "data-gnode-note": `${dname} · ${rtypeKo}`,
               style: "cursor:pointer"
             });

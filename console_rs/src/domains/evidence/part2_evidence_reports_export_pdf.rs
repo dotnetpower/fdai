@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) async fn api_evidence_reports_export_pdf(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -83,7 +82,8 @@ pub(super) async fn api_evidence_reports_export_pdf(
                 }),
             );
         }
-        enrich_operational_rules_from_upstream(&state, extract_auth(&headers), &mut live_payload).await;
+        enrich_operational_rules_from_upstream(&state, extract_auth(&headers), &mut live_payload)
+            .await;
         live_payload
     };
 
@@ -123,13 +123,10 @@ pub(super) async fn api_evidence_reports_export_pdf(
     let pdf_result = pdf_cache
         .get_or_try_load(cache_key, false, || async {
             let sem = PDF_COMPILE_SEM.get_or_init(|| tokio::sync::Semaphore::new(3));
-            let _permit = tokio::time::timeout(
-                std::time::Duration::from_secs(10),
-                sem.acquire(),
-            )
-            .await
-            .map_err(|_| String::from("vector_pdf_busy_timeout"))?
-            .map_err(|_| String::from("vector_pdf_semaphore_closed"))?;
+            let _permit = tokio::time::timeout(std::time::Duration::from_secs(10), sem.acquire())
+                .await
+                .map_err(|_| String::from("vector_pdf_busy_timeout"))?
+                .map_err(|_| String::from("vector_pdf_semaphore_closed"))?;
 
             let composed = wef_vector_pdf::compose_wef_report_typst(
                 &payload,
@@ -195,11 +192,26 @@ pub(super) async fn api_evidence_reports_export_pdf(
     let raw_id = report_id
         .as_deref()
         .filter(|s| !s.trim().is_empty())
-        .or_else(|| payload.get("report_id").and_then(Value::as_str).filter(|s| !s.is_empty()))
-        .unwrap_or(if is_sample { "weekly-operations-2026-w48" } else { "executive-brief-live" });
+        .or_else(|| {
+            payload
+                .get("report_id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or(if is_sample {
+            "weekly-operations-2026-w48"
+        } else {
+            "executive-brief-live"
+        });
     let safe_id_raw: String = raw_id
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                c
+            } else {
+                '-'
+            }
+        })
         .take(48)
         .collect();
     let safe_id_trimmed = safe_id_raw.trim_matches(|c| c == '.' || c == '-');
@@ -375,15 +387,21 @@ pub(super) fn normalize_upstream_audit_payload(payload: &mut Value) {
 }
 
 pub(super) fn normalize_timestamp_aliases(obj: &mut serde_json::Map<String, Value>) {
-    let ts = ["recorded_at", "timestamp", "occurred_at", "created_at", "event_time"]
-        .iter()
-        .find_map(|k| {
-            obj.get(*k)
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToOwned::to_owned)
-        });
+    let ts = [
+        "recorded_at",
+        "timestamp",
+        "occurred_at",
+        "created_at",
+        "event_time",
+    ]
+    .iter()
+    .find_map(|k| {
+        obj.get(*k)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+    });
     if let Some(ts_val) = ts {
         for alias in ["recorded_at", "timestamp", "created_at"] {
             let missing = obj
@@ -447,10 +465,7 @@ pub(super) fn source_status_json(endpoint: &str, up: &UpstreamOutcome) -> Value 
 }
 
 pub(super) fn extract_audit_integrity(payload: &Value) -> Value {
-    if let Some(integrity) = payload
-        .get("audit_integrity")
-        .filter(|v| v.is_object())
-    {
+    if let Some(integrity) = payload.get("audit_integrity").filter(|v| v.is_object()) {
         return integrity.clone();
     }
     if let Some(integrity) = payload
@@ -540,7 +555,10 @@ pub(super) fn upstream_unavailable_reason(up: &UpstreamOutcome) -> String {
     }
 }
 
-pub(super) fn resolve_fallback_reason(primary: &UpstreamOutcome, secondary: &UpstreamOutcome) -> String {
+pub(super) fn resolve_fallback_reason(
+    primary: &UpstreamOutcome,
+    secondary: &UpstreamOutcome,
+) -> String {
     if matches!(primary.status, 401 | 403) {
         return upstream_unavailable_reason(primary);
     }
@@ -671,7 +689,10 @@ pub(super) fn validate_enum_param(
     Ok(())
 }
 
-pub(super) fn validate_search_query(pairs: &[(String, String)], key: &str) -> Result<(), ValidationError> {
+pub(super) fn validate_search_query(
+    pairs: &[(String, String)],
+    key: &str,
+) -> Result<(), ValidationError> {
     if let Some(raw) = find_query(pairs, key) {
         if raw.len() > MAX_SEARCH_QUERY_BYTES {
             return Err(ValidationError::new(

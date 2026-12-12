@@ -328,6 +328,51 @@ done"#;
                 "ANOMALY [POSTGRES_AUTH_OR_PRIVILEGE_DENIED] Pod/{pname} container={cname} kind={err_kind} detail='{detail}' — PRIMARY ROOT CAUSE: unregistered/revoked PostgreSQL role or table privileges on Pod/{pname}!"
             ));
         }
+        // Check PostgreSQL statement_timeout (global, database-level, or role-level) <= 650ms
+        let st_sh = "for pair in \"postgres:${POSTGRES_POSTGRES_PASSWORD:-}:postgres\" \"postgres::postgres\" \"${POSTGRES_USER:-}:${POSTGRES_PASSWORD:-}:${POSTGRES_DB:-postgres}\"; do \
+            u=${pair%%:*}; rem=${pair#*:}; p=${rem%%:*}; d=${rem#*:}; [ -n \"$u\" ] || continue; [ -n \"$d\" ] || d=postgres; \
+            SQL=\"SELECT 'SHOW|' || current_setting('statement_timeout') UNION ALL SELECT 'DBROLE|' || COALESCE(datname,'*') || '|' || COALESCE(rolname,'*') || '|' || unnest(setconfig) FROM pg_db_role_setting s LEFT JOIN pg_database db ON db.oid=s.setdatabase LEFT JOIN pg_roles r ON r.oid=s.setrole;\"; \
+            if [ -n \"$p\" ]; then OUT=$(PGPASSWORD=\"$p\" psql -U \"$u\" -d \"$d\" -t -A -c \"$SQL\" 2>/dev/null) && { printf '%s\\n' \"$OUT\"; exit 0; }; \
+            else OUT=$(psql -U \"$u\" -d \"$d\" -t -A -c \"$SQL\" 2>/dev/null) && { printf '%s\\n' \"$OUT\"; exit 0; }; fi; done; exit 1";
+        let (sok, st_out) = run_kubectl_stdout(
+            kubeconfig,
+            "8",
+            &["exec", pname, "-n", ns, "-c", &cname, "--", "sh", "-c", st_sh],
+        );
+        if sok || !st_out.is_empty() {
+            for line in st_out.lines() {
+                let low = line.trim().to_ascii_lowercase();
+                let val_opt = if let Some(v) = low.strip_prefix("show|") {
+                    Some((String::from("*"), String::from("*"), v.trim().to_string()))
+                } else if let Some(rest) = low.strip_prefix("dbrole|") {
+                    let parts: Vec<&str> = rest.splitn(3, '|').collect();
+                    if parts.len() == 3 {
+                        parts[2]
+                            .strip_prefix("statement_timeout=")
+                            .map(|v| (parts[0].to_string(), parts[1].to_string(), v.trim().to_string()))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some((db_n, role_n, raw_v)) = val_opt {
+                    let ms = if let Some(n) = raw_v.strip_suffix("ms") {
+                        n.trim().parse::<u64>().ok()
+                    } else if raw_v == "0" {
+                        Some(0)
+                    } else {
+                        None
+                    };
+                    if let Some(m) = ms.filter(|&v| v > 0 && v <= 650) {
+                        findings.push(format!(
+                            "ANOMALY [POSTGRES_STATEMENT_TIMEOUT_TOO_LOW] PRIMARY ROOT CAUSE: Pod/{pname} container={cname} sets overly aggressive PostgreSQL statement_timeout={m}ms (db={db_n}, role={role_n}), cancelling healthy application checkout/write queries! Reset statement_timeout to 0/default via ALTER SYSTEM/DATABASE/ROLE RESET statement_timeout and SELECT pg_reload_conf()!"
+                        ));
+                        break;
+                    }
+                }
+            }
+        }
     }
     findings
 }
@@ -490,9 +535,9 @@ pub fn run_step0_postgres_t0_healers(
         let term_sh = format!(
             "for pair in \"postgres:${{POSTGRES_POSTGRES_PASSWORD:-}}:postgres\" \"postgres::postgres\" \"${{POSTGRES_USER:-}}:${{POSTGRES_PASSWORD:-}}:${{POSTGRES_DB:-postgres}}\"; do \
              u=${{pair%%:*}}; rem=${{pair#*:}}; p=${{rem%%:*}}; d=${{rem#*:}}; [ -n \"$u\" ] || continue; [ -n \"$d\" ] || d=postgres; \
-             SQL=\"SELECT pg_terminate_backend({pid}); ALTER SYSTEM SET idle_in_transaction_session_timeout = '5s'; SELECT pg_reload_conf();\"; \
-             if [ -n \"$p\" ]; then OUT=$(PGPASSWORD=\"$p\" psql -U \"$u\" -d \"$d\" -t -A -c \"$SQL\" 2>/dev/null) && {{ printf '%s\\n' \"$OUT\"; exit 0; }}; \
-             else OUT=$(psql -U \"$u\" -d \"$d\" -t -A -c \"$SQL\" 2>/dev/null) && {{ printf '%s\\n' \"$OUT\"; exit 0; }}; fi; done; exit 1"
+             TERM_SQL=\"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE (pid = {pid} OR state = 'idle in transaction') AND pid <> pg_backend_pid();\"; \
+             if [ -n \"$p\" ]; then OUT=$(PGPASSWORD=\"$p\" psql -U \"$u\" -d \"$d\" -t -A -c \"$TERM_SQL\" 2>/dev/null) && {{ PGPASSWORD=\"$p\" psql -U \"$u\" -d \"$d\" -t -A -c \"ALTER SYSTEM SET idle_in_transaction_session_timeout = '5s';\" -c \"SELECT pg_reload_conf();\" >/dev/null 2>&1 || true; printf '%s\\n' \"$OUT\"; exit 0; }}; \
+             else OUT=$(psql -U \"$u\" -d \"$d\" -t -A -c \"$TERM_SQL\" 2>/dev/null) && {{ psql -U \"$u\" -d \"$d\" -t -A -c \"ALTER SYSTEM SET idle_in_transaction_session_timeout = '5s';\" -c \"SELECT pg_reload_conf();\" >/dev/null 2>&1 || true; printf '%s\\n' \"$OUT\"; exit 0; }}; fi; done; exit 1"
         );
         let mut args = vec!["exec", &pg_pod, "-n", ns];
         if let Some(ref cname) = c_opt {
@@ -505,6 +550,48 @@ pub fn run_step0_postgres_t0_healers(
         log.push_str(&format!(
             "- Step0 POSTGRES_TERMINATE_IDLE_TX({pg_pod}, pid={pid}) => ok={ok} {preview}\n"
         ));
+    }
+
+    // 1b. Reset overly low PostgreSQL `statement_timeout` (system, database, and role overrides)
+    let mut reset_st_pods = BTreeSet::new();
+    for item in evidence {
+        for line in item.lines() {
+            if !line.contains("POSTGRES_STATEMENT_TIMEOUT_TOO_LOW") {
+                continue;
+            }
+            let Some(ppos) = line.find("Pod/") else { continue };
+            let pg_pod = line[ppos + 4..].split([' ', '\t', ',', ')']).next().unwrap_or("").trim();
+            if !is_safe_k8s_resource_name(pg_pod) || !reset_st_pods.insert(pg_pod.to_string()) {
+                continue;
+            }
+            let c_opt = line
+                .find("container=")
+                .and_then(|p| line[p + 10..].split([' ', '\t', ',', ')']).next())
+                .filter(|c| is_safe_k8s_resource_name(c))
+                .map(String::from);
+            count += 1;
+            let reset_sh = "for pair in \"postgres:${POSTGRES_POSTGRES_PASSWORD:-}:postgres\" \"postgres::postgres\" \"${POSTGRES_USER:-}:${POSTGRES_PASSWORD:-}:${POSTGRES_DB:-postgres}\"; do \
+                u=${pair%%:*}; rem=${pair#*:}; p=${rem%%:*}; d=${rem#*:}; [ -n \"$u\" ] || continue; [ -n \"$d\" ] || d=postgres; \
+                run_sql() { if [ -n \"$p\" ]; then PGPASSWORD=\"$p\" psql -U \"$u\" -d \"$d\" -t -A -c \"$1\" 2>/dev/null; else psql -U \"$u\" -d \"$d\" -t -A -c \"$1\" 2>/dev/null; fi; }; \
+                if run_sql \"SELECT 1\" >/dev/null; then \
+                  run_sql \"ALTER SYSTEM RESET statement_timeout;\" >/dev/null || true; \
+                  for dbn in $(run_sql \"SELECT datname FROM pg_database WHERE datistemplate = false;\"); do run_sql \"ALTER DATABASE \\\"$dbn\\\" RESET statement_timeout;\" >/dev/null || true; done; \
+                  for rln in $(run_sql \"SELECT rolname FROM pg_roles WHERE rolcanlogin = true;\"); do run_sql \"ALTER ROLE \\\"$rln\\\" RESET statement_timeout;\" >/dev/null || true; done; \
+                  run_sql \"SELECT pg_reload_conf();\" >/dev/null || true; \
+                  echo RESET_OK; exit 0; \
+                fi; done; exit 1";
+            let mut args = vec!["exec", pg_pod, "-n", ns];
+            if let Some(ref cname) = c_opt {
+                args.push("-c");
+                args.push(cname);
+            }
+            args.extend(["--", "sh", "-c", reset_sh]);
+            let (ok, out) = run_kubectl_stdout(kubeconfig, "20", &args);
+            log.push_str(&format!(
+                "- Step0 POSTGRES_STATEMENT_TIMEOUT_RESET({pg_pod}) => ok={ok} {}\n",
+                out.trim()
+            ));
+        }
     }
 
     // 2. Restore missing PostgreSQL role / revoked schema & table privileges from namespace manifests

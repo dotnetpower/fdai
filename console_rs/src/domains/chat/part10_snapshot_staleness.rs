@@ -61,7 +61,11 @@ pub(super) fn parse_iso_utc_to_unix_secs(iso: &str) -> Option<i64> {
             return None;
         }
         let mag = oh * 3_600 + om * 60;
-        if sign == '+' { mag } else { -mag }
+        if sign == '+' {
+            mag
+        } else {
+            -mag
+        }
     } else {
         0
     };
@@ -92,11 +96,18 @@ pub(super) fn compute_snapshot_age_and_status(
 
 /// Format compact `(age_label, freshness_status)` for `Observation Freshness:` evidence lines.
 #[must_use]
-pub(super) fn format_freshness_age_fields(newest_iso: &str, fallback_iso: &str) -> (String, &'static str) {
+pub(super) fn format_freshness_age_fields(
+    newest_iso: &str,
+    fallback_iso: &str,
+) -> (String, &'static str) {
     let now_s = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0_i64, |d| d.as_secs() as i64);
-    let target = if !newest_iso.is_empty() { newest_iso } else { fallback_iso };
+    let target = if !newest_iso.is_empty() {
+        newest_iso
+    } else {
+        fallback_iso
+    };
     match compute_snapshot_age_and_status(target, now_s) {
         Some((mins, st)) => (format!("{mins}m"), st),
         None => (String::from("unknown"), "unknown"),
@@ -144,7 +155,8 @@ pub(super) fn append_stale_snapshot_banner_if_needed(
     fallback_iso: &str,
     english: bool,
 ) {
-    if body.contains("지연된 온톨로지 스냅샷") || body.contains("stale ontology snapshot") {
+    if body.contains("지연된 온톨로지 스냅샷") || body.contains("stale ontology snapshot")
+    {
         return;
     }
     let now_s = std::time::SystemTime::now()
@@ -163,11 +175,11 @@ pub(super) fn append_stale_snapshot_banner_if_needed(
     }
     if english {
         body.push_str(&format!(
-            "\n\n> Note: This summary uses a stale ontology snapshot (~{age_mins} minutes old); trigger an inventory sync to confirm live state."
+            "\n\n> Note: This summary uses a stale ontology snapshot (~{age_mins} minutes old); check live sync status in [Scope & Sync](/governance/scope)."
         ));
     } else {
         body.push_str(&format!(
-            "\n\n> 안내: 이 요약은 지연된 온톨로지 스냅샷(약 {age_mins}분 전 관측)을 기준으로 작성되어 실시간 상태와 차이가 있을 수 있으며, 최신 확인을 위해 인벤토리 동기화를 권고합니다."
+            "\n\n> 안내: 이 요약은 지연된 온톨로지 스냅샷(약 {age_mins}분 전 관측)을 기준으로 작성되어 실시간 상태와 차이가 있을 수 있으며, 최신 확인을 위해 [인벤토리 · 동기화](/governance/scope)에서 실시간 동기화 상태를 확인하세요."
         ));
     }
 }
@@ -187,8 +199,10 @@ pub(super) fn append_strong_rag_evidence_if_needed(
     let strong: Vec<&crate::repos::chat::ChatKnowledgeDocRow> = rag_docs
         .iter()
         .filter(|d| {
-            matches!(d.source_table.as_str(), "knowledge_chunk" | "document_version")
-                && d.score >= 12
+            matches!(
+                d.source_table.as_str(),
+                "knowledge_chunk" | "document_version"
+            ) && d.score >= 12
         })
         .take(2)
         .collect();

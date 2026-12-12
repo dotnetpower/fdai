@@ -88,7 +88,10 @@ pub(super) fn sha256_hex_bytes(data: &[u8]) -> String {
     out
 }
 
-pub(super) fn decode_base64_bounded(input: &str, max_bytes: usize) -> Result<Vec<u8>, &'static str> {
+pub(super) fn decode_base64_bounded(
+    input: &str,
+    max_bytes: usize,
+) -> Result<Vec<u8>, &'static str> {
     let trimmed = input
         .split_once(";base64,")
         .map_or(input, |(_, rhs)| rhs)
@@ -308,7 +311,9 @@ pub(super) fn inflate_raw_bounded(data: &[u8], max_out: usize) -> Result<Vec<u8>
                     if sym < 16 {
                         all_lens.push(sym as u8);
                     } else if sym == 16 {
-                        let prev = *all_lens.last().ok_or("Missing previous symbol for Huffman repeat")?;
+                        let prev = *all_lens
+                            .last()
+                            .ok_or("Missing previous symbol for Huffman repeat")?;
                         let rep = br.read_bits(2)? as usize + 3;
                         for _ in 0..rep {
                             all_lens.push(prev);
@@ -349,8 +354,7 @@ pub(super) fn inflate_raw_bounded(data: &[u8], max_out: usize) -> Result<Vec<u8>
                     if li >= LEN_BASE.len() {
                         return Err("DEFLATE length symbol out of bounds.");
                     }
-                    let length =
-                        usize::from(LEN_BASE[li]) + br.read_bits(LEN_EXTRA[li])? as usize;
+                    let length = usize::from(LEN_BASE[li]) + br.read_bits(LEN_EXTRA[li])? as usize;
                     let dsym = dist_tbl.decode(&mut br)? as usize;
                     if dsym >= DIST_BASE.len() {
                         return Err("DEFLATE distance symbol out of bounds.");
@@ -394,7 +398,9 @@ pub(super) fn is_safe_zip_entry_path(name: &str) -> bool {
     !name.split(['/', '\\']).any(|seg| seg == "..")
 }
 
-pub(super) fn read_zip_entries_bounded(raw: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, &'static str> {
+pub(super) fn read_zip_entries_bounded(
+    raw: &[u8],
+) -> Result<BTreeMap<String, Vec<u8>>, &'static str> {
     if raw.len() < 22 {
         return Err("Not a valid ZIP (OOXML) archive.");
     }
@@ -439,21 +445,15 @@ pub(super) fn read_zip_entries_bounded(raw: &[u8]) -> Result<BTreeMap<String, Ve
             return Err("Security scan blocked: encrypted ZIP/OOXML archives cannot be uploaded.");
         }
         let method = u16::from_le_bytes([raw[pos + 10], raw[pos + 11]]);
-        let comp_size = u32::from_le_bytes([
-            raw[pos + 20],
-            raw[pos + 21],
-            raw[pos + 22],
-            raw[pos + 23],
-        ]) as usize;
+        let comp_size =
+            u32::from_le_bytes([raw[pos + 20], raw[pos + 21], raw[pos + 22], raw[pos + 23]])
+                as usize;
         let name_len = usize::from(u16::from_le_bytes([raw[pos + 28], raw[pos + 29]]));
         let extra_len = usize::from(u16::from_le_bytes([raw[pos + 30], raw[pos + 31]]));
         let comment_len = usize::from(u16::from_le_bytes([raw[pos + 32], raw[pos + 33]]));
-        let local_off = u32::from_le_bytes([
-            raw[pos + 42],
-            raw[pos + 43],
-            raw[pos + 44],
-            raw[pos + 45],
-        ]) as usize;
+        let local_off =
+            u32::from_le_bytes([raw[pos + 42], raw[pos + 43], raw[pos + 44], raw[pos + 45]])
+                as usize;
         let Some(name_end) = hdr_end.checked_add(name_len) else {
             return Err("ZIP filename offset overflow detected.");
         };
@@ -461,7 +461,10 @@ pub(super) fn read_zip_entries_bounded(raw: &[u8]) -> Result<BTreeMap<String, Ve
             break;
         }
         let name = String::from_utf8_lossy(&raw[hdr_end..name_end]).to_string();
-        let Some(next_pos) = name_end.checked_add(extra_len).and_then(|v| v.checked_add(comment_len)) else {
+        let Some(next_pos) = name_end
+            .checked_add(extra_len)
+            .and_then(|v| v.checked_add(comment_len))
+        else {
             return Err("ZIP central directory offset overflow detected.");
         };
         pos = next_pos;
@@ -470,7 +473,10 @@ pub(super) fn read_zip_entries_bounded(raw: &[u8]) -> Result<BTreeMap<String, Ve
             return Err("Security scan blocked: ZIP path traversal (Zip-Slip) or invalid entry path detected.");
         }
         let low_name = name.to_ascii_lowercase();
-        if low_name.contains("vbaproject.bin") || low_name.ends_with("/vbaproject.bin") || name.contains("vbaProject.bin") {
+        if low_name.contains("vbaproject.bin")
+            || low_name.ends_with("/vbaproject.bin")
+            || name.contains("vbaProject.bin")
+        {
             return Err("Security scan blocked: macro-enabled documents (vbaProject.bin) cannot be uploaded.");
         }
 
@@ -489,8 +495,14 @@ pub(super) fn read_zip_entries_bounded(raw: &[u8]) -> Result<BTreeMap<String, Ve
         {
             continue;
         }
-        let l_name_len = usize::from(u16::from_le_bytes([raw[local_off + 26], raw[local_off + 27]]));
-        let l_extra_len = usize::from(u16::from_le_bytes([raw[local_off + 28], raw[local_off + 29]]));
+        let l_name_len = usize::from(u16::from_le_bytes([
+            raw[local_off + 26],
+            raw[local_off + 27],
+        ]));
+        let l_extra_len = usize::from(u16::from_le_bytes([
+            raw[local_off + 28],
+            raw[local_off + 29],
+        ]));
         let Some(data_start) = local_hdr_end
             .checked_add(l_name_len)
             .and_then(|v| v.checked_add(l_extra_len))
@@ -506,7 +518,10 @@ pub(super) fn read_zip_entries_bounded(raw: &[u8]) -> Result<BTreeMap<String, Ve
         let slice = &raw[data_start..data_end];
         let remaining = MAX_UNZIP_TOTAL_BYTES.saturating_sub(total_unpacked);
         let max_by_ratio = if method == 8 {
-            comp_size.max(1).saturating_mul(MAX_ZIP_EXPANSION_RATIO).max(65_536)
+            comp_size
+                .max(1)
+                .saturating_mul(MAX_ZIP_EXPANSION_RATIO)
+                .max(65_536)
         } else {
             remaining
         };
@@ -521,10 +536,16 @@ pub(super) fn read_zip_entries_bounded(raw: &[u8]) -> Result<BTreeMap<String, Ve
             8 => inflate_raw_bounded(slice, entry_cap)?,
             _ => continue,
         };
-        if unpacked.windows(8).any(|w| w.eq_ignore_ascii_case(b"<!ENTITY"))
-            || unpacked.windows(9).any(|w| w.eq_ignore_ascii_case(b"<!DOCTYPE"))
+        if unpacked
+            .windows(8)
+            .any(|w| w.eq_ignore_ascii_case(b"<!ENTITY"))
+            || unpacked
+                .windows(9)
+                .any(|w| w.eq_ignore_ascii_case(b"<!DOCTYPE"))
         {
-            return Err("Security scan blocked: XML external entity (<!DOCTYPE/<!ENTITY) detected.");
+            return Err(
+                "Security scan blocked: XML external entity (<!DOCTYPE/<!ENTITY) detected.",
+            );
         }
         total_unpacked = total_unpacked.saturating_add(unpacked.len());
         entries.insert(name, unpacked);
@@ -571,7 +592,9 @@ pub(super) fn extract_ooxml_slide_number(path: &str) -> usize {
     digits.parse::<usize>().unwrap_or(0)
 }
 
-pub(super) fn extract_pptx_content(raw: &[u8]) -> Result<(Option<String>, String, Vec<Value>), &'static str> {
+pub(super) fn extract_pptx_content(
+    raw: &[u8],
+) -> Result<(Option<String>, String, Vec<Value>), &'static str> {
     let entries = read_zip_entries_bounded(raw)?;
     let meta_title = entries.get("docProps/core.xml").and_then(|b| {
         let s = String::from_utf8_lossy(b);
@@ -582,7 +605,12 @@ pub(super) fn extract_pptx_content(raw: &[u8]) -> Result<(Option<String>, String
     let mut slides: Vec<(usize, String)> = entries
         .iter()
         .filter(|(k, _)| k.starts_with("ppt/slides/slide") && k.ends_with(".xml"))
-        .map(|(k, v)| (extract_ooxml_slide_number(k), String::from_utf8_lossy(v).to_string()))
+        .map(|(k, v)| {
+            (
+                extract_ooxml_slide_number(k),
+                String::from_utf8_lossy(v).to_string(),
+            )
+        })
         .collect();
     slides.sort_by_key(|(n, _)| *n);
 
@@ -636,7 +664,9 @@ pub(super) fn extract_pptx_content(raw: &[u8]) -> Result<(Option<String>, String
     Ok((meta_title, md_lines.join("\n").trim().to_string(), blocks))
 }
 
-pub(super) fn extract_docx_content(raw: &[u8]) -> Result<(Option<String>, String, Vec<Value>), &'static str> {
+pub(super) fn extract_docx_content(
+    raw: &[u8],
+) -> Result<(Option<String>, String, Vec<Value>), &'static str> {
     let entries = read_zip_entries_bounded(raw)?;
     let meta_title = entries.get("docProps/core.xml").and_then(|b| {
         let s = String::from_utf8_lossy(b);
@@ -667,16 +697,24 @@ pub(super) fn extract_docx_content(raw: &[u8]) -> Result<(Option<String>, String
             let is_bullet = para_xml.contains("<w:numPr");
             if is_h1 {
                 md_lines.push(format!("# {line}"));
-                blocks.push(json!({ "id": format!("blk-docx-{idx}"), "type": "heading1", "text": line }));
+                blocks.push(
+                    json!({ "id": format!("blk-docx-{idx}"), "type": "heading1", "text": line }),
+                );
             } else if is_h2 {
                 md_lines.push(format!("## {line}"));
-                blocks.push(json!({ "id": format!("blk-docx-{idx}"), "type": "heading2", "text": line }));
+                blocks.push(
+                    json!({ "id": format!("blk-docx-{idx}"), "type": "heading2", "text": line }),
+                );
             } else if is_bullet {
                 md_lines.push(format!("- {line}"));
-                blocks.push(json!({ "id": format!("blk-docx-{idx}"), "type": "bullet", "text": line }));
+                blocks.push(
+                    json!({ "id": format!("blk-docx-{idx}"), "type": "bullet", "text": line }),
+                );
             } else {
                 md_lines.push(line.clone());
-                blocks.push(json!({ "id": format!("blk-docx-{idx}"), "type": "paragraph", "text": line }));
+                blocks.push(
+                    json!({ "id": format!("blk-docx-{idx}"), "type": "paragraph", "text": line }),
+                );
             }
         }
         rest = &after[p_end + 6..];
@@ -746,10 +784,40 @@ pub(super) fn is_pdf_stream_boundary(raw: &[u8], idx: usize) -> bool {
     before_ok && after_ok
 }
 
-pub(super) fn extract_pdf_content(raw: &[u8]) -> Result<(Option<String>, String, Vec<Value>), &'static str> {
+pub(super) fn extract_pdf_content(
+    raw: &[u8],
+) -> Result<(Option<String>, String, Vec<Value>), &'static str> {
     if !raw.starts_with(b"%PDF-") {
         return Err("Invalid PDF signature (%PDF-).");
     }
+    // Phase 4: Prefer Pure-Rust hybrid PDF native parser (ToUnicode/CMap + table Markdown recovery)
+    // with automatic isolated local OCR fallback for blank/scanned pages.
+    let hybrid_opts = fdai_http_runtime::hybrid_ocr::HybridExtractOptions {
+        include_preview: false,
+        max_pages: 30,
+        ..fdai_http_runtime::hybrid_ocr::HybridExtractOptions::default()
+    };
+    if let Ok(structured) = fdai_http_runtime::hybrid_ocr::run_hybrid_document_extract(
+        raw,
+        "application/pdf",
+        &hybrid_opts,
+    ) {
+        if structured.encrypted && structured.markdown.trim().is_empty() {
+            return Err(
+                "Encrypted PDF detected (/Encrypt); decrypt the PDF before operational ingestion.",
+            );
+        }
+        if !structured.markdown.trim().is_empty() {
+            let suggested_title = structured
+                .pages
+                .first()
+                .and_then(|p| p.blocks.iter().find(|b| b.kind == "heading"))
+                .map(|b| b.text.clone());
+            let blocks = markdown_to_blocks(&structured.markdown);
+            return Ok((suggested_title, structured.markdown, blocks));
+        }
+    }
+    // Legacy bounded raw stream scan fallback for malformed synthetic PDFs.
     let mut collected = Vec::new();
     let mut pos = 0usize;
     let mut total_inflated = 0usize;
@@ -866,7 +934,9 @@ pub(super) fn mask_sensitive_text(raw: &str) -> (String, usize) {
             if let Some(pos) = s.find(prefix) {
                 let tail = &s[pos..];
                 let tok_len = tail
-                    .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | ')' | ']'))
+                    .find(|c: char| {
+                        c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | ')' | ']')
+                    })
                     .unwrap_or(tail.len());
                 let tok = &tail[..tok_len];
                 let is_secret_token = if prefix == "eyJ" {
@@ -907,7 +977,9 @@ pub(super) fn scan_upload_security(raw: &[u8], ext: &str) -> Result<&'static str
             }
             if raw.windows(11).any(|w| w == b"/JavaScript")
                 || raw.windows(7).any(|w| w == b"/Launch")
-                || raw.windows(4).any(|w| w == b"/JS " || w == b"/JS(" || w == b"/JS<")
+                || raw
+                    .windows(4)
+                    .any(|w| w == b"/JS " || w == b"/JS(" || w == b"/JS<")
             {
                 return Err("Security scan blocked: active scripts (/JavaScript, /JS, /Launch) detected in PDF.");
             }
@@ -916,7 +988,10 @@ pub(super) fn scan_upload_security(raw: &[u8], ext: &str) -> Result<&'static str
             if !raw.starts_with(b"PK\x03\x04") {
                 return Err("File extension (.pptx/.docx) does not match OOXML (ZIP) signature.");
             }
-            if raw.windows(14).any(|w| w.eq_ignore_ascii_case(b"vbaProject.bin")) {
+            if raw
+                .windows(14)
+                .any(|w| w.eq_ignore_ascii_case(b"vbaProject.bin"))
+            {
                 return Err("Security scan blocked: macro-enabled documents (vbaProject.bin) cannot be uploaded.");
             }
         }
@@ -926,11 +1001,7 @@ pub(super) fn scan_upload_security(raw: &[u8], ext: &str) -> Result<&'static str
 }
 
 pub(super) fn normalize_document_stem(name: &str) -> String {
-    let base = name
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(name)
-        .trim();
+    let base = name.rsplit(['/', '\\']).next().unwrap_or(name).trim();
     let without_ext = match base.rsplit_once('.') {
         Some((stem, ext))
             if matches!(
@@ -950,7 +1021,9 @@ pub(super) fn normalize_document_stem(name: &str) -> String {
         .collect();
     // Strip trailing version/date/final markers (v1, v4, rev2, 20261129, final, 최종, draft)
     while let Some(last) = tokens.last() {
-        let is_ver = (last.starts_with('v') && last.len() <= 5 && last[1..].chars().all(|c| c.is_ascii_digit()))
+        let is_ver = (last.starts_with('v')
+            && last.len() <= 5
+            && last[1..].chars().all(|c| c.is_ascii_digit()))
             || (last.starts_with("rev") && last[3..].chars().all(|c| c.is_ascii_digit()))
             || (last.len() >= 6 && last.len() <= 8 && last.chars().all(|c| c.is_ascii_digit()))
             || matches!(
@@ -1005,12 +1078,18 @@ pub(super) fn markdown_to_blocks(md: &str) -> Vec<Value> {
         if t == "---" || t == "***" {
             blocks.push(json!({ "id": format!("blk-{idx}"), "type": "divider", "text": "" }));
         } else if let Some(h3) = t.strip_prefix("### ") {
-            blocks.push(json!({ "id": format!("blk-{idx}"), "type": "heading3", "text": h3.trim() }));
+            blocks
+                .push(json!({ "id": format!("blk-{idx}"), "type": "heading3", "text": h3.trim() }));
         } else if let Some(h2) = t.strip_prefix("## ") {
-            blocks.push(json!({ "id": format!("blk-{idx}"), "type": "heading2", "text": h2.trim() }));
+            blocks
+                .push(json!({ "id": format!("blk-{idx}"), "type": "heading2", "text": h2.trim() }));
         } else if let Some(h1) = t.strip_prefix("# ") {
-            blocks.push(json!({ "id": format!("blk-{idx}"), "type": "heading1", "text": h1.trim() }));
-        } else if let Some(todo) = t.strip_prefix("- [x] ").or_else(|| t.strip_prefix("- [X] ")) {
+            blocks
+                .push(json!({ "id": format!("blk-{idx}"), "type": "heading1", "text": h1.trim() }));
+        } else if let Some(todo) = t
+            .strip_prefix("- [x] ")
+            .or_else(|| t.strip_prefix("- [X] "))
+        {
             blocks.push(json!({ "id": format!("blk-{idx}"), "type": "todo", "checked": true, "text": todo.trim() }));
         } else if let Some(todo) = t.strip_prefix("- [ ] ") {
             blocks.push(json!({ "id": format!("blk-{idx}"), "type": "todo", "checked": false, "text": todo.trim() }));
@@ -1168,14 +1247,22 @@ pub(super) fn canonicalize_concept_id(raw: &str) -> String {
         .trim();
     let low = trimmed.to_ascii_lowercase();
     // Canonical cloud/SRE ontology concept aliases
-    if low.contains("aks") && (low.contains("cpu") || low.contains("포화") || low.contains("saturation")) {
+    if low.contains("aks")
+        && (low.contains("cpu") || low.contains("포화") || low.contains("saturation"))
+    {
         return "aks_cpu_saturation".to_string();
     }
-    if low.contains("node") && (low.contains("확장") || low.contains("scale")) || low.contains("hpa") {
+    if low.contains("node") && (low.contains("확장") || low.contains("scale"))
+        || low.contains("hpa")
+    {
         return "aks_node_autoscale".to_string();
     }
     if low.contains("pool") || low.contains("연결 풀") || low.contains("connection_pool") {
-        if low.contains("증설") || low.contains("확장") || low.contains("expand") || low.contains("adjust") {
+        if low.contains("증설")
+            || low.contains("확장")
+            || low.contains("expand")
+            || low.contains("adjust")
+        {
             return "pg_pool_expansion".to_string();
         }
         return "pg_pool_saturation".to_string();
@@ -1186,13 +1273,15 @@ pub(super) fn canonicalize_concept_id(raw: &str) -> String {
     if low.contains("p99") || low.contains("지연") || low.contains("latency") {
         return "api_p99_latency".to_string();
     }
-    if low.contains("5xx") || low.contains("장애") || low.contains("outage") || low.contains("중단") {
+    if low.contains("5xx") || low.contains("장애") || low.contains("outage") || low.contains("중단")
+    {
         return "service_outage_5xx".to_string();
     }
     if low.contains("waf") || low.contains("방화벽") || low.contains("firewall") {
         return "waf_network_guard".to_string();
     }
-    if low.contains("private link") || low.contains("private endpoint") || low.contains("비공개") {
+    if low.contains("private link") || low.contains("private endpoint") || low.contains("비공개")
+    {
         return "private_link_isolation".to_string();
     }
     if low.contains("key vault") || low.contains("키 볼트") || low.contains("purge") {
@@ -1237,7 +1326,11 @@ pub(super) fn canonicalize_concept_id(raw: &str) -> String {
 
 pub(super) fn classify_distilled_entity_kind(label: &str) -> &'static str {
     let low = label.to_ascii_lowercase();
-    if low.starts_with("rule-") || low.starts_with("sub-shield.") || low.contains("정책") || low.contains("규칙") {
+    if low.starts_with("rule-")
+        || low.starts_with("sub-shield.")
+        || low.contains("정책")
+        || low.contains("규칙")
+    {
         "Rule"
     } else if low.contains("waf")
         || low.contains("guard")
@@ -1368,34 +1461,42 @@ pub fn distill_document_to_causal_ontology(
     for (loc, text, is_causal_block) in &candidate_lines {
         // 1) Extract explicit @resource, #RULE-..., [[concept]] mentions
         for token in text.split_whitespace() {
-            let tok = token.trim_matches(|c: char| matches!(c, ',' | '.' | ';' | '(' | ')' | ':' | '\'' | '"'));
+            let tok = token.trim_matches(|c: char| {
+                matches!(c, ',' | '.' | ';' | '(' | ')' | ':' | '\'' | '"')
+            });
             if let Some(m) = tok.strip_prefix('@') {
                 if !m.is_empty() {
-                    let _ = register_entity(&mut entities, m, loc, &mut ontology_refs, &mut rule_refs);
+                    let _ =
+                        register_entity(&mut entities, m, loc, &mut ontology_refs, &mut rule_refs);
                 }
             } else if let Some(r) = tok.strip_prefix('#') {
-                if r.to_ascii_uppercase().starts_with("RULE-") || r.to_ascii_lowercase().starts_with("sub-shield.") {
-                    let _ = register_entity(&mut entities, r, loc, &mut ontology_refs, &mut rule_refs);
+                if r.to_ascii_uppercase().starts_with("RULE-")
+                    || r.to_ascii_lowercase().starts_with("sub-shield.")
+                {
+                    let _ =
+                        register_entity(&mut entities, r, loc, &mut ontology_refs, &mut rule_refs);
                 }
             } else if tok.to_ascii_uppercase().starts_with("RULE-")
                 || tok.to_ascii_lowercase().starts_with("sub-shield.")
             {
-                let _ = register_entity(&mut entities, tok, loc, &mut ontology_refs, &mut rule_refs);
+                let _ =
+                    register_entity(&mut entities, tok, loc, &mut ontology_refs, &mut rule_refs);
             }
         }
 
         // 2) Extract explicit arrow causal statements: "A -> B [unless G]" or "A → B [단, G 제외]"
         let normalized_arrow = text.replace("=>", "→").replace("->", "→");
         if normalized_arrow.contains('→') {
-            let (main_part, unless_raw) = if let Some((l, r)) = normalized_arrow.split_once("unless ") {
-                (l, Some(r))
-            } else if let Some((l, r)) = normalized_arrow.split_once("단, ") {
-                (l, Some(r))
-            } else if let Some((l, r)) = normalized_arrow.split_once("억제:") {
-                (l, Some(r))
-            } else {
-                (normalized_arrow.as_str(), None)
-            };
+            let (main_part, unless_raw) =
+                if let Some((l, r)) = normalized_arrow.split_once("unless ") {
+                    (l, Some(r))
+                } else if let Some((l, r)) = normalized_arrow.split_once("단, ") {
+                    (l, Some(r))
+                } else if let Some((l, r)) = normalized_arrow.split_once("억제:") {
+                    (l, Some(r))
+                } else {
+                    (normalized_arrow.as_str(), None)
+                };
             let inhibitors: Vec<String> = unless_raw
                 .map(|u| {
                     u.split([',', ';', '|'])
@@ -1407,7 +1508,15 @@ pub fn distill_document_to_causal_ontology(
                                 .trim()
                         })
                         .filter(|s| !s.is_empty())
-                        .map(|s| register_entity(&mut entities, s, loc, &mut ontology_refs, &mut rule_refs))
+                        .map(|s| {
+                            register_entity(
+                                &mut entities,
+                                s,
+                                loc,
+                                &mut ontology_refs,
+                                &mut rule_refs,
+                            )
+                        })
                         .filter(|id| !id.is_empty())
                         .collect()
                 })
@@ -1419,8 +1528,20 @@ pub fn distill_document_to_causal_ontology(
                 .filter(|s| !s.is_empty() && s.chars().count() <= 90)
                 .collect();
             for pair in chain.windows(2) {
-                let from_id = register_entity(&mut entities, pair[0], loc, &mut ontology_refs, &mut rule_refs);
-                let to_id = register_entity(&mut entities, pair[1], loc, &mut ontology_refs, &mut rule_refs);
+                let from_id = register_entity(
+                    &mut entities,
+                    pair[0],
+                    loc,
+                    &mut ontology_refs,
+                    &mut rule_refs,
+                );
+                let to_id = register_entity(
+                    &mut entities,
+                    pair[1],
+                    loc,
+                    &mut ontology_refs,
+                    &mut rule_refs,
+                );
                 if from_id.is_empty() || to_id.is_empty() || from_id == to_id {
                     continue;
                 }
@@ -1493,8 +1614,20 @@ pub fn distill_document_to_causal_ontology(
                     let lhs = utf8_truncate(lhs_raw, 48);
                     let rhs = utf8_truncate(rhs_raw, 48);
                     if lhs.chars().count() >= 2 && rhs.chars().count() >= 2 {
-                        let from_id = register_entity(&mut entities, &lhs, loc, &mut ontology_refs, &mut rule_refs);
-                        let to_id = register_entity(&mut entities, &rhs, loc, &mut ontology_refs, &mut rule_refs);
+                        let from_id = register_entity(
+                            &mut entities,
+                            &lhs,
+                            loc,
+                            &mut ontology_refs,
+                            &mut rule_refs,
+                        );
+                        let to_id = register_entity(
+                            &mut entities,
+                            &rhs,
+                            loc,
+                            &mut ontology_refs,
+                            &mut rule_refs,
+                        );
                         if !from_id.is_empty()
                             && !to_id.is_empty()
                             && from_id != to_id
@@ -1528,11 +1661,29 @@ pub fn distill_document_to_causal_ontology(
     for pe in prose_edges {
         let from_raw = pe.get("from").and_then(Value::as_str).unwrap_or("");
         let to_raw = pe.get("to").and_then(Value::as_str).unwrap_or("");
-        let rel = pe.get("relation").and_then(Value::as_str).unwrap_or("depends_on");
-        let loc = pe.get("evidence_loc").and_then(Value::as_str).unwrap_or("prose/table");
+        let rel = pe
+            .get("relation")
+            .and_then(Value::as_str)
+            .unwrap_or("depends_on");
+        let loc = pe
+            .get("evidence_loc")
+            .and_then(Value::as_str)
+            .unwrap_or("prose/table");
         let quote = pe.get("quote").and_then(Value::as_str).unwrap_or("");
-        let from_id = register_entity(&mut entities, from_raw, loc, &mut ontology_refs, &mut rule_refs);
-        let to_id = register_entity(&mut entities, to_raw, loc, &mut ontology_refs, &mut rule_refs);
+        let from_id = register_entity(
+            &mut entities,
+            from_raw,
+            loc,
+            &mut ontology_refs,
+            &mut rule_refs,
+        );
+        let to_id = register_entity(
+            &mut entities,
+            to_raw,
+            loc,
+            &mut ontology_refs,
+            &mut rule_refs,
+        );
         if !from_id.is_empty()
             && !to_id.is_empty()
             && from_id != to_id
@@ -1571,7 +1722,12 @@ pub fn distill_document_to_causal_ontology(
         let inh_strings: Vec<String> = edge
             .get("unless_inhibitors")
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(String::from)
+                    .collect()
+            })
             .unwrap_or_default();
         let inh_refs: Vec<&str> = inh_strings.iter().map(String::as_str).collect();
         let mut trial = graph.clone();

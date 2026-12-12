@@ -57,8 +57,160 @@ pub fn extract_blocking_frontier_predicate(
     })
 }
 
+fn is_non_library_frontier_path(path: &str) -> bool {
+    let low = path.to_ascii_lowercase();
+    low.starts_with("/usr/")
+        || low.contains("/include/c++/")
+        || low.contains("/include/x86_64")
+        || low.contains("llvm-project")
+        || low.contains("compiler-rt")
+        || low.contains("libfuzzer")
+        || low.contains("fuzzer_main")
+        || low.contains("_fuzzer.")
+        || low.contains("fuzzers.h")
+        || low.contains("/fuzz/")
+        || low.ends_with("fuzzer.c")
+        || low.ends_with("fuzzer.cc")
+        || low.ends_with("fuzzer.cpp")
+}
+
+/// Parses libFuzzer `-print_coverage=1` output and returns up to `max_n` distinct blocking
+/// frontier branches inside **covered project library functions** (`COVERED_FUNC` with partial
+/// edge coverage `0 < cov < total`), strictly excluding C++ STL, compiler-rt, and fuzzer harnesses.
+#[must_use]
+pub fn extract_top_frontier_predicates(
+    cov_output: &str,
+    source_dir: Option<&Path>,
+    max_n: usize,
+) -> Vec<FrontierBranchSpec> {
+    let cap = max_n.clamp(1, 6);
+    let mut ranked: Vec<(usize, String, usize)> = Vec::new();
+    let mut in_partial_covered_lib_fn = false;
+    let mut cur_hits: usize = 0;
+
+    for line in cov_output.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("COVERED_FUNC:") {
+            cur_hits = 1;
+            if let Some(hpos) = trimmed.find("hits:") {
+                cur_hits = trimmed[hpos + 5..]
+                    .split_whitespace()
+                    .next()
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .unwrap_or(1);
+            }
+            let partial_edges = trimmed
+                .find("edges:")
+                .and_then(|epos| trimmed[epos + 6..].split_whitespace().next())
+                .and_then(|s| s.split_once('/'))
+                .and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?)))
+                .is_some_and(|(a, b)| a > 0 && a < b);
+            let is_lib = find_file_colon_line(trimmed)
+                .is_none_or(|(p, _)| !is_non_library_frontier_path(&p));
+            in_partial_covered_lib_fn = partial_edges && is_lib && !trimmed.contains("LLVMFuzzer");
+            continue;
+        }
+        if trimmed.starts_with("UNCOVERED_FUNC:") {
+            in_partial_covered_lib_fn = false;
+            continue;
+        }
+        let has_marker = trimmed.contains("UNCOVERED_PC")
+            || trimmed.contains("FRONTIER")
+            || trimmed.contains("BLOCKING_BRANCH");
+        if has_marker {
+            if let Some((path, ln)) = find_file_colon_line(trimmed) {
+                if !is_non_library_frontier_path(&path) {
+                    let priority = if in_partial_covered_lib_fn {
+                        10_000_usize.saturating_add(cur_hits.min(100_000))
+                    } else {
+                        100
+                    };
+                    ranked.push((priority, path, ln));
+                }
+            }
+        }
+    }
+
+    ranked.sort_by_key(|a| std::cmp::Reverse(a.0));
+    let mut seen_buckets = std::collections::BTreeSet::new();
+    let mut specs = Vec::new();
+    for (_prio, file, line) in ranked {
+        if !seen_buckets.insert((file.clone(), line / 6)) {
+            continue;
+        }
+        let source_window = source_dir
+            .and_then(|root| read_source_window(root, &file, line, 6))
+            .unwrap_or_else(|| extract_inline_window(cov_output));
+        let guard_expr = extract_guard_expression(&source_window)
+            .or_else(|| extract_guard_expression(cov_output))
+            .unwrap_or_else(|| format!("branch at {file}:{line}"));
+        let inversion_hint = synthesize_guard_inversion_hint(&guard_expr, &[], false);
+        specs.push(FrontierBranchSpec {
+            file,
+            line,
+            guard_expr,
+            runtime_vars: Vec::new(),
+            source_window,
+            inversion_hint,
+            target_reached: false,
+        });
+        if specs.len() >= cap {
+            break;
+        }
+    }
+    if specs.is_empty() {
+        if let Some(single) = extract_blocking_frontier_predicate(cov_output, None, source_dir, false) {
+            specs.push(single);
+        }
+    }
+    specs
+}
+
 fn parse_frontier_location(cov_output: &str) -> Option<(String, usize)> {
-    // Priority 1: explicit UNCOVERED_PC / FRONTIER markers
+    let mut best_lib: Option<(usize, String, usize)> = None;
+    let mut in_partial_lib = false;
+    let mut cur_hits = 1_usize;
+    for line in cov_output.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("COVERED_FUNC:") {
+            cur_hits = trimmed
+                .find("hits:")
+                .and_then(|p| trimmed[p + 5..].split_whitespace().next())
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(1);
+            let partial = trimmed
+                .find("edges:")
+                .and_then(|p| trimmed[p + 6..].split_whitespace().next())
+                .and_then(|s| s.split_once('/'))
+                .and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?)))
+                .is_some_and(|(a, b)| a > 0 && a < b);
+            in_partial_lib = partial
+                && !trimmed.contains("LLVMFuzzer")
+                && find_file_colon_line(trimmed)
+                    .is_none_or(|(p, _)| !is_non_library_frontier_path(&p));
+            continue;
+        }
+        if trimmed.starts_with("UNCOVERED_FUNC:") {
+            in_partial_lib = false;
+            continue;
+        }
+        let has_marker = trimmed.contains("UNCOVERED_PC")
+            || trimmed.contains("FRONTIER")
+            || trimmed.contains("BLOCKING_BRANCH");
+        if has_marker {
+            if let Some((path, ln)) = find_file_colon_line(trimmed) {
+                if !is_non_library_frontier_path(&path) {
+                    let score = if in_partial_lib { 10_000 + cur_hits.min(100_000) } else { 100 };
+                    if best_lib.as_ref().is_none_or(|(bs, _, _)| score > *bs) {
+                        best_lib = Some((score, path, ln));
+                    }
+                }
+            }
+        }
+    }
+    if let Some((_, file, line)) = best_lib {
+        return Some((file, line));
+    }
     for line in cov_output.lines() {
         let trimmed = line.trim();
         let has_marker = trimmed.contains("UNCOVERED_PC")
@@ -66,14 +218,17 @@ fn parse_frontier_location(cov_output: &str) -> Option<(String, usize)> {
             || trimmed.contains("BLOCKING_BRANCH");
         if has_marker {
             if let Some(loc) = find_file_colon_line(trimmed) {
-                return Some(loc);
+                if !is_non_library_frontier_path(&loc.0) {
+                    return Some(loc);
+                }
             }
         }
     }
-    // Priority 2: any C/C++/Rust source file:line reference
     for line in cov_output.lines() {
         if let Some(loc) = find_file_colon_line(line) {
-            return Some(loc);
+            if !is_non_library_frontier_path(&loc.0) {
+                return Some(loc);
+            }
         }
     }
     None
@@ -81,7 +236,11 @@ fn parse_frontier_location(cov_output: &str) -> Option<(String, usize)> {
 
 fn find_file_colon_line(s: &str) -> Option<(String, usize)> {
     for tok in s.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | '[' | ']' | '\'' | '"')) {
-        let clean = tok.trim_matches(|c: char| matches!(c, ':' | ';' | '<' | '>'));
+        let stripped = tok
+            .strip_prefix("UNCOVERED_PC:")
+            .or_else(|| tok.strip_prefix("COVERED_PC:"))
+            .unwrap_or(tok);
+        let clean = stripped.trim_matches(|c: char| matches!(c, ':' | ';' | '<' | '>'));
         let mut parts = clean.split(':');
         let path_part = parts.next().unwrap_or("");
         let line_part = parts.next().unwrap_or("");
@@ -125,6 +284,110 @@ fn read_source_window(root: &Path, file: &str, line: usize, radius: usize) -> Op
         out.push_str(&format!("{mark} {ln:5}: {l}\n"));
     }
     Some(out)
+}
+
+/// Walks `repo_root` (bounded `<= 450` source files, skipping tests/build/fuzz) to extract up to
+/// `max_guards` concrete `if`/`switch`/`while` reachability guards from target functions and their
+/// immediate callers, formatted as a compact `<1,800`-char checklist for Level-5 staircase cracking.
+#[must_use]
+pub fn extract_reachability_guard_checklist(
+    repo_root: &Path,
+    target_symbols: &[String],
+    max_guards: usize,
+) -> String {
+    let cap = max_guards.clamp(1, 16);
+    let needles: Vec<String> = target_symbols
+        .iter()
+        .filter(|s| s.len() >= 4)
+        .take(4)
+        .map(|s| format!("{s}("))
+        .collect();
+    if needles.is_empty() {
+        return String::new();
+    }
+    let mut stack = vec![repo_root.to_path_buf()];
+    let mut visited = 0_usize;
+    let mut guards = Vec::new();
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&dir) else { continue };
+        let mut entries: Vec<std::path::PathBuf> = rd.flatten().map(|e| e.path()).collect();
+        entries.sort();
+        for p in entries {
+            if visited >= 450 || guards.len() >= cap {
+                break;
+            }
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if p.is_dir() {
+                let low = name.to_ascii_lowercase();
+                if matches!(
+                    low.as_str(),
+                    ".git" | "build" | "target" | "node_modules" | "test" | "tests" | "fuzz"
+                ) {
+                    continue;
+                }
+                stack.push(p);
+                continue;
+            }
+            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if !matches!(ext, "c" | "cc" | "cpp" | "cxx" | "h" | "hh" | "hpp" | "rs") {
+                continue;
+            }
+            visited += 1;
+            let Ok(txt) = fs::read_to_string(&p) else { continue };
+            if !needles.iter().any(|n| txt.contains(n.as_str())) {
+                continue;
+            }
+            let rel = p
+                .strip_prefix(repo_root)
+                .unwrap_or(&p)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let lines: Vec<&str> = txt.lines().collect();
+            for (idx, line) in lines.iter().enumerate() {
+                if !needles.iter().any(|n| line.contains(n.as_str())) {
+                    continue;
+                }
+                // Scan 20 lines before (caller guards) and 45 lines inside the target function
+                let lo = idx.saturating_sub(20);
+                let hi = (idx + 45).min(lines.len());
+                for (j, l) in lines[lo..hi].iter().enumerate() {
+                    let tr = l.trim();
+                    if (tr.starts_with("if ")
+                        || tr.starts_with("if(")
+                        || tr.starts_with("else if")
+                        || tr.starts_with("switch ")
+                        || tr.starts_with("switch(")
+                        || tr.starts_with("while ")
+                        || tr.starts_with("while("))
+                        && tr.len() <= 160
+                    {
+                        let entry = format!("- {rel}:{}: {tr}", lo + j + 1);
+                        if !guards.contains(&entry) {
+                            guards.push(entry);
+                            if guards.len() >= cap {
+                                break;
+                            }
+                        }
+                    }
+                }
+                if guards.len() >= cap {
+                    break;
+                }
+            }
+        }
+    }
+    if guards.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("=== STATIC REACHABILITY GUARD CHECKLIST ===\n");
+    for g in guards {
+        if out.len() + g.len() + 1 > 1_800 {
+            break;
+        }
+        out.push_str(&g);
+        out.push('\n');
+    }
+    out
 }
 
 fn find_file_by_basename(dir: &Path, basename: &str, depth: usize) -> Option<std::path::PathBuf> {

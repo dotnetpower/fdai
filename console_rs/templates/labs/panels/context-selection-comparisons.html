@@ -11,31 +11,31 @@
                 </div>
               </div>
               <div class="sl-delta-strip" id="slAbDeltaStrip" aria-label="핵심 비교 변화량 요약">
-                <div class="sl-delta-cell"><span>정확도 · 호출 변화</span><strong class="cell-mono" id="slAbKpiAcc">미측정</strong></div>
-                <div class="sl-delta-cell"><span>토큰 절감 · 변화</span><strong class="cell-mono" id="slAbKpiTok">미측정</strong></div>
-                <div class="sl-delta-cell"><span>근거 보존 · 누락</span><strong class="cell-mono" id="slAbKpiMiss">미측정</strong></div>
+                <div class="sl-delta-cell"><span>정확도 · 호출 변화</span><strong id="slAbKpiAcc">미측정</strong></div>
+                <div class="sl-delta-cell"><span>토큰 절감 · 변화</span><strong id="slAbKpiTok">미측정</strong></div>
+                <div class="sl-delta-cell"><span>근거 보존 · 누락</span><strong id="slAbKpiMiss">미측정</strong></div>
               </div>
               <div class="diff-split">
                 <div class="diff-box" id="slAbBaseBox">
-                  <div class="card-head"><strong>기준 정책 (A)</strong><span class="cell-mono" id="slAbBaseName">-</span></div>
+                  <div class="card-head"><strong>기준 정책 (A)</strong><span id="slAbBaseName">-</span></div>
                   <div class="insp-kv sl-diff-row" data-diff-metric="acc"><span>핵심 근거 정확도</span><strong id="slAbBaseAcc">미측정</strong></div>
-                  <div class="insp-kv sl-diff-row" data-diff-metric="tok"><span>투입 토큰 수</span><strong class="cell-mono" id="slAbBaseTok">미측정</strong></div>
+                  <div class="insp-kv sl-diff-row" data-diff-metric="tok"><span>투입 토큰 수</span><strong id="slAbBaseTok">미측정</strong></div>
                   <div class="sl-token-bar-wrap" id="slAbBaseBarWrap" data-ut-title="기준 정책 (A) 토큰 사용량" data-ut-val="미측정" data-ut-body="수집된 기준 정책 토큰 데이터가 없습니다." data-ut-tone="neutral">
                     <div class="sl-token-track cs-track-unmeasured" id="slAbBaseTrack"><div class="sl-token-fill is-base" id="slAbBaseBar" style="width:0%"></div></div>
-                    <span class="sl-token-note" id="slAbBaseBarNote">미수집 (0 대체 금지)</span>
+                    <span class="sl-token-note" id="slAbBaseBarNote">미수집</span>
                   </div>
-                  <div class="insp-kv sl-diff-row" data-diff-metric="lat"><span>응답 지연</span><strong class="cell-mono" id="slAbBaseLat">-</strong></div>
+                  <div class="insp-kv sl-diff-row" data-diff-metric="lat"><span>응답 지연</span><strong id="slAbBaseLat">-</strong></div>
                   <div class="insp-kv sl-diff-row" data-diff-metric="miss"><span>누락 관계 수</span><strong id="slAbBaseMiss">-</strong></div>
                 </div>
                 <div class="diff-box" id="slAbCandBox">
-                  <div class="card-head"><strong>후보 정책 (B)</strong><span class="cell-mono" id="slAbCandName">-</span></div>
+                  <div class="card-head"><strong>후보 정책 (B)</strong><span id="slAbCandName">-</span></div>
                   <div class="insp-kv sl-diff-row" data-diff-metric="acc"><span>핵심 근거 정확도</span><strong id="slAbCandAcc">미측정</strong></div>
-                  <div class="insp-kv sl-diff-row" data-diff-metric="tok"><span>투입 토큰 수</span><strong class="cell-mono" id="slAbCandTok">미측정</strong></div>
+                  <div class="insp-kv sl-diff-row" data-diff-metric="tok"><span>투입 토큰 수</span><strong id="slAbCandTok">미측정</strong></div>
                   <div class="sl-token-bar-wrap" id="slAbCandBarWrap" data-ut-title="정책 B · 후보 토큰 사용량" data-ut-val="미측정" data-ut-body="수집된 후보 정책 토큰 데이터가 없습니다." data-ut-tone="neutral">
                     <div class="sl-token-track cs-track-unmeasured" id="slAbCandTrack"><div class="sl-token-fill" id="slAbCandBar" style="width:0%"></div></div>
-                    <span class="sl-token-note" id="slAbCandBarNote">미수집 (0 대체 금지)</span>
+                    <span class="sl-token-note" id="slAbCandBarNote">미수집</span>
                   </div>
-                  <div class="insp-kv sl-diff-row" data-diff-metric="lat"><span>응답 지연</span><strong class="cell-mono" id="slAbCandLat">-</strong></div>
+                  <div class="insp-kv sl-diff-row" data-diff-metric="lat"><span>응답 지연</span><strong id="slAbCandLat">-</strong></div>
                   <div class="insp-kv sl-diff-row" data-diff-metric="miss"><span>누락 관계 수</span><strong id="slAbCandMiss">-</strong></div>
                 </div>
               </div>
@@ -44,28 +44,16 @@
                 <div class="sl-venue-item"><span>누락 항목</span><strong id="slAbOmissions">-</strong></div>
                 <div class="sl-venue-item"><span>토큰 절감 출처</span><span id="slAbSavedSrc">수집된 데이터 없음</span></div>
               </div>
-              <div style="display:grid;gap:8px;margin-top:8px">
-                <details class="drawer-tech-details" id="slAbTechDetails">
-                  <summary><span>기술 상세 (평가 식별자 · 원본 정책 키)</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
-                  <div class="drawer-tech-list" id="slAbTechList" hidden>
-                    <div class="drawer-tech-row"><span>평가 ID</span><code class="cell-mono">-</code></div>
-                  </div>
-                </details>
-                <div class="sl-insp-actions" data-no-float-open="true">
-                  <button type="button" class="cs-btn cs-btn-sm" id="slAbOpenDrawerBtn" data-action-surface="sidebar">상세 드로어 열기</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slAbCopyMdBtn" data-action-surface="copy">마크다운 요약 복사</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slAbCopyJsonBtn" data-action-surface="copy">비교 JSON 복사</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slAbChecklistBtn" data-action-surface="none">개선 과제 체크리스트</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slAbCopyLinkBtn" data-action-surface="copy">고유 링크 복사</button>
-                  <a class="cs-btn cs-btn-sm" id="slAbModelsLink" href="/settings/models" data-action-surface="navigate">AI 모델 설정 →</a>
-                  <a class="cs-btn cs-btn-sm cs-btn-accent" id="slAbCostLink" href="/overview/llm-cost" data-action-surface="navigate">AI 비용 분석 보기 →</a>
-                </div>
+              <div class="sl-insp-actions" data-no-float-open="true" style="margin-top:8px">
+                <button type="button" class="cs-btn cs-btn-sm" id="slAbCopyJsonBtn" data-action-surface="copy">비교 요약 복사</button>
+                <a class="cs-btn cs-btn-sm" id="slAbModelsLink" href="/settings/models" data-action-surface="navigate">AI 모델 설정 →</a>
+                <a class="cs-btn cs-btn-sm cs-btn-accent" id="slAbCostLink" href="/overview/llm-cost" data-action-surface="navigate">AI 비용 분석 보기 →</a>
               </div>
               <div class="card-head" style="margin-top:4px">
                 <div class="toolbar-inline">
                   <div class="search-wrap">
                     <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                    <input type="search" class="cs-input search-input" id="slAbSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="비교 항목·정책명 검색..." aria-label="참조 정보 비교 검색">
+                    <input type="search" class="cs-input search-input" id="slAbSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="비교 항목 검색" aria-label="참조 정보 비교 검색">
                   </div>
                   <select class="cs-select" id="slAbFilter" aria-label="비교 결과 필터">
                     <option value="all">결과: 전체 (0)</option>
@@ -77,7 +65,6 @@
                 <div class="toolbar-inline">
                   <button type="button" class="cs-btn cs-btn-sm sl-active-filter-btn" id="slAbActiveFilterBtn" data-action-surface="none" hidden>필터 초기화</button>
                   <button type="button" class="cs-btn cs-btn-sm" id="slAbCsvBtn" data-action-surface="download">CSV 내보내기</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slAbJsonlBtn" data-action-surface="download">JSONL 내보내기</button>
                   <span class="cell-muted" id="slAbCount" style="font-size:12.5px">표시: 0 / 0 평가</span>
                 </div>
               </div>

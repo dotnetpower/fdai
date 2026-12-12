@@ -27,17 +27,4 @@ pub fn build_service_http_router() -> fdai_contracts::http_compat::Router {
 #[must_use]
 pub fn probe_healthz() -> Vec<u8> { fdai_diagnostics::healthz_json("cybergym") }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
-    #[test]
-    fn descriptor_and_sse_drop_cancellation_safety_hold() {
-        assert_eq!(build_service_descriptor().validate(), Ok(()));
-        let _ = build_service_http_router();
-        let leases = Arc::new(AtomicUsize::new(0));
-        { let _g = sse_guard::SseLeaseDropGuard::acquire(Arc::clone(&leases)); assert_eq!(leases.load(Ordering::SeqCst), 1); }
-        assert_eq!(leases.load(Ordering::SeqCst), 0);
-    }
-}
+

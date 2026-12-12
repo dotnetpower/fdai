@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) struct RuleEnrichCacheEntry {
     pub(super) fetched_at: Instant,
     pub(super) meta: Option<DbRuleMeta>,
@@ -25,11 +24,7 @@ pub fn invalidate_rule_enrichment_cache() {
     }
 }
 
-pub async fn enrich_upstream_rules_payload(
-    db: &DbHandle,
-    payload: &mut Value,
-    summary_only: bool,
-) {
+pub async fn enrich_upstream_rules_payload(db: &DbHandle, payload: &mut Value, summary_only: bool) {
     let Some(list_key) = (if payload.get("rules").and_then(Value::as_array).is_some() {
         Some("rules")
     } else if payload.get("items").and_then(Value::as_array).is_some() {
@@ -75,7 +70,9 @@ pub async fn enrich_upstream_rules_payload(
                         continue;
                     }
                     if let Some(entry) = guard.get(rid) {
-                        if now.duration_since(entry.fetched_at).as_secs() < RULE_ENRICH_CACHE_TTL_SECS {
+                        if now.duration_since(entry.fetched_at).as_secs()
+                            < RULE_ENRICH_CACHE_TTL_SECS
+                        {
                             if let Some(m) = &entry.meta {
                                 db_meta.insert(rid.clone(), m.clone());
                             }
@@ -235,29 +232,77 @@ pub async fn enrich_upstream_rules_payload(
 
         if let Some(shield) = find_subscription_shield_rule(&rule_id) {
             if rule_title_needs_korean_enrichment(&cur_title_ko, &rule_id) {
-                obj.insert("title_ko".to_string(), Value::String(shield.title_ko.clone()));
+                obj.insert(
+                    "title_ko".to_string(),
+                    Value::String(shield.title_ko.clone()),
+                );
                 obj.insert("title".to_string(), Value::String(shield.title_ko.clone()));
             }
             if cur_title_en.is_empty() && !shield.title_en.is_empty() {
-                obj.insert("title_en".to_string(), Value::String(shield.title_en.clone()));
+                obj.insert(
+                    "title_en".to_string(),
+                    Value::String(shield.title_en.clone()),
+                );
             }
             if cur_desc_ko.is_empty() {
-                obj.insert("description_ko".to_string(), Value::String(shield.description_ko.clone()));
+                obj.insert(
+                    "description_ko".to_string(),
+                    Value::String(shield.description_ko.clone()),
+                );
             }
             if cur_summary.is_empty() {
-                obj.insert("summary".to_string(), Value::String(utf8_truncate(&shield.description_ko, 180)));
+                obj.insert(
+                    "summary".to_string(),
+                    Value::String(utf8_truncate(&shield.description_ko, 180)),
+                );
             }
-            if obj.get("current_state_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
-                obj.insert("current_state_ko".to_string(), Value::String(shield.current_state_ko.clone()));
+            if obj
+                .get("current_state_ko")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .is_empty()
+            {
+                obj.insert(
+                    "current_state_ko".to_string(),
+                    Value::String(shield.current_state_ko.clone()),
+                );
             }
-            if obj.get("recommended_config_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
-                obj.insert("recommended_config_ko".to_string(), Value::String(shield.recommended_config_ko.clone()));
+            if obj
+                .get("recommended_config_ko")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .is_empty()
+            {
+                obj.insert(
+                    "recommended_config_ko".to_string(),
+                    Value::String(shield.recommended_config_ko.clone()),
+                );
             }
-            if obj.get("benefit_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
-                obj.insert("benefit_ko".to_string(), Value::String(shield.benefit_ko.clone()));
+            if obj
+                .get("benefit_ko")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .is_empty()
+            {
+                obj.insert(
+                    "benefit_ko".to_string(),
+                    Value::String(shield.benefit_ko.clone()),
+                );
             }
-            if obj.get("verify_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
-                obj.insert("verify_ko".to_string(), Value::String(shield.verify_ko.clone()));
+            if obj
+                .get("verify_ko")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .is_empty()
+            {
+                obj.insert(
+                    "verify_ko".to_string(),
+                    Value::String(shield.verify_ko.clone()),
+                );
             }
             continue;
         }
@@ -267,7 +312,10 @@ pub async fn enrich_upstream_rules_payload(
             if let Some(m) = meta {
                 if !m.resource_type.is_empty() {
                     resource_type = format_rule_resource_type(&m.resource_type);
-                    obj.insert("resource_type".to_string(), Value::String(resource_type.clone()));
+                    obj.insert(
+                        "resource_type".to_string(),
+                        Value::String(resource_type.clone()),
+                    );
                 }
             }
         }
@@ -284,20 +332,44 @@ pub async fn enrich_upstream_rules_payload(
             if cur_title_en.is_empty() && !m.title_en.is_empty() {
                 obj.insert("title_en".to_string(), Value::String(m.title_en.clone()));
             }
-            if obj.get("source_url").and_then(Value::as_str).unwrap_or("").trim().is_empty()
+            if obj
+                .get("source_url")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .is_empty()
                 && !m.source_url.is_empty()
             {
-                obj.insert("source_url".to_string(), Value::String(m.source_url.clone()));
+                obj.insert(
+                    "source_url".to_string(),
+                    Value::String(m.source_url.clone()),
+                );
             }
-            if obj.get("evaluated_properties").and_then(Value::as_str).unwrap_or("").trim().is_empty()
+            if obj
+                .get("evaluated_properties")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .is_empty()
                 && !m.evaluated_properties.is_empty()
             {
-                obj.insert("evaluated_properties".to_string(), Value::String(m.evaluated_properties.clone()));
+                obj.insert(
+                    "evaluated_properties".to_string(),
+                    Value::String(m.evaluated_properties.clone()),
+                );
             }
-            if obj.get("trigger_signals").and_then(Value::as_str).unwrap_or("").trim().is_empty()
+            if obj
+                .get("trigger_signals")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .is_empty()
                 && !m.trigger_signals.is_empty()
             {
-                obj.insert("trigger_signals".to_string(), Value::String(m.trigger_signals.clone()));
+                obj.insert(
+                    "trigger_signals".to_string(),
+                    Value::String(m.trigger_signals.clone()),
+                );
             }
         }
 
@@ -313,26 +385,63 @@ pub async fn enrich_upstream_rules_payload(
             cur_title_en.as_str()
         };
 
-        let resolved_title_ko = if !rule_title_needs_korean_enrichment(&cur_title_ko, &rule_id) {
-            cur_title_ko.clone()
-        } else if let Some(m) = meta.filter(|m| !rule_title_needs_korean_enrichment(&m.title_ko, &rule_id)) {
-            m.title_ko.trim().to_string()
-        } else {
-            humanize_rule_title_ko(best_raw_title, &rule_id, &resource_type)
+        let is_generic_ko_title = |s: &str| -> bool {
+            let t = s.trim();
+            t.contains("Azure 리소스 보안 및 거버넌스 구성 기준 준수")
+                || t.ends_with("운영 거버넌스 기준")
         };
-
-        if rule_title_needs_korean_enrichment(&cur_title_ko, &rule_id) {
-            obj.insert("title_ko".to_string(), Value::String(resolved_title_ko.clone()));
+        let resolved_title_en = if !cur_title_en.is_empty() {
+            cur_title_en.clone()
+        } else if let Some(m) = meta.filter(|m| !m.title_en.trim().is_empty()) {
+            m.title_en.trim().to_string()
+        } else if !cur_title.is_empty()
+            && !cur_title.eq_ignore_ascii_case(&rule_id)
+            && !cur_title
+                .chars()
+                .any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c))
+        {
+            cur_title.clone()
+        } else {
+            String::new()
+        };
+        if cur_title_en.is_empty() && !resolved_title_en.is_empty() {
+            obj.insert("title_en".to_string(), Value::String(resolved_title_en.clone()));
         }
-        if rule_title_needs_korean_enrichment(&cur_title, &rule_id) {
-            if cur_title_en.is_empty()
-                && !cur_title.is_empty()
-                && !cur_title.eq_ignore_ascii_case(&rule_id)
-                && !cur_title.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c))
+
+        let resolved_title_ko =
+            if !rule_title_needs_korean_enrichment(&cur_title_ko, &rule_id)
+                && !is_generic_ko_title(&cur_title_ko)
             {
-                obj.insert("title_en".to_string(), Value::String(cur_title.clone()));
-            }
-            obj.insert("title".to_string(), Value::String(resolved_title_ko.clone()));
+                cur_title_ko.clone()
+            } else if let Some(m) = meta.filter(|m| {
+                !rule_title_needs_korean_enrichment(&m.title_ko, &rule_id)
+                    && !is_generic_ko_title(&m.title_ko)
+            }) {
+                m.title_ko.trim().to_string()
+            } else {
+                let raw_src = if !resolved_title_en.is_empty() {
+                    resolved_title_en.as_str()
+                } else {
+                    best_raw_title
+                };
+                humanize_rule_title_ko(raw_src, &rule_id, &resource_type)
+            };
+
+        if rule_title_needs_korean_enrichment(&cur_title_ko, &rule_id)
+            || is_generic_ko_title(&cur_title_ko)
+        {
+            obj.insert(
+                "title_ko".to_string(),
+                Value::String(resolved_title_ko.clone()),
+            );
+        }
+        if rule_title_needs_korean_enrichment(&cur_title, &rule_id)
+            || is_generic_ko_title(&cur_title)
+        {
+            obj.insert(
+                "title".to_string(),
+                Value::String(resolved_title_ko.clone()),
+            );
         }
 
         let db_desc_ko = meta.map(|m| m.description_ko.trim()).unwrap_or("");
@@ -344,18 +453,28 @@ pub async fn enrich_upstream_rules_payload(
             String::new()
         };
 
+        let category_ko = match category.to_ascii_lowercase().as_str() {
+            "security" => "보안",
+            "compliance" => "규정 준수",
+            "reliability" | "resilience" => "복원력",
+            "config_drift" | "change_safety" => "변경 안전",
+            "cost" | "finops" => "비용",
+            _ => "운영",
+        };
         if summary_only {
             let short_summary = if !effective_desc_ko.is_empty() {
                 utf8_truncate(&effective_desc_ko, 180)
             } else if !cur_summary.is_empty()
-                && cur_summary.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c))
+                && cur_summary
+                    .chars()
+                    .any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c))
             {
-                utf8_truncate(&cur_summary, 180)
+                utf8_truncate(&cur_summary.replace("결정론적으로", "규칙 기반으로").replace("결정론", "규칙 기반"), 180)
             } else {
                 format!(
-                    "{} 대상 {} 결정론 탐지 규칙입니다.",
+                    "{} 대상 {} 자동 점검 규칙입니다.",
                     humanize_doc_resource_ko(&resource_type),
-                    category
+                    category_ko
                 )
             };
             obj.insert("summary".to_string(), Value::String(short_summary));
@@ -364,10 +483,30 @@ pub async fn enrich_upstream_rules_payload(
         }
 
         let need_guidance = effective_desc_ko.is_empty()
-            || obj.get("current_state_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty()
-            || obj.get("recommended_config_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty()
-            || obj.get("benefit_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty()
-            || obj.get("verify_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty();
+            || obj
+                .get("current_state_ko")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .is_empty()
+            || obj
+                .get("recommended_config_ko")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .is_empty()
+            || obj
+                .get("benefit_ko")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .is_empty()
+            || obj
+                .get("verify_ko")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .is_empty();
 
         if need_guidance {
             let rem_action = obj
@@ -412,25 +551,68 @@ pub async fn enrich_upstream_rules_payload(
                 ben_ko.clone()
             };
             if cur_desc_ko.is_empty() {
-                obj.insert("description_ko".to_string(), Value::String(final_desc.clone()));
+                obj.insert(
+                    "description_ko".to_string(),
+                    Value::String(final_desc.clone()),
+                );
             }
             if cur_summary.is_empty()
-                || !cur_summary.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c))
+                || !cur_summary
+                    .chars()
+                    .any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c))
             {
-                obj.insert("summary".to_string(), Value::String(utf8_truncate(&final_desc, 180)));
+                obj.insert(
+                    "summary".to_string(),
+                    Value::String(utf8_truncate(&final_desc, 180)),
+                );
             }
-            if obj.get("current_state_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
+            if obj
+                .get("current_state_ko")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .is_empty()
+            {
                 obj.insert("current_state_ko".to_string(), Value::String(cur_st));
             }
-            if obj.get("recommended_config_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
+            if obj
+                .get("recommended_config_ko")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .is_empty()
+            {
                 obj.insert("recommended_config_ko".to_string(), Value::String(rec_cfg));
             }
-            if obj.get("benefit_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
+            if obj
+                .get("benefit_ko")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .is_empty()
+            {
                 obj.insert("benefit_ko".to_string(), Value::String(ben_ko));
             }
-            if obj.get("verify_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
+            if obj
+                .get("verify_ko")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .is_empty()
+            {
                 obj.insert("verify_ko".to_string(), Value::String(ver_ko));
             }
+        }
+    }
+    let shield_cnt = load_subscription_security_operational_rules().len() as u64;
+    if let Some(root_obj) = payload.as_object_mut() {
+        let summary_entry = root_obj
+            .entry("summary".to_string())
+            .or_insert_with(|| json!({}));
+        if let Some(sum_obj) = summary_entry.as_object_mut() {
+            sum_obj
+                .entry("subscription_shield_total".to_string())
+                .or_insert_with(|| json!(shield_cnt));
         }
     }
 }
@@ -452,10 +634,8 @@ pub async fn fetch_subscription_shield_rules_fast(
     let off = offset.unwrap_or(0);
     let sub_shield_all = load_subscription_security_operational_rules();
     let sub_shield_total = sub_shield_all.len() as u64;
-    let locked_mandatory_count = sub_shield_all
-        .iter()
-        .filter(|r| r.locked_mandatory)
-        .count() as u64;
+    let locked_mandatory_count =
+        sub_shield_all.iter().filter(|r| r.locked_mandatory).count() as u64;
 
     let search_low = clean_opt(search).map(|s| s.to_ascii_lowercase());
     let sev_low = clean_opt(severity_filter).map(|s| s.to_ascii_lowercase());
@@ -530,12 +710,18 @@ pub async fn fetch_subscription_shield_rules_fast(
     })
 }
 
-pub(crate) fn humanize_governance_doc_title_ko(raw_title: &str, rule_id: &str, resource_type: &str) -> String {
+pub(crate) fn humanize_governance_doc_title_ko(
+    raw_title: &str,
+    rule_id: &str,
+    resource_type: &str,
+) -> String {
     let trimmed = raw_title.trim();
     if trimmed.is_empty() {
         return format!("{} 운영 기준", humanize_doc_resource_ko(resource_type));
     }
-    let has_ko = trimmed.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c));
+    let has_ko = trimmed
+        .chars()
+        .any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c));
     let low = trimmed.to_ascii_lowercase();
     if has_ko
         && !low.starts_with("require ")
@@ -555,7 +741,10 @@ pub(crate) fn humanize_governance_doc_title_ko(raw_title: &str, rule_id: &str, r
     if low.contains("geo-redundant") || low.contains("geo redundancy") {
         return format!("{res_ko} 지역 중복 백업 구성 필수");
     }
-    if low.contains("private endpoint") || low.contains("public network access") || low.contains("public access") {
+    if low.contains("private endpoint")
+        || low.contains("public network access")
+        || low.contains("public access")
+    {
         return format!("{res_ko} 프라이빗 네트워크 접근 통제");
     }
     if low.contains("https") || low.contains("tls") {
@@ -564,7 +753,11 @@ pub(crate) fn humanize_governance_doc_title_ko(raw_title: &str, rule_id: &str, r
     if low.contains("managed identity") || low.contains("rbac") || low.contains("privileged") {
         return format!("{res_ko} 최소 권한 · 관리 ID 접근 통제");
     }
-    if low.contains("diagnostic") || low.contains("logging") || low.contains("audit log") || low.contains("monitor") {
+    if low.contains("diagnostic")
+        || low.contains("logging")
+        || low.contains("audit log")
+        || low.contains("monitor")
+    {
         return format!("{res_ko} 진단 로그 · 관측성 활성화");
     }
     if low.contains("backup") || low.contains("soft delete") || low.contains("purge protection") {
@@ -576,7 +769,11 @@ pub(crate) fn humanize_governance_doc_title_ko(raw_title: &str, rule_id: &str, r
     if low.contains("autoscale") || low.contains("capacity") || low.contains("replica") {
         return format!("{res_ko} 탄력적 확장 · 가용성 기준");
     }
-    if low.contains("firewall") || low.contains("waf") || low.contains("nsg") || low.contains("ddos") {
+    if low.contains("firewall")
+        || low.contains("waf")
+        || low.contains("nsg")
+        || low.contains("ddos")
+    {
         return format!("{res_ko} 경계 보안 · 방화벽 통제 기준");
     }
     if low.contains("secret") || low.contains("key rotation") || low.contains("expir") {
@@ -585,11 +782,18 @@ pub(crate) fn humanize_governance_doc_title_ko(raw_title: &str, rule_id: &str, r
     if low.contains("tag") || low.contains("naming") || low.contains("lock") {
         return format!("{res_ko} 거버넌스 태그 · 리소스 잠금 기준");
     }
-    let action_ko = if low.starts_with("require ") || low.starts_with("enforce ") || low.starts_with("ensure ") {
+    let action_ko = if low.starts_with("require ")
+        || low.starts_with("enforce ")
+        || low.starts_with("ensure ")
+    {
         "필수 준수 기준"
-    } else if low.starts_with("enable ") || low.starts_with("configure ") || low.starts_with("use ") {
+    } else if low.starts_with("enable ") || low.starts_with("configure ") || low.starts_with("use ")
+    {
         "권장 구성 기준"
-    } else if low.starts_with("disable ") || low.starts_with("restrict ") || low.starts_with("deny ") {
+    } else if low.starts_with("disable ")
+        || low.starts_with("restrict ")
+        || low.starts_with("deny ")
+    {
         "위험 구성 차단 기준"
     } else if low.starts_with("audit ") || low.starts_with("detect ") {
         "감사 · 탐지 기준"
@@ -702,7 +906,11 @@ pub async fn fetch_catalog_documents_filtered(
         let text = cell_str(r, 4);
         let content_hash = cell_str(r, 5);
         let neighbor_count = cell_i64(r, 6).unwrap_or(0);
-        let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        let lines: Vec<&str> = text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
         let resource_type = lines.get(1).copied().unwrap_or("azure-resource");
         let category = lines.get(2).copied().unwrap_or("general");
         let severity = lines.get(3).copied().unwrap_or("medium");
@@ -763,7 +971,18 @@ pub async fn fetch_rules(
     search: Option<&str>,
     limit: Option<usize>,
 ) -> Value {
-    fetch_rules_filtered(db, activation_state, search, None, None, None, None, limit, None).await
+    fetch_rules_filtered(
+        db,
+        activation_state,
+        search,
+        None,
+        None,
+        None,
+        None,
+        limit,
+        None,
+    )
+    .await
 }
 
 pub(super) struct BaselineRuleOutcome {
@@ -794,8 +1013,9 @@ pub(super) struct GovernanceOntologyIndex {
 }
 
 pub(super) const ONTOLOGY_INDEX_CACHE_TTL_SECS: u64 = 30;
-pub(super) static ONTOLOGY_INDEX_CACHE: OnceLock<RwLock<Option<(Instant, GovernanceOntologyIndex)>>> =
-    OnceLock::new();
+pub(super) static ONTOLOGY_INDEX_CACHE: OnceLock<
+    RwLock<Option<(Instant, GovernanceOntologyIndex)>>,
+> = OnceLock::new();
 
 pub(super) async fn load_governance_ontology_index(db: &DbHandle) -> GovernanceOntologyIndex {
     if !db.is_configured() {
@@ -810,7 +1030,7 @@ pub(super) async fn load_governance_ontology_index(db: &DbHandle) -> GovernanceO
         }
     }
     let sql = "SELECT id, COALESCE(properties->>'name', id), \
-               COALESCE(NULLIF(properties->>'type', ''), NULLIF(resource_type, ''), object_type, ''), \
+               COALESCE(NULLIF(properties->>'type', ''), NULLIF(properties->>'resource_type', ''), object_type, ''), \
                COALESCE(properties->>'resourceGroup', ''), \
                COALESCE(EXTRACT(EPOCH FROM updated_at)::BIGINT, 0) \
                FROM ontology_resource \
@@ -903,8 +1123,7 @@ pub(super) fn resource_matches_type_hint(res: &ObservedOntologyResource, raw_hin
         return false;
     }
     let rt = res.resource_type_low.as_str();
-    let id_low = res.id.to_ascii_lowercase();
-    if rt == hint || rt.contains(&hint) || id_low.contains(&hint) {
+    if rt == hint || rt.contains(&hint) {
         return true;
     }
     let canon_matches: &[(&[&str], &[&str])] = &[
@@ -921,7 +1140,16 @@ pub(super) fn resource_matches_type_hint(res: &ObservedOntologyResource, raw_hin
             &["virtualmachinescalesets", "vm-scale-set", "vmss"],
         ),
         (
-            &["compute.vm", "virtual-machine", "virtualmachine", "windows", "linux", "ubuntu", "debian", "rhel"],
+            &[
+                "compute.vm",
+                "virtual-machine",
+                "virtualmachine",
+                "windows",
+                "linux",
+                "ubuntu",
+                "debian",
+                "rhel",
+            ],
             &["virtualmachines", "compute.vm", "virtual-machine"],
         ),
         (
@@ -933,17 +1161,28 @@ pub(super) fn resource_matches_type_hint(res: &ObservedOntologyResource, raw_hin
             &["containerregistry", "registries", "container-registry"],
         ),
         (
-            &["postgresql", "postgres", "sql", "database", "cosmos", "mysql"],
-            &["postgresql", "dbforpostgresql", "sql", "documentdb", "mysql", "database"],
+            &[
+                "postgresql",
+                "postgres",
+                "sql",
+                "database",
+                "cosmos",
+                "mysql",
+            ],
+            &[
+                "postgresql",
+                "dbforpostgresql",
+                "sql",
+                "documentdb",
+                "mysql",
+                "database",
+            ],
         ),
         (
             &["secret-store", "key-vault", "keyvault", "vault"],
             &["keyvault", "vaults", "secret-store"],
         ),
-        (
-            &["cache", "redis"],
-            &["cache/redis", "redis", "cache"],
-        ),
+        (&["cache", "redis"], &["cache/redis", "redis", "cache"]),
         (
             &["network.nsg", "networksecuritygroup", "nsg"],
             &["networksecuritygroups", "network.nsg"],
@@ -961,23 +1200,70 @@ pub(super) fn resource_matches_type_hint(res: &ObservedOntologyResource, raw_hin
             &["publicipaddresses", "public-ip"],
         ),
         (
-            &["network.load-balancer", "loadbalancer", "application-gateway", "frontdoor", "firewall"],
-            &["loadbalancers", "applicationgateways", "azurefirewalls", "frontdoors"],
+            &[
+                "network.load-balancer",
+                "loadbalancer",
+                "application-gateway",
+                "frontdoor",
+                "firewall",
+            ],
+            &[
+                "loadbalancers",
+                "applicationgateways",
+                "azurefirewalls",
+                "frontdoors",
+            ],
         ),
         (
             &["private-endpoint", "privatelink"],
             &["privateendpoints", "private-endpoint"],
         ),
         (
-            &["managed-identity", "userassignedidentities", "entra", "identity", "rbac", "role-assignment"],
-            &["userassignedidentities", "managed-identity", "roleassignments", "authorization"],
+            &[
+                "managed-identity",
+                "userassignedidentities",
+                "entra",
+                "identity",
+                "rbac",
+                "role-assignment",
+            ],
+            &[
+                "userassignedidentities",
+                "managed-identity",
+                "roleassignments",
+                "authorization",
+            ],
         ),
         (
-            &["api-gateway", "apim", "apimanagement"],
+            &["api-gateway", "apim", "apimanagement", "api management"],
             &["apimanagement", "api-gateway"],
         ),
         (
-            &["app-service", "web/sites", "webapp", "functionapp", "dotnet", "node", "nginx"],
+            &["vm-extension", "compute.vm-extension"],
+            &["virtualmachines", "compute.vm", "virtual-machine", "extensions"],
+        ),
+        (
+            &["service-bus", "servicebus", "service bus"],
+            &["microsoft.servicebus", "servicebus", "service-bus"],
+        ),
+        (
+            &["event-hub", "eventhub", "event hubs"],
+            &["microsoft.eventhub", "eventhub", "event-hub"],
+        ),
+        (
+            &["bastion", "bastionhosts"],
+            &["bastionhosts", "bastion"],
+        ),
+        (
+            &[
+                "app-service",
+                "web/sites",
+                "webapp",
+                "functionapp",
+                "dotnet",
+                "node",
+                "nginx",
+            ],
             &["microsoft.web/sites", "app-service", "containerapps"],
         ),
         (
@@ -987,7 +1273,7 @@ pub(super) fn resource_matches_type_hint(res: &ObservedOntologyResource, raw_hin
     ];
     for (hint_keys, rt_keys) in canon_matches {
         if hint_keys.iter().any(|hk| hint.contains(hk)) {
-            if rt_keys.iter().any(|rk| rt.contains(rk) || id_low.contains(rk)) {
+            if rt_keys.iter().any(|rk| rt.contains(rk)) {
                 return true;
             }
         }
@@ -1089,7 +1375,10 @@ pub(super) fn build_observation_evidence_json(
 
     if !type_hints.is_empty() {
         for res in &onto_index.resources {
-            if type_hints.iter().any(|h| resource_matches_type_hint(res, h)) {
+            if type_hints
+                .iter()
+                .any(|h| resource_matches_type_hint(res, h))
+            {
                 if !seen_ids.insert(res.id.clone()) {
                     continue;
                 }
@@ -1132,7 +1421,10 @@ pub(super) fn build_observation_evidence_json(
     let observability_tier = if let Some(_reason) = force_unobservable_reason {
         if total_matched > 0 {
             "partially_observed"
-        } else if onto_index.db_measured && !type_hints.is_empty() && !onto_index.resources.is_empty() {
+        } else if onto_index.db_measured
+            && !type_hints.is_empty()
+            && !onto_index.resources.is_empty()
+        {
             "not_in_scope"
         } else {
             "unobservable_manual"
@@ -1185,7 +1477,7 @@ pub(super) fn standard_framework_interview_choices() -> Value {
         {
             "code": "planned_remediation",
             "title_ko": "미적용 · 개선 작업 예정",
-            "title_en": "Not yet implemented — remediation scheduled"
+            "title_en": "Not yet implemented: remediation scheduled"
         },
         {
             "code": "not_applicable_scope",
@@ -1215,7 +1507,7 @@ pub(super) fn standard_cve_interview_choices() -> Value {
         {
             "code": "remediation_scheduled",
             "title_ko": "영향 가능 · 패치/교체 일정 수립 필요",
-            "title_en": "Potentially affected — remediation scheduled"
+            "title_en": "Potentially affected: remediation scheduled"
         }
     ])
 }
@@ -1225,7 +1517,7 @@ pub(super) fn standard_unknown_vuln_interview_choices() -> Value {
         {
             "code": "reviewed_false_positive",
             "title_ko": "코드·운영 확인 완료 (오탐/비도달 경로)",
-            "title_en": "Reviewed — false positive / unreachable path"
+            "title_en": "Reviewed: false positive / unreachable path"
         },
         {
             "code": "mitigation_in_place",
@@ -1256,7 +1548,10 @@ pub(super) fn extract_hints_from_rule_ids_and_text(
     for rid in linked_rules {
         let low = rid.to_ascii_lowercase();
         if let Some(first) = low.split('.').next() {
-            if !matches!(first, "sub-shield" | "rule" | "azure-builtin" | "ops" | "governance") {
+            if !matches!(
+                first,
+                "sub-shield" | "rule" | "azure-builtin" | "ops" | "governance"
+            ) {
                 add(first);
             }
         }
@@ -1275,10 +1570,18 @@ pub(super) fn extract_hints_from_rule_ids_and_text(
         if low.contains("vm") || low.contains("compute") {
             add("compute.vm");
         }
-        if low.contains("nsg") || low.contains("network") || low.contains("vnet") || low.contains("firewall") {
+        if low.contains("nsg")
+            || low.contains("network")
+            || low.contains("vnet")
+            || low.contains("firewall")
+        {
             add("network.nsg");
         }
-        if low.contains("identity") || low.contains("rbac") || low.contains("role") || low.contains("entra") {
+        if low.contains("identity")
+            || low.contains("rbac")
+            || low.contains("role")
+            || low.contains("entra")
+        {
             add("managed-identity");
         }
     }
@@ -1311,9 +1614,11 @@ pub(super) fn extract_hints_from_rule_ids_and_text(
 
 pub(super) fn format_rule_resource_type(raw: &str) -> String {
     let trimmed = raw.trim();
+    let low = trimmed.to_ascii_lowercase();
     if trimmed.is_empty()
         || trimmed.starts_with('-')
-        || trimmed.to_ascii_lowercase().contains("current-resourcetype")
+        || low.contains("current-resourcetype")
+        || low.contains("current--resourcetype")
     {
         "azure.resource".to_string()
     } else {
@@ -1347,7 +1652,9 @@ pub(super) struct RuleGuidanceInput<'a> {
     pub(super) outcome: Option<&'a BaselineRuleOutcome>,
 }
 
-pub(super) fn build_rule_guidance_ko(inp: &RuleGuidanceInput<'_>) -> (String, String, String, String) {
+pub(super) fn build_rule_guidance_ko(
+    inp: &RuleGuidanceInput<'_>,
+) -> (String, String, String, String) {
     let RuleGuidanceInput {
         rule_id,
         title_ko,
@@ -1362,104 +1669,125 @@ pub(super) fn build_rule_guidance_ko(inp: &RuleGuidanceInput<'_>) -> (String, St
         params,
         outcome,
     } = *inp;
-    let (mut current_state, recommended_config, benefit, verify) =
-        if let Some((before, after, ben, ver)) = active_rule_guidance_ko(rule_id) {
-            (
-                before.to_string(),
-                after.to_string(),
-                ben.to_string(),
-                ver.to_string(),
-            )
+    let (mut current_state, recommended_config, benefit, verify) = if let Some((
+        before,
+        after,
+        ben,
+        ver,
+    )) =
+        active_rule_guidance_ko(rule_id)
+    {
+        (
+            before.to_string(),
+            after.to_string(),
+            ben.to_string(),
+            ver.to_string(),
+        )
+    } else {
+        let kube_ruleset = params
+            .get("kube_bench_ruleset")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        let kube_audit = params
+            .get("kube_bench_audit")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        let policy_cat = params
+            .get("azure_policy_category")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        let policy_effect = params
+            .get("azure_policy_effect_default")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        let rem_act = if remediation_action.is_empty() {
+            "표준 정책 교정 절차"
         } else {
-            let kube_ruleset = params
-                .get("kube_bench_ruleset")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .unwrap_or("");
-            let kube_audit = params
-                .get("kube_bench_audit")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .unwrap_or("");
-            let policy_cat = params
-                .get("azure_policy_category")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .unwrap_or("");
-            let policy_effect = params
-                .get("azure_policy_effect_default")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .unwrap_or("");
-            let rem_act = if remediation_action.is_empty() {
-                "표준 정책 교정 절차"
-            } else {
-                remediation_action
-            };
-            let tpl_part = if remediation_template_ref.is_empty() {
-                String::new()
-            } else {
-                format!(" ({remediation_template_ref})")
-            };
-            let check_ref = if check_logic_ref.is_empty() {
-                rule_id
-            } else {
-                check_logic_ref
-            };
-            let prop_part = if evaluated_properties.is_empty() {
-                String::new()
-            } else {
-                format!(" (점검 속성: {evaluated_properties})")
-            };
+            remediation_action
+        };
+        let tpl_part = if remediation_template_ref.is_empty() {
+            String::new()
+        } else {
+            format!(" ({remediation_template_ref})")
+        };
+        let check_ref = if check_logic_ref.is_empty() {
+            rule_id
+        } else {
+            check_logic_ref
+        };
+        let prop_part = if evaluated_properties.is_empty() {
+            String::new()
+        } else {
+            format!(" (점검 속성: {evaluated_properties})")
+        };
 
-            let before = if !policy_cat.is_empty() {
-                format!(
-                    "{resource_type} 리소스가 Azure Policy({policy_cat}{}) 기준 「{title_ko}」을 충족하지 않아 {severity} 심각도 위반 위험에 노출되어 있습니다{prop_part}.",
+        let res_ko = humanize_doc_resource_ko(resource_type);
+        let sev_ko = match severity.to_ascii_lowercase().as_str() {
+            "critical" | "sev1" | "p0" => "긴급",
+            "high" | "sev2" | "p1" => "높음",
+            "low" | "info" => "낮음",
+            _ => "보통",
+        };
+        let cat_ko = match category.to_ascii_lowercase().as_str() {
+            "security" => "보안",
+            "compliance" => "규정 준수",
+            "reliability" | "resilience" => "복원력",
+            "config_drift" | "change_safety" => "변경 안전",
+            "cost" | "finops" => "비용",
+            _ => "운영",
+        };
+        let before = if !policy_cat.is_empty() {
+            format!(
+                    "{res_ko} 리소스가 Azure Policy({policy_cat}{}) 기준 「{title_ko}」을 충족하지 않아 {sev_ko} 심각도 위반 위험에 노출되어 있습니다{prop_part}.",
                     if policy_effect.is_empty() {
                         String::new()
                     } else {
                         format!(", 기본 효과: {policy_effect}")
                     }
                 )
-            } else if !kube_ruleset.is_empty() {
-                format!(
-                    "{resource_type} 대상 CIS Kubernetes 벤치마크({kube_ruleset}) 항목 「{title_ko}」 기준 미충족 상태가 탐지됩니다 ({check_ref})."
+        } else if !kube_ruleset.is_empty() {
+            format!(
+                    "{res_ko} 대상 CIS Kubernetes 벤치마크({kube_ruleset}) 항목 「{title_ko}」 기준 미충족 상태가 탐지됩니다 ({check_ref})."
                 )
-            } else {
-                format!(
-                    "{resource_type} 리소스 구성이 「{title_ko}」 기준을 충족하지 못하여 {check_ref} 평가에서 {severity} 심각도 위반이 발생합니다{prop_part}."
+        } else {
+            format!(
+                    "{res_ko} 리소스 구성이 「{title_ko}」 기준을 충족하지 못하여 {check_ref} 평가에서 {sev_ko} 심각도 위반이 발생합니다{prop_part}."
                 )
-            };
+        };
 
-            let after = format!(
-                "{rem_act}{tpl_part} 조치를 통해 {resource_type} 리소스 구성을 「{title_ko}」 기준에 맞게 전환합니다."
+        let after = format!(
+                "{rem_act}{tpl_part} 조치를 통해 {res_ko} 리소스 구성을 「{title_ko}」 기준에 맞게 전환합니다."
             );
 
-            let ben = if !description_ko.is_empty() {
-                utf8_truncate(description_ko, 240)
-            } else {
-                format!(
-                    "{resource_type} 리소스의 {category} 기준 이탈을 결정론적으로 탐지하고 {rem_act} 조치를 통해 운영·보안 위험을 사전에 차단합니다."
+        let ben = if !description_ko.is_empty() {
+            utf8_truncate(description_ko, 240)
+        } else {
+            format!(
+                    "{res_ko} 리소스의 {cat_ko} 기준 이탈을 규칙 기반으로 탐지하고 {rem_act} 조치를 통해 운영·보안 위험을 사전에 차단합니다."
                 )
-            };
+        };
 
-            let ver = if !kube_audit.is_empty() {
-                format!(
-                    "감사 명령어({})를 실행하고 다음 인벤토리 세대에서 {check_ref} 검사를 재평가하여 준수(Compliant) 여부를 검증합니다.",
+        let ver = if !kube_audit.is_empty() {
+            format!(
+                    "점검 명령어({})를 실행하고 다음 인벤토리 수집 주기에서 {check_ref} 검사를 재평가하여 기준 충족 여부를 확인합니다.",
                     utf8_truncate(kube_audit, 140)
                 )
-            } else if !evaluated_properties.is_empty() {
-                format!(
-                    "최신 인벤토리 스냅샷의 {evaluated_properties} 속성과 {check_ref} T0 평가 결과가 준수(Compliant)로 전환되었는지 확인합니다."
+        } else if !evaluated_properties.is_empty() {
+            format!(
+                    "최신 인벤토리 스냅샷의 {evaluated_properties} 속성과 {check_ref} 자동 규칙 평가 결과가 기준 충족 상태로 전환되었는지 확인합니다."
                 )
-            } else {
-                format!(
-                    "다음 인벤토리 스냅샷에서 {check_ref} 규칙 재평가 결과가 준수(Compliant)이며 활성 위반 0건인지 검증합니다."
+        } else {
+            format!(
+                    "다음 인벤토리 스냅샷에서 {check_ref} 규칙 재평가 결과가 기준 충족이며 활성 위반 0건인지 확인합니다."
                 )
-            };
-
-            (before, after, ben, ver)
         };
+
+        (before, after, ben, ver)
+    };
 
     if let Some(out) = outcome {
         let total = out.violated + out.compliant + out.abstained;
@@ -1470,7 +1798,7 @@ pub(super) fn build_rule_guidance_ko(inp: &RuleGuidanceInput<'_>) -> (String, St
                 format!(" · 대표 위반 대상: {}", out.sample_violated.join(", "))
             };
             current_state.push_str(&format!(
-                " [실DB 평가 현황: 위반 {}건 · 준수 {}건 · 보류 {}건{}]",
+                " [실제 운영 평가 현황: 위반 {}건 · 준수 {}건 · 보류 {}건{}]",
                 out.violated, out.compliant, out.abstained, sample_suffix
             ));
         }
@@ -1517,7 +1845,10 @@ pub(super) async fn load_baseline_outcomes(db: &DbHandle) -> HashMap<String, Bas
     if let Ok(res) = kv_res {
         for row in &res.rows {
             let raw_ref = cell_str(row, 0);
-            let rule_id = raw_ref.strip_prefix("rule:").unwrap_or(&raw_ref).to_string();
+            let rule_id = raw_ref
+                .strip_prefix("rule:")
+                .unwrap_or(&raw_ref)
+                .to_string();
             if rule_id.is_empty() {
                 continue;
             }

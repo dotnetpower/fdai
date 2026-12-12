@@ -159,7 +159,11 @@ impl DbHandle {
         if direct.is_configured() {
             return direct;
         }
-        if std::env::var("FDAI_CONSOLE_V4_DISABLE_DOTENV").ok().as_deref() == Some("1") {
+        if std::env::var("FDAI_CONSOLE_V4_DISABLE_DOTENV")
+            .ok()
+            .as_deref()
+            == Some("1")
+        {
             return direct;
         }
         let allow_mutations = std::env::var("FDAI_CONSOLE_V4_ALLOW_DB_WRITES")
@@ -273,7 +277,8 @@ impl DbHandle {
             .await
             .map_err(|_| String::from("db_semaphore_closed"))?;
         let guarded = format!("BEGIN TRANSACTION READ ONLY; {safe_sql}; COMMIT;");
-        let run = tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, &guarded)).await;
+        let run =
+            tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, &guarded)).await;
         let ts = now_epoch_s();
         match run {
             Ok(Ok(res)) => {
@@ -293,6 +298,50 @@ impl DbHandle {
 
     pub async fn query_single_readonly(&self, sql: &str) -> Result<PgQueryResult, String> {
         self.query_readonly(sql).await
+    }
+
+    pub async fn query_many_readonly(&self, sqls: &[&str]) -> Result<Vec<PgQueryResult>, String> {
+        if sqls.is_empty() {
+            return Ok(Vec::new());
+        }
+        let safe_sqls: Vec<&str> = sqls
+            .iter()
+            .map(|sql| reject_unsafe_readonly_sql(sql))
+            .collect::<Result<_, _>>()?;
+        let Some(cfg) = self.cfg.as_ref() else {
+            return Err(String::from("db_unconfigured"));
+        };
+        let _permit = self
+            .sem
+            .acquire()
+            .await
+            .map_err(|_| String::from("db_semaphore_closed"))?;
+        let run = async {
+            let mut client = PgWireClient::connect(cfg).await?;
+            client.simple_query("BEGIN TRANSACTION READ ONLY").await?;
+            let mut results = Vec::with_capacity(safe_sqls.len());
+            for sql in safe_sqls {
+                results.push(client.simple_query(sql).await?);
+            }
+            client.simple_query("COMMIT").await?;
+            let _ = client.terminate().await;
+            Ok::<Vec<PgQueryResult>, String>(results)
+        };
+        let ts = now_epoch_s();
+        match tokio::time::timeout(QUERY_TIMEOUT, run).await {
+            Ok(Ok(results)) => {
+                self.health.record_ok(ts);
+                Ok(results)
+            }
+            Ok(Err(_)) => {
+                self.health.record_err(ts, false);
+                Err(String::from("pg_query_failed"))
+            }
+            Err(_) => {
+                self.health.record_err(ts, true);
+                Err(String::from("pg_query_timeout"))
+            }
+        }
     }
 
     pub async fn execute_audited_kv_mutation(
@@ -318,10 +367,16 @@ impl DbHandle {
         let allow_loopback_settings_5432 = is_settings_key
             && self.allow_settings_writes
             && is_loopback_host(&cfg.host)
-            && std::env::var("FDAI_ALLOW_RUNTIME_5432_MUTATION").ok().as_deref() != Some("0");
+            && std::env::var("FDAI_ALLOW_RUNTIME_5432_MUTATION")
+                .ok()
+                .as_deref()
+                != Some("0");
         if cfg.port == 5432
             && !allow_loopback_settings_5432
-            && std::env::var("FDAI_ALLOW_RUNTIME_5432_MUTATION").ok().as_deref() != Some("1")
+            && std::env::var("FDAI_ALLOW_RUNTIME_5432_MUTATION")
+                .ok()
+                .as_deref()
+                != Some("1")
         {
             return Err(String::from("runtime_5432_write_guard"));
         }
@@ -540,8 +595,16 @@ pub fn validate_document_ontology_dml_sql(sql: &str) -> Result<(), String> {
     }
     let upper = trimmed.to_ascii_uppercase();
     for forbidden in [
-        "DROP ", "TRUNCATE ", "ALTER ", "CREATE ", "GRANT ", "REVOKE ", "COPY ", "DO $$",
-        "PG_SLEEP", "INFORMATION_SCHEMA",
+        "DROP ",
+        "TRUNCATE ",
+        "ALTER ",
+        "CREATE ",
+        "GRANT ",
+        "REVOKE ",
+        "COPY ",
+        "DO $$",
+        "PG_SLEEP",
+        "INFORMATION_SCHEMA",
     ] {
         if upper.contains(forbidden) {
             return Err(format!("forbidden_sql_keyword:{forbidden}"));
@@ -638,7 +701,15 @@ pub fn validate_code_security_dml_sql(sql: &str) -> Result<(), String> {
         return Err(String::from("forbidden_sql_comment_or_dollar_quote"));
     }
     let up_unquoted = unquoted.to_ascii_uppercase();
-    for forbidden in ["DROP ", "TRUNCATE ", "ALTER ", "GRANT ", "REVOKE ", "CREATE ", "COPY "] {
+    for forbidden in [
+        "DROP ",
+        "TRUNCATE ",
+        "ALTER ",
+        "GRANT ",
+        "REVOKE ",
+        "CREATE ",
+        "COPY ",
+    ] {
         if up_unquoted.contains(forbidden) {
             return Err(format!("forbidden_ddl_keyword:{forbidden}"));
         }
@@ -688,9 +759,15 @@ mod db_guard_tests {
         ).is_ok());
         assert!(validate_code_security_dml_sql(
             "INSERT INTO ontology_finding (rule_id, resource_ref) VALUES ('r1', 'res1')"
-        ).is_ok());
-        assert!(validate_code_security_dml_sql("DELETE FROM ontology_finding WHERE id = '1'").is_err());
-        assert!(validate_code_security_dml_sql("UPDATE ontology_finding SET state = 'resolved'").is_err());
+        )
+        .is_ok());
+        assert!(
+            validate_code_security_dml_sql("DELETE FROM ontology_finding WHERE id = '1'").is_err()
+        );
+        assert!(
+            validate_code_security_dml_sql("UPDATE ontology_finding SET state = 'resolved'")
+                .is_err()
+        );
         assert!(validate_code_security_dml_sql("DROP TABLE causal_edge_evidence").is_err());
     }
 

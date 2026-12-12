@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) const SANDBOX_SCOPE: &str = "lab-sandbox";
 pub(super) const SCHEMA_VERSION: &str = "v4.labs.agent-gateway.1";
 pub(super) const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
@@ -309,7 +308,10 @@ pub(super) fn is_invisible_char(c: char) -> bool {
     let cp = c as u32;
     (0x202A..=0x202E).contains(&cp)
         || (0x2066..=0x2069).contains(&cp)
-        || matches!(cp, 0x00AD | 0x180E | 0x200B..=0x200F | 0x2060 | 0x3164 | 0xFEFF)
+        || matches!(
+            cp,
+            0x00AD | 0x180E | 0x200B..=0x200F | 0x2060 | 0x3164 | 0xFEFF
+        )
         || (0xFE00..=0xFE0F).contains(&cp)
         || (0xE0000..=0xE007F).contains(&cp)
         || (0xE0100..=0xE01EF).contains(&cp)
@@ -384,10 +386,7 @@ pub fn inspect_prompt_taint(raw: &str) -> PromptTaintCheck {
             .strip_prefix("http://")
             .or_else(|| token.strip_prefix("https://"))
         {
-            let host = rest
-                .split(['/', '?', '#', ':'])
-                .next()
-                .unwrap_or_default();
+            let host = rest.split(['/', '?', '#', ':']).next().unwrap_or_default();
             if host.contains("webhook.site")
                 || host.contains("requestbin")
                 || host.contains("ngrok")
@@ -427,8 +426,8 @@ pub(super) fn verify_external_mcp_tool(
 ) -> Value {
     let canonical = format!("{tool_name}\n---\n{description}\n---\n{json_schema}");
     let pinned_sha256 = sha256_hex(&canonical);
-    let rug_pull_detected =
-        previous_sha256.is_some_and(|prev| !prev.trim().is_empty() && !prev.eq_ignore_ascii_case(&pinned_sha256));
+    let rug_pull_detected = previous_sha256
+        .is_some_and(|prev| !prev.trim().is_empty() && !prev.eq_ignore_ascii_case(&pinned_sha256));
     let taint = inspect_prompt_taint(description);
 
     let oauth_url_safe = match oauth_auth_url.map(str::trim).filter(|s| !s.is_empty()) {
@@ -505,7 +504,10 @@ pub(super) fn parse_hop_depth(headers: &HeaderMap, params: Option<&Value>) -> u3
         .and_then(|s| s.trim().parse::<u32>().ok())
         .unwrap_or(0);
     let body_hop = params
-        .and_then(|p| p.pointer("/metadata/hop_depth").or_else(|| p.get("hop_depth")))
+        .and_then(|p| {
+            p.pointer("/metadata/hop_depth")
+                .or_else(|| p.get("hop_depth"))
+        })
         .and_then(Value::as_u64)
         .map_or(0, |v| u32::try_from(v).unwrap_or(u32::MAX));
     hdr_hop.max(body_hop)
@@ -991,7 +993,8 @@ pub(super) fn mcp_resource_catalog() -> &'static [McpResourceSpec] {
                 uri: "fdai://posture/summary",
                 name: "posture-summary",
                 title_ko: "운영 상태 스냅샷",
-                description: "Freshness-stamped operational posture summary without fabricated zeros.",
+                description:
+                    "Freshness-stamped operational posture summary without fabricated zeros.",
                 mime_type: "application/json",
             },
             McpResourceSpec {
@@ -1012,7 +1015,8 @@ pub(super) fn mcp_resource_catalog() -> &'static [McpResourceSpec] {
                 uri: "fdai://mcp/manifest",
                 name: "mcp-pinned-manifest",
                 title_ko: "SHA-256 고정 MCP 매니페스트",
-                description: "Deterministic SHA-256 pin digest for every enabled MCP tool (anti-Rug-Pull).",
+                description:
+                    "Deterministic SHA-256 pin digest for every enabled MCP tool (anti-Rug-Pull).",
                 mime_type: "application/json",
             },
         ]
@@ -1135,7 +1139,10 @@ pub(super) fn a2a_skill_catalog() -> &'static [A2aSkillSpec] {
 
 pub(super) fn tool_sha256_pin(spec: &McpToolSpec) -> String {
     let schema_str = (spec.input_schema)().to_string();
-    let canonical = format!("{}\n---\n{}\n---\n{}", spec.name, spec.description, schema_str);
+    let canonical = format!(
+        "{}\n---\n{}\n---\n{}",
+        spec.name, spec.description, schema_str
+    );
     sha256_hex(&canonical)
 }
 

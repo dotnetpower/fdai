@@ -1,35 +1,36 @@
-<section class="panel-view" data-panel-id="resources" data-hub-root="dashboard" data-panel-title="리소스 현황" data-panel-summary="구독·리소스 그룹별 상태 밀집 맵과 6축 기록 상태 인스펙터 기반 이상 리소스 드릴다운" hidden>
-  <!-- 1-click map filter strip (no drawer collision, filters map immediately) -->
+<section class="panel-view" data-panel-id="resources" data-hub-root="dashboard" data-panel-title="리소스 현황" data-panel-summary="구독·리소스 그룹별 Azure 리소스 상태 분포와 우측 상세 패널 기반 이상 항목 확인" hidden>
+  <!-- 1-click status filter strip (all == live + sre + sec + stopped + delayed + uncollected) -->
   <div class="ov-stat-filter-strip" role="group" aria-label="리소스 상태 빠른 필터" id="ovResStatStrip" data-no-float-open>
     <button type="button" class="ov-stat-filter" data-res-quick="all" aria-pressed="true"><span class="cs-dot" style="background:var(--sig-live)"></span><span>전체 리소스</span><strong>2,213</strong></button>
     <button type="button" class="ov-stat-filter" data-res-quick="live" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-live)"></span><span>정상 관측</span><strong>2,187</strong></button>
     <button type="button" class="ov-stat-filter" data-res-quick="sre" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-sre)"></span><span>SRE 주의</span><strong>6</strong></button>
     <button type="button" class="ov-stat-filter" data-res-quick="sec" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-sec)"></span><span>보안 이상</span><strong>3</strong></button>
+    <button type="button" class="ov-stat-filter" data-res-quick="stopped" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-auto)"></span><span>중지됨</span><strong>0</strong></button>
     <button type="button" class="ov-stat-filter" data-res-quick="delayed" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-human)"></span><span>수집 지연</span><strong>3</strong></button>
     <button type="button" class="ov-stat-filter" data-res-quick="uncollected" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-auto)"></span><span>미관측</span><strong>14</strong></button>
   </div>
 
   <div class="ov-res-layout" id="ovResourceWorkbench" data-float-scrim="none">
-    <section class="surface-card" aria-label="인터랙티브 Azure 리소스 맵">
+    <section class="surface-card" aria-label="Azure 리소스 상태 분포 맵">
       <div class="card-head ov-res-card-head" data-no-float-open>
         <div>
-          <h3 class="card-title">구독별 Azure 리소스 토폴로지 · 밀집 맵</h3>
-          <p class="card-desc">공식 Azure 아이콘으로 리소스 유형을 판별하고, 클릭 시 우측 6축 기록 상태 인스펙터에서 상세를 확인합니다.</p>
+          <h3 class="card-title">Azure 리소스 분포 · 상태 맵</h3>
+          <p class="card-desc">리소스 유형별 상태를 한눈에 확인하고, 항목을 선택해 우측 상세 패널에서 상태와 연관 정보를 조회합니다.</p>
         </div>
         <div class="toolbar-inline">
           <div class="seg-group" role="tablist" aria-label="리소스 보기 전환">
-            <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" aria-pressed="true" data-res-view="cluster">구독별 맵</button>
-            <button type="button" role="tab" class="seg-btn" aria-selected="false" aria-pressed="false" data-res-view="hex">육각 밀집 맵</button>
+            <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" aria-pressed="true" data-res-view="cluster">그룹별 맵</button>
+            <button type="button" role="tab" class="seg-btn" aria-selected="false" aria-pressed="false" data-res-view="hex">육각 타일 맵</button>
             <button type="button" role="tab" class="seg-btn" aria-selected="false" aria-pressed="false" data-res-view="list">목록</button>
           </div>
           <div class="cs-action-menu" data-no-float-open>
-            <button type="button" class="cs-btn cs-btn-sm" data-ov-menu-btn data-action-surface="menu" aria-haspopup="menu" aria-expanded="false" data-ut-title="목록 보기 · 내보내기 작업 (조회 전용)" data-ut-body="체크리스트 추가, JSON/JSONL/CSV 내보내기, 그룹 펼치기/접기, 필터 초기화 등 읽기 전용 화면 도구를 엽니다.">작업</button>
+            <button type="button" class="cs-btn cs-btn-sm" data-ov-menu-btn data-action-surface="menu" aria-haspopup="menu" aria-expanded="false" data-ut-title="목록 보기 · 내보내기 작업 (조회 전용)" data-ut-body="체크리스트 추가, 요약 복사, CSV/JSONL 저장, 그룹 펼치기·접기, 필터 초기화 등 읽기 전용 도구를 엽니다.">작업</button>
             <div class="cs-action-menu-pop" role="menu" hidden>
-              <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResChecklistBtn" aria-label="이상 리소스 체크리스트 추가" data-ut-title="이상 리소스 체크리스트 등록" data-ut-body="현재 선택되었거나 이상 상태인 리소스를 대응 런북 체크리스트에 원클릭 추가합니다.">체크리스트 추가</button>
-              <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResCopyJsonBtn" data-action-surface="copy" aria-label="리소스 현황 요약 JSON 복사" data-ut-title="리소스 요약 JSON 복사 (시크릿 자동 마스킹)" data-ut-body="현재 필터 조건의 리소스 요약 JSON을 클립보드에 안전하게 복사합니다.">요약 JSON 복사</button>
-              <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResJsonlBtn" data-action-surface="download" aria-label="리소스 목록 JSONL 내보내기" data-ut-title="리소스 JSONL 내보내기 (조회 전용)" data-ut-body="현재 필터 조건의 리소스 목록을 줄 단위 JSONL 파일로 내려받습니다.">목록 JSONL 내보내기</button>
-              <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResCsvQuickBtn" data-action-surface="download" aria-label="리소스 목록 CSV 내보내기" data-ut-title="리소스 CSV 내보내기 (조회 전용)" data-ut-body="현재 필터 조건의 리소스 목록을 CSV 파일로 내려받습니다.">목록 CSV 내보내기</button>
-              <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResCsvBtn" data-action-surface="download" hidden>현재 목록 CSV 내보내기</button>
+              <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResChecklistBtn" aria-label="이상 리소스 체크리스트 추가" data-ut-title="이상 리소스 체크리스트 등록" data-ut-body="현재 선택되었거나 이상 상태인 리소스를 대응 체크리스트에 등록합니다.">체크리스트 추가</button>
+              <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResCopyJsonBtn" data-action-surface="copy" aria-label="리소스 현황 요약 데이터 복사" data-ut-title="리소스 요약 데이터 복사 (민감정보 마스킹)" data-ut-body="현재 필터 조건의 리소스 요약 데이터를 안전하게 마스킹해 클립보드에 복사합니다.">요약 데이터 복사</button>
+              <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResJsonlBtn" data-action-surface="download" aria-label="리소스 목록 JSONL 저장" data-ut-title="리소스 JSONL 저장 (조회 전용)" data-ut-body="현재 필터 조건의 리소스 목록을 줄 단위 JSONL 파일로 내려받습니다.">목록 JSONL 저장</button>
+              <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResCsvQuickBtn" data-action-surface="download" aria-label="리소스 목록 CSV 저장" data-ut-title="리소스 CSV 저장 (조회 전용)" data-ut-body="현재 필터 조건의 리소스 목록을 CSV 파일로 내려받습니다.">목록 CSV 저장</button>
+              <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResCsvBtn" data-action-surface="download" hidden>현재 목록 CSV 저장</button>
               <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResExpandAllBtn" data-ut-title="모든 그룹 펼치기" data-ut-body="접혀 있는 모든 리소스 그룹 섹션을 한 번에 펼칩니다.">그룹 모두 펼치기</button>
               <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResCollapseAllBtn" data-ut-title="모든 그룹 접기" data-ut-body="펼쳐진 모든 리소스 그룹 섹션을 한 번에 접습니다.">그룹 모두 접기</button>
               <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResResetBtn" data-ut-title="필터 초기화 (되돌리기 지원)" data-ut-body="구독·유형·상태·검색어 필터만 기본값으로 초기화합니다. 직후 되돌리기 버튼으로 복구할 수 있습니다.">필터 초기화</button>
@@ -38,21 +39,21 @@
         </div>
       </div>
 
-      <!-- Compact Lens + Quick Type Strip -->
+      <!-- Compact Control Strip: Status Criterion + Single-row Type Strip + Search/RG/Env -->
       <div class="ov-res-control-strip" data-no-float-open>
         <div class="toolbar-inline ov-res-lens-row">
-          <div class="seg-group" role="group" aria-label="6대 관측 기준" id="ovResLensGroup">
-            <button type="button" class="seg-btn is-active" aria-pressed="true" data-res-lens="resource">리소스</button>
+          <div class="seg-group" role="group" aria-label="상태 표시 기준" id="ovResLensGroup">
+            <button type="button" class="seg-btn is-active" aria-pressed="true" data-res-lens="resource">종합</button>
             <button type="button" class="seg-btn" aria-pressed="false" data-res-lens="operation">운영</button>
-            <button type="button" class="seg-btn" aria-pressed="false" data-res-lens="provisioning">프로비저닝</button>
-            <button type="button" class="seg-btn" aria-pressed="false" data-res-lens="serving">서빙</button>
+            <button type="button" class="seg-btn" aria-pressed="false" data-res-lens="provisioning">구성·배포</button>
+            <button type="button" class="seg-btn" aria-pressed="false" data-res-lens="serving">서비스 운영</button>
             <button type="button" class="seg-btn" aria-pressed="false" data-res-lens="availability">가용성</button>
-            <button type="button" class="seg-btn" aria-pressed="false" data-res-lens="observation">관측 신선도</button>
+            <button type="button" class="seg-btn" aria-pressed="false" data-res-lens="observation">수집 최신성</button>
           </div>
-          <span class="cs-status-inline" id="ovResLensBadge"><span class="cs-dot" style="background:var(--sig-live)"></span><span>관측 기준: 리소스 종합 상태</span></span>
+          <span class="cs-status-inline" id="ovResLensBadge"><span class="cs-dot" style="background:var(--sig-live)"></span><span>표시 기준: 리소스 종합 상태</span></span>
         </div>
 
-        <!-- Quick Resource Type Filter Chips -->
+        <!-- Quick Resource Type Filter Chips (single horizontal strip) -->
         <div class="toolbar-inline ov-res-type-row" role="group" aria-label="리소스 유형 빠른 필터" id="ovResTypeChips">
           <button type="button" class="seg-btn is-active" aria-pressed="true" data-res-type-chip="all">전체 유형</button>
           <button type="button" class="seg-btn" aria-pressed="false" data-res-type-chip="vm">컴퓨트 · VM</button>
@@ -68,7 +69,7 @@
         <div class="ov-res-filters">
           <div class="search-wrap">
             <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-            <input type="search" class="cs-input search-input" id="ovResSearch" data-resource-autocomplete="1" maxlength="200" placeholder="리소스명·RG·태그·type:vm 검색" title="리소스명, RG, 태그, IP 또는 type:vm, rg:, tag:, env: 접두 토큰 검색" aria-label="리소스 검색" autocomplete="off" spellcheck="false">
+            <input type="search" class="cs-input search-input" id="ovResSearch" data-resource-autocomplete="1" maxlength="200" placeholder="리소스명 · 리소스 그룹 · 태그 검색" title="리소스명, 리소스 그룹, 태그, IP 또는 type:vm, rg:, tag:, env: 조건 검색" aria-label="리소스 검색" autocomplete="off" spellcheck="false">
             <button type="button" class="search-clear" id="ovResSearchClear" aria-label="리소스 검색어 지우기" hidden>×</button>
           </div>
           <select class="cs-select" aria-label="리소스 그룹 필터" id="ovResRgFilter">
@@ -76,8 +77,8 @@
           </select>
           <select class="cs-select" aria-label="워크로드 환경 필터" id="ovResEnvFilter">
             <option value="all">환경: 전체</option>
-            <option value="prod">운영 (prod)</option>
-            <option value="benchmark">랩 · 샌드박스 (lab)</option>
+            <option value="prod">운영 환경</option>
+            <option value="benchmark">테스트 · 랩 환경</option>
           </select>
           <button type="button" class="ov-active-filter-chip" id="ovResActiveFilterChip" hidden data-ut-title="적용 중인 필터 초기화 (되돌리기 지원)" data-ut-body="현재 적용된 구독·유형·상태·검색어 필터를 모두 해제합니다. 8초 내 되돌리기 버튼으로 복구할 수 있습니다.">필터 0개 · 초기화 ×</button>
           <button type="button" class="ov-active-filter-chip" id="ovResUndoResetBtn" hidden data-ut-title="방금 초기화한 필터 복원" data-ut-body="직전에 초기화한 리소스 필터 조건을 그대로 다시 적용합니다.">방금 초기화함 · 되돌리기 ↩</button>
@@ -85,18 +86,18 @@
       </div>
 
       <div class="ov-evidence-bar" role="status" aria-live="polite" id="ovResResultMeta" data-no-float-open>
-        <span class="cs-status-inline" id="ovResViewBadge"><span class="cs-dot" style="background:var(--sig-live)"></span><span>보기: 구독별 맵</span></span>
-        <span id="ovResResultSummary">표시 중: <strong id="ovResShownCount">10</strong>개 핵심 표본 (전체 <strong id="ovResTotalCount">2,213</strong>개 중) · 커버리지 <strong id="ovResCovPct">99.2%</strong></span>
+        <span class="cs-status-inline" id="ovResViewBadge"><span class="cs-dot" style="background:var(--sig-live)"></span><span>보기: 그룹별 맵</span></span>
+        <span id="ovResResultSummary">표시 중: <strong id="ovResShownCount">10</strong>개 핵심 표본 (전체 <strong id="ovResTotalCount">2,213</strong>개 중) · 관측 완료율 <strong id="ovResCovPct">99.2%</strong></span>
         <div class="toolbar-inline" id="ovResPager">
-          <span class="cell-mono" id="ovResPageMeta">1 / 1</span>
+          <span class="ov-num-cell" id="ovResPageMeta">1 / 1</span>
           <button type="button" class="cs-btn cs-btn-sm" id="ovResPrevBtn" disabled title="첫 페이지입니다" data-ut-tip="첫 페이지입니다">이전</button>
           <button type="button" class="cs-btn cs-btn-sm" id="ovResNextBtn" disabled title="마지막 페이지입니다" data-ut-tip="마지막 페이지입니다">다음</button>
         </div>
       </div>
 
-      <!-- View 1: Subscription Cluster Map -->
+      <!-- View 1: Resource Group Cluster Map -->
       <div id="ovResClusterPane" class="ov-stack"></div>
-      <!-- View 2: Hex Honeycomb Map -->
+      <!-- View 2: Hex Tile Map -->
       <div id="ovResHexPane" hidden></div>
       <!-- View 3: Resource List Table -->
       <div id="ovResListPane" class="table-wrap" hidden></div>
@@ -105,15 +106,15 @@
           <h4 class="cs-empty-state-title">현재 필터 조건과 일치하는 리소스가 없습니다</h4>
           <span class="cs-badge"><span class="cs-dot"></span>0건 일치</span>
         </div>
-        <p class="cs-empty-state-desc" id="ovResEmptyScopeHint">구독, 리소스 유형, 상태, 환경 또는 검색어 조건을 완화하면 관측 리소스를 다시 확인할 수 있습니다. 찾는 VM이 보이지 않으면 관측 범위에서 해당 구독·리소스 그룹 수집 여부를 확인하세요.</p>
+        <p class="cs-empty-state-desc" id="ovResEmptyScopeHint">구독, 리소스 유형, 상태, 환경 또는 검색어 조건을 완화하면 관측 리소스를 다시 확인할 수 있습니다. 찾는 리소스가 보이지 않으면 관측 범위에서 해당 구독·리소스 그룹 수집 여부를 확인하세요.</p>
         <div class="cs-empty-state-actions">
           <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="ovResEmptyResetBtn">필터 초기화</button>
           <a class="cs-btn cs-btn-sm" href="/governance/scope" id="ovResEmptyScopeLink" data-action-surface="navigate">관측 범위 확인</a>
         </div>
       </div>
 
-      <!-- Uncollected Recovery CTA (flat hairline subpanel, zero double card) -->
-      <div class="cs-subpanel" role="note" data-no-float-open>
+      <!-- Uncollected Recovery CTA (hidden automatically when unobserved_count === 0 in Live mode) -->
+      <div class="cs-subpanel" id="ovResUncollectedBanner" role="note" data-no-float-open>
         <div class="ov-ctrl-bar-split">
           <div class="ov-uncollected-copy">
             <strong>미관측 · 미수집 리소스 분리 안내 (14개 리소스)</strong>
@@ -127,13 +128,13 @@
       </div>
     </section>
 
-    <!-- Sticky Right 6-Axis Inspector (flattened subpanels, zero nested card borders, non-blocking scrim) -->
-    <aside class="ov-inspector-card cs-sticky-inspector" aria-label="6축 리소스 기록 상태 인스펙터" id="ovResInspector" data-float-scrim="none">
+    <!-- Sticky Right Resource Detail Inspector (flattened subpanels, zero raw DB/JSON exposure) -->
+    <aside class="ov-inspector-card cs-sticky-inspector" aria-label="리소스 상세 상태 패널" id="ovResInspector" data-float-scrim="none">
       <div class="ov-icon-row">
         <img class="ov-az-ico-lg" id="ovInspIcon" src="/azure-icons/kubernetes-services.svg" alt="" aria-hidden="true" loading="lazy" decoding="async">
         <div class="ov-res-chip-copy">
           <h3 class="card-title" id="ovInspName">prod-aks-02</h3>
-          <span class="ov-res-chip-meta cell-mono" id="ovInspType">Microsoft.ContainerService/managedClusters</span>
+          <span class="ov-res-chip-meta" id="ovInspType">Kubernetes 클러스터</span>
         </div>
       </div>
       <div class="toolbar-inline">
@@ -141,36 +142,36 @@
         <span class="ov-kpi-meta-tag" id="ovInspSub">prod-core-kr</span>
       </div>
       <div class="cs-subpanel">
-        <div class="insp-title">스코프 및 소속</div>
+        <div class="insp-title">소속 및 위치</div>
         <div class="insp-kv"><span>구독</span><strong id="ovInspScopeSub">prod-core-kr</strong></div>
         <div class="insp-kv"><span>리소스 그룹</span><strong id="ovInspRg">rg-commerce-prod</strong></div>
         <div class="insp-kv"><span>Azure 태그</span><strong id="ovInspTags">-</strong></div>
-        <div class="insp-kv"><span>연결 워크로드</span><strong id="ovInspLineage">orders-api · billing-api (18노드)</strong></div>
+        <div class="insp-kv"><span>위치 · 갱신 이력</span><strong id="ovInspLineage">orders-api · billing-api (18노드)</strong></div>
       </div>
       <div class="cs-subpanel">
-        <div class="insp-title">6축 기록 상태</div>
-        <div class="insp-kv"><span>1. 리소스 종합</span><strong id="ovInspAxisResource">주의 (CPU 추세)</strong></div>
-        <div class="insp-kv"><span>2. 운영 상태</span><strong id="ovInspAxisOp">Degraded 예상 (+5m)</strong></div>
-        <div class="insp-kv"><span>3. 프로비저닝</span><strong id="ovInspAxisProv">Succeeded</strong></div>
-        <div class="insp-kv"><span>4. 서빙 상태</span><strong id="ovInspAxisServing">Serving (P95 340ms)</strong></div>
-        <div class="insp-kv"><span>5. 가용성</span><strong id="ovInspAxisAvail">Available (99.95%)</strong></div>
-        <div class="insp-kv"><span>6. 관측 신선도</span><strong id="ovInspAxisObs">최신 (12초 전)</strong></div>
+        <div class="insp-title">세부 상태 점검 (6개 항목)</div>
+        <div class="insp-kv"><span>1. 종합 상태</span><strong id="ovInspAxisResource">주의 (CPU 추세)</strong></div>
+        <div class="insp-kv"><span>2. 운영 상태</span><strong id="ovInspAxisOp">저하 예상 (+5분)</strong></div>
+        <div class="insp-kv"><span>3. 구성·배포</span><strong id="ovInspAxisProv">정상 완료</strong></div>
+        <div class="insp-kv"><span>4. 서비스 운영</span><strong id="ovInspAxisServing">정상 응답 (P95 340ms)</strong></div>
+        <div class="insp-kv"><span>5. 가용성</span><strong id="ovInspAxisAvail">가용 (99.95%)</strong></div>
+        <div class="insp-kv"><span>6. 수집 최신성</span><strong id="ovInspAxisObs">최신 (12초 전)</strong></div>
       </div>
       <div class="cs-subpanel">
         <div class="insp-title">확인 결과 및 다음 행동</div>
-        <p class="insp-summary" id="ovInspNote">Freyr가 +5분 내 노드 풀 CPU 85% 초과를 예측했습니다. 사전 확장 제안 초안이 승인 요청에 연결되어 있습니다.</p>
+        <p class="insp-summary" id="ovInspNote">노드 풀 CPU 사용률이 5분 내 85%를 초과할 추세가 감지되었습니다. 사전 확장 제안 초안이 승인 대기함에 연결되어 있습니다.</p>
         <details class="cs-disclosure ov-insp-code-details" id="ovInspJsonDetails">
-          <summary><span>조회식 · 6축 기록 상세</span><span class="disc-meta">읽기 전용</span></summary>
+          <summary><span>리소스 식별 · 메타정보</span><span class="disc-meta">읽기 전용</span></summary>
           <div class="ov-insp-code-host" id="ovInspCodeHost"></div>
         </details>
       </div>
       <div class="ov-stack">
         <div class="toolbar-inline" style="justify-content:space-between;flex-wrap:wrap">
           <button type="button" class="cs-btn cs-btn-sm" id="ovInspCopyLinkBtn" data-action-surface="copy" data-ut-title="공유 링크 복사 (조회 전용)" data-ut-body="선택한 리소스로 바로 이동할 수 있는 공유 링크를 클립보드에 복사합니다.">고유 링크 복사</button>
-          <a class="cs-btn cs-btn-sm" id="ovInspOntologyLink" href="/governance/ontology" data-action-surface="navigate" data-ut-title="온톨로지 관계도 이동" data-ut-body="선택한 리소스를 중심으로 연결된 의존성 그래프 화면을 엽니다.">온톨로지 관계도</a>
+          <a class="cs-btn cs-btn-sm" id="ovInspOntologyLink" href="/governance/ontology" data-action-surface="navigate" data-ut-title="연관 리소스 관계도 이동" data-ut-body="선택한 리소스를 중심으로 연결된 의존성 관계도 화면을 엽니다.">연관 리소스 관계도</a>
         </div>
-        <a class="cs-btn cs-btn-sm" id="ovInspActionLink" href="/operations/incidents" data-action-surface="navigate" data-ut-title="연관 장애 · 승인 화면 이동" data-ut-body="관련 인시던트 또는 승인 대기열 화면으로 이동해 상세 조치를 검토합니다.">관련 장애 · 승인 화면 열기</a>
-        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-open-chat-context data-action-surface="chat" data-ut-title="선택 리소스 AI 질문 (조회 전용)" data-ut-body="선택한 리소스의 6축 기록 상태를 문맥으로 전달해 읽기 전용 AI 채팅을 엽니다.">이 리소스 AI 질문하기</button>
+        <a class="cs-btn cs-btn-sm" id="ovInspActionLink" href="/operations/incidents" data-action-surface="navigate" data-ut-title="연관 장애 · 승인 화면 이동" data-ut-body="관련 인시던트 또는 승인 대기함 화면으로 이동해 상세 조치를 검토합니다.">관련 장애 · 승인 화면 열기</a>
+        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-open-chat-context data-action-surface="chat" data-ut-title="선택 리소스 AI 질문 (조회 전용)" data-ut-body="선택한 리소스의 세부 상태를 문맥으로 전달해 읽기 전용 AI 채팅을 엽니다.">이 리소스 AI 질문하기</button>
       </div>
     </aside>
   </div>

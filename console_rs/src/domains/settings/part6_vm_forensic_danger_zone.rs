@@ -204,8 +204,17 @@ pub(super) async fn api_settings_iam_vm_forensic_patch(
 
     if let Some(obj) = req.as_object_mut() {
         let enabled = obj.get("enabled").and_then(Value::as_bool).unwrap_or(false);
-        if enabled && obj.get("granted_at_epoch_s").and_then(Value::as_u64).unwrap_or(0) == 0 {
-            obj.insert(String::from("granted_at_epoch_s"), json!(now_unix_epoch_s()));
+        if enabled
+            && obj
+                .get("granted_at_epoch_s")
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                == 0
+        {
+            obj.insert(
+                String::from("granted_at_epoch_s"),
+                json!(now_unix_epoch_s()),
+            );
         }
     }
 
@@ -376,8 +385,7 @@ pub(super) async fn api_settings_iam_vm_forensic_evaluate(
         fdai_domain_core::vm_oob_deployment::default_vm_forensic_danger_zone_policy()
     };
 
-    let posture =
-        fdai_domain_core::vm_oob_deployment::evaluate_vm_deployment_posture(&req.signal);
+    let posture = fdai_domain_core::vm_oob_deployment::evaluate_vm_deployment_posture(&req.signal);
     let gate = fdai_domain_core::vm_oob_deployment::evaluate_vm_forensic_trigger_gate(
         &posture,
         &policy,
@@ -390,9 +398,7 @@ pub(super) async fn api_settings_iam_vm_forensic_evaluate(
         .unwrap_or("");
     let heimdall_drift_preview =
         fdai_domain_core::vm_oob_deployment::build_heimdall_oob_drift_event(
-            &posture,
-            &gate,
-            vm_rid,
+            &posture, &gate, vm_rid,
         );
 
     settings_json_response(
@@ -496,7 +502,11 @@ mod vm_forensic_danger_zone_tests {
                 .header("x-fdai-actor-id", "owner@example.com")
                 .body(Body::from(bad_payload.to_string()))
                 .expect("build bad PATCH");
-            let bad_resp = app.clone().oneshot(bad_req).await.expect("bad PATCH oneshot");
+            let bad_resp = app
+                .clone()
+                .oneshot(bad_req)
+                .await
+                .expect("bad PATCH oneshot");
             assert_eq!(bad_resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
         }
 
@@ -519,21 +529,40 @@ mod vm_forensic_danger_zone_tests {
             .header("x-fdai-actor-id", "owner@example.com")
             .body(Body::from(ok_policy.to_string()))
             .expect("build ok PATCH");
-        let patch_resp = app.clone().oneshot(patch_req).await.expect("ok PATCH oneshot");
+        let patch_resp = app
+            .clone()
+            .oneshot(patch_req)
+            .await
+            .expect("ok PATCH oneshot");
         assert_eq!(patch_resp.status(), StatusCode::OK);
         let patch_json = read_json(patch_resp).await.expect("ok PATCH json");
         assert_eq!(patch_json.get("validated"), Some(&json!(true)));
-        assert_eq!(patch_json.get("verified_actor"), Some(&json!("owner@example.com")));
-        assert!(patch_json.pointer("/policy/expires_at_epoch_s").and_then(Value::as_u64).unwrap_or(0) > 0);
+        assert_eq!(
+            patch_json.get("verified_actor"),
+            Some(&json!("owner@example.com"))
+        );
+        assert!(
+            patch_json
+                .pointer("/policy/expires_at_epoch_s")
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                > 0
+        );
 
         // Non-object vm_meta fails closed with 400 Bad Request (RT-VMOOB-20)
         let bad_meta = HttpRequest::builder()
             .method("POST")
             .uri("/api/v4/settings/iam/vm-forensic-danger-zone/evaluate")
             .header("content-type", "application/json")
-            .body(Body::from(json!({"signal": {}, "vm_meta": "invalid"}).to_string()))
+            .body(Body::from(
+                json!({"signal": {}, "vm_meta": "invalid"}).to_string(),
+            ))
             .expect("build bad vm_meta");
-        let bad_meta_resp = app.clone().oneshot(bad_meta).await.expect("bad vm_meta oneshot");
+        let bad_meta_resp = app
+            .clone()
+            .oneshot(bad_meta)
+            .await
+            .expect("bad vm_meta oneshot");
         assert_eq!(bad_meta_resp.status(), StatusCode::BAD_REQUEST);
 
         let eval_iac = HttpRequest::builder()
@@ -567,7 +596,11 @@ mod vm_forensic_danger_zone_tests {
                 .to_string(),
             ))
             .expect("build eval IaC");
-        let eval_iac_resp = app.clone().oneshot(eval_iac).await.expect("eval IaC oneshot");
+        let eval_iac_resp = app
+            .clone()
+            .oneshot(eval_iac)
+            .await
+            .expect("eval IaC oneshot");
         assert_eq!(eval_iac_resp.status(), StatusCode::OK);
         let eval_iac_json = read_json(eval_iac_resp).await.expect("eval IaC json");
         assert_eq!(
@@ -612,7 +645,11 @@ mod vm_forensic_danger_zone_tests {
                 .to_string(),
             ))
             .expect("build eval OOB");
-        let eval_oob_resp = app.clone().oneshot(eval_oob).await.expect("eval OOB oneshot");
+        let eval_oob_resp = app
+            .clone()
+            .oneshot(eval_oob)
+            .await
+            .expect("eval OOB oneshot");
         assert_eq!(eval_oob_resp.status(), StatusCode::OK);
         let eval_oob_json = read_json(eval_oob_resp).await.expect("eval OOB json");
         assert_eq!(

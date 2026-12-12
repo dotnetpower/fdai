@@ -16,14 +16,15 @@ pub(super) struct AnswerVerificationMetrics {
     pub(super) numeric_mismatch_blocked: AtomicU64,
 }
 
-pub(super) static ANSWER_VERIFICATION_METRICS: AnswerVerificationMetrics = AnswerVerificationMetrics {
-    passed: AtomicU64::new(0),
-    soft_annotated: AtomicU64::new(0),
-    repaired_on_retry: AtomicU64::new(0),
-    safe_summary_fallback: AtomicU64::new(0),
-    hard_hallucination_blocked: AtomicU64::new(0),
-    numeric_mismatch_blocked: AtomicU64::new(0),
-};
+pub(super) static ANSWER_VERIFICATION_METRICS: AnswerVerificationMetrics =
+    AnswerVerificationMetrics {
+        passed: AtomicU64::new(0),
+        soft_annotated: AtomicU64::new(0),
+        repaired_on_retry: AtomicU64::new(0),
+        safe_summary_fallback: AtomicU64::new(0),
+        hard_hallucination_blocked: AtomicU64::new(0),
+        numeric_mismatch_blocked: AtomicU64::new(0),
+    };
 
 pub(super) fn snapshot_answer_verification_metrics() -> Value {
     let passed = ANSWER_VERIFICATION_METRICS.passed.load(Ordering::Relaxed);
@@ -111,7 +112,9 @@ pub(super) fn merge_upstream_usage(base: Option<Value>, extra: Option<Value>) ->
     }
 }
 
-pub(super) fn aggregate_turn_telemetry_from_trajectory(trajectory: &[Value]) -> (Option<Value>, Vec<Value>) {
+pub(super) fn aggregate_turn_telemetry_from_trajectory(
+    trajectory: &[Value],
+) -> (Option<Value>, Vec<Value>) {
     let mut total_in: u64 = 0;
     let mut total_out: u64 = 0;
     let mut total_cached: u64 = 0;
@@ -168,9 +171,12 @@ pub(super) fn aggregate_turn_telemetry_from_trajectory(trajectory: &[Value]) -> 
                     for sc in sub_calls {
                         let mut item = sc.clone();
                         if let Some(so) = item.as_object_mut() {
-                            so.entry("step".to_string()).or_insert_with(|| json!(step_no));
-                            so.entry("phase".to_string()).or_insert_with(|| json!(phase));
-                            so.entry("title".to_string()).or_insert_with(|| json!(title));
+                            so.entry("step".to_string())
+                                .or_insert_with(|| json!(step_no));
+                            so.entry("phase".to_string())
+                                .or_insert_with(|| json!(phase));
+                            so.entry("title".to_string())
+                                .or_insert_with(|| json!(title));
                         }
                         calls.push(item);
                     }
@@ -255,7 +261,8 @@ pub(super) const SEVEN_SAFEGUARDS: [&str; 7] = [
 
 pub(super) static REQUEST_SEQ: AtomicU64 = AtomicU64::new(1);
 pub(super) static ACTIVE_CHAT_STREAMS: AtomicUsize = AtomicUsize::new(0);
-pub(super) static SHARED_HTTP_CLIENT: OnceLock<Client<HttpConnector, Full<Bytes>>> = OnceLock::new();
+pub(super) static SHARED_HTTP_CLIENT: OnceLock<Client<HttpConnector, Full<Bytes>>> =
+    OnceLock::new();
 
 pub(super) type SharedChatStore = Arc<RwLock<ChatMemoryStore>>;
 
@@ -352,7 +359,9 @@ pub(super) struct SessionHistoryContext {
 
 pub(super) fn extract_ascii_ident_tokens(text: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for word in text.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))) {
+    for word in
+        text.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/')))
+    {
         let t = word.trim_matches(|c: char| matches!(c, '.' | '-' | '_'));
         if t.len() >= 4
             && t.len() <= 96
@@ -472,11 +481,10 @@ pub(super) async fn load_session_history_context(
                 s.turns
                     .iter()
                     .map(|t| {
-                        let is_verified_turn_for_whitelist =
-                            t.measurement_status == "measured"
-                                && t.policy_guard != "read_only_mutation_blocked"
-                                && t.policy_guard != "fail_closed_verified_evidence"
-                                && !t.source.contains("fallback");
+                        let is_verified_turn_for_whitelist = t.measurement_status == "measured"
+                            && t.policy_guard != "read_only_mutation_blocked"
+                            && t.policy_guard != "fail_closed_verified_evidence"
+                            && !t.source.contains("fallback");
                         (
                             t.user_message.clone(),
                             t.assistant_answer.clone(),
@@ -493,9 +501,20 @@ pub(super) async fn load_session_history_context(
         if let Some(persisted) = load_persisted_chat_session(db, &resolved_session_id).await {
             if let Some(turns) = persisted.get("turns").and_then(Value::as_array) {
                 for t in turns {
-                    let u = t.get("user_message").and_then(Value::as_str).unwrap_or("").trim();
-                    let a = t.get("assistant_answer").and_then(Value::as_str).unwrap_or("").trim();
-                    let ms = t.get("measurement_status").and_then(Value::as_str).unwrap_or("");
+                    let u = t
+                        .get("user_message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    let a = t
+                        .get("assistant_answer")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    let ms = t
+                        .get("measurement_status")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
                     let pg = t.get("policy_guard").and_then(Value::as_str).unwrap_or("");
                     let src = t.get("source").and_then(Value::as_str).unwrap_or("");
                     let is_verified_turn_for_whitelist = ms == "measured"
@@ -503,7 +522,11 @@ pub(super) async fn load_session_history_context(
                         && pg != "fail_closed_verified_evidence"
                         && !src.contains("fallback");
                     if !u.is_empty() || !a.is_empty() {
-                        triples.push((u.to_string(), a.to_string(), is_verified_turn_for_whitelist));
+                        triples.push((
+                            u.to_string(),
+                            a.to_string(),
+                            is_verified_turn_for_whitelist,
+                        ));
                     }
                 }
             }
@@ -530,7 +553,9 @@ pub(super) async fn load_session_history_context(
             ));
             if *verified_wl {
                 for id in extract_ascii_ident_tokens(&u_safe) {
-                    if !prior_identifiers.iter().any(|x| x.eq_ignore_ascii_case(&id))
+                    if !prior_identifiers
+                        .iter()
+                        .any(|x| x.eq_ignore_ascii_case(&id))
                         && prior_identifiers.len() < 48
                     {
                         prior_identifiers.push(id);
@@ -543,11 +568,17 @@ pub(super) async fn load_session_history_context(
             summary_lines.push(format!(
                 "Turn {} Assistant: {}",
                 idx + 1,
-                a_safe.replace('\n', " ").chars().take(420).collect::<String>()
+                a_safe
+                    .replace('\n', " ")
+                    .chars()
+                    .take(420)
+                    .collect::<String>()
             ));
             if *verified_wl {
                 for id in extract_ascii_ident_tokens(&a_safe) {
-                    if !prior_identifiers.iter().any(|x| x.eq_ignore_ascii_case(&id))
+                    if !prior_identifiers
+                        .iter()
+                        .any(|x| x.eq_ignore_ascii_case(&id))
                         && prior_identifiers.len() < 48
                     {
                         prior_identifiers.push(id);
@@ -633,29 +664,99 @@ pub(super) async fn persist_chat_turn(
                                     .and_then(Value::as_u64)
                                     .map(|n| n as usize)
                                     .unwrap_or(i),
-                                request_id: t.get("request_id").and_then(Value::as_str).unwrap_or("").to_string(),
-                                user_message: t.get("user_message").and_then(Value::as_str).unwrap_or("").to_string(),
-                                assistant_answer: t.get("assistant_answer").and_then(Value::as_str).unwrap_or("").to_string(),
-                                context: t.get("context").and_then(Value::as_str).unwrap_or("").to_string(),
-                                selected_node: t.get("selected_node").and_then(Value::as_str).unwrap_or("").to_string(),
-                                mode: t.get("mode").and_then(Value::as_str).unwrap_or("operator").to_string(),
-                                tier: t.get("tier").and_then(Value::as_str).unwrap_or("auto").to_string(),
-                                measurement_status: t.get("measurement_status").and_then(Value::as_str).unwrap_or("measured").to_string(),
-                                source: t.get("source").and_then(Value::as_str).unwrap_or("postgres-state-kv").to_string(),
-                                policy_guard: t.get("policy_guard").and_then(Value::as_str).unwrap_or("read_only_enforced").to_string(),
+                                request_id: t
+                                    .get("request_id")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string(),
+                                user_message: t
+                                    .get("user_message")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string(),
+                                assistant_answer: t
+                                    .get("assistant_answer")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string(),
+                                context: t
+                                    .get("context")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string(),
+                                selected_node: t
+                                    .get("selected_node")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string(),
+                                mode: t
+                                    .get("mode")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("operator")
+                                    .to_string(),
+                                tier: t
+                                    .get("tier")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("auto")
+                                    .to_string(),
+                                measurement_status: t
+                                    .get("measurement_status")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("measured")
+                                    .to_string(),
+                                source: t
+                                    .get("source")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("postgres-state-kv")
+                                    .to_string(),
+                                policy_guard: t
+                                    .get("policy_guard")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("read_only_enforced")
+                                    .to_string(),
                                 model: t.get("model").and_then(Value::as_str).map(String::from),
                                 usage: t.get("usage").filter(|v| v.is_object()).cloned(),
-                                model_calls: t.get("model_calls").and_then(Value::as_array).cloned().unwrap_or_default(),
-                                elapsed_ms: t.get("elapsed_ms").and_then(Value::as_u64).unwrap_or(0),
-                                recorded_at_iso: t.get("recorded_at").and_then(Value::as_str).unwrap_or("").to_string(),
-                                recorded_at_kst: t.get("recorded_at_kst").and_then(Value::as_str).unwrap_or("").to_string(),
-                                trajectory: t.get("trajectory").and_then(Value::as_array).cloned().unwrap_or_default(),
-                                citations: t.get("citations").and_then(Value::as_array).cloned().unwrap_or_default(),
-                                proposal_draft: t.get("proposal_draft").filter(|p| !p.is_null()).cloned(),
+                                model_calls: t
+                                    .get("model_calls")
+                                    .and_then(Value::as_array)
+                                    .cloned()
+                                    .unwrap_or_default(),
+                                elapsed_ms: t
+                                    .get("elapsed_ms")
+                                    .and_then(Value::as_u64)
+                                    .unwrap_or(0),
+                                recorded_at_iso: t
+                                    .get("recorded_at")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string(),
+                                recorded_at_kst: t
+                                    .get("recorded_at_kst")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string(),
+                                trajectory: t
+                                    .get("trajectory")
+                                    .and_then(Value::as_array)
+                                    .cloned()
+                                    .unwrap_or_default(),
+                                citations: t
+                                    .get("citations")
+                                    .and_then(Value::as_array)
+                                    .cloned()
+                                    .unwrap_or_default(),
+                                proposal_draft: t
+                                    .get("proposal_draft")
+                                    .filter(|p| !p.is_null())
+                                    .cloned(),
                                 followups: t
                                     .get("followups")
                                     .and_then(Value::as_array)
-                                    .map(|f| f.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                                    .map(|f| {
+                                        f.iter()
+                                            .filter_map(|x| x.as_str().map(String::from))
+                                            .collect()
+                                    })
                                     .unwrap_or_default(),
                                 session_insight: t
                                     .get("session_insight")
@@ -911,6 +1012,7 @@ pub(super) struct UpstreamStreamResult {
     pub(super) source: Option<String>,
     pub(super) usage: Option<Value>,
     pub(super) verification: Option<Value>,
+    pub(super) prompt: Option<Value>,
     pub(super) elapsed_ms: u64,
 }
 
@@ -985,7 +1087,8 @@ pub(super) fn validate_same_origin_write_request(headers: &HeaderMap) -> Result<
         if let Some(host_raw) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
             let host = host_raw.trim().to_ascii_lowercase();
             let same_host = origin_host == host;
-            let both_loopback = (origin_host.starts_with("127.0.0.1") || origin_host.starts_with("localhost"))
+            let both_loopback = (origin_host.starts_with("127.0.0.1")
+                || origin_host.starts_with("localhost"))
                 && (host.starts_with("127.0.0.1") || host.starts_with("localhost"));
             if !same_host && !both_loopback {
                 return Err("csrf_origin_mismatch");
@@ -1003,10 +1106,7 @@ pub(super) fn apply_security_headers(headers: &mut HeaderMap, request_id: Option
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    headers.insert(
-        header::X_FRAME_OPTIONS,
-        HeaderValue::from_static("DENY"),
-    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     headers.insert(
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
@@ -1045,14 +1145,23 @@ pub fn router() -> Router<AppState> {
         .route("/chat/sessions/{id}", get(page_chat_session))
         .route("/api/v4/chat/health", get(api_chat_health))
         .route("/api/v4/chat/sessions", get(api_chat_sessions))
-        .route("/api/v4/chat/sessions/{id}/turns", get(api_chat_session_turns))
+        .route(
+            "/api/v4/chat/sessions/{id}/turns",
+            get(api_chat_session_turns),
+        )
         .route(
             "/api/v4/chat/sessions/{id}",
             delete(api_chat_session_delete).patch(api_chat_session_rename),
         )
         .route("/api/v4/chat/context", get(api_chat_context))
-        .route("/api/v4/chat/memory", get(api_chat_memory_get).post(api_chat_memory_merge))
-        .route("/api/v4/chat/reports", get(api_chat_reports_list).post(api_chat_reports_save))
+        .route(
+            "/api/v4/chat/memory",
+            get(api_chat_memory_get).post(api_chat_memory_merge),
+        )
+        .route(
+            "/api/v4/chat/reports",
+            get(api_chat_reports_list).post(api_chat_reports_save),
+        )
         .route(
             "/api/v4/chat/distill-rule",
             get(api_chat_distill_rules_list).post(api_chat_distill_rule_create),
@@ -1074,23 +1183,39 @@ pub fn router() -> Router<AppState> {
             "/api/v4/chat/support-tickets/submit",
             post(api_chat_support_submit),
         )
-        .route("/api/v4/chat/self-knowledge", get(api_chat_self_knowledge_get))
+        .route(
+            "/api/v4/chat/self-knowledge",
+            get(api_chat_self_knowledge_get),
+        )
         .route(
             "/api/v4/chat/self-knowledge/refresh",
             post(api_chat_self_knowledge_refresh),
         )
         .route(
             "/api/v4/chat/analyze-attachment",
-            post(api_chat_analyze_attachment)
-                .layer(axum::extract::DefaultBodyLimit::max(MAX_CHAT_ATTACHMENT_BYTES)),
+            post(api_chat_analyze_attachment).layer(axum::extract::DefaultBodyLimit::max(
+                MAX_CHAT_ATTACHMENT_BYTES,
+            )),
         )
         .route("/api/v4/chat/stream", post(api_chat_stream))
         .route("/api/v4/chat/messages", post(api_chat_messages))
-        .route("/api/v4/chat/benchmark/health", get(api_chat_benchmark_health))
+        .route(
+            "/api/v4/chat/benchmark/health",
+            get(api_chat_benchmark_health),
+        )
         .route("/api/v4/chat/benchmark", post(api_chat_benchmark))
-        .route("/api/v4/chat/benchmark/outcome", post(api_chat_benchmark_outcome))
-        .route("/api/v4/chat/benchmark/episode", post(api_chat_benchmark_episode))
-        .route("/api/v4/chat/benchmark/rl-state", get(api_chat_benchmark_rl_state))
+        .route(
+            "/api/v4/chat/benchmark/outcome",
+            post(api_chat_benchmark_outcome),
+        )
+        .route(
+            "/api/v4/chat/benchmark/episode",
+            post(api_chat_benchmark_episode),
+        )
+        .route(
+            "/api/v4/chat/benchmark/rl-state",
+            get(api_chat_benchmark_rl_state),
+        )
         .route(
             "/api/v4/chat/benchmark/verify-submission",
             post(api_chat_benchmark_verify_submission),
@@ -1157,14 +1282,24 @@ pub(super) fn redact_memory_payload(mem: &mut Value) {
             if let Some(obj) = e.as_object_mut() {
                 for key in ["topic", "content"] {
                     if let Some(raw) = obj.get(key).and_then(Value::as_str).map(String::from) {
-                        obj.insert(String::from(key), Value::String(redact_sensitive_text(&raw)));
+                        obj.insert(
+                            String::from(key),
+                            Value::String(redact_sensitive_text(&raw)),
+                        );
                     }
                 }
                 if let Some(revs) = obj.get_mut("prior_revisions").and_then(Value::as_array_mut) {
                     for rev in revs {
                         if let Some(robj) = rev.as_object_mut() {
-                            if let Some(raw) = robj.get("content").and_then(Value::as_str).map(String::from) {
-                                robj.insert(String::from("content"), Value::String(redact_sensitive_text(&raw)));
+                            if let Some(raw) = robj
+                                .get("content")
+                                .and_then(Value::as_str)
+                                .map(String::from)
+                            {
+                                robj.insert(
+                                    String::from("content"),
+                                    Value::String(redact_sensitive_text(&raw)),
+                                );
                             }
                         }
                     }
@@ -1178,7 +1313,10 @@ pub(super) fn redact_live_report_entry(rep: &mut Value) {
     if let Some(obj) = rep.as_object_mut() {
         for key in ["title", "content"] {
             if let Some(raw) = obj.get(key).and_then(Value::as_str).map(String::from) {
-                obj.insert(String::from(key), Value::String(redact_sensitive_text(&raw)));
+                obj.insert(
+                    String::from(key),
+                    Value::String(redact_sensitive_text(&raw)),
+                );
             }
         }
     }
@@ -1357,8 +1495,12 @@ pub(super) async fn api_chat_reports_save(
             json!({ "error": "report content is required" }),
         );
     }
-    let session_id = sanitize_session_id(parsed.get("session_id").and_then(Value::as_str), "active");
-    let turn_index = parsed.get("turn_index").and_then(Value::as_u64).unwrap_or(0);
+    let session_id =
+        sanitize_session_id(parsed.get("session_id").and_then(Value::as_str), "active");
+    let turn_index = parsed
+        .get("turn_index")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
     let v_status = normalize_report_verification_status(
         parsed
             .get("verification_status")

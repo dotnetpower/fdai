@@ -1,7 +1,6 @@
 //! Domain 6: 설정 (`settings`, 10 panels + SettingsOverlay modal).
 //! Owned by the `settings` domain stream.
 
-
 use axum::{
     extract::{Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
@@ -26,60 +25,118 @@ use tokio::time::timeout;
 use crate::{repos, AppState};
 
 mod part1_diagnostic_http_client;
-pub use part1_diagnostic_http_client::{panel_ids, router, is_valid_iana_timezone, mask_webhook_url, has_distinct_t2_publishers};
-#[allow(unused_imports)]
-use part1_diagnostic_http_client::{PANELS, MAX_AUTH_HEADER_LEN, MAX_ID_LEN, MAX_REASON_LEN, MAX_QUERY_LEN, MAX_POLICY_DEPTH, MAX_POLICY_KEYS, MAX_POLICY_BYTES, MAX_CONCURRENT_DIAGNOSTIC_PROBES, ALLOWED_LOCALES, ALLOWED_ANSWER_DETAILS, ALLOWED_ANSWER_FORMATS, ALLOWED_AUTONOMY_PROFILES, ALLOWED_MEMORY_SCOPES, ALLOWED_IANA_AREAS, DIAG_HTTP_CLIENT, DIAG_SEMAPHORE, diagnostic_http_client, diagnostic_semaphore, settings_persistence_failure, is_empty_for_enrichment, enrich_json_object, enrich_json_value, models_needs_resolved_enrichment, settings_json_response, has_control_chars, extract_auth, extract_idempotency_key, sanitize_kv_segment, is_valid_email_addr, overlay_contract_json, is_blocked_ipv4, is_safe_webhook_url, validate_policy_object, page_settings, api_settings_overlay, api_settings_summary, api_settings_general_get, GeneralPatchRequest, api_settings_general_patch, api_settings_environment, api_settings_models, ModelsPatchRequest, api_settings_models_patch, ValidateT2Request, api_settings_models_validate_t2, ALLOWED_MODEL_PUBLISHERS, ALLOWED_MODEL_TIERS, ALLOWED_MODEL_ROLES, ALLOWED_MODEL_SKUS};
 #[cfg(test)]
 #[allow(unused_imports)]
-use part1_diagnostic_http_client::{TEMPLATE};
+use part1_diagnostic_http_client::TEMPLATE;
+#[allow(unused_imports)]
+use part1_diagnostic_http_client::{
+    api_settings_environment, api_settings_general_get, api_settings_general_patch,
+    api_settings_models, api_settings_models_patch, api_settings_models_validate_t2,
+    api_settings_overlay, api_settings_summary, diagnostic_http_client, diagnostic_semaphore,
+    enrich_json_object, enrich_json_value, extract_auth, extract_idempotency_key,
+    has_control_chars, is_blocked_ipv4, is_empty_for_enrichment, is_safe_webhook_url,
+    is_valid_email_addr, models_needs_resolved_enrichment, overlay_contract_json, page_settings,
+    sanitize_kv_segment, settings_json_response, settings_persistence_failure,
+    validate_policy_object, GeneralPatchRequest, ModelsPatchRequest, ValidateT2Request,
+    ALLOWED_ANSWER_DETAILS, ALLOWED_ANSWER_FORMATS, ALLOWED_AUTONOMY_PROFILES, ALLOWED_IANA_AREAS,
+    ALLOWED_LOCALES, ALLOWED_MEMORY_SCOPES, ALLOWED_MODEL_PUBLISHERS, ALLOWED_MODEL_ROLES,
+    ALLOWED_MODEL_SKUS, ALLOWED_MODEL_TIERS, DIAG_HTTP_CLIENT, DIAG_SEMAPHORE, MAX_AUTH_HEADER_LEN,
+    MAX_CONCURRENT_DIAGNOSTIC_PROBES, MAX_ID_LEN, MAX_POLICY_BYTES, MAX_POLICY_DEPTH,
+    MAX_POLICY_KEYS, MAX_QUERY_LEN, MAX_REASON_LEN, PANELS,
+};
+pub use part1_diagnostic_http_client::{
+    has_distinct_t2_publishers, is_valid_iana_timezone, mask_webhook_url, panel_ids, router,
+};
 mod part2_merge_models_catalog_and_ver;
 #[allow(unused_imports)]
-use part2_merge_models_catalog_and_ver::{merge_models_catalog_and_verifiers, ModelDeploymentCreateRequest, contains_secret_pattern, api_settings_models_deployment_create, ModelDeploymentDeleteRequest, api_settings_models_deployment_delete, ArmCatalogQuery, api_settings_models_arm_catalog, ModelProvisionPlanRequest, api_settings_models_provision_plan, ModelProvisionApplyRequest, api_settings_models_provision_apply, api_settings_models_provision_jobs, ModelProvisionCancelRequest, api_settings_models_provision_cancel, api_settings_models_t1_probe_get, T1ProbeConfigPatchRequest, api_settings_models_t1_probe_patch, T1ProbeRunRequest, api_settings_models_t1_probe_run, api_settings_runtime_get, RuntimePatchRequest, api_settings_runtime_patch, build_azure_iam_groups_payload, render_azure_iam_tfvars_preview, api_settings_telemetry_governance_get};
+use part2_merge_models_catalog_and_ver::{
+    api_settings_models_arm_catalog, api_settings_models_deployment_create,
+    api_settings_models_deployment_delete, api_settings_models_provision_apply,
+    api_settings_models_provision_cancel, api_settings_models_provision_jobs,
+    api_settings_models_provision_plan, api_settings_models_t1_probe_get,
+    api_settings_models_t1_probe_patch, api_settings_models_t1_probe_run, api_settings_runtime_get,
+    api_settings_runtime_patch, api_settings_telemetry_governance_get,
+    build_azure_iam_groups_payload, contains_secret_pattern, merge_models_catalog_and_verifiers,
+    render_azure_iam_tfvars_preview, ArmCatalogQuery, ModelDeploymentCreateRequest,
+    ModelDeploymentDeleteRequest, ModelProvisionApplyRequest, ModelProvisionCancelRequest,
+    ModelProvisionPlanRequest, RuntimePatchRequest, T1ProbeConfigPatchRequest, T1ProbeRunRequest,
+};
 mod part3_settings_iam_azure_groups_ge;
 #[allow(unused_imports)]
-use part3_settings_iam_azure_groups_ge::{api_settings_iam_azure_groups_get, AzureIamGroupsPatchRequest, api_settings_iam_azure_groups_patch, api_settings_iam, IamDecisionRequest, api_settings_iam_decision, ASSIGNABLE_IAM_ROLES, PANTHEON_AGENT_NAMES, normalize_assignable_role, normalize_pantheon_agent, IamUserAssignRequest, api_settings_iam_user_assign, IamAccessRequestCreate, api_settings_iam_request_create, IamAssignmentUpsertRequest, api_settings_iam_assignment_upsert, api_settings_integrations_get, IntegrationsPatchRequest, api_settings_integrations_patch, IntegrationTestRequest, api_settings_integrations_test, probe_service_healthz};
+use part3_settings_iam_azure_groups_ge::{
+    api_settings_iam, api_settings_iam_assignment_upsert, api_settings_iam_azure_groups_get,
+    api_settings_iam_azure_groups_patch, api_settings_iam_decision,
+    api_settings_iam_request_create, api_settings_iam_user_assign, api_settings_integrations_get,
+    api_settings_integrations_patch, api_settings_integrations_test, normalize_assignable_role,
+    normalize_pantheon_agent, probe_service_healthz, AzureIamGroupsPatchRequest,
+    IamAccessRequestCreate, IamAssignmentUpsertRequest, IamDecisionRequest, IamUserAssignRequest,
+    IntegrationTestRequest, IntegrationsPatchRequest, ASSIGNABLE_IAM_ROLES, PANTHEON_AGENT_NAMES,
+};
 mod part4_settings_diagnostics;
 #[allow(unused_imports)]
-use part4_settings_diagnostics::{api_settings_diagnostics, MemoryQuery, api_settings_memory, MemoryCreateRequest, api_settings_memory_create, MemoryExtendRequest, api_settings_memory_extend, MemoryDeleteRequest, api_settings_memory_delete};
+use part4_settings_diagnostics::{
+    api_settings_diagnostics, api_settings_memory, api_settings_memory_create,
+    api_settings_memory_delete, api_settings_memory_extend, MemoryCreateRequest,
+    MemoryDeleteRequest, MemoryExtendRequest, MemoryQuery,
+};
 mod part5_slack_oauth_and_webhooks;
 mod part6_vm_forensic_danger_zone;
+mod part7_ocr_benchmark;
 #[allow(unused_imports)]
-use part6_vm_forensic_danger_zone::{
-    VM_FORENSIC_DANGER_ZONE_KV_KEY, api_settings_iam_vm_forensic_get,
-    api_settings_iam_vm_forensic_patch, VmForensicEvaluateRequest,
-    api_settings_iam_vm_forensic_evaluate,
+use part7_ocr_benchmark::{
+    api_settings_integrations_ocr_benchmark, api_settings_integrations_ocr_samples,
 };
 #[allow(unused_imports)]
 use part5_slack_oauth_and_webhooks::{
-    SLACK_OAUTH_KV_KEY, A1_BIDIRECTIONAL_KV_KEY, WEBHOOKS_KV_KEY, SLACK_OAUTH_CALLBACK_PATH,
-    SLACK_OAUTH_SCOPE, percent_encode_rfc3986, sanitize_manifest_app_name,
-    is_safe_https_oauth_redirect_uri, is_valid_slack_client_id, mask_client_id,
-    build_slack_manifest_yaml, build_slack_manifest_create_url, build_slack_oauth_summary,
-    build_slack_bidirectional_manifest_yaml, build_a1_bidirectional_summary,
-    detect_provider_from_url, env_var_name_for_provider, detect_env_notification_webhooks,
-    detect_local_fdai_notification_webhooks, merge_configured_webhooks,
-    api_settings_slack_oauth_config, SlackOauthConfigPatchRequest,
-    api_settings_slack_oauth_config_patch, SlackOauthStartRequest, api_settings_slack_oauth_start,
-    SlackOauthCallbackQuery, api_settings_slack_oauth_callback, WebhookRegisterRequest,
-    api_settings_integrations_webhook_register, WebhookDeleteRequest,
-    api_settings_integrations_webhook_delete, api_settings_a1_channel_get, A1ChannelPatchRequest,
-    api_settings_a1_channel_patch,
+    api_settings_a1_channel_get, api_settings_a1_channel_patch,
+    api_settings_integrations_webhook_delete, api_settings_integrations_webhook_register,
+    api_settings_slack_oauth_callback, api_settings_slack_oauth_config,
+    api_settings_slack_oauth_config_patch, api_settings_slack_oauth_start,
+    build_a1_bidirectional_summary, build_slack_bidirectional_manifest_yaml,
+    build_slack_manifest_create_url, build_slack_manifest_yaml, build_slack_oauth_summary,
+    detect_env_notification_webhooks, detect_local_fdai_notification_webhooks,
+    detect_provider_from_url, env_var_name_for_provider, is_safe_https_oauth_redirect_uri,
+    is_valid_slack_channel_id, is_valid_slack_client_id, mask_client_id,
+    merge_configured_webhooks, parse_env_file_value, percent_encode_rfc3986,
+    resolve_slack_oauth_state, sanitize_manifest_app_name, A1ChannelPatchRequest, SlackOauthCallbackQuery,
+    SlackOauthConfigPatchRequest, SlackOauthStartRequest, WebhookDeleteRequest,
+    WebhookRegisterRequest, A1_BIDIRECTIONAL_KV_KEY, SLACK_OAUTH_CALLBACK_PATH, SLACK_OAUTH_KV_KEY,
+    SLACK_OAUTH_SCOPE, WEBHOOKS_KV_KEY,
+};
+#[allow(unused_imports)]
+use part6_vm_forensic_danger_zone::{
+    api_settings_iam_vm_forensic_evaluate, api_settings_iam_vm_forensic_get,
+    api_settings_iam_vm_forensic_patch, VmForensicEvaluateRequest, VM_FORENSIC_DANGER_ZONE_KV_KEY,
 };
 mod part5b_slack_direct_tokens;
 #[allow(unused_imports)]
 use part5b_slack_direct_tokens::{
-    is_valid_slack_app_id, is_valid_slack_team_id, mask_slack_secret_token,
-    build_slack_app_settings_urls, normalize_and_validate_slack_app_token,
-    normalize_and_validate_slack_bot_token, normalize_and_validate_slack_signing_secret,
-    upsert_local_channel_edge_env_vars, SlackDirectTokensRequest,
-    api_settings_a1_slack_tokens_post,
+    api_settings_a1_slack_auto_map_self_post, api_settings_a1_slack_channel_select_post,
+    api_settings_a1_slack_channels_get, api_settings_a1_slack_send_test_post,
+    api_settings_a1_slack_tokens_post, build_slack_app_settings_urls, build_slack_channel_url,
+    compute_missing_slack_scopes, enrich_a1_bidirectional_live, extract_app_id_from_xapp_token,
+    is_valid_slack_app_id, is_valid_slack_team_id, lookup_local_slack_bot_token,
+    lookup_slack_live_channel_meta, mask_slack_secret_token,
+    normalize_and_validate_slack_app_token, normalize_and_validate_slack_bot_token,
+    normalize_and_validate_slack_signing_secret, normalize_test_webhook_url,
+    upsert_local_channel_edge_env_vars, SlackAutoMapSelfRequest, SlackChannelSelectRequest,
+    SlackDirectTokensRequest, SlackLiveChannelMeta, SlackSendTestRequest,
+};
+mod part5c_teams_setup;
+#[allow(unused_imports)]
+use part5c_teams_setup::{
+    api_settings_a1_teams_bot_provision_apply_post, api_settings_a1_teams_bot_provision_plan_post,
+    api_settings_a1_teams_config_post, api_settings_a1_teams_parse_link_post,
+    api_settings_a1_teams_send_test_post, build_teams_manifest_json, build_teams_summary,
+    parse_teams_channel_link, ParsedTeamsChannelLink, TeamsBotProvisionApplyRequest,
+    TeamsBotProvisionPlanRequest, TeamsConfigRequest, TeamsParseLinkRequest, TeamsSendTestRequest,
 };
 mod part7_azure_scope;
 #[allow(unused_imports)]
 use part7_azure_scope::{
-    AZURE_SCOPE_KV_KEY, AzureScopeEntry, AzureScopeMode, api_settings_azure_scope_get,
-    api_settings_azure_scope_put, api_settings_azure_scope_subscriptions,
-    api_settings_azure_scope_resource_groups, api_settings_azure_scope_delete,
+    api_settings_azure_scope_delete, api_settings_azure_scope_get, api_settings_azure_scope_put,
+    api_settings_azure_scope_resource_groups, api_settings_azure_scope_subscriptions,
+    AzureScopeEntry, AzureScopeMode, AZURE_SCOPE_KV_KEY,
 };
 
 #[cfg(test)]

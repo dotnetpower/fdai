@@ -38,6 +38,24 @@ spec:
         - podSelector:
             matchLabels:
               app: fdai-core-control-plane
+        - podSelector:
+            matchLabels:
+              app: fdai-release-hub
+        - podSelector:
+            matchLabels:
+              app: fdai-lifecycle-hub
+        - podSelector:
+            matchLabels:
+              app: fdai-isolated-executor
+        - podSelector:
+            matchLabels:
+              app: fdai-document-ingestion-api
+        - podSelector:
+            matchLabels:
+              app: fdai-document-processing-worker
+        - podSelector:
+            matchLabels:
+              app: fdai-system-knowledge-service
       ports:
         - protocol: TCP
           port: 5432
@@ -71,7 +89,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: postgres
-          image: pgvector/pgvector:pg16@sha256:3f0a88823465866f5f48e3c91edd273fb883a8715367e80b0d314b68fa592989
+          image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
           imagePullPolicy: IfNotPresent
           ports:
             - name: postgres
@@ -106,7 +124,7 @@ spec:
               command:
                 - /bin/sh
                 - -c
-                - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+                - pg_isready -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
             initialDelaySeconds: 5
             periodSeconds: 5
             timeoutSeconds: 3
@@ -115,7 +133,7 @@ spec:
               command:
                 - /bin/sh
                 - -c
-                - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+                - pg_isready -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
             initialDelaySeconds: 15
             periodSeconds: 10
             timeoutSeconds: 3

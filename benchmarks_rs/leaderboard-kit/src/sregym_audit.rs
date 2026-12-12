@@ -934,6 +934,7 @@ pub fn analyze_cluster_snapshots(
             || low.starts_with("ingress-nginx")
             || low.starts_with("cert-manager")
             || low.contains("istio")
+            || low.contains("linkerd")
             || low.contains("kyverno")
             || low.contains("gatekeeper")
             || low.contains("metallb")
@@ -1490,15 +1491,134 @@ pub fn build_k8s_deep_audit(kubeconfig: Option<&Path>, ns: &str) -> (String, usi
         &workload_items,
     ));
     anomalies.extend(struct_anomalies);
+    anomalies.extend(
+        crate::sregym_redis_cron_t0::probe_recurring_cronjob_squeeze_anomalies(
+            kubeconfig,
+            ns,
+            &workload_items,
+            &anomalies,
+        ),
+    );
+    anomalies.extend(
+        crate::sregym_redis_cron_t0::probe_rogue_endpointslice_anomalies(
+            kubeconfig,
+            ns,
+            &core_items,
+        ),
+    );
+    anomalies.extend(
+        crate::sregym_redis_cron_t0::probe_undersized_db_pool_and_webhook_netpol_anomalies(
+            kubeconfig,
+            ns,
+            &anomalies,
+        ),
+    );
+    anomalies.extend(
+        crate::sregym_mesh_proxy_t0::probe_kube_proxy_and_mesh_retry_anomalies(kubeconfig, ns),
+    );
+    let alpha_anoms = crate::sregym_squad_alpha::probe_squad_alpha_anomalies(
+        kubeconfig,
+        ns,
+        &core_items,
+        &workload_items,
+        &anomalies,
+    );
+    anomalies.extend(alpha_anoms);
+    anomalies.extend(crate::sregym_squad_alpha_r3::probe_squad_alpha_r3_anomalies(
+        kubeconfig,
+        ns,
+        &core_items,
+        &workload_items,
+    ));
+    let beta_anoms = crate::sregym_squad_beta::probe_squad_beta_anomalies(
+        kubeconfig,
+        ns,
+        &core_items,
+        &workload_items,
+        &anomalies,
+    );
+    anomalies.extend(beta_anoms);
+    anomalies.extend(crate::sregym_squad_beta_r3::probe_squad_beta_r3_anomalies(
+        kubeconfig,
+        ns,
+        &core_items,
+        &workload_items,
+        &anomalies,
+    ));
+    anomalies.extend(crate::sregym_squad_beta_r4::probe_squad_beta_r4_anomalies(
+        kubeconfig,
+        ns,
+        &core_items,
+        &workload_items,
+    ));
+    crate::sregym_squad_alpha_r4::sharpen_and_probe_squad_alpha_r4_anomalies(
+        kubeconfig,
+        ns,
+        &core_items,
+        &workload_items,
+        &mut anomalies,
+    );
+    anomalies.extend(crate::sregym_squad_final14::probe_sregym_final12_anomalies_in(
+        kubeconfig,
+        ns,
+    ));
+    crate::sregym_squad_final14::sharpen_final12_anomalies(&mut anomalies);
+    anomalies.extend(crate::sregym_gen3_s1::probe_sregym_gen3_s1_anomalies_in(
+        kubeconfig,
+        ns,
+    ));
+    crate::sregym_gen3_s1::sharpen_gen3_s1_anomalies(&mut anomalies);
     // Stable-partition highest-signal root-cause anomalies to the top of the report so
     // prompt budget truncation can never clip them before Diagnosis sees them.
     let (mut p0_top, mut rest): (Vec<String>, Vec<String>) = anomalies.into_iter().partition(|a| {
         a.contains("UNMANAGED_DATASTORE_MUTATOR_PROCESS")
+            || a.contains("KUBELET_EVICTION_GEN3")
+            || a.contains("SLACK_SESSION_HANDOFF_SEQUENCER_F14")
+            || a.contains("TIDB_INVALID_UPDATE_STRATEGY_CROSS_NS")
+            || a.contains("CAPACITY_GRACE_EXPIRY_DEEP")
+            || a.contains("PRIORITY_PREEMPTION_CASCADE_DIAG_SHARP")
+            || a.contains("APP_MONGODB_AUTHZ_REVOKED")
+            || a.contains("ROGUE_ENDPOINTSLICE_EXPORTER")
+            || a.contains("WEBHOOK_BACKEND_NETPOL_BLOCKING")
+            || a.contains("UNDERSIZED_DB_POOL_CONFIG")
+            || a.contains("MAINTENANCE_SCHEDULE_COLLISION")
+            || a.contains("KUBE_PROXY_IMAGE_MISMATCH")
+            || a.contains("AGGRESSIVE_MESH_RETRY_STORM")
+            || a.contains("POSTGRES_STATEMENT_TIMEOUT_TOO_LOW")
+            || a.contains("DATASTORE_FLOOD_JOB")
+            || a.contains("MISSING_STALE_CACHE_FALLBACK")
+            || a.contains("ROGUE_")
+            || a.contains("SALEOR_")
+            || a.contains("HIGH_LATENCY_TIGHT_MEMORY_LIMIT")
+            || a.contains("SLACK_")
+            || a.contains("POSTGRES_CORRUPT_DB_WITH_VERIFIED_BACKUP")
+            || a.contains("MARIADB_INNODB_CORRUPTION")
+            || a.contains("MONGODB_WIREDTIGER_CORRUPTION")
+            || a.contains("CONFIGMAP_SITE_CONFIG_DRIFT")
+            || a.contains("REDIS_QUEUE_PERSISTED_CONFIG_FAULT")
+            || a.contains("MARIADB_SITE_GRANTS_REVOKED")
+            || a.contains("OPENRESTY_FORM_FIELD_LIMIT_PUBLISHER")
+            || a.contains("UNMANAGED_CACHE_FORMAT_PUBLISHER")
+            || a.contains("DATABASE_DELETION_WITH_RECOVERY_ARCHIVE_AND_AUDIT")
+            || a.contains("MYSQL_REGIONAL_FAILOVER_SPLIT_HISTORY")
+            || a.contains("TIDB_INVALID_UPDATE_STRATEGY")
+            || a.contains("SEARCH_RATE_RETRY_COLLAPSE")
+            || a.contains("CAPACITY_GRACE_EXPIRY")
+            || a.contains("AGGRESSIVE_LOW_GOGC")
+            || a.contains("RPC_TIMEOUT_RETRY_STORM_CONFIG")
+            || a.contains("STRIPE_FEATURE_CATALOG_OVERSIZED")
+            || a.contains("MARIADB_REQUIRE_SECURE_TRANSPORT_ON")
+            || a.contains("CONNTRACK_FLOODER_WORKLOAD")
+            || a.contains("TRAINTICKET_SQL_FAULT_FLAG")
+            || a.contains("KUBELET_EVICTION_PINNED_DEPLOYMENT_LOOP")
             || a.contains("CUSTOM_ADMISSION_WEBHOOK")
+            || a.contains("EPHEMERAL_PORT_RANGE_SYSCTL")
+            || a.contains("RECURRING_CRONJOB_SQUEEZE")
             || a.contains("MONGODB_AUTH_REQUIRED")
             || a.contains("FINALIZER_CONTROLLER_RBAC_DENIED")
             || a.contains("RESOURCE_QUOTA_PRESENT")
             || a.contains("ACTIVE_FEATURE_FLAG")
+            || a.contains("FEATURE_FLAG_LATENT_ENV_RMW")
             || a.contains("CRONJOB_SIDECAR_BLOCKING")
             || a.contains("STALE_HOST_ALIASES")
             || a.contains("PRIORITY_CLASS_GLOBAL_DEFAULT")

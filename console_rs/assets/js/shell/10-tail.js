@@ -41,9 +41,9 @@
 
       window.addEventListener("pagehide", () => {
         disarmChord();
-        if (w8RelTimeIntervalId) { window.clearInterval(w8RelTimeIntervalId); w8RelTimeIntervalId = null; }
-        if (w8AnnounceClearId) { window.clearTimeout(w8AnnounceClearId); w8AnnounceClearId = null; }
-        if (w8ScrollProgressRaf) { window.cancelAnimationFrame(w8ScrollProgressRaf); w8ScrollProgressRaf = 0; }
+        if (typeof w8RelTimeIntervalId !== "undefined" && w8RelTimeIntervalId) { window.clearInterval(w8RelTimeIntervalId); w8RelTimeIntervalId = null; }
+        if (typeof w8AnnounceClearId !== "undefined" && w8AnnounceClearId) { window.clearTimeout(w8AnnounceClearId); w8AnnounceClearId = null; }
+        if (typeof w8ScrollProgressRaf !== "undefined" && w8ScrollProgressRaf) { window.cancelAnimationFrame(w8ScrollProgressRaf); w8ScrollProgressRaf = 0; }
       });
     })();
 
@@ -423,8 +423,10 @@
             btn.className = `cs-ac-item${idx === 0 ? " is-active" : ""}`;
             btn.setAttribute("role", "option");
             btn.setAttribute("aria-selected", idx === 0 ? "true" : "false");
-            const fullTip = [it.name, it.typeLabel, it.resourceGroup, it.subHint, it.id].filter(Boolean).join(" · ");
-            btn.setAttribute("data-ut-tip", fullTip);
+            // Name, type and scope are already rendered in the option; a clipped label is surfaced by the tooltip
+            // engine's overflow detection (.cs-ac-item). Only the resource id, which the row does not show, is supplementary.
+            const hiddenId = String(it.id || "").trim();
+            if (hiddenId && hiddenId !== String(it.name || "").trim()) btn.setAttribute("data-ut-tip", hiddenId);
 
             const ico = document.createElement("img");
             ico.className = "cs-ac-icon";
@@ -1094,19 +1096,6 @@
     }
     window.addEventListener("fdai:panelchange", () => window.fdaiMountAllResourceAutocompletes());
     window.setTimeout(() => window.fdaiMountAllResourceAutocompletes(), 450);
-    const scheduleIdleWarmResourceIndex = () => {
-      if (typeof window.requestIdleCallback === "function") {
-        window.requestIdleCallback(() => window.fdaiWarmResourceIndex(), { timeout: 600 });
-      } else {
-        window.setTimeout(() => window.fdaiWarmResourceIndex(), 180);
-      }
-    };
-    if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", scheduleIdleWarmResourceIndex, { once: true });
-    } else {
-      scheduleIdleWarmResourceIndex();
-    }
-
     function fdaiAutoHydrateEllipsisTitles(scopeEl) {
       const root = scopeEl || document.body;
       if (!root) return;
@@ -1173,7 +1162,6 @@
       quickChord: window.fdaiQuickChord,
       relTime: window.fdaiRelTime,
       connectionGuard: window.fdaiConnectionGuard,
-      scrollProgress: window.fdaiScrollProgress,
       emptyState: window.fdaiEmptyState,
       copyChip: window.fdaiCopyChip,
       announce: window.fdaiAnnounce,

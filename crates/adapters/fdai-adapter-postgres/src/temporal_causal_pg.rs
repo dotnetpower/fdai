@@ -40,7 +40,9 @@ fn is_valid_iso_ts(ts: &str) -> bool {
         && tr.len() <= 40
         && tr.as_bytes()[4] == b'-'
         && tr.as_bytes()[7] == b'-'
-        && !tr.chars().any(|c| c.is_control() || matches!(c, '\'' | ';' | '\\'))
+        && !tr
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\'' | ';' | '\\'))
 }
 
 fn is_valid_concept_slug(s: &str) -> bool {
@@ -235,8 +237,8 @@ impl PgTemporalCausalAdapter {
         subscription_id: &str,
         limit: usize,
     ) -> Result<PgQueryResult, String> {
-        let sql = build_fetch_causal_edge_evidence_sql(subscription_id, limit)
-            .map_err(String::from)?;
+        let sql =
+            build_fetch_causal_edge_evidence_sql(subscription_id, limit).map_err(String::from)?;
         PgWireClient::query_once(&self.config, &sql).await
     }
 }
@@ -432,7 +434,12 @@ pub fn build_insert_azure_telemetry_point_sql(
     let con_q = pg_quote_literal(rec.metric_or_change_concept.trim());
     let vat_q = pg_quote_literal(rec.valid_at_iso.trim());
     let st_q = pg_quote_literal(status);
-    let dig_sql = match rec.change_digest.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let dig_sql = match rec
+        .change_digest
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(d) if d.len() <= 128 => pg_quote_literal(d),
         Some(_) => return Err("change_digest exceeds 128 chars"),
         None => String::from("NULL"),
@@ -518,9 +525,7 @@ pub fn build_upsert_hot_calibration_state_sql(
     ))
 }
 
-pub fn build_fetch_hot_calibration_state_sql(
-    domain_slug: &str,
-) -> Result<String, &'static str> {
+pub fn build_fetch_hot_calibration_state_sql(domain_slug: &str) -> Result<String, &'static str> {
     if !is_valid_concept_slug(domain_slug) {
         return Err("invalid domain_slug");
     }
@@ -841,7 +846,10 @@ pub fn build_enforce_hot_scope_cap_sql(max_hot_rows_per_scope: u64) -> String {
 }
 
 /// Summarize expired Warm rollups into content-addressed Cold archive manifests and purge Warm.
-pub fn build_archive_warm_to_cold_sql(warm_retention_days: u32, cold_retention_days: u32) -> String {
+pub fn build_archive_warm_to_cold_sql(
+    warm_retention_days: u32,
+    cold_retention_days: u32,
+) -> String {
     let warm = warm_retention_days.clamp(7, 365);
     let cold = cold_retention_days.clamp(warm, 3650);
     format!(
@@ -976,8 +984,14 @@ pub async fn run_ontology_hot_cold_compaction(
 
     let mut receipt = HotColdCompactionReceipt::default();
     let step_sqls = [
-        ("hot_to_warm", build_rollup_hot_to_warm_sql(policy.hot_retention_days)),
-        ("hot_cap", build_enforce_hot_scope_cap_sql(policy.max_hot_rows_per_scope)),
+        (
+            "hot_to_warm",
+            build_rollup_hot_to_warm_sql(policy.hot_retention_days),
+        ),
+        (
+            "hot_cap",
+            build_enforce_hot_scope_cap_sql(policy.max_hot_rows_per_scope),
+        ),
         (
             "warm_to_cold",
             build_archive_warm_to_cold_sql(policy.warm_retention_days, policy.cold_retention_days),
@@ -996,7 +1010,10 @@ pub async fn run_ontology_hot_cold_compaction(
                 policy.cold_retention_days,
             ),
         ),
-        ("cold_expire", String::from(build_expire_cold_archives_sql())),
+        (
+            "cold_expire",
+            String::from(build_expire_cold_archives_sql()),
+        ),
     ];
 
     for (tag, sql) in step_sqls {
@@ -1051,7 +1068,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn postgres_temporal_causal_sql_enforces_as_of_and_rejects_injection() -> Result<(), &'static str> {
+    fn postgres_temporal_causal_sql_enforces_as_of_and_rejects_injection(
+    ) -> Result<(), &'static str> {
         let topo = build_bitemporal_topology_as_of_sql(
             "sub-prod-01",
             "2026-10-01T10:15:00Z",
@@ -1104,7 +1122,9 @@ mod tests {
         };
         let up = build_upsert_causal_edge_evidence_sql(&rec)?;
         assert!(up.contains("INSERT INTO causal_edge_evidence"));
-        assert!(up.contains("ON CONFLICT (subscription_id, cause_concept, relation_type, effect_concept)"));
+        assert!(up.contains(
+            "ON CONFLICT (subscription_id, cause_concept, relation_type, effect_concept)"
+        ));
 
         let ins = build_insert_azure_telemetry_point_sql(&TelemetrySeriesInsertRecord {
             subscription_id: String::from("sub-prod-01"),
@@ -1143,24 +1163,30 @@ mod tests {
             blind_repeat_streak: 0,
         })?;
         assert!(cal_sql.contains("INSERT INTO hot_domain_calibration_state"));
-        assert!(build_fetch_hot_calibration_state_sql("forseti-opa-verdict")?
-            .contains("FROM hot_domain_calibration_state"));
-        assert!(build_insert_hot_forecast_ticket_sql(&HotForecastTicketRecord {
-            ticket_id: 42,
-            domain_slug: String::from("assurance-twin"),
-            target_scope: String::from("scope-abc/vm-01"),
-            action_type_id: String::from("scale.out"),
-            pre_registered_s1_conf: 0.82,
-            predicted_rel_gain: 0.25,
-            predicted_outcome: 0.31,
-            conformal_lower: 0.21,
-            conformal_upper: 0.41,
-            registered_unix_ms: 1_700_000_000_000,
-            ttl_ms: 1_800_000,
-        })?
-        .contains("INSERT INTO hot_forecast_ticket"));
-        assert!(build_settle_hot_forecast_ticket_sql(42, "settled", 0.33, 0.04)?
-            .contains("WHERE ticket_id = 42 AND settlement_status = 'open'"));
+        assert!(
+            build_fetch_hot_calibration_state_sql("forseti-opa-verdict")?
+                .contains("FROM hot_domain_calibration_state")
+        );
+        assert!(
+            build_insert_hot_forecast_ticket_sql(&HotForecastTicketRecord {
+                ticket_id: 42,
+                domain_slug: String::from("assurance-twin"),
+                target_scope: String::from("scope-abc/vm-01"),
+                action_type_id: String::from("scale.out"),
+                pre_registered_s1_conf: 0.82,
+                predicted_rel_gain: 0.25,
+                predicted_outcome: 0.31,
+                conformal_lower: 0.21,
+                conformal_upper: 0.41,
+                registered_unix_ms: 1_700_000_000_000,
+                ttl_ms: 1_800_000,
+            })?
+            .contains("INSERT INTO hot_forecast_ticket")
+        );
+        assert!(
+            build_settle_hot_forecast_ticket_sql(42, "settled", 0.33, 0.04)?
+                .contains("WHERE ticket_id = 42 AND settlement_status = 'open'")
+        );
         assert!(build_fetch_latest_telemetry_by_resources_sql(
             &[String::from("scope-1/vm-1")],
             60,

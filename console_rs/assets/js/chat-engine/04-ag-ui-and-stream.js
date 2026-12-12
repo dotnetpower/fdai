@@ -17,7 +17,7 @@
     const bitemp = constData.bitemporal_diff && typeof constData.bitemporal_diff === "object" ? constData.bitemporal_diff : null;
 
     const summaryPieces = [];
-    if (constData.t0_fast_path_used) summaryPieces.push(t("T0 결정론 0ms", "T0 Deterministic 0ms"));
+    if (constData.t0_fast_path_used) summaryPieces.push(t("T0 규칙 기반 0ms", "T0 Deterministic 0ms"));
     if (ledger && typeof ledger.folded_confidence === "number") {
       summaryPieces.push(`${t("하향보정 신뢰도", "Folded Confidence")} ${Math.round(ledger.folded_confidence * 100)}%`);
     }
@@ -190,9 +190,23 @@
         [t("멱등성 키", "Idempotency Key"), sg.idempotency_key],
         [t("2단계 감사", "Two-Phase Audit"), sg.two_phase_audit],
       ];
+      const localizeConstText = (raw) => {
+        const s = String(raw || "").trim();
+        if (!s || isEn) return s;
+        if (/Maintain continuous observation/i.test(s)) return "상시 관측 유지 및 T0 모의 검증(Shadow) 보호 규칙 연결";
+        if (/Verified inverse IaC\/ARM patch snapshot/i.test(s)) return "검증된 역방향 IaC/ARM 스냅샷으로 이전 상태 자동 복구 가능";
+        if (/Bounded to <=\s*(\d+)\s*resource/i.test(s)) {
+          const m = s.match(/Bounded to <=\s*(\d+)\s*resource/i);
+          return `명시된 대상 범위 내 리소스 최대 ${m ? m[1] : "1"}개로 영향 반경 제한`;
+        }
+        if (/Abort immediately on/i.test(s)) return "오류율 증가 또는 정책 위반 감지 시 즉시 중단";
+        if (/Dry-run/i.test(s) && /passed|verified/i.test(s)) return "사전 모의 검증(Dry-Run) 영수증 확인됨 (변경 미실행)";
+        if (/Two-phase|append-only/i.test(s)) return "실행 전·후 2단계 변경 불가 운영 이력 기록";
+        return s;
+      };
       const sgRows = sgItems.map(([k, v]) => {
         const valEl = el("span", { className: "ed-const-row-val" });
-        const rawVal = String(v || "");
+        const rawVal = localizeConstText(v);
         if (typeof window.fdaiRenderInlineCodeText === "function") {
           window.fdaiRenderInlineCodeText(valEl, rawVal);
         } else {
@@ -207,10 +221,11 @@
       const deniedTag = proposal.constitutional_denied
         ? t("A4 헌법적 거부(자동 차단)", "A4 Constitutional Deny")
         : t(`${proposal.risk_class || "A2"} · 담당자 승인`, `${proposal.risk_class || "A2"} · Approval Required`);
+      const summaryText = localizeConstText(proposal.action_summary || "");
       sections.push(
         el("div", { className: "ed-const-section" }, [
           el("div", { className: "ed-const-sec-title" }, `${t("4. 7대 안전장치 조치 제안", "4. 7-Safeguard Action Proposal")} (${deniedTag} · ${t("조회 전용", "Read-only")})`),
-          el("p", { className: "ed-insight-note" }, `${proposal.action_summary || ""}${pipe ? ` — ${pipe}` : ""}`),
+          el("p", { className: "ed-insight-note" }, `${summaryText}${pipe ? ` · ${pipe}` : ""}`),
           el("div", { className: "ed-const-list" }, sgRows),
         ])
       );

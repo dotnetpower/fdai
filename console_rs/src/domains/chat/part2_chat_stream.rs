@@ -3,14 +3,15 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) async fn api_chat_stream(
     State(state): State<AppState>,
     Extension(store): Extension<SharedChatStore>,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    if let Some(resp) = enforce_chat_principal_quota(&headers) { return resp; }
+    if let Some(resp) = enforce_chat_principal_quota(&headers) {
+        return resp;
+    }
     let Some(lease) = StreamLeaseGuard::try_acquire(MAX_CONCURRENT_CHAT_STREAMS) else {
         let mut resp = secure_json_response(
             StatusCode::TOO_MANY_REQUESTS,
@@ -85,11 +86,7 @@ pub(super) async fn api_chat_stream(
             "read_only_boundary": true,
             "unmeasured_never_zero": true
         });
-        if tx
-            .send(make_sse_event("meta", &early_meta))
-            .await
-            .is_err()
-        {
+        if tx.send(make_sse_event("meta", &early_meta)).await.is_err() {
             return;
         }
         let hist_ctx = load_session_history_context(&store_bg, &state_bg.db, &req.session_id).await;
@@ -101,11 +98,21 @@ pub(super) async fn api_chat_stream(
             .find(|m| m.get("role").and_then(Value::as_str) == Some("user"))
             .and_then(|m| m.get("content").and_then(Value::as_str))
             .map(str::to_string);
-        let attachment_analysis = req.attachment_analysis_token.as_deref().and_then(take_ephemeral_analysis);
+        let attachment_analysis = req
+            .attachment_analysis_token
+            .as_deref()
+            .and_then(take_ephemeral_analysis);
         let has_attachment_analysis = attachment_analysis.is_some();
-        let mut conv_kind = classify_conversational_kind(&req.prompt);
+        reconcile_session_focus_context(&mut req);
+        let is_console_item_ask = req.focus_context.is_some()
+            || prompt_is_console_item_or_agent_ops_ask(&req.prompt);
+        let mut conv_kind = if is_console_item_ask {
+            ConversationalKind::Operational
+        } else {
+            classify_conversational_kind(&req.prompt)
+        };
         let is_slash_cmd = req.prompt.trim().starts_with('/');
-        let sk_intent = if !req.mutation_blocked && !is_slash_cmd {
+        let sk_intent = if !req.mutation_blocked && !is_slash_cmd && !is_console_item_ask {
             classify_self_knowledge_intent(&req.prompt)
         } else {
             SelfKnowledgeIntent::NotSelfKnowledge
@@ -119,7 +126,7 @@ pub(super) async fn api_chat_stream(
         } else {
             (None, Vec::new())
         };
-        let has_live_focus_target = req.focus_context.is_some()
+        let has_live_focus_target = is_console_item_ask
             || fdai_domain_core::chat_focus_grounding::classify_chat_focus_domain(
                 &req.prompt,
                 &fdai_domain_core::chat_focus_grounding::ChatFocusContext::default(),
@@ -136,13 +143,13 @@ pub(super) async fn api_chat_stream(
             .first()
             .is_some_and(fdai_domain_core::self_knowledge_distiller::SelfKnowledgeHit::has_structural_concept_match);
         let is_pure_self_knowledge = !has_live_focus_target
+            && !is_console_item_ask
             && !is_general_tech_or_live_priority
             && !prompt_requires_live_db_lookup(&req.prompt)
             && sk_intent == SelfKnowledgeIntent::PureProductConcept
             && has_structural_sk_hit;
-        let skip_meta_pack = has_live_focus_target
-            || is_general_tech_or_live_priority
-            || !has_structural_sk_hit;
+        let skip_meta_pack =
+            has_live_focus_target || is_general_tech_or_live_priority || !has_structural_sk_hit;
         let meta_citations = if skip_meta_pack {
             Vec::new()
         } else {
@@ -153,15 +160,22 @@ pub(super) async fn api_chat_stream(
         } else {
             build_closed_evidence_pack(&sk_hits)
         };
-        let should_compile_form = !has_attachment_analysis && !req.mutation_blocked
-            && !is_slash_cmd && !is_pure_self_knowledge && !conv_kind.skips_db_lookup()
-            && !can_skip_semantic_question_form(&req) && state_bg.db.is_configured();
+        let should_compile_form = !has_attachment_analysis
+            && !req.mutation_blocked
+            && !is_slash_cmd
+            && !is_pure_self_knowledge
+            && !conv_kind.skips_db_lookup()
+            && !can_skip_semantic_question_form(&req)
+            && state_bg.db.is_configured();
         let status_label = if has_attachment_analysis {
             "첨부 파일 인메모리 분석 결과 정리 중 (디스크·DB 비저장)…"
         } else if is_pure_self_knowledge {
             "FDAI 증류 제품 지식(L0-Meta) · 최신 문서 변경 여부 확인 중…"
-        } else if should_compile_form { "질문 의도 · 온톨로지 카탈로그 매핑 확인 중…" }
-        else { "온톨로지 · 운영 원장 실측 조회 준비 중…" };
+        } else if should_compile_form {
+            "질문 의도 · 온톨로지 카탈로그 매핑 확인 중…"
+        } else {
+            "온톨로지 · 운영 원장 실측 조회 준비 중…"
+        };
         let _ = tx
             .send(make_sse_event("status", &json!({ "label": status_label })))
             .await;
@@ -216,6 +230,8 @@ pub(super) async fn api_chat_stream(
         }
         let form_source_label = if semantic_form.is_some() {
             "semantic-question-form"
+        } else if !should_compile_form {
+            "deterministic-router"
         } else {
             "deterministic-fallback"
         };
@@ -229,7 +245,10 @@ pub(super) async fn api_chat_stream(
             req.prompt = effective_query_prompt.clone();
         }
         let effective_query_prompt = effective_query_prompt.as_str();
-        let should_query_db = !has_attachment_analysis && !req.mutation_blocked && !is_pure_self_knowledge && state_bg.db.is_configured()
+        let should_query_db = !has_attachment_analysis
+            && !req.mutation_blocked
+            && !is_pure_self_knowledge
+            && state_bg.db.is_configured()
             && (has_live_focus_target
                 || (!conv_kind.skips_db_lookup()
                     && (conv_kind == ConversationalKind::Operational
@@ -281,6 +300,9 @@ pub(super) async fn api_chat_stream(
             if let Some(ref u) = rec.usage {
                 obj.insert(String::from("usage"), u.clone());
             }
+            if let Some(ref pr) = rec.prompt {
+                obj.insert(String::from("prompt"), pr.clone());
+            }
         }
         if tx
             .send(make_sse_event("trajectory", &early_intent))
@@ -290,7 +312,7 @@ pub(super) async fn api_chat_stream(
             return;
         }
 
-        let (db_evidence, tool_bundle, focus_ledger_ev, db_query_ms) = if should_query_db {
+        let (db_evidence, tool_bundle, focus_ledger_ev, handover_ledger_val, alerts_ledger_pair, db_query_ms) = if should_query_db {
             if tx
                 .send(make_sse_event(
                     "status",
@@ -302,28 +324,57 @@ pub(super) async fn api_chat_stream(
                 return;
             }
             let t_db = Instant::now();
-            let (ev, tb, focus_ev) = tokio::select! {
+            let need_handover_ledger = is_handover_prompt(effective_query_prompt);
+            let need_alerts_ledger = is_operational_alert_prompt(effective_query_prompt)
+                || effective_query_prompt.contains("인시던트")
+                || effective_query_prompt.contains("장애")
+                || effective_query_prompt.to_ascii_lowercase().contains("incident");
+            let (ev, tb, focus_ev, handover_val, alerts_pair) = tokio::select! {
                 _ = tx.closed() => return,
-                triple = async {
+                res = async {
                     tokio::join!(
                         query_chat_evidence_with_form(&state_bg.db, effective_query_prompt, &req.selected_node, semantic_form.as_ref()),
                         run_autonomous_readonly_investigation_tools(&state_bg.db, effective_query_prompt),
                         crate::repos::chat_focus_resolver::fetch_focus_ledger_evidence(&state_bg.db, effective_query_prompt, req.focus_context.as_ref()),
+                        async {
+                            if need_handover_ledger {
+                                Some(crate::repos::agents::fetch_handover_stewardship(&state_bg.db).await)
+                            } else {
+                                None
+                            }
+                        },
+                        async {
+                            if need_alerts_ledger {
+                                let (aq, dlv) = tokio::join!(
+                                    crate::repos::operations::fetch_alert_quality(&state_bg.db),
+                                    crate::repos::operations::fetch_conversation_delivery(&state_bg.db),
+                                );
+                                Some((aq, dlv))
+                            } else {
+                                None
+                            }
+                        },
                     )
-                } => triple,
+                } => res,
             };
             let ms = u64::try_from(t_db.elapsed().as_millis()).unwrap_or(0);
-            (ev, tb, Some(focus_ev), Some(ms))
+            (ev, tb, Some(focus_ev), handover_val, alerts_pair, Some(ms))
         } else {
-            (None, AutonomousToolBundle::default(), None, None)
+            (None, AutonomousToolBundle::default(), None, None, None, None)
         };
 
         // Fail-closed: mutation blocks never dispatch upstream; casual greetings/acks and
         // explicit `t1` quick summaries with live DB evidence resolve locally without LLM wait.
-        let inject_db_context = db_evidence
-            .as_ref()
-            .is_some_and(|ev| conv_kind == ConversationalKind::Operational || ev.keyword_matched || has_live_focus_target);
-        let skip_upstream = has_attachment_analysis || req.mutation_blocked || is_pure_self_knowledge || conv_kind.skips_db_lookup() || (req.tier == "t1" && inject_db_context);
+        let inject_db_context = db_evidence.as_ref().is_some_and(|ev| {
+            conv_kind == ConversationalKind::Operational
+                || ev.keyword_matched
+                || has_live_focus_target
+        });
+        let skip_upstream = has_attachment_analysis
+            || req.mutation_blocked
+            || is_pure_self_knowledge
+            || conv_kind.skips_db_lookup()
+            || (req.tier == "t1" && inject_db_context);
         let t_prompt = Instant::now();
         let mut local_v_guard: Option<(VClaimInput, String)> = None;
         let upstream_payload = if skip_upstream {
@@ -333,21 +384,113 @@ pub(super) async fn api_chat_stream(
                 if let Some(ev) = db_evidence.as_ref() {
                     let mut combined_prior_ids = hist_ctx.prior_identifiers.clone();
                     for eid in &tool_bundle.extra_identifiers {
-                        if !combined_prior_ids.iter().any(|x| x.eq_ignore_ascii_case(eid)) {
+                        if !combined_prior_ids
+                            .iter()
+                            .any(|x| x.eq_ignore_ascii_case(eid))
+                        {
                             combined_prior_ids.push(eid.clone());
                         }
                     }
-                    let (mut ctx_str, mut v_ctx, mut v_in, fc_md) = build_epistemic_and_verification_payload(
-                        &req,
-                        ev,
-                        semantic_form.as_ref(),
-                        catalog_snap.as_ref(),
-                        &combined_prior_ids,
-                        focus_ledger_ev.as_ref(),
-                    );
+                    let (mut ctx_str, mut v_ctx, mut v_in, fc_md) =
+                        build_epistemic_and_verification_payload(
+                            &req,
+                            ev,
+                            semantic_form.as_ref(),
+                            catalog_snap.as_ref(),
+                            &combined_prior_ids,
+                            focus_ledger_ev.as_ref(),
+                        );
                     // Prepend deterministic deep network & live ARG health blocks BEFORE base_ctx
                     // so length truncation at 12,000 chars can NEVER drop deep tool outputs!
                     let mut tool_prefix = String::new();
+                    if let Some(ref ho) = handover_ledger_val {
+                        let cov = ho.get("coverage").unwrap_or(&Value::Null);
+                        let map_agents = ho.pointer("/map/agents").and_then(Value::as_array);
+                        let total_agents = cov
+                            .get("total_agents")
+                            .and_then(Value::as_u64)
+                            .or_else(|| map_agents.map(|a| a.len() as u64))
+                            .unwrap_or(15);
+                        let mut assigned_cnt: u64 = 0;
+                        let mut unassigned_cnt: u64 = 0;
+                        let mut single_cnt: u64 = 0;
+                        let mut agent_rows: Vec<String> = Vec::new();
+                        if let Some(arr) = map_agents {
+                            for item in arr.iter().take(15) {
+                                let ag = item.get("name").and_then(Value::as_str).unwrap_or("");
+                                let autonomous = item.get("autonomous").and_then(Value::as_bool).unwrap_or(false);
+                                let stewards = item.get("stewards").and_then(Value::as_array);
+                                let is_zero = |s: &str| {
+                                    let t = s.trim();
+                                    t.is_empty() || t.starts_with("00000000-0000-0000-0000-")
+                                };
+                                let prim = stewards
+                                    .and_then(|arr| arr.iter().find(|s| s.get("duty").and_then(Value::as_str) == Some("primary")).or_else(|| arr.first()))
+                                    .and_then(|s| s.get("id").and_then(Value::as_str))
+                                    .filter(|s| !is_zero(s))
+                                    .unwrap_or("미배정");
+                                let bkp = stewards
+                                    .and_then(|arr| arr.iter().find(|s| s.get("duty").and_then(Value::as_str) == Some("backup")).or_else(|| arr.get(1)))
+                                    .and_then(|s| s.get("id").and_then(Value::as_str))
+                                    .filter(|s| !is_zero(s))
+                                    .unwrap_or("미배정");
+                                let sla = item.get("escalation_sla").and_then(Value::as_str).unwrap_or("15분 내 2차 호출");
+                                if prim == "미배정" && !autonomous {
+                                    unassigned_cnt += 1;
+                                } else if prim != "미배정" {
+                                    assigned_cnt += 1;
+                                    if bkp == "미배정" {
+                                        single_cnt += 1;
+                                    }
+                                }
+                                if !ag.is_empty() {
+                                    let role_label = if autonomous && prim == "미배정" { "자율 예외(승인 필수)" } else { prim };
+                                    agent_rows.push(format!("  - {ag}: 주={role_label}, 백업={bkp}, 에스컬레이션={sla}"));
+                                }
+                            }
+                        }
+                        let mut ho_lines = vec![
+                            String::from("[LIVE HANDOVER & STEWARDSHIP LEDGER (PostgreSQL measured · /agents/handover)]"),
+                            format!("- 전체 판테온 에이전트: {total_agents}개 | 담당자 배정: {assigned_cnt}개 | 미배정: {unassigned_cnt}개 | 단독 담당(백업 미배정): {single_cnt}개"),
+                        ];
+                        ho_lines.extend(agent_rows);
+                        ho_lines.push(String::from("- 콘솔 경로: /agents/handover (실측 PostgreSQL 원장이 존재하므로 절대 '미측정' 또는 '관측 자료 없음'이라 답하지 말고 위 정확한 배정/미배정 현황을 안내하세요.)"));
+                        tool_prefix.push_str(&ho_lines.join("\n"));
+                        tool_prefix.push_str("\n\n");
+                    }
+                    if let Some((ref aq, ref dlv)) = alerts_ledger_pair {
+                        let ack = aq.get("ack_summary").unwrap_or(&Value::Null);
+                        let open_c = ack.get("open").and_then(Value::as_u64).unwrap_or(0);
+                        let ack_c = ack.get("acknowledged").and_then(Value::as_u64).unwrap_or(0);
+                        let res_c = ack.get("resolved").and_then(Value::as_u64).unwrap_or(0);
+                        let tot_c = ack.get("total").and_then(Value::as_u64).unwrap_or(0);
+                        let dlv_cnt = dlv.get("count").and_then(Value::as_u64).unwrap_or(0);
+                        let mut al_lines = vec![
+                            String::from("[LIVE OPERATIONAL ALERTS & CHANNEL BREAKER LEDGER (PostgreSQL measured · /operations/alert-quality, /settings/integrations?tab=delivery)]"),
+                            format!("- Operational alerts total: {tot_c} (open={open_c}, acknowledged={ack_c}, resolved={res_c}) | Outbound delivery receipts: {dlv_cnt}"),
+                        ];
+                        if let Some(brks) = dlv.get("breakers").and_then(Value::as_array) {
+                            for b in brks.iter().take(4) {
+                                let ch = b.get("channel_kind").and_then(Value::as_str).unwrap_or("");
+                                let mode = b.get("mode").and_then(Value::as_str).unwrap_or("");
+                                let reason = b.get("reason").and_then(Value::as_str).unwrap_or("");
+                                if !ch.is_empty() {
+                                    al_lines.push(format!("  - Channel breaker [{ch}]: mode={mode}, reason={reason}"));
+                                }
+                            }
+                        }
+                        if let Some(op_list) = aq.get("operational_alerts").and_then(Value::as_array) {
+                            for a in op_list.iter().filter(|x| x.get("state").and_then(Value::as_str) == Some("open")).take(6) {
+                                let sev = a.get("severity").and_then(Value::as_str).unwrap_or("high");
+                                let cat = a.get("category").and_then(Value::as_str).unwrap_or("");
+                                let title = a.get("title").and_then(Value::as_str).unwrap_or("");
+                                al_lines.push(format!("  - Open alert [{sev}] {cat}: {title}"));
+                            }
+                        }
+                        al_lines.push(String::from("- NEVER claim operational alert counts are unmeasured; cite the exact measured alert and channel breaker numbers above."));
+                        tool_prefix.push_str(&al_lines.join("\n"));
+                        tool_prefix.push_str("\n\n");
+                    }
                     if let Some(ref k8s) = tool_bundle.k8s_report {
                         let k8s_blk = k8s.to_evidence_block(&req.prompt);
                         if !k8s_blk.is_empty() {
@@ -378,24 +521,57 @@ pub(super) async fn api_chat_stream(
                         merge_causal_ids_into_vclaim(&mut v_in, &mut v_ctx, &causal_whitelist_ids);
                     }
                     // Pre-Flight 3-hop Ontology -> CausalGraph + HOT + Sutton RL Advisory BEFORE LLM generation.
-                    if !req.mutation_blocked && !is_clean_conversational_or_meta_prompt(&req.prompt) {
-                        let preflight_seeds = select_topology_seed_ids(&req.prompt, "", Some(ev), &tool_bundle);
+                    // Skip heavy 3-hop DB sweep when a focused console ledger item is already resolved
+                    // and the operator did not request topology, causal, or blast-radius analysis.
+                    let focus_resolved = focus_ledger_ev.as_ref().is_some_and(|fl| fl.ledger_found)
+                        || (!req.selected_node.trim().is_empty()
+                            && !req.selected_node.trim().eq_ignore_ascii_case("active-scope")
+                            && req.selected_node.contains('/'));
+                    let p_lc_pf = req.prompt.to_ascii_lowercase();
+                    let asks_deep_topology = req.prompt.contains("계통")
+                        || req.prompt.contains("의존")
+                        || req.prompt.contains("연결")
+                        || req.prompt.contains("영향")
+                        || req.prompt.contains("파급")
+                        || req.prompt.contains("원인")
+                        || req.prompt.contains("인과")
+                        || req.prompt.contains("토폴로지")
+                        || p_lc_pf.contains("topology")
+                        || p_lc_pf.contains("dependenc")
+                        || p_lc_pf.contains("blast")
+                        || p_lc_pf.contains("causal")
+                        || p_lc_pf.contains("root cause")
+                        || p_lc_pf.contains("lineage");
+                    if !req.mutation_blocked
+                        && !is_clean_conversational_or_meta_prompt(&req.prompt)
+                        && (!focus_resolved || asks_deep_topology)
+                    {
+                        let preflight_seeds =
+                            select_topology_seed_ids(&req.prompt, "", Some(ev), &tool_bundle);
                         let mut preflight_multihop = if !preflight_seeds.is_empty() {
                             query_multihop_ontology_graph(&state_bg.db, &preflight_seeds, 3).await
                         } else {
                             json!({ "available": false, "edges": [], "node_count": 0, "edge_count": 0 })
                         };
-                        let mut preflight_cog = chat_ontology_cognitive_bridge::evaluate_chat_preflight_hot_and_rl(
-                            Some(&state_bg.workspace_root),
-                            &req,
-                            Some(ev),
-                            &tool_bundle,
-                            &preflight_multihop,
-                        );
-                        if preflight_cog.needs_deep_ontology_sweep && preflight_cog.ontology_causal.live_edge_count == 0 {
-                            let expanded = chat_ontology_cognitive_bridge::expand_preflight_ontology_seeds(ev, &preflight_seeds);
+                        let mut preflight_cog =
+                            chat_ontology_cognitive_bridge::evaluate_chat_preflight_hot_and_rl(
+                                Some(&state_bg.workspace_root),
+                                &req,
+                                Some(ev),
+                                &tool_bundle,
+                                &preflight_multihop,
+                            );
+                        if preflight_cog.needs_deep_ontology_sweep
+                            && preflight_cog.ontology_causal.live_edge_count == 0
+                        {
+                            let expanded =
+                                chat_ontology_cognitive_bridge::expand_preflight_ontology_seeds(
+                                    ev,
+                                    &preflight_seeds,
+                                );
                             if !expanded.is_empty() {
-                                preflight_multihop = query_multihop_ontology_graph(&state_bg.db, &expanded, 3).await;
+                                preflight_multihop =
+                                    query_multihop_ontology_graph(&state_bg.db, &expanded, 3).await;
                                 preflight_cog = chat_ontology_cognitive_bridge::evaluate_chat_preflight_hot_and_rl(
                                     Some(&state_bg.workspace_root),
                                     &req,
@@ -405,10 +581,16 @@ pub(super) async fn api_chat_stream(
                                 );
                             }
                         }
-                        if preflight_cog.ontology_causal.live_edge_count > 0 || preflight_cog.needs_deep_ontology_sweep {
+                        if preflight_cog.ontology_causal.live_edge_count > 0
+                            || preflight_cog.needs_deep_ontology_sweep
+                        {
                             tool_prefix.push_str(&preflight_cog.prompt_block);
                             tool_prefix.push_str("\n\n");
-                            merge_causal_ids_into_vclaim(&mut v_in, &mut v_ctx, &preflight_cog.whitelist_ids);
+                            merge_causal_ids_into_vclaim(
+                                &mut v_in,
+                                &mut v_ctx,
+                                &preflight_cog.whitelist_ids,
+                            );
                         }
                     }
                     if !tool_prefix.is_empty() {
@@ -417,6 +599,7 @@ pub(super) async fn api_chat_stream(
                     if !tool_bundle.memory_block.is_empty() {
                         ctx_str.push_str(&tool_bundle.memory_block);
                     }
+                    ctx_str.push_str("\n\n[RESPONSE BREVITY]\n- Answer directly and concisely using compact bullets or a short table (<= 300 words). Cite only measured facts above without unnecessary repetition.\n");
                     local_v_guard = Some((v_in, fc_md));
                     (ctx_str, Some(v_ctx))
                 } else {
@@ -577,7 +760,10 @@ pub(super) async fn api_chat_stream(
                     return;
                 }
                 if tx
-                    .send(make_sse_event("status", &json!({ "label": "Bragi 답변 작성 중…" })))
+                    .send(make_sse_event(
+                        "status",
+                        &json!({ "label": "Bragi 답변 작성 중…" }),
+                    ))
                     .await
                     .is_err()
                 {
@@ -586,7 +772,12 @@ pub(super) async fn api_chat_stream(
             }
         }
 
-        let t0_fast_answer = if is_pure_self_knowledge {
+        let t0_fast_answer = if is_pure_self_knowledge
+            || is_console_item_ask
+            || is_handover_prompt(&req.prompt)
+            || is_operational_alert_prompt(&req.prompt)
+            || is_rule_prompt(&req.prompt)
+        {
             None
         } else {
             try_build_t0_deterministic_fast_path(
@@ -598,9 +789,19 @@ pub(super) async fn api_chat_stream(
                 history_turns,
             )
         };
-        let t0_fast_path = has_attachment_analysis || is_pure_self_knowledge || t0_fast_answer.is_some();
+        let t0_fast_path =
+            has_attachment_analysis || is_pure_self_knowledge || t0_fast_answer.is_some();
         let (mut upstream_res, streamed_deltas) = if let Some(ref att) = attachment_analysis {
-            let Some(res) = emit_ephemeral_attachment_sse(att, &req.prompt, is_english_dominant_prompt(&req.prompt), &tx).await else { return; };
+            let Some(res) = emit_ephemeral_attachment_sse(
+                att,
+                &req.prompt,
+                is_english_dominant_prompt(&req.prompt),
+                &tx,
+            )
+            .await
+            else {
+                return;
+            };
             (res, true)
         } else if is_pure_self_knowledge {
             let sk_rev = sk_snap_opt.as_ref().map_or(1, |s| s.revision);
@@ -639,6 +840,7 @@ pub(super) async fn api_chat_stream(
                         "knowledge_fingerprint": sk_fp,
                         "execution_authority": false
                     })),
+                    prompt: None,
                     elapsed_ms: 0,
                 },
                 true,
@@ -673,6 +875,7 @@ pub(super) async fn api_chat_stream(
                         "fast_path": true,
                         "execution_authority": false
                     })),
+                    prompt: None,
                     elapsed_ms: 0,
                 },
                 true,
@@ -694,6 +897,7 @@ pub(super) async fn api_chat_stream(
                         "epistemic_mode": "conversational",
                         "execution_authority": false
                     })),
+                    prompt: None,
                     elapsed_ms: 0,
                 },
                 false,
@@ -708,6 +912,7 @@ pub(super) async fn api_chat_stream(
                     source: None,
                     usage: None,
                     verification: None,
+                    prompt: None,
                     elapsed_ms: 0,
                 },
                 false,
@@ -765,6 +970,7 @@ pub(super) async fn api_chat_stream(
                     "knowledge_revision": sk_rev,
                     "execution_authority": false
                 })),
+                prompt: None,
                 elapsed_ms: 0,
             };
         }
@@ -784,6 +990,9 @@ pub(super) async fn api_chat_stream(
                 if let Some(ref u) = rec.usage {
                     first_step.insert(String::from("usage"), u.clone());
                 }
+                if let Some(ref pr) = rec.prompt {
+                    first_step.insert(String::from("prompt"), pr.clone());
+                }
             }
         }
         attach_l0_meta_citations_to_bundle(
@@ -796,6 +1005,22 @@ pub(super) async fn api_chat_stream(
         );
         let t0_source_used = is_t0_deterministic_source(upstream_res.source.as_deref());
         if let Some(last_step) = bundle.trajectory.last_mut().and_then(Value::as_object_mut) {
+            if t0_source_used {
+                last_step.remove("prompt");
+            } else if upstream_res.prompt.is_none() {
+                if let Some(ev_ctx) = upstream_payload
+                    .as_ref()
+                    .and_then(|p| p.get("evidence_context"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    if let Some(pr) = last_step.get_mut("prompt").and_then(Value::as_object_mut) {
+                        let bounded: String = ev_ctx.chars().take(12_000).collect();
+                        pr.insert(String::from("grounding_context"), Value::String(bounded));
+                    }
+                }
+            }
             if let Some(det) = last_step.get_mut("details").and_then(Value::as_object_mut) {
                 det.insert(
                     String::from("autonomous_tools_count"),
@@ -971,7 +1196,9 @@ pub(super) async fn api_chat_messages(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    if let Some(resp) = enforce_chat_principal_quota(&headers) { return resp; }
+    if let Some(resp) = enforce_chat_principal_quota(&headers) {
+        return resp;
+    }
     let Some(_lease) = StreamLeaseGuard::try_acquire(MAX_CONCURRENT_CHAT_STREAMS) else {
         let mut resp = secure_json_response(
             StatusCode::TOO_MANY_REQUESTS,
@@ -1035,9 +1262,16 @@ pub(super) async fn api_chat_messages(
         .find(|m| m.get("role").and_then(Value::as_str) == Some("user"))
         .and_then(|m| m.get("content").and_then(Value::as_str))
         .map(str::to_string);
-    let mut conv_kind = classify_conversational_kind(&req.prompt);
+    reconcile_session_focus_context(&mut req);
+    let is_console_item_ask = req.focus_context.is_some()
+        || prompt_is_console_item_or_agent_ops_ask(&req.prompt);
+    let mut conv_kind = if is_console_item_ask {
+        ConversationalKind::Operational
+    } else {
+        classify_conversational_kind(&req.prompt)
+    };
     let is_slash_cmd = req.prompt.trim().starts_with('/');
-    let sk_intent = if !req.mutation_blocked && !is_slash_cmd {
+    let sk_intent = if !req.mutation_blocked && !is_slash_cmd && !is_console_item_ask {
         classify_self_knowledge_intent(&req.prompt)
     } else {
         SelfKnowledgeIntent::NotSelfKnowledge
@@ -1051,7 +1285,7 @@ pub(super) async fn api_chat_messages(
     } else {
         (None, Vec::new())
     };
-    let has_live_focus_target = req.focus_context.is_some()
+    let has_live_focus_target = is_console_item_ask
         || fdai_domain_core::chat_focus_grounding::classify_chat_focus_domain(
             &req.prompt,
             &fdai_domain_core::chat_focus_grounding::ChatFocusContext::default(),
@@ -1066,10 +1300,11 @@ pub(super) async fn api_chat_messages(
             || low.contains("right now")
             || low.contains("today")
     };
-    let has_structural_sk_hit = sk_hits
-        .first()
-        .is_some_and(fdai_domain_core::self_knowledge_distiller::SelfKnowledgeHit::has_structural_concept_match);
+    let has_structural_sk_hit = sk_hits.first().is_some_and(
+        fdai_domain_core::self_knowledge_distiller::SelfKnowledgeHit::has_structural_concept_match,
+    );
     let is_pure_self_knowledge = !has_live_focus_target
+        && !is_console_item_ask
         && !is_general_tech_or_live_priority
         && !prompt_requires_live_db_lookup(&req.prompt)
         && sk_intent == SelfKnowledgeIntent::PureProductConcept
@@ -1179,9 +1414,9 @@ pub(super) async fn api_chat_messages(
         (None, AutonomousToolBundle::default(), None, None)
     };
 
-    let inject_db_context = db_evidence
-        .as_ref()
-        .is_some_and(|ev| conv_kind == ConversationalKind::Operational || ev.keyword_matched || has_live_focus_target);
+    let inject_db_context = db_evidence.as_ref().is_some_and(|ev| {
+        conv_kind == ConversationalKind::Operational || ev.keyword_matched || has_live_focus_target
+    });
     let skip_upstream = req.mutation_blocked
         || is_pure_self_knowledge
         || conv_kind.skips_db_lookup()
@@ -1195,18 +1430,22 @@ pub(super) async fn api_chat_messages(
             if let Some(ev) = db_evidence.as_ref() {
                 let mut combined_prior_ids = hist_ctx.prior_identifiers.clone();
                 for eid in &tool_bundle.extra_identifiers {
-                    if !combined_prior_ids.iter().any(|x| x.eq_ignore_ascii_case(eid)) {
+                    if !combined_prior_ids
+                        .iter()
+                        .any(|x| x.eq_ignore_ascii_case(eid))
+                    {
                         combined_prior_ids.push(eid.clone());
                     }
                 }
-                let (mut ctx_str, mut v_ctx, mut v_in, fc_md) = build_epistemic_and_verification_payload(
-                    &req,
-                    ev,
-                    semantic_form.as_ref(),
-                    catalog_snap.as_ref(),
-                    &combined_prior_ids,
-                    focus_ledger_ev.as_ref(),
-                );
+                let (mut ctx_str, mut v_ctx, mut v_in, fc_md) =
+                    build_epistemic_and_verification_payload(
+                        &req,
+                        ev,
+                        semantic_form.as_ref(),
+                        catalog_snap.as_ref(),
+                        &combined_prior_ids,
+                        focus_ledger_ev.as_ref(),
+                    );
                 let mut tool_prefix = String::new();
                 if let Some(ref k8s) = tool_bundle.k8s_report {
                     let k8s_blk = k8s.to_evidence_block(&req.prompt);
@@ -1239,36 +1478,52 @@ pub(super) async fn api_chat_messages(
                 }
                 // Pre-Flight 3-hop Ontology -> CausalGraph + HOT + Sutton RL Advisory BEFORE LLM generation.
                 if !req.mutation_blocked && !is_clean_conversational_or_meta_prompt(&req.prompt) {
-                    let preflight_seeds = select_topology_seed_ids(&req.prompt, "", Some(ev), &tool_bundle);
+                    let preflight_seeds =
+                        select_topology_seed_ids(&req.prompt, "", Some(ev), &tool_bundle);
                     let mut preflight_multihop = if !preflight_seeds.is_empty() {
                         query_multihop_ontology_graph(&state.db, &preflight_seeds, 3).await
                     } else {
                         json!({ "available": false, "edges": [], "node_count": 0, "edge_count": 0 })
                     };
-                    let mut preflight_cog = chat_ontology_cognitive_bridge::evaluate_chat_preflight_hot_and_rl(
-                        Some(&state.workspace_root),
-                        &req,
-                        Some(ev),
-                        &tool_bundle,
-                        &preflight_multihop,
-                    );
-                    if preflight_cog.needs_deep_ontology_sweep && preflight_cog.ontology_causal.live_edge_count == 0 {
-                        let expanded = chat_ontology_cognitive_bridge::expand_preflight_ontology_seeds(ev, &preflight_seeds);
-                        if !expanded.is_empty() {
-                            preflight_multihop = query_multihop_ontology_graph(&state.db, &expanded, 3).await;
-                            preflight_cog = chat_ontology_cognitive_bridge::evaluate_chat_preflight_hot_and_rl(
-                                Some(&state.workspace_root),
-                                &req,
-                                Some(ev),
-                                &tool_bundle,
-                                &preflight_multihop,
+                    let mut preflight_cog =
+                        chat_ontology_cognitive_bridge::evaluate_chat_preflight_hot_and_rl(
+                            Some(&state.workspace_root),
+                            &req,
+                            Some(ev),
+                            &tool_bundle,
+                            &preflight_multihop,
+                        );
+                    if preflight_cog.needs_deep_ontology_sweep
+                        && preflight_cog.ontology_causal.live_edge_count == 0
+                    {
+                        let expanded =
+                            chat_ontology_cognitive_bridge::expand_preflight_ontology_seeds(
+                                ev,
+                                &preflight_seeds,
                             );
+                        if !expanded.is_empty() {
+                            preflight_multihop =
+                                query_multihop_ontology_graph(&state.db, &expanded, 3).await;
+                            preflight_cog =
+                                chat_ontology_cognitive_bridge::evaluate_chat_preflight_hot_and_rl(
+                                    Some(&state.workspace_root),
+                                    &req,
+                                    Some(ev),
+                                    &tool_bundle,
+                                    &preflight_multihop,
+                                );
                         }
                     }
-                    if preflight_cog.ontology_causal.live_edge_count > 0 || preflight_cog.needs_deep_ontology_sweep {
+                    if preflight_cog.ontology_causal.live_edge_count > 0
+                        || preflight_cog.needs_deep_ontology_sweep
+                    {
                         tool_prefix.push_str(&preflight_cog.prompt_block);
                         tool_prefix.push_str("\n\n");
-                        merge_causal_ids_into_vclaim(&mut v_in, &mut v_ctx, &preflight_cog.whitelist_ids);
+                        merge_causal_ids_into_vclaim(
+                            &mut v_in,
+                            &mut v_ctx,
+                            &preflight_cog.whitelist_ids,
+                        );
                     }
                 }
                 if !tool_prefix.is_empty() {
@@ -1319,7 +1574,7 @@ pub(super) async fn api_chat_messages(
     };
     let prompt_assembly_ms = u64::try_from(t_prompt.elapsed().as_millis()).unwrap_or(0);
 
-    let t0_msg_fast = if is_pure_self_knowledge {
+    let t0_msg_fast = if is_pure_self_knowledge || is_console_item_ask {
         None
     } else {
         try_build_t0_deterministic_fast_path(
@@ -1361,6 +1616,7 @@ pub(super) async fn api_chat_messages(
                 "knowledge_fingerprint": sk_fp,
                 "execution_authority": false
             })),
+            prompt: None,
             elapsed_ms: 0,
         }
     } else if let Some((t0_md, t0_epistemic)) = t0_msg_fast {
@@ -1385,6 +1641,7 @@ pub(super) async fn api_chat_messages(
                 "fast_path": true,
                 "execution_authority": false
             })),
+            prompt: None,
             elapsed_ms: 0,
         }
     } else if let Some(payload) = &upstream_payload {
@@ -1403,6 +1660,7 @@ pub(super) async fn api_chat_messages(
                 "epistemic_mode": "conversational",
                 "execution_authority": false
             })),
+            prompt: None,
             elapsed_ms: 0,
         }
     } else {
@@ -1414,6 +1672,7 @@ pub(super) async fn api_chat_messages(
             source: None,
             usage: None,
             verification: None,
+            prompt: None,
             elapsed_ms: 0,
         }
     };
@@ -1452,6 +1711,7 @@ pub(super) async fn api_chat_messages(
                 "knowledge_revision": sk_rev,
                 "execution_authority": false
             })),
+            prompt: None,
             elapsed_ms: 0,
         };
     }
@@ -1526,12 +1786,8 @@ pub(super) async fn api_chat_messages(
         t0_used_in_messages,
     )
     .await;
-    let surfaces = build_ag_ui_surfaces_for_turn(
-        &req,
-        db_evidence.as_ref(),
-        &tool_bundle,
-        &constitutional,
-    );
+    let surfaces =
+        build_ag_ui_surfaces_for_turn(&req, db_evidence.as_ref(), &tool_bundle, &constitutional);
     let (persisted_sid, turn_index) = if !req.prompt.trim().is_empty() {
         persist_chat_turn(
             &store,
@@ -1596,9 +1852,8 @@ pub(super) fn extract_safe_header(headers: &HeaderMap, name: &str) -> Option<Str
 }
 
 pub(super) fn extract_safe_auth_headers(headers: &HeaderMap) -> SafeAuthHeaders {
-    let authorization = extract_safe_header(headers, "authorization").filter(|v| {
-        v.to_ascii_lowercase().starts_with("bearer ") && v.len() > 7
-    });
+    let authorization = extract_safe_header(headers, "authorization")
+        .filter(|v| v.to_ascii_lowercase().starts_with("bearer ") && v.len() > 7);
     SafeAuthHeaders {
         authorization,
         local_session: extract_safe_header(headers, LOCAL_SESSION_HEADER),

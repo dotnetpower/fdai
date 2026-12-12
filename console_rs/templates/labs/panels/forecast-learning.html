@@ -27,11 +27,10 @@
                     <button type="button" class="cs-btn cs-btn-sm sl-active-filter-btn" id="slForecastFilterResetBtn" data-action-surface="none" hidden>필터 초기화</button>
                     <button type="button" class="cs-btn cs-btn-sm" id="slForecastMetricsColPickerBtn" data-action-surface="menu" aria-haspopup="menu" aria-expanded="false">컬럼 선택</button>
                     <button type="button" class="cs-btn cs-btn-sm" id="slForecastMetricsCsvBtn" data-action-surface="download">CSV 내보내기</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slForecastMetricsJsonlBtn" data-action-surface="download">JSONL 내보내기</button>
                     <button type="button" class="cs-btn cs-btn-sm" id="slForecastChecklistBtn" data-action-surface="none">드리프트 점검 등록</button>
                   </div>
                   <div class="toolbar-inline">
-                    <span class="cell-mono cell-muted ag-meta-chip" id="slForecastLatencyChip">처리 지연: 미측정</span>
+                    <span class="cell-muted ag-meta-chip" id="slForecastLatencyChip">처리 지연: 미측정</span>
                     <span class="cell-muted" id="slForecastFilterStatus" style="font-size:12px">미측정 구간은 0으로 대체하지 않고 미측정으로 표기합니다.</span>
                   </div>
                 </div>
@@ -93,19 +92,10 @@
                   <div class="drawer-kv-cell"><dt id="slDebtLabel3">초기 상태 한정</dt><dd id="slDebtOutbox">미측정</dd></div>
                   <div class="drawer-kv-cell"><dt id="slDebtLabel5">벤치마크 검증</dt><dd id="slDebtLead">미측정</dd></div>
                 </dl>
+                <div class="insp-kv insp-kv-wrap"><span id="slDebtLabel4">보관 만료 · 미수집</span><strong id="slDebtRetention">미측정</strong></div>
                 <div class="insp-kv insp-kv-wrap"><span>권장 조치</span><strong id="slForecastRecommendation">구간을 선택하면 보정·수집 권장 조치를 표시합니다.</strong></div>
-                <details class="drawer-tech-details">
-                  <summary><span>기술 상세 (저장소 · 부채 · 원본 키)</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
-                  <div class="drawer-tech-list" hidden>
-                    <div class="drawer-tech-row"><span>저장소 내구성</span><code class="cell-mono" id="slDebtStore">미측정</code></div>
-                    <div class="drawer-tech-row"><span id="slDebtLabel4">보관 만료 부채</span><code class="cell-mono" id="slDebtRetention">미측정</code></div>
-                    <div class="drawer-tech-row"><span>미수집 구간 처리</span><code class="cell-mono" id="slDebtUnmeasured">데이터 없음 (미수집)</code></div>
-                    <div class="drawer-tech-row"><span>선택 구간 기술 키</span><code class="cell-mono" id="slForecastTechKey">-</code></div>
-                  </div>
-                </details>
                 <div class="sl-insp-actions">
                   <button type="button" class="cs-btn cs-btn-sm" id="slForecastAskChatBtn" data-action-surface="chat">이 항목 채팅으로 질문</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slForecastCopyLinkBtn" data-action-surface="copy">고유 링크 복사</button>
                   <a class="cs-btn cs-btn-sm" id="slForecastOntLink" href="/governance/ontology" data-action-surface="navigate">온톨로지 보기 →</a>
                   <a class="cs-btn cs-btn-sm cs-btn-accent" id="slForecastLiveLink" href="/operations/live" data-action-surface="navigate">실시간 관측 보기 →</a>
                 </div>

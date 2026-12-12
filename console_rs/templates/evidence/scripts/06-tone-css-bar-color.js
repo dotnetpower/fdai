@@ -460,7 +460,7 @@
               mk("div", { className: "wb-item-sub", text: r.category }),
               mk("div", { className: "wb-item-meta" }, [
                 makeStatusInlineEl(r.tone, r.status),
-                mk("span", { className: "cell-mono", text: r.version })
+                mk("span", { className: "ev-num-tabular cell-muted", text: r.version })
               ])
             ]);
           })
@@ -668,7 +668,7 @@
           mk("td", null, [mk("strong", { text: row.item })]),
           mk("td", { text: row.owner }),
           mk("td", { text: row.result }),
-          mk("td", { className: "cell-mono", text: asOfDisplay })
+          mk("td", { className: "ev-num-tabular", text: asOfDisplay })
         ]));
       });
       tableHost.replaceChildren(repRowsFrag);
@@ -1037,7 +1037,7 @@
             { id: "P4", principle: "결정론 우선 (T0/T1) · 비혼합", status: "준수 (Sample)", tone: "live", evidence: "규칙 기반 자동 처리율 99.1% · 활성 에이전트 4개 계층 기록" },
             { id: "P7", principle: "안전 자율성 · 7대 안전장치 · 승인/실행 분리", status: "승인 경계 활성", tone: "human", evidence: "승인 대기 1건 (승인 #8841 · 승인 전 변경 미실행) · 승인자/실행자 100% 분리" },
             { id: "P6-P8", principle: "독립 효과 검증 · 변경 불가 감사 체인", status: "검증 완료", tone: "live", evidence: "독립 효과 검증 42/42 통과 · 운영 이력 누락 0건" },
-            { id: "P9", principle: "미측정 0 대체 금지 · 읽기 전용 경계", status: "강제 적용", tone: "live", evidence: "외부 과금 원천 미수집 분리 표기 (0 대체 금지) · read_only=true" }
+            { id: "P9", principle: "미측정 분리 표기 · 읽기 전용 경계", status: "강제 적용", tone: "live", evidence: "외부 과금 원천 미수집 분리 표기 · 읽기 전용" }
           ]
         }
       };

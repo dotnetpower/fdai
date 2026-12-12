@@ -1,4 +1,3 @@
-
 use super::*;
 use axum::body::Body;
 use axum::http::Request;
@@ -55,9 +54,84 @@ fn all_68_panels_are_registered_without_duplicates() {
     assert_eq!(uniq.len(), 68);
 }
 
+#[test]
+fn live_pulse_compacts_only_unchanged_followup_frames() {
+    let measured = json!({
+        "measurement_status": "measured",
+        "source": "postgres-direct",
+        "observed_epoch_ms": 1234,
+        "audit_latest_seq": 9,
+        "journal_watermark": 7,
+        "delta_audit": 0,
+        "delta_watermark": 0,
+        "latest_event": {"seq": 9},
+        "db_latency_ms": 3
+    });
+    assert_eq!(compact_live_pulse_frame(&measured, 1), measured);
+    let compact = compact_live_pulse_frame(&measured, 2);
+    assert_eq!(compact["kind"], "delta");
+    assert_eq!(compact["audit_latest_seq"], 9);
+    assert!(compact.get("latest_event").is_none());
+
+    let changed = json!({
+        "measurement_status": "measured",
+        "delta_audit": 1,
+        "delta_watermark": 0
+    });
+    assert_eq!(compact_live_pulse_frame(&changed, 2), changed);
+}
+
 #[tokio::test]
-async fn health_diagnostics_endpoint_exposes_runtime_snapshot_with_security_headers()
--> Result<(), Box<dyn std::error::Error>> {
+async fn domain_inline_assets_are_cacheable_and_nonempty() {
+    let app = build_router(test_state());
+    for (domain, ext) in [
+        ("agents", "css"),
+        ("agents", "js"),
+        ("governance", "css"),
+        ("governance", "js"),
+    ] {
+        let ver = assets::domain_asset_version_token(domain, ext);
+        let exact_path = format!("/assets/fdai-domain/{domain}.{ext}?v={ver}");
+        let req = Request::builder()
+            .uri(&exact_path)
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "{exact_path}");
+        assert!(resp
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.contains("immutable")));
+        assert!(!resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .is_empty());
+
+        // Stale/forged ?v= token must NOT receive 1-year immutable caching.
+        let stale_path = format!("/assets/fdai-domain/{domain}.{ext}?v=forged-stale");
+        let stale_req = Request::builder()
+            .uri(&stale_path)
+            .body(Body::empty())
+            .unwrap();
+        let stale_resp = app.clone().oneshot(stale_req).await.unwrap();
+        assert_eq!(stale_resp.status(), StatusCode::OK, "{stale_path}");
+        let cc = stale_resp
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(!cc.contains("immutable"), "stale token got immutable: {cc}");
+        assert!(cc.contains("must-revalidate"), "expected must-revalidate: {cc}");
+    }
+}
+
+#[tokio::test]
+async fn health_diagnostics_endpoint_exposes_runtime_snapshot_with_security_headers(
+) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
     let req = Request::builder()
         .uri("/api/v4/health/diagnostics")
@@ -80,8 +154,8 @@ async fn health_diagnostics_endpoint_exposes_runtime_snapshot_with_security_head
 }
 
 #[tokio::test]
-async fn health_metrics_endpoint_emits_prometheus_text_format()
--> Result<(), Box<dyn std::error::Error>> {
+async fn health_metrics_endpoint_emits_prometheus_text_format(
+) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
     let req = Request::builder()
         .uri("/api/v4/health/metrics")
@@ -107,8 +181,8 @@ async fn health_metrics_endpoint_emits_prometheus_text_format()
 }
 
 #[tokio::test]
-async fn console_search_endpoint_matches_panels_and_enforces_bounds()
--> Result<(), Box<dyn std::error::Error>> {
+async fn console_search_endpoint_matches_panels_and_enforces_bounds(
+) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
     let req = Request::builder()
         .uri("/api/v4/console/search?q=provision&limit=5")
@@ -125,13 +199,15 @@ async fn console_search_endpoint_matches_panels_and_enforces_bounds()
     let val: serde_json::Value = serde_json::from_slice(&bytes)?;
     assert_eq!(val["query"], "provision");
     let items = val["items"].as_array().ok_or("missing items")?;
-    assert!(items.iter().any(|it| it["id"] == "settings-provision" && it["path"] == "/settings/provision"));
+    assert!(items
+        .iter()
+        .any(|it| it["id"] == "settings-provision" && it["path"] == "/settings/provision"));
     Ok(())
 }
 
 #[tokio::test]
-async fn console_autocomplete_endpoints_enforce_bounds_and_not_measured_when_db_unconfigured()
--> Result<(), Box<dyn std::error::Error>> {
+async fn console_autocomplete_endpoints_enforce_bounds_and_not_measured_when_db_unconfigured(
+) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
     let req = Request::builder()
         .uri("/api/v4/console/autocomplete?q=aks&limit=10")
@@ -156,8 +232,8 @@ async fn console_autocomplete_endpoints_enforce_bounds_and_not_measured_when_db_
 }
 
 #[tokio::test]
-async fn console_capabilities_endpoint_describes_runtime_and_security_contract()
--> Result<(), Box<dyn std::error::Error>> {
+async fn console_capabilities_endpoint_describes_runtime_and_security_contract(
+) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
     let req = Request::builder()
         .uri("/api/v4/console/capabilities")
@@ -182,8 +258,8 @@ async fn console_capabilities_endpoint_describes_runtime_and_security_contract()
 }
 
 #[tokio::test]
-async fn console_routes_endpoint_lists_all_68_canonical_paths()
--> Result<(), Box<dyn std::error::Error>> {
+async fn console_routes_endpoint_lists_all_68_canonical_paths(
+) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
     let req = Request::builder()
         .uri("/api/v4/console/routes")
@@ -195,15 +271,22 @@ async fn console_routes_endpoint_lists_all_68_canonical_paths()
     assert_eq!(val["total_routes"], 68);
     let arr = val["routes"].as_array().ok_or("missing routes array")?;
     assert_eq!(arr.len(), 68);
-    assert!(arr.iter().any(|r| r["panel_id"] == "threat-map" && r["canonical_path"] == "/labs/threat-map"));
-    assert!(arr.iter().any(|r| r["panel_id"] == "settings-provision" && r["canonical_path"] == "/settings/provision"));
-    assert!(arr.iter().any(|r| r["panel_id"] == "settings-scope" && r["canonical_path"] == "/settings/scope"));
+    assert!(arr
+        .iter()
+        .any(|r| r["panel_id"] == "threat-map" && r["canonical_path"] == "/labs/threat-map"));
+    assert!(arr
+        .iter()
+        .any(|r| r["panel_id"] == "settings-provision"
+            && r["canonical_path"] == "/settings/provision"));
+    assert!(arr
+        .iter()
+        .any(|r| r["panel_id"] == "settings-scope" && r["canonical_path"] == "/settings/scope"));
     Ok(())
 }
 
 #[tokio::test]
-async fn console_changelog_endpoint_reports_platform_waves_and_guards()
--> Result<(), Box<dyn std::error::Error>> {
+async fn console_changelog_endpoint_reports_platform_waves_and_guards(
+) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
     let req = Request::builder()
         .uri("/api/v4/console/changelog")
@@ -229,7 +312,10 @@ async fn all_68_clean_canonical_panel_urls_return_200_without_hash() {
     let app = build_router(test_state());
     for pid in domains::all_panel_ids() {
         let path = shell::canonical_panel_path(pid);
-        assert!(!path.contains('#'), "canonical path must not contain #: {path}");
+        assert!(
+            !path.contains('#'),
+            "canonical path must not contain #: {path}"
+        );
         let req_res = Request::builder().uri(&path).body(Body::empty());
         assert!(req_res.is_ok(), "failed request build for {path}");
         if let Ok(req) = req_res {
@@ -243,7 +329,10 @@ async fn all_68_clean_canonical_panel_urls_return_200_without_hash() {
 async fn legacy_flat_panel_urls_redirect_308_to_canonical_domain_path_preserving_query() {
     let app = build_router(test_state());
     for (legacy, expected) in [
-        ("/architecture?scope=rg-fdai-dev-wus3&node=abc", "/governance/architecture?scope=rg-fdai-dev-wus3&node=abc"),
+        (
+            "/architecture?scope=rg-fdai-dev-wus3&node=abc",
+            "/governance/architecture?scope=rg-fdai-dev-wus3&node=abc",
+        ),
         ("/dashboard", "/overview/dashboard"),
         ("/rules?framework=mcsb", "/governance/rules?framework=mcsb"),
         ("/audit", "/evidence/audit"),
@@ -252,25 +341,45 @@ async fn legacy_flat_panel_urls_redirect_308_to_canonical_domain_path_preserving
         ("/operations/onboarding", "/settings/scope"),
         ("/onboarding", "/settings/scope"),
         ("/settings/provision?view=onboarding", "/settings/scope"),
-        ("/settings/provision?view=onboarding&item=onb%3A1", "/settings/scope?item=onb%3A1"),
-        ("/operations/conversation-delivery", "/settings/integrations?tab=delivery"),
-        ("/operations/automation-blueprints", "/governance/automation-blueprints"),
-        ("/operations/scheduled-continuations", "/operations/workflow-apps"),
+        (
+            "/settings/provision?view=onboarding&item=onb%3A1",
+            "/settings/scope?item=onb%3A1",
+        ),
+        (
+            "/operations/conversation-delivery",
+            "/settings/integrations?tab=delivery",
+        ),
+        (
+            "/operations/automation-blueprints",
+            "/governance/automation-blueprints",
+        ),
+        (
+            "/operations/scheduled-continuations",
+            "/operations/workflow-apps",
+        ),
     ] {
         let req_res = Request::builder().uri(legacy).body(Body::empty());
         assert!(req_res.is_ok(), "failed request build for {legacy}");
         if let Ok(req) = req_res {
             let Ok(resp) = app.clone().oneshot(req).await;
-            assert_eq!(resp.status(), StatusCode::PERMANENT_REDIRECT, "expected 308 on {legacy}");
-            let loc = resp.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()).unwrap_or("");
+            assert_eq!(
+                resp.status(),
+                StatusCode::PERMANENT_REDIRECT,
+                "expected 308 on {legacy}"
+            );
+            let loc = resp
+                .headers()
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
             assert_eq!(loc, expected, "unexpected redirect target for {legacy}");
         }
     }
 }
 
 #[tokio::test]
-async fn stencil_policy_enforces_fail_closed_routes_apis_redirects_and_html_injection()
--> Result<(), Box<dyn std::error::Error>> {
+async fn stencil_policy_enforces_fail_closed_routes_apis_redirects_and_html_injection(
+) -> Result<(), Box<dyn std::error::Error>> {
     let policy = stencil::StencilPolicy::from_layers(
         stencil::StencilLayerInput {
             enabled: Some("audit,dashboard,incidents,settings-general"),
@@ -283,7 +392,9 @@ async fn stencil_policy_enforces_fail_closed_routes_apis_redirects_and_html_inje
     let app = build_router(test_state().with_stencil(policy));
 
     // Enabled panel returns 200 and injects window.__FDAI_V4_STENCIL__
-    let req = Request::builder().uri("/overview/dashboard").body(Body::empty())?;
+    let req = Request::builder()
+        .uri("/overview/dashboard")
+        .body(Body::empty())?;
     let resp = app.clone().oneshot(req).await?;
     assert_eq!(resp.status(), StatusCode::OK);
     let html = String::from_utf8(resp.into_body().collect().await?.to_bytes().to_vec())?;
@@ -291,10 +402,19 @@ async fn stencil_policy_enforces_fail_closed_routes_apis_redirects_and_html_inje
     assert!(html.contains("\"stencilId\":\"lite-custom\""));
 
     // Disabled panel page fails closed with 404 + x-fdai-stencil-blocked header
-    for blocked in ["/operations/hil-queue", "/labs/aks-commerce", "/chat", "/gpu"] {
+    for blocked in [
+        "/operations/hil-queue",
+        "/labs/aks-commerce",
+        "/chat",
+        "/gpu",
+    ] {
         let req = Request::builder().uri(blocked).body(Body::empty())?;
         let resp = app.clone().oneshot(req).await?;
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND, "expected 404 on {blocked}");
+        assert_eq!(
+            resp.status(),
+            StatusCode::NOT_FOUND,
+            "expected 404 on {blocked}"
+        );
         assert!(resp.headers().contains_key("x-fdai-stencil-blocked"));
     }
 
@@ -307,12 +427,17 @@ async fn stencil_policy_enforces_fail_closed_routes_apis_redirects_and_html_inje
     let ops_resp = app.clone().oneshot(ops_req).await?;
     assert_eq!(ops_resp.status(), StatusCode::TEMPORARY_REDIRECT);
     assert_eq!(
-        ops_resp.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()),
+        ops_resp
+            .headers()
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok()),
         Some("/operations/incidents")
     );
 
     // Disabled panel API fails closed with 403 JSON
-    let api_req = Request::builder().uri("/api/v4/operations/hil-queue").body(Body::empty())?;
+    let api_req = Request::builder()
+        .uri("/api/v4/operations/hil-queue")
+        .body(Body::empty())?;
     let api_resp = app.clone().oneshot(api_req).await?;
     assert_eq!(api_resp.status(), StatusCode::FORBIDDEN);
     let api_body = String::from_utf8(api_resp.into_body().collect().await?.to_bytes().to_vec())?;
@@ -330,13 +455,17 @@ async fn stencil_policy_enforces_fail_closed_routes_apis_redirects_and_html_inje
 }
 
 #[tokio::test]
-async fn topbar_live_pulse_uses_heartbeat_graph_and_seconds_ago_tooltip()
--> Result<(), Box<dyn std::error::Error>> {
+async fn topbar_live_pulse_uses_heartbeat_graph_and_seconds_ago_tooltip(
+) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
 
     let css_resp = app
         .clone()
-        .oneshot(Request::builder().uri("/assets/fdai-console-shared.css").body(Body::empty())?)
+        .oneshot(
+            Request::builder()
+                .uri("/assets/fdai-console-shared.css")
+                .body(Body::empty())?,
+        )
         .await?;
     assert_eq!(css_resp.status(), StatusCode::OK);
     let css = String::from_utf8(css_resp.into_body().collect().await?.to_bytes().to_vec())?;
@@ -349,7 +478,11 @@ async fn topbar_live_pulse_uses_heartbeat_graph_and_seconds_ago_tooltip()
 
     let live_resp = app
         .clone()
-        .oneshot(Request::builder().uri("/assets/fdai-console-live.js").body(Body::empty())?)
+        .oneshot(
+            Request::builder()
+                .uri("/assets/fdai-console-live.js")
+                .body(Body::empty())?,
+        )
         .await?;
     assert_eq!(live_resp.status(), StatusCode::OK);
     let live_js = String::from_utf8(live_resp.into_body().collect().await?.to_bytes().to_vec())?;
@@ -368,7 +501,11 @@ async fn topbar_live_pulse_uses_heartbeat_graph_and_seconds_ago_tooltip()
 
     let chat_resp = app
         .clone()
-        .oneshot(Request::builder().uri("/assets/fdai-chat-engine.js").body(Body::empty())?)
+        .oneshot(
+            Request::builder()
+                .uri("/assets/fdai-chat-engine.js")
+                .body(Body::empty())?,
+        )
         .await?;
     assert_eq!(chat_resp.status(), StatusCode::OK);
     let chat_js = String::from_utf8(chat_resp.into_body().collect().await?.to_bytes().to_vec())?;
@@ -376,7 +513,11 @@ async fn topbar_live_pulse_uses_heartbeat_graph_and_seconds_ago_tooltip()
 
     let shell_resp = app
         .clone()
-        .oneshot(Request::builder().uri("/assets/fdai-console-shell.js").body(Body::empty())?)
+        .oneshot(
+            Request::builder()
+                .uri("/assets/fdai-console-shell.js")
+                .body(Body::empty())?,
+        )
         .await?;
     assert_eq!(shell_resp.status(), StatusCode::OK);
     let shell_js = String::from_utf8(shell_resp.into_body().collect().await?.to_bytes().to_vec())?;
@@ -396,24 +537,36 @@ async fn topbar_live_pulse_uses_heartbeat_graph_and_seconds_ago_tooltip()
 }
 
 #[tokio::test]
-async fn shared_deeplink_and_advisor_filter_contracts_preserve_queries()
--> Result<(), Box<dyn std::error::Error>> {
+async fn shared_deeplink_and_advisor_filter_contracts_preserve_queries(
+) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
 
     let shell_resp = app
         .clone()
-        .oneshot(Request::builder().uri("/assets/fdai-console-shell.js").body(Body::empty())?)
+        .oneshot(
+            Request::builder()
+                .uri("/assets/fdai-console-shell.js")
+                .body(Body::empty())?,
+        )
         .await?;
     assert_eq!(shell_resp.status(), StatusCode::OK);
     let shell_js = String::from_utf8(shell_resp.into_body().collect().await?.to_bytes().to_vec())?;
     assert!(shell_js.contains("const resolvedCurrent = panelFromLocation();"));
-    assert!(shell_js.contains("const shouldResetSamePanelQuery = !replace && samePanel && Boolean(location.search);"));
-    assert!(shell_js.contains("const preserveSearch = Boolean(replace) && Boolean(location.search);"));
+    assert!(shell_js.contains(
+        "const shouldResetSamePanelQuery = !replace && samePanel && Boolean(location.search);"
+    ));
+    assert!(
+        shell_js.contains("const preserveSearch = Boolean(replace) && Boolean(location.search);")
+    );
     assert!(shell_js.contains("if (urlStateReset) {"));
 
     let adv_resp = app
         .clone()
-        .oneshot(Request::builder().uri("/assets/fdai-advisor-inline.js").body(Body::empty())?)
+        .oneshot(
+            Request::builder()
+                .uri("/assets/fdai-advisor-inline.js")
+                .body(Body::empty())?,
+        )
         .await?;
     assert_eq!(adv_resp.status(), StatusCode::OK);
     let adv_js = String::from_utf8(adv_resp.into_body().collect().await?.to_bytes().to_vec())?;
@@ -425,21 +578,34 @@ async fn shared_deeplink_and_advisor_filter_contracts_preserve_queries()
     assert!(adv_js.contains(r#"st.pillar = pillar || "all";"#));
     assert!(adv_js.contains(r#"window.addEventListener("fdai:urlstatechange""#));
     assert!(adv_js.contains("closeDrawer: closeAdvisorDrawer"));
-    assert!(adv_js.contains(r#"value="operational_excellence" ${preCat === "operational_excellence" ? "selected" : ""}"#));
+    assert!(adv_js.contains(
+        r#"value="operational_excellence" ${preCat === "operational_excellence" ? "selected" : ""}"#
+    ));
     assert!(adv_js.contains(r#"value="performance" ${preCat === "performance" ? "selected" : ""}"#));
 
     let gov_resp = app
         .clone()
-        .oneshot(Request::builder().uri("/governance/rules").body(Body::empty())?)
+        .oneshot(
+            Request::builder()
+                .uri("/governance/rules")
+                .body(Body::empty())?,
+        )
         .await?;
     assert_eq!(gov_resp.status(), StatusCode::OK);
-    let gov_html = String::from_utf8(gov_resp.into_body().collect().await?.to_bytes().to_vec())?;
+    let gov_html = crate::shell::domain_contract_document(
+        "governance",
+        &String::from_utf8(gov_resp.into_body().collect().await?.to_bytes().to_vec())?,
+    );
     assert!(gov_html.contains("adv_pillar: null"));
     assert!(gov_html.contains("advisor_view: null"));
 
     let live_resp = app
         .clone()
-        .oneshot(Request::builder().uri("/assets/fdai-console-live.js").body(Body::empty())?)
+        .oneshot(
+            Request::builder()
+                .uri("/assets/fdai-console-live.js")
+                .body(Body::empty())?,
+        )
         .await?;
     assert_eq!(live_resp.status(), StatusCode::OK);
     let live_js = String::from_utf8(live_resp.into_body().collect().await?.to_bytes().to_vec())?;
@@ -460,7 +626,11 @@ async fn shared_deeplink_and_advisor_filter_contracts_preserve_queries()
     assert_eq!(cmp_resp.status(), StatusCode::OK);
     let css_resp = app
         .clone()
-        .oneshot(Request::builder().uri("/assets/fdai-console-shared.css").body(Body::empty())?)
+        .oneshot(
+            Request::builder()
+                .uri("/assets/fdai-console-shared.css")
+                .body(Body::empty())?,
+        )
         .await?;
     assert_eq!(css_resp.status(), StatusCode::OK);
     let shared_css = String::from_utf8(css_resp.into_body().collect().await?.to_bytes().to_vec())?;
@@ -480,7 +650,8 @@ async fn shared_deeplink_and_advisor_filter_contracts_preserve_queries()
     assert!(shell_js.contains("unwrapFence: fdaiUnwrapCodeFence"));
     assert!(shell_js.contains("highlightElement: fdaiHighlightElement"));
     assert!(shell_js.contains("createRichMarkdownBlock: fdaiCreateRichMarkdownBlock"));
-    assert!(shell_js.contains("const head = String(unwrapped.body || \"\").trimStart().slice(0, 4000);"));
+    assert!(shell_js
+        .contains("const head = String(unwrapped.body || \"\").trimStart().slice(0, 4000);"));
     assert!(shell_js.contains("#\\s*METADATA\\b"));
     assert!(shared_css.contains(".cs-code-line::before {"));
     assert!(shared_css.contains(".cs-md-doc {"));
@@ -494,8 +665,8 @@ async fn shared_deeplink_and_advisor_filter_contracts_preserve_queries()
 }
 
 #[tokio::test]
-async fn console_i18n_asset_is_served_and_injected_across_all_domain_pages()
--> Result<(), Box<dyn std::error::Error>> {
+async fn console_i18n_asset_is_served_and_injected_across_all_domain_pages(
+) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
 
     let cat_resp = app
@@ -510,11 +681,14 @@ async fn console_i18n_asset_is_served_and_injected_across_all_domain_pages()
 
     let i18n_resp = app
         .clone()
-        .oneshot(Request::builder().uri("/assets/fdai-console-i18n.js").body(Body::empty())?)
+        .oneshot(
+            Request::builder()
+                .uri("/assets/fdai-console-i18n.js")
+                .body(Body::empty())?,
+        )
         .await?;
     assert_eq!(i18n_resp.status(), StatusCode::OK);
-    let i18n_js =
-        String::from_utf8(i18n_resp.into_body().collect().await?.to_bytes().to_vec())?;
+    let i18n_js = String::from_utf8(i18n_resp.into_body().collect().await?.to_bytes().to_vec())?;
     assert!(i18n_js.contains("window.fdaiV4I18n"));
     assert!(i18n_js.contains("fdai:locale-change"));
     assert!(i18n_js.contains("translateKoToEn"));
@@ -550,8 +724,8 @@ async fn console_i18n_asset_is_served_and_injected_across_all_domain_pages()
 }
 
 #[tokio::test]
-async fn easy_auth_bridge_promotes_aad_token_only_when_trusted_and_preserves_explicit_auth()
--> Result<(), Box<dyn std::error::Error>> {
+async fn easy_auth_bridge_promotes_aad_token_only_when_trusted_and_preserves_explicit_auth(
+) -> Result<(), Box<dyn std::error::Error>> {
     let echo = Router::new().route(
         "/echo-auth",
         get(|headers: axum::http::HeaderMap| async move {
@@ -652,33 +826,51 @@ async fn easy_auth_bridge_promotes_aad_token_only_when_trusted_and_preserves_exp
         )
         .await?;
     let body5 = String::from_utf8(resp5.into_body().collect().await?.to_bytes().to_vec())?;
-    assert!(body5.starts_with("Bearer eyJ"), "expected signed HS256 JWT, got: {body5}");
+    assert!(
+        body5.starts_with("Bearer eyJ"),
+        "expected signed HS256 JWT, got: {body5}"
+    );
     assert_eq!(body5.split('.').count(), 3);
     Ok(())
 }
 
 #[tokio::test]
-async fn api_console_shortcuts_and_design_tokens_contract() -> Result<(), Box<dyn std::error::Error>> {
+async fn api_console_shortcuts_and_design_tokens_contract() -> Result<(), Box<dyn std::error::Error>>
+{
     let app = build_router(test_state());
 
     let sc_resp = app
         .clone()
-        .oneshot(Request::builder().uri("/api/v4/console/shortcuts").body(Body::empty())?)
+        .oneshot(
+            Request::builder()
+                .uri("/api/v4/console/shortcuts")
+                .body(Body::empty())?,
+        )
         .await?;
     assert_eq!(sc_resp.status(), StatusCode::OK);
     assert_eq!(
-        sc_resp.headers().get(header::X_CONTENT_TYPE_OPTIONS).and_then(|v| v.to_str().ok()),
+        sc_resp
+            .headers()
+            .get(header::X_CONTENT_TYPE_OPTIONS)
+            .and_then(|v| v.to_str().ok()),
         Some("nosniff")
     );
     let sc_val: serde_json::Value =
         serde_json::from_slice(&sc_resp.into_body().collect().await?.to_bytes())?;
     assert_eq!(sc_val["version"], "v4-wave8");
     assert_eq!(sc_val["domain_chords"].as_array().map(|a| a.len()), Some(8));
-    assert_eq!(sc_val["table_navigation"].as_array().map(|a| a.len()), Some(4));
+    assert_eq!(
+        sc_val["table_navigation"].as_array().map(|a| a.len()),
+        Some(4)
+    );
 
     let dt_resp = app
         .clone()
-        .oneshot(Request::builder().uri("/api/v4/console/design-tokens").body(Body::empty())?)
+        .oneshot(
+            Request::builder()
+                .uri("/api/v4/console/design-tokens")
+                .body(Body::empty())?,
+        )
         .await?;
     assert_eq!(dt_resp.status(), StatusCode::OK);
     let dt_val: serde_json::Value =
@@ -686,11 +878,18 @@ async fn api_console_shortcuts_and_design_tokens_contract() -> Result<(), Box<dy
     assert_eq!(dt_val["design_system"], "calm-slate");
     assert_eq!(dt_val["api_version"], "v4-wave8");
     assert_eq!(dt_val["min_font_size_px"], 12);
-    assert_eq!(dt_val["visual_invariants"]["zero_colored_left_or_top_accent_bars"], true);
+    assert_eq!(
+        dt_val["visual_invariants"]["zero_colored_left_or_top_accent_bars"],
+        true
+    );
     assert_eq!(dt_val["visual_invariants"]["zero_dashed_borders"], true);
 
     let cap_resp = app
-        .oneshot(Request::builder().uri("/api/v4/console/capabilities").body(Body::empty())?)
+        .oneshot(
+            Request::builder()
+                .uri("/api/v4/console/capabilities")
+                .body(Body::empty())?,
+        )
         .await?;
     assert_eq!(cap_resp.status(), StatusCode::OK);
     let cap_val: serde_json::Value =
@@ -708,8 +907,8 @@ async fn api_console_shortcuts_and_design_tokens_contract() -> Result<(), Box<dy
 }
 
 #[tokio::test]
-async fn static_assets_serve_precompressed_gzip_etag_304_and_immutable_cache()
--> Result<(), Box<dyn std::error::Error>> {
+async fn static_assets_serve_precompressed_gzip_etag_304_and_immutable_cache(
+) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
     let ver = assets::asset_version_token("fdai-console-shell.js");
     let uri = format!("/assets/fdai-console-shell.js?v={ver}");
@@ -773,8 +972,50 @@ async fn static_assets_serve_precompressed_gzip_etag_304_and_immutable_cache()
 }
 
 #[tokio::test]
-async fn html_pages_compress_with_gzip_preserve_no_store_and_conditionally_load_scripts()
+async fn html_gzip_cache_serves_identical_precompressed_bytes_on_repeat_requests()
 -> Result<(), Box<dyn std::error::Error>> {
+    let app = build_router(test_state());
+    let first = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/overview/dashboard")
+                .header(header::ACCEPT_ENCODING, "gzip")
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(
+        first
+            .headers()
+            .get(header::CONTENT_ENCODING)
+            .and_then(|v| v.to_str().ok()),
+        Some("gzip")
+    );
+    let first_bytes = first.into_body().collect().await?.to_bytes();
+
+    let hits_before = perf_http::perf_telemetry_snapshot().cache_hits;
+    let second = app
+        .oneshot(
+            Request::builder()
+                .uri("/overview/dashboard")
+                .header(header::ACCEPT_ENCODING, "gzip")
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(second.status(), StatusCode::OK);
+    let second_bytes = second.into_body().collect().await?.to_bytes();
+    assert_eq!(first_bytes, second_bytes);
+    assert!(
+        perf_http::perf_telemetry_snapshot().cache_hits > hits_before,
+        "repeat HTML gzip request should hit HTML_GZIP_CACHE"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn html_pages_compress_with_gzip_preserve_no_store_and_conditionally_load_scripts(
+) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
 
     let ov_resp = app
@@ -848,16 +1089,27 @@ async fn sse_streams_are_never_gzip_compressed() -> Result<(), Box<dyn std::erro
 }
 
 #[tokio::test]
-async fn health_metrics_exports_gzip_304_and_cache_telemetry_and_global_body_limit_enforces_413()
--> Result<(), Box<dyn std::error::Error>> {
+async fn health_metrics_exports_gzip_304_and_cache_telemetry_and_global_body_limit_enforces_413(
+) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
 
     let metrics_resp = app
         .clone()
-        .oneshot(Request::builder().uri("/api/v4/health/metrics").body(Body::empty())?)
+        .oneshot(
+            Request::builder()
+                .uri("/api/v4/health/metrics")
+                .body(Body::empty())?,
+        )
         .await?;
     assert_eq!(metrics_resp.status(), StatusCode::OK);
-    let body = String::from_utf8(metrics_resp.into_body().collect().await?.to_bytes().to_vec())?;
+    let body = String::from_utf8(
+        metrics_resp
+            .into_body()
+            .collect()
+            .await?
+            .to_bytes()
+            .to_vec(),
+    )?;
     assert!(body.contains("fdai_console_gzip_responses_total"));
     assert!(body.contains("fdai_console_gzip_bytes_saved_total"));
     assert!(body.contains("fdai_console_static_304_total"));
@@ -879,14 +1131,18 @@ async fn health_metrics_exports_gzip_304_and_cache_telemetry_and_global_body_lim
 }
 
 #[tokio::test]
-async fn console_capabilities_negotiates_accept_language_and_explicit_lang_query()
--> Result<(), Box<dyn std::error::Error>> {
+async fn console_capabilities_negotiates_accept_language_and_explicit_lang_query(
+) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
 
     // Default without header -> canonical English
     let en_resp = app
         .clone()
-        .oneshot(Request::builder().uri("/api/v4/console/capabilities").body(Body::empty())?)
+        .oneshot(
+            Request::builder()
+                .uri("/api/v4/console/capabilities")
+                .body(Body::empty())?,
+        )
         .await?;
     assert_eq!(en_resp.status(), StatusCode::OK);
     let en_json: serde_json::Value =

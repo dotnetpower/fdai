@@ -1,0 +1,74 @@
+          <section class="panel-view" data-panel-id="components-chat" data-panel-title="컴포넌트 · 채팅 · 코드블록" data-panel-subtitle="최신 AI 대화 UI, 콘솔 이동 버튼(.chat-route-btn) 및 공용 코드 하이라이터 표본" hidden>
+            <nav class="comp-subnav" aria-label="컴포넌트 하위 페이지">
+              <a class="comp-subnav-link" href="/labs/components-overview" data-action-surface="navigate">개요 · 토큰</a>
+              <a class="comp-subnav-link" href="/labs/components-drawer" data-action-surface="navigate">우측 사이드바 (1:1)</a>
+              <a class="comp-subnav-link" href="/labs/components-actions" data-action-surface="navigate">버튼 · 액션 예고</a>
+              <a class="comp-subnav-link" href="/labs/components-data" data-action-surface="navigate">카드 · 테이블</a>
+              <a class="comp-subnav-link is-active" href="/labs/components-chat" data-action-surface="navigate">채팅 · 코드블록</a>
+              <a class="comp-subnav-link" href="/labs/components-visuals" data-action-surface="navigate">모니터링 · 시각화</a>
+            </nav>
+
+            <article class="cs-card" style="padding:16px 18px;margin-bottom:14px;">
+              <h3 style="margin:0 0 6px;font-size:14.5px;font-weight:650;">콘솔 내부 경로 이동 버튼 (.chat-route-btn)</h3>
+              <p class="cell-muted" style="margin:0 0 10px;font-size:12.5px;">채팅·근거 카드 본문에서 원시 경로 대신 클릭 가능한 이동 버튼으로 변환되는 공용 SSOT 표본입니다.</p>
+              <div class="toolbar-inline" style="flex-wrap:wrap;gap:8px;">
+                <a class="chat-route-btn" href="/governance/ontology" data-action-surface="navigate">온톨로지 탐색</a>
+                <a class="chat-route-btn" href="/governance/scope" data-action-surface="navigate">인벤토리 · 동기화</a>
+                <a class="chat-route-btn" href="/overview/resources?status=failed" data-action-surface="navigate">실패 리소스 점검</a>
+                <a class="chat-route-btn" href="/operations/hil-queue" data-action-surface="navigate">승인 대기열</a>
+              </div>
+            </article>
+
+            <article class="cs-card" style="padding:16px 18px;margin-bottom:14px;">
+              <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:8px;">
+                <div>
+                  <h3 style="margin:0 0 4px;font-size:14.5px;font-weight:650;">공용 코드 블록 · 구문 하이라이트 (FdaiCodeBlock)</h3>
+                  <p class="cell-muted" style="margin:0;font-size:12.5px;">채팅 · 우측 사이드바 · 거버넌스 Rego · IaC Fix PR · Diff · 구조화 마크다운 전 도메인 단일 하이라이터(Soft Alabaster / Deep Obsidian 표면, 순수 DOM API)입니다.</p>
+                </div>
+                <span class="cs-badge tone-neutral"><span class="cs-dot"></span>.cs-code-block · .ed-hl</span>
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;margin-top:10px;align-items:start;">
+                <pre class="cs-code-enhance" data-code-lang="bicep" data-code-title="IaC Fix PR 미리보기 (Bicep)">// 실제 리소스 미변경 · 승인 후 Thor 파이프라인 실행
+resource nic 'Microsoft.Network/networkInterfaces@2023-09-01' = {
+  name: 'nic-prod-vm-01'
+  properties: {
+    enableAcceleratedNetworking: true
+  }
+}</pre>
+                <pre class="cs-code-enhance" data-code-lang="json" data-code-title="실측 JSONB 근거">{
+  "resource_id": "vm-prod-01/nic-01",
+  "enableAcceleratedNetworking": false,
+  "measured_latency_ms": 14.2,
+  "downtime_class": "restart_required"
+}</pre>
+                <pre class="cs-code-enhance" data-code-lang="rego" data-code-title="OPA 정책 규칙 (Rego · # METADATA)"># METADATA
+# title: Workload identity must not hold privileged subscription role
+# custom:
+#   rule_id: managed-identity.role-assignment.no-privileged-subscription-scope
+package fdai.governance.network
+import rego.v1
+default allow := false
+deny contains msg if {
+  input.nic.enableAcceleratedNetworking == false
+  msg := "WAF PE:07 violation: SR-IOV disabled"
+}</pre>
+                <pre class="cs-code-enhance" data-code-lang="diff" data-code-title="보안 규칙 변경 Diff">--- a/infra/network/nsg-prod.bicep
++++ b/infra/network/nsg-prod.bicep
+@@ -14,3 +14,4 @@
+-  access: 'Allow'
+-  sourceAddressPrefix: '*'
++  access: 'Deny'
++  sourceAddressPrefix: 'Internet'
++  priority: 120</pre>
+                <pre class="cs-code-enhance" data-code-lang="bash" data-code-title="검증 CLI (읽기 전용)"># 사전 검증 조회 명령
+az network nic show --name nic-prod-vm-01 \
+  --resource-group rg-example-dev --query enableAcceleratedNetworking</pre>
+                <pre class="cs-code-enhance" data-code-rich="1">### 보안 격리 사전 점검 (vm-prod-01)
+- **탐지 규칙**: compute.vm.managed-identity.assigned
+- **사전 점검**: 관계도를 통해 비공개 DNS·엔드포인트 연결성과 의존 호출 경로를 확인합니다.
+- **롤백 계획**: 검증 실패 시 60초 이내에 이전 네트워크 ACL 스냅샷으로 자동 복구합니다.</pre>
+              </div>
+            </article>
+
+<!-- @include: components/chat-studio-specimens.html -->
+          </section>

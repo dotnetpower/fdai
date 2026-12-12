@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) const RULE_LIST_KV_KEY: &str = "operator-projection:workflow:rule.list";
 pub(super) const MAX_RULE_LIST_JSON_BYTES: usize = 64 * 1024 * 1024;
 // Keep every PGv3 DataRow frame safely below PG_MAX_FRAME_BYTES (16 MiB):
@@ -200,8 +199,9 @@ pub(super) struct CachedFrameworkControls {
     pub(super) controls: Vec<CachedFrameworkControl>,
 }
 
-pub(super) static FRAMEWORK_CONTROLS_CACHE: OnceLock<RwLock<HashMap<String, Arc<CachedFrameworkControls>>>> =
-    OnceLock::new();
+pub(super) static FRAMEWORK_CONTROLS_CACHE: OnceLock<
+    RwLock<HashMap<String, Arc<CachedFrameworkControls>>>,
+> = OnceLock::new();
 
 pub(super) fn parse_framework_controls_json(
     version_key: String,
@@ -273,18 +273,9 @@ pub(super) fn parse_framework_controls_json(
             .and_then(Value::as_str)
             .unwrap_or("unknown")
             .to_string();
-        let enablement = v
-            .get("enablement")
-            .cloned()
-            .unwrap_or_else(|| json!({}));
-        let crosswalk = v
-            .get("crosswalk")
-            .cloned()
-            .unwrap_or_else(|| json!([]));
-        let rule_ids_val = v
-            .get("rule_ids")
-            .cloned()
-            .unwrap_or_else(|| json!([]));
+        let enablement = v.get("enablement").cloned().unwrap_or_else(|| json!({}));
+        let crosswalk = v.get("crosswalk").cloned().unwrap_or_else(|| json!([]));
+        let rule_ids_val = v.get("rule_ids").cloned().unwrap_or_else(|| json!([]));
         let search_blob_lower = format!(
             "{}\n{}\n{}\n{}\n{}",
             control_id.to_lowercase(),
@@ -386,7 +377,10 @@ pub(super) fn rule_detail_sort_rank(severity_lower: &str, origin: &str) -> u8 {
     }
 }
 
-pub(super) fn parse_rule_catalog_snapshot(version_key: String, raw_value_json: &str) -> RuleCatalogSnapshot {
+pub(super) fn parse_rule_catalog_snapshot(
+    version_key: String,
+    raw_value_json: &str,
+) -> RuleCatalogSnapshot {
     let mut snap = RuleCatalogSnapshot {
         version_key,
         ..Default::default()
@@ -593,10 +587,7 @@ pub(super) fn reassemble_chunked_rule_list_rows(
     );
     let mut total_bytes: usize = 0;
     for row in rows {
-        let part_len = row
-            .get(3)
-            .and_then(|c| c.as_deref())
-            .map_or(0, str::len);
+        let part_len = row.get(3).and_then(|c| c.as_deref()).map_or(0, str::len);
         total_bytes = total_bytes.saturating_add(part_len);
         if total_bytes > max_bytes {
             return Err(String::from("rule_catalog_payload_exceeds_limit"));
@@ -611,7 +602,9 @@ pub(super) fn reassemble_chunked_rule_list_rows(
     Ok(Some((loaded_ver, raw_json)))
 }
 
-pub(super) async fn load_rule_catalog_snapshot(db: &DbHandle) -> Result<Arc<RuleCatalogSnapshot>, String> {
+pub(super) async fn load_rule_catalog_snapshot(
+    db: &DbHandle,
+) -> Result<Arc<RuleCatalogSnapshot>, String> {
     // Heap-only tuple version probe (no TOAST read, zero PostgreSQL temp spill).
     // Fails closed with Err whenever PostgreSQL is unreachable.
     let version_sql = format!(
@@ -703,6 +696,15 @@ pub(super) async fn load_rule_catalog_snapshot(db: &DbHandle) -> Result<Arc<Rule
     Ok(parsed)
 }
 
+pub fn spawn_rule_catalog_warmup(db: DbHandle) {
+    if !db.is_configured() {
+        return;
+    }
+    tokio::spawn(async move {
+        let _ = load_rule_catalog_snapshot(&db).await;
+    });
+}
+
 #[must_use]
 pub fn is_mandatory_rule_severity(severity: &str) -> bool {
     matches!(
@@ -774,7 +776,7 @@ pub fn ontology_type_label_ko(object_type: &str) -> &'static str {
         "DiagnosticMechanism" => "진단 메커니즘",
         "Environment" => "운영 환경",
         "EquivalenceValidationReceipt" => "동등성 검증 영수증",
-        "EvidenceArtifact" => "증거 아티팩트",
+        "EvidenceArtifact" => "운영 증적 자료",
         "EvidenceConflict" => "증거 충돌",
         "ExecutionProfile" => "실행 프로파일",
         "ExpectedEffect" => "예상 효과",
@@ -791,7 +793,7 @@ pub fn ontology_type_label_ko(object_type: &str) -> &'static str {
         "ObservedOutcome" => "관측 결과",
         "Ownership" => "책임 소유권",
         "Pattern" => "운영 패턴",
-        "PolicyArtifact" => "정책 아티팩트",
+        "PolicyArtifact" => "정책 기준 자료",
         "PostTurnReview" => "사후 대화 검토",
         "Principal" => "보안 주체",
         "Process" => "운영 프로세스",
@@ -831,35 +833,81 @@ pub fn ontology_type_label_ko(object_type: &str) -> &'static str {
 #[must_use]
 pub fn ontology_type_community(object_type: &str) -> &'static str {
     match object_type.trim() {
-        "Resource" | "ResourceType" | "ResourceClass" | "Property" | "Environment"
-        | "Workload" | "BusinessService" | "BusinessCapability" | "Ownership"
-        | "ArchitectureConstraint" | "ServiceRetirementNotice" => "infra",
-        "Rule" | "RuleCandidate" | "PolicyArtifact" | "Framework" | "FrameworkControl"
-        | "ControlObjective" | "RuleObjectiveBinding" | "ConfigurationBaseline"
-        | "ConfigurationDriftCheck" | "ConfigurationDriftEvidence"
-        | "ConfigurationDriftFinding" | "EquivalenceValidationReceipt" | "Principal"
-        | "AccessGrant" | "AccessGrantRequest" | "AuthorizationCapability"
-        | "AuthorizationDecision" | "AuthorizationObservation"
-        | "AuthorizationPolicyAssignment" | "AuthorizationRequirement"
-        | "ProviderPermissionSet" | "SecurityEvent" => "governance",
-        "ActionType" | "ActionOption" | "ActionRun" | "Approval" | "Agent"
-        | "ExecutionProfile" | "Process" | "Workflow" | "WorkflowBinding"
-        | "WorkflowDefinition" | "ReviewCase" | "ReviewCheck" | "Change"
-        | "ChangeSummary" | "ChangeWindow" | "Decision" | "DecisionCase"
-        | "ExpectedEffect" | "Experiment" | "ImpactEnvelope" | "HandoffEscalation"
-        | "RecoveryObjective" | "RecoveryPlan" | "PythonTask" | "VmTaskRun"
-        | "ProspectiveLineage" => "automation",
-        "DiagnosticMechanism" | "DiagnosticEvidence" | "DiagnosticFinding"
-        | "BenchmarkValidation" | "Signal" | "SignalType" | "Finding" | "Incident"
-        | "Issue" | "Observation" | "ObservedOutcome" | "CausalHypothesis"
-        | "EvidenceArtifact" | "EvidenceConflict" | "Forecast" | "CapacityForecast"
-        | "Pattern" | "ServiceObjective" => "observability",
-        "Budget" | "CostAnomaly" | "CostObjective" | "CostObservation"
-        | "SizingRecommendation" | "CapacityGraduationRecommendation" => "finops",
-        "AdvisorAlertRule" | "AdvisorScopeConfig" | "AdvisorScoreSnapshot"
-        | "RecommendationInstance" | "RecommendationRule" => "advisor",
-        "Conversation" | "ConversationPolicy" | "Turn" | "PostTurnReview"
-        | "BriefingRun" | "BriefingSubscription" | "UserMemoryFact"
+        "Resource"
+        | "ResourceType"
+        | "ResourceClass"
+        | "Property"
+        | "Environment"
+        | "Workload"
+        | "BusinessService"
+        | "BusinessCapability"
+        | "Ownership"
+        | "ArchitectureConstraint"
+        | "ServiceRetirementNotice" => "infra",
+        "Rule"
+        | "RuleCandidate"
+        | "PolicyArtifact"
+        | "Framework"
+        | "FrameworkControl"
+        | "ControlObjective"
+        | "RuleObjectiveBinding"
+        | "ConfigurationBaseline"
+        | "ConfigurationDriftCheck"
+        | "ConfigurationDriftEvidence"
+        | "ConfigurationDriftFinding"
+        | "EquivalenceValidationReceipt"
+        | "Principal"
+        | "AccessGrant"
+        | "AccessGrantRequest"
+        | "AuthorizationCapability"
+        | "AuthorizationDecision"
+        | "AuthorizationObservation"
+        | "AuthorizationPolicyAssignment"
+        | "AuthorizationRequirement"
+        | "ProviderPermissionSet"
+        | "SecurityEvent" => "governance",
+        "ActionType" | "ActionOption" | "ActionRun" | "Approval" | "Agent" | "ExecutionProfile"
+        | "Process" | "Workflow" | "WorkflowBinding" | "WorkflowDefinition" | "ReviewCase"
+        | "ReviewCheck" | "Change" | "ChangeSummary" | "ChangeWindow" | "Decision"
+        | "DecisionCase" | "ExpectedEffect" | "Experiment" | "ImpactEnvelope"
+        | "HandoffEscalation" | "RecoveryObjective" | "RecoveryPlan" | "PythonTask"
+        | "VmTaskRun" | "ProspectiveLineage" => "automation",
+        "DiagnosticMechanism"
+        | "DiagnosticEvidence"
+        | "DiagnosticFinding"
+        | "BenchmarkValidation"
+        | "Signal"
+        | "SignalType"
+        | "Finding"
+        | "Incident"
+        | "Issue"
+        | "Observation"
+        | "ObservedOutcome"
+        | "CausalHypothesis"
+        | "EvidenceArtifact"
+        | "EvidenceConflict"
+        | "Forecast"
+        | "CapacityForecast"
+        | "Pattern"
+        | "ServiceObjective" => "observability",
+        "Budget"
+        | "CostAnomaly"
+        | "CostObjective"
+        | "CostObservation"
+        | "SizingRecommendation"
+        | "CapacityGraduationRecommendation" => "finops",
+        "AdvisorAlertRule"
+        | "AdvisorScopeConfig"
+        | "AdvisorScoreSnapshot"
+        | "RecommendationInstance"
+        | "RecommendationRule" => "advisor",
+        "Conversation"
+        | "ConversationPolicy"
+        | "Turn"
+        | "PostTurnReview"
+        | "BriefingRun"
+        | "BriefingSubscription"
+        | "UserMemoryFact"
         | "UserPreference" => "conversation",
         _ => "ontology",
     }
@@ -883,10 +931,14 @@ pub fn resource_type_label_ko(raw: &str) -> &'static str {
     if s.eq_ignore_ascii_case("resource-group") || s.eq_ignore_ascii_case("resourcegroup") {
         return "리소스 그룹";
     }
-    if s.eq_ignore_ascii_case("authorization.role-assignment") || s.eq_ignore_ascii_case("role-assignment") {
+    if s.eq_ignore_ascii_case("authorization.role-assignment")
+        || s.eq_ignore_ascii_case("role-assignment")
+    {
         return "RBAC 역할 할당";
     }
-    if s.eq_ignore_ascii_case("anomaly-alert-rule") || s.eq_ignore_ascii_case("smartdetectoralertrules") {
+    if s.eq_ignore_ascii_case("anomaly-alert-rule")
+        || s.eq_ignore_ascii_case("smartdetectoralertrules")
+    {
         return "이상 탐지 알림 규칙";
     }
     if s.eq_ignore_ascii_case("api-gateway") || s.eq_ignore_ascii_case("api-management") {
@@ -907,7 +959,9 @@ pub fn resource_type_label_ko(raw: &str) -> &'static str {
     if s.eq_ignore_ascii_case("compute.vm") || s.eq_ignore_ascii_case("compute.virtual-machine") {
         return "가상 머신 (VM)";
     }
-    if s.eq_ignore_ascii_case("kubernetes-cluster") || s.eq_ignore_ascii_case("compute.kubernetes-cluster") {
+    if s.eq_ignore_ascii_case("kubernetes-cluster")
+        || s.eq_ignore_ascii_case("compute.kubernetes-cluster")
+    {
         return "AKS 쿠버네티스 클러스터";
     }
     if s.eq_ignore_ascii_case("kubernetes-node-pool") {
@@ -919,7 +973,9 @@ pub fn resource_type_label_ko(raw: &str) -> &'static str {
     if s.eq_ignore_ascii_case("network.virtual-network") {
         return "가상 네트워크 (VNet)";
     }
-    if s.eq_ignore_ascii_case("network.nsg") || s.eq_ignore_ascii_case("network.network-security-group") {
+    if s.eq_ignore_ascii_case("network.nsg")
+        || s.eq_ignore_ascii_case("network.network-security-group")
+    {
         return "네트워크 보안 그룹 (NSG)";
     }
     if s.eq_ignore_ascii_case("network.private-endpoint") {
@@ -934,7 +990,9 @@ pub fn resource_type_label_ko(raw: &str) -> &'static str {
     if s.eq_ignore_ascii_case("managed-identity") {
         return "관리 ID";
     }
-    if s.eq_ignore_ascii_case("database.postgresql") || s.eq_ignore_ascii_case("postgresql-flexible") {
+    if s.eq_ignore_ascii_case("database.postgresql")
+        || s.eq_ignore_ascii_case("postgresql-flexible")
+    {
         return "PostgreSQL 데이터베이스";
     }
     if s.eq_ignore_ascii_case("storage.account") || s.eq_ignore_ascii_case("storage-account") {
@@ -1185,8 +1243,10 @@ pub async fn fetch_ontology_graph(db: &DbHandle) -> Value {
                   FROM ontology_object_type ORDER BY name ASC LIMIT 500";
     let lt_sql = "SELECT name, from_type, to_type, cardinality, is_causal, is_transitive, COALESCE(description, '') \
                   FROM ontology_link_type ORDER BY name ASC LIMIT 500";
-    let ot_inst_sql = "SELECT object_type, count(*) FROM ontology_resource GROUP BY 1 ORDER BY 2 DESC LIMIT 500";
-    let lt_inst_sql = "SELECT link_type, count(*) FROM ontology_link GROUP BY 1 ORDER BY 2 DESC LIMIT 500";
+    let ot_inst_sql =
+        "SELECT object_type, count(*) FROM ontology_resource GROUP BY 1 ORDER BY 2 DESC LIMIT 500";
+    let lt_inst_sql =
+        "SELECT link_type, count(*) FROM ontology_link GROUP BY 1 ORDER BY 2 DESC LIMIT 500";
     let rel_sql = "SELECT digest FROM ontology_release ORDER BY created_at DESC LIMIT 1";
 
     let (kv_res, ot_res, lt_res, ot_inst_res, lt_inst_res, rel_res) = tokio::join!(

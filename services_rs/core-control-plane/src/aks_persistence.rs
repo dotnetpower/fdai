@@ -133,6 +133,14 @@ pub fn build_upsert_k8s_lifecycle_sql(
          INSERT INTO ontology_link (link_type, from_id, to_id, properties) \
          SELECT 'kubernetes_scheduled_on', {wl_q}, r.id, '{{}}'::jsonb \
          FROM ontology_resource r WHERE r.id = {node_q} \
+         ON CONFLICT (from_id, link_type, to_id) DO NOTHING; \
+         INSERT INTO ontology_link (link_type, from_id, to_id, properties) \
+         SELECT 'kubernetes_hosted_on', {wl_q}, r.id, '{{}}'::jsonb \
+         FROM ontology_resource r \
+         WHERE r.object_type = 'Resource' \
+           AND r.properties->>'type' = 'kubernetes-cluster' \
+           AND (r.id = {cluster_q} OR r.properties->>'name' = {cluster_q}) \
+         LIMIT 1 \
          ON CONFLICT (from_id, link_type, to_id) DO NOTHING;"
     ))
 }
@@ -152,6 +160,51 @@ pub async fn persist_k8s_lifecycle_batch(
         if let Ok(sql) = build_upsert_k8s_lifecycle_sql(rec) {
             if client.simple_query(&sql).await.is_ok() {
                 persisted += 1;
+                let low = rec.event_kind.to_ascii_lowercase();
+                if low.contains("oom")
+                    || low.contains("evict")
+                    || low.contains("crash")
+                    || low.contains("backoff")
+                    || low.contains("fail")
+                    || low.contains("delete")
+                {
+                    let scope = format!("scope-k8s-{}", &sha256_prefixed(&rec.cluster_ref)[7..19]);
+                    crate::azure_log_observer_telemetry::persist_telemetry_series_point(
+                        &mut client,
+                        &scope,
+                        &rec.workload_ref,
+                        "kubernetes.workload",
+                        "k8s_workload_anomaly",
+                        &rec.observed_at_iso,
+                        1.0,
+                        "warning",
+                        Some(&rec.observation_id),
+                    )
+                    .await;
+                    let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
+                        Some(&mut client),
+                        crate::operational_alert_dispatcher::OperationalAlertEvent {
+                            source: String::from("aks_outbound_connector"),
+                            alert_kind: String::from("k8s_workload_anomaly"),
+                            severity: if low.contains("oom") || low.contains("crash") {
+                                crate::operational_alert_dispatcher::AlertSeverity::High
+                            } else {
+                                crate::operational_alert_dispatcher::AlertSeverity::Medium
+                            },
+                            subscription_id: scope,
+                            resource_id: rec.workload_ref.clone(),
+                            title: format!("AKS workload anomaly: {}", rec.event_kind),
+                            summary: format!(
+                                "Cluster {} namespace {} workload {} reported {}",
+                                rec.cluster_ref, rec.namespace, rec.workload_ref, rec.event_kind
+                            ),
+                            recommended_guard: Some(String::from("azure_capacity_watermark_and_autoscale_guard")),
+                            evidence_digest: rec.observation_id.clone(),
+                            observed_at: rec.observed_at_iso.clone(),
+                        },
+                    )
+                    .await;
+                }
             }
         }
     }

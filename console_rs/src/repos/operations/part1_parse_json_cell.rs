@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) fn parse_json_cell(row: &[Option<String>], idx: usize) -> Value {
     let raw = cell_str(row, idx);
     if raw.is_empty() {
@@ -50,7 +49,8 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
                        SELECT 1 FROM state_kv dec \
                        WHERE dec.key = 'console_v4:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
                      )";
-    let find_sql = "SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%'";
+    let find_sql =
+        "SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%'";
     let cov_sql = "SELECT count(*), SUM(CASE WHEN complete THEN 1 ELSE 0 END) \
                    FROM operational_state_transition_coverage";
     let snap_sql = "SELECT id, status, COALESCE(resource_count, 0), COALESCE(link_count, 0), \
@@ -68,7 +68,17 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
                        WHERE status IN ('completed', 'succeeded', 'measured') \
                        ORDER BY repo_id, completed_at DESC NULLS LAST, started_at DESC LIMIT 10";
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
-    let (Ok(inc), Ok(hil), Ok(find), Ok(cov), Ok(snap), live_onto_res, cs_res, cs_runs_res, scope_res) = tokio::join!(
+    let (
+        Ok(inc),
+        Ok(hil),
+        Ok(find),
+        Ok(cov),
+        Ok(snap),
+        live_onto_res,
+        cs_res,
+        cs_runs_res,
+        scope_res,
+    ) = tokio::join!(
         db.query_single_readonly(inc_sql),
         db.query_single_readonly(hil_sql),
         db.query_single_readonly(find_sql),
@@ -78,8 +88,13 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
         db.query_single_readonly(cs_sql),
         db.query_single_readonly(cs_runs_sql),
         db.query_single_readonly(scope_sql),
-    ) else {
-        return db.not_measured("operations", "/api/v4/operations/summary", "postgres_unreachable");
+    )
+    else {
+        return db.not_measured(
+            "operations",
+            "/api/v4/operations/summary",
+            "postgres_unreachable",
+        );
     };
 
     let inc_total = inc.rows.first().and_then(|r| cell_i64(r, 0)).unwrap_or(0);
@@ -122,10 +137,14 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
             }
         }
     }
-    let effective_scope = scope_res
-        .ok()
-        .and_then(|r| r.rows.first().map(|row| parse_json_cell(row, 0)))
-        .unwrap_or(Value::Null);
+    let effective_scope = merge_saved_azure_scope_into_effective(
+        db,
+        scope_res
+            .ok()
+            .and_then(|r| r.rows.first().map(|row| parse_json_cell(row, 0)))
+            .unwrap_or(Value::Null),
+    )
+    .await;
     let (live_res_cnt, live_link_cnt, live_updated_at) = live_onto_res
         .ok()
         .and_then(|r| {
@@ -207,7 +226,8 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
     let dlv_sql = "SELECT delivery_id, channel_kind, state, attempt_count, \
                    to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM conversation_outbound_delivery ORDER BY created_at DESC LIMIT 30";
-    let inc_sql = "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
+    let inc_sql =
+        "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
                    COALESCE(canonical_incident_number, canonical_incident_id, correlation_id), \
                    COALESCE(canonical_opened_at, '') \
                    FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 12";
@@ -230,7 +250,11 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
                        ORDER BY kv.updated_at DESC LIMIT 8";
     let src_sql = "SELECT key, value::text, \
                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-                   GREATEST(0, EXTRACT(EPOCH FROM (NOW() - updated_at))::bigint) \
+                   GREATEST(0, EXTRACT(EPOCH FROM (NOW() - COALESCE( \
+                     CASE WHEN value->>'observed_at' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' \
+                          THEN (value->>'observed_at')::timestamptz ELSE NULL END, \
+                     updated_at \
+                   )))::bigint) \
                    FROM state_kv WHERE key LIKE 'observation-campaign:source:%' ORDER BY key LIMIT 32";
     let snap_sql = "SELECT id, status, source, COALESCE(resource_count, 0), COALESCE(link_count, 0), \
                     COALESCE(to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
@@ -240,17 +264,19 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
                      to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                      FROM operational_state_transition ORDER BY recorded_at DESC LIMIT 16";
     let hm_sql = "WITH unified_ops AS ( \
-                    SELECT created_at AS ts, mode, action_kind FROM audit_log WHERE created_at >= NOW() - INTERVAL '7 days' \
+                    SELECT created_at AS ts, mode, action_kind FROM audit_log WHERE created_at >= NOW() - INTERVAL '8 days' \
                     UNION ALL \
-                    SELECT observed_at AS ts, 'observed' AS mode, 'inventory.' || change_kind AS action_kind FROM inventory_realtime_resource WHERE observed_at >= NOW() - INTERVAL '7 days' \
+                    SELECT observed_at AS ts, 'observed' AS mode, 'inventory.' || change_kind AS action_kind FROM inventory_realtime_resource WHERE observed_at >= NOW() - INTERVAL '8 days' \
                     UNION ALL \
-                    SELECT recorded_at AS ts, 'observed' AS mode, 'journal.observation' AS action_kind FROM inventory_observation_journal WHERE recorded_at >= NOW() - INTERVAL '7 days' \
+                    SELECT recorded_at AS ts, 'observed' AS mode, 'journal.observation' AS action_kind FROM inventory_observation_journal WHERE recorded_at >= NOW() - INTERVAL '8 days' \
                     UNION ALL \
-                    SELECT occurred_at AS ts, 't2' AS mode, 'llm.invocation' AS action_kind FROM llm_invocation WHERE occurred_at >= NOW() - INTERVAL '7 days' \
+                    SELECT occurred_at AS ts, 't2' AS mode, 'llm.invocation' AS action_kind FROM llm_invocation WHERE occurred_at >= NOW() - INTERVAL '8 days' \
                     UNION ALL \
-                    SELECT recorded_at AS ts, lane AS mode, 'transition.' || state_type AS action_kind FROM operational_state_transition WHERE recorded_at >= NOW() - INTERVAL '7 days' \
+                    SELECT recorded_at AS ts, lane AS mode, 'transition.' || state_type AS action_kind FROM operational_state_transition WHERE recorded_at >= NOW() - INTERVAL '8 days' \
                     UNION ALL \
-                    SELECT created_at AS ts, state AS mode, 'delivery.' || channel_kind AS action_kind FROM conversation_outbound_delivery WHERE created_at >= NOW() - INTERVAL '7 days' \
+                    SELECT created_at AS ts, state AS mode, 'delivery.' || channel_kind AS action_kind FROM conversation_outbound_delivery WHERE created_at >= NOW() - INTERVAL '8 days' \
+                    UNION ALL \
+                    SELECT updated_at AS ts, 'hil' AS mode, 'hil.parked' AS action_kind FROM state_kv WHERE key LIKE 'hil_park:%' AND updated_at >= NOW() - INTERVAL '8 days' \
                   ) \
                   SELECT EXTRACT(ISODOW FROM ts AT TIME ZONE 'UTC')::int AS dow, \
                          EXTRACT(HOUR FROM ts AT TIME ZONE 'UTC')::int AS utc_hour, \
@@ -275,6 +301,8 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
                         SELECT recorded_at AS ts, lane AS mode, 'transition.' || state_type AS action_kind FROM operational_state_transition WHERE recorded_at >= NOW() - INTERVAL '24 hours' \
                         UNION ALL \
                         SELECT created_at AS ts, state AS mode, 'delivery.' || channel_kind AS action_kind FROM conversation_outbound_delivery WHERE created_at >= NOW() - INTERVAL '24 hours' \
+                        UNION ALL \
+                        SELECT updated_at AS ts, 'hil' AS mode, 'hil.parked' AS action_kind FROM state_kv WHERE key LIKE 'hil_park:%' AND updated_at >= NOW() - INTERVAL '24 hours' \
                       ) \
                       SELECT to_char(date_trunc('hour', ts AT TIME ZONE 'UTC'), 'YYYY-MM-DD\"T\"HH24:') || \
                              LPAD((FLOOR(EXTRACT(MINUTE FROM ts AT TIME ZONE 'UTC') / 5)::int * 5)::text, 2, '0') || ':00Z' AS slot_utc, \
@@ -292,6 +320,7 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
                            UNION ALL SELECT MAX(occurred_at) FROM (SELECT occurred_at FROM llm_invocation ORDER BY occurred_at DESC LIMIT 1) l \
                            UNION ALL SELECT MAX(recorded_at) FROM (SELECT recorded_at FROM operational_state_transition ORDER BY recorded_at DESC LIMIT 1) t \
                            UNION ALL SELECT MAX(created_at) FROM (SELECT created_at FROM conversation_outbound_delivery ORDER BY created_at DESC LIMIT 1) d \
+                           UNION ALL SELECT MAX(updated_at) FROM (SELECT updated_at FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 1) h \
                          ), recent_7d AS ( \
                            SELECT created_at AS ts FROM audit_log WHERE created_at >= NOW() - INTERVAL '7 days' \
                            UNION ALL SELECT observed_at FROM inventory_realtime_resource WHERE observed_at >= NOW() - INTERVAL '7 days' \
@@ -299,6 +328,7 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
                            UNION ALL SELECT occurred_at FROM llm_invocation WHERE occurred_at >= NOW() - INTERVAL '7 days' \
                            UNION ALL SELECT recorded_at FROM operational_state_transition WHERE recorded_at >= NOW() - INTERVAL '7 days' \
                            UNION ALL SELECT created_at FROM conversation_outbound_delivery WHERE created_at >= NOW() - INTERVAL '7 days' \
+                           UNION ALL SELECT updated_at FROM state_kv WHERE key LIKE 'hil_park:%' AND updated_at >= NOW() - INTERVAL '7 days' \
                          ) \
                          SELECT to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                                 COALESCE(to_char((SELECT MAX(ts) FROM latest_each) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
@@ -354,14 +384,23 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
         db.query_single_readonly(audit_sql),
         db.query_single_readonly(scope_sql),
         db.query_single_readonly(onto_sql),
-    ) else {
-        return db.not_measured("operations", "/api/v4/operations/live", "postgres_unreachable");
+    )
+    else {
+        return db.not_measured(
+            "operations",
+            "/api/v4/operations/live",
+            "postgres_unreachable",
+        );
     };
 
-    let effective_scope = scope_res
-        .ok()
-        .and_then(|r| r.rows.first().map(|row| parse_json_cell(row, 0)))
-        .unwrap_or(Value::Null);
+    let effective_scope = merge_saved_azure_scope_into_effective(
+        db,
+        scope_res
+            .ok()
+            .and_then(|r| r.rows.first().map(|row| parse_json_cell(row, 0)))
+            .unwrap_or(Value::Null),
+    )
+    .await;
     let (ontology_resource_count, live_azure_resource_count, live_link_count, live_onto_updated_at) =
         onto_res
             .ok()
@@ -429,11 +468,7 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
         })
         .collect();
 
-    let heatmap_total_events: i64 = hm
-        .rows
-        .iter()
-        .map(|r| cell_i64(r, 3).unwrap_or(0))
-        .sum();
+    let heatmap_total_events: i64 = hm.rows.iter().map(|r| cell_i64(r, 3).unwrap_or(0)).sum();
     let heatmap_buckets: Vec<Value> = hm
         .rows
         .iter()
@@ -635,7 +670,8 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
                     ORDER BY resource_id, observed_at DESC \
                   ) deduped \
                   ORDER BY observed_at DESC LIMIT 10";
-    let inc_sql = "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
+    let inc_sql =
+        "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
                    COALESCE(canonical_incident_number, canonical_incident_id, correlation_id) \
                    FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 10";
     let hil_cnt_sql = "SELECT count(*) FROM state_kv kv \
@@ -675,11 +711,17 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
                        UNION ALL SELECT MAX(observed_at) FROM (SELECT observed_at FROM inventory_realtime_resource ORDER BY observed_at DESC LIMIT 1) r \
                        UNION ALL SELECT MAX(recorded_at) FROM (SELECT recorded_at FROM inventory_observation_journal ORDER BY recorded_at DESC LIMIT 1) j \
                        UNION ALL SELECT MAX(occurred_at) FROM (SELECT occurred_at FROM llm_invocation ORDER BY occurred_at DESC LIMIT 1) l \
+                       UNION ALL SELECT MAX(recorded_at) FROM (SELECT recorded_at FROM operational_state_transition ORDER BY recorded_at DESC LIMIT 1) t \
+                       UNION ALL SELECT MAX(created_at) FROM (SELECT created_at FROM conversation_outbound_delivery ORDER BY created_at DESC LIMIT 1) d \
+                       UNION ALL SELECT MAX(updated_at) FROM (SELECT updated_at FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 1) h \
                      ), recent_24h AS ( \
                        SELECT created_at AS ts FROM audit_log WHERE created_at >= NOW() - INTERVAL '24 hours' \
                        UNION ALL SELECT observed_at FROM inventory_realtime_resource WHERE observed_at >= NOW() - INTERVAL '24 hours' \
                        UNION ALL SELECT recorded_at FROM inventory_observation_journal WHERE recorded_at >= NOW() - INTERVAL '24 hours' \
                        UNION ALL SELECT occurred_at FROM llm_invocation WHERE occurred_at >= NOW() - INTERVAL '24 hours' \
+                       UNION ALL SELECT recorded_at FROM operational_state_transition WHERE recorded_at >= NOW() - INTERVAL '24 hours' \
+                       UNION ALL SELECT created_at FROM conversation_outbound_delivery WHERE created_at >= NOW() - INTERVAL '24 hours' \
+                       UNION ALL SELECT updated_at FROM state_kv WHERE key LIKE 'hil_park:%' AND updated_at >= NOW() - INTERVAL '24 hours' \
                      ) \
                      SELECT to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                             COALESCE(to_char((SELECT MAX(ts) FROM latest_each) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
@@ -691,6 +733,9 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
                            UNION ALL SELECT observed_at, 'observed', 'inventory.' || change_kind FROM inventory_realtime_resource WHERE observed_at >= NOW() - INTERVAL '2 hours' \
                            UNION ALL SELECT recorded_at, 'observed', 'journal.observation' FROM inventory_observation_journal WHERE recorded_at >= NOW() - INTERVAL '2 hours' \
                            UNION ALL SELECT occurred_at, 't2', 'llm.invocation' FROM llm_invocation WHERE occurred_at >= NOW() - INTERVAL '2 hours' \
+                           UNION ALL SELECT recorded_at, lane, 'transition.' || state_type FROM operational_state_transition WHERE recorded_at >= NOW() - INTERVAL '2 hours' \
+                           UNION ALL SELECT created_at, state, 'delivery.' || channel_kind FROM conversation_outbound_delivery WHERE created_at >= NOW() - INTERVAL '2 hours' \
+                           UNION ALL SELECT updated_at, 'hil', 'hil.parked' FROM state_kv WHERE key LIKE 'hil_park:%' AND updated_at >= NOW() - INTERVAL '2 hours' \
                          ) \
                          SELECT to_char(date_trunc('hour', ts AT TIME ZONE 'UTC'), 'YYYY-MM-DD\"T\"HH24:') || \
                                 LPAD((FLOOR(EXTRACT(MINUTE FROM ts AT TIME ZONE 'UTC') / 5)::int * 5)::text, 2, '0') || ':00Z' AS slot_utc, \
@@ -702,10 +747,24 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
 
     let src_sql = "SELECT key, value::text, \
                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-                   GREATEST(0, EXTRACT(EPOCH FROM (NOW() - updated_at))::bigint) \
+                   GREATEST(0, EXTRACT(EPOCH FROM (NOW() - COALESCE( \
+                     CASE WHEN value->>'observed_at' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' \
+                          THEN (value->>'observed_at')::timestamptz ELSE NULL END, \
+                     updated_at \
+                   )))::bigint) \
                    FROM state_kv WHERE key LIKE 'observation-campaign:source:%' ORDER BY key LIMIT 32";
 
-    let (Ok(rt), Ok(inc), Ok(hil_cnt), Ok(hil), Ok(snap), audit_res, fresh_res, recent_5m_res, src_res) = tokio::join!(
+    let (
+        Ok(rt),
+        Ok(inc),
+        Ok(hil_cnt),
+        Ok(hil),
+        Ok(snap),
+        audit_res,
+        fresh_res,
+        recent_5m_res,
+        src_res,
+    ) = tokio::join!(
         db.query_single_readonly(rt_sql),
         db.query_single_readonly(inc_sql),
         db.query_single_readonly(hil_cnt_sql),
@@ -715,7 +774,8 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
         db.query_single_readonly(fresh_sql),
         db.query_single_readonly(recent_5m_sql),
         db.query_single_readonly(src_sql),
-    ) else {
+    )
+    else {
         return db.not_measured(
             "operations",
             "/api/v4/operations/live/stream",
@@ -758,7 +818,7 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
                 .entry(approval_id)
                 .or_insert_with(|| item.clone());
         }
-        if idx < 5 {
+        if idx < 8 {
             hil_queue_items.push(item);
         }
     }
@@ -877,6 +937,8 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
                 .collect()
         })
         .unwrap_or_default();
+    let (open_op_alerts, open_prev_gaps, unauth_changes_open, latest_rca_present) =
+        super::observability_closed_loop::fetch_closed_loop_live_counts(db).await;
 
     json!({
         "measurement_status": "measured",
@@ -896,7 +958,11 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
             "incidents": inc.rows.len(),
             "hil_pending": hil_total,
             "observed_resources": resource_count,
-            "observed_links": link_count
+            "observed_links": link_count,
+            "operational_alerts_open": open_op_alerts,
+            "open_preventive_guard_gaps": open_prev_gaps,
+            "unauthorized_changes_open": unauth_changes_open,
+            "latest_rca_present": latest_rca_present
         },
         "realtime_resources": rt.rows.iter().map(|r| json!({
             "resource_id": cell_str(r, 0),
@@ -959,7 +1025,11 @@ pub(crate) fn infer_azure_gpu_model(vm_size: &str) -> Option<String> {
         "NVIDIA L40S"
     } else if up.contains("T4") {
         "NVIDIA T4"
-    } else if up.contains("V100") || up.contains("NC6S_V3") || up.contains("NC12S_V3") || up.contains("NC24S_V3") {
+    } else if up.contains("V100")
+        || up.contains("NC6S_V3")
+        || up.contains("NC12S_V3")
+        || up.contains("NC24S_V3")
+    {
         "NVIDIA V100"
     } else if up.contains("MI300") {
         "AMD Instinct MI300X"
@@ -993,8 +1063,21 @@ pub(super) fn extract_gpu_vm_sku(doc: &Value) -> String {
 
 pub(super) fn extract_vm_power_state(doc: &Value) -> String {
     for path in [
-        &["properties", "properties", "extended", "instanceView", "powerState", "code"][..],
-        &["properties", "extended", "instanceView", "powerState", "code"][..],
+        &[
+            "properties",
+            "properties",
+            "extended",
+            "instanceView",
+            "powerState",
+            "code",
+        ][..],
+        &[
+            "properties",
+            "extended",
+            "instanceView",
+            "powerState",
+            "code",
+        ][..],
         &["properties", "status"][..],
         &["status"][..],
     ] {
@@ -1031,7 +1114,11 @@ pub async fn fetch_gpu_observations(db: &DbHandle) -> Value {
         db.query_single_readonly(snap_gpu_sql),
     );
     let Ok(res) = obs_res else {
-        return db.not_measured("operations", "/api/v4/operations/gpu", "postgres_unreachable");
+        return db.not_measured(
+            "operations",
+            "/api/v4/operations/gpu",
+            "postgres_unreachable",
+        );
     };
 
     const STALE_OBS_SECS: i64 = 24 * 3600;
@@ -1228,21 +1315,113 @@ pub async fn fetch_incidents(db: &DbHandle, limit: Option<usize>) -> Value {
     fetch_incidents_filtered(db, limit, None).await
 }
 
+pub(super) async fn merge_saved_azure_scope_into_effective(db: &DbHandle, mut eff: Value) -> Value {
+    let saved_q = db
+        .query_single_readonly(
+            "SELECT value::text FROM state_kv WHERE key = 'settings:onboarding:azure-scope:v1' LIMIT 1",
+        )
+        .await;
+    let Ok(sq) = saved_q else {
+        return eff;
+    };
+    let Some(row) = sq.rows.first() else {
+        return eff;
+    };
+    let parsed = parse_json_cell(row, 0);
+    if parsed
+        .get("disconnected")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        return eff;
+    }
+    let Some(scopes) = parsed.get("scopes").and_then(Value::as_array) else {
+        return eff;
+    };
+    if scopes.is_empty() {
+        return eff;
+    }
+    let mut entries: Vec<Value> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for sc in scopes {
+        let Some(sub_id) = sc
+            .get("subscriptionId")
+            .or_else(|| sc.get("subscription_id"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        if seen.insert(sub_id.to_ascii_lowercase()) {
+            entries.push(json!({
+                "subscription": sub_id,
+                "address": sub_id,
+                "level": "subscription",
+                "resource_group": Value::Null,
+                "state": "included"
+            }));
+        }
+    }
+    if entries.is_empty() {
+        return eff;
+    }
+    if !eff.is_object() {
+        eff = json!({
+            "action": { "axis": "action", "entries": [] },
+            "executor_boundary": { "resource_groups": [] }
+        });
+    }
+    if let Some(obj) = eff.as_object_mut() {
+        obj.insert(
+            String::from("monitoring"),
+            json!({ "axis": "monitoring", "entries": entries }),
+        );
+    }
+    eff
+}
+
 pub async fn fetch_incidents_filtered(
     db: &DbHandle,
     limit: Option<usize>,
     search: Option<&str>,
 ) -> Value {
+    fetch_incidents_filtered_scoped(db, limit, search, None).await
+}
+
+pub async fn fetch_incidents_filtered_scoped(
+    db: &DbHandle,
+    limit: Option<usize>,
+    search: Option<&str>,
+    subscription: Option<&str>,
+) -> Value {
     let lim = clamp_limit(limit, 50, 100);
-    let where_clause = match search.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(q) => {
-            let pat = quote_like_contains(q);
-            format!(
-                "WHERE correlation_id ILIKE {pat} OR COALESCE(canonical_incident_id, '') ILIKE {pat} \
-                 OR COALESCE(canonical_incident_number, '') ILIKE {pat} OR COALESCE(search_document, '') ILIKE {pat}"
-            )
-        }
-        None => String::new(),
+    let sub_clean = subscription
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"));
+    let sub_scope = sub_clean.map(crate::repos::overview::subscription_scope_hash);
+    let mut clauses: Vec<String> = Vec::new();
+    if let Some(q) = search.map(str::trim).filter(|s| !s.is_empty()) {
+        let pat = quote_like_contains(q);
+        clauses.push(format!(
+            "(correlation_id ILIKE {pat} OR COALESCE(canonical_incident_id, '') ILIKE {pat} \
+              OR COALESCE(canonical_incident_number, '') ILIKE {pat} OR COALESCE(search_document, '') ILIKE {pat})"
+        ));
+    }
+    if let Some(sub) = sub_clean {
+        let pat = quote_like_contains(sub);
+        let scope_pat = quote_like_contains(sub_scope.as_deref().unwrap_or(sub));
+        clauses.push(format!(
+            "(COALESCE(search_document, '') ILIKE {pat} ESCAPE '\\' \
+              OR COALESCE(search_document, '') ILIKE {scope_pat} ESCAPE '\\' \
+              OR COALESCE(history::text, '') ILIKE {pat} ESCAPE '\\' \
+              OR COALESCE(history::text, '') ILIKE {scope_pat} ESCAPE '\\')"
+        ));
+    }
+    let where_clause = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", clauses.join(" AND "))
     };
     let sql = format!(
         "SELECT correlation_id, last_seq, projected_state, projected_vertical, \
@@ -1267,12 +1446,20 @@ pub async fn fetch_incidents_filtered(
         db.query_single_readonly(local_int_sql),
         db.query_single_readonly(scope_sql),
     ) else {
-        return db.not_measured("operations", "/api/v4/operations/incidents", "postgres_unreachable");
+        return db.not_measured(
+            "operations",
+            "/api/v4/operations/incidents",
+            "postgres_unreachable",
+        );
     };
-    let effective_scope = scope_res
-        .ok()
-        .and_then(|r| r.rows.first().map(|row| parse_json_cell(row, 0)))
-        .unwrap_or(Value::Null);
+    let effective_scope = merge_saved_azure_scope_into_effective(
+        db,
+        scope_res
+            .ok()
+            .and_then(|r| r.rows.first().map(|row| parse_json_cell(row, 0)))
+            .unwrap_or(Value::Null),
+    )
+    .await;
 
     let mut interventions_by_corr: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     if let Ok(int_rows) = local_int_res {
@@ -1313,10 +1500,24 @@ pub async fn fetch_incidents_filtered(
                 .and_then(|arr| arr.first())
                 .map(|it| str_field(it, &["actor"]))
                 .unwrap_or_default();
-            let extra_interventions = interventions_by_corr
-                .get(&corr)
-                .cloned()
-                .unwrap_or_default();
+            let canonical_id = cell_str(row, 6);
+            let canonical_num = cell_str(row, 7);
+            let mut extra_interventions: Vec<Value> = Vec::new();
+            let mut seen_iv_keys: std::collections::BTreeSet<String> =
+                std::collections::BTreeSet::new();
+            for lookup in [&corr, &canonical_id, &canonical_num] {
+                if lookup.is_empty() {
+                    continue;
+                }
+                if let Some(list) = interventions_by_corr.get(lookup) {
+                    for iv in list {
+                        let k = str_field(iv, &["key"]);
+                        if k.is_empty() || seen_iv_keys.insert(k) {
+                            extra_interventions.push(iv.clone());
+                        }
+                    }
+                }
+            }
             json!({
                 "correlation_id": corr,
                 "last_seq": cell_i64(row, 1),
@@ -1324,8 +1525,8 @@ pub async fn fetch_incidents_filtered(
                 "vertical": cell_str(row, 3),
                 "severity": cell_str(row, 4),
                 "history_count": cell_i64(row, 5),
-                "canonical_incident_id": cell_str(row, 6),
-                "canonical_incident_number": cell_str(row, 7),
+                "canonical_incident_id": canonical_id,
+                "canonical_incident_number": canonical_num,
                 "opened_at": cell_str(row, 8),
                 "title": title,
                 "summary": summary,
@@ -1340,7 +1541,20 @@ pub async fn fetch_incidents_filtered(
         for row in &local_rows.rows {
             let v = parse_json_cell(row, 1);
             let id = str_field(&v, &["id"]);
-            if !id.is_empty() {
+            let local_sub = str_field(&v, &["subscription"]);
+            let local_matches_sub = match sub_clean {
+                None => true,
+                Some(f) => {
+                    let f_low = f.to_ascii_lowercase();
+                    let s_low = local_sub.to_ascii_lowercase();
+                    let f_scope = sub_scope.as_deref().unwrap_or("");
+                    s_low.contains(&f_low)
+                        || (f_low.contains(&s_low) && !s_low.is_empty())
+                        || (!f_scope.is_empty()
+                            && crate::repos::overview::subscription_scope_hash(&local_sub) == f_scope)
+                }
+            };
+            if !id.is_empty() && local_matches_sub {
                 items.push(json!({
                     "correlation_id": id,
                     "last_seq": 0,
@@ -1413,6 +1627,10 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
     let cnt_sql = "SELECT count(*), \
                    COUNT(*) FILTER ( \
                      WHERE COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
+                       AND NOT ( \
+                         COALESCE(kv.value->'approval_context'->>'expires_at', '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' \
+                         AND (kv.value->'approval_context'->>'expires_at')::timestamptz <= NOW() \
+                       ) \
                        AND NOT EXISTS ( \
                          SELECT 1 FROM state_kv dec \
                          WHERE dec.key = 'console_v4:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
@@ -1420,7 +1638,12 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
                    ) \
                    FROM state_kv kv WHERE kv.key LIKE 'hil_park:%'";
     let sql = "SELECT key, value::text, \
-               to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+               to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+               CASE \
+                 WHEN COALESCE(value->'approval_context'->>'expires_at', '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' \
+                  AND (value->'approval_context'->>'expires_at')::timestamptz <= NOW() \
+                 THEN 'true' ELSE 'false' \
+               END \
                FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 60";
     let dec_sql = "SELECT key, value::text, \
                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
@@ -1437,7 +1660,11 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
         db.query_single_readonly(dec_sql),
         db.query_single_readonly(audit_sql),
     ) else {
-        return db.not_measured("operations", "/api/v4/operations/hil-queue", "postgres_unreachable");
+        return db.not_measured(
+            "operations",
+            "/api/v4/operations/hil-queue",
+            "postgres_unreachable",
+        );
     };
 
     let mut audit_seq_by_corr: BTreeMap<String, i64> = BTreeMap::new();
@@ -1508,10 +1735,31 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
                 }
             };
             let local_decision = decisions_map.get(&approval_id).cloned().unwrap_or(Value::Null);
-            let status = if !local_decision.is_null() {
+            let is_expired_row = cell_str(row, 3) == "true";
+            let raw_status = if !local_decision.is_null() {
                 str_field(&local_decision, &["decision"])
             } else {
                 str_field(&parsed, &["status"])
+            };
+            let is_terminal = matches!(
+                raw_status.trim().to_ascii_lowercase().as_str(),
+                "approved"
+                    | "approve"
+                    | "approved_ready_to_execute"
+                    | "rejected"
+                    | "reject"
+                    | "expired"
+                    | "resolved"
+                    | "completed"
+                    | "cancelled"
+                    | "closed"
+            );
+            let status = if !is_terminal && is_expired_row {
+                "expired".to_string()
+            } else if raw_status.is_empty() {
+                "pending".to_string()
+            } else {
+                raw_status
             };
             let correlation_id = str_field(&parsed, &["correlation_id"]);
             let target_ref = str_field(&parsed, &["action", "target_resource_ref"]);
@@ -1527,7 +1775,8 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
                 "rule_id": str_field(&parsed, &["rule_id"]),
                 "category": str_field(&parsed, &["category"]),
                 "severity": str_field(&parsed, &["severity"]),
-                "status": if status.is_empty() { "pending".to_string() } else { status },
+                "status": status,
+                "expired": !is_terminal && is_expired_row,
                 "action_type": str_field(&parsed, &["action_type"]),
                 "mode": str_field(&parsed, &["action", "mode"]),
                 "target_resource_ref": target_ref,
@@ -1610,13 +1859,22 @@ pub(crate) fn infer_code_ecosystem(file_path: &str) -> &'static str {
         "Go"
     } else if file_name == "cargo.toml" || file_name == "cargo.lock" || file_name.ends_with(".rs") {
         "Rust"
-    } else if file_name.ends_with(".tf") || file_name.ends_with(".tfvars") || file_name.ends_with(".hcl") {
+    } else if file_name.ends_with(".tf")
+        || file_name.ends_with(".tfvars")
+        || file_name.ends_with(".hcl")
+    {
         "Terraform"
     } else if file_name.ends_with(".yaml") || file_name.ends_with(".yml") {
         "Kubernetes YAML"
-    } else if file_name == "pom.xml" || file_name.starts_with("build.gradle") || file_name.ends_with(".java") {
+    } else if file_name == "pom.xml"
+        || file_name.starts_with("build.gradle")
+        || file_name.ends_with(".java")
+    {
         "Java"
-    } else if file_name.ends_with(".csproj") || file_name == "packages.lock.json" || file_name.ends_with(".cs") {
+    } else if file_name.ends_with(".csproj")
+        || file_name == "packages.lock.json"
+        || file_name.ends_with(".cs")
+    {
         ".NET"
     } else {
         "Container/Deps"

@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub async fn save_workflow_draft(
     db: &DbHandle,
     body: &Value,
@@ -57,7 +56,10 @@ pub async fn save_workflow_draft(
             json!({ "code": "invalid_steps_count", "message": "Workflow must contain between 1 and 16 steps." }),
         ));
     }
-    let desc_raw = body.get("description").and_then(Value::as_str).unwrap_or("");
+    let desc_raw = body
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let (desc_masked, _) = mask_sensitive_text(desc_raw);
     let anti_raw = body.get("anti_scope").and_then(Value::as_str).unwrap_or("");
     let (anti_masked, _) = mask_sensitive_text(anti_raw);
@@ -65,7 +67,11 @@ pub async fn save_workflow_draft(
     let mut seen_step_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut sanitized_steps: Vec<Value> = Vec::with_capacity(steps.len());
     for (i, s) in steps.into_iter().take(MAX_WORKFLOW_STEPS).enumerate() {
-        let sid_raw = s.get("id").and_then(Value::as_str).map(str::trim).unwrap_or("");
+        let sid_raw = s
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
         if sid_raw.is_empty() || !is_valid_workflow_slug(sid_raw) {
             return Err((
                 400,
@@ -79,7 +85,11 @@ pub async fn save_workflow_draft(
                 json!({ "code": "duplicate_step_id", "message": format!("Duplicate step ID '{}' is not allowed.", sid_norm) }),
             ));
         }
-        let kind_raw = s.get("kind").and_then(Value::as_str).map(str::trim).unwrap_or("");
+        let kind_raw = s
+            .get("kind")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
         if !is_valid_workflow_step_kind(kind_raw) {
             return Err((
                 400,
@@ -95,8 +105,18 @@ pub async fn save_workflow_draft(
         obj.insert("kind".to_string(), json!(&kind));
         obj.insert("title".to_string(), json!(utf8_truncate(&title_m, 120)));
 
-        for strict_ref_k in ["gate_ref", "action_type_ref", "verify_ref", "target_resource_ref"] {
-            if let Some(v) = s.get(strict_ref_k).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()) {
+        for strict_ref_k in [
+            "gate_ref",
+            "action_type_ref",
+            "verify_ref",
+            "target_resource_ref",
+        ] {
+            if let Some(v) = s
+                .get(strict_ref_k)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+            {
                 if !is_safe_workflow_ref(v) {
                     return Err((
                         400,
@@ -108,7 +128,12 @@ pub async fn save_workflow_draft(
             }
         }
         for opt_k in ["approval_role", "notes"] {
-            if let Some(v) = s.get(opt_k).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()) {
+            if let Some(v) = s
+                .get(opt_k)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+            {
                 let cleaned: String = v.chars().filter(|c| !c.is_control()).collect();
                 let (vm, _) = mask_sensitive_text(&cleaned);
                 obj.insert(opt_k.to_string(), json!(utf8_truncate(&vm, 200)));
@@ -305,10 +330,7 @@ pub async fn delete_workflow_draft(
             json!({ "code": "workflow_draft_not_found", "message": "Workflow draft to delete was not found." }),
         ));
     };
-    let origin = existing
-        .get("origin")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+    let origin = existing.get("origin").and_then(Value::as_str).unwrap_or("");
     if origin != "operator-draft" {
         return Err((
             403,
@@ -351,7 +373,10 @@ pub async fn fetch_workflows(
 ) -> Value {
     let mut clauses: Vec<String> = Vec::new();
     if let Some(m) = clean_opt(mode_filter) {
-        clauses.push(format!("lower(lifecycle) = {}", pg_quote_literal(&m.to_ascii_lowercase())));
+        clauses.push(format!(
+            "lower(lifecycle) = {}",
+            pg_quote_literal(&m.to_ascii_lowercase())
+        ));
     }
     if let Some(t) = clean_opt(template_filter) {
         let pat = quote_like_contains(t);
@@ -371,18 +396,29 @@ pub async fn fetch_workflows(
          FROM workflow_definition {where_sql} \
          ORDER BY workflow_name ASC LIMIT 100"
     );
-    let (res, drafts_map) = tokio::join!(
-        db.query_single_readonly(&sql),
-        load_workflow_drafts_map(db),
-    );
+    let (res, drafts_map) =
+        tokio::join!(db.query_single_readonly(&sql), load_workflow_drafts_map(db),);
     let mode_low = clean_opt(mode_filter).map(str::to_ascii_lowercase);
     let tmpl_low = clean_opt(template_filter).map(str::to_ascii_lowercase);
-    let mut workflows = Vec::with_capacity(drafts_map.len() + res.as_ref().map_or(0, |r| r.rows.len()));
+    let mut workflows =
+        Vec::with_capacity(drafts_map.len() + res.as_ref().map_or(0, |r| r.rows.len()));
     let mut user_drafts_count = 0usize;
     for draft in drafts_map.values() {
-        let lc = draft.get("lifecycle").and_then(Value::as_str).unwrap_or("shadow").to_ascii_lowercase();
-        let nm = draft.get("workflow_name").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
-        let did = draft.get("definition_id").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+        let lc = draft
+            .get("lifecycle")
+            .and_then(Value::as_str)
+            .unwrap_or("shadow")
+            .to_ascii_lowercase();
+        let nm = draft
+            .get("workflow_name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let did = draft
+            .get("definition_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
         if let Some(ref mf) = mode_low {
             if lc != *mf {
                 continue;
@@ -562,7 +598,11 @@ pub async fn fetch_knowledge(db: &DbHandle, provider_filter: Option<&str>) -> Va
                     let kind = cell_str(row, 1);
                     let ord = cell_i64(row, 2);
                     let text = cell_str(row, 3);
-                    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+                    let lines: Vec<&str> = text
+                        .lines()
+                        .map(str::trim)
+                        .filter(|l| !l.is_empty())
+                        .collect();
                     let rtype = lines.get(1).copied().unwrap_or("azure-resource");
                     let cat = lines.get(2).copied().unwrap_or("general");
                     let sev = lines.get(3).copied().unwrap_or("medium");
@@ -603,12 +643,22 @@ pub async fn fetch_knowledge(db: &DbHandle, provider_filter: Option<&str>) -> Va
 
     let github_items: Vec<Value> = source_rows
         .iter()
-        .filter(|s| s.get("provider").and_then(Value::as_str).unwrap_or("github").eq_ignore_ascii_case("github"))
+        .filter(|s| {
+            s.get("provider")
+                .and_then(Value::as_str)
+                .unwrap_or("github")
+                .eq_ignore_ascii_case("github")
+        })
         .cloned()
         .collect();
     let gitlab_items: Vec<Value> = source_rows
         .iter()
-        .filter(|s| s.get("provider").and_then(Value::as_str).unwrap_or("").eq_ignore_ascii_case("gitlab"))
+        .filter(|s| {
+            s.get("provider")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .eq_ignore_ascii_case("gitlab")
+        })
         .cloned()
         .collect();
     let ado_items: Vec<Value> = source_rows
@@ -620,7 +670,8 @@ pub async fn fetch_knowledge(db: &DbHandle, provider_filter: Option<&str>) -> Va
         .cloned()
         .collect();
 
-    let github_connected = !github_items.is_empty() || (source_count > 0 && gitlab_items.is_empty() && ado_items.is_empty());
+    let github_connected = !github_items.is_empty()
+        || (source_count > 0 && gitlab_items.is_empty() && ado_items.is_empty());
 
     json!({
         "measurement_status": "measured",
@@ -701,8 +752,11 @@ pub(super) const EMBEDDED_CSA_ALZ_REVIEW_JSON: &str =
     include_str!("../../../../rule-catalog/framework-assessments/csa-assessments/alz-review.json");
 pub(super) const EMBEDDED_CSA_GOLIVE_JSON: &str =
     include_str!("../../../../rule-catalog/framework-assessments/csa-assessments/golive.json");
-pub(super) const EMBEDDED_CSA_MISSION_CRITICAL_JSON: &str = include_str!("../../../../rule-catalog/framework-assessments/csa-assessments/mission-critical.json");
-pub(super) const EMBEDDED_CSA_WAF_MATURITY_JSON: &str =
-    include_str!("../../../../rule-catalog/framework-assessments/csa-assessments/waf-maturity.json");
+pub(super) const EMBEDDED_CSA_MISSION_CRITICAL_JSON: &str = include_str!(
+    "../../../../rule-catalog/framework-assessments/csa-assessments/mission-critical.json"
+);
+pub(super) const EMBEDDED_CSA_WAF_MATURITY_JSON: &str = include_str!(
+    "../../../../rule-catalog/framework-assessments/csa-assessments/waf-maturity.json"
+);
 pub(super) const EMBEDDED_CSA_FINOPS_JSON: &str =
     include_str!("../../../../rule-catalog/framework-assessments/csa-assessments/finops.json");

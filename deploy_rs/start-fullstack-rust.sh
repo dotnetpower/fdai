@@ -6,6 +6,7 @@ LOG_DIR="$ROOT/.fdai/logs"
 mkdir -p "$LOG_DIR"
 
 SELECTED_MODULES="${FDAI_MODULES:-all}"
+BUILD_PROFILE="${FDAI_BUILD_PROFILE:-debug}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --modules)
@@ -16,9 +17,17 @@ while [[ $# -gt 0 ]]; do
       SELECTED_MODULES="${1#--modules=}"
       shift
       ;;
+    --release)
+      BUILD_PROFILE="release"
+      shift
+      ;;
+    --debug)
+      BUILD_PROFILE="debug"
+      shift
+      ;;
     -h|--help)
-      echo "Usage: deploy_rs/start-fullstack-rust.sh [--modules all|core|services|hubs|console|operator|ingestion|worker|executor|knowledge|release-hub|lifecycle-hub]"
-      echo "Or set FDAI_MODULES (comma-separated, default: all)."
+      echo "Usage: deploy_rs/start-fullstack-rust.sh [--release|--debug] [--modules all|core|services|hubs|console|operator|ingestion|worker|executor|knowledge|release-hub|lifecycle-hub]"
+      echo "Or set FDAI_MODULES (comma-separated, default: all) and FDAI_BUILD_PROFILE=debug|release."
       exit 0
       ;;
     *)
@@ -81,6 +90,9 @@ if [[ -f "$PID_FILE" ]]; then
 fi
 
 CARGO_BUILD_ARGS=(--manifest-path "$ROOT/Cargo.toml" --locked)
+if [[ "$BUILD_PROFILE" == "release" ]]; then
+  CARGO_BUILD_ARGS+=(--release)
+fi
 if [[ "${FDAI_CARGO_OFFLINE:-0}" == "1" ]]; then
   CARGO_BUILD_ARGS+=(--offline)
 fi
@@ -147,6 +159,17 @@ if [[ -f "$LOCAL_RUNTIME_ENV" ]]; then
     FDAI_AZURE_INVENTORY_OBSERVER_ENABLED \
     FDAI_AZURE_FAST_OBSERVE_INTERVAL_SECS \
     FDAI_AZURE_INVENTORY_SYNC_INTERVAL_SECS \
+    FDAI_MONITOR_WORKSPACE_ID \
+    FDAI_LOG_OBSERVER_ENABLED \
+    FDAI_LOG_OBSERVER_INTERVAL_SECS \
+    FDAI_CONSOLE_PUBLIC_URL \
+    FDAI_ALERT_WEBHOOK_URL \
+    FDAI_SLACK_OPS_WEBHOOK_URL \
+    FDAI_SLACK_WEBHOOK_URL \
+    FDAI_TEAMS_OPS_ENDPOINT \
+    FDAI_TEAMS_WEBHOOK_URL \
+    FDAI_EMAIL_WEBHOOK_URL \
+    FDAI_ALERT_EMAIL_TO \
     FDAI_LLM_ENDPOINT \
     LLM_MODE \
     LLM_RESOLVED_MODELS_PATH \
@@ -210,7 +233,11 @@ if [[ -z "${DEV_MODE:-}" && -z "${FDAI_E2E_BEARER:-}" && -z "${FDAI_ENTRA_TENANT
   fi
 fi
 
-BIN="$ROOT/target/debug"
+if [[ "$BUILD_PROFILE" == "release" ]]; then
+  BIN="$ROOT/target/release"
+else
+  BIN="$ROOT/target/debug"
+fi
 MAX_LOG_BYTES="${FDAI_MAX_SERVICE_LOG_BYTES:-10485760}"
 rotate_log_if_large() {
   local log_file="$1"

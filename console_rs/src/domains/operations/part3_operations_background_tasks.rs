@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) async fn api_operations_background_tasks(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -41,9 +40,7 @@ pub(super) async fn api_operations_scheduled_continuations(
         }
     };
     let (up, db_fallback) = tokio::join!(
-        state
-            .upstream
-            .get_json("/scheduled-continuations", auth),
+        state.upstream.get_json("/scheduled-continuations", auth),
         db_fut,
     );
     single_upstream_response(
@@ -56,7 +53,10 @@ pub(super) async fn api_operations_scheduled_continuations(
     )
 }
 
-pub(super) async fn api_operations_provision(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_operations_provision(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let auth = auth_header_str(&headers);
     let db_fut = async {
         if state.db.is_configured() {
@@ -80,7 +80,10 @@ pub(super) async fn api_operations_provision(State(state): State<AppState>, head
     )
 }
 
-pub(super) async fn api_operations_onboarding(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_operations_onboarding(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let auth = auth_header_str(&headers);
     let db_fut = async {
         if state.db.is_configured() {

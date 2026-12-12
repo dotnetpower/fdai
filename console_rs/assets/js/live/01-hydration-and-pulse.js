@@ -1214,6 +1214,14 @@
     "low": "낮음",
     "measured": "실측 연결됨",
     "not-measured": "미측정",
+    "failed": "점검 실패",
+    "violated": "위반 탐지",
+    "satisfied": "충족",
+    "compliant": "준수",
+    "unverified": "확인 필요",
+    "not_applicable": "해당 없음",
+    "mitigated": "완화 적용",
+    "unknown": "미측정",
   };
 
   function humanizeResourceType(raw) {
@@ -1382,6 +1390,12 @@
     if (key.includes("zone-redundancy")) return "가용성 영역 이중화 기준";
     if (key.includes("ddos")) return "DDoS 보호 정책 기준";
     if (key.includes("public-access")) return "공용 접근 차단 기준";
+    if (key.includes("purge-protection")) return "Key Vault 영구 삭제 보호 기준";
+    if (key.includes("diagnostic-settings") || key.includes("diagnostic_settings")) return "진단 로그·관측 설정 필수 기준";
+    if (key.includes("high-availability") || key.includes("high_availability")) return "데이터베이스 고가용성 구성 기준";
+    if (key.includes("managed-identity") || key.includes("managed_identity")) return "관리 ID 할당 필수 기준";
+    if (key.includes("network-policy") || key.includes("network_policy")) return "클러스터 네트워크 정책 기준";
+    if (key.includes("soft-delete") || key.includes("soft_delete")) return "소프트 삭제 보호 기준";
     if (key.includes("tag")) return "리소스 태그 정책 기준";
     return s.replace(/[._-]+/g, " ");
   }

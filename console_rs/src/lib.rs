@@ -2,11 +2,12 @@
 
 #![recursion_limit = "256"]
 
-pub mod code_security_context;
-pub mod code_security_source;
-pub mod code_security_snapshot;
 pub mod assets;
+pub mod code_security_context;
+pub mod code_security_snapshot;
+pub mod code_security_source;
 pub mod db;
+pub mod domain_inline_assets;
 pub mod domains;
 pub mod governance_security_policy;
 pub mod i18n;
@@ -52,33 +53,47 @@ const MAX_LIVE_PULSE_HISTORY: usize = 600;
 const LIVE_PULSE_RETENTION_MS: i64 = 24 * 60 * 60 * 1000;
 const GZIP_SPAWN_BLOCKING_THRESHOLD_BYTES: usize = 32 * 1024;
 const MAX_CONCURRENT_GZIP_JOBS: usize = 8;
+const MAX_HTML_GZIP_CACHE_ENTRIES: usize = 128;
+const MAX_PULSE_BROADCAST_SCOPES: usize = 8;
 const GLOBAL_MAX_REQUEST_BODY_BYTES: usize = 2 * 1024 * 1024;
 static GLOBAL_PULSE_SEM: OnceLock<Semaphore> = OnceLock::new();
 static GZIP_CPU_SEM: OnceLock<Semaphore> = OnceLock::new();
-static PULSE_CACHE: OnceLock<tokio::sync::RwLock<Option<(Instant, Arc<serde_json::Value>)>>> =
+static HTML_GZIP_CACHE: OnceLock<
+    std::sync::RwLock<std::collections::HashMap<(u64, usize), hyper::body::Bytes>>,
+> = OnceLock::new();
+static PULSE_BROADCAST_HUB: OnceLock<
+    std::sync::Mutex<
+        std::collections::HashMap<u64, tokio::sync::broadcast::Sender<Arc<serde_json::Value>>>,
+    >,
+> = OnceLock::new();
+static PULSE_CACHE: OnceLock<perf_http::SingleflightTtlCache<u64, Arc<serde_json::Value>>> =
     OnceLock::new();
-static PULSE_REFRESH_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
-static LIVE_PULSE_HISTORY: OnceLock<tokio::sync::RwLock<std::collections::VecDeque<serde_json::Value>>> =
-    OnceLock::new();
+static LIVE_PULSE_HISTORY: OnceLock<
+    tokio::sync::RwLock<std::collections::VecDeque<serde_json::Value>>,
+> = OnceLock::new();
 
 fn global_pulse_semaphore() -> &'static Semaphore {
     GLOBAL_PULSE_SEM.get_or_init(|| Semaphore::new(MAX_GLOBAL_PULSE_STREAMS))
 }
 
-fn pulse_cache() -> &'static tokio::sync::RwLock<Option<(Instant, Arc<serde_json::Value>)>> {
-    PULSE_CACHE.get_or_init(|| tokio::sync::RwLock::new(None))
+fn pulse_cache() -> &'static perf_http::SingleflightTtlCache<u64, Arc<serde_json::Value>> {
+    PULSE_CACHE.get_or_init(|| {
+        perf_http::SingleflightTtlCache::new(PULSE_CACHE_TTL, MAX_PULSE_BROADCAST_SCOPES)
+    })
 }
 
-fn pulse_refresh_lock() -> &'static tokio::sync::Mutex<()> {
-    PULSE_REFRESH_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
-}
-
-fn live_pulse_history() -> &'static tokio::sync::RwLock<std::collections::VecDeque<serde_json::Value>> {
-    LIVE_PULSE_HISTORY.get_or_init(|| tokio::sync::RwLock::new(std::collections::VecDeque::with_capacity(128)))
+fn live_pulse_history(
+) -> &'static tokio::sync::RwLock<std::collections::VecDeque<serde_json::Value>> {
+    LIVE_PULSE_HISTORY
+        .get_or_init(|| tokio::sync::RwLock::new(std::collections::VecDeque::with_capacity(128)))
 }
 
 async fn record_live_pulse_history(payload: &serde_json::Value) {
-    if payload.get("measurement_status").and_then(serde_json::Value::as_str) != Some("measured") {
+    if payload
+        .get("measurement_status")
+        .and_then(serde_json::Value::as_str)
+        != Some("measured")
+    {
         return;
     }
     let Some(obs_ms) = payload
@@ -129,7 +144,10 @@ async fn record_live_pulse_history(payload: &serde_json::Value) {
 }
 
 /// Returns measured real-time pulse samples recorded in the server ring buffer since `since_epoch_ms`.
-pub async fn recent_live_pulse_samples(since_epoch_ms: i64, max_items: usize) -> Vec<serde_json::Value> {
+pub async fn recent_live_pulse_samples(
+    since_epoch_ms: i64,
+    max_items: usize,
+) -> Vec<serde_json::Value> {
     let ring = live_pulse_history().read().await;
     let filtered: Vec<serde_json::Value> = ring
         .iter()
@@ -241,11 +259,19 @@ impl AppState {
         let db = DbHandle::from_env();
         let brand_dir = {
             let rust_owned = repo_root.join("console_rs/assets/brand");
-            if rust_owned.is_dir() { rust_owned } else { repo_root.join("console/public/brand") }
+            if rust_owned.is_dir() {
+                rust_owned
+            } else {
+                repo_root.join("console/public/brand")
+            }
         };
         let agent_icons_dir = {
             let rust_owned = repo_root.join("console_rs/assets/agent-icons");
-            if rust_owned.is_dir() { rust_owned } else { repo_root.join("console/public/agent-icons") }
+            if rust_owned.is_dir() {
+                rust_owned
+            } else {
+                repo_root.join("console/public/agent-icons")
+            }
         };
         let azure_icons_dir = repo_root.join("tools/architecture-diagrams/assets/azure");
         let self_knowledge =
@@ -278,11 +304,19 @@ impl AppState {
         let db = DbHandle::from_env_or_local_runtime(&repo_root);
         let brand_dir = {
             let rust_owned = repo_root.join("console_rs/assets/brand");
-            if rust_owned.is_dir() { rust_owned } else { repo_root.join("console/public/brand") }
+            if rust_owned.is_dir() {
+                rust_owned
+            } else {
+                repo_root.join("console/public/brand")
+            }
         };
         let agent_icons_dir = {
             let rust_owned = repo_root.join("console_rs/assets/agent-icons");
-            if rust_owned.is_dir() { rust_owned } else { repo_root.join("console/public/agent-icons") }
+            if rust_owned.is_dir() {
+                rust_owned
+            } else {
+                repo_root.join("console/public/agent-icons")
+            }
         };
         let azure_icons_dir = repo_root.join("tools/architecture-diagrams/assets/azure");
         let self_knowledge =
@@ -388,11 +422,7 @@ fn build_cors_layer() -> CorsLayer {
             Method::DELETE,
             Method::OPTIONS,
         ])
-        .allow_headers([
-            header::CONTENT_TYPE,
-            header::AUTHORIZATION,
-            header::ACCEPT,
-        ])
+        .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION, header::ACCEPT])
 }
 
 async fn enforce_stencil_menu_gate(
@@ -517,14 +547,18 @@ async fn compress_gzip_response(req: Request<Body>, next: Next) -> Response {
     if resp.headers().contains_key(header::CONTENT_ENCODING) {
         return resp;
     }
-    let compressible = resp
+    let content_type_str = resp
         .headers()
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(perf_http::is_compressible_content_type);
-    if !compressible {
+        .unwrap_or("");
+    if !perf_http::is_compressible_content_type(content_type_str) {
         return resp;
     }
+    let is_html = content_type_str
+        .split(';')
+        .next()
+        .is_some_and(|m| m.trim().eq_ignore_ascii_case("text/html"));
 
     let (mut parts, body) = resp.into_parts();
     let Ok(bytes) = to_bytes(body, 16 * 1024 * 1024).await else {
@@ -534,6 +568,24 @@ async fn compress_gzip_response(req: Request<Body>, next: Next) -> Response {
         return Response::from_parts(parts, Body::from(bytes));
     }
     let raw_len = bytes.len();
+    let html_cache_key = is_html.then(|| (perf_http::fnv1a_64(&bytes), raw_len));
+    if let Some(key) = html_cache_key {
+        let cache = HTML_GZIP_CACHE.get_or_init(|| std::sync::RwLock::new(std::collections::HashMap::new()));
+        if let Ok(guard) = cache.read() {
+            if let Some(cached_gz) = guard.get(&key) {
+                perf_http::record_cache_hit();
+                perf_http::record_gzip_saved(raw_len, cached_gz.len());
+                parts.headers.remove(header::CONTENT_LENGTH);
+                parts
+                    .headers
+                    .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+                parts
+                    .headers
+                    .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+                return Response::from_parts(parts, Body::from(cached_gz.clone()));
+            }
+        }
+    }
     let compressed = if raw_len >= GZIP_SPAWN_BLOCKING_THRESHOLD_BYTES {
         let sem = GZIP_CPU_SEM.get_or_init(|| Semaphore::new(MAX_CONCURRENT_GZIP_JOBS));
         let Ok(_permit) = sem.try_acquire() else {
@@ -551,17 +603,26 @@ async fn compress_gzip_response(req: Request<Body>, next: Next) -> Response {
     };
     if let Some(gz) = compressed {
         if gz.len() < raw_len {
-            perf_http::record_gzip_saved(raw_len, gz.len());
+            let gz_bytes = hyper::body::Bytes::from(gz);
+            if let Some(key) = html_cache_key {
+                let cache = HTML_GZIP_CACHE
+                    .get_or_init(|| std::sync::RwLock::new(std::collections::HashMap::new()));
+                if let Ok(mut guard) = cache.write() {
+                    if guard.len() >= MAX_HTML_GZIP_CACHE_ENTRIES && !guard.contains_key(&key) {
+                        guard.clear();
+                    }
+                    guard.insert(key, gz_bytes.clone());
+                }
+            }
+            perf_http::record_gzip_saved(raw_len, gz_bytes.len());
             parts.headers.remove(header::CONTENT_LENGTH);
-            parts.headers.insert(
-                header::CONTENT_ENCODING,
-                HeaderValue::from_static("gzip"),
-            );
-            parts.headers.insert(
-                header::VARY,
-                HeaderValue::from_static("Accept-Encoding"),
-            );
-            return Response::from_parts(parts, Body::from(gz));
+            parts
+                .headers
+                .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+            parts
+                .headers
+                .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+            return Response::from_parts(parts, Body::from(gz_bytes));
         }
     }
     Response::from_parts(parts, Body::from(bytes))
@@ -573,8 +634,8 @@ fn stencil_blocked_response(
     stencil_id: Option<&str>,
     as_json: bool,
 ) -> Response {
-    let hdr_val = HeaderValue::from_str(blocked_id)
-        .unwrap_or_else(|_| HeaderValue::from_static("disabled"));
+    let hdr_val =
+        HeaderValue::from_str(blocked_id).unwrap_or_else(|_| HeaderValue::from_static("disabled"));
     if as_json {
         let mut resp = (
             status,
@@ -684,26 +745,59 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v4/health/diagnostics", get(api_health_diagnostics))
         .route("/api/v4/health/metrics", get(api_health_metrics))
         .route("/api/v4/console/search", get(api_console_search))
-        .route("/api/v4/console/autocomplete", get(api_console_autocomplete))
+        .route(
+            "/api/v4/console/autocomplete",
+            get(api_console_autocomplete),
+        )
         .route(
             "/api/v4/console/autocomplete-index",
             get(api_console_autocomplete_index),
         )
-        .route("/api/v4/console/capabilities", get(api_console_capabilities))
+        .route(
+            "/api/v4/console/capabilities",
+            get(api_console_capabilities),
+        )
         .route("/api/v4/console/routes", get(api_console_routes))
         .route("/api/v4/console/changelog", get(api_console_changelog))
         .route("/api/v4/console/shortcuts", get(api_console_shortcuts))
-        .route("/api/v4/console/design-tokens", get(api_console_design_tokens))
+        .route(
+            "/api/v4/console/design-tokens",
+            get(api_console_design_tokens),
+        )
         .route("/api/v4/live/pulse", get(api_live_pulse_stream))
         // Legacy mockup path redirects so zero links ever 404
-        .route("/mockup-overview.html", get(|| async { Redirect::temporary("/overview") }))
-        .route("/mockup-operations.html", get(|| async { Redirect::temporary("/operations") }))
-        .route("/mockup-agents.html", get(|| async { Redirect::temporary("/agents") }))
-        .route("/mockup-governance.html", get(|| async { Redirect::temporary("/governance") }))
-        .route("/mockup-evidence.html", get(|| async { Redirect::temporary("/evidence") }))
-        .route("/mockup-settings-labs.html", get(|| async { Redirect::temporary("/settings") }))
-        .route("/mockup-chat.html", get(|| async { Redirect::temporary("/chat") }))
-        .route("/overview-components.html", get(|| async { Redirect::temporary("/components") }))
+        .route(
+            "/mockup-overview.html",
+            get(|| async { Redirect::temporary("/overview") }),
+        )
+        .route(
+            "/mockup-operations.html",
+            get(|| async { Redirect::temporary("/operations") }),
+        )
+        .route(
+            "/mockup-agents.html",
+            get(|| async { Redirect::temporary("/agents") }),
+        )
+        .route(
+            "/mockup-governance.html",
+            get(|| async { Redirect::temporary("/governance") }),
+        )
+        .route(
+            "/mockup-evidence.html",
+            get(|| async { Redirect::temporary("/evidence") }),
+        )
+        .route(
+            "/mockup-settings-labs.html",
+            get(|| async { Redirect::temporary("/settings") }),
+        )
+        .route(
+            "/mockup-chat.html",
+            get(|| async { Redirect::temporary("/chat") }),
+        )
+        .route(
+            "/overview-components.html",
+            get(|| async { Redirect::temporary("/components") }),
+        )
         .merge(assets::router())
         .merge(domains::router())
         .layer(middleware::from_fn_with_state(
@@ -869,7 +963,10 @@ async fn api_health_metrics(State(state): State<AppState>) -> Response {
     (
         StatusCode::OK,
         [
-            (header::CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8"),
+            (
+                header::CONTENT_TYPE,
+                "text/plain; version=0.0.4; charset=utf-8",
+            ),
             (header::CACHE_CONTROL, "no-store"),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
@@ -1034,11 +1131,26 @@ async fn api_console_search(
         let rem = limit.saturating_sub(matches.len()).clamp(1, 10);
         let fast = resource_index::search_fast(&state.db, &trimmed, "all", rem).await;
         for r in fast.items.iter().take(rem) {
-            let rid = r.get("id").and_then(serde_json::Value::as_str).unwrap_or("");
-            let name = r.get("name").and_then(serde_json::Value::as_str).unwrap_or(rid);
-            let rg = r.get("rg").and_then(serde_json::Value::as_str).unwrap_or("");
-            let cat = r.get("category").and_then(serde_json::Value::as_str).unwrap_or("other");
-            let loc = r.get("location").and_then(serde_json::Value::as_str).unwrap_or("");
+            let rid = r
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            let name = r
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(rid);
+            let rg = r
+                .get("rg")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            let cat = r
+                .get("category")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("other");
+            let loc = r
+                .get("location")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
             matches.push(json!({
                 "kind": "resource",
                 "id": rid,
@@ -1149,7 +1261,6 @@ async fn api_console_capabilities(
                 "offline-connection-guard",
                 "sr-live-announcer",
                 "recent-panels-mru",
-                "scroll-progress-indicator",
                 "shortcuts-catalog-api",
                 "design-tokens-api"
             ]
@@ -1303,10 +1414,7 @@ async fn api_console_routes(State(state): State<AppState>) -> Response {
         .into_response()
 }
 
-async fn api_meta(
-    State(state): State<AppState>,
-    headers: axum::http::HeaderMap,
-) -> Response {
+async fn api_meta(State(state): State<AppState>, headers: axum::http::HeaderMap) -> Response {
     Json(json!({
         "service": "fdai-console-v4",
         "engine": "pure-rust-axum",
@@ -1325,7 +1433,12 @@ async fn api_meta(
     .into_response()
 }
 
-async fn sample_live_pulse(db: &DbHandle, tick: u64, prev_audit_seq: &mut i64, prev_watermark: &mut i64) -> serde_json::Value {
+async fn sample_live_pulse(
+    db: &DbHandle,
+    tick: u64,
+    prev_audit_seq: &mut i64,
+    prev_watermark: &mut i64,
+) -> serde_json::Value {
     let observed_epoch_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -1519,27 +1632,18 @@ fn apply_pulse_deltas(
 }
 
 async fn fetch_shared_live_pulse_snapshot(db: &DbHandle, tick: u64) -> Arc<serde_json::Value> {
-    if let Some((ts, cached)) = pulse_cache().read().await.as_ref() {
-        if ts.elapsed() < PULSE_CACHE_TTL {
-            perf_http::record_cache_hit();
-            return Arc::clone(cached);
-        }
-    }
-    let _singleflight = pulse_refresh_lock().lock().await;
-    if let Some((ts, cached)) = pulse_cache().read().await.as_ref() {
-        if ts.elapsed() < PULSE_CACHE_TTL {
-            perf_http::record_cache_hit();
-            return Arc::clone(cached);
-        }
-    }
-    perf_http::record_cache_miss();
-    let mut seq = 0_i64;
-    let mut wm = 0_i64;
-    let fresh = sample_live_pulse(db, tick, &mut seq, &mut wm).await;
-    let shared = Arc::new(fresh);
-    *pulse_cache().write().await = Some((Instant::now(), Arc::clone(&shared)));
-    record_live_pulse_history(shared.as_ref()).await;
-    shared
+    let scope_key = db.cache_scope_key();
+    let db_owned = db.clone();
+    pulse_cache()
+        .get_or_load(scope_key, false, || async move {
+            let mut seq = 0_i64;
+            let mut wm = 0_i64;
+            let fresh = sample_live_pulse(&db_owned, tick, &mut seq, &mut wm).await;
+            let shared = Arc::new(fresh);
+            record_live_pulse_history(shared.as_ref()).await;
+            shared
+        })
+        .await
 }
 
 async fn sample_live_pulse_cached(
@@ -1552,6 +1656,126 @@ async fn sample_live_pulse_cached(
     apply_pulse_deltas(shared.as_ref(), tick, prev_audit_seq, prev_watermark)
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct PulseCountersDigest {
+    open_incidents: i64,
+    total_incidents: i64,
+    hil_pending: i64,
+    ontology_resources_total: i64,
+    azure_resources_total: i64,
+}
+
+impl PulseCountersDigest {
+    fn from_payload(p: &serde_json::Value) -> Self {
+        let g = |k: &str| p.get(k).and_then(serde_json::Value::as_i64).unwrap_or(0);
+        Self {
+            open_incidents: g("open_incidents"),
+            total_incidents: g("total_incidents"),
+            hil_pending: g("hil_pending"),
+            ontology_resources_total: g("ontology_resources_total"),
+            azure_resources_total: g("azure_resources_total"),
+        }
+    }
+}
+
+fn compact_live_pulse_frame(payload: &serde_json::Value, tick: u64) -> serde_json::Value {
+    if tick <= 1
+        || payload
+            .get("measurement_status")
+            .and_then(serde_json::Value::as_str)
+            != Some("measured")
+        || payload
+            .get("delta_audit")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0)
+            > 0
+        || payload
+            .get("delta_watermark")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0)
+            > 0
+    {
+        return payload.clone();
+    }
+    json!({
+        "kind": "delta",
+        "measurement_status": "measured",
+        "source": "postgres-direct",
+        "tick": tick,
+        "observed_epoch_ms": payload.get("observed_epoch_ms").cloned().unwrap_or(serde_json::Value::Null),
+        "audit_latest_seq": payload.get("audit_latest_seq").cloned().unwrap_or(serde_json::Value::Null),
+        "journal_watermark": payload.get("journal_watermark").cloned().unwrap_or(serde_json::Value::Null),
+        "delta_audit": 0,
+        "delta_watermark": 0,
+        "db_latency_ms": payload.get("db_latency_ms").cloned().unwrap_or(serde_json::Value::Null)
+    })
+}
+
+/// Returns a shared `broadcast::Receiver` for the given `DbHandle` scope, lazily starting
+/// a single background producer that fans out one 4-second raw snapshot to all N SSE clients
+/// and shuts itself down cleanly when evicted, superseded, or when all subscribers disconnect.
+fn subscribe_live_pulse_broadcast(
+    db: &db::DbHandle,
+) -> tokio::sync::broadcast::Receiver<Arc<serde_json::Value>> {
+    let scope_key = db.cache_scope_key();
+    let hub = PULSE_BROADCAST_HUB
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut map = hub
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(existing) = map.get(&scope_key) {
+        return existing.subscribe();
+    }
+    if map.len() >= MAX_PULSE_BROADCAST_SCOPES {
+        map.retain(|_, tx| tx.receiver_count() > 0);
+        if map.len() >= MAX_PULSE_BROADCAST_SCOPES {
+            if let Some(evict_k) = map.keys().next().copied() {
+                map.remove(&evict_k);
+            }
+        }
+    }
+    let (tx, rx) = tokio::sync::broadcast::channel::<Arc<serde_json::Value>>(16);
+    map.insert(scope_key, tx.clone());
+    drop(map);
+
+    let db_clone = db.clone();
+    tokio::spawn(async move {
+        let mut producer_tick: u64 = 1;
+        let mut empty_ticks: u8 = 0;
+        loop {
+            tokio::time::sleep(PULSE_CACHE_TTL).await;
+            if tx.receiver_count() == 0 {
+                empty_ticks = empty_ticks.saturating_add(1);
+                if empty_ticks >= 2 {
+                    if let Ok(mut guard) = PULSE_BROADCAST_HUB
+                        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+                        .lock()
+                    {
+                        match guard.get(&scope_key) {
+                            Some(stored) if stored.same_channel(&tx) => {
+                                if stored.receiver_count() == 0 {
+                                    guard.remove(&scope_key);
+                                    break;
+                                }
+                            }
+                            _ => {
+                                // Already evicted or replaced by a newer producer for this scope.
+                                break;
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            empty_ticks = 0;
+            producer_tick = producer_tick.saturating_add(1);
+            let shared = fetch_shared_live_pulse_snapshot(&db_clone, producer_tick).await;
+            let _ = tx.send(shared);
+        }
+    });
+    rx
+}
+
 async fn api_live_pulse_stream(State(state): State<AppState>) -> Response {
     let Ok(permit) = global_pulse_semaphore().try_acquire() else {
         return (
@@ -1562,19 +1786,101 @@ async fn api_live_pulse_stream(State(state): State<AppState>) -> Response {
     };
     let lease = SseLeaseDropGuard::acquire(Arc::clone(&state.active_sse));
     let db = state.db.clone();
+    let rx = subscribe_live_pulse_broadcast(&db);
     let sse_stream = stream::unfold(
-        (db, lease, permit, 0_u64, 0_i64, 0_i64),
-        |(db, lease, permit, mut tick, mut prev_seq, mut prev_wm)| async move {
+        (
+            db,
+            lease,
+            permit,
+            rx,
+            0_u64,
+            0_i64,
+            0_i64,
+            PulseCountersDigest::default(),
+            false,
+        ),
+        |(
+            db,
+            lease,
+            permit,
+            mut rx,
+            mut tick,
+            mut prev_seq,
+            mut prev_wm,
+            mut prev_counters,
+            mut force_full,
+        )| async move {
             if tick >= MAX_PULSE_TICKS {
                 return None;
             }
-            if tick > 0 {
-                tokio::time::sleep(Duration::from_secs(4)).await;
+            if tick == 0 {
+                tick = 1;
+                let payload =
+                    sample_live_pulse_cached(&db, tick, &mut prev_seq, &mut prev_wm).await;
+                prev_counters = PulseCountersDigest::from_payload(&payload);
+                let wire_payload = compact_live_pulse_frame(&payload, tick);
+                let ev = Event::default()
+                    .event("pulse")
+                    .data(wire_payload.to_string());
+                return Some((
+                    Ok::<Event, Infallible>(ev),
+                    (
+                        db,
+                        lease,
+                        permit,
+                        rx,
+                        tick,
+                        prev_seq,
+                        prev_wm,
+                        prev_counters,
+                        false,
+                    ),
+                ));
             }
-            tick = tick.saturating_add(1);
-            let payload = sample_live_pulse_cached(&db, tick, &mut prev_seq, &mut prev_wm).await;
-            let ev = Event::default().event("pulse").data(payload.to_string());
-            Some((Ok::<Event, Infallible>(ev), (db, lease, permit, tick, prev_seq, prev_wm)))
+            loop {
+                match rx.recv().await {
+                    Ok(shared_raw) => {
+                        tick = tick.saturating_add(1);
+                        let per_sub_payload = apply_pulse_deltas(
+                            shared_raw.as_ref(),
+                            tick,
+                            &mut prev_seq,
+                            &mut prev_wm,
+                        );
+                        let cur_counters = PulseCountersDigest::from_payload(&per_sub_payload);
+                        let counters_changed = cur_counters != prev_counters;
+                        prev_counters = cur_counters;
+                        let wire_payload = if force_full || counters_changed {
+                            per_sub_payload
+                        } else {
+                            compact_live_pulse_frame(&per_sub_payload, tick)
+                        };
+                        force_full = false;
+                        let ev = Event::default()
+                            .event("pulse")
+                            .data(wire_payload.to_string());
+                        return Some((
+                            Ok::<Event, Infallible>(ev),
+                            (
+                                db,
+                                lease,
+                                permit,
+                                rx,
+                                tick,
+                                prev_seq,
+                                prev_wm,
+                                prev_counters,
+                                force_full,
+                            ),
+                        ));
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        force_full = true;
+                        continue;
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+                }
+            }
         },
     );
     (

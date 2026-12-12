@@ -336,7 +336,11 @@ fn entry_matches_subscription(entry: &ResourceIndexEntry, subscription: &str) ->
     entry.sub_low.contains(&sub_low) || entry.id_low.contains(&sub_low)
 }
 
-fn score_entry_for_tokens(entry: &ResourceIndexEntry, tokens: &[String], full_q_low: &str) -> Option<i32> {
+fn score_entry_for_tokens(
+    entry: &ResourceIndexEntry,
+    tokens: &[String],
+    full_q_low: &str,
+) -> Option<i32> {
     if tokens.is_empty() {
         return Some(if entry.is_azure_resource { 20 } else { 5 });
     }
@@ -590,8 +594,7 @@ mod tests {
         assert_eq!(rg_hits.len(), 1);
         assert_eq!(rg_hits[0]["name"], "prod-aks-02");
         assert_eq!(
-            rg_hits[0]["tags"]["secret_key"],
-            "[REDACTED]",
+            rg_hits[0]["tags"]["secret_key"], "[REDACTED]",
             "sensitive tags must remain redacted in autocomplete index"
         );
 

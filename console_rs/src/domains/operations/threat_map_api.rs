@@ -42,7 +42,9 @@ fn normalize_shield_alert(item: &Value, idx: usize) -> Value {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToString::to_string);
-    let offline_geo = source_ip.as_deref().map(ops_repo::threat_map::resolve_offline_geo);
+    let offline_geo = source_ip
+        .as_deref()
+        .map(ops_repo::threat_map::resolve_offline_geo);
     let origin_lon = item
         .get("origin_lon")
         .and_then(Value::as_f64)
@@ -322,7 +324,12 @@ fn build_ingested_event(
     let (tier, agent, action_ko, action_en) = match severity {
         "critical" => ("T2", "Forseti", "T2 승인 대기", "T2 Approval Pending"),
         "high" => ("T1", "Vidar", "T1 격리 검토", "T1 Review Draft"),
-        _ => ("T0", "Heimdall", "T0 규칙 평가 (Shadow)", "T0 Rule Eval (Shadow)"),
+        _ => (
+            "T0",
+            "Heimdall",
+            "T0 규칙 평가 (Shadow)",
+            "T0 Rule Eval (Shadow)",
+        ),
     };
 
     json!({
@@ -398,11 +405,15 @@ pub(super) fn detect_airgapped_telemetry(
                 .unwrap_or("L3/L4 Volumetric Flood");
             let pps = row.get("pps").and_then(Value::as_u64).unwrap_or(0);
             let mbps = row.get("mbps").and_then(Value::as_f64).unwrap_or(0.0);
-            let mitigated = row.get("mitigated").and_then(Value::as_bool).unwrap_or(false);
-            let canonical_hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
-                fdai_domain_core::subscription_security_shield::ThreatSurface::DdosVolumetric,
-                &row.to_string(),
-            );
+            let mitigated = row
+                .get("mitigated")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let canonical_hits =
+                fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+                    fdai_domain_core::subscription_security_shield::ThreatSurface::DdosVolumetric,
+                    &row.to_string(),
+                );
             let is_attack = !canonical_hits.is_empty()
                 || mitigated
                 || pps >= 5_000
@@ -415,14 +426,37 @@ pub(super) fn detect_airgapped_telemetry(
             }
             seq += 1;
             let (sev, rule_id, display_vec, mitre) = if let Some(hit) = canonical_hits.first() {
-                (hit.rule.severity.as_str(), hit.rule.id, hit.rule.title, hit.rule.mitre)
+                (
+                    hit.rule.severity.as_str(),
+                    hit.rule.id,
+                    hit.rule.title,
+                    hit.rule.mitre,
+                )
             } else {
-                let s = if pps >= 50_000 || mbps >= 500.0 { "critical" } else { "high" };
-                (s, "ddos.l3_l4.volumetric_flood", vector, "T1498 - Network Denial of Service")
+                let s = if pps >= 50_000 || mbps >= 500.0 {
+                    "critical"
+                } else {
+                    "high"
+                };
+                (
+                    s,
+                    "ddos.l3_l4.volumetric_flood",
+                    vector,
+                    "T1498 - Network Denial of Service",
+                )
             };
-            let src_ip = row.get("source_ip").or_else(|| row.get("src_ip")).and_then(Value::as_str);
-            let origin_hint = row.get("origin_country").or_else(|| row.get("origin_region")).and_then(Value::as_str);
-            let region = row.get("region").and_then(Value::as_str).unwrap_or(default_region);
+            let src_ip = row
+                .get("source_ip")
+                .or_else(|| row.get("src_ip"))
+                .and_then(Value::as_str);
+            let origin_hint = row
+                .get("origin_country")
+                .or_else(|| row.get("origin_region"))
+                .and_then(Value::as_str);
+            let region = row
+                .get("region")
+                .and_then(Value::as_str)
+                .unwrap_or(default_region);
             let resource = row
                 .get("target_resource")
                 .or_else(|| row.get("dst_ip"))
@@ -466,7 +500,10 @@ pub(super) fn detect_airgapped_telemetry(
             counts.clear();
 
             for w in windows.iter().take(64) {
-                let total = w.get("total_requests").and_then(Value::as_f64).unwrap_or(0.0);
+                let total = w
+                    .get("total_requests")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
                 let ratio = total / med.max(1.0);
                 let robust_z = (total - med) / (1.4826 * mad);
                 if total >= 500.0 && (robust_z >= 5.0 || ratio >= 4.0) {
@@ -477,14 +514,24 @@ pub(super) fn detect_airgapped_telemetry(
                         .get("top_source_ip")
                         .or_else(|| w.get("source_ip"))
                         .and_then(Value::as_str);
-                    let origin_hint = w.get("origin_country").or_else(|| w.get("origin_region")).and_then(Value::as_str);
-                    let region = w.get("region").and_then(Value::as_str).unwrap_or(default_region);
+                    let origin_hint = w
+                        .get("origin_country")
+                        .or_else(|| w.get("origin_region"))
+                        .and_then(Value::as_str);
+                    let region = w
+                        .get("region")
+                        .and_then(Value::as_str)
+                        .unwrap_or(default_region);
                     let resource = w
                         .get("target_resource")
                         .and_then(Value::as_str)
                         .unwrap_or("app-gateway-l7");
                     let bucket = w.get("bucket").and_then(Value::as_str).unwrap_or("");
-                    let sev = if total >= 5_000.0 || ratio >= 10.0 { "critical" } else { "high" };
+                    let sev = if total >= 5_000.0 || ratio >= 10.0 {
+                        "critical"
+                    } else {
+                        "high"
+                    };
                     detected.push(build_ingested_event(
                         format!("L7FLOOD-{now_ms}-{seq:03}"),
                         "ddos_volumetric",
@@ -512,37 +559,67 @@ pub(super) fn detect_airgapped_telemetry(
     if let Some(ref waf_rows) = req.waf_http_logs {
         surfaces.insert(String::from("l7_waf_http"), json!("observed"));
         for row in waf_rows.iter().take(64) {
-            let uri = row.get("uri").or_else(|| row.get("request_uri")).and_then(Value::as_str).unwrap_or("");
+            let uri = row
+                .get("uri")
+                .or_else(|| row.get("request_uri"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
             let ua = row.get("user_agent").and_then(Value::as_str).unwrap_or("");
             let action = row.get("action").and_then(Value::as_str).unwrap_or("");
-            let status = row.get("status_code").and_then(Value::as_u64).unwrap_or(200);
+            let status = row
+                .get("status_code")
+                .and_then(Value::as_u64)
+                .unwrap_or(200);
             let combined_text = format!("{uri} {ua} {action} {}", row);
-            let canonical_hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
-                fdai_domain_core::subscription_security_shield::ThreatSurface::L7WafHttp,
-                &combined_text,
-            );
-            let matched: Option<(&str, &str, &str, &str, &str)> = if let Some(hit) = canonical_hits.first() {
-                Some((
-                    hit.rule.category.as_str(),
-                    hit.rule.severity.as_str(),
-                    hit.rule.id,
-                    hit.rule.title,
-                    hit.rule.mitre,
-                ))
-            } else if action.eq_ignore_ascii_case("blocked") || action.eq_ignore_ascii_case("matched") {
-                Some(("exploit", "high", "waf.signature.scanner_or_block", "WAF Rule Match / Active Scanner", "T1595.002 - Vulnerability Scanning"))
-            } else {
-                None
-            };
+            let canonical_hits =
+                fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+                    fdai_domain_core::subscription_security_shield::ThreatSurface::L7WafHttp,
+                    &combined_text,
+                );
+            let matched: Option<(&str, &str, &str, &str, &str)> =
+                if let Some(hit) = canonical_hits.first() {
+                    Some((
+                        hit.rule.category.as_str(),
+                        hit.rule.severity.as_str(),
+                        hit.rule.id,
+                        hit.rule.title,
+                        hit.rule.mitre,
+                    ))
+                } else if action.eq_ignore_ascii_case("blocked")
+                    || action.eq_ignore_ascii_case("matched")
+                {
+                    Some((
+                        "exploit",
+                        "high",
+                        "waf.signature.scanner_or_block",
+                        "WAF Rule Match / Active Scanner",
+                        "T1595.002 - Vulnerability Scanning",
+                    ))
+                } else {
+                    None
+                };
 
             let Some((cat, sev, rule_id, vector, mitre)) = matched else {
                 continue;
             };
             seq += 1;
-            let src_ip = row.get("source_ip").or_else(|| row.get("client_ip")).and_then(Value::as_str);
-            let origin_hint = row.get("origin_country").or_else(|| row.get("origin_region")).and_then(Value::as_str);
-            let region = row.get("region").and_then(Value::as_str).unwrap_or(default_region);
-            let resource = row.get("target_resource").or_else(|| row.get("host")).and_then(Value::as_str).unwrap_or("web-app-gateway");
+            let src_ip = row
+                .get("source_ip")
+                .or_else(|| row.get("client_ip"))
+                .and_then(Value::as_str);
+            let origin_hint = row
+                .get("origin_country")
+                .or_else(|| row.get("origin_region"))
+                .and_then(Value::as_str);
+            let region = row
+                .get("region")
+                .and_then(Value::as_str)
+                .unwrap_or(default_region);
+            let resource = row
+                .get("target_resource")
+                .or_else(|| row.get("host"))
+                .and_then(Value::as_str)
+                .unwrap_or("web-app-gateway");
             let ts = row.get("timestamp").and_then(Value::as_str).unwrap_or("");
             detected.push(build_ingested_event(
                 format!("WAF-{now_ms}-{seq:03}"),
@@ -589,12 +666,21 @@ pub(super) fn detect_airgapped_telemetry(
                 if seq >= 64 {
                     continue;
                 }
-                let op = row.get("operation").or_else(|| row.get("event_type")).and_then(Value::as_str).unwrap_or("");
-                let risk = row.get("risk_level").and_then(Value::as_str).unwrap_or("low").to_ascii_lowercase();
-                let canonical_hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
-                    fdai_domain_core::subscription_security_shield::ThreatSurface::CloudIam,
-                    &format!("{op} {risk} {row}"),
-                );
+                let op = row
+                    .get("operation")
+                    .or_else(|| row.get("event_type"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let risk = row
+                    .get("risk_level")
+                    .and_then(Value::as_str)
+                    .unwrap_or("low")
+                    .to_ascii_lowercase();
+                let canonical_hits =
+                    fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+                        fdai_domain_core::subscription_security_shield::ThreatSurface::CloudIam,
+                        &format!("{op} {risk} {row}"),
+                    );
                 let hay = format!("{} {}", op.to_ascii_lowercase(), risk);
                 let is_threat = !canonical_hits.is_empty()
                     || matches!(risk.as_str(), "high" | "critical")
@@ -618,20 +704,44 @@ pub(super) fn detect_airgapped_telemetry(
                         hit.rule.mitre,
                     )
                 } else {
-                    let s = if risk == "critical" || hay.contains("roleassignment") { "critical" } else { "high" };
+                    let s = if risk == "critical" || hay.contains("roleassignment") {
+                        "critical"
+                    } else {
+                        "high"
+                    };
                     (
                         "phishing",
                         s,
                         "entra.identity.anomalous_access",
-                        if op.is_empty() { "Identity / Token Anomaly" } else { op },
+                        if op.is_empty() {
+                            "Identity / Token Anomaly"
+                        } else {
+                            op
+                        },
                         "T1078 - Valid Accounts / Cloud Identity",
                     )
                 };
-                let actor = row.get("actor").or_else(|| row.get("user_principal_name")).and_then(Value::as_str).unwrap_or("principal");
-                let src_ip = row.get("source_ip").or_else(|| row.get("ip_address")).and_then(Value::as_str);
-                let origin_hint = row.get("origin_country").or_else(|| row.get("origin_region")).and_then(Value::as_str);
-                let region = row.get("region").and_then(Value::as_str).unwrap_or(default_region);
-                let resource = row.get("target_resource").and_then(Value::as_str).unwrap_or("entra-tenant");
+                let actor = row
+                    .get("actor")
+                    .or_else(|| row.get("user_principal_name"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("principal");
+                let src_ip = row
+                    .get("source_ip")
+                    .or_else(|| row.get("ip_address"))
+                    .and_then(Value::as_str);
+                let origin_hint = row
+                    .get("origin_country")
+                    .or_else(|| row.get("origin_region"))
+                    .and_then(Value::as_str);
+                let region = row
+                    .get("region")
+                    .and_then(Value::as_str)
+                    .unwrap_or(default_region);
+                let resource = row
+                    .get("target_resource")
+                    .and_then(Value::as_str)
+                    .unwrap_or("entra-tenant");
                 let ts = row.get("timestamp").and_then(Value::as_str).unwrap_or("");
                 detected.push(build_ingested_event(
                     format!("IAM-{now_ms}-{seq:03}"),
@@ -733,12 +843,21 @@ pub(super) fn detect_airgapped_telemetry(
     if let Some(ref xdr_rows) = req.xdr_alerts {
         surfaces.insert(String::from("defender_xdr"), json!("observed"));
         for row in xdr_rows.iter().take(64) {
-            let name = row.get("alert_name").or_else(|| row.get("title")).and_then(Value::as_str).unwrap_or("Endpoint Threat Alert");
-            let canonical_hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
-                fdai_domain_core::subscription_security_shield::ThreatSurface::EndpointEdrXdr,
-                &row.to_string(),
-            );
-            let sev_raw = row.get("severity").and_then(Value::as_str).unwrap_or("high").to_ascii_lowercase();
+            let name = row
+                .get("alert_name")
+                .or_else(|| row.get("title"))
+                .and_then(Value::as_str)
+                .unwrap_or("Endpoint Threat Alert");
+            let canonical_hits =
+                fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+                    fdai_domain_core::subscription_security_shield::ThreatSurface::EndpointEdrXdr,
+                    &row.to_string(),
+                );
+            let sev_raw = row
+                .get("severity")
+                .and_then(Value::as_str)
+                .unwrap_or("high")
+                .to_ascii_lowercase();
             let (cat, sev, rule_id, vector, mitre) = if let Some(hit) = canonical_hits.first() {
                 (
                     hit.rule.category.as_str(),
@@ -754,14 +873,30 @@ pub(super) fn detect_airgapped_telemetry(
                     "low" => "low",
                     _ => "high",
                 };
-                let m = row.get("mitre").and_then(Value::as_str).unwrap_or("T1486 - Runtime Malware / EDR");
+                let m = row
+                    .get("mitre")
+                    .and_then(Value::as_str)
+                    .unwrap_or("T1486 - Runtime Malware / EDR");
                 ("malware", s, "xdr.runtime.threat_detected", name, m)
             };
             seq += 1;
-            let src_ip = row.get("source_ip").or_else(|| row.get("remote_ip")).and_then(Value::as_str);
-            let origin_hint = row.get("origin_country").or_else(|| row.get("origin_region")).and_then(Value::as_str);
-            let region = row.get("region").and_then(Value::as_str).unwrap_or(default_region);
-            let resource = row.get("target_resource").or_else(|| row.get("host_name")).and_then(Value::as_str).unwrap_or("workload-node");
+            let src_ip = row
+                .get("source_ip")
+                .or_else(|| row.get("remote_ip"))
+                .and_then(Value::as_str);
+            let origin_hint = row
+                .get("origin_country")
+                .or_else(|| row.get("origin_region"))
+                .and_then(Value::as_str);
+            let region = row
+                .get("region")
+                .and_then(Value::as_str)
+                .unwrap_or(default_region);
+            let resource = row
+                .get("target_resource")
+                .or_else(|| row.get("host_name"))
+                .and_then(Value::as_str)
+                .unwrap_or("workload-node");
             let ts = row.get("timestamp").and_then(Value::as_str).unwrap_or("");
             detected.push(build_ingested_event(
                 format!("XDR-{now_ms}-{seq:03}"),
@@ -794,10 +929,24 @@ pub(super) fn detect_airgapped_telemetry(
                 continue;
             };
             seq += 1;
-            let src_ip = row.get("source_ip").or_else(|| row.get("sourceIPs")).and_then(Value::as_str);
-            let origin_hint = row.get("origin_country").or_else(|| row.get("origin_region")).and_then(Value::as_str);
-            let region = row.get("region").and_then(Value::as_str).unwrap_or(default_region);
-            let resource = row.get("target_resource").or_else(|| row.get("resource")).or_else(|| row.get("pod")).and_then(Value::as_str).unwrap_or("k8s-cluster");
+            let src_ip = row
+                .get("source_ip")
+                .or_else(|| row.get("sourceIPs"))
+                .and_then(Value::as_str);
+            let origin_hint = row
+                .get("origin_country")
+                .or_else(|| row.get("origin_region"))
+                .and_then(Value::as_str);
+            let region = row
+                .get("region")
+                .and_then(Value::as_str)
+                .unwrap_or(default_region);
+            let resource = row
+                .get("target_resource")
+                .or_else(|| row.get("resource"))
+                .or_else(|| row.get("pod"))
+                .and_then(Value::as_str)
+                .unwrap_or("k8s-cluster");
             let ts = row.get("timestamp").and_then(Value::as_str).unwrap_or("");
             detected.push(build_ingested_event(
                 format!("K8S-{now_ms}-{seq:03}"),
@@ -806,7 +955,10 @@ pub(super) fn detect_airgapped_telemetry(
                 hit.rule.severity.as_str(),
                 hit.rule.id,
                 hit.rule.title,
-                format!("K8s/Supply-Chain rule {} ({}) on {resource}", hit.rule.id, hit.rule.standard_ref),
+                format!(
+                    "K8s/Supply-Chain rule {} ({}) on {resource}",
+                    hit.rule.id, hit.rule.standard_ref
+                ),
                 hit.rule.mitre,
                 src_ip,
                 origin_hint,
@@ -831,9 +983,20 @@ pub(super) fn detect_airgapped_telemetry(
             };
             seq += 1;
             let src_ip = row.get("source_ip").and_then(Value::as_str);
-            let origin_hint = row.get("origin_country").or_else(|| row.get("origin_region")).and_then(Value::as_str);
-            let region = row.get("region").and_then(Value::as_str).unwrap_or(default_region);
-            let resource = row.get("target_resource").or_else(|| row.get("tool_name")).or_else(|| row.get("model")).and_then(Value::as_str).unwrap_or("ai-gateway");
+            let origin_hint = row
+                .get("origin_country")
+                .or_else(|| row.get("origin_region"))
+                .and_then(Value::as_str);
+            let region = row
+                .get("region")
+                .and_then(Value::as_str)
+                .unwrap_or(default_region);
+            let resource = row
+                .get("target_resource")
+                .or_else(|| row.get("tool_name"))
+                .or_else(|| row.get("model"))
+                .and_then(Value::as_str)
+                .unwrap_or("ai-gateway");
             let ts = row.get("timestamp").and_then(Value::as_str).unwrap_or("");
             detected.push(build_ingested_event(
                 format!("AI-{now_ms}-{seq:03}"),
@@ -842,7 +1005,10 @@ pub(super) fn detect_airgapped_telemetry(
                 hit.rule.severity.as_str(),
                 hit.rule.id,
                 hit.rule.title,
-                format!("AI/LLM/MCP rule {} ({}) on {resource}", hit.rule.id, hit.rule.standard_ref),
+                format!(
+                    "AI/LLM/MCP rule {} ({}) on {resource}",
+                    hit.rule.id, hit.rule.standard_ref
+                ),
                 hit.rule.mitre,
                 src_ip,
                 origin_hint,
@@ -1109,11 +1275,18 @@ mod tests {
             ..ThreatMapIngestRequest::default()
         };
         let (events, surfaces) = detect_airgapped_telemetry(&req, 1_760_000_000_000);
-        assert_eq!(surfaces.get("entra_identity").and_then(Value::as_str), Some("observed"));
+        assert_eq!(
+            surfaces.get("entra_identity").and_then(Value::as_str),
+            Some("observed")
+        );
         assert!(
-            events.iter().any(|e| e["rule_id"] == "entra.identity.password_spray"),
+            events
+                .iter()
+                .any(|e| e["rule_id"] == "entra.identity.password_spray"),
             "expected password_spray event, got {events:?}"
         );
-        assert!(!events.iter().any(|e| e["detail"].as_str().unwrap_or("").contains("50155")));
+        assert!(!events
+            .iter()
+            .any(|e| e["detail"].as_str().unwrap_or("").contains("50155")));
     }
 }

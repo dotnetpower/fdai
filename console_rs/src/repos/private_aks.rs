@@ -62,7 +62,10 @@ const fn default_true() -> bool {
 fn write_restricted_file(path: &Path, contents: &[u8]) -> Result<(), String> {
     if let Ok(meta) = fs::symlink_metadata(path) {
         if meta.file_type().is_symlink() {
-            return Err(format!("refusing to write symlink path: {}", path.display()));
+            return Err(format!(
+                "refusing to write symlink path: {}",
+                path.display()
+            ));
         }
     }
     let mut opts = OpenOptions::new();
@@ -196,7 +199,8 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
     let pools_sql = "SELECT id, properties::text FROM ontology_resource \
                      WHERE properties->>'type' = 'kubernetes-node-pool' \
                      ORDER BY id LIMIT 128";
-    let acr_sql = "SELECT id, properties->>'name', properties->'properties'->'properties'->>'loginServer' \
+    let acr_sql =
+        "SELECT id, properties->>'name', properties->'properties'->'properties'->>'loginServer' \
                    FROM ontology_resource \
                    WHERE properties->>'type' = 'container-registry' \
                    ORDER BY id LIMIT 32";
@@ -302,25 +306,41 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
         let parsed = parse_json(&cell_str(row, 1));
         let cluster_name = {
             let n = s_ptr(&parsed, "/name");
-            if n.is_empty() { "aks-private" } else { n }
+            if n.is_empty() {
+                "aks-private"
+            } else {
+                n
+            }
         };
         let cluster_ref = sanitize_cluster_ref(cluster_name);
         let rg = {
             let r = s_ptr(&parsed, "/properties/resourceGroup");
-            if r.is_empty() { "rg-unknown" } else { r }
+            if r.is_empty() {
+                "rg-unknown"
+            } else {
+                r
+            }
         };
         let location = {
             let l = s_ptr(&parsed, "/location");
             if l.is_empty() {
                 let r = s_ptr(&parsed, "/properties/region");
-                if r.is_empty() { "westus3" } else { r }
+                if r.is_empty() {
+                    "westus3"
+                } else {
+                    r
+                }
             } else {
                 l
             }
         };
         let power_state = {
             let s = s_ptr(&parsed, "/properties/state");
-            if s.is_empty() { "Unknown" } else { s }
+            if s.is_empty() {
+                "Unknown"
+            } else {
+                s
+            }
         };
         let target_sub = {
             let s = s_ptr(&parsed, "/properties/subscriptionId");
@@ -350,7 +370,10 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
             SubscriptionBoundary::CrossSubscriptionSameTenant
         };
 
-        let pools = pools_by_cluster.get(&cluster_id).cloned().unwrap_or_default();
+        let pools = pools_by_cluster
+            .get(&cluster_id)
+            .cloned()
+            .unwrap_or_default();
         let mut has_user_node_pool = false;
         let mut user_scaled_to_zero = false;
         let mut system_tainted = false;
@@ -372,10 +395,8 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
             if p.pointer("/properties/properties/nodeTaints")
                 .and_then(Value::as_array)
                 .is_some_and(|arr| {
-                    arr.iter().any(|t| {
-                        t.as_str()
-                            .is_some_and(|s| s.contains("CriticalAddonsOnly"))
-                    })
+                    arr.iter()
+                        .any(|t| t.as_str().is_some_and(|s| s.contains("CriticalAddonsOnly")))
                 })
             {
                 system_tainted = true;
@@ -390,11 +411,21 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
         }
 
         let cni = {
-            let dp = s_ptr(&parsed, "/properties/properties/networkProfile/networkDataPlane");
-            if dp.is_empty() { "cilium" } else { dp }
+            let dp = s_ptr(
+                &parsed,
+                "/properties/properties/networkProfile/networkDataPlane",
+            );
+            if dp.is_empty() {
+                "cilium"
+            } else {
+                dp
+            }
         };
         let oidc_issuer = {
-            let u = s_ptr(&parsed, "/properties/properties/oidcIssuerProfile/issuerURL");
+            let u = s_ptr(
+                &parsed,
+                "/properties/properties/oidcIssuerProfile/issuerURL",
+            );
             if u.starts_with("https://") {
                 Some(u.to_string())
             } else {
@@ -559,10 +590,7 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
 
 /// Fetch all active and recent background operations jobs for the global topbar monitor.
 /// Live in-memory executor state overrides persisted PostgreSQL `state_kv` rows per `cluster_ref`.
-pub async fn fetch_active_operations_jobs(
-    db: &DbHandle,
-    jobs: &PrivateAksJobRegistry,
-) -> Value {
+pub async fn fetch_active_operations_jobs(db: &DbHandle, jobs: &PrivateAksJobRegistry) -> Value {
     let mut by_ref: BTreeMap<String, Value> = BTreeMap::new();
 
     let kv_sql = "SELECT key, value::text FROM state_kv \
@@ -700,9 +728,7 @@ pub async fn configure_and_submit_private_aks_hil(
             .unwrap_or("")
             .trim();
         let reason_len = reason.chars().count();
-        if !(5..=500).contains(&reason_len)
-            || reason.chars().any(|c| c.is_control() && c != ' ')
-        {
+        if !(5..=500).contains(&reason_len) || reason.chars().any(|c| c.is_control() && c != ' ') {
             return Err(String::from(
                 "관리자 즉시 승인 사유를 제어문자 없이 5자 이상 500자 이하로 입력해 주세요.",
             ));

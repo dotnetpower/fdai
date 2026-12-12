@@ -3,130 +3,165 @@
 #[allow(unused_imports)]
 use super::*;
 
-
-pub(super) async fn api_settings_diagnostics(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let Ok(_permit) = diagnostic_semaphore().try_acquire() else {
-        return settings_json_response(
-            StatusCode::SERVICE_UNAVAILABLE,
-            json!({
-                "error": "diagnostics_probe_busy",
-                "message": "Too many concurrent diagnostic probes; retry shortly"
-            }),
-        );
-    };
-
-    let auth = extract_auth(&headers);
-    let op_url = state.operator_url.clone();
-
-    let (s8010, s8011, s8012, s8013, s8014, s8016, ds_up) = tokio::join!(
-        probe_service_healthz("fdai-operator-service", 8010, &op_url),
-        probe_service_healthz("fdai-document-ingestion-api", 8011, "http://127.0.0.1:8011"),
-        probe_service_healthz(
-            "fdai-document-processing-worker",
-            8012,
-            "http://127.0.0.1:8012"
-        ),
-        probe_service_healthz("fdai-isolated-executor", 8013, "http://127.0.0.1:8013"),
-        probe_service_healthz("fdai-core-control-plane", 8014, "http://127.0.0.1:8014"),
-        probe_service_healthz(
-            "fdai-system-knowledge-service",
-            8016,
-            "http://127.0.0.1:8016"
-        ),
-        state.upstream.get_json("/system/data-sources", auth),
-    );
-
-    let services = vec![s8010, s8011, s8012, s8013, s8014, s8016];
-    let healthy_count = services
-        .iter()
-        .filter(|s| s.get("status").and_then(Value::as_str) == Some("healthy"))
-        .count();
-    let measured_count = services
-        .iter()
-        .filter(|s| s.get("measurement_state").and_then(Value::as_str) == Some("measured"))
-        .count();
-
-    let db_infra = if !(ds_up.reachable && ds_up.status == 200) && state.db.is_configured() {
-        repos::settings::fetch_settings_diagnostics_db(&state.db).await
-    } else {
-        None
-    };
-
-    let db_measured = db_infra.is_some();
-    let infra = if ds_up.reachable && ds_up.status == 200 {
-        json!({
-            "measurement_status": "measured",
-            "measurement_state": "measured",
-            "data_sources": ds_up.payload.unwrap_or(Value::Null),
-            "optional_runtime_profile": {
-                "measurement_status": "not-measured",
-                "measurement_state": "not-measured",
-                "reason": "on_demand_only_never_fabricated_as_zero"
-            }
-        })
-    } else if let Some(pg_infra) = db_infra {
-        pg_infra
-    } else {
-        json!({
-            "measurement_status": "not-measured",
-            "measurement_state": "not-measured",
-            "components": [
-                { "id": "postgres", "name": "PostgreSQL (:5432)", "measurement_status": "not-measured", "measurement_state": "not-measured" },
-                { "id": "event-bus", "name": "Event Bus", "measurement_status": "not-measured", "measurement_state": "not-measured" },
-                { "id": "ontology-cache", "name": "Ontology Cache", "measurement_status": "not-measured", "measurement_state": "not-measured" },
-                { "id": "identity-keyvault", "name": "Key Vault", "measurement_status": "not-measured", "measurement_state": "not-measured" }
-            ],
-            "optional_runtime_profile": {
-                "measurement_status": "not-measured",
-                "measurement_state": "not-measured",
-                "reason": "on_demand_only_never_fabricated_as_zero"
-            }
-        })
-    };
-
-    let overall_state = if measured_count > 0 || db_measured {
-        "measured"
-    } else {
-        "not-measured"
-    };
-    let source = if db_measured && measured_count == 0 {
-        "postgres-direct"
-    } else {
-        "console-v4-rust-probe"
-    };
-
-    let redacted_summary = json!({
-        "engine": "pure-rust-axum",
-        "python_processes": 0,
-        "services_total": services.len(),
-        "services_measured": measured_count,
-        "services_healthy": healthy_count,
-        "infra_state": infra.get("measurement_state").cloned().unwrap_or(json!("not-measured")),
-        "redacted": true,
-        "secrets_included": false,
-        "dsn_included": false
+pub(super) async fn api_settings_diagnostics(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    static DIAG_CACHE: std::sync::OnceLock<
+        crate::perf_http::SingleflightTtlCache<String, Value>,
+    > = std::sync::OnceLock::new();
+    let cache = DIAG_CACHE.get_or_init(|| {
+        crate::perf_http::SingleflightTtlCache::new(std::time::Duration::from_secs(10), 8)
     });
+    let auth_owned = extract_auth(&headers).map(str::to_string);
+    let cache_key = format!(
+        "{}::{}::{}",
+        state.db.cache_scope_key(),
+        state.operator_url,
+        auth_owned.is_some()
+    );
+    let state_clone = state.clone();
+    let payload = match cache
+        .get_or_try_load(cache_key, false, || async move {
+            let Ok(_permit) = diagnostic_semaphore().try_acquire() else {
+                return Err(json!({
+                    "__busy": true,
+                    "error": "diagnostics_probe_busy",
+                    "message": "Too many concurrent diagnostic probes; retry shortly"
+                }));
+            };
+            let op_url = state_clone.operator_url.clone();
+            let auth_ref = auth_owned.as_deref();
+            let (s8010, s8011, s8012, s8013, s8014, s8016, ds_up) = tokio::join!(
+                probe_service_healthz("fdai-operator-service", 8010, &op_url),
+                probe_service_healthz("fdai-document-ingestion-api", 8011, "http://127.0.0.1:8011"),
+                probe_service_healthz(
+                    "fdai-document-processing-worker",
+                    8012,
+                    "http://127.0.0.1:8012"
+                ),
+                probe_service_healthz("fdai-isolated-executor", 8013, "http://127.0.0.1:8013"),
+                probe_service_healthz("fdai-core-control-plane", 8014, "http://127.0.0.1:8014"),
+                probe_service_healthz(
+                    "fdai-system-knowledge-service",
+                    8016,
+                    "http://127.0.0.1:8016"
+                ),
+                state_clone.upstream.get_json("/system/data-sources", auth_ref),
+            );
 
-    settings_json_response(
-        StatusCode::OK,
-        json!({
-            "source": source,
-            "domain": "settings",
-            "panel": "settings-diagnostics",
-            "read_only": true,
-            "editable_switches": 0,
-            "dirty_bar": false,
-            "python_processes": 0,
-            "measurement_status": overall_state,
-            "measurement_state": overall_state,
-            "services_total": services.len(),
-            "services_measured": measured_count,
-            "services_healthy": healthy_count,
-            "services": services,
-            "infrastructure": infra,
-            "redacted_support_summary": redacted_summary
-        }),
-    )
+            let services = vec![s8010, s8011, s8012, s8013, s8014, s8016];
+            let healthy_count = services
+                .iter()
+                .filter(|s| s.get("status").and_then(Value::as_str) == Some("healthy"))
+                .count();
+            let measured_count = services
+                .iter()
+                .filter(|s| s.get("measurement_state").and_then(Value::as_str) == Some("measured"))
+                .count();
+
+            let db_infra =
+                if !(ds_up.reachable && ds_up.status == 200) && state_clone.db.is_configured() {
+                    repos::settings::fetch_settings_diagnostics_db(&state_clone.db).await
+                } else {
+                    None
+                };
+
+            let db_measured = db_infra.is_some();
+            let infra = if ds_up.reachable && ds_up.status == 200 {
+                json!({
+                    "measurement_status": "measured",
+                    "measurement_state": "measured",
+                    "data_sources": ds_up.payload.unwrap_or(Value::Null),
+                    "optional_runtime_profile": {
+                        "measurement_status": "not-measured",
+                        "measurement_state": "not-measured",
+                        "reason": "on_demand_only_never_fabricated_as_zero"
+                    }
+                })
+            } else if let Some(pg_infra) = db_infra {
+                pg_infra
+            } else {
+                json!({
+                    "measurement_status": "not-measured",
+                    "measurement_state": "not-measured",
+                    "components": [
+                        { "id": "postgres", "name": "PostgreSQL (:5432)", "measurement_status": "not-measured", "measurement_state": "not-measured" },
+                        { "id": "event-bus", "name": "Event Bus", "measurement_status": "not-measured", "measurement_state": "not-measured" },
+                        { "id": "ontology-cache", "name": "Ontology Cache", "measurement_status": "not-measured", "measurement_state": "not-measured" },
+                        { "id": "identity-keyvault", "name": "Key Vault", "measurement_status": "not-measured", "measurement_state": "not-measured" }
+                    ],
+                    "optional_runtime_profile": {
+                        "measurement_status": "not-measured",
+                        "measurement_state": "not-measured",
+                        "reason": "on_demand_only_never_fabricated_as_zero"
+                    }
+                })
+            };
+
+            let overall_state = if measured_count > 0 || db_measured {
+                "measured"
+            } else {
+                "not-measured"
+            };
+            let source = if db_measured && measured_count == 0 {
+                "postgres-direct"
+            } else {
+                "console-v4-rust-probe"
+            };
+
+            let redacted_summary = json!({
+                "engine": "pure-rust-axum",
+                "python_processes": 0,
+                "services_total": services.len(),
+                "services_measured": measured_count,
+                "services_healthy": healthy_count,
+                "infra_state": infra.get("measurement_state").cloned().unwrap_or(json!("not-measured")),
+                "redacted": true,
+                "secrets_included": false,
+                "dsn_included": false
+            });
+
+            let body = json!({
+                "source": source,
+                "domain": "settings",
+                "panel": "settings-diagnostics",
+                "read_only": true,
+                "editable_switches": 0,
+                "dirty_bar": false,
+                "python_processes": 0,
+                "measurement_status": overall_state,
+                "measurement_state": overall_state,
+                "services_total": services.len(),
+                "services_measured": measured_count,
+                "services_healthy": healthy_count,
+                "services": services,
+                "infrastructure": infra,
+                "redacted_support_summary": redacted_summary
+            });
+            if overall_state == "measured" {
+                Ok(body)
+            } else {
+                Err(body)
+            }
+        })
+        .await
+    {
+        Ok(v) => v,
+        Err(v) => {
+            if v.get("__busy").and_then(Value::as_bool) == Some(true) {
+                return settings_json_response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    json!({
+                        "error": "diagnostics_probe_busy",
+                        "message": "Too many concurrent diagnostic probes; retry shortly"
+                    }),
+                );
+            }
+            v
+        }
+    };
+    settings_json_response(StatusCode::OK, payload)
 }
 
 #[derive(Debug, Deserialize)]
@@ -187,7 +222,10 @@ pub(super) async fn api_settings_memory(
                         .and_then(Value::as_str)
                         .is_some_and(|s| s.eq_ignore_ascii_case(scope_filter));
                 let text_ok = search_lower.is_empty()
-                    || item.to_string().to_ascii_lowercase().contains(&search_lower);
+                    || item
+                        .to_string()
+                        .to_ascii_lowercase()
+                        .contains(&search_lower);
                 scope_ok && text_ok
             })
             .collect();
@@ -205,7 +243,8 @@ pub(super) async fn api_settings_memory(
                             db_enriched = true;
                         }
                     }
-                } else if let Some(actions) = db_data.get("recent_actions").and_then(Value::as_array)
+                } else if let Some(actions) =
+                    db_data.get("recent_actions").and_then(Value::as_array)
                 {
                     let mut deleted_ids: std::collections::HashSet<String> =
                         std::collections::HashSet::new();
@@ -300,18 +339,30 @@ pub(super) async fn api_settings_memory(
         });
         if let Some(db_data) = extra_db {
             if let Some(obj) = resp.as_object_mut() {
-                obj.insert("db_writes_allowed".to_string(), json!(state.db.settings_mutations_allowed()));
+                obj.insert(
+                    "db_writes_allowed".to_string(),
+                    json!(state.db.settings_mutations_allowed()),
+                );
                 obj.insert(
                     "retention_policies".to_string(),
-                    db_data.get("retention_policies").cloned().unwrap_or_else(|| json!([])),
+                    db_data
+                        .get("retention_policies")
+                        .cloned()
+                        .unwrap_or_else(|| json!([])),
                 );
                 obj.insert(
                     "retention_policy_count".to_string(),
-                    db_data.get("retention_policy_count").cloned().unwrap_or(json!(0)),
+                    db_data
+                        .get("retention_policy_count")
+                        .cloned()
+                        .unwrap_or(json!(0)),
                 );
                 obj.insert(
                     "compactions".to_string(),
-                    db_data.get("compactions").cloned().unwrap_or_else(|| json!([])),
+                    db_data
+                        .get("compactions")
+                        .cloned()
+                        .unwrap_or_else(|| json!([])),
                 );
                 obj.insert(
                     "observed_ontology_scopes".to_string(),
@@ -329,7 +380,10 @@ pub(super) async fn api_settings_memory(
                 );
                 obj.insert(
                     "ontology_resources_count".to_string(),
-                    db_data.get("ontology_resources_count").cloned().unwrap_or(json!(0)),
+                    db_data
+                        .get("ontology_resources_count")
+                        .cloned()
+                        .unwrap_or(json!(0)),
                 );
                 obj.insert("data".to_string(), db_data);
             }

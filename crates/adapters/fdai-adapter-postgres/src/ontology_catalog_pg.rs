@@ -67,7 +67,10 @@ fn is_valid_sha256_digest(s: &str) -> bool {
 }
 
 pub fn build_upsert_object_type_sql(row: &OntologyObjectTypeRow) -> Result<String, &'static str> {
-    if row.name.trim().is_empty() || row.version.trim().is_empty() || row.key_field.trim().is_empty() {
+    if row.name.trim().is_empty()
+        || row.version.trim().is_empty()
+        || row.key_field.trim().is_empty()
+    {
         return Err("object_type name, version, and key_field must be non-empty");
     }
     let name_q = pg_quote_literal(row.name.trim());
@@ -110,7 +113,12 @@ pub fn build_upsert_link_type_sql(row: &OntologyLinkTypeRow) -> Result<String, &
     let to_q = pg_quote_literal(row.to_type.trim());
     let card_q = pg_quote_literal(row.cardinality.trim());
     let desc_q = pg_quote_literal(row.description.trim());
-    let ord_sql = match row.order_by_property.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let ord_sql = match row
+        .order_by_property
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(prop) => pg_quote_literal(prop),
         None => String::from("NULL"),
     };
@@ -160,7 +168,9 @@ pub fn build_upsert_graph_projection_kv_sql(projection_json: &str) -> Result<Str
     ))
 }
 
-pub fn build_prune_unreferenced_link_type_sql(link_type_name: &str) -> Result<String, &'static str> {
+pub fn build_prune_unreferenced_link_type_sql(
+    link_type_name: &str,
+) -> Result<String, &'static str> {
     let trimmed = link_type_name.trim();
     if trimmed.is_empty()
         || !trimmed

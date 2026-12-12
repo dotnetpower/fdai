@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub async fn fetch_ontology_instances_states(db: &DbHandle) -> Value {
     let by_type_sql = "SELECT object_type, count(*) \
                        FROM ontology_resource \
@@ -100,21 +99,50 @@ pub(super) fn expand_ontology_search_terms(raw: &str) -> Vec<String> {
         ("쿠버네티스", &["kubernetes", "aks", "managedclusters"]),
         ("가상 머신", &["virtualmachine", "virtual-machine", "vm"]),
         ("가상머신", &["virtualmachine", "virtual-machine", "vm"]),
-        ("게이트웨이", &["gateway", "apim", "apimanagement", "natgateway"]),
+        (
+            "게이트웨이",
+            &["gateway", "apim", "apimanagement", "natgateway"],
+        ),
         ("키 볼트", &["keyvault", "key-vault", "vault"]),
         ("키볼트", &["keyvault", "key-vault", "vault"]),
         ("스토리지", &["storage", "object-storage", "blob"]),
         ("서브넷", &["subnet"]),
-        ("네트워크", &["vnet", "virtualnetwork", "network", "interface", "nic"]),
-        ("보안 그룹", &["nsg", "networksecuritygroup", "security-group"]),
-        ("보안그룹", &["nsg", "networksecuritygroup", "security-group"]),
-        ("컨테이너", &["container", "containerapp", "registry", "acr"]),
-        ("데이터베이스", &["postgres", "sql", "cosmos", "mysql", "database"]),
+        (
+            "네트워크",
+            &["vnet", "virtualnetwork", "network", "interface", "nic"],
+        ),
+        (
+            "보안 그룹",
+            &["nsg", "networksecuritygroup", "security-group"],
+        ),
+        (
+            "보안그룹",
+            &["nsg", "networksecuritygroup", "security-group"],
+        ),
+        (
+            "컨테이너",
+            &["container", "containerapp", "registry", "acr"],
+        ),
+        (
+            "데이터베이스",
+            &["postgres", "sql", "cosmos", "mysql", "database"],
+        ),
         ("리소스 그룹", &["resource-group", "resourcegroup"]),
         ("리소스그룹", &["resource-group", "resourcegroup"]),
         ("구독", &["subscription", "scope-"]),
-        ("권한", &["roleassignment", "role-assignment", "authorization", "identity"]),
-        ("역할", &["roleassignment", "role-assignment", "authorization"]),
+        (
+            "권한",
+            &[
+                "roleassignment",
+                "role-assignment",
+                "authorization",
+                "identity",
+            ],
+        ),
+        (
+            "역할",
+            &["roleassignment", "role-assignment", "authorization"],
+        ),
     ];
     for (ko, ens) in KO_ALIASES {
         if low.contains(ko) {
@@ -182,7 +210,13 @@ pub async fn fetch_ontology_instances(
     };
     let order_sql = if let Some(q) = rank_q {
         let q_exact = pg_quote_literal(&q.to_lowercase());
-        let q_prefix = pg_quote_literal(&format!("{}%", q.to_lowercase().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")));
+        let q_prefix = pg_quote_literal(&format!(
+            "{}%",
+            q.to_lowercase()
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_")
+        ));
         let pat_primary = quote_like_contains(q);
         format!(
             "ORDER BY \
@@ -216,7 +250,9 @@ pub async fn fetch_ontology_instances(
              COALESCE(properties->>'name', id) ASC"
         )
     } else {
-        String::from("ORDER BY CASE WHEN object_type = 'Resource' THEN 0 ELSE 1 END, updated_at DESC")
+        String::from(
+            "ORDER BY CASE WHEN object_type = 'Resource' THEN 0 ELSE 1 END, updated_at DESC",
+        )
     };
     let count_sql = format!("SELECT count(*) FROM ontology_resource {where_sql}");
     let total_all_sql = "SELECT count(*) FROM ontology_resource";
@@ -346,7 +382,12 @@ pub(super) fn extract_key_ontology_properties(props: &Value, rt: &str) -> Vec<Va
     let find_str = |keys: &[&str]| -> Option<String> {
         for &k in keys {
             for container in [Some(props), inner1, inner2].into_iter().flatten() {
-                if let Some(s) = container.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                if let Some(s) = container
+                    .get(k)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
                     return Some(s.to_string());
                 }
             }
@@ -369,19 +410,36 @@ pub(super) fn extract_key_ontology_properties(props: &Value, rt: &str) -> Vec<Va
         .flatten()
         .find_map(|c| c.get("sku"))
         .and_then(|s| {
-            let name = s.get("name").and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
-            let tier = s.get("tier").and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
+            let name = s
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|v| !v.is_empty());
+            let tier = s
+                .get("tier")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|v| !v.is_empty());
             match (name, tier) {
                 (Some(n), Some(t)) if !n.eq_ignore_ascii_case(t) => Some(format!("{n} / {t}")),
                 (Some(n), _) => Some(n.to_string()),
                 (None, Some(t)) => Some(t.to_string()),
-                (None, None) => s.as_str().map(str::trim).filter(|v| !v.is_empty()).map(String::from),
+                (None, None) => s
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .map(String::from),
             }
         });
     if let Some(sku) = sku_val {
         push_kv(&mut out, "SKU / 티어", "SKU / Tier", sku, "neutral");
     }
-    if let Some(kver) = find_str(&["currentKubernetesVersion", "kubernetesVersion", "kubernetes_version", "version"]) {
+    if let Some(kver) = find_str(&[
+        "currentKubernetesVersion",
+        "kubernetesVersion",
+        "kubernetes_version",
+        "version",
+    ]) {
         push_kv(&mut out, "런타임 버전", "Runtime Version", kver, "live");
     }
     let priv_cl = find_bool(&["private_cluster_enabled", "enablePrivateCluster"]).or_else(|| {
@@ -394,52 +452,125 @@ pub(super) fn extract_key_ontology_properties(props: &Value, rt: &str) -> Vec<Va
             &mut out,
             "프라이빗 클러스터",
             "Private Cluster",
-            if priv_cl { "활성 (Private)" } else { "비활성 (공용 API)" }.to_string(),
+            if priv_cl {
+                "활성 (Private)"
+            } else {
+                "비활성 (공용 API)"
+            }
+            .to_string(),
             if priv_cl { "live" } else { "sec" },
         );
     }
-    if let Some(pub_acc) = find_bool(&["public_network_access_enabled", "public_access", "allowBlobPublicAccess"]) {
+    if let Some(pub_acc) = find_bool(&[
+        "public_network_access_enabled",
+        "public_access",
+        "allowBlobPublicAccess",
+    ]) {
         push_kv(
             &mut out,
             "공용 네트워크 접근",
             "Public Network Access",
-            if pub_acc { "허용 (주의)" } else { "차단 (안전)" }.to_string(),
+            if pub_acc {
+                "허용 (주의)"
+            } else {
+                "차단 (안전)"
+            }
+            .to_string(),
             if pub_acc { "sec" } else { "live" },
         );
-    } else if let Some(pna) = find_str(&["publicNetworkAccess", "publicNetworkAccessForIngestion"]) {
+    } else if let Some(pna) = find_str(&["publicNetworkAccess", "publicNetworkAccessForIngestion"])
+    {
         let is_dis = pna.eq_ignore_ascii_case("disabled");
-        push_kv(&mut out, "공용 네트워크 접근", "Public Network Access", pna, if is_dis { "live" } else { "sec" });
+        push_kv(
+            &mut out,
+            "공용 네트워크 접근",
+            "Public Network Access",
+            pna,
+            if is_dis { "live" } else { "sec" },
+        );
     }
     if let Some(rbac) = find_bool(&["azure_rbac_enabled", "enableRBAC"]) {
-        push_kv(&mut out, "Azure RBAC", "Azure RBAC", if rbac { "활성" } else { "비활성" }.to_string(), if rbac { "live" } else { "sre" });
+        push_kv(
+            &mut out,
+            "Azure RBAC",
+            "Azure RBAC",
+            if rbac { "활성" } else { "비활성" }.to_string(),
+            if rbac { "live" } else { "sre" },
+        );
     }
     if let Some(ident) = find_str(&["identity_type"]) {
         push_kv(&mut out, "관리 ID 유형", "Identity Type", ident, "neutral");
     }
     if let Some(tls) = find_str(&["min_tls_version", "minimumTlsVersion"]) {
-        let ok = tls.contains("1_2") || tls.contains("1.2") || tls.contains("1_3") || tls.contains("1.3");
-        push_kv(&mut out, "최소 TLS 버전", "Min TLS Version", tls, if ok { "live" } else { "sec" });
+        let ok = tls.contains("1_2")
+            || tls.contains("1.2")
+            || tls.contains("1_3")
+            || tls.contains("1.3");
+        push_kv(
+            &mut out,
+            "최소 TLS 버전",
+            "Min TLS Version",
+            tls,
+            if ok { "live" } else { "sec" },
+        );
     }
     let np = find_str(&["network_policy", "networkPolicy", "networkPlugin"]).or_else(|| {
         inner2
-            .and_then(|p| p.pointer("/networkProfile/networkPlugin").or_else(|| p.pointer("/networkProfile/networkPolicy")))
+            .and_then(|p| {
+                p.pointer("/networkProfile/networkPlugin")
+                    .or_else(|| p.pointer("/networkProfile/networkPolicy"))
+            })
             .and_then(Value::as_str)
             .map(String::from)
     });
     if let Some(np) = np {
         push_kv(&mut out, "네트워크 정책", "Network Policy", np, "neutral");
     }
-    if let Some(zones) = [Some(props), inner1, inner2].into_iter().flatten().find_map(|c| c.get("zones").and_then(Value::as_array)) {
+    if let Some(zones) = [Some(props), inner1, inner2]
+        .into_iter()
+        .flatten()
+        .find_map(|c| c.get("zones").and_then(Value::as_array))
+    {
         if !zones.is_empty() {
-            push_kv(&mut out, "가용 영역 (AZ)", "Availability Zones", format!("{}개 영역", zones.len()), if zones.len() >= 2 { "live" } else { "sre" });
+            push_kv(
+                &mut out,
+                "가용 영역 (AZ)",
+                "Availability Zones",
+                format!("{}개 영역", zones.len()),
+                if zones.len() >= 2 { "live" } else { "sre" },
+            );
         }
     }
-    if let Some(tags) = [Some(props), inner1, inner2].into_iter().flatten().find_map(|c| c.get("tags").and_then(Value::as_object)) {
-        if let Some(owner) = tags.get("owner").or_else(|| tags.get("Owner")).and_then(Value::as_str) {
-            push_kv(&mut out, "소유자 태그", "Owner Tag", owner.to_string(), "neutral");
+    if let Some(tags) = [Some(props), inner1, inner2]
+        .into_iter()
+        .flatten()
+        .find_map(|c| c.get("tags").and_then(Value::as_object))
+    {
+        if let Some(owner) = tags
+            .get("owner")
+            .or_else(|| tags.get("Owner"))
+            .and_then(Value::as_str)
+        {
+            push_kv(
+                &mut out,
+                "소유자 태그",
+                "Owner Tag",
+                owner.to_string(),
+                "neutral",
+            );
         }
-        if let Some(env) = tags.get("environment").or_else(|| tags.get("env")).and_then(Value::as_str) {
-            push_kv(&mut out, "환경 태그", "Environment", env.to_string(), "neutral");
+        if let Some(env) = tags
+            .get("environment")
+            .or_else(|| tags.get("env"))
+            .and_then(Value::as_str)
+        {
+            push_kv(
+                &mut out,
+                "환경 태그",
+                "Environment",
+                env.to_string(),
+                "neutral",
+            );
         }
     }
     if out.is_empty() {
@@ -448,13 +579,23 @@ pub(super) fn extract_key_ontology_properties(props: &Value, rt: &str) -> Vec<Va
             push_kv(&mut out, "리전", "Location", loc, "neutral");
         }
         if !low.is_empty() {
-            push_kv(&mut out, "원본 타입", "Provider Type", rt.to_string(), "neutral");
+            push_kv(
+                &mut out,
+                "원본 타입",
+                "Provider Type",
+                rt.to_string(),
+                "neutral",
+            );
         }
     }
     out
 }
 
-pub(super) fn extract_recorded_state_3axis(props: &Value, updated_at_secs: u64, source_identity: &str) -> Value {
+pub(super) fn extract_recorded_state_3axis(
+    props: &Value,
+    updated_at_secs: u64,
+    source_identity: &str,
+) -> Value {
     let inner1 = props.get("properties");
     let inner2 = inner1.and_then(|p| p.get("properties"));
     let pick = |keys: &[&str]| -> Option<String> {
@@ -480,7 +621,12 @@ pub(super) fn extract_recorded_state_3axis(props: &Value, updated_at_secs: u64, 
         None
     };
     let op_state = pick(&["operational_state", "powerState", "power_state"]);
-    let avail_state = pick(&["availability_state", "availabilityState", "healthState", "health_state"]);
+    let avail_state = pick(&[
+        "availability_state",
+        "availabilityState",
+        "healthState",
+        "health_state",
+    ]);
     let prov_state = pick(&["provisioning_state", "provisioningState", "status", "state"]);
     let op_has = op_state.is_some();
     let av_has = avail_state.is_some();
@@ -518,31 +664,119 @@ pub(super) fn resolve_applicable_actions_for_resource_type(rt: &str) -> Vec<Valu
     let low = rt.to_ascii_lowercase();
     let mut actions: Vec<(&str, &str, &str)> = Vec::new();
     if low.contains("kubernetes") || low.contains("managedclusters") || low.contains("aks") {
-        actions.push(("remediate.restrict-network-access", "프라이빗 클러스터·네트워크 접근 제한", "A3"));
-        actions.push(("remediate.enable-rbac", "Azure RBAC 클러스터 인가 활성화", "A2"));
-        actions.push(("remediate.enable-diagnostic-settings", "컨트롤 플레인 감사 로그 진단 설정", "A1"));
-        actions.push(("remediate.enable-zone-redundancy", "노드 풀 다중 가용 영역 확장", "A3"));
+        actions.push((
+            "remediate.restrict-network-access",
+            "프라이빗 클러스터·네트워크 접근 제한",
+            "A3",
+        ));
+        actions.push((
+            "remediate.enable-rbac",
+            "Azure RBAC 클러스터 인가 활성화",
+            "A2",
+        ));
+        actions.push((
+            "remediate.enable-diagnostic-settings",
+            "컨트롤 플레인 감사 로그 진단 설정",
+            "A1",
+        ));
+        actions.push((
+            "remediate.enable-zone-redundancy",
+            "노드 풀 다중 가용 영역 확장",
+            "A3",
+        ));
     } else if low.contains("storage") || low.contains("object-storage") {
-        actions.push(("remediate.disable-public-access", "익명 공용 Blob 접근 차단", "A2"));
-        actions.push(("remediate.restrict-network-access", "프라이빗 엔드포인트 격리 구성", "A3"));
-        actions.push(("remediate.set-tls-policy", "HTTPS 전용 · 최소 TLS 1.2 강제", "A2"));
-        actions.push(("remediate.enable-backup-protection", "Blob 소프트 삭제·버전 보호 활성화", "A1"));
-    } else if low.contains("postgres") || low.contains("sql") || low.contains("cosmos") || low.contains("database") {
-        actions.push(("remediate.restrict-network-access", "데이터베이스 공용 접근 차단 · 사설 연결", "A3"));
-        actions.push(("remediate.set-tls-policy", "강제 SSL/TLS 1.2 이상 정책 적용", "A2"));
-        actions.push(("remediate.enable-backup-protection", "지역 중복 백업·PITR 보존 정책 강화", "A2"));
+        actions.push((
+            "remediate.disable-public-access",
+            "익명 공용 Blob 접근 차단",
+            "A2",
+        ));
+        actions.push((
+            "remediate.restrict-network-access",
+            "프라이빗 엔드포인트 격리 구성",
+            "A3",
+        ));
+        actions.push((
+            "remediate.set-tls-policy",
+            "HTTPS 전용 · 최소 TLS 1.2 강제",
+            "A2",
+        ));
+        actions.push((
+            "remediate.enable-backup-protection",
+            "Blob 소프트 삭제·버전 보호 활성화",
+            "A1",
+        ));
+    } else if low.contains("postgres")
+        || low.contains("sql")
+        || low.contains("cosmos")
+        || low.contains("database")
+    {
+        actions.push((
+            "remediate.restrict-network-access",
+            "데이터베이스 공용 접근 차단 · 사설 연결",
+            "A3",
+        ));
+        actions.push((
+            "remediate.set-tls-policy",
+            "강제 SSL/TLS 1.2 이상 정책 적용",
+            "A2",
+        ));
+        actions.push((
+            "remediate.enable-backup-protection",
+            "지역 중복 백업·PITR 보존 정책 강화",
+            "A2",
+        ));
     } else if low.contains("keyvault") || low.contains("secret-store") {
-        actions.push(("remediate.enable-rbac", "Key Vault RBAC 권한 모델 전환", "A2"));
-        actions.push(("remediate.restrict-network-access", "방화벽·프라이빗 엔드포인트 경계 강화", "A3"));
-        actions.push(("remediate.enable-backup-protection", "일시 삭제·영구 삭제 보호(Purge Protection)", "A2"));
-    } else if low.contains("managedidentity") || low.contains("roleassignment") || low.contains("authorization") {
-        actions.push(("remediate.right-size-role", "과도 권한 회수 · 최소 권한 역할 조정", "A3"));
-    } else if low.contains("network") || low.contains("nsg") || low.contains("vnet") || low.contains("subnet") || low.contains("firewall") {
-        actions.push(("remediate.restrict-network-access", "고위험 인바운드 포트 차단 · NSG 경계 강화", "A3"));
-        actions.push(("remediate.enable-diagnostic-settings", "네트워크 흐름·방화벽 로그 수집 활성화", "A1"));
+        actions.push((
+            "remediate.enable-rbac",
+            "Key Vault RBAC 권한 모델 전환",
+            "A2",
+        ));
+        actions.push((
+            "remediate.restrict-network-access",
+            "방화벽·프라이빗 엔드포인트 경계 강화",
+            "A3",
+        ));
+        actions.push((
+            "remediate.enable-backup-protection",
+            "일시 삭제·영구 삭제 보호(Purge Protection)",
+            "A2",
+        ));
+    } else if low.contains("managedidentity")
+        || low.contains("roleassignment")
+        || low.contains("authorization")
+    {
+        actions.push((
+            "remediate.right-size-role",
+            "과도 권한 회수 · 최소 권한 역할 조정",
+            "A3",
+        ));
+    } else if low.contains("network")
+        || low.contains("nsg")
+        || low.contains("vnet")
+        || low.contains("subnet")
+        || low.contains("firewall")
+    {
+        actions.push((
+            "remediate.restrict-network-access",
+            "고위험 인바운드 포트 차단 · NSG 경계 강화",
+            "A3",
+        ));
+        actions.push((
+            "remediate.enable-diagnostic-settings",
+            "네트워크 흐름·방화벽 로그 수집 활성화",
+            "A1",
+        ));
     } else {
-        actions.push(("remediate.tag-add", "필수 거버넌스 태그(owner/environment) 표준화", "A1"));
-        actions.push(("remediate.enable-diagnostic-settings", "진단 설정·감사 로그 수집 연결", "A1"));
+        actions.push((
+            "remediate.tag-add",
+            "필수 거버넌스 태그(owner/environment) 표준화",
+            "A1",
+        ));
+        actions.push((
+            "remediate.enable-diagnostic-settings",
+            "진단 설정·감사 로그 수집 연결",
+            "A1",
+        ));
     }
     actions
         .into_iter()
@@ -616,6 +850,79 @@ pub(super) fn extract_ancestor_candidate_ids(raw: &str) -> Vec<String> {
     out
 }
 
+const ONTO_PRIO_TIER4_CSV: &str = "authorization.role-assignment,roleassignment,inventory.delta";
+const ONTO_PRIO_TIER3_CSV: &str = "disk,network.interface,network.public-ip,network.private-dns-zone-link,network.private-dns-zone-group,compute.vm-extension,compute.vm-run-command,compute.vm-shutdown-schedule,compute.image,compute.gallery-image,compute.gallery-image-version,compute.image-gallery";
+const ONTO_PRIO_TIER3_PAT_CSV: &str = "microsoft.compute/disks,networkinterfaces,publicipaddresses,virtualnetworklinks,privatednszonegroups,virtualmachines/extensions";
+const ONTO_PRIO_TIER0_CSV: &str = "kubernetes-cluster,kubernetes-node-pool,compute.vm,compute.vm-scale-set,compute.container-app,compute.container-app-environment,compute.container-app-job,compute.function,app-service-plan,static-web-app,workflow.logic-app,postgresql-server,object-storage,event-hub,event-grid-topic,container-registry,ai-project,llm-endpoint,llm-model-deployment,managed-sre-agent,secret-store,api-gateway,network.load-balancer,network.firewall,communication-service,email-service,email-domain,microsoft.codesigning/codesigningaccounts";
+const ONTO_PRIO_TIER0_PAT_CSV: &str = "virtualmachines,managedclusters,storageaccounts,keyvault,dbforpostgresql,sql,cosmos,redis,applicationgateways,apimanagement,frontdoor";
+const ONTO_PRIO_TIER1_CSV: &str = "network.vnet,network.subnet,network.nsg,network.firewall-policy,network.nat-gateway,network.bastion-host,network.private-endpoint,network.route-table,network.dns-zone,network.private-dns-zone,network.registered-domain,log-workspace,application-insights,anomaly-alert-rule,action-group,data-collection-rule,observability.network-monitor";
+const ONTO_PRIO_TIER1_PAT_CSV: &str = "virtualnetworks,subnets,networksecuritygroups,firewallpolicies,natgateways,bastionhosts,privateendpoints,routetables,dnszones,privatednszones,operationalinsights,insights/components,metricalerts,actiongroups,datacollectionrules";
+
+pub(super) fn ontology_resource_priority_rank(rt: &str, center_is_subscription: bool) -> u8 {
+    let low = rt.trim().to_ascii_lowercase();
+    if ONTO_PRIO_TIER4_CSV.split(',').any(|x| x == low)
+        || low.starts_with("arm.resourcechange.")
+        || low.contains("role-assignment")
+        || low.contains("roleassignment")
+    {
+        return 4;
+    }
+    if ONTO_PRIO_TIER3_CSV.split(',').any(|x| x == low)
+        || ONTO_PRIO_TIER3_PAT_CSV.split(',').any(|p| low.contains(p))
+    {
+        return 3;
+    }
+    if center_is_subscription
+        && (matches!(low.as_str(), "resource-group" | "resourcegroup")
+            || low.ends_with("/resourcegroups"))
+    {
+        return 0;
+    }
+    if ONTO_PRIO_TIER0_CSV.split(',').any(|x| x == low)
+        || ONTO_PRIO_TIER0_PAT_CSV.split(',').any(|p| low.contains(p))
+    {
+        return 0;
+    }
+    if ONTO_PRIO_TIER1_CSV.split(',').any(|x| x == low)
+        || ONTO_PRIO_TIER1_PAT_CSV.split(',').any(|p| low.contains(p))
+    {
+        return 1;
+    }
+    2
+}
+
+pub(super) fn sql_ontology_resource_priority_case(
+    type_expr: &str,
+    center_is_subscription: bool,
+) -> String {
+    let sql_in = |csv: &str| -> String {
+        csv.split(',')
+            .map(|s| format!("'{s}'"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let expr = format!("lower(COALESCE({type_expr}, ''))");
+    let sub_rg_clause = if center_is_subscription {
+        format!("WHEN {expr} IN ('resource-group', 'resourcegroup') OR {expr} LIKE '%/resourcegroups' THEN 0 ")
+    } else {
+        String::new()
+    };
+    let t4 = sql_in(ONTO_PRIO_TIER4_CSV);
+    let t3 = sql_in(ONTO_PRIO_TIER3_CSV);
+    let t0 = sql_in(ONTO_PRIO_TIER0_CSV);
+    let t1 = sql_in(ONTO_PRIO_TIER1_CSV);
+    format!(
+        "CASE \
+         WHEN {expr} IN ({t4}) OR {expr} LIKE 'arm.resourcechange.%' OR {expr} LIKE '%role-assignment%' OR {expr} LIKE '%roleassignment%' THEN 4 \
+         WHEN {expr} IN ({t3}) OR {expr} ~ '(microsoft\\.compute/disks|networkinterfaces|publicipaddresses|virtualnetworklinks|privatednszonegroups|virtualmachines/extensions)' THEN 3 \
+         {sub_rg_clause}\
+         WHEN {expr} IN ({t0}) OR {expr} ~ '(virtualmachines|managedclusters|storageaccounts|keyvault|dbforpostgresql|sql|cosmos|redis|applicationgateways|apimanagement|frontdoor)' THEN 0 \
+         WHEN {expr} IN ({t1}) OR {expr} ~ '(virtualnetworks|subnets|networksecuritygroups|firewallpolicies|natgateways|bastionhosts|privateendpoints|routetables|dnszones|privatednszones|operationalinsights|insights/components|metricalerts|actiongroups|datacollectionrules)' THEN 1 \
+         WHEN {expr} IN ('resource-group', 'resourcegroup', 'subscription', 'managed-identity', 'managed-certificate') OR {expr} ~ '(userassignedidentities|managedidentities|resourcegroups|subscriptions)' THEN 2 \
+         ELSE 2 END"
+    )
+}
+
 pub async fn fetch_ontology_instances_explore(
     db: &DbHandle,
     root: Option<&str>,
@@ -625,22 +932,20 @@ pub async fn fetch_ontology_instances_explore(
     let max_depth = depth.unwrap_or(2).clamp(1, 3);
     let lim = clamp_limit(limit, 80, 200);
 
-    let default_hub_root_sql = "SELECT r.id, r.object_type, COALESCE(r.properties->>'name', r.id), \
+    let default_hub_prio_sql = sql_ontology_resource_priority_case(
+        "COALESCE(r.properties->>'type', r.properties->>'resource_type', r.object_type, '')",
+        false,
+    );
+    let default_hub_root_sql = format!(
+        "SELECT r.id, r.object_type, COALESCE(r.properties->>'name', r.id), \
          COALESCE(r.properties->>'type', r.properties->>'resource_type', r.object_type), r.revision \
          FROM ontology_resource r \
          LEFT JOIN ontology_link l ON l.from_id = r.id OR l.to_id = r.id \
          WHERE r.object_type = 'Resource' \
          GROUP BY r.id, r.object_type, r.properties, r.revision, r.updated_at \
-         ORDER BY \
-           CASE \
-             WHEN lower(COALESCE(r.properties->>'type', r.properties->>'resource_type', '')) ~ '(resourcegroup|resource-group|subscription|roleassignment|role-assignment)' THEN 3 \
-             WHEN lower(COALESCE(r.properties->>'type', r.properties->>'resource_type', '')) ~ '(managedclusters|kubernetes|containerapps|postgresql|sql|cosmos|applicationgateways|apimanagement|frontdoor|loadbalancer|keyvault|secret-store|virtualmachines|vm-scale-set|cache/redis|redis|storageaccounts|object-storage)' THEN 0 \
-             WHEN lower(COALESCE(r.properties->>'type', r.properties->>'resource_type', '')) ~ '(virtualnetworks|vnet|networksecuritygroups|nsg|privateendpoint|firewall|containerregistry|managedidentity)' THEN 1 \
-             ELSE 2 \
-           END ASC, \
-           count(l.id) DESC, \
-           r.updated_at DESC \
-         LIMIT 1";
+         ORDER BY {default_hub_prio_sql} ASC, count(l.id) DESC, r.updated_at DESC \
+         LIMIT 1"
+    );
 
     let cleaned_root = clean_opt(root);
     let is_explicit_root = cleaned_root.is_some();
@@ -728,7 +1033,7 @@ pub async fn fetch_ontology_instances_explore(
                 }
             }
             if root_res.rows.is_empty() {
-                if let Ok(hub_res) = db.query_single_readonly(default_hub_root_sql).await {
+                if let Ok(hub_res) = db.query_single_readonly(&default_hub_root_sql).await {
                     if !hub_res.rows.is_empty() {
                         root_res = hub_res;
                         root_not_found = true;
@@ -754,7 +1059,15 @@ pub async fn fetch_ontology_instances_explore(
     };
 
     let root_id = cell_str(root_row, 0);
+    let root_type = cell_str(root_row, 3);
+    let center_is_subscription = root_type.eq_ignore_ascii_case("subscription")
+        || root_type.to_ascii_lowercase().ends_with("/subscriptions")
+        || (!root_id.contains('/') && root_id.to_ascii_lowercase().starts_with("scope-"));
     let q_root = pg_quote_literal(&root_id);
+    let node_prio_sql = sql_ontology_resource_priority_case(
+        "COALESCE(r.properties->>'type', r.properties->>'resource_type', r.object_type, '')",
+        center_is_subscription,
+    );
 
     let bfs_nodes_sql = format!(
         "WITH RECURSIVE walk(node_id, hop, path) AS ( \
@@ -768,8 +1081,14 @@ pub async fn fetch_ontology_instances_explore(
               AND l.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
             WHERE w.hop < {max_depth} \
               AND NOT (CASE WHEN l.from_id = w.node_id THEN l.to_id ELSE l.from_id END = ANY(w.path)) \
+         ), min_hop AS ( \
+            SELECT node_id, min(hop) AS hop FROM walk GROUP BY node_id \
          ), dedup AS ( \
-            SELECT node_id, min(hop) AS hop FROM walk GROUP BY node_id ORDER BY min(hop), node_id LIMIT {lim} \
+            SELECT m.node_id, m.hop \
+            FROM min_hop m \
+            LEFT JOIN ontology_resource r ON r.id = m.node_id \
+            ORDER BY m.hop ASC, {node_prio_sql} ASC, m.node_id ASC \
+            LIMIT {lim} \
          ) \
          SELECT d.node_id, d.hop, COALESCE(r.object_type, 'Unknown'), \
                 COALESCE(r.properties->>'name', d.node_id), \
@@ -791,7 +1110,7 @@ pub async fn fetch_ontology_instances_explore(
                 )::text \
          FROM dedup d \
          LEFT JOIN ontology_resource r ON r.id = d.node_id \
-         ORDER BY d.hop ASC, d.node_id ASC"
+         ORDER BY d.hop ASC, {node_prio_sql} ASC, d.node_id ASC"
     );
 
     let act_sql = format!(
@@ -836,26 +1155,46 @@ pub async fn fetch_ontology_instances_explore(
     // with deterministic operational link-type priority so 2-hop/3-hop nodes stay connected.
     let node_id_literals: Vec<String> = nodes_res
         .as_ref()
-        .map(|r| r.rows.iter().map(|row| pg_quote_literal(&cell_str(row, 0))).collect())
+        .map(|r| {
+            r.rows
+                .iter()
+                .map(|row| pg_quote_literal(&cell_str(row, 0)))
+                .collect()
+        })
         .unwrap_or_default();
     let edge_lim = lim.saturating_mul(4).clamp(64, 1_200);
+    let peer_type_expr = format!(
+        "CASE WHEN l.from_id = {q_root} THEN COALESCE(rt.properties->>'type', rt.properties->>'resource_type', rt.object_type, '') \
+              WHEN l.to_id = {q_root} THEN COALESCE(rf.properties->>'type', rf.properties->>'resource_type', rf.object_type, '') \
+              ELSE COALESCE(rt.properties->>'type', rt.properties->>'resource_type', rt.object_type, rf.properties->>'type', rf.properties->>'resource_type', rf.object_type, '') END"
+    );
+    let peer_prio_sql = sql_ontology_resource_priority_case(&peer_type_expr, center_is_subscription);
+    let link_prio_sql = if center_is_subscription {
+        "CASE l.link_type WHEN 'contains' THEN 0 WHEN 'attached_to' THEN 1 WHEN 'depends_on' THEN 2 WHEN 'peered_with' THEN 3 WHEN 'routes_to' THEN 4 WHEN 'authorization_targets' THEN 9 ELSE 5 END"
+    } else {
+        "CASE l.link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 4 WHEN 'authorization_targets' THEN 9 ELSE 5 END"
+    };
     let edges_sql = if node_id_literals.len() > 1 {
         let in_ids = node_id_literals.join(", ");
         format!(
-            "SELECT from_id, to_id, link_type \
-             FROM ontology_link \
-             WHERE from_id IN ({in_ids}) AND to_id IN ({in_ids}) \
-               AND link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
-             ORDER BY CASE link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 9 ELSE 5 END ASC, from_id ASC, to_id ASC \
+            "SELECT l.from_id, l.to_id, l.link_type \
+             FROM ontology_link l \
+             LEFT JOIN ontology_resource rf ON rf.id = l.from_id \
+             LEFT JOIN ontology_resource rt ON rt.id = l.to_id \
+             WHERE l.from_id IN ({in_ids}) AND l.to_id IN ({in_ids}) \
+               AND l.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
+             ORDER BY {peer_prio_sql} ASC, {link_prio_sql} ASC, l.from_id ASC, l.to_id ASC \
              LIMIT {edge_lim}"
         )
     } else {
         format!(
-            "SELECT from_id, to_id, link_type \
-             FROM ontology_link \
-             WHERE (from_id = {q_root} OR to_id = {q_root}) \
-               AND link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
-             ORDER BY CASE link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 9 ELSE 5 END ASC, from_id ASC, to_id ASC \
+            "SELECT l.from_id, l.to_id, l.link_type \
+             FROM ontology_link l \
+             LEFT JOIN ontology_resource rf ON rf.id = l.from_id \
+             LEFT JOIN ontology_resource rt ON rt.id = l.to_id \
+             WHERE (l.from_id = {q_root} OR l.to_id = {q_root}) \
+               AND l.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
+             ORDER BY {peer_prio_sql} ASC, {link_prio_sql} ASC, l.from_id ASC, l.to_id ASC \
              LIMIT {edge_lim}"
         )
     };
@@ -991,7 +1330,8 @@ pub async fn fetch_ontology_instances_explore(
         .unwrap_or("fdai.pantheon.huginn");
     let root_rt_str = cell_str(root_row, 3);
     let key_properties = extract_key_ontology_properties(&root_props_val, &root_rt_str);
-    let recorded_state = extract_recorded_state_3axis(&root_props_val, root_updated_secs, latest_src);
+    let recorded_state =
+        extract_recorded_state_3axis(&root_props_val, root_updated_secs, latest_src);
     let applicable_actions = resolve_applicable_actions_for_resource_type(&root_rt_str);
 
     let mut rule_violated_cnt = 0usize;
@@ -1065,7 +1405,10 @@ pub async fn fetch_ontology_instances_explore(
         reason
     } else if is_explicit_root {
         "explicit"
-    } else if root_rt_low.contains("resourcegroup") || root_rt_low.contains("resource-group") || root_rt_low.contains("subscription") {
+    } else if root_rt_low.contains("resourcegroup")
+        || root_rt_low.contains("resource-group")
+        || root_rt_low.contains("subscription")
+    {
         "auto_fallback_container"
     } else {
         "auto_core_workload"
@@ -1077,9 +1420,18 @@ pub async fn fetch_ontology_instances_explore(
         .and_then(Value::as_str)
         .unwrap_or("");
     let (_, root_rg) = extract_sub_and_rg(&root_id, &root_props_val);
-    let root_op = recorded_state.pointer("/operational/value").cloned().unwrap_or(Value::Null);
-    let root_av = recorded_state.pointer("/availability/value").cloned().unwrap_or(Value::Null);
-    let root_pr = recorded_state.pointer("/provisioning/value").cloned().unwrap_or(Value::Null);
+    let root_op = recorded_state
+        .pointer("/operational/value")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let root_av = recorded_state
+        .pointer("/availability/value")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let root_pr = recorded_state
+        .pointer("/provisioning/value")
+        .cloned()
+        .unwrap_or(Value::Null);
     let root_status = if !root_op.is_null() {
         root_op.clone()
     } else if !root_av.is_null() {
@@ -1148,7 +1500,8 @@ pub async fn fetch_lineage(db: &DbHandle, resource_id: Option<&str>) -> Value {
          source_identity, to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
          FROM inventory_observation_journal {where_journal} ORDER BY watermark DESC LIMIT 80"
     );
-    let journal_cnt_sql = format!("SELECT count(*) FROM inventory_observation_journal {where_journal}");
+    let journal_cnt_sql =
+        format!("SELECT count(*) FROM inventory_observation_journal {where_journal}");
     let snap_sql = "SELECT id, status, source, resource_count, link_count, \
                     to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                     FROM inventory_snapshot ORDER BY started_at DESC LIMIT 20";
@@ -1279,12 +1632,16 @@ pub(crate) fn collection_label_ko(collection: &str) -> &'static str {
 pub(super) fn humanize_doc_resource_ko(raw: &str) -> String {
     let low = raw.trim().to_ascii_lowercase();
     match low.as_str() {
-        "compute.vm-scale-set" | "vmss" | "virtual machine scale set" => "가상 머신 확장 집합 (VMSS)".into(),
+        "compute.vm-scale-set" | "vmss" | "virtual machine scale set" => {
+            "가상 머신 확장 집합 (VMSS)".into()
+        }
         "compute.vm" | "virtual machine" => "가상 머신 (VM)".into(),
         "compute.container-app" | "container app" => "컨테이너 앱".into(),
         "compute.container-app-job" | "container app job" => "컨테이너 앱 작업".into(),
         "kubernetes-cluster" | "kubernetes.cluster" | "aks" => "쿠버네티스 클러스터 (AKS)".into(),
-        "kubernetes.cluster.private-cluster" | "kubernetes-cluster.private-cluster" => "AKS 프라이빗 클러스터".into(),
+        "kubernetes.cluster.private-cluster" | "kubernetes-cluster.private-cluster" => {
+            "AKS 프라이빗 클러스터".into()
+        }
         "object-storage.private-endpoint.required" => "스토리지 프라이빗 엔드포인트 필수".into(),
         "cache" | "redis" | "redis-cache" => "캐시 서비스 (Redis)".into(),
         "object-storage" | "storage-account" | "storage account" => "스토리지 계정".into(),
@@ -1302,7 +1659,10 @@ pub(super) fn humanize_doc_resource_ko(raw: &str) -> String {
         "authorization.role-assignment" | "role assignment" => "RBAC 역할 할당".into(),
         "resource-group" => "리소스 그룹".into(),
         _ => {
-            if low == "*.rego" || low.ends_with("/*.rego") || (low.starts_with("policies/") && low.ends_with(".rego")) {
+            if low == "*.rego"
+                || low.ends_with("/*.rego")
+                || (low.starts_with("policies/") && low.ends_with(".rego"))
+            {
                 "OPA 정책 규칙 (Rego)".into()
             } else if low.contains("vm-scale-set") || low.contains("vmss") {
                 "가상 머신 확장 집합 (VMSS)".into()
@@ -1316,6 +1676,24 @@ pub(super) fn humanize_doc_resource_ko(raw: &str) -> String {
                 "데이터베이스".into()
             } else if low.contains("kubernetes") || low.contains("aks") {
                 "쿠버네티스 클러스터".into()
+            } else if low.contains("frontdoorwebapplicationfirewall") || low.contains("frontdoorwaf") {
+                "Front Door WAF 정책".into()
+            } else if low.contains("frontdoor") {
+                "Azure Front Door".into()
+            } else if low.contains("networkinterface") || low.contains("network.interface") {
+                "네트워크 인터페이스 (NIC)".into()
+            } else if low.contains("recoveryservices") || low == "vaults" || low.ends_with(".vaults") {
+                "복구 서비스 자격 증명 모음".into()
+            } else if low.contains("roleassignment") {
+                "RBAC 역할 할당".into()
+            } else if low.contains("outboundtraffic") {
+                "아웃바운드 트래픽".into()
+            } else if low.contains("license") {
+                "라이선스".into()
+            } else if low.contains("maps") {
+                "Azure Maps 계정".into()
+            } else if low.contains("current-resourcetype") || low.contains("current--resourcetype") {
+                "전체 Azure 리소스".into()
             } else if low.contains("network") || low.contains("vnet") || low.contains("interface") {
                 "네트워크 리소스".into()
             } else if low.contains("container") {
@@ -1327,9 +1705,15 @@ pub(super) fn humanize_doc_resource_ko(raw: &str) -> String {
     }
 }
 
-pub(crate) fn humanize_rule_title_ko(raw_title: &str, rule_id: &str, resource_type: &str) -> String {
+pub(crate) fn humanize_rule_title_ko(
+    raw_title: &str,
+    rule_id: &str,
+    resource_type: &str,
+) -> String {
     let trimmed = raw_title.trim();
-    let has_ko = trimmed.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c));
+    let has_ko = trimmed
+        .chars()
+        .any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c));
     let low_title = trimmed.to_ascii_lowercase();
     if has_ko
         && !low_title.starts_with("require ")
@@ -1364,10 +1748,16 @@ pub(crate) fn humanize_rule_title_ko(raw_title: &str, rule_id: &str, resource_ty
     if combined.contains("managed identity") || combined.contains("identity") {
         return format!("{res_ko} 관리 ID(Managed Identity) 기반 인증 적용");
     }
-    if combined.contains("zone redundant") || combined.contains("zone redundancy") || combined.contains("availability zone") {
+    if combined.contains("zone redundant")
+        || combined.contains("zone redundancy")
+        || combined.contains("availability zone")
+    {
         return format!("{res_ko} 가용 영역 중복(Zone Redundancy) 구성 필수");
     }
-    if combined.contains("geo redundant") || combined.contains("geo redundancy") || combined.contains("grs") {
+    if combined.contains("geo redundant")
+        || combined.contains("geo redundancy")
+        || combined.contains("grs")
+    {
         return format!("{res_ko} 지역 중복(Geo-Redundant) 백업 구성 필수");
     }
     if combined.contains("private cluster") {
@@ -1376,63 +1766,179 @@ pub(crate) fn humanize_rule_title_ko(raw_title: &str, rule_id: &str, resource_ty
     if combined.contains("private endpoint") || combined.contains("private link") {
         return format!("{res_ko} 프라이빗 엔드포인트 연결 구성");
     }
-    if combined.contains("public network") || combined.contains("public access") || combined.contains("anonymous") || combined.contains("allowblobpublicaccess") {
+    if combined.contains("public network")
+        || combined.contains("public access")
+        || combined.contains("anonymous")
+        || combined.contains("allowblobpublicaccess")
+    {
         return format!("{res_ko} 공용 네트워크 · 익명 접근 차단");
     }
-    if combined.contains("https") || combined.contains("tls") || combined.contains("ssl") || combined.contains("ftps") {
+    if combined.contains("https")
+        || combined.contains("tls")
+        || combined.contains("ssl")
+        || combined.contains("ftps")
+    {
         return format!("{res_ko} TLS/HTTPS 암호화 전송 강제");
     }
     if combined.contains("purge protection") || combined.contains("soft delete") {
         return format!("{res_ko} 일시 삭제 · 영구 삭제 보호 활성화");
     }
-    if combined.contains("backup") || combined.contains("pitr") || combined.contains("retention") || combined.contains("recovery") {
+    if combined.contains("backup")
+        || combined.contains("pitr")
+        || combined.contains("retention")
+        || combined.contains("recovery")
+    {
         return format!("{res_ko} 백업 · 복구 보존 정책 적용");
     }
-    if combined.contains("diagnostic") || combined.contains("audit log") || combined.contains("logging") || combined.contains("monitor") || combined.contains("activity log") {
+    if combined.contains("diagnostic")
+        || combined.contains("audit log")
+        || combined.contains("logging")
+        || combined.contains("monitor")
+        || combined.contains("activity log")
+    {
         return format!("{res_ko} 진단 로그 · 감사 관측성 활성화");
     }
-    if combined.contains("customer managed") || combined.contains("cmk") || combined.contains("byok") {
+    if combined.contains("customer managed")
+        || combined.contains("cmk")
+        || combined.contains("byok")
+    {
         return format!("{res_ko} 고객 관리형 키(CMK) 암호화 적용");
     }
-    if combined.contains("encrypt") || combined.contains("tde") || combined.contains("infrastructure encryption") {
+    if combined.contains("encrypt")
+        || combined.contains("tde")
+        || combined.contains("infrastructure encryption")
+    {
         return format!("{res_ko} 저장 데이터 암호화 기준 준수");
     }
-    if combined.contains("firewall") || combined.contains("waf") || combined.contains("nsg") || combined.contains("ddos") || combined.contains("network security") {
-        return format!("{res_ko} 네트워크 경계 방화벽 · 보안 통제");
+    if combined.contains("set mode") && (combined.contains("waf") || combined.contains("firewall")) {
+        return format!("{res_ko} 웹 애플리케이션 방화벽(WAF) 보호 모드 설정");
     }
-    if combined.contains("secret") || combined.contains("key rotation") || combined.contains("certificate") || combined.contains("expir") || combined.contains("credential") || combined.contains("shared key") || combined.contains("local auth") {
+    if combined.contains("firewall")
+        || combined.contains("waf")
+        || combined.contains("nsg")
+        || combined.contains("ddos")
+        || combined.contains("network security")
+    {
+        return format!("{res_ko} 경계 방화벽 · 보안 통제");
+    }
+    if combined.contains("secret")
+        || combined.contains("key rotation")
+        || combined.contains("certificate")
+        || combined.contains("expir")
+        || combined.contains("credential")
+        || combined.contains("shared key")
+        || combined.contains("local auth")
+    {
         return format!("{res_ko} 자격 증명 · 키 수명 및 로컬 인증 통제");
     }
-    if combined.contains("autoscale") || combined.contains("capacity") || combined.contains("replica") || combined.contains("sku") || combined.contains("scale") {
+    if combined.contains("autoscale")
+        || combined.contains("capacity")
+        || combined.contains("replica")
+        || combined.contains("sku")
+        || combined.contains("scale")
+    {
         return format!("{res_ko} 탄력적 확장 · 고가용성 용량 기준");
     }
-    if combined.contains("idle") || combined.contains("unused") || combined.contains("orphan") || combined.contains("unattached") || combined.contains("cost") || combined.contains("right size") {
+    if combined.contains("idle")
+        || combined.contains("unused")
+        || combined.contains("orphan")
+        || combined.contains("unattached")
+        || combined.contains("cost")
+        || combined.contains("right size")
+    {
         return format!("{res_ko} 유휴 · 미사용 리소스 비용 최적화");
     }
-    if combined.contains("defender") || combined.contains("vulnerab") || combined.contains("malware") || combined.contains("antimalware") || combined.contains("threat") {
+    if combined.contains("defender")
+        || combined.contains("vulnerab")
+        || combined.contains("malware")
+        || combined.contains("antimalware")
+        || combined.contains("threat")
+    {
         return format!("{res_ko} 위협 탐지 · 취약점 보호 활성화");
     }
-    if combined.contains("container") || combined.contains("kubernetes") || combined.contains("aks") || combined.contains("pod") || combined.contains("image") || combined.contains("root") {
+    if combined.contains("container")
+        || combined.contains("kubernetes")
+        || combined.contains("aks")
+        || combined.contains("pod")
+        || combined.contains("image")
+        || combined.contains("root")
+    {
         return format!("{res_ko} 컨테이너 · Kubernetes 런타임 보안 기준");
     }
     if combined.contains("tag") || combined.contains("naming") || combined.contains("lock") {
         return format!("{res_ko} 거버넌스 태그 · 리소스 잠금 정책");
     }
 
-    if !trimmed.is_empty() && trimmed != rule_id {
-        return humanize_governance_doc_title_ko(trimmed, rule_id, resource_type);
+    if combined.contains("outside of the allowlist") || combined.contains("allowlist") {
+        return format!("{res_ko} 허용 목록 외 리소스 생성 차단");
+    }
+    if combined.contains("specified resource types") || combined.contains("under specific providers") {
+        return format!("{res_ko} 지정 공급자·리소스 유형 생성 제한");
+    }
+    if combined.contains("process data globally") {
+        return format!("{res_ko} 데이터 글로벌 처리 제한");
+    }
+    if combined.contains("approved subnet") {
+        return format!("{res_ko} 승인된 서브넷 연결 필수");
+    }
+    if combined.contains("extended security updates") || combined.contains("esus license") {
+        return format!("{res_ko} ESU 라이선스 생성·수정 차단");
+    }
+    if combined.contains("only communicate with") || (combined.contains("outbound") && combined.contains("pipeline")) {
+        return format!("{res_ko} 승인된 대상과의 아웃바운드 통신 제한");
+    }
+    if combined.contains("chosen storage redundan") || (combined.contains("storage redundan") && combined.contains("vault")) {
+        return format!("{res_ko} 지정 스토리지 중복성 자격 증명 모음 제한");
     }
 
-    let action_ko = if combined.contains("no ") || combined.contains("deny") || combined.contains("disable") || combined.contains("restrict") || combined.contains("block") {
-        "위험 구성 차단 기준"
-    } else if combined.contains("require") || combined.contains("enforce") || combined.contains("mandatory") || combined.contains("must") {
-        "필수 준수 기준"
-    } else if combined.contains("audit") || combined.contains("detect") || combined.contains("check") {
-        "감사 · 탐지 기준"
+    let clean_raw_hint = if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case(rule_id) {
+        trimmed.trim_end_matches('.').to_string()
     } else {
-        "운영 거버넌스 기준"
+        rule_id
+            .rsplit('.')
+            .next()
+            .unwrap_or(rule_id)
+            .replace('-', " ")
+            .trim()
+            .to_string()
     };
-    format!("{res_ko} {action_ko}")
+    let short_hint: String = clean_raw_hint.chars().take(72).collect();
+
+    if !trimmed.is_empty() && trimmed != rule_id {
+        let doc_ko = humanize_governance_doc_title_ko(trimmed, rule_id, resource_type);
+        if !doc_ko.contains("운영 거버넌스 기준")
+            && !doc_ko.contains("Azure 리소스 보안 및 거버넌스 구성 기준 준수")
+        {
+            return doc_ko;
+        }
+    }
+
+    let action_ko = if combined.contains("no ")
+        || combined.contains("deny")
+        || combined.contains("disable")
+        || combined.contains("restrict")
+        || combined.contains("block")
+    {
+        "위험 구성 차단"
+    } else if combined.contains("require")
+        || combined.contains("enforce")
+        || combined.contains("mandatory")
+        || combined.contains("must")
+    {
+        "필수 준수 기준"
+    } else if combined.contains("audit")
+        || combined.contains("detect")
+        || combined.contains("check")
+    {
+        "점검 · 탐지 기준"
+    } else {
+        "운영 기준"
+    };
+    if short_hint.is_empty() {
+        format!("{res_ko} {action_ko}")
+    } else {
+        format!("{res_ko} {action_ko} · {short_hint}")
+    }
 }
 
 pub(super) fn rule_title_needs_korean_enrichment(title: &str, rule_id: &str) -> bool {
@@ -1440,7 +1946,9 @@ pub(super) fn rule_title_needs_korean_enrichment(title: &str, rule_id: &str) -> 
     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(rule_id.trim()) {
         return true;
     }
-    let has_ko = trimmed.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c));
+    let has_ko = trimmed
+        .chars()
+        .any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c));
     !has_ko
 }
 

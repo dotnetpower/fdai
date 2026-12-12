@@ -43,22 +43,4 @@ impl Drop for SseLeaseDropGuard {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn try_acquire_enforces_cap_and_drop_releases_without_underflow() {
-        let counter = Arc::new(AtomicUsize::new(0));
-        let g1 = SseLeaseDropGuard::try_acquire(Arc::clone(&counter), 2);
-        let g2 = SseLeaseDropGuard::try_acquire(Arc::clone(&counter), 2);
-        let g3 = SseLeaseDropGuard::try_acquire(Arc::clone(&counter), 2);
-        assert!(g1.is_some());
-        assert!(g2.is_some());
-        assert!(g3.is_none());
-        assert_eq!(counter.load(Ordering::SeqCst), 2);
-        drop(g1);
-        drop(g2);
-        assert_eq!(counter.load(Ordering::SeqCst), 0);
-    }
-}

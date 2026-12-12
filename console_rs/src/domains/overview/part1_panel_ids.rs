@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 #[cfg(test)]
 pub(super) const TEMPLATE: &str = crate::template_loader::EMBEDDED_OVERVIEW;
 
@@ -244,11 +243,7 @@ pub(super) fn sanitize_search_query(raw: Option<&str>) -> Option<String> {
     if s.is_empty() {
         return None;
     }
-    let cleaned: String = s
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(120)
-        .collect();
+    let cleaned: String = s.chars().filter(|c| !c.is_control()).take(120).collect();
     if cleaned.is_empty() {
         None
     } else {
@@ -304,7 +299,10 @@ pub(super) fn source_record(path: &str, out: &UpstreamOutcome) -> Value {
 }
 
 pub(super) fn failure_reason(outcomes: &[(&str, &UpstreamOutcome)]) -> String {
-    if outcomes.iter().any(|(_, o)| o.reachable && (o.status == 401 || o.status == 403)) {
+    if outcomes
+        .iter()
+        .any(|(_, o)| o.reachable && (o.status == 401 || o.status == 403))
+    {
         return "operator-service requires authentication (401/403)".to_string();
     }
     if outcomes.iter().all(|(_, o)| !o.reachable) {
@@ -327,10 +325,7 @@ pub(super) fn failure_reason(outcomes: &[(&str, &UpstreamOutcome)]) -> String {
 
 pub(super) fn with_security_headers(mut resp: Response) -> Response {
     let headers = resp.headers_mut();
-    headers.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("no-store"),
-    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -383,10 +378,7 @@ pub(super) fn build_envelope(
     let measured_count = sources.iter().filter(|(_, o)| is_measured(o)).count();
     let total_sources = sources.len();
     let (upstream_status, upstream_reachable, auth_required) = summarize_upstream_status(sources);
-    let upstream_sources: Vec<Value> = sources
-        .iter()
-        .map(|(p, o)| source_record(p, o))
-        .collect();
+    let upstream_sources: Vec<Value> = sources.iter().map(|(p, o)| source_record(p, o)).collect();
 
     if data.is_none() || measured_count == 0 {
         return json_ok_no_store(json!({
@@ -440,7 +432,10 @@ pub(super) fn build_envelope(
     }))
 }
 
-pub(super) fn should_fallback_to_db(state: &AppState, sources: &[(&str, &UpstreamOutcome)]) -> bool {
+pub(super) fn should_fallback_to_db(
+    state: &AppState,
+    sources: &[(&str, &UpstreamOutcome)],
+) -> bool {
     if !state.db.is_configured() {
         return false;
     }
@@ -451,7 +446,10 @@ pub(super) fn should_fallback_to_db(state: &AppState, sources: &[(&str, &Upstrea
     !auth_required
 }
 
-pub(super) fn should_enrich_with_db(state: &AppState, sources: &[(&str, &UpstreamOutcome)]) -> bool {
+pub(super) fn should_enrich_with_db(
+    state: &AppState,
+    sources: &[(&str, &UpstreamOutcome)],
+) -> bool {
     if !state.db.is_configured() {
         return false;
     }
@@ -573,10 +571,7 @@ pub(super) fn build_enriched_envelope(
     merge_db_enrichment(&mut upstream_payload, db_data);
 
     let (upstream_status, upstream_reachable, auth_required) = summarize_upstream_status(sources);
-    let upstream_sources: Vec<Value> = sources
-        .iter()
-        .map(|(p, o)| source_record(p, o))
-        .collect();
+    let upstream_sources: Vec<Value> = sources.iter().map(|(p, o)| source_record(p, o)).collect();
 
     json_ok_no_store(json!({
         "source": "operator-service+postgres",
@@ -622,10 +617,7 @@ pub(super) fn build_db_envelope(
     }
 
     let (upstream_status, upstream_reachable, auth_required) = summarize_upstream_status(sources);
-    let upstream_sources: Vec<Value> = sources
-        .iter()
-        .map(|(p, o)| source_record(p, o))
-        .collect();
+    let upstream_sources: Vec<Value> = sources.iter().map(|(p, o)| source_record(p, o)).collect();
     let data = repo_val.get("data").cloned().unwrap_or(repo_val);
 
     json_ok_no_store(json!({
@@ -748,7 +740,10 @@ pub(super) async fn redirect_short_resource(
     with_security_headers(Redirect::permanent(&dest).into_response())
 }
 
-pub(super) async fn api_overview_summary(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_overview_summary(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let auth = auth_header(&headers);
     let (kpi, resources, hil, incidents, data_sources) = tokio::join!(
         state.upstream.get_json("/kpi", auth),
@@ -775,10 +770,7 @@ pub(super) async fn api_overview_summary(State(state): State<AppState>, headers:
                 crate::perf_http::SingleflightTtlCache<u64, Value>,
             > = std::sync::OnceLock::new();
             let cache = SUMMARY_DB_CACHE.get_or_init(|| {
-                crate::perf_http::SingleflightTtlCache::new(
-                    std::time::Duration::from_secs(5),
-                    8,
-                )
+                crate::perf_http::SingleflightTtlCache::new(std::time::Duration::from_secs(5), 8)
             });
             let db_scope = state.db.cache_scope_key();
             let db = state.db.clone();
@@ -935,32 +927,7 @@ pub(super) async fn api_overview_dashboard(
 
     if !sources.iter().any(|(_, o)| is_measured(o)) {
         if should_fallback_to_db(&state, &sources) {
-            static DASHBOARD_DB_CACHE: std::sync::OnceLock<
-                crate::perf_http::SingleflightTtlCache<String, Value>,
-            > = std::sync::OnceLock::new();
-            let cache = DASHBOARD_DB_CACHE.get_or_init(|| {
-                crate::perf_http::SingleflightTtlCache::new(
-                    std::time::Duration::from_secs(5),
-                    32,
-                )
-            });
-            let cache_key = format!("{}:{subscription}:{window}", state.db.cache_scope_key());
-            let db = state.db.clone();
-            let sub_owned = subscription.clone();
-            let win_owned = window.to_string();
-            let db_val = match cache
-                .get_or_try_load(cache_key, false, || async move {
-                    let v = overview_repo::fetch_dashboard(&db, &sub_owned, &win_owned).await;
-                    if v.get("measurement_status").and_then(Value::as_str) == Some("measured") {
-                        Ok(v)
-                    } else {
-                        Err(v)
-                    }
-                })
-                .await
-            {
-                Ok(v) | Err(v) => v,
-            };
+            let db_val = fetch_dashboard_cached(&state, &subscription, window).await;
             return build_db_envelope(
                 &state,
                 "dashboard",
@@ -993,9 +960,19 @@ pub(super) async fn api_overview_dashboard(
     }
 
     let incident_count = incidents.payload.as_ref().and_then(|v| {
-        v.get("items")
-            .and_then(Value::as_array)
-            .map(|arr| arr.len() as u64)
+        v.get("items").and_then(Value::as_array).map(|arr| {
+            arr.iter()
+                .filter(|item| {
+                    let st = item
+                        .get("disposition")
+                        .or_else(|| item.get("status"))
+                        .or_else(|| item.get("projected_state"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    !matches!(st.to_ascii_lowercase().as_str(), "resolved" | "closed")
+                })
+                .count() as u64
+        })
     });
     let hil_count = hil
         .payload
@@ -1007,7 +984,11 @@ pub(super) async fn api_overview_dashboard(
                     .map(|arr| arr.len() as u64)
             })
         })
-        .or_else(|| kpi.payload.as_ref().and_then(|v| value_u64(v, "hil_pending")));
+        .or_else(|| {
+            kpi.payload
+                .as_ref()
+                .and_then(|v| value_u64(v, "hil_pending"))
+        });
 
     let payload = json!({
         "filters": {
@@ -1048,7 +1029,7 @@ pub(super) async fn api_overview_dashboard(
     });
 
     if should_enrich_with_db(&state, &sources) {
-        let db_val = overview_repo::fetch_dashboard(&state.db, &subscription, window).await;
+        let db_val = fetch_dashboard_cached(&state, &subscription, window).await;
         return build_enriched_envelope(
             &state,
             "dashboard",
@@ -1069,6 +1050,32 @@ pub(super) async fn api_overview_dashboard(
         Some(payload),
         &missing,
     )
+}
+
+async fn fetch_dashboard_cached(state: &AppState, subscription: &str, window: &str) -> Value {
+    static DASHBOARD_DB_CACHE: std::sync::OnceLock<
+        crate::perf_http::SingleflightTtlCache<String, Value>,
+    > = std::sync::OnceLock::new();
+    let cache = DASHBOARD_DB_CACHE.get_or_init(|| {
+        crate::perf_http::SingleflightTtlCache::new(std::time::Duration::from_secs(5), 32)
+    });
+    let cache_key = format!("{}:{subscription}:{window}", state.db.cache_scope_key());
+    let db = state.db.clone();
+    let sub_owned = subscription.to_string();
+    let win_owned = window.to_string();
+    match cache
+        .get_or_try_load(cache_key, false, || async move {
+            let value = overview_repo::fetch_dashboard(&db, &sub_owned, &win_owned).await;
+            if value.get("measurement_status").and_then(Value::as_str) == Some("measured") {
+                Ok(value)
+            } else {
+                Err(value)
+            }
+        })
+        .await
+    {
+        Ok(value) | Err(value) => value,
+    }
 }
 
 pub(super) async fn api_overview_resources(
@@ -1262,12 +1269,17 @@ pub(super) async fn api_overview_resources(
             .and_then(Value::as_array)
             .is_none_or(|arr| {
                 arr.is_empty()
-                    || arr.iter().all(|r| r.get("tags").is_none() || r.get("category").is_none())
+                    || arr
+                        .iter()
+                        .all(|r| r.get("tags").is_none() || r.get("category").is_none())
             });
         let should_override_with_db = (has_db_filter || upstream_lacks_enriched_items)
             && db_val.get("measurement_status").and_then(Value::as_str) == Some("measured");
         if should_override_with_db {
-            if let (Some(p_obj), Some(d_obj)) = (payload.as_object_mut(), db_val.get("data").and_then(Value::as_object)) {
+            if let (Some(p_obj), Some(d_obj)) = (
+                payload.as_object_mut(),
+                db_val.get("data").and_then(Value::as_object),
+            ) {
                 for key in [
                     "resources",
                     "items",
@@ -1429,6 +1441,14 @@ pub(super) async fn api_overview_outcomes(
 
     if should_enrich_with_db(&state, &sources) {
         let db_val = overview_repo::fetch_outcomes(&state.db, period, metric).await;
+        let mut payload = payload;
+        if let (Some("measured"), Some(win_cnt), Some(obj)) = (
+            db_val.get("measurement_status").and_then(Value::as_str),
+            db_val.pointer("/data/event_count").and_then(Value::as_i64),
+            payload.as_object_mut(),
+        ) {
+            obj.insert("event_count".to_string(), json!(win_cnt));
+        }
         let db_missing: &[&str] = if has_cost_per_event
             || db_val
                 .pointer("/data/metric_states/cost-per-event")
@@ -1538,7 +1558,11 @@ pub(super) async fn api_overview_control_assurance(
                     .map(|arr| arr.len() as u64)
             })
         })
-        .or_else(|| kpi.payload.as_ref().and_then(|v| value_u64(v, "hil_pending")));
+        .or_else(|| {
+            kpi.payload
+                .as_ref()
+                .and_then(|v| value_u64(v, "hil_pending"))
+        });
 
     let has_external_settlement = autonomy
         .payload

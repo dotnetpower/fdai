@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub fn build_db_lineage_value(ev: &ChatDbEvidence, selected_node: &str) -> Value {
     let mut nodes: Vec<Value> = Vec::new();
     for r in ev

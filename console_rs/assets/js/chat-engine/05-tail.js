@@ -397,9 +397,32 @@
       }
     };
 
+    const turnCtrl = new AbortController();
+    let timedOutReason = "";
+    const onExternalAbort = () => turnCtrl.abort();
+    if (p.signal) {
+      if (p.signal.aborted) turnCtrl.abort();
+      else p.signal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+    let idleTimer = null;
+    let hardTimer = null;
+    let activeReader = null;
+    const resetIdleWatchdog = (ms) => {
+      if (idleTimer) window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(() => {
+        timedOutReason = "stream_idle_timeout";
+        turnCtrl.abort();
+      }, ms);
+    };
+    hardTimer = window.setTimeout(() => {
+      timedOutReason = "stream_hard_timeout";
+      turnCtrl.abort();
+    }, 55000);
+    resetIdleWatchdog(25000);
+
     try {
       if (p.attachmentFile && typeof p.attachmentFile === "object" && typeof p.attachmentFile.size === "number") {
-        const up = await uploadAttachmentForAnalysis(p.attachmentFile, p.signal);
+        const up = await uploadAttachmentForAnalysis(p.attachmentFile, turnCtrl.signal);
         if (up && up.analysis_token) {
           reqBody.attachment_analysis_token = String(up.analysis_token);
         }
@@ -411,12 +434,13 @@
           Accept: "text/event-stream",
         },
         body: JSON.stringify(reqBody),
-        signal: p.signal,
+        signal: turnCtrl.signal,
       });
       if (!resp.ok || !resp.body) {
         throw new Error(`HTTP ${resp.status}`);
       }
       const reader = resp.body.getReader();
+      activeReader = reader;
       const decoder = new TextDecoder("utf-8");
       let buffer = "";
 
@@ -457,6 +481,7 @@
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
+        resetIdleWatchdog(25000);
         buffer += decoder.decode(value, { stream: true });
         if (buffer.length > MAX_SSE_BUFFER_CHARS) {
           throw new Error("SSE buffer limit exceeded");
@@ -520,7 +545,8 @@
       };
     } catch (err) {
       skeletonEl.remove();
-      const interrupted = err && err.name === "AbortError" ? "aborted" : "failed";
+      const isTimeoutAbort = Boolean(timedOutReason);
+      const interrupted = !isTimeoutAbort && err && err.name === "AbortError" ? "aborted" : "failed";
       trajWidget.settle(interrupted);
       refsRail.settle(interrupted);
       flowUi.settle(interrupted);
@@ -533,14 +559,24 @@
       }
       badgeEl.setAttribute("role", "alert");
       setBadge(badgeEl, "tone-sec", tUi("응답 연결 오류 · 미측정", "Connection error · Not measured"), true);
-      const reported = err && typeof err.publicMessage === "string" ? err.publicMessage : "";
+      const reported = err && typeof err.publicMessage === "string"
+        ? err.publicMessage
+        : isTimeoutAbort
+          ? tUi("응답 스트림이 시간 제한을 초과해 안전하게 연결을 정리했습니다. 다시 시도해 주세요.", "Response stream timed out and was cleanly closed. Please retry.")
+          : "";
       streamBuf.abort(
         reported && reported !== "error"
           ? tUi(`응답 생성 중 오류가 보고되었습니다: ${reported}`, `An error occurred while generating the response: ${reported}`)
           : tUi("실시간 응답 채널에 연결하지 못했습니다. 미측정 상태를 유지합니다.", "Could not connect to the live response stream. Keeping not-measured status.")
       );
-      return { ok: false, error: String(err), sessionId: resolvedSessionId };
+      return { ok: false, error: isTimeoutAbort ? timedOutReason : String(err), sessionId: resolvedSessionId };
     } finally {
+      if (idleTimer) window.clearTimeout(idleTimer);
+      if (hardTimer) window.clearTimeout(hardTimer);
+      if (p.signal) p.signal.removeEventListener("abort", onExternalAbort);
+      if (activeReader) {
+        try { activeReader.cancel().catch(() => {}); } catch (_e) {}
+      }
       endLive();
       if (scrollerEl) scrollerEl.scrollTop = scrollerEl.scrollHeight;
     }

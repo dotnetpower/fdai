@@ -97,6 +97,28 @@ fn current_unix_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
+#[must_use]
+pub fn normalize_telemetry_settlement_value(concept: &str, raw: f64) -> f64 {
+    crate::telemetry_concept_map::normalize_metric_stress(concept, raw)
+}
+
+#[must_use]
+pub fn build_latest_telemetry_window_sql(limit: usize) -> String {
+    let lim = limit.clamp(64, 8_000);
+    format!(
+        "SELECT subscription_id, metric_or_change_concept, ts_ms, value, resource_id \
+         FROM ( \
+             SELECT subscription_id, metric_or_change_concept, \
+                    (EXTRACT(EPOCH FROM valid_at) * 1000)::bigint AS ts_ms, \
+                    value, resource_id, valid_at \
+             FROM azure_telemetry_series \
+             WHERE valid_at >= NOW() - INTERVAL '24 hours' \
+             ORDER BY valid_at DESC LIMIT {lim} \
+         ) recent \
+         ORDER BY valid_at ASC"
+    )
+}
+
 fn grade_slug(g: CausalEvidenceGrade) -> &'static str {
     match g {
         CausalEvidenceGrade::InsufficientEvidence => "insufficient_evidence",
@@ -245,31 +267,44 @@ async fn run_worker_pass(
     let mut persisted_edges = 0usize;
     let mut hypotheses_distilled = 0usize;
     let mut confounders_checked = 0usize;
-    let mut series_by_concept: BTreeMap<(String, String), Vec<TelemetryPoint>> = BTreeMap::new();
-    let tel_sql = "SELECT subscription_id, metric_or_change_concept, \
-                          (EXTRACT(EPOCH FROM valid_at) * 1000)::bigint, value \
-                   FROM azure_telemetry_series \
-                   WHERE valid_at >= NOW() - INTERVAL '24 hours' \
-                   ORDER BY valid_at ASC LIMIT 2000";
-    if let Ok(qr) = client.simple_query(tel_sql).await {
+    // Strict (subscription_id, resource_id, raw_concept) separation: never mix resources or heterogeneous metrics!
+    let mut series_by_res_concept: BTreeMap<(String, String, String), Vec<TelemetryPoint>> = BTreeMap::new();
+    // Per-resource primary stress series indexed by (sub, short_label) keeping metric purity via dominant concept
+    let mut short_to_full_rid: BTreeMap<(String, String), String> = BTreeMap::new();
+    let tel_sql = build_latest_telemetry_window_sql(4_000);
+    if let Ok(qr) = client.simple_query(&tel_sql).await {
         for row in &qr.rows {
             let sub = row.first().and_then(|c| c.as_deref()).unwrap_or("").trim();
             let con = row.get(1).and_then(|c| c.as_deref()).unwrap_or("").trim();
             let ts = row.get(2).and_then(|c| c.as_deref()).and_then(|s| s.parse::<i64>().ok());
             let val = row.get(3).and_then(|c| c.as_deref()).and_then(|s| s.parse::<f64>().ok());
-            if let (false, false, Some(valid_at_ms), Some(v)) = (sub.is_empty(), con.is_empty(), ts, val) {
+            let rid = row.get(4).and_then(|c| c.as_deref()).unwrap_or("").trim();
+            if let (false, false, false, Some(valid_at_ms), Some(v)) =
+                (sub.is_empty(), con.is_empty(), rid.is_empty(), ts, val)
+            {
                 if v.is_finite() {
-                    series_by_concept
-                        .entry((sub.to_string(), con.to_string()))
+                    let stress = crate::telemetry_concept_map::normalize_metric_stress(con, v);
+                    series_by_res_concept
+                        .entry((sub.to_string(), rid.to_string(), con.to_string()))
                         .or_default()
-                        .push(TelemetryPoint { valid_at_ms, value: v });
+                        .push(TelemetryPoint {
+                            valid_at_ms,
+                            value: stress,
+                        });
+                    let short_res = rid.rsplit('/').next().unwrap_or(rid).trim().to_ascii_lowercase();
+                    if !short_res.is_empty() && short_res.len() <= 120 {
+                        short_to_full_rid
+                            .entry((sub.to_string(), short_res))
+                            .or_insert_with(|| rid.to_string());
+                    }
                 }
             }
         }
     }
 
-    // Load live bitemporal topology to discover true Pearl backdoor confounders
+    // Load live bitemporal topology to discover true Pearl backdoor confounders & canonical digest
     let mut live_topo_graph = build_azure_failure_ontology_graph();
+    let mut topo_edges_raw: Vec<(String, String, f64)> = Vec::new();
     let topo_sql = "SELECT source_ref, target_ref, weight \
                     FROM ontology_topology_bitemporal \
                     WHERE valid_to IS NULL ORDER BY recorded_at DESC LIMIT 256";
@@ -278,68 +313,294 @@ async fn run_worker_pass(
             let s = r.first().and_then(|c| c.as_deref()).unwrap_or("").trim();
             let t = r.get(1).and_then(|c| c.as_deref()).unwrap_or("").trim();
             let w = r.get(2).and_then(|c| c.as_deref()).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.7);
-            let sn = s.rsplit('/').next().unwrap_or(s);
-            let tn = t.rsplit('/').next().unwrap_or(t);
+            let sn = s.rsplit('/').next().unwrap_or(s).to_ascii_lowercase();
+            let tn = t.rsplit('/').next().unwrap_or(t).to_ascii_lowercase();
             if !sn.is_empty() && !tn.is_empty() && sn != tn && w.is_finite() {
-                live_topo_graph.add_edge(sn, tn, w.clamp(-10.0, 10.0), &[]);
+                live_topo_graph.add_edge(&sn, &tn, w.clamp(-10.0, 10.0), &[]);
+                topo_edges_raw.push((s.to_string(), t.to_string(), w.clamp(-10.0, 10.0)));
             }
         }
     }
 
     let base_graph = build_azure_failure_ontology_graph();
+    let live_graph_digest = crate::telemetry_concept_map::canonical_sha256_graph_digest(&live_topo_graph);
     let cutoff_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
-    let keys: Vec<(String, String)> = series_by_concept.keys().cloned().collect();
-    for i in 0..keys.len().min(12) {
-        for j in (i + 1)..keys.len().min(12) {
-            if keys[i].0 != keys[j].0 {
+
+    // 1. Intra-resource bidirectional causal inference (per resource, canonical failure-ontology concept mapping)
+    let mut by_resource_concepts: BTreeMap<(String, String), Vec<(String, Vec<TelemetryPoint>)>> = BTreeMap::new();
+    for ((sub, rid, con), pts) in &series_by_res_concept {
+        if pts.len() >= 8 {
+            by_resource_concepts
+                .entry((sub.clone(), rid.clone()))
+                .or_default()
+                .push((con.clone(), pts.clone()));
+        }
+    }
+
+    let mut intra_eval_budget = 36usize;
+    for ((sub, rid), concept_list) in &by_resource_concepts {
+        if concept_list.len() < 2 || intra_eval_budget == 0 {
+            continue;
+        }
+        for i in 0..concept_list.len().min(6) {
+            for j in 0..concept_list.len().min(6) {
+                if i == j || intra_eval_budget == 0 {
+                    continue;
+                }
+                intra_eval_budget -= 1;
+                let (raw_c, pts_c) = &concept_list[i];
+                let (raw_e, pts_e) = &concept_list[j];
+                let canon_c = crate::telemetry_concept_map::canonical_concept_for_metric(raw_c);
+                let canon_e = crate::telemetry_concept_map::canonical_concept_for_metric(raw_e);
+                let cause_s = MetricTimeSeries {
+                    concept: if canon_c != "unclassified_telemetry_signal" && canon_c != canon_e {
+                        canon_c.to_string()
+                    } else {
+                        raw_c.clone()
+                    },
+                    points: pts_c.clone(),
+                };
+                let effect_s = MetricTimeSeries {
+                    concept: if canon_e != "unclassified_telemetry_signal" && canon_c != canon_e {
+                        canon_e.to_string()
+                    } else {
+                        raw_e.clone()
+                    },
+                    points: pts_e.clone(),
+                };
+                let backdoor_names = base_graph.find_backdoor_adjustment_set(&cause_s.concept, &effect_s.concept);
+                let sibling_confs: Vec<MetricTimeSeries> = concept_list
+                    .iter()
+                    .enumerate()
+                    .filter(|(k, (c_name, _))| {
+                        *k != i
+                            && *k != j
+                            && (backdoor_names.is_empty()
+                                || backdoor_names
+                                    .iter()
+                                    .any(|b| b == c_name || b == crate::telemetry_concept_map::canonical_concept_for_metric(c_name)))
+                    })
+                    .take(3)
+                    .map(|(_, (c_name, c_pts))| MetricTimeSeries {
+                        concept: crate::telemetry_concept_map::canonical_concept_for_metric(c_name).to_string(),
+                        points: c_pts.clone(),
+                    })
+                    .collect();
+                confounders_checked = confounders_checked.saturating_add(sibling_confs.len());
+                let verdict = infer_temporal_causal_verdict(
+                    &cause_s,
+                    &effect_s,
+                    &sibling_confs,
+                    &base_graph,
+                    cutoff_ms,
+                    300_000,
+                    3,
+                );
+                evaluated += 1;
+                let rec = CausalEdgeEvidenceRecord {
+                    subscription_id: sub.clone(),
+                    cause_concept: verdict.cause_concept.clone(),
+                    relation_type: String::from("temporal_causes"),
+                    effect_concept: verdict.effect_concept.clone(),
+                    evidence_grade: String::from(grade_slug(verdict.grade)),
+                    optimal_lag_seconds: i64::try_from(verdict.optimal_lag_steps.saturating_mul(300)).unwrap_or(0),
+                    granger_r2_gain: verdict.forward_granger_r2_gain.clamp(0.0, 1.0),
+                    confounder_controlled: !verdict.confounder_blocked && verdict.unmeasured_confounders.is_empty(),
+                    counterfactual_verified: matches!(
+                        verdict.grade,
+                        CausalEvidenceGrade::QuasiExperimental | CausalEvidenceGrade::InterventionalVerified
+                    ),
+                    evidence_cutoff_iso: now_iso.to_string(),
+                    graph_digest: live_graph_digest.clone(),
+                };
+                if let Ok(sql) = build_upsert_causal_edge_evidence_sql(&rec) {
+                    if client.simple_query(&sql).await.is_ok() {
+                        persisted_edges += 1;
+                    }
+                }
+                if crate::temporal_causal_hypothesis_links::persist_causal_hypothesis_with_resource_links(
+                    &mut client,
+                    sub,
+                    &verdict,
+                    grade_slug(verdict.grade),
+                    now_iso,
+                    Some(rid),
+                    Some(rid),
+                )
+                .await
+                .is_some()
+                {
+                    hypotheses_distilled += 1;
+                }
+            }
+        }
+    }
+
+    // 2. Topology-adjacent resource-pair causal inference using per-resource dominant single-metric series
+    // (never mixing heterogeneous metrics) and topology parent confounders.
+    let mut dominant_series_by_short: BTreeMap<(String, String), (String, String, Vec<TelemetryPoint>)> =
+        BTreeMap::new();
+    for ((sub, rid), concept_list) in &by_resource_concepts {
+        let short_res = rid.rsplit('/').next().unwrap_or(rid).trim().to_ascii_lowercase();
+        if let Some((best_con, best_pts)) = concept_list.iter().max_by(|a, b| {
+            let a_max = a.1.iter().map(|p| p.value).fold(0.0_f64, f64::max);
+            let b_max = b.1.iter().map(|p| p.value).fold(0.0_f64, f64::max);
+            a_max.total_cmp(&b_max).then_with(|| a.1.len().cmp(&b.1.len()))
+        }) {
+            dominant_series_by_short
+                .entry((sub.clone(), short_res))
+                .or_insert_with(|| (rid.clone(), best_con.clone(), best_pts.clone()));
+        }
+    }
+
+    for (raw_src, raw_dst, _) in topo_edges_raw.iter().take(32) {
+        let src_l = raw_src.rsplit('/').next().unwrap_or(raw_src).to_ascii_lowercase();
+        let dst_l = raw_dst.rsplit('/').next().unwrap_or(raw_dst).to_ascii_lowercase();
+        if src_l.is_empty() || dst_l.is_empty() || src_l == dst_l {
+            continue;
+        }
+        let pair_match = dominant_series_by_short
+            .iter()
+            .find(|((_, r), _)| r == &src_l)
+            .and_then(|((sub, _), (src_full, _, src_pts))| {
+                dominant_series_by_short
+                    .get(&(sub.clone(), dst_l.clone()))
+                    .map(|(dst_full, _, dst_pts)| {
+                        (sub.clone(), src_full.clone(), dst_full.clone(), src_pts.clone(), dst_pts.clone())
+                    })
+            });
+        let Some((sub, src_full, dst_full, src_pts, dst_pts)) = pair_match else {
+            continue;
+        };
+        let topo_backdoors = live_topo_graph.find_backdoor_adjustment_set(&src_l, &dst_l);
+        let conf_series: Vec<MetricTimeSeries> = topo_backdoors
+            .iter()
+            .filter_map(|b| {
+                dominant_series_by_short
+                    .get(&(sub.clone(), b.to_ascii_lowercase()))
+                    .map(|(_, _, pts)| MetricTimeSeries {
+                        concept: b.clone(),
+                        points: pts.clone(),
+                    })
+            })
+            .take(3)
+            .collect();
+        confounders_checked = confounders_checked.saturating_add(conf_series.len());
+        let cause_s = MetricTimeSeries { concept: src_l.clone(), points: src_pts };
+        let effect_s = MetricTimeSeries { concept: dst_l.clone(), points: dst_pts };
+        let verdict = infer_temporal_causal_verdict(
+            &cause_s,
+            &effect_s,
+            &conf_series,
+            &live_topo_graph,
+            cutoff_ms,
+            300_000,
+            3,
+        );
+        evaluated += 1;
+        let rec = CausalEdgeEvidenceRecord {
+            subscription_id: sub.clone(),
+            cause_concept: src_l,
+            relation_type: String::from("topology_temporal_causes"),
+            effect_concept: dst_l,
+            evidence_grade: String::from(grade_slug(verdict.grade)),
+            optimal_lag_seconds: i64::try_from(verdict.optimal_lag_steps.saturating_mul(300)).unwrap_or(0),
+            granger_r2_gain: verdict.forward_granger_r2_gain.clamp(0.0, 1.0),
+            confounder_controlled: !verdict.confounder_blocked && verdict.unmeasured_confounders.is_empty(),
+            counterfactual_verified: matches!(
+                verdict.grade,
+                CausalEvidenceGrade::QuasiExperimental | CausalEvidenceGrade::InterventionalVerified
+            ),
+            evidence_cutoff_iso: now_iso.to_string(),
+            graph_digest: live_graph_digest.clone(),
+        };
+        if let Ok(sql) = build_upsert_causal_edge_evidence_sql(&rec) {
+            if client.simple_query(&sql).await.is_ok() {
+                persisted_edges += 1;
+            }
+        }
+        if crate::temporal_causal_hypothesis_links::persist_causal_hypothesis_with_resource_links(
+            &mut client,
+            &sub,
+            &verdict,
+            grade_slug(verdict.grade),
+            now_iso,
+            Some(&src_full),
+            Some(&dst_full),
+        )
+        .await
+        .is_some()
+        {
+            hypotheses_distilled += 1;
+        }
+    }
+
+    // 2B. Cross-domain subscription-level causal probe using 5-minute time-bucketed max stress
+    // per canonical concept (captures Change -> Error/Latency and Error/Traffic -> Cost cascades
+    // across resources without unordered raw mixing).
+    let mut bucketed_by_sub_concept: BTreeMap<(String, String), BTreeMap<i64, f64>> = BTreeMap::new();
+    for ((sub, _, raw_con), pts) in &series_by_res_concept {
+        let canon = crate::telemetry_concept_map::canonical_concept_for_metric(raw_con);
+        if canon == "unclassified_telemetry_signal" {
+            continue;
+        }
+        let buckets = bucketed_by_sub_concept
+            .entry((sub.clone(), canon.to_string()))
+            .or_default();
+        for p in pts {
+            let b = (p.valid_at_ms / 300_000) * 300_000;
+            buckets
+                .entry(b)
+                .and_modify(|v| {
+                    if p.value > *v {
+                        *v = p.value;
+                    }
+                })
+                .or_insert(p.value);
+        }
+    }
+    const CROSS_DOMAIN_PAIRS: &[(&str, &str)] = &[
+        ("config_change_event", "error_rate_spike"),
+        ("config_change_event", "latency_degradation"),
+        ("config_change_event", "availability_drop"),
+        ("traffic_load_surge", "cpu_saturation"),
+        ("traffic_load_surge", "cost_anomaly_spike"),
+        ("cpu_saturation", "latency_degradation"),
+        ("memory_pressure", "error_rate_spike"),
+        ("availability_drop", "error_rate_spike"),
+    ];
+    let subs_seen: std::collections::BTreeSet<String> = bucketed_by_sub_concept
+        .keys()
+        .map(|(s, _)| s.clone())
+        .collect();
+    for sub in &subs_seen {
+        for &(c_con, e_con) in CROSS_DOMAIN_PAIRS {
+            let (Some(cb), Some(eb)) = (
+                bucketed_by_sub_concept.get(&(sub.clone(), c_con.to_string())),
+                bucketed_by_sub_concept.get(&(sub.clone(), e_con.to_string())),
+            ) else {
+                continue;
+            };
+            if cb.len() < 8 || eb.len() < 8 {
                 continue;
             }
             let cause_s = MetricTimeSeries {
-                concept: keys[i].1.clone(),
-                points: series_by_concept[&keys[i]].clone(),
+                concept: c_con.to_string(),
+                points: cb.iter().map(|(&t, &v)| TelemetryPoint { valid_at_ms: t, value: v }).collect(),
             };
             let effect_s = MetricTimeSeries {
-                concept: keys[j].1.clone(),
-                points: series_by_concept[&keys[j]].clone(),
+                concept: e_con.to_string(),
+                points: eb.iter().map(|(&t, &v)| TelemetryPoint { valid_at_ms: t, value: v }).collect(),
             };
-            if cause_s.points.len() < 8 || effect_s.points.len() < 8 {
-                continue;
-            }
-            let mut g = live_topo_graph.clone();
-            g.add_edge(&cause_s.concept, &effect_s.concept, 0.7, &[]);
-            let backdoor_names = g.find_backdoor_adjustment_set(&cause_s.concept, &effect_s.concept);
-            let sibling_confs: Vec<MetricTimeSeries> = keys
-                .iter()
-                .enumerate()
-                .filter(|(k, (sub, con))| {
-                    *k != i
-                        && *k != j
-                        && sub == &keys[i].0
-                        && series_by_concept[&(sub.clone(), con.clone())].len() >= 8
-                        && (backdoor_names.is_empty() || backdoor_names.iter().any(|b| b == con))
-                })
-                .take(3)
-                .map(|(_, (sub, con))| MetricTimeSeries {
-                    concept: con.clone(),
-                    points: series_by_concept[&(sub.clone(), con.clone())].clone(),
-                })
-                .collect();
-            confounders_checked = confounders_checked.saturating_add(sibling_confs.len());
             let verdict = infer_temporal_causal_verdict(
-                &cause_s,
-                &effect_s,
-                &sibling_confs,
-                &g,
-                cutoff_ms,
-                300_000,
-                3,
+                &cause_s, &effect_s, &[], &base_graph, cutoff_ms, 300_000, 3,
             );
             evaluated += 1;
             let rec = CausalEdgeEvidenceRecord {
-                subscription_id: keys[i].0.clone(),
-                cause_concept: verdict.cause_concept.clone(),
-                relation_type: String::from("temporal_causes"),
-                effect_concept: verdict.effect_concept.clone(),
+                subscription_id: sub.clone(),
+                cause_concept: c_con.to_string(),
+                relation_type: String::from("cross_domain_temporal_causes"),
+                effect_concept: e_con.to_string(),
                 evidence_grade: String::from(grade_slug(verdict.grade)),
                 optimal_lag_seconds: i64::try_from(verdict.optimal_lag_steps.saturating_mul(300)).unwrap_or(0),
                 granger_r2_gain: verdict.forward_granger_r2_gain.clamp(0.0, 1.0),
@@ -349,65 +610,202 @@ async fn run_worker_pass(
                     CausalEvidenceGrade::QuasiExperimental | CausalEvidenceGrade::InterventionalVerified
                 ),
                 evidence_cutoff_iso: now_iso.to_string(),
-                graph_digest: format!("sha256:{:016x}", now_ms),
+                graph_digest: live_graph_digest.clone(),
             };
             if let Ok(sql) = build_upsert_causal_edge_evidence_sql(&rec) {
                 if client.simple_query(&sql).await.is_ok() {
                     persisted_edges += 1;
                 }
             }
-            if crate::temporal_causal_hypothesis_links::persist_causal_hypothesis_with_link(
-                &mut client,
-                &keys[i].0,
-                &verdict,
-                grade_slug(verdict.grade),
-                now_iso,
-            )
-            .await
-            .is_some()
-            {
-                hypotheses_distilled += 1;
+        }
+    }
+
+    // 3. Two-Layer Incident RCA over highest-stress observed resource + persist verdict & auto-preregister HOT ticket
+    let mut rca_abstained = true;
+    let peak_resource = by_resource_concepts
+        .iter()
+        .filter(|(_, list)| list.len() >= 2)
+        .max_by(|(_, a), (_, b)| {
+            let peak = |l: &Vec<(String, Vec<TelemetryPoint>)>| -> f64 {
+                l.iter()
+                    .flat_map(|(_, pts)| pts.iter().map(|p| p.value))
+                    .fold(0.0_f64, f64::max)
+            };
+            peak(a).total_cmp(&peak(b))
+        });
+    if let Some(((sub, rid), concept_list)) = peak_resource {
+        if let Some((sym_idx, (sym_raw, sym_pts))) = concept_list.iter().enumerate().max_by(|(_, a), (_, b)| {
+            let a_last = a.1.last().map_or(0.0, |p| p.value);
+            let b_last = b.1.last().map_or(0.0, |p| p.value);
+            a_last.total_cmp(&b_last)
+        }) {
+            let sym = MetricTimeSeries {
+                concept: crate::telemetry_concept_map::canonical_concept_for_metric(sym_raw).to_string(),
+                points: sym_pts.clone(),
+            };
+            let cands: Vec<MetricTimeSeries> = concept_list
+                .iter()
+                .enumerate()
+                .filter(|(idx, _)| *idx != sym_idx)
+                .take(4)
+                .map(|(_, (c, p))| MetricTimeSeries {
+                    concept: crate::telemetry_concept_map::canonical_concept_for_metric(c).to_string(),
+                    points: p.clone(),
+                })
+                .collect();
+            let rca = diagnose_azure_incident_two_layer(
+                rid,
+                &sym,
+                &cands,
+                &base_graph,
+                cutoff_ms,
+                now_ms.saturating_sub(60_000),
+                now_ms,
+                300_000,
+                &BTreeMap::new(),
+            );
+            rca_abstained = rca.abstained;
+            if !rca.abstained {
+                let rca_id = format!(
+                    "rca:two-layer:{}:{}",
+                    rid.rsplit('/').next().unwrap_or(rid).chars().take(40).collect::<String>(),
+                    rca.symptom_concept.chars().take(32).collect::<String>()
+                );
+                let rca_payload = json!({
+                    "rca_id": rca_id,
+                    "subscription_id": sub,
+                    "resource_id": rid,
+                    "symptom_concept": rca.symptom_concept,
+                    "physical_root_cause": rca.physical_root_cause,
+                    "failure_class": rca.failure_class.slug(),
+                    "granger_r2_gain": rca.granger_r2_gain,
+                    "do_impact_score": rca.do_impact_score,
+                    "mttd_ms": rca.mttd_ms,
+                    "blindspot_detected": rca.blindspot_detected,
+                    "why_missed_code": rca.why_missed_code,
+                    "recommended_guard": rca.recommended_guard,
+                    "graph_digest": live_graph_digest,
+                    "recorded_at": now_iso,
+                    "execution_authority": false,
+                    "self_reward": 0.0,
+                });
+                let rid_q = fdai_http_runtime::pg_adapter::pg_quote_literal(rid);
+                let rca_id_q = fdai_http_runtime::pg_adapter::pg_quote_literal(&rca_id);
+                let rca_props_q = fdai_http_runtime::pg_adapter::pg_quote_literal(&rca_payload.to_string());
+                let kv_key_q = fdai_http_runtime::pg_adapter::pg_quote_literal("temporal-causal:latest-rca");
+                let rca_sql = format!(
+                    "INSERT INTO state_kv (key, value, updated_at) VALUES ({kv_key_q}, {rca_props_q}::jsonb, NOW()) \
+                     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW(); \
+                     INSERT INTO ontology_resource (id, object_type, properties, created_at, updated_at) \
+                     SELECT {rca_id_q}, 'CausalHypothesis', {rca_props_q}::jsonb, NOW(), NOW() \
+                     WHERE EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = {rid_q}) \
+                     ON CONFLICT (id) DO UPDATE SET properties = EXCLUDED.properties, updated_at = NOW(); \
+                     INSERT INTO ontology_link (link_type, from_id, to_id, properties) \
+                     SELECT 'evidence_supports_hypothesis', r.id, {rca_id_q}, '{{}}'::jsonb \
+                     FROM ontology_resource r \
+                     WHERE r.id = {rid_q} AND EXISTS (SELECT 1 FROM ontology_resource h WHERE h.id = {rca_id_q}) \
+                     ON CONFLICT (from_id, link_type, to_id) DO NOTHING;"
+                );
+                let _ = client.simple_query(&rca_sql).await;
+                let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
+                    Some(&mut client),
+                    crate::operational_alert_dispatcher::OperationalAlertEvent {
+                        source: String::from("temporal_causal_worker"),
+                        alert_kind: String::from("two_layer_rca"),
+                        severity: if rca.blindspot_detected || rca.do_impact_score >= 0.60 {
+                            crate::operational_alert_dispatcher::AlertSeverity::High
+                        } else {
+                            crate::operational_alert_dispatcher::AlertSeverity::Medium
+                        },
+                        subscription_id: sub.clone(),
+                        resource_id: rid.clone(),
+                        title: format!("Two-Layer RCA: {} -> {}", rca.physical_root_cause, rca.symptom_concept),
+                        summary: format!(
+                            "failure_class={} granger_r2={:.3} do_impact={:.3} blindspot={} recommended_guard={}",
+                            rca.failure_class.slug(), rca.granger_r2_gain, rca.do_impact_score, rca.blindspot_detected, rca.recommended_guard
+                        ),
+                        recommended_guard: Some(rca.recommended_guard.clone()),
+                        evidence_digest: live_graph_digest.clone(),
+                        observed_at: now_iso.to_string(),
+                    },
+                )
+                .await;
+
+                // Auto-preregister a HOT forecast ticket for external settlement if none is currently open for this scope
+                let scope_q = fdai_http_runtime::pg_adapter::pg_quote_literal(rid);
+                let open_chk = format!(
+                    "SELECT count(*) FROM hot_forecast_ticket \
+                     WHERE domain_slug = 'temporal-causal-rca' AND target_scope = {scope_q} AND settlement_status = 'open'"
+                );
+                let has_open = client
+                    .simple_query(&open_chk)
+                    .await
+                    .ok()
+                    .and_then(|q| q.rows.first().and_then(|r| r.first()).and_then(|c| c.as_deref()).and_then(|s| s.parse::<i64>().ok()))
+                    .unwrap_or(1)
+                    > 0;
+                if !has_open {
+                    let baseline = sym_pts.last().map_or(0.5, |p| p.value).clamp(0.05, 0.99);
+                    let pred_out = (baseline * (1.0 - rca.do_impact_score.clamp(0.05, 0.65))).clamp(0.02, 0.95);
+                    let outcome = TwinBranchOutcome {
+                        branch_id: format!("rca-auto-{now_ms}"),
+                        action_type_id: rca.recommended_guard.clone(),
+                        predicted_outcome: pred_out,
+                        conformal_interval: ConformalInterval {
+                            lower: (pred_out - 0.12).max(0.0),
+                            point: pred_out,
+                            upper: (pred_out + 0.12).min(1.0),
+                            target_coverage: 0.90,
+                        },
+                        converged: true,
+                        steps_executed: 1,
+                        inhibited_edges: 0,
+                        uncertain_edges: 0,
+                        scenario_digest: live_graph_digest.clone(),
+                    };
+                    let ticket = build_twin_preregistration_ticket(
+                        now_ms.max(1),
+                        "temporal-causal-rca",
+                        rid,
+                        &outcome,
+                        baseline,
+                        true,
+                        now_ms,
+                    );
+                    let rec = HotForecastTicketRecord {
+                        ticket_id: i64::try_from(ticket.ticket_id.max(1)).unwrap_or(1),
+                        domain_slug: ticket.domain_slug,
+                        target_scope: ticket.target_scope,
+                        action_type_id: ticket.action_type_id,
+                        pre_registered_s1_conf: ticket.pre_registered_s1_conf,
+                        predicted_rel_gain: ticket.predicted_rel_gain,
+                        predicted_outcome: pred_out,
+                        conformal_lower: (pred_out - 0.12).max(0.0),
+                        conformal_upper: (pred_out + 0.12).min(1.0),
+                        registered_unix_ms: i64::try_from(ticket.registered_unix_ms).unwrap_or(0),
+                        ttl_ms: i64::try_from(ticket.ttl_ms).unwrap_or(1_800_000),
+                    };
+                    if let Ok(ins_sql) = build_insert_hot_forecast_ticket_sql(&rec) {
+                        let _ = client.simple_query(&ins_sql).await;
+                    }
+                }
             }
         }
     }
 
-    let mut rca_abstained = true;
-    if let Some((first_key, pts)) = series_by_concept.iter().next() {
-        let sym = MetricTimeSeries {
-            concept: first_key.1.clone(),
-            points: pts.clone(),
-        };
-        let cands: Vec<MetricTimeSeries> = series_by_concept
-            .iter()
-            .skip(1)
-            .take(4)
-            .map(|((_, c), p)| MetricTimeSeries {
-                concept: c.clone(),
-                points: p.clone(),
-            })
-            .collect();
-        let rca = diagnose_azure_incident_two_layer(
-            &first_key.0,
-            &sym,
-            &cands,
-            &base_graph,
-            cutoff_ms,
-            now_ms.saturating_sub(60_000),
-            now_ms,
-            300_000,
-            &BTreeMap::new(),
-        );
-        rca_abstained = rca.abstained;
-    }
-
+    // 4. Expanded structured horizontal preventive gap abduction (13 resource types, JSON property parsing)
     let mut persisted_gaps = 0usize;
     let inv_sql = "SELECT id, COALESCE(properties->>'type', ''), \
                           COALESCE(properties->'properties'->>'subscriptionId', 'default'), \
                           COALESCE(properties::text, '{}') \
                    FROM ontology_resource \
                    WHERE object_type = 'Resource' \
-                     AND properties->>'type' IN ('compute.vm', 'postgresql-server', 'kubernetes-cluster', 'key-vault') \
-                   ORDER BY updated_at DESC LIMIT 64";
+                     AND properties->>'type' IN ( \
+                         'compute.vm', 'compute.vm-scale-set', 'postgresql-server', 'kubernetes-cluster', \
+                         'key-vault', 'app-service', 'web-app', 'function-app', 'container-app', \
+                         'database.sql', 'database.cosmos', 'cache.redis', 'ai.openai' \
+                     ) \
+                   ORDER BY updated_at DESC LIMIT 200";
     if let Ok(qr) = client.simple_query(inv_sql).await {
         let mut inv_items: Vec<AzureResourceInventoryItem> = Vec::new();
         for row in &qr.rows {
@@ -418,22 +816,23 @@ async fn run_worker_pass(
             if rid.is_empty() || rtype.is_empty() {
                 continue;
             }
-            let mut guards = Vec::new();
-            if props_raw.contains("networkSecurityGroup") {
-                guards.push(String::from("zero_trust_nsg_guard"));
+            let props_val: Value = fdai_http_runtime::serde_json::from_str(props_raw).unwrap_or_else(|_| json!({}));
+            let (guards, _) = crate::telemetry_concept_map::evaluate_resource_guards_from_json(rtype, &props_val);
+            // Auto-resolve previously open `preventive_guard_gaps` once the guard is verified active on this resource!
+            if !guards.is_empty() {
+                let rid_q = fdai_http_runtime::pg_adapter::pg_quote_literal(rid);
+                let in_guards: String = guards
+                    .iter()
+                    .map(|g| fdai_http_runtime::pg_adapter::pg_quote_literal(g))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let resolve_sql = format!(
+                    "UPDATE preventive_guard_gaps SET resolved_at = NOW() \
+                     WHERE resource_id = {rid_q} AND missing_guard IN ({in_guards}) AND resolved_at IS NULL;"
+                );
+                let _ = client.simple_query(&resolve_sql).await;
             }
-            if props_raw.contains("enableAutoScaling") || props_raw.contains("autoScaleSettings") {
-                guards.push(String::from("azure_capacity_watermark_and_autoscale_guard"));
-            }
-            if props_raw.contains("workspaceResourceId") || props_raw.contains("WorkspaceResourceId") {
-                guards.push(String::from("azure_diagnostic_settings_and_telemetry_watchdog"));
-            }
-            let fc = match rtype {
-                "compute.vm" => AzureFailureClass::ComputeLivenessFailure,
-                "postgresql-server" | "kubernetes-cluster" => AzureFailureClass::CapacityExhaustionFailure,
-                "key-vault" => AzureFailureClass::CredentialOrCertExpiryFailure,
-                _ => AzureFailureClass::ObservabilityBlindspot,
-            };
+            let fc = crate::telemetry_concept_map::failure_class_for_resource_type(rtype);
             inv_items.push(AzureResourceInventoryItem {
                 subscription_id: if sub.is_empty() { String::from("default") } else { sub.to_string() },
                 resource_id: rid.to_string(),
@@ -446,6 +845,8 @@ async fn run_worker_pass(
             AzureFailureClass::ComputeLivenessFailure,
             AzureFailureClass::CapacityExhaustionFailure,
             AzureFailureClass::CredentialOrCertExpiryFailure,
+            AzureFailureClass::ControlPlaneDriftFailure,
+            AzureFailureClass::ObservabilityBlindspot,
         ] {
             for gap in abduce_horizontal_preventive_gaps(target_class, &inv_items).into_iter().take(24) {
                 let rec = PreventiveGuardGapRecord {
@@ -538,21 +939,20 @@ async fn settle_open_tickets_from_pg(client: &mut PgWireClient, now_ms: u64) -> 
             }
         }
         // 2nd priority: live azure_telemetry_series observation after registration timestamp
+        // normalized to [0.0, 1.0] so raw percentage/count scales never skew HOT Brier settlement.
         if independent_after.is_none() {
             let obs_sql = format!(
-                "SELECT value FROM azure_telemetry_series \
+                "SELECT value, metric_or_change_concept FROM azure_telemetry_series \
                  WHERE resource_id = {scope_q} \
                    AND (EXTRACT(EPOCH FROM valid_at) * 1000)::bigint >= {reg_ms} \
                  ORDER BY valid_at DESC LIMIT 1"
             );
             if let Ok(obs_qr) = client.simple_query(&obs_sql).await {
-                independent_after = obs_qr
-                    .rows
-                    .first()
-                    .and_then(|r| r.first())
-                    .and_then(|c| c.as_deref())
-                    .and_then(|s| s.parse::<f64>().ok())
-                    .filter(|v| v.is_finite());
+                if let Some(row) = obs_qr.rows.first() {
+                    let raw = row.first().and_then(|c| c.as_deref()).and_then(|s| s.parse::<f64>().ok()).filter(|v| v.is_finite());
+                    let con = row.get(1).and_then(|c| c.as_deref()).unwrap_or("");
+                    independent_after = raw.map(|v| normalize_telemetry_settlement_value(con, v));
+                }
             }
         }
         let Some(after_val) = independent_after else {
@@ -636,6 +1036,31 @@ async fn settle_open_tickets_from_pg(client: &mut PgWireClient, now_ms: u64) -> 
         };
         if let Ok(up_sql) = build_upsert_hot_calibration_state_sql(&cal_rec) {
             let _ = client.simple_query(&up_sql).await;
+        }
+        if post.hot_misrep_veto || post.hot_zombie_habit_veto || post.hot_brier_error >= 0.35 || cal.zero_gain_streak >= 3 {
+            let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
+                Some(client),
+                crate::operational_alert_dispatcher::OperationalAlertEvent {
+                    source: String::from("temporal_causal_worker"),
+                    alert_kind: String::from("hot_calibration_drift"),
+                    severity: if post.hot_misrep_veto || post.hot_zombie_habit_veto {
+                        crate::operational_alert_dispatcher::AlertSeverity::High
+                    } else {
+                        crate::operational_alert_dispatcher::AlertSeverity::Medium
+                    },
+                    subscription_id: domain.to_string(),
+                    resource_id: scope.to_string(),
+                    title: format!("HOT Calibration Drift on domain '{domain}' (Brier={:.3})", post.hot_brier_error),
+                    summary: format!(
+                        "ticket={} rolling_brier_ema={:.3} misrep_veto={} zombie_veto={} zero_gain_streak={}",
+                        tid, cal.rolling_brier_ema, post.hot_misrep_veto, post.hot_zombie_habit_veto, cal.zero_gain_streak
+                    ),
+                    recommended_guard: Some(String::from("hot_metacognitive_recalibration_review")),
+                    evidence_digest: format!("hot-drift:{domain}:{tid}"),
+                    observed_at: format_utc_rfc3339_now(),
+                },
+            )
+            .await;
         }
     }
     settled
@@ -790,6 +1215,22 @@ mod tests {
         assert!(!snap.execution_authority);
         assert_eq!(snap.self_reward, 0.0);
         assert!(!snap.phenomenal_consciousness_proven);
+    }
+
+    #[test]
+    fn telemetry_settlement_normalization_bounds_percentages_and_counts_into_unit_interval() {
+        assert!((normalize_telemetry_settlement_value("percentage_cpu", 88.5) - 0.885).abs() < 1e-6);
+        assert!((normalize_telemetry_settlement_value("log_error_rate", 0.15) - 0.15).abs() < 1e-6);
+        let bounded = normalize_telemetry_settlement_value("active_connections", 120.0);
+        assert!((0.0..=1.0).contains(&bounded) && bounded < 0.80, "must avoid x/(1+x) saturation: {bounded}");
+        assert_eq!(normalize_telemetry_settlement_value("cpu", f64::NAN), 0.0);
+    }
+
+    #[test]
+    fn latest_telemetry_window_sql_selects_most_recent_rows_before_chronological_sort() {
+        let sql = build_latest_telemetry_window_sql(4_000);
+        assert!(sql.contains("ORDER BY valid_at DESC LIMIT 4000"));
+        assert!(sql.ends_with("ORDER BY valid_at ASC"));
     }
 
     #[test]

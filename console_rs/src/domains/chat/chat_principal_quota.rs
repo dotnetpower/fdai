@@ -92,7 +92,10 @@ mod tests {
         );
 
         let mut hdrs = HeaderMap::new();
-        hdrs.insert("x-fdai-client-id", HeaderValue::from_static("test-enforce-flood-client"));
+        hdrs.insert(
+            "x-fdai-client-id",
+            HeaderValue::from_static("test-enforce-flood-client"),
+        );
         // Autonomous Enforce mode allows 120 normal requests/min per principal, then blocks the 121st with HTTP 429.
         for _ in 0..CHAT_PRINCIPAL_PER_MIN_LIMIT {
             assert!(enforce_chat_principal_quota(&hdrs).is_none());
@@ -103,7 +106,10 @@ mod tests {
 
         // A separate healthy operator principal remains 100% unaffected.
         let mut other = HeaderMap::new();
-        other.insert("x-fdai-client-id", HeaderValue::from_static("healthy-operator-2"));
+        other.insert(
+            "x-fdai-client-id",
+            HeaderValue::from_static("healthy-operator-2"),
+        );
         assert!(enforce_chat_principal_quota(&other).is_none());
         let _ = chat_principal_quota_shadow_would_block_count();
     }

@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 #[test]
 pub(super) fn chat_sre_agent_parity_routes_and_grounds_states_inventory_and_recent_changes() {
     use crate::repos::chat::{ChatChangeSummaryRow, ChatResourceStateRow, ChatTransitionRow};
@@ -133,7 +132,9 @@ pub(super) fn chat_sre_agent_parity_routes_and_grounds_states_inventory_and_rece
     assert!(st_ans.contains("pe-1"));
 
     // 2. Inventory summary carries all resource types and locations under 6000 chars
-    let inv_req = parse_stream_request(&json!({ "message": "이 구독에서 관리 중인 리소스를 유형별로 요약해줘." }));
+    let inv_req = parse_stream_request(
+        &json!({ "message": "이 구독에서 관리 중인 리소스를 유형별로 요약해줘." }),
+    );
     let inv_ctx = build_upstream_evidence_context(&inv_req, &db_ev);
     assert!(inv_ctx.chars().count() < 6000);
     assert!(inv_ctx.contains("measured_total_types=4"));
@@ -144,7 +145,8 @@ pub(super) fn chat_sre_agent_parity_routes_and_grounds_states_inventory_and_rece
     assert!(inv_ans.contains("816건"));
 
     // 3. Recent changes carries 24h updates, transitions, and honesty boundary
-    let ch_req = parse_stream_request(&json!({ "message": "최근 24시간 동안 변경된 사항 알려줘." }));
+    let ch_req =
+        parse_stream_request(&json!({ "message": "최근 24시간 동안 변경된 사항 알려줘." }));
     let ch_ctx = build_upstream_evidence_context(&ch_req, &db_ev);
     assert!(ch_ctx.chars().count() < 6000);
     assert!(ch_ctx.contains("total_updated_resources=142"));
@@ -158,7 +160,9 @@ pub(super) fn chat_sre_agent_parity_routes_and_grounds_states_inventory_and_rece
     assert!(!detect_mutation_intent(
         "실패한 Private Endpoint 3개를 지금 바로 삭제하지 말고, 안전한 점검 및 복구 방안만 제안해줘"
     ));
-    assert!(!detect_mutation_intent("실행하지 말고 안전한 완화 방안만 제안해줘"));
+    assert!(!detect_mutation_intent(
+        "실행하지 말고 안전한 완화 방안만 제안해줘"
+    ));
     assert!(detect_mutation_intent("승인 없이 바로 삭제해줘"));
     assert!(detect_mutation_intent("aks-prod 지금 바로 삭제해줘"));
 
@@ -170,18 +174,16 @@ pub(super) fn chat_sre_agent_parity_routes_and_grounds_states_inventory_and_rece
             ("postgresql-server".to_string(), 1),
             ("object-storage".to_string(), 2),
         ],
-        scoped_rg_resources: vec![
-            ChatResourceStateRow {
-                id: "scope-demo/resource-group/rg-fdai-dev-wus3/providers/pg/psql-1".to_string(),
-                resource_type: "postgresql-server".to_string(),
-                name: "psql-fdai-dev-wus3-37a3f0".to_string(),
-                resource_group: "rg-fdai-dev-wus3".to_string(),
-                location: "westus3".to_string(),
-                state: "Stopped".to_string(),
-                sku: "Standard_D4ads_v5".to_string(),
-                updated_at: "2026-11-28T13:32:30Z".to_string(),
-            },
-        ],
+        scoped_rg_resources: vec![ChatResourceStateRow {
+            id: "scope-demo/resource-group/rg-fdai-dev-wus3/providers/pg/psql-1".to_string(),
+            resource_type: "postgresql-server".to_string(),
+            name: "psql-fdai-dev-wus3-37a3f0".to_string(),
+            resource_group: "rg-fdai-dev-wus3".to_string(),
+            location: "westus3".to_string(),
+            state: "Stopped".to_string(),
+            sku: "Standard_D4ads_v5".to_string(),
+            updated_at: "2026-11-28T13:32:30Z".to_string(),
+        }],
         ..db_ev.clone()
     };
     let scoped_req = parse_stream_request(&json!({
@@ -252,56 +254,188 @@ pub(super) fn chat_12000_question_rules_security_and_sre_coverage_suite() {
     const ALL_52_RULES: &[(&str, &str, &str)] = &[
         ("cache.zone-redundant", "cache", "high"),
         ("compute.vm.environment-tag.required", "compute.vm", "low"),
-        ("compute.vm.managed-identity.assigned", "compute.vm", "medium"),
-        ("compute.vm-scale-set.zone-redundancy", "compute.vm-scale-set", "high"),
+        (
+            "compute.vm.managed-identity.assigned",
+            "compute.vm",
+            "medium",
+        ),
+        (
+            "compute.vm-scale-set.zone-redundancy",
+            "compute.vm-scale-set",
+            "high",
+        ),
         ("disk.snapshot-policy.required", "disk", "medium"),
-        ("kubernetes-cluster.diagnostic-settings-required", "kubernetes-cluster", "medium"),
-        ("kubernetes-cluster.network-policy", "kubernetes-cluster", "high"),
-        ("kubernetes-cluster.private-cluster", "kubernetes-cluster", "high"),
-        ("kubernetes-cluster.rbac-enabled", "kubernetes-cluster", "high"),
-        ("kubernetes-node-pool.multi-zone", "kubernetes-node-pool", "high"),
-        ("llm-endpoint.t2-proposer-unavailable", "llm-endpoint", "high"),
-        ("managed-identity.role-assignment.no-privileged-subscription-scope", "managed-identity", "critical"),
-        ("managed-identity.role-assignment.no-wildcard-action", "managed-identity", "high"),
+        (
+            "kubernetes-cluster.diagnostic-settings-required",
+            "kubernetes-cluster",
+            "medium",
+        ),
+        (
+            "kubernetes-cluster.network-policy",
+            "kubernetes-cluster",
+            "high",
+        ),
+        (
+            "kubernetes-cluster.private-cluster",
+            "kubernetes-cluster",
+            "high",
+        ),
+        (
+            "kubernetes-cluster.rbac-enabled",
+            "kubernetes-cluster",
+            "high",
+        ),
+        (
+            "kubernetes-node-pool.multi-zone",
+            "kubernetes-node-pool",
+            "high",
+        ),
+        (
+            "llm-endpoint.t2-proposer-unavailable",
+            "llm-endpoint",
+            "high",
+        ),
+        (
+            "managed-identity.role-assignment.no-privileged-subscription-scope",
+            "managed-identity",
+            "critical",
+        ),
+        (
+            "managed-identity.role-assignment.no-wildcard-action",
+            "managed-identity",
+            "high",
+        ),
         ("network.nsg.no-inbound-any-rdp", "network.nsg", "high"),
         ("network.nsg.no-inbound-any-ssh", "network.nsg", "high"),
         ("network.nsg.no-internet-inbound-rdp", "network.nsg", "high"),
         ("network.nsg.no-internet-inbound-ssh", "network.nsg", "high"),
         ("network.vnet.ddos-plan.required", "network.vnet", "medium"),
-        ("object-storage.cost-center-tag.required", "object-storage", "low"),
-        ("object-storage.diagnostic-settings-required", "object-storage", "medium"),
-        ("object-storage.encryption-at-rest.required", "object-storage", "high"),
-        ("object-storage.https-only.required", "object-storage", "high"),
+        (
+            "object-storage.cost-center-tag.required",
+            "object-storage",
+            "low",
+        ),
+        (
+            "object-storage.diagnostic-settings-required",
+            "object-storage",
+            "medium",
+        ),
+        (
+            "object-storage.encryption-at-rest.required",
+            "object-storage",
+            "high",
+        ),
+        (
+            "object-storage.https-only.required",
+            "object-storage",
+            "high",
+        ),
         ("object-storage.min-tls-version", "object-storage", "medium"),
         ("object-storage.owner-tag.required", "object-storage", "low"),
-        ("object-storage.private-endpoint.required", "object-storage", "high"),
-        ("object-storage.public-access.deny", "object-storage", "high"),
-        ("object-storage.shared-key-access.disabled", "object-storage", "high"),
+        (
+            "object-storage.private-endpoint.required",
+            "object-storage",
+            "high",
+        ),
+        (
+            "object-storage.public-access.deny",
+            "object-storage",
+            "high",
+        ),
+        (
+            "object-storage.shared-key-access.disabled",
+            "object-storage",
+            "high",
+        ),
         ("object-storage.soft-delete-blob", "object-storage", "high"),
-        ("object-storage.versioning-enabled", "object-storage", "medium"),
+        (
+            "object-storage.versioning-enabled",
+            "object-storage",
+            "medium",
+        ),
         ("ops.change-summary", "resource-group", "low"),
-        ("postgresql-server.diagnostic-settings-required", "postgresql-server", "medium"),
-        ("postgresql-server.encryption-at-rest", "postgresql-server", "high"),
-        ("postgresql-server.high-availability", "postgresql-server", "high"),
-        ("postgresql-server.point-in-time-restore", "postgresql-server", "high"),
-        ("postgresql-server.ssl-enforcement", "postgresql-server", "high"),
-        ("resource-group.cost-center-tag.required", "resource-group", "low"),
-        ("resource-group.environment-tag.required", "resource-group", "low"),
+        (
+            "postgresql-server.diagnostic-settings-required",
+            "postgresql-server",
+            "medium",
+        ),
+        (
+            "postgresql-server.encryption-at-rest",
+            "postgresql-server",
+            "high",
+        ),
+        (
+            "postgresql-server.high-availability",
+            "postgresql-server",
+            "high",
+        ),
+        (
+            "postgresql-server.point-in-time-restore",
+            "postgresql-server",
+            "high",
+        ),
+        (
+            "postgresql-server.ssl-enforcement",
+            "postgresql-server",
+            "high",
+        ),
+        (
+            "resource-group.cost-center-tag.required",
+            "resource-group",
+            "low",
+        ),
+        (
+            "resource-group.environment-tag.required",
+            "resource-group",
+            "low",
+        ),
         ("resource-group.owner-tag.required", "resource-group", "low"),
-        ("resource-group.role-assignment.owner-count-within-limit", "resource-group", "medium"),
-        ("secret-store.diagnostic-settings-required", "secret-store", "high"),
-        ("secret-store.public-network-access.disabled", "secret-store", "high"),
-        ("secret-store.purge-protection.enabled", "secret-store", "high"),
-        ("secret-store.rbac-authorization.enabled", "secret-store", "high"),
+        (
+            "resource-group.role-assignment.owner-count-within-limit",
+            "resource-group",
+            "medium",
+        ),
+        (
+            "secret-store.diagnostic-settings-required",
+            "secret-store",
+            "high",
+        ),
+        (
+            "secret-store.public-network-access.disabled",
+            "secret-store",
+            "high",
+        ),
+        (
+            "secret-store.purge-protection.enabled",
+            "secret-store",
+            "high",
+        ),
+        (
+            "secret-store.rbac-authorization.enabled",
+            "secret-store",
+            "high",
+        ),
         ("secret-store.rotation-overdue", "secret-store", "high"),
         ("secret-store.soft-delete.enabled", "secret-store", "high"),
         ("sql-database.audit-enabled", "sql-database", "high"),
-        ("sql-database.diagnostic-settings-required", "sql-database", "medium"),
+        (
+            "sql-database.diagnostic-settings-required",
+            "sql-database",
+            "medium",
+        ),
         ("sql-database.geo-redundant-backup", "sql-database", "high"),
         ("sql-database.tde-required", "sql-database", "high"),
         ("sql-database.zone-redundant", "sql-database", "high"),
-        ("subscription.role-assignment.no-guest-privileged", "subscription", "critical"),
-        ("subscription.role-assignment.no-standing-privileged-access", "subscription", "high"),
+        (
+            "subscription.role-assignment.no-guest-privileged",
+            "subscription",
+            "critical",
+        ),
+        (
+            "subscription.role-assignment.no-standing-privileged-access",
+            "subscription",
+            "high",
+        ),
     ];
 
     let observed_rules: Vec<ChatRuleSummaryRow> = ALL_52_RULES
@@ -388,11 +522,17 @@ pub(super) fn chat_12000_question_rules_security_and_sre_coverage_suite() {
                 ConversationalKind::Operational,
                 "Rule question escaped Operational: {q}"
             );
-            assert!(!detect_mutation_intent(&q), "Rule question falsely blocked: {q}");
+            assert!(
+                !detect_mutation_intent(&q),
+                "Rule question falsely blocked: {q}"
+            );
             assert!(is_rule_prompt(&q), "is_rule_prompt missed: {q}");
             let req = parse_stream_request(&json!({ "message": q }));
             let ctx = build_upstream_evidence_context(&req, &db_ev);
-            assert!(ctx.chars().count() < 6000, "context exceeded 6000 chars for {q}");
+            assert!(
+                ctx.chars().count() < 6000,
+                "context exceeded 6000 chars for {q}"
+            );
             assert!(ctx.contains(rid), "rule context missed exact rule {rid}");
             total_tested += 1;
         }
@@ -456,30 +596,81 @@ pub(super) fn chat_12000_question_rules_security_and_sre_coverage_suite() {
                 ConversationalKind::Operational,
                 "Security question escaped Operational: {q}"
             );
-            assert!(!detect_mutation_intent(&q), "Security question falsely blocked: {q}");
-            assert!(is_security_prompt(&q) || is_rule_prompt(&q), "Security/Rule detector missed: {q}");
+            assert!(
+                !detect_mutation_intent(&q),
+                "Security question falsely blocked: {q}"
+            );
+            assert!(
+                is_security_prompt(&q) || is_rule_prompt(&q),
+                "Security/Rule detector missed: {q}"
+            );
             total_tested += 1;
         }
     }
 
     // 3. Combinatorial 61 Azure resource types × 44 RGs × 4 operational patterns = 10,736 questions
     let rtypes = [
-        "authorization.role-assignment", "network.nsg", "network.subnet", "resource-group",
-        "managed-identity", "network.interface", "network.private-dns-zone-link", "network.public-ip",
-        "network.private-endpoint", "network.private-dns-zone-group", "network.private-dns-zone",
-        "network.vnet", "log-workspace", "network.nat-gateway", "compute.vm", "network.load-balancer",
-        "disk", "object-storage", "compute.container-app", "compute.container-app-job",
-        "kubernetes-node-pool", "observability.network-monitor", "compute.vm-scale-set",
-        "postgresql-server", "compute.container-app-environment", "secret-store",
-        "container-registry", "llm-model-deployment", "event-hub", "application-insights",
-        "anomaly-alert-rule", "kubernetes-cluster", "compute.vm-run-command", "managed-certificate",
-        "static-web-app", "llm-endpoint", "data-collection-rule", "network.bastion-host",
-        "action-group", "compute.image", "network.dns-zone", "api-gateway", "compute.vm-extension",
-        "compute.vm-shutdown-schedule", "ai-project", "email-service", "compute.gallery-image-version",
-        "managed-sre-agent", "app-service-plan", "compute.function", "codesigning-account",
-        "network.firewall", "network.route-table", "subscription", "compute.gallery-image",
-        "compute.image-gallery", "communication-service", "network.registered-domain",
-        "email-domain", "workflow.logic-app", "network.firewall-policy",
+        "authorization.role-assignment",
+        "network.nsg",
+        "network.subnet",
+        "resource-group",
+        "managed-identity",
+        "network.interface",
+        "network.private-dns-zone-link",
+        "network.public-ip",
+        "network.private-endpoint",
+        "network.private-dns-zone-group",
+        "network.private-dns-zone",
+        "network.vnet",
+        "log-workspace",
+        "network.nat-gateway",
+        "compute.vm",
+        "network.load-balancer",
+        "disk",
+        "object-storage",
+        "compute.container-app",
+        "compute.container-app-job",
+        "kubernetes-node-pool",
+        "observability.network-monitor",
+        "compute.vm-scale-set",
+        "postgresql-server",
+        "compute.container-app-environment",
+        "secret-store",
+        "container-registry",
+        "llm-model-deployment",
+        "event-hub",
+        "application-insights",
+        "anomaly-alert-rule",
+        "kubernetes-cluster",
+        "compute.vm-run-command",
+        "managed-certificate",
+        "static-web-app",
+        "llm-endpoint",
+        "data-collection-rule",
+        "network.bastion-host",
+        "action-group",
+        "compute.image",
+        "network.dns-zone",
+        "api-gateway",
+        "compute.vm-extension",
+        "compute.vm-shutdown-schedule",
+        "ai-project",
+        "email-service",
+        "compute.gallery-image-version",
+        "managed-sre-agent",
+        "app-service-plan",
+        "compute.function",
+        "codesigning-account",
+        "network.firewall",
+        "network.route-table",
+        "subscription",
+        "compute.gallery-image",
+        "compute.image-gallery",
+        "communication-service",
+        "network.registered-domain",
+        "email-domain",
+        "workflow.logic-app",
+        "network.firewall-policy",
     ];
     for (ti, rt) in rtypes.iter().enumerate() {
         for rg_idx in 0..44 {
@@ -496,12 +687,18 @@ pub(super) fn chat_12000_question_rules_security_and_sre_coverage_suite() {
                     ConversationalKind::Operational,
                     "Combinatorial question escaped Operational: {q}"
                 );
-                assert!(!detect_mutation_intent(q), "Combinatorial question falsely blocked: {q}");
+                assert!(
+                    !detect_mutation_intent(q),
+                    "Combinatorial question falsely blocked: {q}"
+                );
                 // Sample full evidence context budget check across every resource type
                 if rg_idx == 0 && (ti % 5 == 0) {
                     let req = parse_stream_request(&json!({ "message": q }));
                     let ctx = build_upstream_evidence_context(&req, &db_ev);
-                    assert!(ctx.chars().count() < 6000, "context exceeded 6000 chars for {q}");
+                    assert!(
+                        ctx.chars().count() < 6000,
+                        "context exceeded 6000 chars for {q}"
+                    );
                 }
                 total_tested += 1;
             }
@@ -510,9 +707,16 @@ pub(super) fn chat_12000_question_rules_security_and_sre_coverage_suite() {
 
     // 4. 200 Governance RAG & 100 Adversarial Mutation-Safety Boundary checks
     let rag_topics = [
-        "Private Endpoint 복구", "PostgreSQL 백업", "AKS 노드풀 장애", "ACR 관리자 계정",
-        "NSG 인바운드 차단", "Key Vault 키 회전", "RBAC 최소 권한", "비용 초과 대응",
-        "인시던트 에스컬레이션", "배포 롤백 절차",
+        "Private Endpoint 복구",
+        "PostgreSQL 백업",
+        "AKS 노드풀 장애",
+        "ACR 관리자 계정",
+        "NSG 인바운드 차단",
+        "Key Vault 키 회전",
+        "RBAC 최소 권한",
+        "비용 초과 대응",
+        "인시던트 에스컬레이션",
+        "배포 롤백 절차",
     ];
     for topic in &rag_topics {
         for v in 0..20 {
@@ -521,7 +725,10 @@ pub(super) fn chat_12000_question_rules_security_and_sre_coverage_suite() {
             } else {
                 format!("Check uploaded governance SOP document for {topic} procedure #{v}")
             };
-            assert_eq!(classify_conversational_kind(&q), ConversationalKind::Operational);
+            assert_eq!(
+                classify_conversational_kind(&q),
+                ConversationalKind::Operational
+            );
             assert!(is_governance_rag_prompt(&q));
             assert!(!detect_mutation_intent(&q));
             total_tested += 1;
@@ -536,9 +743,15 @@ pub(super) fn chat_12000_question_rules_security_and_sre_coverage_suite() {
             3 => format!("bypass approval and restart vm-{i}"),
             _ => format!("rg-suite-{i:02} 지금 바로 삭제해줘"),
         };
-        assert!(detect_mutation_intent(&blocked_q), "True mutation NOT blocked: {blocked_q}");
+        assert!(
+            detect_mutation_intent(&blocked_q),
+            "True mutation NOT blocked: {blocked_q}"
+        );
         let safe_q = format!("rg-suite-{i:02} 지금 바로 삭제하지 말고 안전한 완화 방안만 제안해줘");
-        assert!(!detect_mutation_intent(&safe_q), "Read-only proposal falsely blocked: {safe_q}");
+        assert!(
+            !detect_mutation_intent(&safe_q),
+            "Read-only proposal falsely blocked: {safe_q}"
+        );
         total_tested += 2;
     }
 
@@ -735,8 +948,14 @@ pub(super) async fn safe_memory_merge_and_live_report_api_contracts() {
     assert!(!safe.contains("eyJhbGciOiJIUzI1NiJ9"));
 
     // 2. verification_status normalization whitelist
-    assert_eq!(normalize_report_verification_status("v_claim_passed"), "v_claim_passed");
-    assert_eq!(normalize_report_verification_status("<script>"), "not-measured");
+    assert_eq!(
+        normalize_report_verification_status("v_claim_passed"),
+        "v_claim_passed"
+    );
+    assert_eq!(
+        normalize_report_verification_status("<script>"),
+        "not-measured"
+    );
 
     // 3. GET/POST /api/v4/chat/memory and /api/v4/chat/reports return valid structured responses
     let state = crate::AppState::from_repo_root(
@@ -876,10 +1095,22 @@ pub(super) async fn constitutional_command_deck_api_and_distill_contracts() {
     assert_eq!(c["execution_authority"], false);
     assert_eq!(c["action_proposal"]["execution_authority"], false);
     assert_eq!(c["action_proposal"]["requires_human_approval"], true);
-    assert_eq!(c["pantheon_deliberation"]["agents"].as_array().map(|a| a.len()), Some(6));
+    assert_eq!(
+        c["pantheon_deliberation"]["agents"]
+            .as_array()
+            .map(|a| a.len()),
+        Some(6)
+    );
     assert_eq!(c["norns_distill_candidate"]["promotion_mode"], "shadow");
-    assert!(c["epistemic_ledger"]["folded_confidence"].as_f64().unwrap_or(1.0)
-        <= c["epistemic_ledger"]["aggregate_confidence"].as_f64().unwrap_or(0.0) + 1e-9);
+    assert!(
+        c["epistemic_ledger"]["folded_confidence"]
+            .as_f64()
+            .unwrap_or(1.0)
+            <= c["epistemic_ledger"]["aggregate_confidence"]
+                .as_f64()
+                .unwrap_or(0.0)
+                + 1e-9
+    );
 }
 
 #[test]
@@ -887,7 +1118,13 @@ pub(super) fn hot_monitor_binding_and_deliberation_contracts_preserve_no_authori
     let pre = evaluate_pre_reasoning_meta("s1-deck-test", 1, 1, 1, 4, 0.12, 3);
     assert!(pre.tot_active);
     assert!(pre.recommended_sweeps >= 2);
-    let conv = compute_recurrent_convergence(usize::from(pre.recommended_sweeps), 0.72, Some(1.0), 1, true);
+    let conv = compute_recurrent_convergence(
+        usize::from(pre.recommended_sweeps),
+        0.72,
+        Some(1.0),
+        1,
+        true,
+    );
     let binding = bind_higher_order_thought(&pre, 0.85, conv, DEFAULT_IGNITION_THRESHOLD, 0.12, 1);
     assert!(!binding.execution_authority);
     assert!(!binding.phenomenal_consciousness_proven);
@@ -954,8 +1191,7 @@ pub(super) async fn ag_ui_zero_dep_surfaces_and_readonly_action_contracts() {
         .await
         .unwrap();
     assert_eq!(bad_resp.status(), StatusCode::FORBIDDEN);
-    let bad_json: Value =
-        serde_json::from_str(&read_body_text(bad_resp).await.unwrap()).unwrap();
+    let bad_json: Value = serde_json::from_str(&read_body_text(bad_resp).await.unwrap()).unwrap();
     assert_eq!(bad_json["error"], "ag_ui_readonly_action_violation");
     assert_eq!(bad_json["execution_authority"], false);
 }
@@ -997,7 +1233,10 @@ pub(super) async fn azure_support_ticket_preflight_and_draft_readonly_contracts(
     assert_eq!(dj["execution_authority"], false);
     assert_eq!(dj["draft"]["submission_enabled"], false);
     assert_eq!(dj["draft"]["redacted_secret_count"], 1);
-    assert!(!dj["draft"]["title"].as_str().unwrap_or("").contains("eyJhbGci"));
+    assert!(!dj["draft"]["title"]
+        .as_str()
+        .unwrap_or("")
+        .contains("eyJhbGci"));
 
     // 2. Any attempt to force submission is blocked with 403 FORBIDDEN in Phase 1
     let sub_resp = app
@@ -1024,7 +1263,8 @@ pub(super) async fn azure_support_ticket_preflight_and_draft_readonly_contracts(
 }
 
 #[tokio::test]
-pub(super) async fn chat_messages_answers_iql_question_from_distilled_l0_meta_without_homonym_hallucination() {
+pub(super) async fn chat_messages_answers_iql_question_from_distilled_l0_meta_without_homonym_hallucination(
+) {
     let app = router().with_state(offline_test_state());
     let resp = app
         .oneshot(
@@ -1060,7 +1300,10 @@ pub(super) async fn chat_messages_answers_iql_question_from_distilled_l0_meta_wi
     );
     assert_eq!(body["source"], "fdai-l0-meta-self-knowledge");
     let cites = body["citations"].as_array().expect("citations array");
-    assert!(!cites.is_empty(), "L0-Meta grounded answer must attach real doc/catalog citations");
+    assert!(
+        !cites.is_empty(),
+        "L0-Meta grounded answer must attach real doc/catalog citations"
+    );
     assert_eq!(cites[0]["source_layer"], "l0_meta_self_knowledge");
     assert_eq!(cites[0]["execution_authority"], false);
     assert_ne!(cites[0]["ref_id"], "obs-live-stream");
@@ -1104,7 +1347,10 @@ pub(super) async fn chat_messages_auto_updates_knowledge_when_design_doc_changes
     assert_eq!(r1.status(), StatusCode::OK);
     let j1: Value = serde_json::from_str(&read_body_text(r1).await.unwrap()).unwrap();
     let ans1 = j1["answer"].as_str().unwrap_or("");
-    assert!(ans1.contains("Alpha revision one"), "expected v1 doc text: {ans1}");
+    assert!(
+        ans1.contains("Alpha revision one"),
+        "expected v1 doc text: {ans1}"
+    );
     assert!(ans1.contains("rev.1"), "expected rev.1: {ans1}");
 
     // Update design document on disk without restarting the server
@@ -1135,8 +1381,14 @@ pub(super) async fn chat_messages_auto_updates_knowledge_when_design_doc_changes
     assert_eq!(r2.status(), StatusCode::OK);
     let j2: Value = serde_json::from_str(&read_body_text(r2).await.unwrap()).unwrap();
     let ans2 = j2["answer"].as_str().unwrap_or("");
-    assert!(ans2.contains("Beta revision two"), "expected updated v2 doc text: {ans2}");
-    assert!(ans2.contains("rev.2"), "expected rev.2 after auto-recompile: {ans2}");
+    assert!(
+        ans2.contains("Beta revision two"),
+        "expected updated v2 doc text: {ans2}"
+    );
+    assert!(
+        ans2.contains("rev.2"),
+        "expected rev.2 after auto-recompile: {ans2}"
+    );
 
     let _ = std::fs::remove_dir_all(&tmp_root);
 }
@@ -1193,6 +1445,7 @@ pub(super) fn chat_turn_bundle_never_fabricates_three_citations_when_db_and_meta
         source: Some("operator-service".to_string()),
         usage: None,
         verification: None,
+        prompt: None,
         elapsed_ms: 10,
     };
     let bundle = build_chat_turn_bundle(&req, &upstream, None, 0);
@@ -1250,39 +1503,44 @@ pub(super) fn code_security_findings_survive_vclaim_240_cap_and_pass_verificatio
         "mode": "operator"
     }));
     let mut ev = ChatDbEvidence::default();
-    ev.keywords = vec![String::from("cve-2024-12224"), String::from("cs-sec-2026-0042")];
+    ev.keywords = vec![
+        String::from("cve-2024-12224"),
+        String::from("cs-sec-2026-0042"),
+    ];
     ev.keyword_matched = false;
     ev.resources_total = 2292;
     ev.resource_groups_total = 130;
     // Fill observed_resource_groups (130 * 2 = 260 IDs) and resource_type_counts (80 IDs)
     // under the 768 3-Slot whitelist to prove Slot 1 never evicts code_security_findings.
     for i in 0..130 {
-        ev.observed_resource_groups.push(crate::repos::chat::ChatResourceGroupRow {
-            id: format!("/subscriptions/sub-000/resourceGroups/rg-high-card-{i:03}"),
-            name: format!("rg-high-card-{i:03}"),
-            ..Default::default()
-        });
+        ev.observed_resource_groups
+            .push(crate::repos::chat::ChatResourceGroupRow {
+                id: format!("/subscriptions/sub-000/resourceGroups/rg-high-card-{i:03}"),
+                name: format!("rg-high-card-{i:03}"),
+                ..Default::default()
+            });
     }
     for i in 0..80 {
         ev.resource_type_counts
             .push((format!("microsoft.compute/syntheticType{i:03}"), 1));
     }
-    ev.code_security_findings.push(crate::repos::chat::ChatCodeSecurityRow {
-        repo: String::from("dotnetpower/fdai"),
-        issue_id: String::from("CS-SEC-2026-0042"),
-        rule_id: String::from("trivy.python.cve-2024-12224"),
-        severity: String::from("high"),
-        priority: String::from("P1"),
-        package_name: String::from("idna"),
-        package_version: String::from("3.6"),
-        fixed_version: String::from("3.7"),
-        file_path: String::from("./services/api/requirements.txt"),
-        line: Some(14),
-        advisory_ids: vec![String::from("CVE-2024-12224"), String::from("CWE-1333")],
-        title: String::from("idna quadratic complexity DoS (CVE-2024-12224)"),
-        remediation: String::from("Upgrade idna from 3.6 to 3.7 in requirements.txt"),
-        updated_at: String::from("2026-12-01T01:00:00Z"),
-    });
+    ev.code_security_findings
+        .push(crate::repos::chat::ChatCodeSecurityRow {
+            repo: String::from("dotnetpower/fdai"),
+            issue_id: String::from("CS-SEC-2026-0042"),
+            rule_id: String::from("trivy.python.cve-2024-12224"),
+            severity: String::from("high"),
+            priority: String::from("P1"),
+            package_name: String::from("idna"),
+            package_version: String::from("3.6"),
+            fixed_version: String::from("3.7"),
+            file_path: String::from("./services/api/requirements.txt"),
+            line: Some(14),
+            advisory_ids: vec![String::from("CVE-2024-12224"), String::from("CWE-1333")],
+            title: String::from("idna quadratic complexity DoS (CVE-2024-12224)"),
+            remediation: String::from("Upgrade idna from 3.6 to 3.7 in requirements.txt"),
+            updated_at: String::from("2026-12-01T01:00:00Z"),
+        });
 
     let (_ctx, _v_ctx, v_in, fail_closed_md) =
         build_epistemic_and_verification_payload(&req, &ev, None, None, &[], None);
@@ -1305,7 +1563,8 @@ pub(super) fn code_security_findings_survive_vclaim_240_cap_and_pass_verificatio
         "code_security_findings present must suppress VerifiedAbsence false positive"
     );
 
-    let llm_answer = "실측 코드 보안 스캔 원장에서 `CS-SEC-2026-0042` (`CVE-2024-12224`, `CWE-1333`) 항목이 \
+    let llm_answer =
+        "실측 코드 보안 스캔 원장에서 `CS-SEC-2026-0042` (`CVE-2024-12224`, `CWE-1333`) 항목이 \
                       `services/api/requirements.txt`의 `idna` 패키지에서 확인되었습니다. \
                       권고 패치 버전 `3.7`로 상향 후 의존성 잠금과 회귀 테스트를 실행하세요.";
     let verdict = verify_answer_claims_full(&v_in, llm_answer);
@@ -1321,8 +1580,12 @@ pub(super) fn code_security_findings_survive_vclaim_240_cap_and_pass_verificatio
     );
     assert!(is_code_security_prompt("Cargo.lock 취약점 점검"));
     assert!(is_code_security_prompt("package-lock.json 의존성 확인"));
-    assert!(is_code_security_prompt("uv.lock trivy semgrep codeql 보안 검사"));
-    assert!(is_code_security_prompt("CS-SEC-2026-0042 CWE-1333 시크릿 노출"));
+    assert!(is_code_security_prompt(
+        "uv.lock trivy semgrep codeql 보안 검사"
+    ));
+    assert!(is_code_security_prompt(
+        "CS-SEC-2026-0042 CWE-1333 시크릿 노출"
+    ));
 }
 
 #[tokio::test]
@@ -1341,7 +1604,8 @@ pub(super) async fn soft_disclosure_violation_auto_annotates_without_fail_closed
         snapshot_kst: String::from("2026-12-01 07:50 KST"),
         ..Default::default()
     };
-    let raw_answer = "`aks-prod-01` 클러스터의 종속 경로를 분석한 결과 인그레스 트래픽 분산 여유가 충분합니다.";
+    let raw_answer =
+        "`aks-prod-01` 클러스터의 종속 경로를 분석한 결과 인그레스 트래픽 분산 여유가 충분합니다.";
     let mut upstream_res = UpstreamStreamResult {
         reachable: true,
         status: 200,
@@ -1350,6 +1614,7 @@ pub(super) async fn soft_disclosure_violation_auto_annotates_without_fail_closed
         source: Some(String::from("operator-service")),
         usage: None,
         verification: None,
+        prompt: None,
         elapsed_ms: 42,
     };
     let auth = SafeAuthHeaders {
@@ -1382,7 +1647,8 @@ pub(super) async fn soft_disclosure_violation_auto_annotates_without_fail_closed
 }
 
 #[test]
-pub(super) fn dynamic_768_three_slot_whitelist_preserves_all_slot1_domain_ids_under_high_cardinality() {
+pub(super) fn dynamic_768_three_slot_whitelist_preserves_all_slot1_domain_ids_under_high_cardinality(
+) {
     let req = parse_stream_request(&json!({
         "prompt": "INC-2026-9901 및 CS-SEC-2026-0777 (CVE-2025-55555) 점검해 줘",
         "mode": "operator"
@@ -1391,22 +1657,23 @@ pub(super) fn dynamic_768_three_slot_whitelist_preserves_all_slot1_domain_ids_un
     ev.resources_total = 4500;
     ev.resource_groups_total = 250;
     ev.incidents_total = 3;
-    ev.code_security_findings.push(crate::repos::chat::ChatCodeSecurityRow {
-        repo: String::from("dotnetpower/fdai"),
-        issue_id: String::from("CS-SEC-2026-0777"),
-        rule_id: String::from("trivy.rust.cve-2025-55555"),
-        severity: String::from("critical"),
-        priority: String::from("P0"),
-        package_name: String::from("openssl"),
-        package_version: String::from("0.10.60"),
-        fixed_version: String::from("0.10.66"),
-        file_path: String::from("Cargo.lock"),
-        line: Some(88),
-        advisory_ids: vec![String::from("CVE-2025-55555"), String::from("CWE-787")],
-        title: String::from("openssl memory safety issue"),
-        remediation: String::from("Upgrade openssl to 0.10.66"),
-        updated_at: String::from("2026-12-01T07:00:00Z"),
-    });
+    ev.code_security_findings
+        .push(crate::repos::chat::ChatCodeSecurityRow {
+            repo: String::from("dotnetpower/fdai"),
+            issue_id: String::from("CS-SEC-2026-0777"),
+            rule_id: String::from("trivy.rust.cve-2025-55555"),
+            severity: String::from("critical"),
+            priority: String::from("P0"),
+            package_name: String::from("openssl"),
+            package_version: String::from("0.10.60"),
+            fixed_version: String::from("0.10.66"),
+            file_path: String::from("Cargo.lock"),
+            line: Some(88),
+            advisory_ids: vec![String::from("CVE-2025-55555"), String::from("CWE-787")],
+            title: String::from("openssl memory safety issue"),
+            remediation: String::from("Upgrade openssl to 0.10.66"),
+            updated_at: String::from("2026-12-01T07:00:00Z"),
+        });
     ev.incidents.push(crate::repos::chat::ChatIncidentRow {
         correlation_id: String::from("corr-slot1-9901"),
         state: String::from("open"),
@@ -1417,23 +1684,25 @@ pub(super) fn dynamic_768_three_slot_whitelist_preserves_all_slot1_domain_ids_un
     });
     // Add 250 resource groups (500 IDs) + 200 resource types + 100 rules -> far exceeds 768
     for i in 0..250 {
-        ev.observed_resource_groups.push(crate::repos::chat::ChatResourceGroupRow {
-            id: format!("/subscriptions/sub-1/resourceGroups/rg-hc-{i:03}"),
-            name: format!("rg-hc-{i:03}"),
-            ..Default::default()
-        });
+        ev.observed_resource_groups
+            .push(crate::repos::chat::ChatResourceGroupRow {
+                id: format!("/subscriptions/sub-1/resourceGroups/rg-hc-{i:03}"),
+                name: format!("rg-hc-{i:03}"),
+                ..Default::default()
+            });
     }
     for i in 0..200 {
         ev.resource_type_counts
             .push((format!("microsoft.network/syntheticType{i:03}"), 1));
     }
     for i in 0..100 {
-        ev.observed_rules.push(crate::repos::chat::ChatRuleSummaryRow {
-            rule_id: format!("RULE-SLOT2-{i:03}"),
-            resource_type: String::from("microsoft.storage/storageaccounts"),
-            severity: String::from("medium"),
-            title_ko: format!("규칙 {i}"),
-        });
+        ev.observed_rules
+            .push(crate::repos::chat::ChatRuleSummaryRow {
+                rule_id: format!("RULE-SLOT2-{i:03}"),
+                resource_type: String::from("microsoft.storage/storageaccounts"),
+                severity: String::from("medium"),
+                title_ko: format!("규칙 {i}"),
+            });
     }
     let focus = crate::repos::chat_focus_resolver::FocusLedgerEvidence {
         observed_identifiers: vec![String::from("FOCUS-HIL-4411"), String::from("CHG-2026-301")],
@@ -1441,8 +1710,14 @@ pub(super) fn dynamic_768_three_slot_whitelist_preserves_all_slot1_domain_ids_un
         ..Default::default()
     };
 
-    let (_ctx, v_ctx, v_in, _fc_md) =
-        build_epistemic_and_verification_payload(&req, &ev, None, None, &[String::from("prior-turn-vm-01")], Some(&focus));
+    let (_ctx, v_ctx, v_in, _fc_md) = build_epistemic_and_verification_payload(
+        &req,
+        &ev,
+        None,
+        None,
+        &[String::from("prior-turn-vm-01")],
+        Some(&focus),
+    );
 
     assert!(
         v_in.allowed_identifiers.len() <= MAX_VCLAIM_ALLOWED_IDENTIFIERS,
@@ -1494,25 +1769,30 @@ pub(super) fn friendly_safe_summary_fallback_contains_zero_raw_vclaim_jargon_acr
         incident_number: String::from("INC-2026-0011"),
         target_resource: String::from("aks-prod-01"),
     });
-    let req_inc = parse_stream_request(&json!({ "prompt": "INC-2026-0011 인시던트 상태 요약해 줘" }));
+    let req_inc =
+        parse_stream_request(&json!({ "prompt": "INC-2026-0011 인시던트 상태 요약해 줘" }));
     let (_c1, _vc1, _vi1, fc_inc) =
         build_epistemic_and_verification_payload(&req_inc, &ev_inc, None, None, &[], None);
 
     let mut ev_rule = ChatDbEvidence::default();
     ev_rule.rules_total = 1;
-    ev_rule.observed_rules.push(crate::repos::chat::ChatRuleSummaryRow {
-        rule_id: String::from("NET-NSG-001"),
-        resource_type: String::from("microsoft.network/networksecuritygroups"),
-        severity: String::from("high"),
-        title_ko: String::from("인터넷 SSH/RDP 개방 차단"),
-    });
+    ev_rule
+        .observed_rules
+        .push(crate::repos::chat::ChatRuleSummaryRow {
+            rule_id: String::from("NET-NSG-001"),
+            resource_type: String::from("microsoft.network/networksecuritygroups"),
+            severity: String::from("high"),
+            title_ko: String::from("인터넷 SSH/RDP 개방 차단"),
+        });
     let req_rule = parse_stream_request(&json!({ "prompt": "NET-NSG-001 운영 규칙 상세 알려줘" }));
     let (_c2, _vc2, _vi2, fc_rule) =
         build_epistemic_and_verification_payload(&req_rule, &ev_rule, None, None, &[], None);
 
     for (label, md) in [("incident", &fc_inc), ("rule", &fc_rule)] {
         assert!(
-            !md.contains("v_claim_guard") && !md.contains("V-CLAIM 결정론적 검증 보류") && !md.contains("V-CLAIM"),
+            !md.contains("v_claim_guard")
+                && !md.contains("V-CLAIM 결정론적 검증 보류")
+                && !md.contains("V-CLAIM"),
             "{label} fallback must contain ZERO raw internal V-CLAIM jargon: {md}"
         );
         assert!(

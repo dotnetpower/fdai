@@ -560,10 +560,16 @@ pub async fn execute_research_tool(
         } else {
             pg_quote_literal(&format!("%{}%", escape_sql_like_literal(&arg)))
         };
-        let edges_emp = super::empirical_causal_tool::query_empirical_causal_edges(client, &like_lit).await;
+        let ctx = super::empirical_causal_tool::query_empirical_causal_context(client, &like_lit).await;
         let is_cf = clean_tool == "query_counterfactual_blast_radius";
         let (row_count, summary_ko, summary_en, samples) =
-            super::empirical_causal_tool::run_causal_do_and_counterfactual_kernel_empirical(&arg, &edges_emp, is_cf);
+            super::empirical_causal_tool::run_causal_do_and_counterfactual_kernel_empirical_with_context(
+                &arg,
+                &ctx.edges,
+                &ctx.inhibitor_states,
+                &ctx.observed_node_stress,
+                is_cf,
+            );
         return ResearchToolResult {
             tool: String::from(clean_tool),
             arg,

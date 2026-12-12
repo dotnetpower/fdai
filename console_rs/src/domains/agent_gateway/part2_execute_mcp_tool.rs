@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) async fn execute_mcp_tool(
     state: &AppState,
     auth: Option<&str>,
@@ -37,7 +36,10 @@ pub(super) async fn execute_mcp_tool(
                 .and_then(Value::as_str)
                 .unwrap_or("unknown");
             let depth = args.get("depth").and_then(Value::as_u64).unwrap_or(2);
-            let up = state.upstream.get_json("/ontology/instances/states", auth).await;
+            let up = state
+                .upstream
+                .get_json("/ontology/instances/states", auth)
+                .await;
             if up.reachable && up.status == 200 {
                 json!({
                     "measurement_status": "measured",
@@ -113,7 +115,10 @@ pub(super) async fn execute_mcp_tool(
         "fdai_get_subscription_shield_posture" => {
             let up = state
                 .upstream
-                .get_json("/api/v1/operator/security/subscription-shield/overview", auth)
+                .get_json(
+                    "/api/v1/operator/security/subscription-shield/overview",
+                    auth,
+                )
                 .await;
             if up.reachable && up.status == 200 {
                 json!({
@@ -236,12 +241,18 @@ pub(super) async fn execute_mcp_tool(
             })
         }
         "fdai_propose_incident" => {
-            let title = args.get("title").and_then(Value::as_str).unwrap_or("Untitled draft");
+            let title = args
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("Untitled draft");
             let target = args
                 .get("target_resource")
                 .and_then(Value::as_str)
                 .unwrap_or("unspecified");
-            let draft_id = format!("inc-draft-{}", &sha256_hex(&format!("{title}|{target}|{audit_seq}"))[..10]);
+            let draft_id = format!(
+                "inc-draft-{}",
+                &sha256_hex(&format!("{title}|{target}|{audit_seq}"))[..10]
+            );
             json!({
                 "measurement_status": "measured",
                 "source": "lab-sandbox-draft-queue",
@@ -254,12 +265,18 @@ pub(super) async fn execute_mcp_tool(
             })
         }
         "fdai_submit_hil_request" => {
-            let title = args.get("title").and_then(Value::as_str).unwrap_or("Untitled proposal");
+            let title = args
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("Untitled proposal");
             let target = args
                 .get("target_resource")
                 .and_then(Value::as_str)
                 .unwrap_or("unspecified");
-            let approval_id = format!("apr-draft-{}", &sha256_hex(&format!("{title}|{target}|{audit_seq}"))[..10]);
+            let approval_id = format!(
+                "apr-draft-{}",
+                &sha256_hex(&format!("{title}|{target}|{audit_seq}"))[..10]
+            );
             json!({
                 "measurement_status": "measured",
                 "source": "lab-sandbox-approval-queue",
@@ -275,7 +292,10 @@ pub(super) async fn execute_mcp_tool(
             })
         }
         "fdai_run_assurance_twin_sim" => {
-            let up = state.upstream.get_json("/assurance-twin/posture", auth).await;
+            let up = state
+                .upstream
+                .get_json("/assurance-twin/posture", auth)
+                .await;
             if up.reachable && up.status == 200 {
                 json!({
                     "measurement_status": "measured",
@@ -308,7 +328,11 @@ pub(super) async fn execute_mcp_tool(
     })
 }
 
-pub(super) async fn read_mcp_resource(state: &AppState, gs: &GatewayState, uri: &str) -> Option<Value> {
+pub(super) async fn read_mcp_resource(
+    state: &AppState,
+    gs: &GatewayState,
+    uri: &str,
+) -> Option<Value> {
     let body = match uri {
         "fdai://scope/subscriptions" => json!({
             "sandbox_scope": SANDBOX_SCOPE,
@@ -418,7 +442,11 @@ pub(super) fn build_handoff_prompt(
                 "  - `{}` (Tier {}, {}): {} [sha256: `{}...`]",
                 t.name,
                 t.tier.tier_num(),
-                if t.read_only { "read-only" } else { "draft-only" },
+                if t.read_only {
+                    "read-only"
+                } else {
+                    "draft-only"
+                },
                 t.description,
                 &pin[..12]
             )
@@ -926,7 +954,8 @@ pub(super) async fn handle_mcp_post(
             let auth = extract_auth(&headers);
             let output =
                 execute_mcp_tool(&state, auth, tool_name, &args, &correlation_id, audit_seq).await;
-            let text_body = serde_json::to_string_pretty(&output).unwrap_or_else(|_| "{}".to_string());
+            let text_body =
+                serde_json::to_string_pretty(&output).unwrap_or_else(|_| "{}".to_string());
             json_gateway_response(
                 StatusCode::OK,
                 jsonrpc_ok(
@@ -954,7 +983,10 @@ pub(super) async fn handle_mcp_post(
                     })
                 })
                 .collect();
-            json_gateway_response(StatusCode::OK, jsonrpc_ok(id, json!({ "resources": resources })))
+            json_gateway_response(
+                StatusCode::OK,
+                jsonrpc_ok(id, json!({ "resources": resources })),
+            )
         }
         "resources/read" => {
             let uri = params
@@ -981,7 +1013,12 @@ pub(super) async fn handle_mcp_post(
             } else {
                 json_gateway_response(
                     StatusCode::OK,
-                    jsonrpc_err(id, -32004, "Unknown MCP resource URI", json!({ "uri": uri })),
+                    jsonrpc_err(
+                        id,
+                        -32004,
+                        "Unknown MCP resource URI",
+                        json!({ "uri": uri }),
+                    ),
                 )
             }
         }
@@ -1001,11 +1038,17 @@ pub(super) async fn handle_mcp_post(
                     })
                 })
                 .collect();
-            json_gateway_response(StatusCode::OK, jsonrpc_ok(id, json!({ "prompts": prompts })))
+            json_gateway_response(
+                StatusCode::OK,
+                jsonrpc_ok(id, json!({ "prompts": prompts })),
+            )
         }
         "prompts/get" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let args = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             let msg_text = match name {
                 "pre-deploy-safety-check" => {
                     let target = args
@@ -1026,7 +1069,10 @@ pub(super) async fn handle_mcp_post(
                     )
                 }
                 "subscription-security-review" => {
-                    let scope = args.get("scope").and_then(Value::as_str).unwrap_or("default");
+                    let scope = args
+                        .get("scope")
+                        .and_then(Value::as_str)
+                        .unwrap_or("default");
                     format!(
                         "Call `fdai_get_subscription_shield_posture`, `fdai_get_advisor_recommendations`, and `fdai_query_audit_evidence` for scope `{scope}`."
                     )
@@ -1054,7 +1100,12 @@ pub(super) async fn handle_mcp_post(
         }
         _ => json_gateway_response(
             StatusCode::OK,
-            jsonrpc_err(id, -32601, "Unsupported MCP method", json!({ "method": method })),
+            jsonrpc_err(
+                id,
+                -32601,
+                "Unsupported MCP method",
+                json!({ "method": method }),
+            ),
         ),
     }
 }
@@ -1105,17 +1156,33 @@ pub(super) fn infer_a2a_skill(explicit: Option<&str>, text: &str) -> &'static st
         }
     }
     let low = text.to_ascii_lowercase();
-    if low.contains("change") || low.contains("deploy") || low.contains("배포") || low.contains("변경") {
+    if low.contains("change")
+        || low.contains("deploy")
+        || low.contains("배포")
+        || low.contains("변경")
+    {
         "change.safety.review"
-    } else if low.contains("shield") || low.contains("security") || low.contains("보안") || low.contains("mcp") {
+    } else if low.contains("shield")
+        || low.contains("security")
+        || low.contains("보안")
+        || low.contains("mcp")
+    {
         "security.subscription.assess"
-    } else if low.contains("cost") || low.contains("finops") || low.contains("비용") || low.contains("용량") {
+    } else if low.contains("cost")
+        || low.contains("finops")
+        || low.contains("비용")
+        || low.contains("용량")
+    {
         "finops.optimization.analyze"
     } else if low.contains("remediat") || low.contains("조치") || low.contains("승인") {
         "ops.remediation.propose"
     } else if low.contains("twin") || low.contains("시뮬레이션") {
         "labs.twin.simulate"
-    } else if low.contains("incident") || low.contains("rca") || low.contains("장애") || low.contains("인시던트") {
+    } else if low.contains("incident")
+        || low.contains("rca")
+        || low.contains("장애")
+        || low.contains("인시던트")
+    {
         "sre.incident.investigate"
     } else {
         "knowledge.evidence.brief"
@@ -1177,18 +1244,23 @@ pub(super) async fn run_a2a_task_execution(
     audit_seq: u64,
 ) -> A2aTaskRecord {
     let now = now_rfc3339();
-    let task_id = existing_task_id
-        .map(String::from)
-        .unwrap_or_else(|| {
-            let h = sha256_hex(&format!("task|{}|{}|{audit_seq}", skill.id, now));
-            format!("a2a-task-{}", &h[..12])
-        });
-    let charter_sha = sha256_hex(&format!("fdai-pantheon-charter|{}|{}", skill.id, skill.pantheon_agents.join(",")));
+    let task_id = existing_task_id.map(String::from).unwrap_or_else(|| {
+        let h = sha256_hex(&format!("task|{}|{}|{audit_seq}", skill.id, now));
+        format!("a2a-task-{}", &h[..12])
+    });
+    let charter_sha = sha256_hex(&format!(
+        "fdai-pantheon-charter|{}|{}",
+        skill.id,
+        skill.pantheon_agents.join(",")
+    ));
     let mut history = vec![
         A2aTaskTransition {
             state: "submitted".to_string(),
             timestamp: now.clone(),
-            note: format!("Accepted by FDAI Facade for skill `{}` (hop={hop_depth}).", skill.id),
+            note: format!(
+                "Accepted by FDAI Facade for skill `{}` (hop={hop_depth}).",
+                skill.id
+            ),
         },
         A2aTaskTransition {
             state: "working".to_string(),
@@ -1237,7 +1309,10 @@ pub(super) async fn run_a2a_task_execution(
     }
 
     if skill.requires_human_approval {
-        let approval_ref = format!("apr-a2a-{}", &sha256_hex(&format!("{task_id}|{text}"))[..10]);
+        let approval_ref = format!(
+            "apr-a2a-{}",
+            &sha256_hex(&format!("{task_id}|{text}"))[..10]
+        );
         history.push(A2aTaskTransition {
             state: "input-required".to_string(),
             timestamp: now.clone(),

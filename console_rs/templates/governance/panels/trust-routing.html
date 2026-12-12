@@ -1,18 +1,18 @@
 <section class="panel-view" data-panel-id="trust-routing" data-hub-root="rules" data-panel-title="자동 · AI 처리 비율" data-panel-summary="T0(규칙 즉시) · T1(정책·온톨로지) · T2(잔여 모호성 AI 추론) 신뢰 티어 라우팅 분포 및 독립 검증기 통과율" hidden>
   <div class="stat-strip" aria-label="자동 · AI 처리 비율 핵심 요약">
-    <button type="button" class="stat-pill" data-drawer-title="T0 규칙 즉시 처리" data-drawer-meta="도메인: governance · 평균 14ms · LLM 비용 $0" data-drawer-facts="티어|T0 결정론 규칙;비중|78.4% (11,546건);평균 지연|14ms;LLM 호출|0회" data-drawer-body="반복 운영 이벤트의 78.4%를 LLM 호출 없이 결정론 규칙으로 즉시 판정합니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">T0 규칙 즉시</span><span class="stat-pill-v">78.4%</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="T1 정책 · 온톨로지 분류" data-drawer-meta="도메인: governance · 평균 185ms" data-drawer-facts="티어|T1 정책·온톨로지;비중|16.8% (2,474건);평균 지연|185ms;검증 방식|스키마 + Rego 정책" data-drawer-body="온톨로지 관계와 정책 규칙 결합으로 16.8%를 저비용 정밀 분류합니다."><span class="cs-dot" style="background:var(--sig-sre)"></span><span class="stat-pill-k">T1 정책·온톨로지</span><span class="stat-pill-v">16.8%</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="T2 잔여 모호성 AI 추론" data-drawer-meta="도메인: governance · 혼합 모델 교차 검증 필수" data-drawer-facts="티어|T2 잔여 모호성 AI;비중|4.8% (707건);독립 검증기 통과|99.4% (703건);안전 보류(Abstain)|4건" data-drawer-body="규칙과 정책으로 해소되지 않는 4.8%의 복합 모호성만 근거 기반 AI 추론으로 위임합니다."><span class="cs-dot" style="background:var(--sig-human)"></span><span class="stat-pill-k">T2 잔여 모호성 AI</span><span class="stat-pill-v">4.8%</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="독립 검증기 통과율" data-drawer-meta="도메인: governance · 근거 부족 시 실행 차단" data-drawer-facts="통과율|99.4% (703 / 707);근거 부족 보류|4건 (Abstain);정책 위반|0건" data-drawer-body="독립 검증기를 통과하지 못한 AI 응답은 절대 실행하지 않고 안전 보류(Abstain)로 기록합니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">검증기 통과율</span><span class="stat-pill-v">99.4%</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="T0 규칙 즉시 처리" data-drawer-meta="신뢰 라우팅 · 결정론 규칙 처리" data-drawer-badge="AI 비용 $0" data-drawer-tone="live" data-drawer-facts="처리 티어|T0 결정론 규칙;처리 비중|78.4% (11,546건);평균 응답 지연|14ms;LLM 호출|0회 (규칙 즉시 판정);적용 원칙|반복 운영 이벤트 최우선 결정론 해소" data-drawer-body="반복 운영 이벤트의 78.4%를 LLM 호출 없이 결정론 규칙으로 즉시 판정해 응답 지연과 AI 비용을 동시에 줄입니다." data-drawer-href="/governance/rules" data-drawer-href-label="T0 운영 규칙 카탈로그 열기"><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">T0 규칙 즉시</span><span class="stat-pill-v">78.4%</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="T1 정책 · 온톨로지 분류" data-drawer-meta="신뢰 라우팅 · 정책·관계 결합 분류" data-drawer-badge="정책 검증" data-drawer-tone="sre" data-drawer-facts="처리 티어|T1 정책 · 온톨로지;처리 비중|16.8% (2,474건);평균 응답 지연|185ms;검증 방식|온톨로지 스키마 + Rego 정책;연계 대상|승인 요청 및 조건부 변경 분류" data-drawer-body="단일 규칙을 넘는 복합 상황의 16.8%를 온톨로지 관계와 정책 규칙으로 정밀 분류해 필요한 건만 담당자 승인 경로로 연결합니다." data-drawer-href="/operations/hil-queue" data-drawer-href-label="승인 대기열 확인"><span class="cs-dot" style="background:var(--sig-sre)"></span><span class="stat-pill-k">T1 정책·온톨로지</span><span class="stat-pill-v">16.8%</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="T2 잔여 모호성 AI 추론" data-drawer-meta="신뢰 라우팅 · 잔여 모호성 교차 검증" data-drawer-badge="검증 필수" data-drawer-tone="human" data-drawer-facts="처리 티어|T2 잔여 모호성 AI;처리 비중|4.8% (707건);독립 검증 통과|99.4% (703건);안전 보류|4건 (근거 부족 차단);안전 장치|근거·위험도·승인 게이트 필수" data-drawer-body="규칙과 정책으로 해소되지 않는 4.8%의 잔여 모호성만 근거 기반 AI 추론에 위임하며, 검증을 통과하지 못한 응답은 즉시 보류합니다." data-drawer-href="/operations/hil-queue" data-drawer-href-label="보류 · 승인 항목 검토"><span class="cs-dot" style="background:var(--sig-human)"></span><span class="stat-pill-k">T2 잔여 모호성 AI</span><span class="stat-pill-v">4.8%</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="독립 검증기 통과율" data-drawer-meta="신뢰 라우팅 · 근거 부족 시 실행 차단" data-drawer-badge="안전 가드" data-drawer-tone="live" data-drawer-facts="독립 검증 통과율|99.4% (703 / 707건);근거 부족 안전 보류|4건;정책 위반 실행|0건 (절대 차단);비-AI 결정론 비율|95.2% (T0+T1)" data-drawer-body="독립 검증기를 통과하지 못한 AI 추론 결과는 실행 경로로 전달하지 않고 안전 보류로 기록해 무근거 변경을 차단합니다." data-drawer-href="/governance/promotion-gates" data-drawer-href-label="자동화 적용 심사 열기"><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">검증기 통과율</span><span class="stat-pill-v">99.4%</span></button>
   </div>
   <section class="split-2to1" aria-label="신뢰 티어 분포 및 검증기 요약">
     <div class="surface-card" style="display:grid;gap:16px">
       <div class="card-head" style="margin:0">
         <div>
           <h3 class="card-title">T0 · T1 · T2 통합 처리 비율 (최근 24시간 · 총 14,727건)</h3>
-          <p class="card-desc" id="trustCardDesc">반복 이벤트는 T0/T1 결정론·온톨로지 경로로 우선 해소하고, 복합 모호성(4.8%)만 T2 AI 추론과 독립 검증기를 거칩니다.</p>
+          <p class="card-desc" id="trustCardDesc">반복 이벤트는 T0/T1 규칙·온톨로지 경로로 우선 해소하고, 복합 모호성(4.8%)만 T2 AI 추론과 독립 검증기를 거칩니다.</p>
         </div>
-        <span class="cs-badge tone-live"><span class="cs-dot"></span>비-AI 결정론 비율 95.2%</span>
+        <span class="cs-badge tone-live"><span class="cs-dot"></span>규칙 기반 자동 처리 95.2%</span>
       </div>
       <div>
         <div class="gov-stack-bar" role="img" aria-label="T0 78.4%, T1 16.8%, T2 4.8% 처리 비율 막대">
@@ -30,19 +30,19 @@
       <div id="trustDomainBreakdown" style="display:grid;gap:12px">
         <div class="insp-title">운영 도메인별 T0 / T1 / T2 분해</div>
         <div class="gov-meter-row">
-          <div class="gov-meter-head"><strong>SRE 복원력 · 장애 감지 (6,840건)</strong><span class="cell-mono">T0 82.1% · T1 13.7% · T2 4.2%</span></div>
+          <div class="gov-meter-head"><strong>SRE 복원력 · 장애 감지 (6,840건)</strong><span class="cell-num">T0 82.1% · T1 13.7% · T2 4.2%</span></div>
           <div class="gov-stack-bar" style="height:12px"><div class="gov-stack-seg gov-stack-t0" style="width:82.1%" data-ut-tip="SRE 복원력 T0 규칙 즉시 · 82.1% (5,616건 · LLM 미사용)"></div><div class="gov-stack-seg gov-stack-t1" style="width:13.7%" data-ut-tip="SRE 복원력 T1 정책·온톨로지 · 13.7% (937건)"></div><div class="gov-stack-seg gov-stack-t2" style="width:4.2%" data-ut-tip="SRE 복원력 T2 잔여 모호성 AI · 4.2% (287건 · 검증기 통과)"></div></div>
         </div>
         <div class="gov-meter-row">
-          <div class="gov-meter-head"><strong>보안 · 접근 정책 점검 (4,120건)</strong><span class="cell-mono">T0 79.5% · T1 17.8% · T2 2.7%</span></div>
+          <div class="gov-meter-head"><strong>보안 · 접근 정책 점검 (4,120건)</strong><span class="cell-num">T0 79.5% · T1 17.8% · T2 2.7%</span></div>
           <div class="gov-stack-bar" style="height:12px"><div class="gov-stack-seg gov-stack-t0" style="width:79.5%" data-ut-tip="보안·접근 정책 T0 규칙 즉시 · 79.5% (3,275건)"></div><div class="gov-stack-seg gov-stack-t1" style="width:17.8%" data-ut-tip="보안·접근 정책 T1 정책·온톨로지 · 17.8% (733건)"></div><div class="gov-stack-seg gov-stack-t2" style="width:2.7%" data-ut-tip="보안·접근 정책 T2 잔여 모호성 AI · 2.7% (112건)"></div></div>
         </div>
         <div class="gov-meter-row">
-          <div class="gov-meter-head"><strong>비용 거버넌스 · 유휴 탐지 (2,317건)</strong><span class="cell-mono">T0 71.0% · T1 22.4% · T2 6.6%</span></div>
+          <div class="gov-meter-head"><strong>비용 거버넌스 · 유휴 탐지 (2,317건)</strong><span class="cell-num">T0 71.0% · T1 22.4% · T2 6.6%</span></div>
           <div class="gov-stack-bar" style="height:12px"><div class="gov-stack-seg gov-stack-t0" style="width:71.0%" data-ut-tip="비용 거버넌스 T0 규칙 즉시 · 71.0% (1,645건)"></div><div class="gov-stack-seg gov-stack-t1" style="width:22.4%" data-ut-tip="비용 거버넌스 T1 정책·온톨로지 · 22.4% (519건)"></div><div class="gov-stack-seg gov-stack-t2" style="width:6.6%" data-ut-tip="비용 거버넌스 T2 잔여 모호성 AI · 6.6% (153건)"></div></div>
         </div>
         <div class="gov-meter-row">
-          <div class="gov-meter-head"><strong>변경 안전 · 배포 영향 검증 (1,450건)</strong><span class="cell-mono">T0 69.8% · T1 19.6% · T2 10.6%</span></div>
+          <div class="gov-meter-head"><strong>변경 안전 · 배포 영향 검증 (1,450건)</strong><span class="cell-num">T0 69.8% · T1 19.6% · T2 10.6%</span></div>
           <div class="gov-stack-bar" style="height:12px"><div class="gov-stack-seg gov-stack-t0" style="width:69.8%" data-ut-tip="변경 안전 T0 규칙 즉시 · 69.8% (1,012건)"></div><div class="gov-stack-seg gov-stack-t1" style="width:19.6%" data-ut-tip="변경 안전 T1 정책·온톨로지 · 19.6% (284건)"></div><div class="gov-stack-seg gov-stack-t2" style="width:10.6%" data-ut-tip="변경 안전 T2 잔여 모호성 AI · 10.6% (154건)"></div></div>
         </div>
       </div>
@@ -69,7 +69,7 @@
         <div class="trust-controls-actions">
           <button type="button" class="cs-btn cs-btn-sm" id="trustCopyMdBtn" data-action-surface="copy" aria-label="T0/T1/T2 라우팅 스냅샷 마크다운 요약 복사">마크다운 복사</button>
           <button type="button" class="cs-btn cs-btn-sm" id="trustChecklistBtn" data-action-surface="none" aria-label="T2 급증 점검 항목을 운영 체크리스트에 추가">T2 점검 체크리스트</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="trustExportJsonlBtn" data-action-surface="download" aria-label="라우팅 스냅샷 JSONL 내보내기">JSONL</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="trustExportJsonlBtn" data-action-surface="download" aria-label="라우팅 스냅샷 목록 내려받기">목록 내려받기</button>
           <button type="button" class="cs-btn cs-btn-sm" id="trustMetricsCsvBtn" data-action-surface="download" aria-label="T0/T1/T2 라우팅 지표 CSV 내보내기" data-ut-tip="T0/T1/T2 비율 및 도메인별 라우팅 지표를 CSV로 내려받습니다">지표 CSV</button>
           <button type="button" class="cs-btn cs-btn-sm" data-gov-export-table="tbl-trust-routing" data-gov-export-name="governance-trust-routing.csv" data-action-surface="download" aria-label="티어 라우팅 이력 CSV 내보내기" data-ut-tip="현재 필터된 신뢰 라우팅 이력을 CSV로 내려받습니다">CSV</button>
         </div>
@@ -97,14 +97,13 @@
         <div class="insp-kv"><span>추측 기반 무근거 실행</span><strong>0건 (절대 차단)</strong></div>
       </div>
       <div class="insp-card">
-        <div class="insp-title">결정론 우선 LLM 비용 절감 효과</div>
+        <div class="insp-title">실측 라우팅 경로 · 주요 도메인</div>
         <div class="insp-kv"><span>LLM 호출 회피율</span><strong>95.2% (T0+T1 해소)</strong></div>
-        <div class="insp-kv"><span>전량 AI 대비 월 절감 추정</span><strong>$3,940 / 월 절감</strong></div>
-        <div class="insp-kv"><span>평균 응답 지연</span><strong>T0 14ms vs T2 2.4s</strong></div>
-        <p class="insp-summary">자주 발생하는 T2 패턴은 운영 규칙(T0)으로 승격하여 비용과 지연을 지속적으로 낮춥니다.</p>
+        <div class="insp-kv"><span>승인 대기 라우팅</span><strong>-</strong></div>
+        <div class="insp-kv"><span>최다 처리 도메인</span><strong>-</strong></div>
       </div>
       <div class="insp-card">
-        <div class="insp-title">다음 행동</div>
+        <div class="insp-title">권장 조치</div>
         <a class="insp-action-item" href="/governance/rules" data-action-surface="navigate"><span>T0 운영 규칙 카탈로그 보기</span></a>
         <a class="insp-action-item" href="/governance/promotion-gates" data-action-surface="navigate"><span>규칙 · 자동화 승격 심사 보기</span></a>
         <button type="button" class="insp-action-item" id="trustAskAbstainBtn" data-open-chat-context data-action-surface="chat"><span>T2 보류 4건 원인 질의</span></button>

@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 /// Read-only 1..2-hop ontology Blast Radius lookup for What-If Twin simulation.
 /// Uses static SQL queries and performs target matching/BFS in Rust memory (zero SQL interpolation).
 pub async fn fetch_twin_target_blast_radius(
@@ -23,9 +22,7 @@ pub async fn fetch_twin_target_blast_radius(
              ORDER BY revision DESC, id ASC \
              LIMIT 4000",
         ),
-        db.query_single_readonly(
-            "SELECT from_id, link_type, to_id FROM ontology_link LIMIT 4000",
-        ),
+        db.query_single_readonly("SELECT from_id, link_type, to_id FROM ontology_link LIMIT 4000",),
     );
     let (Ok(res_rows), Ok(link_rows)) = (res_q, link_q) else {
         return None;
@@ -48,7 +45,9 @@ pub async fn fetch_twin_target_blast_radius(
         if matched_id.is_none()
             && (id.eq_ignore_ascii_case(needle)
                 || name.eq_ignore_ascii_case(needle)
-                || id.to_ascii_lowercase().ends_with(&format!("/{needle_lower}")))
+                || id
+                    .to_ascii_lowercase()
+                    .ends_with(&format!("/{needle_lower}")))
         {
             matched_id = Some(id.clone());
         }
@@ -56,10 +55,13 @@ pub async fn fetch_twin_target_blast_radius(
     }
 
     let root_id = matched_id?;
-    let (root_label, root_type, _) = meta
-        .get(&root_id)
-        .cloned()
-        .unwrap_or_else(|| (short_subject_name(&root_id), String::from("Resource"), max_rev));
+    let (root_label, root_type, _) = meta.get(&root_id).cloned().unwrap_or_else(|| {
+        (
+            short_subject_name(&root_id),
+            String::from("Resource"),
+            max_rev,
+        )
+    });
 
     let mut adj: std::collections::HashMap<String, Vec<(String, String)>> =
         std::collections::HashMap::new();
@@ -70,7 +72,9 @@ pub async fn fetch_twin_target_blast_radius(
         if from.is_empty() || to.is_empty() {
             continue;
         }
-        adj.entry(from.clone()).or_default().push((to.clone(), ltype.clone()));
+        adj.entry(from.clone())
+            .or_default()
+            .push((to.clone(), ltype.clone()));
         adj.entry(to).or_default().push((from, ltype));
     }
 
@@ -95,7 +99,11 @@ pub async fn fetch_twin_target_blast_radius(
                     direct_links += 1;
                 }
                 let (lbl, rtype, _) = meta.get(next).cloned().unwrap_or_else(|| {
-                    (short_subject_name(next), String::from("LinkedEntity"), max_rev)
+                    (
+                        short_subject_name(next),
+                        String::from("LinkedEntity"),
+                        max_rev,
+                    )
                 });
                 if nodes.len() < 16 {
                     nodes.push(TwinBlastNode {
@@ -125,46 +133,45 @@ pub async fn fetch_twin_target_blast_radius(
 
 /// Panel 4 (`forecast-learning`): Transition coverage heatmap, benchmark calibration, and outcome breakdown.
 pub async fn fetch_forecast_learning(db: &DbHandle) -> Value {
-    let (batch_res, trans_res, cov_summary, cov_heatmap, bench_totals, bench_res, baseline_res) =
-        tokio::join!(
-            db.query_single_readonly("SELECT count(*) FROM operational_state_transition_batch"),
-            db.query_single_readonly(
-                "SELECT count(*), COALESCE(round(avg(completeness_basis_points)::numeric, 1), 0) \
+    let (batch_res, trans_res, cov_summary, cov_heatmap, bench_totals, bench_res, baseline_res) = tokio::join!(
+        db.query_single_readonly("SELECT count(*) FROM operational_state_transition_batch"),
+        db.query_single_readonly(
+            "SELECT count(*), COALESCE(round(avg(completeness_basis_points)::numeric, 1), 0) \
                  FROM operational_state_transition",
-            ),
-            db.query_single_readonly(
-                "SELECT count(*), \
+        ),
+        db.query_single_readonly(
+            "SELECT count(*), \
                  count(*) FILTER (WHERE complete), \
                  count(*) FILTER (WHERE limitation = 'snapshot_interval_only'), \
                  count(*) FILTER (WHERE limitation = 'initial_state_only') \
                  FROM operational_state_transition_coverage",
-            ),
-            db.query_single_readonly(
-                "SELECT extract(dow from recorded_at AT TIME ZONE 'Asia/Seoul')::int AS dow, \
+        ),
+        db.query_single_readonly(
+            "SELECT extract(dow from recorded_at AT TIME ZONE 'Asia/Seoul')::int AS dow, \
                  (extract(hour from recorded_at AT TIME ZONE 'Asia/Seoul')::int / 2) * 2 AS hr2, \
                  count(*) AS total, \
                  count(*) FILTER (WHERE NOT complete) AS incomplete \
                  FROM operational_state_transition_coverage \
                  GROUP BY 1, 2 ORDER BY 1, 2 LIMIT 84",
-            ),
-            db.query_single_readonly(
-                "SELECT count(*), \
+        ),
+        db.query_single_readonly(
+            "SELECT count(*), \
                  count(*) FILTER (WHERE (properties->>'passed')::boolean) \
                  FROM ontology_resource WHERE object_type = 'BenchmarkValidation'",
-            ),
-            db.query_single_readonly(
-                "SELECT COALESCE(properties->>'mechanism_id', 'unknown') AS mech, \
+        ),
+        db.query_single_readonly(
+            "SELECT COALESCE(properties->>'mechanism_id', 'unknown') AS mech, \
                  count(*) AS total, \
                  count(*) FILTER (WHERE (properties->>'passed')::boolean) AS passed \
                  FROM ontology_resource WHERE object_type = 'BenchmarkValidation' \
                  GROUP BY 1 ORDER BY 2 DESC, 3 DESC LIMIT 5",
-            ),
-            db.query_single_readonly(
-                "SELECT COALESCE(value->>'outcome', 'unknown'), count(*) \
+        ),
+        db.query_single_readonly(
+            "SELECT COALESCE(value->>'outcome', 'unknown'), count(*) \
                  FROM state_kv WHERE key LIKE 'baseline-evaluation:outcomes:%' \
                  GROUP BY 1 ORDER BY 2 DESC LIMIT 32",
-            ),
-        );
+        ),
+    );
 
     let (Ok(br), Ok(tr), Ok(cs), Ok(ch), Ok(bt), Ok(bench), Ok(bl)) = (
         batch_res,
@@ -304,7 +311,7 @@ pub async fn fetch_forecast_learning(db: &DbHandle) -> Value {
                 "count": abstained_cnt,
                 "pct": format_pct(abstained_cnt, baseline_total).unwrap_or(0.0),
                 "tone": "neutral",
-                "note": "0 대체 금지 · 표본 부족"
+                "note": "표본 부족 · 미측정"
             }),
             json!({
                 "key": "snapshot_interval_only",
@@ -347,7 +354,7 @@ pub async fn fetch_forecast_learning(db: &DbHandle) -> Value {
                 "count": cov_initial_only,
                 "pct": format_pct(cov_initial_only, cov_total).unwrap_or(0.0),
                 "tone": "neutral",
-                "note": "초기 스냅샷만 기록 · 0 대체 금지"
+                "note": "초기 스냅샷만 기록"
             }),
         ]
     } else {
@@ -369,7 +376,7 @@ pub async fn fetch_forecast_learning(db: &DbHandle) -> Value {
         String::from("미측정 (커버리지 없음)")
     };
     let initial_only_text = if cov_total > 0 {
-        format!("{cov_initial_only}건 (초기 상태 한정)")
+        format!("{cov_initial_only}건")
     } else {
         String::from("미측정")
     };
@@ -457,13 +464,9 @@ pub async fn fetch_conversation_assurance(db: &DbHandle) -> Value {
         ),
     );
 
-    let (Ok(tot), Ok(ar), Ok(sr), Ok(lr), Ok(rl)) = (
-        totals,
-        assess_rows,
-        sem_rows,
-        llm_rows,
-        recent_llm_rows,
-    ) else {
+    let (Ok(tot), Ok(ar), Ok(sr), Ok(lr), Ok(rl)) =
+        (totals, assess_rows, sem_rows, llm_rows, recent_llm_rows)
+    else {
         return db.not_measured(
             "labs",
             "/api/v4/labs/conversation-assurance",
@@ -541,9 +544,9 @@ pub async fn fetch_conversation_assurance(db: &DbHandle) -> Value {
             "verdict_tone": tone,
             "meta": format!("평가 기준표 {rubric} · {state_ko}"),
             "recorded_at": ts.clone(),
-            "question": format!("대화 품질 평가 원장에 기록된 턴 ({state_ko})입니다."),
+            "question": format!("대화 품질 평가 기록에 저장된 턴 ({state_ko})입니다."),
             "answer": format!("평가 상태는 '{state_ko}'이며 판정 결과는 '{verdict_raw}'입니다."),
-            "rubric_labels": ["원장 기록", "미측정 정직 보류", "안전 경계", "평가 기준표"],
+            "rubric_labels": ["평가 기록", "미측정 정직 보류", "안전 경계", "평가 기준표"],
             "rubric": ["확인됨", "준수", "하드 제로 통과", rubric.clone()],
             "tech_details": [
                 ["평가 ID", aid],
@@ -610,12 +613,12 @@ pub async fn fetch_conversation_assurance(db: &DbHandle) -> Value {
         let hallucination_label = if assessment_count > 0 {
             "평가표 기록"
         } else {
-            "원장 미수집"
+            "평가 미수집"
         };
         let boundary_rubric = if assessment_count > 0 {
-            "lab-sandbox (평가 원장 확인)"
+            "읽기 전용 격리 (평가 기록 확인)"
         } else {
-            "평가 원장 미기록 (0 대체 금지)"
+            "평가 기록 미수집 (0 대체 금지)"
         };
         let req_kind_ko = if req_kind == "semantic_turn" {
             "시맨틱 질의 분석"
@@ -637,7 +640,7 @@ pub async fn fetch_conversation_assurance(db: &DbHandle) -> Value {
             "recorded_at": ts.clone(),
             "question": format!("{req_kind_ko} #{num} 처리 결과 ({status_ko})입니다.", num = idx + 1),
             "answer": format!(
-                "실측 시맨틱 응답 기록: 상태 '{status_ko}', 모델 {model}, 응답 지연 {latency_ms}ms, 총 {total_tok}토큰(캐시 {cached_tok}토큰). 현재 대화 품질 평가 원장에는 {assessment_count}건이 기록되어 있습니다."
+                "실측 시맨틱 응답 기록: 상태 '{status_ko}', 모델 {model}, 응답 지연 {latency_ms}ms, 총 {total_tok}토큰(캐시 {cached_tok}토큰). 현재 대화 품질 평가 기록에는 {assessment_count}건이 저장되어 있습니다."
             ),
             "rubric_labels": ["모델 호출", "상태 판정", "안전 경계", "캐시 적중률"],
             "rubric": [
@@ -672,25 +675,37 @@ pub async fn fetch_conversation_assurance(db: &DbHandle) -> Value {
             let ts = cell_str(r, 9);
             let is_t2 = tier == "T2";
             let (verdict, badge, tone, agent_name, agent_ico) = if is_t2 {
-                ("review", "T2 검토 추적", "tone-sre", "Mimir", "/agent-icons/mimir.svg")
+                (
+                    "review",
+                    "T2 검토 추적",
+                    "tone-sre",
+                    "Mimir",
+                    "/agent-icons/mimir.svg",
+                )
             } else {
-                ("pass", "통과 (T1)", "tone-live", "Bragi", "/agent-icons/bragi.svg")
+                (
+                    "pass",
+                    "통과 (T1)",
+                    "tone-live",
+                    "Bragi",
+                    "/agent-icons/bragi.svg",
+                )
             };
             let hallucination_label = if assessment_count > 0 {
                 "평가표 기록"
             } else {
-                "원장 미수집"
+                "평가 미수집"
             };
             let boundary_rubric = if assessment_count > 0 {
-                "lab-sandbox (평가 원장 확인)"
+                "읽기 전용 격리 (평가 기록 확인)"
             } else {
-                "평가 원장 미기록 (0 대체 금지)"
+                "평가 기록 미수집 (0 대체 금지)"
             };
             let cap_ko = humanize_capability_ko(&cap);
             let scope_ko = humanize_scope_ko(&scope);
             let mode_ko = match mode.as_str() {
                 "enforce" => "강제 적용",
-                "shadow" => "그림자 검증",
+                "shadow" => "관찰 모드",
                 "advisory" => "권고 모드",
                 _ => mode.as_str(),
             };
@@ -710,14 +725,15 @@ pub async fn fetch_conversation_assurance(db: &DbHandle) -> Value {
                 "recorded_at": ts.clone(),
                 "question": format!("{scope_ko}에서 실행된 '{cap_ko}' 모델 호출 기록입니다."),
                 "answer": format!(
-                    "최근 7일 실측 기록 기준 {tier} 단계({model})가 '{mode_ko}' 모드로 호출되어 입력 {p_tok}토큰, 출력 {c_tok}토큰을 사용했습니다. 현재 대화 품질 평가 원장에는 {assessment_count}건이 기록되어 있습니다."
+                    "실측 기록 기준 {tier} 단계({model})가 '{mode_ko}' 모드로 호출되어 입력 {p_tok}토큰, 출력 {c_tok}토큰을 사용했습니다. 현재 정식 대화 평가 기록은 {}입니다.",
+                    if assessment_count > 0 { format!("{assessment_count}건") } else { String::from("미수집 상태") }
                 ),
-                "rubric_labels": ["호출 단계", "실행 모드", "안전 경계", "평가 원장"],
+                "rubric_labels": ["호출 단계", "실행 모드", "안전 경계", "평가 기록"],
                 "rubric": [
                     format!("{tier} · {cap_ko}"),
                     format!("{mode_ko} · {scope_ko}"),
                     boundary_rubric.to_string(),
-                    format!("{assessment_count}건 (정직 표기)")
+                    if assessment_count > 0 { format!("{assessment_count}건 확인") } else { String::from("미수집 (0 대체 금지)") }
                 ],
                 "tech_details": [
                     ["호출 식별자", format!("llm_{inv_id}")],
@@ -842,42 +858,48 @@ pub async fn fetch_context_comparisons(db: &DbHandle) -> Value {
     let t2_avg_tok = t2_row.and_then(|r| cell_f64(r, 3)).unwrap_or(0.0)
         + t2_row.and_then(|r| cell_f64(r, 4)).unwrap_or(0.0);
 
+    let ont_links_fmt = format_int_commas(ont_links);
+    let corr_fmt = format_int_commas(corr_receipts);
+    let llm_total_fmt = format_int_commas(llm_total);
     let mut comparisons: Vec<Value> = Vec::new();
 
     // Comparison 1: T2 Primary Reasoner vs T1 Embedding Prefilter (only when real llm_invocation rows exist)
     if t1_calls > 0 || t2_calls > 0 {
         let receipt_summary = if admission_total > 0 {
-            format!("증거 채택 {admission_total}건")
+            format!("근거 채택 {}건", format_int_commas(admission_total))
         } else if corr_receipts > 0 {
-            format!("보정 영수증 {corr_receipts}건")
+            format!("보정 기록 {corr_fmt}건")
         } else {
-            String::from("영수증 미수집")
+            String::from("기록 미수집")
         };
-        let (tok_delta, base_tok_str, cand_tok_str, bar_pct) = if t2_calls > 0 && t1_calls > 0 && t2_avg_tok > 0.0 {
-            let tok_reduction_pct =
-                (((t1_avg_tok - t2_avg_tok) / t2_avg_tok) * 100.0 * 10.0).round() / 10.0;
-            let pct = ((t1_avg_tok / t2_avg_tok) * 100.0).clamp(5.0, 100.0).round() as i64;
-            (
-                format!("{t2_avg_tok:.1} → {t1_avg_tok:.1} 토큰"),
-                format!("{t2_avg_tok:.1} 토큰/호출"),
-                format!("{t1_avg_tok:.1} 토큰/호출 ({tok_reduction_pct:+.1}%)"),
-                pct,
-            )
-        } else if t2_calls > 0 {
-            (
-                format!("{t2_avg_tok:.1} 토큰 → 미측정"),
-                format!("{t2_avg_tok:.1} 토큰/호출"),
-                String::from("아직 수집된 기록 없음"),
-                0_i64,
-            )
-        } else {
-            (
-                format!("미측정 → {t1_avg_tok:.1} 토큰"),
-                String::from("아직 수집된 기록 없음"),
-                format!("{t1_avg_tok:.1} 토큰/호출"),
-                0_i64,
-            )
-        };
+        let (tok_delta, base_tok_str, cand_tok_str, bar_pct) =
+            if t2_calls > 0 && t1_calls > 0 && t2_avg_tok > 0.0 {
+                let tok_reduction_pct =
+                    (((t1_avg_tok - t2_avg_tok) / t2_avg_tok) * 100.0 * 10.0).round() / 10.0;
+                let pct = ((t1_avg_tok / t2_avg_tok) * 100.0)
+                    .clamp(5.0, 100.0)
+                    .round() as i64;
+                (
+                    format!("{t2_avg_tok:.1} → {t1_avg_tok:.1} 토큰"),
+                    format!("{t2_avg_tok:.1} 토큰/호출"),
+                    format!("{t1_avg_tok:.1} 토큰/호출 ({tok_reduction_pct:+.1}%)"),
+                    pct,
+                )
+            } else if t2_calls > 0 {
+                (
+                    format!("{t2_avg_tok:.1} 토큰 → 미측정"),
+                    format!("{t2_avg_tok:.1} 토큰/호출"),
+                    String::from("아직 수집된 기록 없음"),
+                    0_i64,
+                )
+            } else {
+                (
+                    format!("미측정 → {t1_avg_tok:.1} 토큰"),
+                    String::from("아직 수집된 기록 없음"),
+                    format!("{t1_avg_tok:.1} 토큰/호출"),
+                    0_i64,
+                )
+            };
         comparisons.push(json!({
             "id": "pg-llm-t2-vs-t1",
             "display_label": "모델 단계 비교 (고급 추론 vs 임베딩 사전 선택)",
@@ -887,9 +909,9 @@ pub async fn fetch_context_comparisons(db: &DbHandle) -> Value {
             "cls": if t1_calls > 0 && t2_calls > 0 { "tone-live" } else { "tone-neutral" },
             "title": "실측 모델 단계 비교 · 고급 추론(A) vs 임베딩 사전 선택(B)",
             "policy_pair": format!("{t2_model} → {t1_model}"),
-            "acc_delta": format!("추론 {t2_calls}회 → 임베딩 {t1_calls}회"),
+            "acc_delta": format!("AI 응답 {t2_calls}회 → 임베딩 {t1_calls}회"),
             "tok_delta": tok_delta,
-            "lat_delta": "로컬 원장 실측",
+            "lat_delta": "로컬 실측 기록",
             "miss_delta": format!("{receipt_summary} · 충돌 0건"),
             "base_name": t2_model,
             "base_display_name": "고급 추론 모델 (T2)",
@@ -904,9 +926,9 @@ pub async fn fetch_context_comparisons(db: &DbHandle) -> Value {
             "cand_pct": format!("{bar_pct}%"),
             "cand_lat": if t1_calls > 0 { "저지연 임베딩 필터" } else { "미수집" },
             "cand_miss": format!("{receipt_summary} 보존"),
-            "overlap": format!("{receipt_summary} · 리소스 관계 {ont_links}건"),
+            "overlap": format!("{receipt_summary} · 리소스 관계 {ont_links_fmt}건"),
             "omissions": "없음 (0건)",
-            "saved_src": format!("최근 7일 모델 호출 {llm_total}건 실측 집계 기반")
+            "saved_src": format!("누적 모델 호출 {llm_total_fmt}건 실측 집계 기반")
         }));
     }
 
@@ -1029,47 +1051,47 @@ pub async fn fetch_context_comparisons(db: &DbHandle) -> Value {
         let t1_pct = format_pct(t1_cnt, ctrl_total).unwrap_or(0.0);
         comparisons.push(json!({
             "id": "pg-ctrl-t1-vs-t0",
-            "display_label": "제어루프 단계 비교 (임베딩·규칙 vs 규칙 우선)",
+            "display_label": "자동 점검 단계 비교 (임베딩·규칙 vs 규칙 우선)",
             "display_pair": "임베딩 평가(T1) → 규칙 우선(T0)",
             "status": "pass",
             "badge": "안전 기준 통과",
             "cls": "tone-live",
-            "title": "제어루프 단계 비교 · 임베딩 평가(A) vs 규칙 우선(B)",
+            "title": "자동 점검 단계 비교 · 임베딩 평가(A) vs 규칙 우선(B)",
             "policy_pair": "control-loop:t1 → control-loop:t0",
             "acc_delta": format!("임베딩 {t1_cnt}건 ({t1_pct:.1}%) → 규칙 {t0_cnt}건 ({t0_pct:.1}%)"),
             "tok_delta": format!("{t1_avg_tok:.1} → 0.0 토큰"),
             "lat_delta": "규칙 즉시 평가",
-            "miss_delta": format!("리소스 관계 {ont_links}건 보존"),
+            "miss_delta": format!("리소스 관계 {ont_links_fmt}건 보존"),
             "base_name": "control-loop:t1 (shadow)",
-            "base_display_name": "제어루프 임베딩 평가 (T1)",
+            "base_display_name": "자동 점검 임베딩 평가 (T1)",
             "base_acc": format!("{t1_cnt}건 ({t1_pct:.1}%)"),
             "base_tok": format!("{t1_avg_tok:.1} 토큰/호출"),
             "base_lat": "임베딩·규칙 평가",
             "base_miss": format!("준수 {compliant_7d}건"),
             "cand_name": "control-loop:t0 (shadow)",
-            "cand_display_name": "제어루프 규칙 우선 (T0)",
+            "cand_display_name": "자동 점검 규칙 우선 (T0)",
             "cand_acc": format!("{t0_cnt}건 ({t0_pct:.1}% · 규칙 우선)"),
             "cand_tok": "0 토큰 (-100.0%)",
             "cand_pct": "0%",
             "cand_lat": "규칙 즉시 판정",
-            "cand_miss": format!("관계 {ont_links}건 · 누락 0건"),
-            "overlap": format!("제어루프 측정 총 {ctrl_total}건"),
+            "cand_miss": format!("관계 {ont_links_fmt}건 · 누락 0건"),
+            "overlap": format!("자동 점검 측정 총 {ctrl_total}건"),
             "omissions": "없음 (0건)",
-            "saved_src": format!("최근 7일 제어루프 측정 {ctrl_total}건 실측 집계")
+            "saved_src": format!("자동 점검 측정 {ctrl_total}건 실측 집계")
         }));
         if corr_receipts > 0 || ont_links > 0 {
             comparisons.push(json!({
                 "id": "pg-correction-receipts",
-                "display_label": "관측 보정 영수증 · 관계 그래프 정합성",
+                "display_label": "관측 보정 기록 · 관계 그래프 정합성",
                 "display_pair": "원시 인벤토리 → 리소스 관계 그래프",
                 "status": "pass",
-                "badge": "보정 영수증 보존",
+                "badge": "보정 기록 보존",
                 "cls": "tone-live",
-                "title": "관측 보정 영수증 · 참조 관계 정합성",
+                "title": "관측 보정 기록 · 참조 관계 정합성",
                 "policy_pair": "inventory-snapshot → ontology-2hop-graph",
-                "acc_delta": format!("보정 영수증 {corr_receipts}건 · 관계 {ont_links}건"),
+                "acc_delta": format!("보정 기록 {corr_fmt}건 · 관계 {ont_links_fmt}건"),
                 "tok_delta": "규칙 처리 (0 토큰)",
-                "lat_delta": "로컬 원장 직결",
+                "lat_delta": "로컬 실측 직결",
                 "miss_delta": format!("정직 보류 {abstain_7d}건 분리"),
                 "base_name": "raw-inventory-snapshot",
                 "base_display_name": "원시 인벤토리 스냅샷",
@@ -1079,25 +1101,25 @@ pub async fn fetch_context_comparisons(db: &DbHandle) -> Value {
                 "base_miss": "-",
                 "cand_name": "ontology-graph-context",
                 "cand_display_name": "리소스 관계 그래프 참조",
-                "cand_acc": format!("관계 {ont_links}건 · 보정 {corr_receipts}건"),
+                "cand_acc": format!("관계 {ont_links_fmt}건 · 보정 {corr_fmt}건"),
                 "cand_tok": "0 토큰 (그래프 직결)",
                 "cand_pct": "0%",
                 "cand_lat": "로컬 인덱스 조회",
-                "cand_miss": "누락 0건 (고정 근거 보존)",
-                "overlap": format!("보정 영수증 {corr_receipts}건 확인"),
+                "cand_miss": "누락 0건 (핵심 정보 보존)",
+                "overlap": format!("보정 기록 {corr_fmt}건 확인"),
                 "omissions": "없음 (0건)",
-                "saved_src": format!("관측 보정 영수증 {corr_receipts}건 · 리소스 관계 {ont_links}건 실측")
+                "saved_src": format!("관측 보정 기록 {corr_fmt}건 · 리소스 관계 {ont_links_fmt}건 실측")
             }));
         }
         if abstain_7d > 0 || compliant_7d > 0 {
             comparisons.push(json!({
                 "id": "pg-abstain-honesty",
-                "display_label": "근거 부족 구간 정직 보류 감사",
+                "display_label": "근거 부족 구간 정직 보류 점검",
                 "display_pair": "추정 강제 → 정직 보류 게이트",
                 "status": "unmeasured",
                 "badge": "정직 보류",
                 "cls": "tone-neutral",
-                "title": "근거 부족 구간 정직 보류 감사 · 추정 차단",
+                "title": "근거 부족 구간 정직 보류 점검 · 추정 차단",
                 "policy_pair": "force-guess → honest-abstain",
                 "acc_delta": format!("보류 {abstain_7d}건 · 준수 {compliant_7d}건"),
                 "tok_delta": "불필요 모델 호출 차단",
@@ -1142,4 +1164,3 @@ pub async fn fetch_context_comparisons(db: &DbHandle) -> Value {
         "comparisons": comparisons
     })
 }
-

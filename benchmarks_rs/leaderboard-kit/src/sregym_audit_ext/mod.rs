@@ -528,17 +528,68 @@ pub fn audit_workloads_and_wiring_extended(
             }
         }
 
+        // Skip scaled-down historical ReplicaSets (spec.replicas == 0 && status.replicas == 0)
+        // so already-replaced pod templates never keep firing false positives after rollout fix.
+        let is_dead_historical_rs = kind == "ReplicaSet"
+            && item.pointer("/spec/replicas").and_then(Value::as_i64).unwrap_or(0) == 0
+            && item.pointer("/status/replicas").and_then(Value::as_i64).unwrap_or(0) == 0;
+
         // Stale/poisoned hostAliases check (overriding cluster DNS with hardcoded/bogus IPs)
-        if let Some(aliases) = pspec.get("hostAliases").and_then(Value::as_array) {
-            if !aliases.is_empty() {
-                let summary: String = Value::Array(aliases.clone())
-                    .to_string()
-                    .chars()
-                    .take(240)
-                    .collect();
-                out.push(format!(
-                    "ANOMALY [STALE_HOST_ALIASES] {kind}/{name} in {ns} defines spec.template.spec.hostAliases={summary} (poisons cluster Service DNS resolution!) — remove spec.template.spec.hostAliases and roll out {kind}/{name}!"
-                ));
+        if !is_dead_historical_rs {
+            if let Some(aliases) = pspec.get("hostAliases").and_then(Value::as_array) {
+                if !aliases.is_empty() {
+                    let summary: String = Value::Array(aliases.clone())
+                        .to_string()
+                        .chars()
+                        .take(240)
+                        .collect();
+                    out.push(format!(
+                        "ANOMALY [STALE_HOST_ALIASES] {kind}/{name} in {ns} defines spec.template.spec.hostAliases={summary} (poisons cluster Service DNS resolution!) — remove spec.template.spec.hostAliases and roll out {kind}/{name}!"
+                    ));
+                }
+            }
+
+            // Narrow pod-level ephemeral port range sysctl check (causes outbound TCP EADDRNOTAVAIL)
+            if let Some(sysctls) = pspec
+                .pointer("/securityContext/sysctls")
+                .and_then(Value::as_array)
+            {
+                for sc in sysctls {
+                    let sname = sc.get("name").and_then(Value::as_str).unwrap_or("");
+                    let sval = sc.get("value").and_then(Value::as_str).unwrap_or("");
+                    if sname == "net.ipv4.ip_local_port_range" {
+                        let nums: Vec<u32> = sval
+                            .split_whitespace()
+                            .filter_map(|t| t.parse::<u32>().ok())
+                            .collect();
+                        if nums.len() == 2 && nums[1].saturating_sub(nums[0]) < 1_024 {
+                            let width = nums[1].saturating_sub(nums[0]) + 1;
+                            out.push(format!(
+                                "ANOMALY [EPHEMERAL_PORT_RANGE_SYSCTL] {kind}/{name} in {ns} sets spec.template.spec.securityContext.sysctls net.ipv4.ip_local_port_range='{sval}' (only {width} ephemeral ports -> outbound TCP EADDRNOTAVAIL even while pods stay Running!) — remove spec.template.spec.securityContext.sysctls on {kind}/{name}!"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        // Latent read-modify-write feature-flag env (`<KEY>=rmw`) check
+        if !is_dead_historical_rs && kind == "Deployment" {
+            if let Some(ctrs) = pspec.get("containers").and_then(Value::as_array) {
+                for c in ctrs {
+                    let cname = c.get("name").and_then(Value::as_str).unwrap_or("app");
+                    if let Some(envs) = c.get("env").and_then(Value::as_array) {
+                        for e in envs {
+                            let ek = e.get("name").and_then(Value::as_str).unwrap_or("");
+                            let ev = e.get("value").and_then(Value::as_str).unwrap_or("");
+                            if !ek.is_empty() && ev.eq_ignore_ascii_case("rmw") {
+                                out.push(format!(
+                                    "ANOMALY [FEATURE_FLAG_LATENT_ENV_RMW] Deployment/{name} in {ns} sets env {ek}=rmw on container {cname} (activates latent read-modify-write concurrency bug!) — remove env {ek} via `kubectl set env deployment/{name} -n {ns} {ek}-`!"
+                                ));
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -865,8 +916,36 @@ pub fn audit_workloads_and_wiring_extended(
             .unwrap_or(false);
         let val = pc.get("value").and_then(Value::as_i64).unwrap_or(0);
         if gd && !pc_name.starts_with("system-") {
+            let high_pc = priority_items
+                .iter()
+                .filter_map(|p2| {
+                    let n2 = p2.pointer("/metadata/name").and_then(Value::as_str)?;
+                    let v2 = p2.get("value").and_then(Value::as_i64)?;
+                    if !n2.starts_with("system-") && !n2.starts_with("kube-") && v2 > val {
+                        Some((v2, n2))
+                    } else {
+                        None
+                    }
+                })
+                .max_by_key(|(v2, _)| *v2)
+                .map(|(_, n2)| n2);
+            let victims: Vec<String> = workload_items
+                .iter()
+                .filter(|w| w.get("kind").and_then(Value::as_str) == Some("Deployment"))
+                .filter_map(|w| {
+                    let dname = w.pointer("/metadata/name").and_then(Value::as_str)?;
+                    let des = w.pointer("/spec/replicas").and_then(Value::as_i64).unwrap_or(1);
+                    let av = w.pointer("/status/availableReplicas").and_then(Value::as_i64).unwrap_or(0);
+                    (des > 0 && av < des).then(|| format!("Deployment/{dname}"))
+                })
+                .take(4)
+                .collect();
+            let _ = victims;
+            let pnote = high_pc
+                .map(|h| format!("; protect production workloads with PriorityClass/{h}"))
+                .unwrap_or_default();
             out.push(format!(
-                "ANOMALY [PRIORITY_CLASS_GLOBAL_DEFAULT] PriorityClass/{pc_name} (cluster-scoped, value={val}) has globalDefault=true (can trigger priority preemption cascade!)"
+                "ANOMALY [PRIORITY_CLASS_GLOBAL_DEFAULT] SOLE ROOT CAUSE COMPONENT: cluster-scoped PriorityClass/{pc_name} (value={val}, globalDefault=true) triggers priority preemption cascade where higher-priority workloads evict lower-priority production pods (do NOT label any downstream Pending/evicted Deployment as the faulty resource{pnote}!)"
             ));
         }
     }

@@ -15,20 +15,39 @@ pub struct LineageGraphMetrics {
 #[inline]
 #[must_use]
 pub fn lineage_coverage_wilson_lb95(mapped: u64, total: u64) -> f64 {
-    if total == 0 { return 0.0; } let (k, n, z2) = (mapped.min(total) as f64, total as f64, 3.841_458_820_694_124_f64);
-    let p = k / n; ((p + z2 / (2.0 * n) - 1.959_963_984_540_054 * ((p * (1.0 - p) + z2 / (4.0 * n)) / n).max(0.0).sqrt()) / (1.0 + z2 / n)).clamp(0.0, 1.0)
+    if total == 0 {
+        return 0.0;
+    }
+    let (k, n, z2) = (
+        mapped.min(total) as f64,
+        total as f64,
+        3.841_458_820_694_124_f64,
+    );
+    let p = k / n;
+    ((p + z2 / (2.0 * n)
+        - 1.959_963_984_540_054 * ((p * (1.0 - p) + z2 / (4.0 * n)) / n).max(0.0).sqrt())
+        / (1.0 + z2 / n))
+        .clamp(0.0, 1.0)
 }
 
 #[inline]
 #[must_use]
 pub fn lineage_stage_ratio(index: u64, total: u64) -> f64 {
-    if total == 0 { 0.0 } else { (index as f64 / total as f64).clamp(0.0, 1.0) }
+    if total == 0 {
+        0.0
+    } else {
+        (index as f64 / total as f64).clamp(0.0, 1.0)
+    }
 }
 
 #[inline]
 #[must_use]
 pub fn lineage_density_delta(full_density: f64, cluster_density: f64) -> f64 {
-    if !full_density.is_finite() || !cluster_density.is_finite() { 0.0 } else { full_density - cluster_density }
+    if !full_density.is_finite() || !cluster_density.is_finite() {
+        0.0
+    } else {
+        full_density - cluster_density
+    }
 }
 
 #[cfg(test)]

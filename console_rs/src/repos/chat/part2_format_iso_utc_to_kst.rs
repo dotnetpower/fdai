@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 /// Parse an ISO-8601 / RFC3339 timestamp with optional fractional seconds and timezone offset
 /// (`Z`, `+HH:MM`, `-HH:MM`, `+HHMM`, `-HHMM`, or bare UTC) and convert to KST (UTC+9).
 fn parse_iso_to_kst_parts(iso: &str) -> Option<(u32, u32, u32, u32, u32, u32)> {
@@ -52,9 +51,15 @@ fn parse_iso_to_kst_parts(iso: &str) -> Option<(u32, u32, u32, u32, u32, u32)> {
         let sign: i32 = if tail.starts_with('-') { -1 } else { 1 };
         let rest = &tail[1..];
         let (oh, om) = if rest.len() >= 5 && rest.as_bytes()[2] == b':' {
-            (rest[0..2].parse::<i32>().ok()?, rest[3..5].parse::<i32>().ok()?)
+            (
+                rest[0..2].parse::<i32>().ok()?,
+                rest[3..5].parse::<i32>().ok()?,
+            )
         } else if rest.len() >= 4 && rest.as_bytes()[0..4].iter().all(u8::is_ascii_digit) {
-            (rest[0..2].parse::<i32>().ok()?, rest[2..4].parse::<i32>().ok()?)
+            (
+                rest[0..2].parse::<i32>().ok()?,
+                rest[2..4].parse::<i32>().ok()?,
+            )
         } else if rest.len() >= 2 && rest.as_bytes()[0..2].iter().all(u8::is_ascii_digit) {
             (rest[0..2].parse::<i32>().ok()?, 0)
         } else {
@@ -178,16 +183,13 @@ pub async fn fetch_chat_sessions(db: &DbHandle) -> Value {
     fetch_chat_sessions_filtered(db, "all", "").await
 }
 
-pub async fn fetch_chat_sessions_filtered(
-    db: &DbHandle,
-    filter: &str,
-    search: &str,
-) -> Value {
+pub async fn fetch_chat_sessions_filtered(db: &DbHandle, filter: &str, search: &str) -> Value {
     let deliv_sql = "SELECT delivery_id, COALESCE(conversation_id, ''), channel_kind, state, \
                      COALESCE(response->>'summary', ''), COALESCE(scope_ref, ''), \
                      to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                      FROM conversation_outbound_delivery ORDER BY created_at DESC LIMIT 24";
-    let inc_sql = "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
+    let inc_sql =
+        "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
                    COALESCE(canonical_incident_number, correlation_id), \
                    COALESCE(search_document, '') \
                    FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 20";
@@ -214,7 +216,8 @@ pub async fn fetch_chat_sessions_filtered(
         let inc_no = cell_str(r, 4);
         let doc = cell_str(r, 5);
         let unread = p_state.eq_ignore_ascii_case("in_progress");
-        let starred = severity.eq_ignore_ascii_case("high") || severity.eq_ignore_ascii_case("critical");
+        let starred =
+            severity.eq_ignore_ascii_case("high") || severity.eq_ignore_ascii_case("critical");
         let state_ko = human_state_ko(&p_state);
         let vertical_ko = human_vertical_ko(&vertical);
         let severity_ko = human_severity_ko(&severity);
@@ -409,11 +412,7 @@ pub fn is_safe_chat_session_key(id: &str) -> bool {
 /// Persist a user chat session snapshot into PostgreSQL `state_kv` (`chat:session:<id>`)
 /// so unique session URLs (`/chat/sessions/{id}` and `?chat={id}`) survive browser refresh
 /// and server restarts cleanly. Silently no-ops when DB writes are disabled.
-pub async fn upsert_persisted_chat_session(
-    db: &DbHandle,
-    session_id: &str,
-    session_json: &Value,
-) {
+pub async fn upsert_persisted_chat_session(db: &DbHandle, session_id: &str, session_json: &Value) {
     let clean = session_id.trim();
     if !is_safe_chat_session_key(clean) || !db.is_configured() {
         return;
@@ -446,7 +445,13 @@ pub async fn upsert_persisted_chat_session(
     let key = format!("chat:session:{clean}");
     let idem = format!("chat-save-{clean}");
     let _ = db
-        .execute_audited_kv_mutation(&key, &payload_str, "console-chat", "chat_session_save", &idem)
+        .execute_audited_kv_mutation(
+            &key,
+            &payload_str,
+            "console-chat",
+            "chat_session_save",
+            &idem,
+        )
         .await;
 }
 
@@ -462,7 +467,11 @@ pub async fn load_persisted_chat_session(db: &DbHandle, session_id: &str) -> Opt
     let tbl = db.query_single_readonly(&sql).await.ok()?;
     let raw = tbl.rows.first().map(|r| cell_str(r, 0))?;
     let parsed: Value = serde_json::from_str(&raw).ok()?;
-    if parsed.get("deleted").and_then(Value::as_bool).unwrap_or(false) {
+    if parsed
+        .get("deleted")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
         return None;
     }
     Some(parsed)
@@ -482,10 +491,17 @@ pub async fn list_persisted_chat_sessions(db: &DbHandle) -> Vec<Value> {
         .filter_map(|row| {
             let raw = cell_str(row, 0);
             let parsed: Value = serde_json::from_str(&raw).ok()?;
-            if parsed.get("deleted").and_then(Value::as_bool).unwrap_or(false) {
+            if parsed
+                .get("deleted")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
                 return None;
             }
-            let id = parsed.get("session_id").and_then(Value::as_str)?.to_string();
+            let id = parsed
+                .get("session_id")
+                .and_then(Value::as_str)?
+                .to_string();
             if !is_safe_chat_session_key(&id) {
                 return None;
             }
@@ -569,10 +585,12 @@ pub async fn delete_persisted_chat_session(db: &DbHandle, session_id: &str) {
         .await;
 }
 
-pub(super) static NETWORK_POSTURE_CACHE: OnceLock<RwLock<Option<(Instant, NetworkDeepPostureReport)>>> =
-    OnceLock::new();
+pub(super) static NETWORK_POSTURE_CACHE: OnceLock<
+    RwLock<Option<(Instant, NetworkDeepPostureReport)>>,
+> = OnceLock::new();
 pub(super) const NETWORK_POSTURE_TTL: Duration = Duration::from_secs(120);
-pub(super) static ARG_HEALTH_CACHE: OnceLock<RwLock<Option<(Instant, String, Value)>>> = OnceLock::new();
+pub(super) static ARG_HEALTH_CACHE: OnceLock<RwLock<Option<(Instant, String, Value)>>> =
+    OnceLock::new();
 pub(super) const ARG_HEALTH_TTL: Duration = Duration::from_secs(120);
 pub(super) const MAX_CONCURRENT_ARG_PROBES: usize = 4;
 pub(super) const MAX_ARG_STDOUT_BYTES: usize = 524_288;
@@ -682,14 +700,7 @@ pub async fn query_azure_resource_graph_readonly(kql: &str) -> Option<Value> {
         tokio::process::Command::new("az")
             .kill_on_drop(true)
             .args([
-                "graph",
-                "query",
-                "-q",
-                &kql_owned,
-                "--first",
-                "25",
-                "--output",
-                "json",
+                "graph", "query", "-q", &kql_owned, "--first", "25", "--output", "json",
             ])
             .output(),
     )
@@ -718,11 +729,14 @@ pub(super) fn is_safe_cli_arg_token(raw: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.')
 }
 
-pub(super) static K8S_POSTURE_CACHE: OnceLock<tokio::sync::Mutex<Option<(std::time::Instant, K8sWorkloadPostureReport)>>> =
-    OnceLock::new();
+pub(super) static K8S_POSTURE_CACHE: OnceLock<
+    tokio::sync::Mutex<Option<(std::time::Instant, K8sWorkloadPostureReport)>>,
+> = OnceLock::new();
 pub(super) static K8S_REFRESH_IN_FLIGHT: OnceLock<std::sync::atomic::AtomicBool> = OnceLock::new();
 
-pub(super) async fn fetch_k8s_posture_from_db_fast(db: &DbHandle) -> Option<K8sWorkloadPostureReport> {
+pub(super) async fn fetch_k8s_posture_from_db_fast(
+    db: &DbHandle,
+) -> Option<K8sWorkloadPostureReport> {
     use std::collections::{BTreeMap, BTreeSet};
     if !db.is_configured() {
         return None;
@@ -785,8 +799,16 @@ pub(super) async fn fetch_k8s_posture_from_db_fast(db: &DbHandle) -> Option<K8sW
             report.clusters.push(AksClusterPowerStatus {
                 name,
                 resource_group: rg,
-                power_state: if power.is_empty() { String::from("Unknown") } else { power },
-                provisioning_state: if prov.is_empty() { String::from("Unknown") } else { prov },
+                power_state: if power.is_empty() {
+                    String::from("Unknown")
+                } else {
+                    power
+                },
+                provisioning_state: if prov.is_empty() {
+                    String::from("Unknown")
+                } else {
+                    prov
+                },
                 k8s_version: ver,
                 observer_limitation: lim,
                 observer_observations_count: obs_count_total,
@@ -795,7 +817,11 @@ pub(super) async fn fetch_k8s_posture_from_db_fast(db: &DbHandle) -> Option<K8sW
         }
     }
     for id in id_set {
-        if !report.observed_identifiers.iter().any(|x| x.eq_ignore_ascii_case(&id)) {
+        if !report
+            .observed_identifiers
+            .iter()
+            .any(|x| x.eq_ignore_ascii_case(&id))
+        {
             report.observed_identifiers.push(id);
         }
     }
@@ -898,11 +924,21 @@ pub(super) fn spawn_k8s_posture_background_refresh(db: DbHandle) {
             if out.status.success() && out.stdout.len() <= MAX_K8S_STDOUT_BYTES {
                 if let Ok(Value::Array(arr)) = serde_json::from_slice::<Value>(&out.stdout) {
                     for c in arr.iter().take(16) {
-                        let name = c.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                        let name = c
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
                         if name.is_empty() {
                             continue;
                         }
-                        let rg = c.get("rg").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                        let rg = c
+                            .get("rg")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
                         let power = c
                             .get("power")
                             .and_then(Value::as_str)
@@ -915,7 +951,12 @@ pub(super) fn spawn_k8s_posture_background_refresh(db: DbHandle) {
                             .unwrap_or("Unknown")
                             .trim()
                             .to_string();
-                        let ver = c.get("ver").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                        let ver = c
+                            .get("ver")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
                         let (lim, upd) = cursor_map
                             .get(&name.to_ascii_lowercase())
                             .cloned()
@@ -949,7 +990,8 @@ pub(super) fn spawn_k8s_posture_background_refresh(db: DbHandle) {
         }
 
         // 3. For `Running` clusters (up to 2), inspect live pods/deployments/services/events read-only
-        const READONLY_KUBECTL_CMD: &str = "kubectl get pods,deployments,services,events -A -o json";
+        const READONLY_KUBECTL_CMD: &str =
+            "kubectl get pods,deployments,services,events -A -o json";
         if is_safe_readonly_kubectl_command(READONLY_KUBECTL_CMD) {
             let running_targets: Vec<(String, String)> = report
                 .clusters
@@ -1018,7 +1060,8 @@ pub(super) fn spawn_k8s_posture_background_refresh(db: DbHandle) {
                     if let Some(out) = invoke_out {
                         if out.status.success() && out.stdout.len() <= MAX_K8S_STDOUT_BYTES {
                             if let Ok(env_json) = serde_json::from_slice::<Value>(&out.stdout) {
-                                if let Some(logs_str) = env_json.get("logs").and_then(Value::as_str) {
+                                if let Some(logs_str) = env_json.get("logs").and_then(Value::as_str)
+                                {
                                     if let Ok(val) = serde_json::from_str::<Value>(logs_str) {
                                         parse_kubectl_list_json(&cname, &val, &mut report);
                                         report.live_k8s_probed = true;
@@ -1032,7 +1075,11 @@ pub(super) fn spawn_k8s_posture_background_refresh(db: DbHandle) {
         }
 
         for id in id_set {
-            if !report.observed_identifiers.iter().any(|x| x.eq_ignore_ascii_case(&id)) {
+            if !report
+                .observed_identifiers
+                .iter()
+                .any(|x| x.eq_ignore_ascii_case(&id))
+            {
                 report.observed_identifiers.push(id);
             }
         }
@@ -1131,7 +1178,11 @@ pub async fn fetch_azure_support_services_readonly() -> Vec<SupportServiceEntry>
                 if let Some(arr) = val.get("value").and_then(Value::as_array) {
                     for item in arr {
                         let id = item.get("id").and_then(Value::as_str).unwrap_or("").trim();
-                        let name = item.get("name").and_then(Value::as_str).unwrap_or("").trim();
+                        let name = item
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim();
                         let display = item
                             .pointer("/properties/displayName")
                             .and_then(Value::as_str)
@@ -1157,12 +1208,16 @@ pub async fn fetch_azure_support_services_readonly() -> Vec<SupportServiceEntry>
 }
 
 pub(super) const SUPPORT_PREFLIGHT_CACHE_TTL_SECS: u64 = 60;
-pub(super) static SUPPORT_PREFLIGHT_CACHE: OnceLock<tokio::sync::Mutex<Option<(std::time::Instant, Value)>>> =
-    OnceLock::new();
-pub(super) static SUPPORT_PROFILE_CACHE: OnceLock<tokio::sync::Mutex<Option<(std::time::Instant, Value)>>> =
-    OnceLock::new();
+pub(super) static SUPPORT_PREFLIGHT_CACHE: OnceLock<
+    tokio::sync::Mutex<Option<(std::time::Instant, Value)>>,
+> = OnceLock::new();
+pub(super) static SUPPORT_PROFILE_CACHE: OnceLock<
+    tokio::sync::Mutex<Option<(std::time::Instant, Value)>>,
+> = OnceLock::new();
 pub(super) static SUPPORT_CLASSIFICATIONS_CACHE: OnceLock<
-    tokio::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Vec<ProblemClassificationEntry>)>>,
+    tokio::sync::Mutex<
+        std::collections::HashMap<String, (std::time::Instant, Vec<ProblemClassificationEntry>)>,
+    >,
 > = OnceLock::new();
 
 /// Read-only `GET /providers/Microsoft.Support/services/{name}/problemClassifications`.
@@ -1173,9 +1228,8 @@ pub async fn fetch_azure_support_classifications_readonly(
     if !is_safe_cli_arg_token(clean) {
         return Vec::new();
     }
-    let cache = SUPPORT_CLASSIFICATIONS_CACHE.get_or_init(|| {
-        tokio::sync::Mutex::new(std::collections::HashMap::new())
-    });
+    let cache = SUPPORT_CLASSIFICATIONS_CACHE
+        .get_or_init(|| tokio::sync::Mutex::new(std::collections::HashMap::new()));
     {
         let guard = cache.lock().await;
         if let Some((ts, cached)) = guard.get(clean) {
@@ -1205,7 +1259,11 @@ pub async fn fetch_azure_support_classifications_readonly(
                 if let Some(arr) = val.get("value").and_then(Value::as_array) {
                     for item in arr.iter().take(40) {
                         let id = item.get("id").and_then(Value::as_str).unwrap_or("").trim();
-                        let name = item.get("name").and_then(Value::as_str).unwrap_or("").trim();
+                        let name = item
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim();
                         let display = item
                             .pointer("/properties/displayName")
                             .and_then(Value::as_str)
@@ -1228,7 +1286,10 @@ pub async fn fetch_azure_support_classifications_readonly(
         if guard.len() >= 64 {
             guard.clear();
         }
-        guard.insert(clean.to_string(), (std::time::Instant::now(), entries.clone()));
+        guard.insert(
+            clean.to_string(),
+            (std::time::Instant::now(), entries.clone()),
+        );
     }
     entries
 }
@@ -1482,15 +1543,7 @@ pub async fn check_azure_support_ticket_name_readonly(ticket_name: &str) -> Valu
         tokio::process::Command::new("az")
             .kill_on_drop(true)
             .args([
-                "rest",
-                "--method",
-                "post",
-                "--url",
-                &url,
-                "--body",
-                &body_str,
-                "-o",
-                "json",
+                "rest", "--method", "post", "--url", &url, "--body", &body_str, "-o", "json",
             ])
             .output(),
     )
@@ -1604,15 +1657,7 @@ pub async fn submit_azure_support_ticket_if_armed(
         tokio::process::Command::new("az")
             .kill_on_drop(true)
             .args([
-                "rest",
-                "--method",
-                "put",
-                "--url",
-                &url,
-                "--body",
-                &body_arg,
-                "-o",
-                "json",
+                "rest", "--method", "put", "--url", &url, "--body", &body_arg, "-o", "json",
             ])
             .output(),
     )

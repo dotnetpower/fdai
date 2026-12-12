@@ -110,6 +110,14 @@ impl StencilPolicy {
             compile_active = true;
             let chosen = validate_panel_list(raw, "FDAI_STENCIL_ENABLED_PANELS (compile)", &valid)?;
             enabled = enabled.intersection(&chosen).cloned().collect();
+        } else if let Some(ed_id) = compile.stencil_id.map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(ed_panels) =
+                fdai_contracts::console_menu_catalog::panel_ids_for_edition(ed_id)
+            {
+                compile_active = true;
+                let chosen: BTreeSet<String> = ed_panels.into_iter().map(String::from).collect();
+                enabled = enabled.intersection(&chosen).cloned().collect();
+            }
         }
         if let Some(raw) = compile.disabled.map(str::trim).filter(|s| !s.is_empty()) {
             compile_active = true;
@@ -132,6 +140,14 @@ impl StencilPolicy {
             let chosen = validate_panel_list(raw, "FDAI_STENCIL_ENABLED_PANELS", &valid)?;
             // Intersection preserves build-time exclusion: runtime cannot re-enable compiled-out panels.
             enabled = enabled.intersection(&chosen).cloned().collect();
+        } else if let Some(ed_id) = runtime.stencil_id.map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(ed_panels) =
+                fdai_contracts::console_menu_catalog::panel_ids_for_edition(ed_id)
+            {
+                runtime_active = true;
+                let chosen: BTreeSet<String> = ed_panels.into_iter().map(String::from).collect();
+                enabled = enabled.intersection(&chosen).cloned().collect();
+            }
         }
         if let Some(raw) = runtime.disabled.map(str::trim).filter(|s| !s.is_empty()) {
             runtime_active = true;
@@ -192,17 +208,69 @@ impl StencilPolicy {
         })
     }
 
-    /// Loads compile-time (`option_env!`) + runtime (`std::env::var`) Stencil configuration.
+    /// Loads compile-time (`option_env!`) + runtime (`std::env::var` / `FDAI_STENCIL_PROFILE_FILE`)
+    /// Stencil configuration.
     pub fn from_current_env_checked() -> Result<Self, String> {
-        let rt_enabled = std::env::var("FDAI_STENCIL_ENABLED_PANELS").ok();
-        let rt_disabled = std::env::var("FDAI_STENCIL_DISABLED_PANELS").ok();
-        let rt_id = std::env::var("FDAI_STENCIL_ID").ok();
+        let mut rt_enabled = std::env::var("FDAI_STENCIL_ENABLED_PANELS")
+            .ok()
+            .filter(|s| !s.trim().is_empty());
+        let rt_disabled = std::env::var("FDAI_STENCIL_DISABLED_PANELS")
+            .ok()
+            .filter(|s| !s.trim().is_empty());
+        let mut rt_id = std::env::var("FDAI_STENCIL_ID")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                std::env::var("FDAI_EDITION")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+            })
+            .or_else(|| {
+                std::env::var("FDAI_STENCIL_EDITION")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+            });
         let rt_enforce = std::env::var("FDAI_STENCIL_ENFORCE_INACTIVE_MENUS").ok();
+
+        if let Some(profile_path) = std::env::var("FDAI_STENCIL_PROFILE_FILE")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+        {
+            let p = std::path::Path::new(&profile_path);
+            let meta = std::fs::symlink_metadata(p)
+                .map_err(|e| format!("Failed to inspect FDAI_STENCIL_PROFILE_FILE '{profile_path}': {e}"))?;
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                return Err(format!(
+                    "FDAI_STENCIL_PROFILE_FILE must be a regular non-symlink file: '{profile_path}'"
+                ));
+            }
+            if meta.len() > 256 * 1024 {
+                return Err(format!(
+                    "FDAI_STENCIL_PROFILE_FILE exceeds 256 KiB limit: '{profile_path}'"
+                ));
+            }
+            let raw_json = std::fs::read_to_string(p)
+                .map_err(|e| format!("Failed to read FDAI_STENCIL_PROFILE_FILE '{profile_path}': {e}"))?;
+            let parsed = fdai_contracts::console_menu_catalog::parse_stencil_profile_json(&raw_json)?;
+            if rt_id.is_none() {
+                rt_id = Some(parsed.stencil_id);
+            }
+            if rt_enabled.is_none() {
+                rt_enabled = Some(parsed.enabled_panel_ids.join(","));
+            }
+        }
+
+        let compile_id = option_env!("FDAI_STENCIL_ID")
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| option_env!("FDAI_EDITION").filter(|s| !s.trim().is_empty()))
+            .or_else(|| option_env!("FDAI_STENCIL_EDITION").filter(|s| !s.trim().is_empty()));
+
         Self::from_layers(
             StencilLayerInput {
                 enabled: option_env!("FDAI_STENCIL_ENABLED_PANELS"),
                 disabled: option_env!("FDAI_STENCIL_DISABLED_PANELS"),
-                stencil_id: option_env!("FDAI_STENCIL_ID"),
+                stencil_id: compile_id,
                 enforce: option_env!("FDAI_STENCIL_ENFORCE_INACTIVE_MENUS"),
             },
             StencilLayerInput {
@@ -336,11 +404,17 @@ pub fn default_panel_for_domain(domain_id: &str) -> Option<&'static str> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum RouteStencilTarget {
     /// Domain root page (e.g. `/operations`, `/labs`).
-    DomainRoot { domain: &'static str, default_panel: &'static str },
+    DomainRoot {
+        domain: &'static str,
+        default_panel: &'static str,
+    },
     /// Specific Console panel page (canonical or legacy flat alias).
     PanelPage { panel_id: String },
     /// Domain/panel JSON API endpoint under `/api/v4/...`.
-    ApiEndpoint { domain: &'static str, panel_id: Option<&'static str> },
+    ApiEndpoint {
+        domain: &'static str,
+        panel_id: Option<&'static str>,
+    },
 }
 
 /// Maps an HTTP request path to its governing Stencil target, if any.
@@ -428,7 +502,9 @@ pub fn resolve_route_target(raw_path: &str) -> Option<RouteStencilTarget> {
     if let Some(suffix) = path.strip_prefix("/settings/") {
         let candidate = format!("settings-{suffix}");
         if domains::settings::panel_ids().contains(&candidate.as_str()) {
-            return Some(RouteStencilTarget::PanelPage { panel_id: candidate });
+            return Some(RouteStencilTarget::PanelPage {
+                panel_id: candidate,
+            });
         }
         return None;
     }
@@ -623,10 +699,11 @@ mod tests {
     fn unscoped_enables_all_68_panels() {
         let p = StencilPolicy::unscoped();
         assert!(!p.active);
-        assert_eq!(p.enabled_panels.len(), 68);
+        assert_eq!(p.enabled_panels.len(), 74);
         assert!(p.disabled_panels.is_empty());
         assert!(p.is_panel_enabled("labs"));
         assert!(p.is_panel_enabled("agent-gateway"));
+        assert!(p.is_panel_enabled("components-overview"));
     }
 
     #[test]
@@ -652,6 +729,41 @@ mod tests {
         assert!(!p.is_panel_enabled("labs"));
         assert!(!p.is_domain_enabled("labs"));
         assert_eq!(p.enabled_panels.len(), 4);
+        Ok(())
+    }
+
+    #[test]
+    fn edition_id_resolves_canonical_panels_and_preserves_compile_intersection() -> Result<(), String> {
+        let finops = StencilPolicy::from_layers(
+            StencilLayerInput::default(),
+            StencilLayerInput {
+                stencil_id: Some("role-finops-cost"),
+                enforce: Some("1"),
+                ..StencilLayerInput::default()
+            },
+        )?;
+        assert!(finops.active);
+        assert_eq!(finops.enabled_panels.len(), 13);
+        assert!(finops.is_panel_enabled("cost-governance"));
+        assert!(!finops.is_panel_enabled("hil-queue"));
+        assert!(!finops.is_panel_enabled("code-security"));
+
+        // Compile-time Lite cannot be widened to Enterprise at runtime.
+        let narrowed = StencilPolicy::from_layers(
+            StencilLayerInput {
+                stencil_id: Some("lite-observe-alert"),
+                enforce: Some("1"),
+                ..StencilLayerInput::default()
+            },
+            StencilLayerInput {
+                stencil_id: Some("full-enterprise"),
+                enforce: Some("1"),
+                ..StencilLayerInput::default()
+            },
+        )?;
+        assert!(narrowed.active);
+        assert_eq!(narrowed.enabled_panels.len(), 23);
+        assert!(!narrowed.is_panel_enabled("cost-governance"));
         Ok(())
     }
 

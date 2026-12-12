@@ -24,6 +24,8 @@ COPY crates/ports/fdai-ports/Cargo.toml crates/ports/fdai-ports/Cargo.toml
 COPY crates/adapters/fdai-adapter-postgres/Cargo.toml crates/adapters/fdai-adapter-postgres/Cargo.toml
 COPY crates/adapters/fdai-adapter-kafka/Cargo.toml crates/adapters/fdai-adapter-kafka/Cargo.toml
 COPY crates/adapters/fdai-adapter-cloud/Cargo.toml crates/adapters/fdai-adapter-cloud/Cargo.toml
+COPY crates/adapters/fdai-pdf-extract/Cargo.toml crates/adapters/fdai-pdf-extract/Cargo.toml
+COPY crates/adapters/fdai-table-vision/Cargo.toml crates/adapters/fdai-table-vision/Cargo.toml
 COPY crates/adapters/fdai-http-runtime/Cargo.toml crates/adapters/fdai-http-runtime/Cargo.toml
 COPY benchmarks_rs/cybergym/Cargo.toml benchmarks_rs/cybergym/Cargo.toml
 COPY benchmarks_rs/leaderboard-kit/Cargo.toml benchmarks_rs/leaderboard-kit/Cargo.toml
@@ -55,13 +57,23 @@ RUN set -eu; \
       mkdir -p "$dir/src"; \
       printf '#![allow(unused)]\n' > "$dir/src/lib.rs"; \
     done; \
-    for bin_dir in services_rs/operator-service services_rs/document-ingestion-api services_rs/core-control-plane console_rs; do \
+    for bin_dir in \
+      services_rs/operator-service \
+      services_rs/document-ingestion-api \
+      services_rs/document-processing-worker \
+      services_rs/isolated-executor \
+      services_rs/core-control-plane \
+      services_rs/system-knowledge-service \
+      console_rs; do \
       printf 'fn main() {}\n' > "$bin_dir/src/main.rs"; \
     done; \
     cargo build --release --locked --target x86_64-unknown-linux-musl \
       -p fdai-operator-service --bin fdai-operator-service \
       -p fdai-document-ingestion-api --bin fdai-document-ingestion-api \
+      -p fdai-document-processing-worker --bin fdai-document-processing-worker \
+      -p fdai-isolated-executor --bin fdai-isolated-executor \
       -p fdai-core-control-plane --bin fdai-core-control-plane \
+      -p fdai-system-knowledge-service --bin fdai-system-knowledge-service \
       -p fdai-console-v4 --bin fdai-console-v4; \
     rm -rf \
       /usr/local/cargo/registry/cache \
@@ -72,6 +84,14 @@ RUN set -eu; \
       target/x86_64-unknown-linux-musl/release/fdai-*
 
 FROM deps AS builder
+ARG FDAI_STENCIL_ID=""
+ARG FDAI_STENCIL_ENABLED_PANELS=""
+ARG FDAI_STENCIL_DISABLED_PANELS=""
+ARG FDAI_STENCIL_ENFORCE_INACTIVE_MENUS=""
+ENV FDAI_STENCIL_ID=${FDAI_STENCIL_ID} \
+    FDAI_STENCIL_ENABLED_PANELS=${FDAI_STENCIL_ENABLED_PANELS} \
+    FDAI_STENCIL_DISABLED_PANELS=${FDAI_STENCIL_DISABLED_PANELS} \
+    FDAI_STENCIL_ENFORCE_INACTIVE_MENUS=${FDAI_STENCIL_ENFORCE_INACTIVE_MENUS}
 COPY crates ./crates
 COPY services_rs ./services_rs
 COPY lifecycle_rs ./lifecycle_rs
@@ -88,25 +108,27 @@ COPY migrations ./migrations
 RUN cargo build --release --locked --target x86_64-unknown-linux-musl \
       -p fdai-operator-service --bin fdai-operator-service \
       -p fdai-document-ingestion-api --bin fdai-document-ingestion-api \
+      -p fdai-document-processing-worker --bin fdai-document-processing-worker \
+      -p fdai-isolated-executor --bin fdai-isolated-executor \
       -p fdai-core-control-plane --bin fdai-core-control-plane \
+      -p fdai-system-knowledge-service --bin fdai-system-knowledge-service \
       -p fdai-console-v4 --bin fdai-console-v4 \
-    && install -d /out \
+    && install -d /out /out-tmp \
+    && chmod 1777 /out-tmp \
     && cp /src/target/x86_64-unknown-linux-musl/release/fdai-operator-service /out/fdai-operator-service \
     && cp /src/target/x86_64-unknown-linux-musl/release/fdai-document-ingestion-api /out/fdai-document-ingestion-api \
+    && cp /src/target/x86_64-unknown-linux-musl/release/fdai-document-processing-worker /out/fdai-document-processing-worker \
+    && cp /src/target/x86_64-unknown-linux-musl/release/fdai-isolated-executor /out/fdai-isolated-executor \
     && cp /src/target/x86_64-unknown-linux-musl/release/fdai-core-control-plane /out/fdai-core-control-plane \
+    && cp /src/target/x86_64-unknown-linux-musl/release/fdai-system-knowledge-service /out/fdai-system-knowledge-service \
     && cp /src/target/x86_64-unknown-linux-musl/release/fdai-console-v4 /out/fdai-console-v4
 
-FROM scratch
+FROM scratch AS runtime-base
 WORKDIR /app
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=builder /tmp/passwd /etc/passwd
 COPY --from=builder /tmp/group /etc/group
-COPY --from=builder /out/fdai-operator-service /app/fdai-operator-service
-COPY --from=builder /out/fdai-document-ingestion-api /app/fdai-document-ingestion-api
-COPY --from=builder /out/fdai-core-control-plane /app/fdai-core-control-plane
-COPY --from=builder /out/fdai-console-v4 /app/fdai-console-v4
-COPY --from=builder /src/console_rs/assets /app/console_rs/assets
-COPY --from=builder /src/tools/architecture-diagrams/assets/azure /app/tools/architecture-diagrams/assets/azure
+COPY --from=builder --chown=65532:65532 /out-tmp /tmp
 COPY --from=builder /src/rule-catalog /app/rule-catalog
 COPY --from=builder /src/config /app/config
 COPY --from=builder /src/policies /app/policies
@@ -114,5 +136,60 @@ COPY --from=builder /src/docs/roadmap /app/docs/roadmap
 COPY --from=builder /src/migrations /app/migrations
 ENV FDAI_REPO_ROOT=/app
 USER 65532:65532
-EXPOSE 8010 8011 8012 8014 5290
+
+FROM runtime-base AS console
+COPY --from=builder /out/fdai-console-v4 /app/fdai-console-v4
+COPY --from=builder /src/console_rs/assets /app/console_rs/assets
+COPY --from=builder /src/tools/architecture-diagrams/assets/azure /app/tools/architecture-diagrams/assets/azure
+ENV FDAI_CONSOLE_V4_HOST=0.0.0.0 FDAI_CONSOLE_V4_PORT=5290
+EXPOSE 5290
+ENTRYPOINT ["/app/fdai-console-v4", "--host", "0.0.0.0", "--port", "5290"]
+
+FROM runtime-base AS operator
+COPY --from=builder /out/fdai-operator-service /app/fdai-operator-service
+ENV FDAI_OPERATOR_SERVICE_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_OPERATOR_SERVICE_PORT=8010
+EXPOSE 8010
+ENTRYPOINT ["/app/fdai-operator-service", "--host", "0.0.0.0", "--port", "8010"]
+
+FROM runtime-base AS core
+COPY --from=builder /out/fdai-core-control-plane /app/fdai-core-control-plane
+ENV FDAI_CORE_CONTROL_PLANE_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_CORE_CONTROL_PLANE_PORT=8014
+EXPOSE 8014
+ENTRYPOINT ["/app/fdai-core-control-plane", "--host", "0.0.0.0", "--port", "8014"]
+
+FROM runtime-base AS isolated-executor
+COPY --from=builder /out/fdai-isolated-executor /app/fdai-isolated-executor
+ENV FDAI_ISOLATED_EXECUTOR_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_ISOLATED_EXECUTOR_PORT=8013
+EXPOSE 8013
+ENTRYPOINT ["/app/fdai-isolated-executor", "--host", "0.0.0.0", "--port", "8013"]
+
+FROM runtime-base AS document-ingestion-api
+COPY --from=builder /out/fdai-document-ingestion-api /app/fdai-document-ingestion-api
+ENV FDAI_DOCUMENT_INGESTION_API_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_DOCUMENT_INGESTION_API_PORT=8011
+EXPOSE 8011
+ENTRYPOINT ["/app/fdai-document-ingestion-api", "--host", "0.0.0.0", "--port", "8011"]
+
+FROM runtime-base AS document-processing-worker
+COPY --from=builder /out/fdai-document-processing-worker /app/fdai-document-processing-worker
+ENV FDAI_DOCUMENT_PROCESSING_WORKER_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_DOCUMENT_PROCESSING_WORKER_PORT=8012
+EXPOSE 8012
+ENTRYPOINT ["/app/fdai-document-processing-worker", "--host", "0.0.0.0", "--port", "8012"]
+
+FROM runtime-base AS system-knowledge-service
+COPY --from=builder /out/fdai-system-knowledge-service /app/fdai-system-knowledge-service
+ENV FDAI_SYSTEM_KNOWLEDGE_SERVICE_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_SYSTEM_KNOWLEDGE_SERVICE_PORT=8016
+EXPOSE 8016
+ENTRYPOINT ["/app/fdai-system-knowledge-service", "--host", "0.0.0.0", "--port", "8016"]
+
+FROM runtime-base AS all-in-one
+COPY --from=builder /out/fdai-operator-service /app/fdai-operator-service
+COPY --from=builder /out/fdai-document-ingestion-api /app/fdai-document-ingestion-api
+COPY --from=builder /out/fdai-document-processing-worker /app/fdai-document-processing-worker
+COPY --from=builder /out/fdai-isolated-executor /app/fdai-isolated-executor
+COPY --from=builder /out/fdai-core-control-plane /app/fdai-core-control-plane
+COPY --from=builder /out/fdai-system-knowledge-service /app/fdai-system-knowledge-service
+COPY --from=builder /out/fdai-console-v4 /app/fdai-console-v4
+COPY --from=builder /src/console_rs/assets /app/console_rs/assets
+COPY --from=builder /src/tools/architecture-diagrams/assets/azure /app/tools/architecture-diagrams/assets/azure
+EXPOSE 8010 8011 8012 8013 8014 8016 5290
 ENTRYPOINT ["/app/fdai-console-v4", "--host", "0.0.0.0", "--port", "5290"]

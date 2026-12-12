@@ -7,7 +7,7 @@
       calibration: { ko: "예산 실측", en: "Calibration", tone: "neutral" }
     };
     const DELIB_CATEGORY_META = {
-      security: { ko: "보안 · 취약점", en: "Security & Hardening" },
+      security: { ko: "보안 · 노출 위험", en: "Security & Exposure" },
       resilience: { ko: "안정성 · 신뢰성", en: "Resilience & Reliability" },
       cost: { ko: "비용 · FinOps", en: "Cost & FinOps" },
       distillation: { ko: "문서 증류", en: "Knowledge Distillation" },
@@ -493,10 +493,14 @@
         head.appendChild(tags);
         card.appendChild(head);
 
-        const descP = document.createElement("p");
-        descP.className = "delib-art-desc";
-        descP.textContent = desc;
-        card.appendChild(descP);
+        const rawDetail = delibPickBi(a.detail_ko, a.detail_en) || "";
+        const isBoilerplateNotice = !rawDetail || /규칙 검토 큐에 전달되는|지식 저장소 검토 큐용|읽기 전용 초안입니다|review queue|queued for|Never auto-applied/i.test(rawDetail);
+        if (!isBoilerplateNotice) {
+          const descP = document.createElement("p");
+          descP.className = "delib-art-desc";
+          descP.textContent = rawDetail;
+          card.appendChild(descP);
+        }
 
         if (md) {
           const codeMod = window.FdaiCodeBlock || window.fdaiCodeHighlight;

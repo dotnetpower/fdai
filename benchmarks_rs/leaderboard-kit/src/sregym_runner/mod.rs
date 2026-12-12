@@ -1683,6 +1683,7 @@ fn kick_unready_deployments_after_dependency_fix(kubeconfig: Option<&Path>, ns: 
     }
 }
 
+include!("stage_loop_helpers.rs");
 include!("stage_loop.rs");
 
 #[cfg(test)]

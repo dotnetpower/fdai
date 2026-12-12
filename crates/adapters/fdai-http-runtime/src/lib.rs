@@ -2,12 +2,16 @@ pub mod auth;
 pub mod axum_server;
 pub mod console_routes;
 pub mod hub_security;
+pub mod hybrid_ocr;
 pub mod live_infra;
 pub mod local_ocr;
+pub mod local_ocr_boxed;
 pub mod state_store;
 
 pub use axum;
 pub use base64;
+pub use fdai_pdf_extract;
+pub use fdai_table_vision;
 pub use http_body_util;
 pub use hyper;
 pub use hyper_rustls;

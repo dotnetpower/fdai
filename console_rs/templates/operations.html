@@ -46,7 +46,7 @@
                 <span class="breadcrumb-sep" aria-hidden="true">/</span>
                 <span id="activePanelTitle">실시간 모니터링</span>
               </h2>
-              <p class="page-subtitle" id="activePanelSubtitle">제어 루프 이벤트 흐름, 관측 소스 헬스, 실시간 차단 및 에스컬레이션 스트림</p>
+              <p class="page-subtitle" id="activePanelSubtitle">실시간 운영 활동, 수집기 상태, 정책 점검 및 승인 대기 현황</p>
             </div>
             <div class="page-head-actions">
               <select class="cs-select" aria-label="Azure 구독 필터" data-sub-filter id="opsSubFilter">
@@ -58,14 +58,14 @@
 
           <div class="sample-boundary-bar" id="sampleBoundaryBar" role="note" hidden>
             <span class="cs-badge tone-human"><span class="cs-dot"></span>Sample 모드</span>
-            <span>현재 시뮬레이션 표본 데이터를 표시 중입니다. 운영 근거 링크는 Live 원장을 기준으로 열리며 샘플 값을 입증하지 않습니다.</span>
+            <span>현재 시연용 표본 데이터를 표시 중입니다. 운영 이력 링크는 실제 운영 기록을 기준으로 열리며 시연 값을 입증하지 않습니다.</span>
           </div>
 
           <div class="ops-coverage-strip" id="opsLiveMeasurementBar" role="status" aria-live="polite" hidden>
             <div class="ops-coverage-items">
               <span class="cs-badge tone-neutral" id="opsLiveMeasurementBadge"><span class="cs-dot"></span>Live 관측 상태 확인 중</span>
               <span class="ops-muted" id="opsLiveMeasurementDetail" data-ut-tip="운영 제어 서비스 실시간 연결 상태를 확인하고 있습니다. 미수집 값은 0으로 대체하지 않습니다.">실시간 연결 확인 중 · 미수집 0 대체 금지</span>
-              <span class="ops-mono ops-muted" id="opsLivePulseFeed" hidden></span>
+              <span class="ops-muted" id="opsLivePulseFeed" hidden></span>
             </div>
             <div class="toolbar-inline">
               <span class="ops-mono ops-muted" id="opsLiveMeasurementEndpoint" hidden>/api/v4/operations/live</span>
@@ -148,14 +148,14 @@
           <!-- ==================== 9. WORKFLOW-APPS (자동화 실행: 칸반 ↔ 스케줄) ==================== -->
 <!-- @include: operations/panels/workflow-apps.html -->
 
-          <!-- ==================== 10. PROCESSES (실행 중인 작업: 실행 DAG + 조사·계획실) ==================== -->
-          <section class="panel-view" data-panel-id="processes" data-hub-root="workflow-apps" data-panel-title="실행 중인 작업" data-panel-summary="장기 운영 프로세스 인스턴스의 5단계 실행 흐름(DAG), 조사실 예산 및 계획실 후보 비교" hidden>
-            <section class="split-2to1" aria-label="실행 중인 작업 목록 및 실행 DAG">
+          <!-- ==================== 10. PROCESSES (실행 중인 작업: 5단계 흐름 + 조사·계획) ==================== -->
+          <section class="panel-view" data-panel-id="processes" data-hub-root="workflow-apps" data-panel-title="실행 중인 작업" data-panel-summary="진행 중인 운영 작업의 5단계 실행 흐름, 조사 현황 및 계획 후보 비교" hidden>
+            <section class="split-2to1" aria-label="실행 중인 작업 목록 및 실행 흐름">
               <div class="surface-card">
                 <div class="card-head">
                   <div>
-                    <h3 class="card-title">프로세스 실행 흐름 (5단계 DAG)</h3>
-                    <p class="card-desc">실행 인스턴스를 선택하면 5단계 흐름, 조사실 라운드·쿼리 예산, 계획실 후보 비교표가 동기화됩니다.</p>
+                    <h3 class="card-title">작업 실행 흐름 (5단계)</h3>
+                    <p class="card-desc">실행 항목을 선택하면 5단계 진행 상태, 조사 현황, 계획 후보 비교가 동기화됩니다.</p>
                   </div>
                   <div class="toolbar-inline" style="flex-wrap:wrap;gap:6px">
                     <div class="search-wrap" style="min-width:180px">
@@ -175,25 +175,25 @@
           </section>
 
           <!-- ==================== 13. SCHEDULER-RUNS (정기 작업 이력: 타임라인) ==================== -->
-          <section class="panel-view" data-panel-id="scheduler-runs" data-hub-root="workflow-apps" data-panel-title="정기 작업 이력" data-panel-summary="영구 스케줄러 원장 기반 정기 작업 실행 타임라인과 시도별 지연 상세" hidden>
+          <section class="panel-view" data-panel-id="scheduler-runs" data-hub-root="workflow-apps" data-panel-title="정기 작업 이력" data-panel-summary="정기 스케줄러 실행 타임라인과 실행별 소요·오류 상세" hidden>
             <div class="ops-inline-bar">
               <select class="cs-select" id="schedTaskFilter" aria-label="정기 작업 선택">
                 <option value="all">작업: 전체 정기 작업</option>
-                <option value="inventory-reconciliation">inventory-reconciliation</option>
-                <option value="local-analyzer">local-analyzer</option>
-                <option value="observation-campaign">observation-campaign</option>
+                <option value="inventory-reconciliation">리소스 동기화</option>
+                <option value="local-analyzer">로컬 분석 점검</option>
+                <option value="observation-campaign">관측 수집 캠페인</option>
               </select>
               <button type="button" class="wb-chip" id="schedFailedOnlyBtn" aria-pressed="false" data-sched-failed-only="false">실패 · 지연만</button>
-              <button type="button" class="cs-btn cs-btn-sm" id="schedExportJsonlBtn" data-no-float-open="true" data-action-surface="download">JSONL 내보내기</button>
-              <span class="cs-badge tone-live" id="schedSourceBadge"><span class="cs-dot"></span>출처: postgres-scheduler · 저장소: 영구(Durable)</span>
-              <span class="ops-muted" id="schedMetricsSummary">발행 성공률 98.4% · 중앙 완료 1.2s · p95 4.8s</span>
+              <button type="button" class="cs-btn cs-btn-sm" id="schedExportJsonlBtn" title="JSONL 파일로 내보내기" data-no-float-open="true" data-action-surface="download">내보내기</button>
+              <span class="cs-badge tone-neutral" id="schedSourceBadge"><span class="cs-dot"></span>정기 스케줄러 조회 중...</span>
+              <span class="ops-muted" id="schedMetricsSummary">정기 실행 통계 조회 중...</span>
             </div>
-            <section class="split-2to1" aria-label="정기 작업 타임라인 및 시도 인스펙터">
+            <section class="split-2to1" aria-label="정기 작업 타임라인 및 실행 상세">
               <div class="surface-card">
                 <div class="card-head">
                   <div>
                     <h3 class="card-title">최근 12시간 정기 실행 타임라인</h3>
-                    <p class="card-desc">시간 슬롯을 클릭하면 우측에 해당 시도(Attempt)의 점유·완료·오류 상세가 표시됩니다.</p>
+                    <p class="card-desc">시간 슬롯을 선택하면 우측에 해당 실행의 소요·완료·오류 상세가 표시됩니다.</p>
                   </div>
                 </div>
                 <div id="schedTimelineBody"></div>
@@ -292,13 +292,21 @@
       if (!host) return;
       lastChgReqItems = Array.isArray(items) ? items : [];
       lastChgReqMeasured = Boolean(measured);
+      const sideStatus = document.getElementById("chgReqSideStatus");
+      if (sideStatus) {
+        sideStatus.className = `cs-badge tone-${measured ? "live" : "neutral"}`;
+        sideStatus.replaceChildren(
+          chgEl("span", "cs-dot"),
+          document.createTextNode(measured ? chgT(`실측 연결 (${lastChgReqItems.length}건)`, `Measured (${lastChgReqItems.length})`) : chgT("미측정 대기", "Awaiting measurement"))
+        );
+      }
       if (!measured) {
         renderChgNoticeCard(
           host,
-          "라이브 데이터 연결 상태",
-          "Live data connection status",
-          "운영 변경 요청 원장 연결 시 실제 변경 요청이 자동 표시됩니다. 미수집 상태는 0으로 위조하지 않고 미측정 대기를 유지합니다.",
-          "Real change requests appear automatically once connected to the change ledger. Uncollected state stays not-measured and never fabricates 0."
+          "변경 요청 원장 미측정",
+          "Change request ledger not measured",
+          "변경 요청 원장이 연결되면 등록된 변경 요청과 5대 게이트 판정이 자동으로 표시됩니다.",
+          "Registered change requests and 5-gate evaluations appear automatically once the change ledger is connected."
         );
         return;
       }
@@ -352,6 +360,30 @@
             `${it.change_model || "normal"} · ${it.promotion_mode || "shadow"} · ${it.target_scope || "-"} · ${it.requested_by || "-"}`
           )
         );
+        card.style.cursor = "pointer";
+        card.addEventListener("click", () => {
+          if (typeof window.fdaiOpenFloatingDrawer === "function") {
+            window.fdaiOpenFloatingDrawer({
+              title: it.summary || it.target_scope || cid || "변경 요청",
+              subtitle: `${it.change_model || "normal"} · ${it.risk_tier || "-"}`,
+              badgeText: it.state || "대기",
+              badgeTone: it.state === "rolled_back" ? "sec" : (it.state === "pending_approval" ? "human" : "live"),
+              body: `대상 범위(${it.target_scope || "-"}) 변경 요청입니다. 요청자 ${it.requested_by || "-"} · 승격 모드 ${it.promotion_mode || "shadow"}.`,
+              facts: [
+                ["대상 범위", it.target_scope || "-"],
+                ["변경 유형", it.change_model || "normal"],
+                ["리스크 등급", it.risk_tier || "-"],
+                ["요청자", it.requested_by || "-"],
+              ],
+              techFacts: cid ? [["변경 요청 ID", cid]] : [],
+              itemId: cid || undefined,
+              footerLinks: [
+                { label: "승인 대기함 보기 →", href: "/operations/hil-queue" },
+                { label: "변경 영향 분석 →", href: "/governance/blast-radius" },
+              ],
+            });
+          }
+        });
         frag.appendChild(card);
       });
       host.replaceChildren(frag);
@@ -446,7 +478,7 @@
           tEl.textContent = fmtChgTz(iso);
           return tEl;
         };
-        const subP = chgEl("p", "card-sub ops-mono");
+        const subP = chgEl("p", "card-sub ops-muted");
         subP.appendChild(document.createTextNode(`${w.scope_pattern || "*"} · `));
         subP.appendChild(mkRelTime(w.start_utc));
         subP.appendChild(document.createTextNode(" → "));

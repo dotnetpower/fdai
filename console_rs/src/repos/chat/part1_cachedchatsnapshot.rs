@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 #[derive(Debug, Clone)]
 pub(super) struct CachedChatSnapshot {
     pub(super) fingerprint: String,
@@ -20,10 +19,13 @@ pub(super) struct CachedChatSnapshot {
     pub(super) key_workload_states: Vec<ChatResourceStateRow>,
     pub(super) security_posture: Vec<ChatSecurityPostureRow>,
     pub(super) observed_rules: Vec<ChatRuleSummaryRow>,
+    pub(super) rule_findings_total: i64,
+    pub(super) rule_finding_counts: Vec<(String, String, i64)>,
     pub(super) rag_raw_rows: Vec<(String, String, String, String, String, String, f64)>,
 }
 
-pub(super) static CHAT_SNAPSHOT_CACHE: OnceLock<RwLock<Option<CachedChatSnapshot>>> = OnceLock::new();
+pub(super) static CHAT_SNAPSHOT_CACHE: OnceLock<RwLock<Option<CachedChatSnapshot>>> =
+    OnceLock::new();
 pub(super) const CHAT_SNAPSHOT_TTL: Duration = Duration::from_secs(60);
 
 pub(super) fn chat_snapshot_cache() -> &'static RwLock<Option<CachedChatSnapshot>> {
@@ -242,6 +244,8 @@ pub struct ChatDbEvidence {
     pub framework_controls_total: i64,
     pub rag_documents: Vec<ChatKnowledgeDocRow>,
     pub observed_rules: Vec<ChatRuleSummaryRow>,
+    pub rule_findings_total: i64,
+    pub rule_finding_counts: Vec<(String, String, i64)>,
     pub security_posture: Vec<ChatSecurityPostureRow>,
     pub matched_links: Vec<ChatLinkRow>,
     pub matched_rules: Vec<String>,
@@ -374,14 +378,29 @@ pub fn short_resource_id(raw: &str) -> String {
     if let Some((start_idx, _)) = first_hex_span {
         let prefix = s[..start_idx].trim_end_matches(['-', '_', '.']);
         let tail_label = if let Some(pos) = s.to_ascii_lowercase().find("disk") {
-            let suffix: String = s[pos..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+            let suffix: String = s[pos..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric())
+                .collect();
             if !suffix.is_empty() && suffix.len() <= 8 {
                 suffix
             } else {
-                s.chars().rev().take(4).collect::<String>().chars().rev().collect()
+                s.chars()
+                    .rev()
+                    .take(4)
+                    .collect::<String>()
+                    .chars()
+                    .rev()
+                    .collect()
             }
         } else {
-            s.chars().rev().take(4).collect::<String>().chars().rev().collect()
+            s.chars()
+                .rev()
+                .take(4)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect()
         };
         if !prefix.is_empty() {
             let short_prefix: String = prefix.chars().take(22).collect();
@@ -530,29 +549,10 @@ pub(super) fn chat_scope_query_value(raw: &str) -> &str {
 pub(super) fn is_sentinel_scope(raw: &str) -> bool {
     let low = raw.trim().to_ascii_lowercase();
     low.is_empty()
+        || fdai_domain_core::chat_focus_grounding::is_console_panel_slug(&low)
         || matches!(
             low.as_str(),
-            "active-scope"
-                | "all"
-                | "global"
-                | "command-deck-chat"
-                | "dashboard"
-                | "overview"
-                | "chat"
-                | "operations"
-                | "governance"
-                | "evidence"
-                | "agents"
-                | "settings"
-                | "labs"
-                | "live"
-                | "incidents"
-                | "rules"
-                | "ontology"
-                | "audit"
-                | "reports"
-                | "hil-queue"
-                | "settings-iam"
+            "all" | "global" | "overview" | "chat" | "operations" | "governance" | "evidence" | "agents" | "settings" | "labs"
         )
 }
 
@@ -695,7 +695,9 @@ pub fn is_iam_identity_prompt(prompt: &str) -> bool {
     let lower = trimmed.to_ascii_lowercase();
     // Exclude ACR `adminUserEnabled` and Azure resource accounts (Cosmos DB / Storage / Batch / Automation / Cognitive accounts).
     if lower.contains("adminuserenabled")
-        || ((lower.contains("acr") || lower.contains("container registry") || trimmed.contains("레지스트리"))
+        || ((lower.contains("acr")
+            || lower.contains("container registry")
+            || trimmed.contains("레지스트리"))
             && !trimmed.contains("사용자 계정")
             && !lower.contains("user account")
             && !lower.contains("role assignment"))
@@ -703,8 +705,21 @@ pub fn is_iam_identity_prompt(prompt: &str) -> bool {
         return false;
     }
     let is_azure_resource_account_only = [
-        "cosmos", "storage", "스토리지", "batch", "배치", "automation", "자동화", "cognitive",
-        "purview", "codesigning", "code signing", "openai", "maps", "media", "datalake",
+        "cosmos",
+        "storage",
+        "스토리지",
+        "batch",
+        "배치",
+        "automation",
+        "자동화",
+        "cognitive",
+        "purview",
+        "codesigning",
+        "code signing",
+        "openai",
+        "maps",
+        "media",
+        "datalake",
     ]
     .iter()
     .any(|k| lower.contains(k) || trimmed.contains(k))
@@ -742,10 +757,19 @@ pub fn is_iam_identity_prompt(prompt: &str) -> bool {
             return true;
         }
     }
-    if lower.contains("upn") && (trimmed.contains("사용자") || trimmed.contains("계정") || trimmed.contains("주체") || lower.contains("user") || lower.contains("entra")) {
+    if lower.contains("upn")
+        && (trimmed.contains("사용자")
+            || trimmed.contains("계정")
+            || trimmed.contains("주체")
+            || lower.contains("user")
+            || lower.contains("entra"))
+    {
         return true;
     }
-    if (lower.contains("admin") || lower.contains("owner") || trimmed.contains("관리자") || trimmed.contains("소유자"))
+    if (lower.contains("admin")
+        || lower.contains("owner")
+        || trimmed.contains("관리자")
+        || trimmed.contains("소유자"))
         && (trimmed.contains("계정")
             || trimmed.contains("사용자")
             || trimmed.contains("이외")
@@ -808,7 +832,9 @@ pub(super) fn azure_builtin_role_name(role_def_id: &str) -> String {
         "b1ff04bb-8a4e-4dc4-8eb5-8693973ce19b" => String::from("AKS RBAC Cluster Admin"),
         "4abbcc35-e782-43d8-92c5-2d3f1bd2253f" => String::from("AKS Cluster User Role"),
         "ba92f5b4-2d11-453d-a403-e96b0029c9fe" => String::from("Storage Blob Data Contributor"),
-        "53ca6127-db72-4b80-b1b0-d745d6d5456d" => String::from("Cognitive Services OpenAI Contributor"),
+        "53ca6127-db72-4b80-b1b0-d745d6d5456d" => {
+            String::from("Cognitive Services OpenAI Contributor")
+        }
         "25fbc0a9-bd7c-42a3-aa1a-3b75d497ee68" => String::from("Cognitive Services Contributor"),
         _ => {
             let short: String = guid.chars().take(8).collect();
@@ -896,7 +922,11 @@ pub(super) async fn query_rbac_identity_evidence(db: &DbHandle) -> ChatRbacIdent
                 continue;
             }
             let ptype_raw = cell_str(&row, 1);
-            let ptype = if ptype_raw.is_empty() { String::from("User") } else { ptype_raw };
+            let ptype = if ptype_raw.is_empty() {
+                String::from("User")
+            } else {
+                ptype_raw
+            };
             let dname = cell_str(&row, 2);
             let rdef = cell_str(&row, 3);
             let scope = cell_str(&row, 4);
@@ -905,15 +935,17 @@ pub(super) async fn query_rbac_identity_evidence(db: &DbHandle) -> ChatRbacIdent
             }
             let role_label = azure_builtin_role_name(&rdef);
             let is_owner = role_label == "Owner";
-            let entry = by_pid.entry(pid.clone()).or_insert_with(|| ChatRbacPrincipalRow {
-                principal_id: pid,
-                principal_type: ptype,
-                display_name: dname.clone(),
-                assignment_count: 0,
-                owner_assignment_count: 0,
-                role_names: Vec::new(),
-                scopes: Vec::new(),
-            });
+            let entry = by_pid
+                .entry(pid.clone())
+                .or_insert_with(|| ChatRbacPrincipalRow {
+                    principal_id: pid,
+                    principal_type: ptype,
+                    display_name: dname.clone(),
+                    assignment_count: 0,
+                    owner_assignment_count: 0,
+                    role_names: Vec::new(),
+                    scopes: Vec::new(),
+                });
             if entry.display_name.is_empty() && !dname.is_empty() {
                 entry.display_name = dname;
             }
@@ -924,24 +956,25 @@ pub(super) async fn query_rbac_identity_evidence(db: &DbHandle) -> ChatRbacIdent
             if !entry.role_names.iter().any(|r| r == &role_label) && entry.role_names.len() < 8 {
                 entry.role_names.push(role_label);
             }
-            let compact_scope = if let Some(idx) = scope.to_ascii_lowercase().find("/resourcegroups/") {
-                let after = &scope[idx + "/resourcegroups/".len()..];
-                let rg_and_leaf: Vec<&str> = after.split('/').collect();
-                if rg_and_leaf.len() >= 2 {
-                    format!(
-                        "{}/{}",
-                        rg_and_leaf[0],
-                        rg_and_leaf.last().copied().unwrap_or("")
-                    )
+            let compact_scope =
+                if let Some(idx) = scope.to_ascii_lowercase().find("/resourcegroups/") {
+                    let after = &scope[idx + "/resourcegroups/".len()..];
+                    let rg_and_leaf: Vec<&str> = after.split('/').collect();
+                    if rg_and_leaf.len() >= 2 {
+                        format!(
+                            "{}/{}",
+                            rg_and_leaf[0],
+                            rg_and_leaf.last().copied().unwrap_or("")
+                        )
+                    } else {
+                        format!("rg:{}", rg_and_leaf[0])
+                    }
+                } else if let Some(sub) = scope.strip_prefix("/subscriptions/") {
+                    let short_sub: String = sub.chars().take(8).collect();
+                    format!("subscription:{short_sub}…")
                 } else {
-                    format!("rg:{}", rg_and_leaf[0])
-                }
-            } else if let Some(sub) = scope.strip_prefix("/subscriptions/") {
-                let short_sub: String = sub.chars().take(8).collect();
-                format!("subscription:{short_sub}…")
-            } else {
-                scope
-            };
+                    scope
+                };
             if !compact_scope.is_empty()
                 && !entry.scopes.iter().any(|s| s == &compact_scope)
                 && entry.scopes.len() < 6
@@ -976,9 +1009,11 @@ pub fn is_resource_group_prompt(prompt: &str) -> bool {
         || lower
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
             .any(|tok| {
-                ["avatar-", "pe-", "aks-", "psql-", "kv-", "vm-", "ca-", "vnet-"]
-                    .iter()
-                    .any(|p| tok.starts_with(p))
+                [
+                    "avatar-", "pe-", "aks-", "psql-", "kv-", "vm-", "ca-", "vnet-",
+                ]
+                .iter()
+                .any(|p| tok.starts_with(p))
             });
     if asks_owner_rg_of_entity {
         return false;
@@ -1016,7 +1051,9 @@ pub fn is_resource_group_prompt(prompt: &str) -> bool {
         .filter(|t| !t.is_empty())
         .collect();
     tokens.iter().any(|t| *t == "rg" || *t == "rgs")
-        && (tokens.iter().any(|t| matches!(*t, "list" | "show" | "count" | "all" | "inventory"))
+        && (tokens
+            .iter()
+            .any(|t| matches!(*t, "list" | "show" | "count" | "all" | "inventory"))
             || trimmed.contains("목록")
             || trimmed.contains("리스트")
             || trimmed.contains("개수")
@@ -1063,7 +1100,9 @@ pub fn is_inventory_summary_prompt(prompt: &str) -> bool {
         || lower.contains("inventory")
         || lower.contains("resource types")
         || lower.contains("what resources")
-        || (lower.contains("how many") && lower.contains("resources") && !is_iam_identity_prompt(trimmed))
+        || (lower.contains("how many")
+            && lower.contains("resources")
+            && !is_iam_identity_prompt(trimmed))
         || (lower.contains("observed in total") && !is_iam_identity_prompt(trimmed))
         || (lower.contains("subscription")
             && (lower.contains("how many") || lower.contains("count"))
@@ -1078,26 +1117,106 @@ pub fn is_resource_state_prompt(prompt: &str) -> bool {
     }
     let lower = trimmed.to_ascii_lowercase();
     let ko_terms = [
-        "중지", "멈춰", "멈춘", "정지", "할당 해제", "할당해제", "실패", "비정상", "저하",
-        "사용 불가", "준비되지", "실행 중", "실행중", "전원", "데이터베이스", "디비", "포스트그레스",
-        "피에스큐엘", "가상 머신", "가상머신", "브이엠", "클러스터", "노드", "스토리지", "캐시", "컨테이너",
-        "컨테이너앱", "프라이빗엔드포인트", "프라이빗디엔에스존그룹",
-        "앱 서비스", "함수", "헬스", "건강", "전체 상태", "환경 상태", "현재 상태", "상태와",
-        "문제", "이상", "이슈",
-        "오류", "에러", "네트워크", "서브넷", "방화벽", "피어링", "꺼져", "꺼진", "죽은",
-        "죽어있", "터진", "살아있",
+        "중지",
+        "멈춰",
+        "멈춘",
+        "정지",
+        "할당 해제",
+        "할당해제",
+        "실패",
+        "비정상",
+        "저하",
+        "사용 불가",
+        "준비되지",
+        "실행 중",
+        "실행중",
+        "전원",
+        "데이터베이스",
+        "디비",
+        "포스트그레스",
+        "피에스큐엘",
+        "가상 머신",
+        "가상머신",
+        "브이엠",
+        "서버",
+        "가상서버",
+        "몇 대",
+        "몇대",
+        "몇 개",
+        "몇개",
+        "클러스터",
+        "노드",
+        "스토리지",
+        "캐시",
+        "컨테이너",
+        "컨테이너앱",
+        "프라이빗엔드포인트",
+        "프라이빗디엔에스존그룹",
+        "앱 서비스",
+        "함수",
+        "헬스",
+        "건강",
+        "전체 상태",
+        "환경 상태",
+        "현재 상태",
+        "상태와",
+        "문제",
+        "이상",
+        "이슈",
+        "오류",
+        "에러",
+        "네트워크",
+        "서브넷",
+        "방화벽",
+        "피어링",
+        "꺼져",
+        "꺼진",
+        "죽은",
+        "죽어있",
+        "터진",
+        "살아있",
     ];
     if ko_terms.iter().any(|k| trimmed.contains(k)) {
         return true;
     }
     let en_terms = [
-        "stopped", "paused", "deallocated", "failed", "degraded", "unhealthy", "unavailable",
-        "not ready", "power state", "database", "postgresql", "mysql", "virtual machine",
-        "aks", "kubernetes", "node pool", "nodepool", "storage account", "container app",
-        "health summary", "service health", "overall health", "current state", "current status",
-        "provisioning state", "running", "problem", "issue",
-        "anomaly", "broken", "network", "vnet", "nsg", "private endpoint", "subnet",
-        "firewall", "peering",
+        "stopped",
+        "paused",
+        "deallocated",
+        "failed",
+        "degraded",
+        "unhealthy",
+        "unavailable",
+        "not ready",
+        "power state",
+        "database",
+        "postgresql",
+        "mysql",
+        "virtual machine",
+        "aks",
+        "kubernetes",
+        "node pool",
+        "nodepool",
+        "storage account",
+        "container app",
+        "health summary",
+        "service health",
+        "overall health",
+        "current state",
+        "current status",
+        "provisioning state",
+        "running",
+        "problem",
+        "issue",
+        "anomaly",
+        "broken",
+        "network",
+        "vnet",
+        "nsg",
+        "private endpoint",
+        "subnet",
+        "firewall",
+        "peering",
     ];
     if en_terms.iter().any(|k| lower.contains(k)) {
         return true;
@@ -1115,17 +1234,110 @@ pub fn is_change_or_freshness_prompt(prompt: &str) -> bool {
     }
     let lower = trimmed.to_ascii_lowercase();
     let ko_terms = [
-        "24시간", "변경", "변화", "바뀐", "수정된", "생성된", "삭제된", "오래된 데이터",
-        "신선도", "마지막 갱신", "최근 갱신", "최근에 갱신", "갱신된 시각", "언제 것", "언제 수집",
-        "타임라인", "상태 이벤트", "전이", "활성 스냅샷", "가장 오래된", "가장 오래전", "오래전에",
+        "24시간",
+        "변경",
+        "변화",
+        "바뀐",
+        "수정된",
+        "생성된",
+        "삭제된",
+        "오래된 데이터",
+        "신선도",
+        "마지막 갱신",
+        "최근 갱신",
+        "최근에 갱신",
+        "갱신된 시각",
+        "언제 것",
+        "언제 수집",
+        "타임라인",
+        "상태 이벤트",
+        "전이",
+        "활성 스냅샷",
+        "가장 오래된",
+        "가장 오래전",
+        "오래전에",
     ];
     if ko_terms.iter().any(|k| trimmed.contains(k)) {
         return true;
     }
     let en_terms = [
-        "changed", "changes", "last 24", "24 hours", "24h", "freshness", "oldest data",
-        "oldest resource", "newest resource", "stale", "snapshot time", "last updated",
-        "recent updates", "state events", "what changed", "update timestamp",
+        "changed",
+        "changes",
+        "last 24",
+        "24 hours",
+        "24h",
+        "freshness",
+        "oldest data",
+        "oldest resource",
+        "newest resource",
+        "stale",
+        "snapshot time",
+        "last updated",
+        "recent updates",
+        "state events",
+        "what changed",
+        "update timestamp",
+    ];
+    en_terms.iter().any(|k| lower.contains(k))
+}
+
+#[must_use]
+pub fn is_handover_prompt(prompt: &str) -> bool {
+    let trimmed = prompt.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let ko_terms = [
+        "인수인계",
+        "핸드오버",
+        "담당자",
+        "스튜어드",
+        "에스컬레이션",
+        "교대",
+        "주 담당",
+        "백업 담당",
+    ];
+    if ko_terms.iter().any(|k| trimmed.contains(k)) {
+        return true;
+    }
+    let en_terms = [
+        "handover",
+        "steward",
+        "stewardship",
+        "on-call",
+        "oncall",
+        "escalation",
+        "shift handover",
+    ];
+    en_terms.iter().any(|k| lower.contains(k))
+}
+
+#[must_use]
+pub fn is_operational_alert_prompt(prompt: &str) -> bool {
+    let trimmed = prompt.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let ko_terms = [
+        "알림",
+        "경보",
+        "웹훅",
+        "브레이커",
+        "전송 이력",
+        "알림 품질",
+    ];
+    if ko_terms.iter().any(|k| trimmed.contains(k)) {
+        return true;
+    }
+    let en_terms = [
+        "alert",
+        "alerts",
+        "webhook",
+        "notification",
+        "breaker",
+        "alert quality",
     ];
     en_terms.iter().any(|k| lower.contains(k))
 }
@@ -1137,17 +1349,38 @@ pub fn is_governance_rag_prompt(prompt: &str) -> bool {
         return false;
     }
     let lower = trimmed.to_ascii_lowercase();
-    let ko_terms = [
-        "문서", "업로드", "런북", "가이드", "지침", "매뉴얼", "핸드오버", "인수인계",
-        "규정", "절차서", "표준안", "지식", "청크", "정책서", "보안 기준", "운영 기준",
-        "사내 정책", "거버넌스 문서",
+    let explicit_doc_ko = [
+        "문서",
+        "업로드",
+        "런북",
+        "가이드",
+        "지침",
+        "매뉴얼",
+        "규정",
+        "절차서",
+        "표준안",
+        "지식",
+        "청크",
+        "정책서",
+        "보안 기준",
+        "운영 기준",
+        "사내 정책",
+        "거버넌스 문서",
     ];
-    if ko_terms.iter().any(|k| trimmed.contains(k)) {
+    if explicit_doc_ko.iter().any(|k| trimmed.contains(k)) {
         return true;
     }
     let en_terms = [
-        "runbook", "document", "documents", "uploaded", "playbook", "guideline",
-        "handover", "knowledge", "chunk", "policy doc", "governance doc",
+        "runbook",
+        "document",
+        "documents",
+        "uploaded",
+        "playbook",
+        "guideline",
+        "knowledge",
+        "chunk",
+        "policy doc",
+        "governance doc",
     ];
     if en_terms.iter().any(|k| lower.contains(k)) {
         return true;
@@ -1165,28 +1398,79 @@ pub fn is_rule_prompt(prompt: &str) -> bool {
     }
     let lower = trimmed.to_ascii_lowercase();
     let ko_terms = [
-        "운영 규칙", "운영규칙", "규칙", "정책", "위반", "준수", "컴플라이언스",
-        "통제 항목", "통제", "필수 태그", "중복성", "백업 규칙", "진단 설정 규칙",
+        "운영 규칙",
+        "운영규칙",
+        "규칙",
+        "정책",
+        "위반",
+        "준수",
+        "컴플라이언스",
+        "통제 항목",
+        "통제",
+        "필수 태그",
+        "중복성",
+        "백업 규칙",
+        "진단 설정 규칙",
     ];
     if ko_terms.iter().any(|k| trimmed.contains(k)) {
         return true;
     }
     let en_terms = [
-        "rule", "rules", "policy", "policies", "compliance", "mcsb", "wara",
-        "violation", "violations", "framework control", "ssl-enforcement",
-        "zone-redundant", "zone-redundancy", "purge-protection", "soft-delete",
-        "private-cluster", "network-policy", "rbac-enabled", "tde-required",
-        "https-only", "min-tls-version", "shared-key-access", "no-inbound-any",
-        "no-internet-inbound", "no-guest-privileged", "no-standing-privileged",
-        "no-wildcard-action", "no-privileged-subscription-scope", "ddos-plan",
-        "rotation-overdue", "snapshot-policy", "point-in-time-restore",
-        "geo-redundant-backup", "diagnostic-settings-required", "environment-tag",
-        "owner-tag", "cost-center-tag", "high-availability",
-        "cache.", "compute.vm.", "compute.vm-scale-set.", "disk.",
-        "kubernetes-cluster.", "kubernetes-node-pool.", "llm-endpoint.",
-        "managed-identity.", "network.nsg.", "network.vnet.", "object-storage.",
-        "ops.", "postgresql-server.", "resource-group.", "secret-store.",
-        "sql-database.", "subscription.",
+        "rule",
+        "rules",
+        "policy",
+        "policies",
+        "compliance",
+        "mcsb",
+        "wara",
+        "violation",
+        "violations",
+        "framework control",
+        "ssl-enforcement",
+        "zone-redundant",
+        "zone-redundancy",
+        "purge-protection",
+        "soft-delete",
+        "private-cluster",
+        "network-policy",
+        "rbac-enabled",
+        "tde-required",
+        "https-only",
+        "min-tls-version",
+        "shared-key-access",
+        "no-inbound-any",
+        "no-internet-inbound",
+        "no-guest-privileged",
+        "no-standing-privileged",
+        "no-wildcard-action",
+        "no-privileged-subscription-scope",
+        "ddos-plan",
+        "rotation-overdue",
+        "snapshot-policy",
+        "point-in-time-restore",
+        "geo-redundant-backup",
+        "diagnostic-settings-required",
+        "environment-tag",
+        "owner-tag",
+        "cost-center-tag",
+        "high-availability",
+        "cache.",
+        "compute.vm.",
+        "compute.vm-scale-set.",
+        "disk.",
+        "kubernetes-cluster.",
+        "kubernetes-node-pool.",
+        "llm-endpoint.",
+        "managed-identity.",
+        "network.nsg.",
+        "network.vnet.",
+        "object-storage.",
+        "ops.",
+        "postgresql-server.",
+        "resource-group.",
+        "secret-store.",
+        "sql-database.",
+        "subscription.",
     ];
     en_terms.iter().any(|k| lower.contains(k))
 }
@@ -1254,24 +1538,84 @@ pub fn is_security_prompt(prompt: &str) -> bool {
     }
     let lower = trimmed.to_ascii_lowercase();
     let ko_terms = [
-        "보안", "취약점", "권한", "역할 할당", "관리자 계정", "공용 접근", "공용 네트워크",
-        "암호화", "방화벽", "인바운드", "포트", "게스트", "특권", "와일드카드", "인증",
-        "비밀", "키 회전", "만료", "퍼지 보호", "삭제 보호", "프라이빗 클러스터",
-        "프라이빗 엔드포인트", "네트워크 격리", "노출", "진단 설정", "공존 위험", "태그 누락",
+        "보안",
+        "취약점",
+        "권한",
+        "역할 할당",
+        "관리자 계정",
+        "공용 접근",
+        "공용 네트워크",
+        "암호화",
+        "방화벽",
+        "인바운드",
+        "포트",
+        "게스트",
+        "특권",
+        "와일드카드",
+        "인증",
+        "비밀",
+        "키 회전",
+        "만료",
+        "퍼지 보호",
+        "삭제 보호",
+        "프라이빗 클러스터",
+        "프라이빗 엔드포인트",
+        "네트워크 격리",
+        "노출",
+        "진단 설정",
+        "공존 위험",
+        "태그 누락",
         "관리 id",
     ];
     if ko_terms.iter().any(|k| trimmed.contains(k)) {
         return true;
     }
     let en_terms = [
-        "security", "vulnerability", "vulnerabilities", "cve", "rbac", "privileged",
-        "admin user", "adminuserenabled", "public access", "public network", "publicnetworkaccess",
-        "encryption", "tde", "ssl", "tls", "https", "rdp", "ssh", "inbound", "nsg",
-        "firewall", "key vault", "secret-store", "purge protection", "soft delete",
-        "rotation", "guest", "wildcard", "role assignment", "managed identity", "mcsb",
-        "wara", "exposure", "exposed", "hardening", "posture", "zero trust",
-        "private endpoint", "private cluster", "shared key", "ddos", "diagnostic",
-        "blob", "container registry", "risk",
+        "security",
+        "vulnerability",
+        "vulnerabilities",
+        "cve",
+        "rbac",
+        "privileged",
+        "admin user",
+        "adminuserenabled",
+        "public access",
+        "public network",
+        "publicnetworkaccess",
+        "encryption",
+        "tde",
+        "ssl",
+        "tls",
+        "https",
+        "rdp",
+        "ssh",
+        "inbound",
+        "nsg",
+        "firewall",
+        "key vault",
+        "secret-store",
+        "purge protection",
+        "soft delete",
+        "rotation",
+        "guest",
+        "wildcard",
+        "role assignment",
+        "managed identity",
+        "mcsb",
+        "wara",
+        "exposure",
+        "exposed",
+        "hardening",
+        "posture",
+        "zero trust",
+        "private endpoint",
+        "private cluster",
+        "shared key",
+        "ddos",
+        "diagnostic",
+        "blob",
+        "container registry",
+        "risk",
     ];
     if en_terms.iter().any(|k| lower.contains(k)) {
         return true;
@@ -1283,9 +1627,34 @@ pub fn is_security_prompt(prompt: &str) -> bool {
 
 pub(super) fn extract_bilingual_rag_terms(prompt: &str) -> Vec<String> {
     const STOP: &[&str] = &[
-        "the", "and", "for", "with", "from", "that", "this", "what", "how", "why", "show",
-        "tell", "about", "please", "give", "list", "check", "문서", "알려줘", "보여줘",
-        "설명해줘", "요약해줘", "기준", "내용", "있어", "뭐야", "무엇", "어떻게",
+        "the",
+        "and",
+        "for",
+        "with",
+        "from",
+        "that",
+        "this",
+        "what",
+        "how",
+        "why",
+        "show",
+        "tell",
+        "about",
+        "please",
+        "give",
+        "list",
+        "check",
+        "문서",
+        "알려줘",
+        "보여줘",
+        "설명해줘",
+        "요약해줘",
+        "기준",
+        "내용",
+        "있어",
+        "뭐야",
+        "무엇",
+        "어떻게",
     ];
     let mut terms = Vec::new();
     for tok in fdai_domain_core::korean_text::tokenize_korean_search_terms(prompt) {
@@ -1303,13 +1672,68 @@ pub(super) fn extract_query_keywords(prompt: &str, selected_node: &str) -> Vec<S
     let nfc_prompt = fdai_domain_core::korean_text::normalize_hangul_nfc(prompt);
     let prompt = nfc_prompt.as_str();
     const STOPWORDS: &[&str] = &[
-        "the", "and", "for", "with", "from", "that", "this", "what", "how", "why", "show",
-        "check", "status", "summary", "please", "help",
-        "active", "active-scope", "all", "global", "command", "deck", "chat",
+        "the",
+        "and",
+        "for",
+        "with",
+        "from",
+        "that",
+        "this",
+        "what",
+        "how",
+        "why",
+        "show",
+        "check",
+        "status",
+        "summary",
+        "please",
+        "help",
+        "active",
+        "active-scope",
+        "all",
+        "global",
+        "command",
+        "deck",
+        "chat",
         "command-deck-chat",
-        "list", "tell", "about", "current", "currently",
-        "many", "total", "count", "other", "than", "besides", "exist", "there",
-        "dashboard", "overview", "azure", "resource", "resources",
+        "list",
+        "tell",
+        "about",
+        "current",
+        "currently",
+        "many",
+        "total",
+        "count",
+        "other",
+        "than",
+        "besides",
+        "exist",
+        "there",
+        "dashboard",
+        "overview",
+        "azure",
+        "resource",
+        "resources",
+        "risk",
+        "risks",
+        "incident",
+        "incidents",
+        "approval",
+        "approvals",
+        "hil",
+        "ontology",
+        "audit",
+        "audits",
+        "alert",
+        "alerts",
+        "health",
+        "brief",
+        "briefing",
+        "summarize",
+        "explain",
+        "analyze",
+        "screen",
+        "panel",
     ];
     let mut out: Vec<String> = Vec::new();
     let mut push_unique = |tok: String| {
@@ -1322,7 +1746,17 @@ pub(super) fn extract_query_keywords(prompt: &str, selected_node: &str) -> Vec<S
         }
     };
 
-    for raw_part in prompt.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_') {
+    let prompt_without_slash_cmd = prompt
+        .trim_start()
+        .strip_prefix('/')
+        .map(|rest| {
+            rest.split_once(char::is_whitespace)
+                .map_or("", |(_, tail)| tail)
+        })
+        .unwrap_or(prompt);
+    for raw_part in
+        prompt_without_slash_cmd.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+    {
         let cleaned = raw_part.trim_matches(|c: char| c == '-' || c == '_');
         if cleaned.len() >= 3 {
             push_unique(cleaned.to_string());
@@ -1364,15 +1798,29 @@ pub(super) fn extract_query_keywords(prompt: &str, selected_node: &str) -> Vec<S
         ("레지스트리", "registry"),
         ("함수", "function"),
         ("가상머신", "vm"),
+        ("가상서버", "vm"),
         ("인증서", "certificate"),
         ("보안", "security"),
         ("규칙", "rule"),
         ("정책", "policy"),
         ("비용", "cost"),
-        ("미수집", "cost"),
         ("워커", "worker"),
         ("디스크", "disk"),
     ];
+    let p_low = prompt.to_ascii_lowercase();
+    if prompt.contains("서버")
+        && !prompt.contains("SQL")
+        && !p_low.contains("sql")
+        && !prompt.contains("포스트그레")
+        && !prompt.contains("데이터베이스")
+        && !prompt.contains("디비")
+        && !p_low.contains("postgres")
+        && !p_low.contains("mysql")
+        && !p_low.contains("mcp")
+        && !prompt.contains("콘솔")
+    {
+        push_unique(String::from("vm"));
+    }
     for (ko_term, ascii_kw) in ko_mappings {
         if prompt.contains(ko_term) {
             push_unique(ascii_kw.to_string());
@@ -1398,299 +1846,4 @@ pub(super) fn extract_query_keywords(prompt: &str, selected_node: &str) -> Vec<S
 
     out
 }
-
-pub async fn fetch_chat_health(db: &DbHandle) -> Value {
-    // Single consolidated read-only aggregate query (7 PostgreSQL round-trips -> 1)
-    let consolidated_sql = "SELECT \
-        (SELECT count(*) FROM ontology_resource), \
-        (SELECT max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FROM ontology_resource), \
-        (SELECT count(*) FROM ontology_link), \
-        (SELECT count(*) FROM audit_log), \
-        (SELECT max(seq) FROM audit_log), \
-        (SELECT max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FROM audit_log), \
-        (SELECT count(*) FROM operator_incident_projection), \
-        (SELECT count(*) FROM conversation_outbound_delivery), \
-        (SELECT count(*) FROM llm_invocation), \
-        (SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%')";
-
-    match db.query_single_readonly(consolidated_sql).await {
-        Ok(res) => {
-            let row = res.rows.first().map(Vec::as_slice).unwrap_or(&[]);
-            json!({
-                "measurement_status": "measured",
-                "measurement_state": "measured",
-                "source": "postgres-direct",
-                "domain": "chat",
-                "available": true,
-                "mode": "postgres-direct-readonly",
-                "read_only_boundary": true,
-                "unmeasured_never_zero": true,
-                "sse_endpoint": "/api/v4/chat/stream",
-                "counts": {
-                    "ontology_resources": cell_i64(row, 0),
-                    "ontology_links": cell_i64(row, 2),
-                    "audit_log": cell_i64(row, 3),
-                    "incident_projections": cell_i64(row, 6),
-                    "outbound_deliveries": cell_i64(row, 7),
-                    "llm_invocations": cell_i64(row, 8),
-                    "hil_pending": cell_i64(row, 9)
-                },
-                "latest_audit_seq": cell_i64(row, 4),
-                "latest_audit_at": cell_str(row, 5),
-                "latest_resource_at": cell_str(row, 1)
-            })
-        }
-        Err(_) => db.not_measured("chat", "/api/v4/chat/health", "postgres_unreachable"),
-    }
-}
-
-#[must_use]
-pub fn human_state_ko(raw: &str) -> &'static str {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "in_progress" | "active" | "open" | "running" => "진행 중",
-        "resolved" | "closed" | "completed" => "해결됨",
-        "pending" | "waiting" => "대기 중",
-        "delivered" => "전달 완료",
-        "failed" | "error" => "실패",
-        "denied" | "blocked" => "차단됨",
-        _ => "기록됨",
-    }
-}
-
-#[must_use]
-pub fn human_vertical_ko(raw: &str) -> &'static str {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "resilience" => "복원력",
-        "change_safety" => "변경 안전",
-        "cost_governance" => "비용 거버넌스",
-        "security" => "보안",
-        _ => "운영",
-    }
-}
-
-#[must_use]
-pub fn human_severity_ko(raw: &str) -> &'static str {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "critical" | "sev1" | "p0" => "긴급",
-        "high" | "sev2" | "p1" => "높음",
-        "medium" | "moderate" | "sev3" | "p2" => "보통",
-        "low" | "sev4" | "p3" => "낮음",
-        "info" | "informational" => "정보",
-        _ => "미측정",
-    }
-}
-
-#[must_use]
-pub fn human_channel_ko(raw: &str) -> &'static str {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "web" => "웹 콘솔",
-        "teams" => "Teams",
-        "slack" => "Slack",
-        "email" => "이메일",
-        "webhook" => "웹훅",
-        _ => "운영 채널",
-    }
-}
-
-#[must_use]
-pub fn human_mode_ko(raw: &str) -> &'static str {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "shadow" => "섀도 모드",
-        "enforce" => "적용 모드",
-        "dry_run" | "dry-run" => "모의 실행",
-        "read_only" | "readonly" => "조회 전용",
-        _ => "관측 모드",
-    }
-}
-
-#[must_use]
-pub fn human_actor_ko(raw: &str) -> &'static str {
-    let k = raw.trim().to_ascii_lowercase();
-    let has_tok = |needle: &str| {
-        k.split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|tok| tok == needle)
-    };
-    // Fixed 15-agent pantheon token matching (token-boundary safe so e.g. "var" never matches "variable")
-    if has_tok("odin") {
-        "Odin (지식·오케스트레이션)"
-    } else if has_tok("huginn") {
-        "Huginn (인벤토리 수집기)"
-    } else if has_tok("heimdall") {
-        "Heimdall (관측 수집기)"
-    } else if has_tok("forseti") {
-        "Forseti (정책 심의 엔진)"
-    } else if has_tok("var") {
-        "Var (위험·승인 심사기)"
-    } else if has_tok("thor") {
-        "Thor (격리 실행기)"
-    } else if has_tok("vidar") {
-        "Vidar (실행 효과 검증기)"
-    } else if has_tok("bragi") {
-        "Bragi (운영 설명 어시스턴트)"
-    } else if has_tok("njord") {
-        "Njord (비용 거버넌스 분석기)"
-    } else if has_tok("freyr") {
-        "Freyr (예측·용량 분석기)"
-    } else if has_tok("loki") {
-        "Loki (카오스·복원력 검증기)"
-    } else if has_tok("mimir") {
-        "Mimir (규칙 평가기)"
-    } else if has_tok("muninn") {
-        "Muninn (온톨로지 저장소)"
-    } else if has_tok("saga") {
-        "Saga (운영 이력)"
-    } else if has_tok("norns") {
-        "Norns (학습·지식 증류기)"
-    } else if k.starts_with("fdai.delivery.") {
-        if has_tok("azure") {
-            "Azure 수집·전달 어댑터"
-        } else if has_tok("kubernetes") || has_tok("k8s") {
-            "Kubernetes 수집·전달 어댑터"
-        } else if has_tok("postgres") || has_tok("persistence") {
-            "PostgreSQL 원장 어댑터"
-        } else if has_tok("llm") {
-            "LLM 추론 어댑터"
-        } else if has_tok("hil") {
-            "승인 전달 어댑터"
-        } else {
-            "FDAI 수집·전달 어댑터"
-        }
-    } else if has_tok("hil") || k.contains("hil_resume") || k.contains("hil-resume") {
-        "승인 워크플로"
-    } else if k.contains("control_loop") || k.contains("control-loop") {
-        "자율 제어 루프"
-    } else if has_tok("measurement") || has_tok("observer") {
-        "관측 수집기"
-    } else if has_tok("inventory") {
-        "인벤토리 수집기"
-    } else if has_tok("ontology") {
-        "온톨로지 저장소"
-    } else if has_tok("policy") {
-        "정책 심의 엔진"
-    } else if has_tok("audit") {
-        "운영 이력"
-    } else if has_tok("executor") {
-        "격리 실행기"
-    } else {
-        "FDAI 운영 시스템"
-    }
-}
-
-#[must_use]
-pub fn human_action_ko(raw: &str) -> &'static str {
-    let k = raw.trim().to_ascii_lowercase();
-    match k.as_str() {
-        "hil.requested" => "담당자 승인 요청 생성",
-        "hil.approved" => "담당자 승인 완료",
-        "hil.denied" => "담당자 승인 거절",
-        "hil.timeout" => "승인 대기 만료",
-        "hil.resumed" => "승인 후 작업 재개",
-        "measurement.control_loop.v1" => "운영 상태 주기 측정",
-        "control_loop.t0_evaluate" => "T0 OPA 정책 규칙 평가",
-        "control_loop.t1_evaluate" => "실시간 정책·규칙 평가",
-        "control_loop.abstain" => "근거 보류(자동 조치 중단)",
-        "control_loop.compliant" => "정책 준수 확인",
-        "analyzer.finding.detected" => "정책·이상 항목 탐지",
-        "inventory.observer.sync" => "인벤토리 동기화",
-        "risk_gate.unified" => "위험 등급 심사",
-        "rca.hypothesis" => "근본 원인 가설 도출",
-        _ if k.starts_with("observation_campaign.") => "정기 관측 캠페인",
-        _ if k.starts_with("analyzer.") => "정책·이상 항목 탐지",
-        _ if k.starts_with("hil.") => "담당자 승인 절차 처리",
-        _ if k.starts_with("measurement.") => "운영 상태 측정 기록",
-        _ if k.starts_with("incident.") => "인시던트 대응 처리",
-        _ if k.starts_with("security.") || k.starts_with("code_security.") => "보안 점검 수행",
-        _ if k.starts_with("policy.") || k.starts_with("rule.") => "운영 규칙 평가",
-        _ if k.starts_with("inventory.") || k.starts_with("ontology.") => "리소스 상태 갱신",
-        _ => "운영 활동 기록",
-    }
-}
-
-#[must_use]
-pub fn human_rule_ko(raw: &str) -> String {
-    let s = raw.trim();
-    if s.is_empty() {
-        return String::new();
-    }
-    let normalized = s.replace(" · ", ".").to_ascii_lowercase();
-    match normalized.as_str() {
-        "compute.vm.environment-tag.required" => "가상 머신 필수 environment 태그 기준".to_string(),
-        "compute.vm.managed-identity.assigned" => "가상 머신 관리 ID 할당 기준".to_string(),
-        "compute.vm-scale-set.zone-redundancy" => "가상 머신 확장 집합 가용성 영역 이중화 기준".to_string(),
-        "disk.snapshot-policy.required" => "디스크 스냅샷 정책 필수 기준".to_string(),
-        "cache.zone-redundant" => "캐시 가용성 영역 이중화 기준".to_string(),
-        "network.nsg.open-ssh" => "NSG 공용 SSH 포트 차단 기준".to_string(),
-        "security.key-vault.public-access" => "Key Vault 공용 접근 차단 기준".to_string(),
-        "kubernetes.cluster.private-cluster" => "AKS 비공개 클러스터 구성 기준".to_string(),
-        "object-storage.private-endpoint.required" => "스토리지 프라이빗 엔드포인트 필수 기준".to_string(),
-        _ if normalized.contains("private-cluster") => "AKS 비공개 클러스터 구성 기준".to_string(),
-        _ if normalized.contains("private-endpoint") => "프라이빗 엔드포인트 필수 기준".to_string(),
-        _ if normalized.contains("environment-tag") => "필수 environment 태그 기준".to_string(),
-        _ if normalized.contains("managed-identity") => "관리 ID 할당 기준".to_string(),
-        _ if normalized.contains("snapshot-policy") || normalized.contains("snapshot") => {
-            "디스크 스냅샷 정책 기준".to_string()
-        }
-        _ if normalized.contains("zone-redundan") => "가용성 영역 이중화 기준".to_string(),
-        _ if normalized.contains("ssl-enforcement") => "PostgreSQL SSL 암호화 필수 기준".to_string(),
-        _ if normalized.contains("public-access") => "공용 접근 차단 기준".to_string(),
-        _ if normalized.contains("ddos") => "DDoS 보호 정책 기준".to_string(),
-        _ if normalized.contains("tag") => "리소스 태그 정책 기준".to_string(),
-        _ => s.replace(" · ", " ").replace(['.', '_', '-'], " "),
-    }
-}
-
-#[must_use]
-pub fn human_remediation_ko(raw: &str) -> String {
-    let s = raw.trim();
-    if s.is_empty() {
-        return String::new();
-    }
-    let k = s.to_ascii_lowercase();
-    match k.as_str() {
-        "remediate.tag-add" => "필수 태그 자동 추가".to_string(),
-        "remediate.tag-update" => "리소스 태그 보정".to_string(),
-        "remediate.scale-out" => "노드 풀 수평 확장".to_string(),
-        "remediate.restart" => "워크로드 재시작".to_string(),
-        "remediate.revoke-access" => "임시 접근 권한 회수".to_string(),
-        "remediate.restrict-network" => "네트워크 접근 제한".to_string(),
-        _ if k.starts_with("remediate.") => {
-            let tail = k.trim_start_matches("remediate.").replace(['.', '_', '-'], " ");
-            format!("{tail} 조치")
-        }
-        _ => human_action_ko(s).to_string(),
-    }
-}
-
-/// Extract the affected resource short name from `operator_incident_projection.search_document`
-/// (e.g. `"... resource:compute/vm/gpu-validation"` -> `"gpu-validation"`).
-#[must_use]
-pub fn extract_incident_target_resource(search_doc: &str) -> String {
-    for token in search_doc.split_whitespace() {
-        if let Some(rest) = token.strip_prefix("resource:") {
-            let last = rest.rsplit('/').next().unwrap_or(rest).trim();
-            if !last.is_empty() {
-                return last.to_string();
-            }
-        }
-    }
-    String::new()
-}
-
-pub(super) fn is_leap_year(year: u32) -> bool {
-    (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
-}
-
-pub(super) fn days_in_month(year: u32, month: u32) -> u32 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => {
-            if is_leap_year(year) {
-                29
-            } else {
-                28
-            }
-        }
-        _ => 30,
-    }
-}
+include!("part1_cachedchatsnapshot_health_tail.rs");

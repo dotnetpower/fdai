@@ -143,7 +143,7 @@
         },
         {
           id: "focus-cost-export", name: "focus-cost-export", type: "Microsoft.CostManagement/exports",
-          category: "telemetry", sub: "prod-data-platform", rg: "rg-finops-ingest", status: "uncollected", statusLabel: "미수집 (0 대체 금지)",
+          category: "telemetry", sub: "prod-data-platform", rg: "rg-finops-ingest", status: "uncollected", statusLabel: "미수집",
           tone: "", icon: "/azure-icons/monitor.svg", lineage: "FOCUS 비용 내보내기 설정 대기",
           axes: { resource: "미연결", operation: "미수집", provisioning: "미구성", serving: "해당 없음", availability: "미측정", observation: "수집 기록 없음" },
           note: "FOCUS 비용 내보내기가 아직 연결되지 않았습니다. 설정 > 연동에서 활성화하면 즉시 수집됩니다.",
@@ -196,10 +196,10 @@
       const LENS_NAMES = {
         resource: "리소스 종합 상태",
         operation: "운영 상태",
-        provisioning: "프로비저닝 상태",
-        serving: "서빙 상태",
+        provisioning: "구성·배포 상태",
+        serving: "서비스 운영 상태",
         availability: "가용성",
-        observation: "관측 신선도",
+        observation: "수집 최신성",
       };
 
       const resState = { view: "cluster", lens: "resource", sub: "all", rg: "all", type: "all", status: "all", env: "all", query: "", selectedId: "prod-aks-02" };
@@ -536,7 +536,7 @@
         if (!aside) return;
         const titleEl = aside.querySelector(":scope > .cs-float-inline-head .cs-float-inline-title");
         if (titleEl) {
-          const fullTitle = titleText || "6축 리소스 기록 상태 인스펙터";
+          const fullTitle = titleText || "리소스 상세 상태 패널";
           titleEl.textContent = fullTitle;
           titleEl.title = fullTitle;
           titleEl.setAttribute("data-ut-tip", fullTitle);
@@ -580,53 +580,42 @@
       function renderInspectorCodeSnapshot(item) {
         const host = document.getElementById("ovInspCodeHost");
         if (!host) return;
-        const frag = document.createDocumentFragment();
-        if (!item) {
-          frag.appendChild(
-            buildOvCodeBlock(
-              JSON.stringify(
-                {
-                  measurement_status: "not-measured",
-                  selected_resource: null,
-                  read_only_boundary: true,
-                },
-                null,
-                2
-              ),
-              "json",
-              "관측 스냅샷 (미측정 · 읽기 전용)",
-              "160px"
-            )
-          );
-          host.replaceChildren(frag);
-          return;
-        }
-        const safeId = String(item.id || item.name || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
-        const iqlQuery = `ontology_resource\n| where id == '${safeId}'\n| project id, object_type, resource_group, status, updated_at\n| limit 1`;
-        frag.appendChild(buildOvCodeBlock(iqlQuery, "iql", "온톨로지 IQL 조회식 (읽기 전용)", "120px"));
-        const snap = {
-          id: item.id || null,
-          name: item.name || null,
-          resource_type: item.resource_type || item.type || null,
-          scope: item.sub || null,
-          resource_group: item.rg || null,
-          status: item.status || "unknown",
-          axes: item.axes || {},
-          read_only_boundary: true,
-        };
-        frag.appendChild(buildOvCodeBlock(JSON.stringify(snap, null, 2), "json", "6축 원장 스냅샷 (JSON)", "180px"));
-        host.replaceChildren(frag);
+        const list = createEl("div", "ov-insp-meta-list");
+        const rows = !item
+          ? [
+              ["조회 상태", "미측정 (선택된 리소스 없음)"],
+              ["접근 경계", "읽기 전용 (변경 권한 없음)"],
+            ]
+          : [
+              ["리소스명", item.name || "-"],
+              ["리소스 유형", ovHumanize.resourceType(item.resource_type || item.type || "") || "-"],
+              ["리소스 그룹", item.rg || item.resource_group || "-"],
+              ["위치", item.location || "-"],
+              ["상태", item.statusLabel || item.status || "-"],
+              ["최근 수집", item.updated_at ? ovHumanize.timestamp(item.updated_at) : "미수집"],
+              ["식별자", ovHumanize.shortResource(item.id || "-") || "-"],
+              ["접근 경계", "읽기 전용 (변경 권한 없음)"],
+            ];
+        rows.forEach(([k, v]) => {
+          const row = createEl("div", "ov-insp-meta-row");
+          row.appendChild(createEl("span", "", k));
+          const valEl = createEl("strong", "", String(v));
+          if (k === "식별자" && item && item.id) valEl.title = String(item.id);
+          row.appendChild(valEl);
+          list.appendChild(row);
+        });
+        host.replaceChildren(list);
       }
 
       function clearResourceInspector(reasonText) {
         resState.selectedId = "";
-        syncResInspectorFloatHead("6축 리소스 기록 상태 · 미측정");
+        syncResInspectorFloatHead("리소스 상세 상태 · 미측정");
         const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = String(val); };
         const ico = document.getElementById("ovInspIcon");
         if (ico) ico.src = "/azure-icons/monitor.svg";
-        set("ovInspName", "선택된 실측 리소스 없음");
+        set("ovInspName", "선택된 리소스 없음");
         set("ovInspType", "미측정 · 조건 일치 항목 없음");
-        set("ovInspSub", "실측 스코프");
+        set("ovInspSub", "관측 대상 범위");
         set("ovInspScopeSub", "-");
         set("ovInspRg", "-");
         set("ovInspLineage", "-");
@@ -674,7 +663,7 @@
         if (ico) ico.src = safeRouteHref(item.icon, "/azure-icons/monitor.svg");
         const typeKo = ovHumanize.resourceType(item.resource_type || item.type || "");
         const displayName = ovHumanize.shortResource(item.name || item.id);
-        syncResInspectorFloatHead(`6축 상태 · ${displayName}`);
+        syncResInspectorFloatHead(`상세 상태 · ${displayName}`);
         set("ovInspName", displayName);
         const inspNameEl = document.getElementById("ovInspName");
         if (inspNameEl) inspNameEl.title = item.name || item.id || "";
@@ -739,21 +728,8 @@
             badge: item.statusLabel || "관측",
             tone: item.status === "sre" ? "sre" : item.status === "sec" ? "sec" : item.status === "delayed" ? "human" : item.status === "live" ? "live" : "neutral",
             meta: `${item.subscription_display || item.sub || "전체 스코프"} · ${item.rg || "리소스 그룹 미지정"}`,
-            facts: ovFormatKv([
-              ["리소스 유형", typeKo || "운영 리소스"],
-              ["1. 리소스 종합", humanizeResourceAxis("resource", item)],
-              ["2. 운영 상태", axes.operation || "-"],
-              ["3. 프로비저닝", axes.provisioning || "-"],
-              ["4. 서빙 상태", axes.serving || "-"],
-              ["5. 가용성 · 6. 신선도", `${axes.availability || "-"} · ${humanizeResourceAxis("observation", item)}`],
-            ]),
-            tech: ovFormatKv([
-              ["항목 식별자", item.id || ""],
-              ["원본 리소스 유형", item.resource_type || item.type || ""],
-              ["구독 · 리소스 그룹", `${item.sub || ""} / ${item.rg || ""}`],
-              ["Azure 태그", resourceTagsText(item) || "-"],
-              ["연결 워크로드", item.lineage || ""],
-            ]),
+            facts: "",
+            tech: item.id ? ovFormatKv([["리소스 ID", item.id]]) : "",
             body: noteClean,
             itemId: item.id || "",
             href: dlHref,
@@ -817,7 +793,7 @@
         if (liveUnmeasuredMsg) {
           return buildOvEmptyStateCard({
             title: liveUnmeasuredMsg,
-            badge: "미측정 · 0 대체 금지",
+            badge: "미측정",
             desc: "Live 모드에서는 미측정·빈 결과를 예제 리소스나 0으로 대체하지 않습니다. 수집기 연결을 확인하거나 모의(Sample) 모드로 화면 구조를 먼저 체험할 수 있습니다.",
             actions: [
               { label: "다시 시도", accent: true, onClick: () => hydrateActivePanel("resources", { force: true }) },
@@ -852,7 +828,7 @@
               if (isLiveMeasured) {
                 const sampleRgs = rgs.slice(0, 4).map((g) => g && g.name).filter(Boolean).join(", ");
                 const lastObs = liveResState.lastObservedAt ? ` · 마지막 수집 ${ovHumanize.timestamp(liveResState.lastObservedAt)}` : "";
-                hintEl.textContent = `현재 관측된 ${fmtNum(liveResState.totalCount)}개 리소스(${fmtNum(rgs.length)}개 RG${sampleRgs ? `: ${sampleRgs}` : ""}${lastObs}) 중 일치 항목이 없습니다. 찾는 VM이 보이지 않으면 관측 범위에서 구독·RG 수집 여부를 확인하세요.`;
+                hintEl.textContent = `현재 관측된 ${fmtNum(liveResState.totalCount)}개 리소스(${fmtNum(rgs.length)}개 리소스 그룹${sampleRgs ? `: ${sampleRgs}` : ""}${lastObs}) 중 일치 항목이 없습니다. 찾는 리소스가 보이지 않으면 관측 범위에서 구독·리소스 그룹 수집 여부를 확인하세요.`;
               } else {
                 hintEl.textContent = "구독, 리소스 유형, 상태, 환경 또는 검색어 조건을 완화하면 관측 리소스를 다시 확인할 수 있습니다.";
               }
@@ -868,7 +844,7 @@
           const covStr = isLive
             ? (isLiveMeasured && typeof liveResState.coveragePct === "number" ? fmtPct(liveResState.coveragePct) : "미측정")
             : fmtPct(99.2);
-          const unitLabel = isLive ? "개 실측 리소스" : "개 핵심 표본";
+          const unitLabel = isLive ? "개 리소스" : "개 핵심 표본";
           const sShown = createEl("strong", "", shownStr);
           sShown.id = "ovResShownCount";
           const sTotal = createEl("strong", "", totalStr);
@@ -880,7 +856,7 @@
             sShown,
             document.createTextNode(`${unitLabel} (전체 `),
             sTotal,
-            document.createTextNode("개 중) · 커버리지 "),
+            document.createTextNode("개 중) · 관측 완료율 "),
             sCov
           );
         }
@@ -901,7 +877,7 @@
         }
 
         const lensBadge = document.getElementById("ovResLensBadge");
-        setInlineStatus(lensBadge, "live", `관측 기준: ${LENS_NAMES[resState.lens] || "리소스 종합 상태"}`);
+        setInlineStatus(lensBadge, "live", `표시 기준: ${LENS_NAMES[resState.lens] || "리소스 종합 상태"}`);
 
         if (items.length && !items.some((r) => r.id === resState.selectedId)) {
           updateResourceInspector(items[0]);
@@ -925,7 +901,7 @@
           document.querySelectorAll("#ovResourceWorkbench .fdai-col-picker-wrap").forEach((el) => el.remove());
         }
 
-        const emptyLiveMsg = isLive && !isLiveMeasured ? (liveReason || "실측 리소스 원장을 불러오는 중이거나 미측정 상태입니다.") : "";
+        const emptyLiveMsg = isLive && !isLiveMeasured ? (liveReason || "실제 리소스 데이터를 불러오는 중이거나 미측정 상태입니다.") : "";
 
         if (clusterPane && activeView === "cluster") {
           if (!items.length) {
@@ -1061,7 +1037,7 @@
                 setBadgeWithDot(warnBdg, "cs-badge tone-sre", `주의·이상 ${issueCount}건`);
                 headRight.appendChild(warnBdg);
               }
-              headRight.appendChild(createEl("span", "cell-mono", `${group.length}개`));
+              headRight.appendChild(createEl("span", "ov-num-cell", `${group.length}개`));
               head.appendChild(headRight);
               band.appendChild(head);
 
@@ -1171,7 +1147,7 @@
               tile.setAttribute("data-hex-r", String(pt.r));
               tile.setAttribute("data-hex-ring", String(pt.ring || 0));
               tile.setAttribute("tabindex", isSel || i === 0 ? "0" : "-1");
-              tile.setAttribute("aria-label", `${r.name || r.id}, ${r.statusLabel || ""}`);
+              tile.setAttribute("aria-label", `${r.name || r.id}${r.rg ? ` (${r.rg})` : ""}, ${r.statusLabel || ""}`);
               tile.setAttribute("data-ut-title", r.name || r.id);
               tile.setAttribute("data-ut-val", r.statusLabel || "");
               tile.setAttribute("data-ut-body", `${axisVal} · ${r.lineage || ""}`);
@@ -1216,9 +1192,9 @@
             const htr = document.createElement("tr");
             [
               ["name", "리소스"],
-              ["scope", "스코프"],
+              ["scope", "소속"],
               ["rg", "리소스 그룹"],
-              ["tags", "태그 · 토폴로지"],
+              ["tags", "태그 · 위치"],
               ["axis", LENS_NAMES[resState.lens] || "리소스 종합 상태"],
               ["status", "상태"],
             ].forEach(([key, h]) => {
@@ -1271,7 +1247,7 @@
               tdName.appendChild(btn);
 
               tr.appendChild(tdName);
-              tr.appendChild(createEl("td", "cell-mono", r.sub || "-"));
+              tr.appendChild(createEl("td", "ov-num-cell", r.sub || "-"));
               const rgLocText = r.rg
                 ? (r.location && r.location !== "global" ? `${r.rg} · ${r.location}` : r.rg)
                 : (r.location || "-");
@@ -1448,8 +1424,8 @@
       }
 
       const RES_VIEW_LABELS = {
-        cluster: "구독별 맵",
-        hex: "육각 밀집 맵",
+        cluster: "그룹별 맵",
+        hex: "육각 타일 맵",
         list: "목록",
       };
       let resViewSwitchSeq = 0;
@@ -1461,7 +1437,7 @@
           wb.setAttribute("data-view-seq", String(resViewSwitchSeq));
         }
         const vBadge = document.getElementById("ovResViewBadge");
-        const vLabel = RES_VIEW_LABELS[resState.view] || "구독별 맵";
+        const vLabel = RES_VIEW_LABELS[resState.view] || "그룹별 맵";
         const items = activeResourceList();
         const totalTxt = isLiveModeActive()
           ? (liveResState.active ? (liveResState.filteredCount || liveResState.totalCount).toLocaleString() : "-")

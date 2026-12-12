@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) async fn api_governance_rule_detail(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -172,21 +171,21 @@ pub(super) async fn api_governance_exemptions_create(
             );
         }
     };
-    let core_sync_status = match sync_exemption_to_core_gateway(&state, &headers, sync_payload).await
-    {
-        Ok(st) => st,
-        Err((status, err_val)) => {
-            return json_no_store_status(
-                status,
-                json!({
-                    "domain": "governance",
-                    "endpoint": "/api/v4/governance/exemptions",
-                    "core_sync_status": "upstream_rejected",
-                    "error": err_val
-                }),
-            );
-        }
-    };
+    let core_sync_status =
+        match sync_exemption_to_core_gateway(&state, &headers, sync_payload).await {
+            Ok(st) => st,
+            Err((status, err_val)) => {
+                return json_no_store_status(
+                    status,
+                    json!({
+                        "domain": "governance",
+                        "endpoint": "/api/v4/governance/exemptions",
+                        "core_sync_status": "upstream_rejected",
+                        "error": err_val
+                    }),
+                );
+            }
+        };
     let idem = mutation_idempotency_key(&headers, &format!("gov-ex-{}", req.exemption_id.trim()));
     match gov_repo::create_governance_exemption(&state.db, &req, &actor, &idem).await {
         Ok(val) => json_no_store_status(
@@ -540,8 +539,7 @@ pub(super) async fn api_governance_rule_activation_toggle(
     }
 
     if outcome.reachable && matches!(outcome.status, 400 | 401 | 403 | 409) {
-        let mapped_status =
-            StatusCode::from_u16(outcome.status).unwrap_or(StatusCode::CONFLICT);
+        let mapped_status = StatusCode::from_u16(outcome.status).unwrap_or(StatusCode::CONFLICT);
         let fallback_reason = reason_for_outcome(&outcome);
         let upstream_status = outcome.status;
         return json_no_store_status(
@@ -893,7 +891,11 @@ pub(super) async fn api_governance_ontology_graph(
     if state.db.is_configured() {
         let db_payload = gov_repo::fetch_ontology_graph(&state.db).await;
         if is_repo_measured(&db_payload) {
-            return postgres_measured_envelope("/api/v4/governance/ontology/graph", db_payload, contract);
+            return postgres_measured_envelope(
+                "/api/v4/governance/ontology/graph",
+                db_payload,
+                contract,
+            );
         }
     }
     not_measured_response(&state, "/ontology/graph", &outcome, contract)
@@ -913,32 +915,81 @@ pub(super) async fn api_governance_ontology_instances(
             json!({ "domain": "governance", "error": governance_error_payload("invalid_query", msg) }),
         );
     }
-    let allowed = ["search", "resource_type", "cursor", "limit", "subscription", "offset", "rg", "env", "tag"];
+    let allowed = [
+        "search",
+        "resource_type",
+        "cursor",
+        "limit",
+        "subscription",
+        "offset",
+        "rg",
+        "env",
+        "tag",
+    ];
     let primary = build_upstream_path("/ontology/instances", query.as_deref(), &allowed);
     let fallback = build_upstream_path("/ontology/instances/states", query.as_deref(), &allowed);
     let params = parse_query_params(query.as_deref());
+    let sub_param = params
+        .get("subscription")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"));
     let has_structured_or_tag_query = ["rg", "env", "tag"].iter().any(|k| params.contains_key(*k))
-        || params.get("search").is_some_and(|s| s.split_whitespace().any(|t| crate::repos::overview::parse_structured_search_token(t).is_some()));
-    let has_filter = params.contains_key("search") || params.contains_key("resource_type") || has_structured_or_tag_query;
+        || sub_param.is_some()
+        || params.get("search").is_some_and(|s| {
+            s.split_whitespace()
+                .any(|t| crate::repos::overview::parse_structured_search_token(t).is_some())
+        });
+    let has_filter = params.contains_key("search")
+        || params.contains_key("resource_type")
+        || has_structured_or_tag_query;
     let contract = json!({ "panel": "ontology", "layout": "3-zone", "state_axes": ["operational", "availability", "configuration"], "mutation_authority": false });
     if has_structured_or_tag_query && state.db.is_configured() {
-        let merged = [params.get("rg").map(|v| format!("rg:{v}")), params.get("env").map(|v| format!("env:{v}")), params.get("tag").map(|v| format!("tag:{v}")), params.get("search").cloned()].into_iter().flatten().collect::<Vec<_>>().join(" ");
-        let db_payload = gov_repo::fetch_ontology_instances(&state.db, (!merged.is_empty()).then_some(merged.as_str()), params.get("resource_type").map(String::as_str), query_usize(&params, "limit"), query_usize(&params, "offset")).await;
-        if is_repo_measured(&db_payload) { return postgres_measured_envelope("/api/v4/governance/ontology/instances", db_payload, contract); }
+        let merged = [
+            sub_param.map(|v| format!("sub:{v}")),
+            params.get("rg").map(|v| format!("rg:{v}")),
+            params.get("env").map(|v| format!("env:{v}")),
+            params.get("tag").map(|v| format!("tag:{v}")),
+            params.get("search").cloned(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ");
+        let db_payload = gov_repo::fetch_ontology_instances(
+            &state.db,
+            (!merged.is_empty()).then_some(merged.as_str()),
+            params.get("resource_type").map(String::as_str),
+            query_usize(&params, "limit"),
+            query_usize(&params, "offset"),
+        )
+        .await;
+        if is_repo_measured(&db_payload) {
+            return postgres_measured_envelope(
+                "/api/v4/governance/ontology/instances",
+                db_payload,
+                contract,
+            );
+        }
     }
     let auth = extract_auth(&headers);
     let primary_out = state.upstream.get_json(&primary, auth).await;
     if primary_out.reachable && primary_out.status == 200 {
         if let Some(mut payload) = primary_out.payload.clone() {
-            if !state.db.is_configured() || ontology_instances_payload_has_data(&payload, has_filter) {
+            if !state.db.is_configured()
+                || ontology_instances_payload_has_data(&payload, has_filter)
+            {
                 if state.db.is_configured()
-                    && (payload.get("link_count").is_none() || payload.get("object_type_count").is_none())
+                    && (payload.get("link_count").is_none()
+                        || payload.get("object_type_count").is_none())
                 {
                     let db_states = gov_repo::fetch_ontology_instances_states(&state.db).await;
                     if is_repo_measured(&db_states) {
                         if let Some(map) = payload.as_object_mut() {
                             if !map.contains_key("link_count") {
-                                if let Some(v) = db_states.get("total_links").or_else(|| db_states.get("link_count")) {
+                                if let Some(v) = db_states
+                                    .get("total_links")
+                                    .or_else(|| db_states.get("link_count"))
+                                {
                                     map.insert("link_count".to_string(), v.clone());
                                 }
                             }
@@ -957,7 +1008,9 @@ pub(super) async fn api_governance_ontology_instances(
     let fallback_out = state.upstream.get_json(&fallback, auth).await;
     if fallback_out.reachable && fallback_out.status == 200 {
         if let Some(payload) = fallback_out.payload {
-            if !state.db.is_configured() || ontology_instances_payload_has_data(&payload, has_filter) {
+            if !state.db.is_configured()
+                || ontology_instances_payload_has_data(&payload, has_filter)
+            {
                 return measured_envelope(&fallback, payload, contract);
             }
         }
@@ -967,7 +1020,8 @@ pub(super) async fn api_governance_ontology_instances(
         let rtype = params.get("resource_type").map(String::as_str);
         let lim = query_usize(&params, "limit");
         let off = query_usize(&params, "offset");
-        let db_payload = gov_repo::fetch_ontology_instances(&state.db, search, rtype, lim, off).await;
+        let db_payload =
+            gov_repo::fetch_ontology_instances(&state.db, search, rtype, lim, off).await;
         if is_repo_measured(&db_payload) {
             return postgres_measured_envelope(
                 "/api/v4/governance/ontology/instances",
@@ -990,7 +1044,10 @@ pub(super) async fn api_governance_ontology_instances_states(
         "meaning_validation_only": true
     });
     let auth = extract_auth(&headers);
-    let outcome = state.upstream.get_json("/ontology/instances/states", auth).await;
+    let outcome = state
+        .upstream
+        .get_json("/ontology/instances/states", auth)
+        .await;
     if outcome.reachable && outcome.status == 200 {
         if let Some(ref payload) = outcome.payload {
             if !state.db.is_configured() || ontology_states_payload_has_data(payload) {
@@ -1059,7 +1116,9 @@ pub(super) async fn api_governance_ontology_instances_explore(
                         .or(root_from_payload.as_deref());
                     let depth = query_usize(&params, "depth");
                     let lim = query_usize(&params, "limit");
-                    let db_payload = gov_repo::fetch_ontology_instances_explore(&state.db, root, depth, lim).await;
+                    let db_payload =
+                        gov_repo::fetch_ontology_instances_explore(&state.db, root, depth, lim)
+                            .await;
                     enrich_gov_payload_with_db(&mut payload, &db_payload);
                     enrich_ontology_explore_nodes_from_db(&mut payload, &db_payload);
                 }
@@ -1079,7 +1138,8 @@ pub(super) async fn api_governance_ontology_instances_explore(
         let root = params.get("root").map(String::as_str);
         let depth = query_usize(&params, "depth");
         let lim = query_usize(&params, "limit");
-        let db_payload = gov_repo::fetch_ontology_instances_explore(&state.db, root, depth, lim).await;
+        let db_payload =
+            gov_repo::fetch_ontology_instances_explore(&state.db, root, depth, lim).await;
         if is_repo_measured(&db_payload) {
             return postgres_measured_envelope(
                 "/api/v4/governance/ontology/instances/explore",
@@ -1105,9 +1165,19 @@ pub(super) async fn api_governance_ontology_lineage(
             json!({ "domain": "governance", "error": governance_error_payload("invalid_query", msg) }),
         );
     }
-    let allowed = ["resource_id", "resource_type", "search", "limit", "include_audit"];
+    let allowed = [
+        "resource_id",
+        "resource_type",
+        "search",
+        "limit",
+        "include_audit",
+    ];
     let primary = build_upstream_path("/ontology/instances/lineage", query.as_deref(), &allowed);
-    let fallback = build_upstream_path("/ontology/instances", query.as_deref(), &["search", "limit"]);
+    let fallback = build_upstream_path(
+        "/ontology/instances",
+        query.as_deref(),
+        &["search", "limit"],
+    );
     let params = parse_query_params(query.as_deref());
     let contract = json!({
         "panel": "ontology",
@@ -1154,7 +1224,15 @@ pub(super) async fn api_governance_architecture(
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Response {
-    let allowed = ["scope", "subscription", "vnet", "subnet", "layer", "item", "focus"];
+    let allowed = [
+        "scope",
+        "subscription",
+        "vnet",
+        "subnet",
+        "layer",
+        "item",
+        "focus",
+    ];
     let primary = build_upstream_path("/inventory/graph", query.as_deref(), &allowed);
     let fallback = build_upstream_path("/ontology/instances", query.as_deref(), &allowed);
     let params = parse_query_params(query.as_deref());
@@ -1240,7 +1318,11 @@ pub(super) async fn api_governance_promotion_gates(
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Response {
-    let path = build_upstream_path("/promotion-gates", query.as_deref(), &["state", "action_type"]);
+    let path = build_upstream_path(
+        "/promotion-gates",
+        query.as_deref(),
+        &["state", "action_type"],
+    );
     let params = parse_query_params(query.as_deref());
     let db = state.db.clone();
     proxy_governance_get_or_db(
@@ -1290,8 +1372,12 @@ pub(super) fn merge_local_workflow_drafts_into_response(
     if drafts.is_empty() {
         return;
     }
-    let mode_low = mode_filter.map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty());
-    let tmpl_low = template_filter.map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty());
+    let mode_low = mode_filter
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+    let tmpl_low = template_filter
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
     let mut existing_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     let list_key = if payload.get("workflows").and_then(Value::as_array).is_some() {
         "workflows"
@@ -1306,18 +1392,34 @@ pub(super) fn merge_local_workflow_drafts_into_response(
         .cloned()
         .unwrap_or_default();
     for item in &merged {
-        if let Some(id) = item.get("definition_id").or_else(|| item.get("draft_id")).and_then(Value::as_str) {
+        if let Some(id) = item
+            .get("definition_id")
+            .or_else(|| item.get("draft_id"))
+            .and_then(Value::as_str)
+        {
             existing_ids.insert(id.to_string());
         }
     }
     let mut added = 0usize;
     for draft in drafts.values() {
-        let did = draft.get("definition_id").or_else(|| draft.get("draft_id")).and_then(Value::as_str).unwrap_or("");
+        let did = draft
+            .get("definition_id")
+            .or_else(|| draft.get("draft_id"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
         if did.is_empty() || existing_ids.contains(did) {
             continue;
         }
-        let lc = draft.get("lifecycle").and_then(Value::as_str).unwrap_or("shadow").to_ascii_lowercase();
-        let nm = draft.get("workflow_name").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+        let lc = draft
+            .get("lifecycle")
+            .and_then(Value::as_str)
+            .unwrap_or("shadow")
+            .to_ascii_lowercase();
+        let nm = draft
+            .get("workflow_name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
         if let Some(ref mf) = mode_low {
             if lc != *mf {
                 continue;
@@ -1372,12 +1474,18 @@ pub(super) async fn api_governance_workflows(
     let mode_owned = params.get("mode").cloned();
     let tmpl_owned = params.get("template").cloned();
     if state.db.is_configured() {
-        let data = gov_repo::fetch_workflows(&state.db, mode_owned.as_deref(), tmpl_owned.as_deref()).await;
+        let data =
+            gov_repo::fetch_workflows(&state.db, mode_owned.as_deref(), tmpl_owned.as_deref())
+                .await;
         if is_repo_measured(&data) {
             return postgres_measured_envelope("/api/v4/governance/workflows", data, contract);
         }
     }
-    let path = build_upstream_path("/views/workflow-apps", query.as_deref(), &["mode", "template"]);
+    let path = build_upstream_path(
+        "/views/workflow-apps",
+        query.as_deref(),
+        &["mode", "template"],
+    );
     let auth = extract_auth(&headers);
     let up_out = state.upstream.get_json(&path, auth).await;
     if up_out.reachable && up_out.status == 200 {
@@ -1395,7 +1503,9 @@ pub(super) async fn api_governance_workflows(
         }
     }
     if state.db.is_configured() {
-        let data = gov_repo::fetch_workflows(&state.db, mode_owned.as_deref(), tmpl_owned.as_deref()).await;
+        let data =
+            gov_repo::fetch_workflows(&state.db, mode_owned.as_deref(), tmpl_owned.as_deref())
+                .await;
         if is_repo_measured(&data) {
             return postgres_measured_envelope("/api/v4/governance/workflows", data, contract);
         }
@@ -1539,7 +1649,14 @@ pub(super) async fn api_governance_knowledge_provider(
     }
     let endpoint = format!("/api/v4/governance/knowledge/{norm}");
     let filter_str = format!("provider={norm}");
-    handle_governance_knowledge(&state, &headers, &endpoint, &filter_str, Some(norm.as_str())).await
+    handle_governance_knowledge(
+        &state,
+        &headers,
+        &endpoint,
+        &filter_str,
+        Some(norm.as_str()),
+    )
+    .await
 }
 
 pub(super) async fn handle_governance_knowledge(
@@ -1590,11 +1707,30 @@ pub(super) async fn handle_governance_knowledge(
         "partial"
     };
 
+    let github_connected = github_data.as_ref().is_some_and(|g| {
+        let explicit_conn = g.get("connected").and_then(Value::as_bool);
+        let src_cnt = g
+            .get("source_count")
+            .or_else(|| g.get("count"))
+            .or_else(|| g.get("total"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let arr_len = g
+            .get("sources")
+            .or_else(|| g.get("items"))
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        match explicit_conn {
+            Some(true) => true,
+            Some(false) => src_cnt > 0 || arr_len > 0,
+            None => src_cnt > 0 || arr_len > 0,
+        }
+    });
     let mut data_val = json!({
         "cloud_knowledge": cloud_data,
         "github_sources": github_data,
         "provider_states": {
-            "github": if github_data.is_some() { "measured" } else { "not-measured" },
+            "github": if github_connected { "measured" } else { "not-connected" },
             "gitlab": "not-connected",
             "azure_devops": "not-connected"
         }

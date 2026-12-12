@@ -161,7 +161,13 @@
         { id: "conversation-assurance", label: "대화 품질 점검", sub: true },
         { id: "context-selection-comparisons", label: "참조 정보 비교", sub: true },
         { id: "agent-gateway", label: "MCP · A2A 에이전트 연동", sub: true },
-        { id: "threat-map", label: "실시간 해킹 탐지", sub: true }
+        { id: "threat-map", label: "실시간 해킹 탐지", sub: true },
+        { id: "components-overview", label: "컴포넌트 카탈로그" },
+        { id: "components-drawer", label: "우측 사이드바 (1:1)", sub: true },
+        { id: "components-actions", label: "버튼 · 액션 예고", sub: true },
+        { id: "components-data", label: "카드 · 테이블", sub: true },
+        { id: "components-chat", label: "채팅 · 코드블록", sub: true },
+        { id: "components-visuals", label: "모니터링 · 시각화", sub: true }
       ]
     }
   ];
@@ -191,7 +197,13 @@
     "conversation-assurance",
     "context-selection-comparisons",
     "agent-gateway",
-    "threat-map"
+    "threat-map",
+    "components-overview",
+    "components-drawer",
+    "components-actions",
+    "components-data",
+    "components-chat",
+    "components-visuals"
   ]);
 
   const IS_STATIC_MOCK = /\.html$/i.test(location.pathname || "");
@@ -477,7 +489,7 @@
         });
         const pathChanged = targetPath !== location.pathname;
         if (!changed && !pathChanged) return;
-        const qs = sp.toString();
+        const qs = sp.toString().replace(/(^|&)(item=)([^&]*)/gi, (_m, sep, key, val) => `${sep}${key}${val.replace(/%2f/gi, "/")}`);
         const safeHash = (location.hash && !/^#tab=/i.test(location.hash)) ? location.hash : "";
         const nextUrl = `${qs ? `${targetPath}?${qs}` : targetPath}${safeHash}`;
         const usePush = Boolean(opts && opts.push);
@@ -628,7 +640,8 @@
           SELECTION_COMPAT_KEYS.forEach((k) => url.searchParams.delete(k));
         }
       }
-      const next = `${url.pathname}${url.search}${url.hash}`;
+      const cleanSearch = url.search.replace(/([?&]item=)([^&]*)/gi, (_m, p, v) => `${p}${v.replace(/%2f/gi, "/")}`);
+      const next = `${url.pathname}${cleanSearch}${url.hash}`;
       const changed = next !== `${location.pathname}${location.search}${location.hash}`;
       didChange = changed;
       if (changed) {
@@ -661,7 +674,7 @@
         if (v != null && v !== "") params.set(k, String(v));
       });
     }
-    const qs = params.toString();
+    const qs = params.toString().replace(/(^|&)(item=)([^&]*)/gi, (_m, sep, key, val) => `${sep}${key}${val.replace(/%2f/gi, "/")}`);
     return qs ? `${base}?${qs}` : base;
   }
 

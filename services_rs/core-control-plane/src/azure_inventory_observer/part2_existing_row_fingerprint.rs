@@ -72,7 +72,9 @@ impl AzureInventoryObserverState {
 
         let mut any_sub_succeeded = false;
         let mut last_rg_err: Option<String> = None;
+        let mut failed_subscriptions: Vec<String> = Vec::new();
         for sub_id in &subscriptions {
+            let mut sub_failed = false;
             let rg_url = format!(
                 "{arm_base}/subscriptions/{sub_id}/resourcegroups?api-version=2021-04-01"
             );
@@ -84,6 +86,7 @@ impl AzureInventoryObserverState {
                 }
                 Err(err) => {
                     rgs_complete = false;
+                    sub_failed = true;
                     last_rg_err = Some(err);
                 }
             }
@@ -98,8 +101,20 @@ impl AzureInventoryObserverState {
                 }
                 Err(_) => {
                     res_complete = false;
+                    sub_failed = true;
                 }
             }
+            if sub_failed {
+                failed_subscriptions.push(scope_prefix_for_subscription(sub_id));
+            }
+        }
+        if !failed_subscriptions.is_empty() && any_sub_succeeded {
+            eprintln!(
+                "[azure-inventory-observer] arm-fast partial failure on {}/{} subscriptions: {:?}",
+                failed_subscriptions.len(),
+                subscriptions.len(),
+                failed_subscriptions
+            );
         }
         if !any_sub_succeeded {
             if let Some(err) = last_rg_err {
@@ -500,6 +515,49 @@ pub(super) async fn persist_observed_rows(
                     &now_iso,
                     &run_rev,
                 ));
+                if matches!(
+                    rec.neutral_type.as_str(),
+                    "compute.vm" | "compute.vm-scale-set" | "postgresql-server" | "kubernetes-cluster"
+                    | "app-service" | "database.sql" | "network.application-gateway"
+                ) {
+                    let st_low = rec
+                        .envelope_json
+                        .pointer("/properties/state")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_ascii_lowercase();
+                    if matches!(st_low.as_str(), "failed" | "degraded" | "unhealthy" | "stopped" | "error") {
+                        let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
+                            Some(&mut client),
+                            crate::operational_alert_dispatcher::OperationalAlertEvent {
+                                source: String::from("azure_inventory_observer"),
+                                alert_kind: String::from("resource_state_degraded"),
+                                severity: if st_low == "failed" || st_low == "unhealthy" {
+                                    crate::operational_alert_dispatcher::AlertSeverity::High
+                                } else {
+                                    crate::operational_alert_dispatcher::AlertSeverity::Medium
+                                },
+                                subscription_id: rec.scope_prefix.clone(),
+                                resource_id: rec.neutral_id.clone(),
+                                title: format!("Resource {} entered '{}' state", rec.neutral_type, st_low),
+                                summary: format!("30s inventory sync observed {} in state '{}'", rec.neutral_id, st_low),
+                                recommended_guard: Some(String::from("azure_health_probe_and_availability_alert")),
+                                evidence_digest: format!("inv-state:{}:{}", &sha256_hex(rec.neutral_id.as_bytes())[..12], st_low),
+                                observed_at: now_iso.clone(),
+                            },
+                        )
+                        .await;
+                    } else if matches!(st_low.as_str(), "running" | "succeeded" | "available" | "online") {
+                        let _ = crate::operational_alert_dispatcher::resolve_operational_alert(
+                            Some(&mut client),
+                            "azure_inventory_observer",
+                            "resource_state_degraded",
+                            &rec.neutral_id,
+                        )
+                        .await;
+                    }
+                }
             }
 
             // Cold-start safe catalog metadata: fall back to resource metadata or NULL pair
@@ -905,18 +963,21 @@ pub(super) async fn persist_observed_rows(
                 let chg_id_lit = pg_quote_literal(&chg_id);
                 let chg_props_lit = pg_quote_literal(&chg_props.to_string());
                 let rid_lit = pg_quote_literal(rid);
-                let ins_chg = format!(
+                // HOLE-1 guard: insert Change + change_targets_resource ONLY when target resource exists
+                // in ontology_resource so tombstoned/deleted resources never create dangling links.
+                let ins_chg_and_lnk = format!(
                     "INSERT INTO ontology_resource (id, object_type, properties, created_at, updated_at) \
-                     VALUES ({chg_id_lit}, 'Change', {chg_props_lit}::jsonb, NOW(), NOW()) \
-                     ON CONFLICT (id) DO NOTHING"
+                     SELECT {chg_id_lit}, 'Change', {chg_props_lit}::jsonb, NOW(), NOW() \
+                     WHERE EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = {rid_lit}) \
+                     ON CONFLICT (id) DO NOTHING; \
+                     INSERT INTO ontology_link (link_type, from_id, to_id, properties) \
+                     SELECT 'change_targets_resource', {chg_id_lit}, r.id, '{{}}'::jsonb \
+                     FROM ontology_resource r \
+                     WHERE r.id = {rid_lit} \
+                       AND EXISTS (SELECT 1 FROM ontology_resource c WHERE c.id = {chg_id_lit}) \
+                     ON CONFLICT (from_id, link_type, to_id) DO NOTHING;"
                 );
-                let ins_lnk = format!(
-                    "INSERT INTO ontology_link (link_type, from_id, to_id, properties) \
-                     VALUES ('change_targets_resource', {chg_id_lit}, {rid_lit}, '{{}}'::jsonb) \
-                     ON CONFLICT (from_id, link_type, to_id) DO NOTHING"
-                );
-                let _ = chg_client.simple_query(&ins_chg).await;
-                let _ = chg_client.simple_query(&ins_lnk).await;
+                let _ = chg_client.simple_query(&ins_chg_and_lnk).await;
             }
             let _ = chg_client.terminate().await;
         }

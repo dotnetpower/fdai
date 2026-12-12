@@ -1,0 +1,83 @@
+          <section class="panel-view" data-panel-id="components-overview" data-panel-title="컴포넌트 카탈로그" data-panel-subtitle="Calm Slate 디자인 시스템 · 구조별 하위 페이지 및 1:1 실측 UI 표본" hidden>
+            <nav class="comp-subnav" aria-label="컴포넌트 하위 페이지">
+              <a class="comp-subnav-link is-active" href="/labs/components-overview" data-action-surface="navigate">개요 · 토큰</a>
+              <a class="comp-subnav-link" href="/labs/components-drawer" data-action-surface="navigate">우측 사이드바 (1:1)</a>
+              <a class="comp-subnav-link" href="/labs/components-actions" data-action-surface="navigate">버튼 · 액션 예고</a>
+              <a class="comp-subnav-link" href="/labs/components-data" data-action-surface="navigate">카드 · 테이블</a>
+              <a class="comp-subnav-link" href="/labs/components-chat" data-action-surface="navigate">채팅 · 코드블록</a>
+              <a class="comp-subnav-link" href="/labs/components-visuals" data-action-surface="navigate">모니터링 · 시각화</a>
+            </nav>
+
+            <article class="cs-card" style="padding:18px 20px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                <div>
+                  <h3 style="margin:0;font-size:15px;font-weight:650;">구조별 컴포넌트 하위 페이지</h3>
+                  <p class="cell-muted" style="margin:4px 0 0;font-size:12.5px;">각 컴포넌트 영역을 독립된 템플릿 파일과 라우트로 분리해 화면 크기·툴팁·버튼 동작을 실측 검증할 수 있습니다.</p>
+                </div>
+                <div class="toolbar-inline">
+                  <a class="cs-btn cs-btn-sm" href="/components" data-action-surface="navigate">전체 카탈로그 (v1)</a>
+                  <a class="cs-btn cs-btn-sm" href="/components-v2" data-action-surface="navigate">스튜디오 (v2)</a>
+                </div>
+              </div>
+
+              <div class="comp-hub-grid">
+                <a class="comp-hub-card" href="/labs/components-drawer" data-action-surface="navigate">
+                  <div class="comp-hub-card-top">
+                    <span class="comp-hub-card-title">우측 사이드바 (1:1)</span>
+                    <span class="cs-badge tone-live"><span class="cs-dot"></span>최신 표준</span>
+                  </div>
+                  <p class="comp-hub-card-desc">Editorial 0-Nesting 플랫 리스트, 3열 KPI 스트립, 실제 너비(420~520px), 모든 툴팁과 버튼, 4종 대시보드 드로어 변형을 그대로 검증합니다.</p>
+                  <div class="comp-hub-card-meta"><span>labs/panels/components-drawer.html</span><span>→</span></div>
+                </a>
+
+                <a class="comp-hub-card" href="/labs/components-actions" data-action-surface="navigate">
+                  <div class="comp-hub-card-top">
+                    <span class="comp-hub-card-title">버튼 · 액션 예고 (8종)</span>
+                    <span class="cs-badge tone-neutral"><span class="cs-dot"></span>Affordance A</span>
+                  </div>
+                  <p class="comp-hub-card-desc">모달 팝업, 화면 이동, 필터 전환, 드로어 열기, 다운로드, 위험 실행 등 8종 버튼 동작 예고 패턴과 툴팁 표본입니다.</p>
+                  <div class="comp-hub-card-meta"><span>labs/panels/components-actions.html</span><span>→</span></div>
+                </a>
+
+                <a class="comp-hub-card" href="/labs/components-data" data-action-surface="navigate">
+                  <div class="comp-hub-card-top">
+                    <span class="comp-hub-card-title">카드 · KPI · 테이블</span>
+                    <span class="cs-badge tone-neutral"><span class="cs-dot"></span>Data UI</span>
+                  </div>
+                  <p class="comp-hub-card-desc">Calm Slate KPI 카드, 상태 배지, 워크벤치 카드, 정렬·필터 가능한 데이터 테이블 변형을 확인합니다.</p>
+                  <div class="comp-hub-card-meta"><span>labs/panels/components-data.html</span><span>→</span></div>
+                </a>
+
+                <a class="comp-hub-card" href="/labs/components-chat" data-action-surface="navigate">
+                  <div class="comp-hub-card-top">
+                    <span class="comp-hub-card-title">채팅 · 코드블록 · 자동완성</span>
+                    <span class="cs-badge tone-neutral"><span class="cs-dot"></span>Command Deck</span>
+                  </div>
+                  <p class="comp-hub-card-desc">사용자 질문 중립 배경 / 에이전트 투명 응답, 콘솔 이동 버튼(.chat-route-btn), 코드 하이라이터(FdaiCodeBlock) 표본입니다.</p>
+                  <div class="comp-hub-card-meta"><span>labs/panels/components-chat.html</span><span>→</span></div>
+                </a>
+
+                <a class="comp-hub-card" href="/labs/components-visuals" data-action-surface="navigate">
+                  <div class="comp-hub-card-top">
+                    <span class="comp-hub-card-title">모니터링 · 런타임 공용</span>
+                    <span class="cs-badge tone-neutral"><span class="cs-dot"></span>Telemetry</span>
+                  </div>
+                  <p class="comp-hub-card-desc">실시간 모니터링 밀도 바, 에이전트 판테온 배지, 스켈레톤 및 빈 상태(미측정 0 대체 금지) 표본입니다.</p>
+                  <div class="comp-hub-card-meta"><span>labs/panels/components-visuals.html</span><span>→</span></div>
+                </a>
+              </div>
+            </article>
+
+            <article class="cs-card" style="padding:18px 20px;margin-top:14px;">
+              <h3 style="margin:0;font-size:15px;font-weight:650;">핵심 디자인 토큰 · 타이포그래피 불변식</h3>
+              <p class="cell-muted" style="margin:4px 0 0;font-size:12.5px;">좌측·상단 컬러 액센트 보더 금지 · 점선(dashed) 금지 · 최소 12px · 숫자/한글 카운트는 Sans + tabular-nums 사용(모노스페이스는 코드·ID 한정).</p>
+              <div class="comp-token-grid">
+                <div class="comp-token-item"><span class="comp-token-swatch" style="background:var(--cs-surface);"></span><div class="comp-token-copy"><span class="comp-token-name">Surface</span><span class="comp-token-var">--cs-surface</span></div></div>
+                <div class="comp-token-item"><span class="comp-token-swatch" style="background:var(--cs-shade);"></span><div class="comp-token-copy"><span class="comp-token-name">Shade / Hover</span><span class="comp-token-var">--cs-shade</span></div></div>
+                <div class="comp-token-item"><span class="comp-token-swatch" style="background:var(--sig-live);"></span><div class="comp-token-copy"><span class="comp-token-name">정상 · Live</span><span class="comp-token-var">--sig-live</span></div></div>
+                <div class="comp-token-item"><span class="comp-token-swatch" style="background:var(--sig-sre);"></span><div class="comp-token-copy"><span class="comp-token-name">주의 · SRE</span><span class="comp-token-var">--sig-sre</span></div></div>
+                <div class="comp-token-item"><span class="comp-token-swatch" style="background:var(--sig-sec);"></span><div class="comp-token-copy"><span class="comp-token-name">실패 · 보안</span><span class="comp-token-var">--sig-sec</span></div></div>
+                <div class="comp-token-item"><span class="comp-token-swatch" style="background:var(--sig-human);"></span><div class="comp-token-copy"><span class="comp-token-name">사람 확인</span><span class="comp-token-var">--sig-human</span></div></div>
+              </div>
+            </article>
+          </section>

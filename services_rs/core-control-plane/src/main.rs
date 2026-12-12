@@ -163,6 +163,31 @@ async fn main() {
             }
         });
     }
+    // Mechanical relay: bridge Azure Log Observer error-burst resources into Huginn ingress.
+    {
+        let mut log_rx = log_observer_state.subscribe_anomalies();
+        let relay_tx = pantheon_state.relay_sender();
+        tokio::spawn(async move {
+            loop {
+                match log_rx.recv().await {
+                    Ok(rids) => {
+                        for rid in rids.into_iter().take(16) {
+                            let _ = relay_tx.try_send(
+                                fdai_core_control_plane::pantheon_control_loop::RelayChangeNotification {
+                                    resource_id: rid,
+                                    resource_type: String::from("observability.log-error-burst"),
+                                    change_kind: String::from("anomaly"),
+                                    source: String::from("fdai.delivery.azure_log_observer"),
+                                },
+                            );
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+    }
     fdai_core_control_plane::telemetry_series_collector::spawn_background_compaction_loop();
     fdai_core_control_plane::llm_budget_lease::shared_llm_guardrail_state()
         .spawn_background_watchdog_and_sync();

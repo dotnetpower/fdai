@@ -116,7 +116,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/v4/changes/requests", get(api_changes_requests))
         .route("/api/v4/changes/calendar", get(api_changes_calendar))
         .route("/api/v4/changes/policies", get(api_changes_policies))
-        .route("/api/v4/changes/unauthorized", get(api_changes_unauthorized))
+        .route(
+            "/api/v4/changes/unauthorized",
+            get(api_changes_unauthorized),
+        )
         .route("/api/v4/changes/evaluate", post(api_changes_evaluate))
 }
 
@@ -227,9 +230,7 @@ mod tests {
                 let Ok(resp) = app.clone().oneshot(req).await;
                 assert_eq!(resp.status(), StatusCode::PERMANENT_REDIRECT);
                 assert_eq!(
-                    resp.headers()
-                        .get("location")
-                        .and_then(|v| v.to_str().ok()),
+                    resp.headers().get("location").and_then(|v| v.to_str().ok()),
                     Some(target)
                 );
             }
@@ -242,7 +243,8 @@ mod tests {
             let Ok(resp) = app.clone().oneshot(req).await;
             assert_eq!(resp.status(), StatusCode::OK);
             if let Ok(collected) = resp.into_body().collect().await {
-                if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&collected.to_bytes()) {
+                if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&collected.to_bytes())
+                {
                     assert_eq!(val["measurement_status"], "not_measured");
                 }
             }
@@ -295,7 +297,8 @@ mod tests {
             let Ok(resp) = app.oneshot(req).await;
             assert_eq!(resp.status(), StatusCode::OK);
             if let Ok(collected) = resp.into_body().collect().await {
-                if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&collected.to_bytes()) {
+                if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&collected.to_bytes())
+                {
                     assert_eq!(val["evaluation"]["admitted"], false);
                     assert_eq!(val["evaluation"]["outcome"], "hold");
                     assert_eq!(val["evaluation"]["fail_closed"], true);

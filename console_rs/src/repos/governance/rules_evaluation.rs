@@ -3,8 +3,8 @@
 #[allow(unused_imports)]
 use super::*;
 
-
-pub(super) static SUB_SHIELD_RULES_CACHE: OnceLock<Vec<SubscriptionShieldOperationalRule>> = OnceLock::new();
+pub(super) static SUB_SHIELD_RULES_CACHE: OnceLock<Vec<SubscriptionShieldOperationalRule>> =
+    OnceLock::new();
 
 pub fn load_subscription_security_operational_rules() -> &'static [SubscriptionShieldOperationalRule]
 {
@@ -91,22 +91,30 @@ pub(super) fn matches_sub_shield_filters(
     }
     if let Some(fw) = clean_opt(framework_filter) {
         let fwl = fw.to_ascii_lowercase();
-        let src_hay = format!("{} subscription-security.ironclad {}", r.source, r.family)
-            .to_ascii_lowercase();
+        let src_hay = format!(
+            "{} subscription-shield subscription-security.ironclad {}",
+            r.source, r.family
+        )
+        .to_ascii_lowercase();
         if !src_hay.contains(&fwl) {
             return false;
         }
     }
     if let Some(st) = clean_opt(activation_state) {
-        match st.to_ascii_lowercase().as_str() {
-            "disabled" => return false,
-            "locked_constitutional_floor" | "locked" => {
-                if !r.locked_mandatory {
+        for part in st.split('|') {
+            let token = part.trim().to_ascii_lowercase();
+            match token.as_str() {
+                "disabled" | "optional" | "mode:disabled" | "mode:shadow" | "mode:advise" => {
                     return false;
                 }
+                "locked_constitutional_floor" | "locked" => {
+                    if !r.locked_mandatory {
+                        return false;
+                    }
+                }
+                "mandatory" | "enabled" | "mode:enforce" | "all" | "" => {}
+                _ => {}
             }
-            "mandatory" | "enabled" => {}
-            _ => {}
         }
     }
     true
@@ -469,10 +477,7 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
         .iter()
         .filter(|r| r.severity.eq_ignore_ascii_case("high"))
         .count() as u64;
-    let sub_shield_locked = sub_shield_all
-        .iter()
-        .filter(|r| r.locked_mandatory)
-        .count() as u64;
+    let sub_shield_locked = sub_shield_all.iter().filter(|r| r.locked_mandatory).count() as u64;
     let sub_shield_matched: Vec<&SubscriptionShieldOperationalRule> = sub_shield_all
         .iter()
         .filter(|r| {
@@ -504,8 +509,7 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
             .is_some_and(|fw| fw.to_ascii_lowercase().contains("subscription-shield"))
             || clean_opt(activation_state)
                 .is_some_and(|st| st.eq_ignore_ascii_case("locked_constitutional_floor"))
-            || clean_opt(search)
-                .is_some_and(|q| q.to_ascii_lowercase().contains("sub-shield"));
+            || clean_opt(search).is_some_and(|q| q.to_ascii_lowercase().contains("sub-shield"));
         if explicit_shield_query {
             let paged_rules: Vec<Value> = sub_shield_matched
                 .iter()
@@ -582,9 +586,23 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
             _ => low,
         }
     });
-    let cat_low = clean_opt_bounded(category_filter).map(|c| c.to_lowercase());
+    let cat_low = clean_opt_bounded(category_filter).map(|c| {
+        let low = c.to_lowercase();
+        match low.as_str() {
+            "보안" => String::from("security"),
+            "규정 준수" | "규정준수" => String::from("compliance"),
+            "sre" | "복원력" | "신뢰성" => String::from("reliability"),
+            "변경안전" | "변경 안전" => String::from("config_drift"),
+            "비용" => String::from("cost"),
+            _ => low,
+        }
+    });
     let orig_exact = clean_opt_bounded(origin_filter);
-    let fw_low = clean_opt_bounded(framework_filter).map(|f| f.to_lowercase());
+    let fw_low = clean_opt_bounded(framework_filter).map(|f| {
+        f.to_lowercase()
+            .trim()
+            .replace([' ', '-'], "_")
+    });
     let act_state_low = clean_opt_bounded(activation_state).map(|s| s.to_ascii_lowercase());
 
     let matched_details: Vec<&CachedRuleDetail> = snap
@@ -612,13 +630,15 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
                 }
             }
             if let Some(ref fw) = fw_low {
-                if !entry.source_lower.contains(fw.as_str()) {
+                let norm_src = entry.source_lower.replace([' ', '-'], "_");
+                if !norm_src.contains(fw.as_str()) {
                     return false;
                 }
             }
             if let Some(ref st) = act_state_low {
                 let mandatory = is_mandatory_rule_severity(&entry.severity_lower);
-                let ov_enabled = overrides_map.get(&entry.rule_id)
+                let ov_enabled = overrides_map
+                    .get(&entry.rule_id)
                     .and_then(|o| o.get("enabled"))
                     .and_then(Value::as_bool);
                 let effective_enabled = if mandatory {
@@ -626,11 +646,27 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
                 } else {
                     ov_enabled.unwrap_or(entry.origin == "active")
                 };
-                match st.as_str() {
-                    "mandatory" if !mandatory => return false,
-                    "enabled" if !effective_enabled => return false,
-                    "disabled" if effective_enabled => return false,
-                    _ => {}
+                let effective_mode = if effective_enabled {
+                    if entry.origin == "active" || mandatory {
+                        "enforce"
+                    } else {
+                        "shadow"
+                    }
+                } else {
+                    "disabled"
+                };
+                for part in st.split('|') {
+                    match part.trim() {
+                        "mandatory" if !mandatory => return false,
+                        "optional" if mandatory => return false,
+                        "enabled" if !effective_enabled => return false,
+                        "disabled" if effective_enabled => return false,
+                        "mode:enforce" if effective_mode != "enforce" => return false,
+                        "mode:shadow" if effective_mode != "shadow" => return false,
+                        "mode:advise" if effective_mode != "advise" => return false,
+                        "mode:disabled" if effective_mode != "disabled" => return false,
+                        _ => {}
+                    }
                 }
             }
             true
@@ -704,7 +740,11 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
     let prefix_total = sub_shield_matched.len().saturating_add(cand_list.len());
     let db_offset = off.saturating_sub(prefix_total);
     let remaining_slots = lim.saturating_sub(rules.len());
-    for entry in matched_details.into_iter().skip(db_offset).take(remaining_slots) {
+    for entry in matched_details
+        .into_iter()
+        .skip(db_offset)
+        .take(remaining_slots)
+    {
         let rule_id = entry.rule_id.clone();
         if rule_id.is_empty() {
             continue;
@@ -801,9 +841,9 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
             .and_then(|o| o.get("reason"))
             .and_then(Value::as_str)
             .unwrap_or(if mandatory_active {
-                "Critical/High 심각도 필수 활성화 정책"
+                "긴급·높음 심각도 필수 활성화 정책"
             } else {
-                "PostgreSQL state_kv 프로젝션 동기화"
+                "운영 규칙 기준 동기화"
             });
 
         let summary_ko = if !description_ko.trim().is_empty() {
@@ -924,7 +964,13 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
         }
     }
 
-    let has_more = off.saturating_add(rules.len()) < (filtered_total.max(0) as usize);
+    let security_category_total = snap
+        .details
+        .iter()
+        .filter(|d| d.category_lower.contains("security"))
+        .count() as u64
+        + sub_shield_total;
+    let has_more = off.saturating_add(rules.len()) < (filtered_total as usize);
     let mut payload = json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
@@ -937,11 +983,15 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
         "has_more": has_more,
         "facets": {
             "by_origin": {
-                "active": enabled_total,
-                "collected": disabled_total,
+                "active": origin_active_raw,
+                "collected": origin_collected_raw,
+                "subscription_shield": sub_shield_total,
                 "candidate": candidate_matched_cnt,
                 "raw_active": origin_active_raw,
                 "raw_collected": origin_collected_raw
+            },
+            "by_category": {
+                "security": security_category_total
             },
             "by_severity": {
                 "critical": critical_count,
@@ -954,6 +1004,7 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
             "total": total_all,
             "mandatory_count": mandatory_total,
             "locked_mandatory_count": sub_shield_locked,
+            "subscription_shield_total": sub_shield_total,
             "subscription_shield_rule_count": sub_shield_total,
             "enabled_count": enabled_total,
             "disabled_count": disabled_total
@@ -1069,7 +1120,8 @@ pub async fn fetch_rule_detail_with_outcomes(
     }
 }
 
-pub(super) const RULE_VERIFY_REQUESTS_KV_KEY: &str = "operator-state:governance:rule-verify-requests";
+pub(super) const RULE_VERIFY_REQUESTS_KV_KEY: &str =
+    "operator-state:governance:rule-verify-requests";
 pub(super) const MAX_RULE_VERIFY_REQUESTS: usize = 128;
 
 pub(super) static RULE_VERIFY_WRITE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
@@ -1186,7 +1238,7 @@ pub async fn fetch_rules_findings_summary(db: &DbHandle) -> Value {
         count(*) FILTER (WHERE action_kind = 'control_loop.compliant'), \
         count(*) FILTER (WHERE action_kind = 'control_loop.abstain'), \
         count(*) FILTER (WHERE action_kind = 'measurement.control_loop.v1'), \
-        count(*) FILTER (WHERE action_kind = 'mimir.rule-source.observed') \
+        count(*) FILTER (WHERE action_kind IN ('mimir.rule-source.observed', 'control_loop.t0_evaluate')) \
         FROM audit_log";
     let (f_res, a_res, r_res, outcomes_map) = tokio::join!(
         db.query_single_readonly(finding_sql),
@@ -1202,26 +1254,10 @@ pub async fn fetch_rules_findings_summary(db: &DbHandle) -> Value {
         );
     };
     let finding_count = fq.rows.first().and_then(|r| cell_i64(r, 0)).unwrap_or(0);
-    let compliant = aq
-        .rows
-        .first()
-        .and_then(|r| cell_i64(r, 0))
-        .unwrap_or(0);
-    let abstain = aq
-        .rows
-        .first()
-        .and_then(|r| cell_i64(r, 1))
-        .unwrap_or(0);
-    let evaluated_events = aq
-        .rows
-        .first()
-        .and_then(|r| cell_i64(r, 2))
-        .unwrap_or(0);
-    let source_observed = aq
-        .rows
-        .first()
-        .and_then(|r| cell_i64(r, 3))
-        .unwrap_or(0);
+    let compliant = aq.rows.first().and_then(|r| cell_i64(r, 0)).unwrap_or(0);
+    let abstain = aq.rows.first().and_then(|r| cell_i64(r, 1)).unwrap_or(0);
+    let evaluated_events = aq.rows.first().and_then(|r| cell_i64(r, 2)).unwrap_or(0);
+    let source_observed = aq.rows.first().and_then(|r| cell_i64(r, 3)).unwrap_or(0);
     let sub_shield_total = load_subscription_security_operational_rules().len() as u64;
     let total_rules = rsnap.details_total + sub_shield_total;
     let mandatory_rules = rsnap.details_mandatory + sub_shield_total;

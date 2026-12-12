@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub async fn fetch_rca(
     db: &DbHandle,
     correlation_id: Option<&str>,
@@ -120,26 +119,27 @@ pub async fn fetch_rca(
         })
         .unwrap_or_default();
 
-    let recent_audits: Vec<(i64, String, String, String, String, String, String, String)> = audit_res
-        .ok()
-        .map(|qr| {
-            qr.rows
-                .iter()
-                .map(|r| {
-                    (
-                        cell_i64(r, 0).unwrap_or(0),
-                        cell_str(r, 1),
-                        cell_str(r, 2),
-                        cell_str(r, 3),
-                        cell_str(r, 4),
-                        cell_str(r, 5),
-                        cell_str(r, 6),
-                        cell_str(r, 7),
-                    )
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let recent_audits: Vec<(i64, String, String, String, String, String, String, String)> =
+        audit_res
+            .ok()
+            .map(|qr| {
+                qr.rows
+                    .iter()
+                    .map(|r| {
+                        (
+                            cell_i64(r, 0).unwrap_or(0),
+                            cell_str(r, 1),
+                            cell_str(r, 2),
+                            cell_str(r, 3),
+                            cell_str(r, 4),
+                            cell_str(r, 5),
+                            cell_str(r, 6),
+                            cell_str(r, 7),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
 
     let transitions: Vec<Value> = tr
         .rows
@@ -499,17 +499,36 @@ pub async fn fetch_rca(
         let mut hyp_counts: HashMap<(String, String), usize> = HashMap::new();
         for h in &hypotheses {
             let k = (
-                h.get("rule_id").and_then(Value::as_str).unwrap_or("").to_string(),
-                h.get("target_short").and_then(Value::as_str).unwrap_or("").to_string(),
+                h.get("rule_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                h.get("target_short")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
             );
             *hyp_counts.entry(k).or_insert(0) += 1;
         }
-        let mut seen_hyp_keys: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+        let mut seen_hyp_keys: std::collections::HashSet<(String, String)> =
+            std::collections::HashSet::new();
         for h in hypotheses.iter().take(15) {
-            let h_corr = h.get("correlation_id").and_then(Value::as_str).unwrap_or("").to_string();
+            let h_corr = h
+                .get("correlation_id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             let h_seq = h.get("seq").and_then(Value::as_i64).unwrap_or(0);
-            let h_rule = h.get("rule_id").and_then(Value::as_str).unwrap_or("").to_string();
-            let h_target = h.get("target_short").and_then(Value::as_str).unwrap_or("").to_string();
+            let h_rule = h
+                .get("rule_id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let h_target = h
+                .get("target_short")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             let cid = format!("HYP-{h_seq}");
             if !matches_rca_case_filter(&cid, &h_corr, case_filter, corr_filter) {
                 continue;
@@ -517,7 +536,10 @@ pub async fn fetch_rca(
             if !h_corr.is_empty() && seen_corrs.contains(&h_corr) {
                 continue;
             }
-            if corr_filter.is_none() && case_filter.is_none() && !seen_hyp_keys.insert((h_rule.clone(), h_target.clone())) {
+            if corr_filter.is_none()
+                && case_filter.is_none()
+                && !seen_hyp_keys.insert((h_rule.clone(), h_target.clone()))
+            {
                 continue;
             }
             let repeat_count = hyp_counts
@@ -529,11 +551,20 @@ pub async fn fetch_rca(
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
                 .map(ToString::to_string)
-                .unwrap_or_else(|| if h_rule.is_empty() { String::from("정책 위반 원인 가설") } else { humanize_rule_id_ko(&h_rule) });
+                .unwrap_or_else(|| {
+                    if h_rule.is_empty() {
+                        String::from("정책 위반 원인 가설")
+                    } else {
+                        humanize_rule_id_ko(&h_rule)
+                    }
+                });
             let cause_raw = h.get("rca_cause").and_then(Value::as_str).unwrap_or("");
             let cause_ko = humanize_reason_ko(cause_raw);
             let created_at = h.get("created_at").and_then(Value::as_str).unwrap_or("");
-            let h_icon = h.get("target_icon").and_then(Value::as_str).unwrap_or("/azure-icons/monitor.svg");
+            let h_icon = h
+                .get("target_icon")
+                .and_then(Value::as_str)
+                .unwrap_or("/azure-icons/monitor.svg");
             let hyp_matched_trans: Vec<Value> = transitions
                 .iter()
                 .filter(|t| {
@@ -692,8 +723,12 @@ pub async fn fetch_browser_evidence_filtered(
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
     {
         match f.to_ascii_lowercase().as_str() {
-            "present" => clauses.push(String::from("jsonb_array_length(prompt_injection_findings) > 0")),
-            "clear" => clauses.push(String::from("jsonb_array_length(prompt_injection_findings) = 0")),
+            "present" => clauses.push(String::from(
+                "jsonb_array_length(prompt_injection_findings) > 0",
+            )),
+            "clear" => clauses.push(String::from(
+                "jsonb_array_length(prompt_injection_findings) = 0",
+            )),
             _ => {}
         }
     }
@@ -995,7 +1030,11 @@ pub async fn fetch_reports(
         crate::repos::governance::fetch_rules_findings_summary(db),
     );
     let (Ok(rr), Ok(cr)) = (ret_res, cnt_res) else {
-        return db.not_measured("evidence", "/api/v4/evidence/reports", "postgres_unreachable");
+        return db.not_measured(
+            "evidence",
+            "/api/v4/evidence/reports",
+            "postgres_unreachable",
+        );
     };
 
     let (
@@ -1043,31 +1082,58 @@ pub async fn fetch_reports(
             cell_str(row, 19),
         )
     } else {
-        (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, String::new())
+        (
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            String::new(),
+        )
     };
 
     // Distinguish integrity check failure (None -> not-measured) from verified (0 gaps) or tampered (>0 gaps).
-    let (integrity_status, integrity_verified, integrity_gaps_val, checked_window, _latest_seq, integrity_summary_ko) =
-        match head_integrity {
-            Some((gaps, cw, lseq)) => {
-                let verified = gaps == 0;
-                let st = if verified { "verified" } else { "tampered" };
-                let scope_txt = if (cw as i64) < audit_total {
-                    format!("최근 {cw}건 부분 검사 · 결손 {gaps}건")
-                } else {
-                    format!("전체 {cw}건 검사 · 결손 {gaps}건")
-                };
-                (st, verified, json!(gaps), cw, lseq, scope_txt)
-            }
-            None => (
-                "not-measured",
-                false,
-                Value::Null,
-                0,
-                None,
-                String::from("미측정 (무결성 검사 미수행)"),
-            ),
-        };
+    let (
+        integrity_status,
+        integrity_verified,
+        integrity_gaps_val,
+        checked_window,
+        _latest_seq,
+        integrity_summary_ko,
+    ) = match head_integrity {
+        Some((gaps, cw, lseq)) => {
+            let verified = gaps == 0;
+            let st = if verified { "verified" } else { "tampered" };
+            let scope_txt = if (cw as i64) < audit_total {
+                format!("최근 {cw}건 부분 검사 · 결손 {gaps}건")
+            } else {
+                format!("전체 {cw}건 검사 · 결손 {gaps}건")
+            };
+            (st, verified, json!(gaps), cw, lseq, scope_txt)
+        }
+        None => (
+            "not-measured",
+            false,
+            Value::Null,
+            0,
+            None,
+            String::from("미측정 (무결성 검사 미수행)"),
+        ),
+    };
     let integrity_alert = integrity_status == "tampered";
 
     // Parse code security findings (critical/high vs other) honestly.
@@ -1106,7 +1172,9 @@ pub async fn fetch_reports(
             let act = cell_str(r, 1);
             let sev = cell_str(r, 2);
             let exp = cell_str(r, 4);
-            let entry = hil_groups.entry((rid, act, sev)).or_insert((0, String::new()));
+            let entry = hil_groups
+                .entry((rid, act, sev))
+                .or_insert((0, String::new()));
             entry.0 += 1;
             if entry.1.is_empty() && !exp.is_empty() {
                 entry.1 = exp;
@@ -1129,7 +1197,11 @@ pub async fn fetch_reports(
             humanize_remediation_action_ko(&act)
         };
         let sev_ko = humanize_severity_ko(&sev);
-        let sev_disp = if sev_ko.is_empty() { "미지정" } else { sev_ko };
+        let sev_disp = if sev_ko.is_empty() {
+            "미지정"
+        } else {
+            sev_ko
+        };
         let prio: u8 = match sev.trim().to_ascii_lowercase().as_str() {
             "critical" | "high" | "a4" | "a3" => 2,
             "medium" | "moderate" | "a2" => 4,
@@ -1197,7 +1269,7 @@ pub async fn fetch_reports(
                 "kind": "검토 권고",
                 "severity": "높음",
                 "tone": "sec",
-                "title": format!("코드 보안 중요·높음 취약점 {}건 우선 개선 계획 승인", fmt_ko_num(cs_crit_high)),
+                "title": format!("코드 보안 중요·높음 사전 점검 항목 {}건 우선 개선 계획 승인", fmt_ko_num(cs_crit_high)),
                 "reason": format!(
                     "최근 스캔 총 {}건 중 중요·높음 {}건 식별 (전체 저장소 기준)",
                     fmt_ko_num(cs_total),
@@ -1248,7 +1320,10 @@ pub async fn fetch_reports(
 
     // Deterministic, fact-only executive highlights (zero fabricated scores or trends).
     let shadow_pct = if audit_in_window > 0 {
-        format!("{:.0}%", (shadow_in_window as f64 / audit_in_window as f64) * 100.0)
+        format!(
+            "{:.0}%",
+            (shadow_in_window as f64 / audit_in_window as f64) * 100.0
+        )
     } else {
         String::from("미측정")
     };
@@ -1607,7 +1682,8 @@ pub async fn fetch_reports(
         }),
     ];
 
-    let filtered: Vec<Value> = if let Some(rid) = report_id.map(str::trim).filter(|s| !s.is_empty()) {
+    let filtered: Vec<Value> = if let Some(rid) = report_id.map(str::trim).filter(|s| !s.is_empty())
+    {
         all_reports
             .into_iter()
             .filter(|r| r.get("id").and_then(Value::as_str) == Some(rid))

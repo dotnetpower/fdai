@@ -1,0 +1,208 @@
+  <div id="slOcrBenchModal" class="sl-modal-scrim ocr-modal-scrim" hidden>
+    <div class="sl-modal-dialog ocr-modal-dialog" id="slOcrBenchDialog" role="dialog" aria-modal="true" aria-labelledby="slOcrModalTitle" aria-describedby="slOcrModalDesc" tabindex="-1">
+      <header class="ocr-modal-head">
+        <div class="ocr-modal-head-left">
+          <span class="ocr-modal-icon" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 6V4.8A1.8 1.8 0 0 1 5.8 3H7"/>
+              <path d="M13 3h1.2A1.8 1.8 0 0 1 16 4.8V6"/>
+              <path d="M16 14v1.2a1.8 1.8 0 0 1-1.8 1.8H13"/>
+              <path d="M7 17H5.8A1.8 1.8 0 0 1 4 15.2V14"/>
+              <path d="M6.5 7.5h7M6.5 10h7M6.5 12.5h4.5"/>
+            </svg>
+          </span>
+          <div class="ocr-modal-title-wrap">
+            <h3 id="slOcrModalTitle" class="ocr-modal-title">문서 OCR 성능 테스트 · 비교 스튜디오</h3>
+            <p id="slOcrModalDesc" class="ocr-modal-desc">원본 페이지와 추출 텍스트·표 구조·공급자 성능을 나란히 비교합니다. 임시 메모리에서만 처리되며 원문을 저장하지 않습니다.</p>
+          </div>
+        </div>
+        <div class="ocr-modal-head-right">
+          <span class="cs-badge tone-neutral" id="slOcrBenchStateBadge"><span class="cs-dot"></span>테스트 대기</span>
+          <span class="ocr-vision-pill" id="slOcrVisionReadyPill" title="로컬 Table Transformer 시각 표 모델 상태">
+            <span class="cs-dot" aria-hidden="true"></span>
+            <span id="slOcrVisionReadyText">시각 표 모델 확인 중</span>
+          </span>
+          <button type="button" class="icon-btn ocr-modal-close-btn" id="slOcrBenchCloseBtn" data-action-surface="none" aria-label="문서 OCR 성능 테스트 닫기 (Esc)">
+            <svg class="fdai-close-icon" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="ocr-modal-body" id="slOcrBenchWorkbench">
+        <section class="ocr-command-bar" aria-label="테스트 문서 입력 및 옵션">
+          <div class="ocr-input-row">
+            <div class="ocr-sample-strip" role="group" aria-label="내장 벤치마크 샘플 즉시 실행">
+              <span class="ocr-strip-label">빠른 샘플</span>
+              <button type="button" class="ocr-sample-pill" data-ocr-sample="ko-en-runbook-pdf">
+                <span class="ocr-file-tag">PDF</span>
+                <span>한글+영문 런북</span>
+              </button>
+              <button type="button" class="ocr-sample-pill" data-ocr-sample="structured-table-pdf">
+                <span class="ocr-file-tag">PDF</span>
+                <span>SLO 지표 표</span>
+              </button>
+              <button type="button" class="ocr-sample-pill" data-ocr-sample="scanned-image-png">
+                <span class="ocr-file-tag">PNG</span>
+                <span>스캔 보고서</span>
+              </button>
+            </div>
+
+            <div class="ocr-dropzone-compact" id="slOcrBenchDropzone">
+              <div class="ocr-dropzone-copy">
+                <svg class="ocr-upload-ico" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M10 13V4"/>
+                  <path d="M6.5 7.5 10 4l3.5 3.5"/>
+                  <path d="M3.5 13.5v1.7A1.8 1.8 0 0 0 5.3 17h9.4a1.8 1.8 0 0 0 1.8-1.8v-1.7"/>
+                </svg>
+                <div class="ocr-dropzone-text">
+                  <strong id="slOcrBenchFileName">PDF · PNG · JPG · TIFF 드래그 또는 선택 (최대 16 MiB)</strong>
+                  <span id="slOcrBenchFileHint">업로드 파일은 저장·로깅되지 않습니다.</span>
+                </div>
+              </div>
+              <div class="ocr-dropzone-actions">
+                <input type="file" id="slOcrBenchFileInput" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.bmp,application/pdf,image/png,image/jpeg,image/tiff" hidden>
+                <button type="button" class="cs-btn cs-btn-sm" id="slOcrBenchPickBtn" data-action-surface="none">파일 선택</button>
+                <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slOcrBenchRunBtn" data-action-surface="none" disabled>측정 실행</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="ocr-options-strip" aria-label="추출 엔진 세부 옵션">
+            <label class="ocr-opt-pill">
+              <span>비교 모드</span>
+              <select class="cs-select" id="slOcrBenchMode" aria-label="OCR 비교 모드">
+                <option value="compare" selected>공급자 비교 (Local vs Azure)</option>
+                <option value="local_rust">로컬 Rust 단독</option>
+                <option value="azure_doc_intel">Azure DI 상태 확인</option>
+              </select>
+            </label>
+            <label class="ocr-opt-pill">
+              <span>언어</span>
+              <select class="cs-select" id="slOcrBenchLang" aria-label="OCR 언어">
+                <option value="kor+eng" selected>한국어 + 영어</option>
+                <option value="eng">영어 단독</option>
+                <option value="kor">한국어 단독</option>
+              </select>
+            </label>
+            <label class="ocr-opt-pill">
+              <span>DPI</span>
+              <select class="cs-select" id="slOcrBenchDpi" aria-label="PDF 래스터 DPI">
+                <option value="150">150 DPI</option>
+                <option value="200" selected>200 DPI</option>
+                <option value="300">300 DPI</option>
+              </select>
+            </label>
+            <label class="ocr-opt-toggle">
+              <input type="checkbox" id="slOcrBenchForceOcr">
+              <span>강제 OCR 경로</span>
+            </label>
+            <label class="ocr-opt-toggle">
+              <input type="checkbox" id="slOcrBenchVisionTables">
+              <span>시각 표 모델 (Table Transformer)</span>
+            </label>
+          </div>
+        </section>
+
+        <section class="ocr-bench-kpi-strip" id="slOcrBenchKpiStrip" aria-label="문서 OCR 실측 지표">
+          <div class="ocr-bench-kpi-cell">
+            <span class="ocr-bench-kpi-k">총 소요 시간</span>
+            <strong class="ocr-bench-kpi-v" id="slOcrKpiLatency">미측정</strong>
+          </div>
+          <div class="ocr-bench-kpi-cell">
+            <span class="ocr-bench-kpi-k">처리 페이지 · 경로</span>
+            <strong class="ocr-bench-kpi-v" id="slOcrKpiPages">미측정</strong>
+          </div>
+          <div class="ocr-bench-kpi-cell">
+            <span class="ocr-bench-kpi-k">추출 줄 · 문자</span>
+            <strong class="ocr-bench-kpi-v" id="slOcrKpiChars">미측정</strong>
+          </div>
+          <div class="ocr-bench-kpi-cell">
+            <span class="ocr-bench-kpi-k">표 · 검토 항목</span>
+            <strong class="ocr-bench-kpi-v" id="slOcrKpiTables">미측정</strong>
+          </div>
+        </section>
+
+        <section class="ocr-compare-grid" id="slOcrCompareGrid" aria-label="원본과 추출 결과 좌우 비교">
+          <div class="ocr-compare-pane ocr-pane-source" aria-label="원본 페이지 및 영역 오버레이">
+            <div class="ocr-pane-toolbar">
+              <div class="ocr-pane-title-wrap">
+                <strong class="ocr-pane-title" id="slOcrPreviewHeading">원본 페이지 &amp; 영역 오버레이</strong>
+              </div>
+              <div class="ocr-pane-controls">
+                <div class="ocr-seg-mini" role="group" aria-label="페이지 이동">
+                  <button type="button" class="ocr-mini-btn" id="slOcrPrevPageBtn" disabled data-action-surface="none" aria-label="이전 페이지">‹</button>
+                  <span class="ocr-mini-readout" id="slOcrPageIndicator">- / -</span>
+                  <button type="button" class="ocr-mini-btn" id="slOcrNextPageBtn" disabled data-action-surface="none" aria-label="다음 페이지">›</button>
+                </div>
+                <div class="ocr-seg-mini" role="group" aria-label="미리보기 확대 축소">
+                  <button type="button" class="ocr-mini-btn" id="slOcrZoomOutBtn" data-action-surface="none" aria-label="축소">−</button>
+                  <button type="button" class="ocr-mini-btn ocr-zoom-label" id="slOcrZoomResetBtn" data-action-surface="none" aria-label="100% 맞춤">100%</button>
+                  <button type="button" class="ocr-mini-btn" id="slOcrZoomInBtn" data-action-surface="none" aria-label="확대">+</button>
+                </div>
+                <button type="button" class="cs-btn cs-btn-sm ocr-overlay-btn" id="slOcrOverlayToggleBtn" aria-pressed="true" data-action-surface="none">영역 표시</button>
+              </div>
+            </div>
+            <div class="ocr-stage-subbar">
+              <div class="ocr-legend-row" aria-label="오버레이 범례">
+                <span class="ocr-legend-chip"><i class="ocr-swatch is-text"></i>텍스트</span>
+                <span class="ocr-legend-chip"><i class="ocr-swatch is-table"></i>표</span>
+                <span class="ocr-legend-chip"><i class="ocr-swatch is-ocr"></i>OCR</span>
+              </div>
+              <span class="ocr-inspect-readout" id="slOcrBoxInspectText">영역을 클릭하면 인식 내용과 신뢰도를 표시합니다.</span>
+            </div>
+            <div class="ocr-stage-viewport" id="slOcrStageViewport">
+              <div class="ocr-empty-stage">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="4" y="3" width="16" height="18" rx="2"/>
+                  <path d="M8 8h8M8 12h8M8 16h5"/>
+                </svg>
+                <p>상단 빠른 샘플을 누르거나 문서를 올려 원본 페이지와 정밀 영역 오버레이를 확인하세요.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="ocr-compare-pane ocr-pane-result" aria-label="추출 결과 및 공급자 비교">
+            <div class="ocr-pane-toolbar">
+              <div class="ocr-result-tabs" id="slOcrResultTabs" role="tablist" aria-label="문서 OCR 결과 탭">
+                <button type="button" role="tab" class="ocr-tab-btn is-active" aria-selected="true" data-ocr-tab="markdown">추출 텍스트</button>
+                <button type="button" role="tab" class="ocr-tab-btn" aria-selected="false" data-ocr-tab="tables">감지된 표 <span class="ocr-tab-count" id="slOcrTabTablesCnt">0</span></button>
+                <button type="button" role="tab" class="ocr-tab-btn" aria-selected="false" data-ocr-tab="compare">공급자 비교</button>
+                <button type="button" role="tab" class="ocr-tab-btn" aria-selected="false" data-ocr-tab="review">검토 필요 <span class="ocr-tab-count" id="slOcrTabReviewCnt">0</span></button>
+              </div>
+              <button type="button" class="cs-btn cs-btn-sm" id="slOcrCopyMdBtn" data-action-surface="copy" disabled>Markdown 복사</button>
+            </div>
+            <div class="ocr-result-body">
+              <div class="ocr-tab-panel" data-ocr-tab-pane="markdown">
+                <div class="ocr-markdown-pre" id="slOcrMarkdownOut" role="region" aria-label="추출된 Markdown 텍스트">측정을 실행하면 추출된 Markdown과 구조화 텍스트가 여기에 표시됩니다.</div>
+              </div>
+              <div class="ocr-tab-panel" data-ocr-tab-pane="tables" hidden>
+                <div class="ocr-table-wrap" id="slOcrTablesOut">
+                  <p class="ocr-bench-sub">감지된 표가 없습니다.</p>
+                </div>
+              </div>
+              <div class="ocr-tab-panel" data-ocr-tab-pane="compare" hidden>
+                <div class="ocr-compare-list" id="slOcrCompareOut">
+                  <p class="ocr-bench-sub">측정 실행 후 로컬 Rust OCR과 Azure Document Intelligence 비교 결과가 표시됩니다.</p>
+                </div>
+              </div>
+              <div class="ocr-tab-panel" data-ocr-tab-pane="review" hidden>
+                <div class="ocr-review-list" id="slOcrReviewOut">
+                  <p class="ocr-bench-sub">검토가 필요한 이상 징후가 없습니다.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <footer class="ocr-modal-foot">
+        <div class="ocr-foot-status" role="status" aria-live="polite">
+          <span id="slOcrBenchStatusText">빠른 샘플을 선택하거나 PDF·이미지를 올려 OCR 성능을 측정하세요.</span>
+          <span class="ocr-foot-meta" id="slOcrBenchMetaText">임시 메모리 실측 · 원문 미저장 · execution_authority=false</span>
+        </div>
+        <div class="ocr-foot-actions">
+          <button type="button" class="cs-btn cs-btn-sm" id="slOcrBenchDismissBtn" data-action-surface="none">닫기</button>
+        </div>
+      </footer>
+    </div>
+  </div>

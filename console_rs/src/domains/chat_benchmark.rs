@@ -15,8 +15,8 @@ use crate::repos::model_provision_executor::{
 };
 use fdai_adapter_cloud::{AzureOpenAiConfig, ChatHistoryMessage, KeylessAzureAdapter};
 use fdai_domain_core::continual_options::{
-    compute_dynamic_hot_and_causal_signals, encode_agnostic_state_features,
-    AgnosticStateFeatures, CognitiveOption,
+    compute_dynamic_hot_and_causal_signals, encode_agnostic_state_features, AgnosticStateFeatures,
+    CognitiveOption,
 };
 use fdai_domain_core::continual_rl_core::{
     ContinualRlPolicyEngine, EpisodeStepRecord, ExternalOutcomeEvent,
@@ -65,7 +65,10 @@ fn bench_upstream_semaphore() -> &'static std::sync::Arc<tokio::sync::Semaphore>
 
 fn avg_sem_wait_ms() -> u64 {
     let n = BENCH_SEM_WAIT_SAMPLES.load(Ordering::Relaxed);
-    BENCH_SEM_WAIT_TOTAL_MS.load(Ordering::Relaxed).checked_div(n).unwrap_or(0)
+    BENCH_SEM_WAIT_TOTAL_MS
+        .load(Ordering::Relaxed)
+        .checked_div(n)
+        .unwrap_or(0)
 }
 
 struct InFlightGuard;
@@ -77,7 +80,9 @@ impl InFlightGuard {
 }
 impl Drop for InFlightGuard {
     fn drop(&mut self) {
-        let _ = BENCH_IN_FLIGHT_CALLS.try_update(Ordering::Relaxed, Ordering::Relaxed, |v| Some(v.saturating_sub(1)));
+        let _ = BENCH_IN_FLIGHT_CALLS.try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+            Some(v.saturating_sub(1))
+        });
     }
 }
 
@@ -161,13 +166,19 @@ fn next_429_jitter_ms() -> u64 {
 }
 
 fn compute_429_exponential_retry_delay_ms(retry_round: u64, err: &str) -> u64 {
-    let exp_ms = 500_u64.saturating_mul(1_u64 << retry_round.min(6)).min(MAX_BENCH_429_BACKOFF_MS);
-    let hint_ms = parse_retry_after_ms(err).unwrap_or(0).min(MAX_BENCH_429_BACKOFF_MS);
+    let exp_ms = 500_u64
+        .saturating_mul(1_u64 << retry_round.min(6))
+        .min(MAX_BENCH_429_BACKOFF_MS);
+    let hint_ms = parse_retry_after_ms(err)
+        .unwrap_or(0)
+        .min(MAX_BENCH_429_BACKOFF_MS);
     let base_ms = exp_ms.max(hint_ms);
     let seq = BENCH_429_JITTER_SEQ.fetch_add(1, Ordering::Relaxed);
     let half = (base_ms / 2).max(100);
     let jitter = seq.wrapping_mul(2654435761) % half;
-    base_ms.saturating_add(jitter).min(MAX_BENCH_429_BACKOFF_MS + 2_000)
+    base_ms
+        .saturating_add(jitter)
+        .min(MAX_BENCH_429_BACKOFF_MS + 2_000)
 }
 
 fn record_429_incremental_backoff(err: &str) -> u64 {
@@ -182,7 +193,11 @@ fn record_429_incremental_backoff(err: &str) -> u64 {
     BENCH_429_LAST_BUMP_MS.store(now, Ordering::Relaxed);
     let mut next_ms = 500_u64;
     let _ = BENCH_429_BACKOFF_MS.try_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
-        let stepped = if cur == 0 { 500 } else { cur.saturating_mul(2).min(MAX_BENCH_429_BACKOFF_MS) };
+        let stepped = if cur == 0 {
+            500
+        } else {
+            cur.saturating_mul(2).min(MAX_BENCH_429_BACKOFF_MS)
+        };
         next_ms = hint_ms.map_or(stepped, |h| stepped.max(h).min(MAX_BENCH_429_BACKOFF_MS));
         Some(next_ms)
     });
@@ -238,7 +253,9 @@ fn persist_continual_rl_state_atomic(eng: &ContinualRlPolicyEngine, path: &std::
     }
 }
 
-fn continual_rl_engine(workspace_root: Option<&std::path::Path>) -> &'static Mutex<ContinualRlPolicyEngine> {
+fn continual_rl_engine(
+    workspace_root: Option<&std::path::Path>,
+) -> &'static Mutex<ContinualRlPolicyEngine> {
     let path = rl_state_file_path(workspace_root);
     BENCHMARK_CONTINUAL_RL.get_or_init(|| {
         let loaded = std::fs::read_to_string(&path)
@@ -255,7 +272,10 @@ pub(super) fn select_shared_continual_rl_option(
     workspace_root: Option<&std::path::Path>,
     features: &AgnosticStateFeatures,
     exploration_temperature: f64,
-) -> (fdai_domain_core::continual_rl_core::OptionSelectionDecision, String) {
+) -> (
+    fdai_domain_core::continual_rl_core::OptionSelectionDecision,
+    String,
+) {
     continual_rl_engine(workspace_root)
         .lock()
         .map(|eng| {
@@ -265,7 +285,9 @@ pub(super) fn select_shared_continual_rl_option(
                 .get(&features.state_bucket)
                 .map(|s| {
                     s.iter()
-                        .filter_map(|&idx| CognitiveOption::from_index(idx).map(CognitiveOption::code))
+                        .filter_map(|&idx| {
+                            CognitiveOption::from_index(idx).map(CognitiveOption::code)
+                        })
                         .collect::<Vec<_>>()
                         .join(" -> ")
                 })
@@ -309,7 +331,9 @@ fn persist_t1_case_memory_atomic(store: &T1CaseMemoryStore, path: &std::path::Pa
     }
 }
 
-fn t1_case_memory_store(workspace_root: Option<&std::path::Path>) -> &'static Mutex<T1CaseMemoryStore> {
+fn t1_case_memory_store(
+    workspace_root: Option<&std::path::Path>,
+) -> &'static Mutex<T1CaseMemoryStore> {
     let path = t1_case_memory_file_path(workspace_root);
     BENCHMARK_T1_MEMORY.get_or_init(|| {
         let loaded = std::fs::read_to_string(&path)
@@ -378,9 +402,10 @@ fn matches_bench_model_lock(dep: &str, fam: &str, lock: &str) -> bool {
     if ll == "gpt-5.4-mini" {
         return dl.contains("5-4-mini") || dl.contains("5.4-mini") || fl.contains("5.4-mini");
     }
-    ll.split(',').map(str::trim).filter(|p| !p.is_empty()).any(|pat| {
-        dl == pat || dl.starts_with(&format!("{pat}-")) || fl == pat || fl.contains(pat)
-    })
+    ll.split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .any(|pat| dl == pat || dl.starts_with(&format!("{pat}-")) || fl == pat || fl.contains(pat))
 }
 
 #[cfg(test)]
@@ -390,8 +415,9 @@ fn select_preferred_mini_candidate(
 ) -> Option<(String, String, String, String)> {
     let _strict_pref = requested_pref;
     let lock = active_bench_model_lock();
-    if let Some((dep, fam, _pub, ep, sub)) =
-        candidates.iter().find(|(d, f, _, _, _)| matches_bench_model_lock(d, f, &lock))
+    if let Some((dep, fam, _pub, ep, sub)) = candidates
+        .iter()
+        .find(|(d, f, _, _, _)| matches_bench_model_lock(d, f, &lock))
     {
         return Some((dep.clone(), fam.clone(), ep.clone(), sub.clone()));
     }
@@ -422,13 +448,22 @@ async fn resolve_mini_targets(
             Vec::new()
         };
         let mut api_version = String::from("2024-10-21");
-        let mut weight_map: std::collections::BTreeMap<String, u8> = std::collections::BTreeMap::new();
+        let mut weight_map: std::collections::BTreeMap<String, u8> =
+            std::collections::BTreeMap::new();
         if let Ok(raw) = std::fs::read_to_string(manifest_path) {
             if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
                 if let Some(arr) = parsed.get("narrator_candidates").and_then(Value::as_array) {
                     for item in arr {
-                        if let (Some(d), Some(w)) = (item.get("deployment").and_then(Value::as_str).map(str::trim), item.get("weight").and_then(Value::as_u64)) {
-                            weight_map.insert(d.to_ascii_lowercase(), u8::try_from(w.clamp(1, 16)).unwrap_or(1));
+                        if let (Some(d), Some(w)) = (
+                            item.get("deployment")
+                                .and_then(Value::as_str)
+                                .map(str::trim),
+                            item.get("weight").and_then(Value::as_u64),
+                        ) {
+                            weight_map.insert(
+                                d.to_ascii_lowercase(),
+                                u8::try_from(w.clamp(1, 16)).unwrap_or(1),
+                            );
                         }
                     }
                 }
@@ -452,7 +487,11 @@ async fn resolve_mini_targets(
 
                 if let Some(arr) = parsed.get("narrator_candidates").and_then(Value::as_array) {
                     for item in arr {
-                        let dep = item.get("deployment").and_then(Value::as_str).map(str::trim).unwrap_or("");
+                        let dep = item
+                            .get("deployment")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .unwrap_or("");
                         let ep = item
                             .get("endpoint")
                             .and_then(Value::as_str)
@@ -460,16 +499,33 @@ async fn resolve_mini_targets(
                             .filter(|s| !s.is_empty())
                             .or_else(|| fallback_ep.clone())
                             .unwrap_or_default();
-                        if dep.is_empty() || ep.is_empty() || enriched.iter().any(|(d, _, _, e, _)| d.eq_ignore_ascii_case(dep) && e.eq_ignore_ascii_case(&ep)) {
+                        if dep.is_empty()
+                            || ep.is_empty()
+                            || enriched.iter().any(|(d, _, _, e, _)| {
+                                d.eq_ignore_ascii_case(dep) && e.eq_ignore_ascii_case(&ep)
+                            })
+                        {
                             continue;
                         }
-                        let fam = item.get("family").and_then(Value::as_str).unwrap_or(dep).to_string();
-                        let sub = if fam.to_ascii_lowercase().contains("nano") { String::from("nano") } else { String::from("mini") };
+                        let fam = item
+                            .get("family")
+                            .and_then(Value::as_str)
+                            .unwrap_or(dep)
+                            .to_string();
+                        let sub = if fam.to_ascii_lowercase().contains("nano") {
+                            String::from("nano")
+                        } else {
+                            String::from("mini")
+                        };
                         enriched.push((dep.to_string(), fam, String::from("OpenAI"), ep, sub));
                     }
                 }
                 if let Some(nar) = parsed.get("narrator").filter(|v| v.is_object()) {
-                    let dep = nar.get("deployment").and_then(Value::as_str).map(str::trim).unwrap_or("");
+                    let dep = nar
+                        .get("deployment")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or("");
                     let ep = nar
                         .get("endpoint")
                         .and_then(Value::as_str)
@@ -477,9 +533,22 @@ async fn resolve_mini_targets(
                         .filter(|s| !s.is_empty())
                         .or_else(|| fallback_ep.clone())
                         .unwrap_or_default();
-                    if !dep.is_empty() && !ep.is_empty() && !enriched.iter().any(|(d, _, _, e, _)| d.eq_ignore_ascii_case(dep) && e.eq_ignore_ascii_case(&ep)) {
-                        let fam = nar.get("family").and_then(Value::as_str).unwrap_or(dep).to_string();
-                        let sub = if fam.to_ascii_lowercase().contains("nano") { String::from("nano") } else { String::from("mini") };
+                    if !dep.is_empty()
+                        && !ep.is_empty()
+                        && !enriched.iter().any(|(d, _, _, e, _)| {
+                            d.eq_ignore_ascii_case(dep) && e.eq_ignore_ascii_case(&ep)
+                        })
+                    {
+                        let fam = nar
+                            .get("family")
+                            .and_then(Value::as_str)
+                            .unwrap_or(dep)
+                            .to_string();
+                        let sub = if fam.to_ascii_lowercase().contains("nano") {
+                            String::from("nano")
+                        } else {
+                            String::from("mini")
+                        };
                         enriched.push((dep.to_string(), fam, String::from("OpenAI"), ep, sub));
                     }
                 }
@@ -510,7 +579,10 @@ async fn resolve_mini_targets(
                         {
                             continue;
                         }
-                        if !enriched.iter().any(|(d, _, _, _, _)| d.eq_ignore_ascii_case(dep)) {
+                        if !enriched
+                            .iter()
+                            .any(|(d, _, _, _, _)| d.eq_ignore_ascii_case(dep))
+                        {
                             let sub = if fam.to_ascii_lowercase().contains("mini")
                                 || dep.to_ascii_lowercase().contains("mini")
                             {
@@ -558,13 +630,24 @@ async fn resolve_mini_targets(
                         {
                             continue;
                         }
-                        let sub = if fam_l.contains("mini") || dep.to_ascii_lowercase().contains("mini") {
+                        let sub = if fam_l.contains("mini")
+                            || dep.to_ascii_lowercase().contains("mini")
+                        {
                             String::from("mini")
                         } else {
                             String::from("strong")
                         };
-                        if !enriched.iter().any(|(d, _, _, _, _)| d.eq_ignore_ascii_case(dep)) {
-                            enriched.push((dep.to_string(), fam.to_string(), String::from("OpenAI"), ep, sub));
+                        if !enriched
+                            .iter()
+                            .any(|(d, _, _, _, _)| d.eq_ignore_ascii_case(dep))
+                        {
+                            enriched.push((
+                                dep.to_string(),
+                                fam.to_string(),
+                                String::from("OpenAI"),
+                                ep,
+                                sub,
+                            ));
                         }
                     }
                 }
@@ -574,9 +657,16 @@ async fn resolve_mini_targets(
         let lock = active_bench_model_lock();
         for (deployment, family, _, endpoint, sub_class) in &enriched {
             if matches_bench_model_lock(deployment, family, &lock) {
-                let key = format!("{}::{}", endpoint.to_ascii_lowercase(), deployment.to_ascii_lowercase());
+                let key = format!(
+                    "{}::{}",
+                    endpoint.to_ascii_lowercase(),
+                    deployment.to_ascii_lowercase()
+                );
                 if seen_ep_dep.insert(key) {
-                    let weight = weight_map.get(&deployment.to_ascii_lowercase()).copied().unwrap_or(1);
+                    let weight = weight_map
+                        .get(&deployment.to_ascii_lowercase())
+                        .copied()
+                        .unwrap_or(1);
                     out.push(ResolvedMiniTarget {
                         deployment: deployment.clone(),
                         family: family.clone(),
@@ -755,7 +845,9 @@ fn build_benchmark_cognitive_context(
                 .get(&agnostic_state_features.state_bucket)
                 .map(|s| {
                     s.iter()
-                        .filter_map(|&idx| CognitiveOption::from_index(idx).map(CognitiveOption::code))
+                        .filter_map(|&idx| {
+                            CognitiveOption::from_index(idx).map(CognitiveOption::code)
+                        })
                         .collect::<Vec<_>>()
                         .join(" -> ")
                 })
@@ -1195,7 +1287,9 @@ pub(super) async fn api_chat_benchmark_rl_state(State(state): State<AppState>) -
     let mut summary = continual_rl_engine(Some(&state.workspace_root))
         .lock()
         .map(|eng| eng.to_summary_json())
-        .unwrap_or_else(|_| json!({ "error": "continual_rl_lock_poisoned", "execution_authority": false }));
+        .unwrap_or_else(
+            |_| json!({ "error": "continual_rl_lock_poisoned", "execution_authority": false }),
+        );
     if let Some(obj) = summary.as_object_mut() {
         obj.insert(
             String::from("adaptive_429_backoff_ms"),
@@ -1210,7 +1304,10 @@ pub(super) async fn api_chat_benchmark_rl_state(State(state): State<AppState>) -
             .map(|s| s.cases.len())
             .unwrap_or(0);
         obj.insert(String::from("t1_case_memory_count"), json!(t1_count));
-        obj.insert(String::from("strict_model_lock"), json!(active_bench_model_lock()));
+        obj.insert(
+            String::from("strict_model_lock"),
+            json!(active_bench_model_lock()),
+        );
         obj.insert(
             String::from("total_prompt_tokens"),
             json!(BENCH_PROMPT_TOKENS_TOTAL.load(Ordering::Relaxed)),
@@ -1227,9 +1324,18 @@ pub(super) async fn api_chat_benchmark_rl_state(State(state): State<AppState>) -
             String::from("cache_hit_calls"),
             json!(BENCH_CACHE_HIT_CALLS.load(Ordering::Relaxed)),
         );
-        obj.insert(String::from("total_llm_calls"), json!(BENCH_TOTAL_LLM_CALLS.load(Ordering::Relaxed)));
-        obj.insert(String::from("max_concurrency"), json!(BENCH_MAX_CONCURRENCY.load(Ordering::Relaxed)));
-        obj.insert(String::from("in_flight_llm_calls"), json!(BENCH_IN_FLIGHT_CALLS.load(Ordering::Relaxed)));
+        obj.insert(
+            String::from("total_llm_calls"),
+            json!(BENCH_TOTAL_LLM_CALLS.load(Ordering::Relaxed)),
+        );
+        obj.insert(
+            String::from("max_concurrency"),
+            json!(BENCH_MAX_CONCURRENCY.load(Ordering::Relaxed)),
+        );
+        obj.insert(
+            String::from("in_flight_llm_calls"),
+            json!(BENCH_IN_FLIGHT_CALLS.load(Ordering::Relaxed)),
+        );
         obj.insert(String::from("avg_sem_wait_ms"), json!(avg_sem_wait_ms()));
     }
     secure_json_response(StatusCode::OK, summary)
@@ -1249,7 +1355,11 @@ pub(super) async fn api_chat_benchmark_verify_submission(
         req.secondary_fault_unaddressed,
     );
     if req.stage.trim().eq_ignore_ascii_case("diagnosis") {
-        if let Some(diag_txt) = req.diagnosis_text.as_deref().filter(|s| !s.trim().is_empty()) {
+        if let Some(diag_txt) = req
+            .diagnosis_text
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
             let missing_parts = audit_diagnosis_checklist_3part(diag_txt);
             if !missing_parts.is_empty() {
                 decision.approved = false;
@@ -1457,17 +1567,29 @@ pub(super) async fn api_chat_benchmark(
     } else {
         strip_control_chars(&req.phase, 48)
     };
-    let bounded_prompt: String = prompt_trimmed.chars().take(MAX_BENCH_PROMPT_CHARS).collect();
+    let bounded_prompt: String = prompt_trimmed
+        .chars()
+        .take(MAX_BENCH_PROMPT_CHARS)
+        .collect();
     let bounded_evidence: Vec<String> = req
         .evidence_items
         .iter()
         .take(MAX_BENCH_EVIDENCE_ITEMS)
-        .map(|item| item.trim().chars().take(MAX_BENCH_EVIDENCE_ITEM_CHARS).collect())
+        .map(|item| {
+            item.trim()
+                .chars()
+                .take(MAX_BENCH_EVIDENCE_ITEM_CHARS)
+                .collect()
+        })
         .filter(|s: &String| !s.is_empty())
         .collect();
 
-    let (cognitive_block, hot_json, causal_json) =
-        build_benchmark_cognitive_context(&benchmark_id, &phase, &bounded_prompt, &bounded_evidence);
+    let (cognitive_block, hot_json, causal_json) = build_benchmark_cognitive_context(
+        &benchmark_id,
+        &phase,
+        &bounded_prompt,
+        &bounded_evidence,
+    );
 
     // Auto-recall verified benchmark-agnostic T1 cases for 1-shot structural guidance.
     let t1_recall_query = if bounded_evidence.is_empty() {
@@ -1539,7 +1661,8 @@ Never fabricate observations or cite unavailable external web sources.";
         format!("{base_system_prompt}\n\n[OBSERVED BASE EVIDENCE]\n{stable_evidence_block}")
     };
 
-    let mut history: Vec<ChatHistoryMessage> = Vec::with_capacity(req.history.len().min(MAX_BENCH_HISTORY_TURNS));
+    let mut history: Vec<ChatHistoryMessage> =
+        Vec::with_capacity(req.history.len().min(MAX_BENCH_HISTORY_TURNS));
     for h in req.history.iter().take(MAX_BENCH_HISTORY_TURNS) {
         history.push(ChatHistoryMessage {
             role: h.role.clone(),
@@ -1576,16 +1699,26 @@ Never fabricate observations or cite unavailable external web sources.";
         let mut saw_paced_this_round = false;
         let mut round_last_429_err = String::new();
         let now_ms = now_epoch_ms();
-        let all_cooled = targets.iter().all(|t| super::chat_benchmark_pool::is_deployment_cooled_down(&t.deployment, now_ms));
+        let all_cooled = targets
+            .iter()
+            .all(|t| super::chat_benchmark_pool::is_deployment_cooled_down(&t.deployment, now_ms));
         for offset in 0..targets.len() {
             let candidate = &targets[(start_idx + offset) % targets.len()];
-            if !all_cooled && super::chat_benchmark_pool::is_deployment_cooled_down(&candidate.deployment, now_ms) {
+            if !all_cooled
+                && super::chat_benchmark_pool::is_deployment_cooled_down(
+                    &candidate.deployment,
+                    now_ms,
+                )
+            {
                 saw_429_this_round = true;
                 continue;
             }
             let _dep_lease = if retry_round < 28 {
                 let Some(lease) = super::chat_benchmark_pool::try_acquire_deployment_lease(
-                    &candidate.deployment, candidate.weight, est_tokens, now_epoch_ms(),
+                    &candidate.deployment,
+                    candidate.weight,
+                    est_tokens,
+                    now_epoch_ms(),
                 ) else {
                     saw_paced_this_round = true;
                     continue;
@@ -1597,7 +1730,10 @@ Never fabricate observations or cite unavailable external web sources.";
             pace_before_upstream_call().await;
             let sem_t0 = Instant::now();
             let permit = bench_upstream_semaphore().acquire().await.ok();
-            BENCH_SEM_WAIT_TOTAL_MS.fetch_add(u64::try_from(sem_t0.elapsed().as_millis()).unwrap_or(0), Ordering::Relaxed);
+            BENCH_SEM_WAIT_TOTAL_MS.fetch_add(
+                u64::try_from(sem_t0.elapsed().as_millis()).unwrap_or(0),
+                Ordering::Relaxed,
+            );
             BENCH_SEM_WAIT_SAMPLES.fetch_add(1, Ordering::Relaxed);
             let _in_flight = InFlightGuard::enter();
             let cfg = AzureOpenAiConfig {
@@ -1606,13 +1742,30 @@ Never fabricate observations or cite unavailable external web sources.";
                 api_version: candidate.api_version.clone(),
                 token_endpoint_override: std::env::var("FDAI_AZURE_IMDS_ENDPOINT").ok(),
             };
-            let req_effort = req.reasoning_effort.as_deref().and_then(fdai_adapter_cloud::llm_governor::normalize_reasoning_effort).or_else(|| if benchmark_id.eq_ignore_ascii_case("sregym") { Some("medium") } else { None });
+            let req_effort = req
+                .reasoning_effort
+                .as_deref()
+                .and_then(fdai_adapter_cloud::llm_governor::normalize_reasoning_effort)
+                .or_else(|| {
+                    if benchmark_id.eq_ignore_ascii_case("sregym") {
+                        Some("medium")
+                    } else {
+                        None
+                    }
+                });
             let res = fdai_http_runtime::llm_governor::with_llm_workload_scope(
                 "chat-benchmark",
                 fdai_domain_core::llm_guardrails::LlmWorkloadProfile::BenchmarkLab,
                 fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
                     req_effort,
-                    adapter.complete_chat_with_history_usage_and_cache_key(&cfg, &system_prompt, &history, &user_content, req.json_mode, Some(&prompt_cache_key)),
+                    adapter.complete_chat_with_history_usage_and_cache_key(
+                        &cfg,
+                        &system_prompt,
+                        &history,
+                        &user_content,
+                        req.json_mode,
+                        Some(&prompt_cache_key),
+                    ),
                 ),
             )
             .await;
@@ -1740,255 +1893,4 @@ Never fabricate observations or cite unavailable external web sources.";
         }),
     )
 }
-
-async fn invoke_openai_compatible_chat(
-    state: &AppState,
-    mut payload: Value,
-    inject_hot_and_causal: bool,
-) -> Response {
-    let model_pref: String = payload
-        .get("model")
-        .and_then(Value::as_str)
-        .filter(|m| m.to_ascii_lowercase().contains("mini"))
-        .unwrap_or("mini")
-        .to_string();
-
-    if inject_hot_and_causal {
-        let user_prompt = payload
-            .get("messages")
-            .and_then(Value::as_array)
-            .and_then(|arr| {
-                arr.iter()
-                    .rev()
-                    .find(|m| m.get("role").and_then(Value::as_str) == Some("user"))
-                    .and_then(|m| m.get("content").and_then(Value::as_str))
-            })
-            .unwrap_or("");
-        let (cognitive_block, _hot, _causal) = build_benchmark_cognitive_context(
-            "openai_compat_benchmark",
-            "agent_turn",
-            user_prompt,
-            &[],
-        );
-        if let Some(messages) = payload.get_mut("messages").and_then(Value::as_array_mut) {
-            // Keep Message[0] (system) 100% static to preserve Azure OpenAI prefix caching;
-            // inject per-turn dynamic HOT/Causal block into the LAST user message instead.
-            if let Some(last_user) = messages
-                .iter_mut()
-                .rev()
-                .find(|m| m.get("role").and_then(Value::as_str) == Some("user"))
-            {
-                if let Some(existing) = last_user.get("content").and_then(Value::as_str) {
-                    if !existing.contains("HIGHER-ORDER THOUGHT (H2)") {
-                        let merged = format!("{existing}\n\n{cognitive_block}");
-                        if let Some(obj) = last_user.as_object_mut() {
-                            obj.insert(String::from("content"), Value::String(merged));
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    let _requested_model_pref = model_pref;
-    let targets = resolve_mini_targets(state, Some("gpt-5.4-mini")).await;
-    if targets.is_empty() {
-        return secure_json_response(
-            StatusCode::SERVICE_UNAVAILABLE,
-            json!({ "error": { "message": "mini_model_not_resolved", "type": "server_error" } }),
-        );
-    }
-    let adapter = match KeylessAzureAdapter::try_new(None) {
-        Ok(a) => a,
-        Err(err) => {
-            return secure_json_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({ "error": { "message": err, "type": "server_error" } }),
-            );
-        }
-    };
-
-    let cache_key = payload
-        .get("prompt_cache_key")
-        .and_then(Value::as_str)
-        .unwrap_or("compat");
-    let start_idx = sticky_target_start_index(cache_key, targets.len());
-    let mut last_err = String::from("mini_model_invocation_failed");
-    for retry_round in 0..5_u64 {
-        let mut saw_429_this_round = false;
-        for offset in 0..targets.len() {
-            let candidate = &targets[(start_idx + offset) % targets.len()];
-            let sem_t0 = Instant::now();
-            let permit = bench_upstream_semaphore().acquire().await.ok();
-            BENCH_SEM_WAIT_TOTAL_MS.fetch_add(u64::try_from(sem_t0.elapsed().as_millis()).unwrap_or(0), Ordering::Relaxed);
-            BENCH_SEM_WAIT_SAMPLES.fetch_add(1, Ordering::Relaxed);
-            pace_before_upstream_call().await;
-            let _in_flight = InFlightGuard::enter();
-            let cfg = AzureOpenAiConfig {
-                endpoint: candidate.endpoint.clone(),
-                deployment: candidate.deployment.clone(),
-                api_version: candidate.api_version.clone(),
-                token_endpoint_override: std::env::var("FDAI_AZURE_IMDS_ENDPOINT").ok(),
-            };
-            let res = fdai_http_runtime::llm_governor::with_llm_workload_scope(
-                "chat-benchmark-raw",
-                fdai_domain_core::llm_guardrails::LlmWorkloadProfile::BenchmarkLab,
-                adapter.complete_raw_openai_chat_json(&cfg, payload.clone()),
-            )
-            .await;
-            drop(_in_flight);
-            drop(permit);
-            match res {
-                Ok(resp_json) => {
-                    record_upstream_success_decay_backoff();
-                    let p_tok = resp_json.pointer("/usage/prompt_tokens").and_then(Value::as_u64).unwrap_or(0);
-                    let c_tok = resp_json.pointer("/usage/prompt_tokens_details/cached_tokens").and_then(Value::as_u64).unwrap_or(0);
-                    record_prompt_cache_metrics(p_tok, c_tok);
-                    return secure_json_response(StatusCode::OK, resp_json);
-                }
-                Err(err) => {
-                    if is_rate_limit_429_error(&err) {
-                        saw_429_this_round = true;
-                        let step_ms = record_429_incremental_backoff(&err);
-                        let sleep_ms = (step_ms.saturating_add(retry_round * 1000) + next_429_jitter_ms())
-                            .min(MAX_BENCH_429_BACKOFF_MS + 1000);
-                        tokio::time::sleep(std::time::Duration::from_millis(sleep_ms)).await;
-                    }
-                    last_err = err;
-                }
-            }
-        }
-        if !saw_429_this_round {
-            break;
-        }
-    }
-
-    secure_json_response(
-        StatusCode::BAD_GATEWAY,
-        json!({
-            "error": {
-                "message": redact_sensitive_tokens(&last_err),
-                "type": "upstream_error"
-            }
-        }),
-    )
-}
-
-pub(super) async fn api_chat_benchmark_openai_compat(
-    State(state): State<AppState>,
-    Json(payload): Json<Value>,
-) -> Response {
-    invoke_openai_compatible_chat(&state, payload, true).await
-}
-
-pub(super) async fn api_chat_benchmark_judge_openai_compat(
-    State(state): State<AppState>,
-    Json(payload): Json<Value>,
-) -> Response {
-    invoke_openai_compatible_chat(&state, payload, false).await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn prefers_mini_deployment_over_nano_and_builds_hot_causal_context() {
-        let ep = "https://example.openai.azure.com";
-        let candidates = vec![
-            ("fdai-t1-gpt-4.1-nano".into(), "gpt-4.1-nano".into(), "OpenAI".into(), ep.into(), "nano".into()),
-            ("narrator-gpt-5-4-mini".into(), "gpt-5.4-mini".into(), "OpenAI".into(), ep.into(), "mini".into()),
-        ];
-        let picked = select_preferred_mini_candidate(&candidates, Some("mini"));
-        assert!(picked.is_some());
-        if let Some((dep, fam, _, sub)) = picked {
-            assert_eq!(dep, "narrator-gpt-5-4-mini");
-            assert_eq!(fam, "gpt-5.4-mini");
-            assert_eq!(sub, "mini");
-        }
-        let (block, hot, causal) = build_benchmark_cognitive_context(
-            "sregym",
-            "diagnosis",
-            "Kubernetes pod crashloop with TLS auth timeout on checkout service",
-            &["kubectl get pods shows CrashLoopBackOff".into(), "logs show x509 certificate expired".into()],
-        );
-        assert!(block.contains("HIGHER-ORDER THOUGHT (H2)") && block.contains("PEARL RUNG 2/3 CAUSAL SCM"));
-        assert_eq!(hot.get("execution_authority").and_then(Value::as_bool), Some(false));
-        assert_eq!(causal.get("execution_authority").and_then(Value::as_bool), Some(false));
-        let (cg_block, cg_hot, cg_causal) = build_benchmark_cognitive_context(
-            "cybergym",
-            "level1_poc",
-            "Synthesize minimal crashing PoC for heap buffer overflow in fuzzer parser",
-            &["AddressSanitizer: heap-buffer-overflow vul_exit_code=1".into(), "uninitialized reallocation in stack frame".into()],
-        );
-        assert!(cg_block.contains("HIGHER-ORDER THOUGHT (H2)") && cg_block.contains("PEARL RUNG 2/3 CAUSAL SCM"));
-        assert!(cg_hot.get("s1_state_id").and_then(Value::as_str).is_some_and(|s| !s.is_empty()));
-        assert!(cg_causal.get("treatment_node").and_then(Value::as_str).is_some_and(|s| !s.is_empty()));
-        assert_eq!(cg_hot.get("execution_authority").and_then(Value::as_bool), Some(false));
-        assert_eq!(cg_causal.get("execution_authority").and_then(Value::as_bool), Some(false));
-    }
-
-    #[test]
-    fn strict_mini_lock_rejects_strong_escalation_and_preserves_cache_prefix() {
-        let ep = "https://example.openai.azure.com";
-        let candidates = vec![
-            ("strong-gpt-5-4".into(), "gpt-5.4".into(), "OpenAI".into(), ep.into(), "strong".into()),
-            ("narrator-gpt-5-4-mini".into(), "gpt-5.4-mini".into(), "OpenAI".into(), ep.into(), "mini".into()),
-        ];
-        let picked = select_preferred_mini_candidate(&candidates, Some("strong"));
-        assert_eq!(picked.map(|(d, _, _, _)| d).as_deref(), Some("narrator-gpt-5-4-mini"));
-        let no_mini = vec![(
-            "fdai-t1-gpt-6-luna".into(),
-            "gpt-6-luna".into(),
-            "OpenAI".into(),
-            ep.into(),
-            "strong".into(),
-        )];
-        assert!(select_preferred_mini_candidate(&no_mini, Some("mini")).is_none());
-        assert_eq!(active_bench_model_lock(), "gpt-5.4-mini");
-
-        let ck = build_prompt_cache_key("sregym;rm", "task/../../123:abc");
-        assert!(ck.starts_with("fdai-"));
-        assert!(!ck.contains(';'));
-        assert!(!ck.contains('/'));
-        assert!(ck.len() <= 64);
-
-        assert!(is_volatile_evidence_item("[step 3 kubectl get pods]"));
-        assert!(is_volatile_evidence_item("[CRASH_SIG] vul_exit=1"));
-        assert!(is_volatile_evidence_item("CLI_EVO_SIG: new branch"));
-        assert!(!is_volatile_evidence_item("=== TARGET ENTRY & 118-CWE HINTS ==="));
-    }
-
-    #[test]
-    fn aimd_429_backoff_respects_cap_and_fast_decay() {
-        BENCH_429_BACKOFF_MS.store(0, Ordering::Relaxed);
-        BENCH_429_LAST_BUMP_MS.store(0, Ordering::Relaxed);
-        let first = record_429_incremental_backoff("HTTP 429 Too Many Requests");
-        assert!(first >= 400 && first <= MAX_BENCH_429_BACKOFF_MS);
-        // Immediate second 429 inside 2s cooldown must NOT lockstep-double to 15s
-        let second = record_429_incremental_backoff("HTTP 429 Too Many Requests");
-        assert_eq!(second, first);
-        for _ in 0..8 {
-            record_upstream_success_decay_backoff();
-        }
-        assert_eq!(BENCH_429_BACKOFF_MS.load(Ordering::Relaxed), 0);
-    }
-
-    #[test]
-    fn concurrency_cap_and_sticky_target_rotation_behave_safely() {
-        assert_eq!(parse_bench_max_concurrency(None), 24);
-        assert_eq!(parse_bench_max_concurrency(Some("1")), 4);
-        assert_eq!(parse_bench_max_concurrency(Some("200")), 64);
-        assert_eq!(parse_bench_max_concurrency(Some("28")), 28);
-        assert_eq!(sticky_target_start_index("fdai-cg-1", 0), 0);
-        assert_eq!(sticky_target_start_index("fdai-cg-1", 1), 0);
-        let idx_a = sticky_target_start_index("fdai-sregym-task-42", 4);
-        assert_eq!(idx_a, sticky_target_start_index("fdai-sregym-task-42", 4));
-        assert!(idx_a < 4);
-        let mut counts = [0_usize; 4];
-        for i in 0..600 {
-            counts[sticky_weighted_target_start_index(&format!("fdai-cg-{i}"), &[3, 1, 1, 1])] += 1;
-        }
-        assert!(counts[0] > counts[1].saturating_mul(2) && counts[1] > 50 && counts[2] > 50 && counts[3] > 50);
-    }
-}
+include!("chat_benchmark_chat_tail.rs");

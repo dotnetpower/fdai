@@ -63,8 +63,11 @@ pub struct ItBenchLiteConfig {
 
 impl Default for ItBenchLiteConfig {
     fn default() -> Self {
+        let default_dataset_dir = std::env::var("HOME")
+            .map(|h| PathBuf::from(h).join(".local/state/fdai-itbench-lite"))
+            .unwrap_or_else(|_| PathBuf::from("/tmp/fdai-itbench-lite"));
         Self {
-            dataset_dir: PathBuf::from("/home/moonchoi/.local/state/fdai-itbench-lite"),
+            dataset_dir: default_dataset_dir,
             output_dir: PathBuf::from("/tmp/fdai-itbench-lite-run"),
             domain: String::from("all"),
             fdai_base_url: String::from("http://127.0.0.1:5297"),

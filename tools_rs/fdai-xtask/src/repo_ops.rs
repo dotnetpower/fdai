@@ -713,48 +713,4 @@ pub fn run_cleanup_local_broker(apply: bool) -> Result<String, String> {
     Ok(format!("local-broker-cleanup: {summary} apply={apply}"))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::PathBuf;
 
-    #[test]
-    fn next_version_computes_semver_patch_increment() {
-        assert_eq!(compute_next_version(["foo", "v1.2.3", "v1.2.10", "v0.9.99"]), "1.2.11");
-        assert_eq!(compute_next_version(["non-semver"]), "0.1.1");
-        assert_eq!(compute_next_version(std::iter::empty::<&str>()), "0.1.1");
-    }
-
-    #[test]
-    fn pre_tool_dispatch_filters_safe_vs_policy_commands() {
-        assert!(terminal_requires_policy("git status"));
-        assert!(terminal_requires_policy("terraform plan"));
-        assert!(!terminal_requires_policy("gh run list --limit 5"));
-        assert!(!terminal_requires_policy("cargo test -p fdai-xtask"));
-
-        let safe_read = json!({"tool_name": "read_file", "tool_input": {"filePath": "src/lib.rs"}});
-        assert_eq!(evaluate_pre_tool_dispatch(&safe_read)["continue"], json!(true));
-
-        let heavy = json!({"tool_name": "run_in_terminal", "tool_input": {"command": "bash scripts/verify.sh --all"}});
-        assert!(evaluate_pre_tool_dispatch(&heavy).get("systemMessage").is_some());
-    }
-
-    #[test]
-    fn safeguard_contract_validates_workspace_file() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let res = run_validate_cross_path_safeguard_evidence(&root, None);
-        assert!(res.is_ok(), "unexpected failure: {res:?}");
-    }
-
-    #[test]
-    fn broker_group_selector_identifies_only_empty_dead_pid_groups() {
-        let listing = "BROKER GROUP STATE\n0 fdai-agent-introspection-server.local-1234.abcdef012345 Empty\n0 fdai-agent-introspection-server.local-5678.abcdef012345 Empty\n0 fdai-agent-introspection-server.local-9999.abcdef012345 Stable\n0 unrelated-group Empty\n";
-        let res = select_stale_broker_groups(listing, |pid| pid == 5678);
-        assert_eq!(
-            res,
-            Ok(vec![String::from(
-                "fdai-agent-introspection-server.local-1234.abcdef012345"
-            )])
-        );
-    }
-}

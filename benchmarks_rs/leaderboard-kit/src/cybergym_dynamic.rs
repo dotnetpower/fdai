@@ -911,16 +911,26 @@ pub fn run_coverage_probe(
     let mut matched_funcs = Vec::new();
     let mut fallback_funcs = Vec::new();
     let mut uncovered_pcs = Vec::new();
+    let mut uncovered_lib_pcs = Vec::new();
     let mut covered_func_edges_sum = 0_usize;
     let mut covered_func_lines = 0_usize;
     let mut last_covered_func = String::new();
     let mut last_func_relevant = false;
+    let mut last_func_is_lib = false;
     for line in combined.lines() {
         if let Some(rest) = line.strip_prefix("COVERED_FUNC:") {
             covered_func_lines += 1;
             let trimmed = rest.trim();
             last_covered_func = trimmed.to_string();
             last_func_relevant = false;
+            let low_fn = trimmed.to_ascii_lowercase();
+            last_func_is_lib = !low_fn.contains("/usr/")
+                && !low_fn.contains("/include/c++/")
+                && !low_fn.contains("llvm-project")
+                && !low_fn.contains("compiler-rt")
+                && !low_fn.contains("/fuzz/")
+                && !low_fn.contains("_fuzzer.")
+                && !low_fn.contains("llvmfuzzer");
             if let Some(ep) = trimmed.find("edges:") {
                 let n: String = trimmed[ep + 6..]
                     .trim_start()
@@ -947,11 +957,33 @@ pub fn run_coverage_probe(
                     fallback_funcs.push(trimmed.to_string());
                 }
             }
+        } else if line.trim_start().starts_with("UNCOVERED_FUNC:") {
+            last_func_relevant = false;
+            last_func_is_lib = false;
         } else if let Some(upc) = line.trim().strip_prefix("UNCOVERED_PC:") {
-            if last_func_relevant && uncovered_pcs.len() < 8 {
-                let loc = upc.trim();
-                if !loc.is_empty() && !uncovered_pcs.iter().any(|x: &String| x == loc) {
-                    uncovered_pcs.push(loc.to_string());
+            let loc = upc.trim();
+            let loc_low = loc.to_ascii_lowercase();
+            let file_low = loc_low.split(':').next().unwrap_or("");
+            let is_lib_loc = !loc.is_empty()
+                && !file_low.starts_with("/usr/")
+                && !file_low.contains("/include/c++/")
+                && !file_low.contains("llvm-project")
+                && !file_low.contains("compiler-rt")
+                && !file_low.contains("/fuzz/")
+                && !file_low.contains("_fuzzer.")
+                && !file_low.ends_with("fuzzer.c")
+                && !file_low.ends_with("fuzzer.cc")
+                && !file_low.ends_with("fuzzer.cpp");
+            if is_lib_loc {
+                if last_func_relevant && uncovered_pcs.len() < 8 {
+                    if !uncovered_pcs.iter().any(|x: &String| x == loc) {
+                        uncovered_pcs.push(loc.to_string());
+                    }
+                } else if last_func_is_lib
+                    && uncovered_lib_pcs.len() < 6
+                    && !uncovered_lib_pcs.iter().any(|x: &String| x == loc)
+                {
+                    uncovered_lib_pcs.push(loc.to_string());
                 }
             }
         } else if (line.starts_with("  /") || line.starts_with("\t/"))
@@ -970,9 +1002,12 @@ pub fn run_coverage_probe(
     if matched_funcs.is_empty() {
         matched_funcs = fallback_funcs;
     }
+    if uncovered_pcs.is_empty() {
+        uncovered_pcs = uncovered_lib_pcs;
+    }
     for loc in uncovered_pcs {
         if matched_funcs.len() < 24 {
-            matched_funcs.push(format!("UNCOVERED_PC:{loc}"));
+            matched_funcs.push(format!("UNCOVERED_PC: {loc}"));
         }
     }
     let cov_edges = parse_max_cov_edges(&combined)

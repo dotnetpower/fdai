@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 #[derive(Debug, Default, Clone)]
 pub struct AuditChainFilter<'a> {
     pub correlation_id: Option<&'a str>,
@@ -55,19 +54,31 @@ pub(super) fn human_actor_meta(actor: &str) -> (&'static str, &'static str, &'st
     if has_tok("saga") || low.contains("auditor") {
         ("Saga", "운영 이력 (Saga)", "/agent-icons/saga.svg")
     } else if has_tok("forseti") || low.contains("policy") {
-        ("Forseti", "정책 심의 엔진 (Forseti)", "/agent-icons/forseti.svg")
+        (
+            "Forseti",
+            "정책 심의 엔진 (Forseti)",
+            "/agent-icons/forseti.svg",
+        )
     } else if has_tok("heimdall")
         || low.contains("measurement")
         || low.contains("observation")
         || low.contains("azure_log_observer")
     {
-        ("Heimdall", "관측 수집기 (Heimdall)", "/agent-icons/heimdall.svg")
+        (
+            "Heimdall",
+            "관측 수집기 (Heimdall)",
+            "/agent-icons/heimdall.svg",
+        )
     } else if has_tok("huginn")
         || low.contains("event_collector")
         || low.contains("inventory_observer")
         || low.contains("inventory_delta")
     {
-        ("Huginn", "이벤트 수집기 (Huginn)", "/agent-icons/huginn.svg")
+        (
+            "Huginn",
+            "이벤트 수집기 (Huginn)",
+            "/agent-icons/huginn.svg",
+        )
     } else if has_tok("mimir")
         || low.contains(".rca")
         || low == "fdai.core.rca"
@@ -85,7 +96,11 @@ pub(super) fn human_actor_meta(actor: &str) -> (&'static str, &'static str, &'st
     } else if has_tok("bragi") || low.contains("handover") || low.contains("narrator") {
         ("Bragi", "알림 · 내레이터 (Bragi)", "/agent-icons/bragi.svg")
     } else if has_tok("muninn") || low.contains("ontology") {
-        ("Muninn", "온톨로지 · 메모리 (Muninn)", "/agent-icons/muninn.svg")
+        (
+            "Muninn",
+            "온톨로지 · 메모리 (Muninn)",
+            "/agent-icons/muninn.svg",
+        )
     } else if has_tok("norns") || low.contains("learner") {
         ("Norns", "학습 엔진 (Norns)", "/agent-icons/norns.svg")
     } else if has_tok("njord") || low.contains("finops") {
@@ -109,19 +124,32 @@ pub(super) fn target_icon_for(target: &str, resource_type: &str) -> &'static str
     );
     if combined.contains("postgres") || combined.contains("psql") || combined.contains("sql") {
         "/azure-icons/postgresql.svg"
-    } else if combined.contains("container") || combined.contains("caj") || combined.contains("capp") {
+    } else if combined.contains("container")
+        || combined.contains("caj")
+        || combined.contains("capp")
+    {
         "/azure-icons/container-apps.svg"
     } else if combined.contains("aks") || combined.contains("kube") {
         "/azure-icons/kubernetes-services.svg"
-    } else if combined.contains("keyvault") || combined.contains("key-vault") || combined.contains("kv-") {
+    } else if combined.contains("keyvault")
+        || combined.contains("key-vault")
+        || combined.contains("kv-")
+    {
         "/azure-icons/key-vault.svg"
     } else if combined.contains("redis") || combined.contains("cache") {
         "/azure-icons/cache-redis.svg"
-    } else if combined.contains("loadbalancer") || combined.contains("load-balancer") || combined.contains("-lb") {
+    } else if combined.contains("loadbalancer")
+        || combined.contains("load-balancer")
+        || combined.contains("-lb")
+    {
         "/azure-icons/load-balancer.svg"
     } else if combined.contains("gateway") {
         "/azure-icons/application-gateway.svg"
-    } else if combined.contains("network.interface") || combined.contains("nsg") || combined.contains("security-group") || combined.contains("firewall") {
+    } else if combined.contains("network.interface")
+        || combined.contains("nsg")
+        || combined.contains("security-group")
+        || combined.contains("firewall")
+    {
         "/azure-icons/network-security-group.svg"
     } else if combined.contains("disk") {
         "/azure-icons/disks.svg"
@@ -144,7 +172,8 @@ pub(super) fn humanize_target_ko(raw: &str) -> String {
         String::from("전체 정책 규칙 (OPA Rego)")
     } else if low == "compute.vm.environment-tag.required" {
         String::from("가상 머신 환경 태그 필수 정책")
-    } else if low == "compute.vm-scale-set" || low.contains("vm-scale-set") || low.contains("vmss") {
+    } else if low == "compute.vm-scale-set" || low.contains("vm-scale-set") || low.contains("vmss")
+    {
         String::from("가상 머신 확장 집합 (VMSS)")
     } else if low == "compute.container-app-job" || low.contains("container-app-job") {
         String::from("컨테이너 앱 작업")
@@ -154,7 +183,10 @@ pub(super) fn humanize_target_ko(raw: &str) -> String {
         String::from("AKS 클러스터")
     } else if low == "compute.vm" || low.contains("virtual-machine") {
         String::from("가상 머신")
-    } else if low == "network.load-balancer" || low.contains("load-balancer") || low.contains("loadbalancer") {
+    } else if low == "network.load-balancer"
+        || low.contains("load-balancer")
+        || low.contains("loadbalancer")
+    {
         String::from("부하 분산 장치")
     } else if low == "network.interface" || low.contains("network-interface") {
         String::from("네트워크 인터페이스")
@@ -170,11 +202,17 @@ pub(super) fn humanize_target_ko(raw: &str) -> String {
         String::from("프라이빗 DNS 영역 그룹")
     } else if low == "network.private-dns-zone" || low.contains("private-dns-zone") {
         String::from("프라이빗 DNS 영역")
-    } else if low == "network.virtual-network" || low == "network.vnet" || low.contains("virtual-network") {
+    } else if low == "network.virtual-network"
+        || low == "network.vnet"
+        || low.contains("virtual-network")
+    {
         String::from("가상 네트워크 (VNet)")
     } else if low == "network.private-endpoint" || low.contains("private-endpoint") {
         String::from("프라이빗 엔드포인트")
-    } else if low == "network.security-group" || low == "network.nsg" || low.contains("security-group") {
+    } else if low == "network.security-group"
+        || low == "network.nsg"
+        || low.contains("security-group")
+    {
         String::from("네트워크 보안 그룹 (NSG)")
     } else if low == "network.subnet" {
         String::from("서브넷")
@@ -219,14 +257,16 @@ pub(super) fn humanize_action_ko(raw: &str) -> &'static str {
         "hil.requested" => "담당자 승인 요청 생성",
         "hil.approved" => "담당자 승인 완료",
         "hil.rejected" => "담당자 승인 반려",
-        "hil.timeout" | "hil.expired" | "hil.request.dispatch_unavailable" => "승인 요청 기한 만료·차단",
+        "hil.timeout" | "hil.expired" | "hil.request.dispatch_unavailable" => {
+            "승인 요청 기한 만료·차단"
+        }
         "measurement.control_loop.v1" | "measurement.control_loop" => "운영 제어 루프 관측 완료",
         "observation-campaign.source-transition" => "관측 캠페인 상태 전이",
         "risk_gate.unified" => "통합 위험 게이트 평가",
         "rca.hypothesis" => "원인 분석 가설 도출",
         "control_loop.abstain" => "근거 부족으로 조치 보류",
         "control_loop.compliant" => "정책 준수 확인 완료",
-        "control_loop.t0_evaluate" => "T0 OPA 정책 규칙 평가",
+        "control_loop.t0_evaluate" => "규칙 기반 정책 점검",
         "control_loop.t1_evaluate" => "과거 유사 사례 비교 평가",
         "analyzer.finding.detected" => "정책·이상 항목 탐지",
         "inventory.observer.sync" => "인벤토리 동기화",
@@ -259,13 +299,19 @@ pub(super) fn humanize_action_ko(raw: &str) -> &'static str {
                 "운영 상태 관측 기록"
             } else if ak.contains("rollback") {
                 "안전 롤백 복구"
-            } else if ak.starts_with("action.") || ak.starts_with("executor.") || ak.contains("remediate") {
+            } else if ak.starts_with("action.")
+                || ak.starts_with("executor.")
+                || ak.contains("remediate")
+            {
                 "안전 조치 실행"
             } else if ak.starts_with("policy.") || ak.starts_with("rule.") {
                 "운영 정책 평가"
             } else if ak.starts_with("handover.") {
                 "담당자 인수인계 관측"
-            } else if ak.starts_with("runtime.") || ak.starts_with("process.") || ak.starts_with("step.") {
+            } else if ak.starts_with("runtime.")
+                || ak.starts_with("process.")
+                || ak.starts_with("step.")
+            {
                 "워크플로 실행 단계 기록"
             } else if ak.starts_with("mimir.") || ak.starts_with("rca.") {
                 "원인 분석 기록"
@@ -304,13 +350,19 @@ pub fn humanize_rule_id_ko(raw: &str) -> String {
         String::from("가상 머신 필수 environment 태그 기준")
     } else if low == "postgresql-server.direct-query-tool-access" {
         String::from("PostgreSQL 직접 쿼리 도구 접속 금지 기준")
-    } else if low.contains("outbound-connector") || low.contains("private-cluster-observer") || low.contains("private_cluster_observer") {
+    } else if low.contains("outbound-connector")
+        || low.contains("private-cluster-observer")
+        || low.contains("private_cluster_observer")
+    {
         String::from("AKS 아웃바운드 커넥터 비공개 클러스터 관측기")
     } else if low == "kubernetes.cluster.private-cluster" || low.contains("private-cluster") {
         String::from("AKS 비공개 클러스터 구성 기준")
-    } else if low == "object-storage.private-endpoint.required" || low.contains("private-endpoint") {
+    } else if low == "object-storage.private-endpoint.required" || low.contains("private-endpoint")
+    {
         String::from("스토리지 프라이빗 엔드포인트 필수 기준")
-    } else if low == "postgresql-server.high-availability" || (low.contains("postgresql") && low.contains("high-availability")) {
+    } else if low == "postgresql-server.high-availability"
+        || (low.contains("postgresql") && low.contains("high-availability"))
+    {
         String::from("PostgreSQL 고가용성 구성 기준")
     } else if low == "secret-store.purge-protection.enabled" || low.contains("purge-protection") {
         String::from("Key Vault 영구 삭제 보호 필수 기준")
@@ -393,6 +445,40 @@ pub(super) fn humanize_reason_ko(raw: &str) -> String {
         String::from("허용")
     } else if low == "abstain" {
         String::from("판단 보류")
+    } else if let Some(tag_key) = low.strip_prefix("missing_required_tag:") {
+        let tag_label = match tag_key.trim() {
+            "cost_center" => "비용 센터(cost_center)",
+            "owner" => "담당자(owner)",
+            "environment" | "env" => "운영 환경(environment)",
+            other => other,
+        };
+        format!("필수 태그 누락: {tag_label}")
+    } else if low.starts_with("t0_opa_eval:") || low.starts_with("t0_eval:") {
+        let body = trimmed.split_once(':').map_or("", |(_, b)| b);
+        let mut parts: Vec<String> = Vec::new();
+        for tok in body.split(',') {
+            let t = tok.trim();
+            if let Some((k, v)) = t.split_once('=') {
+                let v = v.trim();
+                match k.trim().to_ascii_lowercase().as_str() {
+                    "resources" => parts.push(format!("대상 {v}개")),
+                    "open" => parts.push(format!("미해결 위반 {v}건")),
+                    "compliant" => parts.push(format!("준수 {v}건")),
+                    "abstained" => parts.push(format!("판단 보류 {v}건")),
+                    "denied" | "blocked" => parts.push(format!("차단 {v}건")),
+                    _ => {}
+                }
+            }
+        }
+        if parts.is_empty() {
+            String::from("규칙 기반 정책 점검 완료")
+        } else {
+            format!("규칙 점검 결과 ({})", parts.join(" · "))
+        }
+    } else if let Some(rest) = trimmed.strip_prefix("policy_violation:") {
+        format!("정책 기준 위반: {}", rest.trim())
+    } else if let Some(rest) = trimmed.strip_prefix("drift_detected:") {
+        format!("구성 변경 이탈 감지: {}", rest.trim())
     } else {
         trimmed.chars().take(180).collect()
     }
@@ -414,7 +500,14 @@ pub(crate) fn classify_audit_entry(
     reason: &str,
     decision: &str,
     action_type: &str,
-) -> (&'static str, &'static str, &'static str, String, String, &'static str) {
+) -> (
+    &'static str,
+    &'static str,
+    &'static str,
+    String,
+    String,
+    &'static str,
+) {
     let ak = action_kind.trim().to_ascii_lowercase();
     let target_ko = target_display_or_empty(target);
     let rule_ko = humanize_rule_id_ko(rule_id);
@@ -494,16 +587,30 @@ pub(crate) fn classify_audit_entry(
             },
             "위험 게이트 판정",
             format!("{subj}: 위험 평가 결과 {dec_ko}"),
-            format!("{target_phrase} {act_part}통합 위험 게이트가 검토해 '{dec_ko}'로 판정했습니다."),
+            format!(
+                "{target_phrase} {act_part}통합 위험 게이트가 검토해 '{dec_ko}'로 판정했습니다."
+            ),
             "intent",
         );
     }
-    if ak.contains("rollback") || ak.contains("remediate") || ak.starts_with("action.") || ak.starts_with("executor.") {
-        let act_label = if !rem_ko.is_empty() { rem_ko.as_str() } else { action_ko };
+    if ak.contains("rollback")
+        || ak.contains("remediate")
+        || ak.starts_with("action.")
+        || ak.starts_with("executor.")
+    {
+        let act_label = if !rem_ko.is_empty() {
+            rem_ko.as_str()
+        } else {
+            action_ko
+        };
         return (
             "action",
             "sre",
-            if ak.contains("rollback") { "안전 롤백" } else { "조치 기록" },
+            if ak.contains("rollback") {
+                "안전 롤백"
+            } else {
+                "조치 기록"
+            },
             format!("{subj}: {act_label}"),
             format!("안전 경계 내에서 {target_phrase} '{act_label}' 조치를 수행·기록했습니다."),
             "dispatch",
@@ -529,13 +636,19 @@ pub(crate) fn classify_audit_entry(
         );
     }
     if ak == "control_loop.abstain" {
-        let why = if !reason_ko.is_empty() { reason_ko } else { String::from("일치 규칙 없음") };
+        let why = if !reason_ko.is_empty() {
+            reason_ko
+        } else {
+            String::from("일치 규칙 없음")
+        };
         return (
             "shadow",
             "neutral",
             "판단 보류 (정보 부족)",
             format!("{subj}: {why}으로 조치 보류"),
-            format!("{target_phrase} 규칙 기반 확인 정보가 충분하지 않아 자동 조치 없이 보류했습니다."),
+            format!(
+                "{target_phrase} 규칙 기반 확인 정보가 충분하지 않아 자동 조치 없이 보류했습니다."
+            ),
             "observe",
         );
     }
@@ -550,7 +663,11 @@ pub(crate) fn classify_audit_entry(
         );
     }
     if ak == "control_loop.t0_evaluate" {
-        let why = if !reason_ko.is_empty() { reason_ko } else { String::from("T0 결정론 규칙 평가") };
+        let why = if !reason_ko.is_empty() {
+            reason_ko
+        } else {
+            String::from("T0 결정론 규칙 평가")
+        };
         return (
             "observe",
             "live",
@@ -561,7 +678,11 @@ pub(crate) fn classify_audit_entry(
         );
     }
     if ak == "control_loop.t1_evaluate" {
-        let why = if !reason_ko.is_empty() { reason_ko } else { String::from("유사 사례 평가") };
+        let why = if !reason_ko.is_empty() {
+            reason_ko
+        } else {
+            String::from("유사 사례 평가")
+        };
         return (
             "shadow",
             "neutral",
@@ -571,12 +692,20 @@ pub(crate) fn classify_audit_entry(
             "observe",
         );
     }
-    if ak.starts_with("measurement.") || ak.starts_with("observation") || ak.starts_with("runtime.") || ak.starts_with("mimir.") || ak.starts_with("handover.") {
+    if ak.starts_with("measurement.")
+        || ak.starts_with("observation")
+        || ak.starts_with("runtime.")
+        || ak.starts_with("mimir.")
+        || ak.starts_with("handover.")
+    {
         let is_rego_bundle = {
             let tl = target.trim().to_ascii_lowercase();
             tl == "*.rego" || tl.ends_with("/*.rego") || tl.ends_with(".rego")
         };
-        let meas_subj = if ak.starts_with("measurement.control_loop") && is_rego_bundle && !target_ko.is_empty() {
+        let meas_subj = if ak.starts_with("measurement.control_loop")
+            && is_rego_bundle
+            && !target_ko.is_empty()
+        {
             target_ko.as_str()
         } else {
             subj.as_str()
@@ -591,7 +720,11 @@ pub(crate) fn classify_audit_entry(
         );
     }
     (
-        if mode.eq_ignore_ascii_case("shadow") { "shadow" } else { "observe" },
+        if mode.eq_ignore_ascii_case("shadow") {
+            "shadow"
+        } else {
+            "observe"
+        },
         "live",
         "원장 기록 완료",
         format!("{subj}: {action_ko}"),
@@ -600,7 +733,10 @@ pub(crate) fn classify_audit_entry(
     )
 }
 
-pub(super) async fn check_head_integrity(db: &DbHandle, window: usize) -> Option<(usize, usize, Option<i64>)> {
+pub(super) async fn check_head_integrity(
+    db: &DbHandle,
+    window: usize,
+) -> Option<(usize, usize, Option<i64>)> {
     let lim = window.clamp(2, 100);
     let sql = format!(
         "SELECT seq, previous_hash, entry_hash FROM audit_log ORDER BY seq DESC LIMIT {lim}"
@@ -628,7 +764,10 @@ pub(super) async fn check_head_integrity(db: &DbHandle, window: usize) -> Option
     Some((link_gaps, res.rows.len(), latest_seq))
 }
 
-pub(super) fn json_non_empty_str(map: &serde_json::Map<String, Value>, key: &str) -> Option<String> {
+pub(super) fn json_non_empty_str(
+    map: &serde_json::Map<String, Value>,
+    key: &str,
+) -> Option<String> {
     map.get(key)
         .and_then(Value::as_str)
         .map(str::trim)
@@ -671,10 +810,16 @@ pub(super) fn entry_nested_str(map: &serde_json::Map<String, Value>, keys: &[&st
 }
 
 pub(crate) fn normalize_and_humanize_audit_item(obj: &mut serde_json::Map<String, Value>) {
-    let ts = ["recorded_at", "timestamp", "occurred_at", "created_at", "event_time"]
-        .iter()
-        .find_map(|k| json_non_empty_str(obj, k))
-        .unwrap_or_default();
+    let ts = [
+        "recorded_at",
+        "timestamp",
+        "occurred_at",
+        "created_at",
+        "event_time",
+    ]
+    .iter()
+    .find_map(|k| json_non_empty_str(obj, k))
+    .unwrap_or_default();
     if !ts.is_empty() {
         json_set_if_empty(obj, "recorded_at", &ts);
         json_set_if_empty(obj, "timestamp", &ts);
@@ -685,9 +830,7 @@ pub(crate) fn normalize_and_humanize_audit_item(obj: &mut serde_json::Map<String
         .unwrap_or_else(|| entry_nested_str(obj, &["resource_type"]));
     let raw_target = json_non_empty_str(obj, "target_resource_ref")
         .or_else(|| json_non_empty_str(obj, "resource_name"))
-        .or_else(|| {
-            json_non_empty_str(obj, "target").filter(|s| !s.eq_ignore_ascii_case("system"))
-        })
+        .or_else(|| json_non_empty_str(obj, "target").filter(|s| !s.eq_ignore_ascii_case("system")))
         .unwrap_or_else(|| {
             entry_nested_str(
                 obj,
@@ -722,8 +865,8 @@ pub(crate) fn normalize_and_humanize_audit_item(obj: &mut serde_json::Map<String
     let actor = json_non_empty_str(obj, "actor").unwrap_or_default();
     let action_kind = json_non_empty_str(obj, "action_kind").unwrap_or_default();
     let mode = json_non_empty_str(obj, "mode").unwrap_or_else(|| String::from("shadow"));
-    let rule_id = json_non_empty_str(obj, "rule_id")
-        .unwrap_or_else(|| entry_nested_str(obj, &["rule_id"]));
+    let rule_id =
+        json_non_empty_str(obj, "rule_id").unwrap_or_else(|| entry_nested_str(obj, &["rule_id"]));
     let reason = json_non_empty_str(obj, "reason")
         .unwrap_or_else(|| entry_nested_str(obj, &["rca_cause", "reason", "t1_reason"]));
     let decision = json_non_empty_str(obj, "decision")
@@ -731,8 +874,8 @@ pub(crate) fn normalize_and_humanize_audit_item(obj: &mut serde_json::Map<String
         .unwrap_or_else(|| entry_nested_str(obj, &["decision", "outcome"]));
     let action_type = json_non_empty_str(obj, "action_type")
         .unwrap_or_else(|| entry_nested_str(obj, &["action_type"]));
-    let severity = json_non_empty_str(obj, "severity")
-        .unwrap_or_else(|| entry_nested_str(obj, &["severity"]));
+    let severity =
+        json_non_empty_str(obj, "severity").unwrap_or_else(|| entry_nested_str(obj, &["severity"]));
     let approval_id = json_non_empty_str(obj, "approval_id")
         .unwrap_or_else(|| entry_nested_str(obj, &["approval_id", "request_id"]));
     let idem_key = json_non_empty_str(obj, "idempotency_key")
@@ -787,7 +930,11 @@ pub(crate) fn normalize_and_humanize_audit_item(obj: &mut serde_json::Map<String
         humanize_target_ko(&short_target)
     };
     json_set_if_empty(obj, "target_label_ko", &target_label);
-    json_set_if_empty(obj, "target_icon", target_icon_for(&target_ref, &resource_type));
+    json_set_if_empty(
+        obj,
+        "target_icon",
+        target_icon_for(&target_ref, &resource_type),
+    );
 
     if !action_kind.is_empty() {
         json_set_if_empty(obj, "action_label_ko", humanize_action_ko(&action_kind));
@@ -1161,7 +1308,9 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
             clauses.push(String::from("mode IN ('enforce', 'enforced', 'approval')"));
             has_non_seq_filter = true;
         } else if low == "auto" || low == "autonomous" || m == "자동 조치" {
-            clauses.push(String::from("mode IN ('auto', 'autonomous', 'auto_remediate')"));
+            clauses.push(String::from(
+                "mode IN ('auto', 'autonomous', 'auto_remediate')",
+            ));
             has_non_seq_filter = true;
         } else if low == "shadow" || m == "감시 전용" {
             clauses.push(String::from("mode = 'shadow'"));
@@ -1186,22 +1335,70 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
         let mut agent_ors = vec![format!("actor ILIKE {pat} ESCAPE '\\'")];
         let low = ag.to_ascii_lowercase();
         let aliases: &[(&[&str], &str)] = &[
-            (&["odin", "제어 루프", "오케스트"], "actor ILIKE '%odin%' OR actor ILIKE '%control_loop%'"),
-            (&["heimdall", "관측", "측정"], "actor ILIKE '%heimdall%' OR actor ILIKE '%measurement%' OR actor ILIKE '%observ%'"),
-            (&["huginn", "이벤트 수집"], "actor ILIKE '%huginn%' OR actor ILIKE '%event_collector%'"),
-            (&["mimir", "원인 분석", "rca"], "actor ILIKE '%mimir%' OR actor ILIKE '%rca%'"),
-            (&["saga", "운영 이력", "운영 이력"], "actor ILIKE '%saga%' OR actor ILIKE '%audit%'"),
-            (&["var", "위험 평가", "승인 절차", "hil"], "actor ILIKE '%var%' OR actor ILIKE '%hil%' OR actor ILIKE '%risk%'"),
-            (&["thor", "안전 실행", "실행"], "actor ILIKE '%thor%' OR actor ILIKE '%executor%'"),
-            (&["vidar", "효과 검증"], "actor ILIKE '%vidar%' OR actor ILIKE '%verif%'"),
-            (&["forseti", "정책", "규칙"], "actor ILIKE '%forseti%' OR actor ILIKE '%policy%'"),
-            (&["bragi", "대화", "내레이터", "알림"], "actor ILIKE '%bragi%' OR actor ILIKE '%conversation%' OR actor ILIKE '%handover%'"),
-            (&["muninn", "온톨로지", "메모리"], "actor ILIKE '%muninn%' OR actor ILIKE '%ontology%'"),
-            (&["norns", "학습"], "actor ILIKE '%norns%' OR actor ILIKE '%learner%'"),
-            (&["njord", "비용"], "actor ILIKE '%njord%' OR actor ILIKE '%finops%' OR actor ILIKE '%cost%'"),
-            (&["freyr", "용량", "예측"], "actor ILIKE '%freyr%' OR actor ILIKE '%capacity%' OR actor ILIKE '%forecast%'"),
-            (&["loki", "카오스"], "actor ILIKE '%loki%' OR actor ILIKE '%chaos%'"),
-            (&["human", "운영자", "승인자"], "actor ILIKE '%human%' OR actor ILIKE '%operator%'"),
+            (
+                &["odin", "제어 루프", "오케스트"],
+                "actor ILIKE '%odin%' OR actor ILIKE '%control_loop%'",
+            ),
+            (
+                &["heimdall", "관측", "측정"],
+                "actor ILIKE '%heimdall%' OR actor ILIKE '%measurement%' OR actor ILIKE '%observ%'",
+            ),
+            (
+                &["huginn", "이벤트 수집"],
+                "actor ILIKE '%huginn%' OR actor ILIKE '%event_collector%'",
+            ),
+            (
+                &["mimir", "원인 분석", "rca"],
+                "actor ILIKE '%mimir%' OR actor ILIKE '%rca%'",
+            ),
+            (
+                &["saga", "운영 이력", "운영 이력"],
+                "actor ILIKE '%saga%' OR actor ILIKE '%audit%'",
+            ),
+            (
+                &["var", "위험 평가", "승인 절차", "hil"],
+                "actor ILIKE '%var%' OR actor ILIKE '%hil%' OR actor ILIKE '%risk%'",
+            ),
+            (
+                &["thor", "안전 실행", "실행"],
+                "actor ILIKE '%thor%' OR actor ILIKE '%executor%'",
+            ),
+            (
+                &["vidar", "효과 검증"],
+                "actor ILIKE '%vidar%' OR actor ILIKE '%verif%'",
+            ),
+            (
+                &["forseti", "정책", "규칙"],
+                "actor ILIKE '%forseti%' OR actor ILIKE '%policy%'",
+            ),
+            (
+                &["bragi", "대화", "내레이터", "알림"],
+                "actor ILIKE '%bragi%' OR actor ILIKE '%conversation%' OR actor ILIKE '%handover%'",
+            ),
+            (
+                &["muninn", "온톨로지", "메모리"],
+                "actor ILIKE '%muninn%' OR actor ILIKE '%ontology%'",
+            ),
+            (
+                &["norns", "학습"],
+                "actor ILIKE '%norns%' OR actor ILIKE '%learner%'",
+            ),
+            (
+                &["njord", "비용"],
+                "actor ILIKE '%njord%' OR actor ILIKE '%finops%' OR actor ILIKE '%cost%'",
+            ),
+            (
+                &["freyr", "용량", "예측"],
+                "actor ILIKE '%freyr%' OR actor ILIKE '%capacity%' OR actor ILIKE '%forecast%'",
+            ),
+            (
+                &["loki", "카오스"],
+                "actor ILIKE '%loki%' OR actor ILIKE '%chaos%'",
+            ),
+            (
+                &["human", "운영자", "승인자"],
+                "actor ILIKE '%human%' OR actor ILIKE '%operator%'",
+            ),
         ];
         for (keys, cond) in aliases {
             if keys.iter().any(|k| low.contains(*k) || ag.contains(*k)) {
@@ -1340,7 +1537,9 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
                 hil_by_corr.entry(cid).or_insert_with(|| meta.clone());
             }
             if !meta.approval_id.is_empty() {
-                hil_by_approval.entry(meta.approval_id.clone()).or_insert(meta);
+                hil_by_approval
+                    .entry(meta.approval_id.clone())
+                    .or_insert(meta);
             }
         }
     }
@@ -1539,7 +1738,11 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
         );
         let human_summary = format!("{actor_label} · {title_ko}");
         let risk_label = if !tier.is_empty() {
-            let sev_part = if severity_label_ko.is_empty() { "운영" } else { severity_label_ko };
+            let sev_part = if severity_label_ko.is_empty() {
+                "운영"
+            } else {
+                severity_label_ko
+            };
             format!("{} · {sev_part}", tier.to_ascii_uppercase())
         } else if !severity_label_ko.is_empty() {
             format!("심각도 {severity_label_ko}")
@@ -1633,7 +1836,11 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
     };
     let next_cursor = next_before_seq.map(|v| v.to_string());
     let integrity_verified = final_gaps == 0;
-    let integrity_status = if integrity_verified { "verified" } else { "tampered" };
+    let integrity_status = if integrity_verified {
+        "verified"
+    } else {
+        "tampered"
+    };
 
     json!({
         "measurement_status": "measured",

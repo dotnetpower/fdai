@@ -17,8 +17,8 @@
       </select>
       <button type="button" class="seg-btn" id="ovCostAnomalyChip" aria-pressed="false" data-ut-title="이상 비용만 보기" data-ut-body="기준선 초과·권고 이상 비용 항목만 필터링해 표시합니다.">이상 비용만 보기</button>
       <button type="button" class="cs-btn cs-btn-sm" id="ovCostChecklistBtn" aria-label="비용 급증 항목 체크리스트 등록" data-ut-title="비용 급증 체크리스트 추가" data-ut-body="현재 구독 범위의 비용 급증·이상 권고 항목을 대응 체크리스트에 등록합니다.">체크리스트 추가</button>
-      <span class="cs-status-inline" id="ovCostEvBadge"><span class="cs-dot" style="background:var(--sig-live)"></span><span>신선도: 최신</span></span>
-      <span id="ovCostSourceMeta">출처 <span class="cell-mono">cost-observation</span> · 서비스 그룹</span>
+      <span class="cs-status-inline" id="ovCostEvBadge"><span class="cs-dot" style="background:var(--sig-live)"></span><span>수집 상태: 최신</span></span>
+      <span id="ovCostSourceMeta">출처: Azure 비용 수집기 · 서비스 그룹</span>
     </div>
   </div>
 
@@ -59,13 +59,13 @@
 
         <div class="ov-dist-block">
           <div class="ov-dist-head">
-            <span>서비스 그룹별 지출 흐름 (Spend Flow)</span>
+            <span>서비스 그룹별 지출 비중</span>
             <div class="toolbar-inline">
               <div class="seg-group" role="group" aria-label="상위 비용 리소스 정렬" id="ovCostSpendSortGroup">
                 <button type="button" class="seg-btn is-active" aria-pressed="true" data-cost-sort="amount">비용순</button>
                 <button type="button" class="seg-btn" aria-pressed="false" data-cost-sort="name">이름순</button>
               </div>
-              <span class="cell-mono" id="ovSpendTotal">$42,800</span>
+              <span class="ov-num-cell" id="ovSpendTotal">$42,800</span>
               <button type="button" class="cs-btn cs-btn-sm" id="ovCostSpendJsonlBtn" data-action-surface="download" aria-label="구독별 비용 내역 JSONL 내보내기" data-ut-title="구독별 비용 JSONL 내보내기" data-ut-body="현재 구독 범위의 서비스 그룹별 지출 내역을 줄 단위 JSONL 파일로 내려받습니다.">JSONL</button>
               <button type="button" class="cs-btn cs-btn-sm" id="ovCostSpendCsvBtn" data-action-surface="download" aria-label="구독별 비용 내역 CSV 내보내기" data-ut-title="구독별 비용 CSV 내보내기 (조회 전용)" data-ut-body="현재 구독 범위의 서비스 그룹별 지출 내역을 CSV 파일로 내려받습니다. 미수집 항목은 미측정으로 기록됩니다.">CSV 내보내기</button>
             </div>
@@ -94,14 +94,14 @@
         </div>
 
         <div class="ov-inspector-card" style="border:1px solid var(--cs-hairline)">
-          <div class="insp-title">미수집 비용 원천 분리 (0 대체 금지)</div>
+          <div class="insp-title">미수집 비용 원천 안내</div>
           <div class="ov-icon-row">
             <img class="ov-az-ico" src="/azure-icons/monitor.svg" alt="" aria-hidden="true" loading="lazy" decoding="async">
-            <strong>focus-cost-export</strong>
+            <strong>Azure 비용 내보내기</strong>
             <span class="cs-badge">미수집</span>
           </div>
-          <p class="insp-summary">FOCUS 세부 단가 내보내기가 미연결 상태여서 세부 리소스 단위 정산 일부는 0으로 추정하지 않고 분리 표시합니다.</p>
-          <a class="cs-btn cs-btn-sm cs-btn-accent" href="/settings/integrations" data-action-surface="navigate">FOCUS 비용 내보내기 연결</a>
+          <p class="insp-summary">Azure 세부 비용 내보내기가 미연결 상태여서 리소스 단위 정산 금액은 0으로 추정하지 않고 미수집으로 표시합니다.</p>
+          <a class="cs-btn cs-btn-sm cs-btn-accent" href="/settings/integrations" data-action-surface="navigate">Azure 비용 내보내기 연결</a>
         </div>
       </aside>
     </div>
@@ -110,10 +110,10 @@
     <section class="surface-card" data-ov-section="idle-candidates" aria-label="유휴 리소스 절감 후보 및 검증 항목">
       <div class="card-head">
         <div>
-          <h3 class="card-title">유휴 리소스 절감 후보 (Azure 아이콘 · 승인 초안 연결)</h3>
-          <p class="card-desc">추정 절감액(권고/승인 대기)과 청구 원장으로 확인된 검증 절감액을 명확히 구분합니다.</p>
+          <h3 class="card-title">유휴 리소스 절감 후보 · 승인 초안 연결</h3>
+          <p class="card-desc">추정 절감액(권고·승인 대기)과 실제 청구 내역으로 확인된 검증 절감액을 명확히 구분합니다.</p>
         </div>
-        <a class="cs-btn cs-btn-sm" href="/operations/hil-queue" data-action-surface="navigate">승인 요청에서 검토</a>
+        <a class="cs-btn cs-btn-sm" href="/operations/hil-queue" data-action-surface="navigate">승인 대기함에서 검토</a>
       </div>
       <div class="ov-grid-2">
         <button type="button" class="kanban-card" data-drawer-title="aks-batch-pool-03 · 야간 유휴 노드 축소 권고" data-drawer-meta="비용 거버넌스 · 권고 · 추정 -$1,420/월" data-drawer-facts="리소스|aks-batch-pool-03 (AKS);현재 구성|node-pool-8 (유휴율 74%);제안 구성|node-pool-2 (야간 스케줄);예상 절감|$1,420 / 월 (추정치);상태|승인 초안 생성 가능" data-drawer-body="야간 시간대 CPU 활용률 12% 미만인 배치 노드 6대의 자동 축소 권고입니다. 조회 전용 화면이므로 승인 요청을 통해서만 반영됩니다." data-drawer-href="/operations/hil-queue" data-drawer-href-label="승인 초안 검토하기 →">
@@ -146,7 +146,7 @@
       <div class="toolbar-inline">
         <div class="search-wrap">
           <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-          <input type="search" class="cs-input search-input" maxlength="200" placeholder="후보 리소스 · 실행 ID 검색..." aria-label="후보 리소스 검색" data-table-search="tbl-cost-eff" data-resource-autocomplete="1" autocomplete="off" spellcheck="false">
+          <input type="search" class="cs-input search-input" maxlength="200" placeholder="후보 리소스 검색" aria-label="후보 리소스 검색" data-table-search="tbl-cost-eff" data-resource-autocomplete="1" autocomplete="off" spellcheck="false">
           <button type="button" class="search-clear" aria-label="검색어 지우기" data-clear-search="tbl-cost-eff" hidden>×</button>
         </div>
         <button type="button" class="cs-btn cs-btn-sm" data-action-surface="download" data-csv-table="#tbl-cost-eff" data-csv-name="fdai-cost-analysis-runs.csv">CSV</button>
@@ -156,10 +156,10 @@
       <table class="cs-table" id="tbl-cost-eff" data-sortable aria-label="리소스 효율 후보 테이블">
         <thead><tr><th scope="col" data-sort-key="resource">리소스</th><th scope="col" data-sort-key="current">현재 구성</th><th scope="col" data-sort-key="proposed">제안 구성</th><th scope="col" data-sort-key="util">활용률(P95)</th><th scope="col" data-sort-key="savings">예상 절감</th><th scope="col" data-sort-key="status">상태</th></tr></thead>
         <tbody>
-          <tr data-row-tone="sre" data-fdai-nav-row="1" tabindex="0"><td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/kubernetes-services.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>aks-batch-pool-03</span></span></td><td>node-pool-8</td><td>node-pool-2</td><td class="cell-mono">14%</td><td class="cell-mono">-$1,420/월</td><td><span class="ov-row-act-wrap"><span class="cs-badge tone-sre">권고</span><button type="button" class="fdai-copy-chip" data-ov-copy-text="aks-batch-pool-03 | node-pool-8 -> node-pool-2 | -$1,420/월" aria-label="aks-batch-pool-03 요약 복사">복사</button></span></td></tr>
-          <tr data-row-tone="human" data-fdai-nav-row="1" tabindex="0"><td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/disks.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>disk-orphan-east-09</span></span></td><td>Premium P30</td><td>스냅샷 후 삭제</td><td class="cell-mono">0% (미연결)</td><td class="cell-mono">-$380/월</td><td><span class="ov-row-act-wrap"><span class="cs-badge tone-human">승인 대기</span><button type="button" class="fdai-copy-chip" data-ov-copy-text="disk-orphan-east-09 | Premium P30 -> 스냅샷 후 삭제 | -$380/월" aria-label="disk-orphan-east-09 요약 복사">복사</button></span></td></tr>
-          <tr data-row-tone="sre" data-fdai-nav-row="1" tabindex="0"><td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/postgresql.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>pg-analytics-dev-02</span></span></td><td>E8ds_v4</td><td>D4ds_v4</td><td class="cell-mono">18%</td><td class="cell-mono">-$940/월</td><td><span class="ov-row-act-wrap"><span class="cs-badge tone-sre">권고</span><button type="button" class="fdai-copy-chip" data-ov-copy-text="pg-analytics-dev-02 | E8ds_v4 -> D4ds_v4 | -$940/월" aria-label="pg-analytics-dev-02 요약 복사">복사</button></span></td></tr>
-          <tr data-row-tone="live" data-fdai-nav-row="1" tabindex="0"><td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/cache-redis.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>redis-dev-cache-01</span></span></td><td>Premium P2</td><td>Standard C2</td><td class="cell-mono">24%</td><td class="cell-mono">-$620/월</td><td><span class="ov-row-act-wrap"><span class="cs-badge tone-live">검증 완료</span><button type="button" class="fdai-copy-chip" data-ov-copy-text="redis-dev-cache-01 | Premium P2 -> Standard C2 | -$620/월" aria-label="redis-dev-cache-01 요약 복사">복사</button></span></td></tr>
+          <tr data-row-tone="sre" data-fdai-nav-row="1" tabindex="0"><td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/kubernetes-services.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>aks-batch-pool-03</span></span></td><td>node-pool-8</td><td>node-pool-2</td><td class="ov-num-cell">14%</td><td class="ov-num-cell">-$1,420/월</td><td><span class="ov-row-act-wrap"><span class="cs-badge tone-sre">권고</span><button type="button" class="fdai-copy-chip" data-ov-copy-text="aks-batch-pool-03 | node-pool-8 -> node-pool-2 | -$1,420/월" aria-label="aks-batch-pool-03 요약 복사">복사</button></span></td></tr>
+          <tr data-row-tone="human" data-fdai-nav-row="1" tabindex="0"><td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/disks.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>disk-orphan-east-09</span></span></td><td>Premium P30</td><td>스냅샷 후 삭제</td><td class="ov-num-cell">0% (미연결)</td><td class="ov-num-cell">-$380/월</td><td><span class="ov-row-act-wrap"><span class="cs-badge tone-human">승인 대기</span><button type="button" class="fdai-copy-chip" data-ov-copy-text="disk-orphan-east-09 | Premium P30 -> 스냅샷 후 삭제 | -$380/월" aria-label="disk-orphan-east-09 요약 복사">복사</button></span></td></tr>
+          <tr data-row-tone="sre" data-fdai-nav-row="1" tabindex="0"><td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/postgresql.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>pg-analytics-dev-02</span></span></td><td>E8ds_v4</td><td>D4ds_v4</td><td class="ov-num-cell">18%</td><td class="ov-num-cell">-$940/월</td><td><span class="ov-row-act-wrap"><span class="cs-badge tone-sre">권고</span><button type="button" class="fdai-copy-chip" data-ov-copy-text="pg-analytics-dev-02 | E8ds_v4 -> D4ds_v4 | -$940/월" aria-label="pg-analytics-dev-02 요약 복사">복사</button></span></td></tr>
+          <tr data-row-tone="live" data-fdai-nav-row="1" tabindex="0"><td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/cache-redis.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>redis-dev-cache-01</span></span></td><td>Premium P2</td><td>Standard C2</td><td class="ov-num-cell">24%</td><td class="ov-num-cell">-$620/월</td><td><span class="ov-row-act-wrap"><span class="cs-badge tone-live">검증 완료</span><button type="button" class="fdai-copy-chip" data-ov-copy-text="redis-dev-cache-01 | Premium P2 -> Standard C2 | -$620/월" aria-label="redis-dev-cache-01 요약 복사">복사</button></span></td></tr>
           <tr class="empty-row" data-empty-row="tbl-cost-eff" hidden><td colspan="6">일치하는 후보 리소스가 없습니다.</td></tr>
         </tbody>
       </table>

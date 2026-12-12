@@ -1256,13 +1256,16 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      width: 20px;
-      height: 20px;
+      width: 24px;
+      height: 24px;
       flex: 0 0 auto;
       border-radius: 50%;
       border: 1px solid var(--cs-edge);
       font-size: 12px;
       color: var(--cs-text-soft);
+    }
+    .sl-onb-item button {
+      min-height: 24px;
     }
     .sl-onb-check.is-done {
       color: var(--sig-live);

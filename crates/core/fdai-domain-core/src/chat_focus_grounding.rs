@@ -76,8 +76,95 @@ pub fn sanitize_entity_kind(raw: &str) -> String {
         "workflow" => String::from("workflow"),
         "baseline" => String::from("baseline"),
         "cost_governance" => String::from("cost_governance"),
+        "capability" => String::from("capability"),
+        "agent" => String::from("agent"),
+        "skill" => String::from("skill"),
+        "rule" => String::from("rule"),
+        "governance_doc" => String::from("governance_doc"),
+        "lab_experiment" => String::from("lab_experiment"),
+        "setting" => String::from("setting"),
+        "panel" => String::from("panel"),
+        "report" => String::from("report"),
+        "metric" => String::from("metric"),
+        "resource" => String::from("azure_resource"),
         _ => String::new(),
     }
+}
+
+/// Returns true when `raw` matches a console navigation panel slug rather than an Azure resource ID.
+/// Prevents right-sidebar panel slugs (e.g. `capabilities`, `live`, `rules`, `settings-iam`) from
+/// polluting resource keyword search or read-only mutation target labels.
+#[must_use]
+pub fn is_console_panel_slug(raw: &str) -> bool {
+    let s = raw.trim().to_ascii_lowercase();
+    if s.is_empty() {
+        return false;
+    }
+    if s.starts_with("settings-") {
+        return true;
+    }
+    matches!(
+        s.as_str(),
+        "active-scope"
+            | "command-deck-chat"
+            | "dashboard"
+            | "dashboard-v2"
+            | "operating-outcomes"
+            | "control-assurance"
+            | "verticals"
+            | "cost-governance"
+            | "llm-cost"
+            | "live"
+            | "gpu"
+            | "incidents"
+            | "code-security"
+            | "vulnerability-risk"
+            | "configuration-baselines"
+            | "hil-queue"
+            | "alert-quality"
+            | "detection-readiness"
+            | "workflow-apps"
+            | "processes"
+            | "scheduler-runs"
+            | "background-tasks"
+            | "change-requests"
+            | "change-calendar"
+            | "agents"
+            | "pantheon"
+            | "handover"
+            | "agent-activity"
+            | "skills"
+            | "capabilities"
+            | "rules"
+            | "trust-routing"
+            | "ontology"
+            | "scope"
+            | "architecture"
+            | "blast-radius"
+            | "promotion-gates"
+            | "change-policies"
+            | "workflow-builder"
+            | "automation-blueprints"
+            | "knowledge"
+            | "github"
+            | "gitlab"
+            | "azure-devops"
+            | "documents"
+            | "audit"
+            | "trace"
+            | "rca"
+            | "browser-evidence"
+            | "conversation-search"
+            | "reports"
+            | "labs"
+            | "aks-commerce"
+            | "assurance-twin"
+            | "forecast-learning"
+            | "conversation-assurance"
+            | "context-selection-comparisons"
+            | "agent-gateway"
+            | "settings"
+    )
 }
 
 /// Sanitizes untrusted client strings against prompt/control/directive/ZWSP injection.
@@ -681,6 +768,37 @@ pub fn classify_chat_focus_domain(
             extracted_identifier: id,
             rationale: String::from("Operational change request record"),
             secondary_domains: collect_secondary("change_request"),
+        };
+    }
+
+    // 9. Console catalog / agent / rule / governance / lab / setting / panel items
+    let explicit_console_catalog = matches!(
+        kind_low.as_str(),
+        "capability"
+            | "agent"
+            | "skill"
+            | "rule"
+            | "governance_doc"
+            | "lab_experiment"
+            | "setting"
+            | "panel"
+            | "report"
+            | "metric"
+            | "workflow"
+            | "baseline"
+            | "cost_governance"
+    );
+    if explicit_console_catalog {
+        return FocusClassification {
+            domain_kind: kind_low,
+            is_non_resource_ledger: true,
+            explicit_focus_non_resource: true,
+            has_strong_text_signal: false,
+            suppress_resource_absence: false,
+            resolver_target: String::from("console_catalog_and_ledger"),
+            extracted_identifier: focus.entity_id.clone(),
+            rationale: String::from("Console non-resource item focus context"),
+            secondary_domains: collect_secondary("console_item"),
         };
     }
 

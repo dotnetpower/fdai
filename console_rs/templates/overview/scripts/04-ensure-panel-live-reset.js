@@ -1045,7 +1045,7 @@
           ctx.textAlign = "center";
           ctx.fillStyle = pal.liveTextStr;
           ctx.font = '600 12px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-          ctx.fillText(ovCanvasTr("미래 예측 (+5m)", "Forecast (+5m)"), fMid, g.yTop + 14);
+          ctx.fillText(ovCanvasTr("미래 예측 (+5m)", "Forecast (+5m)"), fMid, g.yTop + 42);
           if (!st.forecastPts.length) {
             const midY = (g.yTop + g.yBot) / 2;
             ctx.fillStyle = pal.textSoftStr;

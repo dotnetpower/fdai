@@ -481,7 +481,7 @@
       if (blastEl) {
         var br = c.blastRadius || null;
         if (!br) {
-          blastEl.replaceChildren(mk("span", { className: "cell-muted", text: "영향 범위 정보 미측정 (0 대체 금지)" }));
+          blastEl.replaceChildren(mk("span", { className: "cell-muted", text: "영향 범위 정보 미측정" }));
         } else {
           var directTxt = (typeof br.directAffectedCount === "number")
             ? (fmtNum(br.directAffectedCount) + "개 리소스")
@@ -625,7 +625,7 @@
         };
         var hypTechDetails = mk("details", { className: "drawer-tech-details" }, [
           mk("summary", null, [
-            mk("span", { text: "기술 상세 (후보 가설 검증 스니펫 · JSON)" }),
+            mk("span", { text: "후보 가설 검증 스니펫 (JSON)" }),
             mk("span", { className: "drawer-tech-hint", text: "펼쳐서 확인" })
           ]),
           mk("div", { className: "drawer-tech-list" }, [
@@ -670,7 +670,7 @@
         };
         var exTechDetails = mk("details", { className: "drawer-tech-details" }, [
           mk("summary", null, [
-            mk("span", { text: "기술 상세 (제외 근거 스니펫 · JSON)" }),
+            mk("span", { text: "제외 근거 스니펫 (JSON)" }),
             mk("span", { className: "drawer-tech-hint", text: "펼쳐서 확인" })
           ]),
           mk("div", { className: "drawer-tech-list" }, [
@@ -712,7 +712,7 @@
         };
         var rcaTechDetails = mk("details", { className: "drawer-tech-details" }, [
           mk("summary", null, [
-            mk("span", { text: "기술 상세 (사건 식별자 · 근거 스니펫 JSON)" }),
+            mk("span", { text: "추적 참조 ID · 근거 스니펫 (JSON)" }),
             mk("span", { className: "drawer-tech-hint", text: "펼쳐서 확인" })
           ]),
           mk("div", { className: "drawer-tech-list" }, [

@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) async fn load_operational_documents_map(db: &DbHandle) -> Map<String, Value> {
     if !db.is_configured() {
         return Map::new();
@@ -131,7 +130,12 @@ pub(super) fn sanitize_doc_blocks(raw_blocks: &[Value]) -> Vec<Value> {
                     .get("lang")
                     .and_then(Value::as_str)
                     .map(str::trim)
-                    .filter(|s| !s.is_empty() && s.len() <= 24 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '+')))
+                    .filter(|s| {
+                        !s.is_empty()
+                            && s.len() <= 24
+                            && s.chars()
+                                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '+'))
+                    })
                     .unwrap_or("yaml");
                 obj.insert("lang".to_string(), json!(lang));
             }
@@ -142,12 +146,20 @@ pub(super) fn sanitize_doc_blocks(raw_blocks: &[Value]) -> Vec<Value> {
 
 pub(super) fn format_user_doc_for_console(doc: &Value) -> Value {
     let doc_id = doc.get("doc_id").and_then(Value::as_str).unwrap_or("");
-    let title = doc.get("title").and_then(Value::as_str).unwrap_or("무제 운영 문서");
+    let title = doc
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("무제 운영 문서");
     let collection = sanitize_doc_collection(
-        doc.get("collection").and_then(Value::as_str).unwrap_or("sre-runbooks"),
+        doc.get("collection")
+            .and_then(Value::as_str)
+            .unwrap_or("sre-runbooks"),
     );
     let active = doc.get("active").and_then(Value::as_bool).unwrap_or(true);
-    let cur_ver = doc.get("current_version").and_then(Value::as_u64).unwrap_or(1);
+    let cur_ver = doc
+        .get("current_version")
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
     let versions = doc
         .get("versions")
         .and_then(Value::as_array)
@@ -169,18 +181,14 @@ pub(super) fn format_user_doc_for_console(doc: &Value) -> Value {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let markdown = latest
-        .get("markdown")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+    let markdown = latest.get("markdown").and_then(Value::as_str).unwrap_or("");
     let content_sha = latest
         .get("content_sha256")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let distillation = latest
-        .get("distillation")
-        .cloned()
-        .unwrap_or_else(|| json!({ "entities": [], "causal_edges": [], "entity_count": 0, "causal_edge_count": 0 }));
+    let distillation = latest.get("distillation").cloned().unwrap_or_else(
+        || json!({ "entities": [], "causal_edges": [], "entity_count": 0, "causal_edge_count": 0 }),
+    );
     let onto_refs = distillation
         .get("ontology_refs")
         .and_then(Value::as_array)
@@ -231,8 +239,12 @@ pub async fn fetch_operational_documents_unified(
         fetch_catalog_documents_filtered(db, collection, search, limit),
         load_operational_documents_map(db),
     );
-    let q_low = search.map(|s| s.trim().to_ascii_lowercase()).unwrap_or_default();
-    let col_filter = collection.map(str::trim).filter(|c| !c.is_empty() && *c != "all");
+    let q_low = search
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    let col_filter = collection
+        .map(str::trim)
+        .filter(|c| !c.is_empty() && *c != "all");
 
     let mut user_docs = Vec::new();
     let mut active_user_docs = 0usize;
@@ -241,12 +253,19 @@ pub async fn fetch_operational_documents_unified(
 
     for doc in user_map.values() {
         let formatted = format_user_doc_for_console(doc);
-        let is_active = formatted.get("active").and_then(Value::as_bool).unwrap_or(true);
+        let is_active = formatted
+            .get("active")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
         if is_active {
             active_user_docs += 1;
             if let Some(d) = formatted.get("distillation") {
-                total_distilled_entities += d.get("entity_count").and_then(Value::as_u64).unwrap_or(0) as usize;
-                total_distilled_edges += d.get("causal_edge_count").and_then(Value::as_u64).unwrap_or(0) as usize;
+                total_distilled_entities +=
+                    d.get("entity_count").and_then(Value::as_u64).unwrap_or(0) as usize;
+                total_distilled_edges += d
+                    .get("causal_edge_count")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0) as usize;
             }
         }
         if let Some(cf) = col_filter {
@@ -258,8 +277,14 @@ pub async fn fetch_operational_documents_unified(
             let hay = format!(
                 "{} {} {}",
                 formatted.get("title").and_then(Value::as_str).unwrap_or(""),
-                formatted.get("markdown").and_then(Value::as_str).unwrap_or(""),
-                formatted.get("original_filename").and_then(Value::as_str).unwrap_or("")
+                formatted
+                    .get("markdown")
+                    .and_then(Value::as_str)
+                    .unwrap_or(""),
+                formatted
+                    .get("original_filename")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
             )
             .to_lowercase();
             if !hay.contains(&q_low) {
@@ -278,7 +303,10 @@ pub async fn fetch_operational_documents_unified(
     let mut catalog_total = 0i64;
     let mut status = "measured";
     if let Some(arr) = catalog_val.get("documents").and_then(Value::as_array) {
-        catalog_total = catalog_val.get("total").and_then(Value::as_i64).unwrap_or(arr.len() as i64);
+        catalog_total = catalog_val
+            .get("total")
+            .and_then(Value::as_i64)
+            .unwrap_or(arr.len() as i64);
         for item in arr {
             let mut m = item.clone();
             if let Some(obj) = m.as_object_mut() {
@@ -452,7 +480,11 @@ pub(super) async fn save_operational_document_with_upload_meta(
             ));
         }
         let short_id = &content_sha[..10];
-        let base_slug = if norm_stem.is_empty() { "doc" } else { norm_stem.as_str() };
+        let base_slug = if norm_stem.is_empty() {
+            "doc"
+        } else {
+            norm_stem.as_str()
+        };
         let ascii_slug: String = base_slug
             .chars()
             .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
@@ -481,8 +513,13 @@ pub(super) async fn save_operational_document_with_upload_meta(
         .unwrap_or("");
     let diff_summary = compute_line_diff_summary(prev_md, &masked_md);
     let chunks = build_document_chunks(&final_blocks, &masked_md);
-    let distillation =
-        distill_document_to_causal_ontology(&doc_id, next_ver, &content_sha, &final_blocks, &masked_md);
+    let distillation = distill_document_to_causal_ontology(
+        &doc_id,
+        next_ver,
+        &content_sha,
+        &final_blocks,
+        &masked_md,
+    );
 
     let msg = if commit_message.trim().is_empty() {
         if prev_ver == 0 {
@@ -532,7 +569,11 @@ pub(super) async fn save_operational_document_with_upload_meta(
     }
 
     let is_active = active_opt
-        .or_else(|| existing_doc.as_ref().and_then(|d| d.get("active").and_then(Value::as_bool)))
+        .or_else(|| {
+            existing_doc
+                .as_ref()
+                .and_then(|d| d.get("active").and_then(Value::as_bool))
+        })
         .unwrap_or(true);
     let created_at = existing_doc
         .as_ref()
@@ -557,7 +598,11 @@ pub(super) async fn save_operational_document_with_upload_meta(
                 existing_doc
                     .as_ref()
                     .and_then(|d| d.get("source_kind").and_then(Value::as_str))
-                    .unwrap_or(if forked_from.is_some() { "forked-catalog" } else { "editor" })
+                    .unwrap_or(if forked_from.is_some() {
+                        "forked-catalog"
+                    } else {
+                        "editor"
+                    })
                     .to_string(),
                 existing_doc
                     .as_ref()
@@ -623,7 +668,10 @@ pub async fn toggle_operational_document_active(
     if let Some(obj) = doc.as_object_mut() {
         obj.insert("active".to_string(), json!(active));
         obj.insert("updated_at".to_string(), json!(now_iso));
-        obj.insert("updated_by".to_string(), json!(utf8_truncate(actor.trim(), 96)));
+        obj.insert(
+            "updated_by".to_string(),
+            json!(utf8_truncate(actor.trim(), 96)),
+        );
         obj.insert(
             "last_toggle_reason".to_string(),
             json!(utf8_truncate(reason.trim(), 200)),
@@ -634,7 +682,11 @@ pub async fn toggle_operational_document_active(
         db,
         &docs,
         actor,
-        if active { "governance.documents.activate" } else { "governance.documents.deactivate" },
+        if active {
+            "governance.documents.activate"
+        } else {
+            "governance.documents.deactivate"
+        },
         idempotency_key,
     )
     .await?;
@@ -690,12 +742,27 @@ pub async fn revert_operational_document(
             json!({ "code": "version_not_found", "message": "Target version to revert was not found." }),
         ));
     };
-    let cur_ver = doc.get("current_version").and_then(Value::as_u64).unwrap_or(1);
+    let cur_ver = doc
+        .get("current_version")
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
     let next_ver = cur_ver + 1;
     let now_iso = format_utc_now_iso();
-    let blocks = target.get("blocks").and_then(Value::as_array).cloned().unwrap_or_default();
-    let md = target.get("markdown").and_then(Value::as_str).unwrap_or("").to_string();
-    let sha = target.get("content_sha256").and_then(Value::as_str).unwrap_or("").to_string();
+    let blocks = target
+        .get("blocks")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let md = target
+        .get("markdown")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let sha = target
+        .get("content_sha256")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     let chunks = build_document_chunks(&blocks, &md);
     let distillation = distill_document_to_causal_ontology(doc_id, next_ver, &sha, &blocks, &md);
 
@@ -723,11 +790,21 @@ pub async fn revert_operational_document(
     if let Some(obj) = doc.as_object_mut() {
         obj.insert("current_version".to_string(), json!(next_ver));
         obj.insert("updated_at".to_string(), json!(now_iso));
-        obj.insert("updated_by".to_string(), json!(utf8_truncate(actor.trim(), 96)));
+        obj.insert(
+            "updated_by".to_string(),
+            json!(utf8_truncate(actor.trim(), 96)),
+        );
         obj.insert("versions".to_string(), Value::Array(next_versions));
     }
     docs.insert(doc_id.to_string(), doc.clone());
-    persist_operational_documents_map(db, &docs, actor, "governance.documents.revert", idempotency_key).await?;
+    persist_operational_documents_map(
+        db,
+        &docs,
+        actor,
+        "governance.documents.revert",
+        idempotency_key,
+    )
+    .await?;
     let projection_sync = sync_document_projection_atomic(db, &doc).await;
     Ok(json!({
         "persisted": true,
@@ -759,24 +836,47 @@ pub async fn distill_operational_document_now(
             json!({ "code": "document_not_found", "message": "Operational document to distill was not found." }),
         ));
     };
-    let cur_ver = doc.get("current_version").and_then(Value::as_u64).unwrap_or(1);
+    let cur_ver = doc
+        .get("current_version")
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
     let mut updated_distill = json!({});
     if let Some(versions) = doc.get_mut("versions").and_then(Value::as_array_mut) {
         if let Some(v) = versions
             .iter_mut()
             .find(|v| v.get("version").and_then(Value::as_u64) == Some(cur_ver))
         {
-            let blocks = v.get("blocks").and_then(Value::as_array).cloned().unwrap_or_default();
-            let md = v.get("markdown").and_then(Value::as_str).unwrap_or("").to_string();
-            let sha = v.get("content_sha256").and_then(Value::as_str).unwrap_or("").to_string();
-            updated_distill = distill_document_to_causal_ontology(doc_id, cur_ver, &sha, &blocks, &md);
+            let blocks = v
+                .get("blocks")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let md = v
+                .get("markdown")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let sha = v
+                .get("content_sha256")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            updated_distill =
+                distill_document_to_causal_ontology(doc_id, cur_ver, &sha, &blocks, &md);
             if let Some(vo) = v.as_object_mut() {
                 vo.insert("distillation".to_string(), updated_distill.clone());
             }
         }
     }
     docs.insert(doc_id.to_string(), doc.clone());
-    persist_operational_documents_map(db, &docs, actor, "governance.documents.distill", idempotency_key).await?;
+    persist_operational_documents_map(
+        db,
+        &docs,
+        actor,
+        "governance.documents.distill",
+        idempotency_key,
+    )
+    .await?;
     let projection_sync = sync_document_projection_atomic(db, &doc).await;
     Ok(json!({
         "persisted": true,
@@ -795,7 +895,11 @@ pub async fn analyze_document_upload(
     collection: &str,
     content_base64: &str,
 ) -> Result<Value, (u16, Value)> {
-    let clean_name = filename.rsplit(['/', '\\']).next().unwrap_or(filename).trim();
+    let clean_name = filename
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(filename)
+        .trim();
     if clean_name.is_empty()
         || clean_name.len() > 200
         || clean_name.contains("..")
@@ -810,7 +914,10 @@ pub async fn analyze_document_upload(
         .rsplit_once('.')
         .map(|(_, e)| e.to_ascii_lowercase())
         .unwrap_or_default();
-    if !matches!(ext.as_str(), "pdf" | "pptx" | "docx" | "md" | "markdown" | "txt") {
+    if !matches!(
+        ext.as_str(),
+        "pdf" | "pptx" | "docx" | "md" | "markdown" | "txt"
+    ) {
         return Err((
             400,
             json!({ "code": "unsupported_format", "message": "Supported formats are PDF, PPTX, DOCX, Markdown (.md), and TXT." }),
@@ -818,8 +925,12 @@ pub async fn analyze_document_upload(
     }
     let raw = decode_base64_bounded(content_base64, MAX_UPLOAD_RAW_BYTES)
         .map_err(|msg| (400, json!({ "code": "invalid_payload", "message": msg })))?;
-    let scan_verdict = scan_upload_security(&raw, &ext)
-        .map_err(|msg| (422, json!({ "code": "security_quarantined", "message": msg })))?;
+    let scan_verdict = scan_upload_security(&raw, &ext).map_err(|msg| {
+        (
+            422,
+            json!({ "code": "security_quarantined", "message": msg }),
+        )
+    })?;
     let artifact_sha = sha256_hex_bytes(&raw);
 
     let (meta_title, raw_md, raw_blocks) = match ext.as_str() {
@@ -861,7 +972,10 @@ pub async fn analyze_document_upload(
     let mut candidates: Vec<(f64, Value)> = Vec::new();
 
     for (eid, doc) in &existing {
-        let cur_ver = doc.get("current_version").and_then(Value::as_u64).unwrap_or(1);
+        let cur_ver = doc
+            .get("current_version")
+            .and_then(Value::as_u64)
+            .unwrap_or(1);
         let versions = doc.get("versions").and_then(Value::as_array);
         let latest = versions.and_then(|vs| vs.last());
         let prev_art_sha = latest
@@ -878,10 +992,15 @@ pub async fn analyze_document_upload(
                 "reason": "Matching SHA-256 digest (duplicate file)"
             }));
         }
-        let doc_stem = doc.get("normalized_stem").and_then(Value::as_str).unwrap_or("");
+        let doc_stem = doc
+            .get("normalized_stem")
+            .and_then(Value::as_str)
+            .unwrap_or("");
         let doc_title = doc.get("title").and_then(Value::as_str).unwrap_or("");
         let doc_col = doc.get("collection").and_then(Value::as_str).unwrap_or("");
-        let prev_md = latest.and_then(|v| v.get("markdown").and_then(Value::as_str)).unwrap_or("");
+        let prev_md = latest
+            .and_then(|v| v.get("markdown").and_then(Value::as_str))
+            .unwrap_or("");
 
         let stem_exact = !norm_stem.is_empty() && doc_stem == norm_stem;
         let doc_stem_tokens = tokenize_for_similarity(&format!("{doc_stem} {doc_title}"));
@@ -1025,7 +1144,10 @@ pub async fn infer_document_causal_ontology(
     let mut edge_evidence: Vec<Value> = Vec::new();
     let mut source_docs_used: Vec<Value> = Vec::new();
 
-    let mut ingest_distillation = |distill: &Value, src_doc_id: &str, src_title: &str, src_ver: u64| {
+    let mut ingest_distillation = |distill: &Value,
+                                   src_doc_id: &str,
+                                   src_title: &str,
+                                   src_ver: u64| {
         if let Some(ents) = distill.get("entities").and_then(Value::as_array) {
             for e in ents.iter().take(MAX_CAUSAL_INFER_NODES) {
                 if node_labels.len() >= MAX_CAUSAL_INFER_NODES {
@@ -1037,8 +1159,12 @@ pub async fn infer_document_causal_ontology(
                 }
                 let lbl = e.get("label").and_then(Value::as_str).unwrap_or(id);
                 let kind = e.get("kind").and_then(Value::as_str).unwrap_or("Concept");
-                node_labels.entry(id.to_string()).or_insert_with(|| utf8_truncate(lbl, 96));
-                node_kinds.entry(id.to_string()).or_insert_with(|| utf8_truncate(kind, 32));
+                node_labels
+                    .entry(id.to_string())
+                    .or_insert_with(|| utf8_truncate(lbl, 96));
+                node_kinds
+                    .entry(id.to_string())
+                    .or_insert_with(|| utf8_truncate(kind, 32));
             }
         }
         if let Some(eds) = distill.get("causal_edges").and_then(Value::as_array) {
@@ -1074,7 +1200,8 @@ pub async fn infer_document_causal_ontology(
                 let inh_refs: Vec<&str> = inhs.iter().map(String::as_str).collect();
                 let mut trial = graph.clone();
                 trial.add_edge(from, to, weight.clamp(-10.0, 10.0), &inh_refs);
-                if trial.nodes.len() <= MAX_CAUSAL_INFER_NODES && trial.topological_order().is_ok() {
+                if trial.nodes.len() <= MAX_CAUSAL_INFER_NODES && trial.topological_order().is_ok()
+                {
                     graph = trial;
                     edge_evidence.push(json!({
                         "from": from,
@@ -1095,13 +1222,18 @@ pub async fn infer_document_causal_ontology(
 
     if let Some(inline) = inline_distillation {
         ingest_distillation(inline, doc_id.unwrap_or("inline"), "편집 중 문서", 1);
-        source_docs_used.push(json!({ "doc_id": doc_id.unwrap_or("inline"), "title": "편집 중 문서", "version": 1 }));
+        source_docs_used.push(
+            json!({ "doc_id": doc_id.unwrap_or("inline"), "title": "편집 중 문서", "version": 1 }),
+        );
     } else {
         let user_docs = load_operational_documents_map(db).await;
         if scope == "doc" {
             if let Some(target_id) = doc_id {
                 if let Some(target_doc) = user_docs.get(target_id) {
-                    let is_active = target_doc.get("active").and_then(Value::as_bool).unwrap_or(true);
+                    let is_active = target_doc
+                        .get("active")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true);
                     if !is_active {
                         return Err((
                             409,
@@ -1123,15 +1255,23 @@ pub async fn infer_document_causal_ontology(
                 continue;
             }
             let title = doc.get("title").and_then(Value::as_str).unwrap_or(id);
-            let cur_ver = doc.get("current_version").and_then(Value::as_u64).unwrap_or(1);
-            if let Some(latest) = doc.get("versions").and_then(Value::as_array).and_then(|vs| {
-                vs.iter()
-                    .find(|v| v.get("version").and_then(Value::as_u64) == Some(cur_ver))
-                    .or_else(|| vs.last())
-            }) {
+            let cur_ver = doc
+                .get("current_version")
+                .and_then(Value::as_u64)
+                .unwrap_or(1);
+            if let Some(latest) = doc
+                .get("versions")
+                .and_then(Value::as_array)
+                .and_then(|vs| {
+                    vs.iter()
+                        .find(|v| v.get("version").and_then(Value::as_u64) == Some(cur_ver))
+                        .or_else(|| vs.last())
+                })
+            {
                 if let Some(distill) = latest.get("distillation") {
                     ingest_distillation(distill, id, title, cur_ver);
-                    source_docs_used.push(json!({ "doc_id": id, "title": title, "version": cur_ver }));
+                    source_docs_used
+                        .push(json!({ "doc_id": id, "title": title, "version": cur_ver }));
                 }
             }
         }
@@ -1198,12 +1338,22 @@ pub async fn infer_document_causal_ontology(
     let zero_exog = BTreeMap::new();
     let inter = graph
         .do_intervention(&t_id, do_value, Some(&y_id), &zero_exog, inhibitors_map)
-        .map_err(|msg| (422, json!({ "code": "intervention_failed", "message": msg })))?;
+        .map_err(|msg| {
+            (
+                422,
+                json!({ "code": "intervention_failed", "message": msg }),
+            )
+        })?;
 
     // Rung 3: Counterfactual (Abduction -> Action -> Prediction)
     let cf = graph
         .evaluate_counterfactual(observed_map, &t_id, do_value, &y_id, inhibitors_map)
-        .map_err(|msg| (422, json!({ "code": "counterfactual_failed", "message": msg })))?;
+        .map_err(|msg| {
+            (
+                422,
+                json!({ "code": "counterfactual_failed", "message": msg }),
+            )
+        })?;
 
     let post_effects: Vec<Value> = inter
         .post_intervention_values
@@ -1318,7 +1468,10 @@ pub(super) fn map_ontology_resource_to_security_node(
     let nm_low = name.to_ascii_lowercase();
     let id_low = id.to_ascii_lowercase();
 
-    let kind = if rt_low.contains("keyvault") || rt_low.contains("key-vault") || rt_low.contains("secret") {
+    let kind = if rt_low.contains("keyvault")
+        || rt_low.contains("key-vault")
+        || rt_low.contains("secret")
+    {
         SecurityNodeKind::KeyVault
     } else if rt_low.contains("postgres")
         || rt_low.contains("sql")
@@ -1327,7 +1480,10 @@ pub(super) fn map_ontology_resource_to_security_node(
         || rt_low.contains("mysql")
     {
         SecurityNodeKind::Database
-    } else if rt_low.contains("storage") || rt_low.contains("blob") || rt_low.contains("object-storage") {
+    } else if rt_low.contains("storage")
+        || rt_low.contains("blob")
+        || rt_low.contains("object-storage")
+    {
         SecurityNodeKind::StorageAccount
     } else if rt_low.contains("kubernetes") || rt_low.contains("aks") {
         SecurityNodeKind::ContainerCluster
@@ -1347,11 +1503,17 @@ pub(super) fn map_ontology_resource_to_security_node(
         || rt_low.contains("api-gateway")
     {
         SecurityNodeKind::PublicEndpoint
-    } else if rt_low.contains("managedidentit") || rt_low.contains("managed-identity") || rt_low.contains("userassigned") {
+    } else if rt_low.contains("managedidentit")
+        || rt_low.contains("managed-identity")
+        || rt_low.contains("userassigned")
+    {
         SecurityNodeKind::ManagedIdentity
     } else if rt_low.contains("roleassignment") || rt_low.contains("role-assignment") {
         SecurityNodeKind::RoleAssignment
-    } else if nm_low.contains("runner") || nm_low.contains("ci-worker") || id_low.contains("ci-worker") {
+    } else if nm_low.contains("runner")
+        || nm_low.contains("ci-worker")
+        || id_low.contains("ci-worker")
+    {
         SecurityNodeKind::RunnerHost
     } else {
         SecurityNodeKind::ComputeWorkload
@@ -1396,7 +1558,11 @@ pub(super) fn map_ontology_resource_to_security_node(
         node.is_internet_exposed = true;
         node.public_network_access_enabled = true;
     }
-    if let Some(pna) = prop_bool(&["publicNetworkAccess", "public_network_access_enabled", "allowBlobPublicAccess"]) {
+    if let Some(pna) = prop_bool(&[
+        "publicNetworkAccess",
+        "public_network_access_enabled",
+        "allowBlobPublicAccess",
+    ]) {
         node.public_network_access_enabled = pna;
         if pna && node.is_crown_jewel {
             node.is_internet_exposed = true;
@@ -1484,10 +1650,12 @@ pub async fn fetch_live_subscription_shield_projection(db: &DbHandle) -> Value {
          WHERE object_type = 'Resource' \
          ORDER BY updated_at DESC LIMIT 2500";
     let link_sql = "SELECT from_id, to_id, link_type FROM ontology_link LIMIT 6000";
+    let saved_scope_sql = "SELECT value::text FROM state_kv WHERE key = 'settings:onboarding:azure-scope:v1' LIMIT 1";
 
-    let (res_q, link_q) = tokio::join!(
+    let (res_q, link_q, saved_scope_q) = tokio::join!(
         db.query_single_readonly(res_sql),
         db.query_single_readonly(link_sql),
+        db.query_single_readonly(saved_scope_sql),
     );
     let Ok(res_rows) = res_q else {
         return json!({
@@ -1518,6 +1686,9 @@ pub async fn fetch_live_subscription_shield_projection(db: &DbHandle) -> Value {
     let mut latest_ts_secs: u64 = 0;
     let mut by_sub: BTreeMap<String, SubscriptionSecuritySnapshot> = BTreeMap::new();
     let mut node_to_sub: HashMap<String, String> = HashMap::with_capacity(res_rows.rows.len());
+    let mut graph_nodes: HashMap<String, super::cross_subscription_graph::CrossSubNodeMeta> =
+        HashMap::with_capacity(res_rows.rows.len());
+    let mut sub_display_names: HashMap<String, String> = HashMap::new();
 
     for row in &res_rows.rows {
         let id = cell_str(row, 0);
@@ -1533,6 +1704,13 @@ pub async fn fetch_live_subscription_shield_projection(db: &DbHandle) -> Value {
         }
         let props: Value = serde_json::from_str(&props_raw).unwrap_or_else(|_| json!({}));
         let sub_id = extract_subscription_scope_from_id(&id, &props);
+        if (res_type.eq_ignore_ascii_case("subscription")
+            || res_type.to_ascii_lowercase().ends_with("/subscriptions"))
+            && !name.is_empty()
+            && name != id
+        {
+            sub_display_names.insert(sub_id.clone(), name.clone());
+        }
         if !by_sub.contains_key(&sub_id) && by_sub.len() >= MAX_SHIELD_PROJECTION_SUBSCRIPTIONS {
             continue;
         }
@@ -1551,10 +1729,15 @@ pub async fn fetch_live_subscription_shield_projection(db: &DbHandle) -> Value {
             snap.observed_at_ms = obs_ms;
         }
         snap.nodes.push(node);
+        let (is_entry, is_crown_jewel) = super::cross_subscription_graph::classify_cross_sub_node_roles(&res_type, &name);
+        graph_nodes.insert(id.clone(), super::cross_subscription_graph::CrossSubNodeMeta {
+            id: id.clone(), name, resource_type: res_type, subscription_id: sub_id.clone(), is_entry, is_crown_jewel,
+        });
         node_to_sub.insert(id, sub_id);
     }
 
     let mut total_links_used: usize = 0;
+    let mut all_edges: Vec<super::cross_subscription_graph::CrossSubEdge> = Vec::new();
     if let Ok(link_rows) = link_q {
         for row in &link_rows.rows {
             let from_id = cell_str(row, 0);
@@ -1565,6 +1748,12 @@ pub async fn fetch_live_subscription_shield_projection(db: &DbHandle) -> Value {
             }
             if let (Some(sub_a), Some(sub_b)) = (node_to_sub.get(&from_id), node_to_sub.get(&to_id))
             {
+                total_links_used += 1;
+                all_edges.push(super::cross_subscription_graph::CrossSubEdge {
+                    from_id: from_id.clone(),
+                    to_id: to_id.clone(),
+                    link_type: link_type.clone(),
+                });
                 if sub_a == sub_b {
                     if let Some(snap) = by_sub.get_mut(sub_a) {
                         snap.edges.push(SecurityEdge {
@@ -1575,16 +1764,21 @@ pub async fn fetch_live_subscription_shield_projection(db: &DbHandle) -> Value {
                             port: None,
                             privilege_level: String::new(),
                         });
-                        total_links_used += 1;
                     }
                 }
             }
         }
     }
+    let cross_report = super::cross_subscription_graph::evaluate_cross_subscription_attack_graph(
+        &graph_nodes,
+        &all_edges,
+        &sub_display_names,
+    );
 
     let mut subscriptions_out = Vec::with_capacity(by_sub.len());
+    let mut observed_freshness = Vec::with_capacity(by_sub.len());
     let mut choke_points_out = Vec::new();
-    let mut alerts_out = Vec::new();
+    let mut alerts_out = cross_report.alerts;
     let mut total_resources: usize = 0;
 
     for (_sub_id, mut snap) in by_sub {
@@ -1595,19 +1789,20 @@ pub async fn fetch_live_subscription_shield_projection(db: &DbHandle) -> Value {
             0
         };
         total_resources += snap.nodes.len();
+        let sub_name = sub_display_names.get(&snap.subscription_id).cloned();
+        observed_freshness.push(super::cross_subscription_graph::ObservedSubFreshness {
+            subscription_id: snap.subscription_id.clone(), subscription_name: sub_name.clone(),
+            resource_count: snap.nodes.len(), freshness_seconds: snap.freshness_seconds,
+        });
         let assessment = evaluate_subscription_defense(&snap);
+        let crit_cnt = assessment.attack_paths.iter().filter(|f| f.severity == AttackPathSeverity::Critical).count();
         subscriptions_out.push(json!({
-            "subscription_id": assessment.subscription_id,
-            "observed_at_ms": assessment.observed_at_ms,
-            "freshness_seconds": snap.freshness_seconds,
-            "evaluated_resources": assessment.evaluated_resources,
-            "evaluated_edges": assessment.evaluated_edges,
-            "attack_path_count": assessment.attack_paths.len(),
-            "critical_count": assessment.attack_paths.iter().filter(|f| f.severity == AttackPathSeverity::Critical).count(),
-            "choke_point_count": assessment.choke_points.len(),
-            "defense_score_100": assessment.defense_score_100,
-            "posture_grade": assessment.posture_grade,
-            "stale_evidence_abstained": assessment.stale_evidence_abstained
+            "subscription_id": assessment.subscription_id, "subscription_name": sub_name,
+            "observed_at_ms": assessment.observed_at_ms, "freshness_seconds": snap.freshness_seconds,
+            "evaluated_resources": assessment.evaluated_resources, "evaluated_edges": assessment.evaluated_edges,
+            "attack_path_count": assessment.attack_paths.len(), "critical_count": crit_cnt,
+            "choke_point_count": assessment.choke_points.len(), "defense_score_100": assessment.defense_score_100,
+            "posture_grade": assessment.posture_grade, "stale_evidence_abstained": assessment.stale_evidence_abstained
         }));
         for cp in assessment.choke_points {
             choke_points_out.push(json!({
@@ -1622,12 +1817,36 @@ pub async fn fetch_live_subscription_shield_projection(db: &DbHandle) -> Value {
             }));
         }
     }
+    let configured_subs = saved_scope_q
+        .ok()
+        .and_then(|q| q.rows.first().map(|r| cell_str(r, 0)))
+        .map(|raw| super::cross_subscription_graph::parse_saved_scope_sub_uuids(&raw))
+        .unwrap_or_default();
+    let freshness_report =
+        super::cross_subscription_graph::evaluate_subscription_freshness_blindspots(
+            &configured_subs,
+            &observed_freshness,
+            super::cross_subscription_graph::STALE_SUBSCRIPTION_THRESHOLD_SECS,
+        );
+    alerts_out.extend(freshness_report.alerts);
 
     choke_points_out.sort_by(|a, b| {
-        let ca = a.pointer("/choke_point/critical_paths_severed").and_then(Value::as_u64).unwrap_or(0);
-        let cb = b.pointer("/choke_point/critical_paths_severed").and_then(Value::as_u64).unwrap_or(0);
-        let pa = a.pointer("/choke_point/paths_severed").and_then(Value::as_u64).unwrap_or(0);
-        let pb = b.pointer("/choke_point/paths_severed").and_then(Value::as_u64).unwrap_or(0);
+        let ca = a
+            .pointer("/choke_point/critical_paths_severed")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let cb = b
+            .pointer("/choke_point/critical_paths_severed")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let pa = a
+            .pointer("/choke_point/paths_severed")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let pb = b
+            .pointer("/choke_point/paths_severed")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
         cb.cmp(&ca).then_with(|| pb.cmp(&pa))
     });
 
@@ -1647,6 +1866,14 @@ pub async fn fetch_live_subscription_shield_projection(db: &DbHandle) -> Value {
         "total_links": total_links_used,
         "subscription_count": subscriptions_out.len(),
         "subscriptions": subscriptions_out,
+        "cross_subscription_link_count": cross_report.cross_subscription_links.len(),
+        "cross_subscription_links": cross_report.cross_subscription_links,
+        "cross_subscription_path_count": cross_report.cross_subscription_paths.len(),
+        "cross_subscription_paths": cross_report.cross_subscription_paths,
+        "cross_subscription_choke_points": cross_report.cross_subscription_choke_points,
+        "subscription_freshness": freshness_report.subscription_freshness,
+        "stale_subscription_count": freshness_report.stale_count,
+        "missing_subscription_count": freshness_report.missing_count,
         "choke_points": choke_points_out,
         "alerts": alerts_out,
         "autonomy_mode": SHADOW_AUTONOMY_MODE,
@@ -1733,8 +1960,18 @@ pub async fn fetch_governance_interview_queue(db: &DbHandle) -> Value {
     }
     items.sort_by_key(|it| {
         let sev = it.get("severity").and_then(Value::as_str).unwrap_or("high");
-        let rank: u8 = if sev.eq_ignore_ascii_case("critical") { 0 } else { 1 };
-        (rank, it.get("request_id").and_then(Value::as_str).unwrap_or("").to_string())
+        let rank: u8 = if sev.eq_ignore_ascii_case("critical") {
+            0
+        } else {
+            1
+        };
+        (
+            rank,
+            it.get("request_id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        )
     });
     let total_open = items.len();
     items.truncate(40);
@@ -1748,6 +1985,3 @@ pub async fn fetch_governance_interview_queue(db: &DbHandle) -> Value {
         "execution_authority": false
     })
 }
-
-
-

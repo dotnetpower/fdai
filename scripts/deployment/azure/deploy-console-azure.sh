@@ -216,6 +216,65 @@ if [[ -n "$STENCIL_PROFILE" ]]; then
   fi
 fi
 
+# Resolve edition / stencil profile against SSOT config/console-menu-catalog.json
+STENCIL_ID_RESOLVED="$EDITION"
+STENCIL_ENABLED_PANELS_CSV=""
+STENCIL_PANEL_COUNT="68"
+STENCIL_INCLUDES_COST=0
+STENCIL_INCLUDES_EXECUTOR=0
+CATALOG_JSON="$ROOT/config/console-menu-catalog.json"
+
+if command -v jq >/dev/null 2>&1 && [[ -f "$CATALOG_JSON" ]]; then
+  if [[ -n "$STENCIL_PROFILE" ]]; then
+    STENCIL_ID_RESOLVED="$(jq -r '(.profile.stencil.stencil_id // .profile.stencil_id // .stencil.stencil_id // .stencil_id // empty)' "$STENCIL_PROFILE")"
+    STENCIL_ENABLED_PANELS_CSV="$(jq -r '(.profile.stencil.enabled_panel_ids // .profile.enabled_panel_ids // .stencil.enabled_panel_ids // .enabled_panel_ids // []) | unique | join(",")' "$STENCIL_PROFILE")"
+    if [[ -z "$STENCIL_ID_RESOLVED" || -z "$STENCIL_ENABLED_PANELS_CSV" ]]; then
+      echo "ERROR: --stencil-profile '${STENCIL_PROFILE}' missing stencil_id or enabled_panel_ids" >&2
+      exit 2
+    fi
+  else
+    case "${EDITION,,}" in
+      lite|lite-observe-alert)
+        STENCIL_ID_RESOLVED="lite-observe-alert"
+        STENCIL_ENABLED_PANELS_CSV="$(jq -r '[.panels[] | select(.edition_tier=="lite") | .id] | sort | join(",")' "$CATALOG_JSON")"
+        ;;
+      standard|standard-sre)
+        STENCIL_ID_RESOLVED="standard-sre"
+        STENCIL_ENABLED_PANELS_CSV="$(jq -r '[.panels[] | select(.edition_tier=="lite" or .edition_tier=="standard") | .id] | sort | join(",")' "$CATALOG_JSON")"
+        ;;
+      enterprise|full|full-enterprise)
+        STENCIL_ID_RESOLVED="full-enterprise"
+        STENCIL_ENABLED_PANELS_CSV="$(jq -r '[.panels[].id] | sort | join(",")' "$CATALOG_JSON")"
+        ;;
+      sre|sre-agent|role-sre-agent|change|change-management|role-change-management|security|security-watch|role-security-watch|finops|finops-cost|cost|role-finops-cost)
+        case "${EDITION,,}" in
+          sre|sre-agent|role-sre-agent) STENCIL_ID_RESOLVED="role-sre-agent" ;;
+          change|change-management|role-change-management) STENCIL_ID_RESOLVED="role-change-management" ;;
+          security|security-watch|role-security-watch) STENCIL_ID_RESOLVED="role-security-watch" ;;
+          finops|finops-cost|cost|role-finops-cost) STENCIL_ID_RESOLVED="role-finops-cost" ;;
+        esac
+        STENCIL_ENABLED_PANELS_CSV="$(jq -r --arg id "$STENCIL_ID_RESOLVED" '(.edition_templates[] | select(.id==$id) | .panels) | unique | sort | join(",")' "$CATALOG_JSON")"
+        ;;
+      *)
+        echo "ERROR: unsupported --edition '${EDITION}' (use lite-observe-alert|standard-sre|full-enterprise|role-sre-agent|role-change-management|role-security-watch|role-finops-cost or pass --stencil-profile)" >&2
+        exit 2
+        ;;
+    esac
+  fi
+  STENCIL_PANEL_COUNT="$(awk -F',' '{print NF}' <<< "$STENCIL_ENABLED_PANELS_CSV")"
+  [[ ",${STENCIL_ENABLED_PANELS_CSV}," == *",cost-governance,"* ]] && STENCIL_INCLUDES_COST=1
+  [[ ",${STENCIL_ENABLED_PANELS_CSV}," == *",hil-queue,"* ]] && STENCIL_INCLUDES_EXECUTOR=1
+fi
+
+SCRIPT_T0="$(date +%s%3N)"
+log_stage_timing() {
+  local stage="$1" start_ms="$2"
+  local now_ms elapsed_ms
+  now_ms="$(date +%s%3N)"
+  elapsed_ms=$((now_ms - start_ms))
+  echo "[deploy-console-azure][timing] stage=${stage} elapsed_ms=${elapsed_ms} total_ms=$((now_ms - SCRIPT_T0))"
+}
+
 if [[ "$RUNTIME" == "aks" ]]; then
   DB_PROFILE_LABEL="$( [[ "$DATABASE_MODE" == "managed" ]] && echo "postgres-flex" || echo "postgres-aks" )"
 else
@@ -231,7 +290,7 @@ if [[ "$DRY_RUN" == "1" ]]; then
   echo "  region           : ${REGION_DISPLAY}"
   echo "  resource_group   : ${RG_DISPLAY}"
   echo "  image_tag        : ${IMAGE_TAG} (skip_build=${SKIP_BUILD})"
-  echo "  edition          : ${EDITION} (default_lang=${DEFAULT_LANG})"
+  echo "  edition          : ${STENCIL_ID_RESOLVED} (panels=${STENCIL_PANEL_COUNT}, default_lang=${DEFAULT_LANG}, cost_rbac=${STENCIL_INCLUDES_COST}, executor=${STENCIL_INCLUDES_EXECUTOR})"
   [[ -n "$STENCIL_PROFILE" ]] && echo "  stencil_profile  : ${STENCIL_PROFILE}"
   if [[ "$RUNTIME" == "aca" ]]; then
     echo "  compute_topology : ACA Environment + ca-fdai-core (internal:8014) + ca-fdai-operator (internal:8010) + ca-fdai-console-v4 (external:5290 + Easy Auth v2)"
@@ -319,14 +378,20 @@ fi
 ACR_ID="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query id -o tsv)"
 ACR_LOGIN="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query loginServer -o tsv)"
 
-# 3. Build and push full-bundle distroless images
+# 3. Build and push full-bundle distroless images (edition stencil baked at build time + parallel docker build/push)
 if [[ "$SKIP_BUILD" != "1" ]]; then
-  echo "[deploy-console-azure] Building Pure-Rust release binaries..."
+  T_BUILD="$(date +%s%3N)"
+  echo "[deploy-console-azure] Building Pure-Rust release binaries (stencil=${STENCIL_ID_RESOLVED}, panels=${STENCIL_PANEL_COUNT})..."
+  FDAI_STENCIL_ID="$STENCIL_ID_RESOLVED" \
+  FDAI_STENCIL_ENABLED_PANELS="$STENCIL_ENABLED_PANELS_CSV" \
+  FDAI_STENCIL_ENFORCE_INACTIVE_MENUS=1 \
   cargo build --manifest-path "$ROOT/Cargo.toml" --release --locked \
     -p fdai-console-v4 --bin fdai-console-v4 \
     -p fdai-operator-service --bin fdai-operator-service \
     -p fdai-core-control-plane --bin fdai-core-control-plane
+  log_stage_timing "cargo_release_build" "$T_BUILD"
 
+  T_IMG="$(date +%s%3N)"
   WORK="$(mktemp -d /tmp/fdai-console-stack-XXXXXX)"
   mkdir -p "$WORK/console_rs" "$WORK/tools/architecture-diagrams/assets" "$WORK/docs"
   cp "$ROOT/target/release/fdai-console-v4" "$WORK/fdai-console-v4"
@@ -376,12 +441,23 @@ ENTRYPOINT ["/app/fdai-core-control-plane", "--host", "0.0.0.0", "--port", "8014
 DOCKER_EOF
 
   az acr login -n "$ACR_NAME" >/dev/null
-  docker build -f "$WORK/Dockerfile.stack" --target console -t "${ACR_LOGIN}/fdai-console-v4:${IMAGE_TAG}" "$WORK"
-  docker build -f "$WORK/Dockerfile.stack" --target operator -t "${ACR_LOGIN}/fdai-operator-service:${IMAGE_TAG}" "$WORK"
-  docker build -f "$WORK/Dockerfile.stack" --target core -t "${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}" "$WORK"
-  docker push "${ACR_LOGIN}/fdai-console-v4:${IMAGE_TAG}"
-  docker push "${ACR_LOGIN}/fdai-operator-service:${IMAGE_TAG}"
-  docker push "${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}"
+  (
+    docker build -f "$WORK/Dockerfile.stack" --target console -t "${ACR_LOGIN}/fdai-console-v4:${IMAGE_TAG}" "$WORK" \
+      && docker push "${ACR_LOGIN}/fdai-console-v4:${IMAGE_TAG}"
+  ) &
+  PID_B1=$!
+  (
+    docker build -f "$WORK/Dockerfile.stack" --target operator -t "${ACR_LOGIN}/fdai-operator-service:${IMAGE_TAG}" "$WORK" \
+      && docker push "${ACR_LOGIN}/fdai-operator-service:${IMAGE_TAG}"
+  ) &
+  PID_B2=$!
+  (
+    docker build -f "$WORK/Dockerfile.stack" --target core -t "${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}" "$WORK" \
+      && docker push "${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}"
+  ) &
+  PID_B3=$!
+  wait "$PID_B1" "$PID_B2" "$PID_B3"
+  log_stage_timing "docker_parallel_build_push" "$T_IMG"
 fi
 
 # 4. Managed Identities (strict role separation: console/operator = AcrPull (+ OpenAI User); core = AcrPull + Reader)
@@ -395,6 +471,9 @@ UAMI_CORE_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_CORE" --query clientI
 az role assignment create --assignee-object-id "$UAMI_CONSOLE_PRINCIPAL" --assignee-principal-type ServicePrincipal --role AcrPull --scope "$ACR_ID" -o none 2>/dev/null || true
 az role assignment create --assignee-object-id "$UAMI_CORE_PRINCIPAL" --assignee-principal-type ServicePrincipal --role AcrPull --scope "$ACR_ID" -o none 2>/dev/null || true
 az role assignment create --assignee-object-id "$UAMI_CORE_PRINCIPAL" --assignee-principal-type ServicePrincipal --role Reader --scope "/subscriptions/${SUB_ID}" -o none 2>/dev/null || true
+if [[ "$STENCIL_INCLUDES_COST" == "1" ]]; then
+  az role assignment create --assignee-object-id "$UAMI_CORE_PRINCIPAL" --assignee-principal-type ServicePrincipal --role "Cost Management Reader" --scope "/subscriptions/${SUB_ID}" -o none 2>/dev/null || true
+fi
 
 # 4b. Auto-discover existing Azure OpenAI / AI Services account in this subscription for keyless chat narration
 OAI_ENDPOINT="${AZURE_OPENAI_ENDPOINT:-}"
@@ -595,7 +674,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
 
     az containerapp create -g "$RG" -n ca-fdai-postgres \
       --environment "$ENV_NAME" \
-      --image "pgvector/pgvector:pg16@sha256:3f0a88823465866f5f48e3c91edd273fb883a8715367e80b0d314b68fa592989" \
+      --image "pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30" \
       --ingress internal --transport tcp --target-port 5432 --exposed-port 5432 \
       --min-replicas 1 --max-replicas 1 --cpu 1.0 --memory 2.0Gi \
       --secrets "pg-password=${PG_PW}" \
@@ -635,7 +714,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
     fi
 
     for _ in $(seq 1 30); do
-      if az containerapp exec -g "$RG" -n ca-fdai-postgres --command "pg_isready -U ${PG_USER} -d ${PG_DB}" >/dev/null 2>&1; then
+      if az containerapp exec -g "$RG" -n ca-fdai-postgres --command "pg_isready -h 127.0.0.1 -p 5432 -U ${PG_USER} -d ${PG_DB}" >/dev/null 2>&1; then
         break
       fi
       sleep 3
@@ -709,6 +788,11 @@ if [[ "$RUNTIME" == "aca" ]]; then
       AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
       FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
       FDAI_CONSOLE_V4_TRUST_EASY_AUTH=1 \
+      FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1 \
+      FDAI_DEFAULT_LANG="${DEFAULT_LANG}" \
+      FDAI_STENCIL_ID="${STENCIL_ID_RESOLVED}" \
+      FDAI_STENCIL_ENABLED_PANELS="${STENCIL_ENABLED_PANELS_CSV}" \
+      FDAI_STENCIL_ENFORCE_INACTIVE_MENUS=1 \
       FDAI_DATABASE_URL=secretref:fdai-database-url \
       FDAI_EASY_AUTH_ASSERTION_KEY=secretref:easy-auth-assertion-key \
       "${LLM_ENV_ARGS[@]}" \
@@ -994,11 +1078,24 @@ kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-operator-service \
   FDAI_API_AUDIENCE="api://${APP_ID}" \
   "${K8S_LLM_ENVS[@]}" >/dev/null
 
+K8S_CONSOLE_EXTRA_ENVS=(
+  "FDAI_CONSOLE_V4_TRUST_EASY_AUTH=1"
+  "FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1"
+  "FDAI_DEFAULT_LANG=${DEFAULT_LANG}"
+  "FDAI_STENCIL_ID=${STENCIL_ID_RESOLVED}"
+  "FDAI_STENCIL_ENABLED_PANELS=${STENCIL_ENABLED_PANELS_CSV}"
+  "FDAI_STENCIL_ENFORCE_INACTIVE_MENUS=1"
+)
+if [[ -n "$CUSTOM_DOMAIN" ]]; then
+  K8S_CONSOLE_EXTRA_ENVS+=("FDAI_CONSOLE_V4_CORS_ORIGINS=https://${CUSTOM_DOMAIN}")
+fi
+
 kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-console-v4 \
   --from=secret/fdai-db-secret \
   --from=secret/fdai-easy-auth-secret \
   AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
   FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
+  "${K8S_CONSOLE_EXTRA_ENVS[@]}" \
   "${K8S_LLM_ENVS[@]}" >/dev/null
 
 kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-core-control-plane --timeout=240s

@@ -1,0 +1,1188 @@
+//! Shared MSRC / CVE advisory evaluation, ontology-grounded scope classification,
+//! and runtime scanner CVE unification for Governance frameworks and Security CVE views.
+
+#[allow(unused_imports)]
+use super::*;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct MsrcAdvisoryEvalState {
+    pub satisfaction: &'static str,
+    pub assessment_state: &'static str,
+    pub automation_tier: &'static str,
+    pub enablement_mode: &'static str,
+    pub needs_interview: bool,
+    pub in_scope: bool,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct MsrcAdvisoryAssessmentBundle {
+    pub state: MsrcAdvisoryEvalState,
+    pub obs_tier: String,
+    pub observation_evidence: Value,
+    pub interview: Option<Value>,
+    pub interview_request: Value,
+}
+
+pub(super) fn classify_msrc_advisory_state(
+    runtime_hit: bool,
+    severity: &str,
+    exploit_status: &str,
+    publicly_disclosed: bool,
+    obs_tier: &str,
+    has_canonical_resource_scope: bool,
+    interview: Option<&Value>,
+) -> MsrcAdvisoryEvalState {
+    // Principle #8 (Effect-verified): independent runtime scanner detection remains an active
+    // violation until the scanner no longer observes the vulnerable artifact.
+    if runtime_hit {
+        return MsrcAdvisoryEvalState {
+            satisfaction: "violated",
+            assessment_state: "auto_violated",
+            automation_tier: "automated",
+            enablement_mode: "enforce",
+            needs_interview: false,
+            in_scope: true,
+        };
+    }
+
+    let auto_tier_for_obs = if obs_tier == "partially_observed" {
+        "semi_automated"
+    } else {
+        "manual_evidence"
+    };
+
+    if let Some(iv) = interview {
+        let choices: Vec<&str> = iv
+            .get("selected_choices")
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let has_patched = choices.contains(&"patched_verified");
+        let has_not_affected = choices.contains(&"not_affected_component");
+        let has_mitigated = choices.contains(&"mitigation_applied");
+        let has_scheduled = choices.contains(&"remediation_scheduled");
+
+        let (satisfaction, in_scope) = if has_patched {
+            ("satisfied", true)
+        } else if has_not_affected {
+            ("not_applicable", false)
+        } else if has_mitigated {
+            ("mitigated", true)
+        } else if has_scheduled {
+            ("unverified", true)
+        } else {
+            ("satisfied", true)
+        };
+        return MsrcAdvisoryEvalState {
+            satisfaction,
+            assessment_state: "operator_interviewed",
+            automation_tier: auto_tier_for_obs,
+            enablement_mode: "shadow",
+            needs_interview: false,
+            in_scope,
+        };
+    }
+
+    // Only claim out-of-scope when the advisory maps to concrete cloud resource types
+    // and the live ontology confirms zero matching resources in the subscription.
+    if obs_tier == "not_in_scope" && has_canonical_resource_scope {
+        return MsrcAdvisoryEvalState {
+            satisfaction: "not_applicable",
+            assessment_state: "not_in_scope",
+            automation_tier: "manual_evidence",
+            enablement_mode: "shadow",
+            needs_interview: false,
+            in_scope: false,
+        };
+    }
+
+    let high_risk = is_high_or_critical_severity(severity)
+        || exploit_status.eq_ignore_ascii_case("exploited")
+        || publicly_disclosed;
+    if high_risk {
+        MsrcAdvisoryEvalState {
+            satisfaction: "unverified",
+            assessment_state: "interview_required",
+            automation_tier: auto_tier_for_obs,
+            enablement_mode: "shadow",
+            needs_interview: true,
+            in_scope: true,
+        }
+    } else {
+        MsrcAdvisoryEvalState {
+            satisfaction: "unknown",
+            assessment_state: "awaiting_evidence",
+            automation_tier: auto_tier_for_obs,
+            enablement_mode: "shadow",
+            needs_interview: false,
+            in_scope: true,
+        }
+    }
+}
+
+/// Deterministically infer canonical Azure cloud resource types for explicit Azure PaaS/IaaS
+/// managed service names when upstream live KEV feeds omit `canonical_resource_types`.
+/// Intentionally leaves generic guest-OS / runtime libraries (e.g. `.NET Framework`, `OpenSSL`,
+/// `Windows Server`) unmapped so they fail closed as `unobservable_manual` unless explicit
+/// canonical cloud types are present.
+pub(super) fn infer_canonical_azure_resource_types(
+    primary_product: &str,
+    affected_products: &[String],
+) -> Vec<String> {
+    let mut hay_parts = Vec::with_capacity(1 + affected_products.len());
+    if !primary_product.trim().is_empty() {
+        hay_parts.push(primary_product.trim().to_ascii_lowercase());
+    }
+    for p in affected_products {
+        let low = p.trim().to_ascii_lowercase();
+        if !low.is_empty() && !low.starts_with("msrc-prod-") {
+            hay_parts.push(low);
+        }
+    }
+    let hay = hay_parts.join(" ");
+    if hay.is_empty() {
+        return Vec::new();
+    }
+    let rules: &[(&[&str], &str)] = &[
+        (&["azure api management", "apimanagement"], "api-gateway"),
+        (&["azure kubernetes service"], "kubernetes-cluster"),
+        (&["azure container apps"], "container-app"),
+        (&["azure container registry"], "container-registry"),
+        (&["azure app service", "azure functions"], "app-service"),
+        (&["azure key vault"], "secret-store"),
+        (&["azure storage", "azure blob storage"], "object-storage"),
+        (&["azure cache for redis"], "cache"),
+        (
+            &[
+                "azure sql",
+                "azure database for postgresql",
+                "azure database for mysql",
+                "azure cosmos db",
+            ],
+            "sql",
+        ),
+        (
+            &[
+                "azure front door",
+                "azure application gateway",
+                "azure firewall",
+                "azure load balancer",
+            ],
+            "network.load-balancer",
+        ),
+        (&["azure service bus"], "service-bus"),
+        (&["azure event hubs"], "event-hub"),
+        (&["azure bastion"], "bastion"),
+        (&["azure virtual machine", "azure linux"], "compute.vm"),
+    ];
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for (patterns, canonical) in rules {
+        if patterns.iter().any(|pat| hay.contains(pat)) && seen.insert(*canonical) {
+            out.push((*canonical).to_string());
+        }
+    }
+    out
+}
+
+pub(super) struct MsrcFrameworkPageOutput {
+    pub controls: Vec<Value>,
+    pub extra_runtime_count: usize,
+    pub runtime_violated_in_page: usize,
+    pub auto_observed_count: usize,
+    pub not_in_scope_count: usize,
+    pub answered_interviews: usize,
+    pub open_high_interviews: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_msrc_framework_controls_page(
+    msrc_catalog: &MsrcCsafCatalogCache,
+    ops_sec: &Value,
+    onto_index: &GovernanceOntologyIndex,
+    interviews: &Map<String, Value>,
+    runtime_cves: &mut HashSet<String>,
+    search: Option<&str>,
+    lim: usize,
+    off: usize,
+) -> MsrcFrameworkPageOutput {
+    let runtime_cve_rows = collect_runtime_cve_rows_from_ops_security(
+        ops_sec,
+        msrc_catalog,
+        search,
+        None,
+        runtime_cves,
+    );
+    let msrc_cve_ids: HashSet<&str> = msrc_catalog
+        .cves
+        .iter()
+        .map(|c| c.cve_id.as_str())
+        .collect();
+    let extra_runtime_entries =
+        build_extra_runtime_cve_entries(&runtime_cve_rows, &msrc_cve_ids, Some("urgent"), None);
+    let extra_cnt = extra_runtime_entries.len();
+
+    let combined_items: Vec<Value> = if off < extra_cnt {
+        let mut out: Vec<Value> = extra_runtime_entries
+            .into_iter()
+            .skip(off)
+            .take(lim)
+            .collect();
+        if out.len() < lim {
+            let need = lim - out.len();
+            let msrc_head = query_msrc_cves_from_cache(
+                msrc_catalog,
+                runtime_cves,
+                search,
+                None,
+                Some("urgent"),
+                None,
+                false,
+                need,
+                0,
+            );
+            out.extend(msrc_head.items);
+        }
+        out
+    } else {
+        let shifted = query_msrc_cves_from_cache(
+            msrc_catalog,
+            runtime_cves,
+            search,
+            None,
+            Some("urgent"),
+            None,
+            false,
+            lim,
+            off - extra_cnt,
+        );
+        shifted.items
+    };
+
+    let mut controls = Vec::with_capacity(combined_items.len());
+    let mut runtime_violated_in_page = 0usize;
+    let mut auto_observed_count = 0usize;
+    let mut not_in_scope_count = 0usize;
+    let mut answered_interviews = 0usize;
+    let mut open_high_interviews = 0usize;
+
+    for item in combined_items {
+        let cve_id = item
+            .get("cve_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let title_ko = item
+            .get("title_ko")
+            .or_else(|| item.get("title"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let title_en = item
+            .get("title_en")
+            .or_else(|| item.get("title"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let sev = item
+            .get("severity")
+            .and_then(Value::as_str)
+            .unwrap_or("medium")
+            .to_string();
+        let exploit = item
+            .get("exploit_status")
+            .and_then(Value::as_str)
+            .unwrap_or("unproven")
+            .to_string();
+        let priority = item
+            .get("priority_tier")
+            .and_then(Value::as_str)
+            .unwrap_or("P2")
+            .to_string();
+        let sla_ko = item
+            .get("kev_sla_ko")
+            .and_then(Value::as_str)
+            .unwrap_or("표준 조치")
+            .to_string();
+        let runtime_hit = item
+            .get("runtime_detected")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let area_ko = if runtime_hit {
+            "런타임 실측 탐지 CVE".to_string()
+        } else if exploit == "exploited" {
+            "실제 악용 확인 (KEV)".to_string()
+        } else if item
+            .get("publicly_disclosed")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            "미패치 공개 CVE (긴급)".to_string()
+        } else {
+            item.get("primary_product_name")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("MSRC CSAF 보안 권고")
+                .to_string()
+        };
+        let assessed = build_msrc_advisory_assessment(&item, onto_index, interviews, 12);
+        if runtime_hit {
+            runtime_violated_in_page += 1;
+        }
+        if assessed.obs_tier == "auto_observed" {
+            auto_observed_count += 1;
+        } else if assessed.state.assessment_state == "not_in_scope" {
+            not_in_scope_count += 1;
+        }
+        if assessed.interview.is_some() {
+            answered_interviews += 1;
+        }
+        if assessed.state.needs_interview {
+            open_high_interviews += 1;
+        }
+        let rationale = item
+            .get("remediation_summary")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let source_url = item
+            .get("source_url")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let rec_actions = item
+            .get("recommended_actions")
+            .cloned()
+            .unwrap_or_else(|| json!([]));
+        let choices = if assessed.state.needs_interview || assessed.interview.is_some() {
+            standard_cve_interview_choices()
+        } else {
+            json!([])
+        };
+        controls.push(json!({
+            "control_id": cve_id,
+            "id": cve_id,
+            "framework": "msrc",
+            "title": title_en,
+            "title_ko": format!("[{priority} · {sla_ko}] {title_ko}"),
+            "area": if runtime_hit { "runtime_detected" } else { exploit.as_str() },
+            "area_ko": area_ko,
+            "severity": sev,
+            "rationale": utf8_truncate(&rationale, 500),
+            "rationale_ko": utf8_truncate(&rationale, 500),
+            "source_url": source_url,
+            "owner_slot": "security-owner",
+            "satisfaction": assessed.state.satisfaction,
+            "assessment_state": assessed.state.assessment_state,
+            "automation_tier": assessed.state.automation_tier,
+            "in_scope": assessed.state.in_scope,
+            "cadence_days": 30,
+            "choices": choices,
+            "interview": assessed.interview,
+            "interview_request": assessed.interview_request,
+            "observation_evidence": assessed.observation_evidence,
+            "auto_prefill": {
+                "evaluated": runtime_hit,
+                "violated": i64::from(runtime_hit),
+                "compliant": 0
+            },
+            "enablement": { "mode": assessed.state.enablement_mode },
+            "crosswalk": item.get("affected_products").cloned().unwrap_or_else(|| json!([])),
+            "rule_ids": rec_actions,
+            "cve_detail": item
+        }));
+    }
+
+    MsrcFrameworkPageOutput {
+        controls,
+        extra_runtime_count: extra_cnt,
+        runtime_violated_in_page,
+        auto_observed_count,
+        not_in_scope_count,
+        answered_interviews,
+        open_high_interviews,
+    }
+}
+
+pub(super) fn build_msrc_advisory_assessment(
+    item: &Value,
+    onto_index: &GovernanceOntologyIndex,
+    interviews: &Map<String, Value>,
+    max_obs_items: usize,
+) -> MsrcAdvisoryAssessmentBundle {
+    let cve_id = item
+        .get("cve_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let sev = item
+        .get("severity")
+        .and_then(Value::as_str)
+        .unwrap_or("medium");
+    let exploit_st = item
+        .get("exploit_status")
+        .and_then(Value::as_str)
+        .unwrap_or("unproven");
+    let pub_disc = item
+        .get("publicly_disclosed")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let rt_hit = item
+        .get("runtime_detected")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let prod = item
+        .get("primary_product_name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+
+    let mut canonical_types: Vec<String> = item
+        .get("canonical_resource_types")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default();
+    let affected_product_names: Vec<String> = item
+        .get("affected_products")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.starts_with("MSRC-PROD-"))
+                .take(6)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default();
+    let is_runtime_code_sec =
+        item.get("source").and_then(Value::as_str) == Some("runtime-code-security");
+    if canonical_types.is_empty() && !is_runtime_code_sec {
+        canonical_types = infer_canonical_azure_resource_types(&prod, &affected_product_names);
+    }
+    let has_canonical_resource_scope = !canonical_types.is_empty();
+    let mut hints: Vec<String> = canonical_types;
+    let violated_refs: Vec<String> = if is_runtime_code_sec && rt_hit && !prod.is_empty() {
+        vec![prod.clone()]
+    } else {
+        if !prod.is_empty() {
+            hints.push(prod.clone());
+        }
+        hints.extend(affected_product_names);
+        Vec::new()
+    };
+
+    let mut obs_ev = build_observation_evidence_json(
+        onto_index,
+        &hints,
+        rt_hit,
+        &violated_refs,
+        &[],
+        &[],
+        i64::from(rt_hit),
+        0,
+        0,
+        "fdai.pantheon.tyr",
+        0,
+        max_obs_items,
+        if rt_hit {
+            None
+        } else {
+            Some("Azure 컨트롤 플레인만으로 게스트 OS·컨테이너 내부 패치 버전을 확정할 수 없습니다.")
+        },
+    );
+
+    // Fail-closed scope guard: if no canonical cloud resource types were mapped and 0 resources
+    // matched free-text product strings (e.g. ".NET Framework"), do not falsely declare not_in_scope.
+    let raw_obs_tier = obs_ev
+        .get("observability_tier")
+        .and_then(Value::as_str)
+        .unwrap_or("unobservable_manual")
+        .to_string();
+    let effective_obs_tier = if raw_obs_tier == "not_in_scope" && !has_canonical_resource_scope {
+        if let Some(obj) = obs_ev.as_object_mut() {
+            obj.insert(
+                "observability_tier".to_string(),
+                Value::String("unobservable_manual".to_string()),
+            );
+        }
+        "unobservable_manual".to_string()
+    } else {
+        raw_obs_tier
+    };
+
+    let cve_upper = cve_id.to_ascii_uppercase();
+    let iv_key = format!("msrc:{cve_upper}");
+    let interview = interviews
+        .get(&iv_key)
+        .or_else(|| interviews.get(&format!("cve:{cve_upper}")))
+        .cloned();
+
+    let state = classify_msrc_advisory_state(
+        rt_hit,
+        sev,
+        exploit_st,
+        pub_disc,
+        &effective_obs_tier,
+        has_canonical_resource_scope,
+        interview.as_ref(),
+    );
+
+    let interview_request = if state.needs_interview || interview.is_some() {
+        json!({
+            "request_id": iv_key,
+            "domain_kind": "vulnerability",
+            "assessment_key": "msrc",
+            "control_id": cve_id,
+            "severity": sev,
+            "status": if interview.is_some() { "answered" } else { "open" },
+            "reason_unobservable_ko": if effective_obs_tier == "partially_observed" {
+                "구독 내 후보 리소스가 식별되었으나 게스트 OS/내부 패키지 패치 여부가 자동 관측 불가해 운영자 확인을 요청합니다."
+            } else {
+                "글로벌 KEV/긴급 보안 권고이나 현재 구독의 런타임 스캐너 실측 탐지가 없어 적용·패치 여부 확인을 요청합니다."
+            },
+            "question_ko": format!(
+                "{} ({})에 대한 실제 워크로드 영향·패치 또는 완화 조치 적용 여부를 확인해 주세요.",
+                cve_id,
+                if prod.is_empty() { "관련 제품" } else { prod.as_str() }
+            ),
+            "choices": standard_cve_interview_choices(),
+            "cadence_days": 30,
+            "execution_authority": false
+        })
+    } else {
+        Value::Null
+    };
+
+    MsrcAdvisoryAssessmentBundle {
+        state,
+        obs_tier: effective_obs_tier,
+        observation_evidence: obs_ev,
+        interview,
+        interview_request,
+    }
+}
+
+pub(super) fn collect_runtime_cve_rows_from_ops_security(
+    ops_sec: &Value,
+    msrc_catalog: &MsrcCsafCatalogCache,
+    search: Option<&str>,
+    severity: Option<&str>,
+    runtime_cves: &mut HashSet<String>,
+) -> Vec<Value> {
+    let msrc_title_by_cve: HashMap<&str, &MsrcCveEntry> = msrc_catalog
+        .cves
+        .iter()
+        .map(|c| (c.cve_id.as_str(), c))
+        .collect();
+
+    let mut runtime_cve_rows: Vec<Value> = Vec::new();
+    let mut seen_rt_cves: HashSet<String> = HashSet::new();
+    let Some(issues) = ops_sec
+        .get("code_security_issues")
+        .and_then(Value::as_array)
+    else {
+        return runtime_cve_rows;
+    };
+
+    let q_low = clean_opt(search).map(str::to_ascii_lowercase);
+    let sev_filter = clean_opt(severity).map(str::to_ascii_lowercase);
+
+    for iss in issues {
+        let issue_id = iss
+            .get("issue_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let rule_id = iss
+            .get("rule_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let weakness_class = iss
+            .get("weakness_class")
+            .and_then(Value::as_str)
+            .unwrap_or(&rule_id)
+            .to_string();
+        let sarif_title = iss
+            .get("sarif_title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let sev = iss
+            .get("severity")
+            .and_then(Value::as_str)
+            .unwrap_or("undetermined")
+            .to_ascii_lowercase();
+        let conf = iss
+            .get("confidence")
+            .and_then(Value::as_str)
+            .unwrap_or("reported")
+            .to_ascii_lowercase();
+        let repo = iss
+            .get("repo")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let file_path = iss
+            .get("file_path")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let pkg = iss
+            .get("package")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let lang = iss
+            .get("language")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let pri = iss
+            .get("priority")
+            .and_then(Value::as_str)
+            .unwrap_or("P2")
+            .to_string();
+        let kev = iss
+            .get("known_exploited")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let cvss_val = iss.get("cvss_score").and_then(Value::as_f64).unwrap_or(0.0);
+        let rationale = iss
+            .get("severity_rationale")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let producer = iss
+            .get("producers")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.first())
+            .and_then(Value::as_str)
+            .unwrap_or("unattributed")
+            .to_string();
+        let cve_list: Vec<String> = iss
+            .get("advisory_ids")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_ascii_uppercase)
+                    .filter(|s| s.starts_with("CVE-"))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        for cve_id in cve_list {
+            runtime_cves.insert(cve_id.clone());
+            if !seen_rt_cves.insert(cve_id.clone()) {
+                continue;
+            }
+            let title_ko = if let Some(msrc_hit) = msrc_title_by_cve.get(cve_id.as_str()) {
+                humanize_msrc_title_ko(&msrc_hit.title, &msrc_hit.primary_product_name)
+            } else {
+                humanize_runtime_cve_title_ko(
+                    &cve_id,
+                    &sarif_title,
+                    &weakness_class,
+                    &pkg,
+                    &lang,
+                    &file_path,
+                    cvss_val,
+                    &producer,
+                )
+            };
+            if let Some(ref q) = q_low {
+                let blob = format!(
+                    "{cve_id} {title_ko} {sarif_title} {repo} {pkg} {file_path} {rule_id} {weakness_class} {lang}"
+                )
+                .to_ascii_lowercase();
+                if !blob.contains(q.as_str()) {
+                    continue;
+                }
+            }
+            if let Some(ref sl) = sev_filter {
+                if sl != "all" && sev != *sl {
+                    continue;
+                }
+            }
+            runtime_cve_rows.push(json!({
+                "cve_id": cve_id,
+                "issue_id": issue_id,
+                "rule_id": rule_id,
+                "weakness_class": weakness_class,
+                "title": title_ko,
+                "title_ko": title_ko,
+                "title_en": sarif_title,
+                "severity": sev,
+                "confidence": conf,
+                "repo": repo,
+                "file_path": file_path,
+                "package": pkg,
+                "language": lang,
+                "producer": producer,
+                "severity_rationale": rationale,
+                "priority": pri,
+                "known_exploited": kev,
+                "cvss_score": if cvss_val > 0.0 { json!(cvss_val) } else { Value::Null },
+                "source": "runtime-code-security",
+                "operations_link": format!("/operations/code-security?item={}", encode_query_component(&issue_id))
+            }));
+        }
+    }
+
+    runtime_cve_rows.sort_by_key(|v| {
+        (
+            severity_sort_rank(v.get("severity").and_then(Value::as_str).unwrap_or("low")),
+            v.get("cve_id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        )
+    });
+    runtime_cve_rows
+}
+
+pub(super) fn build_extra_runtime_cve_entries(
+    runtime_cve_rows: &[Value],
+    msrc_cve_ids: &HashSet<&str>,
+    exploit: Option<&str>,
+    priority: Option<&str>,
+) -> Vec<Value> {
+    let exp_filter = clean_opt(exploit).map(str::to_ascii_lowercase);
+    let pri_filter = clean_opt(priority).map(str::to_ascii_uppercase);
+    let mut extra_runtime_entries: Vec<Value> = Vec::new();
+
+    for rc in runtime_cve_rows {
+        let cid = rc.get("cve_id").and_then(Value::as_str).unwrap_or("");
+        if cid.is_empty() || msrc_cve_ids.contains(cid) {
+            continue;
+        }
+        let kev = rc
+            .get("known_exploited")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let exploit_st = if kev { "exploited" } else { "unproven" };
+        if let Some(ref e) = exp_filter {
+            // All runtime-detected CVEs qualify as "urgent" advisories.
+            if e != "all" && e != "urgent" && e != exploit_st {
+                continue;
+            }
+        }
+        let sev = rc
+            .get("severity")
+            .and_then(Value::as_str)
+            .unwrap_or("medium");
+        let cvss = rc.get("cvss_score").and_then(Value::as_f64).unwrap_or(0.0);
+        let (ptier, ksla, kslako) = classify_cve_priority_and_sla(sev, exploit_st, false, cvss);
+        let rc_pri = rc
+            .get("priority")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(ptier)
+            .to_ascii_uppercase();
+        if let Some(ref p) = pri_filter {
+            if p != "ALL" && rc_pri != *p {
+                continue;
+            }
+        }
+        let sev_ko = match sev {
+            "critical" => "긴급",
+            "high" => "높음",
+            "medium" => "보통",
+            "low" => "낮음",
+            _ => "미분류",
+        };
+        let repo = rc.get("repo").and_then(Value::as_str).unwrap_or("");
+        let pkg = rc.get("package").and_then(Value::as_str).unwrap_or("");
+        let fpath = rc.get("file_path").and_then(Value::as_str).unwrap_or("");
+        let prod_label = if !repo.is_empty() && !pkg.is_empty() {
+            format!("{repo} · {pkg}")
+        } else if !pkg.is_empty() {
+            pkg.to_string()
+        } else if !repo.is_empty() && !fpath.is_empty() {
+            format!("{repo} · {fpath}")
+        } else if !fpath.is_empty() {
+            fpath.to_string()
+        } else {
+            repo.to_string()
+        };
+        let title_ko = rc
+            .get("title_ko")
+            .or_else(|| rc.get("title"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("오픈소스 종속성 보안 취약점");
+        let title_en = rc
+            .get("title_en")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(title_ko);
+        let rationale = rc
+            .get("severity_rationale")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let producer = rc
+            .get("producer")
+            .and_then(Value::as_str)
+            .unwrap_or("Trivy");
+        let rem_text = if !pkg.is_empty() {
+            format!(
+                "운영 코드 보안 스캔({producer})이 {repo} 저장소({fpath})의 {pkg} 패키지에서 실측 탐지했습니다.{} 최신 보안 패치 버전으로 업그레이드하고 회귀 검증하세요.",
+                if rationale.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({rationale})")
+                }
+            )
+        } else {
+            format!(
+                "운영 코드 보안 스캔({producer})이 {repo} 저장소({fpath})에서 실측 탐지했습니다. 취약 종속성/코드를 보안 패치 버전으로 업데이트하세요."
+            )
+        };
+        extra_runtime_entries.push(json!({
+            "cve_id": cid,
+            "tracking_id": rc.get("issue_id").and_then(Value::as_str).unwrap_or(""),
+            "title": title_en,
+            "title_ko": title_ko,
+            "title_en": title_en,
+            "severity": sev,
+            "severity_ko": sev_ko,
+            "cvss_base_score": cvss,
+            "cvss_temporal_score": cvss,
+            "cvss_vector": "",
+            "exploit_status": exploit_st,
+            "exploit_status_ko": if kev { "실제 악용 확인 (KEV)" } else { "런타임 스캐너 탐지" },
+            "publicly_disclosed": false,
+            "priority_tier": rc_pri,
+            "kev_sla_tier": ksla,
+            "kev_sla_ko": kslako,
+            "kev_watermark_alert": kev,
+            "runtime_detected": true,
+            "release_date": "",
+            "source_url": "",
+            "signature_verified": false,
+            "primary_product_name": prod_label,
+            "affected_products": if pkg.is_empty() { json!([]) } else { json!([pkg]) },
+            "canonical_resource_types": [],
+            "remediation_summary": rem_text,
+            "recommended_actions": [],
+            "operations_link": rc.get("operations_link").and_then(Value::as_str).unwrap_or("/operations/code-security"),
+            "source": "runtime-code-security"
+        }));
+    }
+
+    extra_runtime_entries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_ontology(resources: Vec<ObservedOntologyResource>) -> GovernanceOntologyIndex {
+        GovernanceOntologyIndex {
+            resources,
+            latest_updated_secs: 1_796_000_000,
+            db_measured: true,
+        }
+    }
+
+    fn sample_vm_resource() -> ObservedOntologyResource {
+        ObservedOntologyResource {
+            id: "/subscriptions/sub-1/resourceGroups/rg-prod/providers/Microsoft.Compute/virtualMachines/vm-01".to_string(),
+            name: "vm-01".to_string(),
+            resource_type: "Microsoft.Compute/virtualMachines".to_string(),
+            resource_type_low: "microsoft.compute/virtualmachines".to_string(),
+            resource_group: "rg-prod".to_string(),
+            subscription_id: "sub-1".to_string(),
+        }
+    }
+
+    #[test]
+    fn msrc_assessment_never_marks_unconfirmed_kev_as_failed() {
+        let state = classify_msrc_advisory_state(
+            false,
+            "critical",
+            "exploited",
+            true,
+            "unobservable_manual",
+            false,
+            None,
+        );
+        assert_ne!(state.satisfaction, "failed");
+        assert_ne!(state.satisfaction, "violated");
+        assert_eq!(state.satisfaction, "unverified");
+        assert_eq!(state.assessment_state, "interview_required");
+        assert_eq!(state.enablement_mode, "shadow");
+        assert!(state.needs_interview);
+        assert!(state.in_scope);
+    }
+
+    #[test]
+    fn msrc_assessment_marks_runtime_detected_as_auto_violated_even_with_stale_interview() {
+        let stale_iv = json!({
+            "selected_choices": ["patched_verified"],
+            "note": "patched last week"
+        });
+        let state = classify_msrc_advisory_state(
+            true,
+            "high",
+            "unproven",
+            false,
+            "auto_observed",
+            false,
+            Some(&stale_iv),
+        );
+        assert_eq!(state.satisfaction, "violated");
+        assert_eq!(state.assessment_state, "auto_violated");
+        assert_eq!(state.automation_tier, "automated");
+        assert_eq!(state.enablement_mode, "enforce");
+        assert!(!state.needs_interview);
+        assert!(state.in_scope);
+    }
+
+    #[test]
+    fn msrc_assessment_respects_operator_interview_choices() {
+        let patched = json!({ "selected_choices": ["patched_verified"] });
+        let s_patched = classify_msrc_advisory_state(
+            false,
+            "critical",
+            "exploited",
+            false,
+            "partially_observed",
+            true,
+            Some(&patched),
+        );
+        assert_eq!(s_patched.satisfaction, "satisfied");
+        assert_eq!(s_patched.assessment_state, "operator_interviewed");
+        assert!(s_patched.in_scope);
+
+        let not_aff = json!({ "selected_choices": ["not_affected_component"] });
+        let s_not_aff = classify_msrc_advisory_state(
+            false,
+            "high",
+            "exploited",
+            false,
+            "partially_observed",
+            true,
+            Some(&not_aff),
+        );
+        assert_eq!(s_not_aff.satisfaction, "not_applicable");
+        assert_eq!(s_not_aff.assessment_state, "operator_interviewed");
+        assert!(!s_not_aff.in_scope);
+
+        let mitigated = json!({ "selected_choices": ["mitigation_applied"] });
+        let s_mit = classify_msrc_advisory_state(
+            false,
+            "high",
+            "exploited",
+            false,
+            "unobservable_manual",
+            false,
+            Some(&mitigated),
+        );
+        assert_eq!(s_mit.satisfaction, "mitigated");
+        assert_eq!(s_mit.assessment_state, "operator_interviewed");
+
+        let scheduled = json!({ "selected_choices": ["remediation_scheduled"] });
+        let s_sched = classify_msrc_advisory_state(
+            false,
+            "critical",
+            "exploited",
+            false,
+            "partially_observed",
+            true,
+            Some(&scheduled),
+        );
+        assert_eq!(s_sched.satisfaction, "unverified");
+        assert_eq!(s_sched.assessment_state, "operator_interviewed");
+        assert!(s_sched.in_scope);
+    }
+
+    #[test]
+    fn msrc_assessment_only_marks_not_in_scope_when_canonical_resource_types_present() {
+        let onto = sample_ontology(vec![sample_vm_resource()]);
+        let empty_iv = Map::new();
+
+        // Free-text guest product with empty canonical_resource_types MUST fail-closed (not not_in_scope)
+        let dotnet_item = json!({
+            "cve_id": "CVE-2026-142748",
+            "severity": "critical",
+            "exploit_status": "exploited",
+            "publicly_disclosed": false,
+            "runtime_detected": false,
+            "primary_product_name": ".NET Framework",
+            "affected_products": [],
+            "canonical_resource_types": []
+        });
+        let b_dotnet = build_msrc_advisory_assessment(&dotnet_item, &onto, &empty_iv, 12);
+        assert_eq!(b_dotnet.obs_tier, "unobservable_manual");
+        assert_eq!(b_dotnet.state.assessment_state, "interview_required");
+        assert_eq!(b_dotnet.state.satisfaction, "unverified");
+        assert!(b_dotnet.state.in_scope);
+
+        // Concrete cloud resource type absent from ontology -> legitimately not_in_scope
+        let aks_item = json!({
+            "cve_id": "CVE-2026-99001",
+            "severity": "critical",
+            "exploit_status": "exploited",
+            "publicly_disclosed": false,
+            "runtime_detected": false,
+            "primary_product_name": "Azure Kubernetes Service",
+            "affected_products": [],
+            "canonical_resource_types": ["kubernetes-cluster"]
+        });
+        let b_aks = build_msrc_advisory_assessment(&aks_item, &onto, &empty_iv, 12);
+        assert_eq!(b_aks.obs_tier, "not_in_scope");
+        assert_eq!(b_aks.state.assessment_state, "not_in_scope");
+        assert_eq!(b_aks.state.satisfaction, "not_applicable");
+        assert_eq!(b_aks.state.automation_tier, "manual_evidence");
+        assert!(!b_aks.state.in_scope);
+
+        // Concrete VM resource type present in ontology -> partially_observed + interview_required
+        let vm_item = json!({
+            "cve_id": "CVE-2026-33824",
+            "severity": "high",
+            "exploit_status": "exploited",
+            "publicly_disclosed": false,
+            "runtime_detected": false,
+            "primary_product_name": "Windows Server 2019",
+            "affected_products": ["MSRC-PROD-2D77562E530E"],
+            "canonical_resource_types": ["compute.vm"]
+        });
+        let b_vm = build_msrc_advisory_assessment(&vm_item, &onto, &empty_iv, 12);
+        assert_eq!(b_vm.obs_tier, "partially_observed");
+        assert_eq!(b_vm.state.assessment_state, "interview_required");
+        assert_eq!(b_vm.state.automation_tier, "semi_automated");
+        assert_eq!(b_vm.state.satisfaction, "unverified");
+    }
+
+    #[test]
+    fn msrc_assessment_unifies_extra_runtime_cves_for_urgent_filter() {
+        let rows = vec![
+            json!({
+                "cve_id": "CVE-2026-77701",
+                "issue_id": "iss-1",
+                "title_ko": "openssl 취약점",
+                "title_en": "OpenSSL vuln",
+                "severity": "high",
+                "repo": "demo-repo",
+                "package": "openssl",
+                "file_path": "Cargo.lock",
+                "producer": "Trivy",
+                "known_exploited": false,
+                "cvss_score": 8.1
+            }),
+            json!({
+                "cve_id": "CVE-2026-33824",
+                "issue_id": "iss-2",
+                "title_ko": "이미 MSRC에 존재",
+                "severity": "critical"
+            }),
+        ];
+        let mut msrc_ids = HashSet::new();
+        msrc_ids.insert("CVE-2026-33824");
+        let extra = build_extra_runtime_cve_entries(&rows, &msrc_ids, Some("urgent"), None);
+        assert_eq!(extra.len(), 1);
+        assert_eq!(extra[0]["cve_id"], "CVE-2026-77701");
+        assert_eq!(extra[0]["runtime_detected"], true);
+    }
+
+    #[test]
+    fn msrc_assessment_infers_explicit_azure_paas_not_in_scope_while_keeping_guest_runtime_fail_closed()
+    {
+        let onto = sample_ontology(vec![sample_vm_resource()]);
+        let empty_iv = Map::new();
+
+        // Explicit Azure PaaS service absent from subscription -> accurately marked not_in_scope
+        let apim_item = json!({
+            "cve_id": "CVE-2026-139934",
+            "severity": "critical",
+            "exploit_status": "exploited",
+            "publicly_disclosed": false,
+            "runtime_detected": false,
+            "primary_product_name": "Azure API Management",
+            "affected_products": [],
+            "canonical_resource_types": []
+        });
+        let b_apim = build_msrc_advisory_assessment(&apim_item, &onto, &empty_iv, 12);
+        assert_eq!(b_apim.obs_tier, "not_in_scope");
+        assert_eq!(b_apim.state.assessment_state, "not_in_scope");
+        assert_eq!(b_apim.state.satisfaction, "not_applicable");
+        assert!(!b_apim.state.in_scope);
+
+        // Generic runtime library (.NET Framework) -> never falsely marked not_in_scope
+        assert!(infer_canonical_azure_resource_types(".NET Framework", &[]).is_empty());
+        assert_eq!(
+            infer_canonical_azure_resource_types("Azure Service Bus", &[]),
+            vec!["service-bus".to_string()]
+        );
+    }
+
+    #[test]
+    fn msrc_assessment_never_matches_resource_group_substring_as_aks_or_leaks_repo_name() {
+        let rg_with_aks = ObservedOntologyResource {
+            id: "/subscriptions/sub-1/resourceGroups/rg-fdaiaks-dev-wus2".to_string(),
+            name: "rg-fdaiaks-dev-wus2".to_string(),
+            resource_type: "resource-group".to_string(),
+            resource_type_low: "resource-group".to_string(),
+            resource_group: "rg-fdaiaks-dev-wus2".to_string(),
+            subscription_id: "sub-1".to_string(),
+        };
+        let pg_in_aks_rg = ObservedOntologyResource {
+            id: "/subscriptions/sub-1/resourceGroups/rg-fdaiaks-dev-wus2/providers/Microsoft.DBforPostgreSQL/flexibleServers/psql-fdaiaks-dev-wus2-2b95a2".to_string(),
+            name: "psql-fdaiaks-dev-wus2-2b95a2".to_string(),
+            resource_type: "postgresql-server".to_string(),
+            resource_type_low: "postgresql-server".to_string(),
+            resource_group: "rg-fdaiaks-dev-wus2".to_string(),
+            subscription_id: "sub-1".to_string(),
+        };
+        assert!(
+            !resource_matches_type_hint(&rg_with_aks, "aks"),
+            "resource-group named rg-fdaiaks-* must not match AKS hint"
+        );
+        assert!(
+            !resource_matches_type_hint(&pg_in_aks_rg, "kubernetes-cluster"),
+            "postgresql-server inside rg-fdaiaks-* must not match kubernetes-cluster hint"
+        );
+
+        let aks_pool = ObservedOntologyResource {
+            id: "/subscriptions/sub-1/resourceGroups/rg-fdaiaks-dev-wus2/providers/Microsoft.ContainerService/managedClusters/aks-01/agentPools/nodepool1".to_string(),
+            name: "nodepool1".to_string(),
+            resource_type: "kubernetes-node-pool".to_string(),
+            resource_type_low: "kubernetes-node-pool".to_string(),
+            resource_group: "rg-fdaiaks-dev-wus2".to_string(),
+            subscription_id: "sub-1".to_string(),
+        };
+        let onto = sample_ontology(vec![rg_with_aks, pg_in_aks_rg, aks_pool]);
+        let empty_iv = Map::new();
+        let rt_code_sec_item = json!({
+            "cve_id": "CVE-2026-112393",
+            "severity": "critical",
+            "exploit_status": "unproven",
+            "publicly_disclosed": false,
+            "runtime_detected": true,
+            "source": "runtime-code-security",
+            "primary_product_name": "aks-store-demo · pillow==12.2.0",
+            "affected_products": ["pillow==12.2.0"],
+            "canonical_resource_types": []
+        });
+        let assessed = build_msrc_advisory_assessment(&rt_code_sec_item, &onto, &empty_iv, 12);
+        assert_eq!(assessed.state.assessment_state, "auto_violated");
+        let matched = assessed.observation_evidence["matched_resources"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(matched.len(), 1, "must record only the detected repo/pkg target");
+        assert_eq!(matched[0]["name"], "aks-store-demo · pillow==12.2.0");
+        assert_eq!(matched[0]["verdict"], "violated");
+    }
+}

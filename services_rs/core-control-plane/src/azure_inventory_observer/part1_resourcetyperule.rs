@@ -409,14 +409,49 @@ impl AzureInventoryObserverState {
         Ok(token)
     }
 
+    async fn load_saved_scope_subscriptions(&self) -> Vec<String> {
+        let Some(dsn) = self.config.database_url.as_deref() else {
+            return Vec::new();
+        };
+        let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) else {
+            return Vec::new();
+        };
+        let Ok(mut client) = PgWireClient::connect(&pg_cfg).await else {
+            return Vec::new();
+        };
+        let res = client
+            .simple_query(
+                "SELECT value::text FROM state_kv WHERE key = 'settings:onboarding:azure-scope:v1' LIMIT 1",
+            )
+            .await;
+        let _ = client.terminate().await;
+        let Ok(q) = res else {
+            return Vec::new();
+        };
+        let Some(raw) = q
+            .rows
+            .first()
+            .and_then(|r| r.first())
+            .and_then(|v| v.as_deref())
+        else {
+            return Vec::new();
+        };
+        parse_saved_azure_scope_subscription_ids(raw)
+    }
+
     pub(super) async fn resolve_subscriptions(&self, arm_base: &str, token: &str) -> Result<Vec<String>, String> {
-        if !self.config.subscription_ids.is_empty() {
-            return Ok(self.config.subscription_ids.clone());
-        }
         if let Some((ts, subs)) = self.subscriptions_cache.read().await.as_ref() {
-            if ts.elapsed() < Duration::from_secs(300) && !subs.is_empty() {
+            if ts.elapsed() < Duration::from_secs(60) && !subs.is_empty() {
                 return Ok(subs.clone());
             }
+        }
+        let saved = self.load_saved_scope_subscriptions().await;
+        if !saved.is_empty() {
+            *self.subscriptions_cache.write().await = Some((Instant::now(), saved.clone()));
+            return Ok(saved);
+        }
+        if !self.config.subscription_ids.is_empty() {
+            return Ok(self.config.subscription_ids.clone());
         }
         let subs = discover_enabled_subscriptions(
             arm_base,
@@ -810,6 +845,49 @@ pub(super) fn sha256_hex(bytes: &[u8]) -> String {
         let _ = write!(&mut hex, "{b:02x}");
     }
     hex
+}
+
+/// Parse active subscription IDs from `settings:onboarding:azure-scope:v1` JSON payload.
+#[must_use]
+pub fn parse_saved_azure_scope_subscription_ids(raw: &str) -> Vec<String> {
+    let Ok(val) = serde_json::from_str::<Value>(raw) else {
+        return Vec::new();
+    };
+    if val
+        .get("disconnected")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        return Vec::new();
+    }
+    let Some(scopes) = val.get("scopes").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    for entry in scopes {
+        let Some(sub) = entry
+            .get("subscriptionId")
+            .or_else(|| entry.get("subscription_id"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 128
+                    && s.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            })
+        else {
+            continue;
+        };
+        if seen.insert(sub.to_ascii_lowercase()) {
+            out.push(sub.to_string());
+            if out.len() >= 64 {
+                break;
+            }
+        }
+    }
+    out
 }
 
 #[must_use]
@@ -1513,37 +1591,64 @@ pub(super) async fn send_arm_json(
         Some(v) => Bytes::from(serde_json::to_vec(&v).map_err(|e| e.to_string())?),
         None => Bytes::new(),
     };
-    let req = Request::builder()
-        .method(method)
-        .uri(url)
-        .header("Authorization", format!("Bearer {bearer_token}"))
-        .header("Content-Type", "application/json")
-        .header("Accept", "application/json")
-        .body(Full::new(payload))
-        .map_err(|e| format!("failed to build ARM request: {e}"))?;
 
-    let resp = tokio::time::timeout(ARM_REQUEST_TIMEOUT, client.request(req))
+    for attempt in 0..crate::azure_log_observer_telemetry::MAX_AZURE_HTTP_ATTEMPTS {
+        let req = Request::builder()
+            .method(method.clone())
+            .uri(url)
+            .header("Authorization", format!("Bearer {bearer_token}"))
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .body(Full::new(payload.clone()))
+            .map_err(|e| format!("failed to build ARM request: {e}"))?;
+
+        let resp = tokio::time::timeout(ARM_REQUEST_TIMEOUT, client.request(req))
+            .await
+            .map_err(|_| String::from("ARM request timed out"))?
+            .map_err(|e| format!("ARM request failed: {e}"))?;
+
+        let status = resp.status();
+        let retry_after = resp
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .map(String::from);
+        let quota_reset = resp
+            .headers()
+            .get("x-ms-user-quota-resets-after")
+            .and_then(|v| v.to_str().ok())
+            .map(String::from);
+        let collected = tokio::time::timeout(
+            ARM_REQUEST_TIMEOUT,
+            Limited::new(resp.into_body(), MAX_ARM_RESPONSE_BYTES).collect(),
+        )
         .await
-        .map_err(|_| String::from("ARM request timed out"))?
-        .map_err(|e| format!("ARM request failed: {e}"))?;
+        .map_err(|_| String::from("ARM response body timed out"))?
+        .map_err(|e| format!("ARM response read error: {e}"))?;
+        let bytes = collected.to_bytes();
 
-    let status = resp.status();
-    let collected = tokio::time::timeout(
-        ARM_REQUEST_TIMEOUT,
-        Limited::new(resp.into_body(), MAX_ARM_RESPONSE_BYTES).collect(),
-    )
-    .await
-    .map_err(|_| String::from("ARM response body timed out"))?
-    .map_err(|e| format!("ARM response read error: {e}"))?;
-    let bytes = collected.to_bytes();
-
-    if !status.is_success() {
+        if status.is_success() {
+            return serde_json::from_slice(&bytes)
+                .map_err(|e| format!("ARM JSON decode error: {e}"));
+        }
+        let code = status.as_u16();
+        if crate::azure_log_observer_telemetry::is_retryable_azure_status(code)
+            && attempt + 1 < crate::azure_log_observer_telemetry::MAX_AZURE_HTTP_ATTEMPTS
+        {
+            let wait_secs = crate::azure_log_observer_telemetry::parse_retry_after_secs(
+                retry_after.as_deref(),
+                quota_reset.as_deref(),
+                attempt,
+            );
+            tokio::time::sleep(Duration::from_secs(wait_secs)).await;
+            continue;
+        }
         let preview = String::from_utf8_lossy(&bytes);
         let snippet: String = preview.chars().take(240).collect();
         return Err(format!("ARM HTTP {status}: {snippet}"));
     }
 
-    serde_json::from_slice(&bytes).map_err(|e| format!("ARM JSON decode error: {e}"))
+    Err(String::from("ARM request exhausted retry attempts"))
 }
 
 // Paginated subscription discovery and chunked ARG querying live in `part3_topology_links`.

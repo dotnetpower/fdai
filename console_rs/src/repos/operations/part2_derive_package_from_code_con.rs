@@ -3,13 +3,21 @@
 #[allow(unused_imports)]
 use super::*;
 
-
-pub(super) fn derive_package_from_code_context(code_context: &Value, file_path: &str) -> Option<String> {
-    if code_context.get("redacted").and_then(Value::as_bool).unwrap_or(false) {
+pub(super) fn derive_package_from_code_context(
+    code_context: &Value,
+    file_path: &str,
+) -> Option<String> {
+    if code_context
+        .get("redacted")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
         return None;
     }
     let lines = code_context.get("lines").and_then(Value::as_array)?;
-    let hi_start = code_context.get("highlight_start").and_then(Value::as_i64)?;
+    let hi_start = code_context
+        .get("highlight_start")
+        .and_then(Value::as_i64)?;
     let hi_end = code_context
         .get("highlight_end")
         .and_then(Value::as_i64)
@@ -31,7 +39,10 @@ pub(super) fn derive_package_from_code_context(code_context: &Value, file_path: 
     let lower_path = file_path.to_ascii_lowercase();
     if lower_path.contains("requirements") && lower_path.ends_with(".txt") {
         let first = hi_texts[0];
-        if !first.is_empty() && !first.starts_with('#') && (first.contains("==") || first.contains(">=") || first.contains("~=")) {
+        if !first.is_empty()
+            && !first.starts_with('#')
+            && (first.contains("==") || first.contains(">=") || first.contains("~="))
+        {
             return Some(first.to_string());
         }
     }
@@ -75,7 +86,10 @@ pub(super) fn sanitize_code_context(raw: Option<&Value>, rule_id: &str) -> Value
     };
     let is_secret_rule = rule_id.to_ascii_lowercase().contains("gitleaks")
         || rule_id.to_ascii_lowercase().contains("secret");
-    let redacted = ctx.get("redacted").and_then(Value::as_bool).unwrap_or(false);
+    let redacted = ctx
+        .get("redacted")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     if is_secret_rule {
         return json!({
             "start_line": ctx.get("start_line").cloned().unwrap_or(Value::Null),
@@ -87,8 +101,12 @@ pub(super) fn sanitize_code_context(raw: Option<&Value>, rule_id: &str) -> Value
     }
     let normalized;
     let ctx = if ctx.get("lines").and_then(Value::as_array).is_none() {
-        let Some(line) = ctx.get("line").and_then(Value::as_u64)
-            .and_then(|line| usize::try_from(line).ok()).filter(|line| *line > 0) else {
+        let Some(line) = ctx
+            .get("line")
+            .and_then(Value::as_u64)
+            .and_then(|line| usize::try_from(line).ok())
+            .filter(|line| *line > 0)
+        else {
             return Value::Null;
         };
         let Some(snippet) = ctx.get("snippet").and_then(Value::as_str) else {
@@ -116,15 +134,18 @@ pub(super) fn sanitize_code_context(raw: Option<&Value>, rule_id: &str) -> Value
         .and_then(Value::as_array)
         .map(|arr| {
             arr.iter()
-                .filter(|ln| match (hi_start, ln.get("number").and_then(Value::as_i64)) {
-                    (Some(hs), Some(num)) => num.abs_diff(hs) <= 3,
-                    _ => true,
-                })
+                .filter(
+                    |ln| match (hi_start, ln.get("number").and_then(Value::as_i64)) {
+                        (Some(hs), Some(num)) => num.abs_diff(hs) <= 3,
+                        _ => true,
+                    },
+                )
                 .take(7)
                 .map(|ln| {
                     let num = ln.get("number").cloned().unwrap_or(Value::Null);
                     let raw_txt = ln.get("text").and_then(Value::as_str).unwrap_or("");
-                    let trimmed = fdai_domain_core::code_security_rules::redact_secrets_in_text(raw_txt);
+                    let trimmed =
+                        fdai_domain_core::code_security_rules::redact_secrets_in_text(raw_txt);
                     json!({ "number": num, "text": trimmed })
                 })
                 .collect()
@@ -200,7 +221,11 @@ pub async fn fetch_security_with_root(db: &DbHandle, workspace_root: &std::path:
         db.query_single_readonly(find_sql),
         db.query_single_readonly(bl_sql),
     ) else {
-        return db.not_measured("operations", "/api/v4/operations/security", "postgres_unreachable");
+        return db.not_measured(
+            "operations",
+            "/api/v4/operations/security",
+            "postgres_unreachable",
+        );
     };
 
     let mut summary_by_id: BTreeMap<String, (String, String, String, Map<String, Value>)> =
@@ -221,9 +246,14 @@ pub async fn fetch_security_with_root(db: &DbHandle, workspace_root: &std::path:
                         .unwrap_or("")
                         .to_string();
                     if !iid.is_empty() {
-                        summary_by_id
-                            .entry(iid)
-                            .or_insert_with(|| (repo_name.clone(), commit_sha.clone(), updated_at.clone(), obj.clone()));
+                        summary_by_id.entry(iid).or_insert_with(|| {
+                            (
+                                repo_name.clone(),
+                                commit_sha.clone(),
+                                updated_at.clone(),
+                                obj.clone(),
+                            )
+                        });
                     }
                 }
             }
@@ -247,10 +277,7 @@ pub async fn fetch_security_with_root(db: &DbHandle, workspace_root: &std::path:
             let mut parts = key.split(':');
             let repo_name = parts.nth(2).unwrap_or("repository").to_string();
             let commit_sha = parts.next().unwrap_or("").to_string();
-            let Some(results) = sarif
-                .pointer("/runs/0/results")
-                .and_then(Value::as_array)
-            else {
+            let Some(results) = sarif.pointer("/runs/0/results").and_then(Value::as_array) else {
                 continue;
             };
             for res in results.iter().take(300) {
@@ -304,7 +331,8 @@ pub async fn fetch_security_with_root(db: &DbHandle, workspace_root: &std::path:
                     .unwrap_or("")
                     .to_string();
                 let cvss_score = extract_cvss_score(&rationale);
-                let code_ctx = sanitize_code_context(props.and_then(|p| p.get("code_context")), &rule_id);
+                let code_ctx =
+                    sanitize_code_context(props.and_then(|p| p.get("code_context")), &rule_id);
                 let explicit_pkg = props
                     .and_then(|p| p.get("package"))
                     .and_then(Value::as_str)
@@ -360,48 +388,81 @@ pub async fn fetch_security_with_root(db: &DbHandle, workspace_root: &std::path:
                 obj.insert("sarif_title".to_string(), json!(sarif_title));
                 obj.insert("file_path".to_string(), json!(file_path));
                 obj.insert("start_line".to_string(), json!(start_line));
-                obj.insert("language".to_string(), json!(infer_code_ecosystem(&file_path)));
+                obj.insert(
+                    "language".to_string(),
+                    json!(infer_code_ecosystem(&file_path)),
+                );
                 obj.insert("package".to_string(), json!(pkg_val));
-                obj.insert("package_inferred_from_context".to_string(), json!(pkg_inferred));
+                obj.insert(
+                    "package_inferred_from_context".to_string(),
+                    json!(pkg_inferred),
+                );
                 obj.insert("due_days".to_string(), due_days);
                 obj.insert("cvss_score".to_string(), json!(cvss_score));
                 obj.insert("severity_rationale".to_string(), json!(rationale));
                 obj.insert(
                     "severity_floor".to_string(),
-                    props.and_then(|p| p.get("severity_floor")).cloned().unwrap_or(Value::Null),
+                    props
+                        .and_then(|p| p.get("severity_floor"))
+                        .cloned()
+                        .unwrap_or(Value::Null),
                 );
                 obj.insert(
                     "severity_ceiling".to_string(),
-                    props.and_then(|p| p.get("severity_ceiling")).cloned().unwrap_or(Value::Null),
+                    props
+                        .and_then(|p| p.get("severity_ceiling"))
+                        .cloned()
+                        .unwrap_or(Value::Null),
                 );
                 obj.insert(
                     "deciding_facts".to_string(),
-                    props.and_then(|p| p.get("deciding_facts")).cloned().unwrap_or_else(|| json!([])),
+                    props
+                        .and_then(|p| p.get("deciding_facts"))
+                        .cloned()
+                        .unwrap_or_else(|| json!([])),
                 );
                 obj.insert(
                     "confidence".to_string(),
-                    props.and_then(|p| p.get("confidence")).cloned().unwrap_or_else(|| json!("reported")),
+                    props
+                        .and_then(|p| p.get("confidence"))
+                        .cloned()
+                        .unwrap_or_else(|| json!("reported")),
                 );
                 obj.insert(
                     "cwe_ids".to_string(),
-                    props.and_then(|p| p.get("cwe_ids")).cloned().unwrap_or_else(|| json!([])),
+                    props
+                        .and_then(|p| p.get("cwe_ids"))
+                        .cloned()
+                        .unwrap_or_else(|| json!([])),
                 );
                 obj.insert(
                     "advisory_ids".to_string(),
-                    props.and_then(|p| p.get("advisory_ids")).cloned().unwrap_or_else(|| json!([])),
+                    props
+                        .and_then(|p| p.get("advisory_ids"))
+                        .cloned()
+                        .unwrap_or_else(|| json!([])),
                 );
                 obj.insert(
                     "producers".to_string(),
-                    props.and_then(|p| p.get("producers")).cloned().unwrap_or_else(|| json!([])),
+                    props
+                        .and_then(|p| p.get("producers"))
+                        .cloned()
+                        .unwrap_or_else(|| json!([])),
                 );
                 obj.insert(
                     "known_exploited".to_string(),
-                    props.and_then(|p| p.get("known_exploited")).cloned().unwrap_or_else(|| json!(false)),
+                    props
+                        .and_then(|p| p.get("known_exploited"))
+                        .cloned()
+                        .unwrap_or_else(|| json!(false)),
                 );
                 obj.insert("code_context".to_string(), code_ctx);
                 obj.insert(
                     "flow_steps".to_string(),
-                    props.and_then(|p| p.get("flow_steps")).cloned().unwrap_or_else(|| json!([])),
+                    props
+                        .and_then(|p| p.get("flow_steps"))
+                        .cloned()
+                        .unwrap_or_else(|| json!([])),
                 );
                 code_issues.push(Value::Object(obj));
             }
@@ -428,7 +489,10 @@ pub async fn fetch_security_with_root(db: &DbHandle, workspace_root: &std::path:
         obj.insert("commit_sha".to_string(), json!(commit_sha));
         obj.insert("observed_at".to_string(), json!(updated_at));
         obj.insert("severity".to_string(), json!(sev));
-        obj.insert("priority".to_string(), json!(normalize_security_priority(&sev)));
+        obj.insert(
+            "priority".to_string(),
+            json!(normalize_security_priority(&sev)),
+        );
         obj.insert("raw_priority".to_string(), json!(raw_priority));
         obj.insert("language".to_string(), json!("Container/Deps"));
         code_issues.push(Value::Object(obj));
@@ -474,11 +538,7 @@ pub async fn fetch_security_with_root(db: &DbHandle, workspace_root: &std::path:
         .map(|r| parse_json_cell(r, 0))
         .unwrap_or(Value::Null);
 
-    let latest_observed_at = cs
-        .rows
-        .first()
-        .map(|r| cell_str(r, 2))
-        .unwrap_or_default();
+    let latest_observed_at = cs.rows.first().map(|r| cell_str(r, 2)).unwrap_or_default();
 
     let enterprise = crate::repos::code_security_enterprise::enrich_and_build_enterprise_posture(
         db,
@@ -488,11 +548,25 @@ pub async fn fetch_security_with_root(db: &DbHandle, workspace_root: &std::path:
     .await;
 
     for issue in &mut code_issues {
-        let mut rule = issue.get("rule_id").and_then(Value::as_str).unwrap_or("").to_owned();
+        let mut rule = issue
+            .get("rule_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
         if issue.get("active_secret").and_then(Value::as_bool) == Some(true)
-            || issue.get("weakness_class").and_then(Value::as_str).is_some_and(|s| s.contains("secret"))
-            || issue.get("producers").and_then(Value::as_array).is_some_and(|list| list.iter()
-                .any(|p| p.as_str().is_some_and(|s| s.eq_ignore_ascii_case("gitleaks"))))
+            || issue
+                .get("weakness_class")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.contains("secret"))
+            || issue
+                .get("producers")
+                .and_then(Value::as_array)
+                .is_some_and(|list| {
+                    list.iter().any(|p| {
+                        p.as_str()
+                            .is_some_and(|s| s.eq_ignore_ascii_case("gitleaks"))
+                    })
+                })
         {
             rule.push_str(" secret");
         }
@@ -558,10 +632,15 @@ pub async fn fetch_alert_quality(db: &DbHandle) -> Value {
                     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                     FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' \
                     ORDER BY updated_at DESC LIMIT 200";
+    let op_alert_sql = "SELECT key, value::text, \
+                        to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                        FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' \
+                        ORDER BY updated_at DESC LIMIT 60";
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
-    let (Ok(aq), Ok(find), scope_res) = tokio::join!(
+    let (Ok(aq), Ok(find), op_alerts_res, scope_res) = tokio::join!(
         db.query_single_readonly(aq_sql),
         db.query_single_readonly(find_sql),
+        db.query_single_readonly(op_alert_sql),
         db.query_single_readonly(scope_sql),
     ) else {
         return db.not_measured(
@@ -570,10 +649,14 @@ pub async fn fetch_alert_quality(db: &DbHandle) -> Value {
             "postgres_unreachable",
         );
     };
-    let effective_scope = scope_res
-        .ok()
-        .and_then(|r| r.rows.first().map(|row| parse_json_cell(row, 0)))
-        .unwrap_or(Value::Null);
+    let effective_scope = part1_parse_json_cell::merge_saved_azure_scope_into_effective(
+        db,
+        scope_res
+            .ok()
+            .and_then(|r| r.rows.first().map(|row| parse_json_cell(row, 0)))
+            .unwrap_or(Value::Null),
+    )
+    .await;
 
     let mut latest_index: Value = Value::Null;
     let mut reports: Vec<Value> = Vec::new();
@@ -611,6 +694,57 @@ pub async fn fetch_alert_quality(db: &DbHandle) -> Value {
         })
         .collect();
 
+    let mut open_alerts: usize = 0;
+    let mut acked_alerts: usize = 0;
+    let mut resolved_alerts: usize = 0;
+    let operational_alerts: Vec<Value> = op_alerts_res
+        .ok()
+        .map(|qr| {
+            qr.rows
+                .iter()
+                .map(|r| {
+                    let v = parse_json_cell(r, 1);
+                    let st = str_field(&v, &["state"]);
+                    let norm_st = if st.is_empty() {
+                        String::from("open")
+                    } else {
+                        st.to_ascii_lowercase()
+                    };
+                    match norm_st.as_str() {
+                        "acknowledged" => acked_alerts += 1,
+                        "resolved" => resolved_alerts += 1,
+                        _ => open_alerts += 1,
+                    }
+                    let alert_id = str_field(&v, &["alert_id"]);
+                    let key_id = cell_str(r, 0)
+                        .strip_prefix("runtime:operational-alert:")
+                        .unwrap_or("")
+                        .to_string();
+                    json!({
+                        "alert_id": if alert_id.is_empty() { key_id } else { alert_id },
+                        "category": str_field(&v, &["category"]),
+                        "severity": str_field(&v, &["severity"]),
+                        "state": norm_st,
+                        "title": str_field(&v, &["vector", "title"]),
+                        "observation": str_field(&v, &["observation"]),
+                        "resource": str_field(&v, &["resource", "resource_ref"]),
+                        "source": str_field(&v, &["source_table", "surface"]),
+                        "acknowledged_by": str_field(&v, &["acknowledged_by"]),
+                        "detected_at": str_field(&v, &["detected_at"]),
+                        "updated_at": cell_str(r, 2)
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let total_op_alerts = open_alerts + acked_alerts + resolved_alerts;
+    let handled_op_alerts = acked_alerts + resolved_alerts;
+    let ack_rate_pct = if total_op_alerts > 0 {
+        Some(((handled_op_alerts as f64) / (total_op_alerts as f64) * 1000.0).round() / 10.0)
+    } else {
+        None
+    };
+
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
@@ -620,7 +754,16 @@ pub async fn fetch_alert_quality(db: &DbHandle) -> Value {
         "plan_count": plans.len(),
         "reports": reports,
         "plans": plans,
-        "analyzer_findings": findings
+        "analyzer_findings": findings,
+        "operational_alerts": operational_alerts,
+        "ack_summary": {
+            "open": open_alerts,
+            "acknowledged": acked_alerts,
+            "resolved": resolved_alerts,
+            "handled": handled_op_alerts,
+            "total": total_op_alerts,
+            "ack_rate_pct": ack_rate_pct
+        }
     })
 }
 
@@ -692,7 +835,8 @@ pub async fn fetch_pg_direct_access_live(db: &DbHandle) -> Value {
             if name == "log_connections" {
                 log_connections_enabled = Some(val.eq_ignore_ascii_case("on"));
             } else if name == "log_line_prefix" {
-                log_line_prefix_valid = Some(val.contains("%a") && val.contains("%u") && val.contains("%h"));
+                log_line_prefix_valid =
+                    Some(val.contains("%a") && val.contains("%u") && val.contains("%h"));
             } else if name == "shared_preload_libraries" {
                 pgaudit_enabled = Some(val.to_ascii_lowercase().contains("pgaudit"));
             }
@@ -942,9 +1086,19 @@ pub async fn fetch_conversation_delivery(db: &DbHandle) -> Value {
     let brk_sql = "SELECT adapter_id, channel_kind, mode, revision, COALESCE(reason, ''), \
                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM conversation_adapter_breaker ORDER BY adapter_id LIMIT 20";
-    let (Ok(dlv), Ok(brk)) = tokio::join!(
+    let kv_dlv_sql = "SELECT key, value::text, \
+                      to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                      FROM state_kv WHERE key LIKE 'runtime:alert-delivery:%' \
+                      ORDER BY updated_at DESC LIMIT 50";
+    let kv_brk_sql = "SELECT key, value::text, \
+                      to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                      FROM state_kv WHERE key LIKE 'runtime:alert-channel-breaker:%' \
+                      ORDER BY updated_at DESC LIMIT 20";
+    let (Ok(dlv), Ok(brk), kv_dlv_res, kv_brk_res) = tokio::join!(
         db.query_single_readonly(dlv_sql),
         db.query_single_readonly(brk_sql),
+        db.query_single_readonly(kv_dlv_sql),
+        db.query_single_readonly(kv_brk_sql),
     ) else {
         return db.not_measured(
             "operations",
@@ -953,12 +1107,15 @@ pub async fn fetch_conversation_delivery(db: &DbHandle) -> Value {
         );
     };
 
-    let deliveries: Vec<Value> = dlv
+    let mut seen_dlv = std::collections::BTreeSet::<String>::new();
+    let mut deliveries: Vec<Value> = dlv
         .rows
         .iter()
         .map(|r| {
+            let id = cell_str(r, 0);
+            seen_dlv.insert(id.clone());
             json!({
-                "delivery_id": cell_str(r, 0),
+                "delivery_id": id,
                 "channel_kind": cell_str(r, 1),
                 "state": cell_str(r, 2),
                 "attempt_count": cell_i64(r, 3).unwrap_or(0),
@@ -972,20 +1129,90 @@ pub async fn fetch_conversation_delivery(db: &DbHandle) -> Value {
         })
         .collect();
 
-    let breakers: Vec<Value> = brk
-        .rows
-        .iter()
-        .map(|r| {
+    if let Ok(kv_dlv) = kv_dlv_res {
+        for r in &kv_dlv.rows {
+            let v = parse_json_cell(r, 1);
+            let id = str_field(&v, &["delivery_id"]);
+            let fallback_id = cell_str(r, 0)
+                .strip_prefix("runtime:alert-delivery:")
+                .unwrap_or("")
+                .to_string();
+            let final_id = if id.is_empty() { fallback_id } else { id };
+            if final_id.is_empty() || !seen_dlv.insert(final_id.clone()) {
+                continue;
+            }
+            let updated_at = cell_str(r, 2);
+            let created_at = str_field(&v, &["created_at"]);
+            let terminal_at = str_field(&v, &["terminal_at"]);
+            deliveries.push(json!({
+                "delivery_id": final_id,
+                "channel_kind": str_field(&v, &["channel_kind"]),
+                "state": str_field(&v, &["state"]),
+                "attempt_count": v.get("attempt_count").and_then(Value::as_i64).unwrap_or(1),
+                "scope_ref": str_field(&v, &["scope_ref"]),
+                "conversation_id": str_field(&v, &["conversation_id"]),
+                "last_error_code": str_field(&v, &["last_error_code"]),
+                "error_detail": str_field(&v, &["error_detail"]),
+                "http_status": v.get("http_status").and_then(Value::as_i64),
+                "latency_ms": v.get("latency_ms").and_then(Value::as_i64),
+                "duration_ms": v.get("duration_ms").or_else(|| v.get("latency_ms")).and_then(Value::as_i64),
+                "duplicate_risk": v.get("duplicate_risk").and_then(Value::as_bool).unwrap_or(false),
+                "created_at": if created_at.is_empty() { updated_at.clone() } else { created_at },
+                "terminal_at": if terminal_at.is_empty() { updated_at } else { terminal_at }
+            }));
+        }
+    }
+    deliveries.sort_by(|a, b| {
+        let ta = a.get("created_at").and_then(Value::as_str).unwrap_or("");
+        let tb = b.get("created_at").and_then(Value::as_str).unwrap_or("");
+        tb.cmp(ta)
+    });
+    deliveries.truncate(50);
+
+    let mut breaker_map: std::collections::BTreeMap<String, Value> = std::collections::BTreeMap::new();
+    for r in &brk.rows {
+        let aid = cell_str(r, 0);
+        breaker_map.insert(
+            aid.clone(),
             json!({
-                "adapter_id": cell_str(r, 0),
+                "adapter_id": aid,
                 "channel_kind": cell_str(r, 1),
                 "mode": cell_str(r, 2),
                 "revision": cell_i64(r, 3).unwrap_or(0),
                 "reason": cell_str(r, 4),
                 "updated_at": cell_str(r, 5)
-            })
-        })
-        .collect();
+            }),
+        );
+    }
+    if let Ok(kv_brk) = kv_brk_res {
+        for r in &kv_brk.rows {
+            let v = parse_json_cell(r, 1);
+            let aid = str_field(&v, &["adapter_id"]);
+            if aid.is_empty() {
+                continue;
+            }
+            let updated_at = cell_str(r, 2);
+            let prev_ts = breaker_map
+                .get(&aid)
+                .and_then(|x| x.get("updated_at"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if updated_at.as_str() >= prev_ts {
+                breaker_map.insert(
+                    aid.clone(),
+                    json!({
+                        "adapter_id": aid,
+                        "channel_kind": str_field(&v, &["channel_kind"]),
+                        "mode": str_field(&v, &["mode"]),
+                        "revision": v.get("revision").and_then(Value::as_i64).unwrap_or(1),
+                        "reason": str_field(&v, &["reason"]),
+                        "updated_at": updated_at
+                    }),
+                );
+            }
+        }
+    }
+    let breakers: Vec<Value> = breaker_map.into_values().collect();
 
     json!({
         "measurement_status": "measured",
@@ -1026,7 +1253,11 @@ pub async fn fetch_workflows_and_processes(db: &DbHandle) -> Value {
         db.query_single_readonly(bp_sql),
         db.query_single_readonly(app_sql),
     ) else {
-        return db.not_measured("operations", "/api/v4/operations/automation", "postgres_unreachable");
+        return db.not_measured(
+            "operations",
+            "/api/v4/operations/automation",
+            "postgres_unreachable",
+        );
     };
 
     let process_apps = apps
@@ -1094,7 +1325,10 @@ pub async fn fetch_scheduler_runs(db: &DbHandle) -> Value {
     fetch_scheduler_runs_with_root(db, &fallback_root).await
 }
 
-pub async fn fetch_scheduler_runs_with_root(db: &DbHandle, workspace_root: &std::path::Path) -> Value {
+pub async fn fetch_scheduler_runs_with_root(
+    db: &DbHandle,
+    workspace_root: &std::path::Path,
+) -> Value {
     let task_sql = "SELECT task_id, name, COALESCE(schedule_kind, ''), COALESCE(cron_expression, ''), \
                     enabled, COALESCE(resource_ref, ''), \
                     COALESCE(to_char(last_run AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
@@ -1121,7 +1355,8 @@ pub async fn fetch_scheduler_runs_with_root(db: &DbHandle, workspace_root: &std:
         db.query_single_readonly(cost_sql),
         crate::repos::governance::load_live_cve_sync_history(db, workspace_root),
     );
-    let (Ok(tasks), Ok(runs), Ok(snaps), Ok(costs)) = (tasks_res, runs_res, snaps_res, costs_res) else {
+    let (Ok(tasks), Ok(runs), Ok(snaps), Ok(costs)) = (tasks_res, runs_res, snaps_res, costs_res)
+    else {
         if !cve_runs.is_empty() {
             return json!({
                 "measurement_status": "measured",
@@ -1263,13 +1498,21 @@ pub async fn fetch_provision(db: &DbHandle) -> Value {
         db.query_single_readonly(scope_sql),
         db.query_single_readonly(prog_sql),
     ) else {
-        return db.not_measured("operations", "/api/v4/operations/provision", "postgres_unreachable");
+        return db.not_measured(
+            "operations",
+            "/api/v4/operations/provision",
+            "postgres_unreachable",
+        );
     };
 
-    let effective_scope = scope_res
-        .ok()
-        .and_then(|r| r.rows.first().map(|row| parse_json_cell(row, 0)))
-        .unwrap_or(Value::Null);
+    let effective_scope = part1_parse_json_cell::merge_saved_azure_scope_into_effective(
+        db,
+        scope_res
+            .ok()
+            .and_then(|r| r.rows.first().map(|row| parse_json_cell(row, 0)))
+            .unwrap_or(Value::Null),
+    )
+    .await;
     let latest_progress_run = prog_res
         .ok()
         .and_then(|r| {
@@ -1364,16 +1607,16 @@ pub async fn fetch_onboarding(db: &DbHandle) -> Value {
         .first()
         .map(|r| parse_json_cell(r, 0))
         .unwrap_or(Value::Null);
-    let updated_at = onb
-        .rows
-        .first()
-        .map(|r| cell_str(r, 1))
-        .unwrap_or_default();
-    let effective_scope = scope
-        .rows
-        .first()
-        .map(|r| parse_json_cell(r, 0))
-        .unwrap_or(Value::Null);
+    let updated_at = onb.rows.first().map(|r| cell_str(r, 1)).unwrap_or_default();
+    let effective_scope = part1_parse_json_cell::merge_saved_azure_scope_into_effective(
+        db,
+        scope
+            .rows
+            .first()
+            .map(|r| parse_json_cell(r, 0))
+            .unwrap_or(Value::Null),
+    )
+    .await;
     let stewardship = stew
         .rows
         .first()
@@ -1400,4 +1643,3 @@ pub async fn fetch_onboarding(db: &DbHandle) -> Value {
         "startup_readiness": readiness
     })
 }
-

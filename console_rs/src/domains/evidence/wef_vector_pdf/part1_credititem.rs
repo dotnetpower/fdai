@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 #[derive(Clone, Debug)]
 pub struct CreditItem {
     pub slot: String,
@@ -62,12 +61,8 @@ pub fn sha256_hex(input: &[u8]) -> String {
         let mut w = [0u32; 64];
         for (i, slot) in w.iter_mut().take(16).enumerate() {
             let off = i * 4;
-            *slot = u32::from_be_bytes([
-                chunk[off],
-                chunk[off + 1],
-                chunk[off + 2],
-                chunk[off + 3],
-            ]);
+            *slot =
+                u32::from_be_bytes([chunk[off], chunk[off + 1], chunk[off + 2], chunk[off + 3]]);
         }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
@@ -282,7 +277,9 @@ pub fn en_safe_label(raw: &str, fallback_en: &str, lang: PdfLang) -> String {
         "독립 효과 검증 · 변경 불가 감사 체인" => {
             Some("Independent Effect Verification · Immutable Audit Chain")
         }
-        "미측정 0 대체 금지 · 읽기 전용 경계" => Some("Zero-Substitution & Read-Only Boundary"),
+        "미측정 0 대체 금지 · 읽기 전용 경계" => {
+            Some("Zero-Substitution & Read-Only Boundary")
+        }
         "변경 불가 운영 이력 보존" => Some("Immutable operational audit log retention"),
         "FDAI 시스템" => Some("FDAI System"),
         "FDAI 운영 플랫폼" => Some("FDAI Operations Platform"),
@@ -433,7 +430,7 @@ pub fn sample_report_payload(window: &str, scope: &str) -> Value {
                 { "step": 1, "id": "observe", "agent": "Heimdall", "title_ko": "관측 · 온톨로지 수집", "title_en": "Observation & Ontology", "count": 462 },
                 { "step": 2, "id": "policy", "agent": "Forseti · Odin", "title_ko": "결정론 정책 평가 (T0/T1)", "title_en": "Deterministic Policy (T0/T1)", "count": 378 },
                 { "step": 3, "id": "risk_hil", "agent": "Tyr · Var", "title_ko": "위험 게이트 · 담당자 승인", "title_en": "Risk Gate & Human Approval", "count": 182, "pending_hil": 1 },
-                { "step": 4, "id": "verify_seal", "agent": "Vidar · Saga", "title_ko": "독립 검증 · 변경 불가 봉인", "title_en": "Verification & WORM Audit", "count": 62, "sealed_total": 1084 }
+                { "step": 4, "id": "verify_seal", "agent": "Vidar · Saga", "title_ko": "독립 검증 · 변경 불가 기록", "title_en": "Verification & WORM Audit", "count": 62, "sealed_total": 1084 }
             ],
             "safeguards_matrix": [
                 { "id": "SG-1", "name_ko": "중단 조건 (Stop Condition)", "name_en": "Stop Condition", "active": true },
@@ -447,7 +444,7 @@ pub fn sample_report_payload(window: &str, scope: &str) -> Value {
             "risk_landscape": [
                 { "label_ko": "진행 중 운영 장애", "label_en": "Active Operational Incidents", "category": "resilience", "count": 1, "severity": "high" },
                 { "label_ko": "담당자 승인 대기 (HIL)", "label_en": "Pending Human Approvals (HIL)", "category": "change_safety", "count": 1, "severity": "high" },
-                { "label_ko": "코드 보안 중요·높음 취약점", "label_en": "Critical & High Code Vulnerabilities", "category": "security", "count": 1, "severity": "high" },
+                { "label_ko": "코드 보안 중요·높음 사전 점검 항목", "label_en": "Critical & High Code Security Findings", "category": "security", "count": 1, "severity": "high" },
                 { "label_ko": "고위험 보안·구성 이상 탐지", "label_en": "High-Severity Posture Anomalies", "category": "security", "count": 1, "severity": "high" },
                 { "label_ko": "최근 종결·완화 장애 이력", "label_en": "Recently Mitigated / Resolved Incidents", "category": "resilience", "count": 1, "severity": "low" }
             ]
@@ -574,7 +571,9 @@ pub fn svg_autonomy_horizon_ribbon(data: &Value, lang: PdfLang) -> String {
     for (ri, r) in fallback_rows.iter().take(3).enumerate() {
         let y = top_y + (ri as f64) * (bar_h + row_gap);
         let lbl = if is_en {
-            r.get("label_en").and_then(Value::as_str).unwrap_or("Window")
+            r.get("label_en")
+                .and_then(Value::as_str)
+                .unwrap_or("Window")
         } else {
             r.get("label_ko").and_then(Value::as_str).unwrap_or("기간")
         };
@@ -587,7 +586,11 @@ pub fn svg_autonomy_horizon_ribbon(data: &Value, lang: PdfLang) -> String {
             xml_esc(lbl)
         );
         if total <= 0 {
-            let unm = if is_en { "Not measured" } else { "미측정 (0 대체 금지)" };
+            let unm = if is_en {
+                "Not measured"
+            } else {
+                "미측정 (0 대체 금지)"
+            };
             let _ = write!(
                 svg,
                 "<rect x=\"{left_x}\" y=\"{y}\" width=\"{plot_w}\" height=\"{bar_h}\" fill=\"url(#hatch)\" stroke=\"#CBD5E1\" stroke-width=\"0.8\"/>\
@@ -655,9 +658,19 @@ pub fn svg_autonomy_horizon_ribbon(data: &Value, lang: PdfLang) -> String {
 
     let leg_y = 204.0_f64;
     let labels = if is_en {
-        ["Shadow Only (Observe)", "Human Approval (HIL)", "Autonomous Action", "Other / System"]
+        [
+            "Shadow Only (Observe)",
+            "Human Approval (HIL)",
+            "Autonomous Action",
+            "Other / System",
+        ]
     } else {
-        ["감시 전용 (관측)", "승인 후 조치 (HIL)", "자동 조치", "기타 · 시스템"]
+        [
+            "감시 전용 (관측)",
+            "승인 후 조치 (HIL)",
+            "자동 조치",
+            "기타 · 시스템",
+        ]
     };
     for (i, (lbl, col)) in labels.iter().zip(colors.iter()).enumerate() {
         let lx = left_x + (i as f64) * 144.0;
@@ -745,19 +758,28 @@ pub fn svg_risk_landscape(data: &Value, lang: PdfLang) -> String {
     for (i, it) in items.iter().take(8).enumerate() {
         let y = top_y + (i as f64) * row_h + 4.0;
         let lbl = if is_en {
-            it.get("label_en").and_then(Value::as_str).unwrap_or("Risk Item")
+            it.get("label_en")
+                .and_then(Value::as_str)
+                .unwrap_or("Risk Item")
         } else {
-            it.get("label_ko").and_then(Value::as_str).unwrap_or("리스크 항목")
+            it.get("label_ko")
+                .and_then(Value::as_str)
+                .unwrap_or("리스크 항목")
         };
         let val = it.get("count").and_then(Value::as_i64).unwrap_or(0);
-        let cat = it.get("category").and_then(Value::as_str).unwrap_or("resilience");
+        let cat = it
+            .get("category")
+            .and_then(Value::as_str)
+            .unwrap_or("resilience");
         let bar_col = match cat {
             "security" => "#B45309",
             "change_safety" => "#0F766E",
             "cost" => "#6D28D9",
             _ => "#1B3B6F",
         };
-        let bw = ((val as f64 / axis_max as f64) * plot_w).max(24.0).min(plot_w);
+        let bw = ((val as f64 / axis_max as f64) * plot_w)
+            .max(24.0)
+            .min(plot_w);
         let _ = write!(
             svg,
             "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"end\" font-size=\"10.5\" font-weight=\"500\" fill=\"#1E293B\">{}</text>\
@@ -774,11 +796,25 @@ pub fn svg_risk_landscape(data: &Value, lang: PdfLang) -> String {
 
     let leg_y = plot_bot + 38.0;
     let cats = if is_en {
-        [("Resilience", "#1B3B6F"), ("Security", "#B45309"), ("Change Safety", "#0F766E"), ("Cost Governance", "#6D28D9")]
+        [
+            ("Resilience", "#1B3B6F"),
+            ("Security", "#B45309"),
+            ("Change Safety", "#0F766E"),
+            ("Cost Governance", "#6D28D9"),
+        ]
     } else {
-        [("복원력", "#1B3B6F"), ("보안", "#B45309"), ("변경 안전", "#0F766E"), ("비용 거버넌스", "#6D28D9")]
+        [
+            ("복원력", "#1B3B6F"),
+            ("보안", "#B45309"),
+            ("변경 안전", "#0F766E"),
+            ("비용 거버넌스", "#6D28D9"),
+        ]
     };
-    let cat_title = if is_en { "Risk categories" } else { "리스크 영역" };
+    let cat_title = if is_en {
+        "Risk categories"
+    } else {
+        "리스크 영역"
+    };
     let _ = write!(
         svg,
         "<text x=\"{left_x:.1}\" y=\"{leg_y:.1}\" font-size=\"9.5\" font-weight=\"600\" fill=\"#475569\">{cat_title}</text>"
@@ -836,13 +872,18 @@ pub fn svg_asset_donut(data: &Value, lang: PdfLang) -> String {
     let cy = 118.0_f64;
     let r_out = 88.0_f64;
     let r_in = 46.0_f64;
-    let palette = ["#0F172A", "#1B3B6F", "#2563EB", "#475569", "#64748B", "#94A3B8"];
+    let palette = [
+        "#0F172A", "#1B3B6F", "#2563EB", "#475569", "#64748B", "#94A3B8",
+    ];
 
     let mut slices: Vec<(String, i64, f64)> = by_type
         .iter()
         .take(5)
         .map(|it| {
-            let raw_lbl = it.get("type_label_ko").and_then(Value::as_str).unwrap_or("");
+            let raw_lbl = it
+                .get("type_label_ko")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             let raw_key = it.get("type").and_then(Value::as_str).unwrap_or("resource");
             let lbl = en_safe_label(raw_lbl, raw_key, lang);
             let c = it.get("count").and_then(Value::as_i64).unwrap_or(0);
@@ -854,7 +895,11 @@ pub fn svg_asset_donut(data: &Value, lang: PdfLang) -> String {
     if total > top_sum {
         let rest = total - top_sum;
         slices.push((
-            if is_en { "Other resource types".to_string() } else { "기타 리소스 유형".to_string() },
+            if is_en {
+                "Other resource types".to_string()
+            } else {
+                "기타 리소스 유형".to_string()
+            },
             rest,
             (rest as f64 / total as f64) * 100.0,
         ));
@@ -936,10 +981,34 @@ pub fn svg_pantheon_control_flow(data: &Value, lang: PdfLang) -> String {
     );
 
     let defaults = [
-        (1, "Heimdall", "관측 · 온톨로지 수집", "Observation & Ontology", 0i64),
-        (2, "Forseti · Odin", "결정론 정책 평가 (T0/T1)", "Deterministic Policy (T0/T1)", 0i64),
-        (3, "Tyr · Var", "위험 게이트 · 담당자 승인", "Risk Gate & Human Approval", 0i64),
-        (4, "Vidar · Saga", "독립 검증 · 변경 불가 봉인", "Verification & WORM Audit", 0i64),
+        (
+            1,
+            "Heimdall",
+            "관측 · 온톨로지 수집",
+            "Observation & Ontology",
+            0i64,
+        ),
+        (
+            2,
+            "Forseti · Odin",
+            "결정론 정책 평가 (T0/T1)",
+            "Deterministic Policy (T0/T1)",
+            0i64,
+        ),
+        (
+            3,
+            "Tyr · Var",
+            "위험 게이트 · 담당자 승인",
+            "Risk Gate & Human Approval",
+            0i64,
+        ),
+        (
+            4,
+            "Vidar · Saga",
+            "독립 검증 · 변경 불가 봉인",
+            "Verification & WORM Audit",
+            0i64,
+        ),
     ];
 
     let card_w = 152.0_f64;
@@ -966,13 +1035,23 @@ pub fn svg_pantheon_control_flow(data: &Value, lang: PdfLang) -> String {
 
     for (i, (step, d_ag, d_ko, d_en, d_cnt)) in defaults.iter().enumerate() {
         let st = stages.get(i);
-        let ag = st.and_then(|v| v.get("agent")).and_then(Value::as_str).unwrap_or(d_ag);
+        let ag = st
+            .and_then(|v| v.get("agent"))
+            .and_then(Value::as_str)
+            .unwrap_or(d_ag);
         let title = if is_en {
-            st.and_then(|v| v.get("title_en")).and_then(Value::as_str).unwrap_or(d_en)
+            st.and_then(|v| v.get("title_en"))
+                .and_then(Value::as_str)
+                .unwrap_or(d_en)
         } else {
-            st.and_then(|v| v.get("title_ko")).and_then(Value::as_str).unwrap_or(d_ko)
+            st.and_then(|v| v.get("title_ko"))
+                .and_then(Value::as_str)
+                .unwrap_or(d_ko)
         };
-        let cnt = st.and_then(|v| v.get("count")).and_then(Value::as_i64).unwrap_or(*d_cnt);
+        let cnt = st
+            .and_then(|v| v.get("count"))
+            .and_then(Value::as_i64)
+            .unwrap_or(*d_cnt);
         let x = start_x + (i as f64) * (card_w + gap);
         let is_accent = i == 1 || i == 3;
         let fill = if is_accent { "#1B3B6F" } else { "#FFFFFF" };
@@ -1049,7 +1128,11 @@ pub fn svg_isometric_architecture(data: &Value, lang: PdfLang) -> String {
             "L1",
             "의도 · 온톨로지 계층",
             "Intent & Ontology Layer",
-            principles.first().and_then(|p| p.get("status")).and_then(Value::as_str).unwrap_or("준수 (실측)"),
+            principles
+                .first()
+                .and_then(|p| p.get("status"))
+                .and_then(Value::as_str)
+                .unwrap_or("준수 (실측)"),
             "#3B82F6",
             0.42,
         ),
@@ -1057,7 +1140,11 @@ pub fn svg_isometric_architecture(data: &Value, lang: PdfLang) -> String {
             "L2",
             "결정론 T0/T1 정책 계층",
             "Deterministic T0/T1 Control Layer",
-            principles.get(1).and_then(|p| p.get("status")).and_then(Value::as_str).unwrap_or("준수 (실측)"),
+            principles
+                .get(1)
+                .and_then(|p| p.get("status"))
+                .and_then(Value::as_str)
+                .unwrap_or("준수 (실측)"),
             "#2563EB",
             0.56,
         ),
@@ -1065,7 +1152,11 @@ pub fn svg_isometric_architecture(data: &Value, lang: PdfLang) -> String {
             "L3",
             "안전 자율성 · 7대 안전장치 · HIL",
             "Safe Autonomy · 7 Safeguards · HIL",
-            principles.get(2).and_then(|p| p.get("status")).and_then(Value::as_str).unwrap_or("승인 경계 활성"),
+            principles
+                .get(2)
+                .and_then(|p| p.get("status"))
+                .and_then(Value::as_str)
+                .unwrap_or("승인 경계 활성"),
             "#1D4ED8",
             0.70,
         ),
@@ -1073,7 +1164,11 @@ pub fn svg_isometric_architecture(data: &Value, lang: PdfLang) -> String {
             "L4",
             "독립 효과 검증 · WORM 감사 체인",
             "Effect Verification & WORM Audit",
-            principles.get(3).and_then(|p| p.get("status")).and_then(Value::as_str).unwrap_or("검증 완료"),
+            principles
+                .get(3)
+                .and_then(|p| p.get("status"))
+                .and_then(Value::as_str)
+                .unwrap_or("검증 완료"),
             "#1B3B6F",
             0.86,
         ),
@@ -1162,13 +1257,23 @@ pub fn svg_safeguards_framework(data: &Value, lang: PdfLang) -> String {
 
     for i in 0..7 {
         let it = items.get(i);
-        let id = it.and_then(|v| v.get("id")).and_then(Value::as_str).unwrap_or(fallback[i].0);
+        let id = it
+            .and_then(|v| v.get("id"))
+            .and_then(Value::as_str)
+            .unwrap_or(fallback[i].0);
         let nm = if is_en {
-            it.and_then(|v| v.get("name_en")).and_then(Value::as_str).unwrap_or(fallback[i].2)
+            it.and_then(|v| v.get("name_en"))
+                .and_then(Value::as_str)
+                .unwrap_or(fallback[i].2)
         } else {
-            it.and_then(|v| v.get("name_ko")).and_then(Value::as_str).unwrap_or(fallback[i].1)
+            it.and_then(|v| v.get("name_ko"))
+                .and_then(Value::as_str)
+                .unwrap_or(fallback[i].1)
         };
-        let active = it.and_then(|v| v.get("active")).and_then(Value::as_bool).unwrap_or(fallback[i].3);
+        let active = it
+            .and_then(|v| v.get("active"))
+            .and_then(Value::as_bool)
+            .unwrap_or(fallback[i].3);
         let (row, col, cols_in_row) = if i < 4 { (0, i, 4) } else { (1, i - 4, 3) };
         let total_w = 664.0_f64;
         let gap = 10.0_f64;
@@ -1211,9 +1316,24 @@ pub fn svg_operational_rules_breakdown(data: &Value, lang: PdfLang) -> String {
         .unwrap_or_default();
 
     let fallback = [
-        ("security", "보안 · 접근 통제", "Security & Access", "#B45309"),
-        ("change_safety", "변경 안전 · 정책 준수", "Change Safety & Policy", "#0F766E"),
-        ("resilience", "복원력 · 가용성", "Resilience & Availability", "#1B3B6F"),
+        (
+            "security",
+            "보안 · 접근 통제",
+            "Security & Access",
+            "#B45309",
+        ),
+        (
+            "change_safety",
+            "변경 안전 · 정책 준수",
+            "Change Safety & Policy",
+            "#0F766E",
+        ),
+        (
+            "resilience",
+            "복원력 · 가용성",
+            "Resilience & Availability",
+            "#1B3B6F",
+        ),
         ("cost", "비용 거버넌스", "Cost Governance", "#6D28D9"),
     ];
 
@@ -1229,11 +1349,27 @@ pub fn svg_operational_rules_breakdown(data: &Value, lang: PdfLang) -> String {
         let found = domains
             .iter()
             .find(|d| d.get("domain").and_then(Value::as_str) == Some(dom));
-        let lbl = if is_en { d_en.to_string() } else { d_ko.to_string() };
-        let trig = found.and_then(|d| d.get("triggered_rules")).and_then(Value::as_i64).unwrap_or(0);
-        let evs = found.and_then(|d| d.get("events")).and_then(Value::as_i64).unwrap_or(0);
-        let hil = found.and_then(|d| d.get("hil_pending")).and_then(Value::as_i64).unwrap_or(0);
-        let fnd = found.and_then(|d| d.get("findings")).and_then(Value::as_i64).unwrap_or(0);
+        let lbl = if is_en {
+            d_en.to_string()
+        } else {
+            d_ko.to_string()
+        };
+        let trig = found
+            .and_then(|d| d.get("triggered_rules"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let evs = found
+            .and_then(|d| d.get("events"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let hil = found
+            .and_then(|d| d.get("hil_pending"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let fnd = found
+            .and_then(|d| d.get("findings"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
         rows_data.push((lbl, col, trig, evs, hil, fnd));
     }
 
@@ -1287,7 +1423,11 @@ pub fn svg_operational_rules_breakdown(data: &Value, lang: PdfLang) -> String {
             xml_esc(lbl)
         );
         if activity <= 0 {
-            let unm = if is_en { "Not yet evaluated" } else { "평가 이력 없음 (미평가)" };
+            let unm = if is_en {
+                "Not yet evaluated"
+            } else {
+                "평가 이력 없음 (미평가)"
+            };
             let _ = write!(
                 svg,
                 "<rect x=\"{left_x:.1}\" y=\"{:.1}\" width=\"{plot_w:.1}\" height=\"20\" fill=\"url(#hatch_rules)\" stroke=\"#CBD5E1\" stroke-width=\"0.8\"/>\
@@ -1297,7 +1437,9 @@ pub fn svg_operational_rules_breakdown(data: &Value, lang: PdfLang) -> String {
                 y + 15.5
             );
         } else {
-            let bw = ((activity as f64 / axis_max as f64) * plot_w).max(26.0).min(plot_w);
+            let bw = ((activity as f64 / axis_max as f64) * plot_w)
+                .max(26.0)
+                .min(plot_w);
             let _ = write!(
                 svg,
                 "<rect x=\"{left_x:.1}\" y=\"{:.1}\" width=\"{bw:.1}\" height=\"20\" fill=\"{col}\"/>\
@@ -1309,11 +1451,25 @@ pub fn svg_operational_rules_breakdown(data: &Value, lang: PdfLang) -> String {
             );
         }
         let right_meta = if activity <= 0 {
-            if is_en { "0 active triggers".to_string() } else { "트리거 0건".to_string() }
+            if is_en {
+                "0 active triggers".to_string()
+            } else {
+                "트리거 0건".to_string()
+            }
         } else if is_en {
-            format!("{} rules · {} HIL · {} findings", fmt_num(*trig), fmt_num(*hil), fmt_num(*fnd))
+            format!(
+                "{} rules · {} HIL · {} findings",
+                fmt_num(*trig),
+                fmt_num(*hil),
+                fmt_num(*fnd)
+            )
         } else {
-            format!("규칙 {}개 · 승인 {} · 탐지 {}", fmt_num(*trig), fmt_num(*hil), fmt_num(*fnd))
+            format!(
+                "규칙 {}개 · 승인 {} · 탐지 {}",
+                fmt_num(*trig),
+                fmt_num(*hil),
+                fmt_num(*fnd)
+            )
         };
         let _ = write!(
             svg,
@@ -1344,20 +1500,105 @@ pub fn svg_trust_and_risk_classes(data: &Value, lang: PdfLang) -> String {
     let tr = data.pointer("/constitutional_assurance/trust_routing");
     let rc = data.pointer("/constitutional_assurance/risk_classes");
 
-    let tr_measured = tr.and_then(|v| v.get("measured")).and_then(Value::as_bool).unwrap_or(false);
-    let t0 = tr.and_then(|v| v.get("t0_count")).and_then(Value::as_i64).unwrap_or(0);
-    let t1 = tr.and_then(|v| v.get("t1_count")).and_then(Value::as_i64).unwrap_or(0);
-    let t2 = tr.and_then(|v| v.get("t2_count")).and_then(Value::as_i64).unwrap_or(0);
-    let tr_tot = (t0 + t1 + t2).max(tr.and_then(|v| v.get("total_events")).and_then(Value::as_i64).unwrap_or(0));
-    let det_pct = tr.and_then(|v| v.get("deterministic_pct")).and_then(Value::as_f64).unwrap_or(0.0);
+    let tr_measured = tr
+        .and_then(|v| v.get("measured"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let t0 = tr
+        .and_then(|v| v.get("t0_count"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let t1 = tr
+        .and_then(|v| v.get("t1_count"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let t2 = tr
+        .and_then(|v| v.get("t2_count"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let tr_tot = (t0 + t1 + t2).max(
+        tr.and_then(|v| v.get("total_events"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0),
+    );
+    let det_pct = tr
+        .and_then(|v| v.get("deterministic_pct"))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
 
     let r_vals = [
-        ("A0", if is_en { "Observe / Explain" } else { "관측 · 설명" }, rc.and_then(|v| v.get("a0")).and_then(Value::as_i64).unwrap_or(0), "#1B3B6F"),
-        ("A1", if is_en { "Low-Risk Reversible" } else { "저위험 가역" }, rc.and_then(|v| v.get("a1")).and_then(Value::as_i64).unwrap_or(0), "#0F766E"),
-        ("A2", if is_en { "Promoted Workflow" } else { "승격 워크플로" }, rc.and_then(|v| v.get("a2")).and_then(Value::as_i64).unwrap_or(0), "#2563EB"),
-        ("A3-H", if is_en { "Human Approval Hold" } else { "고위험 승인 대기" }, rc.and_then(|v| v.get("a3_h")).and_then(Value::as_i64).unwrap_or(0), "#B45309"),
-        ("A3-E", if is_en { "Standing Emergency" } else { "비상 사전 위임" }, rc.and_then(|v| v.get("a3_e")).and_then(Value::as_i64).unwrap_or(0), "#6D28D9"),
-        ("A4", if is_en { "Prohibited / Denied" } else { "파괴적 · 상시 차단" }, rc.and_then(|v| v.get("a4_denied")).and_then(Value::as_i64).unwrap_or(0), "#B91C1C"),
+        (
+            "A0",
+            if is_en {
+                "Observe / Explain"
+            } else {
+                "관측 · 설명"
+            },
+            rc.and_then(|v| v.get("a0"))
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
+            "#1B3B6F",
+        ),
+        (
+            "A1",
+            if is_en {
+                "Low-Risk Reversible"
+            } else {
+                "저위험 가역"
+            },
+            rc.and_then(|v| v.get("a1"))
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
+            "#0F766E",
+        ),
+        (
+            "A2",
+            if is_en {
+                "Promoted Workflow"
+            } else {
+                "승격 워크플로"
+            },
+            rc.and_then(|v| v.get("a2"))
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
+            "#2563EB",
+        ),
+        (
+            "A3-H",
+            if is_en {
+                "Human Approval Hold"
+            } else {
+                "고위험 승인 대기"
+            },
+            rc.and_then(|v| v.get("a3_h"))
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
+            "#B45309",
+        ),
+        (
+            "A3-E",
+            if is_en {
+                "Standing Emergency"
+            } else {
+                "비상 사전 위임"
+            },
+            rc.and_then(|v| v.get("a3_e"))
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
+            "#6D28D9",
+        ),
+        (
+            "A4",
+            if is_en {
+                "Prohibited / Denied"
+            } else {
+                "파괴적 · 상시 차단"
+            },
+            rc.and_then(|v| v.get("a4_denied"))
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
+            "#B91C1C",
+        ),
     ];
 
     let w = 720.0_f64;
@@ -1372,14 +1613,22 @@ pub fn svg_trust_and_risk_classes(data: &Value, lang: PdfLang) -> String {
     );
 
     /* Left panel: T0 / T1 / T2 Trust Routing */
-    let l_title = if is_en { "A. Deterministic-First Trust Routing (T0 / T1 / T2)" } else { "A. 결정론 우선 신뢰 라우팅 (T0 / T1 / T2)" };
+    let l_title = if is_en {
+        "A. Deterministic-First Trust Routing (T0 / T1 / T2)"
+    } else {
+        "A. 결정론 우선 신뢰 라우팅 (T0 / T1 / T2)"
+    };
     let _ = write!(
         svg,
         "<text x=\"16\" y=\"24\" font-size=\"10.5\" font-weight=\"700\" fill=\"#0F172A\">{}</text>",
         xml_esc(l_title)
     );
     if !tr_measured || tr_tot <= 0 {
-        let unm = if is_en { "Trust-tier telemetry not yet recorded (zero substitution forbidden)" } else { "계층별 라우팅 원천 미기록 (0 대체 금지)" };
+        let unm = if is_en {
+            "Trust-tier telemetry not yet recorded (zero substitution forbidden)"
+        } else {
+            "계층별 라우팅 원천 미기록 (0 대체 금지)"
+        };
         let _ = write!(
             svg,
             "<rect x=\"16\" y=\"48\" width=\"324\" height=\"42\" fill=\"url(#hatch_tr)\" stroke=\"#CBD5E1\" stroke-width=\"0.8\"/>\
@@ -1387,22 +1636,54 @@ pub fn svg_trust_and_risk_classes(data: &Value, lang: PdfLang) -> String {
             xml_esc(unm)
         );
     } else {
-        let det_lbl = if is_en { format!("Deterministic Share (T0+T1): {det_pct:.1}%") } else { format!("결정론 처리 비중 (T0+T1): {det_pct:.1}%") };
+        let det_lbl = if is_en {
+            format!("Deterministic Share (T0+T1): {det_pct:.1}%")
+        } else {
+            format!("결정론 처리 비중 (T0+T1): {det_pct:.1}%")
+        };
         let _ = write!(
             svg,
             "<text x=\"16\" y=\"43\" font-size=\"9.5\" font-weight=\"700\" fill=\"#1B3B6F\">{}</text>",
             xml_esc(&det_lbl)
         );
         let tiers = [
-            ("T0", if is_en { "Deterministic OPA Rules" } else { "T0 결정론 OPA 규칙" }, t0, "#1B3B6F"),
-            ("T1", if is_en { "Verified Pattern / Catalog" } else { "T1 검증 패턴 · 카탈로그" }, t1, "#0F766E"),
-            ("T2", if is_en { "Bounded Residual Reasoning" } else { "T2 잔여 모호성 추론" }, t2, "#B45309"),
+            (
+                "T0",
+                if is_en {
+                    "Deterministic OPA Rules"
+                } else {
+                    "T0 결정론 OPA 규칙"
+                },
+                t0,
+                "#1B3B6F",
+            ),
+            (
+                "T1",
+                if is_en {
+                    "Verified Pattern / Catalog"
+                } else {
+                    "T1 검증 패턴 · 카탈로그"
+                },
+                t1,
+                "#0F766E",
+            ),
+            (
+                "T2",
+                if is_en {
+                    "Bounded Residual Reasoning"
+                } else {
+                    "T2 잔여 모호성 추론"
+                },
+                t2,
+                "#B45309",
+            ),
         ];
         let bar_max_w = 228.0_f64;
         for (i, (code, tlbl, cnt, col)) in tiers.iter().enumerate() {
             let y = 64.0 + (i as f64) * 44.0;
             let pct = (*cnt as f64 / tr_tot as f64) * 100.0;
-            let bw = ((*cnt as f64 / tr_tot as f64) * bar_max_w).max(if *cnt > 0 { 16.0 } else { 0.0 });
+            let bw =
+                ((*cnt as f64 / tr_tot as f64) * bar_max_w).max(if *cnt > 0 { 16.0 } else { 0.0 });
             let _ = write!(
                 svg,
                 "<text x=\"16\" y=\"{:.1}\" font-size=\"9.5\" font-weight=\"600\" fill=\"#334155\">{code} · {}</text>\
@@ -1422,7 +1703,11 @@ pub fn svg_trust_and_risk_classes(data: &Value, lang: PdfLang) -> String {
     }
 
     /* Right panel: Article 8 Risk-Bounded Autonomy (A0..A4) */
-    let r_title = if is_en { "B. Article 8 Risk-Bounded Autonomy (A0–A4)" } else { "B. 헌법 제8조 위험 등급별 자율 권한 (A0–A4)" };
+    let r_title = if is_en {
+        "B. Article 8 Risk-Bounded Autonomy (A0–A4)"
+    } else {
+        "B. 헌법 제8조 위험 등급별 자율 권한 (A0–A4)"
+    };
     let _ = write!(
         svg,
         "<text x=\"372\" y=\"24\" font-size=\"10.5\" font-weight=\"700\" fill=\"#0F172A\">{}</text>",
@@ -1434,7 +1719,9 @@ pub fn svg_trust_and_risk_classes(data: &Value, lang: PdfLang) -> String {
     for (i, (code, rlbl, cnt, col)) in r_vals.iter().enumerate() {
         let y = 46.0 + (i as f64) * 26.5;
         let bw = if *cnt > 0 {
-            ((*cnt as f64 / r_max as f64) * r_plot_w).max(10.0).min(r_plot_w)
+            ((*cnt as f64 / r_max as f64) * r_plot_w)
+                .max(10.0)
+                .min(r_plot_w)
         } else {
             0.0
         };

@@ -29,9 +29,34 @@ fn grade_rank(g: &str) -> u8 {
 }
 
 #[must_use]
+#[derive(Clone, Debug, Default)]
+pub struct EmpiricalCausalRuntimeContext {
+    pub edges: Vec<EmpiricalCausalEdgeInput>,
+    pub inhibitor_states: BTreeMap<String, Option<bool>>,
+    pub observed_node_stress: BTreeMap<String, f64>,
+}
+
+#[must_use]
 pub fn run_causal_do_and_counterfactual_kernel_empirical(
     target_label: &str,
     edges_in: &[EmpiricalCausalEdgeInput],
+    counterfactual_mode: bool,
+) -> (usize, String, String, Vec<String>) {
+    run_causal_do_and_counterfactual_kernel_empirical_with_context(
+        target_label,
+        edges_in,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        counterfactual_mode,
+    )
+}
+
+#[must_use]
+pub fn run_causal_do_and_counterfactual_kernel_empirical_with_context(
+    target_label: &str,
+    edges_in: &[EmpiricalCausalEdgeInput],
+    observed_inhibitor_states: &BTreeMap<String, Option<bool>>,
+    observed_node_stress: &BTreeMap<String, f64>,
     counterfactual_mode: bool,
 ) -> (usize, String, String, Vec<String>) {
     use fdai_domain_core::causal_ontology::{
@@ -116,16 +141,23 @@ pub fn run_causal_do_and_counterfactual_kernel_empirical(
 
     let mut inhibitors: BTreeMap<String, Option<bool>> = BTreeMap::new();
     for inh in &observed_inhibitors {
-        inhibitors.insert(inh.clone(), None);
+        let measured_state = observed_inhibitor_states.get(inh).copied().flatten();
+        inhibitors.insert(inh.clone(), measured_state);
     }
-    inhibitors.entry(String::from("circuit_breaker_active")).or_insert(None);
+    for (k, v) in observed_inhibitor_states {
+        inhibitors.entry(k.clone()).or_insert(*v);
+    }
 
     let grade_owned = best_empirical_grade
         .unwrap_or_else(|| String::from("STRUCTURAL_TOPOLOGY_ONLY"));
     let grade = grade_owned.as_str();
 
     if !counterfactual_mode {
-        let exog = BTreeMap::new();
+        let exog: BTreeMap<String, f64> = observed_node_stress
+            .iter()
+            .filter(|(_, v)| v.is_finite())
+            .map(|(k, v)| (k.clone(), v.clamp(0.0, 1.0)))
+            .collect();
         match g.do_intervention(&treat_node, 1.0, Some(&outcome_node), &exog, &inhibitors) {
             Ok(rec) => {
                 let effect = rec.post_intervention_values.get(&outcome_node).copied().unwrap_or(0.0);
@@ -156,8 +188,10 @@ pub fn run_causal_do_and_counterfactual_kernel_empirical(
         }
     } else {
         let mut observed = BTreeMap::new();
-        observed.insert(treat_node.clone(), 1.0);
-        observed.insert(outcome_node.clone(), 0.85);
+        let treat_obs = observed_node_stress.get(&treat_node).copied().filter(|v| v.is_finite()).unwrap_or(1.0);
+        let outcome_obs = observed_node_stress.get(&outcome_node).copied().filter(|v| v.is_finite()).unwrap_or(0.85);
+        observed.insert(treat_node.clone(), treat_obs);
+        observed.insert(outcome_node.clone(), outcome_obs);
         let cf_line = match g.evaluate_counterfactual(&observed, &treat_node, 0.0, &outcome_node, &inhibitors) {
             Ok(cf) => format!(
                 "Pearl Rung-3 Counterfactual do({treat_node}=0.0): factual={:.2} -> counterfactual={:.2} (ITE={:+.2}, severed_parents={}, uncertain_unless={}, grade={grade})",
@@ -234,7 +268,8 @@ pub(super) async fn query_empirical_causal_edges(
     let mut causal_ev_map: BTreeMap<(String, String), (String, f64)> = BTreeMap::new();
     let ev_sql = "SELECT cause_concept, effect_concept, evidence_grade, granger_r2_gain \
                   FROM causal_edge_evidence \
-                  WHERE evidence_grade IN ('temporal_granger_supported', 'quasi_experimental', 'interventional_verified') \
+                  WHERE subscription_id <> 'code-security' \
+                    AND evidence_grade IN ('temporal_granger_supported', 'quasi_experimental', 'interventional_verified') \
                   ORDER BY granger_r2_gain DESC LIMIT 64";
     if let Ok(Ok(ev_res)) = tokio::time::timeout(Duration::from_secs(2), client.simple_query(ev_sql)).await {
         for row in ev_res.rows {
@@ -280,6 +315,83 @@ pub(super) async fn query_empirical_causal_edges(
     edges_emp
 }
 
+pub(super) async fn query_empirical_causal_context(
+    client: &mut PgWireClient,
+    like_lit: &str,
+) -> EmpiricalCausalRuntimeContext {
+    let edges = query_empirical_causal_edges(client, like_lit).await;
+    let mut inhibitor_states: BTreeMap<String, Option<bool>> = BTreeMap::new();
+    let mut observed_node_stress: BTreeMap<String, f64> = BTreeMap::new();
+
+    let mut refs: BTreeSet<String> = BTreeSet::new();
+    for e in &edges {
+        if !e.from.trim().is_empty() {
+            refs.insert(e.from.trim().to_string());
+        }
+        if !e.to.trim().is_empty() {
+            refs.insert(e.to.trim().to_string());
+        }
+    }
+    if !refs.is_empty() {
+        let in_list: String = refs.iter().take(32).map(|r| pg_quote_literal(r)).collect::<Vec<_>>().join(", ");
+        let prop_sql = format!(
+            "SELECT COALESCE(properties->>'type', ''), COALESCE(properties::text, '{{}}') \
+             FROM ontology_resource WHERE id IN ({in_list}) LIMIT 32"
+        );
+        if let Ok(Ok(qr)) = tokio::time::timeout(Duration::from_secs(2), client.simple_query(&prop_sql)).await {
+            for row in qr.rows {
+                let rtype = col_str(&row, 0);
+                let raw = col_str(&row, 1);
+                if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+                    let (_, inh_map) = crate::telemetry_concept_map::evaluate_resource_guards_from_json(&rtype, &v);
+                    for (k, st) in inh_map {
+                        inhibitor_states
+                            .entry(k)
+                            .and_modify(|cur| {
+                                if *cur == Some(false) || st == Some(false) {
+                                    *cur = Some(false);
+                                } else if st == Some(true) {
+                                    *cur = Some(true);
+                                }
+                            })
+                            .or_insert(st);
+                    }
+                }
+            }
+        }
+        let tel_sql = format!(
+            "SELECT resource_id, metric_or_change_concept, value \
+             FROM azure_telemetry_series \
+             WHERE resource_id IN ({in_list}) AND valid_at >= NOW() - INTERVAL '24 hours' \
+             ORDER BY valid_at DESC LIMIT 64"
+        );
+        if let Ok(Ok(qr)) = tokio::time::timeout(Duration::from_secs(2), client.simple_query(&tel_sql)).await {
+            for row in qr.rows {
+                let rid = col_str(&row, 0);
+                let con = col_str(&row, 1);
+                if let Ok(raw_v) = col_str(&row, 2).parse::<f64>() {
+                    let stress = crate::telemetry_concept_map::normalize_metric_stress(&con, raw_v);
+                    let lbl = short_resource_label(&rid);
+                    observed_node_stress
+                        .entry(lbl)
+                        .and_modify(|v| {
+                            if stress > *v {
+                                *v = stress;
+                            }
+                        })
+                        .or_insert(stress);
+                }
+            }
+        }
+    }
+
+    EmpiricalCausalRuntimeContext {
+        edges,
+        inhibitor_states,
+        observed_node_stress,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,5 +421,18 @@ mod tests {
         }];
         let (_, _, _, s2) = run_causal_do_and_counterfactual_kernel_empirical("vm-a", &verified, false);
         assert!(s2[0].contains("TEMPORAL_GRANGER_SUPPORTED"));
+
+        // Hardening check: active observed inhibitor (`Some(true)`) must resolve uncertainty and inhibit propagation
+        let mut active_inh = BTreeMap::new();
+        active_inh.insert(String::from("zero_trust_nsg_guard"), Some(true));
+        let (_, _, _, s3) = run_causal_do_and_counterfactual_kernel_empirical_with_context(
+            "vm-a",
+            &verified,
+            &active_inh,
+            &BTreeMap::new(),
+            false,
+        );
+        assert!(s3[0].contains("unless_uncertain=0"), "active guard must clear uncertainty: {:?}", s3);
+        assert!(s3[0].contains("effect=0.00"), "active guard must inhibit downstream propagation: {:?}", s3);
     }
 }

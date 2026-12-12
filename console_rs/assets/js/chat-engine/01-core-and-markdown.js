@@ -605,47 +605,272 @@
     return SOFT_COPY_RULES.reduce((out, rule) => out.replace(rule[0], rule[1]), value);
   }
 
-  /* 1. XSS-Safe Inline & Block Markdown Renderer (DOM APIs only) */
+  const CONSOLE_ROUTE_LABELS = {
+    "/overview/dashboard": ["대시보드", "Dashboard"],
+    "/overview/resources": ["리소스 현황", "Resources"],
+    "/overview/operating-outcomes": ["운영 성과", "Operating Outcomes"],
+    "/overview/control-assurance": ["안전 통제", "Control Assurance"],
+    "/overview/verticals": ["영역별 현황", "Verticals"],
+    "/overview/cost-governance": ["비용 거버넌스", "Cost Governance"],
+    "/overview/llm-cost": ["AI 모델 비용", "LLM Cost"],
+    "/operations/live": ["실시간 모니터링", "Live Monitor"],
+    "/operations/gpu": ["GPU 현황", "GPU Status"],
+    "/operations/incidents": ["인시던트", "Incidents"],
+    "/operations/code-security": ["코드 보안", "Code Security"],
+    "/operations/vulnerability-risk": ["취약점 · 노출 위험", "Vulnerability & Risk"],
+    "/operations/configuration-baselines": ["구성 기준선", "Config Baselines"],
+    "/operations/hil-queue": ["승인 대기열", "Approval Queue"],
+    "/operations/alert-quality": ["경보 품질", "Alert Quality"],
+    "/operations/detection-readiness": ["탐지 준비도", "Detection Readiness"],
+    "/operations/workflow-apps": ["워크플로 앱", "Workflow Apps"],
+    "/operations/processes": ["프로세스", "Processes"],
+    "/operations/scheduler-runs": ["스케줄러 실행", "Scheduler Runs"],
+    "/operations/background-tasks": ["백그라운드 작업", "Background Tasks"],
+    "/operations/change-requests": ["변경 요청", "Change Requests"],
+    "/operations/change-calendar": ["변경 일정", "Change Calendar"],
+    "/agents": ["에이전트 목록", "Agents"],
+    "/agents/agents": ["에이전트 목록", "Agents"],
+    "/agents/pantheon": ["에이전트 편대", "Agent Pantheon"],
+    "/agents/handover": ["교대 핸드오버", "Shift Handover"],
+    "/agents/agent-activity": ["에이전트 활동", "Agent Activity"],
+    "/agents/skills": ["도구 카탈로그", "Skills"],
+    "/agents/capabilities": ["지원 기능 목록", "Capabilities"],
+    "/governance/rules": ["운영 규칙", "Governance Rules"],
+    "/governance/trust-routing": ["신뢰 라우팅", "Trust Routing"],
+    "/governance/ontology": ["거버넌스 온톨로지", "Governance Ontology"],
+    "/governance/scope": ["관측 범위 · 동기화", "Scope & Sync"],
+    "/governance/architecture": ["아키텍처 토폴로지", "Architecture"],
+    "/governance/blast-radius": ["영향 범위", "Blast Radius"],
+    "/governance/promotion-gates": ["승격 게이트", "Promotion Gates"],
+    "/governance/change-policies": ["변경 정책", "Change Policies"],
+    "/governance/workflow-builder": ["워크플로 빌더", "Workflow Builder"],
+    "/governance/automation-blueprints": ["자동화 블루프린트", "Automation Blueprints"],
+    "/governance/knowledge": ["지식 베이스", "Knowledge Base"],
+    "/governance/documents": ["거버넌스 문서", "Documents"],
+    "/evidence/audit": ["운영 이력", "Audit Trail"],
+    "/evidence/trace": ["분산 추적", "Distributed Trace"],
+    "/evidence/rca": ["원인 분석", "Root Cause Analysis"],
+    "/evidence/browser-evidence": ["수집 증적", "Browser Evidence"],
+    "/evidence/conversation-search": ["대화 검색", "Conversation Search"],
+    "/evidence/reports": ["증적 보고서", "Reports"],
+    "/labs": ["실험실", "Labs"],
+    "/labs/aks-commerce": ["AKS 커머스", "AKS Commerce"],
+    "/labs/assurance-twin": ["보증 트윈", "Assurance Twin"],
+    "/labs/forecast-learning": ["예측 학습", "Forecast Learning"],
+    "/labs/conversation-assurance": ["대화 검증", "Conversation Assurance"],
+    "/labs/agent-gateway": ["에이전트 게이트웨이", "Agent Gateway"],
+    "/settings/general": ["일반 설정", "General Settings"],
+    "/settings/environment": ["환경 설정", "Environment"],
+    "/settings/provision": ["프로비저닝 설정", "Provisioning"],
+    "/settings/models": ["모델 설정", "Model Settings"],
+    "/settings/runtime": ["런타임 설정", "Runtime Settings"],
+    "/settings/iam": ["권한 설정", "IAM Settings"],
+    "/settings/integrations": ["연동 설정", "Integrations"],
+    "/settings/diagnostics": ["진단 설정", "Diagnostics"],
+    "/settings/memory": ["메모리 설정", "Memory Settings"],
+    "/chat": ["AI 채팅", "AI Chat"],
+  };
+
+  const CONSOLE_ROUTE_DOMAINS = new Set([
+    "overview", "operations", "agents", "governance", "evidence", "labs", "settings", "chat",
+  ]);
+
+  function parseConsoleInternalRoute(raw) {
+    const clean = String(raw || "").trim();
+    if (!clean.startsWith("/") || clean.startsWith("//") || clean.includes("..")) {
+      return null;
+    }
+    const qIdx = clean.indexOf("?");
+    const pathPart = qIdx >= 0 ? clean.slice(0, qIdx) : clean;
+    const queryPart = qIdx >= 0 ? clean.slice(qIdx + 1) : "";
+    const segs = pathPart.split("/").filter(Boolean);
+    if (segs.length < 1 || segs.length > 2) return null;
+    if (!CONSOLE_ROUTE_DOMAINS.has(segs[0])) return null;
+    if (segs.length === 2 && !/^[a-z0-9-]+$/.test(segs[1])) return null;
+    if (queryPart && !/^[a-zA-Z0-9_=&%.-]+$/.test(queryPart)) return null;
+    const href = safeInternalHref(clean, "");
+    if (!href) return null;
+    const basePath = "/" + segs.join("/");
+    const pair = CONSOLE_ROUTE_LABELS[basePath];
+    const isEn = window.fdaiV4I18n && typeof window.fdaiV4I18n.getLang === "function" && window.fdaiV4I18n.getLang() === "en";
+    const label = pair
+      ? (isEn ? pair[1] : pair[0])
+      : segs.join(" · ");
+    return { href, label, ko: pair ? pair[0] : "", en: pair ? pair[1] : "" };
+  }
+
+  function createConsoleRouteButton(href, label) {
+    return el(
+      "a",
+      {
+        className: "chat-route-btn",
+        href,
+        "data-action-surface": "navigate",
+      },
+      [
+        el("span", null, label),
+        el("span", { className: "chat-route-btn-arrow", "aria-hidden": "true" }, "→"),
+      ]
+    );
+  }
+
+  function trimDuplicateRoutePrefix(precedingText, routeInfo) {
+    if (!precedingText || !routeInfo) return precedingText;
+    const candidates = [
+      routeInfo.label,
+      routeInfo.ko,
+      routeInfo.en,
+      routeInfo.ko === "거버넌스 온톨로지" ? "온톨로지" : "",
+      routeInfo.ko === "승격 게이트" ? "거버넌스 승격 게이트" : "",
+      routeInfo.ko === "관측 범위 · 동기화" ? "거버넌스 스코프" : "",
+      routeInfo.ko === "연동 설정" ? "설정" : "",
+    ].filter(Boolean);
+    const rtrimmed = precedingText.replace(/\s+$/, "");
+    for (const cand of candidates) {
+      if (rtrimmed.endsWith(cand)) {
+        return rtrimmed.slice(0, rtrimmed.length - cand.length);
+      }
+    }
+    return precedingText;
+  }
+
+  /* 1. XSS-Safe Inline & Block Markdown Renderer (DOM APIs only, linear scan) */
   function appendInlineMarkdown(parent, text, onCitationClick, depth) {
     const src = String(text || "");
     const d = depth || 0;
-    const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`|\[\d+\])/g;
-    let lastIdx = 0;
-    let match;
-    while ((match = tokenRe.exec(src)) !== null) {
-      if (match.index > lastIdx) {
-        parent.appendChild(document.createTextNode(src.slice(lastIdx, match.index)));
-      }
-      const tok = match[0];
-      if (tok.startsWith("**") && tok.endsWith("**")) {
-        const inner = tok.slice(2, -2);
-        const strong = el("strong");
-        if (d < 3 && (inner.includes("`") || /\[\d+\]/.test(inner))) {
-          appendInlineMarkdown(strong, inner, onCitationClick, d + 1);
-        } else {
-          strong.textContent = inner;
+    const n = src.length;
+    let pos = 0;
+    let textStart = 0;
+
+    const flushText = (endIdx, trimForRoute) => {
+      if (endIdx <= textStart) return;
+      let chunk = src.slice(textStart, endIdx);
+      if (trimForRoute) chunk = trimDuplicateRoutePrefix(chunk, trimForRoute);
+      if (chunk) parent.appendChild(document.createTextNode(chunk));
+    };
+
+    while (pos < n) {
+      const ch = src[pos];
+
+      // 1) Bold: **...**
+      if (ch === "*" && src[pos + 1] === "*") {
+        const close = src.indexOf("**", pos + 2);
+        if (close > pos + 2) {
+          flushText(pos, null);
+          const inner = src.slice(pos + 2, close);
+          const strong = el("strong");
+          if (d < 3 && (inner.includes("`") || inner.includes("[") || inner.includes("(/"))) {
+            appendInlineMarkdown(strong, inner, onCitationClick, d + 1);
+          } else {
+            strong.textContent = inner;
+          }
+          parent.appendChild(strong);
+          pos = close + 2;
+          textStart = pos;
+          continue;
         }
-        parent.appendChild(strong);
-      } else if (tok.startsWith("`") && tok.endsWith("`")) {
-        parent.appendChild(el("code", { className: "chat-inline-code" }, tok.slice(1, -1)));
-      } else if (tok.startsWith("[") && tok.endsWith("]")) {
-        const num = tok.slice(1, -1);
-        const chip = el("button", {
-          type: "button",
-          className: "cite-chip",
-          "data-cite-ref": num,
-          "aria-label": `참고 출처 ${num} 보기`,
-        }, tok);
-        if (typeof onCitationClick === "function") {
-          chip.addEventListener("click", () => onCitationClick(num));
-        }
-        parent.appendChild(chip);
       }
-      lastIdx = tokenRe.lastIndex;
+
+      // 2) Parenthesized console route: (`/governance/ontology`) or (/operations/hil-queue)
+      if (ch === "(") {
+        const closeP = src.indexOf(")", pos + 1);
+        if (closeP > pos + 2 && closeP - pos <= 96) {
+          let innerP = src.slice(pos + 1, closeP).trim();
+          if (innerP.startsWith("`") && innerP.endsWith("`")) {
+            innerP = innerP.slice(1, -1).trim();
+          }
+          const routeInfo = parseConsoleInternalRoute(innerP);
+          if (routeInfo) {
+            flushText(pos, routeInfo);
+            parent.appendChild(createConsoleRouteButton(routeInfo.href, routeInfo.label));
+            pos = closeP + 1;
+            textStart = pos;
+            continue;
+          }
+        }
+      }
+
+      // 3) Markdown route link [Label](/domain/panel) OR citation chip [1]
+      if (ch === "[") {
+        const closeB = src.indexOf("]", pos + 1);
+        if (closeB > pos + 1 && closeB - pos <= 72) {
+          const bracketText = src.slice(pos + 1, closeB);
+          if (src[closeB + 1] === "(") {
+            const closeP = src.indexOf(")", closeB + 2);
+            if (closeP > closeB + 2 && closeP - closeB <= 96) {
+              const routeInfo = parseConsoleInternalRoute(src.slice(closeB + 2, closeP));
+              if (routeInfo) {
+                flushText(pos, null);
+                parent.appendChild(createConsoleRouteButton(routeInfo.href, bracketText.trim() || routeInfo.label));
+                pos = closeP + 1;
+                textStart = pos;
+                continue;
+              }
+            }
+          }
+          if (/^\d+$/.test(bracketText)) {
+            flushText(pos, null);
+            const citeSeq = (window.__fdaiCiteAriaSeq = (window.__fdaiCiteAriaSeq || 0) + 1);
+            const chip = el("button", {
+              type: "button",
+              className: "cite-chip",
+              "data-cite-ref": bracketText,
+              "aria-label": `참고 출처 ${bracketText} 보기 (#${citeSeq})`,
+            }, src.slice(pos, closeB + 1));
+            if (typeof onCitationClick === "function") {
+              chip.addEventListener("click", () => onCitationClick(bracketText));
+            }
+            parent.appendChild(chip);
+            pos = closeB + 1;
+            textStart = pos;
+            continue;
+          }
+        }
+      }
+
+      // 4) Backtick inline code OR internal console route button
+      if (ch === "`") {
+        const closeC = src.indexOf("`", pos + 1);
+        if (closeC > pos + 1) {
+          flushText(pos, null);
+          const innerCode = src.slice(pos + 1, closeC);
+          const routeInfo = parseConsoleInternalRoute(innerCode);
+          if (routeInfo) {
+            parent.appendChild(createConsoleRouteButton(routeInfo.href, routeInfo.label));
+          } else {
+            parent.appendChild(el("code", { className: "chat-inline-code" }, innerCode));
+          }
+          pos = closeC + 1;
+          textStart = pos;
+          continue;
+        }
+      }
+
+      // 5) Bare unquoted internal console route (e.g. "확인: /governance/ontology")
+      if (ch === "/" && (pos === 0 || !/[A-Za-z0-9_.:/]/.test(src[pos - 1]))) {
+        let end = pos + 1;
+        while (end < n && /[a-zA-Z0-9_/?=&%.-]/.test(src[end])) {
+          end += 1;
+        }
+        while (end > pos + 1 && /[.,;:!?]/.test(src[end - 1])) {
+          end -= 1;
+        }
+        const candidate = src.slice(pos, end);
+        if (candidate.includes("/", 1) || candidate === "/chat") {
+          const routeInfo = parseConsoleInternalRoute(candidate);
+          if (routeInfo) {
+            flushText(pos, routeInfo);
+            parent.appendChild(createConsoleRouteButton(routeInfo.href, routeInfo.label));
+            pos = end;
+            textStart = pos;
+            continue;
+          }
+        }
+      }
+
+      pos += 1;
     }
-    if (lastIdx < src.length) {
-      parent.appendChild(document.createTextNode(src.slice(lastIdx)));
-    }
+    flushText(n, null);
   }
 
   function renderMarkdownToNode(container, markdownText, opts) {
