@@ -750,7 +750,7 @@ pub fn probe_crashing_pod_upstream_db_errors(
             if let Some(mpod) = matched_mongo {
                 let db_base = infer_workload_base_from_pod(&mpod);
                 findings.push(format!(
-                    "ANOMALY [MONGODB_AUTH_REQUIRED] Deployment/{db_base} Service/{db_base} Pod/{mpod} affecting Deployment/{app_base} (app_pod={pname}): crashing app logs confirm active MongoDB SASL/authorization failure (in Diagnosis explicitly name BOTH Deployment/{db_base} / Service/{db_base} AND affected Deployment/{app_base} failing MongoDB authentication/authorization on {app_base}-db)!"
+                    "ANOMALY [MONGODB_AUTH_REQUIRED] PRIMARY ROOT CAUSE COMPONENT: Service/{db_base} / Deployment/{db_base} (Pod/{mpod}) has revoked or missing MongoDB user/roles for {app_base}-db! DOWNSTREAM AFFECTED VICTIM ONLY (do NOT label as root-cause component): Deployment/{app_base} (app_pod={pname}) fails MongoDB authentication/authorization when querying Service/{db_base}!"
                 ));
                 emitted_specific_db_auth = true;
             }

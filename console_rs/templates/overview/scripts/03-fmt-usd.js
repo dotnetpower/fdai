@@ -62,6 +62,10 @@
         "network.public-ip": "공용 IP 주소",
         "network.private-endpoint": "프라이빗 엔드포인트",
         "network.private-dns-zone": "프라이빗 DNS 영역",
+        "network.private-dns-zone-group": "프라이빗 DNS 영역 그룹",
+        "private-dns-zone-group": "프라이빗 DNS 영역 그룹",
+        "privatednszonegroup": "프라이빗 DNS 영역 그룹",
+        "privatednszonegroups": "프라이빗 DNS 영역 그룹",
         "network.dns-zone": "DNS 영역",
         "network.nat-gateway": "NAT 게이트웨이",
         "network.load-balancer": "부하 분산 장치",
@@ -832,7 +836,7 @@
               nodes: cloneChildNodes(c),
               attrs: captureAttrs(c, DRAWER_ATTR_KEYS),
             })),
-            tickerMono: dashSec.querySelector(".decision-ticker .cell-mono")?.textContent || "",
+            tickerMono: dashSec.querySelector(".decision-ticker .ov-num-cell, .decision-ticker .cell-mono")?.textContent || "",
             tickerBadgeClass: dashSec.querySelector(".decision-ticker .cs-badge")?.className || "cs-badge tone-live",
             tickerBadgeNodes: cloneChildNodes(dashSec.querySelector(".decision-ticker .cs-badge")),
             tickerText: dashSec.querySelector(".decision-ticker .ticker-text")?.textContent || "",
@@ -938,7 +942,10 @@
         liveResState.active = false;
         liveResState.items = [];
         liveOutData = null;
+        liveCtrlData = null;
+        liveVertData = null;
         liveVertDetails = null;
+        liveCostData = null;
         liveLlmData = null;
         livePanelResetDone.clear();
         liveHydratedPanels.clear();
@@ -1012,7 +1019,7 @@
             restoreChildNodes(chips[idx], snap.nodes);
             restoreAttrs(chips[idx], snap.attrs);
           });
-          const tMono = dashSec.querySelector(".decision-ticker .cell-mono");
+          const tMono = dashSec.querySelector(".decision-ticker .ov-num-cell, .decision-ticker .cell-mono");
           const tBdg = dashSec.querySelector(".decision-ticker .cs-badge");
           const tTxt = dashSec.querySelector(".decision-ticker .ticker-text");
           if (tMono) tMono.textContent = s.tickerMono;
@@ -1179,7 +1186,7 @@
             buildNeutralSparkline(card.querySelector("svg.kpi-spark"), `${labels[i]} 미측정`);
             const foots = card.querySelectorAll(".kpi-foot span");
             if (foots[0]) foots[0].textContent = msg;
-            if (foots[1]) foots[1].textContent = "0 대체 금지";
+            if (foots[1]) foots[1].textContent = "실측 대기";
             setDrawerAttrs(card, {
               title: `대시보드 · ${labels[i]}`,
               meta: `Live 모드 · ${stateLabel}`,
@@ -1214,7 +1221,7 @@
               body: "실측 데이터가 수집되지 않은 상태에서는 예제 시그널을 표시하지 않습니다.",
             });
           });
-          const tMono = sec.querySelector(".decision-ticker .cell-mono");
+          const tMono = sec.querySelector(".decision-ticker .ov-num-cell, .decision-ticker .cell-mono");
           const tBdg = sec.querySelector(".decision-ticker .cs-badge");
           const tTxt = sec.querySelector(".decision-ticker .ticker-text");
           if (tMono) tMono.textContent = "--:--:--";
@@ -1257,20 +1264,20 @@
           set("ovOutKpiBreakdown", msg);
           set("ovOutKpiAlerts", stateLabel);
           set("ovOutKpiSuppress", stateLabel);
-          set("ovOutKpiAlertSplit", "0 대체 금지");
+          set("ovOutKpiAlertSplit", "실측 대기");
           set("ovOutKpiPrecision", stateLabel);
           set("ovOutKpiPrecMeta", msg);
           set("ovOutKpiAuto", stateLabel);
           set("ovOutKpiAutoMeta", "실측 수집 대기");
-          set("ovOutRuleCountBadge", `실측 규칙 ${stateLabel}`);
-          set("ovOutcomeTrendTitle", `규칙 평가 추이 vs 담당자 승인 요청 (${stateLabel})`);
+          set("ovOutRuleCountBadge", `점검 규칙 ${stateLabel}`);
+          set("ovOutcomeTrendTitle", `규칙 점검 추이 vs 담당자 승인 요청 (${stateLabel})`);
           set("ovOutAlertSub", msg);
           set("ovOutTopAlertCount", "-");
           set("ovOutChChat", stateLabel);
           set("ovOutChHil", stateLabel);
           set("ovOutChPager", stateLabel);
           set("ovOutChShadow", stateLabel);
-          set("ovOutAutoTierMeta", `${stateLabel} · 0 대체 금지`);
+          set("ovOutAutoTierMeta", stateLabel);
           const metaEl = document.getElementById("ovOutcomeEvidenceMeta");
           if (metaEl) metaEl.textContent = msg;
           ["ovOutKpiDetectCard", "ovOutKpiAlertCard", "ovOutKpiPrecCard", "ovOutKpiAutoCard"].forEach((id) => {
@@ -1348,7 +1355,7 @@
           }
           if (asideCards[2]) {
             asideCards[2].querySelectorAll(".ov-dist-block").forEach((blk) => {
-              const m = blk.querySelector(".cell-mono");
+              const m = blk.querySelector(".ov-num-cell, .cell-mono");
               if (m) m.textContent = stateLabel;
               const b = blk.querySelector(".ov-bar-fill");
               if (b) b.style.width = "0%";
@@ -1367,13 +1374,13 @@
           sec.querySelectorAll("[data-vert-key]").forEach((card) => {
             setBadgeWithDot(card.querySelector(".cs-badge"), "cs-badge", stateLabel);
             const sub = card.querySelector(".cell-muted");
-            if (sub) sub.textContent = "핵심 지표: 실측 대기 (0 대체 금지)";
+            if (sub) sub.textContent = "핵심 지표: 실측 대기";
             const num = card.querySelector(".ov-vertical-num");
             if (num) num.textContent = stateLabel;
             buildNeutralSparkline(card.querySelector("svg.kpi-spark"), "영역 추이 미측정");
             const foots = card.querySelectorAll(".kpi-foot span");
             if (foots[0]) foots[0].textContent = msg;
-            if (foots[1]) foots[1].textContent = "0 대체 금지";
+            if (foots[1]) foots[1].textContent = "실측 대기";
           });
           const tbody = sec.querySelector("table.cs-table tbody");
           if (tbody) {

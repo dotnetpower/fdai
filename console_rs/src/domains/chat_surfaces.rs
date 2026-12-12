@@ -73,7 +73,9 @@ pub(super) fn should_render_topology_graph_for_turn(
         || low.contains("requests per second")
         || low.contains("pull latency")
         || low.contains("throttl")
-        || low.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| matches!(w, "rps" | "rtt" | "tps"))
+        || low
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| matches!(w, "rps" | "rtt" | "tps"))
         || low.contains("replication lag")
         || low.contains("connection count");
     if is_unmeasured_telemetry_or_non_azure {
@@ -82,17 +84,60 @@ pub(super) fn should_render_topology_graph_for_turn(
 
     // 1. Explicit topology / relationship / lineage / blast-radius / RCA intent always warrants the graph.
     let explicit_topo_intent = [
-        "관계", "계통", "연결", "토폴로지", "그래프", "의존", "종속", "영향 범위", "영향도",
-        "연쇄", "파급", "영향 경로", "전파 경로", "통신 경로", "네트워크 경로", "아키텍처", "구성도",
-        "시각화", "피어링", "네트워크 토폴로지", "네트워크 구조", "네트워크 영향", "네트워크 문제",
-        "서브넷", "브이넷", "대역 겹치", "고립", "단절", "원인 분석", "근본 원인",
+        "관계",
+        "계통",
+        "연결",
+        "토폴로지",
+        "그래프",
+        "의존",
+        "종속",
+        "영향 범위",
+        "영향도",
+        "연쇄",
+        "파급",
+        "영향 경로",
+        "전파 경로",
+        "통신 경로",
+        "네트워크 경로",
+        "아키텍처",
+        "구성도",
+        "시각화",
+        "피어링",
+        "네트워크 토폴로지",
+        "네트워크 구조",
+        "네트워크 영향",
+        "네트워크 문제",
+        "서브넷",
+        "브이넷",
+        "대역 겹치",
+        "고립",
+        "단절",
+        "원인 분석",
+        "근본 원인",
     ]
     .iter()
     .any(|k| prompt.contains(k))
         || [
-            "topology", "graph", "lineage", "relationship", "dependenc", "connected", "isolated",
-            "broken link", "blast radius", "cascade", "peering", "vnet", "subnet", "cidr",
-            "architecture", "diagram", "visual", "root cause", "rca", "/ontology",
+            "topology",
+            "graph",
+            "lineage",
+            "relationship",
+            "dependenc",
+            "connected",
+            "isolated",
+            "broken link",
+            "blast radius",
+            "cascade",
+            "peering",
+            "vnet",
+            "subnet",
+            "cidr",
+            "architecture",
+            "diagram",
+            "visual",
+            "root cause",
+            "rca",
+            "/ontology",
         ]
         .iter()
         .any(|k| low.contains(k));
@@ -220,7 +265,11 @@ pub(super) fn should_render_topology_graph_for_turn(
                 .any(|pfx| tok.starts_with(pfx))
             });
     if (has_specific_rg || has_specific_entity)
-        && ev.is_some_and(|e| !e.matched_resources.is_empty() || !e.scoped_rg_resources.is_empty() || !e.state_anomalies.is_empty())
+        && ev.is_some_and(|e| {
+            !e.matched_resources.is_empty()
+                || !e.scoped_rg_resources.is_empty()
+                || !e.state_anomalies.is_empty()
+        })
     {
         return true;
     }
@@ -433,9 +482,17 @@ pub(super) async fn build_constitutional_control_plane_bundle(
         usize::from(observed_count > 0),
         1,
         observed_edges.min(4),
-        if causal_twin.twin_simulation.branches.is_empty() { 2 } else { 4 },
+        if causal_twin.twin_simulation.branches.is_empty() {
+            2
+        } else {
+            4
+        },
         domain_brier_est,
-        if req.tier.eq_ignore_ascii_case("t2") { 3 } else { 1 },
+        if req.tier.eq_ignore_ascii_case("t2") {
+            3
+        } else {
+            1
+        },
     );
     let turn_vclaim = VClaimVerdict {
         passed: v_passed,
@@ -650,7 +707,8 @@ pub(super) fn build_ag_ui_surfaces_for_turn(
     if let Some(k8s) = tools.k8s_report.as_ref() {
         if !is_non_inventory_ledger && wants_k8s_topo {
             let k8s_edges = k8s.to_ag_ui_graph_edges(&req.prompt);
-            if let Some(s) = build_topology_graph_surface("k8s-workload-topo", &k8s_edges, &now_kst) {
+            if let Some(s) = build_topology_graph_surface("k8s-workload-topo", &k8s_edges, &now_kst)
+            {
                 surfaces.push(s.to_json());
             }
         }
@@ -682,9 +740,15 @@ pub(super) fn build_ag_ui_surfaces_for_turn(
     }
 
     // 2. Network CIDR Overlap Map + Network/Inventory Metric Bar Chart
-    if let Some(net) = tools.network_report.as_ref().filter(|_| !is_non_inventory_ledger) {
+    if let Some(net) = tools
+        .network_report
+        .as_ref()
+        .filter(|_| !is_non_inventory_ledger)
+    {
         if render_topo_3hop {
-            if let Some(s) = build_cidr_overlap_map_surface("cidr-overlap", &net.cidr_overlaps, &now_kst) {
+            if let Some(s) =
+                build_cidr_overlap_map_surface("cidr-overlap", &net.cidr_overlaps, &now_kst)
+            {
                 surfaces.push(s.to_json());
             }
         }
@@ -709,7 +773,12 @@ pub(super) fn build_ag_ui_surfaces_for_turn(
                 value: Some(net.cidr_overlaps.len() as f64),
                 measured: true,
                 unit: String::from("쌍"),
-                tone: if net.cidr_overlaps.is_empty() { "ok" } else { "bad" }.to_string(),
+                tone: if net.cidr_overlaps.is_empty() {
+                    "ok"
+                } else {
+                    "bad"
+                }
+                .to_string(),
                 detail: String::from("IPv4 비트마스크 실측"),
             },
             MetricBarItem {
@@ -746,7 +815,12 @@ pub(super) fn build_ag_ui_surfaces_for_turn(
                 value: Some(net.ssh_rdp_internet_open_count as f64),
                 measured: true,
                 unit: String::from("건"),
-                tone: if net.ssh_rdp_internet_open_count == 0 { "ok" } else { "bad" }.to_string(),
+                tone: if net.ssh_rdp_internet_open_count == 0 {
+                    "ok"
+                } else {
+                    "bad"
+                }
+                .to_string(),
                 detail: String::from("priority 정렬 + shadow 제외"),
             },
         ];
@@ -833,7 +907,10 @@ pub(super) fn build_ag_ui_surfaces_for_turn(
                     "질의 대상 리소스 상태 분포 (실측)",
                     "Query-Focused Resource State Distribution",
                     &format!("질의 조건 일치 워크로드 {}건 실측 집계", total_matched),
-                    &format!("Measured state breakdown across {} matching workloads", total_matched),
+                    &format!(
+                        "Measured state breakdown across {} matching workloads",
+                        total_matched
+                    ),
                     &focused_items,
                     &now_kst,
                 ) {
@@ -849,7 +926,11 @@ pub(super) fn build_ag_ui_surfaces_for_turn(
                 || req.prompt.contains("인벤토리")
                 || p_low.contains("inventory")
                 || p_low.contains("overview"));
-        if !focused_rendered && type_hints.is_empty() && state_filter.is_none() && wants_inventory_dist {
+        if !focused_rendered
+            && type_hints.is_empty()
+            && state_filter.is_none()
+            && wants_inventory_dist
+        {
             // General operational inventory distribution bar chart
             let mut items: Vec<MetricBarItem> = db_ev
                 .resource_type_counts
@@ -884,7 +965,10 @@ pub(super) fn build_ag_ui_surfaces_for_turn(
                 "온톨로지 리소스 유형 분포 (실측)",
                 "Ontology Resource Type Distribution",
                 &format!("전체 {}건 중 상위 유형 실측", db_ev.resources_total),
-                &format!("Top types across {} observed resources", db_ev.resources_total),
+                &format!(
+                    "Top types across {} observed resources",
+                    db_ev.resources_total
+                ),
                 &items,
                 &now_kst,
             ) {
@@ -915,8 +999,16 @@ pub(super) fn build_ag_ui_surfaces_for_turn(
                 .map(|arr| {
                     arr.iter()
                         .map(|c| BitemporalChangeInput {
-                            id: c.get("id").and_then(Value::as_str).unwrap_or("").to_string(),
-                            name: c.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+                            id: c
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string(),
+                            name: c
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string(),
                             resource_type: c
                                 .get("resource_type")
                                 .and_then(Value::as_str)
@@ -990,7 +1082,8 @@ pub(super) fn build_ag_ui_surfaces_for_turn(
             || q_low.contains("twin")
             || q_low.contains("simulat"));
     if wants_twin && surfaces.len() < 4 {
-        let causal = run_causal_and_twin_analysis(&req.prompt, overlap_cnt, failed_pe_cnt, unprot_cnt);
+        let causal =
+            run_causal_and_twin_analysis(&req.prompt, overlap_cnt, failed_pe_cnt, unprot_cnt);
         if let Some(s) = build_twin_conformal_chart_surface("twin-conformal", &causal, &now_kst) {
             surfaces.push(s.to_json());
         }
@@ -1005,7 +1098,10 @@ pub(super) fn redact_session_summary_title(summary_val: &mut Value) {
     if let Some(obj) = summary_val.as_object_mut() {
         for key in ["title", "display_title"] {
             if let Some(raw) = obj.get(key).and_then(Value::as_str).map(String::from) {
-                obj.insert(String::from(key), Value::String(redact_sensitive_text(&raw)));
+                obj.insert(
+                    String::from(key),
+                    Value::String(redact_sensitive_text(&raw)),
+                );
             }
         }
     }
@@ -1057,9 +1153,16 @@ pub(super) fn is_system_audit_actor(actor: &str) -> bool {
 
 /// Redact secrets (JWT/Bearer/SAS/PEM/passwords) from DB-hydrated session turns before returning.
 pub(super) fn redact_db_session_turns(session_val: &mut Value) {
-    if let Some(title) = session_val.get("title").and_then(Value::as_str).map(String::from) {
+    if let Some(title) = session_val
+        .get("title")
+        .and_then(Value::as_str)
+        .map(String::from)
+    {
         if let Some(obj) = session_val.as_object_mut() {
-            obj.insert(String::from("title"), Value::String(redact_sensitive_text(&title)));
+            obj.insert(
+                String::from("title"),
+                Value::String(redact_sensitive_text(&title)),
+            );
         }
     }
     if let Some(turns) = session_val.get_mut("turns").and_then(Value::as_array_mut) {
@@ -1067,11 +1170,13 @@ pub(super) fn redact_db_session_turns(session_val: &mut Value) {
             if let Some(obj) = turn.as_object_mut() {
                 for key in ["user_message", "assistant_answer"] {
                     if let Some(raw) = obj.get(key).and_then(Value::as_str).map(String::from) {
-                        obj.insert(String::from(key), Value::String(redact_sensitive_text(&raw)));
+                        obj.insert(
+                            String::from(key),
+                            Value::String(redact_sensitive_text(&raw)),
+                        );
                     }
                 }
             }
         }
     }
 }
-

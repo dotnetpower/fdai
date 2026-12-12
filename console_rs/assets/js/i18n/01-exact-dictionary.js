@@ -758,6 +758,7 @@
     ["더보기", "Show more"],
     ["접기", "Collapse"],
     ["펼쳐서 확인", "Expand to inspect"],
+    ["추적 참조 ID", "Tracking Reference ID"],
     ["상세", "Details"],
     ["상세 보기", "View details"],
     ["열기 →", "Open →"],

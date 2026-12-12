@@ -8,10 +8,31 @@ pub(super) fn wants_deep_network_tool(prompt: &str) -> bool {
     }
     let lc = prompt.to_ascii_lowercase();
     [
-        "네트워크", "방화벽", "서브넷", "피어링", "인바운드", "포트", "프라이빗", "엔드포인트",
-        "대역", "보안 그룹", "경로 테이블", "라우팅",
-        "network", "vnet", "cidr", "subnet", "peering", "nsg", "firewall", "private endpoint",
-        "inbound", "ssh", "rdp", "overlap", "route table",
+        "네트워크",
+        "방화벽",
+        "서브넷",
+        "피어링",
+        "인바운드",
+        "포트",
+        "프라이빗",
+        "엔드포인트",
+        "대역",
+        "보안 그룹",
+        "경로 테이블",
+        "라우팅",
+        "network",
+        "vnet",
+        "cidr",
+        "subnet",
+        "peering",
+        "nsg",
+        "firewall",
+        "private endpoint",
+        "inbound",
+        "ssh",
+        "rdp",
+        "overlap",
+        "route table",
     ]
     .iter()
     .any(|k| prompt.contains(k) || lc.contains(k))
@@ -23,8 +44,17 @@ pub(super) fn wants_live_arg_health_tool(prompt: &str) -> bool {
     }
     let lc = prompt.to_ascii_lowercase();
     [
-        "resource health", "서비스 헬스", "비정상", "가용성", "unavailable", "degraded",
-        "health summary", "service health", "타 구독", "다른 구독", "cross-subscription",
+        "resource health",
+        "서비스 헬스",
+        "비정상",
+        "가용성",
+        "unavailable",
+        "degraded",
+        "health summary",
+        "service health",
+        "타 구독",
+        "다른 구독",
+        "cross-subscription",
     ]
     .iter()
     .any(|k| prompt.contains(k) || lc.contains(k))
@@ -84,7 +114,11 @@ pub(super) async fn run_autonomous_readonly_investigation_tools(
 
     if let Some(ref k8s) = k8s_opt {
         for id in &k8s.observed_identifiers {
-            if !out.extra_identifiers.iter().any(|x| x.eq_ignore_ascii_case(id)) {
+            if !out
+                .extra_identifiers
+                .iter()
+                .any(|x| x.eq_ignore_ascii_case(id))
+            {
                 out.extra_identifiers.push(id.clone());
             }
         }
@@ -120,7 +154,11 @@ pub(super) async fn run_autonomous_readonly_investigation_tools(
 
     if let Some(ref net) = net_opt {
         for id in &net.observed_identifiers {
-            if !out.extra_identifiers.iter().any(|x| x.eq_ignore_ascii_case(id)) {
+            if !out
+                .extra_identifiers
+                .iter()
+                .any(|x| x.eq_ignore_ascii_case(id))
+            {
                 out.extra_identifiers.push(id.clone());
             }
         }
@@ -166,7 +204,9 @@ pub(super) async fn run_autonomous_readonly_investigation_tools(
                 if !rg.is_empty() {
                     out.extra_identifiers.push(rg.to_string());
                 }
-                lines.push(format!("- {nm} (rg={rg}, state={st}, reason={rs}, occurred={ot})"));
+                lines.push(format!(
+                    "- {nm} (rg={rg}, state={st}, reason={rs}, occurred={ot})"
+                ));
             }
             out.arg_health_summary = Some(lines.join("\n"));
             out.tool_cards.push(json!({
@@ -293,7 +333,11 @@ pub(super) fn build_session_insight(
     })
 }
 
-pub(super) fn merge_causal_ids_into_vclaim(v_in: &mut VClaimInput, v_ctx: &mut Value, extra_ids: &[String]) {
+pub(super) fn merge_causal_ids_into_vclaim(
+    v_in: &mut VClaimInput,
+    v_ctx: &mut Value,
+    extra_ids: &[String],
+) {
     for id in extra_ids {
         let trimmed = id.trim();
         if trimmed.is_empty() {
@@ -472,6 +516,7 @@ pub(super) fn try_build_t0_deterministic_fast_path(
     if (history_turns == 0 || explicit_t0)
         && tools.k8s_report.is_none()
         && !is_incident_query
+        && !is_rule_prompt(&req.prompt)
         && !is_security_prompt(&req.prompt)
         && !is_clean_conversational_or_meta_prompt(&req.prompt)
         && detect_epistemic_request_fallback(&req.prompt).is_none()
@@ -485,9 +530,7 @@ pub(super) fn try_build_t0_deterministic_fast_path(
                         "### T0 Deterministic Answer: Verified Absence (0 LLM calls · 0ms)\n\n{fc_md}"
                     )
                 } else {
-                    format!(
-                        "### T0 결정론 즉답: 실측 부재 확인 (LLM 호출 0회 · 0ms)\n\n{fc_md}"
-                    )
+                    format!("### T0 결정론 즉답: 실측 부재 확인 (LLM 호출 0회 · 0ms)\n\n{fc_md}")
                 };
                 return Some((md, "verified_absence"));
             }
@@ -506,7 +549,9 @@ pub(super) fn try_build_t0_deterministic_fast_path(
         || low_prompt.contains("bandwidth")
         || low_prompt.contains("mbps")
         || low_prompt.contains("latency")
-        || low_prompt.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| matches!(w, "rps" | "rtt"));
+        || low_prompt
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| matches!(w, "rps" | "rtt"));
     let explicit_network_topology_query = !is_live_net_telemetry_ask
         && (low_prompt.contains("cidr")
             || low_prompt.contains("서브넷")
@@ -716,6 +761,15 @@ pub(super) fn infer_prompt_state_filter(prompt: &str) -> Option<&'static str> {
     let asks_running = low.contains("가동")
         || low.contains("실행 중")
         || low.contains("실행중")
+        || low.contains("켜져")
+        || low.contains("켜진")
+        || low.contains("켜 있는")
+        || low.contains("기동 중")
+        || low.contains("기동중")
+        || low.contains("동작 중")
+        || low.contains("동작중")
+        || low.contains("작동 중")
+        || low.contains("작동중")
         || low.contains("살아있")
         || low.contains("running")
         || low.contains("ready");
@@ -733,7 +787,12 @@ pub(super) fn infer_prompt_state_filter(prompt: &str) -> Option<&'static str> {
     }
 }
 
-pub(super) fn resource_matches_type_hints(resource_type: &str, id: &str, name: &str, hints: &[&str]) -> bool {
+pub(super) fn resource_matches_type_hints(
+    resource_type: &str,
+    id: &str,
+    name: &str,
+    hints: &[&str],
+) -> bool {
     if hints.is_empty() {
         return true;
     }
@@ -743,14 +802,23 @@ pub(super) fn resource_matches_type_hints(resource_type: &str, id: &str, name: &
     let has_specific_rt = !rt.is_empty() && rt != "resource";
     hints.iter().any(|h| {
         if *h == "vmss" {
-            rt.contains("vmss") || id_l.contains("virtualmachinescalesets")
+            rt.contains("vmss")
+                || rt.contains("vm-scale-set")
+                || id_l.contains("virtualmachinescalesets")
         } else if *h == "virtual-machine" || *h == "virtualmachine" {
             (rt == "compute.vm"
                 || rt.contains("virtual-machine")
                 || rt.contains("virtualmachine")
-                || id_l.contains("/virtualmachines/"))
+                || (!has_specific_rt && id_l.contains("/virtualmachines/")))
+                && !rt.contains("extension")
+                && !id_l.contains("/extensions/")
                 && !id_l.contains("/disks/")
                 && !id_l.contains("/runcommands/")
+        } else if matches!(*h, "aks" | "kubernetes" | "managedcluster" | "cluster") {
+            let is_nodepool = rt.contains("node-pool")
+                || rt.contains("nodepool")
+                || id_l.contains("/agentpools/");
+            !is_nodepool && (if has_specific_rt { rt.contains(h) } else { id_l.contains(h) || nm.contains(h) })
         } else if has_specific_rt {
             rt.contains(h)
         } else {
@@ -770,7 +838,12 @@ pub(super) fn state_matches_filter(state: &str, filter: &str) -> bool {
                 || st.contains("pause")
         }
         "failed" => st.contains("fail") || st.contains("error") || st.contains("unhealthy"),
-        "running" => st.contains("run") || st.contains("ready") || st.contains("succeed") || st.contains("active"),
+        "running" => {
+            st.contains("run")
+                || st.contains("ready")
+                || st.contains("succeed")
+                || st.contains("active")
+        }
         _ => true,
     }
 }
@@ -794,7 +867,12 @@ pub(super) fn select_topology_seed_ids(
                 seed_ids.push(ov.vnet_b.clone());
             }
         }
-        for pe in net.pe_failed.iter().chain(net.pe_disconnected.iter()).take(2) {
+        for pe in net
+            .pe_failed
+            .iter()
+            .chain(net.pe_disconnected.iter())
+            .take(2)
+        {
             if !seed_ids.contains(&pe.pe_name) && seed_ids.len() < 6 {
                 seed_ids.push(pe.pe_name.clone());
             }
@@ -889,10 +967,19 @@ pub(super) fn select_topology_seed_ids(
     }
 
     // Unscoped general operational query fallback
-    seed_ids = e.matched_resources.iter().map(|r| r.id.clone()).take(6).collect();
+    seed_ids = e
+        .matched_resources
+        .iter()
+        .map(|r| r.id.clone())
+        .take(6)
+        .collect();
     if seed_ids.is_empty() {
-        seed_ids = e.state_anomalies.iter().map(|r| r.id.clone()).take(6).collect();
+        seed_ids = e
+            .state_anomalies
+            .iter()
+            .map(|r| r.id.clone())
+            .take(6)
+            .collect();
     }
     seed_ids
 }
-

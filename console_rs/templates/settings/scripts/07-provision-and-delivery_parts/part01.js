@@ -623,10 +623,12 @@
       const tone = safeTone(r.tone || "neutral");
       if (r.detail) {
         const sym = tone === "live" ? "✓" : tone === "sre" ? "●" : tone === "sec" ? "×" : "○";
-        const row = el("div", "sl-prov-stage-row");
+        const row = el("div", "sl-prov-stage-row sl-selectable");
         row.setAttribute("role", "button");
         row.setAttribute("tabindex", "0");
-        row.setAttribute("data-prov-row-id", r.id || `${provTab}-${idx + 1}`);
+        const rowId = r.id || `${provTab}-${idx + 1}`;
+        row.setAttribute("data-prov-row-id", rowId);
+        row.setAttribute("data-sl-item-id", rowId.startsWith("stage-") ? rowId : `prov:${rowId}`);
         if (provTab === "stages" && idx === (provStageStep % rows.length)) {
           row.classList.add("is-focused");
         }
@@ -771,8 +773,8 @@
     if (sumBody) {
       sumBody.replaceChildren(
         mkKv("대상 구독", "prod-core-kr (Sample)", true),
-        mkKv("사전 점검 리비전", "리비전 14", true),
-        mkKv("활성 스냅샷", "142개 리소스 / 318개 관계", true),
+        mkKv("사전 점검 리비전", "리비전 14"),
+        mkKv("활성 스냅샷", "142개 리소스 / 318개 관계"),
         mkKv("사용 권한 상태", "정상 권한 (Sample)")
       );
     }
@@ -1022,23 +1024,28 @@
 
       const streamEl = document.getElementById("slProvStreamState");
       const runIdEl = document.getElementById("slProvRunId");
-      if (streamEl) streamEl.textContent = "GET /api/v4/operations/provision 연결됨";
-      if (runIdEl) runIdEl.textContent = runId || "-";
+      if (streamEl) streamEl.textContent = "실시간 연결됨";
+      if (runIdEl) runIdEl.textContent = runId || "기록 없음";
 
       const sumBody = document.getElementById("slProvSummaryBody");
       if (sumBody) {
         const snapTxt = snaps[0]
-          ? `${snaps[0].resource_count ?? "미측정"}개 리소스 / ${snaps[0].link_count ?? "미측정"}개 관계`
+          ? `${fmtNumber(snaps[0].resource_count)}개 리소스 / ${fmtNumber(snaps[0].link_count)}개 관계`
           : "미측정";
         const entLabel = ent?.notice && ent.notice !== "none" ? ent.notice : (ent ? "정상 권한" : "미측정");
+        const stageLabel = progRun?.stage ? humanMode(progRun.stage) : (progRun?.state ? humanMode(progRun.state) : "확인 대기");
+        const recordedAt = progRun?.recorded_at || ent?.observed_at || "";
         const nodes = [
-          mkKv("최근 실행", runLabel),
-          mkKv("사전 점검 리비전", pfRev != null ? `리비전 ${pfRev}` : "미측정", true),
-          mkKv("활성 스냅샷", snapTxt, true),
+          mkKv("최근 실행 상태", runId ? `${stageLabel} (${runLabel})` : "실행 기록 없음"),
+          mkKv("사전 점검 리비전", pfRev != null ? `리비전 ${fmtNumber(pfRev)}` : "미측정"),
+          mkKv("활성 스냅샷", snapTxt),
           mkKv("사용 권한 상태", entLabel),
         ];
         if (probes.length > 0) {
-          nodes.push(mkKv("기동 준비 프로브", `${passedProbes} / ${totalProbes} 통과`, true));
+          nodes.push(mkKv("기동 준비 프로브", `${passedProbes} / ${totalProbes} 통과`));
+        }
+        if (recordedAt) {
+          nodes.push(mkKv("마지막 관측 시각", shortClock(recordedAt)));
         }
         sumBody.replaceChildren(...nodes);
       }
@@ -1344,7 +1351,7 @@
           fill.style.width = `${pct}%`;
           track.appendChild(fill);
           row.appendChild(track);
-          row.appendChild(el("span", "cell-mono", `${fmtPercent(pct)} · ${fmtNumber(g.total)}건`));
+          row.appendChild(el("span", "cell-num", `${fmtPercent(pct)} · ${fmtNumber(g.total)}건`));
           frag.appendChild(row);
         });
         ratioEl.replaceChildren(frag);
@@ -1402,34 +1409,40 @@
       if (!isLiveMode()) {
         const nodes = SAMPLE_BREAKERS.map((b) => mkKv(b.name, mkBadge(b.tone, b.label)));
         nodes.push(
-          mkKv("p95 전송 지연", "310ms", true),
-          mkKv("중복 전송 위험", "0건", true),
-          mkKv("전송 실패 보관함(DLQ)", "1건", true)
+          mkKv("p95 전송 지연", "310ms"),
+          mkKv("중복 전송 위험", "0건"),
+          mkKv("전송 실패 보관함(DLQ)", "1건")
         );
         brkEl.replaceChildren(...nodes);
       } else {
         const breakers = Array.isArray(liveDelivBreakers) ? liveDelivBreakers : [];
         const nodes = [];
         if (!breakers.length) {
-          nodes.push(mkEmptyBox("등록된 채널 브레이커 없음 (미측정)", "PostgreSQL에 기록된 서킷 브레이커 상태가 없습니다."));
+          nodes.push(mkEmptyBox("등록된 채널 브레이커 없음 (미측정)", "기록된 서킷 브레이커 상태가 없습니다."));
         } else {
           breakers.forEach((b) => {
             const closed = String(b.mode || "").toLowerCase() === "closed";
             const chName = b.channel_kind ? String(b.channel_kind).toUpperCase() : "채널";
+            const rawAdapter = String(b.adapter_id || "").replace(/^adapter:/i, "");
+            const adapterLabel = rawAdapter.includes("primary") ? "기본 어댑터" : (rawAdapter || "어댑터");
             nodes.push(
               mkKv(
-                `${chName} 어댑터 (${b.adapter_id || "-"})`,
+                `${chName} ${adapterLabel}`,
                 mkBadge(closed ? "live" : "sre", `${humanMode(b.mode)} · ${humanMode(b.reason || "healthy")}`)
               )
             );
           });
+          const latestBrkTs = breakers.map((b) => b.updated_at).filter(Boolean).sort().reverse()[0];
+          if (latestBrkTs) {
+            nodes.push(mkKv("마지막 검증 시각", shortClock(latestBrkTs), true));
+          }
         }
         const meta = liveDelivMeta || {};
         nodes.push(
-          mkKv("실측 전송 건수", meta.measured ? `${allRows.length}건` : "미측정", true),
-          mkKv("p95 전송 지연", meta.p95Text || "미측정", true),
-          mkKv("중복 전송 위험", meta.measured ? `${meta.dupRisk ?? 0}건` : "미측정", true),
-          mkKv("전송 실패 보관함(DLQ)", meta.measured ? `${meta.dlqCount ?? 0}건` : "미측정", true)
+          mkKv("실측 전송 건수", meta.measured ? `${fmtNumber(allRows.length)}건` : "미측정"),
+          mkKv("p95 전송 지연", meta.p95Text || "미측정"),
+          mkKv("중복 전송 위험", meta.measured ? `${fmtNumber(meta.dupRisk ?? 0)}건` : "미측정"),
+          mkKv("전송 실패 보관함(DLQ)", meta.measured ? `${fmtNumber(meta.dlqCount ?? 0)}건` : "미측정")
         );
         brkEl.replaceChildren(...nodes);
       }
@@ -1458,9 +1471,12 @@
         const ch = chRaw.charAt(0).toUpperCase() + chRaw.slice(1).toLowerCase();
         const ok = it.state === "delivered" || it.state === "sent";
         let latencyText = "미측정";
-        if (typeof it.duration_ms === "number" && Number.isFinite(it.duration_ms) && it.duration_ms >= 0) {
-          durations.push(it.duration_ms);
-          latencyText = `${Math.round(it.duration_ms)}ms`;
+        const measuredMs = typeof it.duration_ms === "number" && Number.isFinite(it.duration_ms) && it.duration_ms >= 0
+          ? it.duration_ms
+          : (typeof it.latency_ms === "number" && Number.isFinite(it.latency_ms) && it.latency_ms >= 0 ? it.latency_ms : null);
+        if (measuredMs !== null) {
+          durations.push(measuredMs);
+          latencyText = measuredMs < 1000 ? `${Math.round(measuredMs)}ms` : `${(measuredMs / 1000).toFixed(2)}초`;
         } else if (it.created_at && it.terminal_at) {
           const cMs = Date.parse(String(it.created_at));
           const tMs = Date.parse(String(it.terminal_at));

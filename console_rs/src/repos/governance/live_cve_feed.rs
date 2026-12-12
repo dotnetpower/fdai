@@ -305,10 +305,7 @@ fn normalize_msrc_exploit_status(
     {
         return String::from("exploited");
     }
-    let rel = latest_release_raw
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
+    let rel = latest_release_raw.unwrap_or("").trim().to_ascii_lowercase();
     if rel.contains("exploitation detected") {
         String::from("exploited")
     } else if rel.contains("more likely") {
@@ -386,7 +383,11 @@ pub fn parse_msrc_sug_delta_page(
         let cvss_base = parse_score_value(row.get("baseScore"));
         let cvss_temp = {
             let t = parse_score_value(row.get("temporalScore"));
-            if t > 0.0 { t } else { cvss_base }
+            if t > 0.0 {
+                t
+            } else {
+                cvss_base
+            }
         };
         let cvss_vector = row
             .get("vectorString")
@@ -394,7 +395,8 @@ pub fn parse_msrc_sug_delta_page(
             .unwrap_or("")
             .trim()
             .to_string();
-        let severity = normalize_msrc_severity(row.get("severity").and_then(Value::as_str), cvss_base);
+        let severity =
+            normalize_msrc_severity(row.get("severity").and_then(Value::as_str), cvss_base);
         let publicly_disclosed = row
             .get("publiclyDisclosed")
             .and_then(Value::as_str)
@@ -594,7 +596,11 @@ fn infer_canonical_resource_types(product_name: &str, title: &str) -> Vec<String
     if low.contains("key vault") || low.contains("entra") || low.contains("active directory") {
         push_unique("identity.service");
     }
-    if low.contains("network") || low.contains("firewall") || low.contains("vpn") || low.contains("gateway") {
+    if low.contains("network")
+        || low.contains("firewall")
+        || low.contains("vpn")
+        || low.contains("gateway")
+    {
         push_unique("network.gateway");
     }
     out
@@ -649,7 +655,11 @@ pub fn merge_baseline_and_live_feeds(
 
     if let Some(snap) = snapshot {
         // Pass 1: apply MSRC SUG live delta entries first so CISA KEV enrichment layers on top.
-        for item in snap.entries.iter().filter(|e| e.source_feed == "msrc_sug_live") {
+        for item in snap
+            .entries
+            .iter()
+            .filter(|e| e.source_feed == "msrc_sug_live")
+        {
             if item.release_date > latest_release {
                 latest_release = item.release_date.clone();
             }
@@ -726,7 +736,11 @@ pub fn merge_baseline_and_live_feeds(
         }
 
         // Pass 2: apply CISA KEV entries (enrich existing MSRC CVEs OR add non-Microsoft KEV CVEs).
-        for item in snap.entries.iter().filter(|e| e.cisa_kev || e.source_feed == "cisa_kev") {
+        for item in snap
+            .entries
+            .iter()
+            .filter(|e| e.cisa_kev || e.source_feed == "cisa_kev")
+        {
             cisa_kev_applied += 1;
             entry_cisa_kev.insert(item.cve_id.clone());
             if let Some(ref due) = item.kev_due_date {
@@ -747,10 +761,14 @@ pub fn merge_baseline_and_live_feeds(
                 existing.priority_tier = pt.to_string();
                 existing.kev_sla_tier = ks.to_string();
                 existing.kev_sla_ko = kk.to_string();
-                if existing.remediation_summary.trim().is_empty() && !item.remediation_summary.is_empty() {
+                if existing.remediation_summary.trim().is_empty()
+                    && !item.remediation_summary.is_empty()
+                {
                     existing.remediation_summary = item.remediation_summary.clone();
                 }
-                if existing.primary_product_name.trim().is_empty() && !item.primary_product_name.is_empty() {
+                if existing.primary_product_name.trim().is_empty()
+                    && !item.primary_product_name.is_empty()
+                {
                     existing.primary_product_name = item.primary_product_name.clone();
                 }
                 let prev_feed = entry_source_feeds
@@ -834,7 +852,8 @@ pub fn merge_baseline_and_live_feeds(
                 .get(&cid)
                 .cloned()
                 .unwrap_or_else(|| String::from("threat_intel_hot_cve"));
-            existing.search_blob = build_search_blob(existing, &feed, entry_cisa_kev.contains(&cid));
+            existing.search_blob =
+                build_search_blob(existing, &feed, entry_cisa_kev.contains(&cid));
         } else {
             let (pt, ks, kk) = classify_cve_priority_and_sla("high", "exploited", true, 0.0);
             let mut entry = MsrcCveEntry {
@@ -904,7 +923,8 @@ pub fn merge_baseline_and_live_feeds(
         }
     }
 
-    let (status, synced_at_unix, cisa_kev_catalog_version, msrc_cutoff_iso, errors) = match snapshot {
+    let (status, synced_at_unix, cisa_kev_catalog_version, msrc_cutoff_iso, errors) = match snapshot
+    {
         Some(snap) => (
             if snap.status.is_empty() {
                 String::from("synced")
@@ -984,7 +1004,10 @@ pub fn load_live_cve_cache_from_disk(workspace_root: &Path) -> Option<LiveCveFee
     serde_json::from_str::<LiveCveFeedSnapshot>(&raw).ok()
 }
 
-fn save_live_cve_cache_atomic(workspace_root: &Path, snap: &LiveCveFeedSnapshot) -> Result<(), String> {
+fn save_live_cve_cache_atomic(
+    workspace_root: &Path,
+    snap: &LiveCveFeedSnapshot,
+) -> Result<(), String> {
     let path = resolve_cache_file_path(workspace_root);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("cache_mkdir_failed:{e}"))?;
@@ -1042,10 +1065,7 @@ pub async fn load_effective_cve_catalog_async(db: &DbHandle) -> Arc<EffectiveCve
     }
 
     let baseline = load_msrc_csaf_catalog_async().await;
-    let snap_opt = live_snapshot_lock()
-        .read()
-        .ok()
-        .and_then(|g| g.clone());
+    let snap_opt = live_snapshot_lock().read().ok().and_then(|g| g.clone());
     let effective = Arc::new(merge_baseline_and_live_feeds(
         baseline,
         snap_opt.as_ref(),
@@ -1114,7 +1134,8 @@ pub async fn fetch_live_cve_feeds_from_endpoints(
                             entries.push(item);
                         }
                     }
-                    next_url = next_link.filter(|u| validate_cve_feed_url(u, allow_loopback_test).is_ok());
+                    next_url =
+                        next_link.filter(|u| validate_cve_feed_url(u, allow_loopback_test).is_ok());
                 }
                 Err(err) => {
                     errors.push(format!("msrc_page_{pages_fetched}:{err}"));
@@ -1226,7 +1247,9 @@ pub async fn load_live_cve_sync_history(db: &DbHandle, workspace_root: &Path) ->
             if let Some(row) = q.rows.first() {
                 if let Ok(val) = serde_json::from_str::<Value>(&cell_str(row, 0)) {
                     let arr_val = val.get("runs").cloned().unwrap_or(val);
-                    if let Ok(db_runs) = serde_json::from_value::<Vec<LiveCveSyncRunRecord>>(arr_val) {
+                    if let Ok(db_runs) =
+                        serde_json::from_value::<Vec<LiveCveSyncRunRecord>>(arr_val)
+                    {
                         for rec in db_runs {
                             by_id.entry(rec.run_id.clone()).or_insert(rec);
                         }
@@ -1412,8 +1435,8 @@ pub fn spawn_live_cve_feed_sync_worker(workspace_root: PathBuf, db: DbHandle) {
     tokio::spawn(async move {
         let needs_immediate = cached_age_secs.is_none_or(|age| age >= poll_secs);
         if needs_immediate {
-            let _ = trigger_live_cve_feed_sync_with_trigger(&workspace_root, &db, "startup_auto")
-                .await;
+            let _ =
+                trigger_live_cve_feed_sync_with_trigger(&workspace_root, &db, "startup_auto").await;
         }
         let mut ticker = tokio::time::interval(Duration::from_secs(poll_secs));
         ticker.tick().await; // consume initial tick
@@ -1463,7 +1486,9 @@ mod tests {
                 kev_sla_tier: String::from("high_14d"),
                 kev_sla_ko: String::from("14일 이내 조치"),
                 release_date: String::from("2026-10-13T07:00:00Z"),
-                source_url: String::from("https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-10001"),
+                source_url: String::from(
+                    "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-10001",
+                ),
                 signature_verified: true,
                 affected_product_ids: Vec::new(),
                 primary_product_name: String::from("Windows Server"),
@@ -1542,7 +1567,10 @@ mod tests {
         };
 
         let mut hot = BTreeMap::new();
-        hot.insert(String::from("CVE-2026-10001"), (now_unix_secs() as i64 + 3600) * 1000);
+        hot.insert(
+            String::from("CVE-2026-10001"),
+            (now_unix_secs() as i64 + 3600) * 1000,
+        );
 
         let merged = merge_baseline_and_live_feeds(&baseline, Some(&snap), &hot);
         assert_eq!(merged.catalog.cves.len(), 3);
@@ -1557,14 +1585,24 @@ mod tests {
         assert_eq!(exch.exploit_status, "exploited");
         assert_eq!(exch.priority_tier, "P0");
         assert_eq!(
-            merged.entry_source_feeds.get("CVE-2026-145693").map(String::as_str),
+            merged
+                .entry_source_feeds
+                .get("CVE-2026-145693")
+                .map(String::as_str),
             Some("msrc_sug_live+cisa_kev")
         );
         assert_eq!(
-            merged.entry_kev_due_dates.get("CVE-2026-145693").map(String::as_str),
+            merged
+                .entry_kev_due_dates
+                .get("CVE-2026-145693")
+                .map(String::as_str),
             Some("2026-12-10")
         );
-        assert!(merged.catalog.cves.iter().any(|c| c.cve_id == "CVE-2026-99001"));
+        assert!(merged
+            .catalog
+            .cves
+            .iter()
+            .any(|c| c.cve_id == "CVE-2026-99001"));
         let upgraded = merged
             .catalog
             .cves
@@ -1614,15 +1652,16 @@ mod tests {
 
     #[test]
     fn live_cve_sync_history_persists_newest_first_and_caps_ring_buffer() {
-        let dir = std::env::temp_dir().join(format!(
-            "fdai-cve-hist-test-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("fdai-cve-hist-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         for i in 0..35_usize {
             let rec = LiveCveSyncRunRecord {
                 run_id: format!("cve-sync-{i:03}"),
-                trigger: String::from(if i % 2 == 0 { "scheduled_poll" } else { "manual_api" }),
+                trigger: String::from(if i % 2 == 0 {
+                    "scheduled_poll"
+                } else {
+                    "manual_api"
+                }),
                 status: String::from("synced"),
                 started_at: format!("2026-12-08T00:{:02}:00Z", i % 60),
                 completed_at: format!("2026-12-08T00:{:02}:02Z", i % 60),
@@ -1641,7 +1680,10 @@ mod tests {
         assert_eq!(loaded[0].run_id, "cve-sync-034");
         assert_eq!(loaded[loaded.len() - 1].run_id, "cve-sync-005");
         assert_eq!(format_unix_rfc3339_utc(0), "1970-01-01T00:00:00Z");
-        assert_eq!(format_unix_rfc3339_utc(1_796_716_814), "2026-12-08T08:00:14Z");
+        assert_eq!(
+            format_unix_rfc3339_utc(1_796_716_814),
+            "2026-12-08T08:00:14Z"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

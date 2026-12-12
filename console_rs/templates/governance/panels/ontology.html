@@ -1,18 +1,18 @@
-<section class="panel-view" data-panel-id="ontology" data-hub-root="ontology" data-panel-title="온톨로지" data-panel-summary="표준 운영 온톨로지 객체·상태·관계 인스턴스 그래프 및 속성 인스펙터" hidden>
+<section class="panel-view" data-panel-id="ontology" data-hub-root="ontology" data-panel-title="온톨로지" data-panel-summary="표준 운영 온톨로지 객체·상태·관계 그래프 및 상세 속성 탐색" hidden>
   <div class="stat-strip" aria-label="온톨로지 핵심 요약">
-    <button type="button" class="stat-pill" data-drawer-title="온톨로지 · 온톨로지 객체" data-drawer-meta="도메인: governance · 상태: 38개 표준 타입" data-drawer-facts="항목|온톨로지 객체;현재 값|2,213개;상태|38개 표준 타입;설명|Muninn 스냅샷;보조|동기화됨" data-drawer-body="표준 운영 온톨로지 객체·상태·관계 인스턴스 그래프 및 속성 인스펙터"><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">온톨로지 객체</span><span class="stat-pill-v">2,213개</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="온톨로지 · 검증된 관계" data-drawer-meta="도메인: governance · 상태: 소유·호출·보안" data-drawer-facts="항목|검증된 관계;현재 값|6,842개;상태|소유·호출·보안;설명|의존성 매핑;보조|완전" data-drawer-body="표준 운영 온톨로지 객체·상태·관계 인스턴스 그래프 및 속성 인스펙터"><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">검증된 관계</span><span class="stat-pill-v">6,842개</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="온톨로지 · 신선도 준수" data-drawer-meta="도메인: governance · 상태: 지연 3건 분리" data-drawer-facts="항목|신선도 준수;현재 값|99.2%;상태|지연 3건 분리;설명|임계 이내;보조|양호" data-drawer-body="표준 운영 온톨로지 객체·상태·관계 인스턴스 그래프 및 속성 인스펙터"><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">신선도 준수</span><span class="stat-pill-v">99.2%</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="온톨로지 · 권한 부여 여부" data-drawer-meta="도메인: governance · 상태: 의미 검증 전용" data-drawer-facts="항목|권한 부여 여부;현재 값|없음;상태|의미 검증 전용;설명|온톨로지 ≠ 권한;보조|불변식" data-drawer-body="표준 운영 온톨로지 객체·상태·관계 인스턴스 그래프 및 속성 인스펙터"><span class="cs-dot" style="background:var(--sig-auto)"></span><span class="stat-pill-k">권한 부여 여부</span><span class="stat-pill-v">없음</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="온톨로지 · 온톨로지 객체" data-drawer-meta="운영 온톨로지 · 표준 스냅샷 집계" data-drawer-badge="동기화됨" data-drawer-tone="live" data-drawer-facts="전체 인스턴스|2,213개;표준 대상 유형|38종;주요 계층|인프라 · 보안 정책 · 관측 · 자동화;활용 용도|근거 기반 영향 분석 및 리소스 식별" data-drawer-body="클라우드 리소스, 규칙, 프레임워크 기준, 점검 항목을 단일 표준 스키마로 정규화한 전체 운영 온톨로지 인스턴스 현황입니다." data-drawer-href="/governance/architecture" data-drawer-href-label="시스템 구성도에서 보기"><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">온톨로지 객체</span><span class="stat-pill-v">2,213개</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="온톨로지 · 검증된 관계" data-drawer-meta="운영 온톨로지 · 의존성 링크 무결성" data-drawer-badge="검증됨" data-drawer-tone="live" data-drawer-facts="검증된 관계|6,842개;핵심 관계 축|소유 · 네트워크 연결 · 보안 바인딩 · 호출;무결성 검사|깨진 링크 및 중복 연결 상시 감시;활용 화면|변경 영향 분석 · 데이터 계통 추적" data-drawer-body="리소스 간 소속, 네트워크 경로, 정책 적용 관계를 검증된 방향성 링크로 관리해 변경 파급 범위와 원인 추적에 활용합니다." data-drawer-href="/governance/blast-radius" data-drawer-href-label="변경 영향 분석 열기"><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">검증된 관계</span><span class="stat-pill-v">6,842개</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="온톨로지 · 신선도 · 연결률" data-drawer-meta="운영 온톨로지 · 수집 신선도 점검" data-drawer-badge="양호" data-drawer-tone="live" data-drawer-facts="신선도 준수율|99.2%;지연 감지 항목|3건 별도 분리;점검 기준|최신 관측 시각 및 스냅샷 정합성;운영 효과|오래된 상태 기반 오판 예방" data-drawer-body="최근 관측 임계 이내로 갱신된 인스턴스 비율을 추적하며, 지연되거나 연결이 누락된 항목은 별도 분리해 신뢰성을 유지합니다." data-drawer-href="/governance/architecture" data-drawer-href-label="토폴로지 연결 상태 보기"><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">신선도 준수</span><span class="stat-pill-v">99.2%</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="온톨로지 · 권한 부여 여부" data-drawer-meta="운영 온톨로지 · 의미 검증 전용 원칙" data-drawer-badge="권한 없음" data-drawer-tone="auto" data-drawer-facts="실행 권한 부여|없음 (절대 금지);온톨로지 역할|엔티티 의미·상태·관계 정합성 검증;변경 실행 경로|명시적 담당자 승인 + 7대 안전장치 필수;적용 범위|전 구독·리소스 공통" data-drawer-body="온톨로지는 리소스 의미와 의존 관계를 검증하는 기준 모델이며, 어떤 경우에도 리소스 변경이나 실행 권한을 직접 부여하지 않습니다." data-drawer-href="/governance/scope" data-drawer-href-label="관리 대상 범위 확인"><span class="cs-dot" style="background:var(--sig-auto)"></span><span class="stat-pill-k">권한 부여 여부</span><span class="stat-pill-v">없음</span></button>
   </div>
-  <section class="graph-wb cs-canvas-studio" data-graph-wb aria-label="온톨로지 및 데이터 계통 워크벤치">
+  <section class="graph-wb cs-canvas-studio" data-graph-wb aria-label="온톨로지 및 데이터 계통 탐색 화면">
     <div class="graph-toolbar cs-canvas-topbar">
       <div class="seg-group" role="tablist" aria-label="온톨로지 뷰 전환">
         <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-graph-view-btn="instance" data-ut-tip="선택한 리소스와 직접 연결된 유입·유출 대상을 확인합니다">온톨로지 인스턴스</button>
-        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-graph-view-btn="knowledge" data-ut-tip="89개 운영 개념을 6대 도메인 클러스터로 조망합니다">지식 그래프</button>
+        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-graph-view-btn="knowledge" data-ut-tip="89개 운영 개념을 6대 도메인 영역으로 조망합니다">지식 그래프</button>
         <button type="button" role="tab" class="seg-btn" aria-selected="false" data-graph-view-btn="lineage" data-ut-tip="데이터가 수집부터 운영 이력까지 흐르는 계통을 추적합니다">데이터 계통</button>
         <button type="button" role="tab" class="seg-btn" aria-selected="false" data-graph-view-btn="schema" data-ut-tip="선택한 운영 개념과 1단계로 직접 연결된 허용 관계를 탐색합니다">직접 관계 (1단계)</button>
-        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-graph-view-btn="semantic" data-ut-tip="4계층 의미 구조와 주어-관계-목적어 트리플을 검색합니다">시맨틱 맵</button>
+        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-graph-view-btn="semantic" data-ut-tip="4계층 운영 개념 구조와 허용 관계 목록을 검색합니다">시맨틱 맵</button>
       </div>
       <div class="cs-canvas-topbar-group">
         <button type="button" class="cs-btn cs-btn-sm" id="ontoFocusModeBtn" data-gov-focus-toggle data-action-surface="none" aria-pressed="false" data-no-float-open="1" aria-label="온톨로지 그래프 캔버스 집중 모드 풀화면 전환">집중 모드</button>
@@ -65,20 +65,20 @@
             </div>
           </div>
         </div>
-        <aside class="wb-col-inspector" id="ontoKgDetailInspector" data-kg-inspector="1" data-float-scrim="none" aria-label="선택 온톨로지 노드 인스펙터">
+        <aside class="wb-col-inspector" id="ontoKgDetailInspector" data-kg-inspector="1" data-float-scrim="none" aria-label="선택 온톨로지 노드 상세 패널">
           <div class="insp-card">
             <div class="insp-title">선택 노드 상세</div>
-            <div class="insp-kv"><span>식별자</span><strong id="ontoKgInspName">Resource</strong></div>
+            <div class="insp-kv"><span>식별자</span><strong id="ontoKgInspName">클라우드 리소스</strong></div>
             <div class="insp-kv"><span>유형</span><strong id="ontoKgInspKind">대상 유형</strong></div>
-            <div class="insp-kv"><span>커뮤니티</span><strong id="ontoKgInspComm">C0 커뮤니티</strong></div>
-            <div class="insp-kv"><span>연결 차수</span><strong id="ontoKgInspDeg">11개 연결</strong></div>
+            <div class="insp-kv"><span>영역</span><strong id="ontoKgInspComm">클라우드 인프라</strong></div>
+            <div class="insp-kv"><span>연결 수</span><strong id="ontoKgInspDeg">11개 연결</strong></div>
           </div>
           <div class="insp-card">
-            <div class="insp-title">연결된 관계 (클릭 시 포커스 이동)</div>
+            <div class="insp-title">연결된 관계 (클릭 시 중심으로 이동)</div>
             <div class="onto-kg-neighbors" id="ontoKgInspRels"></div>
           </div>
           <div class="insp-card">
-            <div class="insp-title">연계 드릴다운</div>
+            <div class="insp-title">관련 화면 이동</div>
             <a class="insp-action-item" href="/governance/architecture" data-action-surface="navigate"><span>시스템 구성도에서 보기</span></a>
             <a class="insp-action-item" href="/governance/blast-radius" data-action-surface="navigate"><span>변경 영향 분석 시뮬레이션</span></a>
             <button type="button" class="insp-action-item" data-open-chat-context data-action-surface="chat"><span>이 노드 AI 채팅에 묻기</span></button>
@@ -93,7 +93,7 @@
           <div class="lin-explorer-head">
             <div class="search-wrap" style="width:100%">
               <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-              <input type="search" class="cs-input search-input" id="linResSearch" maxlength="200" autocomplete="off" spellcheck="false" data-resource-autocomplete="1" placeholder="리소스 · 유형 · 리소스 그룹 검색..." aria-label="데이터 계통 전체 리소스 및 도메인 검색">
+              <input type="search" class="cs-input search-input" id="linResSearch" maxlength="200" autocomplete="off" spellcheck="false" data-resource-autocomplete="1" placeholder="리소스·유형 검색" aria-label="데이터 계통 전체 리소스 및 도메인 검색">
             </div>
             <div class="lin-explorer-meta">
               <span id="linSourceModeMeta">온톨로지 계통 동기화 대기</span>
@@ -126,12 +126,12 @@
                 <span>① 원천 수집</span>
                 <span>② 스냅샷 · 정규화</span>
                 <span class="is-focus">③ 클라우드 도메인 · 리소스</span>
-                <span>④ 감사 · 자율 제어</span>
+                <span>④ 운영 이력 · 자율 제어</span>
               </div>
-              <canvas class="lin-webgl-canvas" id="linWebglCanvas" aria-label="온톨로지 데이터 계통 연속 Semantic Zoom WebGL 그래프"></canvas>
+              <canvas class="lin-webgl-canvas" id="linWebglCanvas" aria-label="온톨로지 데이터 계통 연속 확대 그래프"></canvas>
               <canvas class="lin-label-canvas" id="linLabelCanvas" aria-hidden="true"></canvas>
               <div class="lin-webgl-hud" role="status" aria-live="polite">
-                <span class="cs-badge tone-live" id="linWebglStatsBadge"><span class="cs-dot"></span>L1 개념 · 100%</span>
+                <span class="cs-badge tone-live" id="linWebglStatsBadge"><span class="cs-dot"></span>1단계 개념 조망 · 100%</span>
               </div>
               <div class="cs-canvas-hud cs-canvas-hud--bl">
                 <div class="cs-canvas-hud-pill onto-kg-footer-legend lin-webgl-legend" aria-hidden="true">
@@ -139,7 +139,7 @@
                   <span><i style="background:#6366f1"></i>스냅샷</span>
                   <span><i style="background:#8b5cf6"></i>도메인 · 유형</span>
                   <span><i style="background:#10b981"></i>개별 리소스</span>
-                  <span><i style="background:#f59e0b"></i>감사 · 제어</span>
+                  <span><i style="background:#f59e0b"></i>운영 이력 · 제어</span>
                 </div>
               </div>
               <div class="cs-canvas-hud cs-canvas-hud--br">
@@ -154,7 +154,7 @@
           </div>
         </div>
 
-        <aside class="lin-inspector" data-float-scrim="none" aria-label="선택 온톨로지 인스턴스 포렌식 상세 패널">
+        <aside class="lin-inspector" data-float-scrim="none" aria-label="선택 온톨로지 계통 상세 패널">
           <div class="lin-insp-head">
             <div class="lin-insp-top">
               <div class="lin-insp-title-col">
@@ -167,7 +167,7 @@
             </div>
             <div style="font-size:12px;color:var(--cs-text-soft)" id="linInspSub">좌측 탐색기 또는 계통 캔버스에서 노드를 선택하세요</div>
           </div>
-          <div class="lin-tab-bar" role="tablist" aria-label="포렌식 상세 탭">
+          <div class="lin-tab-bar" role="tablist" aria-label="계통 상세 탭">
             <button type="button" role="tab" class="lin-tab-btn is-active" aria-selected="true" data-lin-tab="transform">가공·스키마</button>
             <button type="button" role="tab" class="lin-tab-btn" aria-selected="false" data-lin-tab="history">상태 이력</button>
             <button type="button" role="tab" class="lin-tab-btn" aria-selected="false" data-lin-tab="events">이벤트</button>
@@ -186,12 +186,12 @@
         <div data-tree-mode="instance">
           <div class="tree-group-lbl">선택 중심 · 핵심 인스턴스 (1)</div>
           <button type="button" class="tree-node-btn is-active" data-gnode-id="aks" data-gnode-name="prod-aks-02" data-gnode-type="Azure Kubernetes Service" data-gnode-status="운영 running · 정상 관측" data-gnode-lineage="내부 포함 4 · 유입 5 · 유출 5" data-gnode-note="기록 상태 3축: 운영 running · 가용성 정상 · 구성 변경 없음."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/kubernetes-services.svg" width="16" height="16" loading="lazy" decoding="async" alt="">prod-aks-02</span><span class="cs-dot" style="background:var(--sig-sre)"></span></button>
-          <div class="tree-group-lbl">유입 리소스 (Incoming · 4)</div>
+          <div class="tree-group-lbl">유입 리소스 (4)</div>
           <button type="button" class="tree-node-btn" data-gnode-id="gw" data-gnode-name="prod-gw-kr" data-gnode-type="Application Gateway" data-gnode-status="검증 트래픽 2.4k RPS" data-gnode-lineage="prod-gw-kr ══▶ prod-aks-02" data-gnode-note="TLS 1.3 및 WAF 14개 규칙 통과 트래픽 유입."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/application-gateway.svg" width="16" height="16" loading="lazy" decoding="async" alt="">prod-gw-kr</span><span class="cs-dot" style="background:var(--sig-live)"></span></button>
           <button type="button" class="tree-node-btn" data-gnode-id="kv" data-gnode-name="kv-prod-kr" data-gnode-type="Key Vault" data-gnode-status="임시 예외 2건 만료" data-gnode-lineage="kv-prod-kr - -▶ prod-aks-02" data-gnode-note="만료된 임시 IP 2건 회수 대기 중."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/key-vault.svg" width="16" height="16" loading="lazy" decoding="async" alt="">kv-prod-kr</span><span class="cs-dot" style="background:var(--sig-sec)"></span></button>
           <button type="button" class="tree-node-btn" data-gnode-id="mi" data-gnode-name="mi-orders-workload" data-gnode-type="Managed Identity" data-gnode-status="최소 권한 RBAC 검증" data-gnode-lineage="mi-orders-wl - -▶ prod-aks-02" data-gnode-note="비밀값 없는 OIDC 워크로드 인증."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/managed-identity.svg" width="16" height="16" loading="lazy" decoding="async" alt="">mi-orders-wl</span><span class="cs-dot" style="background:var(--sig-live)"></span></button>
           <button type="button" class="tree-node-btn" data-gnode-id="vnet" data-gnode-name="vnet-prod-kr" data-gnode-type="Virtual Network" data-gnode-status="10.24.0.0/16 Private" data-gnode-lineage="vnet-prod-kr ···▶ prod-aks-02" data-gnode-note="사설 네트워크 경계 및 NSG 보호."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/virtual-network.svg" width="16" height="16" loading="lazy" decoding="async" alt="">vnet-prod-kr</span><span class="cs-dot" style="background:var(--sig-auto)"></span></button>
-          <div class="tree-group-lbl">유출 리소스 (Outgoing · 4)</div>
+          <div class="tree-group-lbl">유출 리소스 (4)</div>
           <button type="button" class="tree-node-btn" data-gnode-id="pg" data-gnode-name="pg-orders-kr" data-gnode-type="PostgreSQL Flexible" data-gnode-status="연결 풀 92% 주의" data-gnode-lineage="prod-aks-02 ══▶ pg-orders-kr (1.8ms)" data-gnode-note="Private Endpoint 1.8ms. 승인 요청 #8841 대기 중."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/postgresql.svg" width="16" height="16" loading="lazy" decoding="async" alt="">pg-orders-kr</span><span class="cs-dot" style="background:var(--sig-sre)"></span></button>
           <button type="button" class="tree-node-btn" data-gnode-id="redis" data-gnode-name="kr-central-redis" data-gnode-type="Azure Cache for Redis" data-gnode-status="정상 (적중 98.4%)" data-gnode-lineage="prod-aks-02 ──▶ kr-central-redis" data-gnode-note="19:41 지연 자동 회복 검증 완료."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/cache-redis.svg" width="16" height="16" loading="lazy" decoding="async" alt="">kr-central-redis</span><span class="cs-dot" style="background:var(--sig-live)"></span></button>
           <button type="button" class="tree-node-btn" data-gnode-id="sb" data-gnode-name="sb-orders-events" data-gnode-type="Azure Service Bus" data-gnode-status="정상 · 180 msg/s" data-gnode-lineage="prod-aks-02 ──▶ sb-orders-events" data-gnode-note="비동기 주문 이벤트 브로커."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/service-bus.svg" width="16" height="16" loading="lazy" decoding="async" alt="">sb-orders-events</span><span class="cs-dot" style="background:var(--sig-live)"></span></button>
@@ -255,10 +255,10 @@
           </svg>
           </div>
           <div class="cs-canvas-hud cs-canvas-hud--bl">
-            <div class="cs-canvas-hud-pill onto-kg-footer-legend" aria-label="1-Hop 스키마 관계 범례">
-              <span><i style="background:#0284c7"></i>유입 관계 (Incoming)</span>
+            <div class="cs-canvas-hud-pill onto-kg-footer-legend" aria-label="1단계 직접 관계 범례">
+              <span><i style="background:#0284c7"></i>유입 관계</span>
               <span><i style="background:#059669"></i>선택 중심 개념</span>
-              <span><i style="background:#7c3aed"></i>유출 관계 (Outgoing)</span>
+              <span><i style="background:#7c3aed"></i>유출 관계</span>
             </div>
           </div>
           <div class="cs-canvas-hud cs-canvas-hud--br">
@@ -300,9 +300,9 @@
             <div class="onto-inst-overlay-top">
               <div id="ontoInstBreadcrumb" class="cs-canvas-hud-pill onto-inst-bc-pill" hidden></div>
               <div class="inst-3zone-head" id="ontoInst3ZoneHead" aria-hidden="true">
-                <span>유입 영역 (Incoming · 5)</span>
+                <span>유입 영역 (5)</span>
                 <span class="is-center">선택 중심 · 내부 포함(Containment · 4)</span>
-                <span>유출 영역 (Outgoing · 5)</span>
+                <span>유출 영역 (5)</span>
               </div>
             </div>
             <div class="svg-graph-scroll svg-graph-stage cs-zoom-host">
@@ -365,7 +365,7 @@
               <image href="/azure-icons/public-ip.svg" x="24" y="26" width="26" height="26"/><image href="/azure-icons/waf-policy.svg" x="180" y="28" width="22" height="22"/>
               <text x="56" y="36" font-size="12" font-weight="700" fill="var(--cs-text)">public-ip-gw</text><text x="56" y="53" font-size="12" fill="var(--cs-text-soft)">WAF 14규칙 활성</text>
             </g>
-            <g class="graph-node" tabindex="0" data-gnode-id="gw" data-gnode-name="prod-gw-kr" data-gnode-type="Application Gateway (Incoming)" data-gnode-status="검증 트래픽 2.4k RPS" data-gnode-lineage="prod-gw-kr ══▶ prod-aks-02" data-gnode-note="외부 TLS 1.3 종단 및 WAF 통과 후 검증된 트래픽 경로로 AKS에 전달합니다.">
+            <g class="graph-node" tabindex="0" data-gnode-id="gw" data-gnode-name="prod-gw-kr" data-gnode-type="Application Gateway (유입)" data-gnode-status="검증 트래픽 2.4k RPS" data-gnode-lineage="prod-gw-kr ══▶ prod-aks-02" data-gnode-note="외부 TLS 1.3 종단 및 WAF 통과 후 검증된 트래픽 경로로 AKS에 전달합니다.">
               <rect x="16" y="92" width="196" height="64" rx="5" fill="var(--cs-card)" stroke="var(--cs-hairline)" stroke-width="1"/>
               <circle cx="199" cy="105" r="3.5" fill="var(--sig-live)"/>
               <image href="/azure-icons/application-gateway.svg" x="24" y="109" width="28" height="28"/>
@@ -493,10 +493,10 @@
           <div class="onto-semantic-footer">
             <div class="cs-canvas-hud cs-canvas-hud--bl">
               <div class="cs-canvas-hud-pill onto-kg-footer-legend" aria-label="시맨틱 맵 계층 범례">
-                <span><i style="background:#2563eb"></i>1. 비즈니스 맥락</span>
-                <span><i style="background:#059669"></i>2. 인프라 · 런타임</span>
-                <span><i style="background:#0284c7"></i>3. 관측 · 계통 · 근거</span>
-                <span><i style="background:#7c3aed"></i>4. 정책 · 안전 · 감사</span>
+                <span><i style="background:#059669"></i>1. 인프라 · 변경</span>
+                <span><i style="background:#7c3aed"></i>2. 거버넌스 · 정책</span>
+                <span><i style="background:#0284c7"></i>3. 관측 · 진단 · 분석</span>
+                <span><i style="background:#d97706"></i>4. 자동화 · 검토</span>
               </div>
             </div>
             <div class="cs-canvas-hud cs-canvas-hud--br">
@@ -509,13 +509,13 @@
           </div>
         </div>
         <div class="graph-canvas-foot">
-          <span>계통 완전성: 상류 2/2 검증 · 하류 3/3 추적 · 미수집 원천 1건 점선 분리 (0 대체 금지)</span>
-          <span>노드를 클릭하면 우측 인스펙터가 즉시 갱신됩니다.</span>
+          <span>계통 완전성: 상류 2/2 검증 · 하류 3/3 추적 · 미수집 원천 1건 별도 분리</span>
+          <span>노드를 클릭하면 우측 상세 패널이 즉시 갱신됩니다.</span>
         </div>
       </div>
-      <aside class="wb-col-inspector" id="ontoDetailInspector" data-onto-inspector="1" data-float-scrim="none" aria-label="선택 노드 및 데이터 계통 인스펙터">
+      <aside class="wb-col-inspector" id="ontoDetailInspector" data-onto-inspector="1" data-float-scrim="none" aria-label="선택 노드 및 데이터 계통 상세 패널">
         <div class="insp-card">
-          <div class="insp-title">선택 항목 인스펙터</div>
+          <div class="insp-title">선택 항목 상세</div>
           <div class="insp-kv"><span>식별자</span><strong data-ginsp-name>선택된 항목 없음</strong></div>
           <div class="insp-kv"><span>유형</span><strong data-ginsp-type>온톨로지 개념 · 인스턴스 대기</strong></div>
           <div class="insp-kv"><span>상태</span><strong data-ginsp-status>동기화 대기</strong></div>
@@ -529,7 +529,7 @@
             <button type="button" role="tab" class="onto-insp-tab-btn" aria-selected="false" data-onto-insp-tab="actions">허용 액션</button>
           </div>
           <div class="onto-insp-tab-pane" data-onto-insp-pane="state">
-            <p class="insp-summary" data-ginsp-note>목록 또는 그래프에서 리소스나 개념을 선택하면 실측 상태와 관계 속성이 표시됩니다. 온톨로지는 의미와 관계를 검증하며 실행 권한을 부여하지 않습니다.</p>
+            <p class="insp-summary" data-ginsp-note hidden></p>
             <div class="onto-insp-kv-list" id="ontoInspStateBody"></div>
           </div>
           <div class="onto-insp-tab-pane" data-onto-insp-pane="governance" hidden>
@@ -543,16 +543,21 @@
           </div>
         </div>
         <div class="insp-card">
-          <div class="insp-title">연계 드릴다운</div>
+          <div class="insp-title">핵심 액션</div>
+          <button type="button" class="insp-action-item" data-open-chat-context data-action-surface="chat"><span>이 자산 AI 채팅에 묻기</span></button>
           <a class="insp-action-item" href="/governance/architecture" data-action-surface="navigate"><span>시스템 구성도에서 열기</span></a>
           <a class="insp-action-item" href="/governance/blast-radius" data-action-surface="navigate"><span>변경 영향 분석 시뮬레이션</span></a>
-          <button type="button" class="insp-action-item" id="ontoExportNeighborsCsvBtn" data-action-surface="download" aria-label="선택 노드 이웃 관계 목록 CSV 내보내기"><span>이웃 관계 CSV 내보내기</span></button>
-          <button type="button" class="insp-action-item" id="ontoExportJsonlBtn" data-action-surface="download" aria-label="선택 노드 및 관계 스냅샷 JSONL 내보내기"><span>노드·관계 JSONL 내보내기</span></button>
-          <button type="button" class="insp-action-item" id="ontoCopyNodeJsonBtn" data-action-surface="copy" aria-label="선택 노드 상세 JSON 안전 복사"><span>노드 상세 JSON 복사</span></button>
-          <button type="button" class="insp-action-item" id="ontoCopyBriefBtn" data-action-surface="copy" aria-label="현재 온톨로지 뷰 브리핑 마크다운 복사"><span>현재 뷰 브리핑 복사</span></button>
-          <button type="button" class="insp-action-item" id="ontoChecklistBtn" data-action-surface="none" aria-label="선택 리소스 이상 점검 항목을 운영 체크리스트에 추가"><span>이상 점검 체크리스트 추가</span></button>
-          <button type="button" class="insp-action-item" id="ontoCopyNodeLinkBtn" data-gov-copy-deeplink data-action-surface="copy" aria-label="선택 노드 딥링크 URL 복사"><span>선택 노드 딥링크 복사</span></button>
-          <button type="button" class="insp-action-item" data-open-chat-context data-action-surface="chat"><span>이 자산 AI 채팅에 묻기</span></button>
+          <details class="cs-disclosure" style="margin-top:6px">
+            <summary><span>내보내기 · 복사 도구</span></summary>
+            <div class="disc-body" style="display:grid;gap:6px;padding-top:6px">
+              <button type="button" class="insp-action-item" id="ontoExportNeighborsCsvBtn" data-action-surface="download" aria-label="선택 노드 이웃 관계 목록 CSV 내보내기"><span>이웃 관계 CSV 내보내기</span></button>
+              <button type="button" class="insp-action-item" id="ontoExportJsonlBtn" data-action-surface="download" aria-label="선택 노드 및 관계 스냅샷 JSONL 내보내기"><span>노드·관계 JSONL 내보내기</span></button>
+              <button type="button" class="insp-action-item" id="ontoCopyNodeJsonBtn" data-action-surface="copy" aria-label="선택 노드 상세 JSON 안전 복사"><span>노드 상세 JSON 복사</span></button>
+              <button type="button" class="insp-action-item" id="ontoCopyBriefBtn" data-action-surface="copy" aria-label="현재 온톨로지 뷰 브리핑 마크다운 복사"><span>현재 뷰 브리핑 복사</span></button>
+              <button type="button" class="insp-action-item" id="ontoChecklistBtn" data-action-surface="none" aria-label="선택 리소스 이상 점검 항목을 운영 체크리스트에 추가"><span>이상 점검 체크리스트 추가</span></button>
+              <button type="button" class="insp-action-item" id="ontoCopyNodeLinkBtn" data-gov-copy-deeplink data-action-surface="copy" aria-label="선택 노드 딥링크 URL 복사"><span>선택 노드 딥링크 복사</span></button>
+            </div>
+          </details>
         </div>
       </aside>
     </div>

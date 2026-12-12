@@ -18,8 +18,7 @@ pub const EMBEDDED_OVERVIEW: &str =
     include_str!(concat!(env!("OUT_DIR"), "/assembled_overview.html"));
 pub const EMBEDDED_OPERATIONS: &str =
     include_str!(concat!(env!("OUT_DIR"), "/assembled_operations.html"));
-pub const EMBEDDED_AGENTS: &str =
-    include_str!(concat!(env!("OUT_DIR"), "/assembled_agents.html"));
+pub const EMBEDDED_AGENTS: &str = include_str!(concat!(env!("OUT_DIR"), "/assembled_agents.html"));
 pub const EMBEDDED_GOVERNANCE: &str =
     include_str!(concat!(env!("OUT_DIR"), "/assembled_governance.html"));
 pub const EMBEDDED_EVIDENCE: &str =
@@ -94,7 +93,11 @@ pub fn asset_text(rel_asset_path: &str, embedded: &'static str) -> Cow<'static, 
     if !canonical_file.starts_with(&canonical_root) {
         return Cow::Borrowed(embedded);
     }
-    match assemble_from_dir(&assets_root, &clean_rel.to_string_lossy(), MAX_INCLUDE_DEPTH) {
+    match assemble_from_dir(
+        &assets_root,
+        &clean_rel.to_string_lossy(),
+        MAX_INCLUDE_DEPTH,
+    ) {
         Ok(text) => Cow::Owned(text),
         Err(_) => match fs::read_to_string(canonical_file) {
             Ok(text) => Cow::Owned(text),
@@ -161,7 +164,9 @@ fn assemble_inner(
     max_depth: usize,
 ) -> Result<String, String> {
     if depth > max_depth {
-        return Err(format!("max @include depth ({max_depth}) exceeded at {rel}"));
+        return Err(format!(
+            "max @include depth ({max_depth}) exceeded at {rel}"
+        ));
     }
     let clean_rel = validate_fragment_rel_path(rel)?;
     let full_path = canonical_root.join(&clean_rel);
@@ -306,7 +311,10 @@ mod tests {
         let pairs: [(&str, &str); 5] = [
             ("js/fdai-console-shell.js", crate::assets::SHARED_SHELL_JS),
             ("js/fdai-console-live.js", crate::assets::LIVE_CLIENT_JS),
-            ("js/fdai-console-i18n-catalog.js", crate::assets::I18N_CATALOG_JS),
+            (
+                "js/fdai-console-i18n-catalog.js",
+                crate::assets::I18N_CATALOG_JS,
+            ),
             ("js/fdai-console-i18n.js", crate::assets::I18N_JS),
             ("js/fdai-chat-engine.js", crate::assets::CHAT_ENGINE_JS),
         ];

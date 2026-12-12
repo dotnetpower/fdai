@@ -41,6 +41,21 @@ pub fn build_hypothesis_with_link_sql(
     grade_str: &str,
     now_iso: &str,
 ) -> Option<(String, HypothesisLinkDisposition)> {
+    build_hypothesis_with_resource_links_sql(sub_id, verdict, grade_str, now_iso, None, None)
+}
+
+/// Distills a verified/refuted causal verdict into a zero-orphan `CausalHypothesis` node linked
+/// strictly to the actual cause/effect resources (`cause_resource_id`, `effect_resource_id`) when
+/// present, and NEVER crosses subscription boundaries via fallback anchors.
+#[must_use]
+pub fn build_hypothesis_with_resource_links_sql(
+    sub_id: &str,
+    verdict: &TemporalCausalVerdict,
+    grade_str: &str,
+    now_iso: &str,
+    cause_resource_id: Option<&str>,
+    effect_resource_id: Option<&str>,
+) -> Option<(String, HypothesisLinkDisposition)> {
     let disp = classify_hypothesis_disposition(verdict);
     if disp == HypothesisLinkDisposition::SkipInsufficient {
         return None;
@@ -50,16 +65,24 @@ pub fn build_hypothesis_with_link_sql(
         HypothesisLinkDisposition::Refuted => "evidence_refutes_hypothesis",
         HypothesisLinkDisposition::SkipInsufficient => return None,
     };
+    let clean_cause_rid = cause_resource_id.map(str::trim).filter(|s| !s.is_empty());
+    let clean_effect_rid = effect_resource_id.map(str::trim).filter(|s| !s.is_empty());
+    let hyp_scope_tag = clean_cause_rid
+        .map(|r| r.rsplit('/').next().unwrap_or(r))
+        .unwrap_or(sub_id);
     let hyp_id = format!(
-        "hyp:causal:{}:{}:{}",
+        "hyp:causal:{}:{}:{}:{}",
         sub_id.chars().take(24).collect::<String>(),
-        verdict.cause_concept.chars().take(40).collect::<String>(),
-        verdict.effect_concept.chars().take(40).collect::<String>(),
+        hyp_scope_tag.chars().take(24).collect::<String>(),
+        verdict.cause_concept.chars().take(36).collect::<String>(),
+        verdict.effect_concept.chars().take(36).collect::<String>(),
     );
     let props = json!({
         "name": format!("{} -> {}", verdict.cause_concept, verdict.effect_concept),
         "cause_concept": verdict.cause_concept,
         "effect_concept": verdict.effect_concept,
+        "cause_resource_id": clean_cause_rid,
+        "effect_resource_id": clean_effect_rid,
         "evidence_grade": grade_str,
         "disposition": match disp {
             HypothesisLinkDisposition::Supported => "supported",
@@ -78,23 +101,55 @@ pub fn build_hypothesis_with_link_sql(
     let props_q = pg_quote_literal(&props.to_string());
     let lt_q = pg_quote_literal(link_type);
     let sub_prefix_like = pg_quote_literal(&format!("{}%", sub_id.chars().take(24).collect::<String>()));
-    // Insert CausalHypothesis ONLY when at least one anchor resource exists, and link immediately (0 orphans)
+
+    let mut exact_targets: Vec<String> = Vec::new();
+    if let Some(cr) = clean_cause_rid {
+        exact_targets.push(pg_quote_literal(cr));
+    }
+    if let Some(er) = clean_effect_rid {
+        let eq = pg_quote_literal(er);
+        if !exact_targets.contains(&eq) {
+            exact_targets.push(eq);
+        }
+    }
+
+    let anchors_cte = if !exact_targets.is_empty() {
+        format!(
+            "exact_anchors AS ( \
+                 SELECT id FROM ontology_resource \
+                 WHERE id IN ({}) \
+             ), fallback_anchor AS ( \
+                 SELECT id FROM ontology_resource \
+                 WHERE object_type = 'Resource' AND id LIKE {sub_prefix_like} \
+                 ORDER BY updated_at DESC LIMIT 1 \
+             ), anchors AS ( \
+                 SELECT id FROM exact_anchors \
+                 UNION \
+                 SELECT id FROM fallback_anchor WHERE NOT EXISTS (SELECT 1 FROM exact_anchors) \
+             )",
+            exact_targets.join(", ")
+        )
+    } else {
+        format!(
+            "anchors AS ( \
+                 SELECT id FROM ontology_resource \
+                 WHERE object_type = 'Resource' AND id LIKE {sub_prefix_like} \
+                 ORDER BY updated_at DESC LIMIT 1 \
+             )"
+        )
+    };
+
     let sql = format!(
-        "WITH anchor AS ( \
-             SELECT id FROM ontology_resource \
-             WHERE object_type = 'Resource' AND (id LIKE {sub_prefix_like} OR id IS NOT NULL) \
-             ORDER BY CASE WHEN id LIKE {sub_prefix_like} THEN 0 ELSE 1 END, updated_at DESC \
-             LIMIT 1 \
-         ), up_hyp AS ( \
+        "WITH {anchors_cte}, up_hyp AS ( \
              INSERT INTO ontology_resource (id, object_type, properties, created_at, updated_at) \
              SELECT {hid_q}, 'CausalHypothesis', {props_q}::jsonb, NOW(), NOW() \
-             FROM anchor \
+             FROM (SELECT 1 FROM anchors LIMIT 1) _guard \
              ON CONFLICT (id) DO UPDATE SET properties = EXCLUDED.properties, updated_at = NOW() \
              RETURNING id \
          ) \
          INSERT INTO ontology_link (link_type, from_id, to_id, properties) \
-         SELECT {lt_q}, anchor.id, up_hyp.id, '{{}}'::jsonb \
-         FROM anchor, up_hyp \
+         SELECT {lt_q}, anchors.id, up_hyp.id, '{{}}'::jsonb \
+         FROM anchors, up_hyp \
          ON CONFLICT (from_id, link_type, to_id) DO NOTHING"
     );
     Some((sql, disp))
@@ -107,7 +162,26 @@ pub async fn persist_causal_hypothesis_with_link(
     grade_str: &str,
     now_iso: &str,
 ) -> Option<HypothesisLinkDisposition> {
-    let (sql, disp) = build_hypothesis_with_link_sql(sub_id, verdict, grade_str, now_iso)?;
+    persist_causal_hypothesis_with_resource_links(client, sub_id, verdict, grade_str, now_iso, None, None).await
+}
+
+pub async fn persist_causal_hypothesis_with_resource_links(
+    client: &mut PgWireClient,
+    sub_id: &str,
+    verdict: &TemporalCausalVerdict,
+    grade_str: &str,
+    now_iso: &str,
+    cause_resource_id: Option<&str>,
+    effect_resource_id: Option<&str>,
+) -> Option<HypothesisLinkDisposition> {
+    let (sql, disp) = build_hypothesis_with_resource_links_sql(
+        sub_id,
+        verdict,
+        grade_str,
+        now_iso,
+        cause_resource_id,
+        effect_resource_id,
+    )?;
     if client.simple_query(&sql).await.is_ok() {
         Some(disp)
     } else {
@@ -134,7 +208,21 @@ mod tests {
                 .unwrap();
         assert_eq!(disp_sup, HypothesisLinkDisposition::Supported);
         assert!(sql_sup.contains("evidence_supports_hypothesis"));
-        assert!(sql_sup.contains("WITH anchor AS"));
+        assert!(sql_sup.contains("WITH anchors AS"));
+        assert!(!sql_sup.contains("OR id IS NOT NULL"));
+
+        let (sql_exact, _) = build_hypothesis_with_resource_links_sql(
+            "scope-1",
+            &v,
+            "temporal_granger_supported",
+            "2026-12-09T00:00:00Z",
+            Some("scope-1/vm-a"),
+            Some("scope-1/db-b"),
+        )
+        .unwrap();
+        assert!(sql_exact.contains("exact_anchors"));
+        assert!(sql_exact.contains("scope-1/vm-a"));
+        assert!(sql_exact.contains("scope-1/db-b"));
 
         v.grade = CausalEvidenceGrade::Confounded;
         let (sql_ref, disp_ref) =

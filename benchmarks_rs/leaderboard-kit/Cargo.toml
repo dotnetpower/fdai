@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2021"
 description = "Pure-Rust official agent benchmark leaderboard registry, scaffold generator, and integrity validator."
 
+[lib]
+doctest = false
+
 [lints]
 workspace = true
 

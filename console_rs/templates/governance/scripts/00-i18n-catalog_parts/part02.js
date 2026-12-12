@@ -174,14 +174,17 @@
     [/^자동 관측 · 개선 필요 \(([\d,]+)건\)$/, (_, n) => `Automated · Needs Action (${n})`],
     [/^자동 관측 · 준수 \(([\d,]+)건\)$/, (_, n) => `Automated · Compliant (${n})`],
     [/^구독 미사용 \((.+)\)$/, (_, svc) => `Unused in Subscription (${svc})`],
+    [/^후보 리소스 ([\d,]+)개$/, (_, n) => `${n} Candidate Resources`],
+    [/^런타임 실측 탐지 ([\d,]+)건 · 확인 필요\(인터뷰\) ([\d,]+)건 · 인터뷰 완료 ([\d,]+)건(?: · 구독 미사용 ([\d,]+)건)?$/, (_, rt, iv, ans, oos) => `Runtime Detected ${rt} · Verification Needed ${iv} · Interviewed ${ans}${oos ? ` · Unused in Subscription ${oos}` : ""}`],
     [/^기준 등록 \((.+)\)$/, (_, mode) => `Registered (${tr(mode)})`],
     [/^(.+) 필수 활성화 잠금$/, (_, id) => `${id} mandatory activation lock`],
     [/^(.+) 활성화 토글$/, (_, id) => `Toggle ${id} activation`],
     [/^필수 활성화 \(🔒 (Critical|High) 잠금 · 비활성화 불가\)$/, (_, sev) => `Mandatory Active (🔒 ${sev} Lock · Cannot Disable)`],
     [/^활성화됨 \(ON · (.+?) · 관리자 토글 가능\)$/, (_, mode) => `Enabled (ON · ${tr(mode)} · Admin Toggleable)`],
-    [/^PostgreSQL 원장에 저장되었습니다 \(선택 (\d+)건 · 실행 권한 부여 없음\)\.$/, (_, n) => `Saved to PostgreSQL ledger (${n} selected · no execution authority granted).`],
+    [/^운영 이력에 저장되었습니다 \(선택 (\d+)건 · 실행 권한 부여 없음\)\.$/, (_, n) => `Saved to operational history (${n} selected · no execution authority granted).`],
     [/^스냅샷 신선도 주의 \(마지막 동기화 약 (\d+)분 전\)$/, (_, m) => `Snapshot freshness warning (last synced ~${m}m ago)`],
-    [/^기술 상세 \((\d+)개 항목\)$/, (_, n) => `Technical Details (${n} items)`],
+    [/^식별자 참조 \((\d+)\)$/, (_, n) => `Reference IDs (${n})`],
+    [/^식별자 참조$/, () => "Reference ID"],
     [/^검토 표본 부족 \((\d+)\/(\d+)건\)$/, (_, a, b) => `Insufficient review samples (${a}/${b})`],
     [/^관찰 기간 미달 \(([\d.]+)\/(\d+)일\)$/, (_, a, b) => `Observation window unmet (${a}/${b}d)`],
     [/^관리 구독 \((.+)\)$/, (_, id) => `Managed Subscription (${id})`],
@@ -256,8 +259,8 @@
     [/^2\. 정책·위험 가드 \((.+)\)$/, (_, n) => `2. Policy & Risk Guard (${tr(n)})`],
     [/^4\. 실행 \((.+)\)$/, (_, n) => `4. Execution (${tr(n)})`],
     [/^범위 초안은 최대 (\d+)건까지 추가할 수 있습니다\.$/, (_, n) => `Up to ${n} scope draft entries can be added.`],
-    [/^PostgreSQL 실DB 원장 정합성 확인: 전체 (\d+)개 프레임워크 실측 합계 ([\d,]+)건 \((.+)\)$/, (_, fwCnt, tot, detail) =>
-      `Live PostgreSQL ledger verified: ${tot} controls across ${fwCnt} frameworks (${detail})`],
+    [/^전체 (\d+)개 프레임워크 실측 합계 ([\d,]+)건 \((.+)\)$/, (_, fwCnt, tot, detail) =>
+      `Live baseline verified: ${tot} controls across ${fwCnt} frameworks (${detail})`],
     [/^자동 관측 (\d+) · 반자동 (\d+) · 조직\/수동 (\d+) \| 인터뷰 완료 (\d+) · 미식별\(인터뷰 필요\) (\d+)(?: · 미사용 서비스 (\d+))?$/, (_, a, s, m, iv, req, unused) =>
       `Automated ${a} · Semi-Automated ${s} · Manual ${m} | Interviewed ${iv} · Interview Required ${req}${unused ? ` · Unused Services ${unused}` : ""}`],
 
@@ -371,7 +374,7 @@
     [/^(\d+)개 타입 · (\d+)관계$/, (_, a, b) => `${a} types · ${b} links`],
     [/^(\d+)개 · (\d+)개 개념 도메인$/, (_, a, b) => `${a} · ${b} concept domains`],
     [/^PG 실DB · 관측 ([\d,]+)건 · 스냅샷 ([\d,]+)건$/, (_, a, b) => `Live PG DB · ${a} observations · ${b} snapshots`],
-    [/^PostgreSQL 실DB · 링크 ([\d,—]+)건$/, (_, n) => `Live PostgreSQL · ${n} links`],
+    [/^실시간 원장 · 링크 ([\d,\-]+)건$/, (_, n) => `Live Ledger · ${n} links`],
     [/^← 이전 \((.+)\)$/, (_, nm) => `← Back (${tr(nm)})`],
 
     // ── Round 2 Live E2E 0-leak dynamic patterns ──
@@ -401,8 +404,8 @@
     [/^총 ([0-9,]+)개 연결 리소스 실측$/, (_, n) => `${n} Connected Resources Observed`],
     [/^(.+?)\((.+?)\) 변경 전 7대 안전장치\(([^)]+)\)와 담당자 승인 대기열 검증이 필수입니다\.?$/, (_, nm, rt, sg) =>
       `Before modifying ${nm} (${tr(rt)}), all 7 safeguards (${tr(sg)}) and Approval Queue verification are required.`],
-    [/^(.+) — (\d+)-Hop 파급 리소스\((.+)\)로 '([^']+)' 관계로 연결되어 있습니다\.?$/, (_, nm, h, rt, rel) =>
-      `${nm} — ${h}-Hop impacted resource (${tr(rt)}) connected via '${tr(rel)}'.`],
+    [/^(.+) - (\d+)-Hop 파급 리소스\((.+)\)로 '([^']+)' 관계로 연결되어 있습니다\.?$/, (_, nm, h, rt, rel) =>
+      `${nm} - ${h}-Hop impacted resource (${tr(rt)}) connected via '${tr(rel)}'.`],
     [/^동의율 미측정 \((\d+)\)$/, (_, n) => `Agreement Unmeasured (${n})`],
     [/^미충족 조건\((.+)\)으로 관찰 전용 상태에 안전하게 유지됩니다\.?$/, (_, cond) =>
       `Safely held in observe-only mode due to unmet criteria (${tr(cond)}).`],
@@ -425,10 +428,10 @@
     [/^템플릿 · (.+) 샘플 정의 조회 · 실행·승인·Dry-Run 미검증$/, (_, tpl) => `Template · ${tpl} Sample Definition View · Execution/Approval/Dry-Run Unverified`],
 
     // ── General structural fallbacks (must stay last; guard against no-op recursion) ──
-    [/^(.+?) — (.+?)$/, (full, lhs, rhs) => {
+    [/^(.+?) - (.+?)$/, (full, lhs, rhs) => {
       const l = tr(lhs).trim();
       const r = tr(rhs).trim();
-      const out = `${l} — ${r}`;
+      const out = `${l} - ${r}`;
       return out !== full ? out : full;
     }],
     [/^(.+?)\s*\((.+)\)$/, (full, head, inner) => {

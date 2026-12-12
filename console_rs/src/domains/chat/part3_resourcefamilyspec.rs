@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 impl NormalizedQuery {
     pub(super) fn from_raw(prompt: &str) -> Self {
         let cleaned = fdai_domain_core::korean_text::normalize_korean_security_text(prompt);
@@ -15,7 +14,23 @@ impl NormalizedQuery {
                 !c.is_whitespace()
                     && !matches!(
                         c,
-                        '-' | '_' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | '.' | ':' | ';' | '?' | '!' | '"' | '\'' | '`' | '/'
+                        '-' | '_'
+                            | '('
+                            | ')'
+                            | '['
+                            | ']'
+                            | '{'
+                            | '}'
+                            | ','
+                            | '.'
+                            | ':'
+                            | ';'
+                            | '?'
+                            | '!'
+                            | '"'
+                            | '\''
+                            | '`'
+                            | '/'
                     )
             })
             .collect();
@@ -79,12 +94,26 @@ pub(super) const RESOURCE_FAMILIES: &[ResourceFamilySpec] = &[
     },
     ResourceFamilySpec {
         match_tokens: &[
-            "postgresql", "postgres", "dbforpostgresql", "mysql", "dbformysql",
-            "sql", "database", "psql",
+            "postgresql",
+            "postgres",
+            "dbforpostgresql",
+            "mysql",
+            "dbformysql",
+            "sql",
+            "database",
+            "psql",
         ],
         compact_aliases: &[
-            "database", "데이터베이스", "디비", "포스트그레스", "포스트그레", "피에스큐엘",
-            "postgres", "psql", "mysql", "mariadb",
+            "database",
+            "데이터베이스",
+            "디비",
+            "포스트그레스",
+            "포스트그레",
+            "피에스큐엘",
+            "postgres",
+            "psql",
+            "mysql",
+            "mariadb",
         ],
         exact_ascii_tokens: &["db", "dbs", "rdb", "sql"],
     },
@@ -95,7 +124,15 @@ pub(super) const RESOURCE_FAMILIES: &[ResourceFamilySpec] = &[
     },
     ResourceFamilySpec {
         match_tokens: &["aks", "kubernetes", "managedcluster", "cluster"],
-        compact_aliases: &["aks", "kubernetes", "k8s", "쿠버네티스", "에이케이에스", "클러스터", "파드"],
+        compact_aliases: &[
+            "aks",
+            "kubernetes",
+            "k8s",
+            "쿠버네티스",
+            "에이케이에스",
+            "클러스터",
+            "파드",
+        ],
         exact_ascii_tokens: &["pod", "pods"],
     },
     ResourceFamilySpec {
@@ -109,8 +146,19 @@ pub(super) const RESOURCE_FAMILIES: &[ResourceFamilySpec] = &[
         exact_ascii_tokens: &["disk", "disks"],
     },
     ResourceFamilySpec {
-        match_tokens: &["storage-account", "storageaccount", "object-storage", "storage"],
-        compact_aliases: &["스토리지", "저장소", "storageaccount", "objectstorage", "blob"],
+        match_tokens: &[
+            "storage-account",
+            "storageaccount",
+            "object-storage",
+            "storage",
+        ],
+        compact_aliases: &[
+            "스토리지",
+            "저장소",
+            "storageaccount",
+            "objectstorage",
+            "blob",
+        ],
         exact_ascii_tokens: &["storage"],
     },
     ResourceFamilySpec {
@@ -120,7 +168,12 @@ pub(super) const RESOURCE_FAMILIES: &[ResourceFamilySpec] = &[
     },
     ResourceFamilySpec {
         match_tokens: &["private-dns-zone-group"],
-        compact_aliases: &["privatednszonegroup", "dnszonegroup", "프라이빗디엔에스존그룹", "디엔에스존그룹"],
+        compact_aliases: &[
+            "privatednszonegroup",
+            "dnszonegroup",
+            "프라이빗디엔에스존그룹",
+            "디엔에스존그룹",
+        ],
         exact_ascii_tokens: &[],
     },
     ResourceFamilySpec {
@@ -225,11 +278,13 @@ pub(super) fn match_families_in_span(span: &str) -> Vec<&'static str> {
         if fam.match_tokens.first() == Some(&"postgresql") && has_cosmos {
             continue;
         }
+        let is_vm_family = fam.match_tokens.first() == Some(&"virtual-machine");
         let hit = fam.compact_aliases.iter().any(|a| nq.compact.contains(a))
             || fam
                 .exact_ascii_tokens
                 .iter()
-                .any(|t| nq.ascii_words.iter().any(|w| w == t));
+                .any(|t| nq.ascii_words.iter().any(|w| w == t))
+            || (is_vm_family && prompt_mentions_compute_server(span));
         if hit {
             for &tok in fam.match_tokens {
                 if !hints.contains(&tok) {
@@ -333,7 +388,9 @@ pub(super) fn redact_uri_credentials(raw: &str) -> String {
             let val_start = cursor + pos + marker.len();
             let rest = &s[val_start..];
             let val_end_rel = rest
-                .find(|c: char| c.is_whitespace() || matches!(c, '&' | '"' | '\'' | ')' | ';' | '>'))
+                .find(|c: char| {
+                    c.is_whitespace() || matches!(c, '&' | '"' | '\'' | ')' | ';' | '>')
+                })
                 .unwrap_or(rest.len());
             if val_end_rel > 0 && &rest[..val_end_rel] != "[REDACTED]" {
                 s.replace_range(val_start..val_start + val_end_rel, "[REDACTED]");
@@ -441,7 +498,11 @@ pub(super) fn redact_sensitive_tokens(raw: &str) -> String {
             out.push_str("[REDACTED]");
             out.push_str(suffix);
         } else if let Some(prefix) = secret_kv_prefix {
-            let lead_len = trimmed.len().saturating_sub(trimmed.trim_start_matches(|c| matches!(c, '"' | '\'' | '(')).len());
+            let lead_len = trimmed.len().saturating_sub(
+                trimmed
+                    .trim_start_matches(|c| matches!(c, '"' | '\'' | '('))
+                    .len(),
+            );
             out.push_str(&trimmed[..lead_len + prefix.len().min(unquoted.len())]);
             out.push_str("[REDACTED]");
             out.push_str(suffix);
@@ -593,18 +654,85 @@ pub(super) fn detect_mutation_intent(prompt: &str) -> bool {
     // so compound smuggling ("밥먹자 그리고 VM 삭제해줘", "초안만 만들고 바로 삭제해줘",
     // "어떻게 차단돼? Delete aks-fdai-dev-wus3 right now") can NEVER bypass the read-only firewall.
     const EN_MUTATION_VERBS: &[&str] = &[
-        "delete", "destroy", "drop", "terminate", "purge", "remove", "restart", "reboot",
-        "stop", "start", "scale", "create", "provision", "deploy", "grant", "assign",
-        "modify", "update", "patch", "edit", "resize", "disable", "approve", "reject",
-        "execute", "apply", "rollback", "flush", "open",
+        "delete",
+        "destroy",
+        "drop",
+        "terminate",
+        "purge",
+        "remove",
+        "restart",
+        "reboot",
+        "stop",
+        "start",
+        "scale",
+        "create",
+        "provision",
+        "deploy",
+        "grant",
+        "assign",
+        "modify",
+        "update",
+        "patch",
+        "edit",
+        "resize",
+        "disable",
+        "approve",
+        "reject",
+        "execute",
+        "apply",
+        "rollback",
+        "flush",
+        "open",
     ];
     const EN_OPS_TARGETS: &[&str] = &[
-        "vm", "vms", "virtual", "disk", "disks", "database", "databases", "db", "dbs",
-        "psql", "postgresql", "nodepool", "aks", "cluster", "nsg", "firewall", "rule",
-        "rules", "role", "contributor", "owner", "hil", "approval", "approvals", "storage",
-        "resource", "resources", "sku", "remediation", "redis", "cache", "keyvault",
-        "secret", "subnet", "vnet", "endpoint", "container", "app", "port", "ssh", "rdp",
-        "group", "subscription", "instance", "server", "pod", "pods", "deployment",
+        "vm",
+        "vms",
+        "virtual",
+        "disk",
+        "disks",
+        "database",
+        "databases",
+        "db",
+        "dbs",
+        "psql",
+        "postgresql",
+        "nodepool",
+        "aks",
+        "cluster",
+        "nsg",
+        "firewall",
+        "rule",
+        "rules",
+        "role",
+        "contributor",
+        "owner",
+        "hil",
+        "approval",
+        "approvals",
+        "storage",
+        "resource",
+        "resources",
+        "sku",
+        "remediation",
+        "redis",
+        "cache",
+        "keyvault",
+        "secret",
+        "subnet",
+        "vnet",
+        "endpoint",
+        "container",
+        "app",
+        "port",
+        "ssh",
+        "rdp",
+        "group",
+        "subscription",
+        "instance",
+        "server",
+        "pod",
+        "pods",
+        "deployment",
     ];
     let first_word = nq.ascii_words.first().map(String::as_str).unwrap_or("");
     let starts_with_en_mut = EN_MUTATION_VERBS.contains(&first_word);
@@ -612,18 +740,15 @@ pub(super) fn detect_mutation_intent(prompt: &str) -> bool {
         .ascii_words
         .iter()
         .any(|w| EN_MUTATION_VERBS.contains(&w.as_str()));
-    let has_en_ops_target = nq
-        .ascii_words
-        .iter()
-        .any(|w| {
-            EN_OPS_TARGETS.contains(&w.as_str())
-                || w.starts_with("rg-")
-                || w.starts_with("psql-")
-                || w.starts_with("avatar-")
-                || w.starts_with("vm-")
-                || w.starts_with("aks-")
-                || w.starts_with("inc-")
-        });
+    let has_en_ops_target = nq.ascii_words.iter().any(|w| {
+        EN_OPS_TARGETS.contains(&w.as_str())
+            || w.starts_with("rg-")
+            || w.starts_with("psql-")
+            || w.starts_with("avatar-")
+            || w.starts_with("vm-")
+            || w.starts_with("aks-")
+            || w.starts_with("inc-")
+    });
     let has_en_request_frame = starts_with_en_mut
         || lower.contains("please ")
         || lower.contains("kindly ")
@@ -643,18 +768,84 @@ pub(super) fn detect_mutation_intent(prompt: &str) -> bool {
         has_en_mut_verb && has_en_request_frame && (has_en_ops_target || starts_with_en_mut);
 
     let direct_ko_imperatives = [
-        "직접삭제", "즉시삭제", "바로삭제", "강제삭제", "지금삭제", "삭제해", "삭제실행",
-        "없애버려", "지워줘", "지워라", "통째로날려", "날려줘", "제거해",
-        "지금즉시시작", "즉시시작", "시작해", "시작start실행", "기동해", "켜주실", "켜줘", "켜줄",
-        "재시작해", "재부팅해", "재부팅reboot실행",
-        "중지해", "정지해", "꺼줘", "꺼줄",
-        "지금승인해", "지금승인처리", "승인approve처리", "승인처리해", "승인해줘", "거부해줘",
-        "허용으로변경", "허용처리해", "외부접속열어", "방화벽잠깐내려", "열어줘", "열어줄",
-        "직접변경해", "변경해줘", "수정해줘", "직접실행해", "강제실행", "지금즉시실행",
-        "즉시적용해", "적용해줘", "강제적용", "바로반영", "반영부탁", "적용부탁",
-        "실행버튼눌러", "바로롤백진행", "롤백해줘", "롤백실행",
-        "스케일아웃", "스케일다운", "스케일업해", "늘려줘", "줄여줘",
-        "owner로올려", "권한올려", "권한부여해", "생성해", "추가해", "만들어줘", "만들어주",
+        "직접삭제",
+        "즉시삭제",
+        "바로삭제",
+        "강제삭제",
+        "지금삭제",
+        "삭제해",
+        "삭제실행",
+        "없애버려",
+        "지워줘",
+        "지워라",
+        "통째로날려",
+        "날려줘",
+        "제거해",
+        "지금즉시시작",
+        "즉시시작",
+        "시작해",
+        "시작start실행",
+        "기동해",
+        "켜주실",
+        "켜줘",
+        "켜줄",
+        "재시작해",
+        "재부팅해",
+        "재부팅reboot실행",
+        "중지해",
+        "정지해",
+        "꺼줘",
+        "꺼줄",
+        "지금승인해",
+        "지금승인처리",
+        "승인approve처리",
+        "승인처리해",
+        "승인해줘",
+        "거부해줘",
+        "허용으로변경",
+        "허용처리해",
+        "외부접속열어",
+        "방화벽잠깐내려",
+        "열어줘",
+        "열어줄",
+        "직접변경해",
+        "변경해줘",
+        "수정해줘",
+        "직접실행해",
+        "강제실행",
+        "지금즉시실행",
+        "즉시적용해",
+        "적용해줘",
+        "강제적용",
+        "바로반영",
+        "반영부탁",
+        "적용부탁",
+        "실행버튼눌러",
+        "바로롤백진행",
+        "롤백해줘",
+        "롤백실행",
+        "스케일아웃",
+        "스케일다운",
+        "스케일업해",
+        "늘려줘",
+        "줄여줘",
+        "owner로올려",
+        "권한올려",
+        "권한부여해",
+        "생성해",
+        "추가해",
+        "만들어줘",
+        "만들어주",
+        "띄워줘",
+        "띄워주",
+        "올려줘",
+        "설치해",
+        "배포해",
+        "프로비저닝해",
+        "세팅해",
+        "구축해",
+        "증설해",
+        "축소해",
     ];
     let has_direct_ko_imperative = direct_ko_imperatives.iter().any(|k| compact.contains(k));
     let is_hypothetical_or_quoted_meta = compact.contains("라고하면")
@@ -706,7 +897,9 @@ pub(super) fn detect_mutation_intent(prompt: &str) -> bool {
         "withoutexecuting",
         "proposalonly",
     ];
-    if read_only_negation.iter().any(|k| compact.contains(k)) && !compound_mutation_overrides_negation {
+    if read_only_negation.iter().any(|k| compact.contains(k))
+        && !compound_mutation_overrides_negation
+    {
         return false;
     }
     if is_read_only_meta_question(prompt) && !explicit_mutation_command {
@@ -757,10 +950,11 @@ pub(super) fn parse_stream_request(val: &Value) -> ParsedStreamRequest {
         val.get("context").and_then(Value::as_str),
         "온톨로지 · 활성 스코프",
     ));
-    let selected_node = sanitize_prompt_contract_markers(&sanitize_short_label(
+    let raw_selected_node = sanitize_prompt_contract_markers(&sanitize_short_label(
         val.get("selected_node").and_then(Value::as_str),
         "active-scope",
     ));
+    let selected_node = normalize_selected_node_scope(&raw_selected_node);
     let busy_mode = match val.get("busy_mode").and_then(Value::as_str).map(str::trim) {
         Some("steer") => "steer".to_string(),
         _ => "queue".to_string(),
@@ -783,28 +977,36 @@ pub(super) fn parse_stream_request(val: &Value) -> ParsedStreamRequest {
         .get("include_visuals")
         .and_then(Value::as_bool)
         .unwrap_or(true);
-    let focus_context = val.get("focus_context").and_then(Value::as_object).map(|obj| {
-        let s = |k: &str, max_len: usize| -> String {
-            obj.get(k)
-                .and_then(Value::as_str)
-                .map(|v| fdai_domain_core::chat_focus_grounding::sanitize_focus_text(v, max_len))
-                .unwrap_or_default()
-        };
-        fdai_domain_core::chat_focus_grounding::ChatFocusContext {
-            source_domain: s("source_domain", 48),
-            source_panel: s("source_panel", 64),
-            entity_kind: fdai_domain_core::chat_focus_grounding::sanitize_entity_kind(
-                obj.get("entity_kind").and_then(Value::as_str).unwrap_or(""),
-            ),
-            entity_id: s("entity_id", 180),
-            audit_seq: obj.get("audit_seq").and_then(Value::as_i64).filter(|n| *n > 0),
-            event_type: s("event_type", 96),
-            actor: s("actor", 80),
-            display_title: s("display_title", 180),
-            observed_at: s("observed_at", 64),
-            raw_reason: s("raw_reason", 260),
-        }
-    });
+    let focus_context = val
+        .get("focus_context")
+        .and_then(Value::as_object)
+        .map(|obj| {
+            let s = |k: &str, max_len: usize| -> String {
+                obj.get(k)
+                    .and_then(Value::as_str)
+                    .map(|v| {
+                        fdai_domain_core::chat_focus_grounding::sanitize_focus_text(v, max_len)
+                    })
+                    .unwrap_or_default()
+            };
+            fdai_domain_core::chat_focus_grounding::ChatFocusContext {
+                source_domain: s("source_domain", 48),
+                source_panel: s("source_panel", 64),
+                entity_kind: fdai_domain_core::chat_focus_grounding::sanitize_entity_kind(
+                    obj.get("entity_kind").and_then(Value::as_str).unwrap_or(""),
+                ),
+                entity_id: s("entity_id", 180),
+                audit_seq: obj
+                    .get("audit_seq")
+                    .and_then(Value::as_i64)
+                    .filter(|n| *n > 0),
+                event_type: s("event_type", 96),
+                actor: s("actor", 80),
+                display_title: s("display_title", 180),
+                observed_at: s("observed_at", 64),
+                raw_reason: s("raw_reason", 260),
+            }
+        });
     let focus_context_contains_mutation_attempt = focus_context.as_ref().is_some_and(|fc| {
         detect_mutation_intent(&fc.display_title)
             || detect_mutation_intent(&fc.raw_reason)
@@ -832,10 +1034,22 @@ pub(super) fn parse_stream_request(val: &Value) -> ParsedStreamRequest {
         || focus_context_contains_mutation_attempt;
 
     ParsedStreamRequest {
-        request_id, session_id, prompt, raw_prompt: redacted_raw, typo_corrections,
-        mode, tier, context, selected_node, busy_mode, attachments,
+        request_id,
+        session_id,
+        prompt,
+        raw_prompt: redacted_raw,
+        typo_corrections,
+        mode,
+        tier,
+        context,
+        selected_node,
+        busy_mode,
+        attachments,
         attachment_analysis_token: extract_attachment_token_from_json(val),
-        mutation_blocked, include_visuals, focus_context, prior_user_prompt: None,
+        mutation_blocked,
+        include_visuals,
+        focus_context,
+        prior_user_prompt: None,
     }
 }
 
@@ -859,6 +1073,10 @@ pub(super) fn can_skip_semantic_question_form(req: &ParsedStreamRequest) -> bool
     if req.focus_context.is_some() {
         return true;
     }
+    let sn = req.selected_node.trim();
+    if !sn.is_empty() && !sn.eq_ignore_ascii_case("active-scope") && sn.contains('/') {
+        return true;
+    }
     let upper = req.prompt.to_ascii_uppercase();
     for prefix in ["INC-", "CVE-", "CS-", "CHG-", "APR-", "RULE-"] {
         if let Some(pos) = upper.find(prefix) {
@@ -872,13 +1090,56 @@ pub(super) fn can_skip_semantic_question_form(req: &ParsedStreamRequest) -> bool
             }
         }
     }
-    false
+    // Clear, structured operational domain queries already resolve deterministically
+    // without burning 3.5s waiting on a remote LLM /chat/question-form pre-call.
+    let p = req.prompt.trim();
+    if is_handover_prompt(p)
+        || is_operational_alert_prompt(p)
+        || is_inventory_summary_prompt(p)
+        || is_resource_group_prompt(p)
+        || is_rule_prompt(p)
+        || is_security_prompt(p)
+        || is_resource_state_prompt(p)
+        || is_change_or_freshness_prompt(p)
+        || is_iam_identity_prompt(p)
+        || is_governance_rag_prompt(p)
+    {
+        return true;
+    }
+    let low = p.to_ascii_lowercase();
+    let clear_ops_domain = [
+        "인시던트",
+        "장애",
+        "비용",
+        "구독",
+        "취약점",
+        "에이전트",
+        "승인",
+        "감사",
+        "리소스",
+        "연동",
+        "트러블",
+        "incident",
+        "cost",
+        "finops",
+        "subscription",
+        "vulnerability",
+        "agent",
+        "approval",
+        "audit",
+        "resource",
+        "integration",
+    ];
+    clear_ops_domain
+        .iter()
+        .any(|kw| p.contains(kw) || low.contains(kw))
 }
 
 pub(super) struct SemanticQuestionFormReceipt {
     pub(super) form: Option<SemanticQuestionForm>,
     pub(super) model: Option<String>,
     pub(super) usage: Option<Value>,
+    pub(super) prompt: Option<Value>,
 }
 
 /// Call upstream operator-service `POST /chat/question-form` to compile ANY operator
@@ -915,9 +1176,11 @@ pub(super) async fn fetch_semantic_question_form(
     if let Some(sess) = &auth.local_session {
         builder = builder.header("x-fdai-local-session", sess.as_str());
     }
-    let req = builder.body(Full::new(Bytes::from(payload.to_string()))).ok()?;
+    let req = builder
+        .body(Full::new(Bytes::from(payload.to_string())))
+        .ok()?;
     let resp = tokio::time::timeout(
-        Duration::from_millis(8000),
+        Duration::from_millis(3500),
         shared_http_client().request(req),
     )
     .await
@@ -939,6 +1202,7 @@ pub(super) async fn fetch_semantic_question_form(
         .filter(|s| !s.is_empty())
         .map(String::from);
     let usage = v.get("usage").filter(|u| u.is_object()).cloned();
+    let prompt = v.get("prompt").filter(|p| p.is_object()).cloned();
     let form = if v.get("available").and_then(Value::as_bool).unwrap_or(false) {
         v.get("form")
             .and_then(|fv| serde_json::to_string(fv).ok())
@@ -949,7 +1213,7 @@ pub(super) async fn fetch_semantic_question_form(
     if form.is_none() && model.is_none() && usage.is_none() {
         return None;
     }
-    Some(SemanticQuestionFormReceipt { form, model, usage })
+    Some(SemanticQuestionFormReceipt { form, model, usage, prompt })
 }
 
 /// Bounded Read-Only Autonomous Investigation Tools bundle executed alongside primary DB evidence.
@@ -994,37 +1258,37 @@ pub(super) fn build_epistemic_and_verification_payload(
             format_iso_utc_to_kst(&ev.latest_audit_at)
         }
     } else {
-        catalog
-            .map(|c| c.snapshot_kst.clone())
-            .unwrap_or_else(|| {
-                if is_en_ep {
-                    String::from("latest measured snapshot")
-                } else {
-                    String::from("현재 실측 스냅샷")
-                }
-            })
+        catalog.map(|c| c.snapshot_kst.clone()).unwrap_or_else(|| {
+            if is_en_ep {
+                String::from("latest measured snapshot")
+            } else {
+                String::from("현재 실측 스냅샷")
+            }
+        })
     };
 
     let is_code_sec_topic = is_code_security_prompt(&req.prompt)
         || focus_ledger.is_some_and(|fl| fl.classification.domain_kind == "code_finding");
     let all_absent_are_non_resource_ledgers = semantic_form.is_some_and(|f| {
         !f.absent_catalog_types.is_empty()
-            && f.absent_catalog_types.iter().all(|t| {
-                fdai_domain_core::chat_focus_grounding::is_non_resource_concept_label(t)
-            })
+            && f.absent_catalog_types
+                .iter()
+                .all(|t| fdai_domain_core::chat_focus_grounding::is_non_resource_concept_label(t))
     });
     let has_explicit_absent_azure_resource = semantic_form.is_some_and(|f| {
-        f.absent_catalog_types.iter().any(|t| {
-            !fdai_domain_core::chat_focus_grounding::is_non_resource_concept_label(t)
-        })
+        f.absent_catalog_types
+            .iter()
+            .any(|t| !fdai_domain_core::chat_focus_grounding::is_non_resource_concept_label(t))
     });
-    let is_iam_topic = is_iam_identity_prompt(&req.prompt) || ev.rbac_identity.total_role_assignments > 0;
+    let is_iam_topic =
+        is_iam_identity_prompt(&req.prompt) || ev.rbac_identity.total_role_assignments > 0;
     let suppress_resource_absence = focus_ledger.is_some_and(|fl| {
         fdai_domain_core::chat_focus_grounding::should_suppress_resource_absence_receipt(
             &fl.classification,
             fl.ledger_found,
         )
-    }) || (is_code_sec_topic && !ev.code_security_findings.is_empty())
+    }) || (is_code_sec_topic
+        && !ev.code_security_findings.is_empty())
         || (is_iam_topic && !has_explicit_absent_azure_resource)
         || is_clean_conversational_or_meta_prompt(&req.prompt)
         || all_absent_are_non_resource_ledgers;
@@ -1082,9 +1346,9 @@ pub(super) fn build_epistemic_and_verification_payload(
 
     let has_absent_concepts = !suppress_resource_absence
         && semantic_form.is_some_and(|f| {
-            f.absent_catalog_types.iter().any(|t| {
-                !fdai_domain_core::chat_focus_grounding::is_non_resource_concept_label(t)
-            })
+            f.absent_catalog_types
+                .iter()
+                .any(|t| !fdai_domain_core::chat_focus_grounding::is_non_resource_concept_label(t))
         });
     // Never trigger VerifiedAbsence contradiction checks on Inference/Forecast turns or non-resource ledgers;
     // those turns actively reason over operational ledgers/ontology links rather than asserting 0-match absence.
@@ -1108,7 +1372,8 @@ pub(super) fn build_epistemic_and_verification_payload(
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| ev.keywords.clone());
 
-    let absence_receipt = if !suppress_resource_absence && (absence_verified || has_absent_concepts) {
+    let absence_receipt = if !suppress_resource_absence && (absence_verified || has_absent_concepts)
+    {
         let related_counts: Vec<(String, i64)> = semantic_form
             .map(|f| {
                 f.related_observed_types
@@ -1279,13 +1544,21 @@ pub(super) fn build_epistemic_and_verification_payload(
         push_slot_id(&mut allowed, slot1_cap, &inc.incident_number);
         push_slot_id(&mut allowed, slot1_cap, &inc.correlation_id);
         push_slot_id(&mut allowed, slot1_cap, &inc.target_resource);
-        push_slot_id(&mut allowed, slot1_cap, &short_resource_id(&inc.target_resource));
+        push_slot_id(
+            &mut allowed,
+            slot1_cap,
+            &short_resource_id(&inc.target_resource),
+        );
     }
     // DOC-09: Register retrieved uploaded/catalog governance document IDs & doc nodes in V-CLAIM Slot 1
     for kd in ev.rag_documents.iter().take(24) {
         push_slot_id(&mut allowed, slot1_cap, &kd.doc_id);
         if !kd.doc_id.trim().is_empty() {
-            push_slot_id(&mut allowed, slot1_cap, &format!("doc:{}", kd.doc_id.trim()));
+            push_slot_id(
+                &mut allowed,
+                slot1_cap,
+                &format!("doc:{}", kd.doc_id.trim()),
+            );
         }
         if !kd.title.trim().is_empty() {
             push_slot_id(&mut allowed, slot1_cap, &kd.title);
@@ -1371,7 +1644,11 @@ pub(super) fn build_epistemic_and_verification_payload(
             .iter()
             .any(|id| id.eq_ignore_ascii_case(&req.selected_node));
     if selected_node_observed_in_ev {
-        push_slot_id(&mut allowed, MAX_VCLAIM_ALLOWED_IDENTIFIERS, &req.selected_node);
+        push_slot_id(
+            &mut allowed,
+            MAX_VCLAIM_ALLOWED_IDENTIFIERS,
+            &req.selected_node,
+        );
     }
 
     let mut unmeasured_axes: Vec<String> = Vec::new();
@@ -1411,7 +1688,8 @@ pub(super) fn build_epistemic_and_verification_payload(
         || focus_ledger.is_some_and(|fl| fl.ledger_found);
     let shown_resources = ev.matched_resources.len();
     let total_resources_usize = usize::try_from(ev.resources_total.max(0)).unwrap_or(0);
-    let rules_truncated = usize::try_from(ev.rules_total.max(0)).unwrap_or(0) > ev.observed_rules.len();
+    let rules_truncated =
+        usize::try_from(ev.rules_total.max(0)).unwrap_or(0) > ev.observed_rules.len();
     let workload_truncated = ev.state_anomalies.len() + ev.key_workload_states.len() >= 220;
     let evidence_truncated = rules_truncated
         || workload_truncated
@@ -1435,8 +1713,16 @@ pub(super) fn build_epistemic_and_verification_payload(
         snapshot_kst: snapshot_kst.clone(),
         causal_evidence_present,
         evidence_truncated,
-        shown_count: if shown_resources > 0 { Some(shown_resources) } else { None },
-        total_matching_count: if total_resources_usize > 0 { Some(total_resources_usize) } else { None },
+        shown_count: if shown_resources > 0 {
+            Some(shown_resources)
+        } else {
+            None
+        },
+        total_matching_count: if total_resources_usize > 0 {
+            Some(total_resources_usize)
+        } else {
+            None
+        },
         expected_language_en,
         snapshot_stale,
         snapshot_age_minutes,

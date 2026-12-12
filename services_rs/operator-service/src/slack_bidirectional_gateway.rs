@@ -50,7 +50,7 @@ const SECURITY_ALERT_COOLDOWN_SECS: i64 = 300;
 const MAX_ALERT_COOLDOWN_KEYS: usize = 512;
 const MAX_ALERTS_PER_SYNC_DISPATCH: usize = 8;
 const SLACK_API_TIMEOUT: Duration = Duration::from_secs(10);
-const LOCAL_CHAT_TIMEOUT: Duration = Duration::from_secs(12);
+const LOCAL_CHAT_TIMEOUT: Duration = Duration::from_secs(90);
 
 #[derive(Clone, Debug, Default)]
 pub struct SlackRuntimeConfig {
@@ -60,6 +60,8 @@ pub struct SlackRuntimeConfig {
     pub oauth_client_secret: Option<String>,
     pub default_channel_id: Option<String>,
     pub console_chat_url: String,
+    pub console_public_url: String,
+    pub console_url_is_local: bool,
     pub principal_map: BTreeMap<String, String>,
 }
 
@@ -175,7 +177,13 @@ impl SlackRuntimeConfig {
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| String::from("http://127.0.0.1:5290/api/v4/chat/ask"));
+            .unwrap_or_else(|| String::from("http://127.0.0.1:5290/api/v4/chat/messages"));
+        let public_url_raw = lookup("FDAI_CONSOLE_PUBLIC_URL");
+        let (console_public_url, console_url_is_local) =
+            crate::slack_channel_formatter::resolve_console_public_base_url(
+                public_url_raw.as_deref(),
+                &console_chat_url,
+            );
 
         Self {
             bot_token,
@@ -184,6 +192,8 @@ impl SlackRuntimeConfig {
             oauth_client_secret,
             default_channel_id,
             console_chat_url,
+            console_public_url,
+            console_url_is_local,
             principal_map,
         }
     }
@@ -192,6 +202,8 @@ impl SlackRuntimeConfig {
 #[derive(Default)]
 struct GatewayLedger {
     seen_event_ids: VecDeque<String>,
+    seen_msg_keys: VecDeque<String>,
+    active_threads: VecDeque<String>,
     a1_decisions: VecDeque<Value>,
     recent_chat_turns: VecDeque<Value>,
     /// Maps `dedup_key` -> `(last_dispatched_unix_secs, severity_rank)` where `0 = critical`, `1 = high`.
@@ -201,6 +213,8 @@ struct GatewayLedger {
     security_alerts_delivery_failures: u64,
 }
 
+const MAX_ACTIVE_THREADS: usize = 256;
+
 #[derive(Clone)]
 pub struct SlackBidirectionalState {
     pub config: Arc<SlackRuntimeConfig>,
@@ -208,6 +222,7 @@ pub struct SlackBidirectionalState {
     socket_mode_connected: Arc<AtomicBool>,
     projection_sink:
         Option<Arc<crate::subscription_shield_projection::SubscriptionShieldProjectionState>>,
+    reload_notify: Arc<tokio::sync::Notify>,
 }
 
 impl SlackBidirectionalState {
@@ -223,6 +238,7 @@ impl SlackBidirectionalState {
             ledger: Arc::new(RwLock::new(GatewayLedger::default())),
             socket_mode_connected: Arc::new(AtomicBool::new(false)),
             projection_sink: None,
+            reload_notify: Arc::new(tokio::sync::Notify::new()),
         }
     }
 
@@ -250,6 +266,55 @@ impl SlackBidirectionalState {
         }
         guard.seen_event_ids.push_back(event_id.to_string());
         true
+    }
+
+    /// Deduplicates `app_mention` and `message.channels` events emitted simultaneously for the same Slack message.
+    fn mark_message_seen(&self, channel_id: &str, msg_ts: &str) -> bool {
+        if channel_id.is_empty() || msg_ts.is_empty() {
+            return true;
+        }
+        let key = format!("{channel_id}:{msg_ts}");
+        let Ok(mut guard) = self.ledger.write() else {
+            return true;
+        };
+        if guard.seen_msg_keys.iter().any(|k| k == &key) {
+            return false;
+        }
+        if guard.seen_msg_keys.len() >= MAX_SEEN_EVENT_IDS {
+            guard.seen_msg_keys.pop_front();
+        }
+        guard.seen_msg_keys.push_back(key);
+        true
+    }
+
+    fn mark_thread_active(&self, channel_id: &str, thread_ts: &str) {
+        if channel_id.is_empty() || thread_ts.is_empty() {
+            return;
+        }
+        let key = format!("{channel_id}:{thread_ts}");
+        if let Ok(mut guard) = self.ledger.write() {
+            if guard.active_threads.iter().any(|k| k == &key) {
+                return;
+            }
+            if guard.active_threads.len() >= MAX_ACTIVE_THREADS {
+                guard.active_threads.pop_front();
+            }
+            guard.active_threads.push_back(key);
+        }
+    }
+
+    fn is_thread_active(&self, channel_id: &str, thread_ts: &str) -> bool {
+        if channel_id.is_empty() || thread_ts.is_empty() {
+            return false;
+        }
+        let key = format!("{channel_id}:{thread_ts}");
+        self.ledger
+            .read()
+            .is_ok_and(|g| g.active_threads.iter().any(|k| k == &key))
+    }
+
+    pub fn trigger_reload(&self) {
+        self.reload_notify.notify_waiters();
     }
 
     fn record_a1_decision(&self, record: Value) {
@@ -705,11 +770,16 @@ async fn post_slack_oauth_v2_access(
         .map_err(|_| String::from("slack oauth invalid json"))
 }
 
-async fn query_fdai_console_chat(chat_url: &str, question: &str, channel_id: &str) -> String {
+async fn query_fdai_console_chat(
+    chat_url: &str,
+    question: &str,
+    channel_id: &str,
+    session_id: &str,
+) -> String {
     let trimmed_q = question.trim();
     if trimmed_q.is_empty() || trimmed_q.eq_ignore_ascii_case("help") || trimmed_q == "도움말" {
         return String::from(
-            "FDAI 운영 어시스턴트(A3 채팅 · A1 승인)입니다.\n• `@fdaibot <질문>` 또는 DM으로 리소스·인시던트·비용·보안 상태를 질문하세요.\n• 승인 요청 카드의 버튼은 매핑된 승인자(`FDAI_SLACK_PRINCIPAL_MAP_JSON`)만 처리할 수 있습니다.",
+            "FDAI 운영 어시스턴트(A3 채팅 · A1 승인)입니다.\n• `@봇이름 <질문>` 또는 DM으로 리소스·인시던트·비용·보안 상태를 질문하세요.\n• 봇이 응답한 스레드에서는 멘션 없이 이어서 질문할 수 있습니다.\n• 승인 요청 카드의 버튼은 매핑된 승인자(`FDAI_SLACK_PRINCIPAL_MAP_JSON`)만 처리할 수 있습니다.",
         );
     }
 
@@ -721,6 +791,7 @@ async fn query_fdai_console_chat(chat_url: &str, question: &str, channel_id: &st
     let client = Client::builder(TokioExecutor::new()).build::<_, Full<Bytes>>(http);
     let body = json!({
         "message": trimmed_q,
+        "session_id": session_id,
         "source": "slack_a3_chat",
         "channel_id": channel_id,
         "locale": "ko"
@@ -758,6 +829,22 @@ async fn query_fdai_console_chat(chat_url: &str, question: &str, channel_id: &st
     )
 }
 
+async fn post_slack_reaction(bot_token: &str, method: &str, channel: &str, ts: &str, emoji: &str) {
+    if channel.is_empty() || ts.is_empty() {
+        return;
+    }
+    let _ = post_slack_json(
+        bot_token,
+        method,
+        &json!({
+            "channel": channel,
+            "timestamp": ts,
+            "name": emoji
+        }),
+    )
+    .await;
+}
+
 pub(crate) async fn process_slack_event_payload(
     state: &SlackBidirectionalState,
     payload: &Value,
@@ -793,22 +880,37 @@ pub(crate) async fn process_slack_event_payload(
 
     let ev_kind = ev.get("type").and_then(Value::as_str).unwrap_or("");
     let channel_type = ev.get("channel_type").and_then(Value::as_str).unwrap_or("");
-    let is_chat_trigger = ev_kind == "app_mention" || (ev_kind == "message" && channel_type == "im");
+    let channel_id = ev.get("channel").and_then(Value::as_str).unwrap_or("");
+    let msg_ts = ev.get("ts").and_then(Value::as_str).unwrap_or("");
+    let explicit_thread_ts = ev.get("thread_ts").and_then(Value::as_str).unwrap_or("");
+    let thread_ts = if !explicit_thread_ts.is_empty() {
+        explicit_thread_ts
+    } else {
+        msg_ts
+    };
+    let is_active_thread_followup = ev_kind == "message"
+        && matches!(channel_type, "channel" | "group" | "")
+        && !explicit_thread_ts.is_empty()
+        && ev.get("subtype").is_none()
+        && state.is_thread_active(channel_id, explicit_thread_ts);
+    let is_chat_trigger = ev_kind == "app_mention"
+        || (ev_kind == "message" && channel_type == "im" && ev.get("subtype").is_none())
+        || is_active_thread_followup;
     if !is_chat_trigger {
         return json!({ "ok": true, "ignored_event_kind": ev_kind });
     }
+    if !state.mark_message_seen(channel_id, msg_ts) {
+        return json!({ "ok": true, "duplicate_message": true });
+    }
 
-    let channel_id = ev.get("channel").and_then(Value::as_str).unwrap_or("");
     let user_id = ev.get("user").and_then(Value::as_str).unwrap_or("");
-    let thread_ts = ev
-        .get("thread_ts")
-        .or_else(|| ev.get("ts"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
     let raw_text = ev.get("text").and_then(Value::as_str).unwrap_or("");
     let question = strip_slack_mention(raw_text);
     if channel_id.is_empty() || question.is_empty() {
         return json!({ "ok": true, "ignored_empty": true });
+    }
+    if ev_kind == "app_mention" && !thread_ts.is_empty() {
+        state.mark_thread_active(channel_id, thread_ts);
     }
 
     state.record_chat_turn(json!({
@@ -822,20 +924,90 @@ pub(crate) async fn process_slack_event_payload(
 
     if let Some(bot_tok) = state.config.bot_token.clone() {
         let chat_url = state.config.console_chat_url.clone();
+        let console_base = state.config.console_public_url.clone();
+        let console_is_local = state.config.console_url_is_local;
         let ch = channel_id.to_string();
         let tts = thread_ts.to_string();
+        let user_msg_ts = msg_ts.to_string();
+        let sess_id = if tts.is_empty() {
+            format!("slack-{ch}")
+        } else {
+            format!("slack-{ch}-{tts}")
+        };
         tokio::spawn(async move {
-            let reply = query_fdai_console_chat(&chat_url, &question, &ch).await;
-            let mut post_body = json!({
+            // 1. Immediate acknowledgement (<200ms): add 👀 reaction (if reactions:write granted)
+            //    AND post a lightweight progress reply that will be replaced via chat.update.
+            let mut ack_body = json!({
                 "channel": ch,
-                "text": reply
+                "text": "👀 질문을 확인했습니다. 운영 데이터를 조회하고 답변을 준비 중입니다..."
             });
             if !tts.is_empty() {
-                if let Some(obj) = post_body.as_object_mut() {
+                if let Some(obj) = ack_body.as_object_mut() {
                     obj.insert(String::from("thread_ts"), json!(tts));
                 }
             }
-            let _ = post_slack_json(&bot_tok, "chat.postMessage", &post_body).await;
+            let (_, ack_res) = tokio::join!(
+                post_slack_reaction(&bot_tok, "reactions.add", &ch, &user_msg_ts, "eyes"),
+                post_slack_json(&bot_tok, "chat.postMessage", &ack_body),
+            );
+            let placeholder_ts = ack_res
+                .ok()
+                .filter(|v| v.get("ok").and_then(Value::as_bool) == Some(true))
+                .and_then(|v| v.get("ts").and_then(Value::as_str).map(ToString::to_string));
+
+            // 2. Query FDAI Console chat engine (90s timeout for ontology + LLM synthesis).
+            let raw_reply = query_fdai_console_chat(&chat_url, &question, &ch, &sess_id).await;
+            let reply = crate::slack_channel_formatter::format_slack_reply(
+                &raw_reply,
+                &console_base,
+                console_is_local,
+            );
+            let blocks = crate::slack_channel_formatter::build_slack_route_action_blocks(
+                &reply,
+                &raw_reply,
+                &console_base,
+                console_is_local,
+            );
+
+            // 3. Replace placeholder cleanly via chat.update (fallback to chat.postMessage).
+            let mut updated = false;
+            if let Some(ref p_ts) = placeholder_ts {
+                if let Ok(upd) = post_slack_json(
+                    &bot_tok,
+                    "chat.update",
+                    &json!({
+                        "channel": ch,
+                        "ts": p_ts,
+                        "text": reply,
+                        "blocks": blocks
+                    }),
+                )
+                .await
+                {
+                    if upd.get("ok").and_then(Value::as_bool) == Some(true) {
+                        updated = true;
+                    }
+                }
+            }
+            if !updated {
+                let mut post_body = json!({
+                    "channel": ch,
+                    "text": reply,
+                    "blocks": blocks
+                });
+                if !tts.is_empty() {
+                    if let Some(obj) = post_body.as_object_mut() {
+                        obj.insert(String::from("thread_ts"), json!(tts));
+                    }
+                }
+                let _ = post_slack_json(&bot_tok, "chat.postMessage", &post_body).await;
+            }
+
+            // 4. Swap 👀 -> ✅ on the user's original message (best-effort).
+            let _ = tokio::join!(
+                post_slack_reaction(&bot_tok, "reactions.remove", &ch, &user_msg_ts, "eyes"),
+                post_slack_reaction(&bot_tok, "reactions.add", &ch, &user_msg_ts, "white_check_mark"),
+            );
         });
     }
 
@@ -1097,7 +1269,14 @@ async fn handle_slack_commands(
         .map(String::as_str)
         .unwrap_or("")
         .trim();
-    let reply = query_fdai_console_chat(&state.config.console_chat_url, text, channel_id).await;
+    let sess_id = format!("slack-cmd-{channel_id}");
+    let raw_reply =
+        query_fdai_console_chat(&state.config.console_chat_url, text, channel_id, &sess_id).await;
+    let reply = crate::slack_channel_formatter::format_slack_reply(
+        &raw_reply,
+        &state.config.console_public_url,
+        state.config.console_url_is_local,
+    );
     (
         StatusCode::OK,
         Json(json!({
@@ -1619,6 +1798,19 @@ async fn handle_slack_status(State(state): State<SlackBidirectionalState>) -> Re
     )
 }
 
+async fn handle_slack_reload(State(state): State<SlackBidirectionalState>) -> Response {
+    state.trigger_reload();
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "reloading": true,
+            "secrets_exposed": false
+        })),
+    )
+        .into_response()
+}
+
 pub fn build_slack_bidirectional_routes(state: SlackBidirectionalState) -> Router {
     Router::new()
         .route("/webhooks/slack/events", post(handle_slack_events))
@@ -1636,6 +1828,7 @@ pub fn build_slack_bidirectional_routes(state: SlackBidirectionalState) -> Route
             "/internal/integrations/slack/alerts/dispatch",
             post(handle_internal_alert_dispatch),
         )
+        .route("/runtime/integrations/slack/reload", post(handle_slack_reload))
         .route("/runtime/integrations/slack/status", get(handle_slack_status))
         .layer(DefaultBodyLimit::max(MAX_SLACK_BODY_BYTES))
         .with_state(state)
@@ -1773,7 +1966,24 @@ async fn run_socket_mode_session(state: &SlackBidirectionalState, app_token: &st
     state.socket_mode_connected.store(true, Ordering::Relaxed);
 
     loop {
-        let (opcode, payload) = match read_ws_frame(&mut io).await {
+        let frame_res = tokio::select! {
+            res = read_ws_frame(&mut io) => res,
+            () = state.reload_notify.notified() => {
+                state.socket_mode_connected.store(false, Ordering::Relaxed);
+                return Ok(());
+            }
+            () = tokio::time::sleep(Duration::from_secs(5)) => {
+                let latest = SlackRuntimeConfig::from_env_and_local_files();
+                if latest.app_token.as_deref() != Some(app_token)
+                    || latest.bot_token != state.config.bot_token
+                {
+                    state.socket_mode_connected.store(false, Ordering::Relaxed);
+                    return Ok(());
+                }
+                continue;
+            }
+        };
+        let (opcode, payload) = match frame_res {
             Ok(v) => v,
             Err(e) => {
                 state.socket_mode_connected.store(false, Ordering::Relaxed);
@@ -1819,16 +2029,38 @@ async fn run_socket_mode_session(state: &SlackBidirectionalState, app_token: &st
                                 (state.config.bot_token.clone(), ch.is_empty())
                             {
                                 let chat_url = state.config.console_chat_url.clone();
+                                let console_base = state.config.console_public_url.clone();
+                                let console_is_local = state.config.console_url_is_local;
                                 let ch_owned = ch.to_string();
                                 let q_owned = txt.to_string();
                                 tokio::spawn(async move {
-                                    let reply =
-                                        query_fdai_console_chat(&chat_url, &q_owned, &ch_owned)
-                                            .await;
+                                    let sess_id = format!("slack-cmd-{ch_owned}");
+                                    let raw_reply = query_fdai_console_chat(
+                                        &chat_url,
+                                        &q_owned,
+                                        &ch_owned,
+                                        &sess_id,
+                                    )
+                                    .await;
+                                    let reply = crate::slack_channel_formatter::format_slack_reply(
+                                        &raw_reply,
+                                        &console_base,
+                                        console_is_local,
+                                    );
+                                    let blocks = crate::slack_channel_formatter::build_slack_route_action_blocks(
+                                        &reply,
+                                        &raw_reply,
+                                        &console_base,
+                                        console_is_local,
+                                    );
                                     let _ = post_slack_json(
                                         &bot_tok,
                                         "chat.postMessage",
-                                        &json!({ "channel": ch_owned, "text": reply }),
+                                        &json!({
+                                            "channel": ch_owned,
+                                            "text": reply,
+                                            "blocks": blocks
+                                        }),
                                     )
                                     .await;
                                 });
@@ -1874,6 +2106,7 @@ pub fn spawn_slack_socket_mode_worker(state: SlackBidirectionalState) {
                     ledger: state.ledger.clone(),
                     socket_mode_connected: state.socket_mode_connected.clone(),
                     projection_sink: state.projection_sink.clone(),
+                    reload_notify: state.reload_notify.clone(),
                 }
             } else {
                 state.clone()

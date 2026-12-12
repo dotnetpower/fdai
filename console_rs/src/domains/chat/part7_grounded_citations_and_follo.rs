@@ -3,8 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
-
 pub(super) fn build_grounded_citations_and_followups(
     req: &ParsedStreamRequest,
     ev: &ChatDbEvidence,
@@ -18,9 +16,7 @@ pub(super) fn build_grounded_citations_and_followups(
         .matched_resources
         .iter()
         .find(|r| !r.id.to_ascii_lowercase().contains("/roleassignments/"));
-    let primary_res_id = clean_primary_res
-        .map(|r| r.id.clone())
-        .unwrap_or_default();
+    let primary_res_id = clean_primary_res.map(|r| r.id.clone()).unwrap_or_default();
     let primary_res_ref = clean_primary_res
         .map(|r| short_resource_id(&short_id_label(&r.id)))
         .unwrap_or_else(|| {
@@ -39,17 +35,18 @@ pub(super) fn build_grounded_citations_and_followups(
     // Build strictly intent-relevant citations (never dump unrelated rules, audit logs, random
     // role-assignment GUIDs, or INC-1001 onto dedicated IAM/HIL/cost/rule/audit/VM turns).
     let mut citations: Vec<Value> = Vec::new();
-    let mut push_cite = |label: String, ref_id: String, panel_id: &str, item_id: String, href: String| {
-        let next_id = citations.len() + 1;
-        citations.push(json!({
-            "id": next_id,
-            "label": label,
-            "ref_id": ref_id,
-            "panel_id": panel_id,
-            "item_id": item_id,
-            "href": href
-        }));
-    };
+    let mut push_cite =
+        |label: String, ref_id: String, panel_id: &str, item_id: String, href: String| {
+            let next_id = citations.len() + 1;
+            citations.push(json!({
+                "id": next_id,
+                "label": label,
+                "ref_id": ref_id,
+                "panel_id": panel_id,
+                "item_id": item_id,
+                "href": href
+            }));
+        };
 
     match topic {
         "iam_identity" => {
@@ -70,7 +67,10 @@ pub(super) fn build_grounded_citations_and_followups(
                         rb.service_principal_distinct_count
                     )
                 },
-                format!("pg:ontology_resource:authorization.role-assignment:{}", rb.total_role_assignments),
+                format!(
+                    "pg:ontology_resource:authorization.role-assignment:{}",
+                    rb.total_role_assignments
+                ),
                 "settings-iam",
                 String::new(),
                 String::from("/settings/iam"),
@@ -78,11 +78,20 @@ pub(super) fn build_grounded_citations_and_followups(
             if rb.managed_identity_resources_total > 0 {
                 push_cite(
                     if is_en {
-                        format!("Managed Identity Resources ({})", rb.managed_identity_resources_total)
+                        format!(
+                            "Managed Identity Resources ({})",
+                            rb.managed_identity_resources_total
+                        )
                     } else {
-                        format!("관리 ID 리소스 실측 ({}개)", rb.managed_identity_resources_total)
+                        format!(
+                            "관리 ID 리소스 실측 ({}개)",
+                            rb.managed_identity_resources_total
+                        )
                     },
-                    format!("pg:ontology_resource:managed-identity:{}", rb.managed_identity_resources_total),
+                    format!(
+                        "pg:ontology_resource:managed-identity:{}",
+                        rb.managed_identity_resources_total
+                    ),
                     "ontology",
                     String::new(),
                     String::from("/governance/ontology"),
@@ -92,9 +101,15 @@ pub(super) fn build_grounded_citations_and_followups(
         "hil" => {
             push_cite(
                 if is_en {
-                    format!("HIL Approval Queue ({} pending · 7 safeguards)", ev.hil_pending_total)
+                    format!(
+                        "HIL Approval Queue ({} pending · 7 safeguards)",
+                        ev.hil_pending_total
+                    )
                 } else {
-                    format!("승인 대기열(HIL) 실측 (대기 {}건 · 7대 안전장치)", ev.hil_pending_total)
+                    format!(
+                        "승인 대기열(HIL) 실측 (대기 {}건 · 7대 안전장치)",
+                        ev.hil_pending_total
+                    )
                 },
                 format!("pg:state_kv:hil_park:{}", ev.hil_pending_total),
                 "hil-queue",
@@ -105,9 +120,15 @@ pub(super) fn build_grounded_citations_and_followups(
         "live_monitor" => {
             push_cite(
                 if is_en {
-                    format!("Live Monitor · Observer Sources ({} Azure resources)", ev.azure_resources_total)
+                    format!(
+                        "Live Monitor · Observer Sources ({} Azure resources)",
+                        ev.azure_resources_total
+                    )
                 } else {
-                    format!("실시간 모니터링 · 관측 소스 현황 (Azure 리소스 {}건)", ev.azure_resources_total)
+                    format!(
+                        "실시간 모니터링 · 관측 소스 현황 (Azure 리소스 {}건)",
+                        ev.azure_resources_total
+                    )
                 },
                 format!("pg:observation_campaign:live:{}", ev.azure_resources_total),
                 "live",
@@ -116,11 +137,20 @@ pub(super) fn build_grounded_citations_and_followups(
             );
             push_cite(
                 if is_en {
-                    format!("Incidents & HIL Queue ({} incidents · {} pending approvals)", ev.incidents_total, ev.hil_pending_total)
+                    format!(
+                        "Incidents & HIL Queue ({} incidents · {} pending approvals)",
+                        ev.incidents_total, ev.hil_pending_total
+                    )
                 } else {
-                    format!("인시던트 · 승인 대기열 실측 (인시던트 {}건 · 승인 대기 {}건)", ev.incidents_total, ev.hil_pending_total)
+                    format!(
+                        "인시던트 · 승인 대기열 실측 (인시던트 {}건 · 승인 대기 {}건)",
+                        ev.incidents_total, ev.hil_pending_total
+                    )
                 },
-                format!("pg:ops_live_status:inc{}:hil{}", ev.incidents_total, ev.hil_pending_total),
+                format!(
+                    "pg:ops_live_status:inc{}:hil{}",
+                    ev.incidents_total, ev.hil_pending_total
+                ),
                 "incidents",
                 String::new(),
                 String::from("/operations/incidents"),
@@ -166,9 +196,15 @@ pub(super) fn build_grounded_citations_and_followups(
             );
             push_cite(
                 if is_en {
-                    format!("Ontology Resource Inventory ({} Azure resources · {} entities)", ev.azure_resources_total, ev.resources_total)
+                    format!(
+                        "Ontology Resource Inventory ({} Azure resources · {} entities)",
+                        ev.azure_resources_total, ev.resources_total
+                    )
                 } else {
-                    format!("온톨로지 리소스 실측 (Azure {}건 · 전체 {}건)", ev.azure_resources_total, ev.resources_total)
+                    format!(
+                        "온톨로지 리소스 실측 (Azure {}건 · 전체 {}건)",
+                        ev.azure_resources_total, ev.resources_total
+                    )
                 },
                 format!("pg:ontology_resource:{}", ev.azure_resources_total),
                 "ontology",
@@ -179,9 +215,15 @@ pub(super) fn build_grounded_citations_and_followups(
         "unavailable" => {
             push_cite(
                 if is_en {
-                    format!("Metric Collection Diagnostic (FOCUS collectors {} · unmeasured)", ev.focus_cost_export_count)
+                    format!(
+                        "Metric Collection Diagnostic (FOCUS collectors {} · unmeasured)",
+                        ev.focus_cost_export_count
+                    )
                 } else {
-                    format!("지표 수집 진단 (FOCUS 비용 수집기 {}건 · 미측정)", ev.focus_cost_export_count)
+                    format!(
+                        "지표 수집 진단 (FOCUS 비용 수집기 {}건 · 미측정)",
+                        ev.focus_cost_export_count
+                    )
                 },
                 format!("pg:focus_cost_export:{}", ev.focus_cost_export_count),
                 "cost-governance",
@@ -218,18 +260,30 @@ pub(super) fn build_grounded_citations_and_followups(
             let (trace_label, trace_ref) = if let Some(seq) = latest_audit_seq_opt {
                 (
                     if is_en {
-                        format!("Audit Ledger ({} entries · latest #{} · integrity verified)", ev.audits_total, seq)
+                        format!(
+                            "Audit Ledger ({} entries · latest #{} · integrity verified)",
+                            ev.audits_total, seq
+                        )
                     } else {
-                        format!("운영 이력 기록 ({}건 · 최신 #{} · 무결성 검증됨)", ev.audits_total, seq)
+                        format!(
+                            "운영 이력 기록 ({}건 · 최신 #{} · 무결성 검증됨)",
+                            ev.audits_total, seq
+                        )
                     },
                     format!("audit:#{} · sha256:{}", seq, ev.latest_audit_hash_prefix),
                 )
             } else {
                 (
                     if is_en {
-                        format!("Audit Ledger ({} entries · latest sequence unmeasured)", ev.audits_total)
+                        format!(
+                            "Audit Ledger ({} entries · latest sequence unmeasured)",
+                            ev.audits_total
+                        )
                     } else {
-                        format!("운영 이력 기록 ({}건 · 최신 시퀀스 미측정)", ev.audits_total)
+                        format!(
+                            "운영 이력 기록 ({}건 · 최신 시퀀스 미측정)",
+                            ev.audits_total
+                        )
                     },
                     String::from("audit:unmeasured"),
                 )
@@ -295,14 +349,22 @@ pub(super) fn build_grounded_citations_and_followups(
                         format!(
                             "Code Security Scan ({} · {} · {} findings)",
                             first_cs.repo,
-                            if adv.is_empty() { "advisory" } else { adv.as_str() },
+                            if adv.is_empty() {
+                                "advisory"
+                            } else {
+                                adv.as_str()
+                            },
                             ev.code_security_findings.len()
                         )
                     } else {
                         format!(
                             "코드 보안 스캔 ({} · {} · {}건)",
                             first_cs.repo,
-                            if adv.is_empty() { "취약점" } else { adv.as_str() },
+                            if adv.is_empty() {
+                                "취약점"
+                            } else {
+                                adv.as_str()
+                            },
                             ev.code_security_findings.len()
                         )
                     },
@@ -351,7 +413,10 @@ pub(super) fn build_grounded_citations_and_followups(
                         ev.resource_groups_total, ev.azure_resources_total
                     )
                 },
-                format!("pg:ontology_resource:resource-group:{}", ev.resource_groups_total),
+                format!(
+                    "pg:ontology_resource:resource-group:{}",
+                    ev.resource_groups_total
+                ),
                 "scope",
                 primary_res_id.clone(),
                 String::from("/governance/scope"),
@@ -363,14 +428,15 @@ pub(super) fn build_grounded_citations_and_followups(
                 .iter()
                 .find(|r| !r.id.to_ascii_lowercase().contains("/roleassignments/"))
                 .map(|r| (r.id.clone(), short_resource_id(&short_id_label(&r.name))));
-            let (c_id, c_ref) = clean_primary
-                .unwrap_or_else(|| (String::new(), String::new()));
+            let (c_id, c_ref) = clean_primary.unwrap_or_else(|| (String::new(), String::new()));
             push_cite(
                 if is_en {
                     if c_ref.is_empty() {
                         format!(
                             "Observed Azure Inventory ({} resources · {} failed · {} stopped)",
-                            ev.azure_resources_total, ev.failed_resources_total, ev.stopped_or_deallocated_total
+                            ev.azure_resources_total,
+                            ev.failed_resources_total,
+                            ev.stopped_or_deallocated_total
                         )
                     } else {
                         format!(
@@ -381,7 +447,9 @@ pub(super) fn build_grounded_citations_and_followups(
                 } else if c_ref.is_empty() {
                     format!(
                         "Azure 리소스 상태 실측 (전체 {}건 · 실패 {}건 · 중지 {}건)",
-                        ev.azure_resources_total, ev.failed_resources_total, ev.stopped_or_deallocated_total
+                        ev.azure_resources_total,
+                        ev.failed_resources_total,
+                        ev.stopped_or_deallocated_total
                     )
                 } else {
                     format!(
@@ -401,9 +469,15 @@ pub(super) fn build_grounded_citations_and_followups(
             if topic == "security" {
                 push_cite(
                     if is_en {
-                        format!("Security Rules & Controls ({} rules · {} controls)", ev.rules_total, ev.framework_controls_total)
+                        format!(
+                            "Security Rules & Controls ({} rules · {} controls)",
+                            ev.rules_total, ev.framework_controls_total
+                        )
                     } else {
-                        format!("보안 규칙 · 통제 실측 (규칙 {}개 · 통제 {}개)", ev.rules_total, ev.framework_controls_total)
+                        format!(
+                            "보안 규칙 · 통제 실측 (규칙 {}개 · 통제 {}개)",
+                            ev.rules_total, ev.framework_controls_total
+                        )
                     },
                     format!("pg:ontology_resource:rule:{}", ev.rules_total),
                     "rules",
@@ -425,14 +499,20 @@ pub(super) fn build_grounded_citations_and_followups(
                         ev.resources_updated_24h, ev.transitions_24h
                     )
                 },
-                format!("pg:ontology_resource:freshness:{}", ev.resources_updated_24h),
+                format!(
+                    "pg:ontology_resource:freshness:{}",
+                    ev.resources_updated_24h
+                ),
                 "ontology",
                 String::new(),
                 String::from("/governance/ontology"),
             );
             push_cite(
                 if is_en {
-                    format!("Audit Ledger ({} entries · integrity verified)", ev.audits_total)
+                    format!(
+                        "Audit Ledger ({} entries · integrity verified)",
+                        ev.audits_total
+                    )
                 } else {
                     format!("운영 이력 기록 ({}건 · 무결성 검증됨)", ev.audits_total)
                 },
@@ -448,9 +528,15 @@ pub(super) fn build_grounded_citations_and_followups(
         "sensitive_blocked" | "non_azure_absent" | "sub_absent" | "help" => {
             push_cite(
                 if is_en {
-                    format!("Active Observation Scope ({} Azure resources)", ev.azure_resources_total)
+                    format!(
+                        "Active Observation Scope ({} Azure resources)",
+                        ev.azure_resources_total
+                    )
                 } else {
-                    format!("현재 관측 범위 기준 (Azure 리소스 {}건)", ev.azure_resources_total)
+                    format!(
+                        "현재 관측 범위 기준 (Azure 리소스 {}건)",
+                        ev.azure_resources_total
+                    )
                 },
                 format!("pg:ontology_resource:{}", ev.azure_resources_total),
                 "ontology",
@@ -520,7 +606,10 @@ pub(super) fn build_grounded_citations_and_followups(
                 );
                 push_cite(
                     if is_en {
-                        format!("Audit Ledger ({} entries · integrity verified)", ev.audits_total)
+                        format!(
+                            "Audit Ledger ({} entries · integrity verified)",
+                            ev.audits_total
+                        )
                     } else {
                         format!("운영 이력 기록 ({}건 · 무결성 검증됨)", ev.audits_total)
                     },
@@ -611,7 +700,9 @@ pub(super) fn build_grounded_citations_and_followups(
         .first()
         .map(|r| short_resource_id(&short_id_label(&r.name)))
         .unwrap_or_else(|| human_target_scope(&req.selected_node));
-    let top_inc = relevant_incidents.first().map(|i| i.incident_number.clone());
+    let top_inc = relevant_incidents
+        .first()
+        .map(|i| i.incident_number.clone());
 
     let followups = if is_en {
         match topic {

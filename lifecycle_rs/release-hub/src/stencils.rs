@@ -138,6 +138,12 @@ const PANELS: &[PanelSpec] = &[
     PanelSpec { id: "context-selection-comparisons", path: "/labs/context-selection-comparisons", group: "labs", label: "Context comparison", label_ko: "참조 정보 비교", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F08.3"] },
     PanelSpec { id: "agent-gateway", path: "/labs/agent-gateway", group: "labs", label: "MCP & A2A agent gateway", label_ko: "MCP · A2A 에이전트 연동", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F08.3"] },
     PanelSpec { id: "threat-map", path: "/labs/threat-map", group: "labs", label: "Live threat detection", label_ko: "실시간 해킹 탐지", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F14.1"] },
+    PanelSpec { id: "components-overview", path: "/labs/components-overview", group: "labs", label: "Component catalog", label_ko: "컴포넌트 카탈로그", locked: false, workloads: &[], loops: &[], addons: &[], features: &[] },
+    PanelSpec { id: "components-drawer", path: "/labs/components-drawer", group: "labs", label: "Right sidebar (1:1)", label_ko: "우측 사이드바 (1:1)", locked: false, workloads: &[], loops: &[], addons: &[], features: &[] },
+    PanelSpec { id: "components-actions", path: "/labs/components-actions", group: "labs", label: "Buttons & action previews", label_ko: "버튼 · 액션 예고", locked: false, workloads: &[], loops: &[], addons: &[], features: &[] },
+    PanelSpec { id: "components-data", path: "/labs/components-data", group: "labs", label: "Cards & tables", label_ko: "카드 · 테이블", locked: false, workloads: &[], loops: &[], addons: &[], features: &[] },
+    PanelSpec { id: "components-chat", path: "/labs/components-chat", group: "labs", label: "Chat & code blocks", label_ko: "채팅 · 코드블록", locked: false, workloads: &[], loops: &[], addons: &[], features: &[] },
+    PanelSpec { id: "components-visuals", path: "/labs/components-visuals", group: "labs", label: "Monitoring & visualization", label_ko: "모니터링 · 시각화", locked: false, workloads: &[], loops: &[], addons: &[], features: &[] },
     // 8. Settings (설정 — 10 panels)
     PanelSpec { id: "settings-general", path: "/settings/general", group: "settings", label: "General", label_ko: "일반", locked: true, workloads: &[], loops: &[], addons: &[], features: &["F01.1"] },
     PanelSpec { id: "settings-environment", path: "/settings/environment", group: "settings", label: "Environment & collectors", label_ko: "실행 환경 · 수집기", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F01.1", "F15.1"] },
@@ -392,27 +398,19 @@ fn build_preset(spec: &PresetSpec<'_>) -> Value {
 
 #[must_use]
 pub fn stencil_catalog_payload(state: &ReleaseHubState) -> Value {
-    let lite_panels = &[
-        "agent-activity", "agents", "alert-quality", "audit", "command-deck-chat",
-        "configuration-baselines", "dashboard", "detection-readiness",
-        "incidents", "live", "pantheon", "rules", "settings-general", "settings-integrations",
-        "settings-models", "trace",
-    ];
-    let std_panels = &[
-        "agent-activity", "agents", "alert-quality", "architecture", "audit",
-        "automation-blueprints", "background-tasks", "blast-radius", "capabilities",
-        "command-deck-chat", "configuration-baselines", "control-assurance",
-        "conversation-search", "dashboard", "resources",
-        "detection-readiness", "handover", "hil-queue", "incidents", "live",
-        "operating-outcomes", "ontology", "pantheon", "processes", "promotion-gates",
-        "rca", "reports", "rules", "scheduler-runs",
-        "scope", "settings-diagnostics", "settings-environment", "settings-general",
-        "settings-iam", "settings-integrations", "settings-memory", "settings-models",
-        "settings-provision", "settings-scope",
-        "skills", "trace", "trust-routing", "verticals", "workflow-apps", "workflow-builder",
-    ];
-    let all_panel_ids: Vec<&str> = PANELS.iter().map(|p| p.id).collect();
-    let presets = vec![
+    let lite_panels = fdai_contracts::console_menu_catalog::panel_ids_for_edition(
+        fdai_contracts::console_menu_catalog::EDITION_LITE_ID,
+    )
+    .unwrap_or_default();
+    let std_panels = fdai_contracts::console_menu_catalog::panel_ids_for_edition(
+        fdai_contracts::console_menu_catalog::EDITION_STANDARD_ID,
+    )
+    .unwrap_or_default();
+    let all_panel_ids = fdai_contracts::console_menu_catalog::panel_ids_for_edition(
+        fdai_contracts::console_menu_catalog::EDITION_ENTERPRISE_ID,
+    )
+    .unwrap_or_else(|| PANELS.iter().map(|p| p.id).collect());
+    let mut presets = vec![
         build_preset(&PresetSpec {
             id: "lite-observe-alert",
             title: "Lite: Agent-Driven Observe, Drift & Alert",
@@ -424,7 +422,7 @@ pub fn stencil_catalog_payload(state: &ReleaseHubState) -> Value {
             jobs: LOCKED_JOBS,
             loops: LOCKED_LOOPS,
             addons: LOCKED_ADDONS,
-            panels: lite_panels,
+            panels: &lite_panels,
         }),
         build_preset(&PresetSpec {
             id: "standard-sre",
@@ -437,7 +435,7 @@ pub fn stencil_catalog_payload(state: &ReleaseHubState) -> Value {
             jobs: &["analyzer", "canary", "inventory"],
             loops: &["anomaly-analyzer", "inventory-reconciliation", "notification-dispatch", "remediation-execution", "saga-audit"],
             addons: &["enterprise-identity-governance", "governed-execution", "notifications", "read-only-console"],
-            panels: std_panels,
+            panels: &std_panels,
         }),
         build_preset(&PresetSpec {
             id: "full-enterprise",
@@ -453,6 +451,26 @@ pub fn stencil_catalog_payload(state: &ReleaseHubState) -> Value {
             panels: &all_panel_ids,
         }),
     ];
+    for tpl in fdai_contracts::console_menu_catalog::edition_templates() {
+        let w_refs: Vec<&str> = tpl.workloads.iter().map(String::as_str).collect();
+        let j_refs: Vec<&str> = tpl.jobs.iter().map(String::as_str).collect();
+        let l_refs: Vec<&str> = tpl.loops.iter().map(String::as_str).collect();
+        let a_refs: Vec<&str> = tpl.addons.iter().map(String::as_str).collect();
+        let p_refs: Vec<&str> = tpl.panels.iter().map(String::as_str).collect();
+        presets.push(build_preset(&PresetSpec {
+            id: &tpl.id,
+            title: &tpl.title,
+            title_ko: &tpl.title_ko,
+            desc: &tpl.description,
+            desc_ko: &tpl.description_ko,
+            topo: &tpl.topology_profile,
+            workloads: &w_refs,
+            jobs: &j_refs,
+            loops: &l_refs,
+            addons: &a_refs,
+            panels: &p_refs,
+        }));
+    }
 
     let panels_json: Vec<Value> = PANELS
         .iter()
@@ -983,7 +1001,7 @@ mod tests {
         let st = ReleaseHubState::open_ephemeral();
         let catalog = stencil_catalog_payload(&st);
         let panels = catalog["panels"].as_array().expect("panels array");
-        assert_eq!(panels.len(), 68);
+        assert_eq!(panels.len(), 74);
         let presets = catalog["presets"].as_array().expect("presets array");
         let counts: Vec<(&str, usize)> = presets
             .iter()
@@ -1005,9 +1023,13 @@ mod tests {
         assert_eq!(
             counts,
             vec![
-                ("lite-observe-alert", 16),
-                ("standard-sre", 45),
-                ("full-enterprise", 68),
+                ("lite-observe-alert", 23),
+                ("standard-sre", 48),
+                ("full-enterprise", 74),
+                ("role-sre-agent", 26),
+                ("role-change-management", 18),
+                ("role-security-watch", 16),
+                ("role-finops-cost", 13),
             ]
         );
     }

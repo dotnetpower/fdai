@@ -86,7 +86,11 @@ pub(super) fn compound_iam_and_absent_azure_resource_preserves_absence_proof_rec
     assert!(t0_body.contains("지연된 온톨로지 스냅샷"));
     let len_after_first = t0_body.len();
     append_stale_snapshot_banner_if_needed(&mut t0_body, "2020-01-01T00:00:00Z", "", false);
-    assert_eq!(t0_body.len(), len_after_first, "banner append must be idempotent");
+    assert_eq!(
+        t0_body.len(),
+        len_after_first,
+        "banner append must be idempotent"
+    );
 }
 
 #[tokio::test]
@@ -163,26 +167,49 @@ pub(super) fn document_ontology_projection_purge_prose_embedding_and_vclaim_slot
         &[String::from("scope-abc/resource-group/rg-prod/aks-prod-01")],
         "2026-12-07T04:00:00Z",
     );
-    assert!(stmts.iter().any(|s| s.starts_with("DELETE FROM knowledge_chunk")));
-    assert!(stmts.iter().any(|s| s.starts_with("INSERT INTO ontology_resource") && s.contains("'EvidenceArtifact'")));
-    assert!(stmts.iter().any(|s| s.starts_with("INSERT INTO knowledge_chunk") && s.contains(":v2:causal")));
-    assert!(stmts.iter().any(|s| s.starts_with("INSERT INTO ontology_link")));
-    assert!(stmts.iter().any(|s| s.starts_with("INSERT INTO ontology_topology_bitemporal") && s.contains("doc:udoc-runbook-01::")));
-    assert!(stmts.iter().any(|s| s.starts_with("UPDATE ontology_topology_bitemporal") && s.contains("doc:udoc-runbook-01::%")));
+    assert!(stmts
+        .iter()
+        .any(|s| s.starts_with("DELETE FROM knowledge_chunk")));
+    assert!(stmts.iter().any(
+        |s| s.starts_with("INSERT INTO ontology_resource") && s.contains("'EvidenceArtifact'")
+    ));
+    assert!(stmts
+        .iter()
+        .any(|s| s.starts_with("INSERT INTO knowledge_chunk") && s.contains(":v2:causal")));
+    assert!(stmts
+        .iter()
+        .any(|s| s.starts_with("INSERT INTO ontology_link")));
+    assert!(stmts.iter().any(
+        |s| s.starts_with("INSERT INTO ontology_topology_bitemporal")
+            && s.contains("doc:udoc-runbook-01::")
+    ));
+    assert!(stmts
+        .iter()
+        .any(|s| s.starts_with("UPDATE ontology_topology_bitemporal")
+            && s.contains("doc:udoc-runbook-01::%")));
     for s in &stmts {
-        assert!(validate_document_ontology_dml_sql(s).is_ok(), "SQL must pass DML guard: {s}");
+        assert!(
+            validate_document_ontology_dml_sql(s).is_ok(),
+            "SQL must pass DML guard: {s}"
+        );
     }
     assert!(validate_document_ontology_dml_sql("DROP TABLE ontology_resource").is_err());
 
     // 4) Deactivated / deleted document emits full purge batch (DOC-03, DOC-04, ULTRA-01, ULTRA-02)
     let mut doc_inactive = doc_v2.clone();
     doc_inactive["active"] = json!(false);
-    let purge_from_toggle = build_document_projection_sql_batch(&doc_inactive, &[], "2026-12-07T04:05:00Z");
+    let purge_from_toggle =
+        build_document_projection_sql_batch(&doc_inactive, &[], "2026-12-07T04:05:00Z");
     let purge_direct = build_document_purge_sql_batch("udoc-runbook-01", "2026-12-07T04:05:00Z");
     assert_eq!(purge_from_toggle, purge_direct);
     assert_eq!(purge_direct.len(), 4);
-    assert!(purge_direct.iter().any(|s| s.starts_with("DELETE FROM ontology_resource") && s.contains("'EvidenceArtifact'")));
-    assert!(purge_direct.iter().any(|s| s.starts_with("UPDATE ontology_topology_bitemporal") && s.contains("doc:udoc-runbook-01::%")));
+    assert!(purge_direct.iter().any(
+        |s| s.starts_with("DELETE FROM ontology_resource") && s.contains("'EvidenceArtifact'")
+    ));
+    assert!(purge_direct
+        .iter()
+        .any(|s| s.starts_with("UPDATE ontology_topology_bitemporal")
+            && s.contains("doc:udoc-runbook-01::%")));
 
     // 4b) Fallback chunk generation when chunks array is empty but markdown is non-empty (CRIT-A)
     let doc_md_only = json!({
@@ -199,9 +226,12 @@ pub(super) fn document_ontology_projection_purge_prose_embedding_and_vclaim_slot
             "distillation": { "entities": [], "causal_edges": [] }
         }]
     });
-    let fallback_stmts = build_document_projection_sql_batch(&doc_md_only, &[], "2026-12-07T04:06:00Z");
+    let fallback_stmts =
+        build_document_projection_sql_batch(&doc_md_only, &[], "2026-12-07T04:06:00Z");
     assert!(
-        fallback_stmts.iter().any(|s| s.starts_with("INSERT INTO knowledge_chunk")),
+        fallback_stmts
+            .iter()
+            .any(|s| s.starts_with("INSERT INTO knowledge_chunk")),
         "markdown-only document must still project a fallback knowledge_chunk"
     );
 
@@ -209,15 +239,16 @@ pub(super) fn document_ontology_projection_purge_prose_embedding_and_vclaim_slot
     let req = parse_stream_request(&json!({ "prompt": "AKS 장애 대응 SOP 내용 알려줘" }));
     let mut ev = ChatDbEvidence::default();
     ev.resources_total = 10;
-    ev.rag_documents.push(crate::repos::chat::ChatKnowledgeDocRow {
-        source_table: String::from("knowledge_chunk"),
-        doc_id: String::from("udoc-runbook-01"),
-        title: String::from("AKS 장애 대응 SOP"),
-        section: String::from("개요"),
-        excerpt: String::from("aks-prod-01 장애 시 pg-orders 점검"),
-        updated_at: String::from("2026-12-07T04:00:00Z"),
-        score: 100,
-    });
+    ev.rag_documents
+        .push(crate::repos::chat::ChatKnowledgeDocRow {
+            source_table: String::from("knowledge_chunk"),
+            doc_id: String::from("udoc-runbook-01"),
+            title: String::from("AKS 장애 대응 SOP"),
+            section: String::from("개요"),
+            excerpt: String::from("aks-prod-01 장애 시 pg-orders 점검"),
+            updated_at: String::from("2026-12-07T04:00:00Z"),
+            score: 100,
+        });
     let (_ctx, _v_ctx, v_in, _fc) =
         build_epistemic_and_verification_payload(&req, &ev, None, None, &[], None);
     assert!(v_in
@@ -228,7 +259,9 @@ pub(super) fn document_ontology_projection_purge_prose_embedding_and_vclaim_slot
     // 6) HOLE-R4: doc_id containing `_` escapes SQL LIKE wildcards with `ESCAPE '\'`
     let purge_under = build_document_purge_sql_batch("udoc_prod_01", "2026-12-07T05:00:00Z");
     assert!(
-        purge_under.iter().any(|s| s.contains(r"doc:udoc\_prod\_01::%") && s.contains("ESCAPE '\\'")),
+        purge_under
+            .iter()
+            .any(|s| s.contains(r"doc:udoc\_prod\_01::%") && s.contains("ESCAPE '\\'")),
         "underscore in doc_id must be escaped in LIKE pattern: {:?}",
         purge_under
     );
@@ -245,8 +278,11 @@ pub(super) fn document_ontology_projection_purge_prose_embedding_and_vclaim_slot
             { "version": 1, "content_sha256": "sha_v1", "chunks": [{ "section": "v1", "text": "stale v1 text" }], "distillation": { "entities": [], "causal_edges": [] } }
         ]
     });
-    let stmts_unordered = build_document_projection_sql_batch(&doc_unordered, &[], "2026-12-07T05:01:00Z");
-    assert!(stmts_unordered.iter().any(|s| s.contains("v2 authoritative text")));
+    let stmts_unordered =
+        build_document_projection_sql_batch(&doc_unordered, &[], "2026-12-07T05:01:00Z");
+    assert!(stmts_unordered
+        .iter()
+        .any(|s| s.contains("v2 authoritative text")));
     assert!(!stmts_unordered.iter().any(|s| s.contains("stale v1 text")));
 
     // 8) HOLE-R2 & HOLE-R3: multi-section doc keeps content + causal chunk, vector similarity survives without exact keyword, noisy vector rejected
@@ -293,7 +329,10 @@ pub(super) fn document_ontology_projection_purge_prose_embedding_and_vclaim_slot
         false,
     );
     assert_eq!(
-        ranked.iter().filter(|d| d.doc_id == "udoc-runbook-01").count(),
+        ranked
+            .iter()
+            .filter(|d| d.doc_id == "udoc-runbook-01")
+            .count(),
         2,
         "must preserve both content chunk and distilled causal ontology chunk for the same doc_id"
     );

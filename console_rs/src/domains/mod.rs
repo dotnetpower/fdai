@@ -111,7 +111,19 @@ fn register_clean_panel_routes(mut router: Router<AppState>) -> Router<AppState>
             // Legacy flat aliases redirect with 308 Permanent Redirect (preserving query params)
             // so every panel resolves to exactly one unique canonical domain-scoped URL.
             let flat = format!("/{pid}");
-            if flat != path && !matches!(flat.as_str(), "/overview" | "/operations" | "/agents" | "/governance" | "/evidence" | "/settings" | "/labs" | "/chat") {
+            if flat != path
+                && !matches!(
+                    flat.as_str(),
+                    "/overview"
+                        | "/operations"
+                        | "/agents"
+                        | "/governance"
+                        | "/evidence"
+                        | "/settings"
+                        | "/labs"
+                        | "/chat"
+                )
+            {
                 let target_canonical = path.clone();
                 let redirect_handler = move |OriginalUri(uri): OriginalUri| {
                     let dest = match uri.query() {
@@ -135,10 +147,22 @@ fn register_clean_panel_routes(mut router: Router<AppState>) -> Router<AppState>
         ("/provision", "/settings/provision"),
         ("/operations/onboarding", "/settings/scope"),
         ("/onboarding", "/settings/scope"),
-        ("/operations/conversation-delivery", "/settings/integrations?tab=delivery"),
-        ("/conversation-delivery", "/settings/integrations?tab=delivery"),
-        ("/operations/automation-blueprints", "/governance/automation-blueprints"),
-        ("/operations/scheduled-continuations", "/operations/workflow-apps"),
+        (
+            "/operations/conversation-delivery",
+            "/settings/integrations?tab=delivery",
+        ),
+        (
+            "/conversation-delivery",
+            "/settings/integrations?tab=delivery",
+        ),
+        (
+            "/operations/automation-blueprints",
+            "/governance/automation-blueprints",
+        ),
+        (
+            "/operations/scheduled-continuations",
+            "/operations/workflow-apps",
+        ),
         ("/scheduled-continuations", "/operations/workflow-apps"),
         ("/operations/threat-map", "/labs/threat-map"),
     ];
@@ -146,7 +170,11 @@ fn register_clean_panel_routes(mut router: Router<AppState>) -> Router<AppState>
         let redirect_handler = move |OriginalUri(uri): OriginalUri| {
             let dest = match uri.query() {
                 Some(q) if !q.is_empty() => {
-                    let sep = if target_canonical.contains('?') { '&' } else { '?' };
+                    let sep = if target_canonical.contains('?') {
+                        '&'
+                    } else {
+                        '?'
+                    };
                     format!("{target_canonical}{sep}{q}")
                 }
                 _ => target_canonical.to_string(),

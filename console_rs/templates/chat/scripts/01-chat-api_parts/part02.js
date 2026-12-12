@@ -56,11 +56,34 @@
         drawerBodyEl.appendChild(confirmBtn);
       }
 
-      if (opts.techDetails) {
+      if (Array.isArray(opts.secondaryActions) && opts.secondaryActions.length) {
+        const secWrap = el("div", "cd-insp-focus-actions");
+        opts.secondaryActions.forEach((act, idx) => {
+          if (idx >= 2 || !act || !act.label) return;
+          if (act.href) {
+            const a = el("a", "cs-btn cs-btn-sm", act.label);
+            a.href = safeInternalHref(act.href, "/chat");
+            a.setAttribute("data-action-surface", "navigate");
+            secWrap.appendChild(a);
+          } else if (typeof act.onClick === "function") {
+            const b = el("button", "cs-btn cs-btn-sm", act.label);
+            b.type = "button";
+            b.setAttribute("data-action-surface", "none");
+            b.addEventListener("click", () => {
+              closeDetailDrawer();
+              act.onClick();
+            });
+            secWrap.appendChild(b);
+          }
+        });
+        if (secWrap.childElementCount) drawerBodyEl.appendChild(secWrap);
+      }
+
+      if (opts.evidenceCode) {
         const det = el("details", "drawer-tech-details");
-        det.appendChild(el("summary", "", "기술 상세 보기"));
-        const rawTech = typeof opts.techDetails === "string" ? opts.techDetails : JSON.stringify(opts.techDetails, null, 2);
-        det.appendChild(createChatCodeBlock(rawTech, opts.codeLanguage || (typeof opts.techDetails === "string" ? "" : "json"), "기술 상세"));
+        det.appendChild(el("summary", "", chatT("근거 코드 보기", "View evidence code")));
+        const rawCode = typeof opts.evidenceCode === "string" ? opts.evidenceCode : JSON.stringify(opts.evidenceCode, null, 2);
+        det.appendChild(createChatCodeBlock(rawCode, opts.codeLanguage || (typeof opts.evidenceCode === "string" ? "" : "json"), chatT("근거 요약", "Evidence summary")));
         drawerBodyEl.appendChild(det);
       }
 
@@ -278,26 +301,7 @@
       if (!inspTrajTimelineEl) return;
       const frag = document.createDocumentFragment();
       if (!Array.isArray(steps) || !steps.length) {
-        const preview = [
-          { title: "질문 의도 · 조회 범위 확인", summary: "질문 목적과 대상 리소스 범위를 판별합니다." },
-          { title: "온톨로지 IQL · 원장 조회", summary: "온톨로지 IQL과 인시던트 · 운영 이력에서 자료를 수집합니다." },
-          { title: "운영 규칙 · 안전 경계 대조", summary: "발동된 정책 규칙과 조회 전용 경계를 확인합니다." },
-          { title: "자료 정리 · 답변 생성", summary: "확인된 출처 번호와 함께 답변을 실시간 스트리밍합니다." },
-        ];
-        preview.forEach((step) => {
-          const row = el("div", "cd-traj-step-row is-idle");
-          row.setAttribute("data-ut-title", step.title);
-          row.setAttribute("data-ut-body", step.summary);
-          const head = el("div", "cd-traj-step-head");
-          const label = el("span", "cd-traj-step-label");
-          label.appendChild(el("span", "cd-traj-step-sym", "◌"));
-          label.appendChild(el("span", "", step.title));
-          head.appendChild(label);
-          head.appendChild(el("span", "cd-traj-step-dur", "대기"));
-          row.appendChild(head);
-          frag.appendChild(row);
-        });
-        inspTrajTimelineEl.replaceChildren(frag);
+        inspTrajTimelineEl.replaceChildren();
         return;
       }
 
@@ -455,6 +459,55 @@
           inspCopySessionIdBtnEl.hidden = true;
           inspCopySessionIdBtnEl.setAttribute("data-copy-value", "");
         }
+      }
+    }
+
+    function prefillChatQuestion(questionText) {
+      if (!inputEl || !questionText) return;
+      inputEl.value = String(questionText).trim();
+      autoGrowTextarea();
+      syncSendButtonEmptyState();
+      inputEl.focus();
+    }
+
+    function syncInspectorFocusResource(cites) {
+      const nameEl = document.getElementById("inspFocusResourceName");
+      const kindEl = document.getElementById("inspFocusResourceKind");
+      const ontoLinkEl = document.getElementById("inspFocusOntologyLink");
+      const resLinkEl = document.getElementById("inspFocusResourceLink");
+      if (!nameEl) return;
+
+      const citeArr = Array.isArray(cites) ? cites : Array.isArray(state.lastEvidence?.citations) ? state.lastEvidence.citations : [];
+      const firstCitedItem = citeArr.find((c) => c && c.item_id && String(c.item_id).trim() && String(c.item_id) !== "active-scope");
+      const hasExplicitScope = Boolean(state.selectedNode && state.selectedNode !== "active-scope" && state.selectedNode !== "dashboard");
+      const ctxGrounded = Array.isArray(state.lastContext?.grounded_resources) ? state.lastContext.grounded_resources[0] : null;
+
+      let targetId = "";
+      let targetLabel = chatT("전체 관측 범위", "Full observation scope");
+      let targetKind = chatT("전체 범위", "Full scope");
+
+      if (hasExplicitScope) {
+        targetId = String(state.selectedNode);
+        targetLabel = compactCitationTitle(state.selectedScopeLabel || scopeLabelEl?.textContent || targetId);
+        targetKind = chatT("선택 범위", "Selected scope");
+      } else if (firstCitedItem) {
+        targetId = String(firstCitedItem.item_id);
+        targetLabel = compactCitationTitle(firstCitedItem.title || firstCitedItem.label || targetId);
+        targetKind = classifyCitationBadge(firstCitedItem).text;
+      } else if (isLiveMode() && ctxGrounded && ctxGrounded.id) {
+        targetId = String(ctxGrounded.id);
+        targetLabel = compactCitationTitle(ctxGrounded.short_name || ctxGrounded.name || targetId);
+        targetKind = chatT("최근 관측", "Latest observed");
+      }
+
+      nameEl.textContent = targetLabel;
+      nameEl.setAttribute("data-ut-tip", targetId || targetLabel);
+      if (kindEl) kindEl.textContent = targetKind;
+      if (ontoLinkEl) {
+        ontoLinkEl.href = buildCrossUrl("ontology", targetId, "/governance/ontology");
+      }
+      if (resLinkEl) {
+        resLinkEl.href = targetId ? "/overview/resources?item=" + encodeURIComponent(targetId) : "/overview/resources";
       }
     }
 
@@ -742,22 +795,18 @@
           const modelTxt = usedModels.length ? " · " + usedModels.join(", ") : "";
           if (chatIsEn()) {
             const queryTxt = hasQueryField && sqlCount > 0
-              ? "Verified " + formatChatNum(sqlCount) + " live ledger lookup" + (sqlCount === 1 ? "" : "s") + " (IQL · Ledger)"
-              : "Verified " + formatChatNum(steps.length) + " live check step" + (steps.length === 1 ? "" : "s");
+              ? formatChatNum(sqlCount) + " ledger lookup" + (sqlCount === 1 ? "" : "s")
+              : formatChatNum(steps.length) + " verified step" + (steps.length === 1 ? "" : "s");
             const tokTxt = hasActualTok
-              ? " · " + formatChatNum(sumTot) + " tokens (in " + formatChatNum(sumIn) + " / out " + formatChatNum(sumOut) + ")"
+              ? " · " + formatChatNum(sumTot) + " tok (" + formatChatNum(sumIn) + "/" + formatChatNum(sumOut) + ")"
               : "";
-            summaryEl.textContent = queryTxt + modelTxt + tokTxt + ". Expand the run record bar to inspect IQL queries, models, and actual token usage.";
+            summaryEl.textContent = queryTxt + modelTxt + tokTxt;
           } else {
-            const queryTxt = hasQueryField && sqlCount > 0 ? "실측 원장 조회 " + formatChatNum(sqlCount) + "건 (IQL · 원장)" : "실측 확인 단계 " + formatChatNum(steps.length) + "건";
+            const queryTxt = hasQueryField && sqlCount > 0 ? "실측 원장 조회 " + formatChatNum(sqlCount) + "건" : "실측 단계 " + formatChatNum(steps.length) + "건";
             const tokTxt = hasActualTok
-              ? " · 실측 " + formatChatNum(sumTot) + "토큰(입력 " + formatChatNum(sumIn) + " · 출력 " + formatChatNum(sumOut) + ")"
+              ? " · " + formatChatNum(sumTot) + "토큰(" + formatChatNum(sumIn) + "/" + formatChatNum(sumOut) + ")"
               : "";
-            summaryEl.textContent =
-              queryTxt +
-              modelTxt +
-              tokTxt +
-              "을 확인했습니다. 실행 기록 바를 펼치면 IQL 조회문, 단계별 모델, 실측 토큰을 확인할 수 있습니다.";
+            summaryEl.textContent = queryTxt + modelTxt + tokTxt;
           }
         }
       }
@@ -810,17 +859,25 @@
             btn.addEventListener("click", () => {
               citeListEl.querySelectorAll(".cd-insp-item-btn").forEach((b) => b.classList.toggle("is-highlighted", b === btn));
               syncCitedChipHighlight(citeNum);
+              const cleanRef = sanitizeRawVerificationText(c.ref_id || c.item_id || "");
+              const citeKv = [
+                ["출처 분류", badgeInfo.text],
+                ["이동 화면", href],
+              ];
+              if (cleanRef) citeKv.push(["식별자 참조", compactCitationTitle(cleanRef)]);
               openDetailDrawer({
                 title: citeTitle,
                 meta: badgeInfo.symbol + " " + badgeInfo.text,
-                summary: citeDetail || "실측 운영 원장에서 확인한 참고 자료입니다.",
-                kv: [
-                  ["출처 분류", badgeInfo.text],
-                  ["이동 대상", href],
+                summary: sanitizeRawVerificationText(citeDetail || "실측 운영 원장에서 확인한 출처입니다."),
+                kv: citeKv,
+                secondaryActions: [
+                  {
+                    label: chatT("이 항목으로 질문", "Ask about this item"),
+                    onClick: () => prefillChatQuestion(citeTitle + " 항목의 상세 상태와 연관 리스크를 요약해 줘"),
+                  },
                 ],
-                techDetails: c,
                 actionHref: href,
-                actionLabel: "해당 도메인에서 열기",
+                actionLabel: "해당 화면에서 열기",
               });
             });
             frag.appendChild(btn);
@@ -829,6 +886,7 @@
         citeListEl.replaceChildren(frag);
       }
       syncQuickCrossLinks(cites);
+      syncInspectorFocusResource(cites);
 
       const proposal = evidence?.proposal_draft || evidence?.proposal || null;
       if (inspProposalSlotEl) {

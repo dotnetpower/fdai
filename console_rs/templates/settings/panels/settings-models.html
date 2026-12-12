@@ -21,15 +21,15 @@
                     </div>
                   </div>
                   <div class="cs-stepper sl-tier-stepper" role="list" aria-label="AI 라우팅 3단계 흐름">
-                    <span class="cs-step is-done" role="listitem" data-ut-title="T0 결정론적 규칙·정책" data-ut-body="반복 운영 판단을 AI 호출 없이 규칙·정책 엔진으로 즉시 처리합니다." data-ut-tone="live"><span class="sl-a11y-glyph" aria-hidden="true">✓</span>1. T0 규칙 우선</span>
+                    <span class="cs-step is-done" role="listitem" data-ut-title="T0 규칙 기반 정책" data-ut-body="반복 운영 판단을 AI 호출 없이 규칙·정책 엔진으로 즉시 처리합니다." data-ut-tone="live"><span class="sl-a11y-glyph" aria-hidden="true">✓</span>1. T0 규칙 우선</span>
                     <span class="cs-step-sep" aria-hidden="true">→</span>
                     <span class="cs-step is-done" role="listitem" data-ut-title="T1 경량 분류·요약" data-ut-body="대화 요약·브리핑·경량 분류에 빠른 Azure OpenAI 배포를 사용합니다." data-ut-tone="live"><span class="sl-a11y-glyph" aria-hidden="true">✓</span>2. T1 경량 내레이터</span>
                     <span class="cs-step-sep" aria-hidden="true">→</span>
                     <span class="cs-step is-done" role="listitem" data-ut-title="T2 심층 추론 · 독립 교차 검증" data-ut-body="잔여 모호성만 심층 모델로 추론하고 반드시 다른 공급자 모델이 교차 검증합니다." data-ut-tone="human"><span class="sl-a11y-glyph" aria-hidden="true">◈</span>3. T2 심층 · 교차 검증</span>
                   </div>
                   <div class="settings-row" data-sl-item-id="model-policy:deterministic-first">
-                    <div><strong>결정론적 우선 라우팅 (규칙 우선 · 경량 분류)</strong><div class="wb-item-sub">켜면 규칙으로 풀 수 있는 문제는 AI 호출 없이 즉시 처리하고, 판단이 모호한 사례만 심층 추론(T2)으로 보냅니다.</div></div>
-                    <button type="button" class="cs-switch" role="switch" aria-checked="true" aria-label="결정론적 우선 라우팅" id="slDeterministicFirstSwitch" data-sl-switch data-initial-checked="true"><span class="cs-switch-thumb" aria-hidden="true"></span></button>
+                    <div><strong>규칙 기반 우선 라우팅 (규칙 우선 · 경량 분류)</strong><div class="wb-item-sub">켜면 규칙으로 풀 수 있는 문제는 AI 호출 없이 즉시 처리하고, 판단이 모호한 사례만 심층 추론(T2)으로 보냅니다.</div></div>
+                    <button type="button" class="cs-switch" role="switch" aria-checked="true" aria-label="규칙 기반 우선 라우팅" id="slDeterministicFirstSwitch" data-sl-switch data-initial-checked="true"><span class="cs-switch-thumb" aria-hidden="true"></span></button>
                   </div>
                   <div class="settings-row" data-sl-item-id="model-policy:mixed-model-verifier">
                     <div><strong>심층 추론 독립 교차 검증 강제</strong><div class="wb-item-sub">주 추론 모델과 서로 다른 공급자의 검증 모델이 함께 확인해야 결과를 채택합니다. (해제 불가)</div></div>
@@ -99,14 +99,14 @@
                         <span>합성 확인("OK")으로 최근 8회 지연 측정</span>
                       </div>
                       <div class="toolbar-inline">
-                        <select class="cs-select" id="slT1ProbeInterval" aria-label="T1 속도 측정 주기">
+                        <select class="cs-select" id="slT1ProbeInterval" data-action-risk="write" aria-label="T1 속도 측정 주기">
                           <option value="60">60초</option>
                           <option value="180">3분</option>
                           <option value="300" selected>5분 (기본)</option>
                           <option value="600">10분</option>
                           <option value="1800">30분</option>
                         </select>
-                        <button type="button" class="cs-switch" role="switch" aria-checked="false" aria-label="주기적 T1 속도 측정 활성화" id="slT1ProbeEnabledSwitch"><span class="cs-switch-thumb" aria-hidden="true"></span></button>
+                        <button type="button" class="cs-switch" role="switch" aria-checked="false" data-action-risk="write" data-no-float-open="true" aria-label="주기적 T1 속도 측정 활성화" id="slT1ProbeEnabledSwitch"><span class="cs-switch-thumb" aria-hidden="true"></span></button>
                       </div>
                     </div>
                     <div class="sl-t1-policy-item">
@@ -115,7 +115,7 @@
                         <span>초과 또는 429·5xx 시 승계 · 5분 안정화 복귀</span>
                       </div>
                       <div class="toolbar-inline">
-                        <select class="cs-select" id="slT1MaxLatencySelect" aria-label="T1 자동 전환 응답시간 기준">
+                        <select class="cs-select" id="slT1MaxLatencySelect" data-action-risk="write" aria-label="T1 자동 전환 응답시간 기준">
                           <option value="1500">1.5초 초과</option>
                           <option value="2500" selected>2.5초 초과 (기본)</option>
                           <option value="4000">4.0초 초과</option>
@@ -387,10 +387,10 @@
                     <table class="cs-table" id="slModelsCatalogTable" aria-label="승인된 AI 모델 배포 카탈로그 표">
                       <thead><tr><th scope="col" data-sortable tabindex="0" aria-sort="none">배포 이름</th><th scope="col" data-sortable tabindex="0" aria-sort="none">공급자 · 단계</th><th scope="col" data-sortable tabindex="0" aria-sort="none">처리 등급 · 한도</th><th scope="col" data-sortable="num" tabindex="0" aria-sort="none">응답 / 호출</th><th scope="col" data-sortable tabindex="0" aria-sort="none">담당 역할</th><th scope="col" data-sortable tabindex="0" aria-sort="none">상태</th><th scope="col">적용 · 관리</th></tr></thead>
                       <tbody id="slModelsCatalogBody">
-                        <tr class="sl-selectable" data-sl-item-id="model:gpt-4.1-mini-kr" tabindex="0"><td class="cell-strong">대화 내레이터 · 요약 (gpt-4.1-mini-kr)</td><td class="cell-muted">Azure OpenAI · 경량 (T1)</td><td class="cell-mono">글로벌 표준 · 분당 150K 토큰</td><td class="cell-mono">310 ms</td><td>대화 내레이터 · 요약</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>활성</span></td><td><button type="button" class="cs-btn cs-btn-sm" data-model-bind-t1="gpt-4.1-mini-kr" data-action-risk="write">T1 적용</button></td></tr>
-                        <tr class="sl-selectable" data-sl-item-id="model:gpt-5-reasoning-kr" tabindex="0"><td class="cell-strong">원인 분석 심층 추론 (gpt-5-reasoning-kr)</td><td class="cell-muted">Azure OpenAI · 심층 주 모델</td><td class="cell-mono">글로벌 표준 · 분당 120K 토큰</td><td class="cell-mono">1,240 ms</td><td>근본 원인 분석</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>활성</span></td><td><button type="button" class="cs-btn cs-btn-sm" data-model-bind-t2p="openai:gpt-5-reasoning" data-action-risk="write">T2 주</button></td></tr>
-                        <tr class="sl-selectable" data-sl-item-id="model:claude-sonnet-4.5-verifier" tabindex="0"><td class="cell-strong">독립 교차 검증기 (claude-sonnet-4.5-verifier)</td><td class="cell-muted">Anthropic · 교차 검증</td><td class="cell-mono">예약 처리량 · 20 단위</td><td class="cell-mono">980 ms</td><td>독립 교차 검증</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>활성</span></td><td><button type="button" class="cs-btn cs-btn-sm" data-model-bind-t2s="anthropic:claude-sonnet-4.5" data-action-risk="write">T2 검증</button></td></tr>
-                        <tr class="sl-selectable" data-sl-item-id="model:vision-diagram-extractor" tabindex="0"><td class="cell-strong">아키텍처 이미지 분석 (vision-diagram-extractor)</td><td class="cell-muted">Azure OpenAI · 시각 분석</td><td class="cell-mono">미할당</td><td class="cell-mono">-</td><td>아키텍처 이미지 분석</td><td><span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>미수집</span></td><td><span class="cell-muted">-</span></td></tr>
+                        <tr class="sl-selectable" data-sl-item-id="model:gpt-4.1-mini-kr" tabindex="0"><td class="cell-strong">대화 내레이터 · 요약 (gpt-4.1-mini-kr)</td><td class="cell-muted">Azure OpenAI · 경량 (T1)</td><td class="cell-num">글로벌 표준 · 분당 150K 토큰</td><td class="cell-num">310 ms</td><td>대화 내레이터 · 요약</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>활성</span></td><td><button type="button" class="cs-btn cs-btn-sm" data-model-bind-t1="gpt-4.1-mini-kr" data-action-risk="write">T1 적용</button></td></tr>
+                        <tr class="sl-selectable" data-sl-item-id="model:gpt-5-reasoning-kr" tabindex="0"><td class="cell-strong">원인 분석 심층 추론 (gpt-5-reasoning-kr)</td><td class="cell-muted">Azure OpenAI · 심층 주 모델</td><td class="cell-num">글로벌 표준 · 분당 120K 토큰</td><td class="cell-num">1,240 ms</td><td>근본 원인 분석</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>활성</span></td><td><button type="button" class="cs-btn cs-btn-sm" data-model-bind-t2p="openai:gpt-5-reasoning" data-action-risk="write">T2 주</button></td></tr>
+                        <tr class="sl-selectable" data-sl-item-id="model:claude-sonnet-4.5-verifier" tabindex="0"><td class="cell-strong">독립 교차 검증기 (claude-sonnet-4.5-verifier)</td><td class="cell-muted">Anthropic · 교차 검증</td><td class="cell-num">예약 처리량 · 20 단위</td><td class="cell-num">980 ms</td><td>독립 교차 검증</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>활성</span></td><td><button type="button" class="cs-btn cs-btn-sm" data-model-bind-t2s="anthropic:claude-sonnet-4.5" data-action-risk="write">T2 검증</button></td></tr>
+                        <tr class="sl-selectable" data-sl-item-id="model:vision-diagram-extractor" tabindex="0"><td class="cell-strong">아키텍처 이미지 분석 (vision-diagram-extractor)</td><td class="cell-muted">Azure OpenAI · 시각 분석</td><td class="cell-num">미할당</td><td class="cell-num">-</td><td>아키텍처 이미지 분석</td><td><span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>미수집</span></td><td><span class="cell-muted">-</span></td></tr>
                       </tbody>
                     </table>
                   </div>

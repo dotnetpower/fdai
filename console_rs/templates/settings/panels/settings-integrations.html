@@ -1,9 +1,9 @@
-          <section class="panel-view" data-panel-id="settings-integrations" data-hub-root="settings-integrations" data-panel-title="외부 연동" data-panel-summary="A1 승인(Teams 양방향), A2/A4 알림(Slack·Webhook·Email), URL 마스킹/테스트 발송, 이메일 미리보기 및 알림 전송 이력" hidden>
+          <section class="panel-view" data-panel-id="settings-integrations" data-hub-root="settings-integrations" data-panel-title="외부 연동" data-panel-summary="기본 협업 채널(Teams·Slack 승인·채팅·운영 알림), 추가 알림 전용 채널(외부 웹훅·이메일), URL 마스킹/경계 점검 및 알림 전송 이력" hidden>
               <div class="settings-body sl-body-wide" data-sl-form-panel="settings-integrations" data-sl-form-label="외부 연동 설정" data-sl-autosave="true">
                 <div class="card-head">
                   <div>
-                    <h3 class="card-title">외부 연동 · 전송 및 신뢰 경계 분리</h3>
-                    <p class="card-desc">A1 승인(양방향 콜백)과 A2/A4 알림(단방향 웹훅·이메일)을 분리해 알림 정상을 승인 정상으로 오인하지 않습니다.</p>
+                    <h3 class="card-title">외부 연동 · 협업 채널 및 알림 설정</h3>
+                    <p class="card-desc">Teams 또는 Slack을 기본 협업 채널로 연결하면 승인·채팅·운영 알림을 한 곳에서 처리할 수 있습니다.</p>
                   </div>
                   <div class="toolbar-inline">
                     <div class="seg-group" role="tablist" aria-label="외부 연동 하위 탭" id="slIntSubtabs">
@@ -20,154 +20,342 @@
                   <div class="sl-venue-item"><span>문서 글자 인식 (OCR)</span><strong id="slIntOcrEffective">로컬 문서 추출기</strong></div>
                   <div class="sl-venue-item"><span>기본 전송 계층</span><strong id="slIntPrimaryTransport">확인 중</strong></div>
                 </div>
+                <div class="sl-int-workspace">
+                <div class="sl-int-main-col">
                 <div class="settings-group" data-sl-item-id="integration:a1-teams-approval">
                   <div class="card-head">
-                    <div class="sl-icon-pair"><img class="sl-az-ico" src="/azure-icons/key-vault.svg" alt="" loading="lazy" decoding="async"><div><div class="insp-title">승인 · 채팅 양방향 채널 · Microsoft Teams / Slack (A1 · A3)</div><p class="card-desc">운영 조치 승인 카드 발송·서명 응답 수신(A1)과 대화형 운영 질의(A3)를 담당합니다. Teams와 Slack A1은 상호 배타로 하나만 활성화합니다.</p></div></div>
+                    <div class="sl-icon-pair"><img class="sl-az-ico" src="/azure-icons/key-vault.svg" alt="" loading="lazy" decoding="async"><div class="insp-title">기본 협업 채널 · Teams / Slack</div></div>
                     <div class="toolbar-inline">
-                      <div class="seg-group" role="tablist" aria-label="A1/A3 양방향 승인·채팅 공급자" id="slA1ProviderTabs">
+                      <div class="seg-group" role="tablist" aria-label="기본 협업 채널 공급자" id="slA1ProviderTabs">
                         <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-a1-provider="teams">Microsoft Teams</button>
-                        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-a1-provider="slack">Slack (승인·채팅)</button>
+                        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-a1-provider="slack">Slack</button>
                       </div>
-                      <span class="cs-status-inline tone-live" id="slA1StateBadge" data-ut-title="승인 전용 양방향 경계" data-ut-body="승인 응답 채널은 단방향 알림(웹훅·이메일)과 분리되어 있으며 서명 검증과 신원 매핑을 통과한 응답만 허용합니다." data-ut-tone="live"><span class="cs-dot"></span>양방향 연결 정상</span>
+                      <span class="cs-status-inline tone-live" id="slA1StateBadge" data-ut-title="기본 협업 채널 신뢰 경계" data-ut-body="승인 응답(A1)은 서명 검증과 승인자 신원 매핑을 통과한 요청만 허용하며, 운영 알림(A2·A4)의 정상 상태를 승인 정상으로 오인하지 않습니다." data-ut-tone="live"><span class="cs-dot"></span>양방향 연결 정상</span>
                     </div>
                   </div>
-                  <div class="sl-2col-cards" id="slA1TeamsPane">
-                    <div class="insp-card">
-                      <div class="insp-title">자동화 준비 범위 (FDAI · Teams)</div>
-                      <div class="wb-item-sub">1. Teams 봇 등록 정보 및 통합 로그인 식별자 검증</div>
-                      <div class="wb-item-sub">2. 서명 키(관리 ID) 자동 연결</div>
-                    </div>
-                    <div class="insp-card">
-                      <div class="insp-title">관리자 직접 승인 단계 (비밀값 미수집)</div>
-                      <div class="wb-item-sub">1. Azure 포털 권한 동의 · Teams 관리 센터 앱 허용</div>
-                      <div class="toolbar-inline" style="margin-top:4px">
-                        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slA1PlanBtn" data-action-surface="chat">연동 계획 채팅 질문</button>
-                        <button type="button" class="cs-btn cs-btn-sm" id="slA1TestBtn" data-action-surface="none">승인 연결 확인</button>
-                      </div>
-                    </div>
+                  <p class="card-desc sl-int-lead-desc">하나의 기본 채널에서 승인 요청, @봇·스레드·DM 대화, 운영 경보 알림을 함께 처리합니다. Teams와 Slack 중 하나를 선택해 사용합니다.</p>
+                  <div class="sl-role-boundary-strip" id="slA1RoleBoundaryStrip" aria-label="기본 협업 채널 포함 기능">
+                    <span class="sl-role-pill">승인 · 본인 확인 필수</span>
+                    <span class="sl-role-pill">채팅 · @봇·스레드·DM</span>
+                    <span class="sl-role-pill">운영 경보 · 요약 알림 포함</span>
                   </div>
-                  <div id="slA1SlackPane" style="display:grid;gap:10px" hidden>
-                    <div class="insp-card" id="slA1SlackNextStepCard" style="display:grid;gap:8px" role="region" aria-label="현재 상태 맞춤 다음 단계 안내">
+                  <div id="slA1TeamsPane" style="display:grid;gap:12px">
+                    <!-- Mode A: Clean 1-card summary when Teams is connected -->
+                    <div class="insp-card sl-slack-connected-card" id="slA1TeamsConnectedSummary" role="region" aria-label="Microsoft Teams 연결 요약" hidden>
                       <div class="card-head">
-                        <div>
-                          <div class="insp-title" id="slA1SlackNextStepTitle">현재 Slack 연결 상태를 확인하고 있습니다...</div>
-                          <div class="wb-item-sub" id="slA1SlackDoneLine">로컬 설정 파일과 환경변수를 자동 확인 중입니다.</div>
+                        <div style="display:grid;gap:4px">
+                          <div class="insp-title" id="slA1TeamsSummaryHeadline">Microsoft Teams 연결됨</div>
+                          <div class="wb-item-sub" id="slA1TeamsSummaryMeta">Teams 채널 연동 정보를 불러오는 중...</div>
                         </div>
-                        <span class="cs-status-inline tone-neutral" id="slA1SlackNextStepBadge"><span class="cs-dot"></span>확인 중</span>
+                        <span class="cs-status-inline tone-live" id="slA1TeamsSummaryBadge"><span class="cs-dot"></span>연결됨</span>
                       </div>
-                      <div id="slA1SlackStepList" style="display:grid;gap:4px"></div>
-                      <div class="toolbar-inline" style="margin-top:2px">
-                        <a class="cs-btn cs-btn-sm" id="slA1SlackSocketModeLink" href="https://api.slack.com/apps" target="_blank" rel="noopener noreferrer" data-action-surface="external">Socket Mode 설정 열기</a>
-                        <a class="cs-btn cs-btn-sm cs-btn-accent" id="slA1SlackAppTokenLink" href="https://api.slack.com/apps" target="_blank" rel="noopener noreferrer" data-action-surface="external">App-Level Token 생성·복사 (Basic Information)</a>
-                        <a class="cs-btn cs-btn-sm" id="slA1SlackBotTokenLink" href="https://api.slack.com/apps" target="_blank" rel="noopener noreferrer" data-action-surface="external">Bot Token 복사 (OAuth &amp; Permissions)</a>
-                        <button type="button" class="cs-btn cs-btn-sm fdai-copy-chip" id="slA1SlackEnvCopyBtn" data-action-surface="copy">필요한 설정 복사</button>
-                        <button type="button" class="cs-btn cs-btn-sm" id="slA1SlackTestBtn" data-action-surface="none">경계 점검</button>
+                      <div class="sl-slack-summary-channel-row">
+                        <span class="sl-summary-k">연결 대상</span>
+                        <strong id="slA1TeamsSummaryTarget">확인 중</strong>
+                      </div>
+                      <div class="toolbar-inline sl-slack-banner-actions">
+                        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slA1TeamsSummaryTestBtn" data-action-risk="write">테스트 카드 보내기</button>
+                        <button type="button" class="cs-btn cs-btn-sm" id="slA1TeamsSummaryActivateBtn" data-action-risk="write" hidden>Teams를 기본 채널로 전환</button>
+                        <button type="button" class="cs-btn cs-btn-sm" id="slA1TeamsSummaryManageBtn" data-action-surface="none">연결 설정 변경</button>
                       </div>
                     </div>
-                    <div class="insp-card" id="slA1SlackDirectTokenCard" style="display:grid;gap:10px" role="region" aria-label="Slack 토큰 직접 붙여넣기 및 즉시 적용">
-                      <div class="card-head">
-                        <div>
-                          <div class="insp-title">토큰 직접 붙여넣기 · 즉시 적용 (환경변수 파일 편집 불필요)</div>
-                          <p class="card-desc">이미 <code>connections:write</code> 스코프의 App-Level Token(<code>xapp-...</code>)이 생성되어 있다면 새로 만들지 말고, Basic Information의 App-Level Tokens 목록에서 해당 토큰 이름을 클릭해 <code>xapp-...</code> 값만 복사해 아래 입력란에 붙여넣으세요.</p>
-                        </div>
-                        <span class="cs-status-inline tone-live" id="slA1SlackDirectTokenBadge"><span class="cs-dot"></span>저장 즉시 화면에서 삭제</span>
+
+                    <!-- Mode B: Guided 3-step Teams setup wizard -->
+                    <div id="slA1TeamsWizardWrap" style="display:grid;gap:12px">
+                      <div class="sl-wizard-stepper" id="slTeamsWizardStepper" role="tablist" aria-label="Microsoft Teams 3단계 연결 마법사">
+                        <button type="button" role="tab" class="sl-wizard-step is-active" aria-selected="true" data-teams-step="1" id="slTeamsStepTab1"><span class="sl-step-num">1</span><span>연결 방식 선택</span></button>
+                        <button type="button" role="tab" class="sl-wizard-step" aria-selected="false" data-teams-step="2" id="slTeamsStepTab2"><span class="sl-step-num">2</span><span>URL · 채널 연결</span></button>
+                        <button type="button" role="tab" class="sl-wizard-step" aria-selected="false" data-teams-step="3" id="slTeamsStepTab3"><span class="sl-step-num">3</span><span>테스트 · 활성화</span></button>
                       </div>
-                      <div class="sl-slack-applied-bar" id="slA1SlackAppliedBar" role="status" aria-live="polite" hidden>
-                        <div class="sl-slack-applied-copy">
-                          <span class="cs-status-inline tone-live"><span class="cs-dot"></span>적용 완료</span>
-                          <span id="slA1SlackAppliedSummary">실시간 수신 토큰 적용됨 · 로컬 보안 파일(0600) 저장 완료 · 5초 내 자동 연결</span>
-                        </div>
-                        <button type="button" class="cs-btn cs-btn-sm" id="slA1SlackRotateToggleBtn" data-action-surface="none" aria-expanded="false" aria-controls="slA1SlackTokenFormBody">토큰 교체</button>
-                      </div>
-                      <div id="slA1SlackTokenFormBody" style="display:grid;gap:10px">
-                        <div class="toolbar-inline sl-slack-token-row">
-                          <label class="sl-field-stack" for="slA1SlackAppTokenInput" style="flex:1 1 300px;min-width:0">
-                            <span>실시간 수신 토큰 (xapp-... · App-Level Token)</span>
-                            <input type="password" class="cs-input" id="slA1SlackAppTokenInput" maxlength="256" autocomplete="off" spellcheck="false" placeholder="xapp-1-... (이미 connections:write 토큰이 있으면 복사 후 바로 붙여넣기)" aria-label="Slack 실시간 수신 토큰 xapp" aria-describedby="slA1SlackAppTokenLiveHint">
+
+                      <!-- Step 1: Choose mode -->
+                      <div class="insp-card" id="slTeamsStep1Panel" data-teams-step-panel="1" style="display:grid;gap:10px">
+                        <div class="insp-title">1단계 · Teams 연결 방식 선택</div>
+                        <div class="sl-radio-grid">
+                          <label class="sl-radio-card is-selected">
+                            <input type="radio" name="slTeamsModeRadio" value="workflows_webhook" checked>
+                            <div>
+                              <strong>빠른 연결 · Workflows 웹훅 (권장 · 30초)</strong>
+                              <div class="wb-item-sub">로컬 PC와 Azure 모두 즉시 사용 가능 · URL 1줄만 붙여넣으면 Adaptive Card 알림과 콘솔 링크를 보냅니다.</div>
+                            </div>
                           </label>
-                          <div class="toolbar-inline sl-slack-token-actions">
-                            <button type="button" class="cs-btn cs-btn-sm" id="slA1SlackAppTokenVisBtn" data-action-surface="none" aria-pressed="false" aria-label="실시간 수신 토큰 표시 또는 숨김 전환">표시</button>
-                            <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slA1SlackDirectSaveBtn" data-action-risk="write">토큰 저장 · 즉시 적용</button>
-                          </div>
+                          <label class="sl-radio-card">
+                            <input type="radio" name="slTeamsModeRadio" value="azure_bot">
+                            <div>
+                              <strong>양방향 승인 · 채팅 봇 (Azure HTTPS 배포용)</strong>
+                              <div class="wb-item-sub">Azure Bot + Entra ID 기반 · Teams 안에서 직접 승인 버튼을 클릭하고 대화할 수 있습니다.</div>
+                            </div>
+                          </label>
                         </div>
-                        <div class="wb-item-sub" id="slA1SlackAppTokenLiveHint" role="status" aria-live="polite" hidden></div>
-                        <details class="cs-disclosure" id="slA1SlackExtraTokensBox">
-                          <summary><span>Bot Token (xoxb-...) · Signing Secret도 화면에서 직접 붙여넣기 (선택)</span><span class="disc-meta">환경변수 파일 열기 불가 시</span></summary>
-                          <div class="disc-body" style="display:grid;gap:8px">
-                            <div class="wb-item-sub">환경변수 파일을 직접 열 수 없는 경우 Bot Token이나 Signing Secret도 함께 붙여넣어 로컬 보안 파일(.fdai/local-channel-edge.env, 권한 0600)에 바로 반영할 수 있습니다. <code>KEY="값"</code> 전체 줄을 붙여넣어도 값만 안전하게 추출합니다.</div>
-                            <div class="sl-iam-form-grid">
-                              <label class="sl-field-stack" for="slA1SlackBotTokenInput">
-                                <span>Slack 봇 연결 토큰 (xoxb-... · 선택)</span>
-                                <input type="password" class="cs-input" id="slA1SlackBotTokenInput" maxlength="256" autocomplete="off" spellcheck="false" placeholder="xoxb-..." aria-label="Slack Bot Token xoxb">
+                        <div class="toolbar-inline">
+                          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slTeamsStep1NextBtn" data-action-surface="none">선택 완료 · 2단계로 →</button>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slA1TeamsWizardCollapseBtn" data-action-surface="none" hidden>요약 보기로 돌아가기</button>
+                        </div>
+                      </div>
+
+                      <!-- Step 2: Paste Webhook URL / Channel Link -->
+                      <div class="insp-card" id="slTeamsStep2Panel" data-teams-step-panel="2" style="display:grid;gap:10px" hidden>
+                        <div class="insp-title">2단계 · Teams 채널 연결 정보 붙여넣기</div>
+                        <div id="slTeamsWorkflowsGuide" style="display:grid;gap:8px">
+                          <ol class="sl-step-checklist">
+                            <li>Teams에서 알림을 받을 채널 옆 <strong>··· (더보기) → Workflows</strong>를 클릭하세요.</li>
+                            <li><strong>"Webhook 요청을 받으면 채널에 게시 (Post to a channel when a webhook request is received)"</strong>를 선택해 생성된 URL을 복사하세요.</li>
+                            <li>복사한 URL을 아래에 붙여넣고 <strong>[저장 · 연결]</strong>을 누르면 끝납니다.</li>
+                          </ol>
+                          <label class="sl-field-stack" for="slA1TeamsWebhookInput">
+                            <span>Teams Workflows 웹훅 URL (저장 즉시 화면에서 삭제 · 시크릿 미노출)</span>
+                            <input type="password" class="cs-input" id="slA1TeamsWebhookInput" maxlength="1024" autocomplete="off" spellcheck="false" placeholder="https://prod-xx.koreacentral.logic.azure.com/workflows/..." aria-label="Teams Workflows 웹훅 URL">
+                          </label>
+                        </div>
+                        <div class="sl-field-stack" style="gap:6px">
+                          <label for="slA1TeamsChannelLinkInput"><span>Teams 채널 링크 붙여넣기 (채널명 · 팀 ID · 테넌트 ID 자동 인식)</span></label>
+                          <div class="wb-item-sub"><strong>어디서 복사하나요?</strong> Microsoft Teams → 팀 채널 이름 옆 <strong>[···]</strong> 클릭 → <strong>[채널 링크 가져오기]</strong> → <strong>[복사]</strong> 후 아래에 붙여넣으세요.</div>
+                          <input type="url" class="cs-input" id="slA1TeamsChannelLinkInput" maxlength="512" autocomplete="off" spellcheck="false" placeholder="https://teams.microsoft.com/l/channel/19%3A.../General?groupId=...&tenantId=..." aria-label="Teams 채널 링크">
+                        </div>
+                        <div class="wb-item-sub" id="slA1TeamsParsedPreview" role="status" aria-live="polite" hidden></div>
+                        <div id="slTeamsBotExtraFields" style="display:grid;gap:10px" hidden>
+                          <div class="insp-card" style="display:grid;gap:8px">
+                            <div class="insp-title">Azure Bot · Entra 앱 자동 생성 (F0 무료 티어)</div>
+                            <div class="wb-item-sub">포털에서 직접 만들 필요 없이, 로그인된 Azure 계정으로 Entra 앱 등록 + Azure Bot + Teams 채널을 자동으로 생성하고 아래 Manifest에 ID를 바로 채웁니다.</div>
+                            <div class="toolbar-inline">
+                              <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slA1TeamsBotPlanBtn" data-action-surface="none">1. 생성 계획 미리보기</button>
+                              <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slA1TeamsBotApplyBtn" data-action-risk="write" hidden>2. 확인 및 자동 생성 실행</button>
+                              <button type="button" class="cs-btn cs-btn-sm fdai-copy-chip" id="slA1TeamsCopyManifestBtn" data-action-surface="copy">Teams 앱 Manifest JSON 복사</button>
+                            </div>
+                            <div class="wb-item-sub" id="slA1TeamsBotPlanPreview" role="status" aria-live="polite" hidden></div>
+                          </div>
+                          <details class="cs-disclosure" id="slA1TeamsManualAppIdBox">
+                            <summary><span>이미 만든 Azure Bot Application ID가 있다면 직접 입력</span><span class="disc-meta">수동 입력 · 포털</span></summary>
+                            <div class="disc-body" style="display:grid;gap:8px;padding-top:8px">
+                              <label class="sl-field-stack" for="slA1TeamsAppIdInput">
+                                <span>Azure Bot Application (Client) ID (UUID)</span>
+                                <input type="text" class="cs-input" id="slA1TeamsAppIdInput" maxlength="36" autocomplete="off" spellcheck="false" placeholder="예: 11111111-2222-3333-4444-555555555555" aria-label="Teams Application ID">
                               </label>
+                              <div class="toolbar-inline">
+                                <a class="cs-btn cs-btn-sm" id="slA1TeamsAzureBotLink" href="https://portal.azure.com/#create/Microsoft.AzureBot" target="_blank" rel="noopener noreferrer" data-action-surface="external">Azure Bot 포털 열기</a>
+                                <a class="cs-btn cs-btn-sm" id="slA1TeamsDevPortalLink" href="https://dev.teams.microsoft.com/apps" target="_blank" rel="noopener noreferrer" data-action-surface="external">Teams 앱 포털 열기</a>
+                              </div>
+                            </div>
+                          </details>
+                        </div>
+                        <div class="toolbar-inline">
+                          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slA1TeamsSaveConfigBtn" data-action-risk="write">저장 · 연결</button>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slTeamsStep2NextBtn" data-action-surface="none">3단계: 테스트로 →</button>
+                        </div>
+                        <div class="wb-item-sub" id="slA1TeamsConfigFeedback" role="status" aria-live="polite"></div>
+                      </div>
+
+                      <!-- Step 3: Test & Activate -->
+                      <div class="insp-card" id="slTeamsStep3Panel" data-teams-step-panel="3" style="display:grid;gap:10px" hidden>
+                        <div class="insp-title">3단계 · 테스트 카드 발송 및 기본 채널 활성화</div>
+                        <div class="wb-item-sub" id="slTeamsStep3Desc">아래 <strong>[테스트 카드 보내기]</strong>를 눌러 연결된 Teams 채널에 Adaptive Card가 도착하는지 확인하세요.</div>
+                        <div class="toolbar-inline">
+                          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slA1TeamsSendTestBtn" data-action-risk="write">테스트 카드 보내기</button>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slA1TeamsActivateBtn" data-action-risk="write">Teams를 기본 협업 채널로 활성화</button>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slA1TestBtn" data-action-surface="none">연결 경계 점검</button>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slA1PlanBtn" data-action-surface="chat">연동 계획 채팅 질문</button>
+                        </div>
+                        <div class="wb-item-sub" id="slA1TeamsTestFeedback" role="status" aria-live="polite"></div>
+                      </div>
+                    </div>
+                  </div>
+                  <div id="slA1SlackPane" style="display:grid;gap:12px" hidden>
+                    <!-- Mode A: Clean 1-card summary when Slack is connected & healthy -->
+                    <div class="insp-card sl-slack-connected-card" id="slA1SlackConnectedSummary" role="region" aria-label="Slack 연결 요약" hidden>
+                      <div class="card-head">
+                        <div style="display:grid;gap:4px">
+                          <div class="insp-title" id="slA1SlackSummaryHeadline">Slack 실시간 연결 완료</div>
+                          <div class="wb-item-sub" id="slA1SlackSummaryMeta">워크스페이스와 대상 채널 정보를 불러오는 중...</div>
+                        </div>
+                        <span class="cs-status-inline tone-live"><span class="cs-dot"></span>실시간 연결됨</span>
+                      </div>
+                      <div class="sl-slack-summary-channel-row">
+                        <span class="sl-summary-k">연결 채널</span>
+                        <strong id="slA1SlackSummaryChannelLink">확인 중</strong>
+                      </div>
+                      <div class="toolbar-inline sl-slack-banner-actions">
+                        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slA1SlackSummaryTestSendBtn" data-action-risk="write">테스트 메시지 보내기</button>
+                        <button type="button" class="cs-btn cs-btn-sm" id="slA1SlackSummaryChangeChBtn" data-action-surface="none">채널 변경</button>
+                        <button type="button" class="cs-btn cs-btn-sm" id="slA1SlackSummaryManageBtn" data-action-surface="none">연결 설정 · 토큰 교체</button>
+                      </div>
+                    </div>
+
+                    <!-- Mode B: Guided 3-step setup wizard (shown when disconnected, needs fix, or user clicks manage) -->
+                    <div id="slA1SlackWizardWrap" style="display:grid;gap:12px">
+                      <div class="insp-card" id="slA1SlackNextStepCard" data-sl-banner-tone="neutral" style="display:grid;gap:8px" role="region" aria-label="현재 상태 맞춤 다음 단계 안내">
+                        <div class="card-head">
+                          <div>
+                            <div class="insp-title" id="slA1SlackNextStepTitle">현재 Slack 연결 상태를 확인하고 있습니다...</div>
+                            <div class="wb-item-sub" id="slA1SlackDoneLine">로컬 설정 파일과 환경변수를 자동 확인 중입니다.</div>
+                          </div>
+                          <span class="cs-status-inline tone-neutral" id="slA1SlackNextStepBadge"><span class="cs-dot"></span>확인 중</span>
+                        </div>
+                        <div id="slA1SlackStepList" style="display:grid;gap:4px"></div>
+                        <div class="toolbar-inline sl-slack-banner-actions" style="margin-top:2px">
+                          <a class="cs-btn cs-btn-sm cs-btn-accent" id="slA1SlackQuickCreateBtn" href="https://api.slack.com/apps?new_app=1" target="_blank" rel="noopener noreferrer" data-action-surface="external" hidden>1. Slack 앱 만들기 열기</a>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slA1SlackQuickFixTokenBtn" data-action-surface="none" hidden>2. 토큰 붙여넣기 열기</button>
+                          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slA1SlackSendTestBtn" data-action-risk="write" hidden>테스트 메시지 보내기</button>
+                          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slA1SlackTestBtn" data-action-surface="none">연결 상태 점검</button>
+                          <a class="cs-btn cs-btn-sm" id="slA1SlackOpenChannelBtn" href="https://app.slack.com" target="_blank" rel="noopener noreferrer" data-action-surface="external" hidden>Slack 채널 열기</a>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slA1SlackWizardCollapseBtn" data-action-surface="none" hidden>요약 보기로 돌아가기</button>
+                        </div>
+                      </div>
+
+                      <div class="sl-wizard-stepper" id="slSlackWizardStepper" role="tablist" aria-label="Slack 3단계 연결 마법사">
+                        <button type="button" role="tab" class="sl-wizard-step is-active" aria-selected="true" data-slack-step="1" id="slSlackStepTab1"><span class="sl-step-num">1</span><span>앱 만들기 · 설치</span></button>
+                        <button type="button" role="tab" class="sl-wizard-step" aria-selected="false" data-slack-step="2" id="slSlackStepTab2"><span class="sl-step-num">2</span><span>토큰 2개 입력</span></button>
+                        <button type="button" role="tab" class="sl-wizard-step" aria-selected="false" data-slack-step="3" id="slSlackStepTab3"><span class="sl-step-num">3</span><span>채널 선택 · 확인</span></button>
+                      </div>
+
+                      <!-- Step 1: Create & Install Slack App -->
+                      <div class="insp-card" id="slSlackStep1Panel" data-slack-step-panel="1" style="display:grid;gap:10px">
+                        <div class="insp-title">1단계 · Slack 앱 만들기 및 워크스페이스 설치 (최초 1회)</div>
+                        <ol class="sl-step-checklist">
+                          <li>아래 <strong>[Slack 앱 만들기 열기]</strong> 버튼을 클릭하고, Slack 화면에서 <strong>Create</strong>를 누르세요.</li>
+                          <li>생성된 앱의 좌측 메뉴에서 <strong>Install App → Install to Workspace</strong>를 누른 뒤 채널 1개를 선택하고 <strong>Allow(허용)</strong>를 누르세요.</li>
+                          <li>설치가 끝나야 2단계에서 복사할 <code>xoxb-...</code> 토큰이 생성됩니다.</li>
+                        </ol>
+                        <div class="toolbar-inline">
+                          <a class="cs-btn cs-btn-sm cs-btn-accent" id="slA1SlackManifestBtn" href="https://api.slack.com/apps?new_app=1" target="_blank" rel="noopener noreferrer" data-action-surface="external">Slack 앱 만들기 열기</a>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slSlackStep1NextBtn" data-action-surface="none">설치 완료 · 2단계로 →</button>
+                          <button type="button" class="cs-btn cs-btn-sm fdai-copy-chip" id="slA1SlackManifestCopyBtn" data-action-surface="copy">앱 설정 파일 복사</button>
+                        </div>
+                      </div>
+
+                      <!-- Step 2: Paste 2 Tokens -->
+                      <div class="insp-card" id="slA1SlackDirectTokenCard" data-slack-step-panel="2" style="display:grid;gap:10px" role="region" aria-label="Slack 토큰 2개 붙여넣기" hidden>
+                        <div class="card-head">
+                          <div>
+                            <div class="insp-title">2단계 · 토큰 2개 붙여넣기 (App ID · 팀 자동 인식)</div>
+                            <p class="card-desc">설치를 마친 Slack 앱에서 아래 두 토큰만 복사해 붙여넣으면 권한 검증과 실시간 연결이 자동으로 완료됩니다.</p>
+                          </div>
+                          <span class="cs-status-inline tone-live" id="slA1SlackDirectTokenBadge"><span class="cs-dot"></span>저장 즉시 화면에서 삭제</span>
+                        </div>
+                        <div class="sl-slack-applied-bar" id="slA1SlackAppliedBar" role="status" aria-live="polite" hidden>
+                          <div class="sl-slack-applied-copy">
+                            <span class="cs-status-inline tone-live"><span class="cs-dot"></span>적용 완료</span>
+                            <span id="slA1SlackAppliedSummary">토큰 적용됨 · 실시간 연결 대기</span>
+                          </div>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slA1SlackRotateToggleBtn" data-action-surface="none" aria-expanded="false" aria-controls="slA1SlackTokenFormBody">토큰 교체</button>
+                        </div>
+                        <div id="slA1SlackTokenFormBody" style="display:grid;gap:10px">
+                          <div class="sl-iam-form-grid">
+                            <label class="sl-field-stack" for="slA1SlackBotTokenInput">
+                              <span>1. Bot Token (<code>xoxb-...</code>)</span>
+                              <input type="password" class="cs-input" id="slA1SlackBotTokenInput" maxlength="256" autocomplete="off" spellcheck="false" placeholder="xoxb-..." aria-label="Slack Bot Token xoxb">
+                              <span class="wb-item-sub">위치: 좌측 <strong>OAuth &amp; Permissions</strong> 맨 위 (설치 후 표시됨)</span>
+                            </label>
+                            <label class="sl-field-stack" for="slA1SlackAppTokenInput">
+                              <span>2. App Token (<code>xapp-...</code>)</span>
+                              <input type="password" class="cs-input" id="slA1SlackAppTokenInput" maxlength="256" autocomplete="off" spellcheck="false" placeholder="xapp-1-..." aria-label="Slack 실시간 수신 토큰 xapp" aria-describedby="slA1SlackAppTokenLiveHint">
+                              <span class="wb-item-sub">위치: <strong>Basic Information → App-Level Tokens → Generate</strong> (<code>connections:write</code>)</span>
+                            </label>
+                          </div>
+                          <div class="toolbar-inline sl-slack-token-actions">
+                            <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slA1SlackDirectSaveBtn" data-action-risk="write">토큰 저장 · 자동 연결</button>
+                            <button type="button" class="cs-btn cs-btn-sm" id="slA1SlackAppTokenVisBtn" data-action-surface="none" aria-pressed="false" aria-label="실시간 수신 토큰 표시 또는 숨김 전환">표시</button>
+                            <button type="button" class="cs-btn cs-btn-sm" id="slSlackStep2NextBtn" data-action-surface="none">3단계: 채널 선택으로 →</button>
+                          </div>
+                          <div class="wb-item-sub" id="slA1SlackAppTokenLiveHint" role="status" aria-live="polite" hidden></div>
+                          <details class="cs-disclosure" id="slA1SlackExtraTokensBox">
+                            <summary><span>HTTPS 공용 배포용 Signing Secret 입력 (로컬 PC에서는 생략 가능)</span><span class="disc-meta">선택</span></summary>
+                            <div class="disc-body" style="display:grid;gap:8px">
+                              <div class="wb-item-sub">Azure 등 공인 HTTPS 콜백을 쓸 때만 Basic Information의 Signing Secret을 입력하세요.</div>
                               <label class="sl-field-stack" for="slA1SlackSigningSecretInput">
-                                <span>요청 서명 검증키 (Signing Secret · 선택)</span>
+                                <span>Signing Secret (선택)</span>
                                 <input type="password" class="cs-input" id="slA1SlackSigningSecretInput" maxlength="128" autocomplete="off" spellcheck="false" placeholder="Basic Information의 Signing Secret" aria-label="Slack Signing Secret">
                               </label>
                             </div>
-                          </div>
-                        </details>
+                          </details>
+                        </div>
+                        <div class="wb-item-sub" id="slA1SlackDirectTokenFeedback" role="status" aria-live="polite">붙여넣은 토큰은 저장 직후 입력란에서 즉시 삭제되며 화면에 원문을 남기지 않습니다.</div>
                       </div>
-                      <div class="wb-item-sub" id="slA1SlackDirectTokenFeedback" role="status" aria-live="polite">붙여넣은 토큰은 저장 직후 입력란에서 즉시 삭제되며, 콘솔 화면·응답에는 마스킹 요약만 표시됩니다.</div>
+
+                      <!-- Step 3: Pick Channel, Auto-Map Approver, Test -->
+                      <div class="insp-card" id="slSlackStep3Panel" data-slack-step-panel="3" style="display:grid;gap:12px" hidden>
+                        <div class="insp-title">3단계 · 대화할 채널 선택 및 연결 확인</div>
+                        <label class="sl-field-stack" for="slA1SlackChannelSelect">
+                          <span>워크스페이스 채널 선택 (공개 채널은 봇이 자동으로 참여합니다)</span>
+                          <select class="cs-select" id="slA1SlackChannelSelect" aria-label="Slack 워크스페이스 채널 선택">
+                            <option value="">채널 목록을 불러오는 중...</option>
+                          </select>
+                        </label>
+                        <div class="toolbar-inline">
+                          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slA1SlackChannelApplyBtn" data-action-risk="write">채널 연결 · 봇 자동 초대</button>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slA1SlackChannelRefreshBtn" data-action-surface="none">목록 새로고침</button>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slA1SlackStep3TestBtn" data-action-risk="write">테스트 메시지 보내기</button>
+                        </div>
+                        <div class="wb-item-sub" id="slA1SlackChannelSelectFeedback" role="status" aria-live="polite"></div>
+                        <div class="sl-field-stack" style="padding-top:10px;border-top:1px solid var(--cs-hairline-soft)">
+                          <span>승인 버튼 본인 확인 등록 (선택 · Slack 프로필 이메일로 1회 매핑)</span>
+                          <div class="toolbar-inline" style="width:100%">
+                            <input type="email" class="cs-input" id="slA1SlackSelfEmailInput" maxlength="200" style="flex:1 1 200px" placeholder="Slack 프로필 이메일 (예: owner@company.com)" aria-label="승인자 자동 매핑용 Slack 이메일">
+                            <button type="button" class="cs-btn cs-btn-sm" id="slA1SlackAutoMapSelfBtn" data-action-risk="write">내 계정 자동 매핑</button>
+                          </div>
+                          <div class="wb-item-sub" id="slA1SlackAutoMapFeedback" role="status" aria-live="polite">승인 카드의 [승인]/[반려] 버튼을 누를 수 있도록 본인 Slack 계정을 연결합니다.</div>
+                        </div>
+                      </div>
                     </div>
-                    <div class="sl-venue-strip" id="slA1SlackReadinessStrip" role="status" aria-live="polite">
-                      <div class="sl-venue-item"><span>Slack 봇 연결 토큰</span><strong id="slA1SlackBotState">확인 중</strong></div>
-                      <div class="sl-venue-item"><span>요청 서명 검증키</span><strong id="slA1SlackSignState">확인 중</strong></div>
-                      <div class="sl-venue-item"><span>승인자 신원 매핑</span><strong id="slA1SlackMapState">확인 중</strong></div>
-                      <div class="sl-venue-item"><span>실시간 수신 토큰</span><strong id="slA1SlackAppTokState">확인 중</strong></div>
-                      <div class="sl-venue-item"><span>승인·채팅 채널</span><strong class="cell-mono" id="slA1SlackChannelState">확인 중</strong></div>
-                    </div>
-                    <div class="sl-2col-cards">
-                      <div class="insp-card" style="display:grid;gap:8px">
-                        <div class="insp-title">수신 방식 · 앱 ID · 기본 채널 선택</div>
+
+                    <!-- Advanced / Technical Diagnostics collapsed by default -->
+                    <details class="cs-disclosure" id="slA1SlackDetailsBox">
+                      <summary><span>고급 설정 · 세부 연결 상태 (토큰 마스킹 · 수신 방식 · 포털 링크 · 수동 ID)</span><span class="disc-meta">세부 진단</span></summary>
+                      <div class="disc-body" style="display:grid;gap:12px;padding-top:10px">
+                        <div class="sl-venue-strip" id="slA1SlackReadinessStrip" role="status" aria-live="polite">
+                          <div class="sl-venue-item"><span>Slack 봇 연결 토큰</span><strong id="slA1SlackBotState">확인 중</strong></div>
+                          <div class="sl-venue-item"><span>요청 서명 검증키</span><strong id="slA1SlackSignState">확인 중</strong></div>
+                          <div class="sl-venue-item"><span>승인자 신원 매핑</span><strong id="slA1SlackMapState">확인 중</strong></div>
+                          <div class="sl-venue-item"><span>실시간 수신 토큰</span><strong id="slA1SlackAppTokState">확인 중</strong></div>
+                          <div class="sl-venue-item"><span>실시간 게이트웨이</span><strong id="slA1SlackGatewayState">확인 중</strong></div>
+                          <div class="sl-venue-item"><span>대상 Slack 채널</span><strong class="cell-num" id="slA1SlackChannelState">확인 중</strong></div>
+                        </div>
+                        <div class="toolbar-inline">
+                          <a class="cs-btn cs-btn-sm" id="slA1SlackSocketModeLink" href="https://api.slack.com/apps" target="_blank" rel="noopener noreferrer" data-action-surface="external">Socket Mode 설정</a>
+                          <a class="cs-btn cs-btn-sm" id="slA1SlackAppTokenLink" href="https://api.slack.com/apps" target="_blank" rel="noopener noreferrer" data-action-surface="external">App-Level Token (Basic Information)</a>
+                          <a class="cs-btn cs-btn-sm" id="slA1SlackBotTokenLink" href="https://api.slack.com/apps" target="_blank" rel="noopener noreferrer" data-action-surface="external">Bot Token (OAuth &amp; Permissions)</a>
+                          <button type="button" class="cs-btn cs-btn-sm fdai-copy-chip" id="slA1SlackEnvCopyBtn" data-action-surface="copy">환경변수 템플릿 복사</button>
+                        </div>
                         <label class="sl-field-stack" for="slA1SlackInboundMode">
-                          <span>어디서 사용하나요?</span>
+                          <span>수신 방식 (환경에 따라 자동 선택됨)</span>
                           <select class="cs-select" id="slA1SlackInboundMode" aria-label="Slack 양방향 수신 모드">
                             <option value="socket_mode">로컬 PC · 사설망 (Socket Mode · 공인 도메인 불필요)</option>
                             <option value="https_events">Azure HTTPS 배포 환경 (Events / Interactivity)</option>
                             <option value="console_handoff">승인 카드만 발송 후 콘솔에서 승인 (추가 토큰 불필요)</option>
                           </select>
                         </label>
-                        <div class="sl-iam-form-grid">
+                        <div class="sl-iam-form-grid" id="slA1SlackManualIdsBox">
                           <label class="sl-field-stack" for="slA1SlackAppIdInput">
-                            <span>Slack App ID (선택 · 직통 링크 연결)</span>
+                            <span>Slack App ID (자동 인식)</span>
                             <input type="text" class="cs-input" id="slA1SlackAppIdInput" maxlength="16" autocomplete="off" spellcheck="false" placeholder="예: A0XXXXXXXXX" aria-label="Slack App ID">
                           </label>
                           <label class="sl-field-stack" for="slA1SlackChannelInput">
-                            <span>기본 승인·채팅 채널 ID (선택)</span>
+                            <span>채널 ID 직접 입력 (선택)</span>
                             <input type="text" class="cs-input" id="slA1SlackChannelInput" maxlength="15" autocomplete="off" spellcheck="false" placeholder="예: C0C02MQB9J7" aria-label="Slack 승인·채팅 채널 ID">
                           </label>
                         </div>
                         <div class="toolbar-inline">
-                          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slA1SlackSaveBtn" data-action-risk="write">방식 · 앱 ID · 채널 저장</button>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slA1SlackSaveBtn" data-action-risk="write">수신 방식 · 수동 ID 저장</button>
                         </div>
-                      </div>
-                      <div class="insp-card" style="display:grid;gap:8px">
-                        <div class="insp-title">새 Slack 앱이 필요할 때 (최초 1회)</div>
-                        <div class="wb-item-sub">아직 Slack 앱을 만들지 않았다면 아래 1-Click 버튼으로 승인·채팅·알림 권한이 미리 채워진 앱을 바로 생성할 수 있습니다.</div>
-                        <div class="toolbar-inline">
-                          <a class="cs-btn cs-btn-sm" id="slA1SlackManifestBtn" href="https://api.slack.com/apps?new_app=1" target="_blank" rel="noopener noreferrer" data-action-surface="external">새 양방향 Slack 앱 만들기</a>
-                          <button type="button" class="cs-btn cs-btn-sm fdai-copy-chip" id="slA1SlackManifestCopyBtn" data-action-surface="copy">앱 설정 파일 복사</button>
-                        </div>
-                      </div>
-                    </div>
-                    <div class="wb-item-sub" id="slA1SlackFeedback" role="status" aria-live="polite">수신 방식을 바꾸면 현재 상태에 맞는 다음 단계 안내가 자동으로 갱신됩니다.</div>
-                    <details class="cs-disclosure" id="slA1SlackGuideBox">
-                      <summary><span>전체 설정 참고 가이드 펼쳐보기 (토큰 위치 · 신원 매핑 상세)</span><span class="disc-meta">참고 문서</span></summary>
-                      <div class="disc-body" style="display:grid;gap:6px">
-                        <div class="wb-item-sub"><strong>1. 양방향 앱 생성:</strong> <strong>[새 양방향 Slack 앱 만들기]</strong> 클릭 → Slack에서 <strong>Create</strong> → <strong>Install to Workspace</strong> → 사용할 채널에 봇을 초대(<code>/invite @봇이름</code>)합니다.</div>
-                        <div class="wb-item-sub"><strong>2. 필수 토큰 위치 (시크릿은 콘솔 미입력 · 환경변수 파일 전용):</strong></div>
-                        <div class="wb-item-sub">· <strong>Bot Token (xoxb-...)</strong>: Slack 앱 <code>OAuth &amp; Permissions</code> → <code>FDAI_SLACK_BOT_TOKEN</code></div>
-                        <div class="wb-item-sub">· <strong>Signing Secret</strong>: <code>Basic Information</code> → App Credentials → <code>FDAI_SLACK_SIGNING_SECRET</code></div>
-                        <div class="wb-item-sub">· <strong>Socket Mode App Token (xapp-..., 로컬 필수)</strong>: <code>Settings → Socket Mode</code> 켜기 → <code>App-Level Tokens</code>(<code>connections:write</code>) → <code>FDAI_SLACK_APP_TOKEN</code></div>
-                        <div class="wb-item-sub"><strong>3. 승인자 신원 매핑:</strong> Slack 프로필 <code>More → Copy member ID</code>(<code>U0...</code>)를 <code>FDAI_SLACK_PRINCIPAL_MAP_JSON</code>에 등록합니다.</div>
-                        <div class="wb-item-sub"><strong>4. 적용:</strong> <code>.fdai/local-channel-edge.env</code>(또는 Azure Key Vault) 저장 후 <code>operator-service</code>를 재기동하면 채널 <code>@봇이름 &lt;질문&gt;</code> · DM · <code>/fdai</code> · 승인 버튼이 동작합니다.</div>
+                        <div class="wb-item-sub" id="slA1SlackFeedback" role="status" aria-live="polite"></div>
+                        <details class="cs-disclosure" id="slA1SlackGuideBox">
+                          <summary><span>전체 설정 참고 가이드 (스레드 이어말하기 · 수동 환경변수)</span><span class="disc-meta">참고 문서</span></summary>
+                          <div class="disc-body" style="display:grid;gap:6px">
+                            <div class="wb-item-sub">· <strong>스레드 자동 이어말하기:</strong> 봇이 답한 스레드에서는 <code>@봇이름</code> 없이 이어서 질문할 수 있으며, Slack 앱 <code>Event Subscriptions</code>에 <code>message.channels</code> / <code>message.groups</code>가 포함되어야 합니다.</div>
+                            <div class="wb-item-sub">· <strong>외부 접속 URL:</strong> 운영 환경에서 Slack 답변 내 콘솔 링크를 공용 HTTPS 주소로 열려면 <code>FDAI_CONSOLE_PUBLIC_URL</code> 환경변수를 설정하세요.</div>
+                          </div>
+                        </details>
                       </div>
                     </details>
                   </div>
                 </div>
-                <div class="settings-group">
-                  <div class="card-head"><div class="insp-title">단방향 알림 채널 · Teams · Slack 웹훅 · 이메일</div><span class="sl-scope-meta">최소 1개 채널 유지</span></div>
+                <div class="settings-group" id="slAuxNotificationsGroup">
+                  <div class="card-head">
+                    <div>
+                      <div class="insp-title">추가 알림 전용 채널 · 외부 웹훅 (선택)</div>
+                      <p class="card-desc">기본 협업 채널(Teams/Slack 봇) 외에 별도 알림방이나 외부 시스템으로 알림만 보낼 때 추가합니다. 알림 전용 채널은 승인 권한(A1)을 갖지 않습니다.</p>
+                    </div>
+                    <span class="sl-scope-meta">알림 전용 · 승인 권한 없음</span>
+                  </div>
                   <div id="slWebhookList" style="display:grid;gap:10px">
                     <div class="settings-row sl-selectable" data-sl-item-id="integration:webhook:teams-ops-webhook" tabindex="0">
                       <div>
@@ -190,12 +378,15 @@
                       </div>
                     </div>
                   </div>
-                  <div class="wb-item-sub" id="slWebhookLastResult" role="status">최근 웹훅 점검: 정상 응답 (200) · <time id="slWebhookLastTime" class="cell-mono" data-fdai-reltime="2026-11-26T04:35:00Z">04:35:00</time></div>
+                  <div class="wb-item-sub" id="slWebhookLastResult" role="status">최근 웹훅 점검: 정상 응답 (200) · <time id="slWebhookLastTime" class="cell-num" data-fdai-reltime="2026-11-26T04:35:00Z">04:35:00</time></div>
+                  <details class="cs-disclosure" id="slSlackQuickConnectDisclosure">
+                    <summary><span>별도 Slack 알림 전용 웹훅 추가 (기본 Slack 봇 미사용 시 선택)</span><span class="disc-meta">알림 전용</span></summary>
+                    <div class="disc-body" style="padding-top:10px">
                   <div class="insp-card" id="slSlackQuickConnectCard" style="display:grid;gap:10px">
                     <div class="card-head">
                       <div>
-                        <div class="insp-title">Slack 빠른 연결 · 단방향 알림 (A2/A4 전용)</div>
-                        <p class="card-desc" id="slSlackQuickConnectDesc">1단계 버튼으로 Slack 알림 앱을 바로 만든 뒤, 발급된 Webhook URL 1줄만 아래에 붙여넣으면 끝납니다. 콜백 주소나 도메인 설정이 필요 없습니다.</p>
+                        <div class="insp-title">Slack 알림 전용 웹훅 빠른 연결 (A2/A4 전용)</div>
+                        <p class="card-desc" id="slSlackQuickConnectDesc">위쪽 기본 Slack 봇이 이미 연결되어 있다면 별도 웹훅을 만들 필요가 없습니다. 봇 없이 알림만 보낼 추가 채널이 필요할 때만 사용하세요.</p>
                       </div>
                       <span class="cs-status-inline tone-live" id="slSlackOauthReadyBadge"><span class="cs-dot"></span>로컬 아웃바운드 모드</span>
                     </div>
@@ -234,10 +425,12 @@
                       </div>
                     </details>
                   </div>
+                    </div>
+                  </details>
                   <details class="cs-disclosure" id="slWebhookProbeBox">
                     <summary><span>단방향 웹훅 즉시 등록 · 안전성 점검 (로컬 환경 지원 · 주소 마스킹)</span><span class="disc-meta">내부망 우회 차단 · 비밀값 미저장</span></summary>
                     <div class="disc-body" style="display:grid;gap:8px">
-                      <div class="wb-item-sub">로컬 HTTP 환경이거나 Incoming Webhook URL을 직접 발급한 경우 붙여넣으면 Slack/Teams를 자동 판별해 마스킹 메타데이터를 등록하고 환경변수 1줄을 복사할 수 있습니다.</div>
+                      <div class="wb-item-sub">로컬 HTTP 환경이거나 Incoming Webhook URL을 직접 발급한 경우 붙여넣으면 Teams/Slack을 자동 판별해 마스킹 메타데이터를 등록하고 환경변수 1줄을 복사할 수 있습니다.</div>
                       <div class="toolbar-inline" style="width:100%">
                         <input type="text" class="cs-input" id="slWebhookChannelInput" maxlength="64" style="flex:0 1 170px" placeholder="채널명 예: #ops-alerts" aria-label="알림 채널 이름 (선택)">
                         <input type="url" class="cs-input" id="slWebhookProbeInput" maxlength="200" style="flex:1 1 260px" placeholder="https://hooks.slack.com/services/..." aria-label="점검 또는 등록할 웹훅 URL">
@@ -291,7 +484,10 @@ Action boundary: Notification only (approval required in Console)</pre>
                   <div class="settings-group" data-sl-item-id="integration:document-ocr">
                     <div class="card-head">
                       <div class="insp-title">문서 OCR 공급자 설정</div>
-                      <span class="sl-scope-meta" data-sl-autosave-status aria-live="polite">변경 시 자동 저장</span>
+                      <div class="toolbar-inline">
+                        <span class="sl-scope-meta" data-sl-autosave-status aria-live="polite">변경 시 자동 저장</span>
+                        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slOcrBenchToggleBtn" aria-haspopup="dialog" aria-controls="slOcrBenchModal" data-action-surface="modal">성능 테스트</button>
+                      </div>
                     </div>
                     <p class="card-desc">변경 시 새로 업로드하는 런북·PDF 문서의 텍스트 추출 엔진과 외부 전송 여부가 결정됩니다.</p>
                     <fieldset class="sl-fieldset">
@@ -300,6 +496,28 @@ Action boundary: Notification only (approval required in Console)</pre>
                       <label class="sl-radio-card"><input type="radio" name="slOcrProvider" value="azure_doc_intel" data-sl-control data-initial-checked="false"><div><strong>Azure Document Intelligence</strong><div class="wb-item-sub" id="slOcrAzureSub">리소스 상태: 미생성 · 전환 시 보호 계획 승인이 필요합니다.</div></div></label>
                     </fieldset>
                   </div>
+                </div>
+                </div>
+                <aside class="insp-card cs-sticky-aside sl-int-status-aside" id="slIntLiveSidebar" aria-label="외부 연동 채널 실측 연결 현황">
+                  <div class="card-head">
+                    <div>
+                      <div class="insp-title">채널 연결 실측 현황</div>
+                      <div class="wb-item-sub" id="slIntSidebarUpdatedAt">마지막 검증: 확인 중</div>
+                    </div>
+                    <span class="cs-status-inline tone-neutral" id="slIntSidebarHealthBadge"><span class="cs-dot"></span>확인 중</span>
+                  </div>
+                  <div id="slIntSidebarChannelList" class="sl-int-aside-list">
+                    <div class="insp-kv insp-kv-wrap"><span>양방향 승인 · 채팅</span><strong>확인 중</strong></div>
+                    <div class="insp-kv insp-kv-wrap"><span>단방향 알림 웹훅</span><strong>확인 중</strong></div>
+                    <div class="insp-kv insp-kv-wrap"><span>이메일 알림</span><strong>확인 중</strong></div>
+                    <div class="insp-kv insp-kv-wrap"><span>문서 OCR 엔진</span><strong>확인 중</strong></div>
+                  </div>
+                  <div class="sl-int-aside-actions">
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slIntSidebarTestBtn" data-action-surface="none">지금 연결 점검</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slIntSidebarDeliveryBtn" data-action-surface="navigate">알림 전송 이력 보기</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slIntSidebarReconfigBtn" data-action-surface="none" hidden>채널 설정으로 이동</button>
+                  </div>
+                </aside>
                 </div>
                 <div class="dirty-bar sl-dirty-sticky" data-sl-dirty-bar hidden>
                   <div class="sl-dirty-meta">
@@ -372,8 +590,9 @@ Action boundary: Notification only (approval required in Console)</pre>
                         </div>
                         <div id="slDelivBreakersBody" class="sl-prov-summary-body"></div>
                         <div class="toolbar-inline" style="margin-top:4px">
-                          <button type="button" class="cs-btn cs-btn-sm" id="slDelivRefreshBtn" data-action-surface="none">이력 새로고침</button>
-                          <button type="button" class="cs-btn cs-btn-sm" id="slDelivAskChatBtn" data-action-surface="chat">전송 지연 원인 AI 질의</button>
+                          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slDelivRefreshBtn" data-action-surface="none">이력 새로고침</button>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slDelivAskChatBtn" data-action-surface="chat">지연 원인 AI 질의</button>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slDelivGoChannelsBtn" data-action-surface="navigate">채널 연동 설정</button>
                         </div>
                       </div>
                     </div>

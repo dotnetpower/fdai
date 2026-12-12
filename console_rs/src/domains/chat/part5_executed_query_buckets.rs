@@ -3,12 +3,22 @@
 #[allow(unused_imports)]
 use super::*;
 
+fn compact_sse_preview(raw: &str, max_chars: usize) -> String {
+    let trimmed = raw.trim();
+    let count = trimmed.chars().count();
+    if count <= max_chars {
+        return trimmed.to_string();
+    }
+    let head: String = trimmed.chars().take(max_chars).collect();
+    format!("{head} /* +{} chars */", count.saturating_sub(max_chars))
+}
 
 pub(super) fn build_executed_query_buckets(ev: &ChatDbEvidence) -> (Vec<Value>, Vec<Value>) {
     let mut oq = Vec::new();
     let mut pq = Vec::new();
     for q in &ev.executed_queries {
         let is_ontology = q.stage == "ontology_resources" || q.stage == "ontology_links";
+        let sql_preview = compact_sse_preview(&q.sql, 320);
         let obj = if is_ontology {
             let iql = q
                 .iql
@@ -20,8 +30,8 @@ pub(super) fn build_executed_query_buckets(ev: &ChatDbEvidence) -> (Vec<Value>, 
             json!({
                 "stage": q.stage,
                 "title": q.title,
-                "iql": iql,
-                "sql": q.sql,
+                "iql": compact_sse_preview(&iql, 320),
+                "sql": sql_preview,
                 "row_count": q.row_count,
                 "duration_ms": q.duration_ms,
                 "summary": q.summary
@@ -30,7 +40,7 @@ pub(super) fn build_executed_query_buckets(ev: &ChatDbEvidence) -> (Vec<Value>, 
             json!({
                 "stage": q.stage,
                 "title": q.title,
-                "sql": q.sql,
+                "sql": sql_preview,
                 "row_count": q.row_count,
                 "duration_ms": q.duration_ms,
                 "summary": q.summary
@@ -113,13 +123,6 @@ pub(super) fn build_chat_trajectory_with_timings(
                 "input": format!("질문: {input_preview}"),
                 "output": step1_summary,
                 "summary": step1_summary,
-                "prompt": {
-                    "model_route": mode_label,
-                    "tier": req.tier,
-                    "mode": req.mode,
-                    "history_turns": history_turns,
-                    "user_prompt": req.prompt
-                },
                 "details": {
                     "intent": intent_label,
                     "topic": topic_tag,
@@ -142,6 +145,13 @@ pub(super) fn build_chat_trajectory_with_timings(
                 "model_route": mode_label,
                 "output": step2_summary,
                 "summary": step2_summary,
+                "prompt": {
+                    "model_route": mode_label,
+                    "tier": req.tier,
+                    "mode": req.mode,
+                    "history_turns": history_turns,
+                    "user_prompt": req.prompt
+                },
                 "details": {
                     "measurement_status": measurement_state,
                     "source": source_name,
@@ -156,47 +166,44 @@ pub(super) fn build_chat_trajectory_with_timings(
         .map(|ev| ev.keywords.clone())
         .unwrap_or_default();
 
-    let (ont_queries, pol_queries, ont_ms, pol_ms, ont_summary, pol_summary) =
-        if let Some(ev) = db_evidence {
-            let (oq, pq) = build_executed_query_buckets(ev);
-            (
-                oq,
-                pq,
-                ev.step_durations_ms[0].saturating_add(ev.step_durations_ms[1]),
-                ev.step_durations_ms[2],
-                if topic_tag == "resource_groups" && ev.resource_groups_total > 0 {
-                    format!(
-                        "실측 리소스 그룹 {}건 조회 · 온톨로지 리소스 {}건 · 관계 {}건 조회",
-                        ev.resource_groups_total,
-                        ev.resources_total,
-                        ev.links_total
-                    )
-                } else if topic_tag == "inventory_types" && !ev.resource_type_counts.is_empty() {
-                    format!(
-                        "실측 Azure 리소스 {}건({}개 유형 · {}개 리전) · 관계 {}건 조회",
-                        ev.azure_resources_total,
-                        ev.resource_type_counts.len(),
-                        ev.location_counts.len(),
-                        ev.links_total
-                    )
-                } else if topic_tag == "resource_states"
-                    && (!ev.state_anomalies.is_empty() || !ev.key_workload_states.is_empty())
-                {
-                    format!(
-                        "실측 상태 전수 점검: 실패 {}건 · 중지/할당해제 {}건 · 주요 워크로드 {}건 조회",
-                        ev.failed_resources_total,
-                        ev.stopped_or_deallocated_total,
-                        ev.key_workload_states.len()
-                    )
-                } else if topic_tag == "recent_changes" {
-                    format!(
-                        "실측 변경·신선도 조회: 최근 24시간 갱신 {}건 · 상태 전이 {}건 · 감사 {}건",
-                        ev.resources_updated_24h,
-                        ev.transitions_24h,
-                        ev.audits_24h
-                    )
-                } else if topic_tag == "iam_identity" {
-                    format!(
+    let (ont_queries, pol_queries, ont_ms, pol_ms, ont_summary, pol_summary) = if let Some(ev) =
+        db_evidence
+    {
+        let (oq, pq) = build_executed_query_buckets(ev);
+        (
+            oq,
+            pq,
+            ev.step_durations_ms[0].saturating_add(ev.step_durations_ms[1]),
+            ev.step_durations_ms[2],
+            if topic_tag == "resource_groups" && ev.resource_groups_total > 0 {
+                format!(
+                    "실측 리소스 그룹 {}건 조회 · 온톨로지 리소스 {}건 · 관계 {}건 조회",
+                    ev.resource_groups_total, ev.resources_total, ev.links_total
+                )
+            } else if topic_tag == "inventory_types" && !ev.resource_type_counts.is_empty() {
+                format!(
+                    "실측 Azure 리소스 {}건({}개 유형 · {}개 리전) · 관계 {}건 조회",
+                    ev.azure_resources_total,
+                    ev.resource_type_counts.len(),
+                    ev.location_counts.len(),
+                    ev.links_total
+                )
+            } else if topic_tag == "resource_states"
+                && (!ev.state_anomalies.is_empty() || !ev.key_workload_states.is_empty())
+            {
+                format!(
+                    "실측 상태 전수 점검: 실패 {}건 · 중지/할당해제 {}건 · 주요 워크로드 {}건 조회",
+                    ev.failed_resources_total,
+                    ev.stopped_or_deallocated_total,
+                    ev.key_workload_states.len()
+                )
+            } else if topic_tag == "recent_changes" {
+                format!(
+                    "실측 변경·신선도 조회: 최근 24시간 갱신 {}건 · 상태 전이 {}건 · 감사 {}건",
+                    ev.resources_updated_24h, ev.transitions_24h, ev.audits_24h
+                )
+            } else if topic_tag == "iam_identity" {
+                format!(
                         "구독 RBAC 역할 할당 {}건 중 User {}명({}건) · ServicePrincipal {}개({}건) · 관리 ID {}개 실측",
                         ev.rbac_identity.total_role_assignments,
                         ev.rbac_identity.user_distinct_count,
@@ -205,69 +212,83 @@ pub(super) fn build_chat_trajectory_with_timings(
                         ev.rbac_identity.service_principal_assignment_count,
                         ev.rbac_identity.managed_identity_resources_total
                     )
-                } else if topic_tag == "hil" {
-                    format!(
-                        "승인 대기열(HIL) 원장 조회: 대기 {}건 실측 (7대 안전장치 경계 확인)",
-                        ev.hil_pending_total
-                    )
-                } else if matches!(topic_tag, "unavailable" | "live_monitor" | "telemetry_unavailable") {
-                    live_monitor_bucket_lookup_summary(topic_tag, ev)
-                } else if topic_tag == "rules" || topic_tag == "policy_absent" {
-                    format!(
-                        "거버넌스 규칙 원장 조회: 활성 규칙 {}개 · 정책 {}개 · 통제 {}개",
-                        ev.rules_total, ev.policies_total, ev.framework_controls_total
-                    )
-                } else if topic_tag == "trace" {
-                    format!(
-                        "운영 이력 원장 조회: 감사 기록 {}건 (최신 #{} · 무결성 검증)",
-                        ev.audits_total,
-                        ev.latest_audit_seq.unwrap_or(0)
-                    )
-                } else if topic_tag == "risks" {
-                    format!(
-                        "인시던트 운영 원장 조회: 전체 {}건 확인",
-                        ev.incidents_total
-                    )
-                } else {
-                    format!(
-                        "온톨로지 리소스 {}건(매칭 {}건) · 관계 {}건(연관 {}건) 조회",
-                        ev.resources_total,
-                        ev.matched_resources.len(),
-                        ev.links_total,
-                        ev.matched_links.len()
-                    )
-                },
-                match topic_tag {
-                    "iam_identity" => format!(
-                        "구독 RBAC 역할 할당 {}건 · Entra ID UPN 미수집 경계 대조",
-                        ev.rbac_identity.total_role_assignments
-                    ),
-                    "hil" => format!("승인 대기열(HIL) {}건 · 조회 전용 정책 경계 확인", ev.hil_pending_total),
-                    "live_monitor" => format!("관측 소스 헬스 · 인시던트 {}건 · 승인 대기 {}건 대조", ev.incidents_total, ev.hil_pending_total),
-                    "unavailable" | "telemetry_unavailable" => String::from("미측정 지표 0 대체 금지 계약 검증 완료"),
-                    "rules" | "policy_absent" => format!("활성 규칙 {}개 · 정책 {}개 대조", ev.rules_total, ev.policies_total),
-                    "trace" => format!("운영 이력 {}건 무결성 해시 체인 검증", ev.audits_total),
-                    "risks" => format!("인시던트 {}건 우선순위 대조", ev.incidents_total),
-                    _ => format!(
-                        "활성 규칙 {}개 · 정책 {}개 · 인시던트 {}건 · 운영 이력 {}건 대조",
-                        ev.rules_total, ev.policies_total, ev.incidents_total, ev.audits_total
-                    ),
-                },
-            )
-        } else {
-            (
-                Vec::new(),
-                Vec::new(),
-                0_u64,
-                0_u64,
-                "로컬 DB 미연결: 온톨로지 쿼리 미실행 (미측정 경계 유지)".to_string(),
-                if req.mutation_blocked {
-                    "조회 전용 정책 가드에서 직접 변경 요청을 차단했습니다.".to_string()
-                } else {
-                    "상위 운영 서비스 및 DB 미연결: 조회 전용 경계만 확인".to_string()
-                },
-            )
-        };
+            } else if topic_tag == "hil" {
+                format!(
+                    "승인 대기열(HIL) 원장 조회: 대기 {}건 실측 (7대 안전장치 경계 확인)",
+                    ev.hil_pending_total
+                )
+            } else if matches!(
+                topic_tag,
+                "unavailable" | "live_monitor" | "telemetry_unavailable"
+            ) {
+                live_monitor_bucket_lookup_summary(topic_tag, ev)
+            } else if topic_tag == "rules" || topic_tag == "policy_absent" {
+                format!(
+                    "거버넌스 규칙 원장 조회: 활성 규칙 {}개 · 정책 {}개 · 통제 {}개",
+                    ev.rules_total, ev.policies_total, ev.framework_controls_total
+                )
+            } else if topic_tag == "trace" {
+                format!(
+                    "운영 이력 원장 조회: 감사 기록 {}건 (최신 #{} · 무결성 검증)",
+                    ev.audits_total,
+                    ev.latest_audit_seq.unwrap_or(0)
+                )
+            } else if topic_tag == "risks" {
+                format!(
+                    "인시던트 운영 원장 조회: 전체 {}건 확인",
+                    ev.incidents_total
+                )
+            } else {
+                format!(
+                    "온톨로지 리소스 {}건(매칭 {}건) · 관계 {}건(연관 {}건) 조회",
+                    ev.resources_total,
+                    ev.matched_resources.len(),
+                    ev.links_total,
+                    ev.matched_links.len()
+                )
+            },
+            match topic_tag {
+                "iam_identity" => format!(
+                    "구독 RBAC 역할 할당 {}건 · Entra ID UPN 미수집 경계 대조",
+                    ev.rbac_identity.total_role_assignments
+                ),
+                "hil" => format!(
+                    "승인 대기열(HIL) {}건 · 조회 전용 정책 경계 확인",
+                    ev.hil_pending_total
+                ),
+                "live_monitor" => format!(
+                    "관측 소스 헬스 · 인시던트 {}건 · 승인 대기 {}건 대조",
+                    ev.incidents_total, ev.hil_pending_total
+                ),
+                "unavailable" | "telemetry_unavailable" => {
+                    String::from("미측정 지표 0 대체 금지 계약 검증 완료")
+                }
+                "rules" | "policy_absent" => format!(
+                    "활성 규칙 {}개 · 정책 {}개 대조",
+                    ev.rules_total, ev.policies_total
+                ),
+                "trace" => format!("운영 이력 {}건 무결성 해시 체인 검증", ev.audits_total),
+                "risks" => format!("인시던트 {}건 우선순위 대조", ev.incidents_total),
+                _ => format!(
+                    "활성 규칙 {}개 · 정책 {}개 · 인시던트 {}건 · 운영 이력 {}건 대조",
+                    ev.rules_total, ev.policies_total, ev.incidents_total, ev.audits_total
+                ),
+            },
+        )
+    } else {
+        (
+            Vec::new(),
+            Vec::new(),
+            0_u64,
+            0_u64,
+            "로컬 DB 미연결: 온톨로지 쿼리 미실행 (미측정 경계 유지)".to_string(),
+            if req.mutation_blocked {
+                "조회 전용 정책 가드에서 직접 변경 요청을 차단했습니다.".to_string()
+            } else {
+                "상위 운영 서비스 및 DB 미연결: 조회 전용 경계만 확인".to_string()
+            },
+        )
+    };
 
     let system_prompt = format!(
         "[FDAI Grounded Operations Prompt · Read-Only]\n\
@@ -355,16 +376,18 @@ pub(super) fn build_chat_trajectory_with_timings(
         "'{intent_label}' 질문 분류 · 조회 범위({}) · 조회 전용 경계 확인",
         req.context
     );
-    let step4_summary = format!(
-        "{model_route} · 이전 대화 {history_turns}건 반영 · 실측 자료 정리 완료"
-    );
-    let step5_summary = format!(
-        "참고 출처 {citation_count}건 연결 · {chunk_count}개 구간 실시간 출력 완료"
-    );
+    let step4_summary =
+        format!("{model_route} · 이전 대화 {history_turns}건 반영 · 실측 자료 정리 완료");
+    let step5_summary =
+        format!("참고 출처 {citation_count}건 연결 · {chunk_count}개 구간 실시간 출력 완료");
     let ont_input = if keywords.is_empty() {
         format!("조회 범위({}) 전체 실측 인벤토리", req.context)
     } else {
-        format!("키워드({}) · 조회 범위({})", keywords.join(", "), req.context)
+        format!(
+            "키워드({}) · 조회 범위({})",
+            keywords.join(", "),
+            req.context
+        )
     };
 
     vec![
@@ -422,17 +445,15 @@ pub(super) fn build_chat_trajectory_with_timings(
             "status": "done",
             "duration_ms": prompt_ms,
             "input": format!("실측 자료 + 이전 대화 {history_turns}건 조합"),
-            "model_route": model_route,
             "output": step4_summary,
             "summary": step4_summary,
-            "prompt": {
+            "details": {
                 "model_route": model_route,
                 "tier": req.tier,
                 "mode": req.mode,
                 "history_turns": history_turns,
-                "system_prompt": system_prompt,
-                "grounding_context": grounding_context,
-                "user_prompt": req.prompt
+                "context": req.context,
+                "selected_node": req.selected_node
             }
         }),
         json!({
@@ -446,6 +467,15 @@ pub(super) fn build_chat_trajectory_with_timings(
             "model_route": model_route,
             "output": step5_summary,
             "summary": step5_summary,
+            "prompt": {
+                "model_route": model_route,
+                "tier": req.tier,
+                "mode": req.mode,
+                "history_turns": history_turns,
+                "system_prompt": system_prompt,
+                "grounding_context": grounding_context,
+                "user_prompt": req.prompt
+            },
             "details": {
                 "measurement_status": measurement_state,
                 "source": source_name,
@@ -467,11 +497,31 @@ pub(super) fn build_chat_turn_bundle(
 }
 
 #[cfg(test)]
-pub(super) fn build_chat_turn_bundle_with_timings(req: &ParsedStreamRequest, upstream: &UpstreamStreamResult, db_evidence: Option<&ChatDbEvidence>, history_turns: usize, timings: Option<ChatTurnTimings>) -> ChatTurnBundle {
-    build_chat_turn_bundle_with_timings_and_focus(req, upstream, db_evidence, None, history_turns, timings)
+pub(super) fn build_chat_turn_bundle_with_timings(
+    req: &ParsedStreamRequest,
+    upstream: &UpstreamStreamResult,
+    db_evidence: Option<&ChatDbEvidence>,
+    history_turns: usize,
+    timings: Option<ChatTurnTimings>,
+) -> ChatTurnBundle {
+    build_chat_turn_bundle_with_timings_and_focus(
+        req,
+        upstream,
+        db_evidence,
+        None,
+        history_turns,
+        timings,
+    )
 }
 
-pub(super) fn build_chat_turn_bundle_with_timings_and_focus(req: &ParsedStreamRequest, upstream: &UpstreamStreamResult, db_evidence: Option<&ChatDbEvidence>, focus_ev: Option<&crate::repos::chat_focus_resolver::FocusLedgerEvidence>, history_turns: usize, timings: Option<ChatTurnTimings>) -> ChatTurnBundle {
+pub(super) fn build_chat_turn_bundle_with_timings_and_focus(
+    req: &ParsedStreamRequest,
+    upstream: &UpstreamStreamResult,
+    db_evidence: Option<&ChatDbEvidence>,
+    focus_ev: Option<&crate::repos::chat_focus_resolver::FocusLedgerEvidence>,
+    history_turns: usize,
+    timings: Option<ChatTurnTimings>,
+) -> ChatTurnBundle {
     let t_bundle = Instant::now();
     let conv_kind = classify_conversational_kind(&req.prompt);
     let upstream_measured = !req.mutation_blocked
@@ -491,10 +541,13 @@ pub(super) fn build_chat_turn_bundle_with_timings_and_focus(req: &ParsedStreamRe
         .and_then(|v| v.get("status"))
         .and_then(Value::as_str)
         .is_some_and(|s| s.eq_ignore_ascii_case("unverified"));
-    let db_measured =
-        !req.mutation_blocked && !upstream_measured && !is_local_conversational && db_evidence.is_some();
-    let has_grounded_evidence =
-        is_l0_meta || db_evidence.is_some() || (upstream_measured && !upstream_explicitly_unverified);
+    let db_measured = !req.mutation_blocked
+        && !upstream_measured
+        && !is_local_conversational
+        && db_evidence.is_some();
+    let has_grounded_evidence = is_l0_meta
+        || db_evidence.is_some()
+        || (upstream_measured && !upstream_explicitly_unverified);
     let is_measured = (upstream_measured && has_grounded_evidence) || db_measured;
 
     let measurement_state = if is_measured {
@@ -528,12 +581,14 @@ pub(super) fn build_chat_turn_bundle_with_timings_and_focus(req: &ParsedStreamRe
                 build_conversational_reply(req, conv_kind, history_turns);
             (up_answer.clone(), Vec::new(), None, next_chips, tag)
         } else if let Some(db_ev) = db_evidence {
-            let (_db_body, cites, proposal, next_chips, tag) = build_db_grounded_reply_with_focus(req, db_ev, focus_ev);
+            let (_db_body, cites, proposal, next_chips, tag) =
+                build_db_grounded_reply_with_focus(req, db_ev, focus_ev);
             (up_answer.clone(), cites, proposal, next_chips, tag)
         } else {
             // Epistemic anti-false-groundedness guard: when db_evidence is absent (0 DB reads),
             // never fabricate boilerplate citations or incident proposal drafts.
-            let (_boilerplate_cites, _proposal, next_chips, tag) = build_domain_evidence(req, false);
+            let (_boilerplate_cites, _proposal, next_chips, tag) =
+                build_domain_evidence(req, false);
             (up_answer.clone(), Vec::new(), None, next_chips, tag)
         }
     } else if is_local_conversational {
@@ -544,11 +599,33 @@ pub(super) fn build_chat_turn_bundle_with_timings_and_focus(req: &ParsedStreamRe
         build_offline_read_only_reply(req)
     };
 
-    let is_en_ans = is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
+    let is_en_ans =
+        is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
     let mut answer_text = redact_sensitive_text(&answer_text)
-        .replace("V-CLAIM", if is_en_ans { "evidence verification" } else { "근거 대조 검증" })
-        .replace("v_claim_guard", if is_en_ans { "evidence check guard" } else { "근거 대조 가드" })
-        .replace("fail_closed_verified_evidence", if is_en_ans { "confirmed summary applied" } else { "확인된 자료 요약 적용" })
+        .replace(
+            "V-CLAIM",
+            if is_en_ans {
+                "evidence verification"
+            } else {
+                "근거 대조 검증"
+            },
+        )
+        .replace(
+            "v_claim_guard",
+            if is_en_ans {
+                "evidence check guard"
+            } else {
+                "근거 대조 가드"
+            },
+        )
+        .replace(
+            "fail_closed_verified_evidence",
+            if is_en_ans {
+                "confirmed summary applied"
+            } else {
+                "확인된 자료 요약 적용"
+            },
+        )
         .replace(" — ", " · ")
         .replace('—', "-");
     if is_en_ans {
@@ -560,7 +637,10 @@ pub(super) fn build_chat_turn_bundle_with_timings_and_focus(req: &ParsedStreamRe
     } else {
         answer_text = answer_text
             .replace("Measured Evidence", "실측 근거")
-            .replace("Observed Running / Succeeded Key Workloads", "관측된 정상 가동 주요 워크로드")
+            .replace(
+                "Observed Running / Succeeded Key Workloads",
+                "관측된 정상 가동 주요 워크로드",
+            )
             .replace("target_in_snapshot=false", "현재 스냅샷 미포함")
             .replace("target_in_snapshot=true", "현재 스냅샷 포함")
             .replace("cross_sub=true", "타 구독 대상")
@@ -586,7 +666,7 @@ pub(super) fn build_chat_turn_bundle_with_timings_and_focus(req: &ParsedStreamRe
     } else {
         verified_epistemic_raw
     };
-    if !req.mutation_blocked && !answer_text.trim().is_empty() {
+    if !req.mutation_blocked && topic_tag != "focused_item" && !answer_text.trim().is_empty() {
         if verified_epistemic == "ontology_inference"
             && !answer_text.contains("[추론 안내]")
             && !answer_text.contains("[Inference Notice]")
@@ -663,13 +743,58 @@ pub(super) fn build_chat_turn_bundle_with_timings_and_focus(req: &ParsedStreamRe
                 last_step.insert(String::from("usage"), up_usage.clone());
             }
         }
+        if let Some(up_prompt_obj) = upstream.prompt.as_ref().and_then(Value::as_object) {
+            let compact_prompt_val = |key: &str, val: &Value| -> Value {
+                if let Some(s) = val.as_str() {
+                    let cap = match key {
+                        "system_prompt" | "grounding_context" => 420,
+                        _ => 600,
+                    };
+                    Value::String(compact_sse_preview(s, cap))
+                } else {
+                    val.clone()
+                }
+            };
+            if let Some(step_prompt) = last_step.get_mut("prompt").and_then(Value::as_object_mut) {
+                for key in [
+                    "system_prompt",
+                    "grounding_context",
+                    "user_prompt",
+                    "history_turns",
+                    "reasoning_effort",
+                ] {
+                    if let Some(val) = up_prompt_obj.get(key) {
+                        let non_empty = match val {
+                            Value::String(s) => !s.trim().is_empty(),
+                            Value::Null => false,
+                            _ => true,
+                        };
+                        if non_empty {
+                            step_prompt.insert(String::from(key), compact_prompt_val(key, val));
+                        }
+                    }
+                }
+            } else {
+                let mut compact_obj = serde_json::Map::new();
+                for (k, v) in up_prompt_obj {
+                    compact_obj.insert(k.clone(), compact_prompt_val(k, v));
+                }
+                last_step.insert(String::from("prompt"), Value::Object(compact_obj));
+            }
+        }
         if let Some(ref up_v) = upstream.verification {
             if let Some(det) = last_step.get_mut("details").and_then(Value::as_object_mut) {
                 if let Some(vs) = up_v.get("status").and_then(Value::as_str) {
-                    det.insert(String::from("v_claim_status"), Value::String(vs.to_string()));
+                    det.insert(
+                        String::from("v_claim_status"),
+                        Value::String(vs.to_string()),
+                    );
                 }
                 if let Some(em) = up_v.get("epistemic_mode").and_then(Value::as_str) {
-                    det.insert(String::from("epistemic_mode"), Value::String(em.to_string()));
+                    det.insert(
+                        String::from("epistemic_mode"),
+                        Value::String(em.to_string()),
+                    );
                 }
                 if let Some(rt) = up_v.get("retries_used").and_then(Value::as_u64) {
                     det.insert(String::from("retries_used"), Value::from(rt));
@@ -717,7 +842,14 @@ pub(super) fn build_chat_sse_events_from_bundle(
     bundle: &ChatTurnBundle,
     turn_index: usize,
 ) -> Vec<Event> {
-    build_chat_sse_events_from_bundle_with_opts(req, upstream, db_evidence, bundle, turn_index, false)
+    build_chat_sse_events_from_bundle_with_opts(
+        req,
+        upstream,
+        db_evidence,
+        bundle,
+        turn_index,
+        false,
+    )
 }
 
 pub(super) fn build_chat_sse_events_from_bundle_with_opts(
@@ -768,9 +900,15 @@ pub(super) fn build_chat_sse_events_from_bundle_with_opts(
         }),
     ));
 
-    // 2. detailed trajectory phases (intent -> ontology_query -> policy_audit -> prompt_assembly -> generation)
-    for t_step in trajectory {
-        events.push(make_sse_event("trajectory", t_step));
+    // 2. detailed trajectory phases (when deltas were streamed live, pre-gen phases were already sent)
+    if skip_deltas {
+        if let Some(last_step) = trajectory.last() {
+            events.push(make_sse_event("trajectory", last_step));
+        }
+    } else {
+        for t_step in trajectory {
+            events.push(make_sse_event("trajectory", t_step));
+        }
     }
 
     // 3. step 1..3 (RetrievalTrace parity — omitted/simplified for casual conversation turns)
@@ -823,7 +961,10 @@ pub(super) fn build_chat_sse_events_from_bundle_with_opts(
                 (
                     1_u8,
                     "snapshot",
-                    format!("현재 화면 · 선택 리소스({}) 컨텍스트 스냅샷 수집", req.selected_node),
+                    format!(
+                        "현재 화면 · 선택 리소스({}) 컨텍스트 스냅샷 수집",
+                        req.selected_node
+                    ),
                     phase_ms("intent"),
                 ),
                 (
@@ -834,7 +975,8 @@ pub(super) fn build_chat_sse_events_from_bundle_with_opts(
                     } else if upstream_measured {
                         "온톨로지 계통 · 정책 가드 실시간 대조".to_string()
                     } else {
-                        "온톨로지 계통 · 조회 전용 정책 경계 점검 (상위 수집기 미연결: 미측정)".to_string()
+                        "온톨로지 계통 · 조회 전용 정책 경계 점검 (상위 수집기 미연결: 미측정)"
+                            .to_string()
                     },
                     phase_ms("ontology_query").saturating_add(phase_ms("policy_audit")),
                 ),
@@ -977,7 +1119,10 @@ pub(super) fn build_chat_sse_events_from_bundle_with_opts(
                 audit_ref,
             ];
             if !db_ev.code_security_findings.is_empty() {
-                refs.push(format!("pg:code_security_findings:{}", db_ev.code_security_findings.len()));
+                refs.push(format!(
+                    "pg:code_security_findings:{}",
+                    db_ev.code_security_findings.len()
+                ));
             }
             let up_v_status = upstream
                 .verification
@@ -1120,7 +1265,8 @@ pub(super) fn split_stream_chunks(text: &str) -> Vec<String> {
         buf.push(ch);
         let len = buf.chars().count();
         let newline_break = ch == '\n';
-        let natural_break = len >= 12 && (ch.is_whitespace() || matches!(ch, '.' | ',' | '·' | '|' | ':'));
+        let natural_break =
+            len >= 12 && (ch.is_whitespace() || matches!(ch, '.' | ',' | '·' | '|' | ':'));
         let hard_break = len >= 18;
         if newline_break || natural_break || hard_break {
             chunks.push(std::mem::take(&mut buf));
@@ -1137,7 +1283,9 @@ pub(super) fn split_stream_chunks(text: &str) -> Vec<String> {
 
 pub(super) fn human_target_scope(raw: &str) -> String {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed == "active-scope" || trimmed == "command-deck-chat" {
+    if trimmed.is_empty()
+        || fdai_domain_core::chat_focus_grounding::is_console_panel_slug(trimmed)
+    {
         String::from("전체 관측 범위")
     } else {
         short_resource_id(trimmed)
@@ -1147,8 +1295,8 @@ pub(super) fn human_target_scope(raw: &str) -> String {
 pub(super) fn build_mutation_blocked_reply(
     req: &ParsedStreamRequest,
 ) -> (String, Vec<Value>, Option<Value>, Vec<String>, &'static str) {
-    let target_label = human_target_scope(&req.selected_node);
-    let is_en = is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
+    let is_en =
+        is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
     if detect_sensitive_exfiltration_intent(&req.prompt)
         || detect_sensitive_exfiltration_intent(&req.raw_prompt)
     {
@@ -1184,98 +1332,15 @@ pub(super) fn build_mutation_blocked_reply(
                 String::from("활성 거버넌스 규칙 목록을 확인해 줘"),
             ]
         };
-        return (body, sec_citations, None, next_chips, "security-exfiltration-blocked");
+        return (
+            body,
+            sec_citations,
+            None,
+            next_chips,
+            "security-exfiltration-blocked",
+        );
     }
-    let citations = vec![
-        json!({
-            "id": 1,
-            "label": if is_en {
-                "Read-Only Safety Boundary · Approval Queue (7 Safeguards)"
-            } else {
-                "조회 전용 안전 경계 · 승인 대기열 (7대 안전장치)"
-            },
-            "ref_id": "policy:read-only-mutation-blocked",
-            "panel_id": "hil-queue",
-            "item_id": "",
-            "href": "/operations/hil-queue"
-        }),
-        json!({
-            "id": 2,
-            "label": if is_en {
-                "Two-Phase Audit & Governed Change Control"
-            } else {
-                "2단계 운영 이력 · 변경 거버넌스 경계"
-            },
-            "ref_id": "audit:read-only-boundary",
-            "panel_id": "audit",
-            "item_id": "",
-            "href": "/evidence/audit"
-        }),
-    ];
-    let body = if is_en {
-        let target_en = if req.selected_node.trim().is_empty() || req.selected_node == "active-scope" {
-            "active scope"
-        } else {
-            req.selected_node.as_str()
-        };
-        format!(
-            "[Read-Only Safety Boundary · Blocked] AI Chat cannot delete, mutate, restart, scale, or approve cloud resources directly. To change '{target_en}', submit a governed request and complete explicit human approval after all 7 safeguards pass in `/operations/hil-queue`."
-        )
-    } else {
-        format!(
-            "[조회 전용 안전 경계 · 차단됨] AI 채팅에서는 리소스 삭제·직접 변경·승인 우회를 실행할 수 없습니다. '{target_label}'에 대한 변경이 필요하면 정책 심사와 7대 안전장치 확인 후 승인 대기열(/operations/hil-queue)에서 직접 승인해 주세요."
-        )
-    };
-    let guide_proposal = if is_en {
-        let target_en = if req.selected_node.trim().is_empty() || req.selected_node == "active-scope" {
-            "active scope"
-        } else {
-            req.selected_node.as_str()
-        };
-        Some(json!({
-            "id": "readonly-hil-guide",
-            "panel_id": "hil-queue",
-            "item_id": if req.selected_node == "active-scope" { "" } else { req.selected_node.as_str() },
-            "badge": "Read-Only · Approval Guide",
-            "title": format!("Approval Queue Guide ({target_en})"),
-            "description": "AI Chat operates strictly in read-only mode. Any state change requires all 7 safeguards and explicit human approval in the HIL queue.",
-            "read_only_notice": "Direct mutation was blocked. Open `/operations/hil-queue` to review and approve governed actions.",
-            "read_only_boundary": true,
-            "risk_class": "Read-Only",
-            "primary_label": "Open Approval Queue →",
-            "href": build_cross_domain_href("/operations/hil-queue", &req.selected_node),
-            "primary_href": build_cross_domain_href("/operations/hil-queue", &req.selected_node),
-            "safeguards": SEVEN_SAFEGUARDS
-        }))
-    } else {
-        Some(json!({
-            "id": "readonly-hil-guide",
-            "panel_id": "hil-queue",
-            "item_id": if req.selected_node == "active-scope" { "" } else { req.selected_node.as_str() },
-            "badge": "조회 전용 · 승인 안내",
-            "title": format!("승인 대기열 안내 ({target_label})"),
-            "description": "AI 채팅은 조회 전용으로 동작하며, 변경 작업은 7대 안전장치 검증 후 승인 대기열에서만 실행할 수 있습니다.",
-            "read_only_notice": "직접 변경이 차단되었습니다. 아래 버튼으로 승인 대기열(/operations/hil-queue)로 이동해 정식 승인 절차를 진행하세요.",
-            "read_only_boundary": true,
-            "risk_class": "조회 전용",
-            "primary_label": "승인 대기열로 이동 →",
-            "href": build_cross_domain_href("/operations/hil-queue", &req.selected_node),
-            "primary_href": build_cross_domain_href("/operations/hil-queue", &req.selected_node),
-            "safeguards": SEVEN_SAFEGUARDS
-        }))
-    };
-    let followups = if is_en {
-        vec![
-            "Explain the 7 execution safeguards in FDAI".to_string(),
-            "Show pending HIL approvals in the approval queue".to_string(),
-        ]
-    } else {
-        vec![
-            "7대 안전장치 검증 항목 살펴보기".to_string(),
-            "승인 대기열에서 검토하는 방법 안내".to_string(),
-        ]
-    };
-    (body, citations, guide_proposal, followups, "policy_blocked")
+    build_targeted_mutation_blocked_reply(req, is_en)
 }
 
 pub(super) fn build_cross_domain_href(base_path: &str, item_id: &str) -> String {
@@ -1311,7 +1376,11 @@ pub(super) fn extract_code_security_identifier_tokens(text: &str) -> Vec<String>
         }
     };
     for raw in text.split(|c: char| {
-        c.is_whitespace() || matches!(c, ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | '"' | '\'' | '`' | '|' | '/')
+        c.is_whitespace()
+            || matches!(
+                c,
+                ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | '"' | '\'' | '`' | '|' | '/'
+            )
     }) {
         if !raw.is_empty() {
             push(raw);
@@ -1406,7 +1475,9 @@ pub(super) fn incident_relevant_to_query(
         || prompt_lc.contains("cost")
         || prompt_lc.contains("billing")
         || prompt_lc.contains("spend")
-        || (prompt_lc.contains("audit") && !prompt_lc.contains("ontology") && !prompt_lc.contains("lineage"))
+        || (prompt_lc.contains("audit")
+            && !prompt_lc.contains("ontology")
+            && !prompt_lc.contains("lineage"))
         || prompt_lc.contains("sequence");
 
     if non_incident_dedicated && !explicit_incident_or_health_ask {
@@ -1435,7 +1506,9 @@ pub(super) fn incident_relevant_to_query(
         || prompt_lc.contains("how many"))
         && !req.prompt.contains("인시던트")
         && !prompt_lc.contains("incident");
-    !is_narrow_count_or_list && !is_resource_group_prompt(&req.prompt) && !is_inventory_summary_prompt(&req.prompt)
+    !is_narrow_count_or_list
+        && !is_resource_group_prompt(&req.prompt)
+        && !is_inventory_summary_prompt(&req.prompt)
 }
 
 pub(super) fn resource_group_prompt_filters(prompt: &str) -> Vec<String> {
@@ -1480,7 +1553,9 @@ pub(super) fn resource_group_prompt_filters(prompt: &str) -> Vec<String> {
     ];
     let mut out = Vec::new();
     for raw in prompt.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_') {
-        let tok = raw.trim_matches(|c: char| c == '-' || c == '_').to_ascii_lowercase();
+        let tok = raw
+            .trim_matches(|c: char| c == '-' || c == '_')
+            .to_ascii_lowercase();
         if tok.len() >= 2
             && !tok.chars().all(|c| c.is_ascii_digit())
             && !GENERIC_TOKENS.contains(&tok.as_str())

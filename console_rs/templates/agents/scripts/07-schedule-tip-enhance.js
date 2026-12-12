@@ -66,10 +66,10 @@
         a.statusLabel = "미측정";
         a.tone = "neutral";
         a.work = "실측 데이터 확인 중 (수집된 데이터 없음)";
-        a.incident = "—";
-        a.incidentLabel = "—";
+        a.incident = "-";
+        a.incidentLabel = "-";
         a.rawIncidentKey = "";
-        a.since = "—";
+        a.since = "-";
         a.observed = false;
         a.liveEventCount = null;
         a.liveDirectCount = null;
@@ -160,15 +160,15 @@
     function applyNotMeasuredPanel(panelId, reason) {
       if (!isLiveModeNow()) return;
       panelLastError[panelId] = reason || "not-measured";
-      const detail = reason ? `미측정 (${reason})` : "DB/상위 미연결 · 0 대체 금지";
+      const detail = reason ? `미측정 (${humanizeErrorReason(reason)})` : "실측 원장 연결 대기";
       if (panelId === "agents" || panelId === "pantheon") {
         AGENTS.forEach((a) => {
           a.status = "unobserved";
           a.statusLabel = "미측정";
           a.tone = "neutral";
           a.work = "수집된 실측 활동 데이터가 없습니다 (미측정)";
-          a.incident = "—";
-          a.since = "—";
+          a.incident = "-";
+          a.since = "-";
           a.observed = false;
           a.liveEventCount = null;
           a.liveModes = [];
@@ -901,8 +901,8 @@
         stopLiveSyncClock();
         updateLivePulseBanner(
           "not-measured",
-          "실시간 판테온 동기화 대기 · 미측정 (DB/상위 미연결: 0 대체 금지)",
-          "PostgreSQL 미연결",
+          "실시간 판테온 동기화 대기 (미측정)",
+          "저장소 연결 대기",
           false
         );
         return;
@@ -973,7 +973,7 @@
     function shortPrincipal(id) {
       const raw = String(id || "").trim();
       if (!raw) return "";
-      if (isZeroPlaceholderPrincipal(raw)) return "미지정 (기본 플레이스홀더)";
+      if (isZeroPlaceholderPrincipal(raw)) return "미지정 (담당자 등록 필요)";
       if (raw.length > 24) return `${raw.slice(0, 8)}…${raw.slice(-4)}`;
       return raw;
     }
@@ -1001,6 +1001,7 @@
       const r = String(rawRole || "reader").trim().toLowerCase();
       if (r === "owner") return "Owner";
       if (r === "approver" || r === "operator") return "Approver";
+      if (r === "contributor") return "Contributor";
       return "Reader";
     }
 
@@ -1089,7 +1090,7 @@
           lastAgentsSseSig = sseSig;
           const detail = ms === "measured"
             ? (total != null ? `실측 연결됨 (누적 ${Number(total).toLocaleString()}건)` : "실시간 스트림 연결됨")
-            : "상위 미연결 · 0 대체 금지";
+            : "실측 원장 연결 대기";
           updateLiveBoundaryBadge(ms, detail);
           syncStreamingContainers(ms === "measured");
           if (ms === "measured" && active) {
@@ -1205,7 +1206,7 @@
         } else if (measurementState === "measured") {
           valEl.textContent = String(AGENTS.filter((a) => a.status === key).length);
         } else {
-          valEl.textContent = "—";
+          valEl.textContent = "-";
         }
       });
     }
@@ -1262,7 +1263,7 @@
       hoState.findingsByAgent = {};
       hoState.baseStewards = {};
       AGENTS.forEach((a) => {
-        hoState.baseStewards[a.name] = { primary: a.primary, backup: a.backup, sla: a.sla, proposal: a.proposal, stewardMeasured: a.stewardMeasured };
+        hoState.baseStewards[a.name] = { primary: a.primary, backup: a.backup, sla: a.sla, proposal: a.proposal, stewardMeasured: a.stewardMeasured, isPlaceholderSteward: Boolean(a.isPlaceholderSteward) };
       });
       applyHoOverridesFromStorage();
       const editBox = document.getElementById("hoEditBox");
@@ -1346,6 +1347,7 @@
           a.tone = "neutral";
           a.observed = false;
           a.liveEventCount = null;
+          a.liveEventCount7d = null;
           a.lastSeenEpochMs = 0;
           a.recent24h = false;
           a.liveModes = [];
@@ -1361,6 +1363,7 @@
         a.tone = meta.tone;
         a.observed = rec.observed !== false;
         a.liveEventCount = Number(rec.event_count || 0);
+        a.liveEventCount7d = rec.event_count_7d != null ? Number(rec.event_count_7d) : null;
         a.recent24h = Boolean(rec.recent_24h);
         if (a.recent24h) recent24hSet.add(a.name);
         a.liveModes = Array.isArray(rec.modes) ? rec.modes : [];
@@ -1368,7 +1371,7 @@
         if (a.liveEventCount > 0) {
           const tsMs = parseEventEpochMs(rec);
           a.lastSeenEpochMs = tsMs != null ? tsMs : 0;
-          a.since = tsMs != null ? H.timestamp(tsMs) : (rec.last_seen_at ? H.timestamp(rec.last_seen_at) : "—");
+          a.since = tsMs != null ? H.timestamp(tsMs) : (rec.last_seen_at ? H.timestamp(rec.last_seen_at) : "-");
           a.rawIncidentKey = rec.latest_action_kind || "";
           const copy = H.composeIncidentCopy({
             agent: a.name,
@@ -1426,17 +1429,36 @@
           `승인(Var) ≠ 실행(Thor) · 38종 전담 · 24h 활성 ${wCnt}명${latestRel ? ` · 최신 ${latestRel}` : ""}`
         );
       }
+      const latestRelForPulse = data.latest_audit_at ? formatRelativeAgeKo(data.latest_audit_at) : "";
       updateLiveBoundaryBadge(
         "measured",
         `실측 연결됨 (누적 ${auditTotal.toLocaleString()}건)`,
         data.status_counts
       );
+      if (agentsSseState !== "paused" && agentsSseState !== "stopped") {
+        const pulseTextEl = document.getElementById("agLivePulseText");
+        const curPulseTxt = pulseTextEl ? String(pulseTextEl.textContent || "").trim() : "";
+        if (!curPulseTxt || curPulseTxt.includes("확인 중") || curPulseTxt === "실시간 스트림") {
+          updateLivePulseBanner(
+            "measured",
+            `실시간 연동됨 · 누적 ${auditTotal.toLocaleString()}건`,
+            latestRelForPulse ? `최신 ${latestRelForPulse}` : "동기화됨",
+            false
+          );
+        }
+      }
       if (data.inventory_telemetry) {
         ingestObserverTelemetry(data.inventory_telemetry, { pulse: false });
       }
       renderAgentsPanel();
       highlightOrgNode(orgState.selected);
       renderOrgInspector(orgState.selected);
+      if (hoState.measured || activePanelId() === "handover") {
+        renderHandoverChecklist();
+      }
+      if (skillState.measured && activePanelId() === "skills") {
+        renderSkillsPanel();
+      }
       hydrateAgentNodeTooltips();
       applyDomainI18nSync(document.querySelector('[data-panel-id="agents"]'));
       applyDomainI18nSync(document.querySelector('[data-panel-id="pantheon"]'));
@@ -1543,13 +1565,13 @@
         const bkpIsPlaceholder = Boolean(bkp && isZeroPlaceholderPrincipal(bkp.id));
         a.isPlaceholderSteward = primIsPlaceholder;
         if (entry.autonomous && !prim) {
-          a.primary = "자율 운영 예외 (HIL 필수)";
+          a.primary = "자율 운영 예외 (담당자 승인 필수)";
           a.backup = "";
         } else {
           a.primary = prim ? shortPrincipal(prim.id) : "미지정";
           a.backup = bkp && !bkpIsPlaceholder ? shortPrincipal(bkp.id) : "";
         }
-        a.sla = `${hopMin}분 내 2차 호출`;
+        a.sla = (entry.escalation_sla && String(entry.escalation_sla).trim()) ? String(entry.escalation_sla).trim() : `${hopMin}분 내 2차 호출`;
         const agFindings = findingByAgent.get(entry.name) || [];
         a.proposal = primIsPlaceholder || agFindings.some((f) => f.code === "backup_missing" || f.severity === "warning" || f.severity === "warn" || f.severity === "error");
       });
@@ -1564,13 +1586,16 @@
         }
       });
 
+      hoState.identityHealthStatus = String((data.identity_health && data.identity_health.status) || "");
+      const maintArr = Array.isArray(data.map && data.map.maintainers) ? data.map.maintainers : [];
+      hoState.maintainersUnassigned = maintArr.length === 0 || maintArr.every((id) => isZeroPlaceholderPrincipal(id));
       hoState.findingsByAgent = {};
       findingByAgent.forEach((arr, agName) => {
         hoState.findingsByAgent[agName] = arr;
       });
       hoState.baseStewards = {};
       AGENTS.forEach((a) => {
-        hoState.baseStewards[a.name] = { primary: a.primary, backup: a.backup, sla: a.sla, proposal: a.proposal, stewardMeasured: a.stewardMeasured };
+        hoState.baseStewards[a.name] = { primary: a.primary, backup: a.backup, sla: a.sla, proposal: a.proposal, stewardMeasured: a.stewardMeasured, isPlaceholderSteward: Boolean(a.isPlaceholderSteward) };
       });
       const prevOverrides = hoState.overrides && typeof hoState.overrides === "object"
         ? JSON.parse(JSON.stringify(hoState.overrides))
@@ -1596,6 +1621,7 @@
             hoState.overrides[nm] = ov;
             const a = AGENT_MAP[nm];
             a.stewardMeasured = true;
+            a.isPlaceholderSteward = false;
             a.primary = ov.primary || a.primary;
             a.backup = ov.backup != null ? ov.backup : a.backup;
             a.sla = ov.sla || a.sla;
@@ -1607,7 +1633,8 @@
 
       renderHandoverTable();
       renderHandoverChecklist();
-      renderOrgInspector(orgState.selected);
+      renderAgentsInspector(agState.selected, { skipFetch: true });
+      renderOrgInspector(orgState.selected, { skipFetch: true });
       hydrateAgentNodeTooltips();
       if (!fromPulse) {
         Shimmer.bg(document.getElementById("hoFilterSummary"), 950);

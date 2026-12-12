@@ -193,17 +193,18 @@
         .slice(0, 4)
         .map((el) => (el.textContent || "").replace(/\s+/g, " ").trim())
         .filter(Boolean);
-      const factHint = factPairs.length ? ` [관측 수치: ${factPairs.join(" · ")}]` : "";
-      const prompt = customPrompt || `[${activeDomainLabel} · ${currentPanelTitle}] '${t}'${meta ? ` (${meta})` : ""}${factHint} 항목의 실측 원장 근거와 권장 조치를 분석해 줘.`;
+      const structuredReason = [meta, factPairs.join(" · ")].filter(Boolean).join(" | ").slice(0, 260);
+      const prompt = customPrompt || `'${t}' 항목의 현재 상태, 실측 근거, 권장 조치를 분석해 줘.`;
       const focusContext = {
         source_domain: activeDomain || "",
         source_panel: currentPanelId || "",
         entity_kind: inferFocusEntityKind(currentPanelId, t, activeDrawerItemId || ""),
         entity_id: activeDrawerItemId || "",
         display_title: t,
-        raw_reason: meta,
+        raw_reason: structuredReason,
       };
       // Close drawer cleanly WITHOUT triggering history.back() and clear stale input text
+      const wasSidebarClosed = !chatOpen;
       closeDrawer({ viaUi: false });
       const chatInp = document.getElementById("chatInput");
       if (chatInp) {
@@ -211,9 +212,35 @@
         chatInp.dispatchEvent(new Event("input", { bubbles: true }));
       }
       toggleChatSidebar(true);
-      appendUserAndAgentTurn(prompt, { focusContext });
+      appendUserAndAgentTurn(prompt, { focusContext, freshSession: wasSidebarClosed });
     });
-    document.querySelectorAll("[data-open-chat-context]").forEach((b) => b.addEventListener("click", () => toggleChatSidebar(true)));
+    document.querySelectorAll("[data-open-chat-context]").forEach((b) => b.addEventListener("click", (ev) => {
+      const wasSidebarClosed = !chatOpen;
+      toggleChatSidebar(true);
+      if (ev.defaultPrevented) return;
+      const isHeaderAsk = (b.textContent || "").includes("이 화면 질문하기") || (b.textContent || "").includes("Ask about this view");
+      if (!isHeaderAsk) return;
+      const screenPrompt = `'${currentPanelTitle || activeDomainLabel}' 화면의 현재 운영 상태와 우선 확인 항목을 요약해 줘.`;
+      const screenFc = {
+        source_domain: activeDomain || "",
+        source_panel: currentPanelId || "",
+        entity_kind: inferFocusEntityKind(currentPanelId, currentPanelTitle || "", ""),
+        entity_id: currentPanelId || "",
+        display_title: currentPanelTitle || activeDomainLabel || "",
+        raw_reason: `${activeDomainLabel || ""} · ${currentPanelTitle || ""}`,
+      };
+      window.__fdaiPendingPrefillFocus = screenFc;
+      window.__fdaiPendingPrefillText = screenPrompt;
+      if (typeof setChatFocusIndicator === "function") setChatFocusIndicator(screenFc);
+      window.setTimeout(() => {
+        const inp = document.getElementById("chatInput");
+        if (inp && !String(inp.value || "").trim()) {
+          inp.value = screenPrompt;
+          inp.dispatchEvent(new Event("input", { bubbles: true }));
+          inp.focus();
+        }
+      }, wasSidebarClosed ? 80 : 20);
+    }));
     document.querySelectorAll("[data-open-chat-dock]").forEach((b) => b.addEventListener("click", () => setChatFullscreen(false)));
     document.querySelectorAll("[data-open-chat-fullscreen]").forEach((b) => b.addEventListener("click", () => setChatFullscreen(true)));
 

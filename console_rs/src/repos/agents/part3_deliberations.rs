@@ -172,15 +172,15 @@ async fn query_deliberation_roi(db: &DbHandle) -> Value {
         None
     };
 
-    let (total_ops, conflicts, escalated) = match stats_res.ok().and_then(|r| r.rows.into_iter().next())
-    {
-        Some(r) => (
-            cell_i64(&r, 0).unwrap_or(0).max(0),
-            cell_i64(&r, 1).unwrap_or(0).max(0),
-            cell_i64(&r, 2).unwrap_or(0).max(0),
-        ),
-        None => (0, 0, 0),
-    };
+    let (total_ops, conflicts, escalated) =
+        match stats_res.ok().and_then(|r| r.rows.into_iter().next()) {
+            Some(r) => (
+                cell_i64(&r, 0).unwrap_or(0).max(0),
+                cell_i64(&r, 1).unwrap_or(0).max(0),
+                cell_i64(&r, 2).unwrap_or(0).max(0),
+            ),
+            None => (0, 0, 0),
+        };
 
     let hot_brier_ema = hot_opt
         .as_ref()
@@ -216,10 +216,16 @@ pub async fn fetch_deliberations_list(
     }
     let lim = limit.clamp(1, 100);
     let mut clauses: Vec<String> = Vec::new();
-    if let Some(cat) = category.map(str::trim).filter(|s| !s.is_empty() && *s != "all") {
+    if let Some(cat) = category
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "all")
+    {
         clauses.push(format!("category = {}", pg_quote_literal(cat)));
     }
-    if let Some(cad) = cadence.map(str::trim).filter(|s| !s.is_empty() && *s != "all") {
+    if let Some(cad) = cadence
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "all")
+    {
         clauses.push(format!("cadence = {}", pg_quote_literal(cad)));
     }
     let where_sql = if clauses.is_empty() {
@@ -253,7 +259,11 @@ pub async fn fetch_deliberations_list(
         .unwrap_or(540);
     let (monthly_used, daily_used) = query_token_usage(db, tz_offset).await;
 
-    let items: Vec<Value> = list_ok.rows.iter().map(|r| row_to_session_summary(r)).collect();
+    let items: Vec<Value> = list_ok
+        .rows
+        .iter()
+        .map(|r| row_to_session_summary(r))
+        .collect();
     Some(json!({
         "measurement_status": "measured",
         "read_only_surface": true,

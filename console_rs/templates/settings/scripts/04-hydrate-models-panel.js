@@ -16,7 +16,7 @@
       setBadgeElement(
         badge,
         "live",
-        `PostgreSQL 실측 · 리전 ${regionTxt} · LLM 호출 ${d.total_invocations ?? 0}건`
+        `실측 연결됨 · 리전 ${regionTxt} · LLM 호출 ${d.total_invocations ?? 0}건`
       );
       const savedModelPrefs = d.saved_preferences?.values || null;
       if (!isFormPanelDirty("settings-models") && savedModelPrefs && typeof savedModelPrefs.deterministic_first === "boolean") {
@@ -128,6 +128,21 @@
         if (caps.length > 0) {
           const usageByCap = new Map();
           usage.forEach((u) => { usageByCap.set(u.capability_id, u); });
+          const endpoints = Array.isArray(d.endpoint_inventory) ? d.endpoint_inventory : [];
+          const narratorCands = Array.isArray(d.narrator?.candidates) ? d.narrator.candidates : [];
+          const findEndpointForCap = (cap, famStr) => {
+            const depName = String(cap.deployment_name || "").trim();
+            if (depName) {
+              const exact = endpoints.find((e) => e && String(e.deployment || "").toLowerCase() === depName.toLowerCase());
+              if (exact) return exact;
+            }
+            const famNorm = String(famStr || "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+            return endpoints.find((e) => e && String(e.deployment || "").toLowerCase().includes(famNorm)) || null;
+          };
+          const findProbeCand = (depName, famStr) => {
+            const key = String(depName || famStr || "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+            return narratorCands.find((c) => c && String(c.deployment || "").toLowerCase().includes(key)) || null;
+          };
           const frag = document.createDocumentFragment();
           caps.forEach((cap) => {
             const capKey = String(cap.name || cap.family || "model");
@@ -139,14 +154,14 @@
             tr.setAttribute("data-sl-item-aliases", [cap.name, cap.family].filter(Boolean).join("\n"));
             tr.tabIndex = 0;
             const u = usageByCap.get(cap.name);
-            const tierKo = cap.tier === "T1" ? "T1 경량" : (cap.tier === "T2" ? "T2 심층" : String(cap.tier || "-"));
-            const tpmTxt = cap.capacity_tpm ? `${Math.round(cap.capacity_tpm / 1000)}K TPM` : "-";
+            const tierKo = cap.tier === "T1" ? "T1 경량" : (cap.tier === "T2" ? "T2 심층" : String(cap.tier || "기본 계층"));
+            const tpmTxt = cap.capacity_tpm ? `${Math.round(cap.capacity_tpm / 1000)}K TPM` : "";
             const usageTxt = u ? `${u.calls}회 · $${u.total_cost_usd}` : "호출 이력 없음";
             const cells = [
               [String(cap.family || capKey), "cell-strong"],
               [`${cap.publisher || "미측정"} · ${tierKo}`, "cell-muted"],
-              [`${cap.sku || "-"} · ${tpmTxt}`, "cell-mono"],
-              [usageTxt, "cell-mono"],
+              [`${cap.sku || "-"} · ${tpmTxt || "-"}`, "cell-num"],
+              [usageTxt, "cell-num"],
               [roleKo, ""]
             ];
             cells.forEach(([text, cls]) => {
@@ -216,37 +231,55 @@
             tr.appendChild(tdAct);
             frag.appendChild(tr);
 
+            const ep = findEndpointForCap(cap, famStr);
+            const probe = findProbeCand(ep?.deployment || cap.deployment_name, famStr);
+            const resolvedDep = String(ep?.deployment || cap.deployment_name || famStr);
+            const epParts = [resolvedDep];
+            if (d.region) epParts.push(`리전 ${d.region}`);
+            if (ep?.api_version) epParts.push(`API ${ep.api_version}`);
+            const invMode = cap.selection_mode === "pinned" ? "고정 바인딩" : "자동 라우팅";
+            const invWhen = cap.invocation === "always"
+              ? "상시 사용"
+              : (cap.invocation === "on_novel_case" ? "복합 모호 사례 시" : "정책 조건 호출");
+            const quotaParts = [cap.sku || "기본 할당"];
+            if (tpmTxt) quotaParts.push(tpmTxt);
+            quotaParts.push(`${invMode} · ${invWhen}`);
+            const tokenPart = u
+              ? ` · 입력 ${Number(u.prompt_tokens ?? 0).toLocaleString()} / 출력 ${Number(u.completion_tokens ?? 0).toLocaleString()} 토큰`
+              : "";
+            const probeTxt = probe
+              ? (probe.total_p50_ms != null
+                ? `p50 ${Math.round(probe.total_p50_ms)}ms${probe.ttft_p50_ms != null ? ` · TTFT ${Math.round(probe.ttft_p50_ms)}ms` : ""} (표본 ${probe.total_samples || 0}회)`
+                : "배포 정상 · 속도 점검 대기")
+              : null;
+            const verPart = cap.version ? ` v${cap.version}` : "";
+            const modelFacts = [
+              ["역할 · 계층", `${tierKo} · ${roleKo}`],
+              ["엔드포인트 · 배포명", epParts.join(" · ")],
+              ["모델 · 할당량", `${famStr}${verPart} · ${quotaParts.join(" · ")}`],
+              ["최근 호출 · 토큰", `${usageTxt}${tokenPart}`]
+            ];
+            if (probeTxt) modelFacts.push(["속도 점검 상태", probeTxt]);
+            modelFacts.push(["최근 사용 시각", u?.last_used ? slHumanize.ts(u.last_used) : "호출 이력 없음"]);
             slItemRegistry.set(itemId, {
               itemId,
-              title: `${roleKo} (${cap.family || capKey})`,
-              subtitle: `AI 모델 카탈로그 · ${cap.publisher || "미측정"} · ${tierKo}`,
-              badgeText: active ? "활성 (연결됨)" : String(cap.status || "미측정"),
+              title: `${roleKo} (${famStr})`,
+              subtitle: `AI 모델 · ${cap.publisher || "Azure OpenAI"} · ${tierKo}`,
+              badgeText: statusText,
               badgeTone: active ? "live" : "neutral",
-              body: slHumanize.capabilityDesc(capKey) + (u
-                ? ` 최근 누적 ${u.calls}회 호출되었으며 총 비용은 $${u.total_cost_usd}입니다.`
-                : " 아직 기록된 호출 이력이 없습니다."),
-              facts: [
-                ["공급자 · 계층", `${cap.publisher || "공급자 확인 대기"} · ${tierKo}`],
-                ["할당량 (SKU)", `${cap.sku || "기본 할당"} · ${tpmTxt}`],
-                ["실측 호출 · 비용", usageTxt],
-                ["선택 방식", cap.selection_mode === "pinned" ? "고정 바인딩" : String(cap.selection_mode || "자동")],
-                ["최근 사용 시각", u?.last_used ? slHumanize.ts(u.last_used) : "호출 이력 대기 중 (실측 0회)"]
-              ],
-              techFacts: [
-                ["원본 기능 키", capKey],
-                ["모델 패밀리", String(cap.family || "-")],
-                ["모델 버전", String(cap.version || "-")],
-                ["호출 정책", String(cap.invocation || "-")],
-                ["프롬프트/완료 토큰", u ? `${u.prompt_tokens ?? 0} / ${u.completion_tokens ?? 0}` : "-"]
-              ],
+              body: slHumanize.capabilityDesc(capKey),
+              facts: modelFacts,
+              techFacts: [],
               footerLinks: [
-                { href: buildCrossPanelUrl("llm-cost", capKey), label: "AI 모델 비용 현황 보기 →" }
+                { href: "/settings/models#slT1ProbeGroup", label: "연결 · 속도 점검 →" },
+                { href: buildCrossPanelUrl("llm-cost", capKey), label: "AI 비용 · 토큰 분석 →" },
+                { href: "/settings/runtime", label: "운영 정책 · 라우팅 →" }
               ]
             });
           });
           tbody.replaceChildren(frag);
         } else {
-          tbody.replaceChildren(createEmptyTableRow(7, "PostgreSQL에 수집된 모델 카탈로그 배포가 없습니다."));
+          tbody.replaceChildren(createEmptyTableRow(7, "수집된 모델 카탈로그 배포가 없습니다."));
         }
       }
       const panel = document.querySelector('[data-sl-form-panel="settings-models"]');
@@ -306,6 +339,99 @@
         }
         evaluateFormPanel(panel);
       }
+      const rtHealth = d.runtime || {};
+      const healthSummary = `프로세스 ${d.process_runtime_count ?? 0}개 · 영속 저장소 ${rtHealth.state_store_durable ? "정상" : "미확인"} · 기본 전송 ${rtHealth.primary_transport_configured ? "연결됨" : "미구성"}`;
+      const revUpdated = `${revLabel}${d.updated_at ? ` · 최근 갱신 ${slHumanize.ts(d.updated_at)}` : ""}`;
+      const availObj = d.availability_policy && typeof d.availability_policy === "object" ? d.availability_policy : {};
+      const availSummary = `${availObj.enabled ? "활성" : "비활성"}${availObj.max_age_seconds != null ? ` · 최대 경과 ${availObj.max_age_seconds}초` : ""}${Array.isArray(availObj.resource_types) && availObj.resource_types.length ? ` · 대상 ${availObj.resource_types.length}종` : ""}`;
+      const rtFooterLinks = [
+        { href: "/settings/diagnostics", label: "시스템 상태 진단 →" },
+        { href: buildCrossPanelUrl("trust-routing", null), label: "신뢰 라우팅 정책 →" },
+        { href: "/settings/environment", label: "실행 환경 · 수집기 →" }
+      ];
+      const runtimePolicyDefs = [
+        {
+          id: "policy:shadow-invariant",
+          title: "신규 자동화 시범 관찰(Shadow) 모드 시작",
+          badgeText: "고정 보호",
+          badgeTone: "live",
+          body: "승격 심사 게이트를 통과하기 전까지 신규 자동화 기능은 실제 리소스를 변경하지 않고 제안만 기록합니다.",
+          val: `시범 관찰 기본 (${rtHealth.autonomy_default === "shadow" ? "적용 중" : "보호 유지"})`,
+          guide: "헌법 불변식으로 콘솔에서 해제할 수 없으며, 승격 레지스트리 절차를 통해서만 전환됩니다."
+        },
+        {
+          id: "policy:no-zero-invariant",
+          title: "미수집 지표 분리 · 무응답 자동 거부",
+          badgeText: "고정 보호",
+          badgeTone: "live",
+          body: "수집 실패 항목은 미수집으로 분리 표기하고, 승인 만료 시 무응답 요청은 항상 자동 거부합니다.",
+          val: "미수집 분리 · 침묵 자동 거부 활성",
+          guide: "수집기 미연결 항목은 [실행 환경 · 수집기] 또는 [시스템 상태 진단]에서 원인을 확인하세요."
+        },
+        {
+          id: "policy:autonomy-profile",
+          title: "자율성 프로필",
+          badgeText: "고영향 정책",
+          badgeTone: "human",
+          body: "운영 조치를 제안만 할지, 단일 또는 다중 담당자 승인 후 실행할지 제어 방식을 결정합니다.",
+          val: humanizeAutonomyProfile(d.autonomy_profile),
+          guide: "변경 시 3단계 위험 확인 체크리스트를 완료한 뒤 [정책 리비전 저장 요청]으로 반영하세요."
+        },
+        {
+          id: "policy:approval-expiry",
+          title: "승인 요청 만료 시간",
+          badgeText: d.approval_expiry_measured ? `${d.approval_expiry_min}분` : "기본 표시값",
+          badgeTone: d.approval_expiry_measured ? "live" : "neutral",
+          body: "지정 시간 내 담당자 응답이 없으면 승인 요청이 자동 취소되며 변경은 실행되지 않습니다.",
+          val: d.approval_expiry_measured ? `${d.approval_expiry_min}분 (저장됨)` : "미저장 · 기본 표시값 15분",
+          guide: d.approval_expiry_measured ? "고영향 항목 · 변경 시 위험 확인 후 저장됩니다." : "명시적 저장값이 없습니다. 운영 기준에 맞게 선택 후 저장하세요."
+        },
+        {
+          id: "policy:turn-budget",
+          title: "조사 에이전트 단일 턴 최대 예산",
+          badgeText: `${d.turn_budget_sec ?? 60}초`,
+          badgeTone: "live",
+          body: "단일 조사 턴에서 허용되는 최대 실행 시간입니다. 허용 범위는 10~300초입니다.",
+          val: `${d.turn_budget_sec ?? 60}초 (허용 10~300초)`,
+          guide: "일반 한도 항목 · 값을 조정하면 변경 즉시 자동 저장됩니다."
+        },
+        {
+          id: "policy:batch-concurrency",
+          title: "배치 동시 실행 상한",
+          badgeText: d.batch_concurrency_measured ? `동시 ${d.batch_concurrency}건` : "기본 표시값",
+          badgeTone: d.batch_concurrency_measured ? "live" : "neutral",
+          body: "동시 작업 폭주를 방지하기 위한 배치 실행 상한입니다 (허용 1~4).",
+          val: d.batch_concurrency_measured ? `동시 ${d.batch_concurrency}건 (저장됨)` : "미저장 · 기본 표시값 2건",
+          guide: "부하가 높을 때는 1~2로 낮추고, 변경 시 즉시 자동 저장됩니다."
+        },
+        {
+          id: "policy:availability-policy",
+          title: "리소스 가용성 탐지 정책",
+          badgeText: availObj.enabled ? "활성" : "비활성",
+          badgeTone: availObj.enabled ? "live" : "neutral",
+          body: "관측 신선도 임계치와 대상 리소스 유형별 가용성 탐지 기준을 정의합니다.",
+          val: availSummary,
+          guide: "JSON 편집 후 [JSON 정렬]로 구문을 검증하고 정책 리비전으로 저장하세요."
+        }
+      ];
+      runtimePolicyDefs.forEach((item) => {
+        slItemRegistry.set(item.id, {
+          itemId: item.id,
+          title: item.title,
+          subtitle: `운영 정책 · ${slHumanize.env(d.environment)}`,
+          badgeText: item.badgeText,
+          badgeTone: item.badgeTone,
+          body: item.body,
+          facts: [
+            ["현재 적용 값", item.val],
+            ["런타임 헬스", healthSummary],
+            ["정책 리비전", revUpdated],
+            ["조치 가이드", item.guide]
+          ],
+          techFacts: [],
+          footerLinks: rtFooterLinks
+        });
+      });
       if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false });
       return res.data;
     }
@@ -418,19 +544,15 @@
               subtitle: `사용자 · 권한 (IAM) · ${kindLabel}`,
               badgeText: `${roleKo} (${role})`,
               badgeTone: role === "Owner" ? "human" : "live",
-              body: `${dispName} 주체에 ${roleKo}(${role}) 역할이 할당되어 있습니다. 사유: ${u.justification || "-"}`,
+              body: u.justification ? `배정 사유: ${u.justification}` : `${dispName} 주체에 ${roleKo}(${role}) 역할이 배정되었습니다.`,
               facts: [
-                ["주체 유형", kindLabel],
-                ["부여 역할", `${roleKo} (${role})`],
                 ["대상 범위", scopeKo],
-                ["할당자 · 갱신", `${u.assigned_by || "관리자"} · ${slHumanize.ts(u.updated_at)}`]
+                ["할당자 · 갱신 시각", `${u.assigned_by || "관리자"} · ${slHumanize.ts(u.updated_at)}`]
               ],
-              techFacts: [
-                ["주체 식별자", subId],
-                ["저장 키", String(u.key || "settings:iam:user")]
-              ],
+              techFacts: [],
               footerLinks: [
-                { href: buildCrossPanelUrl("audit", subId), label: "운영 이력 보기 →" }
+                { href: buildCrossPanelUrl("audit", subId), label: "운영 이력 보기 →" },
+                { href: "/settings/scope", label: "관제 범위 설정 →" }
               ]
             });
           });
@@ -466,25 +588,20 @@
             tr.append(tdActor, tdRole, tdEv, tdSt);
             frag.appendChild(tr);
 
-            const lastSeenKo = a.last_seen ? slHumanize.ts(a.last_seen) : "활동 시각 기록 대기 중";
+            const lastSeenKo = a.last_seen ? slHumanize.ts(a.last_seen) : "활동 기록 대기";
             slItemRegistry.set(itemId, {
               itemId,
               title: actorKo,
               subtitle: `사용자 · 권한 (IAM) · ${roleKo}`,
               badgeText: "운영 이력 관측됨",
               badgeTone: "live",
-              body: `${actorKo} 주체는 운영 이력에서 총 ${a.events ?? 0}건의 운영 이벤트로 관측되었습니다. 승인자 신원과 격리 실행기 신원은 항상 분리되어 자가 승인이 차단됩니다.`,
+              body: `최근 운영 이력에서 ${Number(a.events ?? 0).toLocaleString()}건의 이벤트가 관측된 주체입니다.`,
               facts: [
-                ["권한 역할", roleKo],
-                ["관측 감사 이벤트", `${a.events ?? 0}건`],
+                ["역할 · 관측 건수", `${roleKo} (${role}) · ${Number(a.events ?? 0).toLocaleString()}건`],
                 ["최근 활동 시각", lastSeenKo],
-                ["권한 분리 불변식", "승인자 ≠ 실행자 (강제)"]
+                ["권한 분리 경계", "승인자 ≠ 실행자 · 자가 승인 차단"]
               ],
-              techFacts: [
-                ["원본 주체 식별자", rawActor],
-                ["원본 역할 코드", role],
-                ["최근 관측 ISO", String(a.last_seen || "-")]
-              ],
+              techFacts: [],
               footerLinks: [
                 { href: buildCrossPanelUrl("audit", rawActor), label: "운영 이력 보기 →" }
               ]
@@ -544,25 +661,25 @@
           tr.append(tdAg, tdP, tdB, tdE, tdCov);
           frag.appendChild(tr);
 
+          const missingRoles = [];
+          if (!st.primary?.assignee_id) missingRoles.push("주 담당");
+          if (!st.backup?.assignee_id) missingRoles.push("예비 담당");
           slItemRegistry.set(itemId, {
             itemId,
-            title: `${ag} 에이전트 담당자 배정`,
-            subtitle: "사용자 · 권한 (IAM) · 15-판테온 스튜어드십",
+            title: `${ag} 에이전트 담당자`,
+            subtitle: "사용자 · 권한 (IAM) · 15-판테온",
             badgeText: lbl,
             badgeTone: tone,
-            body: `${ag} 에이전트의 주 담당·예비 담당·에스컬레이션 경로입니다. 담당자 배정은 책임·알림 라우팅이며 인프라 실행 권한을 부여하지 않습니다.`,
+            body: `${ag} 에이전트의 장애 알림·에스컬레이션 담당 체계입니다.`,
             facts: [
-              ["주 담당 (Primary)", st.primary?.assignee_id ? fmtDutyCell(st.primary) : "미배정 (상단 배정 폼에서 지정 가능)"],
-              ["예비 담당 (Backup)", st.backup?.assignee_id ? fmtDutyCell(st.backup) : "미배정 (예비 담당 추가 권장)"],
-              ["에스컬레이션", st.escalation?.assignee_id ? fmtDutyCell(st.escalation) : "미배정 (기본 Owner 에스컬레이션 적용)"],
-              ["커버리지 상태", cov === "unassigned" ? "미배정 · 담당자 지정 대기" : lbl]
+              ["주 담당 / 예비 담당", `${st.primary?.assignee_id ? fmtDutyCell(st.primary) : "미배정"} / ${st.backup?.assignee_id ? fmtDutyCell(st.backup) : "미배정"}`],
+              ["에스컬레이션", st.escalation?.assignee_id ? fmtDutyCell(st.escalation) : "미배정 (기본 Owner 적용)"],
+              ["보완 필요 항목", missingRoles.length ? `${missingRoles.join(" · ")} 미지정 (상단 배정 폼에서 지정)` : "이중 담당 충족"]
             ],
-            techFacts: [
-              ["에이전트 키", ag],
-              ["배정 API", "POST /api/v4/settings/iam/assignments"]
-            ],
+            techFacts: [],
             footerLinks: [
-              { href: buildCrossPanelUrl("handover", ag), label: "인수인계 · 담당자 현황 →" }
+              { href: buildCrossPanelUrl("handover", ag), label: "인수인계 · 담당자 현황 →" },
+              { href: buildCrossPanelUrl("audit", ag), label: "운영 이력 보기 →" }
             ]
           });
         });
@@ -685,15 +802,13 @@
               badgeTone: isSelfOwned ? "sec" : "human",
               body: String(req.reason || "권한 부여 검토 요청입니다."),
               facts: [
-                ["요청 역할", `${slHumanize.role(reqRole)} (${reqRole})`],
-                ["대상 주체", slHumanize.actor(req.target_subject_id)],
-                ["요청자", slHumanize.actor(req.requester_subject_id)],
-                ["대상 범위", slHumanize.scopeLabel(req.scope || "subscription")]
+                ["요청 역할 · 범위", `${slHumanize.role(reqRole)} (${reqRole}) · ${slHumanize.scopeLabel(req.scope || "subscription")}`],
+                ["대상 주체 · 요청자", `${slHumanize.actor(req.target_subject_id)} · 요청 ${slHumanize.actor(req.requester_subject_id)}`],
+                ["처리 조건", isSelfOwned ? "본인 요청은 승인 불가 (다른 Owner 검토 필요)" : "검토 사유 20자 이상 입력 후 승인 제안/반려 가능"]
               ],
-              techFacts: [
-                ["요청 식별자", reqId],
-                ["원본 대상 키", String(req.target_subject_id || "-")],
-                ["원본 요청자 키", String(req.requester_subject_id || "-")]
+              techFacts: [],
+              footerLinks: [
+                { href: buildCrossPanelUrl("audit", reqId), label: "운영 이력 보기 →" }
               ]
             });
           });
@@ -723,19 +838,17 @@
             slItemRegistry.set(itemId, {
               itemId,
               title: dec.decision === "approve" ? "권한 승인 제안 기록" : "권한 요청 반려 기록",
-              subtitle: "사용자 · 권한 (IAM) · 실측 결정 이력",
+              subtitle: "사용자 · 권한 (IAM) · 결정 이력",
               badgeText: dec.decision === "approve" ? "승인 제안됨" : "반려됨",
               badgeTone: dec.decision === "approve" ? "live" : "sec",
-              body: String(dec.reason || "운영 이력에 기록된 권한 결정 이력입니다."),
+              body: String(dec.reason || "운영 이력에 기록된 권한 결정입니다."),
               facts: [
-                ["검토자", slHumanize.actor(dec.actor_subject_id)],
-                ["결정 결과", dec.decision === "approve" ? "승인 제안" : "반려"],
+                ["검토자 · 결과", `${slHumanize.actor(dec.actor_subject_id)} · ${dec.decision === "approve" ? "승인 제안" : "반려"}`],
                 ["기록 시각", slHumanize.ts(rec.recorded_at)]
               ],
-              techFacts: [
-                ["요청 식별자", reqId],
-                ["저장 키", String(rec.key || "-")],
-                ["원본 기록 ISO", String(rec.recorded_at || "-")]
+              techFacts: [],
+              footerLinks: [
+                { href: buildCrossPanelUrl("audit", reqId), label: "운영 이력 보기 →" }
               ]
             });
           });
@@ -764,7 +877,29 @@
       const elRev = document.getElementById("slIntMcpRev");
       if (elRev) elRev.textContent = `${mcpRevTxt} (서버 ${d.mcp_catalog?.mcp_server_count ?? 0}개)`;
       const elLinks = document.getElementById("slIntChannelLinks");
-      if (elLinks) elLinks.textContent = `연결 ${d.channel_links?.identity_links_count ?? 0}건 · 대기 ${d.channel_links?.pairing_requests_count ?? 0}건`;
+      if (elLinks) {
+        const idCnt = d.channel_links?.identity_links_count ?? 0;
+        const waitCnt = d.channel_links?.pairing_requests_count ?? 0;
+        const slObj = res.data.a1_bidirectional?.slack || {};
+        const slLive = String(slObj.gateway_status?.live_connection_state || "");
+        const slBot = Boolean(slObj.bot_token_configured);
+        const slGap = Boolean(slObj.app_id_mismatch)
+          || (Array.isArray(slObj.missing_required_scopes) && slObj.missing_required_scopes.length > 0);
+        const slCh = slObj.channel_name ? `#${String(slObj.channel_name).replace(/^#+/, "")}` : "";
+        if (slBot) {
+          if (slGap) {
+            elLinks.textContent = "Slack 점검 필요";
+          } else if (slLive === "connected") {
+            elLinks.textContent = slCh ? `Slack 연결됨 (${slCh})` : "Slack 실시간 연결됨";
+          } else if (slLive === "operator_offline") {
+            elLinks.textContent = "Slack 구성됨 (게이트웨이 미기동)";
+          } else {
+            elLinks.textContent = slCh ? `Slack 구성됨 (${slCh})` : "Slack 구성됨";
+          }
+        } else {
+          elLinks.textContent = `연결 ${idCnt}건 · 대기 ${waitCnt}건`;
+        }
+      }
       const elOcr = document.getElementById("slIntOcrEffective");
       if (elOcr) elOcr.textContent = slHumanize.ocrProvider(d.document_ocr?.effective_provider);
       const elTr = document.getElementById("slIntPrimaryTransport");
@@ -820,6 +955,7 @@
             code.id = codeId;
             const maskedUrl = String(wh.url_masked || "미측정");
             code.setAttribute("data-masked", maskedUrl);
+            if (wh.probe_url) code.setAttribute("data-probe-url", String(wh.probe_url));
             code.textContent = maskedUrl;
             left.appendChild(strong);
             if (wh.env_var_name) {
@@ -857,39 +993,59 @@
             row.appendChild(left);
             row.appendChild(tools);
             frag.appendChild(row);
+            const srcText = wh.source === "env"
+              ? "환경변수 자동 감지"
+              : (wh.source === "local_fdai_env"
+                ? "로컬 .fdai 구성 감지"
+                : (wh.source === "slack_oauth" ? "테넌트 Slack OAuth" : "콘솔 마스킹 등록"));
+            const latestTestText = document.getElementById("slWebhookLastResult")?.textContent?.trim();
             slItemRegistry.set(itemId, {
               itemId,
               title: String(wh.label || whId),
-              subtitle: "외부 연동 · A2/A4 단방향 알림 웹훅",
-              badgeText: "단방향 알림 경계",
+              subtitle: `외부 연동 · ${String(wh.provider || "Webhook")} 단방향 알림`,
+              badgeText: "단방향 알림",
               badgeTone: "neutral",
-              body: "단방향 운영 경보 및 요약 알림만 발송하는 웹훅 채널입니다. A1 승인 권한을 부여하지 않으며 비밀 URL은 항상 마스킹됩니다.",
+              body: "장애 경보 및 운영 요약 발송 전용 웹훅입니다. URL 시크릿은 마스킹 상태로만 노출됩니다.",
               facts: [
-                ["신뢰 경계", "A2/A4 단방향 알림 전용"],
-                ["등록 출처", wh.source === "env" ? "환경변수 자동 감지" : (wh.source === "local_fdai_env" ? "로컬 .fdai 구성 자동 감지" : (wh.source === "slack_oauth" ? "테넌트 Slack OAuth" : "콘솔 마스킹 등록"))],
-                ["바인딩 환경변수", String(wh.env_var_name || "FDAI_SLACK_OPS_WEBHOOK_URL")],
-                ["시크릿 보호", "URL 마스킹 · 콘솔 미노출"]
+                ["등록 출처 · 바인딩 키", `${srcText} · ${String(wh.env_var_name || "FDAI_SLACK_OPS_WEBHOOK_URL")}`],
+                ["마스킹 URL", maskedUrl],
+                ["최근 점검", latestTestText ? latestTestText.replace(/^최근 웹훅 점검(?: 기록)?:\s*/, "") : "점검 기록 없음"]
               ],
-              techFacts: [
-                ["웹훅 식별자", whId],
-                ["공급자", String(wh.provider || "webhook")],
-                ["경계 코드", String(wh.boundary || "notification_only")],
-                ["마스킹 URL", maskedUrl]
+              techFacts: [],
+              footerLinks: [
+                { href: "/settings/integrations?tab=delivery", label: "알림 전송 이력 · 브레이커 →" },
+                { href: "/settings/diagnostics", label: "시스템 상태 진단 →" }
               ]
             });
           });
           whList.replaceChildren(frag);
         } else {
+          const primarySlackReady = Boolean(res.data.a1_bidirectional?.slack?.bot_token_configured);
+          const quickDisc = document.getElementById("slSlackQuickConnectDisclosure");
+          if (quickDisc) quickDisc.open = !primarySlackReady;
           if (whProbeBox) {
             whProbeBox.hidden = false;
-            whProbeBox.open = true;
+            whProbeBox.open = !primarySlackReady;
           }
-          whList.replaceChildren(
-            createEmptyNoticeBox(
-              "구성된 A2/A4 알림 웹훅 채널 없음",
-              "상단의 [1. Slack 앱 1-Click 생성 (Manifest)] → [2. Slack으로 연결 (OAuth)] 또는 아래 웹훅 즉시 등록으로 첫 알림 채널을 연결하세요."
-            )
-          );
+          if (primarySlackReady) {
+            const sl = res.data.a1_bidirectional.slack;
+            const chLabel = sl.channel_name
+              ? `#${String(sl.channel_name).replace(/^#+/, "")} (${sl.channel_id || ""})`
+              : (sl.channel_id || "기본 채널");
+            whList.replaceChildren(
+              createEmptyNoticeBox(
+                `기본 협업 채널(Slack · ${chLabel})이 운영 알림(A2·A4)을 함께 담당합니다`,
+                "같은 Slack 봇을 중복 등록할 필요가 없습니다. 별도 알림방이나 외부 시스템에 단방향 웹훅을 추가할 때만 아래 항목을 열어 등록하세요."
+              )
+            );
+          } else {
+            whList.replaceChildren(
+              createEmptyNoticeBox(
+                "추가 알림 전용 웹훅 없음",
+                "위쪽 기본 협업 채널(Slack · Teams)을 연결하거나, 알림 전용 외부 웹훅이 필요할 때 아래에서 등록하세요."
+              )
+            );
+          }
         }
       }
 
@@ -911,6 +1067,10 @@
       if (loginSub) {
         loginSub.textContent = lp.login_actor ? slHumanize.actor(lp.login_actor) : "미측정";
       }
+      const selfSlackEmail = document.getElementById("slA1SlackSelfEmailInput");
+      if (selfSlackEmail && !selfSlackEmail.value.trim() && typeof lp.login_actor === "string" && lp.login_actor.includes("@")) {
+        selfSlackEmail.value = lp.login_actor.trim();
+      }
       syncEmailRecipientPreview();
 
       const prevHtml = document.getElementById("slEmailPreviewHtml");
@@ -924,10 +1084,10 @@
           subjRow.appendChild(document.createTextNode(String(lp.subject)));
           const evRow = document.createElement("div");
           evRow.className = "wb-item-sub";
-          evRow.textContent = `근거: ${String(lp.evidence || "PostgreSQL 실측")}`;
+          evRow.textContent = `근거: ${String(lp.evidence || "실측 데이터")}`;
           const scopeRow = document.createElement("div");
           scopeRow.className = "wb-item-sub";
-          scopeRow.textContent = `관측 범위: ${String(lp.scope || "-")}`;
+          scopeRow.textContent = `관측 범위: ${String(lp.scope || "구독 전체")}`;
           const badgeRow = document.createElement("div");
           badgeRow.className = "toolbar-inline";
           const b1 = document.createElement("span");
@@ -935,7 +1095,7 @@
           const b1Dot = document.createElement("span");
           b1Dot.className = "cs-dot";
           b1.appendChild(b1Dot);
-          b1.appendChild(document.createTextNode("PostgreSQL 실측"));
+          b1.appendChild(document.createTextNode("실측 연결됨"));
           const b2 = document.createElement("span");
           b2.className = "sl-scope-meta";
           b2.textContent = "조회 전용 알림";
@@ -992,10 +1152,182 @@
         if (ocr && typeof ocr === "object") {
           const stateMap = { absent: "미생성", ready: "사용 가능", configured: "구성됨" };
           const stTxt = stateMap[ocr.azure_resource_state] || String(ocr.azure_resource_state || "미측정");
-          ocrAzureSub.textContent = `PostgreSQL 실측 리소스 상태: ${stTxt} · 사용 가능 여부: ${ocr.azure_available === true ? "예" : "아니오"}`;
+          ocrAzureSub.textContent = `실측 리소스 상태: ${stTxt} · 사용 가능 여부: ${ocr.azure_available === true ? "예" : "아니오"}`;
         } else {
           ocrAzureSub.textContent = "미측정 (Azure Document Intelligence 상태 미수집)";
         }
+      }
+
+      // Hydrate right-hand live channel status sidebar (insp-card)
+      const asideList = document.getElementById("slIntSidebarChannelList");
+      const asideBadge = document.getElementById("slIntSidebarHealthBadge");
+      const asideUpdated = document.getElementById("slIntSidebarUpdatedAt");
+      if (asideList) {
+        const a1 = res.data.a1_bidirectional || {};
+        const sl = a1.slack || {};
+        const a1Active = String(a1.active_provider || "").toLowerCase();
+        const slackReady = Boolean(sl.a1_approval_ready && sl.a3_chat_ready);
+        const slackPartial = Boolean(sl.bot_token_configured || sl.app_token_configured);
+        const teamsCfg = Boolean(res.data.channels_boundary?.a1_approval?.configured);
+        const latestTest = Array.isArray(d.recent_boundary_tests) && d.recent_boundary_tests[0]
+          ? d.recent_boundary_tests[0]
+          : null;
+        const verifiedTs = latestTest?.recorded_at
+          ? slHumanize.ts(latestTest.recorded_at)
+          : (lp.observed_at ? slHumanize.ts(lp.observed_at) : `${nowTime()} KST`);
+        if (asideUpdated) asideUpdated.textContent = `마지막 검증: ${verifiedTs}`;
+
+        const slLiveState = String(sl?.gateway_status?.live_connection_state || "");
+        const slHasGap = Boolean(sl.app_id_mismatch)
+          || (Array.isArray(sl.missing_required_scopes) && sl.missing_required_scopes.length > 0);
+        const slChDisplay = sl.channel_name
+          ? `#${String(sl.channel_name).replace(/^#+/, "")}`
+          : (sl.channel_id ? `채널 ${sl.channel_id}` : "");
+        const slackRow = (() => {
+          if (slHasGap) {
+            const reasons = [];
+            if (sl.app_id_mismatch) reasons.push(`앱 ID 불일치(${sl.xapp_embedded_app_id || "?"} ≠ ${sl.app_id || "?"})`);
+            if (Array.isArray(sl.missing_required_scopes) && sl.missing_required_scopes.length > 0) {
+              reasons.push(`권한 누락(${sl.missing_required_scopes.join(", ")})`);
+            }
+            return {
+              name: "Slack (기본 협업 · A1/A3/A2)",
+              tone: "sre",
+              status: "권한·앱 점검",
+              meta: reasons.join(" · ")
+            };
+          }
+          if (slLiveState === "connected") {
+            return {
+              name: "Slack (기본 협업 · A1/A3/A2)",
+              tone: "live",
+              status: "실시간 연결됨",
+              meta: `Socket Mode${slChDisplay ? ` · ${slChDisplay}` : ""}`
+            };
+          }
+          if (slackReady && slLiveState === "operator_offline") {
+            return {
+              name: "Slack (기본 협업 · A1/A3/A2)",
+              tone: "sre",
+              status: "미기동",
+              meta: `토큰·채널 준비 완료${slChDisplay ? ` (${slChDisplay})` : ""} · operator-service 기동 필요`
+            };
+          }
+          if (slackReady && slLiveState === "socket_disconnected") {
+            return {
+              name: "Slack (기본 협업 · A1/A3/A2)",
+              tone: "sre",
+              status: "연결 대기",
+              meta: `Socket Mode 재연결 대기${slChDisplay ? ` · ${slChDisplay}` : ""}`
+            };
+          }
+          if (slackReady) {
+            return {
+              name: "Slack (기본 협업 · A1/A3/A2)",
+              tone: "live",
+              status: "구성 완료",
+              meta: `${sl.inbound_mode === "https_events" ? "HTTPS Events" : "콘솔 핸드오프"}${slChDisplay ? ` · ${slChDisplay}` : ""}`
+            };
+          }
+          return {
+            name: "Slack (기본 협업 · A1/A3/A2)",
+            tone: slackPartial ? "sre" : "neutral",
+            status: slackPartial ? "설정 진행 중" : "미연결",
+            meta: "App/Bot 토큰 설정을 완료하면 승인·채팅·알림이 통합 활성화됩니다."
+          };
+        })();
+
+        const auxWebhookRow = webhooks.length > 0
+          ? {
+              name: "추가 알림 웹훅 (선택)",
+              tone: "live",
+              status: `${webhooks.length}개 연결`,
+              meta: webhooks.slice(0, 2).map((w) => String(w.channel_name || w.provider || "Webhook")).join(" · ")
+            }
+          : (sl.bot_token_configured
+            ? {
+                name: "추가 알림 웹훅 (선택)",
+                tone: "neutral",
+                status: "기본 봇 통합",
+                meta: "기본 Slack 봇이 운영 경보·요약 알림(A2·A4)을 함께 발송합니다."
+              }
+            : {
+                name: "추가 알림 웹훅 (선택)",
+                tone: "neutral",
+                status: "미등록",
+                meta: "별도 알림 전용 채널이 필요할 때 외부 웹훅을 추가하세요."
+              });
+
+        const teamsPartial = Boolean(a1.teams?.app_id || a1.teams?.channel_id || a1.teams?.webhook_configured);
+        const teamsRow = {
+          name: "Microsoft Teams (기본 협업)",
+          tone: a1Active === "teams" && (teamsCfg || Boolean(a1.teams?.ready))
+            ? "live"
+            : (teamsPartial && !a1.teams?.ready ? "sre" : "neutral"),
+          status: a1Active === "teams"
+            ? ((teamsCfg || a1.teams?.ready) ? "연결됨" : (teamsPartial ? "설정 진행 중" : "미구성"))
+            : (a1.teams?.ready ? "준비 완료 (대기)" : (teamsPartial ? "설정 진행 중" : (a1Active === "slack" ? "대기 중" : "미연결"))),
+          meta: a1.teams?.ready
+            ? `${a1.teams.bot_ready ? "양방향 봇" : "Workflows 채널"}${a1.teams.channel_name ? ` · #${String(a1.teams.channel_name).replace(/^#+/, "")}` : ""}`
+            : (teamsPartial
+              ? (a1.teams?.mode === "azure_bot"
+                ? "Azure Bot 구성 중 · 로컬 테스트 카드는 Workflows 웹훅 방식 사용"
+                : "Workflows 웹훅 URL 저장을 완료하면 바로 연결됩니다.")
+              : (a1Active === "slack"
+                ? "상호 배타 규칙: 현재 Slack 활성 (Teams 탭에서 30초 설정 가능)"
+                : "Teams 탭에서 Workflows 웹훅 URL 1줄로 바로 연결할 수 있습니다."))
+        };
+
+        const rows = [
+          teamsRow,
+          slackRow,
+          auxWebhookRow,
+          {
+            name: "이메일 알림 · 브리핑",
+            tone: lp.login_actor ? "live" : "neutral",
+            status: lp.login_actor ? "수신 준비" : "확인 필요",
+            meta: lp.login_actor
+              ? `수신자 ${slHumanize.actor(lp.login_actor)}`
+              : "로그인 계정 또는 사용자 지정 이메일 수신자를 확인하세요."
+          },
+          {
+            name: "문서 OCR · Azure 연계",
+            tone: ocr?.available ? "live" : "neutral",
+            status: ocr?.effective_provider === "azure_doc_intel"
+              ? "Azure OCR"
+              : (ocr?.available ? "로컬 OCR 정상" : "미측정"),
+            meta: ocr?.available
+              ? `${ocr.engine_version || "로컬 Rust 엔진"}${ocr.probe_latency_ms != null ? ` · ${ocr.probe_latency_ms}ms` : ""} · Azure ${ocr.azure_available ? "사용 가능" : "미생성"}`
+              : "OCR 엔진 상태 수집 대기 중"
+          }
+        ];
+
+        const activeCount = rows.filter((r) => r.tone === "live").length;
+        if (asideBadge) {
+          setBadgeElement(
+            asideBadge,
+            activeCount > 0 ? "live" : "neutral",
+            `활성 ${activeCount} / ${rows.length}`
+          );
+        }
+        const aFrag = document.createDocumentFragment();
+        rows.forEach((item) => {
+          const wrap = document.createElement("div");
+          wrap.className = "sl-int-aside-row";
+          const head = document.createElement("div");
+          head.className = "sl-int-aside-row-head";
+          const title = document.createElement("strong");
+          title.textContent = item.name;
+          const st = document.createElement("span");
+          setBadgeElement(st, item.tone, item.status);
+          head.append(title, st);
+          const meta = document.createElement("div");
+          meta.className = "sl-int-aside-meta";
+          meta.textContent = item.meta;
+          wrap.append(head, meta);
+          aFrag.appendChild(wrap);
+        });
+        asideList.replaceChildren(aFrag);
       }
 
       if (typeof res.data.db_writes_allowed === "boolean") {
@@ -1032,6 +1364,45 @@
       if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false });
       return res.data;
     }
+
+    // Wire right-hand Integrations live status sidebar actions (1 primary + 2 secondary)
+    let intSidebarBound = false;
+    function bindIntegrationsSidebarActions() {
+      if (intSidebarBound) return;
+      intSidebarBound = true;
+      document.getElementById("slIntSidebarTestBtn")?.addEventListener("click", async () => {
+        const btn = document.getElementById("slIntSidebarTestBtn");
+        if (btn) btn.disabled = true;
+        try {
+          await hydrateIntegrationsPanel();
+          const a1Test = document.getElementById("slA1SlackPane")?.hidden
+            ? document.getElementById("slA1TestBtn")
+            : document.getElementById("slA1SlackTestBtn");
+          if (a1Test && !a1Test.hidden) a1Test.click();
+          else toast("외부 연동 채널 연결 상태를 다시 확인했습니다.");
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      });
+      document.getElementById("slIntSidebarDeliveryBtn")?.addEventListener("click", () => {
+        const delivTab = document.querySelector('#slIntSubtabs [data-int-tab="delivery"]');
+        if (delivTab) delivTab.click();
+      });
+      document.getElementById("slDelivGoChannelsBtn")?.addEventListener("click", () => {
+        const chTab = document.querySelector('#slIntSubtabs [data-int-tab="channels"]');
+        if (chTab) chTab.click();
+      });
+      document.getElementById("slIntSidebarReconfigBtn")?.addEventListener("click", () => {
+        const target = document.getElementById("slA1SlackInboundMode")
+          || document.getElementById("slWebhookProbeInput")
+          || document.querySelector('[data-sl-item-id="integration:a1-teams-approval"]');
+        if (target) {
+          target.scrollIntoView({ behavior: "smooth", block: "center" });
+          try { target.focus({ preventScroll: true }); } catch (_e) { /* no-op */ }
+        }
+      });
+    }
+    bindIntegrationsSidebarActions();
 
     async function hydrateMemoryPanel(opts) {
       const fromPulse = Boolean(opts?.fromPulse);
@@ -1112,26 +1483,24 @@
             });
             frag.appendChild(tr);
 
+            const hotDur = formatDurationKo(p.hot_retention_seconds);
+            const warmDur = formatDurationKo(p.warm_retention_seconds);
             slItemRegistry.set(itemId, {
               itemId,
               title: polNameKo,
-              subtitle: "저장된 운영 메모 · 운영 보존 정책",
+              subtitle: "저장된 운영 메모 · 보존 정책",
               badgeText: archKo,
               badgeTone: "neutral",
-              body: `'${famKo}' 데이터 패밀리는 '${purpKo}' 목적으로 관리되며, 만료 시 '${delKo}' 방식으로 정리됩니다.`,
+              body: `'${famKo}' 패밀리를 '${purpKo}' 목적으로 보존하며 만료 시 '${delKo}' 방식으로 정리합니다.`,
               facts: [
-                ["데이터 패밀리", famKo],
-                ["보존 목적", purpKo],
-                ["아카이브 등급", archKo],
-                ["삭제 방식", delKo],
+                ["핫 / 웜 보존 기간", `${hotDur} / ${warmDur}`],
+                ["아카이브 · 삭제 방식", `${archKo} · ${delKo}`],
                 ["기록 시각", slHumanize.ts(p.recorded_at)]
               ],
-              techFacts: [
-                ["원본 정책 식별자", polId],
-                ["원본 패밀리 키", String(p.fact_family || "-")],
-                ["원본 아카이브 코드", String(p.archive_class || "-")],
-                ["원본 삭제 코드", String(p.deletion_method || "-")],
-                ["핫/웜 보존(초)", `${p.hot_retention_seconds ?? "-"} / ${p.warm_retention_seconds ?? "-"}`]
+              techFacts: [],
+              footerLinks: [
+                { href: "/settings/environment", label: "실행 환경 · 수집기 →" },
+                { href: buildCrossPanelUrl("ontology", null), label: "온톨로지 탐색기 →" }
               ]
             });
           });
@@ -1224,20 +1593,19 @@
             slItemRegistry.set(itemId, {
               itemId,
               title: slHumanize.scopeLabel(it.scope_ref || it.category || "저장된 운영 메모"),
-              subtitle: `저장된 운영 메모 · ${scopeKo} 범위`,
+              subtitle: `저장된 운영 메모 · ${scopeKo}`,
               badgeText: expiryLabel,
               badgeTone: "neutral",
-              body: `${String(it.body || "")} (참조 컨텍스트 전용이며 실행·승인 권한을 부여하지 않습니다.)`,
+              body: String(it.body || "운영 참조 메모입니다."),
               facts: [
-                ["적용 범위", scopeKo],
-                ["만료 기한", expiryLabel],
+                ["적용 범위 · 만료", `${scopeKo} · ${expiryLabel}`],
                 ["생성 시각", slHumanize.ts(it.created_at)],
-                ["실행 권한", "참조 전용 (실행·승인 권한 미부여)"]
+                ["관리 안내", "만료 임박 시 [+14일 연장], 불필요 시 2단계 확인 후 삭제하세요."]
               ],
-              techFacts: [
-                ["메모 식별자", memId],
-                ["원본 범위 키", String(it.scope_ref || "-")],
-                ["출처 테이블", String(it.source_table || "operator_memory")]
+              techFacts: [],
+              footerLinks: [
+                { href: buildCrossPanelUrl("ontology", it.scope_ref || null), label: "온톨로지 탐색기 →" },
+                { href: "/settings/scope", label: "관제 범위 설정 →" }
               ]
             });
           });
@@ -1298,21 +1666,17 @@
                 itemId,
                 title: resNameKo,
                 subtitle: "저장된 운영 메모 · 온톨로지 참조 범위",
-                badgeText: "메모 0건 · 참조 범위",
+                badgeText: "메모 0건",
                 badgeTone: "neutral",
-                body: `'${resNameKo}' 범위에는 현재 저장된 운영 메모가 없습니다. 온톨로지 화면에서 리소스 관계와 계통을 확인할 수 있습니다.`,
+                body: `'${resNameKo}' 범위에 등록된 운영 메모가 아직 없습니다. 상단 등록 폼에서 운영 주의사항을 추가할 수 있습니다.`,
                 facts: [
-                  ["리소스 그룹", rgKo],
-                  ["저장된 메모", "0건"],
+                  ["리소스 그룹 · 유형", `${rgKo} · ${String(sc.object_type || "Resource")} (리비전 ${sc.revision ?? 0})`],
                   ["최근 갱신 시각", updatedKo]
                 ],
-                techFacts: [
-                  ["온톨로지 리소스 ID", String(sc.resource_id || "-")],
-                  ["객체 유형", String(sc.object_type || "Resource")],
-                  ["리비전", String(sc.revision ?? 0)]
-                ],
+                techFacts: [],
                 footerLinks: [
-                  { href: buildCrossPanelUrl("ontology", sc.resource_id || rawResName), label: "온톨로지 상세 보기 →" }
+                  { href: buildCrossPanelUrl("ontology", sc.resource_id || rawResName), label: "온톨로지 상세 보기 →" },
+                  { href: "/settings/scope", label: "관제 범위 설정 →" }
                 ]
               });
             });
@@ -1356,7 +1720,7 @@
           compactions.forEach((c) => {
             const line = document.createElement("div");
             const ts = document.createElement("span");
-            ts.className = "cell-mono";
+            ts.className = "cell-num";
             ts.textContent = slHumanize.ts(c.created_at);
             const scopeStrong = document.createElement("strong");
             scopeStrong.textContent = String(c.scope_ref || c.scope || "범위");

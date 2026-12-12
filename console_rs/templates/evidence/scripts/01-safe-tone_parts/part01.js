@@ -621,6 +621,9 @@
         var pCls = (paras.length > 1 && pIdx === 0 && raw.length >= 220) ? "cs-delib-rich-lead" : "cs-delib-rich-p";
         var pEl = mk("p", { className: pCls });
         appendHighlightedText(pEl, para, query, mode);
+        if (window.fdaiConsoleRouteButtons && typeof window.fdaiConsoleRouteButtons.upgradeElement === "function") {
+          window.fdaiConsoleRouteButtons.upgradeElement(pEl);
+        }
         container.appendChild(pEl);
       });
     }

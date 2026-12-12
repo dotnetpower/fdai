@@ -23,12 +23,9 @@ pub(super) fn strip_panel_header_prefix(prompt: &str) -> String {
 
 /// Detect whether the request is asking for a summary of the Operations Live
 /// Monitor screen (`/operations/live`) via focus context, selected node, or header.
-pub(super) fn is_live_monitor_screen_prompt(
-    req: &ParsedStreamRequest,
-    clean_prompt: &str,
-) -> bool {
+pub(super) fn is_live_monitor_screen_prompt(req: &ParsedStreamRequest, clean_prompt: &str) -> bool {
     let clean_lower = clean_prompt.to_ascii_lowercase();
-    if clean_lower.starts_with('/') {
+    if clean_lower.starts_with('/') || is_quantity_or_count_prompt(clean_prompt) {
         return false;
     }
     let panel_is_live = req

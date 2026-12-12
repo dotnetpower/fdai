@@ -76,7 +76,7 @@
         owns: ["ArbitrationDecision"],
         subscribes: ["fdai.arbitration.requested", "fdai.incident.escalated"],
         publishes: ["fdai.arbitration.decided"],
-        llm: "미사용 (결정론 조정)", hardDep: "일반",
+        llm: "AI 미사용 (규칙 기반 조정)", hardDep: "일반",
         primary: "박총괄 (플랫폼 리드)", backup: "SRE 온콜 A팀", sla: "15분 내 2차 호출", proposal: false
       },
       {
@@ -90,7 +90,7 @@
         owns: ["Event", "Change"],
         subscribes: ["azure.activity.raw", "azure.metrics.ingress"],
         publishes: ["fdai.event.normalized"],
-        llm: "미사용 (결정론 수집)", hardDep: "일반",
+        llm: "AI 미사용 (규칙 기반 수집)", hardDep: "일반",
         primary: "이수집 (인프라 운영)", backup: "SRE 온콜 A팀", sla: "15분 내 2차 호출", proposal: false
       },
       {
@@ -104,7 +104,7 @@
         owns: ["Anomaly", "Drift", "Forecast", "ForecastOutcome", "RetrievalValidation", "EvidenceConflict", "RecoveryEffectObservation"],
         subscribes: ["fdai.event.normalized", "fdai.inventory.snapshot"],
         publishes: ["fdai.anomaly.detected", "fdai.drift.detected"],
-        llm: "미사용 (결정론 감지)", hardDep: "일반",
+        llm: "AI 미사용 (규칙 기반 감지)", hardDep: "일반",
         primary: "김관측 (SRE A팀)", backup: "SRE 온콜 B팀", sla: "15분 내 2차 호출", proposal: true
       },
       {
@@ -118,7 +118,7 @@
         owns: ["Verdict", "SecurityEvent", "ArbitrationRequest", "ProspectiveLineage"],
         subscribes: ["fdai.anomaly.detected", "fdai.domain.advisory"],
         publishes: ["fdai.verdict.issued", "fdai.arbitration.requested"],
-        llm: "Hot-Path 검증 추론(T2 잔여 모호성 한정)", hardDep: "일반",
+        llm: "복합 판단 시 AI 검증 지원", hardDep: "일반",
         primary: "최판단 (보안 운영팀)", backup: "플랫폼 아키텍트", sla: "15분 내 2차 호출", proposal: true
       },
       {
@@ -132,7 +132,7 @@
         owns: ["Approval"],
         subscribes: ["fdai.verdict.issued", "fdai.human.decision"],
         publishes: ["fdai.approval.granted", "fdai.approval.expired"],
-        llm: "미사용 (결정론 승인 게이트)", hardDep: "일반",
+        llm: "AI 미사용 (규칙 기반 승인 중재)", hardDep: "일반",
         primary: "한승인 (승인 위원회)", backup: "SRE 리드", sla: "즉시 동시 알림", proposal: false
       },
       {
@@ -146,7 +146,7 @@
         owns: ["ActionRun"],
         subscribes: ["fdai.approval.granted"],
         publishes: ["fdai.action.dispatched", "fdai.action.completed"],
-        llm: "미사용 (결정론 실행)", hardDep: "일반",
+        llm: "AI 미사용 (규칙 기반 실행)", hardDep: "일반",
         primary: "정실행 (플랫폼 운영팀)", backup: "보안 감사팀", sla: "즉시 동시 알림", proposal: false
       },
       {
@@ -160,7 +160,7 @@
         owns: ["Rollback"],
         subscribes: ["fdai.action.completed", "fdai.rollback.triggered"],
         publishes: ["fdai.effect.verified", "fdai.rollback.executed"],
-        llm: "미사용 (결정론 검증)", hardDep: "핵심 의존성 (Hard Dependency)",
+        llm: "AI 미사용 (규칙 기반 검증)", hardDep: "필수 핵심 구성",
         primary: "강복구 (플랫폼 운영팀)", backup: "SRE 온콜 B팀", sla: "15분 내 2차 호출", proposal: false
       },
       {
@@ -174,7 +174,7 @@
         owns: ["Conversation", "Turn", "UserPreference", "HandoffEscalation", "PostTurnReview"],
         subscribes: ["fdai.chat.request", "fdai.grounding.ready"],
         publishes: ["fdai.chat.response"],
-        llm: "Hot-Path 서술 렌더링", hardDep: "일반",
+        llm: "운영자 대화 · 요약 AI 지원", hardDep: "일반",
         primary: "윤서술 (운영 경험팀)", backup: "플랫폼 운영팀", sla: "30분 내 백업 전환", proposal: false
       },
       {
@@ -188,7 +188,7 @@
         owns: ["CostAnomaly"],
         subscribes: ["fdai.billing.snapshot", "fdai.inventory.snapshot"],
         publishes: ["fdai.domain.advisory"],
-        llm: "미사용 (결정론 FinOps)", hardDep: "일반",
+        llm: "AI 미사용 (규칙 기반 비용 분석)", hardDep: "일반",
         primary: "오비용 (FinOps 팀)", backup: "클라우드 재무 리드", sla: "30분 내 백업 전환", proposal: false
       },
       {
@@ -202,7 +202,7 @@
         owns: ["CapacityForecast", "CapacityGraduationRecommendation"],
         subscribes: ["fdai.metrics.series"],
         publishes: ["fdai.domain.advisory", "fdai.forecast.updated"],
-        llm: "미사용 (통계 예측 모델)", hardDep: "일반",
+        llm: "AI 미사용 (통계 기반 예측)", hardDep: "일반",
         primary: "신예측 (SRE 용량팀)", backup: "SRE 온콜 A팀", sla: "15분 내 2차 호출", proposal: false
       },
       {
@@ -216,12 +216,12 @@
         owns: ["ChaosExperiment", "ResilienceScore"],
         subscribes: ["fdai.chaos.scheduled"],
         publishes: ["fdai.chaos.report"],
-        llm: "미사용 (결정론 시나리오)", hardDep: "일반",
+        llm: "AI 미사용 (규칙 기반 실험)", hardDep: "일반",
         primary: "서복원 (복원력 엔지니어)", backup: "", sla: "30분 내 백업 전환", proposal: false
       },
       {
         name: "Mimir", id: "mimir", role: "규칙 · 정책 관리자 (Rule Steward)", shortRole: "규칙 관리",
-        layer: "governance", layerLabel: "거버넌스 · 감사", branch: "staff", branchLabel: "Odin 직속 스태프",
+        layer: "governance", layerLabel: "거버넌스 · 감사", branch: "staff", branchLabel: "Odin 직속 지원",
         reportsTo: "Odin (직속 스태프)", status: "watching", statusLabel: "감시 중", tone: "live",
         work: "규칙 카탈로그·Rego 정책 버전 정합성 감시 및 Forseti 근거 제공",
         incident: "없음", since: "19:40:15", observed: true,
@@ -230,12 +230,12 @@
         owns: ["Rule", "Policy", "PolicyActivationRequest", "RuleGenerationBuildRequest", "RuleGenerationBuildResult"],
         subscribes: ["fdai.rule.candidate", "fdai.policy.sync"],
         publishes: ["fdai.rule.catalog.updated"],
-        llm: "미사용 (결정론 카탈로그)", hardDep: "일반",
+        llm: "AI 미사용 (규칙 기반 관리)", hardDep: "일반",
         primary: "문규칙 (거버넌스팀)", backup: "보안 운영팀", sla: "30분 내 백업 전환", proposal: false
       },
       {
         name: "Muninn", id: "muninn", role: "기억 · 컨텍스트 저장 (Memory)", shortRole: "기억 저장",
-        layer: "governance", layerLabel: "거버넌스 · 감사", branch: "staff", branchLabel: "Odin 직속 스태프",
+        layer: "governance", layerLabel: "거버넌스 · 감사", branch: "staff", branchLabel: "Odin 직속 지원",
         reportsTo: "Odin (직속 스태프)", status: "watching", statusLabel: "감시 중", tone: "live",
         work: "온톨로지 상태 스냅샷 99.2% 신선도 유지 및 과거 인시던트 컨텍스트 공급",
         incident: "없음", since: "19:40:55", observed: true,
@@ -244,12 +244,12 @@
         owns: ["StateSnapshot", "ContextIndex"],
         subscribes: ["fdai.inventory.snapshot", "fdai.audit.recorded"],
         publishes: ["fdai.context.indexed"],
-        llm: "미사용 (인덱스 저장소)", hardDep: "일반",
+        llm: "AI 미사용 (기억 색인 저장)", hardDep: "일반",
         primary: "안기억 (데이터 플랫폼팀)", backup: "플랫폼 운영팀", sla: "30분 내 백업 전환", proposal: false
       },
       {
         name: "Saga", id: "saga", role: "2단계 운영 이력 (Auditor)", shortRole: "운영 이력",
-        layer: "governance", layerLabel: "거버넌스 · 감사", branch: "staff", branchLabel: "Odin 직속 스태프",
+        layer: "governance", layerLabel: "거버넌스 · 감사", branch: "staff", branchLabel: "Odin 직속 지원",
         reportsTo: "Odin (직속 스태프)", status: "watching", statusLabel: "감시 중", tone: "live",
         work: "SHA-256 해시 사슬 원장 #86641 무결성 봉인 및 추가 전용 감사 기록",
         incident: "INC-2026-441", since: "19:41:13", observed: true,
@@ -258,12 +258,12 @@
         owns: ["AuditEntry", "Issue"],
         subscribes: ["fdai.*.terminal", "fdai.verdict.issued", "fdai.approval.*"],
         publishes: ["fdai.audit.recorded"],
-        llm: "미사용 (결정론 해시 체인)", hardDep: "핵심 의존성 (Hard Dependency)",
+        llm: "AI 미사용 (변조 방지 이력)", hardDep: "필수 핵심 구성",
         primary: "장감사 (보안 감사팀)", backup: "컴플라이언스 리드", sla: "즉시 동시 알림", proposal: false
       },
       {
         name: "Norns", id: "norns", role: "이력 회고 · 규칙 제안 (Learner)", shortRole: "회고 학습",
-        layer: "governance", layerLabel: "거버넌스 · 감사", branch: "staff", branchLabel: "Odin 직속 스태프",
+        layer: "governance", layerLabel: "거버넌스 · 감사", branch: "staff", branchLabel: "Odin 직속 지원",
         reportsTo: "Odin (직속 스태프)", status: "idle", statusLabel: "대기", tone: "neutral",
         work: "운영 이력 기반 야간 회고 배치 대기 · Mimir 규칙 개선 후보 초안 생성",
         incident: "없음", since: "19:15:00", observed: true,
@@ -272,7 +272,7 @@
         owns: ["RuleCandidate", "Pattern"],
         subscribes: ["fdai.audit.recorded"],
         publishes: ["fdai.rule.candidate"],
-        llm: "Off-Path 회고 분석", hardDep: "일반",
+        llm: "사후 회고 · 학습 AI 분석", hardDep: "일반",
         primary: "배학습 (SRE 개선팀)", backup: "거버넌스팀", sla: "30분 내 백업 전환", proposal: false
       }
     ];
@@ -319,7 +319,7 @@
 
     function formatDurationKo(ms) {
       const n = Number(ms);
-      if (!Number.isFinite(n) || n < 0) return "—";
+      if (!Number.isFinite(n) || n < 0) return "-";
       if (n < 1000) return `${Math.round(n)}ms`;
       if (n < 60000) return `${(n / 1000).toFixed(1)}초`;
       const mins = Math.floor(n / 60000);
@@ -329,7 +329,7 @@
 
     function shortRefId(raw) {
       const s = String(raw || "").trim();
-      if (!s) return "—";
+      if (!s) return "-";
       if (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(s)) return s.slice(0, 8);
       if (s.length > 18) return `${s.slice(0, 14)}…`;
       return s;
@@ -387,7 +387,7 @@
 
     function formatLocalTime(isoOrMs, opts) {
       const ms = parseEventEpochMs(isoOrMs);
-      if (ms == null) return typeof isoOrMs === "string" && isoOrMs ? isoOrMs : "—";
+      if (ms == null) return typeof isoOrMs === "string" && isoOrMs ? isoOrMs : "-";
       if (window.fdaiTimezone && typeof window.fdaiTimezone.format === "function") {
         try {
           const formatted = window.fdaiTimezone.format(ms, opts);
@@ -407,7 +407,7 @@
     }
 
     function formatElapsedMs(ms) {
-      if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "—";
+      if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "-";
       if (ms === 0) return "0ms";
       if (ms < 1000) return `${Math.round(ms).toLocaleString()}ms`;
       if (ms < 60000) return `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)}s`;
@@ -477,7 +477,7 @@
               ? "채팅에 질문 초안을 엽니다. 내용을 확인한 뒤 직접 전송하세요."
               : label.includes("복사")
                 ? "표시된 텍스트나 고유 링크만 클립보드에 복사합니다. 설정을 적용하지 않습니다."
-                : label.includes("내보내기")
+                : (label.includes("내보내기") || label.includes("다운로드"))
                   ? "현재 표시 조건에 해당하는 데이터를 파일로 내려받습니다. 운영 리소스는 변경하지 않습니다."
                   : "화면의 표시 상태만 변경합니다. 운영 리소스를 실행하거나 승인하지 않으며 실행 권한도 변경하지 않습니다.";
         button.setAttribute("data-ut-body", body);
@@ -663,7 +663,7 @@
     }
 
     function fmtAgentsNum(val) {
-      if (val == null || val === "" || !Number.isFinite(Number(val))) return "—";
+      if (val == null || val === "" || !Number.isFinite(Number(val))) return "-";
       if (typeof window.fdaiFormatNumber === "function") {
         try { return window.fdaiFormatNumber(Number(val)); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
       }
@@ -671,7 +671,7 @@
     }
 
     function fmtAgentsDurMs(ms) {
-      if (ms == null || ms === "" || !Number.isFinite(Number(ms))) return "—";
+      if (ms == null || ms === "" || !Number.isFinite(Number(ms))) return "-";
       if (typeof window.fdaiFormatDurationMs === "function") {
         try { return window.fdaiFormatDurationMs(Number(ms)); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
       }
@@ -716,19 +716,16 @@
 
     function fmtAgentsPct(part, total) {
       if (part == null || total == null || !Number.isFinite(Number(part)) || !Number.isFinite(Number(total)) || Number(total) <= 0) {
-        return "—";
+        return "-";
       }
-      const ratio = Number(part) / Number(total);
-      if (typeof window.fdaiFormatPercent === "function") {
-        try { return window.fdaiFormatPercent(ratio); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
-      }
-      return `${Math.round(ratio * 100)}%`;
+      const pct = Math.round((Number(part) / Number(total)) * 1000) / 10;
+      return `${pct}%`;
     }
 
     function createKvEl(label, valueNodeOrText, mono) {
       const valNode = valueNodeOrText instanceof Node
         ? valueNodeOrText
-        : createEl("strong", { className: mono ? "cell-mono" : "", text: String(valueNodeOrText ?? "—") });
+        : createEl("strong", { className: mono ? "cell-mono" : "", text: String(valueNodeOrText ?? "-") });
       return createEl("div", { className: "insp-kv" }, createEl("span", { text: label }), valNode);
     }
 
@@ -747,7 +744,7 @@
     const panelLastError = {};
     function humanizeErrorReason(reason) {
       const r = String(reason || "").trim().toLowerCase();
-      if (!r || r === "not-measured") return "아직 수집된 실측 데이터가 없습니다 (0으로 대체하지 않음).";
+      if (!r || r === "not-measured") return "아직 수집된 실측 데이터가 없습니다.";
       if (r.includes("postgres") || r.includes("unreachable") || r.includes("network") || r.includes("offline")) {
         return "운영 DB 연결이 일시적으로 응답하지 않습니다. 15개 에이전트 정적 역할 정의는 계속 탐색할 수 있습니다.";
       }
@@ -831,7 +828,7 @@
       const details = document.createElement("details");
       details.className = "drawer-tech-details";
       const summary = createEl("summary", null,
-        createEl("span", { text: summaryTitle || `기술 상세 (${validRows.length + extras.length}개 항목)` }),
+        createEl("span", { text: summaryTitle || `세부 구조 (${validRows.length + extras.length}건)` }),
         createEl("span", { className: "drawer-tech-hint", text: "펼쳐서 확인" })
       );
       const list = createEl("div", { className: "drawer-tech-list" });
@@ -855,7 +852,7 @@
     const AGENT_ACTION_KO = {
       "control_loop.t1_evaluate": "제어 루프 규칙·위험 평가",
       "control_loop.abstain": "증거 보수 판단 (실행 유보)",
-      "control_loop.t0_match": "결정론 규칙 일치 확인",
+      "control_loop.t0_match": "규칙 기반 일치 확인",
       "control_loop.t2_reason": "잔여 모호성 검증 추론",
       "risk_gate.unified": "통합 위험 게이트 판정",
       "handover.readiness.observed": "인수인계 준비 상태 관측",
@@ -890,22 +887,28 @@
       "settings.notifications.patch": "알림 채널 설정 변경 기록",
       "settings.security.patch": "보안·권한 설정 변경 기록",
       "settings.models.patch": "AI 모델 설정 변경 기록",
+      "settings.onboarding.azure_scope_put": "Azure 관제 범위 설정 변경",
+      "settings.onboarding.azure_scope_get": "Azure 관제 범위 조회",
+      "live_cve_feed_history": "실시간 CVE 피드 이력 동기화",
+      "live_cve_feed_sync": "실시간 CVE 피드 메타 동기화",
+      "cve_sync.run": "CVE 카탈로그 동기화",
+      "model_provisioning.deploy": "AI 모델 배포 실행",
       "azure.resource_graph.observe": "Azure 리소스 인벤토리 관측",
       "azure.resource_graph.tombstone": "삭제 리소스 툼스톤 기록",
-      "inventory.observer.sync": "Azure 인벤토리 고속 동기화",
+      "inventory.observer.sync": "Azure 자산 목록 빠른 동기화",
       "ontology.resource.projected": "온톨로지 리소스 그래프 반영",
       "control_loop.t0_evaluate": "T0 OPA 정책 규칙 평가",
       "azure.monitor.metrics.read": "Azure Monitor 메트릭 관측",
       "azure.log_analytics.query": "Log Analytics 로그 질의",
       "fdai.rule_evaluator.tick": "규칙 카탈로그 정기 평가",
-      "observation_campaign.metrics": "메트릭 관측 캠페인 완료",
-      "observation_campaign.logs": "로그 관측 캠페인 완료",
-      "observation_campaign.guest-logs": "게스트 로그 관측 캠페인 완료",
-      "observation_campaign.rules": "규칙 전수 평가 캠페인 완료",
-      "observation_campaign.activity-log": "활동 로그 수집 캠페인 완료",
-      "observation_campaign.inventory": "인벤토리 관측 캠페인 완료",
-      "observation_campaign.cost": "비용 관측 캠페인 완료",
-      "observation_campaign.recovery": "복구 검증 관측 캠페인 완료",
+      "observation_campaign.metrics": "성능 지표 정기 점검 완료",
+      "observation_campaign.logs": "운영 로그 정기 점검 완료",
+      "observation_campaign.guest-logs": "게스트 로그 정기 점검 완료",
+      "observation_campaign.rules": "정책 규칙 정기 점검 완료",
+      "observation_campaign.activity-log": "활동 기록 정기 수집 완료",
+      "observation_campaign.inventory": "자산 목록 정기 동기화 완료",
+      "observation_campaign.cost": "비용 정기 점검 완료",
+      "observation_campaign.recovery": "복구 검증 정기 점검 완료",
       "observation-campaign.source-transition": "관측 캠페인 원천 상태 전환",
       "azure.resource_graph.poll": "Azure Resource Graph 심층 조회",
       "azure.arm.fast_poll": "Azure ARM 고속 상태 확인",
@@ -964,6 +967,7 @@
 
     const ROLE_KO = {
       Reader: "조회 권한",
+      Contributor: "운영 기여 권한",
       Approver: "승인 권한",
       Owner: "소유자 권한"
     };
@@ -1130,7 +1134,7 @@
       "knowledge.document-search": ["운영 런북 · 절차서 검색", "런북, 아키텍처 가이드, 운영 절차서를 색인해 근거와 함께 검색합니다."],
       "knowledge.user-memory": ["확인된 운영 사실 기억 저장", "출처와 만료 기한을 포함해 담당자가 확인한 운영 사실을 저장합니다."],
       "operations.typed-mutation": ["거버넌스 Azure 변경 적용", "사전 검증·잠금·롤백·승인이 포함된 등록 작업으로만 Azure를 변경합니다."],
-      "safety.human-approval": ["위험도 기반 담당자 승인 강제", "결정론 정책·위험도·권한·승인 게이트를 통과해야만 변경을 허용합니다."],
+      "safety.human-approval": ["위험도 기반 담당자 승인 강제", "규칙 기반 정책·위험도·권한·승인 검증을 통과해야만 변경을 허용합니다."],
       "operations.kubectl": ["거버넌스 쿠버네티스 작업", "등록된 kubectl 진단과 승격된 안전 조치만 제한적으로 수행합니다."],
       "reporting.pdf": ["인쇄용 PDF 보고서 생성", "운영·감사 보고서를 인쇄 품질의 PDF 문서로 생성합니다."],
       "reporting.visualization": ["차트 · 대시보드 시각화 생성", "시계열·히트맵·흐름·신뢰도 지표를 선언형 차트로 렌더링합니다."],
@@ -1166,7 +1170,7 @@
       observed: "관측 완료",
       t1_similarity: "규칙 유사도 평가",
       trust_router: "신뢰 경로 판정",
-      t0_deterministic: "결정론 규칙",
+      t0_deterministic: "규칙 기반 판정",
       t2_verifier: "검증 추론"
     };
 
@@ -1193,7 +1197,7 @@
         if (low.startsWith("mimir.")) return "규칙 카탈로그 관측·평가";
         if (low.startsWith("decision-evidence.")) return "판단 근거 증적 보존";
         if (low.startsWith("control_loop.")) return "운영 제어 루프 판단";
-        if (low.startsWith("observation_campaign.")) return "연속 관측 캠페인 완료";
+        if (low.startsWith("observation_campaign.")) return "정기 점검 완료";
         const h = this.humanize();
         if (h && typeof h.action === "function") return h.action(s);
         return s;
@@ -1339,7 +1343,7 @@
         const hasHangul = /[가-힣]/.test(desc);
         return {
           title: `${catKo} · ${tail}`,
-          summary: hasHangul ? cleanParens(desc) : `${catKo} 영역의 등록된 운영 실행 작업입니다. 세부 기술 명세는 기술 상세에서 확인하세요.`
+          summary: hasHangul ? cleanParens(desc) : `${catKo} 영역의 등록된 운영 실행 작업입니다.`
         };
       },
       capabilityKo(rawId, rawName, rawSummary) {
@@ -1350,7 +1354,7 @@
         const sumStr = String(rawSummary || "").trim();
         return {
           name: /[가-힣]/.test(nameStr) ? cleanParens(nameStr) : (nameStr || "지원 기능"),
-          summary: /[가-힣]/.test(sumStr) ? cleanParens(sumStr) : "등록된 에이전트 지원 기능입니다. 세부 계약 명세는 기술 상세에서 확인하세요."
+          summary: /[가-힣]/.test(sumStr) ? cleanParens(sumStr) : "등록된 에이전트 지원 기능입니다."
         };
       },
       duration(ms) {
@@ -1370,7 +1374,8 @@
         const agName = String(ev?.agent || ev?.canonical_agent || "").trim();
         const agMeta = AGENT_MAP[agName];
         const agentShort = agMeta ? `${agMeta.name}(${agMeta.shortRole})` : this.actor(ev?.actor || "");
-        const targetName = String(ev?.target_resource_name || "").trim();
+        const rawTargetName = String(ev?.target_resource_name || "").trim();
+        const targetName = (rawTargetName === "*.rego" || rawTargetName.endsWith(".rego")) ? "정책 규칙 묶음" : rawTargetName;
         const rawTarget = String(ev?.target || ev?.target_resource_ref || "").trim();
         const targetDisplay = targetName || (rawTarget ? this.resourceType(rawTarget) : "");
         const hasRealTarget = Boolean(targetDisplay && targetDisplay !== "관측 대상" && targetDisplay !== "구독 전체");

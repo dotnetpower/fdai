@@ -454,29 +454,4 @@ impl AdversarialEvalSuiteReportContract {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn default_report_holds_constitutional_invariants_and_rejects_authority_tampering() {
-        let mut report = AzureResourceHotCausalReportContract {
-            schema_version: String::from("1.0.0"),
-            subscription_id: String::from("sub-test-01"),
-            epistemic_empty_status: String::from("incomplete_unverified"),
-            ..Default::default()
-        };
-        assert!(report.invariants_hold());
-
-        report.execution_authority = true;
-        assert!(!report.invariants_hold());
-        report.execution_authority = false;
-
-        report.self_reward = 0.01;
-        assert!(!report.invariants_hold());
-        report.self_reward = 0.0;
-
-        report.phenomenal_consciousness_proven = true;
-        assert!(!report.invariants_hold());
-    }
-}

@@ -212,12 +212,15 @@
 
     function openDetailDrawer(title, meta, facts, body, opts = {}) {
       const primaryFacts = [];
-      const techFacts = Array.isArray(opts.techFacts) ? [...opts.techFacts] : [];
-      const hasExplicitTech = Array.isArray(opts.techFacts) && opts.techFacts.length > 0;
+      const hasExplicitTech = Array.isArray(opts.techFacts);
+      const techFacts = hasExplicitTech ? [...opts.techFacts] : [];
       (facts || []).forEach(([k, v]) => {
+        if (!k || v == null) return;
+        const valStr = String(v).trim();
+        if (!valStr || valStr === "-") return;
         const isTech = /식별자|원본|해시|sha256|다이제스트|시퀀스|멱등|리비전|키|ID|URI|correlation/i.test(String(k || ""));
-        if (isTech && !hasExplicitTech) techFacts.push([k, v]);
-        else primaryFacts.push([k, v]);
+        if (isTech && !hasExplicitTech) techFacts.push([k, valStr]);
+        else primaryFacts.push([k, valStr]);
       });
       const itemId = opts.itemId ? String(opts.itemId).trim() : "";
       if (itemId) reflectSelectedItemUrl(itemId);
@@ -391,13 +394,21 @@
         btn.setAttribute("aria-selected", String(on));
       });
 
+      const isCalendarWeek = range === "week" && !usingLastActiveDay;
+      const todayMidnightMs = (() => {
+        const d = new Date(nowMs);
+        d.setHours(0, 0, 0, 0);
+        return d.getTime();
+      })();
       const bucketByEpoch = new Map();
       let maxTotal = 0;
       let sumTotal = 0;
       let sumHil = 0;
       let sumDeny = 0;
       let activeCells = 0;
-      const windowStartMs = nowSlotStartMs - (rowCount * colCount - 1) * stepMs;
+      const windowStartMs = isCalendarWeek
+        ? (todayMidnightMs - (rowCount - 1) * 86400000)
+        : (nowSlotStartMs - (rowCount * colCount - 1) * stepMs);
       const windowEndMs = nowSlotStartMs + stepMs;
 
       if (isLiveData) {
@@ -425,11 +436,17 @@
         activeCells = Array.from(bucketByEpoch.values()).filter((v) => v.total > 0).length;
       } else {
         for (let r = 0; r < rowCount; r += 1) {
+          const rowStart = isCalendarWeek
+            ? (todayMidnightMs - (rowCount - 1 - r) * 86400000)
+            : (nowSlotStartMs - ((rowCount - 1 - r) * colCount + (colCount - 1)) * stepMs);
           for (let c = 0; c < colCount; c += 1) {
+            if (isCalendarWeek && (rowStart + c * stepMs) > nowSlotStartMs) continue;
             const cnt = sampleHmCount(range, r, c);
             if (cnt > 0) activeCells += 1;
             if (cnt > maxTotal) maxTotal = cnt;
             sumTotal += cnt;
+            if (cnt >= 18) sumHil += Math.max(1, Math.floor(cnt / 12));
+            if (cnt >= 28) sumDeny += 1;
           }
         }
       }
@@ -457,11 +474,11 @@
       if (hmDescEl) {
         hmDescEl.textContent = isLiveData
           ? (usingLastActiveDay
-              ? `최근 24시간 신규 유입은 0건이며, 마지막 DB 활동(${fmtDayDow(nowSlotStartMs)} ${nowSlotStartTxt}) 기준 24시간(48구간) 실측 밀도를 표시합니다.`
+              ? `최근 24시간 신규 활동은 0건이며, 마지막 기록(${fmtDayDow(nowSlotStartMs)} ${nowSlotStartTxt}) 기준 24시간 활동 분포를 표시합니다.`
               : (range === "day"
-                ? `현재(${nowSlotStartTxt}–${nowSlotEndTxt}) 기준 롤링 24시간(288칸) · 우하단 마지막 칸이 현재 구간입니다.`
-                : `현재(${fmtDayDow(nowSlotStartMs)} ${nowSlotStartTxt}) 기준 롤링 7일(336칸) · 우하단 마지막 칸이 현재 구간입니다.`))
-          : "Sample 시연 데이터 · 우하단 마지막 칸이 현재 시각 기준입니다.";
+                ? `최근 24시간을 5분 단위로 표시합니다 (${nowSlotStartTxt}–${nowSlotEndTxt} 강조 칸이 현재 구간).`
+                : `최근 7일간 00:00–23:30 시간대별 운영 활동 분포 (${tzLabel} 기준 · 강조 칸이 현재 구간).`))
+          : "Sample 시연 데이터 · 강조 칸이 현재 시각 기준입니다.";
       }
       if (hmBadgeEl) {
         hmBadgeEl.className = `cs-badge tone-${!isLiveData ? "human" : (usingLastActiveDay ? "sre" : (hasActiveData ? "live" : "neutral"))}`;
@@ -472,31 +489,37 @@
       }
       if (hmSummaryEl) {
         const unitTxt = usingLastActiveDay
-          ? `마지막 활동 24시간 · 30분 단위(48칸)`
-          : (range === "day" ? "최근 24시간 · 5분 단위(288칸)" : "최근 7일 · 30분 단위(336칸)");
+          ? "마지막 활동 24시간 · 30분 단위"
+          : (range === "day" ? "최근 24시간 · 5분 단위" : "최근 7일 · 30분 단위");
         const lastDbNote = isLiveData && !hasActiveData && liveHeatmapState.latestEventAt
-          ? ` · 마지막 DB 기록 ${formatEventClockWithDate(liveHeatmapState.latestEventAt)} (${formatEventFreshnessKo(liveHeatmapState.latestEventAt)})`
+          ? ` · 마지막 기록 ${formatEventClockWithDate(liveHeatmapState.latestEventAt)} (${formatEventFreshnessKo(liveHeatmapState.latestEventAt)})`
           : (usingLastActiveDay
             ? ` · 기준 ${fmtDayDow(nowSlotStartMs)} ${nowSlotStartTxt}`
-            : ` · 마지막 칸 현재 ${nowSlotStartTxt}–${nowSlotEndTxt}`);
+            : ` · 현재 구간 ${nowSlotStartTxt}–${nowSlotEndTxt}`);
         hmSummaryEl.textContent = isLiveData
-          ? (hasActiveData ? `${unitTxt} · 활성 ${activeCells}칸 · 총 ${sumTotal.toLocaleString()}건${lastDbNote}` : `${unitTxt} · 신규 활동 0건${lastDbNote}`)
-          : `${unitTxt} · 시연 총 ${sumTotal.toLocaleString()}건 · 마지막 칸 현재 ${nowSlotStartTxt}`;
+          ? (hasActiveData ? `${unitTxt} · 활성 ${activeCells}구간 · 총 ${sumTotal.toLocaleString()}건${lastDbNote}` : `${unitTxt} · 신규 활동 0건${lastDbNote}`)
+          : `${unitTxt} · 시연 총 ${sumTotal.toLocaleString()}건 · 현재 구간 ${nowSlotStartTxt}`;
       }
 
       const peakTarget = isLiveData ? (topTarget || "-") : "prod-aks-02";
       const frag = document.createDocumentFragment();
-      /* Top X-axis header: 8 groups of 6 columns = 48 columns, right edge aligned to anchor */
+      /* Top X-axis header: 8 groups of 6 columns = 48 columns */
       frag.appendChild(domEl("span", { className: "ops-hm-col-lbl" }));
+      const nowColIdx = isCalendarWeek ? Math.max(0, Math.min(colCount - 1, Math.floor((nowSlotStartMs - todayMidnightMs) / stepMs))) : (colCount - 1);
+      const nowGroupIdx = Math.floor(nowColIdx / 6);
       for (let g = 0; g < 8; g += 1) {
         const c = g * 6;
-        const isLastGroup = g === 7;
-        const lastRowSlotMs = nowSlotStartMs - (colCount - 1 - c) * stepMs;
-        const lblText = isLastGroup
-          ? (usingLastActiveDay ? `종료 ${nowSlotStartTxt}` : `현재 ${nowSlotStartTxt}`)
-          : ((range === "day" && !usingLastActiveDay) ? `+${g * 30}m` : fmtClock(lastRowSlotMs));
+        const isNowGroup = isCalendarWeek ? (g === nowGroupIdx) : (g === 7);
+        const lastRowSlotMs = isCalendarWeek
+          ? (todayMidnightMs + c * stepMs)
+          : (nowSlotStartMs - (colCount - 1 - c) * stepMs);
+        const lblText = isCalendarWeek
+          ? `${String(g * 3).padStart(2, "0")}:00`
+          : (g === 7
+            ? (usingLastActiveDay ? `종료 ${nowSlotStartTxt}` : `현재 ${nowSlotStartTxt}`)
+            : ((range === "day" && !usingLastActiveDay) ? `+${g * 30}분` : fmtClock(lastRowSlotMs)));
         frag.appendChild(domEl("span", {
-          className: `ops-hm-col-lbl${isLastGroup ? " is-now-lbl" : ""}`,
+          className: `ops-hm-col-lbl${isNowGroup ? " is-now-lbl" : ""}`,
           style: "grid-column:span 6",
           text: lblText,
         }));
@@ -506,14 +529,15 @@
       let nowReadout = null;
       const rowSummaries = [];
       for (let r = 0; r < rowCount; r += 1) {
-        const rowStartSlotMs = nowSlotStartMs - ((rowCount - 1 - r) * colCount + (colCount - 1)) * stepMs;
-        const rowMidSlotMs = rowStartSlotMs + Math.floor(colCount / 2) * stepMs;
+        const rowStartSlotMs = isCalendarWeek
+          ? (todayMidnightMs - (rowCount - 1 - r) * 86400000)
+          : (nowSlotStartMs - ((rowCount - 1 - r) * colCount + (colCount - 1)) * stepMs);
         const isLastRow = r === rowCount - 1;
         const rowLbl = usingLastActiveDay
           ? fmtDayDow(nowSlotStartMs)
           : (range === "day"
-            ? fmtClock(rowStartSlotMs)
-            : (isLastRow ? "오늘" : fmtDayDow(rowMidSlotMs)));
+            ? `${fmtClock(rowStartSlotMs)}~`
+            : (isLastRow ? "오늘" : fmtDayDow(rowStartSlotMs)));
         let rowTotal = 0;
         frag.appendChild(domEl("span", {
           className: `ops-hm-row-lbl${isLastRow ? " is-today-lbl" : ""}`,
@@ -522,36 +546,43 @@
 
         for (let c = 0; c < colCount; c += 1) {
           const slotMs = rowStartSlotMs + c * stepMs;
-          const isNowCell = !usingLastActiveDay && isLastRow && c === colCount - 1;
+          const isFutureCell = isCalendarWeek && slotMs > nowSlotStartMs;
+          const isNowCell = !usingLastActiveDay && (isCalendarWeek ? (isLastRow && slotMs === nowSlotStartMs) : (isLastRow && c === colCount - 1));
           let total = 0;
           let hil = 0;
           let deny = 0;
           let auto = 0;
 
-          if (isLiveData) {
-            const entry = bucketByEpoch.get(slotMs) || { total: 0, shadow: 0, hil: 0, deny: 0 };
-            total = entry.total;
-            hil = entry.hil;
-            deny = entry.deny;
-            auto = Math.max(0, total - hil - deny);
-          } else {
-            total = sampleHmCount(range, r, c);
-            hil = total >= 18 ? Math.max(1, Math.floor(total / 12)) : 0;
-            deny = total >= 28 ? 1 : 0;
-            auto = Math.max(0, total - hil - deny);
+          if (!isFutureCell) {
+            if (isLiveData) {
+              const entry = bucketByEpoch.get(slotMs) || { total: 0, shadow: 0, hil: 0, deny: 0 };
+              total = entry.total;
+              hil = entry.hil;
+              deny = entry.deny;
+              auto = Math.max(0, total - hil - deny);
+            } else {
+              total = sampleHmCount(range, r, c);
+              hil = total >= 18 ? Math.max(1, Math.floor(total / 12)) : 0;
+              deny = total >= 28 ? 1 : 0;
+              auto = Math.max(0, total - hil - deny);
+            }
+            rowTotal += total;
           }
-          rowTotal += total;
 
-          const lv = computeGhLevel(total, maxTotal);
+          const lv = isFutureCell ? 0 : computeGhLevel(total, maxTotal);
           const slotRangeTxt = `${fmtDayDow(slotMs)} ${fmtClock(slotMs)}–${fmtClock(slotMs + stepMs)}`;
           const nowPrefix = isNowCell ? "[현재 구간] " : "";
-          const label = `${nowPrefix}${slotRangeTxt} (${tzLabel}) · 총 ${total.toLocaleString()}건 (관측/자동 ${auto} · 승인 ${hil} · 차단 ${deny})`;
+          const label = isFutureCell
+            ? `${slotRangeTxt} (${tzLabel}) · 예정 구간`
+            : `${nowPrefix}${slotRangeTxt} (${tzLabel}) · 총 ${total.toLocaleString()}건 (자동 점검 ${auto} · 승인 ${hil} · 차단 ${deny})`;
           const utTitle = `${nowPrefix}${slotRangeTxt} (${tzLabel})`;
-          const utVal = `총 ${total.toLocaleString()}건`;
-          const utMeta = `관측/자동 ${auto} · 승인 ${hil} · 차단 ${deny}${peakTarget && peakTarget !== "-" ? ` · ${peakTarget}` : ""}`;
-          const utTone = deny > 0 ? "sec" : (hil > 0 ? "human" : (total > 0 || isNowCell ? "live" : "neutral"));
+          const utVal = isFutureCell ? "예정 구간" : `총 ${total.toLocaleString()}건`;
+          const utMeta = isFutureCell
+            ? "아직 도달하지 않은 시간대입니다."
+            : `자동 점검 ${auto} · 승인 ${hil} · 차단 ${deny}${peakTarget && peakTarget !== "-" ? ` · ${peakTarget}` : ""}`;
+          const utTone = isFutureCell ? "neutral" : (deny > 0 ? "sec" : (hil > 0 ? "human" : (total > 0 || isNowCell ? "live" : "neutral")));
 
-          if (!bestReadout || total > bestReadout.total) {
+          if (!isFutureCell && (!bestReadout || total > bestReadout.total)) {
             bestReadout = { total, label, slotShort: `${fmtDayDow(slotMs)} ${fmtClock(slotMs)}`, peak: peakTarget };
           }
           if (isNowCell) {
@@ -559,7 +590,7 @@
           }
 
           const btn = domEl("div", {
-            className: `hm-cell-btn hm-gh-${lv}${isNowCell ? " is-now" : ""}`,
+            className: `hm-cell-btn hm-gh-${lv}${isFutureCell ? " is-future" : ""}${isNowCell ? " is-now" : ""}`,
             attrs: {
               role: "gridcell",
               tabindex: (isNowCell || (usingLastActiveDay && c === colCount - 1)) ? "0" : "-1",
@@ -590,9 +621,9 @@
         );
         hmKpiEl.replaceChildren(
           mkHmKpi(usingLastActiveDay ? "마지막 활동일" : (range === "day" ? "최근 24시간" : "최근 7일 활동"), `${sumTotal.toLocaleString()}건`, `활성 ${activeCells}구간`),
-          mkHmKpi("관측 · 감시", `${autoTotal.toLocaleString()}건`, "자동 관측·규칙 평가"),
-          mkHmKpi("승인 · 차단", `${sumHil.toLocaleString()} / ${sumDeny.toLocaleString()}`, "승인 요청 · 정책 차단"),
-          mkHmKpi("최대 집중 구간", bestReadout && bestReadout.total > 0 ? `${bestReadout.total.toLocaleString()}건` : "0건", bestReadout && bestReadout.total > 0 ? (bestReadout.slotShort || "-") : "최근 유입 없음")
+          mkHmKpi("자동 점검", `${autoTotal.toLocaleString()}건`, "수집·정기 정책 점검"),
+          mkHmKpi("승인 · 차단", `${sumHil.toLocaleString()} / ${sumDeny.toLocaleString()}`, "기간 내 승인 요청·차단"),
+          mkHmKpi("최대 집중 구간", bestReadout && bestReadout.total > 0 ? `${bestReadout.total.toLocaleString()}건` : "0건", bestReadout && bestReadout.total > 0 ? (bestReadout.slotShort || "-") : "최근 활동 없음")
         );
       }
       if (hmDailyEl) {
@@ -637,7 +668,7 @@
           if (hmReadout && lbl) {
             hmReadout.replaceChildren(
               domEl("span", null, domEl("strong", { text: lbl })),
-              domEl("span", { className: "ops-mono", text: `주요 대상: ${pk}` })
+              domEl("span", { className: "ops-muted", text: `주요 대상: ${pk}` })
             );
           }
           if (window.fdaiTip) {
@@ -709,7 +740,7 @@
                   },
                 },
               })
-            : domEl("span", { className: "ops-mono", text: `현재 구간: ${nowSlotStartTxt}–${nowSlotEndTxt}` });
+            : domEl("span", { className: "ops-muted", text: `현재 구간: ${nowSlotStartTxt}–${nowSlotEndTxt}` });
           hmReadout.replaceChildren(
             domEl("span", null, domEl("strong", { text: emptyMsg })),
             actionNode
@@ -717,12 +748,12 @@
         } else if (bestReadout && bestReadout.total > 0) {
           hmReadout.replaceChildren(
             domEl("span", null, domEl("strong", { text: bestReadout.label })),
-            domEl("span", { className: "ops-mono", text: `현재 구간 ${nowSlotStartTxt} · 주요 대상: ${bestReadout.peak || "-"}` })
+            domEl("span", { className: "ops-muted", text: `현재 구간 ${nowSlotStartTxt} · 주요 대상: ${bestReadout.peak || "-"}` })
           );
         } else if (nowReadout) {
           hmReadout.replaceChildren(
             domEl("span", null, domEl("strong", { text: nowReadout.label })),
-            domEl("span", { className: "ops-mono", text: `주요 대상: ${nowReadout.peak || "-"}` })
+            domEl("span", { className: "ops-muted", text: `주요 대상: ${nowReadout.peak || "-"}` })
           );
         }
       }
@@ -754,7 +785,7 @@
       { id: "evt-9921", kind: "control", filter: "deny", sub: "sec-shared-hub", tier: "T2", mode: "A4 · 차단", tone: "sec", status: "정책 차단", title: "net.allow-public-ip", target: "kv-prod-kr", icon: "/azure-icons/key-vault.svg", agent: "Forseti", agentIcon: "/agent-icons/forseti.svg", stage: 4, reason: "Key Vault 공용 네트워크 노출 금지 정책 위반" },
       { id: "evt-9904", kind: "control", filter: "control", sub: "prod-core-kr", tier: "T1", mode: "A1 · 조사", tone: "sre", status: "원인 조사 중", title: "ops.inspect-oom-pod", target: "prod-aks-02", icon: "/azure-icons/kubernetes-services.svg", agent: "Mimir", agentIcon: "/agent-icons/mimir.svg", stage: 2, reason: "결제 파드 OOMKill 10분 내 4회 반복" },
       { id: "obs-410", kind: "source", filter: "source", sub: "prod-core-kr", tier: "관측", mode: "READ-ONLY", tone: "live", status: "측정 완료 (142건)", title: "AKS 파드 상태 원천 관측", target: "prod-core-kr / prod-aks-02", icon: "/azure-icons/kubernetes-services.svg", agent: "Huginn", agentIcon: "/agent-icons/huginn.svg", stage: 5, reason: "클러스터 파드 142개 정상 수집 완료" },
-      { id: "obs-408", kind: "source", filter: "source", sub: "prod-data-platform", tier: "관측", mode: "READ-ONLY", tone: "neutral", status: "미수집 (지연)", title: "WAF 진단 로그 원천 관측", target: "prod-data-platform / afd-edge-kr", icon: "/azure-icons/waf-policy.svg", agent: "Heimdall", agentIcon: "/agent-icons/heimdall.svg", stage: 2, reason: "진단 로그 스트림 42초 지연 · 0 대체 금지" },
+      { id: "obs-408", kind: "source", filter: "source", sub: "prod-data-platform", tier: "관측", mode: "READ-ONLY", tone: "neutral", status: "미수집 (지연)", title: "WAF 진단 로그 원천 관측", target: "prod-data-platform / afd-edge-kr", icon: "/azure-icons/waf-policy.svg", agent: "Heimdall", agentIcon: "/agent-icons/heimdall.svg", stage: 2, reason: "진단 로그 스트림 42초 지연" },
     ];
     let liveFilter = "all";
     let liveHealthFilter = "all";
@@ -765,9 +796,10 @@
     function matchesLiveHealth(item) {
       if (liveHealthFilter === "all") return true;
       const tone = safeTone(item.tone);
+      const isOpenInc = String(item.id || "").startsWith("inc:") && tone !== "live";
       if (liveHealthFilter === "healthy") return tone === "live";
-      if (liveHealthFilter === "warn") return tone === "sre" || tone === "human";
-      if (liveHealthFilter === "error") return tone === "sec";
+      if (liveHealthFilter === "error") return isOpenInc || tone === "sec";
+      if (liveHealthFilter === "warn") return !isOpenInc && (tone === "sre" || tone === "human");
       if (liveHealthFilter === "unmeasured") return tone === "neutral";
       return true;
     }
@@ -800,7 +832,7 @@
         }).length;
         const tone = errCnt > 0 ? "sec" : (warnCnt > 0 ? "sre" : "live");
         healthEl.className = `cs-badge tone-${tone}`;
-        healthEl.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(`장애 ${errCnt} · 주의 ${warnCnt}`));
+        healthEl.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(`진행 장애 ${errCnt} · 주의 ${warnCnt}`));
         if (errCnt > 0 || warnCnt >= 2) {
           opsNotify(
             `live-spike:${errCnt}:${warnCnt}`,
@@ -867,11 +899,6 @@
         const descText = (targetLabel && (tileTitle.includes(targetLabel) || rawReason.startsWith(targetLabel)))
           ? (rawReason || targetLabel)
           : (targetLabel && rawReason ? `${targetLabel} · ${rawReason}` : (rawReason || targetLabel));
-        const stageDots = domEl(
-          "span",
-          { className: "ops-stage-dots", attrs: { "aria-label": `단계 진행 ${stage}/5`, title: `제어 루프 단계 ${stage}/5` } },
-          ...[1, 2, 3, 4, 5].map((idx) => domEl("span", { className: `ops-stage-dot${idx <= stage ? " is-done" : ""}` }))
-        );
         const tileBtn = domEl(
           "button",
           {
@@ -895,7 +922,7 @@
           domEl(
             "div",
             { className: "ops-tile-meta" },
-            domEl("span", { className: "ops-tile-agent" }, mkIcon(t.agentIcon, "ops-ico-sm", "/agent-icons/heimdall.svg"), hActor(t.agent)),
+            domEl("span", { className: "ops-tile-agent" }, mkIcon(t.agentIcon, "ops-ico-sm", "/agent-icons/heimdall.svg"), domEl("span", { className: "ops-tile-agent-name", attrs: { title: hActor(t.agent) }, text: hActor(t.agent) })),
             domEl(
               "span",
               { className: "ops-tile-right-meta" },
@@ -905,9 +932,7 @@
                     attrs: { "data-event-ts": String(t.eventAt), title: formatEventClockWithDate(t.eventAt) },
                     text: formatEventFreshnessKo(t.eventAt),
                   })
-                : null,
-              stageDots,
-              domEl("span", { className: "ops-mono ops-muted", text: `${stage}/5` })
+                : null
             )
           )
         );
@@ -969,18 +994,25 @@
             : (inferredKind === "deleted_resource"
               ? `${tileTitle} 삭제 감지 이력과 직전 리소스 구성·영향 범위를 쉽게 설명해 줘.`
               : `${tileTitle} 항목의 현재 상태와 권장 조치를 쉽게 설명해 줘.`);
+          const liveFacts = [
+            ["대상 리소스", t.targetHuman || t.target],
+            t.sub && t.sub !== "-" ? ["구독 범위", hSub(t.sub)] : null,
+            t.eventAt ? ["확인 시각", `${formatEventClockWithDate(t.eventAt)} (${formatEventFreshnessKo(t.eventAt)})`] : null,
+            ["분류 · 운영 모드", `${t.tier} · ${hCleanParens(t.mode)}`],
+          ].filter(Boolean);
+          const liveTechFacts = inferredKind === "observer_source"
+            ? []
+            : [
+                Number.isFinite(Number(t.auditSeq)) ? ["이력 번호", `#${t.auditSeq}`] : null,
+                (t.rawTarget && t.rawTarget !== (t.targetHuman || t.target))
+                  ? ["리소스 ID", t.rawTarget]
+                  : (t.rawId && t.rawId !== t.id ? ["추적 ID", t.rawId] : null),
+              ].filter(Boolean).slice(0, 2);
           openDetailDrawer(
             tileTitle,
             `담당 ${hActor(t.agent)} · ${hCleanParens(t.mode)}`,
-            [
-              ["대상 리소스", t.targetHuman || t.target],
-              ["현재 상태", t.status],
-              ["처리 계층", t.tier],
-              ["권한 모드", hCleanParens(t.mode)],
-              ["단계 진행", `${t.stage} / 5`],
-              ["구독 범위", hSub(t.sub || "-")],
-            ],
-            `${t.reason}: 조회 전용 화면이며 모든 운영 변경은 승인 요청과 7대 안전장치를 거쳐 격리 실행됩니다.`,
+            liveFacts,
+            t.reason || `${tileTitle} 실측 관측 이벤트입니다.`,
             {
               itemId: t.id,
               badgeText: t.status,
@@ -999,13 +1031,7 @@
                 observed_at: String(t.eventAt || ""),
                 raw_reason: String(t.rawReason || ""),
               },
-              techFacts: [
-                ["항목 ID", t.id],
-                ["원본 식별자", t.rawId || t.id],
-                ["원본 조치/유형", t.rawAction || t.title],
-                ["원본 대상", t.rawTarget || t.target],
-                ...(t.rawReason ? [["원본 판정 사유", t.rawReason]] : []),
-              ],
+              techFacts: liveTechFacts,
               footerLinks: jumpLinks,
             }
           );
@@ -1094,7 +1120,7 @@
       if (!visibleNodes.length) {
         const isLiveEmpty = !GPU_NODES.length && isLiveDataMode();
         const emptyMsg = isLiveEmpty
-          ? "수집된 GPU 관측 노드가 없습니다 (미측정 · 0 대체 금지)."
+          ? "수집된 GPU 관측 노드가 없습니다 (미측정)."
           : `선택한 구독(${currentSub})에 등록된 GPU 노드가 없습니다.`;
         const resetBtn = GPU_NODES.length
           ? domEl("button", {
@@ -1155,7 +1181,7 @@
                 attrs: {
                   "data-gpu-id": n.id,
                   "data-ut-title": `${displayName} · 미연결`,
-                  "data-ut-val": "미측정 (0 대체 금지)",
+                  "data-ut-val": "미측정",
                   "data-ut-meta": `${n.model} · 수집기 연결 대기`,
                   "data-ut-tone": "neutral",
                 },
@@ -1177,7 +1203,7 @@
               ),
               domEl("div", { className: "ops-muted", text: `${n.model} · ${hostLabel}` }),
               mkEmptyBox(
-                n.isStopped ? "VM 중지됨 (실시간 지표 미측정 · 0 대체 금지)" : "데이터 없음 (미수집 · 0 대체 금지)",
+                n.isStopped ? "VM 중지됨 (실시간 지표 미측정)" : "데이터 없음 (미측정)",
                 n.disconnectedNotice || "dcgm-exporter 연결 대기 중입니다. 우측에서 수집기 연결 가이드를 확인하세요.",
                 [domEl("span", { className: "ops-muted", text: "선택 시 우측 상세 패널에서 연결 가이드를 확인합니다." })]
               )
@@ -1286,17 +1312,14 @@
         domEl(
           "div",
           { className: "insp-card" },
-          domEl("div", { className: "insp-title", text: "검증 파이프라인 · 권장 조치" }),
-          mkKv("파이프라인", cur.pipeline || "-"),
-          mkKv("권장·조치 증적", cur.action || "-")
+          domEl("div", { className: "insp-title", text: "수집기 상태 · 권장 조치" }),
+          cur.pipeline && cur.pipeline !== "-" ? mkKv("수집 파이프라인", cur.pipeline) : null,
+          mkKv("권장 조치", (cur.action && cur.action !== "-") ? cur.action : (cur.connected ? "정상 관측 유지" : "수집기(dcgm-exporter) 연결 또는 VM 기동 확인"))
         ),
-        mkTechDetails([
-          ["GPU 식별자", cur.id],
-          ["원본 리소스 참조", cur.rawResourceRef || cur.sub],
-          ["관측 원천", cur.rawSource || "-"],
-          ["저장소 키", cur.rawKey || "-"],
-        ]),
-      ];
+        cur.connected && (cur.rawResourceRef || cur.id)
+          ? mkTechDetails([["대상 리소스 ID", cur.rawResourceRef || cur.id]])
+          : null,
+      ].filter(Boolean);
       if (!cur.connected) {
         detailChildren.push(
           domEl("button", {
@@ -1309,16 +1332,22 @@
               click: () => {
                 openDetailDrawer(
                   "dcgm-exporter 수집기 연결 가이드",
-                  `대상 노드: ${cur.id} · 조회 전용 안내`,
+                  `대상 노드: ${cur.displayName || cur.id}`,
                   [
                     ["대상 GPU 노드", cur.displayName || cur.id],
-                    ["현재 관측 상태", "미연결 (0 대체 금지)"],
+                    ["현재 상태", cur.status || "미연결"],
                     ["1단계", "클러스터에 dcgm-exporter DaemonSet 배포"],
                     ["2단계", "Prometheus / Azure Monitor 스크래핑 연결"],
-                    ["3단계", "초기 설정 화면에서 읽기 전용 프로브 재확인"],
+                    ["3단계", "초기 설정 화면에서 수집기 프로브 재확인"],
                   ],
-                  `대상 노드(${cur.displayName || cur.id})의 GPU 메트릭 수집기가 아직 연결되지 않아 미측정 상태를 유지하고 있습니다. 수집기 연결이 완료되면 60초 이내에 VRAM·온도·전력 지표가 자동 반영됩니다.`,
-                  { itemId: cur.id, badgeText: "수집기 가이드", badgeTone: "neutral" }
+                  `${cur.displayName || cur.id} 노드의 GPU 메트릭 수집기가 연결되지 않아 지표가 미측정 상태입니다. 연결 후 60초 이내에 VRAM·온도·전력 지표가 반영됩니다.`,
+                  {
+                    itemId: cur.id,
+                    badgeText: "수집기 가이드",
+                    badgeTone: "neutral",
+                    techFacts: [],
+                    footerLinks: [{ label: "초기 설정으로 이동 →", href: "/settings/scope" }],
+                  }
                 );
               },
             },

@@ -92,15 +92,24 @@ fn analyzes_xlsx_entra_signin_with_shared_strings_sparse_cells_and_excel_date_se
     let analysis = analyze_ephemeral_attachment("signin-export.xlsx", &xlsx, 1_796_600_000_000)
         .expect("xlsx analysis");
     assert_eq!(analysis.format, "xlsx");
-    assert_eq!(analysis.detected_kind, AttachmentDetectedKind::EntraSignInLog);
+    assert_eq!(
+        analysis.detected_kind,
+        AttachmentDetectedKind::EntraSignInLog
+    );
     let s = analysis.entra_summary.as_ref().expect("entra summary");
     assert_eq!(s.records_evaluated, 1);
     assert_eq!(s.high_risk_compromises, 1);
 
     let md = render_attachment_analysis_markdown(&analysis, "이상 로그인 확인해줘", false);
     assert!(md.contains("긴급(Critical)"));
-    assert!(!md.contains("alice@example.invalid"), "raw PII must never leak into summary markdown");
-    assert!(!md.contains("203.0.113.9"), "raw IP must never leak into summary markdown");
+    assert!(
+        !md.contains("alice@example.invalid"),
+        "raw PII must never leak into summary markdown"
+    );
+    assert!(
+        !md.contains("203.0.113.9"),
+        "raw IP must never leak into summary markdown"
+    );
 }
 
 #[test]
@@ -116,14 +125,20 @@ fn analyzes_csv_entra_and_general_table_and_enforces_one_time_ephemeral_token() 
     );
     let analysis = analyze_ephemeral_attachment("logs.csv", csv.as_bytes(), 1_796_600_000_000)
         .expect("csv analysis");
-    assert_eq!(analysis.detected_kind, AttachmentDetectedKind::EntraSignInLog);
+    assert_eq!(
+        analysis.detected_kind,
+        AttachmentDetectedKind::EntraSignInLog
+    );
     let s = analysis.entra_summary.as_ref().expect("summary");
     assert_eq!(s.spray_ips_detected, 1);
     assert_eq!(s.benign_noise_suppressed, 1);
 
     let token = store_ephemeral_analysis(analysis);
     assert!(take_ephemeral_analysis(&token).is_some());
-    assert!(take_ephemeral_analysis(&token).is_none(), "one-time token must be consumed on first read");
+    assert!(
+        take_ephemeral_analysis(&token).is_none(),
+        "one-time token must be consumed on first read"
+    );
 
     let gen_csv = "service,latency_ms,status\napi-a,120,ok\napi-b,950,error\n";
     let gen = analyze_ephemeral_attachment("metrics.csv", gen_csv.as_bytes(), 1_796_600_000_000)
@@ -148,7 +163,9 @@ fn converts_excel_serial_date_accurately() {
 
 #[test]
 fn hardening_rejects_corrupt_zip_sanitizes_markdown_headers_and_parses_inline_str_and_tsv() {
-    assert!(analyze_ephemeral_attachment("bad.xlsx", b"PK\x03\x04corrupt", 1_796_600_000_000).is_err());
+    assert!(
+        analyze_ephemeral_attachment("bad.xlsx", b"PK\x03\x04corrupt", 1_796_600_000_000).is_err()
+    );
     assert!(analyze_ephemeral_attachment("empty.csv", b"", 1_796_600_000_000).is_err());
 
     let sheet = concat!(
@@ -159,20 +176,36 @@ fn hardening_rejects_corrupt_zip_sanitizes_markdown_headers_and_parses_inline_st
         "</sheetData></worksheet>"
     );
     let xlsx = build_test_zip(&[("xl/worksheets/sheet1.xml", sheet.as_bytes())]);
-    let res = analyze_ephemeral_attachment("ops.xlsx", &xlsx, 1_796_600_000_000).expect("inlineStr xlsx");
+    let res =
+        analyze_ephemeral_attachment("ops.xlsx", &xlsx, 1_796_600_000_000).expect("inlineStr xlsx");
     let md = render_attachment_analysis_markdown(&res, "check table", true);
-    assert!(!md.contains("svc|inject`col"), "markdown table injection chars must be stripped: {md}");
+    assert!(
+        !md.contains("svc|inject`col"),
+        "markdown table injection chars must be stripped: {md}"
+    );
     assert!(md.contains("svcinjectcol"));
 
     let tsv = "createdDateTime\tuserPrincipalName\tipAddress\tstatus.errorCode\n2026-12-03T01:00:00Z\tu@example.invalid\t203.0.113.1\t50155\n";
-    let tsv_res = analyze_ephemeral_attachment("signin.tsv", tsv.as_bytes(), 1_796_600_000_000).expect("tsv");
+    let tsv_res =
+        analyze_ephemeral_attachment("signin.tsv", tsv.as_bytes(), 1_796_600_000_000).expect("tsv");
     assert_eq!(tsv_res.format, "tsv");
-    assert_eq!(tsv_res.detected_kind, AttachmentDetectedKind::EntraSignInLog);
-    assert_eq!(tsv_res.entra_summary.as_ref().expect("sum").benign_noise_suppressed, 1);
+    assert_eq!(
+        tsv_res.detected_kind,
+        AttachmentDetectedKind::EntraSignInLog
+    );
+    assert_eq!(
+        tsv_res
+            .entra_summary
+            .as_ref()
+            .expect("sum")
+            .benign_noise_suppressed,
+        1
+    );
 }
 
 #[tokio::test]
-async fn e2e_http_analyze_attachment_to_chat_stream_sse_consumes_token_once() -> Result<(), String> {
+async fn e2e_http_analyze_attachment_to_chat_stream_sse_consumes_token_once() -> Result<(), String>
+{
     use axum::body::Body;
     use axum::http::Request as HttpRequest;
     use http_body_util::BodyExt;
@@ -204,13 +237,21 @@ async fn e2e_http_analyze_attachment_to_chat_stream_sse_consumes_token_once() ->
         Err(never) => match never {},
     };
     assert_eq!(resp1.status(), StatusCode::OK);
-    let body1 = resp1.into_body().collect().await.map_err(|e| e.to_string())?.to_bytes();
+    let body1 = resp1
+        .into_body()
+        .collect()
+        .await
+        .map_err(|e| e.to_string())?
+        .to_bytes();
     let j1: Value = serde_json::from_slice(&body1).map_err(|e| e.to_string())?;
     assert_eq!(j1["ok"], true);
     assert_eq!(j1["ephemeral_memory_only"], true);
     assert_eq!(j1["raw_file_persisted"], false);
     assert_eq!(j1["detected_kind"], "entra_signin_log");
-    let token = j1["analysis_token"].as_str().ok_or("missing token")?.to_string();
+    let token = j1["analysis_token"]
+        .as_str()
+        .ok_or("missing token")?
+        .to_string();
 
     let stream_body = json!({
         "message": "첨부한 로그인 로그에서 위험한 계정이 있는지 분석해줘",
@@ -229,18 +270,39 @@ async fn e2e_http_analyze_attachment_to_chat_stream_sse_consumes_token_once() ->
         Err(never) => match never {},
     };
     assert_eq!(resp2.status(), StatusCode::OK);
-    let body2 = resp2.into_body().collect().await.map_err(|e| e.to_string())?.to_bytes();
+    let body2 = resp2
+        .into_body()
+        .collect()
+        .await
+        .map_err(|e| e.to_string())?
+        .to_bytes();
     let sse = String::from_utf8_lossy(&body2);
-    assert!(sse.contains("ephemeral_memory_verified"), "missing verification metadata: {sse}");
-    assert!(sse.contains("raw_file_persisted\":false"), "missing zero-persistence proof: {sse}");
-    assert!(sse.contains("긴급(Critical)"), "missing Korean critical verdict: {sse}");
-    assert!(!sse.contains("alice@example.invalid"), "raw UPN must NOT leak into SSE body");
-    assert!(take_ephemeral_analysis(&token).is_none(), "token must be single-use and evicted");
+    assert!(
+        sse.contains("ephemeral_memory_verified"),
+        "missing verification metadata: {sse}"
+    );
+    assert!(
+        sse.contains("raw_file_persisted\":false"),
+        "missing zero-persistence proof: {sse}"
+    );
+    assert!(
+        sse.contains("긴급(Critical)"),
+        "missing Korean critical verdict: {sse}"
+    );
+    assert!(
+        !sse.contains("alice@example.invalid"),
+        "raw UPN must NOT leak into SSE body"
+    );
+    assert!(
+        take_ephemeral_analysis(&token).is_none(),
+        "token must be single-use and evicted"
+    );
     Ok(())
 }
 
 #[tokio::test]
-async fn e2e_http_m365_unified_audit_csv_routes_to_ual_detector_with_zero_pii_leak() -> Result<(), String> {
+async fn e2e_http_m365_unified_audit_csv_routes_to_ual_detector_with_zero_pii_leak(
+) -> Result<(), String> {
     use axum::body::Body;
     use axum::http::Request as HttpRequest;
     use http_body_util::BodyExt;
@@ -272,11 +334,19 @@ async fn e2e_http_m365_unified_audit_csv_routes_to_ual_detector_with_zero_pii_le
         Err(never) => match never {},
     };
     assert_eq!(resp1.status(), StatusCode::OK);
-    let body1 = resp1.into_body().collect().await.map_err(|e| e.to_string())?.to_bytes();
+    let body1 = resp1
+        .into_body()
+        .collect()
+        .await
+        .map_err(|e| e.to_string())?
+        .to_bytes();
     let j1: Value = serde_json::from_slice(&body1).map_err(|e| e.to_string())?;
     assert_eq!(j1["detected_kind"], "m365_unified_audit_log");
     assert_eq!(j1["raw_file_persisted"], false);
-    let token = j1["analysis_token"].as_str().ok_or("missing token")?.to_string();
+    let token = j1["analysis_token"]
+        .as_str()
+        .ok_or("missing token")?
+        .to_string();
 
     let stream_body = json!({
         "message": "첨부한 감사 로그 분석해줘",
@@ -295,11 +365,28 @@ async fn e2e_http_m365_unified_audit_csv_routes_to_ual_detector_with_zero_pii_le
         Err(never) => match never {},
     };
     assert_eq!(resp2.status(), StatusCode::OK);
-    let body2 = resp2.into_body().collect().await.map_err(|e| e.to_string())?.to_bytes();
+    let body2 = resp2
+        .into_body()
+        .collect()
+        .await
+        .map_err(|e| e.to_string())?
+        .to_bytes();
     let sse = String::from_utf8_lossy(&body2);
-    assert!(sse.contains("m365_unified_audit_log"), "missing UAL kind in SSE: {sse}");
-    assert!(sse.contains("Microsoft 365 통합 감사 로그"), "missing Korean UAL header: {sse}");
-    assert!(!sse.contains("secadmin@example.invalid"), "raw actor UPN must never leak into SSE");
-    assert!(!sse.contains("203.0.113.77"), "raw IP must never leak into SSE");
+    assert!(
+        sse.contains("m365_unified_audit_log"),
+        "missing UAL kind in SSE: {sse}"
+    );
+    assert!(
+        sse.contains("Microsoft 365 통합 감사 로그"),
+        "missing Korean UAL header: {sse}"
+    );
+    assert!(
+        !sse.contains("secadmin@example.invalid"),
+        "raw actor UPN must never leak into SSE"
+    );
+    assert!(
+        !sse.contains("203.0.113.77"),
+        "raw IP must never leak into SSE"
+    );
     Ok(())
 }

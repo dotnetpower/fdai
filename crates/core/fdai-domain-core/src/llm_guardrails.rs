@@ -101,6 +101,8 @@ impl LlmTier {
             || contains_model_token(&low, "o1")
             || contains_model_token(&low, "o3")
             || contains_model_token(&low, "o4")
+            || contains_model_token(&low, "o5")
+            || low.contains("deepseek-r1")
         {
             Self::T2Reasoning
         } else {

@@ -5,6 +5,9 @@ edition = "2021"
 publish = false
 description = "Pure-Rust Axum server for FDAI Console v4 (zero Python, zero Node runtime)"
 
+[lib]
+doctest = false
+
 [lints]
 workspace = true
 
@@ -15,6 +18,7 @@ fdai-adapter-postgres = { path = "../crates/adapters/fdai-adapter-postgres" }
 fdai-contracts = { path = "../crates/contracts/fdai-contracts" }
 fdai-domain-core = { path = "../crates/core/fdai-domain-core" }
 fdai-http-runtime = { path = "../crates/adapters/fdai-http-runtime" }
+fdai-pdf-extract = { path = "../crates/adapters/fdai-pdf-extract" }
 flate2 = { workspace = true }
 futures-util = { workspace = true }
 http-body-util = { workspace = true }

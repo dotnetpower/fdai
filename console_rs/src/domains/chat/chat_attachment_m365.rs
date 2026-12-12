@@ -52,7 +52,9 @@ pub(super) fn summarize_m365_audit_report(
             "purview_dlp_match"
         } else if sig.signal_id.starts_with("ual-sensitivity") {
             "sensitivity_label_burst"
-        } else if sig.signal_id.starts_with("ual-cred-fail") || sig.signal_id.starts_with("ual-ip-spray") {
+        } else if sig.signal_id.starts_with("ual-cred-fail")
+            || sig.signal_id.starts_with("ual-ip-spray")
+        {
             "sts_credential_attack"
         } else {
             "other_m365_audit_anomaly"
@@ -123,7 +125,9 @@ pub(super) fn render_m365_audit_markdown(
         md.push_str(&format!("| Office macro / add-in blocks (`HighestRiskVBABlocked`) | {} ({}) | Blocked XLM/VBA/HKCU add-in execution attempts |\n", s.macro_or_addin_blocked_events, s.highest_risk_vba_events));
         md.push_str(&format!("| Purview DLP rule matches (`SensitivityLabeledFileOpened`) | {} ({}) | Sensitive data policy alerts |\n", s.dlp_rule_match_events, s.sensitivity_label_open_events));
         md.push_str(&format!("| Entra STS credential failures (MFA/consent noise suppressed) | {} ({}) | Genuine password/lockout failures separated from MFA interrupts |\n\n", s.login_failed_credential_events, s.login_failed_noise_suppressed));
-        md.push_str("**Recommended next actions (Read-Only Advisory · HIL required for mutations):**\n");
+        md.push_str(
+            "**Recommended next actions (Read-Only Advisory · HIL required for mutations):**\n",
+        );
         md.push_str("1. Audit newly added Entra **Application Certificates/Secrets**, **OAuth Consents**, and **App Role Grants** for unauthorized persistence.\n");
         md.push_str("2. Inspect accounts flagged for **Mass `MailItemsAccessed`** and **Bulk `FileDownloaded`** for session token theft or BEC compromise.\n");
         md.push_str("3. Review **Purview DLP matches**, **HighestRiskVBABlocked**, and **HardDelete** bursts with endpoint Defender XDR telemetry.\n");
@@ -151,12 +155,18 @@ pub(super) fn render_m365_audit_markdown(
         md.push_str("| 탐지 항목 | 실측 건수 | 해석 |\n|---|---:|---|\n");
         md.push_str(&format!("| Entra 앱 인증서·시크릿 영속성 변경 (`Certificates & secrets`) | **{}** | 백도어 자격증명 추가 위험 (T1098.001) |\n", s.entra_persistence_events));
         md.push_str(&format!("| OAuth 앱 동의 · 위임 권한 부여 · SPN 생성 | **{}** | 불법 OAuth 동의 및 권한 확장 점검 |\n", s.oauth_consent_and_grant_events));
-        md.push_str(&format!("| 특권 역할·도메인 권한 상승 | **{}** | 디렉터리/Exchange 관리자 권한 변경 |\n", s.role_escalation_events));
+        md.push_str(&format!(
+            "| 특권 역할·도메인 권한 상승 | **{}** | 디렉터리/Exchange 관리자 권한 변경 |\n",
+            s.role_escalation_events
+        ));
         md.push_str(&format!("| Exchange BEC 받은편지함·전달·위임 규칙 | **{}** | 메일 은폐 또는 외부 자동 전달 영속성 |\n", s.inbox_or_forwarding_rule_events));
         md.push_str(&format!("| 대량 메일 열람 (`MailItemsAccessed`) 의심 계정 (총 열람 메일) | **{}** ({}) | BEC 메일함 일괄 탈취 지표 (T1114.002) |\n", s.mass_mail_harvest_users, s.total_mail_items_accessed));
         md.push_str(&format!("| 대량 파일 다운로드 (`FileDownloaded`) 계정 (총 다운로드) | **{}** ({}) | SharePoint/OneDrive 대량 유출 의심 |\n", s.mass_file_download_users, s.total_files_downloaded));
         md.push_str(&format!("| 대량 삭제 계정 (영구 삭제 `HardDelete`) | **{}** ({}) | 데이터 파괴 또는 흔적 인멸 징후 |\n", s.mass_delete_users, s.hard_delete_events));
-        md.push_str(&format!("| 외부 공유 · 권한 상속 해제 이벤트 | {} | 익명/전사 공유 링크 및 권한 노출 |\n", s.external_sharing_events));
+        md.push_str(&format!(
+            "| 외부 공유 · 권한 상속 해제 이벤트 | {} | 익명/전사 공유 링크 및 권한 노출 |\n",
+            s.external_sharing_events
+        ));
         md.push_str(&format!("| Office 매크로·애드인 차단 (`HighestRiskVBABlocked`) | {} (**{}**) | XLM/VBA/HKCU 애드인 실행 차단 기록 |\n", s.macro_or_addin_blocked_events, s.highest_risk_vba_events));
         md.push_str(&format!("| Purview DLP 정책 매치 (민감 라벨 파일 열람) | **{}** ({}) | 민감 정보 유출 정책 위반 경보 |\n", s.dlp_rule_match_events, s.sensitivity_label_open_events));
         md.push_str(&format!("| Entra STS 자격증명 실패 (정상 MFA·동의 노이즈 억제) | {} ({}) | `InvalidUserNameOrPassword`/`IdsLocked`만 정밀 분리 |\n\n", s.login_failed_credential_events, s.login_failed_noise_suppressed));

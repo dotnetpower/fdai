@@ -231,8 +231,14 @@
         const factsHtml = Array.isArray(opts.facts) && opts.facts.length
           ? `<div class="drawer-kv-grid">${opts.facts.map(([k, v]) => `<div class="drawer-kv-cell"><dt>${escD(k)}</dt><dd>${escD(v)}</dd></div>`).join("")}</div>`
           : "";
-        const techHtml = Array.isArray(opts.techFacts) && opts.techFacts.length
-          ? `<details class="drawer-tech-details"><summary><span>기술 상세 (${opts.techFacts.length}개 항목)</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary><div class="drawer-tech-list">${opts.techFacts.map(([k, v]) => `<div class="drawer-tech-row"><span>${escD(k)}</span><code class="cell-mono">${escD(v)}</code></div>`).join("")}</div></details>`
+        const validTechFacts = Array.isArray(opts.techFacts)
+          ? opts.techFacts.filter(([k, v]) => {
+              const sv = String(v ?? "").trim();
+              return Boolean(String(k || "").trim()) && Boolean(sv) && sv !== "-" && sv !== "null" && sv !== "undefined" && sv !== "N/A";
+            })
+          : [];
+        const techHtml = validTechFacts.length
+          ? `<details class="drawer-tech-details"><summary><span>추적 참조 ID (${validTechFacts.length}건)</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary><div class="drawer-tech-list">${validTechFacts.map(([k, v]) => `<div class="drawer-tech-row"><span>${escD(k)}</span><code class="cell-mono">${escD(v)}</code></div>`).join("")}</div></details>`
           : "";
         bodyEl.innerHTML = `${proseHtml}${factsHtml}${techHtml}`;
       }
@@ -289,9 +295,35 @@
     }
   }
   window.fdaiSetInlineInspectorContent = setInlineInspectorContent;
-  window.fdaiAskChatWithContext = (promptText, focusContext) => {
+  window.fdaiAskChatWithContext = (promptOrOpts, focusContextArg) => {
+    let promptText = "";
+    let focusContext = focusContextArg;
+    if (promptOrOpts && typeof promptOrOpts === "object") {
+      const o = promptOrOpts;
+      promptText = String(o.prompt || o.message || (o.title ? `'${o.title}' 항목의 현재 상태와 실측 근거를 분석해 줘.` : "")).trim();
+      const baseFc = o.focusContext && typeof o.focusContext === "object" ? o.focusContext : {};
+      const srcPanel = o.source_panel || baseFc.source_panel || currentPanelId || "";
+      const dispTitle = o.title || o.display_title || baseFc.display_title || "";
+      const entId = o.entity_id || baseFc.entity_id || "";
+      focusContext = {
+        source_domain: o.source_domain || baseFc.source_domain || activeDomain || "",
+        source_panel: srcPanel,
+        entity_kind: o.entity_kind || baseFc.entity_kind || inferFocusEntityKind(srcPanel, dispTitle, entId),
+        entity_id: entId,
+        audit_seq: o.audit_seq || baseFc.audit_seq || null,
+        event_type: o.event_type || baseFc.event_type || "",
+        actor: o.actor || baseFc.actor || "",
+        display_title: dispTitle,
+        observed_at: o.observed_at || baseFc.observed_at || "",
+        raw_reason: o.reason || o.raw_reason || baseFc.raw_reason || "",
+      };
+    } else {
+      promptText = String(promptOrOpts || "").trim();
+    }
+    if (!promptText) return;
+    const wasSidebarClosed = !chatOpen;
     toggleChatSidebar(true);
-    appendUserAndAgentTurn(promptText, { focusContext });
+    appendUserAndAgentTurn(promptText, { focusContext, freshSession: wasSidebarClosed });
   };
 
   // Shared Table Sorting & Formula-Safe UTF-8 BOM CSV Export

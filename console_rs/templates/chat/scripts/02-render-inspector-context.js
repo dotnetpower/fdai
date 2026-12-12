@@ -74,21 +74,49 @@
         const nextSrcText = formatSourceScopeKo(ctxData.source, measured);
         if (inspCtxSourceEl.textContent !== nextSrcText) inspCtxSourceEl.textContent = nextSrcText;
       }
+      const counts = ctxData.counts && typeof ctxData.counts === "object" ? ctxData.counts : null;
+      const setKpi = (id, val, suffix) => {
+        const node = document.getElementById(id);
+        if (!node) return;
+        if (val != null && Number.isFinite(Number(val))) {
+          node.textContent = formatChatNum(Number(val)) + (suffix || "");
+        } else {
+          node.textContent = chatT("미측정", "Not measured");
+        }
+      };
+      setKpi("inspKpiRes", counts ? (counts.resource_instances ?? counts.ontology_resources) : null, chatIsEn() ? "" : "개");
+      setKpi("inspKpiInc", counts ? (counts.active_incidents ?? counts.incident_projections) : null, chatIsEn() ? "" : "건");
+      setKpi("inspKpiHil", counts ? counts.hil_pending : null, chatIsEn() ? "" : "건");
+      const connNode = document.getElementById("inspKpiConn");
+      if (connNode) {
+        connNode.textContent = counts && counts.connectivity_pct != null && Number.isFinite(Number(counts.connectivity_pct))
+          ? Number(counts.connectivity_pct).toFixed(1) + "%"
+          : chatT("미측정", "Not measured");
+      }
+
+      const subListEl = document.getElementById("inspSubList");
+      if (subListEl) {
+        const subs = Array.isArray(ctxData.subscriptions) ? ctxData.subscriptions : [];
+        const subFrag = document.createDocumentFragment();
+        subs.forEach((sub) => {
+          const chip = el("a", "cd-insp-sub-chip", String(sub.label || sub.masked || sub.id || ""));
+          chip.href = sub.id ? "/overview/resources?sub=" + encodeURIComponent(String(sub.id)) : "/overview/resources";
+          chip.setAttribute("data-action-surface", "navigate");
+          chip.setAttribute("data-ut-tip", String(sub.label || sub.masked || ""));
+          subFrag.appendChild(chip);
+        });
+        subListEl.replaceChildren(subFrag);
+      }
+      syncInspectorFocusResource();
+
       if (techMetaPre) {
-        techMetaPre.replaceChildren(createChatCodeBlock(
-          JSON.stringify(
-            {
-              session_id: state.activeSessionId,
-              selected_node: state.selectedNode,
-              source: ctxData.source || "unmeasured",
-              measurement_state: ctxData.measurement_state || "not_measured",
-            },
-            null,
-            2,
-          ),
-          "json",
-          "연결 메타데이터",
-        ));
+        const summaryLines = [
+          "scope: " + (scopeLabelEl?.textContent || state.selectedNode || "active-scope"),
+          "connection: " + formatSourceScopeKo(ctxData.source, measured),
+          "subscriptions: " + (Array.isArray(ctxData.subscriptions) ? ctxData.subscriptions.length : 0),
+          "latest_audit_seq: " + (ctxData.latest_audit_seq != null ? "#" + ctxData.latest_audit_seq : "not_measured"),
+        ].join("\n");
+        techMetaPre.replaceChildren(createChatCodeBlock(summaryLines, "yaml", chatT("연결 요약", "Connection summary")));
       }
 
       const okCount = sources.filter(isSourceHealthy).length;
@@ -131,12 +159,12 @@
               openDetailDrawer({
                 title: (src.label || src.name || "데이터 소스") + " 준비 상태",
                 meta: isOk ? "실측 연결됨" : "미연결 · 대기",
-                summary: srcDetail || "채팅 자료 조회에 사용되는 운영 데이터 소스입니다.",
+                summary: sanitizeRawVerificationText(srcDetail || "채팅 자료 조회에 사용되는 운영 데이터 소스입니다."),
                 kv: [
                   ["상태", isOk ? "정상 응답 중" : "미연결 · 대기"],
+                  ["담당 에이전트", String(src.agent || "시스템")],
                   ["측정 방식", measured ? "실측 원장 조회" : "미측정"],
                 ],
-                techDetails: src,
               });
             });
             frag.appendChild(btn);
@@ -156,6 +184,46 @@
         if (!lineageNodes.length) {
           frag.appendChild(el("div", "cs-empty-state cd-empty-compact is-left", "표시할 계통 노드가 아직 없습니다. 리소스 이름으로 질문해 보세요."));
         } else {
+          const humanizeLineageType = (node) => {
+            const idLow = String(node.id || "").toLowerCase();
+            const rawKind = String(node.kind || node.type || "").trim();
+            const kindLow = rawKind.toLowerCase();
+            if (idLow.includes("/virtualmachinescalesets/")) return chatT("VM 확장 집합", "VM Scale Set");
+            if (idLow.includes("/virtualmachines/")) return chatT("가상 머신", "Virtual Machine");
+            if (idLow.includes("/disks/")) return chatT("디스크", "Managed Disk");
+            if (idLow.includes("/networkinterfaces/")) return chatT("네트워크 인터페이스", "Network Interface");
+            if (idLow.includes("/dbforpostgresql/") || idLow.includes("/flexibleservers/")) return chatT("데이터베이스", "PostgreSQL DB");
+            if (idLow.includes("/microsoft.sql/") || idLow.includes("/documentdb/")) return chatT("데이터베이스", "Database");
+            if (idLow.includes("/containerapps/") || idLow.includes("/microsoft.app/jobs/")) return chatT("컨테이너 앱", "Container App");
+            if (idLow.includes("/managedclusters/")) return chatT("AKS 클러스터", "AKS Cluster");
+            if (idLow.includes("/containerregistry/")) return chatT("컨테이너 레지스트리", "Container Registry");
+            if (idLow.includes("/keyvault/vaults/")) return chatT("키 볼트", "Key Vault");
+            if (idLow.includes("/storageaccounts/")) return chatT("스토리지 계정", "Storage Account");
+            if (idLow.includes("/virtualnetworks/")) return chatT("가상 네트워크", "Virtual Network");
+            if (idLow.includes("/networksecuritygroups/")) return chatT("네트워크 보안 그룹", "NSG");
+            if (idLow.includes("/privateendpoints/")) return chatT("프라이빗 엔드포인트", "Private Endpoint");
+            if (idLow.includes("/publicipaddresses/")) return chatT("공용 IP", "Public IP");
+            if (idLow.includes("/loadbalancers/")) return chatT("부하 분산기", "Load Balancer");
+            if (idLow.includes("/azurefirewalls/")) return chatT("방화벽", "Firewall");
+            if (idLow.includes("/routetables/")) return chatT("라우팅 테이블", "Route Table");
+            if (idLow.includes("/natgateways/")) return chatT("NAT 게이트웨이", "NAT Gateway");
+            if (idLow.includes("/bastionhosts/")) return chatT("배스천 호스트", "Bastion Host");
+            if (idLow.includes("/userassignedidentities/")) return chatT("관리 ID", "Managed Identity");
+            if (idLow.includes("/eventhub/")) return chatT("이벤트 허브", "Event Hubs");
+            if (idLow.includes("/serverfarms/")) return chatT("앱 서비스 플랜", "App Service Plan");
+            if (idLow.includes("/staticsites/")) return chatT("정적 웹 앱", "Static Web App");
+            if (kindLow === "policyartifact") return chatT("정책 규칙", "Policy Artifact");
+            if (kindLow === "rule") return chatT("운영 규칙", "Rule");
+            if (kindLow === "actiontype") return chatT("조치 유형", "Action Type");
+            if (kindLow === "resourcetype") return chatT("리소스 유형", "Resource Type");
+            if (kindLow === "frameworkcontrol") return chatT("통제 항목", "Framework Control");
+            if (!rawKind || kindLow === "resource") return chatT("리소스", "Resource");
+            const humanized =
+              window.fdaiV4Humanize && typeof window.fdaiV4Humanize.resourceType === "function"
+                ? window.fdaiV4Humanize.resourceType(rawKind)
+                : rawKind;
+            return !humanized || humanized.toLowerCase() === "resource" ? chatT("리소스", "Resource") : humanized;
+          };
           lineageNodes.forEach((node) => {
             const btn = el("button", "cd-insp-item-btn");
             btn.type = "button";
@@ -167,10 +235,7 @@
             const nodeTitleEl = el("span", "", compactCitationTitle(rawNodeLabel));
             nodeTitleEl.setAttribute("data-ut-tip", rawNodeLabel);
             top.appendChild(nodeTitleEl);
-            const typeTxt =
-              window.fdaiV4Humanize && typeof window.fdaiV4Humanize.resourceType === "function"
-                ? window.fdaiV4Humanize.resourceType(node.kind || node.type || "")
-                : (node.kind || node.type || "리소스");
+            const typeTxt = humanizeLineageType(node);
             top.appendChild(el("span", "cd-insp-meta-txt", typeTxt));
             btn.appendChild(top);
             if (nodeRel) {
@@ -179,17 +244,28 @@
               btn.appendChild(subEl);
             }
             btn.addEventListener("click", () => {
+              const nodeId = String(node.id || node.name || "");
+              const nodeTitle = String(node.label || node.name || "계통 리소스");
               openDetailDrawer({
-                title: node.label || node.name || "계통 노드",
+                title: nodeTitle,
                 meta: typeTxt,
-                summary: "온톨로지 관계 그래프에서 관측된 리소스 노드입니다.",
+                summary: "온톨로지 관계 그래프에서 관측된 리소스입니다.",
                 kv: [
                   ["유형", typeTxt],
-                  ["역할", node.relation || node.role || "연결 리소스"],
+                  ["위치 · 역할", node.relation || node.role || "연결 리소스"],
                 ],
-                techDetails: node,
-                actionHref: buildCrossUrl("ontology", node.id || node.name || "", "/governance/ontology"),
-                actionLabel: "온톨로지 화면에서 탐색",
+                secondaryActions: [
+                  {
+                    label: chatT("리소스 현황", "Resources"),
+                    href: nodeId ? "/overview/resources?item=" + encodeURIComponent(nodeId) : "/overview/resources",
+                  },
+                  {
+                    label: chatT("이 항목으로 질문", "Ask about this item"),
+                    onClick: () => prefillChatQuestion(compactCitationTitle(nodeTitle) + " 리소스의 현재 상태와 연결 관계를 점검해 줘"),
+                  },
+                ],
+                actionHref: buildCrossUrl("ontology", nodeId, "/governance/ontology"),
+                actionLabel: "구성도 열기",
               });
             });
             frag.appendChild(btn);
@@ -216,12 +292,13 @@
             btn.setAttribute("data-action-surface", "sidebar");
             const top = el("div", "cd-insp-item-top");
             const rawAction = a.action || a.action_kind || "";
-            const title =
+            const rawTitle =
               a.event_sentence ||
               a.summary ||
               a.display_title ||
               (window.fdaiV4Humanize?.action ? window.fdaiV4Humanize.action(rawAction) : rawAction) ||
-              "감사 기록";
+              "운영 이력";
+            const title = sanitizeRawVerificationText(rawTitle);
             const auditTitleEl = el("span", "", title);
             auditTitleEl.setAttribute("data-ut-tip", title);
             top.appendChild(auditTitleEl);
@@ -234,15 +311,23 @@
               btn.appendChild(subEl);
             }
             btn.addEventListener("click", () => {
+              const auditSummary = sanitizeRawVerificationText(a.detail || a.event_sentence || a.summary || "운영 이력에 기록된 활동입니다.");
+              const auditKv = [
+                ["기록 시각 (KST)", formatKstTime(a.created_at || a.timestamp)],
+                ["대상 리소스", compactCitationTitle(a.target_resource || "활성 범위")],
+              ];
+              if (a.seq != null) auditKv.push(["이력 번호", "#" + String(a.seq)]);
               openDetailDrawer({
                 title: title,
                 meta: formatKstTime(a.created_at || a.timestamp),
-                summary: a.detail || a.event_sentence || a.summary || "운영 이력에 기록된 운영 활동입니다.",
-                kv: [
-                  ["기록 시각 (KST)", formatKstTime(a.created_at || a.timestamp)],
-                  ["대상 리소스", a.target_resource || "활성 범위"],
+                summary: auditSummary,
+                kv: auditKv,
+                secondaryActions: [
+                  {
+                    label: chatT("이 항목으로 질문", "Ask about this item"),
+                    onClick: () => prefillChatQuestion((a.seq != null ? "운영 이력 #" + a.seq : title) + "의 원인 배경과 영향 리소스를 설명해 줘"),
+                  },
                 ],
-                techDetails: a,
                 actionHref: buildCrossUrl("audit", a.id || a.seq || "", "/evidence/audit"),
                 actionLabel: "운영 이력에서 보기",
               });
@@ -255,6 +340,84 @@
       if (inspBodyEl && prevInspScrollTop > 0) {
         inspBodyEl.scrollTop = prevInspScrollTop;
       }
+    }
+
+    function renderInspectorMemory(memData) {
+      const countEl = document.getElementById("inspMemoryCount");
+      const listEl = document.getElementById("inspMemoryList");
+      if (!listEl) return;
+      if (!isLiveMode()) {
+        if (countEl) countEl.textContent = "Sample 격리";
+        listEl.replaceChildren(
+          el("div", "cs-empty-state cd-empty-compact is-left", "Sample 시뮬레이션 모드 (실측 DB 격리됨)"),
+        );
+        return;
+      }
+      state.lastMemory = memData || null;
+      const entries = Array.isArray(memData?.memory?.entries) ? memData.memory.entries : [];
+      const nextSig = JSON.stringify([chatIsEn(), entries.map((e) => [e.topic || "", e.version || 0, e.content || ""])]);
+      if (nextSig === state.memorySignature && listEl.childElementCount > 0) return;
+      state.memorySignature = nextSig;
+
+      const measured = memData && memData.measurement_status === "measured";
+      if (countEl) {
+        countEl.textContent = entries.length > 0
+          ? entries.length + (chatIsEn() ? "" : "건") + (memData?.memory?.version ? " · v" + memData.memory.version : "")
+          : measured ? (chatIsEn() ? "0" : "0건") : chatT("미측정", "Not measured");
+      }
+      const frag = document.createDocumentFragment();
+      if (!entries.length) {
+        frag.appendChild(
+          el(
+            "div",
+            "cs-empty-state cd-empty-compact is-left",
+            measured ? "저장된 활성 운영 메모리가 없습니다." : "운영 메모리가 아직 측정되지 않았습니다.",
+          ),
+        );
+      } else {
+        entries.forEach((entry) => {
+          const btn = el("button", "cd-insp-item-btn");
+          btn.type = "button";
+          btn.setAttribute("data-action-surface", "sidebar");
+          const topic = String(entry.topic || "운영 메모리");
+          const content = sanitizeRawVerificationText(String(entry.content || ""));
+          const verTxt = entry.version != null ? "v" + entry.version : "";
+          btn.setAttribute("data-ut-tip", topic + (content ? " · " + content : ""));
+          const top = el("div", "cd-insp-item-top");
+          top.appendChild(el("span", "", topic));
+          if (verTxt) top.appendChild(el("span", "cd-insp-meta-txt", verTxt));
+          btn.appendChild(top);
+          if (content) {
+            btn.appendChild(el("div", "cd-insp-item-sub", content));
+          }
+          btn.addEventListener("click", () => {
+            const srcSid = sanitizeSessionPathId(entry.source_session || "");
+            const kv = [
+              ["주제", topic],
+              ["버전", verTxt || "v1"],
+            ];
+            if (Array.isArray(entry.prior_revisions) && entry.prior_revisions.length) {
+              kv.push(["이전 이력", entry.prior_revisions.length + "건"]);
+            }
+            openDetailDrawer({
+              title: topic,
+              meta: verTxt ? "활성 운영 메모리 · " + verTxt : "활성 운영 메모리",
+              summary: content || "운영 대화에서 축적된 검증 메모리입니다.",
+              kv,
+              secondaryActions: [
+                {
+                  label: chatT("이 항목으로 질문", "Ask about this item"),
+                  onClick: () => prefillChatQuestion(topic + " 운영 메모리 기준으로 최신 변동 사항을 점검해 줘"),
+                },
+              ],
+              actionHref: srcSid ? "/chat/sessions/" + encodeURIComponent(srcSid) : "",
+              actionLabel: "출처 대화 열기",
+            });
+          });
+          frag.appendChild(btn);
+        });
+      }
+      listEl.replaceChildren(frag);
     }
 
     function showMicroToast(message) {
@@ -812,7 +975,7 @@
               found.title = savedTitle;
               found.display_title = savedTitle;
               if (state.activeSessionId === id) {
-                if (stageTitleEl) stageTitleEl.textContent = shortResourceId(savedTitle);
+                if (stageTitleEl) { stageTitleEl.textContent = shortResourceId(savedTitle); stageTitleEl.title = String(savedTitle || ""); }
                 syncInspectorSessionSummary(savedTitle);
               }
               state.sessionsSignature = "";
@@ -927,7 +1090,7 @@
 
       state.activeSessionId = id;
       const displayTitle = shortResourceId(sessionObj.display_title || sessionObj.title || "운영 대화");
-      if (stageTitleEl) stageTitleEl.textContent = displayTitle;
+      if (stageTitleEl) { stageTitleEl.textContent = displayTitle; stageTitleEl.title = displayTitle; }
       syncInspectorSessionSummary(
         displayTitle,
         sessionObj.turn_count ? sessionObj.turn_count + "턴 · 실측 저장" : "실측 대화",
@@ -1042,12 +1205,12 @@
         badgeEl.textContent = "대기 중";
       }
       if (summaryEl) {
-        summaryEl.textContent = "질문을 전송하면 실행된 온톨로지 IQL · 원장 조회 수, 단계별 소요 시간, 조합 프롬프트 요약이 이곳에 실시간 표시됩니다.";
+        summaryEl.textContent = "질문을 보내면 조회 단계와 소요 시간이 표시됩니다.";
       }
       if (citeCountEl) citeCountEl.textContent = "0건";
       if (citeListEl) {
         citeListEl.replaceChildren(
-          el("div", "cs-empty-state cd-empty-compact is-left", "아직 수집된 참고 출처가 없습니다. 질문을 보내면 확인 자료가 번호순으로 표시됩니다."),
+          el("div", "cs-empty-state cd-empty-compact is-left", "아직 인용된 출처가 없습니다."),
         );
       }
       if (inspProposalSlotEl) inspProposalSlotEl.hidden = true;
@@ -1055,6 +1218,7 @@
       syncCitedChipHighlight("");
       syncThreadNotice(0);
       syncQuickCrossLinks([]);
+      syncInspectorFocusResource([]);
     }
 
     function startNewConversation(silent, opts) {

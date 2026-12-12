@@ -3,13 +3,9 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) fn merge_local_rust_ocr_projection(raw: Option<&Value>) -> Value {
     let probe = fdai_http_runtime::local_ocr::probe_local_rust_ocr_cached();
-    let mut map = raw
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+    let mut map = raw.and_then(Value::as_object).cloned().unwrap_or_default();
 
     let effective_raw = map
         .get("effective_provider")
@@ -34,7 +30,10 @@ pub(super) fn merge_local_rust_ocr_projection(raw: Option<&Value>) -> Value {
     map.insert("english_enabled".to_string(), json!(probe.english_enabled));
     map.insert("languages".to_string(), json!(probe.languages));
     map.insert("pdf_rasterizer".to_string(), json!(probe.pdf_rasterizer));
-    map.insert("probe_latency_ms".to_string(), json!(probe.probe_latency_ms));
+    map.insert(
+        "probe_latency_ms".to_string(),
+        json!(probe.probe_latency_ms),
+    );
     if let Some(reason) = probe.reason {
         map.insert("unavailable_reason".to_string(), json!(reason));
     } else {
@@ -137,7 +136,8 @@ pub(super) async fn fetch_kv_prefix_list(
 }
 
 pub(super) async fn fetch_retention_policies(db: &DbHandle) -> Result<Vec<Value>, String> {
-    let sql = "SELECT policy_id, fact_family, purpose, hot_retention_seconds, warm_retention_seconds, \
+    let sql =
+        "SELECT policy_id, fact_family, purpose, hot_retention_seconds, warm_retention_seconds, \
                archive_class, deletion_method, \
                to_char(review_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
@@ -164,7 +164,8 @@ pub(super) async fn fetch_retention_policies(db: &DbHandle) -> Result<Vec<Value>
 
 pub async fn fetch_settings_summary(db: &DbHandle) -> Value {
     let started = std::time::Instant::now();
-    let kv_sql = "SELECT key, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+    let kv_sql =
+        "SELECT key, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                   FROM state_kv \
                   WHERE key LIKE 'settings:%' \
                      OR key LIKE 'runtime:startup-readiness%' \
@@ -191,7 +192,11 @@ pub async fn fetch_settings_summary(db: &DbHandle) -> Value {
         db.query_single_readonly(counts_sql),
     );
     let (Ok(kv), Ok(ret), Ok(mcp), Ok(lic), Ok(cnt)) = (kv_r, ret_r, mcp_r, lic_r, cnt_r) else {
-        return db.not_measured("settings", "/api/v4/settings/summary", "postgres_unreachable");
+        return db.not_measured(
+            "settings",
+            "/api/v4/settings/summary",
+            "postgres_unreachable",
+        );
     };
 
     let db_latency_ms = started.elapsed().as_millis() as u64;
@@ -224,7 +229,8 @@ pub async fn fetch_settings_summary(db: &DbHandle) -> Value {
 
 pub async fn fetch_settings_overlay(db: &DbHandle) -> Option<Value> {
     let rt_kv = fetch_kv_exact(db, "operator-projection:iam:runtime-settings");
-    let lic_sql = "SELECT notice, to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+    let lic_sql =
+        "SELECT notice, to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM licensing_entitlement_state LIMIT 1";
     let mcp_sql = "SELECT revision, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM mcp_catalog_state LIMIT 1";
@@ -265,7 +271,8 @@ pub async fn fetch_settings_general(db: &DbHandle) -> Option<Value> {
                     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                     FROM user_preference ORDER BY updated_at DESC LIMIT 1";
     let brief_sql = "SELECT count(*), coalesce(max(timezone), '') FROM briefing_subscription";
-    let lic_sql = "SELECT notice, to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+    let lic_sql =
+        "SELECT notice, to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM licensing_entitlement_state LIMIT 1";
 
     let (Ok(saved_kv), Ok(rt_kv), Ok(pref_res), Ok(brief_res), Ok(lic_res)) = tokio::join!(
@@ -473,7 +480,8 @@ pub async fn fetch_settings_general(db: &DbHandle) -> Option<Value> {
 pub async fn fetch_settings_environment(db: &DbHandle) -> Option<Value> {
     let db_meta_sql = "SELECT pg_size_pretty(pg_database_size(current_database())), \
                        (SELECT count(*) FROM pg_stat_activity WHERE datname = current_database())";
-    let lic_sql = "SELECT notice, to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+    let lic_sql =
+        "SELECT notice, to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM licensing_entitlement_state LIMIT 1";
     let mcp_sql = "SELECT revision, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM mcp_catalog_state LIMIT 1";
@@ -882,16 +890,25 @@ pub async fn fetch_settings_models(db: &DbHandle) -> Option<Value> {
                      FROM llm_invocation \
                      GROUP BY model_key, tier, mode, capability_id \
                      ORDER BY calls DESC LIMIT 20";
-    let total_sql = "SELECT count(*), coalesce(round(sum(cost)::numeric, 6)::text, '0') FROM llm_invocation";
+    let total_sql =
+        "SELECT count(*), coalesce(round(sum(cost)::numeric, 6)::text, '0') FROM llm_invocation";
 
-    let (Ok(model_kv), Ok(draft_kv), Ok(prefs_kv), Ok(custom_deps_kv), Ok(usage_res), Ok(total_res)) = tokio::join!(
+    let (
+        Ok(model_kv),
+        Ok(draft_kv),
+        Ok(prefs_kv),
+        Ok(custom_deps_kv),
+        Ok(usage_res),
+        Ok(total_res),
+    ) = tokio::join!(
         fetch_kv_exact(db, "operator-projection:iam:model-settings"),
         fetch_kv_exact(db, "settings:models:t2-draft:v1"),
         fetch_kv_exact(db, "settings:models:prefs:v1"),
         fetch_kv_prefix_list(db, "settings:models:deployment:", 50),
         db.query_single_readonly(usage_sql),
         db.query_single_readonly(total_sql),
-    ) else {
+    )
+    else {
         return None;
     };
 
@@ -902,7 +919,8 @@ pub async fn fetch_settings_models(db: &DbHandle) -> Option<Value> {
                 return None;
             }
             if let Some(obj) = v.as_object_mut() {
-                obj.entry("updated_at".to_string()).or_insert_with(|| json!(ts));
+                obj.entry("updated_at".to_string())
+                    .or_insert_with(|| json!(ts));
                 obj.insert("user_registered".to_string(), json!(true));
             }
             Some(v)
@@ -1066,7 +1084,8 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
                       GROUP BY actor \
                       ORDER BY events DESC LIMIT 20";
     let audit_total_sql = "SELECT count(*) FROM audit_log";
-    let lic_sql = "SELECT notice, to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+    let lic_sql =
+        "SELECT notice, to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM licensing_entitlement_state LIMIT 1";
     let scopes_sql = "SELECT DISTINCT substring(id FROM '(?i)/(?:resource-group|resourcegroups)/([^/]+)') AS rg \
                       FROM ontology_resource \
@@ -1097,7 +1116,8 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
         db.query_single_readonly(audit_total_sql),
         db.query_single_readonly(lic_sql),
         db.query_single_readonly(scopes_sql),
-    ) else {
+    )
+    else {
         return None;
     };
     let available_scopes = build_available_scopes(scopes_res.ok().as_ref());
@@ -1189,22 +1209,13 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
                 .get("principal_kind")
                 .and_then(Value::as_str)
                 .unwrap_or("user");
-            let role = v
-                .get("role")
-                .and_then(Value::as_str)
-                .unwrap_or("Reader");
+            let role = v.get("role").and_then(Value::as_str).unwrap_or("Reader");
             let scope = v
                 .get("scope")
                 .and_then(Value::as_str)
                 .unwrap_or("subscription");
-            let justification = v
-                .get("justification")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let assigned_by = v
-                .get("assigned_by")
-                .and_then(Value::as_str)
-                .unwrap_or("");
+            let justification = v.get("justification").and_then(Value::as_str).unwrap_or("");
+            let assigned_by = v.get("assigned_by").and_then(Value::as_str).unwrap_or("");
             json!({
                 "key": k,
                 "subject_id": subject_id,
@@ -1293,8 +1304,8 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
         .collect();
 
     const PANTHEON_AGENTS: [&str; 15] = [
-        "Odin", "Thor", "Forseti", "Huginn", "Heimdall", "Var", "Vidar", "Bragi", "Saga",
-        "Mimir", "Norns", "Muninn", "Njord", "Freyr", "Loki",
+        "Odin", "Thor", "Forseti", "Huginn", "Heimdall", "Var", "Vidar", "Bragi", "Saga", "Mimir",
+        "Norns", "Muninn", "Njord", "Freyr", "Loki",
     ];
     let live_agents = stewardship_kv
         .as_ref()
@@ -1402,7 +1413,9 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
     }))
 }
 
-pub(super) fn build_available_scopes(res: Option<&fdai_adapter_postgres::PgQueryResult>) -> Vec<Value> {
+pub(super) fn build_available_scopes(
+    res: Option<&fdai_adapter_postgres::PgQueryResult>,
+) -> Vec<Value> {
     let mut out: Vec<Value> = vec![json!({
         "value": "subscription",
         "label": "구독 전체 (subscription)",
@@ -1488,7 +1501,10 @@ pub(super) fn short_ontology_label(raw_id: &str) -> (String, String) {
     let name = parts.last().copied().unwrap_or(trimmed).to_string();
     let rg = parts
         .windows(2)
-        .find(|w| w[0].eq_ignore_ascii_case("resource-group") || w[0].eq_ignore_ascii_case("resourcegroups"))
+        .find(|w| {
+            w[0].eq_ignore_ascii_case("resource-group")
+                || w[0].eq_ignore_ascii_case("resourcegroups")
+        })
         .map(|w| w[1].to_string())
         .or_else(|| parts.first().map(|s| (*s).to_string()))
         .unwrap_or_else(|| "관측 범위".to_string());
@@ -1540,9 +1556,8 @@ pub async fn fetch_settings_integrations(db: &DbHandle) -> Option<Value> {
         return None;
     };
 
-    let doc_ocr = merge_local_rust_ocr_projection(
-        model_kv.as_ref().and_then(|(v, _)| v.get("document_ocr")),
-    );
+    let doc_ocr =
+        merge_local_rust_ocr_projection(model_kv.as_ref().and_then(|(v, _)| v.get("document_ocr")));
     let prefs_kv = prefs_kv.map(|(mut v, ts)| {
         if let Some(obj) = v.as_object_mut() {
             if let Some(raw_ocr) = obj.get("ocr_provider").and_then(Value::as_str) {
@@ -1558,10 +1573,7 @@ pub async fn fetch_settings_integrations(db: &DbHandle) -> Option<Value> {
         .cloned()
         .unwrap_or(Value::Null);
     let cnt_row = cnt_res.rows.first();
-    let mcp_rev = mcp_res
-        .rows
-        .first()
-        .and_then(|r| cell_i64(r, 0));
+    let mcp_rev = mcp_res.rows.first().and_then(|r| cell_i64(r, 0));
     let onto_count = cnt_row.and_then(|r| cell_i64(r, 3)).unwrap_or(0);
     let onto_max_rev = cnt_row.and_then(|r| cell_i64(r, 4)).unwrap_or(0);
     let audit_count = cnt_row.and_then(|r| cell_i64(r, 5)).unwrap_or(0);

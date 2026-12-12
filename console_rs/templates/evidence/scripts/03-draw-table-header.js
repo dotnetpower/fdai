@@ -198,7 +198,7 @@
           y += 20;
         }
 
-        var notMeasuredNote = "상세 실측 데이터 미수집 (0 대체 금지 · DB/백엔드 연결 상태 확인 필요)";
+        var notMeasuredNote = "상세 실측 데이터 미수집 (백엔드 연결 상태 확인 필요)";
         var pr = (detailedData && detailedData.problem_resources) || null;
         var ma = (detailedData && detailedData.monitored_assets) || null;
         var ob = (detailedData && detailedData.observability) || null;
@@ -207,9 +207,9 @@
         /* Detailed Section A: Problem Resources & Risks */
         drawSectionHeading(
           "식별된 문제 리소스 및 위험 항목 상세",
-          detailedData ? "실측 운영 원장 · 상태 저장소 기반" : "상세 원천 미수집",
+          detailedData ? "실제 운영 이력 · 상태 저장소 기반" : "상세 원천 미수집",
           160,
-          "장애, 코드 보안 취약점, 담당자 승인 대기 및 활성 이상 탐지 항목을 원천 그대로 분류합니다."
+          "장애, 코드 보안 사전 점검 항목, 담당자 승인 대기 및 활성 이상 탐지 항목을 사실 그대로 분류합니다."
         );
         if (!pr) {
           ctx.fillStyle = BRAND.muted;
@@ -235,9 +235,9 @@
           );
 
           var dCs = Array.isArray(pr.code_security) ? pr.code_security : [];
-          drawSubTitle("2) 코드 보안 · 취약점 식별 리소스", fmtNum(dCs.length) + "건");
+          drawSubTitle("2) 코드 보안 · 사전 점검 식별 리소스", fmtNum(dCs.length) + "건");
           drawDetailedTable(
-            ["저장소 · 대상", "심각도", "규칙 · 분류", "취약점 요약", "경로"],
+            ["저장소 · 대상", "심각도", "규칙 · 분류", "점검 요약", "경로"],
             [180, 96, 170, 386, 200],
             dCs.slice(0, 24).map(function (it) {
               var sevLow = String(it.severity || "").toLowerCase();
@@ -247,7 +247,7 @@
                 statusTone: (sevLow === "critical" || sevLow === "high" || sevLow === "error") ? "sec" : "human"
               };
             }),
-            "식별된 코드 보안 취약점 없음 (실측 확인)"
+            "식별된 코드 보안 사전 점검 항목 없음 (실제 운영 데이터 기준)"
           );
 
           var dHil = Array.isArray(pr.hil_pending) ? pr.hil_pending : [];
@@ -373,7 +373,7 @@
                 barRatio: pct / 100
               };
             }),
-            "수집된 상태 전이 커버리지 없음 (미수집 · 0 대체 금지)",
+            "수집된 상태 전이 커버리지 없음 (미수집)",
             2
           );
 
@@ -994,12 +994,6 @@
       document.getElementById("evAuditChainCheck").textContent = "선택된 기록 없음";
       document.getElementById("evAuditTechIds").textContent = "-";
       document.getElementById("evAuditJsonMeta").textContent = "기록 없음";
-      renderHighlightedCodeInto(
-        document.getElementById("evAuditJsonBlockHost"),
-        "{}",
-        "json",
-        { title: "원본 JSONB 원장 레코드", maxHeight: "240px", preId: "evAuditJsonPre" }
-      );
       var jumpPrev = document.getElementById("evAuditJumpPrev");
       if (jumpPrev) {
         jumpPrev.disabled = true;
@@ -1027,12 +1021,10 @@
       var audSumEl = document.getElementById("evAuditSummaryNote");
       renderRichProseInto(audSumEl, rec.summaryNote, "", "terms");
       var kvCells = [
+        makeKvCell("누가 · 결과", rec.actorRole + " · " + rec.status + " (" + rec.mode + ")"),
         makeKvCell("대상 리소스", targetKo, rec.targetRef || rec.target || targetKo),
-        makeKvCell("담당 주체", rec.actorRole),
         makeKvCell("발동 규칙", ruleKo || "규칙 미매칭", rec.ruleId ? (ruleKo + " (" + rec.ruleId + ")") : null),
-        makeKvCell("제안 · 수행 조치", remKo || rec.status),
-        makeKvCell("심각도 · 실행 방식", rec.risk + " · " + rec.mode),
-        makeKvCell("발생 시각 (" + getActiveEvidenceTz() + ")", timeKo)
+        makeKvCell("수행 · 제안 조치", remKo || rec.status)
       ];
       document.getElementById("evAudit5w1h").replaceChildren.apply(document.getElementById("evAudit5w1h"), kvCells);
 
@@ -1211,19 +1203,13 @@
       document.getElementById("evAuditPrevHashVal").textContent = rec.prevHash || "-";
       document.getElementById("evAuditChainCheck").textContent = liveBridgeState.integrityAlert
         ? (rec.prevSeq > 0
-          ? ("원장 기록 #" + rec.seq + " → #" + rec.prevSeq + " 무결성 경고 · 체인 결손 점검 필요")
-          : ("원장 기록 #" + rec.seq + " 무결성 경고 · 체인 결손 점검 필요"))
+          ? ("운영 이력 #" + rec.seq + " → #" + rec.prevSeq + " 무결성 경고 · 연결 누락 점검 필요")
+          : ("운영 이력 #" + rec.seq + " 무결성 경고 · 연결 누락 점검 필요"))
         : (rec.prevSeq > 0
-          ? ("원장 기록 #" + rec.seq + " → #" + rec.prevSeq + " 체인 연결 일치 · 결손(Gap) 0건")
-          : ("원장 기록 #" + rec.seq + " (최초 기록) · 결손(Gap) 0건"));
-      document.getElementById("evAuditTechIds").textContent = "action=" + rec.action + " · idem=" + rec.idem + " · rollback=" + rec.rollback;
+          ? ("운영 이력 #" + rec.seq + " → #" + rec.prevSeq + " 체인 연결 일치 · 누락 0건")
+          : ("운영 이력 #" + rec.seq + " (최초 기록) · 누락 0건"));
+      document.getElementById("evAuditTechIds").textContent = "유형=" + rec.action + " · 중복방지=" + rec.idem + " · 롤백참조=" + rec.rollback;
       document.getElementById("evAuditJsonMeta").textContent = liveBridgeState.integrityAlert ? "무결성 주의 · 펼쳐서 확인" : "검증됨 · 펼쳐서 확인";
-      renderHighlightedCodeInto(
-        document.getElementById("evAuditJsonBlockHost"),
-        JSON.stringify(rec.raw || {}, null, 2),
-        "json",
-        { title: "원본 JSONB 원장 레코드 (#" + rec.seq + ")", maxHeight: "240px", preId: "evAuditJsonPre" }
-      );
 
       var jumpPrev = document.getElementById("evAuditJumpPrev");
       var hasPrevLoaded = AUDIT_RECORDS.some(function (x) { return x.seq === rec.prevSeq; });
@@ -1344,7 +1330,7 @@
       var tbody = document.getElementById("evAuditTbody");
       if (isEvidenceLiveMode() && livePanelStatus.audit === "loading") {
         setPanelBusy("audit", true);
-        countEl.textContent = "PostgreSQL 운영 이력 불러오는 중...";
+        countEl.textContent = "실시간 운영 이력 불러오는 중...";
         tbody.replaceChildren(
           mk("tr", null, [
             mk("td", { colspan: "6", style: { padding: "20px" } }, [
@@ -1352,7 +1338,7 @@
             ])
           ])
         );
-        clearAuditDetail("감사 기록 불러오는 중...", "PostgreSQL 운영 이력에서 실측 데이터를 조회하고 있습니다.");
+        clearAuditDetail("감사 기록 불러오는 중...", "실시간 운영 이력에서 실측 데이터를 조회하고 있습니다.");
         return;
       }
       setPanelBusy("audit", false);
@@ -1403,7 +1389,7 @@
       }
       if (leadMetaEl) {
         var totalAll = isEvidenceLiveMode() && auditLiveMeta.totalCount > 0 ? auditLiveMeta.totalCount : AUDIT_RECORDS.length;
-        var verClock = lastAuditVerifiedAt ? ("검증 " + lastAuditVerifiedAt + " (" + getActiveEvidenceTz() + ") · ") : "";
+        var verClock = lastAuditVerifiedAt ? ("점검 " + (String(lastAuditVerifiedAt).includes(getActiveEvidenceTz()) ? lastAuditVerifiedAt : (lastAuditVerifiedAt + " (" + getActiveEvidenceTz() + ")")) + " · ") : "";
         var intTxt = liveBridgeState.integrity === "not-measured"
           ? "무결성 미측정"
           : (liveBridgeState.integrityAlert ? "무결성 점검 필요" : "결손 0건");
@@ -1447,7 +1433,7 @@
       var activeTzLabel = getActiveEvidenceTz();
       list.forEach(function (r) {
         var rowDateGroup = r.time && parseIsoDateSafe(r.time)
-          ? (hzLocalDate(r.time) + " (실측 원장 · " + activeTzLabel + ")")
+          ? (hzLocalDate(r.time) + " (운영 DB)")
           : r.dateGroup;
         if (showDateGroups && rowDateGroup !== lastGroup) {
           lastGroup = rowDateGroup;

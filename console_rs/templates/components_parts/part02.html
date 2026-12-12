@@ -283,10 +283,10 @@ deny contains msg if {
                   <pre class="cs-code-enhance" data-code-lang="bash" data-code-title="검증 CLI (읽기 전용)"># 사전 검증 조회 명령
 az network nic show --name nic-prod-vm-01 \
   --resource-group rg-example-dev --query enableAcceleratedNetworking</pre>
-                  <pre data-code-rich="1" style="grid-column:1/-1;">### Security Containment Preflight (`vm-prod-01`)
-- **Finding**: `compute.vm.managed-identity.assigned`
-- **Pre-Checks**: Verify private DNS/endpoint reachability and dependent callers via Muninn topology.
-- **Rollback**: Restore previous network ACL snapshot within 60s on probe failure.</pre>
+                  <pre class="cs-code-enhance" data-code-rich="1" style="grid-column:1/-1;">### 보안 격리 사전 점검 (vm-prod-01)
+- **탐지 규칙**: compute.vm.managed-identity.assigned
+- **사전 점검**: Muninn 관계도를 통해 비공개 DNS·엔드포인트 연결성과 의존 호출 경로를 확인합니다.
+- **롤백 계획**: 검증 실패 시 60초 이내에 이전 네트워크 ACL 스냅샷으로 자동 복구합니다.</pre>
                 </div>
                 <p class="cs-help">전 도메인 단일 공용 코드·마크다운 하이라이트 모듈(<code class="inline-code">window.FdaiCodeBlock</code> / <code class="inline-code">window.fdaiCodeHighlight</code>)입니다. 순수 DOM API(<code class="inline-code">textContent</code>)로만 렌더링해 DOM XSS를 원천 차단하며, Markdown 펜스(<code class="inline-code">```rego</code>) 자동 언래핑·줄번호·줄바꿈 토글·복사 버튼·다크 모드·구조화 마크다운(<code class="inline-code">.cs-md-doc</code>)을 일관 지원합니다.</p>
               </div>
@@ -320,7 +320,7 @@ az network nic show --name nic-prod-vm-01 \
             </div>
             <div class="specimen-grid">
               <div class="specimen-box">
-                <div class="specimen-title"><span>1. ChangeRiskBadge</span><span class="specimen-src">Standard · Normal · Emergency · Unauthorized</span></div>
+                <div class="specimen-title"><span>1. 변경 위험 배지 (ChangeRiskBadge)</span><span class="specimen-src">표준 · 일반 · 긴급 · 미승인</span></div>
                 <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
                   <span class="status-pill pill-live">Standard · A2 · Auto</span>
                   <span class="status-pill pill-human">Normal · A3 · 담당자 승인</span>
@@ -420,7 +420,7 @@ az network nic show --name nic-prod-vm-01 \
                     <button type="button" class="chat-ghost-action">도움됨</button>
                     <button type="button" class="chat-ghost-action">보완 필요</button>
                     <button type="button" class="chat-ghost-action">다시 질문</button>
-                    <button type="button" class="chat-ghost-action">기술 상세 ⌄</button>
+                    <button type="button" class="chat-ghost-action">근거 · 추적 ⌄</button>
                   </div>
                 </div>
               </div>
@@ -646,7 +646,7 @@ az network nic show --name nic-prod-vm-01 \
                 </div>
                 <div class="cs-step-row">
                   <div class="cs-step-head"><span class="cs-step-num">2</span><span>바꿀 기준값을 입력하세요</span></div>
-                  <p class="cs-step-hint">실제 운영 설정을 바로 바꾸지 않고 모의 실행(Shadow) 초안으로 먼저 확인합니다.</p>
+                  <p class="cs-step-hint">실제 운영 설정을 바로 바꾸지 않고 사전 검증 초안으로 먼저 확인합니다.</p>
                 </div>
               </div>
               <div class="cs-delib-chat-stream" style="max-height:300px;border:1px solid var(--cs-edge);border-radius:var(--cs-radius);">

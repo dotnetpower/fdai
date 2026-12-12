@@ -63,8 +63,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn components_v2_route_serves_studio_and_preserves_v1_route()
-    -> Result<(), Box<dyn std::error::Error>> {
+    async fn components_v2_route_serves_studio_and_preserves_v1_route(
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let app = build_router(offline_state());
 
         let v1_resp = app
@@ -79,7 +79,11 @@ mod tests {
 
         let v2_resp = app
             .clone()
-            .oneshot(Request::builder().uri("/components-v2").body(Body::empty())?)
+            .oneshot(
+                Request::builder()
+                    .uri("/components-v2")
+                    .body(Body::empty())?,
+            )
             .await?;
         assert_eq!(v2_resp.status(), StatusCode::OK);
         let v2_html = String::from_utf8(v2_resp.into_body().collect().await?.to_bytes().to_vec())?;
@@ -102,7 +106,10 @@ mod tests {
         let i18n_at = v2_html.rfind("/assets/fdai-console-i18n.js");
         let body_end = v2_html.rfind("</body>");
         assert!(i18n_at.is_some() && body_end.is_some());
-        assert!(i18n_at < body_end, "i18n runtime must be injected before </body>");
+        assert!(
+            i18n_at < body_end,
+            "i18n runtime must be injected before </body>"
+        );
         Ok(())
     }
 
@@ -206,7 +213,10 @@ mod tests {
                 .take_while(|c| c.is_ascii_digit() || *c == '.')
                 .collect();
             let px: f32 = digits.parse().unwrap_or(0.0);
-            assert!(value[digits.len()..].starts_with("px"), "font-size must use px");
+            assert!(
+                value[digits.len()..].starts_with("px"),
+                "font-size must use px"
+            );
             assert!(px >= 12.0, "font-size below the 12px floor: {px}");
             sizes += 1;
         }
@@ -245,9 +255,21 @@ mod tests {
     fn components_templates_have_valid_thead_and_wave8_section() {
         let tpl = embedded_domain_html("components");
         let tpl_v2 = embedded_domain_html("components_v2");
-        assert!(!tpl.contains("<th scope=\"col\"ead>"), "components.html must not contain malformed thead tag");
-        assert!(!tpl_v2.contains("<th scope=\"col\"ead>"), "components_v2.html must not contain malformed thead tag");
-        assert!(tpl.contains("id=\"sec-wave8-elegance\""), "components.html must document Wave 8 primitives");
-        assert!(tpl.contains("fdai-skip-link"), "components.html must expose accessible skip link");
+        assert!(
+            !tpl.contains("<th scope=\"col\"ead>"),
+            "components.html must not contain malformed thead tag"
+        );
+        assert!(
+            !tpl_v2.contains("<th scope=\"col\"ead>"),
+            "components_v2.html must not contain malformed thead tag"
+        );
+        assert!(
+            tpl.contains("id=\"sec-wave8-elegance\""),
+            "components.html must document Wave 8 primitives"
+        );
+        assert!(
+            tpl.contains("fdai-skip-link"),
+            "components.html must expose accessible skip link"
+        );
     }
 }

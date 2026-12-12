@@ -230,7 +230,6 @@
       setTxt("slAbOverlap", "-");
       setTxt("slAbOmissions", "-");
       setTxt("slAbSavedSrc", reasonMsg || "수집된 데이터 없음");
-      renderTechList(document.getElementById("slAbTechList"), [["평가 식별자", "-"]]);
       const costLink = document.getElementById("slAbCostLink");
       if (costLink) costLink.href = Sel.buildUrl("llm-cost", "");
     }
@@ -285,12 +284,6 @@
       } else {
         setTxt("slAbSavedSrc", d.savedSrc);
       }
-      renderTechList(document.getElementById("slAbTechList"), [
-        ["평가 식별자", rid],
-        ["원본 기준 정책 키", d.baseName],
-        ["원본 후보 정책 키", d.candName],
-        ["원본 정책 쌍", d.rawPolicyPair || `${d.baseName} → ${d.candName}`]
-      ]);
       const costLink = document.getElementById("slAbCostLink");
       if (costLink) costLink.href = Sel.buildUrl("llm-cost", rid);
       if (!(opts && opts.skipUrl) && getActivePanelId() === "context-selection-comparisons") {
@@ -381,30 +374,25 @@
       if (!run) return;
       const targetMod = LAB_IDS.has(run.module_id) ? run.module_id : "labs";
       const tone = run.status_tone === "live" ? "tone-live" : (run.status_tone === "sre" ? "tone-sre" : "tone-neutral");
+      const rawScope = run.sandbox_scope || "lab-sandbox";
+      const scopeLabel = rawScope === "lab-sandbox" ? "읽기 전용 격리" : rawScope;
+      const sideCnt = Number(run.side_effects ?? 0);
       openUpgradedDrawer({
         title: run.display_title || run.module_label || "격리 실험 실행",
         badge: run.status_label || "실측",
         tone,
-        meta: `${run.module_label || targetMod} · 격리 범위: ${run.sandbox_scope || "lab-sandbox"}`,
-        summary: run.summary || "격리 환경에서 실행된 실험 기록입니다.",
+        meta: `${run.module_label || targetMod} · 실행 환경: ${scopeLabel}`,
+        summary: run.summary || "읽기 전용 격리 환경에서 확인된 실험 기록입니다.",
         primaryFacts: [
           ["실험 모듈", run.module_label || targetMod],
           ["측정 상태", run.status_label || "실측"],
-          ["격리 범위", run.sandbox_scope || "lab-sandbox"],
-          ["운영 부작용", `${run.side_effects ?? 0}건`]
+          ["다음 권장 확인", `${run.module_label || targetMod} 상세 결과 대조`],
+          ["운영 영향", sideCnt === 0 ? "없음 (0건)" : `${sideCnt.toLocaleString()}건`]
         ],
-        techFacts: Array.isArray(run.tech_details) && run.tech_details.length > 0
-          ? run.tech_details
-          : [
-              ["실행 식별자", run.run_id || "-"],
-              ["원본 식별자", run.raw_id || run.run_id || "-"],
-              ["모듈 키", targetMod],
-              ["격리 범위", run.sandbox_scope || "lab-sandbox"]
-            ],
         itemId: run.run_id || "",
         skipUrl: !!(opts && opts.skipUrl),
         href: Sel.buildUrl(targetMod, ""),
-        hrefLabel: `${run.module_label || targetMod} 워크벤치 열기 →`,
+        hrefLabel: `${run.module_label || targetMod} 상세 화면 열기 →`,
         triggerEl
       });
     }
@@ -414,7 +402,7 @@
       if (!tbody) return;
       activeSummaryRunsMap = {};
       if (!Array.isArray(runs) || runs.length === 0) {
-        renderEmptyTableRow(tbody, 6, emptyMsg || "수집된 격리 실험 실행 기록이 없습니다 (미측정).");
+        renderEmptyTableRow(tbody, 6, emptyMsg || "수집된 실험 실행 이력이 없습니다 (미측정).");
         setTxt("slRunsCount", "표시: 0 / 0 실행");
         const empty = document.getElementById("slRunsEmpty");
         if (empty) empty.hidden = true;
@@ -428,14 +416,18 @@
         tr.tabIndex = 0;
         tr.style.cursor = "pointer";
         const targetMod = LAB_IDS.has(run.module_id) ? run.module_id : "labs";
+        const rawScope = run.sandbox_scope || "lab-sandbox";
+        const scopeLabel = rawScope === "lab-sandbox" ? "읽기 전용 격리" : rawScope;
+        const sideCnt = Number(run.side_effects ?? 0);
         tr.setAttribute("data-run-id", runId);
         tr.setAttribute("data-sl-nav-target", targetMod);
+        tr.setAttribute("data-sandbox-scope", rawScope);
         tr.append(
           makeCell(run.display_title || run.module_label || runId, "cell-strong"),
           makeCell(run.module_label || targetMod, ""),
-          makeCell(run.sandbox_scope || "lab-sandbox", "cell-mono"),
+          makeCell(scopeLabel, "cell-muted"),
           makeCell(run.summary || "-", ""),
-          makeCell(`${run.side_effects ?? 0}건`, "cell-mono")
+          makeCell(sideCnt === 0 ? "없음 (0건)" : `${sideCnt.toLocaleString()}건`, "sl-num-cell")
         );
         const statusTd = document.createElement("td");
         const tone = run.status_tone === "live" ? "tone-live" : (run.status_tone === "sre" ? "tone-sre" : "tone-neutral");
@@ -459,13 +451,13 @@
 
     LIVE_EMPTY_RENDERERS["labs"] = (reason) => {
       const note = reason || "수집된 데이터 없음";
-      setPlainBadge(document.getElementById("slLauncherCountBadge"), "tone-neutral", "7개 모듈 · Live 미측정");
+      setPlainBadge(document.getElementById("slLauncherCountBadge"), "tone-neutral", "7개 모듈 · 실측 대기");
       setPlainBadge(document.getElementById("slIsoSummaryBadge"), "tone-neutral", "실측 대기");
-      setTxt("slIsoSummaryDesc", `${note} · lab-sandbox 격리 경계는 유지됩니다.`);
+      setTxt("slIsoSummaryDesc", `${note} · 읽기 전용 격리 경계는 그대로 유지됩니다.`);
       setTxt("slIsoResCount", "미측정");
       setTxt("slIsoBatchCount", "미측정");
       setTxt("slIsoRuleCount", "미측정");
-      setTxt("slIsoSideEffects", "0건 (차단)");
+      setTxt("slIsoSideEffects", "없음 (0건)");
       Object.entries(LIVE_DEFAULT_LAUNCHER_SUBS).forEach(([modId, defaultSub]) => {
         const card = document.querySelector(`.sl-launcher-card[data-sl-nav="${modId}"]`);
         if (!card) return;
@@ -530,7 +522,7 @@
       if (gapEl) {
         const strong = document.createElement("strong");
         strong.textContent = "근거 공백 (Evidence Gap): ";
-        gapEl.replaceChildren(strong, document.createTextNode(`${note} (0 대체 금지)`));
+        gapEl.replaceChildren(strong, document.createTextNode(note));
       }
       setBadge(document.getElementById("slAksEffectBadge"), "tone-neutral", "미측정");
       setTxt("slAksActionName", "없음 (lab-sandbox 읽기 전용 관측)");
@@ -564,17 +556,13 @@
       setTxt("slTwinListCount", "표시: 0 / 0 리뷰");
       const twinEmpty = document.getElementById("slTwinEmpty");
       if (twinEmpty) twinEmpty.hidden = true;
-      setTxt("slTwinSummary", note);
+      setTxt("slTwinSummary", `${note}. 로컬 운영 API 연결 상태(/settings/diagnostics)를 확인하거나 상단 Sample 모드로 변경 영향 시뮬레이션을 미리 볼 수 있습니다.`);
       setTxt("slTwinKvVerdict", "미측정");
-      setTxt("slTwinKvMode", "미측정");
-      setTxt("slTwinRawKey", "-");
-      setTxt("slTwinRawType", "-");
-      setTxt("slTwinAct", "-");
-      setTxt("slTwinCorr", "-");
-      setTxt("slTwinDigest", "-");
-      setTxt("slTwinRev", "-");
-      setTxt("slTwinFresh", "미측정");
-      setTxt("slTwinWithheld", "-");
+      setTxt("slTwinKvMode", "읽기 전용 대기");
+      setTxt("slTwinFresh", "미연결");
+      setTxt("slTwinWithheld", "수집 대기");
+      setTxt("slTwinImpactMeta", "로컬 운영 API 연결 확인 필요 (/settings/diagnostics)");
+      setTxt("slTwinRecommendation", "설정 > 진단 화면에서 운영 API 연결을 확인하거나 Sample 모드로 전환해 시뮬레이션을 확인하세요.");
       const auditLink = document.getElementById("slTwinAuditLink");
       if (auditLink) auditLink.href = Sel.buildUrl("audit", "");
     };
@@ -585,7 +573,7 @@
       setTxt("slForecastCalTitle", "예측 보정 & 벤치마크 검증 곡선");
       setBadge(document.getElementById("slForecastCalBadge"), "tone-neutral", "미측정");
       renderCalSvgSeries([], null, note);
-      setTxt("slCalReadout", `${note} · 표본 부재 구간은 0으로 대체하지 않습니다.`);
+      setTxt("slCalReadout", `${note} · 표본 부족 구간은 미측정으로 표시됩니다.`);
       setTxt("slForecastSummary", `${note} · 보정 점이나 히트맵 시간대를 선택하면 요약이 표시됩니다.`);
       setTxt("slForecastTechKey", "-");
       setTxt("slDebtStore", "미측정");
@@ -778,7 +766,7 @@
         img.alt = "";
         pair.append(img, document.createTextNode(c.agent || "Bragi"));
         tdAgent.appendChild(pair);
-        const tdScore = makeCell(c.score_text || "-", "cell-mono");
+        const tdScore = makeCell(c.score_text || "-", "sl-num-cell");
         const tdHall = document.createElement("td");
         const hallText = c.hallucination_text || "미측정";
         const hallTone = hallText.includes("미측정") ? "tone-neutral" : "tone-live";
@@ -877,10 +865,10 @@
         tr.append(
           tdLabel,
           makeCell(displayPair, ""),
-          makeCell(item.acc_delta || "-", "cell-mono"),
-          makeCell(item.tok_delta || "-", "cell-mono"),
-          makeCell(item.lat_delta || "-", "cell-mono"),
-          makeCell(item.miss_delta || "-", "cell-mono")
+          makeCell(item.acc_delta || "-", "sl-num-cell"),
+          makeCell(item.tok_delta || "-", "sl-num-cell"),
+          makeCell(item.lat_delta || "-", "sl-num-cell"),
+          makeCell(item.miss_delta || "-", "sl-num-cell")
         );
         const tdRes = document.createElement("td");
         tdRes.appendChild(makeInlineStatusSpan(item.cls || "tone-live", item.tableBadge || item.badge || "실측"));
@@ -903,12 +891,12 @@
 
     SAMPLE_RENDERERS["labs"] = () => {
       setPlainBadge(document.getElementById("slLauncherCountBadge"), "tone-neutral", SAMPLE_SUMMARY.countBadge);
-      setPlainBadge(document.getElementById("slIsoSummaryBadge"), "tone-human", "Sample 시연 경계");
-      setTxt("slIsoSummaryDesc", "Sample 시연 데이터를 표시 중입니다. 운영 구독 연결은 차단되어 있으며 실행 부작용은 0건입니다.");
+      setPlainBadge(document.getElementById("slIsoSummaryBadge"), "tone-human", "Sample 시연 모드");
+      setTxt("slIsoSummaryDesc", "Sample 시연 데이터를 표시 중입니다. 운영 환경과 완전히 격리되어 있으며 변경 영향은 0건입니다.");
       setTxt("slIsoResCount", "124개 (Sample)");
       setTxt("slIsoBatchCount", "172건 (Sample)");
       setTxt("slIsoRuleCount", "52종 (Sample)");
-      setTxt("slIsoSideEffects", "0건 (격리)");
+      setTxt("slIsoSideEffects", "없음 (0건)");
       Object.entries(SAMPLE_SUMMARY.modules).forEach(([modId, info]) => {
         const card = document.querySelector(`.sl-launcher-card[data-sl-nav="${modId}"]`);
         if (!card) return;
@@ -974,7 +962,7 @@
         const tdVerdict = document.createElement("td");
         tdVerdict.appendChild(makeInlineStatusSpan(item.tableVerdictTone, item.tableVerdict));
         const tdMode = makeCell(H.mode(item.tableMode), "");
-        const tdCnt = makeCell(item.tableCount, "cell-mono");
+        const tdCnt = makeCell(item.tableCount, "sl-num-cell");
         const tdFresh = document.createElement("td");
         tdFresh.appendChild(makeInlineStatusSpan(item.tableFreshTone, item.tableFresh));
         tr.append(tdRef, tdVerdict, tdMode, tdCnt, tdFresh);
@@ -1001,18 +989,10 @@
         meta: `${modeKo} · ${d.fresh || "미측정"}`,
         summary: `'${title}' 사전 검증 결과는 '${d.verdict || "미측정"}'이며, 현재 '${modeKo}' 모드에서 운영 변이 없이 영향 범위를 확인했습니다.`,
         primaryFacts: [
-          ["판정 결과", d.verdict || "미측정"],
-          ["실행 모드", modeKo],
-          ["신선도", d.fresh || "미측정"],
+          ["판정 · 탐지", `${d.verdict || "미측정"} (${d.afterCount || "-"})`],
+          ["영향 대상", (Array.isArray(d.res) && d.res[0]?.name) || title],
+          ["기준선 · 신선도", `${d.rev || "-"} · ${d.fresh || "미측정"}`],
           ["보류된 근거", d.withheld || "-"]
-        ],
-        techFacts: [
-          ["원본 리뷰 키", d.reviewKey || k],
-          ["원본 리소스 유형", d.rawResourceType || "-"],
-          ["Activity ID", d.act || "-"],
-          ["Correlation ID", d.corr || "-"],
-          ["Evidence Digest", d.digest || "-"],
-          ["Source Revision", d.rev || "-"]
         ],
         href: Sel.buildUrl("rules", d.reviewKey || k),
         hrefLabel: "정책 규칙 보기 →"
@@ -1041,7 +1021,6 @@
           [rLabels[2], rVals[2]],
           [rLabels[3], rVals[3]]
         ],
-        techFacts: d.techDetails || [["케이스 ID", id], ["담당 에이전트", d.agentName || "-"]],
         href: Sel.buildUrl("conversation-search", id),
         hrefLabel: "대화 이력 보기 →"
       });
@@ -1064,12 +1043,6 @@
           ["토큰 절감 · 변화", d.tokDelta || "미측정"],
           ["근거 겹침률", d.overlap || "-"],
           ["누락 항목", d.omissions || "-"]
-        ],
-        techFacts: [
-          ["평가 식별자", id],
-          ["원본 기준 정책 키", d.baseName || "-"],
-          ["원본 후보 정책 키", d.candName || "-"],
-          ["원본 정책 쌍", d.rawPolicyPair || `${d.baseName} → ${d.candName}`]
         ],
         href: Sel.buildUrl("llm-cost", id),
         hrefLabel: "AI 비용 분석 보기 →"
@@ -1260,7 +1233,7 @@
       const cards = Array.from(document.querySelectorAll("#slLauncherGrid .sl-launcher-card[data-sl-nav]"));
       const lines = [
         `## FDAI 개발 전용 실험실 상태 요약 (${isLabLiveMode() ? "Live" : "Sample"})`,
-        `- 격리 경계: lab-sandbox · 운영 변이 0건`,
+        `- 실행 환경: 읽기 전용 격리 · 운영 변경 없음`,
         `- 요약 상태: ${document.getElementById("slLauncherCountBadge")?.textContent?.trim() || "미측정"}`,
         "",
         "| 실험 모듈 | 상태 | 핵심 지표 |",
@@ -1276,33 +1249,19 @@
       labPushActivity("copy-markdown", `${cards.length}개 모듈 요약`, "labs");
     });
 
-    document.getElementById("slLabsExportJsonlBtn")?.addEventListener("click", (ev) => {
-      const nowIso = new Date().toISOString();
-      const moduleRecords = Array.from(document.querySelectorAll("#slLauncherGrid .sl-launcher-card[data-sl-nav]")).map((card) => ({
-        record_type: "lab_module_snapshot",
-        captured_at: nowIso,
-        mode: isLabLiveMode() ? "live" : "sample",
-        isolation_scope: "lab-sandbox",
-        side_effects: 0,
-        module: card.getAttribute("data-sl-nav") || "",
-        title: card.querySelector("strong")?.textContent?.trim() || "",
-        status: card.querySelector(".sl-launcher-head .cs-status-inline, .sl-launcher-head .cs-badge")?.textContent?.trim() || "미측정",
-        metric: card.querySelector(".sl-launcher-metric strong")?.textContent?.trim() || "미측정"
-      }));
-      labExportJsonl(moduleRecords, "labs-overview-snapshot", ev.currentTarget);
-    });
+    /* Removed raw JSONL export button from overview toolbar per plain-operator UI contract */
 
     document.getElementById("slLabsBriefingBtn")?.addEventListener("click", () => {
       const statusTxt = document.getElementById("slLauncherCountBadge")?.textContent?.trim() || "미측정";
       const resCnt = document.getElementById("slIsoResCount")?.textContent?.trim() || "미측정";
       const batchCnt = document.getElementById("slIsoBatchCount")?.textContent?.trim() || "미측정";
       const ruleCnt = document.getElementById("slIsoRuleCount")?.textContent?.trim() || "미측정";
-      const summary = `${statusTxt} · 관측 리소스 ${resCnt} · 전환 배치 ${batchCnt} · 등록 정책 규칙 ${ruleCnt} · lab-sandbox · 운영 변이 0건`;
+      const summary = `${statusTxt} · 관측 리소스 ${resCnt} · 상태 변경 집계 ${batchCnt} · 등록 정책 규칙 ${ruleCnt} · 읽기 전용 격리 · 운영 변경 없음`;
       updateLabChatContext("실험실 개요", "전체 격리 실험실 브리핑", summary);
       labPushActivity("labs-briefing", statusTxt, "labs");
       if (typeof window.fdaiOpenChatWithPrompt === "function") {
         window.fdaiOpenChatWithPrompt(
-          `[실험실 개요 · 운영 브리핑] 현재 격리 실험실 상태(${summary})를 요약하고 우선 확인해야 할 모듈과 권장 조치를 브리핑해 줘. (운영 변이 없음 · 읽기 전용)`,
+          `[실험실 개요 · 운영 브리핑] 현재 격리 실험실 상태(${summary})를 요약하고 우선 확인해야 할 모듈과 권장 조치를 브리핑해 줘. (운영 변경 없음 · 읽기 전용)`,
           {
             autoSend: true,
             focusContext: {
@@ -1321,31 +1280,13 @@
       const statusTxt = document.getElementById("slLauncherCountBadge")?.textContent?.trim() || "미측정";
       labAddChecklistItem(
         "[실험실 개요] 격리 검증 항목 점검",
-        `${isLabLiveMode() ? "Live" : "Sample"} · ${statusTxt} · lab-sandbox 운영 변이 0건 확인`,
+        `${isLabLiveMode() ? "Live" : "Sample"} · ${statusTxt} · 읽기 전용 격리 (운영 변경 없음) 확인`,
         ev.currentTarget,
         "labs"
       );
     });
 
-    document.getElementById("slLabsCopySummaryJsonBtn")?.addEventListener("click", (ev) => {
-      const modules = Array.from(document.querySelectorAll("#slLauncherGrid .sl-launcher-card[data-sl-nav]")).map((card) => ({
-        module: card.getAttribute("data-sl-nav") || "",
-        title: card.querySelector("strong")?.textContent?.trim() || "",
-        status: card.querySelector(".sl-launcher-head .cs-status-inline, .sl-launcher-head .cs-badge")?.textContent?.trim() || "미측정",
-        metric: card.querySelector(".sl-launcher-metric strong")?.textContent?.trim() || "미측정"
-      }));
-      const payload = {
-        domain: "labs",
-        mode: isLabLiveMode() ? "live" : "sample",
-        captured_at: new Date().toISOString(),
-        isolation_scope: "lab-sandbox",
-        side_effects: 0,
-        summary_status: document.getElementById("slLauncherCountBadge")?.textContent?.trim() || "미측정",
-        modules,
-        raw_summary: lastLabsSummaryData
-      };
-      labCopyJson(payload, ev.currentTarget, "전체 실험실 상태 요약 JSON을 복사했습니다.");
-    });
+    /* Removed raw summary JSON dump button from overview toolbar per plain-operator UI contract */
 
     LAB_HYDRATORS["labs"] = (data) => {
       lastLabsSummaryData = data || null;
@@ -1366,20 +1307,23 @@
         setPlainBadge(
           document.getElementById("slLauncherCountBadge"),
           "tone-live",
-          `7개 모듈 · 배치 ${data.transition_batch_count} · 리소스 ${typeof resDisplayCnt === "number" ? resDisplayCnt : "미측정"}`
+          `7개 모듈 · 집계 ${data.transition_batch_count.toLocaleString()}건 · 리소스 ${typeof resDisplayCnt === "number" ? `${resDisplayCnt.toLocaleString()}개` : "미측정"}`
         );
       } else {
-        setPlainBadge(document.getElementById("slLauncherCountBadge"), "tone-neutral", "7개 모듈 · Live 응답");
+        setPlainBadge(document.getElementById("slLauncherCountBadge"), "tone-neutral", "7개 모듈 · 실측 응답");
       }
-      setPlainBadge(document.getElementById("slIsoSummaryBadge"), "tone-live", "운영 변이 0건");
+      setPlainBadge(document.getElementById("slIsoSummaryBadge"), "tone-live", "운영 변경 없음");
+      const ontTotalTxt = typeof data.ontology_resource_count === "number"
+        ? ` · 전체 항목 ${data.ontology_resource_count.toLocaleString()}건`
+        : "";
       setTxt(
         "slIsoSummaryDesc",
-        `온톨로지 리비전 ${data.ontology_revision ?? "-"} 실측 원장을 lab-sandbox 격리 경계에서 읽기 전용으로 검증합니다.`
+        `기준 스냅샷 #${data.ontology_revision ?? "-"}${ontTotalTxt} 운영 기준 데이터를 읽기 전용 격리 환경에서 검증합니다.`
       );
       setTxt("slIsoResCount", typeof resDisplayCnt === "number" ? `${resDisplayCnt.toLocaleString()}개` : "미측정");
       setTxt("slIsoBatchCount", typeof data.transition_batch_count === "number" ? `${data.transition_batch_count.toLocaleString()}건` : "미측정");
-      setTxt("slIsoRuleCount", typeof data.rule_count === "number" ? `${data.rule_count}종` : "미측정");
-      setTxt("slIsoSideEffects", "0건 (차단)");
+      setTxt("slIsoRuleCount", typeof data.rule_count === "number" ? `${data.rule_count.toLocaleString()}종` : "미측정");
+      setTxt("slIsoSideEffects", "없음 (0건)");
       const metricsMap = data.module_metrics && typeof data.module_metrics === "object" ? data.module_metrics : {};
       Object.entries(LIVE_DEFAULT_LAUNCHER_SUBS).forEach(([modId, defaultSub]) => {
         const card = document.querySelector(`.sl-launcher-card[data-sl-nav="${modId}"]`);
@@ -1397,7 +1341,7 @@
           card.setAttribute("data-ut-val", info.badge || "미측정");
           card.setAttribute(
             "data-ut-body",
-            `실측 · ${info.metric_label || "지표"}: ${info.metric_value || "미측정"} (lab-sandbox 격리)`
+            `실측 · ${info.metric_label || "지표"}: ${info.metric_value || "미측정"} (읽기 전용 격리)`
           );
           card.setAttribute("data-ut-tone", info.badge_tone === "tone-live" ? "live" : (info.badge_tone === "tone-sre" ? "sre" : "neutral"));
         } else {
@@ -1445,7 +1389,7 @@
       setPlainBadge(
         document.getElementById("slAksSignalBadge"),
         Array.isArray(data.signals) && data.signals.length > 0 ? "tone-live" : "tone-neutral",
-        data.source === "postgres-direct" ? "로컬 DB 실측 원장" : (data.source || "실측 API")
+        data.source === "postgres-direct" ? "로컬 실측 기록" : (data.source || "실측 API")
       );
 
       const nodesData = data.topology_nodes && typeof data.topology_nodes === "object" ? data.topology_nodes : {};
@@ -1505,7 +1449,9 @@
           strong.textContent = "근거 공백 (Evidence Gap): ";
           gapEl.replaceChildren(
             strong,
-            document.createTextNode(data.slo.unmeasured_gap || "수집된 근거 공백 정보 없음 (0 대체 금지)")
+            document.createTextNode(
+              String(data.slo.unmeasured_gap || "수집된 근거 공백 정보 없음").replace(/\s*\(0 대체 금지\)\s*/g, "")
+            )
           );
         }
       } else {

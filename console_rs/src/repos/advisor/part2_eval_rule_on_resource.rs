@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) fn eval_rule_on_resource(
     rule: &RuleMeta,
     res: &LiveResource,
@@ -46,7 +45,8 @@ pub(super) fn eval_rule_on_resource(
             }
             let zone_ok = res.zones.len() >= 2;
             let has_probe = p.get("healthProbe").is_some()
-                || p.pointer("/virtualMachineProfile/networkProfile/healthProbe").is_some();
+                || p.pointer("/virtualMachineProfile/networkProfile/healthProbe")
+                    .is_some();
             let active = (!zone_ok || !has_probe) && !dev_relaxed;
             Some((
                 active,
@@ -117,7 +117,10 @@ pub(super) fn eval_rule_on_resource(
             if res.resource_type != "compute.container-app-environment" {
                 return None;
             }
-            let zr = p.get("zoneRedundant").and_then(Value::as_bool).unwrap_or(false);
+            let zr = p
+                .get("zoneRedundant")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             Some((
                 !zr,
                 0.0,
@@ -158,7 +161,11 @@ pub(super) fn eval_rule_on_resource(
             if res.resource_type != "network.subnet" {
                 return None;
             }
-            let purpose = p.get("purpose").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+            let purpose = p
+                .get("purpose")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_lowercase();
             let low_name = res.name.to_ascii_lowercase();
             if purpose.contains("privateendpoint")
                 || low_name.contains("bastion")
@@ -184,7 +191,10 @@ pub(super) fn eval_rule_on_resource(
             if res.resource_type != "app-service-plan" {
                 return None;
             }
-            let zr = p.get("zoneRedundant").and_then(Value::as_bool).unwrap_or(false);
+            let zr = p
+                .get("zoneRedundant")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             Some((
                 !zr,
                 0.0,
@@ -244,7 +254,10 @@ pub(super) fn eval_rule_on_resource(
             ))
         }
         "adv.ret.basic-network-sku" => {
-            if !matches!(res.resource_type.as_str(), "network.public-ip" | "network.load-balancer") {
+            if !matches!(
+                res.resource_type.as_str(),
+                "network.public-ip" | "network.load-balancer"
+            ) {
                 return None;
             }
             let is_basic = res.sku_name.eq_ignore_ascii_case("basic");
@@ -274,15 +287,24 @@ pub(super) fn eval_rule_on_resource(
             let low_status = res.status.to_ascii_lowercase();
             let deallocated = low_status.contains("deallocated") || low_status.contains("stopped");
             // Sensitive to low_cpu_threshold_p95: higher threshold flags more dev/CI VMs without shutdown schedules
-            let flagged = !has_shutdown && (deallocated || cfg.low_cpu_threshold_p95 >= 10 || env == "dev" || env == "lab");
+            let flagged = !has_shutdown
+                && (deallocated || cfg.low_cpu_threshold_p95 >= 10 || env == "dev" || env == "lab");
             let yearly_savings = if flagged {
-                if deallocated { 528.0 } else { 780.0 * (cfg.low_cpu_threshold_p95 as f64 / 5.0).min(1.5) }
+                if deallocated {
+                    528.0
+                } else {
+                    780.0 * (cfg.low_cpu_threshold_p95 as f64 / 5.0).min(1.5)
+                }
             } else {
                 0.0
             };
             let monthly = yearly_savings / 12.0;
             let active = flagged && monthly >= cfg.min_monthly_savings_usd;
-            let carbon = if active { (yearly_savings / 126.9 * 100.0).round() / 100.0 } else { 0.0 };
+            let carbon = if active {
+                (yearly_savings / 126.9 * 100.0).round() / 100.0
+            } else {
+                0.0
+            };
             Some((
                 active,
                 if active { yearly_savings.round() } else { 0.0 },
@@ -309,7 +331,11 @@ pub(super) fn eval_rule_on_resource(
                 60 => 1.06,
                 _ => 1.0,
             };
-            let yearly: f64 = if running { (1_680.0_f64 * term_mult * lookback_mult).round() } else { 0.0 };
+            let yearly: f64 = if running {
+                (1_680.0_f64 * term_mult * lookback_mult).round()
+            } else {
+                0.0
+            };
             let active = running && (yearly / 12.0) >= cfg.min_monthly_savings_usd;
             Some((
                 active,
@@ -352,8 +378,16 @@ pub(super) fn eval_rule_on_resource(
                 .unwrap_or(&res.status);
             let unattached = state.eq_ignore_ascii_case("Unattached");
             let gb = p.get("diskSizeGB").and_then(Value::as_f64).unwrap_or(128.0);
-            let yearly = if unattached { (gb * 0.15 * 12.0).round() } else { 0.0 };
-            let carbon = if unattached { (gb * 0.012 * 100.0).round() / 100.0 } else { 0.0 };
+            let yearly = if unattached {
+                (gb * 0.15 * 12.0).round()
+            } else {
+                0.0
+            };
+            let carbon = if unattached {
+                (gb * 0.012 * 100.0).round() / 100.0
+            } else {
+                0.0
+            };
             Some((
                 unattached,
                 yearly,
@@ -389,10 +423,21 @@ pub(super) fn eval_rule_on_resource(
             if res.resource_type != "llm-model-deployment" {
                 return None;
             }
-            let cap = d.pointer("/sku/capacity").and_then(Value::as_i64).unwrap_or(0);
+            let cap = d
+                .pointer("/sku/capacity")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
             let high_cap = cap >= 200;
-            let yearly = if high_cap { (cap as f64 * 4.8).round() } else { 0.0 };
-            let carbon = if high_cap { ((cap as f64) * 0.018 * 100.0).round() / 100.0 } else { 0.0 };
+            let yearly = if high_cap {
+                (cap as f64 * 4.8).round()
+            } else {
+                0.0
+            };
+            let carbon = if high_cap {
+                ((cap as f64) * 0.018 * 100.0).round() / 100.0
+            } else {
+                0.0
+            };
             Some((
                 high_cap,
                 yearly,
@@ -410,9 +455,18 @@ pub(super) fn eval_rule_on_resource(
             if res.resource_type != "secret-store" {
                 return None;
             }
-            let purge = p.get("enablePurgeProtection").and_then(Value::as_bool).unwrap_or(false);
-            let rbac = p.get("enableRbacAuthorization").and_then(Value::as_bool).unwrap_or(false);
-            let pub_net = p.get("publicNetworkAccess").and_then(Value::as_str).unwrap_or("Enabled");
+            let purge = p
+                .get("enablePurgeProtection")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let rbac = p
+                .get("enableRbacAuthorization")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let pub_net = p
+                .get("publicNetworkAccess")
+                .and_then(Value::as_str)
+                .unwrap_or("Enabled");
             let active = !purge || !rbac || !pub_net.eq_ignore_ascii_case("Disabled");
             Some((
                 active,
@@ -430,9 +484,18 @@ pub(super) fn eval_rule_on_resource(
             if res.resource_type != "object-storage" {
                 return None;
             }
-            let pub_blob = p.get("allowBlobPublicAccess").and_then(Value::as_bool).unwrap_or(false);
-            let tls = p.get("minimumTlsVersion").and_then(Value::as_str).unwrap_or("TLS1_0");
-            let pub_net = p.get("publicNetworkAccess").and_then(Value::as_str).unwrap_or("Enabled");
+            let pub_blob = p
+                .get("allowBlobPublicAccess")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let tls = p
+                .get("minimumTlsVersion")
+                .and_then(Value::as_str)
+                .unwrap_or("TLS1_0");
+            let pub_net = p
+                .get("publicNetworkAccess")
+                .and_then(Value::as_str)
+                .unwrap_or("Enabled");
             let active = pub_blob || tls != "TLS1_2" || !pub_net.eq_ignore_ascii_case("Disabled");
             Some((
                 active,
@@ -449,7 +512,10 @@ pub(super) fn eval_rule_on_resource(
             if res.resource_type != "compute.vm" {
                 return None;
             }
-            let host_enc = d.get("encryption_at_host_enabled").and_then(Value::as_bool).unwrap_or(false);
+            let host_enc = d
+                .get("encryption_at_host_enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let id_type = d
                 .pointer("/identity/type")
                 .and_then(Value::as_str)
@@ -471,8 +537,14 @@ pub(super) fn eval_rule_on_resource(
             if res.resource_type != "container-registry" {
                 return None;
             }
-            let admin = p.get("adminUserEnabled").and_then(Value::as_bool).unwrap_or(false);
-            let pub_net = p.get("publicNetworkAccess").and_then(Value::as_str).unwrap_or("Enabled");
+            let admin = p
+                .get("adminUserEnabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let pub_net = p
+                .get("publicNetworkAccess")
+                .and_then(Value::as_str)
+                .unwrap_or("Enabled");
             Some((
                 admin || !pub_net.eq_ignore_ascii_case("Disabled"),
                 0.0,
@@ -507,12 +579,20 @@ pub(super) fn eval_rule_on_resource(
         "adv.oe.mandatory-tags" => {
             if !matches!(
                 res.resource_type.as_str(),
-                "compute.vm" | "object-storage" | "secret-store" | "kubernetes-cluster" | "log-workspace"
+                "compute.vm"
+                    | "object-storage"
+                    | "secret-store"
+                    | "kubernetes-cluster"
+                    | "log-workspace"
             ) {
                 return None;
             }
-            let has_env = res.tags.get("fdai:env").is_some() || res.tags.get("env").is_some() || res.tags.get("environment").is_some();
-            let has_wl = res.tags.get("fdai:workload").is_some() || res.tags.get("workload").is_some() || res.tags.get("purpose").is_some();
+            let has_env = res.tags.get("fdai:env").is_some()
+                || res.tags.get("env").is_some()
+                || res.tags.get("environment").is_some();
+            let has_wl = res.tags.get("fdai:workload").is_some()
+                || res.tags.get("workload").is_some()
+                || res.tags.get("purpose").is_some();
             Some((
                 !has_env || !has_wl,
                 0.0,
@@ -528,7 +608,9 @@ pub(super) fn eval_rule_on_resource(
             if res.resource_type != "compute.container-app-environment" {
                 return None;
             }
-            let has_ai = p.get("appInsightsConfiguration").is_some_and(|v| !v.is_null());
+            let has_ai = p
+                .get("appInsightsConfiguration")
+                .is_some_and(|v| !v.is_null());
             Some((
                 !has_ai,
                 0.0,
@@ -545,10 +627,16 @@ pub(super) fn eval_rule_on_resource(
             }
             let alert_rgs: BTreeSet<&str> = all_resources
                 .iter()
-                .filter(|r| matches!(r.resource_type.as_str(), "anomaly-alert-rule" | "action-group"))
+                .filter(|r| {
+                    matches!(
+                        r.resource_type.as_str(),
+                        "anomaly-alert-rule" | "action-group"
+                    )
+                })
                 .map(|r| r.resource_group.as_str())
                 .collect();
-            let covered = alert_rgs.contains(res.name.as_str()) || alert_rgs.contains(res.resource_group.as_str());
+            let covered = alert_rgs.contains(res.name.as_str())
+                || alert_rgs.contains(res.resource_group.as_str());
             Some((
                 !covered,
                 0.0,
@@ -563,8 +651,14 @@ pub(super) fn eval_rule_on_resource(
             if res.resource_type != "log-workspace" {
                 return None;
             }
-            let retention = p.get("retentionInDays").and_then(Value::as_i64).unwrap_or(30);
-            let local_disabled = p.pointer("/features/disableLocalAuth").and_then(Value::as_bool).unwrap_or(false);
+            let retention = p
+                .get("retentionInDays")
+                .and_then(Value::as_i64)
+                .unwrap_or(30);
+            let local_disabled = p
+                .pointer("/features/disableLocalAuth")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             Some((
                 retention < 90 || !local_disabled,
                 0.0,
@@ -584,7 +678,10 @@ pub(super) fn eval_rule_on_resource(
             if p.get("privateEndpoint").is_some_and(|v| !v.is_null()) {
                 return None;
             }
-            let accel = p.get("enableAcceleratedNetworking").and_then(Value::as_bool).unwrap_or(false);
+            let accel = p
+                .get("enableAcceleratedNetworking")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             Some((
                 !accel,
                 0.0,
@@ -600,7 +697,10 @@ pub(super) fn eval_rule_on_resource(
                 return None;
             }
             let is_basic = res.sku_name.eq_ignore_ascii_case("basic");
-            let ret_on = p.pointer("/policies/retentionPolicy/status").and_then(Value::as_str) == Some("enabled");
+            let ret_on = p
+                .pointer("/policies/retentionPolicy/status")
+                .and_then(Value::as_str)
+                == Some("enabled");
             Some((
                 is_basic || !ret_on,
                 0.0,
@@ -615,7 +715,10 @@ pub(super) fn eval_rule_on_resource(
             if res.resource_type != "kubernetes-node-pool" {
                 return None;
             }
-            let autoscale = p.get("enableAutoScaling").and_then(Value::as_bool).unwrap_or(false);
+            let autoscale = p
+                .get("enableAutoScaling")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             Some((
                 !autoscale,
                 0.0,
@@ -631,7 +734,11 @@ pub(super) fn eval_rule_on_resource(
             if res.resource_type != "network.load-balancer" {
                 return None;
             }
-            let probe_cnt = p.get("probes").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0);
+            let probe_cnt = p
+                .get("probes")
+                .and_then(Value::as_array)
+                .map(|a| a.len())
+                .unwrap_or(0);
             Some((
                 probe_cnt == 0,
                 0.0,
@@ -656,10 +763,7 @@ pub async fn evaluate_live(
 ) -> EvaluationSnapshot {
     let (cfg, dispositions) = {
         let g = read_overlay();
-        (
-            g.config.clone().unwrap_or_default(),
-            g.dispositions.clone(),
-        )
+        (g.config.clone().unwrap_or_default(), g.dispositions.clone())
     };
     let ri_term = ri_term_override
         .filter(|s| matches!(*s, "P1Y" | "P3Y"))
@@ -695,11 +799,19 @@ pub async fn evaluate_live(
         })
     };
 
-    let (snapshot_id, latest_seen, raw_resources, rg_counts, rtype_set, neighbors_map, audit_changes, cache_age_seconds) =
-        if let Some(hit) = cached_hit {
-            hit
-        } else {
-            let onto_inv_sql = "SELECT 'ontology-live:' || COALESCE(max(revision), 1)::text AS snapshot_id, \
+    let (
+        snapshot_id,
+        latest_seen,
+        raw_resources,
+        rg_counts,
+        rtype_set,
+        neighbors_map,
+        audit_changes,
+        cache_age_seconds,
+    ) = if let Some(hit) = cached_hit {
+        hit
+    } else {
+        let onto_inv_sql = "SELECT 'ontology-live:' || COALESCE(max(revision), 1)::text AS snapshot_id, \
                                 id AS resource_id, \
                                 COALESCE(NULLIF(properties->>'type', ''), NULLIF(properties->'properties'->>'providerType', ''), object_type) AS resource_type, \
                                 COALESCE(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS last_seen_iso, \
@@ -717,7 +829,7 @@ pub async fn evaluate_live(
                                 GROUP BY id, object_type, properties, updated_at \
                                 ORDER BY updated_at DESC NULLS LAST \
                                 LIMIT 2500";
-            let snap_inv_sql = "SELECT r.snapshot_id, r.resource_id, r.resource_type, \
+        let snap_inv_sql = "SELECT r.snapshot_id, r.resource_id, r.resource_type, \
                                 COALESCE(to_char(r.last_seen AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS last_seen_iso, \
                                 COALESCE(p.body, r.props::text, '{}') AS doc_json \
                                 FROM ( \
@@ -728,165 +840,163 @@ pub async fn evaluate_live(
                                 LEFT JOIN inventory_snapshot_properties p ON p.digest = r.props_digest \
                                 LIMIT 2500";
 
-            let links_sql = "SELECT from_id, link_type, to_id FROM ontology_link LIMIT 4000";
-            let audit_sql = "SELECT seq, action_kind, mode, outcome, \
+        let links_sql = "SELECT from_id, link_type, to_id FROM ontology_link LIMIT 4000";
+        let audit_sql = "SELECT seq, action_kind, mode, outcome, \
                              COALESCE(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS ts \
                              FROM audit_log ORDER BY seq DESC LIMIT 30";
 
-            let (onto_res, links_res, audit_res) = tokio::join!(
-                db.query_readonly(onto_inv_sql),
-                db.query_readonly(links_sql),
-                db.query_readonly(audit_sql),
-            );
+        let (onto_res, links_res, audit_res) = tokio::join!(
+            db.query_readonly(onto_inv_sql),
+            db.query_readonly(links_sql),
+            db.query_readonly(audit_sql),
+        );
 
-            let inv_rows = match onto_res {
-                Ok(r) if !r.rows.is_empty() => r.rows,
-                Ok(_) => match db.query_readonly(snap_inv_sql).await {
-                    Ok(sr) => sr.rows,
-                    Err(_) => Vec::new(),
-                },
-                Err(_) => match db.query_readonly(snap_inv_sql).await {
-                    Ok(sr) => sr.rows,
-                    Err(e) => return unmeasured_snapshot(&e, cfg),
-                },
-            };
-
-            let mut neighbors_map: HashMap<String, Vec<Value>> = HashMap::new();
-            if let Ok(lr) = links_res {
-                for row in lr.rows {
-                    let from_id = cell_str(&row, 0);
-                    let link_type = cell_str(&row, 1);
-                    let to_id = cell_str(&row, 2);
-                    if !from_id.is_empty() && !to_id.is_empty() {
-                        neighbors_map
-                            .entry(from_id.clone())
-                            .or_default()
-                            .push(json!({ "direction": "out", "link_type": link_type, "target": to_id }));
-                        neighbors_map
-                            .entry(to_id)
-                            .or_default()
-                            .push(json!({ "direction": "in", "link_type": link_type, "target": from_id }));
-                    }
-                }
-            }
-
-            let mut audit_changes: Vec<Value> = Vec::new();
-            if let Ok(ar) = audit_res {
-                for row in ar.rows {
-                    audit_changes.push(json!({
-                        "seq": cell_i64(&row, 0),
-                        "action_kind": cell_str(&row, 1),
-                        "mode": cell_str(&row, 2),
-                        "outcome": cell_str(&row, 3),
-                        "timestamp": cell_str(&row, 4),
-                    }));
-                }
-            }
-
-            let mut snapshot_id: Option<String> = None;
-            let mut latest_seen = String::new();
-            let mut raw_resources: Vec<LiveResource> = Vec::with_capacity(inv_rows.len());
-            let mut rg_counts: BTreeMap<String, usize> = BTreeMap::new();
-            let mut rtype_set: BTreeSet<String> = BTreeSet::new();
-
-            for row in inv_rows {
-                let snap = cell_str(&row, 0);
-                if snapshot_id.is_none() && !snap.is_empty() {
-                    snapshot_id = Some(snap);
-                }
-                let resource_id = cell_str(&row, 1);
-                let resource_type = cell_str(&row, 2);
-                let last_seen = cell_str(&row, 3);
-                if last_seen > latest_seen {
-                    latest_seen = last_seen.clone();
-                }
-                let doc_raw = cell_str(&row, 4);
-                let doc: Value = serde_json::from_str(&doc_raw).unwrap_or_else(|_| json!({}));
-                let props = doc.get("properties").cloned().unwrap_or_else(|| json!({}));
-                let parent_id = doc.get("parent_id").and_then(Value::as_str).unwrap_or("");
-                let rg = extract_rg(&resource_id, parent_id);
-                let name = doc
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| {
-                        resource_id
-                            .rsplit('/')
-                            .next()
-                            .unwrap_or(&resource_id)
-                            .to_string()
-                    });
-                let location = doc
-                    .get("location")
-                    .or_else(|| doc.get("region"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("global")
-                    .to_string();
-                let tags = doc.get("tags").cloned().unwrap_or_else(|| json!({}));
-                let sku_name = doc
-                    .pointer("/sku/name")
-                    .or_else(|| doc.get("sku_name"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                let sku_tier = doc
-                    .pointer("/sku/tier")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                let status = doc
-                    .get("status")
-                    .or_else(|| doc.get("availabilityState"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("Observed")
-                    .to_string();
-                let zones = parse_zones(&doc, &props);
-
-                *rg_counts.entry(rg.clone()).or_insert(0) += 1;
-                rtype_set.insert(resource_type.clone());
-                raw_resources.push(LiveResource {
-                    resource_id,
-                    resource_type,
-                    name,
-                    resource_group: rg,
-                    location,
-                    last_seen,
-                    doc,
-                    props,
-                    tags,
-                    sku_name,
-                    sku_tier,
-                    status,
-                    zones,
-                });
-            }
-
-            {
-                let mut wg = db_raw_cache().write().await;
-                *wg = Some(CachedDbRaw {
-                    fetched_at: Instant::now(),
-                    snapshot_id: snapshot_id.clone(),
-                    latest_seen: latest_seen.clone(),
-                    resources: raw_resources.clone(),
-                    rg_counts: rg_counts.clone(),
-                    rtype_set: rtype_set.clone(),
-                    neighbors_map: neighbors_map.clone(),
-                    audit_changes: audit_changes.clone(),
-                });
-            }
-
-            (
-                snapshot_id,
-                latest_seen,
-                raw_resources,
-                rg_counts,
-                rtype_set,
-                neighbors_map,
-                audit_changes,
-                0_u64,
-            )
+        let inv_rows = match onto_res {
+            Ok(r) if !r.rows.is_empty() => r.rows,
+            Ok(_) => match db.query_readonly(snap_inv_sql).await {
+                Ok(sr) => sr.rows,
+                Err(_) => Vec::new(),
+            },
+            Err(_) => match db.query_readonly(snap_inv_sql).await {
+                Ok(sr) => sr.rows,
+                Err(e) => return unmeasured_snapshot(&e, cfg),
+            },
         };
+
+        let mut neighbors_map: HashMap<String, Vec<Value>> = HashMap::new();
+        if let Ok(lr) = links_res {
+            for row in lr.rows {
+                let from_id = cell_str(&row, 0);
+                let link_type = cell_str(&row, 1);
+                let to_id = cell_str(&row, 2);
+                if !from_id.is_empty() && !to_id.is_empty() {
+                    neighbors_map.entry(from_id.clone()).or_default().push(
+                        json!({ "direction": "out", "link_type": link_type, "target": to_id }),
+                    );
+                    neighbors_map.entry(to_id).or_default().push(
+                        json!({ "direction": "in", "link_type": link_type, "target": from_id }),
+                    );
+                }
+            }
+        }
+
+        let mut audit_changes: Vec<Value> = Vec::new();
+        if let Ok(ar) = audit_res {
+            for row in ar.rows {
+                audit_changes.push(json!({
+                    "seq": cell_i64(&row, 0),
+                    "action_kind": cell_str(&row, 1),
+                    "mode": cell_str(&row, 2),
+                    "outcome": cell_str(&row, 3),
+                    "timestamp": cell_str(&row, 4),
+                }));
+            }
+        }
+
+        let mut snapshot_id: Option<String> = None;
+        let mut latest_seen = String::new();
+        let mut raw_resources: Vec<LiveResource> = Vec::with_capacity(inv_rows.len());
+        let mut rg_counts: BTreeMap<String, usize> = BTreeMap::new();
+        let mut rtype_set: BTreeSet<String> = BTreeSet::new();
+
+        for row in inv_rows {
+            let snap = cell_str(&row, 0);
+            if snapshot_id.is_none() && !snap.is_empty() {
+                snapshot_id = Some(snap);
+            }
+            let resource_id = cell_str(&row, 1);
+            let resource_type = cell_str(&row, 2);
+            let last_seen = cell_str(&row, 3);
+            if last_seen > latest_seen {
+                latest_seen = last_seen.clone();
+            }
+            let doc_raw = cell_str(&row, 4);
+            let doc: Value = serde_json::from_str(&doc_raw).unwrap_or_else(|_| json!({}));
+            let props = doc.get("properties").cloned().unwrap_or_else(|| json!({}));
+            let parent_id = doc.get("parent_id").and_then(Value::as_str).unwrap_or("");
+            let rg = extract_rg(&resource_id, parent_id);
+            let name = doc
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| {
+                    resource_id
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or(&resource_id)
+                        .to_string()
+                });
+            let location = doc
+                .get("location")
+                .or_else(|| doc.get("region"))
+                .and_then(Value::as_str)
+                .unwrap_or("global")
+                .to_string();
+            let tags = doc.get("tags").cloned().unwrap_or_else(|| json!({}));
+            let sku_name = doc
+                .pointer("/sku/name")
+                .or_else(|| doc.get("sku_name"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let sku_tier = doc
+                .pointer("/sku/tier")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let status = doc
+                .get("status")
+                .or_else(|| doc.get("availabilityState"))
+                .and_then(Value::as_str)
+                .unwrap_or("Observed")
+                .to_string();
+            let zones = parse_zones(&doc, &props);
+
+            *rg_counts.entry(rg.clone()).or_insert(0) += 1;
+            rtype_set.insert(resource_type.clone());
+            raw_resources.push(LiveResource {
+                resource_id,
+                resource_type,
+                name,
+                resource_group: rg,
+                location,
+                last_seen,
+                doc,
+                props,
+                tags,
+                sku_name,
+                sku_tier,
+                status,
+                zones,
+            });
+        }
+
+        {
+            let mut wg = db_raw_cache().write().await;
+            *wg = Some(CachedDbRaw {
+                fetched_at: Instant::now(),
+                snapshot_id: snapshot_id.clone(),
+                latest_seen: latest_seen.clone(),
+                resources: raw_resources.clone(),
+                rg_counts: rg_counts.clone(),
+                rtype_set: rtype_set.clone(),
+                neighbors_map: neighbors_map.clone(),
+                audit_changes: audit_changes.clone(),
+            });
+        }
+
+        (
+            snapshot_id,
+            latest_seen,
+            raw_resources,
+            rg_counts,
+            rtype_set,
+            neighbors_map,
+            audit_changes,
+            0_u64,
+        )
+    };
 
     let excluded_set: BTreeSet<String> = cfg
         .excluded_resource_groups
@@ -1085,7 +1195,8 @@ pub async fn evaluate_live(
 
         let w = impact_weight(rule.impact);
         if total_evaluated > 0 {
-            *pillar_weighted_total.entry(rule.pillar).or_insert(0.0) += w * (total_evaluated as f64);
+            *pillar_weighted_total.entry(rule.pillar).or_insert(0.0) +=
+                w * (total_evaluated as f64);
             *pillar_weighted_compliant.entry(rule.pillar).or_insert(0.0) +=
                 w * (completed_cnt as f64);
         }
@@ -1167,10 +1278,8 @@ pub async fn evaluate_live(
     let mut pillar_scores: BTreeMap<String, Value> = BTreeMap::new();
     let mut measured_scores: Vec<f64> = Vec::new();
     for p in pillars {
-        let p_rules: Vec<&EvaluatedRuleSummary> = evaluated_rules
-            .iter()
-            .filter(|r| r.pillar == p)
-            .collect();
+        let p_rules: Vec<&EvaluatedRuleSummary> =
+            evaluated_rules.iter().filter(|r| r.pillar == p).collect();
         let active_recs = p_rules.iter().filter(|r| r.active_count > 0).count();
         let active_res: usize = p_rules.iter().map(|r| r.active_count).sum();
         let total_res: usize = p_rules.iter().map(|r| r.total_evaluated).sum();
@@ -1579,10 +1688,7 @@ pub(super) fn evaluate_seven_safeguards(
     (checks, blocked)
 }
 
-pub fn build_review_fix_plan(
-    rule: &EvaluatedRuleSummary,
-    target_resource_ids: &[String],
-) -> Value {
+pub fn build_review_fix_plan(rule: &EvaluatedRuleSummary, target_resource_ids: &[String]) -> Value {
     let selected: Vec<&EvaluatedResourceInstance> = if target_resource_ids.is_empty() {
         rule.instances
             .iter()

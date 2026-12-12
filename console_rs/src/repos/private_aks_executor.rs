@@ -186,7 +186,9 @@ impl PrivateAksJobRegistry {
             ExecutionStepState {
                 id: String::from("azure_preflight"),
                 order: 1,
-                title: String::from("Step 1 · Verify Azure Login, Subscription & Live Cluster Status"),
+                title: String::from(
+                    "Step 1 · Verify Azure Login, Subscription & Live Cluster Status",
+                ),
                 status: StepStatus::Pending,
                 summary: String::from("Pending"),
                 detail_log: String::new(),
@@ -204,7 +206,9 @@ impl PrivateAksJobRegistry {
             ExecutionStepState {
                 id: String::from("supporting_infra"),
                 order: 3,
-                title: String::from("Step 3 · Validate & Prepare Supporting Azure Resources (Terraform)"),
+                title: String::from(
+                    "Step 3 · Validate & Prepare Supporting Azure Resources (Terraform)",
+                ),
                 status: StepStatus::Pending,
                 summary: String::from("Pending"),
                 detail_log: String::new(),
@@ -222,7 +226,9 @@ impl PrivateAksJobRegistry {
             ExecutionStepState {
                 id: String::from("effect_verification"),
                 order: 5,
-                title: String::from("Step 5 · Independent Effect Verification (Observer Pod Readiness)"),
+                title: String::from(
+                    "Step 5 · Independent Effect Verification (Observer Pod Readiness)",
+                ),
                 status: StepStatus::Pending,
                 summary: String::from("Pending"),
                 detail_log: String::new(),
@@ -547,7 +553,9 @@ pub fn parse_aks_command_invoke_result(stdout: &str) -> Result<(i32, String), St
 }
 
 /// Independently verify Deployment readiness from `kubectl get deployment -o json`.
-pub fn evaluate_observer_deployment_readiness(deploy_json_text: &str) -> Result<(u64, u64, String), String> {
+pub fn evaluate_observer_deployment_readiness(
+    deploy_json_text: &str,
+) -> Result<(u64, u64, String), String> {
     let val: Value = serde_json::from_str(deploy_json_text)
         .map_err(|e| format!("Failed to parse Deployment status JSON: {e}"))?;
     let desired = val
@@ -562,7 +570,8 @@ pub fn evaluate_observer_deployment_readiness(deploy_json_text: &str) -> Result<
         .pointer("/status/availableReplicas")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let summary = format!("Deployment status: ready {ready}/{desired}, available {available}/{desired}");
+    let summary =
+        format!("Deployment status: ready {ready}/{desired}, available {available}/{desired}");
     Ok((ready, desired, summary))
 }
 
@@ -655,7 +664,14 @@ async fn run_pipeline(
         persist_job(&db, &rec).await;
     }
 
-    let acct_out = match run_cmd("az", &["account", "show", "-o", "json"], None, Duration::from_secs(30)).await {
+    let acct_out = match run_cmd(
+        "az",
+        &["account", "show", "-o", "json"],
+        None,
+        Duration::from_secs(30),
+    )
+    .await
+    {
         Ok(o) => o,
         Err(err) => {
             if let Some(rec) = registry.update(&cref, |job| {
@@ -898,10 +914,9 @@ async fn run_pipeline(
                         Duration::from_secs(30),
                     )
                     .await;
-                    let has_pull = role_check
-                        .as_ref()
-                        .ok()
-                        .is_some_and(|r| r.exit_code == 0 && r.stdout.trim() != "0" && !r.stdout.trim().is_empty());
+                    let has_pull = role_check.as_ref().ok().is_some_and(|r| {
+                        r.exit_code == 0 && r.stdout.trim() != "0" && !r.stdout.trim().is_empty()
+                    });
                     if has_pull {
                         acr_notes.push(String::from("acr_pull_rbac=present"));
                     } else if let Ok(grant) = run_cmd(
@@ -929,7 +944,10 @@ async fn run_pipeline(
                         if grant.exit_code == 0 {
                             acr_notes.push(String::from("acr_pull_rbac=auto_assigned"));
                         } else {
-                            acr_notes.push(format!("acr_pull_rbac=assign_failed(exit={})", grant.exit_code));
+                            acr_notes.push(format!(
+                                "acr_pull_rbac=assign_failed(exit={})",
+                                grant.exit_code
+                            ));
                         }
                     }
                 }
@@ -1238,7 +1256,10 @@ async fn run_pipeline(
                 match tf_val {
                     Ok(val_res) if val_res.exit_code == 0 => {
                         let tfvars_exists = spec.bundle_dir.join("terraform.tfvars").is_file();
-                        if spec.apply_changes && tfvars_exists && spec.plan.pending_binding_fields.is_empty() {
+                        if spec.apply_changes
+                            && tfvars_exists
+                            && spec.plan.pending_binding_fields.is_empty()
+                        {
                             let plan_res = run_cmd(
                                 "terraform",
                                 &["plan", "-input=false", "-no-color", "-out=tfplan"],
@@ -1250,7 +1271,13 @@ async fn run_pipeline(
                                 Ok(pr) if pr.exit_code == 0 => {
                                     let apply_res = run_cmd(
                                         "terraform",
-                                        &["apply", "-input=false", "-auto-approve", "-no-color", "tfplan"],
+                                        &[
+                                            "apply",
+                                            "-input=false",
+                                            "-auto-approve",
+                                            "-no-color",
+                                            "tfplan",
+                                        ],
                                         Some(&spec.bundle_dir),
                                         Duration::from_secs(600),
                                     )
@@ -1312,13 +1339,23 @@ async fn run_pipeline(
                                 }
                                 Err(e) => {
                                     tf_needs_binding = true;
-                                    if let Some(rec) = step_set(&registry, &cref, 2, StepStatus::NeedsAttention, e.clone(), e, None, 60) {
+                                    if let Some(rec) = step_set(
+                                        &registry,
+                                        &cref,
+                                        2,
+                                        StepStatus::NeedsAttention,
+                                        e.clone(),
+                                        e,
+                                        None,
+                                        60,
+                                    ) {
                                         persist_job(&db, &rec).await;
                                     }
                                 }
                             }
                         } else {
-                            tf_needs_binding = !spec.plan.pending_binding_fields.is_empty() || !tfvars_exists;
+                            tf_needs_binding =
+                                !spec.plan.pending_binding_fields.is_empty() || !tfvars_exists;
                             let note = if !spec.plan.pending_binding_fields.is_empty() {
                                 format!(
                                     "Terraform syntax valid · Awaiting environment variable bindings ({})",
@@ -1364,7 +1401,16 @@ async fn run_pipeline(
                     }
                     Err(err) => {
                         tf_needs_binding = true;
-                        if let Some(rec) = step_set(&registry, &cref, 2, StepStatus::NeedsAttention, err.clone(), err, None, 60) {
+                        if let Some(rec) = step_set(
+                            &registry,
+                            &cref,
+                            2,
+                            StepStatus::NeedsAttention,
+                            err.clone(),
+                            err,
+                            None,
+                            60,
+                        ) {
                             persist_job(&db, &rec).await;
                         }
                     }
@@ -1388,7 +1434,10 @@ async fn run_pipeline(
             3,
             StepStatus::Skipped,
             "Dry-Run mode: skipped live cluster manifest apply.",
-            format!("bundle={}/observer_manifests.yaml", spec.bundle_dir.display()),
+            format!(
+                "bundle={}/observer_manifests.yaml",
+                spec.bundle_dir.display()
+            ),
             Some(0),
             85,
         ) {
@@ -1409,7 +1458,8 @@ async fn run_pipeline(
         if let Some(rec) = registry.update(&cref, |job| {
             job.status = String::from("completed_dry_run");
             job.finished_unix_s = Some(now_unix_s());
-            job.verification_summary = String::from("Preflight and bundle validation completed (no live mutations).");
+            job.verification_summary =
+                String::from("Preflight and bundle validation completed (no live mutations).");
         }) {
             persist_job(&db, &rec).await;
         }
@@ -1483,7 +1533,8 @@ async fn run_pipeline(
             if let Some(rec) = registry.update(&cref, |job| {
                 if let Some(s) = job.steps.get_mut(3) {
                     s.status = StepStatus::Failed;
-                    s.summary = String::from("Failed to execute private cluster deployment command");
+                    s.summary =
+                        String::from("Failed to execute private cluster deployment command");
                     s.detail_log = redact_sensitive_output(&err);
                 }
                 job.status = String::from("failed");
@@ -1505,7 +1556,10 @@ async fn run_pipeline(
             if let Some(s) = job.steps.get_mut(3) {
                 s.status = StepStatus::Failed;
                 s.summary = msg.clone();
-                s.detail_log = redact_sensitive_output(&format!("{}\n{}", deploy_out.stdout, deploy_out.stderr));
+                s.detail_log = redact_sensitive_output(&format!(
+                    "{}\n{}",
+                    deploy_out.stdout, deploy_out.stderr
+                ));
                 s.duration_ms = Some(deploy_out.duration_ms);
             }
             job.status = String::from("failed");
@@ -1533,9 +1587,8 @@ async fn run_pipeline(
             }
         }
         Ok((inner_code, logs)) => {
-            let msg = format!(
-                "In-cluster kubectl apply exited with error (inner_exit={inner_code})."
-            );
+            let msg =
+                format!("In-cluster kubectl apply exited with error (inner_exit={inner_code}).");
             if let Some(rec) = registry.update(&cref, |job| {
                 if let Some(s) = job.steps.get_mut(3) {
                     s.status = StepStatus::Failed;
@@ -1669,7 +1722,9 @@ async fn run_pipeline(
             }
             Ok((code, logs)) => {
                 last_deploy_logs = logs;
-                verify_error = Some(format!("Independent verification kubectl query failed (inner_exit={code})"));
+                verify_error = Some(format!(
+                    "Independent verification kubectl query failed (inner_exit={code})"
+                ));
                 break;
             }
             Err(err) => {
@@ -1802,10 +1857,7 @@ async fn run_pipeline(
                     diag_log = if events_part.trim().is_empty() {
                         raw_diag
                     } else {
-                        format!(
-                            "=== Kubernetes Events ===\n{}",
-                            events_part.trim()
-                        )
+                        format!("=== Kubernetes Events ===\n{}", events_part.trim())
                     };
                 }
             }
@@ -1875,7 +1927,8 @@ mod tests {
         assert_eq!(code, 1);
         assert!(logs.contains("Forbidden"));
 
-        let deploy_ready = r#"{"spec":{"replicas":1},"status":{"readyReplicas":1,"availableReplicas":1}}"#;
+        let deploy_ready =
+            r#"{"spec":{"replicas":1},"status":{"readyReplicas":1,"availableReplicas":1}}"#;
         let (ready, desired, summary) = evaluate_observer_deployment_readiness(deploy_ready)?;
         assert_eq!(ready, 1);
         assert_eq!(desired, 1);

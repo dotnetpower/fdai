@@ -25,7 +25,7 @@
         </div>
         <div class="search-wrap">
           <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-          <input type="search" class="cs-input search-input" id="agSearchInput" data-resource-autocomplete="1" maxlength="200" autocomplete="off" spellcheck="false" placeholder="에이전트, 역할, 리소스 검색..." aria-label="에이전트 검색">
+          <input type="search" class="cs-input search-input" id="agSearchInput" data-resource-autocomplete="1" maxlength="200" autocomplete="off" spellcheck="false" placeholder="에이전트·역할 검색..." aria-label="에이전트 검색">
           <button type="button" class="search-clear" id="agSearchClear" aria-label="검색어 지우기" hidden>×</button>
         </div>
         <select class="cs-select" id="agLayerSelect" aria-label="담당 계층 필터">
@@ -35,8 +35,8 @@
           <option value="domain">도메인 전문 (3)</option>
         </select>
         <button type="button" class="ag-pill-btn" id="agFilterResetBtn" hidden>필터 해제 ×</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="agExportJsonlBtn" data-action-surface="download" aria-label="편대 현황 JSONL 내보내기">편대 JSONL</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="agBriefingBtn" data-action-surface="chat" aria-label="편대 현황 브리핑 채팅으로 열기">편대 브리핑</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="agExportJsonlBtn" data-action-surface="download" aria-label="에이전트 현황 목록 다운로드">현황 다운로드</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="agBriefingBtn" data-action-surface="chat" aria-label="에이전트 현황 요약 채팅으로 열기">현황 요약 질문</button>
         <span id="agTableColPickerSlot" class="ag-col-picker-slot"></span>
         <div class="ag-live-chip-wrap" id="agLiveChipWrap">
           <button type="button" class="ag-live-chip" id="agLivePulseBanner" role="status" aria-live="polite" aria-pressed="false" data-ut-title="클릭 시 실시간 스트림 연결/일시정지 · 호버 시 최근 3건 브리핑">
@@ -44,9 +44,9 @@
             <span class="ag-live-chip-text" id="agLivePulseText">실시간 동기화 확인 중</span>
             <span class="ag-live-chip-meta" id="agLivePulseMeta"></span>
           </button>
-          <div class="ag-live-popover" id="agLivePopover" role="region" aria-label="최근 판테온 실시간 브리핑 3건">
+          <div class="ag-live-popover" id="agLivePopover" role="region" aria-label="최근 에이전트 실시간 알림 3건">
             <div class="ag-live-pop-head">
-              <span id="agLiveBoundaryBadge">실시간 판테온 동기화</span>
+              <span id="agLiveBoundaryBadge">실시간 에이전트 동기화</span>
               <span style="display:inline-flex;align-items:center;gap:6px">
                 <span id="agSseToggleBtn" style="font-size:12px;color:var(--cs-text-soft)">클릭 시 연결 전환</span>
                 <button type="button" class="cs-btn cs-btn-sm" id="agManualRefreshBtn" data-action-surface="none" aria-label="에이전트 현황 수동 새로고침" style="min-height:28px;padding:2px 8px;font-size:12px">새로고침</button>
@@ -63,11 +63,11 @@
       <div class="ag-obs-left">
         <span class="ag-obs-dot" id="agObsDot" aria-hidden="true"></span>
         <strong class="ag-obs-title">Huginn 연속 감시</strong>
-        <span class="ag-obs-seq" id="agObsSeq">#—</span>
+        <span class="ag-obs-seq" id="agObsSeq">#-</span>
       </div>
       <div class="ag-obs-lanes">
-        <span class="ag-obs-lane" id="agObsArmLane"><span class="ag-obs-lane-k">ARM 고속</span><span class="ag-obs-lane-v" id="agObsArmMeta">확인 중</span></span>
-        <span class="ag-obs-lane" id="agObsArgLane"><span class="ag-obs-lane-k">ARG 심층</span><span class="ag-obs-lane-v" id="agObsArgMeta">확인 중</span></span>
+        <span class="ag-obs-lane" id="agObsArmLane"><span class="ag-obs-lane-k" title="Azure Resource Manager 빠른 상태 점검">빠른 자원 점검</span><span class="ag-obs-lane-v" id="agObsArmMeta">확인 중</span></span>
+        <span class="ag-obs-lane" id="agObsArgLane"><span class="ag-obs-lane-k" title="Azure Resource Graph 전체 자산 스캔">전체 자산 스캔</span><span class="ag-obs-lane-v" id="agObsArgMeta">확인 중</span></span>
       </div>
       <div class="ag-obs-right">
         <div class="ag-obs-spark" id="agObsSpark" aria-label="최근 감시 스캔 추이"></div>
@@ -80,7 +80,7 @@
       <aside class="ag-const-list" id="agRosterList" aria-label="고정 15개 에이전트 전체 목록"></aside>
       <div class="graph-canvas-wrap">
         <div class="ag-canvas-head-bar">
-          <div class="ag-lead-summary" id="agLeadSummary" data-ut-title="15개 판테온 실시간 활동 요약">15개 판테온 실시간 상태 확인 중 · 노드를 클릭해 역할과 최근 작업을 확인하세요.</div>
+          <div class="ag-lead-summary" id="agLeadSummary" data-ut-title="15개 에이전트 실시간 활동 요약">15개 에이전트 실시간 상태 확인 중 · 노드를 클릭해 역할과 최근 작업을 확인하세요.</div>
           <div class="ag-filter-row">
             <button type="button" class="ag-pill-btn is-active" id="agFlowToggleBtn" aria-pressed="true" style="min-height:28px;padding:2px 9px;font-size:12px;white-space:nowrap">활성 흐름 강조</button>
             <span id="agVisibleCount" style="font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums">15 / 15 표시</span>
@@ -227,11 +227,11 @@
         </div>
         <div class="ag-canvas-summary" id="agCanvasSummaryCard" aria-label="선택된 에이전트 요약"></div>
         <div class="graph-canvas-foot">
-          <span id="agConstellationLegend">실선: 보고 연결 · 흐르는 선: 실측 활성 경로 · 점선 테두리: 미관측 또는 상태 미확인 (0 대체 금지)</span>
+          <span id="agConstellationLegend">실선: 보고 연결 · 흐르는 선: 실측 활성 경로 · 연한 테두리: 미관측 또는 상태 미확인</span>
           <span id="agCanvasModeHint">노드 클릭 시 상세 드로어 열기</span>
         </div>
       </div>
-      <aside class="wb-col-inspector" id="agInspector" data-float-scrim="none" aria-label="선택 에이전트 프로필 인스펙터"></aside>
+      <aside class="wb-col-inspector" id="agInspector" data-float-scrim="none" aria-label="선택 에이전트 상세 정보"></aside>
     </div>
 
     <!-- View 2: 15-Agent Roster Table -->
@@ -248,7 +248,9 @@
               <th scope="col">작업</th>
             </tr>
           </thead>
-          <tbody id="agTableBody"></tbody>
+          <tbody id="agTableBody">
+            <tr><td colspan="6" style="text-align:center;color:var(--cs-text-soft);padding:14px">15개 에이전트 목록을 동기화 중입니다...</td></tr>
+          </tbody>
         </table>
       </div>
     </div>

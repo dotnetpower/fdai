@@ -92,7 +92,7 @@
                     <button type="button" class="cd-icon-toggle is-icon-only cd-header-new-btn" id="cdHeaderNewBtn" data-action-surface="none" aria-label="새 대화 시작" data-ut-title="새 대화" data-ut-body="현재 대화를 보관하고 새 운영 대화를 시작합니다.">
                       <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
                     </button>
-                    <h1 class="cd-stage-title" id="cdStageTitle">새 운영 대화</h1>
+                    <h1 class="cd-stage-title" id="cdStageTitle" title="새 운영 대화">새 운영 대화</h1>
                     <span class="cd-status-inline" id="cdStageStatusBadge"><span class="cs-dot"></span><span>연결 확인 중</span></span>
                   </div>
                   <div class="cd-stage-header-right">
@@ -109,6 +109,12 @@
                     </button>
                     <button type="button" class="cd-icon-toggle is-icon-only" id="cdExportJsonlBtn" data-action-surface="download" aria-label="현재 대화 턴별 JSONL 내보내기" data-ut-title="턴별 JSONL 내보내기" data-ut-body="현재 대화 스레드를 턴별 JSONL 파일로 민감 정보 마스킹 후 저장합니다.">
                       <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h7"/></svg>
+                    </button>
+                    <button type="button" class="cd-icon-toggle is-icon-only" id="cdHandoverBtn" data-action-surface="download" aria-label="교대 핸드오버 마크다운 내보내기" data-ut-title="교대 핸드오버 (.md)" data-ut-body="현재 대화와 주요 운영 상태를 교대 인수인계 마크다운(.md)으로 내려받습니다.">
+                      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.5h8.5L9 3M13 10.5H4.5L7 13"/></svg>
+                    </button>
+                    <button type="button" class="cd-icon-toggle is-icon-only" id="cdExportBriefBtn" data-action-surface="download" aria-label="운영 요약 브리핑 내보내기" data-ut-title="요약 브리핑 (.md)" data-ut-body="현재 대화의 핵심 결론·확인 범위·후속 권고를 요약 브리핑 파일로 저장합니다.">
+                      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="2.5" width="10" height="11" rx="1.5"/><path d="M5.5 6h5M5.5 9h5M5.5 11.5h3"/></svg>
                     </button>
                     <button type="button" class="cd-icon-toggle is-icon-only" id="cdExportMdBtn" data-action-surface="download" aria-label="현재 대화 마크다운 내보내기" data-ut-title="대화 마크다운(.md) 내보내기" data-ut-body="현재 대화 스레드 전체를 민감 정보 마스킹 후 마크다운(.md) 파일로 저장합니다.">
                       <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5h6.5L13 6v7.5H3z"/><path d="M9.5 2.5V6H13"/><path d="M5.5 9.5h5M5.5 11.5h3.5"/></svg>
@@ -263,7 +269,7 @@
                       <div class="cd-preset-chips" id="cdPresetChips" role="group" aria-label="빠른 운영 프롬프트 프리셋">
                         <button type="button" class="cd-preset-chip" data-action-surface="none" data-preset-cat="ops" data-preset="/risks 현재 진행 중인 장애와 우선 대응 조치를 요약해 줘" data-preset-en="/risks Summarize active incidents and priority remediation steps">현재 진행 중 장애 요약</button>
                         <button type="button" class="cd-preset-chip" data-action-surface="none" data-preset-cat="ops" data-preset="/approvals 승인 대기 중인 고위험 변경 요청과 7대 안전장치 상태를 점검해 줘" data-preset-en="/approvals Check high-risk pending approvals and 7-safeguard status">승인 대기 고위험 항목</button>
-                        <button type="button" class="cd-preset-chip" data-action-surface="none" data-preset-cat="sec" hidden data-preset="최근 24시간 관측된 주요 보안 취약점 Top 5와 영향 리소스를 정리해 줘" data-preset-en="List the top 5 security vulnerabilities observed in the last 24 hours and affected resources">최근 24시간 보안 취약점 Top 5</button>
+                        <button type="button" class="cd-preset-chip" data-action-surface="none" data-preset-cat="sec" hidden data-preset="최근 24시간 관측된 주요 노출 · 연계 위험 Top 5와 영향 리소스를 정리해 줘" data-preset-en="List the top 5 exposure and security findings observed in the last 24 hours and affected resources">최근 24시간 사전 보안 점검 Top 5</button>
                         <button type="button" class="cd-preset-chip" data-action-surface="none" data-preset-cat="sec" hidden data-preset="/trace 최근 발동된 거버넌스 규칙과 정책 위반 현황을 요약해 줘" data-preset-en="/trace Summarize recently triggered governance rules and policy violations">최근 발동 보안 · 정책 규칙</button>
                         <button type="button" class="cd-preset-chip" data-action-surface="none" data-preset-cat="cost" hidden data-preset="구독별 비용 이상 징후와 절감 가능 항목을 실측 기준으로 점검해 줘" data-preset-en="Inspect cost anomalies by subscription and measured optimization opportunities">구독별 비용 이상 점검</button>
                         <button type="button" class="cd-preset-chip" data-action-surface="none" data-preset-cat="cost" hidden data-preset="/ontology 유휴 리소스와 성능 병목 가능성이 있는 워크로드를 점검해 줘" data-preset-en="/ontology Check idle resources and workloads with potential performance bottlenecks">유휴 리소스 · 성능 점검</button>
@@ -344,14 +350,25 @@
                       <div class="cd-insp-session-row">
                         <span class="cd-insp-session-name" id="inspSessionTitle">새 운영 대화</span>
                         <div class="cd-insp-session-actions">
+                          <button type="button" class="fdai-copy-chip cd-insp-link-btn cd-insp-primary-btn" id="inspCopyLinkBtn" data-action-surface="copy" data-ut-title="대화 링크 복사" data-ut-body="이 대화의 고유 주소를 클립보드에 복사합니다.">링크 복사</button>
                           <button type="button" class="fdai-copy-chip cd-insp-link-btn" id="inspCopySessionIdBtn" data-action-surface="copy" data-copy-value="" hidden aria-label="세션 ID 복사" data-ut-title="세션 ID 복사" data-ut-body="현재 대화의 세션 식별자를 클립보드에 복사합니다.">세션 ID 복사</button>
-                          <button type="button" class="fdai-copy-chip cd-insp-link-btn" id="inspCopyLinkBtn" data-action-surface="copy" data-ut-title="대화 링크 복사" data-ut-body="이 대화의 고유 주소를 클립보드에 복사합니다.">링크 복사</button>
-                          <button type="button" class="cd-insp-link-btn" id="cdExportBtn" data-action-surface="modal" data-ut-title="대화 인쇄 · PDF 저장" data-ut-body="현재 화면에 불러온 대화를 브라우저 인쇄 화면에서 인쇄하거나 PDF로 저장합니다. 서버 데이터는 변경하지 않습니다.">인쇄 · PDF</button>
+                          <button type="button" class="cd-insp-link-btn" id="cdExportBtn" data-action-surface="modal" data-ut-title="대화 인쇄 · PDF 저장" data-ut-body="현재 대화를 인쇄하거나 PDF로 저장합니다.">인쇄 · PDF</button>
+                        </div>
+                      </div>
+                      <div class="cd-insp-focus-card" id="inspFocusResourceSlot">
+                        <div class="cd-insp-focus-head">
+                          <span class="cd-insp-focus-k">포커스 리소스</span>
+                          <span class="cd-insp-meta-txt" id="inspFocusResourceKind">전체 범위</span>
+                        </div>
+                        <div class="cd-insp-focus-name" id="inspFocusResourceName">전체 관측 범위</div>
+                        <div class="cd-insp-focus-actions">
+                          <a class="cd-insp-link-btn cd-insp-primary-btn" id="inspFocusOntologyLink" href="/governance/ontology" data-action-surface="navigate">구성도 열기</a>
+                          <a class="cd-insp-link-btn" id="inspFocusResourceLink" href="/overview/resources" data-action-surface="navigate">리소스 현황</a>
                         </div>
                       </div>
                       <div class="cd-insp-visuals-row">
                         <span class="cd-insp-visuals-lbl">시각화 응답 (그래프 · 차트)</span>
-                        <button type="button" class="ed-visuals-toggle is-on" id="chatVisualsTogglePage" data-action-surface="none" data-chat-visuals-toggle="1" role="switch" aria-checked="true" aria-label="시각화 응답 켜기 또는 끄기" data-ut-title="시각화 응답" data-ut-body="활성화 시 관계 그래프와 차트를 응답에 포함합니다. 끄면 시각화 생성을 생략해 더 빠르게 텍스트 위주로 응답합니다.">
+                        <button type="button" class="ed-visuals-toggle is-on" id="chatVisualsTogglePage" data-action-surface="none" data-chat-visuals-toggle="1" role="switch" aria-checked="true" aria-label="시각화 응답 켜기 또는 끄기" data-ut-title="시각화 응답" data-ut-body="관계 그래프와 차트를 응답에 포함합니다.">
                           <span class="ed-visuals-toggle-track"><span class="ed-visuals-toggle-thumb"></span></span>
                           <span class="ed-visuals-toggle-lbl">켜짐</span>
                         </button>
@@ -359,25 +376,25 @@
                     </div>
                     <div class="cd-insp-card">
                       <div class="cd-insp-card-head">
-                        <span>실행 과정 · 조회 단계</span>
+                        <span>인용된 실측 출처</span>
+                        <span id="inspCiteCount" class="cd-insp-meta-txt">0건</span>
+                      </div>
+                      <div class="cd-insp-list" id="inspCiteList">
+                        <div style="font-size:12px;color:var(--cs-text-soft);">아직 인용된 출처가 없습니다.</div>
+                      </div>
+                    </div>
+                    <div class="cd-insp-card">
+                      <div class="cd-insp-card-head">
+                        <span>조회 단계 · 소요 시간</span>
                         <span class="cd-insp-meta-txt" id="inspTrajBadge">대기 중</span>
                       </div>
-                      <div id="inspTrajSummary" style="font-size:12px;color:var(--cs-text-soft);line-height:1.55;word-break:keep-all;">
-                        질문을 보내면 확인한 IQL·원장 조회 수, 걸린 시간, 처리 요약이 이곳에 실시간 표시됩니다.
+                      <div id="inspTrajSummary" style="font-size:12px;color:var(--cs-text-soft);line-height:1.5;word-break:keep-all;">
+                        질문을 보내면 조회 단계와 소요 시간이 표시됩니다.
                       </div>
                       <div class="cd-traj-timeline" id="inspTrajTimeline" aria-label="단계별 실행 흐름"></div>
                       <div class="cd-traj-legend" aria-label="실행 상태 범례">
                         <span>✓ 완료 · ◌ 대기 · - 미측정</span>
                         <span>시각 KST</span>
-                      </div>
-                    </div>
-                    <div class="cd-insp-card">
-                      <div class="cd-insp-card-head">
-                        <span>참고 출처 · 관련 화면</span>
-                        <span id="inspCiteCount" class="cd-insp-meta-txt">0건</span>
-                      </div>
-                      <div class="cd-insp-list" id="inspCiteList">
-                        <div style="font-size:12px;color:var(--cs-text-soft);">아직 수집된 인용 출처가 없습니다.</div>
                       </div>
                     </div>
                     <div class="cd-insp-card" id="inspProposalSlot" hidden>
@@ -399,53 +416,68 @@
                     </details>
                   </div>
 
-                  <!-- Tab 2: Source Readiness & Collapsible Session Technical Metadata -->
+                  <!-- Tab 2: Subscription Live Status, Active Operational Memory & Source Readiness -->
                   <div id="cdTabContext" role="tabpanel" aria-labelledby="cdTabBtnContext" hidden style="display:grid;gap:4px;">
+                    <div class="cd-insp-card" id="inspSubStatusCard">
+                      <div class="cd-insp-card-head">
+                        <span>현재 구독 · 핵심 상태</span>
+                        <div class="cd-insp-head-actions">
+                          <span class="cd-insp-meta-txt" id="inspCtxModeBadge">Live</span>
+                          <button type="button" class="cd-insp-refresh-btn" id="inspRefreshCtxBtn" data-action-surface="none" data-ut-title="연결 상태 새로고침" data-ut-body="실측 구독 상태와 데이터 소스를 다시 조회합니다.">새로고침</button>
+                        </div>
+                      </div>
+                      <div class="cd-insp-kpi-grid" id="inspSubKpiGrid">
+                        <a class="cd-insp-kpi-tile" href="/overview/resources" data-action-surface="navigate"><span class="cd-insp-kpi-k">리소스</span><strong class="cd-insp-kpi-v" id="inspKpiRes">미측정</strong></a>
+                        <a class="cd-insp-kpi-tile" href="/operations/incidents" data-action-surface="navigate"><span class="cd-insp-kpi-k">활성 장애</span><strong class="cd-insp-kpi-v" id="inspKpiInc">미측정</strong></a>
+                        <a class="cd-insp-kpi-tile" href="/operations/hil-queue" data-action-surface="navigate"><span class="cd-insp-kpi-k">승인 대기</span><strong class="cd-insp-kpi-v" id="inspKpiHil">미측정</strong></a>
+                        <a class="cd-insp-kpi-tile" href="/governance/ontology" data-action-surface="navigate"><span class="cd-insp-kpi-k">관계 연결률</span><strong class="cd-insp-kpi-v" id="inspKpiConn">미측정</strong></a>
+                      </div>
+                      <div class="cd-insp-sub-list" id="inspSubList"></div>
+                      <div class="cd-insp-kv"><span>데이터 연결</span><strong id="inspCtxSource">확인 중</strong></div>
+                      <div class="cd-insp-kv"><span>최근 관측 (KST)</span><strong><time id="inspCtxTime" data-fdai-reltime="">미측정</time></strong></div>
+                    </div>
+                    <div class="cd-insp-card" id="inspMemoryCard">
+                      <div class="cd-insp-card-head">
+                        <span>활성 운영 메모리</span>
+                        <span id="inspMemoryCount" class="cd-insp-meta-txt">확인 중</span>
+                      </div>
+                      <div class="cd-insp-list" id="inspMemoryList">
+                        <div class="cs-empty-state cd-empty-compact is-left">활성 운영 메모리를 확인하는 중입니다...</div>
+                      </div>
+                    </div>
                     <div class="cd-insp-card">
                       <div class="cd-insp-card-head">
                         <span>데이터 소스 준비 상태</span>
-                        <div class="cd-insp-head-actions">
-                          <span id="inspReadySummary" class="cd-insp-meta-txt">확인 중</span>
-                          <button type="button" class="cd-insp-refresh-btn" id="inspRefreshCtxBtn" data-action-surface="none" data-ut-title="연결 상태 새로고침" data-ut-body="실측 데이터 소스와 최근 관측 시각을 지금 다시 조회합니다.">새로고침</button>
-                        </div>
+                        <span id="inspReadySummary" class="cd-insp-meta-txt">확인 중</span>
                       </div>
                       <div class="cd-insp-list" id="readinessGrid">
                         <div class="cs-empty-state cd-empty-compact is-left">소스 연결 상태를 조회하는 중입니다...</div>
                       </div>
-                    </div>
-                    <div class="cd-insp-card">
-                      <div class="cd-insp-card-head">
-                        <span>관측 요약</span>
-                        <span class="cd-insp-meta-txt" id="inspCtxModeBadge">Live</span>
-                      </div>
-                      <div class="cd-insp-kv"><span>데이터 출처</span><strong id="inspCtxSource">확인 중</strong></div>
-                      <div class="cd-insp-kv"><span>최근 관측 시각 (KST)</span><strong><time id="inspCtxTime" data-fdai-reltime="">미측정</time></strong></div>
-                      <div class="cd-insp-kv"><span>실행 권한</span><strong>조회 전용 · 실측 자료</strong></div>
                       <details class="drawer-tech-details" id="inspTechMeta">
-                        <summary>기술 메타 보기</summary>
-                        <div id="inspTechMetaPre">연결 정보 확인 중...</div>
+                        <summary>근거 · 연결 요약</summary>
+                        <div id="inspTechMetaPre">연결 요약 확인 중...</div>
                       </details>
                     </div>
                   </div>
 
-                  <!-- Tab 3: Lineage & Audit Preview -->
+                  <!-- Tab 3: Focus Lineage & Recent Operations History -->
                   <div id="cdTabLineage" role="tabpanel" aria-labelledby="cdTabBtnLineage" hidden style="display:grid;gap:4px;">
                     <div class="cd-insp-card">
                       <div class="cd-insp-card-head">
-                        <span>계통 노드 미리보기</span>
+                        <span>포커스 · 계통 리소스</span>
                         <span id="inspLineageCount" class="cd-insp-meta-txt">0개</span>
                       </div>
                       <div class="cd-insp-list" id="inspLineageList">
-                        <div style="font-size:12px;color:var(--cs-text-soft);">질문을 보내거나 리소스를 선택하면 연결된 계통 노드가 이곳에 표시됩니다.</div>
+                        <div style="font-size:12px;color:var(--cs-text-soft);">질문하거나 리소스를 선택하면 연결된 리소스가 표시됩니다.</div>
                       </div>
                     </div>
                     <div class="cd-insp-card">
                       <div class="cd-insp-card-head">
-                        <span>최근 감사 활동</span>
+                        <span>최근 운영 이력</span>
                         <a href="/evidence/audit" class="cd-insp-meta-txt" data-action-surface="navigate">전체 보기</a>
                       </div>
                       <div class="cd-insp-list" id="inspAuditList">
-                        <div style="font-size:12px;color:var(--cs-text-soft);">실측 감사 요약을 확인 중입니다...</div>
+                        <div style="font-size:12px;color:var(--cs-text-soft);">최근 운영 이력을 확인 중입니다...</div>
                       </div>
                     </div>
                   </div>

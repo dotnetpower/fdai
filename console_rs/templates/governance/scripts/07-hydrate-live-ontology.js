@@ -8,33 +8,51 @@
       const items = Array.isArray(payload.items) ? payload.items : (Array.isArray(payload.resources) ? payload.resources : []);
       liveOntologyItems = items;
 
+      const sampleTypes = [...new Set(items.map((it) => hResourceType(it.resource_type || it.object_type || "")).filter(Boolean))].slice(0, 3);
+      const topTypeTxt = sampleTypes.length ? sampleTypes.join(" · ") : "집계 중";
+      const totalResTxt = typeof totalRes === "number" ? `${Number(totalRes).toLocaleString("ko-KR")}개` : "미측정";
+      const linkCntTxt = typeof linkCnt === "number" ? `${Number(linkCnt).toLocaleString("ko-KR")}개` : "미측정";
+      const otCntTxt = typeof otCnt === "number" ? `${Number(otCnt).toLocaleString("ko-KR")}종` : "미측정";
+
       setPanelStatPillMeta(
         "ontology", 0,
-        typeof totalRes === "number" ? `${Number(totalRes).toLocaleString("ko-KR")}개` : "미측정",
-        `도메인: governance · ${otCnt ?? "—"}개 대상 유형`,
-        `항목|온톨로지 인스턴스;현재 값|${typeof totalRes === "number" ? `${Number(totalRes).toLocaleString("ko-KR")}개` : "미측정"};대상 유형|${otCnt ?? "—"}종`,
-        "PostgreSQL ontology_resource 테이블에서 실측된 전체 온톨로지 인스턴스 수입니다."
+        totalResTxt,
+        `운영 온톨로지 · 표준 유형 ${otCntTxt}`,
+        `전체 인스턴스|${totalResTxt};표준 대상 유형|${otCntTxt};검증된 관계|${linkCntTxt};주요 리소스 유형|${topTypeTxt};권한 경계|의미·관계 검증 전용`,
+        typeof totalRes === "number"
+          ? `활성 운영 온톨로지에 등록된 전체 인스턴스 ${totalResTxt}와 ${otCntTxt}의 표준 대상 유형 현황입니다. 시스템 구성도에서 계층 배치와 연결 경로를 확인할 수 있습니다.`
+          : "온톨로지 인스턴스 수를 집계하지 못해 미측정으로 표시합니다.",
+        null,
+        { href: "/governance/architecture", hrefLabel: "시스템 구성도에서 보기", badge: typeof totalRes === "number" ? "동기화됨" : "미측정", tone: typeof totalRes === "number" ? "live" : "neutral" }
       );
       setPanelStatPillMeta(
         "ontology", 1,
-        typeof linkCnt === "number" ? `${Number(linkCnt).toLocaleString("ko-KR")}개` : "미측정",
-        "도메인: governance · PostgreSQL ontology_link 실측",
-        `항목|검증된 관계;현재 값|${typeof linkCnt === "number" ? `${Number(linkCnt).toLocaleString("ko-KR")}개` : "미측정"}`,
-        "PostgreSQL ontology_link 테이블에서 실측된 검증 관계 수입니다."
+        linkCntTxt,
+        "운영 온톨로지 · 검증된 의존성 관계",
+        `검증된 관계|${linkCntTxt};전체 인스턴스|${totalResTxt};표준 대상 유형|${otCntTxt};활용 범위|장애 원인 추적 · 1~3홉 변경 영향 분석`,
+        typeof linkCnt === "number"
+          ? `리소스 소속, 네트워크 연결, 보안 정책 바인딩을 포함해 검증된 ${linkCntTxt}의 방향성 관계 링크가 실시간 유지되고 있습니다.`
+          : "온톨로지 관계 링크 수를 집계하지 못해 미측정으로 표시합니다.",
+        null,
+        { href: "/governance/blast-radius", hrefLabel: "변경 영향 분석 열기", badge: typeof linkCnt === "number" ? "관계 검증됨" : "미측정", tone: typeof linkCnt === "number" ? "live" : "neutral" }
       );
       setPanelStatPillMeta(
         "ontology", 2,
-        typeof otCnt === "number" ? `${Number(otCnt).toLocaleString("ko-KR")}타입` : "미측정",
-        "도메인: governance · 대상 유형 정의 수",
-        `항목|대상 유형;현재 값|${typeof otCnt === "number" ? `${Number(otCnt).toLocaleString("ko-KR")}타입` : "미측정"}`,
-        "PostgreSQL 온톨로지 릴리스에 등록된 표준 대상 유형 수입니다."
+        typeof otCnt === "number" ? `${Number(otCnt).toLocaleString("ko-KR")}종` : "미측정",
+        "운영 온톨로지 · 표준 스키마 유형",
+        `표준 대상 유형|${otCntTxt};전체 인스턴스|${totalResTxt};주요 관측 유형|${topTypeTxt};역할|리소스·규칙·통제 기준 정규화`,
+        "운영 온톨로지 릴리스에 등록된 표준 대상 유형 수입니다. 각 유형은 리소스 상태와 규칙 평가를 일관된 구조로 연결합니다.",
+        null,
+        { href: "/governance/architecture", hrefLabel: "토폴로지 연결 상태 보기", badge: typeof otCnt === "number" ? "표준 스키마" : "미측정", tone: typeof otCnt === "number" ? "live" : "neutral" }
       );
       setPanelStatPillMeta(
         "ontology", 3,
         "없음",
-        "도메인: governance · 의미 검증 전용",
-        "항목|권한 부여 여부;현재 값|없음;원칙|온톨로지 ≠ 권한",
-        "온톨로지는 의미와 관계만 검증하며 실행 권한을 부여하지 않습니다."
+        "운영 온톨로지 · 의미 검증 전용 원칙",
+        `실행 권한 부여|없음 (절대 금지);온톨로지 역할|엔티티 의미·상태·관계 검증;변경 승인 경로|담당자 명시 승인 + 7대 안전장치;관측 인스턴스|${totalResTxt}`,
+        "온톨로지는 리소스 의미와 의존 관계만 검증하며, 어떤 경우에도 리소스 변경이나 실행 권한을 직접 부여하지 않습니다.",
+        null,
+        { href: "/governance/scope", hrefLabel: "관리 대상 범위 확인", badge: "권한 없음", tone: "auto" }
       );
       if (typeof totalRes === "number") {
         const integBadge = document.getElementById("govOntologyIntegrityBadge");
@@ -55,15 +73,15 @@
       const linTitle = document.getElementById("linInspTitle");
       if (linTitle) linTitle.textContent = typeof totalRes === "number" ? `전체 ${Number(totalRes).toLocaleString("ko-KR")}개 Azure 온톨로지 통합 계통` : "온톨로지 통합 계통";
       const linSub = document.getElementById("linInspSub");
-      if (linSub) linSub.textContent = `운영 원장 실측 · ${typeof totalRes === "number" ? Number(totalRes).toLocaleString("ko-KR") : "—"}개 리소스 · ${typeof linkCnt === "number" ? Number(linkCnt).toLocaleString("ko-KR") : "—"}개 관계`;
-      setBadgeEl(document.getElementById("linInspBadge"), "live", "운영 원장", true);
+      if (linSub) linSub.textContent = `실제 운영 기준 · ${typeof totalRes === "number" ? Number(totalRes).toLocaleString("ko-KR") : "-"}건 인스턴스 · ${typeof linkCnt === "number" ? Number(linkCnt).toLocaleString("ko-KR") : "-"}건 관계`;
+      setBadgeEl(document.getElementById("linInspBadge"), "live", "실제 운영 데이터", true);
 
       const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
       const ontoGrid = panel?.querySelector("[data-onto-grid]");
       if (!panel) return;
 
       const footSpan = panel.querySelector(".graph-canvas-foot span");
-      if (footSpan) footSpan.textContent = "실측 운영 원장 기준 · 의미 검증 전용 (실행 권한 부여 없음)";
+      if (footSpan) footSpan.textContent = "실제 운영 데이터 기준 · 의미 검증 전용 (실행 권한 부여 없음)";
 
       const scopes = items.map((it) => it.subscription).filter((s) => s && s !== "Azure");
       if (scopes.length) updateHeaderSubFilterFromScopes(scopes);
@@ -89,7 +107,7 @@
             const makeTreeBtn = (it, active) => {
               const name = String(it.display_name || it.name || shortRefName(it.id));
               const rtype = String(it.resource_type || it.object_type || "Resource");
-              const sub = String(it.subscription || "—");
+              const sub = String(it.subscription || "-");
               const rg = String(it.resource_group || "");
               const st = String(it.operational_state || "관측됨");
               const btn = mkEl("button", {
@@ -102,7 +120,7 @@
                 "data-gnode-type": rtype,
                 "data-gnode-status": `${st} · Rev #${it.revision ?? 1}`,
                 "data-gnode-lineage": `${sub}${rg ? ` / ${rg}` : ""} → ${name}`,
-                "data-gnode-note": `PostgreSQL ontology_resource 실측 리소스 (${it.id || name} · ${it.location || "global"})`
+                "data-gnode-note": `실측 온톨로지 리소스 (${it.id || name} · ${it.location || "global"})`
               });
               const wrap = mkEl("span", { style: "display:inline-flex;align-items:flex-start;gap:6px;text-align:left;min-width:0;overflow-wrap:anywhere" });
               wrap.appendChild(mkEl("img", { src: safeAssetPath(iconForResourceType(rtype)), width: "16", height: "16", alt: "", style: "flex:0 0 auto;margin-top:2px" }));
@@ -163,7 +181,7 @@
         const linTree = ontoGrid.querySelector('[data-tree-mode="lineage"]');
         if (linTree) {
           clearEl(linTree);
-          linTree.appendChild(mkEl("div", { className: "tree-group-lbl" }, "원천 데이터 · PostgreSQL 실DB"));
+          linTree.appendChild(mkEl("div", { className: "tree-group-lbl" }, "원천 데이터 · 실시간 원장"));
           const addLinBtn = (label, type, status, lineage, note, dot, active) => {
             const b = mkEl("button", {
               type: "button",
@@ -182,7 +200,7 @@
           addLinBtn("인벤토리 스냅샷", "수집 스냅샷", "활성 스냅샷 검증됨", "ARG/ARM 스냅샷 → 온톨로지 반영", "활성 인벤토리 스냅샷 기준으로 리소스 정합성이 유지됩니다.", "var(--sig-live)", false);
           linTree.appendChild(mkEl("div", { className: "tree-group-lbl" }, "온톨로지 · 운영 이력"));
           addLinBtn(`온톨로지 리소스 (${totalRes != null ? Number(totalRes).toLocaleString("ko-KR") : items.length}건)`, "온톨로지 인스턴스", "실측 동기화 완료", `리소스 ↔ 검증 관계 (${linkCnt != null ? Number(linkCnt).toLocaleString("ko-KR") : "-"}건)`, "실측 온톨로지 리소스 및 검증 관계 그래프입니다.", "var(--sig-live)", true);
-          addLinBtn("불변 감사 기록 (Saga)", "불변 운영 이력", "2단계 해시 체인 검증", "제어 루프 → 불변 감사 기록", "2단계 해시 체인이 검증된 불변 운영 이력과 연결되어 있습니다.", "var(--sig-human)", false);
+          addLinBtn("변경 불가 운영 이력", "변경 불가 운영 이력", "기록 위변조 점검 완료", "제어 루프 → 변경 불가 운영 이력", "기록 위변조 점검이 검증된 변경 불가 운영 이력과 연결되어 있습니다.", "var(--sig-human)", false);
         }
         bindLiveGraphTreeClicks(ontoGrid);
       }
@@ -255,42 +273,66 @@
           `대상 유형 ${ot} · 관계 유형 ${lt} · ${totRes.toLocaleString("ko-KR")} 인스턴스 · ${totLnk.toLocaleString("ko-KR")} 링크 · 깨진 링크 ${dangling}건 · 연결률 ${pct}% (의미 검증 전용 · 권한 부여 없음)`
         );
       }
+      const byTypePreview = (Array.isArray(st.by_object_type) ? st.by_object_type : [])
+        .slice()
+        .sort((a, b) => Number(b.count || 0) - Number(a.count || 0))
+        .slice(0, 3)
+        .map((t) => `${hResourceType(t.object_type)} ${Number(t.count || 0).toLocaleString("ko-KR")}건`)
+        .join(" · ") || "집계 중";
+      const azConnPct = azTot > 0 ? `${((azConn * 100) / azTot).toFixed(1)}%` : "미측정";
+      const integStatusTxt = dangling === 0 && dup === 0 ? "무결성 정상 (결함 0건)" : `점검 필요 (깨진 링크 ${dangling}건 · 중복 ${dup}건)`;
+
       setPanelStatPillMeta(
         "ontology", 0,
         `${totRes.toLocaleString("ko-KR")}개`,
-        `도메인: governance · ${ot}개 대상 유형`,
-        `항목|온톨로지 인스턴스;현재 값|${totRes.toLocaleString("ko-KR")}개;대상 유형|${ot}종;Azure 리소스|${azTot.toLocaleString("ko-KR")}건`,
-        "PostgreSQL ontology_resource 테이블에서 실측된 전체 온톨로지 인스턴스 수입니다."
+        `운영 온톨로지 · 표준 유형 ${ot}종 스냅샷`,
+        `전체 인스턴스|${totRes.toLocaleString("ko-KR")}개;Azure 클라우드 리소스|${azTot.toLocaleString("ko-KR")}건;표준 대상 유형|${ot}종;상위 객체 유형|${byTypePreview};연결 인스턴스|${conn.toLocaleString("ko-KR")}건 (${pct}%)`,
+        `활성 운영 온톨로지에 총 ${totRes.toLocaleString("ko-KR")}개 인스턴스(Azure 리소스 ${azTot.toLocaleString("ko-KR")}건 포함)가 ${ot}개 표준 유형으로 정규화되어 있습니다.`,
+        null,
+        { href: "/governance/architecture", hrefLabel: "시스템 구성도에서 보기", badge: `${ot}종 유형`, tone: "live" }
       );
       setPanelStatPillMeta(
         "ontology", 1,
         `${totLnk.toLocaleString("ko-KR")}개`,
-        `도메인: governance · ${lt}개 관계 유형 · 깨진 링크 ${dangling}건`,
-        `항목|검증된 관계 링크;현재 값|${totLnk.toLocaleString("ko-KR")}개;깨진 링크|${dangling}건;중복 링크|${dup}건`,
-        `PostgreSQL ontology_link 무결성 검증 결과(깨진 링크 ${dangling}건 · 중복 ${dup}건)입니다.`
+        `운영 온톨로지 · 관계 유형 ${lt}종 무결성 검증`,
+        `검증된 관계 링크|${totLnk.toLocaleString("ko-KR")}개;관계 유형|${lt}종;깨진 링크|${dangling}건;중복 링크|${dup}건;무결성 판정|${integStatusTxt}`,
+        `총 ${totLnk.toLocaleString("ko-KR")}개의 방향성 관계 링크(${lt}종 유형)가 상시 무결성 검증 중이며, 현재 상태는 ${integStatusTxt}입니다.`,
+        null,
+        { href: "/governance/blast-radius", hrefLabel: "변경 영향 분석 열기", badge: dangling === 0 && dup === 0 ? "무결성 정상" : `점검 ${dangling + dup}건`, tone: dangling === 0 && dup === 0 ? "live" : "sre" }
       );
       setPanelStatPillMeta(
         "ontology", 2,
         `${pct}%`,
-        `도메인: governance · ${conn.toLocaleString("ko-KR")} / ${totRes.toLocaleString("ko-KR")} 연결`,
-        `항목|온톨로지 연결률;현재 값|${pct}%;연결 인스턴스|${conn.toLocaleString("ko-KR")}건;고립 인스턴스|${iso}건;Azure 연결|${azConn}/${azTot}`,
-        `전체 온톨로지 인스턴스 연결률 ${pct}% (Azure 클라우드 리소스 ${azConn}/${azTot}건 연결)입니다.`
+        `운영 온톨로지 · 연결률 ${conn.toLocaleString("ko-KR")} / ${totRes.toLocaleString("ko-KR")}`,
+        `전체 연결률|${pct}% (${conn.toLocaleString("ko-KR")}건 연결);고립 인스턴스|${iso.toLocaleString("ko-KR")}건;Azure 리소스 연결|${azConn.toLocaleString("ko-KR")} / ${azTot.toLocaleString("ko-KR")}건 (${azConnPct});상위 객체 유형|${byTypePreview}`,
+        `전체 온톨로지 인스턴스의 ${pct}%가 다른 엔티티와 검증된 링크로 연결되어 있으며, Azure 클라우드 리소스는 ${azConn.toLocaleString("ko-KR")}/${azTot.toLocaleString("ko-KR")}건(${azConnPct}) 연결 상태입니다.`,
+        null,
+        { href: "/governance/architecture", hrefLabel: "토폴로지 연결 상태 보기", badge: iso === 0 ? "고립 0건" : `고립 ${iso}건`, tone: iso === 0 ? "live" : "sre" }
       );
       setPanelStatPillMeta(
         "ontology", 3,
         "없음",
-        "도메인: governance · 의미 검증 전용",
-        "항목|권한 부여 여부;현재 값|없음;원칙|온톨로지 ≠ 권한",
-        "온톨로지는 의미와 관계만 검증하며 실행 권한을 부여하지 않습니다."
+        "운영 온톨로지 · 의미 검증 전용 원칙",
+        `실행 권한 부여|없음 (절대 금지);온톨로지 역할|의미·상태·관계 정합성 검증;변경 승인 경로|담당자 명시 승인 + 7대 안전장치;관리 대상 인스턴스|${totRes.toLocaleString("ko-KR")}개`,
+        "온톨로지는 리소스 의미와 의존 관계만 검증하며, 어떤 경우에도 리소스 변경이나 실행 권한을 직접 부여하지 않습니다.",
+        null,
+        { href: "/governance/scope", hrefLabel: "관리 대상 범위 확인", badge: "권한 없음", tone: "auto" }
       );
 
       const byType = Array.isArray(st.by_object_type) ? st.by_object_type : [];
       const semPane = document.querySelector('.panel-view[data-panel-id="ontology"] [data-graph-view-pane="semantic"] .semantic-bands');
       if (semPane && byType.length) {
-        const infraTypes = byType.filter((t) => ["Resource", "ResourceType", "ResourceClass", "Property"].includes(t.object_type));
-        const govTypes = byType.filter((t) => ["FrameworkControl", "Rule", "PolicyArtifact", "Framework", "ControlObjective", "RuleObjectiveBinding"].includes(t.object_type));
-        const obsTypes = byType.filter((t) => ["BenchmarkValidation", "DiagnosticMechanism", "SignalType"].includes(t.object_type));
-        const autoTypes = byType.filter((t) => ["ActionType", "ReviewCase", "ReviewCheck"].includes(t.object_type));
+        const infraKeys = new Set(["Resource", "ResourceType", "ResourceClass", "Property", "Change"]);
+        const govKeys = new Set(["FrameworkControl", "Rule", "PolicyArtifact", "Framework", "ControlObjective", "RuleObjectiveBinding"]);
+        const obsKeys = new Set(["BenchmarkValidation", "DiagnosticMechanism", "SignalType", "CostObservation", "CausalHypothesis"]);
+        const autoKeys = new Set(["ActionType", "ReviewCase", "ReviewCheck"]);
+        const infraTypes = byType.filter((t) => infraKeys.has(t.object_type));
+        const govTypes = byType.filter((t) => govKeys.has(t.object_type));
+        const obsTypes = byType.filter((t) => obsKeys.has(t.object_type));
+        const knownKeys = new Set([...infraKeys, ...govKeys, ...obsKeys, ...autoKeys]);
+        const autoTypes = byType.filter((t) => autoKeys.has(t.object_type) || !knownKeys.has(t.object_type));
+        const sumCnt = (arr) => arr.reduce((acc, t) => acc + Number(t.count || 0), 0);
+        const graphEdgeCnt = Array.isArray(liveOntologyGraphData?.edges) ? liveOntologyGraphData.edges.length : lt;
         semPane.setAttribute("data-states-loaded", "1");
         clearEl(semPane);
         const addBand = (title, meta, arr, tone, extraPills) => {
@@ -317,28 +359,27 @@
           band.appendChild(pills);
           semPane.appendChild(band);
         };
-        addBand("1. 인프라 · 런타임 리소스 계층", `${infraTypes.length}개 타입`, infraTypes, "live");
-        addBand("2. 거버넌스 · 규칙 · 프레임워크 계층", `${govTypes.length}개 타입`, govTypes, "neutral");
-        addBand("3. 진단 · 벤치마크 검증 · 신호 계층", `${obsTypes.length}개 타입`, obsTypes, "sre");
+        addBand("1. 인프라 · 변경 리소스 계층", `${infraTypes.length}종 · ${sumCnt(infraTypes).toLocaleString("ko-KR")}건`, infraTypes, "live");
+        addBand("2. 거버넌스 · 규칙 · 프레임워크 계층", `${govTypes.length}종 · ${sumCnt(govTypes).toLocaleString("ko-KR")}건`, govTypes, "neutral");
+        addBand("3. 관측 · 진단 · 분석 계층", `${obsTypes.length}종 · ${sumCnt(obsTypes).toLocaleString("ko-KR")}건`, obsTypes, "sre");
         addBand("4. 자동화 조치 · 검토 · 무결성 요약", `연결률 ${pct}% · 깨진 링크 ${dangling}건`, autoTypes, "human", [
-          [`허용 관계 유형 (${lt})`, "live"],
-          [`실측 연결 (${totLnk.toLocaleString("ko-KR")})`, "live"]
+          [`허용 관계 (${graphEdgeCnt}건)`, "live"],
+          [`검증된 연결 (${totLnk.toLocaleString("ko-KR")}건)`, "live"]
         ]);
-        // Sync top 4 quick-band summary chips with LIVE counts (remove stale Sample counts)
         const semContainer = semPane.closest('[data-graph-view-pane="semantic"]');
-        const quickBands = semContainer ? Array.from(semContainer.querySelectorAll(".semantic-layer-strip button, .semantic-quick-bands button, .layer-flow-strip > *")) : [];
+        const quickBands = semContainer ? Array.from(semContainer.querySelectorAll(".semantic-flow-strip > .semantic-flow-step, .semantic-layer-strip button, .semantic-quick-bands button, .layer-flow-strip > *")) : [];
         const liveQuickLabels = [
-          ["1. 인프라 · 런타임 리소스", `${infraTypes.length}개 타입 →`],
-          ["2. 거버넌스 · 규칙 · 정책", `${govTypes.length}개 타입 →`],
-          ["3. 진단 · 관측 · 신호", `${obsTypes.length}개 타입 →`],
-          ["4. 자동화 조치 · 감사", `${autoTypes.length}개 타입 · ${lt}관계`]
+          ["1. 인프라 · 변경 리소스", `${infraTypes.length}종 · ${sumCnt(infraTypes).toLocaleString("ko-KR")}건`],
+          ["2. 거버넌스 · 규칙 · 정책", `${govTypes.length}종 · ${sumCnt(govTypes).toLocaleString("ko-KR")}건`],
+          ["3. 관측 · 진단 · 분석", `${obsTypes.length}종 · ${sumCnt(obsTypes).toLocaleString("ko-KR")}건`],
+          ["4. 자동화 조치 · 검토", `${autoTypes.length}종 · 허용 관계 ${graphEdgeCnt}건`]
         ];
         quickBands.slice(0, 4).forEach((el, idx) => {
           const [t0, t1] = liveQuickLabels[idx];
-          const strong = el.querySelector("strong, .layer-title");
-          const sub = el.querySelector("span:last-child, .layer-meta");
-          if (strong && sub && strong !== sub) {
-            strong.textContent = t0;
+          const first = el.querySelector("strong, .layer-title, span:first-child");
+          const sub = el.querySelector(".layer-meta, span:last-child");
+          if (first && sub && first !== sub) {
+            first.textContent = t0;
             sub.textContent = t1;
           }
         });
@@ -356,7 +397,7 @@
       liveLineagePayload = d;
       const meta = document.getElementById("linSourceModeMeta");
       if (meta && typeof d.observation_count === "number") {
-        meta.textContent = `PG 실DB · 관측 ${Number(d.observation_count).toLocaleString("ko-KR")}건 · 스냅샷 ${Number(d.snapshot_count || 0)}건`;
+        meta.textContent = `실제 운영 기준 · 관측 ${Number(d.observation_count).toLocaleString("ko-KR")}건 · 스냅샷 ${Number(d.snapshot_count || 0)}건`;
       }
       renderLineageInspectorTab();
       const activeOntoTab = document.querySelector('.panel-view[data-panel-id="ontology"]')?.getAttribute("data-active-graph-view") || "instance";
@@ -387,7 +428,7 @@
               "data-drawer-meta": `${actorKo} · ${timePart}`,
               "data-drawer-facts": `대상 리소스|${shortSubj};리소스 유형|${typeKo};변동 유형|${mutKo};관측 시각|${timePart}`,
               "data-drawer-body": `${actorKo}가 ${typeKo} '${shortSubj}'의 '${mutKo}' 변동을 관측 저널에 기록했습니다.`,
-              "data-drawer-tech": `원본 대상 경로|${o.subject_ref || "—"};원본 리소스 유형|${o.subject_type || "—"};원본 변동 키|${o.mutation_kind || "—"};관측 워터마크|#${o.watermark ?? "—"};원본 수집기|${o.source_identity || "—"}`
+              "data-drawer-tech": `원본 대상 경로|${o.subject_ref || "-"};원본 리소스 유형|${o.subject_type || "-"};원본 변동 키|${o.mutation_kind || "-"};관측 워터마크|#${o.watermark ?? "-"};원본 수집기|${o.source_identity || "-"}`
             }, `${truncateAsciiEllipsis(shortSubj, 18)} (${mutKo})`);
             tlEvents.appendChild(chip);
           });
@@ -843,7 +884,7 @@
 
       const stableCards = getLineageStableCardSet();
       const cardSet = new Set(stableCards);
-      // Never conjure an inactive/culled node into cardSet on hover — clear stale hover if outside active cards.
+      // Never conjure an inactive/culled node into cardSet on hover - clear stale hover if outside active cards.
       if (linGraphState.hoveredIdx >= 0 && !cardSet.has(linGraphState.hoveredIdx)) {
         linGraphState.hoveredIdx = -1;
       }
@@ -1035,7 +1076,7 @@
         }
       }
 
-      // 3. Unified Ontology Card+Icon Layer (L1, L2 & L3 all share identical world-anchored ontology card design — zero edge clamping on drag!)
+      // 3. Unified Ontology Card+Icon Layer (L1, L2 & L3 all share identical world-anchored ontology card design - zero edge clamping on drag!)
       const lctx = labelCanvas.getContext("2d");
       if (lctx) {
         lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1346,12 +1387,11 @@
       linGraphState.lastRenderMs = Math.max(0.1, performance.now() - t0);
       const badge = document.getElementById("linWebglStatsBadge");
       if (badge) {
-        const engineLbl = linGraphState.backend === "webgl2" ? "WebGL2" : "2D 폴백";
         const pct = Math.round(linGraphState.zoom * 100);
         setBadgeEl(
           badge,
           "live",
-          `${lodInfo.label} · ${pct}% · ${engineLbl} (${visibleNodeCount.toLocaleString("ko-KR")}/${nodes.length.toLocaleString("ko-KR")}노드 · ${linGraphState.lastRenderMs.toFixed(1)}ms)`,
+          `${lodInfo.label} · ${pct}% · 표시 ${visibleNodeCount.toLocaleString("ko-KR")} / ${nodes.length.toLocaleString("ko-KR")}개 노드`,
           true
         );
       }

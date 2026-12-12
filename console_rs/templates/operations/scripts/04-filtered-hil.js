@@ -31,12 +31,12 @@
       const pendingCnt = scoped.filter((it) => it.pending && !hilDecisions[it.id]).length;
       const urgentCnt = scoped.filter((it) => it.pending && !hilDecisions[it.id] && it.urgent).length;
       const doneCnt = scoped.filter((it) => !it.pending || Boolean(hilDecisions[it.id])).length;
-      const totalLabel = Math.max(scoped.length, typeof hilTotalCountFromDb === "number" ? hilTotalCountFromDb : 0);
+      const totalLabel = scoped.length;
       const labels = {
         all: `전체 (${totalLabel.toLocaleString()})`,
-        pending: `조치 가능 (${pendingCnt})`,
+        pending: `승인 대기 (${pendingCnt})`,
         urgent: `15분 내 만료 (${urgentCnt})`,
-        done: `처리 완료 (${doneCnt})`,
+        done: `만료 · 완료 (${doneCnt})`,
       };
       document.querySelectorAll("[data-hil-filter]").forEach((btn) => {
         const k = btn.getAttribute("data-hil-filter") || "all";
@@ -99,7 +99,7 @@
             "div",
             { className: "insp-card" },
             domEl("div", { className: "insp-title", text: "승인 경계 원칙" }),
-            domEl("p", { className: "insp-summary", text: "침묵은 자동 거절이며, 모든 고위험 변경(A3)은 7대 안전장치 검증과 명시적 인간 승인이 필요합니다." })
+            domEl("p", { className: "insp-summary", text: "미응답(침묵)은 자동 거부되며, 승인 필수 변경은 7대 안전장치 확인과 명시적 담당자 승인이 필요합니다." })
           )
         );
         return;
@@ -121,15 +121,15 @@
         const statusText = dec ? (dec.kind === "approve" ? "승인 기록됨" : "거절 기록됨") : it.status;
         const badgeTone = safeTone(dec ? (dec.kind === "approve" ? "live" : "sec") : it.tone);
         const ttlLabel = typeof it.ttlMin === "number"
-          ? (it.ttlMin <= 1 ? "1분 이내 만료" : (it.ttlMin < 60 ? `약 ${it.ttlMin}분 후 만료` : `약 ${Math.floor(it.ttlMin / 60)}시간 ${it.ttlMin % 60}분 후 만료`))
-          : "만료 미측정";
+          ? (it.ttlMin <= 1 ? "1분 이내 만료" : (it.ttlMin < 60 ? `약 ${it.ttlMin}분 남음` : `약 ${Math.floor(it.ttlMin / 60)}시간 ${it.ttlMin % 60}분 남음`))
+          : "유효 기한 미확인";
         const ttlNode = !dec && it.pending
           ? domEl("span", {
               className: `cs-inbox-time ops-ttl-txt${it.urgent ? " is-urgent" : ""}`,
-              attrs: typeof it.ttlMin === "number" ? { "data-live-reltime": new Date(Date.now() + it.ttlMin * 60000).toISOString(), title: opsFormatTime(new Date(Date.now() + it.ttlMin * 60000).toISOString()) } : undefined,
+              attrs: it.expiresAt ? { "data-live-reltime": it.expiresAt, title: formatEventClockWithDate(it.expiresAt) } : undefined,
               text: ttlLabel,
             })
-          : domEl("span", { className: "cs-inbox-time", text: opsFormatTime(it.time) });
+          : domEl("span", { className: "cs-inbox-time", attrs: it.expiresAt ? { title: `만료 시각: ${formatEventClockWithDate(it.expiresAt)}` } : undefined, text: it.expired ? "기한 만료" : (it.humanTime || opsFormatTime(it.time)) });
         const primaryTitle = it.listTitle || it.action || it.humanTitle || it.title;
         const subLine = it.listSub || it.humanSubtitle || `${it.targetHuman || it.sub}`;
         const riskMeta = it.riskShort || it.risk;
@@ -170,16 +170,7 @@
               ttlNode
             ),
             domEl("div", { className: "wb-item-sub", text: subLine }),
-            domEl("div", { className: "wb-item-meta" }, mkStatusInline(badgeTone, statusText, true), sgBadge, domEl("span", { className: "ops-muted", text: riskMeta }),
-              !dec && it.pending ? domEl("span", {
-                className: "cs-mini-tag",
-                attrs: { role: "button", tabindex: "0", "aria-label": `${it.id} 체크리스트 추가` },
-                text: "+ 체크",
-                on: {
-                  click: (ev) => { ev.stopPropagation(); opsAddChecklist(`[승인 ${it.id}] ${primaryTitle}`, { panel: "hil-queue", entityId: it.id }, ev.currentTarget); },
-                  keydown: (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); ev.stopPropagation(); opsAddChecklist(`[승인 ${it.id}] ${primaryTitle}`, { panel: "hil-queue", entityId: it.id }, ev.currentTarget); } },
-                },
-              }) : null)
+            domEl("div", { className: "wb-item-meta" }, mkStatusInline(badgeTone, statusText, true), sgBadge, domEl("span", { className: "ops-muted", text: riskMeta }))
           )
         );
       });
@@ -233,7 +224,7 @@
         "중지 조건": "이상 지표가 기준을 벗어나면 실행을 즉시 중단하는 안전 한계입니다.",
         "롤백 검증": "변경 후 문제가 생기면 이전 정상 상태로 되돌릴 절차가 검증되었는지 확인합니다.",
         "영향 반경": "변경이 영향을 미치는 최대 리소스 범위를 제한합니다.",
-        "사전 모의 검증": "실제 변경 전 모의 실행(Dry-Run)으로 부작용 여부를 사전 확인합니다.",
+        "사전 모의 검증": "실제 변경 전 사전 검증(Dry-Run)으로 부작용 여부를 사전 확인합니다.",
         "대상 잠금": "동일 리소스에 중복 변경이 동시에 겹치지 않도록 논리 잠금을 설정합니다.",
         "중복 실행 방지": "고유 멱등키로 같은 작업이 두 번 적용되는 사고를 막습니다.",
         "2단계 감사": "승인자와 실행 기록을 변조 불가 운영 이력에 분리 기록합니다.",
@@ -418,14 +409,14 @@
               domEl("img", { className: "ops-ico", src: safeIcon(cur.icon, "/azure-icons/monitor.svg"), alt: "" }),
               domEl("span", { text: hilHeading })
             ),
-            domEl("p", { className: "cs-wb-meta" }, `${ruleTextClean} · ${hSub(cur.sub)} · `, domEl("span", { className: "ops-mono insp-kv-wrap", attrs: { "data-ut-tip": String(cur.id || hilShortId) }, text: hilShortId }))
+            domEl("p", { className: "cs-wb-meta" }, `${ruleTextClean} · ${hSub(cur.sub)} · `, domEl("span", { className: "insp-kv-wrap", attrs: { "data-ut-tip": String(cur.id || hilShortId) }, text: hilShortId }))
           ),
           domEl(
             "div",
             { className: "cs-wb-actions" },
             domEl("span", { className: `cs-badge tone-${safeTone(stTone)}` }, domEl("span", { className: "cs-dot" }), stLabel),
             !isClosed ? domEl("a", { className: "cs-btn cs-btn-sm cs-btn-accent", href: "#hilDecisionSection", attrs: { "data-no-float-open": "true", "data-action-surface": "none" }, text: "결정으로 이동 ↓" }) : null,
-            domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "hilOpenInspectorBtn", attrs: { "data-action-surface": "sidebar" }, text: "AI 요약 · 기술 상세" })
+            domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "hilOpenInspectorBtn", attrs: { "data-action-surface": "sidebar" }, text: "AI 요약 · 상세 보기" })
           )
         ),
         domEl(
@@ -434,7 +425,7 @@
           domEl(
             "div",
             { className: "cs-wb-links" },
-            domEl("a", { className: "cs-wb-link", href: hilOntoUrl, attrs: { "data-action-surface": "navigate" }, text: "온톨로지 영향" }),
+            domEl("a", { className: "cs-wb-link", href: hilOntoUrl, attrs: { "data-action-surface": "navigate" }, text: "연결 리소스 영향" }),
             domEl("a", { className: "cs-wb-link", href: hilTraceUrl, attrs: { "data-action-surface": "navigate" }, text: "실행 추적" }),
             domEl("a", { className: "cs-wb-link", href: hilAuditUrl, attrs: { "data-action-surface": "navigate" }, text: "운영 이력" })
           ),
@@ -457,37 +448,51 @@
             "span",
             { className: "cs-bluf-kicker" },
             domEl("span", { className: "cs-dot", style: `background:var(--sig-${safeTone(stTone)})` }),
-            isClosed ? "결정 완료 · 변경 불가 운영 이력 기록됨" : "결정 필요 · 담당자 명시적 승인 요청"
+            cur.expired
+              ? "기한 만료 · 자동 거부 (실행 차단됨)"
+              : (isClosed ? "결정 완료 · 변경 불가 운영 이력 기록됨" : "결정 필요 · 담당자 명시적 승인 요청")
           ),
-          domEl("p", { className: "cs-bluf-text", text: decisionBlufText })
+          domEl("p", {
+            className: "cs-bluf-text",
+            text: cur.expired
+              ? `'${actLabelClean}' 승인 요청의 유효 기한이 지나 자동 거부(실행 차단)되었습니다. 조치가 여전히 필요하면 새 승인 요청을 생성해야 합니다.`
+              : decisionBlufText,
+          })
         ),
         domEl(
           "div",
           { className: "cs-bluf-aside" },
           domEl("span", { className: "cs-bluf-meta-strong", text: !isClosed ? (typeof cur.ttlMin === "number" ? `만료 ${cur.ttlMin}분 전` : "승인 대기 중") : stLabel }),
-          domEl("span", { className: "cs-bluf-deadline", text: !isClosed ? "미응답 시 자동 거부" : `기록 시각 · ${cur.humanTime || cur.time}` })
+          domEl("span", {
+            className: "cs-bluf-deadline",
+            text: cur.expired
+              ? `만료 시각 · ${cur.expiresAt ? formatEventClockWithDate(cur.expiresAt) : (cur.humanTime || cur.time)}`
+              : (!isClosed ? "미응답 시 자동 거부" : `기록 시각 · ${cur.localDecision?.recorded_at ? formatEventClockWithDate(cur.localDecision.recorded_at) : (cur.humanTime || cur.time)}`),
+          })
         )
       );
 
       const hilMainSections = [];
       if (isClosed) {
+        const closedSummaryText = dec
+          ? `결정 기록 완료 (${dec.kind === "approve" ? "승인" : "거절"}): "${dec.reason}"`
+          : (cur.localDecision && cur.localDecision.reason
+            ? `결정 기록 완료 (${cur.localDecision.decision === "approve" ? "승인" : "거절"} · ${cur.localDecision.actor || "운영자"}): "${cur.localDecision.reason}"`
+            : (cur.expired
+              ? `유효 기한(${cur.expiresAt ? formatEventClockWithDate(cur.expiresAt) : "만료"})이 지나 침묵=자동 거부 원칙에 따라 실행이 차단되었습니다. 동일 조치가 필요하면 새 승인 요청으로 다시 검토해야 합니다.`
+              : "이미 처리 완료되어 변경 불가 운영 이력에 기록된 항목입니다. 추가 변경이나 재요청은 신규 승인 절차로 진행합니다."));
         hilMainSections.push(
           domEl(
             "section",
-            { className: "cs-decision-panel", id: "hilDecisionSection", attrs: { "aria-label": "확정된 결정 영수증" } },
+            { className: "cs-decision-panel", id: "hilDecisionSection", attrs: { "aria-label": cur.expired ? "만료 및 차단 안내" : "확정된 결정 영수증" } },
             domEl(
               "div",
               { className: "cs-brief-head" },
-              domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "01" }), domEl("h4", { className: "cs-brief-title", text: "확정된 결정 영수증" })),
+              domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "01" }), domEl("h4", { className: "cs-brief-title", text: cur.expired ? "기한 만료 · 자동 거부 기록" : "확정된 결정 영수증" })),
               domEl("span", { className: "cs-brief-tag", text: stLabel })
             ),
-            domEl("p", {
-              className: "cs-recommendation-line",
-              text: dec
-                ? `결정 기록 완료 (${dec.kind === "approve" ? "승인" : "거절"}): "${dec.reason}"`
-                : "이미 처리 완료되어 변경 불가 운영 이력에 봉인된 항목입니다. 추가 변경이나 재요청은 신규 승인 절차로 진행합니다.",
-            }),
-            domEl("div", { className: "cs-wb-links" }, domEl("a", { className: "cs-wb-link", href: hilAuditUrl, attrs: { "data-action-surface": "navigate" }, text: "운영 이력에서 봉인 기록 확인" }))
+            domEl("p", { className: "cs-recommendation-line", text: closedSummaryText }),
+            domEl("div", { className: "cs-wb-links" }, domEl("a", { className: "cs-wb-link", href: hilAuditUrl, attrs: { "data-action-surface": "navigate" }, text: "운영 이력에서 확인" }))
           ),
           domEl(
             "details",
@@ -550,7 +555,7 @@
         domEl(
           "details",
           { className: "cs-disclosure", id: "hilPayloadDisclosure" },
-          domEl("summary", { text: "기술 상세 · 승인 요청 페이로드 원문 (조회 전용)" }),
+          domEl("summary", { text: "요청 상세 메타 정보" }),
           domEl("div", { className: "cs-disclosure-body", id: "hilPayloadBody" })
         )
       );
@@ -585,12 +590,18 @@
       });
 
       const hilPayloadHost = document.getElementById("hilPayloadBody") || centerEl.querySelector(".wb-center-body") || centerEl;
-      hilPayloadHost.appendChild(createOpsCodeBlock(JSON.stringify({
-        approval_id: cur.id, action_type: cur.rawAction || cur.action,
-        target_resource_ref: cur.rawTarget || cur.targetHuman,
-        rollback_ref: cur.rawRollbackRef || undefined,
-        mode: cur.mode,
-      }, null, 2), "json", "승인 요청 페이로드 (조회 전용)", { maxHeight: "280px" }));
+      hilPayloadHost.replaceChildren(
+        domEl(
+          "dl",
+          { className: "cs-fact-grid", style: "margin-top:8px" },
+          domEl("div", { className: "cs-fact-row" }, domEl("dt", { text: "요청 번호" }), domEl("dd", { className: "ops-mono insp-kv-wrap", text: String(cur.id || "-") })),
+          domEl("div", { className: "cs-fact-row" }, domEl("dt", { text: "제안 조치" }), domEl("dd", { text: actLabelClean })),
+          domEl("div", { className: "cs-fact-row" }, domEl("dt", { text: "대상 리소스" }), domEl("dd", { className: "ops-mono insp-kv-wrap", text: String(cur.rawTarget || cur.targetHuman || "-") })),
+          domEl("div", { className: "cs-fact-row" }, domEl("dt", { text: "유효 기한" }), domEl("dd", { text: cur.expiresAt ? formatEventClockWithDate(cur.expiresAt) : "미지정" })),
+          domEl("div", { className: "cs-fact-row" }, domEl("dt", { text: "롤백 기준" }), domEl("dd", { className: cur.rawRollbackRef ? "ops-mono insp-kv-wrap" : "", text: rollbackTextClean })),
+          domEl("div", { className: "cs-fact-row" }, domEl("dt", { text: "실행 모드" }), domEl("dd", { text: hCleanParens(cur.mode) }))
+        )
+      );
       const reasonInp = document.getElementById("hilReasonInput");
       const countTxt = document.getElementById("hilReasonCount");
       const hintTxt = document.getElementById("hilReasonHint");
@@ -680,16 +691,9 @@
       rejectBtn?.addEventListener("click", () => recordDecision("reject"));
 
       const hilTechRows = [
-        ["승인 요청 ID", cur.id],
-        cur.auditSeq ? ["연계 운영 이력 시퀀스", `#${cur.auditSeq}`] : null,
-        cur.rawAction ? ["원본 조치 키", cur.rawAction] : null,
-        cur.rawRuleId ? ["원본 규칙 ID", cur.rawRuleId] : null,
-        cur.rawTarget ? ["원본 대상 리소스", cur.rawTarget] : null,
-        cur.rawRollbackRef ? ["롤백 기준 해시", cur.rawRollbackRef] : null,
-        cur.rawSub ? ["원본 구독 ID", cur.rawSub] : null,
-        cur.linkedInc ? ["상관 ID", cur.linkedInc] : null,
-        cur.rawIdempotencyKey ? ["멱등키", cur.rawIdempotencyKey] : null,
-      ].filter(Boolean);
+        cur.auditSeq ? ["이력 번호", `#${cur.auditSeq}`] : (cur.rawCorrelationId ? ["상관 ID", cur.rawCorrelationId] : null),
+        cur.rawRuleId ? ["규칙 ID", cur.rawRuleId] : null,
+      ].filter(Boolean).slice(0, 2);
 
       const hilActionChildren = [
         domEl("div", { className: "insp-title", text: "AI 지원 · 연결 항목" }),
@@ -789,8 +793,8 @@
       const hilCopyChipsRow = domEl(
         "div",
         { className: "ops-hil-copy-chips", attrs: { "aria-label": "요청 및 대상 식별자 복사" } },
-        cur.id ? mkHilCopyChip(`요청 ID: ${String(cur.id).slice(0, 22)}`, String(cur.id), "요청 ID") : null,
-        hilTargetCopyVal ? mkHilCopyChip(`대상 ID: ${hilTargetCopyVal.slice(0, 26)}`, hilTargetCopyVal, "대상 ID") : null
+        cur.id ? mkHilCopyChip("요청 번호 복사", String(cur.id), "요청 번호") : null,
+        hilTargetCopyVal ? mkHilCopyChip("대상 리소스 복사", hilTargetCopyVal, "대상 리소스") : null
       );
 
       replaceInspectorBody(
@@ -1173,7 +1177,7 @@
           mkEmptyBox(
             "선택된 코드 보안 항목 없음",
             !CS_ISSUES.length && isLiveDataMode()
-              ? "PostgreSQL 실측 스캔 이력이 없거나 수집 대기 중입니다. 미스캔 저장소는 안전(0건)으로 가정하지 않습니다."
+              ? "수집된 스캔 이력이 없거나 수집 대기 중입니다 (미측정)."
               : "심각도·언어 필터 또는 검색어를 초기화해 다른 항목을 확인하세요."
           )
         );
@@ -1320,7 +1324,7 @@
               "div",
               { className: "cs-sla-head" },
               domEl("span", { text: `권장 조치 SLA 창 (${cur.dueDays}일)` }),
-              domEl("span", { className: "ops-mono", text: `최근 관측 ${cur.time}` })
+              domEl("span", { className: "ops-muted", text: `최근 관측 ${cur.time}` })
             ),
             domEl(
               "div",
@@ -1498,20 +1502,16 @@
         )
       );
 
-      // 6. Collapsible Technical Details (preserves raw full path for audit provenance)
+      // 6. Collapsible Technical Details (only 1-2 essential operational IDs)
+      const primaryRefId = (Array.isArray(cur.advisoryIds) && cur.advisoryIds.length)
+        ? cur.advisoryIds.join(", ")
+        : (cur.ruleId || cur.weaknessClass || cur.id);
       const techRows = [
-        ["이슈 식별자", cur.id],
-        ...(rawOriginalTitle && rawOriginalTitle !== cleanTitle ? [["원본 스캐너 제목", rawOriginalTitle]] : []),
-        ["권고 / CVE ID", Array.isArray(cur.advisoryIds) && cur.advisoryIds.length ? cur.advisoryIds.join(", ") : "-"],
-        ["CWE 분류", Array.isArray(cur.cweIds) && cur.cweIds.length ? cur.cweIds.join(", ") : "-"],
-        ["규칙 ID", cur.ruleId || cur.weaknessClass || "-"],
-        ["상대 파일 위치", cleanLocLabel],
-        ...(rawLocLabel && rawLocLabel !== cleanLocLabel ? [["원본 스캔 경로", rawLocLabel]] : []),
-        ["스캔 커밋 SHA", cur.commitSha || "-"],
-        ["정규화 우선순위 / 원시 우선순위", cur.rawPriority && cur.rawPriority !== cur.prio ? `${cur.prio} (원시 스캐너: ${cur.rawPriority})` : cur.prio],
-        ["심각도 판정 근거", cur.severityRationale || "-"],
-        ["관측 시각", opsFormatTime(cur.time)],
-      ];
+        primaryRefId ? ["CVE / 규칙 ID", primaryRefId] : null,
+        cur.commitSha
+          ? ["스캔 커밋 SHA", cur.commitSha]
+          : (rawLocLabel && rawLocLabel !== cleanLocLabel ? ["원본 파일 경로", rawLocLabel] : null),
+      ].filter(Boolean).slice(0, 2);
 
       const entCards = typeof window.fdaiBuildCsEnterpriseInspectorCards === "function"
         ? window.fdaiBuildCsEnterpriseInspectorCards(cur)
@@ -1805,7 +1805,7 @@
         id: "CVE-2026-1842", tier: "confirmed", tierLabel: "확인됨 · KEV", tone: "sec",
         title: "orders-api SQL 바인딩 누락 (실제 악용 확인)", resource: "prod-aks-02 / orders-api",
         icon: "/azure-icons/kubernetes-services.svg", exposure: "exposed", expLabel: "외부 노출",
-        conf: "proven", confLabel: "입증됨 (proven)", time: "19:20:00", agents: ["Heimdall", "Forseti"],
+        conf: "proven", confLabel: "실행 입증", time: "19:20:00", agents: ["Heimdall", "Forseti"],
         hops: ["Internet (WAF)", "prod-gw-kr", "orders-api (AKS-02)", "pg-orders-kr (주문 DB)"],
         evidence: "CodeQL 데이터흐름 입증 + CISA KEV 목록 일치 + 운영 파드 리비전 a94f12c 배포 확인.",
         limitation: "WAF OWASP 규칙이 1차 차단 중이나 인코딩 우회 가능성이 남아 코드 패치 PR이 필수입니다.",
@@ -1815,7 +1815,7 @@
         id: "CVE-2026-1104", tier: "confirmed", tierLabel: "확인됨 · CVE", tone: "sec",
         title: "payments-gateway JWT 검증 라이브러리(jose 4.1.0)", resource: "prod-aks-02 / payments-gateway",
         icon: "/azure-icons/container-apps.svg", exposure: "exposed", expLabel: "외부 노출",
-        conf: "verified", confLabel: "검증됨 (verified)", time: "18:45:00", agents: ["Heimdall"],
+        conf: "verified", confLabel: "규칙 검증", time: "18:45:00", agents: ["Heimdall"],
         hops: ["Internet (TLS 1.3)", "payments-gateway", "인증 토큰 검증 모듈"],
         evidence: "SBOM 패키지 매니페스트 및 컨테이너 이미지 다이제스트에서 취약 버전 4.1.0 확인.",
         limitation: "현재 환경에서는 RS256 고정 검증을 사용 중이나 5.9.6 업그레이드 PR이 권장됩니다.",
@@ -1825,7 +1825,7 @@
         id: "CVE-2025-9402", tier: "confirmed", tierLabel: "확인됨 · OS", tone: "sec",
         title: "OpenSSL 베이스 이미지 패치 지연 (billing-worker)", resource: "acr-prod / billing-worker:2.4",
         icon: "/azure-icons/container-registry.svg", exposure: "internal", expLabel: "내부망",
-        conf: "verified", confLabel: "검증됨 (verified)", time: "18:10:00", agents: ["Heimdall"],
+        conf: "verified", confLabel: "규칙 검증", time: "18:10:00", agents: ["Heimdall"],
         hops: ["vnet-prod-kr (내부망)", "billing-worker 컨테이너"],
         evidence: "Trivy 이미지 스캔 결과 Debian 베이스 libssl 구버전 확인.",
         limitation: "외부 공용 접점이 없어 우선순위 P2로 분류되었으며 차기 정기 빌드에 포함 예정입니다.",
@@ -1835,7 +1835,7 @@
         id: "LATENT-01", tier: "latent", tierLabel: "노출 · 연계 경로", tone: "sre",
         title: "외부 노출 WAF + 과권한 Managed ID + Key Vault 비밀 접근 결합", resource: "kv-prod-kr / id-orders-wl",
         icon: "/azure-icons/key-vault.svg", exposure: "exposed", expLabel: "외부 노출",
-        conf: "corroborated", confLabel: "교차확인 (corroborated)", time: "19:12:00", agents: ["Forseti", "Muninn"],
+        conf: "corroborated", confLabel: "교차 확인", time: "19:12:00", agents: ["Forseti", "Muninn"],
         hops: ["Front Door WAF", "orders-api", "id-orders-wl (Contributor)", "kv-prod-kr (전체 비밀 읽기)"],
         evidence: "단독 CVE는 없으나 온톨로지 토폴로지 3-hop 경로와 RBAC 과권한이 결합되어 측면 이동 경로를 형성합니다.",
         limitation: "확인된 CVE가 아닌 구성·권한 연계 위험입니다. 최근 24시간 비정상 비밀 접근은 0건입니다.",
@@ -1845,7 +1845,7 @@
         id: "LATENT-02", tier: "latent", tierLabel: "노출 · 기준선 이탈", tone: "sre",
         title: "만료된 임시 방화벽 IP 예외 2건 잔존 (기준선 이탈)", resource: "sec-shared-hub / kv-prod-kr",
         icon: "/azure-icons/network-security-group.svg", exposure: "exposed", expLabel: "외부 노출",
-        conf: "corroborated", confLabel: "교차확인 (corroborated)", time: "19:08:00", agents: ["Forseti", "Var"],
+        conf: "corroborated", confLabel: "교차 확인", time: "19:08:00", agents: ["Forseti", "Var"],
         hops: ["외부 임시 IP (만료 45분 경과)", "kv-prod-kr 방화벽 예외", "운영 비밀 저장소"],
         evidence: "설정 기준선 v2026.11.24 대비 허용 IP 2건 초과 잔존. HIL-8839 회수 요청과 연계됨.",
         limitation: "최근 1시간 해당 IP 접근 트래픽 0건. 승인 후 즉시 회수 시 서비스 영향 없음.",
@@ -1855,7 +1855,7 @@
         id: "LATENT-03", tier: "latent", tierLabel: "노출 · 내부 권한", tone: "sre",
         title: "배치 워커 서비스 계정의 교차 구독 읽기 범위 과다", resource: "prod-data-platform / batch-sa",
         icon: "/azure-icons/managed-identity.svg", exposure: "internal", expLabel: "내부망",
-        conf: "corroborated", confLabel: "교차확인 (corroborated)", time: "18:30:00", agents: ["Forseti"],
+        conf: "corroborated", confLabel: "교차 확인", time: "18:30:00", agents: ["Forseti"],
         hops: ["aks-batch-pool", "batch-sa (구독 전체 Reader)", "prod-core-kr 스토리지 메타"],
         evidence: "실제 호출 로그는 단일 리소스 그룹만 사용하나 권한은 구독 전체로 부여되어 있습니다.",
         limitation: "내부망 격리 워크로드이므로 즉각 악용 위험은 낮으나 최소 권한 축소가 권장됩니다.",

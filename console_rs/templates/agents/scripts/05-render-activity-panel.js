@@ -34,6 +34,9 @@
     function classifyTrajectoryKind(tr) {
       const idLow = String((tr && tr.id) || "").toLowerCase();
       const topics = (tr && Array.isArray(tr.steps) ? tr.steps : []).map((s) => String(s.topic || "").toLowerCase());
+      if (idLow.startsWith("observation-campaign:")) {
+        return { key: "inventory", label: "정기 점검" };
+      }
       if (
         idLow.startsWith("analyzer-t0:")
         || idLow.startsWith("ontology-findings:")
@@ -49,10 +52,9 @@
         || idLow.startsWith("azure-arg-")
         || idLow.startsWith("azure-arm-")
         || idLow.startsWith("inventory-observer:")
-        || idLow.startsWith("observation-campaign:")
         || topics.some((t) => t.includes("inventory") || t.includes("resource_graph") || t.includes("observation_campaign") || t.includes("metrics") || t.includes("log_analytics"))
       ) {
-        return { key: "inventory", label: "인벤토리 관측" };
+        return { key: "inventory", label: "자산 수집" };
       }
       if (idLow.startsWith("console-settings:") || topics.some((t) => t.startsWith("settings."))) {
         return { key: "other", label: "설정 감사" };
@@ -257,7 +259,7 @@
       const guideDescEl = document.getElementById("actGuideDesc");
       if (guideDescEl) {
         if (!measured) {
-          guideDescEl.textContent = "실측 활동 원장 연결을 확인하는 중입니다. 수집 전에는 예제 값이나 0으로 대체하지 않습니다.";
+          guideDescEl.textContent = "실측 운영 이력 연결을 확인하는 중입니다. 수집 전에는 예시 값이나 0으로 대체하지 않습니다.";
         } else if (!liveMode) {
           guideDescEl.textContent = `현재 Sample 표본 시나리오 ${basePool.length}건을 표시 중입니다. 상단 칩으로 확인이 필요한 작업만 빠르게 추려 볼 수 있습니다.`;
         } else {
@@ -280,8 +282,10 @@
         ? (activeGroup.members.find((m) => m.id === actState.selectedCorr) || activeGroup.primary)
         : null;
       if (activeTraj) actState.selectedCorr = activeTraj.id;
+      const isActPanelVisible = activePanelId() === "agent-activity";
       ["actOpenStepDetailBtn", "actStepsExpandAllBtn", "actStepsCollapseAllBtn"].forEach((id) => {
-        setAgentButtonAvailable(id, Boolean(activeTraj && activeTraj.steps.length), "현재 필터에 해당하는 작업 단계가 없어 상세 정보를 열 수 없습니다.");
+        const allow = !isActPanelVisible || !measured || Boolean(activeTraj && activeTraj.steps.length);
+        setAgentButtonAvailable(id, allow, "현재 필터에 해당하는 작업 단계가 없어 상세 정보를 열 수 없습니다.");
       });
 
       // Update Source / Provenance Summary Bar
@@ -342,7 +346,7 @@
           const frag = document.createDocumentFragment();
           if (groupedTrajs.length === 0) {
             frag.appendChild(createEmptyStateEl({
-              title: !measured ? "활동 원장 미측정" : "일치하는 작업 흐름 없음",
+              title: !measured ? "운영 이력 미측정" : "일치하는 작업 흐름 없음",
               desc: !measured ? humanizeErrorReason(panelLastError["agent-activity"]) : "필터를 변경하거나 초기화해 보세요.",
               actionLabel: measured ? "필터 초기화" : "",
               onAction: measured ? () => document.getElementById("actFilterResetBtn")?.click() : null,
@@ -353,7 +357,7 @@
               const tr = grp.primary;
               const isSelectedGrp = Boolean(activeGroup && grp.key === activeGroup.key);
               const meta = computeTrajectoryMetrics(tr);
-              const durText = typeof tr.totalMs === "number" ? fmtAgentsDurMs(tr.totalMs) : (tr.durationLabel || "—");
+              const durText = typeof tr.totalMs === "number" ? fmtAgentsDurMs(tr.totalMs) : (tr.durationLabel || "-");
               const avatarStack = createEl("span", { className: "ag-tj-avatar-stack", attrs: { "aria-label": meta.agents.join(", ") } });
               meta.agents.slice(0, 4).forEach((agName) => {
                 avatarStack.appendChild(createEl("span", {
@@ -403,7 +407,7 @@
                     avatarStack,
                     createEl("span", { className: "ag-tj-kind-tag", text: kindInfo.label })
                   ),
-                  createEl("time", { attrs: timeAttrs, text: startedClock || (meta.modes[0] || "관찰 전용") })
+                  createEl("time", { attrs: timeAttrs, text: startedClock || "-" })
                 )
               );
               frag.appendChild(btn);
@@ -458,10 +462,11 @@
             copyCorrBtn.hidden = !activeTraj.id;
             copyCorrBtn.dataset.corrId = activeTraj.id || "";
           }
+          const traceCorrId = activeTraj.baseCorrelationId || activeTraj.id;
           if (traceDirectLink) {
-            traceDirectLink.hidden = !activeTraj.id;
-            if (activeTraj.id) {
-              traceDirectLink.href = `/evidence/trace?corr=${encodeURIComponent(activeTraj.id)}`;
+            traceDirectLink.hidden = !traceCorrId;
+            if (traceCorrId) {
+              traceDirectLink.href = Sel.buildUrl("trace", traceCorrId);
             }
           }
           if (titleEl) titleEl.textContent = cleanTitle;
@@ -522,6 +527,8 @@
             actState.selectedStepId = stepId;
             if (!(actState.openSteps instanceof Set)) actState.openSteps = new Set();
             actState.openSteps.add(stepId);
+            const targetIdx = activeTraj.steps.findIndex((st) => st.id === stepId);
+            if (targetIdx >= 12) actState.expandAllSteps = true;
             Sel.syncIfActive("agent-activity", `${activeTraj.id}::${stepId}`);
             renderActivityPanel();
             window.requestAnimationFrame(() => {
@@ -577,7 +584,7 @@
               : [
                   ["경과 시간", formatDurationKo(activeTraj.totalMs || 0), "첫 기록부터 최근 기록까지"],
                   ["기록 단계", `${activeTraj.steps.length}단계`, `참여 에이전트 ${meta.agents.length}명`],
-                  ["에이전트 전환", `${meta.handoffs}회`, "연속 단계 간 핸드오프"],
+                  ["에이전트 전환", `${meta.handoffs}회`, "에이전트 간 작업 전달"],
                   ["검토 필요", `${meta.flagged}건`, meta.highRisk > 0 ? `높음 위험 ${meta.highRisk}건 · 승인 대기` : "승인 대기 · 유보 · 실패"]
                 ];
             const frag = document.createDocumentFragment();
@@ -593,8 +600,8 @@
             const firstStep = activeTraj.steps[0];
             const lastStep = activeTraj.steps[activeTraj.steps.length - 1];
             const facts = [
-              ["시작", firstStep ? firstStep.time : "—"],
-              ["최근 기록", lastStep ? lastStep.time : "—"],
+              ["시작", firstStep ? firstStep.time : "-"],
+              ["최근 기록", lastStep ? lastStep.time : "-"],
               ["처리 방식", formatTierPlain(meta.tiers)],
               ["실행 모드", meta.modes.length ? meta.modes.join(" / ") : "관찰 전용"],
               ["최종 상태", activeTraj.status || "기록 완료"]
@@ -631,7 +638,7 @@
               if (capH4) capH4.textContent = `일괄 평가 · 수집 요약 (${batchSummary.groups.length}개 유형 · ${batchSummary.totalSteps}건)`;
               if (capSpan) capSpan.textContent = "규칙 또는 작업 행을 클릭하면 아래 타임라인에서 해당 항목만 필터링됩니다.";
             } else {
-              if (capH4) capH4.textContent = "작업 흐름 맵 (Trajectory Map)";
+              if (capH4) capH4.textContent = "작업 흐름도";
               if (capSpan) capSpan.textContent = "에이전트 전환은 곡선으로 연결됩니다 · 막대를 누르면 아래 해당 단계 상세가 열립니다.";
             }
           }
@@ -727,27 +734,20 @@
             if (axisEl) {
               axisEl.hidden = false;
               const axFrag = document.createDocumentFragment();
-              if (isSinglePoint && activeTraj.steps[0]) {
-                const clk = activeTraj.steps[0].time || H.localClock(Date.now());
-                [clk, "단일 시점 기록 (0ms)", getLocalTzLabel()].forEach((lbl) => {
-                  axFrag.appendChild(createEl("span", { text: lbl }));
-                });
-              } else if (Number(activeTraj.totalMs || 0) < 2000) {
-                const t = Number(activeTraj.totalMs || 0);
-                const baseClk = activeTraj.steps[0] ? String(activeTraj.steps[0].time || "").split(" ").pop() : "";
-                [`+0ms`, `+${Math.round(t * 0.25)}ms`, `+${Math.round(t * 0.5)}ms`, `+${Math.round(t * 0.75)}ms`, `+${t}ms${baseClk ? ` (${baseClk} ${getLocalTzLabel()})` : ""}`].forEach((lbl) => {
-                  axFrag.appendChild(createEl("span", { text: lbl }));
-                });
-              } else if (Array.isArray(activeTraj.axisLabels) && activeTraj.axisLabels.length > 0) {
-                activeTraj.axisLabels.forEach((lbl) => {
-                  axFrag.appendChild(createEl("span", { text: lbl }));
-                });
-              } else {
-                const t = Number(activeTraj.totalMs || 0);
-                [`+0ms`, `+${formatDurationKo(t * 0.25)}`, `+${formatDurationKo(t * 0.5)}`, `+${formatDurationKo(t * 0.75)}`, `+${formatDurationKo(t)} (${getLocalTzLabel()})`].forEach((lbl) => {
-                  axFrag.appendChild(createEl("span", { text: lbl }));
-                });
-              }
+              const firstSt = activeTraj.steps[0];
+              const lastSt = activeTraj.steps[activeTraj.steps.length - 1];
+              const startClk = firstSt ? (firstSt.time || "-") : "-";
+              const endClk = lastSt ? (lastSt.time || "-") : "-";
+              const spanTxt = Number(activeTraj.totalMs || 0) > 0
+                ? `+${formatDurationKo(Number(activeTraj.totalMs))}`
+                : "0ms";
+              [
+                `#1 시작 ${startClk}`,
+                `순번 기준 (${activeTraj.steps.length}단계 · 시간순 고정)`,
+                `#${activeTraj.steps.length} 완료 ${endClk} (${spanTxt})`
+              ].forEach((lbl) => {
+                axFrag.appendChild(createEl("span", { text: lbl }));
+              });
               axisEl.replaceChildren(axFrag);
             }
             if (lanesEl) {
@@ -757,25 +757,27 @@
 
               const laneRowEnds = lanes.map(() => []);
               const stepN = Math.max(1, activeTraj.steps.length);
+              const MAX_COLS_PER_ROW = Math.min(stepN, 4);
+              const colW = Math.min(30, Math.max(18, Math.floor(92 / Math.max(1, MAX_COLS_PER_ROW)) - 2));
               const rawLayout = activeTraj.steps.map((s, idx) => {
                 const laneIdx = Math.max(0, lanes.indexOf(s.agent));
-                const labelTxt = `${idx + 1}. ${s.result || H.action(s.topic)}`;
-                const estWidth = Math.min(34, Math.max(20, Math.round(labelTxt.length * 1.45) + 5));
-                const evenLeft = stepN === 1 ? 34 : Math.round((idx / (stepN - 1)) * (94 - estWidth)) + 2;
-                const rawLeft = isSinglePoint ? evenLeft : Number(s.left);
-                const leftPct = Number.isFinite(rawLeft)
-                  ? Math.max(1, Math.min(98 - estWidth, rawLeft))
-                  : evenLeft;
-                const widthPct = Math.min(estWidth, 99 - leftPct);
+                const stepNo = s.stepNo || (idx + 1);
+                const labelTxt = `${stepNo}. ${s.result || H.action(s.topic)}`;
+                const widthPct = Math.min(32, Math.max(colW, Math.round(labelTxt.length * 1.25) + 4));
+                const slotInRow = idx % Math.max(1, MAX_COLS_PER_ROW);
+                const leftPct = MAX_COLS_PER_ROW === 1
+                  ? 4
+                  : Math.max(2, Math.min(98 - widthPct, Math.round((slotInRow / (MAX_COLS_PER_ROW - 1)) * (94 - widthPct)) + 2));
                 const rightPct = leftPct + widthPct;
 
                 const ends = laneRowEnds[laneIdx];
-                let subRow = ends.findIndex((endPct) => endPct + 2.5 <= leftPct);
-                if (subRow === -1) {
+                let subRow = Math.floor(idx / Math.max(1, MAX_COLS_PER_ROW));
+                while (ends.length <= subRow) ends.push(0);
+                if (ends[subRow] > 0 && ends[subRow] + 2 > leftPct) {
                   subRow = ends.length;
                   ends.push(rightPct);
                 } else {
-                  ends[subRow] = rightPct;
+                  ends[subRow] = Math.max(ends[subRow], rightPct);
                 }
                 return { s, idx, laneIdx, subRow, leftPct, widthPct, labelTxt };
               });
@@ -819,9 +821,15 @@
                 if (prev.laneIdx === cur.laneIdx && prev.subRow === cur.subRow) continue;
                 const x1 = (prev.leftPct + prev.widthPct) * 10;
                 const x2 = cur.leftPct * 10;
-                const mid = (x1 + x2) / 2;
                 const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-                path.setAttribute("d", `M${x1.toFixed(1)} ${prev.cy} C${mid.toFixed(1)} ${prev.cy} ${mid.toFixed(1)} ${cur.cy} ${x2.toFixed(1)} ${cur.cy}`);
+                if (x2 >= x1 - 30) {
+                  const mid = (x1 + x2) / 2;
+                  path.setAttribute("d", `M${x1.toFixed(1)} ${prev.cy} C${mid.toFixed(1)} ${prev.cy} ${mid.toFixed(1)} ${cur.cy} ${x2.toFixed(1)} ${cur.cy}`);
+                } else {
+                  const anchorX = Math.max(prev.leftPct, cur.leftPct) * 10 + 18;
+                  path.setAttribute("d", `M${anchorX.toFixed(1)} ${prev.cy} L${anchorX.toFixed(1)} ${cur.cy}`);
+                  path.setAttribute("opacity", "0.35");
+                }
                 linkSvg.appendChild(path);
               }
               plotDiv.appendChild(linkSvg);
@@ -860,40 +868,15 @@
           if (stepsEl) {
             const frag = document.createDocumentFragment();
             const MAX_SWIM_ROWS = 12;
-            let timelinePool = activeTraj.steps.map((s) => ({ step: s, repeatCount: 1 }));
-            if (isBatchView) {
-              if (actState.batchRuleFilter) {
-                timelinePool = timelinePool.filter(({ step }) => {
-                  const key = step.rawRuleId || step.ruleLabel || step.topic || "operation";
-                  return key === actState.batchRuleFilter;
-                });
-              }
-              timelinePool.sort((a, b) => {
-                const sa = severityOrderRank(a.step.severityLabel);
-                const sb = severityOrderRank(b.step.severityLabel);
-                if (sa !== sb) return sa - sb;
-                const ta = Number(a.step.payload && a.step.payload.created_at_ms || 0);
-                const tb = Number(b.step.payload && b.step.payload.created_at_ms || 0);
-                return tb - ta;
+            let timelinePool = activeTraj.steps.map((s, sIdx) => ({ step: s, stepNo: s.stepNo || (sIdx + 1), repeatCount: 1 }));
+            if (isBatchView && actState.batchRuleFilter) {
+              timelinePool = timelinePool.filter(({ step }) => {
+                const key = step.rawRuleId || step.ruleLabel || step.topic || "operation";
+                return key === actState.batchRuleFilter;
               });
-              const deduped = [];
-              const seenMap = new Map();
-              timelinePool.forEach((entry) => {
-                const s = entry.step;
-                const dk = `${s.rawRuleId || s.topic}|${s.targetLabel || s.target}|${s.reason || ""}`;
-                const hit = seenMap.get(dk);
-                if (hit) {
-                  hit.repeatCount += 1;
-                } else {
-                  const slot = { step: s, repeatCount: 1 };
-                  seenMap.set(dk, slot);
-                  deduped.push(slot);
-                }
-              });
-              timelinePool = deduped;
             }
             const visibleSteps = actState.expandAllSteps ? timelinePool : timelinePool.slice(0, MAX_SWIM_ROWS);
-            visibleSteps.forEach(({ step: s, repeatCount }, idx) => {
+            visibleSteps.forEach(({ step: s, stepNo, repeatCount }, idx) => {
               const cat = stepCategoryInfo(s);
               const isOpen = actState.openSteps instanceof Set && actState.openSteps.has(s.id);
               const isSelected = s.id === actState.selectedStepId;
@@ -943,7 +926,7 @@
                   renderPayloadInspector(s, activeTraj);
                 }
               },
-                createEl("span", { className: "ag-tj-step-node", attrs: { "aria-hidden": "true" }, text: String(idx + 1) }),
+                createEl("span", { className: "ag-tj-step-node", attrs: { "aria-hidden": "true" }, text: String(stepNo || (idx + 1)) }),
                 createEl("span", { className: "ag-tj-step-main" },
                   createEl("span", { className: "ag-tj-step-head" },
                     createEl("span", { className: "ag-tj-step-who" },
@@ -952,12 +935,12 @@
                       createEl("span", { text: `${cat.label} · ${actionKo}` })
                     ),
                     createEl("span", { className: "ag-tj-step-when" },
-                      createEl("strong", { text: s.offset || "+0ms" }),
+                      createEl("strong", { text: s.stepDeltaLabel || s.offset || "시작" }),
                       (() => {
                         const iso = s.timestamp || s.ts || s.timeIso || (s.payload && (s.payload.created_at || s.payload.timestamp)) || "";
                         return createEl("time", {
                           attrs: iso ? { "data-fdai-reltime": String(iso), datetime: String(iso), title: String(iso) } : {},
-                          text: s.time || "—"
+                          text: s.time || "-"
                         });
                       })()
                     )
@@ -1084,8 +1067,8 @@
                 createEl("a", {
                   className: "cs-btn cs-btn-sm",
                   attrs: { "data-action-surface": "navigate" },
-                  href: Sel.buildUrl("trace", activeTraj.id),
-                  text: "분산 추적(Trace) 열기"
+                  href: Sel.buildUrl("trace", activeTraj.baseCorrelationId || activeTraj.id),
+                  text: "분산 추적 열기"
                 }),
                 createEl("button", {
                   type: "button",
@@ -1112,14 +1095,14 @@
           renderPayloadInspector(selectedStep, activeTraj);
         } else {
           const targetLabel = actState.agent && actState.agent !== "all" ? `${actState.agent} · ` : "";
-          if (corrCodeEl) corrCodeEl.textContent = "—";
+          if (corrCodeEl) corrCodeEl.textContent = "-";
           const copyCorrBtnEmpty = document.getElementById("actCopyCorrBtn");
           const traceDirectLinkEmpty = document.getElementById("actTraceDirectLink");
           if (copyCorrBtnEmpty) copyCorrBtnEmpty.hidden = true;
           if (traceDirectLinkEmpty) traceDirectLinkEmpty.hidden = true;
           if (titleEl) {
             titleEl.textContent = !measured
-              ? `${targetLabel}활동 원장 미측정`
+              ? `${targetLabel}운영 이력 미측정`
               : `${targetLabel}수집된 활동 이력 없음 (대기)`;
           }
           if (subEl) subEl.textContent = !measured ? humanizeErrorReason(panelLastError["agent-activity"]) : "조건에 일치하는 작업 흐름이 없습니다.";
@@ -1133,11 +1116,11 @@
           if (lanesEl) {
             lanesEl.replaceChildren(createEmptyStateEl({
               title: !measured
-                ? "활동 원장 실측을 불러오지 못했습니다 (미측정)"
+                ? "운영 이력 실측을 불러오지 못했습니다 (미측정)"
                 : `${targetLabel}선택 조건에 일치하는 작업 이력이 없습니다.`,
               desc: !measured
                 ? humanizeErrorReason(panelLastError["agent-activity"])
-                : "필터를 초기화하거나 상단 새로고침 버튼으로 최신 활동 원장을 다시 확인하세요.",
+                : "필터를 초기화하거나 상단 새로고침 버튼으로 최신 운영 이력을 다시 확인하세요.",
               actionLabel: measured ? "필터 초기화" : "",
               onAction: measured ? () => document.getElementById("actFilterResetBtn")?.click() : null,
               retryPanelId: !measured ? "agent-activity" : ""
@@ -1264,7 +1247,7 @@
                   const rowIso = row.timestamp || row.ts || row.timeIso || (row.payload && (row.payload.created_at || row.payload.timestamp)) || "";
                   return createEl("time", {
                     attrs: rowIso ? { "data-fdai-reltime": String(rowIso), datetime: String(rowIso), title: String(rowIso) } : {},
-                    text: row.time || "—"
+                    text: row.time || "-"
                   });
                 })()),
                 createEl("td", null,
@@ -1370,7 +1353,7 @@
               if (!hasLiveHm) {
                 lv = -1;
                 count = "미측정";
-                tip = `${dayLbl} ${s} 구간 (${tzLabel}): 활동 원장 미측정 (수집된 데이터 없음 · 0건 대체 금지)`;
+                tip = `${dayLbl} ${s} 구간 (${tzLabel}): 운영 이력 미측정 (수집된 데이터 없음 · 0건 대체 금지)`;
                 bodyTxt = "미측정 · 수집된 데이터 없음";
               } else {
                 const rawCnt = Number((actState.liveHeatmap[di] && actState.liveHeatmap[di][si]) || 0);
@@ -1641,10 +1624,10 @@
         return;
       }
       const meta = computeTrajectoryMetrics(cur);
-      const durText = typeof cur.totalMs === "number" ? fmtAgentsDurMs(cur.totalMs) : (cur.durationLabel || "—");
+      const durText = typeof cur.totalMs === "number" ? fmtAgentsDurMs(cur.totalMs) : (cur.durationLabel || "-");
       addAgentsChecklistItem(
         `[작업 이력] ${cleanTrajectoryTitle(cur)} 점검`,
-        `추적 ID: ${cur.id} · 상태: ${cur.status || "—"} · 소요: ${durText} · 참여: ${(meta.agents || []).join(" → ")}`,
+        `추적 ID: ${cur.id} · 상태: ${cur.status || "-"} · 소요: ${durText} · 참여: ${(meta.agents || []).join(" → ")}`,
         ev.currentTarget
       );
     });

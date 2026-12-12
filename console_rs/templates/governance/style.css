@@ -93,9 +93,36 @@
       grid-template-columns: minmax(0, 1fr) !important;
       gap: 8px;
     }
+    .gov-rules-policy-bar {
+      margin-bottom: 8px;
+      padding: 8px 12px;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .gov-rules-policy-actions {
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    .gov-rules-head {
+      margin-bottom: 8px;
+    }
+    .gov-rules-quickbar {
+      margin-bottom: 8px;
+      padding: 7px 10px;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .gov-quickbar-label {
+      font-size: 12px;
+      font-weight: 650;
+      color: var(--cs-text-soft);
+      white-space: nowrap;
+    }
     .gov-facet-primary {
       display: grid;
-      grid-template-columns: minmax(200px, 1.8fr) minmax(112px, 0.85fr) minmax(112px, 0.85fr) auto;
+      grid-template-columns: minmax(180px, 1.6fr) minmax(120px, 0.85fr) minmax(132px, 0.9fr) auto;
       gap: 8px;
       align-items: center;
       min-width: 0;
@@ -108,10 +135,61 @@
       flex-wrap: nowrap;
       flex: 0 0 auto;
     }
+    .gov-export-menu {
+      position: relative;
+      display: inline-block;
+    }
+    .gov-export-menu > summary {
+      list-style: none;
+      cursor: pointer;
+      user-select: none;
+      white-space: nowrap;
+    }
+    .gov-export-menu > summary::-webkit-details-marker { display: none; }
+    .gov-export-popover {
+      position: absolute;
+      right: 0;
+      top: calc(100% + 4px);
+      z-index: 30;
+      min-width: 152px;
+      padding: 6px;
+      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-card);
+      box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12);
+      display: grid;
+      gap: 4px;
+    }
+    .gov-export-popover .cs-btn {
+      width: 100%;
+      justify-content: flex-start;
+    }
+    #tbl-rules th:first-child,
+    #tbl-rules td:first-child {
+      min-width: 240px;
+    }
+    #tbl-rules td:nth-child(3),
+    #tbl-rules td:nth-child(4),
+    #tbl-rules td:nth-child(6),
+    #tbl-rules td:nth-child(7) {
+      white-space: nowrap;
+    }
+    .gov-rule-en-sub {
+      display: block;
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      line-height: 1.35;
+      margin-top: 2px;
+      overflow-wrap: anywhere;
+    }
     .gov-facet-bar.is-simplified .cs-filter-collapse-body .cs-select {
       width: auto;
       min-width: 150px;
       flex: 1 1 160px;
+    }
+    .cell-num {
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
     }
     .panel-view[data-panel-id="rules"] .cs-float-reopen-btn {
       width: auto !important;
@@ -929,7 +1007,7 @@
     }
     .panel-view[data-panel-id="ontology"] .onto-inst-compact-bar {
       flex: 0 0 auto;
-      min-height: 40px;
+      min-height: 48px;
       padding: 5px 14px !important;
       display: flex !important;
       flex-wrap: nowrap !important;
@@ -954,11 +1032,68 @@
       gap: 6px;
       flex: 0 0 auto;
     }
+    .panel-view[data-panel-id="ontology"] .cs-canvas-topbar {
+      flex-wrap: nowrap;
+      gap: 8px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .panel-view[data-panel-id="ontology"] .cs-canvas-topbar > .cs-float-reopen-btn {
+      flex: 0 0 auto;
+      white-space: nowrap;
+    }
     .panel-view[data-panel-id="ontology"] .onto-inst-rel-chips {
       display: inline-flex;
       flex-wrap: nowrap;
-      gap: 5px;
+      align-items: center;
+      gap: 6px;
       font-size: 12px;
+      flex: 0 0 auto;
+      white-space: nowrap;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-inst-rel-chips > * {
+      white-space: nowrap;
+      flex: 0 0 auto;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-inst-compact-right summary {
+      white-space: nowrap;
+    }
+    .panel-view[data-panel-id="ontology"] .semantic-flow-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      background: var(--cs-bg);
+      flex: 0 0 auto;
+    }
+    .panel-view[data-panel-id="ontology"] .semantic-flow-step {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 7px 10px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-card);
+      font-size: 12px;
+      line-height: 1.35;
+      min-width: 0;
+    }
+    .panel-view[data-panel-id="ontology"] .semantic-flow-step > span:first-child {
+      font-weight: 650;
+      color: var(--cs-text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .panel-view[data-panel-id="ontology"] .semantic-flow-step > span:last-child {
+      color: var(--cs-text-soft);
+      font-size: 12px;
+    }
+    @media (max-width: 960px) {
+      .panel-view[data-panel-id="ontology"] .semantic-flow-strip {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
     }
     .panel-view[data-panel-id="ontology"] .onto-inst-canvas-frame {
       position: relative;
@@ -1259,11 +1394,25 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 8px 12px;
+      padding: 8px 12px 12px;
       border-top: 1px solid var(--cs-hairline-soft);
       background: var(--cs-card, #ffffff);
       position: relative;
       z-index: 2;
+    }
+    .panel-view[data-panel-id="ontology"] [data-graph-view-pane="instance"] .onto-inst-coverage {
+      padding-bottom: 4px;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-triple-card {
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px 8px;
+      padding: 9px 11px;
+      min-width: 0;
     }
     .panel-view[data-panel-id="ontology"] .onto-semantic-footer .cs-canvas-hud {
       position: static !important;
@@ -1377,6 +1526,27 @@
     .panel-view[data-panel-id="architecture"] .graph-grid,
     .panel-view[data-panel-id="workflow-builder"] .graph-grid {
       align-items: stretch !important;
+    }
+    .panel-view[data-panel-id="workflow-builder"] .gov-wf-policy-bar {
+      margin-bottom: 8px;
+      padding: 7px 12px;
+    }
+    .panel-view[data-panel-id="workflow-builder"] .gov-wf-toolbar {
+      row-gap: 6px;
+    }
+    .panel-view[data-panel-id="workflow-builder"] .gov-wf-toolbar > .cs-float-reopen-btn {
+      display: none !important;
+    }
+    .panel-view[data-panel-id="workflow-builder"] .wf-add-palette {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 5px;
+    }
+    .panel-view[data-panel-id="workflow-builder"] .wf-add-palette .cs-btn {
+      padding: 4px 6px;
+      min-height: 28px;
+      font-size: 12px;
+      white-space: nowrap;
     }
     .panel-view[data-panel-id="ontology"] .graph-tree,
     .panel-view[data-panel-id="architecture"] .graph-tree,
@@ -2623,7 +2793,7 @@
     }
 
     /* =====================================================================
-       Control Plane v3 Element-Level Refinement — Governance (14 panels)
+       Control Plane v3 Element-Level Refinement - Governance (15 panels)
        Reuses shared tokens (--cs-edge, --cs-card-lift, --cs-hover-tint,
        --cs-ctl-shadow, --cs-radius 4px, --cs-radius-sm 3px, --cs-radius-badge 3px,
        --sig-*-soft). Preserves all layouts, canvases, zoom HUDs & code highlighters.
@@ -2735,7 +2905,7 @@
       border-bottom: 0;
     }
 
-    /* 3. Angular geometry (4px / 3px / 2px) — circular dots, switches & graph nodes stay round */
+    /* 3. Angular geometry (4px / 3px / 2px) - circular dots, switches & graph nodes stay round */
     body[data-domain="governance"] .panel-view .cs-quick-chip,
     body[data-domain="governance"] .panel-view .gov-chip-btn,
     body[data-domain="governance"] .panel-view .cs-filter-collapse > summary,
@@ -2928,7 +3098,7 @@
       overflow-wrap: anywhere;
       line-height: 1.35;
     }
-    /* Ontology Inspector Tabs & Panes — portal-safe (matches both in-panel and body-hoisted floating/pinned aside) */
+    /* Ontology Inspector Tabs & Panes - portal-safe (matches both in-panel and body-hoisted floating/pinned aside) */
     body[data-domain="governance"] .onto-insp-tabs-card {
       gap: 10px;
     }
@@ -3405,7 +3575,7 @@
       align-items: flex-start;
     }
 
-    /* 6. Subscription Security Guard Inline Widget (.fdai-shield-card) — Control Plane v3 Hero Dock */
+    /* 6. Subscription Security Guard Inline Widget (.fdai-shield-card) - Control Plane v3 Hero Dock */
     body[data-domain="governance"] .gov-top-shield-pill {
       display: inline-flex;
       align-items: center;

@@ -117,7 +117,8 @@
       align-items: stretch;
       flex: 0 0 auto;
       gap: 6px;
-      padding: 12px 16px;
+      padding: 14px 20px;
+      background: var(--cs-card);
     }
     .aud-drawer-head-top {
       display: flex;
@@ -396,6 +397,10 @@
     .aud-kpi-val,
     .ev-report-kpi strong,
     .ev-wf-time,
+    .ev-num-tabular {
+      font-family: inherit;
+      font-variant-numeric: tabular-nums;
+    }
     td.cell-mono {
       font-variant-numeric: tabular-nums;
     }
@@ -649,36 +654,60 @@
     }
     .ev-trace-controls {
       display: flex;
-      flex-wrap: wrap;
-      align-items: flex-end;
-      justify-content: space-between;
-      gap: 10px 14px;
-      padding: 10px 16px;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+      padding: 12px 16px;
       border-bottom: 1px solid var(--cs-hairline-soft);
       background: var(--cs-bg);
     }
     .ev-trace-select-group {
       display: flex;
       flex-wrap: wrap;
-      align-items: flex-end;
+      align-items: center;
       gap: 8px;
       min-width: 0;
-      flex: 1 1 420px;
+      width: 100%;
+      flex: 0 0 auto;
     }
     #evTraceSelector {
-      max-width: 340px;
-      min-width: 180px;
+      max-width: 420px;
+      min-width: 220px;
+      flex: 1 1 280px;
       height: 34px;
       min-height: 34px;
       font-size: 12.5px;
       text-overflow: ellipsis;
     }
     .ev-trace-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      width: 100%;
+      flex: 0 0 auto;
+    }
+    .ev-trace-actions-left,
+    .ev-trace-actions-right {
       display: inline-flex;
       flex-wrap: wrap;
-      align-items: flex-end;
+      align-items: center;
       gap: 6px;
-      flex-shrink: 0;
+    }
+    .ev-lifecycle-bar .ev-lc-step-btn {
+      cursor: pointer;
+      font: inherit;
+      text-align: left;
+      transition: background-color 0.14s ease, border-color 0.14s ease;
+    }
+    .ev-lifecycle-bar .ev-lc-step-btn:hover {
+      background: var(--cs-surface-hover, var(--cs-shade));
+      border-color: var(--cs-text-soft);
+    }
+    .ev-lifecycle-bar .ev-lc-step-btn.is-disabled {
+      cursor: default;
+      opacity: 0.78;
     }
     .ev-wf-scale {
       display: grid;
@@ -1315,6 +1344,8 @@
       .ev-wf-scale { grid-template-columns: minmax(168px, 196px) minmax(0, 1fr) 104px; }
       .ev-wf-row { grid-template-columns: minmax(168px, 196px) minmax(0, 1fr) 104px; }
       .ev-trace-controls { flex-direction: column; align-items: stretch; }
+      .ev-trace-select-group,
+      .ev-trace-actions { flex: 0 0 auto; width: 100%; }
       .ev-rep-head-controls,
       .ev-rep-head-actions {
         width: 100%;

@@ -1,4 +1,4 @@
-/* FDAI Console v4 — Governance Domain i18n Catalog & Dynamic Rules (ko -> en)
+/* FDAI Console v4 - Governance Domain i18n Catalog & Dynamic Rules (ko -> en)
  *
  * Registered via load-order-independent queues (`__FDAI_I18N_DOMAIN_CATALOGS__` /
  * `__FDAI_I18N_DOMAIN_RULES__`) and immediate `window.fdaiV4I18n.register*` calls.
@@ -28,7 +28,13 @@
       "Measurement rule: uncollected values are never replaced with 0 · Policy escape tolerance = 0 · Read-only governance ledger",
     "도메인: 거버넌스 (13개 메뉴)": "Domain: Governance (13 menus)",
     "도메인: 거버넌스 (14개 메뉴)": "Domain: Governance (14 menus)",
-    "도메인: governance": "Domain: governance",
+    "신뢰 라우팅 · 결정론 규칙 처리": "Trust Routing · Deterministic Rules",
+    "운영 온톨로지 · 표준 스냅샷 집계": "Operations Ontology · Active Snapshot",
+    "관리 대상 범위 · 등록 구독 현황": "Managed Scope · Registered Subscriptions",
+    "승격 심사 · 관찰 전용(Shadow) 유지": "Promotion Gates · Maintained in Shadow",
+    "지식 관리 · 연동 지식 소스 현황": "Knowledge · Connected Sources",
+    "운영 집계 · 연결 대기": "Operational Summary · Awaiting Connection",
+    "운영 집계 · 실시간 불러오는 중": "Operational Summary · Loading Live Data",
     "상세 정보 · 읽기 전용": "Details · Read-only",
     "상세 드로어 닫기": "Close detail drawer",
     "이 항목 채팅으로 질문": "Ask AI Chat about this item",
@@ -137,14 +143,28 @@
     "최소 확인 인터뷰 요청 (High)": "Minimal Verification Interview (High)",
     "보안 확인 인터뷰 요청": "Security Verification Interview Requested",
     "해당 없음 (구독 미사용)": "Not Applicable (Unused in Subscription)",
+    "실측 탐지 · 조치 필요": "Runtime Detected · Action Required",
+    "후보 리소스 식별 · 확인 필요": "Candidate Resources · Verification Needed",
+    "관측 대기 · 적용 여부 확인": "Awaiting Observation · Verify Applicability",
+    "관측 대기 · 증적 보완": "Awaiting Observation · Evidence Pending",
+    "비영향 확인 (인터뷰)": "Confirmed Not Affected (Interview)",
+    "패치 일정 수립 (인터뷰)": "Remediation Scheduled (Interview)",
+    "완화 적용 확인 (인터뷰)": "Mitigation Verified (Interview)",
+    "런타임 실측 탐지": "Runtime Scanner Detected",
+    "구독 미사용": "Unused in Subscription",
+    "구독 미사용 (해당 없음)": "Unused in Subscription (Not Applicable)",
+    "카탈로그 권고 · 수동 확인": "Catalog Advisory · Manual Verification",
+    "점검 실패": "Check Failed",
+    "위반 탐지": "Violation Detected",
+    "완화 적용": "Mitigated",
     "구독 인벤토리 매칭 리소스 0개": "0 Matching Subscription Inventory Resources",
     "현재 연결된 구독에 해당 리소스 유형이 없어 별도 조치·인터뷰가 필요하지 않습니다.":
       "No matching resource type exists in the connected subscription; no action or interview required.",
     "6. 연결된 탐지 규칙 · 에이전트 관측 리소스": "6. Linked Detection Rules · Agent-Observed Resources",
     "확인 후보": "Candidate",
     "관측됨": "Observed",
-    "보안 확인 인터뷰 응답이 PostgreSQL 감사 기록에 저장되었습니다 (실행 권한 부여 없음).":
-      "Security verification interview saved to PostgreSQL audit ledger (no execution authority granted).",
+    "보안 확인 인터뷰 응답이 운영 이력에 저장되었습니다 (실행 권한 부여 없음).":
+      "Security verification interview saved to operational history (no execution authority granted).",
     "거버넌스 쓰기 작업에는 유효한 Authorization 또는 x-fdai-operator-token 인증 헤더가 필요합니다.":
       "Governance write operations require a valid Authorization or x-fdai-operator-token authentication header.",
     "비활성화된 운영 문서는 인과 추론 대상에서 격리되어 있습니다. 문서를 활성화한 뒤 다시 시도하세요.":
@@ -347,7 +367,6 @@
     "이력 없음 (미관측)": "No History (Not Observed)",
     "미관측": "Not Observed",
     "미수집": "Not Collected",
-    "0 대체 금지": "Never replace with 0",
     "연결 대기": "Awaiting Connection",
     "연결 후 기록 시작": "Recording starts after connection",
     "연결 후 색인 시작": "Indexing starts after connection",
@@ -450,8 +469,8 @@
     "실측 토폴로지 동기화 중": "Syncing Live Topology",
     "실측 리소스 계층 로딩 중...": "Loading live resource hierarchy...",
     "트래픽": "Traffic",
-    "PostgreSQL 실측 온톨로지 리소스와 링크를 불러오는 중...":
-      "Loading live PostgreSQL ontology resources and links...",
+    "실측 온톨로지 리소스와 연결 구조를 불러오는 중...":
+      "Loading live ontology resources and links...",
     "네트워크 경로 추적 (실측 온톨로지 연결 관계 기반 최단 경로 검증)":
       "Network Path Trace (Shortest Path Verification via Live Ontology Links)",
     "출발 리소스 로딩 중...": "Loading source resource...",
@@ -460,7 +479,7 @@
     "실측 노드 로드 대기 중": "Awaiting live nodes",
     "선택 스코프의 온톨로지 연결 관계를 기반으로 실제 경로를 계산합니다.":
       "Computes the actual path from ontology links in the selected scope.",
-    "PostgreSQL 실측 인벤토리 기반 동적 토폴로지": "Dynamic Topology from Live PostgreSQL Inventory",
+    "실측 인벤토리 기반 동적 토폴로지": "Dynamic Topology from Live Inventory",
     "리소스 카드를 클릭하면 우측 인스펙터와 딥링크 URL(?item=)이 즉시 동기화됩니다.":
       "Click a resource card to sync the right inspector and deep-link URL (?item=).",
     "선택 인프라 속성": "Selected Infrastructure Properties",
@@ -470,14 +489,12 @@
     "온톨로지 식별자 · 메타": "Ontology ID & Metadata",
     "가운데 구성도 카드 또는 좌측 트리에서 리소스를 클릭하면 실측 속성과 연결된 링크 목록이 표시됩니다.":
       "Click a resource card in the diagram or left tree to view live properties and connected links.",
-    "연결된 실측 링크 (ontology_link)": "Connected Live Links (ontology_link)",
+    "연결된 실측 링크": "Connected Live Links",
     "연결 정보 대기 중": "Awaiting connection data",
     "리소스 선택 시 실제 연결 링크가 표시됩니다.": "Actual connected links appear when a resource is selected.",
     "연계 뷰": "Linked Views",
     "온톨로지 인스턴스·타임라인 열기": "Open Ontology Instance & Timeline",
     "변경 영향 반경 시뮬레이션": "Blast Radius Simulation",
-    "PostgreSQL ontology_link 실측 관계 수입니다.": "Live relationship count from PostgreSQL ontology_link.",
-    "PostgreSQL ontology_resource 실측 리소스 수입니다.": "Live resource count from PostgreSQL ontology_resource.",
     "VNet, Subnet, Private Endpoint, NSG 실측 수입니다.": "Live count of VNet, Subnet, Private Endpoint, and NSG resources.",
 
     // ── Blast Radius panel ──
@@ -514,8 +531,8 @@
     "A3 보안 정책 회수": "A3 Security Policy Revocation",
     "7대 안전장치: 중지 조건 · 롤백 18초 · 영향 반경 한도 · 드라이런 · 잠금 · 멱등키 · 2단계 감사":
       "7 Safeguards: Stop Condition · 18s Rollback · Blast-Radius Limit · Dry-Run · Lock · Idempotency Key · 2-Phase Audit",
-    "PostgreSQL 온톨로지 연결 1~3홉 실측 영향 반경을 불러오는 중...":
-      "Loading live 1–3 hop blast radius from PostgreSQL ontology links...",
+    "온톨로지 연결 기반 1~3홉 영향 반경을 불러오는 중...":
+      "Loading live 1-3 hop blast radius from ontology links...",
     "pg-orders-kr 풀 증설": "pg-orders-kr Pool Expansion",
     "prod-aks-02 노드 확장": "prod-aks-02 Node Scale-Out",
     "kv-prod-kr 예외 회수": "kv-prod-kr Exemption Revocation",
@@ -607,8 +624,8 @@
     "2. 인프라 · 런타임 리소스": "2. Infrastructure & Runtime Resources",
     "3. 관측 · 데이터 계통 · 근거": "3. Observation, Data Lineage & Evidence",
     "4. 정책 · 안전 · 감사 경계": "4. Policy, Safety & Audit Boundaries",
-    "계통 완전성: 상류 2/2 검증 · 하류 3/3 추적 · 미수집 원천 1건 점선 분리 (0 대체 금지)":
-      "Lineage completeness: 2/2 upstream verified · 3/3 downstream traced · 1 uncollected source dashed (never 0)",
+    "계통 완전성: 상류 2/2 검증 · 하류 3/3 추적 · 미수집 원천 1건 별도 분리":
+      "Lineage completeness: 2/2 upstream verified · 3/3 downstream traced · 1 uncollected source separated",
     "노드를 클릭하면 우측 인스펙터가 즉시 갱신됩니다.":
       "Click a node to immediately update the right inspector.",
     "선택 인스턴스 인스펙터": "Selected Instance Inspector",
@@ -670,7 +687,7 @@
     "자동 점검": "Automated Check",
     "· 부분 매핑": "· Partial Mapping",
     "· 수동 검토": "· Manual Review",
-    "· 미측정(0 대체 금지)": "· Unmeasured (Never 0)",
+    "· 미측정": "· Unmeasured",
     "에이전트 인터뷰 시작": "Start Agent Interview",
     "에이전트 인터뷰 재검토": "Revisit Agent Interview",
     "MSRC CSAF 전체 CVE 카탈로그, 런타임 탐지 크로스워크, 10종 AI 사전 보안 점검 항목(CWE) 및 동적 검증 거버넌스를 통합 조회합니다.":
@@ -721,10 +738,10 @@
     "현재 규칙 고유 링크 복사": "Copy Direct Rule Link",
     "이 규칙 AI 채팅에 질문하기": "Ask AI Chat About This Rule",
     "프레임워크 기준 평가 (Live 실측 조회 중...)": "Framework Assessment (Loading Live Data...)",
-    "PostgreSQL 실DB 프레임워크 원장을 조회하고 있습니다.": "Querying live PostgreSQL framework ledger.",
-    "실측 프레임워크 원장 불러오는 중...": "Loading live framework ledger...",
-    "PostgreSQL 실DB 프레임워크 통제 항목을 불러오는 중...": "Loading live PostgreSQL framework controls...",
-    "PostgreSQL 실DB 프레임워크 원장": "Live PostgreSQL Framework Ledger",
+    "프레임워크 통제 기준을 조회하고 있습니다.": "Querying live framework controls.",
+    "실측 프레임워크 기준 불러오는 중...": "Loading live framework controls...",
+    "프레임워크 통제 항목을 불러오는 중...": "Loading framework control items...",
+    "실측 프레임워크 기준": "Live Framework Controls",
     "수동/증적 점검": "Manual / Evidence Check",
     "자동 관측": "Automated",
     "반자동 관측": "Semi-Automated",
@@ -1487,12 +1504,9 @@
     "MSRC 공식 취약점 가이드 열기": "Open Official MSRC Vulnerability Guide",
     "PG 실DB": "Live PG DB",
     "PG 실측": "Live PG",
-    "PostgreSQL state_kv 동기화": "PostgreSQL state_kv Synced",
-    "PostgreSQL 실DB": "Live PostgreSQL DB",
-    "PostgreSQL 실DB 동기화": "Live PostgreSQL DB Synced",
-    "PostgreSQL 실DB 연결": "Live PostgreSQL DB Connected",
-    "PostgreSQL 실DB 통합 관측 계통": "Live PostgreSQL Unified Observation Lineage",
-    "PostgreSQL 온톨로지 실측 동기화 중...": "Syncing live PostgreSQL ontology...",
+    "실시간 동기화": "Live Synced",
+    "실시간 통합 관측 계통": "Live Unified Observation Lineage",
+    "온톨로지 실시간 동기화 중...": "Syncing live ontology...",
     "Sample · Dry-Run 미실행": "Sample · Dry-Run Not Executed",
     "Sample 모드 (표본 데이터)": "Sample Mode (Sample Data)",
     "Sample 표본 변경 · 운영 요청 없음": "Sample Mutation Only · No Live Request",
@@ -1639,13 +1653,13 @@
     "조건 미달": "Criteria Unmet",
     "운영자 검토 판정 없음": "No Operator Review Verdicts",
     "기록된 승격 · 강등 감사 이력 없음": "No Promotion or Demotion Audit History Recorded",
-    "PostgreSQL audit_log에 승격/회수/강등 이벤트가 기록되면 여기에 표시됩니다.":
-      "Promotion, recall, and demotion events recorded in PostgreSQL audit_log will appear here.",
+    "승격·회수·강등 이벤트가 기록되면 이 타임라인에 자동으로 표시됩니다.":
+      "Promotion, recall, and demotion events will appear automatically in this timeline.",
     "2. Forseti 위험 가드": "2. Forseti Risk Guard",
     "3. Var 승인 필수": "3. Var Approval Required",
     "4. Thor 실행 (Shadow 잠금)": "4. Thor Execution (Shadow Locked)",
     "운영 원장 색인": "Operational Ledger Index",
-    "PostgreSQL 실DB 기준": "Live PostgreSQL DB",
+    "실시간 기준": "Live Baseline",
     "가용 영역 중복 활성화 조치": "Enable Zone Redundancy Action",
 
     // ── Operational Documents Studio (Notion/Loop Editor · Versions · Upload Lineage · Causal Ontology · Pearl Rung 1-3) ──
@@ -1752,14 +1766,6 @@
     "PDF, PPTX, DOCX, Markdown 파일 업로드 영역": "PDF, PPTX, DOCX, Markdown Upload Dropzone",
 
     // ── Pinpoint Drawer & Sample Rules EN 0-leak additions ──
-    "PostgreSQL 운영 이력(measurement.control_loop.v1) 기준 T0 결정론 규칙 즉시 처리 비율입니다.":
-      "Immediate T0 deterministic rule resolution ratio based on PostgreSQL operational history (measurement.control_loop.v1).",
-    "PostgreSQL scope.effective 프로젝션 및 온톨로지 관측 스코프 실측 수입니다.":
-      "Live count from PostgreSQL scope.effective projection and ontology observation scope.",
-    "PostgreSQL 실측 기준 연결된 지식 원본 수입니다. 미연결 커넥터는 0으로 대체하지 않고 별도 표기합니다.":
-      "Live count of connected knowledge sources in PostgreSQL. Disconnected connectors are shown separately instead of 0.",
-    "PostgreSQL 운영 문서 및 카탈로그 실측 합계입니다.":
-      "Live total of operational documents and catalog items in PostgreSQL.",
     "Key Vault 임시 방화벽 예외 만료 자동 감지":
       "Auto-Detect Expiring Key Vault Temporary Firewall Exemptions",
     "PostgreSQL 연결 풀 90% 포화 및 락 대기 감지":

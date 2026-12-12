@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 #[cfg(test)]
 pub(super) fn build_db_grounded_reply(
     req: &ParsedStreamRequest,
@@ -18,9 +17,9 @@ pub(super) fn build_db_grounded_reply_with_focus(
     focus_ev: Option<&crate::repos::chat_focus_resolver::FocusLedgerEvidence>,
 ) -> (String, Vec<Value>, Option<Value>, Vec<String>, &'static str) {
     let clean_prompt = strip_panel_header_prefix(&req.prompt);
-    let clean_lower = clean_prompt.to_ascii_lowercase();
     let lower = req.prompt.to_ascii_lowercase();
-    let is_en = is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
+    let is_en =
+        is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
     let effective_filter_prompt = if is_anaphoric_followup_prompt(&req.prompt) {
         if let Some(ref prev) = req.prior_user_prompt {
             format!("{} {}", prev, req.prompt)
@@ -71,10 +70,10 @@ pub(super) fn build_db_grounded_reply_with_focus(
                 .matched_rules
                 .iter()
                 .any(|r| r.to_ascii_lowercase().contains(&pol_l))
-            && !ev
-                .matched_resources
-                .iter()
-                .any(|r| r.id.to_ascii_lowercase().contains(&pol_l) || r.name.to_ascii_lowercase().contains(&pol_l))
+            && !ev.matched_resources.iter().any(|r| {
+                r.id.to_ascii_lowercase().contains(&pol_l)
+                    || r.name.to_ascii_lowercase().contains(&pol_l)
+            })
     });
     let explicit_sub_missing = explicit_sub_query.as_ref().is_some_and(|sub| {
         let sub_l = sub.to_ascii_lowercase();
@@ -86,47 +85,33 @@ pub(super) fn build_db_grounded_reply_with_focus(
                 .iter()
                 .any(|r| r.id.to_ascii_lowercase().contains(&sub_l))
     });
-    let explicit_typed_state_query = (!type_hints.is_empty()
-        || !excluded_type_hints.is_empty()
-        || state_filter.is_some())
-        && !req.prompt.contains("계통")
-        && !req.prompt.contains("온톨로지")
-        && !req.prompt.contains("규칙")
-        && !req.prompt.contains("인시던트")
-        && !req.prompt.contains("승인")
-        && !req.prompt.contains("공용 네트워크")
-        && !req.prompt.contains("취약점")
-        && !lower.contains("incident")
-        && !lower.contains("approval")
-        && !lower.contains("rule")
-        && (state_filter.is_some()
-            || !excluded_type_hints.is_empty()
-            || req.prompt.contains("목록")
-            || req.prompt.contains("보여")
-            || req.prompt.contains("알려")
-            || lower.starts_with("list ")
-            || lower.contains("list all")
-            || lower.contains("show all"));
-    let is_billing_cost_prompt = clean_lower.contains("focus-cost-export")
-        || clean_prompt.contains("미수집")
-        || clean_prompt.contains("수집되지 않은")
-        || clean_prompt.contains("미측정된")
-        || clean_prompt.contains("청구")
-        || clean_prompt.contains("예산")
-        || clean_prompt.contains("달러")
-        || clean_prompt.contains("과금")
-        || clean_prompt.contains("요금")
-        || clean_lower.contains("billing")
-        || clean_lower.contains("budget")
-        || clean_lower.contains("invoice")
-        || clean_lower.contains("spend")
-        || clean_lower.contains("finops")
-        || ((clean_prompt.contains("비용") || clean_lower.contains("cost"))
-            && !clean_prompt.contains("유휴")
-            && !clean_prompt.contains("할당")
-            && !clean_prompt.contains("중지")
-            && !clean_lower.contains("idle")
-            && !clean_lower.contains("stopped"));
+    let is_qty_prompt = is_quantity_or_count_prompt(&clean_prompt);
+    let explicit_typed_state_query =
+        (!type_hints.is_empty() || !excluded_type_hints.is_empty() || state_filter.is_some())
+            && !req.prompt.contains("계통")
+            && !req.prompt.contains("온톨로지")
+            && !req.prompt.contains("규칙")
+            && !req.prompt.contains("인시던트")
+            && !req.prompt.contains("승인")
+            && !req.prompt.contains("공용 네트워크")
+            && !req.prompt.contains("취약점")
+            && !lower.contains("incident")
+            && !lower.contains("approval")
+            && !lower.contains("rule")
+            && (state_filter.is_some()
+                || is_qty_prompt
+                || !excluded_type_hints.is_empty()
+                || req.prompt.contains("목록")
+                || req.prompt.contains("보여")
+                || req.prompt.contains("알려")
+                || lower.starts_with("list ")
+                || lower.contains("list all")
+                || lower.contains("show all"));
+    if should_route_as_focused_item_reply(req, &clean_prompt, &type_hints, state_filter) {
+        let latest_kst = format_iso_utc_to_kst(&ev.latest_audit_at);
+        return build_focused_item_grounded_reply(req, ev, focus_ev, is_en, &latest_kst);
+    }
+    let is_billing_cost_prompt = is_billing_cost_prompt_guarded(req, &clean_prompt);
     let is_live_monitor_prompt = is_live_monitor_screen_prompt(req, &clean_prompt);
     let is_telemetry_unmeasured_prompt = is_unmeasured_telemetry_prompt(&clean_prompt);
     let is_en_incident_prompt = is_en
@@ -168,7 +153,8 @@ pub(super) fn build_db_grounded_reply_with_focus(
         || req.prompt.contains("고립된 노드")
         || req.prompt.contains("단절된")
         || req.prompt.contains("연결률");
-    let is_en_approval_prompt = is_en && (lower.contains("approval") || lower.contains("safeguard"));
+    let is_en_approval_prompt =
+        is_en && (lower.contains("approval") || lower.contains("safeguard"));
     let is_en_audit_prompt = is_en && (lower.contains("audit") || lower.contains("trail"));
 
     let topic = if detect_sensitive_exfiltration_intent(&req.prompt) {
@@ -263,7 +249,10 @@ pub(super) fn build_db_grounded_reply_with_focus(
             if r.location.is_empty() {
                 clean_parens(&format!("{disp} ({type_ko} · 갱신 {}회)", r.revision))
             } else {
-                clean_parens(&format!("{disp} ({type_ko} · {loc_ko} · 갱신 {}회)", r.revision))
+                clean_parens(&format!(
+                    "{disp} ({type_ko} · {loc_ko} · 갱신 {}회)",
+                    r.revision
+                ))
             }
         })
         .collect();
@@ -301,7 +290,10 @@ pub(super) fn build_db_grounded_reply_with_focus(
                 let vertical_ko = human_vertical_ko(&i.vertical);
                 let sev_ko = human_severity_ko(&i.severity);
                 if i.target_resource.is_empty() {
-                    format!("{} · {vertical_ko} · 심각도 {sev_ko} · {state_ko}", i.incident_number)
+                    format!(
+                        "{} · {vertical_ko} · 심각도 {sev_ko} · {state_ko}",
+                        i.incident_number
+                    )
                 } else {
                     format!(
                         "{} · 대상 {} · {vertical_ko} · 심각도 {sev_ko} · {state_ko}",
@@ -333,9 +325,11 @@ pub(super) fn build_db_grounded_reply_with_focus(
     };
 
     let match_note = if ev.keyword_matched {
-        format!("검색어({})와 일치하는 실측 리소스 조회", ev.keywords.join(", "))
-    } else if ev.keywords.is_empty()
-        || (ev.keywords.len() == 1 && ev.keywords[0] == "active-scope")
+        format!(
+            "검색어({})와 일치하는 실측 리소스 조회",
+            ev.keywords.join(", ")
+        )
+    } else if ev.keywords.is_empty() || (ev.keywords.len() == 1 && ev.keywords[0] == "active-scope")
     {
         "전체 관측 범위의 최신 실측 현황 조회".to_string()
     } else {
@@ -407,12 +401,18 @@ pub(super) fn build_db_grounded_reply_with_focus(
         ];
         for f in ev.code_security_findings.iter().take(5) {
             let adv = if f.advisory_ids.is_empty() {
-                if f.rule_id.is_empty() { "code-security" } else { f.rule_id.as_str() }
+                if f.rule_id.is_empty() {
+                    "code-security"
+                } else {
+                    f.rule_id.as_str()
+                }
             } else {
                 f.advisory_ids[0].as_str()
             };
             let loc = match f.line {
-                Some(ln) if !f.file_path.is_empty() => format!("`{}` (`{}:{ln}`)", f.repo, f.file_path),
+                Some(ln) if !f.file_path.is_empty() => {
+                    format!("`{}` (`{}:{ln}`)", f.repo, f.file_path)
+                }
                 _ if !f.file_path.is_empty() => format!("`{}` (`{}`)", f.repo, f.file_path),
                 _ => format!("`{}`", f.repo),
             };
@@ -479,7 +479,11 @@ pub(super) fn build_db_grounded_reply_with_focus(
         };
         for u in rb.user_principals.iter().take(15) {
             let dn = if u.display_name.is_empty() {
-                if is_en { "uncollected (Graph required)" } else { "미수집 (Microsoft Graph 필요)" }
+                if is_en {
+                    "uncollected (Graph required)"
+                } else {
+                    "미수집 (Microsoft Graph 필요)"
+                }
             } else {
                 u.display_name.as_str()
             };
@@ -491,7 +495,15 @@ pub(super) fn build_db_grounded_reply_with_focus(
             let scopes = if u.scopes.is_empty() {
                 String::new()
             } else {
-                format!(" ({})", u.scopes.iter().take(2).cloned().collect::<Vec<_>>().join(", "))
+                format!(
+                    " ({})",
+                    u.scopes
+                        .iter()
+                        .take(2)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
             };
             table_rows.push(format!(
                 "| `{}` | `{}` | {} | {} | {}{} |",
@@ -504,7 +516,10 @@ pub(super) fn build_db_grounded_reply_with_focus(
             format!("\n\n{}", table_rows.join("\n"))
         };
         if is_en {
-            let inference_block = if asks_named_admin && !rb.display_name_available && !rb.user_principals.is_empty() {
+            let inference_block = if asks_named_admin
+                && !rb.display_name_available
+                && !rb.user_principals.is_empty()
+            {
                 let top_owner = rb
                     .user_principals
                     .first()
@@ -534,7 +549,10 @@ pub(super) fn build_db_grounded_reply_with_focus(
                 rb.managed_identity_resources_total
             )
         } else {
-            let inference_block = if asks_named_admin && !rb.display_name_available && !rb.user_principals.is_empty() {
+            let inference_block = if asks_named_admin
+                && !rb.display_name_available
+                && !rb.user_principals.is_empty()
+            {
                 let top_owner = rb
                     .user_principals
                     .first()
@@ -612,9 +630,10 @@ pub(super) fn build_db_grounded_reply_with_focus(
             )
         }
     } else if topic == "code_security" {
-        let cs_sum = super::chat_vuln_causality_context::summarize_chat_code_security_pipeline_and_rung3(
-            &ev.code_security_findings,
-        );
+        let cs_sum =
+            super::chat_vuln_causality_context::summarize_chat_code_security_pipeline_and_rung3(
+                &ev.code_security_findings,
+            );
         if is_en {
             format!(
                 "### Code Security Vulnerabilities & Pearl Rung-3 Remediation Guidance\n\n\
@@ -646,25 +665,31 @@ pub(super) fn build_db_grounded_reply_with_focus(
                 cs_sum.rung3_baseline_risk
             );
             let finding_summary = if let Some(first) = ev.code_security_findings.first() {
-            let adv = first
-                .advisory_ids
-                .first()
-                .map(String::as_str)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(if first.rule_id.is_empty() { "취약점 항목" } else { first.rule_id.as_str() });
-            let loc = match first.line {
-                Some(ln) if !first.file_path.is_empty() => format!("`{}:{ln}`", first.file_path),
-                _ if !first.file_path.is_empty() => format!("`{}`", first.file_path),
-                _ => "저장소 스캔 항목".to_string(),
-            };
-            let fix_line = if !first.fixed_version.is_empty() {
-                format!("권고 패치 버전: **`{}`**", first.fixed_version)
-            } else if !first.remediation.is_empty() {
-                first.remediation.clone()
-            } else {
-                "해당 패키지의 최신 보안 패치 릴리스로 상향하고 종속성 잠금·회귀 테스트 후 PR 배포".to_string()
-            };
-            format!(
+                let adv = first
+                    .advisory_ids
+                    .first()
+                    .map(String::as_str)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(if first.rule_id.is_empty() {
+                        "취약점 항목"
+                    } else {
+                        first.rule_id.as_str()
+                    });
+                let loc = match first.line {
+                    Some(ln) if !first.file_path.is_empty() => {
+                        format!("`{}:{ln}`", first.file_path)
+                    }
+                    _ if !first.file_path.is_empty() => format!("`{}`", first.file_path),
+                    _ => "저장소 스캔 항목".to_string(),
+                };
+                let fix_line = if !first.fixed_version.is_empty() {
+                    format!("권고 패치 버전: **`{}`**", first.fixed_version)
+                } else if !first.remediation.is_empty() {
+                    first.remediation.clone()
+                } else {
+                    "해당 패키지의 최신 보안 패치 릴리스로 상향하고 종속성 잠금·회귀 테스트 후 PR 배포".to_string()
+                };
+                format!(
                 "실측 코드 보안 스캔 원장에서 **`{}`** 저장소의 {loc} 대상 **{adv}** 포함 **{}건**의 매칭 항목을 확인했습니다[1].\n\n\
                  - **런타임 영향 범위**: {resource_summary}\n\
                  - **온톨로지 계통**: {link_summary}[2]{causal_ko}\n\
@@ -673,16 +698,16 @@ pub(super) fn build_db_grounded_reply_with_focus(
                 first.repo,
                 ev.code_security_findings.len()
             )
-        } else {
-            format!(
+            } else {
+                format!(
                 "실측 코드 보안 스캔 원장(`runtime:code-security-issues`)에서 질문과 직접 일치하는 CVE/패키지 항목은 확인되지 않았으나, 연관 런타임 온톨로지 리소스를 대조했습니다[1].\n\n\
                  - **연관 런타임 대상**: {resource_summary}\n\
                  - **온톨로지 계통**: {link_summary}[2]\n\
                  - **안전한 패치 가이드**: 대상 manifest(예: `requirements.txt`)의 취약 패키지 버전을 벤더 보안 권고 패치 버전 이상으로 상향 → 로컬/CI 의존성 해결 및 단위·통합 테스트 실행 → 컨테이너 이미지 재스캔 후 승인된 배포 파이프라인으로 롤아웃하세요.\n\
                  - **미수집 범위 안내**: 로컬 DB 실측만으로는 패키지별 코드 호출 경로(AST) 및 업스트림 어드바이저리 패치 버전이 자동 확인되지 않으므로, 운영 코드 보안(`/operations/code-security`)에서 스캔 원문을 함께 확인하세요[3].{resource_table}"
             )
-        };
-        format!("### 코드 보안 · 취약 패키지 영향 범위 및 패치 가이드\n\n{finding_summary}")
+            };
+            format!("### 코드 보안 · 취약 패키지 영향 범위 및 패치 가이드\n\n{finding_summary}")
         }
     } else if topic == "governance_rag" {
         if is_en {
@@ -803,9 +828,9 @@ pub(super) fn build_db_grounded_reply_with_focus(
                         let name_lc = rg.name.to_ascii_lowercase();
                         let loc_lc = rg.location.to_ascii_lowercase();
                         let scope_lc = rg.scope_id.to_ascii_lowercase();
-                        filters
-                            .iter()
-                            .any(|f| name_lc.contains(f) || loc_lc.contains(f) || scope_lc.contains(f))
+                        filters.iter().any(|f| {
+                            name_lc.contains(f) || loc_lc.contains(f) || scope_lc.contains(f)
+                        })
                     })
                     .collect()
             };
@@ -878,10 +903,16 @@ pub(super) fn build_db_grounded_reply_with_focus(
                     .chain(ev.key_workload_states.iter())
                 {
                     if r.resource_group.eq_ignore_ascii_case(target_rg)
-                        || r.id.to_ascii_lowercase().contains(&target_rg.to_ascii_lowercase())
+                        || r.id
+                            .to_ascii_lowercase()
+                            .contains(&target_rg.to_ascii_lowercase())
                     {
                         let loc_v = if is_en {
-                            if r.location.trim().is_empty() { "unspecified".to_string() } else { r.location.clone() }
+                            if r.location.trim().is_empty() {
+                                "unspecified".to_string()
+                            } else {
+                                r.location.clone()
+                            }
                         } else {
                             human_location_ko(&r.location)
                         };
@@ -890,7 +921,11 @@ pub(super) fn build_db_grounded_reply_with_focus(
                             r.name,
                             r.resource_type,
                             loc_v,
-                            if r.state.is_empty() { "observed" } else { r.state.as_str() }
+                            if r.state.is_empty() {
+                                "observed"
+                            } else {
+                                r.state.as_str()
+                            }
                         );
                         if seen_m.insert(line.clone()) {
                             m_rows.push(line);
@@ -901,16 +936,29 @@ pub(super) fn build_db_grounded_reply_with_focus(
                     }
                 }
                 for r in &ev.matched_resources {
-                    if r.id.to_ascii_lowercase().contains(&target_rg.to_ascii_lowercase())
+                    if r.id
+                        .to_ascii_lowercase()
+                        .contains(&target_rg.to_ascii_lowercase())
                         && !r.name.eq_ignore_ascii_case(target_rg)
                     {
-                        let disp = short_resource_id(&display_name_for_entity(&r.id, &r.object_type, &r.name));
+                        let disp = short_resource_id(&display_name_for_entity(
+                            &r.id,
+                            &r.object_type,
+                            &r.name,
+                        ));
                         let loc_v = if is_en {
-                            if r.location.trim().is_empty() { "unspecified".to_string() } else { r.location.clone() }
+                            if r.location.trim().is_empty() {
+                                "unspecified".to_string()
+                            } else {
+                                r.location.clone()
+                            }
                         } else {
                             human_location_ko(&r.location)
                         };
-                        let line = format!("| `{disp}` | `{}` | {} | **observed** |", r.object_type, loc_v);
+                        let line = format!(
+                            "| `{disp}` | `{}` | {} | **observed** |",
+                            r.object_type, loc_v
+                        );
                         if seen_m.insert(line.clone()) {
                             m_rows.push(line);
                             if m_rows.len() >= 22 {
@@ -921,9 +969,15 @@ pub(super) fn build_db_grounded_reply_with_focus(
                 }
                 if m_rows.len() > 2 {
                     if is_en {
-                        format!("\n\n#### Member Resources in `{target_rg}`\n{}", m_rows.join("\n"))
+                        format!(
+                            "\n\n#### Member Resources in `{target_rg}`\n{}",
+                            m_rows.join("\n")
+                        )
                     } else {
-                        format!("\n\n#### `{target_rg}` 소속 실측 리소스 목록\n{}", m_rows.join("\n"))
+                        format!(
+                            "\n\n#### `{target_rg}` 소속 실측 리소스 목록\n{}",
+                            m_rows.join("\n")
+                        )
                     }
                 } else {
                     String::new()
@@ -992,7 +1046,16 @@ pub(super) fn build_db_grounded_reply_with_focus(
                 .location_counts
                 .iter()
                 .take(8)
-                .map(|(loc, cnt)| format!("{} ({cnt})", if loc.is_empty() { "unspecified" } else { loc.as_str() }))
+                .map(|(loc, cnt)| {
+                    format!(
+                        "{} ({cnt})",
+                        if loc.is_empty() {
+                            "unspecified"
+                        } else {
+                            loc.as_str()
+                        }
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join(", ");
             let obs_en = if ev.newest_resource_updated_at.trim().is_empty() {
@@ -1064,6 +1127,16 @@ pub(super) fn build_db_grounded_reply_with_focus(
                 ev.azure_resources_total, ev.resource_groups_total
             )
         }
+    } else if topic == "resource_states" && is_qty_prompt && !type_hints.is_empty() {
+        build_typed_quantity_reply(
+            ev,
+            &type_hints,
+            &excluded_type_hints,
+            state_filter,
+            &region_filters,
+            &rg_filters,
+            is_en,
+        )
     } else if topic == "resource_states" {
         let obs_kst = format_iso_utc_to_kst(&ev.newest_resource_updated_at);
         let obs_en = if ev.newest_resource_updated_at.trim().is_empty() {
@@ -1092,7 +1165,12 @@ pub(super) fn build_db_grounded_reply_with_focus(
                 .into_iter()
                 .filter(|r| {
                     let type_ok = type_hints.is_empty()
-                        || resource_matches_type_hints(&r.resource_type, &r.id, &r.name, &type_hints);
+                        || resource_matches_type_hints(
+                            &r.resource_type,
+                            &r.id,
+                            &r.name,
+                            &type_hints,
+                        );
                     let not_excluded = excluded_type_hints.is_empty()
                         || !resource_matches_type_hints(
                             &r.resource_type,
@@ -1100,7 +1178,8 @@ pub(super) fn build_db_grounded_reply_with_focus(
                             &r.name,
                             &excluded_type_hints,
                         );
-                    let state_ok = state_filter.map_or(true, |sf| state_matches_filter(&r.state, sf));
+                    let state_ok =
+                        state_filter.map_or(true, |sf| state_matches_filter(&r.state, sf));
                     let region_ok = region_filters.is_empty()
                         || region_filters.iter().any(|rf| {
                             r.location.to_ascii_lowercase().contains(rf.as_str())
@@ -1187,7 +1266,11 @@ pub(super) fn build_db_grounded_reply_with_focus(
                     parts.push(type_hints[0]);
                 }
                 if !excluded_type_hints.is_empty() {
-                    parts.push(if is_en { "excluded-type" } else { "유형 제외" });
+                    parts.push(if is_en {
+                        "excluded-type"
+                    } else {
+                        "유형 제외"
+                    });
                 }
                 for rf in &region_filters {
                     parts.push(rf.as_str());
@@ -1317,13 +1400,18 @@ pub(super) fn build_db_grounded_reply_with_focus(
                 ev.latest_snapshot_at.replace('T', " ")
             };
             let mut rows = vec![
-                "| Resource Group | Resource Type | Updated (24h) | Latest Observed (UTC) |".to_string(),
+                "| Resource Group | Resource Type | Updated (24h) | Latest Observed (UTC) |"
+                    .to_string(),
                 "| --- | --- | ---: | --- |".to_string(),
             ];
             for c in ev.recent_changes.iter().take(20) {
                 rows.push(format!(
                     "| `{}` | `{}` | {} | {} |",
-                    if c.resource_group.is_empty() { "subscription" } else { c.resource_group.as_str() },
+                    if c.resource_group.is_empty() {
+                        "subscription"
+                    } else {
+                        c.resource_group.as_str()
+                    },
                     c.resource_type,
                     c.updated_count,
                     c.latest_updated_at.replace('T', " ")
@@ -1353,7 +1441,11 @@ pub(super) fn build_db_grounded_reply_with_focus(
             for c in ev.recent_changes.iter().take(20) {
                 rows.push(format!(
                     "| `{}` | `{}` | {}건 | {} |",
-                    if c.resource_group.is_empty() { "구독 수준" } else { c.resource_group.as_str() },
+                    if c.resource_group.is_empty() {
+                        "구독 수준"
+                    } else {
+                        c.resource_group.as_str()
+                    },
                     c.resource_type,
                     c.updated_count,
                     format_iso_utc_to_kst(&c.latest_updated_at)
@@ -1403,7 +1495,14 @@ pub(super) fn build_db_grounded_reply_with_focus(
             )
         }
     } else if topic == "live_monitor" {
-        build_live_monitor_summary_reply(req, ev, focus_ev, is_en, &latest_audit_kst, &incident_summary)
+        build_live_monitor_summary_reply(
+            req,
+            ev,
+            focus_ev,
+            is_en,
+            &latest_audit_kst,
+            &incident_summary,
+        )
     } else if topic == "telemetry_unavailable" {
         build_telemetry_unavailable_reply(ev, is_en, &latest_audit_kst)
     } else if topic == "unavailable" {
@@ -1468,7 +1567,8 @@ pub(super) fn build_db_grounded_reply_with_focus(
             )
         } else {
             let mut rows = vec![
-                "| 보안 대상 유형 | 총 리소스 | 관리자 계정(On) | 공용 접근(On) | 공용 접근(Off) |".to_string(),
+                "| 보안 대상 유형 | 총 리소스 | 관리자 계정(On) | 공용 접근(On) | 공용 접근(Off) |"
+                    .to_string(),
                 "| --- | --- | --- | --- | --- |".to_string(),
             ];
             for sp in &ev.security_posture {
@@ -1517,7 +1617,8 @@ pub(super) fn build_db_grounded_reply_with_focus(
                 if rt_l.len() < 3 {
                     continue;
                 }
-                let rt_compact: String = rt_l.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+                let rt_compact: String =
+                    rt_l.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
                 let direct_hit = nq_rule.lower.contains(&rt_l)
                     || (rt_compact.len() >= 5 && nq_rule.compact.contains(&rt_compact))
                     || (!type_hints.is_empty()
@@ -1531,31 +1632,37 @@ pub(super) fn build_db_grounded_reply_with_focus(
         let is_rule_filtered = !exact_rule_matches.is_empty()
             || !sev_filters.is_empty()
             || !rule_type_filters.is_empty();
-        let display_rules: Vec<&crate::repos::chat::ChatRuleSummaryRow> = if !exact_rule_matches.is_empty() {
-            exact_rule_matches
-        } else if !sev_filters.is_empty() || !rule_type_filters.is_empty() {
-            ev.observed_rules
-                .iter()
-                .filter(|r| {
-                    let sev_ok = sev_filters.is_empty()
-                        || sev_filters.iter().any(|sf| r.severity.eq_ignore_ascii_case(sf));
-                    let rt_ok = rule_type_filters.is_empty()
-                        || rule_type_filters
-                            .iter()
-                            .any(|rtf| r.resource_type.eq_ignore_ascii_case(rtf));
-                    sev_ok && rt_ok
-                })
-                .collect()
-        } else {
-            ev.observed_rules.iter().collect()
-        };
+        let display_rules: Vec<&crate::repos::chat::ChatRuleSummaryRow> =
+            if !exact_rule_matches.is_empty() {
+                exact_rule_matches
+            } else if !sev_filters.is_empty() || !rule_type_filters.is_empty() {
+                ev.observed_rules
+                    .iter()
+                    .filter(|r| {
+                        let sev_ok = sev_filters.is_empty()
+                            || sev_filters
+                                .iter()
+                                .any(|sf| r.severity.eq_ignore_ascii_case(sf));
+                        let rt_ok = rule_type_filters.is_empty()
+                            || rule_type_filters
+                                .iter()
+                                .any(|rtf| r.resource_type.eq_ignore_ascii_case(rtf));
+                        sev_ok && rt_ok
+                    })
+                    .collect()
+            } else {
+                ev.observed_rules.iter().collect()
+            };
         if is_en {
             let mut rows = vec![
                 "| Rule ID | Target Type | Severity |".to_string(),
                 "| --- | --- | --- |".to_string(),
             ];
             for r in display_rules.iter().take(20) {
-                rows.push(format!("| `{}` | `{}` | {} |", r.rule_id, r.resource_type, r.severity));
+                rows.push(format!(
+                    "| `{}` | `{}` | {} |",
+                    r.rule_id, r.resource_type, r.severity
+                ));
             }
             let tbl = if display_rules.is_empty() {
                 "\n\nNo rules matched the requested severity/type filter (0).".to_string()
@@ -1677,9 +1784,12 @@ pub(super) fn build_db_grounded_reply_with_focus(
             )
         }
     } else if topic == "risks" {
-        let asks_all = req.prompt.contains("포함") || req.prompt.contains("전체") || lower.contains("all ");
+        let asks_all =
+            req.prompt.contains("포함") || req.prompt.contains("전체") || lower.contains("all ");
         let resolved_only = !asks_all
-            && (req.prompt.contains("해결된") || lower.contains("resolved") || lower.contains("closed"));
+            && (req.prompt.contains("해결된")
+                || lower.contains("resolved")
+                || lower.contains("closed"));
         let open_only = !asks_all
             && !resolved_only
             && (req.prompt.contains("진행 중")
@@ -1712,7 +1822,11 @@ pub(super) fn build_db_grounded_reply_with_focus(
                     format!(
                         "- **{}** (target: `{}`, vertical: {}, severity: {}, state: {})",
                         i.incident_number,
-                        if i.target_resource.is_empty() { "unassigned" } else { i.target_resource.as_str() },
+                        if i.target_resource.is_empty() {
+                            "unassigned"
+                        } else {
+                            i.target_resource.as_str()
+                        },
                         i.vertical,
                         i.severity,
                         i.state
@@ -1750,7 +1864,10 @@ pub(super) fn build_db_grounded_reply_with_focus(
                         let vertical_ko = human_vertical_ko(&i.vertical);
                         let sev_ko = human_severity_ko(&i.severity);
                         if i.target_resource.is_empty() {
-                            format!("{} · {vertical_ko} · 심각도 {sev_ko} · {state_ko}", i.incident_number)
+                            format!(
+                                "{} · {vertical_ko} · 심각도 {sev_ko} · {state_ko}",
+                                i.incident_number
+                            )
                         } else {
                             format!(
                                 "{} · 대상 {} · {vertical_ko} · 심각도 {sev_ko} · {state_ko}",
@@ -1769,7 +1886,11 @@ pub(super) fn build_db_grounded_reply_with_focus(
                     "| --- | --- | --- | --- | --- |".to_string(),
                 ];
                 for i in filtered_incidents.iter().take(6) {
-                    let target = if i.target_resource.is_empty() { "미지정" } else { i.target_resource.as_str() };
+                    let target = if i.target_resource.is_empty() {
+                        "미지정"
+                    } else {
+                        i.target_resource.as_str()
+                    };
                     rows.push(format!(
                         "| **{}** | `{target}` | {} | {} | {} |",
                         i.incident_number,
@@ -1778,7 +1899,11 @@ pub(super) fn build_db_grounded_reply_with_focus(
                         human_state_ko(&i.state)
                     ));
                 }
-                format!("\n\n#### 실측 인시던트 현황 ({}건)\n{}", filtered_incidents.len(), rows.join("\n"))
+                format!(
+                    "\n\n#### 실측 인시던트 현황 ({}건)\n{}",
+                    filtered_incidents.len(),
+                    rows.join("\n")
+                )
             };
             format!(
                 "### 리스크 · 인시던트 우선순위 요약\n\n\
@@ -1803,7 +1928,16 @@ pub(super) fn build_db_grounded_reply_with_focus(
             .location_counts
             .iter()
             .take(6)
-            .map(|(loc, cnt)| format!("`{}`: {cnt}", if loc.is_empty() { "unspecified" } else { loc.as_str() }))
+            .map(|(loc, cnt)| {
+                format!(
+                    "`{}`: {cnt}",
+                    if loc.is_empty() {
+                        "unspecified"
+                    } else {
+                        loc.as_str()
+                    }
+                )
+            })
             .collect::<Vec<_>>()
             .join(" · ");
         format!(
@@ -1849,15 +1983,14 @@ pub(super) fn build_db_grounded_reply_with_focus(
 
     if topic != "sensitive_blocked" {
         append_strong_rag_evidence_if_needed(&mut body, topic, &ev.rag_documents, is_en);
-        append_stale_snapshot_banner_if_needed(&mut body, &ev.newest_resource_updated_at, &ev.latest_snapshot_at, is_en);
+        append_stale_snapshot_banner_if_needed(
+            &mut body,
+            &ev.newest_resource_updated_at,
+            &ev.latest_snapshot_at,
+            is_en,
+        );
     }
-    let (citations, proposal, followups) = build_grounded_citations_and_followups(
-        req,
-        ev,
-        is_en,
-        &lower,
-        topic,
-        &relevant_incidents,
-    );
+    let (citations, proposal, followups) =
+        build_grounded_citations_and_followups(req, ev, is_en, &lower, topic, &relevant_incidents);
     (body, citations, proposal, followups, topic)
 }

@@ -17,7 +17,33 @@
         setHubBadge("hubBadgeCodeSecurity", "-", "코드 보안 미측정");
         setHubBadge("hubBadgeHilQueue", "-", "승인 요청 미측정");
       }
+      // Hydrate unified end-to-end observability closed-loop state (alerts, RCA, preventive gaps, unauthorized changes)
+      try {
+        const clRes = await live.fetchJson("/api/v4/operations/observability-closed-loop", summaryAbortCtrl ? { signal: summaryAbortCtrl.signal } : undefined);
+        if (clRes && clRes.ok && clRes.data && clRes.data.measurement_status === "measured") {
+          window.__fdaiObservabilityClosedLoop = clRes.data;
+          const clSum = clRes.data.summary || {};
+          if (typeof clSum.active_alerts === "number" && clSum.active_alerts > 0) {
+            setHubBadge("hubBadgeAlertQuality", String(clSum.active_alerts), `활성 알림 ${clSum.active_alerts}건`);
+          }
+        }
+      } catch (_clErr) {
+        window.__fdaiReportDiag?.("operations-closed-loop", _clErr);
+      }
     }
+
+    window.fdaiAckOperationalAlert = async function fdaiAckOperationalAlert(alertId) {
+      const cleanId = String(alertId || "").trim();
+      if (!cleanId) return { ok: false, status: "invalid_alert_id" };
+      const resp = await fetch("/api/v4/operations/observability-closed-loop/ack", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ alert_id: cleanId }),
+      });
+      const body = await resp.json().catch(() => ({}));
+      if (resp.ok) { try { await probeSummaryForBadges(); } catch (_e) {} }
+      return { ok: resp.ok, status: resp.status, body };
+    };
 
     const OPS_QUERY_PANELS = new Set(["incidents", "hil-queue", "code-security", "vulnerability-risk", "configuration-baselines", "alert-quality"]);
     const opsQueryFilters = new Map();
@@ -720,14 +746,14 @@
       if (badge) {
         badge.className = `cs-badge tone-${safeTone(tone)}`;
         const label = stateLabel === "loading"
-          ? "실측 데이터 조회 중…"
+          ? "실제 운영 데이터 조회 중…"
           : stateLabel === "measured"
-            ? (sourceLabel === "postgres-direct" ? "PostgreSQL 실측 연결" : "Live 실측 연결")
+            ? "실제 운영 데이터 연결됨"
             : stateLabel === "partial"
-              ? "Live 부분 관측"
+              ? "일부 운영 데이터 연결됨"
               : stateLabel === "error"
-                ? "운영 API 연결 오류"
-                : "Live 미측정 (0 대체 금지)";
+                ? "운영 서비스 연결 오류"
+                : "데이터 수집 대기 중 (0 대체 금지)";
         badge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(label));
       }
       if (detail) {
@@ -826,11 +852,11 @@
     function startLiveSse() {
       stopLiveSse();
       if (livePaused) {
-        updateLiveStreamBadge("paused", "스트림 일시정지됨", "sre");
+        updateLiveStreamBadge("paused", "자동 갱신 일시정지", "sre");
         const freshBadge = document.getElementById("liveTileFreshnessBadge");
         if (freshBadge) {
           freshBadge.className = "cs-badge tone-sre";
-          freshBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("관측 일시정지"));
+          freshBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("갱신 일시정지"));
         }
         return;
       }
@@ -866,16 +892,23 @@
           lastLiveSseRxAt = Date.now();
           lastLiveSseLatencyMs = typeof payload.db_latency_ms === "number" ? payload.db_latency_ms : lastLiveSseLatencyMs;
           setStreamingVisual(true);
-          const srcTag = payload.source === "postgres-direct" ? "PostgreSQL 실측" : "실측 활성";
           const c = payload.counts;
-          const latTxt = typeof lastLiveSseLatencyMs === "number" ? ` · DB ${lastLiveSseLatencyMs}ms` : "";
-          updateLiveStreamBadge("measured", `실시간 스트림 연결 · ${srcTag}${latTxt} · #${liveSseTickCount}`, "live");
+          updateLiveStreamBadge("measured", "실시간 연결됨", "live");
+          const streamBadgeEl = document.getElementById("liveStreamStatusBadge");
+          if (streamBadgeEl) {
+            const latDesc = typeof lastLiveSseLatencyMs === "number"
+              ? ` · 응답 ${lastLiveSseLatencyMs >= 1000 ? `${(lastLiveSseLatencyMs / 1000).toFixed(1)}초` : `${Math.round(lastLiveSseLatencyMs)}ms`}`
+              : "";
+            streamBadgeEl.title = `실시간 데이터 연결 정상 (${liveSseTickCount}회 수신${latDesc})`;
+          }
 
           const dropEl = document.getElementById("liveDroppedFrames");
           if (dropEl) {
             const serverDropped = typeof payload.dropped_frames === "number" ? payload.dropped_frames : 0;
             const totalDropped = serverDropped + liveSseDroppedCount;
-            dropEl.textContent = `${totalDropped}건 (수신 #${liveSseTickCount})`;
+            dropEl.textContent = totalDropped === 0
+              ? `정상 (${liveSseTickCount}회 수신)`
+              : `재연결 ${totalDropped}회 (${liveSseTickCount}회 수신)`;
           }
 
           /* Wave 4 R032: Diff-gate heavy DOM/tile/source-health updates by frame signature */
@@ -913,8 +946,8 @@
             tickLiveRelativeAges();
             const syncNoticeEl = document.getElementById("liveTileSyncNotice");
             const syncMono = syncNoticeEl?.querySelector(".ops-mono");
-            if (syncMono && /SSE/.test(syncMono.textContent || "")) {
-              syncMono.textContent = `SSE 연결 정상 (#${liveSseTickCount})`;
+            if (syncMono && /연결/.test(syncMono.textContent || "")) {
+              syncMono.textContent = "실시간 연결 정상";
             }
             return;
           }
@@ -926,7 +959,7 @@
           if (c && typeof c === "object") {
             const obsEl = document.getElementById("liveObservedCount");
             if (obsEl && typeof c.observed_resources === "number") {
-              obsEl.textContent = `${c.observed_resources.toLocaleString()}개 (링크 ${(c.observed_links || 0).toLocaleString()})`;
+              obsEl.textContent = `${c.observed_resources.toLocaleString()}개 (연결 관계 ${(c.observed_links || 0).toLocaleString()}건)`;
             }
             const rLbl = document.getElementById("liveActiveRulesLabel");
             if (rLbl) rLbl.textContent = "승인 대기";
@@ -991,10 +1024,10 @@
           applyLiveStreamFrameToTiles(payload);
         } else if (st === "partial") {
           setStreamingVisual(true);
-          updateLiveStreamBadge("partial", "실시간 스트림 연결 · 부분 관측", "sre");
+          updateLiveStreamBadge("partial", "실시간 연결됨 · 일부 수집기 점검 필요", "sre");
         } else {
           setStreamingVisual(false);
-          updateLiveStreamBadge("not-measured", "실시간 스트림 연결 · 미측정 (0 대체 금지)", "neutral");
+          updateLiveStreamBadge("not-measured", "실시간 연결됨 · 데이터 대기 중", "neutral");
         }
       };
       let myEs = null;
@@ -1007,14 +1040,14 @@
         sseErrorCount += 1;
         liveSseDroppedCount += 1;
         const dropEl = document.getElementById("liveDroppedFrames");
-        if (dropEl) dropEl.textContent = `${liveSseDroppedCount}건 (재연결 대기)`;
+        if (dropEl) dropEl.textContent = `재연결 대기 (${liveSseDroppedCount}회)`;
         if (sseErrorCount >= 3) {
           stopLiveSse();
-          updateLiveStreamBadge("not-measured", "SSE 재연결 중단 (3회 실패 · 지금 새로고침으로 재시도)", "neutral");
+          updateLiveStreamBadge("not-measured", "실시간 연결 중단 · 새로고침으로 재연결", "neutral");
           return;
         }
         if (!livePaused && isLiveDataMode()) {
-          updateLiveStreamBadge("not-measured", `SSE 재연결 대기 (${sseErrorCount}/3) · 미측정`, "sre");
+          updateLiveStreamBadge("not-measured", `실시간 재연결 중 (${sseErrorCount}/3)`, "sre");
         }
       });
       if (es) {
@@ -1089,11 +1122,11 @@
           }
           if (st === "measured") {
             const msg = src === "postgres-direct"
-              ? "실측 DB 조회 완료 · 미수집 0 대체 금지"
-              : "권위 관측 데이터 연결됨";
+              ? "운영 데이터 정상 연결 · 미수집 항목 0 대체 금지"
+              : "운영 데이터 정상 연결";
             const msgTip = src === "postgres-direct"
-              ? "실측 운영 데이터베이스 직접 조회 완료. 미수집 값은 0으로 대체하지 않고 미측정으로 구분 표시합니다."
-              : "권위 관측 데이터 소스에 정상 연결되었습니다.";
+              ? "실제 운영 데이터 조회가 완료되었습니다. 수집되지 않은 값은 0으로 대체하지 않고 미수집으로 구분 표시합니다."
+              : "실제 운영 데이터 소스에 정상 연결되었습니다.";
             hydrateOperationsPanel(panelId, res.data, { fromPulse: Boolean(opts.fromPulse) });
             if (!opts.fromPulse && typeof restoreOpsUrlStateForPanel === "function") restoreOpsUrlStateForPanel(panelId);
             updateLiveMeasurementBar("measured", url, msg, "live", src, panelId, msgTip);
@@ -1146,7 +1179,7 @@
       opsPanelFetchedAt.delete("live");
       probeActivePanelApi("live", { force: true });
       if (!livePaused && isLiveDataMode()) startLiveSse();
-      showToast("실시간 운영 스트림과 DB 현황을 새로고침했습니다.");
+      showToast("실시간 모니터링 현황을 새로고침했습니다.");
     });
 
     const pauseBtn = document.getElementById("livePauseBtn");
@@ -1154,10 +1187,10 @@
       pauseBtn.addEventListener("click", () => {
         livePaused = pauseBtn.getAttribute("aria-pressed") !== "true";
         pauseBtn.setAttribute("aria-pressed", String(livePaused));
-        pauseBtn.textContent = livePaused ? "스트림 재개" : "스트림 일시정지";
+        pauseBtn.textContent = livePaused ? "자동 갱신 재개" : "자동 갱신 일시정지";
         if (livePaused) {
           stopLiveSse();
-          updateLiveStreamBadge("paused", "스트림 일시정지됨", "sre");
+          updateLiveStreamBadge("paused", "자동 갱신 일시정지", "sre");
         } else {
           startLiveSse();
         }

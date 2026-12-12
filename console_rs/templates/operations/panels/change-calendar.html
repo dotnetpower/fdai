@@ -1,32 +1,32 @@
-          <section class="panel-view" data-panel-id="change-calendar" data-hub-root="change-requests" data-panel-title="변경 캘린더 · 프리즈" data-panel-summary="유지보수(Maintenance) · 동결(Freeze) · 차단(Blackout) 창, 온톨로지 리소스 충돌 및 미승인 외부 변경(Unauthorized Change) 탐지" hidden>
+          <section class="panel-view" data-panel-id="change-calendar" data-hub-root="change-requests" data-panel-title="변경 캘린더 · 동결 일정" data-panel-summary="유지보수·동결·차단 일정, 리소스 충돌 및 미승인 외부 변경 탐지" hidden>
             <section class="split-2to1" aria-label="변경 캘린더 및 미승인 변경 탐지">
               <div class="surface-card">
                 <div class="card-head">
                   <div>
-                    <h3 class="card-title">변경 캘린더 · Freeze / Blackout 창</h3>
-                    <p class="card-sub">예정 변경과 Freeze/Blackout 창, 진행 중 Sev1/Sev2 인시던트(Active Incident Hold)를 단일 타임라인에서 교차 검증합니다.</p>
+                    <h3 class="card-title">변경 캘린더 · 동결 · 차단 일정</h3>
+                    <p class="card-sub">예정된 변경 일정, 동결·차단 기간, 진행 중인 주요 장애(SEV-1/2)를 한 타임라인에서 교차 확인합니다.</p>
                   </div>
                   <div class="toolbar-inline">
-                    <span class="cs-badge tone-neutral" id="chgConflictSummaryBadge" aria-live="polite"><span class="cs-dot"></span>충돌 0건</span>
-                    <span class="cs-badge tone-neutral" id="chgCalStatusBadge"><span class="cs-dot"></span>미측정 대기</span>
+                    <span class="cs-badge tone-neutral" id="chgConflictSummaryBadge" aria-live="polite"><span class="cs-dot"></span>충돌 미수집</span>
+                    <span class="cs-badge tone-neutral" id="chgCalStatusBadge"><span class="cs-dot"></span>데이터 대기 중</span>
                   </div>
                 </div>
                 <div id="chgCalWindowsBody" style="display:grid;gap:8px;margin-top:8px;">
                   <div class="insp-card">
-                    <div class="insp-title">변경 허용 창 상태</div>
-                    <p class="card-sub">변경 캘린더 데이터가 수집되면 유지보수·동결·차단 창 목록이 자동으로 표시됩니다.</p>
+                    <div class="insp-title">변경 허용 일정 상태</div>
+                    <p class="card-sub">변경 캘린더 데이터가 수집되면 유지보수·동결·차단 일정 목록이 자동으로 표시됩니다.</p>
                   </div>
                 </div>
               </div>
               <aside class="surface-card" aria-label="미승인 외부 변경 탐지">
                 <div class="card-head"><h3 class="card-title">미승인 변경 탐지 (외부 직접 변경)</h3></div>
-                <p class="card-sub">Azure Resource Graph 변경 피드와 승인된 변경 요청을 대조해 포털·CLI 직접 변경을 자동 식별합니다.</p>
+                <p class="card-sub">클라우드 리소스 변경 이력과 승인된 변경 요청을 대조해 포털·CLI 직접 변경을 자동 식별합니다.</p>
                 <div id="chgUnauthBody" style="display:grid;gap:6px;margin-top:8px;">
-                  <div class="insp-kv"><span>탐지 상태</span><span class="cs-badge tone-neutral" id="chgUnauthBadge">미측정 대기</span></div>
+                  <div class="insp-kv"><span>탐지 상태</span><span class="cs-badge tone-neutral" id="chgUnauthBadge">데이터 대기 중</span></div>
                 </div>
                 <div style="display:grid;gap:6px;margin-top:8px;">
-                  <a class="insp-action-item" href="/operations/configuration-baselines" data-action-surface="navigate"><span>설정 기준선 · 드리프트 복구</span></a>
-                  <a class="insp-action-item" href="/operations/incidents" data-action-surface="navigate"><span>활성 인시던트 · 변경 상관관계</span></a>
+                  <a class="insp-action-item" href="/operations/configuration-baselines" data-action-surface="navigate"><span>설정 기준선 · 이탈 점검</span></a>
+                  <a class="insp-action-item" href="/operations/incidents" data-action-surface="navigate"><span>진행 장애 · 변경 연관 확인</span></a>
                 </div>
               </aside>
             </section>

@@ -222,30 +222,30 @@
       const ts = liveLastDataFreshness.latestEventAt;
       if (!ts) {
         badge.className = "cs-badge tone-neutral";
-        badge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("DB 이벤트 기록 없음"));
+        badge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("수집된 운영 활동 없음"));
         return;
       }
       const parsedMs = Date.parse(ts);
       const ageMin = Number.isFinite(parsedMs) ? Math.max(0, Math.floor((Date.now() - parsedMs) / 60000)) : 99999;
       if (ageMin <= 5) {
-        const cnt1h = typeof liveLastDataFreshness.events1h === "number" ? `1시간 ${liveLastDataFreshness.events1h.toLocaleString()}건` : "1시간 집계 미측정";
+        const cnt1h = typeof liveLastDataFreshness.events1h === "number" ? `1시간 ${liveLastDataFreshness.events1h.toLocaleString()}건` : "1시간 집계 미수집";
         badge.className = "cs-badge tone-live";
         badge.replaceChildren(
           domEl("span", { className: "cs-dot" }),
-          document.createTextNode(`실시간 유입 중 · ${cnt1h} · ${formatEventFreshnessKo(parsedMs)}`)
+          document.createTextNode(`실시간 수신 중 · ${cnt1h} · ${formatEventFreshnessKo(parsedMs)}`)
         );
       } else if (ageMin < 1440) {
-        const cnt24h = typeof liveLastDataFreshness.events24h === "number" ? `24시간 ${liveLastDataFreshness.events24h.toLocaleString()}건` : "24시간 집계 미측정";
+        const cnt24h = typeof liveLastDataFreshness.events24h === "number" ? `24시간 ${liveLastDataFreshness.events24h.toLocaleString()}건` : "24시간 집계 미수집";
         badge.className = "cs-badge tone-sre";
         badge.replaceChildren(
           domEl("span", { className: "cs-dot" }),
-          document.createTextNode(`최근 DB 유입 ${formatEventFreshnessKo(parsedMs)} · ${cnt24h}`)
+          document.createTextNode(`최근 활동 ${formatEventFreshnessKo(parsedMs)} · ${cnt24h}`)
         );
       } else {
         badge.className = "cs-badge tone-neutral";
         badge.replaceChildren(
           domEl("span", { className: "cs-dot" }),
-          document.createTextNode(`수집기 유휴 · 마지막 DB 기록 ${formatEventClockWithDate(parsedMs)} (${formatEventFreshnessKo(parsedMs)})`)
+          document.createTextNode(`수집기 유휴 · 마지막 기록 ${formatEventClockWithDate(parsedMs)} (${formatEventFreshnessKo(parsedMs)})`)
         );
       }
     }
@@ -253,9 +253,9 @@
     function humanizeAuditAction(actionKind, reason) {
       const k = String(actionKind || "").trim().toLowerCase();
       const map = {
-        "measurement.control_loop.v1": { badge: "제어 루프 관측", verb: "제어 루프 관측 완료", tone: "live" },
-        "control_loop.t0_evaluate": { badge: "T0 정책 평가", verb: "OPA/Rego 결정론 정책 평가", tone: "sre" },
-        "control_loop.t1_evaluate": { badge: "T1 유사 사례 평가", verb: "유사 장애 이력 비교", tone: "live" },
+        "measurement.control_loop.v1": { badge: "정기 정책 점검", verb: "정기 정책 점검 완료", tone: "live" },
+        "control_loop.t0_evaluate": { badge: "자동 정책 점검", verb: "규칙 기반 자동 점검", tone: "sre" },
+        "control_loop.t1_evaluate": { badge: "유사 사례 비교", verb: "과거 장애 이력 비교", tone: "live" },
         "control_loop.abstain": { badge: "자동 조치 보류", verb: "안전 기준상 자동 조치 보류", tone: "neutral" },
         "control_loop.compliant": { badge: "정책 준수 확인", verb: "운영 정책 기준 충족 확인", tone: "live" },
         "hil.requested": { badge: "승인 요청", verb: "운영자 승인 대기열 등록", tone: "human" },
@@ -264,12 +264,12 @@
         "risk_gate.unified": { badge: "위험 게이트 심사", verb: "통합 위험도 게이트 평가", tone: "sre" },
         "rca.hypothesis": { badge: "원인 분석 가설", verb: "이상 징후 원인 가설 도출", tone: "sre" },
         "observation-campaign.source-transition": { badge: "관측 소스 전환", verb: "관측 수집 소스 상태 변경", tone: "live" },
-        "semantic.graph_evidence_refresh": { badge: "지식 그래프 갱신", verb: "온톨로지 근거 그래프 최신화", tone: "live" },
-        "observer.deployment.refreshed": { badge: "관측기 갱신", verb: "관측 에이전트 배포 상태 갱신", tone: "live" },
+        "semantic.graph_evidence_refresh": { badge: "연결 관계 갱신", verb: "리소스 연결 관계 최신화", tone: "live" },
+        "observer.deployment.refreshed": { badge: "수집기 갱신", verb: "수집 에이전트 배포 상태 갱신", tone: "live" },
         "handover.readiness.observed": { badge: "인수인계 점검", verb: "운영 담당자 준비 상태 확인", tone: "live" },
-        "startup_readiness.audit_probe": { badge: "기동 점검", verb: "제어 평면 감사 연결 점검", tone: "live" },
-        "audit.record": { badge: "운영 이력 기록", verb: "변경·관측 이력 원장 기록", tone: "live" },
-        "runtime.operational-state-recorded": { badge: "운영 상태 기록", verb: "운영 상태 전이 기록 완료", tone: "live" },
+        "startup_readiness.audit_probe": { badge: "기동 점검", verb: "운영 이력 연결 점검", tone: "live" },
+        "audit.record": { badge: "운영 이력 기록", verb: "변경·관측 이력 기록", tone: "live" },
+        "runtime.operational-state-recorded": { badge: "상태 변경 기록", verb: "운영 상태 변경 기록 완료", tone: "live" },
       };
       const reasonMap = {
         "no_neighbour_found": "유사 과거 사례 없음",
@@ -321,14 +321,14 @@
       const isHilEv = String(ev.action_kind || "").includes("hil") || Boolean(ev.approval_id);
       const isDenyEv = String(ev.action_kind || "").includes("deny") || String(ev.action_kind || "").includes("block");
 
-      const subjectLabel = resLeaf || resTypeKo || "운영 제어 루프";
+      const subjectLabel = resLeaf || resTypeKo || "정기 자동 점검";
       const opaMatch = String(ev.reason || "").match(/t0_opa_eval:resources=(\d+),open=(\d+),\+(\d+),-(\d+),compliant=(\d+),abstained=(\d+)/i);
       let titleText;
       if (opaMatch) {
         const deltaTxt = (Number(opaMatch[3]) > 0 || Number(opaMatch[4]) > 0)
           ? ` · 신규 +${opaMatch[3]}/해소 -${opaMatch[4]}`
           : "";
-        titleText = `정책·보안 일괄 점검 · ${opaMatch[1]}개 평가 (위반 ${opaMatch[2]}${deltaTxt})`;
+        titleText = `정책·보안 일괄 점검 · ${opaMatch[1]}개 리소스 (위반 ${opaMatch[2]}${deltaTxt})`;
       } else if (resLeaf && ruleKo) {
         titleText = `${resLeaf} · ${ruleKo}`;
       } else if (actInfo.reasonKo && actInfo.reasonKo !== subjectLabel) {
@@ -341,14 +341,17 @@
 
       const detailParts = [];
       if (opaMatch) {
-        detailParts.push(`준수 ${opaMatch[5]}건 · 근거 부족 보류 ${opaMatch[6]}건`);
+        detailParts.push(`준수 ${opaMatch[5]}건 · 추가 확인 필요 ${opaMatch[6]}건`);
       }
       if (remActKo) detailParts.push(`제안 조치: ${remActKo}`);
       if (sevKo && sevKo !== "미측정") detailParts.push(`심각도 ${sevKo}`);
       detailParts.push(evSum.actorKo || hActor(ev.actor));
 
+      const opaDeltaClause = opaMatch && (Number(opaMatch[3]) > 0 || Number(opaMatch[4]) > 0)
+        ? ` (신규 +${opaMatch[3]}, 해소 -${opaMatch[4]})`
+        : "";
       const descText = opaMatch
-        ? `정책 규칙 번들(OPA/Rego)로 ${opaMatch[1]}개 리소스를 일괄 점검해 준수 ${opaMatch[5]}건, 위반 ${opaMatch[2]}건(신규 +${opaMatch[3]}, 해소 -${opaMatch[4]}), 근거 부족 보류 ${opaMatch[6]}건을 기록했습니다.`
+        ? `${opaMatch[1]}개 리소스 점검 결과: 준수 ${opaMatch[5]}건 · 위반 ${opaMatch[2]}건${opaDeltaClause} · 추가 확인 필요 ${opaMatch[6]}건`
         : (resLeaf && ruleKo
           ? `${resLeaf} 리소스에서 '${ruleKo}' 기준 위반이 감지되었습니다.${remActKo ? ` 제안 조치: ${remActKo}.` : ""}${sevKo && sevKo !== "미측정" ? ` 심각도: ${sevKo}.` : ""}`
           : `${subjectLabel}에서 '${actInfo.verb}' 단계가 기록되었습니다.${actInfo.reasonKo ? ` 사유: ${actInfo.reasonKo}.` : ""}`);
@@ -377,16 +380,11 @@
             ]
           : [buildSafeAuditLink(id, ev.target || ev.rule_id || id)],
         techFacts: [
-          ...(evSum.techRows || []),
-          ev.resource_type ? ["원본 리소스 유형", ev.resource_type] : null,
-          ev.rule_id ? ["원본 규칙 ID", ev.rule_id] : null,
-          ev.action_type ? ["원본 조치 키", ev.action_type] : null,
-          ev.reason ? ["원본 판정 사유", ev.reason] : null,
-          ev.severity ? ["원본 심각도", ev.severity] : null,
-          ev.approval_id ? ["승인 요청 ID", ev.approval_id] : null,
           seq != null ? ["감사 시퀀스", `#${seq}`] : null,
-          ev.created_at ? ["기록 시각(로컬)", hTime(ev.created_at)] : null,
-        ].filter(Boolean),
+          ev.approval_id
+            ? ["승인 요청 ID", ev.approval_id]
+            : (ev.rule_id ? ["규칙 ID", ev.rule_id] : null),
+        ].filter(Boolean).slice(0, 2),
       };
     }
 
@@ -394,23 +392,28 @@
       if (!isLiveDataMode() || livePaused || !lastLiveSseRxAt) return;
       const ageTxt = formatRelativeSecKo(lastLiveSseRxAt);
       const clockTxt = shortClock(lastLiveSseRxAt);
-      const latTxt = typeof lastLiveSseLatencyMs === "number" ? ` · DB ${lastLiveSseLatencyMs}ms` : "";
       const freshBadge = document.getElementById("liveTileFreshnessBadge");
       if (freshBadge && activePanelId() === "live") {
         freshBadge.className = "cs-badge tone-live";
         freshBadge.replaceChildren(
           domEl("span", { className: "cs-dot" }),
-          document.createTextNode(`SSE 확인 ${clockTxt} (${ageTxt})${latTxt}`)
+          document.createTextNode(`최근 확인 ${clockTxt} (${ageTxt})`)
         );
+        if (typeof lastLiveSseLatencyMs === "number") {
+          freshBadge.title = `실시간 응답 ${lastLiveSseLatencyMs >= 1000 ? `${(lastLiveSseLatencyMs / 1000).toFixed(1)}초` : `${Math.round(lastLiveSseLatencyMs)}ms`}`;
+        }
       }
       const cntLbl = document.getElementById("liveTickerCountLabel");
       if (cntLbl && activePanelId() === "live" && LIVE_TICKER_ENTRIES.length) {
-        cntLbl.textContent = `최근 실측 ${LIVE_TICKER_ENTRIES.length}건 · SSE ${ageTxt}`;
+        cntLbl.textContent = `최근 활동 ${LIVE_TICKER_ENTRIES.length}건 · ${ageTxt}`;
       }
       if (activePanelId() === "live") {
         document.querySelectorAll("#liveTileWall [data-event-ts]").forEach((el) => {
           const ts = el.getAttribute("data-event-ts");
-          if (ts) el.textContent = `${formatEventClockWithDate(ts)} (${formatEventFreshnessKo(ts)})`;
+          if (ts) {
+            el.textContent = formatEventFreshnessKo(ts);
+            el.title = formatEventClockWithDate(ts);
+          }
         });
         /* Auto-roll heatmap if current 5m/30m bucket boundary has advanced */
         if (liveHeatmapState.isLive && liveHeatmapLastNowSlotMs > 0) {
@@ -727,6 +730,9 @@
       "partial": "부분 관측",
       "unreachable": "연결 불가",
       "unavailable": "미수집",
+      "unmeasured": "미수집",
+      "pg-direct-access": "운영 데이터 저장소",
+      "pg_direct_access": "운영 데이터 저장소",
       "configured": "구성됨",
       "active": "활성",
       "superseded": "이전 스냅샷",
@@ -1008,8 +1014,8 @@
       if (!s) return "";
       const exact = {
         "Elevated container restart rate on monitored workload": "모니터링 대상 워크로드에서 컨테이너 반복 재시작 급증 감지",
-        "Configuration baseline drift reconciled after inventory sync": "인벤토리 동기화 후 설정 기준선 이탈 자동 정합화 완료",
-        "Configuration drift verified and reconciled in shadow mode.": "모의 실행 모드에서 설정 기준선 이탈을 검증하고 정상화했습니다.",
+        "Configuration baseline drift reconciled after inventory sync": "리소스 동기화 후 설정 기준선 이탈 자동 복구 완료",
+        "Configuration drift verified and reconciled in shadow mode.": "관찰 모드에서 설정 기준선 이탈을 확인하고 정상화했습니다.",
         "change safety": "변경 안전",
         "change-safety": "변경 안전",
         "change_safety": "변경 안전",
@@ -1017,7 +1023,10 @@
       if (exact[s]) return exact[s];
       if (/^Container restart threshold exceeded on\s+/i.test(s)) {
         const tgt = s.replace(/^Container restart threshold exceeded on\s+/i, "").replace(/\.$/, "");
-        return `${hRes(tgt)} 대상에서 컨테이너 재시작 임계치를 초과했습니다.`;
+        const leaf = leafResourceName(tgt.replace(/^resource:/i, ""));
+        const kindKo = hRes(tgt);
+        const label = leaf && kindKo && !kindKo.toLowerCase().includes(leaf.toLowerCase()) ? `${leaf} (${kindKo})` : (kindKo || leaf || tgt);
+        return `${label} 대상에서 컨테이너 재시작 임계치를 초과했습니다.`;
       }
       if (/^Container restart loop observed above threshold/i.test(s)) {
         return "임계치를 초과한 컨테이너 반복 재시작 루프가 관측되었습니다.";
@@ -1239,7 +1248,7 @@
         domEl(
           "summary",
           null,
-          domEl("span", { text: `기술 상세 (${valid.length}개 항목)` }),
+          domEl("span", { text: `추적 참조 ID (${valid.length}건)` }),
           domEl("span", { className: "drawer-tech-hint", text: "펼쳐서 확인" })
         ),
         domEl(

@@ -70,10 +70,10 @@
           const rows = [["방향", "중심 리소스", "이웃 리소스", "리소스 유형", "관계 유형", "위치"]];
           const cName = String(center.display_name || center.name || shortRefName(center.id || ""));
           (Array.isArray(st?.incoming) ? st.incoming : []).forEach((n) => {
-            rows.push(["유입 (Incoming)", cName, String(n.display_name || n.name || shortRefName(n.id)), hResourceType(n.resource_type || n.object_type || "Resource"), hLinkType(n.link_type || n.relation || "linked"), String(n.location || "global")]);
+            rows.push(["유입", cName, String(n.display_name || n.name || shortRefName(n.id)), hResourceType(n.resource_type || n.object_type || "Resource"), hLinkType(n.link_type || n.relation || "linked"), String(n.location || "global")]);
           });
           (Array.isArray(st?.outgoing) ? st.outgoing : []).forEach((n) => {
-            rows.push(["유출 (Outgoing)", cName, String(n.display_name || n.name || shortRefName(n.id)), hResourceType(n.resource_type || n.object_type || "Resource"), hLinkType(n.link_type || n.relation || "linked"), String(n.location || "global")]);
+            rows.push(["유출", cName, String(n.display_name || n.name || shortRefName(n.id)), hResourceType(n.resource_type || n.object_type || "Resource"), hLinkType(n.link_type || n.relation || "linked"), String(n.location || "global")]);
           });
           if (rows.length === 1) {
             rows.push(["선택 노드", cName, "-", hResourceType(center.resource_type || center.object_type || "Resource"), "이웃 미수집", String(center.location || "global")]);
@@ -142,7 +142,7 @@
             `- 관계: 유입 ${inCnt != null ? `${inCnt}건` : "미측정"} · 유출 ${outCnt != null ? `${outCnt}건` : "미측정"}`,
             govCtx && govCtx.evaluated
               ? `- 규칙 평가: 위반 ${govCtx.violated_count || 0}건 · 준수 ${govCtx.compliant_count || 0}건 · 보류 ${govCtx.abstained_count || 0}건`
-              : "- 규칙 평가: 미측정 (0 대체 금지)",
+              : "- 규칙 평가: 미측정",
             `- 경계: 의미 검증 전용 (실행 권한 부여 없음)`
           ].join("\n");
           govCopyMarkdownSafe(md, "온톨로지 현재 뷰 브리핑", ontoBriefBtn);
@@ -185,19 +185,9 @@
       setF("[data-ginsp-type]", `${rtKo} · ${roleTag}`);
       setF("[data-ginsp-status]", `${nodeObj.operational_state || nodeObj.status || "관측됨"} · ${loc}`);
       setF("[data-ginsp-lineage]", relSummary);
-      setF(
-        "[data-ginsp-note]",
-        `${nm} · ${rtKo} 리소스의 관측 상태는 '${nodeObj.operational_state || nodeObj.status || "관측됨"}'입니다.${rg ? ` 리소스 그룹은 '${rg}'입니다.` : ""} 온톨로지는 의미와 관계만 검증하며 실행 권한을 부여하지 않습니다.`
-      );
-
       const noteCard = inspScope.querySelector("[data-ginsp-note]")?.closest(".insp-card");
       renderInspectorTechDetails(noteCard, [
-        ["원본 온톨로지 ID", nodeObj.id || nm],
-        ["원본 리소스 유형", rtRaw],
-        ["리소스 그룹", rg || "미지정"],
-        ["구독/스코프", sub || "미지정"],
-        ["최신 갱신", hTimestamp(nodeObj.updated_at || nodeObj.last_seen)],
-        ["리비전", `Rev #${rev}`]
+        ["원본 리소스 ID", nodeObj.id || nm]
       ], "ontoInstTechDetails");
       const tlTitle = document.getElementById("ontoInstTimelineTitle");
       if (tlTitle && (nodeObj.updated_at || nodeObj.last_seen)) {
@@ -348,7 +338,33 @@
           keyProps.forEach((kp) => {
             stBody.appendChild(mkRow(isEn ? (kp.key_en || kp.key_ko) : kp.key_ko, kp.value, kp.tone && kp.tone !== "neutral" ? kp.tone : null));
           });
-        } else if (!isSameRoot) {
+        }
+        const z3 = isSameRoot ? window.__onto3ZoneState : null;
+        if (z3 && (z3.incoming?.length || z3.outgoing?.length)) {
+          const nbSec = mkEl("div", { className: "onto-insp-rule-section", style: "margin-top:8px" });
+          nbSec.appendChild(mkEl("div", { className: "onto-insp-subhead" }, isEn
+            ? `Direct Neighbors (${z3.incoming.length} in · ${z3.outgoing.length} out)`
+            : `직접 연결 리소스 (유입 ${z3.incoming.length} · 유출 ${z3.outgoing.length})`));
+          const chipWrap = mkEl("div", { className: "gov-chip-wrap" });
+          const neighbors = [
+            ...z3.incoming.slice(0, 3).map((n) => ({ n, dir: "◀" })),
+            ...z3.outgoing.slice(0, 3).map((n) => ({ n, dir: "▶" }))
+          ];
+          neighbors.forEach(({ n, dir }) => {
+            const lbl = String(n.display_name || n.name || shortRefName(n.id));
+            const b = mkEl("button", { type: "button", className: "gov-chip-btn", title: `${lbl} (${hLinkType(n.link_type || "linked")})` }, `${dir} ${truncateAsciiEllipsis(lbl, 22)}`);
+            b.addEventListener("click", () => {
+              if (n.id && isGovernanceLiveMode() && typeof loadLiveOntologyExplore === "function") {
+                selSetItem(n.id);
+                loadLiveOntologyExplore(n.id);
+              }
+            });
+            chipWrap.appendChild(b);
+          });
+          nbSec.appendChild(chipWrap);
+          stBody.appendChild(nbSec);
+        }
+        if (!keyProps.length && !isSameRoot) {
           stBody.appendChild(mkEl("p", { className: "cell-muted", style: "font-size:12px;margin:4px 0 0" }, isEn ? "Click 'Explore from this resource' to load full properties, rules, and actions." : "이웃 리소스의 전체 속성·규칙·액션을 보려면 '이 리소스를 중심으로 관계 탐색'을 클릭하세요."));
         }
       }
@@ -510,8 +526,11 @@
       const svg = instPane?.querySelector("svg.graph-canvas-svg");
       if (!svg) return;
       const o = opts && typeof opts === "object" ? opts : {};
-      const cleanIn = (incoming || []).filter((n) => n && n.id && (!centerItem || n.id !== centerItem.id));
-      const cleanOut = (outgoing || []).filter((n) => n && n.id && (!centerItem || n.id !== centerItem.id));
+      const sortNeighbors = (arr) => (typeof prioritizeOntologyNeighbors === "function"
+        ? prioritizeOntologyNeighbors(arr, centerItem)
+        : arr);
+      const cleanIn = sortNeighbors((incoming || []).filter((n) => n && n.id && (!centerItem || n.id !== centerItem.id)));
+      const cleanOut = sortNeighbors((outgoing || []).filter((n) => n && n.id && (!centerItem || n.id !== centerItem.id)));
       const prevSt = window.__onto3ZoneState || null;
       const sameCenter = Boolean(prevSt && prevSt.center?.id === centerItem?.id && !o.resetLimits);
       const inLimit = o.inLimit || (sameCenter ? prevSt.inLimit : ONTO_3ZONE_DEFAULT_LIMIT);
@@ -536,8 +555,11 @@
       };
       const filteredIn = cleanIn.filter(matchesRelFilter);
       const filteredOut = cleanOut.filter(matchesRelFilter);
-      const inSlice = filteredIn.slice(0, inLimit);
-      const outSlice = filteredOut.slice(0, outLimit);
+      const pickSlice = (arr, lim) => (lim < arr.length && typeof selectDiverseTopNeighbors === "function"
+        ? selectDiverseTopNeighbors(arr, lim, centerItem)
+        : arr.slice(0, lim));
+      const inSlice = pickSlice(filteredIn, inLimit);
+      const outSlice = pickSlice(filteredOut, outLimit);
       const sig = `${centerItem?.id || "none"}|rf=${relFilter}|${inSlice.length}/${filteredIn.length}:${inSlice.map((x) => x.id).join(",")}|${outSlice.length}/${filteredOut.length}:${outSlice.map((x) => x.id).join(",")}|${(window.__ontoCenterHist || []).length}`;
       if (sig === lastOnto3ZoneSig && svg.childElementCount > 1) return;
       lastOnto3ZoneSig = sig;
@@ -663,9 +685,17 @@
           const countText = shown < total ? `${shown} / ${total}건` : `${total}건`;
           wrap.appendChild(document.createTextNode(`${label} (${countText})`));
           if (shown < total && typeof onExpand === "function") {
+            const isEn = typeof isGovEnglishLocale === "function" && isGovEnglishLocale();
             const btn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm", "data-no-float-open": "1", style: "padding:1px 7px;min-height:22px;font-size:12px" }, `전체 ${total}건 보기`);
             btn.addEventListener("click", (ev) => { ev.stopPropagation(); onExpand(); });
             wrap.appendChild(btn);
+            wrap.appendChild(mkEl("span", {
+              className: "cell-muted",
+              style: "font-size:12px",
+              title: isEn
+                ? "Core workload and network resource types are shown first. Click View All to include ancillary and RBAC resources."
+                : "핵심 워크로드·네트워크 리소스 유형을 우선 표시합니다. 전체 보기를 누르면 부속·권한 리소스까지 모두 표시됩니다."
+            }, isEn ? "Core types first" : "핵심 유형 우선"));
           } else if (total > ONTO_3ZONE_DEFAULT_LIMIT && shown >= total && typeof onExpand === "function") {
             const btn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm", "data-no-float-open": "1", style: "padding:1px 7px;min-height:22px;font-size:12px" }, `${ONTO_3ZONE_DEFAULT_LIMIT}건으로 접기`);
             btn.addEventListener("click", (ev) => { ev.stopPropagation(); onExpand(true); });
@@ -945,8 +975,9 @@
             : (/(fail|error|unhealthy|degraded|unavailable)/.test(stLow)
               ? "var(--sig-sec-text)"
               : (/(stopped|deallocat|warn|pending|updating)/.test(stLow) ? "var(--sig-human-text)" : "var(--sig-live-text)"));
+          const stateChipDisp = centerIsEn ? stateChipVal : ({ succeeded: "정상", running: "실행 중", active: "활성", healthy: "정상", ready: "준비됨", stopped: "중지됨", deallocated: "할당 해제", failed: "실패", degraded: "성능 저하", updating: "갱신 중" }[stLow] || stateChipVal);
           chips.push({
-            label: stateChipVal ? `${stateChipPrefix}${stateChipVal}` : (centerIsEn ? "State: Not Exposed" : "상태: 미제공"),
+            label: stateChipDisp ? `${stateChipPrefix}${stateChipDisp}` : (centerIsEn ? "State: Not Exposed" : "상태: 미제공"),
             color: stateChipColor,
             tab: "state"
           });
@@ -973,7 +1004,7 @@
           }
           const actCnt = expMatchesCenter && Array.isArray(expData?.applicable_actions) ? expData.applicable_actions.length : 0;
           if (actCnt > 0) {
-            chips.push({ label: centerIsEn ? `${actCnt} Actions (Shadow)` : `허용 액션 ${actCnt}종 (Shadow)`, color: "var(--cs-text-soft)", tab: "actions" });
+            chips.push({ label: centerIsEn ? `${actCnt} Actions (Observe)` : `허용 조치 ${actCnt}종 · 관찰 전용`, color: "var(--cs-text-soft)", tab: "actions" });
           }
           const chipW = Math.floor((w - 36) / 2);
           chips.slice(0, 4).forEach((ch, cIdx) => {
@@ -1076,9 +1107,9 @@
         const relLabel = shownRel < totalRel
           ? `중심 1 + 직접 연결 ${totalRel}건 중 ${shownRel}건 표시${isTruncated ? " (API 상한 150건)" : ""}`
           : `중심 1 + 직접 연결 ${totalRel}건 전체 표시${isTruncated ? " (API 상한 150건)" : ""}`;
-        covSum.appendChild(document.createTextNode(` · 실DB 전체 ${Number(effNodes).toLocaleString("ko-KR")}인스턴스 / ${effLinks != null ? Number(effLinks).toLocaleString("ko-KR") : "-"}링크 · ${relLabel}`));
+        covSum.appendChild(document.createTextNode(` · 전체 ${Number(effNodes).toLocaleString("ko-KR")}건 / 관계 ${effLinks != null ? Number(effLinks).toLocaleString("ko-KR") : "-"}건 · ${relLabel}`));
       }
-      setBadgeEl(document.getElementById("ontoInstCoverageBadge"), "live", "실시간 원장 검증됨", true);
+      setBadgeEl(document.getElementById("ontoInstCoverageBadge"), "live", "운영 데이터 검증됨", true);
       const covDet = document.getElementById("ontoInstCoverageDetail");
       if (covDet) {
         covDet.textContent = `중심 리소스: ${cName} (${cTypeKo} · ${cLoc}) · 유입 ${cleanIn.length}건 · 유출 ${cleanOut.length}건 · 개별 리소스를 클릭해 중심을 이동하거나 상단 '전체 보기'로 모든 관계를 펼치세요.`;

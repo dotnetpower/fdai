@@ -12,7 +12,7 @@ use flate2::Compression;
 use hyper::body::Bytes;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock, RwLock as StdRwLock};
 use std::time::Instant;
 use tokio::sync::RwLock;
 
@@ -82,7 +82,7 @@ impl PrebuiltAsset {
         let etag = fnv1a_etag_hex(bytes);
         let version = short_content_hash(bytes);
         let gzip = if bytes.len() >= MIN_GZIP_COMPRESS_BYTES {
-            gzip_compress_bytes(bytes, Compression::default())
+            gzip_compress_bytes(bytes, Compression::best())
                 .filter(|gz| gz.len() < bytes.len())
                 .map(Bytes::from)
         } else {
@@ -101,7 +101,7 @@ impl PrebuiltAsset {
         let etag = fnv1a_etag_hex(&bytes);
         let version = short_content_hash(&bytes);
         let gzip = if bytes.len() >= MIN_GZIP_COMPRESS_BYTES {
-            gzip_compress_bytes(&bytes, Compression::default())
+            gzip_compress_bytes(&bytes, Compression::best())
                 .filter(|gz| gz.len() < bytes.len())
                 .map(Bytes::from)
         } else {
@@ -135,6 +135,8 @@ static ADVISOR_INLINE_JS_PREBUILT: OnceLock<PrebuiltAsset> = OnceLock::new();
 static SUBSCRIPTION_SHIELD_JS_PREBUILT: OnceLock<PrebuiltAsset> = OnceLock::new();
 static THREAT_MAP_WEBGL_JS_PREBUILT: OnceLock<PrebuiltAsset> = OnceLock::new();
 static CONTAINED_FILE_CACHE: OnceLock<RwLock<HashMap<PathBuf, CachedStaticFile>>> = OnceLock::new();
+static DOMAIN_ASSET_CACHE: OnceLock<RwLock<HashMap<String, Arc<PrebuiltAsset>>>> = OnceLock::new();
+static DOMAIN_ASSET_VERSION_CACHE: OnceLock<StdRwLock<HashMap<String, String>>> = OnceLock::new();
 
 fn contained_file_cache() -> &'static RwLock<HashMap<PathBuf, CachedStaticFile>> {
     CONTAINED_FILE_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
@@ -166,8 +168,7 @@ fn prebuilt_subscription_shield_js() -> &'static PrebuiltAsset {
         .get_or_init(|| PrebuiltAsset::from_static(SUBSCRIPTION_SHIELD_INLINE_JS))
 }
 fn prebuilt_threat_map_webgl_js() -> &'static PrebuiltAsset {
-    THREAT_MAP_WEBGL_JS_PREBUILT
-        .get_or_init(|| PrebuiltAsset::from_static(THREAT_MAP_WEBGL_JS))
+    THREAT_MAP_WEBGL_JS_PREBUILT.get_or_init(|| PrebuiltAsset::from_static(THREAT_MAP_WEBGL_JS))
 }
 
 fn extract_code_highlight_source(shell: &str) -> Option<String> {
@@ -181,7 +182,9 @@ fn extract_code_highlight_source(shell: &str) -> Option<String> {
 
 fn prebuilt_code_highlight_js() -> Option<&'static PrebuiltAsset> {
     CODE_HIGHLIGHT_JS_PREBUILT
-        .get_or_init(|| extract_code_highlight_source(SHARED_SHELL_JS).map(PrebuiltAsset::from_owned))
+        .get_or_init(|| {
+            extract_code_highlight_source(SHARED_SHELL_JS).map(PrebuiltAsset::from_owned)
+        })
         .as_ref()
 }
 
@@ -203,9 +206,14 @@ pub fn asset_version_token(asset_file: &str) -> &'static str {
     }
 }
 
-fn has_version_query(uri: &Uri) -> bool {
-    uri.query()
-        .is_some_and(|q| q.split('&').any(|kv| kv.starts_with("v=") && kv.len() > 2))
+fn matches_version_query(uri: &Uri, expected_version: &str) -> bool {
+    if expected_version.is_empty() {
+        return false;
+    }
+    uri.query().is_some_and(|q| {
+        q.split('&')
+            .any(|kv| kv.strip_prefix("v=") == Some(expected_version))
+    })
 }
 
 fn serve_prebuilt_response(
@@ -214,7 +222,7 @@ fn serve_prebuilt_response(
     prebuilt: &PrebuiltAsset,
     content_type: &'static str,
 ) -> Response {
-    let cache_control = if has_version_query(uri) {
+    let cache_control = if matches_version_query(uri, &prebuilt.version) {
         "public, max-age=31536000, immutable"
     } else {
         "public, max-age=300, must-revalidate"
@@ -230,7 +238,10 @@ fn serve_prebuilt_response(
             let mut resp = StatusCode::NOT_MODIFIED.into_response();
             let h = resp.headers_mut();
             h.insert(header::ETAG, etag_val);
-            h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache_control));
+            h.insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static(cache_control),
+            );
             h.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
             return resp;
         }
@@ -248,7 +259,10 @@ fn serve_prebuilt_response(
             let h = resp.headers_mut();
             h.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
             h.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
-            h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache_control));
+            h.insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static(cache_control),
+            );
             h.insert(header::ETAG, etag_val);
             h.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
             return resp;
@@ -258,7 +272,10 @@ fn serve_prebuilt_response(
     let mut resp = (StatusCode::OK, prebuilt.raw.clone()).into_response();
     let h = resp.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache_control));
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(cache_control),
+    );
     h.insert(header::ETAG, etag_val);
     h.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
     resp
@@ -292,17 +309,26 @@ pub fn router() -> Router<AppState> {
         .route("/assets/fdai-console-shared.css", get(serve_shared_css))
         .route("/fdai-console-shared.css", get(serve_shared_css))
         .route("/assets/fdai-console-shell.js", get(serve_shared_shell_js))
-        .route("/assets/fdai-code-highlight.js", get(serve_code_highlight_js))
+        .route(
+            "/assets/fdai-code-highlight.js",
+            get(serve_code_highlight_js),
+        )
         .route("/fdai-console-shell.js", get(serve_shared_shell_js))
         .route("/assets/fdai-console-live.js", get(serve_live_client_js))
         .route("/fdai-console-live.js", get(serve_live_client_js))
-        .route("/assets/fdai-console-i18n-catalog.js", get(serve_i18n_catalog_js))
+        .route(
+            "/assets/fdai-console-i18n-catalog.js",
+            get(serve_i18n_catalog_js),
+        )
         .route("/fdai-console-i18n-catalog.js", get(serve_i18n_catalog_js))
         .route("/assets/fdai-console-i18n.js", get(serve_i18n_js))
         .route("/fdai-console-i18n.js", get(serve_i18n_js))
         .route("/assets/fdai-chat-engine.js", get(serve_chat_engine_js))
         .route("/fdai-chat-engine.js", get(serve_chat_engine_js))
-        .route("/assets/fdai-advisor-inline.js", get(serve_advisor_inline_js))
+        .route(
+            "/assets/fdai-advisor-inline.js",
+            get(serve_advisor_inline_js),
+        )
         .route("/fdai-advisor-inline.js", get(serve_advisor_inline_js))
         .route(
             "/assets/fdai-subscription-shield-inline.js",
@@ -316,13 +342,110 @@ pub fn router() -> Router<AppState> {
             "/assets/fdai-threat-map-webgl.js",
             get(serve_threat_map_webgl_js),
         )
-        .route(
-            "/fdai-threat-map-webgl.js",
-            get(serve_threat_map_webgl_js),
-        )
+        .route("/fdai-threat-map-webgl.js", get(serve_threat_map_webgl_js))
+        .route("/assets/fdai-domain/{*path}", get(serve_domain_asset))
         .route("/brand/{*path}", get(serve_brand_asset))
         .route("/azure-icons/{*path}", get(serve_azure_icon))
         .route("/agent-icons/{*path}", get(serve_agent_icon))
+}
+
+fn domain_asset_kind(domain_path: &str) -> Option<(&str, &'static str)> {
+    let (domain, extension) = domain_path.rsplit_once('.')?;
+    let kind = match extension {
+        "css" => "text/css; charset=utf-8",
+        "js" => "application/javascript; charset=utf-8",
+        _ => return None,
+    };
+    if matches!(
+        domain,
+        "overview"
+            | "operations"
+            | "agents"
+            | "governance"
+            | "evidence"
+            | "settings"
+            | "labs"
+            | "chat"
+            | "components"
+            | "components_v2"
+    ) {
+        Some((domain, kind))
+    } else {
+        None
+    }
+}
+
+fn domain_asset_source(domain: &str, content_type: &str) -> Option<String> {
+    let html = crate::template_loader::domain_html(domain);
+    let extracted = crate::domain_inline_assets::extract_domain_inline_assets(&html);
+    let body = if content_type.starts_with("text/css") {
+        extracted.css
+    } else {
+        extracted.js
+    };
+    (!body.is_empty()).then_some(body)
+}
+
+#[must_use]
+pub fn domain_asset_version_token(domain: &str, extension: &str) -> String {
+    let content_type = if extension == "css" {
+        "text/css; charset=utf-8"
+    } else {
+        "application/javascript; charset=utf-8"
+    };
+    let cache_key = format!("{domain}.{extension}");
+    if !crate::template_loader::dev_reload_enabled() {
+        let cache = DOMAIN_ASSET_VERSION_CACHE.get_or_init(|| StdRwLock::new(HashMap::new()));
+        if let Ok(guard) = cache.read() {
+            if let Some(version) = guard.get(&cache_key) {
+                return version.clone();
+            }
+        }
+    }
+    let version = domain_asset_source(domain, content_type)
+        .map(|body| short_content_hash(body.as_bytes()))
+        .unwrap_or_else(|| String::from("v4"));
+    if !crate::template_loader::dev_reload_enabled() {
+        let cache = DOMAIN_ASSET_VERSION_CACHE.get_or_init(|| StdRwLock::new(HashMap::new()));
+        if let Ok(mut guard) = cache.write() {
+            guard.insert(cache_key, version.clone());
+        }
+    }
+    version
+}
+
+async fn serve_domain_asset(
+    headers: HeaderMap,
+    uri: Uri,
+    AxumPath(path): AxumPath<String>,
+) -> Response {
+    let Some((domain, content_type)) = domain_asset_kind(&path) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if crate::template_loader::dev_reload_enabled() {
+        let Some(source) = domain_asset_source(domain, content_type) else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        return (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, content_type),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            source,
+        )
+            .into_response();
+    }
+    let cache = DOMAIN_ASSET_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Some(prebuilt) = cache.read().await.get(&path).cloned() {
+        return serve_prebuilt_response(&headers, &uri, &prebuilt, content_type);
+    }
+    let Some(source) = domain_asset_source(domain, content_type) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let prebuilt = Arc::new(PrebuiltAsset::from_owned(source));
+    cache.write().await.insert(path, Arc::clone(&prebuilt));
+    serve_prebuilt_response(&headers, &uri, &prebuilt, content_type)
 }
 
 async fn serve_shared_css(headers: HeaderMap, uri: Uri) -> Response {
@@ -354,7 +477,10 @@ async fn serve_code_highlight_js(headers: HeaderMap, uri: Uri) -> Response {
             Some(source) => (
                 StatusCode::OK,
                 [
-                    (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
+                    (
+                        header::CONTENT_TYPE,
+                        "application/javascript; charset=utf-8",
+                    ),
                     (header::CACHE_CONTROL, "no-store"),
                 ],
                 source,
@@ -371,9 +497,12 @@ async fn serve_code_highlight_js(headers: HeaderMap, uri: Uri) -> Response {
         };
     }
     match prebuilt_code_highlight_js() {
-        Some(prebuilt) => {
-            serve_prebuilt_response(&headers, &uri, prebuilt, "application/javascript; charset=utf-8")
-        }
+        Some(prebuilt) => serve_prebuilt_response(
+            &headers,
+            &uri,
+            prebuilt,
+            "application/javascript; charset=utf-8",
+        ),
         None => {
             eprintln!("code_highlight_asset_unavailable reason=renderer_boundaries_missing");
             (
@@ -520,8 +649,8 @@ fn content_type_for_path(path: &Path) -> &'static str {
 }
 
 fn build_cached_file_response(entry: &CachedStaticFile, headers: &HeaderMap) -> Response {
-    let etag_val = HeaderValue::from_str(&entry.etag)
-        .unwrap_or_else(|_| HeaderValue::from_static("\"icon\""));
+    let etag_val =
+        HeaderValue::from_str(&entry.etag).unwrap_or_else(|_| HeaderValue::from_static("\"icon\""));
     if let Some(inm) = headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())

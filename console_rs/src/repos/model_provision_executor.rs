@@ -189,7 +189,12 @@ impl Default for T1ProbeConfig {
     fn default() -> Self {
         let env_enabled = std::env::var("FDAI_T1_MINI_PROBE_ENABLED")
             .ok()
-            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"));
+            .is_some_and(|v| {
+                matches!(
+                    v.trim().to_ascii_lowercase().as_str(),
+                    "1" | "true" | "yes" | "on"
+                )
+            });
         let env_interval = std::env::var("FDAI_NARRATOR_PROBE_INTERVAL_SECONDS")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
@@ -311,7 +316,13 @@ pub async fn save_t1_probe_config(db: &DbHandle, cfg: &T1ProbeConfig) -> Result<
         return Ok(false);
     }
     let payload = serde_json::to_value(cfg).map_err(|e| e.to_string())?;
-    upsert_kv_audited(db, T1_PROBE_CONFIG_KEY, &payload, "settings.models.t1_probe_config").await?;
+    upsert_kv_audited(
+        db,
+        T1_PROBE_CONFIG_KEY,
+        &payload,
+        "settings.models.t1_probe_config",
+    )
+    .await?;
     Ok(true)
 }
 
@@ -342,10 +353,11 @@ pub async fn recompute_t1_routing_snapshot(
     reset_hysteresis: bool,
 ) -> T1RoutingSnapshot {
     let candidates = collect_t1_probe_candidates(workspace_root, db).await;
-    let history: BTreeMap<String, Vec<LatencyProbeSample>> = read_state_kv_json(db, T1_PROBE_HISTORY_KEY)
-        .await
-        .and_then(|v| serde_json::from_value(v).ok())
-        .unwrap_or_default();
+    let history: BTreeMap<String, Vec<LatencyProbeSample>> =
+        read_state_kv_json(db, T1_PROBE_HISTORY_KEY)
+            .await
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
     let prev_dec = if reset_hysteresis {
         None
     } else {
@@ -370,7 +382,13 @@ pub async fn recompute_t1_routing_snapshot(
     if persist_and_sync {
         if db.is_configured() && db.settings_mutations_allowed() {
             if let Ok(snap_val) = serde_json::to_value(&snap) {
-                let _ = upsert_kv_audited(db, T1_ROUTING_STATE_KEY, &snap_val, "settings.models.t1_routing").await;
+                let _ = upsert_kv_audited(
+                    db,
+                    T1_ROUTING_STATE_KEY,
+                    &snap_val,
+                    "settings.models.t1_routing",
+                )
+                .await;
             }
         }
         if is_narrator_auto_mode(db).await {
@@ -595,7 +613,10 @@ fn sync_auto_selected_narrator_to_manifest(workspace_root: &Path, snap: &T1Routi
             }
         }
         if !profiles_map.is_empty() {
-            obj.insert(String::from("profile_auto_selected"), Value::Object(profiles_map));
+            obj.insert(
+                String::from("profile_auto_selected"),
+                Value::Object(profiles_map),
+            );
         }
     }
     if obj.contains_key("narrator_auto_selected") || obj.contains_key("profile_auto_selected") {
@@ -685,7 +706,10 @@ fn merge_provisioned_deployments_into_manifest(
         .entry(String::from("capabilities"))
         .or_insert_with(|| json!({}));
     if let Some(caps) = caps_obj.as_object_mut() {
-        for item in succeeded_items.iter().filter(|i| i.tier == "T2" && i.is_partner) {
+        for item in succeeded_items
+            .iter()
+            .filter(|i| i.tier == "T2" && i.is_partner)
+        {
             caps.entry(String::from("t2.reasoner.secondary"))
                 .or_insert_with(|| {
                     json!({
@@ -734,10 +758,11 @@ pub async fn run_t1_probe_cycle_once(
     let candidates = collect_t1_probe_candidates(workspace_root, db).await;
     let adapter = shared_cloud_adapter()?;
 
-    let mut history: BTreeMap<String, Vec<LatencyProbeSample>> = read_state_kv_json(db, T1_PROBE_HISTORY_KEY)
-        .await
-        .and_then(|v| serde_json::from_value(v).ok())
-        .unwrap_or_default();
+    let mut history: BTreeMap<String, Vec<LatencyProbeSample>> =
+        read_state_kv_json(db, T1_PROBE_HISTORY_KEY)
+            .await
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
 
     let sem = Arc::new(Semaphore::new(4));
     let mut handles = Vec::with_capacity(candidates.len());
@@ -790,10 +815,22 @@ pub async fn run_t1_probe_cycle_once(
 
     if db.is_configured() && db.settings_mutations_allowed() {
         if let Ok(hist_val) = serde_json::to_value(&history) {
-            let _ = upsert_kv_audited(db, T1_PROBE_HISTORY_KEY, &hist_val, "settings.models.t1_probe_history").await;
+            let _ = upsert_kv_audited(
+                db,
+                T1_PROBE_HISTORY_KEY,
+                &hist_val,
+                "settings.models.t1_probe_history",
+            )
+            .await;
         }
         if let Ok(snap_val) = serde_json::to_value(&snap) {
-            let _ = upsert_kv_audited(db, T1_ROUTING_STATE_KEY, &snap_val, "settings.models.t1_routing").await;
+            let _ = upsert_kv_audited(
+                db,
+                T1_ROUTING_STATE_KEY,
+                &snap_val,
+                "settings.models.t1_routing",
+            )
+            .await;
         }
         if !snap.recent_transitions.is_empty() {
             let mut log: Vec<ModelRoutingTransitionAudit> =
@@ -946,7 +983,11 @@ pub async fn start_governed_provision_job(
             }
             if let Some(item) = current.items.get_mut(idx) {
                 item.status = String::from("provisioning");
-                item.message = format!("ARM 배포 생성 중 ({}, {}K TPM)...", spec.sku_name, spec.capacity_tpm / 1000);
+                item.message = format!(
+                    "ARM 배포 생성 중 ({}, {}K TPM)...",
+                    spec.sku_name,
+                    spec.capacity_tpm / 1000
+                );
             }
             reg_bg.upsert_job(current.clone());
 
@@ -1098,7 +1139,10 @@ pub async fn start_governed_provision_job(
         };
         current.summary = format!(
             "완료: 성공 {}건 · 건너뜀 {}건 · 실패 {}건 (전체 {}건)",
-            current.succeeded_count, current.skipped_count, current.failed_count, current.total_count
+            current.succeeded_count,
+            current.skipped_count,
+            current.failed_count,
+            current.total_count
         );
 
         reg_bg.upsert_job(current.clone());
@@ -1186,8 +1230,14 @@ mod tests {
             &[],
             2500,
         );
-        assert_eq!(snap1.selected_deployment.as_deref(), Some("fdai-t1-gpt-6-luna"));
-        assert_eq!(snap1.candidates.first().and_then(|c| c.priority_rank), Some(1));
+        assert_eq!(
+            snap1.selected_deployment.as_deref(),
+            Some("fdai-t1-gpt-6-luna")
+        );
+        assert_eq!(
+            snap1.candidates.first().and_then(|c| c.priority_rank),
+            Some(1)
+        );
 
         // Passive 429 trips gpt-6-luna -> immediate failover to gpt-5.6-luna with transition audit.
         let mut passive = BTreeMap::new();
@@ -1214,7 +1264,10 @@ mod tests {
             &[],
             2500,
         );
-        assert_eq!(snap2.selected_deployment.as_deref(), Some("fdai-t1-gpt-5.6-luna"));
+        assert_eq!(
+            snap2.selected_deployment.as_deref(),
+            Some("fdai-t1-gpt-5.6-luna")
+        );
         assert_eq!(snap2.selection_reason, "policy:http_429");
         assert!(snap2
             .recent_transitions
@@ -1222,7 +1275,8 @@ mod tests {
             .any(|t| t.profile == "t1.standard" && t.reason == "http_429"));
 
         // Verify manifest sync persists narrator_auto_selected atomically.
-        let tmp_dir = std::env::temp_dir().join(format!("fdai-routing-test-{}", std::process::id()));
+        let tmp_dir =
+            std::env::temp_dir().join(format!("fdai-routing-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&tmp_dir);
         let manifest = tmp_dir.join("resolved-models-local.json");
         let _ = std::fs::write(&manifest, "{}");
@@ -1230,7 +1284,9 @@ mod tests {
         let written: Value =
             serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
         assert_eq!(
-            written.pointer("/narrator_auto_selected/deployment").and_then(Value::as_str),
+            written
+                .pointer("/narrator_auto_selected/deployment")
+                .and_then(Value::as_str),
             Some("fdai-t1-gpt-5.6-luna")
         );
         let _ = std::fs::remove_dir_all(&tmp_dir);

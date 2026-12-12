@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub async fn fetch_promotion_gates(
     db: &DbHandle,
     state_filter: Option<&str>,
@@ -267,14 +266,18 @@ pub fn validate_workflow_draft_static(doc: &Value) -> Value {
     }
     checks.push(json!({
         "id": "shadow_mode_lock",
-        "title_ko": "1. 관찰 전용(Shadow) 기본 잠금",
+        "title_ko": "1. 관찰 전용 기본 잠금",
         "title_en": "1. Shadow Mode Default Lock",
         "passed": mode_ok,
-        "detail_ko": if mode_ok { "mode=shadow 확인됨" } else { "shadow 이외 모드는 저장·승격 전 차단됩니다." },
+        "detail_ko": if mode_ok { "관찰 전용 잠금 확인됨" } else { "관찰 전용 이외 모드는 저장·승격 전 차단됩니다." },
         "detail_en": if mode_ok { "mode=shadow verified" } else { "Non-shadow modes are blocked prior to promotion." }
     }));
 
-    let trig_kind = doc.pointer("/trigger/kind").and_then(Value::as_str).unwrap_or("").trim();
+    let trig_kind = doc
+        .pointer("/trigger/kind")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
     let trig_sig = doc
         .pointer("/trigger/signal_type")
         .or_else(|| doc.pointer("/trigger/condition"))
@@ -282,26 +285,35 @@ pub fn validate_workflow_draft_static(doc: &Value) -> Value {
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim();
-    let trigger_ok = !trig_sig.is_empty()
-        && trig_sig.len() <= 240
-        && !trig_sig.chars().any(|c| c.is_control());
+    let trigger_ok =
+        !trig_sig.is_empty() && trig_sig.len() <= 240 && !trig_sig.chars().any(|c| c.is_control());
     if !trigger_ok {
         errors.push("Deterministic trigger signal (trigger.signal_type or condition) is empty or exceeds the maximum allowed length.".to_string());
     }
-    let trig_kind_disp = if trig_kind.is_empty() { "signal" } else { trig_kind };
+    let trig_kind_disp = if trig_kind.is_empty() {
+        "signal"
+    } else {
+        trig_kind
+    };
     checks.push(json!({
         "id": "deterministic_trigger",
-        "title_ko": "2. 결정론적 트리거(Heimdall) 조건",
+        "title_ko": "2. 규칙 기반 트리거(Heimdall) 조건",
         "title_en": "2. Deterministic Trigger (Heimdall)",
         "passed": trigger_ok,
         "detail_ko": if trigger_ok { format!("{trig_sig} ({trig_kind_disp})") } else { "트리거 신호를 입력하세요.".to_string() },
         "detail_en": if trigger_ok { format!("{trig_sig} ({trig_kind_disp})") } else { "Provide a deterministic trigger signal.".to_string() }
     }));
 
-    let raw_steps = doc.get("steps").and_then(Value::as_array).cloned().unwrap_or_default();
+    let raw_steps = doc
+        .get("steps")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let steps_bounded = !raw_steps.is_empty() && raw_steps.len() <= MAX_WORKFLOW_STEPS;
     if raw_steps.len() > MAX_WORKFLOW_STEPS {
-        errors.push(format!("Workflow steps must not exceed the maximum of {MAX_WORKFLOW_STEPS}."));
+        errors.push(format!(
+            "Workflow steps must not exceed the maximum of {MAX_WORKFLOW_STEPS}."
+        ));
     }
     let steps: Vec<Value> = raw_steps.into_iter().take(MAX_WORKFLOW_STEPS).collect();
 
@@ -314,7 +326,11 @@ pub fn validate_workflow_draft_static(doc: &Value) -> Value {
     for (idx, s) in steps.iter().enumerate() {
         let sid = s.get("id").and_then(Value::as_str).unwrap_or("").trim();
         if sid.is_empty() || !seen_ids.insert(sid.to_ascii_lowercase()) {
-            dup_ids.push(if sid.is_empty() { format!("step#{}", idx + 1) } else { sid.to_string() });
+            dup_ids.push(if sid.is_empty() {
+                format!("step#{}", idx + 1)
+            } else {
+                sid.to_string()
+            });
         }
         let kind = s.get("kind").and_then(Value::as_str).unwrap_or("").trim();
         if !is_valid_workflow_step_kind(kind) {
@@ -328,10 +344,16 @@ pub fn validate_workflow_draft_static(doc: &Value) -> Value {
         }
     }
     if !dup_ids.is_empty() {
-        errors.push(format!("Duplicate or empty step ID (duplicate_step_id): {}", dup_ids.join(", ")));
+        errors.push(format!(
+            "Duplicate or empty step ID (duplicate_step_id): {}",
+            dup_ids.join(", ")
+        ));
     }
     if !invalid_kinds.is_empty() {
-        errors.push(format!("Disallowed step kind: {}", invalid_kinds.join(", ")));
+        errors.push(format!(
+            "Disallowed step kind: {}",
+            invalid_kinds.join(", ")
+        ));
     }
 
     let order_ok = match first_action_idx {
@@ -346,8 +368,12 @@ pub fn validate_workflow_draft_static(doc: &Value) -> Value {
     }
 
     let has_gate = steps.iter().any(|s| {
-        s.get("kind").and_then(Value::as_str).is_some_and(|k| k.eq_ignore_ascii_case("gate"))
-            && s.get("gate_ref").and_then(Value::as_str).is_some_and(is_safe_workflow_ref)
+        s.get("kind")
+            .and_then(Value::as_str)
+            .is_some_and(|k| k.eq_ignore_ascii_case("gate"))
+            && s.get("gate_ref")
+                .and_then(Value::as_str)
+                .is_some_and(is_safe_workflow_ref)
     });
     let gate_ok = has_gate
         && steps_bounded
@@ -358,20 +384,28 @@ pub fn validate_workflow_draft_static(doc: &Value) -> Value {
     }
     checks.push(json!({
         "id": "policy_risk_guard",
-        "title_ko": "3. 정책·영향반경 가드(Forseti)",
+        "title_ko": "3. 정책·영향 반경 가드(Forseti)",
         "title_en": "3. Policy & Risk Guard (Forseti)",
         "passed": gate_ok,
-        "detail_ko": if gate_ok { "정책/영향반경 게이트 선행 배치 확인됨" } else { "action 앞에 유효한 gate 단계 및 gate_ref를 배치하세요." },
+        "detail_ko": if gate_ok { "정책·영향 반경 가드 선행 배치 확인됨" } else { "실행 단계 앞에 정책 가드 단계와 참조 기준을 배치하세요." },
         "detail_en": if gate_ok { "Policy/blast-radius gate precedes action" } else { "Place a valid gate step before action steps." }
     }));
 
     let approval_step = steps.iter().find(|s| {
-        s.get("kind").and_then(Value::as_str).is_some_and(|k| k.eq_ignore_ascii_case("approval"))
+        s.get("kind")
+            .and_then(Value::as_str)
+            .is_some_and(|k| k.eq_ignore_ascii_case("approval"))
     });
     let approval_ok = approval_step.is_some_and(|s| {
-        let no_self = s.get("no_self_approval").and_then(Value::as_bool).unwrap_or(false);
+        let no_self = s
+            .get("no_self_approval")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let quorum = s.get("quorum").and_then(Value::as_u64).unwrap_or(0);
-        let timeout = s.get("timeout_seconds").and_then(Value::as_u64).unwrap_or(0);
+        let timeout = s
+            .get("timeout_seconds")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
         no_self && quorum >= 1 && (60..=86_400).contains(&timeout)
     }) && (first_action_idx.is_none()
         || first_approval_idx.is_some_and(|p| first_action_idx.is_some_and(|a| p < a)));
@@ -383,19 +417,27 @@ pub fn validate_workflow_draft_static(doc: &Value) -> Value {
         "title_ko": "4. 담당자 승인(Var) · 자가승인 금지",
         "title_en": "4. Human Approval (Var) · No Self-Approval",
         "passed": approval_ok,
-        "detail_ko": if approval_ok { "action 선행 · no_self_approval=true · 정족수/타임아웃 준수" } else { "action 앞에 approval 단계(자가승인 금지·정족수·60~86400s)를 배치하세요." },
+        "detail_ko": if approval_ok { "실행 선행 · 자가승인 차단 · 정족수/제한시간 충족" } else { "실행 단계 앞에 담당자 승인(자가승인 차단·정족수·제한시간)을 배치하세요." },
         "detail_en": if approval_ok { "Precedes action · no_self_approval=true · quorum/timeout ok" } else { "Place approval step before action with no_self_approval & valid timeout." }
     }));
 
     let action_steps: Vec<&Value> = steps
         .iter()
-        .filter(|s| s.get("kind").and_then(Value::as_str).is_some_and(|k| k.eq_ignore_ascii_case("action")))
+        .filter(|s| {
+            s.get("kind")
+                .and_then(Value::as_str)
+                .is_some_and(|k| k.eq_ignore_ascii_case("action"))
+        })
         .collect();
     let action_ok = !action_steps.is_empty()
         && dup_ids.is_empty()
         && invalid_kinds.is_empty()
         && action_steps.iter().all(|s| {
-            let aref = s.get("action_type_ref").and_then(Value::as_str).unwrap_or("").trim();
+            let aref = s
+                .get("action_type_ref")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
             let tref = s
                 .get("target_resource_ref")
                 .and_then(Value::as_str)
@@ -408,27 +450,41 @@ pub fn validate_workflow_draft_static(doc: &Value) -> Value {
     }
     checks.push(json!({
         "id": "bounded_action_type",
-        "title_ko": "5. 등록 ActionType 경계(Thor)",
+        "title_ko": "5. 등록 조치 유형 경계(Thor)",
         "title_en": "5. Bounded ActionType (Thor)",
         "passed": action_ok,
-        "detail_ko": if action_ok { format!("action 단계 {}건 유효 · 고유 ID 확인됨", action_steps.len()) } else { "유효한 action_type_ref(와일드카드·경로순회 금지) 및 고유 ID를 지정하세요.".to_string() },
+        "detail_ko": if action_ok { format!("실행 단계 {}건 유효 · 고유 식별자 확인됨", action_steps.len()) } else { "등록된 조치 유형과 고유 단계 식별자를 지정하세요.".to_string() },
         "detail_en": if action_ok { format!("{} valid bounded action step(s)", action_steps.len()) } else { "Provide safe action_type_ref (no wildcards/traversal) and unique step IDs.".to_string() }
     }));
 
-    let anti_scope = doc.get("anti_scope").and_then(Value::as_str).unwrap_or("").trim();
-    let pg_days = doc.pointer("/promotion_gate/min_shadow_days").and_then(Value::as_u64).unwrap_or(0);
-    let pg_samples = doc.pointer("/promotion_gate/min_samples").and_then(Value::as_u64).unwrap_or(0);
-    let pg_escapes = doc.pointer("/promotion_gate/max_policy_escapes").and_then(Value::as_u64).unwrap_or(1);
-    let stop_ok = anti_scope.chars().count() >= 12 && pg_days >= 14 && pg_samples >= 20 && pg_escapes == 0;
+    let anti_scope = doc
+        .get("anti_scope")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let pg_days = doc
+        .pointer("/promotion_gate/min_shadow_days")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let pg_samples = doc
+        .pointer("/promotion_gate/min_samples")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let pg_escapes = doc
+        .pointer("/promotion_gate/max_policy_escapes")
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
+    let stop_ok =
+        anti_scope.chars().count() >= 12 && pg_days >= 14 && pg_samples >= 20 && pg_escapes == 0;
     if !stop_ok {
         errors.push("Stop condition / anti-scope (anti_scope >= 12 chars) and promotion gate floor (min_shadow_days>=14, min_samples>=20, max_policy_escapes=0) must be satisfied.".to_string());
     }
     checks.push(json!({
         "id": "stop_condition_and_promotion_gate",
-        "title_ko": "6. 중지 조건(anti_scope) · 승격 바닥",
+        "title_ko": "6. 중지 조건 · 승격 최소 기준",
         "title_en": "6. Stop Condition (anti_scope) & Promotion Floor",
         "passed": stop_ok,
-        "detail_ko": if stop_ok { format!("Shadow {}일 · 표본 {}건 · 이탈 0건", pg_days, pg_samples) } else { "anti_scope 및 승격 게이트 최소 기준을 보강하세요.".to_string() },
+        "detail_ko": if stop_ok { format!("관찰 {}일 · 표본 {}건 · 위반 0건", pg_days, pg_samples) } else { "중지 조건(12자 이상)과 승격 최소 기준(14일·20건)을 보강하세요.".to_string() },
         "detail_en": if stop_ok { format!("Shadow {pg_days}d · {pg_samples} samples · 0 escapes") } else { "Strengthen anti_scope (12+ chars) and promotion floor.".to_string() }
     }));
 
@@ -442,10 +498,10 @@ pub fn validate_workflow_draft_static(doc: &Value) -> Value {
     }
     checks.push(json!({
         "id": "independent_verify_audit",
-        "title_ko": "7. 독립 효과 검증(Vidar) · 2단계 감사(Saga)",
+        "title_ko": "7. 독립 효과 검증(Vidar) · 2단계 운영 기록(Saga)",
         "title_en": "7. Independent Verify (Vidar) & Two-Phase Audit (Saga)",
         "passed": has_verify,
-        "detail_ko": if has_verify { "독립 검증·감사 봉인 단계 포함됨" } else { "verify 단계를 추가해 독립 관측 검증을 명시하세요." },
+        "detail_ko": if has_verify { "독립 검증·운영 이력 기록 단계 포함됨" } else { "검증(verify) 단계를 추가해 독립 관측 확인을 명시하세요." },
         "detail_en": if has_verify { "Independent verify & audit seal included" } else { "Add a verify step to declare independent observation checks." }
     }));
 

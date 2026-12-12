@@ -90,9 +90,18 @@ const document = {
 };
 const window = {};
 const context = vm.createContext({ window, document, Element: TestNode });
-const shell = fs.readFileSync(path.join(__dirname, "../assets/js/fdai-console-shell.js"), "utf8");
+const assetsRoot = path.join(__dirname, "../assets");
+const shellManifest = fs.readFileSync(path.join(assetsRoot, "js/fdai-console-shell.js"), "utf8");
+const shell = shellManifest.replace(/\/\*\s*@include:\s*([^\s*]+)\s*\*\//g, (_, rel) =>
+  fs.readFileSync(path.join(assetsRoot, rel), "utf8")
+);
 vm.runInContext(shell.slice(shell.indexOf("  const FDAI_HL_MAX_CHARS"), shell.indexOf("  window.fdaiRenderInlineCodeText =")), context);
-vm.runInContext(fs.readFileSync(path.join(__dirname, "../templates/components/code-security-workbench.js"), "utf8"), context);
+const wbRoot = path.join(__dirname, "../templates");
+const wbEntry = fs.readFileSync(path.join(wbRoot, "components/code-security-workbench.js"), "utf8");
+const wbSource = wbEntry.replace(/\/\*\s*@include:\s*([^\s*]+)\s*\*\//g, (_, rel) =>
+  fs.readFileSync(path.join(wbRoot, rel), "utf8")
+);
+vm.runInContext(wbSource, context);
 const {
   category,
   remediation,

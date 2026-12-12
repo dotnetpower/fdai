@@ -2394,6 +2394,107 @@
       background: var(--cs-hover-tint);
     }
 
+    .cd-insp-primary-btn {
+      background: var(--cs-accent-soft, rgba(15, 23, 42, 0.06));
+      border-color: var(--cs-edge-strong, var(--cs-edge));
+      font-weight: 700;
+    }
+
+    .cd-insp-focus-card {
+      display: grid;
+      gap: 6px;
+      padding: 8px 10px;
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-surface-subtle, rgba(148, 163, 184, 0.06));
+      min-width: 0;
+    }
+
+    .cd-insp-focus-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--cs-text-soft);
+    }
+
+    .cd-insp-focus-k {
+      font-weight: 600;
+      color: var(--cs-text-soft);
+    }
+
+    .cd-insp-focus-name {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--cs-text);
+      overflow-wrap: anywhere;
+      word-break: keep-all;
+    }
+
+    .cd-insp-focus-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .cd-insp-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    .cd-insp-kpi-tile {
+      display: grid;
+      gap: 2px;
+      padding: 7px 9px;
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius-sm);
+      background: transparent;
+      text-decoration: none;
+      color: var(--cs-text);
+      transition: background-color 120ms ease;
+    }
+
+    .cd-insp-kpi-tile:hover {
+      background: var(--cs-hover-tint);
+    }
+
+    .cd-insp-kpi-k {
+      font-size: 12px;
+      color: var(--cs-text-soft);
+    }
+
+    .cd-insp-kpi-v {
+      font-size: 13px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--cs-text);
+    }
+
+    .cd-insp-sub-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .cd-insp-sub-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius-sm);
+      font-size: 12px;
+      color: var(--cs-text);
+      background: transparent;
+      text-decoration: none;
+    }
+
+    .cd-insp-sub-chip:hover {
+      background: var(--cs-hover-tint);
+    }
+
     body[data-domain="chat"] #fdaiDrawerPanel .drawer-head {
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto;

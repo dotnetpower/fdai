@@ -165,27 +165,17 @@
         summaryText = `${selTaskKo} 실행(${s.st}) 기록입니다. 통합 ${Number(cd.merged_total_cves || 0).toLocaleString("ko-KR")}건(직전 대비 ${deltaLabel}), 소요 ${durText}.`;
         techRows = [
           ["실행 ID", s.rawId || s.id],
-          ["작업 키", selectedSched.task],
-          ["실행 트리거", cd.trigger || "-"],
-          ["시작 시각 (UTC)", cd.started_at || runTimeIso || "-"],
-          ["완료 시각 (UTC)", cd.completed_at || "-"],
-          ["소요 시간 (ms)", cd.duration_ms != null ? String(cd.duration_ms) : "-"],
-          ["통합 리비전", cd.source_revision || "-"],
-          ["CISA KEV 버전", cd.cisa_kev_catalog_version || "-"],
-          ["오류 코드", errList.length ? errList.join(" | ") : "없음"],
-        ];
+          cd.source_revision ? ["통합 리비전", cd.source_revision] : null,
+        ].filter(Boolean).slice(0, 2);
       } else {
         kvRows = [
           ["실행 시각", runTimeText],
           ["완료 소요 / 규모", durText],
           ["오류 상태", s.err === "-" ? "오류 없음" : s.err],
-          ["원장 저장소", "영구 (Durable)"],
         ];
         summaryText = `${selTaskKo} 정기 작업 실행(${s.st}) 기록입니다. 소요: ${durText}.`;
         techRows = [
           ["실행 ID", s.rawId || s.id],
-          ["작업 키", selectedSched.task],
-          ["오류 코드", s.err],
         ];
       }
       const activeLane = SCHED_LANES.find((l) => l.task === selectedSched.task);
@@ -432,16 +422,12 @@
         const openBgDrawer = () => {
           clearDeepLinkNotFound("background-tasks");
           const facts = [
-            ["작업 구분", isInv ? "인벤토리 자동 수집 (진행 원장)" : "비동기 심층 조사 (조회 전용)"],
-            ["담당 에이전트", hActor(t.agent)],
-            ["상태", t.status],
+            ["작업 구분", isInv ? "인벤토리 자동 수집 (진행 원장)" : "비동기 심층 조사"],
+            ["담당 · 상태", `${hActor(t.agent)} · ${t.status}`],
             ["진행 단계", t.step],
-            ["권한 경계", "조회 전용 (변경 없음)"],
           ];
           const techFacts = [
             ["작업 ID", t.id],
-            ["원장 출처", isInv ? "inventory_progress_event" : "operator_background_task_projection"],
-            ["갱신 시각", t.rawTime ? hTime(t.rawTime) : t.time],
           ];
           if (isInv) {
             if (t.latestSnapshot && t.latestSnapshot.id) {
@@ -456,7 +442,6 @@
                 : "현재 최신 인벤토리 스냅샷 (참고)";
               facts.push([snapLabel, snapSummary]);
               techFacts.push(["스냅샷 ID", t.latestSnapshot.id]);
-              techFacts.push(["스냅샷 매칭 방식", t.snapshotMatchKind === "time_window" ? "시간창 일치 (±1시간)" : "최신 스냅샷 참고 (시간창 외)"]);
             } else {
               facts.push(["현재 최신 인벤토리 스냅샷", "미측정 (연결된 스냅샷 정보 없음)"]);
             }
@@ -469,18 +454,14 @@
               if (ps.observed_count != null) psParts.push(`관측 ${ps.observed_count}건`);
               if (ps.link_count != null) psParts.push(`연결 ${ps.link_count}개`);
               if (psParts.length) facts.push(["수집 요약", psParts.join(" · ")]);
-              if (ps.source) techFacts.push(["수집 소스", String(ps.source)]);
-              if (ps.summary || ps.message) techFacts.push(["진행 메시지", String(ps.summary || ps.message)]);
             }
             if (t.nearbyInventoryAudit && Number(t.nearbyInventoryAudit.seq) > 0) {
               const na = t.nearbyInventoryAudit;
               const deltaTxt = Number.isFinite(Number(na.delta_seconds)) ? `${na.delta_seconds}초 차이` : "동일 시각대";
               const cntTxt = Number(na.window_match_count) > 1 ? ` · ±5분 내 ${na.window_match_count}건` : "";
               facts.push(["동일 시각대 인벤토리 관측 (참고)", `#${na.seq} (${deltaTxt}${cntTxt} · 직접 연결 아님)`]);
-              techFacts.push(["근접 관측 시퀀스", `audit:${na.seq} (${na.actor || "-"} · ${na.action_kind || "-"})`]);
+              if (techFacts.length < 2) techFacts.push(["근접 관측 시퀀스", `audit:${na.seq}`]);
             }
-            if (t.attemptId) techFacts.push(["시도 ID", t.attemptId]);
-            if (t.recordDigest) techFacts.push(["기록 다이제스트", t.recordDigest]);
             if (Array.isArray(t.events) && t.events.length) {
               const shownEvents = t.events.length > 6 ? t.events.slice(-6) : t.events;
               const trailSuffix = t.events.length > 6 ? ` (총 ${t.events.length}단계)` : "";
@@ -488,12 +469,9 @@
                 .map((ev) => `${ev.sequence ?? "-"}단계 ${hMode(ev.stage || ev.state || "complete")}(${shortClock(ev.recorded_at)})`)
                 .join(" → ") + trailSuffix;
               facts.push(["단계 이력", stageTrail]);
-              t.events.slice(-10).forEach((ev) => {
-                techFacts.push([`단계 #${ev.sequence ?? "-"}`, `${ev.stage || "-"} · ${ev.state || "-"} · ${ev.recorded_at || "-"}`]);
-              });
             }
           } else if (Array.isArray(t.evidenceRefs) && t.evidenceRefs.length) {
-            techFacts.push(["근거 참조", t.evidenceRefs.map((ref) => (typeof ref === "string" ? ref : JSON.stringify(ref))).join(", ")]);
+            facts.push(["근거 참조", `${t.evidenceRefs.length}건`]);
           }
           const footerLinks = [];
           if (t.linkedAuditSeq) {
@@ -507,13 +485,15 @@
               });
             }
             footerLinks.push({ label: "스케줄러 실행 이력에서 보기 →", href: buildPanelItemUrl("scheduler-runs", "") });
-            footerLinks.push({ label: "인벤토리 관련 운영 이력 검색 →", href: buildAuditSearchUrl("inventory") });
+            if (footerLinks.length < 3) {
+              footerLinks.push({ label: "인벤토리 관련 운영 이력 검색 →", href: buildAuditSearchUrl("inventory") });
+            }
           } else if (!t.linkedAuditSeq) {
             footerLinks.push(buildSafeAuditLink(t.id, t.id));
           }
           const drawerBody = isInv
-            ? `${hActor(t.agent)}가 수행한 인벤토리 자동 수집 진행 기록입니다. 이 기록은 인벤토리 진행 원장에 별도로 저장되며, 정책·승인 감사 로그의 개별 항목과는 분리되어 관리됩니다.${t.nearbyInventoryAudit && Number(t.nearbyInventoryAudit.seq) > 0 ? " 동일 시각대(±5분) 인벤토리 관측 기록은 시간 근접 참고이며 직접 외래키 연결이 아닙니다." : ""}`
-            : `${hActor(t.agent)}가 수행한 비동기 조회 전용 조사 작업입니다. 클라우드 리소스 변경 없이 원인 분석·수집 결과만 기록합니다.`;
+            ? `${hActor(t.agent)}가 수행한 인벤토리 자동 수집 진행 기록입니다. 인벤토리 진행 원장에 저장되며 정책·승인 감사 로그와 분리 관리됩니다.${t.nearbyInventoryAudit && Number(t.nearbyInventoryAudit.seq) > 0 ? " 동일 시각대(±5분) 관측 기록은 시간 근접 참고이며 직접 연결이 아닙니다." : ""}`
+            : `${hActor(t.agent)}가 수행한 비동기 심층 조사 결과입니다.`;
           openDetailDrawer(
             t.summary,
             `담당 ${hActor(t.agent)} · 갱신 ${t.time}`,
@@ -523,8 +503,8 @@
               itemId: t.id,
               badgeText: t.status,
               badgeTone: t.tone,
-              techFacts,
-              footerLinks,
+              techFacts: techFacts.slice(0, 2),
+              footerLinks: footerLinks.slice(0, 3),
             }
           );
         };
@@ -558,14 +538,15 @@
             ),
             domEl("td", { text: hActor(t.agent) }),
             domEl("td", null, mkBadge(t.tone, t.status, true)),
-            domEl("td", { className: "ops-mono", text: t.step }),
+            domEl("td", { text: t.step }),
             domEl(
               "td",
-              { className: "ops-mono" },
+              null,
               domEl(
                 "div",
                 { className: "toolbar-inline", style: "justify-content:flex-start;gap:10px" },
                 domEl("time", {
+                  className: "ops-muted",
                   attrs: {
                     "data-fdai-reltime": String(t.rawTime || t.updatedAt || t.time || ""),
                     datetime: String(t.rawTime || t.updatedAt || t.time || ""),
@@ -575,8 +556,8 @@
                 domEl("button", {
                   type: "button",
                   className: "cs-btn cs-btn-sm",
-                  text: "JSON",
-                  attrs: { "aria-label": `${t.id} 상세 JSON 복사`, "data-no-float-open": "true", "data-action-surface": "copy" },
+                  text: "복사",
+                  attrs: { title: "작업 요약 데이터 복사", "aria-label": `${t.id} 요약 데이터 복사`, "data-no-float-open": "true", "data-action-surface": "copy" },
                   on: {
                     click: (ev) => {
                       ev.stopPropagation();
@@ -746,7 +727,7 @@
                       itemId: c.id,
                       badgeText: c.label,
                       badgeTone: c.tone,
-                      techFacts: [["앵커 ID", c.id], ...(c.taskId ? [["작업 ID", c.taskId]] : []), ["결과 다이제스트", c.rawDigest || c.digest]],
+                      techFacts: [["앵커 ID", c.id], ...(c.taskId ? [["작업 ID", c.taskId]] : [])].slice(0, 2),
                       footerLinks: [{ label: "관련 운영 이력 검색 →", href: buildAuditSearchUrl(c.taskId || c.id) }],
                     }
                   );
@@ -951,7 +932,7 @@
     /* ---------------- 17. ONBOARDING INTERACTIVE CHECKLIST ---------------- */
     const ONB_ITEMS = [
       { id: "onb-1", done: true, title: "Azure 구독 읽기 전용(Reader) 연결", detail: "prod-core-kr, prod-data-platform, sec-shared-hub 3개 구독 확인", link: null },
-      { id: "onb-2", done: true, title: "모의 실행 (Shadow) 기본 안전 모드 잠금", detail: "신규 자동화 규칙은 승인 심사 전까지 실제 리소스를 변경하지 않음", link: null },
+      { id: "onb-2", done: true, title: "관찰 전용 (Shadow) 기본 안전 모드 잠금", detail: "신규 자동화 규칙은 승인 심사 전까지 실제 리소스를 변경하지 않음", link: null },
       { id: "onb-3", done: true, title: "Console Web · Teams 알림 채널 테스트 통과", detail: "최근 테스트 전송 240ms 정상 도달", link: null },
       { id: "onb-4", done: true, title: "관리 ID (id-fdai-observer) 생성 확인", detail: "Managed Identity 바인딩 완료", link: null },
       { id: "onb-5", done: false, title: "Log Analytics 워크스페이스 연결 (누락 리소스 1개)", detail: "log-analytics-workspace-prod-kr 진단 설정 연결 필요", link: "provision" },
@@ -1090,7 +1071,7 @@
       liveActiveRulesLabel: "활성 규칙",
       liveActiveRulesCount: "48 / 52",
       liveObservedCount: "1,240개",
-      liveDroppedFrames: "0건",
+      liveDroppedFrames: "정상 · 시연",
       liveUnmeasuredText: "미연결 구독 1개 (0 대체 금지)",
       liveHeatmapTitle: document.getElementById("liveHeatmapTitle")?.textContent || "운영 활동 밀도",
       liveHeatmapDesc: document.getElementById("liveHeatmapDesc")?.textContent || "일주일(30분 단위)과 하루(5분 단위)로 활동 집중 구간을 확인합니다.",
@@ -1253,7 +1234,7 @@
           const gpuCovEl = document.getElementById("gpuCoverageItems");
           if (gpuCovEl) {
             gpuCovEl.replaceChildren(
-              mkBadge("neutral", "수집 GPU 노드 미측정 (0 대체 금지)", true),
+              mkBadge("neutral", "수집 GPU 노드 미측정", true),
               domEl("span", { className: "ops-coverage-item" }, mkIcon("/azure-icons/vm-scale-sets.svg"), "평균 VRAM 점유 ", domEl("strong", { text: "미측정" })),
               domEl("span", { className: "ops-coverage-item" }, "이상 징후 ", domEl("strong", { text: "미측정" }))
             );
@@ -1301,7 +1282,7 @@
           if (vrUnEl) {
             vrUnEl.replaceChildren(
               domEl("strong", { text: "커버리지 경계 (미측정)" }),
-              domEl("span", { className: "ops-muted", text: `${msg} · 미스캔 대상은 0건 안전으로 대체하지 않습니다.` })
+              domEl("span", { className: "ops-muted", text: `${msg} (미측정)` })
             );
           }
           renderVulnRisk();
@@ -1318,7 +1299,7 @@
           const metaCard = document.getElementById("blMetaCard");
           if (metaCard) {
             metaCard.replaceChildren(
-              domEl("div", { className: "insp-title", text: "기준선 메타 (실측)" }),
+              domEl("div", { className: "insp-title", text: "기준선 요약" }),
               mkKv("활성 세대", "조회 중...", { mono: true }),
               mkKv("준수 / 이탈", "조회 중..."),
               mkKv("최근 평가", "조회 중...", { mono: true })
@@ -1338,7 +1319,7 @@
           const aqAckBadge = document.getElementById("aqAckBadge");
           if (aqAckBadge) {
             aqAckBadge.className = "cs-badge tone-neutral";
-            aqAckBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("확인 응답률: 미측정 (0 대체 금지)"));
+            aqAckBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("확인 응답률: 미측정"));
           }
           const titleEl = document.getElementById("aqChartTitle");
           const descEl = document.getElementById("aqChartDesc");
@@ -1392,7 +1373,7 @@
           if (sel && sel.options.length >= 3) {
             sel.options[0].textContent = "상태: 전체 (0)";
             sel.options[1].textContent = "승격 완료 (0)";
-            sel.options[2].textContent = "초안 · 모의 실행 (0)";
+            sel.options[2].textContent = "초안 · 관찰 전용 (0)";
           }
           renderBlueprints();
           break;
@@ -1412,7 +1393,7 @@
             srcBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("영구 스케줄러 원장 · 상태 확인 중"));
           }
           const metEl = document.getElementById("schedMetricsSummary");
-          if (metEl) metEl.textContent = "실행 통계: 미측정 (지연·성공률 0 대체 금지)";
+          if (metEl) metEl.textContent = "실행 통계: 미측정";
           const sel = document.getElementById("schedTaskFilter");
           if (sel) setSelectOptions(sel, [{ value: "all", label: "작업: 전체 정기 작업 (0)" }]);
           renderScheduler();
@@ -1420,7 +1401,7 @@
         }
         case "background-tasks": {
           const desc = document.getElementById("bgWorkerSummary");
-          if (desc) desc.textContent = "PostgreSQL 실측 비동기 작업 원장 기준 (워커 수 미측정 · 조회 전용).";
+          if (desc) desc.textContent = "비동기 작업 원장 기준 (워커 수 미측정 · 조회 전용).";
           replaceArray(BG_TASKS, []);
           renderBgTasks();
           break;
@@ -1544,7 +1525,7 @@
           "연결된 구독 없음 (미등록)"
         );
       }
-      updateLiveStreamBadge("not-measured", "Live SSE 연결 준비 중", "neutral");
+      updateLiveStreamBadge("not-measured", "실시간 연결 준비 중", "neutral");
       [
         "live", "gpu", "incidents", "hil-queue", "code-security",
         "vulnerability-risk", "configuration-baselines", "alert-quality",
@@ -1737,7 +1718,7 @@
         const draftCnt = BLUEPRINTS.filter((x) => x.state === "draft").length;
         bpSel.options[0].textContent = `상태: 전체 (${BLUEPRINTS.length})`;
         bpSel.options[1].textContent = `승격 완료 (${matCnt})`;
-        bpSel.options[2].textContent = `초안 · 모의 실행 (${draftCnt})`;
+        bpSel.options[2].textContent = `초안 · 관찰 전용 (${draftCnt})`;
       }
 
       selectedGpuId = GPU_NODES[0]?.id || "";

@@ -314,7 +314,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn catalog_endpoint_serves_15_signatures_and_enforces_ui_invariants() -> Result<(), String> {
+    async fn catalog_endpoint_serves_15_signatures_and_enforces_ui_invariants() -> Result<(), String>
+    {
         let app = test_app();
         let req = Request::builder()
             .uri("/api/v4/subscription-shield/catalog")
@@ -347,7 +348,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn offline_operator_returns_not_measured_instead_of_fabricating_zero() -> Result<(), String> {
+    async fn offline_operator_returns_not_measured_instead_of_fabricating_zero(
+    ) -> Result<(), String> {
         let app = test_app();
         let req = Request::builder()
             .uri("/api/v4/subscription-shield/choke-points")
@@ -367,7 +369,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn offline_threat_intel_dynamic_rules_returns_honest_not_measured() -> Result<(), String> {
+    async fn offline_threat_intel_dynamic_rules_returns_honest_not_measured() -> Result<(), String>
+    {
         let app = test_app();
         let req = Request::builder()
             .uri("/api/v4/subscription-shield/threat-intel/dynamic-rules")
@@ -438,11 +441,13 @@ mod tests {
             Some("operator-service")
         );
         assert_eq!(
-            body.pointer("/data/measurement_status").and_then(Value::as_str),
+            body.pointer("/data/measurement_status")
+                .and_then(Value::as_str),
             Some("measured")
         );
         assert_eq!(
-            body.pointer("/data/rules/0/pattern_id").and_then(Value::as_str),
+            body.pointer("/data/rules/0/pattern_id")
+                .and_then(Value::as_str),
             Some("ti-cve-2026-77101")
         );
         assert_eq!(

@@ -143,17 +143,15 @@ pub(super) async fn api_chat_self_knowledge_refresh(
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0_u64, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-    if let Err(prev_ms) = LAST_SK_MANUAL_REFRESH_MS.try_update(
-        Ordering::AcqRel,
-        Ordering::Acquire,
-        |prev| {
+    if let Err(prev_ms) =
+        LAST_SK_MANUAL_REFRESH_MS.try_update(Ordering::AcqRel, Ordering::Acquire, |prev| {
             if prev > 0 && now_ms.saturating_sub(prev) < SK_MANUAL_REFRESH_COOLDOWN_MS {
                 None
             } else {
                 Some(now_ms)
             }
-        },
-    ) {
+        })
+    {
         return secure_json_response(
             StatusCode::TOO_MANY_REQUESTS,
             json!({
@@ -213,7 +211,8 @@ pub(super) fn attach_l0_meta_citations_to_bundle(
                 dynamic_followups.push(format!("`{tail}` 개념과 역할을 설명해 줘"));
             }
             if primary.atom.atom_id == "concept.iql" {
-                dynamic_followups.push("현재 구독 리소스 분포를 IQL 기준으로 조회해 줘".to_string());
+                dynamic_followups
+                    .push("현재 구독 리소스 분포를 IQL 기준으로 조회해 줘".to_string());
             } else {
                 dynamic_followups.push("IQL(Inventory Query Language)이 뭐야?".to_string());
             }
@@ -240,7 +239,9 @@ pub(super) fn attach_l0_meta_citations_to_bundle(
         if let Some(last_step) = bundle.trajectory.last_mut().and_then(Value::as_object_mut) {
             last_step.insert(
                 String::from("title"),
-                Value::String(String::from("FDAI 증류 제품 지식(L0-Meta) 조회 · 답변 생성")),
+                Value::String(String::from(
+                    "FDAI 증류 제품 지식(L0-Meta) 조회 · 답변 생성",
+                )),
             );
             last_step.insert(
                 String::from("summary"),
@@ -266,4 +267,3 @@ pub(super) fn attach_l0_meta_citations_to_bundle(
         next_id += 1;
     }
 }
-

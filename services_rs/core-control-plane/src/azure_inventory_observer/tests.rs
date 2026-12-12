@@ -306,3 +306,23 @@ fn bitemporal_valid_from_and_observed_inhibitors_distill_real_arm_properties() {
     assert!(inh.iter().any(|g| g == "soft_delete_and_purge_guard"));
     assert!(inh.iter().any(|g| g == "azure_diagnostic_settings_and_telemetry_watchdog"));
 }
+
+#[test]
+fn parse_saved_azure_scope_extracts_all_unique_subscriptions_and_honors_disconnect() {
+    let payload = r#"{
+        "version": 1,
+        "scopes": [
+            {"subscriptionId": "635f8861-9d50-4b05-b1f9-1ae35cf98389", "mode": "all"},
+            {"subscriptionId": "DA48D69B-FE60-44B7-8B9C-19FFD5C6CC36", "mode": "all"},
+            {"subscriptionId": "da48d69b-fe60-44b7-8b9c-19ffd5c6cc36", "mode": "all"},
+            {"subscriptionId": "bad;injection", "mode": "all"}
+        ]
+    }"#;
+    let subs = parse_saved_azure_scope_subscription_ids(payload);
+    assert_eq!(subs.len(), 2);
+    assert_eq!(subs[0], "635f8861-9d50-4b05-b1f9-1ae35cf98389");
+    assert_eq!(subs[1], "DA48D69B-FE60-44B7-8B9C-19FFD5C6CC36");
+
+    let disconnected = r#"{"version": 1, "disconnected": true, "scopes": [{"subscriptionId": "635f8861-9d50-4b05-b1f9-1ae35cf98389"}]}"#;
+    assert!(parse_saved_azure_scope_subscription_ids(disconnected).is_empty());
+}

@@ -220,7 +220,9 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
                 let err = serde_json::json!({"error":{"status":400,"message":"prompt is required"}});
                 return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
             }
-            let Some(az_cfg) = crate::AzureOpenAiConfig::from_env() else {
+            let Some(az_cfg) = crate::AzureOpenAiConfig::from_env_for_profile("t1.fast")
+                .or_else(crate::AzureOpenAiConfig::from_env)
+            else {
                 let body = serde_json::json!({"available": false, "reason": "azure_openai_not_configured"});
                 return json_api_response(StatusCode::OK, &body, entitlement, &[], false);
             };
@@ -324,19 +326,29 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
                 &sys_p,
             );
             let t_qf = std::time::Instant::now();
-            match adapter
-                .complete_chat_with_history_usage_and_cache_key(
+            match fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
+                Some("minimal"),
+                adapter.complete_chat_with_history_usage_capped_and_cache_key(
                     &az_cfg,
                     &sys_p,
                     &[],
                     &user_p,
                     true,
+                    Some(768),
                     Some(&qf_cache_key),
-                )
-                .await
+                ),
+            )
+            .await
             {
                 Ok(comp) => {
                     let qf_ms = u64::try_from(t_qf.elapsed().as_millis()).unwrap_or(0);
+                    let mut qf_prompt_map = serde_json::Map::new();
+                    qf_prompt_map.insert(String::from("system_prompt"), serde_json::json!(sys_p));
+                    qf_prompt_map.insert(String::from("user_prompt"), serde_json::json!(user_p));
+                    if let Some(ref eff) = comp.effective_reasoning_effort {
+                        qf_prompt_map.insert(String::from("reasoning_effort"), serde_json::json!(eff));
+                    }
+                    let qf_prompt_json = serde_json::Value::Object(qf_prompt_map);
                     if let Some(form) = fdai_domain_core::conversation_grounding::parse_and_validate_question_form(
                         &comp.text,
                         &catalog,
@@ -352,6 +364,7 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
                                 "reasoning_tokens": comp.reasoning_tokens,
                                 "total_tokens": comp.total_tokens
                             },
+                            "prompt": qf_prompt_json,
                             "form": form.to_json()
                         });
                         json_api_response(StatusCode::OK, &body, entitlement, &[], false)
@@ -367,6 +380,7 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
                                 "reasoning_tokens": comp.reasoning_tokens,
                                 "total_tokens": comp.total_tokens
                             },
+                            "prompt": qf_prompt_json,
                             "reason": "question_form_schema_validation_failed"
                         });
                         json_api_response(StatusCode::OK, &body, entitlement, &[], false)
@@ -432,6 +446,33 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("")
                 .trim();
+            let req_tier = parsed_req
+                .get("tier")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("auto")
+                .trim()
+                .to_ascii_lowercase();
+            let req_mode = parsed_req
+                .get("mode")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("operator")
+                .trim()
+                .to_ascii_lowercase();
+            let req_busy_mode = parsed_req
+                .get("busy_mode")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let chat_reasoning_effort: Option<&'static str> =
+                std::env::var("FDAI_AZURE_REASONING_EFFORT")
+                    .ok()
+                    .and_then(|raw| fdai_adapter_cloud::llm_governor::normalize_reasoning_effort(&raw))
+                    .or_else(|| {
+                        if !req_busy_mode && (req_tier == "deep" || req_mode == "discussion") {
+                            Some("medium")
+                        } else {
+                            Some("low")
+                        }
+                    });
             fn sanitize_history_content(raw: &str) -> String {
                 let deobf = fdai_domain_core::korean_text::strip_invisible_obfuscation(raw);
                 let mut out: String = deobf
@@ -516,13 +557,25 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
 
             let mut usage_json = serde_json::Value::Null;
             let mut model_calls: Vec<serde_json::Value> = Vec::new();
-            let mut v_claim_status = String::from("verified");
-            let mut v_claim_reason = String::from("server_clock_verified");
+            let v_claim_status = String::from("verified");
+            let v_claim_reason = String::from("server_clock_verified");
             let mut v_claim_epistemic = String::from("observed_fact");
             let mut v_claim_retries: u32 = 0;
             let mut v_claim_violations: Vec<String> = Vec::new();
 
-            let (answer, model_name, source_tag) = if let Some(az_cfg) = crate::AzureOpenAiConfig::from_env() {
+            let chat_profile = if req_busy_mode || req_tier == "fast" {
+                "t1.fast"
+            } else if req_tier == "precise" {
+                "t1.precise"
+            } else if req_tier == "t2" || req_tier == "deep" {
+                "t2.reasoning"
+            } else {
+                "t1.standard"
+            };
+            let (answer, model_name, source_tag) = if let Some(az_cfg) =
+                crate::AzureOpenAiConfig::from_env_for_profile(chat_profile)
+                    .or_else(crate::AzureOpenAiConfig::from_env)
+            {
                 static SHARED_AZURE_ADAPTER: std::sync::OnceLock<crate::KeylessAzureAdapter> =
                     std::sync::OnceLock::new();
                 let adapter = if let Some(existing) = SHARED_AZURE_ADAPTER.get() {
@@ -608,7 +661,8 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                         ));
                     }
                 }
-                let bragi_cache_seed = if !chat_session_hint.is_empty()
+                let bragi_cache_seed = if !conv_history.is_empty()
+                    && !chat_session_hint.is_empty()
                     && !chat_session_hint.eq_ignore_ascii_case("active")
                 {
                     format!("sess:{chat_session_hint}")
@@ -715,13 +769,14 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                     }
                 });
 
+                let prompt_text_owned = prompt_text.to_string();
                 // Server-authored deterministic fail-closed renderer (NEVER trust arbitrary client fail_closed_markdown)
-                let build_server_fail_closed = |vin: &fdai_domain_core::conversation_grounding::VClaimInput, viols: &[String]| -> String {
+                let build_server_fail_closed = move |vin: &fdai_domain_core::conversation_grounding::VClaimInput, viols: &[String]| -> String {
                     let mode = fdai_domain_core::conversation_grounding::EpistemicMode::from_slug(&vin.epistemic_mode);
                     let is_en_prompt = vin.expected_language_en.unwrap_or_else(|| {
-                        !prompt_text.is_empty()
-                            && prompt_text.is_ascii()
-                            && !prompt_text.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c))
+                        !prompt_text_owned.is_empty()
+                            && prompt_text_owned.is_ascii()
+                            && !prompt_text_owned.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c))
                     });
                     let abs = if vin.absence_verified {
                         Some(fdai_domain_core::conversation_grounding::AbsenceProofReceipt {
@@ -804,187 +859,292 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                 } else {
                     base_user_turn.clone()
                 };
+                let prompt_grounding_preview: String = {
+                    const MAX_TRACE_GROUNDING_CHARS: usize = 12_000;
+                    let total_c = turn_context_block.chars().count();
+                    if total_c > MAX_TRACE_GROUNDING_CHARS {
+                        let head: String = turn_context_block.chars().take(MAX_TRACE_GROUNDING_CHARS).collect();
+                        format!("{head}\n\n[… truncated {total_c} chars to {MAX_TRACE_GROUNDING_CHARS} chars for trace view]")
+                    } else {
+                        turn_context_block.clone()
+                    }
+                };
+                let prompt_trace_base = serde_json::json!({
+                    "system_prompt": sys_prompt,
+                    "grounding_context": prompt_grounding_preview,
+                    "user_prompt": prompt_text,
+                    "history_turns": conv_history.len()
+                });
 
-                let t_call1 = std::time::Instant::now();
-                match adapter
-                    .complete_chat_with_history_usage_and_cache_key(
-                        &az_cfg,
-                        &sys_prompt,
-                        &conv_history,
-                        &effective_prompt,
-                        false,
-                        Some(&bragi_cache_key),
+                let (sse_tx, sse_rx) = tokio::sync::mpsc::channel::<Event>(64);
+                let resp = build_channel_sse_response(state.active_sse_leases, sse_rx, entitlement);
+                tokio::spawn(async move {
+                    let (delta_tx, mut delta_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+                    let sse_tx_delta = sse_tx.clone();
+                    let forward_handle = tokio::spawn(async move {
+                        while let Some(chunk) = delta_rx.recv().await {
+                            let ev_data = serde_json::json!({ "text": chunk }).to_string();
+                            if sse_tx_delta
+                                .send(Event::default().event("delta").data(ev_data))
+                                .await
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                    });
+
+                    let t_call1 = std::time::Instant::now();
+                    let live_sender = if is_console_repair_attempt { None } else { Some(delta_tx) };
+                    let first_res = fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
+                        chat_reasoning_effort,
+                        async {
+                            match adapter
+                                .stream_chat_with_history_usage_and_cache_key(
+                                    &az_cfg,
+                                    &sys_prompt,
+                                    &conv_history,
+                                    &effective_prompt,
+                                    Some(&bragi_cache_key),
+                                    live_sender,
+                                )
+                                .await
+                            {
+                                Ok(c) => Ok(c),
+                                Err(_) => {
+                                    adapter
+                                        .complete_chat_with_history_usage_and_cache_key(
+                                            &az_cfg,
+                                            &sys_prompt,
+                                            &conv_history,
+                                            &effective_prompt,
+                                            false,
+                                            Some(&bragi_cache_key),
+                                        )
+                                        .await
+                                }
+                            }
+                        },
                     )
-                    .await
-                {
-                    Ok(mut comp) => {
-                        let call1_ms = u64::try_from(t_call1.elapsed().as_millis()).unwrap_or(0);
-                        let mut final_text = comp.text.clone();
-                        let mut total_in = comp.prompt_tokens.unwrap_or(0);
-                        let mut total_out = comp.completion_tokens.unwrap_or(0);
-                        let mut total_cached = comp.cached_tokens.unwrap_or(0);
-                        let mut total_reasoning = comp.reasoning_tokens.unwrap_or(0);
-                        let mut has_cached = comp.cached_tokens.is_some();
-                        let mut has_reasoning = comp.reasoning_tokens.is_some();
-                        let mut has_usage = comp.prompt_tokens.is_some() || comp.completion_tokens.is_some();
-                        model_calls.push(serde_json::json!({
-                            "stage": if is_console_repair_attempt { "repair_console" } else { "generation" },
-                            "attempt": 1,
-                            "model": comp.model,
-                            "deployment": az_cfg.deployment,
-                            "duration_ms": call1_ms,
-                            "input_tokens": comp.prompt_tokens,
-                            "output_tokens": comp.completion_tokens,
-                            "cached_tokens": comp.cached_tokens,
-                            "reasoning_tokens": comp.reasoning_tokens,
-                            "total_tokens": comp.total_tokens,
-                            "status": "ok"
-                        }));
+                    .await;
+                    let _ = forward_handle.await;
 
-                        if let Some(vin) = v_input.as_ref() {
-                            v_claim_epistemic = vin.epistemic_mode.clone();
-                            let verdict = fdai_domain_core::conversation_grounding::verify_answer_claims_full(
-                                vin,
-                                &final_text,
-                            );
-                            if verdict.passed {
-                                v_claim_status = String::from("v_claim_passed");
-                                v_claim_reason = String::from("deterministic_v_claim_verified");
-                            } else if let Some(annotated) = fdai_domain_core::conversation_grounding::apply_soft_disclosure_annotation(
-                                vin,
-                                &final_text,
-                                &verdict,
-                            ) {
-                                final_text = annotated;
-                                v_claim_status = String::from("v_claim_passed");
-                                v_claim_reason = String::from("soft_disclosure_annotated");
-                            } else if !is_console_repair_attempt {
-                                v_claim_violations = verdict.violations.clone();
-                                v_claim_retries = 1;
-                                let repair_prompt = format!(
-                                    "{base_user_turn}\n\n[AUTOMATIC V-CLAIM REPAIR REQUIREMENT]\n{}",
-                                    verdict.retry_guidance
+                    let v_claim_status: String;
+                    let v_claim_reason: String;
+                    match first_res {
+                        Ok(mut comp) => {
+                            let call1_ms = u64::try_from(t_call1.elapsed().as_millis()).unwrap_or(0);
+                            let mut final_text = comp.text.clone();
+                            let mut total_in = comp.prompt_tokens.unwrap_or(0);
+                            let mut total_out = comp.completion_tokens.unwrap_or(0);
+                            let mut total_cached = comp.cached_tokens.unwrap_or(0);
+                            let mut total_reasoning = comp.reasoning_tokens.unwrap_or(0);
+                            let mut has_cached = comp.cached_tokens.is_some();
+                            let mut has_reasoning = comp.reasoning_tokens.is_some();
+                            let mut has_usage = comp.prompt_tokens.is_some() || comp.completion_tokens.is_some();
+                            model_calls.push(serde_json::json!({
+                                "stage": if is_console_repair_attempt { "repair_console" } else { "generation" },
+                                "attempt": 1,
+                                "model": comp.model,
+                                "deployment": az_cfg.deployment,
+                                "duration_ms": call1_ms,
+                                "input_tokens": comp.prompt_tokens,
+                                "output_tokens": comp.completion_tokens,
+                                "cached_tokens": comp.cached_tokens,
+                                "reasoning_tokens": comp.reasoning_tokens,
+                                "total_tokens": comp.total_tokens,
+                                "status": "ok"
+                            }));
+
+                            if let Some(vin) = v_input.as_ref() {
+                                v_claim_epistemic = vin.epistemic_mode.clone();
+                                let verdict = fdai_domain_core::conversation_grounding::verify_answer_claims_full(
+                                    vin,
+                                    &final_text,
                                 );
-                                let t_call2 = std::time::Instant::now();
-                                match adapter
-                                    .complete_chat_with_history_usage_and_cache_key(
-                                        &az_cfg,
-                                        &sys_prompt,
-                                        &conv_history,
-                                        &repair_prompt,
-                                        false,
-                                        Some(&bragi_cache_key),
+                                if verdict.passed {
+                                    v_claim_status = String::from("v_claim_passed");
+                                    v_claim_reason = String::from("deterministic_v_claim_verified");
+                                } else if let Some(annotated) = fdai_domain_core::conversation_grounding::apply_soft_disclosure_annotation(
+                                    vin,
+                                    &final_text,
+                                    &verdict,
+                                ) {
+                                    final_text = annotated;
+                                    v_claim_status = String::from("v_claim_passed");
+                                    v_claim_reason = String::from("soft_disclosure_annotated");
+                                } else if !is_console_repair_attempt {
+                                    v_claim_violations = verdict.violations.clone();
+                                    v_claim_retries = 1;
+                                    let repair_prompt = format!(
+                                        "{base_user_turn}\n\n[AUTOMATIC V-CLAIM REPAIR REQUIREMENT]\n{}",
+                                        verdict.retry_guidance
+                                    );
+                                    let t_call2 = std::time::Instant::now();
+                                    let repair_res = fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
+                                        chat_reasoning_effort,
+                                        adapter.complete_chat_with_history_usage_and_cache_key(
+                                            &az_cfg,
+                                            &sys_prompt,
+                                            &conv_history,
+                                            &repair_prompt,
+                                            false,
+                                            Some(&bragi_cache_key),
+                                        ),
                                     )
-                                    .await
-                                {
-                                    Ok(comp2) => {
-                                        let call2_ms = u64::try_from(t_call2.elapsed().as_millis()).unwrap_or(0);
-                                        if let Some(p) = comp2.prompt_tokens {
-                                            total_in = total_in.saturating_add(p);
-                                            has_usage = true;
+                                    .await;
+                                    match repair_res {
+                                        Ok(comp2) => {
+                                            let call2_ms = u64::try_from(t_call2.elapsed().as_millis()).unwrap_or(0);
+                                            if let Some(p) = comp2.prompt_tokens {
+                                                total_in = total_in.saturating_add(p);
+                                                has_usage = true;
+                                            }
+                                            if let Some(c) = comp2.completion_tokens {
+                                                total_out = total_out.saturating_add(c);
+                                                has_usage = true;
+                                            }
+                                            if let Some(cc) = comp2.cached_tokens {
+                                                total_cached = total_cached.saturating_add(cc);
+                                                has_cached = true;
+                                            }
+                                            if let Some(rc) = comp2.reasoning_tokens {
+                                                total_reasoning = total_reasoning.saturating_add(rc);
+                                                has_reasoning = true;
+                                            }
+                                            model_calls.push(serde_json::json!({
+                                                "stage": "generation_repair",
+                                                "attempt": 2,
+                                                "model": comp2.model,
+                                                "deployment": az_cfg.deployment,
+                                                "duration_ms": call2_ms,
+                                                "input_tokens": comp2.prompt_tokens,
+                                                "output_tokens": comp2.completion_tokens,
+                                                "cached_tokens": comp2.cached_tokens,
+                                                "reasoning_tokens": comp2.reasoning_tokens,
+                                                "total_tokens": comp2.total_tokens,
+                                                "status": "ok"
+                                            }));
+                                            let verdict2 = fdai_domain_core::conversation_grounding::verify_answer_claims_full(
+                                                vin,
+                                                &comp2.text,
+                                            );
+                                            if verdict2.passed {
+                                                final_text = comp2.text;
+                                                comp.model = comp2.model;
+                                                v_claim_status = String::from("v_claim_retried_passed");
+                                                v_claim_reason = String::from("v_claim_repaired_on_retry");
+                                                v_claim_violations.clear();
+                                            } else if let Some(annotated2) = fdai_domain_core::conversation_grounding::apply_soft_disclosure_annotation(
+                                                vin,
+                                                &comp2.text,
+                                                &verdict2,
+                                            ) {
+                                                final_text = annotated2;
+                                                comp.model = comp2.model;
+                                                v_claim_status = String::from("v_claim_retried_passed");
+                                                v_claim_reason = String::from("v_claim_repaired_with_soft_annotation");
+                                                v_claim_violations.clear();
+                                            } else {
+                                                v_claim_violations = verdict2.violations.clone();
+                                                v_claim_status = String::from("fail_closed_verified_evidence");
+                                                v_claim_reason = String::from("v_claim_fail_closed_after_retry");
+                                                final_text = build_server_fail_closed(vin, &verdict2.violations);
+                                            }
                                         }
-                                        if let Some(c) = comp2.completion_tokens {
-                                            total_out = total_out.saturating_add(c);
-                                            has_usage = true;
-                                        }
-                                        if let Some(cc) = comp2.cached_tokens {
-                                            total_cached = total_cached.saturating_add(cc);
-                                            has_cached = true;
-                                        }
-                                        if let Some(rc) = comp2.reasoning_tokens {
-                                            total_reasoning = total_reasoning.saturating_add(rc);
-                                            has_reasoning = true;
-                                        }
-                                        model_calls.push(serde_json::json!({
-                                            "stage": "generation_repair",
-                                            "attempt": 2,
-                                            "model": comp2.model,
-                                            "deployment": az_cfg.deployment,
-                                            "duration_ms": call2_ms,
-                                            "input_tokens": comp2.prompt_tokens,
-                                            "output_tokens": comp2.completion_tokens,
-                                            "cached_tokens": comp2.cached_tokens,
-                                            "reasoning_tokens": comp2.reasoning_tokens,
-                                            "total_tokens": comp2.total_tokens,
-                                            "status": "ok"
-                                        }));
-                                        let verdict2 = fdai_domain_core::conversation_grounding::verify_answer_claims_full(
-                                            vin,
-                                            &comp2.text,
-                                        );
-                                        if verdict2.passed {
-                                            final_text = comp2.text;
-                                            comp.model = comp2.model;
-                                            v_claim_status = String::from("v_claim_retried_passed");
-                                            v_claim_reason = String::from("v_claim_repaired_on_retry");
-                                            v_claim_violations.clear();
-                                        } else if let Some(annotated2) = fdai_domain_core::conversation_grounding::apply_soft_disclosure_annotation(
-                                            vin,
-                                            &comp2.text,
-                                            &verdict2,
-                                        ) {
-                                            final_text = annotated2;
-                                            comp.model = comp2.model;
-                                            v_claim_status = String::from("v_claim_retried_passed");
-                                            v_claim_reason = String::from("v_claim_repaired_with_soft_annotation");
-                                            v_claim_violations.clear();
-                                        } else {
-                                            v_claim_violations = verdict2.violations.clone();
+                                        Err(_) => {
+                                            let call2_ms = u64::try_from(t_call2.elapsed().as_millis()).unwrap_or(0);
+                                            model_calls.push(serde_json::json!({
+                                                "stage": "generation_repair",
+                                                "attempt": 2,
+                                                "model": az_cfg.deployment,
+                                                "deployment": az_cfg.deployment,
+                                                "duration_ms": call2_ms,
+                                                "status": "error"
+                                            }));
                                             v_claim_status = String::from("fail_closed_verified_evidence");
-                                            v_claim_reason = String::from("v_claim_fail_closed_after_retry");
-                                            final_text = build_server_fail_closed(vin, &verdict2.violations);
+                                            v_claim_reason = String::from("v_claim_retry_upstream_error");
+                                            final_text = build_server_fail_closed(vin, &v_claim_violations);
                                         }
                                     }
-                                    Err(_) => {
-                                        let call2_ms = u64::try_from(t_call2.elapsed().as_millis()).unwrap_or(0);
-                                        model_calls.push(serde_json::json!({
-                                            "stage": "generation_repair",
-                                            "attempt": 2,
-                                            "model": az_cfg.deployment,
-                                            "deployment": az_cfg.deployment,
-                                            "duration_ms": call2_ms,
-                                            "status": "error"
-                                        }));
-                                        v_claim_status = String::from("fail_closed_verified_evidence");
-                                        v_claim_reason = String::from("v_claim_retry_upstream_error");
-                                        final_text = build_server_fail_closed(vin, &v_claim_violations);
-                                    }
+                                } else {
+                                    v_claim_violations = verdict.violations.clone();
+                                    v_claim_status = String::from("fail_closed_verified_evidence");
+                                    v_claim_reason = String::from("v_claim_fail_closed_after_retry");
+                                    final_text = build_server_fail_closed(vin, &verdict.violations);
                                 }
                             } else {
-                                v_claim_violations = verdict.violations.clone();
-                                v_claim_status = String::from("fail_closed_verified_evidence");
-                                v_claim_reason = String::from("v_claim_fail_closed_after_retry");
-                                final_text = build_server_fail_closed(vin, &verdict.violations);
+                                v_claim_status = String::from("unverified");
+                                v_claim_reason = String::from("no_v_claim_context");
                             }
-                        } else {
-                            // W3-04: Never claim "verified" when no V-CLAIM verification context was provided.
-                            v_claim_status = String::from("unverified");
-                            v_claim_reason = String::from("no_v_claim_context");
-                        }
 
-                        if has_usage {
-                            let mut uobj = serde_json::Map::new();
-                            uobj.insert(String::from("input_tokens"), serde_json::json!(total_in));
-                            uobj.insert(String::from("output_tokens"), serde_json::json!(total_out));
-                            if has_cached {
-                                uobj.insert(String::from("cached_tokens"), serde_json::json!(total_cached));
+                            if has_usage {
+                                let mut uobj = serde_json::Map::new();
+                                uobj.insert(String::from("input_tokens"), serde_json::json!(total_in));
+                                uobj.insert(String::from("output_tokens"), serde_json::json!(total_out));
+                                if has_cached {
+                                    uobj.insert(String::from("cached_tokens"), serde_json::json!(total_cached));
+                                }
+                                if has_reasoning {
+                                    uobj.insert(String::from("reasoning_tokens"), serde_json::json!(total_reasoning));
+                                }
+                                uobj.insert(
+                                    String::from("total_tokens"),
+                                    serde_json::json!(total_in.saturating_add(total_out)),
+                                );
+                                usage_json = serde_json::Value::Object(uobj);
                             }
-                            if has_reasoning {
-                                uobj.insert(String::from("reasoning_tokens"), serde_json::json!(total_reasoning));
+                            let mut prompt_trace_json = prompt_trace_base;
+                            if let (Some(obj), Some(ref eff)) = (
+                                prompt_trace_json.as_object_mut(),
+                                comp.effective_reasoning_effort.as_ref(),
+                            ) {
+                                obj.insert(String::from("reasoning_effort"), serde_json::json!(eff));
                             }
-                            uobj.insert(
-                                String::from("total_tokens"),
-                                serde_json::json!(total_in.saturating_add(total_out)),
-                            );
-                            usage_json = serde_json::Value::Object(uobj);
+                            let done_payload = serde_json::json!({
+                                "seq": 1,
+                                "revision": 0,
+                                "request_id": req_id,
+                                "status": "answered",
+                                "answer": final_text,
+                                "model": comp.model,
+                                "source": "azure-openai-keyless",
+                                "usage": usage_json,
+                                "model_calls": model_calls,
+                                "prompt": prompt_trace_json,
+                                "verification": {
+                                    "status": v_claim_status,
+                                    "epistemic_mode": v_claim_epistemic,
+                                    "authority": "azure-openai-keyless",
+                                    "checks_completed": 6,
+                                    "checks_total": 6,
+                                    "retries_used": v_claim_retries,
+                                    "violations_caught": v_claim_violations,
+                                    "evidence_refs": ["postgres:ontology", "v_claim:deterministic"],
+                                    "reason_code": v_claim_reason,
+                                    "execution_authority": false,
+                                    "claims": [],
+                                    "failed_claim_ids": v_claim_violations
+                                }
+                            });
+                            let data = serde_json::to_string(&done_payload).unwrap_or_else(|_| String::from("{}"));
+                            let _ = sse_tx.send(Event::default().event("done").data(data)).await;
                         }
-                        (final_text, comp.model, "azure-openai-keyless")
+                        Err(e) => {
+                            let err = serde_json::json!({
+                                "error": {
+                                    "status": 502,
+                                    "code": "azure_openai_upstream_error",
+                                    "message": e
+                                }
+                            });
+                            let _ = sse_tx
+                                .send(Event::default().event("error").data(err.to_string()))
+                                .await;
+                        }
                     }
-                    Err(e) => {
-                        let err = serde_json::json!({"error":{"status":502,"code":"azure_openai_upstream_error","message":e}});
-                        return json_api_response(StatusCode::BAD_GATEWAY, &err, entitlement, &[], false);
-                    }
-                }
+                });
+                return resp;
             } else if pl.contains("time") || prompt_text.contains("시간") || prompt_text.is_empty() {
                 (format!("The current time is {now_iso} (UTC)."), String::from("rust-axum-runtime"), "server-clock")
             } else if pl.contains("audit") || pl.contains("incident") || prompt_text.contains("감사") {

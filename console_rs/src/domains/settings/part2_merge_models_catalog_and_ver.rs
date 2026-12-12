@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) fn merge_models_catalog_and_verifiers(payload: &mut Value) {
     let Some(obj) = payload.as_object_mut() else {
         return;
@@ -86,9 +85,9 @@ pub(super) fn merge_models_catalog_and_verifiers(payload: &mut Value) {
                             .or_else(|| dep.get("family").and_then(Value::as_str))
                             .unwrap_or("");
                         if !dname.is_empty()
-                            && !arr.iter().any(|c| {
-                                c.get("deployment").and_then(Value::as_str) == Some(dname)
-                            })
+                            && !arr
+                                .iter()
+                                .any(|c| c.get("deployment").and_then(Value::as_str) == Some(dname))
                         {
                             arr.push(json!({
                                 "deployment": dname,
@@ -295,7 +294,11 @@ pub(super) async fn api_settings_models_deployment_create(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let dep_id = format!("custom-{}-{}", sanitize_kv_segment(dep_name), now_ms % 1_000_000);
+    let dep_id = format!(
+        "custom-{}-{}",
+        sanitize_kv_segment(dep_name),
+        now_ms % 1_000_000
+    );
     let record = json!({
         "deployment_id": dep_id,
         "publisher": canon_pub,
@@ -312,7 +315,10 @@ pub(super) async fn api_settings_models_deployment_create(
     });
 
     if state.db.settings_mutations_allowed() {
-        let kv_key = format!("settings:models:deployment:{}", sanitize_kv_segment(&dep_id));
+        let kv_key = format!(
+            "settings:models:deployment:{}",
+            sanitize_kv_segment(&dep_id)
+        );
         let idem = extract_idempotency_key(&headers, "settings-models-deployment-create");
         match state
             .db
@@ -612,10 +618,22 @@ pub(super) async fn api_settings_models_arm_catalog(
         .await
     {
         Ok(catalog) => {
-            let t1_deployed = catalog.iter().filter(|m| m.tier == "T1" && m.deployed).count();
-            let t1_provisionable = catalog.iter().filter(|m| m.tier == "T1" && m.provisionable).count();
-            let t2_deployed = catalog.iter().filter(|m| m.tier == "T2" && m.deployed).count();
-            let t2_provisionable = catalog.iter().filter(|m| m.tier == "T2" && m.provisionable).count();
+            let t1_deployed = catalog
+                .iter()
+                .filter(|m| m.tier == "T1" && m.deployed)
+                .count();
+            let t1_provisionable = catalog
+                .iter()
+                .filter(|m| m.tier == "T1" && m.provisionable)
+                .count();
+            let t2_deployed = catalog
+                .iter()
+                .filter(|m| m.tier == "T2" && m.deployed)
+                .count();
+            let t2_provisionable = catalog
+                .iter()
+                .filter(|m| m.tier == "T2" && m.provisionable)
+                .count();
             let partner_provisionable = catalog
                 .iter()
                 .filter(|m| m.is_partner && m.provisionable)
@@ -712,7 +730,10 @@ pub(super) async fn api_settings_models_provision_plan(
     use fdai_http_runtime::KeylessAzureAdapter;
 
     let scope = req.tier_scope.trim().to_ascii_lowercase();
-    if !matches!(scope.as_str(), "t1" | "t1_all" | "t2" | "t2_all" | "both" | "all" | "selected") {
+    if !matches!(
+        scope.as_str(),
+        "t1" | "t1_all" | "t2" | "t2_all" | "both" | "all" | "selected"
+    ) {
         return settings_json_response(
             StatusCode::BAD_REQUEST,
             json!({
@@ -800,7 +821,11 @@ pub(super) async fn api_settings_models_provision_plan(
     };
 
     let include_partners = req.include_partners.unwrap_or(true);
-    let effective_scope = if scope == "selected" { "both" } else { scope.as_str() };
+    let effective_scope = if scope == "selected" {
+        "both"
+    } else {
+        scope.as_str()
+    };
     let specs = build_batch_provision_plan(
         &catalog,
         effective_scope,
@@ -987,7 +1012,12 @@ pub(super) async fn api_settings_models_provision_apply(
         };
         let scope = req.tier_scope.as_deref().unwrap_or("t1_all");
         let include_partners = req.include_partners.unwrap_or(true);
-        build_batch_provision_plan(&catalog, scope, include_partners, req.selected_families.as_deref())
+        build_batch_provision_plan(
+            &catalog,
+            scope,
+            include_partners,
+            req.selected_families.as_deref(),
+        )
     };
 
     let approved_by = req
@@ -1065,7 +1095,11 @@ pub(super) async fn api_settings_models_provision_cancel(
     }
     let ok = state.model_provision_jobs.cancel(req.job_id.trim());
     settings_json_response(
-        if ok { StatusCode::OK } else { StatusCode::NOT_FOUND },
+        if ok {
+            StatusCode::OK
+        } else {
+            StatusCode::NOT_FOUND
+        },
         json!({
             "cancelled": ok,
             "job_id": req.job_id.trim()
@@ -1243,7 +1277,10 @@ pub(super) async fn api_settings_models_t1_probe_run(
     }
 }
 
-pub(super) async fn api_settings_runtime_get(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_settings_runtime_get(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let auth = extract_auth(&headers);
     let up = state.upstream.get_json("/runtime/settings", auth).await;
     let locked_invariants = json!({
@@ -1298,7 +1335,10 @@ pub(super) async fn api_settings_runtime_get(State(state): State<AppState>, head
             });
             if state.db.is_configured() {
                 if let Some(obj) = resp.as_object_mut() {
-                    obj.insert("db_writes_allowed".to_string(), json!(state.db.settings_mutations_allowed()));
+                    obj.insert(
+                        "db_writes_allowed".to_string(),
+                        json!(state.db.settings_mutations_allowed()),
+                    );
                 }
             }
             return settings_json_response(StatusCode::OK, resp);
@@ -1726,8 +1766,15 @@ pub(super) async fn api_settings_telemetry_governance_get(
         );
         if let Ok(tbl) = d_res {
             for row in &tbl.rows {
-                let g = |i: usize| row.get(i).and_then(|v| v.as_deref()).unwrap_or("").to_string();
-                let safe_reason = fdai_domain_core::telemetry_governance::redact_untrusted_log_payload(&g(6)).sanitized;
+                let g = |i: usize| {
+                    row.get(i)
+                        .and_then(|v| v.as_deref())
+                        .unwrap_or("")
+                        .to_string()
+                };
+                let safe_reason =
+                    fdai_domain_core::telemetry_governance::redact_untrusted_log_payload(&g(6))
+                        .sanitized;
                 active_denials.push(json!({
                     "permission_fingerprint": g(0),
                     "scope_arm_id": g(1),
@@ -1741,7 +1788,12 @@ pub(super) async fn api_settings_telemetry_governance_get(
         }
         if let Ok(tbl) = o_res {
             for row in &tbl.rows {
-                let g = |i: usize| row.get(i).and_then(|v| v.as_deref()).unwrap_or("").to_string();
+                let g = |i: usize| {
+                    row.get(i)
+                        .and_then(|v| v.as_deref())
+                        .unwrap_or("")
+                        .to_string()
+                };
                 enrolled_oss.push(json!({
                     "backend_id": g(0),
                     "backend_kind": g(1),
@@ -1753,7 +1805,12 @@ pub(super) async fn api_settings_telemetry_governance_get(
         }
         if let Ok(tbl) = c_res {
             for row in &tbl.rows {
-                let g = |i: usize| row.get(i).and_then(|v| v.as_deref()).unwrap_or("").to_string();
+                let g = |i: usize| {
+                    row.get(i)
+                        .and_then(|v| v.as_deref())
+                        .unwrap_or("")
+                        .to_string()
+                };
                 recipe_candidates.push(json!({
                     "candidate_id": g(0),
                     "workspace_id": g(1),
@@ -1766,9 +1823,21 @@ pub(super) async fn api_settings_telemetry_governance_get(
         }
         if let Ok(tbl) = cnt_res {
             if let Some(row) = tbl.rows.first() {
-                diagnostic_bindings_total = row.first().and_then(|v| v.as_deref()).and_then(|s| s.parse().ok()).unwrap_or(0);
-                cached_tables_total = row.get(1).and_then(|v| v.as_deref()).and_then(|s| s.parse().ok()).unwrap_or(0);
-                receipts_24h_total = row.get(2).and_then(|v| v.as_deref()).and_then(|s| s.parse().ok()).unwrap_or(0);
+                diagnostic_bindings_total = row
+                    .first()
+                    .and_then(|v| v.as_deref())
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0);
+                cached_tables_total = row
+                    .get(1)
+                    .and_then(|v| v.as_deref())
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0);
+                receipts_24h_total = row
+                    .get(2)
+                    .and_then(|v| v.as_deref())
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0);
             }
         }
     }

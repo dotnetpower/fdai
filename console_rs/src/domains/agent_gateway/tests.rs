@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::build_router;
 use axum::{body::Body, http::Request};
@@ -251,7 +250,12 @@ async fn a2a_agent_card_task_roundtrip_hop_guard_and_sse_work() {
 #[tokio::test]
 async fn handoff_prompt_generator_builds_prompts_for_copilot_claude_and_foundry() {
     let app = test_app();
-    for target in ["github-copilot", "claude-code", "azure-ai-foundry", "universal"] {
+    for target in [
+        "github-copilot",
+        "claude-code",
+        "azure-ai-foundry",
+        "universal",
+    ] {
         let uri = format!(
             "/api/v4/labs/agent-gateway/handoff-prompt?target={target}&protocol=both&base_url=https://fdai.internal"
         );

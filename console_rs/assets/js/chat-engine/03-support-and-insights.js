@@ -234,7 +234,7 @@
             el("span", { className: "ed-proposal-title", title: String(pr.title || "") }, cleanTitle),
             makeBadge("tone-human", `조회 전용 · ${pr.risk_class || "A3"}`, true),
           ]),
-          pr.read_only_notice ? el("p", { className: "ed-proposal-note" }, String(pr.read_only_notice)) : null,
+          pr.read_only_notice ? (() => { const p = el("p", { className: "ed-proposal-note" }); appendInlineMarkdown(p, String(pr.read_only_notice), null, 0); return p; })() : null,
           sgDetails,
           el("div", { className: "ed-proposal-foot" }, [
             el(
