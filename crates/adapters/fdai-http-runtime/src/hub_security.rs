@@ -241,10 +241,10 @@ pub async fn enforce_hub_remote_auth(
     if !policy.is_remote_mode() {
         return Ok(None);
     }
-    if matches!(
-        path,
-        "/healthz" | "/readyz" | "/auth/config" | "/setup" | "/setup/" | "/setup/setup.css" | "/setup/setup.js"
-    ) {
+    if matches!(path, "/healthz" | "/readyz" | "/auth/config")
+        || (matches!(*method, Method::GET | Method::HEAD)
+            && matches!(path, "/setup" | "/setup/" | "/setup/setup.css" | "/setup/setup.js"))
+    {
         return Ok(None);
     }
     if is_release_hub && policy.public_catalog_export {
