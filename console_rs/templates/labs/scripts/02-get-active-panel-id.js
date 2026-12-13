@@ -389,9 +389,15 @@
         } else {
           syncStreamingIndicators(false);
           const isDbDown = reasonCode === "postgres_unreachable" || reasonCode === "db_unreachable";
+          const rawReason = String(res.data.reason || "");
+          const isOptionalSourceMissing = /projection unavailable|HTTP 404|HTTP 503|upstream_unreachable|not_found/i.test(rawReason) || reasonCode === "upstream_unavailable";
           const reasonMsg = isDbDown
             ? "로컬 관측 데이터베이스에 연결할 수 없습니다"
-            : (res.data.reason || "상위 수집기 미연결");
+            : isOptionalSourceMissing
+              ? (pid === "assurance-twin"
+                  ? "아직 수집된 사전 검증 기록이 없습니다. 위 시뮬레이터로 변경 영향을 바로 점검할 수 있습니다."
+                  : "아직 수집된 실측 데이터가 없습니다")
+              : (rawReason || "아직 수집된 실측 데이터가 없습니다");
           if (isDbDown) {
             setApiErrorBanner(true, "로컬 관측 데이터베이스 연결 끊김", "로컬 관측 저장소 연결이 복구되면 [다시 시도]를 누르거나, Sample 모드에서 예시 데이터를 확인할 수 있습니다.");
             updateLastProbeReltime(new Date().toISOString(), false);
@@ -406,7 +412,7 @@
           badge.setAttribute("data-ut-tone", "neutral");
           delete lastHydratedDigest[`${pid}::${querySuffix || ""}`];
           if (typeof LIVE_EMPTY_RENDERERS[pid] === "function") {
-            LIVE_EMPTY_RENDERERS[pid](`미측정 (${reasonMsg})`);
+            LIVE_EMPTY_RENDERERS[pid](reasonMsg);
           }
           if (activeSection) activeSection.setAttribute("data-live-hydrated", "not-measured");
           badge.setAttribute("data-hydrated-panel", pid);

@@ -451,6 +451,18 @@ pub(super) struct ArmCatalogQuery {
     pub(super) auth_mode: Option<String>,
     pub(super) account: Option<String>,
     pub(super) subscription_id: Option<String>,
+    pub(super) refresh: Option<String>,
+}
+
+const ARM_CATALOG_CACHE_TTL_SECS: u64 = 60;
+const ARM_CATALOG_CACHE_MAX_ENTRIES: usize = 32;
+
+type ArmCatalogCacheMap = std::collections::HashMap<String, (std::time::Instant, Value)>;
+
+fn arm_catalog_cache() -> &'static tokio::sync::RwLock<ArmCatalogCacheMap> {
+    static CACHE: std::sync::OnceLock<tokio::sync::RwLock<ArmCatalogCacheMap>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| tokio::sync::RwLock::new(std::collections::HashMap::new()))
 }
 
 pub(super) async fn api_settings_models_arm_catalog(
@@ -468,6 +480,26 @@ pub(super) async fn api_settings_models_arm_catalog(
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
         .filter(|s| !s.is_empty());
+    let force_refresh = query.refresh.as_deref().is_some_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    });
+    let cache_key = format!(
+        "{}|{}|{}",
+        query.auth_mode.as_deref().unwrap_or("auto").trim(),
+        query.subscription_id.as_deref().unwrap_or("").trim(),
+        query.account.as_deref().unwrap_or("").trim(),
+    );
+    if !force_refresh && delegated_bearer.is_none() {
+        let guard = arm_catalog_cache().read().await;
+        if let Some((cached_at, payload)) = guard.get(&cache_key) {
+            if cached_at.elapsed().as_secs() < ARM_CATALOG_CACHE_TTL_SECS {
+                return settings_json_response(StatusCode::OK, payload.clone());
+            }
+        }
+    }
 
     let adapter = match KeylessAzureAdapter::try_new(None) {
         Ok(a) => a,
@@ -587,32 +619,39 @@ pub(super) async fn api_settings_models_arm_catalog(
             let t1_routing =
                 crate::repos::model_provision_executor::load_latest_t1_routing_snapshot(&state.db)
                     .await;
-            settings_json_response(
-                StatusCode::OK,
-                json!({
-                    "source": "azure-arm-live",
-                    "domain": "settings",
-                    "panel": "settings-models",
-                    "measurement_status": "measured",
-                    "db_writes_allowed": state.db.settings_mutations_allowed(),
-                    "preflight": preflight,
-                    "subscription_id": sub_id,
-                    "accounts": accounts,
-                    "selected_account": account,
-                    "catalog": catalog,
-                    "t1_probe_config": t1_probe_config,
-                    "t1_routing": t1_routing,
-                    "summary": {
-                        "t1_deployed": t1_deployed,
-                        "t1_provisionable": t1_provisionable,
-                        "t2_deployed": t2_deployed,
-                        "t2_provisionable": t2_provisionable,
-                        "partner_provisionable": partner_provisionable,
-                        "partner_account_mismatch": partner_account_mismatch,
-                        "total_catalog": catalog.len()
-                    }
-                }),
-            )
+            let payload = json!({
+                "source": "azure-arm-live",
+                "domain": "settings",
+                "panel": "settings-models",
+                "measurement_status": "measured",
+                "db_writes_allowed": state.db.settings_mutations_allowed(),
+                "preflight": preflight,
+                "subscription_id": sub_id,
+                "accounts": accounts,
+                "selected_account": account,
+                "catalog": catalog,
+                "t1_probe_config": t1_probe_config,
+                "t1_routing": t1_routing,
+                "summary": {
+                    "t1_deployed": t1_deployed,
+                    "t1_provisionable": t1_provisionable,
+                    "t2_deployed": t2_deployed,
+                    "t2_provisionable": t2_provisionable,
+                    "partner_provisionable": partner_provisionable,
+                    "partner_account_mismatch": partner_account_mismatch,
+                    "total_catalog": catalog.len()
+                }
+            });
+            if delegated_bearer.is_none() {
+                let mut guard = arm_catalog_cache().write().await;
+                if guard.len() >= ARM_CATALOG_CACHE_MAX_ENTRIES {
+                    guard.retain(|_, (ts, _)| ts.elapsed().as_secs() < ARM_CATALOG_CACHE_TTL_SECS);
+                }
+                if guard.len() < ARM_CATALOG_CACHE_MAX_ENTRIES {
+                    guard.insert(cache_key, (std::time::Instant::now(), payload.clone()));
+                }
+            }
+            settings_json_response(StatusCode::OK, payload)
         }
         Err(err) => settings_json_response(
             StatusCode::OK,
@@ -1555,7 +1594,16 @@ pub(super) async fn api_settings_telemetry_governance_get(
     headers: HeaderMap,
 ) -> Response {
     let policy = fdai_domain_core::telemetry_governance::load_embedded_telemetry_privacy_policy();
-    let has_auth = extract_auth(&headers).is_some();
+    let explicit_auth = extract_auth(&headers);
+    let has_auth = if explicit_auth.is_some() {
+        true
+    } else if state.db.is_configured() {
+        verify_settings_mutation_auth(&headers, true, false)
+            .await
+            .is_ok()
+    } else {
+        true
+    };
     if state.db.is_configured() && !has_auth {
         return settings_json_response(
             StatusCode::UNAUTHORIZED,

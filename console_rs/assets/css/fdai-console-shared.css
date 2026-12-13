@@ -7929,7 +7929,9 @@ th[data-sort-key][aria-sort="descending"]::after {
 }
 .cs-delib-reply-quote {
   display: block;
+  width: 100%;
   max-width: 100%;
+  box-sizing: border-box;
   padding: 4px 10px;
   border: 1px solid var(--cs-hairline-soft);
   border-radius: var(--cs-radius-sm);
@@ -7937,11 +7939,12 @@ th[data-sort-key][aria-sort="descending"]::after {
   color: var(--cs-text-soft);
   font-family: var(--cs-font);
   font-size: 12px;
+  line-height: 1.45;
   text-align: left;
   cursor: pointer;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
 }
 .cs-delib-reply-quote:hover {
   background: var(--cs-hover-tint);

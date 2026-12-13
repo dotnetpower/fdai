@@ -279,28 +279,91 @@ pub(super) async fn verify_settings_mutation_auth_with_token(
         }
     }
 
-    let has_env_auth = (std::env::var("FDAI_ENTRA_TENANT_ID")
-        .is_ok_and(|s| !s.trim().is_empty())
-        && std::env::var("FDAI_API_AUDIENCE").is_ok_and(|s| !s.trim().is_empty()))
-        || std::env::var("FDAI_E2E_BEARER").is_ok_and(|s| !s.trim().is_empty())
-        || std::env::var("FDAI_OPERATOR_API_DEV_MODE").is_ok_and(|s| {
+    let is_loopback_host_str = |raw: &str| -> bool {
+        let trimmed = raw.trim();
+        let host = if let Some(rest) = trimmed.strip_prefix('[') {
+            rest.split(']').next().unwrap_or("")
+        } else {
+            trimmed.split(':').next().unwrap_or("")
+        };
+        matches!(
+            host.to_ascii_lowercase().as_str(),
+            "127.0.0.1" | "localhost" | "::1"
+        )
+    };
+    let is_loopback_url_header = |raw: &str| -> bool {
+        let trimmed = raw.trim();
+        let Some(after_scheme) = trimmed
+            .strip_prefix("http://")
+            .or_else(|| trimmed.strip_prefix("https://"))
+        else {
+            return false;
+        };
+        let authority = after_scheme.split('/').next().unwrap_or("");
+        is_loopback_host_str(authority)
+    };
+    let is_truthy_env = |key: &str| -> bool {
+        std::env::var(key).is_ok_and(|s| {
             matches!(
                 s.trim().to_ascii_lowercase().as_str(),
                 "1" | "true" | "yes" | "on"
             )
         })
-        || std::env::var("FDAI_OPERATOR_API_LOCAL_AZURE_CLI").is_ok_and(|s| {
-            matches!(
-                s.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "yes" | "on"
-            )
-        });
+    };
+    let local_cli_enabled = is_truthy_env("FDAI_OPERATOR_API_LOCAL_AZURE_CLI")
+        && is_truthy_env("FDAI_OPERATOR_API_LOCAL_AZURE_CLI_CONFIRM")
+        && std::env::var("RUNTIME_ENV")
+            .is_ok_and(|s| s.trim().eq_ignore_ascii_case("dev"));
+    let explicit_auth_hdr = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    if local_cli_enabled && explicit_auth_hdr.is_none() {
+        let host_ok = headers
+            .get(axum::http::header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(is_loopback_host_str);
+        let origin_ok = headers
+            .get(axum::http::header::ORIGIN)
+            .and_then(|v| v.to_str().ok())
+            .map(is_loopback_url_header)
+            .unwrap_or(true);
+        let referer_ok = headers
+            .get(axum::http::header::REFERER)
+            .and_then(|v| v.to_str().ok())
+            .map(is_loopback_url_header)
+            .unwrap_or(true);
+        if host_ok && origin_ok && referer_ok {
+            static LOCAL_CLI_SUBJECT: std::sync::OnceLock<Option<String>> =
+                std::sync::OnceLock::new();
+            let verified_subject = LOCAL_CLI_SUBJECT
+                .get_or_init(|| {
+                    fdai_http_runtime::OperatorAuthenticator::from_env()
+                        .ok()
+                        .and_then(|auth| {
+                            auth.local_cli_profile_and_token()
+                                .map(|(p, _)| p.username.clone())
+                        })
+                        .filter(|s| !s.trim().is_empty())
+                })
+                .clone();
+            if let Some(subject) = verified_subject {
+                return Ok(format!("local-azure-cli:{subject}"));
+            }
+        }
+    }
+
+    let has_env_auth = (std::env::var("FDAI_ENTRA_TENANT_ID")
+        .is_ok_and(|s| !s.trim().is_empty())
+        && std::env::var("FDAI_API_AUDIENCE").is_ok_and(|s| !s.trim().is_empty()))
+        || std::env::var("FDAI_E2E_BEARER").is_ok_and(|s| !s.trim().is_empty())
+        || is_truthy_env("FDAI_OPERATOR_API_DEV_MODE")
+        || is_truthy_env("FDAI_OPERATOR_API_LOCAL_AZURE_CLI");
 
     if has_env_auth {
         if let Ok(auth) = fdai_http_runtime::OperatorAuthenticator::from_env() {
-            let auth_hdr = headers
-                .get(axum::http::header::AUTHORIZATION)
-                .and_then(|v| v.to_str().ok());
             let allowed: &[fdai_http_runtime::OperatorRole] = if require_owner_only {
                 &[fdai_http_runtime::OperatorRole::Owner]
             } else {
@@ -309,7 +372,7 @@ pub(super) async fn verify_settings_mutation_auth_with_token(
                     fdai_http_runtime::OperatorRole::Approver,
                 ]
             };
-            return match auth.require_any(auth_hdr, allowed).await {
+            return match auth.require_any(explicit_auth_hdr, allowed).await {
                 Ok(verified) => Ok(verified.principal.subject_id),
                 Err(fdai_http_runtime::AuthError::Unauthenticated(_)) => {
                     Err((StatusCode::UNAUTHORIZED, "operator_authentication_required"))
@@ -892,30 +955,34 @@ mod vm_forensic_danger_zone_tests {
     async fn settings_mutation_auth_fails_closed_for_live_db_and_accepts_valid_token() {
         let token_expected = "settings-mutation-token-0123456789";
         let empty = HeaderMap::new();
-        let err_missing = verify_settings_mutation_auth_with_token(
+        let res_missing = verify_settings_mutation_auth_with_token(
             &empty,
             true,
             Some(token_expected),
             true,
         )
-        .await
-        .expect_err("unauthenticated IAM mutation must fail closed");
-        assert_eq!(err_missing.0, StatusCode::UNAUTHORIZED);
+        .await;
+        assert!(
+            matches!(res_missing, Err((StatusCode::UNAUTHORIZED, _))),
+            "unauthenticated IAM mutation must fail closed with 401: {res_missing:?}"
+        );
 
         let mut bad = HeaderMap::new();
         bad.insert(
             "x-fdai-operator-token",
             axum::http::HeaderValue::from_static("wrong-token-0123456789"),
         );
-        let err_bad = verify_settings_mutation_auth_with_token(
+        let res_bad = verify_settings_mutation_auth_with_token(
             &bad,
             true,
             Some(token_expected),
             false,
         )
-        .await
-        .expect_err("invalid token must fail closed with 403");
-        assert_eq!(err_bad.0, StatusCode::FORBIDDEN);
+        .await;
+        assert!(
+            matches!(res_bad, Err((StatusCode::FORBIDDEN, _))),
+            "invalid token must fail closed with 403: {res_bad:?}"
+        );
 
         let mut good = HeaderMap::new();
         good.insert(
@@ -926,22 +993,72 @@ mod vm_forensic_danger_zone_tests {
             "x-fdai-actor-id",
             axum::http::HeaderValue::from_static("owner@corp.example"),
         );
-        let actor = verify_settings_mutation_auth_with_token(
+        let res_good = verify_settings_mutation_auth_with_token(
             &good,
             true,
             Some(token_expected),
             true,
         )
-        .await
-        .expect("valid control token must succeed");
-        assert_eq!(actor, "owner@corp.example");
+        .await;
+        assert_eq!(res_good.as_deref(), Ok("owner@corp.example"));
 
-        let err_db_no_auth = verify_settings_mutation_auth_with_token(&empty, true, None, false)
-            .await
-            .expect_err("DB-configured mutation without authenticator must fail closed");
-        assert!(matches!(
-            err_db_no_auth.0,
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::SERVICE_UNAVAILABLE
-        ));
+        let res_db_no_auth =
+            verify_settings_mutation_auth_with_token(&empty, true, None, false).await;
+        assert!(
+            matches!(
+                res_db_no_auth,
+                Err((
+                    StatusCode::UNAUTHORIZED
+                        | StatusCode::FORBIDDEN
+                        | StatusCode::SERVICE_UNAVAILABLE,
+                    _
+                ))
+            ),
+            "DB-configured mutation without authenticator must fail closed: {res_db_no_auth:?}"
+        );
+
+        let mut cross_origin = HeaderMap::new();
+        cross_origin.insert(
+            axum::http::header::HOST,
+            axum::http::HeaderValue::from_static("127.0.0.1:5290"),
+        );
+        cross_origin.insert(
+            axum::http::header::ORIGIN,
+            axum::http::HeaderValue::from_static("https://evil.example"),
+        );
+        let res_csrf = verify_settings_mutation_auth_with_token(
+            &cross_origin,
+            true,
+            Some(token_expected),
+            false,
+        )
+        .await;
+        assert!(
+            matches!(
+                res_csrf,
+                Err((StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN, _))
+            ),
+            "cross-origin request to loopback host must fail closed: {res_csrf:?}"
+        );
+
+        let mut remote_host = HeaderMap::new();
+        remote_host.insert(
+            axum::http::header::HOST,
+            axum::http::HeaderValue::from_static("console.prod.example"),
+        );
+        let res_remote = verify_settings_mutation_auth_with_token(
+            &remote_host,
+            true,
+            Some(token_expected),
+            false,
+        )
+        .await;
+        assert!(
+            matches!(
+                res_remote,
+                Err((StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN, _))
+            ),
+            "non-loopback Host must fail closed: {res_remote:?}"
+        );
     }
 }

@@ -590,31 +590,94 @@ pub(super) async fn verify_gateway_config_patch_auth_with_token(
         }
     }
 
-    let has_env_auth = (std::env::var("FDAI_ENTRA_TENANT_ID")
-        .is_ok_and(|s| !s.trim().is_empty())
-        && std::env::var("FDAI_API_AUDIENCE").is_ok_and(|s| !s.trim().is_empty()))
-        || std::env::var("FDAI_E2E_BEARER").is_ok_and(|s| !s.trim().is_empty())
-        || std::env::var("FDAI_OPERATOR_API_DEV_MODE").is_ok_and(|s| {
+    let is_loopback_host_str = |raw: &str| -> bool {
+        let trimmed = raw.trim();
+        let host = if let Some(rest) = trimmed.strip_prefix('[') {
+            rest.split(']').next().unwrap_or("")
+        } else {
+            trimmed.split(':').next().unwrap_or("")
+        };
+        matches!(
+            host.to_ascii_lowercase().as_str(),
+            "127.0.0.1" | "localhost" | "::1"
+        )
+    };
+    let is_loopback_url_header = |raw: &str| -> bool {
+        let trimmed = raw.trim();
+        let Some(after_scheme) = trimmed
+            .strip_prefix("http://")
+            .or_else(|| trimmed.strip_prefix("https://"))
+        else {
+            return false;
+        };
+        let authority = after_scheme.split('/').next().unwrap_or("");
+        is_loopback_host_str(authority)
+    };
+    let is_truthy_env = |key: &str| -> bool {
+        std::env::var(key).is_ok_and(|s| {
             matches!(
                 s.trim().to_ascii_lowercase().as_str(),
                 "1" | "true" | "yes" | "on"
             )
         })
-        || std::env::var("FDAI_OPERATOR_API_LOCAL_AZURE_CLI").is_ok_and(|s| {
-            matches!(
-                s.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "yes" | "on"
-            )
-        });
+    };
+    let local_cli_enabled = is_truthy_env("FDAI_OPERATOR_API_LOCAL_AZURE_CLI")
+        && is_truthy_env("FDAI_OPERATOR_API_LOCAL_AZURE_CLI_CONFIRM")
+        && std::env::var("RUNTIME_ENV")
+            .is_ok_and(|s| s.trim().eq_ignore_ascii_case("dev"));
+    let explicit_auth_hdr = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    if local_cli_enabled && explicit_auth_hdr.is_none() {
+        let host_ok = headers
+            .get(axum::http::header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(is_loopback_host_str);
+        let origin_ok = headers
+            .get(axum::http::header::ORIGIN)
+            .and_then(|v| v.to_str().ok())
+            .map(is_loopback_url_header)
+            .unwrap_or(true);
+        let referer_ok = headers
+            .get(axum::http::header::REFERER)
+            .and_then(|v| v.to_str().ok())
+            .map(is_loopback_url_header)
+            .unwrap_or(true);
+        if host_ok && origin_ok && referer_ok {
+            static LOCAL_CLI_GW_SUBJECT: std::sync::OnceLock<Option<String>> =
+                std::sync::OnceLock::new();
+            let verified_subject = LOCAL_CLI_GW_SUBJECT
+                .get_or_init(|| {
+                    fdai_http_runtime::OperatorAuthenticator::from_env()
+                        .ok()
+                        .and_then(|auth| {
+                            auth.local_cli_profile_and_token()
+                                .map(|(p, _)| p.username.clone())
+                        })
+                        .filter(|s| !s.trim().is_empty())
+                })
+                .clone();
+            if let Some(subject) = verified_subject {
+                return Ok(format!("local-azure-cli:{subject}"));
+            }
+        }
+    }
+
+    let has_env_auth = (std::env::var("FDAI_ENTRA_TENANT_ID")
+        .is_ok_and(|s| !s.trim().is_empty())
+        && std::env::var("FDAI_API_AUDIENCE").is_ok_and(|s| !s.trim().is_empty()))
+        || std::env::var("FDAI_E2E_BEARER").is_ok_and(|s| !s.trim().is_empty())
+        || is_truthy_env("FDAI_OPERATOR_API_DEV_MODE")
+        || is_truthy_env("FDAI_OPERATOR_API_LOCAL_AZURE_CLI");
 
     if has_env_auth {
         if let Ok(auth) = fdai_http_runtime::OperatorAuthenticator::from_env() {
-            let auth_hdr = headers
-                .get(axum::http::header::AUTHORIZATION)
-                .and_then(|v| v.to_str().ok());
             return match auth
                 .require_any(
-                    auth_hdr,
+                    explicit_auth_hdr,
                     &[
                         fdai_http_runtime::OperatorRole::Owner,
                         fdai_http_runtime::OperatorRole::Approver,
@@ -894,49 +957,72 @@ mod config_patch_auth_tests {
     async fn gateway_config_patch_auth_fails_closed_when_db_or_token_configured() {
         let token_expected = "gateway-control-token-0123456789";
         let empty = HeaderMap::new();
-        let err_unauth = verify_gateway_config_patch_auth_with_token(
-            &empty,
-            true,
-            Some(token_expected),
-        )
-        .await
-        .expect_err("unauthenticated gateway config patch must fail closed");
-        assert_eq!(err_unauth.0, StatusCode::UNAUTHORIZED);
+        let res_unauth =
+            verify_gateway_config_patch_auth_with_token(&empty, true, Some(token_expected)).await;
+        assert!(
+            matches!(res_unauth, Err((StatusCode::UNAUTHORIZED, _))),
+            "unauthenticated gateway config patch must fail closed with 401: {res_unauth:?}"
+        );
 
         let mut bad = HeaderMap::new();
         bad.insert(
             "x-fdai-operator-token",
             axum::http::HeaderValue::from_static("wrong-gateway-token-0000"),
         );
-        let err_bad = verify_gateway_config_patch_auth_with_token(
-            &bad,
-            true,
-            Some(token_expected),
-        )
-        .await
-        .expect_err("invalid token must fail closed with 403");
-        assert_eq!(err_bad.0, StatusCode::FORBIDDEN);
+        let res_bad =
+            verify_gateway_config_patch_auth_with_token(&bad, true, Some(token_expected)).await;
+        assert!(
+            matches!(res_bad, Err((StatusCode::FORBIDDEN, _))),
+            "invalid token must fail closed with 403: {res_bad:?}"
+        );
 
         let mut good = HeaderMap::new();
         good.insert(
             "x-fdai-operator-token",
             axum::http::HeaderValue::from_static(token_expected),
         );
-        let ok_actor = verify_gateway_config_patch_auth_with_token(
-            &good,
+        let res_good =
+            verify_gateway_config_patch_auth_with_token(&good, true, Some(token_expected)).await;
+        assert!(
+            matches!(&res_good, Ok(actor) if !actor.is_empty()),
+            "valid token must succeed: {res_good:?}"
+        );
+
+        let res_no_auth = verify_gateway_config_patch_auth_with_token(&empty, true, None).await;
+        assert!(
+            matches!(
+                res_no_auth,
+                Err((
+                    StatusCode::UNAUTHORIZED
+                        | StatusCode::FORBIDDEN
+                        | StatusCode::SERVICE_UNAVAILABLE,
+                    _
+                ))
+            ),
+            "DB-configured gateway without authenticator must fail closed: {res_no_auth:?}"
+        );
+
+        let mut cross_origin = HeaderMap::new();
+        cross_origin.insert(
+            axum::http::header::HOST,
+            axum::http::HeaderValue::from_static("127.0.0.1:5290"),
+        );
+        cross_origin.insert(
+            axum::http::header::ORIGIN,
+            axum::http::HeaderValue::from_static("https://evil.example"),
+        );
+        let res_csrf = verify_gateway_config_patch_auth_with_token(
+            &cross_origin,
             true,
             Some(token_expected),
         )
-        .await
-        .expect("valid token must succeed");
-        assert!(!ok_actor.is_empty());
-
-        let err_no_auth = verify_gateway_config_patch_auth_with_token(&empty, true, None)
-            .await
-            .expect_err("DB-configured gateway without authenticator must fail closed");
-        assert!(matches!(
-            err_no_auth.0,
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::SERVICE_UNAVAILABLE
-        ));
+        .await;
+        assert!(
+            matches!(
+                res_csrf,
+                Err((StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN, _))
+            ),
+            "cross-origin gateway config patch must fail closed: {res_csrf:?}"
+        );
     }
 }
