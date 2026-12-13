@@ -844,6 +844,16 @@ pub(super) async fn api_settings_slack_oauth_start(
     headers: HeaderMap,
     payload: Option<Json<SlackOauthStartRequest>>,
 ) -> Response {
+    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        return settings_json_response(
+            status,
+            json!({
+                "error": code,
+                "message": "Starting Slack OAuth requires verified operator credentials",
+                "execution_authority": false
+            }),
+        );
+    }
     let saved_kv = if state.db.is_configured() {
         repos::settings::fetch_kv_exact(&state.db, SLACK_OAUTH_KV_KEY)
             .await

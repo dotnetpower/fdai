@@ -704,7 +704,7 @@ pub async fn configure_and_submit_private_aks_hil(
             || reason.chars().any(|c| c.is_control() && c != ' ')
         {
             return Err(String::from(
-                "관리자 즉시 승인 사유를 제어문자 없이 5자 이상 500자 이하로 입력해 주세요.",
+                "Owner immediate approval reason must be 5 to 500 characters without control characters.",
             ));
         }
     }

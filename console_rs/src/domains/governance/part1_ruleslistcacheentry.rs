@@ -221,77 +221,69 @@ pub(super) fn governance_error_payload(code: &str, message: &str) -> Value {
     crate::i18n::localized_error_value(code, message)
 }
 
-fn constant_time_eq_gov_token(a: &str, b: &str) -> bool {
-    let ab = a.as_bytes();
-    let bb = b.as_bytes();
-    if ab.len() != bb.len() {
-        return false;
-    }
-    let mut diff = 0_u8;
-    for (x, y) in ab.iter().zip(bb.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
-}
-
-fn sanitized_governance_actor(headers: &HeaderMap) -> String {
-    headers
-        .get("x-fdai-actor")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| {
-            !s.is_empty()
-                && s.len() <= 120
-                && s.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@' | ':'))
-        })
-        .unwrap_or("authenticated-console-operator")
-        .to_string()
-}
-
 /// Fail-closed cryptographic authentication check for governance write routes (`GOV-RT-01`).
-/// Verifies `x-fdai-operator-token` in constant time or verifies `Authorization` via
-/// `OperatorAuthenticator` whenever credentials or DB persistence are configured.
+/// Delegates directly to the shared `mutation_auth` single source of truth.
 pub(super) async fn verify_governance_mutation_auth_with_config(
     headers: &HeaderMap,
     db_configured: bool,
     expected_control_token: Option<&str>,
 ) -> Result<String, (StatusCode, Value)> {
-    if let Err(msg) = validate_auth_header_strict(headers) {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            governance_error_payload("invalid_authorization_header", msg),
-        ));
+    let has_valid_control_tok = expected_control_token.is_some_and(|t| t.len() >= 16);
+    if db_configured
+        || has_valid_control_tok
+        || crate::mutation_auth::has_env_authenticator_configured()
+    {
+        return crate::mutation_auth::verify_mutation_auth_with_token(
+            headers,
+            db_configured,
+            expected_control_token,
+            crate::mutation_auth::MutationAuthPolicy::strict_contributor(),
+        )
+        .await
+        .map_err(|(status, code)| {
+            let message = match code {
+                "invalid_authorization_header" => "Invalid Authorization header syntax.",
+                "invalid_operator_control_token" => {
+                    "Invalid operator control token for governance mutation."
+                }
+                "cross_origin_mutation_denied" => "Cross-origin governance mutation denied.",
+                "insufficient_operator_role" | "owner_role_required" => {
+                    "Governance mutations require Contributor, Approver, or Owner role."
+                }
+                "operator_authenticator_unconfigured" => {
+                    "Governance mutation authentication is not configured (fail-closed)."
+                }
+                _ => "Governance mutations require a valid Authorization or x-fdai-operator-token credential.",
+            };
+            (status, governance_error_payload(code, message))
+        });
     }
-    let provided_op_token = headers
+
+    // Pure offline dry-run contract (GOV-RT-01): DB and authenticators are all absent.
+    let explicit_auth = match crate::mutation_auth::validate_authorization_header_syntax(headers) {
+        Ok(hdr) => hdr,
+        Err(code) => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                governance_error_payload(code, "Invalid Authorization header syntax."),
+            ));
+        }
+    };
+    if headers
         .get(HEADER_OPERATOR_TOKEN)
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
-        .filter(|s| !s.is_empty() && s.len() <= MAX_AUTH_HEADER_BYTES && !s.chars().any(char::is_control));
-
-    let valid_expected = expected_control_token.filter(|t| t.len() >= 16);
-    if let Some(provided) = provided_op_token {
-        if let Some(expected) = valid_expected {
-            if constant_time_eq_gov_token(provided, expected) {
-                return Ok(sanitized_governance_actor(headers));
-            }
-            return Err((
-                StatusCode::FORBIDDEN,
-                governance_error_payload(
-                    "invalid_operator_control_token",
-                    "Invalid operator control token for governance mutation.",
-                ),
-            ));
-        }
-    }
-
-    if let Some(local_cli_actor) = crate::mutation_auth::try_verify_loopback_local_cli_dev_session(headers) {
-        return Ok(local_cli_actor);
-    }
-
-    if headers.get(header::AUTHORIZATION).is_none()
-        && crate::mutation_auth::has_non_loopback_browser_origin(headers)
+        .is_some_and(|s| !s.is_empty())
     {
+        return Err((
+            StatusCode::FORBIDDEN,
+            governance_error_payload(
+                "invalid_operator_control_token",
+                "Invalid operator control token for governance mutation.",
+            ),
+        ));
+    }
+    if crate::mutation_auth::has_non_loopback_browser_origin(headers) {
         return Err((
             StatusCode::FORBIDDEN,
             governance_error_payload(
@@ -300,45 +292,7 @@ pub(super) async fn verify_governance_mutation_auth_with_config(
             ),
         ));
     }
-
-    let has_env_auth = crate::mutation_auth::has_env_authenticator_configured();
-
-    if has_env_auth {
-        if let Ok(auth) = fdai_http_runtime::OperatorAuthenticator::from_env() {
-            let auth_hdr = headers
-                .get(header::AUTHORIZATION)
-                .and_then(|v| v.to_str().ok());
-            return match auth
-                .require_any(
-                    auth_hdr,
-                    &[
-                        fdai_http_runtime::OperatorRole::Contributor,
-                        fdai_http_runtime::OperatorRole::Approver,
-                        fdai_http_runtime::OperatorRole::Owner,
-                    ],
-                )
-                .await
-            {
-                Ok(verified) => Ok(verified.principal.subject_id),
-                Err(fdai_http_runtime::AuthError::Unauthenticated(_)) => Err((
-                    StatusCode::UNAUTHORIZED,
-                    governance_error_payload(
-                        "unauthorized_mutation_caller",
-                        "Governance mutations require a valid Authorization or x-fdai-operator-token credential.",
-                    ),
-                )),
-                Err(fdai_http_runtime::AuthError::Forbidden(_)) => Err((
-                    StatusCode::FORBIDDEN,
-                    governance_error_payload(
-                        "forbidden_mutation_caller",
-                        "Governance mutations require Contributor, Approver, or Owner role.",
-                    ),
-                )),
-            };
-        }
-    }
-
-    if valid_expected.is_some() {
+    if explicit_auth.is_none() {
         return Err((
             StatusCode::UNAUTHORIZED,
             governance_error_payload(
@@ -347,28 +301,10 @@ pub(super) async fn verify_governance_mutation_auth_with_config(
             ),
         ));
     }
-
-    if db_configured {
-        return Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            governance_error_payload(
-                "operator_authenticator_unconfigured",
-                "Governance mutation authentication is not configured (fail-closed).",
-            ),
-        ));
-    }
-
-    let has_bearer = extract_auth(headers).is_some();
-    if !has_bearer && provided_op_token.is_none() {
-        return Err((
-            StatusCode::UNAUTHORIZED,
-            governance_error_payload(
-                "unauthorized_mutation_caller",
-                "Governance mutations require a valid Authorization or x-fdai-operator-token credential.",
-            ),
-        ));
-    }
-    Ok(sanitized_governance_actor(headers))
+    Ok(crate::mutation_auth::sanitized_actor_header(
+        headers,
+        "authenticated-console-operator",
+    ))
 }
 
 pub(super) async fn require_governance_mutation_auth(

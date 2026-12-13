@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+use crate::domains::chat::validate_same_origin_write_request;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1359,6 +1360,12 @@ pub(super) async fn api_chat_analyze_attachment(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    if let Err(code) = validate_same_origin_write_request(&headers) {
+        return secure_json_response(
+            StatusCode::FORBIDDEN,
+            json!({ "error": code, "execution_authority": false }),
+        );
+    }
     if let Some(resp) = enforce_chat_principal_quota(&headers) {
         return resp;
     }

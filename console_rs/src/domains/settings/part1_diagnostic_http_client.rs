@@ -1559,6 +1559,19 @@ pub(super) async fn api_settings_models_validate_t2(
     headers: HeaderMap,
     Json(req): Json<ValidateT2Request>,
 ) -> Response {
+    let verified_actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        Ok(actor) => actor,
+        Err((status, code)) => {
+            return settings_json_response(
+                status,
+                json!({
+                    "error": code,
+                    "message": "Validating and persisting T2 model configuration requires verified operator credentials",
+                    "execution_authority": false
+                }),
+            );
+        }
+    };
     let primary = req.primary.trim();
     let secondary = req.secondary.trim();
     if primary.is_empty()
@@ -1604,7 +1617,7 @@ pub(super) async fn api_settings_models_validate_t2(
             .execute_audited_kv_mutation(
                 "settings:models:t2-draft:v1",
                 &draft_payload.to_string(),
-                "console-v4-operator",
+                &verified_actor,
                 "settings.models.validate_t2_draft",
                 &idem,
             )

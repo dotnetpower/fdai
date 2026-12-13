@@ -10,6 +10,12 @@ pub(super) async fn api_chat_stream(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
+    if let Err(code) = validate_same_origin_write_request(&headers) {
+        return secure_json_response(
+            StatusCode::FORBIDDEN,
+            json!({ "error": code, "execution_authority": false }),
+        );
+    }
     if let Some(resp) = enforce_chat_principal_quota(&headers) { return resp; }
     let Some(lease) = StreamLeaseGuard::try_acquire(MAX_CONCURRENT_CHAT_STREAMS) else {
         let mut resp = secure_json_response(
@@ -971,6 +977,12 @@ pub(super) async fn api_chat_messages(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
+    if let Err(code) = validate_same_origin_write_request(&headers) {
+        return secure_json_response(
+            StatusCode::FORBIDDEN,
+            json!({ "error": code, "execution_authority": false }),
+        );
+    }
     if let Some(resp) = enforce_chat_principal_quota(&headers) { return resp; }
     let Some(_lease) = StreamLeaseGuard::try_acquire(MAX_CONCURRENT_CHAT_STREAMS) else {
         let mut resp = secure_json_response(

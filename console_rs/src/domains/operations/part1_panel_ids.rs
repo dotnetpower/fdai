@@ -1187,6 +1187,36 @@ pub(super) async fn api_operations_create_incident(
     headers: HeaderMap,
     Json(req): Json<CreateIncidentRequest>,
 ) -> Response {
+    if let Err(code) = crate::mutation_auth::validate_authorization_header_syntax(&headers) {
+        return json_no_store_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "domain": "operations",
+                "panel": "incidents",
+                "recorded": false,
+                "fail_closed": true,
+                "execution_authority": false,
+                "observed_unix_ms": now_unix_ms(),
+                "error": code,
+                "message": "Invalid Authorization header syntax."
+            }),
+        );
+    }
+    if crate::mutation_auth::has_non_loopback_browser_origin(&headers) {
+        return json_no_store_response(
+            StatusCode::FORBIDDEN,
+            json!({
+                "domain": "operations",
+                "panel": "incidents",
+                "recorded": false,
+                "fail_closed": true,
+                "execution_authority": false,
+                "observed_unix_ms": now_unix_ms(),
+                "error": "cross_origin_mutation_denied",
+                "message": "Cross-origin incident creation is forbidden."
+            }),
+        );
+    }
     let title = req.title.trim();
     let title_len = title.chars().count();
     if !(5..=160).contains(&title_len) || has_disallowed_control_chars(title) {

@@ -694,10 +694,20 @@ pub(super) struct ModelProvisionPlanRequest {
 }
 
 pub(super) async fn api_settings_models_provision_plan(
-    State(_state): State<AppState>,
+    State(state): State<AppState>,
     headers: HeaderMap,
     Json(req): Json<ModelProvisionPlanRequest>,
 ) -> Response {
+    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        return settings_json_response(
+            status,
+            json!({
+                "error": code,
+                "message": "Planning Azure model provisioning requires verified operator credentials",
+                "execution_authority": false
+            }),
+        );
+    }
     use fdai_http_runtime::model_provisioning::{build_batch_provision_plan, AzureAuthMode};
     use fdai_http_runtime::KeylessAzureAdapter;
 
@@ -858,6 +868,16 @@ pub(super) async fn api_settings_models_provision_apply(
     headers: HeaderMap,
     Json(req): Json<ModelProvisionApplyRequest>,
 ) -> Response {
+    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
+        return settings_json_response(
+            status,
+            json!({
+                "error": code,
+                "message": "Applying live Azure model provisioning requires verified Approver or Owner credentials",
+                "execution_authority": false
+            }),
+        );
+    }
     use fdai_http_runtime::model_provisioning::{build_batch_provision_plan, AzureAuthMode};
     use fdai_http_runtime::KeylessAzureAdapter;
 
@@ -1029,8 +1049,20 @@ pub(super) struct ModelProvisionCancelRequest {
 
 pub(super) async fn api_settings_models_provision_cancel(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<ModelProvisionCancelRequest>,
 ) -> Response {
+    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        return settings_json_response(
+            status,
+            json!({
+                "error": code,
+                "message": "Cancelling Azure model provisioning jobs requires verified operator credentials",
+                "cancelled": false,
+                "execution_authority": false
+            }),
+        );
+    }
     let ok = state.model_provision_jobs.cancel(req.job_id.trim());
     settings_json_response(
         if ok { StatusCode::OK } else { StatusCode::NOT_FOUND },
@@ -1170,8 +1202,19 @@ pub(super) struct T1ProbeRunRequest {
 
 pub(super) async fn api_settings_models_t1_probe_run(
     State(state): State<AppState>,
+    headers: HeaderMap,
     body: Option<Json<T1ProbeRunRequest>>,
 ) -> Response {
+    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        return settings_json_response(
+            status,
+            json!({
+                "error": code,
+                "message": "Running a live T1 model probe cycle requires verified operator credentials",
+                "execution_authority": false
+            }),
+        );
+    }
     use fdai_http_runtime::model_provisioning::AzureAuthMode;
     let mode = body
         .and_then(|Json(r)| r.auth_mode)

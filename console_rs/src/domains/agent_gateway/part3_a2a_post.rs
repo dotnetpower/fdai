@@ -764,6 +764,21 @@ pub(super) async fn api_labs_agent_gateway_sandbox_invoke(
     mut headers: HeaderMap,
     Json(req): Json<SandboxInvokeRequest>,
 ) -> Response {
+    if let Err((status, code)) = crate::mutation_auth::verify_mutation_auth(
+        &headers,
+        state.db.is_configured(),
+        crate::mutation_auth::MutationAuthPolicy::operator_write(),
+    )
+    .await
+    {
+        return json_gateway_response(
+            status,
+            json!({
+                "error": code,
+                "isolation": lab_isolation_boundary()
+            }),
+        );
+    }
     if let Some(ref cid) = req.caller_id {
         if let Ok(hv) = HeaderValue::from_str(cid.trim()) {
             headers.insert(HeaderName::from_static("x-fdai-caller-id"), hv);

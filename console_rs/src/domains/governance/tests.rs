@@ -141,12 +141,24 @@ async fn governance_redteam_hardening_guards_block_csrf_traversal_and_bloat() ->
     let Ok(csrf_act_resp) = app.clone().oneshot(csrf_act_req).await;
     assert_eq!(csrf_act_resp.status(), StatusCode::FORBIDDEN);
 
+    // GOV-RT-01: unauthenticated POST to assessments/interviews MUST return 401 UNAUTHORIZED.
+    let unauth_iv_req = Request::builder()
+        .method("POST")
+        .uri("/api/v4/governance/assessments/interviews")
+        .header("content-type", "application/json")
+        .header("origin", "http://127.0.0.1:5290")
+        .body(Body::from(r#"{"assessment_key":"casa","control_id":"CASA-01","note":"x"}"#))
+        .map_err(|e| format!("req build error: {e}"))?;
+    let Ok(unauth_iv_resp) = app.clone().oneshot(unauth_iv_req).await;
+    assert_eq!(unauth_iv_resp.status(), StatusCode::UNAUTHORIZED);
+
     // RT-GOV-06: spoofed/unknown control_id MUST be rejected with 400 BAD_REQUEST.
     let bad_cid_req = Request::builder()
         .method("POST")
         .uri("/api/v4/governance/assessments/interviews")
         .header("content-type", "application/json")
         .header("origin", "http://127.0.0.1:5290")
+        .header("authorization", "Bearer test-op-jwt")
         .body(Body::from(r#"{"assessment_key":"casa","control_id":"SPOOFED-BLOAT-9999","note":"x"}"#))
         .map_err(|e| format!("req build error: {e}"))?;
     let Ok(bad_cid_resp) = app.clone().oneshot(bad_cid_req).await;

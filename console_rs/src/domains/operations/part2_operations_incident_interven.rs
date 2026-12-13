@@ -9,6 +9,36 @@ pub(super) async fn api_operations_incident_intervention(
     headers: HeaderMap,
     Json(req): Json<IncidentInterventionRequest>,
 ) -> Response {
+    if let Err(code) = crate::mutation_auth::validate_authorization_header_syntax(&headers) {
+        return json_no_store_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "domain": "operations",
+                "panel": "incidents",
+                "recorded": false,
+                "fail_closed": true,
+                "execution_authority": false,
+                "observed_unix_ms": now_unix_ms(),
+                "error": code,
+                "message": "Invalid Authorization header syntax."
+            }),
+        );
+    }
+    if crate::mutation_auth::has_non_loopback_browser_origin(&headers) {
+        return json_no_store_response(
+            StatusCode::FORBIDDEN,
+            json!({
+                "domain": "operations",
+                "panel": "incidents",
+                "recorded": false,
+                "fail_closed": true,
+                "execution_authority": false,
+                "observed_unix_ms": now_unix_ms(),
+                "error": "cross_origin_mutation_denied",
+                "message": "Cross-origin incident intervention is forbidden."
+            }),
+        );
+    }
     let corr_id = req.correlation_id.trim();
     if !is_safe_path_segment(corr_id) {
         return json_no_store_response(
@@ -298,6 +328,40 @@ pub(super) async fn api_operations_hil_decision(
     headers: HeaderMap,
     Json(req): Json<HilDecisionRequest>,
 ) -> Response {
+    if let Err(code) = crate::mutation_auth::validate_authorization_header_syntax(&headers) {
+        return json_no_store_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "domain": "operations",
+                "panel": "hil-queue",
+                "recorded": false,
+                "fail_closed": true,
+                "execution_authority": false,
+                "approver_executor_separated": true,
+                "silence_denies": true,
+                "observed_unix_ms": now_unix_ms(),
+                "error": code,
+                "message": "Invalid Authorization header syntax."
+            }),
+        );
+    }
+    if crate::mutation_auth::has_non_loopback_browser_origin(&headers) {
+        return json_no_store_response(
+            StatusCode::FORBIDDEN,
+            json!({
+                "domain": "operations",
+                "panel": "hil-queue",
+                "recorded": false,
+                "fail_closed": true,
+                "execution_authority": false,
+                "approver_executor_separated": true,
+                "silence_denies": true,
+                "observed_unix_ms": now_unix_ms(),
+                "error": "cross_origin_mutation_denied",
+                "message": "Cross-origin HIL approval decisions are forbidden."
+            }),
+        );
+    }
     let approval_id = req.approval_id.trim();
     if !is_safe_path_segment(approval_id) {
         return json_no_store_response(
@@ -1217,8 +1281,12 @@ pub(super) async fn api_cs_hot_calibration(State(state): State<AppState>) -> Res
 
 pub(super) async fn api_cs_hot_preregister(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
+    if let Err(resp) = enforce_code_security_write_auth(&headers, &state).await {
+        return resp;
+    }
     let data = cs_ent::preregister_hot_security_ticket_json(&state.db, &body).await;
     json_no_store_response(
         StatusCode::OK,
@@ -1232,8 +1300,12 @@ pub(super) async fn api_cs_hot_preregister(
 
 pub(super) async fn api_cs_hot_settle(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
+    if let Err(resp) = enforce_code_security_write_auth(&headers, &state).await {
+        return resp;
+    }
     let data = cs_ent::evaluate_hot_external_settlement_json(&state.db, &body).await;
     json_no_store_response(
         StatusCode::OK,

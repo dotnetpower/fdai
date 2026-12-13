@@ -820,6 +820,17 @@ pub(super) async fn api_governance_assessment_interviews_save(
             }),
         );
     }
+    if let Err((status, err_val)) = require_governance_mutation_auth(&headers, state.db.is_configured()).await {
+        return json_no_store_status(
+            status,
+            json!({
+                "domain": "governance",
+                "endpoint": "/api/v4/governance/assessments/interviews",
+                "persisted": false,
+                "error": err_val
+            }),
+        );
+    }
     let assessment_key = body
         .get("assessment_key")
         .or_else(|| body.get("framework"))
@@ -980,6 +991,16 @@ pub(super) async fn api_governance_security_cves_sync(
                 "domain": "governance",
                 "endpoint": "/api/v4/governance/security/cves/sync",
                 "error": governance_error_payload("cross_origin_forbidden", msg)
+            }),
+        );
+    }
+    if let Err((status, err_val)) = require_governance_mutation_auth(&headers, state.db.is_configured()).await {
+        return json_no_store_status(
+            status,
+            json!({
+                "domain": "governance",
+                "endpoint": "/api/v4/governance/security/cves/sync",
+                "error": err_val
             }),
         );
     }

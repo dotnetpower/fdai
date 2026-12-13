@@ -76,15 +76,51 @@ pub fn constant_time_eq_str(a: &str, b: &str) -> bool {
 
 pub fn is_loopback_host_str(raw: &str) -> bool {
     let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('@')
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return false;
+    }
     let host = if let Some(rest) = trimmed.strip_prefix('[') {
-        rest.split(']').next().unwrap_or("")
+        let Some((h, after)) = rest.split_once(']') else {
+            return false;
+        };
+        if !after.is_empty() {
+            let Some(port) = after.strip_prefix(':') else {
+                return false;
+            };
+            if port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) || port.parse::<u16>().is_err() {
+                return false;
+            }
+        }
+        h
+    } else if let Some((h, port)) = trimmed.split_once(':') {
+        if port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) || port.parse::<u16>().is_err() {
+            return false;
+        }
+        h
     } else {
-        trimmed.split(':').next().unwrap_or("")
+        trimmed
     };
     matches!(
         host.to_ascii_lowercase().as_str(),
         "127.0.0.1" | "localhost" | "::1"
     )
+}
+
+pub fn is_loopback_origin_header(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    let Some(after_scheme) = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    if after_scheme.contains(['/', '?', '#']) {
+        return false;
+    }
+    is_loopback_host_str(after_scheme)
 }
 
 pub fn is_loopback_url_header(raw: &str) -> bool {
@@ -95,7 +131,7 @@ pub fn is_loopback_url_header(raw: &str) -> bool {
     else {
         return false;
     };
-    let authority = after_scheme.split('/').next().unwrap_or("");
+    let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
     is_loopback_host_str(authority)
 }
 
@@ -143,9 +179,13 @@ pub fn validate_authorization_header_syntax(headers: &HeaderMap) -> Result<Optio
 }
 
 pub fn has_non_loopback_browser_origin(headers: &HeaderMap) -> bool {
+    let cross_site_fetch = headers
+        .get("sec-fetch-site")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|s| s.trim().eq_ignore_ascii_case("cross-site"));
     let bad_origin = headers.get(header::ORIGIN).is_some_and(|v| {
         v.to_str()
-            .map(|s| !is_loopback_url_header(s))
+            .map(|s| !is_loopback_origin_header(s))
             .unwrap_or(true)
     });
     let bad_referer = headers.get(header::REFERER).is_some_and(|v| {
@@ -153,7 +193,7 @@ pub fn has_non_loopback_browser_origin(headers: &HeaderMap) -> bool {
             .map(|s| !is_loopback_url_header(s))
             .unwrap_or(true)
     });
-    bad_origin || bad_referer
+    cross_site_fetch || bad_origin || bad_referer
 }
 
 /// Verifies a loopback same-origin local dev browser session backed by `az login` (`LocalAzureCli`).
@@ -240,6 +280,7 @@ pub async fn verify_mutation_auth_with_token(
             }
             return Err((StatusCode::FORBIDDEN, "invalid_operator_control_token"));
         }
+        return Err((StatusCode::FORBIDDEN, "invalid_operator_control_token"));
     }
 
     if let Some(local_cli_actor) = try_verify_loopback_local_cli_dev_session(headers) {
@@ -465,6 +506,53 @@ mod tests {
         assert!(matches!(
             res,
             Err((StatusCode::BAD_REQUEST, "invalid_authorization_header"))
+        ));
+    }
+
+    #[tokio::test]
+    async fn loopback_parser_sec_fetch_site_and_unsolicited_control_token_fail_closed() {
+        assert!(is_loopback_host_str("127.0.0.1:5290"));
+        assert!(is_loopback_host_str("localhost:5290"));
+        assert!(is_loopback_host_str("[::1]:5290"));
+        assert!(!is_loopback_host_str("localhost.evil.com"));
+        assert!(!is_loopback_host_str("127.0.0.1.evil.com"));
+        assert!(!is_loopback_host_str("localhost:80@evil.com"));
+        assert!(!is_loopback_host_str("127.0.0.1:abc"));
+        assert!(!is_loopback_host_str("[::1]@evil.com"));
+        assert!(!is_loopback_origin_header("http://localhost:80@evil.com"));
+        assert!(!is_loopback_origin_header("http://localhost:5290/extra"));
+        assert!(is_loopback_origin_header("http://127.0.0.1:5290"));
+        assert!(is_loopback_url_header("http://127.0.0.1:5290/operations"));
+
+        let mut cross_site = HeaderMap::new();
+        cross_site.insert("sec-fetch-site", HeaderValue::from_static("cross-site"));
+        let res_sfs = verify_mutation_auth_with_token(
+            &cross_site,
+            false,
+            None,
+            MutationAuthPolicy::operator_write(),
+        )
+        .await;
+        assert!(matches!(
+            res_sfs,
+            Err((StatusCode::FORBIDDEN, "cross_origin_mutation_denied"))
+        ));
+
+        let mut unsolicited = HeaderMap::new();
+        unsolicited.insert(
+            HEADER_OPERATOR_TOKEN,
+            HeaderValue::from_static("bogus-token-when-unconfigured"),
+        );
+        let res_unsolicited = verify_mutation_auth_with_token(
+            &unsolicited,
+            false,
+            None,
+            MutationAuthPolicy::operator_write(),
+        )
+        .await;
+        assert!(matches!(
+            res_unsolicited,
+            Err((StatusCode::FORBIDDEN, "invalid_operator_control_token"))
         ));
     }
 }
