@@ -185,12 +185,19 @@ impl ObservationCampaignCollectorsState {
         );
 
         let outcomes = vec![rh, sh, cost, rec, net, guest];
+        let scope = primary_sub
+            .as_deref()
+            .map(|s| format!("scope-{}", &sha256_hex(s.as_bytes())[..16]))
+            .unwrap_or_else(|| String::from("scope-local"));
+        let alert_signals =
+            build_admin_alerts_from_campaign_outcomes(&outcomes, &scope, subs_slice.len());
+        if !alert_signals.is_empty() {
+            let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(
+                &alert_signals,
+            );
+        }
         if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
             if let Ok(mut client) = PgWireClient::connect(&pg_cfg).await {
-                let scope = primary_sub
-                    .as_deref()
-                    .map(|s| format!("scope-{}", &sha256_hex(s.as_bytes())[..16]))
-                    .unwrap_or_else(|| String::from("scope-local"));
                 for oc in &outcomes {
                     let kv_key = format!("observation-campaign:source:{}", oc.source_id);
                     let kv_val = json!({
@@ -208,7 +215,7 @@ impl ObservationCampaignCollectorsState {
                         "reason_codes": oc.error.as_ref().map(|_| vec!["collector_degraded"]).unwrap_or_default(),
                     });
                     let _ = upsert_kv(&mut client, &kv_key, &kv_val).await;
-                    if oc.error.is_none() {
+                    if should_persist_campaign_telemetry(oc) {
                         persist_telemetry_series_point(
                             &mut client,
                             &scope,
@@ -328,6 +335,75 @@ async fn arm_request_json(
         return Err(format!("arm http status {status}"));
     }
     serde_json::from_slice::<Value>(&bytes).map_err(|e| format!("arm json parse error: {e}"))
+}
+
+#[must_use]
+pub fn should_persist_campaign_telemetry(oc: &DomainCollectorOutcome) -> bool {
+    oc.error.is_none()
+        || oc.status == "partial_degraded"
+        || oc.items_observed > 0
+        || oc.degraded_items > 0
+}
+
+#[must_use]
+pub fn build_admin_alerts_from_campaign_outcomes(
+    outcomes: &[DomainCollectorOutcome],
+    scope: &str,
+    subscriptions_configured: usize,
+) -> Vec<crate::realtime_admin_alert_bridge::AdminAlertSignal> {
+    let mut alerts = Vec::new();
+    for oc in outcomes {
+        if oc.degraded_items == 0 {
+            continue;
+        }
+        let (severity, recommended_action) = match oc.source_id.as_str() {
+            "service-health" => (
+                "critical",
+                "inspect_azure_service_health_outage_and_prepare_failover",
+            ),
+            "resource-health" => (
+                if oc.degraded_items >= 3 {
+                    "critical"
+                } else {
+                    "high"
+                },
+                "inspect_unhealthy_azure_resources_and_mitigate_blast_radius",
+            ),
+            "recovery" => (
+                if oc.degraded_items >= 5 {
+                    "critical"
+                } else {
+                    "high"
+                },
+                "verify_recovery_vault_backup_jobs_and_restore_rpo_compliance",
+            ),
+            _ => continue,
+        };
+        alerts.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
+            dedup_key: format!("campaign:{}:{}:{}", oc.source_id, scope, oc.degraded_items),
+            source: format!("observation_campaign:{}", oc.source_id),
+            severity: String::from(severity),
+            scope: scope.to_string(),
+            title: format!(
+                "Azure {} degradation detected ({} degraded across {} subscriptions)",
+                oc.source_id,
+                oc.degraded_items,
+                subscriptions_configured.max(1)
+            ),
+            body: format!(
+                "Collector {} ({}) observed {} items with {} degraded (status={}, coverage={}).",
+                oc.source_id,
+                oc.owner_agent,
+                oc.items_observed,
+                oc.degraded_items,
+                oc.status,
+                oc.coverage
+            ),
+            recommended_action: String::from(recommended_action),
+            requires_hil_approval: false,
+        });
+    }
+    alerts
 }
 
 fn unconfigured_outcome(
@@ -800,15 +876,16 @@ mod tests {
     }
 
     #[test]
-    fn extended_collectors_snapshot_enforces_zero_execution_authority() {
+    fn extended_collectors_snapshot_enforces_zero_execution_authority() -> Result<(), String> {
         let st = ObservationCampaignCollectorsState::from_env();
-        let snap = st.snapshot.try_read().unwrap();
+        let snap = st.snapshot.try_read().map_err(|e| e.to_string())?;
         assert!(!snap.execution_authority);
+        Ok(())
     }
 
     #[test]
     fn multi_subscription_aggregation_scales_beyond_50_and_never_hides_partial_failures() {
-        assert!(MAX_CAMPAIGN_SUBSCRIPTIONS >= 50);
+        const _: () = assert!(MAX_CAMPAIGN_SUBSCRIPTIONS >= 50);
         let mut outcomes = Vec::new();
         for idx in 0..60_usize {
             if idx == 12 || idx == 55 {
@@ -841,5 +918,39 @@ mod tests {
         assert_eq!(merged.status, "partial_degraded");
         assert_eq!(merged.coverage, "partial");
         assert!(merged.error.as_deref().unwrap_or("").contains("2/60 subscriptions degraded"));
+        assert!(should_persist_campaign_telemetry(&merged));
+
+        let fully_failed = unconfigured_outcome(
+            "service-health",
+            "service-health",
+            "Heimdall",
+            "2026-12-13T00:00:00Z",
+            "token_missing",
+        );
+        assert!(!should_persist_campaign_telemetry(&fully_failed));
+
+        let sh_degraded = DomainCollectorOutcome {
+            source_id: String::from("service-health"),
+            domain: String::from("service-health"),
+            owner_agent: String::from("Heimdall"),
+            status: String::from("healthy"),
+            coverage: String::from("ready"),
+            freshness: String::from("fresh"),
+            items_observed: 4,
+            degraded_items: 1,
+            duration_ms: 8,
+            observed_at: String::from("2026-12-13T00:00:00Z"),
+            error: None,
+        };
+        let alerts = build_admin_alerts_from_campaign_outcomes(
+            &[merged, sh_degraded, fully_failed],
+            "scope-fleet-60",
+            60,
+        );
+        assert_eq!(alerts.len(), 2);
+        assert_eq!(alerts[0].source, "observation_campaign:resource-health");
+        assert_eq!(alerts[0].severity, "high");
+        assert_eq!(alerts[1].source, "observation_campaign:service-health");
+        assert_eq!(alerts[1].severity, "critical");
     }
 }

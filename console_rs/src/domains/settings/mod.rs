@@ -47,7 +47,8 @@ mod part6_vm_forensic_danger_zone;
 use part6_vm_forensic_danger_zone::{
     VM_FORENSIC_DANGER_ZONE_KV_KEY, api_settings_iam_vm_forensic_get,
     api_settings_iam_vm_forensic_patch, VmForensicEvaluateRequest,
-    api_settings_iam_vm_forensic_evaluate,
+    api_settings_iam_vm_forensic_evaluate, verify_settings_mutation_auth,
+    settings_auth_error_response,
 };
 #[allow(unused_imports)]
 use part5_slack_oauth_and_webhooks::{

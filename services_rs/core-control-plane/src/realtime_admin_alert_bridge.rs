@@ -51,6 +51,7 @@ pub struct AdminAlertDispatchOutcome {
     pub deduplicated: usize,
     pub skipped_low_severity: usize,
     pub skipped_unconfigured: usize,
+    pub dropped_budget: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,6 +76,7 @@ struct BridgeLedger {
     deduplicated_total: u64,
     skipped_unconfigured_total: u64,
     delivery_failures_total: u64,
+    dropped_budget_total: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -126,14 +128,15 @@ impl AdminAlertBridge {
             Some(AdminAlertTarget::Webhook { .. }) => "webhook",
             None => "unconfigured",
         };
-        let (dispatched, dedup, unconf, failed, tracked) = self.ledger.read().map_or(
-            (0, 0, 0, 0, 0),
+        let (dispatched, dedup, unconf, failed, dropped_budget, tracked) = self.ledger.read().map_or(
+            (0, 0, 0, 0, 0, 0),
             |g| {
                 (
                     g.dispatched_total,
                     g.deduplicated_total,
                     g.skipped_unconfigured_total,
                     g.delivery_failures_total,
+                    g.dropped_budget_total,
                     g.cooldowns.len(),
                 )
             },
@@ -148,31 +151,79 @@ impl AdminAlertBridge {
             "deduplicated_total": dedup,
             "skipped_unconfigured_total": unconf,
             "delivery_failures_total": failed,
+            "dropped_budget_total": dropped_budget,
             "tracked_cooldown_keys": tracked
         })
     }
 
     pub fn dispatch_at(&self, signals: &[AdminAlertSignal], now_secs: u64) -> AdminAlertDispatchOutcome {
         let mut out = AdminAlertDispatchOutcome::default();
-        let mut eligible = Vec::new();
+        let mut prioritized: Vec<&AdminAlertSignal> = Vec::with_capacity(signals.len());
         for sig in signals {
-            if !is_actionable_severity(&sig.severity) {
+            if !is_actionable_severity(&sig.severity) || sig.dedup_key.trim().is_empty() {
                 out.skipped_low_severity += 1;
                 continue;
             }
-            let clean_key = sig.dedup_key.trim();
-            if clean_key.is_empty() {
-                out.skipped_low_severity += 1;
-                continue;
-            }
-            let key = format!("{}:{}", sig.source.trim(), clean_key);
-            let is_dup = self.ledger.write().ok().is_some_and(|mut g| {
-                if let Some(&last_ts) = g.cooldowns.get(&key) {
-                    if now_secs.saturating_sub(last_ts) < ADMIN_ALERT_COOLDOWN_SECS {
-                        g.deduplicated_total = g.deduplicated_total.saturating_add(1);
-                        return true;
-                    }
+            prioritized.push(sig);
+        }
+        // Always prioritize Critical over High so burst alerts across 50+ subscriptions
+        // never starve Critical alerts behind High alerts under MAX_ADMIN_ALERTS_PER_CALL.
+        prioritized.sort_by_key(|sig| severity_priority_rank(&sig.severity));
+
+        let target = self.resolve_target();
+        let mut seen_in_batch = std::collections::BTreeSet::new();
+        let mut eligible: Vec<AdminAlertSignal> = Vec::new();
+        let mut eligible_keys: Vec<String> = Vec::new();
+
+        for sig in prioritized {
+            let key = format!("{}:{}", sig.source.trim(), sig.dedup_key.trim());
+            if !seen_in_batch.insert(key.clone()) {
+                out.deduplicated += 1;
+                if let Ok(mut g) = self.ledger.write() {
+                    g.deduplicated_total = g.deduplicated_total.saturating_add(1);
                 }
+                continue;
+            }
+            let in_cooldown = self.ledger.read().ok().is_some_and(|g| {
+                g.cooldowns
+                    .get(&key)
+                    .is_some_and(|&last_ts| now_secs.saturating_sub(last_ts) < ADMIN_ALERT_COOLDOWN_SECS)
+            });
+            if in_cooldown {
+                out.deduplicated += 1;
+                if let Ok(mut g) = self.ledger.write() {
+                    g.deduplicated_total = g.deduplicated_total.saturating_add(1);
+                }
+                continue;
+            }
+            if eligible.len() >= MAX_ADMIN_ALERTS_PER_CALL {
+                out.dropped_budget += 1;
+                if let Ok(mut g) = self.ledger.write() {
+                    g.dropped_budget_total = g.dropped_budget_total.saturating_add(1);
+                }
+                continue;
+            }
+            eligible.push(sig.clone());
+            eligible_keys.push(key);
+        }
+
+        if eligible.is_empty() {
+            return out;
+        }
+        let Some(target) = target else {
+            // Do NOT poison cooldowns when unconfigured so operators receive alerts
+            // immediately once a delivery channel is configured.
+            out.skipped_unconfigured = eligible.len();
+            if let Ok(mut g) = self.ledger.write() {
+                g.skipped_unconfigured_total = g
+                    .skipped_unconfigured_total
+                    .saturating_add(eligible.len() as u64);
+            }
+            return out;
+        };
+
+        if let Ok(mut g) = self.ledger.write() {
+            for key in &eligible_keys {
                 if g.cooldowns.len() >= MAX_ADMIN_ALERT_COOLDOWN_KEYS {
                     if let Some(oldest) = g
                         .cooldowns
@@ -183,34 +234,12 @@ impl AdminAlertBridge {
                         g.cooldowns.remove(&oldest);
                     }
                 }
-                g.cooldowns.insert(key, now_secs);
-                false
-            });
-            if is_dup {
-                out.deduplicated += 1;
-                continue;
+                g.cooldowns.insert(key.clone(), now_secs);
             }
-            eligible.push(sig.clone());
-            if eligible.len() >= MAX_ADMIN_ALERTS_PER_CALL {
-                break;
-            }
-        }
-        if eligible.is_empty() {
-            return out;
-        }
-        let Some(target) = self.resolve_target() else {
-            out.skipped_unconfigured = eligible.len();
-            if let Ok(mut g) = self.ledger.write() {
-                g.skipped_unconfigured_total = g
-                    .skipped_unconfigured_total
-                    .saturating_add(eligible.len() as u64);
-            }
-            return out;
-        };
-        out.queued = eligible.len();
-        if let Ok(mut g) = self.ledger.write() {
             g.dispatched_total = g.dispatched_total.saturating_add(eligible.len() as u64);
         }
+        out.queued = eligible.len();
+
         if tokio::runtime::Handle::try_current().is_ok() {
             let ledger = Arc::clone(&self.ledger);
             let sem = Arc::clone(&self.inflight);
@@ -218,9 +247,16 @@ impl AdminAlertBridge {
                 let Ok(_permit) = sem.acquire_owned().await else {
                     return;
                 };
-                if deliver_batch(&target, &eligible).await.is_err() {
+                if deliver_batch_with_retry(&target, &eligible).await.is_err() {
                     if let Ok(mut g) = ledger.write() {
                         g.delivery_failures_total = g.delivery_failures_total.saturating_add(1);
+                        // Roll back cooldown entries from this failed attempt so the next
+                        // observation cycle can retry delivery instead of blackholing for 5m.
+                        for key in &eligible_keys {
+                            if g.cooldowns.get(key).copied() == Some(now_secs) {
+                                g.cooldowns.remove(key);
+                            }
+                        }
                     }
                 }
             });
@@ -250,6 +286,40 @@ pub fn is_actionable_severity(severity: &str) -> bool {
         severity.trim().to_ascii_lowercase().as_str(),
         "critical" | "high"
     )
+}
+
+fn severity_priority_rank(severity: &str) -> u8 {
+    match severity.trim().to_ascii_lowercase().as_str() {
+        "critical" => 0,
+        "high" => 1,
+        _ => 2,
+    }
+}
+
+fn is_retryable_delivery_error(err: &str) -> bool {
+    if err == "alert_delivery_timeout" || err == "alert_delivery_network_error" {
+        return true;
+    }
+    if let Some(code_str) = err.strip_prefix("alert_delivery_http_") {
+        if let Ok(code) = code_str.parse::<u16>() {
+            return code == 408 || code == 429 || (500..=599).contains(&code);
+        }
+    }
+    false
+}
+
+async fn deliver_batch_with_retry(
+    target: &AdminAlertTarget,
+    signals: &[AdminAlertSignal],
+) -> Result<(), String> {
+    match deliver_batch(target, signals).await {
+        Ok(()) => Ok(()),
+        Err(first_err) if is_retryable_delivery_error(&first_err) => {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            deliver_batch(target, signals).await
+        }
+        Err(permanent_err) => Err(permanent_err),
+    }
 }
 
 /// Validates outbound alert destination URL against plaintext non-loopback and userinfo (`@`) SSRF.
@@ -304,7 +374,41 @@ fn is_non_public_ip(ip: std::net::IpAddr) -> bool {
             if let Some(mapped) = v6.to_ipv4_mapped() {
                 return is_non_public_ipv4(mapped);
             }
-            let seg0 = v6.segments()[0];
+            let segs = v6.segments();
+            if segs[0..6] == [0, 0, 0, 0, 0, 0] && (segs[6] != 0 || segs[7] > 1) {
+                let compat = std::net::Ipv4Addr::new(
+                    (segs[6] >> 8) as u8,
+                    (segs[6] & 0xff) as u8,
+                    (segs[7] >> 8) as u8,
+                    (segs[7] & 0xff) as u8,
+                );
+                if is_non_public_ipv4(compat) {
+                    return true;
+                }
+            }
+            if segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2..6] == [0, 0, 0, 0] {
+                let embedded = std::net::Ipv4Addr::new(
+                    (segs[6] >> 8) as u8,
+                    (segs[6] & 0xff) as u8,
+                    (segs[7] >> 8) as u8,
+                    (segs[7] & 0xff) as u8,
+                );
+                if is_non_public_ipv4(embedded) {
+                    return true;
+                }
+            }
+            if segs[0] == 0x2002 {
+                let embedded = std::net::Ipv4Addr::new(
+                    (segs[1] >> 8) as u8,
+                    (segs[1] & 0xff) as u8,
+                    (segs[2] >> 8) as u8,
+                    (segs[2] & 0xff) as u8,
+                );
+                if is_non_public_ipv4(embedded) {
+                    return true;
+                }
+            }
+            let seg0 = segs[0];
             v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
@@ -641,9 +745,11 @@ mod tests {
         assert!(!is_allowed_outbound_endpoint("https://bad host/path"));
     }
 
+    type CapturedBatch = (Option<String>, Value);
+
     #[tokio::test]
-    async fn live_loopback_operator_service_receives_critical_alert_batch_with_token() {
-        let received: Arc<Mutex<Vec<(Option<String>, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+    async fn live_loopback_operator_service_receives_critical_alert_batch_with_token() -> Result<(), String> {
+        let received: Arc<Mutex<Vec<CapturedBatch>>> = Arc::new(Mutex::new(Vec::new()));
         let rec_clone = Arc::clone(&received);
         let app = Router::new().route(
             "/internal/integrations/slack/alerts/dispatch",
@@ -654,13 +760,17 @@ mod tests {
                         .get("x-fdai-operator-token")
                         .and_then(|v| v.to_str().ok())
                         .map(String::from);
-                    store.lock().unwrap().push((tok, body));
+                    if let Ok(mut guard) = store.lock() {
+                        guard.push((tok, body));
+                    }
                     Json(json!({ "ok": true, "queued": 1 }))
                 }
             }),
         );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| e.to_string())?;
+        let addr = listener.local_addr().map_err(|e| e.to_string())?;
         let server = tokio::spawn(async move {
             let _ = fdai_http_runtime::axum::serve(listener, app).await;
         });
@@ -672,20 +782,20 @@ mod tests {
         let out = bridge.dispatch_at(&[sample_signal("k-live", "critical")], 1_700_000_000);
         assert_eq!(out.queued, 1);
 
-        // Wait briefly for spawned delivery task.
         for _ in 0..30 {
-            if !received.lock().unwrap().is_empty() {
+            if received.lock().is_ok_and(|g| !g.is_empty()) {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         server.abort();
 
-        let captured = received.lock().unwrap();
+        let captured = received.lock().map_err(|e| e.to_string())?;
         assert_eq!(captured.len(), 1);
         assert_eq!(captured[0].0.as_deref(), Some("test-internal-tok"));
         assert_eq!(captured[0].1["alerts"][0]["dedup_key"], json!("k-live"));
         assert_eq!(captured[0].1["alerts"][0]["severity"], json!("critical"));
+        Ok(())
     }
 
     #[test]
@@ -730,9 +840,133 @@ mod tests {
         assert_eq!(safe_wh.status_snapshot()["target_kind"], json!("webhook"));
         assert_eq!(safe_wh.status_snapshot()["secrets_exposed"], json!(false));
 
+        assert!(!is_allowed_webhook_endpoint(
+            "https://[64:ff9b::169.254.169.254]/latest/meta-data/"
+        ));
+        assert!(!is_allowed_webhook_endpoint(
+            "https://[2002:a9fe:a9fe::1]/hook"
+        ));
+
         let unsafe_wh = AdminAlertBridge::with_target(Some(AdminAlertTarget::Webhook {
             webhook_url: String::from("https://169.254.169.254/latest/meta-data/"),
         }));
         assert_eq!(unsafe_wh.status_snapshot()["target_kind"], json!("unconfigured"));
+    }
+
+    #[tokio::test]
+    async fn critical_alerts_preempt_high_under_batch_cap_and_unconfigured_never_poisons_cooldown() -> Result<(), String> {
+        let received: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+        let rec_clone = Arc::clone(&received);
+        let app = Router::new().route(
+            "/internal/integrations/slack/alerts/dispatch",
+            post(move |Json(body): Json<Value>| {
+                let store = Arc::clone(&rec_clone);
+                async move {
+                    if let Ok(mut guard) = store.lock() {
+                        guard.push(body);
+                    }
+                    Json(json!({ "ok": true }))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| e.to_string())?;
+        let addr = listener.local_addr().map_err(|e| e.to_string())?;
+        let server = tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(listener, app).await;
+        });
+
+        // 1) Unconfigured bridge must not insert into global cooldowns.
+        let unconf = AdminAlertBridge::with_target(None);
+        let u1 = unconf.dispatch_at(&[sample_signal("k-unconf", "critical")], 1_700_000_000);
+        assert_eq!(u1.skipped_unconfigured, 1);
+        assert_eq!(unconf.status_snapshot()["tracked_cooldown_keys"], json!(0));
+
+        // 2) 16 High alerts followed by 2 Critical alerts -> both Critical MUST survive the 16-item cap.
+        let bridge = AdminAlertBridge::with_target(Some(AdminAlertTarget::OperatorService {
+            base_url: format!("http://{addr}"),
+            operator_token: None,
+        }));
+        let mut burst = Vec::new();
+        for i in 0..16 {
+            burst.push(sample_signal(&format!("high-{i}"), "high"));
+        }
+        burst.push(sample_signal("crit-1", "critical"));
+        burst.push(sample_signal("crit-2", "critical"));
+        let res = bridge.dispatch_at(&burst, 1_700_000_000);
+        assert_eq!(res.queued, MAX_ADMIN_ALERTS_PER_CALL);
+        assert_eq!(res.dropped_budget, 2);
+        assert_eq!(bridge.status_snapshot()["dropped_budget_total"], json!(2));
+
+        for _ in 0..30 {
+            if received.lock().is_ok_and(|g| !g.is_empty()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        server.abort();
+
+        let captured = received.lock().map_err(|e| e.to_string())?;
+        assert_eq!(captured.len(), 1);
+        let alerts = captured[0]["alerts"]
+            .as_array()
+            .ok_or_else(|| String::from("expected alerts array"))?;
+        assert_eq!(alerts.len(), MAX_ADMIN_ALERTS_PER_CALL);
+        assert_eq!(alerts[0]["dedup_key"], json!("crit-1"));
+        assert_eq!(alerts[1]["dedup_key"], json!("crit-2"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_delivery_retries_once_and_rolls_back_cooldown_on_final_failure() -> Result<(), String> {
+        assert!(is_retryable_delivery_error("alert_delivery_timeout"));
+        assert!(is_retryable_delivery_error("alert_delivery_network_error"));
+        assert!(is_retryable_delivery_error("alert_delivery_http_429"));
+        assert!(is_retryable_delivery_error("alert_delivery_http_503"));
+        assert!(!is_retryable_delivery_error("alert_delivery_http_400"));
+        assert!(!is_retryable_delivery_error("alert_delivery_http_401"));
+        assert!(!is_retryable_delivery_error("alert_delivery_http_403"));
+
+        let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let att_clone = Arc::clone(&attempts);
+        let app = Router::new().route(
+            "/internal/integrations/slack/alerts/dispatch",
+            post(move || {
+                let c = Arc::clone(&att_clone);
+                async move {
+                    c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    fdai_http_runtime::axum::http::StatusCode::SERVICE_UNAVAILABLE
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| e.to_string())?;
+        let addr = listener.local_addr().map_err(|e| e.to_string())?;
+        let server = tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(listener, app).await;
+        });
+
+        let bridge = AdminAlertBridge::with_target(Some(AdminAlertTarget::OperatorService {
+            base_url: format!("http://{addr}"),
+            operator_token: None,
+        }));
+        let out = bridge.dispatch_at(&[sample_signal("k-fail", "critical")], 1_700_000_000);
+        assert_eq!(out.queued, 1);
+
+        // Wait for initial attempt + 250ms retry + cooldown rollback.
+        for _ in 0..40 {
+            if bridge.status_snapshot()["delivery_failures_total"].as_u64() == Some(1) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        server.abort();
+
+        assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert_eq!(bridge.status_snapshot()["delivery_failures_total"], json!(1));
+        assert_eq!(bridge.status_snapshot()["tracked_cooldown_keys"], json!(0));
+        Ok(())
     }
 }

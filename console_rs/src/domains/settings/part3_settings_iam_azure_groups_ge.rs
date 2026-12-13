@@ -43,6 +43,10 @@ pub(super) async fn api_settings_iam_azure_groups_patch(
     headers: HeaderMap,
     Json(req): Json<AzureIamGroupsPatchRequest>,
 ) -> Response {
+    let verified_actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
+        Ok(actor) => actor,
+        Err((status, code)) => return settings_auth_error_response("settings-iam", status, code),
+    };
     let workload_group = req.workload_group.trim().to_ascii_lowercase();
     let binding_mode = req.binding_mode.trim().to_ascii_lowercase();
     let custom_role_scope = req.custom_role_scope.trim().to_ascii_lowercase();
@@ -118,7 +122,7 @@ pub(super) async fn api_settings_iam_azure_groups_patch(
             .execute_audited_kv_mutation(
                 "settings:iam:azure-groups:v1",
                 &draft.to_string(),
-                "console-v4-operator",
+                &verified_actor,
                 "settings.iam.azure_groups.draft",
                 &idem,
             )
@@ -263,6 +267,10 @@ pub(super) async fn api_settings_iam_decision(
     headers: HeaderMap,
     Json(req): Json<IamDecisionRequest>,
 ) -> Response {
+    let verified_caller = match verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
+        Ok(actor) => actor,
+        Err((status, code)) => return settings_auth_error_response("settings-iam", status, code),
+    };
     let req_id = req.request_id.trim();
     if req_id.is_empty() || req_id.len() > MAX_ID_LEN || has_control_chars(req_id) {
         return settings_json_response(
@@ -292,9 +300,14 @@ pub(super) async fn api_settings_iam_decision(
         .and_then(Value::as_str)
         .map(str::to_string);
 
+    let fallback_actor = if state.db.is_configured() || verified_caller != "console-v4-offline-dryrun" {
+        Some(verified_caller.as_str())
+    } else {
+        req.actor_subject_id.as_deref()
+    };
     let effective_actor = verified_actor
         .as_deref()
-        .or(req.actor_subject_id.as_deref())
+        .or(fallback_actor)
         .map(str::trim)
         .unwrap_or("");
     let requester = req
@@ -514,6 +527,10 @@ pub(super) async fn api_settings_iam_user_assign(
     headers: HeaderMap,
     Json(req): Json<IamUserAssignRequest>,
 ) -> Response {
+    let verified_caller = match verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
+        Ok(actor) => actor,
+        Err((status, code)) => return settings_auth_error_response("settings-iam", status, code),
+    };
     let subject_id = req.subject_id.trim();
     if subject_id.is_empty()
         || subject_id.len() > MAX_ID_LEN
@@ -630,9 +647,14 @@ pub(super) async fn api_settings_iam_user_assign(
         .and_then(|p| p.pointer("/principal/subject_id"))
         .and_then(Value::as_str)
         .map(str::to_string);
+    let fallback_actor = if state.db.is_configured() || verified_caller != "console-v4-offline-dryrun" {
+        Some(verified_caller.as_str())
+    } else {
+        req.actor_subject_id.as_deref()
+    };
     let effective_actor = verified_actor
         .as_deref()
-        .or(req.actor_subject_id.as_deref())
+        .or(fallback_actor)
         .map(str::trim)
         .unwrap_or("");
     if !effective_actor.is_empty()
@@ -898,6 +920,10 @@ pub(super) async fn api_settings_iam_assignment_upsert(
     headers: HeaderMap,
     Json(req): Json<IamAssignmentUpsertRequest>,
 ) -> Response {
+    let verified_actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
+        Ok(actor) => actor,
+        Err((status, code)) => return settings_auth_error_response("settings-iam", status, code),
+    };
     let Some(agent) = normalize_pantheon_agent(&req.agent) else {
         return settings_json_response(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -972,12 +998,15 @@ pub(super) async fn api_settings_iam_assignment_upsert(
         );
     }
 
-    let actor_label = req
-        .actor_subject_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !has_control_chars(s))
-        .unwrap_or("console-v4-operator");
+    let actor_label = if state.db.is_configured() || verified_actor != "console-v4-offline-dryrun" {
+        verified_actor.as_str()
+    } else {
+        req.actor_subject_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !has_control_chars(s))
+            .unwrap_or("console-v4-operator")
+    };
 
     let record = json!({
         "agent": agent,
@@ -1249,6 +1278,12 @@ pub(super) async fn api_settings_integrations_patch(
     headers: HeaderMap,
     Json(req): Json<IntegrationsPatchRequest>,
 ) -> Response {
+    let verified_actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        Ok(actor) => actor,
+        Err((status, code)) => {
+            return settings_auth_error_response("settings-integrations", status, code);
+        }
+    };
     let email_mode = req.email_mode.as_deref().map(str::trim);
     let ocr_provider = req.ocr_provider.as_deref().map(str::trim);
     if email_mode.is_none() && ocr_provider.is_none() && req.custom_email.is_none() {
@@ -1320,7 +1355,7 @@ pub(super) async fn api_settings_integrations_patch(
             .execute_audited_kv_mutation(
                 "settings:integrations:v1",
                 &normalized.to_string(),
-                "console-v4-operator",
+                &verified_actor,
                 "settings.integrations.patch",
                 &idem,
             )
@@ -1387,6 +1422,12 @@ pub(super) async fn api_settings_integrations_test(
     headers: HeaderMap,
     Json(req): Json<IntegrationTestRequest>,
 ) -> Response {
+    let verified_actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        Ok(actor) => actor,
+        Err((status, code)) => {
+            return settings_auth_error_response("settings-integrations", status, code);
+        }
+    };
     let channel = req.channel.trim();
     if channel.is_empty() || channel.len() > MAX_ID_LEN || has_control_chars(channel) {
         return settings_json_response(
@@ -1478,7 +1519,7 @@ pub(super) async fn api_settings_integrations_test(
             .execute_audited_kv_mutation(
                 &kv_key,
                 &masked_receipt.to_string(),
-                "console-v4-operator",
+                &verified_actor,
                 "settings.integrations.test",
                 &idem,
             )

@@ -557,11 +557,122 @@ pub(super) async fn api_labs_agent_gateway_summary(
     )
 }
 
+fn constant_time_eq_gateway_token(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in ab.iter().zip(bb.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+pub(super) async fn verify_gateway_config_patch_auth_with_token(
+    headers: &HeaderMap,
+    db_configured: bool,
+    expected_control_token: Option<&str>,
+) -> Result<String, (StatusCode, &'static str)> {
+    let valid_expected = expected_control_token.filter(|t| t.len() >= 16);
+    if let Some(provided_tok) = headers
+        .get("x-fdai-operator-token")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if let Some(expected) = valid_expected {
+            if constant_time_eq_gateway_token(provided_tok, expected) {
+                return Ok(sanitize_caller_id(headers, Some("verified-control-token-operator")));
+            }
+            return Err((StatusCode::FORBIDDEN, "invalid_operator_control_token"));
+        }
+    }
+
+    let has_env_auth = (std::env::var("FDAI_ENTRA_TENANT_ID")
+        .is_ok_and(|s| !s.trim().is_empty())
+        && std::env::var("FDAI_API_AUDIENCE").is_ok_and(|s| !s.trim().is_empty()))
+        || std::env::var("FDAI_E2E_BEARER").is_ok_and(|s| !s.trim().is_empty())
+        || std::env::var("FDAI_OPERATOR_API_DEV_MODE").is_ok_and(|s| {
+            matches!(
+                s.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        })
+        || std::env::var("FDAI_OPERATOR_API_LOCAL_AZURE_CLI").is_ok_and(|s| {
+            matches!(
+                s.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        });
+
+    if has_env_auth {
+        if let Ok(auth) = fdai_http_runtime::OperatorAuthenticator::from_env() {
+            let auth_hdr = headers
+                .get(axum::http::header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok());
+            return match auth
+                .require_any(
+                    auth_hdr,
+                    &[
+                        fdai_http_runtime::OperatorRole::Owner,
+                        fdai_http_runtime::OperatorRole::Approver,
+                    ],
+                )
+                .await
+            {
+                Ok(verified) => Ok(verified.principal.subject_id),
+                Err(fdai_http_runtime::AuthError::Unauthenticated(_)) => {
+                    Err((StatusCode::UNAUTHORIZED, "operator_authentication_required"))
+                }
+                Err(fdai_http_runtime::AuthError::Forbidden(_)) => {
+                    Err((StatusCode::FORBIDDEN, "insufficient_operator_role"))
+                }
+            };
+        }
+    }
+
+    if valid_expected.is_some() {
+        return Err((StatusCode::UNAUTHORIZED, "operator_authentication_required"));
+    }
+    if db_configured {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "operator_authenticator_unconfigured",
+        ));
+    }
+
+    Ok(sanitize_caller_id(headers, None))
+}
+
 pub(super) async fn api_labs_agent_gateway_config_patch(
+    State(state): State<AppState>,
     headers: HeaderMap,
     Json(patch): Json<GatewayConfigPatch>,
 ) -> Response {
-    let caller = sanitize_caller_id(&headers, None);
+    let expected_tok = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.len() >= 16);
+    let caller = match verify_gateway_config_patch_auth_with_token(
+        &headers,
+        state.db.is_configured(),
+        expected_tok.as_deref(),
+    )
+    .await
+    {
+        Ok(actor) => actor,
+        Err((status, code)) => {
+            return json_gateway_response(
+                status,
+                json!({
+                    "error": code,
+                    "isolation": lab_isolation_boundary()
+                }),
+            );
+        }
+    };
     let correlation_id = resolve_correlation_id(&headers, "config-patch");
     let mut gs = gateway_state().write().await;
 
@@ -773,4 +884,59 @@ pub fn router() -> Router<AppState> {
             "/api/v4/labs/agent-gateway/sandbox-invoke",
             post(api_labs_agent_gateway_sandbox_invoke),
         )
+}
+
+#[cfg(test)]
+mod config_patch_auth_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn gateway_config_patch_auth_fails_closed_when_db_or_token_configured() {
+        let token_expected = "gateway-control-token-0123456789";
+        let empty = HeaderMap::new();
+        let err_unauth = verify_gateway_config_patch_auth_with_token(
+            &empty,
+            true,
+            Some(token_expected),
+        )
+        .await
+        .expect_err("unauthenticated gateway config patch must fail closed");
+        assert_eq!(err_unauth.0, StatusCode::UNAUTHORIZED);
+
+        let mut bad = HeaderMap::new();
+        bad.insert(
+            "x-fdai-operator-token",
+            axum::http::HeaderValue::from_static("wrong-gateway-token-0000"),
+        );
+        let err_bad = verify_gateway_config_patch_auth_with_token(
+            &bad,
+            true,
+            Some(token_expected),
+        )
+        .await
+        .expect_err("invalid token must fail closed with 403");
+        assert_eq!(err_bad.0, StatusCode::FORBIDDEN);
+
+        let mut good = HeaderMap::new();
+        good.insert(
+            "x-fdai-operator-token",
+            axum::http::HeaderValue::from_static(token_expected),
+        );
+        let ok_actor = verify_gateway_config_patch_auth_with_token(
+            &good,
+            true,
+            Some(token_expected),
+        )
+        .await
+        .expect("valid token must succeed");
+        assert!(!ok_actor.is_empty());
+
+        let err_no_auth = verify_gateway_config_patch_auth_with_token(&empty, true, None)
+            .await
+            .expect_err("DB-configured gateway without authenticator must fail closed");
+        assert!(matches!(
+            err_no_auth.0,
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::SERVICE_UNAVAILABLE
+        ));
+    }
 }
