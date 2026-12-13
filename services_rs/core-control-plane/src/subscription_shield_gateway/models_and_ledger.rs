@@ -1219,6 +1219,7 @@ pub(super) fn evaluate_and_record(
     let hil_escalated_count = receipts.iter().filter(|r| r.hil_escalated).count();
     let delivered_count = receipts.iter().filter(|r| !r.hil_escalated).count();
 
+    let mut resolved_signals = Vec::new();
     if let Ok(mut guard) = state.ledger.write() {
         if guard.assessments.len() >= MAX_TRACKED_SUBSCRIPTIONS
             && !guard.assessments.contains_key(&snapshot.subscription_id)
@@ -1266,6 +1267,16 @@ pub(super) fn evaluate_and_record(
             .active_incident_states
             .entry(snapshot.subscription_id.clone())
             .or_default();
+        if !snapshot.nodes.is_empty()
+            || !snapshot.edges.is_empty()
+            || !snapshot.activity_signals.is_empty()
+        {
+            resolved_signals = super::invariant_alert_bridge::reconcile_resolved_incidents(
+                inc_map,
+                &assessment.notifications,
+                &snapshot.subscription_id,
+            );
+        }
         super::invariant_alert_bridge::record_active_incident_states(
             inc_map,
             &assessment.notifications,
@@ -1356,6 +1367,9 @@ pub(super) fn evaluate_and_record(
             }
         })
         .collect();
+    if !resolved_signals.is_empty() {
+        let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&resolved_signals);
+    }
     if !realtime_signals.is_empty() {
         let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&realtime_signals);
     }

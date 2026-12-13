@@ -883,10 +883,12 @@ pub(crate) async fn process_slack_interaction_payload(
         );
     }
 
-    let decision = match action_id {
-        "fdai_approve" | "approve" => "approved",
-        "fdai_reject" | "reject" => "rejected",
-        _ => "unsupported_action",
+    let (decision, is_alert_lifecycle) = match action_id {
+        "fdai_approve" | "approve" => ("approved", false),
+        "fdai_reject" | "reject" => ("rejected", false),
+        "fdai_alert_ack" | "alert_ack" => ("acknowledged", true),
+        "fdai_alert_snooze" | "alert_snooze" => ("snoozed", true),
+        _ => ("unsupported_action", false),
     };
     if decision == "unsupported_action" {
         return (
@@ -894,7 +896,7 @@ pub(crate) async fn process_slack_interaction_payload(
             json!({
                 "ok": false,
                 "error": "unsupported_action_id",
-                "message": "Only fdai_approve or fdai_reject actions are accepted on A1 approval boundary."
+                "message": "Supported Slack actions are fdai_approve, fdai_reject, fdai_alert_ack, and fdai_alert_snooze."
             }),
         );
     }
@@ -937,6 +939,39 @@ pub(crate) async fn process_slack_interaction_payload(
             }),
         );
     };
+
+    if is_alert_lifecycle {
+        let (scope, dedup_key) = approval_id
+            .split_once("::")
+            .unwrap_or(("global", approval_id));
+        let act = if decision == "snoozed" { "snooze" } else { "ack" };
+        if let Some(ref sink) = state.projection_sink {
+            if let Err((err_status, err_body)) = sink.apply_alert_disposition(
+                scope,
+                dedup_key,
+                act,
+                &mapped_principal,
+                "slack_interactive_action",
+                Some(3_600),
+                now_unix_secs().try_into().unwrap(),
+            ) {
+                return (err_status, err_body);
+            }
+        }
+        return (
+            StatusCode::OK,
+            json!({
+                "ok": true,
+                "decision": decision,
+                "subscription_id": scope,
+                "dedup_key": dedup_key,
+                "fdai_principal": mapped_principal,
+                "boundary": "a2_alert_lifecycle",
+                "execution_authority": false,
+                "secrets_exposed": false
+            }),
+        );
+    }
 
     let record = json!({
         "approval_id": approval_id,
@@ -1373,6 +1408,7 @@ async fn handle_internal_alert_dispatch(
         String,
         fdai_contracts::subscription_security::SecurityAlertNotification,
     )> = Vec::new();
+    let mut resolved_records: Vec<(String, String)> = Vec::new();
     for item in items.iter().take(MAX_ALERTS_PER_SYNC_DISPATCH * 4) {
         let sev = item
             .get("severity")
@@ -1380,9 +1416,10 @@ async fn handle_internal_alert_dispatch(
             .map(str::trim)
             .unwrap_or("")
             .to_ascii_lowercase();
-        let (rank, contract_sev) = match sev.as_str() {
-            "critical" => (0u8, fdai_contracts::subscription_security::AttackPathSeverity::Critical),
-            "high" => (1u8, fdai_contracts::subscription_security::AttackPathSeverity::High),
+        let (rank, maybe_contract_sev) = match sev.as_str() {
+            "critical" => (0u8, Some(fdai_contracts::subscription_security::AttackPathSeverity::Critical)),
+            "high" => (1u8, Some(fdai_contracts::subscription_security::AttackPathSeverity::High)),
+            "resolved" => (2u8, None),
             _ => { suppressed += 1; continue; }
         };
         let dedup_raw = item
@@ -1420,15 +1457,24 @@ async fn handle_internal_alert_dispatch(
         let text = format!(
             "[FDAI {sev_up}] ({source}) {scope} — {title}\n{body}\nRecommended action: {action} | HIL approval required: {hil}"
         );
-        inbox_records.push(
-            crate::subscription_shield_projection::SubscriptionShieldProjectionState::build_internal_inbox_alert(
-                source, scope, dedup_raw, contract_sev, title, body, action, hil,
-            ),
-        );
+        if let Some(contract_sev) = maybe_contract_sev {
+            inbox_records.push(
+                crate::subscription_shield_projection::SubscriptionShieldProjectionState::build_internal_inbox_alert(
+                    source, scope, dedup_raw, contract_sev, title, body, action, hil,
+                ),
+            );
+        } else {
+            resolved_records.push((scope.to_string(), dedup_raw.to_string()));
+        }
         prioritized.push((rank, dedup, sev_up, text));
     }
     if let Some(ref sink) = state.projection_sink {
-        sink.record_internal_alerts(inbox_records);
+        if !inbox_records.is_empty() {
+            sink.record_internal_alerts(inbox_records);
+        }
+        for (scope, resolved_key) in resolved_records {
+            let _ = sink.auto_resolve_internal_alert(&scope, &resolved_key);
+        }
     }
     // Always prioritize Critical ahead of High before applying dispatch batch caps.
     prioritized.sort_by_key(|(rank, _, _, _)| *rank);

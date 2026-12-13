@@ -213,6 +213,75 @@ pub(super) async fn api_governance_exemptions_create(
     }
 }
 
+pub(super) async fn revoke_exemption_on_core_gateway(
+    state: &AppState,
+    headers: &HeaderMap,
+    exemption_id: &str,
+) -> Result<&'static str, (StatusCode, Value)> {
+    let eid = exemption_id.trim();
+    if eid.is_empty()
+        || eid.len() > 128
+        || eid.contains("..")
+        || !eid
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            governance_error_payload("invalid_exemption_id", "Invalid exemption ID."),
+        ));
+    }
+    let auth = extract_auth(headers);
+    let op_token = headers
+        .get(HEADER_OPERATOR_TOKEN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let mut extra_hdrs: Vec<(&str, &str)> = Vec::new();
+    if let Some(tok) = op_token {
+        extra_hdrs.push((HEADER_OPERATOR_TOKEN, tok));
+    }
+    let path = format!("/api/v1/security/subscription-shield/exemptions/{eid}");
+    let outcome = if let Ok(core_base) = std::env::var("FDAI_CORE_URL") {
+        let trimmed_base = core_base.trim().trim_end_matches('/');
+        if trimmed_base.starts_with("http://") || trimmed_base.starts_with("https://") {
+            let core_client = crate::upstream::UpstreamClient::new(trimmed_base.to_string());
+            core_client
+                .delete_with_headers(&path, auth, &extra_hdrs)
+                .await
+        } else {
+            state
+                .upstream
+                .delete_with_headers(&path, auth, &extra_hdrs)
+                .await
+        }
+    } else {
+        state
+            .upstream
+            .delete_with_headers(&path, auth, &extra_hdrs)
+            .await
+    };
+    if outcome.reachable {
+        if (200..300).contains(&outcome.status) || outcome.status == 404 {
+            return Ok("synced");
+        }
+        if matches!(outcome.status, 400 | 401 | 403 | 409) {
+            let st = StatusCode::from_u16(outcome.status).unwrap_or(StatusCode::CONFLICT);
+            return Err((
+                st,
+                outcome.payload.unwrap_or_else(|| {
+                    governance_error_payload(
+                        "core_exemption_revoke_rejected",
+                        "upstream core-control-plane rejected exemption revocation",
+                    )
+                }),
+            ));
+        }
+    }
+    Ok("pending_async_sync")
+}
+
 pub(super) async fn api_governance_exemptions_revoke(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -231,6 +300,20 @@ pub(super) async fn api_governance_exemptions_revoke(
             );
         }
     };
+    let core_sync_status =
+        match revoke_exemption_on_core_gateway(&state, &headers, &exemption_id).await {
+            Ok(s) => s,
+            Err((status, err_val)) => {
+                return json_no_store_status(
+                    status,
+                    json!({
+                        "domain": "governance",
+                        "endpoint": format!("/api/v4/governance/exemptions/{}", exemption_id.trim()),
+                        "error": err_val
+                    }),
+                );
+            }
+        };
     let idem = mutation_idempotency_key(&headers, &format!("gov-ex-rev-{}", exemption_id.trim()));
     match gov_repo::revoke_governance_exemption(&state.db, &exemption_id, &actor, &idem).await {
         Ok(val) => json_no_store_status(
@@ -238,6 +321,8 @@ pub(super) async fn api_governance_exemptions_revoke(
             json!({
                 "domain": "governance",
                 "endpoint": format!("/api/v4/governance/exemptions/{}", exemption_id.trim()),
+                "core_synced": core_sync_status == "synced",
+                "core_sync_status": core_sync_status,
                 "data": val
             }),
         ),

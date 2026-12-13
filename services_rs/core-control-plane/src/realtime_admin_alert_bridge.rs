@@ -21,7 +21,10 @@ use fdai_http_runtime::hyper::{body::Bytes, header, Method, Request};
 use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
 use fdai_http_runtime::hyper_util::{client::legacy::Client, rt::TokioExecutor};
 use fdai_http_runtime::serde_json::{self, json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 use tokio::sync::Semaphore;
@@ -29,11 +32,15 @@ use tokio::sync::Semaphore;
 pub const ADMIN_ALERT_COOLDOWN_SECS: u64 = 300;
 pub const MAX_ADMIN_ALERT_COOLDOWN_KEYS: usize = 2_048;
 pub const MAX_ADMIN_ALERTS_PER_CALL: usize = 16;
+pub const MAX_ADMIN_ALERT_DLQ_ENTRIES: usize = 256;
+pub const MAX_ADMIN_ALERT_DLQ_ATTEMPTS: u32 = 6;
+pub const ADMIN_ALERT_DLQ_TTL_SECS: u64 = 86_400;
+const ADMIN_ALERT_DLQ_BASE_BACKOFF_SECS: u64 = 5;
 const ALERT_HTTP_TIMEOUT_SECS: u64 = 5;
 const MAX_ALERT_RESPONSE_BYTES: usize = 64 * 1024;
 const MAX_CONCURRENT_ALERT_DELIVERIES: usize = 4;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AdminAlertSignal {
     pub dedup_key: String,
     pub source: String,
@@ -69,6 +76,14 @@ pub enum AdminAlertTarget {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DeadLetterAlertEntry {
+    pub signal: AdminAlertSignal,
+    pub failed_at_unix_secs: u64,
+    pub next_retry_at_unix_secs: u64,
+    pub attempts: u32,
+}
+
 #[derive(Clone, Debug, Default)]
 struct BridgeLedger {
     /// Maps `source:dedup_key` -> `(last_dispatched_unix_secs, severity_priority_rank)`.
@@ -80,6 +95,10 @@ struct BridgeLedger {
     skipped_unconfigured_total: u64,
     delivery_failures_total: u64,
     dropped_budget_total: u64,
+    dlq: VecDeque<DeadLetterAlertEntry>,
+    dlq_enqueued_total: u64,
+    dlq_replayed_total: u64,
+    dlq_dropped_total: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -87,6 +106,8 @@ pub struct AdminAlertBridge {
     target_override: Option<Vec<AdminAlertTarget>>,
     ledger: Arc<RwLock<BridgeLedger>>,
     inflight: Arc<Semaphore>,
+    dlq_path: Option<PathBuf>,
+    dlq_worker_active: Arc<AtomicBool>,
 }
 
 impl Default for AdminAlertBridge {
@@ -95,13 +116,117 @@ impl Default for AdminAlertBridge {
     }
 }
 
+fn dlq_backoff_secs(attempts: u32) -> u64 {
+    let shift = attempts.saturating_sub(1).min(5);
+    ADMIN_ALERT_DLQ_BASE_BACKOFF_SECS
+        .saturating_mul(3_u64.saturating_pow(shift))
+        .min(600)
+}
+
+fn load_dlq_checkpoint_fail_safe(path: &Path) -> VecDeque<DeadLetterAlertEntry> {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return VecDeque::new();
+    };
+    let Ok(mut entries) = serde_json::from_str::<Vec<DeadLetterAlertEntry>>(&raw) else {
+        return VecDeque::new();
+    };
+    if entries.len() > MAX_ADMIN_ALERT_DLQ_ENTRIES {
+        entries.truncate(MAX_ADMIN_ALERT_DLQ_ENTRIES);
+    }
+    entries.into_iter().collect()
+}
+
+fn persist_dlq_entries_atomic(path: &Path, entries: &[DeadLetterAlertEntry]) {
+    static DLQ_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+    let Ok(payload) = serde_json::to_vec(entries) else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+    }
+    let seq = DLQ_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let base_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("admin_alert_dlq.json");
+    let tmp_path = path.with_file_name(format!("{base_name}.tmp.{}.{seq}", std::process::id()));
+    let write_res = (|| -> Result<(), String> {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(0o600);
+        }
+        let mut file = opts
+            .open(&tmp_path)
+            .map_err(|e| format!("dlq tmp open failed: {e}"))?;
+        file.write_all(&payload)
+            .map_err(|e| format!("dlq tmp write failed: {e}"))?;
+        file.sync_all()
+            .map_err(|e| format!("dlq tmp sync failed: {e}"))?;
+        std::fs::rename(&tmp_path, path)
+            .map_err(|e| format!("dlq rename failed: {e}"))
+    })();
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+}
+
+fn enqueue_dlq_entry(ledger: &mut BridgeLedger, entry: DeadLetterAlertEntry) {
+    let incoming_key = format!(
+        "{}:{}",
+        entry.signal.source.trim(),
+        entry.signal.dedup_key.trim()
+    );
+    if let Some(existing) = ledger.dlq.iter_mut().find(|e| {
+        format!("{}:{}", e.signal.source.trim(), e.signal.dedup_key.trim()) == incoming_key
+    }) {
+        if severity_priority_rank(&entry.signal.severity)
+            <= severity_priority_rank(&existing.signal.severity)
+        {
+            existing.signal = entry.signal;
+        }
+        existing.attempts = entry.attempts.max(existing.attempts);
+        existing.next_retry_at_unix_secs = entry.next_retry_at_unix_secs;
+        return;
+    }
+    if ledger.dlq.len() >= MAX_ADMIN_ALERT_DLQ_ENTRIES {
+        // Evict the lowest-priority (highest rank) oldest entry first so Critical alerts survive.
+        if let Some((evict_idx, _)) = ledger
+            .dlq
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, e)| severity_priority_rank(&e.signal.severity))
+        {
+            ledger.dlq.remove(evict_idx);
+            ledger.dlq_dropped_total = ledger.dlq_dropped_total.saturating_add(1);
+        }
+    }
+    ledger.dlq.push_back(entry);
+    ledger.dlq_enqueued_total = ledger.dlq_enqueued_total.saturating_add(1);
+}
+
 impl AdminAlertBridge {
     #[must_use]
     pub fn new_from_env() -> Self {
+        let dlq_path = std::env::var("FDAI_ADMIN_ALERT_DLQ_PATH")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from);
+        let mut ledger = BridgeLedger::default();
+        if let Some(ref path) = dlq_path {
+            ledger.dlq = load_dlq_checkpoint_fail_safe(path);
+        }
         Self {
             target_override: None,
-            ledger: Arc::new(RwLock::new(BridgeLedger::default())),
+            ledger: Arc::new(RwLock::new(ledger)),
             inflight: Arc::new(Semaphore::new(MAX_CONCURRENT_ALERT_DELIVERIES)),
+            dlq_path,
+            dlq_worker_active: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -111,6 +236,8 @@ impl AdminAlertBridge {
             target_override: Some(target.into_iter().collect()),
             ledger: Arc::new(RwLock::new(BridgeLedger::default())),
             inflight: Arc::new(Semaphore::new(MAX_CONCURRENT_ALERT_DELIVERIES)),
+            dlq_path: None,
+            dlq_worker_active: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -120,7 +247,148 @@ impl AdminAlertBridge {
             target_override: Some(targets),
             ledger: Arc::new(RwLock::new(BridgeLedger::default())),
             inflight: Arc::new(Semaphore::new(MAX_CONCURRENT_ALERT_DELIVERIES)),
+            dlq_path: None,
+            dlq_worker_active: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    #[must_use]
+    pub fn with_dlq_path(mut self, path: PathBuf) -> Self {
+        let loaded = load_dlq_checkpoint_fail_safe(&path);
+        if let Ok(mut g) = self.ledger.write() {
+            for entry in loaded {
+                enqueue_dlq_entry(&mut g, entry);
+            }
+        }
+        self.dlq_path = Some(path);
+        self
+    }
+
+    fn persist_dlq_if_configured(&self) {
+        let Some(ref path) = self.dlq_path else {
+            return;
+        };
+        let snapshot: Vec<DeadLetterAlertEntry> = self
+            .ledger
+            .read()
+            .map(|g| g.dlq.iter().cloned().collect())
+            .unwrap_or_default();
+        persist_dlq_entries_atomic(path, &snapshot);
+    }
+
+    fn spawn_dlq_replay_worker_if_needed(&self) {
+        if tokio::runtime::Handle::try_current().is_err() {
+            return;
+        }
+        if self
+            .dlq_worker_active
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        let bridge = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(ADMIN_ALERT_DLQ_BASE_BACKOFF_SECS)).await;
+                let now = now_unix_secs();
+                let _ = bridge.drain_dlq_once(now).await;
+                let is_empty = bridge
+                    .ledger
+                    .read()
+                    .map(|g| g.dlq.is_empty())
+                    .unwrap_or(true);
+                if is_empty {
+                    bridge.dlq_worker_active.store(false, Ordering::SeqCst);
+                    // Recheck after clearing flag so concurrent enqueues are never missed.
+                    let still_empty = bridge
+                        .ledger
+                        .read()
+                        .map(|g| g.dlq.is_empty())
+                        .unwrap_or(true);
+                    if still_empty {
+                        break;
+                    }
+                    if bridge
+                        .dlq_worker_active
+                        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
+    /// Replays due DLQ entries once at `now_secs` with exponential backoff and bounded attempts.
+    /// Returns the number of alerts successfully delivered during this drain pass.
+    pub async fn drain_dlq_once(&self, now_secs: u64) -> usize {
+        let targets = self.resolve_targets();
+        if targets.is_empty() {
+            return 0;
+        }
+        let mut due: Vec<DeadLetterAlertEntry> = Vec::new();
+        let mut mutated = false;
+        if let Ok(mut g) = self.ledger.write() {
+            let mut deferred: VecDeque<DeadLetterAlertEntry> = VecDeque::new();
+            while let Some(entry) = g.dlq.pop_front() {
+                if now_secs.saturating_sub(entry.failed_at_unix_secs) > ADMIN_ALERT_DLQ_TTL_SECS
+                    || entry.attempts >= MAX_ADMIN_ALERT_DLQ_ATTEMPTS
+                {
+                    g.dlq_dropped_total = g.dlq_dropped_total.saturating_add(1);
+                    mutated = true;
+                    continue;
+                }
+                if entry.next_retry_at_unix_secs <= now_secs && due.len() < MAX_ADMIN_ALERTS_PER_CALL
+                {
+                    due.push(entry);
+                    mutated = true;
+                } else {
+                    deferred.push_back(entry);
+                }
+            }
+            g.dlq = deferred;
+        }
+        if due.is_empty() {
+            if mutated {
+                self.persist_dlq_if_configured();
+            }
+            return 0;
+        }
+        let signals: Vec<AdminAlertSignal> = due.iter().map(|e| e.signal.clone()).collect();
+        let outcome = deliver_across_targets(&targets, &signals).await;
+        let failed_set: std::collections::BTreeSet<usize> =
+            outcome.failed_indices.into_iter().collect();
+        let delivered = due.len().saturating_sub(failed_set.len());
+        if let Ok(mut g) = self.ledger.write() {
+            if delivered > 0 {
+                g.dlq_replayed_total = g.dlq_replayed_total.saturating_add(delivered as u64);
+                g.dispatched_total = g.dispatched_total.saturating_add(delivered as u64);
+            }
+            for (idx, mut entry) in due.into_iter().enumerate() {
+                if failed_set.contains(&idx) {
+                    entry.attempts = entry.attempts.saturating_add(1);
+                    if entry.attempts >= MAX_ADMIN_ALERT_DLQ_ATTEMPTS {
+                        g.dlq_dropped_total = g.dlq_dropped_total.saturating_add(1);
+                    } else {
+                        entry.next_retry_at_unix_secs =
+                            now_secs.saturating_add(dlq_backoff_secs(entry.attempts));
+                        enqueue_dlq_entry(&mut g, entry);
+                    }
+                } else {
+                    let key = format!(
+                        "{}:{}",
+                        entry.signal.source.trim(),
+                        entry.signal.dedup_key.trim()
+                    );
+                    let rank = severity_priority_rank(&entry.signal.severity);
+                    g.cooldowns.insert(key, (now_secs, rank));
+                }
+            }
+        }
+        self.persist_dlq_if_configured();
+        delivered
     }
 
     #[must_use]
@@ -146,19 +414,31 @@ impl AdminAlertBridge {
             Some(AdminAlertTarget::Webhook { .. }) => "webhook",
             None => "unconfigured",
         };
-        let (dispatched, dedup, unconf, failed, dropped_budget, tracked) = self.ledger.read().map_or(
-            (0, 0, 0, 0, 0, 0),
-            |g| {
-                (
-                    g.dispatched_total,
-                    g.deduplicated_total,
-                    g.skipped_unconfigured_total,
-                    g.delivery_failures_total,
-                    g.dropped_budget_total,
-                    g.cooldowns.len(),
-                )
-            },
-        );
+        let (
+            dispatched,
+            dedup,
+            unconf,
+            failed,
+            dropped_budget,
+            tracked,
+            dlq_depth,
+            dlq_enqueued,
+            dlq_replayed,
+            dlq_dropped,
+        ) = self.ledger.read().map_or((0, 0, 0, 0, 0, 0, 0, 0, 0, 0), |g| {
+            (
+                g.dispatched_total,
+                g.deduplicated_total,
+                g.skipped_unconfigured_total,
+                g.delivery_failures_total,
+                g.dropped_budget_total,
+                g.cooldowns.len(),
+                g.dlq.len(),
+                g.dlq_enqueued_total,
+                g.dlq_replayed_total,
+                g.dlq_dropped_total,
+            )
+        });
         json!({
             "execution_authority": false,
             "secrets_exposed": false,
@@ -171,7 +451,11 @@ impl AdminAlertBridge {
             "skipped_unconfigured_total": unconf,
             "delivery_failures_total": failed,
             "dropped_budget_total": dropped_budget,
-            "tracked_cooldown_keys": tracked
+            "tracked_cooldown_keys": tracked,
+            "dlq_depth": dlq_depth,
+            "dlq_enqueued_total": dlq_enqueued,
+            "dlq_replayed_total": dlq_replayed,
+            "dlq_dropped_total": dlq_dropped
         })
     }
 
@@ -179,7 +463,9 @@ impl AdminAlertBridge {
         let mut out = AdminAlertDispatchOutcome::default();
         let mut prioritized: Vec<&AdminAlertSignal> = Vec::with_capacity(signals.len());
         for sig in signals {
-            if !is_actionable_severity(&sig.severity) || sig.dedup_key.trim().is_empty() {
+            if (!is_actionable_severity(&sig.severity) && !is_recovery_severity(&sig.severity))
+                || sig.dedup_key.trim().is_empty()
+            {
                 out.skipped_low_severity += 1;
                 continue;
             }
@@ -265,6 +551,7 @@ impl AdminAlertBridge {
         out.queued = eligible.len();
 
         if tokio::runtime::Handle::try_current().is_ok() {
+            let bridge = self.clone();
             let ledger = Arc::clone(&self.ledger);
             let sem = Arc::clone(&self.inflight);
             tokio::spawn(async move {
@@ -286,19 +573,39 @@ impl AdminAlertBridge {
                         }
                     }
                 } else if !outcome.failed_indices.is_empty() {
-                    if let Ok(mut g) = ledger.write() {
-                        g.delivery_failures_total = g
-                            .delivery_failures_total
-                            .saturating_add(1);
-                        // Roll back cooldown entries ONLY for signals that actually failed so
-                        // already-delivered signals are not duplicated while failed ones retry.
-                        for idx in outcome.failed_indices {
-                            if let Some((key, rank)) = eligible_keys.get(idx) {
-                                if g.cooldowns.get(key).copied() == Some((now_secs, *rank)) {
-                                    g.cooldowns.remove(key);
+                    let mut enqueued_any = false;
+                    {
+                        if let Ok(mut g) = ledger.write() {
+                            g.delivery_failures_total = g
+                                .delivery_failures_total
+                                .saturating_add(1);
+                            // Roll back cooldown entries ONLY for signals that actually failed and
+                            // enqueue them into the bounded DLQ so one-shot Critical alerts are never lost.
+                            for idx in outcome.failed_indices {
+                                if let Some((key, rank)) = eligible_keys.get(idx) {
+                                    if g.cooldowns.get(key).copied() == Some((now_secs, *rank)) {
+                                        g.cooldowns.remove(key);
+                                    }
+                                }
+                                if let Some(sig) = eligible.get(idx) {
+                                    enqueue_dlq_entry(
+                                        &mut g,
+                                        DeadLetterAlertEntry {
+                                            signal: sig.clone(),
+                                            failed_at_unix_secs: now_secs,
+                                            next_retry_at_unix_secs: now_secs
+                                                .saturating_add(dlq_backoff_secs(1)),
+                                            attempts: 1,
+                                        },
+                                    );
+                                    enqueued_any = true;
                                 }
                             }
                         }
+                    }
+                    if enqueued_any {
+                        bridge.persist_dlq_if_configured();
+                        bridge.spawn_dlq_replay_worker_if_needed();
                     }
                 }
             });
@@ -330,11 +637,17 @@ pub fn is_actionable_severity(severity: &str) -> bool {
     )
 }
 
+#[must_use]
+pub fn is_recovery_severity(severity: &str) -> bool {
+    severity.trim().eq_ignore_ascii_case("resolved")
+}
+
 fn severity_priority_rank(severity: &str) -> u8 {
     match severity.trim().to_ascii_lowercase().as_str() {
         "critical" => 0,
         "high" => 1,
-        _ => 2,
+        "resolved" => 2,
+        _ => 3,
     }
 }
 
@@ -1463,5 +1776,110 @@ mod tests {
         assert_eq!(primary_hits.load(std::sync::atomic::Ordering::SeqCst), 2);
         assert_eq!(fallback_hits.load(std::sync::atomic::Ordering::SeqCst), 2);
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_delivery_enqueues_persistent_dlq_and_replays_when_target_recovers() -> Result<(), String> {
+        let should_succeed = Arc::new(AtomicBool::new(false));
+        let delivered_keys = Arc::new(Mutex::new(Vec::<String>::new()));
+        let flag_ref = Arc::clone(&should_succeed);
+        let keys_ref = Arc::clone(&delivered_keys);
+
+        let app = Router::new().route(
+            "/internal/integrations/slack/alerts/dispatch",
+            post(move |Json(body): Json<Value>| {
+                let flag_ref = Arc::clone(&flag_ref);
+                let keys_ref = Arc::clone(&keys_ref);
+                async move {
+                    if !flag_ref.load(Ordering::SeqCst) {
+                        return (
+                            fdai_http_runtime::axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                            Json(json!({ "ok": false })),
+                        );
+                    }
+                    if let Some(arr) = body.get("alerts").and_then(Value::as_array) {
+                        if let Ok(mut guard) = keys_ref.lock() {
+                            for item in arr {
+                                if let Some(k) = item.get("dedup_key").and_then(Value::as_str) {
+                                    guard.push(k.to_string());
+                                }
+                            }
+                        }
+                    }
+                    (
+                        fdai_http_runtime::axum::http::StatusCode::OK,
+                        Json(json!({ "ok": true, "delivered": true })),
+                    )
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| e.to_string())?;
+        let addr = listener.local_addr().map_err(|e| e.to_string())?;
+        let srv = tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(listener, app).await;
+        });
+
+        let dlq_file = std::env::temp_dir().join(format!(
+            "fdai_admin_alert_dlq_test_{}_{}.json",
+            std::process::id(),
+            now_unix_secs()
+        ));
+        let _ = std::fs::remove_file(&dlq_file);
+
+        let target = AdminAlertTarget::OperatorService {
+            base_url: format!("http://{addr}"),
+            operator_token: None,
+        };
+        let bridge = AdminAlertBridge::with_target(Some(target.clone())).with_dlq_path(dlq_file.clone());
+
+        let t0 = 1_750_000_000_u64;
+        let out = bridge.dispatch_at(&[sample_signal("k-dlq-01", "critical")], t0);
+        assert_eq!(out.queued, 1);
+
+        for _ in 0..40 {
+            if bridge.status_snapshot()["dlq_depth"].as_u64() == Some(1) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(bridge.status_snapshot()["dlq_depth"].as_u64(), Some(1));
+        assert!(dlq_file.exists(), "DLQ checkpoint must be written atomically on failure");
+
+        // Simulate process restart: a fresh bridge restores the DLQ from disk and replays once recovered.
+        should_succeed.store(true, Ordering::SeqCst);
+        let restarted = AdminAlertBridge::with_target(Some(target)).with_dlq_path(dlq_file.clone());
+        assert_eq!(restarted.status_snapshot()["dlq_depth"].as_u64(), Some(1));
+        let replayed = restarted.drain_dlq_once(t0 + 10).await;
+        assert_eq!(replayed, 1);
+        assert_eq!(restarted.status_snapshot()["dlq_depth"].as_u64(), Some(0));
+        assert_eq!(restarted.status_snapshot()["dlq_replayed_total"].as_u64(), Some(1));
+        assert_eq!(
+            delivered_keys.lock().map(|g| g.clone()).unwrap_or_default(),
+            vec![String::from("k-dlq-01")]
+        );
+
+        srv.abort();
+        let _ = std::fs::remove_file(&dlq_file);
+        Ok(())
+    }
+
+    #[test]
+    fn resolved_recovery_signal_delivers_without_blocking_subsequent_critical() {
+        let bridge = AdminAlertBridge::with_target(Some(AdminAlertTarget::Webhook {
+            webhook_url: String::from("https://hooks.example.com/services/T1/B1/S1"),
+        }));
+        let t0 = 1_760_000_000_u64;
+        let resolved = sample_signal("k-recov-01", "resolved");
+        let r1 = bridge.dispatch_at(&[resolved], t0);
+        assert_eq!(r1.queued, 1);
+        assert_eq!(r1.skipped_low_severity, 0);
+
+        // If the threat recurs as Critical within cooldown, rank 0 < rank 2 bypasses cooldown immediately.
+        let recur = sample_signal("k-recov-01", "critical");
+        let r2 = bridge.dispatch_at(&[recur], t0 + 10);
+        assert_eq!(r2.queued, 1);
+        assert_eq!(r2.deduplicated, 0);
     }
 }

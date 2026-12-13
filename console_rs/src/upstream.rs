@@ -219,6 +219,16 @@ impl UpstreamClient {
             .await
     }
 
+    pub async fn delete_with_headers(
+        &self,
+        path_and_query: &str,
+        auth_header: Option<&str>,
+        extra_headers: &[(&str, &str)],
+    ) -> UpstreamOutcome {
+        self.request_json_with_headers(Method::DELETE, path_and_query, None, auth_header, extra_headers)
+            .await
+    }
+
     async fn request_json(
         &self,
         method: Method,

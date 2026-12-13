@@ -518,6 +518,52 @@ pub(super) fn build_invariant_and_discovery_notifications(
     alerts
 }
 
+/// Detects previously active Critical/High incident keys that disappeared from the latest
+/// non-empty evaluation, prunes them from `state_map`, and emits one-shot `[RESOLVED]` recovery signals.
+pub(super) fn reconcile_resolved_incidents(
+    state_map: &mut BTreeMap<String, ActiveIncidentAlertState>,
+    notifications: &[SecurityAlertNotification],
+    subscription_id: &str,
+) -> Vec<crate::realtime_admin_alert_bridge::AdminAlertSignal> {
+    let still_active: std::collections::BTreeSet<&str> = notifications
+        .iter()
+        .map(|n| n.dedup_key.as_str())
+        .collect();
+    let cleared_keys: Vec<(String, AttackPathSeverity)> = state_map
+        .iter()
+        .filter(|(k, st)| {
+            matches!(
+                st.last_severity,
+                AttackPathSeverity::Critical | AttackPathSeverity::High
+            ) && !still_active.contains(k.as_str())
+        })
+        .map(|(k, st)| (k.clone(), st.last_severity))
+        .collect();
+    let mut recovery_signals = Vec::with_capacity(cleared_keys.len());
+    for (key, prev_sev) in cleared_keys {
+        state_map.remove(&key);
+        let prev_label = match prev_sev {
+            AttackPathSeverity::Critical => "CRITICAL",
+            AttackPathSeverity::High => "HIGH",
+            AttackPathSeverity::Medium => "MEDIUM",
+            AttackPathSeverity::Low => "LOW",
+        };
+        recovery_signals.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
+            dedup_key: format!("{subscription_id}:{key}:resolved"),
+            source: String::from("subscription_shield"),
+            severity: String::from("resolved"),
+            scope: String::from(subscription_id),
+            title: format!("[FDAI RESOLVED] Previously {prev_label} threat cleared — {key}"),
+            body: format!(
+                "Subscription `{subscription_id}` evaluation no longer detects active finding `{key}` (previous severity: {prev_label})."
+            ),
+            recommended_action: String::from("verify_recovery_and_archive"),
+            requires_hil_approval: false,
+        });
+    }
+    recovery_signals
+}
+
 /// Updates `active_incident_states` in the gateway ledger after alert evaluation so rapid 5s
 /// polling tracks delivered timestamps, severity/blast escalation, known actors, and coalescing.
 pub(super) fn record_active_incident_states(
