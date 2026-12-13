@@ -72,6 +72,69 @@ pub(super) fn parse_arg_delta_change_rows(
     out
 }
 
+fn is_security_critical_arm_resource(neutral_resource_id: &str) -> bool {
+    let low = neutral_resource_id.to_ascii_lowercase();
+    [
+        "roleassignments",
+        "roledefinitions",
+        "networksecuritygroups",
+        "azurefirewalls",
+        "firewallpolicies",
+        "keyvault",
+        "dbforpostgresql",
+        "sql/servers",
+        "storageaccounts",
+        "applicationgateways",
+        "frontdoor",
+        "managedclusters",
+    ]
+    .iter()
+    .any(|needle| low.contains(needle))
+}
+
+/// Converts high-risk ARM `resourcechanges` deltas (deletions and security-critical resource
+/// create/update mutations across 50+ subscriptions) into immediate real-time admin alert signals.
+#[must_use]
+pub(super) fn build_admin_alerts_from_arg_deltas(
+    changes: &[ParsedArmDeltaChange],
+) -> Vec<crate::realtime_admin_alert_bridge::AdminAlertSignal> {
+    let mut alerts = Vec::new();
+    for ch in changes {
+        let is_delete = ch.change_type.eq_ignore_ascii_case("delete");
+        let is_sec_critical = is_security_critical_arm_resource(&ch.neutral_resource_id);
+        if !is_delete && !is_sec_critical {
+            continue;
+        }
+        let severity = if is_delete || ch.neutral_resource_id.to_ascii_lowercase().contains("roleassignments") {
+            "critical"
+        } else {
+            "high"
+        };
+        alerts.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
+            dedup_key: format!("arm-delta:{}:{}", ch.change_type, ch.neutral_resource_id),
+            source: String::from("azure_inventory_observer"),
+            severity: String::from(severity),
+            scope: ch.scope_prefix.clone(),
+            title: format!(
+                "Real-time ARM {} detected on {}",
+                ch.change_type.to_ascii_uppercase(),
+                ch.neutral_resource_id.rsplit('/').next().unwrap_or("resource")
+            ),
+            body: format!(
+                "ARM resourcechange ({}) observed at {} for {}",
+                ch.change_type, ch.change_time_iso, ch.neutral_resource_id
+            ),
+            recommended_action: if is_delete {
+                String::from("verify_deletion_change_ticket_and_restore_if_unplanned")
+            } else {
+                String::from("inspect_security_posture_delta_and_reconcile_policy")
+            },
+            requires_hil_approval: true,
+        });
+    }
+    alerts
+}
+
 pub(super) async fn persist_arg_delta_changes(
     pg_cfg: &PgConnectionConfig,
     rows: &[Value],
@@ -81,6 +144,10 @@ pub(super) async fn persist_arg_delta_changes(
     let parsed = parse_arg_delta_change_rows(rows, now_iso);
     if parsed.is_empty() {
         return Vec::new();
+    }
+    let delta_alerts = build_admin_alerts_from_arg_deltas(&parsed);
+    if !delta_alerts.is_empty() {
+        let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&delta_alerts);
     }
     let mut changed_ids = Vec::with_capacity(parsed.len());
     if let Ok(mut client) = PgWireClient::connect(pg_cfg).await {
@@ -161,5 +228,34 @@ mod tests {
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].change_type, "update");
         assert_eq!(parsed[0].change_time_iso, "2026-12-09T01:02:03Z");
+    }
+
+    #[test]
+    fn arm_delta_alert_builder_flags_deletions_and_security_critical_mutations_only() {
+        let changes = vec![
+            ParsedArmDeltaChange {
+                neutral_resource_id: String::from("sub-01/rg-prod/microsoft.compute/virtualmachines/vm-1"),
+                scope_prefix: String::from("sub-01"),
+                change_type: String::from("update"),
+                change_time_iso: String::from("2026-12-13T01:00:00Z"),
+            },
+            ParsedArmDeltaChange {
+                neutral_resource_id: String::from("sub-01/rg-prod/microsoft.compute/virtualmachines/vm-2"),
+                scope_prefix: String::from("sub-01"),
+                change_type: String::from("delete"),
+                change_time_iso: String::from("2026-12-13T01:01:00Z"),
+            },
+            ParsedArmDeltaChange {
+                neutral_resource_id: String::from("sub-02/rg-sec/microsoft.network/networksecuritygroups/nsg-edge"),
+                scope_prefix: String::from("sub-02"),
+                change_type: String::from("update"),
+                change_time_iso: String::from("2026-12-13T01:02:00Z"),
+            },
+        ];
+        let alerts = build_admin_alerts_from_arg_deltas(&changes);
+        assert_eq!(alerts.len(), 2);
+        assert_eq!(alerts[0].severity, "critical");
+        assert_eq!(alerts[1].severity, "high");
+        assert!(alerts.iter().all(|a| a.requires_hil_approval));
     }
 }

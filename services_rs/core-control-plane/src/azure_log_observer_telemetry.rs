@@ -58,35 +58,158 @@ pub fn build_activity_log_rg_batches(rgs: Option<&[String]>) -> Vec<Option<Vec<S
     }
 }
 
-/// Parse all configured Azure subscription IDs from environment (deduplicated, bounded to 32).
+/// Maximum Azure subscriptions observed concurrently by the log/activity observer (supports 50+ fleet scale).
+pub const MAX_OBSERVED_SUBSCRIPTIONS: usize = 256;
+/// Maximum Activity Log events persisted per cycle across multi-subscription fleets.
+pub const MAX_ACTIVITY_EVENTS_PERSISTED_PER_CYCLE: usize = 100;
+
+/// Parse deduplicated Azure subscription IDs from raw env values (bounded to `MAX_OBSERVED_SUBSCRIPTIONS`).
 #[must_use]
-pub fn parse_all_configured_subscriptions() -> Vec<String> {
+pub fn parse_subscriptions_from_sources(raw_values: &[&str]) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
-    for key in [
-        "FDAI_AZURE_SUBSCRIPTION_IDS",
-        "FDAI_AZURE_SUBSCRIPTION_ID",
-        "AZURE_SUBSCRIPTION_ID",
-        "FDAI_AZURE_READER_SUBSCRIPTION_ID",
-    ] {
-        if let Ok(raw) = std::env::var(key) {
-            for tok in raw.split([',', ';', ' ']).map(str::trim) {
-                if !tok.is_empty()
-                    && tok.len() <= 128
-                    && tok
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-                    && seen.insert(tok.to_ascii_lowercase())
-                {
-                    out.push(tok.to_string());
-                    if out.len() >= 32 {
-                        return out;
-                    }
+    for raw in raw_values {
+        for tok in raw.split([',', ';', ' ']).map(str::trim) {
+            if !tok.is_empty()
+                && tok.len() <= 128
+                && tok
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+                && seen.insert(tok.to_ascii_lowercase())
+            {
+                out.push(tok.to_string());
+                if out.len() >= MAX_OBSERVED_SUBSCRIPTIONS {
+                    return out;
                 }
             }
         }
     }
     out
+}
+
+/// Parse all configured Azure subscription IDs from environment (deduplicated, bounded to 256 for 50+ fleets).
+#[must_use]
+pub fn parse_all_configured_subscriptions() -> Vec<String> {
+    let owned: Vec<String> = [
+        "FDAI_AZURE_SUBSCRIPTION_IDS",
+        "FDAI_AZURE_SUBSCRIPTION_ID",
+        "AZURE_SUBSCRIPTION_ID",
+        "FDAI_AZURE_READER_SUBSCRIPTION_ID",
+    ]
+    .iter()
+    .filter_map(|k| std::env::var(k).ok())
+    .collect();
+    let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
+    parse_subscriptions_from_sources(&refs)
+}
+
+#[derive(Debug, Clone)]
+pub struct ActivityAlertCandidate<'a> {
+    pub event_id: &'a str,
+    pub operation: &'a str,
+    pub operation_status: &'a str,
+    pub resource_id: &'a str,
+    pub resource_type: &'a str,
+    pub scope_ref: &'a str,
+    pub level: &'a str,
+}
+
+/// Converts high-risk Azure Activity Log events (threat-signature hits, Resource Health outages,
+/// and privileged RBAC/NSG/KeyVault/DB/Storage deletions or Critical/Error control-plane events)
+/// into real-time `AdminAlertSignal` entries (`execution_authority = false`).
+#[must_use]
+pub fn build_admin_alerts_from_activity_candidates(
+    events: &[ActivityAlertCandidate<'_>],
+) -> Vec<crate::realtime_admin_alert_bridge::AdminAlertSignal> {
+    let mut signals = Vec::new();
+    for ev in events.iter().take(MAX_ACTIVITY_EVENTS_PERSISTED_PER_CYCLE) {
+        let threat_hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+            fdai_domain_core::subscription_security_shield::ThreatSurface::Any,
+            &format!(
+                "{} {} {} {}",
+                ev.operation, ev.resource_type, ev.operation_status, ev.level
+            ),
+        );
+        if let Some(top_hit) = threat_hits.first() {
+            let sev = top_hit.rule.severity.as_str();
+            if crate::realtime_admin_alert_bridge::is_actionable_severity(sev) {
+                signals.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
+                    dedup_key: format!("activity-threat:{}:{}", ev.scope_ref, top_hit.rule.id),
+                    source: String::from("azure_log_observer"),
+                    severity: sev.to_string(),
+                    scope: ev.scope_ref.to_string(),
+                    title: format!("Activity Log threat detected: {}", top_hit.rule.title),
+                    body: format!(
+                        "Rule {} ({}) matched operation {} on {} (status={}, level={})",
+                        top_hit.rule.id,
+                        top_hit.rule.standard_ref,
+                        ev.operation,
+                        ev.resource_id,
+                        ev.operation_status,
+                        ev.level
+                    ),
+                    recommended_action: String::from("inspect_activity_event_and_verify_actor"),
+                    requires_hil_approval: true,
+                });
+                continue;
+            }
+        }
+        let op_low = ev.operation.to_ascii_lowercase();
+        let lvl_low = ev.level.to_ascii_lowercase();
+        let is_health_outage = op_low.contains("resourcehealth")
+            || op_low.contains("availabilitystatuses")
+            || op_low.contains("servicehealth");
+        let is_security_control_mutation = op_low.contains("roleassignments/write")
+            || op_low.contains("roleassignments/delete")
+            || op_low.contains("networksecuritygroups/write")
+            || op_low.contains("networksecuritygroups/delete")
+            || op_low.contains("azurefirewalls/write")
+            || op_low.contains("azurefirewalls/delete")
+            || op_low.contains("keyvault/vaults/write")
+            || op_low.contains("keyvault/vaults/delete")
+            || op_low.contains("dbforpostgresql/flexibleservers/write")
+            || op_low.contains("dbforpostgresql/flexibleservers/delete")
+            || op_low.contains("sql/servers/firewallrules/write")
+            || op_low.contains("storageaccounts/write");
+        let is_critical_or_error = matches!(lvl_low.as_str(), "critical" | "error");
+        let is_delete_op = op_low.ends_with("/delete") || op_low.contains("/delete/");
+
+        if is_health_outage && is_critical_or_error {
+            signals.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
+                dedup_key: format!("activity-outage:{}:{}", ev.scope_ref, ev.resource_id),
+                source: String::from("azure_log_observer"),
+                severity: String::from("critical"),
+                scope: ev.scope_ref.to_string(),
+                title: format!("Azure Resource Health outage signal: {}", ev.operation),
+                body: format!(
+                    "Resource {} reported {} ({}) in scope {}",
+                    ev.resource_id, ev.level, ev.operation_status, ev.scope_ref
+                ),
+                recommended_action: String::from("triage_resource_health_and_prepare_failover"),
+                requires_hil_approval: true,
+            });
+        } else if is_security_control_mutation || (is_delete_op && is_critical_or_error) {
+            let severity = if is_delete_op || op_low.contains("roleassignments") {
+                "critical"
+            } else {
+                "high"
+            };
+            signals.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
+                dedup_key: format!("activity-control:{}:{}:{}", ev.scope_ref, op_low, ev.resource_id),
+                source: String::from("azure_log_observer"),
+                severity: String::from(severity),
+                scope: ev.scope_ref.to_string(),
+                title: format!("High-risk Azure control-plane change: {}", ev.operation),
+                body: format!(
+                    "Operation {} ({}, level={}) targeted {} (event={})",
+                    ev.operation, ev.operation_status, ev.level, ev.resource_id, ev.event_id
+                ),
+                recommended_action: String::from("verify_change_authorization_and_rollback_if_unapproved"),
+                requires_hil_approval: true,
+            });
+        }
+    }
+    signals
 }
 
 /// Resource-scoped Log Analytics KQL preserving `_ResourceId` error counts so causal/ontology
@@ -326,5 +449,55 @@ mod tests {
         let bad = fdai_http_runtime::serde_json::json!({"nextLink": "http://169.254.169.254/metadata/instance"});
         assert!(extract_safe_arm_next_link(&ok, "https://management.azure.com").is_some());
         assert!(extract_safe_arm_next_link(&bad, "https://management.azure.com").is_none());
+    }
+
+    #[test]
+    fn parse_subscriptions_supports_60_plus_subscriptions_without_32_cap() {
+        let joined: String = (1..=65)
+            .map(|i| format!("sub-fleet-{i:03}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let parsed = parse_subscriptions_from_sources(&[&joined, "sub-fleet-001; sub-fleet-066"]);
+        assert_eq!(parsed.len(), 66);
+        assert_eq!(parsed[0], "sub-fleet-001");
+        assert_eq!(parsed[65], "sub-fleet-066");
+    }
+
+    #[test]
+    fn activity_alert_builder_emits_critical_and_high_signals_for_outages_and_rbac_changes() {
+        let candidates = vec![
+            ActivityAlertCandidate {
+                event_id: "ev-1",
+                operation: "Microsoft.Authorization/roleAssignments/write",
+                operation_status: "Succeeded",
+                resource_id: "/subscriptions/sub-01/providers/Microsoft.Authorization/roleAssignments/ra-1",
+                resource_type: "authorization.role-assignment",
+                scope_ref: "sub-01",
+                level: "Informational",
+            },
+            ActivityAlertCandidate {
+                event_id: "ev-2",
+                operation: "Microsoft.ResourceHealth/AvailabilityStatuses/write",
+                operation_status: "Unavailable",
+                resource_id: "/subscriptions/sub-02/resourceGroups/rg/providers/Microsoft.Web/sites/app-1",
+                resource_type: "app-service",
+                scope_ref: "sub-02",
+                level: "Critical",
+            },
+            ActivityAlertCandidate {
+                event_id: "ev-3",
+                operation: "Microsoft.Insights/metrics/read",
+                operation_status: "Succeeded",
+                resource_id: "/subscriptions/sub-03/resourceGroups/rg/providers/Microsoft.Web/sites/app-2",
+                resource_type: "app-service",
+                scope_ref: "sub-03",
+                level: "Informational",
+            },
+        ];
+        let alerts = build_admin_alerts_from_activity_candidates(&candidates);
+        assert_eq!(alerts.len(), 2);
+        assert_eq!(alerts[0].severity, "critical");
+        assert_eq!(alerts[1].severity, "critical");
+        assert!(alerts.iter().all(|a| a.requires_hil_approval));
     }
 }

@@ -145,7 +145,7 @@ pub(super) async fn api_governance_exemptions_create(
     headers: HeaderMap,
     Json(req): Json<gov_repo::GovernanceExemptionCreateReq>,
 ) -> Response {
-    let actor = match require_governance_mutation_auth(&headers) {
+    let actor = match require_governance_mutation_auth(&headers, state.db.is_configured()).await {
         Ok(a) => a,
         Err((status, err_val)) => {
             return json_no_store_status(
@@ -218,7 +218,7 @@ pub(super) async fn api_governance_exemptions_revoke(
     headers: HeaderMap,
     AxumPath(exemption_id): AxumPath<String>,
 ) -> Response {
-    let actor = match require_governance_mutation_auth(&headers) {
+    let actor = match require_governance_mutation_auth(&headers, state.db.is_configured()).await {
         Ok(a) => a,
         Err((status, err_val)) => {
             return json_no_store_status(
@@ -286,7 +286,7 @@ pub(super) async fn api_governance_rule_candidates_register(
     headers: HeaderMap,
     Json(req): Json<gov_repo::CandidateRuleCreateReq>,
 ) -> Response {
-    let actor = match require_governance_mutation_auth(&headers) {
+    let actor = match require_governance_mutation_auth(&headers, state.db.is_configured()).await {
         Ok(a) => a,
         Err((status, err_val)) => {
             return json_no_store_status(
@@ -329,7 +329,7 @@ pub(super) async fn api_governance_rule_candidates_promote(
     AxumPath(candidate_id): AxumPath<String>,
     Json(req): Json<gov_repo::CandidateRulePromoteReq>,
 ) -> Response {
-    let actor = match require_governance_mutation_auth(&headers) {
+    let actor = match require_governance_mutation_auth(&headers, state.db.is_configured()).await {
         Ok(a) => a,
         Err((status, err_val)) => {
             return json_no_store_status(
@@ -687,7 +687,7 @@ pub(super) async fn api_governance_rules_enforce_mandatory(
             json!({ "domain": "governance", "error": governance_error_payload("cross_origin_forbidden", msg) }),
         );
     }
-    let actor = match require_governance_mutation_auth(&headers) {
+    let actor = match require_governance_mutation_auth(&headers, state.db.is_configured()).await {
         Ok(a) => a,
         Err((status, err_val)) => {
             return json_no_store_status(
@@ -1408,7 +1408,7 @@ pub(super) async fn api_governance_workflows_validate(
     Json(body): Json<Value>,
 ) -> Response {
     let ep = "/api/v4/governance/workflows/validate";
-    let _actor = match check_doc_mutation_guards(&headers, ep) {
+    let _actor = match check_doc_mutation_guards(&headers, ep, false).await {
         Ok(a) => a,
         Err(resp) => return resp,
     };
@@ -1433,7 +1433,7 @@ pub(super) async fn api_governance_workflows_draft_save(
     Json(body): Json<Value>,
 ) -> Response {
     let ep = "/api/v4/governance/workflows/drafts";
-    let actor = match check_doc_mutation_guards(&headers, ep) {
+    let actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         Ok(a) => a,
         Err(resp) => return resp,
     };
@@ -1469,7 +1469,7 @@ pub(super) async fn api_governance_workflows_draft_delete(
     AxumPath(draft_id): AxumPath<String>,
 ) -> Response {
     let ep = "/api/v4/governance/workflows/drafts/{draft_id}";
-    let actor = match check_doc_mutation_guards(&headers, ep) {
+    let actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         Ok(a) => a,
         Err(resp) => return resp,
     };

@@ -721,7 +721,7 @@ pub(super) async fn handle_observer_status(
             serde_json::to_value(&hot_health).unwrap_or_else(|_| json!({})),
         );
     }
-    (StatusCode::OK, Json(payload))
+    fdai_http_runtime::json_no_store(StatusCode::OK, payload)
 }
 
 pub(super) async fn handle_observer_sync(

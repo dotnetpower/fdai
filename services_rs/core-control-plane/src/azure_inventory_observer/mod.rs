@@ -20,7 +20,7 @@ use fdai_http_runtime::axum::{
         IntoResponse,
     },
     routing::{get, post},
-    Json, Router,
+    Router,
 };
 use futures_util::stream;
 use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};

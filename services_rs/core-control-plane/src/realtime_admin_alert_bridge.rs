@@ -63,6 +63,9 @@ pub enum AdminAlertTarget {
         bot_token: String,
         channel_id: String,
     },
+    Webhook {
+        webhook_url: String,
+    },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -120,6 +123,7 @@ impl AdminAlertBridge {
         let target_kind = match &target {
             Some(AdminAlertTarget::OperatorService { .. }) => "operator_service",
             Some(AdminAlertTarget::SlackBot { .. }) => "slack_bot",
+            Some(AdminAlertTarget::Webhook { .. }) => "webhook",
             None => "unconfigured",
         };
         let (dispatched, dedup, unconf, failed, tracked) = self.ledger.read().map_or(
@@ -280,6 +284,103 @@ pub fn is_allowed_outbound_endpoint(url: &str) -> bool {
     false
 }
 
+fn is_non_public_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    let [a, b, _, _] = ip.octets();
+    ip.is_private()
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_broadcast()
+        || ip.is_documentation()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || (a == 100 && (64..=127).contains(&b))
+        || a == 0
+}
+
+fn is_non_public_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => is_non_public_ipv4(v4),
+        std::net::IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_non_public_ipv4(mapped);
+            }
+            let seg0 = v6.segments()[0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (seg0 & 0xfe00) == 0xfc00
+                || (seg0 & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+/// Strict SSRF guard for external HTTPS incoming webhooks (`FDAI_SLACK_WEBHOOK_URL` / `FDAI_ALERT_WEBHOOK_URL`).
+/// Requires `https://`, forbids userinfo (`@`), and blocks loopback, private, link-local,
+/// cloud metadata (`169.254.169.254`), IPv4-mapped IPv6, and internal hostnames.
+#[must_use]
+pub fn is_allowed_webhook_endpoint(url: &str) -> bool {
+    let trimmed = url.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 2048
+        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let (host, port_opt) = if let Some(after_open) = authority.strip_prefix('[') {
+        let Some((v6, rem)) = after_open.split_once(']') else {
+            return false;
+        };
+        if rem.is_empty() {
+            (v6, None)
+        } else if let Some(p) = rem.strip_prefix(':') {
+            (v6, Some(p))
+        } else {
+            return false;
+        }
+    } else if let Some((h, p)) = authority.rsplit_once(':') {
+        (h, Some(p))
+    } else {
+        (authority, None)
+    };
+    if let Some(port) = port_opt {
+        if port.is_empty()
+            || !port.chars().all(|c| c.is_ascii_digit())
+            || !port.parse::<u16>().is_ok_and(|n| n > 0)
+        {
+            return false;
+        }
+    }
+    let host_clean = host.trim_end_matches('.');
+    if host_clean.is_empty()
+        || host_clean == "localhost"
+        || host_clean.ends_with(".localhost")
+        || host_clean.ends_with(".local")
+        || host_clean.ends_with(".internal")
+    {
+        return false;
+    }
+    if let Ok(ip) = host_clean.parse::<std::net::IpAddr>() {
+        return !is_non_public_ip(ip);
+    }
+    let valid_public_tld = host_clean
+        .rsplit('.')
+        .next()
+        .is_some_and(|tld| tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic()));
+    valid_public_tld
+        && host_clean.contains('.')
+        && host_clean
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.'))
+}
+
 fn target_is_safe(target: &AdminAlertTarget) -> bool {
     match target {
         AdminAlertTarget::OperatorService { base_url, .. } => is_allowed_outbound_endpoint(base_url),
@@ -287,6 +388,7 @@ fn target_is_safe(target: &AdminAlertTarget) -> bool {
             bot_token,
             channel_id,
         } => !bot_token.trim().is_empty() && !channel_id.trim().is_empty(),
+        AdminAlertTarget::Webhook { webhook_url } => is_allowed_webhook_endpoint(webhook_url),
     }
 }
 
@@ -317,6 +419,14 @@ fn resolve_target_from_env() -> Option<AdminAlertTarget> {
             bot_token,
             channel_id,
         });
+    }
+    for key in ["FDAI_SLACK_WEBHOOK_URL", "FDAI_ALERT_WEBHOOK_URL"] {
+        if let Ok(raw_wh) = std::env::var(key) {
+            let clean = raw_wh.trim().to_string();
+            if is_allowed_webhook_endpoint(&clean) {
+                return Some(AdminAlertTarget::Webhook { webhook_url: clean });
+            }
+        }
     }
     None
 }
@@ -416,6 +526,52 @@ async fn deliver_batch(target: &AdminAlertTarget, signals: &[AdminAlertSignal]) 
                 let _ = Limited::new(resp.into_body(), MAX_ALERT_RESPONSE_BYTES).collect().await;
                 if !status.is_success() {
                     return Err(format!("slack_delivery_http_{}", status.as_u16()));
+                }
+            }
+            Ok(())
+        }
+        AdminAlertTarget::Webhook { webhook_url } => {
+            for s in signals {
+                let sev = s.severity.trim().to_ascii_uppercase();
+                let text = format!(
+                    "[FDAI {sev}] ({}) {} — {}\n{}\nRecommended action: {} | HIL approval required: {}",
+                    s.source,
+                    s.scope,
+                    s.title,
+                    s.body,
+                    if s.recommended_action.trim().is_empty() {
+                        "inspect_and_contain"
+                    } else {
+                        s.recommended_action.trim()
+                    },
+                    s.requires_hil_approval
+                );
+                let payload = json!({
+                    "text": text,
+                    "severity": s.severity,
+                    "source": s.source,
+                    "scope": s.scope,
+                    "dedup_key": s.dedup_key,
+                    "requires_hil_approval": s.requires_hil_approval
+                })
+                .to_string();
+                let req = Request::builder()
+                    .method(Method::POST)
+                    .uri(webhook_url.as_str())
+                    .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
+                    .body(Full::new(Bytes::from(payload)))
+                    .map_err(|_| String::from("webhook_request_build_failed"))?;
+                let resp = tokio::time::timeout(
+                    Duration::from_secs(ALERT_HTTP_TIMEOUT_SECS),
+                    client.request(req),
+                )
+                .await
+                .map_err(|_| String::from("webhook_delivery_timeout"))?
+                .map_err(|_| String::from("webhook_delivery_network_error"))?;
+                let status = resp.status();
+                let _ = Limited::new(resp.into_body(), MAX_ALERT_RESPONSE_BYTES).collect().await;
+                if !status.is_success() {
+                    return Err(format!("webhook_delivery_http_{}", status.as_u16()));
                 }
             }
             Ok(())
@@ -530,5 +686,53 @@ mod tests {
         assert_eq!(captured[0].0.as_deref(), Some("test-internal-tok"));
         assert_eq!(captured[0].1["alerts"][0]["dedup_key"], json!("k-live"));
         assert_eq!(captured[0].1["alerts"][0]["severity"], json!("critical"));
+    }
+
+    #[test]
+    fn webhook_endpoint_ssrf_guard_allows_public_https_and_blocks_private_metadata_targets() {
+        assert!(is_allowed_webhook_endpoint(
+            "https://hooks.slack.com/services/T00/B00/XXXX"
+        ));
+        assert!(is_allowed_webhook_endpoint(
+            "https://alerts.example.com:8443/webhook"
+        ));
+        assert!(!is_allowed_webhook_endpoint(
+            "http://hooks.slack.com/services/T00/B00/XXXX"
+        ));
+        assert!(!is_allowed_webhook_endpoint(
+            "https://user:pass@hooks.slack.com/services/T00/B00/XXXX"
+        ));
+        assert!(!is_allowed_webhook_endpoint(
+            "https://169.254.169.254/latest/meta-data/"
+        ));
+        assert!(!is_allowed_webhook_endpoint("https://127.0.0.1/hook"));
+        assert!(!is_allowed_webhook_endpoint("https://10.0.0.5/hook"));
+        assert!(!is_allowed_webhook_endpoint("https://172.16.0.1/hook"));
+        assert!(!is_allowed_webhook_endpoint("https://192.168.1.10/hook"));
+        assert!(!is_allowed_webhook_endpoint("https://100.64.0.1/hook"));
+        assert!(!is_allowed_webhook_endpoint("https://[::1]/hook"));
+        assert!(!is_allowed_webhook_endpoint("https://[fe80::1]/hook"));
+        assert!(!is_allowed_webhook_endpoint("https://[fd00::1]/hook"));
+        assert!(!is_allowed_webhook_endpoint(
+            "https://[::ffff:169.254.169.254]/latest/meta-data/"
+        ));
+        assert!(!is_allowed_webhook_endpoint("https://localhost/hook"));
+        assert!(!is_allowed_webhook_endpoint("https://operator.internal/hook"));
+        assert!(!is_allowed_webhook_endpoint("https://hooks.slack.com:0/hook"));
+        assert!(!is_allowed_webhook_endpoint("https://0177.0.0.1/hook"));
+        assert!(!is_allowed_webhook_endpoint("https://127.1/hook"));
+        assert!(!is_allowed_webhook_endpoint("https://0x7f.0.0.1/hook"));
+        assert!(!is_allowed_webhook_endpoint("https://[fe80::1%25eth0]/hook"));
+
+        let safe_wh = AdminAlertBridge::with_target(Some(AdminAlertTarget::Webhook {
+            webhook_url: String::from("https://hooks.slack.com/services/T00/B00/SAFE"),
+        }));
+        assert_eq!(safe_wh.status_snapshot()["target_kind"], json!("webhook"));
+        assert_eq!(safe_wh.status_snapshot()["secrets_exposed"], json!(false));
+
+        let unsafe_wh = AdminAlertBridge::with_target(Some(AdminAlertTarget::Webhook {
+            webhook_url: String::from("https://169.254.169.254/latest/meta-data/"),
+        }));
+        assert_eq!(unsafe_wh.status_snapshot()["target_kind"], json!("unconfigured"));
     }
 }

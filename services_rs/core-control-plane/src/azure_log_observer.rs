@@ -19,7 +19,7 @@ use fdai_http_runtime::axum::{
     http::StatusCode,
     response::IntoResponse,
     routing::{get, post},
-    Json, Router,
+    Router,
 };
 use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
 use fdai_http_runtime::hyper::{body::Bytes, header, Method, Request};
@@ -55,6 +55,7 @@ pub struct LogObserverConfig {
     pub database_url: Option<String>,
     pub workspace_id: Option<String>,
     pub subscription_id: Option<String>,
+    pub subscription_ids: Vec<String>,
     pub interval_secs: u64,
 }
 
@@ -80,21 +81,9 @@ impl LogObserverConfig {
             .map(|s| s.trim().to_string())
             .filter(|s| is_valid_azure_guid_or_slug(s));
 
-        let subscription_id = [
-            "FDAI_AZURE_SUBSCRIPTION_IDS",
-            "FDAI_AZURE_SUBSCRIPTION_ID",
-            "AZURE_SUBSCRIPTION_ID",
-            "FDAI_AZURE_READER_SUBSCRIPTION_ID",
-        ]
-        .iter()
-        .find_map(|k| {
-            std::env::var(k).ok().and_then(|raw| {
-                raw.split([',', ';', ' '])
-                    .map(str::trim)
-                    .find(|s| is_valid_azure_guid_or_slug(s))
-                    .map(ToOwned::to_owned)
-            })
-        });
+        let subscription_ids =
+            crate::azure_log_observer_telemetry::parse_all_configured_subscriptions();
+        let subscription_id = subscription_ids.first().cloned();
 
         let interval_secs = std::env::var("FDAI_LOG_OBSERVER_INTERVAL_SECS")
             .ok()
@@ -107,6 +96,7 @@ impl LogObserverConfig {
             database_url,
             workspace_id,
             subscription_id,
+            subscription_ids,
             interval_secs,
         }
     }
@@ -305,6 +295,28 @@ impl AzureLogObserverState {
             self.probe_activity_log(),
             self.probe_azure_metrics(dsn),
         );
+
+        if let Some(ref ao) = activity_outcome {
+            if !ao.events.is_empty() {
+                let candidates: Vec<crate::azure_log_observer_telemetry::ActivityAlertCandidate<'_>> =
+                    ao.events
+                        .iter()
+                        .map(|ev| crate::azure_log_observer_telemetry::ActivityAlertCandidate {
+                            event_id: ev.event_id.as_str(),
+                            operation: ev.operation.as_str(),
+                            operation_status: ev.operation_status.as_str(),
+                            resource_id: ev.resource_id.as_str(),
+                            resource_type: ev.resource_type.as_str(),
+                            scope_ref: ev.scope_ref.as_str(),
+                            level: ev.level.as_str(),
+                        })
+                        .collect();
+                let alerts = crate::azure_log_observer_telemetry::build_admin_alerts_from_activity_candidates(&candidates);
+                if !alerts.is_empty() {
+                    let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&alerts);
+                }
+            }
+        }
 
         if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
             if let Ok(mut client) = PgWireClient::connect(&pg_cfg).await {
@@ -509,13 +521,18 @@ impl AzureLogObserverState {
     }
 
     async fn probe_activity_log(&self) -> Option<ActivityLogOutcome> {
-        let sub_id = self.config.subscription_id.as_deref()?;
+        let sub_ids: Vec<String> = if !self.config.subscription_ids.is_empty() {
+            self.config.subscription_ids.clone()
+        } else {
+            vec![self.config.subscription_id.clone()?]
+        };
+        let primary_sub = sub_ids[0].clone();
         let started = Instant::now();
         let token = match Self::acquire_cached_token(&self.arm_token_cache, ARM_SCOPE, false).await {
             Ok(t) => t,
             Err(err) => {
                 return Some(ActivityLogOutcome {
-                    subscription_id: sub_id.to_string(),
+                    subscription_id: primary_sub,
                     status: String::from("degraded"),
                     coverage: String::from("unreachable"),
                     freshness: String::from("unavailable"),
@@ -527,73 +544,90 @@ impl AzureLogObserverState {
         };
 
         let since_iso = format_utc_rfc3339_offset_secs(-1800);
-        let rg_scopes = match parse_authorized_rg_scopes_for_subscription(sub_id) {
-            Ok(scopes) => scopes,
-            Err(err) => {
-                return Some(ActivityLogOutcome {
-                    subscription_id: sub_id.to_string(),
-                    status: String::from("degraded"),
-                    coverage: String::from("restricted"),
-                    freshness: String::from("unavailable"),
-                    duration_ms: started.elapsed().as_millis() as u64,
-                    events: Vec::new(),
-                    error: Some(err),
-                });
-            }
-        };
-        let rg_batches = crate::azure_log_observer_telemetry::build_activity_log_rg_batches(
-            rg_scopes.as_deref(),
-        );
+        let sem = Arc::new(tokio::sync::Semaphore::new(8));
+        let mut join_set = tokio::task::JoinSet::new();
+        for sub_id in sub_ids {
+            let permit_sem = Arc::clone(&sem);
+            let tok_cache = Arc::clone(&self.arm_token_cache);
+            let since = since_iso.clone();
+            let mut active_tok = token.clone();
+            join_set.spawn(async move {
+                let Ok(_permit) = permit_sem.acquire_owned().await else {
+                    return (Vec::new(), false, Some(String::from("activity_semaphore_closed")));
+                };
+                let rg_scopes = match parse_authorized_rg_scopes_for_subscription(&sub_id) {
+                    Ok(scopes) => scopes,
+                    Err(err) => return (Vec::new(), false, Some(err)),
+                };
+                let rg_batches = crate::azure_log_observer_telemetry::build_activity_log_rg_batches(
+                    rg_scopes.as_deref(),
+                );
+                let mut sub_events: Vec<ActivityLogEventItem> = Vec::new();
+                let mut sub_ok = false;
+                let mut sub_err: Option<String> = None;
+                for batch in rg_batches {
+                    let filter = match batch {
+                        Some(rgs) if rgs.len() == 1 => format!("eventTimestamp ge '{since}' and resourceGroupName eq '{}'", rgs[0]),
+                        Some(rgs) => {
+                            let clauses: Vec<String> = rgs.iter().map(|rg| format!("resourceGroupName eq '{rg}'")).collect();
+                            format!("eventTimestamp ge '{since}' and ({})", clauses.join(" or "))
+                        }
+                        None => format!("eventTimestamp ge '{since}'"),
+                    };
+                    let mut next_url = Some(format!(
+                        "{ARM_BASE_URL}/subscriptions/{sub_id}/providers/Microsoft.Insights/eventtypes/management/values?api-version=2015-04-01&$filter={}&$top=50",
+                        encode_odata_query_value(&filter)
+                    ));
+                    let mut page = 0usize;
+                    while let Some(url) = next_url.take() {
+                        if page >= crate::azure_log_observer_telemetry::MAX_ACTIVITY_LOG_PAGES {
+                            break;
+                        }
+                        page += 1;
+                        let mut resp = http_json_request(Method::GET, &url, &active_tok, None).await;
+                        if let Err(ref err) = resp {
+                            if is_auth_token_error(err) {
+                                if let Ok(refreshed) = Self::acquire_cached_token(&tok_cache, ARM_SCOPE, true).await {
+                                    active_tok = refreshed;
+                                    resp = http_json_request(Method::GET, &url, &active_tok, None).await;
+                                }
+                            }
+                        }
+                        match resp {
+                            Ok(val) => {
+                                sub_ok = true;
+                                sub_events.extend(parse_activity_log_events(&val, &sub_id));
+                                next_url = crate::azure_log_observer_telemetry::extract_safe_arm_next_link(&val, ARM_BASE_URL);
+                            }
+                            Err(err) => {
+                                if sub_err.is_none() {
+                                    sub_err = Some(err);
+                                }
+                            }
+                        }
+                    }
+                }
+                (sub_events, sub_ok, sub_err)
+            });
+        }
         let mut all_events: Vec<ActivityLogEventItem> = Vec::new();
-        let mut active_tok = token;
         let mut any_ok = false;
         let mut first_err: Option<String> = None;
-        for batch in rg_batches {
-            let filter = match batch {
-                Some(rgs) if rgs.len() == 1 => format!("eventTimestamp ge '{since_iso}' and resourceGroupName eq '{}'", rgs[0]),
-                Some(rgs) => {
-                    let clauses: Vec<String> = rgs.iter().map(|rg| format!("resourceGroupName eq '{rg}'")).collect();
-                    format!("eventTimestamp ge '{since_iso}' and ({})", clauses.join(" or "))
+        while let Some(res) = join_set.join_next().await {
+            if let Ok((evs, ok, err)) = res {
+                if ok {
+                    any_ok = true;
                 }
-                None => format!("eventTimestamp ge '{since_iso}'"),
-            };
-            let mut next_url = Some(format!(
-                "{ARM_BASE_URL}/subscriptions/{sub_id}/providers/Microsoft.Insights/eventtypes/management/values?api-version=2015-04-01&$filter={}&$top=50",
-                encode_odata_query_value(&filter)
-            ));
-            let mut page = 0usize;
-            while let Some(url) = next_url.take() {
-                if page >= crate::azure_log_observer_telemetry::MAX_ACTIVITY_LOG_PAGES {
-                    break;
+                if first_err.is_none() {
+                    first_err = err;
                 }
-                page += 1;
-                let mut resp = http_json_request(Method::GET, &url, &active_tok, None).await;
-                if let Err(ref err) = resp {
-                    if is_auth_token_error(err) {
-                        if let Ok(refreshed) = Self::acquire_cached_token(&self.arm_token_cache, ARM_SCOPE, true).await {
-                            active_tok = refreshed;
-                            resp = http_json_request(Method::GET, &url, &active_tok, None).await;
-                        }
-                    }
-                }
-                match resp {
-                    Ok(val) => {
-                        any_ok = true;
-                        all_events.extend(parse_activity_log_events(&val, sub_id));
-                        next_url = crate::azure_log_observer_telemetry::extract_safe_arm_next_link(&val, ARM_BASE_URL);
-                    }
-                    Err(err) => {
-                        if first_err.is_none() {
-                            first_err = Some(err);
-                        }
-                    }
-                }
+                all_events.extend(evs);
             }
         }
         let duration_ms = started.elapsed().as_millis() as u64;
         if any_ok {
             Some(ActivityLogOutcome {
-                subscription_id: sub_id.to_string(),
+                subscription_id: primary_sub,
                 status: String::from(if first_err.is_some() { "partial" } else { "healthy" }),
                 coverage: String::from(if first_err.is_some() { "partial" } else { "ready" }),
                 freshness: String::from("fresh"),
@@ -603,7 +637,7 @@ impl AzureLogObserverState {
             })
         } else {
             Some(ActivityLogOutcome {
-                subscription_id: sub_id.to_string(),
+                subscription_id: primary_sub,
                 status: String::from("degraded"),
                 coverage: String::from("unreachable"),
                 freshness: String::from("unavailable"),
@@ -903,7 +937,7 @@ async fn handle_log_status(State(state): State<AzureLogObserverState>) -> impl I
             serde_json::to_value(&hot_health).unwrap_or_else(|_| json!({})),
         );
     }
-    (StatusCode::OK, Json(payload))
+    fdai_http_runtime::json_no_store(StatusCode::OK, payload)
 }
 
 async fn handle_log_sync(
@@ -1591,8 +1625,12 @@ async fn persist_activity_outcome(
     });
     upsert_state_kv(client, "observation-campaign:source:activity-log", &val).await?;
 
-    if outcome.error.is_none() {
-        for ev in outcome.events.iter().take(10) {
+    if !outcome.events.is_empty() {
+        for ev in outcome
+            .events
+            .iter()
+            .take(crate::azure_log_observer_telemetry::MAX_ACTIVITY_EVENTS_PERSISTED_PER_CYCLE)
+        {
             let idem_key = format!("azure-activity-log:{}", ev.event_id);
             let safe_caller = fdai_domain_core::telemetry_governance::redact_untrusted_log_payload(&ev.caller).sanitized;
             let props_str = json!({
@@ -1657,7 +1695,8 @@ async fn persist_activity_outcome(
                 }
             }
         }
-        if outcome.events.is_empty() {
+    } else if outcome.error.is_none() {
+        {
             let slot_5m = current_unix_secs() / 300;
             let sub_hash = &sha256_hex(outcome.subscription_id.as_bytes())[..16];
             let idem_key = format!("azure-activity-log:heartbeat:{sub_hash}:{slot_5m}");

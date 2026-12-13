@@ -31,7 +31,6 @@ use fdai_domain_core::temporal_causal::{
 use fdai_http_runtime::axum::{
     extract::State,
     http::StatusCode,
-    response::IntoResponse,
     routing::{get, post},
     Json, Router,
 };
@@ -752,52 +751,46 @@ async fn settle_open_tickets_from_pg(client: &mut PgWireClient, now_ms: u64) -> 
     settled
 }
 
-async fn require_worker_operator(
-    headers: &fdai_http_runtime::axum::http::HeaderMap,
-) -> Result<(), (StatusCode, Json<Value>)> {
-    let auth = fdai_http_runtime::OperatorAuthenticator::from_env().map_err(|err| {
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({"status": "auth_unavailable", "execution_authority": false, "error": err})),
-        )
-    })?;
-    let hdr = headers
-        .get(fdai_http_runtime::axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok());
-    auth.require_any(
-        hdr,
-        &[
-            fdai_http_runtime::OperatorRole::Contributor,
-            fdai_http_runtime::OperatorRole::Approver,
-            fdai_http_runtime::OperatorRole::Owner,
-        ],
+async fn handle_causal_worker_status(
+    State(st): State<TemporalCausalWorkerState>,
+) -> fdai_http_runtime::axum::response::Response {
+    let snap = st.snapshot.read().await.clone();
+    fdai_http_runtime::json_no_store(
+        StatusCode::OK,
+        fdai_http_runtime::serde_json::to_value(&snap).unwrap_or_else(|_| json!({})),
     )
-    .await
-    .map(|_| ())
-    .map_err(|err| {
-        let code = match err {
-            fdai_http_runtime::AuthError::Unauthenticated(_) => StatusCode::UNAUTHORIZED,
-            fdai_http_runtime::AuthError::Forbidden(_) => StatusCode::FORBIDDEN,
-        };
-        (
-            code,
-            Json(json!({"status": "denied", "execution_authority": false, "error": err.message()})),
-        )
-    })
+}
+
+async fn handle_causal_worker_run(
+    State(st): State<TemporalCausalWorkerState>,
+    headers: fdai_http_runtime::axum::http::HeaderMap,
+) -> fdai_http_runtime::axum::response::Response {
+    if let Err(resp) =
+        crate::effect_observation_gateway::require_internal_control_operator(&headers).await
+    {
+        return resp;
+    }
+    let snap = st.run_cycle_once().await;
+    fdai_http_runtime::json_no_store(
+        StatusCode::OK,
+        fdai_http_runtime::serde_json::to_value(&snap).unwrap_or_else(|_| json!({})),
+    )
 }
 
 async fn handle_preregister_twin_ticket(
     State(st): State<TemporalCausalWorkerState>,
     headers: fdai_http_runtime::axum::http::HeaderMap,
     Json(body): Json<Value>,
-) -> impl IntoResponse {
-    if let Err(resp) = require_worker_operator(&headers).await {
+) -> fdai_http_runtime::axum::response::Response {
+    if let Err(resp) =
+        crate::effect_observation_gateway::require_internal_control_operator(&headers).await
+    {
         return resp;
     }
     let Some(dsn) = st.database_url.as_deref() else {
-        return (
+        return fdai_http_runtime::json_no_store(
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({"status": "store_unavailable", "execution_authority": false})),
+            json!({"status": "store_unavailable", "execution_authority": false}),
         );
     };
     let domain = body.get("domain_slug").and_then(Value::as_str).unwrap_or("assurance-twin");
@@ -807,9 +800,9 @@ async fn handle_preregister_twin_ticket(
     let baseline = body.get("baseline_metric").and_then(Value::as_f64).unwrap_or(0.6);
     let half_w = body.get("conformal_half_width").and_then(Value::as_f64).unwrap_or(0.1).max(0.0);
     if scope.is_empty() || !pred_out.is_finite() || !baseline.is_finite() {
-        return (
+        return fdai_http_runtime::json_no_store(
             StatusCode::BAD_REQUEST,
-            Json(json!({"status": "invalid_payload", "execution_authority": false})),
+            json!({"status": "invalid_payload", "execution_authority": false}),
         );
     }
     let now_ms = current_unix_ms();
@@ -850,42 +843,23 @@ async fn handle_preregister_twin_ticket(
         (Ok(cfg), Ok(sql)) => PgWireClient::query_once(&cfg, &sql).await.is_ok(),
         _ => false,
     };
-    (
+    fdai_http_runtime::json_no_store(
         StatusCode::OK,
-        Json(json!({
+        json!({
             "persisted": persisted,
             "ticket": ticket,
             "execution_authority": false,
             "self_reward": 0.0,
             "phenomenal_consciousness_proven": false
-        })),
+        }),
     )
 }
 
 pub fn build_temporal_causal_worker_routes(state: TemporalCausalWorkerState) -> Router {
     Router::new()
-        .route(
-            "/internal/causal-worker/status",
-            get(|State(st): State<TemporalCausalWorkerState>| async move {
-                (StatusCode::OK, Json(st.snapshot.read().await.clone())).into_response()
-            }),
-        )
-        .route(
-            "/internal/causal-worker/run",
-            post(
-                |State(st): State<TemporalCausalWorkerState>,
-                 headers: fdai_http_runtime::axum::http::HeaderMap| async move {
-                    if let Err(resp) = require_worker_operator(&headers).await {
-                        return resp.into_response();
-                    }
-                    (StatusCode::OK, Json(st.run_cycle_once().await)).into_response()
-                },
-            ),
-        )
-        .route(
-            "/internal/causal-worker/preregister-twin",
-            post(handle_preregister_twin_ticket),
-        )
+        .route("/internal/causal-worker/status", get(handle_causal_worker_status))
+        .route("/internal/causal-worker/run", post(handle_causal_worker_run))
+        .route("/internal/causal-worker/preregister-twin", post(handle_preregister_twin_ticket))
         .layer(fdai_http_runtime::axum::extract::DefaultBodyLimit::max(64 * 1024))
         .with_state(state)
 }
@@ -971,5 +945,51 @@ mod tests {
         assert_eq!(cal.total_hot_vetoes, 2);
         assert_eq!(cal.zero_gain_streak, 4);
         assert_eq!(cal.blind_repeat_streak, 3);
+    }
+
+    #[tokio::test]
+    async fn causal_worker_handlers_fail_closed_without_auth_and_emit_no_store_headers() {
+        use fdai_http_runtime::axum::http::{header, HeaderMap};
+
+        let st = TemporalCausalWorkerState::from_env();
+        let status_resp = handle_causal_worker_status(State(st.clone())).await;
+        assert_eq!(status_resp.status(), StatusCode::OK);
+        assert_eq!(
+            status_resp.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+
+        let run_resp = handle_causal_worker_run(State(st.clone()), HeaderMap::new()).await;
+        assert!(
+            matches!(
+                run_resp.status(),
+                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::SERVICE_UNAVAILABLE
+            ),
+            "expected fail-closed status, got {}",
+            run_resp.status()
+        );
+        assert_eq!(
+            run_resp.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+
+        let prereg_resp = handle_preregister_twin_ticket(
+            State(st),
+            HeaderMap::new(),
+            Json(json!({"target_scope": "sub-1"})),
+        )
+        .await;
+        assert!(
+            matches!(
+                prereg_resp.status(),
+                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::SERVICE_UNAVAILABLE
+            ),
+            "expected fail-closed status, got {}",
+            prereg_resp.status()
+        );
+        assert_eq!(
+            prereg_resp.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
     }
 }
