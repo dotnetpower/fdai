@@ -541,7 +541,6 @@ version = "0.1.0"
 dependencies = [
  "fdai-ports",
  "rustls",
- "rustls-pki-types",
  "tokio",
  "tokio-rustls",
  "webpki-roots",
@@ -555,7 +554,6 @@ dependencies = [
  "fdai-ports",
  "ring",
  "rustls",
- "rustls-pki-types",
  "subtle",
  "tokio",
  "tokio-rustls",
@@ -676,7 +674,6 @@ dependencies = [
  "fdai-http-runtime",
  "fdai-ports",
  "flate2",
- "ring",
  "serde_json",
  "tokio",
 ]
@@ -885,7 +882,6 @@ version = "0.1.0"
 dependencies = [
  "fdai-contracts",
  "fdai-domain-core",
- "ring",
  "serde_json",
 ]
 

@@ -352,10 +352,7 @@ pub(super) fn with_optional_query(base_path: &str, uri: &Uri) -> String {
 }
 
 pub(super) fn now_unix_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-        .unwrap_or(0)
+    fdai_contracts::digest::now_unix_ms()
 }
 
 pub(super) fn is_safe_path_segment(value: &str) -> bool {
@@ -374,15 +371,7 @@ pub(super) fn has_disallowed_control_chars(value: &str) -> bool {
 }
 
 pub(super) fn json_no_store_response(status: StatusCode, body: Value) -> Response {
-    (
-        status,
-        [
-            (header::CACHE_CONTROL, "no-store"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        ],
-        Json(body),
-    )
-        .into_response()
+    fdai_http_runtime::json_no_store(status, body)
 }
 
 pub(super) fn is_measured(outcome: &UpstreamOutcome) -> bool {

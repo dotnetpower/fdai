@@ -10,7 +10,7 @@ use axum::{
     extract::{DefaultBodyLimit, Path as AxumPath, RawQuery, State},
     handler::Handler,
     http::{header, HeaderMap, StatusCode},
-    response::{IntoResponse, Response},
+    response::Response,
     routing::{delete, get, patch, post},
     Json, Router,
 };

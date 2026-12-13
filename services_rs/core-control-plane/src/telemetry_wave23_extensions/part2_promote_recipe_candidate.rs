@@ -200,17 +200,9 @@ pub(super) async fn http_json_call(
 }
 
 pub(super) fn sha256_hex_str(raw: &str) -> String {
-    let d = digest(&SHA256, raw.as_bytes());
-    let mut s = String::with_capacity(64);
-    for b in d.as_ref() {
-        let _ = write!(s, "{b:02x}");
-    }
-    s
+    fdai_contracts::digest::sha256_hex_raw(raw.as_bytes())
 }
 
 pub(super) fn current_unix_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+    fdai_contracts::digest::now_unix_secs_i64()
 }

@@ -34,7 +34,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::net::Ipv4Addr;
 use std::sync::{Arc, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const RULE_ID_PG_DIRECT_ACCESS: &str = "postgresql-server.direct-query-tool-access";
 pub const NOTIFICATION_ROUTE_PG_DIRECT_ACCESS: &str = "database_direct_access_critical_alert";
@@ -543,9 +542,7 @@ pub fn parse_pg_log_analytics_rows(payload: &Value) -> Vec<PgSessionObservation>
 }
 
 fn current_unix_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+    fdai_contracts::digest::now_unix_secs()
 }
 
 #[derive(Default)]

@@ -10,7 +10,6 @@ use hyper::Request;
 use hyper_rustls::HttpsConnectorBuilder;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
-use ring::digest::{digest, SHA256};
 use ring::hmac;
 use ring::rand::{SecureRandom as _, SystemRandom};
 use ring::signature::{RsaPublicKeyComponents, RSA_PKCS1_2048_8192_SHA256};
@@ -22,7 +21,7 @@ use std::fmt::Write as _;
 use std::net::IpAddr;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq as _;
 use tokio::sync::{Mutex, RwLock};
 
@@ -1102,13 +1101,7 @@ fn generate_csprng_hex_token(num_bytes: usize) -> Result<String, String> {
 }
 
 fn sha256_prefixed_lower(input: &str) -> String {
-    let lower = input.to_lowercase();
-    let d = digest(&SHA256, lower.as_bytes());
-    let mut out = String::from("sha256:");
-    for b in d.as_ref() {
-        let _ = write!(out, "{b:02x}");
-    }
-    out
+    fdai_contracts::digest::sha256_prefixed_hex(input.to_lowercase().as_bytes())
 }
 
 fn parse_bool_env(map: &BTreeMap<String, String>, key: &str) -> bool {
@@ -1123,9 +1116,7 @@ fn non_empty(map: &BTreeMap<String, String>, key: &str) -> Option<String> {
 }
 
 fn unix_now_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0_i64, |d| d.as_secs() as i64)
+    fdai_contracts::digest::now_unix_secs_i64()
 }
 
 /// Mints a short-lived (60s) HMAC-SHA256 internal assertion JWT from an Azure Easy Auth

@@ -92,22 +92,7 @@ pub fn build_service_axum_routes_with_deliberation(
     let shield_state = subscription_shield_gateway::SubscriptionShieldGatewayState::from_env();
     let pg_guard_state = pg_direct_access_guard::PgDirectAccessGuardState::from_env();
     let telemetry_gateway_state = telemetry_gateway::TelemetryGatewayState::from_env();
-    fdai_http_runtime::axum::Router::new()
-        .route(
-            "/migrated/routes",
-            fdai_http_runtime::axum::routing::get(|| async {
-                let r = build_service_http_router();
-                let routes: Vec<fdai_http_runtime::serde_json::Value> = r
-                    .routes
-                    .iter()
-                    .map(|(p, ms)| fdai_http_runtime::serde_json::json!({"path": p, "methods": ms}))
-                    .collect();
-                fdai_http_runtime::axum::Json(fdai_http_runtime::serde_json::json!({
-                    "bindings": r.total_method_bindings(),
-                    "routes": routes
-                }))
-            }),
-        )
+    fdai_http_runtime::build_migrated_routes_router(build_service_http_router)
         .merge(aks_outbound_connector::build_connector_gateway_routes(
             connector_state,
         ))

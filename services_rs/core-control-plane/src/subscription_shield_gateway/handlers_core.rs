@@ -519,9 +519,7 @@ pub(super) async fn handle_promote_rule_candidate(
 }
 
 pub(super) fn now_unix_ms_clamped() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    fdai_contracts::digest::now_unix_ms()
 }
 
 /// Fail-closed input validation for `POST /hot-causal/predict` (`AZHC-RT-09` + `AZHC-RT-23`).

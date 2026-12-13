@@ -30,21 +30,8 @@ pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
 pub fn build_service_axum_routes_with_bootstrap(
     defaults: hub_bootstrap::BootstrapDefaults,
 ) -> fdai_http_runtime::axum::Router {
-    hub_routes::build_lifecycle_hub_router_with_bootstrap(defaults).route(
-        "/migrated/routes",
-        fdai_http_runtime::axum::routing::get(|| async {
-            let r = build_service_http_router();
-            let routes: Vec<fdai_http_runtime::serde_json::Value> = r
-                .routes
-                .iter()
-                .map(|(p, ms)| fdai_http_runtime::serde_json::json!({"path": p, "methods": ms}))
-                .collect();
-            fdai_http_runtime::axum::Json(fdai_http_runtime::serde_json::json!({
-                "bindings": r.total_method_bindings(),
-                "routes": routes
-            }))
-        }),
-    )
+    hub_routes::build_lifecycle_hub_router_with_bootstrap(defaults)
+        .merge(fdai_http_runtime::build_migrated_routes_router(build_service_http_router))
 }
 
 #[must_use]

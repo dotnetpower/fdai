@@ -132,10 +132,7 @@ pub(super) async fn api_settings_iam_vm_forensic_get(State(state): State<AppStat
 }
 
 fn now_unix_epoch_s() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    fdai_contracts::digest::now_unix_secs()
 }
 
 /// Fail-closed Owner role & actor verification for Danger Zone policy mutations.

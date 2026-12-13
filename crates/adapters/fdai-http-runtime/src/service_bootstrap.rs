@@ -9,9 +9,10 @@
 use axum::{
     http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
+    routing::get,
     Json, Router,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::{
     axum_server::{serve_axum_http_with_routes, ServerRuntimeConfig},
@@ -44,6 +45,30 @@ pub fn json_no_store(status: StatusCode, payload: Value) -> Response {
         Json(payload),
     )
         .into_response()
+}
+
+/// Builds the canonical `/migrated/routes` diagnostic route shared by all FDAI Axum services,
+/// returning `{ "bindings": N, "routes": [...] }` with the complete `json_no_store` header suite.
+#[must_use]
+pub fn build_migrated_routes_router(build_router: fn() -> CompatRouter) -> Router {
+    Router::new().route(
+        "/migrated/routes",
+        get(move || async move {
+            let r = build_router();
+            let routes: Vec<Value> = r
+                .routes
+                .iter()
+                .map(|(p, ms)| json!({"path": p, "methods": ms}))
+                .collect();
+            json_no_store(
+                StatusCode::OK,
+                json!({
+                    "bindings": r.total_method_bindings(),
+                    "routes": routes,
+                }),
+            )
+        }),
+    )
 }
 
 /// Canonical entry routine for standard FDAI Axum HTTP microservices.
@@ -106,5 +131,10 @@ mod tests {
             h.get(header::CONTENT_SECURITY_POLICY).and_then(|v| v.to_str().ok()),
             Some("default-src 'none'; frame-ancestors 'none'")
         );
+    }
+
+    #[test]
+    fn build_migrated_routes_router_constructs_cleanly() {
+        let _router = build_migrated_routes_router(CompatRouter::new);
     }
 }

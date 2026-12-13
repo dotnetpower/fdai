@@ -304,17 +304,7 @@ pub(super) fn is_safe_rule_id(rule_id: &str) -> bool {
 }
 
 pub(super) fn json_no_store_status(status: StatusCode, payload: Value) -> Response {
-    (
-        status,
-        [
-            (header::CACHE_CONTROL, "no-store"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::REFERRER_POLICY, "no-referrer"),
-            (header::VARY, "Authorization"),
-        ],
-        Json(payload),
-    )
-        .into_response()
+    fdai_http_runtime::json_no_store(status, payload)
 }
 
 pub(super) fn validate_auth_header_strict(headers: &HeaderMap) -> Result<(), &'static str> {
@@ -418,12 +408,7 @@ pub(super) fn validate_security_filter_enums(params: &HashMap<String, String>) -
 }
 
 pub(super) fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
+    fdai_contracts::digest::hex_nibble(b)
 }
 
 pub(super) fn percent_decode_component(raw: &str) -> String {
@@ -891,17 +876,7 @@ pub(super) fn sanitize_query_string(raw_query: Option<&str>, allowed_keys: &[&st
 }
 
 pub(super) fn json_no_store_response(payload: Value) -> Response {
-    (
-        StatusCode::OK,
-        [
-            (header::CACHE_CONTROL, "no-store"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::REFERRER_POLICY, "no-referrer"),
-            (header::VARY, "Authorization"),
-        ],
-        Json(payload),
-    )
-        .into_response()
+    fdai_http_runtime::json_no_store(StatusCode::OK, payload)
 }
 
 pub(super) fn build_upstream_path(base_path: &str, raw_query: Option<&str>, allowed_keys: &[&str]) -> String {

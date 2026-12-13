@@ -152,9 +152,7 @@ impl TelemetryGatewayState {
             current_unix_secs(),
             config.policy_revision
         );
-        let d = digest(&SHA256, seed.as_bytes());
-        let mut key = [0u8; 32];
-        key.copy_from_slice(d.as_ref());
+        let key = fdai_contracts::digest::sha256_bytes(seed.as_bytes());
         Self {
             config: Arc::new(config),
             token_cache: Arc::new(RwLock::new(None)),

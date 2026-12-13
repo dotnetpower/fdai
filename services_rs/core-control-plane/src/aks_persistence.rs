@@ -10,9 +10,7 @@
 #![deny(clippy::all)]
 
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
-use fdai_http_runtime::ring::digest::{digest, SHA256};
 use fdai_http_runtime::serde_json::json;
-use std::fmt::Write as _;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct K8sLifecycleObservationRecord {
@@ -27,13 +25,7 @@ pub struct K8sLifecycleObservationRecord {
 }
 
 fn sha256_prefixed(seed: &str) -> String {
-    let d = digest(&SHA256, seed.as_bytes());
-    let mut out = String::with_capacity(71);
-    out.push_str("sha256:");
-    for b in d.as_ref() {
-        let _ = write!(&mut out, "{b:02x}");
-    }
-    out
+    fdai_contracts::digest::sha256_prefixed_hex(seed.as_bytes())
 }
 
 fn normalize_k8s_action(event_kind: &str) -> &'static str {

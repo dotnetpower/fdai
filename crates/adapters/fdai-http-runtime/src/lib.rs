@@ -35,5 +35,5 @@ pub use local_ocr::{
     probe_local_rust_ocr, probe_local_rust_ocr_cached, run_local_ocr_isolated, LocalOcrConfig,
     LocalOcrLine, LocalOcrReadiness, ENGINE_RUST_TESSERACT, PROVIDER_LOCAL_RUST,
 };
-pub use service_bootstrap::{json_no_store, run_standard_service_main};
+pub use service_bootstrap::{build_migrated_routes_router, json_no_store, run_standard_service_main};
 pub use state_store::{IdempotencyOutcome, LiveStreamEvent, RuntimeStateStore};

@@ -4,7 +4,6 @@
 #![forbid(unsafe_code)]
 
 use crate::repo_ops::canonical_json_bytes;
-use ring::digest::{Context, SHA256};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
@@ -34,17 +33,6 @@ pub struct Issue {
     pub labels: Vec<String>,
     pub url: String,
     pub body: String,
-}
-
-fn hex_lower(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        let hi = b >> 4;
-        let lo = b & 0x0f;
-        out.push(char::from(if hi < 10 { b'0' + hi } else { b'a' + (hi - 10) }));
-        out.push(char::from(if lo < 10 { b'0' + lo } else { b'a' + (lo - 10) }));
-    }
-    out
 }
 
 fn utc_now_iso8601() -> String {
@@ -150,9 +138,7 @@ pub fn issue_fingerprint(issue: &Issue) -> String {
         "labels": issue.labels,
         "title": issue.title,
     });
-    let mut ctx = Context::new(&SHA256);
-    ctx.update(&canonical_json_bytes(&payload));
-    hex_lower(ctx.finish().as_ref())
+    fdai_contracts::digest::sha256_hex_raw(&canonical_json_bytes(&payload))
 }
 
 fn list_open_issues(repository: &str) -> Result<Vec<Issue>, String> {

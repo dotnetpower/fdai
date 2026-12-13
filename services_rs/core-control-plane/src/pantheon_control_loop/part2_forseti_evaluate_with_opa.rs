@@ -571,10 +571,7 @@ pub(super) fn deterministic_uuid_v4(seed: &str) -> String {
 }
 
 pub(super) fn current_unix_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
+    fdai_contracts::digest::now_unix_secs()
 }
 
 /// Evaluate Forseti's T0/T1 verdict through the Zero-I/O HOT subtractive risk gate.

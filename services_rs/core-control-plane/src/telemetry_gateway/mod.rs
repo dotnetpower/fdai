@@ -36,14 +36,13 @@ use fdai_http_runtime::hyper_util::{
     rt::TokioExecutor,
 };
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
-use fdai_http_runtime::ring::digest::{digest, SHA256};
+
 use fdai_http_runtime::serde::{Deserialize, Serialize};
 use fdai_http_runtime::serde_json::{self, json, Value};
 use fdai_http_runtime::{
     format_utc_rfc3339_now, AuthError, KeylessAzureAdapter, OperatorAuthenticator, OperatorRole,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};

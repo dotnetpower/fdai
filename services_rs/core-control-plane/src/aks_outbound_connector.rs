@@ -33,7 +33,6 @@ use fdai_http_runtime::ring::hmac;
 use fdai_http_runtime::serde_json::{json, Value};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const HEADER_WORKLOAD_PRINCIPAL: &str = "x-fdai-workload-principal";
 pub const HEADER_CLIENT_CERT_SHA256: &str = "x-fdai-client-cert-sha256";
@@ -75,9 +74,7 @@ pub struct AuthenticatedConnectorPrincipal {
 }
 
 fn current_unix_epoch_s() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+    fdai_contracts::digest::now_unix_secs_i64()
 }
 
 #[must_use]

@@ -16,7 +16,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use fdai_contracts::aks_outbound_connector::ConfiguredDeploymentPlan;
 use serde::{Deserialize, Serialize};
@@ -298,9 +298,7 @@ impl PrivateAksJobRegistry {
 }
 
 fn now_unix_s() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+    fdai_contracts::digest::now_unix_secs()
 }
 
 /// Detect synthetic placeholder SHA-256 digests so they are never deployed to a live cluster.

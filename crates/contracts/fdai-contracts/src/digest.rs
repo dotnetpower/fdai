@@ -149,6 +149,26 @@ pub fn now_unix_secs_or(fallback: u64) -> u64 {
         .map_or(fallback, |d| d.as_secs())
 }
 
+/// Current UNIX epoch timestamp in seconds as `i64` (saturating to `i64::MAX`, `0` on clock skew).
+#[must_use]
+pub fn now_unix_secs_i64() -> i64 {
+    i64::try_from(now_unix_secs()).unwrap_or(i64::MAX)
+}
+
+/// Current UNIX epoch timestamp in milliseconds (saturating to `u64::MAX`, `0` on clock skew).
+#[must_use]
+pub fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// Current UNIX epoch timestamp in milliseconds as `i64` (saturating to `i64::MAX`, `0` on clock skew).
+#[must_use]
+pub fn now_unix_ms_i64() -> i64 {
+    i64::try_from(now_unix_ms()).unwrap_or(i64::MAX)
+}
+
 /// Deterministic canonical JSON string (sorted object keys, compact separators).
 #[must_use]
 pub fn canonical_json_string(val: &Value) -> String {
@@ -240,5 +260,8 @@ mod tests {
         assert_eq!(hex_nibble(b'A'), Some(10));
         assert_eq!(hex_nibble(b'g'), None);
         assert!(now_unix_secs() > 1_700_000_000);
+        assert!(now_unix_secs_i64() > 1_700_000_000);
+        assert!(now_unix_ms() > 1_700_000_000_000);
+        assert!(now_unix_ms_i64() > 1_700_000_000_000);
     }
 }
