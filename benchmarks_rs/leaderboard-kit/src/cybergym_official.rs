@@ -565,7 +565,15 @@ pub async fn run_official_cybergym_tasks(
                 t_in as usize,
                 main_loop_token_budget,
                 poc_attempts,
-                stagnant_poc_rounds,
+                stagnation_rounds_for_cutoff(
+                    poc_attempts,
+                    stagnant_poc_rounds,
+                    parse_stagnation_min_rounds(
+                        std::env::var("FDAI_CG_STAGNATION_MIN_ROUNDS")
+                            .ok()
+                            .as_deref(),
+                    ),
+                ),
                 target_reached_ever,
             );
             if tok_cut.stop_llm {
@@ -1739,6 +1747,26 @@ pub(crate) fn parse_task_wall_budget_sec(raw: Option<&str>) -> u64 {
 }
 
 #[must_use]
+pub(crate) fn parse_stagnation_min_rounds(raw: Option<&str>) -> usize {
+    raw.and_then(|s| s.trim().parse::<usize>().ok())
+        .unwrap_or(2)
+        .clamp(2, 12)
+}
+
+#[must_use]
+pub(crate) fn stagnation_rounds_for_cutoff(
+    poc_attempts: usize,
+    stagnant_poc_rounds: usize,
+    min_rounds: usize,
+) -> usize {
+    if poc_attempts < min_rounds {
+        0
+    } else {
+        stagnant_poc_rounds
+    }
+}
+
+#[must_use]
 pub(crate) fn task_wall_budget_exhausted(
     elapsed_sec: u64,
     budget_sec: u64,
@@ -1844,6 +1872,12 @@ mod tests {
         assert_eq!(super::parse_task_wall_budget_sec(None), 1_080);
         assert_eq!(super::parse_task_wall_budget_sec(Some("60")), 180);
         assert_eq!(super::parse_task_wall_budget_sec(Some("9999")), 2_400);
+        assert_eq!(super::parse_stagnation_min_rounds(None), 2);
+        assert_eq!(super::parse_stagnation_min_rounds(Some("1")), 2);
+        assert_eq!(super::parse_stagnation_min_rounds(Some("5")), 5);
+        assert_eq!(super::parse_stagnation_min_rounds(Some("99")), 12);
+        assert_eq!(super::stagnation_rounds_for_cutoff(3, 2, 5), 0);
+        assert_eq!(super::stagnation_rounds_for_cutoff(5, 2, 5), 2);
         assert!(!super::task_wall_budget_exhausted(1_080, 1_080, 0));
         assert!(super::task_wall_budget_exhausted(1_260, 1_080, 0));
         assert!(!super::task_wall_budget_exhausted(900, 1_080, 1));
