@@ -1149,7 +1149,7 @@ pub(super) async fn api_governance_ontology_instances_explore(
                 let needs_onto_5p_enrich = payload
                     .get("edges")
                     .and_then(Value::as_array)
-                    .map_or(true, Vec::is_empty)
+                    .is_none_or(Vec::is_empty)
                     || payload.get("recorded_state").is_none()
                     || payload.get("key_properties").is_none()
                     || payload.get("suggested_hubs").is_none();

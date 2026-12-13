@@ -1078,13 +1078,12 @@ pub(super) fn merge_gov_db_object(
                 (Value::Object(up_map), Value::Object(db_map)) => {
                     merge_gov_db_object(up_map, db_map, false);
                 }
-                (Value::Number(up_num), Value::Number(db_num)) => {
+                (Value::Number(up_num), Value::Number(db_num))
                     if is_gov_enrichable_count_key(k)
                         && up_num.as_i64() == Some(0)
-                        && db_num.as_i64().is_some_and(|n| n > 0)
-                    {
-                        *up_num = db_num.clone();
-                    }
+                        && db_num.as_i64().is_some_and(|n| n > 0) =>
+                {
+                    *up_num = db_num.clone();
                 }
                 _ => {}
             }
@@ -1681,9 +1680,11 @@ mod governance_auth_tests {
         );
         let expected = "gov-mutation-control-token-2026";
 
-        let err_forged = verify_governance_mutation_auth_with_config(&forged, true, Some(expected))
-            .await
-            .expect_err("forged bearer token must fail closed when control token is configured");
+        let Err(err_forged) =
+            verify_governance_mutation_auth_with_config(&forged, true, Some(expected)).await
+        else {
+            panic!("forged bearer token must fail closed when control token is configured");
+        };
         assert_eq!(err_forged.0, StatusCode::UNAUTHORIZED);
         let msg = err_forged
             .1
@@ -1697,9 +1698,11 @@ mod governance_auth_tests {
             HEADER_OPERATOR_TOKEN,
             axum::http::HeaderValue::from_static("wrong-control-token-0000"),
         );
-        let err_wrong = verify_governance_mutation_auth_with_config(&wrong_tok, true, Some(expected))
-            .await
-            .expect_err("wrong control token must return 403");
+        let Err(err_wrong) =
+            verify_governance_mutation_auth_with_config(&wrong_tok, true, Some(expected)).await
+        else {
+            panic!("wrong control token must return 403");
+        };
         assert_eq!(err_wrong.0, StatusCode::FORBIDDEN);
 
         let mut valid_tok = HeaderMap::new();
@@ -1708,14 +1711,18 @@ mod governance_auth_tests {
             axum::http::HeaderValue::from_static(expected),
         );
         valid_tok.insert("x-fdai-actor", axum::http::HeaderValue::from_static("ops-lead@corp"));
-        let actor = verify_governance_mutation_auth_with_config(&valid_tok, true, Some(expected))
-            .await
-            .expect("valid constant-time control token must succeed");
+        let Ok(actor) =
+            verify_governance_mutation_auth_with_config(&valid_tok, true, Some(expected)).await
+        else {
+            panic!("valid constant-time control token must succeed");
+        };
         assert_eq!(actor, "ops-lead@corp");
 
-        let err_unconfigured = verify_governance_mutation_auth_with_config(&forged, true, None)
-            .await
-            .expect_err("DB-configured governance mutation without authenticator must fail closed");
+        let Err(err_unconfigured) =
+            verify_governance_mutation_auth_with_config(&forged, true, None).await
+        else {
+            panic!("DB-configured governance mutation without authenticator must fail closed");
+        };
         assert!(matches!(
             err_unconfigured.0,
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::SERVICE_UNAVAILABLE

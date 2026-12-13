@@ -34,6 +34,7 @@ DATABASE_MODE="managed"
 RG=""
 REGION=""
 ACR_NAME=""
+ENTRA_APP_NAME=""
 CUSTOM_DOMAIN=""
 DNS_RG=""
 DNS_ZONE=""
@@ -52,6 +53,7 @@ EDITION="lite-observe-alert"
 DEFAULT_LANG="en"
 STENCIL_PROFILE=""
 SKIP_BUILD=0
+VERIFY_LIVE=1
 DRY_RUN=0
 
 WORK=""
@@ -130,6 +132,7 @@ while [[ $# -gt 0 ]]; do
     --resource-group|-g) RG="$2"; shift 2 ;;
     --region|-l) REGION="$2"; shift 2 ;;
     --acr-name) ACR_NAME="$2"; shift 2 ;;
+    --entra-app-name) ENTRA_APP_NAME="$2"; shift 2 ;;
     --custom-domain) CUSTOM_DOMAIN="$2"; shift 2 ;;
     --dns-rg) DNS_RG="$2"; shift 2 ;;
     --dns-zone) DNS_ZONE="$2"; shift 2 ;;
@@ -148,6 +151,7 @@ while [[ $# -gt 0 ]]; do
     --default-lang) DEFAULT_LANG="$2"; shift 2 ;;
     --stencil-profile) STENCIL_PROFILE="$2"; shift 2 ;;
     --skip-build) SKIP_BUILD=1; shift ;;
+    --no-verify-live) VERIFY_LIVE=0; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help)
       sed -n '2,28p' "$0"
@@ -191,6 +195,7 @@ fi
 [[ -n "$REGION" ]] && validate_azure_region "$REGION"
 [[ -n "$RG" ]] && validate_safe_slug "--resource-group" "$RG"
 [[ -n "$ACR_NAME" ]] && validate_safe_slug "--acr-name" "$ACR_NAME"
+[[ -n "$ENTRA_APP_NAME" ]] && validate_safe_slug "--entra-app-name" "$ENTRA_APP_NAME"
 [[ -n "$CUSTOM_DOMAIN" ]] && validate_safe_slug "--custom-domain" "$CUSTOM_DOMAIN"
 [[ -n "$DNS_RG" ]] && validate_safe_slug "--dns-rg" "$DNS_RG"
 [[ -n "$DNS_ZONE" ]] && validate_safe_slug "--dns-zone" "$DNS_ZONE"
@@ -384,7 +389,48 @@ DOCKER_EOF
   docker push "${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}"
 fi
 
-# 4. Managed Identities (strict role separation: console/operator = AcrPull (+ OpenAI User); core = AcrPull + Reader)
+# Fail-closed RBAC role assignment helper with AAD principal propagation retry & readback proof.
+ensure_role_assignment_with_readback() {
+  local principal_id="$1"
+  local role_name="$2"
+  local scope="$3"
+  local label="$4"
+  local attempt err_out
+  for attempt in $(seq 1 12); do
+    if az role assignment list \
+      --assignee "$principal_id" \
+      --role "$role_name" \
+      --scope "$scope" \
+      --query "[0].id" -o tsv 2>/dev/null | grep -q '/roleAssignments/'; then
+      echo "[deploy-console-azure] RBAC verified: ${label} -> ${role_name} @ ${scope}"
+      return 0
+    fi
+    set +e
+    err_out="$(az role assignment create \
+      --assignee-object-id "$principal_id" \
+      --assignee-principal-type ServicePrincipal \
+      --role "$role_name" \
+      --scope "$scope" -o none 2>&1)"
+    local rc=$?
+    set -e
+    if [[ "$rc" -eq 0 ]] || echo "$err_out" | grep -qi "RoleAssignmentExists"; then
+      if az role assignment list \
+        --assignee "$principal_id" \
+        --role "$role_name" \
+        --scope "$scope" \
+        --query "[0].id" -o tsv 2>/dev/null | grep -q '/roleAssignments/'; then
+        echo "[deploy-console-azure] RBAC verified: ${label} -> ${role_name} @ ${scope}"
+        return 0
+      fi
+    fi
+    echo "[deploy-console-azure] Waiting for AAD propagation/RBAC (${label} -> ${role_name}, attempt ${attempt}/12)..." >&2
+    sleep 5
+  done
+  echo "ERROR: RBAC role assignment failed readback verification (${label} -> ${role_name} @ ${scope}): ${err_out:-unknown}" >&2
+  exit 1
+}
+
+# 4. Managed Identities (strict least-privilege separation: console/operator = AcrPull (+ OpenAI User); core = AcrPull + Reader)
 UAMI_CONSOLE_ID="$(az identity create -g "$RG" -n "$UAMI_CONSOLE" -l "$REGION" --query id -o tsv)"
 UAMI_CONSOLE_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_CONSOLE" --query principalId -o tsv)"
 UAMI_CONSOLE_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_CONSOLE" --query clientId -o tsv)"
@@ -392,9 +438,26 @@ UAMI_CORE_ID="$(az identity create -g "$RG" -n "$UAMI_CORE" -l "$REGION" --query
 UAMI_CORE_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_CORE" --query principalId -o tsv)"
 UAMI_CORE_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_CORE" --query clientId -o tsv)"
 
-az role assignment create --assignee-object-id "$UAMI_CONSOLE_PRINCIPAL" --assignee-principal-type ServicePrincipal --role AcrPull --scope "$ACR_ID" -o none 2>/dev/null || true
-az role assignment create --assignee-object-id "$UAMI_CORE_PRINCIPAL" --assignee-principal-type ServicePrincipal --role AcrPull --scope "$ACR_ID" -o none 2>/dev/null || true
-az role assignment create --assignee-object-id "$UAMI_CORE_PRINCIPAL" --assignee-principal-type ServicePrincipal --role Reader --scope "/subscriptions/${SUB_ID}" -o none 2>/dev/null || true
+ensure_role_assignment_with_readback "$UAMI_CONSOLE_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_CONSOLE"
+ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_CORE"
+ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Reader" "/subscriptions/${SUB_ID}" "$UAMI_CORE"
+
+# Least-privilege RBAC boundary assertion (fail-closed):
+# - Console/Operator MI must NOT hold subscription-level Owner/Contributor/Reader
+# - Core Observer MI must NOT hold subscription-level Owner/Contributor
+CONSOLE_SUB_PRIV="$(az role assignment list --assignee "$UAMI_CONSOLE_PRINCIPAL" --scope "/subscriptions/${SUB_ID}" \
+  --query "[?scope=='/subscriptions/${SUB_ID}' && (roleDefinitionName=='Owner' || roleDefinitionName=='Contributor' || roleDefinitionName=='Reader')].roleDefinitionName" -o tsv 2>/dev/null || true)"
+if [[ -n "$CONSOLE_SUB_PRIV" ]]; then
+  echo "ERROR: least-privilege violation: ${UAMI_CONSOLE} holds subscription-scoped role(s): ${CONSOLE_SUB_PRIV}" >&2
+  exit 1
+fi
+CORE_SUB_WRITE="$(az role assignment list --assignee "$UAMI_CORE_PRINCIPAL" --scope "/subscriptions/${SUB_ID}" \
+  --query "[?scope=='/subscriptions/${SUB_ID}' && (roleDefinitionName=='Owner' || roleDefinitionName=='Contributor' || roleDefinitionName=='User Access Administrator')].roleDefinitionName" -o tsv 2>/dev/null || true)"
+if [[ -n "$CORE_SUB_WRITE" ]]; then
+  echo "ERROR: least-privilege violation: ${UAMI_CORE} holds write/admin subscription role(s): ${CORE_SUB_WRITE}" >&2
+  exit 1
+fi
+echo "[deploy-console-azure] Least-privilege RBAC separation verified (${UAMI_CONSOLE}=AcrPull-only, ${UAMI_CORE}=AcrPull+Reader)"
 
 # 4b. Auto-discover existing Azure OpenAI / AI Services account in this subscription for keyless chat narration
 OAI_ENDPOINT="${AZURE_OPENAI_ENDPOINT:-}"
@@ -410,11 +473,7 @@ if [[ -z "$OAI_ENDPOINT" ]]; then
     OAI_ID="$(echo "$OAI_ROW" | awk 'NR==1{print $3}')"
     OAI_ENDPOINT="$(echo "$OAI_ROW" | awk 'NR==1{print $4}' | sed 's|/$||')"
     if [[ -n "$OAI_ID" ]]; then
-      az role assignment create \
-        --assignee-object-id "$UAMI_CONSOLE_PRINCIPAL" \
-        --assignee-principal-type ServicePrincipal \
-        --role "Cognitive Services OpenAI User" \
-        --scope "$OAI_ID" -o none 2>/dev/null || true
+      ensure_role_assignment_with_readback "$UAMI_CONSOLE_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" "$UAMI_CONSOLE"
     fi
     if [[ -z "$OAI_DEPLOYMENT" && -n "$OAI_RG" && -n "$OAI_NAME" ]]; then
       OAI_DEPLOYMENT="$(az cognitiveservices account deployment list -g "$OAI_RG" -n "$OAI_NAME" \
@@ -497,7 +556,8 @@ fi
 
 # 6. Shared Entra ID v2 App Registration (pure-shell RFC 4122 UUIDv5)
 ASSERT_KEY="$(openssl rand -hex 32)"
-ENTRA_APP_NAME="fdai-console-${RUNTIME}-${SUB_HASH}"
+OPERATOR_CONTROL_TOKEN="$(openssl rand -hex 32)"
+ENTRA_APP_NAME="${ENTRA_APP_NAME:-fdai-console-${RUNTIME}-${SUB_HASH}}"
 APP_ID="$(az ad app list --display-name "$ENTRA_APP_NAME" --query "[0].appId" -o tsv 2>/dev/null || true)"
 if [[ -z "$APP_ID" ]]; then
   APP_ID="$(az ad app create --display-name "$ENTRA_APP_NAME" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv)"
@@ -529,6 +589,10 @@ patch_entra_app() {
       "userConsentDescription": "Access FDAI Operator API",
       "userConsentDisplayName": "Access FDAI Operator API",
       "value": "access"
+    }],
+    "preAuthorizedApplications": [{
+      "appId": "04b07795-8ddb-461a-bbee-02f9e1bf7b46",
+      "delegatedPermissionIds": ["${SCOPE_ID}"]
     }]
   },
   "appRoles": [
@@ -549,10 +613,27 @@ ENTRA_EOF
 
   local sp_id
   sp_id="$(az ad sp show --id "$APP_ID" --query id -o tsv 2>/dev/null || az ad sp create --id "$APP_ID" --query id -o tsv)"
-  az rest --method POST --uri "https://graph.microsoft.com/v1.0/servicePrincipals/${sp_id}/appRoleAssignedTo" \
-    --headers "Content-Type=application/json" \
-    --body "{\"principalId\":\"${DEPLOYER_OID}\",\"resourceId\":\"${sp_id}\",\"appRoleId\":\"${ROLE_OWNER}\"}" \
-    -o none 2>/dev/null || true
+  local attempt assigned
+  for attempt in $(seq 1 8); do
+    assigned="$(az rest --method GET --uri "https://graph.microsoft.com/v1.0/servicePrincipals/${sp_id}/appRoleAssignedTo" \
+      --query "value[?principalId=='${DEPLOYER_OID}' && appRoleId=='${ROLE_OWNER}'].id | [0]" -o tsv 2>/dev/null || true)"
+    if [[ -n "$assigned" ]]; then
+      echo "[deploy-console-azure] Entra Owner appRole assignment verified (app=${ENTRA_APP_NAME}, appId=${APP_ID})"
+      return 0
+    fi
+    az rest --method POST --uri "https://graph.microsoft.com/v1.0/servicePrincipals/${sp_id}/appRoleAssignedTo" \
+      --headers "Content-Type=application/json" \
+      --body "{\"principalId\":\"${DEPLOYER_OID}\",\"resourceId\":\"${sp_id}\",\"appRoleId\":\"${ROLE_OWNER}\"}" \
+      -o none 2>/dev/null || true
+    sleep 3
+  done
+  assigned="$(az rest --method GET --uri "https://graph.microsoft.com/v1.0/servicePrincipals/${sp_id}/appRoleAssignedTo" \
+    --query "value[?principalId=='${DEPLOYER_OID}' && appRoleId=='${ROLE_OWNER}'].id | [0]" -o tsv 2>/dev/null || true)"
+  if [[ -z "$assigned" ]]; then
+    echo "ERROR: Entra Owner appRole assignment failed readback verification for deployer=${DEPLOYER_OID} on app=${APP_ID}" >&2
+    exit 1
+  fi
+  echo "[deploy-console-azure] Entra Owner appRole assignment verified (app=${ENTRA_APP_NAME}, appId=${APP_ID})"
 }
 
 # ==============================================================================
@@ -657,13 +738,15 @@ if [[ "$RUNTIME" == "aca" ]]; then
     --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CORE_ID" \
     --ingress internal --target-port 8014 --allow-insecure \
     --min-replicas 1 --max-replicas 2 --cpu 0.5 --memory 1.0Gi \
-    --secrets "fdai-database-url=${FDAI_DB_DSN}" \
+    --secrets "fdai-database-url=${FDAI_DB_DSN}" "operator-control-token=${OPERATOR_CONTROL_TOKEN}" \
     --env-vars \
       FDAI_REPO_ROOT=/app \
       FDAI_CORE_CONTROL_PLANE_HOST=0.0.0.0 \
       HOST=0.0.0.0 \
       FDAI_CORE_CONTROL_PLANE_PORT=8014 \
       FDAI_DATABASE_URL=secretref:fdai-database-url \
+      FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token \
+      FDAI_ALERT_OPERATOR_URL=http://ca-fdai-operator \
       FDAI_AZURE_INVENTORY_OBSERVER_ENABLED=1 \
       FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
       FDAI_AZURE_SUBSCRIPTION_IDS="${SUB_ID}" \
@@ -681,16 +764,18 @@ if [[ "$RUNTIME" == "aca" ]]; then
     --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CONSOLE_ID" \
     --ingress internal --target-port 8010 --allow-insecure \
     --min-replicas 1 --max-replicas 2 --cpu 0.5 --memory 1.0Gi \
-    --secrets "fdai-database-url=${FDAI_DB_DSN}" "easy-auth-assertion-key=${ASSERT_KEY}" \
+    --secrets "fdai-database-url=${FDAI_DB_DSN}" "easy-auth-assertion-key=${ASSERT_KEY}" "operator-control-token=${OPERATOR_CONTROL_TOKEN}" \
     --env-vars \
       FDAI_REPO_ROOT=/app \
       FDAI_OPERATOR_SERVICE_HOST=0.0.0.0 \
       HOST=0.0.0.0 \
       FDAI_OPERATOR_SERVICE_PORT=8010 \
+      FDAI_CORE_URL=http://ca-fdai-core \
       FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
       FDAI_API_AUDIENCE="api://${APP_ID}" \
       FDAI_DATABASE_URL=secretref:fdai-database-url \
       FDAI_EASY_AUTH_ASSERTION_KEY=secretref:easy-auth-assertion-key \
+      FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token \
       "${LLM_ENV_ARGS[@]}" \
     -o none
 
@@ -701,16 +786,20 @@ if [[ "$RUNTIME" == "aca" ]]; then
     --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CONSOLE_ID" \
     --ingress external --target-port 5290 \
     --min-replicas 1 --max-replicas 3 --cpu 0.5 --memory 1.0Gi \
-    --secrets "fdai-database-url=${FDAI_DB_DSN}" "easy-auth-assertion-key=${ASSERT_KEY}" \
+    --secrets "fdai-database-url=${FDAI_DB_DSN}" "easy-auth-assertion-key=${ASSERT_KEY}" "operator-control-token=${OPERATOR_CONTROL_TOKEN}" \
     --env-vars \
       FDAI_REPO_ROOT=/app \
       FDAI_OPERATOR_URL=http://ca-fdai-operator \
       FDAI_CORE_URL=http://ca-fdai-core \
       AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
       FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
+      FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
+      FDAI_API_AUDIENCE="api://${APP_ID}" \
       FDAI_CONSOLE_V4_TRUST_EASY_AUTH=1 \
+      FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1 \
       FDAI_DATABASE_URL=secretref:fdai-database-url \
       FDAI_EASY_AUTH_ASSERTION_KEY=secretref:easy-auth-assertion-key \
+      FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token \
       "${LLM_ENV_ARGS[@]}" \
     --query properties.configuration.ingress.fqdn -o tsv)"
 
@@ -728,7 +817,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
 
   ENTRA_SECRET="$(az ad app credential reset --id "$APP_ID" --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv)"
   az containerapp secret set -g "$RG" -n ca-fdai-console-v4 --secrets "microsoft-provider-authentication-secret=${ENTRA_SECRET}" -o none
-  unset ENTRA_SECRET ASSERT_KEY FDAI_DB_DSN
+  unset ENTRA_SECRET ASSERT_KEY OPERATOR_CONTROL_TOKEN FDAI_DB_DSN
 
   AUTH_CFG="$(mktemp /tmp/.fdai-auth-XXXXXX.json)"
   TEMP_FILES+=("$AUTH_CFG")
@@ -775,7 +864,36 @@ AUTH_EOF
     az containerapp hostname bind -g "$RG" -n ca-fdai-console-v4 --hostname "$CUSTOM_DOMAIN" --environment "$ENV_NAME" --validation-method CNAME -o none
   fi
 
-  echo "[deploy-console-azure] READY (ACA, db=${DATABASE_MODE}): https://${CUSTOM_DOMAIN:-$CONSOLE_FQDN} (default=https://${CONSOLE_FQDN}, region=${REGION})"
+  if [[ "$VERIFY_LIVE" == "1" ]]; then
+    echo "[deploy-console-azure] Running live post-deploy health & Easy Auth boundary checks on https://${CONSOLE_FQDN}..."
+    LIVE_OK=0
+    for _ in $(seq 1 18); do
+      H_CODE="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/healthz" 2>/dev/null || echo 000)"
+      R_CODE="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/readyz" 2>/dev/null || echo 000)"
+      if [[ "$H_CODE" == "200" && "$R_CODE" == "200" ]]; then
+        LIVE_OK=1
+        break
+      fi
+      sleep 5
+    done
+    if [[ "$LIVE_OK" != "1" ]]; then
+      echo "ERROR: live health verification failed (healthz=${H_CODE:-000}, readyz=${R_CODE:-000})" >&2
+      exit 1
+    fi
+    UNAUTH_META="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v4/meta" 2>/dev/null || echo 000)"
+    if [[ "$UNAUTH_META" != "302" && "$UNAUTH_META" != "401" && "$UNAUTH_META" != "403" ]]; then
+      echo "ERROR: fail-closed auth boundary violated: unauthenticated /api/v4/meta returned HTTP ${UNAUTH_META} (expected 302/401/403)" >&2
+      exit 1
+    fi
+    UNAUTH_MUT="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -X POST -H 'Content-Type: application/json' -d '{"alert_key":"inv:probe","action":"ack"}' -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v4/subscription-shield/inbox-alerts/action" 2>/dev/null || echo 000)"
+    if [[ "$UNAUTH_MUT" != "302" && "$UNAUTH_MUT" != "401" && "$UNAUTH_MUT" != "403" ]]; then
+      echo "ERROR: fail-closed mutation boundary violated: unauthenticated POST inbox-alerts/action returned HTTP ${UNAUTH_MUT}" >&2
+      exit 1
+    fi
+    echo "[deploy-console-azure] Live health & fail-closed auth verified (healthz=200, readyz=200, unauth_meta=${UNAUTH_META}, unauth_mut=${UNAUTH_MUT}, entra_app_id=${APP_ID})"
+  fi
+
+  echo "[deploy-console-azure] READY (ACA, db=${DATABASE_MODE}): https://${CUSTOM_DOMAIN:-$CONSOLE_FQDN} (default=https://${CONSOLE_FQDN}, region=${REGION}, rg=${RG}, entra_app_id=${APP_ID})"
   exit 0
 fi
 
@@ -884,6 +1002,7 @@ fi
 # Least-privilege split Secrets via stdin YAML:
 # - fdai-db-secret: Core, Operator, Console
 # - fdai-easy-auth-secret: Operator and Console ONLY (NEVER Core)
+# - fdai-control-token-secret: Core, Operator, Console internal fail-closed control token
 kubectl -n "$K8S_NAMESPACE" apply -f - >/dev/null <<RTSEC_EOF
 apiVersion: v1
 kind: Secret
@@ -900,8 +1019,16 @@ metadata:
 type: Opaque
 stringData:
   FDAI_EASY_AUTH_ASSERTION_KEY: "${ASSERT_KEY}"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: fdai-control-token-secret
+type: Opaque
+stringData:
+  FDAI_OPERATOR_CONTROL_TOKEN: "${OPERATOR_CONTROL_TOKEN}"
 RTSEC_EOF
-unset FDAI_DB_DSN ASSERT_KEY
+unset FDAI_DB_DSN ASSERT_KEY OPERATOR_CONTROL_TOKEN
 
 kubectl -n "$K8S_NAMESPACE" apply -f "$ROOT/deploy_rs/k8s-core-deployment.yaml" >/dev/null
 kubectl -n "$K8S_NAMESPACE" apply -f "$ROOT/deploy_rs/k8s-operator-deployment.yaml" >/dev/null
@@ -961,6 +1088,8 @@ kubectl -n "$K8S_NAMESPACE" patch deployment/fdai-console-v4 --type=merge -p \
 
 kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-core-control-plane \
   --from=secret/fdai-db-secret \
+  --from=secret/fdai-control-token-secret \
+  FDAI_ALERT_OPERATOR_URL="http://fdai-operator-service.${K8S_NAMESPACE}.svc.cluster.local:8010" \
   FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
   FDAI_AZURE_SUBSCRIPTION_IDS="${SUB_ID}" \
   AZURE_CLIENT_ID="${UAMI_CORE_CLIENT_ID}" \
@@ -986,10 +1115,12 @@ fi
 kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-operator-service \
   --from=secret/fdai-db-secret \
   --from=secret/fdai-easy-auth-secret \
+  --from=secret/fdai-control-token-secret \
   FDAI_REPO_ROOT=/app \
   FDAI_OPERATOR_SERVICE_HOST=0.0.0.0 \
   HOST=0.0.0.0 \
   FDAI_OPERATOR_SERVICE_PORT=8010 \
+  FDAI_CORE_URL="http://fdai-core-control-plane.${K8S_NAMESPACE}.svc.cluster.local:8014" \
   FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
   FDAI_API_AUDIENCE="api://${APP_ID}" \
   "${K8S_LLM_ENVS[@]}" >/dev/null
@@ -997,8 +1128,12 @@ kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-operator-service \
 kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-console-v4 \
   --from=secret/fdai-db-secret \
   --from=secret/fdai-easy-auth-secret \
+  --from=secret/fdai-control-token-secret \
   AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
   FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
+  FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
+  FDAI_API_AUDIENCE="api://${APP_ID}" \
+  FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1 \
   "${K8S_LLM_ENVS[@]}" >/dev/null
 
 kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-core-control-plane --timeout=240s

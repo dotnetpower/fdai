@@ -146,8 +146,8 @@
     "console_rs/src/domains/evidence/wef_vector_pdf/part1_credititem.rs": "225ac857601b61dae423661b632add182ab01cc3d7e49c6be07f12a48533fd48",
     "console_rs/src/domains/evidence/wef_vector_pdf/part2_compose_wef_report_typst.rs": "b41b14c8d825095d267082431e9825b50486b513330cf121bf3d4554a163c350",
     "console_rs/src/domains/governance/mod.rs": "dd60c98669df00786d3b85f613e3e7d1be51f9852aad89a17a091339f50f638a",
-    "console_rs/src/domains/governance/part1_ruleslistcacheentry.rs": "79e229c3a824b1bda57ba238e20a8ecf8c19d22da83dff4d1e054a333f967d43",
-    "console_rs/src/domains/governance/part2_governance_rule_detail.rs": "e2303145f56ac75ecf817f2579163cbdf271b7fc8fd41b4b5d4e14b8f4109ddb",
+    "console_rs/src/domains/governance/part1_ruleslistcacheentry.rs": "c55656f17cf902940c54e6863c0805d80d9503836d89fc7c679f24e9a7636301",
+    "console_rs/src/domains/governance/part2_governance_rule_detail.rs": "ad01d978a8314380837bef4944d7d8f15b4fc65dc92c346fc57a1d0506e83175",
     "console_rs/src/domains/governance/part3_governance_documents.rs": "5136c64c4a02142b513b8d757f923de12273739eb88944b3d07732217eed7f42",
     "console_rs/src/domains/governance/tests.rs": "9f4616fbb620a2e5143afccf7aa26695051e120aac745416fa66f57fb1fecdd2",
     "console_rs/src/domains/governance/threat_intel_ui_tests.rs": "bf1419883aadc49345fdd6fb35e38d5fd0b5323cc56797320be0a8cfe79e024f",
@@ -265,7 +265,7 @@
     "console_rs/src/shell.rs": "475f9d2d6081ef5489685041d2bf2861d9083dd243df74ea9e057da941a63ed7",
     "console_rs/src/stencil.rs": "982c4fe90d701d3b0ab7785071d966f398c63278c502db1a31bff507d91ca9c5",
     "console_rs/src/template_loader.rs": "dbf403650c4e6741db8eaa1b2f1a0cc64255cb475f443198db05324c2dad8203",
-    "console_rs/src/upstream.rs": "919799e1d77d0dbb875f85c1bf81bc0c6d7be221343e1ed35cf52e2daa7c5b61",
+    "console_rs/src/upstream.rs": "8e9e18fc9b32177b6eb4ffd24566213c9700da8a6a1faaa525770dcb9627edc8",
     "console_rs/templates/agents.html": "08b8d794b857db14602ad3cbbd67e052fbb4d501d6f1a91dddd54cb85b2f599e",
     "console_rs/templates/agents/panels/agent-activity.html": "fa529609fc16990d7a7623a9bb777549f7273e2e94fd284b980e6c69cad945a0",
     "console_rs/templates/agents/panels/agents.html": "dbfa6a68f1654c96d790c9e4ab4e1696fe525a5ab6c9b4d83ee86975144a59bb",
@@ -4737,7 +4737,7 @@
     "tools_rs/fdai-xtask/src/ops.rs": "ffe75d546e33223084f9b3712d2f141ed8f6513f122a86f788843a6f07a06e17",
     "tools_rs/fdai-xtask/src/repo_ops.rs": "46983659210d53f6f4fef68787ed5f8e38d5b257510356aa859bb60fa73c74d9"
   },
-  "generated_at": "2026-12-13T16:49:42Z",
+  "generated_at": "2026-12-13T17:10:33Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

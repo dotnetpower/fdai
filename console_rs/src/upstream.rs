@@ -479,8 +479,12 @@ mod tests {
             )
             .with_state(());
 
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
+        let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:0").await else {
+            panic!("loopback test listener bind failed");
+        };
+        let Ok(addr) = listener.local_addr() else {
+            panic!("loopback test listener local_addr failed");
+        };
         tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
         });

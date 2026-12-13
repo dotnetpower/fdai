@@ -59,8 +59,8 @@ release-hub-up: ## run Pure-Rust FDAI Release Hub server + UI on 127.0.0.1:8022
 lifecycle-hub-up: ## run Pure-Rust FDAI Lifecycle Hub server + UI on 127.0.0.1:8021
 	cargo run $(CARGO_FLAGS) -p fdai-hub -- --host 127.0.0.1 --port 8021 --static-dir lifecycle_rs/hub/ui/dist
 
-azd-up: ## deploy public dev Core from the active az login; asks for region
-	@scripts/deployment/azure/azd-up.sh
+azd-up: ## deploy FDAI to Azure from the active az login using explicit source mode
+	@scripts/deployment/azure/fdai-up.sh --source .
 
 genesis-up: ## explain the retired Terraform-stream prototype and canonical fdaictl path
 	@scripts/deployment/azure/genesis-up.sh
