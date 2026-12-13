@@ -4,8 +4,7 @@ pub mod hub_bootstrap_exec;
 pub mod hub_catalog;
 pub mod hub_routes;
 pub mod hub_state;
-pub mod sse_guard;
-pub mod strangler_oracle;
+pub use fdai_contracts::sse_guard;
 pub use fdai_domain_core::GateVerdict;
 pub use fdai_ports::TransactionalOutboxPort;
 

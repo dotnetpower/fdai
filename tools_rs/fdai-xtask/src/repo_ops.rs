@@ -5,7 +5,7 @@
 
 use ring::digest::{Context, SHA256};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -68,45 +68,7 @@ fn is_sha256_hex(s: &str) -> bool {
 /// Deterministic canonical JSON (sorted keys, compact separators) matching
 /// `json.dumps(payload, sort_keys=True, separators=(",", ":"))`.
 pub fn canonical_json_bytes(val: &Value) -> Vec<u8> {
-    let mut out = String::new();
-    write_canonical_json(val, &mut out);
-    out.into_bytes()
-}
-
-fn write_canonical_json(val: &Value, out: &mut String) {
-    match val {
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {
-            if let Ok(s) = serde_json::to_string(val) {
-                out.push_str(&s);
-            }
-        }
-        Value::Array(arr) => {
-            out.push('[');
-            for (i, item) in arr.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                write_canonical_json(item, out);
-            }
-            out.push(']');
-        }
-        Value::Object(map) => {
-            let sorted: BTreeMap<&str, &Value> =
-                map.iter().map(|(k, v)| (k.as_str(), v)).collect();
-            out.push('{');
-            for (i, (k, v)) in sorted.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                if let Ok(ks) = serde_json::to_string(k) {
-                    out.push_str(&ks);
-                }
-                out.push(':');
-                write_canonical_json(v, out);
-            }
-            out.push('}');
-        }
-    }
+    fdai_contracts::digest::canonical_json_bytes(val)
 }
 
 // =========================================================================

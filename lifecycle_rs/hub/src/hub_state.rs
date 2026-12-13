@@ -78,37 +78,7 @@ pub fn format_unix_rfc3339(secs: u64) -> String {
 
 #[must_use]
 pub fn canonical_json_bytes(val: &Value) -> Vec<u8> {
-    let mut out = String::new();
-    write_canonical(val, &mut out);
-    out.into_bytes()
-}
-
-fn write_canonical(val: &Value, out: &mut String) {
-    match val {
-        Value::Object(map) => {
-            out.push('{');
-            let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort();
-            for (i, k) in keys.iter().enumerate() {
-                if i > 0 { out.push(','); }
-                if let Ok(s) = serde_json::to_string(k) { out.push_str(&s); }
-                out.push(':');
-                if let Some(v) = map.get(*k) { write_canonical(v, out); }
-            }
-            out.push('}');
-        }
-        Value::Array(arr) => {
-            out.push('[');
-            for (i, item) in arr.iter().enumerate() {
-                if i > 0 { out.push(','); }
-                write_canonical(item, out);
-            }
-            out.push(']');
-        }
-        other => {
-            if let Ok(s) = serde_json::to_string(other) { out.push_str(&s); }
-        }
-    }
+    fdai_contracts::digest::canonical_json_bytes(val)
 }
 
 #[must_use]

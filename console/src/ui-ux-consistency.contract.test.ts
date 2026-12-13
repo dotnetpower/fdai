@@ -75,7 +75,7 @@ describe("UI/UX and functional consistency static contracts", () => {
   it("requires programmatic accessible labels on form controls across Console and Lifecycle Hub UI", async () => {
     const files = [
       ...(await collectTsxFiles(CONSOLE_SRC)),
-      ...(await collectTsxFiles(path.join(REPO_ROOT, "lifecycle/hub/ui/src"))),
+      ...(await collectTsxFiles(path.join(REPO_ROOT, "lifecycle_rs/hub/ui/src"))),
     ];
     const unlabeled: string[] = [];
     for (const file of files) {
@@ -114,7 +114,7 @@ describe("UI/UX and functional consistency static contracts", () => {
   it("requires explicit type= on every <button> across Console and Lifecycle Hub UI", async () => {
     const files = [
       ...(await collectTsxFiles(CONSOLE_SRC)),
-      ...(await collectTsxFiles(path.join(REPO_ROOT, "lifecycle/hub/ui/src"))),
+      ...(await collectTsxFiles(path.join(REPO_ROOT, "lifecycle_rs/hub/ui/src"))),
     ];
     const missingType: string[] = [];
     for (const file of files) {

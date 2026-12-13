@@ -1,5 +1,3 @@
-pub mod root_tools;
-pub mod root_scripts;
 pub mod about;
 pub mod acr_publish;
 pub mod aks_catalog_review;

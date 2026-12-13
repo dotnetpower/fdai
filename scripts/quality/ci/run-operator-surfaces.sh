@@ -10,9 +10,9 @@ npm --prefix console exec -- tsc --noEmit -p console/tsconfig.tests.json
 npm --prefix console run build
 npm --prefix cli test
 npm --prefix cli run typecheck
-npm --prefix lifecycle/hub/ui run typecheck
-npm --prefix lifecycle/hub/ui test
-npm --prefix lifecycle/hub/ui run build
-npm --prefix lifecycle/release-hub/ui run typecheck
-npm --prefix lifecycle/release-hub/ui test
-npm --prefix lifecycle/release-hub/ui run build
+npm --prefix lifecycle_rs/hub/ui run typecheck
+npm --prefix lifecycle_rs/hub/ui test
+npm --prefix lifecycle_rs/hub/ui run build
+npm --prefix lifecycle_rs/release-hub/ui run typecheck
+npm --prefix lifecycle_rs/release-hub/ui test
+npm --prefix lifecycle_rs/release-hub/ui run build

@@ -22,8 +22,7 @@ pub mod temporal_causal_worker;
 pub mod threat_intel_feed;
 pub mod telemetry_wave23_extensions;
 pub mod migrated;
-pub mod sse_guard;
-pub mod strangler_oracle;
+pub use fdai_contracts::sse_guard;
 pub use fdai_domain_core::GateVerdict;
 pub use fdai_ports::TransactionalOutboxPort;
 

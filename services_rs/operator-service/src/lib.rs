@@ -1,7 +1,6 @@
 pub mod migrated;
 pub mod slack_bidirectional_gateway;
-pub mod sse_guard;
-pub mod strangler_oracle;
+pub use fdai_contracts::sse_guard;
 pub mod subscription_shield_projection;
 pub use fdai_domain_core::GateVerdict;
 pub use fdai_ports::TransactionalOutboxPort;

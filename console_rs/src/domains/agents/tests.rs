@@ -81,10 +81,7 @@ fn agents_pantheon_catalog_preserves_15_agent_invariants() {
         .parent()
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    let icons_dir = {
-        let rust_owned = root.join("console_rs/assets/agent-icons");
-        if rust_owned.is_dir() { rust_owned } else { root.join("console/public/agent-icons") }
-    };
+    let icons_dir = root.join("console_rs/assets/agent-icons");
     for agent in PANTHEON_CATALOG {
         let icon_file = icons_dir.join(format!("{}.svg", agent.slug));
         assert!(

@@ -1439,23 +1439,7 @@ pub(super) fn contains_spaced_call(haystack_lower: &str, fn_name: &str) -> bool 
 }
 
 pub(super) fn sha256_bytes(input: &[u8]) -> [u8; 32] {
-    let hex = sha256_hex(input);
-    let mut out = [0u8; 32];
-    for (i, chunk) in hex.as_bytes().as_chunks::<2>().0.iter().take(32).enumerate() {
-        let hi = hex_nibble(chunk[0]);
-        let lo = hex_nibble(chunk[1]);
-        out[i] = (hi << 4) | lo;
-    }
-    out
-}
-
-pub(super) fn hex_nibble(b: u8) -> u8 {
-    match b {
-        b'0'..=b'9' => b - b'0',
-        b'a'..=b'f' => b - b'a' + 10,
-        b'A'..=b'F' => b - b'A' + 10,
-        _ => 0,
-    }
+    fdai_contracts::digest::sha256_bytes(input)
 }
 
 pub(super) fn looks_like_email(tok: &str) -> bool {

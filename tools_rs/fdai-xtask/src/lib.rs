@@ -90,14 +90,14 @@ pub fn verify_workspace_zero_python_and_core_isolation(workspace_root: &Path) ->
     let manifest_raw = fs::read_to_string(workspace_root.join("rust_cutover_manifest.json")).unwrap_or_default();
     let enforce_zero_py_all = manifest_raw.contains("\"mode\": \"greenfield\"")
         || manifest_raw.contains("\"cutover_complete\": true");
-    let crates_dir = if workspace_root.join("crates_rs/core").is_dir() { "crates_rs" } else { "crates" };
+    let crates_dir = "crates";
     let mut checked = 0_usize;
     check_core_layer_isolation(&workspace_root.join(format!("{crates_dir}/core")), &mut checked)?;
     check_real_infra_adapters_and_ops(workspace_root, crates_dir, &mut checked)?;
     if enforce_zero_py_all {
         scan_tree_for_bypasses_and_py(workspace_root, true, false, &mut checked)?;
     } else {
-        for rdir in ["crates", "crates_rs", "services_rs", "lifecycle_rs", "extensions_rs", "benchmarks_rs", "tools_rs", "migrations", "migrations_rs", "deploy_rs"] {
+        for rdir in ["crates", "services_rs", "lifecycle_rs", "extensions_rs", "benchmarks_rs", "tools_rs", "migrations", "deploy_rs"] {
             let rp = workspace_root.join(rdir);
             if let Ok(meta) = fs::symlink_metadata(&rp) {
                 if meta.file_type().is_symlink() {
@@ -134,8 +134,7 @@ fn check_real_infra_adapters_and_ops(workspace_root: &Path, crates_dir: &str, ch
             *checked += 1;
         }
     }
-    let mig_dir = if workspace_root.join("migrations_rs").is_dir() { "migrations_rs" } else { "migrations" };
-    let mig_manifest = workspace_root.join(format!("{mig_dir}/0000_migration_manifest.json"));
+    let mig_manifest = workspace_root.join("migrations/0000_migration_manifest.json");
     if mig_manifest.is_file() {
         let raw = fs::read(&mig_manifest).map_err(|e| e.to_string())?;
         check_no_forbidden_attribution(&mig_manifest, &raw)?;
