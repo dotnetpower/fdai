@@ -57,7 +57,7 @@ mod part3_query_deliberation_roi;
 #[allow(unused_imports)]
 pub use part3_query_deliberation_roi::{is_allowed_research_tool, evaluate_turn_hot_binding, run_causal_do_and_counterfactual_kernel, execute_research_tool, extract_mentioned_agent_from_text};
 #[allow(unused_imports)]
-use part3_query_deliberation_roi::{query_deliberation_roi, handle_deliberation_feedback, default_research_plan_for_agent, sanitize_research_arg, sanitize_xml_attr_value, deterministic_floor_bids, run_floor_bidding, handle_deliberation_intervene, handle_get_deliberation, handle_get_policy, handle_put_policy};
+use part3_query_deliberation_roi::{query_deliberation_roi, handle_deliberation_feedback_authed, default_research_plan_for_agent, sanitize_research_arg, sanitize_xml_attr_value, deterministic_floor_bids, run_floor_bidding, handle_deliberation_intervene_authed, handle_get_deliberation, handle_get_policy, handle_put_policy};
 mod part4_run_deliberation;
 #[allow(unused_imports)]
 pub use part4_run_deliberation::{agent_persona_prompt, build_transcript_context, build_prompt_audit_value};

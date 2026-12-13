@@ -51,6 +51,13 @@ pub(crate) async fn require_internal_control_operator(
     require_effect_auth(headers, WRITE_ROLES).await
 }
 
+pub(crate) async fn require_internal_control_owner(
+    headers: &HeaderMap,
+) -> Result<(), Response> {
+    const OWNER_ROLES: &[OperatorRole] = &[OperatorRole::Owner];
+    require_effect_auth(headers, OWNER_ROLES).await
+}
+
 async fn require_effect_auth(
     headers: &HeaderMap,
     required_roles: &[OperatorRole],

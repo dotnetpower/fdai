@@ -1329,6 +1329,37 @@ pub(super) fn evaluate_and_record(
         None
     };
 
+    let realtime_signals: Vec<crate::realtime_admin_alert_bridge::AdminAlertSignal> = assessment
+        .notifications
+        .iter()
+        .filter(|n| n.should_deliver_now)
+        .map(|n| {
+            let sev = match n.severity {
+                AttackPathSeverity::Critical => "critical",
+                AttackPathSeverity::High => "high",
+                AttackPathSeverity::Medium => "medium",
+                AttackPathSeverity::Low => "low",
+            };
+            crate::realtime_admin_alert_bridge::AdminAlertSignal {
+                dedup_key: format!("{}:{}", snapshot.subscription_id, n.dedup_key),
+                source: String::from("subscription_shield"),
+                severity: String::from(sev),
+                scope: snapshot.subscription_id.clone(),
+                title: n.title_en.clone(),
+                body: n.body_en.clone(),
+                recommended_action: if n.proposed_action_types.is_empty() {
+                    String::from("inspect_and_contain")
+                } else {
+                    n.proposed_action_types.join(", ")
+                },
+                requires_hil_approval: n.requires_hil_approval,
+            }
+        })
+        .collect();
+    if !realtime_signals.is_empty() {
+        let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&realtime_signals);
+    }
+
     Ok(ShieldEvaluationResponse {
         assessment,
         dispatch_receipts: receipts,

@@ -1400,11 +1400,11 @@ pub fn build_deliberation_routes(state: PantheonDeliberationState) -> Router {
         .route("/internal/deliberations/stream", get(handle_deliberation_stream))
         .route(
             "/internal/deliberations/{id}/feedback",
-            post(handle_deliberation_feedback),
+            post(handle_deliberation_feedback_authed),
         )
         .route(
             "/internal/deliberations/{id}/intervene",
-            post(handle_deliberation_intervene),
+            post(handle_deliberation_intervene_authed),
         )
         .route("/internal/deliberations/{id}", get(handle_get_deliberation))
         .with_state(state)

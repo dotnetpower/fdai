@@ -17,9 +17,8 @@ use crate::azure_log_observer_telemetry::{
 use fdai_http_runtime::axum::{
     extract::State,
     http::StatusCode,
-    response::IntoResponse,
     routing::{get, post},
-    Json, Router,
+    Router,
 };
 use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
 use fdai_http_runtime::hyper::{body::Bytes, header, Method, Request};
@@ -251,46 +250,13 @@ impl ObservationCampaignCollectorsState {
     }
 }
 
-async fn require_collector_operator(
-    headers: &fdai_http_runtime::axum::http::HeaderMap,
-) -> Result<(), (StatusCode, Json<Value>)> {
-    let auth = fdai_http_runtime::OperatorAuthenticator::from_env().map_err(|err| {
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({"status": "auth_unavailable", "execution_authority": false, "error": err})),
-        )
-    })?;
-    let hdr = headers
-        .get(fdai_http_runtime::axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok());
-    auth.require_any(
-        hdr,
-        &[
-            fdai_http_runtime::OperatorRole::Contributor,
-            fdai_http_runtime::OperatorRole::Approver,
-            fdai_http_runtime::OperatorRole::Owner,
-        ],
-    )
-    .await
-    .map(|_| ())
-    .map_err(|err| {
-        let code = match err {
-            fdai_http_runtime::AuthError::Unauthenticated(_) => StatusCode::UNAUTHORIZED,
-            fdai_http_runtime::AuthError::Forbidden(_) => StatusCode::FORBIDDEN,
-        };
-        (
-            code,
-            Json(json!({"status": "denied", "execution_authority": false, "error": err.message()})),
-        )
-    })
-}
-
 pub fn build_extended_collectors_routes(state: ObservationCampaignCollectorsState) -> Router {
     Router::new()
         .route(
             "/internal/observation-campaign/collectors/status",
             get(|State(st): State<ObservationCampaignCollectorsState>| async move {
-                (StatusCode::OK, Json(st.snapshot.read().await.clone())).into_response()
+                let snap = st.snapshot.read().await.clone();
+                fdai_http_runtime::json_no_store(StatusCode::OK, json!(snap))
             }),
         )
         .route(
@@ -298,10 +264,16 @@ pub fn build_extended_collectors_routes(state: ObservationCampaignCollectorsStat
             post(
                 |State(st): State<ObservationCampaignCollectorsState>,
                  headers: fdai_http_runtime::axum::http::HeaderMap| async move {
-                    if let Err(resp) = require_collector_operator(&headers).await {
-                        return resp.into_response();
+                    if let Err(resp) =
+                        crate::effect_observation_gateway::require_internal_control_operator(
+                            &headers,
+                        )
+                        .await
+                    {
+                        return resp;
                     }
-                    (StatusCode::OK, Json(st.run_cycle_once().await)).into_response()
+                    let snap = st.run_cycle_once().await;
+                    fdai_http_runtime::json_no_store(StatusCode::OK, json!(snap))
                 },
             ),
         )

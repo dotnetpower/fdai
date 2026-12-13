@@ -724,6 +724,31 @@ impl PantheonControlLoopState {
                         .publish(PantheonAgent::Forseti, TOPIC_OBJECT_VERDICT, env);
                 }
 
+                // Forward newly detected Critical/High OPA rule verdicts to the real-time admin alert bridge.
+                let forseti_alerts: Vec<crate::realtime_admin_alert_bridge::AdminAlertSignal> =
+                    report
+                        .verdict_events
+                        .iter()
+                        .filter(|v| {
+                            crate::realtime_admin_alert_bridge::is_actionable_severity(&v.severity)
+                        })
+                        .map(|v| crate::realtime_admin_alert_bridge::AdminAlertSignal {
+                            dedup_key: format!("{}:{}", v.rule_id, v.resource_ref),
+                            source: String::from("pantheon_forseti_opa"),
+                            severity: v.severity.clone(),
+                            scope: v.resource_ref.clone(),
+                            title: format!("Rule violation: {} ({})", v.rule_id, v.resource_name),
+                            body: v.observation.clone(),
+                            recommended_action: format!("review_hil_gate:{}", v.gate_route),
+                            requires_hil_approval: true,
+                        })
+                        .collect();
+                if !forseti_alerts.is_empty() {
+                    let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(
+                        &forseti_alerts,
+                    );
+                }
+
                 // Publish bounded cycle measurement summary to Saga when any change or first cycle ran.
                 let is_first_cycle = self.snapshot.read().await.total_cycles == 0;
                 if is_first_cycle || report.newly_opened > 0 || report.newly_resolved > 0 || filter_ids.is_some() {

@@ -14,6 +14,7 @@ pub mod ontology_catalog_sync;
 pub mod pantheon_control_loop;
 pub mod pantheon_deliberation;
 pub mod pg_direct_access_guard;
+pub mod realtime_admin_alert_bridge;
 pub mod subscription_shield_collector;
 pub mod subscription_shield_gateway;
 pub mod telemetry_gateway;
