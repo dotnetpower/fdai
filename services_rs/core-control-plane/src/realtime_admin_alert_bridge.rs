@@ -931,15 +931,7 @@ async fn deliver_single_signal(
             validate_slack_api_response_body(&body_bytes)
         }
         AdminAlertTarget::Webhook { webhook_url } => {
-            let payload = json!({
-                "text": text,
-                "severity": s.severity,
-                "source": s.source,
-                "scope": s.scope,
-                "dedup_key": s.dedup_key,
-                "requires_hil_approval": s.requires_hil_approval
-            })
-            .to_string();
+            let payload = build_webhook_alert_payload(webhook_url, s, &text).to_string();
             let req = Request::builder()
                 .method(Method::POST)
                 .uri(webhook_url.as_str())
@@ -964,6 +956,86 @@ async fn deliver_single_signal(
         }
         AdminAlertTarget::OperatorService { .. } => Err(String::from("unexpected_operator_single")),
     }
+}
+
+#[must_use]
+pub fn is_teams_webhook_url(webhook_url: &str) -> bool {
+    let lower = webhook_url.trim().to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.split(':').next().unwrap_or("").trim_end_matches('.');
+    host.ends_with(".logic.azure.com")
+        || host.ends_with(".powerplatform.com")
+        || host.ends_with(".webhook.office.com")
+}
+
+#[must_use]
+pub fn build_webhook_alert_payload(webhook_url: &str, s: &AdminAlertSignal, text: &str) -> Value {
+    if is_teams_webhook_url(webhook_url) {
+        let sev_up = s.severity.trim().to_ascii_uppercase();
+        let rec_action = if s.recommended_action.trim().is_empty() {
+            "inspect_and_contain"
+        } else {
+            s.recommended_action.trim()
+        };
+        let summary = format!("[FDAI {sev_up}] {} — {}", s.scope, s.title);
+        return json!({
+            "type": "message",
+            "summary": summary,
+            "title": s.title,
+            "text": text,
+            "severity": s.severity,
+            "source": s.source,
+            "scope": s.scope,
+            "dedup_key": s.dedup_key,
+            "requires_hil_approval": s.requires_hil_approval,
+            "attachments": [
+                {
+                    "contentType": "application/vnd.microsoft.card.adaptive",
+                    "contentUrl": null,
+                    "content": {
+                        "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                        "type": "AdaptiveCard",
+                        "version": "1.4",
+                        "body": [
+                            {
+                                "type": "TextBlock",
+                                "size": "Medium",
+                                "weight": "Bolder",
+                                "text": format!("[FDAI {sev_up}] {}", s.title),
+                                "wrap": true
+                            },
+                            {
+                                "type": "FactSet",
+                                "facts": [
+                                    { "title": "Source", "value": s.source },
+                                    { "title": "Scope", "value": s.scope },
+                                    { "title": "Severity", "value": sev_up },
+                                    { "title": "Action", "value": rec_action },
+                                    { "title": "HIL Approval", "value": if s.requires_hil_approval { "Required" } else { "Not required" } }
+                                ]
+                            },
+                            {
+                                "type": "TextBlock",
+                                "text": s.body,
+                                "wrap": true
+                            }
+                        ]
+                    }
+                }
+            ]
+        });
+    }
+    json!({
+        "text": text,
+        "severity": s.severity,
+        "source": s.source,
+        "scope": s.scope,
+        "dedup_key": s.dedup_key,
+        "requires_hil_approval": s.requires_hil_approval
+    })
 }
 
 #[cfg(test)]
@@ -1079,6 +1151,31 @@ mod tests {
         assert_eq!(captured[0].1["alerts"][0]["dedup_key"], json!("k-live"));
         assert_eq!(captured[0].1["alerts"][0]["severity"], json!("critical"));
         Ok(())
+    }
+
+    #[test]
+    fn teams_webhook_payload_emits_adaptive_card_while_generic_webhook_stays_compact() {
+        let sig = sample_signal("teams-cve-1", "critical");
+        let text = "[FDAI CRITICAL] test";
+        let teams_url = "https://prod-01.koreacentral.logic.azure.com/workflows/abc/triggers/manual/paths/invoke";
+        assert!(is_teams_webhook_url(teams_url));
+        let teams_payload = build_webhook_alert_payload(teams_url, &sig, text);
+        assert_eq!(teams_payload["type"], "message");
+        assert_eq!(
+            teams_payload["attachments"][0]["contentType"],
+            "application/vnd.microsoft.card.adaptive"
+        );
+        assert_eq!(
+            teams_payload["attachments"][0]["content"]["type"],
+            "AdaptiveCard"
+        );
+        assert_eq!(teams_payload["text"], text);
+
+        let slack_url = "https://hooks.slack.com/services/T00/B00/XYZ";
+        assert!(!is_teams_webhook_url(slack_url));
+        let slack_payload = build_webhook_alert_payload(slack_url, &sig, text);
+        assert!(slack_payload.get("attachments").is_none());
+        assert_eq!(slack_payload["text"], text);
     }
 
     #[test]

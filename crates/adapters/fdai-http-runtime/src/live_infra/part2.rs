@@ -1482,7 +1482,10 @@ impl LiveInfraHandle {
                 if let Ok(parsed) = serde_json::from_str::<Value>(cell_str(row, 0)) {
                     if let Some(items) = parsed.get("activations").and_then(Value::as_object) {
                         for (rule_id, val) in items {
-                            if let Ok(rec) = serde_json::from_value::<StoredRuleActivation>(val.clone()) {
+                            if let Ok(mut rec) = serde_json::from_value::<StoredRuleActivation>(val.clone()) {
+                                if rec.mode.trim().eq_ignore_ascii_case("disabled") && !rec.mandatory_active {
+                                    rec.enabled = false;
+                                }
                                 out.insert(rule_id.clone(), rec);
                             }
                         }
@@ -1492,16 +1495,27 @@ impl LiveInfraHandle {
         }
         let single_sql = "SELECT key, value::text FROM state_kv \
                           WHERE key LIKE 'operator-state:governance:rule-activation:%' \
-                          ORDER BY updated_at ASC LIMIT 500";
+                          ORDER BY updated_at ASC LIMIT 5000";
         if let Some(sres) = self.pg_query(single_sql, now_iso).await {
             for row in &sres.rows {
                 let key = cell_str(row, 0);
                 let raw = cell_str(row, 1);
                 if let Some(rule_id) = key.strip_prefix("operator-state:governance:rule-activation:") {
-                    if let Ok(rec) = serde_json::from_str::<StoredRuleActivation>(raw) {
+                    if let Ok(mut rec) = serde_json::from_str::<StoredRuleActivation>(raw) {
+                        if rec.mode.trim().eq_ignore_ascii_case("disabled") && !rec.mandatory_active {
+                            rec.enabled = false;
+                        }
                         out.insert(rule_id.to_string(), rec);
                     } else if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
-                        if let Some(enabled) = parsed.get("enabled").and_then(Value::as_bool) {
+                        let mode_raw = parsed
+                            .get("mode")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|m| !m.is_empty());
+                        let mode_disabled =
+                            mode_raw.is_some_and(|m| m.eq_ignore_ascii_case("disabled"));
+                        if let Some(enabled_raw) = parsed.get("enabled").and_then(Value::as_bool).or(mode_disabled.then_some(false)) {
+                            let enabled = if mode_disabled { false } else { enabled_raw };
                             let severity = parsed
                                 .get("severity")
                                 .and_then(Value::as_str)
@@ -1511,9 +1525,7 @@ impl LiveInfraHandle {
                                 .get("mandatory_active")
                                 .and_then(Value::as_bool)
                                 .unwrap_or_else(|| is_mandatory_rule_severity(&severity));
-                            let mode = parsed
-                                .get("mode")
-                                .and_then(Value::as_str)
+                            let mode = mode_raw
                                 .map(String::from)
                                 .unwrap_or_else(|| {
                                     if enabled {

@@ -58,6 +58,7 @@ use models_and_ledger::{MIN_LIVE_PROBE_COOLDOWN_MS, EMBEDDED_ATTACK_PATH_CATALOG
 use shield_http_handlers::{handle_catalog, handle_evaluate, handle_project_azure, handle_get_assessment, handle_summary, handle_collect_live, AutonomousCycleHttpRequest, handle_hot_causal_autonomous_cycle, AdversarialEvalHttpRequest, handle_hot_causal_adversarial_eval, McpAuditRequest, TaintCheckRequest, handle_eventgrid_delta, handle_ingest_multi_surface, handle_mcp_audit};
 mod agentic_breakout_ledger;
 mod dynamic_rules_routes;
+pub use dynamic_rules_routes::spawn_initial_operator_projection_sync;
 pub mod dynamic_rules_runtime;
 mod handlers_core;
 pub mod threat_intel_cycle;

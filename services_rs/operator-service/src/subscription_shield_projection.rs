@@ -19,21 +19,38 @@ use fdai_http_runtime::axum::{
     Json, Router,
 };
 use fdai_http_runtime::hub_security::constant_time_eq_str;
+use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
+use fdai_http_runtime::serde::{Deserialize, Serialize};
 use fdai_http_runtime::serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write as _;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 pub const HEADER_OPERATOR_TOKEN: &str = "x-fdai-operator-token";
 pub const MAX_PROJECTION_BODY_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_PROJECTED_SUBSCRIPTIONS: usize = 256;
+pub const MAX_INTERNAL_INBOX_ALERTS: usize = 256;
+pub const RULE_OUTCOMES_STATE_KV_KEY: &str =
+    "operator-state:security:subscription-shield:rule-outcomes";
+static CHECKPOINT_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(crate = "fdai_http_runtime::serde")]
 struct ProjectionStore {
+    #[serde(default)]
     assessments: BTreeMap<String, SubscriptionDefenseAssessment>,
+    #[serde(default)]
     hot_causal_reports: BTreeMap<String, AzureResourceHotCausalReportContract>,
+    #[serde(default)]
     multi_surface_coverages: BTreeMap<String, Value>,
+    #[serde(default)]
     ontology_causal_hot_summaries: BTreeMap<String, Value>,
+    #[serde(default)]
     threat_intel_dynamic_rules: Option<Value>,
+    #[serde(default)]
+    internal_alerts: Vec<(String, SecurityAlertNotification)>,
 }
 
 #[derive(Clone, Default)]
@@ -41,6 +58,8 @@ pub struct SubscriptionShieldProjectionState {
     store: Arc<RwLock<ProjectionStore>>,
     sync_token: Arc<Option<String>>,
     slack_notifier: Option<crate::slack_bidirectional_gateway::SlackBidirectionalState>,
+    checkpoint_path: Arc<Option<PathBuf>>,
+    pg_dsn: Arc<Option<String>>,
 }
 
 impl SubscriptionShieldProjectionState {
@@ -49,7 +68,23 @@ impl SubscriptionShieldProjectionState {
         let token = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN")
             .ok()
             .filter(|v| !v.trim().is_empty());
-        Self::new(token)
+        let mut state = Self::new(token);
+        if let Some(cp) = std::env::var("FDAI_OPERATOR_PROJECTION_CHECKPOINT_PATH")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+        {
+            state = state.with_checkpoint_path(PathBuf::from(cp));
+        }
+        if let Some(dsn) = std::env::var("FDAI_STATE_STORE_DSN")
+            .ok()
+            .or_else(|| std::env::var("FDAI_DATABASE_URL").ok())
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+        {
+            state.pg_dsn = Arc::new(Some(dsn));
+        }
+        state
     }
 
     #[must_use]
@@ -58,7 +93,28 @@ impl SubscriptionShieldProjectionState {
             store: Arc::new(RwLock::new(ProjectionStore::default())),
             sync_token: Arc::new(sync_token),
             slack_notifier: None,
+            checkpoint_path: Arc::new(None),
+            pg_dsn: Arc::new(None),
         }
+    }
+
+    #[must_use]
+    pub fn with_checkpoint_path(mut self, path: PathBuf) -> Self {
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            if let Ok(mut restored) =
+                fdai_http_runtime::serde_json::from_str::<ProjectionStore>(&raw)
+            {
+                if restored.internal_alerts.len() > MAX_INTERNAL_INBOX_ALERTS {
+                    let excess = restored.internal_alerts.len() - MAX_INTERNAL_INBOX_ALERTS;
+                    restored.internal_alerts.drain(..excess);
+                }
+                if let Ok(mut guard) = self.store.write() {
+                    *guard = restored;
+                }
+            }
+        }
+        self.checkpoint_path = Arc::new(Some(path));
+        self
     }
 
     #[must_use]
@@ -68,6 +124,156 @@ impl SubscriptionShieldProjectionState {
     ) -> Self {
         self.slack_notifier = Some(slack);
         self
+    }
+
+    /// Atomically persists the read-only projection snapshot (`tmp -> sync_all -> rename`)
+    /// so Console Overview, Choke Points, Inbox Alerts, and Rule Outcomes survive restarts.
+    /// Must only be called AFTER releasing any write lock on `self.store`.
+    pub fn persist_checkpoint_if_configured(&self) {
+        let Some(ref path) = *self.checkpoint_path else {
+            return;
+        };
+        let snapshot = match self.store.read() {
+            Ok(g) => g.clone(),
+            Err(_) => return,
+        };
+        let Ok(payload) = fdai_http_runtime::serde_json::to_vec(&snapshot) else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let seq = CHECKPOINT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_name = format!(
+            ".{}.tmp.{}.{seq}",
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("operator-projection"),
+            std::process::id()
+        );
+        let tmp_path = path.with_file_name(tmp_name);
+        let open_res = {
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                opts.mode(0o600);
+            }
+            opts.open(&tmp_path)
+        };
+        if let Ok(mut file) = open_res {
+            if file.write_all(&payload).is_ok() && file.sync_all().is_ok() {
+                let _ = std::fs::rename(&tmp_path, path);
+            } else {
+                let _ = std::fs::remove_file(&tmp_path);
+            }
+        }
+    }
+
+    /// Builds a bounded canonical `SecurityAlertNotification` from an internal alert payload.
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_internal_inbox_alert(
+        source: &str,
+        scope: &str,
+        dedup_key: &str,
+        severity: AttackPathSeverity,
+        title: &str,
+        body: &str,
+        action: &str,
+        requires_hil_approval: bool,
+    ) -> (String, SecurityAlertNotification) {
+        let cap = |s: &str, max_chars: usize| -> String { s.trim().chars().take(max_chars).collect() };
+        let clean_source = cap(source, 64);
+        let clean_scope = cap(scope, 128);
+        let clean_dedup = cap(dedup_key, 256);
+        let clean_title = cap(title, 256);
+        let clean_body = cap(body, 2048);
+        let clean_action = cap(action, 128);
+        (
+            clean_scope,
+            SecurityAlertNotification {
+                alert_id: format!("internal-{clean_source}-{clean_dedup}"),
+                route_name: clean_source,
+                trust_tier: String::from("a2_operational_alert"),
+                severity,
+                dedup_key: clean_dedup,
+                suppressed_by_cooldown: false,
+                suppressed_by_exemption: false,
+                held_by_change_window: false,
+                should_deliver_now: true,
+                requires_hil_approval,
+                autonomy_mode: String::from(SHADOW_AUTONOMY_MODE),
+                title_en: clean_title.clone(),
+                title_ko: clean_title,
+                body_en: clean_body.clone(),
+                body_ko: clean_body,
+                attack_path_ids: Vec::new(),
+                top_choke_points: Vec::new(),
+                proposed_action_types: vec![clean_action],
+                evidence_digest_fnv1a: 0,
+            },
+        )
+    }
+
+    /// Records actionable Critical/High alerts from `/internal/integrations/slack/alerts/dispatch`
+    /// so Console Inbox surfaces non-Shield detectors (Forseti OPA, ARM Delta, PG Guard, Hot-CVE)
+    /// even when Slack delivery is unconfigured.
+    pub fn record_internal_alerts(
+        &self,
+        alerts: Vec<(String, SecurityAlertNotification)>,
+    ) {
+        if alerts.is_empty() {
+            return;
+        }
+        if let Ok(mut guard) = self.store.write() {
+            for (scope, alert) in alerts {
+                guard
+                    .internal_alerts
+                    .retain(|(s, a)| !(s == &scope && a.dedup_key == alert.dedup_key));
+                guard.internal_alerts.push((scope, alert));
+                if guard.internal_alerts.len() > MAX_INTERNAL_INBOX_ALERTS {
+                    let excess = guard.internal_alerts.len() - MAX_INTERNAL_INBOX_ALERTS;
+                    guard.internal_alerts.drain(..excess);
+                }
+            }
+        }
+        self.persist_checkpoint_if_configured();
+    }
+
+    /// Best-effort bounded (2s) async persistence of `rule-outcomes` into PostgreSQL `state_kv`
+    /// so Console's direct-PG fallback (`operator-state:security:subscription-shield:rule-outcomes`)
+    /// always reflects live evaluated shield rule outcomes.
+    fn spawn_rule_outcomes_pg_persist_if_configured(&self) {
+        let Some(ref dsn) = *self.pg_dsn else {
+            return;
+        };
+        if tokio::runtime::Handle::try_current().is_err() {
+            return;
+        }
+        let payload = match self.store.read() {
+            Ok(g) => build_rule_outcomes_payload(&g.assessments),
+            Err(_) => return,
+        };
+        let dsn_owned = dsn.clone();
+        tokio::spawn(async move {
+            let Ok(pg_cfg) = PgConnectionConfig::from_dsn(&dsn_owned) else {
+                return;
+            };
+            let sql = format!(
+                "INSERT INTO state_kv (key, value, updated_at) \
+                 VALUES ({}, {}::jsonb, NOW()) \
+                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()",
+                pg_quote_literal(RULE_OUTCOMES_STATE_KV_KEY),
+                pg_quote_literal(&payload.to_string()),
+            );
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                PgWireClient::query_once(&pg_cfg, &sql),
+            )
+            .await;
+        });
     }
 
     fn verify_sync_token(&self, headers: &HeaderMap) -> Result<(), (StatusCode, &'static str)> {
@@ -286,6 +492,8 @@ async fn handle_sync(
     let alerts_snapshot = assessment.notifications.clone();
     match state.upsert_projection(assessment) {
         Ok(()) => {
+            state.persist_checkpoint_if_configured();
+            state.spawn_rule_outcomes_pg_persist_if_configured();
             let (alerts_queued_for_slack, alerts_suppressed_or_unconfigured) = state
                 .slack_notifier
                 .as_ref()
@@ -521,7 +729,7 @@ async fn handle_inbox_alerts(
             json!({ "error": "projection store lock poisoned" }),
         );
     };
-    if guard.assessments.is_empty() {
+    if guard.assessments.is_empty() && guard.internal_alerts.is_empty() {
         return json_no_store(
             StatusCode::OK,
             json!({
@@ -530,12 +738,20 @@ async fn handle_inbox_alerts(
             }),
         );
     }
+    let mut seen_keys: BTreeSet<(String, String)> = BTreeSet::new();
     let mut alerts: Vec<(&str, &SecurityAlertNotification)> = Vec::new();
     for (sub_id, a) in &guard.assessments {
         for n in &a.notifications {
-            if n.should_deliver_now {
+            if n.should_deliver_now
+                && seen_keys.insert((sub_id.clone(), n.dedup_key.clone()))
+            {
                 alerts.push((sub_id.as_str(), n));
             }
+        }
+    }
+    for (scope, n) in guard.internal_alerts.iter().rev() {
+        if n.should_deliver_now && seen_keys.insert((scope.clone(), n.dedup_key.clone())) {
+            alerts.push((scope.as_str(), n));
         }
     }
     alerts.sort_by_key(|(_, a)| a.severity);
@@ -559,29 +775,17 @@ async fn handle_inbox_alerts(
     )
 }
 
-async fn handle_rule_outcomes(
-    State(state): State<SubscriptionShieldProjectionState>,
-    headers: HeaderMap,
-) -> Response {
-    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers).await {
-        return json_no_store(status, json!({ "error": msg }));
-    }
-    let Ok(guard) = state.store.read() else {
-        return json_no_store(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "projection store lock poisoned" }),
-        );
-    };
-    if guard.assessments.is_empty() {
-        return json_no_store(
-            StatusCode::OK,
-            json!({
-                "measurement_status": "not-measured",
-                "evaluated": false,
-                "outcomes_by_signature": {},
-                "subscription_count": 0
-            }),
-        );
+#[must_use]
+pub fn build_rule_outcomes_payload(
+    assessments: &BTreeMap<String, SubscriptionDefenseAssessment>,
+) -> Value {
+    if assessments.is_empty() {
+        return json!({
+            "measurement_status": "not-measured",
+            "evaluated": false,
+            "outcomes_by_signature": {},
+            "subscription_count": 0
+        });
     }
 
     let mut total_resources: usize = 0;
@@ -592,7 +796,7 @@ async fn handle_rule_outcomes(
     let mut any_stale = false;
     let mut violated_by_sig: BTreeMap<String, (usize, Vec<String>)> = BTreeMap::new();
 
-    for assessment in guard.assessments.values() {
+    for assessment in assessments.values() {
         total_resources = total_resources.saturating_add(assessment.evaluated_resources);
         if assessment.observed_at_ms > latest_observed_at_ms {
             latest_observed_at_ms = assessment.observed_at_ms;
@@ -641,21 +845,34 @@ async fn handle_rule_outcomes(
         );
     }
 
-    json_no_store(
-        StatusCode::OK,
-        json!({
-            "measurement_status": "measured",
-            "evaluated": true,
-            "subscription_count": guard.assessments.len(),
-            "clean_subscription_count": clean_subscription_count,
-            "total_evaluated_resources": total_resources,
-            "fresh_evaluated_resources": fresh_resources,
-            "abstained_resources": abstained_resources,
-            "stale_evidence_abstained": any_stale,
-            "observed_at_ms": latest_observed_at_ms,
-            "outcomes_by_signature": outcomes_by_signature
-        }),
-    )
+    json!({
+        "measurement_status": "measured",
+        "evaluated": true,
+        "subscription_count": assessments.len(),
+        "clean_subscription_count": clean_subscription_count,
+        "total_evaluated_resources": total_resources,
+        "fresh_evaluated_resources": fresh_resources,
+        "abstained_resources": abstained_resources,
+        "stale_evidence_abstained": any_stale,
+        "observed_at_ms": latest_observed_at_ms,
+        "outcomes_by_signature": outcomes_by_signature
+    })
+}
+
+async fn handle_rule_outcomes(
+    State(state): State<SubscriptionShieldProjectionState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers).await {
+        return json_no_store(status, json!({ "error": msg }));
+    }
+    let Ok(guard) = state.store.read() else {
+        return json_no_store(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "projection store lock poisoned" }),
+        );
+    };
+    json_no_store(StatusCode::OK, build_rule_outcomes_payload(&guard.assessments))
 }
 
 async fn handle_hot_causal_sync(
@@ -667,15 +884,18 @@ async fn handle_hot_causal_sync(
         return json_no_store(status, json!({ "error": msg }));
     }
     match state.upsert_hot_causal_report(report) {
-        Ok(()) => json_no_store(
-            StatusCode::OK,
-            json!({
-                "status": "synced",
-                "read_only_projection": true,
-                "execution_authority": false,
-                "autonomy_mode": SHADOW_AUTONOMY_MODE
-            }),
-        ),
+        Ok(()) => {
+            state.persist_checkpoint_if_configured();
+            json_no_store(
+                StatusCode::OK,
+                json!({
+                    "status": "synced",
+                    "read_only_projection": true,
+                    "execution_authority": false,
+                    "autonomy_mode": SHADOW_AUTONOMY_MODE
+                }),
+            )
+        }
         Err(msg) => json_no_store(StatusCode::BAD_REQUEST, json!({ "error": msg })),
     }
 }
@@ -859,6 +1079,8 @@ async fn handle_threat_intel_sync(
     };
     let rule_count = rules_arr.len();
     guard.threat_intel_dynamic_rules = Some(payload);
+    drop(guard);
+    state.persist_checkpoint_if_configured();
     json_no_store(
         StatusCode::OK,
         json!({
@@ -947,15 +1169,18 @@ async fn handle_multi_surface_sync(
         );
     };
     match state.upsert_multi_surface_coverage(sub_id, cov) {
-        Ok(()) => json_no_store(
-            StatusCode::OK,
-            json!({
-                "status": "synced",
-                "subscription_id": sub_id,
-                "read_only_projection": true,
-                "autonomy_mode": SHADOW_AUTONOMY_MODE,
-            }),
-        ),
+        Ok(()) => {
+            state.persist_checkpoint_if_configured();
+            json_no_store(
+                StatusCode::OK,
+                json!({
+                    "status": "synced",
+                    "subscription_id": sub_id,
+                    "read_only_projection": true,
+                    "autonomy_mode": SHADOW_AUTONOMY_MODE,
+                }),
+            )
+        }
         Err(msg) => json_no_store(StatusCode::BAD_REQUEST, json!({ "error": msg })),
     }
 }
@@ -986,15 +1211,18 @@ async fn handle_ontology_hot_sync(
         );
     };
     match state.upsert_ontology_causal_hot(sub_id, ont_hot) {
-        Ok(()) => json_no_store(
-            StatusCode::OK,
-            json!({
-                "status": "synced",
-                "subscription_id": sub_id,
-                "read_only_projection": true,
-                "autonomy_mode": SHADOW_AUTONOMY_MODE,
-            }),
-        ),
+        Ok(()) => {
+            state.persist_checkpoint_if_configured();
+            json_no_store(
+                StatusCode::OK,
+                json!({
+                    "status": "synced",
+                    "subscription_id": sub_id,
+                    "read_only_projection": true,
+                    "autonomy_mode": SHADOW_AUTONOMY_MODE,
+                }),
+            )
+        }
         Err(msg) => json_no_store(StatusCode::BAD_REQUEST, json!({ "error": msg })),
     }
 }
@@ -1410,6 +1638,106 @@ mod tests {
         assert_eq!(det2_json["ontology_causal_hot"]["entities_count"], json!(3));
 
         srv.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn projection_checkpoint_and_internal_inbox_alerts_survive_restart_and_surface_without_slack()
+    -> Result<(), String> {
+        use fdai_http_runtime::http_body_util::{BodyExt, Full};
+        use fdai_http_runtime::hyper::{body::Bytes, Method, Request};
+        use fdai_http_runtime::hyper_util::{client::legacy::Client, rt::TokioExecutor};
+
+        let cp_path = std::env::temp_dir().join(format!(
+            "fdai-op-proj-cp-{}-{}.json",
+            std::process::id(),
+            fdai_contracts::digest::now_unix_secs()
+        ));
+        let _ = std::fs::remove_file(&cp_path);
+
+        let state1 = SubscriptionShieldProjectionState::new(Some(String::from("cp-tok")))
+            .with_checkpoint_path(cp_path.clone());
+        let slack1 = crate::slack_bidirectional_gateway::SlackBidirectionalState::new(
+            crate::slack_bidirectional_gateway::SlackRuntimeConfig::default(),
+        )
+        .with_projection_sink(state1.clone());
+
+        let app1 = build_subscription_shield_projection_routes(state1.clone())
+            .merge(crate::slack_bidirectional_gateway::build_slack_bidirectional_routes(slack1));
+        let listener1 = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| e.to_string())?;
+        let addr1 = listener1.local_addr().map_err(|e| e.to_string())?;
+        let srv1 = tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(listener1, app1).await;
+        });
+
+        let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+        std::env::set_var("FDAI_OPERATOR_CONTROL_TOKEN", "cp-tok");
+        let dispatch_req = Request::builder()
+            .method(Method::POST)
+            .uri(format!("http://{addr1}/internal/integrations/slack/alerts/dispatch"))
+            .header(HEADER_OPERATOR_TOKEN, "cp-tok")
+            .header("content-type", "application/json")
+            .body(Full::new(Bytes::from(
+                json!({
+                    "alerts": [
+                        {
+                            "dedup_key": "forseti:rule-1:res-1",
+                            "source": "pantheon_forseti_opa",
+                            "severity": "critical",
+                            "scope": "sub-prod-01",
+                            "title": "Public storage container exposed",
+                            "body": "OPA T0 rule denied anonymous blob access",
+                            "recommended_action": "disable_public_blob_access",
+                            "requires_hil_approval": true
+                        }
+                    ]
+                })
+                .to_string(),
+            )))
+            .map_err(|e| e.to_string())?;
+        let disp_resp = client.request(dispatch_req).await.map_err(|e| e.to_string())?;
+        assert_eq!(disp_resp.status(), StatusCode::OK);
+        srv1.abort();
+
+        let state2 = SubscriptionShieldProjectionState::new(Some(String::from("cp-tok")))
+            .with_checkpoint_path(cp_path.clone());
+        let app2 = build_subscription_shield_projection_routes(state2);
+        let listener2 = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| e.to_string())?;
+        let addr2 = listener2.local_addr().map_err(|e| e.to_string())?;
+        let srv2 = tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(listener2, app2).await;
+        });
+
+        let inbox_req = Request::builder()
+            .method(Method::GET)
+            .uri(format!("http://{addr2}/api/v1/operator/security/subscription-shield/inbox-alerts"))
+            .header(HEADER_OPERATOR_TOKEN, "cp-tok")
+            .body(Full::new(Bytes::new()))
+            .map_err(|e| e.to_string())?;
+        let inbox_resp = client.request(inbox_req).await.map_err(|e| e.to_string())?;
+        assert_eq!(inbox_resp.status(), StatusCode::OK);
+        let bytes = inbox_resp
+            .into_body()
+            .collect()
+            .await
+            .map_err(|e| e.to_string())?
+            .to_bytes();
+        let body: Value =
+            fdai_http_runtime::serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        assert_eq!(body["measurement_status"], json!("measured"));
+        assert_eq!(body["count"], json!(1));
+        assert_eq!(body["alerts"][0]["subscription_id"], json!("sub-prod-01"));
+        assert_eq!(
+            body["alerts"][0]["alert"]["dedup_key"],
+            json!("forseti:rule-1:res-1")
+        );
+
+        srv2.abort();
+        let _ = std::fs::remove_file(&cp_path);
         Ok(())
     }
 }

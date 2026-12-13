@@ -41,12 +41,15 @@ pub(super) async fn forseti_evaluate_with_opa(
             if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
                 if let Some(map) = parsed.get("activations").and_then(Value::as_object) {
                     for (rid, rec) in map {
-                        if let Some(en) = rec.get("enabled").and_then(Value::as_bool) {
-                            if en {
-                                enabled_overrides.insert(rid.clone());
-                            } else {
-                                disabled_overrides.insert(rid.clone());
-                            }
+                        let mode_disabled = rec
+                            .get("mode")
+                            .and_then(Value::as_str)
+                            .is_some_and(|m| m.trim().eq_ignore_ascii_case("disabled"));
+                        let en_opt = rec.get("enabled").and_then(Value::as_bool);
+                        if mode_disabled || en_opt == Some(false) {
+                            disabled_overrides.insert(rid.clone());
+                        } else if en_opt == Some(true) {
+                            enabled_overrides.insert(rid.clone());
                         }
                     }
                 }
@@ -55,21 +58,24 @@ pub(super) async fn forseti_evaluate_with_opa(
     }
     let single_act_sql = "SELECT key, value::text FROM state_kv \
                           WHERE key LIKE 'operator-state:governance:rule-activation:%' \
-                          ORDER BY updated_at ASC LIMIT 500";
+                          ORDER BY updated_at ASC LIMIT 5000";
     if let Ok(single_res) = client.simple_query(single_act_sql).await {
         for row in &single_res.rows {
             let key = row.first().and_then(|v| v.as_deref()).unwrap_or("");
             let raw = row.get(1).and_then(|v| v.as_deref()).unwrap_or("");
             if let Some(rid) = key.strip_prefix("operator-state:governance:rule-activation:") {
                 if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
-                    if let Some(en) = parsed.get("enabled").and_then(Value::as_bool) {
-                        if en {
-                            disabled_overrides.remove(rid);
-                            enabled_overrides.insert(rid.to_string());
-                        } else {
-                            enabled_overrides.remove(rid);
-                            disabled_overrides.insert(rid.to_string());
-                        }
+                    let mode_disabled = parsed
+                        .get("mode")
+                        .and_then(Value::as_str)
+                        .is_some_and(|m| m.trim().eq_ignore_ascii_case("disabled"));
+                    let en_opt = parsed.get("enabled").and_then(Value::as_bool);
+                    if mode_disabled || en_opt == Some(false) {
+                        enabled_overrides.remove(rid);
+                        disabled_overrides.insert(rid.to_string());
+                    } else if en_opt == Some(true) {
+                        disabled_overrides.remove(rid);
+                        enabled_overrides.insert(rid.to_string());
                     }
                 }
             }
@@ -399,7 +405,7 @@ pub(super) async fn forseti_evaluate_with_opa(
         }
         if let Ok(existing_kv) = client
             .simple_query(
-                "SELECT key FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:rule:%' LIMIT 200",
+                "SELECT key FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:rule:%' LIMIT 2000",
             )
             .await
         {
