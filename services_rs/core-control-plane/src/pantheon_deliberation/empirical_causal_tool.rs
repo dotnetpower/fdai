@@ -28,6 +28,30 @@ fn grade_rank(g: &str) -> u8 {
     }
 }
 
+fn has_directed_path_emp(adj: &BTreeMap<String, Vec<String>>, start: &str, target: &str) -> bool {
+    if start == target {
+        return true;
+    }
+    let mut visited: BTreeSet<&str> = BTreeSet::new();
+    let mut stack: Vec<&str> = vec![start];
+    while let Some(cur) = stack.pop() {
+        if cur == target {
+            return true;
+        }
+        if !visited.insert(cur) {
+            continue;
+        }
+        if let Some(nexts) = adj.get(cur) {
+            for nxt in nexts {
+                if !visited.contains(nxt.as_str()) {
+                    stack.push(nxt.as_str());
+                }
+            }
+        }
+    }
+    false
+}
+
 #[must_use]
 pub fn run_causal_do_and_counterfactual_kernel_empirical(
     target_label: &str,
@@ -45,6 +69,9 @@ pub fn run_causal_do_and_counterfactual_kernel_empirical(
         sanitize_research_arg(target_label)
     };
     let mut g = CausalGraph::default();
+    let mut adj: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut seen_edges: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut cycle_edges: Vec<(String, String, f64, Vec<String>)> = Vec::new();
     let mut samples: Vec<String> = Vec::new();
     let mut used_live_edges = 0_usize;
     let mut best_empirical_grade: Option<String> = None;
@@ -56,6 +83,9 @@ pub fn run_causal_do_and_counterfactual_kernel_empirical(
         if s.is_empty() || d.is_empty() || s == d {
             continue;
         }
+        if !seen_edges.insert((s.clone(), d.clone())) {
+            continue;
+        }
         let weight = e
             .granger_r2_gain
             .filter(|v| v.is_finite() && *v > 0.0 && *v <= 10.0)
@@ -64,16 +94,25 @@ pub fn run_causal_do_and_counterfactual_kernel_empirical(
             } else {
                 0.55
             });
-        let inh_list: Vec<&str> = if e.unless_inhibitors.is_empty() {
-            vec!["circuit_breaker_active"]
+        let inh_owned: Vec<String> = if e.unless_inhibitors.is_empty() {
+            vec![String::from("circuit_breaker_active")]
         } else {
-            e.unless_inhibitors.iter().map(String::as_str).collect()
+            e.unless_inhibitors.clone()
         };
-        for inh in &inh_list {
-            observed_inhibitors.insert((*inh).to_string());
+        for inh in &inh_owned {
+            observed_inhibitors.insert(inh.clone());
         }
-        g.add_edge(&s, &d, weight, &inh_list);
-        used_live_edges += 1;
+        // Strict DAG acyclicity guard: route cycle-closing live topology edges to the
+        // time-unrolled dynamical feedback solver instead of failing topological sort.
+        if has_directed_path_emp(&adj, &d, &s) {
+            cycle_edges.push((s, d, weight, inh_owned));
+            used_live_edges += 1;
+        } else {
+            let inh_refs: Vec<&str> = inh_owned.iter().map(String::as_str).collect();
+            g.add_edge(&s, &d, weight, &inh_refs);
+            adj.entry(s).or_default().push(d);
+            used_live_edges += 1;
+        }
         if let Some(ref eg) = e.empirical_grade {
             let r_new = grade_rank(eg);
             let r_cur = best_empirical_grade.as_deref().map_or(0, grade_rank);
@@ -167,29 +206,36 @@ pub fn run_causal_do_and_counterfactual_kernel_empirical(
         };
         samples.push(cf_line);
 
-        let fb_edges = vec![
-            DynamicalCausalEdge {
-                from: treat_node.clone(),
-                to: outcome_node.clone(),
-                weight: 0.72,
+        let mut fb_edges: Vec<DynamicalCausalEdge> = g
+            .edges
+            .iter()
+            .map(|e| DynamicalCausalEdge {
+                from: e.from.clone(),
+                to: e.to.clone(),
+                weight: e.weight,
                 polarity: CausalPolarity::Excitatory,
                 mechanism: CausalMechanismKind::PiecewiseSaturation {
                     threshold: 0.75,
                     knee_gain: 0.35,
                 },
                 lag_steps: 1,
-                unless_inhibitors: observed_inhibitors.into_iter().collect(),
-            },
-            DynamicalCausalEdge {
-                from: outcome_node.clone(),
-                to: treat_node.clone(),
-                weight: 0.35,
-                polarity: CausalPolarity::Inhibitory,
-                mechanism: CausalMechanismKind::Linear,
+                unless_inhibitors: e.unless_inhibitors.clone(),
+            })
+            .collect();
+        for (cs, cd, cw, cinh) in &cycle_edges {
+            fb_edges.push(DynamicalCausalEdge {
+                from: cs.clone(),
+                to: cd.clone(),
+                weight: *cw,
+                polarity: CausalPolarity::Excitatory,
+                mechanism: CausalMechanismKind::PiecewiseSaturation {
+                    threshold: 0.75,
+                    knee_gain: 0.35,
+                },
                 lag_steps: 1,
-                unless_inhibitors: Vec::new(),
-            },
-        ];
+                unless_inhibitors: cinh.clone(),
+            });
+        }
         let mut init_state = BTreeMap::new();
         init_state.insert(treat_node.clone(), 0.8);
         init_state.insert(outcome_node.clone(), 0.2);
@@ -309,5 +355,33 @@ mod tests {
         }];
         let (_, _, _, s2) = run_causal_do_and_counterfactual_kernel_empirical("vm-a", &verified, false);
         assert!(s2[0].contains("TEMPORAL_GRANGER_SUPPORTED"));
+    }
+
+    #[test]
+    fn empirical_causal_tool_handles_cyclic_live_topology_without_crashing() {
+        let cyclic = vec![
+            EmpiricalCausalEdgeInput {
+                from: String::from("vnet-a"),
+                rel: String::from("peered_with"),
+                to: String::from("vnet-b"),
+                weight: 0.80,
+                unless_inhibitors: vec![String::from("zero_trust_nsg_guard")],
+                empirical_grade: Some(String::from("temporal_granger_supported")),
+                granger_r2_gain: Some(0.55),
+            },
+            EmpiricalCausalEdgeInput {
+                from: String::from("vnet-b"),
+                rel: String::from("peered_with"),
+                to: String::from("vnet-a"),
+                weight: 0.75,
+                unless_inhibitors: vec![String::from("zero_trust_nsg_guard")],
+                empirical_grade: Some(String::from("temporal_granger_supported")),
+                granger_r2_gain: Some(0.50),
+            },
+        ];
+        let (n2, _, _, s2) = run_causal_do_and_counterfactual_kernel_empirical("vnet-a", &cyclic, false);
+        assert!(n2 >= 1 && s2[0].contains("Pearl Rung-2"), "cyclic Rung-2 failed: {s2:?}");
+        let (n3, _, _, s3) = run_causal_do_and_counterfactual_kernel_empirical("vnet-a", &cyclic, true);
+        assert!(n3 >= 2 && s3[0].contains("Pearl Rung-3") && s3[1].contains("Time-Unrolled Feedback Solver"), "cyclic Rung-3 failed: {s3:?}");
     }
 }

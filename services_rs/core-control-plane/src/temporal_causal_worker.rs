@@ -108,6 +108,122 @@ fn grade_slug(g: CausalEvidenceGrade) -> &'static str {
     }
 }
 
+fn grade_priority(g: CausalEvidenceGrade) -> u8 {
+    match g {
+        CausalEvidenceGrade::InterventionalVerified => 5,
+        CausalEvidenceGrade::QuasiExperimental => 4,
+        CausalEvidenceGrade::TemporalGrangerSupported => 3,
+        CausalEvidenceGrade::AssociationOnly => 2,
+        CausalEvidenceGrade::Confounded => 1,
+        CausalEvidenceGrade::InsufficientEvidence => 0,
+    }
+}
+
+fn canonical_causal_worker_digest(
+    subscription_id: &str,
+    cause: &str,
+    effect: &str,
+    aligned_samples: usize,
+    grade: &str,
+    cutoff_iso: &str,
+) -> String {
+    let payload = format!(
+        "fdai-temporal-causal-v1|{subscription_id}|{cause}|{effect}|{aligned_samples}|{grade}|{cutoff_iso}"
+    );
+    fdai_contracts::digest::sha256_prefixed_hex(payload.as_bytes())
+}
+
+fn evaluate_bidirectional_pair_verdict(
+    series_a: &MetricTimeSeries,
+    series_b: &MetricTimeSeries,
+    sibling_pool: &[MetricTimeSeries],
+    live_topo_graph: &fdai_domain_core::causal_ontology::CausalGraph,
+    cutoff_ms: i64,
+    max_skew_ms: i64,
+    max_lag: usize,
+) -> (fdai_domain_core::temporal_causal::TemporalCausalVerdict, usize) {
+    let run_dir = |cause_s: &MetricTimeSeries, effect_s: &MetricTimeSeries| {
+        let mut g = live_topo_graph.clone();
+        g.add_edge(&cause_s.concept, &effect_s.concept, 0.7, &[]);
+        let backdoor_names = g.find_backdoor_adjustment_set(&cause_s.concept, &effect_s.concept);
+        let confs: Vec<MetricTimeSeries> = sibling_pool
+            .iter()
+            .filter(|s| {
+                s.concept != cause_s.concept
+                    && s.concept != effect_s.concept
+                    && s.points.len() >= 8
+                    && (backdoor_names.is_empty()
+                        || backdoor_names.iter().any(|b| b == &s.concept))
+            })
+            .take(3)
+            .cloned()
+            .collect();
+        let checked = confs.len();
+        let verdict = infer_temporal_causal_verdict(
+            cause_s,
+            effect_s,
+            &confs,
+            &g,
+            cutoff_ms,
+            max_skew_ms,
+            max_lag,
+        );
+        (verdict, checked)
+    };
+    let (v_fwd, c_fwd) = run_dir(series_a, series_b);
+    let (v_rev, c_rev) = run_dir(series_b, series_a);
+    let rev_better = grade_priority(v_rev.grade) > grade_priority(v_fwd.grade)
+        || (grade_priority(v_rev.grade) == grade_priority(v_fwd.grade)
+            && v_rev.forward_granger_r2_gain > v_fwd.forward_granger_r2_gain + 1e-6);
+    if rev_better {
+        (v_rev, c_fwd + c_rev)
+    } else {
+        (v_fwd, c_fwd + c_rev)
+    }
+}
+
+fn restore_hot_calibration_from_row(
+    cal: &mut HotDomainCalibrationState,
+    row: &[Option<String>],
+) {
+    if let Some(b) = row
+        .get(1)
+        .and_then(|c| c.as_deref())
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
+    {
+        cal.rolling_brier_ema = b;
+    }
+    if let Some(drift) = row
+        .get(2)
+        .and_then(|c| c.as_deref())
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
+    {
+        cal.last_calibration_drift = drift;
+    }
+    cal.total_settlements = row
+        .get(3)
+        .and_then(|c| c.as_deref())
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    cal.total_hot_vetoes = row
+        .get(4)
+        .and_then(|c| c.as_deref())
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    cal.zero_gain_streak = row
+        .get(5)
+        .and_then(|c| c.as_deref())
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    cal.blind_repeat_streak = row
+        .get(6)
+        .and_then(|c| c.as_deref())
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+}
+
 impl TemporalCausalWorkerState {
     #[must_use]
     pub fn from_env() -> Self {
@@ -286,7 +402,6 @@ async fn run_worker_pass(
         }
     }
 
-    let base_graph = build_azure_failure_ontology_graph();
     let cutoff_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
     let keys: Vec<(String, String)> = series_by_concept.keys().cloned().collect();
     for i in 0..keys.len().min(12) {
@@ -294,53 +409,44 @@ async fn run_worker_pass(
             if keys[i].0 != keys[j].0 {
                 continue;
             }
-            let cause_s = MetricTimeSeries {
+            let series_a = MetricTimeSeries {
                 concept: keys[i].1.clone(),
                 points: series_by_concept[&keys[i]].clone(),
             };
-            let effect_s = MetricTimeSeries {
+            let series_b = MetricTimeSeries {
                 concept: keys[j].1.clone(),
                 points: series_by_concept[&keys[j]].clone(),
             };
-            if cause_s.points.len() < 8 || effect_s.points.len() < 8 {
+            if series_a.points.len() < 8 || series_b.points.len() < 8 {
                 continue;
             }
-            let mut g = live_topo_graph.clone();
-            g.add_edge(&cause_s.concept, &effect_s.concept, 0.7, &[]);
-            let backdoor_names = g.find_backdoor_adjustment_set(&cause_s.concept, &effect_s.concept);
-            let sibling_confs: Vec<MetricTimeSeries> = keys
+            let sibling_pool: Vec<MetricTimeSeries> = keys
                 .iter()
                 .enumerate()
-                .filter(|(k, (sub, con))| {
-                    *k != i
-                        && *k != j
-                        && sub == &keys[i].0
-                        && series_by_concept[&(sub.clone(), con.clone())].len() >= 8
-                        && (backdoor_names.is_empty() || backdoor_names.iter().any(|b| b == con))
-                })
-                .take(3)
+                .filter(|(k, (sub, _))| *k != i && *k != j && sub == &keys[i].0)
                 .map(|(_, (sub, con))| MetricTimeSeries {
                     concept: con.clone(),
                     points: series_by_concept[&(sub.clone(), con.clone())].clone(),
                 })
                 .collect();
-            confounders_checked = confounders_checked.saturating_add(sibling_confs.len());
-            let verdict = infer_temporal_causal_verdict(
-                &cause_s,
-                &effect_s,
-                &sibling_confs,
-                &g,
+            let (verdict, checked) = evaluate_bidirectional_pair_verdict(
+                &series_a,
+                &series_b,
+                &sibling_pool,
+                &live_topo_graph,
                 cutoff_ms,
                 300_000,
                 3,
             );
+            confounders_checked = confounders_checked.saturating_add(checked);
             evaluated += 1;
+            let grade_str = grade_slug(verdict.grade);
             let rec = CausalEdgeEvidenceRecord {
                 subscription_id: keys[i].0.clone(),
                 cause_concept: verdict.cause_concept.clone(),
                 relation_type: String::from("temporal_causes"),
                 effect_concept: verdict.effect_concept.clone(),
-                evidence_grade: String::from(grade_slug(verdict.grade)),
+                evidence_grade: String::from(grade_str),
                 optimal_lag_seconds: i64::try_from(verdict.optimal_lag_steps.saturating_mul(300)).unwrap_or(0),
                 granger_r2_gain: verdict.forward_granger_r2_gain.clamp(0.0, 1.0),
                 confounder_controlled: !verdict.confounder_blocked && verdict.unmeasured_confounders.is_empty(),
@@ -349,7 +455,14 @@ async fn run_worker_pass(
                     CausalEvidenceGrade::QuasiExperimental | CausalEvidenceGrade::InterventionalVerified
                 ),
                 evidence_cutoff_iso: now_iso.to_string(),
-                graph_digest: format!("sha256:{:016x}", now_ms),
+                graph_digest: canonical_causal_worker_digest(
+                    &keys[i].0,
+                    &verdict.cause_concept,
+                    &verdict.effect_concept,
+                    verdict.aligned_samples,
+                    grade_str,
+                    now_iso,
+                ),
             };
             if let Ok(sql) = build_upsert_causal_edge_evidence_sql(&rec) {
                 if client.simple_query(&sql).await.is_ok() {
@@ -379,7 +492,7 @@ async fn run_worker_pass(
         };
         let cands: Vec<MetricTimeSeries> = series_by_concept
             .iter()
-            .skip(1)
+            .filter(|((sub, con), _)| sub == &first_key.0 && con != &first_key.1)
             .take(4)
             .map(|((_, c), p)| MetricTimeSeries {
                 concept: c.clone(),
@@ -390,7 +503,7 @@ async fn run_worker_pass(
             &first_key.0,
             &sym,
             &cands,
-            &base_graph,
+            &live_topo_graph,
             cutoff_ms,
             now_ms.saturating_sub(60_000),
             now_ms,
@@ -563,11 +676,7 @@ async fn settle_open_tickets_from_pg(client: &mut PgWireClient, now_ms: u64) -> 
         if let Ok(fetch_sql) = build_fetch_hot_calibration_state_sql(domain) {
             if let Ok(cal_qr) = client.simple_query(&fetch_sql).await {
                 if let Some(cr) = cal_qr.rows.first() {
-                    if let Some(b) = cr.get(1).and_then(|c| c.as_deref()).and_then(|s| s.parse::<f64>().ok()).filter(|v| v.is_finite() && (0.0..=1.0).contains(v)) {
-                        cal.rolling_brier_ema = b;
-                    }
-                    cal.total_settlements = cr.get(3).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-                    cal.total_hot_vetoes = cr.get(4).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+                    restore_hot_calibration_from_row(&mut cal, cr);
                 }
             }
         }
@@ -585,7 +694,9 @@ async fn settle_open_tickets_from_pg(client: &mut PgWireClient, now_ms: u64) -> 
             steps_executed: 1,
             inhibited_edges: 0,
             uncertain_edges: 0,
-            scenario_digest: format!("sha256:{tid:016x}"),
+            scenario_digest: fdai_contracts::digest::sha256_prefixed_hex(
+                format!("fdai-hot-ticket-v1|{tid}|{domain}|{scope}|{action_id}|{reg_ms}").as_bytes(),
+            ),
         };
         let mut ticket = build_twin_preregistration_ticket(
             tid as u64,
@@ -798,5 +909,67 @@ mod tests {
         assert_eq!(grade_slug(CausalEvidenceGrade::TemporalGrangerSupported), "temporal_granger_supported");
         assert_eq!(grade_slug(CausalEvidenceGrade::QuasiExperimental), "quasi_experimental");
         assert_eq!(grade_slug(CausalEvidenceGrade::InterventionalVerified), "interventional_verified");
+    }
+
+    #[test]
+    fn bidirectional_pair_discovers_reverse_alphabetical_causality_and_valid_sha256_digest() {
+        // Cause "db_latency_ms" sorts AFTER effect "app_error_rate" alphabetically.
+        let mut db_pts = Vec::new();
+        let mut err_pts = Vec::new();
+        let mut prev_db = 0.2_f64;
+        for t in 0..28_i64 {
+            let db = ((t as f64) * 0.7).sin() * 2.5 + ((t % 4) as f64) * 0.4;
+            let err = 0.85 * prev_db + if t % 3 == 0 { 0.05 } else { -0.05 };
+            prev_db = db;
+            let ts = 1_700_000_000_000 + t * 60_000;
+            db_pts.push(TelemetryPoint { valid_at_ms: ts, value: db });
+            err_pts.push(TelemetryPoint { valid_at_ms: ts, value: err });
+        }
+        let s_app = MetricTimeSeries { concept: String::from("app_error_rate"), points: err_pts };
+        let s_db = MetricTimeSeries { concept: String::from("db_latency_ms"), points: db_pts };
+        let topo = build_azure_failure_ontology_graph();
+        let (verdict, _) = evaluate_bidirectional_pair_verdict(
+            &s_app,
+            &s_db,
+            &[],
+            &topo,
+            1_700_002_000_000,
+            120_000,
+            3,
+        );
+        assert_eq!(verdict.cause_concept, "db_latency_ms");
+        assert_eq!(verdict.effect_concept, "app_error_rate");
+        assert_eq!(verdict.grade, CausalEvidenceGrade::TemporalGrangerSupported);
+
+        let dig = canonical_causal_worker_digest(
+            "sub-1",
+            &verdict.cause_concept,
+            &verdict.effect_concept,
+            verdict.aligned_samples,
+            grade_slug(verdict.grade),
+            "2026-12-13T00:00:00Z",
+        );
+        assert!(fdai_domain_core::ontology_catalog::is_sha256_digest(&dig), "invalid digest: {dig}");
+    }
+
+    #[test]
+    fn hot_calibration_restore_preserves_zombie_habit_streaks() {
+        let mut cal = HotDomainCalibrationState::new("temporal-causal");
+        let row = vec![
+            Some(String::from("temporal-causal")),
+            Some(String::from("0.18")),
+            Some(String::from("0.07")),
+            Some(String::from("12")),
+            Some(String::from("2")),
+            Some(String::from("4")),
+            Some(String::from("3")),
+        ];
+        restore_hot_calibration_from_row(&mut cal, &row);
+        assert!((cal.rolling_brier_ema - 0.18).abs() < 1e-9);
+        assert!((cal.last_calibration_drift - 0.07).abs() < 1e-9);
+        assert_eq!(cal.total_settlements, 12);
+        assert_eq!(cal.total_hot_vetoes, 2);
+        assert_eq!(cal.zero_gain_streak, 4);
+        assert_eq!(cal.blind_repeat_streak, 3);
     }
 }

@@ -14,9 +14,9 @@ use fdai_domain_core::ontology_catalog::{
 };
 use fdai_http_runtime::axum::{
     http::{header, HeaderMap, StatusCode},
-    response::IntoResponse,
+    response::Response,
     routing::{get, post},
-    Json, Router,
+    Router,
 };
 use fdai_http_runtime::pg_adapter::ontology_catalog_pg::{
     sync_ontology_catalog, OntologyCatalogSyncBundle, OntologyCatalogSyncReceipt,
@@ -647,15 +647,15 @@ pub async fn sync_catalog_to_postgres_from_env() -> Result<OntologyCatalogSyncRe
 async fn authenticate_request(
     headers: &HeaderMap,
     required_roles: &[OperatorRole],
-) -> Result<(), (StatusCode, Json<Value>)> {
+) -> Result<(), Response> {
     let auth = OperatorAuthenticator::from_env().map_err(|err| {
-        (
+        fdai_http_runtime::json_no_store(
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({
+            json!({
                 "status": "auth_unavailable",
                 "execution_authority": false,
                 "error": err
-            })),
+            }),
         )
     })?;
     let auth_header = headers
@@ -669,18 +669,18 @@ async fn authenticate_request(
                 AuthError::Unauthenticated(_) => StatusCode::UNAUTHORIZED,
                 AuthError::Forbidden(_) => StatusCode::FORBIDDEN,
             };
-            (
+            fdai_http_runtime::json_no_store(
                 status,
-                Json(json!({
+                json!({
                     "status": "denied",
                     "execution_authority": false,
                     "error": err.message()
-                })),
+                }),
             )
         })
 }
 
-async fn handle_validate_catalog(headers: HeaderMap) -> impl IntoResponse {
+async fn handle_validate_catalog(headers: HeaderMap) -> Response {
     const VALIDATE_ROLES: &[OperatorRole] = &[
         OperatorRole::Reader,
         OperatorRole::Contributor,
@@ -691,9 +691,9 @@ async fn handle_validate_catalog(headers: HeaderMap) -> impl IntoResponse {
         return resp;
     }
     match validate_catalog_on_disk() {
-        Ok((summary, release)) => (
+        Ok((summary, release)) => fdai_http_runtime::json_no_store(
             StatusCode::OK,
-            Json(json!({
+            json!({
                 "status": "valid",
                 "execution_authority": false,
                 "ontology_release_digest": release.digest,
@@ -704,43 +704,43 @@ async fn handle_validate_catalog(headers: HeaderMap) -> impl IntoResponse {
                 "function_type_count": summary.function_type_count,
                 "action_type_count": summary.action_type_count,
                 "isolated_object_types": summary.isolated_object_types
-            })),
+            }),
         ),
-        Err(err) => (
+        Err(err) => fdai_http_runtime::json_no_store(
             StatusCode::UNPROCESSABLE_ENTITY,
-            Json(json!({
+            json!({
                 "status": "invalid",
                 "execution_authority": false,
                 "error": err
-            })),
+            }),
         ),
     }
 }
 
-async fn handle_sync_catalog(headers: HeaderMap) -> impl IntoResponse {
+async fn handle_sync_catalog(headers: HeaderMap) -> Response {
     const SYNC_ROLES: &[OperatorRole] = &[OperatorRole::Approver, OperatorRole::Owner];
     if let Err(resp) = authenticate_request(&headers, SYNC_ROLES).await {
         return resp;
     }
     match sync_catalog_to_postgres_from_env().await {
-        Ok(receipt) => (
+        Ok(receipt) => fdai_http_runtime::json_no_store(
             StatusCode::OK,
-            Json(json!({
+            json!({
                 "status": "synced",
                 "execution_authority": false,
                 "object_types_synced": receipt.object_types_synced,
                 "link_types_synced": receipt.link_types_synced,
                 "ontology_release_digest": receipt.release_digest,
                 "legacy_links_pruned": receipt.legacy_links_pruned
-            })),
+            }),
         ),
-        Err(err) => (
+        Err(err) => fdai_http_runtime::json_no_store(
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({
+            json!({
                 "status": "sync_failed",
                 "execution_authority": false,
                 "error": err
-            })),
+            }),
         ),
     }
 }
