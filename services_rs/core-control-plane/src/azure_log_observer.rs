@@ -1755,7 +1755,12 @@ async fn insert_observation_journal(
     let observation_id = format!("sha256:{}", sha256_hex(obs_seed.as_bytes()));
     let idem_short: String = idem_key.chars().take(500).collect();
     let subj_short: String = subject_ref.chars().take(500).collect();
-    let type_short: String = subject_type.chars().take(500).collect();
+    let effective_type = if subject_type.trim().is_empty() {
+        "microsoft.resources/subscriptions"
+    } else {
+        subject_type.trim()
+    };
+    let type_short: String = effective_type.chars().take(500).collect();
     let op_short: String = operation.chars().take(200).collect();
     let st_short: String = operation_status.chars().take(100).collect();
 

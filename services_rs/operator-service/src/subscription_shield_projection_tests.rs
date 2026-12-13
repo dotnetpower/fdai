@@ -585,3 +585,64 @@ async fn inbox_alert_lifecycle_ack_snooze_resolve_reopen_and_constitutional_floo
     let _ = std::fs::remove_file(&cp_path);
     Ok(())
 }
+
+#[tokio::test]
+async fn inbox_alert_mutation_denies_reader_role_and_binds_contributor_subject() -> Result<(), String> {
+    use fdai_http_runtime::base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+    use std::collections::BTreeMap;
+
+    let secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let mut env = BTreeMap::new();
+    env.insert(String::from("FDAI_ENTRA_TENANT_ID"), String::from("tenant-1"));
+    env.insert(String::from("FDAI_API_AUDIENCE"), String::from("api://app-1"));
+    env.insert(String::from("FDAI_EASY_AUTH_ASSERTION_KEY"), String::from(secret));
+    let auth = fdai_http_runtime::OperatorAuthenticator::from_env_map(&env, None)?;
+    let state = SubscriptionShieldProjectionState::new(Some(String::from("disp-tok")));
+
+    let mint_role = |oid: &str, role: &str| -> Result<HeaderMap, String> {
+        let principal = json!({
+            "auth_typ": "aad",
+            "claims": [
+                {"typ": "http://schemas.microsoft.com/identity/claims/objectidentifier", "val": oid},
+                {"typ": "roles", "val": role}
+            ]
+        });
+        let jwt = fdai_http_runtime::auth::mint_easy_auth_assertion_jwt(
+            secret,
+            &B64.encode(principal.to_string()),
+            None,
+            None,
+            None,
+        )
+        .ok_or_else(|| String::from("failed to mint assertion"))?;
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::AUTHORIZATION,
+            format!("Bearer {jwt}").parse().map_err(|e: fdai_http_runtime::axum::http::header::InvalidHeaderValue| e.to_string())?,
+        );
+        Ok(h)
+    };
+
+    // Reader MUST be denied with 403 insufficient_operator_role
+    let reader_hdrs = mint_role("oid-reader-1", "Reader")?;
+    assert_eq!(
+        state.verify_mutation_or_sync_auth_with_authenticator(&reader_hdrs, Some(&auth)).await,
+        Err((StatusCode::FORBIDDEN, "insufficient_operator_role"))
+    );
+
+    // Contributor MUST succeed and return verified subject_id
+    let contrib_hdrs = mint_role("oid-contrib-1", "Contributor")?;
+    assert_eq!(
+        state.verify_mutation_or_sync_auth_with_authenticator(&contrib_hdrs, Some(&auth)).await,
+        Ok(Some(String::from("oid-contrib-1")))
+    );
+
+    // Owner MUST succeed and return verified subject_id
+    let owner_hdrs = mint_role("oid-owner-1", "Owner")?;
+    assert_eq!(
+        state.verify_mutation_or_sync_auth_with_authenticator(&owner_hdrs, Some(&auth)).await,
+        Ok(Some(String::from("oid-owner-1")))
+    );
+
+    Ok(())
+}

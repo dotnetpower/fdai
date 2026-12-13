@@ -71,7 +71,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: postgres
-          image: pgvector/pgvector:pg16@sha256:3f0a88823465866f5f48e3c91edd273fb883a8715367e80b0d314b68fa592989
+          image: pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5
           imagePullPolicy: IfNotPresent
           ports:
             - name: postgres

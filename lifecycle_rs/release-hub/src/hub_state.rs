@@ -35,7 +35,7 @@ pub const CANDIDATE_DOCKER_TAGS: &[(&str, &[&str])] = &[
 pub const SYNCED_COMPONENT_DIGESTS: &[(&str, &str)] = &[
     ("core-control-plane", "sha256:a613c32d0c56d9a6ef85a5549ab10e8eb44a54b3fad79ca6a11edb7e73d2ab21"),
     ("operator-service", "sha256:7d446ca2cf9e57ca471ebdb2b6ef0dee65bf51a2d452bfc05aebfd9a16b2c7c1"),
-    ("pgvector", "sha256:3f0a88823465866f5f48e3c91edd273fb883a8715367e80b0d314b68fa592989"),
+    ("pgvector", "sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5"),
     ("clamav", "sha256:0aa882847026bb66d88d1d96fbb8e2cb1284bf05b45f3c92c838436da98659dc"),
     ("document-ingestion-api", "sha256:3fb1717f3b1c034a6aca04802695d3dda6258895cd1b550d1c48db9d0b25c08f"),
     ("document-processing-worker", "sha256:9e4343268c6a13422409998e18200f2162979949eebed79949949c3cfc18b659"),
