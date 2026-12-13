@@ -42,6 +42,7 @@ default-members = [
     "crates/adapters/fdai-http-runtime",
     "services_rs/core-control-plane",
     "services_rs/operator-service",
+    "tools_rs/fdai-deployment-cli",
     "console_rs",
 ]
 exclude = [
