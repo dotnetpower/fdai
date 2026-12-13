@@ -24,7 +24,7 @@ use fdai_domain_core::vuln_proof_bridge::{
 };
 
 use crate::azure_hot_causal_agent_orchestrator::AutonomousHotCausalCycleResult;
-use crate::migrated::fdai::agents::vidar::Vidar;
+use crate::vidar_agent::Vidar;
 
 /// Proof-carrying governance summary attached to an autonomous Azure HOT × Causality cycle.
 #[derive(Clone, Debug, PartialEq)]

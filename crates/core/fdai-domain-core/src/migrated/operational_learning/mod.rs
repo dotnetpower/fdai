@@ -11,7 +11,6 @@ pub mod investigation_strategy_evidence;
 pub mod legacy_suffix_retention;
 pub mod override_signals;
 pub mod patterns;
-pub mod pkg_init;
 pub mod promotion_revalidation;
 pub mod promotion_review;
 pub mod qualification_evaluation;

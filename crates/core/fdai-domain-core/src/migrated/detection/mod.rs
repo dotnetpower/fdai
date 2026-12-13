@@ -29,7 +29,6 @@ pub mod governance_policy_fields;
 pub mod insight_source;
 pub mod insights;
 pub mod metric_source;
-pub mod pkg_init;
 pub mod seasonal;
 pub mod series;
 pub mod signals;

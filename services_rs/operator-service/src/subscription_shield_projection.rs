@@ -14,7 +14,7 @@ use fdai_domain_core::subscription_security_shield::SHADOW_AUTONOMY_MODE;
 use fdai_http_runtime::axum::{
     extract::{DefaultBodyLimit, Path, State},
     http::{header, HeaderMap, StatusCode},
-    response::{IntoResponse, Response},
+    response::Response,
     routing::{get, post},
     Json, Router,
 };
@@ -247,21 +247,7 @@ fn is_valid_sub_id(sub_id: &str) -> bool {
 }
 
 fn json_no_store(status: StatusCode, payload: Value) -> Response {
-    (
-        status,
-        [
-            (header::CACHE_CONTROL, "no-store"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::X_FRAME_OPTIONS, "DENY"),
-            (header::REFERRER_POLICY, "no-referrer"),
-            (
-                header::CONTENT_SECURITY_POLICY,
-                "default-src 'none'; frame-ancestors 'none'",
-            ),
-        ],
-        Json(payload),
-    )
-        .into_response()
+    fdai_http_runtime::json_no_store(status, payload)
 }
 
 async fn handle_sync(

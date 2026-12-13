@@ -8,7 +8,6 @@ pub mod composition;
 pub mod http;
 pub mod main_mod;
 pub mod normalization;
-pub mod pkg_init;
 pub mod policy;
 pub mod projection;
 pub mod review;

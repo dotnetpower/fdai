@@ -6,7 +6,6 @@ pub mod local_pattern_owner;
 pub mod local_pattern_qualification;
 pub mod local_pattern_validation;
 pub mod pgvector_pattern_library;
-pub mod pkg_init;
 pub mod postgres;
 pub mod postgres_analyzer_publication;
 pub mod postgres_approval_guard;

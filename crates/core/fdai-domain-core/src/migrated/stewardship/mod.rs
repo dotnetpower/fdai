@@ -7,5 +7,4 @@ pub mod migration;
 pub mod model;
 pub mod names;
 pub mod notify;
-pub mod pkg_init;
 pub mod resolver;

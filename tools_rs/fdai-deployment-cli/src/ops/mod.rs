@@ -11,29 +11,18 @@ pub mod scenario_lab;
 pub mod service_deploy;
 pub mod system_knowledge;
 
-use ring::digest::{Context, SHA256};
 use serde_json::Value;
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn hex_lower(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        let hi = b >> 4;
-        let lo = b & 0x0f;
-        out.push(char::from(if hi < 10 { b'0' + hi } else { b'a' + (hi - 10) }));
-        out.push(char::from(if lo < 10 { b'0' + lo } else { b'a' + (lo - 10) }));
-    }
-    out
+    fdai_contracts::digest::hex_lower(bytes)
 }
 
 pub fn sha256_bytes(bytes: &[u8]) -> String {
-    let mut ctx = Context::new(&SHA256);
-    ctx.update(bytes);
-    hex_lower(ctx.finish().as_ref())
+    fdai_contracts::digest::sha256_hex_raw(bytes)
 }
 
 pub fn is_hex64(s: &str) -> bool {
@@ -112,44 +101,7 @@ pub fn parse_iso8601_utc_secs(raw: &str) -> Result<i64, String> {
 }
 
 pub fn canonical_json_string(val: &Value) -> String {
-    let mut out = String::new();
-    write_canonical_json(val, &mut out);
-    out
-}
-
-fn write_canonical_json(val: &Value, out: &mut String) {
-    match val {
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {
-            if let Ok(s) = serde_json::to_string(val) {
-                out.push_str(&s);
-            }
-        }
-        Value::Array(arr) => {
-            out.push('[');
-            for (i, item) in arr.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                write_canonical_json(item, out);
-            }
-            out.push(']');
-        }
-        Value::Object(map) => {
-            let sorted: BTreeMap<&str, &Value> = map.iter().map(|(k, v)| (k.as_str(), v)).collect();
-            out.push('{');
-            for (i, (k, v)) in sorted.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                if let Ok(ks) = serde_json::to_string(k) {
-                    out.push_str(&ks);
-                }
-                out.push(':');
-                write_canonical_json(v, out);
-            }
-            out.push('}');
-        }
-    }
+    fdai_contracts::digest::canonical_json_string(val)
 }
 
 pub fn https_json_request(

@@ -534,14 +534,7 @@ pub fn compute_profile_validation_summary(
     }
 }
 
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
+use crate::digest::hex_nibble;
 
 fn percent_decode_once(input: &str) -> Option<String> {
     let bytes = input.as_bytes();

@@ -3,7 +3,7 @@
 use fdai_http_runtime::base64::engine::general_purpose::STANDARD as B64;
 use fdai_http_runtime::base64::Engine as _;
 use fdai_http_runtime::format_utc_rfc3339_now;
-use fdai_http_runtime::ring::digest::{digest, SHA256};
+
 use fdai_http_runtime::ring::rand::SystemRandom;
 use fdai_http_runtime::ring::signature::{Ed25519KeyPair, KeyPair, UnparsedPublicKey, ED25519};
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const CHANNELS: [&str; 3] = ["DEV", "RELEASE_CANDIDATE", "RELEASE"];
 pub const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
@@ -68,20 +67,12 @@ impl CatalogError {
 
 #[must_use]
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    let d = digest(&SHA256, bytes);
-    let mut out = String::with_capacity(64);
-    for b in d.as_ref() {
-        let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{b:02x}"));
-    }
-    out
+    fdai_contracts::digest::sha256_hex_raw(bytes)
 }
 
 #[must_use]
 pub fn now_unix_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(1_700_000_000)
+    fdai_contracts::digest::now_unix_secs_or(1_700_000_000)
 }
 
 #[must_use]

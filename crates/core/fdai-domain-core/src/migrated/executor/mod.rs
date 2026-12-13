@@ -19,7 +19,6 @@ pub mod licensing_gate;
 pub mod lock;
 pub mod lock_continuity;
 pub mod path_selection;
-pub mod pkg_init;
 pub mod port;
 pub mod post_release_closure;
 pub mod post_release_closure_codec;

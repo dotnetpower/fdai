@@ -804,12 +804,7 @@ pub fn validate_arm_base_url(
 }
 
 pub(super) fn sha256_hex(bytes: &[u8]) -> String {
-    let d = digest(&SHA256, bytes);
-    let mut hex = String::with_capacity(64);
-    for b in d.as_ref() {
-        let _ = write!(&mut hex, "{b:02x}");
-    }
-    hex
+    fdai_contracts::digest::sha256_hex_raw(bytes)
 }
 
 #[must_use]

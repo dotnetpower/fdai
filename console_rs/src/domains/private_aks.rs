@@ -8,8 +8,8 @@
 
 use axum::{
     extract::{DefaultBodyLimit, Path, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
-    response::{IntoResponse, Response},
+    http::{header, HeaderMap, StatusCode},
+    response::Response,
     routing::{get, post},
     Json, Router,
 };
@@ -29,23 +29,7 @@ const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 const MAX_AUTH_HEADER_BYTES: usize = 4096;
 
 fn json_no_store(status: StatusCode, payload: Value) -> Response {
-    (
-        status,
-        [
-            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
-            (
-                header::X_CONTENT_TYPE_OPTIONS,
-                HeaderValue::from_static("nosniff"),
-            ),
-            (
-                header::REFERRER_POLICY,
-                HeaderValue::from_static("no-referrer"),
-            ),
-            (header::VARY, HeaderValue::from_static("Authorization")),
-        ],
-        Json(payload),
-    )
-        .into_response()
+    fdai_http_runtime::json_no_store(status, payload)
 }
 
 fn validated_actor(headers: &HeaderMap) -> Result<&'static str, &'static str> {

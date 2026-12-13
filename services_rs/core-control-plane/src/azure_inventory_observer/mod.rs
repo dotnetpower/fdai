@@ -32,13 +32,11 @@ use fdai_http_runtime::pg_adapter::temporal_causal_pg::{
     BitemporalTopologyEdgeRecord,
 };
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
-use fdai_http_runtime::ring::digest::{digest, SHA256};
 use fdai_http_runtime::serde::{Deserialize, Serialize};
 use fdai_http_runtime::serde_json::{self, json, Value};
 use fdai_http_runtime::{format_utc_rfc3339_now, KeylessAzureAdapter};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::convert::Infallible;
-use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};

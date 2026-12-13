@@ -10,7 +10,6 @@ pub mod incident_creation_consumer;
 pub mod incident_intervention_consumer;
 pub mod main_mod;
 pub mod operational_evidence_projection;
-pub mod pkg_init;
 pub mod post_turn_procedure;
 pub mod read_investigation_completion;
 pub mod read_investigation_consumer;

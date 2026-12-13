@@ -118,7 +118,6 @@ pub mod operator_request_receipt_gate;
 pub mod pantheon_assurance_evidence;
 pub mod pantheon_conversation_assurance;
 pub mod pantheon_inputs;
-pub mod pkg_init;
 pub mod policy_administration;
 pub mod post_turn_review;
 pub mod product_profile;

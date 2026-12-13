@@ -22,6 +22,5 @@ pub mod ontology_shadow_evidence_io;
 pub mod ontology_verify;
 pub mod ontology_view;
 pub mod orchestrator;
-pub mod pkg_init;
 pub mod sensitivity;
 pub mod triage;

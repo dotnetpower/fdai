@@ -1,3 +1,4 @@
+pub mod local_ocr;
 pub mod migrated;
 pub use fdai_contracts::sse_guard;
 pub use fdai_domain_core::GateVerdict;
@@ -180,7 +181,7 @@ mod tests {
 
     #[tokio::test]
     async fn local_rust_ocr_adapter_probes_and_extracts() {
-        let adapter = migrated::adapters::local_ocr::LocalRustOcr::default();
+        let adapter = local_ocr::LocalRustOcr::default();
         let configured = adapter.readiness();
         assert!(configured.contains("local_rust"));
         let live = adapter.probe_readiness().await;

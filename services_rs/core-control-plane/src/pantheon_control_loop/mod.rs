@@ -27,11 +27,9 @@ use fdai_http_runtime::axum::{
 };
 use fdai_http_runtime::format_utc_rfc3339_now;
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
-use fdai_http_runtime::ring::digest::{digest, SHA256};
 use fdai_http_runtime::serde::Serialize;
 use fdai_http_runtime::serde_json::{self, json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};

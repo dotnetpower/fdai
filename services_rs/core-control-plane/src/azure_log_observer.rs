@@ -26,7 +26,7 @@ use fdai_http_runtime::hyper::{body::Bytes, header, Method, Request};
 use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
 use fdai_http_runtime::hyper_util::{client::legacy::Client, rt::TokioExecutor};
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
-use fdai_http_runtime::ring::digest::{digest, SHA256};
+
 use fdai_http_runtime::serde::Serialize;
 use fdai_http_runtime::serde_json::{self, json, Value};
 use fdai_http_runtime::{format_utc_rfc3339_now, KeylessAzureAdapter};
@@ -1755,19 +1755,11 @@ async fn insert_observation_journal(
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    let d = digest(&SHA256, bytes);
-    let mut out = String::with_capacity(64);
-    for b in d.as_ref() {
-        let _ = write!(&mut out, "{b:02x}");
-    }
-    out
+    fdai_contracts::digest::sha256_hex_raw(bytes)
 }
 
 fn current_unix_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
+    fdai_contracts::digest::now_unix_secs()
 }
 
 fn format_utc_rfc3339_offset_secs(offset_secs: i64) -> String {

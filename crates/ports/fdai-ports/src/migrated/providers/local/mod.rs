@@ -7,6 +7,5 @@ pub mod event_bus;
 pub mod feasibility;
 pub mod identity;
 pub mod inventory;
-pub mod pkg_init;
 pub mod secret;
 pub mod sse;

@@ -14,7 +14,6 @@ pub mod ontology;
 pub mod ontology_action;
 pub mod ontology_identity;
 pub mod ontology_semantic;
-pub mod pkg_init;
 pub mod response_outcome;
 pub mod rule;
 pub mod safety;

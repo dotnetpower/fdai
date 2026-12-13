@@ -6,7 +6,6 @@ pub mod governance;
 pub mod guard;
 pub mod harness;
 pub mod injector;
-pub mod pkg_init;
 pub mod promotion_evidence;
 pub mod promotion_guard;
 pub mod reference_sweep;

@@ -344,47 +344,7 @@ pub fn sha256_prefixed(data: &[u8]) -> String {
 /// Canonical JSON serialization with sorted keys and no extraneous whitespace.
 #[must_use]
 pub fn canonical_json_string(value: &Value) -> String {
-    let mut out = String::new();
-    write_canonical_json(value, &mut out);
-    out
-}
-
-fn write_canonical_json(value: &Value, out: &mut String) {
-    match value {
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {
-            if let Ok(s) = serde_json::to_string(value) {
-                out.push_str(&s);
-            }
-        }
-        Value::Array(items) => {
-            out.push('[');
-            for (idx, item) in items.iter().enumerate() {
-                if idx > 0 {
-                    out.push(',');
-                }
-                write_canonical_json(item, out);
-            }
-            out.push(']');
-        }
-        Value::Object(map) => {
-            out.push('{');
-            let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort();
-            for (idx, k) in keys.iter().enumerate() {
-                if idx > 0 {
-                    out.push(',');
-                }
-                if let Ok(ks) = serde_json::to_string(*k) {
-                    out.push_str(&ks);
-                }
-                out.push(':');
-                if let Some(v) = map.get(*k) {
-                    write_canonical_json(v, out);
-                }
-            }
-            out.push('}');
-        }
-    }
+    fdai_contracts::digest::canonical_json_string(value)
 }
 
 #[must_use]

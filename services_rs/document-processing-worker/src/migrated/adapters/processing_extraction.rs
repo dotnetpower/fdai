@@ -33,7 +33,7 @@ impl BoundedDocumentExtractor {
         if !self.initialized {
             return Err("component_not_initialized");
         }
-        crate::migrated::adapters::local_ocr::LocalRustOcr::default()
+        crate::local_ocr::LocalRustOcr::default()
             .extract(media_type, content)
             .await
     }

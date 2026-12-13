@@ -5,7 +5,6 @@ pub mod evidence;
 pub mod execution;
 pub mod models;
 pub mod orchestrator;
-pub mod pkg_init;
 pub mod recovery_coordinator;
 pub mod recovery_plan;
 pub mod recovery_record;

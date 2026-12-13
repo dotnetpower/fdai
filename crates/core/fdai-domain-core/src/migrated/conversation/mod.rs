@@ -41,7 +41,6 @@ pub mod model_evidence_view;
 pub mod model_observation;
 pub mod narrator;
 pub mod outbound_delivery;
-pub mod pkg_init;
 pub mod policy_prompt;
 pub mod principal_binding;
 pub mod production_shadow_expiry_store;

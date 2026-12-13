@@ -8,7 +8,6 @@ pub mod hil_sink;
 pub mod http;
 pub mod local_binding;
 pub mod pagerduty;
-pub mod pkg_init;
 pub mod receipt;
 pub mod rendering;
 pub mod shadow_recorder;

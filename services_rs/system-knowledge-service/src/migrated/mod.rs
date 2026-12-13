@@ -5,7 +5,6 @@ pub mod catalog;
 pub mod config;
 pub mod ledger;
 pub mod main_mod;
-pub mod pkg_init;
 pub mod render;
 pub mod runtime;
 pub mod search;

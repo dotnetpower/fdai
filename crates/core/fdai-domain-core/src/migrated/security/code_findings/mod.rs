@@ -26,7 +26,6 @@ pub mod notify;
 pub mod pack;
 pub mod pack_helper;
 pub mod pack_runtime;
-pub mod pkg_init;
 pub mod priority;
 pub mod python_analysis;
 pub mod python_graph;

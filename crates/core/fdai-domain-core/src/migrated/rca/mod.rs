@@ -20,7 +20,6 @@ pub mod knowledge_evidence;
 pub mod llm;
 pub mod member_source;
 pub mod observation_history;
-pub mod pkg_init;
 pub mod projection;
 pub mod reasoner;
 pub mod runtime;

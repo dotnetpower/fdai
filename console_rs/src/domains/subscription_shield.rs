@@ -5,12 +5,14 @@
 //! Enforces Console UI invariants: quiet neutral card borders (zero colored left/top accent rails),
 //! localized semantic dots/badges, `not-measured` honest fallback, and `Cache-Control: no-store`.
 
+#[cfg(test)]
+use axum::Json;
 use axum::{
     extract::{Path as AxumPath, State},
     http::{header, HeaderMap, StatusCode},
-    response::{IntoResponse, Response},
+    response::Response,
     routing::get,
-    Json, Router,
+    Router,
 };
 use fdai_domain_core::subscription_security_shield::SHADOW_AUTONOMY_MODE;
 use serde_json::{json, Value};
@@ -22,17 +24,7 @@ const EMBEDDED_ATTACK_PATH_CATALOG: &str =
     include_str!("../../../config/subscription-security-attack-paths.json");
 
 fn json_no_store(status: StatusCode, payload: Value) -> Response {
-    (
-        status,
-        [
-            (header::CACHE_CONTROL, "no-store"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::REFERRER_POLICY, "no-referrer"),
-            (header::VARY, "Authorization"),
-        ],
-        Json(payload),
-    )
-        .into_response()
+    fdai_http_runtime::json_no_store(status, payload)
 }
 
 fn extract_validated_auth(headers: &HeaderMap) -> Result<Option<&str>, &'static str> {

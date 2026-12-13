@@ -34,10 +34,12 @@ use fdai_domain_core::subscription_security_shield::{
     SecurityInvariantDsl, ROUTE_ATTACK_PATH_ALERT, ROUTE_POSTURE_DIGEST_DAILY,
     SHADOW_AUTONOMY_MODE, TRUST_TIER_A2_OPERATIONAL_ALERT, TRUST_TIER_A4_DIGEST,
 };
+#[cfg(test)]
+use fdai_http_runtime::axum::http::header;
 use fdai_http_runtime::axum::{
     extract::{DefaultBodyLimit, Path, State},
-    http::{header, HeaderMap, StatusCode},
-    response::{IntoResponse, Response},
+    http::{HeaderMap, StatusCode},
+    response::Response,
     routing::{delete, get, post},
     Json, Router,
 };

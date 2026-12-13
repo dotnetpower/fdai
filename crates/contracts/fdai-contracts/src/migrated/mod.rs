@@ -99,7 +99,6 @@ pub mod operator;
 pub mod operator_authentication;
 pub mod operator_request_receipt;
 pub mod outcome_assurance;
-pub mod pkg_init;
 pub mod policy_administration;
 pub mod post_turn_review;
 pub mod product_profile;

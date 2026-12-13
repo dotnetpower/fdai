@@ -7,7 +7,6 @@ pub mod journal;
 pub mod kinetic_proposal;
 pub mod kinetic_safety;
 pub mod models;
-pub mod pkg_init;
 pub mod projection;
 pub mod prospective_lineage;
 pub mod selection;

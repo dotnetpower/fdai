@@ -14,7 +14,6 @@ pub mod model_trace;
 pub mod ontology_council;
 pub mod ontology_council_parser;
 pub mod ontology_council_serialization;
-pub mod pkg_init;
 pub mod post_turn_reviewer;
 pub mod proposer;
 pub mod provider_observations;

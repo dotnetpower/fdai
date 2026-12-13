@@ -18,7 +18,6 @@ pub mod live_event_bus;
 pub mod observation;
 pub mod ontology_instance;
 pub mod outbox;
-pub mod pkg_init;
 pub mod preflight_check;
 pub mod process_runtime;
 pub mod python_task_author;

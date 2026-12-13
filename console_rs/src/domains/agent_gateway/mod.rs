@@ -21,7 +21,6 @@ use axum::{
     routing::{get, patch, post},
     Json, Router,
 };
-use fdai_http_runtime::ring::digest::{digest, SHA256};
 use futures_util::stream;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -29,7 +28,7 @@ use std::{
     collections::{BTreeMap, VecDeque},
     convert::Infallible,
     sync::{Arc, OnceLock},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 use tokio::sync::RwLock;
 

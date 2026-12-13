@@ -6,4 +6,3 @@ pub mod existing_file;
 pub mod governance;
 pub mod governance_review;
 pub mod governance_writers;
-pub mod pkg_init;

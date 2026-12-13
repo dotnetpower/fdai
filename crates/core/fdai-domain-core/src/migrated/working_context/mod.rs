@@ -2,7 +2,6 @@ pub mod composer;
 pub mod evidence;
 pub mod governance;
 pub mod orchestrator;
-pub mod pkg_init;
 pub mod planner;
 pub mod replay;
 pub mod selection;

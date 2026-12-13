@@ -555,12 +555,7 @@ pub(super) fn severity_rank(sev: &str) -> u8 {
 }
 
 pub(super) fn sha256_hex(bytes: &[u8]) -> String {
-    let d = digest(&SHA256, bytes);
-    let mut out = String::with_capacity(64);
-    for b in d.as_ref() {
-        let _ = write!(&mut out, "{b:02x}");
-    }
-    out
+    fdai_contracts::digest::sha256_hex_raw(bytes)
 }
 
 pub(super) fn deterministic_uuid_v4(seed: &str) -> String {

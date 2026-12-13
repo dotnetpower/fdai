@@ -3,7 +3,6 @@ pub mod embedding;
 pub mod event_bus;
 pub mod handover;
 pub mod local;
-pub mod pkg_init;
 pub mod postgres;
 pub mod protection;
 pub mod report_lines;

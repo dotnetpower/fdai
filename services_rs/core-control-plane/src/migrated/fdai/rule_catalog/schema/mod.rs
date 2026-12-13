@@ -49,7 +49,6 @@ pub mod ontology_provenance;
 pub mod operational_insight;
 pub mod override_mod;
 pub mod parameter_relaxation_policy;
-pub mod pkg_init;
 pub mod probe;
 pub mod property_semantic;
 pub mod provenance;

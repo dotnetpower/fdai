@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 
 use axum::{
     extract::State,
-    http::{header, HeaderMap, HeaderValue, StatusCode},
-    response::{IntoResponse, Redirect, Response},
+    http::{header, HeaderMap, StatusCode},
+    response::{Redirect, Response},
     routing::{get, post},
     Json, Router,
 };
@@ -25,23 +25,7 @@ use crate::{repos::changes as changes_repo, AppState};
 const MAX_AUTH_HEADER_BYTES: usize = 4096;
 
 fn json_no_store(status: StatusCode, payload: Value) -> Response {
-    (
-        status,
-        [
-            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
-            (
-                header::X_CONTENT_TYPE_OPTIONS,
-                HeaderValue::from_static("nosniff"),
-            ),
-            (
-                header::REFERRER_POLICY,
-                HeaderValue::from_static("no-referrer"),
-            ),
-            (header::VARY, HeaderValue::from_static("Authorization")),
-        ],
-        Json(payload),
-    )
-        .into_response()
+    fdai_http_runtime::json_no_store(status, payload)
 }
 
 fn validate_auth_header(headers: &HeaderMap) -> Result<(), &'static str> {

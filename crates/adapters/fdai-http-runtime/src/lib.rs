@@ -4,6 +4,7 @@ pub mod console_routes;
 pub mod hub_security;
 pub mod live_infra;
 pub mod local_ocr;
+pub mod service_bootstrap;
 pub mod state_store;
 
 pub use axum;
@@ -34,4 +35,5 @@ pub use local_ocr::{
     probe_local_rust_ocr, probe_local_rust_ocr_cached, run_local_ocr_isolated, LocalOcrConfig,
     LocalOcrLine, LocalOcrReadiness, ENGINE_RUST_TESSERACT, PROVIDER_LOCAL_RUST,
 };
+pub use service_bootstrap::{json_no_store, run_standard_service_main};
 pub use state_store::{IdempotencyOutcome, LiveStreamEvent, RuntimeStateStore};

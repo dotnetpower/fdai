@@ -5,7 +5,6 @@ pub mod detection;
 pub mod detection_lifecycle;
 pub mod discovery_activation;
 pub mod models;
-pub mod pkg_init;
 pub mod reducer;
 pub mod remediation;
 pub mod report;

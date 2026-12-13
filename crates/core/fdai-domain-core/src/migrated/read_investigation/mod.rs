@@ -12,7 +12,6 @@ pub mod interactive;
 pub mod latency;
 pub mod mode_selector;
 pub mod models;
-pub mod pkg_init;
 pub mod planner;
 pub mod progress;
 pub mod request_identity;

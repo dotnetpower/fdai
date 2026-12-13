@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
@@ -110,12 +111,56 @@ pub fn sha256_prefixed_hex(input: &[u8]) -> String {
     s
 }
 
-/// Deterministic canonical JSON (sorted object keys, compact separators).
+/// Encodes raw bytes as lowercase hexadecimal.
 #[must_use]
-pub fn canonical_json_bytes(val: &Value) -> Vec<u8> {
+pub fn hex_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        let hi = b >> 4;
+        let lo = b & 0x0f;
+        out.push(char::from(if hi < 10 { b'0' + hi } else { b'a' + (hi - 10) }));
+        out.push(char::from(if lo < 10 { b'0' + lo } else { b'a' + (lo - 10) }));
+    }
+    out
+}
+
+/// Decodes a single ASCII hex digit (`0-9`, `a-f`, `A-F`) into its 4-bit value.
+#[must_use]
+pub const fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Current UNIX epoch timestamp in seconds (returns `0` if system clock precedes UNIX epoch).
+#[must_use]
+pub fn now_unix_secs() -> u64 {
+    now_unix_secs_or(0)
+}
+
+/// Current UNIX epoch timestamp in seconds with an explicit fallback if clock precedes UNIX epoch.
+#[must_use]
+pub fn now_unix_secs_or(fallback: u64) -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(fallback, |d| d.as_secs())
+}
+
+/// Deterministic canonical JSON string (sorted object keys, compact separators).
+#[must_use]
+pub fn canonical_json_string(val: &Value) -> String {
     let mut out = String::new();
     write_canonical_json(val, &mut out);
-    out.into_bytes()
+    out
+}
+
+/// Deterministic canonical JSON bytes (sorted object keys, compact separators).
+#[must_use]
+pub fn canonical_json_bytes(val: &Value) -> Vec<u8> {
+    canonical_json_string(val).into_bytes()
 }
 
 fn write_canonical_json(val: &Value, out: &mut String) {
@@ -178,8 +223,22 @@ mod tests {
     fn canonical_json_sorts_nested_keys_deterministically() {
         let v = serde_json::json!({"z": 1, "a": {"d": true, "b": [2, 1]}});
         assert_eq!(
+            canonical_json_string(&v),
+            "{\"a\":{\"b\":[2,1],\"d\":true},\"z\":1}"
+        );
+        assert_eq!(
             String::from_utf8(canonical_json_bytes(&v)).unwrap_or_default(),
             "{\"a\":{\"b\":[2,1],\"d\":true},\"z\":1}"
         );
+    }
+
+    #[test]
+    fn hex_helpers_and_clock_contract_hold() {
+        assert_eq!(hex_lower(&[0x00, 0x0f, 0xa5, 0xff]), "000fa5ff");
+        assert_eq!(hex_nibble(b'0'), Some(0));
+        assert_eq!(hex_nibble(b'f'), Some(15));
+        assert_eq!(hex_nibble(b'A'), Some(10));
+        assert_eq!(hex_nibble(b'g'), None);
+        assert!(now_unix_secs() > 1_700_000_000);
     }
 }

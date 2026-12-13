@@ -1020,7 +1020,7 @@ mod tests {
     #[tokio::test]
     async fn pantheon_agents_and_shield_gateway_concurrent_parallel_stress_no_deadlock_or_crosstalk()
     -> Result<(), String> {
-        use crate::migrated::fdai::agents::framework::conversation_tools::{
+        use crate::conversation_tools::{
             AgentConversationToolRegistry, AgentToolStatus, TOOL_ANALYZE_VULN_CAUSALITY,
         };
         use crate::pantheon_control_loop::{

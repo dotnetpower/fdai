@@ -19,7 +19,6 @@ pub mod knowledge_stage;
 pub mod model;
 pub mod ownership;
 pub mod ownership_coordination;
-pub mod pkg_init;
 pub mod production_controls;
 pub mod readiness;
 pub mod replacement;

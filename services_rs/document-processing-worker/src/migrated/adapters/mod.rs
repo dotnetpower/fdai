@@ -12,7 +12,6 @@ pub mod local;
 pub mod local_ocr;
 pub mod ooxml;
 pub mod pdf_isolation;
-pub mod pkg_init;
 pub mod postgres;
 pub mod processing;
 pub mod processing_azure;

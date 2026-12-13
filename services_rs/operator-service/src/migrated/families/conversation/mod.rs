@@ -11,7 +11,6 @@ pub mod factory;
 pub mod handover_binding;
 pub mod inline_images;
 pub mod manifest;
-pub mod pkg_init;
 pub mod post_turn_review;
 pub mod postgres_channel_binding;
 pub mod postgres_channel_delivery;

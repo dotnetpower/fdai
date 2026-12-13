@@ -6,6 +6,5 @@ pub mod defaults;
 pub mod flows;
 pub mod graphs;
 pub mod lists;
-pub mod pkg_init;
 pub mod reliability;
 pub mod workflow;

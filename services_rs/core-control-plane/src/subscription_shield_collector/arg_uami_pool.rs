@@ -17,7 +17,7 @@ use fdai_contracts::subscription_security::{
     ActivitySignalKind, ArgUamiPoolConfig, SecurityActivitySignal, MAX_ARG_RESOURCES_PER_REQUEST,
     MAX_ARG_UAMI_POOL_SIZE, SAFE_ARG_REQUESTS_PER_5S_PER_UAMI,
 };
-use fdai_domain_core::migrated::detection::anomaly::MetricAnomalyDetector;
+use fdai_domain_core::anomaly_detection::MetricAnomalyDetector;
 use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
 use fdai_http_runtime::hyper::{body::Bytes, Method, Request};
 use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;

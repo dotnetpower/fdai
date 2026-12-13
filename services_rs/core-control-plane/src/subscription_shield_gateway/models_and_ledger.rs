@@ -629,21 +629,7 @@ pub(super) fn is_valid_subscription_id(sub_id: &str) -> bool {
 }
 
 pub(super) fn json_no_store(status: StatusCode, body: Value) -> Response {
-    (
-        status,
-        [
-            (header::CACHE_CONTROL, "no-store"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::X_FRAME_OPTIONS, "DENY"),
-            (header::REFERRER_POLICY, "no-referrer"),
-            (
-                header::CONTENT_SECURITY_POLICY,
-                "default-src 'none'; frame-ancestors 'none'",
-            ),
-        ],
-        Json(body),
-    )
-        .into_response()
+    fdai_http_runtime::json_no_store(status, body)
 }
 
 pub(super) fn classify_node_kind(resource_type: &str, name: &str) -> SecurityNodeKind {

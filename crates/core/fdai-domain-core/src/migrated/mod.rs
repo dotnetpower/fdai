@@ -90,5 +90,4 @@ pub mod workflow;
 pub mod working_context;
 pub mod hil_escalation;
 pub mod ontology_explorer;
-pub mod pkg_init;
 pub mod user_context_projection;

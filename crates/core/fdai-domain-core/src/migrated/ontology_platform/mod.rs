@@ -75,7 +75,6 @@ pub mod operational_instance_certification;
 pub mod operational_instance_competency;
 pub mod pattern_queries;
 pub mod pending_state_coverage;
-pub mod pkg_init;
 pub mod planning;
 pub mod pod_telemetry;
 pub mod pod_telemetry_evidence;

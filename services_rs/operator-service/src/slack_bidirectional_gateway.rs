@@ -39,7 +39,6 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_SLACK_BODY_BYTES: usize = 512 * 1024;
 const SLACK_REPLAY_WINDOW_SECS: i64 = 300;
@@ -250,9 +249,7 @@ impl SlackBidirectionalState {
 }
 
 fn now_unix_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
+    i64::try_from(fdai_contracts::digest::now_unix_secs()).unwrap_or(0)
 }
 
 /// Verifies Slack HTTP webhook signature (`X-Slack-Signature: v0=<hex>`) with constant-time

@@ -5,4 +5,3 @@ pub mod providers;
 pub mod resilience;
 pub mod streaming;
 pub mod telemetry;
-pub mod pkg_init;

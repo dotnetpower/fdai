@@ -296,14 +296,7 @@ pub fn threat_catalog_rules_json() -> Vec<Value> {
     out
 }
 
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
+use fdai_contracts::digest::hex_nibble;
 
 fn decode_percent_once(input: &str, max_len: usize, plus_to_space: bool) -> String {
     let bytes = input.as_bytes();

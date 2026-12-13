@@ -5,7 +5,6 @@ pub mod bundle_workshop;
 pub mod catalog;
 pub mod disclosure;
 pub mod errors;
-pub mod pkg_init;
 pub mod references;
 pub mod runtime;
 pub mod source_registry;
