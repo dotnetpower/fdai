@@ -575,13 +575,13 @@
       if (list.length === 0) {
         var isLiveEmpty = ARTIFACTS.length === 0 && isEvidenceLiveMode() && !hasBeFilter;
         renderBrowserEmpty(
-          isLiveEmpty ? "저장된 웹 수집 아티팩트 없음 (0건 · 실측)" : "조건에 맞는 웹 수집 기록 없음",
+          isLiveEmpty ? "저장된 웹 수집 자료 없음 (0건 · 실측)" : "조건에 맞는 웹 수집 기록 없음",
           isLiveEmpty
-            ? "현재 웹 수집 보관소에 저장된 아티팩트가 없습니다. 외부 웹 수집이 발생하면 3종 검증 지문이 자동 기록됩니다."
-            : "필터를 초기화하거나 다른 검색 조건을 입력해 아티팩트를 선택하세요.",
+            ? "현재 웹 수집 보관소에 저장된 수집 자료가 없습니다. 외부 웹 수집이 발생하면 3종 검증 지문이 자동 기록됩니다."
+            : "필터를 초기화하거나 다른 검색 조건을 입력해 수집 자료를 선택하세요.",
           isLiveEmpty ? "안전 경계 활성 · 0건" : "일치 항목 없음",
           isLiveEmpty
-            ? "실시간 조회 완료 · 보관 아티팩트 0건"
+            ? "실시간 조회 완료 · 보관 자료 0건"
             : "조건에 맞는 웹 수집 기록이 없습니다.",
           hasBeFilter,
           isLiveEmpty

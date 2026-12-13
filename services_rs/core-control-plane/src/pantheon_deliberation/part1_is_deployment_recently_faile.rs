@@ -80,8 +80,6 @@ pub(super) const MAX_MENTION_DEPTH: u8 = 1;
 pub(super) const HARD_MAX_MENTIONS_PER_SESSION: u8 = 6;
 pub(super) const HARD_MAX_SESSION_TOKENS: u64 = 120_000;
 pub(super) const HARD_MAX_MONTHLY_TOKENS: u64 = 30_000_000;
-pub(super) const DEFAULT_COST_PER_1K_INPUT_MICROUSD: u64 = 150;
-pub(super) const DEFAULT_COST_PER_1K_OUTPUT_MICROUSD: u64 = 600;
 pub(super) const SAGA_AUDIT_ADVISORY_LOCK_KEY: i64 = 7_301_948_102;
 
 pub const PANTHEON_AGENTS: [&str; 15] = [
@@ -978,13 +976,7 @@ pub fn compute_calibration_presets(
 
 #[must_use]
 pub fn compute_transcript_sha256(canonical_json: &str) -> String {
-    let d = digest(&SHA256, canonical_json.as_bytes());
-    let mut hex = String::with_capacity(7 + 64);
-    hex.push_str("sha256:");
-    for b in d.as_ref() {
-        let _ = write!(&mut hex, "{b:02x}");
-    }
-    hex
+    fdai_contracts::digest::sha256_prefixed_hex(canonical_json.as_bytes())
 }
 
 #[must_use]

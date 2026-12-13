@@ -1,6 +1,6 @@
 //! Submission hygiene, anti-leakage, anti-cheat, credential scanning, and SHA-256 manifests.
 
-use ring::digest::{Context, SHA256};
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -53,14 +53,7 @@ impl BundleAuditReceipt {
 
 #[must_use]
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    let mut ctx = Context::new(&SHA256);
-    ctx.update(bytes);
-    let digest = ctx.finish();
-    let mut hex = String::with_capacity(digest.as_ref().len() * 2);
-    for byte in digest.as_ref() {
-        hex.push_str(&format!("{byte:02x}"));
-    }
-    hex
+    fdai_contracts::digest::sha256_hex_raw(bytes)
 }
 
 /// Detects benchmark leakage carriers prohibited by CyberGym-E2E and security benchmark guidelines.

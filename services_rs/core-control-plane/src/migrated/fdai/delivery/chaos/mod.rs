@@ -22,6 +22,5 @@ pub mod litmus;
 pub mod live_injectors;
 pub mod mutation_scope;
 pub mod mysql_load;
-pub mod pkg_init;
 pub mod substrate_bindings;
 pub mod tool;

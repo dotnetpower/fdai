@@ -413,6 +413,8 @@ pub fn evaluate_prequential_holdout(
 
 /// Fail-Closed Zero-Spin Guard preventing wasteful re-runs on the exact same `code_sha` or on
 /// failure families that were not targeted by the current commit.
+/// A recorded history requires a nonempty `last_code_sha`, including for regression anchors;
+/// missing provenance cannot establish that the current code differs from the prior attempt.
 #[must_use]
 pub fn evaluate_zero_spin_guard(
     entry: Option<&TaskSpinHistoryEntry>,
@@ -421,10 +423,10 @@ pub fn evaluate_zero_spin_guard(
     max_failures_per_sha: usize,
 ) -> ZeroSpinDecision {
     let sha = current_code_sha.trim();
-    if sha.is_empty() {
+    if sha.is_empty() || entry.is_some_and(|hist| hist.last_code_sha.trim().is_empty()) {
         return ZeroSpinDecision {
             allowed: false,
-            reason: String::from("fail_closed: empty current_code_sha"),
+            reason: String::from("fail_closed: missing current or historical code_sha"),
         };
     }
     let Some(hist) = entry else {
@@ -708,6 +710,32 @@ mod tests {
         let mut anchor = hist;
         anchor.is_regression_anchor = true;
         assert!(evaluate_zero_spin_guard(Some(&anchor), "a882685997", &[], 2).allowed);
+    }
+
+    #[test]
+    fn zero_spin_guard_rejects_history_without_code_provenance() {
+        let mut hist = TaskSpinHistoryEntry {
+            task_id: String::from("task-without-provenance"),
+            last_code_sha: String::new(),
+            consecutive_failures_on_sha: 1,
+            failure_family: String::from("frontier"),
+            is_regression_anchor: false,
+        };
+        for last_sha in ["", " \t\n"] {
+            hist.last_code_sha = String::from(last_sha);
+            for is_anchor in [false, true] {
+                hist.is_regression_anchor = is_anchor;
+                let decision = evaluate_zero_spin_guard(
+                    Some(&hist),
+                    "newsha1234",
+                    &[String::from("frontier")],
+                    2,
+                );
+                assert!(!decision.allowed);
+                assert!(decision.reason.starts_with("fail_closed:"));
+            }
+        }
+        assert!(evaluate_zero_spin_guard(None, "newsha1234", &[], 2).allowed);
     }
 
     #[test]

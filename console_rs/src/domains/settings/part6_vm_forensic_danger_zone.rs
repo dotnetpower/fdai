@@ -132,15 +132,33 @@ pub(super) async fn api_settings_iam_vm_forensic_get(State(state): State<AppStat
 }
 
 fn now_unix_epoch_s() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    fdai_contracts::digest::now_unix_secs()
 }
 
-/// Fail-closed Owner role & actor verification for Danger Zone policy mutations.
-/// Rejects missing or non-Owner roles and requires a sanitized actor id or Authorization header.
-fn require_verified_owner_actor(headers: &HeaderMap) -> Result<String, &'static str> {
+fn constant_time_eq_str(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut diff = 0_u8;
+    for (x, y) in ab.iter().zip(bb.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn sanitized_actor_id(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("x-fdai-actor-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= MAX_ID_LEN && !has_control_chars(s))
+        .map(ToOwned::to_owned)
+}
+
+/// Offline-only dry-run Owner role/actor check (never persists to DB).
+fn require_offline_dryrun_owner_actor(headers: &HeaderMap) -> Result<String, (StatusCode, &'static str)> {
     let role = headers
         .get("x-fdai-actor-role")
         .or_else(|| headers.get("x-fdai-role"))
@@ -149,21 +167,149 @@ fn require_verified_owner_actor(headers: &HeaderMap) -> Result<String, &'static 
         .filter(|s| !s.is_empty());
     match role.as_deref() {
         Some("owner") => {}
-        _ => return Err("owner_role_required"),
+        _ => return Err((StatusCode::FORBIDDEN, "owner_role_required")),
     }
-    let actor_id = headers
-        .get("x-fdai-actor-id")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && s.len() <= MAX_ID_LEN && !has_control_chars(s))
-        .map(ToOwned::to_owned);
-    if let Some(actor) = actor_id {
+    if let Some(actor) = sanitized_actor_id(headers) {
         return Ok(actor);
     }
-    if extract_auth(headers).is_some() {
-        return Ok(String::from("verified-bearer-owner"));
+    Err((StatusCode::FORBIDDEN, "owner_actor_identity_required"))
+}
+
+/// Fail-closed cryptographic Owner verification for Danger Zone policy mutations.
+/// When DB persistence is configured or control-token / `OperatorAuthenticator` credentials
+/// are configured, raw `x-fdai-actor-role: owner` headers are NEVER trusted on their own.
+async fn verify_danger_zone_owner_auth(
+    headers: &HeaderMap,
+    db_configured: bool,
+    expected_control_token: Option<&str>,
+) -> Result<String, (StatusCode, &'static str)> {
+    let explicit_role = headers
+        .get("x-fdai-actor-role")
+        .or_else(|| headers.get("x-fdai-role"))
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+    if let Some(ref role) = explicit_role {
+        if role != "owner" {
+            return Err((StatusCode::FORBIDDEN, "owner_role_required"));
+        }
     }
-    Err("owner_actor_identity_required")
+
+    let valid_expected = expected_control_token.filter(|t| t.len() >= 16);
+    if let Some(provided_tok) = headers
+        .get("x-fdai-operator-token")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if let Some(expected) = valid_expected {
+            if constant_time_eq_str(provided_tok, expected) {
+                return Ok(sanitized_actor_id(headers)
+                    .unwrap_or_else(|| String::from("verified-control-token-owner")));
+            }
+            return Err((StatusCode::FORBIDDEN, "invalid_operator_control_token"));
+        }
+    }
+
+    let has_env_auth = (std::env::var("FDAI_ENTRA_TENANT_ID").is_ok_and(|s| !s.trim().is_empty())
+        && std::env::var("FDAI_API_AUDIENCE").is_ok_and(|s| !s.trim().is_empty()))
+        || std::env::var("FDAI_E2E_BEARER").is_ok_and(|s| !s.trim().is_empty())
+        || std::env::var("FDAI_OPERATOR_API_DEV_MODE").is_ok_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+        || std::env::var("FDAI_OPERATOR_API_LOCAL_AZURE_CLI").is_ok_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"));
+
+    if has_env_auth {
+        if let Ok(auth) = fdai_http_runtime::OperatorAuthenticator::from_env() {
+            let auth_hdr = headers
+                .get(axum::http::header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok());
+            return match auth
+                .require_any(auth_hdr, &[fdai_http_runtime::OperatorRole::Owner])
+                .await
+            {
+                Ok(verified) => Ok(verified.principal.subject_id),
+                Err(fdai_http_runtime::AuthError::Unauthenticated(_)) => {
+                    Err((StatusCode::UNAUTHORIZED, "owner_authentication_required"))
+                }
+                Err(fdai_http_runtime::AuthError::Forbidden(_)) => {
+                    Err((StatusCode::FORBIDDEN, "owner_role_required"))
+                }
+            };
+        }
+    }
+
+    if valid_expected.is_some() {
+        return Err((StatusCode::UNAUTHORIZED, "owner_authentication_required"));
+    }
+    if db_configured {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "owner_authenticator_unconfigured",
+        ));
+    }
+
+    require_offline_dryrun_owner_actor(headers)
+}
+
+/// Shared fail-closed cryptographic mutation auth for Settings domain handlers
+/// (IAM, Azure Scope, Slack OAuth, Webhook registration, A1 channel config).
+///
+/// When `db_configured` is true or any control-token / Entra / E2E / LocalCLI authenticator
+/// is configured, requests without valid cryptographic proof are rejected fail-closed.
+/// When `db_configured` is false and no authenticator is configured (offline dry-run tests),
+/// returns `"console-v4-offline-dryrun"`.
+pub(super) async fn verify_settings_mutation_auth_with_token(
+    headers: &HeaderMap,
+    db_configured: bool,
+    expected_control_token: Option<&str>,
+    require_owner_only: bool,
+) -> Result<String, (StatusCode, &'static str)> {
+    let policy = if require_owner_only {
+        crate::mutation_auth::MutationAuthPolicy::owner_write()
+    } else {
+        crate::mutation_auth::MutationAuthPolicy::approver_write()
+    };
+    crate::mutation_auth::verify_mutation_auth_with_token(
+        headers,
+        db_configured,
+        expected_control_token,
+        policy,
+    )
+    .await
+}
+
+pub(super) async fn verify_settings_mutation_auth(
+    headers: &HeaderMap,
+    db_configured: bool,
+    require_owner_only: bool,
+) -> Result<String, (StatusCode, &'static str)> {
+    let expected_tok = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.len() >= 16);
+    verify_settings_mutation_auth_with_token(
+        headers,
+        db_configured,
+        expected_tok.as_deref(),
+        require_owner_only,
+    )
+    .await
+}
+
+pub(super) fn settings_auth_error_response(
+    panel: &str,
+    status: StatusCode,
+    code: &'static str,
+) -> Response {
+    settings_json_response(
+        status,
+        json!({
+            "error": code,
+            "domain": "settings",
+            "panel": panel,
+            "persisted": false,
+            "execution_authority": false
+        }),
+    )
 }
 
 pub(super) async fn api_settings_iam_vm_forensic_patch(
@@ -171,14 +317,24 @@ pub(super) async fn api_settings_iam_vm_forensic_patch(
     headers: HeaderMap,
     Json(mut req): Json<Value>,
 ) -> Response {
-    let verified_actor = match require_verified_owner_actor(&headers) {
+    let expected_tok = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.len() >= 16);
+    let verified_actor = match verify_danger_zone_owner_auth(
+        &headers,
+        state.db.is_configured(),
+        expected_tok.as_deref(),
+    )
+    .await
+    {
         Ok(actor) => actor,
-        Err(code) => {
+        Err((status, code)) => {
             return settings_json_response(
-                StatusCode::FORBIDDEN,
+                status,
                 json!({
                     "error": code,
-                    "message": "Danger Zone VM forensic opt-in policy requires verified Owner role and actor identity",
+                    "message": "Danger Zone VM forensic opt-in policy requires cryptographically verified Owner credentials",
                     "validated": false,
                     "persisted": false,
                     "direct_infra_mutation_blocked": true,
@@ -622,6 +778,162 @@ mod vm_forensic_danger_zone_tests {
         assert_eq!(
             eval_oob_json.pointer("/gate/action"),
             Some(&json!("trigger_agentless_disk_snapshot"))
+        );
+    }
+
+    #[tokio::test]
+    async fn danger_zone_owner_auth_rejects_spoofed_headers_when_db_or_token_configured() {
+        let mut spoofed = HeaderMap::new();
+        spoofed.insert("x-fdai-actor-role", axum::http::HeaderValue::from_static("Owner"));
+        spoofed.insert("x-fdai-actor-id", axum::http::HeaderValue::from_static("attacker@evil"));
+        spoofed.insert(
+            axum::http::header::AUTHORIZATION,
+            axum::http::HeaderValue::from_static("Bearer forged-jwt"),
+        );
+
+        let token_expected = "super-secret-control-token-1234";
+        let err_missing = verify_danger_zone_owner_auth(&spoofed, true, Some(token_expected))
+            .await
+            .expect_err("spoofed header must be rejected when control token is configured");
+        assert_eq!(err_missing.0, StatusCode::UNAUTHORIZED);
+
+        let mut bad_tok = spoofed.clone();
+        bad_tok.insert(
+            "x-fdai-operator-token",
+            axum::http::HeaderValue::from_static("wrong-token-value-0000"),
+        );
+        let err_wrong = verify_danger_zone_owner_auth(&bad_tok, true, Some(token_expected))
+            .await
+            .expect_err("wrong control token must fail closed with 403");
+        assert_eq!(err_wrong.0, StatusCode::FORBIDDEN);
+
+        let mut good_tok = spoofed.clone();
+        good_tok.insert(
+            "x-fdai-operator-token",
+            axum::http::HeaderValue::from_static(token_expected),
+        );
+        let actor = verify_danger_zone_owner_auth(&good_tok, true, Some(token_expected))
+            .await
+            .expect("valid constant-time control token must succeed");
+        assert_eq!(actor, "attacker@evil");
+
+        let err_db_unconfigured = verify_danger_zone_owner_auth(&spoofed, true, None)
+            .await
+            .expect_err("configured DB without authenticator must fail closed");
+        assert!(matches!(
+            err_db_unconfigured.0,
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::SERVICE_UNAVAILABLE
+        ));
+    }
+
+    #[tokio::test]
+    async fn settings_mutation_auth_fails_closed_for_live_db_and_accepts_valid_token() {
+        let token_expected = "settings-mutation-token-0123456789";
+        let empty = HeaderMap::new();
+        let res_missing = verify_settings_mutation_auth_with_token(
+            &empty,
+            true,
+            Some(token_expected),
+            true,
+        )
+        .await;
+        assert!(
+            matches!(res_missing, Err((StatusCode::UNAUTHORIZED, _))),
+            "unauthenticated IAM mutation must fail closed with 401: {res_missing:?}"
+        );
+
+        let mut bad = HeaderMap::new();
+        bad.insert(
+            "x-fdai-operator-token",
+            axum::http::HeaderValue::from_static("wrong-token-0123456789"),
+        );
+        let res_bad = verify_settings_mutation_auth_with_token(
+            &bad,
+            true,
+            Some(token_expected),
+            false,
+        )
+        .await;
+        assert!(
+            matches!(res_bad, Err((StatusCode::FORBIDDEN, _))),
+            "invalid token must fail closed with 403: {res_bad:?}"
+        );
+
+        let mut good = HeaderMap::new();
+        good.insert(
+            "x-fdai-operator-token",
+            axum::http::HeaderValue::from_static(token_expected),
+        );
+        good.insert(
+            "x-fdai-actor-id",
+            axum::http::HeaderValue::from_static("owner@corp.example"),
+        );
+        let res_good = verify_settings_mutation_auth_with_token(
+            &good,
+            true,
+            Some(token_expected),
+            true,
+        )
+        .await;
+        assert_eq!(res_good.as_deref(), Ok("owner@corp.example"));
+
+        let res_db_no_auth =
+            verify_settings_mutation_auth_with_token(&empty, true, None, false).await;
+        assert!(
+            matches!(
+                res_db_no_auth,
+                Err((
+                    StatusCode::UNAUTHORIZED
+                        | StatusCode::FORBIDDEN
+                        | StatusCode::SERVICE_UNAVAILABLE,
+                    _
+                ))
+            ),
+            "DB-configured mutation without authenticator must fail closed: {res_db_no_auth:?}"
+        );
+
+        let mut cross_origin = HeaderMap::new();
+        cross_origin.insert(
+            axum::http::header::HOST,
+            axum::http::HeaderValue::from_static("127.0.0.1:5290"),
+        );
+        cross_origin.insert(
+            axum::http::header::ORIGIN,
+            axum::http::HeaderValue::from_static("https://evil.example"),
+        );
+        let res_csrf = verify_settings_mutation_auth_with_token(
+            &cross_origin,
+            true,
+            Some(token_expected),
+            false,
+        )
+        .await;
+        assert!(
+            matches!(
+                res_csrf,
+                Err((StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN, _))
+            ),
+            "cross-origin request to loopback host must fail closed: {res_csrf:?}"
+        );
+
+        let mut remote_host = HeaderMap::new();
+        remote_host.insert(
+            axum::http::header::HOST,
+            axum::http::HeaderValue::from_static("console.prod.example"),
+        );
+        let res_remote = verify_settings_mutation_auth_with_token(
+            &remote_host,
+            true,
+            Some(token_expected),
+            false,
+        )
+        .await;
+        assert!(
+            matches!(
+                res_remote,
+                Err((StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN, _))
+            ),
+            "non-loopback Host must fail closed: {res_remote:?}"
         );
     }
 }

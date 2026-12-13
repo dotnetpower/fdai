@@ -11,7 +11,6 @@ pub mod graph_model_registry;
 pub mod graph_runtime;
 pub mod model_promotion;
 pub mod model_registry;
-pub mod pkg_init;
 pub mod posture_activity;
 pub mod prediction_evidence;
 pub mod prequential_evaluation;

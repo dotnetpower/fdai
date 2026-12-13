@@ -17,7 +17,6 @@ pub mod pantheon_hardening;
 pub mod pantheon_ledger;
 pub mod pantheon_scorecard;
 pub mod pantheon_trace;
-pub mod pkg_init;
 pub mod policy_store;
 pub mod promotion;
 pub mod quality_action_observations;

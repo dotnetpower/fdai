@@ -9,7 +9,7 @@ use fdai_domain_core::azure_resource_hot_causal_shield::{
     CoreTrustOrigin,
 };
 use fdai_domain_core::causal_ontology::ChallengerWindow;
-use fdai_http_runtime::ring::digest::{digest, SHA256};
+
 
 const MAX_PROMPT_GUARD_BYTES: usize = 65_536;
 const MIN_BENIGN_BACKTEST_SAMPLES: usize = 20;
@@ -70,15 +70,7 @@ pub struct UnknownVulnRuleCandidate {
     pub reason_ko: String,
 }
 
-fn hex_encode(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    for &b in bytes {
-        out.push(char::from(HEX[(b >> 4) as usize]));
-        out.push(char::from(HEX[(b & 0x0f) as usize]));
-    }
-    out
-}
+
 
 fn is_invisible_char(c: char) -> bool {
     let cp = c as u32;
@@ -370,7 +362,7 @@ pub fn mcp_tool_pin_sha256(
     oauth_auth_url: Option<&str>,
 ) -> McpToolAuditVerdict {
     let canonical = format!("{tool_name}\n---\n{description}\n---\n{json_schema}");
-    let hash_hex = hex_encode(digest(&SHA256, canonical.as_bytes()).as_ref());
+    let hash_hex = fdai_contracts::digest::sha256_hex_raw(canonical.as_bytes());
 
     let rug_pull_detected = previous_approved_sha256
         .is_some_and(|prev| !prev.eq_ignore_ascii_case(&hash_hex));

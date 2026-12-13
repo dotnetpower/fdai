@@ -25,6 +25,7 @@ mod rules_cache;
 pub use rules_cache::{is_mandatory_rule_severity, ontology_type_label_ko, ontology_type_community, is_uuid_like, resource_type_label_ko, resolve_ontology_display_name, fetch_rule_severity, fetch_ontology_summary, fetch_ontology_graph};
 #[allow(unused_imports)]
 use rules_cache::{RULE_LIST_KV_KEY, MAX_RULE_LIST_JSON_BYTES, MAX_RULE_FILTER_QUERY_LEN, RawRuleBrief, RawExplanationDetails, RawExplanation, RawAppliesTo, RawRemediation, RawCheckLogic, RawProvenance, RawRuleDetail, RawRuleListDoc, CachedRuleDetail, RuleCatalogSnapshot, RULE_CATALOG_SNAPSHOT_CACHE, RULE_CATALOG_REFRESH_LOCK, CachedFrameworkControl, CachedFrameworkControls, FRAMEWORK_CONTROLS_CACHE, parse_framework_controls_json, load_framework_controls_cached, rule_detail_sort_rank, parse_rule_catalog_snapshot, load_rule_catalog_snapshot, clean_opt, clean_opt_bounded, extract_sub_and_rg, load_rule_overrides};
+mod temporal_causal_hot_summary;
 mod ontology_graph;
 pub use ontology_graph::{fetch_ontology_instances_states, fetch_ontology_instances, fetch_ontology_instances_explore, fetch_lineage};
 pub(crate) use ontology_graph::{collection_label_ko, humanize_rule_title_ko};
@@ -39,8 +40,10 @@ mod rules_evaluation;
 pub use rules_evaluation::{load_subscription_security_operational_rules, find_subscription_shield_rule, is_subscription_shield_locked_rule, SubscriptionShieldLiveRuleOutcome, parse_operator_shield_outcomes, load_subscription_shield_live_outcomes, fetch_rules_filtered, fetch_rules_filtered_view, fetch_rules_filtered_view_with_outcomes, fetch_rule_detail, fetch_rule_detail_with_outcomes, request_rule_agent_verification, fetch_rules_findings_summary, update_rule_activation, fetch_mandatory_rule_counts, enforce_mandatory_rules};
 #[allow(unused_imports)]
 use rules_evaluation::{SUB_SHIELD_RULES_CACHE, matches_sub_shield_filters, render_subscription_shield_rule_json, RULE_VERIFY_REQUESTS_KV_KEY, MAX_RULE_VERIFY_REQUESTS, RULE_VERIFY_WRITE_LOCK, MAX_EXEMPTION_TTL_MS};
+mod blast_radius;
+pub use blast_radius::fetch_blast_radius;
 mod exemptions_and_gates_p1;
-pub use exemptions_and_gates_p1::{GovernanceExemptionCreateReq, validate_governance_exemption_request, create_governance_exemption, revoke_governance_exemption, list_governance_exemptions, CandidateRuleCreateReq, CandidateRulePromoteReq, register_candidate_rule, list_candidate_rules, promote_candidate_rule, fetch_trust_routing, fetch_scope, fetch_architecture, fetch_blast_radius};
+pub use exemptions_and_gates_p1::{GovernanceExemptionCreateReq, validate_governance_exemption_request, create_governance_exemption, revoke_governance_exemption, list_governance_exemptions, CandidateRuleCreateReq, CandidateRulePromoteReq, register_candidate_rule, list_candidate_rules, promote_candidate_rule, fetch_trust_routing, fetch_scope, fetch_architecture};
 #[allow(unused_imports)]
 use exemptions_and_gates_p1::{MIN_CANDIDATE_BACKTEST_SAMPLES, MAX_GOVERNANCE_TEXT_BYTES, MAX_STRUCTURAL_PATTERN_BYTES, has_forbidden_control_chars, is_wildcard_exemption_scope, is_strict_candidate_id, is_valid_var_approval_id, is_safe_governance_token, extract_real_cidr, classify_arch_edge_category};
 mod exemptions_and_gates_p2;

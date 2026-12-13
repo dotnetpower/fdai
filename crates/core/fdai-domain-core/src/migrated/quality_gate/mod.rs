@@ -8,7 +8,6 @@ pub mod deterministic_evidence;
 pub mod escalation_ladder;
 pub mod gate;
 pub mod judge;
-pub mod pkg_init;
 pub mod promotion;
 pub mod rag_grounding;
 pub mod rubric;

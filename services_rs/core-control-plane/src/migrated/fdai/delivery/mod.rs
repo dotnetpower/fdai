@@ -326,7 +326,6 @@ pub mod operational_lineage;
 pub mod operator_request_receipt;
 pub mod outbound_delivery_origin_delete;
 pub mod override_discovery;
-pub mod pkg_init;
 pub mod pod_evidence_binding;
 pub mod pod_recovery;
 pub mod pod_runtime_binding;

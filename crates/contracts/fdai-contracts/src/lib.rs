@@ -8,8 +8,11 @@ pub mod azure_iam_groups;
 pub mod subscription_security;
 pub mod threat_pattern_ast;
 pub mod vuln_proof_contract;
+pub mod digest;
 pub mod migrated;
 pub mod http_compat;
+pub mod sse_guard;
+pub use sse_guard::{MAX_CONCURRENT_SSE_LEASES, SseLeaseDropGuard};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ServiceKind {

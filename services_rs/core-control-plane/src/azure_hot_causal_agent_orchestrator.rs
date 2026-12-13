@@ -41,7 +41,7 @@ use fdai_http_runtime::hyper::{body::Bytes, Method, Request};
 use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
 use fdai_http_runtime::hyper_util::{client::legacy::Client, rt::TokioExecutor};
 use std::collections::BTreeMap;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 const OPERATOR_SYNC_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_OPERATOR_SYNC_BODY_BYTES: usize = 4 * 1024 * 1024;
@@ -131,9 +131,7 @@ impl AutonomousHotCausalCycleResult {
 }
 
 fn now_unix_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    fdai_contracts::digest::now_unix_ms()
 }
 
 /// Strict SSRF-hardened Operator sync URL validator (`AZHC-W2-05`):

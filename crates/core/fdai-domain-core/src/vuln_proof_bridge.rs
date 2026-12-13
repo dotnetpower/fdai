@@ -266,7 +266,7 @@ pub fn project_unknown_invariants_to_contracts(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::migrated::human_assignment::scoped_duty_planning::ScopedDutyPlan;
+    use crate::scoped_duty_planning::ScopedDutyPlan;
     use crate::subscription_security_shield::evaluate_subscription_defense_with_budget;
     use fdai_contracts::azure_resource_hot_causal::AzureUnknownVulnPredictionContract;
     use fdai_contracts::subscription_security::{

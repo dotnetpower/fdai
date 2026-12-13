@@ -236,6 +236,70 @@ pub(super) struct SlackDirectTokensRequest {
     pub(super) slack_app_id: Option<String>,
 }
 
+fn constant_time_eq_secret(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut diff = 0_u8;
+    for (x, y) in ab.iter().zip(bb.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Fail-closed Approver/Owner authentication before persisting live Slack secret tokens.
+async fn verify_slack_secret_write_auth(
+    headers: &HeaderMap,
+    expected_control_token: Option<&str>,
+) -> Result<(), (StatusCode, &'static str)> {
+    let valid_expected = expected_control_token.filter(|t| t.len() >= 16);
+    if let Some(provided) = headers
+        .get("x-fdai-operator-token")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if let Some(expected) = valid_expected {
+            if constant_time_eq_secret(provided, expected) {
+                return Ok(());
+            }
+            return Err((StatusCode::FORBIDDEN, "invalid_operator_control_token"));
+        }
+    }
+    if let Ok(auth) = fdai_http_runtime::OperatorAuthenticator::from_env() {
+        let auth_hdr = headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok());
+        return match auth
+            .require_any(
+                auth_hdr,
+                &[
+                    fdai_http_runtime::OperatorRole::Approver,
+                    fdai_http_runtime::OperatorRole::Owner,
+                ],
+            )
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(fdai_http_runtime::AuthError::Unauthenticated(_)) => {
+                Err((StatusCode::UNAUTHORIZED, "operator_authentication_required"))
+            }
+            Err(fdai_http_runtime::AuthError::Forbidden(_)) => {
+                Err((StatusCode::FORBIDDEN, "approver_or_owner_role_required"))
+            }
+        };
+    }
+    if valid_expected.is_some() {
+        return Err((StatusCode::UNAUTHORIZED, "operator_authentication_required"));
+    }
+    Err((
+        StatusCode::SERVICE_UNAVAILABLE,
+        "operator_authenticator_unconfigured",
+    ))
+}
+
 pub(super) async fn api_settings_a1_slack_tokens_post(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -247,6 +311,22 @@ pub(super) async fn api_settings_a1_slack_tokens_post(
             json!({
                 "error": "settings_writes_disabled",
                 "message": "Direct token writes require FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1 (write-enabled console mode).",
+                "secrets_exposed": false,
+                "persisted": false
+            }),
+        );
+    }
+
+    let expected_tok = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.len() >= 16);
+    if let Err((status, code)) = verify_slack_secret_write_auth(&headers, expected_tok.as_deref()).await {
+        return settings_json_response(
+            status,
+            json!({
+                "error": code,
+                "message": "Persisting Slack credentials requires verified Approver or Owner credentials.",
                 "secrets_exposed": false,
                 "persisted": false
             }),
@@ -443,4 +523,36 @@ pub(super) async fn api_settings_a1_slack_tokens_post(
             "a1_bidirectional": summary
         }),
     )
+}
+
+#[cfg(test)]
+mod slack_direct_token_auth_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn slack_secret_write_auth_fails_closed_without_valid_credentials() {
+        let empty = HeaderMap::new();
+        let expected = "slack-secret-write-control-token-99";
+        assert_eq!(
+            verify_slack_secret_write_auth(&empty, Some(expected)).await,
+            Err((StatusCode::UNAUTHORIZED, "operator_authentication_required"))
+        );
+
+        let mut wrong = HeaderMap::new();
+        wrong.insert(
+            "x-fdai-operator-token",
+            axum::http::HeaderValue::from_static("wrong-control-token-00"),
+        );
+        assert_eq!(
+            verify_slack_secret_write_auth(&wrong, Some(expected)).await,
+            Err((StatusCode::FORBIDDEN, "invalid_operator_control_token"))
+        );
+
+        let mut ok = HeaderMap::new();
+        ok.insert(
+            "x-fdai-operator-token",
+            axum::http::HeaderValue::from_static(expected),
+        );
+        assert_eq!(verify_slack_secret_write_auth(&ok, Some(expected)).await, Ok(()));
+    }
 }

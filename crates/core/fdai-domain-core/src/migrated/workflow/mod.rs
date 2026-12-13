@@ -12,7 +12,6 @@ pub mod ontology_gate;
 pub mod ontology_native;
 pub mod orchestrator;
 pub mod outcome_verification;
-pub mod pkg_init;
 pub mod projection;
 pub mod recovery_admission;
 pub mod recovery_attempt;

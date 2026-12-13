@@ -10,6 +10,5 @@ pub mod models;
 pub mod operating_intent_admission;
 pub mod operating_intent_source;
 pub mod operating_scope;
-pub mod pkg_init;
 pub mod principal_context;
 pub mod projector;

@@ -152,14 +152,7 @@ pub fn parse_iso8601_utc_ms(raw: &str) -> Option<i64> {
     total_secs.checked_mul(1_000)?.checked_add(millis)
 }
 
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
+use fdai_contracts::digest::hex_nibble;
 
 fn decode_url_single_pass(raw: &str, max_bytes: usize) -> String {
     let bytes = raw.as_bytes();

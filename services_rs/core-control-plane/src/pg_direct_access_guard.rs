@@ -24,17 +24,17 @@
 
 use fdai_http_runtime::axum::{
     extract::State,
-    http::StatusCode,
+    http::{header, HeaderMap, StatusCode},
     response::IntoResponse,
     routing::{get, post},
     Json, Router,
 };
+use fdai_http_runtime::hub_security::constant_time_eq_str;
 use fdai_http_runtime::serde_json::{json, Value};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::net::Ipv4Addr;
 use std::sync::{Arc, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const RULE_ID_PG_DIRECT_ACCESS: &str = "postgresql-server.direct-query-tool-access";
 pub const NOTIFICATION_ROUTE_PG_DIRECT_ACCESS: &str = "database_direct_access_critical_alert";
@@ -543,9 +543,7 @@ pub fn parse_pg_log_analytics_rows(payload: &Value) -> Vec<PgSessionObservation>
 }
 
 fn current_unix_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+    fdai_contracts::digest::now_unix_secs()
 }
 
 #[derive(Default)]
@@ -654,16 +652,81 @@ struct EvaluateRequest {
     break_glass: Vec<PgBreakGlassWindow>,
 }
 
+fn pg_alert_to_realtime_signal(
+    alert: &PgDirectAccessAlert,
+) -> crate::realtime_admin_alert_bridge::AdminAlertSignal {
+    let tool = alert
+        .detected_tool
+        .as_deref()
+        .unwrap_or("direct_client");
+    crate::realtime_admin_alert_bridge::AdminAlertSignal {
+        dedup_key: alert.dedupe_key.clone(),
+        source: String::from("pg_direct_access_guard"),
+        severity: alert.severity.clone(),
+        scope: alert.server_id.clone(),
+        title: format!(
+            "Unauthorized direct PostgreSQL access detected ({tool})"
+        ),
+        body: format!(
+            "principal={} client_ip={} db={} signals=[{}]",
+            alert.principal,
+            alert.client_ip,
+            alert.database,
+            alert.matched_signals.join(",")
+        ),
+        recommended_action: alert.approval_proposal.action_type.clone(),
+        requires_hil_approval: alert.approval_proposal.requires_human_approval,
+    }
+}
+
+async fn verify_pg_webhook_auth(headers: &HeaderMap) -> Result<(), fdai_http_runtime::axum::response::Response> {
+    if let Ok(expected) = std::env::var("FDAI_PG_GUARD_WEBHOOK_SECRET") {
+        let secret = expected.trim();
+        if !secret.is_empty() {
+            if let Some(provided) = headers
+                .get("x-fdai-webhook-secret")
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+            {
+                if constant_time_eq_str(provided, secret) {
+                    return Ok(());
+                }
+                return Err(fdai_http_runtime::json_no_store(
+                    StatusCode::FORBIDDEN,
+                    json!({ "status": "denied", "execution_authority": false, "error": "invalid webhook secret" }),
+                ));
+            }
+            if let Some(bearer) = headers
+                .get(header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.trim().strip_prefix("Bearer "))
+            {
+                if constant_time_eq_str(bearer.trim(), secret) {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    crate::effect_observation_gateway::require_internal_control_operator(headers).await
+}
+
 async fn handle_status(State(state): State<PgDirectAccessGuardState>) -> impl IntoResponse {
-    (StatusCode::OK, Json(state.status_snapshot()))
+    fdai_http_runtime::json_no_store(StatusCode::OK, state.status_snapshot())
 }
 
 async fn handle_evaluate(
     State(state): State<PgDirectAccessGuardState>,
+    headers: HeaderMap,
     Json(req): Json<EvaluateRequest>,
 ) -> impl IntoResponse {
+    if let Err(resp) =
+        crate::effect_observation_gateway::require_internal_control_operator(&headers).await
+    {
+        return resp;
+    }
     let now = current_unix_secs();
     let mut results = Vec::with_capacity(req.sessions.len());
+    let mut alert_signals = Vec::new();
     for obs in &req.sessions {
         let (verdict, deduplicated) = state.evaluate_and_record(
             obs,
@@ -671,25 +734,41 @@ async fn handle_evaluate(
             &req.break_glass,
             now,
         );
+        if !deduplicated {
+            if let PgDirectAccessVerdict::Alert { ref alert } = verdict {
+                alert_signals.push(pg_alert_to_realtime_signal(alert));
+            }
+        }
         results.push(json!({
             "verdict": verdict,
             "deduplicated": deduplicated
         }));
     }
-    (
+    let dispatch = if alert_signals.is_empty() {
+        crate::realtime_admin_alert_bridge::AdminAlertDispatchOutcome::default()
+    } else {
+        crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&alert_signals)
+    };
+    fdai_http_runtime::json_no_store(
         StatusCode::OK,
-        Json(json!({
+        json!({
             "rule_id": RULE_ID_PG_DIRECT_ACCESS,
             "evaluated": results.len(),
+            "admin_alerts_queued": dispatch.queued,
+            "admin_alerts_skipped_unconfigured": dispatch.skipped_unconfigured,
             "results": results
-        })),
+        }),
     )
 }
 
 async fn handle_azure_monitor_webhook(
     State(state): State<PgDirectAccessGuardState>,
+    headers: HeaderMap,
     Json(payload): Json<Value>,
 ) -> impl IntoResponse {
+    if let Err(resp) = verify_pg_webhook_auth(&headers).await {
+        return resp;
+    }
     let now = current_unix_secs();
     let mut observations = parse_pg_log_analytics_rows(&payload);
     if observations.is_empty() {
@@ -720,6 +799,7 @@ async fn handle_azure_monitor_webhook(
     let mut emitted = 0usize;
     let mut suppressed = 0usize;
     let mut alerts = Vec::new();
+    let mut alert_signals = Vec::new();
     for obs in &observations {
         let (verdict, dedup) = state.evaluate_and_record(obs, None, &[], now);
         if let PgDirectAccessVerdict::Alert { alert } = verdict {
@@ -727,20 +807,79 @@ async fn handle_azure_monitor_webhook(
                 suppressed += 1;
             } else {
                 emitted += 1;
+                alert_signals.push(pg_alert_to_realtime_signal(&alert));
                 alerts.push(alert);
             }
         }
     }
-    (
+    let dispatch = if alert_signals.is_empty() {
+        crate::realtime_admin_alert_bridge::AdminAlertDispatchOutcome::default()
+    } else {
+        crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&alert_signals)
+    };
+    fdai_http_runtime::json_no_store(
         StatusCode::OK,
-        Json(json!({
+        json!({
             "rule_id": RULE_ID_PG_DIRECT_ACCESS,
             "parsed_sessions": observations.len(),
             "alerts_emitted": emitted,
             "suppressed_duplicates": suppressed,
+            "admin_alerts_queued": dispatch.queued,
+            "admin_alerts_skipped_unconfigured": dispatch.skipped_unconfigured,
             "alerts": alerts
-        })),
+        }),
     )
+}
+
+impl PgDirectAccessGuardState {
+    /// Periodically publishes `observation-campaign:source:pg-direct-access` heartbeat with a real
+    /// `observed_at` timestamp into PostgreSQL `state_kv` so freshness stays dynamically observable.
+    pub fn spawn_background_status_sync(&self) {
+        if tokio::runtime::Handle::try_current().is_err() {
+            return;
+        }
+        let dsn = std::env::var("FDAI_DATABASE_URL")
+            .or_else(|_| std::env::var("FDAI_STATE_STORE_DSN"))
+            .ok()
+            .filter(|s| !s.trim().is_empty());
+        let Some(dsn) = dsn else {
+            return;
+        };
+        let st = self.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(60));
+            loop {
+                ticker.tick().await;
+                let now_iso = fdai_http_runtime::format_utc_rfc3339_now();
+                let (alerts_count, not_measured) = st
+                    .inner
+                    .read()
+                    .map(|g| (g.recent_alerts.len(), g.readiness.not_measured_reason()))
+                    .unwrap_or((0, Some("pg_direct_access_guard_lock_unavailable")));
+                let ready = not_measured.is_none();
+                let val = json!({
+                    "source_id": "pg-direct-access",
+                    "domain": "logs",
+                    "owner_agent": "Heimdall",
+                    "status": if ready { "healthy" } else { "not-measured" },
+                    "coverage": if ready { "ready" } else { "partial" },
+                    "freshness": if ready { "fresh" } else { "unavailable" },
+                    "alerts_retained": alerts_count,
+                    "observed_at": now_iso,
+                    "reason_codes": not_measured.into_iter().collect::<Vec<_>>(),
+                });
+                if let Ok(cfg) = fdai_http_runtime::pg_adapter::PgConnectionConfig::from_dsn(&dsn) {
+                    let k = fdai_http_runtime::pg_adapter::pg_quote_literal("observation-campaign:source:pg-direct-access");
+                    let v = fdai_http_runtime::pg_adapter::pg_quote_literal(&val.to_string());
+                    let sql = format!(
+                        "INSERT INTO state_kv (key, value, updated_at) VALUES ({k}, {v}::jsonb, NOW()) \
+                         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()"
+                    );
+                    let _ = fdai_http_runtime::pg_adapter::PgWireClient::query_once(&cfg, &sql).await;
+                }
+            }
+        });
+    }
 }
 
 pub fn build_pg_direct_access_routes(state: PgDirectAccessGuardState) -> Router {
@@ -941,5 +1080,61 @@ mod tests {
         let snap = state.status_snapshot();
         assert_eq!(snap.pointer("/counts/critical"), Some(&json!(1)));
         assert_eq!(snap.pointer("/counts/suppressed_duplicates"), Some(&json!(1)));
+    }
+
+    #[tokio::test]
+    async fn pg_guard_evaluate_and_webhook_fail_closed_without_auth_and_accept_secret() {
+        use fdai_http_runtime::axum::http::HeaderValue;
+        let state = PgDirectAccessGuardState::new(sample_policy());
+
+        let unauth_eval = handle_evaluate(
+            State(state.clone()),
+            HeaderMap::new(),
+            Json(EvaluateRequest {
+                sessions: Vec::new(),
+                readiness: None,
+                break_glass: Vec::new(),
+            }),
+        )
+        .await
+        .into_response();
+        assert!(matches!(
+            unauth_eval.status(),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::SERVICE_UNAVAILABLE
+        ));
+
+        let unauth_hook = handle_azure_monitor_webhook(
+            State(state.clone()),
+            HeaderMap::new(),
+            Json(json!({})),
+        )
+        .await
+        .into_response();
+        assert!(matches!(
+            unauth_hook.status(),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::SERVICE_UNAVAILABLE
+        ));
+
+        std::env::set_var("FDAI_PG_GUARD_WEBHOOK_SECRET", "pg-hook-secret-test");
+        let mut ok_hdrs = HeaderMap::new();
+        ok_hdrs.insert(
+            "x-fdai-webhook-secret",
+            HeaderValue::from_static("pg-hook-secret-test"),
+        );
+        let authed_hook = handle_azure_monitor_webhook(
+            State(state),
+            ok_hdrs,
+            Json(json!({})),
+        )
+        .await
+        .into_response();
+        assert_eq!(authed_hook.status(), StatusCode::OK);
+        assert_eq!(
+            authed_hook
+                .headers()
+                .get("cache-control")
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
     }
 }

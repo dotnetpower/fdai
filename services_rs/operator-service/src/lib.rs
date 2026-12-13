@@ -1,7 +1,6 @@
 pub mod migrated;
 pub mod slack_bidirectional_gateway;
-pub mod sse_guard;
-pub mod strangler_oracle;
+pub use fdai_contracts::sse_guard;
 pub mod subscription_shield_projection;
 pub use fdai_domain_core::GateVerdict;
 pub use fdai_ports::TransactionalOutboxPort;
@@ -22,26 +21,13 @@ pub fn build_service_http_router() -> fdai_contracts::http_compat::Router {
 }
 
 pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
-    let shield_projection =
+    let base_projection =
         subscription_shield_projection::SubscriptionShieldProjectionState::from_env();
-    let slack_state = slack_bidirectional_gateway::SlackBidirectionalState::from_env();
+    let slack_state = slack_bidirectional_gateway::SlackBidirectionalState::from_env()
+        .with_projection_sink(base_projection.clone());
     slack_bidirectional_gateway::spawn_slack_socket_mode_worker(slack_state.clone());
-    fdai_http_runtime::axum::Router::new()
-        .route(
-            "/migrated/routes",
-            fdai_http_runtime::axum::routing::get(|| async {
-                let r = build_service_http_router();
-                let routes: Vec<fdai_http_runtime::serde_json::Value> = r
-                    .routes
-                    .iter()
-                    .map(|(p, ms)| fdai_http_runtime::serde_json::json!({"path": p, "methods": ms}))
-                    .collect();
-                fdai_http_runtime::axum::Json(fdai_http_runtime::serde_json::json!({
-                    "bindings": r.total_method_bindings(),
-                    "routes": routes
-                }))
-            }),
-        )
+    let shield_projection = base_projection.with_slack_notifier(slack_state.clone());
+    fdai_http_runtime::build_migrated_routes_router(build_service_http_router)
         .merge(
             subscription_shield_projection::build_subscription_shield_projection_routes(
                 shield_projection,

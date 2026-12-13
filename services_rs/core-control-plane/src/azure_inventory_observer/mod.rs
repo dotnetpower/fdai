@@ -20,7 +20,7 @@ use fdai_http_runtime::axum::{
         IntoResponse,
     },
     routing::{get, post},
-    Json, Router,
+    Router,
 };
 use futures_util::stream;
 use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
@@ -32,13 +32,11 @@ use fdai_http_runtime::pg_adapter::temporal_causal_pg::{
     BitemporalTopologyEdgeRecord,
 };
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
-use fdai_http_runtime::ring::digest::{digest, SHA256};
 use fdai_http_runtime::serde::{Deserialize, Serialize};
 use fdai_http_runtime::serde_json::{self, json, Value};
 use fdai_http_runtime::{format_utc_rfc3339_now, KeylessAzureAdapter};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::convert::Infallible;
-use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -52,9 +50,10 @@ use part1_resourcetyperule::{MIN_FAST_OBSERVE_INTERVAL_SECS, MAX_FAST_OBSERVE_IN
 mod part2_existing_row_fingerprint;
 #[allow(unused_imports)]
 use part2_existing_row_fingerprint::{existing_row_fingerprint, CompletenessFlags, persist_observed_rows, build_journal_upsert_sql, build_journal_delete_sql, current_unix_ms};
+mod delta_changes;
 mod part3_topology_links;
 #[allow(unused_imports)]
-use part3_topology_links::{discover_enabled_subscriptions, extract_resource_topology_links, extract_subnet_topology_links, query_arg_paginated};
+use part3_topology_links::{discover_enabled_subscriptions, extract_effective_valid_from_iso, extract_observed_unless_inhibitors, extract_resource_topology_links, extract_subnet_topology_links, query_arg_paginated};
 
 #[cfg(test)]
 mod tests;

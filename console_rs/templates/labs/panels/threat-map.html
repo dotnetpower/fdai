@@ -63,11 +63,14 @@
                 </button>
               </div>
 
-              <!-- Air-Gapped 6-Surface Telemetry Coverage Strip (Zero External Dependencies) -->
-              <div class="tm-cov-bar" data-tm-coverage-strip aria-label="폐쇄망 6대 보안 탐지 채널 커버리지">
+              <!-- Air-Gapped 8-Surface Telemetry Coverage Strip (Zero External Dependencies) -->
+              <div class="tm-cov-bar" data-tm-coverage-strip aria-label="폐쇄망 8대 보안 탐지 채널 및 권위 규칙 커버리지">
                 <div class="tm-cov-head">
-                  <span class="tm-cov-title">폐쇄망 탐지 커버리지 (외부 의존성 0)</span>
-                  <span class="ops-mono tm-cov-meta" data-tm-cov-summary>오프라인 GeoIP · 내장 탐지기 준비 중</span>
+                  <span class="tm-cov-title">폐쇄망 8대 보안 채널 커버리지 (외부 의존성 0)</span>
+                  <div class="toolbar-inline">
+                    <span class="ops-mono tm-cov-meta" data-tm-cov-summary>오프라인 GeoIP · 내장 탐지기 준비 중</span>
+                    <button type="button" class="cs-btn cs-btn-sm" data-tm-rules-btn data-no-float-open="true" data-action-surface="none">권위 규칙 카탈로그</button>
+                  </div>
                 </div>
                 <div class="tm-cov-pills" data-tm-cov-pills></div>
               </div>
@@ -154,9 +157,13 @@
                       <div>
                         <div class="title-with-badge">
                           <h3 class="card-title">실시간 공격 탐지 스트림</h3>
-                          <span class="cs-status-inline tone-sec"><span class="cs-dot"></span><span data-tm-feed-count>최근 0건</span></span>
+                          <span class="cs-status-inline tone-sec"><span class="cs-dot"></span><span data-tm-feed-count>조회 중</span></span>
                         </div>
                         <p class="card-desc">행 클릭 시 지도에서 위치를 포커스하고 상세 근거를 엽니다.</p>
+                      </div>
+                      <div class="toolbar-inline">
+                        <a class="cs-btn cs-btn-sm" href="/governance/rules" data-action-surface="navigate">보안 규칙 →</a>
+                        <a class="cs-btn cs-btn-sm cs-btn-accent" href="/operations/incidents" data-action-surface="navigate">인시던트 →</a>
                       </div>
                     </div>
                     <div class="tm-feed-wrap">
@@ -209,7 +216,7 @@
               <details class="cs-disclosure">
                 <summary>
                   <span>최근 차단 · 격리 운영 이력 (조회 전용)</span>
-                  <span class="cs-status-inline tone-live"><span class="cs-dot"></span><span data-tm-audit-count>0건 기록됨</span></span>
+                  <span class="cs-status-inline tone-live"><span class="cs-dot"></span><span data-tm-audit-count>조회 중</span></span>
                 </summary>
                 <div class="disc-body">
                   <table class="cs-table" aria-label="최근 차단 및 격리 운영 이력">

@@ -49,23 +49,27 @@ runs:
         rm -rf -- "$guard_repo"
         git init --bare "$guard_repo" >/dev/null
         trap 'rm -rf -- "$guard_repo"' EXIT
+        git -C "$guard_repo" remote add origin "$PROTECTED_ORIGIN_URL"
         auth_header="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
         echo "::add-mask::$auth_header"
         GIT_CONFIG_COUNT=1 \
           GIT_CONFIG_KEY_0=http.extraheader \
           GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth_header" \
-          git -C "$guard_repo" fetch --force --no-tags \
-            "$PROTECTED_ORIGIN_URL" \
+          git -C "$guard_repo" fetch --filter=blob:none --force --no-tags \
+            origin \
             "+refs/heads/main:refs/remotes/origin/main" "$TARGET_COMMIT_SHA"
-        unset auth_header
         git -C "$guard_repo" merge-base --is-ancestor "$TARGET_COMMIT_SHA" \
           refs/remotes/origin/main || {
           echo "target commit must be an ancestor of protected origin/main." >&2
           exit 1
         }
-        git -C "$guard_repo" diff --quiet \
+        GIT_CONFIG_COUNT=1 \
+          GIT_CONFIG_KEY_0=http.extraheader \
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth_header" \
+          git -C "$guard_repo" diff --quiet \
           "$TARGET_COMMIT_SHA:$PROTECTED_WORKFLOW_PATH" \
           "refs/remotes/origin/main:$PROTECTED_WORKFLOW_PATH" || {
           echo "workflow controls differ from protected origin/main." >&2
           exit 1
         }
+        unset auth_header

@@ -119,50 +119,44 @@ This step is optional. The `fdai-up.sh` wrapper runs from your clone without ins
 install `fdaictl` only when you want to run the same coordinator from any directory.
 
 Cloning the repository does not automatically register shell commands. From the cloned repository
-root, install the local deployment CLI into a user-owned, isolated `uv` tool environment:
+root, install the Pure-Rust `fdaictl` binary into Cargo's user bin directory (`~/.cargo/bin`):
 If you already cloned FDAI, skip the first two commands and start in the repository root.
 
 ```bash
 git clone https://github.com/dotnetpower/fdai.git
 cd fdai
-set -o pipefail
-uv export --project packages/deployment-cli --locked --no-dev --no-emit-project \
-  --format requirements-txt --no-hashes | \
-  uv tool install --python 3.13 --constraints - ./packages/deployment-cli
-uv tool update-shell
+cargo install --path tools_rs/fdai-deployment-cli --bin fdaictl --locked
 ```
 
-The export constrains runtime dependency versions to the repository lock. The package comes from
-your checkout, not a same-named package on PyPI. Installation needs no Azure login, FDAI maintainer key,
-`sudo`, full application environment, or virtual-environment activation, and it does not deploy
-Azure resources. Stop if installation fails; do not continue with an older executable.
+The `--locked` flag constrains runtime dependency versions to the repository `Cargo.lock`. The
+binary is built directly from your checkout without Azure login, FDAI maintainer key, `sudo`,
+Python, or deploying Azure resources. Stop if installation fails; do not continue with an older
+executable.
 
-`uv tool update-shell` adds the user command directory to your shell configuration when needed.
-Open a new terminal, or update the current Bash session and verify the command:
+Ensure `~/.cargo/bin` is on your `PATH`, then verify the command:
 
 ```bash
-export PATH="$(uv tool dir --bin):$PATH"
+export PATH="$HOME/.cargo/bin:$PATH"
 command -v fdaictl
 fdaictl
 fdaictl version
 fdaictl provision azure --help
 ```
 
-`command -v` should resolve `fdaictl` inside the directory printed by `uv tool dir --bin`, usually
-`~/.local/bin` on Linux. The command then works outside the cloned directory too. Bare `fdaictl`,
-`version`, and `--help` do not sign in or deploy.
+`command -v` should resolve `fdaictl` inside `$HOME/.cargo/bin`. The command then works outside the
+cloned directory too. Bare `fdaictl`, `version`, and `--help` do not sign in or deploy.
 
 | If you see | Check or action |
 |------------|-----------------|
-| `uv: command not found` | Install `uv` using the [official installation guide](https://docs.astral.sh/uv/getting-started/installation/), then reopen the terminal. |
-| `fdaictl: command not found` | Confirm installation with `uv tool list`, run `uv tool update-shell`, then reopen the terminal or use the PATH command above. |
-| A different `fdaictl` is selected | Inspect `type -a fdaictl` and `uv tool list`. Resolve the conflicting executable instead of blindly overwriting it with `--force`. |
-| Changes in the clone do not appear | The normal installation is a snapshot. From the updated repository root, repeat the locked installation pipeline with `--reinstall` added to `uv tool install`. |
-| Bare `fdaictl` still reports a required command | The selected installation predates the discovery help. Verify `command -v fdaictl`, then reinstall from the updated clone using the same locked pipeline. |
+| `cargo: command not found` | Install the Rust stable toolchain via [rustup](https://rustup.rs/), then reopen the terminal. |
+| `fdaictl: command not found` | Confirm `$HOME/.cargo/bin/fdaictl` exists and add `export PATH="$HOME/.cargo/bin:$PATH"` to your shell profile. |
+| A different `fdaictl` is selected | Inspect `type -a fdaictl`. Resolve the conflicting executable instead of blindly overwriting it with `--force`. |
+| Changes in the clone do not appear | The installed binary is a snapshot. From the updated repository root, rerun `cargo install --path tools_rs/fdai-deployment-cli --bin fdaictl --locked --force`. |
+| Bare `fdaictl` still reports a required command | The selected installation predates the Pure-Rust CLI. Verify `command -v fdaictl`, then reinstall from the updated clone using the locked Cargo command above. |
 
-For local CLI development, add `--editable` to the same installation command. Package source edits
-then take effect immediately, so keep the checkout at that location; dependency changes still
-require reinstallation. Normal adopters should use the snapshot installation above.
+For local CLI development, invoke `cargo run --locked -p fdai-deployment-cli -- ...` directly from
+the repository root so source edits take effect without reinstalling. Normal adopters should use the
+snapshot installation or `scripts/deployment/azure/fdai-up.sh` above.
 
 ### Explore commands safely
 

@@ -18,15 +18,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const AZURE_SCOPE_KV_KEY: &str = "settings:onboarding:azure-scope:v1";
 pub(super) const AZURE_SCOPE_PANEL: &str = "settings-scope";
-pub(super) const MAX_SCOPE_SUBSCRIPTIONS: usize = 50;
+pub(super) const MAX_SCOPE_SUBSCRIPTIONS: usize = 256;
 pub(super) const MAX_SCOPE_RESOURCE_GROUPS: usize = 200;
 pub(super) const MAX_RESOURCE_GROUP_NAME_CHARS: usize = 90;
-pub(super) const MAX_SCOPE_PAYLOAD_BYTES: usize = 262_144;
+pub(super) const MAX_SCOPE_PAYLOAD_BYTES: usize = 1_048_576;
 const AZ_LIST_TIMEOUT: Duration = Duration::from_secs(20);
 const AZ_PRINCIPAL_TIMEOUT: Duration = Duration::from_secs(6);
 const AZ_ROLE_TIMEOUT: Duration = Duration::from_secs(8);
 const AZ_ROLE_TOTAL_BUDGET: Duration = Duration::from_secs(20);
-const MAX_ROLE_LOOKUPS: usize = 25;
+const MAX_ROLE_LOOKUPS: usize = 64;
 const MAX_ROLE_NAME_CHARS: usize = 64;
 const MAX_ASSIGNEE_CHARS: usize = 256;
 const MAX_AZ_STDOUT_BYTES: usize = 4 * 1_048_576;
@@ -325,6 +325,10 @@ pub(super) async fn api_settings_azure_scope_put(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
+    let verified_actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        Ok(actor) => actor,
+        Err((status, code)) => return settings_auth_error_response(AZURE_SCOPE_PANEL, status, code),
+    };
     let request: AzureScopeSaveRequest = match serde_json::from_value(body) {
         Ok(request) => request,
         Err(_) => return scope_rejection("malformed_scope_request"),
@@ -343,7 +347,7 @@ pub(super) async fn api_settings_azure_scope_put(
             .execute_audited_kv_mutation(
                 AZURE_SCOPE_KV_KEY,
                 &record.to_string(),
-                "console-v4-operator",
+                &verified_actor,
                 "settings.onboarding.azure_scope_put",
                 &idem,
             )
@@ -394,6 +398,10 @@ pub(super) async fn api_settings_azure_scope_delete(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
+    let verified_actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        Ok(actor) => actor,
+        Err((status, code)) => return settings_auth_error_response(AZURE_SCOPE_PANEL, status, code),
+    };
     let empty: [AzureScopeEntry; 0] = [];
     let summary = azure_scope_summary(&empty);
     if state.db.settings_mutations_allowed() {
@@ -403,7 +411,7 @@ pub(super) async fn api_settings_azure_scope_delete(
             .execute_audited_kv_mutation(
                 AZURE_SCOPE_KV_KEY,
                 &azure_scope_disconnect_record().to_string(),
-                "console-v4-operator",
+                &verified_actor,
                 "settings.onboarding.azure_scope_disconnect",
                 &idem,
             )

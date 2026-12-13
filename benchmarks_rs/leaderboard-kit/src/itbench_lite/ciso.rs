@@ -349,9 +349,26 @@ fn run_official_ciso_eval(
 
     let compliant_dir = scenario_dir.join("static-resources-compliant");
     let accepts_compliant = if compliant_dir.is_dir() {
-        let comp_json = workdir.join("collected_data_compliant.json");
-        let mat_ok = materialize_collected_data_pure_rust(&compliant_dir, &comp_json).is_ok();
-        mat_ok && run_opa_bool_eval(opa_bin, &rego_path, &comp_json) == Ok(true)
+        let comp_work = workdir.join("_compliant_eval");
+        let _ = fs::remove_dir_all(&comp_work);
+        let comp_res_dir = comp_work.join("static-resources");
+        let comp_json = comp_work.join("collected_data.json");
+        let mat_ok = copy_dir_recursive(&compliant_dir, &comp_res_dir).is_ok()
+            && fs::copy(workdir.join("fetch.sh"), comp_work.join("fetch.sh")).is_ok()
+            && {
+                let _ = Command::new("bash")
+                    .arg("./fetch.sh")
+                    .current_dir(&comp_work)
+                    .output();
+                if comp_json.is_file() {
+                    true
+                } else {
+                    materialize_collected_data_pure_rust(&comp_res_dir, &comp_json).is_ok()
+                }
+            };
+        let eval_ok = mat_ok && run_opa_bool_eval(opa_bin, &rego_path, &comp_json) == Ok(true);
+        let _ = fs::remove_dir_all(&comp_work);
+        eval_ok
     } else {
         syntax_ok && detects_violation
     };
@@ -475,7 +492,7 @@ pub async fn run_ciso_suite(cfg: &ItBenchLiteConfig) -> Result<Vec<ItBenchScenar
                  1. Start with `package check` and `import rego.v1`.\n\
                  2. CRITICAL REGO SYNTAX: Rego has NO `or` or `and` infix operators! Use `x in {{\"A\", \"B\"}}` or separate rule bodies, and `not expr` for negation.\n\
                  3. Define `violations contains v if {{ ... }}` and `default result := false` and `result := true if {{ count(violations) == 0 }}`.\n\
-                 4. Carefully honor EVERY exception in `problem.md` (e.g., excluded system service accounts) and check ALL relevant K8s objects in `input.resources` (e.g., Pods, Deployments/ReplicaSets/StatefulSets/DaemonSets/Jobs/CronJobs pod templates, Roles/ClusterRoles, RoleBindings/ClusterRoleBindings, ServiceAccounts) cleanly without false positives on compliant resources.\n\
+                 4. Carefully honor EVERY exception in `problem.md` (e.g., excluded system namespaces or specific service accounts) consistently across EVERY single `violations` rule block (never omit an exception on secondary rules), and scope violation rules STRICTLY to the exact Kubernetes resource kinds and fields named in `problem.md` (do NOT flag unrelated resource kinds that `problem.md` does not prohibit; when checking service accounts, treat either `serviceAccountName` or legacy `serviceAccount` set to a non-empty non-default value as compliant) so compliant fixtures produce ZERO false positives.\n\
                  5. Return ONLY strict JSON: {{\"policy_rego\": \"...\"}}.\n\n\
                  === problem.md ===\n{problem_md}\n\n\
                  === collected_data.json summary (from ./static-resources) ===\n{collected_summary}\n{}",

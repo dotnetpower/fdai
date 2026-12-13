@@ -21,7 +21,7 @@ use fdai_domain_core::provenance_anomaly::{evaluate_rolling_provenance_drift, Pr
 use fdai_domain_core::vuln_proof_bridge::{
     enforce_ullah_deterministic_gate, project_hot_ontology_report_to_contracts,
 };
-use crate::migrated::fdai::agents::vidar::Vidar;
+use crate::vidar_agent::Vidar;
 use fdai_domain_core::code_security_hot_ontology::{
     compute_adjudication_brier_ema, discover_chained_attack_paths_with_calibration,
     AdjudicationOutcomeSignal, HotOntologySecurityReport, OntologySecurityEdge,

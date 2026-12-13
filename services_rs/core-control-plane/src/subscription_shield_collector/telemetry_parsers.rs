@@ -411,6 +411,26 @@ pub fn parse_activity_log_events(payload: &Value, default_ts_ms: i64) -> Vec<Sec
                 anomaly_score_x100: final_score,
                 detail: final_detail,
             });
+        } else {
+            let ts = row
+                .get("eventTimestampMs")
+                .and_then(Value::as_i64)
+                .unwrap_or(default_ts_ms);
+            for (mi, m) in fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+                fdai_domain_core::subscription_security_shield::ThreatSurface::Any,
+                &format!("{op} {detail_text}"),
+            )
+            .iter()
+            .take(2)
+            .enumerate()
+            {
+                signals.push(m.to_activity_signal(
+                    format!("arm-act-sig-{}-{idx}-{mi}-{ts}", m.rule.id),
+                    ts,
+                    actor,
+                    target,
+                ));
+            }
         }
     }
     signals
@@ -769,6 +789,23 @@ pub fn parse_eventgrid_delta(events: &Value, default_ts_ms: i64) -> Vec<Security
                 anomaly_score_x100: score,
                 detail: format!("EventGrid real-time delta: {op}"),
             });
+        } else {
+            let eg_text = format!("{op} {ev_type} {ev}");
+            for (mi, m) in fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+                fdai_domain_core::subscription_security_shield::ThreatSurface::Any,
+                &eg_text,
+            )
+            .iter()
+            .take(2)
+            .enumerate()
+            {
+                signals.push(m.to_activity_signal(
+                    format!("eg-sig-{}-{idx}-{mi}-{default_ts_ms}", m.rule.id),
+                    default_ts_ms,
+                    actor,
+                    subject,
+                ));
+            }
         }
     }
     signals

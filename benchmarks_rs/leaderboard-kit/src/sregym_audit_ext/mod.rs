@@ -178,7 +178,7 @@ pub fn audit_feature_flag_configmaps(core_items: &[Value], workload_items: &[Val
                     let variants = fspec.get("variants").unwrap_or(&Value::Null);
                     let ftoks = split_ident_tokens(fname);
                     let fjoined = ftoks.join("-");
-                    let matched_deploys: Vec<String> = deploy_names
+                    let mut matched_deploys: Vec<String> = deploy_names
                         .iter()
                         .filter(|dn| {
                             let dlow = dn.to_ascii_lowercase();
@@ -189,13 +189,45 @@ pub fn audit_feature_flag_configmaps(core_items: &[Value], workload_items: &[Val
                         })
                         .map(|dn| format!("Deployment/{dn}"))
                         .collect();
+                    // Fallback: when the flag name omits the target service (e.g. `failedReadinessProbe`
+                    // or `imageSlowLoad`), match Deployment tokens against the flag's own `description`
+                    // text while ignoring infrastructure/telemetry deployments.
+                    if matched_deploys.is_empty() {
+                        if let Some(desc) = fspec.get("description").and_then(Value::as_str) {
+                            let desc_toks = split_ident_tokens(desc);
+                            matched_deploys = deploy_names
+                                .iter()
+                                .filter(|dn| {
+                                    let dlow = dn.to_ascii_lowercase();
+                                    if matches!(
+                                        dlow.as_str(),
+                                        "flagd"
+                                            | "load-generator"
+                                            | "loadgenerator"
+                                            | "prometheus"
+                                            | "grafana"
+                                            | "jaeger"
+                                            | "otel-collector"
+                                    ) {
+                                        return false;
+                                    }
+                                    let dtoks = split_ident_tokens(&dlow);
+                                    !dtoks.is_empty()
+                                        && dtoks.iter().all(|dt| {
+                                            dt.len() >= 2 && desc_toks.contains(dt)
+                                        })
+                                })
+                                .map(|dn| format!("Deployment/{dn}"))
+                                .collect();
+                        }
+                    }
                     let target_hint = if matched_deploys.is_empty() {
                         String::from("the affected target Deployment")
                     } else {
                         matched_deploys.join(", ")
                     };
                     out.push(format!(
-                        "ANOMALY [ACTIVE_FEATURE_FLAG] P0 ROOT CAUSE affecting {target_hint} (target_workload={target_hint}) via ConfigMap/{cm_name} key '{k}' ENABLED flag '{fname}' defaultVariant={dv:?} (variants={variants}) — in Diagnosis first sentence name BOTH {target_hint} as primary faulty workload AND ConfigMap/{cm_name} flag '{fname}' as direct causal mechanism; in Mitigation set defaultVariant=\"off\" AND run `kubectl rollout restart` on BOTH deploy/flagd AND {target_hint} until Prometheus alerts clear!"
+                        "ANOMALY [ACTIVE_FEATURE_FLAG] P0 ROOT CAUSE affecting {target_hint} (target_workload={target_hint}) via ConfigMap/{cm_name} key '{k}' ENABLED flag '{fname}' defaultVariant={dv:?} (variants={variants}) — in Diagnosis first sentence name BOTH {target_hint} as primary faulty workload AND ConfigMap/{cm_name} flag '{fname}' as direct causal mechanism; in Mitigation set defaultVariant to its off-equivalent variant, restart `deployment/flagd` until Ready, AND restart the affected consumer {target_hint} once until Ready so its OpenFeature SDK reconnects and drops the cached fault flag!"
                     ));
                 }
             }
@@ -738,11 +770,9 @@ pub fn audit_workloads_and_wiring_extended(
         let mut backing_ports: BTreeSet<i64> = BTreeSet::new();
         for (pname, cports) in &pod_container_ports_by_prefix {
             let p_low = pname.to_ascii_lowercase();
-            let s_core = sname
-                .to_ascii_lowercase()
-                .trim_start_matches("svc-")
-                .to_string();
-            if p_low.starts_with(&s_core) {
+            let s_low = sname.to_ascii_lowercase();
+            let s_core = s_low.trim_start_matches("svc-");
+            if p_low.starts_with(&s_low) || (!s_core.is_empty() && p_low.starts_with(s_core)) {
                 backing_ports.extend(cports.iter().copied());
             }
         }

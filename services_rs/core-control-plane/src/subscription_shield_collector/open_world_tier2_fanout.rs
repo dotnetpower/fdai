@@ -10,7 +10,7 @@ use std::time::Duration;
 use fdai_contracts::subscription_security::{
     ActivitySignalKind, ArgUamiIdentitySpec, SecurityActivitySignal,
 };
-use fdai_domain_core::migrated::detection::anomaly::MetricAnomalyDetector;
+use fdai_domain_core::anomaly_detection::MetricAnomalyDetector;
 use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
 use fdai_http_runtime::hyper::{body::Bytes, Method, Request};
 use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;

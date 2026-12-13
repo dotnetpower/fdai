@@ -8,7 +8,7 @@ pub const AZURE_ARM_BASE_URL: &str = "https://management.azure.com";
 pub const AZURE_ARM_RESOURCE_SCOPE: &str = "https://management.azure.com/";
 pub const OBSERVER_SOURCE_IDENTITY: &str = "fdai.delivery.azure_inventory_observer";
 pub const OBSERVER_STATUS_KV_KEY: &str = "inventory-observer:latest-status";
-pub const DEFAULT_FAST_OBSERVE_INTERVAL_SECS: u64 = 5;
+pub const DEFAULT_FAST_OBSERVE_INTERVAL_SECS: u64 = 30;
 pub(super) const MIN_FAST_OBSERVE_INTERVAL_SECS: u64 = 3;
 pub(super) const MAX_FAST_OBSERVE_INTERVAL_SECS: u64 = 60;
 pub const DEFAULT_SYNC_INTERVAL_SECS: u64 = 60;
@@ -45,7 +45,6 @@ pub(super) const AUTHORIZATION_RESOURCES_KQL: &str = concat!(
     "| project id, name, type, subscriptionId, resourceGroup, properties"
 );
 
-#[allow(dead_code)]
 pub const RESOURCE_CHANGES_DELTA_KQL: &str = concat!(
     "resourcechanges ",
     "| extend changeTime = todatetime(properties.changeAttributes.timestamp), ",
@@ -234,6 +233,8 @@ pub struct InventoryStreamEvent {
     pub lane: String,
     pub emitted_at: String,
     pub delta_total: usize,
+    #[serde(default)]
+    pub changed_resource_ids: Vec<String>,
     pub snapshot: InventoryObserverSnapshot,
 }
 
@@ -510,6 +511,7 @@ impl AzureInventoryObserverState {
                     lane: String::from(lane.as_str()),
                     emitted_at: completed_iso,
                     delta_total,
+                    changed_resource_ids: report.changed_resource_ids.clone(),
                     snapshot: snap.clone(),
                 });
                 Ok(snap)
@@ -530,6 +532,7 @@ impl AzureInventoryObserverState {
                     lane: String::from(lane.as_str()),
                     emitted_at: completed_iso,
                     delta_total: 0,
+                    changed_resource_ids: Vec::new(),
                     snapshot: snap,
                 });
                 Err(err)
@@ -718,19 +721,28 @@ pub(super) async fn handle_observer_status(
             serde_json::to_value(&hot_health).unwrap_or_else(|_| json!({})),
         );
     }
-    (StatusCode::OK, Json(payload))
+    fdai_http_runtime::json_no_store(StatusCode::OK, payload)
 }
 
 pub(super) async fn handle_observer_sync(
     State(state): State<AzureInventoryObserverState>,
-) -> impl IntoResponse {
+    headers: fdai_http_runtime::axum::http::HeaderMap,
+) -> fdai_http_runtime::axum::response::Response {
+    if let Err(resp) =
+        crate::effect_observation_gateway::require_internal_control_operator(&headers).await
+    {
+        return resp;
+    }
     match state.run_fast_sync_once().await {
-        Ok(snap) => (StatusCode::OK, Json(json!({ "ok": true, "snapshot": snap }))),
+        Ok(snap) => fdai_http_runtime::json_no_store(
+            StatusCode::OK,
+            json!({ "ok": true, "snapshot": snap }),
+        ),
         Err(err) => {
             let snap = state.snapshot.read().await.clone();
-            (
+            fdai_http_runtime::json_no_store(
                 StatusCode::BAD_GATEWAY,
-                Json(json!({ "ok": false, "error": err, "snapshot": snap })),
+                json!({ "ok": false, "error": err, "snapshot": snap }),
             )
         }
     }
@@ -745,6 +757,7 @@ pub(super) async fn handle_observer_stream(
         lane: initial.last_sync_lane.clone(),
         emitted_at: format_utc_rfc3339_now(),
         delta_total: 0,
+        changed_resource_ids: Vec::new(),
         snapshot: initial,
     };
     let rx = state.subscribe();
@@ -800,12 +813,7 @@ pub fn validate_arm_base_url(
 }
 
 pub(super) fn sha256_hex(bytes: &[u8]) -> String {
-    let d = digest(&SHA256, bytes);
-    let mut hex = String::with_capacity(64);
-    for b in d.as_ref() {
-        let _ = write!(&mut hex, "{b:02x}");
-    }
-    hex
+    fdai_contracts::digest::sha256_hex_raw(bytes)
 }
 
 #[must_use]
@@ -1483,6 +1491,7 @@ pub(super) struct SyncCycleReport {
     pub(super) db_resource_groups_total: i64,
     pub(super) lanes: ObserverLanesSnapshot,
     pub(super) recent_cycles: Vec<LaneCycleRecord>,
+    pub(super) changed_resource_ids: Vec<String>,
 }
 
 #[derive(Clone, Debug)]

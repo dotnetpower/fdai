@@ -7,7 +7,6 @@ pub mod environment;
 pub mod models;
 pub mod pipeline;
 pub mod pipeline_contracts;
-pub mod pkg_init;
 pub mod presentation;
 pub mod provider_adapters;
 pub mod publishers;

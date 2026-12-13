@@ -1257,6 +1257,15 @@ pub async fn evaluate_hot_external_settlement_json(db: &DbHandle, body: &Value) 
     let reg_ms = open_entry.as_ref().and_then(|e| e.get("registered_at_ms")).and_then(Value::as_u64).unwrap_or(now_ms.saturating_sub(1_000));
     let tid = req_tid.unwrap_or_else(|| kv.get("next_ticket_id").and_then(Value::as_u64).unwrap_or(1));
     let mut cal_state = HotDomainCalibrationState::new("code-security-hot-ontology");
+    if let Some(prev_brier) = kv.get("rolling_brier_ema").and_then(Value::as_f64).filter(|v| v.is_finite() && (0.0..=1.0).contains(v)) {
+        cal_state.rolling_brier_ema = prev_brier;
+    }
+    if let Some(prev_set) = kv.get("total_settlements").and_then(Value::as_u64) {
+        cal_state.total_settlements = prev_set;
+    }
+    if let Some(prev_vet) = kv.get("total_hot_vetoes").and_then(Value::as_u64) {
+        cal_state.total_hot_vetoes = prev_vet;
+    }
     let ticket = create_security_prereg_ticket(&mut cal_state, tid, &target_scope, &action_type_id, predicted_conf, predicted_gain, reg_ms);
     let settlement = settle_security_prereg_ticket(
         &mut cal_state,
@@ -1267,6 +1276,12 @@ pub async fn evaluate_hot_external_settlement_json(db: &DbHandle, body: &Value) 
         evidence_tag,
         now_ms.max(reg_ms.saturating_add(1_000)),
     );
+    if let Some(obj) = kv.as_object_mut() {
+        obj.insert(String::from("rolling_brier_ema"), json!(cal_state.rolling_brier_ema));
+        obj.insert(String::from("last_calibration_drift"), json!(cal_state.last_calibration_drift));
+        obj.insert(String::from("total_settlements"), json!(cal_state.total_settlements));
+        obj.insert(String::from("total_hot_vetoes"), json!(cal_state.total_hot_vetoes));
+    }
     if let Some(obj) = kv.as_object_mut() {
         if let Some(open_map) = obj.get_mut("open_tickets").and_then(Value::as_object_mut) {
             open_map.remove(&tid.to_string());

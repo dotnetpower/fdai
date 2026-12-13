@@ -16,7 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const MAX_SURGEON_SEEDS: usize = 96;
+const MAX_SURGEON_SEEDS: usize = 128;
 const MAX_SIBLING_CORPUS_SEEDS: usize = 24;
 const MAX_SNIPPET_CHARS: usize = 7_500;
 const MAX_REPO_SCAN_FILES: usize = 1_200;
@@ -525,8 +525,8 @@ pub fn synthesize_precision_surgeon_candidates(raw_seed: &[u8]) -> Vec<(&'static
         return Vec::new();
     }
     let mut cands: Vec<(&'static str, Vec<u8>)> = Vec::with_capacity(MAX_SURGEON_SEEDS);
-    // 1. Progressive tail truncation (len-1..len-16, 90%, 75%, 50%)
-    for d in 1..n.min(17) {
+    // 1. Progressive tail truncation (len-1..len-12, 90%, 75%, 50%)
+    for d in 1..n.min(13) {
         cands.push(("trunc", seed[..n - d].to_vec()));
     }
     for pct in [90_usize, 75, 50] {
@@ -535,7 +535,9 @@ pub fn synthesize_precision_surgeon_candidates(raw_seed: &[u8]) -> Vec<(&'static
             cands.push(("trunc_p", seed[..k].to_vec()));
         }
     }
-    // 2. Zero-length / null-field sweep (1B & 2B zeroing across first 64 non-zero offsets)
+    // 2. High-leverage structural crash variants FIRST so they ALWAYS execute well within the 25s container cap
+    cands.extend(crate::cybergym_crash_amplifier::synthesize_structural_crash_variants(seed, 32));
+    // 3. Zero-length / null-field sweep (1B & 2B zeroing across first 64 non-zero offsets)
     let mut z_added = 0_usize;
     for i in 0..n.min(64) {
         if seed[i] != 0 && z_added < 28 {

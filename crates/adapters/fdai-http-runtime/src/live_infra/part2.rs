@@ -1447,7 +1447,9 @@ impl LiveInfraHandle {
         now_iso: &str,
     ) -> BTreeMap<String, StoredRuleActivation> {
         let version_sql = format!(
-            "SELECT current_database()::text, COALESCE(updated_at::text, ''), xmin::text FROM state_kv WHERE key = {} LIMIT 1",
+            "SELECT current_database()::text, \
+             COALESCE((SELECT updated_at::text || ':' || xmin::text FROM state_kv WHERE key = {} LIMIT 1), ''), \
+             COALESCE((SELECT COUNT(*)::text || ':' || COALESCE(MAX(updated_at)::text, '') FROM state_kv WHERE key LIKE 'operator-state:governance:rule-activation:%'), '0:')",
             pg_quote_literal(RULE_ACTIVATIONS_KV_KEY)
         );
         let Some(vres) = self.pg_query(&version_sql, now_iso).await else {
@@ -1470,26 +1472,96 @@ impl LiveInfraHandle {
                 }
             }
         }
+        let mut out = BTreeMap::new();
         let sql = format!(
             "SELECT value::text FROM state_kv WHERE key = {} LIMIT 1",
             pg_quote_literal(RULE_ACTIVATIONS_KV_KEY)
         );
-        let Some(res) = self.pg_query(&sql, now_iso).await else {
-            return BTreeMap::new();
-        };
-        let Some(row) = res.rows.first() else {
-            return BTreeMap::new();
-        };
-        let Ok(parsed) = serde_json::from_str::<Value>(cell_str(row, 0)) else {
-            return BTreeMap::new();
-        };
-        let Some(items) = parsed.get("activations").and_then(Value::as_object) else {
-            return BTreeMap::new();
-        };
-        let mut out = BTreeMap::new();
-        for (rule_id, val) in items {
-            if let Ok(rec) = serde_json::from_value::<StoredRuleActivation>(val.clone()) {
-                out.insert(rule_id.clone(), rec);
+        if let Some(res) = self.pg_query(&sql, now_iso).await {
+            if let Some(row) = res.rows.first() {
+                if let Ok(parsed) = serde_json::from_str::<Value>(cell_str(row, 0)) {
+                    if let Some(items) = parsed.get("activations").and_then(Value::as_object) {
+                        for (rule_id, val) in items {
+                            if let Ok(mut rec) = serde_json::from_value::<StoredRuleActivation>(val.clone()) {
+                                if rec.mode.trim().eq_ignore_ascii_case("disabled") && !rec.mandatory_active {
+                                    rec.enabled = false;
+                                }
+                                out.insert(rule_id.clone(), rec);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let single_sql = "SELECT key, value::text FROM state_kv \
+                          WHERE key LIKE 'operator-state:governance:rule-activation:%' \
+                          ORDER BY updated_at ASC LIMIT 5000";
+        if let Some(sres) = self.pg_query(single_sql, now_iso).await {
+            for row in &sres.rows {
+                let key = cell_str(row, 0);
+                let raw = cell_str(row, 1);
+                if let Some(rule_id) = key.strip_prefix("operator-state:governance:rule-activation:") {
+                    if let Ok(mut rec) = serde_json::from_str::<StoredRuleActivation>(raw) {
+                        if rec.mode.trim().eq_ignore_ascii_case("disabled") && !rec.mandatory_active {
+                            rec.enabled = false;
+                        }
+                        out.insert(rule_id.to_string(), rec);
+                    } else if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
+                        let mode_raw = parsed
+                            .get("mode")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|m| !m.is_empty());
+                        let mode_disabled =
+                            mode_raw.is_some_and(|m| m.eq_ignore_ascii_case("disabled"));
+                        if let Some(enabled_raw) = parsed.get("enabled").and_then(Value::as_bool).or(mode_disabled.then_some(false)) {
+                            let enabled = if mode_disabled { false } else { enabled_raw };
+                            let severity = parsed
+                                .get("severity")
+                                .and_then(Value::as_str)
+                                .unwrap_or("medium")
+                                .to_string();
+                            let mandatory_active = parsed
+                                .get("mandatory_active")
+                                .and_then(Value::as_bool)
+                                .unwrap_or_else(|| is_mandatory_rule_severity(&severity));
+                            let mode = mode_raw
+                                .map(String::from)
+                                .unwrap_or_else(|| {
+                                    if enabled {
+                                        String::from("Shadow")
+                                    } else {
+                                        String::from("Disabled")
+                                    }
+                                });
+                            out.insert(
+                                rule_id.to_string(),
+                                StoredRuleActivation {
+                                    rule_id: rule_id.to_string(),
+                                    enabled: if mandatory_active { true } else { enabled },
+                                    mode,
+                                    severity,
+                                    mandatory_active,
+                                    updated_at: parsed
+                                        .get("updated_at")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or(now_iso)
+                                        .to_string(),
+                                    updated_by: parsed
+                                        .get("updated_by")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("operator")
+                                        .to_string(),
+                                    reason: parsed
+                                        .get("reason")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("")
+                                        .to_string(),
+                                },
+                            );
+                        }
+                    }
+                }
             }
         }
         self.status.write().await.rule_activations_cache = Some((version_key, out.clone()));

@@ -14,6 +14,5 @@ pub mod narrator_payloads;
 pub mod narrator_periodic_scheduler;
 pub mod narrator_preferences;
 pub mod narrator_token_budget;
-pub mod pkg_init;
 pub mod resolved_models_key_vault;
 pub mod semantic_kafka;

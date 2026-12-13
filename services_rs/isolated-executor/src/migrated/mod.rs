@@ -12,7 +12,6 @@ pub mod human_access_binding;
 pub mod lifecycle;
 pub mod lock;
 pub mod main_mod;
-pub mod pkg_init;
 pub mod ports;
 pub mod runtime;
 pub mod service;

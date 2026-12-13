@@ -10,7 +10,7 @@
 //! - `verify-toolchain.py`
 #![forbid(unsafe_code)]
 
-use ring::digest::{Context, SHA256};
+
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -22,21 +22,8 @@ const MAX_EVIDENCE_BYTES: u64 = 2 * 1024 * 1024;
 const ALLOWED_MOCK_SUFFIXES: &[&str] = &[".css", ".html", ".js", ".json", ".jsonl", ".svg"];
 const TRUSTED_TOOL_ROOTS: &[&str] = &["/usr/bin", "/usr/local/bin"];
 
-fn hex_lower(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        let hi = b >> 4;
-        let lo = b & 0x0f;
-        out.push(char::from(if hi < 10 { b'0' + hi } else { b'a' + (hi - 10) }));
-        out.push(char::from(if lo < 10 { b'0' + lo } else { b'a' + (lo - 10) }));
-    }
-    out
-}
-
 fn sha256_bytes(bytes: &[u8]) -> String {
-    let mut ctx = Context::new(&SHA256);
-    ctx.update(bytes);
-    hex_lower(ctx.finish().as_ref())
+    fdai_contracts::digest::sha256_hex_raw(bytes)
 }
 
 fn is_hex64(s: &str) -> bool {

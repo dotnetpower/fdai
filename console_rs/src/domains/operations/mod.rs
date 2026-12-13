@@ -18,7 +18,7 @@ use serde_json::{json, Map, Value};
 use std::{
     convert::Infallible,
     sync::{Arc, OnceLock},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 use tokio::sync::Semaphore;
 
@@ -44,7 +44,9 @@ mod part3_operations_background_tasks;
 use part3_operations_background_tasks::{api_operations_background_tasks, api_operations_scheduled_continuations, api_operations_provision, api_operations_onboarding};
 mod threat_map_api;
 #[allow(unused_imports)]
-use threat_map_api::{api_operations_threat_map, api_operations_threat_map_ingest};
+use threat_map_api::{
+    api_operations_threat_map, api_operations_threat_map_ingest, api_operations_threat_map_rules,
+};
 
 #[cfg(test)]
 mod tests;

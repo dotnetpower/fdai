@@ -907,13 +907,28 @@ pub async fn fetch_detection_readiness(db: &DbHandle) -> Value {
         "updated_at": ""
     }));
 
+    let threat_catalog =
+        fdai_domain_core::subscription_security_shield::threat_catalog_summary_json();
+    observation_sources.push(json!({
+        "source_id": "airgapped-threat-signature-engine",
+        "domain": "security",
+        "status": "healthy",
+        "coverage": "complete",
+        "freshness": "live",
+        "owner_agent": "Heimdall",
+        "duration_ms": 0,
+        "reason_codes": [],
+        "updated_at": ""
+    }));
+
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
         "coverage_groups": coverage_groups,
         "kubernetes_cursors": kubernetes_cursors,
         "observation_sources": observation_sources,
-        "pg_direct_access_guard": pg_guard
+        "pg_direct_access_guard": pg_guard,
+        "threat_signature_catalog": threat_catalog
     })
 }
 

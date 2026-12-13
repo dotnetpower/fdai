@@ -60,7 +60,7 @@ jobs:
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
+      CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_TERM_COLOR: "always"
     steps:
       - name: Checkout
@@ -140,9 +140,10 @@ jobs:
           if [ "$run_scope" = "ALL" ]; then
             echo "Running full workspace tests (--lib --bins --tests)..."
             cargo test --workspace --locked --lib --bins --tests
-            cargo run --locked -p fdai-console-v4 -- --check
-            cargo run --locked -p fdai-deployment-cli -- --check
-            cargo run --locked -p fdai-deployment-cli -- verify-assets
+            cargo build --locked --bin fdai-console-v4 --bin fdai-deployment-cli
+            ./target/debug/fdai-console-v4 --check
+            ./target/debug/fdai-deployment-cli --check
+            ./target/debug/fdai-deployment-cli verify-assets
             echo "full_build=true" >> "$GITHUB_OUTPUT"
           elif [ "$run_scope" = "NONE" ]; then
             echo "No workspace Rust crates or global config affected by PR diff; xtask pre-push gate is sufficient."

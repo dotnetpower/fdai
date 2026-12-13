@@ -23,6 +23,8 @@ pub(super) async fn forseti_evaluate_with_opa(
         .map_err(|e| format!("pg connect failed: {e}"))?;
 
     // 1. Load operator rule activation overrides (never mutates .rego policy files).
+    // Merge both bulk `operator-state:governance:rule-activations` AND per-rule
+    // `operator-state:governance:rule-activation:<rule_id>` overrides written by Console.
     let mut disabled_overrides: BTreeSet<String> = BTreeSet::new();
     let mut enabled_overrides: BTreeSet<String> = BTreeSet::new();
     let act_sql = format!(
@@ -39,13 +41,41 @@ pub(super) async fn forseti_evaluate_with_opa(
             if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
                 if let Some(map) = parsed.get("activations").and_then(Value::as_object) {
                     for (rid, rec) in map {
-                        if let Some(en) = rec.get("enabled").and_then(Value::as_bool) {
-                            if en {
-                                enabled_overrides.insert(rid.clone());
-                            } else {
-                                disabled_overrides.insert(rid.clone());
-                            }
+                        let mode_disabled = rec
+                            .get("mode")
+                            .and_then(Value::as_str)
+                            .is_some_and(|m| m.trim().eq_ignore_ascii_case("disabled"));
+                        let en_opt = rec.get("enabled").and_then(Value::as_bool);
+                        if mode_disabled || en_opt == Some(false) {
+                            disabled_overrides.insert(rid.clone());
+                        } else if en_opt == Some(true) {
+                            enabled_overrides.insert(rid.clone());
                         }
+                    }
+                }
+            }
+        }
+    }
+    let single_act_sql = "SELECT key, value::text FROM state_kv \
+                          WHERE key LIKE 'operator-state:governance:rule-activation:%' \
+                          ORDER BY updated_at ASC LIMIT 5000";
+    if let Ok(single_res) = client.simple_query(single_act_sql).await {
+        for row in &single_res.rows {
+            let key = row.first().and_then(|v| v.as_deref()).unwrap_or("");
+            let raw = row.get(1).and_then(|v| v.as_deref()).unwrap_or("");
+            if let Some(rid) = key.strip_prefix("operator-state:governance:rule-activation:") {
+                if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
+                    let mode_disabled = parsed
+                        .get("mode")
+                        .and_then(Value::as_str)
+                        .is_some_and(|m| m.trim().eq_ignore_ascii_case("disabled"));
+                    let en_opt = parsed.get("enabled").and_then(Value::as_bool);
+                    if mode_disabled || en_opt == Some(false) {
+                        enabled_overrides.remove(rid);
+                        disabled_overrides.insert(rid.to_string());
+                    } else if en_opt == Some(true) {
+                        disabled_overrides.remove(rid);
+                        enabled_overrides.insert(rid.to_string());
                     }
                 }
             }
@@ -86,20 +116,21 @@ pub(super) async fn forseti_evaluate_with_opa(
     }
 
     // 3. Load live `ontology_resource` rows whose `type` has at least one active Rego rule.
-    // Push down incremental `filter_ids` via indexed `AND id IN (...)` to avoid scanning 2000 rows.
+    // Push down incremental `filter_ids` via indexed `AND id IN (...)`; support 50+ subscriptions
+    // (up to 10,000 resources) in bounded 120-item OPA evaluation chunks.
     let res_sql = if let Some(fids) = filter_ids.filter(|s| !s.is_empty() && s.len() <= 500) {
         let quoted_ids: Vec<String> = fids.iter().map(|id| pg_quote_literal(id)).collect();
         format!(
             "SELECT id, properties::text FROM ontology_resource \
              WHERE object_type = 'Resource' AND id IN ({}) \
-             ORDER BY updated_at DESC LIMIT 2000",
+             ORDER BY updated_at DESC LIMIT 10000",
             quoted_ids.join(", ")
         )
     } else {
         String::from(
             "SELECT id, properties::text FROM ontology_resource \
              WHERE object_type = 'Resource' \
-             ORDER BY updated_at DESC LIMIT 2000",
+             ORDER BY updated_at DESC LIMIT 10000",
         )
     };
     let res_rows = client
@@ -142,6 +173,7 @@ pub(super) async fn forseti_evaluate_with_opa(
 
     // 5. Interpret OPA Policy-as-Code verdicts with Evidence-Governed Abstention.
     let mut current_open: Vec<(RuleMeta, &ProjectedRegoInput, String)> = Vec::new();
+    let mut evaluated_compliant_pairs: BTreeSet<(String, String)> = BTreeSet::new();
     let mut compliant_checks = 0usize;
     let mut abstained_checks = 0usize;
     let mut verdict_events: Vec<VerdictEvent> = Vec::new();
@@ -165,10 +197,12 @@ pub(super) async fn forseti_evaluate_with_opa(
             let pkg_obj = eval_val
                 .get(&rule.pkg_key.0)
                 .and_then(|d| d.get(&rule.pkg_key.1));
-            let denied = pkg_obj
-                .and_then(|o| o.get("deny"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
+            // Evidence-governed fail-closed: a missing Rego package or non-boolean `deny`
+            // MUST abstain rather than fabricating compliance.
+            let Some(denied) = pkg_obj.and_then(|o| o.get("deny")).and_then(Value::as_bool) else {
+                abstained_checks += 1;
+                continue;
+            };
             if denied {
                 resource_violated = true;
                 let reason = pkg_obj
@@ -180,6 +214,7 @@ pub(super) async fn forseti_evaluate_with_opa(
             } else {
                 compliant_checks += 1;
                 resource_compliant += 1;
+                evaluated_compliant_pairs.insert((rule.rule_id.clone(), proj.resource_ref.clone()));
             }
         }
         if !resource_violated && resource_compliant > 0 && filter_ids.is_some() {
@@ -269,14 +304,16 @@ pub(super) async fn forseti_evaluate_with_opa(
         }
     }
 
-    // Resolve findings that are no longer violated (scoped to filter_ids when incremental).
+    // Evidence-governed resolution: ONLY resolve an open finding when this evaluation pass
+    // EXPLICITLY observed and verified compliance (`deny == false`) for `(rule_id, resource_ref)`.
+    // Never auto-resolve findings for abstained rules or resources outside the fetched slice.
     for (pair, fid) in &existing_open {
         if let Some(fids) = filter_ids {
             if !fids.contains(&pair.1) {
                 continue;
             }
         }
-        if !current_pairs.contains(pair) {
+        if !current_pairs.contains(pair) && evaluated_compliant_pairs.contains(pair) {
             newly_resolved += 1;
             let upd_sql = format!(
                 "UPDATE ontology_finding SET state = 'resolved', resolved_at = {}::timestamptz WHERE id = {}::uuid",
@@ -368,7 +405,7 @@ pub(super) async fn forseti_evaluate_with_opa(
         }
         if let Ok(existing_kv) = client
             .simple_query(
-                "SELECT key FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:rule:%' LIMIT 200",
+                "SELECT key FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:rule:%' LIMIT 2000",
             )
             .await
         {
@@ -555,12 +592,7 @@ pub(super) fn severity_rank(sev: &str) -> u8 {
 }
 
 pub(super) fn sha256_hex(bytes: &[u8]) -> String {
-    let d = digest(&SHA256, bytes);
-    let mut out = String::with_capacity(64);
-    for b in d.as_ref() {
-        let _ = write!(&mut out, "{b:02x}");
-    }
-    out
+    fdai_contracts::digest::sha256_hex_raw(bytes)
 }
 
 pub(super) fn deterministic_uuid_v4(seed: &str) -> String {
@@ -576,10 +608,7 @@ pub(super) fn deterministic_uuid_v4(seed: &str) -> String {
 }
 
 pub(super) fn current_unix_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
+    fdai_contracts::digest::now_unix_secs()
 }
 
 /// Evaluate Forseti's T0/T1 verdict through the Zero-I/O HOT subtractive risk gate.

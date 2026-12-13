@@ -20,6 +20,5 @@ pub mod coordinator;
 pub mod effect;
 pub mod models;
 pub mod observation;
-pub mod pkg_init;
 pub mod profile;
 pub mod synthetic;

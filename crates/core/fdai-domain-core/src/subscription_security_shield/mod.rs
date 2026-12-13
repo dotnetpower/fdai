@@ -45,6 +45,12 @@ pub use offline_geoip::{
     parse_offline_geoip_csv, resolve_ip_offline, resolve_ip_offline_with_overrides,
     GeoPrefixOverride, IpNetworkClass, OfflineGeoResolution,
 };
+pub mod threat_signature_engine;
+pub use threat_signature_engine::{
+    all_rule_banks, evaluate_threat_text, normalize_threat_payload, threat_catalog_rules_json,
+    threat_catalog_summary_json, total_threat_rule_count, AuthoritativeFramework, DefenseTier,
+    ThreatCategory, ThreatRuleMatch, ThreatRuleSpec, ThreatSeverity, ThreatSurface,
+};
 
 pub const ROUTE_ATTACK_PATH_ALERT: &str = "subscription_security_attack_path_alert";
 pub const ROUTE_POSTURE_DIGEST_DAILY: &str = "digest_subscription_security_posture_daily";

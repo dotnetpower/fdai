@@ -15,7 +15,6 @@ pub mod optimization;
 pub mod optimization_runtime;
 pub mod pantheon_composition;
 pub mod parity;
-pub mod pkg_init;
 pub mod resource_loader;
 pub mod review_targets;
 pub mod scheduled_analytics;

@@ -191,6 +191,11 @@ pub(super) async fn api_settings_models_deployment_create(
     headers: HeaderMap,
     Json(req): Json<ModelDeploymentCreateRequest>,
 ) -> Response {
+    if let Err((status, code)) =
+        verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
+    {
+        return settings_auth_error_response("models", status, code);
+    }
     let publisher = req.publisher.trim();
     let Some(&canon_pub) = ALLOWED_MODEL_PUBLISHERS
         .iter()
@@ -368,6 +373,11 @@ pub(super) async fn api_settings_models_deployment_delete(
     headers: HeaderMap,
     Json(req): Json<ModelDeploymentDeleteRequest>,
 ) -> Response {
+    if let Err((status, code)) =
+        verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
+    {
+        return settings_auth_error_response("models", status, code);
+    }
     let dep_id = req.deployment_id.trim();
     if dep_id.is_empty()
         || dep_id.len() > MAX_ID_LEN
@@ -451,6 +461,18 @@ pub(super) struct ArmCatalogQuery {
     pub(super) auth_mode: Option<String>,
     pub(super) account: Option<String>,
     pub(super) subscription_id: Option<String>,
+    pub(super) refresh: Option<String>,
+}
+
+const ARM_CATALOG_CACHE_TTL_SECS: u64 = 60;
+const ARM_CATALOG_CACHE_MAX_ENTRIES: usize = 32;
+
+type ArmCatalogCacheMap = std::collections::HashMap<String, (std::time::Instant, Value)>;
+
+fn arm_catalog_cache() -> &'static tokio::sync::RwLock<ArmCatalogCacheMap> {
+    static CACHE: std::sync::OnceLock<tokio::sync::RwLock<ArmCatalogCacheMap>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| tokio::sync::RwLock::new(std::collections::HashMap::new()))
 }
 
 pub(super) async fn api_settings_models_arm_catalog(
@@ -468,6 +490,26 @@ pub(super) async fn api_settings_models_arm_catalog(
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
         .filter(|s| !s.is_empty());
+    let force_refresh = query.refresh.as_deref().is_some_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    });
+    let cache_key = format!(
+        "{}|{}|{}",
+        query.auth_mode.as_deref().unwrap_or("auto").trim(),
+        query.subscription_id.as_deref().unwrap_or("").trim(),
+        query.account.as_deref().unwrap_or("").trim(),
+    );
+    if !force_refresh && delegated_bearer.is_none() {
+        let guard = arm_catalog_cache().read().await;
+        if let Some((cached_at, payload)) = guard.get(&cache_key) {
+            if cached_at.elapsed().as_secs() < ARM_CATALOG_CACHE_TTL_SECS {
+                return settings_json_response(StatusCode::OK, payload.clone());
+            }
+        }
+    }
 
     let adapter = match KeylessAzureAdapter::try_new(None) {
         Ok(a) => a,
@@ -587,32 +629,39 @@ pub(super) async fn api_settings_models_arm_catalog(
             let t1_routing =
                 crate::repos::model_provision_executor::load_latest_t1_routing_snapshot(&state.db)
                     .await;
-            settings_json_response(
-                StatusCode::OK,
-                json!({
-                    "source": "azure-arm-live",
-                    "domain": "settings",
-                    "panel": "settings-models",
-                    "measurement_status": "measured",
-                    "db_writes_allowed": state.db.settings_mutations_allowed(),
-                    "preflight": preflight,
-                    "subscription_id": sub_id,
-                    "accounts": accounts,
-                    "selected_account": account,
-                    "catalog": catalog,
-                    "t1_probe_config": t1_probe_config,
-                    "t1_routing": t1_routing,
-                    "summary": {
-                        "t1_deployed": t1_deployed,
-                        "t1_provisionable": t1_provisionable,
-                        "t2_deployed": t2_deployed,
-                        "t2_provisionable": t2_provisionable,
-                        "partner_provisionable": partner_provisionable,
-                        "partner_account_mismatch": partner_account_mismatch,
-                        "total_catalog": catalog.len()
-                    }
-                }),
-            )
+            let payload = json!({
+                "source": "azure-arm-live",
+                "domain": "settings",
+                "panel": "settings-models",
+                "measurement_status": "measured",
+                "db_writes_allowed": state.db.settings_mutations_allowed(),
+                "preflight": preflight,
+                "subscription_id": sub_id,
+                "accounts": accounts,
+                "selected_account": account,
+                "catalog": catalog,
+                "t1_probe_config": t1_probe_config,
+                "t1_routing": t1_routing,
+                "summary": {
+                    "t1_deployed": t1_deployed,
+                    "t1_provisionable": t1_provisionable,
+                    "t2_deployed": t2_deployed,
+                    "t2_provisionable": t2_provisionable,
+                    "partner_provisionable": partner_provisionable,
+                    "partner_account_mismatch": partner_account_mismatch,
+                    "total_catalog": catalog.len()
+                }
+            });
+            if delegated_bearer.is_none() {
+                let mut guard = arm_catalog_cache().write().await;
+                if guard.len() >= ARM_CATALOG_CACHE_MAX_ENTRIES {
+                    guard.retain(|_, (ts, _)| ts.elapsed().as_secs() < ARM_CATALOG_CACHE_TTL_SECS);
+                }
+                if guard.len() < ARM_CATALOG_CACHE_MAX_ENTRIES {
+                    guard.insert(cache_key, (std::time::Instant::now(), payload.clone()));
+                }
+            }
+            settings_json_response(StatusCode::OK, payload)
         }
         Err(err) => settings_json_response(
             StatusCode::OK,
@@ -645,10 +694,20 @@ pub(super) struct ModelProvisionPlanRequest {
 }
 
 pub(super) async fn api_settings_models_provision_plan(
-    State(_state): State<AppState>,
+    State(state): State<AppState>,
     headers: HeaderMap,
     Json(req): Json<ModelProvisionPlanRequest>,
 ) -> Response {
+    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        return settings_json_response(
+            status,
+            json!({
+                "error": code,
+                "message": "Planning Azure model provisioning requires verified operator credentials",
+                "execution_authority": false
+            }),
+        );
+    }
     use fdai_http_runtime::model_provisioning::{build_batch_provision_plan, AzureAuthMode};
     use fdai_http_runtime::KeylessAzureAdapter;
 
@@ -809,6 +868,16 @@ pub(super) async fn api_settings_models_provision_apply(
     headers: HeaderMap,
     Json(req): Json<ModelProvisionApplyRequest>,
 ) -> Response {
+    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
+        return settings_json_response(
+            status,
+            json!({
+                "error": code,
+                "message": "Applying live Azure model provisioning requires verified Approver or Owner credentials",
+                "execution_authority": false
+            }),
+        );
+    }
     use fdai_http_runtime::model_provisioning::{build_batch_provision_plan, AzureAuthMode};
     use fdai_http_runtime::KeylessAzureAdapter;
 
@@ -980,8 +1049,20 @@ pub(super) struct ModelProvisionCancelRequest {
 
 pub(super) async fn api_settings_models_provision_cancel(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<ModelProvisionCancelRequest>,
 ) -> Response {
+    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        return settings_json_response(
+            status,
+            json!({
+                "error": code,
+                "message": "Cancelling Azure model provisioning jobs requires verified operator credentials",
+                "cancelled": false,
+                "execution_authority": false
+            }),
+        );
+    }
     let ok = state.model_provision_jobs.cancel(req.job_id.trim());
     settings_json_response(
         if ok { StatusCode::OK } else { StatusCode::NOT_FOUND },
@@ -1030,8 +1111,14 @@ pub(super) struct T1ProbeConfigPatchRequest {
 
 pub(super) async fn api_settings_models_t1_probe_patch(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<T1ProbeConfigPatchRequest>,
 ) -> Response {
+    if let Err((status, code)) =
+        verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
+    {
+        return settings_auth_error_response("models", status, code);
+    }
     use fdai_http_runtime::model_provisioning::AzureAuthMode;
     use fdai_http_runtime::model_routing_policy::{
         MAX_T1_MAX_TOTAL_P50_MS, MIN_T1_MAX_TOTAL_P50_MS,
@@ -1115,8 +1202,19 @@ pub(super) struct T1ProbeRunRequest {
 
 pub(super) async fn api_settings_models_t1_probe_run(
     State(state): State<AppState>,
+    headers: HeaderMap,
     body: Option<Json<T1ProbeRunRequest>>,
 ) -> Response {
+    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        return settings_json_response(
+            status,
+            json!({
+                "error": code,
+                "message": "Running a live T1 model probe cycle requires verified operator credentials",
+                "execution_authority": false
+            }),
+        );
+    }
     use fdai_http_runtime::model_provisioning::AzureAuthMode;
     let mode = body
         .and_then(|Json(r)| r.auth_mode)
@@ -1257,6 +1355,11 @@ pub(super) async fn api_settings_runtime_patch(
     headers: HeaderMap,
     Json(req): Json<RuntimePatchRequest>,
 ) -> Response {
+    if let Err((status, code)) =
+        verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
+    {
+        return settings_auth_error_response("runtime", status, code);
+    }
     // Constitutional invariants cannot be disabled.
     if req.shadow_default == Some(false)
         || req.no_zero_for_unmeasured == Some(false)
@@ -1555,7 +1658,16 @@ pub(super) async fn api_settings_telemetry_governance_get(
     headers: HeaderMap,
 ) -> Response {
     let policy = fdai_domain_core::telemetry_governance::load_embedded_telemetry_privacy_policy();
-    let has_auth = extract_auth(&headers).is_some();
+    let explicit_auth = extract_auth(&headers);
+    let has_auth = if explicit_auth.is_some() {
+        true
+    } else if state.db.is_configured() {
+        verify_settings_mutation_auth(&headers, true, false)
+            .await
+            .is_ok()
+    } else {
+        true
+    };
     if state.db.is_configured() && !has_auth {
         return settings_json_response(
             StatusCode::UNAUTHORIZED,

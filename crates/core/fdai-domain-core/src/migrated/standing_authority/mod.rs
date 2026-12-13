@@ -6,7 +6,6 @@ pub mod lease;
 pub mod lifecycle;
 pub mod lifecycle_codec;
 pub mod lifecycle_revision;
-pub mod pkg_init;
 pub mod promotion_candidate;
 pub mod promotion_candidate_models;
 pub mod promotion_candidate_ops;

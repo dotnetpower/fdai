@@ -1,24 +1,32 @@
 pub mod aks_outbound_connector;
+pub mod aks_persistence;
 pub mod ai_mcp_and_rule_evolution;
 pub mod autonomous_proof_governance;
 pub mod azure_hot_causal_agent_orchestrator;
 pub mod azure_inventory_observer;
 pub mod azure_log_observer;
+pub mod azure_log_observer_telemetry;
+pub mod observation_campaign_collectors;
 pub mod catalog_materializer;
+pub mod effect_observation_gateway;
 pub mod llm_budget_lease;
 pub mod ontology_catalog_sync;
 pub mod pantheon_control_loop;
 pub mod pantheon_deliberation;
 pub mod pg_direct_access_guard;
+pub mod realtime_admin_alert_bridge;
 pub mod subscription_shield_collector;
 pub mod subscription_shield_gateway;
 pub mod telemetry_gateway;
 pub mod telemetry_series_collector;
+pub mod temporal_causal_hypothesis_links;
+pub mod temporal_causal_worker;
 pub mod threat_intel_feed;
+pub mod conversation_tools;
 pub mod telemetry_wave23_extensions;
+pub mod vidar_agent;
 pub mod migrated;
-pub mod sse_guard;
-pub mod strangler_oracle;
+pub use fdai_contracts::sse_guard;
 pub use fdai_domain_core::GateVerdict;
 pub use fdai_ports::TransactionalOutboxPort;
 
@@ -86,22 +94,7 @@ pub fn build_service_axum_routes_with_deliberation(
     let shield_state = subscription_shield_gateway::SubscriptionShieldGatewayState::from_env();
     let pg_guard_state = pg_direct_access_guard::PgDirectAccessGuardState::from_env();
     let telemetry_gateway_state = telemetry_gateway::TelemetryGatewayState::from_env();
-    fdai_http_runtime::axum::Router::new()
-        .route(
-            "/migrated/routes",
-            fdai_http_runtime::axum::routing::get(|| async {
-                let r = build_service_http_router();
-                let routes: Vec<fdai_http_runtime::serde_json::Value> = r
-                    .routes
-                    .iter()
-                    .map(|(p, ms)| fdai_http_runtime::serde_json::json!({"path": p, "methods": ms}))
-                    .collect();
-                fdai_http_runtime::axum::Json(fdai_http_runtime::serde_json::json!({
-                    "bindings": r.total_method_bindings(),
-                    "routes": routes
-                }))
-            }),
-        )
+    fdai_http_runtime::build_migrated_routes_router(build_service_http_router)
         .merge(aks_outbound_connector::build_connector_gateway_routes(
             connector_state,
         ))
@@ -112,6 +105,12 @@ pub fn build_service_axum_routes_with_deliberation(
             subscription_shield_gateway::spawn_arg_uami_pool_scheduler_if_enabled(
                 shield_state.clone(),
             );
+            subscription_shield_gateway::spawn_initial_operator_projection_sync(
+                shield_state.clone(),
+            );
+            subscription_shield_gateway::spawn_sensor_silence_watchdog_if_enabled(
+                shield_state.clone(),
+            );
             subscription_shield_gateway::build_subscription_shield_routes(shield_state)
         })
         .merge(azure_inventory_observer::build_inventory_observer_routes(
@@ -120,9 +119,20 @@ pub fn build_service_axum_routes_with_deliberation(
         .merge(azure_log_observer::build_log_observer_routes(
             log_observer_state,
         ))
-        .merge(pg_direct_access_guard::build_pg_direct_access_routes(
-            pg_guard_state,
-        ))
+        .merge({
+            let ext_state = observation_campaign_collectors::ObservationCampaignCollectorsState::from_env();
+            ext_state.spawn_background_loop();
+            observation_campaign_collectors::build_extended_collectors_routes(ext_state)
+        })
+        .merge({
+            pg_guard_state.spawn_background_status_sync();
+            pg_direct_access_guard::build_pg_direct_access_routes(pg_guard_state)
+        })
+        .merge({
+            let causal_worker = temporal_causal_worker::TemporalCausalWorkerState::from_env();
+            causal_worker.spawn_background_loop();
+            temporal_causal_worker::build_temporal_causal_worker_routes(causal_worker)
+        })
         .merge(pantheon_control_loop::build_pantheon_control_loop_routes(
             pantheon_state,
         ))
@@ -133,6 +143,7 @@ pub fn build_service_axum_routes_with_deliberation(
             llm_budget_lease::shared_llm_guardrail_state(),
         ))
         .merge(ontology_catalog_sync::build_ontology_catalog_routes())
+        .merge(effect_observation_gateway::build_effect_observation_routes())
         .merge(telemetry_gateway::build_telemetry_gateway_routes(
             telemetry_gateway_state.clone(),
         ))

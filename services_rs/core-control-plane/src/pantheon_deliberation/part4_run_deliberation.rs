@@ -6,8 +6,14 @@ use super::*;
 
 pub(super) async fn handle_run_deliberation(
     State(state): State<PantheonDeliberationState>,
+    headers: HeaderMap,
     Json(req): Json<RunDeliberationRequest>,
 ) -> impl IntoResponse {
+    if let Err(resp) =
+        crate::effect_observation_gateway::require_internal_control_operator(&headers).await
+    {
+        return resp;
+    }
     match state.run_deliberation(req).await {
         Ok(session) => {
             let persisted_hot = session
@@ -31,35 +37,41 @@ pub(super) async fn handle_run_deliberation(
                     sweeps,
                 ))
             });
-            (
+            fdai_http_runtime::json_no_store(
                 StatusCode::OK,
-                Json(json!({
+                json!({
                     "ok": true,
                     "read_only_surface": true,
                     "grants_execution_authority": false,
                     "hot_meta": hot_meta,
                     "session": session
-                })),
+                }),
             )
         }
-        Err(err) => (
+        Err(err) => fdai_http_runtime::json_no_store(
             StatusCode::CONFLICT,
-            Json(json!({ "ok": false, "error": err })),
+            json!({ "ok": false, "error": err }),
         ),
     }
 }
 
 pub(super) async fn handle_run_calibration(
     State(state): State<PantheonDeliberationState>,
+    headers: HeaderMap,
 ) -> impl IntoResponse {
+    if let Err(resp) =
+        crate::effect_observation_gateway::require_internal_control_operator(&headers).await
+    {
+        return resp;
+    }
     match state.run_calibration().await {
-        Ok(receipt) => (
+        Ok(receipt) => fdai_http_runtime::json_no_store(
             StatusCode::OK,
-            Json(json!({ "ok": true, "calibration": receipt })),
+            json!({ "ok": true, "calibration": receipt }),
         ),
-        Err(err) => (
+        Err(err) => fdai_http_runtime::json_no_store(
             StatusCode::CONFLICT,
-            Json(json!({ "ok": false, "error": err })),
+            json!({ "ok": false, "error": err }),
         ),
     }
 }

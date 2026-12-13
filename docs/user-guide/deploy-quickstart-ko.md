@@ -114,51 +114,45 @@ GitHub Actions는 저장소를 테스트합니다. 대상 환경에 배포하는
 이 단계는 선택 사항입니다. `fdai-up.sh` 래퍼는 아무것도 설치하지 않고 clone에서 실행됩니다. 같은
 조정기를 어느 디렉터리에서나 실행하려는 경우에만 `fdaictl`을 설치합니다.
 
-저장소를 복제하는 것만으로 셸 명령이 자동 등록되지는 않습니다. 복제한 저장소 루트에서 로컬
-배포 CLI를 사용자 소유의 격리된 `uv` 도구 환경에 설치합니다.
+저장소를 복제하는 것만으로 셸 명령이 자동 등록되지는 않습니다. 복제한 저장소 루트에서
+Pure-Rust `fdaictl` 바이너리를 Cargo 사용자 명령 디렉터리(`~/.cargo/bin`)에 설치합니다.
 이미 FDAI를 복제했다면 처음 두 명령을 건너뛰고 저장소 루트에서 시작합니다.
 
 ```bash
 git clone https://github.com/dotnetpower/fdai.git
 cd fdai
-set -o pipefail
-uv export --project packages/deployment-cli --locked --no-dev --no-emit-project \
-  --format requirements-txt --no-hashes | \
-  uv tool install --python 3.13 --constraints - ./packages/deployment-cli
-uv tool update-shell
+cargo install --path tools_rs/fdai-deployment-cli --bin fdaictl --locked
 ```
 
-내보낸 제약 조건은 런타임 의존성 버전을 저장소 잠금 파일과 일치시킵니다. 패키지는 PyPI의
-동명 패키지가 아니라 현재 복제본에서 설치합니다. Azure 로그인, FDAI 유지관리자 키, `sudo`, 전체
-애플리케이션 환경, 가상 환경 활성화는 필요하지 않으며 Azure 리소스를 배포하지 않습니다.
-설치가 실패하면 중단하고, 이전 실행 파일로 계속 진행하지 마세요.
+`--locked` 옵션은 런타임 의존성 버전을 저장소 `Cargo.lock`과 일치시킵니다. 바이너리는
+현재 복제본에서 직접 빌드되며 Azure 로그인, FDAI 유지관리자 키, `sudo`, Python 없이 동작하고
+Azure 리소스를 배포하지 않습니다. 설치가 실패하면 중단하고, 이전 실행 파일로 계속 진행하지 마세요.
 
-`uv tool update-shell`은 필요한 경우 사용자 명령 디렉터리를 셸 설정에 추가합니다. 새 터미널을
-열거나 현재 Bash 세션에 다음 설정을 적용한 뒤 명령을 확인합니다.
+`~/.cargo/bin`이 `PATH`에 포함되어 있는지 확인한 뒤 명령을 검증합니다.
 
 ```bash
-export PATH="$(uv tool dir --bin):$PATH"
+export PATH="$HOME/.cargo/bin:$PATH"
 command -v fdaictl
 fdaictl
 fdaictl version
 fdaictl provision azure --help
 ```
 
-`command -v` 결과는 `uv tool dir --bin`이 표시하는 디렉터리 안의 `fdaictl`이어야 합니다.
-Linux에서는 보통 `~/.local/bin`입니다. 이후에는 복제한 디렉터리 밖에서도 명령을 사용할 수
-있습니다. 인자 없는 `fdaictl`, `version`, `--help`는 로그인이나 배포를 수행하지 않습니다.
+`command -v` 결과는 `$HOME/.cargo/bin` 안의 `fdaictl`이어야 합니다. 이후에는 복제한 디렉터리
+밖에서도 명령을 사용할 수 있습니다. 인자 없는 `fdaictl`, `version`, `--help`는 로그인이나
+배포를 수행하지 않습니다.
 
 | 증상 | 확인 또는 조치 |
 |------|----------------|
-| `uv: command not found` | [공식 설치 가이드](https://docs.astral.sh/uv/getting-started/installation/)에 따라 `uv`를 설치한 뒤 터미널을 다시 엽니다. |
-| `fdaictl: command not found` | `uv tool list`로 설치를 확인하고 `uv tool update-shell`을 실행한 뒤 터미널을 다시 열거나 위 PATH 명령을 적용합니다. |
-| 다른 `fdaictl`이 선택됨 | `type -a fdaictl`과 `uv tool list`를 확인합니다. `--force`로 무조건 덮어쓰지 말고 충돌한 실행 파일을 먼저 확인합니다. |
-| 복제본의 변경이 반영되지 않음 | 일반 설치는 특정 시점의 복사본입니다. 갱신한 저장소 루트에서 위 설치 파이프라인의 `uv tool install`에 `--reinstall`을 추가해 다시 실행합니다. |
-| 인자 없는 `fdaictl`이 여전히 필수 명령 오류를 표시함 | 선택된 설치본에 새 탐색 도움말이 반영되지 않은 상태입니다. `command -v fdaictl`을 확인하고 갱신한 복제본에서 같은 잠금 기반 설치 파이프라인으로 다시 설치합니다. |
+| `cargo: command not found` | [rustup](https://rustup.rs/)으로 Rust stable 툴체인을 설치한 뒤 터미널을 다시 엽니다. |
+| `fdaictl: command not found` | `$HOME/.cargo/bin/fdaictl` 존재를 확인하고 셸 프로파일에 `export PATH="$HOME/.cargo/bin:$PATH"`를 추가합니다. |
+| 다른 `fdaictl`이 선택됨 | `type -a fdaictl`을 확인합니다. `--force`로 무조건 덮어쓰지 말고 충돌한 실행 파일을 먼저 확인합니다. |
+| 복제본의 변경이 반영되지 않음 | 설치된 바이너리는 특정 시점의 복사본입니다. 갱신한 저장소 루트에서 `cargo install --path tools_rs/fdai-deployment-cli --bin fdaictl --locked --force`를 다시 실행합니다. |
+| 인자 없는 `fdaictl`이 여전히 필수 명령 오류를 표시함 | 선택된 설치본이 이전 버전입니다. `command -v fdaictl`을 확인하고 갱신한 복제본에서 위 Cargo 잠금 설치 명령으로 다시 설치합니다. |
 
-로컬 CLI를 개발할 때는 같은 설치 명령에 `--editable`을 추가합니다. 패키지 소스 수정이 즉시
-반영되므로 복제본 위치를 유지해야 하며, 의존성이 바뀌면 다시 설치해야 합니다. 일반 사용자는
-위의 특정 시점 복사본 설치를 사용하는 것이 좋습니다.
+로컬 CLI를 개발할 때는 저장소 루트에서 `cargo run --locked -p fdai-deployment-cli -- ...`를
+직접 실행하면 재설치 없이 소스 변경이 바로 반영됩니다. 일반 사용자는 위의 특정 시점 설치 또는
+`scripts/deployment/azure/fdai-up.sh`를 사용하는 것이 좋습니다.
 
 ### 명령을 안전하게 탐색
 

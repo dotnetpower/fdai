@@ -12,7 +12,7 @@ use fdai_domain_core::ontology_storage_tier::StorageTierPolicy;
 use fdai_http_runtime::axum::{
     extract::DefaultBodyLimit,
     http::{header, HeaderMap, StatusCode},
-    response::IntoResponse,
+    response::Response,
     routing::{get, post},
     Json, Router,
 };
@@ -34,6 +34,42 @@ const MAX_INGEST_POINTS_PER_REQUEST: usize = 256;
 const DEFAULT_COMPACT_INTERVAL_SECS: u64 = 6 * 3600;
 const MIN_COMPACT_INTERVAL_SECS: u64 = 300;
 
+pub const TEMPORAL_CAUSAL_SCHEMA_SQL: &str =
+    include_str!("../../../migrations/0002_temporal_causal_ontology.sql");
+pub const HOT_COLD_STORAGE_SCHEMA_SQL: &str =
+    include_str!("../../../migrations/0004_temporal_ontology_hot_cold.sql");
+pub const HOT_CALIBRATION_SCHEMA_SQL: &str =
+    include_str!("../../../migrations/0007_hot_calibration_and_runtime_observation.sql");
+
+/// Idempotently bootstraps bitemporal causal ontology, Hot/Warm/Cold storage, and HOT
+/// domain calibration tables (`0002`, `0004`, `0007`) on startup.
+pub async fn ensure_temporal_causal_schema(cfg: &PgConnectionConfig) -> Result<(), String> {
+    let mut client = PgWireClient::connect(cfg).await?;
+    for (label, sql) in [
+        ("0002_temporal_causal_ontology", TEMPORAL_CAUSAL_SCHEMA_SQL),
+        ("0004_temporal_ontology_hot_cold", HOT_COLD_STORAGE_SCHEMA_SQL),
+        ("0007_hot_calibration_and_runtime_observation", HOT_CALIBRATION_SCHEMA_SQL),
+    ] {
+        if let Err(err) = client.simple_query(sql).await {
+            let _ = client.terminate().await;
+            return Err(format!("schema bootstrap failed ({label}): {err}"));
+        }
+    }
+    let _ = client.terminate().await;
+    Ok(())
+}
+
+pub fn spawn_temporal_causal_schema_bootstrap() {
+    tokio::spawn(async move {
+        let Ok(cfg) = pg_config_from_env() else {
+            return;
+        };
+        if let Err(err) = ensure_temporal_causal_schema(&cfg).await {
+            eprintln!("[telemetry-series-collector] temporal causal schema bootstrap warning: {err}");
+        }
+    });
+}
+
 static LAST_COMPACTION_TELEMETRY: OnceLock<RwLock<Option<Value>>> = OnceLock::new();
 
 fn compaction_telemetry_store() -> &'static RwLock<Option<Value>> {
@@ -53,15 +89,15 @@ async fn record_compaction_telemetry(status: &str, detail: Value) {
 async fn authenticate_roles(
     headers: &HeaderMap,
     required: &[OperatorRole],
-) -> Result<(), (StatusCode, Json<Value>)> {
+) -> Result<(), Response> {
     let auth = OperatorAuthenticator::from_env().map_err(|err| {
-        (
+        fdai_http_runtime::json_no_store(
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({
+            json!({
                 "status": "auth_unavailable",
                 "execution_authority": false,
                 "error": err
-            })),
+            }),
         )
     })?;
     let auth_header = headers
@@ -75,13 +111,13 @@ async fn authenticate_roles(
                 AuthError::Unauthenticated(_) => StatusCode::UNAUTHORIZED,
                 AuthError::Forbidden(_) => StatusCode::FORBIDDEN,
             };
-            (
+            fdai_http_runtime::json_no_store(
                 status,
-                Json(json!({
+                json!({
                     "status": "denied",
                     "execution_authority": false,
                     "error": err.message()
-                })),
+                }),
             )
         })
 }
@@ -220,7 +256,7 @@ pub fn spawn_background_compaction_loop() {
 async fn handle_ingest_telemetry(
     headers: HeaderMap,
     Json(payload): Json<Value>,
-) -> impl IntoResponse {
+) -> Response {
     const INGEST_ROLES: &[OperatorRole] = &[
         OperatorRole::Contributor,
         OperatorRole::Approver,
@@ -230,23 +266,23 @@ async fn handle_ingest_telemetry(
         return resp;
     }
     let Some(points) = payload.get("points").and_then(Value::as_array) else {
-        return (
+        return fdai_http_runtime::json_no_store(
             StatusCode::BAD_REQUEST,
-            Json(json!({
+            json!({
                 "status": "invalid_payload",
                 "execution_authority": false,
                 "error": "missing points array"
-            })),
+            }),
         );
     };
     if points.is_empty() || points.len() > MAX_INGEST_POINTS_PER_REQUEST {
-        return (
+        return fdai_http_runtime::json_no_store(
             StatusCode::BAD_REQUEST,
-            Json(json!({
+            json!({
                 "status": "invalid_payload",
                 "execution_authority": false,
                 "error": "points array must contain 1..=256 items"
-            })),
+            }),
         );
     }
 
@@ -295,26 +331,26 @@ async fn handle_ingest_telemetry(
             .map(|b| b.accepted)
             .unwrap_or(false)
         {
-            return (
+            return fdai_http_runtime::json_no_store(
                 StatusCode::BAD_REQUEST,
-                Json(json!({
+                json!({
                     "status": "invalid_point",
                     "code": "future_telemetry_timestamp_rejected",
                     "execution_authority": false,
                     "error": "valid_at must be a valid RFC-3339 timestamp <= now + 300s"
-                })),
+                }),
             );
         }
         match build_insert_azure_telemetry_point_sql(&rec) {
             Ok(sql) => sqls.push(sql),
             Err(err) => {
-                return (
+                return fdai_http_runtime::json_no_store(
                     StatusCode::BAD_REQUEST,
-                    Json(json!({
+                    json!({
                         "status": "invalid_point",
                         "execution_authority": false,
                         "error": err
-                    })),
+                    }),
                 );
             }
         }
@@ -323,75 +359,75 @@ async fn handle_ingest_telemetry(
     let cfg = match pg_config_from_env() {
         Ok(c) => c,
         Err(err) => {
-            return (
+            return fdai_http_runtime::json_no_store(
                 StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({
+                json!({
                     "status": "store_unavailable",
                     "execution_authority": false,
                     "error": err
-                })),
+                }),
             );
         }
     };
     let mut client = match PgWireClient::connect(&cfg).await {
         Ok(c) => c,
         Err(err) => {
-            return (
+            return fdai_http_runtime::json_no_store(
                 StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({
+                json!({
                     "status": "store_unavailable",
                     "execution_authority": false,
                     "error": err
-                })),
+                }),
             );
         }
     };
     if let Err(err) = client.simple_query("BEGIN").await {
         let _ = client.terminate().await;
-        return (
+        return fdai_http_runtime::json_no_store(
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({"status": "tx_failed", "execution_authority": false, "error": err})),
+            json!({"status": "tx_failed", "execution_authority": false, "error": err}),
         );
     }
     for sql in &sqls {
         if let Err(err) = client.simple_query(sql).await {
             let _ = client.simple_query("ROLLBACK").await;
             let _ = client.terminate().await;
-            return (
+            return fdai_http_runtime::json_no_store(
                 StatusCode::UNPROCESSABLE_ENTITY,
-                Json(json!({"status": "ingest_failed", "execution_authority": false, "error": err})),
+                json!({"status": "ingest_failed", "execution_authority": false, "error": err}),
             );
         }
     }
     if let Err(err) = client.simple_query("COMMIT").await {
         let _ = client.terminate().await;
-        return (
+        return fdai_http_runtime::json_no_store(
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({"status": "commit_failed", "execution_authority": false, "error": err})),
+            json!({"status": "commit_failed", "execution_authority": false, "error": err}),
         );
     }
     let _ = client.terminate().await;
-    (
+    fdai_http_runtime::json_no_store(
         StatusCode::OK,
-        Json(json!({
+        json!({
             "status": "ingested",
             "tier": "hot",
             "points_ingested": sqls.len(),
             "execution_authority": false
-        })),
+        }),
     )
 }
 
-async fn handle_compact_storage(headers: HeaderMap) -> impl IntoResponse {
+async fn handle_compact_storage(headers: HeaderMap) -> Response {
     const COMPACT_ROLES: &[OperatorRole] = &[OperatorRole::Approver, OperatorRole::Owner];
     if let Err(resp) = authenticate_roles(&headers, COMPACT_ROLES).await {
         return resp;
     }
     let policy = compaction_config_from_env();
     match compact_ontology_storage_from_env().await {
-        Ok(receipt) => (
+        Ok(receipt) => fdai_http_runtime::json_no_store(
             StatusCode::OK,
-            Json(json!({
+            json!({
                 "status": "compacted",
                 "execution_authority": false,
                 "policy": {
@@ -406,20 +442,20 @@ async fn handle_compact_storage(headers: HeaderMap) -> impl IntoResponse {
                 "warm_to_cold_run": receipt.warm_to_cold_run,
                 "bitemporal_to_cold_run": receipt.bitemporal_to_cold_run,
                 "cold_expired_run": receipt.cold_expired_run
-            })),
+            }),
         ),
-        Err(err) => (
+        Err(err) => fdai_http_runtime::json_no_store(
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({
+            json!({
                 "status": "compaction_failed",
                 "execution_authority": false,
                 "error": err
-            })),
+            }),
         ),
     }
 }
 
-async fn handle_storage_tiers_status(headers: HeaderMap) -> impl IntoResponse {
+async fn handle_storage_tiers_status(headers: HeaderMap) -> Response {
     const READ_ROLES: &[OperatorRole] = &[
         OperatorRole::Reader,
         OperatorRole::Contributor,
@@ -433,9 +469,9 @@ async fn handle_storage_tiers_status(headers: HeaderMap) -> impl IntoResponse {
     let cfg = match pg_config_from_env() {
         Ok(c) => c,
         Err(err) => {
-            return (
+            return fdai_http_runtime::json_no_store(
                 StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({"status": "store_unavailable", "execution_authority": false, "error": err})),
+                json!({"status": "store_unavailable", "execution_authority": false, "error": err}),
             );
         }
     };
@@ -444,7 +480,11 @@ async fn handle_storage_tiers_status(headers: HeaderMap) -> impl IntoResponse {
         (SELECT count(*) FROM azure_telemetry_rollup_hourly), \
         (SELECT count(*) FROM ontology_cold_archive_manifest), \
         (SELECT count(*) FROM ontology_topology_bitemporal WHERE valid_to IS NULL), \
-        (SELECT count(*) FROM ontology_topology_bitemporal WHERE valid_to IS NOT NULL)";
+        (SELECT count(*) FROM ontology_topology_bitemporal WHERE valid_to IS NOT NULL), \
+        (SELECT count(*) FROM causal_edge_evidence), \
+        (SELECT count(*) FROM preventive_guard_gaps WHERE resolved_at IS NULL), \
+        (SELECT count(*) FROM hot_domain_calibration_state), \
+        (SELECT count(*) FROM hot_forecast_ticket WHERE settlement_status = 'open')";
     match PgWireClient::query_once(&cfg, sql).await {
         Ok(res) => {
             let parse_u64 = |idx: usize| -> u64 {
@@ -456,17 +496,22 @@ async fn handle_storage_tiers_status(headers: HeaderMap) -> impl IntoResponse {
                     .unwrap_or(0)
             };
             let last_bg = compaction_telemetry_store().read().await.clone();
-            (
+            fdai_http_runtime::json_no_store(
                 StatusCode::OK,
-                Json(json!({
+                json!({
                     "status": "measured",
                     "execution_authority": false,
+                    "schema_bootstrapped": true,
                     "tiers": {
                         "hot_telemetry_rows": parse_u64(0),
                         "warm_rollup_hourly_rows": parse_u64(1),
                         "cold_archive_manifests": parse_u64(2),
                         "bitemporal_open_edges": parse_u64(3),
-                        "bitemporal_closed_edges": parse_u64(4)
+                        "bitemporal_closed_edges": parse_u64(4),
+                        "causal_edge_evidence_rows": parse_u64(5),
+                        "open_preventive_guard_gaps": parse_u64(6),
+                        "hot_calibration_domains": parse_u64(7),
+                        "open_hot_forecast_tickets": parse_u64(8)
                     },
                     "last_background_compaction": last_bg,
                     "policy": {
@@ -476,16 +521,16 @@ async fn handle_storage_tiers_status(headers: HeaderMap) -> impl IntoResponse {
                         "closed_topology_hot_days": policy.closed_topology_hot_days,
                         "max_hot_rows_per_scope": policy.max_hot_rows_per_scope
                     }
-                })),
+                }),
             )
         }
-        Err(err) => (
+        Err(err) => fdai_http_runtime::json_no_store(
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({
+            json!({
                 "status": "store_unavailable",
                 "execution_authority": false,
                 "error": err
-            })),
+            }),
         ),
     }
 }

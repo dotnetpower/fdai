@@ -134,23 +134,25 @@ fn extract_sre_t0_evidence(scenario_dir: &Path, scenario_id: &str, fetch_lfs: bo
         }
     }
 
-    // 2. Structured JSON K8s Warning events strictly inside otel-demo / chaos-mesh
+    // 2. Structured JSON K8s Warning events & Chaos Mesh injection events strictly inside otel-demo / chaos-mesh
     ensure_optional_lfs_file(scenario_dir, scenario_id, "k8s_events_raw.tsv", fetch_lfs);
     let ev_path = scenario_dir.join("k8s_events_raw.tsv");
     if ev_path.is_file() && !is_lfs_pointer(&ev_path) {
         if let Ok(raw) = fs::read_to_string(&ev_path) {
             let mut warn_lines: BTreeSet<String> = BTreeSet::new();
+            let mut chaos_events_by_name: BTreeMap<String, (String, String)> = BTreeMap::new();
             for line in raw.lines().skip(1) {
-                if !line.contains("Warning") {
+                let maybe_warn = line.contains("Warning");
+                let maybe_chaos = line.contains("chaos-mesh")
+                    && (line.contains("Chaos") || line.contains("Applied") || line.contains("Injected"));
+                if !maybe_warn && !maybe_chaos {
                     continue;
                 }
                 let Some(v) = parse_tsv_json_body(line) else {
                     continue;
                 };
                 let obj = v.get("object").unwrap_or(&v);
-                if obj.get("type").and_then(serde_json::Value::as_str) != Some("Warning") {
-                    continue;
-                }
+                let ev_type = obj.get("type").and_then(serde_json::Value::as_str).unwrap_or("");
                 let target = obj
                     .get("involvedObject")
                     .or_else(|| obj.get("regarding"))
@@ -171,12 +173,64 @@ fn extract_sre_t0_evidence(scenario_dir: &Path, scenario_id: &str, fetch_lfs: bo
                     .or_else(|| obj.get("note"))
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or("");
-                if !reason.is_empty() || !msg.is_empty() {
+                if (ns == "chaos-mesh" || kind.ends_with("Chaos"))
+                    && kind.ends_with("Chaos")
+                    && !name.is_empty()
+                {
+                    let ts = obj
+                        .get("lastTimestamp")
+                        .or_else(|| obj.get("deprecatedLastTimestamp"))
+                        .or_else(|| obj.get("eventTime"))
+                        .or_else(|| obj.get("firstTimestamp"))
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let msg_short: String = msg.chars().take(180).collect();
+                    let formatted = format!(
+                        "ACTIVE CHAOS INJECTION (ts={ts}): {kind}/{name} (ns={ns}, reason={reason}) :: {msg_short}"
+                    );
+                    let key = format!("{kind}/{name}");
+                    chaos_events_by_name
+                        .entry(key)
+                        .and_modify(|(prev_ts, prev_fmt)| {
+                            if ts >= *prev_ts {
+                                *prev_ts = ts.clone();
+                                *prev_fmt = formatted.clone();
+                            }
+                        })
+                        .or_insert((ts, formatted));
+                    continue;
+                }
+                if ev_type != "Warning" {
+                    continue;
+                }
+                if (!reason.is_empty() || !msg.is_empty()) && warn_lines.len() < 30 {
                     let msg_short: String = msg.chars().take(200).collect();
                     warn_lines.insert(format!(
                         "ns={ns} {kind}/{name} reason={reason} msg={msg_short}"
                     ));
-                    if warn_lines.len() >= 30 {
+                }
+            }
+            if !chaos_events_by_name.is_empty() {
+                let mut sorted_chaos: Vec<(String, String)> =
+                    chaos_events_by_name.into_values().collect();
+                sorted_chaos.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+                // Keep only Chaos events from the most recent active cluster window (matching the
+                // latest date/hour prefix when timestamps are present) so stale earlier-run Chaos CRs
+                // never overshadow the active incident injection.
+                let latest_day = sorted_chaos
+                    .first()
+                    .map(|(ts, _)| ts.chars().take(13).collect::<String>())
+                    .unwrap_or_default();
+                out.push_str("\n=== ACTIVE CHAOS MESH INJECTION EVENTS (most recent first — P0 ROOT CAUSE) ===\n");
+                let mut emitted = 0usize;
+                for (ts, line_txt) in sorted_chaos {
+                    if !latest_day.is_empty() && !ts.is_empty() && !ts.starts_with(&latest_day) && emitted > 0 {
+                        continue;
+                    }
+                    out.push_str(&format!("- {line_txt}\n"));
+                    emitted += 1;
+                    if emitted >= 8 {
                         break;
                     }
                 }
@@ -478,8 +532,65 @@ fn extract_sre_t0_evidence(scenario_dir: &Path, scenario_id: &str, fetch_lfs: bo
             .collect();
         if !changed_workloads.is_empty() {
             out.push_str("\n=== WORKLOADS WITH LIVE REPLICASET ROLLOUT / CHANGE DURING INCIDENT ===\n");
-            for cw in changed_workloads {
+            for cw in &changed_workloads {
                 out.push_str(&format!("- {cw}\n"));
+            }
+            if !out.contains("ENABLED fault flag:") {
+                out.push_str(
+                    "- [T0 CONFIRMED] ZERO flagd-config fault flags are enabled; do NOT report flagd-config — the live ReplicaSet rollout workload above is the primary root cause.\n",
+                );
+            }
+        }
+
+        // 5b. T0 Pod CFS Throttling Top-3 (strictly high-throttling anomalies >= 5,000 periods
+        // to surface StressChaos CPU faults without adding normal baseline CPU noise)
+        let mut cpu_hotspots: Vec<(f64, f64, String)> = Vec::new();
+        for n in &names {
+            let Some(pod_name) = n.strip_prefix("pod_") else {
+                continue;
+            };
+            if pod_name.starts_with("fraud-detection") && !fraud_alerting {
+                continue;
+            }
+            let p = metrics_dir.join(format!("{n}_raw.tsv"));
+            if !p.is_file() || is_lfs_pointer(&p) {
+                continue;
+            }
+            let Ok(raw) = fs::read_to_string(&p) else {
+                continue;
+            };
+            let (mut thr_min, mut thr_max) = (f64::INFINITY, f64::NEG_INFINITY);
+            let (mut cpu_min, mut cpu_max) = (f64::INFINITY, f64::NEG_INFINITY);
+            for line in raw.lines() {
+                if let Some(rest) = line.strip_prefix("container_cpu_cfs_throttled_periods_total\t") {
+                    if let Some(v) = rest.split('\t').nth(1).and_then(|s| s.trim().parse::<f64>().ok()) {
+                        if v.is_finite() {
+                            thr_min = thr_min.min(v);
+                            thr_max = thr_max.max(v);
+                        }
+                    }
+                } else if let Some(rest) = line.strip_prefix("container_cpu_usage_seconds_total\t") {
+                    if let Some(v) = rest.split('\t').nth(1).and_then(|s| s.trim().parse::<f64>().ok()) {
+                        if v.is_finite() {
+                            cpu_min = cpu_min.min(v);
+                            cpu_max = cpu_max.max(v);
+                        }
+                    }
+                }
+            }
+            let thr_d = if thr_max > thr_min { thr_max - thr_min } else { 0.0 };
+            let cpu_d = if cpu_max > cpu_min { cpu_max - cpu_min } else { 0.0 };
+            if thr_d >= 5_000.0 && !pod_name.starts_with("frontend") {
+                cpu_hotspots.push((thr_d, cpu_d, pod_name.to_string()));
+            }
+        }
+        if !cpu_hotspots.is_empty() {
+            cpu_hotspots.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| b.1.total_cmp(&a.1)));
+            out.push_str("\n=== SEVERE POD CPU CFS THROTTLING ANOMALIES (>=5,000 periods delta) ===\n");
+            for (thr_d, cpu_d, pod) in cpu_hotspots.into_iter().take(3) {
+                out.push_str(&format!(
+                    "- pod={pod} cfs_throttled_periods_delta={thr_d:.0} cpu_seconds_delta={cpu_d:.1}\n"
+                ));
             }
         }
         if !names.is_empty() {
@@ -522,8 +633,9 @@ fn normalize_entity_token(raw: &str) -> String {
         let last = segs[segs.len() - 1];
         let prev = segs[segs.len() - 2];
         let last_is_pod_hash = last.len() == 5
-            && last.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-            && last.chars().any(|c| c.is_ascii_digit());
+            && last
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
         let prev_is_rs_hash = (8..=10).contains(&prev.len())
             && prev.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
             && prev.chars().any(|c| c.is_ascii_digit());
@@ -679,7 +791,7 @@ pub async fn run_sre_suite(cfg: &ItBenchLiteConfig) -> Result<Vec<ItBenchScenari
              1. If a `ResourceQuota` is active in namespace `otel-demo` with `FailedCreate`/quota warnings, the root cause is the Namespace `otel-demo` (kind `Namespace`), NOT a single victim service.\n\
              2. If a `NetworkPolicy` blocks ingress/egress to a target workload (e.g., `frontend`), identify the targeted workload and/or `NetworkPolicy`.\n\
              3. If namespace-wide `HorizontalPodAutoscaler` over-provisioning (`high_cost_variation`) is present, report `otel-demo-horizontal-pod-autoscalers` (kind `HorizontalPodAutoscaler`).\n\
-             4. If a `Chaos CR` (`NetworkChaos`/`PodChaos`/`StressChaos`/`JVMChaos`) is active, include both the Chaos CR name and its targeted service.\n\
+             4. If ANY `ACTIVE CHAOS MESH INJECTION EVENTS` or `Chaos CR` (`NetworkChaos`/`PodNetworkChaos`/`PodChaos`/`StressChaos`/`JVMChaos`) matches the active incident alerts/timestamp, it is the P0 root cause: ALWAYS return BOTH (a) the exact active Chaos CR name AND (b) the actual impacted Kubernetes Service/Deployment (preferring `PodNetworkChaos/<pod>` or the pods actually killed/restarted/alerting when a parent Chaos CR's metadata name differs from its actual selector target) — NEVER output two duplicate Chaos CR hashes without the targeted service name.\n\
              5. Only blame `flagd-config` if an explicit `ConfigMap/flagd-config ENABLED fault flag` is listed in the evidence; NEVER guess `flagd-config` if none is enabled.\n\
              6. If a specific workload shows `CrashLoopBackOff`/`OOMKilled`/`BackOff`/`RunContainerError` or a live ReplicaSet rollout/change with no other fault, that workload is the root cause.\n\
              Return ONLY strict JSON:\n\
@@ -793,6 +905,7 @@ mod tests {
         assert_eq!(normalize_entity_token("shipping-deployment-1"), "shipping");
         assert_eq!(normalize_entity_token("ad-554b849958-fcl25"), "ad");
         assert_eq!(normalize_entity_token("valkey-cart-58df56c79c-4cvft"), "valkey-cart");
+        assert_eq!(normalize_entity_token("recommendation-5f45f75855-htttv"), "recommendation");
         let mut tokens = BTreeSet::new();
         tokens.insert(String::from("productcatalog"));
         tokens.insert(String::from("otel-demo-ad-memory-stress"));

@@ -110,7 +110,6 @@ pub mod outbox_runtime;
 pub mod outcome_assurance_projection;
 pub mod ownership_projection;
 pub mod parity;
-pub mod pkg_init;
 pub mod postgres;
 pub mod postgres_assignment_outbox;
 pub mod postgres_background_task_projection;

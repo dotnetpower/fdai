@@ -12,8 +12,14 @@ pub(super) async fn handle_catalog(
     if let Err((status, msg)) = state.verify_operator_token(&headers) {
         return json_no_store(status, json!({ "error": msg }));
     }
-    let parsed: Value = fdai_http_runtime::serde_json::from_str(EMBEDDED_ATTACK_PATH_CATALOG_JSON)
+    let mut parsed: Value = fdai_http_runtime::serde_json::from_str(EMBEDDED_ATTACK_PATH_CATALOG_JSON)
         .unwrap_or_else(|_| json!({ "error": "catalog_parse_failed" }));
+    if let Value::Object(ref mut map) = parsed {
+        map.insert(
+            String::from("threat_signature_catalog"),
+            fdai_domain_core::subscription_security_shield::threat_catalog_summary_json(),
+        );
+    }
     json_no_store(StatusCode::OK, parsed)
 }
 
@@ -29,6 +35,11 @@ pub(super) async fn handle_evaluate(
     match evaluate_and_record(&state, snapshot, None) {
         Ok(resp) => {
             state.persist_checkpoint_if_configured();
+            let _ = super::dynamic_rules_routes::sync_assessment_to_operator_if_configured(
+                &state,
+                &resp.assessment,
+            )
+            .await;
             if let Some(ref ont_sum) = resp.ontology_causal_hot {
                 let hot_rep = state
                     .ledger
@@ -72,6 +83,11 @@ pub(super) async fn handle_project_azure(
     match evaluate_and_record(&state, snap, bundle.available_channels.as_deref()) {
         Ok(resp) => {
             state.persist_checkpoint_if_configured();
+            let _ = super::dynamic_rules_routes::sync_assessment_to_operator_if_configured(
+                &state,
+                &resp.assessment,
+            )
+            .await;
             if let Some(ref ont_sum) = resp.ontology_causal_hot {
                 let hot_rep = state
                     .ledger
@@ -319,6 +335,11 @@ pub(super) async fn handle_collect_live(
                 multi_surface_receipt.clone(),
             );
             state.persist_checkpoint_if_configured();
+            let _ = super::dynamic_rules_routes::sync_assessment_to_operator_if_configured(
+                &state,
+                &resp.assessment,
+            )
+            .await;
             let operator_sync_pushed =
                 super::dynamic_rules_routes::sync_multi_surface_coverage_to_operator_if_configured(
                     &state,
@@ -715,33 +736,30 @@ pub(super) struct MultiSurfaceIngestRequest {
     #[serde(default)]
     pub(super) l7_flood_aggregates: Option<Value>,
     #[serde(default)]
+    pub(super) k8s_audit_logs: Option<Value>,
+    #[serde(default)]
+    pub(super) ai_agent_logs: Option<Value>,
+    #[serde(default)]
     pub(super) available_channels: Option<Vec<String>>,
 }
 
-fn extract_subscription_id_from_eventgrid(events: &Value) -> Option<String> {
-    let items: Vec<&Value> = if let Some(arr) = events.as_array() {
-        arr.iter().collect()
-    } else {
-        vec![events]
-    };
-    for ev in items {
-        if let Some(sub) = ev
-            .pointer("/data/subscriptionId")
-            .or_else(|| ev.get("subscriptionId"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| is_valid_subscription_id(s))
-        {
-            return Some(sub.to_string());
-        }
-        if let Some(subj) = ev.get("subject").and_then(Value::as_str) {
-            let lower = subj.to_ascii_lowercase();
-            if let Some(pos) = lower.find("/subscriptions/") {
-                let rest = &subj[pos + "/subscriptions/".len()..];
-                let sub = rest.split('/').next().unwrap_or("").trim();
-                if is_valid_subscription_id(sub) {
-                    return Some(sub.to_string());
-                }
+fn extract_subscription_id_from_single_event(ev: &Value) -> Option<String> {
+    if let Some(sub) = ev
+        .pointer("/data/subscriptionId")
+        .or_else(|| ev.get("subscriptionId"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| is_valid_subscription_id(s))
+    {
+        return Some(sub.to_string());
+    }
+    if let Some(subj) = ev.get("subject").and_then(Value::as_str) {
+        let lower = subj.to_ascii_lowercase();
+        if let Some(pos) = lower.find("/subscriptions/") {
+            let rest = &subj[pos + "/subscriptions/".len()..];
+            let sub = rest.split('/').next().unwrap_or("").trim();
+            if is_valid_subscription_id(sub) {
+                return Some(sub.to_string());
             }
         }
     }
@@ -759,50 +777,92 @@ pub(super) async fn handle_eventgrid_delta(
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
-    let signals = crate::subscription_shield_collector::parse_eventgrid_delta(&events, now_ms);
-    let mut evaluated_subscription = None;
-    let mut alerts_generated = 0_usize;
-    let mut invariant_violations_count = 0_usize;
 
-    if !signals.is_empty() {
-        if let Some(sub_id) = extract_subscription_id_from_eventgrid(&events) {
-            let bounded_sigs: Vec<SecurityActivitySignal> =
-                signals.iter().take(MAX_BUNDLE_RESOURCES).cloned().collect();
-            let (snap, _hydrated) = models_and_ledger::hydrate_delta_snapshot_from_ledger(
-                &state,
-                &sub_id,
-                now_ms,
-                bounded_sigs,
-            );
-            if let Ok(resp) = evaluate_and_record(&state, snap, None) {
-                state.persist_checkpoint_if_configured();
-                if let Some(ref ont_sum) = resp.ontology_causal_hot {
-                    let hot_rep = state
-                        .ledger
-                        .read()
-                        .ok()
-                        .and_then(|g| g.hot_causal_reports.get(&sub_id).cloned());
-                    let _ = super::ontology_causal_hot_bridge::sync_ontology_hot_to_operator_if_configured(
-                        &state,
-                        &sub_id,
-                        ont_sum,
-                        hot_rep.as_ref(),
-                    )
-                    .await;
-                }
-                evaluated_subscription = Some(sub_id);
-                alerts_generated = resp.assessment.notifications.len();
-                invariant_violations_count = resp.invariant_violations_count;
-            }
+    // Group EventGrid batch items per subscription so multi-subscription webhooks evaluate
+    // EVERY subscription against its own hydrated topology/exemptions instead of conflating
+    // all events into the first subscription.
+    let items: Vec<Value> = if let Some(arr) = events.as_array() {
+        arr.clone()
+    } else {
+        vec![events.clone()]
+    };
+    let mut events_by_sub: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    let mut unattributed_events: Vec<Value> = Vec::new();
+    for ev in items {
+        if let Some(sub_id) = extract_subscription_id_from_single_event(&ev) {
+            events_by_sub.entry(sub_id).or_default().push(ev);
+        } else {
+            unattributed_events.push(ev);
         }
     }
+
+    let mut all_signals: Vec<SecurityActivitySignal> = Vec::new();
+    let mut evaluated_subscriptions: Vec<String> = Vec::new();
+    let mut alerts_generated = 0_usize;
+    let mut invariant_violations_count = 0_usize;
+    let mut any_evaluated = false;
+
+    for (sub_id, sub_events) in events_by_sub {
+        let sub_val = Value::Array(sub_events);
+        let sub_sigs = crate::subscription_shield_collector::parse_eventgrid_delta(&sub_val, now_ms);
+        if sub_sigs.is_empty() {
+            continue;
+        }
+        all_signals.extend(sub_sigs.iter().cloned());
+        let bounded_sigs: Vec<SecurityActivitySignal> =
+            sub_sigs.into_iter().take(MAX_BUNDLE_RESOURCES).collect();
+        let (snap, _hydrated) = models_and_ledger::hydrate_delta_snapshot_from_ledger(
+            &state,
+            &sub_id,
+            now_ms,
+            bounded_sigs,
+        );
+        if let Ok(resp) = evaluate_and_record(&state, snap, None) {
+            any_evaluated = true;
+            let _ = super::dynamic_rules_routes::sync_assessment_to_operator_if_configured(
+                &state,
+                &resp.assessment,
+            )
+            .await;
+            if let Some(ref ont_sum) = resp.ontology_causal_hot {
+                let hot_rep = state
+                    .ledger
+                    .read()
+                    .ok()
+                    .and_then(|g| g.hot_causal_reports.get(&sub_id).cloned());
+                let _ = super::ontology_causal_hot_bridge::sync_ontology_hot_to_operator_if_configured(
+                    &state,
+                    &sub_id,
+                    ont_sum,
+                    hot_rep.as_ref(),
+                )
+                .await;
+            }
+            evaluated_subscriptions.push(sub_id);
+            alerts_generated = alerts_generated.saturating_add(resp.assessment.notifications.len());
+            invariant_violations_count =
+                invariant_violations_count.saturating_add(resp.invariant_violations_count);
+        }
+    }
+    if !unattributed_events.is_empty() {
+        let extra = crate::subscription_shield_collector::parse_eventgrid_delta(
+            &Value::Array(unattributed_events),
+            now_ms,
+        );
+        all_signals.extend(extra);
+    }
+    if any_evaluated {
+        state.persist_checkpoint_if_configured();
+    }
+    let evaluated_subscription = evaluated_subscriptions.first().cloned();
 
     json_no_store(
         StatusCode::OK,
         json!({
-            "signals_detected": signals.len(),
-            "signals": signals,
+            "signals_detected": all_signals.len(),
+            "signals": all_signals,
             "evaluated_subscription": evaluated_subscription,
+            "evaluated_subscriptions": evaluated_subscriptions,
             "alerts_generated": alerts_generated,
             "invariant_violations_count": invariant_violations_count,
             "autonomy_mode": SHADOW_AUTONOMY_MODE,
@@ -913,6 +973,18 @@ pub(super) async fn handle_ingest_multi_surface(
         blind_spots.push(String::from("ddos_l3_l4_and_l7_flood:SkippedUnconfigured"));
         SurfaceObservationStatus::SkippedUnconfigured
     };
+    if let Some(ref k8s) = req.k8s_audit_logs {
+        surfaces_ingested.push("k8s_and_supply_chain");
+        signals.extend(
+            crate::subscription_shield_collector::parse_k8s_and_supply_chain_logs(k8s, now_ms),
+        );
+    }
+    if let Some(ref ai) = req.ai_agent_logs {
+        surfaces_ingested.push("ai_llm_and_mcp");
+        signals.extend(
+            crate::subscription_shield_collector::parse_ai_llm_and_mcp_logs(ai, now_ms),
+        );
+    }
     signals.truncate(MAX_BUNDLE_RESOURCES);
     let signals_collected = signals.len();
     let coverage_receipt = MultiSurfaceCollectReceipt {
@@ -941,6 +1013,11 @@ pub(super) async fn handle_ingest_multi_surface(
                 coverage_receipt.clone(),
             );
             state.persist_checkpoint_if_configured();
+            let _ = super::dynamic_rules_routes::sync_assessment_to_operator_if_configured(
+                &state,
+                &resp.assessment,
+            )
+            .await;
             let operator_sync_pushed =
                 super::dynamic_rules_routes::sync_multi_surface_coverage_to_operator_if_configured(
                     &state,
@@ -1011,14 +1088,21 @@ pub(super) async fn handle_mcp_audit(
         req.previous_approved_sha256.as_deref(),
         req.oauth_auth_url.as_deref(),
     );
+    let canonical_hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+        fdai_domain_core::subscription_security_shield::ThreatSurface::AiLlmMcp,
+        &format!("{} {} {}", req.tool_name, req.description, req.json_schema),
+    );
+    let canonical_rule_ids: Vec<&'static str> = canonical_hits.iter().map(|m| m.rule.id).collect();
+    let approval_invalidated = v.approval_invalidated || !canonical_rule_ids.is_empty();
     json_no_store(
         StatusCode::OK,
         json!({
             "tool_name": v.tool_name,
             "pinned_sha256": v.pinned_sha256,
             "rug_pull_detected": v.rug_pull_detected,
-            "approval_invalidated": v.approval_invalidated,
+            "approval_invalidated": approval_invalidated,
             "poisoning_indicators": v.poisoning_indicators,
+            "canonical_threat_rules": canonical_rule_ids,
             "oauth_url_safe": v.oauth_url_safe,
         }),
     )
@@ -1142,5 +1226,100 @@ mod multi_surface_fusion_tests {
         let ass_json: Value = fdai_http_runtime::serde_json::from_slice(&ass_bytes).expect("assessment json");
         assert_eq!(ass_json["multi_surface_coverage"]["complete_coverage"], json!(false));
         assert_eq!(ass_json["multi_surface_coverage"]["blind_spots"].as_array().map(Vec::len), Some(2));
+    }
+
+    #[tokio::test]
+    async fn eventgrid_batch_evaluates_multiple_subscriptions_and_syncs_assessments_to_operator() {
+        let synced_subs: Arc<std::sync::Mutex<Vec<String>>> =
+            Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = Arc::clone(&synced_subs);
+        let op_app = Router::new().route(
+            "/api/v1/operator/security/subscription-shield/sync",
+            post(move |Json(body): Json<Value>| {
+                let s = Arc::clone(&sink);
+                async move {
+                    if let Some(sub) = body.get("subscription_id").and_then(Value::as_str) {
+                        if let Ok(mut g) = s.lock() {
+                            g.push(sub.to_string());
+                        }
+                    }
+                    Json(json!({ "status": "synced" }))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock operator");
+        let addr = listener.local_addr().expect("mock addr");
+        let server = tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(listener, op_app).await;
+        });
+
+        let state = SubscriptionShieldGatewayState::new(Some(String::from("tok-multi-eg")))
+            .with_operator_sync_base_url(format!("http://{addr}"));
+        let now = 1_796_000_000_000_i64;
+        for (sub_id, node_id) in [("sub-eg-alpha", "kv-alpha"), ("sub-eg-beta", "kv-beta")] {
+            let mut inv = SubscriptionSecuritySnapshot::new(sub_id, now);
+            inv.nodes.push(SecurityNode::hardened_default(
+                node_id,
+                SecurityNodeKind::KeyVault,
+                "Microsoft.KeyVault/vaults",
+                "rg-prod",
+                node_id,
+            ));
+            evaluate_and_record(&state, inv, None).expect("seed sub");
+        }
+
+        let batch = json!([
+            {
+                "id": "eg-1",
+                "eventType": "Microsoft.Resources.ResourceWriteSuccess",
+                "subject": "/subscriptions/sub-eg-alpha/resourceGroups/rg-prod/providers/Microsoft.Authorization/roleAssignments/ra-1",
+                "data": {
+                    "subscriptionId": "sub-eg-alpha",
+                    "operationName": "Microsoft.Authorization/roleAssignments/write",
+                    "authorization": { "action": "Microsoft.Authorization/roleAssignments/write" },
+                    "claims": { "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "attacker-a@example.com" }
+                }
+            },
+            {
+                "id": "eg-2",
+                "eventType": "Microsoft.Resources.ResourceDeleteSuccess",
+                "subject": "/subscriptions/sub-eg-beta/resourceGroups/rg-prod/providers/Microsoft.KeyVault/vaults/kv-beta",
+                "data": {
+                    "subscriptionId": "sub-eg-beta",
+                    "operationName": "Microsoft.KeyVault/vaults/delete",
+                    "authorization": { "action": "Microsoft.KeyVault/vaults/delete" },
+                    "claims": { "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "attacker-b@example.com" }
+                }
+            }
+        ]);
+
+        let mut hdrs = HeaderMap::new();
+        hdrs.insert(
+            HEADER_OPERATOR_TOKEN,
+            fdai_http_runtime::axum::http::HeaderValue::from_static("tok-multi-eg"),
+        );
+        let resp = handle_eventgrid_delta(State(state), hdrs, Json(batch)).await;
+        server.abort();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = fdai_http_runtime::http_body_util::BodyExt::collect(resp.into_body())
+            .await
+            .expect("eg body")
+            .to_bytes();
+        let body: Value = fdai_http_runtime::serde_json::from_slice(&bytes).expect("eg json");
+        let eval_subs: Vec<String> = body["evaluated_subscriptions"]
+            .as_array()
+            .expect("evaluated_subscriptions array")
+            .iter()
+            .filter_map(Value::as_str)
+            .map(String::from)
+            .collect();
+        assert!(eval_subs.contains(&String::from("sub-eg-alpha")));
+        assert!(eval_subs.contains(&String::from("sub-eg-beta")));
+
+        let pushed = synced_subs.lock().expect("synced lock");
+        assert!(pushed.contains(&String::from("sub-eg-alpha")));
+        assert!(pushed.contains(&String::from("sub-eg-beta")));
     }
 }

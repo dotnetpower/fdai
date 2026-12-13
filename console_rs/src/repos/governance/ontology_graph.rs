@@ -84,6 +84,7 @@ pub async fn fetch_ontology_instances_states(db: &DbHandle) -> Value {
         "dangling_links": dangling_links,
         "duplicate_links": duplicate_links,
         "integrity_verified": dangling_links == 0 && duplicate_links == 0,
+        "temporal_causal_hot": super::temporal_causal_hot_summary::fetch_temporal_causal_hot_summary(db).await,
         "by_object_type": by_object_type
     })
 }

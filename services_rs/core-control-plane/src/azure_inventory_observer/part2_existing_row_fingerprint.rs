@@ -159,13 +159,21 @@ impl AzureInventoryObserverState {
             },
         };
 
+        let recent_changes = query_arg_paginated(
+            &arm_base,
+            token,
+            &subscriptions,
+            RESOURCE_CHANGES_DELTA_KQL,
+        )
+        .await
+        .ok();
         let mut all_rows =
             Vec::with_capacity(containers.rows.len() + resources.rows.len() + role_assignments.rows.len());
         all_rows.extend(containers.rows);
         all_rows.extend(resources.rows);
         all_rows.extend(role_assignments.rows);
 
-        persist_observed_rows(
+        let mut report = persist_observed_rows(
             &self.config,
             SyncLane::ArgDeep,
             &subscriptions,
@@ -181,7 +189,27 @@ impl AzureInventoryObserverState {
             },
             seed,
         )
-        .await
+        .await?;
+        if let (Some(delta), Some(dsn)) = (recent_changes, self.config.database_url.as_deref()) {
+            if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
+                let now_iso = format_utc_rfc3339_now();
+                let arg_changed = super::delta_changes::persist_arg_delta_changes(
+                    &pg_cfg,
+                    &delta.rows,
+                    report.cycle_seq,
+                    &now_iso,
+                )
+                .await;
+                for rid in arg_changed {
+                    if report.changed_resource_ids.len() < 64
+                        && !report.changed_resource_ids.contains(&rid)
+                    {
+                        report.changed_resource_ids.push(rid);
+                    }
+                }
+            }
+        }
+        Ok(report)
     }
 }
 
@@ -583,6 +611,25 @@ pub(super) async fn persist_observed_rows(
                         .next()
                         .filter(|s| !s.is_empty())
                         .unwrap_or("default");
+                    let src_env = projected_by_id.get(&link.from_id).map(|r| &r.envelope_json);
+                    let dst_env = projected_by_id.get(&link.to_id).map(|r| &r.envelope_json);
+                    let mut inh_set: BTreeSet<String> = BTreeSet::new();
+                    if let Some(env) = src_env {
+                        for g in extract_observed_unless_inhibitors(env) {
+                            inh_set.insert(g);
+                        }
+                    }
+                    if let Some(env) = dst_env {
+                        for g in extract_observed_unless_inhibitors(env) {
+                            inh_set.insert(g);
+                        }
+                    }
+                    let inh_vec: Vec<String> = inh_set.into_iter().collect();
+                    let inh_json = serde_json::to_string(&inh_vec).unwrap_or_else(|_| String::from("[]"));
+                    let valid_from_iso = src_env
+                        .map(|e| extract_effective_valid_from_iso(e, &now_iso))
+                        .unwrap_or_else(|| now_iso.clone());
+                    let bitemp_gen = i64::try_from(seed.cycle_seq.saturating_add(1).max(1)).unwrap_or(1);
                     if let Ok(bitemp_sql) = build_insert_bitemporal_topology_edge_sql(
                         &BitemporalTopologyEdgeRecord {
                             subscription_id: sub_scope.to_string(),
@@ -590,9 +637,9 @@ pub(super) async fn persist_observed_rows(
                             relation_type: link.link_type.clone(),
                             target_ref: link.to_id.clone(),
                             weight: 1.0,
-                            unless_inhibitors_json: String::from("[]"),
-                            graph_generation: 1,
-                            valid_from_iso: now_iso.clone(),
+                            unless_inhibitors_json: inh_json,
+                            graph_generation: bitemp_gen,
+                            valid_from_iso,
                         },
                     ) {
                         client.simple_query("SAVEPOINT bitemp_edge").await?;
@@ -835,6 +882,46 @@ pub(super) async fn persist_observed_rows(
 
     let _ = client.terminate().await;
 
+    // P2: Distill first-class dynamic `Change` objects + `change_targets_resource` links (bounded <= 32)
+    let mut changed_resource_ids: Vec<String> = Vec::new();
+    for rec in to_insert.iter().chain(to_update.iter()).take(64) {
+        changed_resource_ids.push(rec.neutral_id.clone());
+    }
+    for (del_id, _, _) in to_delete.iter().take(64_usize.saturating_sub(changed_resource_ids.len())) {
+        changed_resource_ids.push(del_id.clone());
+    }
+    if !changed_resource_ids.is_empty() {
+        if let Ok(mut chg_client) = PgWireClient::connect(&pg_cfg).await {
+            for (idx, rid) in changed_resource_ids.iter().take(32).enumerate() {
+                let chg_id = format!("change:inv:{next_seq}:{idx}:{}", &sha256_hex(rid.as_bytes())[..12]);
+                let chg_props = json!({
+                    "name": format!("Inventory delta cycle {next_seq}"),
+                    "type": "inventory.delta",
+                    "target_resource_id": rid,
+                    "lane": lane.as_str(),
+                    "effective_at": now_iso,
+                    "source": OBSERVER_SOURCE_IDENTITY,
+                });
+                let chg_id_lit = pg_quote_literal(&chg_id);
+                let chg_props_lit = pg_quote_literal(&chg_props.to_string());
+                let rid_lit = pg_quote_literal(rid);
+                let ins_chg = format!(
+                    "INSERT INTO ontology_resource (id, object_type, properties, created_at, updated_at) \
+                     VALUES ({chg_id_lit}, 'Change', {chg_props_lit}::jsonb, NOW(), NOW()) \
+                     ON CONFLICT (id) DO NOTHING"
+                );
+                let ins_lnk = format!(
+                    "INSERT INTO ontology_link (link_type, from_id, to_id, properties) \
+                     VALUES ('change_targets_resource', {chg_id_lit}, {rid_lit}, '{{}}'::jsonb) \
+                     ON CONFLICT (from_id, link_type, to_id) DO NOTHING"
+                );
+                let _ = chg_client.simple_query(&ins_chg).await;
+                let _ = chg_client.simple_query(&ins_lnk).await;
+            }
+            let _ = chg_client.terminate().await;
+        }
+    }
+
     Ok(SyncCycleReport {
         cycle_seq: next_seq,
         duration_ms,
@@ -851,6 +938,7 @@ pub(super) async fn persist_observed_rows(
         db_resource_groups_total,
         lanes,
         recent_cycles,
+        changed_resource_ids,
     })
 }
 

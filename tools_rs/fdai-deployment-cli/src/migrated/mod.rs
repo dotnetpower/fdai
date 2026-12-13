@@ -1,5 +1,3 @@
-pub mod root_tools;
-pub mod root_scripts;
 pub mod about;
 pub mod acr_publish;
 pub mod aks_catalog_review;
@@ -116,7 +114,6 @@ pub mod oci_archive;
 pub mod offline_kit;
 pub mod offline_prepare;
 pub mod operational_evidence_verifier_input;
-pub mod pkg_init;
 pub mod plan_input;
 pub mod private_output;
 pub mod profile;

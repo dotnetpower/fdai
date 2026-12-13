@@ -11,7 +11,6 @@ fdai-ports = { path = "../../ports/fdai-ports" }
 base64 = { workspace = true }
 ring = { workspace = true }
 rustls = { workspace = true }
-rustls-pki-types = { workspace = true }
 subtle = { workspace = true }
 tokio = { workspace = true }
 tokio-rustls = { workspace = true }

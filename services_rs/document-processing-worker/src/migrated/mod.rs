@@ -12,7 +12,6 @@ pub mod handover_interpretation;
 pub mod health;
 pub mod lifecycle_events;
 pub mod main_mod;
-pub mod pkg_init;
 pub mod processing;
 pub mod production;
 pub mod protection_reconciliation;

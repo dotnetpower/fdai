@@ -725,9 +725,9 @@ async fn handle_guardrail_status(State(state): State<LlmGuardrailGatewayState>) 
         .lock()
         .map(|g| g.clone())
         .unwrap_or_default();
-    (
+    fdai_http_runtime::json_no_store(
         StatusCode::OK,
-        Json(json!({
+        json!({
             "ok": true,
             "mode": tel.mode,
             "pull_sync_interval_secs": PULL_FALLBACK_INTERVAL_SECS,
@@ -751,7 +751,7 @@ async fn handle_guardrail_status(State(state): State<LlmGuardrailGatewayState>) 
                 "blocked_principals": ks.blocked_principals,
                 "blocked_profiles": ks.blocked_profiles
             }
-        })),
+        }),
     )
 }
 
@@ -767,20 +767,28 @@ async fn handle_set_guardrail_mode(
         LlmEnforcementMode::Enforce => 2_u8,
     };
     let relaxes = rank(target) < rank(current);
+    let auth_res = if relaxes {
+        crate::effect_observation_gateway::require_internal_control_owner(&headers).await
+    } else {
+        crate::effect_observation_gateway::require_internal_control_operator(&headers).await
+    };
+    if let Err(resp) = auth_res {
+        return resp;
+    }
     if let Err(reason) = verify_policy_mutation_sod(&headers, relaxes) {
-        return (
+        return fdai_http_runtime::json_no_store(
             StatusCode::FORBIDDEN,
-            Json(json!({ "ok": false, "error": reason })),
+            json!({ "ok": false, "error": reason }),
         );
     }
     global_llm_governor().set_enforcement_mode(target);
-    (
+    fdai_http_runtime::json_no_store(
         StatusCode::OK,
-        Json(json!({
+        json!({
             "ok": true,
             "previous_mode": current.as_str(),
             "mode": target.as_str()
-        })),
+        }),
     )
 }
 
@@ -789,34 +797,39 @@ async fn handle_kill_switch_isolate(
     headers: HeaderMap,
     Json(req): Json<IsolateKillSwitchRequest>,
 ) -> impl IntoResponse {
+    let auth_res = if req.freeze_global {
+        crate::effect_observation_gateway::require_internal_control_owner(&headers).await
+    } else {
+        crate::effect_observation_gateway::require_internal_control_operator(&headers).await
+    };
+    if let Err(resp) = auth_res {
+        return resp;
+    }
     let has_target = req.agent_id.as_deref().is_some_and(|s| !s.trim().is_empty())
         || req.principal_id.as_deref().is_some_and(|s| !s.trim().is_empty())
         || req.profile.as_deref().is_some_and(|s| !s.trim().is_empty())
         || req.freeze_t2
         || req.freeze_global;
     if !has_target {
-        return (
+        return fdai_http_runtime::json_no_store(
             StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": "kill_switch_scope_target_required" })),
+            json!({ "ok": false, "error": "kill_switch_scope_target_required" }),
         );
     }
-    // Level 3 global freeze requires Owner or dedicated watchdog identity to prevent agent DoS abuse.
+    // Level 3 global freeze requires verified human Owner (NEVER trust unauthenticated JSON body `triggered_by`).
     if req.freeze_global {
-        let is_watchdog = req.triggered_by.trim().to_ascii_lowercase().starts_with("watchdog");
-        if !is_watchdog {
-            if let Err(reason) = verify_policy_mutation_sod(&headers, true) {
-                return (
-                    StatusCode::FORBIDDEN,
-                    Json(json!({ "ok": false, "error": reason })),
-                );
-            }
+        if let Err(reason) = verify_policy_mutation_sod(&headers, true) {
+            return fdai_http_runtime::json_no_store(
+                StatusCode::FORBIDDEN,
+                json!({ "ok": false, "error": reason }),
+            );
         }
     }
     let updated = {
         let Ok(mut rec) = state.kill_switch_record.lock() else {
-            return (
+            return fdai_http_runtime::json_no_store(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "ok": false, "error": "kill_switch_lock_poisoned" })),
+                json!({ "ok": false, "error": "kill_switch_lock_poisoned" }),
             );
         };
         rec.version = rec.version.saturating_add(1);
@@ -859,15 +872,15 @@ async fn handle_kill_switch_isolate(
         rec.clone()
     };
     state.persist_kill_switch_best_effort(&updated).await;
-    (
+    fdai_http_runtime::json_no_store(
         StatusCode::OK,
-        Json(json!({
+        json!({
             "ok": true,
             "version": updated.version,
             "t2_frozen": updated.t2_frozen,
             "global_llm_frozen": updated.global_llm_frozen,
             "blocked_profiles": updated.blocked_profiles
-        })),
+        }),
     )
 }
 
@@ -876,17 +889,20 @@ async fn handle_kill_switch_release(
     headers: HeaderMap,
     Json(req): Json<ReleaseKillSwitchRequest>,
 ) -> impl IntoResponse {
+    if let Err(resp) = crate::effect_observation_gateway::require_internal_control_owner(&headers).await {
+        return resp;
+    }
     if let Err(reason) = verify_policy_mutation_sod(&headers, true) {
-        return (
+        return fdai_http_runtime::json_no_store(
             StatusCode::FORBIDDEN,
-            Json(json!({ "ok": false, "error": reason })),
+            json!({ "ok": false, "error": reason }),
         );
     }
     let updated = {
         let Ok(mut rec) = state.kill_switch_record.lock() else {
-            return (
+            return fdai_http_runtime::json_no_store(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "ok": false, "error": "kill_switch_lock_poisoned" })),
+                json!({ "ok": false, "error": "kill_switch_lock_poisoned" }),
             );
         };
         if let Err(err) = rec.release_with_owner_approval(
@@ -895,22 +911,22 @@ async fn handle_kill_switch_release(
             &req.principal_kind,
             &req.release_reason,
         ) {
-            return (
+            return fdai_http_runtime::json_no_store(
                 StatusCode::FORBIDDEN,
-                Json(json!({ "ok": false, "error": err })),
+                json!({ "ok": false, "error": err }),
             );
         }
         rec.sync_to_local_governor();
         rec.clone()
     };
     state.persist_kill_switch_best_effort(&updated).await;
-    (
+    fdai_http_runtime::json_no_store(
         StatusCode::OK,
-        Json(json!({
+        json!({
             "ok": true,
             "version": updated.version,
             "released_by_owner": updated.released_by_owner
-        })),
+        }),
     )
 }
 
@@ -1081,10 +1097,59 @@ mod tests {
         let state = LlmGuardrailGatewayState::default();
         let _router = build_llm_guardrail_routes(state.clone());
 
+        // 0. Unauthenticated callers MUST fail closed (even with spoofed JSON triggered_by="watchdog").
+        let unauth_spoof_watchdog = handle_kill_switch_isolate(
+            State(state.clone()),
+            HeaderMap::new(),
+            Json(IsolateKillSwitchRequest {
+                triggered_by: String::from("watchdog"),
+                reason: String::from("spoofed global freeze"),
+                freeze_global: true,
+                ..Default::default()
+            }),
+        )
+        .await
+        .into_response();
+        assert!(
+            matches!(
+                unauth_spoof_watchdog.status(),
+                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::SERVICE_UNAVAILABLE
+            ),
+            "unauthenticated watchdog spoof must fail closed, got {}",
+            unauth_spoof_watchdog.status()
+        );
+        let unauth_release = handle_kill_switch_release(
+            State(state.clone()),
+            HeaderMap::new(),
+            Json(ReleaseKillSwitchRequest {
+                owner_identity: String::from("owner@org"),
+                owner_role: String::from("owner"),
+                principal_kind: String::from("human"),
+                release_reason: String::from("unauthenticated unlock attempt"),
+            }),
+        )
+        .await
+        .into_response();
+        assert!(matches!(
+            unauth_release.status(),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::SERVICE_UNAVAILABLE
+        ));
+
+        // Authenticated tests using local operator control token.
+        std::env::set_var("FDAI_OPERATOR_CONTROL_TOKEN", "llm-guard-test-tok");
+        let authed_hdrs = || {
+            let mut h = HeaderMap::new();
+            h.insert(
+                "x-fdai-operator-token",
+                HeaderValue::from_static("llm-guard-test-tok"),
+            );
+            h
+        };
+
         // Empty isolation payload must fail with 400 Bad Request.
         let empty_resp = handle_kill_switch_isolate(
             State(state.clone()),
-            HeaderMap::new(),
+            authed_hdrs(),
             Json(IsolateKillSwitchRequest::default()),
         )
         .await
@@ -1092,13 +1157,13 @@ mod tests {
         assert_eq!(empty_resp.status(), StatusCode::BAD_REQUEST);
 
         // Agent cannot trigger Level 3 global LLM freeze (prevents self-DoS abuse).
-        let mut dos_hdrs = HeaderMap::new();
+        let mut dos_hdrs = authed_hdrs();
         dos_hdrs.insert("x-fdai-agent-id", HeaderValue::from_static("rogue-agent"));
         let global_denied = handle_kill_switch_isolate(
             State(state.clone()),
             dos_hdrs,
             Json(IsolateKillSwitchRequest {
-                triggered_by: String::from("rogue-agent"),
+                triggered_by: String::from("watchdog"),
                 reason: String::from("unauthorized global freeze"),
                 freeze_global: true,
                 ..Default::default()
@@ -1108,10 +1173,10 @@ mod tests {
         .into_response();
         assert_eq!(global_denied.status(), StatusCode::FORBIDDEN);
 
-        // Isolate only benchmark_lab profile -> reflected in local governor.
+        // Isolate only benchmark_lab profile -> reflected in local governor with no-store header.
         let iso_resp = handle_kill_switch_isolate(
             State(state.clone()),
-            HeaderMap::new(),
+            authed_hdrs(),
             Json(IsolateKillSwitchRequest {
                 triggered_by: String::from("watchdog-test"),
                 reason: String::from("benchmark spike"),
@@ -1122,13 +1187,17 @@ mod tests {
         .await
         .into_response();
         assert_eq!(iso_resp.status(), StatusCode::OK);
+        assert_eq!(
+            iso_resp.headers().get("cache-control").and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
         assert!(global_llm_governor()
             .kill_switch_snapshot()
             .blocked_profiles
             .contains("benchmark_lab"));
 
         // Agent header cannot release kill-switch (403 Forbidden).
-        let mut agent_hdrs = HeaderMap::new();
+        let mut agent_hdrs = authed_hdrs();
         agent_hdrs.insert("x-fdai-agent-id", HeaderValue::from_static("odin"));
         let denied = handle_kill_switch_release(
             State(state.clone()),
@@ -1144,10 +1213,10 @@ mod tests {
         .into_response();
         assert_eq!(denied.status(), StatusCode::FORBIDDEN);
 
-        // Human Owner releases kill-switch cleanly (200 OK).
+        // Authenticated human Owner releases kill-switch cleanly (200 OK).
         let released = handle_kill_switch_release(
             State(state),
-            HeaderMap::new(),
+            authed_hdrs(),
             Json(ReleaseKillSwitchRequest {
                 owner_identity: String::from("owner@org"),
                 owner_role: String::from("owner"),

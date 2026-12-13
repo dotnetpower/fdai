@@ -83,7 +83,6 @@ pub mod operational_evidence_roles;
 pub mod operational_history_archive;
 pub mod otel_exemplars_profiling_canary;
 pub mod otel_genai_observability;
-pub mod pkg_init;
 pub mod programmatic_pipeline;
 pub mod provider_relationship_schema;
 pub mod provider_schema;

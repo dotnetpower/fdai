@@ -20,7 +20,6 @@ pub mod models;
 pub mod notification_helpers;
 pub mod operator_request;
 pub mod orchestrator;
-pub mod pkg_init;
 pub mod process;
 pub mod rca;
 pub mod readiness_remediation;

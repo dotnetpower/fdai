@@ -408,31 +408,7 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
     let source_health: Vec<Value> = src
         .rows
         .iter()
-        .map(|r| {
-            let v = parse_json_cell(r, 1);
-            let age_seconds = cell_i64(r, 3).unwrap_or(0).max(0);
-            let freshness_state = if age_seconds >= 86_400 {
-                "expired"
-            } else if age_seconds >= 21_600 {
-                "stale"
-            } else {
-                "fresh"
-            };
-            json!({
-                "key": cell_str(r, 0),
-                "source_id": str_field(&v, &["source_id"]),
-                "domain": str_field(&v, &["domain"]),
-                "status": str_field(&v, &["status"]),
-                "coverage": str_field(&v, &["coverage"]),
-                "freshness": str_field(&v, &["freshness"]),
-                "freshness_state": freshness_state,
-                "age_seconds": age_seconds,
-                "owner_agent": str_field(&v, &["owner_agent"]),
-                "duration_ms": num_field(&v, &["duration_ms"]),
-                "reason_codes": v.get("reason_codes").cloned().unwrap_or_else(|| json!([])),
-                "updated_at": cell_str(r, 2)
-            })
-        })
+        .map(|r| super::source_freshness::build_source_health_entry(r))
         .collect();
 
     let hil_preview: Vec<Value> = hil_top
@@ -897,31 +873,7 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
         .map(|res| {
             res.rows
                 .iter()
-                .map(|r| {
-                    let v = parse_json_cell(r, 1);
-                    let age_seconds = cell_i64(r, 3).unwrap_or(0).max(0);
-                    let freshness_state = if age_seconds >= 86_400 {
-                        "expired"
-                    } else if age_seconds >= 21_600 {
-                        "stale"
-                    } else {
-                        "fresh"
-                    };
-                    json!({
-                        "key": cell_str(r, 0),
-                        "source_id": str_field(&v, &["source_id"]),
-                        "domain": str_field(&v, &["domain"]),
-                        "status": str_field(&v, &["status"]),
-                        "coverage": str_field(&v, &["coverage"]),
-                        "freshness": str_field(&v, &["freshness"]),
-                        "freshness_state": freshness_state,
-                        "age_seconds": age_seconds,
-                        "owner_agent": str_field(&v, &["owner_agent"]),
-                        "duration_ms": num_field(&v, &["duration_ms"]),
-                        "reason_codes": v.get("reason_codes").cloned().unwrap_or_else(|| json!([])),
-                        "updated_at": cell_str(r, 2)
-                    })
-                })
+                .map(|r| super::source_freshness::build_source_health_entry(r))
                 .collect()
         })
         .unwrap_or_default();

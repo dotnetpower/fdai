@@ -268,21 +268,11 @@ pub(super) fn gateway_state() -> &'static Arc<RwLock<GatewayState>> {
 
 #[must_use]
 pub fn sha256_hex(input: &str) -> String {
-    let d = digest(&SHA256, input.as_bytes());
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let bytes = d.as_ref();
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(char::from(HEX[(b >> 4) as usize]));
-        out.push(char::from(HEX[(b & 0x0f) as usize]));
-    }
-    out
+    fdai_contracts::digest::sha256_hex_raw(input.as_bytes())
 }
 
 pub(super) fn now_unix_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+    fdai_contracts::digest::now_unix_secs()
 }
 
 pub(super) fn now_rfc3339() -> String {

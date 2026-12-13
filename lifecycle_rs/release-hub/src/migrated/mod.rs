@@ -6,7 +6,6 @@ pub mod database;
 pub mod deployment_requests;
 pub mod entra_session;
 pub mod main_mod;
-pub mod pkg_init;
 pub mod registry_pipeline;
 pub mod renewal;
 pub mod role_tables;

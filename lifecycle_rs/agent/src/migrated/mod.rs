@@ -19,7 +19,6 @@ pub mod native_state;
 pub mod native_transition;
 pub mod native_transition_reconciliation;
 pub mod operator_workload;
-pub mod pkg_init;
 pub mod polling;
 pub mod reference_cli;
 pub mod reference_state;

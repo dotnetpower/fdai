@@ -42,6 +42,7 @@ default-members = [
     "crates/adapters/fdai-http-runtime",
     "services_rs/core-control-plane",
     "services_rs/operator-service",
+    "tools_rs/fdai-deployment-cli",
     "console_rs",
 ]
 exclude = [
@@ -70,7 +71,6 @@ hyper-rustls = { version = "0.27", default-features = false, features = ["ring",
 hyper-util = { version = "0.1", features = ["client", "client-legacy", "http1", "tokio"] }
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-rustls-pki-types = "1"
 serde = { version = "1", features = ["derive", "alloc"] }
 serde_json = { version = "1", features = ["raw_value"] }
 subtle = "2.6"

@@ -6,7 +6,6 @@ pub mod collect_cli;
 pub mod distill_cli;
 pub mod framework_review;
 pub mod orchestrator;
-pub mod pkg_init;
 pub mod promotion;
 pub mod regression_gate;
 pub mod review;

@@ -352,15 +352,7 @@ pub fn router() -> Router<AppState> {
 }
 
 pub(super) fn json_no_store(status: StatusCode, body: Value) -> Response {
-    (
-        status,
-        [
-            (header::CACHE_CONTROL, "no-store"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        ],
-        Json(body),
-    )
-        .into_response()
+    fdai_http_runtime::json_no_store(status, body)
 }
 
 pub(super) fn extract_auth(headers: &HeaderMap) -> Option<&str> {

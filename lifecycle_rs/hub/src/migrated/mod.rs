@@ -44,7 +44,6 @@ pub mod native_transition_reconciliation;
 pub mod operations;
 pub mod operator_surfaces;
 pub mod operator_surfaces_api;
-pub mod pkg_init;
 pub mod planning;
 pub mod release_connection;
 pub mod remote;

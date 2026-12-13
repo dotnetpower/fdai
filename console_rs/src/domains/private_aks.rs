@@ -8,8 +8,8 @@
 
 use axum::{
     extract::{DefaultBodyLimit, Path, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
-    response::{IntoResponse, Response},
+    http::{HeaderMap, StatusCode},
+    response::Response,
     routing::{get, post},
     Json, Router,
 };
@@ -26,40 +26,9 @@ use crate::{
 };
 
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
-const MAX_AUTH_HEADER_BYTES: usize = 4096;
 
 fn json_no_store(status: StatusCode, payload: Value) -> Response {
-    (
-        status,
-        [
-            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
-            (
-                header::X_CONTENT_TYPE_OPTIONS,
-                HeaderValue::from_static("nosniff"),
-            ),
-            (
-                header::REFERRER_POLICY,
-                HeaderValue::from_static("no-referrer"),
-            ),
-            (header::VARY, HeaderValue::from_static("Authorization")),
-        ],
-        Json(payload),
-    )
-        .into_response()
-}
-
-fn validated_actor(headers: &HeaderMap) -> Result<&'static str, &'static str> {
-    if let Some(val) = headers.get(header::AUTHORIZATION) {
-        let bytes = val.as_bytes();
-        if bytes.len() > MAX_AUTH_HEADER_BYTES {
-            return Err("authorization header exceeds maximum length");
-        }
-        if bytes.iter().any(|&b| b < 0x20 || b == 0x7f) {
-            return Err("authorization header contains forbidden control characters");
-        }
-        return Ok("authenticated-operator");
-    }
-    Ok("local-console-operator")
+    fdai_http_runtime::json_no_store(status, payload)
 }
 
 #[derive(Debug, Deserialize)]
@@ -78,12 +47,23 @@ async fn api_private_aks_configure(
     headers: HeaderMap,
     Json(req): Json<PrivateAksConfigureRequest>,
 ) -> Response {
-    let actor = match validated_actor(&headers) {
+    let policy = if req.immediate_owner_approve {
+        crate::mutation_auth::MutationAuthPolicy::owner_write()
+    } else {
+        crate::mutation_auth::MutationAuthPolicy::operator_write()
+    };
+    let actor = match crate::mutation_auth::verify_mutation_auth(
+        &headers,
+        state.db.is_configured(),
+        policy,
+    )
+    .await
+    {
         Ok(a) => a,
-        Err(msg) => {
+        Err((status, code)) => {
             return json_no_store(
-                StatusCode::BAD_REQUEST,
-                json!({ "error": msg, "execution_authority": false }),
+                status,
+                json!({ "error": code, "execution_authority": false }),
             );
         }
     };
@@ -92,13 +72,13 @@ async fn api_private_aks_configure(
         &state.workspace_root,
         &state.private_aks_jobs,
         &req,
-        actor,
+        &actor,
     )
     .await
     {
         Ok(body) => json_no_store(StatusCode::CREATED, body),
         Err(msg) => {
-            let status = if msg.contains("이미 실행 중입니다") {
+            let status = if msg.contains("already running") || msg.contains("이미 실행 중입니다") {
                 StatusCode::CONFLICT
             } else {
                 StatusCode::BAD_REQUEST
@@ -129,8 +109,26 @@ async fn api_private_aks_job_status(
 
 async fn api_private_aks_job_cancel(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(cluster_ref): Path<String>,
 ) -> Response {
+    if let Err((status, code)) = crate::mutation_auth::verify_mutation_auth(
+        &headers,
+        state.db.is_configured(),
+        crate::mutation_auth::MutationAuthPolicy::operator_write(),
+    )
+    .await
+    {
+        return json_no_store(
+            status,
+            json!({
+                "cluster_ref": cluster_ref,
+                "cancel_requested": false,
+                "error": code,
+                "execution_authority": false,
+            }),
+        );
+    }
     let cancelled = state.private_aks_jobs.cancel(&cluster_ref);
     json_no_store(
         StatusCode::OK,
@@ -549,6 +547,30 @@ mod tests {
             val.pointer("/jobs/0/cluster_ref").and_then(Value::as_str),
             Some("aks-active-monitor")
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn private_aks_job_cancel_rejects_forged_bearer_and_cross_origin_csrf() -> Result<(), String> {
+        let app = router().with_state(offline_state());
+
+        let req_forged = Request::builder()
+            .method("POST")
+            .uri("/api/v4/operations/private-aks/jobs/aks-test/cancel")
+            .header("authorization", "Bearer 12345678")
+            .body(Body::empty())
+            .map_err(|e| e.to_string())?;
+        let Ok(resp_forged) = app.clone().oneshot(req_forged).await;
+        assert_eq!(resp_forged.status(), StatusCode::UNAUTHORIZED);
+
+        let req_csrf = Request::builder()
+            .method("POST")
+            .uri("/api/v4/operations/private-aks/jobs/aks-test/cancel")
+            .header("origin", "https://evil.example")
+            .body(Body::empty())
+            .map_err(|e| e.to_string())?;
+        let Ok(resp_csrf) = app.oneshot(req_csrf).await;
+        assert_eq!(resp_csrf.status(), StatusCode::FORBIDDEN);
         Ok(())
     }
 }

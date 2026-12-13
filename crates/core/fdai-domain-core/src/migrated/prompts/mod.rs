@@ -2,7 +2,6 @@ pub mod assembly;
 pub mod budget;
 pub mod composer;
 pub mod optimization_governance;
-pub mod pkg_init;
 pub mod profile_evaluation;
 pub mod profile_loader;
 pub mod profiles;

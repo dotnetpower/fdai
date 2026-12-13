@@ -1048,37 +1048,13 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                     return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
                 }
             };
-            let mut edges = Vec::new();
-            if let Some(arr) = parsed.get("edges").and_then(serde_json::Value::as_array) {
-                if arr.len() > 512 {
-                    let err = serde_json::json!({"error":{"status":400,"message":"twin graph exceeds 512 edge limit"}});
+            let edges = match parse_dynamical_causal_edges(&parsed) {
+                Ok(e) => e,
+                Err(msg) => {
+                    let err = serde_json::json!({"error":{"status":400,"message":msg}});
                     return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
                 }
-                for e in arr {
-                    let from = e.get("from").and_then(serde_json::Value::as_str).unwrap_or("");
-                    let to = e.get("to").and_then(serde_json::Value::as_str).unwrap_or("");
-                    let weight = e.get("weight").and_then(serde_json::Value::as_f64).unwrap_or(1.0);
-                    let polarity = match e.get("polarity").and_then(serde_json::Value::as_str).unwrap_or("excitatory") {
-                        "inhibitory" => crate::causal_ontology::CausalPolarity::Inhibitory,
-                        "homeostatic" => crate::causal_ontology::CausalPolarity::Homeostatic,
-                        _ => crate::causal_ontology::CausalPolarity::Excitatory,
-                    };
-                    let inh: Vec<String> = e
-                        .get("unless")
-                        .and_then(serde_json::Value::as_array)
-                        .map(|a| a.iter().filter_map(serde_json::Value::as_str).take(16).map(String::from).collect())
-                        .unwrap_or_default();
-                    edges.push(crate::causal_ontology::DynamicalCausalEdge {
-                        from: from.to_string(),
-                        to: to.to_string(),
-                        weight,
-                        polarity,
-                        mechanism: crate::causal_ontology::CausalMechanismKind::Linear,
-                        lag_steps: e.get("lag_steps").and_then(serde_json::Value::as_u64).unwrap_or(1) as usize,
-                        unless_inhibitors: inh,
-                    });
-                }
-            }
+            };
             let mut init = BTreeMap::new();
             if let Some(obj) = parsed.get("initial_state").and_then(serde_json::Value::as_object) {
                 for (k, v) in obj.iter().take(256) {

@@ -66,7 +66,11 @@ pub(super) async fn api_governance_documents(
     .await
 }
 
-pub(super) fn check_doc_mutation_guards(headers: &HeaderMap, endpoint: &str) -> Result<String, Response> {
+pub(super) async fn check_doc_mutation_guards(
+    headers: &HeaderMap,
+    endpoint: &str,
+    db_configured: bool,
+) -> Result<String, Response> {
     if let Err(msg) = validate_same_origin_mutation(headers) {
         return Err(json_no_store_status(
             StatusCode::FORBIDDEN,
@@ -78,7 +82,7 @@ pub(super) fn check_doc_mutation_guards(headers: &HeaderMap, endpoint: &str) -> 
             }),
         ));
     }
-    match require_governance_mutation_auth(headers) {
+    match require_governance_mutation_auth(headers, db_configured).await {
         Ok(actor) => Ok(actor),
         Err((status, err_val)) => Err(json_no_store_status(
             status,
@@ -98,7 +102,7 @@ pub(super) async fn api_governance_documents_save(
     Json(body): Json<Value>,
 ) -> Response {
     let ep = "/api/v4/governance/documents";
-    let actor = match check_doc_mutation_guards(&headers, ep) {
+    let actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         Ok(a) => a,
         Err(resp) => return resp,
     };
@@ -161,7 +165,7 @@ pub(super) async fn api_governance_documents_analyze_upload(
     Json(body): Json<Value>,
 ) -> Response {
     let ep = "/api/v4/governance/documents/analyze-upload";
-    let _actor = match check_doc_mutation_guards(&headers, ep) {
+    let _actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         Ok(a) => a,
         Err(resp) => return resp,
     };
@@ -199,7 +203,7 @@ pub(super) async fn api_governance_documents_commit_upload(
     Json(body): Json<Value>,
 ) -> Response {
     let ep = "/api/v4/governance/documents/commit-upload";
-    let actor = match check_doc_mutation_guards(&headers, ep) {
+    let actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         Ok(a) => a,
         Err(resp) => return resp,
     };
@@ -269,7 +273,7 @@ pub(super) async fn api_governance_documents_toggle_active(
     Json(body): Json<Value>,
 ) -> Response {
     let ep = "/api/v4/governance/documents/{doc_id}/toggle-active";
-    let actor = match check_doc_mutation_guards(&headers, ep) {
+    let actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         Ok(a) => a,
         Err(resp) => return resp,
     };
@@ -312,7 +316,7 @@ pub(super) async fn api_governance_documents_revert(
     Json(body): Json<Value>,
 ) -> Response {
     let ep = "/api/v4/governance/documents/{doc_id}/revert";
-    let actor = match check_doc_mutation_guards(&headers, ep) {
+    let actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         Ok(a) => a,
         Err(resp) => return resp,
     };
@@ -353,7 +357,7 @@ pub(super) async fn api_governance_documents_delete(
     AxumPath(doc_id): AxumPath<String>,
 ) -> Response {
     let ep = "/api/v4/governance/documents/{doc_id}";
-    let actor = match check_doc_mutation_guards(&headers, ep) {
+    let actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         Ok(a) => a,
         Err(resp) => return resp,
     };
@@ -383,7 +387,7 @@ pub(super) async fn api_governance_documents_reconcile(
     headers: HeaderMap,
 ) -> Response {
     let ep = "/api/v4/governance/documents/reconcile";
-    if let Err(resp) = check_doc_mutation_guards(&headers, ep) {
+    if let Err(resp) = check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         return resp;
     }
     let val = gov_repo::reconcile_all_operational_documents_projections(&state.db).await;
@@ -407,7 +411,7 @@ pub(super) async fn api_governance_documents_distill(
     Json(_body): Json<Value>,
 ) -> Response {
     let ep = "/api/v4/governance/documents/{doc_id}/distill";
-    let actor = match check_doc_mutation_guards(&headers, ep) {
+    let actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         Ok(a) => a,
         Err(resp) => return resp,
     };
@@ -438,7 +442,7 @@ pub(super) async fn api_governance_documents_causal_infer(
     Json(body): Json<Value>,
 ) -> Response {
     let ep = "/api/v4/governance/documents/causal-infer";
-    let _actor = match check_doc_mutation_guards(&headers, ep) {
+    let _actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         Ok(a) => a,
         Err(resp) => return resp,
     };
@@ -666,7 +670,7 @@ pub(super) async fn api_governance_rule_request_verify(
     AxumPath(rule_id): AxumPath<String>,
 ) -> Response {
     let ep = "/api/v4/governance/rules/{rule_id}/request-verify";
-    let actor = match check_doc_mutation_guards(&headers, ep) {
+    let actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         Ok(a) => a,
         Err(resp) => return resp,
     };
@@ -813,6 +817,17 @@ pub(super) async fn api_governance_assessment_interviews_save(
                 "endpoint": "/api/v4/governance/assessments/interviews",
                 "persisted": false,
                 "error": governance_error_payload("cross_origin_forbidden", msg)
+            }),
+        );
+    }
+    if let Err((status, err_val)) = require_governance_mutation_auth(&headers, state.db.is_configured()).await {
+        return json_no_store_status(
+            status,
+            json!({
+                "domain": "governance",
+                "endpoint": "/api/v4/governance/assessments/interviews",
+                "persisted": false,
+                "error": err_val
             }),
         );
     }
@@ -976,6 +991,16 @@ pub(super) async fn api_governance_security_cves_sync(
                 "domain": "governance",
                 "endpoint": "/api/v4/governance/security/cves/sync",
                 "error": governance_error_payload("cross_origin_forbidden", msg)
+            }),
+        );
+    }
+    if let Err((status, err_val)) = require_governance_mutation_auth(&headers, state.db.is_configured()).await {
+        return json_no_store_status(
+            status,
+            json!({
+                "domain": "governance",
+                "endpoint": "/api/v4/governance/security/cves/sync",
+                "error": err_val
             }),
         );
     }

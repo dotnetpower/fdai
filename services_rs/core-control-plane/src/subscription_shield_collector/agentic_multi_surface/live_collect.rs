@@ -13,9 +13,23 @@ use super::ddos_detector::{
     DDOS_PROTECTION_LOG_ANALYTICS_KQL, L7_HTTP_FLOOD_AGGREGATE_KQL,
 };
 use super::entra_and_xdr::{
-    extract_dataplane_pii_harvest_signals, parse_defender_xdr_and_edr_alerts,
-    parse_entra_and_graph_agentic_logs,
+    extract_dataplane_pii_harvest_signals, parse_ai_llm_and_mcp_logs,
+    parse_defender_xdr_and_edr_alerts, parse_entra_and_graph_agentic_logs,
+    parse_k8s_and_supply_chain_logs,
 };
+
+pub const K8S_AUDIT_AND_SUPPLY_CHAIN_KQL: &str = concat!(
+    "union isfuzzy=true AKSAudit, AKSAuditAdmin, ContainerLogV2 ",
+    "| where TimeGenerated > ago(30m) ",
+    "| take 200"
+);
+
+pub const AI_LLM_AND_MCP_TELEMETRY_KQL: &str = concat!(
+    "union isfuzzy=true AzureDiagnostics, AppTraces ",
+    "| where TimeGenerated > ago(30m) ",
+    "| where ResourceProvider =~ 'MICROSOFT.COGNITIVESERVICES' or Message has_any ('prompt_injection','mcp_tool','rag_vector','jailbreak','a2a_agent') ",
+    "| take 200"
+);
 use super::l7_and_deception::parse_l7_web_and_waf_logs;
 use super::time_and_decode::{
     is_safe_graph_next_link, is_valid_log_analytics_workspace_id, validate_graph_base_url,
@@ -257,7 +271,7 @@ pub async fn collect_multi_surface_telemetry_live_for_workspaces(
                 .await
             {
                 Ok(la_token) => {
-                    let kql_jobs: [(&str, fn(&Value, i64) -> Vec<SecurityActivitySignal>, u8); 7] = [
+                    let kql_jobs: [(&str, fn(&Value, i64) -> Vec<SecurityActivitySignal>, u8); 9] = [
                         (L7_WAF_AND_APP_HTTP_DETECTION_KQL, parse_l7_web_and_waf_logs, 0),
                         (ENTRA_AND_GRAPH_LOG_ANALYTICS_KQL, parse_entra_and_graph_agentic_logs, 1),
                         (ENTRA_SIGNIN_AGGREGATE_DETECTION_KQL, parse_entra_and_graph_agentic_logs, 1),
@@ -265,6 +279,8 @@ pub async fn collect_multi_surface_telemetry_live_for_workspaces(
                         (DATAPLANE_PII_HARVEST_KQL, extract_dataplane_pii_harvest_signals, 3),
                         (DDOS_PROTECTION_LOG_ANALYTICS_KQL, parse_azure_ddos_protection_logs, 4),
                         (L7_HTTP_FLOOD_AGGREGATE_KQL, parse_l7_http_flood_aggregates, 4),
+                        (K8S_AUDIT_AND_SUPPLY_CHAIN_KQL, parse_k8s_and_supply_chain_logs, 2),
+                        (AI_LLM_AND_MCP_TELEMETRY_KQL, parse_ai_llm_and_mcp_logs, 0),
                     ];
                     for ws_id in &resolved_workspaces {
                         let query_url = format!("{la_base}/v1/workspaces/{ws_id}/query");

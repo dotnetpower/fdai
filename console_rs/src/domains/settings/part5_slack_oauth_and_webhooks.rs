@@ -689,6 +689,12 @@ pub(super) async fn api_settings_slack_oauth_config_patch(
     headers: HeaderMap,
     Json(req): Json<SlackOauthConfigPatchRequest>,
 ) -> Response {
+    let verified_actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        Ok(actor) => actor,
+        Err((status, code)) => {
+            return settings_auth_error_response("settings-integrations", status, code);
+        }
+    };
     if req.client_id.is_none() && req.redirect_uri.is_none() && req.app_display_name.is_none() {
         return settings_json_response(
             StatusCode::BAD_REQUEST,
@@ -777,7 +783,7 @@ pub(super) async fn api_settings_slack_oauth_config_patch(
             .execute_audited_kv_mutation(
                 SLACK_OAUTH_KV_KEY,
                 &normalized.to_string(),
-                "console-v4-operator",
+                &verified_actor,
                 "settings.integrations.slack_oauth.patch",
                 &idem,
             )
@@ -838,6 +844,16 @@ pub(super) async fn api_settings_slack_oauth_start(
     headers: HeaderMap,
     payload: Option<Json<SlackOauthStartRequest>>,
 ) -> Response {
+    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        return settings_json_response(
+            status,
+            json!({
+                "error": code,
+                "message": "Starting Slack OAuth requires verified operator credentials",
+                "execution_authority": false
+            }),
+        );
+    }
     let saved_kv = if state.db.is_configured() {
         repos::settings::fetch_kv_exact(&state.db, SLACK_OAUTH_KV_KEY)
             .await
@@ -1085,6 +1101,12 @@ pub(super) async fn api_settings_integrations_webhook_register(
     headers: HeaderMap,
     Json(req): Json<WebhookRegisterRequest>,
 ) -> Response {
+    let _verified_actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        Ok(actor) => actor,
+        Err((status, code)) => {
+            return settings_auth_error_response("settings-integrations", status, code);
+        }
+    };
     let raw_url = req.webhook_url.trim();
     if !is_safe_webhook_url(raw_url) {
         return settings_json_response(
@@ -1243,6 +1265,12 @@ pub(super) async fn api_settings_integrations_webhook_delete(
     headers: HeaderMap,
     Json(req): Json<WebhookDeleteRequest>,
 ) -> Response {
+    let verified_actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        Ok(actor) => actor,
+        Err((status, code)) => {
+            return settings_auth_error_response("settings-integrations", status, code);
+        }
+    };
     let target_id = req.id.trim();
     if target_id.is_empty() || target_id.len() > MAX_ID_LEN || has_control_chars(target_id) {
         return settings_json_response(
@@ -1297,7 +1325,7 @@ pub(super) async fn api_settings_integrations_webhook_delete(
         .execute_audited_kv_mutation(
             WEBHOOKS_KV_KEY,
             &payload.to_string(),
-            "console-v4-operator",
+            &verified_actor,
             "settings.integrations.webhooks.delete",
             &idem,
         )
@@ -1643,6 +1671,12 @@ pub(super) async fn api_settings_a1_channel_patch(
     headers: HeaderMap,
     Json(req): Json<A1ChannelPatchRequest>,
 ) -> Response {
+    let verified_actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        Ok(actor) => actor,
+        Err((status, code)) => {
+            return settings_auth_error_response("settings-integrations", status, code);
+        }
+    };
     if req.provider.is_none()
         && req.slack_inbound_mode.is_none()
         && req.slack_approval_channel_id.is_none()
@@ -1781,7 +1815,7 @@ pub(super) async fn api_settings_a1_channel_patch(
             .execute_audited_kv_mutation(
                 A1_BIDIRECTIONAL_KV_KEY,
                 &normalized.to_string(),
-                "console-v4-operator",
+                &verified_actor,
                 "settings.integrations.a1_channel.patch",
                 &idem,
             )

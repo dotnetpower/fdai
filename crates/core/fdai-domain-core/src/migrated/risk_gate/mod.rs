@@ -12,7 +12,6 @@ pub mod live_probe;
 pub mod ontology_preconditions;
 pub mod operator_policy;
 pub mod override_writer;
-pub mod pkg_init;
 pub mod precedence;
 pub mod preconditions;
 pub mod risk_table;

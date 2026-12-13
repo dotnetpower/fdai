@@ -92,10 +92,16 @@ pub(super) async fn handle_taint_check(
         &req.input_text,
         &req.candidate_output,
     );
-    let two_hop_exfil = v.tainted
+    let canonical_hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+        fdai_domain_core::subscription_security_shield::ThreatSurface::AiLlmMcp,
+        &format!("{} {}", req.input_text, req.candidate_output),
+    );
+    let canonical_rule_ids: Vec<&'static str> = canonical_hits.iter().map(|m| m.rule.id).collect();
+    let two_hop_exfil = (v.tainted || !canonical_rule_ids.is_empty())
         && (!v.exfil_urls_blocked.is_empty()
             || !v.dlp_pii_leaks_blocked.is_empty()
-            || !v.injection_markers_found.is_empty());
+            || !v.injection_markers_found.is_empty()
+            || !canonical_rule_ids.is_empty());
     let inv15_alerts_delivered = if two_hop_exfil {
         req.subscription_id
             .as_deref()
@@ -117,11 +123,12 @@ pub(super) async fn handle_taint_check(
     json_no_store(
         StatusCode::OK,
         json!({
-            "tainted": v.tainted,
+            "tainted": v.tainted || !canonical_rule_ids.is_empty(),
             "crescendo_escalation_detected": false,
-            "write_tools_allowed": v.write_tools_allowed,
+            "write_tools_allowed": v.write_tools_allowed && canonical_rule_ids.is_empty(),
             "exfil_urls_blocked": v.exfil_urls_blocked,
             "injection_markers_found": v.injection_markers_found,
+            "canonical_threat_rules": canonical_rule_ids,
             "dlp_pii_leaks_blocked": v.dlp_pii_leaks_blocked,
             "inv15_alerts_delivered": inv15_alerts_delivered,
             "reason_ko": v.reason_ko,
@@ -183,11 +190,19 @@ impl SubscriptionShieldGatewayState {
         };
         let rule_lookup = Some(policy);
 
-        let now_ms = req.now_ms.unwrap_or_else(|| {
+        // Security: in production ALWAYS use server wall-clock so callers cannot forge `now_ms`
+        // to bypass 90-day exemption TTL ceilings; deterministic override is strictly test-only.
+        let now_ms = if cfg!(test) {
+            req.now_ms.unwrap_or_else(|| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+            })
+        } else {
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-        });
+        };
         if ex.expires_at_ms <= now_ms {
             return Err((StatusCode::BAD_REQUEST, "exemption expires_at_ms must be in the future"));
         }
@@ -306,14 +321,17 @@ pub(super) async fn handle_revoke_exemption(
         return json_no_store(status, json!({ "error": msg }));
     }
     match state.revoke_governance_exemption(&exemption_id) {
-        Ok(removed) if removed > 0 => json_no_store(
-            StatusCode::OK,
-            json!({
-                "status": "revoked",
-                "exemption_id": exemption_id.trim(),
-                "removed_count": removed
-            }),
-        ),
+        Ok(removed) if removed > 0 => {
+            state.persist_checkpoint_if_configured();
+            json_no_store(
+                StatusCode::OK,
+                json!({
+                    "status": "revoked",
+                    "exemption_id": exemption_id.trim(),
+                    "removed_count": removed
+                }),
+            )
+        }
         Ok(_) => json_no_store(
             StatusCode::NOT_FOUND,
             json!({ "error": "exemption_not_found" }),
@@ -331,14 +349,17 @@ pub(super) async fn handle_sync_exemptions(
         return json_no_store(status, json!({ "error": msg }));
     }
     match state.sync_governance_exemptions(req) {
-        Ok(payload) => json_no_store(StatusCode::OK, payload),
+        Ok(payload) => {
+            state.persist_checkpoint_if_configured();
+            json_no_store(StatusCode::OK, payload)
+        }
         Err((status, code)) => json_no_store(
             status,
             json!({
                 "error": {
                     "code": code,
                     "message": if code == "locked_constitutional_floor" {
-                        "헌법적 절대 잠금 규칙(locked_mandatory=true)은 기한부 예외 대상에서 영구 제외됩니다."
+                        "Constitutional locked rules (locked_mandatory=true) are permanently excluded from time-bounded exemptions."
                     } else {
                         code
                     }
@@ -512,9 +533,7 @@ pub(super) async fn handle_promote_rule_candidate(
 }
 
 pub(super) fn now_unix_ms_clamped() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    fdai_contracts::digest::now_unix_ms()
 }
 
 /// Fail-closed input validation for `POST /hot-causal/predict` (`AZHC-RT-09` + `AZHC-RT-23`).

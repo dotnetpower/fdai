@@ -629,21 +629,7 @@ pub(super) fn is_valid_subscription_id(sub_id: &str) -> bool {
 }
 
 pub(super) fn json_no_store(status: StatusCode, body: Value) -> Response {
-    (
-        status,
-        [
-            (header::CACHE_CONTROL, "no-store"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::X_FRAME_OPTIONS, "DENY"),
-            (header::REFERRER_POLICY, "no-referrer"),
-            (
-                header::CONTENT_SECURITY_POLICY,
-                "default-src 'none'; frame-ancestors 'none'",
-            ),
-        ],
-        Json(body),
-    )
-        .into_response()
+    fdai_http_runtime::json_no_store(status, body)
 }
 
 pub(super) fn classify_node_kind(resource_type: &str, name: &str) -> SecurityNodeKind {
@@ -1233,6 +1219,7 @@ pub(super) fn evaluate_and_record(
     let hil_escalated_count = receipts.iter().filter(|r| r.hil_escalated).count();
     let delivered_count = receipts.iter().filter(|r| !r.hil_escalated).count();
 
+    let mut resolved_signals = Vec::new();
     if let Ok(mut guard) = state.ledger.write() {
         if guard.assessments.len() >= MAX_TRACKED_SUBSCRIPTIONS
             && !guard.assessments.contains_key(&snapshot.subscription_id)
@@ -1280,6 +1267,16 @@ pub(super) fn evaluate_and_record(
             .active_incident_states
             .entry(snapshot.subscription_id.clone())
             .or_default();
+        if !snapshot.nodes.is_empty()
+            || !snapshot.edges.is_empty()
+            || !snapshot.activity_signals.is_empty()
+        {
+            resolved_signals = super::invariant_alert_bridge::reconcile_resolved_incidents(
+                inc_map,
+                &assessment.notifications,
+                &snapshot.subscription_id,
+            );
+        }
         super::invariant_alert_bridge::record_active_incident_states(
             inc_map,
             &assessment.notifications,
@@ -1342,6 +1339,40 @@ pub(super) fn evaluate_and_record(
     } else {
         None
     };
+
+    let realtime_signals: Vec<crate::realtime_admin_alert_bridge::AdminAlertSignal> = assessment
+        .notifications
+        .iter()
+        .filter(|n| n.should_deliver_now)
+        .map(|n| {
+            let sev = match n.severity {
+                AttackPathSeverity::Critical => "critical",
+                AttackPathSeverity::High => "high",
+                AttackPathSeverity::Medium => "medium",
+                AttackPathSeverity::Low => "low",
+            };
+            crate::realtime_admin_alert_bridge::AdminAlertSignal {
+                dedup_key: format!("{}:{}", snapshot.subscription_id, n.dedup_key),
+                source: String::from("subscription_shield"),
+                severity: String::from(sev),
+                scope: snapshot.subscription_id.clone(),
+                title: n.title_en.clone(),
+                body: n.body_en.clone(),
+                recommended_action: if n.proposed_action_types.is_empty() {
+                    String::from("inspect_and_contain")
+                } else {
+                    n.proposed_action_types.join(", ")
+                },
+                requires_hil_approval: n.requires_hil_approval,
+            }
+        })
+        .collect();
+    if !resolved_signals.is_empty() {
+        let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&resolved_signals);
+    }
+    if !realtime_signals.is_empty() {
+        let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&realtime_signals);
+    }
 
     Ok(ShieldEvaluationResponse {
         assessment,

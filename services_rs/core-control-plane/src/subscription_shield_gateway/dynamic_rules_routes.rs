@@ -117,30 +117,96 @@ pub async fn sync_threat_intel_to_operator_if_configured(
     }
 }
 
-/// Fail-closed SSRF guard for Core -> Operator projection push base URLs.
+/// Fail-closed SSRF guard for Core -> Operator projection push base URLs, delegating to
+/// the single SSOT outbound validator (IPv4/IPv6/NAT64/6to4/link-local/metadata/port-0).
 #[must_use]
 pub fn is_safe_operator_sync_base_url(base_url: &str) -> bool {
-    let trimmed = base_url.trim().trim_end_matches('/');
-    if trimmed.is_empty() || trimmed.bytes().any(|b| b.is_ascii_control() || b == b' ') {
-        return false;
+    crate::realtime_admin_alert_bridge::is_allowed_outbound_endpoint(base_url)
+}
+
+/// Spawns a non-blocking one-shot startup reconciliation pushing restored checkpoint
+/// threat-intel rules and subscription snapshots to `operator-service` when configured.
+pub fn spawn_initial_operator_projection_sync(state: SubscriptionShieldGatewayState) {
+    if state.operator_sync_base_url.is_none() || state.operator_control_token.is_none() {
+        return;
     }
-    let low = trimmed.to_ascii_lowercase();
-    if low.contains('@')
-        || low.contains("169.254.")
-        || low.contains("2852039166")
-        || low.contains("0xa9fea9fe")
-        || low.contains("metadata.google.internal")
-        || low.contains("a9fe:a9fe")
+    if tokio::runtime::Handle::try_current().is_err() {
+        return;
+    }
+    tokio::spawn(async move {
+        let _ = sync_threat_intel_to_operator_if_configured(&state).await;
+        let restored_snapshots: Vec<fdai_contracts::subscription_security::SubscriptionSecuritySnapshot> =
+            state
+                .ledger
+                .read()
+                .map(|g| g.snapshots.values().take(64).cloned().collect())
+                .unwrap_or_default();
+        for snap in restored_snapshots {
+            // Pure read-only re-evaluation avoids mutating novelty/incident state or firing
+            // duplicate restart alert storms while restoring Operator projections on boot.
+            let assessment =
+                fdai_domain_core::subscription_security_shield::evaluate_subscription_defense(&snap);
+            let synced = sync_assessment_to_operator_if_configured(&state, &assessment).await;
+            if !synced {
+                break;
+            }
+        }
+    });
+}
+
+/// Best-effort bounded (3s timeout) Core -> Operator main assessment projection push invoked ONLY
+/// after releasing all write locks on `state.ledger`. Feeds Operator `/overview`, `/choke-points`,
+/// `/inbox-alerts`, and `/rule-outcomes` so Console Governance & Shield panels always reflect live
+/// detections. Never blocks or fails Core evaluation responses if Operator is offline.
+pub async fn sync_assessment_to_operator_if_configured(
+    state: &SubscriptionShieldGatewayState,
+    assessment: &fdai_contracts::subscription_security::SubscriptionDefenseAssessment,
+) -> bool {
+    let Some(base_url) = state.operator_sync_base_url.as_deref() else {
+        return false;
+    };
+    if !is_safe_operator_sync_base_url(base_url)
+        || !super::models_and_ledger::is_valid_subscription_id(&assessment.subscription_id)
     {
         return false;
     }
-    if let Some(rest) = low.strip_prefix("https://") {
-        let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-        return !host.is_empty();
+    let Some(token) = state.operator_control_token.as_deref() else {
+        return false;
+    };
+    let Ok(payload) = fdai_http_runtime::serde_json::to_string(assessment) else {
+        return false;
+    };
+    let url = format!(
+        "{}/api/v1/operator/security/subscription-shield/sync",
+        base_url.trim_end_matches('/')
+    );
+    let https = fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder::new()
+        .with_webpki_roots()
+        .https_or_http()
+        .enable_http1()
+        .build();
+    let client: fdai_http_runtime::hyper_util::client::legacy::Client<
+        _,
+        fdai_http_runtime::http_body_util::Full<fdai_http_runtime::hyper::body::Bytes>,
+    > = fdai_http_runtime::hyper_util::client::legacy::Client::builder(
+        fdai_http_runtime::hyper_util::rt::TokioExecutor::new(),
+    )
+    .build(https);
+    let Ok(req) = fdai_http_runtime::hyper::Request::builder()
+        .method(fdai_http_runtime::hyper::Method::POST)
+        .uri(&url)
+        .header(super::HEADER_OPERATOR_TOKEN, token)
+        .header("content-type", "application/json")
+        .body(fdai_http_runtime::http_body_util::Full::new(
+            fdai_http_runtime::hyper::body::Bytes::from(payload),
+        ))
+    else {
+        return false;
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(3), client.request(req)).await {
+        Ok(Ok(resp)) => resp.status().is_success(),
+        _ => false,
     }
-    low.starts_with("http://127.0.0.1:")
-        || low.starts_with("http://[::1]:")
-        || low.starts_with("http://localhost:")
 }
 
 /// Best-effort bounded (3s timeout) Core -> Operator multi-surface coverage push invoked ONLY
@@ -405,6 +471,25 @@ pub(super) async fn handle_upsert_hot_cves(
         guard.dynamic_rules.hot_cve_expiries_ms.len()
     };
     state.persist_checkpoint_if_configured();
+    if !pairs.is_empty() {
+        let cve_alerts: Vec<crate::realtime_admin_alert_bridge::AdminAlertSignal> = pairs
+            .iter()
+            .take(16)
+            .map(|(cve_id, exp_ms)| crate::realtime_admin_alert_bridge::AdminAlertSignal {
+                dedup_key: format!("hot-cve:{cve_id}"),
+                source: String::from("threat_intel_hot_cve_api"),
+                severity: String::from("critical"),
+                scope: String::from("global-threat-intel"),
+                title: format!("Fast-Path Hot-CVE registered via API: {cve_id}"),
+                body: format!(
+                    "Zero-LLM Fast-Path Hot-CVE {cve_id} registered via Threat-Intel API (expires_at_ms={exp_ms}). Immediate exposure verification recommended."
+                ),
+                recommended_action: String::from("verify_cve_exposure_and_patch"),
+                requires_hil_approval: true,
+            })
+            .collect();
+        let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&cve_alerts);
+    }
     let _ = sync_threat_intel_to_operator_if_configured(&state).await;
     json_no_store(
         StatusCode::OK,

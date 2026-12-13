@@ -1,7 +1,7 @@
 {
   "schema": "fdai-sql-migrations-order/v1",
-  "total_files": 263,
-  "tables_verified": 263,
+  "total_files": 266,
+  "tables_verified": 266,
   "files": [
     "0001_baseline.sql",
     "alembic/0001_20260705_0001_base.sql",
@@ -252,6 +252,7 @@
     "0004_temporal_ontology_hot_cold.sql",
     "0005_agent_deliberations.sql",
     "0006_enterprise_code_security.sql",
+    "0007_hot_calibration_and_runtime_observation.sql",
     "services/0131_branches__operator-service__versions__20260819_operator_incident_projection_read.sql",
     "services/0141_branches__operator-service__versions__20260828_operator_cost_governance.sql",
     "services/0145_branches__operator-service__versions__20260831_operator_cost_governance_settings_read.sql",

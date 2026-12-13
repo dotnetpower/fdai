@@ -1,6 +1,6 @@
+pub mod local_ocr;
 pub mod migrated;
-pub mod sse_guard;
-pub mod strangler_oracle;
+pub use fdai_contracts::sse_guard;
 pub use fdai_domain_core::GateVerdict;
 pub use fdai_ports::TransactionalOutboxPort;
 
@@ -28,22 +28,7 @@ pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
     use fdai_http_runtime::base64::Engine as _;
     use fdai_http_runtime::serde_json::{json, Value};
 
-    fdai_http_runtime::axum::Router::new()
-        .route(
-            "/migrated/routes",
-            get(|| async {
-                let r = build_service_http_router();
-                let routes: Vec<Value> = r
-                    .routes
-                    .iter()
-                    .map(|(p, ms)| json!({"path": p, "methods": ms}))
-                    .collect();
-                Json(json!({
-                    "bindings": r.total_method_bindings(),
-                    "routes": routes
-                }))
-            }),
-        )
+    fdai_http_runtime::build_migrated_routes_router(build_service_http_router)
         .route(
             "/ocr/readiness",
             get(|| async {
@@ -181,7 +166,7 @@ mod tests {
 
     #[tokio::test]
     async fn local_rust_ocr_adapter_probes_and_extracts() {
-        let adapter = migrated::adapters::local_ocr::LocalRustOcr::default();
+        let adapter = local_ocr::LocalRustOcr::default();
         let configured = adapter.readiness();
         assert!(configured.contains("local_rust"));
         let live = adapter.probe_readiness().await;

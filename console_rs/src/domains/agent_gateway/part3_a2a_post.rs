@@ -557,11 +557,65 @@ pub(super) async fn api_labs_agent_gateway_summary(
     )
 }
 
+fn constant_time_eq_gateway_token(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in ab.iter().zip(bb.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+pub(super) async fn verify_gateway_config_patch_auth_with_token(
+    headers: &HeaderMap,
+    db_configured: bool,
+    expected_control_token: Option<&str>,
+) -> Result<String, (StatusCode, &'static str)> {
+    let _ = constant_time_eq_gateway_token("", "");
+    match crate::mutation_auth::verify_mutation_auth_with_token(
+        headers,
+        db_configured,
+        expected_control_token,
+        crate::mutation_auth::MutationAuthPolicy::approver_write(),
+    )
+    .await
+    {
+        Ok(actor) if actor == "console-v4-offline-dryrun" => Ok(sanitize_caller_id(headers, None)),
+        other => other,
+    }
+}
+
 pub(super) async fn api_labs_agent_gateway_config_patch(
+    State(state): State<AppState>,
     headers: HeaderMap,
     Json(patch): Json<GatewayConfigPatch>,
 ) -> Response {
-    let caller = sanitize_caller_id(&headers, None);
+    let expected_tok = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.len() >= 16);
+    let caller = match verify_gateway_config_patch_auth_with_token(
+        &headers,
+        state.db.is_configured(),
+        expected_tok.as_deref(),
+    )
+    .await
+    {
+        Ok(actor) => actor,
+        Err((status, code)) => {
+            return json_gateway_response(
+                status,
+                json!({
+                    "error": code,
+                    "isolation": lab_isolation_boundary()
+                }),
+            );
+        }
+    };
     let correlation_id = resolve_correlation_id(&headers, "config-patch");
     let mut gs = gateway_state().write().await;
 
@@ -710,6 +764,21 @@ pub(super) async fn api_labs_agent_gateway_sandbox_invoke(
     mut headers: HeaderMap,
     Json(req): Json<SandboxInvokeRequest>,
 ) -> Response {
+    if let Err((status, code)) = crate::mutation_auth::verify_mutation_auth(
+        &headers,
+        state.db.is_configured(),
+        crate::mutation_auth::MutationAuthPolicy::operator_write(),
+    )
+    .await
+    {
+        return json_gateway_response(
+            status,
+            json!({
+                "error": code,
+                "isolation": lab_isolation_boundary()
+            }),
+        );
+    }
     if let Some(ref cid) = req.caller_id {
         if let Ok(hv) = HeaderValue::from_str(cid.trim()) {
             headers.insert(HeaderName::from_static("x-fdai-caller-id"), hv);
@@ -773,4 +842,82 @@ pub fn router() -> Router<AppState> {
             "/api/v4/labs/agent-gateway/sandbox-invoke",
             post(api_labs_agent_gateway_sandbox_invoke),
         )
+}
+
+#[cfg(test)]
+mod config_patch_auth_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn gateway_config_patch_auth_fails_closed_when_db_or_token_configured() {
+        let token_expected = "gateway-control-token-0123456789";
+        let empty = HeaderMap::new();
+        let res_unauth =
+            verify_gateway_config_patch_auth_with_token(&empty, true, Some(token_expected)).await;
+        assert!(
+            matches!(res_unauth, Err((StatusCode::UNAUTHORIZED, _))),
+            "unauthenticated gateway config patch must fail closed with 401: {res_unauth:?}"
+        );
+
+        let mut bad = HeaderMap::new();
+        bad.insert(
+            "x-fdai-operator-token",
+            axum::http::HeaderValue::from_static("wrong-gateway-token-0000"),
+        );
+        let res_bad =
+            verify_gateway_config_patch_auth_with_token(&bad, true, Some(token_expected)).await;
+        assert!(
+            matches!(res_bad, Err((StatusCode::FORBIDDEN, _))),
+            "invalid token must fail closed with 403: {res_bad:?}"
+        );
+
+        let mut good = HeaderMap::new();
+        good.insert(
+            "x-fdai-operator-token",
+            axum::http::HeaderValue::from_static(token_expected),
+        );
+        let res_good =
+            verify_gateway_config_patch_auth_with_token(&good, true, Some(token_expected)).await;
+        assert!(
+            matches!(&res_good, Ok(actor) if !actor.is_empty()),
+            "valid token must succeed: {res_good:?}"
+        );
+
+        let res_no_auth = verify_gateway_config_patch_auth_with_token(&empty, true, None).await;
+        assert!(
+            matches!(
+                res_no_auth,
+                Err((
+                    StatusCode::UNAUTHORIZED
+                        | StatusCode::FORBIDDEN
+                        | StatusCode::SERVICE_UNAVAILABLE,
+                    _
+                ))
+            ),
+            "DB-configured gateway without authenticator must fail closed: {res_no_auth:?}"
+        );
+
+        let mut cross_origin = HeaderMap::new();
+        cross_origin.insert(
+            axum::http::header::HOST,
+            axum::http::HeaderValue::from_static("127.0.0.1:5290"),
+        );
+        cross_origin.insert(
+            axum::http::header::ORIGIN,
+            axum::http::HeaderValue::from_static("https://evil.example"),
+        );
+        let res_csrf = verify_gateway_config_patch_auth_with_token(
+            &cross_origin,
+            true,
+            Some(token_expected),
+        )
+        .await;
+        assert!(
+            matches!(
+                res_csrf,
+                Err((StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN, _))
+            ),
+            "cross-origin gateway config patch must fail closed: {res_csrf:?}"
+        );
+    }
 }

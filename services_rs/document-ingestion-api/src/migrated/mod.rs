@@ -16,7 +16,6 @@ pub mod download_authorization;
 pub mod http;
 pub mod ingestion;
 pub mod main_mod;
-pub mod pkg_init;
 pub mod preview;
 pub mod production;
 pub mod providers;

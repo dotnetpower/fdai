@@ -974,23 +974,44 @@ pub(super) fn validate_same_origin_write_request(headers: &HeaderMap) -> Result<
         if origin.is_empty() || origin == "null" {
             return Err("csrf_invalid_origin");
         }
-        let origin_host = origin
+        let after_scheme = origin
             .strip_prefix("https://")
             .or_else(|| origin.strip_prefix("http://"))
-            .map(|rest| rest.split('/').next().unwrap_or(""))
             .unwrap_or("");
-        if origin_host.is_empty() {
+        if after_scheme.is_empty() || after_scheme.contains(['/', '?', '#']) {
+            return Err("csrf_invalid_origin");
+        }
+        let origin_host = after_scheme;
+        if let Some(host_raw) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
+            let host = host_raw.trim().to_ascii_lowercase();
+            let same_host = origin_host == host;
+            let both_loopback = crate::mutation_auth::is_loopback_host_str(origin_host)
+                && crate::mutation_auth::is_loopback_host_str(&host);
+            if !same_host && !both_loopback {
+                return Err("csrf_origin_mismatch");
+            }
+        } else if !crate::mutation_auth::is_loopback_host_str(origin_host) {
+            return Err("csrf_origin_mismatch");
+        }
+    } else if let Some(ref_raw) = headers.get(header::REFERER).and_then(|v| v.to_str().ok()) {
+        let trimmed = ref_raw.trim().to_ascii_lowercase();
+        let ref_host = trimmed
+            .strip_prefix("https://")
+            .or_else(|| trimmed.strip_prefix("http://"))
+            .and_then(|rest| rest.split(['/', '?', '#']).next())
+            .unwrap_or("");
+        if ref_host.is_empty() {
             return Err("csrf_invalid_origin");
         }
         if let Some(host_raw) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
             let host = host_raw.trim().to_ascii_lowercase();
-            let same_host = origin_host == host;
-            let both_loopback = (origin_host.starts_with("127.0.0.1") || origin_host.starts_with("localhost"))
-                && (host.starts_with("127.0.0.1") || host.starts_with("localhost"));
+            let same_host = ref_host == host;
+            let both_loopback = crate::mutation_auth::is_loopback_host_str(ref_host)
+                && crate::mutation_auth::is_loopback_host_str(&host);
             if !same_host && !both_loopback {
                 return Err("csrf_origin_mismatch");
             }
-        } else if !origin_host.starts_with("127.0.0.1") && !origin_host.starts_with("localhost") {
+        } else if !crate::mutation_auth::is_loopback_host_str(ref_host) {
             return Err("csrf_origin_mismatch");
         }
     }

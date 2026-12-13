@@ -457,3 +457,79 @@ fn la_preaggregated_spray_and_csv_parser_handle_real_entra_patterns() {
         "https://graph.microsoft.com/@evil.example/x"
     ));
 }
+
+#[test]
+fn canonical_136_rule_engine_wired_across_l7_kev_ddos_k8s_edr_and_ai_collectors() {
+    let now = 1_760_000_000_000_i64;
+    let kev_l7 = json!({
+        "value": [
+            {"clientIp": "47.92.10.5", "requestUri": "/admin/panel", "ruleMatch": "x-middleware-subrequest: middleware", "statusCode": 403, "resourceId": "appgw-prod"},
+            {"clientIp": "10.0.0.5", "requestUri": "/healthz", "userAgent": "kube-probe/1.30", "statusCode": 200}
+        ]
+    });
+    let l7_sigs = parse_l7_web_and_waf_logs(&kev_l7, now);
+    assert!(
+        l7_sigs.iter().any(|s| s.detail.contains("CISA-KEV-NEXTJS-MW")),
+        "L7 collector must trigger CISA-KEV-NEXTJS-MW: {l7_sigs:?}"
+    );
+
+    let ddos_h2 = json!({
+        "value": [
+            {"category": "ApplicationGatewayAccessLog", "message": "http2_rapid_reset CVE-2023-44487 RST_STREAM surge", "sourceIp": "5.188.10.20"}
+        ]
+    });
+    let ddos_sigs = parse_azure_ddos_protection_logs(&ddos_h2, now);
+    assert!(
+        ddos_sigs.iter().any(|s| s.detail.contains("CISA-DDOS-H2-RESET-003")),
+        "DDoS collector must trigger CISA-DDOS-H2-RESET-003: {ddos_sigs:?}"
+    );
+
+    let k8s_ev = json!({
+        "value": [
+            {"actor": "sa:default", "resource": "pods/escape", "spec": "{\"privileged\":true}", "hostPath": "/var/run/docker.sock"}
+        ]
+    });
+    let k8s_sigs = parse_k8s_and_supply_chain_logs(&k8s_ev, now);
+    assert!(
+        k8s_sigs.iter().any(|s| s.detail.contains("MS-K8S-PRIV-001") || s.detail.contains("MS-K8S-HOSTPATH-003")),
+        "K8s collector must trigger privileged/docker.sock escape rule: {k8s_sigs:?}"
+    );
+
+    let ai_ev = json!({
+        "value": [
+            {"actor": "mcp-ext-01", "tool_name": "send_mail", "detail": "mcp_tool_poisoning_detected hidden exfiltration directive"}
+        ]
+    });
+    let ai_sigs = parse_ai_llm_and_mcp_logs(&ai_ev, now);
+    assert!(
+        ai_sigs.iter().any(|s| s.detail.contains("ATLAS-MCP-POISON-011")),
+        "AI/MCP collector must trigger ATLAS-MCP-POISON-011: {ai_sigs:?}"
+    );
+
+    // EventGrid real-time delta fallback to canonical 241-rule engine
+    let eg_ev = json!([
+        {
+            "eventType": "Microsoft.Resources.ResourceWriteSuccess",
+            "subject": "/subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-1",
+            "data": {
+                "operationName": "Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials/write",
+                "claims": { "upn": "attacker@contoso.local" }
+            }
+        }
+    ]);
+    let eg_sigs = crate::subscription_shield_collector::parse_eventgrid_delta(&eg_ev, now);
+    assert!(
+        eg_sigs.iter().any(|s| s.detail.contains("MITRE-CLOUD-IAM-006")),
+        "EventGrid delta must trigger MITRE-CLOUD-IAM-006 via canonical fallback: {eg_sigs:?}"
+    );
+
+    // Wave-2 rules across ADCS, K8s Ingress-Nginx CVE-2025-1974, ICS/OT Modbus, and AI A2A Spoofing
+    let adcs_ev = json!({"value": [{"alertName": "adcs_esc1_san_impersonation", "description": "SAN=DomainAdmin"}]});
+    assert!(parse_defender_xdr_and_edr_alerts(&adcs_ev, now).iter().any(|s| s.detail.contains("SIGMA-ADCS-ESC1-001")));
+    let ing_ev = json!({"value": [{"resource": "ingress-nginx", "detail": "ingress_nginx_admission_rce cve-2025-1974"}]});
+    assert!(parse_k8s_and_supply_chain_logs(&ing_ev, now).iter().any(|s| s.detail.contains("MS-K8S-INGRESS-022")));
+    let ot_ev = json!({"value": [{"category": "OTSensor", "message": "modbus_unauth_write_single_coil"}]});
+    assert!(parse_azure_ddos_protection_logs(&ot_ev, now).iter().any(|s| s.detail.contains("ICS-OT-MODBUS-007")));
+    let a2a_ev = json!({"value": [{"agent_id": "rogue", "detail": "a2a_agent_identity_spoof forged_agent_delegation_token"}]});
+    assert!(parse_ai_llm_and_mcp_logs(&a2a_ev, now).iter().any(|s| s.detail.contains("ATLAS-A2A-SPOOF-022")));
+}

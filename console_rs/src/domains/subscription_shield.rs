@@ -8,8 +8,8 @@
 use axum::{
     extract::{Path as AxumPath, State},
     http::{header, HeaderMap, StatusCode},
-    response::{IntoResponse, Response},
-    routing::get,
+    response::Response,
+    routing::{get, post},
     Json, Router,
 };
 use fdai_domain_core::subscription_security_shield::SHADOW_AUTONOMY_MODE;
@@ -22,17 +22,7 @@ const EMBEDDED_ATTACK_PATH_CATALOG: &str =
     include_str!("../../../config/subscription-security-attack-paths.json");
 
 fn json_no_store(status: StatusCode, payload: Value) -> Response {
-    (
-        status,
-        [
-            (header::CACHE_CONTROL, "no-store"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::REFERRER_POLICY, "no-referrer"),
-            (header::VARY, "Authorization"),
-        ],
-        Json(payload),
-    )
-        .into_response()
+    fdai_http_runtime::json_no_store(status, payload)
 }
 
 fn extract_validated_auth(headers: &HeaderMap) -> Result<Option<&str>, &'static str> {
@@ -79,6 +69,7 @@ async fn handle_catalog(headers: HeaderMap) -> Response {
         StatusCode::OK,
         json!({
             "catalog": catalog,
+            "threat_signature_catalog": fdai_domain_core::subscription_security_shield::threat_catalog_summary_json(),
             "ui_contract": choke_point_card_ui_contract(),
         }),
     )
@@ -158,6 +149,72 @@ async fn handle_inbox_alerts(State(state): State<AppState>, headers: HeaderMap) 
     .await
 }
 
+async fn handle_inbox_alert_action(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let auth = match extract_validated_auth(&headers) {
+        Ok(a) => a,
+        Err(msg) => return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": msg })),
+    };
+    let op_token = match headers.get("x-fdai-operator-token") {
+        Some(raw) => {
+            let bytes = raw.as_bytes();
+            if bytes.len() > 512 || bytes.iter().any(|&b| b < 0x20 || b == 0x7f) {
+                return json_no_store(
+                    StatusCode::BAD_REQUEST,
+                    json!({ "error": "invalid operator token header" }),
+                );
+            }
+            raw.to_str()
+                .ok()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        }
+        None => None,
+    };
+    if auth.is_none() && op_token.is_none() {
+        return json_no_store(
+            StatusCode::UNAUTHORIZED,
+            json!({
+                "error": "authentication_required",
+                "message": "Authorization or operator token header is required for inbox alert actions."
+            }),
+        );
+    }
+    let mut extra_hdrs: Vec<(&str, &str)> = Vec::new();
+    if let Some(tok) = op_token {
+        extra_hdrs.push(("x-fdai-operator-token", tok));
+    }
+    let res = state
+        .upstream
+        .post_json_with_headers(
+            "/api/v1/operator/security/subscription-shield/inbox-alerts/action",
+            body,
+            auth,
+            &extra_hdrs,
+        )
+        .await;
+    if res.reachable {
+        let status = StatusCode::from_u16(res.status).unwrap_or(StatusCode::BAD_GATEWAY);
+        let payload = res.payload.unwrap_or_else(|| {
+            json!({
+                "error": "operator_empty_response",
+                "status": res.status
+            })
+        });
+        return json_no_store(status, payload);
+    }
+    json_no_store(
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({
+            "error": "operator_service_unavailable",
+            "message": "operator-service inbox alert action endpoint is unreachable."
+        }),
+    )
+}
+
 fn is_valid_sub_id(sub_id: &str) -> bool {
     let s = sub_id.trim();
     !s.is_empty()
@@ -223,6 +280,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v4/subscription-shield/inbox-alerts",
             get(handle_inbox_alerts),
+        )
+        .route(
+            "/api/v4/subscription-shield/inbox-alerts/action",
+            post(handle_inbox_alert_action),
         )
         .route(
             "/api/v4/subscription-shield/hot-causal",
@@ -401,5 +462,84 @@ mod tests {
         assert!(!js.contains("border-left"));
         assert!(!js.contains("border-top-color"));
         assert!(!js.contains("철통방어"));
+    }
+
+    #[tokio::test]
+    async fn inbox_alert_action_proxy_fails_closed_without_auth_and_forwards_operator_verdicts()
+    -> Result<(), String> {
+        use tower::ServiceExt;
+
+        let mock_op = Router::new().route(
+            "/api/v1/operator/security/subscription-shield/inbox-alerts/action",
+            post(|Json(body): Json<Value>| async move {
+                if body.get("dedup_key").and_then(Value::as_str) == Some("inv:SILENT:sub-1") {
+                    return (
+                        StatusCode::CONFLICT,
+                        Json(json!({ "error": "locked_constitutional_floor_cannot_be_snoozed" })),
+                    );
+                }
+                (
+                    StatusCode::OK,
+                    Json(json!({ "ok": true, "action": body.get("action").cloned().unwrap_or(Value::Null) })),
+                )
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| e.to_string())?;
+        let addr = listener.local_addr().map_err(|e| e.to_string())?;
+        let srv = tokio::spawn(async move {
+            let _ = axum::serve(listener, mock_op).await;
+        });
+
+        let state = AppState::from_repo_root(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .map_or_else(|| PathBuf::from("."), PathBuf::from),
+            format!("http://{addr}"),
+        );
+        let app = router().with_state(state);
+
+        // 1. Unauthenticated caller fails closed (401)
+        let unauth = Request::builder()
+            .method("POST")
+            .uri("/api/v4/subscription-shield/inbox-alerts/action")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "subscription_id": "sub-1", "dedup_key": "k1", "action": "ack" }).to_string(),
+            ))
+            .map_err(|e| e.to_string())?;
+        let Ok(resp_unauth) = app.clone().oneshot(unauth).await;
+        assert_eq!(resp_unauth.status(), StatusCode::UNAUTHORIZED);
+
+        // 2. Authenticated snooze of constitutional floor propagates 409 fail-closed
+        let conflict = Request::builder()
+            .method("POST")
+            .uri("/api/v4/subscription-shield/inbox-alerts/action")
+            .header("x-fdai-operator-token", "test-op-token-123456")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "subscription_id": "sub-1", "dedup_key": "inv:SILENT:sub-1", "action": "snooze" })
+                    .to_string(),
+            ))
+            .map_err(|e| e.to_string())?;
+        let Ok(resp_conflict) = app.clone().oneshot(conflict).await;
+        assert_eq!(resp_conflict.status(), StatusCode::CONFLICT);
+
+        // 3. Authenticated ack propagates 200 OK
+        let ok_req = Request::builder()
+            .method("POST")
+            .uri("/api/v4/subscription-shield/inbox-alerts/action")
+            .header("x-fdai-operator-token", "test-op-token-123456")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "subscription_id": "sub-1", "dedup_key": "k1", "action": "ack" }).to_string(),
+            ))
+            .map_err(|e| e.to_string())?;
+        let Ok(resp_ok) = app.oneshot(ok_req).await;
+        assert_eq!(resp_ok.status(), StatusCode::OK);
+
+        srv.abort();
+        Ok(())
     }
 }

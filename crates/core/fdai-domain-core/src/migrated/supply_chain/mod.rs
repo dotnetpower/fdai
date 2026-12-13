@@ -1,6 +1,5 @@
 pub mod artifacts;
 pub mod installer;
-pub mod pkg_init;
 pub mod skill_bundle;
 pub mod skill_bundle_loader;
 pub mod skill_loader;

@@ -34,10 +34,12 @@ use fdai_domain_core::subscription_security_shield::{
     SecurityInvariantDsl, ROUTE_ATTACK_PATH_ALERT, ROUTE_POSTURE_DIGEST_DAILY,
     SHADOW_AUTONOMY_MODE, TRUST_TIER_A2_OPERATIONAL_ALERT, TRUST_TIER_A4_DIGEST,
 };
+#[cfg(test)]
+use fdai_http_runtime::axum::http::header;
 use fdai_http_runtime::axum::{
     extract::{DefaultBodyLimit, Path, State},
-    http::{header, HeaderMap, StatusCode},
-    response::{IntoResponse, Response},
+    http::{HeaderMap, StatusCode},
+    response::Response,
     routing::{delete, get, post},
     Json, Router,
 };
@@ -56,12 +58,14 @@ use models_and_ledger::{MIN_LIVE_PROBE_COOLDOWN_MS, EMBEDDED_ATTACK_PATH_CATALOG
 use shield_http_handlers::{handle_catalog, handle_evaluate, handle_project_azure, handle_get_assessment, handle_summary, handle_collect_live, AutonomousCycleHttpRequest, handle_hot_causal_autonomous_cycle, AdversarialEvalHttpRequest, handle_hot_causal_adversarial_eval, McpAuditRequest, TaintCheckRequest, handle_eventgrid_delta, handle_ingest_multi_surface, handle_mcp_audit};
 mod agentic_breakout_ledger;
 mod dynamic_rules_routes;
+pub use dynamic_rules_routes::spawn_initial_operator_projection_sync;
 pub mod dynamic_rules_runtime;
 mod handlers_core;
 pub mod threat_intel_cycle;
 mod invariant_alert_bridge;
 mod ontology_causal_hot_bridge;
 mod shield_persistence_and_discovery;
+pub use shield_persistence_and_discovery::spawn_sensor_silence_watchdog_if_enabled;
 pub mod uami_pool_persistence_and_scheduler;
 mod uami_pool_routes;
 pub use uami_pool_persistence_and_scheduler::spawn_arg_uami_pool_scheduler_if_enabled;

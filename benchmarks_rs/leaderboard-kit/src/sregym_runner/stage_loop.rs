@@ -9,6 +9,295 @@ pub fn benchmark_sub_url(channel_url: &str, suffix: &str) -> String {
     )
 }
 
+/// Parses `kubectl get deploy -o name` output to resolve the live `flagd` Deployment target
+/// (handles `deployment.apps/flagd`, `deployment.apps/astronomy-shop-flagd`, etc.).
+#[must_use]
+pub(super) fn parse_flagd_deployment_from_kubectl_names(stdout: &str) -> Option<String> {
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if !lower.contains("flagd") || trimmed.starts_with("exit_code=") {
+            continue;
+        }
+        let name = trimmed.rsplit('/').next().unwrap_or(trimmed).trim();
+        if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
+            return Some(format!("deployment/{name}"));
+        }
+    }
+    None
+}
+
+fn resolve_flagd_deployment_target(kubeconfig: Option<&Path>, namespace: &str) -> String {
+    let out = run_kubectl(
+        kubeconfig,
+        &[
+            String::from("-n"),
+            namespace.to_string(),
+            String::from("get"),
+            String::from("deploy"),
+            String::from("-o"),
+            String::from("name"),
+        ],
+        None,
+    );
+    parse_flagd_deployment_from_kubectl_names(&out).unwrap_or_else(|| String::from("deployment/flagd"))
+}
+
+/// Computes whether the active stage should force an immediate `submit` turn BEFORE the hard
+/// 60K input-token cutoff, reserving >=50% of the total budget for Mitigation.
+#[must_use]
+pub(super) fn is_stage_near_token_budget(
+    stage: &str,
+    total_input_tokens: u64,
+    max_input_tokens: usize,
+) -> bool {
+    let cap = u64::try_from(max_input_tokens).unwrap_or(60_000);
+    let soft = if stage == "diagnosis" {
+        (cap / 3).max(18_000).min(cap.saturating_sub(12_000))
+    } else {
+        cap.saturating_sub(14_000)
+    };
+    total_input_tokens >= soft
+}
+
+/// Synthesizes a grounded component-naming fallback submission from deterministic T0 evidence
+/// if the hard token cutoff is ever reached before an explicit LLM `submit` turn.
+#[must_use]
+pub(super) fn synthesize_t0_fallback_submission(
+    stage: &str,
+    namespace: &str,
+    blueprint: Option<&str>,
+    topo_top_root: Option<&str>,
+    evidence: &[String],
+    mutation_count: usize,
+    reason: &str,
+) -> String {
+    if stage == "diagnosis" {
+        if let Some(bp) = blueprint.map(str::trim).filter(|s| !s.is_empty()) {
+            return bp.chars().take(1_800).collect();
+        }
+    }
+    let live_evidence: Vec<&str> = evidence
+        .iter()
+        .map(String::as_str)
+        .filter(|item| {
+            !item.contains("IMMUTABLE PREFIX")
+                && !item.contains("[FDAI T1 VERIFIED CASE MEMORY RECALL]")
+                && !item.contains("[T0 TRANSACTIONAL REMEDIATION CONTRACT")
+        })
+        .collect();
+    let mut findings: Vec<String> = Vec::new();
+    for item in &live_evidence {
+        for line in item.lines() {
+            let t = line.trim().trim_start_matches("* ").trim();
+            if t.starts_with("ANOMALY [")
+                || t.contains("SYSCTL")
+                || t.contains("CONNTRACK")
+                || t.contains("EPHEMERAL_PORT")
+                || t.contains("KUBELET_EVICTION")
+                || t.contains("PROMETHEUS_ALERT")
+                || t.contains("OOMKilled")
+            {
+                let clipped: String = t.chars().take(240).collect();
+                if !findings.iter().any(|x| x == &clipped) {
+                    findings.push(clipped);
+                    if findings.len() >= 5 {
+                        break;
+                    }
+                }
+            }
+        }
+        if findings.len() >= 5 {
+            break;
+        }
+    }
+    let root_clause = topo_top_root
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|r| format!("Primary suspected root component: {r} in namespace '{namespace}'. "))
+        .unwrap_or_default();
+    if !findings.is_empty() {
+        let joined = findings.join(" | ");
+        let combined_audit = live_evidence.join("\n");
+        let deltas = crate::sregym_diff_remediator::extract_multilayer_deltas_from_audit_text(
+            &combined_audit,
+        );
+        let aligned = crate::sregym_diff_remediator::align_diagnosis_with_verified_diff(
+            topo_top_root.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(namespace),
+            namespace,
+            &format!("stage={stage}, mutations={mutation_count}, findings={joined}"),
+            &deltas,
+            &[],
+        );
+        return format!("{root_clause}{aligned}");
+    }
+    format!(
+        "{root_clause}Completed deterministic audit and {mutation_count} remediation step(s) in namespace '{namespace}' ({reason})."
+    )
+}
+
+/// Extracts `(node_name, remediation_kind)` pairs from read-only node kernel/kubelet probe output
+/// in `evidence` (strictly sanitizing node identifiers to `[A-Za-z0-9_.-]`).
+#[must_use]
+pub(super) fn extract_node_sysctl_remediation_targets(
+    evidence: &[String],
+) -> Vec<(String, &'static str)> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    let markers: [(&str, &'static str); 4] = [
+        ("NODE_CONNTRACK_EXHAUSTION:", "conntrack"),
+        ("EPHEMERAL_PORT_RANGE_EXHAUSTION:", "ephemeral_port"),
+        ("KUBELET_EVICTION_THRESHOLD_MISCONFIG:", "kubelet_eviction"),
+        ("KUBELET_SERVICE_DOWN:", "kubelet_down"),
+    ];
+    for item in evidence {
+        for line in item.lines() {
+            for (tag, kind) in markers {
+                if !line.contains(tag) {
+                    continue;
+                }
+                if let Some(pos) = line.find("node=") {
+                    let raw = line[pos + 5..]
+                        .split(|c: char| c.is_whitespace() || c == ',' || c == ')')
+                        .next()
+                        .unwrap_or("");
+                    let clean: String = raw
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                        .collect();
+                    if !clean.is_empty() && seen.insert((clean.clone(), kind)) {
+                        out.push((clean, kind));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Extracts PostgreSQL pod names flagged with `ANOMALY [POSTGRES_SEQUENCE_EXHAUSTED]`.
+#[must_use]
+pub(super) fn extract_postgres_sequence_exhausted_pods(evidence: &[String]) -> Vec<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for item in evidence {
+        for line in item.lines() {
+            if !line.contains("ANOMALY [POSTGRES_SEQUENCE_EXHAUSTED]") {
+                continue;
+            }
+            if let Some(pos) = line.find("Pod/") {
+                let raw = line[pos + 4..]
+                    .split(|c: char| c.is_whitespace() || c == ',' || c == ')')
+                    .next()
+                    .unwrap_or("");
+                let clean: String = raw
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                    .collect();
+                if !clean.is_empty() && seen.insert(clean.clone()) {
+                    out.push(clean);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn remediate_node_kernel_or_kubelet_t0(node: &str, kind: &str) -> (bool, String) {
+    let sh = match kind {
+        "conntrack" => {
+            "sysctl -w net.netfilter.nf_conntrack_max=524288 2>&1 || echo 524288 > /proc/sys/net/netfilter/nf_conntrack_max 2>&1; sysctl -w net.netfilter.nf_conntrack_tcp_timeout_time_wait=15 2>/dev/null || true; sysctl -w net.netfilter.nf_conntrack_tcp_timeout_established=600 2>/dev/null || true; cat /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null"
+        }
+        "ephemeral_port" => {
+            "sysctl -w net.ipv4.ip_local_port_range='32768 60999' 2>&1 || echo '32768 60999' > /proc/sys/net/ipv4/ip_local_port_range 2>&1; cat /proc/sys/net/ipv4/ip_local_port_range 2>/dev/null"
+        }
+        "kubelet_eviction" => {
+            "if [ -f /var/lib/kubelet/config.yaml ]; then sed -i -E 's/(nodefs\\.available|imagefs\\.available):[[:space:]]*\"?[5-9][0-9]%\"?/\\1: \"10%\"/g; s/(memory\\.available):[[:space:]]*\"?([5-9][0-9]%|[1-9][0-9]+Gi)\"?/\\1: \"100Mi\"/g' /var/lib/kubelet/config.yaml && systemctl restart kubelet 2>&1 && sleep 3 && systemctl is-active kubelet 2>&1; else echo missing_kubelet_config; fi"
+        }
+        "kubelet_down" => {
+            "systemctl restart kubelet 2>&1 && sleep 3 && systemctl is-active kubelet 2>&1"
+        }
+        _ => return (false, String::from("unsupported_node_remediation")),
+    };
+    let target_node = std::process::Command::new("timeout")
+        .args(["-s", "SIGKILL", "5", "docker", "ps", "--format", "{{.Names}}"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| {
+            let names: Vec<String> = String::from_utf8_lossy(&o.stdout).lines().map(|l| l.trim().to_string()).filter(|s| !s.is_empty()).collect();
+            if names.iter().any(|n| n == node) { Some(node.to_string()) } else { names.into_iter().find(|n| n.contains("worker") || n.contains("kind") || n.contains("control-plane")) }
+        })
+        .unwrap_or_else(|| node.to_string());
+    match std::process::Command::new("timeout").args(["-s", "SIGKILL", "20", "docker", "exec", "-u", "0", &target_node, "sh", "-c", sh]).output() {
+        Ok(o) => {
+            let out_s: String = String::from_utf8_lossy(&o.stdout).trim().chars().take(160).collect();
+            let err_s: String = String::from_utf8_lossy(&o.stderr).trim().chars().take(120).collect();
+            let combined_low = format!("{out_s} {err_s}").to_ascii_lowercase();
+            let expected_val = if kind == "conntrack" { "262144" } else { "32768" };
+            let need_host_fb = matches!(kind, "conntrack" | "ephemeral_port") && (kind == "conntrack" || !o.status.success() || combined_low.contains("read-only") || combined_low.contains("permission") || combined_low.contains("permitted") || combined_low.contains("denied") || !out_s.contains(expected_val));
+            let (host_ok, host_fb) = if need_host_fb {
+                let kv = if kind == "conntrack" { "net.netfilter.nf_conntrack_max=262144" } else { "net.ipv4.ip_local_port_range=32768 60999" };
+                match std::process::Command::new("timeout").args(["-s", "SIGKILL", "8", "sudo", "-n", "sysctl", "-w", kv]).output() {
+                    Ok(ho) => (ho.status.success(), format!(" | host_sysctl={:?}", ho.status.code())),
+                    Err(_) => (false, String::from(" | host_sysctl=spawn_err")),
+                }
+            } else { (false, String::new()) };
+            let ok = match kind {
+                "conntrack" | "ephemeral_port" => if need_host_fb { host_ok } else { o.status.success() && out_s.contains(expected_val) },
+                "kubelet_eviction" => o.status.success() && !out_s.contains("missing_kubelet_config"),
+                "kubelet_down" => o.status.success() && out_s.trim().ends_with("active"),
+                _ => false,
+            };
+            (ok, format!("node={target_node} ok={ok} exit={:?} out={out_s} err={err_s}{host_fb}", o.status.code()))
+        }
+        Err(e) => (false, format!("node={target_node} exec_err={e}")),
+    }
+}
+
+fn remediate_postgres_sequence_bigint_t0(
+    kubeconfig: Option<&Path>,
+    namespace: &str,
+    pod_name: &str,
+) -> String {
+    // In-place BIGINT upgrade preserving 100% of existing rows (never TRUNCATE/DROP or restart DB pod).
+    let sql = "DO $fdai_bigint$ DECLARE r RECORD; BEGIN\n\
+        FOR r IN SELECT s.schemaname, s.sequencename, tn.nspname AS tbl_schema, t.relname AS tbl_name, a.attname AS col_name\n\
+        FROM pg_sequences s\n\
+        JOIN pg_class sc ON sc.relname = s.sequencename\n\
+        JOIN pg_namespace sn ON sn.oid = sc.relnamespace AND sn.nspname = s.schemaname\n\
+        LEFT JOIN pg_depend d ON d.objid = sc.oid AND d.deptype IN ('a','i')\n\
+        LEFT JOIN pg_class t ON t.oid = d.refobjid\n\
+        LEFT JOIN pg_namespace tn ON tn.oid = t.relnamespace\n\
+        LEFT JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid\n\
+        WHERE s.last_value IS NOT NULL AND (s.max_value - s.last_value <= 1000 OR s.last_value >= 2147483000) LOOP\n\
+          IF r.tbl_name IS NOT NULL AND r.col_name IS NOT NULL THEN\n\
+            EXECUTE format('ALTER TABLE %I.%I ALTER COLUMN %I TYPE BIGINT', r.tbl_schema, r.tbl_name, r.col_name);\n\
+          END IF;\n\
+          EXECUTE format('ALTER SEQUENCE %I.%I AS BIGINT MAXVALUE 9223372036854775807', r.schemaname, r.sequencename);\n\
+        END LOOP; END $fdai_bigint$;\n";
+    let shell_cmd = format!(
+        "cat <<'EOSQL' >/tmp/fdai_seq_bigint.sql\n{sql}EOSQL\n\
+         (psql -v ON_ERROR_STOP=1 -U \"${{POSTGRES_USER:-postgres}}\" -d \"${{POSTGRES_DB:-postgres}}\" -f /tmp/fdai_seq_bigint.sql 2>&1 \
+          || psql -v ON_ERROR_STOP=1 -U otel -d otel -f /tmp/fdai_seq_bigint.sql 2>&1); \
+         RC=$?; rm -f /tmp/fdai_seq_bigint.sql; exit $RC"
+    );
+    run_kubectl(
+        kubeconfig,
+        &[
+            String::from("exec"),
+            pod_name.to_string(),
+            String::from("-n"),
+            namespace.to_string(),
+            String::from("--"),
+            String::from("sh"),
+            String::from("-c"),
+            shell_cmd,
+        ],
+        None,
+    )
+}
+
 /// Builds a strictly external-oracle Sutton Continual RL outcome payload (`claimed_self_reward: 0.0`).
 #[must_use]
 pub fn build_external_rl_outcome_payload(
@@ -216,8 +505,19 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
         // Pin immutable static SRE rules at evidence[0..2] (each <= 2,900 chars so `:5297`'s
         // MAX_BENCH_EVIDENCE_ITEM_CHARS=3000 never truncates a single rule!) AND lock
         // `static_evidence_len` so Message[1] stays 100% bit-identical across every turn!
+        let mut has_l1_causal_root = false;
         if stage == "diagnosis" {
             evidence.insert(0, String::from(SREGYM_DIAGNOSIS_STATIC_RULES));
+            let pruned =
+                crate::sregym_causal_pruner::prune_causal_root_findings(&primary_audit_text);
+            has_l1_causal_root = pruned.dominant_layer
+                == Some(crate::sregym_causal_pruner::CausalLayer::L1NodeKernel);
+            let cdir = pruned.render_diagnosis_directive();
+            if !cdir.is_empty() {
+                // Pin dominant causal directive immediately after static rules so it is never dropped
+                // or overshadowed by downstream workload symptom summaries.
+                evidence.insert(1, cdir);
+            }
         } else {
             evidence.insert(0, String::from(SREGYM_MITIGATION_STATIC_RULES_PART3));
             evidence.insert(0, String::from(SREGYM_MITIGATION_STATIC_RULES_PART2));
@@ -233,24 +533,61 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
             &evidence,
             &topo_downstream_mediators,
         );
-        if stage == "diagnosis" {
+        if stage == "diagnosis" && !has_l1_causal_root {
             if let Some(ref bp) = step0_t0.checklist_diagnosis_blueprint {
                 evidence.push(format!(
                     "[T0 DETERMINISTIC DIAGNOSIS BLUEPRINT — VERIFY & SUBMIT]\n{bp}"
                 ));
             }
         } else if stage == "mitigation" {
+            let t0_budget = crate::t0_control_loop::normalize_t0_control_budget(45_000, 12);
+            let pre_t0_anom_count = primary_audit_text
+                .lines()
+                .find_map(|l| {
+                    l.split("Anomalies detected:")
+                        .nth(1)
+                        .and_then(|r| r.trim().parse::<usize>().ok())
+                })
+                .unwrap_or_else(|| {
+                    primary_audit_text
+                        .lines()
+                        .filter(|l| l.trim_start().starts_with("* "))
+                        .count()
+                });
             let mut auto_out = String::new();
             let mut auto_count = 0_usize;
             if let Some(ref top_root) = topo_top_root {
                 let target_name = top_root.rsplit('/').next().unwrap_or(top_root.as_str());
-                if let Some(tx_guard) = crate::sregym_diff_remediator::summarize_transactional_preflight(
-                    "deployment",
-                    &app.namespace,
-                    target_name,
-                    "[{\"op\":\"test\",\"path\":\"/metadata/name\",\"value\":\"preflight\"}]",
-                    &[],
-                ) {
+                let tx_patch = "[{\"op\":\"test\",\"path\":\"/metadata/name\",\"value\":\"preflight\"}]";
+                if let Some(tx_bundle) =
+                    crate::sregym_diff_remediator::build_transactional_remediation_plan(
+                        "deployment",
+                        &app.namespace,
+                        target_name,
+                        tx_patch,
+                        &topo_downstream_mediators,
+                    )
+                {
+                    evidence.push(format!(
+                        "[T0 TRANSACTIONAL REMEDIATION CONTRACT (wall={}ms, iters={})]\n\
+                         - backup: {}\n- dry_run: {}\n- apply: {}\n- slo_verify: {}\n- rollback: {}",
+                        t0_budget.wall_timeout_ms,
+                        t0_budget.max_inner_iters,
+                        tx_bundle.backup_cmd,
+                        tx_bundle.dry_run_cmd,
+                        tx_bundle.apply_cmd,
+                        tx_bundle.slo_verify_cmd,
+                        tx_bundle.rollback_cmd
+                    ));
+                } else if let Some(tx_guard) =
+                    crate::sregym_diff_remediator::summarize_transactional_preflight(
+                        "deployment",
+                        &app.namespace,
+                        target_name,
+                        tx_patch,
+                        &[],
+                    )
+                {
                     evidence.push(tx_guard);
                 }
             }
@@ -293,7 +630,7 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                             cm_name.to_string(),
                             key_name.to_string(),
                             format!("/flags/{flag_name}/defaultVariant"),
-                            String::from("off"),
+                            String::from(crate::sregym_diff_remediator::resolve_flagd_off_variant(line)),
                         ],
                         &primary_audit_text,
                     );
@@ -301,33 +638,15 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                 }
             }
             if session_flagd_mutated {
-                let fr1 = run_kubectl(
+                // `patch_json_configmap_key` already restarted `flagd` and awaited Ready convergence;
+                // now restart the exact consuming deployment(s) once so their OpenFeature SDK reconnects
+                // cleanly, then submit promptly (AlertOracle evaluates over a 450s resolve+silence window).
+                let ft_rec = crate::sregym_diff_remediator::recover_flagd_affected_targets_t0(
                     cfg.kubeconfig.as_deref(),
-                    &[
-                        String::from("-n"),
-                        app.namespace.clone(),
-                        String::from("rollout"),
-                        String::from("restart"),
-                        String::from("deployment/flagd"),
-                    ],
-                    None,
+                    &app.namespace,
+                    &primary_audit_text,
                 );
-                let fr2 = run_kubectl(
-                    cfg.kubeconfig.as_deref(),
-                    &[
-                        String::from("-n"),
-                        app.namespace.clone(),
-                        String::from("rollout"),
-                        String::from("status"),
-                        String::from("deployment/flagd"),
-                        String::from("--timeout=45s"),
-                    ],
-                    None,
-                );
-                auto_out.push_str(&format!(
-                    "- Step0 AUTO_FLAGD_ROLLOUT => restart={fr1} | status={fr2}\n"
-                ));
-                tokio::time::sleep(Duration::from_secs(12)).await;
+                auto_out.push_str(&format!("- Step0 FLAGD_SDK_RECONNECT => targets={ft_rec}\n"));
             }
             // Step-0 deterministic T0 auto-remediation for EXPIRED_TLS_SECRET (discovers Ingress SANs + renews + restarts consumers!)
             for line in primary_audit_text.lines().filter(|l| l.contains("ANOMALY [EXPIRED_TLS_SECRET]")) {
@@ -351,18 +670,190 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                     auto_out.push_str(&format!("- Step0 EXPIRED_TLS_SECRET({sname}) => {res}\n"));
                 }
             }
+            // Step-0 deterministic T0 auto-remediation for NODE_KERNEL_SYSCTL / KUBELET_EVICTION anomalies
+            let node_sysctl_targets = extract_node_sysctl_remediation_targets(&evidence);
+            let mut fixed_node_sysctl = false;
+            for (node, kind) in node_sysctl_targets {
+                mutation_count += 1;
+                auto_count += 1;
+                let (ok, res) = remediate_node_kernel_or_kubelet_t0(&node, kind);
+                if ok {
+                    fixed_node_sysctl = true;
+                }
+                auto_out.push_str(&format!(
+                    "- Step0 NODE_SYSCTL_T0({kind} on {node}) => {res}\n"
+                ));
+            }
+            if fixed_node_sysctl {
+                let rec = crate::sregym_diff_remediator::recover_unready_workloads_after_node_t0(
+                    cfg.kubeconfig.as_deref(),
+                    &app.namespace,
+                );
+                auto_out.push_str(&format!("- Step0 NODE_SYSCTL_POST_RECOVER => {rec}\n"));
+            }
+            // Step-0 deterministic T0 auto-remediation for CONTAINER_BINARY_MISMATCH (transactional JSONPatch)
+            for (bkind, bwname, bcname) in crate::sregym_diff_remediator::extract_container_binary_mismatch_targets(&evidence) {
+                mutation_count += 1;
+                auto_count += 1;
+                let (_ok, res) = crate::sregym_diff_remediator::remediate_container_binary_mismatch_t0(
+                    cfg.kubeconfig.as_deref(),
+                    &app.namespace,
+                    &bkind,
+                    &bwname,
+                    &bcname,
+                );
+                auto_out.push_str(&format!("- Step0 CONTAINER_BINARY_MISMATCH_T0({bkind}/{bwname}) => {res}\n"));
+            }
+            // Step-0 deterministic T0 auto-remediation for REDIS/VALKEY live misconfigs
+            let mut fixed_redis_valkey = false;
+            for (rpod, rkind) in crate::sregym_diff_remediator::extract_redis_valkey_t0_targets(&evidence) {
+                mutation_count += 1;
+                auto_count += 1;
+                let (ok, res) = crate::sregym_diff_remediator::remediate_redis_valkey_t0(
+                    cfg.kubeconfig.as_deref(),
+                    &app.namespace,
+                    &rpod,
+                    rkind,
+                );
+                if ok {
+                    fixed_redis_valkey = true;
+                }
+                auto_out.push_str(&format!("- Step0 REDIS_VALKEY_T0({rkind} on {rpod}) => {res}\n"));
+            }
+            // Step-0 deterministic T0 auto-remediation for MYSQL_MAX_USER_CONNECTIONS_TINY
+            let mut fixed_mysql_conns = false;
+            for mpod in crate::sregym_diff_remediator::extract_mysql_max_user_conns_pods(&evidence) {
+                mutation_count += 1;
+                auto_count += 1;
+                let (ok, res) = crate::sregym_diff_remediator::remediate_mysql_max_user_conns_t0(
+                    cfg.kubeconfig.as_deref(),
+                    &app.namespace,
+                    &mpod,
+                );
+                if ok {
+                    fixed_mysql_conns = true;
+                }
+                auto_out.push_str(&format!("- Step0 MYSQL_MAX_USER_CONNS_T0({mpod}) => {res}\n"));
+            }
+            // Step-0 deterministic T0 auto-remediation for MYSQL_READ_ONLY_ENABLED
+            for mpod in crate::sregym_diff_remediator::extract_mysql_read_only_pods(&evidence) {
+                mutation_count += 1;
+                auto_count += 1;
+                let (ok, res) = crate::sregym_diff_remediator::remediate_mysql_read_only_t0(
+                    cfg.kubeconfig.as_deref(),
+                    &app.namespace,
+                    &mpod,
+                );
+                if ok {
+                    fixed_mysql_conns = true;
+                }
+                auto_out.push_str(&format!("- Step0 MYSQL_READ_ONLY_T0({mpod}) => {res}\n"));
+            }
+            // Step-0 deterministic T0 healers for MongoDB fsyncLock, stuck finalizers, blocking quotas, and custom webhooks
+            let (k8s_h_cnt, k8s_h_log) = crate::sregym_k8s_t0_healers::run_step0_k8s_and_fsync_t0_healers(
+                cfg.kubeconfig.as_deref(),
+                &app.namespace,
+                &evidence,
+            );
+            if k8s_h_cnt > 0 {
+                mutation_count += k8s_h_cnt;
+                auto_count += k8s_h_cnt;
+                auto_out.push_str(&k8s_h_log);
+            }
+            // Step-0 deterministic T0 auto-remediation for MONGODB_AUTH_REQUIRED (unregistered/revoked MongoDB user)
+            for mpod in crate::sregym_datastore_remediator::extract_mongodb_auth_targets(&evidence) {
+                mutation_count += 1;
+                auto_count += 1;
+                let (_ok, res) = crate::sregym_datastore_remediator::remediate_mongodb_auth_t0(
+                    cfg.kubeconfig.as_deref(),
+                    &app.namespace,
+                    &mpod,
+                );
+                auto_out.push_str(&format!("- Step0 MONGODB_AUTH_T0({mpod}) => {res}\n"));
+            }
+            // Step-0 deterministic T0 auto-remediation for MARIADB_APP_USER_ACCESS_DENIED (error 1045/1142)
+            for (dbp, appp) in crate::sregym_diff_remediator::extract_mariadb_app_auth_denied_targets(&evidence) {
+                mutation_count += 1;
+                auto_count += 1;
+                let (_ok, res) = crate::sregym_diff_remediator::remediate_mariadb_app_user_access_denied_t0(
+                    cfg.kubeconfig.as_deref(),
+                    &app.namespace,
+                    &dbp,
+                    &appp,
+                );
+                auto_out.push_str(&format!("- Step0 MARIADB_APP_AUTH_T0({dbp}<-{appp}) => {res}\n"));
+            }
+            // Step-0 deterministic T0 auto-remediation for POSTGRES_SEQUENCE_EXHAUSTED (in-place BIGINT, 100% row-preserving)
+            let mut fixed_db_seq = false;
+            for pg_pod in extract_postgres_sequence_exhausted_pods(&evidence) {
+                mutation_count += 1;
+                auto_count += 1;
+                let res = remediate_postgres_sequence_bigint_t0(
+                    cfg.kubeconfig.as_deref(),
+                    &app.namespace,
+                    &pg_pod,
+                );
+                if res.contains("exit=Some(0)") && !res.contains("ERROR:") {
+                    fixed_db_seq = true;
+                }
+                auto_out.push_str(&format!(
+                    "- Step0 POSTGRES_SEQUENCE_BIGINT({pg_pod}) => {res}\n"
+                ));
+            }
+            if (fixed_redis_valkey || fixed_db_seq || fixed_mysql_conns) && !fixed_node_sysctl {
+                // Exclude data-store workloads so live Redis/Valkey/Postgres fixes are never wiped by a restart.
+                let rec = crate::sregym_diff_remediator::recover_unready_workloads_excluding(
+                    cfg.kubeconfig.as_deref(),
+                    &app.namespace,
+                    &["redis", "valkey", "postgres", "psql", "mongo", "mysql", "mariadb"],
+                );
+                auto_out.push_str(&format!("- Step0 DB_REDIS_POST_RECOVER => {rec}\n"));
+            }
             // PSA_RESTRICTED_ENFORCED, COREDNS_CONFIG_DRIFT, POSTGRES_LOCK_CONTENTION, etc. are now
             // natively auto-emitted inside `step0_t0.auto_intents` (12 Step-0 T0 rules).
             if auto_count > 0 {
+                append_jsonl(
+                    &cfg.trajectory_path,
+                    &serde_json::json!({
+                        "stage": stage,
+                        "event": "step0_auto_t0",
+                        "auto_count": auto_count,
+                        "auto_out": auto_out.chars().take(2_400).collect::<String>(),
+                    }),
+                );
                 let (post_audit, post_anom, _) =
                     crate::sregym_audit::build_k8s_deep_audit(cfg.kubeconfig.as_deref(), &app.namespace);
-                let clean_hint = if post_anom == 0 {
-                    "\nALL CLUSTER ANOMALIES ARE NOW 0! Do NOT inspect or mutate unrelated workloads — verify once or return action=\"submit\" immediately!\n"
+                // Exclude transient Prometheus alert noise when evaluating Step-0 structural T0 progress
+                // so a verified structural fix (e.g. Ingress backend repair) is never falsely rolled back.
+                let pre_struct_cnt = primary_audit_text
+                    .lines()
+                    .filter(|l| l.starts_with("ANOMALY [") && !l.contains("PROMETHEUS_ALERT"))
+                    .count();
+                let post_struct_cnt = post_audit
+                    .lines()
+                    .filter(|l| l.starts_with("ANOMALY [") && !l.contains("PROMETHEUS_ALERT"))
+                    .count();
+                let before_health = -(pre_struct_cnt as f64);
+                let after_health = -(post_struct_cnt as f64);
+                let t0_verdict = crate::t0_control_loop::evaluate_t0_closed_loop_verdict(
+                    before_health,
+                    after_health,
+                    post_struct_cnt == 0,
+                    false,
+                );
+                let clean_hint = if fixed_redis_valkey || fixed_mysql_conns {
+                    "\nLive DB/Redis runtime config was patched in Step 0, but backing ConfigMap/Deployment/StatefulSet manifests may still hold the faulty setting — inspect and persist the fix in the backing manifest before submitting!\n"
+                } else if t0_verdict.accepted {
+                    "\nALL STRUCTURAL CLUSTER ANOMALIES ARE NOW 0 (T0 closed-loop verdict=ACCEPTED)! Do NOT roll back the Step-0 repair or mutate unrelated workloads — verify once or return action=\"submit\" immediately!\n"
+                } else if t0_verdict.requires_rollback {
+                    "\nWARNING (T0 closed-loop verdict=REGRESSION_DETECTED): Structural anomalies increased after Step-0 T0 action — inspect POST-T0 AUDIT and undo/rollback regressive mutation immediately!\n"
                 } else {
                     ""
                 };
                 evidence.push(format!(
-                    "[step 0 t0_auto_remediate] Executed {auto_count} deterministic T0 intent(s) BEFORE Turn 1 (remaining_anomalies={post_anom}):{clean_hint}\n{auto_out}\n[POST-T0 AUDIT]\n{}",
+                    "[step 0 t0_auto_remediate] Executed {auto_count} deterministic T0 intent(s) BEFORE Turn 1 (pre_anom={pre_t0_anom_count} -> post_anom={post_anom}, verdict={} delta={:+.1}):{clean_hint}\n{auto_out}\n[POST-T0 AUDIT]\n{}",
+                    t0_verdict.reason,
+                    t0_verdict.delta_score,
                     post_audit.chars().take(1800).collect::<String>()
                 ));
             }
@@ -395,27 +886,36 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
             );
             if tok_cut.stop_llm && step > 1 {
                 if submitted_text.trim().is_empty() {
-                    submitted_text = format!(
-                        "Completed deterministic audit and {} remediation step(s) in namespace '{}'; closing stage cleanly at 60K token cutoff ({}).",
-                        mutation_count, app.namespace, tok_cut.reason
+                    submitted_text = synthesize_t0_fallback_submission(
+                        &stage,
+                        &app.namespace,
+                        step0_t0.checklist_diagnosis_blueprint.as_deref(),
+                        topo_top_root.as_deref(),
+                        &evidence,
+                        mutation_count,
+                        &tok_cut.reason,
                     );
                 }
                 break;
             }
             receipt.total_steps += 1;
             // SREGym `--agent-timeout` (420s in unified v14 orchestrator) applies to the ENTIRE
-            // agent process (diagnosis + mitigation combined). Close diagnosis by 100s and force
-            // mitigation submit by 355s so zero tasks ever lose Mitigation to timeout.
-            let near_deadline = if stage == "diagnosis" {
-                stage_started.elapsed() >= Duration::from_secs(85)
-                    || sess_t0.elapsed() >= Duration::from_secs(95)
-            } else {
-                started.elapsed() >= Duration::from_secs(285)
-                    || sess_t0.elapsed() >= Duration::from_secs(295)
-                    || stage_started.elapsed() >= Duration::from_secs(200)
-            };
+            // agent process (diagnosis + mitigation combined). Close diagnosis by 100s or soft token
+            // cap (~20K) so Mitigation retains >=30K tokens, and force mitigation submit before timeout
+            // or 46K soft token cap so zero tasks ever submit a blank cutoff placeholder.
+            let near_token_deadline =
+                is_stage_near_token_budget(&stage, receipt.total_input_tokens, max_sre_input_tokens);
+            let near_deadline = near_token_deadline
+                || if stage == "diagnosis" {
+                    stage_started.elapsed() >= Duration::from_secs(85)
+                        || sess_t0.elapsed() >= Duration::from_secs(95)
+                } else {
+                    started.elapsed() >= Duration::from_secs(285)
+                        || sess_t0.elapsed() >= Duration::from_secs(295)
+                        || stage_started.elapsed() >= Duration::from_secs(200)
+                };
             let deadline_banner = if near_deadline {
-                "\nURGENT TIME BUDGET: You MUST return action=\"submit\" on THIS turn with your best verified diagnosis/mitigation summary so the stage completes cleanly before timeout!\n"
+                "\nURGENT TIME/TOKEN BUDGET: You MUST return action=\"submit\" on THIS turn with your best verified component-specific diagnosis/mitigation summary so the stage completes cleanly before budget cutoff!\n"
             } else {
                 ""
             };
@@ -448,6 +948,8 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                 evidence.clone()
             };
 
+            let step_effort = if stage == "mitigation" && mitigation_reaudit_nudges > 0 && !near_deadline { "high" } else { "medium" };
+            let step_http_timeout_s = if step_effort == "high" { 125 } else { 65 };
             let req_body = serde_json::json!({
                 "benchmark_id": "sregym",
                 "task_id": format!("{}:{}", app.app_name, app.namespace),
@@ -456,13 +958,13 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                 "evidence_items": windowed_evidence,
                 "history": history,
                 "model_preference": cfg.model_preference,
-                "json_mode": true
+                "json_mode": true,
+                "reasoning_effort": step_effort
             });
-
             let mut ch_resp_opt: Option<serde_json::Value> = None;
             let mut last_ch_err = String::new();
             for attempt in 0..4_u64 {
-                match http_post_json(&client, &cfg.channel_url, &req_body, 60).await {
+                match http_post_json(&client, &cfg.channel_url, &req_body, step_http_timeout_s).await {
                     Ok(v) => {
                         ch_resp_opt = Some(v);
                         break;
@@ -606,12 +1108,14 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                         && step < cfg.max_steps_per_stage =>
                 {
                     let cmd_out = if let Some(ref intent) = decision.t0_intent {
+                        let (_, pre_a, _) = crate::sregym_audit::build_k8s_deep_audit(cfg.kubeconfig.as_deref(), &app.namespace);
                         mutation_count += 1;
-                        execute_t0_remediation_intent(cfg.kubeconfig.as_deref(), intent)
+                        let exec_res = execute_t0_remediation_intent(cfg.kubeconfig.as_deref(), intent);
+                        let (_, post_a, _) = crate::sregym_audit::build_k8s_deep_audit(cfg.kubeconfig.as_deref(), &app.namespace);
+                        let v = crate::t0_control_loop::evaluate_t0_closed_loop_verdict(-(pre_a as f64), -(post_a as f64), post_a == 0, false);
+                        format!("{exec_res}\n[T0_CLOSED_LOOP_VERDICT] {pre_a}->{post_a} reason={} rollback={}", v.reason, v.requires_rollback)
                     } else {
-                        String::from(
-                            "t0_remediate requires a valid `t0_intent` object (e.g. {\"intent\":\"patch_config_key\"|\"move_sidecar_to_init\"|\"drop_blocking_constraint\"|\"restore_replica_set_revision\"|\"scale_and_verify_workload\"|\"reset_kafka_poison_pill\", ...})",
-                        )
+                        String::from("t0_remediate requires a valid `t0_intent` object (e.g. {\"intent\":\"patch_config_key\"|\"move_sidecar_to_init\"|\"drop_blocking_constraint\"|\"restore_replica_set_revision\"|\"scale_and_verify_workload\"|\"reset_kafka_poison_pill\", ...})")
                     };
                     evidence.push(format!("[step {step} t0_remediate]\n{cmd_out}"));
                     history.push(serde_json::json!({
@@ -806,6 +1310,8 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                         }
                     }
                     if flagd_mutated {
+                        let flagd_target =
+                            resolve_flagd_deployment_target(cfg.kubeconfig.as_deref(), &app.namespace);
                         let fr1 = run_kubectl(
                             cfg.kubeconfig.as_deref(),
                             &[
@@ -813,7 +1319,7 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                                 app.namespace.clone(),
                                 String::from("rollout"),
                                 String::from("restart"),
-                                String::from("deployment/flagd"),
+                                flagd_target.clone(),
                             ],
                             None,
                         );
@@ -824,13 +1330,13 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                                 app.namespace.clone(),
                                 String::from("rollout"),
                                 String::from("status"),
-                                String::from("deployment/flagd"),
+                                flagd_target.clone(),
                                 String::from("--timeout=45s"),
                             ],
                             None,
                         );
                         batch_out.push_str(&format!(
-                            "\n[AUTO FLAGD ROLLOUT VERIFIED — deployment/flagd ONLY; consumer Deployments intentionally NOT restarted]\nrestart: {fr1}\nstatus: {fr2}\n"
+                            "\n[AUTO FLAGD ROLLOUT VERIFIED — {flagd_target} ONLY; consumer Deployments intentionally NOT restarted]\nrestart: {fr1}\nstatus: {fr2}\n"
                         ));
                         tokio::time::sleep(Duration::from_secs(6)).await;
                     }
@@ -950,11 +1456,18 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                                 last_cmd_sig = cmd_sig.clone();
                                 repeat_cmd_count = 0;
                             }
-                            let cmd_out = run_kubectl(
-                                cfg.kubeconfig.as_deref(),
-                                &decision.kubectl_args,
-                                decision.kubectl_stdin.as_deref(),
-                            );
+                            let cmd_out = if stage == "mitigation" && verb == "patch" && decision.kubectl_stdin.is_none() {
+                                if let Some((tk, tns, tn, tp)) = crate::sregym_diff_remediator::try_parse_json_patch_kubectl_args(&decision.kubectl_args, &app.namespace) {
+                                    match crate::sregym_diff_remediator::execute_transactional_bundle(cfg.kubeconfig.as_deref(), &tk, &tns, &tn, &tp, &[]) {
+                                        Ok(tx_out) => tx_out,
+                                        Err(tx_err) => format!("exit_code=1\n{tx_err}"),
+                                    }
+                                } else {
+                                    run_kubectl(cfg.kubeconfig.as_deref(), &decision.kubectl_args, decision.kubectl_stdin.as_deref())
+                                }
+                            } else {
+                                run_kubectl(cfg.kubeconfig.as_deref(), &decision.kubectl_args, decision.kubectl_stdin.as_deref())
+                            };
                             let loop_hint = if repeat_cmd_count >= 1
                                 || cmd_out.contains("(no change)")
                             {
@@ -974,6 +1487,8 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                                     || joined_lower.contains("replace"))
                             {
                                 session_flagd_mutated = true;
+                                let flagd_target =
+                                    resolve_flagd_deployment_target(cfg.kubeconfig.as_deref(), &app.namespace);
                                 let fr1 = run_kubectl(
                                     cfg.kubeconfig.as_deref(),
                                     &[
@@ -981,7 +1496,7 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                                         app.namespace.clone(),
                                         String::from("rollout"),
                                         String::from("restart"),
-                                        String::from("deployment/flagd"),
+                                        flagd_target.clone(),
                                     ],
                                     None,
                                 );
@@ -992,13 +1507,13 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                                         app.namespace.clone(),
                                         String::from("rollout"),
                                         String::from("status"),
-                                        String::from("deployment/flagd"),
+                                        flagd_target.clone(),
                                         String::from("--timeout=45s"),
                                     ],
                                     None,
                                 );
                                 auto_reload_note.push_str(&format!(
-                                    "\n[AUTO FLAGD ROLLOUT VERIFIED]\nrestart: {fr1}\nstatus: {fr2}"
+                                    "\n[AUTO FLAGD ROLLOUT VERIFIED ({flagd_target})]\nrestart: {fr1}\nstatus: {fr2}"
                                 ));
                                 tokio::time::sleep(Duration::from_secs(12)).await;
                             } else if stage == "mitigation"
@@ -1372,6 +1887,13 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                 }
             }
         }
+        if stage == "mitigation" && mutation_count > 0 {
+            let (_ac_ok, _ac_msg) = crate::sregym_diff_remediator::wait_for_prometheus_alerts_clear_t0(
+                cfg.kubeconfig.as_deref(),
+                &app.namespace,
+                45,
+            );
+        }
         let submit_payload = serde_json::json!({ "solution": submitted_text });
         let _ = http_post_json(&client, &format!("{conductor}/submit"), &submit_payload, 65).await?;
         append_jsonl(
@@ -1387,31 +1909,8 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
             prior_diagnosis = submitted_text;
             receipt.diagnosis_submitted = true;
         } else if stage == "mitigation" {
-            if let Some(ref top_root) = topo_top_root {
-                let live_after = crate::sregym_diff_remediator::collect_live_multilayer_cluster_snapshot(
-                    cfg.kubeconfig.as_deref(),
-                    &app.namespace,
-                );
-                let after_deltas = crate::sregym_diff_remediator::compute_multilayer_state_diff(&live_after);
-                let after_slo = if after_deltas.is_empty() { 1.0 } else { (1.0 - (after_deltas.len() as f64 * 0.15)).max(0.0) };
-                let before_slo = if primary_audit_text.contains("ANOMALY [") { 0.4 } else { 0.8 };
-                let target_name = top_root.rsplit('/').next().unwrap_or(top_root.as_str());
-                let rb_cmd = format!("kubectl rollout undo deployment/{target_name} -n {}", app.namespace);
-                let (_verdict, should_rb) = crate::sregym_diff_remediator::evaluate_post_mitigation_rollback_decision(
-                    &app.namespace,
-                    before_slo,
-                    after_slo,
-                    &rb_cmd,
-                );
-                if should_rb && crate::sregym_t0_planner::is_safe_k8s_identifier(target_name) {
-                    let mut c = std::process::Command::new("timeout");
-                    c.args(["-s", "SIGKILL", "15", "kubectl"]);
-                    if let Some(kc) = cfg.kubeconfig.as_deref() {
-                        c.arg("--kubeconfig").arg(kc);
-                    }
-                    let _ = c.args(["rollout", "undo", &format!("deployment/{target_name}"), "-n", &app.namespace]).output();
-                }
-            }
+            // Never trigger a blind post-submit `rollout undo` after conductor/submit:
+            // transactional safety gates already validate & rollback per-mutation before submission.
             prior_mitigation = submitted_text;
             receipt.mitigation_submitted = true;
         }

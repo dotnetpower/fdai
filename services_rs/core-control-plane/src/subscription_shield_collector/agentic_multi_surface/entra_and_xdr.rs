@@ -13,7 +13,7 @@ use super::time_and_decode::{
 };
 use fdai_domain_core::subscription_security_shield::{
     evaluate_entra_signin_csv, evaluate_entra_signin_records, evaluate_m365_audit_csv,
-    parse_entra_signin_record_from_json, EntraSignInRecord,
+    evaluate_threat_text, parse_entra_signin_record_from_json, EntraSignInRecord, ThreatSurface,
 };
 
 use super::{
@@ -226,6 +226,22 @@ pub fn parse_entra_and_graph_agentic_logs(
                     anomaly_score_x100: 500,
                     detail: format!("Agentic offensive UA querying Microsoft Graph `{request_uri_low}`"),
                 });
+            }
+        }
+
+        if !activity_low.is_empty() || !target_role_low.is_empty() || !request_uri_low.is_empty() {
+            let row_audit_text = format!("{activity_low} {target_role_low} {request_uri_low}");
+            for (mi, m) in evaluate_threat_text(ThreatSurface::CloudIam, &row_audit_text)
+                .iter()
+                .take(2)
+                .enumerate()
+            {
+                signals.push(m.to_activity_signal(
+                    format!("cloud-iam-sig-{}-{idx}-{mi}-{ts}", m.rule.id),
+                    ts,
+                    actor,
+                    "entra:cloud-iam",
+                ));
             }
         }
 
@@ -520,6 +536,19 @@ pub fn parse_defender_xdr_and_edr_alerts(
                 anomaly_score_x100: 485,
                 detail: format!("Defender for Cloud AI threat / wallet abuse detected (`{alert_name}`)"),
             });
+        } else {
+            let sig_matches = evaluate_threat_text(
+                ThreatSurface::EndpointEdrXdr,
+                &format!("{alert_name} {desc} {parent} {proc_name} {folder}"),
+            );
+            for (mi, m) in sig_matches.iter().take(2).enumerate() {
+                signals.push(m.to_activity_signal(
+                    format!("xdr-sig-{}-{idx}-{mi}-{ts}", m.rule.id),
+                    ts,
+                    actor,
+                    target,
+                ));
+            }
         }
 
         if signals.len() >= MAX_MULTI_SURFACE_SIGNALS {
@@ -543,6 +572,86 @@ pub fn parse_defender_xdr_and_edr_alerts(
         }
     }
 
+    signals.truncate(MAX_MULTI_SURFACE_SIGNALS);
+    signals
+}
+
+/// Parses Kubernetes audit, container runtime, and CI/CD supply-chain telemetry logs
+/// through the canonical 20-rule Microsoft K8s Threat Matrix & Supply Chain engine.
+#[must_use]
+pub fn parse_k8s_and_supply_chain_logs(
+    payload: &Value,
+    default_ts_ms: i64,
+) -> Vec<SecurityActivitySignal> {
+    let rows = normalize_telemetry_rows(payload);
+    let mut signals = Vec::new();
+    for (idx, row) in rows.iter().enumerate() {
+        let ts = ts_ms_field(row, default_ts_ms);
+        let actor = {
+            let a = str_field(row, &["actor", "user", "username", "serviceAccount"]);
+            if a.is_empty() { "k8s-actor" } else { a }
+        };
+        let target = {
+            let t = str_field(row, &["resource", "target_resource", "namespace", "pod", "cluster"]);
+            if t.is_empty() { "k8s-cluster" } else { t }
+        };
+        let raw_text = row.to_string();
+        for (mi, m) in evaluate_threat_text(ThreatSurface::KubernetesSupplyChain, &raw_text)
+            .iter()
+            .take(2)
+            .enumerate()
+        {
+            signals.push(m.to_activity_signal(
+                format!("k8s-sig-{}-{idx}-{mi}-{ts}", m.rule.id),
+                ts,
+                actor,
+                target,
+            ));
+        }
+        if signals.len() >= MAX_MULTI_SURFACE_SIGNALS {
+            break;
+        }
+    }
+    signals.truncate(MAX_MULTI_SURFACE_SIGNALS);
+    signals
+}
+
+/// Parses AI / LLM gateway, RAG vector store, and MCP tool-execution telemetry logs
+/// through the canonical 14-rule OWASP LLM Top 10 (2025) & MITRE ATLAS engine.
+#[must_use]
+pub fn parse_ai_llm_and_mcp_logs(
+    payload: &Value,
+    default_ts_ms: i64,
+) -> Vec<SecurityActivitySignal> {
+    let rows = normalize_telemetry_rows(payload);
+    let mut signals = Vec::new();
+    for (idx, row) in rows.iter().enumerate() {
+        let ts = ts_ms_field(row, default_ts_ms);
+        let actor = {
+            let a = str_field(row, &["actor", "user", "session_id", "agent_id", "mcp_server"]);
+            if a.is_empty() { "ai-session" } else { a }
+        };
+        let target = {
+            let t = str_field(row, &["target_resource", "model", "tool_name", "endpoint"]);
+            if t.is_empty() { "ai-gateway" } else { t }
+        };
+        let raw_text = row.to_string();
+        for (mi, m) in evaluate_threat_text(ThreatSurface::AiLlmMcp, &raw_text)
+            .iter()
+            .take(2)
+            .enumerate()
+        {
+            signals.push(m.to_activity_signal(
+                format!("ai-sig-{}-{idx}-{mi}-{ts}", m.rule.id),
+                ts,
+                actor,
+                target,
+            ));
+        }
+        if signals.len() >= MAX_MULTI_SURFACE_SIGNALS {
+            break;
+        }
+    }
     signals.truncate(MAX_MULTI_SURFACE_SIGNALS);
     signals
 }

@@ -422,6 +422,12 @@ pub(super) async fn api_chat_support_draft(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
+    if let Err(code) = validate_same_origin_write_request(&headers) {
+        return secure_json_response(
+            StatusCode::FORBIDDEN,
+            json!({ "error": code, "execution_authority": false }),
+        );
+    }
     let Some(_lease) = try_acquire_chat_write_lease() else {
         return secure_json_response(
             StatusCode::TOO_MANY_REQUESTS,

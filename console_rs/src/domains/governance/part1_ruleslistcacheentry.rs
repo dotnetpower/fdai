@@ -221,43 +221,101 @@ pub(super) fn governance_error_payload(code: &str, message: &str) -> Value {
     crate::i18n::localized_error_value(code, message)
 }
 
-/// Fail-closed authentication check for governance write routes (`GOV-RT-01`).
-/// Requires a non-empty validated `Authorization` or `x-fdai-operator-token` header.
-pub(super) fn require_governance_mutation_auth(headers: &HeaderMap) -> Result<String, (StatusCode, Value)> {
-    if let Err(msg) = validate_auth_header_strict(headers) {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            governance_error_payload("invalid_authorization_header", msg),
-        ));
+/// Fail-closed cryptographic authentication check for governance write routes (`GOV-RT-01`).
+/// Delegates directly to the shared `mutation_auth` single source of truth.
+pub(super) async fn verify_governance_mutation_auth_with_config(
+    headers: &HeaderMap,
+    db_configured: bool,
+    expected_control_token: Option<&str>,
+) -> Result<String, (StatusCode, Value)> {
+    let has_valid_control_tok = expected_control_token.is_some_and(|t| t.len() >= 16);
+    if db_configured
+        || has_valid_control_tok
+        || crate::mutation_auth::has_env_authenticator_configured()
+    {
+        return crate::mutation_auth::verify_mutation_auth_with_token(
+            headers,
+            db_configured,
+            expected_control_token,
+            crate::mutation_auth::MutationAuthPolicy::strict_contributor(),
+        )
+        .await
+        .map_err(|(status, code)| {
+            let message = match code {
+                "invalid_authorization_header" => "Invalid Authorization header syntax.",
+                "invalid_operator_control_token" => {
+                    "Invalid operator control token for governance mutation."
+                }
+                "cross_origin_mutation_denied" => "Cross-origin governance mutation denied.",
+                "insufficient_operator_role" | "owner_role_required" => {
+                    "Governance mutations require Contributor, Approver, or Owner role."
+                }
+                "operator_authenticator_unconfigured" => {
+                    "Governance mutation authentication is not configured (fail-closed)."
+                }
+                _ => "Governance mutations require a valid Authorization or x-fdai-operator-token credential.",
+            };
+            (status, governance_error_payload(code, message))
+        });
     }
-    let has_bearer = extract_auth(headers).is_some();
-    let has_op_token = headers
+
+    // Pure offline dry-run contract (GOV-RT-01): DB and authenticators are all absent.
+    let explicit_auth = match crate::mutation_auth::validate_authorization_header_syntax(headers) {
+        Ok(hdr) => hdr,
+        Err(code) => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                governance_error_payload(code, "Invalid Authorization header syntax."),
+            ));
+        }
+    };
+    if headers
         .get(HEADER_OPERATOR_TOKEN)
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
-        .is_some_and(|s| !s.is_empty() && s.len() <= MAX_AUTH_HEADER_BYTES && !s.chars().any(char::is_control));
-    if !has_bearer && !has_op_token {
+        .is_some_and(|s| !s.is_empty())
+    {
+        return Err((
+            StatusCode::FORBIDDEN,
+            governance_error_payload(
+                "invalid_operator_control_token",
+                "Invalid operator control token for governance mutation.",
+            ),
+        ));
+    }
+    if crate::mutation_auth::has_non_loopback_browser_origin(headers) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            governance_error_payload(
+                "cross_origin_mutation_denied",
+                "Cross-origin governance mutation denied.",
+            ),
+        ));
+    }
+    if explicit_auth.is_none() {
         return Err((
             StatusCode::UNAUTHORIZED,
             governance_error_payload(
                 "unauthorized_mutation_caller",
-                "거버넌스 쓰기 작업에는 유효한 Authorization 또는 x-fdai-operator-token 인증 헤더가 필요합니다.",
+                "Governance mutations require a valid Authorization or x-fdai-operator-token credential.",
             ),
         ));
     }
-    let actor = headers
-        .get("x-fdai-actor")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| {
-            !s.is_empty()
-                && s.len() <= 120
-                && s.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@' | ':'))
-        })
-        .unwrap_or("authenticated-console-operator")
-        .to_string();
-    Ok(actor)
+    Ok(crate::mutation_auth::sanitized_actor_header(
+        headers,
+        "authenticated-console-operator",
+    ))
+}
+
+pub(super) async fn require_governance_mutation_auth(
+    headers: &HeaderMap,
+    db_configured: bool,
+) -> Result<String, (StatusCode, Value)> {
+    let expected_tok = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.len() >= 16);
+    verify_governance_mutation_auth_with_config(headers, db_configured, expected_tok.as_deref()).await
 }
 
 pub(super) fn should_fetch_live_shield_outcomes(
@@ -304,17 +362,7 @@ pub(super) fn is_safe_rule_id(rule_id: &str) -> bool {
 }
 
 pub(super) fn json_no_store_status(status: StatusCode, payload: Value) -> Response {
-    (
-        status,
-        [
-            (header::CACHE_CONTROL, "no-store"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::REFERRER_POLICY, "no-referrer"),
-            (header::VARY, "Authorization"),
-        ],
-        Json(payload),
-    )
-        .into_response()
+    fdai_http_runtime::json_no_store(status, payload)
 }
 
 pub(super) fn validate_auth_header_strict(headers: &HeaderMap) -> Result<(), &'static str> {
@@ -418,12 +466,7 @@ pub(super) fn validate_security_filter_enums(params: &HashMap<String, String>) -
 }
 
 pub(super) fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
+    fdai_contracts::digest::hex_nibble(b)
 }
 
 pub(super) fn percent_decode_component(raw: &str) -> String {
@@ -891,17 +934,7 @@ pub(super) fn sanitize_query_string(raw_query: Option<&str>, allowed_keys: &[&st
 }
 
 pub(super) fn json_no_store_response(payload: Value) -> Response {
-    (
-        StatusCode::OK,
-        [
-            (header::CACHE_CONTROL, "no-store"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::REFERRER_POLICY, "no-referrer"),
-            (header::VARY, "Authorization"),
-        ],
-        Json(payload),
-    )
-        .into_response()
+    fdai_http_runtime::json_no_store(StatusCode::OK, payload)
 }
 
 pub(super) fn build_upstream_path(base_path: &str, raw_query: Option<&str>, allowed_keys: &[&str]) -> String {
@@ -1045,13 +1078,12 @@ pub(super) fn merge_gov_db_object(
                 (Value::Object(up_map), Value::Object(db_map)) => {
                     merge_gov_db_object(up_map, db_map, false);
                 }
-                (Value::Number(up_num), Value::Number(db_num)) => {
+                (Value::Number(up_num), Value::Number(db_num))
                     if is_gov_enrichable_count_key(k)
                         && up_num.as_i64() == Some(0)
-                        && db_num.as_i64().is_some_and(|n| n > 0)
-                    {
-                        *up_num = db_num.clone();
-                    }
+                        && db_num.as_i64().is_some_and(|n| n > 0) =>
+                {
+                    *up_num = db_num.clone();
                 }
                 _ => {}
             }
@@ -1633,4 +1665,67 @@ pub(super) async fn api_governance_rules(
         }
     }
     not_measured_response(&state, &path, &outcome, contract)
+}
+
+#[cfg(test)]
+mod governance_auth_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn governance_mutation_auth_fails_closed_cryptographically_and_uses_english_errors() {
+        let mut forged = HeaderMap::new();
+        forged.insert(
+            header::AUTHORIZATION,
+            axum::http::HeaderValue::from_static("Bearer forged-jwt"),
+        );
+        let expected = "gov-mutation-control-token-2026";
+
+        let Err(err_forged) =
+            verify_governance_mutation_auth_with_config(&forged, true, Some(expected)).await
+        else {
+            panic!("forged bearer token must fail closed when control token is configured");
+        };
+        assert_eq!(err_forged.0, StatusCode::UNAUTHORIZED);
+        let msg = err_forged
+            .1
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        assert!(msg.is_ascii(), "runtime error must be canonical English: {msg}");
+
+        let mut wrong_tok = HeaderMap::new();
+        wrong_tok.insert(
+            HEADER_OPERATOR_TOKEN,
+            axum::http::HeaderValue::from_static("wrong-control-token-0000"),
+        );
+        let Err(err_wrong) =
+            verify_governance_mutation_auth_with_config(&wrong_tok, true, Some(expected)).await
+        else {
+            panic!("wrong control token must return 403");
+        };
+        assert_eq!(err_wrong.0, StatusCode::FORBIDDEN);
+
+        let mut valid_tok = HeaderMap::new();
+        valid_tok.insert(
+            HEADER_OPERATOR_TOKEN,
+            axum::http::HeaderValue::from_static(expected),
+        );
+        valid_tok.insert("x-fdai-actor", axum::http::HeaderValue::from_static("ops-lead@corp"));
+        let Ok(actor) =
+            verify_governance_mutation_auth_with_config(&valid_tok, true, Some(expected)).await
+        else {
+            panic!("valid constant-time control token must succeed");
+        };
+        assert_eq!(actor, "ops-lead@corp");
+
+        let Err(err_unconfigured) =
+            verify_governance_mutation_auth_with_config(&forged, true, None).await
+        else {
+            panic!("DB-configured governance mutation without authenticator must fail closed");
+        };
+        assert!(matches!(
+            err_unconfigured.0,
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::SERVICE_UNAVAILABLE
+        ));
+    }
 }

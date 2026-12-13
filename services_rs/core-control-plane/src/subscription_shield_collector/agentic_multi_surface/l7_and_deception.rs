@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fdai_contracts::subscription_security::{ActivitySignalKind, SecurityActivitySignal};
+use fdai_domain_core::subscription_security_shield::{evaluate_threat_text, ThreatSurface};
 use fdai_http_runtime::serde_json::Value;
 
 use super::time_and_decode::{
@@ -214,29 +215,54 @@ pub fn parse_l7_web_and_waf_logs(
                     uri_decoded.chars().take(96).collect::<String>()
                 ),
             });
-        } else if status >= 400 || is_tor_or_anon {
-            if actor_failed_counts.len() < MAX_TRACKED_ACTORS_PER_BATCH
-                || actor_failed_counts.contains_key(actor_id)
-            {
-                let entry = actor_failed_counts
-                    .entry(actor_id.to_string())
-                    .or_insert_with(|| (0, target.to_string(), Vec::new()));
-                entry.0 = entry.0.saturating_add(1);
-                if entry.2.len() < 128 {
-                    entry.2.push(ts);
+        } else {
+            let row_text = format!("{uri_decoded} {rule} {ua} {host}");
+            let sig_matches = evaluate_threat_text(ThreatSurface::L7WafHttp, &row_text);
+            if !sig_matches.is_empty() {
+                if actor_vectors.len() < MAX_TRACKED_ACTORS_PER_BATCH {
+                    actor_vectors
+                        .entry(actor_id.to_string())
+                        .or_default()
+                        .insert(sig_matches[0].rule.id);
                 }
-            }
-            if target_failed_cohort.len() < MAX_TRACKED_ACTORS_PER_BATCH
-                || target_failed_cohort.contains_key(target)
-            {
-                let cohort = target_failed_cohort
-                    .entry(target.to_string())
-                    .or_insert_with(|| (BTreeSet::new(), Vec::new()));
-                if cohort.0.len() < 128 {
-                    cohort.0.insert(actor_id.to_string());
+                if target_rotated_ips.len() < MAX_TRACKED_ACTORS_PER_BATCH {
+                    target_rotated_ips
+                        .entry(target.to_string())
+                        .or_default()
+                        .insert(actor_id.to_string());
                 }
-                if cohort.1.len() < 128 {
-                    cohort.1.push(ts);
+                for (mi, m) in sig_matches.iter().take(2).enumerate() {
+                    signals.push(m.to_activity_signal(
+                        format!("l7-sig-{}-{idx}-{mi}-{ts}", m.rule.id),
+                        ts,
+                        actor_id,
+                        target,
+                    ));
+                }
+            } else if status >= 400 || is_tor_or_anon {
+                if actor_failed_counts.len() < MAX_TRACKED_ACTORS_PER_BATCH
+                    || actor_failed_counts.contains_key(actor_id)
+                {
+                    let entry = actor_failed_counts
+                        .entry(actor_id.to_string())
+                        .or_insert_with(|| (0, target.to_string(), Vec::new()));
+                    entry.0 = entry.0.saturating_add(1);
+                    if entry.2.len() < 128 {
+                        entry.2.push(ts);
+                    }
+                }
+                if target_failed_cohort.len() < MAX_TRACKED_ACTORS_PER_BATCH
+                    || target_failed_cohort.contains_key(target)
+                {
+                    let cohort = target_failed_cohort
+                        .entry(target.to_string())
+                        .or_default();
+                    if cohort.0.len() < 128 {
+                        cohort.0.insert(actor_id.to_string());
+                    }
+                    if cohort.1.len() < 128 {
+                        cohort.1.push(ts);
+                    }
                 }
             }
         }

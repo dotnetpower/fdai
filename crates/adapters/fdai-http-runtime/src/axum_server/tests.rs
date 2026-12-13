@@ -163,3 +163,174 @@ async fn local_cli_mode_enforces_origin_and_session_token_over_live_axum() {
 
     srv.abort();
 }
+
+#[tokio::test]
+async fn live_ontology_reasoning_endpoints_enforce_causality_confounders_and_nonlinear_twin() {
+    use crate::auth::{LocalAzureCliProfile, OperatorPrincipal, OperatorPrincipalKind};
+    use http_body_util::BodyExt as _;
+    use hyper_util::client::legacy::Client;
+    use hyper_util::rt::TokioExecutor;
+    use std::collections::BTreeSet;
+
+    let tmp_dir = std::env::temp_dir().join(format!("fdai_spa_ont_{}", std::process::id()));
+    let _ = fs::create_dir_all(&tmp_dir);
+    let _ = fs::write(tmp_dir.join("index.html"), "<html>spa</html>");
+    for path in [
+        "/ontology/causal/intervene",
+        "/ontology/causal/counterfactual",
+        "/ontology/causal/simulate-feedback",
+        "/ontology/temporal/infer",
+        "/ontology/temporal/predict-change-risk",
+        "/ontology/twin/simulate",
+        "/ontology/catalog/validate",
+        "/ontology/storage/tiers",
+    ] {
+        assert!(
+            try_serve_static_spa(&tmp_dir, path, "text/html", false, false).is_none(),
+            "SPA fallback must not serve HTML for machine-only route {path}"
+        );
+    }
+    let _ = fs::remove_dir_all(&tmp_dir);
+
+    let mut roles = BTreeSet::new();
+    roles.insert(OperatorRole::Reader);
+    let auth = OperatorAuthenticator::new(AuthMode::LocalAzureCli {
+        profile: LocalAzureCliProfile {
+            oid: String::from("oid-ont-test"),
+            username: String::from("ont@contoso.com"),
+            name: Some(String::from("Ontology Verifier")),
+            roles: vec![String::from("reader")],
+            source: String::from("azure-cli"),
+        },
+        principal: OperatorPrincipal {
+            subject_id: String::from("oid-ont-test"),
+            roles,
+            principal_kind: OperatorPrincipalKind::Human,
+            groups: BTreeSet::new(),
+        },
+        session_token: String::from("ont-session-secret-0123456789abcdef"),
+    });
+    let cfg = ServerRuntimeConfig {
+        service_id: String::from("core-control-plane"),
+        host: String::from("127.0.0.1"),
+        port: 0,
+        static_dir: None,
+        cors_allow_origins: vec![String::from("http://127.0.0.1:5273")],
+        entitlement_notice: String::from("not-activated"),
+        console_runtime_config_json: None,
+    };
+    let app = build_axum_router_with_store(cfg, CompatRouter::new(), auth, RuntimeStateStore::open(None));
+    let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:0").await else {
+        return;
+    };
+    let Ok(addr) = listener.local_addr() else { return };
+    let srv = tokio::spawn(async move {
+        let _ = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await;
+    });
+    let client = Client::builder(TokioExecutor::new()).build_http::<String>();
+    let base = format!("http://{addr}");
+    let auth_hdr = "Bearer ont-session-secret-0123456789abcdef";
+
+    let cf_body = serde_json::json!({
+        "edges": [
+            {"from": "traffic_surge", "to": "cpu_load", "weight": 0.9},
+            {"from": "traffic_surge", "to": "latency", "weight": 0.8},
+            {"from": "cpu_load", "to": "latency", "weight": 0.5}
+        ],
+        "treatment": "cpu_load",
+        "outcome": "latency",
+        "do_value": 0.0,
+        "observed": {"cpu_load": 1.0, "latency": 1.3}
+    });
+    let req = hyper::Request::builder()
+        .method("POST")
+        .uri(format!("{base}/ontology/causal/counterfactual"))
+        .header("authorization", auth_hdr)
+        .header("content-type", "application/json")
+        .body(cf_body.to_string())
+        .expect("cf request");
+    let resp = client.request(req).await.expect("cf response");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = resp.into_body().collect().await.expect("cf body").to_bytes();
+    let cf_json: serde_json::Value = serde_json::from_slice(&bytes).expect("cf json");
+    assert_eq!(cf_json.get("confounder_controlled").and_then(serde_json::Value::as_bool), Some(false));
+    assert_eq!(cf_json.get("evidence_grade_cap").and_then(serde_json::Value::as_str), Some("association_only"));
+
+    let mut z_pts = Vec::new();
+    let mut x_pts = Vec::new();
+    let mut y_pts = Vec::new();
+    for t in 0..24_i64 {
+        let z = ((t as f64) * 1.1).sin() * 2.0 + ((t % 5) as f64) * 0.35;
+        let x = 0.85 * z + if t % 2 == 0 { 0.05 } else { -0.05 };
+        let y = 0.90 * z + if t % 3 == 0 { 0.04 } else { -0.04 };
+        let ts = 1_700_000_000_000 + t * 60_000;
+        z_pts.push(serde_json::json!({"valid_at_ms": ts, "value": z}));
+        x_pts.push(serde_json::json!({"valid_at_ms": ts, "value": x}));
+        y_pts.push(serde_json::json!({"valid_at_ms": ts, "value": y}));
+    }
+    let inf_body = serde_json::json!({
+        "cause_concept": "cpu_load",
+        "effect_concept": "latency",
+        "edges": [
+            {"from": "traffic_surge", "to": "cpu_load", "weight": 0.9},
+            {"from": "traffic_surge", "to": "latency", "weight": 0.9},
+            {"from": "cpu_load", "to": "latency", "weight": 0.4}
+        ],
+        "cause_series": x_pts,
+        "effect_series": y_pts,
+        "confounders": [{"concept": "traffic_surge", "series": z_pts}]
+    });
+    let req = hyper::Request::builder()
+        .method("POST")
+        .uri(format!("{base}/ontology/temporal/infer"))
+        .header("authorization", auth_hdr)
+        .header("content-type", "application/json")
+        .body(inf_body.to_string())
+        .expect("infer request");
+    let resp = client.request(req).await.expect("infer response");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = resp.into_body().collect().await.expect("infer body").to_bytes();
+    let inf_json: serde_json::Value = serde_json::from_slice(&bytes).expect("infer json");
+    assert_eq!(inf_json.get("confounders_evaluated").and_then(serde_json::Value::as_u64), Some(1));
+    assert_eq!(inf_json.get("confounder_blocked").and_then(serde_json::Value::as_bool), Some(true));
+    assert_eq!(inf_json.get("confounder_controlled").and_then(serde_json::Value::as_bool), Some(false));
+    assert_eq!(inf_json.get("evidence_grade").and_then(serde_json::Value::as_str), Some("confounded"));
+
+    let make_twin = |mech: &str| serde_json::json!({
+        "edges": [{"from": "load", "to": "latency", "weight": 1.0, "mechanism": mech, "capacity_ceiling": 1.0}],
+        "initial_state": {"load": 0.9, "latency": 0.1},
+        "branches": [{"branch_id": "b1", "action_type_id": "act.scale", "treatment_node": "load", "do_value": 0.9, "outcome_node": "latency"}],
+        "steps": 6,
+        "damping": 0.5
+    });
+    let post_twin = |payload: serde_json::Value| {
+        let c = client.clone();
+        let url = format!("{base}/ontology/twin/simulate");
+        async move {
+            let req = hyper::Request::builder()
+                .method("POST")
+                .uri(url)
+                .header("authorization", auth_hdr)
+                .header("content-type", "application/json")
+                .body(payload.to_string())
+                .expect("twin req");
+            let resp = c.request(req).await.expect("twin resp");
+            let st = resp.status();
+            let b = resp.into_body().collect().await.expect("twin body").to_bytes();
+            let v: serde_json::Value = serde_json::from_slice(&b).unwrap_or_default();
+            (st, v)
+        }
+    };
+    let (st_lin, v_lin) = post_twin(make_twin("linear")).await;
+    let (st_kq, v_kq) = post_twin(make_twin("queueing_kingman")).await;
+    assert_eq!(st_lin, StatusCode::OK);
+    assert_eq!(st_kq, StatusCode::OK);
+    let y_lin = v_lin["branches"][0]["predicted_outcome"].as_f64().unwrap_or(0.0);
+    let y_kq = v_kq["branches"][0]["predicted_outcome"].as_f64().unwrap_or(0.0);
+    assert!(y_kq > y_lin + 0.5, "queueing_kingman near saturation ({y_kq}) must exceed linear ({y_lin})");
+
+    let (st_bad, _) = post_twin(serde_json::json!({"edges": [{"from": "", "to": "latency", "weight": 1.0}], "branches": []})).await;
+    assert_eq!(st_bad, StatusCode::BAD_REQUEST);
+
+    srv.abort();
+}

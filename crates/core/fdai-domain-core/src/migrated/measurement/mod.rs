@@ -15,7 +15,6 @@ pub mod outcome_assurance;
 pub mod pattern_evidence;
 pub mod pattern_growth;
 pub mod pending_growth;
-pub mod pkg_init;
 pub mod promotion_binding;
 pub mod promotion_gate;
 pub mod prompt_probe;

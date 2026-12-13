@@ -11,6 +11,7 @@ pub mod domains;
 pub mod governance_security_policy;
 pub mod i18n;
 pub mod lineage_graph_layout;
+pub mod mutation_auth;
 pub mod pdf_engine;
 pub mod perf_http;
 pub mod repos;
@@ -166,24 +167,7 @@ pub fn spawn_live_pulse_recorder(db: DbHandle) {
     });
 }
 
-/// RAII drop guard that tracks active SSE stream leases across all domains.
-pub struct SseLeaseDropGuard {
-    active: Arc<AtomicUsize>,
-}
-
-impl SseLeaseDropGuard {
-    #[must_use]
-    pub fn acquire(active: Arc<AtomicUsize>) -> Self {
-        active.fetch_add(1, Ordering::SeqCst);
-        Self { active }
-    }
-}
-
-impl Drop for SseLeaseDropGuard {
-    fn drop(&mut self) {
-        self.active.fetch_sub(1, Ordering::SeqCst);
-    }
-}
+pub use fdai_contracts::sse_guard::{MAX_CONCURRENT_SSE_LEASES, SseLeaseDropGuard};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -239,14 +223,8 @@ impl AppState {
     pub fn from_repo_root(repo_root: PathBuf, operator_url: String) -> Self {
         let upstream = UpstreamClient::new(operator_url.clone());
         let db = DbHandle::from_env();
-        let brand_dir = {
-            let rust_owned = repo_root.join("console_rs/assets/brand");
-            if rust_owned.is_dir() { rust_owned } else { repo_root.join("console/public/brand") }
-        };
-        let agent_icons_dir = {
-            let rust_owned = repo_root.join("console_rs/assets/agent-icons");
-            if rust_owned.is_dir() { rust_owned } else { repo_root.join("console/public/agent-icons") }
-        };
+        let brand_dir = repo_root.join("console_rs/assets/brand");
+        let agent_icons_dir = repo_root.join("console_rs/assets/agent-icons");
         let azure_icons_dir = repo_root.join("tools/architecture-diagrams/assets/azure");
         let self_knowledge =
             fdai_domain_core::self_knowledge_distiller::LiveSelfKnowledgeStore::new(
@@ -276,14 +254,8 @@ impl AppState {
     pub fn from_repo_root_with_local_db(repo_root: PathBuf, operator_url: String) -> Self {
         let upstream = UpstreamClient::new(operator_url.clone());
         let db = DbHandle::from_env_or_local_runtime(&repo_root);
-        let brand_dir = {
-            let rust_owned = repo_root.join("console_rs/assets/brand");
-            if rust_owned.is_dir() { rust_owned } else { repo_root.join("console/public/brand") }
-        };
-        let agent_icons_dir = {
-            let rust_owned = repo_root.join("console_rs/assets/agent-icons");
-            if rust_owned.is_dir() { rust_owned } else { repo_root.join("console/public/agent-icons") }
-        };
+        let brand_dir = repo_root.join("console_rs/assets/brand");
+        let agent_icons_dir = repo_root.join("console_rs/assets/agent-icons");
         let azure_icons_dir = repo_root.join("tools/architecture-diagrams/assets/azure");
         let self_knowledge =
             fdai_domain_core::self_knowledge_distiller::LiveSelfKnowledgeStore::new(

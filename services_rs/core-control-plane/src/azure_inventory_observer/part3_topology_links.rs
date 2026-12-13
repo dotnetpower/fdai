@@ -68,7 +68,7 @@ pub(super) fn extract_resource_topology_links(
                     &mut seen,
                     from_id,
                     from_type,
-                    "depends_on",
+                    "peered_with",
                     remote_id,
                     "network.vnet",
                 );
@@ -99,7 +99,7 @@ pub(super) fn extract_resource_topology_links(
             &mut seen,
             from_id,
             from_type,
-            "depends_on",
+            "routes_to",
             rt_id,
             "network.route-table",
         );
@@ -294,7 +294,7 @@ pub(super) fn extract_resource_topology_links(
                 &mut seen,
                 from_id,
                 from_type,
-                "depends_on",
+                "authorization_targets",
                 scope_id,
                 "resource",
             );
@@ -417,7 +417,7 @@ pub(super) fn extract_resource_topology_links(
                 &mut seen,
                 from_id,
                 from_type,
-                "depends_on",
+                "emits_to",
                 ws_id,
                 "monitoring.log-analytics",
             );
@@ -451,7 +451,137 @@ pub(super) fn extract_resource_topology_links(
         );
     }
 
+    // 14. L7 Workload -> Data-Plane dependencies (Key Vault, Storage, Databases, AI endpoints)
+    for ptr in [
+        "/keyVaultReferenceIdentity",
+        "/configuration/registries/0/identity",
+        "/storageAccountId",
+        "/backupStorageAccountId",
+        "/vaultUri",
+    ] {
+        if let Some(target_ref) = raw_props.pointer(ptr).and_then(Value::as_str) {
+            push_unique_link(
+                &mut out,
+                &mut seen,
+                from_id,
+                from_type,
+                "depends_on",
+                target_ref,
+                "data-plane.dependency",
+            );
+        }
+    }
+    if let Some(app_settings) = raw_props
+        .pointer("/siteConfig/appSettings")
+        .and_then(Value::as_array)
+    {
+        for kv in app_settings.iter().take(64) {
+            if let Some(val) = kv.get("value").and_then(Value::as_str) {
+                if is_valid_arm_resource_ref(val) {
+                    push_unique_link(
+                        &mut out,
+                        &mut seen,
+                        from_id,
+                        from_type,
+                        "depends_on",
+                        val,
+                        "data-plane.dependency",
+                    );
+                }
+            }
+        }
+    }
+
     out
+}
+
+/// Extract the true ARM resource modification/creation timestamp for bitemporal `valid_from`
+/// so `valid_from` reflects real event/effective time instead of always copying `recorded_at`.
+#[must_use]
+pub(super) fn extract_effective_valid_from_iso(envelope: &Value, fallback_now_iso: &str) -> String {
+    for ptr in [
+        "/properties/properties/changedTime",
+        "/properties/properties/systemData/lastModifiedAt",
+        "/properties/properties/timeModified",
+        "/properties/properties/createdTime",
+        "/properties/properties/systemData/createdAt",
+        "/properties/changedTime",
+        "/properties/createdTime",
+    ] {
+        if let Some(ts) = envelope.pointer(ptr).and_then(Value::as_str) {
+            let tr = ts.trim();
+            if tr.len() >= 19
+                && tr.len() <= 40
+                && tr.as_bytes()[4] == b'-'
+                && tr.as_bytes()[7] == b'-'
+                && !tr.chars().any(|c| c.is_control() || matches!(c, '\'' | ';' | '\\'))
+            {
+                return tr.to_string();
+            }
+        }
+    }
+    fallback_now_iso.to_string()
+}
+
+/// Derive observed protective guards (`unless_inhibitors`) directly from a projected resource's
+/// ARM properties so `ontology_topology_bitemporal` carries real causal inhibitors.
+#[must_use]
+pub(super) fn extract_observed_unless_inhibitors(envelope: &Value) -> Vec<String> {
+    let mut guards = BTreeSet::new();
+    let inner = envelope
+        .pointer("/properties/properties")
+        .or_else(|| envelope.get("properties"))
+        .unwrap_or(&Value::Null);
+    if inner.pointer("/networkSecurityGroup/id").and_then(Value::as_str).is_some() {
+        guards.insert(String::from("zero_trust_nsg_guard"));
+    }
+    if inner
+        .get("privateEndpointConnections")
+        .and_then(Value::as_array)
+        .is_some_and(|a| !a.is_empty())
+    {
+        guards.insert(String::from("private_endpoint_isolation"));
+    }
+    if inner
+        .get("publicNetworkAccess")
+        .and_then(Value::as_str)
+        .is_some_and(|s| s.eq_ignore_ascii_case("Disabled"))
+    {
+        guards.insert(String::from("public_network_disabled"));
+    }
+    if inner
+        .get("enableSoftDelete")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || inner
+            .get("enablePurgeProtection")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    {
+        guards.insert(String::from("soft_delete_and_purge_guard"));
+    }
+    if inner.pointer("/autoScaleSettings").is_some()
+        || inner
+            .pointer("/agentPoolProfiles/0/enableAutoScaling")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    {
+        guards.insert(String::from("azure_capacity_watermark_and_autoscale_guard"));
+    }
+    if inner.pointer("/probes").and_then(Value::as_array).is_some_and(|a| !a.is_empty())
+        || inner.pointer("/healthCheckPath").and_then(Value::as_str).is_some_and(|s| !s.is_empty())
+    {
+        guards.insert(String::from("azure_health_probe_and_availability_alert"));
+    }
+    if inner
+        .pointer("/workspaceResourceId")
+        .or_else(|| inner.pointer("/WorkspaceResourceId"))
+        .and_then(Value::as_str)
+        .is_some()
+    {
+        guards.insert(String::from("azure_diagnostic_settings_and_telemetry_watchdog"));
+    }
+    guards.into_iter().collect()
 }
 
 /// Extract topology links (`attached_to` NSG, `depends_on` RouteTable / NAT Gateway) for a nested VNet Subnet.
@@ -484,7 +614,7 @@ pub(super) fn extract_subnet_topology_links(
             &mut seen,
             subnet_neutral_id,
             "network.subnet",
-            "depends_on",
+            "routes_to",
             rt_id,
             "network.route-table",
         );

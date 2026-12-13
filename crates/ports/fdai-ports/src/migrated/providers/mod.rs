@@ -83,7 +83,6 @@ pub mod operator_request_receipt;
 pub mod outbox;
 pub mod pattern_library_writer;
 pub mod pipeline_principal;
-pub mod pkg_init;
 pub mod preflight_check;
 pub mod process_projection;
 pub mod process_runtime;

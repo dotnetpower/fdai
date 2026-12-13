@@ -5,7 +5,6 @@ pub mod grant_registry_loader;
 pub mod issuance;
 pub mod own_role_readback;
 pub mod owner_outcome;
-pub mod pkg_init;
 pub mod proofs;
 pub mod registry_json;
 pub mod rejections;

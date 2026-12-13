@@ -440,11 +440,10 @@ pub fn run_causal_do_and_counterfactual_kernel(
         let exog = BTreeMap::new();
         match g.do_intervention(&treat_node, 1.0, Some(&outcome_node), &exog, &inhibitors) {
             Ok(rec) => {
-                let grade = if used_live_edges >= 2 {
-                    "QUASI_EXPERIMENTAL"
-                } else {
-                    "PREDICTIVE_PRECEDENCE"
-                };
+                // Never fabricate QUASI_EXPERIMENTAL from static topology edge counts alone.
+                // Structural topology without empirical temporal/interventional evidence stays
+                // honestly graded as STRUCTURAL_TOPOLOGY_ONLY.
+                let grade = "STRUCTURAL_TOPOLOGY_ONLY";
                 let effect = rec.post_intervention_values.get(&outcome_node).copied().unwrap_or(0.0);
                 samples.push(format!(
                     "Pearl Rung-2 do({treat_node}=1.0) -> {outcome_node} effect={effect:.2} | severed_parents={} | backdoor_Z={:?} | unless_uncertain={} | grade={grade}",
@@ -561,27 +560,10 @@ pub async fn execute_research_tool(
         } else {
             pg_quote_literal(&format!("%{}%", escape_sql_like_literal(&arg)))
         };
-        let topo_sql = if like_lit.is_empty() {
-            "SELECT COALESCE(source_ref,''), COALESCE(relation_type,'depends_on'), COALESCE(target_ref,'') \
-             FROM ontology_topology_bitemporal WHERE valid_to IS NULL ORDER BY recorded_at DESC NULLS LAST LIMIT 24"
-                .to_string()
-        } else {
-            format!(
-                "SELECT COALESCE(source_ref,''), COALESCE(relation_type,'depends_on'), COALESCE(target_ref,'') \
-                 FROM ontology_topology_bitemporal WHERE valid_to IS NULL \
-                   AND (COALESCE(source_ref,'') ILIKE {like_lit} ESCAPE '\\' OR COALESCE(target_ref,'') ILIKE {like_lit} ESCAPE '\\') \
-                 ORDER BY recorded_at DESC NULLS LAST LIMIT 24"
-            )
-        };
-        let mut edges_raw: Vec<(String, String, String)> = Vec::new();
-        if let Ok(Ok(res)) = tokio::time::timeout(Duration::from_secs(2), client.simple_query(&topo_sql)).await {
-            for row in res.rows {
-                edges_raw.push((col_str(&row, 0), col_str(&row, 1), col_str(&row, 2)));
-            }
-        }
+        let edges_emp = super::empirical_causal_tool::query_empirical_causal_edges(client, &like_lit).await;
         let is_cf = clean_tool == "query_counterfactual_blast_radius";
         let (row_count, summary_ko, summary_en, samples) =
-            run_causal_do_and_counterfactual_kernel(&arg, &edges_raw, is_cf);
+            super::empirical_causal_tool::run_causal_do_and_counterfactual_kernel_empirical(&arg, &edges_emp, is_cf);
         return ResearchToolResult {
             tool: String::from(clean_tool),
             arg,
@@ -1668,16 +1650,72 @@ pub(super) async fn handle_get_deliberation(
     )
 }
 
-pub(super) async fn handle_get_policy(State(state): State<PantheonDeliberationState>) -> impl IntoResponse {
+fn stamp_no_store_headers(headers: &mut HeaderMap) {
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        header::HeaderName::from_static("cross-origin-resource-policy"),
+        HeaderValue::from_static("same-origin"),
+    );
+}
+
+pub(super) async fn handle_deliberation_feedback_authed(
+    state: State<PantheonDeliberationState>,
+    path: AxumPath<String>,
+    headers: HeaderMap,
+    body: Json<DeliberationFeedbackRequest>,
+) -> fdai_http_runtime::axum::response::Response {
+    if let Err(resp) =
+        crate::effect_observation_gateway::require_internal_control_operator(&headers).await
+    {
+        return resp;
+    }
+    let mut resp = handle_deliberation_feedback(state, path, body)
+        .await
+        .into_response();
+    stamp_no_store_headers(resp.headers_mut());
+    resp
+}
+
+pub(super) async fn handle_deliberation_intervene_authed(
+    state: State<PantheonDeliberationState>,
+    path: AxumPath<String>,
+    headers: HeaderMap,
+    body: Json<InterveneDeliberationRequest>,
+) -> fdai_http_runtime::axum::response::Response {
+    if let Err(resp) =
+        crate::effect_observation_gateway::require_internal_control_operator(&headers).await
+    {
+        return resp;
+    }
+    let mut resp = handle_deliberation_intervene(state, path, body)
+        .await
+        .into_response();
+    stamp_no_store_headers(resp.headers_mut());
+    resp
+}
+
+pub(super) async fn handle_get_policy(
+    State(state): State<PantheonDeliberationState>,
+) -> impl IntoResponse {
     let policy = state.load_policy().await;
     let calibration = state.load_calibration().await;
-    (
+    fdai_http_runtime::json_no_store(
         StatusCode::OK,
-        Json(json!({
+        json!({
             "measurement_status": "measured",
             "policy": policy,
             "calibration": calibration
-        })),
+        }),
     )
 }
 
@@ -1692,20 +1730,101 @@ pub(super) async fn handle_put_policy(
         || body.budget.monthly_token_cap > current.budget.monthly_token_cap
         || body.budget.emergency_reserve_pct < current.budget.emergency_reserve_pct
         || (body.enabled && !current.enabled);
+    let auth_res = if widens_budget {
+        crate::effect_observation_gateway::require_internal_control_owner(&headers).await
+    } else {
+        crate::effect_observation_gateway::require_internal_control_operator(&headers).await
+    };
+    if let Err(resp) = auth_res {
+        return resp;
+    }
     if let Err(reason) = crate::llm_budget_lease::verify_policy_mutation_sod(&headers, widens_budget) {
-        return (
+        return fdai_http_runtime::json_no_store(
             StatusCode::FORBIDDEN,
-            Json(json!({ "ok": false, "error": reason })),
+            json!({ "ok": false, "error": reason }),
         );
     }
     match state.save_policy(body).await {
-        Ok(saved) => (
+        Ok(saved) => fdai_http_runtime::json_no_store(
             StatusCode::OK,
-            Json(json!({ "ok": true, "policy": saved })),
+            json!({ "ok": true, "policy": saved }),
         ),
-        Err(err) => (
+        Err(err) => fdai_http_runtime::json_no_store(
             StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": err })),
+            json!({ "ok": false, "error": err }),
         ),
+    }
+}
+
+#[cfg(test)]
+mod auth_hardening_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn mutating_deliberation_routes_fail_closed_without_operator_auth() {
+        let state = PantheonDeliberationState::from_env();
+
+        let put_res = handle_put_policy(
+            State(state.clone()),
+            HeaderMap::new(),
+            Json(DeliberationPolicy::default()),
+        )
+        .await
+        .into_response();
+        assert!(matches!(
+            put_res.status(),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::SERVICE_UNAVAILABLE
+        ));
+
+        let run_res = handle_run_deliberation(
+            State(state.clone()),
+            HeaderMap::new(),
+            Json(RunDeliberationRequest::default()),
+        )
+        .await
+        .into_response();
+        assert!(matches!(
+            run_res.status(),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::SERVICE_UNAVAILABLE
+        ));
+
+        let cal_res = handle_run_calibration(State(state.clone()), HeaderMap::new())
+            .await
+            .into_response();
+        assert!(matches!(
+            cal_res.status(),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::SERVICE_UNAVAILABLE
+        ));
+
+        let fb_res = handle_deliberation_feedback_authed(
+            State(state.clone()),
+            AxumPath(String::from("delib-test-1")),
+            HeaderMap::new(),
+            Json(DeliberationFeedbackRequest {
+                artifact_index: 0,
+                decision: String::from("adopted"),
+                note: String::from("ok"),
+            }),
+        )
+        .await;
+        assert!(matches!(
+            fb_res.status(),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::SERVICE_UNAVAILABLE
+        ));
+
+        let int_res = handle_deliberation_intervene_authed(
+            State(state),
+            AxumPath(String::from("delib-test-1")),
+            HeaderMap::new(),
+            Json(InterveneDeliberationRequest {
+                message: String::from("check"),
+                target_agent: None,
+            }),
+        )
+        .await;
+        assert!(matches!(
+            int_res.status(),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::SERVICE_UNAVAILABLE
+        ));
     }
 }

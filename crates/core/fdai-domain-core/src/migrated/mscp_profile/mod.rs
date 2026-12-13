@@ -7,7 +7,6 @@ pub mod failure_policy;
 pub mod governed_ceiling_binding;
 pub mod observation_worker;
 pub mod pending_effect_store;
-pub mod pkg_init;
 pub mod profile;
 pub mod profile_lifecycle;
 pub mod readiness;

@@ -8,7 +8,6 @@ pub mod metrics;
 pub mod notification_delivery;
 pub mod notifications;
 pub mod ontology_projection;
-pub mod pkg_init;
 pub mod platform_sync;
 pub mod proposal_store;
 pub mod registry;

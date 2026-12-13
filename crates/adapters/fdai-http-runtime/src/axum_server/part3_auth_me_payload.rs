@@ -240,6 +240,15 @@ pub(super) fn try_serve_static_spa(
             | "/ontology/instances/stream"
             | "/ontology/causal/intervene"
             | "/ontology/causal/counterfactual"
+            | "/ontology/causal/simulate-feedback"
+            | "/ontology/temporal/infer"
+            | "/ontology/temporal/predict-change-risk"
+            | "/ontology/twin/simulate"
+            | "/ontology/catalog/validate"
+            | "/ontology/catalog/sync"
+            | "/ontology/telemetry/ingest"
+            | "/ontology/storage/compact"
+            | "/ontology/storage/tiers"
     );
     if !has_file_ext && !is_machine_only && wants_html {
         let idx = static_dir.join("index.html");

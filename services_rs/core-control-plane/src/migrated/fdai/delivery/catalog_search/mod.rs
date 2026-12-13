@@ -26,7 +26,6 @@ pub mod ontology_snapshot_validation;
 pub mod ontology_typed_selection_campaign;
 pub mod ontology_typed_selection_shadow;
 pub mod ontology_vector_store;
-pub mod pkg_init;
 pub mod postgres;
 pub mod postgres_config;
 pub mod postgres_validation_cache;

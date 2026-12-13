@@ -3,9 +3,8 @@
 //! and local broker cleanup commands.
 #![forbid(unsafe_code)]
 
-use ring::digest::{Context, SHA256};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -44,21 +43,8 @@ const EXECUTION_VENUES: &[&str] = &["core", "isolated_executor"];
 const LOCAL_BROKER_GROUP_PREFIX: &str = "fdai-agent-introspection-server.local-";
 const MAX_BROKER_CLEANUP_GROUPS: usize = 32;
 
-fn hex_lower(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        let hi = b >> 4;
-        let lo = b & 0x0f;
-        out.push(char::from(if hi < 10 { b'0' + hi } else { b'a' + (hi - 10) }));
-        out.push(char::from(if lo < 10 { b'0' + lo } else { b'a' + (lo - 10) }));
-    }
-    out
-}
-
 fn sha256_bytes(bytes: &[u8]) -> String {
-    let mut ctx = Context::new(&SHA256);
-    ctx.update(bytes);
-    hex_lower(ctx.finish().as_ref())
+    fdai_contracts::digest::sha256_hex_raw(bytes)
 }
 
 fn is_sha256_hex(s: &str) -> bool {
@@ -68,45 +54,7 @@ fn is_sha256_hex(s: &str) -> bool {
 /// Deterministic canonical JSON (sorted keys, compact separators) matching
 /// `json.dumps(payload, sort_keys=True, separators=(",", ":"))`.
 pub fn canonical_json_bytes(val: &Value) -> Vec<u8> {
-    let mut out = String::new();
-    write_canonical_json(val, &mut out);
-    out.into_bytes()
-}
-
-fn write_canonical_json(val: &Value, out: &mut String) {
-    match val {
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {
-            if let Ok(s) = serde_json::to_string(val) {
-                out.push_str(&s);
-            }
-        }
-        Value::Array(arr) => {
-            out.push('[');
-            for (i, item) in arr.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                write_canonical_json(item, out);
-            }
-            out.push(']');
-        }
-        Value::Object(map) => {
-            let sorted: BTreeMap<&str, &Value> =
-                map.iter().map(|(k, v)| (k.as_str(), v)).collect();
-            out.push('{');
-            for (i, (k, v)) in sorted.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                if let Ok(ks) = serde_json::to_string(k) {
-                    out.push_str(&ks);
-                }
-                out.push(':');
-                write_canonical_json(v, out);
-            }
-            out.push('}');
-        }
-    }
+    fdai_contracts::digest::canonical_json_bytes(val)
 }
 
 // =========================================================================
@@ -542,12 +490,12 @@ pub fn run_local_service_digest(
     if inputs.is_empty() {
         return Err(String::from("local-service-digest: at least one input path is required"));
     }
-    let mut ctx = Context::new(&SHA256);
+    let mut buf: Vec<u8> = Vec::new();
     if !paths_only {
         let sup = workspace_root.join("scripts/automation/run-local-service.sh");
         if let Ok(bytes) = fs::read(&sup) {
-            ctx.update(b"supervision:run-local-service.sh\0");
-            ctx.update(&bytes);
+            buf.extend_from_slice(b"supervision:run-local-service.sh\0");
+            buf.extend_from_slice(&bytes);
         }
     }
     let mut pathspecs: Vec<String> = Vec::new();
@@ -569,9 +517,9 @@ pub fn run_local_service_digest(
             pathspecs.push(if s.is_empty() { String::from(".") } else { s });
         } else if full.is_file() {
             let bytes = fs::read(&full).map_err(|e| format!("read {}: {e}", full.display()))?;
-            ctx.update(b"external:\0");
-            ctx.update(full.to_string_lossy().as_bytes());
-            ctx.update(&bytes);
+            buf.extend_from_slice(b"external:\0");
+            buf.extend_from_slice(full.to_string_lossy().as_bytes());
+            buf.extend_from_slice(&bytes);
         }
     }
     if !pathspecs.is_empty() {
@@ -591,12 +539,12 @@ pub fn run_local_service_digest(
             if !out.status.success() {
                 return Err(format!("git {} failed", sub_args[0]));
             }
-            ctx.update(sub_args[0].as_bytes());
-            ctx.update(b"\0");
-            ctx.update(&out.stdout);
+            buf.extend_from_slice(sub_args[0].as_bytes());
+            buf.extend_from_slice(b"\0");
+            buf.extend_from_slice(&out.stdout);
         }
     }
-    Ok(hex_lower(ctx.finish().as_ref()))
+    Ok(fdai_contracts::digest::sha256_hex_raw(&buf))
 }
 
 // =========================================================================

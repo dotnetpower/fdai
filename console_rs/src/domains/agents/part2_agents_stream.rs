@@ -431,61 +431,30 @@ pub(super) fn is_loopback_origin(raw: &str) -> bool {
         || low.starts_with("https://localhost")
 }
 
-pub(super) fn require_deliberation_write_guard(
+pub(super) async fn require_deliberation_write_guard(
     headers: &HeaderMap,
-    operator_url: &str,
-) -> Result<(), Response> {
-    if let Some(auth_val) = headers.get(header::AUTHORIZATION) {
-        let Ok(auth_str) = auth_val.to_str() else {
-            return Err(json_no_store(
-                StatusCode::BAD_REQUEST,
-                json!({ "ok": false, "error": "invalid_authorization_header" }),
-            ));
-        };
-        if auth_str.len() > MAX_AUTH_HEADER_LEN || auth_str.bytes().any(|b| b < 0x20 || b == 0x7f) {
-            return Err(json_no_store(
-                StatusCode::BAD_REQUEST,
-                json!({ "ok": false, "error": "invalid_authorization_header" }),
-            ));
-        }
-    }
-    if let Some(origin_val) = headers.get(header::ORIGIN) {
-        let Ok(origin_str) = origin_val.to_str() else {
-            return Err(json_no_store(
-                StatusCode::FORBIDDEN,
-                json!({ "ok": false, "error": "cross_origin_deliberation_write_denied" }),
-            ));
-        };
-        if origin_str.bytes().any(|b| b < 0x20 || b == 0x7f) {
-            return Err(json_no_store(
-                StatusCode::BAD_REQUEST,
-                json!({ "ok": false, "error": "invalid_origin_header" }),
-            ));
-        }
-        let has_bearer = headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|s| s.trim_start().len() > 7 && s.trim_start()[..7].eq_ignore_ascii_case("bearer "));
-        if !is_loopback_origin(origin_str) && !has_bearer {
-            return Err(json_no_store(
-                StatusCode::FORBIDDEN,
-                json!({ "ok": false, "error": "cross_origin_deliberation_write_denied" }),
-            ));
-        }
-    }
-    if !crate::upstream::is_loopback_base_url(operator_url) {
-        let has_bearer = headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|s| s.trim_start().len() > 7 && s.trim_start()[..7].eq_ignore_ascii_case("bearer "));
-        if !has_bearer {
-            return Err(json_no_store(
-                StatusCode::UNAUTHORIZED,
-                json!({ "ok": false, "error": "deliberation_write_requires_authorization" }),
-            ));
-        }
-    }
-    Ok(())
+    state: &AppState,
+) -> Result<String, Response> {
+    let _ = is_loopback_origin("http://127.0.0.1");
+    let require_remote_cred = !crate::upstream::is_loopback_base_url(&state.operator_url);
+    let policy = crate::mutation_auth::MutationAuthPolicy {
+        allow_contributor: true,
+        require_owner_only: false,
+        require_credential_when_offline: require_remote_cred,
+    };
+    crate::mutation_auth::verify_mutation_auth(headers, state.db.is_configured(), policy)
+        .await
+        .map_err(|(status, code)| {
+            json_no_store(
+                status,
+                json!({
+                    "ok": false,
+                    "domain": "agents",
+                    "fail_closed": true,
+                    "error": code
+                }),
+            )
+        })
 }
 
 pub(super) async fn core_json_request(
@@ -747,7 +716,7 @@ pub(super) async fn api_agents_deliberation_feedback(
     AxumPath(id): AxumPath<String>,
     body: axum::body::Bytes,
 ) -> Response {
-    if let Err(resp) = require_deliberation_write_guard(&headers, &state.operator_url) {
+    if let Err(resp) = require_deliberation_write_guard(&headers, &state).await {
         return resp;
     }
     let trimmed = id.trim();
@@ -992,7 +961,7 @@ pub(super) async fn api_agents_deliberation_intervene(
     AxumPath(id): AxumPath<String>,
     body: axum::body::Bytes,
 ) -> Response {
-    if let Err(resp) = require_deliberation_write_guard(&headers, &state.operator_url) {
+    if let Err(resp) = require_deliberation_write_guard(&headers, &state).await {
         return resp;
     }
     let trimmed = id.trim();
@@ -1086,7 +1055,7 @@ pub(super) async fn api_agents_deliberation_policy_put(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(resp) = require_deliberation_write_guard(&headers, &state.operator_url) {
+    if let Err(resp) = require_deliberation_write_guard(&headers, &state).await {
         return resp;
     }
     if serde_json::to_vec(&body).map_or(true, |v| v.len() > MAX_DELIB_REQ_JSON_BYTES) {
@@ -1132,7 +1101,7 @@ pub(super) async fn api_agents_deliberation_run(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(resp) = require_deliberation_write_guard(&headers, &state.operator_url) {
+    if let Err(resp) = require_deliberation_write_guard(&headers, &state).await {
         return resp;
     }
     if serde_json::to_vec(&body).map_or(true, |v| v.len() > MAX_DELIB_REQ_JSON_BYTES) {
@@ -1166,7 +1135,7 @@ pub(super) async fn api_agents_deliberation_calibrate(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(resp) = require_deliberation_write_guard(&headers, &state.operator_url) {
+    if let Err(resp) = require_deliberation_write_guard(&headers, &state).await {
         return resp;
     }
     if let Some((status, payload)) = core_json_request(

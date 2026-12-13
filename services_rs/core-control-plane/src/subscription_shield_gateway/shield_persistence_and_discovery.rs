@@ -92,6 +92,8 @@ pub struct ShieldLedgerCheckpoint {
     #[serde(default)]
     pub hot_negative_conformance_entries:
         Vec<fdai_contracts::higher_order_monitor::HotNegativeConformanceEntryContract>,
+    #[serde(default)]
+    pub exemptions: BTreeMap<String, Vec<fdai_contracts::subscription_security::SecurityExemption>>,
 }
 
 /// Evaluates incoming snapshot signals against the subscription's learned 90-day 5-tuple baseline.
@@ -240,6 +242,7 @@ impl SubscriptionShieldGatewayState {
             ontology_causal_hot_summaries: guard.ontology_causal_hot_summaries.clone(),
             hot_causal_reports: guard.hot_causal_reports.clone(),
             hot_negative_conformance_entries: guard.hot_negative_ledger.export_entries(),
+            exemptions: guard.exemptions.clone(),
         };
         fdai_http_runtime::serde_json::to_string_pretty(&cp)
             .map_err(|e| format!("checkpoint serialize error: {e}"))
@@ -263,7 +266,8 @@ impl SubscriptionShieldGatewayState {
             .max(cp.multi_surface_coverages.len())
             .max(cp.ontology_causal_hot_summaries.len())
             .max(cp.hot_causal_reports.len())
-            .max(cp.dynamic_rules.rules.len());
+            .max(cp.dynamic_rules.rules.len())
+            .max(cp.exemptions.len());
         guard.active_incident_states = cp.active_incident_states;
         guard.rolling_provisioning = cp.rolling_provisioning;
         guard.breakout_states = cp.breakout_states;
@@ -274,6 +278,7 @@ impl SubscriptionShieldGatewayState {
         guard.multi_surface_coverages = cp.multi_surface_coverages;
         guard.ontology_causal_hot_summaries = cp.ontology_causal_hot_summaries;
         guard.hot_causal_reports = cp.hot_causal_reports;
+        guard.exemptions = cp.exemptions;
         guard
             .hot_negative_ledger
             .restore_entries(cp.hot_negative_conformance_entries);
@@ -325,6 +330,88 @@ impl SubscriptionShieldGatewayState {
         };
         self.import_ledger_checkpoint_json(&raw).unwrap_or(0)
     }
+
+    /// Proactive fleet-wide blind-spot sweep: inspects `sensor_heartbeats` across EVERY tracked
+    /// subscription so a completely dark subscription (zero new snapshots arriving) immediately
+    /// triggers `[SILENT-LOSS]` Critical admin alerts instead of waiting for recovery.
+    pub fn sweep_silent_subscriptions_at(&self, now_ms: i64) -> Vec<crate::realtime_admin_alert_bridge::AdminAlertSignal> {
+        let per_sub_obs: Vec<(String, Vec<SensorHeartbeatObservation>)> = {
+            let Ok(guard) = self.ledger.read() else {
+                return Vec::new();
+            };
+            guard
+                .sensor_heartbeats
+                .iter()
+                .map(|(sub_id, sensors)| {
+                    let obs = sensors
+                        .values()
+                        .map(|s| SensorHeartbeatObservation {
+                            sensor_id: s.sensor_id.clone(),
+                            sensor_kind: s.sensor_kind.clone(),
+                            last_seen_ms: s.last_seen_ms,
+                            max_silence_ms: s.max_silence_ms,
+                            expected_active: s.expected_active,
+                        })
+                        .collect();
+                    (sub_id.clone(), obs)
+                })
+                .collect()
+        };
+
+        let mut signals = Vec::new();
+        for (sub_id, obs) in per_sub_obs {
+            for silent in fdai_domain_core::unknown_vuln_discovery::detect_silent_disappearance(&obs, now_ms) {
+                signals.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
+                    dedup_key: format!("inv:SILENT:{sub_id}:{}", silent.sensor_id),
+                    source: String::from("subscription_shield_watchdog"),
+                    severity: String::from("critical"),
+                    scope: sub_id.clone(),
+                    title: format!(
+                        "[FDAI CRITICAL][INV-04/10][SILENT-LOSS] Subscription telemetry blind-spot — {}",
+                        silent.sensor_id
+                    ),
+                    body: format!(
+                        "Subscription `{sub_id}` mandatory sensor `{}` ({}) has been silent for {}ms with no fresh snapshots.",
+                        silent.sensor_id, silent.sensor_kind, silent.silent_duration_ms
+                    ),
+                    recommended_action: String::from("verify_uami_rbac_and_diagnostic_settings"),
+                    requires_hil_approval: true,
+                });
+            }
+        }
+        if !signals.is_empty() {
+            let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&signals);
+        }
+        signals
+    }
+}
+
+/// Opt-in background watchdog that periodically sweeps all tracked subscriptions for silent
+/// collector/sensor disappearance (`FDAI_SHIELD_SILENCE_WATCHDOG_SECS`, clamped 30..=3600s).
+/// Default off when unset so unit tests and air-gapped runs emit zero unsolicited alerts.
+pub fn spawn_sensor_silence_watchdog_if_enabled(state: SubscriptionShieldGatewayState) {
+    let Some(interval_secs) = std::env::var("FDAI_SHIELD_SILENCE_WATCHDOG_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|&s| s > 0)
+        .map(|s| s.clamp(30, 3_600))
+    else {
+        return;
+    };
+    if tokio::runtime::Handle::try_current().is_err() {
+        return;
+    }
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(interval_secs));
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+            let _ = state.sweep_silent_subscriptions_at(now_ms);
+        }
+    });
 }
 
 #[cfg(test)]
@@ -554,5 +641,93 @@ mod tests {
             saved_cov.discovered_workspaces,
             vec!["00000000-0000-0000-0000-000000000777"]
         );
+    }
+
+    #[test]
+    fn checkpoint_preserves_governance_exemptions_across_restart() {
+        let state_before = SubscriptionShieldGatewayState::new(Some(String::from("tok-cp-ex")));
+        let now = 1_796_000_000_000_i64;
+        let sub_id = "sub-exemption-persist-01";
+        let ex = fdai_contracts::subscription_security::SecurityExemption {
+            exemption_id: String::from("ex-persist-01"),
+            signature_id: String::from("AP-01"),
+            target_node_id: String::from("vm-jumpbox-01"),
+            approved_by: String::from("var-approver"),
+            rationale: String::from("Temporary maintenance window approved by Var"),
+            expires_at_ms: now + 86_400_000,
+        };
+        {
+            let mut g = state_before.ledger.write().expect("write ledger");
+            g.exemptions.insert(String::from(sub_id), vec![ex.clone()]);
+        }
+        let raw_cp = state_before
+            .export_ledger_checkpoint_json()
+            .expect("export cp");
+        let state_after = SubscriptionShieldGatewayState::new(Some(String::from("tok-cp-ex")));
+        let restored = state_after
+            .import_ledger_checkpoint_json(&raw_cp)
+            .expect("import cp");
+        assert!(restored >= 1);
+        let guard = state_after.ledger.read().expect("read ledger");
+        let restored_list = guard
+            .exemptions
+            .get(sub_id)
+            .expect("exemptions must survive checkpoint restart");
+        assert_eq!(restored_list.len(), 1);
+        assert_eq!(restored_list[0].exemption_id, "ex-persist-01");
+        assert_eq!(restored_list[0].target_node_id, "vm-jumpbox-01");
+    }
+
+    #[test]
+    fn proactive_fleet_silence_sweep_detects_dark_subscription_without_new_snapshot() {
+        let state = SubscriptionShieldGatewayState::new(Some(String::from("tok-silence-sweep")));
+        let t0 = 1_796_000_000_000_i64;
+
+        let mut dark = SubscriptionSecuritySnapshot::new("sub-dark-17", t0);
+        dark.max_freshness_seconds = 300;
+        let _ = evaluate_and_record(&state, dark, None).expect("record dark baseline");
+
+        let mut healthy = SubscriptionSecuritySnapshot::new("sub-healthy-01", t0 + 800_000);
+        healthy.max_freshness_seconds = 300;
+        let _ = evaluate_and_record(&state, healthy, None).expect("record healthy baseline");
+
+        // At t0 + 900_000ms: sub-dark-17 has been silent 900s (>300s) with ZERO new snapshots,
+        // while sub-healthy-01 reported 100s ago (<300s).
+        let alerts = state.sweep_silent_subscriptions_at(t0 + 900_000);
+        assert_eq!(alerts.len(), 1, "only dark subscription must emit [SILENT-LOSS]");
+        assert_eq!(alerts[0].scope, "sub-dark-17");
+        assert_eq!(alerts[0].severity, "critical");
+        assert!(alerts[0].title.contains("[SILENT-LOSS]"));
+    }
+
+    #[test]
+    fn reconcile_resolved_incidents_emits_once_and_prunes_cleared_critical_state() {
+        let mut map = BTreeMap::new();
+        map.insert(
+            String::from("inv:INV-07:abc"),
+            ActiveIncidentAlertState {
+                last_emitted_at_ms: 1_796_000_000_000,
+                last_severity: fdai_contracts::subscription_security::AttackPathSeverity::Critical,
+                last_blast_radius: 96,
+                known_actors: vec![String::from("spn-attacker")],
+                coalesced_count: 2,
+            },
+        );
+        let recovered = crate::subscription_shield_gateway::invariant_alert_bridge::reconcile_resolved_incidents(
+            &mut map,
+            &[],
+            "sub-recov-01",
+        );
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].severity, "resolved");
+        assert!(recovered[0].title.contains("[FDAI RESOLVED]"));
+        assert!(map.is_empty(), "cleared incident key must be pruned so recovery fires once");
+
+        let second = crate::subscription_shield_gateway::invariant_alert_bridge::reconcile_resolved_incidents(
+            &mut map,
+            &[],
+            "sub-recov-01",
+        );
+        assert!(second.is_empty(), "must not spam duplicate recovery alerts");
     }
 }

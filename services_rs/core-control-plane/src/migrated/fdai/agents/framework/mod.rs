@@ -159,7 +159,6 @@ pub mod ontology_index;
 pub mod outbox_publication;
 pub mod owned_answer;
 pub mod pantheon;
-pub mod pkg_init;
 pub mod producer_auth;
 pub mod prompt_audit;
 pub mod proposal_budget;

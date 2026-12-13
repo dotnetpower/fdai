@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 
 use fdai_contracts::subscription_security::{ActivitySignalKind, SecurityActivitySignal};
+use fdai_domain_core::subscription_security_shield::{evaluate_threat_text, ThreatSurface};
 use fdai_http_runtime::serde_json::Value;
 
 use super::time_and_decode::{normalize_telemetry_rows, str_field, ts_ms_field, u64_field};
@@ -83,7 +84,11 @@ pub fn parse_azure_ddos_protection_logs(
             || msg_low.contains("mitigation")
             || packets_dropped >= 1_000
             || bytes_dropped >= 1_000_000;
-        if !is_ddos_row {
+        let canonical_matches = evaluate_threat_text(
+            ThreatSurface::DdosVolumetric,
+            &format!("{category} {msg} {}", row),
+        );
+        if !is_ddos_row && canonical_matches.is_empty() {
             continue;
         }
         let ts = ts_ms_field(row, default_ts_ms);
@@ -97,6 +102,20 @@ pub fn parse_azure_ddos_protection_logs(
             if p.is_empty() { "L3/L4" } else { p }
         };
         let actor_id = if source_ip.is_empty() { "distributed-ddos-volumetric" } else { source_ip };
+        if !canonical_matches.is_empty() && !is_ddos_row {
+            for (mi, m) in canonical_matches.iter().take(2).enumerate() {
+                signals.push(m.to_activity_signal(
+                    format!("ddos-sig-{}-{idx}-{mi}-{ts}", m.rule.id),
+                    ts,
+                    actor_id,
+                    target,
+                ));
+            }
+            if signals.len() >= MAX_MULTI_SURFACE_SIGNALS {
+                break;
+            }
+            continue;
+        }
         let score: u32 = if packets_dropped >= 100_000 || bytes_dropped >= 100_000_000 || cat_low.contains("notification") {
             620
         } else {

@@ -61,10 +61,7 @@ pub(super) fn sanitize_https_url(raw: &str) -> String {
 }
 
 pub(super) fn now_unix_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    fdai_contracts::digest::now_unix_secs()
 }
 
 pub(super) async fn load_msrc_csaf_catalog_async() -> &'static MsrcCsafCatalogCache {

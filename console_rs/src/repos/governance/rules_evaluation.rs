@@ -1262,12 +1262,12 @@ pub async fn update_rule_activation(
             let (err_code, msg) = if shield_rule.locked_mandatory {
                 (
                     "locked_constitutional_floor",
-                    "이 구독 보안 가드 규칙은 헌법적 보안 안전 바닥(잠금 필수)이므로 비활성화하거나 예외 처리할 수 없습니다.",
+                    "This subscription security guard rule is a locked constitutional safety floor and cannot be disabled or exempted.",
                 )
             } else {
                 (
                     "mandatory_severity_locked",
-                    "심각도가 Critical 또는 High인 구독 보안 가드 운영 규칙은 비활성화할 수 없습니다(기한부 HIL 예외만 허용).",
+                    "Critical and High severity subscription security guard rules cannot be disabled; only time-bounded HIL exemptions are permitted.",
                 )
             };
             return Err((
@@ -1308,11 +1308,14 @@ pub async fn update_rule_activation(
             }),
         ));
     }
+    let mandatory_active = is_mandatory_rule_severity(effective_severity);
     let payload = json!({
         "schema_version": "1.0.0",
         "mandatory_severities": ["critical", "high"],
         "rule_id": rule_id,
         "enabled": enabled,
+        "mode": if enabled { "Shadow" } else { "Disabled" },
+        "mandatory_active": mandatory_active,
         "severity": effective_severity,
         "reason": reason,
         "updated_by": actor

@@ -1073,6 +1073,11 @@ pub(super) async fn api_settings_general_patch(
     headers: HeaderMap,
     Json(req): Json<GeneralPatchRequest>,
 ) -> Response {
+    if let Err((status, code)) =
+        verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
+    {
+        return settings_auth_error_response("general", status, code);
+    }
     let any_field = req.locale.is_some()
         || req.answer_detail.is_some()
         || req.answer_format.is_some()
@@ -1422,6 +1427,11 @@ pub(super) async fn api_settings_models_patch(
     headers: HeaderMap,
     Json(req): Json<ModelsPatchRequest>,
 ) -> Response {
+    if let Err((status, code)) =
+        verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
+    {
+        return settings_auth_error_response("models", status, code);
+    }
     let mut changes = Map::new();
 
     if let Some(ref nar) = req.narrator_deployment {
@@ -1549,6 +1559,19 @@ pub(super) async fn api_settings_models_validate_t2(
     headers: HeaderMap,
     Json(req): Json<ValidateT2Request>,
 ) -> Response {
+    let verified_actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        Ok(actor) => actor,
+        Err((status, code)) => {
+            return settings_json_response(
+                status,
+                json!({
+                    "error": code,
+                    "message": "Validating and persisting T2 model configuration requires verified operator credentials",
+                    "execution_authority": false
+                }),
+            );
+        }
+    };
     let primary = req.primary.trim();
     let secondary = req.secondary.trim();
     if primary.is_empty()
@@ -1594,7 +1617,7 @@ pub(super) async fn api_settings_models_validate_t2(
             .execute_audited_kv_mutation(
                 "settings:models:t2-draft:v1",
                 &draft_payload.to_string(),
-                "console-v4-operator",
+                &verified_actor,
                 "settings.models.validate_t2_draft",
                 &idem,
             )

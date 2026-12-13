@@ -164,6 +164,7 @@ jobs:
 
       - name: Ensure Rust toolchain is available
         id: rust
+        if: github.event_name == 'workflow_dispatch'
         run: |
           set -euo pipefail
           export PATH="$HOME/.cargo/bin:$PATH"
@@ -177,6 +178,7 @@ jobs:
           echo "rustc_hash=${rustc_hash}" >> "$GITHUB_OUTPUT"
 
       - name: Restore deployment CLI cargo cache
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -199,22 +201,76 @@ jobs:
           RUSTFLAGS: "-C debuginfo=0"
         run: |
           set -euo pipefail
-          export CARGO_BUILD_JOBS="$(nproc 2>/dev/null || echo 2)"
-          selector=(cargo run --locked -q -p fdai-deployment-cli -- select-changed-images)
-          raw_output="$(
-            if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-              "${selector[@]}" --images "$SELECTED_IMAGES"
-            else
-              [[ "$BASE_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] &&
-                [[ "$BASE_COMMIT_SHA" != "0000000000000000000000000000000000000000" ]] || {
-                  echo "pull-request packaging checks require an exact base SHA" >&2
-                  exit 1
-                }
-              git diff --no-renames --name-only -z "$BASE_COMMIT_SHA" "$TARGET_COMMIT_SHA" |
-                "${selector[@]}" --packaging-only --nul
-            fi
-          )"
-          raw_matrix="$(printf '%s\n' "$raw_output" | sed -n 's/^matrix=//p' | tail -n 1)"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            export CARGO_BUILD_JOBS="$(nproc 2>/dev/null || echo 2)"
+            raw_output="$(cargo run --locked -q -p fdai-deployment-cli -- select-changed-images --images "$SELECTED_IMAGES")"
+            raw_matrix="$(printf '%s\n' "$raw_output" | sed -n 's/^matrix=//p' | tail -n 1)"
+          else
+            [[ "$BASE_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] &&
+              [[ "$BASE_COMMIT_SHA" != "0000000000000000000000000000000000000000" ]] || {
+                echo "pull-request packaging checks require an exact base SHA" >&2
+                exit 1
+              }
+            # Zero-compile PR packaging selector mirroring tools_rs/fdai-deployment-cli/src/supply_chain_ops.rs.
+            raw_matrix="$(
+              git diff --no-renames --name-only "$BASE_COMMIT_SHA" "$TARGET_COMMIT_SHA" |
+                jq -Rsc '
+                  def targets: [
+                    {"dockerfile":"deploy_rs/Dockerfile.distroless","image":"fdai-core-control-plane","service":"core-control-plane","target":"core-control-plane"},
+                    {"dockerfile":"deploy_rs/Dockerfile.distroless","image":"fdai-cost-governance","service":"core-control-plane","target":"cost-governance"},
+                    {"dockerfile":"deploy_rs/Dockerfile.distroless","image":"fdai-operator-service","service":"operator-service","target":"operator-service"},
+                    {"dockerfile":"deploy_rs/Dockerfile.distroless","image":"fdai-document-ingestion-api","service":"document-ingestion-api","target":"document-ingestion-api"},
+                    {"dockerfile":"deploy_rs/Dockerfile.distroless","image":"fdai-document-processing-worker","service":"document-processing-worker","target":"document-processing-worker"},
+                    {"dockerfile":"deploy_rs/Dockerfile.distroless","image":"fdai-isolated-executor","service":"isolated-executor","target":"isolated-executor"},
+                    {"dockerfile":"deploy_rs/Dockerfile.distroless","image":"fdai-system-knowledge-service","service":"system-knowledge-service","target":"system-knowledge-service"}
+                  ];
+                  def is_packaging_input:
+                    if . == "README.md" then false
+                    elif (startswith("services_rs/") or startswith("extensions_rs/cost-governance/") or startswith("crates/")) then
+                      (sub("^(services_rs/|extensions_rs/cost-governance/|crates/)"; "")) as $rel |
+                      if ($rel | contains("/tests/") or startswith("docs/") or contains("/docs/")) then false
+                      elif ($rel | contains("/src/") and endswith(".rs")) then false
+                      else true end
+                    else true end;
+                  def all_exact: [
+                    ".dockerignore",".github/workflows/container-supply-chain.yml",".trivyignore.yaml",
+                    "Cargo.toml","Cargo.lock","deny.toml","config/service-image-build-override.json",
+                    "deploy_rs/Dockerfile.distroless","LICENSE","README.md"
+                  ];
+                  def all_prefixes: [
+                    "crates/contracts/","crates/core/","crates/ports/","crates/adapters/","crates/domain/","tools_rs/fdai-deployment-cli/"
+                  ];
+                  def core_exact: ["docs/internals/sregym-absorption-ledger.json","migrations/0000_execution_order.json"];
+                  def core_prefixes: ["migrations/","config/","policies/","provider-schema-catalog/","rule-catalog/"];
+                  (split("\n") | map(sub("^\\./"; "") | select(length > 0)) | map(select(is_packaging_input))) as $paths |
+                  if ($paths | any(. as $p | (all_exact | index($p) != null) or any(all_prefixes[]; . as $pref | $p | startswith($pref)))) then
+                    {include: targets}
+                  else
+                    (reduce $paths[] as $p ({all: false, sel: []};
+                      if .all then .
+                      elif ($p | startswith("extensions_rs/cost-governance/") or startswith("extensions/cost-governance/")) then
+                        .sel += ["cost-governance"]
+                      else
+                        (if ((core_exact | index($p) != null) or any(core_prefixes[]; . as $pref | $p | startswith($pref))) then
+                          .sel += ["core-control-plane","cost-governance"]
+                        else . end) |
+                        (if $p == "config/agent-stewardship.yaml" then
+                          .sel += ["document-ingestion-api"]
+                        else . end) |
+                        (if ($p | startswith("services_rs/") or startswith("services/")) then
+                          ($p | sub("^(services_rs/|services/)"; "")) as $rest |
+                          ([targets[] | select(. as $t | $rest | startswith($t.service + "/")) | .target]) as $m |
+                          if ($m | length) == 0 then .all = true else .sel += $m end
+                        else . end)
+                      end
+                    )) as $acc |
+                    if $acc.all then {include: targets}
+                    else {include: [targets[] | select(.target as $t | ($acc.sel | index($t) != null))]}
+                    end
+                  end
+                '
+            )"
+          fi
           if [[ -z "$raw_matrix" ]]; then
             raw_matrix='{"include":[]}'
           fi
@@ -342,8 +398,12 @@ jobs:
           file: ${{ matrix.dockerfile }}
           load: true
           push: false
-          cache-from: type=gha,scope=fdai-container-${{ matrix.dockerfile }}
-          cache-to: type=gha,mode=max,scope=fdai-container-${{ matrix.dockerfile }}
+          build-args: |
+            CARGO_PROFILE_RELEASE_LTO=off
+            CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+            CARGO_PROFILE_RELEASE_OPT_LEVEL=1
+          cache-from: type=gha,scope=fdai-container-pr-${{ matrix.dockerfile }}
+          cache-to: type=gha,mode=max,scope=fdai-container-pr-${{ matrix.dockerfile }}
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/${{ matrix.image }}:${{ env.IMAGE_TAG }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
@@ -506,8 +566,8 @@ jobs:
           file: ${{ matrix.dockerfile }}
           load: true
           push: false
-          cache-from: type=gha,scope=fdai-container-${{ matrix.dockerfile }}
-          cache-to: type=gha,mode=max,scope=fdai-container-${{ matrix.dockerfile }}
+          cache-from: type=gha,scope=fdai-container-release-${{ matrix.dockerfile }}
+          cache-to: type=gha,mode=max,scope=fdai-container-release-${{ matrix.dockerfile }}
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/${{ matrix.image }}:${{ env.IMAGE_TAG }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
