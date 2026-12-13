@@ -1,0 +1,470 @@
+//! Unified fail-closed mutation authentication & CSRF origin guard for FDAI Console v4.
+//!
+//! Single source of truth across Console v4 write domains (`settings`, `agent_gateway`,
+//! `governance`, `advisor`, `operations`, `agents`). Enforces:
+//! 1. Strict `Authorization` header syntax validation (rejects oversized or control-char headers).
+//! 2. Constant-time `x-fdai-operator-token` verification against `FDAI_OPERATOR_CONTROL_TOKEN` (>=16B).
+//! 3. Fail-closed cross-origin CSRF denial for non-loopback `Origin`/`Referer` headers when no valid
+//!    cryptographic credential is verified.
+//! 4. Verified loopback same-origin dev `LocalAzureCli` session support (`RUNTIME_ENV=dev` +
+//!    `FDAI_OPERATOR_API_LOCAL_AZURE_CLI=true` + `FDAI_OPERATOR_API_LOCAL_AZURE_CLI_CONFIRM=true` +
+//!    loopback `Host`/`Origin`/`Referer` + absent `Authorization` + `OnceLock`-cached profile).
+//! 5. Cryptographic `OperatorAuthenticator::from_env().require_any(...)` role enforcement whenever
+//!    Entra, E2E Bearer, Dev Mode, or Local Azure CLI auth is configured.
+//! 6. Fail-closed rejection (`401`/`403`/`503`) for forged Bearer tokens, unconfigured live DBs, or
+//!    missing credentials.
+
+use axum::http::{header, HeaderMap, StatusCode};
+use std::sync::OnceLock;
+
+pub const MAX_AUTH_HEADER_BYTES: usize = 4096;
+pub const HEADER_OPERATOR_TOKEN: &str = "x-fdai-operator-token";
+
+#[derive(Clone, Copy, Debug)]
+pub struct MutationAuthPolicy {
+    pub allow_contributor: bool,
+    pub require_owner_only: bool,
+    pub require_credential_when_offline: bool,
+}
+
+impl MutationAuthPolicy {
+    pub const fn operator_write() -> Self {
+        Self {
+            allow_contributor: true,
+            require_owner_only: false,
+            require_credential_when_offline: false,
+        }
+    }
+
+    pub const fn approver_write() -> Self {
+        Self {
+            allow_contributor: false,
+            require_owner_only: false,
+            require_credential_when_offline: false,
+        }
+    }
+
+    pub const fn owner_write() -> Self {
+        Self {
+            allow_contributor: false,
+            require_owner_only: true,
+            require_credential_when_offline: false,
+        }
+    }
+
+    pub const fn strict_contributor() -> Self {
+        Self {
+            allow_contributor: true,
+            require_owner_only: false,
+            require_credential_when_offline: true,
+        }
+    }
+}
+
+pub fn constant_time_eq_str(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut diff: u8 = 0;
+    for (x, y) in ab.iter().zip(bb.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+pub fn is_loopback_host_str(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    let host = if let Some(rest) = trimmed.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        trimmed.split(':').next().unwrap_or("")
+    };
+    matches!(
+        host.to_ascii_lowercase().as_str(),
+        "127.0.0.1" | "localhost" | "::1"
+    )
+}
+
+pub fn is_loopback_url_header(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    let Some(after_scheme) = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let authority = after_scheme.split('/').next().unwrap_or("");
+    is_loopback_host_str(authority)
+}
+
+fn is_truthy_env(key: &str) -> bool {
+    std::env::var(key).is_ok_and(|s| {
+        matches!(
+            s.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    })
+}
+
+pub fn sanitized_actor_header(headers: &HeaderMap, default_actor: &str) -> String {
+    headers
+        .get("x-fdai-actor-id")
+        .or_else(|| headers.get("x-fdai-actor"))
+        .or_else(|| headers.get("x-fdai-operator"))
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 120
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@' | ':'))
+        })
+        .unwrap_or(default_actor)
+        .to_string()
+}
+
+pub fn validate_authorization_header_syntax(headers: &HeaderMap) -> Result<Option<&str>, &'static str> {
+    let Some(val) = headers.get(header::AUTHORIZATION) else {
+        return Ok(None);
+    };
+    let Ok(raw) = val.to_str() else {
+        return Err("invalid_authorization_header");
+    };
+    if raw.len() > MAX_AUTH_HEADER_BYTES || raw.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err("invalid_authorization_header");
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(trimmed))
+}
+
+pub fn has_non_loopback_browser_origin(headers: &HeaderMap) -> bool {
+    let bad_origin = headers.get(header::ORIGIN).is_some_and(|v| {
+        v.to_str()
+            .map(|s| !is_loopback_url_header(s))
+            .unwrap_or(true)
+    });
+    let bad_referer = headers.get(header::REFERER).is_some_and(|v| {
+        v.to_str()
+            .map(|s| !is_loopback_url_header(s))
+            .unwrap_or(true)
+    });
+    bad_origin || bad_referer
+}
+
+/// Verifies a loopback same-origin local dev browser session backed by `az login` (`LocalAzureCli`).
+/// Returns `Some("local-azure-cli:<username>")` ONLY when:
+/// - `RUNTIME_ENV=dev`, `FDAI_OPERATOR_API_LOCAL_AZURE_CLI=true`, `FDAI_OPERATOR_API_LOCAL_AZURE_CLI_CONFIRM=true`
+/// - No explicit `Authorization` header was provided (explicit tokens always undergo cryptographic check)
+/// - `Host` is strictly loopback (`127.0.0.1` / `localhost` / `::1`)
+/// - `Origin` and `Referer` (when present) are strictly loopback
+/// - `OperatorAuthenticator::from_env()` confirms a live `local_cli_profile_and_token()`
+pub fn try_verify_loopback_local_cli_dev_session(headers: &HeaderMap) -> Option<String> {
+    let local_cli_enabled = is_truthy_env("FDAI_OPERATOR_API_LOCAL_AZURE_CLI")
+        && is_truthy_env("FDAI_OPERATOR_API_LOCAL_AZURE_CLI_CONFIRM")
+        && std::env::var("RUNTIME_ENV")
+            .is_ok_and(|s| s.trim().eq_ignore_ascii_case("dev"));
+    if !local_cli_enabled {
+        return None;
+    }
+    let explicit_auth_present = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+    if explicit_auth_present {
+        return None;
+    }
+    let host_ok = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(is_loopback_host_str);
+    if !host_ok || has_non_loopback_browser_origin(headers) {
+        return None;
+    }
+    static LOCAL_CLI_SUBJECT: OnceLock<Option<String>> = OnceLock::new();
+    let verified_subject = LOCAL_CLI_SUBJECT
+        .get_or_init(|| {
+            fdai_http_runtime::OperatorAuthenticator::from_env()
+                .ok()
+                .and_then(|auth| {
+                    auth.local_cli_profile_and_token()
+                        .map(|(p, _)| p.username.clone())
+                })
+                .filter(|s| !s.trim().is_empty())
+        })
+        .clone();
+    verified_subject.map(|subject| format!("local-azure-cli:{subject}"))
+}
+
+pub fn has_env_authenticator_configured() -> bool {
+    (std::env::var("FDAI_ENTRA_TENANT_ID").is_ok_and(|s| !s.trim().is_empty())
+        && std::env::var("FDAI_API_AUDIENCE").is_ok_and(|s| !s.trim().is_empty()))
+        || std::env::var("FDAI_E2E_BEARER").is_ok_and(|s| !s.trim().is_empty())
+        || is_truthy_env("FDAI_OPERATOR_API_DEV_MODE")
+        || is_truthy_env("FDAI_OPERATOR_API_LOCAL_AZURE_CLI")
+}
+
+/// Core fail-closed mutation authentication verifier shared across all Console v4 write domains.
+pub async fn verify_mutation_auth_with_token(
+    headers: &HeaderMap,
+    db_configured: bool,
+    expected_control_token: Option<&str>,
+    policy: MutationAuthPolicy,
+) -> Result<String, (StatusCode, &'static str)> {
+    let explicit_auth_hdr = match validate_authorization_header_syntax(headers) {
+        Ok(hdr) => hdr,
+        Err(code) => return Err((StatusCode::BAD_REQUEST, code)),
+    };
+
+    let valid_expected = expected_control_token.filter(|t| t.len() >= 16);
+    if let Some(provided_tok) = headers
+        .get(HEADER_OPERATOR_TOKEN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if provided_tok.len() > MAX_AUTH_HEADER_BYTES || provided_tok.chars().any(char::is_control) {
+            return Err((StatusCode::BAD_REQUEST, "invalid_operator_control_token"));
+        }
+        if let Some(expected) = valid_expected {
+            if constant_time_eq_str(provided_tok, expected) {
+                return Ok(sanitized_actor_header(
+                    headers,
+                    "verified-control-token-operator",
+                ));
+            }
+            return Err((StatusCode::FORBIDDEN, "invalid_operator_control_token"));
+        }
+    }
+
+    if let Some(local_cli_actor) = try_verify_loopback_local_cli_dev_session(headers) {
+        return Ok(local_cli_actor);
+    }
+
+    if explicit_auth_hdr.is_none() && has_non_loopback_browser_origin(headers) {
+        return Err((StatusCode::FORBIDDEN, "cross_origin_mutation_denied"));
+    }
+
+    if has_env_authenticator_configured() {
+        if let Ok(auth) = fdai_http_runtime::OperatorAuthenticator::from_env() {
+            let allowed: &[fdai_http_runtime::OperatorRole] = if policy.require_owner_only {
+                &[fdai_http_runtime::OperatorRole::Owner]
+            } else if policy.allow_contributor {
+                &[
+                    fdai_http_runtime::OperatorRole::Contributor,
+                    fdai_http_runtime::OperatorRole::Approver,
+                    fdai_http_runtime::OperatorRole::Owner,
+                ]
+            } else {
+                &[
+                    fdai_http_runtime::OperatorRole::Owner,
+                    fdai_http_runtime::OperatorRole::Approver,
+                ]
+            };
+            return match auth.require_any(explicit_auth_hdr, allowed).await {
+                Ok(verified) => Ok(verified.principal.subject_id),
+                Err(fdai_http_runtime::AuthError::Unauthenticated(_)) => {
+                    Err((StatusCode::UNAUTHORIZED, "operator_authentication_required"))
+                }
+                Err(fdai_http_runtime::AuthError::Forbidden(_)) => Err((
+                    StatusCode::FORBIDDEN,
+                    if policy.require_owner_only {
+                        "owner_role_required"
+                    } else {
+                        "insufficient_operator_role"
+                    },
+                )),
+            };
+        }
+    }
+
+    if valid_expected.is_some() {
+        return Err((StatusCode::UNAUTHORIZED, "operator_authentication_required"));
+    }
+    if db_configured {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "operator_authenticator_unconfigured",
+        ));
+    }
+    if explicit_auth_hdr.is_some() || policy.require_credential_when_offline {
+        return Err((StatusCode::UNAUTHORIZED, "operator_authentication_required"));
+    }
+    if has_non_loopback_browser_origin(headers) {
+        return Err((StatusCode::FORBIDDEN, "cross_origin_mutation_denied"));
+    }
+
+    Ok(String::from("console-v4-offline-dryrun"))
+}
+
+pub async fn verify_mutation_auth(
+    headers: &HeaderMap,
+    db_configured: bool,
+    policy: MutationAuthPolicy,
+) -> Result<String, (StatusCode, &'static str)> {
+    let expected_tok = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.len() >= 16);
+    verify_mutation_auth_with_token(headers, db_configured, expected_tok.as_deref(), policy).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    #[tokio::test]
+    async fn forged_bearer_token_is_always_rejected_fail_closed() {
+        let mut forged = HeaderMap::new();
+        forged.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer 12345678"),
+        );
+
+        let err_live = verify_mutation_auth_with_token(
+            &forged,
+            true,
+            Some("fdai-control-secret-token-2026-abcdef"),
+            MutationAuthPolicy::operator_write(),
+        )
+        .await;
+        assert!(matches!(err_live, Err((StatusCode::UNAUTHORIZED, _))));
+
+        let err_offline = verify_mutation_auth_with_token(
+            &forged,
+            false,
+            None,
+            MutationAuthPolicy::operator_write(),
+        )
+        .await;
+        assert!(matches!(
+            err_offline,
+            Err((StatusCode::UNAUTHORIZED, "operator_authentication_required"))
+        ));
+    }
+
+    #[tokio::test]
+    async fn cross_origin_browser_headers_are_rejected_even_offline() {
+        let mut csrf = HeaderMap::new();
+        csrf.insert(header::HOST, HeaderValue::from_static("127.0.0.1:5290"));
+        csrf.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("https://evil.example"),
+        );
+        let res = verify_mutation_auth_with_token(
+            &csrf,
+            false,
+            None,
+            MutationAuthPolicy::operator_write(),
+        )
+        .await;
+        assert!(matches!(
+            res,
+            Err((StatusCode::FORBIDDEN, "cross_origin_mutation_denied"))
+        ));
+
+        let mut csrf_ref = HeaderMap::new();
+        csrf_ref.insert(
+            header::REFERER,
+            HeaderValue::from_static("https://evil.example/attack"),
+        );
+        let res_ref = verify_mutation_auth_with_token(
+            &csrf_ref,
+            true,
+            Some("fdai-control-secret-token-2026-abcdef"),
+            MutationAuthPolicy::approver_write(),
+        )
+        .await;
+        assert!(matches!(
+            res_ref,
+            Err((StatusCode::FORBIDDEN, "cross_origin_mutation_denied"))
+        ));
+    }
+
+    #[tokio::test]
+    async fn constant_time_control_token_and_live_db_fail_closed_invariants() {
+        let expected = "fdai-control-secret-token-2026-abcdef";
+        let mut wrong = HeaderMap::new();
+        wrong.insert(
+            HEADER_OPERATOR_TOKEN,
+            HeaderValue::from_static("fdai-wrong-secret-token-2026-abcdef"),
+        );
+        let err_wrong = verify_mutation_auth_with_token(
+            &wrong,
+            true,
+            Some(expected),
+            MutationAuthPolicy::approver_write(),
+        )
+        .await;
+        assert!(matches!(
+            err_wrong,
+            Err((StatusCode::FORBIDDEN, "invalid_operator_control_token"))
+        ));
+
+        let mut good = HeaderMap::new();
+        good.insert(
+            HEADER_OPERATOR_TOKEN,
+            HeaderValue::from_static("fdai-control-secret-token-2026-abcdef"),
+        );
+        good.insert("x-fdai-operator", HeaderValue::from_static("sec-ops-lead"));
+        let ok = verify_mutation_auth_with_token(
+            &good,
+            true,
+            Some(expected),
+            MutationAuthPolicy::approver_write(),
+        )
+        .await;
+        assert_eq!(ok.as_deref(), Ok("sec-ops-lead"));
+
+        let empty = HeaderMap::new();
+        let unconfigured = verify_mutation_auth_with_token(
+            &empty,
+            true,
+            None,
+            MutationAuthPolicy::operator_write(),
+        )
+        .await;
+        assert!(matches!(
+            unconfigured,
+            Err((StatusCode::SERVICE_UNAVAILABLE, "operator_authenticator_unconfigured"))
+        ));
+
+        let strict_offline = verify_mutation_auth_with_token(
+            &empty,
+            false,
+            None,
+            MutationAuthPolicy::strict_contributor(),
+        )
+        .await;
+        assert!(matches!(
+            strict_offline,
+            Err((StatusCode::UNAUTHORIZED, "operator_authentication_required"))
+        ));
+    }
+
+    #[tokio::test]
+    async fn malformed_authorization_header_returns_bad_request() {
+        let mut bad = HeaderMap::new();
+        let oversized = format!("Bearer {}", "a".repeat(MAX_AUTH_HEADER_BYTES + 16));
+        if let Ok(hv) = HeaderValue::from_str(&oversized) {
+            bad.insert(header::AUTHORIZATION, hv);
+        }
+        let res = verify_mutation_auth_with_token(
+            &bad,
+            false,
+            None,
+            MutationAuthPolicy::operator_write(),
+        )
+        .await;
+        assert!(matches!(
+            res,
+            Err((StatusCode::BAD_REQUEST, "invalid_authorization_header"))
+        ));
+    }
+}

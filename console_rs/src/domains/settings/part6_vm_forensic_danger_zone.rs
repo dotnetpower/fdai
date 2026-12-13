@@ -263,143 +263,18 @@ pub(super) async fn verify_settings_mutation_auth_with_token(
     expected_control_token: Option<&str>,
     require_owner_only: bool,
 ) -> Result<String, (StatusCode, &'static str)> {
-    let valid_expected = expected_control_token.filter(|t| t.len() >= 16);
-    if let Some(provided_tok) = headers
-        .get("x-fdai-operator-token")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        if let Some(expected) = valid_expected {
-            if constant_time_eq_str(provided_tok, expected) {
-                return Ok(sanitized_actor_id(headers)
-                    .unwrap_or_else(|| String::from("verified-control-token-operator")));
-            }
-            return Err((StatusCode::FORBIDDEN, "invalid_operator_control_token"));
-        }
-    }
-
-    let is_loopback_host_str = |raw: &str| -> bool {
-        let trimmed = raw.trim();
-        let host = if let Some(rest) = trimmed.strip_prefix('[') {
-            rest.split(']').next().unwrap_or("")
-        } else {
-            trimmed.split(':').next().unwrap_or("")
-        };
-        matches!(
-            host.to_ascii_lowercase().as_str(),
-            "127.0.0.1" | "localhost" | "::1"
-        )
+    let policy = if require_owner_only {
+        crate::mutation_auth::MutationAuthPolicy::owner_write()
+    } else {
+        crate::mutation_auth::MutationAuthPolicy::approver_write()
     };
-    let is_loopback_url_header = |raw: &str| -> bool {
-        let trimmed = raw.trim();
-        let Some(after_scheme) = trimmed
-            .strip_prefix("http://")
-            .or_else(|| trimmed.strip_prefix("https://"))
-        else {
-            return false;
-        };
-        let authority = after_scheme.split('/').next().unwrap_or("");
-        is_loopback_host_str(authority)
-    };
-    let is_truthy_env = |key: &str| -> bool {
-        std::env::var(key).is_ok_and(|s| {
-            matches!(
-                s.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "yes" | "on"
-            )
-        })
-    };
-    let local_cli_enabled = is_truthy_env("FDAI_OPERATOR_API_LOCAL_AZURE_CLI")
-        && is_truthy_env("FDAI_OPERATOR_API_LOCAL_AZURE_CLI_CONFIRM")
-        && std::env::var("RUNTIME_ENV")
-            .is_ok_and(|s| s.trim().eq_ignore_ascii_case("dev"));
-    let explicit_auth_hdr = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-
-    if local_cli_enabled && explicit_auth_hdr.is_none() {
-        let host_ok = headers
-            .get(axum::http::header::HOST)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(is_loopback_host_str);
-        let origin_ok = headers
-            .get(axum::http::header::ORIGIN)
-            .and_then(|v| v.to_str().ok())
-            .map(is_loopback_url_header)
-            .unwrap_or(true);
-        let referer_ok = headers
-            .get(axum::http::header::REFERER)
-            .and_then(|v| v.to_str().ok())
-            .map(is_loopback_url_header)
-            .unwrap_or(true);
-        if host_ok && origin_ok && referer_ok {
-            static LOCAL_CLI_SUBJECT: std::sync::OnceLock<Option<String>> =
-                std::sync::OnceLock::new();
-            let verified_subject = LOCAL_CLI_SUBJECT
-                .get_or_init(|| {
-                    fdai_http_runtime::OperatorAuthenticator::from_env()
-                        .ok()
-                        .and_then(|auth| {
-                            auth.local_cli_profile_and_token()
-                                .map(|(p, _)| p.username.clone())
-                        })
-                        .filter(|s| !s.trim().is_empty())
-                })
-                .clone();
-            if let Some(subject) = verified_subject {
-                return Ok(format!("local-azure-cli:{subject}"));
-            }
-        }
-    }
-
-    let has_env_auth = (std::env::var("FDAI_ENTRA_TENANT_ID")
-        .is_ok_and(|s| !s.trim().is_empty())
-        && std::env::var("FDAI_API_AUDIENCE").is_ok_and(|s| !s.trim().is_empty()))
-        || std::env::var("FDAI_E2E_BEARER").is_ok_and(|s| !s.trim().is_empty())
-        || is_truthy_env("FDAI_OPERATOR_API_DEV_MODE")
-        || is_truthy_env("FDAI_OPERATOR_API_LOCAL_AZURE_CLI");
-
-    if has_env_auth {
-        if let Ok(auth) = fdai_http_runtime::OperatorAuthenticator::from_env() {
-            let allowed: &[fdai_http_runtime::OperatorRole] = if require_owner_only {
-                &[fdai_http_runtime::OperatorRole::Owner]
-            } else {
-                &[
-                    fdai_http_runtime::OperatorRole::Owner,
-                    fdai_http_runtime::OperatorRole::Approver,
-                ]
-            };
-            return match auth.require_any(explicit_auth_hdr, allowed).await {
-                Ok(verified) => Ok(verified.principal.subject_id),
-                Err(fdai_http_runtime::AuthError::Unauthenticated(_)) => {
-                    Err((StatusCode::UNAUTHORIZED, "operator_authentication_required"))
-                }
-                Err(fdai_http_runtime::AuthError::Forbidden(_)) => Err((
-                    StatusCode::FORBIDDEN,
-                    if require_owner_only {
-                        "owner_role_required"
-                    } else {
-                        "insufficient_operator_role"
-                    },
-                )),
-            };
-        }
-    }
-
-    if valid_expected.is_some() {
-        return Err((StatusCode::UNAUTHORIZED, "operator_authentication_required"));
-    }
-    if db_configured {
-        return Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            "operator_authenticator_unconfigured",
-        ));
-    }
-
-    Ok(String::from("console-v4-offline-dryrun"))
+    crate::mutation_auth::verify_mutation_auth_with_token(
+        headers,
+        db_configured,
+        expected_control_token,
+        policy,
+    )
+    .await
 }
 
 pub(super) async fn verify_settings_mutation_auth(

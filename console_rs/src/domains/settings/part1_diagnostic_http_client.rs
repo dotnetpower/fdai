@@ -1073,6 +1073,11 @@ pub(super) async fn api_settings_general_patch(
     headers: HeaderMap,
     Json(req): Json<GeneralPatchRequest>,
 ) -> Response {
+    if let Err((status, code)) =
+        verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
+    {
+        return settings_auth_error_response("general", status, code);
+    }
     let any_field = req.locale.is_some()
         || req.answer_detail.is_some()
         || req.answer_format.is_some()
@@ -1422,6 +1427,11 @@ pub(super) async fn api_settings_models_patch(
     headers: HeaderMap,
     Json(req): Json<ModelsPatchRequest>,
 ) -> Response {
+    if let Err((status, code)) =
+        verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
+    {
+        return settings_auth_error_response("models", status, code);
+    }
     let mut changes = Map::new();
 
     if let Some(ref nar) = req.narrator_deployment {

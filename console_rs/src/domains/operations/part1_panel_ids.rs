@@ -255,18 +255,17 @@ pub(super) fn auth_header_str(headers: &HeaderMap) -> Option<&str> {
     Some(raw)
 }
 
-pub(super) fn validated_bearer_actor(headers: &HeaderMap) -> Option<&'static str> {
-    let raw = auth_header_str(headers)?;
-    let mut parts = raw.split_whitespace();
-    let scheme = parts.next()?;
-    let token = parts.next()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    if !scheme.eq_ignore_ascii_case("bearer") || token.len() < 8 {
-        return None;
-    }
-    Some("authenticated-operator")
+pub(super) async fn validated_bearer_actor(
+    headers: &HeaderMap,
+    db_configured: bool,
+    require_approver: bool,
+) -> Result<String, (StatusCode, &'static str)> {
+    let policy = if require_approver {
+        crate::mutation_auth::MutationAuthPolicy::approver_write()
+    } else {
+        crate::mutation_auth::MutationAuthPolicy::strict_contributor()
+    };
+    crate::mutation_auth::verify_mutation_auth(headers, db_configured, policy).await
 }
 
 pub(super) fn query_param_value(uri: &Uri, name: &str) -> Option<String> {
@@ -1201,7 +1200,7 @@ pub(super) async fn api_operations_create_incident(
                 "execution_authority": false,
                 "observed_unix_ms": now_unix_ms(),
                 "error": "invalid_title",
-                "message": "장애 제목은 제어문자 없이 5자 이상 160자 이하로 입력해야 합니다."
+                "message": "Incident title must be 5 to 160 characters without control characters."
             }),
         );
     }
@@ -1218,7 +1217,7 @@ pub(super) async fn api_operations_create_incident(
                 "execution_authority": false,
                 "observed_unix_ms": now_unix_ms(),
                 "error": "invalid_severity",
-                "message": "심각도는 critical, high, medium, low 중 하나여야 합니다."
+                "message": "Severity must be one of: critical, high, medium, low."
             }),
         );
     }
@@ -1235,7 +1234,7 @@ pub(super) async fn api_operations_create_incident(
                 "execution_authority": false,
                 "observed_unix_ms": now_unix_ms(),
                 "error": "invalid_subscription",
-                "message": "유효한 대상 구독 식별자가 필요합니다."
+                "message": "A valid target subscription identifier is required."
             }),
         );
     }
@@ -1253,7 +1252,7 @@ pub(super) async fn api_operations_create_incident(
                 "execution_authority": false,
                 "observed_unix_ms": now_unix_ms(),
                 "error": "invalid_resource",
-                "message": "대상 리소스는 제어문자 없이 2자 이상 120자 이하로 입력해야 합니다."
+                "message": "Target resource must be 2 to 120 characters without control characters."
             }),
         );
     }
@@ -1270,7 +1269,7 @@ pub(super) async fn api_operations_create_incident(
                 "execution_authority": false,
                 "observed_unix_ms": now_unix_ms(),
                 "error": "invalid_vertical",
-                "message": "영역은 sre, security, finops 중 하나여야 합니다."
+                "message": "Vertical must be one of: sre, security, finops."
             }),
         );
     }
@@ -1288,7 +1287,7 @@ pub(super) async fn api_operations_create_incident(
                 "execution_authority": false,
                 "observed_unix_ms": now_unix_ms(),
                 "error": "invalid_summary",
-                "message": "초기 상황 및 근거는 제어문자 없이 10자 이상 2000자 이하로 입력해야 합니다."
+                "message": "Summary must be 10 to 2000 characters without control characters."
             }),
         );
     }
@@ -1305,7 +1304,7 @@ pub(super) async fn api_operations_create_incident(
                     "execution_authority": false,
                     "observed_unix_ms": now_unix_ms(),
                     "error": "invalid_idempotency_key",
-                    "message": "유효한 멱등키(idempotency_key) 형식이 필요합니다."
+                    "message": "A valid idempotency_key format is required."
                 }),
             );
         }
@@ -1355,26 +1354,29 @@ pub(super) async fn api_operations_create_incident(
     }
 
     if !up.reachable && state.db.mutations_allowed() {
-        let Some(actor) = validated_bearer_actor(&headers) else {
-            return json_no_store_response(
-                StatusCode::UNAUTHORIZED,
-                json!({
-                    "source": "console-v4-rust",
-                    "domain": "operations",
-                    "panel": "incidents",
-                    "endpoint": "/incidents",
-                    "measurement_state": "not-measured",
-                    "measurement_status": "not-measured",
-                    "recorded": false,
-                    "persisted": false,
-                    "fail_closed": true,
-                    "execution_authority": false,
-                    "origin": "human-manual",
-                    "observed_unix_ms": now_unix_ms(),
-                    "error": "bearer_token_required",
-                    "reason": "DB 직접 영속화에는 유효한 Bearer 인증 토큰이 필요합니다."
-                }),
-            );
+        let actor = match validated_bearer_actor(&headers, state.db.is_configured(), false).await {
+            Ok(a) => a,
+            Err((status, code)) => {
+                return json_no_store_response(
+                    status,
+                    json!({
+                        "source": "console-v4-rust",
+                        "domain": "operations",
+                        "panel": "incidents",
+                        "endpoint": "/incidents",
+                        "measurement_state": "not-measured",
+                        "measurement_status": "not-measured",
+                        "recorded": false,
+                        "persisted": false,
+                        "fail_closed": true,
+                        "execution_authority": false,
+                        "origin": "human-manual",
+                        "observed_unix_ms": now_unix_ms(),
+                        "error": code,
+                        "reason": "Verified operator credentials are required to persist direct DB incidents."
+                    }),
+                );
+            }
         };
         let ts = now_unix_ms();
         let inc_id = format!("INC-V4-{ts}");
@@ -1404,7 +1406,7 @@ pub(super) async fn api_operations_create_incident(
             .execute_audited_kv_mutation(
                 &kv_key,
                 &stored.to_string(),
-                actor,
+                &actor,
                 "operations.incident.create",
                 &idem,
             )

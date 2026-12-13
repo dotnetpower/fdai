@@ -751,6 +751,11 @@ pub(super) async fn api_settings_iam_request_create(
     headers: HeaderMap,
     Json(req): Json<IamAccessRequestCreate>,
 ) -> Response {
+    if let Err((status, code)) =
+        verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
+    {
+        return settings_auth_error_response("iam", status, code);
+    }
     let requester = req.requester_subject_id.trim();
     if requester.is_empty() || requester.len() > MAX_ID_LEN || has_control_chars(requester) {
         return settings_json_response(

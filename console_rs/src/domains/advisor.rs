@@ -74,6 +74,31 @@ fn extract_auth(headers: &HeaderMap) -> Option<String> {
         .map(ToString::to_string)
 }
 
+async fn require_advisor_mutation_auth(
+    headers: &HeaderMap,
+    state: &AppState,
+) -> Result<String, Response> {
+    crate::mutation_auth::verify_mutation_auth(
+        headers,
+        state.db.is_configured(),
+        crate::mutation_auth::MutationAuthPolicy::operator_write(),
+    )
+    .await
+    .map_err(|(status, code)| {
+        json_no_store(
+            status,
+            json!({
+                "ok": false,
+                "domain": "advisor",
+                "fail_closed": true,
+                "execution_authority": false,
+                "error": code,
+                "message": "Advisor mutations require verified operator credentials."
+            }),
+        )
+    })
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         // Permanent redirects from legacy standalone /advisor/* routes to native integrated panels
@@ -684,11 +709,14 @@ struct DispositionReq {
 }
 
 async fn api_advisor_disposition(
+    State(state): State<AppState>,
     headers: HeaderMap,
     AxumPath(rule_id): AxumPath<String>,
     Json(body): Json<DispositionReq>,
 ) -> Response {
-    let _auth = extract_auth(&headers);
+    if let Err(resp) = require_advisor_mutation_auth(&headers, &state).await {
+        return resp;
+    }
     if !is_safe_rule_id(&rule_id) {
         return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": "invalid_rule_id" }));
     }
@@ -728,7 +756,9 @@ async fn api_advisor_review_fix(
     AxumPath(rule_id): AxumPath<String>,
     Json(body): Json<ReviewFixReq>,
 ) -> Response {
-    let _auth = extract_auth(&headers);
+    if let Err(resp) = require_advisor_mutation_auth(&headers, &state).await {
+        return resp;
+    }
     if !is_safe_rule_id(&rule_id) {
         return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": "invalid_rule_id" }));
     }
@@ -765,11 +795,14 @@ struct FeedbackReq {
 }
 
 async fn api_advisor_feedback(
+    State(state): State<AppState>,
     headers: HeaderMap,
     AxumPath(rule_id): AxumPath<String>,
     Json(body): Json<FeedbackReq>,
 ) -> Response {
-    let _auth = extract_auth(&headers);
+    if let Err(resp) = require_advisor_mutation_auth(&headers, &state).await {
+        return resp;
+    }
     if !is_safe_rule_id(&rule_id) || has_control_chars(&body.reason) {
         return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": "invalid_input" }));
     }
@@ -870,7 +903,9 @@ async fn api_advisor_create_assessment(
     headers: HeaderMap,
     Json(body): Json<CreateAssessmentReq>,
 ) -> Response {
-    let _auth = extract_auth(&headers);
+    if let Err(resp) = require_advisor_mutation_auth(&headers, &state).await {
+        return resp;
+    }
     let name = body.name.trim();
     let framework = body.framework.trim();
     let workload = body.workload.trim();
@@ -1039,7 +1074,9 @@ async fn api_advisor_workbook_query(
     headers: HeaderMap,
     Json(body): Json<WorkbookQueryReq>,
 ) -> Response {
-    let _auth = extract_auth(&headers);
+    if let Err(resp) = require_advisor_mutation_auth(&headers, &state).await {
+        return resp;
+    }
     if body.iql.len() > MAX_IQL_LEN || has_control_chars(&body.iql) {
         return json_no_store(
             StatusCode::BAD_REQUEST,
@@ -1134,10 +1171,13 @@ fn default_true() -> bool {
 }
 
 async fn api_advisor_upsert_alert(
+    State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<CreateAlertReq>,
 ) -> Response {
-    let _auth = extract_auth(&headers);
+    if let Err(resp) = require_advisor_mutation_auth(&headers, &state).await {
+        return resp;
+    }
     let name = body.name.trim();
     if name.is_empty() || name.len() > 160 || has_control_chars(name) || has_control_chars(&body.description) {
         return json_no_store(
@@ -1204,10 +1244,13 @@ struct BatchOpReq {
 }
 
 async fn api_advisor_batch_alerts(
+    State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<BatchOpReq>,
 ) -> Response {
-    let _auth = extract_auth(&headers);
+    if let Err(resp) = require_advisor_mutation_auth(&headers, &state).await {
+        return resp;
+    }
     if !matches!(body.op.as_str(), "enable" | "disable" | "delete") || body.ids.len() > MAX_RESOURCE_IDS {
         return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": "invalid_batch_op" }));
     }
@@ -1252,10 +1295,13 @@ struct CreateDigestReq {
 }
 
 async fn api_advisor_upsert_digest(
+    State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<CreateDigestReq>,
 ) -> Response {
-    let _auth = extract_auth(&headers);
+    if let Err(resp) = require_advisor_mutation_auth(&headers, &state).await {
+        return resp;
+    }
     let name = body.name.trim();
     if name.is_empty() || name.len() > 160 || has_control_chars(name) {
         return json_no_store(
@@ -1326,10 +1372,13 @@ async fn api_advisor_upsert_digest(
 }
 
 async fn api_advisor_batch_digests(
+    State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<BatchOpReq>,
 ) -> Response {
-    let _auth = extract_auth(&headers);
+    if let Err(resp) = require_advisor_mutation_auth(&headers, &state).await {
+        return resp;
+    }
     if !matches!(body.op.as_str(), "enable" | "disable" | "delete") || body.ids.len() > MAX_RESOURCE_IDS {
         return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": "invalid_batch_op" }));
     }
@@ -1361,10 +1410,13 @@ async fn api_advisor_config(State(state): State<AppState>, headers: HeaderMap) -
 }
 
 async fn api_advisor_update_config(
+    State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<AdvisorConfigState>,
 ) -> Response {
-    let _auth = extract_auth(&headers);
+    if let Err(resp) = require_advisor_mutation_auth(&headers, &state).await {
+        return resp;
+    }
     match adv_repo::update_config(body) {
         Ok(saved) => json_no_store(
             StatusCode::OK,
@@ -1698,5 +1750,28 @@ mod tests {
             Some("2030-01-01T00:00:00Z"),
             "2026-11-27T00:00:00Z"
         ));
+
+        // Cross-origin and forged Bearer mutations must be rejected fail-closed
+        let valid_cfg_json = r#"{"excluded_resource_groups":[],"low_cpu_threshold_p95":10,"lookback_days":30,"ri_term":"P1Y","min_monthly_savings_usd":0,"environment_profile":"balanced","updated_at":""}"#;
+        if let Ok(req_csrf) = Request::builder()
+            .method("POST")
+            .uri("/api/v4/advisor/config")
+            .header("content-type", "application/json")
+            .header(header::ORIGIN, "https://evil.example")
+            .body(Body::from(valid_cfg_json))
+        {
+            let Ok(resp_csrf) = app.clone().oneshot(req_csrf).await;
+            assert_eq!(resp_csrf.status(), StatusCode::FORBIDDEN);
+        }
+        if let Ok(req_forged) = Request::builder()
+            .method("POST")
+            .uri("/api/v4/advisor/config")
+            .header("content-type", "application/json")
+            .header(header::AUTHORIZATION, "Bearer 12345678")
+            .body(Body::from(valid_cfg_json))
+        {
+            let Ok(resp_forged) = app.clone().oneshot(req_forged).await;
+            assert_eq!(resp_forged.status(), StatusCode::UNAUTHORIZED);
+        }
     }
 }

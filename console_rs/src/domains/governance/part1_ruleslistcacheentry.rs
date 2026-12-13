@@ -285,11 +285,23 @@ pub(super) async fn verify_governance_mutation_auth_with_config(
         }
     }
 
-    let has_env_auth = (std::env::var("FDAI_ENTRA_TENANT_ID").is_ok_and(|s| !s.trim().is_empty())
-        && std::env::var("FDAI_API_AUDIENCE").is_ok_and(|s| !s.trim().is_empty()))
-        || std::env::var("FDAI_E2E_BEARER").is_ok_and(|s| !s.trim().is_empty())
-        || std::env::var("FDAI_OPERATOR_API_DEV_MODE").is_ok_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
-        || std::env::var("FDAI_OPERATOR_API_LOCAL_AZURE_CLI").is_ok_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"));
+    if let Some(local_cli_actor) = crate::mutation_auth::try_verify_loopback_local_cli_dev_session(headers) {
+        return Ok(local_cli_actor);
+    }
+
+    if headers.get(header::AUTHORIZATION).is_none()
+        && crate::mutation_auth::has_non_loopback_browser_origin(headers)
+    {
+        return Err((
+            StatusCode::FORBIDDEN,
+            governance_error_payload(
+                "cross_origin_mutation_denied",
+                "Cross-origin governance mutation denied.",
+            ),
+        ));
+    }
+
+    let has_env_auth = crate::mutation_auth::has_env_authenticator_configured();
 
     if has_env_auth {
         if let Ok(auth) = fdai_http_runtime::OperatorAuthenticator::from_env() {

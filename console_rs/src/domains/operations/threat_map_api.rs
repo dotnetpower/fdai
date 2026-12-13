@@ -877,7 +877,7 @@ pub(super) async fn api_operations_threat_map_ingest(
     headers: HeaderMap,
     Json(req): Json<ThreatMapIngestRequest>,
 ) -> Response {
-    let verified_actor = match enforce_code_security_write_auth(&headers, &state) {
+    let verified_actor = match enforce_code_security_write_auth(&headers, &state).await {
         Ok(a) => a,
         Err(resp) => return resp,
     };

@@ -600,32 +600,132 @@ pub(crate) fn classify_audit_entry(
     )
 }
 
-pub(super) async fn check_head_integrity(db: &DbHandle, window: usize) -> Option<(usize, usize, Option<i64>)> {
-    let lim = window.clamp(2, 100);
-    let sql = format!(
-        "SELECT seq, previous_hash, entry_hash FROM audit_log ORDER BY seq DESC LIMIT {lim}"
-    );
-    let res = db.query_single_readonly(&sql).await.ok()?;
-    let mut link_gaps = 0_usize;
-    let mut prev_seq: Option<i64> = None;
-    let mut prev_expected_hash: Option<String> = None;
-    let latest_seq = res.rows.first().and_then(|r| cell_i64(r, 0));
+/// Walks committed head-hash ancestry (`previous_hash -> entry_hash`) rather than requiring
+/// contiguous PostgreSQL SERIAL sequence numbers, so rolled-back sequence gaps and preserved
+/// detached histories do not trigger false `tampered` alerts while real missing/broken links
+/// or cycles are still flagged immediately.
+pub(super) fn verify_hash_ancestry_window(
+    rows: &[(i64, String, String)],
+    max_links: usize,
+) -> (usize, usize, Option<i64>) {
+    let Some((head_seq, head_prev, head_entry)) = rows.first() else {
+        return (0, 0, None);
+    };
+    let latest_seq = Some(*head_seq);
+    let min_seq = rows.iter().map(|(s, _, _)| *s).min().unwrap_or(*head_seq);
 
-    for r in &res.rows {
-        let seq = cell_i64(r, 0);
-        let prev_hash = cell_str(r, 1);
-        let entry_hash = cell_str(r, 2);
-        if let (Some(ps), Some(cur), Some(exp)) = (prev_seq, seq, prev_expected_hash.as_ref()) {
-            if ps != cur + 1 {
+    let mut by_hash: std::collections::HashMap<&str, (i64, &str)> =
+        std::collections::HashMap::with_capacity(rows.len());
+    for (seq, prev_h, entry_h) in rows {
+        let eh = entry_h.trim();
+        if !eh.is_empty() {
+            by_hash
+                .entry(eh)
+                .and_modify(|existing| {
+                    if *seq > existing.0 {
+                        *existing = (*seq, prev_h.trim());
+                    }
+                })
+                .or_insert((*seq, prev_h.trim()));
+        }
+    }
+
+    let is_genesis = |h: &str| -> bool {
+        h.is_empty()
+            || h.eq_ignore_ascii_case("genesis")
+            || h.bytes().all(|b| b == b'0')
+    };
+
+    let mut visited: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let head_eh = head_entry.trim();
+    if !head_eh.is_empty() {
+        visited.insert(head_eh);
+    }
+
+    let mut link_gaps = 0_usize;
+    let mut verified_rows = 1_usize;
+    let mut cur_seq = *head_seq;
+    let mut cur_prev = head_prev.trim();
+
+    while verified_rows < max_links {
+        if is_genesis(cur_prev) {
+            break;
+        }
+        if let Some(&(parent_seq, parent_prev)) = by_hash.get(cur_prev) {
+            if !visited.insert(cur_prev) || parent_seq >= cur_seq {
                 link_gaps = link_gaps.saturating_add(1);
-            } else if !exp.is_empty() && exp != &entry_hash {
+                break;
+            }
+            cur_seq = parent_seq;
+            cur_prev = parent_prev;
+            verified_rows = verified_rows.saturating_add(1);
+        } else {
+            if cur_seq > min_seq {
                 link_gaps = link_gaps.saturating_add(1);
             }
+            break;
         }
-        prev_seq = seq;
-        prev_expected_hash = Some(prev_hash);
     }
-    Some((link_gaps, res.rows.len(), latest_seq))
+
+    (link_gaps, verified_rows, latest_seq)
+}
+
+pub(super) async fn check_head_integrity(db: &DbHandle, window: usize) -> Option<(usize, usize, Option<i64>)> {
+    let lim = window.clamp(2, 100);
+    let fetch_lim = (lim.saturating_mul(4)).clamp(8, 400);
+    let sql = format!(
+        "SELECT seq, previous_hash, entry_hash FROM audit_log ORDER BY seq DESC LIMIT {fetch_lim}"
+    );
+    let res = db.query_single_readonly(&sql).await.ok()?;
+    let parsed: Vec<(i64, String, String)> = res
+        .rows
+        .iter()
+        .filter_map(|r| {
+            let seq = cell_i64(r, 0)?;
+            Some((seq, cell_str(r, 1), cell_str(r, 2)))
+        })
+        .collect();
+    Some(verify_hash_ancestry_window(&parsed, lim))
+}
+
+#[cfg(test)]
+mod head_integrity_tests {
+    use super::verify_hash_ancestry_window;
+
+    #[test]
+    fn hash_ancestry_accepts_rolled_back_seq_skip_and_detached_history() {
+        let rows = vec![
+            (104334, String::from("h333"), String::from("h334")),
+            (104333, String::from("h331"), String::from("h333")),
+            // Detached historical row with non-ancestral hash
+            (104332, String::from("detached_prev"), String::from("detached_h")),
+            // Rolled-back SERIAL seq gap (104330 skipped), hash link intact
+            (104331, String::from("h329"), String::from("h331")),
+            (104329, String::from("00000000"), String::from("h329")),
+        ];
+        let (gaps, verified, latest) = verify_hash_ancestry_window(&rows, 50);
+        assert_eq!(gaps, 0);
+        assert_eq!(verified, 4);
+        assert_eq!(latest, Some(104334));
+    }
+
+    #[test]
+    fn hash_ancestry_flags_broken_link_and_cycle() {
+        let broken = vec![
+            (10, String::from("h9_missing"), String::from("h10")),
+            (9, String::from("h8"), String::from("h9_tampered")),
+            (8, String::from("0000"), String::from("h8")),
+        ];
+        let (gaps, _, _) = verify_hash_ancestry_window(&broken, 10);
+        assert_eq!(gaps, 1);
+
+        let cyclic = vec![
+            (5, String::from("h5"), String::from("h5")),
+            (4, String::from("0000"), String::from("h4")),
+        ];
+        let (cycle_gaps, _, _) = verify_hash_ancestry_window(&cyclic, 10);
+        assert_eq!(cycle_gaps, 1);
+    }
 }
 
 pub(super) fn json_non_empty_str(map: &serde_json::Map<String, Value>, key: &str) -> Option<String> {
@@ -1396,9 +1496,7 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
         }
     }
 
-    let mut link_gaps = 0_usize;
-    let mut prev_seq: Option<i64> = None;
-    let mut prev_expected_hash: Option<String> = None;
+    let mut window_links: Vec<(i64, String, String)> = Vec::with_capacity(slice_len);
     let mut items: Vec<Value> = Vec::with_capacity(slice_len);
 
     for r in res.rows.iter().take(slice_len) {
@@ -1422,15 +1520,9 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
         let entry_severity = cell_str(r, 17);
         let entry_approval_id = cell_str(r, 18);
 
-        if let (Some(ps), Some(cur), Some(exp)) = (prev_seq, seq, prev_expected_hash.as_ref()) {
-            if !has_non_seq_filter && ps != cur + 1 {
-                link_gaps = link_gaps.saturating_add(1);
-            } else if ps == cur + 1 && !exp.is_empty() && exp != &entry_hash {
-                link_gaps = link_gaps.saturating_add(1);
-            }
+        if let Some(cur_seq) = seq {
+            window_links.push((cur_seq, prev_hash.clone(), entry_hash.clone()));
         }
-        prev_seq = seq;
-        prev_expected_hash = Some(prev_hash.clone());
 
         let hil_meta = if !corr.is_empty() {
             hil_by_corr.get(&corr)
@@ -1589,13 +1681,19 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
         }));
     }
 
+    let (link_gaps, window_verified) = if !has_non_seq_filter {
+        let (g, w, _) = verify_hash_ancestry_window(&window_links, slice_len.max(1));
+        (g, w)
+    } else {
+        (0_usize, items.len())
+    };
     let (final_gaps, checked_window) = if has_non_seq_filter {
         match check_head_integrity(db, 25).await {
             Some((g, w, _)) => (g, w),
-            None => (link_gaps, items.len()),
+            None => (link_gaps, window_verified),
         }
     } else {
-        (link_gaps, items.len())
+        (link_gaps, window_verified)
     };
 
     let (total_count, approval_count, action_count, shadow_count) = match kpi_opt {

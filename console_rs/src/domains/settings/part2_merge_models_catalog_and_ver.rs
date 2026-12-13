@@ -191,6 +191,11 @@ pub(super) async fn api_settings_models_deployment_create(
     headers: HeaderMap,
     Json(req): Json<ModelDeploymentCreateRequest>,
 ) -> Response {
+    if let Err((status, code)) =
+        verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
+    {
+        return settings_auth_error_response("models", status, code);
+    }
     let publisher = req.publisher.trim();
     let Some(&canon_pub) = ALLOWED_MODEL_PUBLISHERS
         .iter()
@@ -368,6 +373,11 @@ pub(super) async fn api_settings_models_deployment_delete(
     headers: HeaderMap,
     Json(req): Json<ModelDeploymentDeleteRequest>,
 ) -> Response {
+    if let Err((status, code)) =
+        verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
+    {
+        return settings_auth_error_response("models", status, code);
+    }
     let dep_id = req.deployment_id.trim();
     if dep_id.is_empty()
         || dep_id.len() > MAX_ID_LEN
@@ -1069,8 +1079,14 @@ pub(super) struct T1ProbeConfigPatchRequest {
 
 pub(super) async fn api_settings_models_t1_probe_patch(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<T1ProbeConfigPatchRequest>,
 ) -> Response {
+    if let Err((status, code)) =
+        verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
+    {
+        return settings_auth_error_response("models", status, code);
+    }
     use fdai_http_runtime::model_provisioning::AzureAuthMode;
     use fdai_http_runtime::model_routing_policy::{
         MAX_T1_MAX_TOTAL_P50_MS, MIN_T1_MAX_TOTAL_P50_MS,
@@ -1296,6 +1312,11 @@ pub(super) async fn api_settings_runtime_patch(
     headers: HeaderMap,
     Json(req): Json<RuntimePatchRequest>,
 ) -> Response {
+    if let Err((status, code)) =
+        verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
+    {
+        return settings_auth_error_response("runtime", status, code);
+    }
     // Constitutional invariants cannot be disabled.
     if req.shadow_default == Some(false)
         || req.no_zero_for_unmeasured == Some(false)

@@ -116,26 +116,29 @@ pub(super) async fn api_operations_incident_intervention(
     }
 
     if !up.reachable && state.db.mutations_allowed() {
-        let Some(actor) = validated_bearer_actor(&headers) else {
-            return json_no_store_response(
-                StatusCode::UNAUTHORIZED,
-                json!({
-                    "source": "console-v4-rust",
-                    "domain": "operations",
-                    "panel": "incidents",
-                    "endpoint": upstream_path,
-                    "measurement_state": "not-measured",
-                    "measurement_status": "not-measured",
-                    "recorded": false,
-                    "persisted": false,
-                    "fail_closed": true,
-                    "execution_authority": false,
-                    "observed_unix_ms": now_unix_ms(),
-                    "correlation_id": corr_id,
-                    "error": "bearer_token_required",
-                    "reason": "A valid Bearer authentication token is required to record direct DB interventions."
-                }),
-            );
+        let actor = match validated_bearer_actor(&headers, state.db.is_configured(), false).await {
+            Ok(a) => a,
+            Err((status, code)) => {
+                return json_no_store_response(
+                    status,
+                    json!({
+                        "source": "console-v4-rust",
+                        "domain": "operations",
+                        "panel": "incidents",
+                        "endpoint": upstream_path,
+                        "measurement_state": "not-measured",
+                        "measurement_status": "not-measured",
+                        "recorded": false,
+                        "persisted": false,
+                        "fail_closed": true,
+                        "execution_authority": false,
+                        "observed_unix_ms": now_unix_ms(),
+                        "correlation_id": corr_id,
+                        "error": code,
+                        "reason": "Verified operator credentials are required to record direct DB interventions."
+                    }),
+                );
+            }
         };
         let ts = now_unix_ms();
         let idem = req
@@ -159,7 +162,7 @@ pub(super) async fn api_operations_incident_intervention(
             .execute_audited_kv_mutation(
                 &kv_key,
                 &stored.to_string(),
-                actor,
+                &actor,
                 "operations.incident.intervention",
                 &idem,
             )
@@ -421,29 +424,32 @@ pub(super) async fn api_operations_hil_decision(
     }
 
     if !up.reachable && state.db.mutations_allowed() {
-        let Some(actor) = validated_bearer_actor(&headers) else {
-            return json_no_store_response(
-                StatusCode::UNAUTHORIZED,
-                json!({
-                    "source": "console-v4-rust",
-                    "domain": "operations",
-                    "panel": "hil-queue",
-                    "endpoint": used_path,
-                    "measurement_state": "not-measured",
-                    "measurement_status": "not-measured",
-                    "recorded": false,
-                    "persisted": false,
-                    "fail_closed": true,
-                    "execution_authority": false,
-                    "approver_executor_separated": true,
-                    "silence_denies": true,
-                    "observed_unix_ms": now_unix_ms(),
-                    "approval_id": approval_id,
-                    "decision": decision,
-                    "error": "bearer_token_required",
-                    "reason": "A valid Bearer authentication token is required to record direct DB approval decisions."
-                }),
-            );
+        let actor = match validated_bearer_actor(&headers, state.db.is_configured(), true).await {
+            Ok(a) => a,
+            Err((status, code)) => {
+                return json_no_store_response(
+                    status,
+                    json!({
+                        "source": "console-v4-rust",
+                        "domain": "operations",
+                        "panel": "hil-queue",
+                        "endpoint": used_path,
+                        "measurement_state": "not-measured",
+                        "measurement_status": "not-measured",
+                        "recorded": false,
+                        "persisted": false,
+                        "fail_closed": true,
+                        "execution_authority": false,
+                        "approver_executor_separated": true,
+                        "silence_denies": true,
+                        "observed_unix_ms": now_unix_ms(),
+                        "approval_id": approval_id,
+                        "decision": decision,
+                        "error": code,
+                        "reason": "Verified Approver or Owner credentials are required to record direct DB approval decisions."
+                    }),
+                );
+            }
         };
         let ts = now_unix_ms();
         let idem = req
@@ -469,7 +475,7 @@ pub(super) async fn api_operations_hil_decision(
             .execute_audited_kv_mutation(
                 &kv_key,
                 &stored.to_string(),
-                actor,
+                &actor,
                 "operations.hil.decision",
                 &idem,
             )
@@ -775,64 +781,70 @@ pub(super) struct SbomQueryParams {
     pub(super) repo: Option<String>,
 }
 
-/// Enforces operator authentication / CSRF-safe write identity on all 5 Code Security mutation routes.
-/// Accepts either `Authorization: Bearer <token>` or loopback Console AJAX header
-/// (`x-fdai-operator` + `x-requested-with: XMLHttpRequest`) and derives the authoritative actor ID.
-pub(super) fn enforce_code_security_write_auth(headers: &HeaderMap, state: &AppState) -> Result<String, Response> {
-    if let Some(auth) = auth_header_str(headers) {
-        let trimmed = auth.trim();
-        if let Some(tok) = trimmed.strip_prefix("Bearer ").or_else(|| trimmed.strip_prefix("bearer ")) {
-            let clean_tok = tok.trim();
-            if clean_tok.len() >= 8 && !clean_tok.chars().any(char::is_control) {
-                let explicit_op = headers
-                    .get("x-fdai-operator")
-                    .and_then(|v| v.to_str().ok())
-                    .map(str::trim)
-                    .filter(|s| cs_ent::is_safe_identifier(s));
-                if let Some(op) = explicit_op {
+/// Enforces fail-closed cryptographic operator authentication and CSRF origin checks across
+/// Code Security and Threat Map mutation routes via the shared `mutation_auth` module.
+pub(super) async fn enforce_code_security_write_auth(
+    headers: &HeaderMap,
+    state: &AppState,
+) -> Result<String, Response> {
+    let expected_tok = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.len() >= 16);
+    let live_auth_required = state.db.is_configured()
+        || expected_tok.is_some()
+        || crate::mutation_auth::has_env_authenticator_configured();
+
+    if !live_auth_required {
+        if crate::mutation_auth::has_non_loopback_browser_origin(headers) {
+            return Err(json_no_store_response(
+                StatusCode::FORBIDDEN,
+                json!({
+                    "domain": "operations",
+                    "panel": "code-security",
+                    "fail_closed": true,
+                    "error": "cross_origin_mutation_denied",
+                    "message": "Cross-origin code security mutation denied."
+                }),
+            ));
+        }
+        if auth_header_str(headers).is_none() {
+            let op_hdr = headers
+                .get("x-fdai-operator")
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|s| cs_ent::is_safe_identifier(s));
+            let xrw = headers
+                .get("x-requested-with")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case("xmlhttprequest"));
+            if let Some(op) = op_hdr {
+                if xrw {
                     return Ok(op.to_string());
                 }
-                let hash = fdai_domain_core::code_security_enterprise::sha256_hex(clean_tok.as_bytes());
-                return Ok(format!("bearer-{}", &hash[..12]));
             }
         }
     }
 
-    let op_hdr = headers
-        .get("x-fdai-operator")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| cs_ent::is_safe_identifier(s));
-    let xrw = headers
-        .get("x-requested-with")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.trim().eq_ignore_ascii_case("xmlhttprequest"))
-        .unwrap_or(false);
-    let same_origin_ok = headers
-        .get(header::ORIGIN)
-        .and_then(|v| v.to_str().ok())
-        .map(|o| {
-            let low = o.trim().to_ascii_lowercase();
-            low.starts_with("http://127.0.0.1:") || low.starts_with("http://localhost:")
-        })
-        .unwrap_or(true);
-
-    if let Some(op) = op_hdr {
-        if xrw && same_origin_ok && (!state.db.is_configured() || state.db.settings_mutations_allowed()) {
-            return Ok(op.to_string());
-        }
-    }
-
-    Err(json_no_store_response(
-        StatusCode::UNAUTHORIZED,
-        json!({
-            "domain": "operations",
-            "panel": "code-security",
-            "fail_closed": true,
-            "error": "operator_authentication_required",
-            "message": "Code security mutations require authenticated operator credentials (Bearer token or verified console session header)."
-        }),
-    ))
+    crate::mutation_auth::verify_mutation_auth_with_token(
+        headers,
+        state.db.is_configured(),
+        expected_tok.as_deref(),
+        crate::mutation_auth::MutationAuthPolicy::strict_contributor(),
+    )
+    .await
+    .map_err(|(status, code)| {
+        json_no_store_response(
+            status,
+            json!({
+                "domain": "operations",
+                "panel": "code-security",
+                "fail_closed": true,
+                "error": code,
+                "message": "Code security mutations require cryptographically verified operator credentials."
+            }),
+        )
+    })
 }
 
 pub(super) async fn api_cs_list_repositories(State(state): State<AppState>) -> Response {
@@ -869,7 +881,7 @@ pub(super) async fn api_cs_register_repository(
     headers: HeaderMap,
     Json(req): Json<cs_ent::RegisterRepoRequest>,
 ) -> Response {
-    let _verified_actor = match enforce_code_security_write_auth(&headers, &state) {
+    let _verified_actor = match enforce_code_security_write_auth(&headers, &state).await {
         Ok(a) => a,
         Err(resp) => return resp,
     };
@@ -920,7 +932,7 @@ pub(super) async fn api_cs_trigger_scan(
     headers: HeaderMap,
     Json(mut req): Json<cs_ent::TriggerScanRequest>,
 ) -> Response {
-    let verified_actor = match enforce_code_security_write_auth(&headers, &state) {
+    let verified_actor = match enforce_code_security_write_auth(&headers, &state).await {
         Ok(a) => a,
         Err(resp) => return resp,
     };
@@ -980,7 +992,7 @@ pub(super) async fn api_cs_import_sarif(
     headers: HeaderMap,
     Json(mut req): Json<cs_ent::ImportSarifRequest>,
 ) -> Response {
-    let verified_actor = match enforce_code_security_write_auth(&headers, &state) {
+    let verified_actor = match enforce_code_security_write_auth(&headers, &state).await {
         Ok(a) => a,
         Err(resp) => return resp,
     };
@@ -1043,7 +1055,7 @@ pub(super) async fn api_cs_refresh_osv_db(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
-    let _verified_actor = match enforce_code_security_write_auth(&headers, &state) {
+    let _verified_actor = match enforce_code_security_write_auth(&headers, &state).await {
         Ok(a) => a,
         Err(resp) => return resp,
     };
@@ -1282,7 +1294,7 @@ pub(super) async fn api_cs_scan_container_image(
     headers: HeaderMap,
     Json(mut body): Json<cs_ent::ScanContainerImageRequest>,
 ) -> Response {
-    let verified_actor = match enforce_code_security_write_auth(&headers, &state) {
+    let verified_actor = match enforce_code_security_write_auth(&headers, &state).await {
         Ok(a) => a,
         Err(resp) => return resp,
     };
@@ -1323,7 +1335,7 @@ pub(super) async fn api_cs_adjudicate_issue(
     AxumPath(issue_id): AxumPath<String>,
     Json(mut req): Json<cs_ent::AdjudicateIssueRequest>,
 ) -> Response {
-    let verified_actor = match enforce_code_security_write_auth(&headers, &state) {
+    let verified_actor = match enforce_code_security_write_auth(&headers, &state).await {
         Ok(a) => a,
         Err(resp) => return resp,
     };
@@ -1369,7 +1381,7 @@ pub(super) async fn api_cs_remediation_pack(
     AxumPath(group_id): AxumPath<String>,
     Json(mut req): Json<cs_ent::RemediationPackRequest>,
 ) -> Response {
-    let verified_actor = match enforce_code_security_write_auth(&headers, &state) {
+    let verified_actor = match enforce_code_security_write_auth(&headers, &state).await {
         Ok(a) => a,
         Err(resp) => return resp,
     };
@@ -1446,7 +1458,7 @@ pub(super) async fn api_cs_update_policy(
     headers: HeaderMap,
     Json(mut req): Json<cs_ent::UpdatePolicyRequest>,
 ) -> Response {
-    let verified_actor = match enforce_code_security_write_auth(&headers, &state) {
+    let verified_actor = match enforce_code_security_write_auth(&headers, &state).await {
         Ok(a) => a,
         Err(resp) => return resp,
     };

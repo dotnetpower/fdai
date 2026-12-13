@@ -11,6 +11,7 @@ pub mod domains;
 pub mod governance_security_policy;
 pub mod i18n;
 pub mod lineage_graph_layout;
+pub mod mutation_auth;
 pub mod pdf_engine;
 pub mod perf_http;
 pub mod repos;
