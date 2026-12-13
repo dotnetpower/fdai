@@ -110,10 +110,8 @@ validate_k8s_namespace() {
 # Pure-shell RFC 4122 UUIDv5 (DNS namespace 6ba7b810-9dad-11d1-80b4-00c04fd430c8)
 uuid5_dns() {
   local name="$1"
-  local ns_bin
-  ns_bin="$(printf '\x6b\xa7\xb8\x10\x9d\xad\x11\xd1\x80\xb4\x00\xc0\x4f\xd4\x30\xc8')"
   local h
-  h="$( (printf '%s' "$ns_bin"; printf '%s' "$name") | sha1sum | awk '{print $1}' )"
+  h="$( (printf '\x6b\xa7\xb8\x10\x9d\xad\x11\xd1\x80\xb4\x00\xc0\x4f\xd4\x30\xc8'; printf '%s' "$name") | sha1sum | awk '{print $1}' )"
   local time_low="${h:0:8}"
   local time_mid="${h:8:4}"
   local time_hi="5${h:13:3}"
@@ -563,17 +561,25 @@ if [[ -z "$APP_ID" ]]; then
   APP_ID="$(az ad app create --display-name "$ENTRA_APP_NAME" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv)"
 fi
 OBJ_ID="$(az ad app show --id "$APP_ID" --query id -o tsv)"
-SCOPE_ID="$(uuid5_dns "${APP_ID}.access")"
-ROLE_OWNER="$(uuid5_dns "${APP_ID}.role.Owner")"
-ROLE_APPROVER="$(uuid5_dns "${APP_ID}.role.Approver")"
-ROLE_CONTRIB="$(uuid5_dns "${APP_ID}.role.Contributor")"
-ROLE_READER="$(uuid5_dns "${APP_ID}.role.Reader")"
+SCOPE_ID="$(az ad app show --id "$APP_ID" --query "api.oauth2PermissionScopes[?value=='access'].id | [0]" -o tsv 2>/dev/null || true)"
+[[ -n "$SCOPE_ID" ]] || SCOPE_ID="$(uuid5_dns "${APP_ID}.access")"
+ROLE_OWNER="$(az ad app show --id "$APP_ID" --query "appRoles[?value=='Owner'].id | [0]" -o tsv 2>/dev/null || true)"
+[[ -n "$ROLE_OWNER" ]] || ROLE_OWNER="$(uuid5_dns "${APP_ID}.role.Owner")"
+ROLE_APPROVER="$(az ad app show --id "$APP_ID" --query "appRoles[?value=='Approver'].id | [0]" -o tsv 2>/dev/null || true)"
+[[ -n "$ROLE_APPROVER" ]] || ROLE_APPROVER="$(uuid5_dns "${APP_ID}.role.Approver")"
+ROLE_CONTRIB="$(az ad app show --id "$APP_ID" --query "appRoles[?value=='Contributor'].id | [0]" -o tsv 2>/dev/null || true)"
+[[ -n "$ROLE_CONTRIB" ]] || ROLE_CONTRIB="$(uuid5_dns "${APP_ID}.role.Contributor")"
+ROLE_READER="$(az ad app show --id "$APP_ID" --query "appRoles[?value=='Reader'].id | [0]" -o tsv 2>/dev/null || true)"
+[[ -n "$ROLE_READER" ]] || ROLE_READER="$(uuid5_dns "${APP_ID}.role.Reader")"
 
 patch_entra_app() {
   local redirects_json="$1"
-  local entra_patch
+  local entra_patch entra_preauth
   entra_patch="$(mktemp /tmp/.fdai-entra-XXXXXX.json)"
-  TEMP_FILES+=("$entra_patch")
+  entra_preauth="$(mktemp /tmp/.fdai-entra-preauth-XXXXXX.json)"
+  TEMP_FILES+=("$entra_patch" "$entra_preauth")
+  # Step 1: persist identifierUris, oauth2PermissionScopes, appRoles, and redirectUris
+  # before referencing SCOPE_ID in preAuthorizedApplications (Graph rejects both in one PATCH).
   cat > "$entra_patch" <<ENTRA_EOF
 {
   "identifierUris": ["api://${APP_ID}"],
@@ -589,10 +595,6 @@ patch_entra_app() {
       "userConsentDescription": "Access FDAI Operator API",
       "userConsentDisplayName": "Access FDAI Operator API",
       "value": "access"
-    }],
-    "preAuthorizedApplications": [{
-      "appId": "04b07795-8ddb-461a-bbee-02f9e1bf7b46",
-      "delegatedPermissionIds": ["${SCOPE_ID}"]
     }]
   },
   "appRoles": [
@@ -610,6 +612,21 @@ ENTRA_EOF
   az rest --method PATCH --uri "https://graph.microsoft.com/v1.0/applications/${OBJ_ID}" \
     --headers "Content-Type=application/json" --body "@${entra_patch}" -o none
   rm -f "$entra_patch"
+
+  # Step 2: pre-authorize Azure CLI first-party client against the persisted access scope.
+  cat > "$entra_preauth" <<PREAUTH_EOF
+{
+  "api": {
+    "preAuthorizedApplications": [{
+      "appId": "04b07795-8ddb-461a-bbee-02f9e1bf7b46",
+      "delegatedPermissionIds": ["${SCOPE_ID}"]
+    }]
+  }
+}
+PREAUTH_EOF
+  az rest --method PATCH --uri "https://graph.microsoft.com/v1.0/applications/${OBJ_ID}" \
+    --headers "Content-Type=application/json" --body "@${entra_preauth}" -o none
+  rm -f "$entra_preauth"
 
   local sp_id
   sp_id="$(az ad sp show --id "$APP_ID" --query id -o tsv 2>/dev/null || az ad sp create --id "$APP_ID" --query id -o tsv)"
@@ -657,7 +674,14 @@ if [[ "$RUNTIME" == "aca" ]]; then
   fi
 
   if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
-    PG_PW="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)"
+    EXISTING_PG_PW="$(az containerapp secret show -g "$RG" -n ca-fdai-postgres --secret-name pg-password --query value -o tsv 2>/dev/null || true)"
+    if [[ -n "$EXISTING_PG_PW" ]]; then
+      PG_PW="$EXISTING_PG_PW"
+      unset EXISTING_PG_PW
+      echo "[deploy-console-azure] Reusing existing ca-fdai-postgres password secret for idempotent rerun."
+    else
+      PG_PW="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)"
+    fi
     STORAGE_MOUNTED=0
     echo "[deploy-console-azure] Deploying self-hosted PostgreSQL 16 (pgvector) inside ACA environment ${ENV_NAME}..."
     if [[ -n "$STORAGE_ACCOUNT" && -n "$STORAGE_SHARE" ]]; then
@@ -676,7 +700,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
 
     az containerapp create -g "$RG" -n ca-fdai-postgres \
       --environment "$ENV_NAME" \
-      --image "pgvector/pgvector:pg16@sha256:3f0a88823465866f5f48e3c91edd273fb883a8715367e80b0d314b68fa592989" \
+      --image "pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5" \
       --ingress internal --transport tcp --target-port 5432 --exposed-port 5432 \
       --min-replicas 1 --max-replicas 1 --cpu 1.0 --memory 2.0Gi \
       --secrets "pg-password=${PG_PW}" \
@@ -715,17 +739,74 @@ if [[ "$RUNTIME" == "aca" ]]; then
       fi
     fi
 
-    for _ in $(seq 1 30); do
-      if az containerapp exec -g "$RG" -n ca-fdai-postgres --command "pg_isready -U ${PG_USER} -d ${PG_DB}" >/dev/null 2>&1; then
+    MIG_WORK="$(mktemp -d /tmp/fdai-pg-migrator-XXXXXX)"
+    TEMP_FILES+=("$MIG_WORK")
+    build_migration_sql > "$MIG_WORK/migrations.sql"
+    cat > "$MIG_WORK/run-migrations.sh" <<'MIG_SH_EOF'
+#!/bin/sh
+set -eu
+for _ in $(seq 1 40); do
+  if pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 3
+done
+pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE"
+psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -q -v ON_ERROR_STOP=0 -f /tmp/fdai-migrations.sql
+TABLE_COUNT="$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")"
+echo "[fdai-pg-migrator] public_tables=${TABLE_COUNT}"
+echo "$TABLE_COUNT" | grep -Eq '^[1-9][0-9]*$'
+MIG_SH_EOF
+    chmod 0755 "$MIG_WORK/run-migrations.sh"
+    cat > "$MIG_WORK/Dockerfile" <<'MIG_DOCKER_EOF'
+FROM pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5
+COPY migrations.sql /tmp/fdai-migrations.sql
+COPY run-migrations.sh /usr/local/bin/fdai-run-migrations.sh
+ENTRYPOINT ["/usr/local/bin/fdai-run-migrations.sh"]
+MIG_DOCKER_EOF
+
+    echo "[deploy-console-azure] Building and pushing non-interactive ACA PostgreSQL migrator image..."
+    az acr login -n "$ACR_NAME" >/dev/null
+    docker build -f "$MIG_WORK/Dockerfile" -t "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" "$MIG_WORK" >/dev/null
+    docker push "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" >/dev/null
+    rm -rf "$MIG_WORK"
+
+    echo "[deploy-console-azure] Running one-shot ACA migration job against ca-fdai-postgres:5432..."
+    az containerapp job delete -g "$RG" -n job-fdai-pg-migrate --yes >/dev/null 2>&1 || true
+    az containerapp job create -g "$RG" -n job-fdai-pg-migrate \
+      --environment "$ENV_NAME" \
+      --trigger-type Manual \
+      --replica-timeout 300 \
+      --replica-retry-limit 1 \
+      --replica-completion-count 1 \
+      --parallelism 1 \
+      --cpu 0.5 --memory 1.0Gi \
+      --image "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" \
+      --mi-user-assigned "$UAMI_CONSOLE_ID" \
+      --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CONSOLE_ID" \
+      --secrets "pg-password=${PG_PW}" \
+      --env-vars \
+        PGHOST=ca-fdai-postgres \
+        PGPORT=5432 \
+        PGUSER="${PG_USER}" \
+        PGDATABASE="${PG_DB}" \
+        PGPASSWORD=secretref:pg-password \
+      -o none
+    MIG_EXEC_NAME="$(az containerapp job start -g "$RG" -n job-fdai-pg-migrate --query name -o tsv)"
+    MIG_STATUS="Running"
+    for _ in $(seq 1 60); do
+      MIG_STATUS="$(az containerapp job execution show -g "$RG" -n job-fdai-pg-migrate --job-execution-name "$MIG_EXEC_NAME" --query properties.status -o tsv 2>/dev/null || echo Running)"
+      if [[ "$MIG_STATUS" == "Succeeded" || "$MIG_STATUS" == "Failed" ]]; then
         break
       fi
-      sleep 3
+      sleep 5
     done
-
-    echo "[deploy-console-azure] Applying repository SQL migrations to ca-fdai-postgres:5432 via stdin..."
-    az containerapp exec -g "$RG" -n ca-fdai-postgres --command \
-      "psql -U ${PG_USER} -d ${PG_DB} -q -v ON_ERROR_STOP=0" < <(build_migration_sql)
-    echo "[deploy-console-azure] Self-hosted ACA PostgreSQL migrations applied (ca-fdai-postgres:5432)"
+    az containerapp job delete -g "$RG" -n job-fdai-pg-migrate --yes >/dev/null 2>&1 || true
+    if [[ "$MIG_STATUS" != "Succeeded" ]]; then
+      echo "ERROR: ACA PostgreSQL migration job did not succeed (execution=${MIG_EXEC_NAME}, status=${MIG_STATUS})" >&2
+      exit 1
+    fi
+    echo "[deploy-console-azure] Self-hosted ACA PostgreSQL migrations verified via ACA Job (${MIG_EXEC_NAME}, ca-fdai-postgres:5432)"
 
     FDAI_DB_DSN="postgresql://${PG_USER}:${PG_PW}@ca-fdai-postgres:5432/${PG_DB}?sslmode=disable"
     unset PG_PW
@@ -880,14 +961,24 @@ AUTH_EOF
       echo "ERROR: live health verification failed (healthz=${H_CODE:-000}, readyz=${R_CODE:-000})" >&2
       exit 1
     fi
-    UNAUTH_META="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v4/meta" 2>/dev/null || echo 000)"
-    if [[ "$UNAUTH_META" != "302" && "$UNAUTH_META" != "401" && "$UNAUTH_META" != "403" ]]; then
-      echo "ERROR: fail-closed auth boundary violated: unauthenticated /api/v4/meta returned HTTP ${UNAUTH_META} (expected 302/401/403)" >&2
-      exit 1
-    fi
-    UNAUTH_MUT="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -X POST -H 'Content-Type: application/json' -d '{"alert_key":"inv:probe","action":"ack"}' -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v4/subscription-shield/inbox-alerts/action" 2>/dev/null || echo 000)"
-    if [[ "$UNAUTH_MUT" != "302" && "$UNAUTH_MUT" != "401" && "$UNAUTH_MUT" != "403" ]]; then
-      echo "ERROR: fail-closed mutation boundary violated: unauthenticated POST inbox-alerts/action returned HTTP ${UNAUTH_MUT}" >&2
+    UNAUTH_META="000"
+    UNAUTH_MUT="000"
+    AUTH_BOUNDARY_OK=0
+    for _ in $(seq 1 18); do
+      UNAUTH_META="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v4/meta" 2>/dev/null || echo 000)"
+      UNAUTH_MUT="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -X POST -H 'Content-Type: application/json' -d '{"alert_key":"inv:probe","action":"ack"}' -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v4/subscription-shield/inbox-alerts/action" 2>/dev/null || echo 000)"
+      if [[ "$UNAUTH_META" == "200" || "$UNAUTH_MUT" == "200" ]]; then
+        echo "ERROR: fail-closed auth boundary violated: unauthenticated request succeeded (meta=${UNAUTH_META}, mut=${UNAUTH_MUT})" >&2
+        exit 1
+      fi
+      if [[ ("$UNAUTH_META" == "302" || "$UNAUTH_META" == "401" || "$UNAUTH_META" == "403") && ("$UNAUTH_MUT" == "302" || "$UNAUTH_MUT" == "401" || "$UNAUTH_MUT" == "403") ]]; then
+        AUTH_BOUNDARY_OK=1
+        break
+      fi
+      sleep 5
+    done
+    if [[ "$AUTH_BOUNDARY_OK" != "1" ]]; then
+      echo "ERROR: fail-closed auth boundary did not converge (meta=${UNAUTH_META}, mut=${UNAUTH_MUT}; expected 302/401/403)" >&2
       exit 1
     fi
     echo "[deploy-console-azure] Live health & fail-closed auth verified (healthz=200, readyz=200, unauth_meta=${UNAUTH_META}, unauth_mut=${UNAUTH_MUT}, entra_app_id=${APP_ID})"

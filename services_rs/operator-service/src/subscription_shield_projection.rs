@@ -388,6 +388,75 @@ impl SubscriptionShieldProjectionState {
         ))
     }
 
+    /// Fail-closed mutation authentication (`Contributor`/`Approver`/`Owner` or matched control token).
+    /// Returns `Ok(Some(verified_subject_id))` for verified Bearer identities so handlers bind `actor`
+    /// from the cryptographic token rather than trusting client JSON, or `Ok(None)` for matched
+    /// internal `x-fdai-operator-token` callers. `Reader`-only tokens are rejected with `403`.
+    pub(crate) async fn verify_mutation_or_sync_auth(
+        &self,
+        headers: &HeaderMap,
+    ) -> Result<Option<String>, (StatusCode, &'static str)> {
+        let auth = fdai_http_runtime::OperatorAuthenticator::from_env().ok();
+        self.verify_mutation_or_sync_auth_with_authenticator(headers, auth.as_ref())
+            .await
+    }
+
+    pub(crate) async fn verify_mutation_or_sync_auth_with_authenticator(
+        &self,
+        headers: &HeaderMap,
+        authenticator: Option<&fdai_http_runtime::OperatorAuthenticator>,
+    ) -> Result<Option<String>, (StatusCode, &'static str)> {
+        if let Some(expected) = self.sync_token.as_deref() {
+            if let Some(provided) = headers
+                .get(HEADER_OPERATOR_TOKEN)
+                .and_then(|v| v.to_str().ok())
+            {
+                if constant_time_eq_str(provided, expected) {
+                    return Ok(None);
+                }
+                return Err((StatusCode::FORBIDDEN, "invalid operator control token"));
+            }
+        }
+        if let Some(auth_hdr) = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+        {
+            let Some(auth) = authenticator else {
+                return Err((
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "operator authenticator not configured (fail-closed)",
+                ));
+            };
+            return match auth
+                .require_any(
+                    Some(auth_hdr),
+                    fdai_http_runtime::CONTRIBUTOR_ROLES.as_slice(),
+                )
+                .await
+            {
+                Ok(verified) => Ok(Some(verified.principal.subject_id)),
+                Err(fdai_http_runtime::AuthError::Unauthenticated(_)) => Err((
+                    StatusCode::UNAUTHORIZED,
+                    "invalid or unverified bearer authorization token",
+                )),
+                Err(fdai_http_runtime::AuthError::Forbidden(_)) => Err((
+                    StatusCode::FORBIDDEN,
+                    "insufficient_operator_role",
+                )),
+            };
+        }
+        if self.sync_token.is_some() {
+            return Err((
+                StatusCode::UNAUTHORIZED,
+                "authentication required to mutate inbox alert dispositions",
+            ));
+        }
+        Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "operator projection auth not configured (fail-closed)",
+        ))
+    }
+
     pub fn upsert_projection(
         &self,
         assessment: SubscriptionDefenseAssessment,
@@ -1028,9 +1097,10 @@ async fn handle_inbox_alert_action(
     headers: HeaderMap,
     Json(req): Json<Value>,
 ) -> Response {
-    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers).await {
-        return json_no_store(status, json!({ "error": msg }));
-    }
+    let verified_subject = match state.verify_mutation_or_sync_auth(&headers).await {
+        Ok(sub) => sub,
+        Err((status, msg)) => return json_no_store(status, json!({ "error": msg })),
+    };
     let scope = req
         .get("subscription_id")
         .or_else(|| req.get("scope"))
@@ -1042,10 +1112,11 @@ async fn handle_inbox_alert_action(
         .unwrap_or("");
     let action = req.get("action").and_then(Value::as_str).unwrap_or("");
     let reason = req.get("reason").and_then(Value::as_str).unwrap_or("");
-    let actor = req
-        .get("actor")
-        .and_then(Value::as_str)
-        .unwrap_or("operator-authenticated");
+    let actor = verified_subject.as_deref().unwrap_or_else(|| {
+        req.get("actor")
+            .and_then(Value::as_str)
+            .unwrap_or("operator-authenticated")
+    });
     let snooze_secs = req.get("snooze_secs").and_then(Value::as_u64);
     let now_unix = fdai_contracts::digest::now_unix_secs();
     match state.apply_alert_disposition(scope, dedup_key, action, actor, reason, snooze_secs, now_unix) {

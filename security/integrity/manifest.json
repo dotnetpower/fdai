@@ -2735,7 +2735,7 @@
     "services_rs/core-control-plane/src/azure_inventory_observer/part2_existing_row_fingerprint.rs": "ab91f19b8474797538f5788202730fa855653c2b7109665dd80ff3aabcfe3c3c",
     "services_rs/core-control-plane/src/azure_inventory_observer/part3_topology_links.rs": "477e0d5567ebcfe071839020e8366b9ba81012dc63c9d54f7fd73a9b57d9ea38",
     "services_rs/core-control-plane/src/azure_inventory_observer/tests.rs": "49086d1fd76825312a75e324f1dd69869517458d08869686b45b1b533afcc5f4",
-    "services_rs/core-control-plane/src/azure_log_observer.rs": "afb552b4a1927dd1d872941a0ea40637fc2524d5518057495f7615cce15f57ff",
+    "services_rs/core-control-plane/src/azure_log_observer.rs": "ec21f794af7772833041ac17573ba61991856c155d3bec94b62aa9d778970eeb",
     "services_rs/core-control-plane/src/azure_log_observer_telemetry.rs": "acc6f4db5fb66086850357813af4ac934beb7df57325a28247608fa40ff92fde",
     "services_rs/core-control-plane/src/bin/fdai-aks-observer.rs": "24aed5d9bc0f88b7ac9cb84a16d69d04ab3c862db2113cb3d1e03b6883e56931",
     "services_rs/core-control-plane/src/bin/fdai-live-security-verifier.rs": "2277c759e6bdd8ecd7a0e53c19746f8b65edb8a6f4dc0e3ee42ba33785a515a5",
@@ -4728,8 +4728,8 @@
     "services_rs/operator-service/src/migrated/workflow_rule_projection.rs": "b0a6b94925762b2d88ac287f346d5faa43e962c93b5ce8825c94d45de8778d8d",
     "services_rs/operator-service/src/slack_bidirectional_gateway.rs": "0882869f98b69b0484ebe5d84369f19eb0d9f9176663e91b51a5ab4ed56976f3",
     "services_rs/operator-service/src/slack_bidirectional_gateway_tests.rs": "e2d54c4fba25d8c5f4f3aaa27a82814f557019a2f4d14836655c5e5154f6373c",
-    "services_rs/operator-service/src/subscription_shield_projection.rs": "4de34731bda7993e7eb87b5d636c25cfafd85b0c2301202f53fd4d5d94b2aadd",
-    "services_rs/operator-service/src/subscription_shield_projection_tests.rs": "6db0f2f1ab2e254811ea9f7d836d3722ef1ab8600cf2f824cad34d5fe574ad67",
+    "services_rs/operator-service/src/subscription_shield_projection.rs": "5c9e2613b8a83768b4d459ed98d1f03203bff6763f6b60e6bf666cec4ab382ba",
+    "services_rs/operator-service/src/subscription_shield_projection_tests.rs": "82abb6748efd5c4111bd39b9e31c9293a6abcd87be21fe2f4b250a6cc588677b",
     "tools_rs/fdai-xtask/Cargo.toml": "3681d5c2622b355b77575557828c99730af3290043ba9f529881727b870ace1f",
     "tools_rs/fdai-xtask/src/issue_ops.rs": "e4c2d7629c8f72b29e360d1d7fb2c7e5d2df84115cac701ae0687b138246798c",
     "tools_rs/fdai-xtask/src/lib.rs": "ada4c2ee14384c74070cdd7ccd3bce99407015f9ed9fb8ddeb9ea33be69516cf",
@@ -4737,7 +4737,7 @@
     "tools_rs/fdai-xtask/src/ops.rs": "ffe75d546e33223084f9b3712d2f141ed8f6513f122a86f788843a6f07a06e17",
     "tools_rs/fdai-xtask/src/repo_ops.rs": "46983659210d53f6f4fef68787ed5f8e38d5b257510356aa859bb60fa73c74d9"
   },
-  "generated_at": "2026-12-13T18:02:09Z",
+  "generated_at": "2026-12-13T20:08:38Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",
