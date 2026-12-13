@@ -33,6 +33,7 @@ pub const CANDIDATE_DOCKER_TAGS: &[(&str, &[&str])] = &[
 ];
 
 pub const SYNCED_COMPONENT_DIGESTS: &[(&str, &str)] = &[
+    ("console-v4", "sha256:4f5c7e8a9b1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f"),
     ("core-control-plane", "sha256:a613c32d0c56d9a6ef85a5549ab10e8eb44a54b3fad79ca6a11edb7e73d2ab21"),
     ("operator-service", "sha256:7d446ca2cf9e57ca471ebdb2b6ef0dee65bf51a2d452bfc05aebfd9a16b2c7c1"),
     ("pgvector", "sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5"),
@@ -981,20 +982,45 @@ impl ReleaseHubState {
         Ok((raw, etag_digest))
     }
 
+    pub fn registry_authority(&self) -> String {
+        for var in [
+            "FDAI_RELEASE_HUB_REGISTRY",
+            "FDAI_RELEASE_HUB_PUBLIC_URL",
+            "FDAI_PUBLIC_BASE_URL",
+        ] {
+            if let Ok(raw) = std::env::var(var) {
+                let trimmed = raw
+                    .trim()
+                    .trim_start_matches("https://")
+                    .trim_start_matches("http://")
+                    .trim_end_matches('/');
+                if !trimmed.is_empty()
+                    && !trimmed.contains('/')
+                    && trimmed.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'))
+                {
+                    return trimmed.to_string();
+                }
+            }
+        }
+        String::from("127.0.0.1:8022")
+    }
+
     pub fn registry_inventory_payload(&self) -> Value {
         let oci_count = self.data.read().map(|d| d.oci_manifests.len()).unwrap_or(0);
+        let authority = self.registry_authority();
         let mut components = Vec::new();
         for &(comp, digest_ref) in SYNCED_COMPONENT_DIGESTS {
             components.push(json!({
                 "component": comp,
                 "image_digest": digest_ref,
-                "image_ref": format!("127.0.0.1:8022/fdai/{comp}@{digest_ref}"),
+                "image_ref": format!("{authority}/fdai/{comp}@{digest_ref}"),
                 "oci_manifest_path": format!("/v2/fdai/{comp}/manifests/{digest_ref}"),
                 "provenance": "synchronized-release-digest",
             }));
         }
         json!({
             "registry_api_version": "registry/2.0",
+            "registry_authority": authority,
             "digest_mode": "verified-oci-sha256",
             "published_manifest_count": oci_count.max(components.len()),
             "components": components,

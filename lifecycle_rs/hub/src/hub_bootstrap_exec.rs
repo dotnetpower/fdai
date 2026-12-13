@@ -317,6 +317,13 @@ pub fn prepare_exec_spec_with_options(
         argv.push(String::from("--stencil-profile"));
         argv.push(sp.display().to_string());
     }
+    if let Ok(rh_url) = std::env::var("FDAI_RELEASE_HUB_URL") {
+        let trimmed = rh_url.trim();
+        if !trimmed.is_empty() && crate::hub_bootstrap::validate_release_hub_url(trimmed).is_ok() {
+            argv.push(String::from("--release-hub-url"));
+            argv.push(trimmed.to_string());
+        }
+    }
     let script_path = resolve_deploy_script_path()?;
     Ok(ExecCommandSpec {
         script_path,

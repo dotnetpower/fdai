@@ -1154,7 +1154,18 @@ async fn handle_release_hub_provision(State(st): State<Arc<LifecycleHubState>>, 
         Ok(g) => g.release_connection.endpoint.clone(),
         Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")),
     };
-    let (status, _, bytes) = match fetch_http_get_bounded(&format!("{endpoint}/v1/catalog"), MAX_CATALOG_BYTES).await {
+    let base = endpoint.trim_end_matches('/');
+    // Prefer the public read-only /v1/catalog/export so Entra-protected Release Hubs work without
+    // operator credentials; fall back to /v1/catalog for legacy local endpoints returning 404.
+    let fetched = match fetch_http_get_bounded(&format!("{base}/v1/catalog/export"), MAX_CATALOG_BYTES).await {
+        Ok((200, _, bytes)) => Ok((200, bytes)),
+        Ok((404, _, _)) => fetch_http_get_bounded(&format!("{base}/v1/catalog"), MAX_CATALOG_BYTES)
+            .await
+            .map(|(st, _, b)| (st, b)),
+        Ok((status, _, bytes)) => Ok((status, bytes)),
+        Err(e) => Err(e),
+    };
+    let (status, bytes) = match fetched {
         Ok(v) => v,
         Err(e) => return err_resp(&e),
     };
@@ -1164,7 +1175,7 @@ async fn handle_release_hub_provision(State(st): State<Arc<LifecycleHubState>>, 
         Err(_) => return err_resp(&HubError::unavailable("release_hub_invalid_catalog")),
     };
     let mut guard = match st.data.write() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
-    match provision_from_release_catalog(&st, &mut guard, &endpoint, &cat_doc, &body) {
+    match provision_from_release_catalog(&st, &mut guard, base, &cat_doc, &body) {
         Ok(receipt) => {
             if let Err(e) = st.persist(&guard) { return err_resp(&e); }
             json_resp(StatusCode::OK, &receipt)

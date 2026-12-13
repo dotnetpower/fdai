@@ -38,14 +38,63 @@ fn validate_panel_list(
     if tokens.is_empty() {
         return Err(format!("{var_name} contains no valid panel identifiers"));
     }
+    let canon = fdai_contracts::console_menu_catalog::canonicalize_panel_ids(
+        tokens.iter().map(String::as_str),
+    );
+    if let Some(unknown) = canon.unknown.first() {
+        return Err(format!("Unknown panel identifier '{unknown}' in {var_name}"));
+    }
     let mut set = BTreeSet::new();
-    for tok in tokens {
+    for tok in canon.resolved {
         if !valid.contains(tok.as_str()) {
             return Err(format!("Unknown panel identifier '{tok}' in {var_name}"));
         }
         set.insert(tok);
     }
     Ok(set)
+}
+
+fn resolve_edition_panels(
+    raw_edition: &str,
+    var_name: &str,
+    valid: &BTreeSet<&str>,
+) -> Result<(String, BTreeSet<String>), String> {
+    let trimmed = raw_edition.trim();
+    let canonical = fdai_contracts::console_menu_catalog::normalize_edition_id(trimmed)
+        .ok_or_else(|| format!("Unknown edition identifier '{trimmed}' in {var_name}"))?;
+    let ids = fdai_contracts::console_menu_catalog::panel_ids_for_edition(canonical)
+        .ok_or_else(|| format!("No panel catalog defined for edition '{canonical}' in {var_name}"))?;
+    let set: BTreeSet<String> = ids
+        .into_iter()
+        .filter(|id| valid.contains(id))
+        .map(String::from)
+        .collect();
+    if set.is_empty() {
+        return Err(format!("Edition '{canonical}' in {var_name} resolves to zero valid panels"));
+    }
+    Ok((String::from(canonical), set))
+}
+
+fn read_stencil_profile_file(raw_path: &str) -> Result<String, String> {
+    const MAX_STENCIL_PROFILE_BYTES: u64 = 256 * 1024;
+    let p = std::path::Path::new(raw_path.trim());
+    let meta = std::fs::symlink_metadata(p)
+        .map_err(|e| format!("Failed to stat FDAI_STENCIL_PROFILE_FILE '{}': {e}", p.display()))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(format!(
+            "FDAI_STENCIL_PROFILE_FILE '{}' must be a regular non-symlink file",
+            p.display()
+        ));
+    }
+    if meta.len() == 0 || meta.len() > MAX_STENCIL_PROFILE_BYTES {
+        return Err(format!(
+            "FDAI_STENCIL_PROFILE_FILE '{}' size {} out of allowed bounds",
+            p.display(),
+            meta.len()
+        ));
+    }
+    std::fs::read_to_string(p)
+        .map_err(|e| format!("Failed to read FDAI_STENCIL_PROFILE_FILE '{}': {e}", p.display()))
 }
 
 fn validate_enforce_token(raw: Option<&str>, active: bool) -> Result<(), String> {
@@ -75,6 +124,8 @@ pub struct StencilLayerInput<'a> {
     pub disabled: Option<&'a str>,
     pub stencil_id: Option<&'a str>,
     pub enforce: Option<&'a str>,
+    pub edition: Option<&'a str>,
+    pub profile_json: Option<&'a str>,
 }
 
 impl StencilPolicy {
@@ -105,7 +156,15 @@ impl StencilPolicy {
         let mut enabled: BTreeSet<String> = all_ids.iter().map(|s| String::from(*s)).collect();
         let mut compile_active = false;
         let mut runtime_active = false;
+        let mut derived_id: Option<String> = None;
 
+        if let Some(raw_ed) = compile.edition.map(str::trim).filter(|s| !s.is_empty()) {
+            compile_active = true;
+            let (canon_ed, chosen) =
+                resolve_edition_panels(raw_ed, "FDAI_STENCIL_EDITION (compile)", &valid)?;
+            enabled = enabled.intersection(&chosen).cloned().collect();
+            derived_id = Some(canon_ed);
+        }
         if let Some(raw) = compile.enabled.map(str::trim).filter(|s| !s.is_empty()) {
             compile_active = true;
             let chosen = validate_panel_list(raw, "FDAI_STENCIL_ENABLED_PANELS (compile)", &valid)?;
@@ -127,6 +186,27 @@ impl StencilPolicy {
             }
         }
 
+        if let Some(raw_prof) = runtime.profile_json.map(str::trim).filter(|s| !s.is_empty()) {
+            runtime_active = true;
+            let parsed =
+                fdai_contracts::console_menu_catalog::parse_stencil_profile_json(raw_prof)?;
+            let chosen: BTreeSet<String> = parsed
+                .enabled_panel_ids
+                .into_iter()
+                .filter(|id| valid.contains(id.as_str()))
+                .collect();
+            enabled = enabled.intersection(&chosen).cloned().collect();
+            derived_id = Some(parsed.stencil_id);
+        }
+        if let Some(raw_ed) = runtime.edition.map(str::trim).filter(|s| !s.is_empty()) {
+            runtime_active = true;
+            let (canon_ed, chosen) =
+                resolve_edition_panels(raw_ed, "FDAI_STENCIL_EDITION", &valid)?;
+            enabled = enabled.intersection(&chosen).cloned().collect();
+            if derived_id.is_none() {
+                derived_id = Some(canon_ed);
+            }
+        }
         if let Some(raw) = runtime.enabled.map(str::trim).filter(|s| !s.is_empty()) {
             runtime_active = true;
             let chosen = validate_panel_list(raw, "FDAI_STENCIL_ENABLED_PANELS", &valid)?;
@@ -173,7 +253,8 @@ impl StencilPolicy {
             .or(compile.stencil_id)
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(String::from);
+            .map(String::from)
+            .or(derived_id);
 
         let source = match (compile_active, runtime_active) {
             (true, true) => "compile-and-runtime",
@@ -198,18 +279,27 @@ impl StencilPolicy {
         let rt_disabled = std::env::var("FDAI_STENCIL_DISABLED_PANELS").ok();
         let rt_id = std::env::var("FDAI_STENCIL_ID").ok();
         let rt_enforce = std::env::var("FDAI_STENCIL_ENFORCE_INACTIVE_MENUS").ok();
+        let rt_edition = std::env::var("FDAI_STENCIL_EDITION").ok();
+        let rt_profile_json = match std::env::var("FDAI_STENCIL_PROFILE_FILE") {
+            Ok(path) if !path.trim().is_empty() => Some(read_stencil_profile_file(&path)?),
+            _ => None,
+        };
         Self::from_layers(
             StencilLayerInput {
                 enabled: option_env!("FDAI_STENCIL_ENABLED_PANELS"),
                 disabled: option_env!("FDAI_STENCIL_DISABLED_PANELS"),
                 stencil_id: option_env!("FDAI_STENCIL_ID"),
                 enforce: option_env!("FDAI_STENCIL_ENFORCE_INACTIVE_MENUS"),
+                edition: option_env!("FDAI_STENCIL_EDITION"),
+                profile_json: None,
             },
             StencilLayerInput {
                 enabled: rt_enabled.as_deref(),
                 disabled: rt_disabled.as_deref(),
                 stencil_id: rt_id.as_deref(),
                 enforce: rt_enforce.as_deref(),
+                edition: rt_edition.as_deref(),
+                profile_json: rt_profile_json.as_deref(),
             },
         )
     }
@@ -416,6 +506,22 @@ pub fn resolve_route_target(raw_path: &str) -> Option<RouteStencilTarget> {
         });
     }
 
+    if path == "/changes" || path == "/changes/requests" {
+        return Some(RouteStencilTarget::PanelPage {
+            panel_id: String::from("change-requests"),
+        });
+    }
+    if path == "/changes/calendar" {
+        return Some(RouteStencilTarget::PanelPage {
+            panel_id: String::from("change-calendar"),
+        });
+    }
+    if path == "/changes/policies" {
+        return Some(RouteStencilTarget::PanelPage {
+            panel_id: String::from("change-policies"),
+        });
+    }
+
     if path.starts_with("/overview/resources/resource/")
         || path.starts_with("/overview/dashboard-v2/resource/")
         || path.starts_with("/resource/")
@@ -511,6 +617,8 @@ fn resolve_api_target(rest: &str) -> Option<RouteStencilTarget> {
                 "scheduler-runs" => Some("scheduler-runs"),
                 "background-tasks" => Some("background-tasks"),
                 "scheduled-continuations" => Some("workflow-apps"),
+                "change-requests" => Some("change-requests"),
+                "change-calendar" => Some("change-calendar"),
                 "provision" => Some("settings-provision"),
                 "onboarding" => Some("settings-scope"),
                 _ => None,
@@ -550,6 +658,7 @@ fn resolve_api_target(rest: &str) -> Option<RouteStencilTarget> {
                 "gitlab" => Some("gitlab"),
                 "azure-devops" => Some("azure-devops"),
                 "documents" => Some("documents"),
+                "change-policies" => Some("change-policies"),
                 _ => None,
             };
             Some(RouteStencilTarget::ApiEndpoint {
@@ -607,6 +716,76 @@ fn resolve_api_target(rest: &str) -> Option<RouteStencilTarget> {
                 panel_id: panel,
             })
         }
+        "changes" => match seg {
+            "calendar" => Some(RouteStencilTarget::ApiEndpoint {
+                domain: "operations",
+                panel_id: Some("change-calendar"),
+            }),
+            "policies" => Some(RouteStencilTarget::ApiEndpoint {
+                domain: "governance",
+                panel_id: Some("change-policies"),
+            }),
+            _ => Some(RouteStencilTarget::ApiEndpoint {
+                domain: "operations",
+                panel_id: Some("change-requests"),
+            }),
+        },
+        "advisor" => match seg {
+            "overview" => Some(RouteStencilTarget::ApiEndpoint {
+                domain: "overview",
+                panel_id: Some("dashboard"),
+            }),
+            "score" => Some(RouteStencilTarget::ApiEndpoint {
+                domain: "overview",
+                panel_id: Some("verticals"),
+            }),
+            "recommendations" | "retirements" | "assessments" => {
+                Some(RouteStencilTarget::ApiEndpoint {
+                    domain: "governance",
+                    panel_id: Some("rules"),
+                })
+            }
+            "workbooks" => Some(RouteStencilTarget::ApiEndpoint {
+                domain: "governance",
+                panel_id: Some("ontology"),
+            }),
+            "alerts" => Some(RouteStencilTarget::ApiEndpoint {
+                domain: "operations",
+                panel_id: Some("alert-quality"),
+            }),
+            "digests" | "export" => Some(RouteStencilTarget::ApiEndpoint {
+                domain: "evidence",
+                panel_id: Some("reports"),
+            }),
+            "config" => Some(RouteStencilTarget::ApiEndpoint {
+                domain: "settings",
+                panel_id: Some("settings-general"),
+            }),
+            _ => Some(RouteStencilTarget::ApiEndpoint {
+                domain: "overview",
+                panel_id: None,
+            }),
+        },
+        "subscription-shield" => match seg {
+            "inbox-alerts" => Some(RouteStencilTarget::ApiEndpoint {
+                domain: "operations",
+                panel_id: Some("alert-quality"),
+            }),
+            "threat-intel" => Some(RouteStencilTarget::ApiEndpoint {
+                domain: "governance",
+                panel_id: Some("rules"),
+            }),
+            "catalog" | "overview" | "choke-points" | "hot-causal" => {
+                Some(RouteStencilTarget::ApiEndpoint {
+                    domain: "operations",
+                    panel_id: Some("vulnerability-risk"),
+                })
+            }
+            _ => Some(RouteStencilTarget::ApiEndpoint {
+                domain: "operations",
+                panel_id: None,
+            }),
+        },
         "chat" => Some(RouteStencilTarget::ApiEndpoint {
             domain: "chat",
             panel_id: Some("command-deck-chat"),
@@ -751,5 +930,98 @@ mod tests {
                 panel_id: String::from("resources")
             })
         );
+        assert_eq!(
+            resolve_route_target("/api/v4/changes/requests"),
+            Some(RouteStencilTarget::ApiEndpoint {
+                domain: "operations",
+                panel_id: Some("change-requests")
+            })
+        );
+        assert_eq!(
+            resolve_route_target("/api/v4/changes/policies"),
+            Some(RouteStencilTarget::ApiEndpoint {
+                domain: "governance",
+                panel_id: Some("change-policies")
+            })
+        );
+        assert_eq!(
+            resolve_route_target("/api/v4/advisor/workbooks"),
+            Some(RouteStencilTarget::ApiEndpoint {
+                domain: "governance",
+                panel_id: Some("ontology")
+            })
+        );
+        assert_eq!(
+            resolve_route_target("/api/v4/subscription-shield/overview"),
+            Some(RouteStencilTarget::ApiEndpoint {
+                domain: "operations",
+                panel_id: Some("vulnerability-risk")
+            })
+        );
+        assert_eq!(
+            resolve_route_target("/api/v4/subscription-shield/inbox-alerts/action"),
+            Some(RouteStencilTarget::ApiEndpoint {
+                domain: "operations",
+                panel_id: Some("alert-quality")
+            })
+        );
+    }
+
+    #[test]
+    fn edition_profile_and_legacy_release_hub_aliases_enforce_fail_closed() {
+        let lite = StencilPolicy::from_layers(
+            StencilLayerInput::default(),
+            StencilLayerInput {
+                edition: Some("lite-observe-alert"),
+                ..StencilLayerInput::default()
+            },
+        )
+        .expect("lite edition resolves cleanly");
+        assert!(lite.active);
+        assert_eq!(lite.stencil_id.as_deref(), Some("lite-observe-alert"));
+        assert!(lite.is_panel_enabled("dashboard"));
+        assert!(lite.is_panel_enabled("rules"));
+        assert!(lite.is_panel_enabled("live"));
+        assert!(!lite.is_panel_enabled("code-security"));
+        assert!(!lite.is_panel_enabled("change-requests"));
+        assert!(!lite.is_domain_enabled("labs"));
+
+        // Release Hub v0.5.0 manifest includes legacy aliases (dashboard-v2, onboarding, provision,
+        // conversation-delivery) and deprecated panel (settings-runtime). They must canonicalize
+        // cleanly without collapsing into fail-closed-invalid-config.
+        let v050 = StencilPolicy::from_layers(
+            StencilLayerInput::default(),
+            StencilLayerInput {
+                stencil_id: Some("lite-observe-alert"),
+                enabled: Some("audit,dashboard,dashboard-v2,live,onboarding,provision,conversation-delivery,rules,settings-general"),
+                disabled: Some("code-security,labs,settings-runtime"),
+                enforce: Some("1"),
+                ..StencilLayerInput::default()
+            },
+        )
+        .expect("v0.5.0 legacy aliases canonicalize cleanly");
+        assert!(v050.active);
+        assert!(v050.is_panel_enabled("resources"));
+        assert!(v050.is_panel_enabled("settings-scope"));
+        assert!(v050.is_panel_enabled("settings-provision"));
+        assert!(v050.is_panel_enabled("settings-integrations"));
+        assert!(!v050.is_panel_enabled("code-security"));
+
+        // Profile JSON envelope works and intersects with compile-time exclusions.
+        let prof_json = r#"{"stencil":{"stencil_id":"custom-sec","enabled_panel_ids":["audit","dashboard","settings-general","rules","code-security"]}}"#;
+        let prof = StencilPolicy::from_layers(
+            StencilLayerInput {
+                disabled: Some("code-security"),
+                ..StencilLayerInput::default()
+            },
+            StencilLayerInput {
+                profile_json: Some(prof_json),
+                ..StencilLayerInput::default()
+            },
+        )
+        .expect("profile JSON intersects with compile layer");
+        assert_eq!(prof.stencil_id.as_deref(), Some("custom-sec"));
+        assert!(prof.is_panel_enabled("rules"));
+        assert!(!prof.is_panel_enabled("code-security"));
     }
 }
