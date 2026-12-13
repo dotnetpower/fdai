@@ -435,19 +435,31 @@ impl PantheonControlLoopState {
                 // Batch-drain queued Huginn change envelopes (short coalesce window) so
                 // Forseti runs one bounded OPA evaluation pass per burst.
                 let mut changed_ids: BTreeSet<String> = BTreeSet::new();
-                if let Some(rid) = env.payload.get("resource_id").and_then(Value::as_str) {
-                    if !rid.is_empty() && rid != "*" {
-                        changed_ids.insert(rid.to_string());
-                    }
-                }
-                let is_full_reconcile = env
+                let mut is_full_reconcile = env
                     .payload
                     .get("reconcile_all")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
+                if let Some(rid) = env.payload.get("resource_id").and_then(Value::as_str) {
+                    if rid == "*" {
+                        is_full_reconcile = true;
+                    } else if !rid.is_empty() {
+                        changed_ids.insert(rid.to_string());
+                    }
+                }
                 while let Ok(next_env) = rx.try_recv() {
+                    if next_env
+                        .payload
+                        .get("reconcile_all")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                    {
+                        is_full_reconcile = true;
+                    }
                     if let Some(rid) = next_env.payload.get("resource_id").and_then(Value::as_str) {
-                        if !rid.is_empty() && rid != "*" {
+                        if rid == "*" {
+                            is_full_reconcile = true;
+                        } else if !rid.is_empty() {
                             changed_ids.insert(rid.to_string());
                         }
                     }
@@ -811,14 +823,28 @@ pub fn build_pantheon_control_loop_routes(state: PantheonControlLoopState) -> Ro
         .with_state(state)
 }
 
-pub(super) async fn handle_pantheon_status(State(state): State<PantheonControlLoopState>) -> impl IntoResponse {
+pub(super) async fn handle_pantheon_status(State(state): State<PantheonControlLoopState>) -> fdai_http_runtime::axum::response::Response {
     let snap = state.snapshot.read().await.clone();
-    (StatusCode::OK, Json(snap))
+    fdai_http_runtime::json_no_store(
+        StatusCode::OK,
+        serde_json::to_value(&snap).unwrap_or_else(|_| json!({})),
+    )
 }
 
-pub(super) async fn handle_pantheon_run(State(state): State<PantheonControlLoopState>) -> impl IntoResponse {
+pub(super) async fn handle_pantheon_run(
+    State(state): State<PantheonControlLoopState>,
+    headers: fdai_http_runtime::axum::http::HeaderMap,
+) -> fdai_http_runtime::axum::response::Response {
+    if let Err(resp) =
+        crate::effect_observation_gateway::require_internal_control_operator(&headers).await
+    {
+        return resp;
+    }
     let snap = state.trigger_reconcile_now().await;
-    (StatusCode::OK, Json(json!({ "ok": snap.last_error.is_none(), "snapshot": snap })))
+    fdai_http_runtime::json_no_store(
+        StatusCode::OK,
+        json!({ "ok": snap.last_error.is_none(), "snapshot": snap }),
+    )
 }
 
 #[derive(Debug, Clone)]

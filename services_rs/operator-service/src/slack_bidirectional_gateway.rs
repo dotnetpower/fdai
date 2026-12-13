@@ -44,6 +44,9 @@ const MAX_SLACK_BODY_BYTES: usize = 512 * 1024;
 const SLACK_REPLAY_WINDOW_SECS: i64 = 300;
 const MAX_SEEN_EVENT_IDS: usize = 256;
 const MAX_AUDIT_DECISIONS: usize = 128;
+const SECURITY_ALERT_COOLDOWN_SECS: i64 = 300;
+const MAX_ALERT_COOLDOWN_KEYS: usize = 512;
+const MAX_ALERTS_PER_SYNC_DISPATCH: usize = 8;
 const SLACK_API_TIMEOUT: Duration = Duration::from_secs(10);
 const LOCAL_CHAT_TIMEOUT: Duration = Duration::from_secs(12);
 
@@ -188,6 +191,9 @@ struct GatewayLedger {
     seen_event_ids: VecDeque<String>,
     a1_decisions: VecDeque<Value>,
     recent_chat_turns: VecDeque<Value>,
+    alert_cooldowns: BTreeMap<String, i64>,
+    security_alerts_dispatched: u64,
+    security_alerts_skipped_unconfigured: u64,
 }
 
 #[derive(Clone)]
@@ -245,6 +251,108 @@ impl SlackBidirectionalState {
             }
             guard.recent_chat_turns.push_back(record);
         }
+    }
+
+    /// Immediately dispatches actionable Critical/High subscription security alerts to the
+    /// configured Slack operations channel with per-`dedup_key` cooldown suppression.
+    /// Returns `(queued_for_slack, suppressed_or_unconfigured)`. Never exposes secrets.
+    pub fn dispatch_security_alerts(
+        &self,
+        subscription_id: &str,
+        alerts: &[fdai_contracts::subscription_security::SecurityAlertNotification],
+    ) -> (usize, usize) {
+        use fdai_contracts::subscription_security::AttackPathSeverity;
+        let now = now_unix_secs();
+        let mut eligible = Vec::new();
+        let mut suppressed = 0usize;
+        for alert in alerts {
+            if !alert.should_deliver_now
+                || !matches!(
+                    alert.severity,
+                    AttackPathSeverity::Critical | AttackPathSeverity::High
+                )
+            {
+                suppressed += 1;
+                continue;
+            }
+            let dedup = format!("{subscription_id}:{}", alert.dedup_key);
+            let within_cooldown = self.ledger.write().ok().is_some_and(|mut g| {
+                if let Some(&last_ts) = g.alert_cooldowns.get(&dedup) {
+                    if now.saturating_sub(last_ts) < SECURITY_ALERT_COOLDOWN_SECS {
+                        return true;
+                    }
+                }
+                if g.alert_cooldowns.len() >= MAX_ALERT_COOLDOWN_KEYS {
+                    if let Some(oldest) = g
+                        .alert_cooldowns
+                        .iter()
+                        .min_by_key(|(_, ts)| *ts)
+                        .map(|(k, _)| k.clone())
+                    {
+                        g.alert_cooldowns.remove(&oldest);
+                    }
+                }
+                g.alert_cooldowns.insert(dedup, now);
+                false
+            });
+            if within_cooldown {
+                suppressed += 1;
+                continue;
+            }
+            eligible.push(alert.clone());
+            if eligible.len() >= MAX_ALERTS_PER_SYNC_DISPATCH {
+                break;
+            }
+        }
+        if eligible.is_empty() {
+            return (0, suppressed);
+        }
+        let (Some(bot_tok), Some(channel)) = (
+            self.config.bot_token.clone(),
+            self.config.default_channel_id.clone(),
+        ) else {
+            if let Ok(mut g) = self.ledger.write() {
+                g.security_alerts_skipped_unconfigured = g
+                    .security_alerts_skipped_unconfigured
+                    .saturating_add(eligible.len() as u64);
+            }
+            return (0, suppressed + eligible.len());
+        };
+        let queued = eligible.len();
+        if let Ok(mut g) = self.ledger.write() {
+            g.security_alerts_dispatched =
+                g.security_alerts_dispatched.saturating_add(queued as u64);
+        }
+        let sub = subscription_id.to_string();
+        if tokio::runtime::Handle::try_current().is_ok() {
+            tokio::spawn(async move {
+                for alert in eligible {
+                    let sev = match alert.severity {
+                        AttackPathSeverity::Critical => "CRITICAL",
+                        AttackPathSeverity::High => "HIGH",
+                        AttackPathSeverity::Medium => "MEDIUM",
+                        AttackPathSeverity::Low => "LOW",
+                    };
+                    let summary = format!(
+                        "[FDAI {sev}] {sub} — {}\n{}\n권장 조치: {} | HIL 승인 필수: {}",
+                        alert.title_ko,
+                        alert.body_ko,
+                        if alert.proposed_action_types.is_empty() {
+                            String::from("inspect_and_contain")
+                        } else {
+                            alert.proposed_action_types.join(", ")
+                        },
+                        alert.requires_hil_approval
+                    );
+                    let body = json!({
+                        "channel": channel,
+                        "text": summary,
+                    });
+                    let _ = post_slack_json(&bot_tok, "chat.postMessage", &body).await;
+                }
+            });
+        }
+        (queued, suppressed)
     }
 }
 
@@ -1052,13 +1160,20 @@ async fn handle_slack_send_test(
 }
 
 async fn handle_slack_status(State(state): State<SlackBidirectionalState>) -> Response {
-    let (a1_cnt, chat_cnt) = state
-        .ledger
-        .read()
-        .map_or((0, 0), |g| (g.a1_decisions.len(), g.recent_chat_turns.len()));
-    (
+    let (a1_cnt, chat_cnt, alerts_sent, alerts_unconf) = state.ledger.read().map_or(
+        (0, 0, 0, 0),
+        |g| {
+            (
+                g.a1_decisions.len(),
+                g.recent_chat_turns.len(),
+                g.security_alerts_dispatched,
+                g.security_alerts_skipped_unconfigured,
+            )
+        },
+    );
+    fdai_http_runtime::json_no_store(
         StatusCode::OK,
-        Json(json!({
+        json!({
             "ok": true,
             "secrets_exposed": false,
             "bot_token_configured": state.config.bot_token.is_some(),
@@ -1069,10 +1184,11 @@ async fn handle_slack_status(State(state): State<SlackBidirectionalState>) -> Re
             "default_channel_id": state.config.default_channel_id,
             "socket_mode_connected": state.socket_mode_connected.load(Ordering::Relaxed),
             "recent_a1_decisions_count": a1_cnt,
-            "recent_chat_turns_count": chat_cnt
-        })),
+            "recent_chat_turns_count": chat_cnt,
+            "security_alerts_dispatched": alerts_sent,
+            "security_alerts_skipped_unconfigured": alerts_unconf
+        }),
     )
-        .into_response()
 }
 
 pub fn build_slack_bidirectional_routes(state: SlackBidirectionalState) -> Router {

@@ -906,9 +906,20 @@ async fn handle_log_status(State(state): State<AzureLogObserverState>) -> impl I
     (StatusCode::OK, Json(payload))
 }
 
-async fn handle_log_sync(State(state): State<AzureLogObserverState>) -> impl IntoResponse {
+async fn handle_log_sync(
+    State(state): State<AzureLogObserverState>,
+    headers: fdai_http_runtime::axum::http::HeaderMap,
+) -> fdai_http_runtime::axum::response::Response {
+    if let Err(resp) =
+        crate::effect_observation_gateway::require_internal_control_operator(&headers).await
+    {
+        return resp;
+    }
     let snap = state.run_cycle_once().await;
-    (StatusCode::OK, Json(json!({ "ok": true, "snapshot": snap })))
+    fdai_http_runtime::json_no_store(
+        StatusCode::OK,
+        json!({ "ok": true, "snapshot": snap }),
+    )
 }
 
 fn is_valid_azure_guid_or_slug(raw: &str) -> bool {

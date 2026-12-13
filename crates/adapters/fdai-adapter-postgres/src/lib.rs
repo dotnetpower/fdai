@@ -1,4 +1,5 @@
 //! Pure-Rust PostgreSQL v3 Wire Protocol + TLS + SCRAM-SHA-256 (RFC 5802) + pgvector Adapter.
+pub mod effect_observation_pg;
 pub mod ontology_catalog_pg;
 pub mod temporal_causal_pg;
 use fdai_ports::TransactionalOutboxPort;

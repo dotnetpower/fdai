@@ -40,6 +40,7 @@ struct ProjectionStore {
 pub struct SubscriptionShieldProjectionState {
     store: Arc<RwLock<ProjectionStore>>,
     sync_token: Arc<Option<String>>,
+    slack_notifier: Option<crate::slack_bidirectional_gateway::SlackBidirectionalState>,
 }
 
 impl SubscriptionShieldProjectionState {
@@ -56,7 +57,17 @@ impl SubscriptionShieldProjectionState {
         Self {
             store: Arc::new(RwLock::new(ProjectionStore::default())),
             sync_token: Arc::new(sync_token),
+            slack_notifier: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_slack_notifier(
+        mut self,
+        slack: crate::slack_bidirectional_gateway::SlackBidirectionalState,
+    ) -> Self {
+        self.slack_notifier = Some(slack);
+        self
     }
 
     fn verify_sync_token(&self, headers: &HeaderMap) -> Result<(), (StatusCode, &'static str)> {
@@ -78,9 +89,11 @@ impl SubscriptionShieldProjectionState {
         Ok(())
     }
 
-    /// Red-team hardened (`RT-SEC-02`): fail-closed authentication for read-only projection routes
-    /// so unauthenticated callers can never enumerate subscription attack paths or choke points.
-    fn verify_read_or_sync_auth(
+    /// Red-team hardened (`RT-SEC-02`): fail-closed authentication for read-only projection routes.
+    /// Accepts either (a) constant-time matched `x-fdai-operator-token`, or (b) a real verified
+    /// `Authorization: Bearer` identity validated by `OperatorAuthenticator` (Reader+).
+    /// Arbitrary unverified Bearer strings are strictly rejected fail-closed.
+    async fn verify_read_or_sync_auth(
         &self,
         headers: &HeaderMap,
     ) -> Result<(), (StatusCode, &'static str)> {
@@ -94,22 +107,33 @@ impl SubscriptionShieldProjectionState {
                 }
                 return Err((StatusCode::FORBIDDEN, "invalid operator control token"));
             }
-            if let Some(auth_hdr) = headers
-                .get(header::AUTHORIZATION)
-                .and_then(|v| v.to_str().ok())
+        }
+        if let Some(auth_hdr) = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+        {
+            let Ok(auth) = fdai_http_runtime::OperatorAuthenticator::from_env() else {
+                return Err((
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "operator authenticator not configured (fail-closed)",
+                ));
+            };
+            return match auth
+                .require_any(Some(auth_hdr), fdai_http_runtime::READER_ROLES.as_slice())
+                .await
             {
-                let mut parts = auth_hdr.split_whitespace();
-                let scheme = parts.next().unwrap_or("");
-                let token = parts.next().unwrap_or("");
-                if scheme.eq_ignore_ascii_case("bearer")
-                    && token.len() >= 16
-                    && !token.bytes().any(|b| b < 0x20 || b == 0x7f)
-                    && parts.next().is_none()
-                {
-                    return Ok(());
-                }
-                return Err((StatusCode::UNAUTHORIZED, "invalid bearer authorization header"));
-            }
+                Ok(_) => Ok(()),
+                Err(fdai_http_runtime::AuthError::Unauthenticated(_)) => Err((
+                    StatusCode::UNAUTHORIZED,
+                    "invalid or unverified bearer authorization token",
+                )),
+                Err(fdai_http_runtime::AuthError::Forbidden(_)) => Err((
+                    StatusCode::FORBIDDEN,
+                    "insufficient role to read subscription security projections",
+                )),
+            };
+        }
+        if self.sync_token.is_some() {
             return Err((
                 StatusCode::UNAUTHORIZED,
                 "authentication required to read subscription security projections",
@@ -258,15 +282,27 @@ async fn handle_sync(
     if let Err((status, msg)) = state.verify_sync_token(&headers) {
         return json_no_store(status, json!({ "error": msg }));
     }
+    let sub_id = assessment.subscription_id.clone();
+    let alerts_snapshot = assessment.notifications.clone();
     match state.upsert_projection(assessment) {
-        Ok(()) => json_no_store(
-            StatusCode::OK,
-            json!({
-                "status": "synced",
-                "read_only_projection": true,
-                "autonomy_mode": SHADOW_AUTONOMY_MODE
-            }),
-        ),
+        Ok(()) => {
+            let (alerts_queued_for_slack, alerts_suppressed_or_unconfigured) = state
+                .slack_notifier
+                .as_ref()
+                .map_or((0, alerts_snapshot.len()), |slack| {
+                    slack.dispatch_security_alerts(&sub_id, &alerts_snapshot)
+                });
+            json_no_store(
+                StatusCode::OK,
+                json!({
+                    "status": "synced",
+                    "read_only_projection": true,
+                    "autonomy_mode": SHADOW_AUTONOMY_MODE,
+                    "alerts_queued_for_slack": alerts_queued_for_slack,
+                    "alerts_suppressed_or_unconfigured": alerts_suppressed_or_unconfigured
+                }),
+            )
+        }
         Err(msg) => json_no_store(StatusCode::BAD_REQUEST, json!({ "error": msg })),
     }
 }
@@ -275,7 +311,7 @@ async fn handle_overview(
     State(state): State<SubscriptionShieldProjectionState>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers) {
+    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers).await {
         return json_no_store(status, json!({ "error": msg }));
     }
     let Ok(guard) = state.store.read() else {
@@ -381,7 +417,7 @@ async fn handle_subscription_detail(
     headers: HeaderMap,
     Path(subscription_id): Path<String>,
 ) -> Response {
-    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers) {
+    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers).await {
         return json_no_store(status, json!({ "error": msg }));
     }
     if !is_valid_sub_id(&subscription_id) {
@@ -421,7 +457,7 @@ async fn handle_choke_points(
     State(state): State<SubscriptionShieldProjectionState>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers) {
+    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers).await {
         return json_no_store(status, json!({ "error": msg }));
     }
     let Ok(guard) = state.store.read() else {
@@ -476,7 +512,7 @@ async fn handle_inbox_alerts(
     State(state): State<SubscriptionShieldProjectionState>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers) {
+    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers).await {
         return json_no_store(status, json!({ "error": msg }));
     }
     let Ok(guard) = state.store.read() else {
@@ -527,7 +563,7 @@ async fn handle_rule_outcomes(
     State(state): State<SubscriptionShieldProjectionState>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers) {
+    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers).await {
         return json_no_store(status, json!({ "error": msg }));
     }
     let Ok(guard) = state.store.read() else {
@@ -648,7 +684,7 @@ async fn handle_hot_causal_overview(
     State(state): State<SubscriptionShieldProjectionState>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers) {
+    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers).await {
         return json_no_store(status, json!({ "error": msg }));
     }
     let Ok(guard) = state.store.read() else {
@@ -748,7 +784,7 @@ async fn handle_hot_causal_subscription_detail(
     headers: HeaderMap,
     Path(subscription_id): Path<String>,
 ) -> Response {
-    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers) {
+    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers).await {
         return json_no_store(status, json!({ "error": msg }));
     }
     if !is_valid_sub_id(&subscription_id) {
@@ -838,7 +874,7 @@ async fn handle_threat_intel_dynamic_rules(
     State(state): State<SubscriptionShieldProjectionState>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers) {
+    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers).await {
         return json_no_store(status, json!({ "error": msg }));
     }
     let Ok(guard) = state.store.read() else {
@@ -1140,8 +1176,8 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn projection_store_fails_closed_on_sync_auth_and_tracks_choke_points() -> Result<(), String> {
+    #[tokio::test]
+    async fn projection_store_fails_closed_on_sync_auth_and_tracks_choke_points() -> Result<(), String> {
         let state = SubscriptionShieldProjectionState::new(Some(String::from("sync-secret")));
         let empty_headers = HeaderMap::new();
         assert!(matches!(
@@ -1149,9 +1185,18 @@ mod tests {
             Err((StatusCode::UNAUTHORIZED, _))
         ));
         assert!(matches!(
-            state.verify_read_or_sync_auth(&empty_headers),
+            state.verify_read_or_sync_auth(&empty_headers).await,
             Err((StatusCode::UNAUTHORIZED, _))
         ));
+        let mut forged_bearer = HeaderMap::new();
+        forged_bearer.insert(
+            header::AUTHORIZATION,
+            "Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".parse().expect("header"),
+        );
+        assert!(
+            state.verify_read_or_sync_auth(&forged_bearer).await.is_err(),
+            "arbitrary unverified 16+ char Bearer string MUST be rejected fail-closed"
+        );
 
         let mut snap = SubscriptionSecuritySnapshot::new("sub-op-01", 1_750_000_200_000);
         let mut kv = SecurityNode::hardened_default(

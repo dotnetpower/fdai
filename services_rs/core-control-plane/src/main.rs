@@ -124,17 +124,20 @@ async fn main() {
             loop {
                 match obs_rx.recv().await {
                     Ok(ev) if ev.delta_total > 0 => {
-                        if ev.changed_resource_ids.is_empty() {
+                        if ev.changed_resource_ids.is_empty()
+                            || ev.delta_total > ev.changed_resource_ids.len()
+                            || ev.changed_resource_ids.len() > 64
+                        {
                             let _ = relay_tx.try_send(
                                 fdai_core_control_plane::pantheon_control_loop::RelayChangeNotification {
                                     resource_id: String::from("*"),
                                     resource_type: format!("inventory.{}", ev.lane),
-                                    change_kind: String::from("delta"),
+                                    change_kind: String::from("delta_overflow_full_reconcile"),
                                     source: String::from("fdai.delivery.azure_inventory_observer"),
                                 },
                             );
                         } else {
-                            for rid in ev.changed_resource_ids.iter().take(64) {
+                            for rid in &ev.changed_resource_ids {
                                 let _ = relay_tx.try_send(
                                     fdai_core_control_plane::pantheon_control_loop::RelayChangeNotification {
                                         resource_id: rid.clone(),

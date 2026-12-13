@@ -726,14 +726,23 @@ pub(super) async fn handle_observer_status(
 
 pub(super) async fn handle_observer_sync(
     State(state): State<AzureInventoryObserverState>,
-) -> impl IntoResponse {
+    headers: fdai_http_runtime::axum::http::HeaderMap,
+) -> fdai_http_runtime::axum::response::Response {
+    if let Err(resp) =
+        crate::effect_observation_gateway::require_internal_control_operator(&headers).await
+    {
+        return resp;
+    }
     match state.run_fast_sync_once().await {
-        Ok(snap) => (StatusCode::OK, Json(json!({ "ok": true, "snapshot": snap }))),
+        Ok(snap) => fdai_http_runtime::json_no_store(
+            StatusCode::OK,
+            json!({ "ok": true, "snapshot": snap }),
+        ),
         Err(err) => {
             let snap = state.snapshot.read().await.clone();
-            (
+            fdai_http_runtime::json_no_store(
                 StatusCode::BAD_GATEWAY,
-                Json(json!({ "ok": false, "error": err, "snapshot": snap })),
+                json!({ "ok": false, "error": err, "snapshot": snap }),
             )
         }
     }

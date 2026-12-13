@@ -21,10 +21,11 @@ pub fn build_service_http_router() -> fdai_contracts::http_compat::Router {
 }
 
 pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
-    let shield_projection =
-        subscription_shield_projection::SubscriptionShieldProjectionState::from_env();
     let slack_state = slack_bidirectional_gateway::SlackBidirectionalState::from_env();
     slack_bidirectional_gateway::spawn_slack_socket_mode_worker(slack_state.clone());
+    let shield_projection =
+        subscription_shield_projection::SubscriptionShieldProjectionState::from_env()
+            .with_slack_notifier(slack_state.clone());
     fdai_http_runtime::build_migrated_routes_router(build_service_http_router)
         .merge(
             subscription_shield_projection::build_subscription_shield_projection_routes(

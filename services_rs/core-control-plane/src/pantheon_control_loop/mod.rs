@@ -21,9 +21,8 @@ use fdai_adapter_kafka::{KafkaBrokerConfig, KafkaWireClient};
 use fdai_http_runtime::axum::{
     extract::State,
     http::StatusCode,
-    response::IntoResponse,
     routing::{get, post},
-    Json, Router,
+    Router,
 };
 use fdai_http_runtime::format_utc_rfc3339_now;
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};

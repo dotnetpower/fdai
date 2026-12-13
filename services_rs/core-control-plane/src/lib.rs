@@ -8,6 +8,7 @@ pub mod azure_log_observer;
 pub mod azure_log_observer_telemetry;
 pub mod observation_campaign_collectors;
 pub mod catalog_materializer;
+pub mod effect_observation_gateway;
 pub mod llm_budget_lease;
 pub mod ontology_catalog_sync;
 pub mod pantheon_control_loop;
@@ -135,6 +136,7 @@ pub fn build_service_axum_routes_with_deliberation(
             llm_budget_lease::shared_llm_guardrail_state(),
         ))
         .merge(ontology_catalog_sync::build_ontology_catalog_routes())
+        .merge(effect_observation_gateway::build_effect_observation_routes())
         .merge(telemetry_gateway::build_telemetry_gateway_routes(
             telemetry_gateway_state.clone(),
         ))

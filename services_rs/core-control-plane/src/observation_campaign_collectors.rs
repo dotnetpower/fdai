@@ -41,6 +41,8 @@ const DEFAULT_CAMPAIGN_INTERVAL_SECS: u64 = 300;
 const MIN_CAMPAIGN_INTERVAL_SECS: u64 = 60;
 const HTTP_TIMEOUT_SECS: u64 = 20;
 const MAX_HTTP_BODY_BYTES: usize = 2 * 1024 * 1024;
+const MAX_CAMPAIGN_SUBSCRIPTIONS: usize = 256;
+const CAMPAIGN_PROBE_CONCURRENCY: usize = 8;
 
 #[derive(Clone, Debug, Serialize, Default)]
 pub struct DomainCollectorOutcome {
@@ -167,7 +169,12 @@ impl ObservationCampaignCollectorsState {
         let now_iso = format_utc_rfc3339_now();
         let token_res = acquire_arm_token().await;
         let primary_sub = self.subscriptions.first().cloned();
-        let subs_slice: Vec<String> = self.subscriptions.iter().take(8).cloned().collect();
+        let subs_slice: Vec<String> = self
+            .subscriptions
+            .iter()
+            .take(MAX_CAMPAIGN_SUBSCRIPTIONS)
+            .cloned()
+            .collect();
 
         let (rh, sh, (cost, daily_cost_usd), rec, net, guest) = tokio::join!(
             probe_resource_health_multi(&subs_slice, token_res.as_deref().ok(), &now_iso),
@@ -373,6 +380,47 @@ fn unconfigured_outcome(
     }
 }
 
+fn merge_multi_subscription_outcomes(outcomes: Vec<DomainCollectorOutcome>) -> DomainCollectorOutcome {
+    let total = outcomes.len();
+    let mut iter = outcomes.into_iter();
+    let Some(mut agg) = iter.next() else {
+        return DomainCollectorOutcome::default();
+    };
+    let mut ok_count = usize::from(agg.error.is_none());
+    let mut err_count = usize::from(agg.error.is_some());
+    let mut first_err = agg.error.clone();
+    for next in iter {
+        agg.items_observed = agg.items_observed.saturating_add(next.items_observed);
+        agg.degraded_items = agg.degraded_items.saturating_add(next.degraded_items);
+        agg.duration_ms = agg.duration_ms.saturating_add(next.duration_ms);
+        if let Some(err) = next.error {
+            err_count += 1;
+            if first_err.is_none() {
+                first_err = Some(err);
+            }
+        } else {
+            ok_count += 1;
+        }
+    }
+    if err_count > 0 {
+        let summary = format!(
+            "{err_count}/{total} subscriptions degraded: {}",
+            first_err.unwrap_or_else(|| String::from("probe_failed"))
+        );
+        agg.error = Some(summary);
+        if ok_count == 0 {
+            agg.status = String::from("degraded");
+            agg.coverage = String::from("unavailable");
+            agg.freshness = String::from("unavailable");
+        } else {
+            agg.status = String::from("partial_degraded");
+            agg.coverage = String::from("partial");
+            agg.freshness = String::from("fresh");
+        }
+    }
+    agg
+}
+
 async fn probe_resource_health_multi(
     subs: &[String],
     token: Option<&str>,
@@ -381,14 +429,25 @@ async fn probe_resource_health_multi(
     if subs.is_empty() {
         return probe_resource_health(None, token, now_iso).await;
     }
-    let mut agg = probe_resource_health(Some(&subs[0]), token, now_iso).await;
-    for sub in subs.iter().skip(1) {
-        let next = probe_resource_health(Some(sub), token, now_iso).await;
-        agg.items_observed = agg.items_observed.saturating_add(next.items_observed);
-        agg.degraded_items = agg.degraded_items.saturating_add(next.degraded_items);
-        agg.duration_ms = agg.duration_ms.saturating_add(next.duration_ms);
+    let sem = Arc::new(tokio::sync::Semaphore::new(CAMPAIGN_PROBE_CONCURRENCY));
+    let mut set = tokio::task::JoinSet::new();
+    for sub in subs {
+        let permit_sem = Arc::clone(&sem);
+        let sub_owned = sub.clone();
+        let tok_owned = token.map(String::from);
+        let now_owned = now_iso.to_string();
+        set.spawn(async move {
+            let _permit = permit_sem.acquire_owned().await;
+            probe_resource_health(Some(&sub_owned), tok_owned.as_deref(), &now_owned).await
+        });
     }
-    agg
+    let mut outcomes = Vec::with_capacity(subs.len());
+    while let Some(res) = set.join_next().await {
+        if let Ok(oc) = res {
+            outcomes.push(oc);
+        }
+    }
+    merge_multi_subscription_outcomes(outcomes)
 }
 
 async fn probe_service_health_multi(
@@ -399,14 +458,25 @@ async fn probe_service_health_multi(
     if subs.is_empty() {
         return probe_service_health(None, token, now_iso).await;
     }
-    let mut agg = probe_service_health(Some(&subs[0]), token, now_iso).await;
-    for sub in subs.iter().skip(1) {
-        let next = probe_service_health(Some(sub), token, now_iso).await;
-        agg.items_observed = agg.items_observed.saturating_add(next.items_observed);
-        agg.degraded_items = agg.degraded_items.saturating_add(next.degraded_items);
-        agg.duration_ms = agg.duration_ms.saturating_add(next.duration_ms);
+    let sem = Arc::new(tokio::sync::Semaphore::new(CAMPAIGN_PROBE_CONCURRENCY));
+    let mut set = tokio::task::JoinSet::new();
+    for sub in subs {
+        let permit_sem = Arc::clone(&sem);
+        let sub_owned = sub.clone();
+        let tok_owned = token.map(String::from);
+        let now_owned = now_iso.to_string();
+        set.spawn(async move {
+            let _permit = permit_sem.acquire_owned().await;
+            probe_service_health(Some(&sub_owned), tok_owned.as_deref(), &now_owned).await
+        });
     }
-    agg
+    let mut outcomes = Vec::with_capacity(subs.len());
+    while let Some(res) = set.join_next().await {
+        if let Ok(oc) = res {
+            outcomes.push(oc);
+        }
+    }
+    merge_multi_subscription_outcomes(outcomes)
 }
 
 async fn probe_cost_management_multi(
@@ -417,16 +487,29 @@ async fn probe_cost_management_multi(
     if subs.is_empty() {
         return probe_cost_management(None, token, now_iso).await;
     }
-    let (mut agg, mut total_cost) = probe_cost_management(Some(&subs[0]), token, now_iso).await;
-    for sub in subs.iter().skip(1) {
-        let (next, c_opt) = probe_cost_management(Some(sub), token, now_iso).await;
-        agg.items_observed = agg.items_observed.saturating_add(next.items_observed);
-        agg.duration_ms = agg.duration_ms.saturating_add(next.duration_ms);
-        if let Some(c) = c_opt.filter(|v| v.is_finite() && *v >= 0.0) {
-            total_cost = Some(total_cost.unwrap_or(0.0) + c);
+    let sem = Arc::new(tokio::sync::Semaphore::new(CAMPAIGN_PROBE_CONCURRENCY));
+    let mut set = tokio::task::JoinSet::new();
+    for sub in subs {
+        let permit_sem = Arc::clone(&sem);
+        let sub_owned = sub.clone();
+        let tok_owned = token.map(String::from);
+        let now_owned = now_iso.to_string();
+        set.spawn(async move {
+            let _permit = permit_sem.acquire_owned().await;
+            probe_cost_management(Some(&sub_owned), tok_owned.as_deref(), &now_owned).await
+        });
+    }
+    let mut outcomes = Vec::with_capacity(subs.len());
+    let mut total_cost: Option<f64> = None;
+    while let Some(res) = set.join_next().await {
+        if let Ok((oc, c_opt)) = res {
+            if let Some(c) = c_opt.filter(|v| v.is_finite() && *v >= 0.0) {
+                total_cost = Some(total_cost.unwrap_or(0.0) + c);
+            }
+            outcomes.push(oc);
         }
     }
-    (agg, total_cost)
+    (merge_multi_subscription_outcomes(outcomes), total_cost)
 }
 
 async fn probe_recovery_vaults_multi(
@@ -437,14 +520,25 @@ async fn probe_recovery_vaults_multi(
     if subs.is_empty() {
         return probe_recovery_vaults(None, token, now_iso).await;
     }
-    let mut agg = probe_recovery_vaults(Some(&subs[0]), token, now_iso).await;
-    for sub in subs.iter().skip(1) {
-        let next = probe_recovery_vaults(Some(sub), token, now_iso).await;
-        agg.items_observed = agg.items_observed.saturating_add(next.items_observed);
-        agg.degraded_items = agg.degraded_items.saturating_add(next.degraded_items);
-        agg.duration_ms = agg.duration_ms.saturating_add(next.duration_ms);
+    let sem = Arc::new(tokio::sync::Semaphore::new(CAMPAIGN_PROBE_CONCURRENCY));
+    let mut set = tokio::task::JoinSet::new();
+    for sub in subs {
+        let permit_sem = Arc::clone(&sem);
+        let sub_owned = sub.clone();
+        let tok_owned = token.map(String::from);
+        let now_owned = now_iso.to_string();
+        set.spawn(async move {
+            let _permit = permit_sem.acquire_owned().await;
+            probe_recovery_vaults(Some(&sub_owned), tok_owned.as_deref(), &now_owned).await
+        });
     }
-    agg
+    let mut outcomes = Vec::with_capacity(subs.len());
+    while let Some(res) = set.join_next().await {
+        if let Ok(oc) = res {
+            outcomes.push(oc);
+        }
+    }
+    merge_multi_subscription_outcomes(outcomes)
 }
 
 async fn probe_resource_health(
@@ -738,5 +832,42 @@ mod tests {
         let st = ObservationCampaignCollectorsState::from_env();
         let snap = st.snapshot.try_read().unwrap();
         assert!(!snap.execution_authority);
+    }
+
+    #[test]
+    fn multi_subscription_aggregation_scales_beyond_50_and_never_hides_partial_failures() {
+        assert!(MAX_CAMPAIGN_SUBSCRIPTIONS >= 50);
+        let mut outcomes = Vec::new();
+        for idx in 0..60_usize {
+            if idx == 12 || idx == 55 {
+                outcomes.push(unconfigured_outcome(
+                    "resource-health",
+                    "resource-health",
+                    "Heimdall",
+                    "2026-12-13T00:00:00Z",
+                    "arm http status 403",
+                ));
+            } else {
+                outcomes.push(DomainCollectorOutcome {
+                    source_id: String::from("resource-health"),
+                    domain: String::from("resource-health"),
+                    owner_agent: String::from("Heimdall"),
+                    status: String::from("healthy"),
+                    coverage: String::from("ready"),
+                    freshness: String::from("fresh"),
+                    items_observed: 10,
+                    degraded_items: u64::from(idx == 59),
+                    duration_ms: 5,
+                    observed_at: String::from("2026-12-13T00:00:00Z"),
+                    error: None,
+                });
+            }
+        }
+        let merged = merge_multi_subscription_outcomes(outcomes);
+        assert_eq!(merged.items_observed, 580);
+        assert_eq!(merged.degraded_items, 1);
+        assert_eq!(merged.status, "partial_degraded");
+        assert_eq!(merged.coverage, "partial");
+        assert!(merged.error.as_deref().unwrap_or("").contains("2/60 subscriptions degraded"));
     }
 }
