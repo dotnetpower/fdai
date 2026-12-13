@@ -471,8 +471,17 @@ pub(super) async fn execute_arg_uami_pool_collection(
             });
         }
 
-        let mut snap = SubscriptionSecuritySnapshot::new(sub_id.clone(), now_ms);
-        snap.allowed_regions = req.allowed_regions.clone();
+        // Hydrate from existing ledger topology (`nodes`, `edges`, policies) so periodic 5s
+        // ARG pool cycles NEVER wipe out discovered RBAC/NSG/attack-path edges.
+        let (mut snap, _hydrated) = super::models_and_ledger::hydrate_delta_snapshot_from_ledger(
+            state,
+            &sub_id,
+            now_ms,
+            sub_sigs,
+        );
+        if !req.allowed_regions.is_empty() {
+            snap.allowed_regions = req.allowed_regions.clone();
+        }
         snap.active_incident_coalesce_seconds =
             fdai_contracts::subscription_security::DEFAULT_ACTIVE_INCIDENT_COALESCE_SECONDS;
         for rec in records
@@ -480,6 +489,22 @@ pub(super) async fn execute_arg_uami_pool_collection(
             .filter(|r| r.subscription_id.eq_ignore_ascii_case(&sub_id))
             .take(64)
         {
+            if let Some(existing) = snap
+                .nodes
+                .iter_mut()
+                .find(|n| n.node_id.eq_ignore_ascii_case(&rec.resource_id))
+            {
+                if !rec.location.is_empty() {
+                    existing.location = rec.location.clone();
+                }
+                if !rec.sku_name.is_empty() {
+                    existing.sku_tier = rec.sku_name.clone();
+                }
+                if rec.estimated_hourly_cost_cents > 0 {
+                    existing.estimated_hourly_cost_cents = rec.estimated_hourly_cost_cents;
+                }
+                continue;
+            }
             let kind = if rec.resource_type.contains("cognitiveservices") {
                 SecurityNodeKind::AiEndpoint
             } else if rec.resource_type.contains("containerservice") {
@@ -517,7 +542,6 @@ pub(super) async fn execute_arg_uami_pool_collection(
                 format!("sub-{sub_id}"),
             ));
         }
-        snap.activity_signals = sub_sigs;
 
         let inv_dsl = fdai_domain_core::subscription_security_shield::SecurityInvariantDsl::default();
         let sub_invs = fdai_domain_core::subscription_security_shield::evaluate_security_invariants(&inv_dsl, &snap);
@@ -556,6 +580,33 @@ pub(super) async fn execute_arg_uami_pool_collection(
             }));
         }
     }
+    state.persist_checkpoint_if_configured();
+
+    let mut operator_assessments_synced_count = 0_usize;
+    for sub_id in req
+        .pool
+        .target_subscriptions
+        .iter()
+        .take(super::MAX_TRACKED_SUBSCRIPTIONS)
+    {
+        let maybe_assessment = state
+            .ledger
+            .read()
+            .ok()
+            .and_then(|g| g.assessments.get(sub_id).cloned());
+        if let Some(assessment) = maybe_assessment {
+            if !super::dynamic_rules_routes::sync_assessment_to_operator_if_configured(
+                state,
+                &assessment,
+            )
+            .await
+            {
+                break;
+            }
+            operator_assessments_synced_count += 1;
+        }
+    }
+    let _ = operator_assessments_synced_count;
 
     let ontology_ev = UnifiedVulnLayerEvidence {
         shadow_ai_hints,

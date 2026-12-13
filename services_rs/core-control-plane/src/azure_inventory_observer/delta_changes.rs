@@ -77,16 +77,25 @@ fn is_security_critical_arm_resource(neutral_resource_id: &str) -> bool {
     [
         "roleassignments",
         "roledefinitions",
+        "authorization/locks",
+        "policyassignments",
+        "diagnosticsettings",
+        "userassignedidentities",
         "networksecuritygroups",
+        "privateendpoints",
         "azurefirewalls",
         "firewallpolicies",
         "keyvault",
         "dbforpostgresql",
         "sql/servers",
         "storageaccounts",
+        "cognitiveservices",
+        "containerregistries",
         "applicationgateways",
         "frontdoor",
         "managedclusters",
+        "virtualmachines/extensions",
+        "runcommand",
     ]
     .iter()
     .any(|needle| low.contains(needle))

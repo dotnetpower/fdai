@@ -561,11 +561,31 @@ pub(super) async fn api_governance_rule_activation_toggle(
     }
 
     if state.db.is_configured() {
+        let verified_actor = match require_governance_mutation_auth(&headers, true).await {
+            Ok(a) => a,
+            Err((status, err_val)) => {
+                return json_no_store_status(
+                    status,
+                    json!({
+                        "source": "console-v4-rust",
+                        "domain": "governance",
+                        "endpoint": upstream_path,
+                        "rule_id": trimmed_id,
+                        "error": err_val
+                    }),
+                );
+            }
+        };
         let idem = mutation_idempotency_key(&headers, &format!("rule-act-{trimmed_id}"));
-        let actor = "console-v4-operator";
         if state.db.mutations_allowed() {
             match gov_repo::update_rule_activation(
-                &state.db, trimmed_id, enabled, severity, actor, &reason, &idem,
+                &state.db,
+                trimmed_id,
+                enabled,
+                severity,
+                &verified_actor,
+                &reason,
+                &idem,
             )
             .await
             {

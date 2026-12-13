@@ -157,6 +157,7 @@ impl SlackRuntimeConfig {
         let oauth_client_secret = lookup("FDAI_SLACK_OAUTH_CLIENT_SECRET");
         let default_channel_id = lookup("FDAI_SLACK_APPROVAL_CHANNEL_ID")
             .or_else(|| lookup("FDAI_SLACK_OPS_CHANNEL_ID"))
+            .or_else(|| lookup("FDAI_SLACK_DEFAULT_CHANNEL_ID"))
             .or_else(|| {
                 std::fs::read_to_string(fdai_dir.join("slack-public-channel"))
                     .ok()
@@ -193,9 +194,11 @@ struct GatewayLedger {
     seen_event_ids: VecDeque<String>,
     a1_decisions: VecDeque<Value>,
     recent_chat_turns: VecDeque<Value>,
-    alert_cooldowns: BTreeMap<String, i64>,
+    /// Maps `dedup_key` -> `(last_dispatched_unix_secs, severity_rank)` where `0 = critical`, `1 = high`.
+    alert_cooldowns: BTreeMap<String, (i64, u8)>,
     security_alerts_dispatched: u64,
     security_alerts_skipped_unconfigured: u64,
+    security_alerts_delivery_failures: u64,
 }
 
 #[derive(Clone)]
@@ -256,8 +259,9 @@ impl SlackBidirectionalState {
     }
 
     /// Immediately dispatches actionable Critical/High subscription security alerts to the
-    /// configured Slack operations channel with per-`dedup_key` cooldown suppression.
-    /// Returns `(queued_for_slack, suppressed_or_unconfigured)`. Never exposes secrets.
+    /// configured Slack operations channel with Critical-first priority, `High -> Critical`
+    /// 0s escalation bypass, zero cooldown poisoning when unconfigured, and 1x transient retry
+    /// with per-alert cooldown rollback on final failure. Never exposes secrets.
     pub fn dispatch_security_alerts(
         &self,
         subscription_id: &str,
@@ -265,7 +269,8 @@ impl SlackBidirectionalState {
     ) -> (usize, usize) {
         use fdai_contracts::subscription_security::AttackPathSeverity;
         let now = now_unix_secs();
-        let mut eligible = Vec::new();
+        let mut prioritized: Vec<&fdai_contracts::subscription_security::SecurityAlertNotification> =
+            Vec::with_capacity(alerts.len());
         let mut suppressed = 0usize;
         for alert in alerts {
             if !alert.should_deliver_now
@@ -277,34 +282,48 @@ impl SlackBidirectionalState {
                 suppressed += 1;
                 continue;
             }
+            prioritized.push(alert);
+        }
+        prioritized.sort_by_key(|a| match a.severity {
+            AttackPathSeverity::Critical => 0u8,
+            AttackPathSeverity::High => 1u8,
+            _ => 2u8,
+        });
+
+        let mut seen_in_batch = std::collections::BTreeSet::new();
+        let mut eligible: Vec<(
+            String,
+            u8,
+            fdai_contracts::subscription_security::SecurityAlertNotification,
+        )> = Vec::new();
+        for alert in prioritized {
             let dedup = format!("{subscription_id}:{}", alert.dedup_key);
-            let within_cooldown = self.ledger.write().ok().is_some_and(|mut g| {
-                if let Some(&last_ts) = g.alert_cooldowns.get(&dedup) {
-                    if now.saturating_sub(last_ts) < SECURITY_ALERT_COOLDOWN_SECS {
-                        return true;
-                    }
-                }
-                if g.alert_cooldowns.len() >= MAX_ALERT_COOLDOWN_KEYS {
-                    if let Some(oldest) = g
-                        .alert_cooldowns
-                        .iter()
-                        .min_by_key(|(_, ts)| *ts)
-                        .map(|(k, _)| k.clone())
-                    {
-                        g.alert_cooldowns.remove(&oldest);
-                    }
-                }
-                g.alert_cooldowns.insert(dedup, now);
-                false
+            let rank = match alert.severity {
+                AttackPathSeverity::Critical => 0u8,
+                AttackPathSeverity::High => 1u8,
+                _ => 2u8,
+            };
+            if !seen_in_batch.insert(dedup.clone()) {
+                suppressed += 1;
+                continue;
+            }
+            let within_cooldown = self.ledger.read().ok().is_some_and(|g| {
+                g.alert_cooldowns
+                    .get(&dedup)
+                    .is_some_and(|&(last_ts, last_rank)| {
+                        now.saturating_sub(last_ts) < SECURITY_ALERT_COOLDOWN_SECS
+                            && rank >= last_rank
+                    })
             });
             if within_cooldown {
                 suppressed += 1;
                 continue;
             }
-            eligible.push(alert.clone());
             if eligible.len() >= MAX_ALERTS_PER_SYNC_DISPATCH {
-                break;
+                suppressed += 1;
+                continue;
             }
+            eligible.push((dedup, rank, alert.clone()));
         }
         if eligible.is_empty() {
             return (0, suppressed);
@@ -313,6 +332,7 @@ impl SlackBidirectionalState {
             self.config.bot_token.clone(),
             self.config.default_channel_id.clone(),
         ) else {
+            // Do NOT poison cooldowns when unconfigured so alerts fire immediately once configured.
             if let Ok(mut g) = self.ledger.write() {
                 g.security_alerts_skipped_unconfigured = g
                     .security_alerts_skipped_unconfigured
@@ -322,13 +342,29 @@ impl SlackBidirectionalState {
         };
         let queued = eligible.len();
         if let Ok(mut g) = self.ledger.write() {
+            for (dedup, rank, _) in &eligible {
+                if g.alert_cooldowns.len() >= MAX_ALERT_COOLDOWN_KEYS
+                    && !g.alert_cooldowns.contains_key(dedup)
+                {
+                    if let Some(oldest) = g
+                        .alert_cooldowns
+                        .iter()
+                        .min_by_key(|(_, (ts, _))| *ts)
+                        .map(|(k, _)| k.clone())
+                    {
+                        g.alert_cooldowns.remove(&oldest);
+                    }
+                }
+                g.alert_cooldowns.insert(dedup.clone(), (now, *rank));
+            }
             g.security_alerts_dispatched =
                 g.security_alerts_dispatched.saturating_add(queued as u64);
         }
         let sub = subscription_id.to_string();
+        let ledger = Arc::clone(&self.ledger);
         if tokio::runtime::Handle::try_current().is_ok() {
             tokio::spawn(async move {
-                for alert in eligible {
+                for (dedup, rank, alert) in eligible {
                     let sev = match alert.severity {
                         AttackPathSeverity::Critical => "CRITICAL",
                         AttackPathSeverity::High => "HIGH",
@@ -336,9 +372,9 @@ impl SlackBidirectionalState {
                         AttackPathSeverity::Low => "LOW",
                     };
                     let summary = format!(
-                        "[FDAI {sev}] {sub} — {}\n{}\n권장 조치: {} | HIL 승인 필수: {}",
-                        alert.title_ko,
-                        alert.body_ko,
+                        "[FDAI {sev}] {sub} — {}\n{}\nRecommended action: {} | HIL approval required: {}",
+                        alert.title_en,
+                        alert.body_en,
                         if alert.proposed_action_types.is_empty() {
                             String::from("inspect_and_contain")
                         } else {
@@ -350,7 +386,15 @@ impl SlackBidirectionalState {
                         "channel": channel,
                         "text": summary,
                     });
-                    let _ = post_slack_json(&bot_tok, "chat.postMessage", &body).await;
+                    if post_slack_alert_with_retry(&bot_tok, &body).await.is_err() {
+                        if let Ok(mut g) = ledger.write() {
+                            g.security_alerts_delivery_failures =
+                                g.security_alerts_delivery_failures.saturating_add(1);
+                            if g.alert_cooldowns.get(&dedup).copied() == Some((now, rank)) {
+                                g.alert_cooldowns.remove(&dedup);
+                            }
+                        }
+                    }
                 }
             });
         }
@@ -521,6 +565,66 @@ fn strip_slack_mention(text: &str) -> String {
     remaining.to_string()
 }
 
+fn is_retryable_slack_error(err: &str) -> bool {
+    if matches!(
+        err,
+        "slack api request timed out"
+            | "slack api network error"
+            | "slack api body timeout"
+            | "slack api body read error"
+            | "slack_api_ratelimited"
+            | "slack_api_fatal_error"
+            | "slack_api_internal_error"
+            | "slack_api_service_unavailable"
+    ) {
+        return true;
+    }
+    if let Some(code_str) = err.strip_prefix("slack_http_") {
+        if let Ok(code) = code_str.parse::<u16>() {
+            return code == 408 || code == 429 || (500..=599).contains(&code);
+        }
+    }
+    false
+}
+
+fn validate_slack_post_response(val: &Value) -> Result<(), String> {
+    if val.get("ok").and_then(Value::as_bool) == Some(true) {
+        return Ok(());
+    }
+    let raw_err = val
+        .get("error")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown_error");
+    let sanitized: String = raw_err
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .take(48)
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+        .collect();
+    let code = if sanitized.is_empty() {
+        String::from("unknown_error")
+    } else {
+        sanitized
+    };
+    Err(format!("slack_api_{code}"))
+}
+
+async fn post_slack_alert_with_retry(token: &str, payload: &Value) -> Result<(), String> {
+    let attempt = || async {
+        let val = post_slack_json(token, "chat.postMessage", payload).await?;
+        validate_slack_post_response(&val)
+    };
+    match attempt().await {
+        Ok(()) => Ok(()),
+        Err(first_err) if is_retryable_slack_error(&first_err) => {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            attempt().await
+        }
+        Err(perm) => Err(perm),
+    }
+}
+
 async fn post_slack_json(token: &str, method: &str, payload: &Value) -> Result<Value, String> {
     let https = HttpsConnectorBuilder::new()
         .with_webpki_roots()
@@ -540,10 +644,14 @@ async fn post_slack_json(token: &str, method: &str, payload: &Value) -> Result<V
         .await
         .map_err(|_| String::from("slack api request timed out"))?
         .map_err(|_| String::from("slack api network error"))?;
+    let status = resp.status();
     let collected = timeout(SLACK_API_TIMEOUT, resp.into_body().collect())
         .await
         .map_err(|_| String::from("slack api body timeout"))?
         .map_err(|_| String::from("slack api body read error"))?;
+    if !status.is_success() {
+        return Err(format!("slack_http_{}", status.as_u16()));
+    }
     serde_json::from_slice::<Value>(&collected.to_bytes())
         .map_err(|_| String::from("slack api invalid json"))
 }
@@ -1247,19 +1355,23 @@ async fn handle_internal_alert_dispatch(
         );
     };
     let now = now_unix_secs();
-    let mut eligible: Vec<String> = Vec::new();
     let mut suppressed = 0usize;
-    for item in items.iter().take(MAX_ALERTS_PER_SYNC_DISPATCH * 2) {
+    let mut prioritized: Vec<(u8, String, String, String)> = Vec::new();
+    for item in items.iter().take(MAX_ALERTS_PER_SYNC_DISPATCH * 4) {
         let sev = item
             .get("severity")
             .and_then(Value::as_str)
             .map(str::trim)
             .unwrap_or("")
             .to_ascii_lowercase();
-        if sev != "critical" && sev != "high" {
-            suppressed += 1;
-            continue;
-        }
+        let rank = match sev.as_str() {
+            "critical" => 0u8,
+            "high" => 1u8,
+            _ => {
+                suppressed += 1;
+                continue;
+            }
+        };
         let dedup_raw = item
             .get("dedup_key")
             .and_then(Value::as_str)
@@ -1276,29 +1388,6 @@ async fn handle_internal_alert_dispatch(
             .filter(|s| !s.is_empty())
             .unwrap_or("core-control-plane");
         let dedup = format!("internal:{source}:{dedup_raw}");
-        let within_cooldown = state.ledger.write().ok().is_some_and(|mut g| {
-            if let Some(&last_ts) = g.alert_cooldowns.get(&dedup) {
-                if now.saturating_sub(last_ts) < SECURITY_ALERT_COOLDOWN_SECS {
-                    return true;
-                }
-            }
-            if g.alert_cooldowns.len() >= MAX_ALERT_COOLDOWN_KEYS {
-                if let Some(oldest) = g
-                    .alert_cooldowns
-                    .iter()
-                    .min_by_key(|(_, ts)| *ts)
-                    .map(|(k, _)| k.clone())
-                {
-                    g.alert_cooldowns.remove(&oldest);
-                }
-            }
-            g.alert_cooldowns.insert(dedup, now);
-            false
-        });
-        if within_cooldown {
-            suppressed += 1;
-            continue;
-        }
         let scope = item.get("scope").and_then(Value::as_str).unwrap_or("global");
         let title = item
             .get("title")
@@ -1315,12 +1404,37 @@ async fn handle_internal_alert_dispatch(
             .and_then(Value::as_bool)
             .unwrap_or(true);
         let sev_up = sev.to_ascii_uppercase();
-        eligible.push(format!(
+        let text = format!(
             "[FDAI {sev_up}] ({source}) {scope} — {title}\n{body}\nRecommended action: {action} | HIL approval required: {hil}"
-        ));
-        if eligible.len() >= MAX_ALERTS_PER_SYNC_DISPATCH {
-            break;
+        );
+        prioritized.push((rank, dedup, sev_up, text));
+    }
+    // Always prioritize Critical ahead of High before applying dispatch batch caps.
+    prioritized.sort_by_key(|(rank, _, _, _)| *rank);
+
+    let mut seen_in_batch = std::collections::BTreeSet::new();
+    let mut eligible: Vec<(String, u8, String)> = Vec::new();
+    for (rank, dedup, _sev_up, text) in prioritized {
+        if !seen_in_batch.insert(dedup.clone()) {
+            suppressed += 1;
+            continue;
         }
+        let within_cooldown = state.ledger.read().ok().is_some_and(|g| {
+            g.alert_cooldowns
+                .get(&dedup)
+                .is_some_and(|&(last_ts, last_rank)| {
+                    now.saturating_sub(last_ts) < SECURITY_ALERT_COOLDOWN_SECS && rank >= last_rank
+                })
+        });
+        if within_cooldown {
+            suppressed += 1;
+            continue;
+        }
+        if eligible.len() >= MAX_ALERTS_PER_SYNC_DISPATCH {
+            suppressed += 1;
+            continue;
+        }
+        eligible.push((dedup, rank, text));
     }
     if eligible.is_empty() {
         return fdai_http_runtime::json_no_store(
@@ -1338,6 +1452,7 @@ async fn handle_internal_alert_dispatch(
         state.config.bot_token.clone(),
         state.config.default_channel_id.clone(),
     ) else {
+        // Never poison cooldowns when Slack is unconfigured.
         let skipped = eligible.len();
         if let Ok(mut g) = state.ledger.write() {
             g.security_alerts_skipped_unconfigured = g
@@ -1357,13 +1472,37 @@ async fn handle_internal_alert_dispatch(
     };
     let queued = eligible.len();
     if let Ok(mut g) = state.ledger.write() {
+        for (dedup, rank, _) in &eligible {
+            if g.alert_cooldowns.len() >= MAX_ALERT_COOLDOWN_KEYS
+                && !g.alert_cooldowns.contains_key(dedup)
+            {
+                if let Some(oldest) = g
+                    .alert_cooldowns
+                    .iter()
+                    .min_by_key(|(_, (ts, _))| *ts)
+                    .map(|(k, _)| k.clone())
+                {
+                    g.alert_cooldowns.remove(&oldest);
+                }
+            }
+            g.alert_cooldowns.insert(dedup.clone(), (now, *rank));
+        }
         g.security_alerts_dispatched = g.security_alerts_dispatched.saturating_add(queued as u64);
     }
+    let ledger = Arc::clone(&state.ledger);
     if tokio::runtime::Handle::try_current().is_ok() {
         tokio::spawn(async move {
-            for text in eligible {
+            for (dedup, rank, text) in eligible {
                 let body = json!({ "channel": channel, "text": text });
-                let _ = post_slack_json(&bot_tok, "chat.postMessage", &body).await;
+                if post_slack_alert_with_retry(&bot_tok, &body).await.is_err() {
+                    if let Ok(mut g) = ledger.write() {
+                        g.security_alerts_delivery_failures =
+                            g.security_alerts_delivery_failures.saturating_add(1);
+                        if g.alert_cooldowns.get(&dedup).copied() == Some((now, rank)) {
+                            g.alert_cooldowns.remove(&dedup);
+                        }
+                    }
+                }
             }
         });
     }
@@ -1380,14 +1519,15 @@ async fn handle_internal_alert_dispatch(
 }
 
 async fn handle_slack_status(State(state): State<SlackBidirectionalState>) -> Response {
-    let (a1_cnt, chat_cnt, alerts_sent, alerts_unconf) = state.ledger.read().map_or(
-        (0, 0, 0, 0),
+    let (a1_cnt, chat_cnt, alerts_sent, alerts_unconf, alerts_failed) = state.ledger.read().map_or(
+        (0, 0, 0, 0, 0),
         |g| {
             (
                 g.a1_decisions.len(),
                 g.recent_chat_turns.len(),
                 g.security_alerts_dispatched,
                 g.security_alerts_skipped_unconfigured,
+                g.security_alerts_delivery_failures,
             )
         },
     );
@@ -1406,7 +1546,8 @@ async fn handle_slack_status(State(state): State<SlackBidirectionalState>) -> Re
             "recent_a1_decisions_count": a1_cnt,
             "recent_chat_turns_count": chat_cnt,
             "security_alerts_dispatched": alerts_sent,
-            "security_alerts_skipped_unconfigured": alerts_unconf
+            "security_alerts_skipped_unconfigured": alerts_unconf,
+            "security_alerts_delivery_failures": alerts_failed
         }),
     )
 }
@@ -1836,5 +1977,23 @@ mod tests {
             .map(|g| g.security_alerts_skipped_unconfigured)
             .unwrap_or(0);
         assert_eq!(skipped, 1);
+        // Unconfigured Slack MUST NOT poison alert_cooldowns.
+        let tracked = state
+            .ledger
+            .read()
+            .map(|g| g.alert_cooldowns.len())
+            .unwrap_or(99);
+        assert_eq!(tracked, 0);
+
+        // Slack response validation must reject HTTP 200 ok:false and classify ratelimited as retryable.
+        assert!(validate_slack_post_response(&json!({ "ok": true })).is_ok());
+        assert_eq!(
+            validate_slack_post_response(&json!({ "ok": false, "error": "channel_not_found" })),
+            Err(String::from("slack_api_channel_not_found"))
+        );
+        assert!(is_retryable_slack_error("slack_api_ratelimited"));
+        assert!(is_retryable_slack_error("slack_http_503"));
+        assert!(!is_retryable_slack_error("slack_api_channel_not_found"));
+        assert!(!is_retryable_slack_error("slack_http_400"));
     }
 }

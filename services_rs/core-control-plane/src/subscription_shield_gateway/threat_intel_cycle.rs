@@ -257,6 +257,25 @@ pub async fn run_threat_intel_cycle(
     }
     state.persist_checkpoint_if_configured();
     let _ = super::dynamic_rules_routes::sync_threat_intel_to_operator_if_configured(state).await;
+    if !hot_cves.is_empty() {
+        let cve_alerts: Vec<crate::realtime_admin_alert_bridge::AdminAlertSignal> = hot_cves
+            .iter()
+            .take(8)
+            .map(|(cve_id, exp_ms)| crate::realtime_admin_alert_bridge::AdminAlertSignal {
+                dedup_key: format!("hot-cve:{cve_id}"),
+                source: String::from("threat_intel_hot_cve"),
+                severity: String::from("critical"),
+                scope: String::from("global-subscriptions"),
+                title: format!("Fast-Path KEV/MSRC Hot-CVE registered: {cve_id}"),
+                body: format!(
+                    "INV-12 72h heightened sensitivity window activated for {cve_id} (expires_ms={exp_ms}). Review exposed workloads across all tracked subscriptions."
+                ),
+                recommended_action: String::from("inspect_affected_workloads_and_apply_mitigation"),
+                requires_hil_approval: true,
+            })
+            .collect();
+        let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&cve_alerts);
+    }
     summary
 }
 

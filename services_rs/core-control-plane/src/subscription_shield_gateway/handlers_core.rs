@@ -190,11 +190,19 @@ impl SubscriptionShieldGatewayState {
         };
         let rule_lookup = Some(policy);
 
-        let now_ms = req.now_ms.unwrap_or_else(|| {
+        // Security: in production ALWAYS use server wall-clock so callers cannot forge `now_ms`
+        // to bypass 90-day exemption TTL ceilings; deterministic override is strictly test-only.
+        let now_ms = if cfg!(test) {
+            req.now_ms.unwrap_or_else(|| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+            })
+        } else {
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-        });
+        };
         if ex.expires_at_ms <= now_ms {
             return Err((StatusCode::BAD_REQUEST, "exemption expires_at_ms must be in the future"));
         }
@@ -313,14 +321,17 @@ pub(super) async fn handle_revoke_exemption(
         return json_no_store(status, json!({ "error": msg }));
     }
     match state.revoke_governance_exemption(&exemption_id) {
-        Ok(removed) if removed > 0 => json_no_store(
-            StatusCode::OK,
-            json!({
-                "status": "revoked",
-                "exemption_id": exemption_id.trim(),
-                "removed_count": removed
-            }),
-        ),
+        Ok(removed) if removed > 0 => {
+            state.persist_checkpoint_if_configured();
+            json_no_store(
+                StatusCode::OK,
+                json!({
+                    "status": "revoked",
+                    "exemption_id": exemption_id.trim(),
+                    "removed_count": removed
+                }),
+            )
+        }
         Ok(_) => json_no_store(
             StatusCode::NOT_FOUND,
             json!({ "error": "exemption_not_found" }),
@@ -338,14 +349,17 @@ pub(super) async fn handle_sync_exemptions(
         return json_no_store(status, json!({ "error": msg }));
     }
     match state.sync_governance_exemptions(req) {
-        Ok(payload) => json_no_store(StatusCode::OK, payload),
+        Ok(payload) => {
+            state.persist_checkpoint_if_configured();
+            json_no_store(StatusCode::OK, payload)
+        }
         Err((status, code)) => json_no_store(
             status,
             json!({
                 "error": {
                     "code": code,
                     "message": if code == "locked_constitutional_floor" {
-                        "헌법적 절대 잠금 규칙(locked_mandatory=true)은 기한부 예외 대상에서 영구 제외됩니다."
+                        "Constitutional locked rules (locked_mandatory=true) are permanently excluded from time-bounded exemptions."
                     } else {
                         code
                     }

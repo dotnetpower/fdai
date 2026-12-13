@@ -143,6 +143,61 @@ pub fn is_safe_operator_sync_base_url(base_url: &str) -> bool {
         || low.starts_with("http://localhost:")
 }
 
+/// Best-effort bounded (3s timeout) Core -> Operator main assessment projection push invoked ONLY
+/// after releasing all write locks on `state.ledger`. Feeds Operator `/overview`, `/choke-points`,
+/// `/inbox-alerts`, and `/rule-outcomes` so Console Governance & Shield panels always reflect live
+/// detections. Never blocks or fails Core evaluation responses if Operator is offline.
+pub async fn sync_assessment_to_operator_if_configured(
+    state: &SubscriptionShieldGatewayState,
+    assessment: &fdai_contracts::subscription_security::SubscriptionDefenseAssessment,
+) -> bool {
+    let Some(base_url) = state.operator_sync_base_url.as_deref() else {
+        return false;
+    };
+    if !is_safe_operator_sync_base_url(base_url)
+        || !super::models_and_ledger::is_valid_subscription_id(&assessment.subscription_id)
+    {
+        return false;
+    }
+    let Some(token) = state.operator_control_token.as_deref() else {
+        return false;
+    };
+    let Ok(payload) = fdai_http_runtime::serde_json::to_string(assessment) else {
+        return false;
+    };
+    let url = format!(
+        "{}/api/v1/operator/security/subscription-shield/sync",
+        base_url.trim_end_matches('/')
+    );
+    let https = fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder::new()
+        .with_webpki_roots()
+        .https_or_http()
+        .enable_http1()
+        .build();
+    let client: fdai_http_runtime::hyper_util::client::legacy::Client<
+        _,
+        fdai_http_runtime::http_body_util::Full<fdai_http_runtime::hyper::body::Bytes>,
+    > = fdai_http_runtime::hyper_util::client::legacy::Client::builder(
+        fdai_http_runtime::hyper_util::rt::TokioExecutor::new(),
+    )
+    .build(https);
+    let Ok(req) = fdai_http_runtime::hyper::Request::builder()
+        .method(fdai_http_runtime::hyper::Method::POST)
+        .uri(&url)
+        .header(super::HEADER_OPERATOR_TOKEN, token)
+        .header("content-type", "application/json")
+        .body(fdai_http_runtime::http_body_util::Full::new(
+            fdai_http_runtime::hyper::body::Bytes::from(payload),
+        ))
+    else {
+        return false;
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(3), client.request(req)).await {
+        Ok(Ok(resp)) => resp.status().is_success(),
+        _ => false,
+    }
+}
+
 /// Best-effort bounded (3s timeout) Core -> Operator multi-surface coverage push invoked ONLY
 /// after releasing all write locks on `state.ledger`. Never blocks or fails Core mutation responses.
 pub async fn sync_multi_surface_coverage_to_operator_if_configured(
