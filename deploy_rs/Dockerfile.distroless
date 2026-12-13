@@ -54,6 +54,9 @@ RUN set -eu; \
       dir="$(dirname "$manifest")"; \
       mkdir -p "$dir/src"; \
       printf '#![allow(unused)]\n' > "$dir/src/lib.rs"; \
+      if grep -q '^[[:space:]]*default-run[[:space:]]*=' "$manifest"; then \
+        printf 'fn main() {}\n' > "$dir/src/main.rs"; \
+      fi; \
     done; \
     for bin_dir in services_rs/operator-service services_rs/document-ingestion-api services_rs/core-control-plane console_rs; do \
       printf 'fn main() {}\n' > "$bin_dir/src/main.rs"; \
