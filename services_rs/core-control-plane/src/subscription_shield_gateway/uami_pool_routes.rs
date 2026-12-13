@@ -11,8 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fdai_contracts::subscription_security::{
     ActivitySignalKind, ArgUamiPoolConfig, SecurityActivitySignal, SecurityNode, SecurityNodeKind,
-    SubscriptionSecuritySnapshot, MAX_ARG_RESOURCES_PER_REQUEST, MAX_ARG_UAMI_POOL_SIZE,
-    SAFE_ARG_REQUESTS_PER_5S_PER_UAMI,
+    MAX_ARG_RESOURCES_PER_REQUEST, MAX_ARG_UAMI_POOL_SIZE, SAFE_ARG_REQUESTS_PER_5S_PER_UAMI,
 };
 use fdai_contracts::vuln_proof_contract::TraversalBudget;
 use fdai_domain_core::unified_vuln_ontology_causality::{
@@ -706,7 +705,9 @@ pub(super) async fn execute_arg_uami_pool_collection(
 mod tests {
     use super::*;
     use crate::subscription_shield_gateway::build_subscription_shield_routes;
-    use fdai_contracts::subscription_security::ArgUamiIdentitySpec;
+    use fdai_contracts::subscription_security::{
+        ArgUamiIdentitySpec, SubscriptionSecuritySnapshot,
+    };
     use fdai_http_runtime::axum::{
         extract::Query,
         response::IntoResponse,

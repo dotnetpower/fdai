@@ -4366,7 +4366,7 @@
     "services_rs/core-control-plane/src/subscription_shield_gateway/tests.rs": "63cae20bb635802baa299629c06ed3cd02da30f64d24c900785b7e228e43fc9a",
     "services_rs/core-control-plane/src/subscription_shield_gateway/threat_intel_cycle.rs": "aebfbb15cac22adc25e963e6c8d5c5c44c421ff80e4f565c605659b7c7811060",
     "services_rs/core-control-plane/src/subscription_shield_gateway/uami_pool_persistence_and_scheduler.rs": "27b57ca68220558b97e12295a8cbe0e36cb48696be57e0d5e03bdc1905480c55",
-    "services_rs/core-control-plane/src/subscription_shield_gateway/uami_pool_routes.rs": "5e5019ac5489843d23b72174bcebb45e8955b09105ec217740f42a66889d12ee",
+    "services_rs/core-control-plane/src/subscription_shield_gateway/uami_pool_routes.rs": "454bd926eb006aee2355c6bfc50889ab4fbd4d612dd9b588594b3fba9d55d66c",
     "services_rs/core-control-plane/src/telemetry_gateway/mod.rs": "3017cc7467e0cd6b8615551e849c0f261623945690cbf27f3470dc64127671fa",
     "services_rs/core-control-plane/src/telemetry_gateway/part1_shared_https_client.rs": "ba260d394c5a8e9ad384ff95d9e2d3e0690fefdea93c00055c7b2ba26ea3773a",
     "services_rs/core-control-plane/src/telemetry_gateway/part2_revoke_permission_decision.rs": "867dc4941ffbf06ca267d0dc7e07429055bd5d1dc409dfcffcca810d382bab33",
@@ -4737,7 +4737,7 @@
     "tools_rs/fdai-xtask/src/ops.rs": "ffe75d546e33223084f9b3712d2f141ed8f6513f122a86f788843a6f07a06e17",
     "tools_rs/fdai-xtask/src/repo_ops.rs": "46983659210d53f6f4fef68787ed5f8e38d5b257510356aa859bb60fa73c74d9"
   },
-  "generated_at": "2026-12-13T17:10:33Z",
+  "generated_at": "2026-12-13T18:02:09Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",
