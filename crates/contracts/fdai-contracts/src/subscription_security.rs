@@ -32,6 +32,15 @@ pub enum SecurityNodeKind {
     RunnerHost,
     ManagedDisk,
     DiskSnapshot,
+    EntraApplication,
+    ServicePrincipal,
+    EphemeralCredential,
+    OAuthConsentGrant,
+    ConditionalAccessPolicy,
+    ManagementGroup,
+    PolicyAssignment,
+    AiModelDeployment,
+    SessionFingerprint,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,6 +127,14 @@ pub enum SecurityRelation {
     UnrestrictedEgressToInternet,
     SharesHostWith,
     ModifiedBy,
+    AuthenticatesViaLegacyRopc,
+    MintsEphemeralCredential,
+    UsesSurvivingTokenAfterRevoke,
+    ProvisionsAiResource,
+    ExtractsAiApiKey,
+    GrantsOAuthConsent,
+    BypassesPolicyViaMgRbac,
+    LacksDataplaneDiagnosticSink,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

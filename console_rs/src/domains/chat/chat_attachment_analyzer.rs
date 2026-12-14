@@ -64,6 +64,7 @@ struct StoredEphemeralAnalysis {
 pub(super) enum AttachmentDetectedKind {
     EntraSignInLog,
     M365UnifiedAuditLog,
+    ArmActivityLog,
     GeneralTable,
     JsonRecords,
 }
@@ -73,10 +74,25 @@ impl AttachmentDetectedKind {
         match self {
             Self::EntraSignInLog => "entra_signin_log",
             Self::M365UnifiedAuditLog => "m365_unified_audit_log",
+            Self::ArmActivityLog => "arm_activity_log",
             Self::GeneralTable => "general_table",
             Self::JsonRecords => "json_records",
         }
     }
+}
+
+/// Zero-PII quantitative summary of an ephemeral ARM Activity Log JSON attachment.
+#[derive(Clone, Debug, Default)]
+pub(super) struct ArmActivityAttachmentSummary {
+    pub(super) records_evaluated: usize,
+    pub(super) distinct_subscriptions: usize,
+    pub(super) ai_accounts_created: usize,
+    pub(super) ai_deployments_created: usize,
+    pub(super) ai_listkeys_calls: usize,
+    pub(super) cross_sub_ai_sprawl_actors: usize,
+    pub(super) ai_dataplane_blindspots: usize,
+    pub(super) distilled_bitemporal_edges: usize,
+    pub(super) ap16_killchain_detected: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -110,6 +126,7 @@ pub(super) struct ChatAttachmentAnalysis {
     pub(super) elapsed_ms: u64,
     pub(super) entra_summary: Option<EntraSignInDetectionSummary>,
     pub(super) m365_summary: Option<M365AuditDetectionSummary>,
+    pub(super) arm_summary: Option<ArmActivityAttachmentSummary>,
     pub(super) entra_category_counts: BTreeMap<String, usize>,
     pub(super) entra_signals_emitted: usize,
     pub(super) entra_max_score_x100: u32,
@@ -844,6 +861,7 @@ fn rows_to_entra_records(
             app_display_name: cell_str(row, idx_app).to_string(),
             is_managed: None,
             is_compliant: None,
+            ..Default::default()
         });
     }
     out
@@ -890,6 +908,7 @@ fn summarize_entra_report(
         elapsed_ms,
         entra_summary: Some(report.summary),
         m365_summary: None,
+        arm_summary: None,
         entra_category_counts: cats,
         entra_signals_emitted: signals_emitted,
         entra_max_score_x100: max_score,
@@ -1065,6 +1084,7 @@ pub(super) fn analyze_ephemeral_attachment(
             elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
             entra_summary: None,
             m365_summary: None,
+            arm_summary: None,
             entra_category_counts: BTreeMap::new(),
             entra_signals_emitted: 0,
             entra_max_score_x100: 0,
@@ -1152,6 +1172,101 @@ pub(super) fn analyze_ephemeral_attachment(
                 u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
             ));
         }
+        let looks_like_arm_activity = json_rows.first().is_some_and(|r| {
+            (r.get("operationName").is_some() || r.get("OperationNameValue").is_some())
+                && (r.get("resourceId").is_some()
+                    || r.get("_ResourceId").is_some()
+                    || r.get("subscriptionId").is_some())
+        });
+        if looks_like_arm_activity {
+            let arm_records = fdai_domain_core::subscription_security_shield::parse_arm_activity_records_from_json(
+                &Value::Array(json_rows),
+                now_ms,
+            );
+            let corr = fdai_domain_core::subscription_security_shield::evaluate_cross_plane_correlation(
+                &[],
+                &[],
+                &arm_records,
+                &[],
+                &[],
+                &[],
+                now_ms,
+            );
+            let ontology = fdai_domain_core::subscription_security_shield::distill_security_events_to_ontology(
+                &[],
+                &[],
+                &arm_records,
+                &[],
+                &corr,
+                &fdai_domain_core::subscription_security_shield::SecurityConfounderContext::default(),
+                now_ms,
+            );
+            let ext_bundle = fdai_domain_core::subscription_security_shield::ExtendedTelemetryBundle {
+                now_ms,
+                arm_activities: arm_records.clone(),
+                ..Default::default()
+            };
+            let ext_report = fdai_domain_core::subscription_security_shield::evaluate_extended_110_threats(
+                &ext_bundle,
+            );
+            let ext_edges = fdai_domain_core::subscription_security_shield::promote_extended_findings_to_bitemporal_edges(
+                &ext_report,
+                now_ms,
+            );
+            let ext_signals = fdai_domain_core::subscription_security_shield::extended_findings_to_activity_signals(
+                &ext_report,
+            );
+            let subs: BTreeSet<&str> = arm_records
+                .iter()
+                .map(|r| r.subscription_id.as_str())
+                .filter(|s| !s.is_empty())
+                .collect();
+            let ai_accounts_created = arm_records
+                .iter()
+                .filter(|r| r.operation.contains("cognitiveservices/accounts/write"))
+                .count();
+            let ai_deployments_created = arm_records
+                .iter()
+                .filter(|r| r.operation.contains("cognitiveservices/accounts/deployments/write"))
+                .count();
+            let ai_listkeys_calls = arm_records
+                .iter()
+                .filter(|r| r.operation.contains("cognitiveservices/accounts/listkeys"))
+                .count();
+            let max_score = corr
+                .signals
+                .iter()
+                .chain(ext_signals.iter())
+                .map(|s| s.anomaly_score_x100)
+                .max()
+                .unwrap_or(0);
+            return Ok(ChatAttachmentAnalysis {
+                filename: safe_name,
+                format: fmt_json,
+                detected_kind: AttachmentDetectedKind::ArmActivityLog,
+                records_evaluated: arm_records.len(),
+                column_names: headers.into_iter().take(32).collect(),
+                elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
+                entra_summary: None,
+                m365_summary: None,
+                arm_summary: Some(ArmActivityAttachmentSummary {
+                    records_evaluated: arm_records.len(),
+                    distinct_subscriptions: subs.len(),
+                    ai_accounts_created,
+                    ai_deployments_created,
+                    ai_listkeys_calls,
+                    cross_sub_ai_sprawl_actors: corr.cross_sub_ai_sprawl_actors,
+                    ai_dataplane_blindspots: corr.ai_dataplane_blindspot_resources.len()
+                        + ext_report.blindspot_targets.len(),
+                    distilled_bitemporal_edges: ontology.bitemporal_edges.len() + ext_edges.len(),
+                    ap16_killchain_detected: corr.ap16_killchain_detected,
+                }),
+                entra_category_counts: BTreeMap::new(),
+                entra_signals_emitted: corr.signals.len() + ext_signals.len(),
+                entra_max_score_x100: max_score,
+                general_summary: None,
+            });
+        }
         let table_rows: Vec<Vec<String>> = json_rows
             .iter()
             .take(50_000)
@@ -1184,6 +1299,7 @@ pub(super) fn analyze_ephemeral_attachment(
             elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
             entra_summary: None,
             m365_summary: None,
+            arm_summary: None,
             entra_category_counts: BTreeMap::new(),
             entra_signals_emitted: 0,
             entra_max_score_x100: 0,
@@ -1270,6 +1386,7 @@ pub(super) fn analyze_ephemeral_attachment(
         elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
         entra_summary: None,
         m365_summary: None,
+        arm_summary: None,
         entra_category_counts: BTreeMap::new(),
         entra_signals_emitted: 0,
         entra_max_score_x100: 0,
@@ -1368,6 +1485,46 @@ pub(super) fn render_attachment_analysis_markdown(
         }
     } else if let Some(ref m365) = analysis.m365_summary {
         md.push_str(&render_m365_audit_markdown(analysis, m365, english));
+    } else if let Some(ref arm) = analysis.arm_summary {
+        if english {
+            md.push_str(&format!(
+                "### In-Memory Azure ARM Activity Log & Ontology Distillation Analysis (`{}`)\n\n\
+                 - **Privacy boundary**: Ephemeral RAM-only analysis (`raw_file_persisted=false`, zero raw PII retained)\n\
+                 - **Dataset**: `{}` events across `{}` subscriptions (`{}`, `{} ms`)\n\
+                 - **AI Control-Plane Summary**: accounts_created=`{}`, model_deployments=`{}`, listKeys=`{}`, cross_sub_sprawl_actors=`{}`, dataplane_blindspots=`{}`, bitemporal_edges_distilled=`{}`, AP-16=`{}`\n",
+                analysis.filename,
+                arm.records_evaluated,
+                arm.distinct_subscriptions,
+                analysis.format.to_ascii_uppercase(),
+                analysis.elapsed_ms,
+                arm.ai_accounts_created,
+                arm.ai_deployments_created,
+                arm.ai_listkeys_calls,
+                arm.cross_sub_ai_sprawl_actors,
+                arm.ai_dataplane_blindspots,
+                arm.distilled_bitemporal_edges,
+                arm.ap16_killchain_detected
+            ));
+        } else {
+            md.push_str(&format!(
+                "### 메모리 전용 Azure ARM 활동 로그 · 온톨로지 증류 분석 (`{}`)\n\n\
+                 - **개인정보 격리**: RAM 전용 일회성 분석 (`raw_file_persisted=false`, 원본 PII 미저장)\n\
+                 - **분석 범위**: `{}`건 이벤트 · `{}`개 구독 (`{}`, `{} ms`)\n\
+                 - **AI 제어면·온톨로지 요약**: AI 계정 생성=`{}`건, 모델 배포=`{}`건, `listKeys`=`{}`건, 크로스-구독 AI Sprawl 행위자=`{}`명, 데이터플레인 진단 공백=`{}`건, 양시점 증류 엣지=`{}`건, AP-16 킬체인=`{}`\n",
+                analysis.filename,
+                arm.records_evaluated,
+                arm.distinct_subscriptions,
+                analysis.format.to_ascii_uppercase(),
+                analysis.elapsed_ms,
+                arm.ai_accounts_created,
+                arm.ai_deployments_created,
+                arm.ai_listkeys_calls,
+                arm.cross_sub_ai_sprawl_actors,
+                arm.ai_dataplane_blindspots,
+                arm.distilled_bitemporal_edges,
+                arm.ap16_killchain_detected
+            ));
+        }
     } else if let Some(ref g) = analysis.general_summary {
         if english {
             md.push_str(&format!(

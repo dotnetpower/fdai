@@ -1,0 +1,705 @@
+//! Pure-Rust, Zero-I/O Advanced Entra ID Behavioral Threat Detectors (SRP submodule).
+//!
+//! Complements `entra_signin_detector` with high-precision cross-event behavioral rules:
+//! 1. Delayed MFA-block (`50076`/`50079`) -> ROPC / single-factor bypass (up to 24h) & 1st-party public client ROPC
+//! 2. MFA-less 3rd-party AI application entry (`singleFactorAuthentication` on AI app surfaces)
+//! 3. Same-IP batch re-login bursts (excluding managed corporate NAT proxies)
+//! 4. Parallel-client same-second bursts (`>= 2` distinct clients within 1,000 ms for one actor)
+//! 5. Service Principal secret bundle replay (rapid multi-IP SP sign-ins) & revoked-secret retries (`7000215`)
+//! 6. Script/CLI User-Agent anomalies on human interactive sign-ins (excluding benign connectors/SDKs)
+#![forbid(unsafe_code)]
+#![deny(clippy::all)]
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use fdai_contracts::subscription_security::{ActivitySignalKind, SecurityActivitySignal};
+
+use super::entra_signin_detector::{
+    classify_entra_error_code, EntraSignInDetectionSummary, EntraSignInErrorClass,
+    EntraSignInRecord, NAT_PROXY_MIN_SUCCESS_USERS,
+};
+
+pub const MFA_TO_ROPC_BYPASS_WINDOW_MS: i64 = 24 * 3_600 * 1_000;
+pub const BATCH_RELOGIN_WINDOW_MS: i64 = 5 * 60 * 1_000;
+pub const BATCH_RELOGIN_MIN_USERS: usize = 3;
+pub const PARALLEL_CLIENT_WINDOW_MS: i64 = 1_000;
+pub const SP_MULTI_IP_REPLAY_WINDOW_MS: i64 = 60 * 1_000;
+pub const SP_MULTI_IP_REPLAY_MIN_IPS: usize = 3;
+pub const REVOKED_SECRET_RETRY_WINDOW_MS: i64 = 10 * 60 * 1_000;
+
+#[must_use]
+pub fn is_ropc_protocol(rec: &EntraSignInRecord) -> bool {
+    let proto = rec.authentication_protocol.trim().to_ascii_lowercase();
+    let client = rec.client_app_used.trim().to_ascii_lowercase();
+    proto == "ropc"
+        || proto.contains("ropc")
+        || proto.contains("resourceownerpassword")
+        || client.contains("ropc")
+        || client.contains("resource owner password")
+}
+
+#[must_use]
+pub fn is_first_party_public_client(rec: &EntraSignInRecord) -> bool {
+    let app_id = rec.app_id.trim().to_ascii_lowercase();
+    let app_name = rec.app_display_name.trim().to_ascii_lowercase();
+    matches!(
+        app_id.as_str(),
+        "04b07795-8ddb-461a-bbee-02f9e1bf7b46"
+            | "1950a258-227b-4e31-a9cf-717495945fc2"
+            | "14d82eec-204b-4c2f-b7e8-296a70dab67e"
+            | "d3590ed6-52b3-4102-aeff-aad2292ab01c"
+    ) || app_name.contains("azure cli")
+        || app_name.contains("azure powershell")
+        || app_name.contains("graph command line")
+}
+
+#[must_use]
+pub fn is_ai_application_surface(rec: &EntraSignInRecord) -> bool {
+    let hay = format!(
+        "{} {}",
+        rec.app_display_name.trim().to_ascii_lowercase(),
+        rec.resource_display_name.trim().to_ascii_lowercase()
+    );
+    const AI_APP_TOKENS: [&str; 12] = [
+        "openai",
+        "cognitive services",
+        "ai foundry",
+        "azure ai",
+        "chatgpt",
+        "claude",
+        "anthropic",
+        "cursor",
+        "perplexity",
+        "copilot studio",
+        "huggingface",
+        "llm",
+    ];
+    AI_APP_TOKENS.iter().any(|tok| hay.contains(tok))
+}
+
+#[must_use]
+pub fn is_single_factor_auth(rec: &EntraSignInRecord) -> bool {
+    let req = rec.authentication_requirement.trim().to_ascii_lowercase();
+    req == "singlefactorauthentication" || req == "single-factor" || req == "singlefactor"
+}
+
+#[must_use]
+pub fn is_script_tool_user_agent(ua: &str) -> bool {
+    let low = ua.trim().to_ascii_lowercase();
+    if low.is_empty() {
+        return false;
+    }
+    const BENIGN_CONNECTORS: [&str; 9] = [
+        "microsoft-graph",
+        "azure-sdk",
+        "copilot",
+        "microsoft teams",
+        "office",
+        "msal",
+        "vscode",
+        "mozilla/",
+        "edg/",
+    ];
+    if BENIGN_CONNECTORS.iter().any(|b| low.contains(b)) {
+        return false;
+    }
+    const SCRIPT_UAS: [&str; 10] = [
+        "python-requests",
+        "python-urllib",
+        "aiohttp",
+        "httpx/",
+        "curl/",
+        "wget/",
+        "go-http-client",
+        "libwww-perl",
+        "httpie/",
+        "powershell/",
+    ];
+    SCRIPT_UAS.iter().any(|s| low.contains(s))
+}
+
+#[must_use]
+pub fn is_cognitive_services_audience(rec: &EntraSignInRecord) -> bool {
+    let res = rec.resource_display_name.trim().to_ascii_lowercase();
+    res.contains("cognitive services")
+        || res.contains("cognitiveservices.azure.com")
+        || res.contains("azure openai")
+        || res.contains("ai foundry")
+}
+
+/// Evaluates advanced behavioral threat rules over normalized Entra ID Sign-in records.
+#[must_use]
+pub fn evaluate_entra_advanced_signals(
+    records: &[EntraSignInRecord],
+    default_ts_ms: i64,
+    summary: &mut EntraSignInDetectionSummary,
+) -> Vec<SecurityActivitySignal> {
+    let mut signals: Vec<SecurityActivitySignal> = Vec::new();
+    let mut mfa_blocks_by_user: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+    let mut ropc_success_by_user: BTreeMap<String, Vec<(i64, String, bool)>> = BTreeMap::new();
+    let mut single_factor_success_by_user: BTreeMap<String, Vec<(i64, String)>> = BTreeMap::new();
+    let mut ip_success_events: BTreeMap<String, Vec<(i64, String, bool)>> = BTreeMap::new();
+    let mut user_client_events: BTreeMap<String, Vec<(i64, String)>> = BTreeMap::new();
+    let mut sp_revoked_failures: BTreeMap<String, Vec<(i64, String)>> = BTreeMap::new();
+    let mut sp_success_ips: BTreeMap<String, Vec<(i64, String)>> = BTreeMap::new();
+
+    let mut dedup_mfa_less_ai: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut dedup_script_ua: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut dedup_cog_token: BTreeSet<(String, String)> = BTreeSet::new();
+
+    for (idx, rec) in records.iter().enumerate() {
+        let ts = if rec.timestamp_ms > 0 {
+            rec.timestamp_ms
+        } else {
+            default_ts_ms
+        };
+        let user_key = rec.user_principal_name.trim().to_ascii_lowercase();
+        let ip_key = rec.ip_address.trim().to_string();
+        let app_key = if !rec.app_id.trim().is_empty() {
+            rec.app_id.trim().to_ascii_lowercase()
+        } else {
+            rec.app_display_name.trim().to_ascii_lowercase()
+        };
+        let actor_label = if !user_key.is_empty() {
+            user_key.as_str()
+        } else if !app_key.is_empty() {
+            app_key.as_str()
+        } else if !ip_key.is_empty() {
+            ip_key.as_str()
+        } else {
+            "unknown-entra-actor"
+        };
+
+        let err_class = match rec.error_code {
+            Some(code) => classify_entra_error_code(code),
+            None if rec.explicit_failure => EntraSignInErrorClass::CredentialOrLockout,
+            None => EntraSignInErrorClass::OtherFailure,
+        };
+        let is_success = err_class == EntraSignInErrorClass::Success;
+        let is_human_upn = user_key.contains('@');
+
+        match err_class {
+            EntraSignInErrorClass::MfaChallengeRequired => {
+                if !user_key.is_empty() {
+                    mfa_blocks_by_user.entry(user_key.clone()).or_default().push(ts);
+                }
+            }
+            EntraSignInErrorClass::InvalidClientSecret => {
+                let sp_actor = if !app_key.is_empty() {
+                    app_key.clone()
+                } else {
+                    actor_label.to_string()
+                };
+                sp_revoked_failures
+                    .entry(sp_actor)
+                    .or_default()
+                    .push((ts, ip_key.clone()));
+            }
+            EntraSignInErrorClass::Success => {
+                if !user_key.is_empty() && is_ropc_protocol(rec) {
+                    ropc_success_by_user.entry(user_key.clone()).or_default().push((
+                        ts,
+                        rec.app_display_name.clone(),
+                        is_first_party_public_client(rec),
+                    ));
+                }
+                if !user_key.is_empty() && is_single_factor_auth(rec) {
+                    single_factor_success_by_user
+                        .entry(user_key.clone())
+                        .or_default()
+                        .push((ts, rec.app_display_name.clone()));
+                }
+                if !ip_key.is_empty() && is_human_upn {
+                    let managed = rec.is_managed == Some(true) || rec.is_compliant == Some(true);
+                    ip_success_events
+                        .entry(ip_key.clone())
+                        .or_default()
+                        .push((ts, user_key.clone(), managed));
+                }
+                if is_human_upn {
+                    let client_tag = if !rec.app_display_name.trim().is_empty() {
+                        rec.app_display_name.trim().to_ascii_lowercase()
+                    } else {
+                        rec.client_app_used.trim().to_ascii_lowercase()
+                    };
+                    if !client_tag.is_empty() {
+                        user_client_events
+                            .entry(user_key.clone())
+                            .or_default()
+                            .push((ts, client_tag));
+                    }
+                }
+                if !is_human_upn && !ip_key.is_empty() {
+                    let sp_actor = if !app_key.is_empty() {
+                        app_key.clone()
+                    } else {
+                        actor_label.to_string()
+                    };
+                    sp_success_ips
+                        .entry(sp_actor)
+                        .or_default()
+                        .push((ts, ip_key.clone()));
+                }
+            }
+            _ => {}
+        }
+
+        // Rule 2: MFA-less 3P AI app entry point
+        if is_success
+            && is_human_upn
+            && is_ai_application_surface(rec)
+            && is_single_factor_auth(rec)
+            && dedup_mfa_less_ai.insert((user_key.clone(), app_key.clone()))
+        {
+            summary.mfa_less_ai_app_events += 1;
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("entra-mfaless-ai-app-{idx}-{ts}"),
+                event_time_ms: ts,
+                actor_id: user_key.clone(),
+                target_node_id: format!(
+                    "entra:ai-app:{}",
+                    if rec.app_display_name.is_empty() {
+                        app_key.as_str()
+                    } else {
+                        rec.app_display_name.as_str()
+                    }
+                ),
+                kind: ActivitySignalKind::RbacEscalation,
+                anomaly_score_x100: 560,
+                detail: format!(
+                    "MFA-less single-factor sign-in into AI application `{}` from ip `{}` (ca={})",
+                    rec.app_display_name, ip_key, rec.conditional_access_status
+                ),
+            });
+        }
+
+        // Cognitive Services / Azure OpenAI audience token acquisition from script/ROPC/SP context
+        if is_success
+            && is_cognitive_services_audience(rec)
+            && (is_script_tool_user_agent(&rec.user_agent)
+                || is_ropc_protocol(rec)
+                || !is_human_upn)
+            && dedup_cog_token.insert((actor_label.to_string(), ip_key.clone()))
+        {
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("entra-cog-token-{idx}-{ts}"),
+                event_time_ms: ts,
+                actor_id: actor_label.to_string(),
+                target_node_id: String::from("azure:cognitive-services:token-audience"),
+                kind: ActivitySignalKind::AiEndpointUsageSpike,
+                anomaly_score_x100: 510,
+                detail: format!(
+                    "Cognitive Services / AI audience token issued to `{actor_label}` from ip `{ip_key}` (resource=`{}`, proto=`{}`)",
+                    rec.resource_display_name, rec.authentication_protocol
+                ),
+            });
+        }
+
+        // Rule 6: Script/CLI User-Agent anomaly on human sign-in (success or MFA challenge)
+        if is_human_upn
+            && (is_success || err_class == EntraSignInErrorClass::MfaChallengeRequired)
+            && is_script_tool_user_agent(&rec.user_agent)
+            && dedup_script_ua.insert((user_key.clone(), rec.user_agent.to_ascii_lowercase()))
+        {
+            summary.script_ua_anomalies += 1;
+            let score = if is_success { 575 } else { 470 };
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("entra-script-ua-{idx}-{ts}"),
+                event_time_ms: ts,
+                actor_id: user_key.clone(),
+                target_node_id: String::from("entra:tenant"),
+                kind: if is_success {
+                    ActivitySignalKind::StealthPersistenceMutated
+                } else {
+                    ActivitySignalKind::DeniedProbeAttempt
+                },
+                anomaly_score_x100: score,
+                detail: format!(
+                    "Automated/script User-Agent `{}` used for human sign-in (ip=`{}`, err_class={:?})",
+                    rec.user_agent, ip_key, err_class
+                ),
+            });
+        }
+    }
+
+    // Rule 1: MFA challenge (50076/50079) followed by delayed ROPC or single-factor bypass within 24h
+    for (user, ropc_hits) in &ropc_success_by_user {
+        let mfa_blocks = mfa_blocks_by_user.get(user);
+        let mut escalated_bypass = false;
+        let mut latest_ts = 0_i64;
+        let mut first_party_used = false;
+        let mut matched_app = String::new();
+
+        for (r_ts, app_name, is_1p) in ropc_hits {
+            latest_ts = latest_ts.max(*r_ts);
+            first_party_used |= *is_1p;
+            if matched_app.is_empty() {
+                matched_app = app_name.clone();
+            }
+            if let Some(blocks) = mfa_blocks {
+                if blocks
+                    .iter()
+                    .any(|&b_ts| *r_ts >= b_ts && (*r_ts - b_ts) <= MFA_TO_ROPC_BYPASS_WINDOW_MS)
+                {
+                    escalated_bypass = true;
+                }
+            }
+        }
+
+        summary.ropc_bypass_events += 1;
+        let (score, detail) = if escalated_bypass {
+            (
+                685_u32,
+                format!(
+                    "CRITICAL MFA-TO-ROPC BYPASS: account `{user}` hit 50076/50079 MFA block then succeeded via ROPC within 24h (app=`{matched_app}`, first_party_public_client={first_party_used})"
+                ),
+            )
+        } else if first_party_used {
+            (
+                590_u32,
+                format!(
+                    "1st-party public client ROPC authentication succeeded for `{user}` (app=`{matched_app}`) bypassing interactive MFA"
+                ),
+            )
+        } else {
+            (
+                530_u32,
+                format!(
+                    "Legacy ROPC authentication succeeded for `{user}` (app=`{matched_app}`)"
+                ),
+            )
+        };
+        signals.push(SecurityActivitySignal {
+            signal_id: format!("entra-ropc-bypass-{user}-{latest_ts}"),
+            event_time_ms: latest_ts,
+            actor_id: user.clone(),
+            target_node_id: String::from("entra:conditional-access:ropc"),
+            kind: ActivitySignalKind::RbacEscalation,
+            anomaly_score_x100: score,
+            detail,
+        });
+    }
+
+    for (user, blocks) in &mfa_blocks_by_user {
+        if ropc_success_by_user.contains_key(user) {
+            continue;
+        }
+        if let Some(sf_hits) = single_factor_success_by_user.get(user) {
+            if let Some((sf_ts, app_name)) = sf_hits.iter().find(|(sf_ts, _)| {
+                blocks
+                    .iter()
+                    .any(|&b_ts| *sf_ts > b_ts && (*sf_ts - b_ts) <= MFA_TO_ROPC_BYPASS_WINDOW_MS)
+            }) {
+                summary.ropc_bypass_events += 1;
+                signals.push(SecurityActivitySignal {
+                    signal_id: format!("entra-mfa-block-then-sf-{user}-{sf_ts}"),
+                    event_time_ms: *sf_ts,
+                    actor_id: user.clone(),
+                    target_node_id: String::from("entra:conditional-access:mfa"),
+                    kind: ActivitySignalKind::RbacEscalation,
+                    anomaly_score_x100: 635,
+                    detail: format!(
+                        "MFA-blocked account (`50076`/`50079`) subsequently succeeded with single-factor auth within 24h (app=`{app_name}`)"
+                    ),
+                });
+            }
+        }
+    }
+
+    // Rule 3: Same-IP batch re-login burst (excluding managed corporate NAT proxies)
+    for (ip, evs) in &ip_success_events {
+        let distinct_all: BTreeSet<&str> = evs.iter().map(|(_, u, _)| u.as_str()).collect();
+        if distinct_all.len() < BATCH_RELOGIN_MIN_USERS
+            || distinct_all.len() >= NAT_PROXY_MIN_SUCCESS_USERS
+        {
+            continue;
+        }
+        let managed_count = evs.iter().filter(|(_, _, m)| *m).count();
+        if managed_count * 2 >= evs.len() {
+            continue;
+        }
+        let mut sorted: Vec<(i64, &str)> = evs.iter().map(|(t, u, _)| (*t, u.as_str())).collect();
+        sorted.sort_by_key(|(t, _)| *t);
+
+        let mut best_distinct = 0_usize;
+        let mut best_ts = 0_i64;
+        let mut left = 0_usize;
+        for right in 0..sorted.len() {
+            while sorted[right].0.saturating_sub(sorted[left].0) > BATCH_RELOGIN_WINDOW_MS {
+                left += 1;
+            }
+            let win_users: BTreeSet<&str> = sorted[left..=right].iter().map(|(_, u)| *u).collect();
+            if win_users.len() > best_distinct {
+                best_distinct = win_users.len();
+                best_ts = sorted[right].0;
+            }
+        }
+        if best_distinct >= BATCH_RELOGIN_MIN_USERS {
+            summary.batch_relogin_ips += 1;
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("entra-batch-relogin-{ip}-{best_ts}"),
+                event_time_ms: best_ts,
+                actor_id: format!("ip:{ip}"),
+                target_node_id: String::from("entra:tenant"),
+                kind: ActivitySignalKind::RbacEscalation,
+                anomaly_score_x100: 565,
+                detail: format!(
+                    "Same-IP batch re-login burst: {best_distinct} distinct unmanaged accounts succeeded from ip `{ip}` within 5m"
+                ),
+            });
+        }
+    }
+
+    // Rule 4: Parallel-client same-second burst (same human user, >=2 distinct clients within 1s)
+    for (user, evs) in &user_client_events {
+        if evs.len() < 2 {
+            continue;
+        }
+        let mut sorted: Vec<(i64, &str)> = evs.iter().map(|(t, c)| (*t, c.as_str())).collect();
+        sorted.sort_by_key(|(t, _)| *t);
+        let mut detected: Option<(i64, String, String)> = None;
+        for i in 0..sorted.len() {
+            for j in (i + 1)..sorted.len() {
+                if sorted[j].0.saturating_sub(sorted[i].0) > PARALLEL_CLIENT_WINDOW_MS {
+                    break;
+                }
+                if sorted[i].1 != sorted[j].1 {
+                    detected = Some((
+                        sorted[j].0,
+                        sorted[i].1.to_string(),
+                        sorted[j].1.to_string(),
+                    ));
+                    break;
+                }
+            }
+            if detected.is_some() {
+                break;
+            }
+        }
+        if let Some((ts, c1, c2)) = detected {
+            summary.parallel_client_bursts += 1;
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("entra-parallel-client-{user}-{ts}"),
+                event_time_ms: ts,
+                actor_id: user.clone(),
+                target_node_id: String::from("entra:tenant"),
+                kind: ActivitySignalKind::StealthPersistenceMutated,
+                anomaly_score_x100: 540,
+                detail: format!(
+                    "Parallel-client same-second sign-in burst for `{user}` across `{c1}` and `{c2}` within <=1s"
+                ),
+            });
+        }
+    }
+
+    // Rule 5a: Revoked / invalid SP client secret retries (7000215)
+    for (sp_actor, fails) in &sp_revoked_failures {
+        let mut sorted = fails.clone();
+        sorted.sort_by_key(|(t, _)| *t);
+        let distinct_ips: BTreeSet<&str> = sorted
+            .iter()
+            .map(|(_, ip)| ip.as_str())
+            .filter(|ip| !ip.is_empty())
+            .collect();
+        let last_ts = sorted.last().map_or(default_ts_ms, |(t, _)| *t);
+        let within_win = sorted
+            .first()
+            .is_some_and(|(first_t, _)| last_ts.saturating_sub(*first_t) <= REVOKED_SECRET_RETRY_WINDOW_MS);
+        if distinct_ips.len() >= 2 || (sorted.len() >= 3 && within_win) {
+            summary.sp_secret_replay_events += 1;
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("entra-sp-revoked-secret-{sp_actor}-{last_ts}"),
+                event_time_ms: last_ts,
+                actor_id: sp_actor.clone(),
+                target_node_id: format!("entra:service-principal:{sp_actor}"),
+                kind: ActivitySignalKind::DeniedProbeAttempt,
+                anomaly_score_x100: if distinct_ips.len() >= 2 { 615 } else { 520 },
+                detail: format!(
+                    "Revoked/invalid Service Principal secret retry (`7000215`): {} failures across {} distinct IPs for `{sp_actor}`",
+                    sorted.len(),
+                    distinct_ips.len().max(1)
+                ),
+            });
+        }
+    }
+
+    // Rule 5b: Rapid multi-IP Service Principal secret bundle replay (>=3 distinct IPs within 60s)
+    for (sp_actor, evs) in &sp_success_ips {
+        let mut sorted = evs.clone();
+        sorted.sort_by_key(|(t, _)| *t);
+        let mut best_ips = 0_usize;
+        let mut best_ts = 0_i64;
+        let mut left = 0_usize;
+        for right in 0..sorted.len() {
+            while sorted[right].0.saturating_sub(sorted[left].0) > SP_MULTI_IP_REPLAY_WINDOW_MS {
+                left += 1;
+            }
+            let win_ips: BTreeSet<&str> = sorted[left..=right]
+                .iter()
+                .map(|(_, ip)| ip.as_str())
+                .collect();
+            if win_ips.len() > best_ips {
+                best_ips = win_ips.len();
+                best_ts = sorted[right].0;
+            }
+        }
+        if best_ips >= SP_MULTI_IP_REPLAY_MIN_IPS {
+            summary.sp_secret_replay_events += 1;
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("entra-sp-multi-ip-replay-{sp_actor}-{best_ts}"),
+                event_time_ms: best_ts,
+                actor_id: sp_actor.clone(),
+                target_node_id: format!("entra:service-principal:{sp_actor}"),
+                kind: ActivitySignalKind::AnomalousOutboundExfiltration,
+                anomaly_score_x100: 660,
+                detail: format!(
+                    "Service Principal secret bundle replay: `{sp_actor}` authenticated from {best_ips} distinct IPs within 60s"
+                ),
+            });
+        }
+    }
+
+    signals
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::subscription_security_shield::entra_signin_detector::evaluate_entra_signin_records;
+
+    #[test]
+    fn detects_delayed_mfa_50076_to_ropc_bypass_over_seven_hours_later() {
+        let base = 1_760_000_000_000_i64;
+        let seven_h_45m = (7 * 3600 + 45 * 60) * 1_000_i64;
+        let records = vec![
+            EntraSignInRecord {
+                timestamp_ms: base,
+                user_principal_name: String::from("user1@example.invalid"),
+                ip_address: String::from("198.51.100.21"),
+                error_code: Some(50076),
+                user_agent: String::from("python-requests/2.31.0"),
+                ..EntraSignInRecord::default()
+            },
+            EntraSignInRecord {
+                timestamp_ms: base + seven_h_45m,
+                user_principal_name: String::from("user1@example.invalid"),
+                ip_address: String::from("198.51.100.22"),
+                error_code: Some(0),
+                authentication_protocol: String::from("ropc"),
+                authentication_requirement: String::from("singleFactorAuthentication"),
+                app_id: String::from("04b07795-8ddb-461a-bbee-02f9e1bf7b46"),
+                app_display_name: String::from("Microsoft Azure CLI"),
+                ..EntraSignInRecord::default()
+            },
+        ];
+        let report = evaluate_entra_signin_records(&records, base);
+        assert_eq!(report.summary.mfa_challenge_required_count, 1);
+        assert_eq!(report.summary.benign_noise_suppressed, 0);
+        assert_eq!(report.summary.ropc_bypass_events, 1);
+        assert_eq!(report.summary.script_ua_anomalies, 1);
+        assert!(report
+            .signals
+            .iter()
+            .any(|s| s.detail.contains("CRITICAL MFA-TO-ROPC BYPASS") && s.anomaly_score_x100 >= 680));
+    }
+
+    #[test]
+    fn detects_sp_secret_multi_ip_replay_and_7000215_revoked_retries() {
+        let base = 1_760_100_000_000_i64;
+        let records = vec![
+            EntraSignInRecord {
+                timestamp_ms: base,
+                app_id: String::from("sp-synthetic-01"),
+                ip_address: String::from("198.51.100.31"),
+                error_code: Some(0),
+                ..EntraSignInRecord::default()
+            },
+            EntraSignInRecord {
+                timestamp_ms: base + 4_000,
+                app_id: String::from("sp-synthetic-01"),
+                ip_address: String::from("198.51.100.32"),
+                error_code: Some(0),
+                ..EntraSignInRecord::default()
+            },
+            EntraSignInRecord {
+                timestamp_ms: base + 11_000,
+                app_id: String::from("sp-synthetic-01"),
+                ip_address: String::from("198.51.100.33"),
+                error_code: Some(0),
+                ..EntraSignInRecord::default()
+            },
+            EntraSignInRecord {
+                timestamp_ms: base + 20_000,
+                app_id: String::from("sp-synthetic-01"),
+                ip_address: String::from("198.51.100.34"),
+                error_code: Some(7000215),
+                ..EntraSignInRecord::default()
+            },
+            EntraSignInRecord {
+                timestamp_ms: base + 25_000,
+                app_id: String::from("sp-synthetic-01"),
+                ip_address: String::from("198.51.100.35"),
+                error_code: Some(7000215),
+                ..EntraSignInRecord::default()
+            },
+        ];
+        let report = evaluate_entra_signin_records(&records, base);
+        assert_eq!(report.summary.invalid_client_secret_count, 2);
+        assert_eq!(report.summary.sp_secret_replay_events, 2);
+        assert!(report
+            .signals
+            .iter()
+            .any(|s| s.detail.contains("secret bundle replay")));
+        assert!(report
+            .signals
+            .iter()
+            .any(|s| s.detail.contains("7000215")));
+    }
+
+    #[test]
+    fn detects_parallel_clients_batch_relogin_and_mfaless_ai_app_without_fp_on_benign_ua() {
+        let base = 1_760_200_000_000_i64;
+        let records = vec![
+            EntraSignInRecord {
+                timestamp_ms: base,
+                user_principal_name: String::from("alice@example.invalid"),
+                ip_address: String::from("198.51.100.40"),
+                error_code: Some(0),
+                app_display_name: String::from("Azure AI Foundry Portal"),
+                authentication_requirement: String::from("singleFactorAuthentication"),
+                user_agent: String::from("Mozilla/5.0"),
+                ..EntraSignInRecord::default()
+            },
+            EntraSignInRecord {
+                timestamp_ms: base + 500,
+                user_principal_name: String::from("alice@example.invalid"),
+                ip_address: String::from("198.51.100.40"),
+                error_code: Some(0),
+                app_display_name: String::from("Azure CLI"),
+                user_agent: String::from("azure-sdk-python/1.0"),
+                ..EntraSignInRecord::default()
+            },
+            EntraSignInRecord {
+                timestamp_ms: base + 10_000,
+                user_principal_name: String::from("bob@example.invalid"),
+                ip_address: String::from("198.51.100.40"),
+                error_code: Some(0),
+                app_display_name: String::from("Portal"),
+                ..EntraSignInRecord::default()
+            },
+            EntraSignInRecord {
+                timestamp_ms: base + 20_000,
+                user_principal_name: String::from("carol@example.invalid"),
+                ip_address: String::from("198.51.100.40"),
+                error_code: Some(0),
+                app_display_name: String::from("Portal"),
+                ..EntraSignInRecord::default()
+            },
+        ];
+        let report = evaluate_entra_signin_records(&records, base);
+        assert_eq!(report.summary.mfa_less_ai_app_events, 1);
+        assert_eq!(report.summary.parallel_client_bursts, 1);
+        assert_eq!(report.summary.batch_relogin_ips, 1);
+        assert_eq!(report.summary.script_ua_anomalies, 0);
+    }
+}

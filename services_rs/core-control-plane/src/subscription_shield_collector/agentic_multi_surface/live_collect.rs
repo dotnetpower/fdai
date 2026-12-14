@@ -27,8 +27,20 @@ pub const K8S_AUDIT_AND_SUPPLY_CHAIN_KQL: &str = concat!(
 pub const AI_LLM_AND_MCP_TELEMETRY_KQL: &str = concat!(
     "union isfuzzy=true AzureDiagnostics, AppTraces ",
     "| where TimeGenerated > ago(30m) ",
-    "| where ResourceProvider =~ 'MICROSOFT.COGNITIVESERVICES' or Message has_any ('prompt_injection','mcp_tool','rag_vector','jailbreak','a2a_agent') ",
-    "| take 200"
+    "| where ResourceProvider =~ 'MICROSOFT.COGNITIVESERVICES' ",
+    "   or Category in ('RequestResponse','Audit','AzureOpenAIRequestUsage') ",
+    "   or Message has_any ('prompt_injection','mcp_tool','rag_vector','jailbreak','a2a_agent') ",
+    "| project TimeGenerated, ",
+    "   ResourceId=coalesce(column_ifexists('_ResourceId', ''), column_ifexists('ResourceId', ''), ''), ",
+    "   Category=coalesce(column_ifexists('Category', ''), ''), ",
+    "   OperationName=coalesce(column_ifexists('OperationName', ''), ''), ",
+    "   CallerIPAddress=coalesce(column_ifexists('CallerIPAddress', ''), ''), ",
+    "   authType=coalesce(column_ifexists('authType_s', ''), column_ifexists('AuthType', ''), ''), ",
+    "   StatusCode=coalesce(tostring(column_ifexists('ResultSignature', '')), tostring(column_ifexists('StatusCode', '')), ''), ",
+    "   promptTokens=tolong(coalesce(column_ifexists('promptTokens_d', 0), column_ifexists('PromptTokens', 0), 0)), ",
+    "   completionTokens=tolong(coalesce(column_ifexists('completionTokens_d', 0), column_ifexists('CompletionTokens', 0), 0)), ",
+    "   Message=coalesce(column_ifexists('Message', ''), column_ifexists('properties_s', ''), '') ",
+    "| take 1000"
 );
 use super::l7_and_deception::parse_l7_web_and_waf_logs;
 use super::time_and_decode::{
@@ -98,7 +110,7 @@ pub fn extract_log_analytics_workspace_ids_from_arg(rg_json: &Value) -> Vec<Stri
                 && !out.iter().any(|existing| existing.eq_ignore_ascii_case(cid))
             {
                 out.push(cid.to_string());
-                if out.len() >= 4 {
+                if out.len() >= 32 {
                     break;
                 }
             }
@@ -230,22 +242,63 @@ pub async fn collect_multi_surface_telemetry_live_for_workspaces(
                         ));
                     }
 
-                    let secondary_endpoints = [
-                        format!("{graph_base}/v1.0/auditLogs/directoryAudits?$top=200"),
-                        format!("{graph_base}/v1.0/identityProtection/riskDetections?$top=100"),
-                    ];
-                    for url in &secondary_endpoints {
+                    // Paginate Graph directoryAudits via safe @odata.nextLink (bounded by MAX_GRAPH_SIGNIN_PAGES)
+                    let mut next_audit_url: Option<String> =
+                        Some(format!("{graph_base}/v1.0/auditLogs/directoryAudits?$top=200"));
+                    let mut visited_audit_urls: std::collections::BTreeSet<String> =
+                        std::collections::BTreeSet::new();
+                    let mut merged_audit_rows: Vec<Value> = Vec::new();
+                    for _ in 0..MAX_GRAPH_SIGNIN_PAGES {
+                        let Some(url) = next_audit_url.take() else {
+                            break;
+                        };
+                        if !visited_audit_urls.insert(url.clone()) {
+                            break;
+                        }
                         if let Ok(val) = crate::subscription_shield_collector::send_arm_json(
                             Method::GET,
-                            url,
+                            &url,
                             &graph_token,
                             None,
                         )
                         .await
                         {
                             ok_calls += 1;
-                            signals.extend(parse_entra_and_graph_agentic_logs(&val, now_ms));
+                            if let Some(arr) = val.get("value").and_then(Value::as_array) {
+                                merged_audit_rows.extend(arr.iter().cloned());
+                            }
+                            if let Some(next_raw) =
+                                val.get("@odata.nextLink").and_then(Value::as_str).map(str::trim)
+                            {
+                                if is_safe_graph_next_link(&graph_base, next_raw)
+                                    && !visited_audit_urls.contains(next_raw)
+                                {
+                                    next_audit_url = Some(next_raw.to_string());
+                                }
+                            }
+                        } else {
+                            break;
                         }
+                    }
+                    if !merged_audit_rows.is_empty() {
+                        signals.extend(parse_entra_and_graph_agentic_logs(
+                            &json!({ "value": merged_audit_rows }),
+                            now_ms,
+                        ));
+                    }
+
+                    let risk_url =
+                        format!("{graph_base}/v1.0/identityProtection/riskDetections?$top=100");
+                    if let Ok(val) = crate::subscription_shield_collector::send_arm_json(
+                        Method::GET,
+                        &risk_url,
+                        &graph_token,
+                        None,
+                    )
+                    .await
+                    {
+                        ok_calls += 1;
+                        signals.extend(parse_entra_and_graph_agentic_logs(&val, now_ms));
                     }
                     receipt.entra_graph_status = if ok_calls > 0 {
                         SurfaceObservationStatus::Observed

@@ -108,6 +108,48 @@ pub(crate) fn build_dynamical_security_edges(
                 CausalMechanismKind::ThresholdBreaker { trip_point: 0.20 },
                 "diagnostic_settings_and_defender_active",
             ),
+            SecurityRelation::AuthenticatesViaLegacyRopc => (
+                0.92,
+                CausalMechanismKind::ThresholdBreaker { trip_point: 0.15 },
+                "ca_block_legacy_ropc",
+            ),
+            SecurityRelation::MintsEphemeralCredential
+            | SecurityRelation::UsesSurvivingTokenAfterRevoke => (
+                0.90,
+                CausalMechanismKind::PiecewiseSaturation {
+                    threshold: 0.35,
+                    knee_gain: 1.50,
+                },
+                "app_federated_identity_no_secret",
+            ),
+            SecurityRelation::ProvisionsAiResource => (
+                0.88,
+                CausalMechanismKind::ThresholdBreaker { trip_point: 0.20 },
+                "azure_policy_aoai_kind_deny",
+            ),
+            SecurityRelation::ExtractsAiApiKey => (
+                0.91,
+                CausalMechanismKind::ThresholdBreaker { trip_point: 0.15 },
+                "ai_endpoint_disable_local_auth",
+            ),
+            SecurityRelation::GrantsOAuthConsent => (
+                0.84,
+                CausalMechanismKind::PiecewiseSaturation {
+                    threshold: 0.40,
+                    knee_gain: 1.35,
+                },
+                "app_federated_identity_no_secret",
+            ),
+            SecurityRelation::BypassesPolicyViaMgRbac => (
+                0.94,
+                CausalMechanismKind::ThresholdBreaker { trip_point: 0.10 },
+                "mg_rbac_policy_lock",
+            ),
+            SecurityRelation::LacksDataplaneDiagnosticSink => (
+                0.86,
+                CausalMechanismKind::ThresholdBreaker { trip_point: 0.20 },
+                "ai_diagnostic_logs_enabled",
+            ),
         };
 
         let mut inhibitors = vec![format!("{}::{guard_suffix}", e.to)];

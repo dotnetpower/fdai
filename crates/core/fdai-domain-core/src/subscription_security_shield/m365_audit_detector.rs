@@ -59,6 +59,19 @@ pub struct M365AuditRecord {
     pub mail_items_count: usize,
     pub mail_access_type: String,
     pub has_forwarding_or_hide_rule: bool,
+    pub secret_display_name: String,
+    pub target_app_id: String,
+    pub is_secret_removal: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EphemeralSecretWindow {
+    pub actor: String,
+    pub target_app_id: String,
+    pub secret_display_name: String,
+    pub valid_from_ms: i64,
+    pub valid_to_ms: i64,
+    pub lifetime_secs: i64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -82,12 +95,15 @@ pub struct M365AuditDetectionSummary {
     pub sensitivity_label_open_events: usize,
     pub login_failed_credential_events: usize,
     pub login_failed_noise_suppressed: usize,
+    pub ephemeral_app_secret_chains: usize,
+    pub suspicious_secret_naming_events: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct M365AuditDetectionReport {
     pub signals: Vec<SecurityActivitySignal>,
     pub summary: M365AuditDetectionSummary,
+    pub ephemeral_secret_windows: Vec<EphemeralSecretWindow>,
 }
 
 #[must_use]
@@ -215,6 +231,71 @@ fn enrich_record_from_audit_json(rec: &mut M365AuditRecord, ad: &Value, default_
             {
                 rec.has_forwarding_or_hide_rule = true;
                 break;
+            }
+        }
+    }
+    if let Some(mods) = ad
+        .get("ModifiedProperties")
+        .or_else(|| ad.get("modifiedProperties"))
+        .and_then(Value::as_array)
+    {
+        for prop in mods {
+            let pname = prop
+                .get("Name")
+                .or_else(|| prop.get("displayName"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let new_val = prop
+                .get("NewValue")
+                .or_else(|| prop.get("newValue"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let old_val = prop
+                .get("OldValue")
+                .or_else(|| prop.get("oldValue"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if pname.contains("keydescription") || pname.contains("passwordcredential") {
+                let candidate = if !new_val.is_empty() && new_val != "[]" {
+                    new_val
+                } else {
+                    old_val
+                };
+                if !candidate.is_empty() && rec.secret_display_name.is_empty() {
+                    rec.secret_display_name = candidate.chars().take(160).collect();
+                }
+                if !old_val.is_empty() && old_val != "[]" && (new_val.is_empty() || new_val == "[]") {
+                    rec.is_secret_removal = true;
+                }
+            }
+            if (pname == "appid" || pname.contains("targetid") || pname.contains("objectid"))
+                && !new_val.is_empty()
+                && rec.target_app_id.is_empty()
+            {
+                rec.target_app_id = new_val.trim_matches('"').to_string();
+            }
+        }
+    }
+    if rec.target_app_id.is_empty() {
+        if let Some(targets) = ad
+            .get("Target")
+            .or_else(|| ad.get("targetResources"))
+            .and_then(Value::as_array)
+        {
+            for tgt in targets {
+                if let Some(id) = tgt
+                    .get("ID")
+                    .or_else(|| tgt.get("id"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    rec.target_app_id = id.to_string();
+                    break;
+                }
             }
         }
     }
@@ -369,6 +450,34 @@ fn op_needs_audit_json(op_low: &str) -> bool {
         || op_low.contains("transportrule")
         || op_low.contains("mailboxpermission")
         || op_low.contains("recipientpermission")
+        || op_low.contains("credential")
+        || op_low.contains("secret")
+        || op_low.contains("certificate")
+        || op_low.contains("application")
+        || op_low.contains("service principal")
+        || op_low.contains("consent")
+        || op_low.contains("permission")
+        || op_low.contains("role")
+}
+
+#[must_use]
+pub fn is_suspicious_temp_secret_name(name: &str) -> bool {
+    let low = name.trim().to_ascii_lowercase();
+    if low.is_empty() {
+        return false;
+    }
+    const TEMP_PATTERNS: [&str; 9] = [
+        "-tmp-",
+        "_tmp_",
+        "-temp-",
+        "_temp_",
+        "-subenum",
+        "-verify",
+        "-ephemeral",
+        "-probe-",
+        "diag-i",
+    ];
+    TEMP_PATTERNS.iter().any(|p| low.contains(p))
 }
 
 fn row_cells_to_ual_record(cols: &[String], cmap: &UalColMap, default_ts_ms: i64) -> M365AuditRecord {
@@ -890,6 +999,104 @@ pub fn evaluate_m365_audit_records(
         }
     }
 
+    // Ephemeral app secret lifecycle tracking (Add -> Remove within 45m) & suspicious temporary naming
+    const EPHEMERAL_SECRET_MAX_LIFETIME_MS: i64 = 45 * 60 * 1_000;
+    let mut secret_adds: BTreeMap<String, Vec<(i64, String, String)>> = BTreeMap::new();
+    let mut secret_removals: BTreeMap<String, Vec<(i64, String, String)>> = BTreeMap::new();
+    let mut ephemeral_secret_windows: Vec<EphemeralSecretWindow> = Vec::new();
+    let mut seen_temp_name: BTreeSet<(String, String)> = BTreeSet::new();
+
+    for (idx, rec) in records.iter().enumerate() {
+        let ts = if rec.timestamp_ms > 0 { rec.timestamp_ms } else { default_ts_ms };
+        let actor_low = rec.actor.trim().to_ascii_lowercase();
+        let op_clean = rec.operation.trim().to_ascii_lowercase();
+        let target_key = if !rec.target_app_id.trim().is_empty() {
+            rec.target_app_id.trim().to_ascii_lowercase()
+        } else if !rec.target_hint.trim().is_empty() {
+            rec.target_hint.trim().to_ascii_lowercase()
+        } else {
+            actor_low.clone()
+        };
+
+        let is_add = op_clean.contains("add application credential")
+            || op_clean.contains("add service principal credential")
+            || op_clean.contains("add service principal password")
+            || op_clean.contains("add key credential")
+            || (op_clean.contains("certificates and secrets management") && !rec.is_secret_removal);
+        let is_remove = rec.is_secret_removal
+            || op_clean.contains("remove application credential")
+            || op_clean.contains("remove service principal credential")
+            || op_clean.contains("remove service principal password")
+            || op_clean.contains("delete application credential");
+
+        if is_add {
+            secret_adds.entry(target_key.clone()).or_default().push((
+                ts,
+                actor_low.clone(),
+                rec.secret_display_name.clone(),
+            ));
+            if is_suspicious_temp_secret_name(&rec.secret_display_name)
+                && seen_temp_name.insert((target_key.clone(), rec.secret_display_name.to_ascii_lowercase()))
+            {
+                summary.suspicious_secret_naming_events += 1;
+                signals.push(SecurityActivitySignal {
+                    signal_id: format!("ual-temp-secret-name-{idx}-{ts}"),
+                    event_time_ms: ts,
+                    actor_id: if actor_low.is_empty() { target_key.clone() } else { actor_low.clone() },
+                    target_node_id: format!("entra:application:{target_key}"),
+                    kind: ActivitySignalKind::StealthPersistenceMutated,
+                    anomaly_score_x100: 590,
+                    detail: format!(
+                        "Suspicious ephemeral/scripted secret naming pattern `{}` added to Entra application `{target_key}`",
+                        rec.secret_display_name
+                    ),
+                });
+            }
+        }
+        if is_remove {
+            secret_removals.entry(target_key).or_default().push((
+                ts,
+                actor_low,
+                rec.secret_display_name.clone(),
+            ));
+        }
+    }
+
+    for (target_key, adds) in &secret_adds {
+        let Some(rems) = secret_removals.get(target_key) else {
+            continue;
+        };
+        for (add_ts, actor, sname) in adds {
+            if let Some((rem_ts, _, rem_name)) = rems.iter().find(|(r_ts, _, _)| {
+                *r_ts >= *add_ts && (*r_ts - *add_ts) <= EPHEMERAL_SECRET_MAX_LIFETIME_MS
+            }) {
+                let life_secs = (*rem_ts - *add_ts) / 1_000;
+                let resolved_name = if !sname.is_empty() { sname.clone() } else { rem_name.clone() };
+                summary.ephemeral_app_secret_chains += 1;
+                ephemeral_secret_windows.push(EphemeralSecretWindow {
+                    actor: actor.clone(),
+                    target_app_id: target_key.clone(),
+                    secret_display_name: resolved_name.clone(),
+                    valid_from_ms: *add_ts,
+                    valid_to_ms: *rem_ts,
+                    lifetime_secs: life_secs,
+                });
+                let score = if life_secs <= 300 { 670 } else { 605 };
+                signals.push(SecurityActivitySignal {
+                    signal_id: format!("ual-ephemeral-secret-{target_key}-{rem_ts}"),
+                    event_time_ms: *rem_ts,
+                    actor_id: if actor.is_empty() { target_key.clone() } else { actor.clone() },
+                    target_node_id: format!("entra:application:{target_key}"),
+                    kind: ActivitySignalKind::StealthPersistenceMutated,
+                    anomaly_score_x100: score,
+                    detail: format!(
+                        "Ephemeral Entra app secret lifecycle detected: added then removed in {life_secs}s on `{target_key}` (secret=`{resolved_name}`)"
+                    ),
+                });
+            }
+        }
+    }
+
     signals.sort_by(|a, b| {
         b.anomaly_score_x100
             .cmp(&a.anomaly_score_x100)
@@ -898,7 +1105,11 @@ pub fn evaluate_m365_audit_records(
     });
     signals.truncate(MAX_M365_AUDIT_SIGNALS);
 
-    M365AuditDetectionReport { signals, summary }
+    M365AuditDetectionReport {
+        signals,
+        summary,
+        ephemeral_secret_windows,
+    }
 }
 
 #[cfg(test)]

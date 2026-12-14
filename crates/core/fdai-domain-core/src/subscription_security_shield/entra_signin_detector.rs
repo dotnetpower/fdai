@@ -41,7 +41,9 @@ pub const CA_BLOCK_BURST_THRESHOLD: usize = 5;
 pub enum EntraSignInErrorClass {
     Success,
     CredentialOrLockout,
+    MfaChallengeRequired,
     MfaDenied,
+    InvalidClientSecret,
     ConditionalAccessBlocked,
     BenignDeviceOrSessionNoise,
     OtherFailure,
@@ -67,6 +69,10 @@ pub struct EntraSignInRecord {
     pub app_display_name: String,
     pub is_managed: Option<bool>,
     pub is_compliant: Option<bool>,
+    pub authentication_protocol: String,
+    pub authentication_requirement: String,
+    pub app_id: String,
+    pub resource_display_name: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -87,6 +93,14 @@ pub struct EntraSignInDetectionSummary {
     pub mfa_fatigue_users: usize,
     pub post_denial_breakout_users: usize,
     pub user_bruteforce_actors: usize,
+    pub mfa_challenge_required_count: usize,
+    pub invalid_client_secret_count: usize,
+    pub ropc_bypass_events: usize,
+    pub mfa_less_ai_app_events: usize,
+    pub batch_relogin_ips: usize,
+    pub parallel_client_bursts: usize,
+    pub sp_secret_replay_events: usize,
+    pub script_ua_anomalies: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -105,9 +119,11 @@ pub const fn classify_entra_error_code(error_code: i64) -> EntraSignInErrorClass
         50126 | 50053 | 50034 | 50055 | 50056 | 50057 | 50144 => {
             EntraSignInErrorClass::CredentialOrLockout
         }
+        50076 | 50079 => EntraSignInErrorClass::MfaChallengeRequired,
         500121 => EntraSignInErrorClass::MfaDenied,
+        7000215 => EntraSignInErrorClass::InvalidClientSecret,
         53003 | 53000 | 53001 | 53002 | 530032 => EntraSignInErrorClass::ConditionalAccessBlocked,
-        50155 | 70044 | 50140 | 50078 | 50133 | 50074 | 50076 | 50079 | 50072 | 50097 | 50158 => {
+        50155 | 70044 | 50140 | 50078 | 50133 | 50074 | 50072 | 50097 | 50158 => {
             EntraSignInErrorClass::BenignDeviceOrSessionNoise
         }
         _ => EntraSignInErrorClass::OtherFailure,
@@ -516,6 +532,22 @@ pub fn parse_entra_signin_record_from_json(row: &Value, default_ts_ms: i64) -> E
         app_display_name: json_str(row, &["appDisplayName", "AppDisplayName"]).to_string(),
         is_managed,
         is_compliant,
+        authentication_protocol: json_str(
+            row,
+            &["authenticationProtocol", "AuthenticationProtocol"],
+        )
+        .to_ascii_lowercase(),
+        authentication_requirement: json_str(
+            row,
+            &["authenticationRequirement", "AuthenticationRequirement"],
+        )
+        .to_ascii_lowercase(),
+        app_id: json_str(row, &["appId", "AppId", "servicePrincipalId"]).to_string(),
+        resource_display_name: json_str(
+            row,
+            &["resourceDisplayName", "ResourceDisplayName", "resourceId"],
+        )
+        .to_string(),
     }
 }
 
@@ -578,6 +610,10 @@ struct CsvColumnMap {
     app_name: Option<usize>,
     is_managed: Option<usize>,
     is_compliant: Option<usize>,
+    auth_proto: Option<usize>,
+    auth_req: Option<usize>,
+    app_id: Option<usize>,
+    resource_name: Option<usize>,
 }
 
 impl CsvColumnMap {
@@ -608,6 +644,14 @@ impl CsvColumnMap {
                 "appdisplayname" | "application" => map.app_name = Some(i),
                 "devicedetail.ismanaged" | "managed" => map.is_managed = Some(i),
                 "devicedetail.iscompliant" | "compliant" => map.is_compliant = Some(i),
+                "authenticationprotocol" | "authentication protocol" => map.auth_proto = Some(i),
+                "authenticationrequirement" | "authentication requirement" => {
+                    map.auth_req = Some(i)
+                }
+                "appid" | "application id" | "serviceprincipalid" => map.app_id = Some(i),
+                "resourcedisplayname" | "resource" | "resourceid" => {
+                    map.resource_name = Some(i)
+                }
                 _ => {}
             }
         }
@@ -767,6 +811,10 @@ pub fn parse_entra_signin_csv(csv_text: &str, default_ts_ms: i64) -> Vec<EntraSi
             app_display_name: col_val(&cols, cmap.app_name).to_string(),
             is_managed: parse_bool_str(col_val(&cols, cmap.is_managed)),
             is_compliant: parse_bool_str(col_val(&cols, cmap.is_compliant)),
+            authentication_protocol: col_val(&cols, cmap.auth_proto).to_ascii_lowercase(),
+            authentication_requirement: col_val(&cols, cmap.auth_req).to_ascii_lowercase(),
+            app_id: col_val(&cols, cmap.app_id).to_string(),
+            resource_display_name: col_val(&cols, cmap.resource_name).to_string(),
         });
     }
     out
@@ -867,9 +915,17 @@ pub fn evaluate_entra_signin_records(
         match err_class {
             EntraSignInErrorClass::Success => summary.success_count += 1,
             EntraSignInErrorClass::CredentialOrLockout => summary.credential_failure_count += 1,
+            EntraSignInErrorClass::MfaChallengeRequired => {
+                summary.mfa_challenge_required_count += 1
+            }
             EntraSignInErrorClass::MfaDenied => summary.mfa_denied_count += 1,
+            EntraSignInErrorClass::InvalidClientSecret => {
+                summary.invalid_client_secret_count += 1
+            }
             EntraSignInErrorClass::ConditionalAccessBlocked => summary.ca_blocked_count += 1,
-            EntraSignInErrorClass::BenignDeviceOrSessionNoise => summary.benign_noise_suppressed += 1,
+            EntraSignInErrorClass::BenignDeviceOrSessionNoise => {
+                summary.benign_noise_suppressed += 1
+            }
             EntraSignInErrorClass::OtherFailure => {}
         }
 
@@ -1257,6 +1313,13 @@ pub fn evaluate_entra_signin_records(
             });
         }
     }
+
+    let advanced_signals = super::entra_advanced_detectors::evaluate_entra_advanced_signals(
+        records,
+        default_ts_ms,
+        &mut summary,
+    );
+    signals.extend(advanced_signals);
 
     // Priority ordering: highest severity first so critical signals are never evicted by cap
     signals.sort_by(|a, b| {

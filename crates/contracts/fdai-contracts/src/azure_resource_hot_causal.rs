@@ -45,6 +45,16 @@ pub enum AzureReadOnlyProbeKind {
     ApiGatewayAndRagPiiBoundary,
     /// Verifies Azure Compute Managed Disks & Snapshots (`networkAccessPolicy`, `dataAccessAuthMode`, `diskAccessId`, `diskState == ActiveSAS`, cross-subscription copy).
     ComputeDiskSnapshotExportBoundary,
+    /// Verifies Entra Conditional Access policies blocking legacy/1st-party public client ROPC authentication.
+    ConditionalAccessRopcPolicy,
+    /// Verifies Azure OpenAI / Cognitive Services diagnostic settings (`RequestResponse`/`Audit`) coverage.
+    AiDiagnosticSettingsCoverage,
+    /// Verifies Azure Policy AI creation (`kind`) restriction, `disableLocalAuth`, and `publicNetworkAccess=Disabled`.
+    AiPolicyAndLocalAuth,
+    /// Verifies Management Group scope RBAC/PIM assignments (including nested groups) for policy bypass risk.
+    ManagementGroupNestedRbac,
+    /// Verifies Entra application credential lifetimes and delegated OAuth consent grants.
+    EntraAppCredentialAndConsent,
 }
 
 impl AzureReadOnlyProbeKind {
@@ -67,6 +77,11 @@ impl AzureReadOnlyProbeKind {
             Self::MonitorAmplsAndDiagnosticExfil => "monitor_ampls_and_diagnostic_exfil",
             Self::ApiGatewayAndRagPiiBoundary => "api_gateway_and_rag_pii_boundary",
             Self::ComputeDiskSnapshotExportBoundary => "compute_disk_snapshot_export_boundary",
+            Self::ConditionalAccessRopcPolicy => "conditional_access_ropc_policy",
+            Self::AiDiagnosticSettingsCoverage => "ai_diagnostic_settings_coverage",
+            Self::AiPolicyAndLocalAuth => "ai_policy_and_local_auth",
+            Self::ManagementGroupNestedRbac => "management_group_nested_rbac",
+            Self::EntraAppCredentialAndConsent => "entra_app_credential_and_consent",
         }
     }
 
@@ -89,6 +104,11 @@ impl AzureReadOnlyProbeKind {
             Self::MonitorAmplsAndDiagnosticExfil => "monitor_ampls_private_only",
             Self::ApiGatewayAndRagPiiBoundary => "api_rag_egress_and_pii_boundary",
             Self::ComputeDiskSnapshotExportBoundary => "compute_disk_snapshot_locked",
+            Self::ConditionalAccessRopcPolicy => "ca_block_legacy_ropc",
+            Self::AiDiagnosticSettingsCoverage => "ai_diagnostic_logs_enabled",
+            Self::AiPolicyAndLocalAuth => "azure_policy_aoai_kind_deny",
+            Self::ManagementGroupNestedRbac => "mg_rbac_policy_lock",
+            Self::EntraAppCredentialAndConsent => "app_federated_identity_no_secret",
         }
     }
 }

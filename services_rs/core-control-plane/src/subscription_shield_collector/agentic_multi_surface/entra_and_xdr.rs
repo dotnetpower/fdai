@@ -625,16 +625,51 @@ pub fn parse_ai_llm_and_mcp_logs(
 ) -> Vec<SecurityActivitySignal> {
     let rows = normalize_telemetry_rows(payload);
     let mut signals = Vec::new();
+    let mut aoai_diag_rows = Vec::new();
     for (idx, row) in rows.iter().enumerate() {
         let ts = ts_ms_field(row, default_ts_ms);
         let actor = {
-            let a = str_field(row, &["actor", "user", "session_id", "agent_id", "mcp_server"]);
+            let a = str_field(row, &["actor", "CallerIPAddress", "user", "session_id", "agent_id", "mcp_server"]);
             if a.is_empty() { "ai-session" } else { a }
         };
         let target = {
-            let t = str_field(row, &["target_resource", "model", "tool_name", "endpoint"]);
+            let t = str_field(row, &["ResourceId", "_ResourceId", "target_resource", "model", "tool_name", "endpoint"]);
             if t.is_empty() { "ai-gateway" } else { t }
         };
+        let category = str_field(row, &["Category", "category"]);
+        let op_name = str_field(row, &["OperationName", "operationName"]);
+        let auth_type = str_field(row, &["authType", "authType_s", "AuthType"]);
+        let caller_ip = str_field(row, &["CallerIPAddress", "callerIpAddress"]);
+        let prompt_tokens = row
+            .get("promptTokens")
+            .or_else(|| row.get("promptTokens_d"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let completion_tokens = row
+            .get("completionTokens")
+            .or_else(|| row.get("completionTokens_d"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if !auth_type.is_empty()
+            || prompt_tokens > 0
+            || completion_tokens > 0
+            || category.eq_ignore_ascii_case("RequestResponse")
+            || category.eq_ignore_ascii_case("Audit")
+        {
+            aoai_diag_rows.push(
+                fdai_domain_core::subscription_security_shield::AoaiDiagnosticRecord {
+                    timestamp_ms: ts,
+                    resource_id: target.to_string(),
+                    category: category.to_string(),
+                    operation_name: op_name.to_string(),
+                    caller_ip: caller_ip.to_string(),
+                    auth_type: auth_type.to_string(),
+                    status_code: str_field(row, &["StatusCode", "ResultSignature"]).to_string(),
+                    prompt_tokens,
+                    completion_tokens,
+                },
+            );
+        }
         let raw_text = row.to_string();
         for (mi, m) in evaluate_threat_text(ThreatSurface::AiLlmMcp, &raw_text)
             .iter()
@@ -651,6 +686,14 @@ pub fn parse_ai_llm_and_mcp_logs(
         if signals.len() >= MAX_MULTI_SURFACE_SIGNALS {
             break;
         }
+    }
+    if !aoai_diag_rows.is_empty() {
+        signals.extend(
+            fdai_domain_core::subscription_security_shield::evaluate_aoai_diagnostic_records(
+                &aoai_diag_rows,
+                default_ts_ms,
+            ),
+        );
     }
     signals.truncate(MAX_MULTI_SURFACE_SIGNALS);
     signals

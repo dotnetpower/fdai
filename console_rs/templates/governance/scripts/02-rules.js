@@ -1565,7 +1565,7 @@
         "rules-security": rulesSourceMode === "live" && rulesLiveTotal == null
           ? "탐지 규칙 카탈로그 · 보안 규칙 전용 (미측정)"
           : `탐지 규칙 카탈로그 · 보안 규칙 전용 (${Number(securityRailCount).toLocaleString("ko-KR")}건)`,
-        "rules-subscription-shield": `탐지 규칙 카탈로그 · 구독 보안 가드 (${Number(subShieldRailCount).toLocaleString("ko-KR")}건 · 절대 잠금 26종)`
+        "rules-subscription-shield": `탐지 규칙 카탈로그 · 구독 보안 가드 (${Number(subShieldRailCount).toLocaleString("ko-KR")}건 · 절대 잠금 40종)`
       };
       const titleEl = document.getElementById("govRulesCenterTitle");
       if (titleEl && titleMap[activeRail]) titleEl.textContent = titleMap[activeRail];

@@ -1,0 +1,199 @@
+//! Unified 110-Detector Extended Security Shield Orchestrator (`DET-001`..`DET-110`)
+//! & Bitemporal Security Ontology Promotion Bridge (`AP-17`..`AP-26`).
+#![forbid(unsafe_code)]
+#![deny(clippy::all)]
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use fdai_contracts::subscription_security::{
+    ActivitySignalKind, AttackPathSeverity, SecurityActivitySignal,
+};
+
+use super::security_ontology_distiller::BitemporalSecurityEdge;
+
+pub mod domain_a_entra_auth;
+pub mod domain_b_app_workload;
+pub mod domain_c_ai_foundry;
+pub mod domain_d_mcp_agentic;
+pub mod domain_e_governance_bypass;
+pub mod domain_f_arm_compute;
+pub mod domain_g_dataplane_storage;
+pub mod domain_h_network_egress;
+pub mod domain_i_observability;
+pub mod domain_j_aks_supplychain;
+pub mod registry;
+pub mod types;
+
+pub use registry::{find_extended_detector_descriptor, ALL_110_EXTENDED_DETECTORS};
+pub use types::{
+    ExtendedChangeWindow, ExtendedDetectorDescriptor, ExtendedResourceSnapshot,
+    ExtendedRuntimeEvent, ExtendedTelemetryBundle, ExtendedThreatDomain,
+    ExtendedThreatEvaluationReport, ExtendedThreatFinding, DETECTORS_PER_DOMAIN,
+    EXTENDED_DETECTOR_COUNT,
+};
+
+#[must_use]
+pub fn evaluate_extended_110_threats(
+    bundle: &ExtendedTelemetryBundle,
+) -> ExtendedThreatEvaluationReport {
+    let mut findings = Vec::new();
+    findings.extend(domain_a_entra_auth::evaluate_domain_a(bundle));
+    findings.extend(domain_b_app_workload::evaluate_domain_b(bundle));
+    findings.extend(domain_c_ai_foundry::evaluate_domain_c(bundle));
+    findings.extend(domain_d_mcp_agentic::evaluate_domain_d(bundle));
+    findings.extend(domain_e_governance_bypass::evaluate_domain_e(bundle));
+    findings.extend(domain_f_arm_compute::evaluate_domain_f(bundle));
+    findings.extend(domain_g_dataplane_storage::evaluate_domain_g(bundle));
+    findings.extend(domain_h_network_egress::evaluate_domain_h(bundle));
+    findings.extend(domain_i_observability::evaluate_domain_i(bundle));
+    findings.extend(domain_j_aks_supplychain::evaluate_domain_j(bundle));
+
+    let mut domain_hit_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut blindspots: BTreeSet<String> = BTreeSet::new();
+    let (mut critical_count, mut high_count, mut medium_count) = (0usize, 0usize, 0usize);
+    for f in &findings {
+        *domain_hit_counts.entry(f.domain.code().to_string()).or_insert(0) += 1;
+        if f.is_observability_blindspot && !f.target_resource.is_empty() {
+            blindspots.insert(f.target_resource.clone());
+        }
+        match f.severity {
+            AttackPathSeverity::Critical => critical_count += 1,
+            AttackPathSeverity::High => high_count += 1,
+            AttackPathSeverity::Medium | AttackPathSeverity::Low => medium_count += 1,
+        }
+    }
+
+    ExtendedThreatEvaluationReport {
+        findings,
+        domain_hit_counts,
+        blindspot_targets: blindspots.into_iter().collect(),
+        detectors_evaluated: EXTENDED_DETECTOR_COUNT,
+        critical_count,
+        high_count,
+        medium_count,
+    }
+}
+
+#[must_use]
+pub fn promote_extended_findings_to_bitemporal_edges(
+    report: &ExtendedThreatEvaluationReport,
+    recorded_at_ms: i64,
+) -> Vec<BitemporalSecurityEdge> {
+    report
+        .findings
+        .iter()
+        .map(|f| {
+            let grade = if f.is_observability_blindspot {
+                "incomplete_unverified_empty"
+            } else {
+                "authoritative_control_and_runtime_telemetry"
+            };
+            let weight = match f.severity {
+                AttackPathSeverity::Critical => 1.0,
+                AttackPathSeverity::High => 0.85,
+                AttackPathSeverity::Medium => 0.65,
+                AttackPathSeverity::Low => 0.4,
+            };
+            BitemporalSecurityEdge {
+                from_node_id: format!("actor:{}", f.actor),
+                to_node_id: format!("target:{}", f.target_resource),
+                relation_type: format!("extended_threat:{}", f.detector_id.to_ascii_lowercase()),
+                valid_from_ms: f.observed_from_ms,
+                valid_to_ms: f.observed_to_ms,
+                recorded_at_ms,
+                weight,
+                unless_inhibitors: vec![format!("rule:{}", f.rule_id)],
+                mechanism_id: format!("mech.extended.{}", f.domain.code()),
+                evidence_grade: grade.to_string(),
+            }
+        })
+        .collect()
+}
+
+fn domain_to_signal_kind(f: &ExtendedThreatFinding) -> ActivitySignalKind {
+    if f.is_observability_blindspot {
+        return ActivitySignalKind::LogQuotaExhausted;
+    }
+    match f.domain {
+        ExtendedThreatDomain::DomainAEntraAuth | ExtendedThreatDomain::DomainBAppWorkload => {
+            ActivitySignalKind::RbacEscalation
+        }
+        ExtendedThreatDomain::DomainCAiFoundry | ExtendedThreatDomain::DomainDMcpAgentic => {
+            ActivitySignalKind::SuspiciousPromptInjectionAttempt
+        }
+        ExtendedThreatDomain::DomainEGovernanceBypass => {
+            ActivitySignalKind::PolicyAssignmentDeleted
+        }
+        ExtendedThreatDomain::DomainFArmCompute | ExtendedThreatDomain::DomainGDataplaneStorage => {
+            ActivitySignalKind::KeyVaultMassSecretRead
+        }
+        ExtendedThreatDomain::DomainHNetworkEgress => {
+            ActivitySignalKind::AnomalousOutboundExfiltration
+        }
+        ExtendedThreatDomain::DomainIObservabilityBlinding => ActivitySignalKind::LogQuotaExhausted,
+        ExtendedThreatDomain::DomainJAksSupplyChainBilling => {
+            ActivitySignalKind::UnsignedImageDeployed
+        }
+    }
+}
+
+#[must_use]
+pub fn extended_findings_to_activity_signals(
+    report: &ExtendedThreatEvaluationReport,
+) -> Vec<SecurityActivitySignal> {
+    report
+        .findings
+        .iter()
+        .map(|f| SecurityActivitySignal {
+            signal_id: format!("ext-sig-{}-{}", f.detector_id, f.observed_from_ms),
+            event_time_ms: f.observed_from_ms,
+            actor_id: f.actor.clone(),
+            target_node_id: f.target_resource.clone(),
+            kind: domain_to_signal_kind(f),
+            anomaly_score_x100: match f.severity {
+                AttackPathSeverity::Critical => 950,
+                AttackPathSeverity::High => 820,
+                AttackPathSeverity::Medium => 650,
+                AttackPathSeverity::Low => 450,
+            },
+            detail: format!("[{}][{}] {}", f.detector_id, f.attack_path_id, f.summary_en),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unified_110_orchestrator_promotes_edges_and_blindspots() {
+        let clean = evaluate_extended_110_threats(&ExtendedTelemetryBundle::default());
+        assert_eq!(clean.detectors_evaluated, 110);
+        assert!(clean.findings.is_empty());
+
+        let mut attrs = BTreeMap::new();
+        attrs.insert("purge_api_called".to_string(), "true".to_string());
+        let bundle = ExtendedTelemetryBundle {
+            now_ms: 1_760_000_000_000,
+            runtime_events: vec![ExtendedRuntimeEvent {
+                event_type: "la_retention_or_purge".to_string(),
+                actor: "rogue@example.invalid".to_string(),
+                target_resource: "la-central-prod".to_string(),
+                timestamp_ms: 1_760_000_000_000,
+                attributes: attrs,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let rep = evaluate_extended_110_threats(&bundle);
+        assert_eq!(rep.findings.len(), 1);
+        assert_eq!(rep.findings[0].detector_id, "DET-092");
+        assert_eq!(rep.blindspot_targets, vec!["la-central-prod".to_string()]);
+        let edges = promote_extended_findings_to_bitemporal_edges(&rep, 1_760_000_005_000);
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].evidence_grade, "incomplete_unverified_empty");
+        let sigs = extended_findings_to_activity_signals(&rep);
+        assert_eq!(sigs.len(), 1);
+        assert_eq!(sigs[0].kind, ActivitySignalKind::LogQuotaExhausted);
+    }
+}

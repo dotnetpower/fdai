@@ -618,6 +618,95 @@ pub fn evaluate_arm_probe_payload(
                 ),
             )
         }
+        AzureReadOnlyProbeKind::ConditionalAccessRopcPolicy => {
+            let block_legacy = props
+                .get("blocksLegacyAuthOrRopc")
+                .and_then(Value::as_bool);
+            let verdict = match block_legacy {
+                Some(false) => Some(true),
+                Some(true) => Some(false),
+                None => None,
+            };
+            (
+                verdict,
+                format!("ConditionalAccessRopcPolicy blocksLegacyAuthOrRopc={block_legacy:?}"),
+            )
+        }
+        AzureReadOnlyProbeKind::AiDiagnosticSettingsCoverage => {
+            let settings = payload.get("value").and_then(Value::as_array);
+            let has_ai_logs = settings.is_some_and(|arr| {
+                arr.iter().any(|s| {
+                    s.pointer("/properties/logs")
+                        .and_then(Value::as_array)
+                        .is_some_and(|logs| {
+                            logs.iter().any(|l| {
+                                let enabled = l.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+                                let cat = l.get("category").or_else(|| l.get("categoryGroup")).and_then(Value::as_str).unwrap_or("");
+                                enabled && (cat.eq_ignore_ascii_case("RequestResponse") || cat.eq_ignore_ascii_case("Audit") || cat.eq_ignore_ascii_case("allLogs"))
+                            })
+                        })
+                })
+            });
+            let verdict = match settings {
+                Some(_) if has_ai_logs => Some(false),
+                Some(_) => Some(true),
+                None => None,
+            };
+            (
+                verdict,
+                format!("AiDiagnosticSettingsCoverage hasRequestResponseOrAudit={has_ai_logs}"),
+            )
+        }
+        AzureReadOnlyProbeKind::AiPolicyAndLocalAuth => {
+            let disable_local = props.get("disableLocalAuth").and_then(Value::as_bool);
+            let pna = props
+                .get("publicNetworkAccess")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let exposed = disable_local == Some(false) || pna.eq_ignore_ascii_case("Enabled");
+            let hardened = disable_local == Some(true) && pna.eq_ignore_ascii_case("Disabled");
+            let verdict = if exposed {
+                Some(true)
+            } else if hardened {
+                Some(false)
+            } else {
+                None
+            };
+            (
+                verdict,
+                format!("AiPolicyAndLocalAuth disableLocalAuth={disable_local:?}, publicNetworkAccess={pna}"),
+            )
+        }
+        AzureReadOnlyProbeKind::ManagementGroupNestedRbac => {
+            let standing_bypass = payload
+                .get("value")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter().any(|ra| {
+                        let scope = ra.pointer("/properties/scope").and_then(Value::as_str).unwrap_or("");
+                        let role = ra.pointer("/properties/roleDefinitionId").and_then(Value::as_str).unwrap_or("");
+                        let is_mg = scope == "/" || scope.to_ascii_lowercase().contains("managementgroups");
+                        let is_priv = role.ends_with("8e3af657-a8ff-443c-a75c-2fe8c4bcb635")
+                            || role.ends_with("36243c78-bf99-498c-9df9-86d9f8d28608")
+                            || role.ends_with("18d7d88d-d35e-4fb5-a5c3-7773c20a72d9");
+                        is_mg && is_priv
+                    })
+                });
+            (
+                standing_bypass,
+                format!("ManagementGroupNestedRbac standingPolicyBypass={standing_bypass:?}"),
+            )
+        }
+        AzureReadOnlyProbeKind::EntraAppCredentialAndConsent => {
+            let has_secret_or_risky_grant = props
+                .get("passwordCredentials")
+                .and_then(Value::as_array)
+                .map(|creds| !creds.is_empty());
+            (
+                has_secret_or_risky_grant,
+                format!("EntraAppCredentialAndConsent hasPasswordCredentials={has_secret_or_risky_grant:?}"),
+            )
+        }
     }
 }
 
@@ -713,6 +802,21 @@ pub async fn execute_azure_readonly_probes_live(
                 Method::GET,
                 format!(
                     "{arm_base}/subscriptions/{}/providers/Microsoft.Insights/diagnosticSettings?api-version={api_ver}",
+                    subscription_id.trim()
+                ),
+                None,
+            ),
+            AzureReadOnlyProbeKind::AiDiagnosticSettingsCoverage => (
+                Method::GET,
+                format!(
+                    "{arm_base}{target_path}/providers/Microsoft.Insights/diagnosticSettings?api-version=2021-05-01-preview"
+                ),
+                None,
+            ),
+            AzureReadOnlyProbeKind::ManagementGroupNestedRbac => (
+                Method::GET,
+                format!(
+                    "{arm_base}/subscriptions/{}/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01",
                     subscription_id.trim()
                 ),
                 None,

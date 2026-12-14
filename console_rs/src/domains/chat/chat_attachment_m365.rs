@@ -72,6 +72,7 @@ pub(super) fn summarize_m365_audit_report(
         elapsed_ms,
         entra_summary: None,
         m365_summary: Some(report.summary),
+        arm_summary: None,
         entra_category_counts: cats,
         entra_signals_emitted: signals_emitted,
         entra_max_score_x100: max_score,

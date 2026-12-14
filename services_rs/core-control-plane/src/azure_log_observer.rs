@@ -872,6 +872,8 @@ struct ActivityLogEventItem {
     timestamp: String,
     level: String,
     caller: String,
+    caller_ip: String,
+    user_agent: String,
 }
 
 #[derive(Debug, Clone)]
@@ -1359,7 +1361,7 @@ fn parse_activity_log_events(val: &Value, subscription_id: &str) -> Vec<Activity
         return Vec::new();
     };
     let mut out = Vec::new();
-    for item in items.iter().take(15) {
+    for item in items.iter().take(250) {
         let event_id = item
             .get("eventDataId")
             .or_else(|| item.get("id"))
@@ -1409,6 +1411,25 @@ fn parse_activity_log_events(val: &Value, subscription_id: &str) -> Vec<Activity
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
+        let caller_ip = item
+            .pointer("/httpRequest/clientIpAddress")
+            .or_else(|| item.get("callerIpAddress"))
+            .or_else(|| item.pointer("/properties/callerIpAddress"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let user_agent = item
+            .pointer("/httpRequest/headers/User-Agent")
+            .or_else(|| item.pointer("/httpRequest/headers/user-agent"))
+            .or_else(|| item.pointer("/properties/userAgent"))
+            .or_else(|| item.get("userAgent"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(256)
+            .collect();
         out.push(ActivityLogEventItem {
             event_id,
             operation,
@@ -1419,6 +1440,8 @@ fn parse_activity_log_events(val: &Value, subscription_id: &str) -> Vec<Activity
             timestamp,
             level,
             caller,
+            caller_ip,
+            user_agent,
         });
     }
     out
@@ -1699,11 +1722,14 @@ async fn persist_activity_outcome(
         {
             let idem_key = format!("azure-activity-log:{}", ev.event_id);
             let safe_caller = fdai_domain_core::telemetry_governance::redact_untrusted_log_payload(&ev.caller).sanitized;
+            let safe_ua = fdai_domain_core::telemetry_governance::redact_untrusted_log_payload(&ev.user_agent).sanitized;
             let props_str = json!({
                 "operation": ev.operation,
                 "status": ev.operation_status,
                 "level": ev.level,
                 "caller": safe_caller,
+                "caller_ip": ev.caller_ip,
+                "user_agent": safe_ua,
                 "event_timestamp": ev.timestamp,
             })
             .to_string();

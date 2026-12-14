@@ -575,6 +575,41 @@ pub(super) fn eval_rule_on_resource(
                 }),
             ))
         }
+        "adv.sec.ai-cognitive-hardening" => {
+            let rt_low = res.resource_type.to_ascii_lowercase();
+            if !(rt_low.contains("cognitive") || rt_low.contains("openai") || rt_low == "ai.endpoint") {
+                return None;
+            }
+            let disable_local_auth = p
+                .get("disableLocalAuth")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let pna_disabled = p
+                .get("publicNetworkAccess")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.eq_ignore_ascii_case("Disabled"));
+            let has_private_endpoint = p
+                .get("privateEndpointConnections")
+                .and_then(Value::as_array)
+                .is_some_and(|arr| !arr.is_empty());
+            let has_diag_logs = p
+                .get("diagnosticSettingsEnabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let non_compliant = !disable_local_auth || !pna_disabled || !has_diag_logs;
+            Some((
+                non_compliant,
+                0.0,
+                0.0,
+                json!({
+                    "disableLocalAuth": disable_local_auth,
+                    "publicNetworkAccessDisabled": pna_disabled,
+                    "hasPrivateEndpoint": has_private_endpoint,
+                    "diagnosticSettingsEnabled": has_diag_logs,
+                    "expected": "disableLocalAuth == true && publicNetworkAccess == Disabled && diagnosticSettingsEnabled == true"
+                }),
+            ))
+        }
         // ── OPERATIONAL EXCELLENCE ──
         "adv.oe.mandatory-tags" => {
             if !matches!(

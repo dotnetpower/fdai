@@ -1001,8 +1001,8 @@
       );
       addKpi(
         tr("구독 보안 가드 규칙", "Subscription Guard Rules"),
-        tr("35건 적용", "35 Rules"),
-        tr("절대 잠금 26종 · 기한부 예외 19종", "26 locked floor · 19 time-bound"),
+        tr("60건 적용", "60 Rules"),
+        tr("절대 잠금 40종 · 기한부 예외 20종", "40 locked floor · 20 time-bound"),
         "var(--sig-sre)"
       );
       bodyWrap.appendChild(kpiGrid);
@@ -1012,12 +1012,12 @@
         const famBar = mkEl("div", { className: "gov-shield-family-bar", role: "group", "aria-label": tr("구독 보안 가드 5대 영역 필터", "Subscription Guard 5-Family Filter") });
         const curFam = String(window.__govShieldFamilyFilter || "all");
         const families = [
-          ["all", tr("전체 (35)", "All (35)")],
-          ["attack_path", tr("공격 경로 (14)", "Attack Paths (14)")],
-          ["entra_user_defense", tr("Entra ID (6)", "Entra ID (6)")],
-          ["unknown_vuln_invariant", tr("사전 점검 기준 (6)", "Pre-Check Baselines (6)")],
+          ["all", tr("전체 (60)", "All (60)")],
+          ["attack_path", tr("공격 경로 (26)", "Attack Paths (26)")],
+          ["entra_user_defense", tr("Entra ID (8)", "Entra ID (8)")],
+          ["unknown_vuln_invariant", tr("사전 점검 기준 (16)", "Pre-Check Baselines (16)")],
           ["supply_chain", tr("공급망 (5)", "Supply Chain (5)")],
-          ["ai_mcp_defense", tr("AI · MCP (4)", "AI · MCP (4)")]
+          ["ai_mcp_defense", tr("AI · MCP (5)", "AI · MCP (5)")]
         ];
         families.forEach(([fk, fl]) => {
           const on = curFam === fk;

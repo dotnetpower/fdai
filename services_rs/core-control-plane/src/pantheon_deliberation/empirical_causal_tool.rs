@@ -297,18 +297,20 @@ pub(super) async fn query_empirical_causal_edges(
     client: &mut PgWireClient,
     like_lit: &str,
 ) -> Vec<EmpiricalCausalEdgeInput> {
+    let bitemporal_window_filter = "(valid_to IS NULL OR ((relation_type IN ('mints_ephemeral_credential', 'uses_surviving_token_after_revoke', 'mfa_blocked_then_ropc_bypassed', 'bypasses_policy_via_mg_rbac', 'lacks_dataplane_diagnostic_sink') OR relation_type LIKE 'extended_threat:%') AND valid_to >= NOW() - INTERVAL '72 hours'))";
     let topo_sql = if like_lit.is_empty() {
-        "SELECT COALESCE(source_ref,''), COALESCE(relation_type,'depends_on'), COALESCE(target_ref,''), \
-                COALESCE(weight, 0.75), COALESCE(unless_inhibitors::text, '[]') \
-         FROM ontology_topology_bitemporal WHERE valid_to IS NULL ORDER BY recorded_at DESC NULLS LAST LIMIT 24"
-            .to_string()
+        format!(
+            "SELECT COALESCE(source_ref,''), COALESCE(relation_type,'depends_on'), COALESCE(target_ref,''), \
+                    COALESCE(weight, 0.75), COALESCE(unless_inhibitors::text, '[]') \
+             FROM ontology_topology_bitemporal WHERE {bitemporal_window_filter} ORDER BY recorded_at DESC NULLS LAST LIMIT 32"
+        )
     } else {
         format!(
             "SELECT COALESCE(source_ref,''), COALESCE(relation_type,'depends_on'), COALESCE(target_ref,''), \
                     COALESCE(weight, 0.75), COALESCE(unless_inhibitors::text, '[]') \
-             FROM ontology_topology_bitemporal WHERE valid_to IS NULL \
+             FROM ontology_topology_bitemporal WHERE {bitemporal_window_filter} \
                AND (COALESCE(source_ref,'') ILIKE {like_lit} ESCAPE '\\' OR COALESCE(target_ref,'') ILIKE {like_lit} ESCAPE '\\') \
-             ORDER BY recorded_at DESC NULLS LAST LIMIT 24"
+             ORDER BY recorded_at DESC NULLS LAST LIMIT 32"
         )
     };
     let mut causal_ev_map: BTreeMap<(String, String), (String, f64)> = BTreeMap::new();

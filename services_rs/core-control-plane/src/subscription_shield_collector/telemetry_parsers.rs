@@ -395,13 +395,40 @@ pub fn parse_activity_log_events(payload: &Value, default_ts_ms: i64) -> Vec<Sec
             let ts = row
                 .get("eventTimestampMs")
                 .and_then(Value::as_i64)
+                .or_else(|| {
+                    row.get("eventTimestamp")
+                        .and_then(Value::as_str)
+                        .and_then(fdai_domain_core::subscription_security_shield::parse_iso8601_utc_ms)
+                })
                 .unwrap_or(default_ts_ms);
+            let caller_ip = row
+                .pointer("/httpRequest/clientIpAddress")
+                .or_else(|| row.get("callerIpAddress"))
+                .or_else(|| row.pointer("/properties/callerIpAddress"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let user_agent = row
+                .pointer("/httpRequest/headers/User-Agent")
+                .or_else(|| row.pointer("/httpRequest/headers/user-agent"))
+                .or_else(|| row.pointer("/properties/userAgent"))
+                .or_else(|| row.get("userAgent"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
             let final_score = if is_failed { score.saturating_sub(40) } else { score };
-            let final_detail = if is_failed {
+            let mut final_detail = if is_failed {
                 format!("denied_attempt:{detail_text}")
             } else {
                 String::from(detail_text)
             };
+            if !caller_ip.is_empty() {
+                final_detail.push_str(&format!(" ip={caller_ip}"));
+            }
+            if !user_agent.is_empty() {
+                let short_ua: String = user_agent.chars().take(120).collect();
+                final_detail.push_str(&format!(" ua={short_ua}"));
+            }
             signals.push(SecurityActivitySignal {
                 signal_id: format!("arm-act-{idx}-{ts}"),
                 event_time_ms: ts,
@@ -1041,6 +1068,11 @@ pub const fn arm_api_version_for_probe(kind: AzureReadOnlyProbeKind) -> &'static
         | AzureReadOnlyProbeKind::MonitorAmplsAndDiagnosticExfil => "2021-05-01-preview",
         AzureReadOnlyProbeKind::DanglingDnsCheck => "2023-07-01",
         AzureReadOnlyProbeKind::ComputeDiskSnapshotExportBoundary => "2024-03-02",
+        AzureReadOnlyProbeKind::ConditionalAccessRopcPolicy
+        | AzureReadOnlyProbeKind::EntraAppCredentialAndConsent => "v1.0",
+        AzureReadOnlyProbeKind::AiDiagnosticSettingsCoverage => "2021-05-01-preview",
+        AzureReadOnlyProbeKind::AiPolicyAndLocalAuth => "2023-10-01-preview",
+        AzureReadOnlyProbeKind::ManagementGroupNestedRbac => "2022-04-01",
     }
 }
 
@@ -1081,7 +1113,9 @@ pub(super) fn trusted_authority_for_probe(kind: AzureReadOnlyProbeKind) -> &'sta
         AzureReadOnlyProbeKind::K8sSubjectAccessReview => "azure-aks-sar",
         AzureReadOnlyProbeKind::DanglingDnsCheck => "azure-dns-resolver",
         AzureReadOnlyProbeKind::DiagnosticTelemetryWatchdog
-        | AzureReadOnlyProbeKind::MonitorAmplsAndDiagnosticExfil => "azure-monitor-diagnostic",
+        | AzureReadOnlyProbeKind::MonitorAmplsAndDiagnosticExfil
+        | AzureReadOnlyProbeKind::AiDiagnosticSettingsCoverage => "azure-monitor-diagnostic",
+        AzureReadOnlyProbeKind::ManagementGroupNestedRbac => "azure-rbac-checkaccess",
         _ => "azure-arm-read-only-probe",
     }
 }
