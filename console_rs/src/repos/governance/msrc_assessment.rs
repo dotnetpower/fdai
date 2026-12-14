@@ -898,6 +898,7 @@ mod tests {
             resources,
             by_id,
             canon_masks,
+            live_props: HashMap::new(),
             latest_updated_secs: 1_796_000_000,
             db_measured: true,
         }

@@ -51,12 +51,14 @@ pub use ontology_graph::{
     fetch_ontology_instances_states,
 };
 mod catalog_documents;
+mod framework_live_evaluator;
 #[allow(unused_imports)]
 use catalog_documents::{
-    build_observation_evidence_json, build_rule_guidance_ko, compute_resource_canon_mask,
-    extract_hints_from_rule_ids_and_text, format_rule_resource_type, format_unix_secs_iso,
-    infer_observing_agent, is_high_or_critical_severity, load_baseline_outcomes,
-    load_governance_ontology_index, rule_enrich_cache, standard_cve_interview_choices, standard_framework_interview_choices,
+    build_observation_evidence_json, build_rule_guidance_ko, compute_hint_canon_mask,
+    compute_resource_canon_mask, extract_hints_from_rule_ids_and_text, format_rule_resource_type,
+    format_unix_secs_iso, infer_observing_agent, is_high_or_critical_severity,
+    load_baseline_outcomes, load_governance_ontology_index, rule_enrich_cache,
+    standard_cve_interview_choices, standard_framework_interview_choices,
     standard_unknown_vuln_interview_choices, utf8_truncate, BaselineRuleOutcome,
     GovernanceOntologyIndex, ObservedOntologyResource, RuleEnrichCacheEntry, RuleGuidanceInput,
     SubscriptionShieldRulePack, EMBEDDED_SUB_SHIELD_RULES_JSON, ONTOLOGY_INDEX_CACHE,
