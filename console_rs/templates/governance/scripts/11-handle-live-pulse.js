@@ -947,15 +947,15 @@
         ? "var(--sig-sec)"
         : (gradeMeta.tone === "tone-human" ? "var(--sig-human)" : "var(--sig-live)");
 
-      // Sync always-visible above-the-fold top command strip pill (#govTopShieldPill) & blast-radius summary
+      // Sync single unified Subscription Guard toggle pill (#govTopShieldPill) & blast-radius summary
       const topDot = document.getElementById("govTopShieldDot");
       const topTxt = document.getElementById("govTopShieldText");
       const scoreLabel = minScore != null ? `${minScore}/100` : "-";
       if (topDot) topDot.style.background = gradeDotColor;
       if (topTxt) {
         topTxt.textContent = tr(
-          `구독 보안 가드 · ${gradeMeta.lbl} (${scoreLabel}) · 차단점 ${cps.length}건 · 경보 ${alerts.length}건`,
-          `Subscription Guard · ${gradeMeta.lbl} (${scoreLabel}) · ${cps.length} choke pts · ${alerts.length} alerts`
+          `구독 보안 가드 · ${scoreLabel}`,
+          `Subscription Guard · ${scoreLabel}`
         );
       }
       const blastDot = document.getElementById("blastShieldSummaryDot");
@@ -1331,7 +1331,7 @@
       });
       polishGovernanceShieldCards();
       const topPill = document.getElementById("govTopShieldPill");
-      if (topPill && !topPill.dataset.govShieldPillWired) {
+      if (topPill && !topPill.dataset.govShieldPillWired && !topPill.closest("#govRulesQuickChips")) {
         topPill.dataset.govShieldPillWired = "1";
         topPill.addEventListener("click", () => {
           const host = document.getElementById("govSubShieldHost");

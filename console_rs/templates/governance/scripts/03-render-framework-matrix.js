@@ -241,6 +241,21 @@
           if (btn.hasAttribute("aria-pressed")) btn.setAttribute("aria-pressed", "false");
         }
       });
+      const fwMorePop = document.getElementById("govCsaAssessmentsGroup");
+      const fwMoreSummary = document.getElementById("govFwMaturitySummary");
+      const fwMoreLabel = document.getElementById("govFwMaturitySummaryLabel");
+      if (fwMorePop && fwMoreSummary && fwMoreLabel) {
+        const activeMaturityBtn = fwMorePop.querySelector(`[data-rule-rail="${railKey}"]`);
+        const isMaturityActive = Boolean(activeMaturityBtn);
+        fwMoreSummary.classList.toggle("is-active", isMaturityActive);
+        if (isMaturityActive) {
+          const nameSpan = activeMaturityBtn.querySelector("span:first-child");
+          fwMoreLabel.textContent = nameSpan ? nameSpan.textContent : "성숙도 평가 (7종)";
+          fwMorePop.removeAttribute("open");
+        } else {
+          fwMoreLabel.textContent = "성숙도 평가 (7종)";
+        }
+      }
       const catPane = document.getElementById("govRulesCatalogPane");
       const fwPane = document.getElementById("govFrameworkPane");
       const secPane = document.getElementById("govSecurityVulnPane");
@@ -372,16 +387,25 @@
       }
     });
     function syncRuleQuickChipsAndFilterBadge() {
+      const qVal = (document.getElementById("govRuleSearch")?.value || "").trim();
       const cat = document.getElementById("govRuleCat")?.value || "all";
       const sev = document.getElementById("govRuleSev")?.value || "all";
       const src = document.getElementById("govRuleSrc")?.value || "all";
       const mode = document.getElementById("govRuleMode")?.value || "all";
       const actState = document.getElementById("govRuleActState")?.value || "all";
-      const advCnt = [src, mode, actState].filter((v) => v !== "all").length;
+      const advActActive = actState !== "all" && !["mandatory", "optional|enabled", "disabled"].includes(actState);
+      const advCnt = [src !== "all", mode !== "all", advActActive].filter(Boolean).length;
       const advBadge = document.getElementById("govRuleAdvFilterCount");
       if (advBadge) {
         advBadge.textContent = String(advCnt);
         advBadge.hidden = advCnt === 0;
+      }
+      const resetBtn = document.getElementById("govRuleReset");
+      if (resetBtn) {
+        const anyFilter = Boolean(
+          qVal || cat !== "all" || sev !== "all" || src !== "all" || mode !== "all" || actState !== "all" || activeRail !== "rules-all"
+        );
+        resetBtn.hidden = !anyFilter;
       }
       let activeQuick = "";
       if (activeRail === "rules-subscription-shield" || (src === "Subscription Shield" && sev === "all" && mode === "all" && actState === "all")) {
@@ -394,8 +418,6 @@
         activeQuick = "optional-enabled";
       } else if (actState === "disabled" && cat === "all" && sev === "all" && src === "all" && mode === "all") {
         activeQuick = "disabled";
-      } else if ((activeRail === "rules-security" || cat === "보안") && sev === "all" && src === "all" && mode === "all" && actState === "all") {
-        activeQuick = "security";
       }
       document.querySelectorAll("#govRulesQuickChips [data-rule-quick]").forEach((chip) => {
         const on = chip.getAttribute("data-rule-quick") === activeQuick;
@@ -415,7 +437,7 @@
       if (btn.parentElement !== host) {
         host.appendChild(btn);
       }
-      const labelKo = "상세 보기";
+      const labelKo = "상세";
       const targetTxt = isGovEnglishLocale() && window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
         ? window.fdaiV4I18n.t(labelKo, "Details")
         : labelKo;
@@ -424,6 +446,16 @@
       }
     }
 
+    document.addEventListener("click", (e) => {
+      if (!(e.target instanceof Element)) return;
+      ["govMandatoryPolicyBanner", "govRulesGlossary", "govRuleAdvFilters", "govCsaAssessmentsGroup", "govRulesExportMenu"].forEach((id) => {
+        const det = document.getElementById(id);
+        if (det && det.hasAttribute("open") && !det.contains(e.target)) {
+          det.removeAttribute("open");
+        }
+      });
+    });
+
     document.getElementById("govRulesQuickChips")?.addEventListener("click", (e) => {
       if (!(e.target instanceof Element)) return;
       const chip = e.target.closest("[data-rule-quick]");
@@ -431,19 +463,8 @@
       const key = chip.getAttribute("data-rule-quick") || "all";
       selSetItem(null);
       if (key === "subscription-shield") {
-        activateRulesRail("rules-subscription-shield");
-        syncRulesFacetUrl();
-        return;
-      }
-      if (key === "security") {
-        const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
-        setVal("govRuleSearch", "");
-        setVal("govRuleSev", "all");
-        setVal("govRuleSrc", "all");
-        setVal("govRuleMode", "all");
-        setVal("govRuleActState", "all");
-        setVal("govRuleCat", "보안");
-        activateRulesRail("rules-security");
+        const nextRail = activeRail === "rules-subscription-shield" ? "rules-all" : "rules-subscription-shield";
+        activateRulesRail(nextRail);
         syncRulesFacetUrl();
         return;
       }

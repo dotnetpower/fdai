@@ -347,8 +347,12 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
             && TEMPLATE.contains("id=\"govCountMandatory\"")
             && TEMPLATE.contains("id=\"govCountOptionalEnabled\"")
             && TEMPLATE.contains("id=\"govCountDisabled\"")
-            && TEMPLATE.contains("value=\"optional|enabled\""),
-        "governance.html missing unified status filter chips and optional|enabled option"
+            && TEMPLATE.contains("value=\"optional|enabled\"")
+            && TEMPLATE.contains("class=\"gov-filter-popover gov-policy-popover\" id=\"govMandatoryPolicyBanner\"")
+            && TEMPLATE.contains("class=\"gov-filter-popover gov-fw-more-popover\" id=\"govCsaAssessmentsGroup\"")
+            && TEMPLATE.contains("Azure 권장 조치")
+            && !TEMPLATE.contains(">집중 보기<"),
+        "governance.html missing compact 3-tier status strip, policy/maturity popovers, and deduplicated controls"
     );
     assert!(
         TEMPLATE.contains("data-rule-rail=\"rules-subscription-shield\""),

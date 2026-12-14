@@ -621,7 +621,7 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
     });
     let act_state_low = clean_opt_bounded(activation_state).map(|s| s.to_ascii_lowercase());
 
-    let matched_details: Vec<&CachedRuleDetail> = snap
+    let mut matched_details: Vec<&CachedRuleDetail> = snap
         .details
         .iter()
         .filter(|entry| {
@@ -688,6 +688,33 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
             true
         })
         .collect();
+    matched_details.sort_by_key(|entry| {
+        let mandatory = is_mandatory_rule_severity(&entry.severity_lower);
+        let effective_enabled = if mandatory {
+            true
+        } else {
+            overrides_map
+                .get(&entry.rule_id)
+                .and_then(|o| o.get("enabled"))
+                .and_then(Value::as_bool)
+                .unwrap_or(entry.origin == "active")
+        };
+        let tier: u8 = if mandatory {
+            0
+        } else if effective_enabled {
+            1
+        } else {
+            2
+        };
+        let sev_rank: u8 = match entry.severity_lower.as_str() {
+            "critical" => 0,
+            "high" => 1,
+            "medium" => 2,
+            "low" => 3,
+            _ => 4,
+        };
+        (tier, sev_rank)
+    });
     let db_filtered_total = matched_details.len() as u64;
     let cand_list: Vec<Value> =
         if clean_opt(origin_filter).is_none_or(|o| o.eq_ignore_ascii_case("candidate")) {

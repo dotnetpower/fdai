@@ -1429,6 +1429,15 @@
         if (q && !(r.id + " " + r.title + " " + r.resLabel + " " + hResourceType(r.resLabel) + " " + r.category + " " + r.source).toLowerCase().includes(q)) return false;
         return true;
       });
+      if (rulesSourceMode !== "live") {
+        const sevRank = { "긴급": 0, "높음": 1, "보통": 2, "낮음": 3 };
+        filtered.sort((a, b) => {
+          const aTier = a.mandatoryActive ? 0 : (a.enabled ? 1 : 2);
+          const bTier = b.mandatoryActive ? 0 : (b.enabled ? 1 : 2);
+          if (aTier !== bTier) return aTier - bTier;
+          return (sevRank[a.severity] ?? 4) - (sevRank[b.severity] ?? 4);
+        });
+      }
       if (typeof syncRuleQuickChipsAndFilterBadge === "function") {
         syncRuleQuickChipsAndFilterBadge();
       }
@@ -1441,8 +1450,7 @@
           const h = Number(rulesLiveSeverityFacets.high || 0);
           const m = Number(rulesLiveSeverityFacets.medium || 0);
           const l = Number(rulesLiveSeverityFacets.low || 0);
-          const tot = rulesLiveTotal != null ? Number(rulesLiveTotal) : (c + h + m + l);
-          sevSelEl.options[0].textContent = `심각도: 전체 (${tot.toLocaleString("ko-KR")})`;
+          sevSelEl.options[0].textContent = "심각도: 전체";
           sevSelEl.options[1].textContent = `긴급 (${c.toLocaleString("ko-KR")})`;
           sevSelEl.options[2].textContent = `높음 (${h.toLocaleString("ko-KR")})`;
           sevSelEl.options[3].textContent = `보통 (${m.toLocaleString("ko-KR")})`;
@@ -1452,7 +1460,7 @@
           RULES.forEach((r) => {
             if (Object.prototype.hasOwnProperty.call(sevCounts, r.severity)) sevCounts[r.severity] += 1;
           });
-          sevSelEl.options[0].textContent = `심각도: 전체 (${RULES.length})`;
+          sevSelEl.options[0].textContent = "심각도: 전체";
           sevSelEl.options[1].textContent = `긴급 (${sevCounts["긴급"]})`;
           sevSelEl.options[2].textContent = `높음 (${sevCounts["높음"]})`;
           sevSelEl.options[3].textContent = `보통 (${sevCounts["보통"]})`;
@@ -1589,12 +1597,9 @@
       const countEl = document.getElementById("govRulesResultCount");
       if (countEl) {
         if (rulesSourceMode === "live" && rulesLiveTotal == null) {
-          countEl.textContent = rulesLiveStatusText || "미측정 (실측 대기)";
+          countEl.textContent = rulesLiveStatusText || "미측정";
         } else {
-          const srcTag = rulesSourceMode === "live"
-            ? (hasActiveRuleFilters ? "필터 결과" : (activeRail === "rules-all" ? "실측 전체" : "선택 분류"))
-            : "표본 전체";
-          countEl.textContent = `표시 ${filtered.length} / ${srcTag} ${Number(scopeTotalDisplay).toLocaleString("ko-KR")}건`;
+          countEl.textContent = `표시 ${filtered.length} / ${Number(scopeTotalDisplay).toLocaleString("ko-KR")}건`;
         }
       }
 
