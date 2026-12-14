@@ -332,11 +332,13 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
     // Stage 1 [P0 UI]: Verify governance.html exposes top 4-section tabs, reconciled status chips, subscription-shield rail + locked_constitutional_floor filter
     assert!(
         TEMPLATE.contains("id=\"govRulesTopNav\"")
+            && TEMPLATE.contains("id=\"govRulesSubNav\"")
+            && TEMPLATE.contains("id=\"govRulesScrollTopBtn\"")
             && TEMPLATE.contains("data-rules-section=\"rules\"")
             && TEMPLATE.contains("data-rules-section=\"frameworks\"")
             && TEMPLATE.contains("data-rules-section=\"security\"")
             && TEMPLATE.contains("data-rules-section=\"advisor\""),
-        "governance.html missing top 4-section tab bar"
+        "governance.html missing sticky unified 4-section top/sub navigation bar"
     );
     assert!(
         !TEMPLATE.contains("class=\"gov-nav-group\""),

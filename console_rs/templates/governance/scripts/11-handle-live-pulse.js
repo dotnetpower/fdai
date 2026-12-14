@@ -725,7 +725,7 @@
             const fBtn = document.getElementById("fdaiOntologyKgFocusToggle");
             if (fBtn && fBtn.getAttribute("aria-pressed") !== "true") fBtn.click();
           }
-        } else if (pid === "rules") {
+        } else if (pid === "rules" && !opts.fromRulesPage) {
           const inp = document.getElementById("govRuleSearch");
           if (inp) inp.value = params.q || "";
           const setSel = (id, v) => {

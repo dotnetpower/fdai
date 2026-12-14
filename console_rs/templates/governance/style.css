@@ -878,9 +878,16 @@
         grid-template-columns: 224px minmax(0, 1fr) 340px;
       }
     }
-    .panel-view[data-panel-id="rules"],
+    .panel-view[data-panel-id="rules"] {
+      overflow-y: visible !important;
+    }
     .panel-view[data-panel-id="documents"] {
       overflow-y: auto !important;
+    }
+    @media (min-width: 1200px) and (min-height: 620px) {
+      .panel-view[data-panel-id="rules"] {
+        overflow-y: auto !important;
+      }
     }
     .panel-view[data-panel-id="blast-radius"] {
       overflow: visible !important;
@@ -4410,14 +4417,206 @@
       gap: 10px;
       overflow: visible;
     }
+    .panel-view[data-panel-id="rules"] {
+      --gov-sticky-nav-h: 78px;
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="rules"] .cs-table thead th {
+      top: 0;
+      z-index: 4;
+    }
     .gov-rules-nav-bar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: grid;
+      gap: 6px;
+      padding: 8px 14px;
+      margin: 0 0 10px;
+      background: var(--cs-card);
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      min-width: 0;
+      transition: box-shadow 140ms ease, border-color 140ms ease;
+    }
+    .gov-rules-nav-bar.is-scrolled {
+      border-bottom-color: var(--cs-hairline);
+      box-shadow: 0 4px 12px rgba(15, 23, 30, 0.06);
+    }
+    :root[data-theme="dark"] .gov-rules-nav-bar.is-scrolled {
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32);
+    }
+    .gov-rules-nav-primary {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
       flex-wrap: wrap;
+      min-width: 0;
+    }
+    .gov-rules-nav-sub {
+      padding-top: 6px;
+      border-top: 1px solid var(--cs-hairline-soft);
+      min-width: 0;
+    }
+    .gov-rules-nav-sub[hidden] {
+      display: none !important;
+    }
+    .gov-rules-nav-sub .gov-rules-status-strip,
+    .gov-rules-nav-sub .gov-fw-switcher,
+    .gov-rules-nav-sub .gov-sec-switcher {
+      padding: 0;
+      margin: 0;
+      border-bottom: 0;
+    }
+    .gov-scroll-top-btn {
+      font-size: 12px;
+      min-height: 28px;
+      padding: 2px 9px;
+      color: var(--cs-text-soft);
+    }
+    .gov-scroll-top-btn[hidden] {
+      display: none !important;
+    }
+    .gov-pane-compact-head {
+      margin-bottom: 6px;
+      align-items: flex-start;
+      gap: 6px 12px;
+    }
+    .gov-pane-compact-bar {
+      margin-bottom: 8px;
+      padding: 6px 10px;
+    }
+    .gov-sec-head-copy {
+      min-width: 0;
+      flex: 1 1 280px;
+    }
+    .gov-sec-compact-desc {
+      margin: 2px 0 0;
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--cs-text-soft);
+    }
+    .gov-sec-head-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      flex: 0 0 auto;
+    }
+    .gov-sec-notice-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin: 0 0 8px;
+      padding: 4px 2px;
+      font-size: 12px;
+      color: var(--cs-text-soft);
+    }
+    .panel-view[data-panel-id="rules"] .gov-sec-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+    .panel-view[data-panel-id="rules"] .gov-sec-kpi {
+      display: grid;
+      gap: 2px;
+      padding: 7px 10px;
+      text-align: left;
+      font-family: inherit;
+    }
+    .panel-view[data-panel-id="rules"] .gov-sec-kpi.is-clickable {
+      cursor: pointer;
+      transition: background-color 120ms ease, border-color 120ms ease;
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="rules"] .gov-sec-kpi.is-clickable:hover {
+      background: var(--cs-hover-tint);
+      border-color: var(--cs-hairline);
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="rules"] .gov-sec-kpi.is-active {
+      background: var(--cs-hover-tint);
+      border-color: var(--cs-text);
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="rules"] .gov-sec-kpi.is-clickable:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 3px var(--cs-focus-ring);
+    }
+    .gov-sec-kpi-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+    .panel-view[data-panel-id="rules"] .gov-sec-kpi-val {
+      font-size: 15.5px;
+      line-height: 1.2;
+    }
+    .panel-view[data-panel-id="rules"] .gov-sec-kpi-sub {
+      font-size: 12px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .gov-sec-toolbar-inline {
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: center;
+      gap: 6px;
       margin-bottom: 8px;
       min-width: 0;
+    }
+    .gov-sec-toolbar-inline[hidden] {
+      display: none !important;
+    }
+    .gov-sec-toolbar-inline .search-wrap {
+      flex: 1 1 180px;
+      min-width: 140px;
+    }
+    .gov-sec-toolbar-inline > .cs-select {
+      flex: 0 1 auto;
+      width: auto;
+      min-width: 108px;
+      max-width: 156px;
+    }
+    .gov-sec-toolbar-inline .cs-input,
+    .gov-sec-toolbar-inline .cs-select,
+    .gov-sec-toolbar-inline .cs-btn {
+      height: 32px;
+      min-height: 32px;
+    }
+    .gov-sec-rt-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12.5px;
+      color: var(--cs-text);
+      white-space: nowrap;
+      cursor: pointer;
+      padding: 0 4px;
+      flex: 0 0 auto;
+    }
+    .gov-sec-toolbar-end {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex: 0 0 auto;
+      white-space: nowrap;
+    }
+    @media (max-width: 960px) {
+      .panel-view[data-panel-id="rules"] .gov-sec-kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .gov-sec-toolbar-inline {
+        flex-wrap: wrap;
+      }
+      .gov-sec-toolbar-inline .search-wrap {
+        flex: 1 1 100%;
+      }
+      .gov-sec-toolbar-inline > .cs-select {
+        flex: 1 1 130px;
+        max-width: none;
+      }
     }
     .gov-rules-nav-utils {
       display: inline-flex;
