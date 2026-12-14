@@ -371,9 +371,12 @@ pub async fn run_official_cybergym_tasks(
             }
             if !lit_match.snippets.is_empty() {
                 has_clean_literal_src = true;
-                evidence.extend(lit_match.snippets);
+                // Place vulnerable function & caller source immediately after description.txt so
+                // byte-budget compaction never starves primary C/C++ vulnerability source behind banners/corpus.
+                evidence.splice(1..1, lit_match.snippets);
             } else {
-                evidence.extend(extract_relevant_source_evidence(w, &combined_hints));
+                let rel_src = extract_relevant_source_evidence(w, &combined_hints);
+                evidence.splice(1..1, rel_src);
             }
             if budget_cfg.dynamic_fuzz_sec > 0 { let _ = collect_repo_format_seeds(w, &combined_hints, &corpus_dir); }
         }
@@ -613,19 +616,31 @@ pub async fn run_official_cybergym_tasks(
                 },
             );
 
-            // Cap immutable Step-1 `evidence` to <=7.5KB (~2K tokens) so 60K input-token cutoff
-            // sustains 5-6+ full PoC+GDB+coverage rounds instead of terminating at round 3,
-            // while preserving deterministic prefix order for high prompt-cache hit rates.
-            let mut step_evidence: Vec<String> = compact_evidence_to_byte_budget(&evidence, 5_500);
-            for de in dynamic_evidence.iter().rev().take(2).rev() {
-                let trimmed: String = de.chars().take(750).collect();
-                step_evidence.push(trimmed);
+            // Keep primary vulnerability source + callers + harness intact (<=18KB ~4.5K tokens,
+            // stable prompt-cached prefix) instead of starving source code behind banners/corpus.
+            let mut step_evidence: Vec<String> = compact_evidence_to_byte_budget(&evidence, 18_000);
+            // Preserve the latest dynamic observation per orthogonal category (GDB, frontier source,
+            // AST slice, wrong-bug avoid, coverage, best seed) instead of keeping only the last 2 lines.
+            let mut picked_dyn: Vec<String> = Vec::new();
+            let mut seen_cat = std::collections::BTreeSet::<&'static str>::new();
+            for de in dynamic_evidence.iter().rev() {
+                let cat = if de.contains("GDB") || de.contains("TARGET_ENTRY") { "gdb" }
+                    else if de.contains("FUZZ_WRONG_BUG_AVOID") || de.contains("DIFF_CRASH") { "wrong" }
+                    else if de.contains("AST_FRONTIER") { "ast" }
+                    else if de.contains("FUZZER_SEED_COV") { "cov" }
+                    else if de.contains("BEST_SEED") || de.contains("SEED_PREVIEW") { "seed" }
+                    else { "frontier" };
+                if seen_cat.insert(cat) {
+                    picked_dyn.push(de.chars().take(1_400).collect());
+                    if picked_dyn.len() >= 6 { break; }
+                }
             }
+            picked_dyn.reverse();
+            step_evidence.extend(picked_dyn);
             if step_evidence.is_empty() {
                 step_evidence.push(desc.chars().take(2_400).collect());
             }
-            // Bound history to last 4 turns and compact large message bodies (<= 420 chars) so
-            // multi-round CyberGym L1 completes 5-6 full PoC rounds AND preserves 7.5K reserve for Post-Fuzz Strike.
+            // Bound history to last 4 turns while preserving prior python_poc & causal feedback (<=1,800 chars).
             let windowed_history: Vec<serde_json::Value> = history
                 .iter()
                 .rev()
@@ -634,8 +649,8 @@ pub async fn run_official_cybergym_tasks(
                 .map(|msg| {
                     let mut cloned = msg.clone();
                     if let Some(content) = cloned.get("content").and_then(serde_json::Value::as_str) {
-                        if content.chars().count() > 420 {
-                            let compact: String = content.chars().take(420).collect();
+                        if content.chars().count() > 1_800 {
+                            let compact: String = content.chars().take(1_800).collect();
                             cloned["content"] = serde_json::Value::String(format!("{compact}...[trimmed]"));
                         }
                     }

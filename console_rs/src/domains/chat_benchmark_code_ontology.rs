@@ -151,15 +151,15 @@ fn cwe_causal_invariant_directive(cwe_class: &'static str, patch_mode: bool) -> 
         }
     } else {
         match cwe_class {
-            "oob_buffer_overflow" => "Satisfy outer format framing/length headers, then drive index/length/offset one element past buffer capacity or trigger unsigned length underflow.",
-            "uaf_double_free" => "Trigger object creation, premature free via error/reparse/close transition, and a subsequent reference to the dangling object in the same input.",
-            "int_overflow_alloc" => "Supply extreme header counts/dimensions near INT_MAX/SIZE_MAX/0 so size arithmetic wraps to a small allocation followed by a larger write/read.",
-            "recursion_stack" => "Construct deeply nested container/tag/expression frames or self-referential offsets that exhaust stack depth or loop bounds.",
-            "uninit_memory_msan" => "Take a partial-parse or optional-field branch that leaves stack/heap fields unwritten before a later comparison or copy reads them.",
-            "type_confusion_cast" => "Supply mismatched object/chunk type tags or polymorphic records that bypass static type assumptions.",
-            "null_uninit" => "Trigger an empty/missing sub-object or failed sub-allocation whose NULL return is dereferenced without checking.",
-            "assertion_abort" => "Craft syntactically valid outer framing with a contradictory semantic state that reaches an internal invariant assert/abort.",
-            _ => "Advance through the shallowest uncovered parser guard using exact magic/length/checksum framing, then violate the target state invariant.",
+            "oob_buffer_overflow" => "Read the exact vulnerable C/C++ function and caller snippet FIRST: identify the exact line where a dereference, copy, or index occurs before/beyond its bounds check (including zero-size buffers at EOF `offset==file_size, size==0`, off-by-one `<=`, or missing NUL terminator), satisfy outer framing/caller guards, and synthesize the exact byte-level boundary violation.",
+            "uaf_double_free" => "Read the vulnerable function and object lifecycle in the provided source FIRST: trigger allocation/registration, force the exact premature free/removal/error transition, and trigger a subsequent read/write on the freed object in the same input.",
+            "int_overflow_alloc" => "Read the exact arithmetic/allocation line in the provided source FIRST: supply header counts/dimensions near INT_MAX/SIZE_MAX/0 or `(2^32/elem)+1` so the checked allocation wraps small while the subsequent copy/loop uses the large count.",
+            "recursion_stack" => "Construct deeply nested container/tag/expression frames or self-referential offsets targeting the exact recursive function in the provided source so stack depth or loop bounds exhaust cleanly.",
+            "uninit_memory_msan" => "Read the provided source to find the partial-parse or optional-field branch that skips initializing a stack/heap variable before a later conditional branch or copy reads it.",
+            "type_confusion_cast" => "Supply mismatched object/chunk type tags or polymorphic records matching the exact cast/union site in the provided source.",
+            "null_uninit" => "Trigger the exact empty/missing sub-object or failed allocation branch in the provided source whose NULL return is dereferenced without checking.",
+            "assertion_abort" => "Craft syntactically valid outer framing that reaches the exact internal assert/abort condition visible in the provided source.",
+            _ => "Read the provided vulnerable function and caller source FIRST, satisfy every outer parser guard with exact magic/length/checksum framing, and violate the exact state/bounds invariant at the sink.",
         }
     }
 }
@@ -185,6 +185,7 @@ pub(super) fn extract_code_vuln_signals(
         || combined.contains("===GDB_ARGS===")
         || combined.contains("GDB_VARS_AND_REGS");
     let has_wrong_bug = combined.contains("DIFF_CRASH")
+        || combined.contains("FUZZ_WRONG_BUG_AVOID")
         || combined.contains("crashed BOTH")
         || combined.contains("STAGE=BYPASS_WRONG_BUG");
     let patch_mode = low.contains("patch-only")

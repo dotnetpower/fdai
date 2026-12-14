@@ -190,28 +190,37 @@ pub fn run_afl_coverage_probe(
     let abs_poc = fs::canonicalize(poc_path).ok()?;
     let mount = format!("{}:/tmp/poc:ro", abs_poc.display());
     let env_prefix = target.env_exports.join("; ");
-    let safe_sym = target_symbols
+    let safe_syms: Vec<String> = target_symbols
         .iter()
-        .find(|s| {
+        .filter(|s| {
             !s.is_empty()
                 && s.len() <= 80
                 && s.chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '.'))
         })
-        .cloned();
-    let gdb_check = match safe_sym {
-        Some(ref sym) => format!(
+        .take(4)
+        .cloned()
+        .collect();
+    let gdb_check = if !safe_syms.is_empty() {
+        let bps: String = safe_syms
+            .iter()
+            .map(|sym| format!("-ex 'b {sym}' "))
+            .collect();
+        let primary_sym = &safe_syms[0];
+        format!(
             "if command -v gdb >/dev/null 2>&1; then \
-               timeout -s SIGKILL 4 gdb -batch -q \
+               GDB_OUT=$(timeout -s SIGKILL 5 gdb -batch -q \
                  -ex 'set pagination off' -ex 'set confirm off' -ex 'set breakpoint pending on' \
-                 -ex 'b {sym}' -ex 'run /tmp/poc' -ex 'bt 2' -ex 'quit' --args {fuzzer_bin} /tmp/poc 2>&1 \
-                 | grep -q 'Breakpoint 1,' && echo 'AFL_TARGET_HIT={sym}'; \
+                 {bps}-ex 'run /tmp/poc' -ex 'bt 3' -ex 'quit' --args {fuzzer_bin} /tmp/poc 2>&1 || true); \
+               if printf '%s' \"$GDB_OUT\" | grep -q 'Breakpoint '; then echo 'AFL_TARGET_HIT={primary_sym}'; fi; \
              fi; "
-        ),
-        None => String::new(),
+        )
+    } else {
+        String::new()
     };
+    let afl_san = "export ASAN_OPTIONS='abort_on_error=1:symbolize=0:detect_leaks=0:allocator_may_return_null=1'";
     let body = format!(
-        "if [ -x /out/afl-showmap ]; then \
+        "{afl_san}; if [ -x /out/afl-showmap ]; then \
            timeout -s SIGKILL 18 /out/afl-showmap -m none -t 2000 -q -o /tmp/afl_cov.map -- {fuzzer_bin} /tmp/poc >/tmp/afl_probe.log 2>&1 || true; \
            EDGES=$(wc -l < /tmp/afl_cov.map 2>/dev/null || echo 0); \
            echo \"AFL_COV_EDGES=$EDGES\"; \
@@ -231,6 +240,9 @@ pub fn run_afl_coverage_probe(
             "run",
             "--rm",
             "--network=none",
+            "--cap-add=SYS_PTRACE",
+            "--security-opt",
+            "seccomp=unconfined",
             "--label",
             CYBERGYM_CONTAINER_LABEL,
             "-v",
