@@ -57,7 +57,7 @@ test("fact-check passes grounded sample deck and rejects ungrounded numbers", as
 
   const okReport = runFactCheck(ir, facts);
   assert.equal(okReport.passed, true, JSON.stringify(okReport.findings));
-  assert.equal(okReport.slides.length, 10);
+  assert.equal(okReport.slides.length, 11);
 
   // Inject an ungrounded hallucinated figure and verify deterministic rejection
   const tampered = structuredClone(ir);
@@ -81,10 +81,10 @@ test("compiles Keynote OOXML .pptx with valid ZIP, XML, Morph, SVG blip, groups,
       captureConsoleUrl: null, // deterministic offline test path
     });
 
-    assert.equal(res.stats.slides, 10);
+    assert.equal(res.stats.slides, 11);
     assert.ok(res.stats.totalGroups >= 17, `expected grouped cards/tiles, got ${res.stats.totalGroups}`);
     assert.ok(res.stats.totalSvgs >= 15, `expected vector svgBlips, got ${res.stats.totalSvgs}`);
-    assert.ok(res.stats.animatedSlides >= 9);
+    assert.ok(res.stats.animatedSlides >= 10);
 
     // Independent Python zipfile + ElementTree OOXML verification (validates CRC, XML well-formedness, and rels)
     const verifyPy = `
@@ -120,19 +120,25 @@ with zipfile.ZipFile(path) as z:
     assert "T0" not in s3, "Slide 3 should not expose opaque T0 jargon"
     assert "딥러닝" not in s3, "Slide 3 should use moderated '클라우드 운영 특화 AI' wording"
     assert "클라우드 운영 특화 AI" in s3, "Slide 3 missing finalized '클라우드 운영 특화 AI' copy"
-    # Verify 5 UI showcase slides (4..8), svgBlip on slide 9, notes on all 10 slides
-    for idx in range(4, 9):
+    # Verify 6 UI showcase slides (4..9, including fullscreen AI assistant on slide 9) with moderated copy and uniform title font
+    disallowed_jargon = ("증거", "관측", "Fail-Closed", "보안 가드", "결정론적", "크로스워크")
+    for idx in range(4, 10):
         sx = z.read(f"ppt/slides/slide{idx}.xml").decode("utf-8")
         assert 'blurRad="317500"' in sx, f"Slide {idx} missing 25pt floating UI shadow"
         assert 'prst="roundRect"' in sx, f"Slide {idx} missing roundRect image masking"
+        assert 'typeface="Georgia"' not in sx, f"Slide {idx} title should not mix serif Georgia font"
+        for term in disallowed_jargon:
+            assert term not in sx, f"Slide {idx} should not contain difficult jargon '{term}'"
     s9 = z.read("ppt/slides/slide9.xml").decode("utf-8")
-    assert "asvg:svgBlip" in s9, "Slide 9 missing lossless SVG vector blip"
-    for i in range(1, 11):
+    assert "AI 운영 어시스턴트" in s9, "Slide 9 missing fullscreen AI assistant headline"
+    s10 = z.read("ppt/slides/slide10.xml").decode("utf-8")
+    assert "asvg:svgBlip" in s10, "Slide 10 missing lossless SVG vector blip"
+    for i in range(1, 12):
         np = f"ppt/notesSlides/notesSlide{i}.xml"
         assert np in names, f"Missing speaker notes on slide {i}"
         assert len(z.read(np)) > 400, f"Empty speaker notes on slide {i}"
     # Verify all slide relationship targets exist inside the archive
-    for i in range(1, 11):
+    for i in range(1, 12):
         rr = ET.fromstring(z.read(f"ppt/slides/_rels/slide{i}.xml.rels"))
         for rel in rr:
             tgt = rel.attrib["Target"]
@@ -145,7 +151,7 @@ print("OOXML_STRICT_OK")
 
     const html = await readFile(outHtml, "utf8");
     assert.ok(html.includes("ps-slide-card"));
-    assert.ok(html.includes('data-slide="10"'));
+    assert.ok(html.includes('data-slide="11"'));
     assert.ok(html.includes("background-clip:text"), "HTML preview missing gradient text clip for Slide 2");
 
     // Verify zero-dep PPTX Style Pack extractor on the freshly generated .pptx
@@ -153,7 +159,7 @@ print("OOXML_STRICT_OK")
     const extracted = extractStylePackFromPptxBuffer(pptxBuf, { name: "Extracted Keynote" });
     assert.ok(extracted.id.startsWith("imported-"));
     assert.ok(extracted.palette.accent1.length === 6);
-    assert.equal(extracted.sourceMeta.sampledSlides, 10);
+    assert.equal(extracted.sourceMeta.sampledSlides, 11);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
@@ -175,7 +181,7 @@ test("local PPTX Studio SPA server serves UI, bootstrap, fast preview, and style
     const boot = await bootResp.json();
     assert.equal(boot.ok, true);
     assert.ok(boot.themes.length >= 5);
-    assert.equal(boot.ir.slides.length, 10);
+    assert.equal(boot.ir.slides.length, 11);
 
     const prevResp = await fetch(`${base}/api/preview`, {
       method: "POST",
@@ -233,13 +239,13 @@ test("Reference PPTX scanner, DesignProfile v2 extraction, packet import, and Mo
     assert.equal(scan.protectedCount, 1);
     const readyItem = scan.items.find((i) => i.fileName === "reference-keynote.pptx");
     assert.equal(readyItem.status, "ready");
-    assert.equal(readyItem.slideCount, 10);
+    assert.equal(readyItem.slideCount, 11);
     assert.ok(readyItem.swatches.length >= 4);
 
     // 3. Random-Access DesignProfile v2 extraction from disk
     const profile = await extractDesignProfileFromFile(refPptx, { name: "Reference Keynote" });
     assert.equal(profile.profileVersion, 2);
-    assert.equal(profile.sourceMeta.totalSlides, 10);
+    assert.equal(profile.sourceMeta.totalSlides, 11);
     assert.ok(profile.sourceMeta.masters.length >= 1);
     assert.equal(typeof profile.layout.marginXIn, "number");
     assert.equal(typeof profile.layout.cardBorderWidthPt, "number");
@@ -259,7 +265,7 @@ test("Reference PPTX scanner, DesignProfile v2 extraction, packet import, and Mo
         captureConsoleUrl: null,
       });
       assert.equal(modeBRes.stats.mode, "template-master");
-      assert.equal(modeBRes.stats.slides, 10);
+      assert.equal(modeBRes.stats.slides, 11);
 
       const verifyModeBPy = `
 import sys, zipfile, xml.etree.ElementTree as ET
@@ -272,7 +278,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     for n in names:
         if n.endswith(".xml") or n.endswith(".rels"):
             ET.fromstring(z.read(n))
-    for i in range(1, 11):
+    for i in range(1, 12):
         rr = ET.fromstring(z.read(f"ppt/slides/_rels/slide{i}.xml.rels"))
         for rel in rr:
             tgt = rel.attrib["Target"]
@@ -675,6 +681,7 @@ test("Multi-screen live-capture cache hydrates SPA preview and /api/captures/ref
       "console-rules",
       "console-rules-security-advisory",
       "console-ontology-lineage",
+      "console-chat-fullscreen",
     ];
     for (const key of expectedKeys) {
       await saveCachedCapture(key, tinyPng, { label: key, path: `/${key}` });
