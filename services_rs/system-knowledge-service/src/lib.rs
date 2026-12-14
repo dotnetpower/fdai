@@ -20,7 +20,7 @@ pub fn build_service_http_router() -> fdai_contracts::http_compat::Router {
 }
 
 pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
-    let state = knowledge_gateway::SystemKnowledgeState::new();
+    let state = knowledge_gateway::SystemKnowledgeState::from_env();
     fdai_http_runtime::build_migrated_routes_router(build_service_http_router)
         .merge(knowledge_gateway::build_knowledge_routes(state))
 }

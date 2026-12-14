@@ -174,7 +174,14 @@ impl StartupOwnedLocalAzureNarratorAdapters {
 #[allow(clippy::type_complexity)]
 pub fn pantheon_screen_evidence(mut body: std::collections::BTreeMap<String, String>) -> Option<(String, String)> {
     let view: Option<String> = (body.clone()).get("view_context").cloned();
-    let locale: String = String::from("ko\" if str(body.get(\"locale\") or \"\").startswith(\"ko\") else \"en");
+    let locale: String = if body
+        .get("locale")
+        .is_some_and(|v| v.trim().to_ascii_lowercase().starts_with("ko"))
+    {
+        String::from("ko")
+    } else {
+        String::from("en")
+    };
     let mut rows: Vec<(String, String, String, String)> = Vec::<(String, String, String, String)>::new();
     let mut evidence_refs: Vec<String> = Vec::<String>::new();
     if (locale.clone()) == (String::from("ko")) {

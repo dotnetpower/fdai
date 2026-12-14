@@ -117,7 +117,8 @@ async fn main() {
     let deliberation_state =
         fdai_core_control_plane::pantheon_deliberation::PantheonDeliberationState::from_env();
     deliberation_state.spawn_background_loop();
-    // Mechanical relay: bridge Azure Inventory Observer delta notifications into Huginn ingress.
+    // Mechanical relay: bridge Azure Inventory Observer delta notifications into Huginn ingress
+    // with deterministic backpressure escalation (never silently drops delta bursts).
     {
         let mut obs_rx = observer_state.subscribe();
         let relay_tx = pantheon_state.relay_sender();
@@ -127,47 +128,72 @@ async fn main() {
                     Ok(ev) if ev.delta_total > 0 => {
                         if ev.changed_resource_ids.is_empty()
                             || ev.delta_total > ev.changed_resource_ids.len()
-                            || ev.changed_resource_ids.len() > 64
+                            || ev.changed_resource_ids.len() > 256
                         {
-                            let _ = relay_tx.try_send(
-                                fdai_core_control_plane::pantheon_control_loop::RelayChangeNotification {
+                            let notif = fdai_core_control_plane::pantheon_control_loop::RelayChangeNotification {
+                                resource_id: String::from("*"),
+                                resource_type: format!("inventory.{}", ev.lane),
+                                change_kind: String::from("delta_overflow_full_reconcile"),
+                                source: String::from("fdai.delivery.azure_inventory_observer"),
+                            };
+                            if relay_tx.send(notif).await.is_err() {
+                                break;
+                            }
+                        } else {
+                            let mut backpressure_hit = false;
+                            for rid in &ev.changed_resource_ids {
+                                let notif = fdai_core_control_plane::pantheon_control_loop::RelayChangeNotification {
+                                    resource_id: rid.clone(),
+                                    resource_type: format!("inventory.{}", ev.lane),
+                                    change_kind: String::from("delta"),
+                                    source: String::from("fdai.delivery.azure_inventory_observer"),
+                                };
+                                match relay_tx.try_send(notif) {
+                                    Ok(()) => {}
+                                    Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                                        backpressure_hit = true;
+                                        break;
+                                    }
+                                    Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => return,
+                                }
+                            }
+                            if backpressure_hit {
+                                eprintln!(
+                                    "[inventory-relay] Huginn channel saturated during delta_total={}; escalating to blocking full reconcile",
+                                    ev.delta_total
+                                );
+                                let notif = fdai_core_control_plane::pantheon_control_loop::RelayChangeNotification {
                                     resource_id: String::from("*"),
                                     resource_type: format!("inventory.{}", ev.lane),
-                                    change_kind: String::from("delta_overflow_full_reconcile"),
+                                    change_kind: String::from("backpressure_full_reconcile"),
                                     source: String::from("fdai.delivery.azure_inventory_observer"),
-                                },
-                            );
-                        } else {
-                            for rid in &ev.changed_resource_ids {
-                                let _ = relay_tx.try_send(
-                                    fdai_core_control_plane::pantheon_control_loop::RelayChangeNotification {
-                                        resource_id: rid.clone(),
-                                        resource_type: format!("inventory.{}", ev.lane),
-                                        change_kind: String::from("delta"),
-                                        source: String::from("fdai.delivery.azure_inventory_observer"),
-                                    },
-                                );
+                                };
+                                if relay_tx.send(notif).await.is_err() {
+                                    break;
+                                }
                             }
                         }
                     }
                     Ok(_) => {}
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
-                        eprintln!("[inventory-relay] broadcast lagged by {skipped} events; requesting resync");
-                        let _ = relay_tx.try_send(
-                            fdai_core_control_plane::pantheon_control_loop::RelayChangeNotification {
-                                resource_id: String::from("*"),
-                                resource_type: String::from("inventory.resync"),
-                                change_kind: String::from("lag_resync"),
-                                source: String::from("fdai.delivery.azure_inventory_observer"),
-                            },
-                        );
+                        eprintln!("[inventory-relay] broadcast lagged by {skipped} events; requesting blocking resync");
+                        let notif = fdai_core_control_plane::pantheon_control_loop::RelayChangeNotification {
+                            resource_id: String::from("*"),
+                            resource_type: String::from("inventory.resync"),
+                            change_kind: String::from("lag_resync"),
+                            source: String::from("fdai.delivery.azure_inventory_observer"),
+                        };
+                        if relay_tx.send(notif).await.is_err() {
+                            break;
+                        }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
             }
         });
     }
-    // Mechanical relay: bridge Azure Log Observer error-burst resources into Huginn ingress.
+    // Mechanical relay: bridge Azure Log Observer error-burst resources into Huginn ingress
+    // with deterministic backpressure escalation.
     {
         let mut log_rx = log_observer_state.subscribe_anomalies();
         let relay_tx = pantheon_state.relay_sender();
@@ -175,18 +201,48 @@ async fn main() {
             loop {
                 match log_rx.recv().await {
                     Ok(rids) => {
-                        for rid in rids.into_iter().take(16) {
-                            let _ = relay_tx.try_send(
-                                fdai_core_control_plane::pantheon_control_loop::RelayChangeNotification {
-                                    resource_id: rid,
-                                    resource_type: String::from("observability.log-error-burst"),
-                                    change_kind: String::from("anomaly"),
-                                    source: String::from("fdai.delivery.azure_log_observer"),
-                                },
-                            );
+                        let mut backpressure_hit = false;
+                        for rid in rids.into_iter().take(64) {
+                            let notif = fdai_core_control_plane::pantheon_control_loop::RelayChangeNotification {
+                                resource_id: rid,
+                                resource_type: String::from("observability.log-error-burst"),
+                                change_kind: String::from("anomaly"),
+                                source: String::from("fdai.delivery.azure_log_observer"),
+                            };
+                            match relay_tx.try_send(notif) {
+                                Ok(()) => {}
+                                Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                                    backpressure_hit = true;
+                                    break;
+                                }
+                                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => return,
+                            }
+                        }
+                        if backpressure_hit {
+                            eprintln!("[log-relay] Huginn channel saturated; escalating to blocking full reconcile");
+                            let notif = fdai_core_control_plane::pantheon_control_loop::RelayChangeNotification {
+                                resource_id: String::from("*"),
+                                resource_type: String::from("observability.log-error-burst"),
+                                change_kind: String::from("backpressure_full_reconcile"),
+                                source: String::from("fdai.delivery.azure_log_observer"),
+                            };
+                            if relay_tx.send(notif).await.is_err() {
+                                break;
+                            }
                         }
                     }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                        eprintln!("[log-relay] broadcast lagged by {skipped} events; escalating to blocking resync");
+                        let notif = fdai_core_control_plane::pantheon_control_loop::RelayChangeNotification {
+                            resource_id: String::from("*"),
+                            resource_type: String::from("observability.log-error-burst"),
+                            change_kind: String::from("lag_resync"),
+                            source: String::from("fdai.delivery.azure_log_observer"),
+                        };
+                        if relay_tx.send(notif).await.is_err() {
+                            break;
+                        }
+                    }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
             }

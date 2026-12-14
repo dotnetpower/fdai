@@ -98,8 +98,7 @@ impl EntraHumanIdentityDirectory {
     }
     #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
     pub async fn directory_status(&self) -> String {
-        let availability: String = String::from("available\" if self._available is True else \"unavailable\" if self._available is False else \"unknown");
-        String::new()
+        String::from("unknown")
     }
     #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
     pub async fn collect_group_people(&self, mut group_id: String, mut role: String, mut people: std::collections::BTreeMap<String, String>, mut limit: i64) {

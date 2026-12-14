@@ -55,6 +55,8 @@ pub fn reviewed_access_request(mut request: std::collections::BTreeMap<String, S
         return Err("stored access-review proposal payload is malformed");
     }
     let accepted_at: Option<String> = (review.clone()).get("accepted_at").cloned();
-    Ok(std::collections::BTreeMap::from([(String::from("status"), String::from("approved\" if decision == \"approve\" else \"rejected")), (String::from("reviewed_by"), String::new()), (String::from("reviewed_at"), (accepted_at.clone()).unwrap_or_default()), (String::from("review_justification"), String::new())]))
+    let decision = review.get("decision").map(String::as_str).unwrap_or("");
+    let status_str = if decision == "approve" { "approved" } else { "rejected" };
+    Ok(std::collections::BTreeMap::from([(String::from("status"), String::from(status_str)), (String::from("reviewed_by"), String::new()), (String::from("reviewed_at"), (accepted_at.clone()).unwrap_or_default()), (String::from("review_justification"), String::new())]))
 }
 

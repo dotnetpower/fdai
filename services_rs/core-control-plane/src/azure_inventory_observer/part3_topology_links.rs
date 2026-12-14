@@ -679,6 +679,13 @@ pub(super) async fn discover_enabled_subscriptions(
     Ok(subs)
 }
 
+pub(super) fn resolve_arg_max_pages() -> usize {
+    std::env::var("FDAI_ARG_MAX_PAGES")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .map_or(128, |n| n.clamp(ARG_MAX_PAGES, 1_000))
+}
+
 /// Paginated ARG query honoring Azure Resource Graph's 1,000-subscription batch limit.
 pub(super) async fn query_arg_paginated(
     arm_base: &str,
@@ -687,6 +694,7 @@ pub(super) async fn query_arg_paginated(
     kql: &str,
 ) -> Result<ArgQueryPageResult, String> {
     const ARG_MAX_SUBS_PER_BATCH: usize = 1_000;
+    let max_pages = resolve_arg_max_pages();
     let url = format!("{arm_base}/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01");
     let mut all_rows = Vec::new();
     let mut all_complete = true;
@@ -695,7 +703,7 @@ pub(super) async fn query_arg_paginated(
         let mut skip_token: Option<String> = None;
         let mut chunk_complete = false;
 
-        for _ in 0..ARG_MAX_PAGES {
+        for _ in 0..max_pages {
             let mut options = json!({
                 "resultFormat": "objectArray",
                 "$top": ARG_PAGE_SIZE,
@@ -727,6 +735,26 @@ pub(super) async fn query_arg_paginated(
             skip_token = next_skip;
         }
         all_complete &= chunk_complete;
+    }
+
+    if !all_complete {
+        let alert = crate::realtime_admin_alert_bridge::AdminAlertSignal {
+            dedup_key: format!("arg-inventory:incomplete:subs-{}", subscriptions.len()),
+            source: String::from("azure_inventory_observer"),
+            severity: String::from("high"),
+            scope: String::from("multi-subscription"),
+            title: format!(
+                "ARG pagination reached max_pages={max_pages} across {} subscriptions",
+                subscriptions.len()
+            ),
+            body: format!(
+                "Collected {} rows before hitting FDAI_ARG_MAX_PAGES={max_pages}; increase cap or narrow scope to avoid incomplete inventory coverage.",
+                all_rows.len()
+            ),
+            recommended_action: String::from("raise_fdai_arg_max_pages_and_verify_completeness"),
+            requires_hil_approval: false,
+        };
+        let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&[alert]);
     }
 
     Ok(ArgQueryPageResult {

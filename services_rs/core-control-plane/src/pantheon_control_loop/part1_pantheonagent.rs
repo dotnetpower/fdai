@@ -65,7 +65,7 @@ pub struct RelayChangeNotification {
     pub source: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PantheonEnvelope {
     pub event_id: String,
     pub correlation_id: String,
@@ -81,9 +81,11 @@ pub struct PantheonEventBus {
     pub(super) change_tx: broadcast::Sender<PantheonEnvelope>,
     pub(super) verdict_tx: broadcast::Sender<PantheonEnvelope>,
     pub(super) audit_tx: broadcast::Sender<PantheonEnvelope>,
+    pub(super) database_url: Option<String>,
     pub(super) kafka_bootstrap: Option<String>,
     pub(super) objects_topic: String,
     pub(super) stages_topic: String,
+    pub(super) seen_events: Arc<Mutex<outbox_bridge::DedupEventRing>>,
 }
 
 impl PantheonEventBus {
@@ -92,8 +94,14 @@ impl PantheonEventBus {
         let (change_tx, _) = broadcast::channel(512);
         let (verdict_tx, _) = broadcast::channel(512);
         let (audit_tx, _) = broadcast::channel(256);
+        let database_url = std::env::var("FDAI_DATABASE_URL")
+            .ok()
+            .or_else(|| std::env::var("FDAI_STATE_STORE_DSN").ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         let kafka_bootstrap = std::env::var("FDAI_KAFKA_BOOTSTRAP_SERVERS")
             .ok()
+            .or_else(|| std::env::var("FDAI_KAFKA_BROKERS").ok())
             .or_else(|| std::env::var("KAFKA_BOOTSTRAP_SERVERS").ok())
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
@@ -109,9 +117,34 @@ impl PantheonEventBus {
             change_tx,
             verdict_tx,
             audit_tx,
+            database_url,
             kafka_bootstrap,
             objects_topic,
             stages_topic,
+            seen_events: Arc::new(Mutex::new(outbox_bridge::DedupEventRing::default())),
+        }
+    }
+
+    pub fn inject_external_envelope(&self, envelope: PantheonEnvelope) {
+        let is_new = self
+            .seen_events
+            .lock()
+            .map(|mut g| g.mark_if_new(&envelope.event_id))
+            .unwrap_or(true);
+        if !is_new {
+            return;
+        }
+        match envelope.topic.as_str() {
+            TOPIC_OBJECT_CHANGE | TOPIC_OBJECT_EVENT => {
+                let _ = self.change_tx.send(envelope);
+            }
+            TOPIC_OBJECT_VERDICT => {
+                let _ = self.verdict_tx.send(envelope);
+            }
+            TOPIC_OBJECT_AUDIT => {
+                let _ = self.audit_tx.send(envelope);
+            }
+            _ => {}
         }
     }
 
@@ -122,6 +155,9 @@ impl PantheonEventBus {
         envelope: PantheonEnvelope,
     ) -> Result<(), String> {
         assert_can_publish(agent, topic)?;
+        if let Ok(mut g) = self.seen_events.lock() {
+            let _ = g.mark_if_new(&envelope.event_id);
+        }
         match topic {
             TOPIC_OBJECT_CHANGE | TOPIC_OBJECT_EVENT => {
                 let _ = self.change_tx.send(envelope.clone());
@@ -134,27 +170,17 @@ impl PantheonEventBus {
             }
             _ => {}
         }
-        if let Some(ref broker) = self.kafka_bootstrap {
-            let broker_addr = broker.clone();
+        if self.database_url.is_some() || self.kafka_bootstrap.is_some() {
+            let db = self.database_url.clone();
+            let broker = self.kafka_bootstrap.clone();
             let kafka_topic = if topic == TOPIC_OBJECT_AUDIT {
                 self.stages_topic.clone()
             } else {
                 self.objects_topic.clone()
             };
-            let key = envelope.correlation_id.clone();
-            let payload_bytes = serde_json::to_vec(&envelope).unwrap_or_default();
             tokio::spawn(async move {
-                let cfg = KafkaBrokerConfig {
-                    broker_addr,
-                    client_id: String::from("fdai-core-pantheon"),
-                    dlq_topic: String::from("fdai.dlq"),
-                    use_tls: false,
-                };
-                if let Ok(mut client) = KafkaWireClient::connect(&cfg).await {
-                    let _ = client
-                        .produce_v0(&kafka_topic, 0, key.as_bytes(), &payload_bytes)
-                        .await;
-                }
+                outbox_bridge::persist_and_publish_envelope(db, broker, kafka_topic, envelope)
+                    .await;
             });
         }
         Ok(())
@@ -286,6 +312,7 @@ pub struct PantheonControlLoopState {
         RwLock<BTreeMap<String, fdai_domain_core::higher_order_monitor::HotDomainCalibrationState>>,
     >,
     pub(super) hot_seq: Arc<AtomicU64>,
+    pub(super) roster: pantheon_roster_workers::PantheonRosterRuntime,
 }
 
 pub(super) struct InFlightGuard<'a>(&'a AtomicBool);
@@ -327,12 +354,18 @@ impl PantheonControlLoopState {
             cycle_in_flight: Arc::new(AtomicBool::new(false)),
             hot_calibration: Arc::new(RwLock::new(BTreeMap::new())),
             hot_seq: Arc::new(AtomicU64::new(1)),
+            roster: pantheon_roster_workers::PantheonRosterRuntime::new(),
         }
     }
 
     #[must_use]
     pub fn relay_sender(&self) -> mpsc::Sender<RelayChangeNotification> {
         self.relay_tx.clone()
+    }
+
+    #[must_use]
+    pub fn roster_runtime(&self) -> pantheon_roster_workers::PantheonRosterRuntime {
+        self.roster.clone()
     }
 
     /// Spawns the independent Pantheon agent tasks (Huginn, Forseti, Saga) communicating
@@ -344,6 +377,8 @@ impl PantheonControlLoopState {
         self.spawn_saga_agent();
         self.spawn_forseti_agent();
         self.spawn_huginn_agent();
+        outbox_bridge::spawn_outbox_relay_and_consumer(self.bus.clone());
+        self.roster.spawn_event_subscribers(&self.bus);
     }
 
     pub(super) fn spawn_saga_agent(&self) {

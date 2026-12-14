@@ -12,7 +12,8 @@ use fdai_http_runtime::axum::{
     routing::{get, post},
     Json, Router,
 };
-use fdai_http_runtime::serde_json::{json, Value};
+use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
+use fdai_http_runtime::serde_json::{self, json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -38,13 +39,109 @@ struct KnowledgeStore {
 #[derive(Clone, Default)]
 pub struct SystemKnowledgeState {
     store: Arc<Mutex<KnowledgeStore>>,
+    pg_cfg: Option<PgConnectionConfig>,
 }
 
 impl SystemKnowledgeState {
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            store: Arc::new(Mutex::new(KnowledgeStore::default())),
+            pg_cfg: None,
+        }
     }
+
+    #[must_use]
+    pub fn from_env() -> Self {
+        let pg_cfg = std::env::var("FDAI_DATABASE_URL")
+            .or_else(|_| std::env::var("FDAI_STATE_STORE_DSN"))
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .and_then(|dsn| PgConnectionConfig::from_dsn(&dsn).ok());
+        Self {
+            store: Arc::new(Mutex::new(KnowledgeStore::default())),
+            pg_cfg,
+        }
+    }
+}
+
+#[must_use]
+pub fn build_upsert_knowledge_chunk_sql(
+    doc_id: &str,
+    title: &str,
+    scope: &str,
+    content: &str,
+    indexed_at_s: u64,
+) -> String {
+    let chunk_id = format!("sks:{doc_id}:chunk-0");
+    let source_ref = format!("system-knowledge-service:{scope}:{doc_id}");
+    let metadata = json!({
+        "title": title,
+        "scope": scope,
+        "indexed_at_s": indexed_at_s,
+        "source": "system-knowledge-service",
+    });
+    format!(
+        "INSERT INTO knowledge_chunk (chunk_id, doc_id, text, source_ref, metadata, created_at) \
+         VALUES ({}, {}, {}, {}, {}::jsonb, NOW()) \
+         ON CONFLICT (chunk_id) DO UPDATE \
+         SET doc_id = EXCLUDED.doc_id, text = EXCLUDED.text, source_ref = EXCLUDED.source_ref, \
+             metadata = EXCLUDED.metadata, created_at = NOW();",
+        pg_quote_literal(&chunk_id),
+        pg_quote_literal(doc_id),
+        pg_quote_literal(content),
+        pg_quote_literal(&source_ref),
+        pg_quote_literal(&metadata.to_string()),
+    )
+}
+
+async fn load_knowledge_entries_from_pg(pg: &PgConnectionConfig, limit: usize) -> Vec<KnowledgeEntry> {
+    let lim = limit.clamp(1, 512);
+    let sql = format!(
+        "SELECT doc_id, text, COALESCE(metadata::text, '{{}}') \
+         FROM knowledge_chunk \
+         WHERE chunk_id LIKE 'sks:%' \
+         ORDER BY created_at DESC LIMIT {lim};"
+    );
+    let Ok(qr) = PgWireClient::query_once(pg, &sql).await else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(qr.rows.len());
+    for row in &qr.rows {
+        let doc_id = row.first().and_then(|c| c.as_deref()).unwrap_or("").trim();
+        let text = row.get(1).and_then(|c| c.as_deref()).unwrap_or("");
+        let meta_raw = row.get(2).and_then(|c| c.as_deref()).unwrap_or("{}");
+        if doc_id.is_empty() || text.trim().is_empty() {
+            continue;
+        }
+        let meta = serde_json::from_str::<Value>(meta_raw).unwrap_or_else(|_| json!({}));
+        let title = meta
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or(doc_id)
+            .to_string();
+        let scope = meta
+            .get("scope")
+            .and_then(Value::as_str)
+            .unwrap_or("global")
+            .to_string();
+        let indexed_at_s = meta
+            .get("indexed_at_s")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let mut tokens = tokenize(&title);
+        tokens.extend(tokenize(text));
+        out.push(KnowledgeEntry {
+            doc_id: String::from(doc_id),
+            title,
+            scope,
+            content: String::from(text),
+            tokens,
+            indexed_at_s,
+        });
+    }
+    out
 }
 
 fn unix_now_s() -> u64 {
@@ -117,23 +214,31 @@ async fn post_index(
     let token_count = tokens.len();
     let now = unix_now_s();
 
-    let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    if !guard.entries.contains_key(doc_id) && guard.entries.len() >= MAX_KNOWLEDGE_DOCS {
-        if let Some(oldest) = guard.entries.keys().next().cloned() {
-            guard.entries.remove(&oldest);
+    {
+        let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        if !guard.entries.contains_key(doc_id) && guard.entries.len() >= MAX_KNOWLEDGE_DOCS {
+            if let Some(oldest) = guard.entries.keys().next().cloned() {
+                guard.entries.remove(&oldest);
+            }
         }
+        guard.entries.insert(
+            String::from(doc_id),
+            KnowledgeEntry {
+                doc_id: String::from(doc_id),
+                title: String::from(title),
+                scope: String::from(scope),
+                content: String::from(content),
+                tokens,
+                indexed_at_s: now,
+            },
+        );
     }
-    guard.entries.insert(
-        String::from(doc_id),
-        KnowledgeEntry {
-            doc_id: String::from(doc_id),
-            title: String::from(title),
-            scope: String::from(scope),
-            content: String::from(content),
-            tokens,
-            indexed_at_s: now,
-        },
-    );
+    let persisted_pg = if let Some(ref pg) = state.pg_cfg {
+        let sql = build_upsert_knowledge_chunk_sql(doc_id, title, scope, content, now);
+        PgWireClient::query_once(pg, &sql).await.is_ok()
+    } else {
+        false
+    };
     (
         StatusCode::OK,
         Json(json!({
@@ -142,6 +247,7 @@ async fn post_index(
             "scope": scope,
             "token_count": token_count,
             "indexed_at_s": now,
+            "persisted_pg": persisted_pg,
         })),
     )
 }
@@ -179,9 +285,17 @@ async fn post_search(
         );
     }
 
-    let guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    let mut scored: Vec<(usize, &KnowledgeEntry)> = guard
-        .entries
+    let mut candidates: BTreeMap<String, KnowledgeEntry> = {
+        let guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        guard.entries.clone()
+    };
+    if let Some(ref pg) = state.pg_cfg {
+        for entry in load_knowledge_entries_from_pg(pg, 256).await {
+            candidates.entry(entry.doc_id.clone()).or_insert(entry);
+        }
+    }
+
+    let mut scored: Vec<(usize, &KnowledgeEntry)> = candidates
         .values()
         .filter(|e| scope_filter.is_none_or(|sc| e.scope == sc))
         .filter_map(|e| {
@@ -215,6 +329,7 @@ async fn post_search(
             "query": query,
             "total_hits": total_hits,
             "results": results,
+            "pg_backed": state.pg_cfg.is_some(),
         })),
     )
 }
@@ -266,5 +381,15 @@ mod tests {
         assert_eq!(st_s, StatusCode::OK);
         assert_eq!(body["total_hits"], 1);
         assert_eq!(body["results"][0]["doc_id"], "runbook-pg-pool");
+
+        let sql = build_upsert_knowledge_chunk_sql(
+            "runbook-pg-pool",
+            "PostgreSQL Pool",
+            "database",
+            "Bound connections",
+            1700000000,
+        );
+        assert!(sql.contains("INSERT INTO knowledge_chunk"));
+        assert!(sql.contains("sks:runbook-pg-pool:chunk-0"));
     }
 }

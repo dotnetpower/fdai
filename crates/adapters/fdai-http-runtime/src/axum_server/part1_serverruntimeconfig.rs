@@ -307,9 +307,17 @@ fn ct_header_matches_env(headers: &HeaderMap, env_key: &str, header_name: &str, 
     bool::from(provided.as_bytes().ct_eq(expected.as_bytes()))
 }
 
+fn is_executor_authority_boundary(service_id: &str, path: &str) -> bool {
+    service_id == "isolated-executor" || path.starts_with("/internal/executor/")
+}
+
 fn verify_internal_service_token(headers: &HeaderMap) -> bool {
     ct_header_matches_env(headers, "FDAI_INTERNAL_SERVICE_TOKEN", "x-fdai-internal-token", 16)
         || ct_header_matches_env(headers, "FDAI_OPERATOR_CONTROL_TOKEN", "x-fdai-operator-token", 16)
+}
+
+fn verify_executor_dispatch_token(headers: &HeaderMap) -> bool {
+    ct_header_matches_env(headers, "FDAI_EXECUTOR_DISPATCH_TOKEN", "x-fdai-executor-token", 16)
 }
 
 async fn enforce_service_route_auth(
@@ -322,7 +330,11 @@ async fn enforce_service_route_auth(
     if method == Method::OPTIONS || matches!(path, "/healthz" | "/readyz" | "/metrics") {
         return next.run(req).await;
     }
-    if verify_internal_service_token(req.headers()) {
+    if is_executor_authority_boundary(&state.cfg.service_id, path) {
+        if verify_executor_dispatch_token(req.headers()) {
+            return next.run(req).await;
+        }
+    } else if verify_internal_service_token(req.headers()) {
         return next.run(req).await;
     }
     let auth_header = header_str(req.headers(), header::AUTHORIZATION);

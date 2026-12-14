@@ -78,12 +78,27 @@ struct ExecutorStore {
 #[derive(Clone, Default)]
 pub struct IsolatedExecutorState {
     store: Arc<Mutex<ExecutorStore>>,
+    pg_cfg: Option<fdai_http_runtime::pg_adapter::PgConnectionConfig>,
+    dispatch_effect_observations: bool,
 }
 
 impl IsolatedExecutorState {
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            store: Arc::new(Mutex::new(ExecutorStore::default())),
+            pg_cfg: None,
+            dispatch_effect_observations: false,
+        }
+    }
+
+    #[must_use]
+    pub fn from_env() -> Self {
+        Self {
+            store: Arc::new(Mutex::new(ExecutorStore::default())),
+            pg_cfg: crate::executor_persistence::pg_config_from_env(),
+            dispatch_effect_observations: true,
+        }
     }
 }
 
@@ -221,50 +236,76 @@ async fn post_dry_run(
         );
     }
 
+    let fence =
+        crate::executor_persistence::evaluate_provider_commit_fence(action_type, logical_target);
+    if !fence.eligible {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": "provider_commit_fence_ineligible",
+                "passed": false,
+                "action_type": action_type,
+                "reason": fence.reason,
+            })),
+        );
+    }
+
     let now = unix_now_s();
     let digest = fnv1a64_hex(&format!(
         "{logical_target}|{action_type}|{affected}|{blast_limit}|{stop_condition}|{rollback_plan}"
     ));
-    let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    guard.seq = guard.seq.saturating_add(1);
-    let dry_run_id = format!("dr-{now}-{}", guard.seq);
-    if guard.dry_runs.len() >= MAX_RECORDS {
-        if let Some(oldest) = guard.dry_runs.keys().next().cloned() {
-            guard.dry_runs.remove(&oldest);
+    let dry_run_id = {
+        let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        guard.seq = guard.seq.saturating_add(1);
+        let id = format!("dr-{now}-{}", guard.seq);
+        if guard.dry_runs.len() >= MAX_RECORDS {
+            if let Some(oldest) = guard.dry_runs.keys().next().cloned() {
+                guard.dry_runs.remove(&oldest);
+            }
         }
-    }
-    let rec = DryRunRecord {
-        logical_target: String::from(logical_target),
-        action_type: String::from(action_type),
-        affected_resources: affected,
-        blast_radius_limit: blast_limit,
-        digest: digest.clone(),
-        passed: true,
-        created_at_s: now,
+        let rec = DryRunRecord {
+            logical_target: String::from(logical_target),
+            action_type: String::from(action_type),
+            affected_resources: affected,
+            blast_radius_limit: blast_limit,
+            digest: digest.clone(),
+            passed: true,
+            created_at_s: now,
+        };
+        guard.dry_runs.insert(id.clone(), rec);
+        id
     };
-    guard.dry_runs.insert(dry_run_id.clone(), rec);
-    (
-        StatusCode::OK,
-        Json(json!({
-            "dry_run_id": dry_run_id,
-            "dry_run_digest": digest,
-            "logical_target": logical_target,
-            "action_type": action_type,
-            "affected_resources": affected,
-            "blast_radius_limit": blast_limit,
-            "passed": true,
-            "created_at_s": now,
-        })),
+    let mut final_payload = json!({
+        "dry_run_id": dry_run_id,
+        "dry_run_digest": digest,
+        "logical_target": logical_target,
+        "action_type": action_type,
+        "affected_resources": affected,
+        "blast_radius_limit": blast_limit,
+        "provider_adapter": fence.adapter_id,
+        "execution_mode": fence.execution_mode,
+        "passed": true,
+        "created_at_s": now,
+    });
+    let persisted_pg = crate::executor_persistence::persist_dry_run_pg(
+        state.pg_cfg.as_ref(),
+        &dry_run_id,
+        &final_payload,
     )
+    .await;
+    if let Some(obj) = final_payload.as_object_mut() {
+        obj.insert(String::from("persisted_pg"), Value::Bool(persisted_pg));
+    }
+    (StatusCode::OK, Json(final_payload))
 }
 
-async fn post_execute(
-    State(state): State<IsolatedExecutorState>,
-    Json(body): Json<Value>,
-) -> (StatusCode, Json<Value>) {
+fn evaluate_and_record_execute_sync(
+    state: &IsolatedExecutorState,
+    body: &Value,
+) -> Result<(String, String, String, String, String, String, Value, Value, &'static str, &'static str), (StatusCode, Json<Value>)> {
     let deny = |guard: &mut ExecutorStore, status: StatusCode, code: &str, msg: &str| {
         guard.denied_audit_count = guard.denied_audit_count.saturating_add(1);
-        (status, Json(json!({"error": code, "message": msg, "effect_verified": false})))
+        Err((status, Json(json!({"error": code, "message": msg, "effect_verified": false}))))
     };
 
     let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
@@ -344,7 +385,7 @@ async fn post_execute(
             );
         }
         if let Some(existing) = guard.executions.get(&existing_exec_id) {
-            return (StatusCode::OK, Json(execution_to_json(existing, true)));
+            return Err((StatusCode::OK, Json(execution_to_json(existing, true))));
         }
     }
 
@@ -372,6 +413,17 @@ async fn post_execute(
             StatusCode::FORBIDDEN,
             "dry_run_mismatch",
             "execution payload does not match verified dry-run record",
+        );
+    }
+
+    let fence =
+        crate::executor_persistence::evaluate_provider_commit_fence(action_type, logical_target);
+    if !fence.eligible {
+        return deny(
+            &mut guard,
+            StatusCode::FORBIDDEN,
+            "provider_commit_fence_ineligible",
+            &fence.reason,
         );
     }
 
@@ -439,10 +491,84 @@ async fn post_execute(
         }
     }
     let payload = execution_to_json(&rec, false);
+    let intent_json = json!({
+        "phase": "phase1_intent_recorded",
+        "execution_id": execution_id,
+        "idempotency_key": idempotency_key,
+        "approval_id": approval_id,
+        "approver_id": approver_id,
+        "executor_id": executor_id,
+        "logical_target": logical_target,
+        "action_type": action_type,
+        "dry_run_id": dry_run_id,
+        "provider_adapter": fence.adapter_id,
+        "execution_mode": fence.execution_mode,
+        "recorded_at_s": now,
+    });
     guard.executions.insert(execution_id.clone(), rec);
     guard
         .idempotency_index
-        .insert(String::from(idempotency_key), (req_digest, execution_id));
+        .insert(String::from(idempotency_key), (req_digest.clone(), execution_id.clone()));
+    Ok((
+        execution_id,
+        String::from(idempotency_key),
+        String::from(executor_id),
+        String::from(logical_target),
+        String::from(action_type),
+        req_digest,
+        intent_json,
+        payload,
+        fence.adapter_id,
+        fence.execution_mode,
+    ))
+}
+
+async fn post_execute(
+    State(state): State<IsolatedExecutorState>,
+    Json(body): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    let (
+        execution_id,
+        idempotency_key,
+        executor_id,
+        logical_target,
+        action_type,
+        req_digest,
+        intent_json,
+        mut payload,
+        adapter_id,
+        execution_mode,
+    ) = match evaluate_and_record_execute_sync(&state, &body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+
+    let persisted_pg = crate::executor_persistence::persist_execution_2phase_pg(
+        state.pg_cfg.as_ref(),
+        &execution_id,
+        &idempotency_key,
+        &intent_json,
+        &payload,
+    )
+    .await;
+    let effect_dispatch = if state.dispatch_effect_observations {
+        crate::executor_persistence::dispatch_effect_observation_request(
+            &execution_id,
+            &executor_id,
+            &logical_target,
+            &action_type,
+            &req_digest,
+        )
+        .await
+    } else {
+        json!({"dispatched": false, "reason": "test_mode_disabled"})
+    };
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert(String::from("persisted_pg"), Value::Bool(persisted_pg));
+        obj.insert(String::from("provider_adapter"), Value::String(String::from(adapter_id)));
+        obj.insert(String::from("execution_mode"), Value::String(String::from(execution_mode)));
+        obj.insert(String::from("effect_observation_dispatch"), effect_dispatch);
+    }
     (StatusCode::OK, Json(payload))
 }
 
@@ -459,46 +585,174 @@ async fn post_rollback(
     let requester_id = non_empty_str(&body, "requester_id").unwrap_or("operator");
     let reason = non_empty_str(&body, "reason").unwrap_or("rollback_requested");
     let now = unix_now_s();
-    let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(target) = guard.executions.get(execution_id).map(|r| r.logical_target.clone()) else {
+    let payload = {
+        let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(target) = guard.executions.get(execution_id).map(|r| r.logical_target.clone()) else {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({"error": "execution_not_found", "execution_id": execution_id})),
+            );
+        };
+        guard.active_locks.remove(&target);
+        let Some(rec) = guard.executions.get_mut(execution_id) else {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({"error": "execution_not_found", "execution_id": execution_id})),
+            );
+        };
+        rec.status = String::from("rolled_back");
+        rec.rolled_back_at_s = Some(now);
+        rec.audit_phases.push(AuditPhaseRecord {
+            phase: "phase2_rolled_back",
+            execution_id: rec.execution_id.clone(),
+            logical_target: rec.logical_target.clone(),
+            action_type: rec.action_type.clone(),
+            actor: String::from(requester_id),
+            outcome: format!("rolled_back:{reason}"),
+            recorded_at_s: now,
+        });
+        execution_to_json(rec, false)
+    };
+    let _ = crate::executor_persistence::persist_closure_revision_pg(
+        state.pg_cfg.as_ref(),
+        execution_id,
+        2,
+        &payload,
+    )
+    .await;
+    (StatusCode::OK, Json(payload))
+}
+
+async fn post_verify_effect(
+    State(state): State<IsolatedExecutorState>,
+    Json(body): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    let Some(execution_id) = non_empty_str(&body, "execution_id") else {
         return (
-            StatusCode::NOT_FOUND,
-            Json(json!({"error": "execution_not_found", "execution_id": execution_id})),
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "missing_execution_id", "message": "execution_id is required"})),
         );
     };
-    guard.active_locks.remove(&target);
-    let Some(rec) = guard.executions.get_mut(execution_id) else {
+    let Some(observer_id) = non_empty_str(&body, "observer_instance_id") else {
         return (
-            StatusCode::NOT_FOUND,
-            Json(json!({"error": "execution_not_found", "execution_id": execution_id})),
+            StatusCode::FORBIDDEN,
+            Json(json!({"error": "missing_observer_instance_id", "message": "independent observer_instance_id is required"})),
         );
     };
-    rec.status = String::from("rolled_back");
-    rec.rolled_back_at_s = Some(now);
-    rec.audit_phases.push(AuditPhaseRecord {
-        phase: "phase2_rolled_back",
-        execution_id: rec.execution_id.clone(),
-        logical_target: rec.logical_target.clone(),
-        action_type: rec.action_type.clone(),
-        actor: String::from(requester_id),
-        outcome: format!("rolled_back:{reason}"),
-        recorded_at_s: now,
-    });
-    (StatusCode::OK, Json(execution_to_json(rec, false)))
+    let outcome = non_empty_str(&body, "outcome").unwrap_or("missing");
+    let now = unix_now_s();
+
+    let (rev, payload) = {
+        let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(exec_actor) = guard.executions.get(execution_id).map(|r| r.executor_id.clone()) else {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({"error": "execution_not_found", "execution_id": execution_id})),
+            );
+        };
+        if observer_id.eq_ignore_ascii_case(&exec_actor) {
+            guard.denied_audit_count = guard.denied_audit_count.saturating_add(1);
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "error": "self_verification_forbidden",
+                    "message": "observer_instance_id MUST be distinct from executor_id (Constitution Principle 8)",
+                    "effect_verified": false,
+                })),
+            );
+        }
+        let target = guard
+            .executions
+            .get(execution_id)
+            .map(|r| r.logical_target.clone())
+            .unwrap_or_default();
+        let Some(rec) = guard.executions.get_mut(execution_id) else {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({"error": "execution_not_found", "execution_id": execution_id})),
+            );
+        };
+        let rev = match outcome {
+            "verified" => {
+                rec.effect_verified = true;
+                rec.status = String::from("effect_verified");
+                rec.audit_phases.push(AuditPhaseRecord {
+                    phase: "phase2_effect_verified",
+                    execution_id: rec.execution_id.clone(),
+                    logical_target: rec.logical_target.clone(),
+                    action_type: rec.action_type.clone(),
+                    actor: String::from(observer_id),
+                    outcome: String::from("independent_effect_verified"),
+                    recorded_at_s: now,
+                });
+                2_i32
+            }
+            "failed" => {
+                rec.effect_verified = false;
+                rec.status = String::from("auto_rolled_back");
+                rec.rolled_back_at_s = Some(now);
+                rec.audit_phases.push(AuditPhaseRecord {
+                    phase: "phase2_auto_rollback_on_effect_failure",
+                    execution_id: rec.execution_id.clone(),
+                    logical_target: rec.logical_target.clone(),
+                    action_type: rec.action_type.clone(),
+                    actor: String::from(observer_id),
+                    outcome: String::from("effect_failed_auto_rolled_back"),
+                    recorded_at_s: now,
+                });
+                3_i32
+            }
+            other => {
+                rec.effect_verified = false;
+                rec.status = format!("unknown_hold:{other}");
+                rec.audit_phases.push(AuditPhaseRecord {
+                    phase: "phase2_effect_hold",
+                    execution_id: rec.execution_id.clone(),
+                    logical_target: rec.logical_target.clone(),
+                    action_type: rec.action_type.clone(),
+                    actor: String::from(observer_id),
+                    outcome: format!("effect_unverified:{other}"),
+                    recorded_at_s: now,
+                });
+                2_i32
+            }
+        };
+        let payload = execution_to_json(rec, false);
+        if outcome == "verified" || outcome == "failed" {
+            guard.active_locks.remove(&target);
+        }
+        (rev, payload)
+    };
+    let _ = crate::executor_persistence::persist_closure_revision_pg(
+        state.pg_cfg.as_ref(),
+        execution_id,
+        rev,
+        &payload,
+    )
+    .await;
+    (StatusCode::OK, Json(payload))
 }
 
 async fn get_execution(
     State(state): State<IsolatedExecutorState>,
     Path(execution_id): Path<String>,
 ) -> (StatusCode, Json<Value>) {
-    let guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    match guard.executions.get(&execution_id) {
-        Some(rec) => (StatusCode::OK, Json(execution_to_json(rec, false))),
-        None => (
-            StatusCode::NOT_FOUND,
-            Json(json!({"error": "execution_not_found", "execution_id": execution_id})),
-        ),
+    {
+        let guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(rec) = guard.executions.get(&execution_id) {
+            return (StatusCode::OK, Json(execution_to_json(rec, false)));
+        }
     }
+    if let Some(persisted) =
+        crate::executor_persistence::load_persisted_execution_pg(state.pg_cfg.as_ref(), &execution_id)
+            .await
+    {
+        return (StatusCode::OK, Json(persisted));
+    }
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({"error": "execution_not_found", "execution_id": execution_id})),
+    )
 }
 
 pub fn build_isolated_executor_routes(state: IsolatedExecutorState) -> Router {
@@ -506,6 +760,7 @@ pub fn build_isolated_executor_routes(state: IsolatedExecutorState) -> Router {
         .route("/internal/executor/capabilities", get(get_capabilities))
         .route("/internal/executor/dry-run", post(post_dry_run))
         .route("/internal/executor/execute", post(post_execute))
+        .route("/internal/executor/verify-effect", post(post_verify_effect))
         .route("/internal/executor/rollback", post(post_rollback))
         .route("/internal/executor/executions/{execution_id}", get(get_execution))
         .with_state(state)

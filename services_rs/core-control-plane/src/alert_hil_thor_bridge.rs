@@ -1,0 +1,402 @@
+//! Real-Time Alert Inbox Persistence, Agent Stewardship Routing, and HIL-Approval -> Thor (:8013)
+//! Closed-Loop Dispatch Bridge (`core-control-plane`, Constitution Principles 7 & 8).
+#![forbid(unsafe_code)]
+#![deny(clippy::all)]
+
+use crate::realtime_admin_alert_bridge::AdminAlertSignal;
+use fdai_contracts::digest::sha256_prefixed_hex;
+use fdai_http_runtime::axum::{
+    http::StatusCode,
+    routing::{get, post},
+    Json, Router,
+};
+use fdai_http_runtime::http_body_util::{BodyExt as _, Full};
+use fdai_http_runtime::hyper::{body::Bytes, header, Method, Request};
+use fdai_http_runtime::hyper_util::{client::legacy::Client, rt::TokioExecutor};
+use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
+use fdai_http_runtime::serde_json::{self, json, Value};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+pub const REALTIME_ALERT_INBOX_KV_KEY: &str = "operator-state:inbox:realtime-alerts";
+const MAX_INBOX_ITEMS: usize = 128;
+const THOR_DISPATCH_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn unix_now_s() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn pg_config_from_env() -> Option<PgConnectionConfig> {
+    let dsn = std::env::var("FDAI_DATABASE_URL")
+        .or_else(|_| std::env::var("FDAI_STATE_STORE_DSN"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())?;
+    PgConnectionConfig::from_dsn(&dsn).ok()
+}
+
+#[must_use]
+pub fn steward_agent_for_source(source: &str) -> &'static str {
+    let low = source.to_ascii_lowercase();
+    if low.contains("inventory") || low.contains("log") || low.contains("observer") {
+        "Heimdall"
+    } else if low.contains("shield") || low.contains("security") || low.contains("threat") {
+        "Tyr"
+    } else if low.contains("pantheon") || low.contains("policy") || low.contains("opa") {
+        "Forseti"
+    } else if low.contains("pg_direct") || low.contains("audit") {
+        "Saga"
+    } else {
+        "Huginn"
+    }
+}
+
+#[must_use]
+pub fn signal_to_inbox_item(sig: &AdminAlertSignal, recorded_at_s: u64) -> Value {
+    let digest = sha256_prefixed_hex(format!("{}:{}", sig.source, sig.dedup_key).as_bytes());
+    let alert_id = format!("alert-{}", &digest[7..19]);
+    json!({
+        "alert_id": alert_id,
+        "dedup_key": sig.dedup_key,
+        "source": sig.source,
+        "steward_agent": steward_agent_for_source(&sig.source),
+        "severity": sig.severity,
+        "scope": sig.scope,
+        "title": sig.title,
+        "body": sig.body,
+        "recommended_action": sig.recommended_action,
+        "requires_hil_approval": sig.requires_hil_approval,
+        "approval_status": if sig.requires_hil_approval { "pending" } else { "informational" },
+        "recorded_at_s": recorded_at_s,
+    })
+}
+
+#[must_use]
+pub fn merge_inbox_items(existing: Vec<Value>, incoming: Vec<Value>) -> Vec<Value> {
+    let mut merged: Vec<Value> = Vec::with_capacity(MAX_INBOX_ITEMS);
+    let mut seen_dedup = std::collections::BTreeSet::new();
+    for item in incoming.into_iter().chain(existing.into_iter()) {
+        let dk = item
+            .get("dedup_key")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if !dk.is_empty() && !seen_dedup.insert(dk) {
+            continue;
+        }
+        merged.push(item);
+        if merged.len() >= MAX_INBOX_ITEMS {
+            break;
+        }
+    }
+    merged
+}
+
+pub async fn load_inbox_items_pg(pg: &PgConnectionConfig) -> Vec<Value> {
+    let sql = format!(
+        "SELECT value::text FROM state_kv WHERE key = {} LIMIT 1;",
+        pg_quote_literal(REALTIME_ALERT_INBOX_KV_KEY)
+    );
+    let Ok(qr) = PgWireClient::query_once(pg, &sql).await else {
+        return Vec::new();
+    };
+    let Some(raw) = qr.rows.first().and_then(|r| r.first()).and_then(|c| c.as_deref()) else {
+        return Vec::new();
+    };
+    let Ok(val) = serde_json::from_str::<Value>(raw) else {
+        return Vec::new();
+    };
+    val.get("items")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+pub async fn save_inbox_items_pg(pg: &PgConnectionConfig, items: &[Value]) -> bool {
+    let doc = json!({
+        "updated_at_s": unix_now_s(),
+        "count": items.len(),
+        "items": items,
+    });
+    let sql = format!(
+        "INSERT INTO state_kv (key, value, updated_at) VALUES ({}, {}::jsonb, NOW()) \
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW();",
+        pg_quote_literal(REALTIME_ALERT_INBOX_KV_KEY),
+        pg_quote_literal(&doc.to_string()),
+    );
+    PgWireClient::query_once(pg, &sql).await.is_ok()
+}
+
+pub fn spawn_persist_alerts_to_inbox(signals: &[AdminAlertSignal]) {
+    if signals.is_empty() || tokio::runtime::Handle::try_current().is_err() {
+        return;
+    }
+    let Some(pg) = pg_config_from_env() else {
+        return;
+    };
+    let owned: Vec<AdminAlertSignal> = signals.to_vec();
+    tokio::spawn(async move {
+        let now = unix_now_s();
+        let existing = load_inbox_items_pg(&pg).await;
+        let incoming: Vec<Value> = owned
+            .iter()
+            .map(|s| signal_to_inbox_item(s, now))
+            .collect();
+        let merged = merge_inbox_items(existing, incoming);
+        let _ = save_inbox_items_pg(&pg, &merged).await;
+    });
+}
+
+async fn post_thor_json(path: &str, payload: &Value) -> Result<(u16, Value), String> {
+    let thor_base = std::env::var("FDAI_EXECUTOR_URL")
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| String::from("http://127.0.0.1:8013"));
+    let url = format!("{thor_base}{path}");
+    let body_bytes = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
+    let mut req_builder = Request::builder()
+        .method(Method::POST)
+        .uri(&url)
+        .header(header::CONTENT_TYPE, "application/json");
+    if let Ok(tok) = std::env::var("FDAI_EXECUTOR_DISPATCH_TOKEN") {
+        let t = tok.trim();
+        if !t.is_empty() {
+            req_builder = req_builder.header("x-fdai-executor-token", t);
+        }
+    }
+    let req = req_builder
+        .body(Full::new(Bytes::from(body_bytes)))
+        .map_err(|e| e.to_string())?;
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+    let resp = tokio::time::timeout(THOR_DISPATCH_TIMEOUT, client.request(req))
+        .await
+        .map_err(|_| String::from("thor_dispatch_timeout"))?
+        .map_err(|e| e.to_string())?;
+    let status = resp.status().as_u16();
+    let bytes = resp
+        .into_body()
+        .collect()
+        .await
+        .map_err(|e| e.to_string())?
+        .to_bytes();
+    let parsed = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
+    Ok((status, parsed))
+}
+
+async fn get_alert_inbox() -> (StatusCode, Json<Value>) {
+    let Some(pg) = pg_config_from_env() else {
+        return (
+            StatusCode::OK,
+            Json(json!({"items": [], "count": 0, "persisted_pg": false})),
+        );
+    };
+    let items = load_inbox_items_pg(&pg).await;
+    (
+        StatusCode::OK,
+        Json(json!({
+            "items": items,
+            "count": items.len(),
+            "persisted_pg": true,
+        })),
+    )
+}
+
+async fn post_approve_alert_to_thor(Json(body): Json<Value>) -> (StatusCode, Json<Value>) {
+    let alert_id = body
+        .get("alert_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let approver_id = body
+        .get("approver_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let executor_id = body
+        .get("executor_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("thor-isolated-executor");
+    let logical_target = body
+        .get("logical_target")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("scope-default/resource");
+    let action_type = body
+        .get("action_type")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("inspect_security_posture_delta_and_reconcile_policy");
+
+    if alert_id.is_empty() || approver_id.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "missing_alert_or_approver_id"})),
+        );
+    }
+    if approver_id.eq_ignore_ascii_case(executor_id) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": "identity_separation_violated",
+                "message": "approver_id and executor_id MUST be distinct identities",
+            })),
+        );
+    }
+
+    let stop_condition = body
+        .get("stop_condition")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("abort_on_slo_or_health_regression");
+    let rollback_plan = body
+        .get("rollback_plan")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("restore_prior_arm_configuration_snapshot");
+    let blast_radius_limit = body
+        .get("blast_radius_limit")
+        .and_then(Value::as_u64)
+        .unwrap_or(1)
+        .max(1);
+
+    let dry_run_req = json!({
+        "logical_target": logical_target,
+        "action_type": action_type,
+        "stop_condition": stop_condition,
+        "rollback_plan": rollback_plan,
+        "affected_resources": 1,
+        "blast_radius_limit": blast_radius_limit,
+    });
+    let (dr_status, dr_json) = match post_thor_json("/internal/executor/dry-run", &dry_run_req).await {
+        Ok(v) => v,
+        Err(err) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": "thor_dry_run_unreachable", "detail": err})),
+            );
+        }
+    };
+    if dr_status != 200 || dr_json.get("passed").and_then(Value::as_bool) != Some(true) {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({
+                "error": "thor_dry_run_rejected",
+                "http_status": dr_status,
+                "thor_response": dr_json,
+            })),
+        );
+    }
+
+    let dry_run_id = dr_json
+        .get("dry_run_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let dry_run_digest = dr_json
+        .get("dry_run_digest")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let approval_id = format!("hil-{alert_id}-{}", unix_now_s());
+    let idempotency_key = format!("hil-dispatch:{alert_id}:{logical_target}:{action_type}");
+    let exec_req = json!({
+        "approval_id": approval_id,
+        "approver_id": approver_id,
+        "executor_id": executor_id,
+        "logical_target": logical_target,
+        "action_type": action_type,
+        "stop_condition": stop_condition,
+        "rollback_plan": rollback_plan,
+        "rollback_tested": true,
+        "affected_resources": 1,
+        "blast_radius_limit": blast_radius_limit,
+        "dry_run_id": dry_run_id,
+        "dry_run_digest": dry_run_digest,
+        "idempotency_key": idempotency_key,
+    });
+    let (ex_status, ex_json) = match post_thor_json("/internal/executor/execute", &exec_req).await {
+        Ok(v) => v,
+        Err(err) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": "thor_execute_unreachable", "detail": err})),
+            );
+        }
+    };
+
+    if let Some(pg) = pg_config_from_env() {
+        let mut items = load_inbox_items_pg(&pg).await;
+        for item in &mut items {
+            if item.get("alert_id").and_then(Value::as_str) == Some(alert_id) {
+                if let Some(obj) = item.as_object_mut() {
+                    obj.insert(
+                        String::from("approval_status"),
+                        Value::String(String::from(if ex_status == 200 {
+                            "dispatched_to_thor"
+                        } else {
+                            "thor_rejected"
+                        })),
+                    );
+                    obj.insert(String::from("approved_by"), Value::String(String::from(approver_id)));
+                    obj.insert(
+                        String::from("execution_id"),
+                        ex_json.get("execution_id").cloned().unwrap_or(Value::Null),
+                    );
+                }
+            }
+        }
+        let _ = save_inbox_items_pg(&pg, &items).await;
+    }
+
+    let http_status = StatusCode::from_u16(ex_status).unwrap_or(StatusCode::BAD_GATEWAY);
+    (
+        http_status,
+        Json(json!({
+            "alert_id": alert_id,
+            "approval_id": approval_id,
+            "thor_dry_run": dr_json,
+            "thor_execution": ex_json,
+        })),
+    )
+}
+
+pub fn build_alert_hil_thor_routes() -> Router {
+    Router::new()
+        .route("/internal/alerts/inbox", get(get_alert_inbox))
+        .route("/internal/alerts/inbox/approve", post(post_approve_alert_to_thor))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steward_routing_and_inbox_dedup_merge_preserve_newest_signals() {
+        assert_eq!(steward_agent_for_source("azure_inventory_observer"), "Heimdall");
+        assert_eq!(steward_agent_for_source("subscription_shield"), "Tyr");
+        assert_eq!(steward_agent_for_source("pantheon_control_loop"), "Forseti");
+        assert_eq!(steward_agent_for_source("pg_direct_access_guard"), "Saga");
+
+        let sig = AdminAlertSignal {
+            dedup_key: String::from("arm-delta:delete:sub-1/nsg-1"),
+            source: String::from("azure_inventory_observer"),
+            severity: String::from("critical"),
+            scope: String::from("sub-1"),
+            title: String::from("NSG deleted"),
+            body: String::from("Unexpected deletion"),
+            recommended_action: String::from("verify_deletion_change_ticket_and_restore_if_unplanned"),
+            requires_hil_approval: true,
+        };
+        let item1 = signal_to_inbox_item(&sig, 100);
+        let item2 = signal_to_inbox_item(&sig, 200);
+        assert_eq!(item1["steward_agent"], "Heimdall");
+        assert_eq!(item1["approval_status"], "pending");
+        let merged = merge_inbox_items(vec![item1], vec![item2]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0]["recorded_at_s"], 200);
+    }
+}

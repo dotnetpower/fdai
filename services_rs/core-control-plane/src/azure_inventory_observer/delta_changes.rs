@@ -15,14 +15,30 @@ pub(super) struct ParsedArmDeltaChange {
     pub change_time_iso: String,
 }
 
+pub(super) const DEFAULT_ARG_DELTA_MAX_ROWS: usize = 4_096;
+pub(super) const MAX_ARG_DELTA_MAX_ROWS: usize = 16_384;
+
 #[must_use]
-pub(super) fn parse_arg_delta_change_rows(
+pub(super) fn resolve_arg_delta_max_rows() -> usize {
+    std::env::var("FDAI_ARG_DELTA_MAX_ROWS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .map_or(DEFAULT_ARG_DELTA_MAX_ROWS, |n| {
+            n.clamp(64, MAX_ARG_DELTA_MAX_ROWS)
+        })
+}
+
+#[must_use]
+pub(super) fn parse_arg_delta_change_rows_bounded(
     rows: &[Value],
     fallback_now_iso: &str,
-) -> Vec<ParsedArmDeltaChange> {
+    max_rows: usize,
+) -> (Vec<ParsedArmDeltaChange>, usize) {
+    let cap = max_rows.clamp(1, MAX_ARG_DELTA_MAX_ROWS);
+    let overflow_count = rows.len().saturating_sub(cap);
     let mut out = Vec::new();
     let mut seen: BTreeSet<(String, String, String)> = BTreeSet::new();
-    for row in rows.iter().take(64) {
+    for row in rows.iter().take(cap) {
         let target_raw = row
             .get("targetResourceId")
             .and_then(Value::as_str)
@@ -69,7 +85,16 @@ pub(super) fn parse_arg_delta_change_rows(
             });
         }
     }
-    out
+    (out, overflow_count)
+}
+
+#[cfg(test)]
+#[must_use]
+pub(super) fn parse_arg_delta_change_rows(
+    rows: &[Value],
+    fallback_now_iso: &str,
+) -> Vec<ParsedArmDeltaChange> {
+    parse_arg_delta_change_rows_bounded(rows, fallback_now_iso, resolve_arg_delta_max_rows()).0
 }
 
 fn is_security_critical_arm_resource(neutral_resource_id: &str) -> bool {
@@ -150,17 +175,33 @@ pub(super) async fn persist_arg_delta_changes(
     cycle_seq: u64,
     now_iso: &str,
 ) -> Vec<String> {
-    let parsed = parse_arg_delta_change_rows(rows, now_iso);
-    if parsed.is_empty() {
+    let max_rows = resolve_arg_delta_max_rows();
+    let (parsed, overflow_count) = parse_arg_delta_change_rows_bounded(rows, now_iso, max_rows);
+    if parsed.is_empty() && overflow_count == 0 {
         return Vec::new();
     }
-    let delta_alerts = build_admin_alerts_from_arg_deltas(&parsed);
+    let mut delta_alerts = build_admin_alerts_from_arg_deltas(&parsed);
+    if overflow_count > 0 {
+        delta_alerts.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
+            dedup_key: format!("arm-delta:overflow:cycle-{cycle_seq}"),
+            source: String::from("azure_inventory_observer"),
+            severity: String::from("critical"),
+            scope: String::from("multi-subscription"),
+            title: format!("ARM delta burst exceeded batch cap ({overflow_count} rows deferred)"),
+            body: format!(
+                "Observed {} ARM delta rows exceeding cap {max_rows}; triggering full reconcile to prevent silent drop.",
+                rows.len()
+            ),
+            recommended_action: String::from("trigger_full_inventory_reconcile_and_inspect_burst"),
+            requires_hil_approval: false,
+        });
+    }
     if !delta_alerts.is_empty() {
         let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&delta_alerts);
     }
     let mut changed_ids = Vec::with_capacity(parsed.len());
     if let Ok(mut client) = PgWireClient::connect(pg_cfg).await {
-        for (idx, ch) in parsed.iter().take(32).enumerate() {
+        for (idx, ch) in parsed.iter().enumerate() {
             let chg_id = format!(
                 "change:arg:{cycle_seq}:{idx}:{}",
                 &sha256_hex(ch.neutral_resource_id.as_bytes())[..12]
@@ -312,5 +353,32 @@ mod tests {
         assert_eq!(alerts[0].severity, "critical");
         assert_eq!(alerts[1].severity, "high");
         assert!(alerts.iter().all(|a| a.requires_hil_approval));
+    }
+
+    #[test]
+    fn delta_changes_parser_does_not_truncate_at_64_for_multi_subscription_bursts() {
+        let rows: Vec<Value> = (0..120)
+            .map(|i| {
+                json!({
+                    "targetResourceId": format!(
+                        "/subscriptions/00000000-0000-0000-0000-00000000{:04}/resourceGroups/rg-prod/providers/Microsoft.Network/networkSecurityGroups/nsg-{i}",
+                        (i % 60) + 1
+                    ),
+                    "changeType": if i % 5 == 0 { "Delete" } else { "Update" },
+                    "changeTime": "2026-12-14T05:00:00Z"
+                })
+            })
+            .collect();
+        let (parsed, overflow) =
+            parse_arg_delta_change_rows_bounded(&rows, "2026-12-14T05:01:00Z", DEFAULT_ARG_DELTA_MAX_ROWS);
+        assert_eq!(overflow, 0);
+        assert_eq!(parsed.len(), 120);
+        let alerts = build_admin_alerts_from_arg_deltas(&parsed);
+        assert_eq!(alerts.len(), 120);
+
+        let (capped, capped_overflow) =
+            parse_arg_delta_change_rows_bounded(&rows, "2026-12-14T05:01:00Z", 100);
+        assert_eq!(capped.len(), 100);
+        assert_eq!(capped_overflow, 20);
     }
 }

@@ -396,3 +396,51 @@ async fn service_routes_enforce_auth_and_healthz_reports_metrics() {
 
     srv.abort();
 }
+
+#[tokio::test]
+async fn executor_boundary_rejects_generic_internal_token_and_requires_dedicated_dispatch_token() {
+    use axum::routing::post;
+    use hyper_util::client::legacy::Client;
+    use hyper_util::rt::TokioExecutor;
+
+    std::env::set_var("FDAI_INTERNAL_SERVICE_TOKEN", "shared-internal-token-0123456789");
+    std::env::set_var("FDAI_EXECUTOR_DISPATCH_TOKEN", "thor-dedicated-token-9876543210");
+
+    let cfg = ServerRuntimeConfig::from_env_and_args("isolated-executor", 0, false, &[]);
+    let compat = CompatRouter::new();
+    let auth = OperatorAuthenticator::from_env_map(&BTreeMap::new(), None).expect("auth");
+    let routes = Router::new().route("/internal/executor/execute", post(|| async { "dispatched" }));
+    let app = build_axum_router_with_routes(cfg, compat, auth, routes);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let srv = tokio::spawn(async move {
+        let _ = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await;
+    });
+    let client: Client<hyper_util::client::legacy::connect::HttpConnector, Body> =
+        Client::builder(TokioExecutor::new()).build_http();
+
+    let generic_req = hyper::Request::builder()
+        .method(Method::POST)
+        .uri(format!("http://{addr}/internal/executor/execute"))
+        .header("x-fdai-internal-token", "shared-internal-token-0123456789")
+        .body(Body::empty())
+        .expect("req");
+    let generic_resp = client.request(generic_req).await.expect("resp");
+    assert_eq!(generic_resp.status(), StatusCode::UNAUTHORIZED);
+
+    let dedicated_req = hyper::Request::builder()
+        .method(Method::POST)
+        .uri(format!("http://{addr}/internal/executor/execute"))
+        .header("x-fdai-executor-token", "thor-dedicated-token-9876543210")
+        .body(Body::empty())
+        .expect("req");
+    let dedicated_resp = client.request(dedicated_req).await.expect("resp");
+    assert_eq!(dedicated_resp.status(), StatusCode::OK);
+
+    srv.abort();
+}

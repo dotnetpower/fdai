@@ -940,17 +940,26 @@ pub(super) async fn persist_observed_rows(
 
     let _ = client.terminate().await;
 
-    // P2: Distill first-class dynamic `Change` objects + `change_targets_resource` links (bounded <= 32)
+    // P2: Distill first-class dynamic `Change` objects + `change_targets_resource` links across 50+ subscriptions
+    const MAX_INVENTORY_DELTA_IDS: usize = 1_024;
+    const MAX_PERSISTED_CHANGE_NODES: usize = 256;
     let mut changed_resource_ids: Vec<String> = Vec::new();
-    for rec in to_insert.iter().chain(to_update.iter()).take(64) {
+    for rec in to_insert.iter().chain(to_update.iter()).take(MAX_INVENTORY_DELTA_IDS) {
         changed_resource_ids.push(rec.neutral_id.clone());
     }
-    for (del_id, _, _) in to_delete.iter().take(64_usize.saturating_sub(changed_resource_ids.len())) {
+    for (del_id, _, _) in to_delete
+        .iter()
+        .take(MAX_INVENTORY_DELTA_IDS.saturating_sub(changed_resource_ids.len()))
+    {
         changed_resource_ids.push(del_id.clone());
     }
     if !changed_resource_ids.is_empty() {
         if let Ok(mut chg_client) = PgWireClient::connect(&pg_cfg).await {
-            for (idx, rid) in changed_resource_ids.iter().take(32).enumerate() {
+            for (idx, rid) in changed_resource_ids
+                .iter()
+                .take(MAX_PERSISTED_CHANGE_NODES)
+                .enumerate()
+            {
                 let chg_id = format!("change:inv:{next_seq}:{idx}:{}", &sha256_hex(rid.as_bytes())[..12]);
                 let chg_props = json!({
                     "name": format!("Inventory delta cycle {next_seq}"),

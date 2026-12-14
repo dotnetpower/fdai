@@ -152,7 +152,12 @@ impl StencilFeatureFlagConfig {
         if !(self.active) {
             return StencilRouteDecision { allowed: true, ..Default::default() };
         }
-        let normalized: String = String::from("/\" + collapsed.strip(\"/\") if collapsed.strip(\"/\") else \"/");
+        let trimmed = path.trim_matches('/');
+        let _normalized: String = if trimmed.is_empty() {
+            String::from("/")
+        } else {
+            format!("/{trimmed}")
+        };
         StencilRouteDecision { allowed: true, ..Default::default() }
     }
     #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]

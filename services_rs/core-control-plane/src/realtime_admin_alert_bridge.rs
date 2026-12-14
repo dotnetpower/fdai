@@ -518,6 +518,7 @@ impl AdminAlertBridge {
         if eligible.is_empty() {
             return out;
         }
+        crate::alert_hil_thor_bridge::spawn_persist_alerts_to_inbox(&eligible);
         if targets.is_empty() {
             // Do NOT poison cooldowns when unconfigured so operators receive alerts
             // immediately once a delivery channel is configured.

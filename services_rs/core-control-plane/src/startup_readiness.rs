@@ -42,27 +42,71 @@ async fn upsert_kv(cfg: &PgConnectionConfig, key: &str, value: &Value) -> Result
     Ok(())
 }
 
+pub fn resolve_kafka_bootstrap_from_values(
+    fdai_bootstrap: Option<&str>,
+    fdai_brokers: Option<&str>,
+    kafka_bootstrap: Option<&str>,
+) -> Option<String> {
+    [fdai_bootstrap, fdai_brokers, kafka_bootstrap]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .map(String::from)
+}
+
+fn resolve_kafka_bootstrap_env() -> Option<String> {
+    let a = std::env::var("FDAI_KAFKA_BOOTSTRAP_SERVERS").ok();
+    let b = std::env::var("FDAI_KAFKA_BROKERS").ok();
+    let c = std::env::var("KAFKA_BOOTSTRAP_SERVERS").ok();
+    resolve_kafka_bootstrap_from_values(a.as_deref(), b.as_deref(), c.as_deref())
+}
+
 async fn probe_event_bus(pg: Option<&PgConnectionConfig>) -> Value {
     let started = Instant::now();
-    let brokers = std::env::var("FDAI_KAFKA_BROKERS")
-        .or_else(|_| std::env::var("KAFKA_BOOTSTRAP_SERVERS"))
-        .ok()
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty());
+    let brokers = resolve_kafka_bootstrap_env();
 
     if let Some(broker_list) = brokers {
         let first = broker_list.split(',').next().unwrap_or("").trim().to_string();
-        let res = tokio::time::timeout(
-            Duration::from_millis(800),
-            tokio::net::TcpStream::connect(&first),
+        let probe_topic = std::env::var("FDAI_READINESS_KAFKA_TOPIC")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| String::from("fdai.startup.probes"));
+        let broker_cfg = fdai_adapter_kafka::KafkaBrokerConfig {
+            broker_addr: first.clone(),
+            client_id: String::from("fdai-core-readiness-probe"),
+            dlq_topic: String::from("fdai.dlq"),
+            use_tls: false,
+        };
+        let wire_res: Result<(i16, i64), String> = tokio::time::timeout(
+            Duration::from_millis(1500),
+            async {
+                let mut client = fdai_adapter_kafka::KafkaWireClient::connect(&broker_cfg).await?;
+                let api_code = client.api_versions().await?;
+                let probe_payload = format!("{{\"probe\":\"startup_readiness\",\"ts\":{}}}", unix_now_s());
+                let _ = client
+                    .produce_v0(&probe_topic, 0, b"readiness", probe_payload.as_bytes())
+                    .await?;
+                let latest_offset = client.list_offsets_v0(&probe_topic, 0, -1).await?;
+                Ok((api_code, latest_offset))
+            },
         )
-        .await;
+        .await
+        .map_err(|_| String::from("kafka wire round-trip timeout"))
+        .and_then(|r| r);
         let latency_ms = started.elapsed().as_secs_f64() * 1000.0;
-        let passed = matches!(res, Ok(Ok(_)));
+        let (passed, mode_detail, latest_offset) = match wire_res {
+            Ok((_api, off)) => (true, "wire_produce_offset_verified", Some(off)),
+            Err(_) => (false, "wire_round_trip_failed", None),
+        };
         return json!({
             "probe_id": "kafka.round-trip",
             "status": if passed { "passed" } else { "failed" },
             "backend": "kafka",
+            "protocol": mode_detail,
+            "topic": probe_topic,
+            "latest_offset": latest_offset,
             "endpoint": first,
             "latency_ms": (latency_ms * 10.0).round() / 10.0,
         });
@@ -244,5 +288,26 @@ mod tests {
             json!({"probe_id": "audit.chain", "status": "failed"}),
         ];
         assert_eq!(evaluate_readiness_decision(&degraded), "degraded");
+    }
+
+    #[test]
+    fn resolve_kafka_bootstrap_prefers_canonical_fdai_bootstrap_env() {
+        assert_eq!(
+            resolve_kafka_bootstrap_from_values(
+                Some("127.0.0.1:19092"),
+                Some("127.0.0.1:9092"),
+                Some("127.0.0.1:29092"),
+            ),
+            Some(String::from("127.0.0.1:19092"))
+        );
+        assert_eq!(
+            resolve_kafka_bootstrap_from_values(None, Some("127.0.0.1:9092"), Some("127.0.0.1:29092")),
+            Some(String::from("127.0.0.1:9092"))
+        );
+        assert_eq!(
+            resolve_kafka_bootstrap_from_values(Some("   "), None, Some("127.0.0.1:29092")),
+            Some(String::from("127.0.0.1:29092"))
+        );
+        assert_eq!(resolve_kafka_bootstrap_from_values(None, None, None), None);
     }
 }

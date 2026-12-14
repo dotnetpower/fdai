@@ -1,5 +1,6 @@
 pub mod aks_outbound_connector;
 pub mod aks_persistence;
+pub mod alert_hil_thor_bridge;
 pub mod ai_mcp_and_rule_evolution;
 pub mod autonomous_proof_governance;
 pub mod azure_hot_causal_agent_orchestrator;
@@ -141,9 +142,11 @@ pub fn build_service_axum_routes_with_deliberation(
         .merge(realtime_event_ingress::build_realtime_ingress_routes(
             realtime_event_ingress::RealtimeIngressState::from_env(Some(pantheon_state.relay_sender())),
         ))
-        .merge(pantheon_control_loop::build_pantheon_control_loop_routes(
-            pantheon_state,
-        ))
+        .merge({
+            let shared_roster = pantheon_state.roster_runtime();
+            pantheon_control_loop::build_pantheon_control_loop_routes(pantheon_state)
+                .merge(pantheon_control_loop::pantheon_roster_workers::build_pantheon_roster_routes(shared_roster))
+        })
         .merge(pantheon_deliberation::build_deliberation_routes(
             deliberation_state,
         ))
@@ -152,6 +155,7 @@ pub fn build_service_axum_routes_with_deliberation(
         ))
         .merge(ontology_catalog_sync::build_ontology_catalog_routes())
         .merge(effect_observation_gateway::build_effect_observation_routes())
+        .merge(alert_hil_thor_bridge::build_alert_hil_thor_routes())
         .merge(startup_readiness::build_startup_readiness_routes())
         .merge(telemetry_gateway::build_telemetry_gateway_routes(
             telemetry_gateway_state.clone(),
