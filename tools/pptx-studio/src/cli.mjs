@@ -9,6 +9,8 @@ import {
   extractDesignProfileFromFile,
   extractStylePackFromPptxBuffer,
 } from "./style-extractor.mjs";
+import { extractDesignProfileViaCom, isPowerPointComAvailable } from "./com-bridge.mjs";
+import { inspectPptxFileHeader } from "./pptx-reader.mjs";
 import { normalizeLocalPath } from "./reference-library.mjs";
 import { buildScenesFromIr } from "./archetypes/renderers.mjs";
 import { compilePptx } from "./ooxml/compiler.mjs";
@@ -187,16 +189,23 @@ export async function buildDeckFromFiles({
   let templateSourcePath = null;
   if (referencePptxPath) {
     const absRef = resolve(normalizeLocalPath(referencePptxPath));
-    const refName = basename(absRef).replace(/\.pptx$/i, "");
-    const profile = await extractDesignProfileFromFile(absRef, { name: refName });
+    const refName = basename(absRef).replace(/\.(pptx|potx|thmx)$/i, "");
+    const check = await inspectPptxFileHeader(absRef);
+    const profile =
+      check.status === "protected" && (await isPowerPointComAvailable())
+        ? await extractDesignProfileViaCom(absRef, { name: refName })
+        : await extractDesignProfileFromFile(absRef, { name: refName });
     registerCustomTheme(profile);
     resolvedThemeOverride = profile;
-    templateSourcePath = absRef;
+    templateSourcePath = profile?.sourceMeta?.templateCompatible !== false ? absRef : null;
   } else if (typeof themeOverride === "string" && themeOverride.endsWith(".json")) {
     const customTheme = JSON.parse(await readFile(resolve(themeOverride), "utf8"));
     registerCustomTheme(customTheme);
     resolvedThemeOverride = customTheme;
-    templateSourcePath = customTheme?.sourceMeta?.sourcePath ?? null;
+    templateSourcePath =
+      customTheme?.sourceMeta?.templateCompatible !== false
+        ? (customTheme?.sourceMeta?.sourcePath ?? null)
+        : null;
   }
 
   const compiled = await compileDeckInMemory({
@@ -239,16 +248,21 @@ async function main() {
   if (cmd === "extract-style") {
     const pptxPath = args.pptx ?? args._[1];
     if (!pptxPath) {
-      throw new Error("Usage: node src/cli.mjs extract-style --pptx <file.pptx> [--name <label>] [--master <idx>] [--cover-slide <n>] [--content-slide <n>] [--out <style.json>]");
+      throw new Error("Usage: node src/cli.mjs extract-style --pptx <file.pptx|potx|thmx> [--via-com] [--name <label>] [--master <idx>] [--cover-slide <n>] [--content-slide <n>] [--out <style.json>]");
     }
     const resolvedPptx = resolve(normalizeLocalPath(pptxPath));
-    const name = typeof args.name === "string" ? args.name : basename(resolvedPptx).replace(/\.pptx$/i, "");
-    const stylePack = await extractDesignProfileFromFile(resolvedPptx, {
+    const name = typeof args.name === "string" ? args.name : basename(resolvedPptx).replace(/\.(pptx|potx|thmx)$/i, "");
+    const extractOpts = {
       name,
       masterIndex: args.master !== undefined ? Number(args.master) : undefined,
       coverSlideNumber: args["cover-slide"] !== undefined ? Number(args["cover-slide"]) : undefined,
       contentSlideNumber: args["content-slide"] !== undefined ? Number(args["content-slide"]) : undefined,
-    });
+    };
+    const check = await inspectPptxFileHeader(resolvedPptx);
+    const useCom = Boolean(args["via-com"]) || (check.status === "protected" && (await isPowerPointComAvailable()));
+    const stylePack = useCom
+      ? await extractDesignProfileViaCom(resolvedPptx, extractOpts)
+      : await extractDesignProfileFromFile(resolvedPptx, extractOpts);
     const json = JSON.stringify(stylePack, null, 2);
     if (typeof args.out === "string") {
       await mkdir(dirname(resolve(args.out)), { recursive: true });

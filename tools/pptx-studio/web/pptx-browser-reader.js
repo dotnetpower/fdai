@@ -83,7 +83,7 @@ function pickRepresentativeSlides(slidePaths, maxSamples = 20) {
  */
 export async function extractDesignPacketFromFile(file) {
   if (!file || file.size < 22) {
-    throw new Error("유효한 .pptx 파일이 아닙니다.");
+    throw new Error("유효한 .pptx / .potx / .thmx 파일이 아닙니다.");
   }
 
   // 1. Check first 8 bytes for PK ZIP vs OLE2/DRM container
@@ -94,10 +94,12 @@ export async function extractDesignPacketFromFile(file) {
     headBytes[2] === 0x11 &&
     headBytes[3] === 0xe0
   ) {
-    throw new Error("보안 암호화(RMS/DRM)된 Office 파일이라 직접 읽을 수 없습니다. PowerPoint에서 보호 해제 후 선택해 주세요.");
+    throw new Error(
+      "보안 암호화(RMS/DRM)된 Office 파일입니다. 아래 '로컬 폴더 연결' 스캔 후 [PowerPoint로 추출]을 사용하거나, PowerPoint에서 [디자인 > 현재 테마 저장(.thmx)]으로 내보내어 열어 주세요.",
+    );
   }
   if (!(headBytes[0] === 0x50 && headBytes[1] === 0x4b && headBytes[2] === 0x03 && headBytes[3] === 0x04)) {
-    throw new Error("표준 OOXML ZIP(.pptx) 형식이 아닙니다.");
+    throw new Error("표준 OOXML ZIP(.pptx / .potx / .thmx) 형식이 아닙니다.");
   }
 
   // 2. Locate EOCD from tail slice (<= 65557 bytes)
@@ -199,10 +201,11 @@ export async function extractDesignPacketFromFile(file) {
   const wantedXml = new Set([
     "ppt/presentation.xml",
     "ppt/_rels/presentation.xml.rels",
+    "theme/themeManager.xml",
   ]);
   for (const n of allNames) {
     if (
-      /^ppt\/theme\/theme\d+\.xml$/.test(n) ||
+      /^(?:ppt|theme)\/theme\/theme\d+\.xml$/.test(n) ||
       /^ppt\/slideMasters\/slideMaster\d+\.xml$/.test(n) ||
       /^ppt\/slideMasters\/_rels\/slideMaster\d+\.xml\.rels$/.test(n) ||
       /^ppt\/slideLayouts\/slideLayout\d+\.xml$/.test(n) ||

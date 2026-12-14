@@ -17,6 +17,11 @@ import {
   normalizeLocalPath,
   scanReferenceDirectory,
 } from "../src/reference-library.mjs";
+import {
+  buildDesignProfileFromComSnapshot,
+  toWindowsPath,
+} from "../src/com-bridge.mjs";
+import { buildZip } from "../src/zip-writer.mjs";
 import { buildDeckFromFiles, DEFAULT_POLICY_PATH } from "../src/cli.mjs";
 import { createStudioServer } from "../src/server.mjs";
 
@@ -306,6 +311,151 @@ print("MODE_B_OK")
     } finally {
       await new Promise((r) => server.close(r));
     }
+  } finally {
+    if (prevStateEnv === undefined) delete process.env.PPTX_STUDIO_STATE_DIR;
+    else process.env.PPTX_STUDIO_STATE_DIR = prevStateEnv;
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test("PowerPoint COM Design-DNA-Only converter and .thmx/.potx archive extraction", async () => {
+  // 1. Verify WSL -> Windows path normalization
+  assert.equal(toWindowsPath("/mnt/g/Samples/Deck.pptx"), "G:\\Samples\\Deck.pptx");
+  assert.equal(toWindowsPath("C:/Slides/Theme.thmx"), "C:\\Slides\\Theme.thmx");
+
+  // 2. Verify pure COM snapshot -> DesignProfile v2 conversion (strict Mode A, templateCompatible: false)
+  const comProfile = buildDesignProfileFromComSnapshot(
+    {
+      ok: true,
+      slideWidthIn: 13.333,
+      slideHeightIn: 7.5,
+      totalSlides: 19,
+      designs: [
+        {
+          index: 0,
+          name: "Corporate Blue",
+          slideCount: 19,
+          layoutCount: 11,
+          colors: {
+            dk1: "0F172A",
+            lt1: "FFFFFF",
+            dk2: "1E293B",
+            lt2: "F1F5F9",
+            accent1: "2563EB",
+            accent2: "10B981",
+            accent3: "6366F1",
+            accent4: "0EA5E9",
+            accent5: "F59E0B",
+            accent6: "64748B",
+            hlink: "2563EB",
+            folHlink: "6366F1",
+          },
+          fonts: {
+            majorLatin: "Segoe UI Semibold",
+            majorEa: "",
+            minorLatin: "Segoe UI",
+            minorEa: "",
+          },
+          masterBg: { kind: "solid", hex: "FFFFFF" },
+          layouts: [
+            {
+              name: "Title Slide",
+              placeholderCount: 2,
+              placeholders: [{ typeCode: 13, x: 0.65, y: 7.02, w: 0.8, h: 0.25 }],
+            },
+          ],
+        },
+      ],
+      slides: [
+        {
+          slideNumber: 1,
+          designIndex: 0,
+          layoutName: "Title Slide",
+          bg: { kind: "solid", hex: "0B1220" },
+          marginsX: [0.68],
+          marginsTop: [0.52],
+          lineWidthsPt: [0.75],
+          radii: [8000],
+          shadows: [{ blurPt: 12, distPt: 4 }],
+          fillHexes: ["2563EB"],
+          fontSamples: [{ name: "Segoe UI Semibold", sizePt: 40, colorHex: "FFFFFF" }],
+        },
+        {
+          slideNumber: 4,
+          designIndex: 0,
+          layoutName: "Content",
+          bg: { kind: "solid", hex: "FFFFFF" },
+          marginsX: [0.68, 0.68],
+          marginsTop: [0.52],
+          lineWidthsPt: [0.75],
+          radii: [8000],
+          shadows: [{ blurPt: 14, distPt: 4 }],
+          fillHexes: ["2563EB", "10B981"],
+          fontSamples: [
+            { name: "Segoe UI Semibold", sizePt: 28, colorHex: "0F172A" },
+            { name: "Segoe UI", sizePt: 13, colorHex: "334155" },
+          ],
+        },
+      ],
+    },
+    { name: "RMS Protected Deck", sourcePath: "/mnt/g/Samples/Protected.pptx" },
+  );
+  assert.equal(comProfile.profileVersion, 2);
+  assert.equal(comProfile.sourceMeta.extractionMethod, "powerpoint-com-design-only");
+  assert.equal(comProfile.sourceMeta.templateCompatible, false);
+  assert.equal(comProfile.layout.coverDark, true);
+  assert.equal(comProfile.layout.contentDark, false);
+  assert.equal(comProfile.layout.footerStyle, "left-number");
+  assert.equal(comProfile.palette.accent1, "2563EB");
+  assert.equal(comProfile.fonts.latinDisplay, "Segoe UI Semibold");
+
+  // 3. Verify .thmx (theme/theme/theme1.xml) and .potx (0-slide template) scanning & extraction
+  const workDir = await mkdtemp(join(tmpdir(), "fdai-pptx-thmx-test-"));
+  const stateDir = join(workDir, "state");
+  const prevStateEnv = process.env.PPTX_STUDIO_STATE_DIR;
+  process.env.PPTX_STUDIO_STATE_DIR = stateDir;
+  try {
+    const sampleThemeXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="OceanTheme">' +
+      '<a:themeElements>' +
+      '<a:clrScheme name="OceanScheme">' +
+      '<a:dk1><a:srgbClr val="0F172A"/></a:dk1>' +
+      '<a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>' +
+      '<a:dk2><a:srgbClr val="1E293B"/></a:dk2>' +
+      '<a:lt2><a:srgbClr val="F8FAFC"/></a:lt2>' +
+      '<a:accent1><a:srgbClr val="0284C7"/></a:accent1>' +
+      '<a:accent2><a:srgbClr val="14B8A6"/></a:accent2>' +
+      '<a:accent3><a:srgbClr val="6366F1"/></a:accent3>' +
+      "</a:clrScheme>" +
+      '<a:fontScheme name="OceanFonts">' +
+      '<a:majorFont><a:latin typeface="Aptos Display"/><a:ea typeface=""/></a:majorFont>' +
+      '<a:minorFont><a:latin typeface="Aptos"/><a:ea typeface=""/></a:minorFont>' +
+      "</a:fontScheme>" +
+      "</a:themeElements></a:theme>";
+
+    const thmxPath = join(workDir, "ocean-theme.thmx");
+    await writeFile(
+      thmxPath,
+      buildZip([
+        { name: "theme/theme/theme1.xml", data: sampleThemeXml },
+        { name: "theme/themeManager.xml", data: '<?xml version="1.0" encoding="UTF-8"?><a:themeManager xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>' },
+      ]),
+    );
+
+    const scan = await scanReferenceDirectory(workDir);
+    assert.equal(scan.total, 1);
+    assert.equal(scan.readyCount, 1);
+    assert.equal(scan.items[0].fileKind, "thmx");
+    assert.equal(scan.items[0].majorFont, "Aptos Display");
+    assert.ok(scan.items[0].swatches.includes("0284C7"));
+
+    const thmxProfile = await extractDesignProfileFromFile(thmxPath, { name: "Ocean Theme" });
+    assert.equal(thmxProfile.profileVersion, 2);
+    assert.equal(thmxProfile.sourceMeta.sourceKind, "thmx");
+    assert.equal(thmxProfile.sourceMeta.templateCompatible, false);
+    assert.equal(thmxProfile.palette.accent1, "0284C7");
+    assert.equal(thmxProfile.fonts.latinDisplay, "Aptos Display");
   } finally {
     if (prevStateEnv === undefined) delete process.env.PPTX_STUDIO_STATE_DIR;
     else process.env.PPTX_STUDIO_STATE_DIR = prevStateEnv;

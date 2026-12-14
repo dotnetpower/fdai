@@ -11,6 +11,7 @@ const state = {
   scannedDecks: [],
   lastScanInfo: null,
   lastBrowserPacket: null,
+  comBridgeAvailable: false,
   activeSlideIndex: 0,
   viewMode: "single",
   lastPreviewHtml: "",
@@ -178,13 +179,21 @@ function renderRefDeckList() {
 
   for (const deck of filtered) {
     const isActive = activeSourcePath && activeSourcePath === deck.filePath;
+    const isProtectedCom = deck.status === "protected" && state.comBridgeAvailable;
     const card = document.createElement("div");
-    card.className = `ref-card${deck.status !== "ready" ? " disabled" : ""}${isActive ? " active" : ""}`;
+    card.className = `ref-card${
+      deck.status === "ready"
+        ? ""
+        : isProtectedCom
+          ? " protected-extractable"
+          : " disabled"
+    }${isActive ? " active" : ""}`;
     card.dataset.filePath = deck.filePath;
 
+    const kindBadge = String(deck.fileKind ?? "pptx").toUpperCase();
     const thumbHtml = deck.thumbnailDataUrl
       ? `<img class="ref-thumb" src="${deck.thumbnailDataUrl}" alt="${escapeHtml(deck.displayName)}"/>`
-      : `<div class="ref-thumb-placeholder">PPTX</div>`;
+      : `<div class="ref-thumb-placeholder">${isProtectedCom ? "RMS" : escapeHtml(kindBadge)}</div>`;
 
     const swatchesHtml = (deck.swatches ?? [])
       .slice(0, 5)
@@ -193,13 +202,19 @@ function renderRefDeckList() {
 
     const statusMeta =
       deck.status === "ready"
-        ? `${deck.slideCount}장 · ${deck.sizeMb}MB · ${escapeHtml(deck.majorFont || "Theme")}`
-        : escapeHtml(deck.reason ?? deck.status);
+        ? deck.fileKind === "thmx"
+          ? `Office 테마 (.thmx) · ${escapeHtml(deck.majorFont || deck.themeName || "Theme")}`
+          : `${deck.slideCount}장 · ${deck.sizeMb}MB · ${escapeHtml(deck.majorFont || "Theme")}`
+        : isProtectedCom
+          ? `${deck.sizeMb}MB · PowerPoint COM으로 디자인 DNA만 안전 추출 가능`
+          : escapeHtml(deck.reason ?? deck.status);
 
     const actionHtml =
       deck.status === "ready"
-        ? `<button class="btn ${isActive ? "primary" : "secondary"}" type="button" data-apply-ref="1">${isActive ? "적용됨" : "적용"}</button>`
-        : `<span class="ref-status-pill ${deck.status}">${deck.status === "protected" ? "보호·암호화" : "읽기 불가"}</span>`;
+        ? `<button class="btn compact ${isActive ? "primary" : "secondary"}" type="button" data-apply-ref="1">${isActive ? "적용됨" : "적용"}</button>`
+        : isProtectedCom
+          ? `<div class="ref-actions"><span class="ref-status-pill protected">보호·RMS</span><button class="btn compact ${isActive ? "primary" : "secondary"}" type="button" data-extract-com="1">${isActive ? "적용됨" : "PowerPoint로 추출"}</button></div>`
+          : `<span class="ref-status-pill ${deck.status}">${deck.status === "protected" ? "보호·암호화" : "읽기 불가"}</span>`;
 
     card.innerHTML = `
       <div class="ref-card-top">
@@ -219,6 +234,20 @@ function renderRefDeckList() {
     if (applyBtn) {
       applyBtn.addEventListener("click", () => applyLocalReferenceDeck(deck.filePath, deck.displayName));
     }
+    const comBtn = card.querySelector("[data-extract-com]");
+    if (comBtn) {
+      comBtn.addEventListener("click", async () => {
+        comBtn.disabled = true;
+        const origLabel = comBtn.textContent;
+        comBtn.textContent = "추출 중...";
+        try {
+          await applyLocalReferenceDeck(deck.filePath, deck.displayName, { viaCom: true });
+        } finally {
+          comBtn.disabled = false;
+          comBtn.textContent = origLabel;
+        }
+      });
+    }
     container.appendChild(card);
   }
 }
@@ -233,7 +262,16 @@ function renderDesignDnaInspector() {
   const meta = theme.sourceMeta ?? null;
 
   $("dnaThemeTitle").textContent = theme.name ?? theme.id;
-  $("dnaVersionChip").textContent = meta?.extracted ? `DNA v${theme.profileVersion ?? 2}` : "Preset";
+  const methodBadge = !meta?.extracted
+    ? "Preset"
+    : meta.extractionMethod === "powerpoint-com-design-only"
+      ? "COM DNA v2"
+      : meta.sourceKind === "thmx"
+        ? "THMX v2"
+        : meta.sourceKind === "potx"
+          ? "POTX v2"
+          : `DNA v${theme.profileVersion ?? 2}`;
+  $("dnaVersionChip").textContent = methodBadge;
 
   const swatchEl = $("dnaSwatches");
   const swatches = theme.swatches ?? [
@@ -289,15 +327,17 @@ function renderDesignDnaInspector() {
   $("tweakSerifPairing").checked = typo.serifPairing !== false;
   $("tweakKoFont").value = fonts.sansDisplay ?? "Pretendard";
 
-  // Enable Mode B export option visually when a local PPTX source path is available
+  // Enable Mode B export option visually only when a non-encrypted local .pptx/.potx template path is available
   const modeSel = $("exportModeSelect");
   const modeBOpt = modeSel?.querySelector('option[value="template-master"]');
   if (modeBOpt) {
-    const hasLocalTemplate = Boolean(meta?.sourcePath);
+    const hasLocalTemplate = Boolean(meta?.sourcePath) && meta?.templateCompatible !== false;
     modeBOpt.disabled = !hasLocalTemplate;
     modeBOpt.textContent = hasLocalTemplate
-      ? "Mode B: 원본 마스터 상속 (.pptx)"
-      : "Mode B: 원본 마스터 상속 (폴더 스캔 덱 필요)";
+      ? "Mode B: 원본 마스터 상속 (.pptx/.potx)"
+      : meta?.extractionMethod === "powerpoint-com-design-only"
+        ? "Mode B 불가 (RMS 파일은 Mode A 디자인 DNA 전용)"
+        : "Mode B: 원본 마스터 상속 (일반 .pptx/.potx 폴더 스캔 필요)";
     if (!hasLocalTemplate && modeSel.value === "template-master") {
       modeSel.value = "design-dna";
     }
@@ -571,11 +611,18 @@ async function handleScanFolder(dirPath) {
     if (!resp.ok || !data.ok) {
       throw new Error(data.error ?? resp.statusText);
     }
+    if (data.comBridgeAvailable !== undefined) {
+      state.comBridgeAvailable = Boolean(data.comBridgeAvailable);
+    }
     state.lastScanInfo = data.scan;
     state.scannedDecks = data.scan.items ?? [];
+    const comNote =
+      state.comBridgeAvailable && data.scan.protectedCount > 0
+        ? ` (RMS ${data.scan.protectedCount}개 COM 추출 가능)`
+        : "";
     summary.textContent = `가능 ${data.scan.readyCount} / 전체 ${data.scan.total}`;
     renderRefDeckList();
-    showToast(`${data.scan.folderName}: 읽을 수 있는 PPTX ${data.scan.readyCount}개를 찾았습니다.`);
+    showToast(`${data.scan.folderName}: 일반 ${data.scan.readyCount}개${comNote}를 찾았습니다.`);
   } catch (err) {
     summary.textContent = "오류";
     $("refDeckList").innerHTML = `<p class="hint">폴더 스캔 실패: ${escapeHtml(err.message)}</p>`;
@@ -587,9 +634,13 @@ async function handleScanFolder(dirPath) {
 
 async function applyLocalReferenceDeck(filePath, displayName, overrides = {}) {
   const status = $("importStatus");
-  status.textContent = `"${displayName}" Design DNA 추출 중...`;
+  const isCom = Boolean(overrides.viaCom);
+  status.textContent = isCom
+    ? `"${displayName}" PowerPoint COM 디자인 DNA 추출 중 (본문 미접근)...`
+    : `"${displayName}" Design DNA 추출 중...`;
   try {
-    const resp = await fetch("/api/reference-decks/extract", {
+    const endpoint = isCom ? "/api/reference-decks/extract-com" : "/api/reference-decks/extract";
+    const resp = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -610,8 +661,10 @@ async function applyLocalReferenceDeck(filePath, displayName, overrides = {}) {
     renderRefDeckList();
     renderDesignDnaInspector();
     await requestPreview();
-    status.textContent = `적용 완료: ${data.stylePack.name}`;
-    showToast(`예시 PPTX 적용: ${data.stylePack.name}`);
+    status.textContent = isCom
+      ? `PowerPoint COM 디자인 추출 완료: ${data.stylePack.name} (Mode A 적용)`
+      : `적용 완료: ${data.stylePack.name}`;
+    showToast(isCom ? `COM 디자인 적용: ${data.stylePack.name}` : `예시 스타일 적용: ${data.stylePack.name}`);
   } catch (err) {
     status.textContent = `추출 실패: ${err.message}`;
     showToast(`추출 실패: ${err.message}`);
@@ -846,6 +899,7 @@ function wireEvents() {
         masterIndex,
         coverSlideNumber,
         contentSlideNumber,
+        viaCom: theme.sourceMeta.extractionMethod === "powerpoint-com-design-only",
       });
     } else if (state.lastBrowserPacket) {
       const resp = await fetch("/api/import-style-packet", {
@@ -887,6 +941,7 @@ async function init() {
   state.policy = data.policy;
   state.policyPromptBlock = data.policyPromptBlock;
   state.themes = data.themes;
+  state.comBridgeAvailable = Boolean(data.comBridgeAvailable);
   for (const prof of data.cachedProfiles ?? []) {
     state.customThemesById.set(prof.id, prof);
   }

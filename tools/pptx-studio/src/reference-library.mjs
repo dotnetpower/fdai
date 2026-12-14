@@ -170,7 +170,7 @@ export async function scanReferenceDirectory(rawDirPath) {
   const absDir = resolve(normalizedDir);
   const dirents = await readdir(absDir, { withFileTypes: true });
   const pptxFiles = dirents
-    .filter((d) => d.isFile() && /\.pptx$/i.test(d.name) && !d.name.startsWith("~$"))
+    .filter((d) => d.isFile() && /\.(pptx|potx|thmx)$/i.test(d.name) && !d.name.startsWith("~$"))
     .map((d) => d.name)
     .sort((a, b) => a.localeCompare(b));
 
@@ -182,7 +182,7 @@ export async function scanReferenceDirectory(rawDirPath) {
     let cacheKey = null;
     try {
       const st = await stat(filePath);
-      cacheKey = `${filePath}|${st.size}|${Math.trunc(st.mtimeMs)}`;
+      cacheKey = `v2|${filePath}|${st.size}|${Math.trunc(st.mtimeMs)}`;
       if (scanCache[cacheKey]) {
         return scanCache[cacheKey];
       }
@@ -190,10 +190,16 @@ export async function scanReferenceDirectory(rawDirPath) {
       // Fall through to header inspection
     }
 
+    const fileKind = /\.thmx$/i.test(fileName)
+      ? "thmx"
+      : /\.potx$/i.test(fileName)
+        ? "potx"
+        : "pptx";
     const check = await inspectPptxFileHeader(filePath);
     const baseItem = {
       fileName,
-      displayName: fileName.replace(/\.pptx$/i, ""),
+      fileKind,
+      displayName: fileName.replace(/\.(pptx|potx|thmx)$/i, ""),
       filePath,
       status: check.status,
       sizeBytes: check.sizeBytes,
@@ -224,7 +230,7 @@ export async function scanReferenceDirectory(rawDirPath) {
       const masterNames = archive.names.filter((n) => /^ppt\/slideMasters\/slideMaster\d+\.xml$/.test(n));
       const layoutNames = archive.names.filter((n) => /^ppt\/slideLayouts\/slideLayout\d+\.xml$/.test(n));
       const themeNames = archive.names
-        .filter((n) => /^ppt\/theme\/theme\d+\.xml$/.test(n))
+        .filter((n) => /^(?:ppt|theme)\/theme\/theme\d+\.xml$/.test(n))
         .sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0]));
 
       const themeXml = themeNames.length > 0 ? await archive.readText(themeNames[0]) : null;

@@ -386,6 +386,23 @@ html, body {
   background: var(--bg-page);
 }
 
+.ref-card.protected-extractable {
+  border-color: #f5d08a;
+  background: #fffdf7;
+}
+
+.ref-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.btn.compact {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
 .ref-card-top {
   display: flex;
   gap: 8px;

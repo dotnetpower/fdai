@@ -16,6 +16,11 @@ import {
   extractStylePackFromPptxBuffer,
 } from "./style-extractor.mjs";
 import {
+  extractDesignProfileViaCom,
+  isPowerPointComAvailable,
+} from "./com-bridge.mjs";
+import { inspectPptxFileHeader } from "./pptx-reader.mjs";
+import {
   loadCachedProfiles,
   loadUserSettings,
   normalizeLocalPath,
@@ -72,12 +77,13 @@ export function createStudioServer() {
       const pathname = url.pathname;
 
       if (req.method === "GET" && pathname === "/api/bootstrap") {
-        const [irRaw, factsRaw, policy, userSettings, cachedProfiles] = await Promise.all([
+        const [irRaw, factsRaw, policy, userSettings, cachedProfiles, comBridgeAvailable] = await Promise.all([
           readFile(join(SAMPLES_ROOT, "fdai-keynote.ir.json"), "utf8"),
           readFile(join(SAMPLES_ROOT, "fdai-keynote.facts.json"), "utf8"),
           loadDefaultPolicy(DEFAULT_POLICY_PATH),
           loadUserSettings(),
           loadCachedProfiles(),
+          isPowerPointComAvailable(),
         ]);
         for (const prof of cachedProfiles) {
           registerCustomTheme(prof);
@@ -93,6 +99,7 @@ export function createStudioServer() {
           themes: listThemes(),
           userSettings,
           cachedProfiles,
+          comBridgeAvailable,
         });
       }
 
@@ -101,9 +108,10 @@ export function createStudioServer() {
       }
 
       if (req.method === "GET" && pathname === "/api/reference-decks") {
-        const [userSettings, cachedProfiles] = await Promise.all([
+        const [userSettings, cachedProfiles, comBridgeAvailable] = await Promise.all([
           loadUserSettings(),
           loadCachedProfiles(),
+          isPowerPointComAvailable(),
         ]);
         for (const prof of cachedProfiles) {
           registerCustomTheme(prof);
@@ -113,6 +121,7 @@ export function createStudioServer() {
           userSettings,
           cachedProfiles,
           themes: listThemes(),
+          comBridgeAvailable,
         });
       }
 
@@ -123,16 +132,20 @@ export function createStudioServer() {
         if (!dirPath) {
           return sendJson(res, 400, { ok: false, error: "dirPath is required." });
         }
-        const scan = await scanReferenceDirectory(dirPath);
+        const [scan, comBridgeAvailable] = await Promise.all([
+          scanReferenceDirectory(dirPath),
+          isPowerPointComAvailable(),
+        ]);
         const userSettings = await saveUserSettings({ referenceDir: dirPath });
         return sendJson(res, 200, {
           ok: true,
           scan,
           userSettings,
+          comBridgeAvailable,
         });
       }
 
-      if (req.method === "POST" && pathname === "/api/reference-decks/extract") {
+      if (req.method === "POST" && (pathname === "/api/reference-decks/extract" || pathname === "/api/reference-decks/extract-com")) {
         const raw = await readRequestBody(req, 1024 * 1024);
         const body = JSON.parse(raw.toString("utf8") || "{}");
         const rawPath = String(body.filePath ?? "").trim();
@@ -140,13 +153,25 @@ export function createStudioServer() {
           return sendJson(res, 400, { ok: false, error: "filePath is required." });
         }
         const resolvedPath = resolve(normalizeLocalPath(rawPath));
-        const defaultName = resolvedPath.split(/[\\/]/).pop().replace(/\.pptx$/i, "").trim() || "Reference PPTX";
-        const stylePack = await extractDesignProfileFromFile(resolvedPath, {
+        const defaultName = resolvedPath.split(/[\\/]/).pop().replace(/\.(pptx|potx|thmx)$/i, "").trim() || "Reference Style";
+        const extractOpts = {
           name: body.name ? String(body.name) : defaultName,
           masterIndex: body.masterIndex !== undefined && body.masterIndex !== null ? Number(body.masterIndex) : undefined,
           coverSlideNumber: body.coverSlideNumber ? Number(body.coverSlideNumber) : undefined,
           contentSlideNumber: body.contentSlideNumber ? Number(body.contentSlideNumber) : undefined,
-        });
+        };
+        const useCom = pathname === "/api/reference-decks/extract-com" || Boolean(body.viaCom);
+        let stylePack;
+        if (useCom) {
+          stylePack = await extractDesignProfileViaCom(resolvedPath, extractOpts);
+        } else {
+          const check = await inspectPptxFileHeader(resolvedPath);
+          if (check.status === "protected" && body.allowComFallback) {
+            stylePack = await extractDesignProfileViaCom(resolvedPath, extractOpts);
+          } else {
+            stylePack = await extractDesignProfileFromFile(resolvedPath, extractOpts);
+          }
+        }
         registerCustomTheme(stylePack);
         await saveCachedProfile(stylePack).catch(() => {});
         return sendJson(res, 200, {
@@ -159,9 +184,12 @@ export function createStudioServer() {
       if (req.method === "POST" && pathname === "/api/import-style-packet") {
         const raw = await readRequestBody(req, 24 * 1024 * 1024);
         const body = JSON.parse(raw.toString("utf8") || "{}");
-        const cleanName = String(body.name ?? "Imported PPTX").replace(/\.pptx$/i, "").trim() || "Imported PPTX";
+        const rawName = String(body.name ?? "Imported Style");
+        const cleanName = rawName.replace(/\.(pptx|potx|thmx)$/i, "").trim() || "Imported Style";
+        const inferredKind = /\.thmx$/i.test(rawName) ? "thmx" : /\.potx$/i.test(rawName) ? "potx" : undefined;
         const stylePack = await extractDesignProfileFromPacket(body, {
           name: cleanName,
+          sourceKind: inferredKind,
           masterIndex: body.masterIndex !== undefined && body.masterIndex !== null ? Number(body.masterIndex) : undefined,
           coverSlideNumber: body.coverSlideNumber ? Number(body.coverSlideNumber) : undefined,
           contentSlideNumber: body.contentSlideNumber ? Number(body.contentSlideNumber) : undefined,
@@ -220,9 +248,10 @@ export function createStudioServer() {
         const buf = await readRequestBody(req, 512 * 1024 * 1024);
         const rawName = req.headers["x-style-name"]
           ? decodeURIComponent(String(req.headers["x-style-name"]))
-          : "Imported PPTX";
-        const cleanName = rawName.replace(/\.pptx$/i, "").trim() || "Imported PPTX";
-        const stylePack = extractStylePackFromPptxBuffer(buf, { name: cleanName });
+          : "Imported Style";
+        const cleanName = rawName.replace(/\.(pptx|potx|thmx)$/i, "").trim() || "Imported Style";
+        const inferredKind = /\.thmx$/i.test(rawName) ? "thmx" : /\.potx$/i.test(rawName) ? "potx" : undefined;
+        const stylePack = extractStylePackFromPptxBuffer(buf, { name: cleanName, sourceKind: inferredKind });
         registerCustomTheme(stylePack);
         await saveCachedProfile(stylePack).catch(() => {});
         return sendJson(res, 200, {
@@ -246,8 +275,12 @@ export function createStudioServer() {
         }
         const themeOverride = body.customTheme ?? body.themeId ?? ir.theme;
         const resolvedTheme = resolveTheme(themeOverride);
-        const exportMode = body.exportMode === "template-master" ? "template-master" : "design-dna";
-        const templateSourcePath = body.templateSourcePath ?? resolvedTheme?.sourceMeta?.sourcePath ?? null;
+        const requestedMode = body.exportMode === "template-master" ? "template-master" : "design-dna";
+        const canInheritTemplate = resolvedTheme?.sourceMeta?.templateCompatible !== false;
+        const exportMode = requestedMode === "template-master" && canInheritTemplate ? "template-master" : "design-dna";
+        const templateSourcePath = canInheritTemplate
+          ? (body.templateSourcePath ?? resolvedTheme?.sourceMeta?.sourcePath ?? null)
+          : null;
 
         const compiled = await compileDeckInMemory({
           ir,

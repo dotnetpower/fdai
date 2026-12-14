@@ -432,7 +432,7 @@ export async function loadDesignXmlBundle(archive, options = {}) {
   await readInto("ppt/presentation.xml");
   await readInto("ppt/_rels/presentation.xml.rels");
 
-  const themePaths = names.filter((n) => /^ppt\/theme\/theme\d+\.xml$/.test(n));
+  const themePaths = names.filter((n) => /^(?:ppt|theme)\/theme\/theme\d+\.xml$/.test(n));
   const masterPaths = names.filter((n) => /^ppt\/slideMasters\/slideMaster\d+\.xml$/.test(n));
   const layoutPaths = names.filter((n) => /^ppt\/slideLayouts\/slideLayout\d+\.xml$/.test(n));
   const slidePaths = names.filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n));
@@ -575,11 +575,35 @@ export function analyzeDesignXmlBundle(bundle, options = {}) {
     : 0;
   const activeMaster = mastersList[requestedMasterIdx] ?? null;
 
-  const activeThemePath = activeMaster?.themePath ?? "ppt/theme/theme1.xml";
-  const themeXml = entries[activeThemePath] ?? entries["ppt/theme/theme1.xml"];
+  const fallbackThemePath =
+    allNames
+      .filter((n) => /^(?:ppt|theme)\/theme\/theme\d+\.xml$/.test(n) && entries[n])
+      .sort((a, b) => Number(a.match(/\d+/)?.[0] ?? 0) - Number(b.match(/\d+/)?.[0] ?? 0))[0] ??
+    "ppt/theme/theme1.xml";
+  const activeThemePath = activeMaster?.themePath && entries[activeMaster.themePath]
+    ? activeMaster.themePath
+    : fallbackThemePath;
+  const themeXml =
+    entries[activeThemePath] ??
+    entries["ppt/theme/theme1.xml"] ??
+    entries["theme/theme/theme1.xml"];
   if (!themeXml) {
-    throw new Error("PPTX archive is missing theme XML (ppt/theme/theme1.xml).");
+    throw new Error("Archive is missing theme XML (ppt/theme/theme1.xml or theme/theme/theme1.xml).");
   }
+
+  const detectedSourceKind =
+    options.sourceKind ??
+    (mastersList.length === 0 && activeThemePath.startsWith("theme/")
+      ? "thmx"
+      : /\.thmx$/i.test(String(options.sourcePath ?? ""))
+        ? "thmx"
+        : /\.potx$/i.test(String(options.sourcePath ?? ""))
+          ? "potx"
+          : "pptx");
+  const templateCompatible =
+    options.templateCompatible !== undefined
+      ? Boolean(options.templateCompatible)
+      : mastersList.length > 0 && detectedSourceKind !== "thmx";
 
   const { schemeName, colors } = parseColorScheme(themeXml);
   const themeFonts = parseThemeFonts(themeXml);
@@ -727,6 +751,28 @@ export function analyzeDesignXmlBundle(bundle, options = {}) {
           bodyFonts.set(latFace, (bodyFonts.get(latFace) ?? 0) + 1);
         }
       }
+    }
+  }
+
+  // Fallback for 0-slide .potx templates: inspect active master & layout backgrounds/margins
+  if (bgObservations.length === 0 && activeMaster) {
+    const sampleLayouts = (activeMaster.layouts ?? []).slice(0, 12);
+    for (let li = 0; li < sampleLayouts.length; li += 1) {
+      const lInfo = sampleLayouts[li];
+      const lXml = entries[lInfo.path] ?? "";
+      const lBg = parseBgSpec(lXml, colorCtx) ?? masterBg ?? {
+        kind: "solid",
+        fill: { hex: defaultBgColor?.hex ?? "FFFFFF", alpha: 1 },
+        luminance: defaultBgLum,
+      };
+      const isDark = lBg.luminance !== null ? lBg.luminance < 0.42 : defaultBgLum < 0.42;
+      bgObservations.push({
+        slideNumber: li + 1,
+        role: lInfo.role === "title" ? "cover" : lInfo.role === "section" ? "section" : "content",
+        isDark,
+        bg: lBg,
+        layoutName: lInfo.name ?? "",
+      });
     }
   }
 
@@ -904,10 +950,16 @@ export function analyzeDesignXmlBundle(bundle, options = {}) {
   return {
     id,
     name: options.name ?? `${schemeName} (Extracted)`,
-    description: `Design DNA v2 from PPTX (${slidePaths.length} slides, ${mastersList.length} masters; ${latinDisplay} / ${latinBody}; ${contentDark ? "Dark" : "Light"} body).`,
+    description:
+      detectedSourceKind === "thmx"
+        ? `Design DNA v2 from Office Theme .thmx (${latinDisplay} / ${latinBody}; ${contentDark ? "Dark" : "Light"} body).`
+        : `Design DNA v2 from ${detectedSourceKind.toUpperCase()} (${slidePaths.length} slides, ${mastersList.length} masters; ${latinDisplay} / ${latinBody}; ${contentDark ? "Dark" : "Light"} body).`,
     profileVersion: 2,
     sourceMeta: {
       extracted: true,
+      sourceKind: detectedSourceKind,
+      extractionMethod: options.extractionMethod ?? "ooxml-zip",
+      templateCompatible,
       schemeName,
       sourcePath: options.sourcePath ?? null,
       sizeBytes: bundle.sizeBytes ?? 0,
@@ -1044,7 +1096,7 @@ export function extractStylePackFromPptxBuffer(pptxBuffer, options = {}) {
   loadSync("ppt/presentation.xml");
   loadSync("ppt/_rels/presentation.xml.rels");
   for (const n of names) {
-    if (/^ppt\/theme\/theme\d+\.xml$/.test(n)) loadSync(n);
+    if (/^(?:ppt|theme)\/theme\/theme\d+\.xml$/.test(n)) loadSync(n);
     if (/^ppt\/slideMasters\/slideMaster\d+\.xml$/.test(n)) {
       loadSync(n);
       loadSync(relsPathFor(n));
