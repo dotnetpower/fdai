@@ -197,9 +197,6 @@ export function InstallationsPage() {
           </p>
         </div>
         <div class="acts">
-          <Link href={deployPath()} class="btn primary">
-            {tr(locale, "+ Install / Connect FDAI", "+ FDAI 설치 · 연결")}
-          </Link>
           {pendingCount > 0 && (
             <Link href={enrollmentsPath()} class="btn">
               {tr(locale, `Pending (${pendingCount})`, `승인 대기 (${pendingCount})`)}
