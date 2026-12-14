@@ -5,6 +5,7 @@
 import { useState } from "preact/hooks";
 import type { HubSetupStatus, InstallationSummary } from "../api";
 import type { EntraSessionStatus } from "../auth";
+import { computeFleetCounts } from "../fleet-metrics";
 import { tr, type HubLocale } from "../locale";
 import { auditPath, bundleImportPath, deployPath, enrollmentsPath, updatesPath } from "../router";
 import { Link } from "./link";
@@ -12,28 +13,18 @@ import { openEntraLoginDialog } from "./nav";
 import { ProductContextGuide } from "./product-context-guide";
 
 export function FleetSummary({
-  locale, rows, catalogConfigured, acceptedRevision, previewAvailable,
+  locale,
+  rows,
 }: {
   locale: HubLocale;
   rows: readonly InstallationSummary[];
-  catalogConfigured: boolean;
-  acceptedRevision: number | null;
-  previewAvailable: boolean;
 }) {
-  const healthy = rows.filter((row) => row.health === "healthy").length;
-  const attention = rows.filter(
-    (row) => row.health !== "healthy" || (row.outcome !== null && row.outcome !== "up-to-date"),
-  ).length;
-  const trust = catalogConfigured
-    ? tr(locale, `Accepted Rev ${acceptedRevision ?? 0}`, `신뢰 승인됨 Rev ${acceptedRevision ?? 0}`)
-    : previewAvailable
-    ? tr(locale, "Preview only (untrusted)", "미리보기 전용 (미승인)")
-    : tr(locale, "Not configured", "미구성");
-  const cells: [string, string | number][] = [
-    [tr(locale, "Enrolled installations", "등록된 환경"), rows.length],
-    [tr(locale, "Reported healthy", "정상 보고"), healthy],
-    [tr(locale, "Updates / attention", "업데이트 · 점검 필요"), attention],
-    [tr(locale, "Catalog trust", "카탈로그 신뢰"), trust],
+  const counts = computeFleetCounts(rows);
+  const cells: [string, number][] = [
+    [tr(locale, "Total environments", "전체 환경"), counts.total],
+    [tr(locale, "Running healthy", "정상 운영 중"), counts.running],
+    [tr(locale, "Updates / attention", "업데이트 · 점검 필요"), counts.actionNeeded],
+    [tr(locale, "Awaiting agent", "에이전트 연결 대기"), counts.awaitingAgent],
   ];
   return (
     <dl class="lc-fleet-summary" aria-label={tr(locale, "Fleet summary", "설치 환경 요약")}>
@@ -155,23 +146,23 @@ export function OnboardingLaunchpad({
               aria-hidden="true"
             />
             <span class="lc-readiness-title">
-              {tr(locale, "2. Release catalog trust", "2. 카탈로그 신뢰 상태")}
+              {tr(locale, "2. Release source", "2. 릴리스 소스 연결")}
             </span>
           </div>
           <div class="lc-readiness-val">
             {catalogConfigured
               ? tr(
                   locale,
-                  `Accepted Rev ${setupStatus?.accepted_catalog_revision ?? 0} · ${setupStatus?.accepted_release_count ?? 0} releases`,
-                  `신뢰 승인됨 Rev ${setupStatus?.accepted_catalog_revision ?? 0} · 릴리스 ${setupStatus?.accepted_release_count ?? 0}건`,
+                  `Connected · ${setupStatus?.accepted_release_count ?? 0} release(s) ready`,
+                  `Release Hub 연결됨 · 릴리스 ${setupStatus?.accepted_release_count ?? 0}건 준비`,
                 )
               : previewAvailable
               ? tr(
                   locale,
-                  `Preview only (untrusted) · ${publishedCount} published`,
-                  `미리보기 전용 (미승인) · 게시 릴리스 ${publishedCount}건`,
+                  `Connected · approval needed (${publishedCount} published)`,
+                  `연결됨 · 사용 승인 필요 (릴리스 ${publishedCount}건)`,
                 )
-              : tr(locale, "Catalog trust not configured", "카탈로그 신뢰 미구성")}
+              : tr(locale, "Release Hub not configured", "Release Hub 미연결")}
           </div>
           <div class="lc-readiness-foot">
             {releaseHubOrigin && (
@@ -181,8 +172,8 @@ export function OnboardingLaunchpad({
             )}
             <Link href="/catalog" class="lc-text-link">
               {catalogConfigured
-                ? tr(locale, "Manage trust ->", "신뢰 관리 ->")
-                : tr(locale, "Review & approve ->", "연결 및 신뢰 승인 ->")}
+                ? tr(locale, "Connection settings ->", "연결 설정 ->")
+                : tr(locale, "Configure connection ->", "연결 및 승인 설정 ->")}
             </Link>
           </div>
         </div>

@@ -28,7 +28,6 @@ export function WorkspaceBar({
   const [locale, setLocale] = useHubLocale();
   const remoteMode = Boolean(setupStatus?.remote_mode);
   const catalogConfigured = Boolean(setupStatus?.catalog_configured);
-  const acceptedRev = setupStatus?.accepted_catalog_revision ?? 0;
   const acceptedCount = setupStatus?.accepted_release_count ?? 0;
   const signedIn = Boolean(entraStatus?.authenticated && entraStatus.session);
 
@@ -46,14 +45,20 @@ export function WorkspaceBar({
             />
             <span>
               {catalogConfigured
-                ? tr(
-                    locale,
-                    `Rev ${acceptedRev} · ${acceptedCount} releases`,
-                    `리비전 ${acceptedRev} · 릴리스 ${acceptedCount}건`,
-                  )
+                ? remoteMode
+                  ? tr(
+                      locale,
+                      `Remote Hub · ${acceptedCount} release(s)`,
+                      `원격 허브 · 릴리스 ${acceptedCount}건`,
+                    )
+                  : tr(
+                      locale,
+                      `Local · ${acceptedCount} release(s)`,
+                      `로컬 · 릴리스 ${acceptedCount}건`,
+                    )
                 : remoteMode
-                ? tr(locale, "Remote Hub · Catalog pending", "원격 허브 · 카탈로그 미승인")
-                : tr(locale, "Local Bootstrap ready", "로컬 부트스트랩 준비됨")}
+                ? tr(locale, "Remote Hub · Setup required", "원격 허브 · 연결 설정 필요")
+                : tr(locale, "Local mode ready", "로컬 모드 준비됨")}
             </span>
           </span>
         )}

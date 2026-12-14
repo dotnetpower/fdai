@@ -279,7 +279,7 @@ export function ReleaseConnectionPanel(
               <ChannelBadges channels={channels} />
               {detail?.stencil_id && <span class="soft">
                 {" · "}{detail.stencil_id} · {detail.enabled_workloads.length} {tr(locale, "workloads", "워크로드")} · {detail.enabled_panel_count} {tr(locale, "menus", "메뉴")}
-                {detail.digest_verified ? ` · ✓ ${tr(locale, "OCI digests verified", "OCI 다이제스트 검증됨")}` : ""}
+                {detail.digest_verified === false ? ` · ⚠ ${tr(locale, "OCI digests unverified", "OCI 다이제스트 미검증")}` : ""}
               </span>}
             </div>
             {release.state === "published" && (

@@ -11,6 +11,28 @@ export interface VersionDistributionBucket {
   readonly unreported: boolean;
 }
 
+export type OperatorRowStatus =
+  | "running"
+  | "update_available"
+  | "upgrade_pending"
+  | "awaiting_agent"
+  | "stale"
+  | "attention";
+
+export interface OperatorStatusInfo {
+  readonly key: OperatorRowStatus;
+  readonly variant: "ok" | "info" | "warn" | "fail" | "mute";
+  readonly label: string;
+  readonly detail: string | null;
+}
+
+export interface FleetCounts {
+  readonly total: number;
+  readonly running: number;
+  readonly actionNeeded: number;
+  readonly awaitingAgent: number;
+}
+
 export function resolveReportFreshness(
   row: {
     report_freshness?: ReportFreshness | undefined;
@@ -73,6 +95,92 @@ export function stageLabel(stage: LifecycleStage, locale: HubLocale): string {
     case "up_to_date":
       return tr(locale, "Up to date", "최신 상태");
   }
+}
+
+export function resolveOperatorStatus(
+  row: Pick<
+    InstallationSummary,
+    | "current_release"
+    | "target_release_id"
+    | "open_plan_id"
+    | "outcome"
+    | "health"
+    | "report_freshness"
+    | "reported_at"
+  >,
+  locale: HubLocale,
+  now: Date = new Date(),
+): OperatorStatusInfo {
+  const hasOpenPlan = Boolean(row.open_plan_id || row.outcome === "issued");
+  if (!row.current_release) {
+    return {
+      key: "awaiting_agent",
+      variant: "mute",
+      label: tr(locale, "Awaiting agent", "에이전트 연결 대기"),
+      detail: hasOpenPlan
+        ? tr(locale, "Deployment Plan ready", "배포 계획 준비됨")
+        : tr(locale, "Waiting for first report", "최초 상태 보고 대기"),
+    };
+  }
+  if (row.health === "unhealthy" || row.health === "degraded") {
+    return {
+      key: "attention",
+      variant: row.health === "unhealthy" ? "fail" : "warn",
+      label: tr(locale, "Needs attention", "점검 필요"),
+      detail:
+        row.health === "unhealthy"
+          ? tr(locale, "Unhealthy", "비정상 상태")
+          : tr(locale, "Degraded", "성능 저하"),
+    };
+  }
+  const freshness = resolveReportFreshness(row, now);
+  if (freshness === "stale") {
+    return {
+      key: "stale",
+      variant: "warn",
+      label: tr(locale, "Report stale", "보고 지연"),
+      detail: null,
+    };
+  }
+  const hasVersionDrift = Boolean(row.target_release_id) && row.target_release_id !== row.current_release;
+  if (hasOpenPlan && hasVersionDrift) {
+    return {
+      key: "upgrade_pending",
+      variant: "info",
+      label: tr(locale, "Upgrade pending", "업그레이드 대기 중"),
+      detail: tr(locale, `Plan issued for v${row.target_release_id}`, `v${row.target_release_id} 계획 발급됨`),
+    };
+  }
+  if (hasVersionDrift) {
+    return {
+      key: "update_available",
+      variant: "info",
+      label: tr(locale, "Update available", "업데이트 가능"),
+      detail: tr(locale, `v${row.target_release_id} available`, `v${row.target_release_id} 적용 가능`),
+    };
+  }
+  return {
+    key: "running",
+    variant: "ok",
+    label: tr(locale, "Running", "정상 운영 중"),
+    detail: null,
+  };
+}
+
+export function computeFleetCounts(
+  rows: readonly InstallationSummary[],
+  now: Date = new Date(),
+): FleetCounts {
+  let running = 0;
+  let actionNeeded = 0;
+  let awaitingAgent = 0;
+  for (const row of rows) {
+    const status = resolveOperatorStatus(row, "en", now).key;
+    if (status === "running") running += 1;
+    else if (status === "awaiting_agent") awaitingAgent += 1;
+    else actionNeeded += 1;
+  }
+  return { total: rows.length, running, actionNeeded, awaitingAgent };
 }
 
 export function computeVersionDistribution(

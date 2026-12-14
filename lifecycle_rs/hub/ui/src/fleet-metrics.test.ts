@@ -3,8 +3,10 @@ import type { InstallationSummary } from "./api";
 import {
   buildAgentEnrollCommand,
   buildAzureDeployCommand,
+  computeFleetCounts,
   computeVersionDistribution,
   resolveLifecycleStage,
+  resolveOperatorStatus,
   resolveReportFreshness,
 } from "./fleet-metrics";
 
@@ -120,5 +122,118 @@ describe("fleet-metrics", () => {
     expect(deploy).toContain("--channel RELEASE_CANDIDATE");
     expect(deploy).toContain("--image-tag 0.5.1");
     expect(deploy).toContain("--dry-run");
+  });
+
+  test("resolves a single unambiguous operator status per installation row", () => {
+    const now = new Date("2026-12-14T12:00:00Z");
+
+    // Unreported installation stays awaiting_agent even when reported_at timestamp exists
+    const awaiting = resolveOperatorStatus(
+      sampleInstallation({ current_release: null, reported_at: "2026-12-11T09:27:32Z", outcome: "issued" }),
+      "ko",
+      now,
+    );
+    expect(awaiting.key).toBe("awaiting_agent");
+    expect(awaiting.variant).toBe("mute");
+    expect(awaiting.label).toBe("에이전트 연결 대기");
+
+    // Running & up-to-date
+    const running = resolveOperatorStatus(
+      sampleInstallation({
+        current_release: "0.5.1",
+        target_release_id: "0.5.1",
+        outcome: "up-to-date",
+        health: "healthy",
+        reported_at: "2026-12-14T11:50:00Z",
+      }),
+      "ko",
+      now,
+    );
+    expect(running.key).toBe("running");
+    expect(running.variant).toBe("ok");
+
+    // Upgrade pending (plan issued on reported installation)
+    const upgradePending = resolveOperatorStatus(
+      sampleInstallation({
+        current_release: "0.5.0",
+        target_release_id: "0.5.1",
+        outcome: "issued",
+        health: "healthy",
+        reported_at: "2026-12-14T11:50:00Z",
+      }),
+      "en",
+      now,
+    );
+    expect(upgradePending.key).toBe("upgrade_pending");
+    expect(upgradePending.variant).toBe("info");
+
+    // Update available (no plan issued yet)
+    const updateAvail = resolveOperatorStatus(
+      sampleInstallation({
+        current_release: "0.5.0",
+        target_release_id: "0.5.1",
+        outcome: "waiting",
+        health: "healthy",
+        reported_at: "2026-12-14T11:50:00Z",
+      }),
+      "en",
+      now,
+    );
+    expect(updateAvail.key).toBe("update_available");
+
+    // Stale report
+    const stale = resolveOperatorStatus(
+      sampleInstallation({
+        current_release: "0.5.1",
+        target_release_id: "0.5.1",
+        outcome: "up-to-date",
+        health: "healthy",
+        reported_at: "2026-12-10T00:00:00Z",
+      }),
+      "en",
+      now,
+    );
+    expect(stale.key).toBe("stale");
+    expect(stale.variant).toBe("warn");
+
+    // Unhealthy takes precedence over stale/update
+    const attention = resolveOperatorStatus(
+      sampleInstallation({
+        current_release: "0.5.1",
+        target_release_id: "0.5.1",
+        outcome: "up-to-date",
+        health: "unhealthy",
+        reported_at: "2026-12-14T11:50:00Z",
+      }),
+      "en",
+      now,
+    );
+    expect(attention.key).toBe("attention");
+    expect(attention.variant).toBe("fail");
+
+    // Fleet counts aggregate cleanly
+    const counts = computeFleetCounts(
+      [
+        sampleInstallation({ installation_id: "a", current_release: null }),
+        sampleInstallation({
+          installation_id: "b",
+          current_release: "0.5.1",
+          target_release_id: "0.5.1",
+          outcome: "up-to-date",
+          health: "healthy",
+          reported_at: "2026-12-14T11:50:00Z",
+        }),
+        sampleInstallation({
+          installation_id: "c",
+          current_release: "0.5.0",
+          target_release_id: "0.5.1",
+          outcome: "issued",
+          health: "healthy",
+          reported_at: "2026-12-14T11:50:00Z",
+        }),
+      ],
+      now,
+    );
+    expect(counts).toEqual({ total: 3, running: 1, actionNeeded: 1, awaitingAgent: 1 });
   });
 });

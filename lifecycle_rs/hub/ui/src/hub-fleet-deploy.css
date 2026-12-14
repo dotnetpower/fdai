@@ -11,12 +11,47 @@
 .lc-panel,
 .lc-version-dist,
 .lc-bridge-banner,
-.lc-guide-strip {
+.lc-guide-strip,
+.lc-trust-warn-strip {
   background: var(--surface, #fff);
   border: 1px solid var(--border, #e2e8f0);
   border-radius: 12px;
   padding: 16px 18px;
   margin-bottom: 16px;
+}
+
+.lc-version-dist--below {
+  margin-top: 18px;
+  margin-bottom: 0;
+}
+
+.lc-trust-warn-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 12px 16px;
+}
+
+.lc-trust-warn-copy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+}
+
+.lc-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.lc-filter-row .input[type="search"] {
+  flex: 1 1 200px;
+  min-width: 0;
 }
 
 .lc-bridge-banner,
