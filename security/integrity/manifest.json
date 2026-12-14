@@ -4764,7 +4764,7 @@
     "services_rs/operator-service/src/slack_socket_mode.rs": "57456db5bc30fba2d58426f872146a35320fd3573452aa498b238f83b911f128",
     "services_rs/operator-service/src/subscription_shield_projection.rs": "5c9e2613b8a83768b4d459ed98d1f03203bff6763f6b60e6bf666cec4ab382ba",
     "services_rs/operator-service/src/subscription_shield_projection_tests.rs": "82abb6748efd5c4111bd39b9e31c9293a6abcd87be21fe2f4b250a6cc588677b",
-    "tools_rs/fdai-xtask/Cargo.toml": "173fec2ca6c3dde639bde9d4b6bbc8856b8d753fa21defddb51bc870e1d04c70",
+    "tools_rs/fdai-xtask/Cargo.toml": "445724a7f346b08366529dcc9a9df5b0ded9186c90a6b3afb2cfe9c3c436338e",
     "tools_rs/fdai-xtask/src/issue_ops.rs": "76ad4ccd27e53d99c12c1820d18b0cb71f204025eaf50ee1aeb1b5363d14884b",
     "tools_rs/fdai-xtask/src/lib.rs": "04cec6dd0e70896b68717ab4626c9e613c1206944a92f71b3905051716ea553c",
     "tools_rs/fdai-xtask/src/main.rs": "397e158768c2a17cfae79638c4431b55f4a8770fd4f402b07bb7bcc52dd67e01",
@@ -4772,7 +4772,7 @@
     "tools_rs/fdai-xtask/src/repo_ops.rs": "747f3b0bcd3eacaf94fec0de4e992452ffabc5126505fbb4864761357a20ecf2",
     "tools_rs/fdai-xtask/tests/integration.rs": "25b252567dfbce4d21baff61f9f0f082ce0dc4904ba7fa4956e54ad6fc047cd7"
   },
-  "generated_at": "2026-12-14T03:43:24Z",
+  "generated_at": "2026-12-14T03:52:10Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

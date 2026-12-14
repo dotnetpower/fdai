@@ -1152,6 +1152,7 @@ version = "0.1.0"
 dependencies = [
  "fdai-contracts",
  "fdai-domain-core",
+ "ring",
  "serde_json",
 ]
 

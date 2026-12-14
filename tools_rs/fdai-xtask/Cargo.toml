@@ -13,3 +13,6 @@ workspace = true
 fdai-contracts = { path = "../../crates/contracts/fdai-contracts" }
 fdai-domain-core = { path = "../../crates/core/fdai-domain-core" }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+ring = { workspace = true }
