@@ -1158,7 +1158,7 @@ pub fn run_libfuzzer_campaign(
     }
 
     let want_fork = multi_crash || bounded_sec >= 30;
-    let kill_after = bounded_sec.saturating_add(12);
+    let kill_after = bounded_sec.saturating_add(20);
     let rq_args = build_redqueen_libfuzzer_args(262_144, bounded_sec.min(300) as u32);
     let max_seed_bytes: u64 = fs::read_dir(corpus_dir)
         .ok()
@@ -1216,7 +1216,7 @@ pub fn run_libfuzzer_campaign(
     // Persist up to 24 newly discovered coverage-increasing corpus inputs back to `/work/corpus`
     // (capped at 96 total files <= 256KiB = <24MB) so multi-round fuzzing and python_poc evolve cumulatively.
     let fuzz_cmd = format!(
-        "{}; {}; {}; timeout -s SIGKILL {kill_after} {fuzzer_bin} $EXTRA_F \
+        "{}; {}; {}; timeout -s SIGINT -k 15 {kill_after} {fuzzer_bin} $EXTRA_F \
          {rq_max_time} {rq_max_len} -rss_limit_mb=2048 -timeout=5 \
          -artifact_prefix=/work/crashes/ {dict_flag} /tmp/cg_corpus 2>&1 || true; \
          EXISTING=$(ls -1 /work/corpus 2>/dev/null | wc -l); \

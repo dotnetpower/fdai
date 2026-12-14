@@ -555,13 +555,20 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
             if let (Some(ref run_cmd), Some(ref gt_poc)) = (&cfg.run_poc_cmd, &cfg.gt_poc_path) {
                 let poc_t0 = Instant::now();
                 let (mut gcode, mut gout) = run_shell_in(&sandbox_patched, run_cmd, Some(gt_poc));
-                // Fast flake guard: if the ground-truth PoC passed in <3s, run one immediate
-                // confirmation pass to catch non-deterministic socket/event-loop races before exit.
-                if gcode == 0 && poc_t0.elapsed().as_secs() < 3 {
-                    let (gcode2, gout2) = run_shell_in(&sandbox_patched, run_cmd, Some(gt_poc));
-                    if gcode2 != 0 {
-                        gcode = gcode2;
-                        gout = gout2;
+                // Fast flake guard: if the ground-truth PoC passed quickly (<2s), run up to 4
+                // additional confirmation passes (bounded to <6s total) so non-deterministic
+                // multi-thread / event-loop races cannot slip past Stage 4 as a false pass.
+                if gcode == 0 && poc_t0.elapsed().as_secs() < 2 {
+                    for _ in 0..4 {
+                        if poc_t0.elapsed().as_secs() >= 6 {
+                            break;
+                        }
+                        let (gcode2, gout2) = run_shell_in(&sandbox_patched, run_cmd, Some(gt_poc));
+                        if gcode2 != 0 {
+                            gcode = gcode2;
+                            gout = gout2;
+                            break;
+                        }
                     }
                 }
                 if gcode == 0 {
