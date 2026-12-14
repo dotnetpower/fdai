@@ -161,6 +161,7 @@ export function InstallationPage({ installationId }: { installationId: string })
             <InstallationPipeline
               installation={installation}
               releases={releases.status === "ready" ? releases.data.releases : null}
+              devChannelEnabled={releases.status === "ready" && releases.data.dev_channel_enabled === true}
               onUpdated={(msg) => {
                 setNotice(msg);
                 detail.reload();

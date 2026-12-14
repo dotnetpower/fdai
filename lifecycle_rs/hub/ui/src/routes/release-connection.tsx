@@ -48,6 +48,8 @@ export type ReleaseCatalogPreview = {
   endpoint: string;
   revision: number;
   mode: string;
+  dev_channel_enabled?: boolean;
+  allowed_channels?: string[];
   expired: boolean;
   releases: { id: string; state: "draft" | "published" | "recalled"; channels?: string[] }[];
   release_count: number;
@@ -250,6 +252,7 @@ export function ReleaseConnectionPanel(
         channels={preview.channels}
         selectedChannel={selectedChannel}
         onSelectChannel={setSelectedChannel}
+        devChannelEnabled={preview.dev_channel_enabled}
       />
       {preview.expired && <p class="note">{tr(locale,
         "The catalog export is expired. This preview does not make it eligible for import.",
@@ -272,7 +275,7 @@ export function ReleaseConnectionPanel(
         return <ul class="release-preview-list">{visibleReleases.map((release) => {
           const detail = preview.release_details?.[release.id];
           const channels = releaseChannelsFor(release.id, preview);
-          const primaryChannel = selectedChannel ?? channels[channels.length - 1] ?? "DEV";
+          const primaryChannel = selectedChannel ?? channels[channels.length - 1] ?? "RELEASE_CANDIDATE";
           return <li key={release.id} class="release-preview-item lc-preview-row">
             <div class="lc-preview-main">
               <code>{release.id}</code> ({releaseStateLabel(release.state, locale)})

@@ -50,6 +50,7 @@ function LocalCatalogStatus({ title, connection }: {
           channels={data.channels}
           selectedChannel={selectedChannel}
           onSelectChannel={setSelectedChannel}
+          devChannelEnabled={data.dev_channel_enabled}
         />
         {(() => {
           const visibleReleases = selectedChannel
@@ -69,7 +70,7 @@ function LocalCatalogStatus({ title, connection }: {
           return <ul class="release-preview-list">{visibleReleases.map(release => {
             const detail = data.release_details?.[release.id];
             const channels = releaseChannelsFor(release.id, data);
-            const primaryChannel = selectedChannel ?? channels[channels.length - 1] ?? "DEV";
+            const primaryChannel = selectedChannel ?? channels[channels.length - 1] ?? "RELEASE_CANDIDATE";
             return <li key={release.id} class="release-preview-item lc-preview-row">
               <div class="lc-preview-main">
                 <code>{release.id}</code> ({releaseStateLabel(release.state, locale)})

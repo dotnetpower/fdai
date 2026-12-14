@@ -1,42 +1,14 @@
-// Guided onboarding launchpad for an empty fleet, and the fleet summary shown once installations
-// exist. Both read advisory Hub readiness (`/v1/setup/status`) and the optional Release Hub
-// preview; neither grants authority: provisioning stays in /setup and enrollment approval stays
-// on the Enrollments screen.
+// Guided onboarding launchpad for an empty fleet. Reads advisory Hub readiness
+// (`/v1/setup/status`) and the optional Release Hub preview; neither grants authority:
+// provisioning stays in /setup and enrollment approval stays on the Enrollments screen.
 import { useState } from "preact/hooks";
-import type { HubSetupStatus, InstallationSummary } from "../api";
+import type { HubSetupStatus } from "../api";
 import type { EntraSessionStatus } from "../auth";
-import { computeFleetCounts } from "../fleet-metrics";
 import { tr, type HubLocale } from "../locale";
 import { auditPath, bundleImportPath, deployPath, enrollmentsPath, updatesPath } from "../router";
 import { Link } from "./link";
 import { openEntraLoginDialog } from "./nav";
 import { ProductContextGuide } from "./product-context-guide";
-
-export function FleetSummary({
-  locale,
-  rows,
-}: {
-  locale: HubLocale;
-  rows: readonly InstallationSummary[];
-}) {
-  const counts = computeFleetCounts(rows);
-  const cells: [string, number][] = [
-    [tr(locale, "Total environments", "전체 환경"), counts.total],
-    [tr(locale, "Running healthy", "정상 운영 중"), counts.running],
-    [tr(locale, "Updates / attention", "업데이트 · 점검 필요"), counts.actionNeeded],
-    [tr(locale, "Awaiting agent", "에이전트 연결 대기"), counts.awaitingAgent],
-  ];
-  return (
-    <dl class="lc-fleet-summary" aria-label={tr(locale, "Fleet summary", "설치 환경 요약")}>
-      {cells.map(([label, value]) => (
-        <div class="lc-summary-cell" key={label}>
-          <dt class="lc-summary-label">{label}</dt>
-          <dd class="lc-summary-value">{value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
 
 export function OnboardingLaunchpad({
   locale,

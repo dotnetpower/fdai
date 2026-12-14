@@ -116,10 +116,10 @@ export function resolveOperatorStatus(
     return {
       key: "awaiting_agent",
       variant: "mute",
-      label: tr(locale, "Awaiting agent", "에이전트 연결 대기"),
+      label: tr(locale, "Awaiting connection", "연결 대기"),
       detail: hasOpenPlan
         ? tr(locale, "Deployment Plan ready", "배포 계획 준비됨")
-        : tr(locale, "Waiting for first report", "최초 상태 보고 대기"),
+        : tr(locale, "Waiting for first report", "에이전트 최초 보고 대기"),
     };
   }
   if (row.health === "unhealthy" || row.health === "degraded") {
@@ -138,7 +138,7 @@ export function resolveOperatorStatus(
     return {
       key: "stale",
       variant: "warn",
-      label: tr(locale, "Report stale", "보고 지연"),
+      label: tr(locale, "Response delayed", "응답 지연"),
       detail: null,
     };
   }
@@ -147,7 +147,7 @@ export function resolveOperatorStatus(
     return {
       key: "upgrade_pending",
       variant: "info",
-      label: tr(locale, "Upgrade pending", "업그레이드 대기 중"),
+      label: tr(locale, "Update pending", "업데이트 대기"),
       detail: tr(locale, `Plan issued for v${row.target_release_id}`, `v${row.target_release_id} 계획 발급됨`),
     };
   }
@@ -162,7 +162,7 @@ export function resolveOperatorStatus(
   return {
     key: "running",
     variant: "ok",
-    label: tr(locale, "Running", "정상 운영 중"),
+    label: tr(locale, "Running", "실행 중"),
     detail: null,
   };
 }

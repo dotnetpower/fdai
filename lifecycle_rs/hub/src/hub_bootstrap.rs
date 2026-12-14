@@ -564,16 +564,24 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
                     c.releases
                         .iter()
                         .filter(|r| !r.recalled)
-                        .map(|r| {
-                            let mut channels = r.channels.clone();
+                        .filter_map(|r| {
+                            let mut channels: Vec<String> = r
+                                .channels
+                                .iter()
+                                .filter(|ch| st.dev_channel_enabled || !ch.eq_ignore_ascii_case("DEV"))
+                                .cloned()
+                                .collect();
                             crate::hub_catalog::sort_channels_in_place(&mut channels);
-                            json!({
+                            if !st.dev_channel_enabled && !r.channels.is_empty() && channels.is_empty() {
+                                return None;
+                            }
+                            Some(json!({
                                 "release_id": r.release_id,
                                 "channels": channels,
                                 "platform_tag": r.platform_tag,
                                 "digest": r.digest,
                                 "image_count": r.images.len(),
-                            })
+                            }))
                         })
                         .collect()
                 })
@@ -594,6 +602,8 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
         "entra_session": active_entra,
         "telemetry": telemetry,
         "hub_key_id": st.hub_key_id,
+        "dev_channel_enabled": st.dev_channel_enabled,
+        "allowed_channels": st.allowed_channels(),
         "available_releases": available_releases,
         "guided_profile": {
             "region": s.region,
@@ -1532,8 +1542,9 @@ mod tests {
 
     #[test]
     fn bootstrap_status_inherits_hub_release_endpoint_and_canonical_releases() {
-        let st = Arc::new(LifecycleHubState::open_ephemeral("https://hub.msfdai.com"));
-        {
+        let st_customer = LifecycleHubState::open_ephemeral_with_dev_channel("https://hub.msfdai.com", false);
+        let st_vendor = LifecycleHubState::open_ephemeral_with_dev_channel("https://hub.msfdai.com", true);
+        for st in [&st_customer, &st_vendor] {
             let mut g = st.data.write().unwrap();
             g.release_connection.endpoint = String::from("https://hub.msfdai.com");
             g.accepted_catalog = Some(crate::hub_state::AcceptedCatalogState {
@@ -1556,12 +1567,20 @@ mod tests {
             });
         }
         let session = new_bootstrap_session(BootstrapDefaults::from_env());
-        let payload = render_status_payload(&session, &st);
-        assert_eq!(payload["guided_profile"]["release_hub_url"], "https://hub.msfdai.com");
-        assert_eq!(payload["available_releases"][0]["release_id"], "0.5.1");
-        assert_eq!(payload["available_releases"][0]["platform_tag"], "v0.5.1");
+        let customer_payload = render_status_payload(&session, &st_customer);
+        assert_eq!(customer_payload["guided_profile"]["release_hub_url"], "https://hub.msfdai.com");
+        assert_eq!(customer_payload["dev_channel_enabled"], false);
         assert_eq!(
-            payload["available_releases"][0]["channels"],
+            customer_payload["available_releases"][0]["channels"],
+            json!(["RELEASE_CANDIDATE", "RELEASE"])
+        );
+
+        let vendor_payload = render_status_payload(&session, &st_vendor);
+        assert_eq!(vendor_payload["dev_channel_enabled"], true);
+        assert_eq!(vendor_payload["available_releases"][0]["release_id"], "0.5.1");
+        assert_eq!(vendor_payload["available_releases"][0]["platform_tag"], "v0.5.1");
+        assert_eq!(
+            vendor_payload["available_releases"][0]["channels"],
             json!(["DEV", "RELEASE_CANDIDATE", "RELEASE"])
         );
         assert!(validate_release_hub_url("http://evil.example.com").is_err());

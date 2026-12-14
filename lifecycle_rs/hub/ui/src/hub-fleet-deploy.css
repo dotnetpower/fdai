@@ -41,6 +41,11 @@
   font-size: 0.9rem;
 }
 
+.lc-inline-summary {
+  margin: 0 0 8px;
+  font-size: 0.85rem;
+}
+
 .lc-filter-row {
   display: flex;
   flex-wrap: wrap;

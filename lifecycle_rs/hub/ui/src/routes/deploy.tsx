@@ -7,7 +7,7 @@ import {
   type InstallationSummary,
   type ReleaseInventoryItem,
 } from "../api";
-import { CANONICAL_CHANNEL_ORDER, releaseChannelsFor } from "../channels";
+import { releaseChannelsFor, visibleStandardChannels } from "../channels";
 import { Badge } from "../components/badge";
 import { ChannelBadges } from "../components/channel-badges";
 import { Link } from "../components/link";
@@ -142,6 +142,15 @@ export function DeployPage() {
       active = false;
     };
   }, []);
+
+  const devChannelEnabled =
+    setupStatus?.dev_channel_enabled === true ||
+    bootstrapStatus?.dev_channel_enabled === true ||
+    releasePreview?.dev_channel_enabled === true;
+  const availableChannels = useMemo(
+    () => visibleStandardChannels(devChannelEnabled),
+    [devChannelEnabled],
+  );
 
   const releaseHubUrl =
     bootstrapStatus?.guided_profile?.release_hub_url ||
@@ -395,7 +404,7 @@ export function DeployPage() {
                   if (firstInRing) setBsReleaseId(firstInRing.id);
                 }}
               >
-                {CANONICAL_CHANNEL_ORDER.map((ch) => (
+                {availableChannels.map((ch) => (
                   <option key={ch} value={ch}>
                     {ch}
                   </option>
@@ -539,11 +548,17 @@ export function DeployPage() {
                 {tr(locale, "2. Issue Signed Upgrade Plan to Enrolled Installation", "2. 등록된 환경에 서명된 업그레이드 계획 발급")}
               </h2>
               <p class="note">
-                {tr(
-                  locale,
-                  "Choose an enrolled installation and target release. Optionally switch its subscription ring before issuing a signed Plan.",
-                  "대상 설치 환경과 목표 릴리스를 선택하세요. 필요 시 구독 채널(DEV → RELEASE_CANDIDATE → RELEASE)을 전환한 뒤 서명된 배포 계획을 발급합니다.",
-                )}
+                {devChannelEnabled
+                  ? tr(
+                      locale,
+                      "Choose an enrolled installation and target release. Optionally switch its subscription ring (DEV → RELEASE_CANDIDATE → RELEASE) before issuing a signed Plan.",
+                      "대상 설치 환경과 목표 릴리스를 선택하세요. 필요 시 구독 채널(DEV → RELEASE_CANDIDATE → RELEASE)을 전환한 뒤 서명된 배포 계획을 발급합니다.",
+                    )
+                  : tr(
+                      locale,
+                      "Choose an enrolled installation and target release. Optionally switch its subscription ring (RELEASE_CANDIDATE → RELEASE) before issuing a signed Plan.",
+                      "대상 설치 환경과 목표 릴리스를 선택하세요. 필요 시 구독 채널(RELEASE_CANDIDATE → RELEASE)을 전환한 뒤 서명된 배포 계획을 발급합니다.",
+                    )}
               </p>
             </div>
           </div>
@@ -595,14 +610,20 @@ export function DeployPage() {
                   <span>{tr(locale, "Subscription channel", "구독 채널")}</span>
                   <select
                     class="input"
-                    value={upChannel || selectedUpInstallation?.channel || "DEV"}
+                    value={upChannel || selectedUpInstallation?.channel || "RELEASE_CANDIDATE"}
                     onChange={(e) => setUpChannel(e.currentTarget.value)}
                   >
-                    {CANONICAL_CHANNEL_ORDER.map((ch) => (
+                    {availableChannels.map((ch) => (
                       <option key={ch} value={ch}>
                         {ch}
                       </option>
                     ))}
+                    {selectedUpInstallation &&
+                      !availableChannels.includes(selectedUpInstallation.channel) && (
+                        <option value={selectedUpInstallation.channel}>
+                          {selectedUpInstallation.channel}
+                        </option>
+                      )}
                   </select>
                 </label>
 
@@ -742,7 +763,7 @@ export function DeployPage() {
                 value={enrollChannel}
                 onChange={(e) => setEnrollChannel(e.currentTarget.value)}
               >
-                {CANONICAL_CHANNEL_ORDER.map((ch) => (
+                {availableChannels.map((ch) => (
                   <option key={ch} value={ch}>
                     {ch}
                   </option>

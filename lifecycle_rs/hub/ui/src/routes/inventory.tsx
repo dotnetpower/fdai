@@ -46,7 +46,7 @@ function TrustedReleasesPage() {
       )}</p>
     </div>
     <AsyncBoundary state={inventory}>
-      {({ releases }) => {
+      {({ releases, dev_channel_enabled }) => {
         if (releases.length === 0) {
           return <p class="empty">{tr(locale, "The verified catalog contains no releases.", "검증된 카탈로그에 릴리스가 없습니다.")}</p>;
         }
@@ -64,11 +64,12 @@ function TrustedReleasesPage() {
             channels={channelMap}
             selectedChannel={selectedChannel}
             onSelectChannel={setSelectedChannel}
+            devChannelEnabled={dev_channel_enabled}
           />
           {visibleReleases.length === 0
             ? <p class="note">{tr(locale, `No releases currently assigned to ${selectedChannel}.`, `${selectedChannel} 채널에 속한 릴리스가 없습니다.`)}</p>
             : visibleReleases.map(release => {
-                const primaryChannel = selectedChannel ?? release.channels[release.channels.length - 1] ?? "DEV";
+                const primaryChannel = selectedChannel ?? release.channels[release.channels.length - 1] ?? "RELEASE_CANDIDATE";
                 const installedCount = release.installed_count ?? 0;
                 const targetedCount = release.targeted_count ?? 0;
                 return <section class="catalog-panel lc-release-card" key={release.release_id}

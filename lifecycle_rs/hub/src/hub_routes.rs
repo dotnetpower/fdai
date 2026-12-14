@@ -220,6 +220,8 @@ async fn handle_setup_status(State(st): State<Arc<LifecycleHubState>>) -> Respon
         "hub_key_id": st.hub_key_id,
         "remote_mode": is_remote,
         "bootstrap_setup_available": !is_remote,
+        "dev_channel_enabled": st.dev_channel_enabled,
+        "allowed_channels": st.allowed_channels(),
         "enrolled_count": guard.installations.len(),
         "pending_count": guard.pending_enrollments.len(),
         "catalog_configured": accepted.is_some(),
@@ -354,7 +356,22 @@ async fn handle_post_enrollment(
     let key_id = body.get("installation_key_id").and_then(Value::as_str)
         .map(String::from)
         .unwrap_or_else(|| sha256_hex(inst_id.as_bytes())[..16].to_string());
-    let channel = body.get("channel").and_then(Value::as_str).unwrap_or("DEV").to_string();
+    let installation_public_key_b64 = body
+        .get("public_key_b64")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let channel = body
+        .get("channel")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("RELEASE_CANDIDATE")
+        .to_string();
+    if !st.is_channel_allowed(&channel) {
+        return err_resp(&HubError::new(403, "dev_channel_requires_vendor_key"));
+    }
     let version_range = body.get("version_range").and_then(Value::as_str).unwrap_or("*").to_string();
     let region = body.get("region").and_then(Value::as_str).unwrap_or("koreacentral").to_string();
     let schema_revision = body.get("schema_revision").and_then(Value::as_u64).unwrap_or(1);
@@ -379,6 +396,7 @@ async fn handle_post_enrollment(
     let rec = PendingEnrollmentRecord {
         installation_id: inst_id.clone(),
         installation_key_id: key_id.clone(),
+        installation_public_key_b64,
         requested_at: now_s.clone(),
         request_id: body.get("request_id").and_then(Value::as_str).map(String::from),
         requested_by: Some(st.current_actor()),
@@ -445,6 +463,7 @@ async fn handle_approve_enrollment(
         installation_id: inst_id.clone(),
         enrollment: String::from("enrolled"),
         installation_key_id: pending.installation_key_id,
+        installation_public_key_b64: pending.installation_public_key_b64,
         channel: pending.channel,
         version_range: pending.version_range,
         region: pending.region,
@@ -530,6 +549,9 @@ async fn handle_get_plan(State(st): State<Arc<LifecycleHubState>>, AxPath(inst_i
         "sequence": plan.sequence,
         "plan_type": plan.plan_type,
         "target_release_id": plan.target_release_id,
+        "target_release_digest": plan.target_release_digest,
+        "target_images": plan.target_images,
+        "target_schema_revision": plan.target_schema_revision,
         "source_state_digest": plan.source_state_digest,
         "configuration_digest": plan.configuration_digest,
         "hub_key_id": plan.hub_key_id,
@@ -554,11 +576,16 @@ async fn handle_get_plan_detail(
         "sequence": plan.sequence,
         "plan_type": plan.plan_type,
         "target_release_id": plan.target_release_id,
+        "target_release_digest": plan.target_release_digest,
+        "target_images": plan.target_images,
+        "target_schema_revision": plan.target_schema_revision,
         "source_state_digest": plan.source_state_digest,
         "configuration_digest": plan.configuration_digest,
         "hub_key_id": plan.hub_key_id,
         "entity_ids": plan.entity_ids,
         "expires_at": plan.expires_at,
+        "exact_plan_digest": plan.exact_plan_digest,
+        "signature": plan.signature,
         "status": plan.derived_status(),
         "events": plan.events,
         "evaluations": plan.evaluations,
@@ -571,13 +598,34 @@ async fn handle_post_state(
     AxPath(inst_id): AxPath<String>,
     req: Request,
 ) -> Response {
-    let (_, body) = match read_json_limited(req, MAX_STATE_BYTES).await { Ok(v) => v, Err(e) => return err_resp(&e) };
+    let (headers, body) = match read_json_limited(req, MAX_STATE_BYTES).await { Ok(v) => v, Err(e) => return err_resp(&e) };
     let reported_at = body.get("reported_at").and_then(Value::as_str).unwrap_or("").trim();
     if reported_at.is_empty() { return err_resp(&HubError::unprocessable("state_invalid")); }
+    let provided_sig = headers
+        .get("x-fdai-agent-signature")
+        .and_then(|v| v.to_str().ok())
+        .or_else(|| body.get("signature").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let mut guard = match st.data.write() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
     let Some(inst) = guard.installations.get_mut(&inst_id) else {
         return err_resp(&HubError::not_found("unknown_installation"));
     };
+    if let Some(sig) = provided_sig {
+        let Some(pk) = inst.installation_public_key_b64.as_deref() else {
+            return err_resp(&HubError::new(403, "installation_public_key_missing"));
+        };
+        let signed_body = json!({
+            "installation_id": inst_id,
+            "reported_at": reported_at,
+            "current_release": body.get("current_release").and_then(Value::as_str),
+            "health": body.get("health").and_then(Value::as_str),
+            "schema_revision": body.get("schema_revision").and_then(Value::as_u64),
+        });
+        if !LifecycleHubState::verify_ed25519_b64(pk, &canonical_json_bytes(&signed_body), sig) {
+            return err_resp(&HubError::new(403, "invalid_agent_signature"));
+        }
+    }
     if reported_at < inst.reported_at.as_str() {
         return err_resp(&HubError::conflict("stale_state"));
     }
@@ -599,7 +647,7 @@ async fn handle_post_report(
     AxPath((inst_id, plan_id)): AxPath<(String, String)>,
     req: Request,
 ) -> Response {
-    let (_, body) = match read_json_limited(req, MAX_REPORT_BYTES).await { Ok(v) => v, Err(e) => return err_resp(&e) };
+    let (headers, body) = match read_json_limited(req, MAX_REPORT_BYTES).await { Ok(v) => v, Err(e) => return err_resp(&e) };
     let attempt = match body.get("attempt").and_then(Value::as_u64) {
         Some(a) if a >= 1 => a,
         _ => return err_resp(&HubError::unprocessable("report_invalid")),
@@ -609,13 +657,42 @@ async fn handle_post_report(
     let summary = body.get("summary").and_then(Value::as_str).unwrap_or("").to_string();
     let reported_at = body.get("reported_at").and_then(Value::as_str).map(String::from).unwrap_or_else(format_utc_rfc3339_now);
     let exact_digest = body.get("exact_plan_digest").and_then(Value::as_str).map(String::from);
+    let observed_schema_revision = body.get("observed_schema_revision").and_then(Value::as_u64);
+    let observed_health = body.get("observed_health").and_then(Value::as_str).map(String::from);
+    let provided_sig = headers
+        .get("x-fdai-agent-signature")
+        .and_then(|v| v.to_str().ok())
+        .or_else(|| body.get("signature").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     if outcome.is_empty() { return err_resp(&HubError::unprocessable("report_invalid")); }
 
     let mut guard = match st.data.write() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
+    if let Some(sig) = provided_sig {
+        let Some(pk) = guard
+            .installations
+            .get(&inst_id)
+            .and_then(|i| i.installation_public_key_b64.as_deref())
+        else {
+            return err_resp(&HubError::new(403, "installation_public_key_missing"));
+        };
+        let signed_body = json!({
+            "installation_id": inst_id,
+            "plan_id": plan_id,
+            "attempt": attempt,
+            "outcome": outcome,
+            "reason_code": reason_code,
+            "exact_plan_digest": exact_digest,
+            "reported_at": reported_at,
+        });
+        if !LifecycleHubState::verify_ed25519_b64(pk, &canonical_json_bytes(&signed_body), sig) {
+            return err_resp(&HubError::new(403, "invalid_agent_signature"));
+        }
+    }
     let Some(plan) = guard.plans.get_mut(&plan_id).filter(|p| p.installation_id == inst_id) else {
         return err_resp(&HubError::not_found("unknown_plan"));
     };
-    if plan.reports.iter().any(|r| matches!(r.outcome.as_str(), "succeeded" | "failed" | "rolled-back")) {
+    if plan.reports.iter().any(|r| matches!(r.outcome.as_str(), "succeeded" | "applied" | "failed" | "rolled-back")) {
         return err_resp(&HubError::conflict("report_progression_invalid"));
     }
     if let Some(ref d) = exact_digest {
@@ -632,6 +709,7 @@ async fn handle_post_report(
     }
     let now_s = format_utc_rfc3339_now();
     let target_rel = plan.target_release_id.clone();
+    let target_schema = plan.target_schema_revision;
     plan.reports.push(PlanReportRecord {
         plan_id: plan_id.clone(),
         attempt,
@@ -639,12 +717,19 @@ async fn handle_post_report(
         reason_code: reason_code.clone(),
         exact_plan_digest: exact_digest,
         summary,
-        reported_at,
+        reported_at: reported_at.clone(),
         received_at: now_s.clone(),
     });
-    if outcome == "succeeded" {
+    if matches!(outcome.as_str(), "succeeded" | "applied") {
         if let Some(inst) = guard.installations.get_mut(&inst_id) {
             inst.current_release = Some(target_rel);
+            inst.reported_at = reported_at;
+            inst.health = Some(observed_health.unwrap_or_else(|| String::from("healthy")));
+            if let Some(sr) = observed_schema_revision.or(target_schema) {
+                if sr >= inst.schema_revision {
+                    inst.schema_revision = sr;
+                }
+            }
         }
         LifecycleHubState::supersede_open_plans(&mut guard, &inst_id, &now_s);
     } else if outcome == "failed" || outcome == "rolled-back" {
@@ -1144,7 +1229,7 @@ async fn handle_release_hub_catalog_preview(State(st): State<Arc<LifecycleHubSta
         Ok(g) => (g.release_connection.endpoint.clone(), g.installations.keys().cloned().collect::<Vec<_>>()),
         Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")),
     };
-    let preview = fetch_release_hub_catalog_preview(&endpoint, &enrolled).await;
+    let preview = fetch_release_hub_catalog_preview(&endpoint, &enrolled, st.dev_channel_enabled).await;
     json_resp(StatusCode::OK, &preview)
 }
 
@@ -1216,7 +1301,7 @@ async fn handle_catalog_import(State(st): State<Arc<LifecycleHubState>>, req: Re
 
 async fn handle_catalog_updates_get(State(st): State<Arc<LifecycleHubState>>) -> Response {
     let guard = match st.data.read() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
-    json_resp(StatusCode::OK, &build_update_status_payload(&guard))
+    json_resp(StatusCode::OK, &build_update_status_payload(&guard, st.dev_channel_enabled))
 }
 
 pub async fn execute_live_update_check(st: &Arc<LifecycleHubState>) -> Result<Value, HubError> {
@@ -1348,9 +1433,17 @@ async fn handle_catalog_releases(State(st): State<Arc<LifecycleHubState>>) -> Re
         .map(|c| {
             c.releases
                 .iter()
-                .map(|r| {
-                    let mut channels = r.channels.clone();
+                .filter_map(|r| {
+                    let mut channels: Vec<String> = r
+                        .channels
+                        .iter()
+                        .filter(|ch| st.dev_channel_enabled || !ch.eq_ignore_ascii_case("DEV"))
+                        .cloned()
+                        .collect();
                     crate::hub_catalog::sort_channels_in_place(&mut channels);
+                    if !st.dev_channel_enabled && !r.channels.is_empty() && channels.is_empty() {
+                        return None;
+                    }
                     let mut installed_ids: Vec<String> = Vec::new();
                     let mut targeted_ids: Vec<String> = Vec::new();
                     for inst in guard.installations.values() {
@@ -1375,12 +1468,16 @@ async fn handle_catalog_releases(State(st): State<Arc<LifecycleHubState>>) -> Re
                         obj.insert(String::from("installed_installation_ids"), json!(installed_ids));
                         obj.insert(String::from("targeted_installation_ids"), json!(targeted_ids));
                     }
-                    val
+                    Some(val)
                 })
                 .collect()
         })
         .unwrap_or_default();
-    json_resp(StatusCode::OK, &json!({"releases": rels}))
+    json_resp(StatusCode::OK, &json!({
+        "dev_channel_enabled": st.dev_channel_enabled,
+        "allowed_channels": st.allowed_channels(),
+        "releases": rels,
+    }))
 }
 
 async fn handle_update_installation_channel(
@@ -1395,6 +1492,9 @@ async fn handle_update_installation_channel(
         || !channel.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
     {
         return err_resp(&HubError::unprocessable("invalid_channel"));
+    }
+    if !st.is_channel_allowed(channel) {
+        return err_resp(&HubError::new(403, "dev_channel_requires_vendor_key"));
     }
     let version_range = body
         .get("version_range")
@@ -1672,73 +1772,5 @@ pub fn build_lifecycle_hub_router() -> Router {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use fdai_http_runtime::http_body_util::{BodyExt as _, Full};
-    use fdai_http_runtime::hyper::body::Bytes;
-    use fdai_http_runtime::hyper::Request as HyperRequest;
-    use fdai_http_runtime::hyper_util::client::legacy::Client;
-    use fdai_http_runtime::hyper_util::rt::TokioExecutor;
-
-    async fn send_req(port: u16, method: &str, path: &str, body: Option<String>) -> (StatusCode, Vec<u8>) {
-        let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
-        let uri = format!("http://127.0.0.1:{port}{path}");
-        let mut b = HyperRequest::builder().method(method).uri(uri);
-        if body.is_some() { b = b.header("content-type", "application/json"); }
-        let Ok(req) = b.body(Full::new(Bytes::from(body.unwrap_or_default()))) else {
-            return (StatusCode::INTERNAL_SERVER_ERROR, Vec::new());
-        };
-        let Ok(resp) = client.request(req).await else { return (StatusCode::BAD_GATEWAY, Vec::new()); };
-        let status = resp.status();
-        let bytes = resp.into_body().collect().await.map(|c| c.to_bytes().to_vec()).unwrap_or_default();
-        (status, bytes)
-    }
-
-    #[tokio::test]
-    async fn enrollment_plan_superseded_withdrawal_and_audit_chain_work() {
-        let st = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
-        let app = build_lifecycle_hub_router_with_state(st.clone());
-        let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:0").await else { return; };
-        let Ok(addr) = listener.local_addr() else { return; };
-        let srv = tokio::spawn(async move { let _ = fdai_http_runtime::axum::serve(listener, app).await; });
-
-        let (c1, b1) = send_req(addr.port(), "POST", "/v1/installations/inst-alpha/enrollment", Some(json!({"installation_key_id": "key-alpha-001", "channel": "DEV"}).to_string())).await;
-        assert_eq!(c1, StatusCode::ACCEPTED);
-        assert!(String::from_utf8_lossy(&b1).contains("key-alpha-001"));
-
-        let (c2, _) = send_req(addr.port(), "POST", "/v1/installations/inst-alpha/enrollment/approve", Some(json!({"installation_key_id": "key-alpha-001"}).to_string())).await;
-        assert_eq!(c2, StatusCode::OK);
-
-        let (c3, b3) = send_req(addr.port(), "GET", "/v1/audit", None).await;
-        assert_eq!(c3, StatusCode::OK);
-        assert!(String::from_utf8_lossy(&b3).contains("\"chain_intact\":true"));
-
-        // SemVer numeric ordering & range check (1.10.0 > 1.9.0)
-        assert_eq!(
-            crate::hub_state::compare_semver("1.10.0", "1.9.0"),
-            std::cmp::Ordering::Greater
-        );
-        assert!(crate::hub_state::semver_matches_range("1.10.0", ">=1.9.0,<2.0.0"));
-        assert!(!crate::hub_state::semver_matches_range("2.0.0", ">=1.9.0,<2.0.0"));
-
-        // Duplicate JSON key smuggling MUST be rejected with 422
-        let (dup_code, _) = send_req(
-            addr.port(),
-            "POST",
-            "/v1/installations/inst-alpha/suppressions",
-            Some(String::from("{\"scope\":\"installation\",\"scope\":\"other\",\"ends_at\":\"2099-01-01T00:00:00Z\",\"confirmation\":\"inst-alpha\"}")),
-        ).await;
-        assert_eq!(dup_code, StatusCode::UNPROCESSABLE_ENTITY);
-
-        // Connection change without matching confirmation MUST fail with 422
-        let (conn_code, _) = send_req(
-            addr.port(),
-            "POST",
-            "/v1/release-hub/connection",
-            Some(json!({"revision": 0, "endpoint": "http://127.0.0.1:8091", "reason": "change", "confirmation": "wrong"}).to_string()),
-        ).await;
-        assert_eq!(conn_code, StatusCode::UNPROCESSABLE_ENTITY);
-
-        srv.abort();
-    }
-}
+#[path = "hub_routes_tests.rs"]
+mod tests;

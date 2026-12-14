@@ -1,6 +1,11 @@
 import { tr, type HubLocale } from "./locale";
 
 export const CANONICAL_CHANNEL_ORDER = ["DEV", "RELEASE_CANDIDATE", "RELEASE"] as const;
+export const CUSTOMER_CHANNEL_ORDER = ["RELEASE_CANDIDATE", "RELEASE"] as const;
+
+export function visibleStandardChannels(devChannelEnabled: boolean): readonly string[] {
+  return devChannelEnabled ? CANONICAL_CHANNEL_ORDER : CUSTOMER_CHANNEL_ORDER;
+}
 
 export function compareChannels(a: string, b: string): number {
   const ai = CANONICAL_CHANNEL_ORDER.indexOf(a as (typeof CANONICAL_CHANNEL_ORDER)[number]);
@@ -52,9 +57,36 @@ export function channelBadgeTone(channel: string): "ok" | "info" | "mute" {
   return "mute";
 }
 
-export function channelStageLabel(channel: string, locale: HubLocale): string {
+export function channelSequenceTitle(devChannelEnabled: boolean, locale: HubLocale): string {
+  if (devChannelEnabled) {
+    return tr(
+      locale,
+      "Channels (DEV → RELEASE_CANDIDATE → RELEASE)",
+      "채널 현황 (DEV → RELEASE_CANDIDATE → RELEASE)",
+    );
+  }
+  return tr(
+    locale,
+    "Channels (RELEASE_CANDIDATE → RELEASE)",
+    "채널 현황 (RELEASE_CANDIDATE → RELEASE)",
+  );
+}
+
+export function channelStageLabel(
+  channel: string,
+  locale: HubLocale,
+  devChannelEnabled = true,
+): string {
   if (channel === "DEV") return tr(locale, "Stage 1 · Dev", "1단계 · 개발");
-  if (channel === "RELEASE_CANDIDATE") return tr(locale, "Stage 2 · RC", "2단계 · 출시 후보 (RC)");
-  if (channel === "RELEASE") return tr(locale, "Stage 3 · Release", "3단계 · 정식 출시");
+  if (channel === "RELEASE_CANDIDATE") {
+    return devChannelEnabled
+      ? tr(locale, "Stage 2 · RC", "2단계 · 출시 후보 (RC)")
+      : tr(locale, "Stage 1 · RC", "1단계 · 출시 후보 (RC)");
+  }
+  if (channel === "RELEASE") {
+    return devChannelEnabled
+      ? tr(locale, "Stage 3 · Release", "3단계 · 정식 출시")
+      : tr(locale, "Stage 2 · Release", "2단계 · 정식 출시");
+  }
   return tr(locale, "Custom channel", "사용자 정의 채널");
 }

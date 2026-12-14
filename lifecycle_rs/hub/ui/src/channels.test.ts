@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { orderedChannelEntries, releaseChannelsFor, sortChannels } from "./channels";
+import {
+  channelSequenceTitle,
+  channelStageLabel,
+  orderedChannelEntries,
+  releaseChannelsFor,
+  sortChannels,
+  visibleStandardChannels,
+} from "./channels";
 
 describe("canonical channel ordering in Lifecycle Hub UI", () => {
   it("orders DEV -> RELEASE_CANDIDATE -> RELEASE ahead of custom channels", () => {
@@ -19,6 +26,16 @@ describe("canonical channel ordering in Lifecycle Hub UI", () => {
         CUSTOM: ["0.5.1"],
       }).map(([ch]) => ch),
     ).toEqual(["DEV", "RELEASE_CANDIDATE", "RELEASE", "CUSTOM"]);
+  });
+
+  it("exposes DEV only when key-holder mode is enabled and starts from RC for customers", () => {
+    expect(visibleStandardChannels(true)).toEqual(["DEV", "RELEASE_CANDIDATE", "RELEASE"]);
+    expect(visibleStandardChannels(false)).toEqual(["RELEASE_CANDIDATE", "RELEASE"]);
+    expect(channelSequenceTitle(true, "ko")).toContain("DEV → RELEASE_CANDIDATE → RELEASE");
+    expect(channelSequenceTitle(false, "ko")).toBe("채널 현황 (RELEASE_CANDIDATE → RELEASE)");
+    expect(channelStageLabel("RELEASE_CANDIDATE", "ko", true)).toBe("2단계 · 출시 후보 (RC)");
+    expect(channelStageLabel("RELEASE_CANDIDATE", "ko", false)).toBe("1단계 · 출시 후보 (RC)");
+    expect(channelStageLabel("RELEASE", "ko", false)).toBe("2단계 · 정식 출시");
   });
 
   it("merges channels from release_details, release item, and channels map without duplicates", () => {

@@ -135,7 +135,7 @@ describe("fleet-metrics", () => {
     );
     expect(awaiting.key).toBe("awaiting_agent");
     expect(awaiting.variant).toBe("mute");
-    expect(awaiting.label).toBe("에이전트 연결 대기");
+    expect(awaiting.label).toBe("연결 대기");
 
     // Running & up-to-date
     const running = resolveOperatorStatus(

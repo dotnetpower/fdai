@@ -1,5 +1,6 @@
 import {
   channelBadgeTone,
+  channelSequenceTitle,
   channelStageLabel,
   orderedChannelEntries,
   sortChannels,
@@ -24,13 +25,18 @@ export function ChannelSummary({
   channels,
   selectedChannel,
   onSelectChannel,
+  devChannelEnabled,
 }: {
   channels: Readonly<Record<string, readonly string[]>> | undefined;
   selectedChannel?: string | null;
   onSelectChannel?: (channel: string | null) => void;
+  devChannelEnabled?: boolean | undefined;
 }) {
   const [locale] = useHubLocale();
-  const entries = orderedChannelEntries(channels);
+  const showDev = devChannelEnabled ?? Boolean(channels && Object.prototype.hasOwnProperty.call(channels, "DEV"));
+  const entries = orderedChannelEntries(channels).filter(
+    ([channel]) => showDev || channel !== "DEV",
+  );
   if (entries.length === 0) return null;
 
   return (
@@ -41,7 +47,7 @@ export function ChannelSummary({
     >
       <div class="channel-summary-head">
         <span class="channel-summary-title">
-          {tr(locale, "Channels (DEV → RELEASE_CANDIDATE → RELEASE)", "채널 현황 (DEV → RELEASE_CANDIDATE → RELEASE)")}
+          {channelSequenceTitle(showDev, locale)}
         </span>
         {onSelectChannel && selectedChannel && (
           <button
@@ -66,7 +72,7 @@ export function ChannelSummary({
                 <span class={`badge ${tone} channel-chip`}>{channel}</span>
                 <span class="channel-ring-count">{countText}</span>
               </div>
-              <div class="channel-ring-stage">{channelStageLabel(channel, locale)}</div>
+              <div class="channel-ring-stage">{channelStageLabel(channel, locale, showDev)}</div>
               <div class="channel-ring-releases mono">
                 {releaseIds.length > 0
                   ? releaseIds.join(", ")

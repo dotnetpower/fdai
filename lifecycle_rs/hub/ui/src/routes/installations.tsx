@@ -5,12 +5,13 @@ import { AsyncBoundary } from "../components/async-boundary";
 import { Badge } from "../components/badge";
 import { ChannelBadges } from "../components/channel-badges";
 import { EmptyState } from "../components/empty-state";
-import { CANONICAL_CHANNEL_ORDER } from "../channels";
+import { visibleStandardChannels } from "../channels";
 import { Link } from "../components/link";
 import { useEntraSession } from "../components/nav";
-import { FleetSummary, OnboardingLaunchpad } from "../components/onboarding-launchpad";
+import { OnboardingLaunchpad } from "../components/onboarding-launchpad";
 import { ProductContextGuide } from "../components/product-context-guide";
 import {
+  computeFleetCounts,
   computeVersionDistribution,
   resolveOperatorStatus,
   type OperatorRowStatus,
@@ -159,14 +160,24 @@ export function InstallationsPage() {
   const rowsReady = installations.status === "ready" ? installations.data.installations : [];
   const hasInstallations = rowsReady.length > 0;
   const reportedCount = useMemo(() => rowsReady.filter((row) => Boolean(row.current_release)).length, [rowsReady]);
+  const fleetCounts = useMemo(() => computeFleetCounts(rowsReady), [rowsReady]);
   const versionBuckets = useMemo(() => computeVersionDistribution(rowsReady, locale), [rowsReady, locale]);
   const allNeverReported = hasInstallations && reportedCount === 0;
   const pendingCount = setupStatus?.pending_count ?? 0;
   const showCatalogWarning =
     hasInstallations && setupStatus !== null && !setupStatus.catalog_configured;
-  const showFilterBar =
+  const showLargeFleetBar =
     hasInstallations &&
     (rowsReady.length >= 6 || query.trim() !== "" || channelFilter !== "all" || statusFilter !== "all");
+  const devChannelEnabled =
+    setupStatus?.dev_channel_enabled === true || releasePreview?.dev_channel_enabled === true;
+  const filterChannels = useMemo(() => {
+    const base = [...visibleStandardChannels(devChannelEnabled)];
+    for (const row of rowsReady) {
+      if (row.channel && !base.includes(row.channel)) base.push(row.channel);
+    }
+    return base;
+  }, [devChannelEnabled, rowsReady]);
   const releaseHubOrigin = setupStatus?.release_hub_endpoint || releasePreview?.endpoint || "";
   const recentUnenrolledConsole =
     bootstrapStatus?.deployment_ready && bootstrapStatus.console_url ? bootstrapStatus.console_url : null;
@@ -175,19 +186,19 @@ export function InstallationsPage() {
     <>
       <div class="m-head">
         <div>
-          <p class="lc-kicker">{tr(locale, "FLEET · OVERVIEW", "운영 환경 · 현황")}</p>
+          <p class="lc-kicker">{tr(locale, "FDAI INSTALLATIONS", "FDAI 설치 관리")}</p>
           <h1>{tr(locale, "Installations", "설치 현황")}</h1>
           <p class="sub">
             {tr(
               locale,
-              "Monitor running FDAI environments, verify reported versions, and manage updates.",
-              "운영 중인 FDAI 환경의 실행 버전과 상태를 확인하고 업데이트를 관리합니다.",
+              "Check versions and health of installed FDAI instances, or install and connect a new one.",
+              "설치된 FDAI의 버전과 상태를 확인하고, 새 FDAI를 설치하거나 업데이트합니다.",
             )}
           </p>
         </div>
         <div class="acts">
           <Link href={deployPath()} class="btn primary">
-            {tr(locale, "+ Install / Connect", "+ 새 환경 설치 · 연결")}
+            {tr(locale, "+ Install / Connect FDAI", "+ FDAI 설치 · 연결")}
           </Link>
           {pendingCount > 0 && (
             <Link href={enrollmentsPath()} class="btn">
@@ -246,7 +257,7 @@ export function InstallationsPage() {
               {tr(
                 locale,
                 "Recent local Azure deployment ready (not yet enrolled)",
-                "최근 Azure 설치가 완료된 환경이 있습니다 (아직 Hub 미등록)",
+                "최근 Azure 설치가 완료된 FDAI가 있습니다 (아직 Hub 미연결)",
               )}
             </strong>
             <p class="note">
@@ -273,85 +284,97 @@ export function InstallationsPage() {
           {tr(
             locale,
             "Release Hub catalog preview is temporarily unavailable. Enrolled installations below are unaffected.",
-            "Release Hub 카탈로그 조회가 일시적으로 불안정합니다. 아래 등록된 설치 환경 목록에는 영향이 없습니다.",
+            "Release Hub 카탈로그 조회가 일시적으로 불안정합니다. 아래 등록된 FDAI 목록에는 영향이 없습니다.",
           )}
         </p>
       )}
 
-      {hasInstallations && <FleetSummary locale={locale} rows={rowsReady} />}
-
       {allNeverReported && (
-        <section class="lc-guide-strip" aria-label={tr(locale, "Agent connection required", "에이전트 연결 안내")}>
+        <section class="lc-guide-strip" aria-label={tr(locale, "No running FDAI connected yet", "실행 중인 FDAI 미연결 안내")}>
           <div>
             <strong>
               {tr(
                 locale,
-                "No running versions reported yet — connect each environment's Lifecycle Agent.",
-                "아직 실행 버전을 보고한 에이전트가 없습니다.",
+                "No running FDAI instances are connected yet.",
+                "실행 중인 FDAI가 아직 연결되지 않았습니다.",
               )}
             </strong>
             <p class="note">
               {tr(
                 locale,
-                "Once an agent checks in, its observed version and health appear automatically in the list below.",
-                "아래 목록에서 '에이전트 연결'을 실행하면 실제 실행 버전과 상태가 자동으로 표시됩니다.",
+                "Start with a new Azure install if this is your first time, or connect an existing FDAI cluster below.",
+                "처음이라면 Azure에 새로 설치하고, 이미 설치된 FDAI가 있다면 에이전트를 연결하세요.",
               )}
             </p>
           </div>
-          <Link href={deployPath({ mode: "enroll" })} class="btn primary">
-            {tr(locale, "Connect Agent →", "에이전트 연결 안내 →")}
-          </Link>
+          <div class="acts">
+            <Link href={deployPath({ mode: "bootstrap" })} class="btn primary">
+              {tr(locale, "Install in Azure", "Azure에 새로 설치")}
+            </Link>
+            <Link href={deployPath({ mode: "enroll" })} class="btn">
+              {tr(locale, "Connect existing FDAI", "기존 FDAI 연결")}
+            </Link>
+          </div>
         </section>
       )}
 
-      {showFilterBar && (
-        <div class="lc-filter-row">
-          <input
-            id="installation-search"
-            class="input"
-            type="search"
-            aria-label={tr(locale, "Find installation", "설치 환경 검색")}
-            value={query}
-            placeholder={tr(locale, "Search by installation ID...", "설치 ID 검색...")}
-            onInput={(event) => setQuery(event.currentTarget.value)}
-          />
-          <select
-            class="input"
-            aria-label={tr(locale, "Filter by channel", "채널 필터")}
-            value={channelFilter}
-            onChange={(event) => setChannelFilter(event.currentTarget.value)}
-          >
-            <option value="all">{tr(locale, "All channels", "전체 채널")}</option>
-            {CANONICAL_CHANNEL_ORDER.map((ch) => (
-              <option key={ch} value={ch}>
-                {ch}
-              </option>
-            ))}
-          </select>
-          <select
-            class="input"
-            aria-label={tr(locale, "Filter by status", "상태 필터")}
-            value={statusFilter}
-            onChange={(event) => setStatusFilter(event.currentTarget.value as StatusFilter)}
-          >
-            <option value="all">{tr(locale, "All states", "전체 상태")}</option>
-            <option value="running">{tr(locale, "Running", "정상 운영 중")}</option>
-            <option value="updates">{tr(locale, "Updates / pending", "업데이트 · 대기")}</option>
-            <option value="awaiting_agent">{tr(locale, "Awaiting agent", "에이전트 연결 대기")}</option>
-            <option value="issues">{tr(locale, "Stale / attention", "보고 지연 · 점검 필요")}</option>
-          </select>
-          <select
-            id="installation-sort"
-            class="input"
-            aria-label={tr(locale, "Sort by", "정렬 기준")}
-            value={sortBy}
-            onChange={(event) => setSortBy(event.currentTarget.value as "id" | "channel" | "outcome")}
-          >
-            <option value="id">{tr(locale, "Sort: ID", "정렬: 설치 ID")}</option>
-            <option value="channel">{tr(locale, "Sort: Channel", "정렬: 채널")}</option>
-            <option value="outcome">{tr(locale, "Sort: Status", "정렬: 상태")}</option>
-          </select>
-        </div>
+      {showLargeFleetBar && (
+        <>
+          <p class="lc-inline-summary soft">
+            {tr(
+              locale,
+              `${fleetCounts.total} total · ${fleetCounts.running} running · ${fleetCounts.actionNeeded} updates/attention · ${fleetCounts.awaitingAgent} awaiting connection`,
+              `총 ${fleetCounts.total}개 · 실행 중 ${fleetCounts.running} · 업데이트/점검 ${fleetCounts.actionNeeded} · 연결 대기 ${fleetCounts.awaitingAgent}`,
+            )}
+          </p>
+          <div class="lc-filter-row">
+            <input
+              id="installation-search"
+              class="input"
+              type="search"
+              aria-label={tr(locale, "Find installation", "설치된 FDAI 검색")}
+              value={query}
+              placeholder={tr(locale, "Search by installation ID...", "설치 ID 검색...")}
+              onInput={(event) => setQuery(event.currentTarget.value)}
+            />
+            <select
+              class="input"
+              aria-label={tr(locale, "Filter by channel", "채널 필터")}
+              value={channelFilter}
+              onChange={(event) => setChannelFilter(event.currentTarget.value)}
+            >
+              <option value="all">{tr(locale, "All channels", "전체 채널")}</option>
+              {filterChannels.map((ch) => (
+                <option key={ch} value={ch}>
+                  {ch}
+                </option>
+              ))}
+            </select>
+            <select
+              class="input"
+              aria-label={tr(locale, "Filter by status", "상태 필터")}
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.currentTarget.value as StatusFilter)}
+            >
+              <option value="all">{tr(locale, "All states", "전체 상태")}</option>
+              <option value="running">{tr(locale, "Running", "실행 중")}</option>
+              <option value="updates">{tr(locale, "Updates / pending", "업데이트 · 대기")}</option>
+              <option value="awaiting_agent">{tr(locale, "Awaiting connection", "연결 대기")}</option>
+              <option value="issues">{tr(locale, "Delayed / attention", "응답 지연 · 점검 필요")}</option>
+            </select>
+            <select
+              id="installation-sort"
+              class="input"
+              aria-label={tr(locale, "Sort by", "정렬 기준")}
+              value={sortBy}
+              onChange={(event) => setSortBy(event.currentTarget.value as "id" | "channel" | "outcome")}
+            >
+              <option value="id">{tr(locale, "Sort: ID", "정렬: 설치 ID")}</option>
+              <option value="channel">{tr(locale, "Sort: Channel", "정렬: 채널")}</option>
+              <option value="outcome">{tr(locale, "Sort: Status", "정렬: 상태")}</option>
+            </select>
+          </div>
+        </>
       )}
 
       <AsyncBoundary state={installations} layout="table">
@@ -368,20 +391,20 @@ export function InstallationsPage() {
             />
           ) : visible.length === 0 ? (
             <EmptyState
-              title={tr(locale, "No installations match this filter.", "필터 조건에 맞는 설치 환경이 없습니다.")}
+              title={tr(locale, "No installations match this filter.", "필터 조건에 맞는 FDAI 설치가 없습니다.")}
             >
               {tr(
                 locale,
                 "Clear the search text or choose another filter to see every installation.",
-                "검색어를 지우거나 다른 필터를 선택하면 모든 설치 환경을 볼 수 있습니다.",
+                "검색어를 지우거나 다른 필터를 선택하면 모든 설치 목록을 볼 수 있습니다.",
               )}
             </EmptyState>
           ) : (
             <div class="table-scroll">
-              <table class="t" aria-label={tr(locale, "Enrolled installations", "등록된 설치 환경 목록")}>
+              <table class="t" aria-label={tr(locale, "Installed FDAI list", "설치된 FDAI 목록")}>
                 <thead>
                   <tr>
-                    <th scope="col">{tr(locale, "Environment", "환경")}</th>
+                    <th scope="col">{tr(locale, "FDAI Installation", "설치된 FDAI")}</th>
                     <th scope="col">{tr(locale, "Channel", "채널")}</th>
                     <th scope="col">{tr(locale, "Version", "버전")}</th>
                     <th scope="col">{tr(locale, "Status", "상태")}</th>

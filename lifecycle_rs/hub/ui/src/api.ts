@@ -544,6 +544,8 @@ export interface HubSetupStatus {
   hub_key_id: string;
   remote_mode: boolean;
   bootstrap_setup_available: boolean;
+  dev_channel_enabled?: boolean;
+  allowed_channels?: readonly string[];
   enrolled_count: number;
   pending_count: number;
   catalog_configured: boolean;
@@ -568,6 +570,8 @@ export interface BootstrapStatus {
   deployment_ready: boolean;
   console_url: string | null;
   message: string;
+  dev_channel_enabled?: boolean;
+  allowed_channels?: readonly string[];
   available_releases?: readonly BootstrapAvailableRelease[];
   guided_profile: {
     region: string;
@@ -607,7 +611,11 @@ export const hubApi = {
   requestEnrollment,
   listBindableInstallations,
   listReleases: () =>
-    request<{ releases: readonly ReleaseInventoryItem[] }>("/v1/catalog/releases", {
+    request<{
+      dev_channel_enabled?: boolean;
+      allowed_channels?: readonly string[];
+      releases: readonly ReleaseInventoryItem[];
+    }>("/v1/catalog/releases", {
       signal: AbortSignal.timeout(10_000),
     }),
   getUpdateStatus: () =>

@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import { hubApi, type InstallationDetail, type ReleaseInventoryItem } from "../api";
-import { CANONICAL_CHANNEL_ORDER } from "../channels";
+import { visibleStandardChannels } from "../channels";
 import { freshnessBadgeVariant, freshnessLabel, resolveReportFreshness } from "../fleet-metrics";
 import { formatRelative, formatTimestamp } from "../format";
 import { tr, useHubLocale } from "../locale";
@@ -21,10 +21,12 @@ interface PipelineStep {
 export function InstallationPipeline({
   installation,
   releases,
+  devChannelEnabled = false,
   onUpdated,
 }: {
   installation: InstallationDetail;
   releases: readonly ReleaseInventoryItem[] | null;
+  devChannelEnabled?: boolean;
   onUpdated: (message: string) => void;
 }) {
   const [locale] = useHubLocale();
@@ -32,6 +34,7 @@ export function InstallationPipeline({
   const [channelBusy, setChannelBusy] = useState(false);
   const [channelError, setChannelError] = useState("");
   const [recomputeBusy, setRecomputeBusy] = useState(false);
+  const channelOptions = visibleStandardChannels(devChannelEnabled);
 
   const freshness = resolveReportFreshness({
     report_freshness: installation.report_freshness,
@@ -340,12 +343,12 @@ export function InstallationPipeline({
                 value={channelDraft}
                 onChange={(e) => setChannelDraft(e.currentTarget.value)}
               >
-                {CANONICAL_CHANNEL_ORDER.map((ch) => (
+                {channelOptions.map((ch) => (
                   <option key={ch} value={ch}>
                     {ch}
                   </option>
                 ))}
-                {!CANONICAL_CHANNEL_ORDER.includes(installation.settings.channel as (typeof CANONICAL_CHANNEL_ORDER)[number]) && (
+                {!channelOptions.includes(installation.settings.channel) && (
                   <option value={installation.settings.channel}>{installation.settings.channel}</option>
                 )}
               </select>

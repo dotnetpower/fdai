@@ -288,20 +288,54 @@ pub fn build_release_hub_preview_from_doc(
     endpoint: &str,
     doc: &Value,
     enrolled_installations: &[String],
+    allow_dev: bool,
 ) -> Value {
     let base = endpoint.trim_end_matches('/');
     let raw_releases = doc.get("releases").and_then(Value::as_array);
     let mut normalized_releases = Vec::new();
     let mut release_details = Map::new();
+    let mut filtered_channels = Map::new();
+    if let Some(ch_obj) = doc.get("channels").and_then(Value::as_object) {
+        for (ch, ids) in ch_obj {
+            if !allow_dev && ch.eq_ignore_ascii_case("DEV") {
+                continue;
+            }
+            filtered_channels.insert(ch.clone(), ids.clone());
+        }
+    }
     if let Some(arr) = raw_releases {
         for rel in arr {
+            let mut detail = extract_release_detail_summary(rel);
+            let mut chs: Vec<String> = detail
+                .get("channels")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .filter(|c| allow_dev || !c.eq_ignore_ascii_case("DEV"))
+                        .map(String::from)
+                        .collect()
+                })
+                .unwrap_or_default();
+            sort_channels_in_place(&mut chs);
+            let had_any_channel = rel
+                .get("channels")
+                .and_then(Value::as_array)
+                .is_some_and(|a| !a.is_empty());
+            if !allow_dev && had_any_channel && chs.is_empty() {
+                continue;
+            }
+            if let Some(d_obj) = detail.as_object_mut() {
+                d_obj.insert(String::from("channels"), json!(chs));
+            }
             let mut item = rel.clone();
             let state = derive_release_state(rel);
             if let Some(obj) = item.as_object_mut() {
                 obj.insert(String::from("state"), Value::String(String::from(state)));
+                obj.insert(String::from("channels"), json!(chs));
             }
             if let Some(id) = rel.get("id").and_then(Value::as_str) {
-                release_details.insert(id.to_string(), extract_release_detail_summary(rel));
+                release_details.insert(id.to_string(), detail);
             }
             normalized_releases.push(item);
         }
@@ -316,11 +350,18 @@ pub fn build_release_hub_preview_from_doc(
                 .and_then(Value::as_str)
                 .is_some_and(|exp| !exp.is_empty() && exp <= now_s.as_str())
         });
+    let allowed_channels: &[&str] = if allow_dev {
+        &["DEV", "RELEASE_CANDIDATE", "RELEASE"]
+    } else {
+        &["RELEASE_CANDIDATE", "RELEASE"]
+    };
     json!({
         "reachable": true,
         "trusted": false,
         "build_verification": "not-performed",
         "mode": doc.get("mode").and_then(Value::as_str).unwrap_or("remote"),
+        "dev_channel_enabled": allow_dev,
+        "allowed_channels": allowed_channels,
         "endpoint": base,
         "revision": doc.get("revision").and_then(Value::as_u64).unwrap_or(0),
         "updated_at": doc.get("updated_at"),
@@ -332,7 +373,7 @@ pub fn build_release_hub_preview_from_doc(
         "release_count": release_count,
         "releases": normalized_releases,
         "release_details": Value::Object(release_details),
-        "channels": doc.get("channels").cloned().unwrap_or_else(|| json!({})),
+        "channels": Value::Object(filtered_channels),
         "enrolled_installations": enrolled_installations,
     })
 }
@@ -358,6 +399,7 @@ async fn probe_release_hub_installer_binaries(base: &str) -> bool {
 pub async fn fetch_release_hub_catalog_preview(
     endpoint: &str,
     enrolled_installations: &[String],
+    allow_dev: bool,
 ) -> Value {
     let base = endpoint.trim_end_matches('/');
     // Prefer the public read-only catalog export so Entra-protected Release Hubs work without
@@ -378,10 +420,15 @@ pub async fn fetch_release_hub_catalog_preview(
         Ok((status, _, bytes)) => Ok((status, bytes)),
         Err(e) => Err(e),
     };
+    let allowed_channels: &[&str] = if allow_dev {
+        &["DEV", "RELEASE_CANDIDATE", "RELEASE"]
+    } else {
+        &["RELEASE_CANDIDATE", "RELEASE"]
+    };
     match fetched {
         Ok((200, bytes)) => match serde_json::from_slice::<Value>(&bytes) {
             Ok(doc) => {
-                let mut preview = build_release_hub_preview_from_doc(base, &doc, enrolled_installations);
+                let mut preview = build_release_hub_preview_from_doc(base, &doc, enrolled_installations, allow_dev);
                 if let Some(obj) = preview.as_object_mut() {
                     obj.insert(
                         String::from("installer_binaries_available"),
@@ -394,6 +441,8 @@ pub async fn fetch_release_hub_catalog_preview(
                 "reachable": false,
                 "trusted": false,
                 "build_verification": "not-performed",
+                "dev_channel_enabled": allow_dev,
+                "allowed_channels": allowed_channels,
                 "endpoint": base,
                 "revision": 0,
                 "expired": false,
@@ -408,6 +457,8 @@ pub async fn fetch_release_hub_catalog_preview(
             "reachable": false,
             "trusted": false,
             "build_verification": "not-performed",
+            "dev_channel_enabled": allow_dev,
+            "allowed_channels": allowed_channels,
             "endpoint": base,
             "revision": 0,
             "expired": false,
@@ -421,6 +472,8 @@ pub async fn fetch_release_hub_catalog_preview(
             "reachable": false,
             "trusted": false,
             "build_verification": "not-performed",
+            "dev_channel_enabled": allow_dev,
+            "allowed_channels": allowed_channels,
             "endpoint": base,
             "revision": 0,
             "expired": false,
@@ -629,7 +682,15 @@ pub fn provision_from_release_catalog(
         return Err(HubError::unprocessable("release_hub_provision_invalid"));
     }
     let rel_id = body.get("release_id").and_then(Value::as_str).unwrap_or("").trim();
-    let channel = body.get("channel").and_then(Value::as_str).unwrap_or("DEV").trim();
+    let channel = body
+        .get("channel")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("RELEASE_CANDIDATE");
+    if !st.is_channel_allowed(channel) {
+        return Err(HubError::new(403, "dev_channel_requires_vendor_key"));
+    }
     let region = body.get("region").and_then(Value::as_str).unwrap_or("koreacentral").trim();
     let releases = catalog_doc.get("releases").and_then(Value::as_array).ok_or_else(|| HubError::conflict("release_not_found"))?;
     let rel = releases
@@ -657,12 +718,27 @@ pub fn provision_from_release_catalog(
         .and_then(Value::as_u64)
         .or(Some(1));
     let schema_range = manifest_val.get("schema_range").cloned();
-    let rel_channels: Vec<String> = rel
+    let raw_rel_channels: Vec<String> = rel
         .get("channels")
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
-        .filter(|v: &Vec<String>| !v.is_empty())
-        .unwrap_or_else(|| vec![channel.to_string()]);
+        .unwrap_or_default();
+    if !st.dev_channel_enabled
+        && !raw_rel_channels.is_empty()
+        && raw_rel_channels.iter().all(|c| c.eq_ignore_ascii_case("DEV"))
+    {
+        return Err(HubError::new(403, "dev_channel_requires_vendor_key"));
+    }
+    let rel_channels: Vec<String> = if raw_rel_channels.is_empty() {
+        vec![channel.to_string()]
+    } else if st.dev_channel_enabled {
+        raw_rel_channels
+    } else {
+        raw_rel_channels
+            .into_iter()
+            .filter(|c| !c.eq_ignore_ascii_case("DEV"))
+            .collect()
+    };
     let now_s = format_utc_rfc3339_now();
     if !data.installations.contains_key(inst_id) {
         let cfg_dig = sha256_hex(format!("cfg:{inst_id}:{rel_id}").as_bytes());
@@ -671,6 +747,7 @@ pub fn provision_from_release_catalog(
             installation_id: inst_id.to_string(),
             enrollment: String::from("enrolled"),
             installation_key_id: sha256_hex(inst_id.as_bytes())[..16].to_string(),
+            installation_public_key_b64: None,
             channel: channel.to_string(),
             version_range: String::from("*"),
             region: region.to_string(),
@@ -909,7 +986,10 @@ pub async fn resolve_catalog_import_bytes(
     Ok((bytes, sig, kid))
 }
 
-pub fn build_update_status_payload(data: &PersistedLifecycleHubData) -> Value {
+pub fn build_update_status_payload(
+    data: &PersistedLifecycleHubData,
+    dev_channel_enabled: bool,
+) -> Value {
     let accepted = data.accepted_catalog.as_ref().map(|c| {
         json!({
             "revision": c.revision,
@@ -929,9 +1009,15 @@ pub fn build_update_status_payload(data: &PersistedLifecycleHubData) -> Value {
         "observed_at": data.catalog_trust.approved_at,
         "last": Value::Null,
     });
+    let allowed_channels: &[&str] = if dev_channel_enabled {
+        &["DEV", "RELEASE_CANDIDATE", "RELEASE"]
+    } else {
+        &["RELEASE_CANDIDATE", "RELEASE"]
+    };
     json!({
         "mode": "review",
-        "allowed_channels": ["DEV", "RELEASE_CANDIDATE", "RELEASE"],
+        "dev_channel_enabled": dev_channel_enabled,
+        "allowed_channels": allowed_channels,
         "max_new_releases": 25,
         "check_interval_seconds": 300,
         "access": "anonymous",
@@ -1014,15 +1100,49 @@ mod tests {
             "https://hub.msfdai.com",
             &export_doc,
             &[String::from("inst-demo")],
+            true,
         );
         assert_eq!(preview["reachable"], true);
+        assert_eq!(preview["dev_channel_enabled"], true);
         assert_eq!(preview["releases"][0]["state"], "published");
         assert_eq!(preview["release_details"]["0.5.0"]["stencil_id"], "lite-observe-alert");
         assert_eq!(preview["release_details"]["0.5.0"]["enabled_panel_count"], 5);
         assert_eq!(preview["release_details"]["0.5.0"]["digest_verified"], true);
         assert_eq!(preview["release_details"]["0.5.0"]["component_digests"]["core-control-plane"], dg_core);
 
-        let st = LifecycleHubState::open_ephemeral("https://hub.msfdai.com");
+        // Customer mode (allow_dev = false) hides DEV channel and DEV-only releases.
+        let customer_preview = build_release_hub_preview_from_doc(
+            "https://hub.msfdai.com",
+            &export_doc,
+            &[String::from("inst-demo")],
+            false,
+        );
+        assert_eq!(customer_preview["dev_channel_enabled"], false);
+        assert_eq!(customer_preview["allowed_channels"], json!(["RELEASE_CANDIDATE", "RELEASE"]));
+        assert_eq!(customer_preview["release_count"], 0);
+        assert!(customer_preview["channels"].get("DEV").is_none());
+
+        let customer_st = LifecycleHubState::open_ephemeral_with_dev_channel("https://hub.msfdai.com", false);
+        let mut customer_data = PersistedLifecycleHubData::fresh(
+            String::from("https://hub.msfdai.com"),
+            String::from("test"),
+        );
+        let mut customer_body = Map::new();
+        customer_body.insert(String::from("installation_id"), json!("inst-demo"));
+        customer_body.insert(String::from("release_id"), json!("0.5.0"));
+        customer_body.insert(String::from("channel"), json!("DEV"));
+        let dev_err = provision_from_release_catalog(
+            &customer_st,
+            &mut customer_data,
+            "https://hub.msfdai.com",
+            &export_doc,
+            &customer_body,
+        )
+        .expect_err("customer mode must reject DEV provision");
+        assert_eq!(dev_err.status, 403);
+        assert_eq!(dev_err.code, "dev_channel_requires_vendor_key");
+
+        let st = LifecycleHubState::open_ephemeral_with_dev_channel("https://hub.msfdai.com", true);
         let mut data = PersistedLifecycleHubData::fresh(
             String::from("https://hub.msfdai.com"),
             String::from("test"),
@@ -1030,6 +1150,7 @@ mod tests {
         let mut body = Map::new();
         body.insert(String::from("installation_id"), json!("inst-demo"));
         body.insert(String::from("release_id"), json!("0.5.0"));
+        body.insert(String::from("channel"), json!("DEV"));
         let receipt = provision_from_release_catalog(&st, &mut data, "https://hub.msfdai.com", &export_doc, &body)
             .expect("provision succeeds from public export");
         assert_eq!(receipt["stencil_id"], "lite-observe-alert");
@@ -1067,11 +1188,17 @@ mod tests {
                 "manifest": "{}"
             }]
         });
-        let preview = build_release_hub_preview_from_doc("https://hub.msfdai.com", &doc, &[]);
+        let preview = build_release_hub_preview_from_doc("https://hub.msfdai.com", &doc, &[], true);
         assert_eq!(
             preview["release_details"]["0.5.1"]["channels"],
             json!(["DEV", "RELEASE_CANDIDATE", "RELEASE", "CUSTOM"])
         );
+        let customer_preview = build_release_hub_preview_from_doc("https://hub.msfdai.com", &doc, &[], false);
+        assert_eq!(
+            customer_preview["release_details"]["0.5.1"]["channels"],
+            json!(["RELEASE_CANDIDATE", "RELEASE", "CUSTOM"])
+        );
+        assert!(customer_preview["channels"].get("DEV").is_none());
         let parsed = parse_export_releases(&doc);
         assert_eq!(parsed[0].channels, vec!["DEV", "RELEASE_CANDIDATE", "RELEASE", "CUSTOM"]);
 
@@ -1088,5 +1215,35 @@ mod tests {
                 {"channel": "RELEASE_CANDIDATE", "release_id": "0.5.1"}
             ])
         );
+    }
+
+    #[test]
+    fn dev_channel_detection_follows_integrity_key_and_override() {
+        let base = std::env::temp_dir().join(format!("fdai-dev-ch-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let sub = base.join("lifecycle_rs/hub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(base.join(".git")).unwrap();
+
+        // Without secrets/integrity-signing-key.pem -> customer mode (RC -> Release only)
+        assert!(!crate::hub_state::detect_dev_channel_enabled_with(None, None, &sub));
+        // Explicit override can enable DEV
+        assert!(crate::hub_state::detect_dev_channel_enabled_with(Some("1"), None, &sub));
+
+        // With secrets/integrity-signing-key.pem -> key-holder mode (DEV -> RC -> Release)
+        std::fs::create_dir_all(base.join("secrets")).unwrap();
+        let key_file = base.join("secrets/integrity-signing-key.pem");
+        std::fs::write(&key_file, "placeholder").unwrap();
+        assert!(crate::hub_state::detect_dev_channel_enabled_with(None, None, &sub));
+        // Explicit override=0 forces customer mode even when key exists
+        assert!(!crate::hub_state::detect_dev_channel_enabled_with(Some("0"), None, &sub));
+        // Explicit FDAI_INTEGRITY_KEY path pointing to existing file enables DEV
+        assert!(crate::hub_state::detect_dev_channel_enabled_with(
+            None,
+            Some(key_file.to_str().unwrap()),
+            &std::env::temp_dir(),
+        ));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
