@@ -477,6 +477,7 @@
     let rulesLiveCollected = null;
     let rulesLiveSecurity = null;
     let rulesLiveSubShield = null;
+    let rulesLiveLockedMandatory = null;
     let rulesLiveSeverityFacets = null;
     let rulesLiveMandatoryTotal = null;
     let rulesLiveEnabledTotal = null;
@@ -588,45 +589,50 @@
       const enabledCnt = RULES.filter((r) => r.enabled).length;
       const disabledCnt = RULES.length - enabledCnt;
       const badge = document.getElementById("govRulePolicySummaryBadge");
+      const tabRules = document.getElementById("govTabCountRules");
       const railAll = document.getElementById("govRailCountAll");
-      const railAct = document.getElementById("govRailCountActive");
-      const railCol = document.getElementById("govRailCountCollected");
+      const cntMand = document.getElementById("govCountMandatory");
+      const cntOptOn = document.getElementById("govCountOptionalEnabled");
+      const cntDis = document.getElementById("govCountDisabled");
       const railSec = document.getElementById("govRailCountSecurity");
       const railSubShield = document.getElementById("govRailCountSubShield");
       const subShieldLoadedCnt = RULES.filter((r) => r.source === "Subscription Shield" || String(r.id || "").startsWith("sub-shield.")).length;
       if (rulesSourceMode === "live" && rulesLiveTotal == null) {
         setBadgeEl(badge, "neutral", rulesLiveStatusText || "운영 규칙 확인 중...", true);
+        if (tabRules) tabRules.textContent = "-";
         if (railAll) railAll.textContent = "-";
-        if (railAct) railAct.textContent = "-";
-        if (railCol) railCol.textContent = "-";
+        if (cntMand) cntMand.textContent = "-";
+        if (cntOptOn) cntOptOn.textContent = "-";
+        if (cntDis) cntDis.textContent = "-";
         if (railSec) railSec.textContent = "-";
         if (railSubShield) railSubShield.textContent = subShieldLoadedCnt > 0 ? String(subShieldLoadedCnt) : "-";
         return;
       }
       const useLiveCounts = rulesSourceMode === "live" && rulesLiveTotal != null && rulesLiveMandatoryTotal != null;
+      const dispTotal = useLiveCounts ? rulesLiveTotal : RULES.length;
       const dispMand = useLiveCounts ? rulesLiveMandatoryTotal : mandatoryCnt;
       const dispEn = useLiveCounts && rulesLiveEnabledTotal != null ? rulesLiveEnabledTotal : enabledCnt;
       const dispOptOn = Math.max(0, dispEn - dispMand);
       const dispDis = useLiveCounts && rulesLiveDisabledTotal != null
         ? rulesLiveDisabledTotal
-        : Math.max(0, (useLiveCounts ? rulesLiveTotal : RULES.length) - dispEn);
+        : Math.max(0, dispTotal - dispEn);
       setBadgeEl(
         badge,
         "live",
         `필수 잠금 ${Number(dispMand).toLocaleString("ko-KR")} · 선택 활성 ${Number(dispOptOn).toLocaleString("ko-KR")} · 비활성 ${Number(dispDis).toLocaleString("ko-KR")}`,
         true
       );
+      const fmtCount = (n) => Number(n).toLocaleString("ko-KR");
+      if (tabRules) tabRules.textContent = fmtCount(dispTotal);
+      if (railAll) railAll.textContent = fmtCount(dispTotal);
+      if (cntMand) cntMand.textContent = fmtCount(dispMand);
+      if (cntOptOn) cntOptOn.textContent = fmtCount(dispOptOn);
+      if (cntDis) cntDis.textContent = fmtCount(dispDis);
       if (rulesSourceMode === "live" && rulesLiveTotal != null) {
-        if (railAll) railAll.textContent = Number(rulesLiveTotal).toLocaleString("ko-KR");
-        if (railAct) railAct.textContent = Number(rulesLiveActive != null ? rulesLiveActive : enabledCnt).toLocaleString("ko-KR");
-        if (railCol) railCol.textContent = Number(rulesLiveCollected != null ? rulesLiveCollected : disabledCnt).toLocaleString("ko-KR");
-        if (railSec && rulesLiveSecurity != null) railSec.textContent = Number(rulesLiveSecurity).toLocaleString("ko-KR");
+        if (railSec && rulesLiveSecurity != null) railSec.textContent = fmtCount(rulesLiveSecurity);
         if (railSubShield) railSubShield.textContent = String(rulesLiveSubShield != null ? rulesLiveSubShield : (subShieldLoadedCnt > 0 ? subShieldLoadedCnt : "-"));
       } else {
-        if (railAll) railAll.textContent = String(RULES.length);
-        if (railAct) railAct.textContent = String(enabledCnt);
-        if (railCol) railCol.textContent = String(disabledCnt);
-        if (railSec) railSec.textContent = String(RULES.filter((r) => r.category === "보안").length);
+        if (railSec) railSec.textContent = fmtCount(RULES.filter((r) => r.category === "보안").length);
         if (railSubShield) railSubShield.textContent = String(subShieldLoadedCnt > 0 ? subShieldLoadedCnt : 35);
       }
     }
@@ -1417,6 +1423,7 @@
         if (actState === "enabled" && !r.enabled) return false;
         if (actState === "disabled" && r.enabled) return false;
         if (actState === "mandatory" && !r.mandatoryActive) return false;
+        if (actState === "optional|enabled" && (r.mandatoryActive || !r.enabled)) return false;
         if (actState === "optional" && r.mandatoryActive) return false;
         if (actState === "locked_constitutional_floor" && !r.lockedMandatory && r.activationPolicy !== "locked_constitutional_floor") return false;
         if (q && !(r.id + " " + r.title + " " + r.resLabel + " " + hResourceType(r.resLabel) + " " + r.category + " " + r.source).toLowerCase().includes(q)) return false;
@@ -1552,20 +1559,30 @@
       const subShieldRailCount = rulesSourceMode === "live"
         ? (rulesLiveSubShield != null ? rulesLiveSubShield : filtered.length)
         : filtered.length;
+      const lockedFloorCnt = rulesLiveLockedMandatory != null ? rulesLiveLockedMandatory : 44;
+      const rulesAllLabel = actState === "mandatory"
+        ? `필수 잠금 (${Number(scopeTotalDisplay).toLocaleString("ko-KR")}건)`
+        : actState === "optional|enabled"
+          ? `선택 활성 (${Number(scopeTotalDisplay).toLocaleString("ko-KR")}건)`
+          : actState === "disabled"
+            ? `비활성 규칙 (${Number(scopeTotalDisplay).toLocaleString("ko-KR")}건)`
+            : actState === "enabled"
+              ? `활성화됨 (${Number(scopeTotalDisplay).toLocaleString("ko-KR")}건)`
+              : `전체 규칙 (${Number(totalDisplay).toLocaleString("ko-KR")}건)`;
       const titleMap = {
         "rules-all": rulesSourceMode === "live" && rulesLiveTotal == null
           ? "탐지 규칙 카탈로그 · 전체 규칙 (미측정)"
-          : `탐지 규칙 카탈로그 · 전체 규칙 (${Number(totalDisplay).toLocaleString("ko-KR")}건)`,
-        "rules-active": rulesSourceMode === "live" && rulesLiveActive == null && rulesLiveTotal == null
-          ? "탐지 규칙 카탈로그 · 활성 카탈로그 (미측정)"
-          : `탐지 규칙 카탈로그 · 활성 카탈로그 (${Number(activeRailCount).toLocaleString("ko-KR")}건)`,
-        "rules-collected": rulesSourceMode === "live" && rulesLiveCollected == null && rulesLiveTotal == null
-          ? "탐지 규칙 카탈로그 · 외부 수집 규칙 (미측정)"
-          : `탐지 규칙 카탈로그 · 외부 수집 규칙 (${Number(collectedRailCount).toLocaleString("ko-KR")}건)`,
+          : `탐지 규칙 카탈로그 · ${rulesAllLabel}`,
+        "rules-active": rulesSourceMode === "live" && rulesLiveEnabledTotal == null && rulesLiveTotal == null
+          ? "탐지 규칙 카탈로그 · 활성화됨 (미측정)"
+          : `탐지 규칙 카탈로그 · 활성화됨 (${Number(scopeTotalDisplay).toLocaleString("ko-KR")}건)`,
+        "rules-collected": rulesSourceMode === "live" && rulesLiveDisabledTotal == null && rulesLiveTotal == null
+          ? "탐지 규칙 카탈로그 · 비활성 규칙 (미측정)"
+          : `탐지 규칙 카탈로그 · 비활성 규칙 (${Number(scopeTotalDisplay).toLocaleString("ko-KR")}건)`,
         "rules-security": rulesSourceMode === "live" && rulesLiveTotal == null
-          ? "탐지 규칙 카탈로그 · 보안 규칙 전용 (미측정)"
-          : `탐지 규칙 카탈로그 · 보안 규칙 전용 (${Number(securityRailCount).toLocaleString("ko-KR")}건)`,
-        "rules-subscription-shield": `탐지 규칙 카탈로그 · 구독 보안 가드 (${Number(subShieldRailCount).toLocaleString("ko-KR")}건 · 절대 잠금 44종)`
+          ? "탐지 규칙 카탈로그 · 보안 규칙 (미측정)"
+          : `탐지 규칙 카탈로그 · 보안 규칙 (${Number(securityRailCount).toLocaleString("ko-KR")}건)`,
+        "rules-subscription-shield": `탐지 규칙 카탈로그 · 구독 보안 가드 (${Number(subShieldRailCount).toLocaleString("ko-KR")}건 · 절대 잠금 ${Number(lockedFloorCnt).toLocaleString("ko-KR")}종)`
       };
       const titleEl = document.getElementById("govRulesCenterTitle");
       if (titleEl && titleMap[activeRail]) titleEl.textContent = titleMap[activeRail];
@@ -1741,11 +1758,12 @@
         if (mVal !== "all") chips.push({ label: `모드: ${mVal}`, onRemove: () => { const el = document.getElementById("govRuleMode"); if (el) el.value = "all"; triggerRefetchOrRender(); } });
         if (aVal !== "all") {
           const actLabelMap = {
-            enabled: "활성화됨 (ON)",
+            enabled: "활성화됨 (ON 전체)",
             disabled: "비활성화됨 (OFF)",
             mandatory: "필수 잠금 (긴급·높음)",
-            optional: "선택 제어 가능",
-            locked_constitutional_floor: "절대 잠금 (44종)"
+            "optional|enabled": "선택 활성 (보통·낮음 ON)",
+            optional: "선택 제어 가능 (보통·낮음 전체)",
+            locked_constitutional_floor: "절대 잠금 (예외 불가)"
           };
           chips.push({ label: `활성: ${actLabelMap[aVal] || aVal}`, onRemove: () => { const el = document.getElementById("govRuleActState"); if (el) el.value = "all"; triggerRefetchOrRender(); } });
         }

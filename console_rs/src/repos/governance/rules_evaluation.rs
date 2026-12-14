@@ -564,7 +564,23 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
 
     let total_all = snap.details_total + sub_shield_total;
     let mandatory_total = snap.details_mandatory + sub_shield_total;
-    let non_mandatory_active = snap.details_non_mandatory_active;
+    let non_mandatory_active = if overrides_map.is_empty() {
+        snap.details_non_mandatory_active
+    } else {
+        snap.details
+            .iter()
+            .filter(|entry| {
+                if is_mandatory_rule_severity(&entry.severity_lower) {
+                    return false;
+                }
+                overrides_map
+                    .get(&entry.rule_id)
+                    .and_then(|o| o.get("enabled"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(entry.origin == "active")
+            })
+            .count() as u64
+    };
     let origin_active_raw = snap.details_origin_active + sub_shield_total;
     let origin_collected_raw = snap.details_origin_collected;
     let critical_count = snap.details_critical + sub_shield_critical;

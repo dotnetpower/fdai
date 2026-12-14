@@ -764,7 +764,8 @@
           }
           const advisorLink = params.framework === "adv-waf" || params.adv_pillar || params.adv_rule || params.adv_viewing || params.adv_sort || params.advisor_view;
           const rail = advisorLink ? "adv-waf" : governanceRulesRailKey(params.framework || "rules-all");
-          const button = document.querySelector(`[data-rule-rail="${CSS.escape(rail)}"]`);
+          const isLegacyRulesRail = rail === "rules-active" || rail === "rules-collected";
+          const button = isLegacyRulesRail ? document.querySelector('[data-rule-rail="rules-all"]') : document.querySelector(`[data-rule-rail="${CSS.escape(rail)}"]`);
           if (button) {
             if (advisorLink) {
               const advHidden = Boolean(document.getElementById("govAdvisorWafPane")?.hidden);
@@ -1191,7 +1192,6 @@
           }
         }
       }
-      if (guideStrip) guideStrip.hidden = isShieldRail;
       if (topPill) {
         topPill.classList.toggle("is-active", isShieldRail);
         topPill.setAttribute("aria-pressed", String(isShieldRail));

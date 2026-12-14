@@ -1112,6 +1112,7 @@
     const railCnt = document.getElementById("govAdvWafCount");
     if (railCnt && typeof k.matching_recommendations === "number") {
       railCnt.textContent = `${Number(k.matching_recommendations).toLocaleString("ko-KR")}건`;
+      railCnt.hidden = false;
     }
     const maxBoost = items.reduce((mx, r) => Math.max(mx, Number(r.potential_score_increase_pct || 0)), 0);
     const activeRuleId = (st.activeRule && st.activeRule.id) || (new URLSearchParams(location.search || "").get("adv_rule") || "");

@@ -470,8 +470,13 @@
       });
     }
     function iconForResourceType(resType) {
+      if (typeof window.fdaiResolveAzureIcon === "function") {
+        return window.fdaiResolveAzureIcon(resType, "");
+      }
       const t = String(resType || "").toLowerCase();
-      if (t.includes("kubernetes") || t.includes("aks") || t.includes("managedcluster")) return "/azure-icons/kubernetes-services.svg";
+      if (t.includes("resource-group") || t.includes("resourcegroup")) return "/azure-icons/resource-groups.svg";
+      if (t.includes("subscription")) return "/azure-icons/subscriptions.svg";
+      if (t.includes("kubernetes") || t.includes("managedcluster")) return "/azure-icons/kubernetes-services.svg";
       if (t.includes("containerapp") || t.includes("container-app")) return "/azure-icons/container-apps.svg";
       if (t.includes("postgres")) return "/azure-icons/postgresql.svg";
       if (t.includes("cosmos")) return "/azure-icons/cosmos-db.svg";
@@ -486,7 +491,8 @@
       if (t.includes("waf")) return "/azure-icons/waf-policy.svg";
       if (t.includes("firewall")) return "/azure-icons/firewall.svg";
       if (t.includes("load-balancer") || t.includes("loadbalancer")) return "/azure-icons/load-balancer.svg";
-      if (t.includes("gateway") || t.includes("apim") || t.includes("apimanagement")) return "/azure-icons/application-gateway.svg";
+      if (t.includes("apim") || t.includes("apimanagement") || t.includes("api-gateway")) return "/azure-icons/api-management-services.svg";
+      if (t.includes("gateway")) return "/azure-icons/application-gateway.svg";
       if (t.includes("registry") || t.includes("acr")) return "/azure-icons/container-registry.svg";
       if (t.includes("vmss") || t.includes("scaleset") || t.includes("scale-set")) return "/azure-icons/vm-scale-sets.svg";
       if (t.includes("virtualmachine") || t.includes("virtual-machine") || t.includes("compute.vm")) return "/azure-icons/virtual-machine.svg";
@@ -498,9 +504,9 @@
       if (t.includes("public-ip") || t.includes("publicip")) return "/azure-icons/public-ip.svg";
       if (t.includes("nsg") || t.includes("securitygroup")) return "/azure-icons/network-security-group.svg";
       if (t.includes("networkinterface") || t.includes("network.interface")) return "/azure-icons/network-interface.svg";
+      if (t.includes("dns")) return "/azure-icons/dns-zones.svg";
       if (t.includes("network") || t.includes("vnet")) return "/azure-icons/virtual-network.svg";
-      if (t.includes("subscription")) return "/azure-icons/subscriptions.svg";
-      return "/azure-icons/resource-groups.svg";
+      return "/azure-icons/resource-graph.svg";
     }
     function normalizeRuleCategory(rawCat) {
       const c = String(rawCat || "").trim().toLowerCase();
@@ -653,6 +659,7 @@
       else if (activeRail === "rules-security" && typeof payload.filtered_total === "number") rulesLiveSecurity = payload.filtered_total;
       if (typeof sum.subscription_shield_total === "number") rulesLiveSubShield = sum.subscription_shield_total;
       else if (activeRail === "rules-subscription-shield" && typeof payload.filtered_total === "number") rulesLiveSubShield = payload.filtered_total;
+      if (typeof sum.locked_mandatory_count === "number") rulesLiveLockedMandatory = sum.locked_mandatory_count;
       const linkedRule = findRuleByDeepLink(selGetItem());
       if (linkedRule) selectedRuleId = linkedRule.id;
       else if (!RULES.some((r) => r.id === selectedRuleId)) selectedRuleId = RULES.length ? RULES[0].id : "";
@@ -681,11 +688,15 @@
       }
       const badge = document.getElementById("govRulePolicySummaryBadge");
       if (badge && typeof sum.mandatory_count === "number") {
-        const optEnabled = Math.max(0, (rulesLiveActive || 0) - sum.mandatory_count);
+        const effEnabled = rulesLiveEnabledTotal != null ? rulesLiveEnabledTotal : sum.mandatory_count;
+        const optEnabled = Math.max(0, effEnabled - sum.mandatory_count);
+        const effDisabled = rulesLiveDisabledTotal != null
+          ? rulesLiveDisabledTotal
+          : Math.max(0, (rulesLiveTotal || 0) - effEnabled);
         setBadgeEl(
           badge,
           "live",
-          `실DB 필수 잠금 ${Number(sum.mandatory_count).toLocaleString("ko-KR")} · 선택 활성 ${Number(optEnabled).toLocaleString("ko-KR")} · 비활성 ${Number(rulesLiveCollected || 0).toLocaleString("ko-KR")}`,
+          `필수 잠금 ${Number(sum.mandatory_count).toLocaleString("ko-KR")} · 선택 활성 ${Number(optEnabled).toLocaleString("ko-KR")} · 비활성 ${Number(effDisabled).toLocaleString("ko-KR")}`,
           true
         );
       }
@@ -1406,8 +1417,15 @@
         const d = res.data.data;
         secPostureCache = d;
         const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
-        setTxt("govRailCountSecurity", fmtNumKo(d.security_rules?.security_rules_total));
+        if (rulesLiveSecurity == null) {
+          setTxt("govRailCountSecurity", fmtNumKo(d.security_rules?.security_rules_total));
+        }
         setTxt("govSecCountCves", fmtNumKo(d.msrc_csaf?.total_cves));
+        const tabSec = document.getElementById("govTabCountSecurity");
+        if (tabSec && typeof d.msrc_csaf?.total_cves === "number") {
+          tabSec.textContent = `${fmtNumKo(d.msrc_csaf.total_cves)} CVE`;
+          tabSec.hidden = false;
+        }
         setTxt("govSecCountUnknown", `${fmtNumKo(d.unknown_vulnerability_governance?.summary?.lens_count)}종`);
         setTxt("govSecCountPolicies", `${fmtNumKo(d.msrc_csaf?.runtime_detected_unique_cves)} CVE`);
         if (typeof d.msrc_csaf?.urgent_advisories_count === "number") {

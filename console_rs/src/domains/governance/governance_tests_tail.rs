@@ -329,7 +329,27 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
         .ok_or_else(|| String::from("missing repo root"))?
         .to_path_buf();
 
-    // Stage 1 [P0 UI]: Verify governance.html exposes subscription-shield rail + locked_constitutional_floor filter
+    // Stage 1 [P0 UI]: Verify governance.html exposes top 4-section tabs, reconciled status chips, subscription-shield rail + locked_constitutional_floor filter
+    assert!(
+        TEMPLATE.contains("id=\"govRulesTopNav\"")
+            && TEMPLATE.contains("data-rules-section=\"rules\"")
+            && TEMPLATE.contains("data-rules-section=\"frameworks\"")
+            && TEMPLATE.contains("data-rules-section=\"security\"")
+            && TEMPLATE.contains("data-rules-section=\"advisor\""),
+        "governance.html missing top 4-section tab bar"
+    );
+    assert!(
+        !TEMPLATE.contains("class=\"gov-nav-group\""),
+        "governance.html should not render collapsible left-rail accordion groups"
+    );
+    assert!(
+        TEMPLATE.contains("id=\"govRailCountAll\"")
+            && TEMPLATE.contains("id=\"govCountMandatory\"")
+            && TEMPLATE.contains("id=\"govCountOptionalEnabled\"")
+            && TEMPLATE.contains("id=\"govCountDisabled\"")
+            && TEMPLATE.contains("value=\"optional|enabled\""),
+        "governance.html missing unified status filter chips and optional|enabled option"
+    );
     assert!(
         TEMPLATE.contains("data-rule-rail=\"rules-subscription-shield\""),
         "governance.html missing subscription-shield rail button"

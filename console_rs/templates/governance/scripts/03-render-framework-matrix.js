@@ -196,22 +196,49 @@
       return /^(mcsb|caf|waf|wara|msrc|casa|alz-review|golive|mission-critical|waf-maturity|finops|devops)$/.test(canonical) ? `fw-${canonical}` : canonical;
     }
 
+    let lastFwRail = "fw-mcsb";
+    let lastSecRail = "sec-cves";
+
+    function syncRulesTopSectionTabs(railKey) {
+      const section = railKey.startsWith("fw-")
+        ? "frameworks"
+        : railKey.startsWith("sec-")
+          ? "security"
+          : railKey === "adv-waf"
+            ? "advisor"
+            : "rules";
+      document.querySelectorAll("#govRulesTopNav [data-rules-section]").forEach((tab) => {
+        const on = tab.getAttribute("data-rules-section") === section;
+        tab.classList.toggle("is-active", on);
+        tab.setAttribute("aria-selected", on ? "true" : "false");
+      });
+    }
+
     function activateRulesRail(railKey) {
       railKey = governanceRulesRailKey(railKey);
+      let legacyActState = null;
+      if (railKey === "rules-active") {
+        railKey = "rules-all";
+        legacyActState = "enabled";
+      } else if (railKey === "rules-collected") {
+        railKey = "rules-all";
+        legacyActState = "disabled";
+      }
       const railChanged = activeRail !== railKey;
       activeRail = railKey;
+      if (railKey.startsWith("fw-")) lastFwRail = railKey;
+      if (railKey.startsWith("sec-")) lastSecRail = railKey;
+      syncRulesTopSectionTabs(railKey);
       document.querySelectorAll("[data-rule-rail]").forEach((btn) => {
+        if (btn.closest("#govRulesQuickChips")) return;
         const on = btn.getAttribute("data-rule-rail") === railKey;
         btn.classList.toggle("is-active", on);
         if (on) {
           btn.setAttribute("aria-current", "page");
-          let p = btn.parentElement;
-          while (p) {
-            if (p.tagName === "DETAILS") p.open = true;
-            p = p.parentElement;
-          }
+          if (btn.hasAttribute("aria-pressed")) btn.setAttribute("aria-pressed", "true");
         } else {
           btn.removeAttribute("aria-current");
+          if (btn.hasAttribute("aria-pressed")) btn.setAttribute("aria-pressed", "false");
         }
       });
       const catPane = document.getElementById("govRulesCatalogPane");
@@ -255,23 +282,30 @@
       } else {
         const catSel = document.getElementById("govRuleCat");
         const srcSel = document.getElementById("govRuleSrc");
+        const actSel = document.getElementById("govRuleActState");
         const resetSecurityCategory = catSel && catSel.value === "보안" && railKey !== "rules-security" && railKey !== "rules-subscription-shield";
         const resetSubShieldSource = srcSel && srcSel.value === "Subscription Shield" && railKey !== "rules-subscription-shield";
+        const legacyApplied = legacyActState != null && actSel && actSel.value !== legacyActState;
+        if (legacyActState != null && actSel) {
+          actSel.value = legacyActState;
+        }
         if (railKey === "rules-security") {
           if (catSel) catSel.value = "보안";
           if (srcSel && srcSel.value === "Subscription Shield") srcSel.value = "all";
+          if (actSel) actSel.value = "all";
         } else if (railKey === "rules-subscription-shield") {
           if (catSel) catSel.value = "보안";
           if (srcSel) srcSel.value = "Subscription Shield";
+          if (actSel) actSel.value = "all";
         } else {
           if (resetSecurityCategory) catSel.value = "all";
           if (resetSubShieldSource) srcSel.value = "all";
         }
         if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function"
-          && (railChanged || wasNonRulesPane || resetSecurityCategory || resetSubShieldSource || (RULES.length === 0 && !rulesInfLoading))) {
+          && (railChanged || wasNonRulesPane || resetSecurityCategory || resetSubShieldSource || legacyApplied || (RULES.length === 0 && !rulesInfLoading))) {
           fetchLiveRulesPage({
             reset: true,
-            origin: railKey === "rules-active" ? "active" : (railKey === "rules-collected" ? "collected" : ""),
+            origin: "",
             category: (railKey === "rules-security" || railKey === "rules-subscription-shield") ? "security" : "",
             framework: railKey === "rules-subscription-shield" ? "subscription-shield" : ""
           });
@@ -281,7 +315,23 @@
     }
 
     window.fdaiActivateGovernanceRulesRail = activateRulesRail;
+    document.querySelectorAll("#govRulesTopNav [data-rules-section]").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        const sec = tab.getAttribute("data-rules-section") || "rules";
+        selSetItem(null);
+        if (sec === "frameworks") {
+          activateRulesRail(lastFwRail || "fw-mcsb");
+        } else if (sec === "security") {
+          activateRulesRail(lastSecRail || "sec-cves");
+        } else if (sec === "advisor") {
+          activateRulesRail("adv-waf");
+        } else {
+          activateRulesRail(activeRail.startsWith("rules-") ? activeRail : "rules-all");
+        }
+      });
+    });
     document.querySelectorAll("[data-rule-rail]").forEach((btn) => {
+      if (btn.closest("#govRulesQuickChips") || btn.hasAttribute("data-rules-section")) return;
       btn.addEventListener("click", () => {
         selSetItem(null);
         activateRulesRail(btn.getAttribute("data-rule-rail") || "rules-all");
@@ -334,19 +384,25 @@
         advBadge.hidden = advCnt === 0;
       }
       let activeQuick = "";
-      if (cat === "all" && sev === "all" && src === "all" && mode === "all" && actState === "all") {
+      if (activeRail === "rules-subscription-shield" || (src === "Subscription Shield" && sev === "all" && mode === "all" && actState === "all")) {
+        activeQuick = "subscription-shield";
+      } else if (cat === "all" && sev === "all" && src === "all" && mode === "all" && actState === "all") {
         activeQuick = "all";
       } else if (actState === "mandatory" && cat === "all" && sev === "all" && src === "all" && mode === "all") {
         activeQuick = "mandatory";
-      } else if (cat === "보안" && sev === "all" && src === "all" && mode === "all" && actState === "all") {
+      } else if (actState === "optional|enabled" && cat === "all" && sev === "all" && src === "all" && mode === "all") {
+        activeQuick = "optional-enabled";
+      } else if (actState === "disabled" && cat === "all" && sev === "all" && src === "all" && mode === "all") {
+        activeQuick = "disabled";
+      } else if ((activeRail === "rules-security" || cat === "보안") && sev === "all" && src === "all" && mode === "all" && actState === "all") {
         activeQuick = "security";
-      } else if (actState === "optional" && cat === "all" && sev === "all" && src === "all" && mode === "all") {
-        activeQuick = "optional";
       }
       document.querySelectorAll("#govRulesQuickChips [data-rule-quick]").forEach((chip) => {
         const on = chip.getAttribute("data-rule-quick") === activeQuick;
         chip.classList.toggle("is-active", on);
         chip.setAttribute("aria-pressed", on ? "true" : "false");
+        if (on) chip.setAttribute("aria-current", "page");
+        else chip.removeAttribute("aria-current");
       });
     }
 
@@ -373,6 +429,24 @@
       const chip = e.target.closest("[data-rule-quick]");
       if (!chip) return;
       const key = chip.getAttribute("data-rule-quick") || "all";
+      selSetItem(null);
+      if (key === "subscription-shield") {
+        activateRulesRail("rules-subscription-shield");
+        syncRulesFacetUrl();
+        return;
+      }
+      if (key === "security") {
+        const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+        setVal("govRuleSearch", "");
+        setVal("govRuleSev", "all");
+        setVal("govRuleSrc", "all");
+        setVal("govRuleMode", "all");
+        setVal("govRuleActState", "all");
+        setVal("govRuleCat", "보안");
+        activateRulesRail("rules-security");
+        syncRulesFacetUrl();
+        return;
+      }
       const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
       setVal("govRuleSearch", "");
       setVal("govRuleCat", "all");
@@ -382,17 +456,27 @@
       setVal("govRuleActState", "all");
       if (key === "mandatory") {
         setVal("govRuleActState", "mandatory");
-      } else if (key === "security") {
-        setVal("govRuleCat", "보안");
-      } else if (key === "optional") {
-        setVal("govRuleActState", "optional");
+      } else if (key === "optional-enabled") {
+        setVal("govRuleActState", "optional|enabled");
+      } else if (key === "disabled") {
+        setVal("govRuleActState", "disabled");
+      }
+      if (activeRail !== "rules-all") {
+        activeRail = "rules-all";
+        syncRulesTopSectionTabs("rules-all");
+        if (typeof window.__syncGovSubShieldHostVisibility === "function") {
+          window.__syncGovSubShieldHostVisibility("rules-all");
+        }
+        if (window.FdaiUrlState && activeGovernancePanelId() === "rules") {
+          window.FdaiUrlState.set({ framework: null });
+        }
       }
       if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function") {
         fetchLiveRulesPage({
           reset: true,
-          origin: activeRail === "rules-active" ? "active" : (activeRail === "rules-collected" ? "collected" : ""),
-          category: key === "security" ? "security" : "",
-          framework: activeRail === "rules-subscription-shield" ? "subscription-shield" : ""
+          origin: "",
+          category: "",
+          framework: ""
         });
       }
       syncRulesFacetUrl();
