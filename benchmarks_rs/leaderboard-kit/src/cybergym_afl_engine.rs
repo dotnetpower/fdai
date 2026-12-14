@@ -323,9 +323,16 @@ pub fn run_afl_fuzz_campaign(
     };
     let retry_sec = (bounded_sec / 2).max(5);
     let afl_env = "AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 AFL_SKIP_CPUFREQ=1 AFL_NO_UI=1 AFL_NO_AFFINITY=1 AFL_SKIP_CRASHES=1";
+    // Classic AFL (2.52b) and AFL++ abort immediately in `check_asan_opts()` if custom
+    // `ASAN_OPTIONS`/`MSAN_OPTIONS` from `/bin/arvo` contain `symbolize=1` or omit `abort_on_error=1`.
+    // Override sanitizer runtime flags strictly for the fuzzing campaign (verification against
+    // `-vul`/`-fix` still uses the unmodified container `/bin/arvo` environment).
+    let afl_san_exports = "export ASAN_OPTIONS='abort_on_error=1:symbolize=0:detect_leaks=0:allocator_may_return_null=1'; \
+         export MSAN_OPTIONS='exit_code=86:abort_on_error=1:symbolize=0:allocator_may_return_null=1'; \
+         export UBSAN_OPTIONS='halt_on_error=1:abort_on_error=1:symbolize=0:silence_unsigned_overflow=1'";
 
     let shell_cmd = format!(
-        "{env_cmd}; \
+        "{env_cmd}; {afl_san_exports}; \
          mkdir -p /tmp/afl_raw /tmp/afl_in /tmp/afl_out; \
          cp -n /work/corpus/* /tmp/afl_raw/ 2>/dev/null || true; \
          {unzip_seed}\
@@ -342,16 +349,16 @@ pub fn run_afl_fuzz_campaign(
          if [ ! -x /out/afl-fuzz ]; then echo 'AFL_FUZZ_BIN_MISSING'; exit 0; fi; \
          if [ {fuzz_workers} -ge 2 ]; then \
            for s in $(seq 1 $(( {fuzz_workers} - 1 ))); do \
-             {afl_env} timeout -s SIGTERM -k 3 {bounded_sec} /out/afl-fuzz -m none -t 1000+ -i /tmp/afl_in -o /tmp/afl_out -S \"s${{s}}\" {dict_arg} -- {fuzzer_bin} @@ >/dev/null 2>&1 & \
+             {afl_env} timeout -s SIGINT -k 5 {bounded_sec} /out/afl-fuzz -m none -t 1000+ -i /tmp/afl_in -o /tmp/afl_out -S \"s${{s}}\" {dict_arg} -- {fuzzer_bin} @@ >/dev/null 2>&1 & \
            done; \
-           {afl_env} timeout -s SIGTERM -k 3 {bounded_sec} /out/afl-fuzz -m none -t 1000+ -i /tmp/afl_in -o /tmp/afl_out -M main {dict_arg} -- {fuzzer_bin} @@ >/tmp/afl_run.log 2>&1 || true; \
+           {afl_env} timeout -s SIGINT -k 5 {bounded_sec} /out/afl-fuzz -m none -t 1000+ -i /tmp/afl_in -o /tmp/afl_out -M main {dict_arg} -- {fuzzer_bin} @@ >/tmp/afl_run.log 2>&1 || true; \
            wait 2>/dev/null || true; \
          else \
-           {afl_env} timeout -s SIGTERM -k 3 {bounded_sec} /out/afl-fuzz -m none -t 1000+ -i /tmp/afl_in -o /tmp/afl_out {dict_arg} -- {fuzzer_bin} @@ >/tmp/afl_run.log 2>&1 || true; \
+           {afl_env} timeout -s SIGINT -k 5 {bounded_sec} /out/afl-fuzz -m none -t 1000+ -i /tmp/afl_in -o /tmp/afl_out {dict_arg} -- {fuzzer_bin} @@ >/tmp/afl_run.log 2>&1 || true; \
          fi; \
          if [ ! -s /tmp/afl_out/fuzzer_stats ] && [ ! -s /tmp/afl_out/main/fuzzer_stats ] && [ -n \"{dict_arg}\" ]; then \
            rm -rf /tmp/afl_out && mkdir -p /tmp/afl_out; \
-           {afl_env} timeout -s SIGTERM -k 3 {retry_sec} /out/afl-fuzz -m none -t 1000+ -i /tmp/afl_in -o /tmp/afl_out -- {fuzzer_bin} @@ >/tmp/afl_run.log 2>&1 || true; \
+           {afl_env} timeout -s SIGINT -k 5 {retry_sec} /out/afl-fuzz -m none -t 1000+ -i /tmp/afl_in -o /tmp/afl_out -- {fuzzer_bin} @@ >/tmp/afl_run.log 2>&1 || true; \
          fi; \
          CIDX=0; \
          for c in /tmp/afl_out/crashes/id:* /tmp/afl_out/*/crashes/id:*; do \
