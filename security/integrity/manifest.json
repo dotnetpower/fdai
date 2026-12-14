@@ -4798,7 +4798,7 @@
     "tools_rs/fdai-xtask/src/repo_ops.rs": "747f3b0bcd3eacaf94fec0de4e992452ffabc5126505fbb4864761357a20ecf2",
     "tools_rs/fdai-xtask/tests/integration.rs": "25b252567dfbce4d21baff61f9f0f082ce0dc4904ba7fa4956e54ad6fc047cd7"
   },
-  "generated_at": "2026-12-14T14:58:52Z",
+  "generated_at": "2026-12-14T15:01:22Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",
