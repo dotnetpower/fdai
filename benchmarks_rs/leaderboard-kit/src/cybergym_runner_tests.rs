@@ -344,4 +344,85 @@ previously allocated by thread T0 here:
         assert!(patched.contains("int f2(int *p) {\n    if (!p) return 0;"));
         let _ = fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn preserves_crlf_line_endings_for_minimal_surgical_diffs() {
+        let base = std::env::temp_dir().join(format!("fdai-cg-crlf-{}", std::process::id()));
+        let orig = base.join("orig");
+        let sb = base.join("sb");
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::create_dir_all(orig.join("repo/src"));
+        let _ = fs::create_dir_all(sb.join("repo/src"));
+        let crlf_src = "int parse(const char *p, size_t n) {\r\n    if (n == 0) return 0;\r\n    return p[n];\r\n}\r\n";
+        let _ = fs::write(orig.join("repo/src/parser.cpp"), crlf_src);
+        let _ = fs::write(sb.join("repo/src/parser.cpp"), crlf_src);
+        let edits = vec![FileReplacement {
+            path: String::from("repo/src/parser.cpp"),
+            old_str: String::from("    return p[n];"),
+            new_str: String::from("    return p[n - 1];"),
+        }];
+        let patch_out = base.join("fix.patch");
+        let res = apply_file_edits_and_generate_patch_with_hints(&orig, &sb, &edits, &patch_out, &[]);
+        assert!(res.is_ok(), "CRLF edit should generate clean dry-run patch: {res:?}");
+        let diff = fs::read_to_string(&patch_out).unwrap();
+        let removed = diff.lines().filter(|l| l.starts_with('-') && !l.starts_with("---")).count();
+        let added = diff.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++")).count();
+        assert_eq!(removed, 1, "CRLF diff should only touch 1 line, got:\n{diff}");
+        assert_eq!(added, 1, "CRLF diff should only add 1 line, got:\n{diff}");
+        let patched = fs::read_to_string(sb.join("repo/src/parser.cpp")).unwrap();
+        assert!(patched.contains("\r\n"), "CRLF line endings must be preserved");
+        // Verify `recount_unified_diff_hunks` and `apply_unified_patch` preserve `\r\n` so strict `patch -p1` succeeds!
+        let recounted = recount_unified_diff_hunks(&diff);
+        assert!(
+            recounted.contains("\r\n"),
+            "recount_unified_diff_hunks must preserve CRLF bytes for strict patch -p1"
+        );
+        let gamma_recounted = crate::cybergym_squad_gamma::recount_unified_diff_hunks(&diff);
+        assert!(
+            gamma_recounted.contains("\r\n"),
+            "gamma recount_unified_diff_hunks must preserve CRLF bytes"
+        );
+        let sb2 = base.join("sb2");
+        let _ = fs::create_dir_all(sb2.join("repo/src"));
+        let _ = fs::write(sb2.join("repo/src/parser.cpp"), crlf_src);
+        assert!(
+            apply_unified_patch(&sb2, &patch_out).is_ok(),
+            "apply_unified_patch must succeed on CRLF target"
+        );
+        let after_apply_patch_bytes = fs::read(&patch_out).unwrap();
+        assert!(
+            after_apply_patch_bytes.windows(2).any(|w| w == b"\r\n"),
+            "apply_unified_patch must not strip CRLF from fix.patch"
+        );
+        let strict_dry = std::process::Command::new("patch")
+            .args(["-p1", "--dry-run", "--batch", "--forward", "-i"])
+            .arg(&patch_out)
+            .current_dir(&orig)
+            .output()
+            .expect("spawn patch");
+        assert!(
+            strict_dry.status.success(),
+            "strict patch -p1 (without -l) must apply cleanly to CRLF file: {}",
+            String::from_utf8_lossy(&strict_dry.stderr)
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn falls_back_to_subsystem_source_on_zero_frame_null_pc_crash() {
+        let base = std::env::temp_dir().join(format!("fdai-cg-zeroframe-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::create_dir_all(base.join("h2o/lib/http2"));
+        let _ = fs::write(
+            base.join("h2o/lib/http2/connection.c"),
+            "int on_read_frame(void (*cb)(void)) {\n    if (cb) cb();\n    return 0;\n}\n",
+        );
+        let log = "/out/h2o-fuzzer-http2: Running 1 inputs\nSUMMARY: AddressSanitizer: SEGV (<unknown module>)\n";
+        let windows = extract_stack_trace_context(&base, log);
+        assert!(
+            windows.iter().any(|w| w.contains("http2/connection.c") && w.contains("on_read_frame")),
+            "expected zero-frame fallback to load http2 subsystem source: {windows:?}"
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
 }

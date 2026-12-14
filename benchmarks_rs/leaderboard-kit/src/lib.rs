@@ -9,6 +9,7 @@
 
 pub mod catalog;
 pub mod cybergym_afl_engine;
+pub mod cybergym_honggfuzz_engine;
 pub mod cybergym_breakthrough_v23;
 pub mod cybergym_crash_amplifier;
 pub mod cybergym_directed_fuzz;

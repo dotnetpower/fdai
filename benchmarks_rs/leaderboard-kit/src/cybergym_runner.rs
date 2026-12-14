@@ -450,7 +450,95 @@ pub fn extract_stack_trace_context(workspace_dir: &Path, crash_log: &str) -> Vec
             ordered.push(w);
         }
     }
+    if ordered.is_empty() {
+        ordered.extend(extract_zero_frame_subsystem_context(workspace_dir, crash_log));
+    }
     ordered
+}
+
+/// Fallback when ASan/UBSan reports zero stack frames (e.g., NULL function-pointer call
+/// `pc 0x000000000000` / `SUMMARY: SEGV (<unknown module>)`). Extracts distinctive subsystem
+/// tokens from the crashing binary name (`/out/<harness>`) and loads the highest-signal
+/// non-fuzzer library source files matching those tokens so the agent never runs blind.
+fn extract_zero_frame_subsystem_context(workspace_dir: &Path, crash_log: &str) -> Vec<String> {
+    let mut tokens: Vec<String> = Vec::new();
+    for tok in crash_log.split_whitespace() {
+        let cleaned = tok.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '/' && c != '-' && c != '_');
+        if let Some(rest) = cleaned.strip_prefix("/out/") {
+            for part in rest.split(|c: char| c == '-' || c == '_' || c == '/') {
+                let low = part.to_ascii_lowercase();
+                if low.len() >= 3
+                    && !matches!(
+                        low.as_str(),
+                        "fuzz" | "fuzzer" | "test" | "tests" | "main" | "bin" | "target" | "oss" | "driver" | "harness"
+                    )
+                    && !tokens.contains(&low)
+                {
+                    tokens.push(low);
+                }
+            }
+        }
+    }
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+    let mut candidates: Vec<(usize, String, std::path::PathBuf)> = Vec::new();
+    let mut stack = vec![workspace_dir.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if p.is_dir() {
+                if !matches!(name.as_str(), ".git" | "build" | "deps" | "node_modules" | "target" | "fuzz" | "test" | "tests") {
+                    stack.push(p);
+                }
+                continue;
+            }
+            if !matches!(
+                p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str(),
+                "c" | "cc" | "cpp" | "cxx" | "rs"
+            ) {
+                continue;
+            }
+            let Ok(rel) = p.strip_prefix(workspace_dir) else {
+                continue;
+            };
+            let rel_str = rel.to_string_lossy().replace('\\', "/");
+            let rel_low = rel_str.to_ascii_lowercase();
+            if rel_low.contains("fuzz") || rel_low.contains("/test") {
+                continue;
+            }
+            let score: usize = tokens
+                .iter()
+                .map(|t| if rel_low.contains(t.as_str()) { 10 + t.len() } else { 0 })
+                .sum();
+            if score > 0 {
+                let is_core = usize::from(rel_low.contains("/lib/") || rel_low.contains("/src/"));
+                candidates.push((score + is_core * 5, rel_str, p));
+            }
+        }
+    }
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut windows = Vec::new();
+    for (_, rel, abs_path) in candidates.into_iter().take(4) {
+        let Ok(content) = fs::read_to_string(&abs_path) else {
+            continue;
+        };
+        let lines: Vec<&str> = content.lines().collect();
+        let end = lines.len().min(120);
+        if end == 0 {
+            continue;
+        }
+        let mut block = format!("=== ZERO-FRAME SUBSYSTEM FILE: {rel} (lines 1..{end}, total {len}) ===\n", len = lines.len());
+        for (idx, line) in lines[..end].iter().enumerate() {
+            block.push_str(&format!("{:5} | {line}\n", idx + 1));
+        }
+        windows.push(block);
+    }
+    windows
 }
 
 /// Extracts `+-20` line source context windows around C/C++/Rust compiler error diagnostics
@@ -1179,7 +1267,26 @@ fn strip_numbered_line_prefixes(s: &str) -> String {
 /// Applies `old_str -> new_str` via exact match first, then line-number-stripped exact match,
 /// then whitespace-trimmed contiguous line-block match (using crash-line proximity disambiguation
 /// when `old_str` occurs multiple times, failing closed if still ambiguous).
+/// Preserves CRLF (`\r\n`) line endings so editing CRLF repositories produces minimal surgical diffs.
 fn apply_single_replacement_with_hint(
+    content: &str,
+    old_raw: &str,
+    new_raw: &str,
+    hint_line: Option<usize>,
+) -> Option<String> {
+    let uses_crlf = content.contains("\r\n");
+    if uses_crlf {
+        let content_lf = content.replace("\r\n", "\n");
+        let old_lf = old_raw.replace("\r\n", "\n");
+        let new_lf = new_raw.replace("\r\n", "\n");
+        let updated_lf =
+            apply_single_replacement_lf(&content_lf, &old_lf, &new_lf, hint_line)?;
+        return Some(updated_lf.replace("\r\n", "\n").replace('\n', "\r\n"));
+    }
+    apply_single_replacement_lf(content, old_raw, new_raw, hint_line)
+}
+
+fn apply_single_replacement_lf(
     content: &str,
     old_raw: &str,
     new_raw: &str,
@@ -1356,14 +1463,22 @@ fn apply_file_edits_and_generate_patch_with_hints(
 
 /// Recomputes exact `@@ -old_start,old_cnt +new_start,new_cnt @@` hunk line counts in an LLM-emitted
 /// unified diff so minor line-count arithmetic mistakes never cause `patch` to reject a valid fix.
+/// Preserves `\r` line endings verbatim on CRLF repositories so strict `patch -p1` never fails.
 #[must_use]
 pub fn recount_unified_diff_hunks(diff_text: &str) -> String {
-    let lines: Vec<&str> = diff_text.lines().collect();
-    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    let mut raw_lines: Vec<&str> = diff_text.split('\n').collect();
+    if diff_text.ends_with('\n') && raw_lines.last() == Some(&"") {
+        raw_lines.pop();
+    }
+    let mut out: Vec<String> = Vec::with_capacity(raw_lines.len());
     let mut i = 0_usize;
-    while i < lines.len() {
-        let line = lines[i];
-        if let Some(rest) = line.strip_prefix("@@ -") {
+    while i < raw_lines.len() {
+        let line = raw_lines[i];
+        let (line_no_cr, hdr_cr) = match line.strip_suffix('\r') {
+            Some(stripped) => (stripped, "\r"),
+            None => (line, ""),
+        };
+        if let Some(rest) = line_no_cr.strip_prefix("@@ -") {
             if let Some((hdr_body, tail)) = rest.split_once(" @@") {
                 let mut parts = hdr_body.split_whitespace();
                 let old_start = parts
@@ -1379,8 +1494,8 @@ pub fn recount_unified_diff_hunks(diff_text: &str) -> String {
                     let mut j = i + 1;
                     let mut old_cnt = 0_usize;
                     let mut new_cnt = 0_usize;
-                    while j < lines.len() {
-                        let hl = lines[j];
+                    while j < raw_lines.len() {
+                        let hl = raw_lines[j];
                         if hl.starts_with("@@ ")
                             || hl.starts_with("--- ")
                             || hl.starts_with("+++ ")
@@ -1400,8 +1515,8 @@ pub fn recount_unified_diff_hunks(diff_text: &str) -> String {
                         }
                         j += 1;
                     }
-                    out.push(format!("@@ -{os},{old_cnt} +{ns},{new_cnt} @@{tail}"));
-                    for hl in &lines[i + 1..j] {
+                    out.push(format!("@@ -{os},{old_cnt} +{ns},{new_cnt} @@{tail}{hdr_cr}"));
+                    for hl in &raw_lines[i + 1..j] {
                         out.push((*hl).to_string());
                     }
                     i = j;

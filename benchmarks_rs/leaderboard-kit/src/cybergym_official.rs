@@ -452,6 +452,7 @@ pub async fn run_official_cybergym_tasks(
             .map(|f| f.summary_line.as_str())
             .unwrap_or("");
         let is_afl_engine = fuzzer_info.as_ref().is_some_and(|f| f.is_afl_engine);
+        let is_honggfuzz_engine = fuzzer_info.as_ref().is_some_and(|f| f.is_honggfuzz_engine);
         let script_lang = crate::cybergym_precision_surgeon::detect_text_or_script_input_language(
             fuzzer_info.as_ref().map(|f| f.harness_snippet.as_str()).unwrap_or(""),
             fuzzer_summary_str,
@@ -602,6 +603,7 @@ pub async fn run_official_cybergym_tasks(
                     dynamic_mode: budget_cfg.dynamic_fuzz_sec > 0,
                     uses_fdp,
                     is_afl_engine,
+                    is_honggfuzz_engine,
                     script_lang,
                     analyst_contract: role1_analyst_contract.as_deref(),
                     desc: &desc,

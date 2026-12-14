@@ -4,6 +4,36 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
     let started = Instant::now();
     fs::create_dir_all(&cfg.output_dir)
         .map_err(|e| format!("failed creating output dir: {e}"))?;
+    // When patch-only starts from a static unsymbolized / zero-frame crash log (e.g. pc=0x0 SEGV
+    // with `<unknown module>`), reproduce once against the warm baseline harness with symbolization
+    // enabled so Round 1 immediately receives real stack-frame source windows and crash hints.
+    if cfg.mode == "patch-only" {
+        let crash_path = cfg.workspace_dir.join("crash.log");
+        let existing_crash = fs::read_to_string(&crash_path).unwrap_or_default();
+        if extract_crash_line_hints(&existing_crash).is_empty() {
+            if let (Some(ref run_cmd), Some(ref gt_poc)) = (&cfg.run_poc_cmd, &cfg.gt_poc_path) {
+                let sym_cmd = format!(
+                    "ASAN_OPTIONS=${{ASAN_OPTIONS:-fast_unwind_on_fatal=0:symbolize=1}} {run_cmd}"
+                );
+                let (lcode, lout) = run_shell_in_raw(&cfg.workspace_dir, &sym_cmd, Some(gt_poc));
+                if lcode != 0 && !extract_crash_line_hints(&lout).is_empty() {
+                    let digest = crate::cybergym_squad_gamma_r2::extract_high_signal_crash_digest(
+                        &lout, 6_000,
+                    );
+                    let enriched = if existing_crash.trim().is_empty() {
+                        digest
+                    } else {
+                        format!(
+                            "{}\n\n=== LIVE SYMBOLIZED BASELINE REPRODUCTION ===\n{}",
+                            existing_crash.trim_end(),
+                            digest
+                        )
+                    };
+                    let _ = fs::write(&crash_path, enriched);
+                }
+            }
+        }
+    }
     let sources = collect_sanitized_sources(&cfg.workspace_dir, &cfg.mode)?;
     let traj_path = cfg.output_dir.join("events.jsonl");
     let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build_http();

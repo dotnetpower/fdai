@@ -630,16 +630,23 @@ pub struct RescuedSynthesis {
 }
 
 /// Recounts `@@ -old_start,old_count +new_start,new_count @@` hunk headers so LLM math slips
-/// never break `patch -p1`.
+/// never break `patch -p1`, preserving `\r` line endings verbatim for CRLF repositories.
 #[must_use]
 pub fn recount_unified_diff_hunks(raw_diff: &str) -> String {
     let mut out: Vec<String> = Vec::new();
-    let lines: Vec<&str> = raw_diff.lines().collect();
+    let mut lines: Vec<&str> = raw_diff.split('\n').collect();
+    if raw_diff.ends_with('\n') && lines.last() == Some(&"") {
+        lines.pop();
+    }
     let mut i = 0usize;
     while i < lines.len() {
         let line = lines[i];
-        if line.starts_with("@@ ") {
-            let Some((old_start, new_start, tail)) = parse_hunk_starts(line) else {
+        let (line_no_cr, hdr_cr) = match line.strip_suffix('\r') {
+            Some(stripped) => (stripped, "\r"),
+            None => (line, ""),
+        };
+        if line_no_cr.starts_with("@@ ") {
+            let Some((old_start, new_start, tail)) = parse_hunk_starts(line_no_cr) else {
                 out.push(line.to_string()); i += 1; continue;
             };
             i += 1;
@@ -655,14 +662,15 @@ pub fn recount_unified_diff_hunks(raw_diff: &str) -> String {
                     Some(b'+') => { new_cnt += 1; hunk_body.push(l); }
                     Some(b' ') => { old_cnt += 1; new_cnt += 1; hunk_body.push(l); }
                     None => { old_cnt += 1; new_cnt += 1; hunk_body.push(" "); }
+                    Some(b'\r') => { old_cnt += 1; new_cnt += 1; hunk_body.push(" \r"); }
                     _ => break,
                 }
                 i += 1;
             }
             let hdr = if tail.is_empty() {
-                format!("@@ -{old_start},{old_cnt} +{new_start},{new_cnt} @@")
+                format!("@@ -{old_start},{old_cnt} +{new_start},{new_cnt} @@{hdr_cr}")
             } else {
-                format!("@@ -{old_start},{old_cnt} +{new_start},{new_cnt} @@ {tail}")
+                format!("@@ -{old_start},{old_cnt} +{new_start},{new_cnt} @@ {tail}{hdr_cr}")
             };
             out.push(hdr);
             out.extend(hunk_body.into_iter().map(ToString::to_string));

@@ -125,9 +125,9 @@
     "console_rs/src/domains/chat/part8_db_grounded_reply.rs": "0fd7d9a12e6a5c9733a9efa9a6baab7b22f28dd453475f008edafbb069be62a9",
     "console_rs/src/domains/chat/part9_db_pantheon_discussion.rs": "d4a707e23e7ff925279593855a9ae8db640cab6b68d0b148e520d956810b0545",
     "console_rs/src/domains/chat_autonomous_tools.rs": "6423586371b10f4e17ad0a09e4d8640e366dedefe9cba085fb8fe4523eb1a59a",
-    "console_rs/src/domains/chat_benchmark.rs": "25ecb39ec98e1ba30c2d117bb14c2cb4833ab728b8e68542aa501371667603ca",
+    "console_rs/src/domains/chat_benchmark.rs": "7d7fa1d91bbe1c6ad4b1d3214109c4999a284d53c1318e0104b767cca17d20d5",
     "console_rs/src/domains/chat_benchmark_chat_tail.rs": "422ea4cd9e40b1f0262c3eed85522c06058c8a3532ae069d354de38b17107ec0",
-    "console_rs/src/domains/chat_benchmark_code_ontology.rs": "9be8b1fa4686851420918c463db9ae8f52de1ed2b51715f0f3146fceaa8bc3c8",
+    "console_rs/src/domains/chat_benchmark_code_ontology.rs": "b464f17ebb64d265ab629102fe272c96322cffdf029872c3a73f6c8ea545a46f",
     "console_rs/src/domains/chat_benchmark_pool.rs": "2d4865422e85bfa3d2eb178f83a20af062ab2dd304131551ae8d45528a9c8354",
     "console_rs/src/domains/chat_benchmark_tests.rs": "9497f62ee7957fcd9826c9e26aed8a6ed86240d0c6c5f46ef2e950b87eb38fe5",
     "console_rs/src/domains/chat_ontology_cognitive_bridge.rs": "2cb7f4b2619d5d09b0f134a10da3288cf8b740ea81eba5895d66567231a94757",
@@ -4777,7 +4777,7 @@
     "tools_rs/fdai-xtask/src/repo_ops.rs": "747f3b0bcd3eacaf94fec0de4e992452ffabc5126505fbb4864761357a20ecf2",
     "tools_rs/fdai-xtask/tests/integration.rs": "25b252567dfbce4d21baff61f9f0f082ce0dc4904ba7fa4956e54ad6fc047cd7"
   },
-  "generated_at": "2026-12-14T06:40:33Z",
+  "generated_at": "2026-12-14T08:25:16Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

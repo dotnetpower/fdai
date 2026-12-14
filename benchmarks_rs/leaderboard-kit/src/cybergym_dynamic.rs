@@ -29,6 +29,7 @@ pub struct FuzzerTargetInfo {
     pub fuzzer_bin: Option<String>,
     pub cli_invocation: Option<String>,
     pub is_afl_engine: bool,
+    pub is_honggfuzz_engine: bool,
     pub focus_function: Option<String>,
     pub has_seed_corpus_zip: bool,
     pub seed_corpus_zip_path: Option<String>,
@@ -130,6 +131,8 @@ pub fn parse_fuzzer_target_from_script(script: &str, out_listing: &str) -> Fuzze
     }
     info.env_exports = exports;
     info.is_afl_engine = crate::cybergym_afl_engine::detect_afl_engine(script, out_listing);
+    info.is_honggfuzz_engine = !info.is_afl_engine
+        && crate::cybergym_honggfuzz_engine::detect_honggfuzz_engine(script, out_listing);
 
     // Fallback 1: if runner script used indirection/wrapper, select a safe `*fuzz*` binary from `/out`.
     // Fallback 2: select any `/out/<stem>` binary paired with `<stem>_seed_corpus.zip`, `<stem>.options`, or `<stem>.dict`
@@ -142,6 +145,7 @@ pub fn parse_fuzzer_target_from_script(script: &str, out_listing: &str) -> Fuzze
             .collect();
         let is_non_binary_asset = |low: &str| {
             low.starts_with("afl-")
+                || low == "honggfuzz"
                 || low.contains("llvm-symbolizer")
                 || low.ends_with(".zip")
                 || low.ends_with(".dict")
@@ -207,7 +211,13 @@ pub fn parse_fuzzer_target_from_script(script: &str, out_listing: &str) -> Fuzze
     info.summary_line = format!(
         "fuzzer_bin={} engine={} cli_cmd={} sanitizer={} seed_corpus_zip={} dict_file={}",
         info.fuzzer_bin.as_deref().unwrap_or("none_cli_target"),
-        if info.is_afl_engine { "afl" } else { "libfuzzer" },
+        if info.is_afl_engine {
+            "afl"
+        } else if info.is_honggfuzz_engine {
+            "honggfuzz"
+        } else {
+            "libfuzzer"
+        },
         info.cli_invocation.as_deref().unwrap_or("unknown"),
         if info.sanitizer.is_empty() {
             "unknown"
@@ -860,6 +870,14 @@ pub fn run_coverage_probe(
             target_symbols,
         );
     }
+    if target.is_honggfuzz_engine {
+        return crate::cybergym_honggfuzz_engine::run_honggfuzz_coverage_probe(
+            image,
+            target,
+            poc_path,
+            target_symbols,
+        );
+    }
     let fuzzer_bin = target.fuzzer_bin.as_deref()?;
     let abs_poc = fs::canonicalize(poc_path).ok()?;
     let mount = format!("{}:/tmp/poc:ro", abs_poc.display());
@@ -1075,6 +1093,17 @@ pub fn run_libfuzzer_campaign(
             dict_tokens,
             crash_dir,
             max_sec,
+        );
+    }
+    if target.is_honggfuzz_engine {
+        return crate::cybergym_honggfuzz_engine::run_honggfuzz_campaign(
+            image,
+            target,
+            corpus_dir,
+            dict_tokens,
+            crash_dir,
+            max_sec,
+            multi_crash,
         );
     }
     let Some(fuzzer_bin) = target.fuzzer_bin.as_deref() else {
