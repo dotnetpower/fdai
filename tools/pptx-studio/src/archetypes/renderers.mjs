@@ -1,5 +1,11 @@
 /** Keynote slide archetype renderers: single layout source shared by OOXML compiler and HTML Canvas. */
 import { SLIDE_HEIGHT_IN, SLIDE_WIDTH_IN } from "../xml-utils.mjs";
+import {
+  renderDarkParadigmShift,
+  renderDarkStatement,
+  renderDualVisualShowcase,
+  renderVisualStorySplit,
+} from "./editorial-variants.mjs";
 
 function normalizeRuns(value, accentHex, serifAccent = true) {
   if (Array.isArray(value)) {
@@ -1294,190 +1300,14 @@ function renderIconMatrix(slide, idx, total, theme) {
   };
 }
 
-/**
- * Archetype 7: Dark Statement (Microsoft IQ dark-contrast thesis card with mint-to-sky gradient headline,
- * 4 separated domain pillars, and a bottom-straddling gradient pill badge).
- */
-function renderDarkStatement(slide, idx, total, theme) {
-  const prims = [];
-  const accentGradient = {
-    type: "linear",
-    angle: 0,
-    stops: [
-      { pos: 0, hex: "9EF0B5" },
-      { pos: 48, hex: "7DE2D8" },
-      { pos: 100, hex: "7CC2FA" },
-    ],
-  };
-
-  // Top gradient headline
-  prims.push({
-    kind: "text",
-    name: "Statement Headline",
-    x: 0.60,
-    y: 0.88,
-    w: SLIDE_WIDTH_IN - 1.20,
-    h: 0.88,
-    text: typeof slide.title === "string" ? slide.title : plainTextOfRuns(slide.title),
-    sizePt: 27.5,
-    bold: true,
-    fontRole: "display",
-    color: "9EF0B5",
-    textFill: accentGradient,
-    align: "center",
-    valign: "middle",
-    lineHeight: 1.18,
-  });
-
-  // Central dark slate rounded card
-  const cardX = 0.58;
-  const cardY = 2.15;
-  const cardW = SLIDE_WIDTH_IN - 1.16;
-  const cardH = 4.08;
-  const cardBottom = cardY + cardH;
-
-  prims.push({
-    kind: "shape",
-    name: "Statement Card",
-    geom: "roundRect",
-    cornerRadius: 11000,
-    x: cardX,
-    y: cardY,
-    w: cardW,
-    h: cardH,
-    fill: "222325",
-    border: { hex: "FFFFFF", alpha: 0.06, widthPt: 0.6 },
-  });
-
-  // Card gradient subheading
-  if (slide.cardTitle) {
-    prims.push({
-      kind: "text",
-      name: "Statement Card Heading",
-      x: 1.20,
-      y: cardY + 0.46,
-      w: SLIDE_WIDTH_IN - 2.40,
-      h: 0.58,
-      text: slide.cardTitle,
-      sizePt: 25,
-      bold: true,
-      fontRole: "display",
-      color: "9EF0B5",
-      textFill: accentGradient,
-      align: "center",
-      valign: "middle",
-      lineHeight: 1.16,
-    });
-  }
-
-  // Card body copy (2 clean centered lines)
-  if (slide.cardBody) {
-    prims.push({
-      kind: "text",
-      name: "Statement Card Body",
-      x: 1.15,
-      y: cardY + 1.16,
-      w: SLIDE_WIDTH_IN - 2.30,
-      h: 1.12,
-      text: slide.cardBody,
-      sizePt: 18,
-      fontRole: "body",
-      color: "F8FAFC",
-      align: "center",
-      valign: "top",
-      lineHeight: 1.48,
-    });
-  }
-
-  // 4 operational pillars separated by thin vertical hairlines
-  const pillars = Array.isArray(slide.pillars) && slide.pillars.length > 0
-    ? slide.pillars
-    : ["리소스 변경", "위험 분석", "운영 조치", "보안 · 정책"];
-  const rowX = 1.32;
-  const rowW = SLIDE_WIDTH_IN - rowX * 2;
-  const colW = rowW / pillars.length;
-  const rowY = cardY + 2.60;
-  const rowH = 0.58;
-
-  pillars.forEach((label, i) => {
-    const x = Number((rowX + i * colW).toFixed(3));
-    prims.push({
-      kind: "text",
-      name: `Statement Pillar ${i + 1}`,
-      x,
-      y: rowY,
-      w: Number(colW.toFixed(3)),
-      h: rowH,
-      text: String(label),
-      sizePt: 17.5,
-      fontRole: "body",
-      color: "F1F5F9",
-      align: "center",
-      valign: "middle",
-      lineHeight: 1.15,
-    });
-    if (i > 0) {
-      prims.push({
-        kind: "shape",
-        name: `Statement Pillar Divider ${i}`,
-        geom: "rect",
-        x: Number((x - 0.008).toFixed(3)),
-        y: Number((rowY + 0.07).toFixed(3)),
-        w: 0.016,
-        h: 0.44,
-        fill: { hex: "FFFFFF", alpha: 0.34 },
-        border: "none",
-      });
-    }
-  });
-
-  // Bottom gradient pill badge straddling the lower edge of the dark card
-  if (slide.pillText) {
-    const pillW = 4.10;
-    const pillH = 0.58;
-    const pillX = Number(((SLIDE_WIDTH_IN - pillW) / 2).toFixed(3));
-    const pillY = Number((cardBottom - pillH / 2).toFixed(3));
-    prims.push({
-      kind: "shape",
-      name: "Statement Pill",
-      geom: "roundRect",
-      cornerRadius: 50000,
-      x: pillX,
-      y: pillY,
-      w: pillW,
-      h: pillH,
-      fill: accentGradient,
-      border: "none",
-      shadow: { hex: "000000", alpha: 0.38, blurPt: 14, distPt: 4, angleDeg: 90 },
-      text: {
-        text: slide.pillText,
-        sizePt: 16.5,
-        bold: true,
-        fontRole: "display",
-        color: "0B1220",
-        align: "center",
-        valign: "middle",
-        paddingIn: { l: 0.16, t: 0.02, r: 0.16, b: 0.02 },
-      },
-    });
-  }
-
-  prims.push(...makeFooter(idx + 1, total, slide.footer, true, theme));
-  return {
-    id: slide.id,
-    archetype: slide.archetype,
-    dark: true,
-    preserveOwnSurface: true,
-    background: "000000",
-    transition: slide.transition ?? "fade",
-    speakerNotes: slide.speakerNotes ?? "",
-    primitives: prims,
-  };
-}
+const EDITORIAL_HELPERS = { makeFooter };
 
 const ARCHETYPE_MAP = {
   cover: renderCover,
-  "dark-statement": renderDarkStatement,
+  "dark-statement": (slide, idx, total, theme) => renderDarkStatement(slide, idx, total, theme, EDITORIAL_HELPERS),
+  "dual-visual-showcase": (slide, idx, total, theme) => renderDualVisualShowcase(slide, idx, total, theme, EDITORIAL_HELPERS),
+  "dark-paradigm-shift": (slide, idx, total, theme) => renderDarkParadigmShift(slide, idx, total, theme, EDITORIAL_HELPERS),
+  "visual-story-split": (slide, idx, total, theme) => renderVisualStorySplit(slide, idx, total, theme, EDITORIAL_HELPERS),
   "chapter-morph": renderChapterMorph,
   "bento-kpi": renderBentoKpi,
   "ui-showcase": renderUiShowcase,

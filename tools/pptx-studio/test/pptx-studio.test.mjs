@@ -57,7 +57,7 @@ test("fact-check passes grounded sample deck and rejects ungrounded numbers", as
 
   const okReport = runFactCheck(ir, facts);
   assert.equal(okReport.passed, true, JSON.stringify(okReport.findings));
-  assert.equal(okReport.slides.length, 11);
+  assert.equal(okReport.slides.length, 12);
 
   // Inject an ungrounded hallucinated figure and verify deterministic rejection
   const tampered = structuredClone(ir);
@@ -81,11 +81,10 @@ test("compiles Keynote OOXML .pptx with valid ZIP, XML, Morph, SVG blip, groups,
       captureConsoleUrl: null, // deterministic offline test path
     });
 
-    assert.equal(res.stats.slides, 11);
-    assert.ok(res.stats.totalGroups >= 26, `expected grouped cards/tiles, got ${res.stats.totalGroups}`);
-    assert.ok(res.stats.totalSvgs >= 16, `expected vector svgBlips, got ${res.stats.totalSvgs}`);
-    assert.equal(res.stats.morphSlides, 1);
-    assert.ok(res.stats.animatedSlides >= 10);
+    assert.equal(res.stats.slides, 12);
+    assert.ok(res.stats.totalGroups >= 23, `expected grouped cards/tiles, got ${res.stats.totalGroups}`);
+    assert.ok(res.stats.totalSvgs >= 23, `expected vector svgBlips, got ${res.stats.totalSvgs}`);
+    assert.ok(res.stats.animatedSlides >= 11);
 
     // Independent Python zipfile + ElementTree OOXML verification (validates CRC, XML well-formedness, and rels)
     const verifyPy = `
@@ -115,24 +114,24 @@ with zipfile.ZipFile(path) as z:
     assert "<a:gradFill" in s2, "Slide 2 missing gradient fill on headline/pill"
     assert 'name="Statement Pill"' in s2, "Slide 2 missing Statement Pill"
     assert 'name="Statement Pillar Divider 3"' in s2, "Slide 2 missing 4-pillar dividers"
-    # Verify Morph on slide 4, 5 UI showcase slides (5..9), svgBlip on slide 10, notes on all 11 slides
-    s4 = z.read("ppt/slides/slide4.xml").decode("utf-8")
-    assert "p159:morph" in s4, "Slide 4 missing p159:morph"
-    assert "!!morph-pill" in s4, "Slide 4 missing Morph object naming"
-    assert "<p:grpSp>" in s4, "Slide 4 missing grouped Bento cards"
-    assert "outerShdw" in s4, "Slide 4 missing soft card shadow"
-    for idx in range(5, 10):
+    # Verify Slides 3..5 (AlphaGo + Ontology Options A/B/C) embed vector svgBlips and omit T0 jargon
+    for idx in (3, 4, 5):
+        sx = z.read(f"ppt/slides/slide{idx}.xml").decode("utf-8")
+        assert "asvg:svgBlip" in sx, f"Slide {idx} missing lossless SVG vector graphics"
+        assert "T0" not in sx, f"Slide {idx} should not expose opaque T0 jargon"
+    # Verify 5 UI showcase slides (6..10), svgBlip on slide 11, notes on all 12 slides
+    for idx in range(6, 11):
         sx = z.read(f"ppt/slides/slide{idx}.xml").decode("utf-8")
         assert 'blurRad="317500"' in sx, f"Slide {idx} missing 25pt floating UI shadow"
         assert 'prst="roundRect"' in sx, f"Slide {idx} missing roundRect image masking"
-    s10 = z.read("ppt/slides/slide10.xml").decode("utf-8")
-    assert "asvg:svgBlip" in s10, "Slide 10 missing lossless SVG vector blip"
-    for i in range(1, 12):
+    s11 = z.read("ppt/slides/slide11.xml").decode("utf-8")
+    assert "asvg:svgBlip" in s11, "Slide 11 missing lossless SVG vector blip"
+    for i in range(1, 13):
         np = f"ppt/notesSlides/notesSlide{i}.xml"
         assert np in names, f"Missing speaker notes on slide {i}"
         assert len(z.read(np)) > 400, f"Empty speaker notes on slide {i}"
     # Verify all slide relationship targets exist inside the archive
-    for i in range(1, 12):
+    for i in range(1, 13):
         rr = ET.fromstring(z.read(f"ppt/slides/_rels/slide{i}.xml.rels"))
         for rel in rr:
             tgt = rel.attrib["Target"]
@@ -145,7 +144,7 @@ print("OOXML_STRICT_OK")
 
     const html = await readFile(outHtml, "utf8");
     assert.ok(html.includes("ps-slide-card"));
-    assert.ok(html.includes('data-slide="11"'));
+    assert.ok(html.includes('data-slide="12"'));
     assert.ok(html.includes("background-clip:text"), "HTML preview missing gradient text clip for Slide 2");
 
     // Verify zero-dep PPTX Style Pack extractor on the freshly generated .pptx
@@ -153,7 +152,7 @@ print("OOXML_STRICT_OK")
     const extracted = extractStylePackFromPptxBuffer(pptxBuf, { name: "Extracted Keynote" });
     assert.ok(extracted.id.startsWith("imported-"));
     assert.ok(extracted.palette.accent1.length === 6);
-    assert.equal(extracted.sourceMeta.sampledSlides, 11);
+    assert.equal(extracted.sourceMeta.sampledSlides, 12);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
@@ -175,7 +174,7 @@ test("local PPTX Studio SPA server serves UI, bootstrap, fast preview, and style
     const boot = await bootResp.json();
     assert.equal(boot.ok, true);
     assert.ok(boot.themes.length >= 5);
-    assert.equal(boot.ir.slides.length, 11);
+    assert.equal(boot.ir.slides.length, 12);
 
     const prevResp = await fetch(`${base}/api/preview`, {
       method: "POST",
@@ -233,13 +232,13 @@ test("Reference PPTX scanner, DesignProfile v2 extraction, packet import, and Mo
     assert.equal(scan.protectedCount, 1);
     const readyItem = scan.items.find((i) => i.fileName === "reference-keynote.pptx");
     assert.equal(readyItem.status, "ready");
-    assert.equal(readyItem.slideCount, 11);
+    assert.equal(readyItem.slideCount, 12);
     assert.ok(readyItem.swatches.length >= 4);
 
     // 3. Random-Access DesignProfile v2 extraction from disk
     const profile = await extractDesignProfileFromFile(refPptx, { name: "Reference Keynote" });
     assert.equal(profile.profileVersion, 2);
-    assert.equal(profile.sourceMeta.totalSlides, 11);
+    assert.equal(profile.sourceMeta.totalSlides, 12);
     assert.ok(profile.sourceMeta.masters.length >= 1);
     assert.equal(typeof profile.layout.marginXIn, "number");
     assert.equal(typeof profile.layout.cardBorderWidthPt, "number");
@@ -259,7 +258,7 @@ test("Reference PPTX scanner, DesignProfile v2 extraction, packet import, and Mo
         captureConsoleUrl: null,
       });
       assert.equal(modeBRes.stats.mode, "template-master");
-      assert.equal(modeBRes.stats.slides, 11);
+      assert.equal(modeBRes.stats.slides, 12);
 
       const verifyModeBPy = `
 import sys, zipfile, xml.etree.ElementTree as ET
@@ -714,6 +713,67 @@ test("Multi-screen live-capture cache hydrates SPA preview and /api/captures/ref
   } finally {
     if (prevStateEnv === undefined) delete process.env.PPTX_STUDIO_STATE_DIR;
     else process.env.PPTX_STUDIO_STATE_DIR = prevStateEnv;
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test("chapter-morph to bento-kpi preserves OOXML p159:morph, !!morph-pill naming, grouped cards, and shadows", async () => {
+  const workDir = await mkdtemp(join(tmpdir(), "fdai-pptx-morph-test-"));
+  try {
+    const morphIr = {
+      schemaVersion: "2.0",
+      theme: "copilot-luminous",
+      meta: { title: "Morph Regression", author: "FDAI", subject: "Morph Check" },
+      assets: [],
+      slides: [
+        {
+          id: "m1",
+          archetype: "chapter-morph",
+          transition: "fade",
+          eyebrow: "01 STRUCTURE",
+          title: "Morph Source",
+          subtitle: "Chapter lead",
+          footer: "Test",
+          speakerNotes: "Morph source slide notes for regression verification.",
+        },
+        {
+          id: "m2",
+          archetype: "bento-kpi",
+          transition: "morph",
+          eyebrow: "01 STRUCTURE",
+          title: "Morph Target",
+          subtitle: "Bento cards",
+          cards: [
+            { kicker: "A", metric: "15", title: "Card One", body: "Body one", accentSlot: 1 },
+            { kicker: "B", metric: "7", title: "Card Two", body: "Body two", accentSlot: 2 },
+            { kicker: "C", metric: "3", title: "Card Three", body: "Body three", accentSlot: 3 },
+          ],
+          footer: "Test",
+          speakerNotes: "Morph target slide notes for regression verification.",
+        },
+      ],
+    };
+    const compiled = await compileDeckInMemory({
+      ir: morphIr,
+      skipRasterize: false,
+      strictPolicy: false,
+    });
+    assert.equal(compiled.stats.morphSlides, 1);
+    const outPptx = join(workDir, "morph.pptx");
+    await writeFile(outPptx, compiled.buffer);
+    const verifyPy = `
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    s2 = z.read("ppt/slides/slide2.xml").decode("utf-8")
+    assert "p159:morph" in s2, "Missing p159:morph"
+    assert "!!morph-pill" in s2, "Missing !!morph-pill naming"
+    assert "<p:grpSp>" in s2, "Missing grouped Bento cards"
+    assert "outerShdw" in s2, "Missing soft card shadow"
+print("MORPH_OK")
+`;
+    const out = execFileSync("python3", ["-c", verifyPy, outPptx], { encoding: "utf8" });
+    assert.ok(out.includes("MORPH_OK"));
+  } finally {
     await rm(workDir, { recursive: true, force: true });
   }
 });

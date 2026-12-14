@@ -15,6 +15,70 @@
       "rasterWidthPx": 1180,
       "rasterHeightPx": 350
     },
+    {
+      "kind": "svg",
+      "svgKey": "viz-alphago-svg",
+      "pngKey": "viz-alphago-png",
+      "path": "./diagrams/alphago-specialized.svg",
+      "rasterWidthPx": 1120,
+      "rasterHeightPx": 420
+    },
+    {
+      "kind": "svg",
+      "svgKey": "viz-ontology-svg",
+      "pngKey": "viz-ontology-png",
+      "path": "./diagrams/ontology-reasoning.svg",
+      "rasterWidthPx": 1120,
+      "rasterHeightPx": 420
+    },
+    {
+      "kind": "svg",
+      "svgKey": "viz-hero-story-svg",
+      "pngKey": "viz-hero-story-png",
+      "path": "./diagrams/specialized-ontology-hero.svg",
+      "rasterWidthPx": 1360,
+      "rasterHeightPx": 1000
+    },
+    {
+      "kind": "svg",
+      "svgKey": "icon-llm-chat-svg",
+      "pngKey": "icon-llm-chat-png",
+      "path": "./diagrams/icon-llm-chat.svg",
+      "rasterWidthPx": 192,
+      "rasterHeightPx": 192
+    },
+    {
+      "kind": "svg",
+      "svgKey": "icon-rag-chunks-svg",
+      "pngKey": "icon-rag-chunks-png",
+      "path": "./diagrams/icon-rag-chunks.svg",
+      "rasterWidthPx": 192,
+      "rasterHeightPx": 192
+    },
+    {
+      "kind": "svg",
+      "svgKey": "icon-alphago-svg",
+      "pngKey": "icon-alphago-png",
+      "path": "./diagrams/icon-alphago.svg",
+      "rasterWidthPx": 192,
+      "rasterHeightPx": 192
+    },
+    {
+      "kind": "svg",
+      "svgKey": "icon-ontology-graph-svg",
+      "pngKey": "icon-ontology-graph-png",
+      "path": "./diagrams/icon-ontology-graph.svg",
+      "rasterWidthPx": 192,
+      "rasterHeightPx": 192
+    },
+    {
+      "kind": "svg",
+      "svgKey": "icon-fdai-synergy-svg",
+      "pngKey": "icon-fdai-synergy-png",
+      "path": "./diagrams/icon-fdai-synergy.svg",
+      "rasterWidthPx": 192,
+      "rasterHeightPx": 192
+    },
     { "kind": "svg", "svgKey": "az-aks-svg", "pngKey": "az-aks-png", "path": "@repo/tools/architecture-diagrams/assets/azure/kubernetes-services.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
     { "kind": "svg", "svgKey": "az-aca-svg", "pngKey": "az-aca-png", "path": "@repo/tools/architecture-diagrams/assets/azure/container-apps.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
     { "kind": "svg", "svgKey": "az-kv-svg", "pngKey": "az-kv-png", "path": "@repo/tools/architecture-diagrams/assets/azure/key-vault.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
@@ -90,64 +154,115 @@
       "pillars": ["리소스 변경", "위험 분석", "운영 조치", "보안 · 정책"],
       "pillText": "현황을 이해하는 AI 운영",
       "footer": "FDAI Vision | Unified Cloud Operations",
-      "speakerNotes": "많은 조직이 클라우드 운영에 AI를 도입하고 있지만, 리소스 변경 이력, 위험 분석, 실제 운영 조치, 보안·운영 정책이 각기 다른 도구와 화면에서 관리되면 AI 역시 사후 요약이나 단편적인 안내에 머물기 쉽습니다. AI 자동화가 진정한 가치를 발휘하려면 이 네 가지 운영 영역이 하나의 실시간 현황으로 연결되어야 합니다. FDAI는 바로 이 출발점에서 설계되었습니다. 다음 장에서 FDAI가 반복 운영과 잔여 모호성을 어떤 원칙으로 나누어 다루는지 살펴보겠습니다."
+      "speakerNotes": "많은 조직이 클라우드 운영에 AI를 도입하고 있지만, 리소스 변경 이력, 위험 분석, 실제 운영 조치, 보안·운영 정책이 각기 다른 도구와 화면에서 관리되면 AI 역시 사후 요약이나 단편적인 안내에 머물기 쉽습니다. AI 자동화가 진정한 가치를 발휘하려면 이 네 가지 운영 영역이 하나의 실시간 현황으로 연결되어야 합니다. FDAI는 바로 이 출발점에서 설계되었습니다. 이어서 범용 LLM과 단순 RAG를 넘어, 도메인 특화 딥러닝과 온톨로지 추론이 왜 필요한지 살펴보겠습니다."
     },
     {
-      "id": "chapter-foundation",
-      "archetype": "chapter-morph",
+      "id": "ai-ontology-option-a",
+      "archetype": "dual-visual-showcase",
       "transition": "fade",
-      "eyebrow": "01 ARCHITECTURAL PILLARS",
+      "eyebrow": "시안 A · DUAL VISUAL INSIGHT",
       "title": [
-        { "text": "반복 운영은 " },
-        { "text": "규칙으로,", "serif": true, "accent": true },
-        { "text": "\n잔여 모호성만 추론으로" }
+        { "text": "범용 LLM과 RAG를 넘어, " },
+        { "text": "특화 딥러닝과 온톨로지", "accent": true },
+        { "text": "로" }
       ],
-      "subtitle": "빠른 대응은 결정론적 규칙에서 나오고, 안전은 근거와 승인의 분리에서 나옵니다.",
-      "footer": "FDAI Architecture | Chapter 01",
-      "speakerNotes": "첫 번째 챕터는 FDAI의 설계 원칙입니다. 많은 AI 운영 시도가 어려움을 겪는 이유는 모든 판단을 확률적인 언어 모델에 맡기기 때문입니다. FDAI는 결정론 우선 원칙을 따릅니다. 반복적으로 발생하는 탐지와 진단은 T0 규칙과 T1 정책 검증으로 일관되게 처리합니다. 언어 모델은 오직 근거와 시간 범위가 고정된 T2 잔여 모호성 판단에만 참여하며, 어떤 언어 출력도 직접 실행 권한을 부여하지 못합니다. 다음 슬라이드에서 이 원칙을 지탱하는 세 가지 핵심 구조 지표를 확인하겠습니다."
-    },
-    {
-      "id": "pillars-bento",
-      "archetype": "bento-kpi",
-      "transition": "morph",
-      "eyebrow": "01 ARCHITECTURAL PILLARS",
-      "title": [
-        { "text": "예측 가능한 자율 운영을 만드는 " },
-        { "text": "3가지 핵심 구조", "serif": true, "accent": true }
-      ],
-      "subtitle": "각 구성 요소는 스키마 검증 이벤트 버스로 분리되어 공유 가변 상태 없이 감사 가능하게 동작합니다.",
       "cards": [
         {
-          "kicker": "ACCOUNTABLE PANTHEON",
-          "metric": "15개",
-          "title": "독립 실행 전문 에이전트",
-          "body": "탐지, 인과 분석, 리스크 게이트, 롤백 검증을 역할별로 분리해 공유 상태 없이 이벤트 버스로만 협업합니다.",
-          "svgKey": "az-aks-svg",
-          "pngKey": "az-aks-png",
-          "accentSlot": 1
+          "title": "알파고의 교훈: 도메인 특화 딥러닝의 우위",
+          "body": "범용 프론티어 LLM이 모든 영역의 만능은 아닙니다. 바둑에서 알파고가 증명했듯, 클라우드 운영에 특화된 딥러닝이 이상 징후와 보안 위험을 더 빠르고 정교하게 포착합니다.",
+          "svgKey": "viz-alphago-svg",
+          "pngKey": "viz-alphago-png",
+          "fromLabel": "범용 프론티어 LLM",
+          "toLabel": "클라우드 특화 딥러닝"
         },
         {
-          "kicker": "EXECUTION SAFETY",
-          "metric": "7개",
-          "title": "필수 실행 안전장치",
-          "body": "중단 조건, 검증된 롤백, 영향 범위 제한, 드라이런, 대상 잠금, 멱등성 키, 2단계 감사를 모두 충족해야 실행됩니다.",
-          "svgKey": "az-kv-svg",
-          "pngKey": "az-kv-png",
-          "accentSlot": 2
-        },
-        {
-          "kicker": "TRUST ROUTING",
-          "metric": "3단계",
-          "title": "T0 / T1 / T2 계층 라우팅",
-          "body": "규칙 우선(T0)과 정책 검증(T1)을 먼저 적용하고, 경계된 잔여 모호성만 검증된 T2 추론으로 라우팅합니다.",
-          "svgKey": "az-aoai-svg",
-          "pngKey": "az-aoai-png",
-          "accentSlot": 3
+          "title": "RAG의 한계를 넘는 온톨로지 기반 추론",
+          "body": "단순 텍스트 유사도 검색(RAG)은 리소스 간 연결을 놓치기 쉽습니다. 온톨로지로 리소스·의존성·시간 흐름을 구조화해 데이터의 본질을 이해하고 인과를 추론합니다.",
+          "svgKey": "viz-ontology-svg",
+          "pngKey": "viz-ontology-png",
+          "fromLabel": "텍스트 조각 검색 (RAG)",
+          "toLabel": "온톨로지 본질 추론"
         }
       ],
-      "factRefs": ["pantheon-agents", "safety-safeguards", "decision-tiers"],
-      "footer": "FDAI Architecture | Grounded Structural Metrics",
-      "speakerNotes": "방금 보신 챕터 배지와 강조선이 모프 전환으로 자연스럽게 상단 헤더로 이동했습니다. FDAI의 안정성은 세 가지 구조적 기준에서 나옵니다. 첫째, 15개의 독립 실행 에이전트가 각자의 책임 경계를 가지며, 직접 호출이나 공유 가변 상태 없이 스키마 검증된 이벤트 버스로만 통신합니다. 둘째, 실제 인프라 변경이 필요한 모든 조치는 중단 조건과 검증된 롤백을 포함한 7개 필수 실행 안전장치를 통과해야만 합니다. 셋째, T0, T1, T2 3단계 신뢰 라우팅으로 불필요한 LLM 비용과 환각 리스크를 통제합니다."
+      "bannerTag": "FDAI 핵심 접근",
+      "bannerText": "|   도메인 특화 딥러닝의 정밀한 판단  +  온톨로지 기반 데이터 본질 추론",
+      "footer": "FDAI Intelligence | Option A · Dual Visual",
+      "speakerNotes": "시안 A는 밝은 에디토리얼 스타일의 2열 비주얼 인사이트 레이아웃입니다. 좌측에서는 바둑의 알파고 사례를 통해 범용 프론티어 LLM이 모든 문제의 만능이 아니며, 특정 운영 영역에 특화된 딥러닝이 더 정확하고 빠른 판단을 내릴 수 있음을 시각적으로 보여줍니다. 우측에서는 단순 텍스트 조각 검색에 머무르는 RAG의 한계를 넘어, 리소스와 관계, 시간 흐름을 구조화한 온톨로지가 데이터의 본질을 이해하고 인과 관계를 추론하는 방식을 대비해 설명합니다."
+    },
+    {
+      "id": "ai-ontology-option-b",
+      "archetype": "dark-paradigm-shift",
+      "transition": "fade",
+      "eyebrow": "시안 B · PARADIGM SHIFT",
+      "title": "범용 LLM · 단순 RAG를 넘어, 특화 딥러닝과 온톨로지 추론으로",
+      "leftColumnTitle": "기존 범용 AI 접근의 한계",
+      "rightColumnTitle": "FDAI의 특화 딥러닝 · 온톨로지 접근",
+      "rows": [
+        {
+          "leftTag": "GENERAL-PURPOSE LLM",
+          "leftTitle": "범용 프론티어 LLM 단독 활용",
+          "leftBody": "폭넓은 언어 생성에는 강하지만, 실시간 클라우드 상태 변화 감지와 정밀한 운영 판단에서는 속도·일관성·비용 면에서 한계가 나타납니다.",
+          "leftSvgKey": "icon-llm-chat-svg",
+          "leftPngKey": "icon-llm-chat-png",
+          "rightTag": "ALPHAGO LESSON · SPECIALIZED AI",
+          "rightTitle": "알파고처럼, 도메인 특화 딥러닝",
+          "rightBody": "바둑에 특화된 알파고가 범용 모델을 뛰어넘듯, 클라우드 운영에 특화된 딥러닝이 프론티어 LLM보다 빠르고 정교하게 이상 징후를 판단합니다.",
+          "rightSvgKey": "icon-alphago-svg",
+          "rightPngKey": "icon-alphago-png"
+        },
+        {
+          "leftTag": "SIMPLE TEXT-CHUNK RAG",
+          "leftTitle": "텍스트 유사도에 의존하는 RAG",
+          "leftBody": "문서 조각을 검색해 붙이는 방식만으로는 멀티 구독 리소스의 의존 관계, 변경의 연쇄 영향, 장애의 근본 원인을 구조적으로 파악하기 어렵습니다.",
+          "leftSvgKey": "icon-rag-chunks-svg",
+          "leftPngKey": "icon-rag-chunks-png",
+          "rightTag": "ONTOLOGY-GROUNDED REASONING",
+          "rightTitle": "데이터의 본질을 추론하는 온톨로지",
+          "rightBody": "리소스·관계·권한·시간을 온톨로지로 구조화해, 단순 검색을 넘어 데이터의 본질을 이해하고 검증된 근거로 원인과 조치를 추론합니다.",
+          "rightSvgKey": "icon-ontology-graph-svg",
+          "rightPngKey": "icon-ontology-graph-png"
+        }
+      ],
+      "footer": "FDAI Intelligence | Option B · Dark Paradigm Shift",
+      "speakerNotes": "시안 B는 2페이지의 다크 대비 톤과 민트-스카이블루 그라데이션 문법을 그대로 이어받는 패러다임 전환 레이아웃입니다. 상단 행에서는 범용 프론티어 LLM 단독 활용과 알파고처럼 클라우드 운영에 특화된 딥러닝을 대비하고, 하단 행에서는 텍스트 조각 검색에 의존하는 단순 RAG와 데이터의 본질·관계를 이해하고 추론하는 온톨로지를 직관적으로 비교합니다."
+    },
+    {
+      "id": "ai-ontology-option-c",
+      "archetype": "visual-story-split",
+      "transition": "fade",
+      "eyebrow": "시안 C · VISUAL STORY",
+      "title": [
+        { "text": "왜 " },
+        { "text": "프론티어 LLM과 RAG", "accent": true },
+        { "text": "만으로는 충분하지 않을까?" }
+      ],
+      "heroSvgKey": "viz-hero-story-svg",
+      "heroPngKey": "viz-hero-story-png",
+      "cards": [
+        {
+          "kicker": "01 · 알파고의 교훈",
+          "title": "특화 딥러닝이 범용 LLM을 넘어서다",
+          "body": "LLM은 만능이 아닙니다. 특정 운영 영역에 특화된 딥러닝 모델이 프론티어 LLM보다 더 빠르고 정확한 탐지·판단을 수행합니다.",
+          "svgKey": "icon-alphago-svg",
+          "pngKey": "icon-alphago-png"
+        },
+        {
+          "kicker": "02 · RAG의 한계 돌파",
+          "title": "온톨로지로 데이터의 본질을 추론",
+          "body": "단순 텍스트 검색을 넘어, 리소스·의존성·시간 관계를 온톨로지로 구조화해 장애의 근본 원인과 파급 영향을 논리적으로 추론합니다.",
+          "svgKey": "icon-ontology-graph-svg",
+          "pngKey": "icon-ontology-graph-png"
+        },
+        {
+          "kicker": "03 · FDAI의 동작 방식",
+          "title": "특화 AI와 온톨로지의 선제적 운영",
+          "body": "특화 딥러닝의 정밀함과 온톨로지 추론이 결합되어, 운영자가 신뢰하고 즉시 활용할 수 있는 판단과 안전한 조치를 제공합니다.",
+          "svgKey": "icon-fdai-synergy-svg",
+          "pngKey": "icon-fdai-synergy-png"
+        }
+      ],
+      "footer": "FDAI Intelligence | Option C · Visual Story",
+      "speakerNotes": "시안 C는 좌측에 알파고 특화 딥러닝과 온톨로지 지식 그래프를 하나의 통합 인포그래픽으로 크게 배치하고, 우측에 3단계 스토리 카드를 정렬한 에디토리얼 분할 레이아웃입니다. 청중이 왼쪽 그림으로 구조를 한눈에 이해하면서 오른쪽 3개 핵심 메시지로 발표 흐름을 따라올 수 있도록 설계했습니다."
     },
     {
       "id": "console-dashboard",
@@ -258,7 +373,7 @@
       ],
       "callouts": [
         {
-          "label": "DETERMINISTIC T0",
+          "label": "DETERMINISTIC RULES",
           "value": "반복 탐지는 규칙 기반으로 일관 처리"
         },
         {
@@ -267,7 +382,7 @@
         }
       ],
       "footer": "FDAI Console | Governance Rules Catalog Live Capture",
-      "speakerNotes": "세 번째 화면은 거버넌스 운영 규칙 카탈로그입니다. FDAI는 반복적인 보안·운영 점검을 언어 모델에 맡기지 않고 결정론적 T0 규칙 카탈로그로 표준화합니다. 긴급과 높음 심각도 규칙은 필수 잠금으로 보호되어 임의로 비활성화할 수 없으며, 보통·낮음 규칙은 조직 정책에 따라 관찰 전용에서 자동 적용까지 단계적으로 전환할 수 있습니다."
+      "speakerNotes": "세 번째 화면은 거버넌스 운영 규칙 카탈로그입니다. FDAI는 반복적인 보안·운영 점검을 범용 언어 모델에 맡기지 않고 결정론적 규칙 카탈로그로 표준화합니다. 긴급과 높음 심각도 규칙은 필수 잠금으로 보호되어 임의로 비활성화할 수 없으며, 보통·낮음 규칙은 조직 정책에 따라 관찰 전용에서 자동 적용까지 단계적으로 전환할 수 있습니다."
     },
     {
       "id": "console-rules-security-advisory",
@@ -378,7 +493,7 @@
       ],
       "factRefs": ["safety-safeguards"],
       "footer": "FDAI Control Loop | Lossless Vector SVG Architecture",
-      "speakerNotes": "이 다이어그램은 어떤 해상도로 확대해도 깨지지 않는 네이티브 SVG 벡터로 삽입되어 있습니다. FDAI 제어 루프는 네 단계로 닫힙니다. 1단계에서는 텔레메트리와 리소스 토폴로지를 온톨로지에 접지하고 신선도를 검사합니다. 2단계 트러스트 라우터는 T0 규칙, T1 정책 검증, T2 제한 추론 순으로 판단을 라우팅합니다. 3단계에서는 드라이런, 영향 범위 제한, 검증된 롤백 등 7개 실행 안전장치와 사람 승인을 확인합니다. 마지막 4단계에서는 실행 직후 API 응답만 믿지 않고 독립된 관측 지표로 실제 운영 효과가 달성되었는지 검증합니다."
+      "speakerNotes": "이 다이어그램은 어떤 해상도로 확대해도 깨지지 않는 네이티브 SVG 벡터로 삽입되어 있습니다. FDAI 제어 루프는 네 단계로 닫힙니다. 1단계에서는 텔레메트리와 리소스 토폴로지를 온톨로지에 접지하고 신선도를 검사합니다. 2단계 트러스트 라우터는 규칙 평가, 정책 검증, 온톨로지 기반 제한 추론 순으로 판단을 라우팅합니다. 3단계에서는 드라이런, 영향 범위 제한, 검증된 롤백 등 7개 실행 안전장치와 사람 승인을 확인합니다. 마지막 4단계에서는 실행 직후 API 응답만 믿지 않고 독립된 관측 지표로 실제 운영 효과가 달성되었는지 검증합니다."
     },
     {
       "id": "azure-ecosystem",
@@ -410,7 +525,7 @@
         { "name": "Service Bus", "role": "Event Queue", "svgKey": "az-sb-svg", "pngKey": "az-sb-png" },
         { "name": "Event Hubs", "role": "Live Stream", "svgKey": "az-eh-svg", "pngKey": "az-eh-png" },
         { "name": "Resource Graph", "role": "Inventory", "svgKey": "az-arg-svg", "pngKey": "az-arg-png" },
-        { "name": "Azure OpenAI", "role": "T2 Reasoning", "svgKey": "az-aoai-svg", "pngKey": "az-aoai-png" }
+        { "name": "Azure OpenAI", "role": "Ontology Reasoning", "svgKey": "az-aoai-svg", "pngKey": "az-aoai-png" }
       ],
       "factRefs": ["azure-showcase-services", "safety-safeguards"],
       "footer": "FDAI Azure Ecosystem | Official Vector Icons & Executive Summary",
