@@ -1354,6 +1354,13 @@
   }
 
   function toggleChatSidebar(forceState) {
+    if (!isStencilPanelEnabled("command-deck-chat")) {
+      chatOpen = false;
+      chatFullscreen = false;
+      dockHistoryOpen = false;
+      syncChatVisibility();
+      return;
+    }
     chatOpen = typeof forceState === "boolean" ? forceState : !chatOpen;
     if (chatOpen) {
       closeFloatingDrawer();

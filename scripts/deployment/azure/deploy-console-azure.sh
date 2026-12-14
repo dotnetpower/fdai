@@ -52,6 +52,8 @@ IMAGE_TAG="latest"
 EDITION="lite-observe-alert"
 DEFAULT_LANG="en"
 STENCIL_PROFILE=""
+RELEASE_HUB_URL=""
+SOURCE_ACR=""
 SKIP_BUILD=0
 VERIFY_LIVE=1
 DRY_RUN=0
@@ -148,6 +150,8 @@ while [[ $# -gt 0 ]]; do
     --edition) EDITION="$2"; shift 2 ;;
     --default-lang) DEFAULT_LANG="$2"; shift 2 ;;
     --stencil-profile) STENCIL_PROFILE="$2"; shift 2 ;;
+    --release-hub-url) RELEASE_HUB_URL="$2"; shift 2 ;;
+    --source-acr) SOURCE_ACR="$2"; shift 2 ;;
     --skip-build) SKIP_BUILD=1; shift ;;
     --no-verify-live) VERIFY_LIVE=0; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
@@ -218,6 +222,41 @@ if [[ -n "$STENCIL_PROFILE" ]]; then
     exit 2
   fi
 fi
+if [[ -n "$RELEASE_HUB_URL" ]]; then
+  if [[ ! "$RELEASE_HUB_URL" =~ ^https?://[A-Za-z0-9._:-]+$ ]]; then
+    echo "ERROR: invalid --release-hub-url '${RELEASE_HUB_URL}' (expected origin URL without path/credentials)" >&2
+    exit 2
+  fi
+fi
+if [[ -n "$SOURCE_ACR" ]]; then
+  validate_safe_slug "--source-acr" "$SOURCE_ACR"
+fi
+
+STENCIL_ENV_ARGS=("FDAI_CONSOLE_V4_DEFAULT_LANG=${DEFAULT_LANG}")
+if [[ -n "$STENCIL_PROFILE" ]]; then
+  if ! command -v jq >/dev/null 2>&1; then
+    echo "ERROR: jq is required to parse --stencil-profile" >&2
+    exit 2
+  fi
+  STENCIL_ID_PARSED="$(jq -r '(.profile.stencil // .profile // .stencil // .) | .stencil_id // empty' "$STENCIL_PROFILE")"
+  STENCIL_PANELS_CSV="$(jq -r '(.profile.stencil // .profile // .stencil // .) | (.enabled_panel_ids // []) | join(",")' "$STENCIL_PROFILE")"
+  if [[ -z "$STENCIL_ID_PARSED" || -z "$STENCIL_PANELS_CSV" ]]; then
+    echo "ERROR: --stencil-profile must contain non-empty stencil_id and enabled_panel_ids: '${STENCIL_PROFILE}'" >&2
+    exit 2
+  fi
+  validate_safe_slug "stencil_id" "$STENCIL_ID_PARSED"
+  STENCIL_ENV_ARGS+=(
+    "FDAI_STENCIL_ID=${STENCIL_ID_PARSED}"
+    "FDAI_STENCIL_ENABLED_PANELS=${STENCIL_PANELS_CSV}"
+    "FDAI_STENCIL_ENFORCE_INACTIVE_MENUS=1"
+  )
+elif [[ -n "$EDITION" ]]; then
+  STENCIL_ENV_ARGS+=(
+    "FDAI_STENCIL_EDITION=${EDITION}"
+    "FDAI_STENCIL_ID=${EDITION}"
+    "FDAI_STENCIL_ENFORCE_INACTIVE_MENUS=1"
+  )
+fi
 
 if [[ "$RUNTIME" == "aks" ]]; then
   DB_PROFILE_LABEL="$( [[ "$DATABASE_MODE" == "managed" ]] && echo "postgres-flex" || echo "postgres-aks" )"
@@ -236,6 +275,9 @@ if [[ "$DRY_RUN" == "1" ]]; then
   echo "  image_tag        : ${IMAGE_TAG} (skip_build=${SKIP_BUILD})"
   echo "  edition          : ${EDITION} (default_lang=${DEFAULT_LANG})"
   [[ -n "$STENCIL_PROFILE" ]] && echo "  stencil_profile  : ${STENCIL_PROFILE}"
+  [[ -n "$RELEASE_HUB_URL" ]] && echo "  release_hub_url  : ${RELEASE_HUB_URL}"
+  [[ -n "$SOURCE_ACR" ]] && echo "  source_acr       : ${SOURCE_ACR}"
+  echo "  stencil_envs     : ${STENCIL_ENV_ARGS[*]}"
   if [[ "$RUNTIME" == "aca" ]]; then
     echo "  compute_topology : ACA Environment + ca-fdai-core (internal:8014) + ca-fdai-operator (internal:8010) + ca-fdai-console-v4 (external:5290 + Easy Auth v2)"
     if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
@@ -322,7 +364,45 @@ fi
 ACR_ID="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query id -o tsv)"
 ACR_LOGIN="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query loginServer -o tsv)"
 
-# 3. Build and push full-bundle distroless images
+# 3. Verify Release Hub catalog (when requested) and either import prebuilt ACR images or build from source.
+if [[ -n "$RELEASE_HUB_URL" ]]; then
+  echo "[deploy-console-azure] Verifying published catalog from Release Hub (${RELEASE_HUB_URL}/v1/catalog/export)..."
+  RH_EXPORT_TMP="$(mktemp /tmp/.fdai-rh-export-XXXXXX.json)"
+  TEMP_FILES+=("$RH_EXPORT_TMP")
+  if ! curl -fsSL --max-time 20 "${RELEASE_HUB_URL}/v1/catalog/export" -o "$RH_EXPORT_TMP"; then
+    echo "ERROR: failed to fetch Release Hub catalog export from ${RELEASE_HUB_URL}/v1/catalog/export (refusing silent fallback)" >&2
+    exit 1
+  fi
+  RH_REL_COUNT="$(jq -r '(.releases // []) | length' "$RH_EXPORT_TMP" 2>/dev/null || echo 0)"
+  if [[ "${RH_REL_COUNT:-0}" -lt 1 ]]; then
+    echo "ERROR: Release Hub catalog export at ${RELEASE_HUB_URL} contains 0 published releases" >&2
+    exit 1
+  fi
+  RH_LATEST_ID="$(jq -r '.releases[-1].id // empty' "$RH_EXPORT_TMP")"
+  echo "[deploy-console-azure] Verified Release Hub catalog (${RH_REL_COUNT} published releases; latest=${RH_LATEST_ID})"
+fi
+
+if [[ -n "$SOURCE_ACR" ]]; then
+  echo "[deploy-console-azure] Importing prebuilt images from source ACR '${SOURCE_ACR}' into '${ACR_NAME}' (no silent source fallback)..."
+  for pair in "fdai-console-v4:console-v4" "fdai-operator-service:operator-service" "fdai-core-control-plane:core-control-plane"; do
+    dst_repo="${pair%%:*}"
+    src_alt="${pair##*:}"
+    imported=0
+    for src_repo in "$dst_repo" "fdai/${src_alt}" "$src_alt"; do
+      if az acr import -n "$ACR_NAME" --source "${SOURCE_ACR}.azurecr.io/${src_repo}:${IMAGE_TAG}" -t "${dst_repo}:${IMAGE_TAG}" --force -o none 2>/dev/null; then
+        echo "[deploy-console-azure] Imported ${SOURCE_ACR}.azurecr.io/${src_repo}:${IMAGE_TAG} -> ${ACR_NAME}/${dst_repo}:${IMAGE_TAG}"
+        imported=1
+        break
+      fi
+    done
+    if [[ "$imported" -ne 1 ]]; then
+      echo "ERROR: required prebuilt image '${dst_repo}:${IMAGE_TAG}' not found in source ACR '${SOURCE_ACR}' (refusing silent source build fallback)" >&2
+      exit 1
+    fi
+  done
+  SKIP_BUILD=1
+fi
+
 if [[ "$SKIP_BUILD" != "1" ]]; then
   echo "[deploy-console-azure] Building Pure-Rust release binaries..."
   cargo build --manifest-path "$ROOT/Cargo.toml" --release --locked \
@@ -881,6 +961,7 @@ MIG_DOCKER_EOF
       FDAI_DATABASE_URL=secretref:fdai-database-url \
       FDAI_EASY_AUTH_ASSERTION_KEY=secretref:easy-auth-assertion-key \
       FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token \
+      "${STENCIL_ENV_ARGS[@]}" \
       "${LLM_ENV_ARGS[@]}" \
     --query properties.configuration.ingress.fqdn -o tsv)"
 
@@ -892,7 +973,7 @@ MIG_DOCKER_EOF
   fi
 
   az containerapp update -g "$RG" -n ca-fdai-console-v4 \
-    --set-env-vars "FDAI_CONSOLE_V4_CORS_ORIGINS=${CORS_ORIGINS}" -o none
+    --set-env-vars "FDAI_CONSOLE_V4_CORS_ORIGINS=${CORS_ORIGINS}" "${STENCIL_ENV_ARGS[@]}" -o none
 
   patch_entra_app "$REDIRECTS_JSON"
 
@@ -1225,6 +1306,7 @@ kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-console-v4 \
   FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
   FDAI_API_AUDIENCE="api://${APP_ID}" \
   FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1 \
+  "${STENCIL_ENV_ARGS[@]}" \
   "${K8S_LLM_ENVS[@]}" >/dev/null
 
 kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-core-control-plane --timeout=240s

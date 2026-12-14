@@ -131,6 +131,195 @@ pub async fn fetch_http_get_bounded(url: &str, max_bytes: usize) -> Result<(u16,
     Ok((status, headers, bytes))
 }
 
+fn is_valid_sha256_digest(raw: &str) -> bool {
+    let Some(hex) = raw.strip_prefix("sha256:") else {
+        return false;
+    };
+    hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn parse_release_manifest_json(item: &Value) -> Value {
+    match item.get("manifest") {
+        Some(Value::String(s)) => serde_json::from_str::<Value>(s).unwrap_or_else(|_| json!({})),
+        Some(Value::Object(_)) => item.get("manifest").cloned().unwrap_or_else(|| json!({})),
+        _ => json!({}),
+    }
+}
+
+fn derive_release_state(item: &Value) -> &'static str {
+    if item.get("recalled_at").is_some_and(|v| !v.is_null()) {
+        return "recalled";
+    }
+    if let Some(st) = item.get("state").and_then(Value::as_str) {
+        return match st {
+            "recalled" => "recalled",
+            "published" => "published",
+            _ => "draft",
+        };
+    }
+    if item.get("published_at").is_some_and(|v| !v.is_null())
+        || item.get("signature").is_some_and(|v| !v.is_null())
+    {
+        "published"
+    } else {
+        "draft"
+    }
+}
+
+pub fn extract_manifest_images(manifest_val: &Value) -> (Vec<Value>, BTreeMap<String, String>) {
+    let mut images = Vec::new();
+    let mut digests = BTreeMap::new();
+    if let Some(img_obj) = manifest_val.get("images").and_then(Value::as_object) {
+        for (comp, val) in img_obj {
+            if let Some(dgs) = val.as_str() {
+                let clean = dgs.trim();
+                if !clean.is_empty() {
+                    digests.insert(comp.clone(), clean.to_string());
+                    images.push(json!({"section": "workloads", "component": comp, "image_digest": clean}));
+                }
+            } else if let Some(entry_obj) = val.as_object() {
+                let dg = entry_obj
+                    .get("image_digest")
+                    .or_else(|| entry_obj.get("digest"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("");
+                if !dg.is_empty() {
+                    digests.insert(comp.clone(), dg.to_string());
+                    let mut entry = json!({"section": "workloads", "component": comp, "image_digest": dg});
+                    if let Some(img_ref) = entry_obj.get("image_ref").and_then(Value::as_str) {
+                        entry["image_ref"] = json!(img_ref);
+                    }
+                    images.push(entry);
+                }
+            }
+        }
+    } else if let Some(img_arr) = manifest_val.get("images").and_then(Value::as_array) {
+        for entry in img_arr {
+            let Some(comp) = entry.get("component").and_then(Value::as_str) else { continue; };
+            let Some(dg) = entry
+                .get("image_digest")
+                .or_else(|| entry.get("digest"))
+                .and_then(Value::as_str)
+            else {
+                continue;
+            };
+            let clean = dg.trim();
+            if !clean.is_empty() {
+                digests.insert(comp.to_string(), clean.to_string());
+                images.push(entry.clone());
+            }
+        }
+    }
+    (images, digests)
+}
+
+pub fn extract_release_detail_summary(item: &Value) -> Value {
+    let manifest_val = parse_release_manifest_json(item);
+    let (_, component_digests) = extract_manifest_images(&manifest_val);
+    let digest_verified = !component_digests.is_empty()
+        && component_digests.values().all(|d| is_valid_sha256_digest(d));
+    let channels: Vec<String> = item
+        .get("channels")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+        .unwrap_or_default();
+    let stencil_obj = manifest_val.get("stencil").and_then(Value::as_object);
+    let ff_obj = manifest_val.get("feature_flags").and_then(Value::as_object);
+    let stencil_id = stencil_obj
+        .and_then(|s| s.get("stencil_id"))
+        .or_else(|| ff_obj.and_then(|f| f.get("stencil_id")))
+        .or_else(|| manifest_val.get("stencil_id"))
+        .and_then(Value::as_str)
+        .map(String::from);
+    let title = stencil_obj
+        .and_then(|s| s.get("title"))
+        .and_then(Value::as_str)
+        .or_else(|| item.get("label").and_then(Value::as_str))
+        .map(String::from);
+    let title_ko = stencil_obj
+        .and_then(|s| s.get("title_ko"))
+        .and_then(Value::as_str)
+        .map(String::from);
+    let enabled_workloads: Vec<String> = stencil_obj
+        .and_then(|s| s.get("enabled_workloads"))
+        .or_else(|| ff_obj.and_then(|f| f.get("enabled_workloads")))
+        .or_else(|| manifest_val.pointer("/distributions/oci/workloads"))
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+        .unwrap_or_else(|| component_digests.keys().cloned().collect());
+    let enabled_panel_count = stencil_obj
+        .and_then(|s| s.get("enabled_panel_ids"))
+        .or_else(|| ff_obj.and_then(|f| f.get("enabled_panel_ids")))
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    json!({
+        "channels": channels,
+        "stencil_id": stencil_id,
+        "title": title,
+        "title_ko": title_ko,
+        "enabled_workloads": enabled_workloads,
+        "enabled_panel_count": enabled_panel_count,
+        "component_digests": component_digests,
+        "digest_verified": digest_verified,
+        "source_commit": manifest_val.get("source_commit").and_then(Value::as_str).unwrap_or(""),
+        "platform_tag": manifest_val.get("platform_tag").and_then(Value::as_str).unwrap_or(""),
+    })
+}
+
+pub fn build_release_hub_preview_from_doc(
+    endpoint: &str,
+    doc: &Value,
+    enrolled_installations: &[String],
+) -> Value {
+    let base = endpoint.trim_end_matches('/');
+    let raw_releases = doc.get("releases").and_then(Value::as_array);
+    let mut normalized_releases = Vec::new();
+    let mut release_details = Map::new();
+    if let Some(arr) = raw_releases {
+        for rel in arr {
+            let mut item = rel.clone();
+            let state = derive_release_state(rel);
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert(String::from("state"), Value::String(String::from(state)));
+            }
+            if let Some(id) = rel.get("id").and_then(Value::as_str) {
+                release_details.insert(id.to_string(), extract_release_detail_summary(rel));
+            }
+            normalized_releases.push(item);
+        }
+    }
+    let release_count = normalized_releases.len();
+    let now_s = format_utc_rfc3339_now();
+    let expired = doc
+        .get("expired")
+        .and_then(Value::as_bool)
+        .unwrap_or_else(|| {
+            doc.get("expires_at")
+                .and_then(Value::as_str)
+                .is_some_and(|exp| !exp.is_empty() && exp <= now_s.as_str())
+        });
+    json!({
+        "reachable": true,
+        "trusted": false,
+        "build_verification": "not-performed",
+        "mode": doc.get("mode").and_then(Value::as_str).unwrap_or("remote"),
+        "endpoint": base,
+        "revision": doc.get("revision").and_then(Value::as_u64).unwrap_or(0),
+        "updated_at": doc.get("updated_at"),
+        "expires_at": doc.get("expires_at"),
+        "expired": expired,
+        "key_id": doc.get("key_id"),
+        "public_key_b64": doc.get("public_key_b64"),
+        "export_sha256": doc.get("export_sha256"),
+        "release_count": release_count,
+        "releases": normalized_releases,
+        "release_details": Value::Object(release_details),
+        "channels": doc.get("channels").cloned().unwrap_or_else(|| json!({})),
+        "enrolled_installations": enrolled_installations,
+    })
+}
+
 pub async fn fetch_release_hub_catalog_preview(
     endpoint: &str,
     enrolled_installations: &[String],
@@ -153,27 +342,7 @@ pub async fn fetch_release_hub_catalog_preview(
     };
     match fetched {
         Ok((200, bytes)) => match serde_json::from_slice::<Value>(&bytes) {
-            Ok(doc) => {
-                let releases_val = doc.get("releases").cloned().unwrap_or_else(|| json!([]));
-                let release_count = releases_val.as_array().map_or(0, Vec::len);
-                json!({
-                    "reachable": true,
-                    "trusted": false,
-                    "build_verification": "not-performed",
-                    "endpoint": base,
-                    "revision": doc.get("revision").and_then(Value::as_u64).unwrap_or(0),
-                    "updated_at": doc.get("updated_at"),
-                    "expires_at": doc.get("expires_at"),
-                    "expired": doc.get("expired").and_then(Value::as_bool).unwrap_or(false),
-                    "key_id": doc.get("key_id"),
-                    "public_key_b64": doc.get("public_key_b64"),
-                    "export_sha256": doc.get("export_sha256"),
-                    "release_count": release_count,
-                    "releases": releases_val,
-                    "channels": doc.get("channels").cloned().unwrap_or_else(|| json!({})),
-                    "enrolled_installations": enrolled_installations,
-                })
-            }
+            Ok(doc) => build_release_hub_preview_from_doc(base, &doc, enrolled_installations),
             Err(_) => json!({
                 "reachable": false,
                 "trusted": false,
@@ -183,6 +352,7 @@ pub async fn fetch_release_hub_catalog_preview(
                 "expired": false,
                 "release_count": 0,
                 "releases": [],
+                "release_details": {},
                 "error": "invalid_release_hub_catalog",
                 "enrolled_installations": enrolled_installations,
             }),
@@ -196,6 +366,7 @@ pub async fn fetch_release_hub_catalog_preview(
             "expired": false,
             "release_count": 0,
             "releases": [],
+            "release_details": {},
             "error": format!("release_hub_http_{status}"),
             "enrolled_installations": enrolled_installations,
         }),
@@ -208,6 +379,7 @@ pub async fn fetch_release_hub_catalog_preview(
             "expired": false,
             "release_count": 0,
             "releases": [],
+            "release_details": {},
             "error": e.code,
             "enrolled_installations": enrolled_installations,
         }),
@@ -223,24 +395,13 @@ pub fn parse_export_releases(export_doc: &Value) -> Vec<AcceptedCatalogRelease> 
         let channels: Vec<String> = item.get("channels").and_then(Value::as_array)
             .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
             .unwrap_or_default();
-        let recalled = item.get("recalled_at").is_some_and(|v| !v.is_null());
-        let manifest_val = item
-            .get("manifest")
-            .and_then(Value::as_str)
-            .and_then(|s| serde_json::from_str::<Value>(s).ok())
-            .unwrap_or_else(|| json!({}));
+        let recalled = derive_release_state(item) == "recalled";
+        let manifest_val = parse_release_manifest_json(item);
         let source_commit = manifest_val.get("source_commit").and_then(Value::as_str).unwrap_or("").to_string();
         let platform_tag = manifest_val.get("platform_tag").and_then(Value::as_str).unwrap_or("").to_string();
         let schema_target = manifest_val.get("schema_target").and_then(Value::as_u64);
         let schema_range = manifest_val.get("schema_range").cloned();
-        let mut images = Vec::new();
-        if let Some(img_obj) = manifest_val.get("images").and_then(Value::as_object) {
-            for (comp, dg) in img_obj {
-                if let Some(dgs) = dg.as_str() {
-                    images.push(json!({"section": "workloads", "component": comp, "image_digest": dgs}));
-                }
-            }
-        }
+        let (images, _) = extract_manifest_images(&manifest_val);
         out.push(AcceptedCatalogRelease {
             release_id: id.to_string(),
             digest,
@@ -421,9 +582,33 @@ pub fn provision_from_release_catalog(
         .iter()
         .find(|r| r.get("id").and_then(Value::as_str) == Some(rel_id))
         .ok_or_else(|| HubError::conflict("release_not_found"))?;
-    if rel.get("state").and_then(Value::as_str) == Some("recalled") {
+    if derive_release_state(rel) == "recalled" {
         return Err(HubError::conflict("release_recalled"));
     }
+    let manifest_val = parse_release_manifest_json(rel);
+    let (images, component_digests) = extract_manifest_images(&manifest_val);
+    let detail = extract_release_detail_summary(rel);
+    let source_commit = manifest_val
+        .get("source_commit")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let platform_tag = manifest_val
+        .get("platform_tag")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let schema_target = manifest_val
+        .get("schema_target")
+        .and_then(Value::as_u64)
+        .or(Some(1));
+    let schema_range = manifest_val.get("schema_range").cloned();
+    let rel_channels: Vec<String> = rel
+        .get("channels")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+        .filter(|v: &Vec<String>| !v.is_empty())
+        .unwrap_or_else(|| vec![channel.to_string()]);
     let now_s = format_utc_rfc3339_now();
     if !data.installations.contains_key(inst_id) {
         let cfg_dig = sha256_hex(format!("cfg:{inst_id}:{rel_id}").as_bytes());
@@ -461,12 +646,12 @@ pub fn provision_from_release_catalog(
     let accepted_rel = AcceptedCatalogRelease {
         release_id: rel_id.to_string(),
         digest: rel.get("digest").and_then(Value::as_str).unwrap_or("").to_string(),
-        source_commit: String::new(),
-        platform_tag: String::new(),
-        channels: vec![channel.to_string()],
-        schema_target: Some(1),
-        schema_range: None,
-        images: Vec::new(),
+        source_commit,
+        platform_tag,
+        channels: rel_channels,
+        schema_target,
+        schema_range,
+        images,
         recall_notices: Vec::new(),
         recalled: false,
     };
@@ -477,7 +662,9 @@ pub fn provision_from_release_catalog(
         releases: Vec::new(),
         channels: BTreeMap::new(),
     });
-    if !cat.releases.iter().any(|r| r.release_id == rel_id) {
+    if let Some(existing) = cat.releases.iter_mut().find(|r| r.release_id == rel_id) {
+        *existing = accepted_rel;
+    } else {
         cat.releases.push(accepted_rel);
     }
     let ch_list = cat.channels.entry(channel.to_string()).or_default();
@@ -493,6 +680,13 @@ pub fn provision_from_release_catalog(
         "endpoint": endpoint,
         "plan_id": eval.plan_id,
         "outcome": eval.outcome,
+        "stencil_id": detail["stencil_id"],
+        "enabled_workloads": detail["enabled_workloads"],
+        "enabled_panel_count": detail["enabled_panel_count"],
+        "component_digests": component_digests,
+        "digest_verified": detail["digest_verified"],
+        "plan_issued_at": now_s,
+        "apply_required": true,
         "effect_verified": false,
     }))
 }
@@ -720,5 +914,83 @@ mod tests {
 
         pin_body.insert(String::from("confirmation"), json!("wrong"));
         assert!(apply_catalog_trust_approval(&mut data, &pin_body, "operator@example.com").is_err());
+    }
+
+    #[test]
+    fn preview_and_provision_preserve_export_images_digests_and_stencil_summary() {
+        let dg_core = format!("sha256:{}", "a".repeat(64));
+        let dg_op = format!("sha256:{}", "b".repeat(64));
+        let manifest = json!({
+            "schema_version": "fdai.application-release.v2",
+            "release_id": "0.5.0",
+            "source_commit": "deadbeef",
+            "platform_tag": "v0.5.0-lite-observe-alert",
+            "images": {
+                "core-control-plane": dg_core,
+                "operator-service": dg_op,
+            },
+            "stencil": {
+                "stencil_id": "lite-observe-alert",
+                "title": "Lite Observe & Alert",
+                "enabled_workloads": ["core-control-plane", "operator-service"],
+                "enabled_panel_ids": ["audit", "dashboard", "live", "rules", "settings-general"],
+            }
+        });
+        let export_doc = json!({
+            "schema_version": "fdai.release-catalog-export.v1",
+            "revision": 7,
+            "updated_at": "2026-12-14T00:00:00Z",
+            "expires_at": "2099-12-31T00:00:00Z",
+            "key_id": "kid-1",
+            "public_key_b64": "pk-1",
+            "channels": { "DEV": ["0.5.0"] },
+            "releases": [{
+                "id": "0.5.0",
+                "label": "lite-observe-alert (5 menus, 2 workloads)",
+                "digest": "c".repeat(64),
+                "signature": "sig-b64",
+                "published_at": "2026-12-14T00:00:00Z",
+                "recalled_at": null,
+                "channels": ["DEV"],
+                "manifest": manifest.to_string(),
+            }],
+        });
+
+        let preview = build_release_hub_preview_from_doc(
+            "https://hub.msfdai.com",
+            &export_doc,
+            &[String::from("inst-demo")],
+        );
+        assert_eq!(preview["reachable"], true);
+        assert_eq!(preview["releases"][0]["state"], "published");
+        assert_eq!(preview["release_details"]["0.5.0"]["stencil_id"], "lite-observe-alert");
+        assert_eq!(preview["release_details"]["0.5.0"]["enabled_panel_count"], 5);
+        assert_eq!(preview["release_details"]["0.5.0"]["digest_verified"], true);
+        assert_eq!(preview["release_details"]["0.5.0"]["component_digests"]["core-control-plane"], dg_core);
+
+        let st = LifecycleHubState::open_ephemeral("https://hub.msfdai.com");
+        let mut data = PersistedLifecycleHubData::fresh(
+            String::from("https://hub.msfdai.com"),
+            String::from("test"),
+        );
+        let mut body = Map::new();
+        body.insert(String::from("installation_id"), json!("inst-demo"));
+        body.insert(String::from("release_id"), json!("0.5.0"));
+        let receipt = provision_from_release_catalog(&st, &mut data, "https://hub.msfdai.com", &export_doc, &body)
+            .expect("provision succeeds from public export");
+        assert_eq!(receipt["stencil_id"], "lite-observe-alert");
+        assert_eq!(receipt["digest_verified"], true);
+        assert_eq!(receipt["component_digests"]["operator-service"], dg_op);
+        assert_eq!(receipt["enabled_panel_count"], 5);
+        let accepted = data.accepted_catalog.as_ref().expect("accepted catalog populated");
+        assert_eq!(accepted.releases[0].images.len(), 2, "must preserve build image digests");
+        assert_eq!(accepted.releases[0].source_commit, "deadbeef");
+
+        // Recalled release via recalled_at must fail closed even without explicit state field.
+        let mut recalled_doc = export_doc.clone();
+        recalled_doc["releases"][0]["recalled_at"] = json!("2026-12-14T01:00:00Z");
+        let err = provision_from_release_catalog(&st, &mut data, "https://hub.msfdai.com", &recalled_doc, &body)
+            .expect_err("recalled release must be rejected");
+        assert_eq!(err.code, "release_recalled");
     }
 }

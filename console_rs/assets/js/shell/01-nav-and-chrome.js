@@ -992,9 +992,9 @@
           <button type="button" class="seg-btn is-active" aria-pressed="true" data-data-mode="live">Live</button>
           <button type="button" class="seg-btn" aria-pressed="false" data-data-mode="sample">Sample</button>
         </div>
-        <button type="button" class="chat-header-trigger" id="fdaiChatTrigger" aria-expanded="${chatOpen}" aria-label="AI 채팅 열기 (Ctrl+J)">
+        ${isStencilPanelEnabled("command-deck-chat") ? `<button type="button" class="chat-header-trigger" id="fdaiChatTrigger" aria-expanded="${chatOpen}" aria-label="AI 채팅 열기 (Ctrl+J)">
           ${ICONS.chat}<span>채팅</span>
-        </button>
+        </button>` : ""}
         <button type="button" class="icon-btn" id="fdaiThemeToggle" aria-label="라이트 다크 테마 전환">${ICONS.theme}</button>
       </div>
     `;
