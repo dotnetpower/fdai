@@ -1,16 +1,17 @@
 # syntax=docker/dockerfile:1.7
 # Multi-stage Pure-Rust Distroless Containerfile for Release Hub & Lifecycle Hub
 FROM node:22-bookworm-slim AS ui-builder
-WORKDIR /ui
-COPY lifecycle_rs/release-hub/ui/package.json lifecycle_rs/release-hub/ui/package-lock.json ./release-hub/
-COPY lifecycle_rs/hub/ui/package.json lifecycle_rs/hub/ui/package-lock.json ./hub/
+WORKDIR /work
+COPY ui ./ui
+COPY lifecycle_rs/release-hub/ui/package.json lifecycle_rs/release-hub/ui/package-lock.json ./lifecycle_rs/release-hub/ui/
+COPY lifecycle_rs/hub/ui/package.json lifecycle_rs/hub/ui/package-lock.json ./lifecycle_rs/hub/ui/
 RUN --mount=type=cache,id=fdai-hubs-npm,target=/root/.npm \
-    npm --prefix /ui/release-hub ci --no-audit --no-fund \
-    && npm --prefix /ui/hub ci --no-audit --no-fund
-COPY lifecycle_rs/release-hub/ui ./release-hub
-COPY lifecycle_rs/hub/ui ./hub
-RUN npm --prefix /ui/release-hub run build \
-    && npm --prefix /ui/hub run build
+    npm --prefix /work/lifecycle_rs/release-hub/ui ci --no-audit --no-fund \
+    && npm --prefix /work/lifecycle_rs/hub/ui ci --no-audit --no-fund
+COPY lifecycle_rs/release-hub/ui ./lifecycle_rs/release-hub/ui
+COPY lifecycle_rs/hub/ui ./lifecycle_rs/hub/ui
+RUN npm --prefix /work/lifecycle_rs/release-hub/ui run build \
+    && npm --prefix /work/lifecycle_rs/hub/ui run build
 
 FROM rust:1-slim-bookworm AS rust-builder
 WORKDIR /src
@@ -23,7 +24,8 @@ COPY extensions_rs ./extensions_rs
 COPY benchmarks_rs ./benchmarks_rs
 COPY tools_rs ./tools_rs
 COPY console_rs ./console_rs
-COPY --from=ui-builder /ui/hub/dist ./lifecycle_rs/hub/ui/dist
+COPY scripts/deployment/azure/deploy-console-azure.sh ./scripts/deployment/azure/deploy-console-azure.sh
+COPY --from=ui-builder /work/lifecycle_rs/hub/ui/dist ./lifecycle_rs/hub/ui/dist
 RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=fdai-cargo-git,target=/usr/local/cargo/git \
     --mount=type=cache,id=fdai-hubs-target,target=/src/target \
@@ -42,7 +44,7 @@ RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
 FROM gcr.io/distroless/cc-debian12:nonroot AS release-hub
 WORKDIR /app
 COPY --from=rust-builder /out/fdai-release-hub /usr/local/bin/fdai-release-hub
-COPY --from=ui-builder /ui/release-hub/dist /app/ui
+COPY --from=ui-builder /work/lifecycle_rs/release-hub/ui/dist /app/ui
 COPY --from=rust-builder /out-downloads /app/downloads
 COPY --from=rust-builder --chown=65532:65532 /out-state /state
 COPY --from=rust-builder --chown=65532:65532 /out-tmp /tmp
@@ -59,7 +61,7 @@ ENTRYPOINT ["/usr/local/bin/fdai-release-hub"]
 FROM gcr.io/distroless/cc-debian12:nonroot AS lifecycle-hub
 WORKDIR /app
 COPY --from=rust-builder /out/fdai-hub /usr/local/bin/fdai-hub
-COPY --from=ui-builder /ui/hub/dist /app/ui
+COPY --from=ui-builder /work/lifecycle_rs/hub/ui/dist /app/ui
 COPY --from=rust-builder --chown=65532:65532 /out-state /state
 COPY --from=rust-builder --chown=65532:65532 /out-tmp /tmp
 ENV FDAI_LIFECYCLE_HUB_HOST=0.0.0.0 \
