@@ -230,7 +230,7 @@ pub fn extract_literal_anchored_source_snippets(
             if !seen_files.insert(format!("{rel}:{}", idx / 40)) {
                 continue;
             }
-            let start = idx.saturating_sub(8);
+            let start = idx.saturating_sub(25);
             let max_end = (idx + 145).min(lines.len());
             // Stop cleanly at the function's closing column-0 `}` (after >= 20 lines) so short
             // functions do not consume the snippet budget with unrelated code below them.
