@@ -762,6 +762,15 @@
             const sexp = document.getElementById("govSecCveExploit");
             if (sexp && sexp.value !== params.sec_exp) sexp.value = params.sec_exp;
           }
+          if (params.sec_pri) {
+            const spri = document.getElementById("govSecCvePriority");
+            if (spri && spri.value !== params.sec_pri) spri.value = params.sec_pri;
+          }
+          if (params.sec_rt != null) {
+            const srt = document.getElementById("govSecCveRuntimeOnly");
+            const nextRt = params.sec_rt === "1" || params.sec_rt === "true";
+            if (srt && srt.checked !== nextRt) srt.checked = nextRt;
+          }
           const advisorLink = params.framework === "adv-waf" || params.adv_pillar || params.adv_rule || params.adv_viewing || params.adv_sort || params.advisor_view;
           const hasExplicitRulesFilter = Boolean(params.cat || params.sev || params.src || params.mode || params.act || params.q || params.shield_family || params.item);
           const defaultRulesRail = hasExplicitRulesFilter ? "rules-all" : "rules-overview";

@@ -339,7 +339,7 @@
       if (!isAdv && window.fdaiAdvisor && typeof window.fdaiAdvisor.closeDrawer === "function") window.fdaiAdvisor.closeDrawer();
       const railUrlPatch = { framework: isOverview ? null : (isFw ? railKey.replace(/^fw-/, "") : (railKey === "rules-all" ? "rules-all" : railKey)) };
       if (!isAdv) Object.assign(railUrlPatch, { adv_pillar: null, adv_rule: null, adv_viewing: null, adv_sort: null, advisor_view: null });
-      if (!isSec) Object.assign(railUrlPatch, { sec_q: null, sec_sev: null, sec_exp: null });
+      if (!isSec) Object.assign(railUrlPatch, { sec_q: null, sec_sev: null, sec_exp: null, sec_pri: null, sec_rt: null });
       if (isOverview || isFw || isSec || isAdv) {
         if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "rules") {
           applyingGovernanceUrlState = true;
@@ -602,6 +602,10 @@
         const el = document.getElementById(id);
         if (el) el.value = "all";
       });
+      const secPriEl = document.getElementById("govSecCvePriority");
+      if (secPriEl) secPriEl.value = "ALL";
+      const secRtEl = document.getElementById("govSecCveRuntimeOnly");
+      if (secRtEl) secRtEl.checked = false;
       window.__govShieldFamilyFilter = "all";
       document.querySelectorAll("#govRulesQuickChips [data-rule-quick]").forEach((btn) => {
         const isAll = btn.getAttribute("data-rule-quick") === "all";
@@ -612,7 +616,7 @@
         window.FdaiUrlState.set({
           q: null, cat: null, sev: null, src: null, mode: null, act: null,
           framework: null, fw_q: null, fw_domain: null, fw_tier: null,
-          shield_family: null, sec_q: null, sec_sev: null, sec_exp: null
+          shield_family: null, sec_q: null, sec_sev: null, sec_exp: null, sec_pri: null, sec_rt: null
         });
       }
       if (typeof activeRail === "string" && activeRail !== "rules-all" && typeof activateRulesRail === "function") {

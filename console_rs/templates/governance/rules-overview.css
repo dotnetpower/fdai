@@ -744,6 +744,12 @@
   overflow-wrap: break-word;
 }
 
+body[data-domain="governance"] .panel-view[data-panel-id="rules"] .gov-sec-kpi.is-clickable.is-active,
+body[data-domain="governance"] .panel-view[data-panel-id="rules"] .gov-sec-kpi.is-clickable.is-active:hover {
+  background: var(--cs-hover-tint);
+  border-color: var(--cs-text);
+}
+
 @media (max-width: 1120px) {
   .panel-view[data-panel-id="rules"][data-side-rail-open="true"] .gov-rules-nav-sub {
     display: block;

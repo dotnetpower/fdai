@@ -1549,7 +1549,9 @@
         window.FdaiUrlState.set({
           sec_q: q || null,
           sec_sev: sev !== "all" ? sev : null,
-          sec_exp: exp !== "all" ? exp : null
+          sec_exp: exp !== "all" ? exp : null,
+          sec_pri: pri !== "ALL" ? pri : null,
+          sec_rt: rtOnly ? "1" : null
         });
       }
 
@@ -1601,26 +1603,40 @@
       );
 
       const applyCveQuickFilter = (patch) => {
+        const sEl = document.getElementById("govSecCveSearch");
         const expEl = document.getElementById("govSecCveExploit");
         const rtEl = document.getElementById("govSecCveRuntimeOnly");
         const sevEl = document.getElementById("govSecCveSev");
         const priEl = document.getElementById("govSecCvePriority");
         if (patch.resetAll) {
-          const sEl = document.getElementById("govSecCveSearch");
           if (sEl) sEl.value = "";
           if (sevEl) sevEl.value = "all";
           if (expEl) expEl.value = "all";
           if (priEl) priEl.value = "ALL";
           if (rtEl) rtEl.checked = false;
         } else {
+          const wasRt = Boolean(rtEl?.checked);
           if (patch.severity !== undefined && sevEl) {
             sevEl.value = sevEl.value === patch.severity ? "all" : patch.severity;
           }
           if (patch.exploit !== undefined && expEl) {
-            expEl.value = expEl.value === patch.exploit ? "all" : patch.exploit;
+            const clearingRuntime = patch.runtimeOnly === false && wasRt;
+            expEl.value = (!clearingRuntime && expEl.value === patch.exploit) ? "all" : patch.exploit;
+            if (priEl) priEl.value = "ALL";
+            if (clearingRuntime) {
+              if (sEl) sEl.value = "";
+              if (sevEl) sevEl.value = "all";
+            }
           }
           if (patch.runtimeOnly !== undefined && rtEl) {
-            rtEl.checked = patch.runtimeOnly === "toggle" ? !rtEl.checked : Boolean(patch.runtimeOnly);
+            const nextRt = patch.runtimeOnly === "toggle" ? !rtEl.checked : Boolean(patch.runtimeOnly);
+            rtEl.checked = nextRt;
+            if (nextRt && patch.clearConflictsOnEnable) {
+              if (sEl) sEl.value = "";
+              if (sevEl) sevEl.value = "all";
+              if (expEl) expEl.value = "all";
+              if (priEl) priEl.value = "ALL";
+            }
           }
         }
         if (typeof window.fdaiRefreshGovRulesSideRail === "function") window.fdaiRefreshGovRulesSideRail();
@@ -1638,22 +1654,22 @@
           label: "실제 악용 (KEV)",
           value: fmtNumKo(s.exploited_count),
           sub: lf.cisa_kev_catalog_version ? `KEV ${lf.cisa_kev_catalog_version} · P0` : "P0 · 24시간 긴급",
-          active: exp === "exploited",
-          onClick: () => applyCveQuickFilter({ exploit: "exploited" })
+          active: exp === "exploited" && !rtOnly,
+          onClick: () => applyCveQuickFilter({ exploit: "exploited", runtimeOnly: false })
         },
         {
           label: "미패치 공개 CVE",
           value: fmtNumKo(s.publicly_disclosed_count),
           sub: "P1 · 72시간 우선 조치",
-          active: exp === "publicly_disclosed",
-          onClick: () => applyCveQuickFilter({ exploit: "publicly_disclosed" })
+          active: exp === "publicly_disclosed" && !rtOnly,
+          onClick: () => applyCveQuickFilter({ exploit: "publicly_disclosed", runtimeOnly: false })
         },
         {
           label: "내 환경 런타임 탐지",
           value: dbMeasured ? `${fmtNumKo(s.runtime_detected_unique_cves)}건` : "미측정",
           sub: dbMeasured ? `MSRC 교차 ${fmtNumKo(s.runtime_msrc_crosswalk_matched)}건` : "실시간 연결 대기",
           active: rtOnly,
-          onClick: () => applyCveQuickFilter({ runtimeOnly: "toggle" })
+          onClick: () => applyCveQuickFilter({ runtimeOnly: "toggle", clearConflictsOnEnable: true })
         }
       ]);
 
@@ -1745,9 +1761,9 @@
       col2.appendChild(mkEl("div", { className: "gov-vsum-col-title" }, "2. 악용 · 우선 조치 (클릭 필터)"));
       const expList = mkEl("div", { className: "cs-bar-list" });
       [
-        { label: "실제 악용 (KEV · P0)", cnt: expKev, cls: "is-violated", active: filters.exp === "exploited", onClick: () => applyQuickFilter({ exploit: "exploited" }) },
-        { label: "미패치 공개 (P1)", cnt: expPub, cls: "is-pending", active: filters.exp === "publicly_disclosed", onClick: () => applyQuickFilter({ exploit: "publicly_disclosed" }) },
-        { label: "내 환경 런타임 탐지", cnt: rtCnt, cls: "is-compliant", active: Boolean(filters.rtOnly), onClick: () => applyQuickFilter({ runtimeOnly: "toggle" }) }
+        { label: "실제 악용 (KEV · P0)", cnt: expKev, cls: "is-violated", active: filters.exp === "exploited" && !filters.rtOnly, onClick: () => applyQuickFilter({ exploit: "exploited", runtimeOnly: false }) },
+        { label: "미패치 공개 (P1)", cnt: expPub, cls: "is-pending", active: filters.exp === "publicly_disclosed" && !filters.rtOnly, onClick: () => applyQuickFilter({ exploit: "publicly_disclosed", runtimeOnly: false }) },
+        { label: "내 환경 런타임 탐지", cnt: rtCnt, cls: "is-compliant", active: Boolean(filters.rtOnly), onClick: () => applyQuickFilter({ runtimeOnly: "toggle", clearConflictsOnEnable: true }) }
       ].forEach((row) => {
         const btn = mkEl("button", { type: "button", className: `cs-bar-btn${row.active ? " is-active" : ""}`, "aria-pressed": String(row.active) });
         btn.appendChild(mkEl("span", { className: "cs-bar-label" }, row.label));
@@ -1791,7 +1807,7 @@
       col3.appendChild(kvs);
       const acts = mkEl("div", { className: "gov-vsum-actions" });
       const rtBtn = mkEl("button", { type: "button", className: `cs-btn cs-btn-sm${filters.rtOnly ? " cs-btn-accent" : ""}`, "data-action-surface": "none" }, filters.rtOnly ? "전체 카탈로그 보기" : `내 환경 ${fmtNumKo(rtCnt)}건만 보기`);
-      rtBtn.addEventListener("click", () => applyQuickFilter({ runtimeOnly: "toggle" }));
+      rtBtn.addEventListener("click", () => applyQuickFilter(filters.rtOnly ? { resetAll: true } : { runtimeOnly: true, clearConflictsOnEnable: true }));
       acts.appendChild(rtBtn);
       col3.appendChild(acts);
       grid.appendChild(col3);

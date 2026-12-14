@@ -302,22 +302,27 @@
           const rtBadge = document.getElementById("govSecCountPolicies")?.textContent?.trim() || "-";
           const rtNumMatch = rtBadge.match(/\d+/);
           const rtShort = rtNumMatch ? `${rtNumMatch[0]}건` : rtBadge;
-          const secItems = [
-            makeRailItem(tr("전체 CVE · 연계 매핑", "All CVEs & Crosswalk"), document.getElementById("govSecCountCves")?.textContent?.trim() || "-", "", rk === "sec-cves" && !rtChecked, () => {
-              const rtEl = document.getElementById("govSecCveRuntimeOnly");
-              if (rtEl) rtEl.checked = false;
+          const applySecRailCveView = (runtimeOnly) => {
+            const sEl = document.getElementById("govSecCveSearch");
+            const sevEl = document.getElementById("govSecCveSev");
+            const expEl = document.getElementById("govSecCveExploit");
+            const priEl = document.getElementById("govSecCvePriority");
+            const rtEl = document.getElementById("govSecCveRuntimeOnly");
+            if (sEl) sEl.value = "";
+            if (sevEl) sevEl.value = "all";
+            if (expEl) expEl.value = "all";
+            if (priEl) priEl.value = "ALL";
+            if (rtEl) rtEl.checked = Boolean(runtimeOnly);
+            if (activeRail === "sec-cves" && typeof loadAndRenderSecurityCves === "function") {
+              loadAndRenderSecurityCves(true);
+              renderGovRulesSideRail("security", "sec-cves");
+            } else {
               activateRulesRail("sec-cves");
-            }),
-            makeRailItem(tr("내 환경 런타임 탐지", "Runtime Detected"), rtShort, rtNumMatch && Number(rtNumMatch[0]) > 0 ? "is-alert" : "", rk === "sec-cves" && rtChecked, () => {
-              const rtEl = document.getElementById("govSecCveRuntimeOnly");
-              if (rtEl) rtEl.checked = true;
-              if (activeRail === "sec-cves" && typeof loadAndRenderSecurityCves === "function") {
-                loadAndRenderSecurityCves(true);
-                renderGovRulesSideRail("security", "sec-cves");
-              } else {
-                activateRulesRail("sec-cves");
-              }
-            }),
+            }
+          };
+          const secItems = [
+            makeRailItem(tr("전체 CVE · 연계 매핑", "All CVEs & Crosswalk"), document.getElementById("govSecCountCves")?.textContent?.trim() || "-", "", rk === "sec-cves" && !rtChecked, () => applySecRailCveView(false)),
+            makeRailItem(tr("내 환경 런타임 탐지", "Runtime Detected"), rtShort, rtNumMatch && Number(rtNumMatch[0]) > 0 ? "is-alert" : "", rk === "sec-cves" && rtChecked, () => applySecRailCveView(true)),
             makeRailItem(tr("사전 보안 점검 (AI)", "Proactive AI Checks"), document.getElementById("govSecCountUnknown")?.textContent?.trim() || "-", "", rk === "sec-unknown", () => activateRulesRail("sec-unknown")),
             makeRailItem(tr("보안 정책 · 런타임 CVE", "Policies & Runtime"), tr("정책 4종", "4 Policies"), "", rk === "sec-policies", () => activateRulesRail("sec-policies"))
           ];
