@@ -28,6 +28,9 @@
           <option value="design-dna">Mode A: Design DNA (클린 OOXML)</option>
           <option value="template-master">Mode B: 원본 마스터 상속 (.pptx)</option>
         </select>
+        <button class="btn secondary" id="refreshCapturesBtn" type="button" title="로컬 FDAI 운영 콘솔(5290) 화면을 라이브 캡처해 슬라이드에 반영">
+          콘솔 캡처
+        </button>
         <button class="btn secondary" id="copyPromptPolicyBtn" type="button" title="Copy editorial policy prompt block for LLM slide drafting">
           프롬프트 정책 복사
         </button>
@@ -154,9 +157,19 @@
             <textarea id="fieldTitle" rows="3"></textarea>
           </div>
 
+          <div class="field-group" id="brandSubtitleGroup">
+            <label for="fieldBrandSubtitle">브랜드 부제 (표지 전용 · 예: Forward Deployed Agents)</label>
+            <input id="fieldBrandSubtitle" type="text" placeholder="선택 입력 (표지)"/>
+          </div>
+
           <div class="field-group">
             <label for="fieldSubtitle">서브타이틀</label>
             <textarea id="fieldSubtitle" rows="3"></textarea>
+          </div>
+
+          <div class="field-group" id="coverNoteGroup">
+            <label for="fieldCoverNote">하단 참고 설명 (표지 전용)</label>
+            <input id="fieldCoverNote" type="text" placeholder="예: ※ FDAI는 Microsoft Korea CSU에서 개발하고 있는 도구입니다."/>
           </div>
 
           <div class="field-group">
@@ -209,6 +222,16 @@
               <input id="tweakCoverDark" type="checkbox"/>
               <span>표지 슬라이드 다크 모드</span>
             </label>
+            <label class="toggle-row">
+              <input id="tweakUseCoverBg" type="checkbox"/>
+              <span>추출된 표지 배경 이미지 사용</span>
+            </label>
+            <div class="field-group">
+              <label for="dnaCoverBgSource">표지 배경 이미지 소스 (테마 전환 시 유지)</label>
+              <select id="dnaCoverBgSource">
+                <option value="">활성 테마 기본값 (없으면 단색/그라데이션)</option>
+              </select>
+            </div>
             <label class="toggle-row">
               <input id="tweakContentDark" type="checkbox"/>
               <span>본문 슬라이드 다크 모드</span>

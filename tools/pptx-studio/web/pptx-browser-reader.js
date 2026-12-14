@@ -64,24 +64,60 @@ function bytesToBase64(bytes) {
   return btoa(binary);
 }
 
-function pickRepresentativeSlides(slidePaths, maxSamples = 20) {
+function pickRepresentativeSlides(slidePaths, maxSamples = 20, coverSlideNumber = 1) {
   const ordered = [...slidePaths].sort(
     (a, b) => Number(a.match(/slide(\d+)\.xml$/)?.[1] ?? 0) - Number(b.match(/slide(\d+)\.xml$/)?.[1] ?? 0),
   );
   if (ordered.length <= maxSamples) return ordered;
   const chosen = new Set([ordered[0], ordered[ordered.length - 1]]);
-  const step = ordered.length / (maxSamples - chosen.size);
+  const coverPath = `ppt/slides/slide${Math.max(1, Number(coverSlideNumber) || 1)}.xml`;
+  if (ordered.includes(coverPath)) chosen.add(coverPath);
+  const step = ordered.length / Math.max(1, maxSamples - chosen.size);
   for (let i = 0; i < ordered.length && chosen.size < maxSamples; i += Math.max(1, step)) {
     chosen.add(ordered[Math.floor(i)]);
   }
   return [...chosen];
 }
 
+function resolveRelativePart(basePartPath, target) {
+  if (target.startsWith("/")) return target.slice(1);
+  const baseParts = basePartPath.split("/").slice(0, -1);
+  for (const seg of target.split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") baseParts.pop();
+    else baseParts.push(seg);
+  }
+  return baseParts.join("/");
+}
+
+function relsPathForPart(partPath) {
+  const idx = partPath.lastIndexOf("/");
+  return idx >= 0
+    ? `${partPath.slice(0, idx)}/_rels/${partPath.slice(idx + 1)}.rels`
+    : `_rels/${partPath}.rels`;
+}
+
+function parseRelsSimple(relsXml, basePartPath) {
+  const map = new Map();
+  if (!relsXml) return map;
+  for (const m of relsXml.matchAll(/<Relationship\b[^>]*>/g)) {
+    const tag = m[0];
+    const id = tag.match(/\bId="([^"]+)"/)?.[1];
+    const type = tag.match(/\bType="([^"]+)"/)?.[1] ?? "";
+    const target = tag.match(/\bTarget="([^"]+)"/)?.[1];
+    const mode = tag.match(/\bTargetMode="([^"]+)"/)?.[1] ?? "";
+    if (!id || !target || mode === "External") continue;
+    map.set(id, { id, type, resolved: resolveRelativePart(basePartPath, target) });
+  }
+  return map;
+}
+
 /**
- * Extract a lightweight XML + thumbnail packet from a user-selected File object using File.slice().
+ * Extract a lightweight XML + thumbnail + cover-background packet from a user-selected File object using File.slice().
  * @param {File} file
+ * @param {{ coverSlideNumber?: number }} [options]
  */
-export async function extractDesignPacketFromFile(file) {
+export async function extractDesignPacketFromFile(file, options = {}) {
   if (!file || file.size < 22) {
     throw new Error("유효한 .pptx / .potx / .thmx 파일이 아닙니다.");
   }
@@ -193,10 +229,11 @@ export async function extractDesignPacketFromFile(file) {
     return null;
   }
 
-  // 4. Select only lightweight XML + thumbnail entries
+  // 4. Select only lightweight XML + thumbnail + cover background entries
+  const coverSlideNumber = Math.max(1, Number(options.coverSlideNumber ?? 1) || 1);
   const allNames = [...metaByName.keys()];
   const slidePaths = allNames.filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n));
-  const sampleSlides = new Set(pickRepresentativeSlides(slidePaths, 20));
+  const sampleSlides = new Set(pickRepresentativeSlides(slidePaths, 20, coverSlideNumber));
 
   const wantedXml = new Set([
     "ppt/presentation.xml",
@@ -236,11 +273,56 @@ export async function extractDesignPacketFromFile(file) {
     }
   }
 
+  let coverBackgroundImage = null;
+  const orderedSlides = [...slidePaths].sort(
+    (a, b) => Number(a.match(/slide(\d+)\.xml$/)?.[1] ?? 0) - Number(b.match(/slide(\d+)\.xml$/)?.[1] ?? 0),
+  );
+  const coverSlidePath =
+    orderedSlides.find((p) => p.endsWith(`/slide${coverSlideNumber}.xml`)) ?? orderedSlides[0] ?? null;
+  const bgCandidates = [];
+  if (coverSlidePath) {
+    bgCandidates.push(coverSlidePath);
+    const sRels = parseRelsSimple(entries[relsPathForPart(coverSlidePath)], coverSlidePath);
+    const layoutRel = [...sRels.values()].find((r) => r.type.includes("/slideLayout"));
+    if (layoutRel?.resolved) {
+      bgCandidates.push(layoutRel.resolved);
+      const lRels = parseRelsSimple(entries[relsPathForPart(layoutRel.resolved)], layoutRel.resolved);
+      const masterRel = [...lRels.values()].find((r) => r.type.includes("/slideMaster"));
+      if (masterRel?.resolved) bgCandidates.push(masterRel.resolved);
+    }
+  }
+  for (const partPath of bgCandidates) {
+    const xml = entries[partPath];
+    if (!xml) continue;
+    const bgM = xml.match(/<p:bg\b[^>]*>([\s\S]*?)<\/p:bg>/);
+    const rid = bgM?.[1]?.match(/<a:blip\b[^>]*\br:embed="([^"]+)"/)?.[1];
+    if (!rid) continue;
+    const rels = parseRelsSimple(entries[relsPathForPart(partPath)], partPath);
+    const mediaPath = rels.get(rid)?.resolved;
+    if (mediaPath && /\.(jpe?g|png|webp)$/i.test(mediaPath) && metaByName.has(mediaPath)) {
+      const raw = await readEntryBytes(mediaPath);
+      if (raw && raw.length > 0 && raw.length <= 6 * 1024 * 1024) {
+        const rawExt = (mediaPath.match(/\.([a-z0-9]+)$/i)?.[1] ?? "jpeg").toLowerCase();
+        const ext = rawExt === "jpg" ? "jpeg" : rawExt;
+        const mime = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
+        coverBackgroundImage = {
+          dataUrl: `data:${mime};base64,${bytesToBase64(raw)}`,
+          ext,
+          mediaPath,
+          sourceSlideNumber: coverSlideNumber,
+          sourcePart: partPath.split("/").pop(),
+        };
+        break;
+      }
+    }
+  }
+
   return {
     name: file.name,
     sizeBytes: file.size,
     totalSlides: slidePaths.length,
     entries,
     thumbnailDataUrl,
+    coverBackgroundImage,
   };
 }

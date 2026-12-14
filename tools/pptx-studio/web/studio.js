@@ -8,6 +8,9 @@ const state = {
   policyPromptBlock: "",
   themes: [],
   customThemesById: new Map(),
+  pinnedCoverBgThemeId: "",
+  consoleBaseUrl: "http://127.0.0.1:5290",
+  cachedCaptures: {},
   scannedDecks: [],
   lastScanInfo: null,
   lastBrowserPacket: null,
@@ -42,6 +45,52 @@ function escapeHtml(str) {
 function getActiveThemeRecord() {
   const activeId = state.ir?.theme ?? "copilot-luminous";
   return state.customThemesById.get(activeId) ?? state.themes.find((t) => t.id === activeId) ?? null;
+}
+
+function getCoverBgCandidates() {
+  return [...state.customThemesById.values()].filter(
+    (prof) => Boolean(prof?.surfaces?.coverBackgroundImage?.dataUrl),
+  );
+}
+
+function buildRequestIr() {
+  if (!state.ir) return null;
+  const activeTheme = getActiveThemeRecord();
+  const activeHasOwnBg = Boolean(activeTheme?.surfaces?.coverBackgroundImage?.dataUrl);
+  const pinnedProf = state.pinnedCoverBgThemeId
+    ? state.customThemesById.get(state.pinnedCoverBgThemeId) ?? null
+    : null;
+  const pinnedBg = pinnedProf?.surfaces?.coverBackgroundImage ?? null;
+
+  // Apply pinned cover background whenever the user pinned another profile's cover image
+  // (or switched to a profile/preset that has no cover background of its own).
+  if (!pinnedBg?.dataUrl || (activeHasOwnBg && pinnedProf.id === activeTheme.id)) {
+    return state.ir;
+  }
+
+  const clonedSlides = (state.ir.slides ?? []).map((slide, idx) => {
+    if (idx === 0 && slide.archetype === "cover" && !slide.backgroundImage?.dataUrl && !slide.backgroundImage?.path) {
+      return {
+        ...slide,
+        backgroundImage: {
+          dataUrl: pinnedBg.dataUrl,
+          ext: pinnedBg.ext ?? "jpeg",
+          coverDark: Boolean(pinnedProf.layout?.coverDark),
+          coverTextZone: pinnedProf.layout?.coverTextZone ?? null,
+        },
+      };
+    }
+    return slide;
+  });
+  return { ...state.ir, slides: clonedSlides };
+}
+
+function persistUserSettings(patch) {
+  fetch("/api/settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  }).catch(() => {});
 }
 
 function titleRunsToMarkup(title) {
@@ -122,8 +171,9 @@ function renderStyleList() {
     const swatchesHtml = (theme.swatches ?? [])
       .map((hex) => `<span class="swatch" style="background:#${String(hex).replace(/^#/, "")}"></span>`)
       .join("");
+    const hasOwnCoverBg = Boolean(theme.sourceMeta?.coverBackgroundInfo);
     const badge = theme.extracted
-      ? (theme.layout?.contentDark ? "PPTX Dark" : "PPTX Light")
+      ? `${theme.layout?.contentDark ? "PPTX Dark" : "PPTX Light"}${hasOwnCoverBg ? " · 표지배경" : ""}`
       : (theme.layout?.coverDark ? "Dark Keynote" : "Editorial Light");
 
     card.innerHTML = `
@@ -135,13 +185,23 @@ function renderStyleList() {
       <div class="swatches">${swatchesHtml}</div>
     `;
     card.addEventListener("click", () => {
+      const clickedProf = state.customThemesById.get(theme.id);
+      const clickedHasBg = Boolean(clickedProf?.surfaces?.coverBackgroundImage?.dataUrl);
+      if (clickedHasBg) {
+        state.pinnedCoverBgThemeId = theme.id;
+      }
       state.ir.theme = theme.id;
       $("irJsonEditor").value = JSON.stringify(state.ir, null, 2);
       renderStyleList();
       renderRefDeckList();
       renderDesignDnaInspector();
       requestPreview();
-      showToast(`디자인 적용: ${theme.name}`);
+      persistUserSettings({
+        activeThemeId: theme.id,
+        pinnedCoverBgThemeId: state.pinnedCoverBgThemeId,
+      });
+      const keptBg = !clickedHasBg && Boolean(state.pinnedCoverBgThemeId);
+      showToast(keptBg ? `디자인 적용: ${theme.name} (표지 배경 유지)` : `디자인 적용: ${theme.name}`);
     });
     return card;
   };
@@ -288,6 +348,7 @@ function renderDesignDnaInspector() {
     })
     .join("");
 
+  const coverBgInfo = meta?.coverBackgroundInfo;
   const metrics = [
     { label: "Latin Display / Body", val: `${fonts.latinDisplay ?? fonts.latinFallbackSans ?? "Segoe UI"} / ${fonts.latinBody ?? fonts.latinFallbackSans ?? "Segoe UI"}` },
     { label: "한글 페어링 (EA)", val: `${fonts.sansDisplay ?? "Pretendard"}` },
@@ -295,6 +356,9 @@ function renderDesignDnaInspector() {
     { label: "카드 보더 · 반경", val: `${layout.cardBorderWidthPt ?? 0.65}pt · adj ${layout.cardRadius ?? 7500}` },
     { label: "명암 리듬", val: `표지 ${layout.coverDark ? "Dark" : "Light"} / 본문 ${layout.contentDark ? "Dark" : "Light"}` },
     { label: "타이포 스케일", val: `제목 ${typo.slideTitlePt ?? 30}pt · 본문 ${typo.bodyPt ?? 12.5}pt` },
+    ...(coverBgInfo
+      ? [{ label: "표지 배경 이미지", val: `Slide ${coverBgInfo.sourceSlideNumber} · ${coverBgInfo.sourcePart || coverBgInfo.ext}` }]
+      : []),
   ];
   $("dnaMetaGrid").innerHTML = metrics
     .map((m) => `<div class="dna-metric"><div class="dna-metric-label">${escapeHtml(m.label)}</div><div class="dna-metric-val">${escapeHtml(m.val)}</div></div>`)
@@ -320,8 +384,27 @@ function renderDesignDnaInspector() {
     sourceCtrl.style.display = "none";
   }
 
-  // Sync instant tweak checkboxes
+  // Sync instant tweak checkboxes & cover background selector
   $("tweakCoverDark").checked = Boolean(layout.coverDark);
+  const bgCandidates = getCoverBgCandidates();
+  const bgSelect = $("dnaCoverBgSource");
+  if (bgSelect) {
+    bgSelect.innerHTML = [
+      `<option value="">활성 테마 기본값 (없으면 단색/그라데이션)</option>`,
+      ...bgCandidates.map(
+        (prof) =>
+          `<option value="${escapeHtml(prof.id)}"${prof.id === state.pinnedCoverBgThemeId ? " selected" : ""}>고정: ${escapeHtml(prof.name)}</option>`,
+      ),
+    ].join("");
+    bgSelect.value = state.pinnedCoverBgThemeId || "";
+  }
+  const activeHasOwnBg = Boolean(theme.surfaces?.coverBackgroundImage?.dataUrl || meta?.coverBackgroundInfo);
+  const hasPinnedBg = Boolean(
+    state.pinnedCoverBgThemeId && state.customThemesById.get(state.pinnedCoverBgThemeId)?.surfaces?.coverBackgroundImage?.dataUrl,
+  );
+  const hasAnyCoverBg = activeHasOwnBg || bgCandidates.length > 0;
+  $("tweakUseCoverBg").disabled = !hasAnyCoverBg;
+  $("tweakUseCoverBg").checked = (activeHasOwnBg && layout.useCoverBackgroundImage !== false) || hasPinnedBg;
   $("tweakContentDark").checked = Boolean(layout.contentDark);
   $("tweakCardShadow").checked = layout.cardShadowEnabled !== false;
   $("tweakSerifPairing").checked = typo.serifPairing !== false;
@@ -355,7 +438,11 @@ function syncEditorToActiveSlide() {
   $("fieldTransition").value = typeof slide.transition === "string" ? slide.transition : (slide.transition?.type ?? "fade");
   $("fieldEyebrow").value = slide.eyebrow ?? "";
   $("fieldTitle").value = titleRunsToMarkup(slide.title);
+  $("brandSubtitleGroup").style.display = slide.archetype === "cover" ? "flex" : "none";
+  $("fieldBrandSubtitle").value = slide.brandSubtitle ?? "";
   $("fieldSubtitle").value = typeof slide.subtitle === "string" ? slide.subtitle : titleRunsToMarkup(slide.subtitle);
+  $("coverNoteGroup").style.display = slide.archetype === "cover" ? "flex" : "none";
+  $("fieldCoverNote").value = slide.coverNote ?? "";
   $("fieldFooter").value = slide.footer ?? "";
   $("fieldNotes").value = slide.speakerNotes ?? "";
   $("irJsonEditor").value = JSON.stringify(state.ir, null, 2);
@@ -510,11 +597,12 @@ function updateIframeSlideView() {
 async function requestPreview() {
   if (!state.ir) return;
   const customTheme = state.customThemesById.get(state.ir.theme) ?? null;
+  const payloadIr = buildRequestIr();
   const resp = await fetch("/api/preview", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      ir: state.ir,
+      ir: payloadIr,
       facts: state.facts,
       policy: state.policy,
       themeId: state.ir.theme,
@@ -548,7 +636,8 @@ async function handlePptxStyleImport(file) {
   try {
     let data;
     if (typeof DecompressionStream === "function") {
-      const packet = await extractDesignPacketFromFile(file);
+      state.lastBrowserFile = file;
+      const packet = await extractDesignPacketFromFile(file, { coverSlideNumber: 1 });
       state.lastBrowserPacket = packet;
       const resp = await fetch("/api/import-style-packet", {
         method: "POST",
@@ -577,6 +666,9 @@ async function handlePptxStyleImport(file) {
 
     state.themes = data.themes;
     state.customThemesById.set(data.stylePack.id, data.stylePack);
+    if (data.stylePack.surfaces?.coverBackgroundImage?.dataUrl) {
+      state.pinnedCoverBgThemeId = data.stylePack.id;
+    }
     state.ir.theme = data.stylePack.id;
     $("irJsonEditor").value = JSON.stringify(state.ir, null, 2);
     renderStyleList();
@@ -655,6 +747,9 @@ async function applyLocalReferenceDeck(filePath, displayName, overrides = {}) {
     }
     state.themes = data.themes;
     state.customThemesById.set(data.stylePack.id, data.stylePack);
+    if (data.stylePack.surfaces?.coverBackgroundImage?.dataUrl) {
+      state.pinnedCoverBgThemeId = data.stylePack.id;
+    }
     state.ir.theme = data.stylePack.id;
     $("irJsonEditor").value = JSON.stringify(state.ir, null, 2);
     renderStyleList();
@@ -684,6 +779,7 @@ async function applyInstantDesignTweaks() {
   patched.layout = {
     ...(patched.layout ?? {}),
     coverDark: $("tweakCoverDark").checked,
+    useCoverBackgroundImage: $("tweakUseCoverBg").checked,
     contentDark: $("tweakContentDark").checked,
     chapterDark: $("tweakCoverDark").checked,
     archDark: $("tweakContentDark").checked || $("tweakCoverDark").checked,
@@ -704,6 +800,35 @@ async function applyInstantDesignTweaks() {
   await requestPreview();
 }
 
+async function handleRefreshCaptures() {
+  const btn = $("refreshCapturesBtn");
+  if (!btn) return;
+  btn.disabled = true;
+  btn.textContent = "캡처 중...";
+  try {
+    const resp = await fetch("/api/captures/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ir: state.ir,
+        consoleBaseUrl: state.consoleBaseUrl || "http://127.0.0.1:5290",
+      }),
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) {
+      throw new Error(data.error ?? "라이브 콘솔 캡처 실패");
+    }
+    state.cachedCaptures = data.cachedCaptures ?? {};
+    await requestPreview();
+    showToast(`FDAI 콘솔 라이브 캡처 완료 (${data.liveCount}/${data.totalCount} 화면 반영)`);
+  } catch (err) {
+    showToast(`콘솔 캡처 실패: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "콘솔 캡처";
+  }
+}
+
 async function handleExportPptx() {
   const btn = $("exportPptxBtn");
   btn.disabled = true;
@@ -718,7 +843,7 @@ async function handleExportPptx() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        ir: state.ir,
+        ir: buildRequestIr(),
         facts: state.facts,
         policy: state.policy,
         themeId: state.ir.theme,
@@ -829,7 +954,9 @@ function wireEvents() {
   bindSlideField("fieldTransition", (s, v) => { s.transition = v; });
   bindSlideField("fieldEyebrow", (s, v) => { s.eyebrow = v; });
   bindSlideField("fieldTitle", (s, v) => { s.title = markupToTitleRuns(v); });
+  bindSlideField("fieldBrandSubtitle", (s, v) => { s.brandSubtitle = v; });
   bindSlideField("fieldSubtitle", (s, v) => { s.subtitle = v; });
+  bindSlideField("fieldCoverNote", (s, v) => { s.coverNote = v; });
   bindSlideField("fieldFooter", (s, v) => { s.footer = v; });
   bindSlideField("fieldNotes", (s, v) => { s.speakerNotes = v; });
 
@@ -901,12 +1028,16 @@ function wireEvents() {
         contentSlideNumber,
         viaCom: theme.sourceMeta.extractionMethod === "powerpoint-com-design-only",
       });
-    } else if (state.lastBrowserPacket) {
+    } else if (state.lastBrowserFile || state.lastBrowserPacket) {
+      const packet = state.lastBrowserFile
+        ? await extractDesignPacketFromFile(state.lastBrowserFile, { coverSlideNumber })
+        : state.lastBrowserPacket;
+      state.lastBrowserPacket = packet;
       const resp = await fetch("/api/import-style-packet", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          ...state.lastBrowserPacket,
+          ...packet,
           masterIndex,
           coverSlideNumber,
           contentSlideNumber,
@@ -929,6 +1060,41 @@ function wireEvents() {
     $(id).addEventListener("change", () => applyInstantDesignTweaks());
   });
 
+  $("tweakUseCoverBg").addEventListener("change", async () => {
+    const enabled = $("tweakUseCoverBg").checked;
+    const activeTheme = getActiveThemeRecord();
+    const activeHasOwnBg = Boolean(activeTheme?.surfaces?.coverBackgroundImage?.dataUrl);
+    if (!enabled) {
+      state.pinnedCoverBgThemeId = "";
+      persistUserSettings({ pinnedCoverBgThemeId: "" });
+      if (activeHasOwnBg) {
+        await applyInstantDesignTweaks();
+        return;
+      }
+    } else if (!activeHasOwnBg) {
+      const firstBg = getCoverBgCandidates()[0];
+      if (firstBg) {
+        state.pinnedCoverBgThemeId = firstBg.id;
+        persistUserSettings({ pinnedCoverBgThemeId: firstBg.id });
+      }
+    } else {
+      state.pinnedCoverBgThemeId = activeTheme.id;
+      persistUserSettings({ pinnedCoverBgThemeId: activeTheme.id });
+      await applyInstantDesignTweaks();
+      return;
+    }
+    renderDesignDnaInspector();
+    await requestPreview();
+  });
+
+  $("dnaCoverBgSource").addEventListener("change", async (e) => {
+    state.pinnedCoverBgThemeId = String(e.target.value ?? "");
+    persistUserSettings({ pinnedCoverBgThemeId: state.pinnedCoverBgThemeId });
+    renderDesignDnaInspector();
+    await requestPreview();
+  });
+
+  $("refreshCapturesBtn")?.addEventListener("click", handleRefreshCaptures);
   $("exportPptxBtn").addEventListener("click", handleExportPptx);
 }
 
@@ -942,8 +1108,25 @@ async function init() {
   state.policyPromptBlock = data.policyPromptBlock;
   state.themes = data.themes;
   state.comBridgeAvailable = Boolean(data.comBridgeAvailable);
+  state.cachedCaptures = data.cachedCaptures ?? {};
+  if (data.userSettings?.consoleBaseUrl) {
+    state.consoleBaseUrl = data.userSettings.consoleBaseUrl;
+  }
   for (const prof of data.cachedProfiles ?? []) {
     state.customThemesById.set(prof.id, prof);
+  }
+  const preferredThemeId = data.userSettings?.activeThemeId;
+  if (
+    preferredThemeId &&
+    (state.customThemesById.has(preferredThemeId) || state.themes.some((t) => t.id === preferredThemeId))
+  ) {
+    state.ir.theme = preferredThemeId;
+  }
+  const savedPinnedBgId = data.userSettings?.pinnedCoverBgThemeId;
+  if (savedPinnedBgId && state.customThemesById.get(savedPinnedBgId)?.surfaces?.coverBackgroundImage?.dataUrl) {
+    state.pinnedCoverBgThemeId = savedPinnedBgId;
+  } else if (state.customThemesById.get(state.ir.theme)?.surfaces?.coverBackgroundImage?.dataUrl) {
+    state.pinnedCoverBgThemeId = state.ir.theme;
   }
   if (data.userSettings?.referenceDir) {
     $("refDirInput").value = data.userSettings.referenceDir;

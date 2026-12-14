@@ -121,8 +121,25 @@ function makeFooter(slideNumber, totalSlides, footerText, dark, theme) {
   ];
 }
 
+function plainTextOfRuns(titleSpec) {
+  if (typeof titleSpec === "string") return titleSpec.trim();
+  if (Array.isArray(titleSpec)) {
+    return titleSpec.map((r) => (typeof r === "string" ? r : (r?.text ?? ""))).join("").trim();
+  }
+  return "";
+}
+
 function renderCover(slide, idx, total, theme) {
-  const dark = theme.layout?.coverDark ?? true;
+  const hasSlideBgImg = Boolean(slide.backgroundImage?.dataUrl || slide.backgroundImage?.path);
+  const hasThemeBgImg = Boolean(
+    theme.surfaces?.coverBackgroundImage?.dataUrl && theme.layout?.useCoverBackgroundImage !== false,
+  );
+  const hasCoverBgImg = hasSlideBgImg || hasThemeBgImg;
+  const coverBgKey = hasSlideBgImg ? `slide-bg-${slide.id}` : hasThemeBgImg ? "cover-bg-image" : null;
+
+  const dark = hasSlideBgImg && typeof slide.backgroundImage?.coverDark === "boolean"
+    ? slide.backgroundImage.coverDark
+    : (theme.layout?.coverDark ?? true);
   const orb1 = theme.surfaces.orbPrimary ?? theme.palette.accent2;
   const orb2 = theme.surfaces.orbSecondary ?? theme.palette.accent3;
   const fadeHex = dark
@@ -133,167 +150,316 @@ function renderCover(slide, idx, total, theme) {
   const secondaryColor = dark ? theme.text.onDarkSecondary : theme.text.onLightSecondary;
   const mutedColor = dark ? theme.text.onDarkMuted : theme.text.onLightMuted;
 
-  const prims = [
-    // Atmospheric radial glow orbs tuned for light editorial or dark keynote canvas
-    {
-      kind: "shape",
-      name: "Cover Glow Primary",
-      geom: "ellipse",
-      x: 7.9,
-      y: -1.8,
-      w: 6.8,
-      h: 6.8,
-      fill: {
-        type: "radial",
-        stops: dark
-          ? [
-              { pos: 0, hex: orb1, alpha: 0.28 },
-              { pos: 42, hex: orb2, alpha: 0.1 },
-              { pos: 72, hex: fadeHex, alpha: 0.0 },
-              { pos: 100, hex: fadeHex, alpha: 0.0 },
-            ]
-          : [
-              { pos: 0, hex: orb1, alpha: 0.65 },
-              { pos: 45, hex: orb2, alpha: 0.28 },
-              { pos: 74, hex: fadeHex, alpha: 0.0 },
-              { pos: 100, hex: fadeHex, alpha: 0.0 },
-            ],
+  const eyebrowText = String(slide.eyebrow ?? "").trim();
+  const brandLogoKey = String(slide.brandLogoKey ?? "").trim();
+  const brandLogoAlt = String(slide.brandLogoAlt ?? "Microsoft").trim();
+  const brandSubtitleText = String(slide.brandSubtitle ?? "").trim();
+  const subtitleText =
+    typeof slide.subtitle === "string" ? slide.subtitle.trim() : plainTextOfRuns(slide.subtitle);
+  const titlePlain = plainTextOfRuns(slide.title);
+  const chips = Array.isArray(slide.chips) ? slide.chips : [];
+  const coverNoteText = String(slide.coverNote ?? "").trim();
+  const footerText = String(slide.footer ?? "").trim();
+
+  const isBrandWordmark = Boolean(brandSubtitleText) || (titlePlain.length > 0 && titlePlain.length <= 12 && !eyebrowText);
+  const zone = hasSlideBgImg && slide.backgroundImage?.coverTextZone
+    ? slide.backgroundImage.coverTextZone
+    : (theme.layout?.coverTextZone ?? null);
+  const leftX = hasCoverBgImg && zone && zone.align !== "right-col"
+    ? Math.max(0.68, Math.min(1.05, Number(zone.x) + 0.1))
+    : 0.82;
+  const contentW = hasCoverBgImg
+    ? zone && zone.w
+      ? Math.max(4.8, Math.min(5.75, Number(zone.w)))
+      : 5.3
+    : isBrandWordmark
+      ? 6.6
+      : 10.6;
+
+  const prims = [];
+
+  if (!hasCoverBgImg) {
+    // Subtle atmospheric radial glow only on synthetic canvas (suppressed when template photo background is active)
+    prims.push(
+      {
+        kind: "shape",
+        name: "Cover Glow Primary",
+        geom: "ellipse",
+        x: 7.9,
+        y: -1.8,
+        w: 6.8,
+        h: 6.8,
+        fill: {
+          type: "radial",
+          stops: dark
+            ? [
+                { pos: 0, hex: orb1, alpha: 0.24 },
+                { pos: 42, hex: orb2, alpha: 0.08 },
+                { pos: 72, hex: fadeHex, alpha: 0.0 },
+                { pos: 100, hex: fadeHex, alpha: 0.0 },
+              ]
+            : [
+                { pos: 0, hex: orb1, alpha: 0.42 },
+                { pos: 45, hex: orb2, alpha: 0.16 },
+                { pos: 74, hex: fadeHex, alpha: 0.0 },
+                { pos: 100, hex: fadeHex, alpha: 0.0 },
+              ],
+        },
+        border: "none",
       },
-      border: "none",
-    },
-    {
-      kind: "shape",
-      name: "Cover Glow Secondary",
-      geom: "ellipse",
-      x: -1.6,
-      y: 4.1,
-      w: 6.2,
-      h: 5.4,
-      fill: {
-        type: "radial",
-        stops: dark
-          ? [
-              { pos: 0, hex: orb2, alpha: 0.2 },
-              { pos: 44, hex: theme.palette.accent4, alpha: 0.06 },
-              { pos: 72, hex: fadeHex, alpha: 0.0 },
-              { pos: 100, hex: fadeHex, alpha: 0.0 },
-            ]
-          : [
-              { pos: 0, hex: theme.surfaces.orbTertiary ?? orb2, alpha: 0.55 },
-              { pos: 46, hex: orb2, alpha: 0.2 },
-              { pos: 74, hex: fadeHex, alpha: 0.0 },
-              { pos: 100, hex: fadeHex, alpha: 0.0 },
-            ],
+      {
+        kind: "shape",
+        name: "Cover Glow Secondary",
+        geom: "ellipse",
+        x: -1.6,
+        y: 4.3,
+        w: 6.0,
+        h: 5.2,
+        fill: {
+          type: "radial",
+          stops: dark
+            ? [
+                { pos: 0, hex: orb2, alpha: 0.16 },
+                { pos: 44, hex: theme.palette.accent4, alpha: 0.05 },
+                { pos: 72, hex: fadeHex, alpha: 0.0 },
+                { pos: 100, hex: fadeHex, alpha: 0.0 },
+              ]
+            : [
+                { pos: 0, hex: theme.surfaces.orbTertiary ?? orb2, alpha: 0.32 },
+                { pos: 46, hex: orb2, alpha: 0.12 },
+                { pos: 74, hex: fadeHex, alpha: 0.0 },
+                { pos: 100, hex: fadeHex, alpha: 0.0 },
+              ],
+        },
+        border: "none",
       },
-      border: "none",
-    },
-    {
-      kind: "shape",
-      name: "Cover Accent Line",
-      geom: "roundRect",
-      cornerRadius: 50000,
-      x: 0.85,
-      y: 2.02,
-      w: 0.92,
-      h: 0.06,
-      fill: {
-        type: "linear",
-        angle: 0,
-        stops: [
-          { pos: 0, hex: theme.palette.accent1 },
-          { pos: 100, hex: theme.palette.accent3 },
-        ],
-      },
-      border: "none",
-      animate: { preset: "fade-glide", delayMs: 80, durMs: 420 },
-    },
-    makePill(
-      "Cover Eyebrow Pill",
-      0.85,
-      1.36,
-      3.15,
-      0.38,
-      slide.eyebrow ?? "EXECUTIVE KEYNOTE",
-      dark,
-      theme,
-      { preset: "fade-glide", delayMs: 60, durMs: 400 },
-    ),
-    {
+    );
+  }
+
+  if (brandLogoKey) {
+    // Top-left brand mark aligned to the cover text rail (native 224x48 aspect ratio = 4.667:1)
+    prims.push({
+      kind: "image",
+      name: "Cover Brand Logo",
+      pngKey: brandLogoKey,
+      alt: brandLogoAlt,
+      fit: "contain",
+      x: leftX,
+      y: 0.56,
+      w: 1.54,
+      h: 0.33,
+      animate: { preset: "fade-glide", delayMs: 40, durMs: 380 },
+    });
+  }
+
+  if (isBrandWordmark && !eyebrowText && chips.length === 0) {
+    // Clean minimalist executive title lockup (modeled on studio keynote templates)
+    const baseY = hasCoverBgImg ? 2.18 : 2.32;
+    const titleSizePt = titlePlain.length <= 6 ? 64 : 52;
+
+    prims.push({
       kind: "text",
       name: "Cover Headline",
-      x: 0.85,
-      y: 2.3,
-      w: 11.4,
-      h: 2.35,
+      x: leftX,
+      y: baseY,
+      w: contentW,
+      h: 1.02,
       runs: normalizeRuns(slide.title, accentColor),
       fontRole: "display",
-      sizePt: 46,
+      sizePt: titleSizePt,
+      bold: true,
+      letterSpacingPt: -1.2,
+      color: primaryColor,
+      lineHeight: 1.0,
+      valign: "top",
+      animate: { preset: "fade-glide", delayMs: 80, durMs: 460 },
+    });
+
+    let nextY = baseY + 1.02;
+    if (brandSubtitleText) {
+      prims.push({
+        kind: "text",
+        name: "Cover Brand Subtitle",
+        x: leftX,
+        y: nextY,
+        w: contentW,
+        h: 0.52,
+        runs: [{ text: brandSubtitleText }],
+        fontRole: "display",
+        sizePt: 21,
+        bold: true,
+        letterSpacingPt: -0.2,
+        color: accentColor,
+        lineHeight: 1.15,
+        valign: "top",
+        animate: { preset: "fade-glide", delayMs: 160, durMs: 460 },
+      });
+      nextY += 0.58;
+    } else {
+      nextY += 0.14;
+    }
+
+    if (subtitleText) {
+      prims.push({
+        kind: "text",
+        name: "Cover Subtitle",
+        x: leftX,
+        y: nextY + 0.1,
+        w: Math.min(contentW, 5.25),
+        h: 1.05,
+        runs: normalizeRuns(slide.subtitle, accentColor, false),
+        fontRole: "body",
+        sizePt: 15.5,
+        color: secondaryColor,
+        lineHeight: 1.55,
+        valign: "top",
+        animate: { preset: "fade-glide", delayMs: 220, durMs: 480 },
+      });
+    }
+  } else {
+    // Editorial cover layout when eyebrow or metadata chips are explicitly requested
+    let cursorY = 1.48;
+    if (eyebrowText) {
+      prims.push(
+        makePill(
+          "Cover Eyebrow Pill",
+          leftX,
+          cursorY,
+          3.15,
+          0.38,
+          eyebrowText,
+          dark,
+          theme,
+          { preset: "fade-glide", delayMs: 60, durMs: 400 },
+        ),
+      );
+      cursorY += 0.68;
+    }
+
+    prims.push({
+      kind: "text",
+      name: "Cover Headline",
+      x: leftX,
+      y: cursorY,
+      w: contentW,
+      h: 2.2,
+      runs: normalizeRuns(slide.title, accentColor),
+      fontRole: "display",
+      sizePt: 44,
       bold: true,
       color: primaryColor,
-      lineHeight: 1.06,
+      lineHeight: 1.08,
       valign: "top",
-      animate: { preset: "fade-glide", delayMs: 140, durMs: 500 },
-    },
-    {
-      kind: "text",
-      name: "Cover Subtitle",
-      x: 0.85,
-      y: 4.82,
-      w: 8.8,
-      h: 1.1,
-      runs: normalizeRuns(slide.subtitle, accentColor, false),
-      fontRole: "body",
-      sizePt: 17,
-      color: secondaryColor,
-      lineHeight: 1.42,
-      valign: "top",
-      animate: { preset: "fade-glide", delayMs: 260, durMs: 480 },
-    },
-  ];
-
-  // Bottom metadata chips
-  const chips = slide.chips ?? [];
-  chips.forEach((chip, i) => {
-    const cx = 0.85 + i * 2.6;
-    prims.push({
-      kind: "shape",
-      name: `Cover Chip ${i + 1}`,
-      geom: "roundRect",
-      cornerRadius: 16000,
-      x: cx,
-      y: 6.1,
-      w: 2.4,
-      h: 0.58,
-      fill: dark ? { hex: "FFFFFF", alpha: 0.06 } : theme.surfaces.lightCard,
-      border: dark
-        ? { hex: "94A3B8", alpha: 0.24, widthPt: 0.7 }
-        : { ...theme.surfaces.lightCardBorder, widthPt: 0.65 },
-      shadow: dark ? undefined : theme.shadows.cardLight,
-      animate: { preset: "fade-glide", delayMs: 360 + i * 90, durMs: 420 },
-      text: {
-        paragraphs: [
-          {
-            runs: [{ text: chip.label, sizePt: 9, bold: true, color: mutedColor }],
-            lineHeight: 1.0,
-          },
-          {
-            runs: [{ text: chip.value, sizePt: 11.5, bold: true, color: primaryColor }],
-            lineHeight: 1.15,
-          },
-        ],
-        align: "left",
-        valign: "middle",
-        paddingIn: { l: 0.16, t: 0.05, r: 0.12, b: 0.05 },
-      },
+      animate: { preset: "fade-glide", delayMs: 120, durMs: 480 },
     });
-  });
 
-  prims.push(...makeFooter(idx + 1, total, slide.footer, dark, theme));
+    if (brandSubtitleText) {
+      prims.push({
+        kind: "text",
+        name: "Cover Brand Subtitle",
+        x: leftX,
+        y: cursorY + 1.15,
+        w: contentW,
+        h: 0.48,
+        runs: [{ text: brandSubtitleText }],
+        fontRole: "display",
+        sizePt: 20,
+        bold: true,
+        color: accentColor,
+        lineHeight: 1.2,
+        valign: "top",
+        animate: { preset: "fade-glide", delayMs: 190, durMs: 460 },
+      });
+    }
+
+    if (subtitleText) {
+      prims.push({
+        kind: "text",
+        name: "Cover Subtitle",
+        x: leftX,
+        y: cursorY + (brandSubtitleText ? 1.85 : 2.38),
+        w: Math.min(contentW, 7.6),
+        h: 1.1,
+        runs: normalizeRuns(slide.subtitle, accentColor, false),
+        fontRole: "body",
+        sizePt: 16.5,
+        color: secondaryColor,
+        lineHeight: 1.48,
+        valign: "top",
+        animate: { preset: "fade-glide", delayMs: 240, durMs: 480 },
+      });
+    }
+
+    // Bottom metadata chips (rendered only when explicitly provided)
+    chips.forEach((chip, i) => {
+      const cx = leftX + i * 2.6;
+      prims.push({
+        kind: "shape",
+        name: `Cover Chip ${i + 1}`,
+        geom: "roundRect",
+        cornerRadius: 16000,
+        x: cx,
+        y: 6.1,
+        w: 2.4,
+        h: 0.58,
+        fill: dark ? { hex: "FFFFFF", alpha: 0.06 } : theme.surfaces.lightCard,
+        border: dark
+          ? { hex: "94A3B8", alpha: 0.24, widthPt: 0.7 }
+          : { ...theme.surfaces.lightCardBorder, widthPt: 0.65 },
+        shadow: dark ? undefined : theme.shadows.cardLight,
+        animate: { preset: "fade-glide", delayMs: 360 + i * 90, durMs: 420 },
+        text: {
+          paragraphs: [
+            {
+              runs: [{ text: chip.label, sizePt: 9, bold: true, color: mutedColor }],
+              lineHeight: 1.0,
+            },
+            {
+              runs: [{ text: chip.value, sizePt: 11.5, bold: true, color: primaryColor }],
+              lineHeight: 1.15,
+            },
+          ],
+          align: "left",
+          valign: "middle",
+          paddingIn: { l: 0.16, t: 0.05, r: 0.12, b: 0.05 },
+        },
+      });
+    });
+  }
+
+  if (coverNoteText) {
+    prims.push({
+      kind: "text",
+      name: "Cover Reference Note",
+      x: leftX,
+      y: 6.74,
+      w: Math.max(contentW, 6.2),
+      h: 0.38,
+      runs: [{ text: coverNoteText }],
+      fontRole: "body",
+      sizePt: 10.5,
+      color: mutedColor,
+      lineHeight: 1.3,
+      valign: "bottom",
+      animate: { preset: "fade-glide", delayMs: 280, durMs: 440 },
+    });
+  }
+
+  if (footerText) {
+    prims.push(...makeFooter(idx + 1, total, footerText, dark, theme));
+  }
+
+  const fallbackBg = dark
+    ? theme.surfaces.darkCanvas
+    : (theme.surfaces.chapterLightCanvas ?? theme.surfaces.lightCanvas);
+
   return {
     id: slide.id,
     archetype: slide.archetype,
     dark,
-    background: dark ? theme.surfaces.darkCanvas : (theme.surfaces.chapterLightCanvas ?? theme.surfaces.lightCanvas),
+    background: coverBgKey
+      ? { type: "image", mediaKey: coverBgKey, fallbackFill: fallbackBg }
+      : fallbackBg,
     transition: slide.transition ?? "fade",
     speakerNotes: slide.speakerNotes ?? "",
     primitives: prims,
@@ -661,15 +827,15 @@ function renderUiShowcase(slide, idx, total, theme) {
       kind: "text",
       name: "Showcase Headline",
       x: 0.72,
-      y: 1.18,
-      w: 4.5,
-      h: 1.48,
+      y: 1.16,
+      w: 4.55,
+      h: 1.42,
       runs: normalizeRuns(slide.title, theme.text.onLightAccent),
       fontRole: "display",
-      sizePt: 30,
+      sizePt: 27,
       bold: true,
       color: theme.text.onLightPrimary,
-      lineHeight: 1.08,
+      lineHeight: 1.15,
       valign: "top",
       animate: { preset: "fade-glide", delayMs: 80, durMs: 460 },
     },
@@ -677,12 +843,12 @@ function renderUiShowcase(slide, idx, total, theme) {
       kind: "text",
       name: "Showcase Subtitle",
       x: 0.72,
-      y: 2.74,
-      w: 4.45,
-      h: 0.85,
+      y: 2.68,
+      w: 4.48,
+      h: 0.88,
       runs: normalizeRuns(slide.subtitle, theme.text.onLightAccent, false),
       fontRole: "body",
-      sizePt: 13.5,
+      sizePt: 13,
       color: theme.text.onLightSecondary,
       lineHeight: 1.4,
       valign: "top",
@@ -1128,8 +1294,190 @@ function renderIconMatrix(slide, idx, total, theme) {
   };
 }
 
+/**
+ * Archetype 7: Dark Statement (Microsoft IQ dark-contrast thesis card with mint-to-sky gradient headline,
+ * 4 separated domain pillars, and a bottom-straddling gradient pill badge).
+ */
+function renderDarkStatement(slide, idx, total, theme) {
+  const prims = [];
+  const accentGradient = {
+    type: "linear",
+    angle: 0,
+    stops: [
+      { pos: 0, hex: "9EF0B5" },
+      { pos: 48, hex: "7DE2D8" },
+      { pos: 100, hex: "7CC2FA" },
+    ],
+  };
+
+  // Top gradient headline
+  prims.push({
+    kind: "text",
+    name: "Statement Headline",
+    x: 0.60,
+    y: 0.88,
+    w: SLIDE_WIDTH_IN - 1.20,
+    h: 0.88,
+    text: typeof slide.title === "string" ? slide.title : plainTextOfRuns(slide.title),
+    sizePt: 27.5,
+    bold: true,
+    fontRole: "display",
+    color: "9EF0B5",
+    textFill: accentGradient,
+    align: "center",
+    valign: "middle",
+    lineHeight: 1.18,
+  });
+
+  // Central dark slate rounded card
+  const cardX = 0.58;
+  const cardY = 2.15;
+  const cardW = SLIDE_WIDTH_IN - 1.16;
+  const cardH = 4.08;
+  const cardBottom = cardY + cardH;
+
+  prims.push({
+    kind: "shape",
+    name: "Statement Card",
+    geom: "roundRect",
+    cornerRadius: 11000,
+    x: cardX,
+    y: cardY,
+    w: cardW,
+    h: cardH,
+    fill: "222325",
+    border: { hex: "FFFFFF", alpha: 0.06, widthPt: 0.6 },
+  });
+
+  // Card gradient subheading
+  if (slide.cardTitle) {
+    prims.push({
+      kind: "text",
+      name: "Statement Card Heading",
+      x: 1.20,
+      y: cardY + 0.46,
+      w: SLIDE_WIDTH_IN - 2.40,
+      h: 0.58,
+      text: slide.cardTitle,
+      sizePt: 25,
+      bold: true,
+      fontRole: "display",
+      color: "9EF0B5",
+      textFill: accentGradient,
+      align: "center",
+      valign: "middle",
+      lineHeight: 1.16,
+    });
+  }
+
+  // Card body copy (2 clean centered lines)
+  if (slide.cardBody) {
+    prims.push({
+      kind: "text",
+      name: "Statement Card Body",
+      x: 1.15,
+      y: cardY + 1.16,
+      w: SLIDE_WIDTH_IN - 2.30,
+      h: 1.12,
+      text: slide.cardBody,
+      sizePt: 18,
+      fontRole: "body",
+      color: "F8FAFC",
+      align: "center",
+      valign: "top",
+      lineHeight: 1.48,
+    });
+  }
+
+  // 4 operational pillars separated by thin vertical hairlines
+  const pillars = Array.isArray(slide.pillars) && slide.pillars.length > 0
+    ? slide.pillars
+    : ["리소스 변경", "위험 분석", "운영 조치", "보안 · 정책"];
+  const rowX = 1.32;
+  const rowW = SLIDE_WIDTH_IN - rowX * 2;
+  const colW = rowW / pillars.length;
+  const rowY = cardY + 2.60;
+  const rowH = 0.58;
+
+  pillars.forEach((label, i) => {
+    const x = Number((rowX + i * colW).toFixed(3));
+    prims.push({
+      kind: "text",
+      name: `Statement Pillar ${i + 1}`,
+      x,
+      y: rowY,
+      w: Number(colW.toFixed(3)),
+      h: rowH,
+      text: String(label),
+      sizePt: 17.5,
+      fontRole: "body",
+      color: "F1F5F9",
+      align: "center",
+      valign: "middle",
+      lineHeight: 1.15,
+    });
+    if (i > 0) {
+      prims.push({
+        kind: "shape",
+        name: `Statement Pillar Divider ${i}`,
+        geom: "rect",
+        x: Number((x - 0.008).toFixed(3)),
+        y: Number((rowY + 0.07).toFixed(3)),
+        w: 0.016,
+        h: 0.44,
+        fill: { hex: "FFFFFF", alpha: 0.34 },
+        border: "none",
+      });
+    }
+  });
+
+  // Bottom gradient pill badge straddling the lower edge of the dark card
+  if (slide.pillText) {
+    const pillW = 4.10;
+    const pillH = 0.58;
+    const pillX = Number(((SLIDE_WIDTH_IN - pillW) / 2).toFixed(3));
+    const pillY = Number((cardBottom - pillH / 2).toFixed(3));
+    prims.push({
+      kind: "shape",
+      name: "Statement Pill",
+      geom: "roundRect",
+      cornerRadius: 50000,
+      x: pillX,
+      y: pillY,
+      w: pillW,
+      h: pillH,
+      fill: accentGradient,
+      border: "none",
+      shadow: { hex: "000000", alpha: 0.38, blurPt: 14, distPt: 4, angleDeg: 90 },
+      text: {
+        text: slide.pillText,
+        sizePt: 16.5,
+        bold: true,
+        fontRole: "display",
+        color: "0B1220",
+        align: "center",
+        valign: "middle",
+        paddingIn: { l: 0.16, t: 0.02, r: 0.16, b: 0.02 },
+      },
+    });
+  }
+
+  prims.push(...makeFooter(idx + 1, total, slide.footer, true, theme));
+  return {
+    id: slide.id,
+    archetype: slide.archetype,
+    dark: true,
+    preserveOwnSurface: true,
+    background: "000000",
+    transition: slide.transition ?? "fade",
+    speakerNotes: slide.speakerNotes ?? "",
+    primitives: prims,
+  };
+}
+
 const ARCHETYPE_MAP = {
   cover: renderCover,
+  "dark-statement": renderDarkStatement,
   "chapter-morph": renderChapterMorph,
   "bento-kpi": renderBentoKpi,
   "ui-showcase": renderUiShowcase,
@@ -1172,6 +1520,9 @@ function transformRunsForBlueprint(runs, { convertDark, disableSerif, titleScale
 }
 
 function applyBlueprintToScene(scene, theme) {
+  if (scene.preserveOwnSurface) {
+    return scene;
+  }
   const layout = theme.layout ?? {};
   const typo = theme.typography ?? null;
 
@@ -1182,7 +1533,9 @@ function applyBlueprintToScene(scene, theme) {
   const scaleX = targetContentW / baseContentW;
   const needMarginScale = Math.abs(targetMarginX - baseMarginX) >= 0.02;
 
-  const convertDark = Boolean(layout.contentDark) && !scene.dark;
+  const isCoverOrChapter = scene.archetype === "cover" || scene.archetype === "chapter-morph";
+  const hasImageBg = scene.background?.type === "image";
+  const convertDark = !isCoverOrChapter && Boolean(layout.contentDark) && !scene.dark;
   const disableSerif = typo ? typo.serifPairing === false : false;
   const titleScale = typo?.slideTitlePt ? Math.max(0.9, Math.min(1.06, typo.slideTitlePt / 28)) : 1;
   const bodyScale = typo?.bodyPt ? Math.max(0.92, Math.min(1.06, typo.bodyPt / 12.2)) : 1;
@@ -1198,7 +1551,7 @@ function applyBlueprintToScene(scene, theme) {
     const isAmbient = /Glow|morph-orb/i.test(name);
     const next = { ...prim };
 
-    if (needMarginScale && !isFooter && !isAmbient && typeof next.x === "number" && typeof next.w === "number") {
+    if (needMarginScale && !hasImageBg && !isFooter && !isAmbient && typeof next.x === "number" && typeof next.w === "number") {
       next.x = mapX(next.x);
       next.w = mapW(next.w);
     }

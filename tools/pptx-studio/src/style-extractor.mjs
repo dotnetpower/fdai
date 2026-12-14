@@ -413,6 +413,89 @@ function pickRepresentativeSlides(slidePaths, options = {}, maxSamples = 20) {
   );
 }
 
+function findBgBlipMediaPath(xml, partPath, entries, slideW = 12192000, slideH = 6858000) {
+  if (!xml || !partPath) return null;
+  const byId = parseRelsMap(entries[relsPathFor(partPath)], partPath);
+
+  const bgM = xml.match(/<p:bg\b[^>]*>([\s\S]*?)<\/p:bg>/);
+  if (bgM) {
+    const rid = bgM[1].match(/<a:blip\b[^>]*\br:embed="([^"]+)"/)?.[1];
+    if (rid && byId.has(rid)) {
+      return byId.get(rid).target;
+    }
+  }
+
+  for (const picM of xml.matchAll(/<p:pic\b[^>]*>([\s\S]*?)<\/p:pic>/g)) {
+    const body = picM[1];
+    const ext = body.match(/<a:ext\s+cx="(\d+)"\s+cy="(\d+)"/);
+    if (!ext) continue;
+    const cx = Number(ext[1]);
+    const cy = Number(ext[2]);
+    if (cx >= slideW * 0.9 && cy >= slideH * 0.9) {
+      const rid = body.match(/<a:blip\b[^>]*\br:embed="([^"]+)"/)?.[1];
+      if (rid && byId.has(rid)) {
+        return byId.get(rid).target;
+      }
+    }
+  }
+  return null;
+}
+
+function resolveCoverBgImageTarget(entries, slidePaths, options = {}) {
+  const presXml = entries["ppt/presentation.xml"] ?? "";
+  const sldSzM = presXml.match(/<p:sldSz\b[^>]*cx="(\d+)"[^>]*cy="(\d+)"/);
+  const slideW = sldSzM ? Number(sldSzM[1]) : 12192000;
+  const slideH = sldSzM ? Number(sldSzM[2]) : 6858000;
+
+  const coverNum = Math.max(1, Number(options.coverSlideNumber ?? 1) || 1);
+  const orderedSlides = [...slidePaths].sort(
+    (a, b) => Number(a.match(/slide(\d+)\.xml$/)?.[1] ?? 0) - Number(b.match(/slide(\d+)\.xml$/)?.[1] ?? 0),
+  );
+  const slidePath =
+    orderedSlides.find((p) => p.endsWith(`/slide${coverNum}.xml`)) ?? orderedSlides[0] ?? null;
+
+  const candidates = [];
+  if (slidePath) {
+    candidates.push({ partPath: slidePath, sourceSlideNumber: coverNum });
+    const sRels = [...parseRelsMap(entries[relsPathFor(slidePath)], slidePath).values()];
+    const layoutPath = sRels.find((r) => r.type.includes("/slideLayout"))?.target ?? null;
+    if (layoutPath) {
+      candidates.push({ partPath: layoutPath, sourceSlideNumber: coverNum });
+      const lRels = [...parseRelsMap(entries[relsPathFor(layoutPath)], layoutPath).values()];
+      const masterPath = lRels.find((r) => r.type.includes("/slideMaster"))?.target ?? null;
+      if (masterPath) {
+        candidates.push({ partPath: masterPath, sourceSlideNumber: coverNum });
+      }
+    }
+  }
+
+  for (const cand of candidates) {
+    const mediaPath = findBgBlipMediaPath(entries[cand.partPath], cand.partPath, entries, slideW, slideH);
+    if (mediaPath && /\.(jpe?g|png|webp)$/i.test(mediaPath)) {
+      return {
+        mediaPath,
+        sourceSlideNumber: cand.sourceSlideNumber,
+        sourcePart: posix.basename(cand.partPath),
+      };
+    }
+  }
+  return null;
+}
+
+function buildCoverBgImagePayload(target, buf) {
+  if (!target || !buf || buf.length === 0 || buf.length > 6 * 1024 * 1024) return null;
+  const rawExt = (target.mediaPath.match(/\.([a-z0-9]+)$/i)?.[1] ?? "jpeg").toLowerCase();
+  const ext = rawExt === "jpg" ? "jpeg" : rawExt;
+  const mime = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
+  return {
+    dataUrl: `data:${mime};base64,${buf.toString("base64")}`,
+    ext,
+    mediaPath: target.mediaPath,
+    sourceSlideNumber: target.sourceSlideNumber,
+    sourcePart: target.sourcePart,
+  };
+}
+
 /**
  * Load only the XML + thumbnail entries needed for Deep Design DNA analysis from any archive.
  * Keeps RAM under ~10MB even on 640MB PPTX decks.
@@ -466,12 +549,20 @@ export async function loadDesignXmlBundle(archive, options = {}) {
     }
   }
 
+  let coverBackgroundImage = null;
+  const coverBgTarget = resolveCoverBgImageTarget(entries, slidePaths, options);
+  if (coverBgTarget && archive.has(coverBgTarget.mediaPath)) {
+    const buf = await archive.readBuffer(coverBgTarget.mediaPath);
+    coverBackgroundImage = buildCoverBgImagePayload(coverBgTarget, buf);
+  }
+
   return {
     names,
     entries,
     slidePaths,
     sampleSlides,
     thumbnailDataUrl,
+    coverBackgroundImage,
     sizeBytes: archive.sizeBytes ?? 0,
   };
 }
@@ -629,6 +720,24 @@ export function analyzeDesignXmlBundle(bundle, options = {}) {
   const defaultBgColor = resolveColorFromXml(`<a:schemeClr val="bg1"/>`, colorCtx);
   const defaultBgLum = defaultBgColor ? hexLuminance(defaultBgColor.hex) : 1;
 
+  const masterColorCtxByPath = new Map();
+  for (const m of mastersList) {
+    const mXml = entries[m.masterPath] ?? "";
+    const mThemeXml = entries[m.themePath] ?? themeXml;
+    const { colors: mColors } = parseColorScheme(mThemeXml);
+    const mClrMap = parseClrMap(mXml);
+    const mCtx = { palette: mColors, clrMap: mClrMap };
+    const mBg = parseBgSpec(mXml, mCtx);
+    const mDefBg = resolveColorFromXml(`<a:schemeClr val="bg1"/>`, mCtx);
+    masterColorCtxByPath.set(m.masterPath, {
+      colorCtx: mCtx,
+      colors: mColors,
+      masterBg: mBg,
+      defaultBgColor: mDefBg,
+      defaultBgLum: mDefBg ? hexLuminance(mDefBg.hex) : 1,
+    });
+  }
+
   const bgObservations = [];
 
   for (const sp of sampleSlides) {
@@ -639,23 +748,31 @@ export function analyzeDesignXmlBundle(bundle, options = {}) {
     const lp = slideToLayout.get(sp);
     const lXml = lp ? entries[lp] : null;
     const lInfo = lp ? layoutInfos.get(lp) : null;
+    const mp = lp ? layoutToMaster.get(lp) : null;
+    const ownMaster = mp ? masterColorCtxByPath.get(mp) : null;
+    const slideColorCtx = ownMaster?.colorCtx ?? colorCtx;
+    const slideMasterBg = ownMaster?.masterBg ?? masterBg;
+    const slideDefBgColor = ownMaster?.defaultBgColor ?? defaultBgColor;
+    const slideDefBgLum = ownMaster?.defaultBgLum ?? defaultBgLum;
 
-    const slideBg = parseBgSpec(xml, colorCtx);
-    const layoutBg = parseBgSpec(lXml, colorCtx);
-    const effBg = slideBg ?? layoutBg ?? masterBg ?? {
+    const slideBg = parseBgSpec(xml, slideColorCtx);
+    const layoutBg = parseBgSpec(lXml, slideColorCtx);
+    const effBg = slideBg ?? layoutBg ?? slideMasterBg ?? {
       kind: "solid",
-      fill: { hex: defaultBgColor?.hex ?? "FFFFFF", alpha: 1 },
-      luminance: defaultBgLum,
+      fill: { hex: slideDefBgColor?.hex ?? "FFFFFF", alpha: 1 },
+      luminance: slideDefBgLum,
     };
 
-    const textLum = inferSlideTextLuminance(xml, colorCtx);
+    const textLum =
+      inferSlideTextLuminance(xml, slideColorCtx) ??
+      inferSlideTextLuminance(lXml, slideColorCtx);
     let isDark = false;
     if (effBg.luminance !== null) {
       isDark = effBg.luminance < 0.42;
     } else if (textLum !== null) {
       isDark = textLum > 0.62;
     } else {
-      isDark = defaultBgLum < 0.42;
+      isDark = slideDefBgLum < 0.42;
     }
 
     const textCharCount = [...xml.matchAll(/<a:t>([\s\S]*?)<\/a:t>/g)]
@@ -944,8 +1061,41 @@ export function analyzeDesignXmlBundle(bundle, options = {}) {
     .replace(/^-|-$/g, "") || "imported-style";
   const id = slugBase.startsWith("imported-") ? slugBase : `imported-${slugBase}`;
 
+  const coverSlideNum = Number(options.coverSlideNumber ?? 1);
+  const coverSlidePath =
+    slidePaths.find((p) => p.endsWith(`/slide${coverSlideNum}.xml`)) ?? slidePaths[0] ?? null;
+  const coverLayoutPath = coverSlidePath ? slideToLayout.get(coverSlidePath) : null;
+  const coverLayoutInfo = coverLayoutPath ? layoutInfos.get(coverLayoutPath) : null;
+  const coverMasterPath = coverLayoutPath ? layoutToMaster.get(coverLayoutPath) : null;
+  const coverMasterColors = coverMasterPath ? masterColorCtxByPath.get(coverMasterPath)?.colors : null;
+
   const darkAccentText = hexLuminance(primaryAccent) < 0.42 ? mixHex(primaryAccent, "FFFFFF", 0.45) : primaryAccent;
-  const lightAccentText = hexLuminance(primaryAccent) > 0.65 ? mixHex(primaryAccent, "000000", 0.35) : primaryAccent;
+  const coverLightAccentCandidate =
+    coverMasterColors?.accent1 &&
+    hexSaturation(coverMasterColors.accent1) >= 0.3 &&
+    hexLuminance(coverMasterColors.accent1) <= 0.46
+      ? coverMasterColors.accent1
+      : chromatic.find((h) => hexLuminance(h) >= 0.08 && hexLuminance(h) <= 0.46 && hexSaturation(h) >= 0.35) ?? null;
+  const lightAccentText =
+    hexLuminance(primaryAccent) > 0.52
+      ? (coverLightAccentCandidate ?? mixHex(primaryAccent, "0B3B8C", 0.48))
+      : primaryAccent;
+  let coverTextZone = null;
+  if (coverLayoutInfo?.placeholders?.length) {
+    const titlePh =
+      coverLayoutInfo.placeholders.find((p) => p.type === "title" || p.type === "ctrTitle") ??
+      coverLayoutInfo.placeholders[0];
+    if (titlePh && titlePh.x !== null && titlePh.w !== null && titlePh.w >= 3.2 && titlePh.w <= 8.5) {
+      coverTextZone = {
+        x: titlePh.x,
+        y: titlePh.y ?? 2.2,
+        w: titlePh.w,
+        h: titlePh.h ?? 2.4,
+        align: titlePh.x > slideWidthIn * 0.42 ? "right-col" : "left-col",
+      };
+    }
+  }
+  const coverBackgroundImage = bundle.coverBackgroundImage ?? null;
 
   return {
     id,
@@ -969,8 +1119,16 @@ export function analyzeDesignXmlBundle(bundle, options = {}) {
       activeMasterIndex: requestedMasterIdx,
       activeMasterPath: activeMaster?.masterPath ?? null,
       activeThemePath,
-      coverSlideNumber: Number(options.coverSlideNumber ?? 1),
+      coverSlideNumber: coverSlideNum,
       contentSlideNumber: options.contentSlideNumber ? Number(options.contentSlideNumber) : null,
+      coverBackgroundInfo: coverBackgroundImage
+        ? {
+            sourceSlideNumber: coverBackgroundImage.sourceSlideNumber ?? coverSlideNum,
+            sourcePart: coverBackgroundImage.sourcePart ?? "",
+            mediaPath: coverBackgroundImage.mediaPath ?? "",
+            ext: coverBackgroundImage.ext ?? "jpeg",
+          }
+        : null,
       originalFonts: {
         major: themeFonts.major,
         minor: themeFonts.minor,
@@ -1010,6 +1168,8 @@ export function analyzeDesignXmlBundle(bundle, options = {}) {
       chapterDark,
       contentDark,
       archDark,
+      useCoverBackgroundImage: Boolean(coverBackgroundImage),
+      coverTextZone,
       cardRadius,
       cardBorderWidthPt,
       cardShadowEnabled,
@@ -1049,6 +1209,7 @@ export function analyzeDesignXmlBundle(bundle, options = {}) {
       darkCanvas,
       lightCanvas,
       chapterLightCanvas,
+      coverBackgroundImage,
       darkCard: { hex: mixHex(effectiveDarkBase, "1E293B", 0.38), alpha: 0.92 },
       darkCardBorder: { hex: primaryAccent, alpha: 0.28 },
       lightCard: { hex: "FFFFFF", alpha: 0.97 },
@@ -1121,8 +1282,23 @@ export function extractStylePackFromPptxBuffer(pptxBuffer, options = {}) {
     }
   }
 
+  let coverBackgroundImage = null;
+  const coverBgTarget = resolveCoverBgImageTarget(entries, slidePaths, options);
+  if (coverBgTarget && archive.has(coverBgTarget.mediaPath)) {
+    const buf = archive.readBufferSync(coverBgTarget.mediaPath);
+    coverBackgroundImage = buildCoverBgImagePayload(coverBgTarget, buf);
+  }
+
   return analyzeDesignXmlBundle(
-    { names, entries, slidePaths, sampleSlides, thumbnailDataUrl, sizeBytes: archive.sizeBytes },
+    {
+      names,
+      entries,
+      slidePaths,
+      sampleSlides,
+      thumbnailDataUrl,
+      coverBackgroundImage,
+      sizeBytes: archive.sizeBytes,
+    },
     options,
   );
 }
@@ -1149,6 +1325,9 @@ export async function extractDesignProfileFromPacket(packet, options = {}) {
     const bundle = await loadDesignXmlBundle(archive, options);
     if (packet.thumbnailDataUrl && !bundle.thumbnailDataUrl) {
       bundle.thumbnailDataUrl = packet.thumbnailDataUrl;
+    }
+    if (packet.coverBackgroundImage && !bundle.coverBackgroundImage) {
+      bundle.coverBackgroundImage = packet.coverBackgroundImage;
     }
     if (packet.totalSlides) {
       bundle.totalSlides = Number(packet.totalSlides);

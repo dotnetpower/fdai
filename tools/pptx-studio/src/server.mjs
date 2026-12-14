@@ -21,13 +21,16 @@ import {
 } from "./com-bridge.mjs";
 import { inspectPptxFileHeader } from "./pptx-reader.mjs";
 import {
+  listCachedCaptures,
   loadCachedProfiles,
   loadUserSettings,
   normalizeLocalPath,
+  saveCachedCapture,
   saveCachedProfile,
   saveUserSettings,
   scanReferenceDirectory,
 } from "./reference-library.mjs";
+import { captureLiveScreens } from "./assets/svg-rasterizer.mjs";
 import { listThemes, registerCustomTheme, resolveTheme } from "./themes.mjs";
 
 const STUDIO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -77,12 +80,13 @@ export function createStudioServer() {
       const pathname = url.pathname;
 
       if (req.method === "GET" && pathname === "/api/bootstrap") {
-        const [irRaw, factsRaw, policy, userSettings, cachedProfiles, comBridgeAvailable] = await Promise.all([
+        const [irRaw, factsRaw, policy, userSettings, cachedProfiles, cachedCaptures, comBridgeAvailable] = await Promise.all([
           readFile(join(SAMPLES_ROOT, "fdai-keynote.ir.json"), "utf8"),
           readFile(join(SAMPLES_ROOT, "fdai-keynote.facts.json"), "utf8"),
           loadDefaultPolicy(DEFAULT_POLICY_PATH),
           loadUserSettings(),
           loadCachedProfiles(),
+          listCachedCaptures(),
           isPowerPointComAvailable(),
         ]);
         for (const prof of cachedProfiles) {
@@ -99,12 +103,89 @@ export function createStudioServer() {
           themes: listThemes(),
           userSettings,
           cachedProfiles,
+          cachedCaptures,
           comBridgeAvailable,
         });
       }
 
       if (req.method === "GET" && pathname === "/api/themes") {
         return sendJson(res, 200, { ok: true, themes: listThemes() });
+      }
+
+      if (req.method === "POST" && pathname === "/api/settings") {
+        const raw = await readRequestBody(req, 64 * 1024);
+        const body = JSON.parse(raw.toString("utf8") || "{}");
+        const patch = {};
+        if (typeof body.activeThemeId === "string") {
+          patch.activeThemeId = body.activeThemeId.trim();
+        }
+        if (typeof body.pinnedCoverBgThemeId === "string") {
+          patch.pinnedCoverBgThemeId = body.pinnedCoverBgThemeId.trim();
+        }
+        if (typeof body.referenceDir === "string") {
+          patch.referenceDir = body.referenceDir.trim();
+        }
+        if (typeof body.consoleBaseUrl === "string") {
+          patch.consoleBaseUrl = body.consoleBaseUrl.trim();
+        }
+        const userSettings = await saveUserSettings(patch);
+        return sendJson(res, 200, { ok: true, userSettings });
+      }
+
+      if (req.method === "POST" && pathname === "/api/captures/refresh") {
+        const raw = await readRequestBody(req, 2 * 1024 * 1024);
+        const body = JSON.parse(raw.toString("utf8") || "{}");
+        const userSettings = await loadUserSettings();
+        const rawBase = String(body.consoleBaseUrl ?? userSettings.consoleBaseUrl ?? "http://127.0.0.1:5290").trim();
+        let parsedBase;
+        try {
+          parsedBase = new URL(rawBase);
+        } catch {
+          return sendJson(res, 400, { ok: false, error: "Invalid consoleBaseUrl." });
+        }
+        const allowedHosts = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+        if (!["http:", "https:"].includes(parsedBase.protocol) || !allowedHosts.has(parsedBase.hostname)) {
+          return sendJson(res, 400, {
+            ok: false,
+            error: "consoleBaseUrl must target a local loopback address (127.0.0.1 or localhost).",
+          });
+        }
+
+        let sourceAssets = Array.isArray(body.ir?.assets) ? body.ir.assets : null;
+        if (!sourceAssets) {
+          const sampleIr = JSON.parse(await readFile(join(SAMPLES_ROOT, "fdai-keynote.ir.json"), "utf8"));
+          sourceAssets = sampleIr.assets ?? [];
+        }
+        const captures = sourceAssets.filter((a) => a?.kind === "live-capture" && a.key && a.path);
+        if (captures.length === 0) {
+          return sendJson(res, 400, { ok: false, error: "No live-capture assets defined in deck IR." });
+        }
+
+        const consoleBaseUrl = parsedBase.origin;
+        const { pngs, results } = await captureLiveScreens({ consoleBaseUrl, captures });
+        for (const r of results) {
+          if (r.capturedLive) {
+            const buf = pngs.get(r.key);
+            if (buf) {
+              await saveCachedCapture(r.key, buf, {
+                label: r.label,
+                path: r.path,
+                url: r.url,
+              });
+            }
+          }
+        }
+        await saveUserSettings({ consoleBaseUrl }).catch(() => {});
+        const cachedCaptures = await listCachedCaptures();
+        const liveCount = results.filter((r) => r.capturedLive).length;
+        return sendJson(res, 200, {
+          ok: true,
+          consoleBaseUrl,
+          liveCount,
+          totalCount: results.length,
+          results,
+          cachedCaptures,
+        });
       }
 
       if (req.method === "GET" && pathname === "/api/reference-decks") {
@@ -174,6 +255,10 @@ export function createStudioServer() {
         }
         registerCustomTheme(stylePack);
         await saveCachedProfile(stylePack).catch(() => {});
+        await saveUserSettings({
+          activeThemeId: stylePack.id,
+          ...(stylePack.surfaces?.coverBackgroundImage?.dataUrl ? { pinnedCoverBgThemeId: stylePack.id } : {}),
+        }).catch(() => {});
         return sendJson(res, 200, {
           ok: true,
           stylePack,
@@ -196,6 +281,10 @@ export function createStudioServer() {
         });
         registerCustomTheme(stylePack);
         await saveCachedProfile(stylePack).catch(() => {});
+        await saveUserSettings({
+          activeThemeId: stylePack.id,
+          ...(stylePack.surfaces?.coverBackgroundImage?.dataUrl ? { pinnedCoverBgThemeId: stylePack.id } : {}),
+        }).catch(() => {});
         return sendJson(res, 200, {
           ok: true,
           stylePack,
@@ -254,6 +343,10 @@ export function createStudioServer() {
         const stylePack = extractStylePackFromPptxBuffer(buf, { name: cleanName, sourceKind: inferredKind });
         registerCustomTheme(stylePack);
         await saveCachedProfile(stylePack).catch(() => {});
+        await saveUserSettings({
+          activeThemeId: stylePack.id,
+          ...(stylePack.surfaces?.coverBackgroundImage?.dataUrl ? { pinnedCoverBgThemeId: stylePack.id } : {}),
+        }).catch(() => {});
         return sendJson(res, 200, {
           ok: true,
           stylePack,

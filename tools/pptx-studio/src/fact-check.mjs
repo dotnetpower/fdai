@@ -16,7 +16,9 @@ function collectSlideTexts(slide) {
   };
   push(slide.eyebrow);
   push(slide.title);
+  push(slide.brandSubtitle);
   push(slide.subtitle);
+  push(slide.coverNote);
   push(slide.statement);
   push(slide.footer);
   for (const card of slide.cards ?? []) {

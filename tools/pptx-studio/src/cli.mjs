@@ -11,7 +11,11 @@ import {
 } from "./style-extractor.mjs";
 import { extractDesignProfileViaCom, isPowerPointComAvailable } from "./com-bridge.mjs";
 import { inspectPptxFileHeader } from "./pptx-reader.mjs";
-import { normalizeLocalPath } from "./reference-library.mjs";
+import {
+  loadCachedCapture,
+  normalizeLocalPath,
+  saveCachedCapture,
+} from "./reference-library.mjs";
 import { buildScenesFromIr } from "./archetypes/renderers.mjs";
 import { compilePptx } from "./ooxml/compiler.mjs";
 import { compilePptxFromTemplate } from "./ooxml/template-compiler.mjs";
@@ -51,6 +55,15 @@ export function resolveAssetPath(assetPath, irDir) {
 
 export async function loadDefaultPolicy(policyPath = DEFAULT_POLICY_PATH) {
   return JSON.parse(await readFile(resolve(policyPath), "utf8"));
+}
+
+function decodeImageDataUrl(dataUrl) {
+  const m = String(dataUrl ?? "").match(/^data:image\/([a-z0-9+.-]+);base64,(.+)$/i);
+  if (!m) return null;
+  let ext = m[1].toLowerCase();
+  if (ext === "jpg") ext = "jpeg";
+  if (ext === "svg+xml") ext = "svg";
+  return { ext, data: Buffer.from(m[2], "base64") };
 }
 
 /**
@@ -94,8 +107,42 @@ export async function compileDeckInMemory({
   const theme = resolveTheme(themeOverride ?? ir.theme);
   const mediaRegistry = new Map();
   const svgsToRasterize = [];
+  const liveCaptureAssets = [];
+
+  if (
+    theme.surfaces?.coverBackgroundImage?.dataUrl &&
+    theme.layout?.useCoverBackgroundImage !== false
+  ) {
+    const decoded = decodeImageDataUrl(theme.surfaces.coverBackgroundImage.dataUrl);
+    if (decoded) {
+      mediaRegistry.set("cover-bg-image", decoded);
+    }
+  }
+
+  for (const slide of ir.slides ?? []) {
+    if (slide.backgroundImage?.dataUrl) {
+      const decoded = decodeImageDataUrl(slide.backgroundImage.dataUrl);
+      if (decoded) {
+        mediaRegistry.set(`slide-bg-${slide.id}`, decoded);
+      }
+    } else if (slide.backgroundImage?.path) {
+      const absBg = resolveAssetPath(slide.backgroundImage.path, irDir);
+      const data = await readFile(absBg);
+      const rawExt = (absBg.match(/\.([a-z0-9]+)$/i)?.[1] ?? "jpeg").toLowerCase();
+      mediaRegistry.set(`slide-bg-${slide.id}`, {
+        ext: rawExt === "jpg" ? "jpeg" : rawExt,
+        data,
+      });
+    }
+  }
 
   for (const asset of ir.assets ?? []) {
+    if (asset.kind === "live-capture") {
+      if (asset.key) {
+        liveCaptureAssets.push(asset);
+      }
+      continue;
+    }
     const absFile = resolveAssetPath(asset.path, irDir);
     if (asset.kind === "svg") {
       const svgText = await readFile(absFile, "utf8");
@@ -112,21 +159,96 @@ export async function compileDeckInMemory({
     }
   }
 
+  let consoleBaseOrigin = null;
+  if (captureConsoleUrl) {
+    try {
+      consoleBaseOrigin = new URL(captureConsoleUrl).origin;
+    } catch {
+      consoleBaseOrigin = String(captureConsoleUrl).replace(/\/+$/, "");
+    }
+  }
+
+  const pendingLiveCaptures = [];
   let consoleCapturedLive = false;
+
+  for (const asset of liveCaptureAssets) {
+    if (consoleBaseOrigin && !skipRasterize) {
+      const routePath = asset.path?.startsWith("/") ? asset.path : `/${asset.path ?? ""}`;
+      pendingLiveCaptures.push({
+        key: asset.key,
+        label: asset.label ?? asset.key,
+        path: routePath,
+        url: `${consoleBaseOrigin}${routePath}`,
+        openDetails: asset.openDetails ?? [],
+        clickSelectors: asset.clickSelectors ?? [],
+        waitMs: asset.waitMs ?? 1800,
+        viewportWidth: asset.viewportWidth ?? 1440,
+        viewportHeight: asset.viewportHeight ?? 900,
+      });
+      continue;
+    }
+
+    const cached = await loadCachedCapture(asset.key);
+    if (cached?.data) {
+      mediaRegistry.set(asset.key, { ext: "png", data: cached.data });
+      consoleCapturedLive = true;
+      continue;
+    }
+
+    if (skipRasterize) {
+      mediaRegistry.set(asset.key, {
+        ext: "svg",
+        data: Buffer.from(buildFallbackConsoleSvg(asset.label ?? asset.key, asset.path ?? ""), "utf8"),
+      });
+    } else {
+      pendingLiveCaptures.push({
+        key: asset.key,
+        label: asset.label ?? asset.key,
+        path: asset.path ?? "",
+        url: null,
+      });
+    }
+  }
+
+  const needsLegacyShowcase = (ir.slides ?? []).some(
+    (s) => s.imageKey === "console-showcase" && !mediaRegistry.has("console-showcase"),
+  );
+
   if (!skipRasterize) {
     const rasterResult = await rasterizeAssets({
       svgs: svgsToRasterize,
       consoleUrl: captureConsoleUrl,
+      liveCaptures: pendingLiveCaptures,
+      includeLegacyShowcase: needsLegacyShowcase,
     });
-    consoleCapturedLive = rasterResult.consoleCapturedLive;
+    if (rasterResult.consoleCapturedLive) {
+      consoleCapturedLive = true;
+    }
     for (const [key, buf] of rasterResult.pngs.entries()) {
       mediaRegistry.set(key, { ext: "png", data: buf });
     }
-  } else if (!mediaRegistry.has("console-showcase")) {
-    mediaRegistry.set("console-showcase", {
-      ext: "svg",
-      data: Buffer.from(buildFallbackConsoleSvg(), "utf8"),
-    });
+    for (const cap of pendingLiveCaptures) {
+      if (rasterResult.capturedKeys?.has(cap.key)) {
+        const buf = rasterResult.pngs.get(cap.key);
+        if (buf) {
+          await saveCachedCapture(cap.key, buf, {
+            label: cap.label,
+            path: cap.path,
+            url: cap.url,
+          }).catch(() => {});
+        }
+      }
+    }
+  } else if (needsLegacyShowcase) {
+    const cachedLegacy = await loadCachedCapture("console-showcase");
+    if (cachedLegacy?.data) {
+      mediaRegistry.set("console-showcase", { ext: "png", data: cachedLegacy.data });
+    } else {
+      mediaRegistry.set("console-showcase", {
+        ext: "svg",
+        data: Buffer.from(buildFallbackConsoleSvg(), "utf8"),
+      });
+    }
   }
 
   const scenes = buildScenesFromIr(ir, theme);

@@ -39,6 +39,63 @@ function getProfilesDir() {
   return join(getUserStateDir(), "profiles");
 }
 
+export function getCapturesDir() {
+  return join(getUserStateDir(), "captures");
+}
+
+function getCapturesManifestPath() {
+  return join(getCapturesDir(), "manifest.json");
+}
+
+function sanitizeCaptureKey(key) {
+  return String(key ?? "")
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 120);
+}
+
+export async function listCachedCaptures() {
+  try {
+    const raw = await readFile(getCapturesManifestPath(), "utf8");
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function loadCachedCapture(key) {
+  const safeKey = sanitizeCaptureKey(key);
+  if (!safeKey) return null;
+  try {
+    const data = await readFile(join(getCapturesDir(), `${safeKey}.png`));
+    const manifest = await listCachedCaptures();
+    return { ext: "png", data, meta: manifest[safeKey] ?? null };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveCachedCapture(key, pngBuffer, meta = {}) {
+  const safeKey = sanitizeCaptureKey(key);
+  if (!safeKey || !Buffer.isBuffer(pngBuffer) || pngBuffer.length === 0) return null;
+  const dir = getCapturesDir();
+  await mkdir(dir, { recursive: true });
+  const target = join(dir, `${safeKey}.png`);
+  await writeFile(target, pngBuffer);
+  const manifest = await listCachedCaptures();
+  manifest[safeKey] = {
+    key: safeKey,
+    label: meta.label ?? safeKey,
+    path: meta.path ?? "",
+    url: meta.url ?? "",
+    capturedAt: meta.capturedAt ?? new Date().toISOString(),
+    bytes: pngBuffer.length,
+  };
+  await writeFile(getCapturesManifestPath(), JSON.stringify(manifest, null, 2), "utf8");
+  return target;
+}
+
 /**
  * Normalize a Windows drive path (e.g. G:\Folder\Sub) to WSL /mnt/<drive>/... when running on Linux.
  * Preserves native POSIX paths untouched.
@@ -65,11 +122,20 @@ export async function loadUserSettings() {
     return {
       referenceDir: parsed.referenceDir ?? process.env.PPTX_STUDIO_REFERENCE_DIR ?? "",
       recentDirs: Array.isArray(parsed.recentDirs) ? parsed.recentDirs.slice(0, 8) : [],
+      activeThemeId: typeof parsed.activeThemeId === "string" ? parsed.activeThemeId : "",
+      pinnedCoverBgThemeId: typeof parsed.pinnedCoverBgThemeId === "string" ? parsed.pinnedCoverBgThemeId : "",
+      consoleBaseUrl:
+        typeof parsed.consoleBaseUrl === "string" && parsed.consoleBaseUrl.trim()
+          ? parsed.consoleBaseUrl.trim()
+          : (process.env.PPTX_STUDIO_CONSOLE_URL ?? "http://127.0.0.1:5290"),
     };
   } catch {
     return {
       referenceDir: process.env.PPTX_STUDIO_REFERENCE_DIR ?? "",
       recentDirs: [],
+      activeThemeId: "",
+      pinnedCoverBgThemeId: "",
+      consoleBaseUrl: process.env.PPTX_STUDIO_CONSOLE_URL ?? "http://127.0.0.1:5290",
     };
   }
 }
@@ -77,6 +143,16 @@ export async function loadUserSettings() {
 export async function saveUserSettings(patch = {}) {
   const current = await loadUserSettings();
   const nextDir = patch.referenceDir !== undefined ? String(patch.referenceDir) : current.referenceDir;
+  const nextThemeId =
+    patch.activeThemeId !== undefined ? String(patch.activeThemeId ?? "") : current.activeThemeId;
+  const nextPinnedCoverBgThemeId =
+    patch.pinnedCoverBgThemeId !== undefined
+      ? String(patch.pinnedCoverBgThemeId ?? "")
+      : current.pinnedCoverBgThemeId;
+  const nextConsoleBaseUrl =
+    patch.consoleBaseUrl !== undefined
+      ? String(patch.consoleBaseUrl ?? "").trim() || "http://127.0.0.1:5290"
+      : current.consoleBaseUrl;
   const recent = new Set(current.recentDirs ?? []);
   if (nextDir) {
     recent.delete(nextDir);
@@ -84,6 +160,9 @@ export async function saveUserSettings(patch = {}) {
   const merged = {
     referenceDir: nextDir,
     recentDirs: nextDir ? [nextDir, ...recent].slice(0, 8) : [...recent].slice(0, 8),
+    activeThemeId: nextThemeId,
+    pinnedCoverBgThemeId: nextPinnedCoverBgThemeId,
+    consoleBaseUrl: nextConsoleBaseUrl,
   };
   await mkdir(getUserStateDir(), { recursive: true });
   await writeFile(getSettingsPath(), JSON.stringify(merged, null, 2), "utf8");
@@ -169,16 +248,35 @@ export async function scanReferenceDirectory(rawDirPath) {
   }
   const absDir = resolve(normalizedDir);
   const dirents = await readdir(absDir, { withFileTypes: true });
-  const pptxFiles = dirents
-    .filter((d) => d.isFile() && /\.(pptx|potx|thmx)$/i.test(d.name) && !d.name.startsWith("~$"))
-    .map((d) => d.name)
-    .sort((a, b) => a.localeCompare(b));
+  const discovered = [];
+  for (const d of dirents) {
+    if (d.name.startsWith(".") || d.name.startsWith("~$")) continue;
+    if (d.isFile() && /\.(pptx|potx|thmx)$/i.test(d.name)) {
+      discovered.push({ relName: d.name, fullPath: join(absDir, d.name) });
+    } else if (d.isDirectory() && d.name !== "node_modules") {
+      try {
+        const subEntries = await readdir(join(absDir, d.name), { withFileTypes: true });
+        for (const sub of subEntries) {
+          if (sub.isFile() && /\.(pptx|potx|thmx)$/i.test(sub.name) && !sub.name.startsWith("~$")) {
+            discovered.push({
+              relName: `${d.name}/${sub.name}`,
+              fullPath: join(absDir, d.name, sub.name),
+            });
+          }
+        }
+      } catch {
+        // Skip unreadable subdirectory
+      }
+    }
+  }
+  discovered.sort((a, b) => a.relName.localeCompare(b.relName));
 
   const scanCache = await loadScanCache();
   let cacheDirty = false;
 
-  const inspectOne = async (fileName) => {
-    const filePath = join(absDir, fileName);
+  const inspectOne = async ({ relName, fullPath }) => {
+    const fileName = relName;
+    const filePath = fullPath;
     let cacheKey = null;
     try {
       const st = await stat(filePath);
@@ -199,7 +297,7 @@ export async function scanReferenceDirectory(rawDirPath) {
     const baseItem = {
       fileName,
       fileKind,
-      displayName: fileName.replace(/\.(pptx|potx|thmx)$/i, ""),
+      displayName: fileName.replace(/\.(pptx|potx|thmx)$/i, "").replaceAll("/", " / "),
       filePath,
       status: check.status,
       sizeBytes: check.sizeBytes,
@@ -275,14 +373,14 @@ export async function scanReferenceDirectory(rawDirPath) {
     }
   };
 
-  const items = new Array(pptxFiles.length);
+  const items = new Array(discovered.length);
   let cursor = 0;
-  const workerCount = Math.min(4, Math.max(1, pptxFiles.length));
+  const workerCount = Math.min(4, Math.max(1, discovered.length));
   await Promise.all(
     Array.from({ length: workerCount }, async () => {
-      while (cursor < pptxFiles.length) {
+      while (cursor < discovered.length) {
         const idx = cursor++;
-        items[idx] = await inspectOne(pptxFiles[idx]);
+        items[idx] = await inspectOne(discovered[idx]);
       }
     }),
   );

@@ -1,6 +1,6 @@
 /** Unit and OOXML package integrity tests for @fdai/pptx-studio. */
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -14,7 +14,12 @@ import {
   extractStylePackFromPptxBuffer,
 } from "../src/style-extractor.mjs";
 import {
+  listCachedCaptures,
+  loadCachedCapture,
+  loadUserSettings,
   normalizeLocalPath,
+  saveCachedCapture,
+  saveUserSettings,
   scanReferenceDirectory,
 } from "../src/reference-library.mjs";
 import {
@@ -22,7 +27,7 @@ import {
   toWindowsPath,
 } from "../src/com-bridge.mjs";
 import { buildZip } from "../src/zip-writer.mjs";
-import { buildDeckFromFiles, DEFAULT_POLICY_PATH } from "../src/cli.mjs";
+import { buildDeckFromFiles, compileDeckInMemory, DEFAULT_POLICY_PATH } from "../src/cli.mjs";
 import { createStudioServer } from "../src/server.mjs";
 
 const STUDIO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -52,7 +57,7 @@ test("fact-check passes grounded sample deck and rejects ungrounded numbers", as
 
   const okReport = runFactCheck(ir, facts);
   assert.equal(okReport.passed, true, JSON.stringify(okReport.findings));
-  assert.equal(okReport.slides.length, 6);
+  assert.equal(okReport.slides.length, 11);
 
   // Inject an ungrounded hallucinated figure and verify deterministic rejection
   const tampered = structuredClone(ir);
@@ -76,11 +81,11 @@ test("compiles Keynote OOXML .pptx with valid ZIP, XML, Morph, SVG blip, groups,
       captureConsoleUrl: null, // deterministic offline test path
     });
 
-    assert.equal(res.stats.slides, 6);
-    assert.ok(res.stats.totalGroups >= 18, `expected grouped cards/tiles, got ${res.stats.totalGroups}`);
+    assert.equal(res.stats.slides, 11);
+    assert.ok(res.stats.totalGroups >= 26, `expected grouped cards/tiles, got ${res.stats.totalGroups}`);
     assert.ok(res.stats.totalSvgs >= 16, `expected vector svgBlips, got ${res.stats.totalSvgs}`);
     assert.equal(res.stats.morphSlides, 1);
-    assert.ok(res.stats.animatedSlides >= 5);
+    assert.ok(res.stats.animatedSlides >= 10);
 
     // Independent Python zipfile + ElementTree OOXML verification (validates CRC, XML well-formedness, and rels)
     const verifyPy = `
@@ -104,23 +109,30 @@ with zipfile.ZipFile(path) as z:
     for name in names:
         if name.endswith(".xml") or name.endswith(".rels"):
             ET.fromstring(z.read(name))
-    # Verify Morph on slide 3, svgBlip on slide 5, grpSp on slide 3, notes on all 6 slides
-    s3 = z.read("ppt/slides/slide3.xml").decode("utf-8")
-    assert "p159:morph" in s3, "Slide 3 missing p159:morph"
-    assert "!!morph-pill" in s3, "Slide 3 missing Morph object naming"
-    assert "<p:grpSp>" in s3, "Slide 3 missing grouped Bento cards"
-    assert "outerShdw" in s3, "Slide 3 missing soft card shadow"
+    # Verify Slide 2 dark-statement gradient text, card, 4 pillars, and bottom gradient pill
+    s2 = z.read("ppt/slides/slide2.xml").decode("utf-8")
+    assert 'name="Statement Headline"' in s2, "Slide 2 missing Statement Headline"
+    assert "<a:gradFill" in s2, "Slide 2 missing gradient fill on headline/pill"
+    assert 'name="Statement Pill"' in s2, "Slide 2 missing Statement Pill"
+    assert 'name="Statement Pillar Divider 3"' in s2, "Slide 2 missing 4-pillar dividers"
+    # Verify Morph on slide 4, 5 UI showcase slides (5..9), svgBlip on slide 10, notes on all 11 slides
     s4 = z.read("ppt/slides/slide4.xml").decode("utf-8")
-    assert 'blurRad="317500"' in s4, "Slide 4 missing 25pt floating UI shadow"
-    assert 'prst="roundRect"' in s4, "Slide 4 missing roundRect image masking"
-    s5 = z.read("ppt/slides/slide5.xml").decode("utf-8")
-    assert "asvg:svgBlip" in s5, "Slide 5 missing lossless SVG vector blip"
-    for i in range(1, 7):
+    assert "p159:morph" in s4, "Slide 4 missing p159:morph"
+    assert "!!morph-pill" in s4, "Slide 4 missing Morph object naming"
+    assert "<p:grpSp>" in s4, "Slide 4 missing grouped Bento cards"
+    assert "outerShdw" in s4, "Slide 4 missing soft card shadow"
+    for idx in range(5, 10):
+        sx = z.read(f"ppt/slides/slide{idx}.xml").decode("utf-8")
+        assert 'blurRad="317500"' in sx, f"Slide {idx} missing 25pt floating UI shadow"
+        assert 'prst="roundRect"' in sx, f"Slide {idx} missing roundRect image masking"
+    s10 = z.read("ppt/slides/slide10.xml").decode("utf-8")
+    assert "asvg:svgBlip" in s10, "Slide 10 missing lossless SVG vector blip"
+    for i in range(1, 12):
         np = f"ppt/notesSlides/notesSlide{i}.xml"
         assert np in names, f"Missing speaker notes on slide {i}"
         assert len(z.read(np)) > 400, f"Empty speaker notes on slide {i}"
     # Verify all slide relationship targets exist inside the archive
-    for i in range(1, 7):
+    for i in range(1, 12):
         rr = ET.fromstring(z.read(f"ppt/slides/_rels/slide{i}.xml.rels"))
         for rel in rr:
             tgt = rel.attrib["Target"]
@@ -133,14 +145,15 @@ print("OOXML_STRICT_OK")
 
     const html = await readFile(outHtml, "utf8");
     assert.ok(html.includes("ps-slide-card"));
-    assert.ok(html.includes('data-slide="6"'));
+    assert.ok(html.includes('data-slide="11"'));
+    assert.ok(html.includes("background-clip:text"), "HTML preview missing gradient text clip for Slide 2");
 
     // Verify zero-dep PPTX Style Pack extractor on the freshly generated .pptx
     const pptxBuf = await readFile(outPptx);
     const extracted = extractStylePackFromPptxBuffer(pptxBuf, { name: "Extracted Keynote" });
     assert.ok(extracted.id.startsWith("imported-"));
     assert.ok(extracted.palette.accent1.length === 6);
-    assert.equal(extracted.sourceMeta.sampledSlides, 6);
+    assert.equal(extracted.sourceMeta.sampledSlides, 11);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
@@ -162,7 +175,7 @@ test("local PPTX Studio SPA server serves UI, bootstrap, fast preview, and style
     const boot = await bootResp.json();
     assert.equal(boot.ok, true);
     assert.ok(boot.themes.length >= 5);
-    assert.equal(boot.ir.slides.length, 6);
+    assert.equal(boot.ir.slides.length, 11);
 
     const prevResp = await fetch(`${base}/api/preview`, {
       method: "POST",
@@ -220,13 +233,13 @@ test("Reference PPTX scanner, DesignProfile v2 extraction, packet import, and Mo
     assert.equal(scan.protectedCount, 1);
     const readyItem = scan.items.find((i) => i.fileName === "reference-keynote.pptx");
     assert.equal(readyItem.status, "ready");
-    assert.equal(readyItem.slideCount, 6);
+    assert.equal(readyItem.slideCount, 11);
     assert.ok(readyItem.swatches.length >= 4);
 
     // 3. Random-Access DesignProfile v2 extraction from disk
     const profile = await extractDesignProfileFromFile(refPptx, { name: "Reference Keynote" });
     assert.equal(profile.profileVersion, 2);
-    assert.equal(profile.sourceMeta.totalSlides, 6);
+    assert.equal(profile.sourceMeta.totalSlides, 11);
     assert.ok(profile.sourceMeta.masters.length >= 1);
     assert.equal(typeof profile.layout.marginXIn, "number");
     assert.equal(typeof profile.layout.cardBorderWidthPt, "number");
@@ -246,7 +259,7 @@ test("Reference PPTX scanner, DesignProfile v2 extraction, packet import, and Mo
         captureConsoleUrl: null,
       });
       assert.equal(modeBRes.stats.mode, "template-master");
-      assert.equal(modeBRes.stats.slides, 6);
+      assert.equal(modeBRes.stats.slides, 11);
 
       const verifyModeBPy = `
 import sys, zipfile, xml.etree.ElementTree as ET
@@ -259,7 +272,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     for n in names:
         if n.endswith(".xml") or n.endswith(".rels"):
             ET.fromstring(z.read(n))
-    for i in range(1, 7):
+    for i in range(1, 11):
         rr = ET.fromstring(z.read(f"ppt/slides/_rels/slide{i}.xml.rels"))
         for rel in rr:
             tgt = rel.attrib["Target"]
@@ -456,6 +469,248 @@ test("PowerPoint COM Design-DNA-Only converter and .thmx/.potx archive extractio
     assert.equal(thmxProfile.sourceMeta.templateCompatible, false);
     assert.equal(thmxProfile.palette.accent1, "0284C7");
     assert.equal(thmxProfile.fonts.latinDisplay, "Aptos Display");
+  } finally {
+    if (prevStateEnv === undefined) delete process.env.PPTX_STUDIO_STATE_DIR;
+    else process.env.PPTX_STUDIO_STATE_DIR = prevStateEnv;
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test("Cover slide blipFill background extraction, multi-master coverDark detection, OOXML/HTML rendering, and subfolder scan", async () => {
+  const workDir = await mkdtemp(join(tmpdir(), "fdai-pptx-coverbg-test-"));
+  const stateDir = join(workDir, "state");
+  const prevStateEnv = process.env.PPTX_STUDIO_STATE_DIR;
+  process.env.PPTX_STUDIO_STATE_DIR = stateDir;
+
+  try {
+    const subDir = join(workDir, "Template");
+    await mkdir(subDir, { recursive: true });
+    const tinyPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=",
+      "base64",
+    );
+
+    const lightThemeXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="LightCover">' +
+      '<a:themeElements><a:clrScheme name="LightCover">' +
+      '<a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>' +
+      '<a:dk2><a:srgbClr val="0078D4"/></a:dk2><a:lt2><a:srgbClr val="F3F4F6"/></a:lt2>' +
+      '<a:accent1><a:srgbClr val="0078D4"/></a:accent1><a:accent2><a:srgbClr val="2A446F"/></a:accent2>' +
+      '<a:accent3><a:srgbClr val="49C5B1"/></a:accent3>' +
+      '</a:clrScheme><a:fontScheme name="F">' +
+      '<a:majorFont><a:latin typeface="Segoe UI Semibold"/><a:ea typeface=""/></a:majorFont>' +
+      '<a:minorFont><a:latin typeface="Segoe UI"/><a:ea typeface=""/></a:minorFont>' +
+      "</a:fontScheme></a:themeElements></a:theme>";
+
+    const darkThemeXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="DarkBody">' +
+      '<a:themeElements><a:clrScheme name="DarkBody">' +
+      '<a:dk1><a:srgbClr val="FFFFFF"/></a:dk1><a:lt1><a:srgbClr val="0B1220"/></a:lt1>' +
+      '<a:dk2><a:srgbClr val="E2E8F0"/></a:dk2><a:lt2><a:srgbClr val="111827"/></a:lt2>' +
+      '<a:accent1><a:srgbClr val="8DC8E8"/></a:accent1><a:accent2><a:srgbClr val="38BDF8"/></a:accent2>' +
+      '<a:accent3><a:srgbClr val="34D399"/></a:accent3>' +
+      '</a:clrScheme><a:fontScheme name="F">' +
+      '<a:majorFont><a:latin typeface="Segoe UI Semibold"/><a:ea typeface=""/></a:majorFont>' +
+      '<a:minorFont><a:latin typeface="Segoe UI"/><a:ea typeface=""/></a:minorFont>' +
+      "</a:fontScheme></a:themeElements></a:theme>";
+
+    const darkMasterXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<p:sldMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">' +
+      '<p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="0B1220"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree/></p:cSld>' +
+      '<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>' +
+      "</p:sldMaster>";
+
+    const lightMasterXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<p:sldMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">' +
+      "<p:cSld><p:spTree/></p:cSld>" +
+      '<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>' +
+      "</p:sldMaster>";
+
+    const darkLayoutXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">' +
+      '<p:cSld name="Dark Content"><p:spTree/></p:cSld></p:sldLayout>';
+
+    const coverLayoutXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">' +
+      '<p:cSld name="Title Slide - AI 2">' +
+      '<p:bg><p:bgPr><a:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></a:blipFill><a:effectLst/></p:bgPr></p:bg>' +
+      '<p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>' +
+      '<p:spPr><a:xfrm><a:off x="584200" y="2302670"/><a:ext cx="4978400" cy="1231106"/></a:xfrm></p:spPr>' +
+      '<p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr><a:defRPr sz="4000"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:defRPr></a:lvl1pPr></a:lstStyle>' +
+      '<a:p><a:r><a:rPr sz="4000"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:rPr><a:t>Title</a:t></a:r></a:p></p:txBody></p:sp></p:spTree>' +
+      "</p:cSld></p:sldLayout>";
+
+    const slideEmptyXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree/></p:cSld></p:sld>';
+
+    const rels = (items) =>
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      items.map((x) => `<Relationship Id="${x.id}" Type="${x.type}" Target="${x.target}"/>`).join("") +
+      "</Relationships>";
+
+    const nestedPptx = join(subDir, "nested-template.pptx");
+    await writeFile(
+      nestedPptx,
+      buildZip([
+        { name: "ppt/presentation.xml", data: '<?xml version="1.0" encoding="UTF-8"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:sldSz cx="12192000" cy="6858000"/></p:presentation>' },
+        { name: "ppt/_rels/presentation.xml.rels", data: rels([]) },
+        { name: "ppt/theme/theme1.xml", data: lightThemeXml },
+        { name: "ppt/theme/theme2.xml", data: darkThemeXml },
+        { name: "ppt/slideMasters/slideMaster1.xml", data: lightMasterXml },
+        { name: "ppt/slideMasters/_rels/slideMaster1.xml.rels", data: rels([{ id: "rId1", type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme", target: "../theme/theme1.xml" }]) },
+        { name: "ppt/slideMasters/slideMaster2.xml", data: darkMasterXml },
+        { name: "ppt/slideMasters/_rels/slideMaster2.xml.rels", data: rels([{ id: "rId1", type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme", target: "../theme/theme2.xml" }]) },
+        { name: "ppt/slideLayouts/slideLayout1.xml", data: darkLayoutXml },
+        { name: "ppt/slideLayouts/_rels/slideLayout1.xml.rels", data: rels([{ id: "rId1", type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster", target: "../slideMasters/slideMaster2.xml" }]) },
+        { name: "ppt/slideLayouts/slideLayout2.xml", data: coverLayoutXml },
+        { name: "ppt/slideLayouts/_rels/slideLayout2.xml.rels", data: rels([
+          { id: "rId1", type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster", target: "../slideMasters/slideMaster1.xml" },
+          { id: "rId2", type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image", target: "../media/cover-bg.png" },
+        ]) },
+        { name: "ppt/media/cover-bg.png", data: tinyPng },
+        { name: "ppt/slides/slide1.xml", data: slideEmptyXml },
+        { name: "ppt/slides/_rels/slide1.xml.rels", data: rels([{ id: "rId1", type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout", target: "../slideLayouts/slideLayout1.xml" }]) },
+        { name: "ppt/slides/slide2.xml", data: slideEmptyXml },
+        { name: "ppt/slides/_rels/slide2.xml.rels", data: rels([{ id: "rId1", type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout", target: "../slideLayouts/slideLayout2.xml" }]) },
+        { name: "ppt/slides/slide3.xml", data: slideEmptyXml },
+        { name: "ppt/slides/_rels/slide3.xml.rels", data: rels([{ id: "rId1", type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout", target: "../slideLayouts/slideLayout1.xml" }]) },
+      ]),
+    );
+
+    const scan = await scanReferenceDirectory(workDir);
+    assert.equal(scan.total, 1);
+    assert.equal(scan.items[0].fileName, "Template/nested-template.pptx");
+
+    const profile = await extractDesignProfileFromFile(nestedPptx, {
+      name: "Nested Cover Bg",
+      coverSlideNumber: 2,
+    });
+    assert.equal(profile.layout.coverDark, false);
+    assert.equal(profile.layout.contentDark, true);
+    assert.equal(profile.layout.useCoverBackgroundImage, true);
+    assert.equal(profile.sourceMeta.coverBackgroundInfo?.sourcePart, "slideLayout2.xml");
+    assert.equal(profile.text.onLightAccent, "0078D4");
+    assert.ok(profile.surfaces.coverBackgroundImage?.dataUrl?.startsWith("data:image/png;base64,"));
+
+    const ir = JSON.parse(await readFile(join(STUDIO_ROOT, "samples/fdai-keynote.ir.json"), "utf8"));
+    const compiled = await compileDeckInMemory({
+      ir,
+      themeOverride: profile,
+      skipRasterize: false,
+      strictPolicy: false,
+    });
+    assert.ok(compiled.htmlContent.includes("background:url('data:image/png;base64,"));
+    assert.ok(compiled.htmlContent.includes('data-name="Cover Brand Logo"'));
+    assert.ok(compiled.htmlContent.includes("Microsoft Korea CSU"));
+    assert.equal(
+      compiled.scenes[0].primitives.some((p) => p.name === "Cover Hairline"),
+      false,
+      "Minimalist cover must not render decorative hairline bar",
+    );
+
+    await saveUserSettings({ activeThemeId: profile.id, pinnedCoverBgThemeId: profile.id });
+    const reloadedSettings = await loadUserSettings();
+    assert.equal(reloadedSettings.activeThemeId, profile.id);
+    assert.equal(reloadedSettings.pinnedCoverBgThemeId, profile.id);
+
+    // Pinned slide-level light cover background preserves light-surface contrast even over a dark theme
+    const pinnedIr = structuredClone(ir);
+    pinnedIr.slides[0].backgroundImage = {
+      dataUrl: profile.surfaces.coverBackgroundImage.dataUrl,
+      ext: "png",
+      coverDark: false,
+      coverTextZone: profile.layout.coverTextZone,
+    };
+    const pinnedCompiled = await compileDeckInMemory({
+      ir: pinnedIr,
+      themeOverride: "executive-navy-emerald",
+      skipRasterize: true,
+      strictPolicy: false,
+    });
+    assert.equal(pinnedCompiled.scenes[0].dark, false);
+    assert.ok(pinnedCompiled.htmlContent.includes("background:url('data:image/png;base64,"));
+
+    const verifyPy = `
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    s1 = z.read("ppt/slides/slide1.xml").decode("utf-8")
+    assert "<a:blipFill" in s1, "Slide 1 missing native blipFill background"
+    assert "Cover Brand Logo" in s1, "Slide 1 missing top-left brand logo"
+    assert "Microsoft Korea CSU" in s1, "Slide 1 missing bottom reference note"
+    assert "FDAI" in s1 and "Forward Deployed Agents" in s1
+print("COVER_BG_OK")
+`;
+    const outPptx = join(workDir, "cover-bg-out.pptx");
+    await writeFile(outPptx, compiled.buffer);
+    const out = execFileSync("python3", ["-c", verifyPy, outPptx], { encoding: "utf8" });
+    assert.ok(out.includes("COVER_BG_OK"));
+  } finally {
+    if (prevStateEnv === undefined) delete process.env.PPTX_STUDIO_STATE_DIR;
+    else process.env.PPTX_STUDIO_STATE_DIR = prevStateEnv;
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test("Multi-screen live-capture cache hydrates SPA preview and /api/captures/refresh enforces loopback-only URLs", async () => {
+  const workDir = await mkdtemp(join(tmpdir(), "fdai-pptx-cap-cache-"));
+  const prevStateEnv = process.env.PPTX_STUDIO_STATE_DIR;
+  process.env.PPTX_STUDIO_STATE_DIR = join(workDir, "state");
+
+  try {
+    const tinyPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+      "base64",
+    );
+    const expectedKeys = [
+      "console-dashboard",
+      "console-live-monitor",
+      "console-rules",
+      "console-rules-security-advisory",
+      "console-ontology-lineage",
+    ];
+    for (const key of expectedKeys) {
+      await saveCachedCapture(key, tinyPng, { label: key, path: `/${key}` });
+      const loaded = await loadCachedCapture(key);
+      assert.ok(loaded?.data?.equals(tinyPng));
+    }
+    const manifest = await listCachedCaptures();
+    for (const key of expectedKeys) {
+      assert.equal(manifest[key]?.key, key);
+    }
+
+    const ir = JSON.parse(await readFile(join(STUDIO_ROOT, "samples/fdai-keynote.ir.json"), "utf8"));
+    const compiled = await compileDeckInMemory({
+      ir,
+      themeOverride: "copilot-luminous",
+      skipRasterize: true,
+      strictPolicy: false,
+    });
+    assert.equal(compiled.consoleCapturedLive, true);
+    assert.ok(compiled.htmlContent.includes("data:image/png;base64,iVBORw0KGgo"));
+
+    const server = createStudioServer();
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const port = server.address().port;
+    try {
+      const badResp = await fetch(`http://127.0.0.1:${port}/api/captures/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ consoleBaseUrl: "https://example.com" }),
+      });
+      assert.equal(badResp.status, 400);
+      const badData = await badResp.json();
+      assert.equal(badData.ok, false);
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
   } finally {
     if (prevStateEnv === undefined) delete process.env.PPTX_STUDIO_STATE_DIR;
     else process.env.PPTX_STUDIO_STATE_DIR = prevStateEnv;

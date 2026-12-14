@@ -16,9 +16,16 @@ function cssColor(spec) {
   return hexToRgba(hex, alpha);
 }
 
-function cssBackground(fill) {
+function cssBackground(fill, mediaDataUrls = null) {
   if (!fill || fill === "none") return "transparent";
   if (typeof fill === "string") return cssColor(fill);
+  if (fill.type === "image") {
+    const src = fill.mediaKey && mediaDataUrls ? mediaDataUrls.get(fill.mediaKey) : null;
+    if (src) {
+      return `url('${src}') center / cover no-repeat`;
+    }
+    return cssBackground(fill.fallbackFill, mediaDataUrls);
+  }
   if (fill.type === "linear") {
     // OOXML angle 0=left-to-right (CSS 90deg), OOXML 90=top-to-bottom (CSS 180deg)
     const cssDeg = ((Number(fill.angle ?? 90) + 90) % 360 + 360) % 360;
@@ -96,12 +103,16 @@ function renderTextHtml(textSpec, theme) {
           const weight = (run.bold ?? textSpec.bold) ? 700 : 400;
           const style = (run.italic ?? textSpec.italic) ? "italic" : "normal";
           const color = cssColor(run.color ?? textSpec.color ?? "0F172A");
+          const textFill = run.fill ?? textSpec.textFill ?? null;
+          const colorCss = textFill && typeof textFill === "object"
+            ? `background:${cssBackground(textFill)};-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent;`
+            : `color:${color};`;
           const ff = resolveFontStack(run.fontRole ?? textSpec.fontRole ?? "body", theme);
           const ls = run.letterSpacingPt !== undefined
             ? `letter-spacing:${ptToPx(run.letterSpacingPt)}px;`
             : "";
           const escaped = escXml(run.text ?? "").replaceAll("\n", "<br/>");
-          return `<span style="font-family:${ff};font-size:${sizePx}px;font-weight:${weight};font-style:${style};color:${color};${ls}">${escaped}</span>`;
+          return `<span style="font-family:${ff};font-size:${sizePx}px;font-weight:${weight};font-style:${style};${colorCss}${ls}">${escaped}</span>`;
         })
         .join("");
       return `<p style="margin:0 0 ${mb}px 0;text-align:${pAlign};line-height:${lh};word-break:keep-all;">${spans}</p>`;
@@ -144,7 +155,7 @@ function renderPrimitiveHtml(prim, theme, mediaDataUrls) {
       ? cssRadius("roundRect", prim.cornerRadius ?? 4500, prim.w, prim.h)
       : "0px";
     const shadow = prim.shadow ? `box-shadow:${cssShadow(prim.shadow)};` : "";
-    const fit = prim.kind === "svg" ? "contain" : "cover";
+    const fit = prim.fit ?? (prim.kind === "svg" ? "contain" : "cover");
     return `<img class="ps-el ps-media" data-name="${escXml(prim.name ?? "")}" src="${src}" alt="${escXml(prim.alt ?? prim.name ?? "")}" style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;border-radius:${radius};object-fit:${fit};${shadow}"/>`;
   }
 
@@ -164,7 +175,7 @@ export function renderHtmlPreview({ meta, theme, scenes, mediaRegistry }) {
 
   const slidesHtml = scenes
     .map((scene, idx) => {
-      const bg = cssBackground(scene.background);
+      const bg = cssBackground(scene.background, mediaDataUrls);
       const body = (scene.primitives ?? [])
         .map((p) => renderPrimitiveHtml(p, theme, mediaDataUrls))
         .join("\n");

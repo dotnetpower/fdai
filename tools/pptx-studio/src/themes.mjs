@@ -474,12 +474,17 @@ export function listThemes() {
     typography: t.typography ?? null,
     sourceMeta: t.sourceMeta
       ? {
+          extracted: Boolean(t.sourceMeta.extracted),
+          sourceKind: t.sourceMeta.sourceKind ?? "pptx",
+          extractionMethod: t.sourceMeta.extractionMethod ?? "ooxml-zip",
+          templateCompatible: t.sourceMeta.templateCompatible !== false,
           schemeName: t.sourceMeta.schemeName,
           sourcePath: t.sourceMeta.sourcePath ?? null,
           totalSlides: t.sourceMeta.totalSlides ?? 0,
           activeMasterIndex: t.sourceMeta.activeMasterIndex ?? 0,
           coverSlideNumber: t.sourceMeta.coverSlideNumber ?? 1,
           contentSlideNumber: t.sourceMeta.contentSlideNumber ?? null,
+          coverBackgroundInfo: t.sourceMeta.coverBackgroundInfo ?? null,
           originalFonts: t.sourceMeta.originalFonts ?? null,
           thumbnailDataUrl: t.sourceMeta.thumbnailDataUrl ?? null,
           masters: t.sourceMeta.masters ?? [],

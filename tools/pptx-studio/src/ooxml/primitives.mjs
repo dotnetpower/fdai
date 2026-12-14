@@ -99,6 +99,7 @@ function renderRunXml(run, defaults, theme) {
   const latinFace = run.fontFace ?? pair.latin;
   const eaFace = run.eaFontFace ?? run.fontFace ?? pair.ea;
   const color = run.color ?? defaults.color ?? "0F172A";
+  const textFill = run.fill ?? defaults.textFill ?? null;
   const attrs = [
     'lang="ko-KR"',
     `sz="${sz}"`,
@@ -110,7 +111,10 @@ function renderRunXml(run, defaults, theme) {
     .filter(Boolean)
     .join(" ");
 
-  const rPr = `<a:rPr ${attrs}><a:solidFill>${colorXml(color)}</a:solidFill><a:latin typeface="${escXml(latinFace)}"/><a:ea typeface="${escXml(eaFace)}"/><a:cs typeface="${escXml(latinFace)}"/></a:rPr>`;
+  const fillMarkup = textFill && typeof textFill === "object"
+    ? fillXml(textFill)
+    : `<a:solidFill>${colorXml(color)}</a:solidFill>`;
+  const rPr = `<a:rPr ${attrs}>${fillMarkup}<a:latin typeface="${escXml(latinFace)}"/><a:ea typeface="${escXml(eaFace)}"/><a:cs typeface="${escXml(latinFace)}"/></a:rPr>`;
   const lines = String(text).split("\n");
   return lines
     .map((line, i) => {
@@ -264,8 +268,14 @@ export function emitPrimitiveXml(prim, ctx, theme) {
   throw new Error(`Unsupported primitive kind: ${prim.kind}`);
 }
 
-export function slideBackgroundXml(bgSpec) {
-  return `<p:bg><p:bgPr>${fillXml(bgSpec)}<a:effectLst/></p:bgPr></p:bg>`;
+export function slideBackgroundXml(bgSpec, ctx = null) {
+  if (bgSpec && typeof bgSpec === "object" && bgSpec.type === "image" && bgSpec.mediaKey && ctx) {
+    const mediaRefs = ctx.addMedia({ pngKey: bgSpec.mediaKey });
+    if (mediaRefs?.pngRelId) {
+      return `<p:bg><p:bgPr><a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="${mediaRefs.pngRelId}"/><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill><a:effectLst/></p:bgPr></p:bg>`;
+    }
+  }
+  return `<p:bg><p:bgPr>${fillXml(bgSpec?.fallbackFill ?? bgSpec)}<a:effectLst/></p:bgPr></p:bg>`;
 }
 
 export { opacityToAlpha, normHex };

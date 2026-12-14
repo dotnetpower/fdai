@@ -469,8 +469,11 @@ export async function compilePptxFromTemplate({
       const animXml = timingXml(animItems);
       if (animItems.length > 0) animatedSlides += 1;
 
-      // Inherit master/layout background transparently when requested and available
-      const bgXml = preserveTemplateBackground && blankLayoutHasBg ? "" : slideBackgroundXml(scene.background);
+      // Inherit master/layout background transparently when requested and available (unless slide carries an explicit image background)
+      const bgXml =
+        preserveTemplateBackground && blankLayoutHasBg && scene.background?.type !== "image"
+          ? ""
+          : slideBackgroundXml(scene.background, ctx);
 
       const slideXml = `${XML_DECL}
 <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
