@@ -20,9 +20,29 @@ function extractElementMeta(el) {
     y: el.dataset.y || "0",
     w: el.dataset.w || "0",
     h: el.dataset.h || "0",
-    textPreview: (el.textContent || "").trim().slice(0, 120),
+    animPreset: el.dataset.animPreset || "none",
+    animDelay: Number(el.dataset.animDelay ?? 0),
+    animDur: Number(el.dataset.animDur ?? 450),
+    morphKey: el.dataset.morphKey || "",
+    mediaSrc: el.tagName === "IMG" ? (el.getAttribute("src") || "") : "",
+    textPreview: (el.textContent || "").trim().slice(0, 140),
     rectPx: readLogicalBox(el),
   };
+}
+
+export function listSelectableElements() {
+  const host = $("slideHost");
+  if (!host) return [];
+  return [...host.querySelectorAll('.ps-el[data-selectable="true"]')].map(extractElementMeta);
+}
+
+export function selectElementByPrimId(primId, callbacks) {
+  const host = $("slideHost");
+  if (!host || !primId) return false;
+  const el = host.querySelector(`[data-prim-id="${CSS.escape(primId)}"]`);
+  if (!el) return false;
+  selectElementNode(el, callbacks);
+  return true;
 }
 
 export function clearSelection(callbacks) {

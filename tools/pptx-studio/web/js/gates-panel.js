@@ -2,7 +2,7 @@
 import { api } from "./api.js";
 import { $, buildRequestIr, escapeHtml, showToast, state } from "./state.js";
 
-export function renderGates() {
+export function renderGates(callbacks) {
   const factBadge = $("factGateBadge");
   const copyBadge = $("copyGateBadge");
   const fr = state.lastFactReport;
@@ -37,6 +37,20 @@ export function renderGates() {
     }
   }
 
+  // Update Scorecard summary cards in Guard tab
+  const factCard = $("guardScoreFact");
+  if (factCard) {
+    const status = !fr ? "muted" : fr.passed ? "ok" : "err";
+    const val = !fr ? "미연결" : fr.passed ? `PASS · ${fr.checkedNumbers ?? 0}건` : `FAIL · ${fr.mismatches?.length ?? 0}건`;
+    factCard.innerHTML = `<span class="score-label">Numeric Fact-Check</span><strong class="score-val ${status}"><span class="dot-badge ${status}"></span>${val}</strong>`;
+  }
+  const copyCard = $("guardScoreCopy");
+  if (copyCard) {
+    const status = !cr ? "muted" : cr.passed && (cr.warningCount ?? 0) === 0 ? "ok" : cr.passed ? "warn" : "err";
+    const val = !cr ? "N/A" : cr.passed && (cr.warningCount ?? 0) === 0 ? "PASS · 0건" : cr.passed ? `WARN · ${cr.warningCount}건` : `FAIL · ${cr.errorCount}건`;
+    copyCard.innerHTML = `<span class="score-label">Editorial Copy-Guard</span><strong class="score-val ${status}"><span class="dot-badge ${status}"></span>${val}</strong>`;
+  }
+
   const copyList = $("copyFindingsList");
   const copyFindings = cr?.findings ?? [];
   if ($("copyFindingsCount")) $("copyFindingsCount").textContent = String(copyFindings.length);
@@ -47,12 +61,16 @@ export function renderGates() {
         : copyFindings
             .map((f) => {
               const sev = f.severity === "error" ? "err" : "warn";
-              return `<div class="finding">
-                <div class="finding-head"><span class="dot-badge ${sev}"></span>${escapeHtml(f.rule ?? f.severity)} (Slide ${f.slideIndex + 1})</div>
+              const idx = Number.isInteger(f.slideIndex) ? f.slideIndex : -1;
+              return `<div class="finding${idx >= 0 ? " clickable" : ""}" ${idx >= 0 ? `data-jump-slide="${idx}"` : ""}>
+                <div class="finding-head"><span class="dot-badge ${sev}"></span>${escapeHtml(f.rule ?? f.severity)}${idx >= 0 ? `<span class="jump-chip">Slide ${idx + 1} →</span>` : ""}</div>
                 <div>${escapeHtml(f.message)}</div>
               </div>`;
             })
             .join("");
+    copyList.querySelectorAll("[data-jump-slide]").forEach((el) => {
+      el.addEventListener("click", () => callbacks?.onSelectSlide?.(Number(el.dataset.jumpSlide)));
+    });
   }
 
   const factList = $("factFindingsList");
@@ -64,13 +82,17 @@ export function renderGates() {
       : mismatches.length === 0
         ? `<div class="finding"><div class="finding-head"><span class="dot-badge ok"></span>수치 검증 통과</div>모든 수치 주장이 근거 데이터와 일치합니다.</div>`
         : mismatches
-            .map(
-              (m) => `<div class="finding">
-                <div class="finding-head"><span class="dot-badge err"></span>불일치 수치: ${escapeHtml(m.value)}</div>
+            .map((m) => {
+              const idx = Number.isInteger(m.slideIndex) ? m.slideIndex : -1;
+              return `<div class="finding${idx >= 0 ? " clickable" : ""}" ${idx >= 0 ? `data-jump-slide="${idx}"` : ""}>
+                <div class="finding-head"><span class="dot-badge err"></span>불일치 수치: ${escapeHtml(m.value)}${idx >= 0 ? `<span class="jump-chip">Slide ${idx + 1} →</span>` : ""}</div>
                 <div>${escapeHtml(m.context ?? m.message ?? "")}</div>
-              </div>`,
-            )
+              </div>`;
+            })
             .join("");
+    factList.querySelectorAll("[data-jump-slide]").forEach((el) => {
+      el.addEventListener("click", () => callbacks?.onSelectSlide?.(Number(el.dataset.jumpSlide)));
+    });
   }
 }
 

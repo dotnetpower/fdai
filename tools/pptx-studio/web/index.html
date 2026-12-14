@@ -122,6 +122,8 @@
           </div>
 
           <div class="stage-group">
+            <button class="btn sm subtle" id="playStageMotionBtn" type="button" title="현재 슬라이드의 PPTX 진입 애니메이션 미리보기">▶ 모션</button>
+            <span class="divider-v" aria-hidden="true"></span>
             <div class="segmented" role="group" aria-label="보기 모드">
               <button class="seg-btn active" id="viewSingleBtn" type="button">단일</button>
               <button class="seg-btn" id="viewGridBtn" type="button">그리드</button>
@@ -172,11 +174,18 @@
         <!-- Tab 1: Context-Aware Element / Slide Inspector -->
         <section class="insp-pane active" id="insp-props">
           <!-- Element Inspector (shown when a canvas element is selected) -->
-          <div id="elementInspectorWrap" class="hidden">
-            <div class="context-card">
+          <div id="elementInspectorWrap" class="hidden insp-stack">
+            <div class="insp-card">
               <div class="context-card-head">
-                <span class="context-title" id="elInspName">선택된 요소</span>
-                <button class="btn sm subtle" id="deselectElBtn" type="button">슬라이드 속성 (Esc)</button>
+                <div class="context-id-wrap">
+                  <span class="type-pill" id="elKindBadge">텍스트</span>
+                  <span class="context-title" id="elInspName">선택된 요소</span>
+                </div>
+                <button class="btn xs subtle" id="deselectElBtn" type="button" title="선택 해제 (Esc)">슬라이드</button>
+              </div>
+              <div class="layer-switch-row">
+                <label class="micro-label" for="elLayerSelect">레이어</label>
+                <select id="elLayerSelect" class="compact-select" aria-label="슬라이드 내 요소 전환"></select>
               </div>
               <div class="geom-grid" id="elGeomGrid">
                 <div class="geom-chip"><span>X</span><strong id="elGeomX">0"</strong></div>
@@ -186,131 +195,219 @@
               </div>
               <p class="hint" id="elInspMeta"></p>
             </div>
-            <div id="elEditorFields" class="field-group"></div>
+
+            <div class="insp-card">
+              <div class="insp-card-head"><span>콘텐츠 편집</span></div>
+              <div id="elEditorFields" class="field-group"></div>
+            </div>
+
+            <div class="insp-card">
+              <div class="insp-card-head">
+                <span>PPTX 진입 애니메이션</span>
+                <span class="mini-tag">OOXML 동기화</span>
+              </div>
+              <div id="elMotionControls" class="motion-controls-wrap"></div>
+            </div>
           </div>
 
           <!-- Slide Inspector (shown when no element is selected) -->
-          <div id="slideInspectorWrap">
-            <div class="field-group">
-              <label for="fieldArchetype">아키타입 / 전환</label>
-              <div class="inline-row">
-                <select id="fieldArchetype">
-                  <option value="cover">cover</option>
-                  <option value="dark-statement">dark-statement</option>
-                  <option value="dual-visual-showcase">dual-visual-showcase</option>
-                  <option value="dark-paradigm-shift">dark-paradigm-shift</option>
-                  <option value="visual-story-split">visual-story-split</option>
-                  <option value="roadmap-lanes">roadmap-lanes</option>
-                  <option value="closing">closing</option>
-                  <option value="chapter-morph">chapter-morph</option>
-                  <option value="bento-kpi">bento-kpi</option>
-                  <option value="ui-showcase">ui-showcase</option>
-                  <option value="architecture-svg">architecture-svg</option>
-                  <option value="icon-matrix">icon-matrix</option>
-                </select>
-                <select id="fieldTransition">
-                  <option value="fade">Fade</option>
-                  <option value="morph">Morph</option>
-                  <option value="none">None</option>
-                </select>
+          <div id="slideInspectorWrap" class="insp-stack">
+            <!-- Section 1: Visual Layout & Archetype -->
+            <div class="insp-card">
+              <div class="insp-card-head">
+                <span>슬라이드 레이아웃</span>
+                <button class="btn xs subtle" id="toggleArchPickerBtn" type="button">변경 ▾</button>
+              </div>
+              <div class="arch-active-summary">
+                <div class="arch-active-thumb" id="archActiveThumb"></div>
+                <div class="arch-active-info">
+                  <div class="arch-active-top">
+                    <strong id="archActiveLabel">표지</strong>
+                    <span class="mini-tag" id="archActiveCat">오프닝</span>
+                  </div>
+                  <p class="hint" id="archActiveDesc"></p>
+                </div>
+              </div>
+              <div id="archPickerDrawer" class="arch-picker-drawer hidden">
+                <div class="arch-picker-grid" id="archPickerGrid"></div>
+              </div>
+              <select id="fieldArchetype" class="hidden" aria-hidden="true">
+                <option value="cover">cover</option>
+                <option value="dark-statement">dark-statement</option>
+                <option value="dual-visual-showcase">dual-visual-showcase</option>
+                <option value="dark-paradigm-shift">dark-paradigm-shift</option>
+                <option value="visual-story-split">visual-story-split</option>
+                <option value="roadmap-lanes">roadmap-lanes</option>
+                <option value="closing">closing</option>
+                <option value="chapter-morph">chapter-morph</option>
+                <option value="bento-kpi">bento-kpi</option>
+                <option value="ui-showcase">ui-showcase</option>
+                <option value="architecture-svg">architecture-svg</option>
+                <option value="icon-matrix">icon-matrix</option>
+              </select>
+            </div>
+
+            <!-- Section 2: Slide Transition & PPTX Motion Timeline -->
+            <div class="insp-card">
+              <div class="insp-card-head">
+                <span>전환 &amp; PPTX 모션</span>
+                <span class="count-chip" id="slideMotionCountChip">0개</span>
+              </div>
+              <div class="pill-seg" role="group" aria-label="슬라이드 전환 효과">
+                <button class="pill-seg-btn active" data-slide-trans="fade" type="button">Fade</button>
+                <button class="pill-seg-btn" data-slide-trans="morph" type="button">Morph</button>
+                <button class="pill-seg-btn" data-slide-trans="none" type="button">없음</button>
+              </div>
+              <div class="speed-row" id="slideSpeedRow">
+                <span class="micro-label">전환 속도</span>
+                <div class="pill-seg compact" role="group" aria-label="전환 속도">
+                  <button class="pill-seg-btn" data-slide-speed="fast" type="button">빠름</button>
+                  <button class="pill-seg-btn active" data-slide-speed="med" type="button">보통</button>
+                  <button class="pill-seg-btn" data-slide-speed="slow" type="button">느림</button>
+                </div>
+              </div>
+              <div class="switch-row">
+                <span class="switch-label">요소 진입 애니메이션 (PPTX)</span>
+                <label class="switch-toggle">
+                  <input id="slideMotionEnabledToggle" type="checkbox" checked/>
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+              <div class="motion-timeline" id="slideMotionTimeline"></div>
+              <button class="btn sm full" id="inspPlayMotionBtn" type="button">▶ 현재 장표 모션 미리보기</button>
+            </div>
+
+            <!-- Section 3: Slide Copy & Content -->
+            <div class="insp-card">
+              <div class="insp-card-head"><span>핵심 텍스트</span></div>
+              <div class="field-group">
+                <label for="fieldEyebrow">Eyebrow 배지</label>
+                <input id="fieldEyebrow" type="text" placeholder="예: REAL-TIME OBSERVABILITY"/>
+              </div>
+              <div class="field-group">
+                <div class="field-label-row">
+                  <label for="fieldTitle">헤드라인</label>
+                  <button class="mini-pill-btn" id="titleWrapAccentBtn" type="button" title="선택 텍스트를 *강조*로 감싸기">*강조*</button>
+                </div>
+                <textarea id="fieldTitle" rows="2"></textarea>
+              </div>
+              <div class="field-group" id="brandSubtitleGroup">
+                <label for="fieldBrandSubtitle">브랜드 부제 (표지 전용)</label>
+                <input id="fieldBrandSubtitle" type="text" placeholder="예: Forward Deployed Agents"/>
+              </div>
+              <div class="field-group">
+                <label for="fieldSubtitle">서브타이틀</label>
+                <textarea id="fieldSubtitle" rows="2"></textarea>
+              </div>
+              <div class="field-group" id="coverNoteGroup">
+                <label for="fieldCoverNote">하단 참고 설명 (표지 전용)</label>
+                <input id="fieldCoverNote" type="text"/>
+              </div>
+              <div class="field-group">
+                <label for="fieldFooter">푸터</label>
+                <input id="fieldFooter" type="text"/>
               </div>
             </div>
 
-            <div class="field-group">
-              <label for="fieldEyebrow">Eyebrow 배지</label>
-              <input id="fieldEyebrow" type="text"/>
-            </div>
+            <!-- Section 4: Slide Elements Quick Selector -->
+            <details class="insp-card insp-collapsible">
+              <summary class="insp-card-head">
+                <span>슬라이드 요소 바로가기</span>
+                <span class="count-chip" id="slideElementsCountChip">0</span>
+              </summary>
+              <div class="layer-chip-list" id="slideElementsQuickList"></div>
+            </details>
 
-            <div class="field-group">
-              <label for="fieldTitle">헤드라인 (강조는 *텍스트* 형식 지원)</label>
-              <textarea id="fieldTitle" rows="3"></textarea>
-            </div>
-
-            <div class="field-group" id="brandSubtitleGroup">
-              <label for="fieldBrandSubtitle">브랜드 부제 (표지 전용)</label>
-              <input id="fieldBrandSubtitle" type="text" placeholder="예: Forward Deployed Agents"/>
-            </div>
-
-            <div class="field-group">
-              <label for="fieldSubtitle">서브타이틀</label>
-              <textarea id="fieldSubtitle" rows="3"></textarea>
-            </div>
-
-            <div class="field-group" id="coverNoteGroup">
-              <label for="fieldCoverNote">하단 참고 설명 (표지 전용)</label>
-              <input id="fieldCoverNote" type="text"/>
-            </div>
-
-            <div class="field-group">
-              <label for="fieldFooter">푸터</label>
-              <input id="fieldFooter" type="text"/>
-            </div>
-
-            <div class="field-group">
-              <label for="fieldNotes">발표자 노트</label>
-              <textarea id="fieldNotes" rows="5"></textarea>
+            <!-- Section 5: Speaker Notes -->
+            <div class="insp-card">
+              <div class="insp-card-head">
+                <span>발표자 노트</span>
+                <span class="count-chip" id="notesMetaChip">0자</span>
+              </div>
+              <div class="field-group">
+                <textarea id="fieldNotes" rows="4" placeholder="발표 시 참고할 스크립트를 입력하세요..."></textarea>
+              </div>
             </div>
           </div>
         </section>
 
         <!-- Tab 2: Design Theme, Templates & Mode A/B -->
         <section class="insp-pane" id="insp-design">
-          <div class="section-card">
-            <div class="section-head">
+          <div class="insp-card">
+            <div class="insp-card-head">
               <span id="dnaThemeTitle">활성 테마</span>
               <span class="count-chip" id="dnaVersionChip">v2</span>
             </div>
+            <div class="dna-hero-specimen" id="dnaHeroSpecimen"></div>
             <div class="swatch-row" id="dnaSwatches"></div>
             <div class="field-group">
-              <label for="exportModeSelect">내보내기 엔진 (Mode A / B)</label>
+              <label for="exportModeSelect">PPTX 내보내기 엔진</label>
               <select id="exportModeSelect">
-                <option value="design-dna">Mode A: Design DNA (클린 OOXML)</option>
-                <option value="template-master">Mode B: 원본 마스터 상속 (.pptx)</option>
+                <option value="design-dna">Mode A · Design DNA (클린 OOXML)</option>
+                <option value="template-master">Mode B · 원본 마스터 상속 (.pptx)</option>
               </select>
             </div>
           </div>
 
-          <div class="section-card">
-            <div class="section-head"><span>기본 내장 프리셋</span></div>
-            <div class="style-list" id="styleList"></div>
+          <div class="insp-card">
+            <div class="insp-card-head"><span>기본 내장 프리셋</span></div>
+            <div class="preset-grid" id="styleList"></div>
           </div>
 
-          <div class="section-card">
-            <div class="section-head">
-              <span>예시 PPTX · POTX · THMX 디자인 추출</span>
-            </div>
-            <div class="drop-zone" id="importDropZone">
-              <p class="hint">로컬 .pptx / .potx / .thmx 파일을 선택하거나 드래그하면 XML만 분석해 테마와 커버 배경을 적용합니다.</p>
-              <input type="file" id="pptxImportInput" accept=".pptx,.PPTX,.potx,.POTX,.thmx,.THMX" hidden/>
-              <button class="btn primary sm full" id="pptxImportBtn" type="button">예시 파일 열기</button>
-              <div class="hint" id="importStatus"></div>
-            </div>
-            <div class="inline-row">
-              <input id="refDirInput" type="text" placeholder="로컬 폴더 경로 (/mnt/g/...)" style="flex:2"/>
-              <button class="btn sm" id="scanFolderBtn" type="button" style="flex:0 0 auto">스캔</button>
-            </div>
-            <div class="ref-deck-list" id="refDeckList"></div>
-            <div class="section-head">
-              <span>저장된 추출 프로파일</span>
+          <div class="insp-card">
+            <div class="insp-card-head">
+              <span>추출된 템플릿 프로파일</span>
               <span class="count-chip" id="cachedCountChip">0</span>
             </div>
             <div class="style-list" id="cachedStyleList"></div>
+            <details class="sub-collapsible">
+              <summary class="sub-summary">+ 새 .pptx / .potx / .thmx 디자인 추출</summary>
+              <div class="drop-zone" id="importDropZone">
+                <p class="hint">파일을 드래그하거나 선택하면 XML만 분석해 테마와 표지·클로징 배경을 적용합니다.</p>
+                <input type="file" id="pptxImportInput" accept=".pptx,.PPTX,.potx,.POTX,.thmx,.THMX" hidden/>
+                <button class="btn primary sm full" id="pptxImportBtn" type="button">템플릿 파일 열기</button>
+                <div class="hint" id="importStatus"></div>
+              </div>
+              <div class="inline-row">
+                <input id="refDirInput" type="text" placeholder="로컬 폴더 경로 (/mnt/g/...)" style="flex:2"/>
+                <button class="btn sm" id="scanFolderBtn" type="button" style="flex:0 0 auto">스캔</button>
+              </div>
+              <div class="ref-deck-list" id="refDeckList"></div>
+            </details>
           </div>
 
-          <div class="section-card">
-            <div class="section-head"><span>디자인 미세 조정 &amp; 배경 핀</span></div>
-            <label class="toggle-row"><input id="tweakCoverDark" type="checkbox"/><span>표지 슬라이드 다크 모드</span></label>
-            <label class="toggle-row"><input id="tweakUseCoverBg" type="checkbox"/><span>추출된 표지 배경 이미지 사용</span></label>
+          <div class="insp-card">
+            <div class="insp-card-head"><span>세부 디자인 튜닝 &amp; 배경 핀</span></div>
             <div class="field-group">
-              <label for="dnaCoverBgSource">표지/클로징 배경 소스 (테마 전환 시 유지)</label>
+              <label for="dnaCoverBgSource">표지 · 클로징 배경 고정</label>
               <select id="dnaCoverBgSource">
                 <option value="">활성 테마 기본값</option>
               </select>
             </div>
-            <label class="toggle-row"><input id="tweakContentDark" type="checkbox"/><span>본문 슬라이드 다크 모드</span></label>
-            <label class="toggle-row"><input id="tweakCardShadow" type="checkbox"/><span>카드 입체 그림자 사용</span></label>
-            <label class="toggle-row"><input id="tweakSerifPairing" type="checkbox"/><span>강조 헤드라인 세리프 페어링</span></label>
-            <label class="toggle-row"><input id="tweakPreserveBg" type="checkbox"/><span>Mode B 원본 마스터 배경 투과</span></label>
+            <div class="switch-row">
+              <span class="switch-label">표지 슬라이드 다크 모드</span>
+              <label class="switch-toggle"><input id="tweakCoverDark" type="checkbox"/><span class="switch-track"></span></label>
+            </div>
+            <div class="switch-row">
+              <span class="switch-label">추출된 표지 배경 이미지 사용</span>
+              <label class="switch-toggle"><input id="tweakUseCoverBg" type="checkbox"/><span class="switch-track"></span></label>
+            </div>
+            <div class="switch-row">
+              <span class="switch-label">본문 슬라이드 다크 모드</span>
+              <label class="switch-toggle"><input id="tweakContentDark" type="checkbox"/><span class="switch-track"></span></label>
+            </div>
+            <div class="switch-row">
+              <span class="switch-label">카드 입체 그림자 사용</span>
+              <label class="switch-toggle"><input id="tweakCardShadow" type="checkbox"/><span class="switch-track"></span></label>
+            </div>
+            <div class="switch-row">
+              <span class="switch-label">강조 헤드라인 세리프 페어링</span>
+              <label class="switch-toggle"><input id="tweakSerifPairing" type="checkbox"/><span class="switch-track"></span></label>
+            </div>
+            <div class="switch-row">
+              <span class="switch-label">Mode B 원본 마스터 배경 투과</span>
+              <label class="switch-toggle"><input id="tweakPreserveBg" type="checkbox"/><span class="switch-track"></span></label>
+            </div>
             <div class="field-group">
               <label for="tweakKoFont">한글 폰트 (EA)</label>
               <select id="tweakKoFont">
@@ -324,24 +421,35 @@
 
         <!-- Tab 3: Quality Gates & Live Captures -->
         <section class="insp-pane" id="insp-guard">
-          <div class="section-card">
-            <div class="section-head">
+          <div class="scorecard-grid">
+            <div class="score-card" id="guardScoreFact">
+              <span class="score-label">Numeric Fact-Check</span>
+              <strong class="score-val muted">대기 중</strong>
+            </div>
+            <div class="score-card" id="guardScoreCopy">
+              <span class="score-label">Editorial Copy-Guard</span>
+              <strong class="score-val muted">대기 중</strong>
+            </div>
+          </div>
+
+          <div class="insp-card">
+            <div class="insp-card-head">
               <span>Editorial Copy-Guard</span>
               <span class="count-chip" id="copyFindingsCount">0</span>
             </div>
             <div id="copyFindingsList" class="findings-list"></div>
           </div>
 
-          <div class="section-card">
-            <div class="section-head">
+          <div class="insp-card">
+            <div class="insp-card-head">
               <span>Numeric Fact-Check</span>
               <span class="count-chip" id="factFindingsCount">0</span>
             </div>
             <div id="factFindingsList" class="findings-list"></div>
           </div>
 
-          <div class="section-card">
-            <div class="section-head"><span>도구 및 라이브 캡처</span></div>
+          <div class="insp-card">
+            <div class="insp-card-head"><span>도구 및 라이브 캡처</span></div>
             <button class="btn full" id="refreshCapturesBtn" type="button">로컬 콘솔 화면 라이브 캡처 (5290)</button>
             <button class="btn full" id="copyPromptPolicyBtn" type="button">Editorial 프롬프트 정책 복사</button>
           </div>
@@ -349,9 +457,13 @@
 
         <!-- Tab 4: Raw JSON IR -->
         <section class="insp-pane" id="insp-json">
-          <div class="section-head">
+          <div class="insp-card-head">
             <span>Slide IR JSON</span>
-            <button class="btn primary sm" id="applyJsonBtn" type="button">JSON 적용</button>
+            <div class="json-actions">
+              <button class="btn xs subtle" id="formatJsonBtn" type="button">정렬</button>
+              <button class="btn xs subtle" id="copyJsonBtn" type="button">복사</button>
+              <button class="btn primary xs" id="applyJsonBtn" type="button">적용</button>
+            </div>
           </div>
           <textarea class="json-editor" id="jsonEditor" spellcheck="false"></textarea>
         </section>
@@ -402,9 +514,14 @@
       <div class="ss-grid-list" id="ssGridList"></div>
     </div>
     <div class="slideshow-controls">
-      <button class="ss-btn" id="ssPrevBtn" type="button" title="이전 (←)">←</button>
+      <button class="ss-btn" id="ssPrevBtn" type="button" title="이전 (← / 스크롤 위)">←</button>
       <span class="ss-counter" id="ssCounter">1 / 1</span>
-      <button class="ss-btn" id="ssNextBtn" type="button" title="다음 (→ / Space)">→</button>
+      <button class="ss-btn" id="ssNextBtn" type="button" title="다음 (→ / Space / 스크롤 아래)">→</button>
+      <span class="ss-divider" aria-hidden="true"></span>
+      <span class="ss-motion-badge" id="ssMotionBadge">Fade · 모션 0</span>
+      <button class="ss-btn" id="ssReplayMotionBtn" type="button" title="현재 슬라이드 애니메이션 다시 재생 (R)">↻ 재생</button>
+      <button class="ss-btn active" id="ssMotionToggleBtn" type="button" title="PPTX 모션 켜기/끄기 (M)">모션</button>
+      <span class="ss-divider" aria-hidden="true"></span>
       <button class="ss-btn" id="ssNotesBtn" type="button" title="발표자 노트 (N)">노트</button>
       <button class="ss-btn" id="ssGridBtn" type="button" title="슬라이드 오버뷰 (G)">전체</button>
       <button class="ss-btn" id="ssFullscreenBtn" type="button" title="전체화면 전환">전체화면</button>

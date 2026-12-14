@@ -17,7 +17,7 @@ import {
   wireStageEvents,
 } from "./stage.js";
 import { $, buildRequestIr, showToast, state } from "./state.js";
-import { clearUndoHistory, performRedo, performUndo, updateUndoButtons } from "./undo.js";
+import { clearUndoHistory, performRedo, performUndo, pushTypingSnapshot, updateUndoButtons } from "./undo.js";
 
 let previewTimer = null;
 let saveTimer = null;
@@ -95,10 +95,13 @@ async function requestPreview() {
     });
     state.lastPreviewHtml = data.html;
     state.parsedSlideElements = parseSlidesFromPreviewHtml(data.html);
+    state.lastMotionSummary = Array.isArray(data.motionSummary) ? data.motionSummary : [];
     state.lastFactReport = data.factReport;
     state.lastCopyReport = data.copyReport;
-    renderGates();
+    renderGates(callbacks);
+    renderSlideList(callbacks);
     renderStageSlide(callbacks);
+    renderContextInspector(callbacks);
   } catch (err) {
     showToast(`프리뷰 오류: ${err.message}`);
   }
@@ -251,20 +254,20 @@ const callbacks = {
     state.activeSlideIndex = idx;
     state.selectedElement = null;
     renderSlideList(callbacks);
-    renderContextInspector(callbacks);
     renderStageSlide(callbacks);
+    renderContextInspector(callbacks, { forceSync: true });
   },
   onSlideMounted: () => {
     syncSelectionOverlay();
   },
   onSelectionChanged: (sel) => {
     if (sel) switchInspectorTab("props");
-    renderContextInspector(callbacks);
+    renderContextInspector(callbacks, { forceSync: true });
   },
-  onDeckMutated: ({ keepSelection = false } = {}) => {
+  onDeckMutated: ({ keepSelection = false, forceSync = false } = {}) => {
     if (!keepSelection) state.selectedElement = null;
     renderSlideList(callbacks);
-    if (!keepSelection) renderContextInspector(callbacks);
+    if (!keepSelection || forceSync) renderContextInspector(callbacks, { forceSync });
     schedulePreview();
     scheduleAutoSave();
   },
@@ -286,6 +289,7 @@ function wireGlobalEvents() {
 
   $("deckTitleInput")?.addEventListener("input", (e) => {
     if (!state.ir) return;
+    pushTypingSnapshot("deckTitle");
     state.ir.meta = { ...(state.ir.meta ?? {}), title: e.target.value };
     scheduleAutoSave();
   });
@@ -302,24 +306,29 @@ function wireGlobalEvents() {
   $("prevSlideBtn")?.addEventListener("click", () => callbacks.onSelectSlide(state.activeSlideIndex - 1));
   $("nextSlideBtn")?.addEventListener("click", () => callbacks.onSelectSlide(state.activeSlideIndex + 1));
 
-  $("undoBtn")?.addEventListener("click", () => performUndo(() => callbacks.onDeckMutated()));
-  $("redoBtn")?.addEventListener("click", () => performRedo(() => callbacks.onDeckMutated()));
+  $("undoBtn")?.addEventListener("click", () => performUndo((opts) => callbacks.onDeckMutated({ ...opts, forceSync: true })));
+  $("redoBtn")?.addEventListener("click", () => performRedo((opts) => callbacks.onDeckMutated({ ...opts, forceSync: true })));
 
   window.addEventListener("keydown", (e) => {
     if (state.view !== "editor" || isSlideshowOpen()) return;
     const mod = e.ctrlKey || e.metaKey;
+    const isZ = e.code === "KeyZ" || e.key.toLowerCase() === "z";
+    const isY = e.code === "KeyY" || e.key.toLowerCase() === "y";
+    const isRawJsonEditor = e.target?.id === "jsonEditor";
 
-    if (mod && e.key.toLowerCase() === "z" && !e.shiftKey) {
-      if (!isTyping(e.target)) {
+    // Global IR Undo (Ctrl+Z / Cmd+Z) — works across Korean IME and active inspector inputs!
+    if (mod && isZ && !e.shiftKey && !e.altKey) {
+      if (!isRawJsonEditor) {
         e.preventDefault();
-        performUndo(() => callbacks.onDeckMutated());
+        performUndo((opts) => callbacks.onDeckMutated({ ...opts, forceSync: true }));
       }
       return;
     }
-    if ((mod && e.shiftKey && e.key.toLowerCase() === "z") || (mod && e.key.toLowerCase() === "y")) {
-      if (!isTyping(e.target)) {
+    // Global IR Redo (Ctrl+Shift+Z / Cmd+Shift+Z / Ctrl+Y)
+    if (mod && ((e.shiftKey && isZ) || (!e.shiftKey && isY)) && !e.altKey) {
+      if (!isRawJsonEditor) {
         e.preventDefault();
-        performRedo(() => callbacks.onDeckMutated());
+        performRedo((opts) => callbacks.onDeckMutated({ ...opts, forceSync: true }));
       }
       return;
     }

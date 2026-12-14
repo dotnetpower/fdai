@@ -27,6 +27,8 @@ export const state = {
   rightCollapsed: false,
   lastPreviewHtml: "",
   parsedSlideElements: [], // sanitized DOM nodes per slide
+  lastMotionSummary: [], // per-slide PPTX transition & animation timelines
+  coverPreviewCache: new Map(), // key: deckId|updatedAt -> sanitized .ps-slide node
   lastFactReport: null,
   lastCopyReport: null,
   dirty: false,

@@ -32,7 +32,7 @@
   --shadow-slide: 0 22px 60px rgba(15, 23, 42, 0.16), 0 4px 14px rgba(15, 23, 42, 0.08);
   --topbar-h: 52px;
   --left-w: 244px;
-  --right-w: 320px;
+  --right-w: 348px;
 }
 
 * { box-sizing: border-box; }

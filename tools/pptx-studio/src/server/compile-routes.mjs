@@ -10,6 +10,7 @@ import { isPowerPointComAvailable } from "../com-bridge.mjs";
 import { formatPolicyPromptBlock, runCopyGuard } from "../copy-guard.mjs";
 import { listDecks } from "../deck-store.mjs";
 import { runFactCheck } from "../fact-check.mjs";
+import { collectSceneMotionSummary } from "../html/canvas-renderer.mjs";
 import {
   listCachedCaptures,
   loadCachedProfiles,
@@ -89,6 +90,7 @@ export async function handleCompileRoutes(req, res, pathname, { samplesRoot }) {
       },
       factReport,
       copyReport,
+      motionSummary: collectSceneMotionSummary(compiled.scenes),
       slideCount: compiled.scenes.length,
     });
     return true;

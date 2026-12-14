@@ -28,17 +28,20 @@ export function transitionXml(transition) {
 }
 
 /**
- * Emit subtle Keynote Fade + upward Glide entrance micro-animations (auto-triggered on slide begin).
- * Mirrors the signature motion language (Fade + decelerating short glide) from executive keynotes.
+ * Emit subtle Keynote entrance micro-animations (auto-triggered on slide begin).
+ * Supports "fade-glide" (Fade + decelerating upward glide), "fade", and "zoom-in".
+ * Items with preset === "none" are skipped.
  * @param {Array<{ spid: number, preset?: string, delayMs?: number, durMs?: number }>} animItems
  */
 export function timingXml(animItems) {
-  if (!animItems || animItems.length === 0) return "";
+  const activeItems = (animItems ?? []).filter((item) => item && item.preset !== "none");
+  if (activeItems.length === 0) return "";
 
   let nextTnId = 5;
   const effectNodes = [];
 
-  for (const item of animItems) {
+  for (const item of activeItems) {
+    const preset = item.preset ?? "fade-glide";
     const delay = Math.max(0, Math.round(item.delayMs ?? 120));
     const fadeDur = Math.max(150, Math.round(item.durMs ?? 450));
     const glideDur = Math.max(200, Math.round((item.durMs ?? 450) + 180));
@@ -72,7 +75,7 @@ export function timingXml(animItems) {
     </p:par>`);
 
     // 2) Subtle decelerated upward glide (presetID=42, path)
-    if ((item.preset ?? "fade-glide") === "fade-glide") {
+    if (preset === "fade-glide") {
       const pathParId = nextTnId++;
       const motionId = nextTnId++;
       effectNodes.push(`<p:par>
@@ -87,6 +90,24 @@ export function timingXml(animItems) {
               </p:cBhvr>
               <p:rCtr x="0" y="900"/>
             </p:animMotion>
+          </p:childTnLst>
+        </p:cTn>
+      </p:par>`);
+    } else if (preset === "zoom-in") {
+      const scaleParId = nextTnId++;
+      const scaleId = nextTnId++;
+      effectNodes.push(`<p:par>
+        <p:cTn id="${scaleParId}" presetID="23" presetClass="entr" presetSubtype="0" decel="100000" fill="hold" grpId="1" nodeType="withEffect">
+          <p:stCondLst><p:cond delay="${delay}"/></p:stCondLst>
+          <p:childTnLst>
+            <p:animScale>
+              <p:cBhvr>
+                <p:cTn id="${scaleId}" dur="${fadeDur}" fill="hold"/>
+                <p:tgtEl><p:spTgt spid="${spid}"/></p:tgtEl>
+              </p:cBhvr>
+              <p:from x="94000" y="94000"/>
+              <p:to x="100000" y="100000"/>
+            </p:animScale>
           </p:childTnLst>
         </p:cTn>
       </p:par>`);

@@ -1,5 +1,7 @@
-/** Center Stage: safe DOM slide mounting, Dot/Grid/Clean canvas, Zoom & Pan, Grid overview. */
-import { $, escapeHtml, plainTitle, state } from "./state.js";
+/** Center Stage: safe DOM slide mounting, Dot/Grid/Clean canvas, Zoom & Pan, Wheel slide nav, Motion preview. */
+import { playSlideAnimations, stopSlideAnimations } from "./motion-player.js";
+import { $, escapeHtml, plainTitle, showToast, state } from "./state.js";
+import { attachWheelSlideNav } from "./wheel-nav.js";
 
 const SLIDE_W = 1536;
 const SLIDE_H = 864;
@@ -200,6 +202,31 @@ export function wireStageEvents(callbacks) {
     { passive: false },
   );
 
+  // Mouse Wheel / Trackpad Vertical Scroll -> Slide Page Navigation
+  attachWheelSlideNav(wrap, {
+    canNavigate: (e) => {
+      if (state.view !== "editor" || state.viewMode !== "single") return false;
+      const slides = state.ir?.slides ?? [];
+      if (slides.length <= 1) return false;
+      const scrollableY = wrap.scrollHeight > wrap.clientHeight + 8;
+      if (!scrollableY) return true;
+      const atTop = wrap.scrollTop <= 2;
+      const atBottom = wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - 2;
+      return (e.deltaY < 0 && atTop) || (e.deltaY > 0 && atBottom);
+    },
+    onStep: (dir) => {
+      const slides = state.ir?.slides ?? [];
+      const next = Math.max(0, Math.min(slides.length - 1, state.activeSlideIndex + dir));
+      if (next !== state.activeSlideIndex) {
+        callbacks.onSelectSlide(next);
+      }
+    },
+  });
+
+  $("playStageMotionBtn")?.addEventListener("click", () => {
+    playStageMotion();
+  });
+
   // Space + Drag Panning
   let spaceDown = false;
   let panning = false;
@@ -250,6 +277,24 @@ export function wireStageEvents(callbacks) {
       applyZoomLayout();
     }
   });
+}
+
+export function playStageMotion() {
+  const host = $("slideHost");
+  const slideEl = host?.querySelector(".ps-slide");
+  const slideMeta = state.ir?.slides?.[state.activeSlideIndex];
+  if (!slideEl || !slideMeta) return 0;
+  stopSlideAnimations(slideEl);
+  const trans = typeof slideMeta.transition === "string" ? slideMeta.transition : (slideMeta.transition?.type ?? "fade");
+  const speed = typeof slideMeta.transition === "object" ? (slideMeta.transition?.speed ?? "med") : "med";
+  const count = playSlideAnimations(slideEl, {
+    transition: trans,
+    speed,
+    playTransition: true,
+    playElements: true,
+  });
+  showToast(count > 0 ? `PPTX 모션 재생 (${count}개 요소 · ${trans})` : `슬라이드 전환 재생 (${trans})`);
+  return count;
 }
 
 function isTextInput(el) {

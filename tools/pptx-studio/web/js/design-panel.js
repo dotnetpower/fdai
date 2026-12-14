@@ -9,32 +9,73 @@ import {
   showToast,
   state,
 } from "./state.js";
+import { pushUndoSnapshot } from "./undo.js";
 
-function renderSwatches(palette = {}) {
-  const keys = ["darkBg", "lightBg", "accent1", "accent2", "accent3"];
-  return keys
-    .map((k) => palette[k])
-    .filter(Boolean)
+function extractSwatches(theme) {
+  if (!theme) return [];
+  if (Array.isArray(theme.swatches) && theme.swatches.length > 0) {
+    return theme.swatches.filter(Boolean);
+  }
+  const p = theme.palette ?? {};
+  return [p.lt1, p.dk1, p.accent1, p.accent2, p.accent3].filter(Boolean);
+}
+
+function renderSwatches(theme) {
+  return extractSwatches(theme)
+    .slice(0, 5)
     .map((hex) => `<span class="swatch" style="background:#${escapeHtml(hex)}" title="#${escapeHtml(hex)}"></span>`)
     .join("");
 }
 
+function renderPresetCard(t, activeId) {
+  const sw = extractSwatches(t);
+  const dark = Boolean(t.layout?.coverDark);
+  const canvasHex = dark ? (sw[1] ?? "0F172A") : (sw[0] ?? "F8FAFC");
+  const inkHex = dark ? "F8FAFC" : "0F172A";
+  const accentHex = sw[2] ?? "0F62FE";
+  const accent2Hex = sw[3] ?? accentHex;
+  const active = t.id === activeId;
+  return `<div class="preset-card${active ? " active" : ""}" data-theme-id="${escapeHtml(t.id)}" title="${escapeHtml(t.description || t.name)}">
+    <div class="preset-specimen" style="background:#${escapeHtml(canvasHex)};color:#${inkHex};">
+      <div class="preset-specimen-aa">Aa 가</div>
+      <div class="preset-specimen-bars">
+        <span style="background:#${escapeHtml(accentHex)}"></span>
+        <span style="background:#${escapeHtml(accent2Hex)};opacity:0.75"></span>
+      </div>
+      ${active ? `<span class="preset-active-dot" aria-label="활성 테마">✓</span>` : ""}
+    </div>
+    <div class="preset-card-foot">
+      <span class="preset-name">${escapeHtml(t.name)}</span>
+      <div class="swatch-row compact">${renderSwatches(t)}</div>
+    </div>
+  </div>`;
+}
+
+function renderExtractedCard(t, activeId) {
+  const active = t.id === activeId;
+  const hasBg = Boolean(t.sourceMeta?.coverBackgroundInfo || state.customThemesById.get(t.id)?.surfaces?.coverBackgroundImage?.dataUrl);
+  const slidesCnt = t.sourceMeta?.totalSlides ? `${t.sourceMeta.totalSlides}장` : "프로파일";
+  return `<div class="style-card${active ? " active" : ""}" data-theme-id="${escapeHtml(t.id)}">
+    <div class="section-head">
+      <span class="style-name">${escapeHtml(t.name)}</span>
+      <span class="count-chip">${escapeHtml(slidesCnt)}</span>
+    </div>
+    <div class="extracted-meta-row">
+      <div class="swatch-row compact">${renderSwatches(t)}</div>
+      ${hasBg ? `<span class="mini-tag">표지 배경 포함</span>` : ""}
+    </div>
+  </div>`;
+}
+
 export function renderDesignPanel(callbacks) {
   const activeId = state.ir?.theme ?? "copilot-luminous";
-  const builtIn = state.themes.filter((t) => !t.isCustom);
-  const custom = state.themes.filter((t) => t.isCustom);
+  const builtIn = state.themes.filter((t) => !t.extracted && !t.sourceMeta?.extracted);
+  const custom = state.themes.filter((t) => Boolean(t.extracted || t.sourceMeta?.extracted));
 
   const styleList = $("styleList");
   if (styleList) {
-    styleList.innerHTML = builtIn
-      .map(
-        (t) => `<div class="style-card ${t.id === activeId ? "active" : ""}" data-theme-id="${escapeHtml(t.id)}">
-          <div class="section-head"><span class="style-name">${escapeHtml(t.name)}</span></div>
-          <div class="swatch-row">${renderSwatches(t.palette)}</div>
-        </div>`,
-      )
-      .join("");
-    styleList.querySelectorAll(".style-card").forEach((card) => {
+    styleList.innerHTML = builtIn.map((t) => renderPresetCard(t, activeId)).join("");
+    styleList.querySelectorAll(".preset-card").forEach((card) => {
       card.addEventListener("click", () => applyThemeSelection(card.dataset.themeId, callbacks));
     });
   }
@@ -45,14 +86,7 @@ export function renderDesignPanel(callbacks) {
     cachedList.innerHTML =
       custom.length === 0
         ? `<p class="hint">저장된 추출 프로파일이 없습니다.</p>`
-        : custom
-            .map(
-              (t) => `<div class="style-card ${t.id === activeId ? "active" : ""}" data-theme-id="${escapeHtml(t.id)}">
-                <div class="section-head"><span class="style-name">${escapeHtml(t.name)}</span></div>
-                <div class="swatch-row">${renderSwatches(t.palette)}</div>
-              </div>`,
-            )
-            .join("");
+        : custom.map((t) => renderExtractedCard(t, activeId)).join("");
     cachedList.querySelectorAll(".style-card").forEach((card) => {
       card.addEventListener("click", () => applyThemeSelection(card.dataset.themeId, callbacks));
     });
@@ -65,12 +99,26 @@ export function syncDnaControls() {
   const active = getActiveThemeRecord();
   if ($("dnaThemeTitle")) $("dnaThemeTitle").textContent = active?.name ?? "활성 테마";
   if ($("dnaVersionChip")) $("dnaVersionChip").textContent = active?.profileVersion ? `v${active.profileVersion}` : "Preset";
-  if ($("dnaSwatches")) $("dnaSwatches").innerHTML = renderSwatches(active?.palette);
+  if ($("dnaSwatches")) $("dnaSwatches").innerHTML = renderSwatches(active);
+
+  const heroSpecimen = $("dnaHeroSpecimen");
+  if (heroSpecimen && active) {
+    const sw = extractSwatches(active);
+    const dark = Boolean(active.layout?.coverDark);
+    const bgHex = dark ? (sw[1] ?? "0F172A") : (sw[0] ?? "F8FAFC");
+    const fgHex = dark ? "F8FAFC" : "0F172A";
+    const accentHex = sw[2] ?? "0F62FE";
+    heroSpecimen.style.background = `#${bgHex}`;
+    heroSpecimen.style.color = `#${fgHex}`;
+    const fontLabel = active.fonts?.sansBody || "Pretendard";
+    heroSpecimen.innerHTML = `<span class="hero-aa">Aa 가</span>
+      <span class="hero-font-pill" style="background:#${escapeHtml(accentHex)};color:#ffffff;">${escapeHtml(fontLabel)}</span>`;
+  }
 
   const layout = active?.layout ?? {};
   const typo = active?.typography ?? {};
   if ($("tweakCoverDark")) $("tweakCoverDark").checked = Boolean(layout.coverDark);
-  if ($("tweakUseCoverBg")) $("tweakUseCoverBg").checked = Boolean(active?.surfaces?.coverBackgroundImage?.dataUrl);
+  if ($("tweakUseCoverBg")) $("tweakUseCoverBg").checked = Boolean(active?.surfaces?.coverBackgroundImage?.dataUrl || state.pinnedCoverBgThemeId);
   if ($("tweakContentDark")) $("tweakContentDark").checked = Boolean(layout.contentDark);
   if ($("tweakCardShadow")) $("tweakCardShadow").checked = layout.cardShadowEnabled !== false;
   if ($("tweakSerifPairing")) $("tweakSerifPairing").checked = typo.serifPairing !== false;
@@ -91,7 +139,8 @@ export function syncDnaControls() {
 }
 
 function applyThemeSelection(themeId, callbacks) {
-  if (!state.ir) return;
+  if (!state.ir || state.ir.theme === themeId) return;
+  pushUndoSnapshot();
   state.ir.theme = themeId;
   api.saveSettings({ activeThemeId: themeId });
   renderDesignPanel(callbacks);

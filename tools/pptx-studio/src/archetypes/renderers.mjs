@@ -30,6 +30,39 @@ const ARCHETYPE_MAP = {
   "icon-matrix": renderIconMatrix,
 };
 
+function applyMotionOverrideToPrimitive(prim, overrides) {
+  if (!prim || typeof prim !== "object") return prim;
+  if (overrides.disabled === true) {
+    if (prim.animate) delete prim.animate;
+  } else if (overrides.byName && prim.name && Object.prototype.hasOwnProperty.call(overrides.byName, prim.name)) {
+    const ov = overrides.byName[prim.name];
+    if (!ov || ov.preset === "none") {
+      delete prim.animate;
+    } else {
+      prim.animate = {
+        preset: ov.preset ?? prim.animate?.preset ?? "fade-glide",
+        delayMs: Math.max(0, Math.min(5000, Math.round(Number(ov.delayMs ?? prim.animate?.delayMs ?? 120)))),
+        durMs: Math.max(150, Math.min(3000, Math.round(Number(ov.durMs ?? prim.animate?.durMs ?? 450)))),
+      };
+    }
+  }
+  if (prim.kind === "group" && Array.isArray(prim.children)) {
+    for (const child of prim.children) {
+      applyMotionOverrideToPrimitive(child, overrides);
+    }
+  }
+  return prim;
+}
+
+function applySlideMotionOverrides(scene, slide) {
+  const overrides = slide?.motionOverrides;
+  if (!overrides || typeof overrides !== "object") return scene;
+  for (const prim of scene.primitives ?? []) {
+    applyMotionOverrideToPrimitive(prim, overrides);
+  }
+  return scene;
+}
+
 /**
  * Render all Slide IR entries into normalized layout scenes shared by OOXML and HTML Canvas.
  */
@@ -41,7 +74,8 @@ export function buildScenesFromIr(ir, theme) {
       throw new Error(`Unsupported slide archetype '${slide.archetype}' on slide ${idx + 1}`);
     }
     const rawScene = renderer(slide, idx, slides.length, theme);
-    return applyBlueprintToScene(rawScene, theme);
+    const blueprinted = applyBlueprintToScene(rawScene, theme);
+    return applySlideMotionOverrides(blueprinted, slide);
   });
 }
 

@@ -1,4 +1,5 @@
-/** Multi-deck CRUD and .pptx import HTTP route handlers. */
+/** Multi-deck CRUD, cover preview, and .pptx import HTTP route handlers. */
+import { compileDeckInMemory } from "../cli.mjs";
 import {
   DeckStoreError,
   createDeck,
@@ -10,9 +11,89 @@ import {
   renameDeck,
   saveDeck,
 } from "../deck-store.mjs";
-import { saveCachedProfile } from "../reference-library.mjs";
-import { listThemes } from "../themes.mjs";
+import {
+  loadCachedProfiles,
+  loadUserSettings,
+  saveCachedProfile,
+} from "../reference-library.mjs";
+import { listThemes, registerCustomTheme, resolveTheme } from "../themes.mjs";
 import { readJsonBody, readRequestBody, sendJson } from "./http-utils.mjs";
+
+const coverPreviewCache = new Map();
+const MAX_COVER_CACHE = 48;
+
+function putCoverCache(key, value) {
+  if (coverPreviewCache.size >= MAX_COVER_CACHE) {
+    const firstKey = coverPreviewCache.keys().next().value;
+    if (firstKey !== undefined) coverPreviewCache.delete(firstKey);
+  }
+  coverPreviewCache.set(key, value);
+}
+
+async function buildDeckCoverPreview(deck, samplesRoot) {
+  const slides = deck.ir?.slides ?? [];
+  if (slides.length === 0) {
+    return { html: "", slideCount: 0, themeId: deck.ir?.theme ?? "copilot-luminous" };
+  }
+  const [cachedProfiles, userSettings] = await Promise.all([loadCachedProfiles(), loadUserSettings()]);
+  for (const prof of cachedProfiles) {
+    registerCustomTheme(prof);
+  }
+  const profileById = new Map(cachedProfiles.map((p) => [p.id, p]));
+  const rawThemeId = deck.ir?.theme ?? userSettings?.activeThemeId ?? "copilot-luminous";
+  const pinnedBgId =
+    deck.settings?.pinnedCoverBgThemeId !== undefined
+      ? deck.settings.pinnedCoverBgThemeId
+      : (userSettings?.pinnedCoverBgThemeId ?? null);
+
+  let themeSpec = profileById.get(rawThemeId) ?? rawThemeId;
+  try {
+    resolveTheme(themeSpec);
+  } catch {
+    themeSpec = "copilot-luminous";
+  }
+
+  const cacheKey = `${deck.id}|${deck.updatedAt ?? ""}|${typeof themeSpec === "string" ? themeSpec : themeSpec.id}|${pinnedBgId ?? ""}`;
+  if (coverPreviewCache.has(cacheKey)) {
+    return coverPreviewCache.get(cacheKey);
+  }
+
+  const firstSlide = structuredClone(slides[0]);
+  if (pinnedBgId && firstSlide.archetype === "cover") {
+    const pinnedProf = profileById.get(pinnedBgId);
+    const bgImg = pinnedProf?.surfaces?.coverBackgroundImage;
+    if (bgImg?.dataUrl && !firstSlide.backgroundImage?.dataUrl) {
+      firstSlide.backgroundImage = {
+        dataUrl: bgImg.dataUrl,
+        ext: bgImg.ext || "jpeg",
+        coverDark: Boolean(pinnedProf?.layout?.coverDark),
+      };
+    }
+  }
+
+  const singleIr = {
+    ...deck.ir,
+    slides: [firstSlide],
+  };
+
+  const compiled = await compileDeckInMemory({
+    ir: singleIr,
+    irDir: samplesRoot,
+    factsDoc: null,
+    policyDoc: null,
+    themeOverride: themeSpec,
+    strictPolicy: false,
+    skipRasterize: true,
+  });
+
+  const payload = {
+    html: compiled.htmlContent,
+    slideCount: slides.length,
+    themeId: compiled.theme.id,
+  };
+  putCoverCache(cacheKey, payload);
+  return payload;
+}
 
 function handleDeckError(res, err) {
   if (err instanceof DeckStoreError) {
@@ -21,7 +102,7 @@ function handleDeckError(res, err) {
   return sendJson(res, 500, { ok: false, error: err.message ?? String(err) });
 }
 
-export async function handleDeckRoutes(req, res, pathname) {
+export async function handleDeckRoutes(req, res, pathname, ctx = {}) {
   if (req.method === "GET" && pathname === "/api/decks") {
     try {
       const decks = await listDecks();
@@ -68,6 +149,19 @@ export async function handleDeckRoutes(req, res, pathname) {
         importReport: result.importReport,
         themes: listThemes(),
       });
+    } catch (err) {
+      handleDeckError(res, err);
+    }
+    return true;
+  }
+
+  const coverMatch = pathname.match(/^\/api\/decks\/([^/]+)\/cover-preview$/);
+  if (req.method === "GET" && coverMatch) {
+    try {
+      const id = decodeURIComponent(coverMatch[1]);
+      const deck = await getDeck(id);
+      const preview = await buildDeckCoverPreview(deck, ctx.samplesRoot);
+      sendJson(res, 200, { ok: true, id, ...preview });
     } catch (err) {
       handleDeckError(res, err);
     }

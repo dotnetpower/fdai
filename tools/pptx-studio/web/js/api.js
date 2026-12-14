@@ -17,6 +17,8 @@ export const api = {
 
   listDecks: () => jsonRequest("/api/decks"),
 
+  getDeckCoverPreview: (id) => jsonRequest(`/api/decks/${encodeURIComponent(id)}/cover-preview`),
+
   getDeck: (id) => jsonRequest(`/api/decks/${encodeURIComponent(id)}`),
 
   createDeck: (payload) =>

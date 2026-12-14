@@ -178,7 +178,20 @@ export function inferIrField(prim) {
   return "readonly";
 }
 
-function buildMetaAttrs(prim, slideIdx, counter) {
+function normalizeAnimSpec(spec) {
+  if (!spec || spec === "none") return null;
+  if (typeof spec === "string") {
+    return { preset: spec, delayMs: 120, durMs: 450 };
+  }
+  if (spec.preset === "none") return null;
+  return {
+    preset: spec.preset ?? "fade-glide",
+    delayMs: Math.max(0, Math.round(Number(spec.delayMs ?? 120))),
+    durMs: Math.max(150, Math.round(Number(spec.durMs ?? 450))),
+  };
+}
+
+function buildMetaAttrs(prim, slideIdx, counter, effectiveAnim = null) {
   const primIdx = counter.n++;
   const primId = `s${slideIdx + 1}-p${primIdx}`;
   const irField = inferIrField(prim);
@@ -187,13 +200,20 @@ function buildMetaAttrs(prim, slideIdx, counter) {
   const y = Number(prim.y ?? 0).toFixed(2);
   const w = Number(prim.w ?? 0).toFixed(2);
   const h = Number(prim.h ?? 0).toFixed(2);
-  return `data-prim-id="${primId}" data-name="${escXml(prim.name ?? "")}" data-kind="${escXml(prim.kind ?? "")}" data-ir-field="${escXml(irField)}" data-selectable="${selectable ? "true" : "false"}" data-x="${x}" data-y="${y}" data-w="${w}" data-h="${h}"`;
+  const anim = normalizeAnimSpec(effectiveAnim);
+  const animAttrs = anim
+    ? ` data-anim-preset="${escXml(anim.preset)}" data-anim-delay="${anim.delayMs}" data-anim-dur="${anim.durMs}"`
+    : "";
+  const rawName = String(prim.name ?? "");
+  const morphAttr = rawName.startsWith("!!") ? ` data-morph-key="${escXml(rawName)}"` : "";
+  return `data-prim-id="${primId}" data-name="${escXml(rawName)}" data-kind="${escXml(prim.kind ?? "")}" data-ir-field="${escXml(irField)}" data-selectable="${selectable ? "true" : "false"}" data-x="${x}" data-y="${y}" data-w="${w}" data-h="${h}"${animAttrs}${morphAttr}`;
 }
 
-function renderPrimitiveHtml(prim, theme, mediaDataUrls, slideIdx = 0, counter = { n: 0 }) {
+function renderPrimitiveHtml(prim, theme, mediaDataUrls, slideIdx = 0, counter = { n: 0 }, parentAnim = null) {
+  const effectiveAnim = prim.animate !== undefined ? prim.animate : parentAnim;
   if (prim.kind === "group") {
     return (prim.children ?? [])
-      .map((child) => renderPrimitiveHtml(child, theme, mediaDataUrls, slideIdx, counter))
+      .map((child) => renderPrimitiveHtml(child, theme, mediaDataUrls, slideIdx, counter, effectiveAnim))
       .join("\n");
   }
 
@@ -201,7 +221,7 @@ function renderPrimitiveHtml(prim, theme, mediaDataUrls, slideIdx = 0, counter =
   const top = inToPx(prim.y);
   const width = inToPx(prim.w);
   const height = inToPx(prim.h);
-  const metaAttrs = buildMetaAttrs(prim, slideIdx, counter);
+  const metaAttrs = buildMetaAttrs(prim, slideIdx, counter, effectiveAnim);
 
   if (prim.kind === "shape") {
     const bg = cssBackground(prim.fill);
@@ -233,6 +253,66 @@ function renderPrimitiveHtml(prim, theme, mediaDataUrls, slideIdx = 0, counter =
 }
 
 /**
+ * Collect per-slide PPTX transition & entrance animation summary matching compiled OOXML timingXml.
+ */
+export function collectSceneMotionSummary(scenes = []) {
+  return scenes.map((scene, idx) => {
+    const transType = typeof scene.transition === "string" ? scene.transition : (scene.transition?.type ?? "fade");
+    const transSpeed = typeof scene.transition === "object" ? (scene.transition?.speed ?? "med") : "med";
+    const items = [];
+    const seenGroups = new Set();
+    const counter = { n: 0 };
+
+    const walk = (prim, parentAnim = null) => {
+      const effectiveAnim = prim.animate !== undefined ? prim.animate : parentAnim;
+      if (prim.kind === "group") {
+        const groupAnim = normalizeAnimSpec(prim.animate);
+        const startIdx = counter.n;
+        for (const child of prim.children ?? []) {
+          walk(child, effectiveAnim);
+        }
+        if (groupAnim && prim.name && !seenGroups.has(prim.name)) {
+          seenGroups.add(prim.name);
+          items.push({
+            primId: `s${idx + 1}-p${startIdx}`,
+            name: prim.name,
+            kind: "group",
+            preset: groupAnim.preset,
+            delayMs: groupAnim.delayMs,
+            durMs: groupAnim.durMs,
+          });
+        }
+        return;
+      }
+      const primId = `s${idx + 1}-p${counter.n++}`;
+      const ownAnim = normalizeAnimSpec(prim.animate);
+      if (ownAnim) {
+        items.push({
+          primId,
+          name: prim.name || prim.kind || primId,
+          kind: prim.kind || "shape",
+          preset: ownAnim.preset,
+          delayMs: ownAnim.delayMs,
+          durMs: ownAnim.durMs,
+        });
+      }
+    };
+
+    for (const p of scene.primitives ?? []) {
+      walk(p, null);
+    }
+
+    items.sort((a, b) => a.delayMs - b.delayMs);
+    return {
+      slideIndex: idx,
+      transition: transType,
+      speed: transSpeed,
+      items,
+    };
+  });
+}
+
+/**
  * Render all scenes into a standalone interactive 16:9 HTML Canvas preview document.
  */
 export function renderHtmlPreview({ meta, theme, scenes, mediaRegistry }) {
@@ -248,10 +328,11 @@ export function renderHtmlPreview({ meta, theme, scenes, mediaRegistry }) {
       const bg = cssBackground(scene.background, mediaDataUrls);
       const counter = { n: 0 };
       const body = (scene.primitives ?? [])
-        .map((p) => renderPrimitiveHtml(p, theme, mediaDataUrls, idx, counter))
+        .map((p) => renderPrimitiveHtml(p, theme, mediaDataUrls, idx, counter, null))
         .join("\n");
       const transLabel = typeof scene.transition === "string" ? scene.transition : (scene.transition?.type ?? "fade");
-      return `<section class="ps-slide-card" data-slide="${idx + 1}" data-id="${escXml(scene.id)}" data-transition="${escXml(transLabel)}">
+      const transSpeed = typeof scene.transition === "object" ? (scene.transition?.speed ?? "med") : "med";
+      return `<section class="ps-slide-card" data-slide="${idx + 1}" data-id="${escXml(scene.id)}" data-transition="${escXml(transLabel)}" data-transition-speed="${escXml(transSpeed)}">
         <div class="ps-slide" style="background:${bg};">
           ${body}
         </div>

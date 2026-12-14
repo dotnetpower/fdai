@@ -812,6 +812,34 @@ print("MORPH_OK")
 `;
     const out = execFileSync("python3", ["-c", verifyPy, outPptx], { encoding: "utf8" });
     assert.ok(out.includes("MORPH_OK"));
+
+    // Verify slide.motionOverrides (disabled & zoom-in override) maintains OOXML + HTML parity
+    const overrideIr = structuredClone(morphIr);
+    overrideIr.slides[0].motionOverrides = { disabled: true };
+    overrideIr.slides[1].motionOverrides = {
+      byName: {
+        "Bento Headline": { preset: "zoom-in", delayMs: 200, durMs: 380 },
+      },
+    };
+    const overrideCompiled = await compileDeckInMemory({
+      ir: overrideIr,
+      skipRasterize: false,
+      strictPolicy: false,
+    });
+    const outOverridePptx = join(workDir, "motion-override.pptx");
+    await writeFile(outOverridePptx, overrideCompiled.buffer);
+    const verifyOverridePy = `
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    s1 = z.read("ppt/slides/slide1.xml").decode("utf-8")
+    s2 = z.read("ppt/slides/slide2.xml").decode("utf-8")
+    assert "<p:timing>" not in s1, "Slide 1 motionOverrides.disabled should omit OOXML timing"
+    assert "<p:animScale>" in s2, "Slide 2 zoom-in override should emit OOXML animScale"
+print("MOTION_OVERRIDE_OK")
+`;
+    const overrideOut = execFileSync("python3", ["-c", verifyOverridePy, outOverridePptx], { encoding: "utf8" });
+    assert.ok(overrideOut.includes("MOTION_OVERRIDE_OK"));
+    assert.ok(overrideCompiled.htmlContent.includes('data-anim-preset="zoom-in"'));
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }

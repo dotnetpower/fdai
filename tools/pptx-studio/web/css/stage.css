@@ -134,21 +134,35 @@
   background: #ffffff;
 }
 
-/* Scoped styles for mounted .ps-slide */
+/* Scoped styles for mounted .ps-slide across Stage, Slideshow, Grid, Left Nav, and Home Deck Cards */
 .ps-slide-host .ps-slide,
 .slideshow-stage .ps-slide,
-.grid-card-stage .ps-slide {
+.grid-card-stage .ps-slide,
+.ps-thumb-stage .ps-slide {
   position: relative;
   width: 1536px;
   height: 864px;
   overflow: hidden;
+  transform-origin: top left;
 }
 
 .ps-slide-host .ps-el,
 .slideshow-stage .ps-el,
-.grid-card-stage .ps-el {
+.grid-card-stage .ps-el,
+.ps-thumb-stage .ps-el {
   position: absolute;
   box-sizing: border-box;
+}
+
+.ps-thumb-stage {
+  position: relative;
+  overflow: hidden;
+}
+
+.ps-thumb-stage .ps-slide,
+.ps-thumb-stage .ps-el {
+  pointer-events: none;
+  user-select: none;
 }
 
 .ps-slide-host .ps-el[data-selectable="true"] {

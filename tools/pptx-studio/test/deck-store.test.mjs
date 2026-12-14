@@ -154,6 +154,19 @@ test("HTTP /api/decks CRUD routes and canvas-renderer selection metadata + font 
       assert.equal(patchRes.status, 200);
       assert.equal((await patchRes.json()).deck.ir.meta.title, "API Deck Renamed");
 
+      const coverRes = await fetch(`${base}/api/decks/${deck.id}/cover-preview`);
+      assert.equal(coverRes.status, 200);
+      const coverJson = await coverRes.json();
+      assert.equal(coverJson.ok, true);
+      assert.equal(coverJson.slideCount, 2);
+      assert.ok(coverJson.html.includes('data-slide="1"'));
+      assert.equal(coverJson.html.includes('data-slide="2"'), false);
+
+      const sampleCoverRes = await fetch(`${base}/api/decks/${SAMPLE_DECK_ID}/cover-preview`);
+      assert.equal(sampleCoverRes.status, 200);
+      const sampleCoverJson = await sampleCoverRes.json();
+      assert.ok(sampleCoverJson.html.includes("FDAI"));
+
       // Static modular assets served cleanly & path traversal blocked
       const cssRes = await fetch(`${base}/css/stage.css`);
       assert.equal(cssRes.status, 200);
@@ -189,7 +202,29 @@ test("HTTP /api/decks CRUD routes and canvas-renderer selection metadata + font 
           archetype: "cover",
           background: "FFFFFF",
           primitives: [
-            { kind: "text", name: "Cover Headline", x: 1, y: 1, w: 8, h: 1.5, text: "Hello", fontRole: "display" },
+            {
+              kind: "text",
+              name: "Cover Headline",
+              x: 1,
+              y: 1,
+              w: 8,
+              h: 1.5,
+              text: "Hello",
+              fontRole: "display",
+              animate: { preset: "fade-glide", delayMs: 80, durMs: 420 },
+            },
+            {
+              kind: "group",
+              name: "Animated Group",
+              x: 1,
+              y: 3,
+              w: 4,
+              h: 2,
+              animate: { preset: "zoom-in", delayMs: 240, durMs: 360 },
+              children: [
+                { kind: "text", name: "!!morph-pill", x: 1, y: 3, w: 3, h: 0.6, text: "Grouped" },
+              ],
+            },
             { kind: "shape", name: "Cover Glow Primary", x: 0, y: 0, w: 4, h: 4, fill: "0F62FE" },
           ],
         },
@@ -198,6 +233,9 @@ test("HTTP /api/decks CRUD routes and canvas-renderer selection metadata + font 
     });
     assert.ok(html.includes('data-prim-id="s1-p0"'));
     assert.ok(html.includes('data-ir-field="title"'));
+    assert.ok(html.includes('data-anim-preset="fade-glide"'));
+    assert.ok(html.includes('data-anim-preset="zoom-in"'));
+    assert.ok(html.includes('data-morph-key="!!morph-pill"'));
     assert.ok(html.includes('data-selectable="true"'));
     assert.ok(html.includes('data-selectable="false"'));
     assert.ok(!html.includes("onclick="), "Font attribute injection must be sanitized");

@@ -1,9 +1,34 @@
-/** Left Panel: Slide Navigation (thumbnails, reorder, add, duplicate, delete). */
+/** Left Panel: Slide Navigation with live scaled 16:9 slide previews, reorder, add, duplicate, delete. */
+import { getArchetypeInfo } from "./archetype-meta.js";
 import { $, createBlankSlide, escapeHtml, plainTitle, showToast, state } from "./state.js";
 import { pushUndoSnapshot } from "./undo.js";
 
+const SLIDE_W = 1536;
+let navResizeObserver = null;
+
 function isDarkArchetype(arch) {
   return arch === "cover" || arch === "dark-statement" || arch === "dark-paradigm-shift" || arch === "closing";
+}
+
+function scaleSlideNavThumbs() {
+  const list = $("slideList");
+  if (!list) return;
+  list.querySelectorAll(".slide-nav-thumb").forEach((thumb) => {
+    const slide = thumb.querySelector(".ps-slide");
+    if (!slide) return;
+    const w = thumb.clientWidth;
+    if (w > 10) {
+      slide.style.transform = `scale(${w / SLIDE_W})`;
+    }
+  });
+}
+
+function ensureNavObserver() {
+  if (navResizeObserver || typeof ResizeObserver !== "function") return;
+  const list = $("slideList");
+  if (!list) return;
+  navResizeObserver = new ResizeObserver(() => scaleSlideNavThumbs());
+  navResizeObserver.observe(list);
 }
 
 export function renderSlideList(callbacks) {
@@ -15,44 +40,73 @@ export function renderSlideList(callbacks) {
   }
   if (!list) return;
 
-  list.innerHTML = slides
-    .map((s, idx) => {
-      const active = idx === state.activeSlideIndex ? "active" : "";
-      const dark = isDarkArchetype(s.archetype);
-      const bg = dark ? "#0f172a" : "#ffffff";
-      const fg = dark ? "#f8fafc" : "#0f172a";
-      const title = plainTitle(s.title) || s.id || `Slide ${idx + 1}`;
-      return `<div class="slide-nav-item ${active}" data-idx="${idx}">
-        <div class="slide-nav-thumb" style="background:${bg};color:${fg};">
-          <div style="font-size:9px;opacity:0.7;">${escapeHtml(s.archetype)}</div>
-          <div class="slide-nav-thumb-title">${escapeHtml(title)}</div>
-        </div>
-        <div class="slide-nav-controls">
-          <span class="slide-nav-meta">#${idx + 1} · ${escapeHtml(s.transition ?? "fade")}</span>
-          <div class="slide-nav-actions">
-            <button class="mini-icon-btn" data-slide-act="up" data-idx="${idx}" type="button" title="위로 이동" ${idx === 0 ? "disabled" : ""}>↑</button>
-            <button class="mini-icon-btn" data-slide-act="down" data-idx="${idx}" type="button" title="아래로 이동" ${idx === slides.length - 1 ? "disabled" : ""}>↓</button>
-            <button class="mini-icon-btn" data-slide-act="dup" data-idx="${idx}" type="button" title="복제">⧉</button>
-            <button class="mini-icon-btn" data-slide-act="del" data-idx="${idx}" type="button" title="삭제" ${slides.length <= 1 ? "disabled" : ""}>✕</button>
-          </div>
-        </div>
-      </div>`;
-    })
-    .join("");
+  list.innerHTML = "";
+  const frag = document.createDocumentFragment();
 
-  list.querySelectorAll(".slide-nav-item").forEach((item) => {
+  slides.forEach((s, idx) => {
+    const active = idx === state.activeSlideIndex;
+    const dark = isDarkArchetype(s.archetype);
+    const bg = dark ? "#0f172a" : "#ffffff";
+    const fg = dark ? "#f8fafc" : "#0f172a";
+    const title = plainTitle(s.title) || s.id || `Slide ${idx + 1}`;
+    const archInfo = getArchetypeInfo(s.archetype);
+    const transType = typeof s.transition === "string" ? s.transition : (s.transition?.type ?? "fade");
+    const motionCount = state.lastMotionSummary?.[idx]?.items?.length ?? 0;
+
+    const item = document.createElement("div");
+    item.className = `slide-nav-item${active ? " active" : ""}`;
+    item.dataset.idx = String(idx);
+
+    const thumb = document.createElement("div");
+    thumb.className = "slide-nav-thumb ps-thumb-stage";
+    const liveNode = state.parsedSlideElements[idx];
+    if (liveNode) {
+      thumb.appendChild(liveNode.cloneNode(true));
+    } else {
+      thumb.classList.add("is-fallback");
+      thumb.style.background = bg;
+      thumb.style.color = fg;
+      thumb.innerHTML = `<div class="slide-nav-fallback-arch">${escapeHtml(archInfo.label)}</div>
+        <div class="slide-nav-thumb-title">${escapeHtml(title)}</div>`;
+    }
+
+    const numBadge = document.createElement("span");
+    numBadge.className = "slide-nav-num";
+    numBadge.textContent = String(idx + 1).padStart(2, "0");
+    thumb.appendChild(numBadge);
+
+    const controls = document.createElement("div");
+    controls.className = "slide-nav-controls";
+    controls.innerHTML = `<span class="slide-nav-meta" title="${escapeHtml(archInfo.label)} · ${escapeHtml(transType)}">
+        <span class="slide-nav-arch-name">${escapeHtml(archInfo.label)}</span>
+        ${motionCount > 0 ? `<span class="slide-nav-motion-dot" title="PPTX 모션 ${motionCount}개">✦${motionCount}</span>` : ""}
+      </span>
+      <div class="slide-nav-actions">
+        <button class="mini-icon-btn" data-slide-act="up" data-idx="${idx}" type="button" title="위로 이동" ${idx === 0 ? "disabled" : ""}>↑</button>
+        <button class="mini-icon-btn" data-slide-act="down" data-idx="${idx}" type="button" title="아래로 이동" ${idx === slides.length - 1 ? "disabled" : ""}>↓</button>
+        <button class="mini-icon-btn" data-slide-act="dup" data-idx="${idx}" type="button" title="복제">⧉</button>
+        <button class="mini-icon-btn" data-slide-act="del" data-idx="${idx}" type="button" title="삭제" ${slides.length <= 1 ? "disabled" : ""}>✕</button>
+      </div>`;
+
+    item.appendChild(thumb);
+    item.appendChild(controls);
+
     item.addEventListener("click", (e) => {
       const actBtn = e.target.closest("button[data-slide-act]");
-      const idx = Number(item.dataset.idx);
       if (!actBtn) {
         callbacks.onSelectSlide(idx);
         return;
       }
       e.stopPropagation();
-      const act = actBtn.dataset.slideAct;
-      handleSlideAction(act, idx, callbacks);
+      handleSlideAction(actBtn.dataset.slideAct, idx, callbacks);
     });
+
+    frag.appendChild(item);
   });
+
+  list.appendChild(frag);
+  ensureNavObserver();
+  requestAnimationFrame(() => scaleSlideNavThumbs());
 }
 
 function handleSlideAction(act, idx, callbacks) {

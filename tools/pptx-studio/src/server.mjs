@@ -18,7 +18,7 @@ export function createStudioServer() {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       const pathname = url.pathname;
 
-      if (await handleDeckRoutes(req, res, pathname)) return;
+      if (await handleDeckRoutes(req, res, pathname, ctx)) return;
       if (await handleCompileRoutes(req, res, pathname, ctx)) return;
       if (await handleStyleRoutes(req, res, pathname, ctx)) return;
 
