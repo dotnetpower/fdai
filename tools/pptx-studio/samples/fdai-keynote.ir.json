@@ -9,14 +9,6 @@
   "assets": [
     {
       "kind": "svg",
-      "svgKey": "diagram-control-loop-svg",
-      "pngKey": "diagram-control-loop-png",
-      "path": "./diagrams/control-loop.svg",
-      "rasterWidthPx": 1180,
-      "rasterHeightPx": 350
-    },
-    {
-      "kind": "svg",
       "svgKey": "viz-alphago-svg",
       "pngKey": "viz-alphago-png",
       "path": "./diagrams/alphago-specialized.svg",
@@ -388,35 +380,72 @@
       "speakerNotes": "여섯 번째 화면은 AI 운영 어시스턴트 전체화면입니다. 좌측 대화 이력에서 이전 점검 내역을 다시 열 수 있고, 중앙에서는 자연어 질문에 대해 실제 운영 데이터와 온톨로지를 바탕으로 답변합니다. 특히 단순 텍스트 답변에 그치지 않고 참고 출처와 원본 보기 링크, 데이터 지연 안내, 검증 단계와 실행 기록을 함께 보여주며, 우측 패널에서 현재 조회 권한 경계와 관련 화면 바로 이동을 제공합니다."
     },
     {
-      "id": "control-loop-arch",
-      "archetype": "architecture-svg",
+      "id": "poc-roadmap",
+      "archetype": "roadmap-lanes",
       "transition": "fade",
-      "eyebrow": "03 CLOSED-LOOP CONTROL",
+      "eyebrow": "03 POC ROADMAP · SAFE ADOPTION",
       "title": [
-        { "text": "API 성공이 아닌 " },
-        { "text": "독립 효과 검증", "accent": true },
-        { "text": "으로 닫히는 제어 루프" }
+        { "text": "실제 운영 데이터로 검증하고, " },
+        { "text": "합의된 기준으로 확대", "accent": true },
+        { "text": "하는 FDAI PoC" }
       ],
-      "diagramSvgKey": "diagram-control-loop-svg",
-      "diagramPngKey": "diagram-control-loop-png",
-      "diagramAlt": "FDAI Four-Stage Closed Control Loop Vector Diagram",
-      "strips": [
+      "subtitle": "운영 변경 없는 읽기 전용(Shadow) 검증으로 시작해, 효과가 확인된 시나리오부터 단계적으로 전환합니다.",
+      "lanes": [
         {
-          "title": "01. Correlation != Causation",
-          "detail": "토폴로지와 시간 경계 텔레메트리를 결합하되 상관관계를 인과로 단정하지 않습니다."
+          "step": "STEP 01",
+          "stage": "착수 · 합의",
+          "title": "시나리오 · 기준 선정",
+          "detail": "반복 운영 이슈 3건을 PoC 시나리오로 선정하고, 조사 시간 단축 목표와 단계 전환 기준·기존 런북 준비 상태를 합의"
         },
         {
-          "title": "02. Observation-First Promotion",
-          "detail": "모든 신규 역량은 관찰 모드에서 시작해 검증된 기준을 통과할 때만 단계 승격됩니다."
+          "step": "STEP 02",
+          "stage": "구축 · 연계",
+          "caption": "3대 핵심 기반",
+          "cards": [
+            {
+              "badge": "1",
+              "title": "고객 구독 내 전용 배포",
+              "detail": "Container Apps(PoC)·AKS(확장), PostgreSQL, Event Hubs, Azure OpenAI, Private Endpoint 구성"
+            },
+            {
+              "badge": "2",
+              "title": "기존 운영 도구 연계",
+              "detail": "Azure Monitor·Log Analytics·Resource Graph 수집, 기존 AIOps·ITSM과 역할 분리"
+            },
+            {
+              "badge": "3",
+              "title": "승인 · 안전 체계",
+              "detail": "시나리오별 실행 모드(조회→승인→자율), ITSM 변경 연동, 롤백·감사·긴급 중단"
+            }
+          ]
         },
         {
-          "title": "03. Effect-Verified Closure",
-          "detail": "브로커 접수나 HTTP 성공 응답이 아닌 독립 검증 지표로 실제 복구를 확정합니다."
+          "step": "STEP 03",
+          "stage": "실데이터 검증",
+          "highlight": true,
+          "title": "운영 변경 없는 효과 측정",
+          "detail": "과거 장애 재현과 실시간 알림 읽기 전용(Shadow) 병행으로 판단 정확도와 조사 시간 단축 효과를 안전하게 검증"
+        },
+        {
+          "step": "STEP 04",
+          "stage": "전환 · 확대",
+          "highlight": true,
+          "title": "기준 기반 확대 판정",
+          "detail": "검증 결과와 합의 기준으로 시나리오별 대응 모드 전환을 결정하고 본사업 확대 로드맵을 수립"
         }
       ],
-      "factRefs": ["safety-safeguards"],
-      "footer": "FDAI Control Loop | Lossless Vector SVG Architecture",
-      "speakerNotes": "이 다이어그램은 어떤 해상도로 확대해도 깨지지 않는 네이티브 SVG 벡터로 삽입되어 있습니다. FDAI 제어 루프는 네 단계로 닫힙니다. 1단계에서는 텔레메트리와 리소스 토폴로지를 온톨로지에 연결하고 데이터 최신성을 검사합니다. 2단계 트러스트 라우터는 규칙 평가, 정책 검증, 온톨로지 기반 제한 추론 순으로 판단을 라우팅합니다. 3단계에서는 드라이런, 영향 범위 제한, 검증된 롤백 등 7개 실행 안전장치와 담당자 승인을 확인합니다. 마지막 4단계에서는 실행 직후 API 응답만 믿지 않고 독립된 지표로 실제 운영 효과가 달성되었는지 검증합니다."
+      "callouts": [
+        {
+          "label": "ZERO IMPACT",
+          "value": "검증 단계는 운영 변경 없는 읽기 전용(Shadow)으로 진행"
+        },
+        {
+          "label": "CSA 자문",
+          "value": "Microsoft Korea CSA가 착수부터 확대까지 전 단계 밀착 지원"
+        }
+      ],
+      "footer": "FDAI PoC Adoption Roadmap | Safe Shadow-First Delivery",
+      "speakerNotes": "실제 고객 환경에 FDAI를 도입할 때는 리스크 없이 4단계 PoC 여정으로 진행합니다. 1단계에서는 현업에서 가장 자주 발생하는 반복 운영 이슈 3건과 조사 시간 단축 목표, 다음 단계 전환 기준을 합의합니다. 2단계에서는 고객 Azure 구독 내부에 전용 환경을 배포하고 기존 Monitor, Log Analytics, Resource Graph 및 ITSM과 역할을 분리해 연계하며, 조회·승인·자율 모드와 롤백·긴급 중단 같은 안전 체계를 구성합니다. 3단계에서는 운영 환경을 전혀 변경하지 않는 읽기 전용(Shadow) 병행과 과거 장애 재현을 통해 실제 판단 품질과 시간 단축 효과를 객관적으로 측정합니다. 마지막 4단계에서 합의된 기준을 통과한 시나리오부터 단계적 전환을 결정하고 확대 로드맵을 수립하며, 전 과정은 Microsoft Korea CSA가 밀착 자문합니다."
     },
     {
       "id": "azure-ecosystem",

@@ -83,7 +83,7 @@ test("compiles Keynote OOXML .pptx with valid ZIP, XML, Morph, SVG blip, groups,
 
     assert.equal(res.stats.slides, 11);
     assert.ok(res.stats.totalGroups >= 17, `expected grouped cards/tiles, got ${res.stats.totalGroups}`);
-    assert.ok(res.stats.totalSvgs >= 15, `expected vector svgBlips, got ${res.stats.totalSvgs}`);
+    assert.ok(res.stats.totalSvgs >= 14, `expected vector svgBlips, got ${res.stats.totalSvgs}`);
     assert.ok(res.stats.animatedSlides >= 10);
 
     // Independent Python zipfile + ElementTree OOXML verification (validates CRC, XML well-formedness, and rels)
@@ -135,7 +135,13 @@ with zipfile.ZipFile(path) as z:
     s9 = z.read("ppt/slides/slide9.xml").decode("utf-8")
     assert "AI 운영 어시스턴트" in s9, "Slide 9 missing fullscreen AI assistant headline"
     s10 = z.read("ppt/slides/slide10.xml").decode("utf-8")
-    assert "asvg:svgBlip" in s10, "Slide 10 missing lossless SVG vector blip"
+    assert "합의된 기준으로 확대" in s10, "Slide 10 missing PoC roadmap headline"
+    assert "실데이터 검증" in s10 and "전환 · 확대" in s10, "Slide 10 missing highlighted PoC phases"
+    assert "고객 구독 내 전용 배포" in s10 and "기존 운영 도구 연계" in s10 and "승인 · 안전 체계" in s10, "Slide 10 missing 3 build pillar cards"
+    assert "ZERO IMPACT" in s10 and "CSA 자문" in s10, "Slide 10 missing bottom executive callouts"
+    assert 'typeface="Georgia"' not in s10, "Slide 10 title should not mix serif Georgia font"
+    s11 = z.read("ppt/slides/slide11.xml").decode("utf-8")
+    assert "asvg:svgBlip" in s11, "Slide 11 missing lossless Azure SVG vector blips"
     for i in range(1, 12):
         np = f"ppt/notesSlides/notesSlide{i}.xml"
         assert np in names, f"Missing speaker notes on slide {i}"

@@ -43,6 +43,18 @@ function collectSlideTexts(slide) {
     push(tile.name);
     push(tile.role);
   }
+  for (const lane of slide.lanes ?? []) {
+    push(lane.step);
+    push(lane.stage);
+    push(lane.caption);
+    push(lane.title);
+    push(lane.detail);
+    for (const card of lane.cards ?? []) {
+      push(card.badge);
+      push(card.title);
+      push(card.detail);
+    }
+  }
   return chunks.join(" ");
 }
 

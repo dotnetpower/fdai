@@ -4,6 +4,7 @@ import {
   renderDarkParadigmShift,
   renderDarkStatement,
   renderDualVisualShowcase,
+  renderRoadmapLanes,
   renderVisualStorySplit,
 } from "./editorial-variants.mjs";
 
@@ -1308,6 +1309,7 @@ const ARCHETYPE_MAP = {
   "dual-visual-showcase": (slide, idx, total, theme) => renderDualVisualShowcase(slide, idx, total, theme, EDITORIAL_HELPERS),
   "dark-paradigm-shift": (slide, idx, total, theme) => renderDarkParadigmShift(slide, idx, total, theme, EDITORIAL_HELPERS),
   "visual-story-split": (slide, idx, total, theme) => renderVisualStorySplit(slide, idx, total, theme, EDITORIAL_HELPERS),
+  "roadmap-lanes": (slide, idx, total, theme) => renderRoadmapLanes(slide, idx, total, theme, EDITORIAL_HELPERS),
   "chapter-morph": renderChapterMorph,
   "bento-kpi": renderBentoKpi,
   "ui-showcase": renderUiShowcase,
