@@ -87,47 +87,71 @@ function makeFooter(slideNumber, totalSlides, footerText, dark, theme) {
 }
 
 function renderCover(slide, idx, total, theme) {
+  const dark = theme.layout?.coverDark ?? true;
+  const orb1 = theme.surfaces.orbPrimary ?? theme.palette.accent2;
+  const orb2 = theme.surfaces.orbSecondary ?? theme.palette.accent3;
+  const fadeHex = dark
+    ? (theme.surfaces.darkCanvas?.stops?.[0]?.hex ?? "071124")
+    : (theme.surfaces.chapterLightCanvas?.stops?.[0]?.hex ?? "FFFFFF");
+  const accentColor = dark ? theme.text.onDarkAccent : theme.text.onLightAccent;
+  const primaryColor = dark ? theme.text.onDarkPrimary : theme.text.onLightPrimary;
+  const secondaryColor = dark ? theme.text.onDarkSecondary : theme.text.onLightSecondary;
+  const mutedColor = dark ? theme.text.onDarkMuted : theme.text.onLightMuted;
+
   const prims = [
-    // Atmospheric radial glow orbs (top-right emerald, bottom-left cyan)
+    // Atmospheric radial glow orbs tuned for light editorial or dark keynote canvas
     {
       kind: "shape",
-      name: "Cover Glow Emerald",
+      name: "Cover Glow Primary",
       geom: "ellipse",
-      x: 8.4,
-      y: -1.6,
-      w: 6.4,
-      h: 6.4,
+      x: 7.9,
+      y: -1.8,
+      w: 6.8,
+      h: 6.8,
       fill: {
         type: "radial",
-        stops: [
-          { pos: 0, hex: theme.palette.accent2, alpha: 0.28 },
-          { pos: 42, hex: theme.palette.accent1, alpha: 0.1 },
-          { pos: 72, hex: "071124", alpha: 0.0 },
-          { pos: 100, hex: "071124", alpha: 0.0 },
-        ],
+        stops: dark
+          ? [
+              { pos: 0, hex: orb1, alpha: 0.28 },
+              { pos: 42, hex: orb2, alpha: 0.1 },
+              { pos: 72, hex: fadeHex, alpha: 0.0 },
+              { pos: 100, hex: fadeHex, alpha: 0.0 },
+            ]
+          : [
+              { pos: 0, hex: orb1, alpha: 0.65 },
+              { pos: 45, hex: orb2, alpha: 0.28 },
+              { pos: 74, hex: fadeHex, alpha: 0.0 },
+              { pos: 100, hex: fadeHex, alpha: 0.0 },
+            ],
       },
       border: "none",
     },
     {
       kind: "shape",
-      name: "Cover Glow Cyan",
+      name: "Cover Glow Secondary",
       geom: "ellipse",
-      x: -1.5,
-      y: 4.3,
-      w: 5.8,
-      h: 5.2,
+      x: -1.6,
+      y: 4.1,
+      w: 6.2,
+      h: 5.4,
       fill: {
         type: "radial",
-        stops: [
-          { pos: 0, hex: theme.palette.accent3, alpha: 0.2 },
-          { pos: 44, hex: theme.palette.accent4, alpha: 0.06 },
-          { pos: 72, hex: "071124", alpha: 0.0 },
-          { pos: 100, hex: "071124", alpha: 0.0 },
-        ],
+        stops: dark
+          ? [
+              { pos: 0, hex: orb2, alpha: 0.2 },
+              { pos: 44, hex: theme.palette.accent4, alpha: 0.06 },
+              { pos: 72, hex: fadeHex, alpha: 0.0 },
+              { pos: 100, hex: fadeHex, alpha: 0.0 },
+            ]
+          : [
+              { pos: 0, hex: theme.surfaces.orbTertiary ?? orb2, alpha: 0.55 },
+              { pos: 46, hex: orb2, alpha: 0.2 },
+              { pos: 74, hex: fadeHex, alpha: 0.0 },
+              { pos: 100, hex: fadeHex, alpha: 0.0 },
+            ],
       },
       border: "none",
     },
-    // Subtle decorative horizon glass card on the right
     {
       kind: "shape",
       name: "Cover Accent Line",
@@ -141,7 +165,7 @@ function renderCover(slide, idx, total, theme) {
         type: "linear",
         angle: 0,
         stops: [
-          { pos: 0, hex: theme.palette.accent2 },
+          { pos: 0, hex: theme.palette.accent1 },
           { pos: 100, hex: theme.palette.accent3 },
         ],
       },
@@ -155,7 +179,7 @@ function renderCover(slide, idx, total, theme) {
       3.15,
       0.38,
       slide.eyebrow ?? "EXECUTIVE KEYNOTE",
-      true,
+      dark,
       theme,
       { preset: "fade-glide", delayMs: 60, durMs: 400 },
     ),
@@ -166,12 +190,12 @@ function renderCover(slide, idx, total, theme) {
       y: 2.3,
       w: 11.4,
       h: 2.35,
-      runs: normalizeRuns(slide.title, theme.text.onDarkAccent),
+      runs: normalizeRuns(slide.title, accentColor),
       fontRole: "display",
       sizePt: 46,
       bold: true,
-      color: theme.text.onDarkPrimary,
-      lineHeight: 1.04,
+      color: primaryColor,
+      lineHeight: 1.06,
       valign: "top",
       animate: { preset: "fade-glide", delayMs: 140, durMs: 500 },
     },
@@ -182,11 +206,11 @@ function renderCover(slide, idx, total, theme) {
       y: 4.82,
       w: 8.8,
       h: 1.1,
-      runs: normalizeRuns(slide.subtitle, theme.text.onDarkAccent, false),
+      runs: normalizeRuns(slide.subtitle, accentColor, false),
       fontRole: "body",
       sizePt: 17,
-      color: theme.text.onDarkSecondary,
-      lineHeight: 1.38,
+      color: secondaryColor,
+      lineHeight: 1.42,
       valign: "top",
       animate: { preset: "fade-glide", delayMs: 260, durMs: 480 },
     },
@@ -195,27 +219,30 @@ function renderCover(slide, idx, total, theme) {
   // Bottom metadata chips
   const chips = slide.chips ?? [];
   chips.forEach((chip, i) => {
-    const cx = 0.85 + i * 2.55;
+    const cx = 0.85 + i * 2.6;
     prims.push({
       kind: "shape",
       name: `Cover Chip ${i + 1}`,
       geom: "roundRect",
       cornerRadius: 16000,
       x: cx,
-      y: 6.12,
-      w: 2.35,
-      h: 0.56,
-      fill: { hex: "FFFFFF", alpha: 0.06 },
-      border: { hex: "94A3B8", alpha: 0.24, widthPt: 0.8 },
+      y: 6.1,
+      w: 2.4,
+      h: 0.58,
+      fill: dark ? { hex: "FFFFFF", alpha: 0.06 } : theme.surfaces.lightCard,
+      border: dark
+        ? { hex: "94A3B8", alpha: 0.24, widthPt: 0.7 }
+        : { ...theme.surfaces.lightCardBorder, widthPt: 0.65 },
+      shadow: dark ? undefined : theme.shadows.cardLight,
       animate: { preset: "fade-glide", delayMs: 360 + i * 90, durMs: 420 },
       text: {
         paragraphs: [
           {
-            runs: [{ text: chip.label, sizePt: 9, bold: true, color: theme.text.onDarkMuted }],
+            runs: [{ text: chip.label, sizePt: 9, bold: true, color: mutedColor }],
             lineHeight: 1.0,
           },
           {
-            runs: [{ text: chip.value, sizePt: 11.5, bold: true, color: theme.text.onDarkPrimary }],
+            runs: [{ text: chip.value, sizePt: 11.5, bold: true, color: primaryColor }],
             lineHeight: 1.15,
           },
         ],
@@ -226,12 +253,12 @@ function renderCover(slide, idx, total, theme) {
     });
   });
 
-  prims.push(...makeFooter(idx + 1, total, slide.footer, true, theme));
+  prims.push(...makeFooter(idx + 1, total, slide.footer, dark, theme));
   return {
     id: slide.id,
     archetype: slide.archetype,
-    dark: true,
-    background: theme.surfaces.darkCanvas,
+    dark,
+    background: dark ? theme.surfaces.darkCanvas : (theme.surfaces.chapterLightCanvas ?? theme.surfaces.lightCanvas),
     transition: slide.transition ?? "fade",
     speakerNotes: slide.speakerNotes ?? "",
     primitives: prims,
@@ -239,24 +266,41 @@ function renderCover(slide, idx, total, theme) {
 }
 
 function renderChapterMorph(slide, idx, total, theme) {
+  const dark = theme.layout?.chapterDark ?? true;
+  const orb1 = theme.surfaces.orbPrimary ?? theme.palette.accent2;
+  const orb2 = theme.surfaces.orbSecondary ?? theme.palette.accent3;
+  const fadeHex = dark
+    ? (theme.surfaces.darkCanvas?.stops?.[0]?.hex ?? "071124")
+    : (theme.surfaces.chapterLightCanvas?.stops?.[0]?.hex ?? "FFFFFF");
+  const accentColor = dark ? theme.text.onDarkAccent : theme.text.onLightAccent;
+  const primaryColor = dark ? theme.text.onDarkPrimary : theme.text.onLightPrimary;
+  const secondaryColor = dark ? theme.text.onDarkSecondary : theme.text.onLightSecondary;
+
   const prims = [
     // Named with "!!" so PowerPoint Morph smoothly tracks and transforms them onto Slide 3
     {
       kind: "shape",
       name: "!!morph-orb",
       geom: "ellipse",
-      x: 7.9,
-      y: 0.7,
-      w: 5.8,
-      h: 5.8,
+      x: 7.8,
+      y: 0.65,
+      w: 5.9,
+      h: 5.9,
       fill: {
         type: "radial",
-        stops: [
-          { pos: 0, hex: theme.palette.accent2, alpha: 0.28 },
-          { pos: 40, hex: theme.palette.accent3, alpha: 0.1 },
-          { pos: 72, hex: "071124", alpha: 0.0 },
-          { pos: 100, hex: "071124", alpha: 0.0 },
-        ],
+        stops: dark
+          ? [
+              { pos: 0, hex: orb1, alpha: 0.28 },
+              { pos: 40, hex: orb2, alpha: 0.1 },
+              { pos: 72, hex: fadeHex, alpha: 0.0 },
+              { pos: 100, hex: fadeHex, alpha: 0.0 },
+            ]
+          : [
+              { pos: 0, hex: orb1, alpha: 0.7 },
+              { pos: 44, hex: theme.surfaces.orbTertiary ?? orb2, alpha: 0.3 },
+              { pos: 74, hex: fadeHex, alpha: 0.0 },
+              { pos: 100, hex: fadeHex, alpha: 0.0 },
+            ],
       },
       border: "none",
     },
@@ -264,10 +308,10 @@ function renderChapterMorph(slide, idx, total, theme) {
       "!!morph-pill",
       0.85,
       2.1,
-      2.75,
+      2.85,
       0.4,
       slide.eyebrow ?? "01 ARCHITECTURE",
-      true,
+      dark,
       theme,
     ),
     {
@@ -283,7 +327,7 @@ function renderChapterMorph(slide, idx, total, theme) {
         type: "linear",
         angle: 0,
         stops: [
-          { pos: 0, hex: theme.palette.accent2 },
+          { pos: 0, hex: theme.palette.accent1 },
           { pos: 100, hex: theme.palette.accent3 },
         ],
       },
@@ -296,11 +340,11 @@ function renderChapterMorph(slide, idx, total, theme) {
       y: 3.04,
       w: 10.6,
       h: 2.25,
-      runs: normalizeRuns(slide.title, theme.text.onDarkAccent),
+      runs: normalizeRuns(slide.title, accentColor),
       fontRole: "display",
       sizePt: 42,
       bold: true,
-      color: theme.text.onDarkPrimary,
+      color: primaryColor,
       lineHeight: 1.08,
       valign: "top",
       animate: { preset: "fade-glide", delayMs: 120, durMs: 480 },
@@ -312,22 +356,22 @@ function renderChapterMorph(slide, idx, total, theme) {
       y: 5.42,
       w: 8.6,
       h: 0.9,
-      runs: normalizeRuns(slide.subtitle, theme.text.onDarkAccent, false),
+      runs: normalizeRuns(slide.subtitle, accentColor, false),
       fontRole: "body",
       sizePt: 16,
-      color: theme.text.onDarkSecondary,
-      lineHeight: 1.38,
+      color: secondaryColor,
+      lineHeight: 1.4,
       valign: "top",
       animate: { preset: "fade-glide", delayMs: 220, durMs: 460 },
     },
-    ...makeFooter(idx + 1, total, slide.footer, true, theme),
+    ...makeFooter(idx + 1, total, slide.footer, dark, theme),
   ];
 
   return {
     id: slide.id,
     archetype: slide.archetype,
-    dark: true,
-    background: theme.surfaces.darkCanvas,
+    dark,
+    background: dark ? theme.surfaces.darkCanvas : (theme.surfaces.chapterLightCanvas ?? theme.surfaces.lightCanvas),
     transition: slide.transition ?? "fade",
     speakerNotes: slide.speakerNotes ?? "",
     primitives: prims,
@@ -427,19 +471,20 @@ function renderBentoKpi(slide, idx, total, theme) {
 
   cards.forEach((card, i) => {
     const cx = startX + i * (cardW + gap);
-    const accentHex = card.accentHex ?? (i === 0 ? theme.palette.accent1 : i === 1 ? theme.palette.accent2 : theme.palette.accent4);
+    const slotKey = card.accentSlot ? `accent${card.accentSlot}` : (i === 0 ? "accent1" : i === 1 ? "accent2" : "accent3");
+    const accentHex = card.accentHex ?? theme.palette[slotKey] ?? theme.palette.accent1;
     const groupChildren = [
       {
         kind: "shape",
         name: `Bento Card Bg ${i + 1}`,
         geom: "roundRect",
-        cornerRadius: 6500,
+        cornerRadius: theme.layout?.cardRadius ?? 7500,
         x: cx,
         y: cardY,
         w: cardW,
         h: cardH,
         fill: theme.surfaces.lightCard,
-        border: { ...theme.surfaces.lightCardBorder, widthPt: 0.9 },
+        border: { ...theme.surfaces.lightCardBorder, widthPt: 0.65 },
         shadow: theme.shadows.cardLight,
       },
       // Icon badge container
@@ -626,13 +671,13 @@ function renderUiShowcase(slide, idx, total, theme) {
           kind: "shape",
           name: `Showcase Point Card ${i + 1}`,
           geom: "roundRect",
-          cornerRadius: 12000,
+          cornerRadius: Math.min(14000, (theme.layout?.cardRadius ?? 7500) + 3500),
           x: 0.72,
           y: by,
           w: 4.45,
           h: 0.82,
-          fill: { hex: "FFFFFF", alpha: 0.9 },
-          border: { hex: "CBD5E1", alpha: 0.8, widthPt: 0.8 },
+          fill: theme.surfaces.lightCard,
+          border: { ...theme.surfaces.lightCardBorder, widthPt: 0.65 },
           shadow: theme.shadows.cardLight,
         },
         {
@@ -643,7 +688,7 @@ function renderUiShowcase(slide, idx, total, theme) {
           y: by + 0.31,
           w: 0.16,
           h: 0.16,
-          fill: i === 0 ? theme.palette.accent1 : i === 1 ? theme.palette.accent2 : theme.palette.accent4,
+          fill: i === 0 ? theme.palette.accent1 : i === 1 ? theme.palette.accent2 : theme.palette.accent3,
           border: "none",
         },
         {
@@ -668,6 +713,7 @@ function renderUiShowcase(slide, idx, total, theme) {
   const frameY = 1.06;
   const frameW = 7.08;
   const frameH = 4.42;
+  const glassLightFrame = (theme.layout?.uiFrameStyle ?? "glass-light") === "glass-light";
 
   prims.push({
     kind: "shape",
@@ -678,8 +724,10 @@ function renderUiShowcase(slide, idx, total, theme) {
     y: frameY - 0.1,
     w: frameW + 0.2,
     h: frameH + 0.2,
-    fill: { hex: "0F172A", alpha: 0.94 },
-    border: { hex: "334155", alpha: 0.7, widthPt: 1.0 },
+    fill: glassLightFrame ? { hex: "FFFFFF", alpha: 0.96 } : { hex: "0F172A", alpha: 0.94 },
+    border: glassLightFrame
+      ? { ...theme.surfaces.lightCardBorder, widthPt: 0.85 }
+      : { hex: "334155", alpha: 0.7, widthPt: 1.0 },
     shadow: theme.shadows.floatingUi,
     animate: { preset: "fade-glide", delayMs: 180, durMs: 520 },
   });
@@ -698,7 +746,7 @@ function renderUiShowcase(slide, idx, total, theme) {
     animate: { preset: "fade-glide", delayMs: 200, durMs: 520 },
   });
 
-  // Floating pill callouts below / overlapping corner of screenshot
+  // Floating pill callouts below screenshot
   const callouts = slide.callouts ?? [];
   callouts.forEach((c, i) => {
     const cx = frameX + i * 3.62;
@@ -721,8 +769,10 @@ function renderUiShowcase(slide, idx, total, theme) {
           y: cy,
           w: 3.44,
           h: 0.84,
-          fill: { hex: "0F172A", alpha: 0.92 },
-          border: { hex: "34D399", alpha: 0.4, widthPt: 0.9 },
+          fill: glassLightFrame ? theme.surfaces.lightCard : { hex: "0F172A", alpha: 0.92 },
+          border: glassLightFrame
+            ? { hex: theme.palette.accent1, alpha: 0.28, widthPt: 0.75 }
+            : { hex: theme.palette.accent2, alpha: 0.4, widthPt: 0.9 },
           shadow: theme.shadows.cardLight,
         },
         {
@@ -733,8 +783,8 @@ function renderUiShowcase(slide, idx, total, theme) {
           w: 3.0,
           h: 0.64,
           paragraphs: [
-            { runs: [{ text: c.label, sizePt: 9.5, bold: true, color: theme.text.onDarkAccent }], lineHeight: 1.05 },
-            { runs: [{ text: c.value, sizePt: 12, bold: true, color: theme.text.onDarkPrimary }], lineHeight: 1.2 },
+            { runs: [{ text: c.label, sizePt: 9.5, bold: true, color: glassLightFrame ? theme.text.onLightAccent : theme.text.onDarkAccent }], lineHeight: 1.05 },
+            { runs: [{ text: c.value, sizePt: 12, bold: true, color: glassLightFrame ? theme.text.onLightPrimary : theme.text.onDarkPrimary }], lineHeight: 1.2 },
           ],
           valign: "middle",
         },
@@ -755,6 +805,10 @@ function renderUiShowcase(slide, idx, total, theme) {
 }
 
 function renderArchitectureSvg(slide, idx, total, theme) {
+  const dark = theme.layout?.archDark ?? true;
+  const accentColor = dark ? theme.text.onDarkAccent : theme.text.onLightAccent;
+  const primaryColor = dark ? theme.text.onDarkPrimary : theme.text.onLightPrimary;
+
   const prims = [
     makePill(
       "Arch Pill",
@@ -763,7 +817,7 @@ function renderArchitectureSvg(slide, idx, total, theme) {
       2.85,
       0.34,
       slide.eyebrow ?? "03 CONTROL LOOP",
-      true,
+      dark,
       theme,
     ),
     {
@@ -773,15 +827,15 @@ function renderArchitectureSvg(slide, idx, total, theme) {
       y: 1.02,
       w: 11.8,
       h: 0.82,
-      runs: normalizeRuns(slide.title, theme.text.onDarkAccent),
+      runs: normalizeRuns(slide.title, accentColor),
       fontRole: "display",
       sizePt: 29,
       bold: true,
-      color: theme.text.onDarkPrimary,
+      color: primaryColor,
       lineHeight: 1.08,
       valign: "top",
     },
-    // Glass stage frame housing lossless SVG diagram
+    // Dark theater stage card housing crisp vector SVG diagram (floating on light canvas or integrated on dark canvas)
     {
       kind: "shape",
       name: "Arch Stage Card",
@@ -791,9 +845,11 @@ function renderArchitectureSvg(slide, idx, total, theme) {
       y: 1.96,
       w: 11.89,
       h: 3.68,
-      fill: theme.surfaces.darkCard,
-      border: { ...theme.surfaces.darkCardBorder, widthPt: 1.0 },
-      shadow: theme.shadows.cardDark,
+      fill: dark ? theme.surfaces.darkCard : theme.surfaces.darkCanvas,
+      border: dark
+        ? { ...theme.surfaces.darkCardBorder, widthPt: 0.9 }
+        : { hex: theme.palette.accent1, alpha: 0.22, widthPt: 0.8 },
+      shadow: dark ? theme.shadows.cardDark : theme.shadows.floatingUi,
       animate: { preset: "fade-glide", delayMs: 100, durMs: 480 },
     },
     {
@@ -832,13 +888,16 @@ function renderArchitectureSvg(slide, idx, total, theme) {
           kind: "shape",
           name: `Arch Strip Bg ${i + 1}`,
           geom: "roundRect",
-          cornerRadius: 10000,
+          cornerRadius: Math.min(12000, (theme.layout?.cardRadius ?? 7500) + 2500),
           x: sx,
           y: sy,
           w: stripW,
           h: sh,
-          fill: { hex: "FFFFFF", alpha: 0.06 },
-          border: { hex: "38BDF8", alpha: 0.2, widthPt: 0.8 },
+          fill: dark ? { hex: "FFFFFF", alpha: 0.06 } : theme.surfaces.lightCard,
+          border: dark
+            ? { hex: theme.palette.accent3, alpha: 0.22, widthPt: 0.75 }
+            : { ...theme.surfaces.lightCardBorder, widthPt: 0.65 },
+          shadow: dark ? undefined : theme.shadows.cardLight,
         },
         {
           kind: "text",
@@ -848,8 +907,8 @@ function renderArchitectureSvg(slide, idx, total, theme) {
           w: stripW - 0.4,
           h: sh - 0.2,
           paragraphs: [
-            { runs: [{ text: s.title, sizePt: 12, bold: true, color: theme.text.onDarkAccent }], lineHeight: 1.1 },
-            { runs: [{ text: s.detail, sizePt: 11, color: theme.text.onDarkSecondary }], lineHeight: 1.3 },
+            { runs: [{ text: s.title, sizePt: 12, bold: true, color: dark ? theme.text.onDarkAccent : theme.text.onLightAccent }], lineHeight: 1.1 },
+            { runs: [{ text: s.detail, sizePt: 11, color: dark ? theme.text.onDarkSecondary : theme.text.onLightSecondary }], lineHeight: 1.3 },
           ],
           valign: "middle",
         },
@@ -857,12 +916,12 @@ function renderArchitectureSvg(slide, idx, total, theme) {
     });
   });
 
-  prims.push(...makeFooter(idx + 1, total, slide.footer, true, theme));
+  prims.push(...makeFooter(idx + 1, total, slide.footer, dark, theme));
   return {
     id: slide.id,
     archetype: slide.archetype,
-    dark: true,
-    background: theme.surfaces.darkCanvas,
+    dark,
+    background: dark ? theme.surfaces.darkCanvas : theme.surfaces.lightCanvas,
     transition: slide.transition ?? "fade",
     speakerNotes: slide.speakerNotes ?? "",
     primitives: prims,
@@ -924,20 +983,13 @@ function renderIconMatrix(slide, idx, total, theme) {
           kind: "shape",
           name: "Closing Card Bg",
           geom: "roundRect",
-          cornerRadius: 7500,
+          cornerRadius: theme.layout?.cardRadius ?? 7500,
           x: 0.72,
           y: 4.18,
           w: 4.3,
           h: 2.52,
-          fill: {
-            type: "linear",
-            angle: 135,
-            stops: [
-              { pos: 0, hex: "0C1D3A" },
-              { pos: 100, hex: "0A2F3F" },
-            ],
-          },
-          border: { hex: "34D399", alpha: 0.35, widthPt: 1.0 },
+          fill: theme.surfaces.darkCanvas,
+          border: { hex: theme.palette.accent1, alpha: 0.3, widthPt: 0.85 },
           shadow: theme.shadows.cardLight,
         },
         {
@@ -991,13 +1043,13 @@ function renderIconMatrix(slide, idx, total, theme) {
           kind: "shape",
           name: `Tile Bg ${i + 1}`,
           geom: "roundRect",
-          cornerRadius: 10000,
+          cornerRadius: Math.min(12000, (theme.layout?.cardRadius ?? 7500) + 1500),
           x: tx,
           y: ty,
           w: tileW,
           h: tileH,
           fill: theme.surfaces.lightCard,
-          border: { ...theme.surfaces.lightCardBorder, widthPt: 0.85 },
+          border: { ...theme.surfaces.lightCardBorder, widthPt: 0.65 },
           shadow: theme.shadows.cardLight,
         },
         {

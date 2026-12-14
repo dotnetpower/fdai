@@ -1,0 +1,221 @@
+/** Zero-dependency local HTTP API & SPA server for @fdai/pptx-studio. */
+import http from "node:http";
+import { readFile } from "node:fs/promises";
+import { dirname, extname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  DEFAULT_POLICY_PATH,
+  compileDeckInMemory,
+  loadDefaultPolicy,
+} from "./cli.mjs";
+import { formatPolicyPromptBlock, runCopyGuard } from "./copy-guard.mjs";
+import { runFactCheck } from "./fact-check.mjs";
+import { extractStylePackFromPptxBuffer } from "./style-extractor.mjs";
+import { listThemes, registerCustomTheme, resolveTheme } from "./themes.mjs";
+
+const STUDIO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const WEB_ROOT = resolve(STUDIO_ROOT, "web");
+const SAMPLES_ROOT = resolve(STUDIO_ROOT, "samples");
+
+const MIME_MAP = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+};
+
+function readRequestBody(req, maxBytes = 64 * 1024 * 1024) {
+  return new Promise((resolveBody, rejectBody) => {
+    const chunks = [];
+    let total = 0;
+    req.on("data", (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        rejectBody(new Error(`Request body exceeded limit (${maxBytes} bytes).`));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolveBody(Buffer.concat(chunks)));
+    req.on("error", rejectBody);
+  });
+}
+
+function sendJson(res, statusCode, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+  });
+  res.end(body);
+}
+
+export function createStudioServer() {
+  return http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      const pathname = url.pathname;
+
+      if (req.method === "GET" && pathname === "/api/bootstrap") {
+        const [irRaw, factsRaw, policy] = await Promise.all([
+          readFile(join(SAMPLES_ROOT, "fdai-keynote.ir.json"), "utf8"),
+          readFile(join(SAMPLES_ROOT, "fdai-keynote.facts.json"), "utf8"),
+          loadDefaultPolicy(DEFAULT_POLICY_PATH),
+        ]);
+        const ir = JSON.parse(irRaw);
+        const facts = JSON.parse(factsRaw);
+        return sendJson(res, 200, {
+          ok: true,
+          ir,
+          facts,
+          policy,
+          policyPromptBlock: formatPolicyPromptBlock(policy, "executive"),
+          themes: listThemes(),
+        });
+      }
+
+      if (req.method === "GET" && pathname === "/api/themes") {
+        return sendJson(res, 200, { ok: true, themes: listThemes() });
+      }
+
+      if (req.method === "POST" && pathname === "/api/preview") {
+        const raw = await readRequestBody(req, 8 * 1024 * 1024);
+        const body = JSON.parse(raw.toString("utf8") || "{}");
+        const ir = body.ir;
+        if (!ir || !Array.isArray(ir.slides)) {
+          return sendJson(res, 400, { ok: false, error: "Request must include ir.slides array." });
+        }
+        const factsDoc = body.facts ?? null;
+        const policyDoc = body.policy ?? (await loadDefaultPolicy(DEFAULT_POLICY_PATH));
+        const themeSpec = body.customTheme ?? body.themeId ?? ir.theme;
+        if (body.customTheme?.id) {
+          registerCustomTheme(body.customTheme);
+        }
+
+        const factReport = factsDoc ? runFactCheck(ir, factsDoc) : null;
+        const copyReport = policyDoc ? runCopyGuard(ir, policyDoc) : null;
+
+        const compiled = await compileDeckInMemory({
+          ir,
+          irDir: SAMPLES_ROOT,
+          factsDoc: null,
+          policyDoc: null,
+          themeOverride: themeSpec,
+          strictPolicy: false,
+          skipRasterize: true,
+        });
+
+        return sendJson(res, 200, {
+          ok: true,
+          html: compiled.htmlContent,
+          theme: {
+            id: compiled.theme.id,
+            name: compiled.theme.name,
+            layout: compiled.theme.layout ?? {},
+          },
+          factReport,
+          copyReport,
+          slideCount: compiled.scenes.length,
+        });
+      }
+
+      if (req.method === "POST" && pathname === "/api/import-style") {
+        const buf = await readRequestBody(req, 128 * 1024 * 1024);
+        const rawName = req.headers["x-style-name"]
+          ? decodeURIComponent(String(req.headers["x-style-name"]))
+          : "Imported PPTX";
+        const cleanName = rawName.replace(/\.pptx$/i, "").trim() || "Imported PPTX";
+        const stylePack = extractStylePackFromPptxBuffer(buf, { name: cleanName });
+        registerCustomTheme(stylePack);
+        return sendJson(res, 200, {
+          ok: true,
+          stylePack,
+          themes: listThemes(),
+        });
+      }
+
+      if (req.method === "POST" && pathname === "/api/export") {
+        const raw = await readRequestBody(req, 8 * 1024 * 1024);
+        const body = JSON.parse(raw.toString("utf8") || "{}");
+        const ir = body.ir;
+        if (!ir || !Array.isArray(ir.slides)) {
+          return sendJson(res, 400, { ok: false, error: "Request must include ir.slides array." });
+        }
+        const factsDoc = body.facts ?? null;
+        const policyDoc = body.policy ?? (await loadDefaultPolicy(DEFAULT_POLICY_PATH));
+        if (body.customTheme?.id) {
+          registerCustomTheme(body.customTheme);
+        }
+        const themeOverride = body.customTheme ?? body.themeId ?? ir.theme;
+        resolveTheme(themeOverride);
+
+        const compiled = await compileDeckInMemory({
+          ir,
+          irDir: SAMPLES_ROOT,
+          factsDoc: body.skipFactGate ? null : factsDoc,
+          policyDoc: body.skipCopyGate ? null : policyDoc,
+          themeOverride,
+          captureConsoleUrl: body.captureConsoleUrl ?? null,
+          strictPolicy: body.strictPolicy !== false,
+          skipRasterize: false,
+        });
+
+        const safeSlug = String(ir.meta?.title ?? "fdai-presentation")
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "") || "fdai-presentation";
+
+        res.writeHead(200, {
+          "Content-Type": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+          "Content-Disposition": `attachment; filename="${safeSlug}.pptx"`,
+          "Content-Length": compiled.buffer.length,
+          "Cache-Control": "no-store",
+        });
+        res.end(compiled.buffer);
+        return;
+      }
+
+      // Static SPA assets
+      if (req.method === "GET") {
+        const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+        const target = resolve(WEB_ROOT, rel);
+        if (!target.startsWith(WEB_ROOT)) {
+          return sendJson(res, 403, { ok: false, error: "Forbidden path." });
+        }
+        try {
+          const data = await readFile(target);
+          const mime = MIME_MAP[extname(target).toLowerCase()] ?? "application/octet-stream";
+          res.writeHead(200, { "Content-Type": mime, "Cache-Control": "no-store" });
+          res.end(data);
+          return;
+        } catch {
+          return sendJson(res, 404, { ok: false, error: `Not found: ${pathname}` });
+        }
+      }
+
+      return sendJson(res, 405, { ok: false, error: "Method not allowed." });
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: err.message ?? String(err) });
+    }
+  });
+}
+
+async function main() {
+  const portIdx = process.argv.indexOf("--port");
+  const port = portIdx >= 0 ? Number(process.argv[portIdx + 1]) : Number(process.env.PPTX_STUDIO_PORT ?? 5298);
+  const host = process.env.PPTX_STUDIO_HOST ?? "127.0.0.1";
+  const server = createStudioServer();
+  server.listen(port, host, () => {
+    console.log(`FDAI PPTX Studio SPA listening on http://${host}:${port}`);
+  });
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(`pptx-studio server error: ${err.message}`);
+    process.exitCode = 1;
+  });
+}

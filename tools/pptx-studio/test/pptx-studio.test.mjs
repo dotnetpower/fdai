@@ -7,9 +7,31 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { runFactCheck } from "../src/fact-check.mjs";
-import { buildDeckFromFiles } from "../src/cli.mjs";
+import { formatPolicyPromptBlock, runCopyGuard } from "../src/copy-guard.mjs";
+import { extractStylePackFromPptxBuffer } from "../src/style-extractor.mjs";
+import { buildDeckFromFiles, DEFAULT_POLICY_PATH } from "../src/cli.mjs";
+import { createStudioServer } from "../src/server.mjs";
 
 const STUDIO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+test("editorial copy-guard passes cleaned sample deck and blocks prohibited/exaggerated copy", async () => {
+  const ir = JSON.parse(await readFile(join(STUDIO_ROOT, "samples/fdai-keynote.ir.json"), "utf8"));
+  const policy = JSON.parse(await readFile(DEFAULT_POLICY_PATH, "utf8"));
+
+  const cleanReport = runCopyGuard(ir, policy);
+  assert.equal(cleanReport.passed, true, JSON.stringify(cleanReport.findings));
+  assert.equal(cleanReport.errorCount, 0);
+
+  const promptBlock = formatPolicyPromptBlock(policy, "executive");
+  assert.ok(promptBlock.includes("Editorial Policy"));
+  assert.ok(promptBlock.includes("관찰 모드"));
+
+  const tampered = structuredClone(ir);
+  tampered.slides[0].subtitle = "차세대 철통방어 컨트롤 플레인으로 지연 없이 섀도우 관측";
+  const failReport = runCopyGuard(tampered, policy);
+  assert.equal(failReport.passed, false);
+  assert.ok(failReport.errorCount >= 4, `expected >=4 errors, got ${failReport.errorCount}`);
+});
 
 test("fact-check passes grounded sample deck and rejects ungrounded numbers", async () => {
   const ir = JSON.parse(await readFile(join(STUDIO_ROOT, "samples/fdai-keynote.ir.json"), "utf8"));
@@ -99,7 +121,54 @@ print("OOXML_STRICT_OK")
     const html = await readFile(outHtml, "utf8");
     assert.ok(html.includes("ps-slide-card"));
     assert.ok(html.includes('data-slide="6"'));
+
+    // Verify zero-dep PPTX Style Pack extractor on the freshly generated .pptx
+    const pptxBuf = await readFile(outPptx);
+    const extracted = extractStylePackFromPptxBuffer(pptxBuf, { name: "Extracted Keynote" });
+    assert.ok(extracted.id.startsWith("imported-"));
+    assert.ok(extracted.palette.accent1.length === 6);
+    assert.equal(extracted.sourceMeta.sampledSlides, 6);
   } finally {
     await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test("local PPTX Studio SPA server serves UI, bootstrap, fast preview, and style extraction API", async () => {
+  const server = createStudioServer();
+  await new Promise((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    const htmlResp = await fetch(`${base}/`);
+    assert.equal(htmlResp.status, 200);
+    const indexHtml = await htmlResp.text();
+    assert.ok(indexHtml.includes("FDAI PPTX Studio"));
+
+    const bootResp = await fetch(`${base}/api/bootstrap`);
+    assert.equal(bootResp.status, 200);
+    const boot = await bootResp.json();
+    assert.equal(boot.ok, true);
+    assert.ok(boot.themes.length >= 5);
+    assert.equal(boot.ir.slides.length, 6);
+
+    const prevResp = await fetch(`${base}/api/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ir: boot.ir,
+        facts: boot.facts,
+        policy: boot.policy,
+        themeId: "foundry-iq-violet",
+      }),
+    });
+    assert.equal(prevResp.status, 200);
+    const prev = await prevResp.json();
+    assert.equal(prev.ok, true);
+    assert.equal(prev.theme.id, "foundry-iq-violet");
+    assert.equal(prev.factReport.passed, true);
+    assert.equal(prev.copyReport.passed, true);
+    assert.ok(prev.html.includes("ps-slide-card"));
+  } finally {
+    await new Promise((resolveClose) => server.close(resolveClose));
   }
 });

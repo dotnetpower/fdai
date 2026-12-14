@@ -1,16 +1,19 @@
-/** CLI for @fdai/pptx-studio: compiles Slide IR v2 -> Keynote OOXML .pptx + 16:9 HTML preview + fact-check. */
+/** CLI and shared deck-build pipeline for @fdai/pptx-studio: Slide IR v2 -> Keynote OOXML .pptx + HTML preview + gates. */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveTheme } from "./themes.mjs";
+import { registerCustomTheme, resolveTheme } from "./themes.mjs";
 import { runFactCheck } from "./fact-check.mjs";
+import { runCopyGuard } from "./copy-guard.mjs";
+import { extractStylePackFromPptxBuffer } from "./style-extractor.mjs";
 import { buildScenesFromIr } from "./archetypes/renderers.mjs";
 import { compilePptx } from "./ooxml/compiler.mjs";
 import { renderHtmlPreview } from "./html/canvas-renderer.mjs";
-import { rasterizeAssets } from "./assets/svg-rasterizer.mjs";
+import { buildFallbackConsoleSvg, rasterizeAssets } from "./assets/svg-rasterizer.mjs";
 
 const STUDIO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_ROOT = resolve(STUDIO_ROOT, "../..");
+export const DEFAULT_POLICY_PATH = resolve(STUDIO_ROOT, "config/editorial-policy.json");
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -32,27 +35,33 @@ function parseArgs(argv) {
   return args;
 }
 
-function resolveAssetPath(assetPath, irDir) {
+export function resolveAssetPath(assetPath, irDir) {
   if (assetPath.startsWith("@repo/")) {
     return resolve(REPO_ROOT, assetPath.slice(6));
   }
   return resolve(irDir, assetPath);
 }
 
-export async function buildDeckFromFiles({
-  irPath,
-  factsPath,
-  outPptxPath,
-  outHtmlPath,
-  captureConsoleUrl = null,
-}) {
-  const absIr = resolve(irPath);
-  const irDir = dirname(absIr);
-  const ir = JSON.parse(await readFile(absIr, "utf8"));
+export async function loadDefaultPolicy(policyPath = DEFAULT_POLICY_PATH) {
+  return JSON.parse(await readFile(resolve(policyPath), "utf8"));
+}
 
+/**
+ * Compile an in-memory Slide IR object with optional facts, editorial policy, and theme override.
+ * Shared by both CLI builds and the local PPTX Studio SPA server.
+ */
+export async function compileDeckInMemory({
+  ir,
+  irDir = resolve(STUDIO_ROOT, "samples"),
+  factsDoc = null,
+  policyDoc = null,
+  themeOverride = null,
+  captureConsoleUrl = null,
+  strictPolicy = true,
+  skipRasterize = false,
+}) {
   let factReport = null;
-  if (factsPath) {
-    const factsDoc = JSON.parse(await readFile(resolve(factsPath), "utf8"));
+  if (factsDoc) {
     factReport = runFactCheck(ir, factsDoc);
     if (!factReport.passed) {
       const msg = factReport.findings.map((f) => f.detail).join("; ");
@@ -60,7 +69,19 @@ export async function buildDeckFromFiles({
     }
   }
 
-  const theme = resolveTheme(ir.theme);
+  let copyReport = null;
+  if (policyDoc) {
+    copyReport = runCopyGuard(ir, policyDoc);
+    if (strictPolicy && !copyReport.passed) {
+      const msg = copyReport.findings
+        .filter((f) => f.severity === "error")
+        .map((f) => f.detail)
+        .join("; ");
+      throw new Error(`Editorial copy-guard gate failed: ${msg}`);
+    }
+  }
+
+  const theme = resolveTheme(themeOverride ?? ir.theme);
   const mediaRegistry = new Map();
   const svgsToRasterize = [];
 
@@ -81,39 +102,94 @@ export async function buildDeckFromFiles({
     }
   }
 
-  const { pngs, consoleCapturedLive } = await rasterizeAssets({
-    svgs: svgsToRasterize,
-    consoleUrl: captureConsoleUrl,
-  });
-
-  for (const [key, buf] of pngs.entries()) {
-    mediaRegistry.set(key, { ext: "png", data: buf });
+  let consoleCapturedLive = false;
+  if (!skipRasterize) {
+    const rasterResult = await rasterizeAssets({
+      svgs: svgsToRasterize,
+      consoleUrl: captureConsoleUrl,
+    });
+    consoleCapturedLive = rasterResult.consoleCapturedLive;
+    for (const [key, buf] of rasterResult.pngs.entries()) {
+      mediaRegistry.set(key, { ext: "png", data: buf });
+    }
+  } else if (!mediaRegistry.has("console-showcase")) {
+    mediaRegistry.set("console-showcase", {
+      ext: "svg",
+      data: Buffer.from(buildFallbackConsoleSvg(), "utf8"),
+    });
   }
 
   const scenes = buildScenesFromIr(ir, theme);
-  const { buffer, stats } = compilePptx({
-    meta: ir.meta,
+  const { buffer, stats } = skipRasterize
+    ? { buffer: null, stats: { slides: scenes.length } }
+    : compilePptx({
+        meta: ir.meta,
+        theme,
+        scenes,
+        mediaRegistry,
+      });
+
+  const htmlContent = renderHtmlPreview({ meta: ir.meta, theme, scenes, mediaRegistry });
+  return {
+    buffer,
+    htmlContent,
+    stats,
     theme,
     scenes,
-    mediaRegistry,
-  });
+    factReport,
+    copyReport,
+    consoleCapturedLive,
+  };
+}
 
-  if (outPptxPath) {
-    await mkdir(dirname(resolve(outPptxPath)), { recursive: true });
-    await writeFile(resolve(outPptxPath), buffer);
+export async function buildDeckFromFiles({
+  irPath,
+  factsPath = null,
+  policyPath = DEFAULT_POLICY_PATH,
+  themeOverride = null,
+  outPptxPath = null,
+  outHtmlPath = null,
+  captureConsoleUrl = null,
+  strictPolicy = true,
+}) {
+  const absIr = resolve(irPath);
+  const irDir = dirname(absIr);
+  const ir = JSON.parse(await readFile(absIr, "utf8"));
+  const factsDoc = factsPath ? JSON.parse(await readFile(resolve(factsPath), "utf8")) : null;
+  const policyDoc = policyPath ? JSON.parse(await readFile(resolve(policyPath), "utf8")) : null;
+
+  let resolvedThemeOverride = themeOverride;
+  if (typeof themeOverride === "string" && themeOverride.endsWith(".json")) {
+    const customTheme = JSON.parse(await readFile(resolve(themeOverride), "utf8"));
+    registerCustomTheme(customTheme);
+    resolvedThemeOverride = customTheme;
   }
 
-  let htmlContent = null;
+  const compiled = await compileDeckInMemory({
+    ir,
+    irDir,
+    factsDoc,
+    policyDoc,
+    themeOverride: resolvedThemeOverride,
+    captureConsoleUrl,
+    strictPolicy,
+  });
+
+  if (outPptxPath && compiled.buffer) {
+    await mkdir(dirname(resolve(outPptxPath)), { recursive: true });
+    await writeFile(resolve(outPptxPath), compiled.buffer);
+  }
+
   if (outHtmlPath) {
-    htmlContent = renderHtmlPreview({ meta: ir.meta, theme, scenes, mediaRegistry });
     await mkdir(dirname(resolve(outHtmlPath)), { recursive: true });
-    await writeFile(resolve(outHtmlPath), htmlContent, "utf8");
+    await writeFile(resolve(outHtmlPath), compiled.htmlContent, "utf8");
   }
 
   return {
-    stats,
-    factReport,
-    consoleCapturedLive,
+    stats: compiled.stats,
+    factReport: compiled.factReport,
+    copyReport: compiled.copyReport,
+    consoleCapturedLive: compiled.consoleCapturedLive,
     outPptxPath: outPptxPath ? resolve(outPptxPath) : null,
     outHtmlPath: outHtmlPath ? resolve(outHtmlPath) : null,
   };
@@ -122,16 +198,51 @@ export async function buildDeckFromFiles({
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const cmd = args._[0] ?? "build";
+
+  if (cmd === "extract-style") {
+    const pptxPath = args.pptx ?? args._[1];
+    if (!pptxPath) {
+      throw new Error("Usage: node src/cli.mjs extract-style --pptx <file.pptx> [--name <label>] [--out <style.json>]");
+    }
+    const buf = await readFile(resolve(pptxPath));
+    const name = typeof args.name === "string" ? args.name : basename(pptxPath, ".pptx").replace(/\.PPTX$/i, "");
+    const stylePack = extractStylePackFromPptxBuffer(buf, { name });
+    const json = JSON.stringify(stylePack, null, 2);
+    if (typeof args.out === "string") {
+      await mkdir(dirname(resolve(args.out)), { recursive: true });
+      await writeFile(resolve(args.out), json, "utf8");
+    }
+    console.log(json);
+    return;
+  }
+
+  if (cmd === "check-copy") {
+    const irPath = args.ir ?? args._[1];
+    if (!irPath) {
+      throw new Error("Usage: node src/cli.mjs check-copy --ir <deck.ir.json> [--policy <policy.json>]");
+    }
+    const ir = JSON.parse(await readFile(resolve(irPath), "utf8"));
+    const policy = await loadDefaultPolicy(typeof args.policy === "string" ? args.policy : DEFAULT_POLICY_PATH);
+    const report = runCopyGuard(ir, policy);
+    console.log(JSON.stringify(report, null, 2));
+    if (!report.passed) {
+      process.exitCode = 1;
+    }
+    return;
+  }
+
   if (cmd !== "build") {
-    throw new Error(`Unknown command: ${cmd}. Supported commands: build`);
+    throw new Error(`Unknown command: ${cmd}. Supported commands: build, check-copy, extract-style`);
   }
   if (!args.ir || !args.out) {
-    throw new Error("Usage: node src/cli.mjs build --ir <path> --out <pptx> [--facts <path>] [--html <path>] [--capture-console <url>]");
+    throw new Error("Usage: node src/cli.mjs build --ir <path> --out <pptx> [--facts <path>] [--policy <path>] [--theme <id|json>] [--html <path>] [--capture-console <url>]");
   }
 
   const result = await buildDeckFromFiles({
     irPath: args.ir,
     factsPath: args.facts ?? null,
+    policyPath: args["no-policy"] ? null : (typeof args.policy === "string" ? args.policy : DEFAULT_POLICY_PATH),
+    themeOverride: typeof args.theme === "string" ? args.theme : null,
     outPptxPath: args.out,
     outHtmlPath: args.html ?? null,
     captureConsoleUrl: typeof args["capture-console"] === "string" ? args["capture-console"] : null,
@@ -146,6 +257,11 @@ async function main() {
     factCheck: result.factReport ? {
       passed: result.factReport.passed,
       slidesChecked: result.factReport.slides.length,
+    } : null,
+    copyGuard: result.copyReport ? {
+      passed: result.copyReport.passed,
+      errors: result.copyReport.errorCount,
+      warnings: result.copyReport.warningCount,
     } : null,
   }, null, 2));
 }

@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>FDAI PPTX Studio</title>
+  <link rel="stylesheet" href="/studio.css"/>
+</head>
+<body>
+  <div class="studio-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div>
+          <div class="brand-title">FDAI PPTX Studio</div>
+          <div class="brand-sub" id="deckTitleDisplay">Keynote OOXML &amp; Style Pack Workspace</div>
+        </div>
+      </div>
+
+      <div class="gate-strip" aria-live="polite">
+        <span class="gate-pill" id="factGateBadge">Fact-Check ...</span>
+        <span class="gate-pill" id="copyGateBadge">Copy-Guard ...</span>
+        <span class="gate-pill neutral" id="activeStyleBadge">Style: ...</span>
+      </div>
+
+      <div class="topbar-actions">
+        <button class="btn secondary" id="copyPromptPolicyBtn" type="button" title="Copy editorial policy prompt block for LLM slide drafting">
+          프롬프트 정책 복사
+        </button>
+        <button class="btn primary" id="exportPptxBtn" type="button">
+          PPTX 내보내기
+        </button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <aside class="panel left-rail">
+        <div class="tab-bar" role="tablist">
+          <button class="tab-btn active" data-rail-tab="slides" type="button">슬라이드</button>
+          <button class="tab-btn" data-rail-tab="styles" type="button">스타일 팩</button>
+        </div>
+
+        <section class="rail-pane active" id="rail-slides">
+          <div class="pane-head">
+            <span>슬라이드 목록</span>
+            <span class="count-chip" id="slideCountChip">0</span>
+          </div>
+          <div class="slide-list" id="slideList"></div>
+          <div class="rail-footer">
+            <button class="btn subtle full" id="duplicateSlideBtn" type="button">현재 슬라이드 복제</button>
+          </div>
+        </section>
+
+        <section class="rail-pane" id="rail-styles">
+          <div class="pane-head">
+            <span>원클릭 스타일 팩</span>
+          </div>
+          <p class="hint">
+            Gamma 방식처럼 콘텐츠를 유지한 채 전체 덱의 색감, 표면, 여백, 프레임 스타일을 즉시 전환합니다.
+          </p>
+          <div class="style-list" id="styleList"></div>
+
+          <div class="import-box" id="importDropZone">
+            <div class="import-title">기존 PPTX에서 스타일 추출</div>
+            <p class="import-desc">보유한 Microsoft PPTX 파일을 선택하면 테마 컬러, 폰트, 라운드니스 토큰만 추출해 스타일 팩으로 등록합니다.</p>
+            <input type="file" id="pptxImportInput" accept=".pptx,.PPTX" hidden/>
+            <button class="btn secondary full" id="pptxImportBtn" type="button">PPTX 파일 불러오기</button>
+            <div class="import-status" id="importStatus"></div>
+          </div>
+        </section>
+      </aside>
+
+      <section class="stage-area">
+        <div class="stage-toolbar">
+          <div class="stage-nav">
+            <button class="btn icon" id="prevSlideBtn" type="button" aria-label="이전 슬라이드">&#8592;</button>
+            <span class="stage-counter" id="stageCounter">1 / 6</span>
+            <button class="btn icon" id="nextSlideBtn" type="button" aria-label="다음 슬라이드">&#8594;</button>
+          </div>
+          <div class="stage-meta" id="stageMeta">16:9 Keynote Canvas (1536 x 864)</div>
+          <div class="stage-view-toggle">
+            <button class="btn subtle active" id="viewSingleBtn" type="button">단일 슬라이드</button>
+            <button class="btn subtle" id="viewGridBtn" type="button">전체 보기</button>
+          </div>
+        </div>
+
+        <div class="stage-canvas-wrap" id="stageCanvasWrap">
+          <div class="canvas-viewport" id="canvasViewport">
+            <iframe id="previewFrame" title="16:9 Slide Canvas Preview" sandbox="allow-scripts allow-same-origin"></iframe>
+          </div>
+        </div>
+      </section>
+
+      <aside class="panel right-inspector">
+        <div class="tab-bar" role="tablist">
+          <button class="tab-btn active" data-insp-tab="edit" type="button">편집</button>
+          <button class="tab-btn" data-insp-tab="guard" type="button">문구·수치 검수</button>
+          <button class="tab-btn" data-insp-tab="json" type="button">IR JSON</button>
+        </div>
+
+        <section class="insp-pane active" id="insp-edit">
+          <div class="field-group">
+            <label for="fieldArchetype">아키타입 / 전환</label>
+            <div class="inline-row">
+              <input id="fieldArchetype" type="text" readonly/>
+              <select id="fieldTransition">
+                <option value="fade">Fade</option>
+                <option value="morph">Morph</option>
+                <option value="none">None</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="fieldEyebrow">Eyebrow 배지</label>
+            <input id="fieldEyebrow" type="text"/>
+          </div>
+
+          <div class="field-group">
+            <label for="fieldTitle">헤드라인 (세리프 강조는 *텍스트* 형식 지원)</label>
+            <textarea id="fieldTitle" rows="3"></textarea>
+          </div>
+
+          <div class="field-group">
+            <label for="fieldSubtitle">서브타이틀</label>
+            <textarea id="fieldSubtitle" rows="3"></textarea>
+          </div>
+
+          <div class="field-group">
+            <label for="fieldFooter">푸터</label>
+            <input id="fieldFooter" type="text"/>
+          </div>
+
+          <div class="field-group">
+            <label for="fieldNotes">발표자 노트 (PowerPoint 슬라이드 노트 동기화)</label>
+            <textarea id="fieldNotes" rows="7"></textarea>
+          </div>
+        </section>
+
+        <section class="insp-pane" id="insp-guard">
+          <div class="guard-section">
+            <div class="pane-head">
+              <span>Editorial Copy-Guard</span>
+              <span class="count-chip" id="copyFindingsCount">0</span>
+            </div>
+            <div id="copyFindingsList" class="findings-list"></div>
+          </div>
+
+          <div class="guard-section">
+            <div class="pane-head">
+              <span>Numeric Fact-Check</span>
+              <span class="count-chip" id="factFindingsCount">0</span>
+            </div>
+            <div id="factFindingsList" class="findings-list"></div>
+          </div>
+
+          <div class="guard-section">
+            <div class="pane-head">
+              <span>적용 중인 용어·어조 정책</span>
+            </div>
+            <div id="policySummary" class="policy-summary"></div>
+          </div>
+        </section>
+
+        <section class="insp-pane" id="insp-json">
+          <div class="pane-head">
+            <span>Slide IR v2 JSON</span>
+            <button class="btn subtle" id="applyJsonBtn" type="button">JSON 적용</button>
+          </div>
+          <textarea id="irJsonEditor" class="code-editor" spellcheck="false"></textarea>
+          <div class="json-status" id="jsonStatus"></div>
+        </section>
+      </aside>
+    </main>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </div>
+  <script type="module" src="/studio.js"></script>
+</body>
+</html>
