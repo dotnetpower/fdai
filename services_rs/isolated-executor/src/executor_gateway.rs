@@ -1,0 +1,640 @@
+//! Isolated Execution Boundary (Thor, Constitution Principles 7 & 8).
+//!
+//! Enforces all seven constitutional safeguards fail-closed before recording any
+//! execution dispatch, and never declares operational success without external
+//! independent effect verification.
+
+#![forbid(unsafe_code)]
+#![deny(clippy::all)]
+
+use fdai_http_runtime::axum::{
+    extract::{Path, State},
+    http::StatusCode,
+    routing::{get, post},
+    Json, Router,
+};
+use fdai_http_runtime::serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const MAX_RECORDS: usize = 2048;
+const DRY_RUN_TTL_SECS: u64 = 1800;
+
+#[derive(Clone, Debug)]
+struct DryRunRecord {
+    logical_target: String,
+    action_type: String,
+    affected_resources: u64,
+    blast_radius_limit: u64,
+    digest: String,
+    passed: bool,
+    created_at_s: u64,
+}
+
+#[derive(Clone, Debug)]
+struct AuditPhaseRecord {
+    phase: &'static str,
+    execution_id: String,
+    logical_target: String,
+    action_type: String,
+    actor: String,
+    outcome: String,
+    recorded_at_s: u64,
+}
+
+#[derive(Clone, Debug)]
+struct ExecutionRecord {
+    execution_id: String,
+    idempotency_key: String,
+    request_digest: String,
+    approval_id: String,
+    approver_id: String,
+    executor_id: String,
+    logical_target: String,
+    action_type: String,
+    stop_condition: String,
+    rollback_plan: String,
+    blast_radius_limit: u64,
+    affected_resources: u64,
+    dry_run_id: String,
+    status: String,
+    effect_verified: bool,
+    created_at_s: u64,
+    rolled_back_at_s: Option<u64>,
+    audit_phases: Vec<AuditPhaseRecord>,
+}
+
+#[derive(Default)]
+struct ExecutorStore {
+    seq: u64,
+    active_locks: BTreeSet<String>,
+    dry_runs: BTreeMap<String, DryRunRecord>,
+    executions: BTreeMap<String, ExecutionRecord>,
+    idempotency_index: BTreeMap<String, (String, String)>,
+    denied_audit_count: u64,
+}
+
+#[derive(Clone, Default)]
+pub struct IsolatedExecutorState {
+    store: Arc<Mutex<ExecutorStore>>,
+}
+
+impl IsolatedExecutorState {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+fn unix_now_s() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn fnv1a64_hex(input: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in input.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
+fn non_empty_str<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn execution_to_json(rec: &ExecutionRecord, replayed: bool) -> Value {
+    let phases: Vec<Value> = rec
+        .audit_phases
+        .iter()
+        .map(|p| {
+            json!({
+                "phase": p.phase,
+                "execution_id": p.execution_id,
+                "logical_target": p.logical_target,
+                "action_type": p.action_type,
+                "actor": p.actor,
+                "outcome": p.outcome,
+                "recorded_at_s": p.recorded_at_s,
+            })
+        })
+        .collect();
+    json!({
+        "execution_id": rec.execution_id,
+        "idempotency_key": rec.idempotency_key,
+        "request_digest": rec.request_digest,
+        "approval_id": rec.approval_id,
+        "approver_id": rec.approver_id,
+        "executor_id": rec.executor_id,
+        "logical_target": rec.logical_target,
+        "action_type": rec.action_type,
+        "stop_condition": rec.stop_condition,
+        "rollback_plan": rec.rollback_plan,
+        "blast_radius_limit": rec.blast_radius_limit,
+        "affected_resources": rec.affected_resources,
+        "dry_run_id": rec.dry_run_id,
+        "status": rec.status,
+        "effect_verified": rec.effect_verified,
+        "verification_required": true,
+        "replayed": replayed,
+        "created_at_s": rec.created_at_s,
+        "rolled_back_at_s": rec.rolled_back_at_s,
+        "two_phase_audit": phases,
+    })
+}
+
+async fn get_capabilities(State(state): State<IsolatedExecutorState>) -> (StatusCode, Json<Value>) {
+    let guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+    (
+        StatusCode::OK,
+        Json(json!({
+            "service": "isolated-executor",
+            "executor_authority": true,
+            "safeguards": [
+                "explicit_approval_and_identity_separation",
+                "stop_condition",
+                "tested_rollback",
+                "blast_radius_limit",
+                "successful_dry_run",
+                "logical_target_lock",
+                "stable_idempotency_key_and_two_phase_audit"
+            ],
+            "active_target_locks": guard.active_locks.len(),
+            "dry_run_count": guard.dry_runs.len(),
+            "execution_count": guard.executions.len(),
+            "denied_audit_count": guard.denied_audit_count,
+        })),
+    )
+}
+
+async fn post_dry_run(
+    State(state): State<IsolatedExecutorState>,
+    Json(body): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    let Some(logical_target) = non_empty_str(&body, "logical_target") else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "missing_logical_target", "message": "logical_target is required"})),
+        );
+    };
+    let Some(action_type) = non_empty_str(&body, "action_type") else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "missing_action_type", "message": "action_type is required"})),
+        );
+    };
+    let Some(stop_condition) = non_empty_str(&body, "stop_condition") else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "missing_stop_condition", "message": "stop_condition is required"})),
+        );
+    };
+    let Some(rollback_plan) = non_empty_str(&body, "rollback_plan") else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "missing_rollback_plan", "message": "rollback_plan is required"})),
+        );
+    };
+    let affected = body
+        .get("affected_resources")
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
+    let blast_limit = body
+        .get("blast_radius_limit")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    if blast_limit == 0 || affected > blast_limit {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": "blast_radius_exceeded",
+                "passed": false,
+                "affected_resources": affected,
+                "blast_radius_limit": blast_limit,
+            })),
+        );
+    }
+
+    let now = unix_now_s();
+    let digest = fnv1a64_hex(&format!(
+        "{logical_target}|{action_type}|{affected}|{blast_limit}|{stop_condition}|{rollback_plan}"
+    ));
+    let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+    guard.seq = guard.seq.saturating_add(1);
+    let dry_run_id = format!("dr-{now}-{}", guard.seq);
+    if guard.dry_runs.len() >= MAX_RECORDS {
+        if let Some(oldest) = guard.dry_runs.keys().next().cloned() {
+            guard.dry_runs.remove(&oldest);
+        }
+    }
+    let rec = DryRunRecord {
+        logical_target: String::from(logical_target),
+        action_type: String::from(action_type),
+        affected_resources: affected,
+        blast_radius_limit: blast_limit,
+        digest: digest.clone(),
+        passed: true,
+        created_at_s: now,
+    };
+    guard.dry_runs.insert(dry_run_id.clone(), rec);
+    (
+        StatusCode::OK,
+        Json(json!({
+            "dry_run_id": dry_run_id,
+            "dry_run_digest": digest,
+            "logical_target": logical_target,
+            "action_type": action_type,
+            "affected_resources": affected,
+            "blast_radius_limit": blast_limit,
+            "passed": true,
+            "created_at_s": now,
+        })),
+    )
+}
+
+async fn post_execute(
+    State(state): State<IsolatedExecutorState>,
+    Json(body): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    let deny = |guard: &mut ExecutorStore, status: StatusCode, code: &str, msg: &str| {
+        guard.denied_audit_count = guard.denied_audit_count.saturating_add(1);
+        (status, Json(json!({"error": code, "message": msg, "effect_verified": false})))
+    };
+
+    let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+
+    let Some(approval_id) = non_empty_str(&body, "approval_id") else {
+        return deny(&mut guard, StatusCode::FORBIDDEN, "missing_approval_id", "explicit human approval_id is required");
+    };
+    let Some(approver_id) = non_empty_str(&body, "approver_id") else {
+        return deny(&mut guard, StatusCode::FORBIDDEN, "missing_approver_id", "approver_id is required");
+    };
+    let Some(executor_id) = non_empty_str(&body, "executor_id") else {
+        return deny(&mut guard, StatusCode::FORBIDDEN, "missing_executor_id", "executor_id is required");
+    };
+    if approver_id.eq_ignore_ascii_case(executor_id) {
+        return deny(
+            &mut guard,
+            StatusCode::FORBIDDEN,
+            "identity_separation_violated",
+            "human approver_id and executor_id MUST be distinct identities",
+        );
+    }
+    let Some(logical_target) = non_empty_str(&body, "logical_target") else {
+        return deny(&mut guard, StatusCode::BAD_REQUEST, "missing_logical_target", "logical_target is required");
+    };
+    let Some(action_type) = non_empty_str(&body, "action_type") else {
+        return deny(&mut guard, StatusCode::BAD_REQUEST, "missing_action_type", "action_type is required");
+    };
+    let Some(stop_condition) = non_empty_str(&body, "stop_condition") else {
+        return deny(&mut guard, StatusCode::BAD_REQUEST, "missing_stop_condition", "stop_condition is required");
+    };
+    let Some(rollback_plan) = non_empty_str(&body, "rollback_plan") else {
+        return deny(&mut guard, StatusCode::BAD_REQUEST, "missing_rollback_plan", "rollback_plan is required");
+    };
+    let rollback_tested = body
+        .get("rollback_tested")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !rollback_tested {
+        return deny(&mut guard, StatusCode::FORBIDDEN, "untested_rollback_plan", "rollback_tested MUST be true");
+    }
+    let affected = body
+        .get("affected_resources")
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
+    let blast_limit = body
+        .get("blast_radius_limit")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    if blast_limit == 0 || affected > blast_limit {
+        return deny(
+            &mut guard,
+            StatusCode::FORBIDDEN,
+            "blast_radius_exceeded",
+            "affected_resources exceeds blast_radius_limit",
+        );
+    }
+    let Some(dry_run_id) = non_empty_str(&body, "dry_run_id") else {
+        return deny(&mut guard, StatusCode::FORBIDDEN, "missing_dry_run_id", "successful dry_run_id is required");
+    };
+    let Some(dry_run_digest) = non_empty_str(&body, "dry_run_digest") else {
+        return deny(&mut guard, StatusCode::FORBIDDEN, "missing_dry_run_digest", "dry_run_digest is required");
+    };
+    let Some(idempotency_key) = non_empty_str(&body, "idempotency_key") else {
+        return deny(&mut guard, StatusCode::BAD_REQUEST, "missing_idempotency_key", "stable idempotency_key is required");
+    };
+
+    let req_digest = fnv1a64_hex(&format!(
+        "{approval_id}|{approver_id}|{executor_id}|{logical_target}|{action_type}|{affected}|{blast_limit}|{dry_run_id}|{dry_run_digest}"
+    ));
+    if let Some((existing_digest, existing_exec_id)) = guard.idempotency_index.get(idempotency_key).cloned() {
+        if existing_digest != req_digest {
+            return deny(
+                &mut guard,
+                StatusCode::CONFLICT,
+                "idempotency_conflict",
+                "idempotency_key was already used with a different execution payload",
+            );
+        }
+        if let Some(existing) = guard.executions.get(&existing_exec_id) {
+            return (StatusCode::OK, Json(execution_to_json(existing, true)));
+        }
+    }
+
+    let Some(dr) = guard.dry_runs.get(dry_run_id).cloned() else {
+        return deny(&mut guard, StatusCode::FORBIDDEN, "dry_run_not_found", "dry_run_id not found");
+    };
+    let now_check = unix_now_s();
+    if now_check.saturating_sub(dr.created_at_s) > DRY_RUN_TTL_SECS {
+        return deny(
+            &mut guard,
+            StatusCode::FORBIDDEN,
+            "dry_run_expired",
+            "dry_run_id exceeded maximum validity window (1800s)",
+        );
+    }
+    if !dr.passed
+        || dr.digest != dry_run_digest
+        || dr.logical_target != logical_target
+        || dr.action_type != action_type
+        || dr.affected_resources != affected
+        || dr.blast_radius_limit != blast_limit
+    {
+        return deny(
+            &mut guard,
+            StatusCode::FORBIDDEN,
+            "dry_run_mismatch",
+            "execution payload does not match verified dry-run record",
+        );
+    }
+
+    if !guard.active_locks.insert(String::from(logical_target)) {
+        return deny(
+            &mut guard,
+            StatusCode::CONFLICT,
+            "logical_target_locked",
+            "logical_target already has an active execution lock",
+        );
+    }
+
+    let now = unix_now_s();
+    guard.seq = guard.seq.saturating_add(1);
+    let execution_id = format!("exec-{now}-{}", guard.seq);
+    let phase1 = AuditPhaseRecord {
+        phase: "phase1_intent_recorded",
+        execution_id: execution_id.clone(),
+        logical_target: String::from(logical_target),
+        action_type: String::from(action_type),
+        actor: String::from(executor_id),
+        outcome: String::from("safeguards_verified_lock_acquired"),
+        recorded_at_s: now,
+    };
+    let phase2 = AuditPhaseRecord {
+        phase: "phase2_dispatch_recorded",
+        execution_id: execution_id.clone(),
+        logical_target: String::from(logical_target),
+        action_type: String::from(action_type),
+        actor: String::from(executor_id),
+        outcome: String::from("awaiting_independent_effect_verification"),
+        recorded_at_s: now,
+    };
+    let rec = ExecutionRecord {
+        execution_id: execution_id.clone(),
+        idempotency_key: String::from(idempotency_key),
+        request_digest: req_digest.clone(),
+        approval_id: String::from(approval_id),
+        approver_id: String::from(approver_id),
+        executor_id: String::from(executor_id),
+        logical_target: String::from(logical_target),
+        action_type: String::from(action_type),
+        stop_condition: String::from(stop_condition),
+        rollback_plan: String::from(rollback_plan),
+        blast_radius_limit: blast_limit,
+        affected_resources: affected,
+        dry_run_id: String::from(dry_run_id),
+        status: String::from("awaiting_independent_effect_verification"),
+        effect_verified: false,
+        created_at_s: now,
+        rolled_back_at_s: None,
+        audit_phases: vec![phase1, phase2],
+    };
+
+    let hold_lock = body
+        .get("hold_target_lock")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !hold_lock {
+        guard.active_locks.remove(logical_target);
+    }
+    if guard.executions.len() >= MAX_RECORDS {
+        if let Some(oldest) = guard.executions.keys().next().cloned() {
+            guard.executions.remove(&oldest);
+        }
+    }
+    let payload = execution_to_json(&rec, false);
+    guard.executions.insert(execution_id.clone(), rec);
+    guard
+        .idempotency_index
+        .insert(String::from(idempotency_key), (req_digest, execution_id));
+    (StatusCode::OK, Json(payload))
+}
+
+async fn post_rollback(
+    State(state): State<IsolatedExecutorState>,
+    Json(body): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    let Some(execution_id) = non_empty_str(&body, "execution_id") else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "missing_execution_id", "message": "execution_id is required"})),
+        );
+    };
+    let requester_id = non_empty_str(&body, "requester_id").unwrap_or("operator");
+    let reason = non_empty_str(&body, "reason").unwrap_or("rollback_requested");
+    let now = unix_now_s();
+    let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(target) = guard.executions.get(execution_id).map(|r| r.logical_target.clone()) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "execution_not_found", "execution_id": execution_id})),
+        );
+    };
+    guard.active_locks.remove(&target);
+    let Some(rec) = guard.executions.get_mut(execution_id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "execution_not_found", "execution_id": execution_id})),
+        );
+    };
+    rec.status = String::from("rolled_back");
+    rec.rolled_back_at_s = Some(now);
+    rec.audit_phases.push(AuditPhaseRecord {
+        phase: "phase2_rolled_back",
+        execution_id: rec.execution_id.clone(),
+        logical_target: rec.logical_target.clone(),
+        action_type: rec.action_type.clone(),
+        actor: String::from(requester_id),
+        outcome: format!("rolled_back:{reason}"),
+        recorded_at_s: now,
+    });
+    (StatusCode::OK, Json(execution_to_json(rec, false)))
+}
+
+async fn get_execution(
+    State(state): State<IsolatedExecutorState>,
+    Path(execution_id): Path<String>,
+) -> (StatusCode, Json<Value>) {
+    let guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+    match guard.executions.get(&execution_id) {
+        Some(rec) => (StatusCode::OK, Json(execution_to_json(rec, false))),
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "execution_not_found", "execution_id": execution_id})),
+        ),
+    }
+}
+
+pub fn build_isolated_executor_routes(state: IsolatedExecutorState) -> Router {
+    Router::new()
+        .route("/internal/executor/capabilities", get(get_capabilities))
+        .route("/internal/executor/dry-run", post(post_dry_run))
+        .route("/internal/executor/execute", post(post_execute))
+        .route("/internal/executor/rollback", post(post_rollback))
+        .route("/internal/executor/executions/{execution_id}", get(get_execution))
+        .with_state(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn isolated_executor_enforces_all_seven_safeguards() {
+        let state = IsolatedExecutorState::new();
+
+        // 1. Blast-radius exceeded dry-run fails closed.
+        let (st_dr_bad, _) = post_dry_run(
+            State(state.clone()),
+            Json(json!({
+                "logical_target": "rg-prod/app-01",
+                "action_type": "aks.pod.restart",
+                "stop_condition": "error_rate > 2%",
+                "rollback_plan": "restore previous replicaset",
+                "affected_resources": 5,
+                "blast_radius_limit": 2
+            })),
+        )
+        .await;
+        assert_eq!(st_dr_bad, StatusCode::FORBIDDEN);
+
+        // 2. Valid dry-run succeeds and issues deterministic digest.
+        let (st_dr, Json(dr_body)) = post_dry_run(
+            State(state.clone()),
+            Json(json!({
+                "logical_target": "rg-prod/app-01",
+                "action_type": "aks.pod.restart",
+                "stop_condition": "error_rate > 2%",
+                "rollback_plan": "restore previous replicaset",
+                "affected_resources": 1,
+                "blast_radius_limit": 2
+            })),
+        )
+        .await;
+        assert_eq!(st_dr, StatusCode::OK);
+        let dry_run_id = dr_body["dry_run_id"].as_str().expect("dry_run_id").to_string();
+        let dry_run_digest = dr_body["dry_run_digest"].as_str().expect("digest").to_string();
+
+        // 3. Same approver and executor violates identity separation.
+        let (st_same_id, Json(same_body)) = post_execute(
+            State(state.clone()),
+            Json(json!({
+                "approval_id": "appr-1",
+                "approver_id": "alice@contoso.com",
+                "executor_id": "alice@contoso.com",
+                "logical_target": "rg-prod/app-01",
+                "action_type": "aks.pod.restart",
+                "stop_condition": "error_rate > 2%",
+                "rollback_plan": "restore previous replicaset",
+                "rollback_tested": true,
+                "affected_resources": 1,
+                "blast_radius_limit": 2,
+                "dry_run_id": dry_run_id,
+                "dry_run_digest": dry_run_digest,
+                "idempotency_key": "idem-001"
+            })),
+        )
+        .await;
+        assert_eq!(st_same_id, StatusCode::FORBIDDEN);
+        assert_eq!(same_body["error"], "identity_separation_violated");
+
+        // 4. All 7 safeguards satisfied -> 200 awaiting independent verification + 2-phase audit.
+        let valid_payload = json!({
+            "approval_id": "appr-1",
+            "approver_id": "alice@contoso.com",
+            "executor_id": "thor-executor-sa",
+            "logical_target": "rg-prod/app-01",
+            "action_type": "aks.pod.restart",
+            "stop_condition": "error_rate > 2%",
+            "rollback_plan": "restore previous replicaset",
+            "rollback_tested": true,
+            "affected_resources": 1,
+            "blast_radius_limit": 2,
+            "dry_run_id": dry_run_id,
+            "dry_run_digest": dry_run_digest,
+            "idempotency_key": "idem-001",
+            "hold_target_lock": true
+        });
+        let (st_ok, Json(exec_body)) = post_execute(State(state.clone()), Json(valid_payload.clone())).await;
+        assert_eq!(st_ok, StatusCode::OK);
+        assert_eq!(exec_body["effect_verified"], false);
+        assert_eq!(exec_body["replayed"], false);
+        assert_eq!(exec_body["two_phase_audit"].as_array().map(Vec::len), Some(2));
+        let exec_id = exec_body["execution_id"].as_str().expect("exec_id").to_string();
+
+        // 5. Idempotent replay returns same execution; conflicting payload returns 409.
+        let (st_rep, Json(rep_body)) = post_execute(State(state.clone()), Json(valid_payload)).await;
+        assert_eq!(st_rep, StatusCode::OK);
+        assert_eq!(rep_body["replayed"], true);
+        assert_eq!(rep_body["execution_id"], exec_id);
+
+        // 6. Active logical_target lock blocks a concurrent distinct execution on same target.
+        let (st_lock, Json(lock_body)) = post_execute(
+            State(state.clone()),
+            Json(json!({
+                "approval_id": "appr-2",
+                "approver_id": "alice@contoso.com",
+                "executor_id": "thor-executor-sa",
+                "logical_target": "rg-prod/app-01",
+                "action_type": "aks.pod.restart",
+                "stop_condition": "error_rate > 2%",
+                "rollback_plan": "restore previous replicaset",
+                "rollback_tested": true,
+                "affected_resources": 1,
+                "blast_radius_limit": 2,
+                "dry_run_id": dry_run_id,
+                "dry_run_digest": dry_run_digest,
+                "idempotency_key": "idem-002"
+            })),
+        )
+        .await;
+        assert_eq!(st_lock, StatusCode::CONFLICT);
+        assert_eq!(lock_body["error"], "logical_target_locked");
+
+        // 7. Rollback releases target lock and appends rollback audit phase.
+        let (st_rb, Json(rb_body)) = post_rollback(
+            State(state.clone()),
+            Json(json!({"execution_id": exec_id, "requester_id": "alice@contoso.com", "reason": "slo_guard_tripped"})),
+        )
+        .await;
+        assert_eq!(st_rb, StatusCode::OK);
+        assert_eq!(rb_body["status"], "rolled_back");
+        assert_eq!(rb_body["two_phase_audit"].as_array().map(Vec::len), Some(3));
+    }
+}

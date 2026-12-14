@@ -70,7 +70,15 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
     state.requests_total.fetch_add(1, Ordering::Relaxed);
     match (eff_method, norm_path) {
         ("GET", "/healthz") => {
-            let body = serde_json::json!({"service": state.cfg.service_id, "status": "ok"});
+            let uptime_seconds = state.started_at.elapsed().as_secs();
+            let mut body = serde_json::json!({
+                "service": state.cfg.service_id,
+                "status": "ok",
+                "uptime_seconds": uptime_seconds,
+            });
+            if let Some(rss_mb) = read_process_rss_mb() {
+                body["rss_mb"] = serde_json::json!(rss_mb);
+            }
             return json_api_response(StatusCode::OK, &body, None, &[], head_only);
         }
         ("GET", "/readyz") => {

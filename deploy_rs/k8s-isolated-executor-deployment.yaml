@@ -1,0 +1,64 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fdai-isolated-executor
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fdai-isolated-executor
+  template:
+    metadata:
+      labels:
+        app: fdai-isolated-executor
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: "8013"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: isolated-executor
+          image: fdai-isolated-executor:distroless
+          ports:
+            - containerPort: 8013
+          env:
+            - name: FDAI_ISOLATED_EXECUTOR_HOST
+              value: "0.0.0.0"
+            - name: HOST
+              value: "0.0.0.0"
+            - name: FDAI_ISOLATED_EXECUTOR_PORT
+              value: "8013"
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8013
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8013
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: exec-tmp
+              mountPath: /tmp
+      volumes:
+        - name: exec-tmp
+          emptyDir: {}

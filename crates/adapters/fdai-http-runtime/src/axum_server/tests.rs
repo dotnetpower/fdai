@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 
 use super::*;
 use crate::auth::{AuthMode, OperatorAuthenticator};
@@ -331,6 +332,67 @@ async fn live_ontology_reasoning_endpoints_enforce_causality_confounders_and_non
 
     let (st_bad, _) = post_twin(serde_json::json!({"edges": [{"from": "", "to": "latency", "weight": 1.0}], "branches": []})).await;
     assert_eq!(st_bad, StatusCode::BAD_REQUEST);
+
+    srv.abort();
+}
+
+#[tokio::test]
+async fn service_routes_enforce_auth_and_healthz_reports_metrics() {
+    use axum::routing::post;
+    use http_body_util::BodyExt as _;
+    use hyper_util::client::legacy::Client;
+    use hyper_util::rt::TokioExecutor;
+
+    let cfg = ServerRuntimeConfig::from_env_and_args("test-service", 0, false, &[]);
+    let compat = CompatRouter::new();
+    let mut env_map = BTreeMap::new();
+    env_map.insert(String::from("FDAI_E2E_BEARER"), String::from("test-bearer-secret-token"));
+    let auth = OperatorAuthenticator::from_env_map(&env_map, None).expect("auth");
+    let routes = Router::new().route("/internal/ping", post(|| async { "pong" }));
+    let app = build_axum_router_with_routes(cfg, compat, auth, routes);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let srv = tokio::spawn(async move {
+        let _ = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await;
+    });
+    let client: Client<hyper_util::client::legacy::connect::HttpConnector, Body> =
+        Client::builder(TokioExecutor::new()).build_http();
+
+    let unauth_req = hyper::Request::builder()
+        .method(Method::POST)
+        .uri(format!("http://{addr}/internal/ping"))
+        .body(Body::empty())
+        .expect("req");
+    let unauth_resp = client.request(unauth_req).await.expect("resp");
+    assert_eq!(unauth_resp.status(), StatusCode::UNAUTHORIZED);
+
+    let auth_req = hyper::Request::builder()
+        .method(Method::POST)
+        .uri(format!("http://{addr}/internal/ping"))
+        .header(header::AUTHORIZATION, "Bearer test-bearer-secret-token")
+        .body(Body::empty())
+        .expect("req");
+    let auth_resp = client.request(auth_req).await.expect("resp");
+    assert_eq!(auth_resp.status(), StatusCode::OK);
+
+    let hz_req = hyper::Request::builder()
+        .method(Method::GET)
+        .uri(format!("http://{addr}/healthz"))
+        .body(Body::empty())
+        .expect("req");
+    let hz_resp = client.request(hz_req).await.expect("resp");
+    assert_eq!(hz_resp.status(), StatusCode::OK);
+    let hz_bytes = hz_resp.into_body().collect().await.expect("body").to_bytes();
+    let hz_json: serde_json::Value = serde_json::from_slice(&hz_bytes).expect("json");
+    assert_eq!(hz_json["status"], "ok");
+    assert!(hz_json.get("uptime_seconds").and_then(serde_json::Value::as_u64).is_some());
+    #[cfg(target_os = "linux")]
+    assert!(hz_json.get("rss_mb").and_then(serde_json::Value::as_f64).is_some_and(|v| v > 0.0));
 
     srv.abort();
 }

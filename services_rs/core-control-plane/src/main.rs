@@ -104,6 +104,7 @@ async fn main() {
     );
     fdai_core_control_plane::telemetry_series_collector::spawn_temporal_causal_schema_bootstrap();
     fdai_core_control_plane::catalog_materializer::spawn_startup_catalog_bootstrap();
+    fdai_core_control_plane::startup_readiness::spawn_startup_readiness_publisher();
     let observer_state =
         fdai_core_control_plane::azure_inventory_observer::AzureInventoryObserverState::from_env();
     observer_state.spawn_background_loop();

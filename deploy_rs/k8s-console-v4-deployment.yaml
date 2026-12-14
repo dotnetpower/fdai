@@ -30,8 +30,16 @@ spec:
               value: "5290"
             - name: FDAI_OPERATOR_URL
               value: "http://fdai-operator-service:8010"
+            - name: FDAI_INGESTION_URL
+              value: "http://fdai-document-ingestion-api:8011"
+            - name: FDAI_WORKER_URL
+              value: "http://fdai-document-processing-worker:8012"
+            - name: FDAI_EXECUTOR_URL
+              value: "http://fdai-isolated-executor:8013"
             - name: FDAI_CORE_URL
               value: "http://fdai-core-control-plane:8014"
+            - name: FDAI_KNOWLEDGE_URL
+              value: "http://fdai-system-knowledge-service:8016"
             - name: FDAI_STENCIL_ENFORCE_INACTIVE_MENUS
               value: "1"
             - name: FDAI_CONSOLE_V4_ALLOW_DB_WRITES

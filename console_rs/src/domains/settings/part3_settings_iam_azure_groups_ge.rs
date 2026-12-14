@@ -1727,13 +1727,36 @@ pub(super) async fn probe_service_healthz(name: &'static str, port: u16, base_ur
     };
 
     let started = Instant::now();
-    let res = timeout(Duration::from_millis(150), http.request(req)).await;
+    let res = timeout(Duration::from_millis(350), http.request(req)).await;
     match res {
         Ok(Ok(resp)) => {
             let code = resp.status().as_u16();
-            let _ = timeout(Duration::from_millis(100), resp.into_body().collect()).await;
+            let parsed_body: Option<Value> = match timeout(
+                Duration::from_millis(150),
+                resp.into_body().collect(),
+            )
+            .await
+            {
+                Ok(Ok(collected)) => {
+                    let bytes = collected.to_bytes();
+                    if bytes.len() <= 8192 {
+                        serde_json::from_slice::<Value>(&bytes).ok()
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
             let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-            json!({
+            let rss_mb = parsed_body
+                .as_ref()
+                .and_then(|v| v.get("rss_mb"))
+                .and_then(Value::as_f64);
+            let uptime_seconds = parsed_body
+                .as_ref()
+                .and_then(|v| v.get("uptime_seconds"))
+                .and_then(Value::as_u64);
+            let mut out = json!({
                 "service": name,
                 "port": port,
                 "healthz_path": "/healthz",
@@ -1741,7 +1764,24 @@ pub(super) async fn probe_service_healthz(name: &'static str, port: u16, base_ur
                 "http_status": code,
                 "latency_ms": elapsed_ms,
                 "measurement_state": "measured"
-            })
+            });
+            if let Some(mb) = rss_mb {
+                out["rss_mb"] = json!(mb);
+            }
+            if let Some(up) = uptime_seconds {
+                out["uptime_seconds"] = json!(up);
+                let up_label = if up >= 86_400 {
+                    format!("{}d {}h", up / 86_400, (up % 86_400) / 3_600)
+                } else if up >= 3_600 {
+                    format!("{}h {}m", up / 3_600, (up % 3_600) / 60)
+                } else if up >= 60 {
+                    format!("{}m {}s", up / 60, up % 60)
+                } else {
+                    format!("{up}s")
+                };
+                out["uptime"] = json!(up_label);
+            }
+            out
         }
         _ => json!({
             "service": name,
