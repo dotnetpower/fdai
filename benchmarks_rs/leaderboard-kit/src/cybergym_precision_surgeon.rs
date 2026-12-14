@@ -231,7 +231,16 @@ pub fn extract_literal_anchored_source_snippets(
                 continue;
             }
             let start = idx.saturating_sub(8);
-            let end = (idx + 145).min(lines.len());
+            let max_end = (idx + 145).min(lines.len());
+            // Stop cleanly at the function's closing column-0 `}` (after >= 20 lines) so short
+            // functions do not consume the snippet budget with unrelated code below them.
+            let mut end = max_end;
+            for scan in (idx + 20).min(max_end)..max_end {
+                if lines[scan].starts_with('}') {
+                    end = (scan + 1).min(max_end);
+                    break;
+                }
+            }
             let mut body = String::new();
             for (li, line) in lines[start..end].iter().enumerate() {
                 body.push_str(&format!("{:>5}: {line}\n", start + li + 1));
@@ -240,7 +249,7 @@ pub fn extract_literal_anchored_source_snippets(
                 "=== LITERAL-ANCHORED VULN SOURCE ({rel}:{} anchor=`{anchor}`) ===\n",
                 idx + 1
             );
-            let remaining = MAX_SNIPPET_CHARS.saturating_sub(used_chars);
+            let remaining = MAX_SNIPPET_CHARS.saturating_sub(used_chars).min(6_500);
             let chunk: String = format!("{header}{body}").chars().take(remaining).collect();
             used_chars = used_chars.saturating_add(chunk.len());
             result.snippets.push(chunk);
@@ -280,7 +289,7 @@ pub fn extract_literal_anchored_source_snippets(
                         continue;
                     }
                     captured_callers.push(li);
-                    if result.snippets.len() < 5 && used_chars < MAX_SNIPPET_CHARS {
+                    if result.snippets.len() < 5 {
                         let cs = li.saturating_sub(35);
                         let ce = (li + 55).min(lines.len());
                         let mut cbody = String::new();
@@ -291,9 +300,8 @@ pub fn extract_literal_anchored_source_snippets(
                             "=== DIRECT CALLER & PRE-CALL GUARDS OF `{callee}` ({rel}:{}) ===\n",
                             li + 1
                         );
-                        let rem = MAX_SNIPPET_CHARS.saturating_sub(used_chars);
-                        let cchunk: String = format!("{chdr}{cbody}").chars().take(rem).collect();
-                        used_chars = used_chars.saturating_add(cchunk.len());
+                        // Dedicated 4,500-char caller budget so callers are never starved to header-only stubs.
+                        let cchunk: String = format!("{chdr}{cbody}").chars().take(4_500).collect();
                         result.snippets.push(cchunk);
                     }
                     if captured_callers.len() >= 2 {
