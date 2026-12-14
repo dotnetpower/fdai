@@ -1045,6 +1045,47 @@ impl LifecycleHubState {
         Ok(eval)
     }
 
+    fn compute_report_freshness(data: &PersistedLifecycleHubData, inst: &InstallationRecord) -> &'static str {
+        let has_plan_report = data
+            .plans
+            .values()
+            .any(|p| p.installation_id == inst.installation_id && !p.reports.is_empty());
+        if inst.current_release.is_none() && !has_plan_report {
+            return "never_reported";
+        }
+        let now = now_unix_secs();
+        match parse_rfc3339_to_unix(&inst.reported_at) {
+            Some(ts) if now.saturating_sub(ts) <= 86_400 => "recent",
+            Some(_) => "stale",
+            None => "never_reported",
+        }
+    }
+
+    fn compute_lifecycle_stage(
+        inst: &InstallationRecord,
+        open_plan: Option<&PlanRecord>,
+        target_release: Option<&str>,
+    ) -> &'static str {
+        if inst.current_release.is_none() {
+            if open_plan.is_some() {
+                return "plan_issued_awaiting_agent";
+            }
+            return "enrolled_awaiting_report";
+        }
+        if open_plan.is_some() {
+            return "upgrade_plan_issued";
+        }
+        if let (Some(cur), Some(target)) = (inst.current_release.as_deref(), target_release) {
+            if cur != target {
+                return "upgrade_available";
+            }
+        }
+        if inst.health.as_deref() != Some("healthy") {
+            return "attention_needed";
+        }
+        "up_to_date"
+    }
+
     #[must_use]
     pub fn build_installation_summary(data: &PersistedLifecycleHubData, inst: &InstallationRecord) -> Value {
         let open_plan = data.plans.values().find(|p| p.installation_id == inst.installation_id && p.is_open());
@@ -1055,12 +1096,26 @@ impl LifecycleHubState {
             (Some(w), Some(end)) => w.start.as_str() <= now_s.as_str() && now_s.as_str() < end,
             _ => false,
         };
+        let target_release = open_plan
+            .map(|p| p.target_release_id.as_str())
+            .or_else(|| inst.last_evaluation.as_ref().and_then(|e| e.target_release_id.as_deref()));
+        let report_freshness = Self::compute_report_freshness(data, inst);
+        let lifecycle_stage = Self::compute_lifecycle_stage(inst, open_plan, target_release);
         json!({
             "installation_id": inst.installation_id,
             "channel": inst.channel,
             "version_range": inst.version_range,
+            "region": inst.region,
+            "product": inst.product,
+            "console_url": Value::Null,
+            "reported_at": inst.reported_at,
+            "entity_count": inst.entities.len(),
             "current_release": inst.current_release,
-            "target_release_id": open_plan.map(|p| p.target_release_id.as_str()).or_else(|| inst.last_evaluation.as_ref().and_then(|e| e.target_release_id.as_deref())),
+            "target_release_id": target_release,
+            "open_plan_id": open_plan.map(|p| p.plan_id.as_str()),
+            "open_plan_expires_at": open_plan.map(|p| p.expires_at.as_str()),
+            "report_freshness": report_freshness,
+            "lifecycle_stage": lifecycle_stage,
             "outcome": inst.last_evaluation.as_ref().map(|e| e.outcome.as_str()),
             "health": inst.health,
             "next_window_starts_at": first_win.map(|w| w.start.as_str()),
@@ -1072,7 +1127,8 @@ impl LifecycleHubState {
 
     #[must_use]
     pub fn build_installation_detail(data: &PersistedLifecycleHubData, inst: &InstallationRecord) -> Value {
-        let open_plan = data.plans.values().find(|p| p.installation_id == inst.installation_id && p.is_open()).map(|p| {
+        let open_plan_rec = data.plans.values().find(|p| p.installation_id == inst.installation_id && p.is_open());
+        let open_plan = open_plan_rec.map(|p| {
             json!({
                 "plan_id": p.plan_id,
                 "sequence": p.sequence,
@@ -1080,6 +1136,11 @@ impl LifecycleHubState {
                 "expires_at": p.expires_at,
             })
         });
+        let target_release = open_plan_rec
+            .map(|p| p.target_release_id.as_str())
+            .or_else(|| inst.last_evaluation.as_ref().and_then(|e| e.target_release_id.as_deref()));
+        let report_freshness = Self::compute_report_freshness(data, inst);
+        let lifecycle_stage = Self::compute_lifecycle_stage(inst, open_plan_rec, target_release);
         let mut reports: Vec<&PlanReportRecord> = data
             .plans
             .values()
@@ -1092,6 +1153,9 @@ impl LifecycleHubState {
             "installation_id": inst.installation_id,
             "enrollment": inst.enrollment,
             "console_url": Value::Null,
+            "product": inst.product,
+            "report_freshness": report_freshness,
+            "lifecycle_stage": lifecycle_stage,
             "settings": {
                 "channel": inst.channel,
                 "version_range": inst.version_range,

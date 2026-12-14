@@ -47,3 +47,13 @@ export function CatalogIcon(): JSX.Element {
     </svg>
   );
 }
+
+export function DeployIcon(): JSX.Element {
+  return (
+    <svg {...iconProps} aria-hidden="true">
+      <path d="M12 3 V15" />
+      <path d="M7.5 10.5 L12 15 L16.5 10.5" />
+      <path d="M4 17 V19 A2 2 0 0 0 6 21 H18 A2 2 0 0 0 20 19 V17" />
+    </svg>
+  );
+}

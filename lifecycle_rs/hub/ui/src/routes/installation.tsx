@@ -2,6 +2,8 @@ import { useMemo, useState } from "preact/hooks";
 import { hubApi, type InstallationDetail } from "../api";
 import { AsyncBoundary } from "../components/async-boundary";
 import { Badge, HealthBadge, OutcomeBadge } from "../components/badge";
+import { ChannelBadges } from "../components/channel-badges";
+import { InstallationPipeline } from "../components/installation-pipeline";
 import { InstallationSummary, safeConsoleUrl } from "../components/installation-summary";
 import { Link } from "../components/link";
 import { ConstraintResults } from "../components/constraint-results";
@@ -129,28 +131,41 @@ export function InstallationPage({ installationId }: { installationId: string })
             </div>
             <div class="m-head">
               <div>
-                <h1>{installation.installation_id}</h1>
+                <div class="lc-title-chips">
+                  <h1>{installation.installation_id}</h1>
+                  <ChannelBadges channels={[installation.settings.channel]} />
+                  <span class="badge mono">{installation.settings.region}</span>
+                  <Badge variant={postureVariant}>{postureLabel}</Badge>
+                </div>
                 <div class="sub">
                   {tr(locale, "Installed release", "설치된 릴리스")}{" "}
-                  {installation.current_release ?? tr(locale, "Not reported", "미보고")} ·{" "}
+                  {installation.current_release ? `v${installation.current_release}` : tr(locale, "Not reported", "미보고")} ·{" "}
                   {tr(locale, "last report", "최근 보고")}{" "}
                   {formatTimestamp(installation.reported_at, undefined, locale)} (
                   {formatRelative(installation.reported_at, new Date(), locale)})
                 </div>
-                <div class="acts">
-                  {consoleUrl && (
-                    <a class="btn primary" href={consoleUrl} target="_blank" rel="noreferrer">
-                      {tr(locale, "Open FDAI Console", "FDAI Console 열기")}
-                    </a>
-                  )}
-                  <button type="button" class="btn" onClick={detail.reload}>
-                    {tr(locale, "Refresh", "새로 고침")}
-                  </button>
-                </div>
+              </div>
+              <div class="acts">
+                {consoleUrl && (
+                  <a class="btn primary" href={consoleUrl} target="_blank" rel="noreferrer">
+                    {tr(locale, "Open FDAI Console ↗", "FDAI Console 열기 ↗")}
+                  </a>
+                )}
+                <button type="button" class="btn" onClick={detail.reload}>
+                  {tr(locale, "Refresh", "새로 고침")}
+                </button>
               </div>
             </div>
 
-            {notice && <p class="banner" role="status">{notice}</p>}
+            {notice && <p class="banner ok" role="status">{notice}</p>}
+            <InstallationPipeline
+              installation={installation}
+              releases={releases.status === "ready" ? releases.data.releases : null}
+              onUpdated={(msg) => {
+                setNotice(msg);
+                detail.reload();
+              }}
+            />
             <InstallationSummary
               installation={installation}
               releases={releases.status === "ready" ? releases.data.releases : null}

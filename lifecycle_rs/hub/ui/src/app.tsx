@@ -9,6 +9,7 @@ import { BundleImportPage } from "./routes/bundle-import";
 import { CatalogPage } from "./routes/catalog";
 import { CommandsPage } from "./routes/commands";
 import { ConfirmationsPage } from "./routes/confirmations";
+import { DeployPage } from "./routes/deploy";
 import { EnrollmentsPage } from "./routes/enrollments";
 import { InstallationPage } from "./routes/installation";
 import { InstallationsPage } from "./routes/installations";
@@ -47,6 +48,8 @@ function Screen({ route }: { route: Route }) {
       return <InstallationPage installationId={route.installationId} />;
     case "plan":
       return <PlanPage installationId={route.installationId} planId={route.planId} />;
+    case "deploy":
+      return <DeployPage />;
     case "enrollments":
       return <EnrollmentsPage selectedId={null} />;
     case "enrollment":

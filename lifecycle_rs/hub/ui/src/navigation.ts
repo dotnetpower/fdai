@@ -12,13 +12,14 @@ import {
   auditPath,
   availableReleasesPath,
   bundleImportPath,
+  deployPath,
   enrollmentsPath,
   installationsPath,
   updatesPath,
   type Route,
 } from "./router";
 
-export type NavItemId = "installations" | "updates" | "enrollments";
+export type NavItemId = "installations" | "updates" | "deploy" | "enrollments";
 
 export interface NavItem {
   id: NavItemId;
@@ -46,15 +47,22 @@ export const NAV_GROUPS: readonly NavGroup[] = [
         id: "installations",
         href: installationsPath(),
         en: "Installations",
-        ko: "설치 환경",
+        ko: "설치 현황",
         kinds: ["installations", "installation", "plan"],
       },
       {
         id: "updates",
         href: updatesPath(),
-        en: "Updates & Catalog",
-        ko: "업데이트 · 카탈로그",
+        en: "Releases & Catalog",
+        ko: "릴리스 · 카탈로그",
         kinds: ["updates", "catalog", "releases", "bundle-import", "configurations", "audit"],
+      },
+      {
+        id: "deploy",
+        href: deployPath(),
+        en: "Deploy & Install",
+        ko: "설치 · 배포 마법사",
+        kinds: ["deploy"],
       },
       {
         id: "enrollments",
@@ -100,9 +108,10 @@ export interface ScreenTitle {
 }
 
 const SCREEN_TITLES: Record<Route["kind"], ScreenTitle> = {
-  installations: { en: "Installations", ko: "설치 환경" },
+  installations: { en: "Installations", ko: "설치 현황" },
   installation: { en: "Installation", ko: "설치 환경 상세" },
   plan: { en: "Plan", ko: "계획" },
+  deploy: { en: "Deploy & Install", ko: "설치 · 배포 마법사" },
   enrollments: { en: "Enrollment requests", ko: "등록 요청" },
   enrollment: { en: "Enrollment request", ko: "등록 요청 상세" },
   catalog: { en: "Release Catalog import", ko: "릴리스 카탈로그 가져오기" },

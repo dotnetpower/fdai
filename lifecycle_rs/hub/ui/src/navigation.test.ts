@@ -11,14 +11,14 @@ import { parseRoute } from "./router";
 const items = NAV_GROUPS.flatMap((group) => group.items);
 
 describe("sidebar navigation model", () => {
-  test("the sidebar exposes Installations, Updates & Catalog, and Enrollments in order", () => {
-    expect(items.map((item) => item.id)).toEqual(["installations", "updates", "enrollments"]);
+  test("the sidebar exposes Installations, Releases & Catalog, Deploy & Install, and Enrollments in order", () => {
+    expect(items.map((item) => item.id)).toEqual(["installations", "updates", "deploy", "enrollments"]);
     expect(items.map((item) => parseRoute(item.href).kind)).toEqual([
-      "installations", "updates", "enrollments",
+      "installations", "updates", "deploy", "enrollments",
     ]);
     for (const item of items) expect(isNavItemActive(item, parseRoute(item.href))).toBe(true);
-    expect(new Set(items.map((item) => item.en)).size).toBe(3);
-    expect(new Set(items.map((item) => item.ko)).size).toBe(3);
+    expect(new Set(items.map((item) => item.en)).size).toBe(4);
+    expect(new Set(items.map((item) => item.ko)).size).toBe(4);
   });
 
   test("installation detail and Plan screens keep Installations current", () => {
@@ -31,7 +31,7 @@ describe("sidebar navigation model", () => {
 
   test("every path marks at most one sidebar item current", () => {
     const paths = [
-      "/", "/installations/prod", "/enrollments", "/enrollments/enr-7", "/catalog", "/updates",
+      "/", "/installations/prod", "/deploy", "/enrollments", "/enrollments/enr-7", "/catalog", "/updates",
       "/available-releases", "/configuration-packages", "/bundle-import", "/audit", "/commands",
       "/confirmations", "/missing",
     ];
@@ -39,7 +39,8 @@ describe("sidebar navigation model", () => {
       const current = items.filter((item) => isNavItemActive(item, parseRoute(path)));
       expect(current.length, path).toBeLessThanOrEqual(1);
     }
-    expect(isNavItemActive(items[2]!, parseRoute("/enrollments/enr-7"))).toBe(true);
+    expect(isNavItemActive(items[2]!, parseRoute("/deploy"))).toBe(true);
+    expect(isNavItemActive(items[3]!, parseRoute("/enrollments/enr-7"))).toBe(true);
   });
 });
 
@@ -66,7 +67,7 @@ describe("Updates & Catalog section navigation", () => {
 describe("screen titles", () => {
   test("every reachable path has a distinct English and Korean screen name", () => {
     const paths = [
-      "/", "/installations/prod", "/installations/prod/plans/prod-00000002", "/enrollments",
+      "/", "/installations/prod", "/installations/prod/plans/prod-00000002", "/deploy", "/enrollments",
       "/enrollments/enr-7", "/catalog", "/updates", "/available-releases",
       "/configuration-packages", "/confirmations", "/bundle-import", "/commands", "/audit",
       "/missing",

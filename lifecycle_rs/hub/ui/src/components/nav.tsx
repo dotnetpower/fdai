@@ -14,7 +14,7 @@ import { NAV_GROUPS, isNavItemActive, type NavItemId } from "../navigation";
 import type { Route } from "../router";
 import { tr, useHubLocale } from "../locale";
 import { Link } from "./link";
-import { CatalogIcon, EnrollmentsIcon, InstallationsIcon } from "./nav-icons";
+import { CatalogIcon, DeployIcon, EnrollmentsIcon, InstallationsIcon } from "./nav-icons";
 import { useDisclosurePanel } from "./use-disclosure-panel";
 
 /** Lets a screen (for example, the onboarding launchpad) open the sidebar sign-in dialog. */
@@ -26,6 +26,7 @@ export function openEntraLoginDialog(): void {
 
 function NavIcon({ id }: { id: NavItemId }) {
   if (id === "updates") return <CatalogIcon />;
+  if (id === "deploy") return <DeployIcon />;
   if (id === "enrollments") return <EnrollmentsIcon />;
   return <InstallationsIcon />;
 }

@@ -546,6 +546,41 @@ fn sync_accounts_with_hub_entra(s: &mut BootstrapSessionState, hub: &LifecycleHu
 fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> Value {
     let active_entra = st.entra_session.read().ok().and_then(|g| g.clone());
     let telemetry = build_bootstrap_telemetry(active_entra.as_ref().map(|e| e.principal.as_str()), active_entra.as_ref().map(|e| e.auth_method.as_str()), &s.accounts, &s.runtime_platform, &s.region);
+    let (effective_release_hub_url, available_releases) = st
+        .data
+        .read()
+        .map(|guard| {
+            let url = if s.release_hub_url == DEFAULT_RELEASE_HUB_ENDPOINT
+                && !guard.release_connection.endpoint.trim().is_empty()
+            {
+                guard.release_connection.endpoint.clone()
+            } else {
+                s.release_hub_url.clone()
+            };
+            let rels: Vec<Value> = guard
+                .accepted_catalog
+                .as_ref()
+                .map(|c| {
+                    c.releases
+                        .iter()
+                        .filter(|r| !r.recalled)
+                        .map(|r| {
+                            let mut channels = r.channels.clone();
+                            crate::hub_catalog::sort_channels_in_place(&mut channels);
+                            json!({
+                                "release_id": r.release_id,
+                                "channels": channels,
+                                "platform_tag": r.platform_tag,
+                                "digest": r.digest,
+                                "image_count": r.images.len(),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            (url, rels)
+        })
+        .unwrap_or_else(|_| (s.release_hub_url.clone(), Vec::new()));
     json!({
         "phase": s.phase,
         "csrf_token": s.csrf_token,
@@ -559,6 +594,7 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
         "entra_session": active_entra,
         "telemetry": telemetry,
         "hub_key_id": st.hub_key_id,
+        "available_releases": available_releases,
         "guided_profile": {
             "region": s.region,
             "runtime_platform": s.runtime_platform,
@@ -566,7 +602,7 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
             "deployment_mode": s.deployment_mode,
             "monthly_cost_ceiling": s.monthly_cost_ceiling,
             "artifact_source": "hub",
-            "release_hub_url": s.release_hub_url,
+            "release_hub_url": effective_release_hub_url,
             "edition": s.edition,
             "default_lang": s.default_lang,
             "edition_watermark_free": s.edition == "lite-observe-alert"
@@ -1492,6 +1528,42 @@ mod tests {
         );
         assert!(validate_release_hub_url("https://hub.msfdai.com").is_ok());
         assert!(validate_release_hub_url("http://127.0.0.1:8022").is_ok());
+    }
+
+    #[test]
+    fn bootstrap_status_inherits_hub_release_endpoint_and_canonical_releases() {
+        let st = Arc::new(LifecycleHubState::open_ephemeral("https://hub.msfdai.com"));
+        {
+            let mut g = st.data.write().unwrap();
+            g.release_connection.endpoint = String::from("https://hub.msfdai.com");
+            g.accepted_catalog = Some(crate::hub_state::AcceptedCatalogState {
+                revision: 9,
+                sha256: String::from("abc"),
+                expires_at: String::from("2026-12-31T00:00:00Z"),
+                channels: std::collections::BTreeMap::new(),
+                releases: vec![crate::hub_state::AcceptedCatalogRelease {
+                    release_id: String::from("0.5.1"),
+                    channels: vec![String::from("RELEASE"), String::from("DEV"), String::from("RELEASE_CANDIDATE")],
+                    digest: String::from("dig-051"),
+                    source_commit: String::from("commit-051"),
+                    platform_tag: String::from("v0.5.1"),
+                    schema_target: Some(1),
+                    schema_range: None,
+                    images: Vec::new(),
+                    recalled: false,
+                    recall_notices: Vec::new(),
+                }],
+            });
+        }
+        let session = new_bootstrap_session(BootstrapDefaults::from_env());
+        let payload = render_status_payload(&session, &st);
+        assert_eq!(payload["guided_profile"]["release_hub_url"], "https://hub.msfdai.com");
+        assert_eq!(payload["available_releases"][0]["release_id"], "0.5.1");
+        assert_eq!(payload["available_releases"][0]["platform_tag"], "v0.5.1");
+        assert_eq!(
+            payload["available_releases"][0]["channels"],
+            json!(["DEV", "RELEASE_CANDIDATE", "RELEASE"])
+        );
         assert!(validate_release_hub_url("http://evil.example.com").is_err());
     }
 

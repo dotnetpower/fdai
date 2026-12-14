@@ -528,6 +528,22 @@
       setText("guided-subscription", account ? `${account.name} (${account.id})` : text("signInFirst"));
     }
     if ($("guided-region")) setText("guided-region", regionVal);
+    if ($("guided-release-hub")) {
+      setText("guided-release-hub", profile?.release_hub_url || "https://hub.msfdai.com");
+    }
+    if ($("guided-catalog-release")) {
+      const qs = new URLSearchParams(window.location.search);
+      const qRel = qs.get("release");
+      const qCh = qs.get("channel");
+      const avail = Array.isArray(status?.available_releases) ? status.available_releases : [];
+      if (qRel) {
+        setText("guided-catalog-release", qCh ? `v${qRel} [${qCh}]` : `v${qRel}`);
+      } else if (avail.length > 0) {
+        const top = avail[0];
+        const chText = Array.isArray(top.channels) && top.channels.length > 0 ? ` [${top.channels.join(", ")}]` : "";
+        setText("guided-catalog-release", `v${top.release_id}${chText}`);
+      }
+    }
     if ($("guided-cost")) {
       const ceiling = profile?.monthly_cost_ceiling;
       setText("guided-cost", Number.isSafeInteger(ceiling) ? `${ceiling} USD` : text("unavailable"));

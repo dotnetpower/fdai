@@ -32,12 +32,31 @@ export interface Evaluation {
   evaluated_at: string;
 }
 
+export type ReportFreshness = "recent" | "stale" | "never_reported";
+
+export type LifecycleStage =
+  | "plan_issued_awaiting_agent"
+  | "enrolled_awaiting_report"
+  | "upgrade_plan_issued"
+  | "upgrade_available"
+  | "attention_needed"
+  | "up_to_date";
+
 export interface InstallationSummary {
   installation_id: string;
   channel: string;
   version_range: string;
+  region?: string;
+  product?: string | null;
+  console_url?: string | null;
+  reported_at?: string;
+  entity_count?: number;
   current_release: string | null;
   target_release_id: string | null;
+  open_plan_id?: string | null;
+  open_plan_expires_at?: string | null;
+  report_freshness?: ReportFreshness;
+  lifecycle_stage?: LifecycleStage;
   outcome: Outcome | null;
   health: Health | null;
   next_window_starts_at: string | null;
@@ -113,6 +132,9 @@ export interface InstallationDetail {
   installation_id: string;
   enrollment: string;
   console_url?: string | null;
+  product?: string | null;
+  report_freshness?: ReportFreshness;
+  lifecycle_stage?: LifecycleStage;
   settings: {
     channel: string;
     version_range: string;
@@ -180,6 +202,10 @@ export interface ReleaseInventoryItem {
   schema_range: { minimum: number; maximum: number } | null;
   images: readonly { section: string; component: string; image_digest: string }[];
   recall_notices: readonly { sequence: number; action: string; notice_digest: string }[];
+  installed_count?: number;
+  targeted_count?: number;
+  installed_installation_ids?: readonly string[];
+  targeted_installation_ids?: readonly string[];
 }
 
 export interface ConfigurationInventoryItem {
@@ -528,9 +554,56 @@ export interface HubSetupStatus {
   storage_backend: string;
 }
 
+/** `GET /setup/api/status`: advisory local bootstrap status & synced Release Hub catalog. */
+export interface BootstrapAvailableRelease {
+  release_id: string;
+  channels: readonly string[];
+  platform_tag: string;
+  digest: string;
+  image_count: number;
+}
+
+export interface BootstrapStatus {
+  phase: string;
+  deployment_ready: boolean;
+  console_url: string | null;
+  message: string;
+  available_releases?: readonly BootstrapAvailableRelease[];
+  guided_profile: {
+    region: string;
+    runtime_platform: string;
+    database_placement: string;
+    deployment_mode: string;
+    release_hub_url: string;
+    edition: string;
+    monthly_cost_ceiling?: number;
+  };
+  supported_matrix?: {
+    runtimes: readonly string[];
+    databases: Readonly<Record<string, readonly string[]>>;
+    editions: readonly string[];
+  };
+}
+
 export const hubApi = {
   getSetupStatus: () =>
     request<HubSetupStatus>("/v1/setup/status", { signal: AbortSignal.timeout(5_000) }),
+  getBootstrapStatus: () =>
+    request<BootstrapStatus>("/setup/api/status", { signal: AbortSignal.timeout(5_000) }),
+  updateInstallationChannel: (installationId: string, channel: string, versionRange?: string) =>
+    request<InstallationDetail>(
+      `/v1/installations/${encodeURIComponent(installationId)}/channel`,
+      {
+        method: "POST",
+        body: JSON.stringify(versionRange ? { channel, version_range: versionRange } : { channel }),
+        signal: AbortSignal.timeout(10_000),
+      },
+    ),
+  recomputeInstallation: (installationId: string) =>
+    request<{ evaluation?: Evaluation }>(
+      `/v1/installations/${encodeURIComponent(installationId)}/recompute`,
+      { method: "POST", signal: AbortSignal.timeout(10_000) },
+    ),
   requestEnrollment,
   listBindableInstallations,
   listReleases: () =>

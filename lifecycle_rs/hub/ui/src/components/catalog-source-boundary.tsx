@@ -1,9 +1,10 @@
 import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
-import { request } from "../api";
+import { hubApi, request } from "../api";
 import { releaseChannelsFor } from "../channels";
 import { useAsync } from "../hooks/use-async";
 import { releaseStateLabel, tr, useHubLocale } from "../locale";
+import { deployPath } from "../router";
 import {
   hasCatalogTrustSource, type ReleaseCatalogPreview, type ReleaseConnection,
 } from "../routes/release-connection";
@@ -68,13 +69,26 @@ function LocalCatalogStatus({ title, connection }: {
           return <ul class="release-preview-list">{visibleReleases.map(release => {
             const detail = data.release_details?.[release.id];
             const channels = releaseChannelsFor(release.id, data);
-            return <li key={release.id} class="release-preview-item">
-              <code>{release.id}</code> ({releaseStateLabel(release.state, locale)})
-              <ChannelBadges channels={channels} />
-              {detail?.stencil_id && <span class="soft">
-                {" · "}{detail.stencil_id} · {detail.enabled_workloads.length} {tr(locale, "workloads", "워크로드")} · {detail.enabled_panel_count} {tr(locale, "menus", "메뉴")}
-                {detail.digest_verified ? ` · ✓ ${tr(locale, "OCI digests verified", "OCI 다이제스트 검증됨")}` : ""}
-              </span>}
+            const primaryChannel = selectedChannel ?? channels[channels.length - 1] ?? "DEV";
+            return <li key={release.id} class="release-preview-item lc-preview-row">
+              <div class="lc-preview-main">
+                <code>{release.id}</code> ({releaseStateLabel(release.state, locale)})
+                <ChannelBadges channels={channels} />
+                {detail?.stencil_id && <span class="soft">
+                  {" · "}{detail.stencil_id} · {detail.enabled_workloads.length} {tr(locale, "workloads", "워크로드")} · {detail.enabled_panel_count} {tr(locale, "menus", "메뉴")}
+                  {detail.digest_verified ? ` · ✓ ${tr(locale, "OCI digests verified", "OCI 다이제스트 검증됨")}` : ""}
+                </span>}
+              </div>
+              {release.state === "published" && (
+                <div class="lc-row-actions">
+                  <Link href={deployPath({ mode: "bootstrap", release: release.id, channel: primaryChannel })} class="btn">
+                    {tr(locale, "Install new →", "신규 설치 →")}
+                  </Link>
+                  <Link href={deployPath({ mode: "upgrade", release: release.id, channel: primaryChannel })} class="btn">
+                    {tr(locale, "Upgrade Plan", "계획 발급")}
+                  </Link>
+                </div>
+              )}
             </li>;
           })}</ul>;
         })()}
@@ -92,12 +106,17 @@ function LocalCatalogStatus({ title, connection }: {
 export function CatalogSourceBoundary({ title, children }: {
   title: string; children: ComponentChildren;
 }) {
-  const connection = useAsync(() => request<ReleaseConnection>(
-    "/v1/release-hub/connection", { signal: AbortSignal.timeout(10_000) },
-  ), []);
-  return <AsyncBoundary state={connection}>
-    {state => hasCatalogTrustSource(state)
-      ? children
-      : <LocalCatalogStatus title={title} connection={state} />}
+  const boundary = useAsync(async () => {
+    const [connection, setup] = await Promise.all([
+      request<ReleaseConnection>("/v1/release-hub/connection", { signal: AbortSignal.timeout(10_000) }),
+      hubApi.getSetupStatus().catch(() => null),
+    ]);
+    return { connection, catalogConfigured: Boolean(setup?.catalog_configured) };
+  }, []);
+  return <AsyncBoundary state={boundary}>
+    {({ connection, catalogConfigured }) =>
+      hasCatalogTrustSource(connection) || catalogConfigured
+        ? children
+        : <LocalCatalogStatus title={title} connection={connection} />}
   </AsyncBoundary>;
 }

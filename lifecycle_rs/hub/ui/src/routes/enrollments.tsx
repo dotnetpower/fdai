@@ -8,7 +8,7 @@ import { Link } from "../components/link";
 import { formatTimestamp } from "../format";
 import { useAsync } from "../hooks/use-async";
 import { tr, useHubLocale } from "../locale";
-import { enrollmentPath, enrollmentsPath, navigate } from "../router";
+import { deployPath, enrollmentPath, enrollmentsPath, navigate } from "../router";
 
 const APPROVER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$/;
 
@@ -67,6 +67,9 @@ function EnrollmentsList() {
       <div class="m-head">
         <h1>{tr(locale, "Enrollment requests", "등록 요청")}</h1>
         <div class="acts">
+          <Link href={deployPath({ mode: "enroll" })} class="btn primary">
+            {tr(locale, "Generate agent enroll CLI →", "에이전트 등록 명령 생성 →")}
+          </Link>
           <button type="button" class="btn" onClick={pending.reload} disabled={pending.status === "loading" || pending.refreshing}>
             {tr(locale, "Refresh", "새로 고침")}
           </button>

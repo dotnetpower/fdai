@@ -1342,8 +1342,84 @@ async fn handle_catalog_updates_apply(State(st): State<Arc<LifecycleHubState>>, 
 
 async fn handle_catalog_releases(State(st): State<Arc<LifecycleHubState>>) -> Response {
     let guard = match st.data.read() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
-    let rels = guard.accepted_catalog.as_ref().map(|c| c.releases.clone()).unwrap_or_default();
+    let rels: Vec<Value> = guard
+        .accepted_catalog
+        .as_ref()
+        .map(|c| {
+            c.releases
+                .iter()
+                .map(|r| {
+                    let mut channels = r.channels.clone();
+                    crate::hub_catalog::sort_channels_in_place(&mut channels);
+                    let mut installed_ids: Vec<String> = Vec::new();
+                    let mut targeted_ids: Vec<String> = Vec::new();
+                    for inst in guard.installations.values() {
+                        if inst.current_release.as_deref() == Some(r.release_id.as_str()) {
+                            installed_ids.push(inst.installation_id.clone());
+                        }
+                        let open_target = guard
+                            .plans
+                            .values()
+                            .find(|p| p.installation_id == inst.installation_id && p.is_open())
+                            .map(|p| p.target_release_id.as_str())
+                            .or_else(|| inst.last_evaluation.as_ref().and_then(|e| e.target_release_id.as_deref()));
+                        if open_target == Some(r.release_id.as_str()) {
+                            targeted_ids.push(inst.installation_id.clone());
+                        }
+                    }
+                    let mut val = serde_json::to_value(r).unwrap_or_else(|_| json!({}));
+                    if let Some(obj) = val.as_object_mut() {
+                        obj.insert(String::from("channels"), json!(channels));
+                        obj.insert(String::from("installed_count"), json!(installed_ids.len()));
+                        obj.insert(String::from("targeted_count"), json!(targeted_ids.len()));
+                        obj.insert(String::from("installed_installation_ids"), json!(installed_ids));
+                        obj.insert(String::from("targeted_installation_ids"), json!(targeted_ids));
+                    }
+                    val
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     json_resp(StatusCode::OK, &json!({"releases": rels}))
+}
+
+async fn handle_update_installation_channel(
+    State(st): State<Arc<LifecycleHubState>>,
+    AxPath(inst_id): AxPath<String>,
+    req: Request,
+) -> Response {
+    let (_, body) = match read_json_limited(req, MAX_APPROVAL_BYTES).await { Ok(v) => v, Err(e) => return err_resp(&e) };
+    let channel = body.get("channel").and_then(Value::as_str).unwrap_or("").trim();
+    if channel.is_empty()
+        || channel.len() > 64
+        || !channel.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    {
+        return err_resp(&HubError::unprocessable("invalid_channel"));
+    }
+    let version_range = body
+        .get("version_range")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 64);
+    let mut guard = match st.data.write() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
+    {
+        let Some(inst) = guard.installations.get_mut(&inst_id) else {
+            return err_resp(&HubError::not_found("unknown_installation"));
+        };
+        inst.channel = channel.to_string();
+        if let Some(vr) = version_range {
+            inst.version_range = vr.to_string();
+        }
+    }
+    let _ = st.evaluate_and_plan_locked(&mut guard, &inst_id);
+    LifecycleHubState::append_audit(&mut guard, "installation.channel_updated", &inst_id, channel);
+    if let Err(e) = st.persist(&guard) { return err_resp(&e); }
+    let detail = guard
+        .installations
+        .get(&inst_id)
+        .map(|i| LifecycleHubState::build_installation_detail(&guard, i))
+        .unwrap_or_else(|| json!({}));
+    json_resp(StatusCode::OK, &detail)
 }
 
 async fn handle_local_channels_get(State(st): State<Arc<LifecycleHubState>>) -> Response {
@@ -1551,6 +1627,7 @@ pub fn build_lifecycle_hub_router_with_state_and_bootstrap(
         .route("/v1/installations/{installation_id}/suppressions/lift", post(handle_lift_suppression))
         .route("/v1/installations/{installation_id}/execution-settings", get(handle_get_execution_settings).post(handle_post_execution_settings))
         .route("/v1/installations/{installation_id}/application-binding", get(handle_get_execution_settings).post(handle_post_execution_settings))
+        .route("/v1/installations/{installation_id}/channel", post(handle_update_installation_channel))
         .route("/v1/installations/{installation_id}/recompute", post(handle_recompute))
         .route("/v1/installations/{installation_id}/commands", post(handle_post_command))
         .route("/v1/installations/{installation_id}/plans/{plan_id}/confirmations", post(handle_post_confirmation_proposal))

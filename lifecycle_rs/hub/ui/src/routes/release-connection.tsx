@@ -2,7 +2,9 @@ import { useEffect, useState } from "preact/hooks";
 import { request } from "../api";
 import { releaseChannelsFor } from "../channels";
 import { ChannelBadges, ChannelSummary } from "../components/channel-badges";
+import { Link } from "../components/link";
 import { connectionSourceLabel, releaseStateLabel, tr, useHubLocale } from "../locale";
+import { deployPath } from "../router";
 
 export type ReleaseConnection = {
   endpoint: string;
@@ -269,13 +271,32 @@ export function ReleaseConnectionPanel(
         return <ul class="release-preview-list">{visibleReleases.map((release) => {
           const detail = preview.release_details?.[release.id];
           const channels = releaseChannelsFor(release.id, preview);
-          return <li key={release.id} class="release-preview-item">
-            <code>{release.id}</code> ({releaseStateLabel(release.state, locale)})
-            <ChannelBadges channels={channels} />
-            {detail?.stencil_id && <span class="soft">
-              {" · "}{detail.stencil_id} · {detail.enabled_workloads.length} {tr(locale, "workloads", "워크로드")} · {detail.enabled_panel_count} {tr(locale, "menus", "메뉴")}
-              {detail.digest_verified ? ` · ✓ ${tr(locale, "OCI digests verified", "OCI 다이제스트 검증됨")}` : ""}
-            </span>}
+          const primaryChannel = selectedChannel ?? channels[channels.length - 1] ?? "DEV";
+          return <li key={release.id} class="release-preview-item lc-preview-row">
+            <div class="lc-preview-main">
+              <code>{release.id}</code> ({releaseStateLabel(release.state, locale)})
+              <ChannelBadges channels={channels} />
+              {detail?.stencil_id && <span class="soft">
+                {" · "}{detail.stencil_id} · {detail.enabled_workloads.length} {tr(locale, "workloads", "워크로드")} · {detail.enabled_panel_count} {tr(locale, "menus", "메뉴")}
+                {detail.digest_verified ? ` · ✓ ${tr(locale, "OCI digests verified", "OCI 다이제스트 검증됨")}` : ""}
+              </span>}
+            </div>
+            {release.state === "published" && (
+              <div class="lc-row-actions">
+                <Link
+                  href={deployPath({ mode: "bootstrap", release: release.id, channel: primaryChannel })}
+                  class="btn"
+                >
+                  {tr(locale, "Install new →", "신규 설치 →")}
+                </Link>
+                <Link
+                  href={deployPath({ mode: "upgrade", release: release.id, channel: primaryChannel })}
+                  class="btn"
+                >
+                  {tr(locale, "Upgrade Plan", "계획 발급")}
+                </Link>
+              </div>
+            )}
           </li>;
         })}</ul>;
       })()}
