@@ -1,4 +1,4 @@
-//! Canonical Pure-Rust, Zero-I/O Contracts & 110-Detector Registry (`DET-001`..`DET-110`).
+//! Canonical Pure-Rust, Zero-I/O Contracts & 148-Detector Registry (`DET-001`..`DET-148`).
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 

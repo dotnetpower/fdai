@@ -70,11 +70,60 @@ fn populate_storage_and_web_props(rtype_low: &str, props: &Value, out: &mut BTre
             .and_then(Value::as_bool);
         insert_if_bool(out, "scm_basic_auth_enabled", scm_allow);
         insert_if_str(out, "ftpsState", props.pointer("/siteConfig/ftpsState").and_then(Value::as_str));
-        insert_if_str(
-            out,
-            "WEBSITE_RUN_FROM_PACKAGE",
-            props.pointer("/siteConfig/appSettings/WEBSITE_RUN_FROM_PACKAGE").and_then(Value::as_str),
-        );
+        let run_from_pkg = props
+            .pointer("/siteConfig/appSettings/WEBSITE_RUN_FROM_PACKAGE")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                props
+                    .pointer("/siteConfig/appSettings")
+                    .and_then(Value::as_array)
+                    .and_then(|arr| {
+                        arr.iter().find_map(|entry| {
+                            let name = entry.get("name").and_then(Value::as_str)?;
+                            if name.eq_ignore_ascii_case("WEBSITE_RUN_FROM_PACKAGE") {
+                                entry.get("value").and_then(Value::as_str)
+                            } else {
+                                None
+                            }
+                        })
+                    })
+            });
+        insert_if_str(out, "WEBSITE_RUN_FROM_PACKAGE", run_from_pkg);
+        if let Some(rules) = props
+            .pointer("/siteConfig/ipSecurityRestrictions")
+            .and_then(Value::as_array)
+        {
+            let mut behind_fd = false;
+            let mut has_fdid = false;
+            for rule in rules {
+                let ip = rule.get("ipAddress").and_then(Value::as_str).unwrap_or("");
+                let action = rule.get("action").and_then(Value::as_str).unwrap_or("Allow");
+                if action.eq_ignore_ascii_case("Allow")
+                    && ip.eq_ignore_ascii_case("AzureFrontDoor.Backend")
+                {
+                    behind_fd = true;
+                    if let Some(headers) = rule.get("headers").and_then(Value::as_object) {
+                        for (hk, hv) in headers {
+                            if hk.eq_ignore_ascii_case("x-azure-fdid")
+                                && hv.as_array().is_some_and(|a| !a.is_empty())
+                            {
+                                has_fdid = true;
+                            }
+                        }
+                    }
+                }
+            }
+            let default_allow = props
+                .pointer("/siteConfig/ipSecurityRestrictionsDefaultAction")
+                .and_then(Value::as_str)
+                .is_some_and(|a| a.eq_ignore_ascii_case("Allow"));
+            if behind_fd {
+                out.insert("behind_front_door".to_string(), "true".to_string());
+                if has_fdid && !default_allow {
+                    out.insert("enforces_x_azure_fdid".to_string(), "true".to_string());
+                }
+            }
+        }
         if props
             .get("publicNetworkAccess")
             .and_then(Value::as_str)
@@ -84,6 +133,13 @@ fn populate_storage_and_web_props(rtype_low: &str, props: &Value, out: &mut BTre
             out.insert("public_network_access_enabled".to_string(), "true".to_string());
         }
     }
+}
+
+fn is_k8s_version_eol(ver: &str) -> bool {
+    let mut parts = ver.trim().trim_start_matches(['v', 'V']).split('.');
+    let major = parts.next().and_then(|s| s.parse::<u32>().ok());
+    let minor = parts.next().and_then(|s| s.parse::<u32>().ok());
+    matches!((major, minor), (Some(1), Some(m)) if m <= 28)
 }
 
 fn populate_aks_and_governance_props(rtype_low: &str, props: &Value, out: &mut BTreeMap<String, String>) {
@@ -103,6 +159,11 @@ fn populate_aks_and_governance_props(rtype_low: &str, props: &Value, out: &mut B
         } else if !is_priv {
             out.insert("authorizedIpRanges".to_string(), "unrestricted".to_string());
         }
+        if let Some(k8s_ver) = props.get("kubernetesVersion").and_then(Value::as_str) {
+            if is_k8s_version_eol(k8s_ver) {
+                out.insert("k8s_version_eol".to_string(), "true".to_string());
+            }
+        }
     } else if rtype_low.contains("authorization/policyexemptions") {
         let exp = props.get("expiresOn").and_then(Value::as_str).unwrap_or("");
         out.insert("expiresOn".to_string(), exp.to_string());
@@ -116,7 +177,13 @@ fn populate_aks_and_governance_props(rtype_low: &str, props: &Value, out: &mut B
     }
 }
 
-fn populate_network_props(rtype_low: &str, props: &Value, out: &mut BTreeMap<String, String>) {
+fn populate_network_props(
+    local_sub: &str,
+    rtype_low: &str,
+    props: &Value,
+    tags: &BTreeMap<String, String>,
+    out: &mut BTreeMap<String, String>,
+) {
     if rtype_low.contains("network/privatednszones") {
         if let Some(n) = props.get("numberOfVirtualNetworkLinks").and_then(Value::as_u64) {
             out.insert("vnet_link_count".to_string(), n.to_string());
@@ -126,10 +193,35 @@ fn populate_network_props(rtype_low: &str, props: &Value, out: &mut BTreeMap<Str
             for p in peerings {
                 if let Some(rid) = p.pointer("/properties/remoteVirtualNetwork/id").and_then(Value::as_str) {
                     let remote_sub = extract_subscription_from_arm_id(rid);
-                    if !remote_sub.is_empty() {
+                    if !remote_sub.is_empty() && !remote_sub.eq_ignore_ascii_case(local_sub) {
                         out.insert("remote_peering_subscription_id".to_string(), remote_sub);
                         break;
                     }
+                }
+            }
+        }
+        let is_prod_tag = tags
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("environment") && v.eq_ignore_ascii_case("prod"));
+        if is_prod_tag {
+            if let Some(subnets) = props.get("subnets").and_then(Value::as_array) {
+                let any_workload_without_nat = subnets.iter().any(|sn| {
+                    let sname = sn.get("name").and_then(Value::as_str).unwrap_or("");
+                    let reserved = sname.eq_ignore_ascii_case("GatewaySubnet")
+                        || sname.eq_ignore_ascii_case("AzureFirewallSubnet")
+                        || sname.eq_ignore_ascii_case("AzureBastionSubnet");
+                    if reserved {
+                        return false;
+                    }
+                    let has_nat = sn
+                        .pointer("/properties/natGateway/id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| !s.trim().is_empty());
+                    !has_nat
+                });
+                if any_workload_without_nat {
+                    out.insert("default_outbound_without_nat_gw".to_string(), "true".to_string());
+                    out.insert("is_production".to_string(), "true".to_string());
                 }
             }
         }
@@ -167,18 +259,6 @@ pub fn extract_extended_snapshots_from_arg(
         let rtype_low = rtype.to_ascii_lowercase();
         let id_low = id.to_ascii_lowercase();
         let location = row.get("location").and_then(Value::as_str).unwrap_or("").trim().to_string();
-        let mut properties = BTreeMap::new();
-        if let Some(props) = row.get("properties") {
-            populate_storage_and_web_props(&rtype_low, props, &mut properties);
-            populate_aks_and_governance_props(&rtype_low, props, &mut properties);
-            populate_network_props(&rtype_low, props, &mut properties);
-        }
-        if readonly_lock_scopes
-            .iter()
-            .any(|s| id_low == *s || id_low.strip_prefix(s.as_str()).is_some_and(|rest| rest.starts_with('/')))
-        {
-            properties.insert("has_readonly_lock".to_string(), "true".to_string());
-        }
         let mut tags = BTreeMap::new();
         if let Some(obj) = row.get("tags").and_then(Value::as_object) {
             for (k, v) in obj {
@@ -189,6 +269,18 @@ pub fn extract_extended_snapshots_from_arg(
         }
         let parsed = extract_subscription_from_arm_id(id);
         let sub = if parsed.is_empty() { subscription_id.to_string() } else { parsed };
+        let mut properties = BTreeMap::new();
+        if let Some(props) = row.get("properties") {
+            populate_storage_and_web_props(&rtype_low, props, &mut properties);
+            populate_aks_and_governance_props(&rtype_low, props, &mut properties);
+            populate_network_props(&sub, &rtype_low, props, &tags, &mut properties);
+        }
+        if readonly_lock_scopes
+            .iter()
+            .any(|s| id_low == *s || id_low.strip_prefix(s.as_str()).is_some_and(|rest| rest.starts_with('/')))
+        {
+            properties.insert("has_readonly_lock".to_string(), "true".to_string());
+        }
         snapshots.push(ExtendedResourceSnapshot {
             resource_id: id.to_string(),
             resource_type: rtype.to_string(),
@@ -248,9 +340,8 @@ pub fn extract_ingestion_lag_events_from_activity(
     }]
 }
 
-#[must_use]
-pub fn parse_approved_regions_env() -> Vec<String> {
-    std::env::var("FDAI_APPROVED_AZURE_REGIONS")
+fn parse_csv_env(var_name: &str) -> Vec<String> {
+    std::env::var(var_name)
         .ok()
         .map(|raw| {
             raw.split(',')
@@ -263,6 +354,77 @@ pub fn parse_approved_regions_env() -> Vec<String> {
 }
 
 #[must_use]
+pub fn parse_approved_regions_env() -> Vec<String> {
+    parse_csv_env("FDAI_APPROVED_AZURE_REGIONS")
+}
+
+#[must_use]
+pub fn parse_prod_subscriptions_env() -> Vec<String> {
+    parse_csv_env("FDAI_PROD_SUBSCRIPTIONS")
+}
+
+#[must_use]
+pub fn parse_nonprod_subscriptions_env() -> Vec<String> {
+    parse_csv_env("FDAI_NONPROD_SUBSCRIPTIONS")
+}
+
+#[must_use]
+pub fn parse_approved_registries_env() -> Vec<String> {
+    parse_csv_env("FDAI_APPROVED_REGISTRIES")
+}
+
+/// Converts live ARM `Microsoft.Authorization/policyExemptions` API rows into
+/// `ExtendedResourceSnapshot` entries (real Azure ARG stores exemptions in `PolicyResources`,
+/// not `Resources`, so direct ARM GET closes the DET-115 collection blindspot).
+#[must_use]
+pub fn extract_policy_exemption_snapshots_from_arm(
+    subscription_id: &str,
+    exemptions_json: &Value,
+) -> Vec<ExtendedResourceSnapshot> {
+    let Some(rows) = exemptions_json.get("value").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id = row.get("id").and_then(Value::as_str).unwrap_or("").trim();
+        if id.is_empty() {
+            continue;
+        }
+        let mut properties = BTreeMap::new();
+        if let Some(props) = row.get("properties") {
+            let exp = props.get("expiresOn").and_then(Value::as_str).unwrap_or("");
+            properties.insert("expiresOn".to_string(), exp.to_string());
+            insert_if_str(
+                &mut properties,
+                "createdBy",
+                props
+                    .pointer("/metadata/createdBy")
+                    .or_else(|| row.pointer("/systemData/createdBy"))
+                    .and_then(Value::as_str),
+            );
+        }
+        let parsed = extract_subscription_from_arm_id(id);
+        let sub = if parsed.is_empty() {
+            subscription_id.to_string()
+        } else {
+            parsed
+        };
+        out.push(ExtendedResourceSnapshot {
+            resource_id: id.to_string(),
+            resource_type: "microsoft.authorization/policyexemptions".to_string(),
+            subscription_id: sub,
+            location: "global".to_string(),
+            properties,
+            tags: BTreeMap::new(),
+            diagnostics_enabled: true,
+            diagnostic_categories: Vec::new(),
+            last_heartbeat_ms: None,
+        });
+    }
+    out
+}
+
+#[must_use]
 pub fn build_live_extended_telemetry_bundle(
     subscription_id: &str,
     now_ms: i64,
@@ -271,10 +433,50 @@ pub fn build_live_extended_telemetry_bundle(
     locks_json: Option<&Value>,
     approved_regions: &[String],
 ) -> ExtendedTelemetryBundle {
+    build_live_extended_telemetry_bundle_full(
+        subscription_id,
+        now_ms,
+        rg_json,
+        act_json,
+        locks_json,
+        None,
+        approved_regions,
+        &[],
+        &[],
+        &[],
+    )
+}
+
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn build_live_extended_telemetry_bundle_full(
+    subscription_id: &str,
+    now_ms: i64,
+    rg_json: &Value,
+    act_json: Option<&Value>,
+    locks_json: Option<&Value>,
+    policy_exemptions_json: Option<&Value>,
+    approved_regions: &[String],
+    prod_subscriptions: &[String],
+    nonprod_subscriptions: &[String],
+    approved_registries: &[String],
+) -> ExtendedTelemetryBundle {
     let ro_scopes = locks_json
         .map(extract_readonly_lock_scopes)
         .unwrap_or_default();
-    let resource_snapshots = extract_extended_snapshots_from_arg(subscription_id, rg_json, &ro_scopes);
+    let mut resource_snapshots =
+        extract_extended_snapshots_from_arg(subscription_id, rg_json, &ro_scopes);
+    if let Some(ex_json) = policy_exemptions_json {
+        let mut seen: BTreeSet<String> = resource_snapshots
+            .iter()
+            .map(|s| s.resource_id.to_ascii_lowercase())
+            .collect();
+        for snap in extract_policy_exemption_snapshots_from_arm(subscription_id, ex_json) {
+            if seen.insert(snap.resource_id.to_ascii_lowercase()) {
+                resource_snapshots.push(snap);
+            }
+        }
+    }
     let arm_activities = act_json
         .map(|v| parse_arm_activity_records_from_json(v, now_ms))
         .unwrap_or_default();
@@ -287,6 +489,9 @@ pub fn build_live_extended_telemetry_bundle(
         resource_snapshots,
         runtime_events,
         approved_regions: approved_regions.to_vec(),
+        prod_subscriptions: prod_subscriptions.to_vec(),
+        nonprod_subscriptions: nonprod_subscriptions.to_vec(),
+        approved_registries: approved_registries.to_vec(),
         owned_subscriptions: vec![subscription_id.to_string()],
         ..Default::default()
     }
@@ -439,5 +644,126 @@ mod tests {
         assert!(rep.findings.iter().any(|f| f.detector_id == "DET-143"), "public AKS without authorizedIpRanges must trigger DET-143");
         let lag = rep.findings.iter().find(|f| f.detector_id == "DET-148").expect("expected DET-148");
         assert_eq!(lag.target_resource, "r-120m", "must select worst ingestion lag");
+    }
+
+    #[test]
+    fn live_bridge_zero_gap_arm_policy_exemptions_array_appsettings_multipeering_and_aks_eol() {
+        let sub_dev = "00000000-0000-0000-0000-000000000010";
+        let sub_prod = "00000000-0000-0000-0000-000000000020";
+        let now_ms = 1_760_000_000_000_i64;
+        let rg = json!({
+            "data": [
+                {
+                    "id": format!("/subscriptions/{sub_dev}/resourceGroups/rg-1/providers/Microsoft.Web/sites/app-array"),
+                    "type": "microsoft.web/sites",
+                    "location": "koreacentral",
+                    "properties": {
+                        "publicNetworkAccess": "Enabled",
+                        "siteConfig": {
+                            "appSettings": [
+                                { "name": "WEBSITE_RUN_FROM_PACKAGE", "value": "HTTPS://rogue.example.invalid/drop.zip" }
+                            ],
+                            "ipSecurityRestrictions": [
+                                { "ipAddress": "AzureFrontDoor.Backend", "action": "Allow" }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "id": format!("/subscriptions/{sub_dev}/resourceGroups/rg-1/providers/Microsoft.Network/virtualNetworks/vnet-dev"),
+                    "type": "microsoft.network/virtualnetworks",
+                    "location": "koreacentral",
+                    "tags": { "environment": "dev" },
+                    "properties": {
+                        "virtualNetworkPeerings": [
+                            { "properties": { "remoteVirtualNetwork": { "id": format!("/subscriptions/{sub_dev}/resourceGroups/rg-2/providers/Microsoft.Network/virtualNetworks/vnet-same") } } },
+                            { "properties": { "remoteVirtualNetwork": { "id": format!("/subscriptions/{sub_prod}/resourceGroups/rg-prod/providers/Microsoft.Network/virtualNetworks/vnet-prod") } } }
+                        ]
+                    }
+                },
+                {
+                    "id": format!("/subscriptions/{sub_dev}/resourceGroups/rg-1/providers/Microsoft.Network/virtualNetworks/vnet-prod-nonat"),
+                    "type": "microsoft.network/virtualnetworks",
+                    "location": "koreacentral",
+                    "tags": { "environment": "prod" },
+                    "properties": {
+                        "subnets": [
+                            { "name": "GatewaySubnet", "properties": {} },
+                            { "name": "app-subnet", "properties": {} }
+                        ]
+                    }
+                },
+                {
+                    "id": format!("/subscriptions/{sub_dev}/resourceGroups/rg-1/providers/Microsoft.ContainerService/managedClusters/aks-eol"),
+                    "type": "microsoft.containerservice/managedclusters",
+                    "location": "koreacentral",
+                    "properties": {
+                        "kubernetesVersion": "1.28.5",
+                        "apiServerAccessProfile": { "enablePrivateCluster": true }
+                    }
+                }
+            ]
+        });
+        let arm_exemptions = json!({
+            "value": [{
+                "id": format!("/subscriptions/{sub_dev}/providers/Microsoft.Authorization/policyExemptions/ex-arm-forever"),
+                "properties": { "expiresOn": null },
+                "systemData": { "createdBy": "ops@example.invalid" }
+            }]
+        });
+        let bundle = build_live_extended_telemetry_bundle_full(
+            sub_dev,
+            now_ms,
+            &rg,
+            None,
+            None,
+            Some(&arm_exemptions),
+            &[],
+            &[String::from(sub_prod)],
+            &[String::from(sub_dev)],
+            &[],
+        );
+        let (rep, _, _) = evaluate_live_extended_148(&bundle, now_ms);
+        let ids: BTreeSet<&str> = rep.findings.iter().map(|f| f.detector_id.as_str()).collect();
+        for expected in ["DET-113", "DET-115", "DET-124", "DET-129", "DET-133", "DET-136"] {
+            assert!(ids.contains(expected), "missing {expected}: {ids:?}");
+        }
+        // Hardening: v-prefixed EOL version + FDID rule bypassed by DefaultAction=Allow must still fire
+        let edge_rg = json!({
+            "data": [
+                {
+                    "id": format!("/subscriptions/{sub_dev}/resourceGroups/rg-1/providers/Microsoft.Web/sites/app-fd-default-allow"),
+                    "type": "microsoft.web/sites",
+                    "location": "koreacentral",
+                    "properties": {
+                        "publicNetworkAccess": "Enabled",
+                        "siteConfig": {
+                            "ipSecurityRestrictionsDefaultAction": "Allow",
+                            "ipSecurityRestrictions": [
+                                {
+                                    "ipAddress": "AzureFrontDoor.Backend",
+                                    "action": "Allow",
+                                    "headers": { "x-azure-fdid": ["fd-guid-1"] }
+                                }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "id": format!("/subscriptions/{sub_dev}/resourceGroups/rg-1/providers/Microsoft.ContainerService/managedClusters/aks-v-eol"),
+                    "type": "microsoft.containerservice/managedclusters",
+                    "location": "koreacentral",
+                    "properties": {
+                        "kubernetesVersion": "v1.28.9",
+                        "apiServerAccessProfile": { "enablePrivateCluster": true }
+                    }
+                }
+            ]
+        });
+        let edge_bundle = build_live_extended_telemetry_bundle(sub_dev, now_ms, &edge_rg, None, None, &[]);
+        let (edge_rep, _, _) = evaluate_live_extended_148(&edge_bundle, now_ms);
+        let edge_ids: BTreeSet<&str> = edge_rep.findings.iter().map(|f| f.detector_id.as_str()).collect();
+        assert!(edge_ids.contains("DET-133"), "DefaultAction=Allow must still trigger DET-133");
+        assert!(edge_ids.contains("DET-129"), "v1.28.9 must still trigger DET-129");
     }
 }

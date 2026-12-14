@@ -1745,7 +1745,7 @@
             disabled: "비활성화됨 (OFF)",
             mandatory: "필수 잠금 (긴급·높음)",
             optional: "선택 제어 가능",
-            locked_constitutional_floor: "절대 잠금 (26종)"
+            locked_constitutional_floor: "절대 잠금 (44종)"
           };
           chips.push({ label: `활성: ${actLabelMap[aVal] || aVal}`, onRemove: () => { const el = document.getElementById("govRuleActState"); if (el) el.value = "all"; triggerRefetchOrRender(); } });
         }

@@ -916,6 +916,29 @@ fn summarize_entra_report(
     }
 }
 
+fn merge_extended_148_signals(
+    analysis: &mut ChatAttachmentAnalysis,
+    bundle: &fdai_domain_core::subscription_security_shield::ExtendedTelemetryBundle,
+) {
+    let ext_report =
+        fdai_domain_core::subscription_security_shield::evaluate_extended_148_threats(bundle);
+    if ext_report.findings.is_empty() {
+        return;
+    }
+    let ext_signals =
+        fdai_domain_core::subscription_security_shield::extended_findings_to_activity_signals(
+            &ext_report,
+        );
+    for (finding, sig) in ext_report.findings.iter().zip(ext_signals.iter()) {
+        analysis.entra_signals_emitted = analysis.entra_signals_emitted.saturating_add(1);
+        analysis.entra_max_score_x100 = analysis.entra_max_score_x100.max(sig.anomaly_score_x100);
+        *analysis
+            .entra_category_counts
+            .entry(format!("extended_148:{}", finding.detector_id))
+            .or_insert(0) += 1;
+    }
+}
+
 fn sanitize_markdown_cell(raw: &str, max_chars: usize) -> String {
     raw.trim()
         .trim_start_matches('\u{feff}')
@@ -1055,13 +1078,21 @@ pub(super) fn analyze_ephemeral_attachment(
             let records = rows_to_entra_records(&headers, data_rows, now_ms);
             let report = evaluate_entra_signin_records(&records, now_ms);
             let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(elapsed);
-            return Ok(summarize_entra_report(
+            let mut analysis = summarize_entra_report(
                 safe_name,
                 String::from("xlsx"),
                 headers,
                 report,
                 elapsed,
-            ));
+            );
+            let ext_bundle =
+                fdai_domain_core::subscription_security_shield::ExtendedTelemetryBundle {
+                    now_ms,
+                    entra_signins: records,
+                    ..Default::default()
+                };
+            merge_extended_148_signals(&mut analysis, &ext_bundle);
+            return Ok(analysis);
         }
         if is_m365_audit_headers(&headers) {
             let report = evaluate_m365_audit_rows(&headers, data_rows, now_ms);
@@ -1148,13 +1179,21 @@ pub(super) fn analyze_ephemeral_attachment(
                 .map(|r| parse_entra_signin_record_from_json(r, now_ms))
                 .collect();
             let report = evaluate_entra_signin_records(&records, now_ms);
-            return Ok(summarize_entra_report(
+            let mut analysis = summarize_entra_report(
                 safe_name,
                 fmt_json,
                 headers,
                 report,
                 u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
-            ));
+            );
+            let ext_bundle =
+                fdai_domain_core::subscription_security_shield::ExtendedTelemetryBundle {
+                    now_ms,
+                    entra_signins: records,
+                    ..Default::default()
+                };
+            merge_extended_148_signals(&mut analysis, &ext_bundle);
+            return Ok(analysis);
         }
         if is_m365_audit_headers(&headers)
             || json_rows.first().is_some_and(is_m365_audit_json_record)
@@ -1164,13 +1203,21 @@ pub(super) fn analyze_ephemeral_attachment(
                 .map(|r| parse_m365_audit_record_from_json(r, now_ms))
                 .collect();
             let report = evaluate_m365_audit_records(&records, now_ms);
-            return Ok(summarize_m365_audit_report(
+            let mut analysis = summarize_m365_audit_report(
                 safe_name,
                 fmt_json,
                 headers,
                 report,
                 u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
-            ));
+            );
+            let ext_bundle =
+                fdai_domain_core::subscription_security_shield::ExtendedTelemetryBundle {
+                    now_ms,
+                    m365_audits: records,
+                    ..Default::default()
+                };
+            merge_extended_148_signals(&mut analysis, &ext_bundle);
+            return Ok(analysis);
         }
         let looks_like_arm_activity = json_rows.first().is_some_and(|r| {
             (r.get("operationName").is_some() || r.get("OperationNameValue").is_some())
@@ -1326,26 +1373,34 @@ pub(super) fn analyze_ephemeral_attachment(
         return Err(String::from("CSV/TSV header row has fewer than 2 columns"));
     }
     if is_entra_signin_headers(&headers) {
+        let data_rows: Vec<Vec<String>> = trimmed
+            .lines()
+            .skip(1)
+            .take(MAX_CSV_ROWS_PARSED)
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| parse_delimited_row(l, delim))
+            .collect();
+        let recs = rows_to_entra_records(&headers, &data_rows, now_ms);
         let report = if delim == ',' {
             evaluate_entra_signin_csv(trimmed, now_ms)
         } else {
-            let data_rows: Vec<Vec<String>> = trimmed
-                .lines()
-                .skip(1)
-                .take(MAX_CSV_ROWS_PARSED)
-                .filter(|l| !l.trim().is_empty())
-                .map(|l| parse_delimited_row(l, delim))
-                .collect();
-            let recs = rows_to_entra_records(&headers, &data_rows, now_ms);
             evaluate_entra_signin_records(&recs, now_ms)
         };
-        return Ok(summarize_entra_report(
+        let mut analysis = summarize_entra_report(
             safe_name,
             fmt_label,
             headers,
             report,
             u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
-        ));
+        );
+        let ext_bundle =
+            fdai_domain_core::subscription_security_shield::ExtendedTelemetryBundle {
+                now_ms,
+                entra_signins: recs,
+                ..Default::default()
+            };
+        merge_extended_148_signals(&mut analysis, &ext_bundle);
+        return Ok(analysis);
     }
     if is_m365_audit_headers(&headers) {
         let report = if delim == ',' {

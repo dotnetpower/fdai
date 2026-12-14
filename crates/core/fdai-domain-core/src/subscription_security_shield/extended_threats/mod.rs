@@ -1,5 +1,5 @@
-//! Unified 110-Detector Extended Security Shield Orchestrator (`DET-001`..`DET-110`)
-//! & Bitemporal Security Ontology Promotion Bridge (`AP-17`..`AP-26`).
+//! Unified 148-Detector Extended Security Shield Orchestrator (`DET-001`..`DET-148`)
+//! & Bitemporal Security Ontology Promotion Bridge (`AP-17`..`AP-30`).
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
@@ -167,6 +167,50 @@ fn domain_to_signal_kind(f: &ExtendedThreatFinding) -> ActivitySignalKind {
     }
 }
 
+fn extended_signal_fnv1a64(parts: &[&str]) -> u64 {
+    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0100_0000_01b3;
+    let mut hash = FNV_OFFSET;
+    for part in parts {
+        for &b in part.as_bytes() {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(FNV_PRIME);
+        }
+        hash ^= 0x1f;
+        hash = hash.wrapping_mul(FNV_PRIME);
+    }
+    hash
+}
+
+/// Extracts a canonical extended detector ID (`DET-001`..`DET-148`) from a bridged
+/// `SecurityActivitySignal` emitted by `extended_findings_to_activity_signals`.
+#[must_use]
+pub fn parse_extended_detector_id_from_signal(sig: &SecurityActivitySignal) -> Option<&str> {
+    if let Some(rest) = sig.signal_id.strip_prefix("ext-sig-") {
+        if let Some(after_det) = rest.strip_prefix("DET-") {
+            let digits = after_det
+                .bytes()
+                .take_while(u8::is_ascii_digit)
+                .count();
+            if digits >= 3 {
+                let candidate = &rest[..4 + digits];
+                if find_extended_detector_descriptor(candidate).is_some() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    if let Some(rest) = sig.detail.strip_prefix("[DET-") {
+        if let Some(end) = rest.find(']') {
+            let candidate = &sig.detail[1..5 + end];
+            if find_extended_detector_descriptor(candidate).is_some() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
 #[must_use]
 pub fn extended_findings_to_activity_signals(
     report: &ExtendedThreatEvaluationReport,
@@ -174,19 +218,31 @@ pub fn extended_findings_to_activity_signals(
     report
         .findings
         .iter()
-        .map(|f| SecurityActivitySignal {
-            signal_id: format!("ext-sig-{}-{}", f.detector_id, f.observed_from_ms),
-            event_time_ms: f.observed_from_ms,
-            actor_id: f.actor.clone(),
-            target_node_id: f.target_resource.clone(),
-            kind: domain_to_signal_kind(f),
-            anomaly_score_x100: match f.severity {
-                AttackPathSeverity::Critical => 950,
-                AttackPathSeverity::High => 820,
-                AttackPathSeverity::Medium => 650,
-                AttackPathSeverity::Low => 450,
-            },
-            detail: format!("[{}][{}] {}", f.detector_id, f.attack_path_id, f.summary_en),
+        .map(|f| {
+            let ts_str = f.observed_from_ms.to_string();
+            let digest = extended_signal_fnv1a64(&[
+                f.detector_id.as_str(),
+                f.target_resource.as_str(),
+                f.actor.as_str(),
+                ts_str.as_str(),
+            ]);
+            SecurityActivitySignal {
+                signal_id: format!(
+                    "ext-sig-{}-{}-{digest:016x}",
+                    f.detector_id, f.observed_from_ms
+                ),
+                event_time_ms: f.observed_from_ms,
+                actor_id: f.actor.clone(),
+                target_node_id: f.target_resource.clone(),
+                kind: domain_to_signal_kind(f),
+                anomaly_score_x100: match f.severity {
+                    AttackPathSeverity::Critical => 950,
+                    AttackPathSeverity::High => 820,
+                    AttackPathSeverity::Medium => 650,
+                    AttackPathSeverity::Low => 450,
+                },
+                detail: format!("[{}][{}] {}", f.detector_id, f.attack_path_id, f.summary_en),
+            }
         })
         .collect()
 }
@@ -225,5 +281,110 @@ mod tests {
         let sigs = extended_findings_to_activity_signals(&rep);
         assert_eq!(sigs.len(), 1);
         assert_eq!(sigs[0].kind, ActivitySignalKind::LogQuotaExhausted);
+        assert_eq!(parse_extended_detector_id_from_signal(&sigs[0]), Some("DET-092"));
+    }
+
+    #[test]
+    fn extended_signals_avoid_collision_and_promote_to_exact_ap17_to_ap30_findings() {
+        use fdai_contracts::subscription_security::{
+            SecurityNode, SecurityNodeKind, SubscriptionSecuritySnapshot,
+        };
+        use crate::subscription_security_shield::evaluate_subscription_defense;
+
+        let now_ms = 1_760_000_000_000_i64;
+        let mut sftp_props = BTreeMap::new();
+        sftp_props.insert("isSftpEnabled".to_string(), "true".to_string());
+        let mut ex_props = BTreeMap::new();
+        ex_props.insert("expiresOn".to_string(), "".to_string());
+        let mut nsg_props = BTreeMap::new();
+        nsg_props.insert("blocks_azure_loadbalancer_probe".to_string(), "true".to_string());
+        let mut lag_attrs = BTreeMap::new();
+        lag_attrs.insert("recorded_minus_event_ms".to_string(), "2400000".to_string());
+
+        let bundle = ExtendedTelemetryBundle {
+            now_ms,
+            resource_snapshots: vec![
+                ExtendedResourceSnapshot {
+                    resource_id: "/subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.Storage/storageAccounts/st1".to_string(),
+                    resource_type: "microsoft.storage/storageaccounts".to_string(),
+                    subscription_id: "sub-1".to_string(),
+                    properties: sftp_props.clone(),
+                    ..Default::default()
+                },
+                ExtendedResourceSnapshot {
+                    resource_id: "/subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.Storage/storageAccounts/st2".to_string(),
+                    resource_type: "microsoft.storage/storageaccounts".to_string(),
+                    subscription_id: "sub-1".to_string(),
+                    properties: sftp_props,
+                    ..Default::default()
+                },
+                ExtendedResourceSnapshot {
+                    resource_id: "/subscriptions/sub-1/providers/Microsoft.Authorization/policyExemptions/ex-1".to_string(),
+                    resource_type: "microsoft.authorization/policyexemptions".to_string(),
+                    subscription_id: "sub-1".to_string(),
+                    properties: ex_props,
+                    ..Default::default()
+                },
+                ExtendedResourceSnapshot {
+                    resource_id: "/subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.Network/networkSecurityGroups/nsg-1".to_string(),
+                    resource_type: "microsoft.network/networksecuritygroups".to_string(),
+                    subscription_id: "sub-1".to_string(),
+                    properties: nsg_props,
+                    ..Default::default()
+                },
+            ],
+            runtime_events: vec![ExtendedRuntimeEvent {
+                event_type: "telemetry_ingestion_lag".to_string(),
+                actor: "collector".to_string(),
+                target_resource: "activity-pipeline".to_string(),
+                subscription_id: "sub-1".to_string(),
+                timestamp_ms: now_ms,
+                attributes: lag_attrs,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let rep = evaluate_extended_148_threats(&bundle);
+        let sigs = extended_findings_to_activity_signals(&rep);
+        assert_eq!(sigs.len(), 5);
+        let unique_ids: BTreeSet<&str> = sigs.iter().map(|s| s.signal_id.as_str()).collect();
+        assert_eq!(unique_ids.len(), 5, "two DET-138 storage accounts at same now_ms must have distinct signal_ids");
+
+        let mut snap = SubscriptionSecuritySnapshot::new("sub-1", now_ms);
+        snap.nodes.push(SecurityNode::hardened_default(
+            "/subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.Storage/storageAccounts/st1",
+            SecurityNodeKind::StorageAccount,
+            "microsoft.storage/storageaccounts",
+            "rg-1",
+            "st1",
+        ));
+        snap.activity_signals = sigs;
+        let assessment = evaluate_subscription_defense(&snap);
+        let sig_ids: BTreeSet<&str> = assessment
+            .attack_paths
+            .iter()
+            .map(|p| p.signature_id.as_str())
+            .collect();
+        for expected in ["AP-27", "AP-28", "AP-29", "AP-30"] {
+            assert!(
+                sig_ids.contains(expected),
+                "expected exact signature {expected} in attack_paths, got {sig_ids:?}"
+            );
+        }
+        assert!(
+            !sig_ids.contains("AP-08") && !sig_ids.contains("AP-12") && !sig_ids.contains("AP-14"),
+            "extended signals must never be mis-attributed to legacy AP-08/12/14: {sig_ids:?}"
+        );
+        let ap29_count = assessment
+            .attack_paths
+            .iter()
+            .filter(|p| p.signature_id == "AP-29")
+            .count();
+        assert_eq!(ap29_count, 2, "both DET-138 storage accounts must produce AP-29 findings");
+        assert!(
+            assessment.notifications.len() >= 5,
+            "every promoted extended AP-27..AP-30 finding must generate a SecurityAlertNotification"
+        );
     }
 }

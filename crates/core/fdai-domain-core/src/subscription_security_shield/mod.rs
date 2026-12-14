@@ -203,8 +203,14 @@ pub(super) fn default_action_for_signature(signature_id: &str, target_kind: Opti
         "AP-07" => "remediate.enable-rbac",
         "AP-08" => "remediate.enable-diagnostic-settings",
         "AP-09" => "remediate.set-retention-policy",
-        "AP-10" => "remediate.kubernetes-network-policy",
-        "AP-12" | "AP-13" | "AP-14" | "AP-15" => "tool.file-security-followup",
+        "AP-10" | "AP-26" => "remediate.kubernetes-network-policy",
+        "AP-17" | "AP-18" | "AP-27" => "remediate.right-size-role",
+        "AP-21" | "AP-28" => "remediate.azure-policy-managed",
+        "AP-23" | "AP-24" | "AP-29" => "remediate.restrict-network-access",
+        "AP-25" => "remediate.enable-diagnostic-settings",
+        "AP-12" | "AP-13" | "AP-14" | "AP-15" | "AP-16" | "AP-19" | "AP-20" | "AP-22" | "AP-30" => {
+            "tool.file-security-followup"
+        }
         _ => "tool.file-security-followup",
     }
 }

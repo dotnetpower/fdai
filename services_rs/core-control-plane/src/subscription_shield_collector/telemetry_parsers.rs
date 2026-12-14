@@ -578,14 +578,27 @@ pub async fn collect_subscription_telemetry_live_with_receipt(
         .as_ref()
         .map(|act_json| parse_activity_log_events(act_json, now_ms))
         .unwrap_or_default();
+    let policy_exemptions_url = format!(
+        "{arm_base}/subscriptions/{subscription_id}/providers/Microsoft.Authorization/policyExemptions?api-version=2022-07-01-preview"
+    );
+    let policy_exemptions_json_opt = send_arm_json(Method::GET, &policy_exemptions_url, &token, None)
+        .await
+        .ok();
     let approved_regions = super::parse_approved_regions_env();
-    let ext_bundle = super::build_live_extended_telemetry_bundle(
+    let prod_subscriptions = super::parse_prod_subscriptions_env();
+    let nonprod_subscriptions = super::parse_nonprod_subscriptions_env();
+    let approved_registries = super::parse_approved_registries_env();
+    let ext_bundle = super::build_live_extended_telemetry_bundle_full(
         subscription_id,
         now_ms,
         &rg_json,
         act_json_opt.as_ref(),
         locks_json_opt.as_ref(),
+        policy_exemptions_json_opt.as_ref(),
         &approved_regions,
+        &prod_subscriptions,
+        &nonprod_subscriptions,
+        &approved_registries,
     );
     let (_ext_report, ext_signals, _ext_edges) = super::evaluate_live_extended_148(&ext_bundle, now_ms);
     activity_signals.extend(ext_signals);

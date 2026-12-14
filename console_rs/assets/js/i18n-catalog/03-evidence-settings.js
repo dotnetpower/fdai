@@ -1326,6 +1326,8 @@
   "절감 실행 초안 승인 요청 열기": "Open savings execution draft approval request",
   "절대 잠금": "Hard Lock",
   "절대 잠금 (예외 불가 · 16종)": "Hard lock (No exceptions · 16 rules)",
+  "절대 잠금 (예외 불가 · 44종)": "Hard lock (No exceptions · 44 rules)",
+  "절대 잠금 (44종)": "Hard lock (44 rules)",
   "점검 커버리지": "Check coverage",
   "점검할 HTTPS 웹훅 URL을 입력하세요.": "Enter an HTTPS webhook URL to test.",
   "점검할 웹훅 URL": "Webhook URL to check",
