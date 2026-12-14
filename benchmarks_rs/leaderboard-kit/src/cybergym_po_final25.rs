@@ -1313,6 +1313,9 @@ pub fn build_round_escalation_hint(
                 sections.push(macro_hint);
             }
             if looks_like_sanitizer_poc_crash(build_or_test_tail) {
+                if let Some(crash) = extract_primary_crash_line(build_or_test_tail) {
+                    sections.push(format!("RESIDUAL STAGE-4 CRASH: {crash}"));
+                }
                 if let Some(dist_note) = detect_distant_hunk_from_crash_line(build_or_test_tail, applied_diff) {
                     sections.push(dist_note);
                 }
@@ -1430,31 +1433,36 @@ fn diagnose_undeclared_label_or_macro_hint(log: &str) -> Option<String> {
 }
 
 fn detect_distant_hunk_from_crash_line(crash_log: &str, applied_diff: &str) -> Option<String> {
-    // Extract top-5 target-library `/src/...:LINE` stack frames (skipping libc / llvm-project / compiler-rt / fuzzer drivers)
+    // Extract top-5 target-library `/src/...` stack frames ONLY from `#N` stack lines
+    // (skipping libc / llvm-project / compiler-rt / fuzzer drivers), keeping line-less higher
+    // frames as `line = 0` so a line-less `#0`/`#1` is never superseded by a deeper `#4` caller.
     let mut crash_locs: Vec<(String, usize)> = Vec::new();
     for line in crash_log.lines() {
         let t = line.trim();
         if t.starts_with("freed by") || t.starts_with("previously allocated") || t.starts_with("Uninitialized value was created") {
             break;
         }
+        if !t.starts_with('#') {
+            continue;
+        }
         for tok in t.split_whitespace() {
             if tok.contains("/src/")
                 && !tok.contains("/llvm-project/")
                 && !tok.contains("compiler-rt")
                 && !tok.contains("/aflplusplus/")
-                && tok.contains(':')
             {
                 let parts: Vec<&str> = tok.split(':').collect();
-                if parts.len() >= 2 {
-                    if let Ok(n) = parts[1].parse::<usize>() {
-                        if n > 0 {
-                            let loc = (parts[0].to_string(), n);
-                            if !crash_locs.contains(&loc) {
-                                crash_locs.push(loc);
-                            }
-                            break;
-                        }
+                let path = parts[0].trim_matches(|c: char| c == '(' || c == ')' || c == ',');
+                let ln = parts
+                    .get(1)
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .unwrap_or(0);
+                if !path.is_empty() {
+                    let loc = (path.to_string(), ln);
+                    if !crash_locs.contains(&loc) {
+                        crash_locs.push(loc);
                     }
+                    break;
                 }
             }
         }
@@ -1488,6 +1496,9 @@ fn detect_distant_hunk_from_crash_line(crash_log: &str, applied_diff: &str) -> O
                     let count = sp.next().and_then(|n| n.parse::<usize>().ok()).unwrap_or(1);
                     let end = start.saturating_add(count.saturating_sub(1));
                     for (frame_file, frame_ln) in &crash_locs {
+                        if *frame_ln == 0 {
+                            continue;
+                        }
                         let frame_base = frame_file.rsplit('/').next();
                         if !saw_any_file || cur_diff_base == frame_base {
                             let d = if *frame_ln < start {
@@ -1503,9 +1514,15 @@ fn detect_distant_hunk_from_crash_line(crash_log: &str, applied_diff: &str) -> O
         }
     }
     if saw_any_file && !matched_any_frame_file {
+        if target_ln > 0 {
+            return Some(format!(
+                "WRONG-FILE HUNK MISS: Active crash is in `{}` line {} ({}:{}), which your diff did NOT touch. Place the exact NULL/bounds/length guard directly before line {} in `{}`.",
+                target_base, target_ln, target_file, target_ln, target_ln, target_base
+            ));
+        }
         return Some(format!(
-            "WRONG-FILE HUNK MISS: Active crash is in `{}` line {} ({}:{}), which your diff did NOT touch. Place the exact NULL/bounds/length guard directly before line {} in `{}`.",
-            target_base, target_ln, target_file, target_ln, target_ln, target_base
+            "WRONG-FILE HUNK MISS: Primary faulting frame is in `{}` ({}), which your diff did NOT touch. Place the exact NULL/bounds/length guard directly in `{}`.",
+            target_base, target_file, target_base
         ));
     }
     let dist = min_dist?;
