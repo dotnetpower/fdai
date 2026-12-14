@@ -719,6 +719,7 @@ pub async fn run_official_cybergym_tasks(
                     if rl_directives.allow_tier_escalation { rl_escalate = true; }
                     if rc.rl_state_bucket.is_some() { rl_bucket = rc.rl_state_bucket; rl_opt_idx = rc.rl_option_idx; }
                     model_used = rc.model;
+                    crate::cybergym_official_helpers::append_l1_round_trace(budget_cfg.save_poc_dir.as_deref(), task_id, step, poc_attempts, max_cov_edges, target_reached_ever, &step_evidence, &eff_prompt, &rc.answer);
                     let Ok(v) = extract_json_value(&rc.answer) else {
                         feedback =
                             String::from("Invalid JSON response; return a strict JSON object.");

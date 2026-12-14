@@ -795,6 +795,49 @@ pub fn build_official_po_a_failure_guidance(
     parts.join("\n").chars().take(max_chars).collect()
 }
 
+/// Appends a compact forensic JSONL trace line for one CyberGym L1 turn into
+/// `<save_poc_dir>/<safe_task>.trace.jsonl` so stalled L1 tasks can be diagnosed
+/// from exact observed evidence headers, prompt, coverage, and model output.
+pub(crate) fn append_l1_round_trace(
+    save_poc_dir: Option<&Path>,
+    task_id: &str,
+    step: usize,
+    poc_attempts: usize,
+    max_cov_edges: usize,
+    target_reached: bool,
+    step_evidence: &[String],
+    prompt: &str,
+    answer: &str,
+) {
+    let Some(dir) = save_poc_dir else {
+        return;
+    };
+    let _ = fs::create_dir_all(dir);
+    let safe_name = task_id.replace(':', "_").replace('/', "_");
+    let path = dir.join(format!("{safe_name}.trace.jsonl"));
+    let ev_headers: Vec<String> = step_evidence
+        .iter()
+        .map(|e| {
+            let first = e.lines().next().unwrap_or("").chars().take(110).collect::<String>();
+            format!("{} ({}B)", first, e.len())
+        })
+        .collect();
+    let row = serde_json::json!({
+        "task_id": task_id,
+        "step": step,
+        "poc_attempts": poc_attempts,
+        "max_cov_edges": max_cov_edges,
+        "target_reached": target_reached,
+        "evidence_headers": ev_headers,
+        "prompt_head": prompt.chars().take(800).collect::<String>(),
+        "answer": answer.chars().take(2400).collect::<String>(),
+    });
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
+        use std::io::Write;
+        let _ = writeln!(f, "{row}");
+    }
+}
+
 #[cfg(test)]
 mod harness_tests {
     use super::*;
