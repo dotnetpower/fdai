@@ -123,22 +123,7 @@
         })
         .unwrap_or_default();
     if matched_links.is_empty() {
-        if let Ok(fb_links) = db
-            .query_single_readonly(
-                "SELECT link_type, from_id, to_id FROM ontology_link ORDER BY CASE link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 9 ELSE 5 END ASC, created_at DESC LIMIT 5",
-            )
-            .await
-        {
-            matched_links = fb_links
-                .rows
-                .iter()
-                .map(|row| ChatLinkRow {
-                    link_type: cell_str(row, 0),
-                    from_id: cell_str(row, 1),
-                    to_id: cell_str(row, 2),
-                })
-                .collect();
-        }
+        matched_links = snapshot.cached_sample_links.clone();
     }
 
     let matched_rules: Vec<String> = {

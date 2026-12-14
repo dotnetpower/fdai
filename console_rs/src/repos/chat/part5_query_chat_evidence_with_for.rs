@@ -742,6 +742,10 @@ pub async fn query_chat_evidence_with_form(
                                    SELECT to_id AS nid FROM ontology_link \
                                ) u";
     let link_types_sql = "SELECT DISTINCT link_type FROM ontology_link ORDER BY link_type ASC LIMIT 80";
+    let sample_links_sql = "SELECT link_type, from_id, to_id FROM ontology_link \
+                            ORDER BY CASE link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 \
+                                     WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 \
+                                     WHEN 'contains' THEN 9 ELSE 5 END ASC, created_at DESC LIMIT 5";
     let rule_findings_sql = "SELECT rule_id, COALESCE(NULLIF(trim(severity), ''), 'medium'), count(*) \
                              FROM ontology_finding \
                              GROUP BY 1, 2 \
@@ -780,6 +784,7 @@ pub async fn query_chat_evidence_with_form(
             links_cnt_q,
             connected_q,
             link_types_q,
+            sample_links_q,
         ) = tokio::join!(
             db.query_single_readonly(rg_inventory_sql),
             db.query_single_readonly(type_loc_sql),
@@ -789,6 +794,7 @@ pub async fn query_chat_evidence_with_form(
             db.query_single_readonly(links_meta_sql),
             db.query_single_readonly(connected_nodes_sql),
             db.query_single_readonly(link_types_sql),
+            db.query_single_readonly(sample_links_sql),
         );
         let lmr = links_cnt_q
             .ok()
@@ -982,6 +988,18 @@ pub async fn query_chat_evidence_with_form(
                     .collect()
             })
             .unwrap_or_default();
+        let cached_sample_links: Vec<ChatLinkRow> = sample_links_q
+            .map(|r| {
+                r.rows
+                    .iter()
+                    .map(|row| ChatLinkRow {
+                        link_type: cell_str(row, 0),
+                        from_id: cell_str(row, 1),
+                        to_id: cell_str(row, 2),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
 
         let rule_finding_counts: Vec<(String, String, i64)> = rule_findings_q
             .ok()
@@ -1008,6 +1026,7 @@ pub async fn query_chat_evidence_with_form(
             cached_at: Instant::now(),
             snapshot_kst: snap_kst,
             cached_link_types,
+            cached_sample_links,
             links_total,
             distinct_link_types,
             broken_links,

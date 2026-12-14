@@ -581,6 +581,8 @@ async fn resolve_policy_evaluation_ledger(
         for r in &srcs.rows {
             total_src += 1;
             let k = cell_str(r, 0);
+            let src_name = k.rsplit(':').next().unwrap_or(&k);
+            push_unique_id(ids, src_name);
             let v = parse_json_str(&cell_str(r, 1));
             let st = v.get("status").and_then(Value::as_str).unwrap_or("");
             let cov = v.get("coverage").and_then(Value::as_str).unwrap_or("");
@@ -591,17 +593,15 @@ async fn resolve_policy_evaluation_ledger(
             if is_ok {
                 healthy_src += 1;
             } else {
-                let src_name = k.rsplit(':').next().unwrap_or(&k);
-                let reasons = v
+                let reason_list: Vec<&str> = v
                     .get("reason_codes")
                     .and_then(Value::as_array)
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(Value::as_str)
-                            .collect::<Vec<_>>()
-                            .join(",")
-                    })
+                    .map(|a| a.iter().filter_map(Value::as_str).collect())
                     .unwrap_or_default();
+                for rc in &reason_list {
+                    push_unique_id(ids, rc);
+                }
+                let reasons = reason_list.join(",");
                 degraded.push(format!(
                     "{src_name}(status={st},coverage={cov},reason={reasons})"
                 ));
@@ -750,6 +750,11 @@ async fn resolve_observer_source_ledger(
             healthy_sources += 1;
         }
         push_unique_id(ids, src_name);
+        if let Some(arr) = v.get("reason_codes").and_then(Value::as_array) {
+            for rc in arr.iter().filter_map(Value::as_str) {
+                push_unique_id(ids, rc);
+            }
+        }
         let line = format!(
             "source={src_name} | status={st} | coverage={cov} | duration_ms={} | updated_utc={updated} | reasons={}",
             v.get("duration_ms").and_then(Value::as_i64).unwrap_or(-1),
@@ -1801,6 +1806,15 @@ async fn resolve_generic_focus_ledger(
                 let val_txt = cell_str(r, 1);
                 push_unique_id(ids, &k);
                 push_unique_id(ids, short_leaf(&k));
+                if let Some(colon_leaf) = k.rsplit(':').next() {
+                    push_unique_id(ids, colon_leaf);
+                }
+                let parsed_v = parse_json_str(&val_txt);
+                for field in ["source_id", "rule_id", "domain", "id", "name"] {
+                    if let Some(s) = parsed_v.get(field).and_then(Value::as_str) {
+                        push_unique_id(ids, s);
+                    }
+                }
                 for tok in extract_structured_domain_tokens(&val_txt) {
                     push_unique_id(ids, &tok);
                 }

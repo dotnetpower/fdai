@@ -28,12 +28,13 @@ impl DeploymentCapabilities {
     #[must_use]
     pub fn initial_for_deployment(deployment: &str) -> Self {
         let reasoning = is_reasoning_model_name(deployment);
+        let prefers_none = prefers_none_reasoning_effort(deployment);
         Self {
             uses_max_completion_tokens: reasoning,
             omit_temperature: reasoning,
             supports_reasoning_effort: reasoning,
-            supports_minimal_effort: true,
-            prefers_none_over_minimal: false,
+            supports_minimal_effort: !prefers_none,
+            prefers_none_over_minimal: prefers_none,
             supports_prompt_cache_key: true,
             supports_stream_options: true,
             supports_streaming: true,
@@ -72,6 +73,19 @@ fn contains_model_token(haystack: &str, token: &str) -> bool {
         }
     }
     false
+}
+
+/// Models in the GPT-5.4+, GPT-5.6+, and GPT-6+ families natively support `reasoning_effort: "none"`
+/// and reject `"minimal"` with HTTP 400. Defaulting them directly to `"none"` avoids a cold-start
+/// HTTP 400 round-trip while guaranteeing zero hidden reasoning latency on interactive chat.
+#[must_use]
+pub fn prefers_none_reasoning_effort(deployment: &str) -> bool {
+    let dep = deployment.trim().to_ascii_lowercase();
+    dep.contains("gpt-6")
+        || dep.contains("gpt-5.6")
+        || dep.contains("gpt-5-6")
+        || dep.contains("gpt-5.4")
+        || dep.contains("gpt-5-4")
 }
 
 /// Conservative initial heuristic for whether a deployment name refers to a reasoning / GPT-5+
@@ -611,7 +625,7 @@ mod tests {
 
     #[test]
     fn minimal_effort_prefers_none_when_deployment_advertises_none_and_caches() {
-        let dep = "test-gpt-6-luna-none-effort-v1";
+        let dep = "test-gpt-5-mini-none-effort-v1";
         reset_capabilities_for_test(dep);
 
         let mut payload = serde_json::json!({
@@ -661,5 +675,34 @@ mod tests {
         assert_eq!(meta2.effective_reasoning_effort.as_deref(), Some("none"));
         assert_eq!(next["reasoning_effort"], "none");
         reset_capabilities_for_test(dep);
+    }
+
+    #[test]
+    fn gpt6_and_gpt54_families_default_directly_to_none_without_400_roundtrip() {
+        for dep in [
+            "fdai-t1-gpt-6-luna",
+            "fdai-t1-gpt-5.6-luna",
+            "fdai-t1-gpt-5.4-nano",
+        ] {
+            reset_capabilities_for_test(dep);
+            let mut payload = serde_json::json!({
+                "messages": [{"role": "user", "content": "summarize coverage"}]
+            });
+            let meta = apply_capabilities_to_payload(
+                dep,
+                &mut payload,
+                &PayloadCapOptions {
+                    token_cap: 1536,
+                    temperature: 0.15,
+                    json_mode: false,
+                    want_stream: true,
+                    requested_effort: Some("minimal"),
+                    prompt_cache_key: Some("sess:test-none"),
+                },
+            );
+            assert_eq!(meta.effective_reasoning_effort.as_deref(), Some("none"));
+            assert_eq!(payload["reasoning_effort"], "none");
+            reset_capabilities_for_test(dep);
+        }
     }
 }

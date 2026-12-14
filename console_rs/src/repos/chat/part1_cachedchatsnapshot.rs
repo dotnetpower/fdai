@@ -9,6 +9,7 @@ pub(super) struct CachedChatSnapshot {
     pub(super) cached_at: Instant,
     pub(super) snapshot_kst: String,
     pub(super) cached_link_types: Vec<String>,
+    pub(super) cached_sample_links: Vec<ChatLinkRow>,
     pub(super) links_total: i64,
     pub(super) distinct_link_types: i64,
     pub(super) broken_links: i64,
@@ -27,7 +28,7 @@ pub(super) struct CachedChatSnapshot {
 
 pub(super) static CHAT_SNAPSHOT_CACHE: OnceLock<RwLock<Option<CachedChatSnapshot>>> =
     OnceLock::new();
-pub(super) const CHAT_SNAPSHOT_TTL: Duration = Duration::from_secs(60);
+pub(super) const CHAT_SNAPSHOT_TTL: Duration = Duration::from_secs(300);
 
 pub(super) fn chat_snapshot_cache() -> &'static RwLock<Option<CachedChatSnapshot>> {
     CHAT_SNAPSHOT_CACHE.get_or_init(|| RwLock::new(None))
