@@ -638,6 +638,112 @@
   padding-bottom: 9px;
 }
 
+/* Security Extra Cards (Policy Catalogs & Proactive Analysis Engines — Zero Overflow) */
+.panel-view[data-panel-id="rules"] .gov-sec-subgrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--cs-hairline-soft);
+}
+
+.panel-view[data-panel-id="rules"] .gov-sec-subgrid[hidden] {
+  display: none !important;
+}
+
+.panel-view[data-panel-id="rules"] .gov-sec-subgrid .gov-sec-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 6px;
+  padding: 13px 14px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: 8px;
+  background: var(--cs-card);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  transition: background 110ms ease, border-color 110ms ease;
+}
+
+.panel-view[data-panel-id="rules"] .gov-sec-subgrid .gov-sec-card.gov-rule-row:hover {
+  background: var(--cs-shade);
+  border-color: var(--cs-text-soft);
+}
+
+.panel-view[data-panel-id="rules"] .gov-sec-subgrid .gov-sec-card.is-selected {
+  background: var(--cs-shade);
+  border-color: var(--cs-text);
+}
+
+.panel-view[data-panel-id="rules"] .gov-sec-subgrid .gov-sec-card.is-full-span {
+  grid-column: 1 / -1;
+}
+
+.panel-view[data-panel-id="rules"] .gov-sec-subgrid .gov-sec-card .gov-guide-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 10px;
+  min-width: 0;
+  width: 100%;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--cs-text);
+}
+
+.panel-view[data-panel-id="rules"] .gov-sec-subgrid .gov-sec-card .gov-guide-label > span:first-child {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--cs-text);
+  min-width: 0;
+  flex: 1 1 180px;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.panel-view[data-panel-id="rules"] .gov-sec-subgrid .gov-sec-card .status-inline {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.panel-view[data-panel-id="rules"] .gov-sec-subgrid .gov-sec-card .insp-summary {
+  margin: 0;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--cs-text-soft);
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.panel-view[data-panel-id="rules"] .gov-sec-subgrid .gov-sec-card .cell-mono {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--cs-text-soft);
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.panel-view[data-panel-id="rules"] .gov-sec-subgrid .gov-sec-card .gov-sec-kpi-sub {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
 @media (max-width: 1120px) {
   .panel-view[data-panel-id="rules"][data-side-rail-open="true"] .gov-rules-nav-sub {
     display: block;
@@ -658,6 +764,12 @@
   }
   .gov-sec-funnel {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .panel-view[data-panel-id="rules"] .gov-sec-subgrid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

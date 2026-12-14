@@ -378,7 +378,7 @@
     "console_rs/templates/governance/panels/scope.html": "14f46bd54325268acffd11880a64d390881db3556d8ed15b70b730e724880055",
     "console_rs/templates/governance/panels/trust-routing.html": "29905972c5c0b0810a66ed50bb71668693fd41aed699a04304c74b9d400fbdd6",
     "console_rs/templates/governance/panels/workflow-builder.html": "f0ecf24461db44cb43f3d37ed8938940f2ca56a5d498a999757104253923949b",
-    "console_rs/templates/governance/rules-overview.css": "de589266c945e84a0edea923f177fea56090aadcf83cf6d3cdee64f0277d2998",
+    "console_rs/templates/governance/rules-overview.css": "8dbab48d5708f67f35b08462d007aec65805bfaa40c1bdfa323e646e69f11307",
     "console_rs/templates/governance/scripts/00-i18n-catalog.js": "3fed2482f55c8a850eac5f816ebb048d7cbdd3447b9005296c9f6d4bfd530206",
     "console_rs/templates/governance/scripts/00-i18n-catalog_parts/part01.js": "784bbd78bf943c5bcb1e472d33e0d217ecc1ab928ed65f52a49ade6cba3fbb5b",
     "console_rs/templates/governance/scripts/00-i18n-catalog_parts/part02.js": "5eef01b1a7768270281b96188cadae91450296041b8ef893babbad8d3e3cc34a",
@@ -387,7 +387,7 @@
     "console_rs/templates/governance/scripts/03-render-framework-matrix.js": "c84d9bffe74e6aeb2cf777be097f1edd73c3e69a232be098d15bed10c04c971f",
     "console_rs/templates/governance/scripts/03b-rules-overview-and-rail.js": "47cd17fbdcd13de34e54b95a4cfd1176d5e7302df169d13b218a940aee4534d9",
     "console_rs/templates/governance/scripts/04-clear-doc-preview.js": "224f71d179000dbeb63e7b4265f019a840c36dc051b5ea6912c7902bdad29c6d",
-    "console_rs/templates/governance/scripts/05-inspect-cve-item.js": "739ec83ba2101892bcd03305d993e05ed957184f409ea41ce407b8bd3ecfd939",
+    "console_rs/templates/governance/scripts/05-inspect-cve-item.js": "467696fecf8afa4c18d5bb44fff68f48c60e8eeee561c24f4bd73e63aaaaf5d1",
     "console_rs/templates/governance/scripts/05b-ontology-inspector.js": "feb5e5499e6370ab0421a364f855e8dcbda87c201b958791640fc4dedf5e2624",
     "console_rs/templates/governance/scripts/06-load-live-ontology-explore.js": "2e1a47c94ac4561f396b2438432661a8144f6370a20c8d3791ebfbc4cd221f3a",
     "console_rs/templates/governance/scripts/07-hydrate-live-ontology.js": "3367d3484647aecaedfd471a4448ac25bb3b0decc045e0adabe41039495f866e",
@@ -4805,7 +4805,7 @@
     "tools_rs/fdai-xtask/src/repo_ops.rs": "747f3b0bcd3eacaf94fec0de4e992452ffabc5126505fbb4864761357a20ecf2",
     "tools_rs/fdai-xtask/tests/integration.rs": "028a3fef5f28abfe1ff5a5ef9c89a322a2d6df402bd3b6d4f5791b1ad718bac8"
   },
-  "generated_at": "2026-12-14T23:10:07Z",
+  "generated_at": "2026-12-14T23:20:00Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",
