@@ -191,8 +191,8 @@ function EnrollmentRequestForm({ onSubmitted }: { onSubmitted: () => void }) {
       )}</p>
       <p class="note">{tr(
         locale,
-        "Create the file with `fdai-lifecycle-hub sign-enrollment` inside the installation boundary; it prints the key id to compare at approval. An installation whose Agent can reach this Hub may instead run `fdai-lifecycle-agent enroll`: the Agent submits the pending request itself and it appears in the list below.",
-        "설치 경계 내부에서 `fdai-lifecycle-hub sign-enrollment` 명령으로 파일을 생성하세요 (승인 시 대조할 키 ID가 출력됩니다). 에이전트가 이 Hub에 연결할 수 있는 설치 환경에서는 `fdai-lifecycle-agent enroll`을 실행해 에이전트가 직접 대기 요청을 제출할 수도 있습니다.",
+        "Run `fdai-agent enroll --hub-url <hub> --installation-id <id>` (or `cargo run -p fdai-agent -- enroll ...` from a source checkout) inside the installation boundary: it generates an Ed25519 key, prints the key ID to compare at approval, and submits the signed pending request below.",
+        "설치 경계 내부에서 `fdai-agent enroll --hub-url <hub> --installation-id <id>`(또는 소스 체크아웃에서 `cargo run -p fdai-agent -- enroll ...`)를 실행하면 Ed25519 키로 서명한 등록 요청이 제출되며, 승인 시 대조할 공개키 ID가 출력됩니다.",
       )}</p>
       {bindable === undefined && (
         <p class="note" role="status">

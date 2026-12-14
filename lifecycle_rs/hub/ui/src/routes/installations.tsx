@@ -541,6 +541,7 @@ export function InstallationsPage() {
               previewAvailable={releasePreview !== null}
               publishedCount={publishedReleases.length}
               releaseHubOrigin={releaseHubOrigin}
+              installerBinariesAvailable={Boolean(releasePreview?.installer_binaries_available)}
             />
           ) : visible.length === 0 ? (
             <EmptyState

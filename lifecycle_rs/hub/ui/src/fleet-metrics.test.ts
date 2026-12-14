@@ -89,22 +89,36 @@ describe("fleet-metrics", () => {
       channel: "RELEASE_CANDIDATE",
       region: "koreacentral",
     });
+    expect(enroll).toContain("fdai-agent enroll");
     expect(enroll).toContain("--hub-url https://lifecycle.example.com");
     expect(enroll).toContain("--installation-id inst-kr-rc");
     expect(enroll).toContain("--channel RELEASE_CANDIDATE");
+
+    const enrollSrc = buildAgentEnrollCommand({
+      hubOrigin: "http://127.0.0.1:8021",
+      installationId: "inst-dev-01",
+      channel: "DEV",
+      region: "koreacentral",
+      fromSource: true,
+      dryRun: true,
+    });
+    expect(enrollSrc).toContain("cargo run -p fdai-agent -- enroll");
+    expect(enrollSrc).toContain("--dry-run");
 
     const deploy = buildAzureDeployCommand({
       runtime: "container-apps",
       database: "managed",
       region: "koreacentral",
       edition: "standard-sre",
-      releaseHubUrl: "https://hub.msfdai.com",
+      releaseHubUrl: "https://hub.msfdai.com/",
       channel: "RELEASE_CANDIDATE",
       releaseId: "0.5.1",
+      dryRun: true,
     });
-    expect(deploy).toContain("FDAI_RELEASE_HUB_URL=https://hub.msfdai.com");
-    expect(deploy).toContain("FDAI_RELEASE_CHANNEL=RELEASE_CANDIDATE");
-    expect(deploy).toContain("FDAI_RELEASE_VERSION=0.5.1");
     expect(deploy).toContain("--runtime aca");
+    expect(deploy).toContain("--release-hub-url https://hub.msfdai.com");
+    expect(deploy).toContain("--channel RELEASE_CANDIDATE");
+    expect(deploy).toContain("--image-tag 0.5.1");
+    expect(deploy).toContain("--dry-run");
   });
 });

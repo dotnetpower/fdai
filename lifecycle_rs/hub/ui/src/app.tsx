@@ -10,7 +10,13 @@ import {
 } from "./components/nav";
 import { WorkspaceBar } from "./components/workspace-bar";
 import { tr, useHubLocale } from "./locale";
-import { CATALOG_SUBNAV, screenTitle, showsCatalogSubNav } from "./navigation";
+import {
+  CATALOG_SUBNAV,
+  DEPLOY_SUBNAV,
+  screenTitle,
+  showsCatalogSubNav,
+  showsDeploySubNav,
+} from "./navigation";
 import { currentRoute, installationsPath, subscribe, type Route } from "./router";
 import { AuditPage } from "./routes/audit";
 import { BundleImportPage } from "./routes/bundle-import";
@@ -82,48 +88,51 @@ function Screen({ route }: { route: Route }) {
   }
 }
 
-/** Section navigation for the Updates & Catalog area, grouped into Core vs Governance. */
-function CatalogSubNav({ route }: { route: Route }) {
+/** Compact single-row section switcher for Releases (3 views) or Deploy & Connect (2 views). */
+function SectionSubNav({ route, pendingCount }: { route: Route; pendingCount: number }) {
   const [locale] = useHubLocale();
-  if (!showsCatalogSubNav(route)) return null;
-  const coreItems = CATALOG_SUBNAV.filter(
-    (item) => item.id === "updates" || item.id === "catalog" || item.id === "releases",
-  );
-  const governanceItems = CATALOG_SUBNAV.filter(
-    (item) => item.id === "bundle-import" || item.id === "audit",
-  );
-  return (
-    <nav
-      class="lc-subnav lc-subnav-grouped"
-      aria-label={tr(locale, "Catalog and governance sections", "카탈로그 및 거버넌스 영역")}
-    >
-      <div class="lc-subnav-group" role="group" aria-label={tr(locale, "Core release operations", "핵심 릴리스 운영")}>
-        <span class="lc-subnav-group-label">{tr(locale, "Core", "핵심")}</span>
-        {coreItems.map((item) => (
+  if (showsCatalogSubNav(route)) {
+    return (
+      <nav
+        class="lc-subnav"
+        aria-label={tr(locale, "Release Catalog views", "버전 카탈로그 보기")}
+      >
+        {CATALOG_SUBNAV.map((item) => (
           <Link
             key={item.id}
             href={item.href}
-            aria-current={route.kind === item.kind ? "page" : undefined}
+            aria-current={item.kinds.includes(route.kind) ? "page" : undefined}
           >
             {tr(locale, item.en, item.ko)}
           </Link>
         ))}
-      </div>
-      <span class="lc-subnav-divider" aria-hidden="true" />
-      <div class="lc-subnav-group" role="group" aria-label={tr(locale, "Governance and offline tools", "거버넌스 · 오프라인")}>
-        <span class="lc-subnav-group-label">{tr(locale, "Governance", "거버넌스")}</span>
-        {governanceItems.map((item) => (
+      </nav>
+    );
+  }
+  if (showsDeploySubNav(route)) {
+    return (
+      <nav
+        class="lc-subnav"
+        aria-label={tr(locale, "Deploy and connection views", "설치 및 연결 보기")}
+      >
+        {DEPLOY_SUBNAV.map((item) => (
           <Link
             key={item.id}
             href={item.href}
-            aria-current={route.kind === item.kind ? "page" : undefined}
+            aria-current={item.kinds.includes(route.kind) ? "page" : undefined}
           >
             {tr(locale, item.en, item.ko)}
+            {item.id === "enrollments" && pendingCount > 0 && (
+              <span class="side-count-badge" style="margin-left: 6px;">
+                {pendingCount}
+              </span>
+            )}
           </Link>
         ))}
-      </div>
-    </nav>
-  );
+      </nav>
+    );
+  }
+  return null;
 }
 
 export function App() {
@@ -217,7 +226,7 @@ export function App() {
           onSignOut={() => void handleSignOut()}
         />
         <div class="lc-page-canvas">
-          <CatalogSubNav route={route} />
+          <SectionSubNav route={route} pendingCount={setupStatus?.pending_count ?? 0} />
           <Screen route={route} />
         </div>
       </main>

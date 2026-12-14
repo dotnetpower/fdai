@@ -54,6 +54,7 @@ export type ReleaseCatalogPreview = {
   channels?: Record<string, string[]>;
   build_verification: "not-performed";
   trusted: false;
+  installer_binaries_available?: boolean;
   release_details?: Record<string, ReleaseDetailSummary>;
   enrolled_installations?: string[];
 };

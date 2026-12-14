@@ -86,6 +86,7 @@ export function DeployPage() {
   const [bsDatabase, setBsDatabase] = useState<"managed" | "self-hosted">("managed");
   const [bsRegion, setBsRegion] = useState("koreacentral");
   const [bsEdition, setBsEdition] = useState("lite-observe-alert");
+  const [bsDryRun, setBsDryRun] = useState(true);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // Scenario 2: Upgrade Plan
@@ -100,6 +101,8 @@ export function DeployPage() {
   const [enrollInstId, setEnrollInstId] = useState(initial.installation || "inst-prod-kr-01");
   const [enrollChannel, setEnrollChannel] = useState(initial.channel || "RELEASE_CANDIDATE");
   const [enrollRegion, setEnrollRegion] = useState("koreacentral");
+  const [enrollFromSource, setEnrollFromSource] = useState(true);
+  const [enrollDryRun, setEnrollDryRun] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -205,8 +208,9 @@ export function DeployPage() {
         releaseHubUrl,
         channel: bsChannel,
         releaseId: bsReleaseId,
+        dryRun: bsDryRun,
       }),
-    [bsRuntime, bsDatabase, bsRegion, bsEdition, releaseHubUrl, bsChannel, bsReleaseId],
+    [bsRuntime, bsDatabase, bsRegion, bsEdition, releaseHubUrl, bsChannel, bsReleaseId, bsDryRun],
   );
 
   const enrollCliCommand = useMemo(
@@ -216,8 +220,10 @@ export function DeployPage() {
         installationId: enrollInstId,
         channel: enrollChannel,
         region: enrollRegion,
+        fromSource: enrollFromSource,
+        dryRun: enrollDryRun,
       }),
-    [hubOrigin, enrollInstId, enrollChannel, enrollRegion],
+    [hubOrigin, enrollInstId, enrollChannel, enrollRegion, enrollFromSource, enrollDryRun],
   );
 
   async function copyText(key: string, text: string) {
@@ -469,17 +475,33 @@ export function DeployPage() {
           </div>
 
           <div class="lc-cli-panel">
-            <div class="lc-cli-head">
-              <strong>{tr(locale, "Equivalent CLI command (reproducible)", "동일한 CLI 설치 명령어 (재현 가능)")}</strong>
-              <button
-                type="button"
-                class="btn"
-                onClick={() => void copyText("azure-cli", azureCliCommand)}
-              >
-                {copiedKey === "azure-cli"
-                  ? tr(locale, "Copied ✓", "복사됨 ✓")
-                  : tr(locale, "Copy command", "명령 복사")}
-              </button>
+            <div class="lc-cli-head" style="flex-wrap:wrap;gap:8px;">
+              <strong>
+                {tr(
+                  locale,
+                  "Equivalent CLI command (run from repository root)",
+                  "동일한 CLI 설치 명령어 (저장소 루트에서 실행)",
+                )}
+              </strong>
+              <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+                  <input
+                    type="checkbox"
+                    checked={bsDryRun}
+                    onChange={(e) => setBsDryRun(e.currentTarget.checked)}
+                  />
+                  <span>{tr(locale, "Dry-run preview (--dry-run)", "사전 검증 모드 (--dry-run)")}</span>
+                </label>
+                <button
+                  type="button"
+                  class="btn"
+                  onClick={() => void copyText("azure-cli", azureCliCommand)}
+                >
+                  {copiedKey === "azure-cli"
+                    ? tr(locale, "Copied ✓", "복사됨 ✓")
+                    : tr(locale, "Copy command", "명령 복사")}
+                </button>
+              </div>
             </div>
             <pre class="lc-code-block">{azureCliCommand}</pre>
           </div>
@@ -744,17 +766,35 @@ export function DeployPage() {
           </div>
 
           <div class="lc-cli-panel">
-            <div class="lc-cli-head">
-              <strong>{tr(locale, "Run on target cluster / bastion", "대상 클러스터 또는 배스천에서 실행")}</strong>
-              <button
-                type="button"
-                class="btn"
-                onClick={() => void copyText("enroll-cli", enrollCliCommand)}
-              >
-                {copiedKey === "enroll-cli"
-                  ? tr(locale, "Copied ✓", "복사됨 ✓")
-                  : tr(locale, "Copy command", "명령 복사")}
-              </button>
+            <div class="lc-cli-head" style="flex-wrap:wrap;gap:8px;">
+              <strong>{tr(locale, "Run on target cluster / workstation", "대상 클러스터 또는 워크스테이션에서 실행")}</strong>
+              <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+                  <input
+                    type="checkbox"
+                    checked={enrollFromSource}
+                    onChange={(e) => setEnrollFromSource(e.currentTarget.checked)}
+                  />
+                  <span>{tr(locale, "From source checkout (cargo run)", "소스 체크아웃 실행 (cargo run)")}</span>
+                </label>
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+                  <input
+                    type="checkbox"
+                    checked={enrollDryRun}
+                    onChange={(e) => setEnrollDryRun(e.currentTarget.checked)}
+                  />
+                  <span>{tr(locale, "Dry-run (--dry-run)", "사전 검증 (--dry-run)")}</span>
+                </label>
+                <button
+                  type="button"
+                  class="btn"
+                  onClick={() => void copyText("enroll-cli", enrollCliCommand)}
+                >
+                  {copiedKey === "enroll-cli"
+                    ? tr(locale, "Copied ✓", "복사됨 ✓")
+                    : tr(locale, "Copy command", "명령 복사")}
+                </button>
+              </div>
             </div>
             <pre class="lc-code-block">{enrollCliCommand}</pre>
           </div>

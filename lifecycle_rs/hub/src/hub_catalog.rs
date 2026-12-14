@@ -337,6 +337,24 @@ pub fn build_release_hub_preview_from_doc(
     })
 }
 
+async fn probe_release_hub_installer_binaries(base: &str) -> bool {
+    let manifest_url = format!("{base}/v1/downloads/manifest");
+    let Ok((200, _, bytes)) = fetch_http_get_bounded(&manifest_url, 256 * 1024).await else {
+        return false;
+    };
+    let Ok(doc) = serde_json::from_slice::<Value>(&bytes) else {
+        return false;
+    };
+    doc.get("binaries")
+        .and_then(Value::as_array)
+        .is_some_and(|bins| {
+            bins.iter().any(|entry| {
+                entry.get("tool").and_then(Value::as_str) == Some("fdai-hub")
+                    && entry.get("available").and_then(Value::as_bool) == Some(true)
+            })
+        })
+}
+
 pub async fn fetch_release_hub_catalog_preview(
     endpoint: &str,
     enrolled_installations: &[String],
@@ -345,7 +363,10 @@ pub async fn fetch_release_hub_catalog_preview(
     // Prefer the public read-only catalog export so Entra-protected Release Hubs work without
     // operator credentials; fall back to /v1/catalog for legacy local endpoints that omit export.
     let export_url = format!("{base}/v1/catalog/export");
-    let primary = fetch_http_get_bounded(&export_url, MAX_CATALOG_BYTES).await;
+    let (primary, binaries_available) = tokio::join!(
+        fetch_http_get_bounded(&export_url, MAX_CATALOG_BYTES),
+        probe_release_hub_installer_binaries(base),
+    );
     let fetched = match primary {
         Ok((200, _, bytes)) => Ok((200, bytes)),
         Ok((404, _, _)) => {
@@ -359,7 +380,16 @@ pub async fn fetch_release_hub_catalog_preview(
     };
     match fetched {
         Ok((200, bytes)) => match serde_json::from_slice::<Value>(&bytes) {
-            Ok(doc) => build_release_hub_preview_from_doc(base, &doc, enrolled_installations),
+            Ok(doc) => {
+                let mut preview = build_release_hub_preview_from_doc(base, &doc, enrolled_installations);
+                if let Some(obj) = preview.as_object_mut() {
+                    obj.insert(
+                        String::from("installer_binaries_available"),
+                        Value::Bool(binaries_available),
+                    );
+                }
+                preview
+            }
             Err(_) => json!({
                 "reachable": false,
                 "trusted": false,

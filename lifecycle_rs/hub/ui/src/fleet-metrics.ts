@@ -109,18 +109,23 @@ export function buildAgentEnrollCommand(params: {
   installationId: string;
   channel: string;
   region: string;
+  fromSource?: boolean;
+  dryRun?: boolean;
 }): string {
   const id = params.installationId.trim() || "inst-prod-01";
   const channel = params.channel.trim() || "RELEASE_CANDIDATE";
   const region = params.region.trim() || "koreacentral";
   const hub = params.hubOrigin.trim().replace(/\/+$/, "") || "http://127.0.0.1:8021";
-  return [
-    "fdai-lifecycle-agent enroll",
+  const bin = params.fromSource ? "cargo run -p fdai-agent -- enroll" : "fdai-agent enroll";
+  const parts = [
+    bin,
     `--hub-url ${hub}`,
     `--installation-id ${id}`,
     `--channel ${channel}`,
     `--region ${region}`,
-  ].join(" \\\n  ");
+  ];
+  if (params.dryRun) parts.push("--dry-run");
+  return parts.join(" \\\n  ");
 }
 
 export function buildAzureDeployCommand(params: {
@@ -131,6 +136,7 @@ export function buildAzureDeployCommand(params: {
   releaseHubUrl: string;
   channel?: string;
   releaseId?: string;
+  dryRun?: boolean;
 }): string {
   const rt = params.runtime === "container-apps" ? "aca" : "aks";
   const parts = [
@@ -140,16 +146,17 @@ export function buildAzureDeployCommand(params: {
     `--region ${params.region || "koreacentral"}`,
     `--edition ${params.edition || "lite-observe-alert"}`,
   ];
-  const envPrefix: string[] = [];
   if (params.releaseHubUrl.trim()) {
-    envPrefix.push(`FDAI_RELEASE_HUB_URL=${params.releaseHubUrl.trim()}`);
+    parts.push(`--release-hub-url ${params.releaseHubUrl.trim().replace(/\/+$/, "")}`);
   }
   if (params.channel?.trim()) {
-    envPrefix.push(`FDAI_RELEASE_CHANNEL=${params.channel.trim()}`);
+    parts.push(`--channel ${params.channel.trim()}`);
   }
   if (params.releaseId?.trim()) {
-    envPrefix.push(`FDAI_RELEASE_VERSION=${params.releaseId.trim()}`);
+    parts.push(`--image-tag ${params.releaseId.trim()}`);
   }
-  const prefix = envPrefix.length > 0 ? `${envPrefix.join(" ")} \\\n  ` : "";
-  return `${prefix}${parts.join(" \\\n  ")}`;
+  if (params.dryRun) {
+    parts.push("--dry-run");
+  }
+  return parts.join(" \\\n  ");
 }

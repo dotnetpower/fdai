@@ -675,6 +675,33 @@
   padding-top: 6px;
 }
 
+.lc-deploy-page,
+.lc-deploy-page .lc-panel,
+.lc-cli-panel,
+.lc-code-block {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.lc-form-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+}
+
+.lc-field,
+.lc-field .input {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.lc-code-block {
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* 7. Responsive Adjustments */
 @media (max-width: 1120px) {
   .lc-journey-grid,

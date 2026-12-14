@@ -11,7 +11,13 @@ import { NAV_GROUPS, isNavItemActive, type NavItemId } from "../navigation";
 import type { Route } from "../router";
 import { tr, useHubLocale } from "../locale";
 import { Link } from "./link";
-import { CatalogIcon, DeployIcon, EnrollmentsIcon, InstallationsIcon } from "./nav-icons";
+import {
+  AuditIcon,
+  CatalogIcon,
+  DeployIcon,
+  InstallationsIcon,
+  ReleasesIcon,
+} from "./nav-icons";
 
 /** Lets a screen (for example, the onboarding launchpad) open the sidebar sign-in dialog. */
 export const OPEN_ENTRA_LOGIN_EVENT = "fdai-hub-open-entra-login";
@@ -21,9 +27,10 @@ export function openEntraLoginDialog(): void {
 }
 
 function NavIcon({ id }: { id: NavItemId }) {
-  if (id === "updates") return <CatalogIcon />;
+  if (id === "updates") return <ReleasesIcon />;
+  if (id === "catalog") return <CatalogIcon />;
   if (id === "deploy") return <DeployIcon />;
-  if (id === "enrollments") return <EnrollmentsIcon />;
+  if (id === "audit") return <AuditIcon />;
   return <InstallationsIcon />;
 }
 
@@ -79,7 +86,7 @@ export function Nav({ route, setupStatus, entraStatus }: NavProps) {
                     >
                       <NavIcon id={item.id} />
                       <span class="it-label">{tr(locale, item.en, item.ko)}</span>
-                      {item.id === "enrollments" && pendingCount > 0 && (
+                      {item.id === "deploy" && pendingCount > 0 && (
                         <span
                           class="side-count-badge"
                           aria-label={tr(locale, `${pendingCount} pending`, `대기 ${pendingCount}건`)}

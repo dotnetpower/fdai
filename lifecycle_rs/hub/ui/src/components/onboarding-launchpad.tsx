@@ -48,7 +48,13 @@ export function FleetSummary({
 }
 
 export function OnboardingLaunchpad({
-  locale, entraStatus, setupStatus, previewAvailable, publishedCount, releaseHubOrigin,
+  locale,
+  entraStatus,
+  setupStatus,
+  previewAvailable,
+  publishedCount,
+  releaseHubOrigin,
+  installerBinariesAvailable = false,
 }: {
   locale: HubLocale;
   entraStatus: EntraSessionStatus | null;
@@ -56,6 +62,7 @@ export function OnboardingLaunchpad({
   previewAvailable: boolean;
   publishedCount: number;
   releaseHubOrigin: string;
+  installerBinariesAvailable?: boolean;
 }) {
   const [copiedCmd, setCopiedCmd] = useState(false);
   // Until readiness is read, assume the local bootstrap path so the first-install entry stays visible.
@@ -64,9 +71,10 @@ export function OnboardingLaunchpad({
   const pendingCount = setupStatus?.pending_count ?? 0;
   const catalogConfigured = setupStatus?.catalog_configured ?? false;
   const signedIn = Boolean(entraStatus?.authenticated && entraStatus.session);
-  const localBootstrapCli = releaseHubOrigin
-    ? `curl -fsSL ${releaseHubOrigin}/install | sh -s -- --tool fdai-hub && fdai-hub start`
-    : "fdai-hub start";
+  const hubBase = releaseHubOrigin.trim().replace(/\/+$/, "") || "https://hub.msfdai.com";
+  const localBootstrapCli = installerBinariesAvailable
+    ? `curl -fsSL ${hubBase}/install | sh -s -- --tool fdai-hub --modify-path && "$HOME/.local/bin/fdai-hub" start --release-hub ${hubBase}`
+    : `cargo run -p fdai-hub -- start --release-hub ${hubBase}`;
 
   async function handleCopyCli() {
     try {
@@ -275,8 +283,8 @@ export function OnboardingLaunchpad({
             <li>
               {tr(
                 locale,
-                "Run fdai-lifecycle-agent enroll in your cluster and verify its Ed25519 key.",
-                "클러스터에서 등록 요청을 제출하고 공개키 ID를 대조합니다.",
+                "Run fdai-agent enroll in your cluster or repo checkout and verify its Ed25519 key.",
+                "클러스터 또는 저장소에서 fdai-agent enroll을 실행하고 공개키 ID를 대조합니다.",
               )}
             </li>
             <li>

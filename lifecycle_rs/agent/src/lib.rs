@@ -1,3 +1,4 @@
+pub mod enroll_cli;
 pub mod migrated;
 pub use fdai_contracts::sse_guard;
 pub use fdai_domain_core::GateVerdict;

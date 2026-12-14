@@ -48,11 +48,12 @@ AKS_NODE_COUNT="2"
 AKS_VM_SIZE=""
 AKS_SERVICE_TYPE="ClusterIP"
 K8S_NAMESPACE="fdai"
-IMAGE_TAG="latest"
+IMAGE_TAG="${FDAI_RELEASE_VERSION:-latest}"
 EDITION="lite-observe-alert"
 DEFAULT_LANG="en"
 STENCIL_PROFILE=""
-RELEASE_HUB_URL=""
+RELEASE_HUB_URL="${FDAI_RELEASE_HUB_URL:-}"
+RELEASE_CHANNEL="${FDAI_RELEASE_CHANNEL:-}"
 SOURCE_ACR=""
 SKIP_BUILD=0
 VERIFY_LIVE=1
@@ -151,6 +152,7 @@ while [[ $# -gt 0 ]]; do
     --default-lang) DEFAULT_LANG="$2"; shift 2 ;;
     --stencil-profile) STENCIL_PROFILE="$2"; shift 2 ;;
     --release-hub-url) RELEASE_HUB_URL="$2"; shift 2 ;;
+    --channel) RELEASE_CHANNEL="$2"; shift 2 ;;
     --source-acr) SOURCE_ACR="$2"; shift 2 ;;
     --skip-build) SKIP_BUILD=1; shift ;;
     --no-verify-live) VERIFY_LIVE=0; shift ;;
@@ -228,6 +230,15 @@ if [[ -n "$RELEASE_HUB_URL" ]]; then
     exit 2
   fi
 fi
+if [[ -n "$RELEASE_CHANNEL" ]]; then
+  case "$RELEASE_CHANNEL" in
+    DEV|RELEASE_CANDIDATE|RELEASE) ;;
+    *)
+      echo "ERROR: --channel must be DEV, RELEASE_CANDIDATE, or RELEASE, got '${RELEASE_CHANNEL}'" >&2
+      exit 2
+      ;;
+  esac
+fi
 if [[ -n "$SOURCE_ACR" ]]; then
   validate_safe_slug "--source-acr" "$SOURCE_ACR"
 fi
@@ -276,6 +287,7 @@ if [[ "$DRY_RUN" == "1" ]]; then
   echo "  edition          : ${EDITION} (default_lang=${DEFAULT_LANG})"
   [[ -n "$STENCIL_PROFILE" ]] && echo "  stencil_profile  : ${STENCIL_PROFILE}"
   [[ -n "$RELEASE_HUB_URL" ]] && echo "  release_hub_url  : ${RELEASE_HUB_URL}"
+  [[ -n "$RELEASE_CHANNEL" ]] && echo "  release_channel  : ${RELEASE_CHANNEL}"
   [[ -n "$SOURCE_ACR" ]] && echo "  source_acr       : ${SOURCE_ACR}"
   echo "  stencil_envs     : ${STENCIL_ENV_ARGS[*]}"
   if [[ "$RUNTIME" == "aca" ]]; then

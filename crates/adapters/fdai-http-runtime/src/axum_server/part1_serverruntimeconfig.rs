@@ -330,6 +330,12 @@ async fn enforce_service_route_auth(
     if method == Method::OPTIONS || matches!(path, "/healthz" | "/readyz" | "/metrics") {
         return next.run(req).await;
     }
+    if matches!(state.cfg.service_id.as_str(), "hub" | "release-hub") {
+        // Lifecycle Hub and Release Hub enforce their own fail-closed `check_trusted_host` +
+        // `enforce_hub_remote_auth` middleware on service routes, distinguishing local loopback
+        // bootstrap, public read-only catalog/install endpoints, and remote Entra JWT auth.
+        return next.run(req).await;
+    }
     if is_executor_authority_boundary(&state.cfg.service_id, path) {
         if verify_executor_dispatch_token(req.headers()) {
             return next.run(req).await;
