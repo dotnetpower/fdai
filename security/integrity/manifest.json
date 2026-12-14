@@ -4790,15 +4790,15 @@
     "services_rs/operator-service/src/slack_socket_mode.rs": "57456db5bc30fba2d58426f872146a35320fd3573452aa498b238f83b911f128",
     "services_rs/operator-service/src/subscription_shield_projection.rs": "1d86967388418ed4a9f9c7c96ea1434e71965920f60e8eaa8ba166e93dcf5201",
     "services_rs/operator-service/src/subscription_shield_projection_tests.rs": "ed3f7cc40f27ef5434ddf6312472e3461318559cb2c0399e4a064b42d45e7eee",
-    "tools_rs/fdai-xtask/Cargo.toml": "445724a7f346b08366529dcc9a9df5b0ded9186c90a6b3afb2cfe9c3c436338e",
+    "tools_rs/fdai-xtask/Cargo.toml": "bd9f5508562face6a43a5e75f4733abdae968c26d397620d91e8984e853d4144",
     "tools_rs/fdai-xtask/src/issue_ops.rs": "76ad4ccd27e53d99c12c1820d18b0cb71f204025eaf50ee1aeb1b5363d14884b",
     "tools_rs/fdai-xtask/src/lib.rs": "04cec6dd0e70896b68717ab4626c9e613c1206944a92f71b3905051716ea553c",
-    "tools_rs/fdai-xtask/src/main.rs": "397e158768c2a17cfae79638c4431b55f4a8770fd4f402b07bb7bcc52dd67e01",
-    "tools_rs/fdai-xtask/src/ops.rs": "2c2f9ff85f03c158e6da230614e40fa4824b17784e7df7381ef7a41389ea8f90",
+    "tools_rs/fdai-xtask/src/main.rs": "63426f82e18f7cbade3b5d3840b23af025d7b44327c31d2d50cb737b079fc04a",
+    "tools_rs/fdai-xtask/src/ops.rs": "e5fbb14139d1675ff267f77dbc56b7debfe89cf9f4887d5642c689668c0058a8",
     "tools_rs/fdai-xtask/src/repo_ops.rs": "747f3b0bcd3eacaf94fec0de4e992452ffabc5126505fbb4864761357a20ecf2",
-    "tools_rs/fdai-xtask/tests/integration.rs": "25b252567dfbce4d21baff61f9f0f082ce0dc4904ba7fa4956e54ad6fc047cd7"
+    "tools_rs/fdai-xtask/tests/integration.rs": "028a3fef5f28abfe1ff5a5ef9c89a322a2d6df402bd3b6d4f5791b1ad718bac8"
   },
-  "generated_at": "2026-12-14T16:28:45Z",
+  "generated_at": "2026-12-14T16:32:48Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

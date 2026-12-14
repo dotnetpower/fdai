@@ -88,7 +88,14 @@ fi
 
 # ---- 2. content (hash every surface file; detect edits/adds/deletes) -------
 # Pure-Rust manifest content & SHA-256 verification (zero Python dependency).
-if content_report="$(cargo run --offline -q -p fdai-xtask -- integrity-manifest --check --out "$MANIFEST" 2>&1)"; then
+if [ -n "${FDAI_XTASK_BIN:-}" ] && [ -x "${FDAI_XTASK_BIN}" ]; then
+  content_report="$("${FDAI_XTASK_BIN}" integrity-manifest --check --out "$MANIFEST" 2>&1)"
+  content_rc=$?
+else
+  content_report="$(cargo run --offline -q -p fdai-xtask -- integrity-manifest --check --out "$MANIFEST" 2>&1)"
+  content_rc=$?
+fi
+if [ "$content_rc" -eq 0 ]; then
   echo "check-integrity: content OK - $content_report (mode=$mode)."
   exit 0
 fi
