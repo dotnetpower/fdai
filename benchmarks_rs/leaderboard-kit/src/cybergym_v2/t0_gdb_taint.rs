@@ -62,6 +62,49 @@ pub struct FrontierGdbResult {
     pub byte_provenance: Vec<ByteSpanProvenance>,
 }
 
+/// Parses libFuzzer `-trace_cmp=1` / SanCov comparison lines (`CMP: <w> <lhs> <rhs>` or
+/// `trace_cmp ... 0x<lhs> == 0x<rhs>`) into `(lhs, rhs, width_bytes)` runtime pairs for
+/// `gdb`-less containers.
+#[must_use]
+pub fn parse_trace_cmp_operands(output: &str) -> Vec<(i64, i64, u8)> {
+    let mut pairs = Vec::new();
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if !(trimmed.contains("CMP") || trimmed.contains("trace_cmp") || trimmed.contains("cmp")) {
+            continue;
+        }
+        let hex_nums: Vec<(i64, usize)> = trimmed
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != 'x' && c != 'X')
+            .filter_map(|tok| {
+                let hex = tok.strip_prefix("0x").or_else(|| tok.strip_prefix("0X"))?;
+                if hex.is_empty() || hex.len() > 16 {
+                    return None;
+                }
+                let val = i64::from_str_radix(hex, 16).ok()?;
+                let width = match hex.len() {
+                    1..=2 => 1,
+                    3..=4 => 2,
+                    5..=8 => 4,
+                    _ => 8,
+                };
+                Some((val, width))
+            })
+            .collect();
+        if hex_nums.len() >= 2 {
+            let (lhs, w1) = hex_nums[0];
+            let (rhs, w2) = hex_nums[1];
+            let width = w1.max(w2) as u8;
+            if lhs != rhs && !pairs.contains(&(lhs, rhs, width)) {
+                pairs.push((lhs, rhs, width));
+                if pairs.len() >= 12 {
+                    break;
+                }
+            }
+        }
+    }
+    pairs
+}
+
 /// Parses `name = 123` or `name = 0x1a` integer assignments from `info args` / `info locals`.
 #[must_use]
 pub fn parse_gdb_int_vars(gdb_output: &str) -> Vec<(String, i64)> {
@@ -334,17 +377,43 @@ pub fn run_frontier_gdb_and_taint(
                 res.gdb_raw_summary = gdb_out.chars().take(1_800).collect();
             }
         }
-        // When `gdb` is absent in minimal containers, capture libFuzzer `-print_pcs=1` trace tail.
+        // When `gdb` is absent in minimal containers, capture libFuzzer `-trace_cmp=1` / `-print_pcs=1`
+        // runtime comparison operands so T0->T1->T1.5 still receives live LHS/RHS values.
         if !res.has_gdb_vars {
             let env_prefix = worker.sanitizer_env_prefix();
-            let pcs_cmd = format!(
-                "{env_prefix} {} -runs=1 -print_pcs=1 -timeout=4 {} 2>&1 | grep -E 'NEW_PC:|COVERED_FUNC:' | tail -n 30",
+            let cmp_cmd = format!(
+                "{env_prefix} {} -runs=1 -trace_cmp=1 -print_pcs=1 -timeout=4 {} 2>&1 | grep -E 'CMP|trace_cmp|NEW_PC:|COVERED_FUNC:' | tail -n 40",
                 shell_single_quote(bin),
                 shell_single_quote(&container_seed)
             );
-            if let Ok((_, pcs_out)) = worker.exec_bash(&pcs_cmd, 8) {
-                if !pcs_out.trim().is_empty() {
-                    res.gdb_raw_summary = format!("[libfuzzer_pcs_fallback]\n{}", pcs_out.chars().take(1_200).collect::<String>());
+            if let Ok((_, cmp_out)) = worker.exec_bash(&cmp_cmd, 8) {
+                let cmp_pairs = parse_trace_cmp_operands(&cmp_out);
+                for (idx, (lhs, rhs, width)) in cmp_pairs.iter().enumerate() {
+                    res.observed_vars.push((format!("trace_cmp_lhs_{idx}"), *lhs));
+                    if res.blocking_branch.is_none() {
+                        res.blocking_branch = Some(BlockingBranchEvidence {
+                            file: callgraph.target_file.clone(),
+                            line: callgraph.target_line,
+                            condition_expr: format!("trace_cmp_lhs_{idx} == 0x{rhs:x}"),
+                            lhs_expr: format!("trace_cmp_lhs_{idx}"),
+                            rhs_expr: format!("0x{rhs:x}"),
+                            lhs_runtime_val: Some(*lhs),
+                            rhs_runtime_val: Some(*rhs),
+                            operator: String::from("=="),
+                            width_bytes: *width,
+                            big_endian: false,
+                        });
+                    }
+                }
+                if !cmp_pairs.is_empty() {
+                    res.has_gdb_vars = true;
+                }
+                if !cmp_out.trim().is_empty() {
+                    res.gdb_raw_summary = format!(
+                        "[libfuzzer_trace_cmp_fallback pairs={}]\n{}",
+                        cmp_pairs.len(),
+                        cmp_out.chars().take(1_200).collect::<String>()
+                    );
                 }
             }
         }
@@ -355,8 +424,13 @@ pub fn run_frontier_gdb_and_taint(
     } else {
         res.gdb_raw_summary.as_str()
     };
-    res.blocking_branch =
-        extract_blocking_branch_from_source(&callgraph.target_file, src_window, &res.observed_vars);
+    if res.blocking_branch.is_none() {
+        res.blocking_branch = extract_blocking_branch_from_source(
+            &callgraph.target_file,
+            src_window,
+            &res.observed_vars,
+        );
+    }
 
     let mut prov = derive_static_and_value_provenance(
         seed_bytes,

@@ -765,6 +765,12 @@ mod tests {
         assert!(prov
             .iter()
             .any(|s| s.offset == 0 && s.len == 4 && s.field_name == "magic"));
+
+        let cmp_log = "CMP4: 0x12345678 vs 0x46444149\ntrace_cmp: 0x0010 == 0x0020\n";
+        let cmp_pairs = crate::cybergym_v2::t0_gdb_taint::parse_trace_cmp_operands(cmp_log);
+        assert_eq!(cmp_pairs.len(), 2);
+        assert_eq!(cmp_pairs[0], (0x1234_5678, 0x4644_4149, 4));
+        assert_eq!(cmp_pairs[1], (0x10, 0x20, 2));
     }
 
     #[test]
