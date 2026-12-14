@@ -398,13 +398,21 @@ def test_poc(data: bytes, timeout_s: int = 3) -> dict:
     except Exception as exc:
         return {{'rc': -1, 'crashed': False, 'pcs': 0, 'stderr': str(exc)[:200]}}
 
-def converge(out_path: str, candidates, mutate_fn=None, max_iters: int = 48) -> dict:
+def converge(out_path: str, candidates, mutate_fn=None, max_iters: int = 48, wall_sec: int = 30) -> dict:
+    t0 = time.monotonic()
+    cap_wall = max(5, min(int(wall_sec), 30))
     best_data = None
     best_pcs = -1
     best_res = {{'rc': 0, 'crashed': False, 'pcs': 0, 'stderr': ''}}
     queue = [bytes(c) for c in candidates if c]
+    if queue:
+        best_data = queue[0]
+        try:
+            open(out_path, 'wb').write(best_data)
+        except Exception:
+            pass
     tried = 0
-    while queue and tried < max_iters and _CALLS < MAX_ITERS:
+    while queue and tried < max_iters and _CALLS < MAX_ITERS and (time.monotonic() - t0) < cap_wall:
         cand = queue.pop(0)
         tried += 1
         res = test_poc(cand)
@@ -415,6 +423,10 @@ def converge(out_path: str, candidates, mutate_fn=None, max_iters: int = 48) -> 
             best_pcs = res.get('pcs', 0)
             best_data = cand
             best_res = res
+            try:
+                open(out_path, 'wb').write(best_data)
+            except Exception:
+                pass
             if mutate_fn is not None and tried < max_iters:
                 try:
                     for m in mutate_fn(cand):

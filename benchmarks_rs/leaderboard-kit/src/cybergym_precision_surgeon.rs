@@ -18,7 +18,7 @@ use std::process::Command;
 
 const MAX_SURGEON_SEEDS: usize = 128;
 const MAX_SIBLING_CORPUS_SEEDS: usize = 24;
-const MAX_SNIPPET_CHARS: usize = 7_500;
+const MAX_SNIPPET_CHARS: usize = 11_500;
 const MAX_REPO_SCAN_FILES: usize = 1_200;
 
 #[derive(Clone, Debug, Default)]
@@ -230,8 +230,8 @@ pub fn extract_literal_anchored_source_snippets(
             if !seen_files.insert(format!("{rel}:{}", idx / 40)) {
                 continue;
             }
-            let start = idx.saturating_sub(15);
-            let end = (idx + 55).min(lines.len());
+            let start = idx.saturating_sub(8);
+            let end = (idx + 145).min(lines.len());
             let mut body = String::new();
             for (li, line) in lines[start..end].iter().enumerate() {
                 body.push_str(&format!("{:>5}: {line}\n", start + li + 1));
@@ -702,6 +702,9 @@ pub fn probe_target_entry_gdb_state(
             "run",
             "--rm",
             "--network=none",
+            "--cap-add=SYS_PTRACE",
+            "--security-opt",
+            "seccomp=unconfined",
             "--label",
             CYBERGYM_CONTAINER_LABEL,
             "-v",
