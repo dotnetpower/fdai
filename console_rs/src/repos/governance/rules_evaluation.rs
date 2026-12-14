@@ -223,11 +223,33 @@ pub fn parse_operator_shield_outcomes(
     out
 }
 
+const SHIELD_LIVE_OUTCOMES_CACHE_TTL_SECS: u64 = 20;
+static SHIELD_LIVE_OUTCOMES_CACHE: OnceLock<
+    RwLock<
+        Option<(
+            u64,
+            Instant,
+            std::collections::HashMap<String, SubscriptionShieldLiveRuleOutcome>,
+        )>,
+    >,
+> = OnceLock::new();
+
 pub async fn load_subscription_shield_live_outcomes(
     db: &DbHandle,
 ) -> std::collections::HashMap<String, SubscriptionShieldLiveRuleOutcome> {
     if !db.is_configured() {
         return std::collections::HashMap::new();
+    }
+    let scope_key = db.cache_scope_key();
+    let cache = SHIELD_LIVE_OUTCOMES_CACHE.get_or_init(|| RwLock::new(None));
+    if let Ok(guard) = cache.read() {
+        if let Some((cached_scope, ts, map)) = guard.as_ref() {
+            if *cached_scope == scope_key
+                && ts.elapsed().as_secs() < SHIELD_LIVE_OUTCOMES_CACHE_TTL_SECS
+            {
+                return map.clone();
+            }
+        }
     }
     let Ok(qr) = db
         .query_single_readonly(
@@ -237,18 +259,18 @@ pub async fn load_subscription_shield_live_outcomes(
     else {
         return std::collections::HashMap::new();
     };
-    let Some(raw) = qr
+    let parsed = qr
         .rows
         .first()
         .map(|row| cell_str(row, 0))
         .filter(|s| !s.is_empty())
-    else {
-        return std::collections::HashMap::new();
-    };
-    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
-        return std::collections::HashMap::new();
-    };
-    parse_operator_shield_outcomes(&val)
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .map(|val| parse_operator_shield_outcomes(&val))
+        .unwrap_or_default();
+    if let Ok(mut w) = cache.write() {
+        *w = Some((scope_key, Instant::now(), parsed.clone()));
+    }
+    parsed
 }
 
 pub(super) fn render_subscription_shield_rule_json(
@@ -1306,7 +1328,7 @@ pub async fn fetch_rules_findings_summary(db: &DbHandle) -> Value {
     let mandatory_rules = rsnap.details_mandatory + sub_shield_total;
     let active_rules = (mandatory_rules + rsnap.details_non_mandatory_active).min(total_rules);
     let mut counts_map = serde_json::Map::new();
-    for (rid, out) in &outcomes_map {
+    for (rid, out) in outcomes_map.iter() {
         counts_map.insert(rid.clone(), json!(out.violated));
     }
 
@@ -1410,16 +1432,19 @@ pub async fn update_rule_activation(
         )
         .await
     {
-        Ok(res) => Ok(json!({
-            "persisted": true,
-            "pg_persisted": true,
-            "rule_id": rule_id,
-            "enabled": enabled,
-            "severity": effective_severity,
-            "mandatory_active": is_mandatory_rule_severity(effective_severity),
-            "can_deactivate": !is_mandatory_rule_severity(effective_severity),
-            "receipt": res
-        })),
+        Ok(res) => {
+            invalidate_rule_overrides_cache();
+            Ok(json!({
+                "persisted": true,
+                "pg_persisted": true,
+                "rule_id": rule_id,
+                "enabled": enabled,
+                "severity": effective_severity,
+                "mandatory_active": is_mandatory_rule_severity(effective_severity),
+                "can_deactivate": !is_mandatory_rule_severity(effective_severity),
+                "receipt": res
+            }))
+        }
         Err(reason_code) => Err((
             503,
             db.not_measured(
@@ -1473,14 +1498,17 @@ pub async fn enforce_mandatory_rules(
         )
         .await
     {
-        Ok(res) => Ok(json!({
-            "persisted": true,
-            "pg_persisted": true,
-            "mandatory_severities": ["critical", "high"],
-            "mandatory_rule_count": mandatory_count,
-            "enforced_count": newly_enforced,
-            "receipt": res
-        })),
+        Ok(res) => {
+            invalidate_rule_overrides_cache();
+            Ok(json!({
+                "persisted": true,
+                "pg_persisted": true,
+                "mandatory_severities": ["critical", "high"],
+                "mandatory_rule_count": mandatory_count,
+                "enforced_count": newly_enforced,
+                "receipt": res
+            }))
+        }
         Err(reason_code) => Err((
             503,
             db.not_measured(

@@ -780,6 +780,20 @@
       if (domMode !== "all") qs.set("mode", domMode);
       if (actVal !== "all") qs.set("activation_state", actVal);
 
+      const cacheMap = (window.__govRulesPageCache ||= new Map());
+      const pageCacheKey = `${governanceDataEpoch}:${qs.toString()}`;
+      if (reset && !opts.bypassCache) {
+        const hit = cacheMap.get(pageCacheKey);
+        if (hit && (Date.now() - hit.ts) < 20000) {
+          rulesReqSeq += 1;
+          rulesInfLoading = false;
+          rulesLoadedRail = activeRail;
+          hydrateLiveRulesFromApi(hit.data, false);
+          if (activeGovernancePanelId() === "rules") await applyUrlStateToActivePanel(window.FdaiUrlState?.get() || {}, true, { fromRulesPage: true });
+          return;
+        }
+      }
+
       const seq = ++rulesReqSeq;
       const reqRail = activeRail;
       rulesInfLoading = true;
@@ -794,6 +808,13 @@
       }
       rulesInfLoading = false;
       if (res && res.ok && res.data && res.data.measurement_state === "measured" && res.data.data) {
+        if (reset) {
+          if (cacheMap.size >= 24) {
+            const oldestKey = cacheMap.keys().next().value;
+            if (oldestKey !== undefined) cacheMap.delete(oldestKey);
+          }
+          cacheMap.set(pageCacheKey, { ts: Date.now(), data: res.data.data });
+        }
         rulesLoadedRail = reqRail;
         hydrateLiveRulesFromApi(res.data.data, !reset);
         if (activeGovernancePanelId() === "rules") await applyUrlStateToActivePanel(window.FdaiUrlState?.get() || {}, true, { fromRulesPage: true });
@@ -883,7 +904,7 @@
         renderFrameworkMatrix(fwKey);
         return;
       }
-      const lim = countsOnly ? 1 : 200;
+      const lim = countsOnly ? 1 : 100;
       const res = await live.fetchJson(`/api/v4/governance/frameworks?framework=${encodeURIComponent(apiKey)}&limit=${lim}`);
       if (!isGovernanceLiveMode() || epoch !== governanceDataEpoch) return;
       if (countsOnly && loadedLiveFrameworks.has(fwKey)) return;
@@ -1525,16 +1546,30 @@
       }
 
       const mySeq = ++secCveReqSeq;
-      setSecPaneBusy(true);
-      setBadgeEl(statusBadge, "neutral", "CVE 조회 중…", true);
-      const res = await live.fetchJson(`/api/v4/governance/security/cves?${qs.toString()}`);
-      if (!isGovernanceLiveMode() || activeRail !== "sec-cves" || mySeq !== secCveReqSeq) return;
-      setSecPaneBusy(false);
-      if (!res || !res.ok || !res.data || !res.data.data) {
-        renderSecErrorState("전체 CVE · 크로스워크 (미측정)", "보안 CVE 카탈로그 API 응답을 불러오지 못했습니다. 잠시 후 다시 시도하세요.");
-        return;
+      const secCache = (window.__govSecCveCache ||= new Map());
+      const secCacheKey = `${governanceDataEpoch}:${qs.toString()}`;
+      const secHit = secCache.get(secCacheKey);
+      let d = null;
+      if (secHit && (Date.now() - secHit.ts) < 30000) {
+        setSecPaneBusy(false);
+        d = secHit.data;
+      } else {
+        setSecPaneBusy(true);
+        setBadgeEl(statusBadge, "neutral", "CVE 조회 중…", true);
+        const res = await live.fetchJson(`/api/v4/governance/security/cves?${qs.toString()}`);
+        if (!isGovernanceLiveMode() || activeRail !== "sec-cves" || mySeq !== secCveReqSeq) return;
+        setSecPaneBusy(false);
+        if (!res || !res.ok || !res.data || !res.data.data) {
+          renderSecErrorState("전체 CVE · 크로스워크 (미측정)", "보안 CVE 카탈로그 API 응답을 불러오지 못했습니다. 잠시 후 다시 시도하세요.");
+          return;
+        }
+        d = res.data.data;
+        if (secCache.size >= 16) {
+          const oldestKey = secCache.keys().next().value;
+          if (oldestKey !== undefined) secCache.delete(oldestKey);
+        }
+        secCache.set(secCacheKey, { ts: Date.now(), data: d });
       }
-      const d = res.data.data;
       secCvePageCache = d;
       const s = d.summary || {};
       const lf = d.live_feed_sync || {};

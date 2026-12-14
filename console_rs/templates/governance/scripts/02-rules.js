@@ -698,6 +698,7 @@
           if (!current || current.enabled !== desiredEnabled) {
             throw new Error("Rule activation readback is unavailable or mismatched.");
           }
+          window.__govRulesPageCache?.clear();
           persistMsg = "운영 원장 저장 · 독립 재조회 일치";
         }
         if (epoch !== governanceDataEpoch) return;

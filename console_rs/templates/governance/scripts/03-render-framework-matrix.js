@@ -657,6 +657,7 @@
         const data = await resp.json();
         if (!resp.ok || !governanceMutationPersisted(data)) throw new Error("Mandatory rule persistence was not confirmed.");
         if (epoch !== governanceDataEpoch) return;
+        window.__govRulesPageCache?.clear();
         await probeGovernanceApi("rules", true);
         showRuleToggleToast("일괄 저장 응답 수신 · 실측 목록 재조회 요청됨 (전체 적용 판정과 구분)", "neutral");
       } catch (error) {

@@ -23,14 +23,14 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 mod rules_cache;
 #[allow(unused_imports)]
 use rules_cache::{
-    clean_opt, clean_opt_bounded, extract_sub_and_rg, load_framework_controls_cached,
-    load_rule_catalog_snapshot, load_rule_overrides, parse_framework_controls_json,
-    parse_rule_catalog_snapshot, rule_detail_sort_rank, CachedFrameworkControl,
-    CachedFrameworkControls, CachedRuleDetail, RawAppliesTo, RawCheckLogic, RawExplanation,
-    RawExplanationDetails, RawProvenance, RawRemediation, RawRuleBrief, RawRuleDetail,
-    RawRuleListDoc, RuleCatalogSnapshot, FRAMEWORK_CONTROLS_CACHE, MAX_RULE_FILTER_QUERY_LEN,
-    MAX_RULE_LIST_JSON_BYTES, RULE_CATALOG_REFRESH_LOCK, RULE_CATALOG_SNAPSHOT_CACHE,
-    RULE_LIST_KV_KEY,
+    clean_opt, clean_opt_bounded, extract_sub_and_rg, invalidate_rule_overrides_cache,
+    load_framework_controls_cached, load_rule_catalog_snapshot, load_rule_overrides,
+    parse_framework_controls_json, parse_rule_catalog_snapshot, rule_detail_sort_rank,
+    CachedFrameworkControl, CachedFrameworkControls, CachedRuleDetail, RawAppliesTo, RawCheckLogic,
+    RawExplanation, RawExplanationDetails, RawProvenance, RawRemediation, RawRuleBrief,
+    RawRuleDetail, RawRuleListDoc, RuleCatalogSnapshot, FRAMEWORK_CONTROLS_CACHE,
+    MAX_RULE_FILTER_QUERY_LEN, MAX_RULE_LIST_JSON_BYTES, RULE_CATALOG_REFRESH_LOCK,
+    RULE_CATALOG_SNAPSHOT_CACHE, RULE_LIST_KV_KEY,
 };
 pub use rules_cache::{
     fetch_ontology_graph, fetch_ontology_summary, fetch_rule_severity, is_mandatory_rule_severity,
@@ -53,16 +53,18 @@ pub use ontology_graph::{
 mod catalog_documents;
 #[allow(unused_imports)]
 use catalog_documents::{
-    build_observation_evidence_json, build_rule_guidance_ko, extract_hints_from_rule_ids_and_text,
-    format_rule_resource_type, format_unix_secs_iso, infer_observing_agent,
-    is_high_or_critical_severity, load_baseline_outcomes, load_governance_ontology_index,
-    resource_matches_type_hint, rule_enrich_cache, standard_cve_interview_choices,
-    standard_framework_interview_choices, standard_unknown_vuln_interview_choices, utf8_truncate,
-    BaselineRuleOutcome, GovernanceOntologyIndex, ObservedOntologyResource, RuleEnrichCacheEntry,
-    RuleGuidanceInput, SubscriptionShieldRulePack, EMBEDDED_SUB_SHIELD_RULES_JSON,
-    ONTOLOGY_INDEX_CACHE, ONTOLOGY_INDEX_CACHE_TTL_SECS, RULE_ENRICH_CACHE_MAX_ENTRIES,
-    RULE_ENRICH_CACHE_TTL_SECS, RULE_ENRICH_META_CACHE,
+    build_observation_evidence_json, build_rule_guidance_ko, compute_resource_canon_mask,
+    extract_hints_from_rule_ids_and_text, format_rule_resource_type, format_unix_secs_iso,
+    infer_observing_agent, is_high_or_critical_severity, load_baseline_outcomes,
+    load_governance_ontology_index, rule_enrich_cache, standard_cve_interview_choices, standard_framework_interview_choices,
+    standard_unknown_vuln_interview_choices, utf8_truncate, BaselineRuleOutcome,
+    GovernanceOntologyIndex, ObservedOntologyResource, RuleEnrichCacheEntry, RuleGuidanceInput,
+    SubscriptionShieldRulePack, EMBEDDED_SUB_SHIELD_RULES_JSON, ONTOLOGY_INDEX_CACHE,
+    ONTOLOGY_INDEX_CACHE_TTL_SECS, RULE_ENRICH_CACHE_MAX_ENTRIES, RULE_ENRICH_CACHE_TTL_SECS,
+    RULE_ENRICH_META_CACHE,
 };
+#[cfg(test)]
+use catalog_documents::resource_matches_type_hint;
 pub use catalog_documents::{
     enrich_upstream_rules_payload, fetch_catalog_documents, fetch_catalog_documents_filtered,
     fetch_rules, fetch_subscription_shield_rules_fast, invalidate_rule_enrichment_cache,
@@ -148,7 +150,8 @@ mod security_csaf_catalog_p1;
 use security_csaf_catalog_p1::{
     build_code_security_governance_cache, build_msrc_csaf_catalog, classify_cve_priority_and_sla,
     cve_entry_to_json, encode_query_component, exploit_sort_rank,
-    fetch_msrc_projection_and_runtime_cves, humanize_msrc_title_ko, humanize_runtime_cve_title_ko,
+    fetch_msrc_projection_and_runtime_cves, fetch_msrc_projection_and_runtime_cves_with_ops_sec,
+    humanize_msrc_title_ko, humanize_runtime_cve_title_ko, invalidate_msrc_runtime_cache,
     is_urgent_msrc_advisory, lens_title_ko, load_code_security_governance_async,
     load_msrc_csaf_catalog_async, now_unix_secs, parse_analysis_components_yaml,
     parse_inline_yaml_list, parse_lenses_yaml, query_msrc_cves_from_cache,
@@ -158,8 +161,8 @@ use security_csaf_catalog_p1::{
     MSRC_CSAF_CACHE,
 };
 pub use security_csaf_catalog_p1::{
-    fetch_security_cves, load_code_security_governance_cached, load_msrc_csaf_catalog_cached,
-    CodeSecurityCatalogCache,
+    fetch_security_cves, invalidate_msrc_runtime_cache as invalidate_security_runtime_cache,
+    load_code_security_governance_cached, load_msrc_csaf_catalog_cached, CodeSecurityCatalogCache,
 };
 mod live_cve_feed;
 pub use live_cve_feed::{

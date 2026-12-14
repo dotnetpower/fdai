@@ -271,22 +271,38 @@ pub async fn fetch_ontology_instances(
          {order_sql} \
          LIMIT {lim} OFFSET {off}"
     );
-    let (cnt_res, rows_res, all_res, lnk_res, ot_res, lt_res, rel_res) = tokio::join!(
-        db.query_single_readonly(&count_sql),
-        db.query_single_readonly(&list_sql),
-        db.query_single_readonly(total_all_sql),
-        db.query_single_readonly(link_cnt_sql),
-        db.query_single_readonly(ot_cnt_sql),
-        db.query_single_readonly(lt_cnt_sql),
-        db.query_single_readonly(rel_sql),
-    );
-    let (Ok(cnt), Ok(rows)) = (cnt_res, rows_res) else {
+    let batch = db
+        .query_many_readonly(&[
+            count_sql.as_str(),
+            list_sql.as_str(),
+            total_all_sql,
+            link_cnt_sql,
+            ot_cnt_sql,
+            lt_cnt_sql,
+            rel_sql,
+        ])
+        .await;
+    let Ok(mut results) = batch else {
         return db.not_measured(
             "governance",
             "/api/v4/governance/ontology/instances",
             "postgres_unreachable",
         );
     };
+    if results.len() < 7 {
+        return db.not_measured(
+            "governance",
+            "/api/v4/governance/ontology/instances",
+            "postgres_unreachable",
+        );
+    }
+    let rel_res = results.pop();
+    let lt_res = results.pop();
+    let ot_res = results.pop();
+    let lnk_res = results.pop();
+    let all_res = results.pop();
+    let rows = results.pop().unwrap();
+    let cnt = results.pop().unwrap();
 
     let items: Vec<Value> = rows
         .rows
@@ -330,20 +346,12 @@ pub async fn fetch_ontology_instances(
 
     let total = cnt.rows.first().and_then(|r| cell_i64(r, 0));
     let fleet_total = all_res
-        .ok()
         .and_then(|r| r.rows.first().and_then(|row| cell_i64(row, 0)))
         .or(total);
-    let link_count = lnk_res
-        .ok()
-        .and_then(|r| r.rows.first().and_then(|row| cell_i64(row, 0)));
-    let object_type_count = ot_res
-        .ok()
-        .and_then(|r| r.rows.first().and_then(|row| cell_i64(row, 0)));
-    let link_type_count = lt_res
-        .ok()
-        .and_then(|r| r.rows.first().and_then(|row| cell_i64(row, 0)));
+    let link_count = lnk_res.and_then(|r| r.rows.first().and_then(|row| cell_i64(row, 0)));
+    let object_type_count = ot_res.and_then(|r| r.rows.first().and_then(|row| cell_i64(row, 0)));
+    let link_type_count = lt_res.and_then(|r| r.rows.first().and_then(|row| cell_i64(row, 0)));
     let ontology_release_digest = rel_res
-        .ok()
         .and_then(|r| r.rows.first().map(|row| cell_str(row, 0)))
         .filter(|s| !s.is_empty());
 

@@ -903,9 +903,35 @@ pub(super) fn build_code_security_governance_cache() -> CodeSecurityCatalogCache
     }
 }
 
-pub(super) async fn fetch_msrc_projection_and_runtime_cves(
+const MSRC_RUNTIME_CACHE_TTL_SECS: u64 = 30;
+type MsrcRuntimeCacheEntry = (u64, Instant, i64, Arc<HashSet<String>>, bool, Arc<Value>);
+static MSRC_RUNTIME_CACHE: OnceLock<RwLock<Option<MsrcRuntimeCacheEntry>>> = OnceLock::new();
+
+pub fn invalidate_msrc_runtime_cache() {
+    if let Ok(mut guard) = MSRC_RUNTIME_CACHE
+        .get_or_init(|| RwLock::new(None))
+        .write()
+    {
+        *guard = None;
+    }
+}
+
+pub(super) async fn fetch_msrc_projection_and_runtime_cves_with_ops_sec(
     db: &DbHandle,
-) -> (i64, HashSet<String>, bool) {
+) -> (i64, Arc<HashSet<String>>, bool, Arc<Value>) {
+    if !db.is_configured() {
+        let ops_sec = Arc::new(crate::repos::operations::fetch_security(db).await);
+        return (0, Arc::new(HashSet::new()), false, ops_sec);
+    }
+    let scope_key = db.cache_scope_key();
+    let cache = MSRC_RUNTIME_CACHE.get_or_init(|| RwLock::new(None));
+    if let Ok(guard) = cache.read() {
+        if let Some((cached_scope, ts, proj_cnt, rt_set, db_ok, ops_sec)) = guard.as_ref() {
+            if *cached_scope == scope_key && ts.elapsed().as_secs() < MSRC_RUNTIME_CACHE_TTL_SECS {
+                return (*proj_cnt, Arc::clone(rt_set), *db_ok, Arc::clone(ops_sec));
+            }
+        }
+    }
     let proj_sql = "SELECT COALESCE(jsonb_array_length(value->'controls'), 0) \
         FROM state_kv WHERE key = 'operator-projection:workflow:msrc-csaf.list' LIMIT 1";
     let runtime_cve_sql = "SELECT COALESCE((sk.value->'issues')::text, '[]') \
@@ -917,13 +943,13 @@ pub(super) async fn fetch_msrc_projection_and_runtime_cves(
         FROM state_kv sk \
         WHERE sk.key LIKE 'runtime:code-security-issues:%:artifacts%' \
         ORDER BY updated_at DESC LIMIT 10";
-    let (proj_res, rt_res, art_res, ops_sec) = tokio::join!(
+    let (proj_res, rt_res, art_res, ops_sec_val) = tokio::join!(
         db.query_single_readonly(proj_sql),
         db.query_single_readonly(runtime_cve_sql),
         db.query_single_readonly(art_cve_sql),
         crate::repos::operations::fetch_security(db),
     );
-    let ops_sec_ok = ops_sec
+    let ops_sec_ok = ops_sec_val
         .get("measurement_status")
         .and_then(Value::as_str)
         == Some("measured");
@@ -933,18 +959,20 @@ pub(super) async fn fetch_msrc_projection_and_runtime_cves(
         .and_then(|q| q.rows.first().and_then(|r| cell_i64(r, 0)))
         .unwrap_or(0);
     let mut rt_set = HashSet::new();
-    if let Ok(q) = rt_res {
-        for row in &q.rows {
-            if let Ok(Value::Array(issues)) = serde_json::from_str::<Value>(&cell_str(row, 0)) {
-                for iss in issues {
-                    if let Some(advs) = iss.get("advisory_ids").and_then(Value::as_array) {
-                        for a in advs {
-                            if let Some(raw) = a.as_str() {
-                                let cid = raw.trim().to_ascii_uppercase();
-                                if cid.starts_with("CVE-") {
-                                    rt_set.insert(cid);
-                                    if rt_set.len() >= 5000 {
-                                        return (proj_cnt, rt_set, db_ok);
+    'collect_rt: {
+        if let Ok(q) = rt_res {
+            for row in &q.rows {
+                if let Ok(Value::Array(issues)) = serde_json::from_str::<Value>(&cell_str(row, 0)) {
+                    for iss in issues {
+                        if let Some(advs) = iss.get("advisory_ids").and_then(Value::as_array) {
+                            for a in advs {
+                                if let Some(raw) = a.as_str() {
+                                    let cid = raw.trim().to_ascii_uppercase();
+                                    if cid.starts_with("CVE-") {
+                                        rt_set.insert(cid);
+                                        if rt_set.len() >= 5000 {
+                                            break 'collect_rt;
+                                        }
                                     }
                                 }
                             }
@@ -953,29 +981,49 @@ pub(super) async fn fetch_msrc_projection_and_runtime_cves(
                 }
             }
         }
-    }
-    if let Ok(aq) = art_res {
-        for row in &aq.rows {
-            let sarif_raw = cell_str(row, 0);
-            if sarif_raw.is_empty() {
-                continue;
+        if let Ok(aq) = art_res {
+            for row in &aq.rows {
+                let sarif_raw = cell_str(row, 0);
+                if sarif_raw.is_empty() {
+                    continue;
+                }
+                let Ok(sarif) = serde_json::from_str::<Value>(&sarif_raw) else {
+                    continue;
+                };
+                let Some(results) = sarif.pointer("/runs/0/results").and_then(Value::as_array) else {
+                    continue;
+                };
+                for res in results.iter().take(300) {
+                    if let Some(advs) = res.pointer("/properties/advisory_ids").and_then(Value::as_array)
+                    {
+                        for a in advs {
+                            if let Some(raw) = a.as_str() {
+                                let cid = raw.trim().to_ascii_uppercase();
+                                if cid.starts_with("CVE-") {
+                                    rt_set.insert(cid);
+                                    if rt_set.len() >= 5000 {
+                                        break 'collect_rt;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            let Ok(sarif) = serde_json::from_str::<Value>(&sarif_raw) else {
-                continue;
-            };
-            let Some(results) = sarif.pointer("/runs/0/results").and_then(Value::as_array) else {
-                continue;
-            };
-            for res in results.iter().take(300) {
-                if let Some(advs) = res.pointer("/properties/advisory_ids").and_then(Value::as_array)
-                {
+        }
+        if let Some(issues) = ops_sec_val
+            .get("code_security_issues")
+            .and_then(Value::as_array)
+        {
+            for iss in issues {
+                if let Some(advs) = iss.get("advisory_ids").and_then(Value::as_array) {
                     for a in advs {
                         if let Some(raw) = a.as_str() {
                             let cid = raw.trim().to_ascii_uppercase();
                             if cid.starts_with("CVE-") {
                                 rt_set.insert(cid);
                                 if rt_set.len() >= 5000 {
-                                    return (proj_cnt, rt_set, db_ok);
+                                    break 'collect_rt;
                                 }
                             }
                         }
@@ -984,27 +1032,28 @@ pub(super) async fn fetch_msrc_projection_and_runtime_cves(
             }
         }
     }
-    if let Some(issues) = ops_sec
-        .get("code_security_issues")
-        .and_then(Value::as_array)
-    {
-        for iss in issues {
-            if let Some(advs) = iss.get("advisory_ids").and_then(Value::as_array) {
-                for a in advs {
-                    if let Some(raw) = a.as_str() {
-                        let cid = raw.trim().to_ascii_uppercase();
-                        if cid.starts_with("CVE-") {
-                            rt_set.insert(cid);
-                            if rt_set.len() >= 5000 {
-                                return (proj_cnt, rt_set, db_ok);
-                            }
-                        }
-                    }
-                }
-            }
+    let rt_arc = Arc::new(rt_set);
+    let ops_arc = Arc::new(ops_sec_val);
+    if db_ok {
+        if let Ok(mut w) = cache.write() {
+            *w = Some((
+                scope_key,
+                Instant::now(),
+                proj_cnt,
+                Arc::clone(&rt_arc),
+                db_ok,
+                Arc::clone(&ops_arc),
+            ));
         }
     }
-    (proj_cnt, rt_set, db_ok)
+    (proj_cnt, rt_arc, db_ok, ops_arc)
+}
+
+pub(super) async fn fetch_msrc_projection_and_runtime_cves(
+    db: &DbHandle,
+) -> (i64, HashSet<String>, bool) {
+    let (proj_cnt, rt_arc, db_ok, _) = fetch_msrc_projection_and_runtime_cves_with_ops_sec(db).await;
+    (proj_cnt, (*rt_arc).clone(), db_ok)
 }
 
 pub(super) fn humanize_msrc_title_ko(raw_title: &str, primary_product: &str) -> String {
@@ -1286,13 +1335,13 @@ pub async fn fetch_security_cves(
     let effective = load_effective_cve_catalog_async(db).await;
     let catalog = &effective.catalog;
 
-    let (proj_and_rt, ops_sec, onto_index, interviews) = tokio::join!(
-        fetch_msrc_projection_and_runtime_cves(db),
-        crate::repos::operations::fetch_security(db),
+    let (proj_and_rt, onto_index, interviews) = tokio::join!(
+        fetch_msrc_projection_and_runtime_cves_with_ops_sec(db),
         load_governance_ontology_index(db),
         load_assessment_interviews(db),
     );
-    let (msrc_proj_cnt, mut runtime_cves, rt_proj_ok) = proj_and_rt;
+    let (msrc_proj_cnt, runtime_cves_arc, rt_proj_ok, ops_sec) = proj_and_rt;
+    let mut runtime_cves = (*runtime_cves_arc).clone();
     let ops_sec_ok = ops_sec.get("measurement_status").and_then(Value::as_str) == Some("measured");
     let db_available = rt_proj_ok || ops_sec_ok;
 

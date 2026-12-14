@@ -888,8 +888,16 @@ mod tests {
     use super::*;
 
     fn sample_ontology(resources: Vec<ObservedOntologyResource>) -> GovernanceOntologyIndex {
+        let mut by_id = HashMap::with_capacity(resources.len());
+        let mut canon_masks = Vec::with_capacity(resources.len());
+        for (i, r) in resources.iter().enumerate() {
+            by_id.insert(r.id.clone(), i);
+            canon_masks.push(compute_resource_canon_mask(&r.resource_type_low));
+        }
         GovernanceOntologyIndex {
             resources,
+            by_id,
+            canon_masks,
             latest_updated_secs: 1_796_000_000,
             db_measured: true,
         }

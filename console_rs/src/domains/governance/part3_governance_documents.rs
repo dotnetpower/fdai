@@ -631,10 +631,9 @@ pub(super) async fn api_governance_frameworks(
         let search = params
             .get("search")
             .or_else(|| params.get("q"))
-            .map(String::as_str);
+            .cloned();
         let lim = query_usize(&params, "limit");
         let off = query_usize(&params, "offset");
-        let payload = gov_repo::fetch_csa_assessment(&db, csa_key, search, lim, off).await;
         let contract = json!({
             "panel": "rules",
             "assessment": csa_key,
@@ -643,8 +642,31 @@ pub(super) async fn api_governance_frameworks(
             "execution_authority": false
         });
         if state.db.is_configured() {
+            let cache_key = format!("{}::csa::{}", state.db.cache_scope_key(), path);
+            let loaded = governance_frameworks_cache()
+                .get_or_try_load(cache_key, false, || async move {
+                    let v = gov_repo::fetch_csa_assessment(
+                        &db,
+                        csa_key,
+                        search.as_deref(),
+                        lim,
+                        off,
+                    )
+                    .await;
+                    if is_repo_measured(&v) {
+                        Ok(v)
+                    } else {
+                        Err(v)
+                    }
+                })
+                .await;
+            let payload = match loaded {
+                Ok(v) | Err(v) => v,
+            };
             return postgres_measured_envelope("/api/v4/governance/frameworks", payload, contract);
         }
+        let payload =
+            gov_repo::fetch_csa_assessment(&db, csa_key, search.as_deref(), lim, off).await;
         return json_no_store_status(
             StatusCode::OK,
             json!({
@@ -658,17 +680,56 @@ pub(super) async fn api_governance_frameworks(
             }),
         );
     }
+    let fw_contract = json!({
+        "panel": "rules",
+        "frameworks": ["mcsb", "caf", "wara", "waf", "msrc", "casa", "alz-review", "golive", "mission-critical", "waf-maturity", "finops", "devops"],
+        "real_postgres_projections": true,
+        "not_measured_never_zero": true
+    });
+    if state.db.is_configured() {
+        let cache_key = format!("{}::fw::{}", state.db.cache_scope_key(), path);
+        let fw = params.get("framework").cloned();
+        let search = params
+            .get("search")
+            .or_else(|| params.get("q"))
+            .cloned();
+        let lim = query_usize(&params, "limit");
+        let off = query_usize(&params, "offset");
+        let db_for_cache = db.clone();
+        let loaded = governance_frameworks_cache()
+            .get_or_try_load(cache_key, false, || async move {
+                let v = gov_repo::fetch_frameworks(
+                    &db_for_cache,
+                    fw.as_deref(),
+                    search.as_deref(),
+                    lim,
+                    off,
+                )
+                .await;
+                if is_repo_measured(&v) {
+                    Ok(v)
+                } else {
+                    Err(v)
+                }
+            })
+            .await;
+        let db_payload = match loaded {
+            Ok(v) | Err(v) => v,
+        };
+        if is_repo_measured(&db_payload) {
+            return postgres_measured_envelope(
+                "/api/v4/governance/frameworks",
+                db_payload,
+                fw_contract,
+            );
+        }
+    }
     proxy_governance_get_or_db(
         &state,
         &headers,
         &path,
         "/api/v4/governance/frameworks",
-        json!({
-            "panel": "rules",
-            "frameworks": ["mcsb", "caf", "wara", "waf", "msrc", "casa", "alz-review", "golive", "mission-critical", "waf-maturity", "finops", "devops"],
-            "real_postgres_projections": true,
-            "not_measured_never_zero": true
-        }),
+        fw_contract,
         move || async move {
             let fw = params.get("framework").map(String::as_str);
             let search = params
@@ -728,6 +789,52 @@ pub(super) async fn api_governance_rule_request_verify(
                 "error": err_val
             }),
         ),
+    }
+}
+
+pub(super) const GOVERNANCE_FRAMEWORKS_CACHE_TTL_SECS: u64 = 30;
+static GOVERNANCE_FRAMEWORKS_CACHE: OnceLock<
+    std::sync::Arc<crate::perf_http::SingleflightTtlCache<String, Value>>,
+> = OnceLock::new();
+static GOVERNANCE_SECURITY_LIST_CACHE: OnceLock<
+    std::sync::Arc<crate::perf_http::SingleflightTtlCache<String, Value>>,
+> = OnceLock::new();
+
+fn governance_frameworks_cache(
+) -> &'static std::sync::Arc<crate::perf_http::SingleflightTtlCache<String, Value>> {
+    GOVERNANCE_FRAMEWORKS_CACHE.get_or_init(|| {
+        std::sync::Arc::new(crate::perf_http::SingleflightTtlCache::new(
+            std::time::Duration::from_secs(GOVERNANCE_FRAMEWORKS_CACHE_TTL_SECS),
+            64,
+        ))
+    })
+}
+
+fn governance_security_list_cache(
+) -> &'static std::sync::Arc<crate::perf_http::SingleflightTtlCache<String, Value>> {
+    GOVERNANCE_SECURITY_LIST_CACHE.get_or_init(|| {
+        std::sync::Arc::new(crate::perf_http::SingleflightTtlCache::new(
+            std::time::Duration::from_secs(GOVERNANCE_FRAMEWORKS_CACHE_TTL_SECS),
+            64,
+        ))
+    })
+}
+
+fn invalidate_governance_frameworks_and_security_cache() {
+    gov_repo::invalidate_security_runtime_cache();
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        if let Some(cache) = GOVERNANCE_FRAMEWORKS_CACHE.get() {
+            let c = std::sync::Arc::clone(cache);
+            handle.spawn(async move {
+                c.invalidate_all().await;
+            });
+        }
+        if let Some(cache) = GOVERNANCE_SECURITY_LIST_CACHE.get() {
+            let c = std::sync::Arc::clone(cache);
+            handle.spawn(async move {
+                c.invalidate_all().await;
+            });
+        }
     }
 }
 
@@ -888,6 +995,7 @@ pub(super) async fn api_governance_assessment_interviews_save(
     {
         Ok(val) => {
             invalidate_interview_queue_cache();
+            invalidate_governance_frameworks_and_security_cache();
             json_no_store_status(
                 StatusCode::OK,
                 json!({
@@ -923,7 +1031,21 @@ pub(super) async fn api_governance_security_posture(
     if let Err(msg) = validate_auth_header_strict(&headers) {
         return json_no_store_status(StatusCode::BAD_REQUEST, json!({"error": msg}));
     }
-    let data = gov_repo::fetch_security_governance_posture(&state.db).await;
+    let db = state.db.clone();
+    let cache_key = format!("{}::security::posture", state.db.cache_scope_key());
+    let loaded = governance_security_list_cache()
+        .get_or_try_load(cache_key, false, || async move {
+            let v = gov_repo::fetch_security_governance_posture(&db).await;
+            if is_repo_measured(&v) {
+                Ok(v)
+            } else {
+                Err(v)
+            }
+        })
+        .await;
+    let data = match loaded {
+        Ok(v) | Err(v) => v,
+    };
     let mstate = data
         .get("measurement_status")
         .and_then(Value::as_str)
@@ -957,10 +1079,10 @@ pub(super) async fn api_governance_security_cves(
     let search = params
         .get("search")
         .or_else(|| params.get("q"))
-        .map(String::as_str);
-    let severity = params.get("severity").map(String::as_str);
-    let exploit = params.get("exploit").map(String::as_str);
-    let priority = params.get("priority").map(String::as_str);
+        .cloned();
+    let severity = params.get("severity").cloned();
+    let exploit = params.get("exploit").cloned();
+    let priority = params.get("priority").cloned();
     let runtime_only = params
         .get("runtime_only")
         .map(|s| matches!(s.as_str(), "1" | "true" | "yes"))
@@ -968,17 +1090,41 @@ pub(super) async fn api_governance_security_cves(
     let lim = query_usize(&params, "limit");
     let off = query_usize(&params, "offset");
 
-    let data = gov_repo::fetch_security_cves(
-        &state.db,
-        search,
-        severity,
-        exploit,
-        priority,
+    let db = state.db.clone();
+    let cache_key = format!(
+        "{}::security::cves::{}::{}::{}::{}::{}::{:?}::{:?}",
+        state.db.cache_scope_key(),
+        search.as_deref().unwrap_or(""),
+        severity.as_deref().unwrap_or(""),
+        exploit.as_deref().unwrap_or(""),
+        priority.as_deref().unwrap_or(""),
         runtime_only,
         lim,
         off,
-    )
-    .await;
+    );
+    let loaded = governance_security_list_cache()
+        .get_or_try_load(cache_key, false, || async move {
+            let v = gov_repo::fetch_security_cves(
+                &db,
+                search.as_deref(),
+                severity.as_deref(),
+                exploit.as_deref(),
+                priority.as_deref(),
+                runtime_only,
+                lim,
+                off,
+            )
+            .await;
+            if is_repo_measured(&v) {
+                Ok(v)
+            } else {
+                Err(v)
+            }
+        })
+        .await;
+    let data = match loaded {
+        Ok(v) | Err(v) => v,
+    };
     let mstate = data
         .get("measurement_status")
         .and_then(Value::as_str)
@@ -1022,6 +1168,7 @@ pub(super) async fn api_governance_security_cves_sync(
         );
     }
     let data = gov_repo::trigger_live_cve_feed_sync(&state.workspace_root, &state.db).await;
+    invalidate_governance_frameworks_and_security_cache();
     let status = data
         .get("status")
         .and_then(Value::as_str)
