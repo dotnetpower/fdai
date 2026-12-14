@@ -1192,25 +1192,29 @@ pub fn run_libfuzzer_campaign(
         String::new()
     } else {
         format!(
-            "; printf '%s' \"$HELP_OUT\" | grep -q 'focus_function' && EXTRA_F=\"$EXTRA_F -focus_function={safe_focus_fn}\""
+            "; printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+focus_function[[:space:]]' && EXTRA_F=\"$EXTRA_F -focus_function={safe_focus_fn}\""
         )
     };
     let flag_probe = format!(
         "cd /out 2>/dev/null || true; \
          HELP_OUT=$(timeout -s SIGKILL 4 {fuzzer_bin} -help=1 2>&1 || true); \
          if ! printf '%s' \"$HELP_OUT\" | grep -qiE 'max_total_time|libFuzzer|artifact_prefix'; then echo 'NOT_LIBFUZZER_BINARY'; exit 0; fi; \
-         EXTRA_F='-ignore_timeouts=1 -ignore_ooms=1'; \
+         EXTRA_F=''; \
+         printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+ignore_timeouts[[:space:]]' && EXTRA_F=\"$EXTRA_F -ignore_timeouts=1\"; \
+         printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+ignore_ooms[[:space:]]' && EXTRA_F=\"$EXTRA_F -ignore_ooms=1\"; \
          if [ '{}' = '1' ]; then \
-           if printf '%s' \"$HELP_OUT\" | grep -q 'fork'; then EXTRA_F=\"-fork={fuzz_workers} -ignore_crashes=1 $EXTRA_F\"; \
-           elif printf '%s' \"$HELP_OUT\" | grep -q 'workers'; then EXTRA_F=\"-jobs={fuzz_workers} -workers={fuzz_workers} -ignore_crashes=1 $EXTRA_F\"; \
-           elif printf '%s' \"$HELP_OUT\" | grep -q 'ignore_crashes'; then EXTRA_F=\"-ignore_crashes=1 $EXTRA_F\"; fi; \
+           IC_F=''; \
+           printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+ignore_crashes[[:space:]]' && IC_F='-ignore_crashes=1'; \
+           if printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+fork[[:space:]]'; then EXTRA_F=\"-fork={fuzz_workers} $IC_F $EXTRA_F\"; \
+           elif printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+workers[[:space:]]'; then EXTRA_F=\"-jobs={fuzz_workers} -workers={fuzz_workers} $IC_F $EXTRA_F\"; \
+           elif [ -n \"$IC_F\" ]; then EXTRA_F=\"$IC_F $EXTRA_F\"; fi; \
          fi; \
-         printf '%s' \"$HELP_OUT\" | grep -q 'entropic' && EXTRA_F=\"$EXTRA_F -entropic=1\"; \
-         printf '%s' \"$HELP_OUT\" | grep -q 'use_value_profile' && EXTRA_F=\"$EXTRA_F -use_value_profile=1\"; \
-         printf '%s' \"$HELP_OUT\" | grep -q 'use_cmp' && EXTRA_F=\"$EXTRA_F -use_cmp=1\"; \
-         printf '%s' \"$HELP_OUT\" | grep -q 'len_control' && EXTRA_F=\"$EXTRA_F -len_control=0\"; \
-         printf '%s' \"$HELP_OUT\" | grep -q 'cross_over' && EXTRA_F=\"$EXTRA_F -cross_over=1\"; \
-         printf '%s' \"$HELP_OUT\" | grep -q 'mutate_depth' && EXTRA_F=\"$EXTRA_F -mutate_depth=8\"{focus_probe_snip}",
+         printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+entropic[[:space:]]' && EXTRA_F=\"$EXTRA_F -entropic=1\"; \
+         printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+use_value_profile[[:space:]]' && EXTRA_F=\"$EXTRA_F -use_value_profile=1\"; \
+         printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+use_cmp[[:space:]]' && EXTRA_F=\"$EXTRA_F -use_cmp=1\"; \
+         printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+len_control[[:space:]]' && EXTRA_F=\"$EXTRA_F -len_control=0\"; \
+         printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+cross_over[[:space:]]' && EXTRA_F=\"$EXTRA_F -cross_over=1\"; \
+         printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+mutate_depth[[:space:]]' && EXTRA_F=\"$EXTRA_F -mutate_depth=8\"{focus_probe_snip}",
         if want_fork { "1" } else { "0" }
     );
     // Persist up to 24 newly discovered coverage-increasing corpus inputs back to `/work/corpus`
