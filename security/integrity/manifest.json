@@ -75,8 +75,8 @@
     "console_rs/assets/js/i18n/02-engine-and-observer.js": "e646fb71f2f677f3c73fe1d766fa57fae3bf25d998fae2ea659008cf7ab55f94",
     "console_rs/assets/js/live/01-hydration-and-pulse.js": "a988f63eb565ab715bde0d884ec934ae24999c71a4f02c724253272e7ea6d7a6",
     "console_rs/assets/js/live/02-humanizers-and-ticker.js": "3349e2aa415be69d3243e66d37bddc6f2e25605f6acb0af5c01f7e222554b808",
-    "console_rs/assets/js/shell/01-nav-and-chrome.js": "89568b0ce35a73373b74bec808fefac094ea8139bf9312f02b61dfc143682a5e",
-    "console_rs/assets/js/shell/02-chat-drawer.js": "7f2aee3bb41f9534083d1569a43e328cc7847840fae44127ba73c99dbe10ebf1",
+    "console_rs/assets/js/shell/01-nav-and-chrome.js": "4d7e1cbadabf0912a27db07470e0cc981b2830d4b4dd203163f0c9a4758a5965",
+    "console_rs/assets/js/shell/02-chat-drawer.js": "e40938680d2db0956902ecd6e53ab271783fe3f38ede899b7d90ac0d8fd86726",
     "console_rs/assets/js/shell/03-ontology-graph.js": "333a5c3c4d80633908ec666bfbf13ff8b01a9ac9270e70e1229a9c9b6c32e381",
     "console_rs/assets/js/shell/04-panels-and-settings.js": "6928a758c6de426b4919b8d31c4df1873cac1a853a743606f983a56fd90f9e47",
     "console_rs/assets/js/shell/05-svg-and-charts.js": "a8d656b60fca0188029deee911d1bf697e65994beafb13e78739b746baa38a24",
@@ -263,7 +263,7 @@
     "console_rs/src/repos/settings/part2_settings_diagnostics_db.rs": "bbdd36901ee430f12aed2e4507dd2342bca64589240e1f8206aff080f5723cb5",
     "console_rs/src/resource_index.rs": "4ac71fe0410f78908b7e6cfda6d303c11d6b18e4f9102189a77646e25a550c06",
     "console_rs/src/shell.rs": "475f9d2d6081ef5489685041d2bf2861d9083dd243df74ea9e057da941a63ed7",
-    "console_rs/src/stencil.rs": "982c4fe90d701d3b0ab7785071d966f398c63278c502db1a31bff507d91ca9c5",
+    "console_rs/src/stencil.rs": "d73d8a93c22c1197cc4c02dbacd8cc05de77622ecaecfd2817dca0c0777c3943",
     "console_rs/src/template_loader.rs": "dbf403650c4e6741db8eaa1b2f1a0cc64255cb475f443198db05324c2dad8203",
     "console_rs/src/upstream.rs": "8e9e18fc9b32177b6eb4ffd24566213c9700da8a6a1faaa525770dcb9627edc8",
     "console_rs/templates/agents.html": "08b8d794b857db14602ad3cbbd67e052fbb4d501d6f1a91dddd54cb85b2f599e",
@@ -4737,7 +4737,7 @@
     "tools_rs/fdai-xtask/src/ops.rs": "ffe75d546e33223084f9b3712d2f141ed8f6513f122a86f788843a6f07a06e17",
     "tools_rs/fdai-xtask/src/repo_ops.rs": "46983659210d53f6f4fef68787ed5f8e38d5b257510356aa859bb60fa73c74d9"
   },
-  "generated_at": "2026-12-13T20:08:38Z",
+  "generated_at": "2026-12-14T02:10:50Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",
