@@ -439,11 +439,7 @@
       "id": "thank-you",
       "archetype": "closing",
       "transition": "fade",
-      "brandLogoKey": "microsoft-logo",
-      "brandLogoAlt": "Microsoft",
       "title": "Thank you",
-      "brandSubtitle": "FDAI · Forward Deployed Agents",
-      "subtitle": "클라우드 운영의 새로운 기준, 관찰 모드로 안전하게 시작하세요",
       "speakerNotes": "지금까지 실제 운영 데이터와 온톨로지를 기반으로 클라우드 환경을 실시간 감지하고 안전하게 대응하는 자율 운영 플랫폼 FDAI를 소개해 드렸습니다. 운영 환경을 변경하지 않는 읽기 전용(Shadow) 관찰 모드에서 부담 없이 PoC를 시작해 보실 수 있으며, Microsoft Korea CSA 팀이 착수부터 확대 판정까지 전 단계를 밀착 지원합니다. 경청해 주셔서 감사합니다."
     }
   ]

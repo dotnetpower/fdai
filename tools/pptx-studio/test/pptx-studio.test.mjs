@@ -142,7 +142,8 @@ with zipfile.ZipFile(path) as z:
     assert 'typeface="Georgia"' not in s10, "Slide 10 title should not mix serif Georgia font"
     s11 = z.read("ppt/slides/slide11.xml").decode("utf-8")
     assert "Thank you" in s11, "Slide 11 missing Thank you closing headline"
-    assert "FDAI" in s11, "Slide 11 missing FDAI closing brand subtitle"
+    assert "FDAI" not in s11 and "관찰 모드" not in s11, "Slide 11 should omit extra closing description text"
+    assert "<p:pic>" not in s11, "Slide 11 should omit closing brand logo image"
     assert 'typeface="Georgia"' not in s11, "Slide 11 title should not mix serif Georgia font"
     for i in range(1, 12):
         np = f"ppt/notesSlides/notesSlide{i}.xml"
@@ -639,7 +640,10 @@ test("Cover slide blipFill background extraction, multi-master coverDark detecti
     });
     assert.ok(compiled.htmlContent.includes("background:url('data:image/png;base64,"));
     assert.ok(compiled.htmlContent.includes('data-name="Cover Brand Logo"'));
-    assert.ok(compiled.htmlContent.includes('data-name="Closing Brand Logo"'));
+    assert.ok(compiled.htmlContent.includes('data-name="Closing Headline"'));
+    assert.equal(compiled.htmlContent.includes('data-name="Closing Brand Logo"'), false);
+    assert.equal(compiled.htmlContent.includes('data-name="Closing Brand Subtitle"'), false);
+    assert.equal(compiled.htmlContent.includes('data-name="Closing Subtitle"'), false);
     assert.equal(compiled.scenes[compiled.scenes.length - 1].background?.type, "image");
     assert.equal(compiled.scenes[compiled.scenes.length - 1].background?.mediaKey, "closing-bg-image");
     assert.ok(compiled.htmlContent.includes("Microsoft Korea CSU"));
