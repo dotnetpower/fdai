@@ -1206,7 +1206,7 @@ pub(super) fn analyze_ephemeral_attachment(
                 arm_activities: arm_records.clone(),
                 ..Default::default()
             };
-            let ext_report = fdai_domain_core::subscription_security_shield::evaluate_extended_110_threats(
+            let ext_report = fdai_domain_core::subscription_security_shield::evaluate_extended_148_threats(
                 &ext_bundle,
             );
             let ext_edges = fdai_domain_core::subscription_security_shield::promote_extended_findings_to_bitemporal_edges(

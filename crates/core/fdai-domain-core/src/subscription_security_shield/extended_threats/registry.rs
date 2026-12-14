@@ -4,6 +4,7 @@
 
 use super::types::{
     ExtendedDetectorDescriptor, ExtendedThreatDomain, EXTENDED_DETECTOR_COUNT,
+    TIER1_DETECTOR_COUNT,
 };
 
 macro_rules! d {
@@ -133,10 +134,60 @@ pub const ALL_110_EXTENDED_DETECTORS: [ExtendedDetectorDescriptor; EXTENDED_DETE
     d!("DET-110", DomainJAksSupplyChainBilling, "AP-26", "sub-shield.ap-26", "T1195.002", "GitOps ArgoCD / Flux source repository URL hijacking", "GitOps(ArgoCD/Flux) 리포지토리 소스 URL 변조"),
 ];
 
+pub const TIER1_38_EXTENDED_DETECTORS: [ExtendedDetectorDescriptor; TIER1_DETECTOR_COUNT] = [
+    d!("DET-111", DomainKMultiSubControl, "AP-27", "sub-shield.ap-27", "T1078.004", "Multi-subscription lateral blast across 3+ subscriptions in 15m", "15분 내 3개 이상 다중 구독 횡적 확산 공격"),
+    d!("DET-112", DomainKMultiSubControl, "AP-27", "sub-shield.ap-27", "T1098", "Cross-tenant subscription transfer or directory change attempt", "구독 타 테넌트 이전 및 디렉터리 변경 시도"),
+    d!("DET-113", DomainKMultiSubControl, "AP-27", "sub-shield.ap-27", "T1133", "Unauthorized non-prod to prod VNet or vWAN peering", "비프로덕션·프로덕션 구독 간 무단 VNet/vWAN Peering"),
+    d!("DET-114", DomainKMultiSubControl, "AP-27", "sub-shield.ap-27", "T1562", "Synchronized multi-subscription policy baseline drift surge", "50+ 구독 정책 드리프트 동시 확산 이상"),
+    d!("DET-115", DomainKMultiSubControl, "AP-27", "sub-shield.ap-27", "T1562", "Unbounded or >=365d Azure Policy Exemption issuance", "만료일 없는 무기한·장기 Policy Exemption 발급"),
+    d!("DET-116", DomainKMultiSubControl, "AP-27", "sub-shield.ap-27", "T1552.001", "Cross-service listKeys/listSecrets sweep across 5+ providers in 10m", "10분 내 5종 이상 크로스-서비스 마스터 키 연속 스위핑"),
+    d!("DET-117", DomainKMultiSubControl, "AP-27", "sub-shield.ap-27", "T1535", "Forbidden unapproved overseas region resource sprawl", "미승인 해외 리전 리소스 확산"),
+    d!("DET-118", DomainKMultiSubControl, "AP-27", "sub-shield.ap-27", "T1562.001", "Anti-containment backdoor reverting isolation/NSG block within 15m", "격리·차단 직후 자동 롤백(침해 대응 방해) 백도어"),
+    d!("DET-119", DomainKMultiSubControl, "AP-27", "sub-shield.ap-27", "T1485", "Blast radius anomaly: 20+ destructive ARM deletes within 10m", "단일 주체 대규모 ARM 삭제 Blast Radius 이상"),
+    d!("DET-120", DomainKMultiSubControl, "AP-27", "sub-shield.ap-27", "T1078.004", "Unauthorized Break-Glass emergency account sign-in outside change window", "변경 창 외 Break-Glass 긴급 액세스 계정 비인가 사용"),
+    d!("DET-121", DomainKMultiSubControl, "AP-27", "sub-shield.ap-27", "T1078.004", "Disabled account retaining active RBAC or token API usage", "비활성 계정의 잔존 RBAC·토큰 활성 호출"),
+    d!("DET-122", DomainLResilienceOutage, "AP-28", "sub-shield.ap-28", "T1499", "Production TLS certificate/secret/key expiring <=30d without auto-rotation", "TLS 인증서·시크릿·키 30일/7일 내 만료 예고"),
+    d!("DET-123", DomainLResilienceOutage, "AP-28", "sub-shield.ap-28", "T1499", "Subscription vCPU, Public IP, or Subnet IP >=85% saturation", "구독 쿼터 및 서브넷 IP 85%+ 고갈 임박"),
+    d!("DET-124", DomainLResilienceOutage, "AP-28", "sub-shield.ap-28", "T1499", "SNAT port exhaustion or default outbound without NAT Gateway", "SNAT 포트 고갈 및 NAT Gateway 미연결 장애 전조"),
+    d!("DET-125", DomainLResilienceOutage, "AP-28", "sub-shield.ap-28", "T1562.004", "NSG/Firewall blocking Azure platform health probe (168.63.129.16)", "NSG/방화벽의 Azure 헬스프로브(168.63.129.16) 차단"),
+    d!("DET-126", DomainLResilienceOutage, "AP-28", "sub-shield.ap-28", "T1489", "Key Vault firewall tightening disconnecting dependent workloads", "Key Vault 방화벽 강화로 인한 의존 워크로드 접근 단절 예고"),
+    d!("DET-127", DomainLResilienceOutage, "AP-28", "sub-shield.ap-28", "T1499", "Private DNS Zone missing VNet links or single custom DNS SPOF", "Private DNS Zone VNet 링크 누락 및 단일 DNS 장애점"),
+    d!("DET-128", DomainLResilienceOutage, "AP-28", "sub-shield.ap-28", "T1499", "Geo-DR Primary vs Secondary RBAC/NSG/Secret/DNS parity gap", "Geo-DR Primary-Secondary 구성 불일치 감지"),
+    d!("DET-129", DomainLResilienceOutage, "AP-28", "sub-shield.ap-28", "T1499", "AKS EOL Kubernetes version or 100% minAvailable PDB deadlock", "AKS 지원 종료 버전 및 100% PDB 노드 드레인 교착 위험"),
+    d!("DET-130", DomainLResilienceOutage, "AP-28", "sub-shield.ap-28", "T1489", "Misapplied ReadOnly resource lock causing autoscaling/write self-outage", "ReadOnly 락 오적용으로 인한 자동 갱신·스케일링 자가 장애"),
+    d!("DET-131", DomainLResilienceOutage, "AP-28", "sub-shield.ap-28", "T1496", "Subscription spending limit / credit exhaustion <=7d suspension risk", "구독 Spending Limit·크레딧 7일 내 소진 자동 정지 위험"),
+    d!("DET-132", DomainLResilienceOutage, "AP-28", "sub-shield.ap-28", "T1499", "Storage/Cosmos/Service Bus 429 throttling storm cascade", "데이터 계층 429 쓰로틀링 폭주 연쇄 장애 전조"),
+    d!("DET-133", DomainMPaasBlindspots, "AP-29", "sub-shield.ap-29", "T1190", "Front Door origin public access without X-Azure-FDID check", "Front Door 원본 X-Azure-FDID 미검증 WAF 우회"),
+    d!("DET-134", DomainMPaasBlindspots, "AP-29", "sub-shield.ap-29", "T1190", "App Service deployment slot weaker security parity before prod swap", "App Service 배포 슬롯 보안 불일치 Swap 침투 위험"),
+    d!("DET-135", DomainMPaasBlindspots, "AP-29", "sub-shield.ap-29", "T1078", "App Service SCM(Kudu) Basic Auth or FTPS AllAllowed re-enabled", "App Service Kudu 기본 인증·FTPS AllAllowed 재활성화"),
+    d!("DET-136", DomainMPaasBlindspots, "AP-29", "sub-shield.ap-29", "T1195.002", "WEBSITE_RUN_FROM_PACKAGE pointing to unapproved external URL", "WEBSITE_RUN_FROM_PACKAGE 외부 비승인 URL 치환"),
+    d!("DET-137", DomainMPaasBlindspots, "AP-29", "sub-shield.ap-29", "T1584.001", "Dangling DNS CNAME or Public IP subdomain takeover exposure", "Dangling CNAME/Public IP 서브도메인 탈취 노출"),
+    d!("DET-138", DomainMPaasBlindspots, "AP-29", "sub-shield.ap-29", "T1078", "Storage Account SFTP or local user authentication enabled", "Storage SFTP·로컬 사용자 무단 활성화(Entra 감사 사각)"),
+    d!("DET-139", DomainMPaasBlindspots, "AP-29", "sub-shield.ap-29", "T1583.006", "Unapproved Storage Account Static Website ($web) enabled", "Storage Static Website($web) 무단 활성화"),
+    d!("DET-140", DomainMPaasBlindspots, "AP-29", "sub-shield.ap-29", "T1567", "Unapproved external Event Grid Webhook subscriber mirroring events", "Event Grid 외부 도메인 Webhook 무단 구독자 추가"),
+    d!("DET-141", DomainMPaasBlindspots, "AP-29", "sub-shield.ap-29", "T1486", "Key Vault CMK mass disable or deletion (Denial-of-Decryption)", "Key Vault CMK 다수 일괄 비활성화·삭제(복호화 마비)"),
+    d!("DET-142", DomainMPaasBlindspots, "AP-29", "sub-shield.ap-29", "T1490", "Backup Vault MUA Resource Guard proxy detachment", "Backup Vault MUA Resource Guard 연결 해제"),
+    d!("DET-143", DomainMPaasBlindspots, "AP-29", "sub-shield.ap-29", "T1190", "Public AKS API Server unrestricted 0.0.0.0/0 authorizedIpRanges", "퍼블릭 AKS API Server authorizedIpRanges 0.0.0.0/0 개방"),
+    d!("DET-144", DomainNAutonomySafety, "AP-30", "sub-shield.ap-30", "T1499", "Auto-remediation oscillating flapping DoS loop (>=4 in 30m)", "자율 복구(Auto-Remediation) 루프 Flapping DoS"),
+    d!("DET-145", DomainNAutonomySafety, "AP-30", "sub-shield.ap-30", "T1036", "HIL approval fatigue flood concealing high-risk action", "HIL 승인 피로 유발 홍수 속 고위험 변경 은닉"),
+    d!("DET-146", DomainNAutonomySafety, "AP-30", "sub-shield.ap-30", "T1078.004", "Agent Confused Deputy write outside caller RBAC scope via Agent MI", "에이전트 Confused Deputy 월권 대리 실행"),
+    d!("DET-147", DomainNAutonomySafety, "AP-30", "sub-shield.ap-30", "T1530", "Agent session cross-tenant or cross-user context leak", "에이전트 세션 교차 테넌트·사용자 컨텍스트 누출"),
+    d!("DET-148", DomainNAutonomySafety, "AP-30", "sub-shield.ap-30", "T1562.008", "Event Time vs Recorded Time >=30m ingestion lag blindspot", "Event Time 대비 Recorded Time 30분+ 수집 지연 공백"),
+];
+
+#[must_use]
+pub fn all_148_extended_detectors() -> Vec<&'static ExtendedDetectorDescriptor> {
+    ALL_110_EXTENDED_DETECTORS
+        .iter()
+        .chain(TIER1_38_EXTENDED_DETECTORS.iter())
+        .collect()
+}
+
 #[must_use]
 pub fn find_extended_detector_descriptor(id: &str) -> Option<&'static ExtendedDetectorDescriptor> {
     ALL_110_EXTENDED_DETECTORS
         .iter()
+        .chain(TIER1_38_EXTENDED_DETECTORS.iter())
         .find(|d| d.id.eq_ignore_ascii_case(id))
 }
 
@@ -146,19 +197,23 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     #[test]
-    fn registry_contains_exactly_110_unique_detectors_11_per_domain() {
+    fn registry_contains_110_base_plus_38_tier1_unique_detectors() {
         assert_eq!(ALL_110_EXTENDED_DETECTORS.len(), 110);
+        assert_eq!(TIER1_38_EXTENDED_DETECTORS.len(), 38);
+        let all = all_148_extended_detectors();
+        assert_eq!(all.len(), 148);
         let mut ids = BTreeSet::new();
         let mut per_dom: BTreeMap<&str, usize> = BTreeMap::new();
-        for d in &ALL_110_EXTENDED_DETECTORS {
+        for d in all {
             assert!(ids.insert(d.id), "duplicate detector id {}", d.id);
             *per_dom.entry(d.domain.code()).or_insert(0) += 1;
             assert_eq!(d.attack_path_id, d.domain.attack_path_id());
             assert_eq!(d.rule_id, d.domain.rule_id());
         }
-        assert_eq!(per_dom.len(), 10);
-        for (dom, count) in per_dom {
-            assert_eq!(count, 11, "domain {dom} must have 11 detectors");
-        }
+        assert_eq!(per_dom.len(), 14);
+        assert_eq!(per_dom["domain_k_multisub_control"], 11);
+        assert_eq!(per_dom["domain_l_resilience_outage"], 11);
+        assert_eq!(per_dom["domain_m_paas_blindspots"], 11);
+        assert_eq!(per_dom["domain_n_autonomy_safety"], 5);
     }
 }

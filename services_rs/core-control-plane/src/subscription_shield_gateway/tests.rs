@@ -324,8 +324,8 @@ fn self_evolving_candidate_closed_loop_enforces_backtest_and_shadow_before_enfor
 #[test]
 fn embedded_governance_rules_match_revision_identities_and_ruleset() -> Result<(), String> {
     let policies = embedded_security_rule_policies();
-    assert_eq!(policies.len(), 60);
-    assert_eq!(policies.iter().filter(|p| p.locked_mandatory).count(), 40);
+    assert_eq!(policies.len(), 64);
+    assert_eq!(policies.iter().filter(|p| p.locked_mandatory).count(), 44);
     assert_eq!(policies.iter().filter(|p| p.exemption_allowed).count(), 20);
 
     let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -583,6 +583,28 @@ fn extended_110_detectors_catalog_matches_rust_registry_and_promotes_bitemporal_
     assert!(edges.iter().all(|e| e.relation_type.starts_with("extended_threat:")));
     let sigs = extended_findings_to_activity_signals(&report);
     assert_eq!(sigs.len(), report.findings.len());
+
+    let raw_148 = std::fs::read_to_string(
+        repo_root.join("rule-catalog/subscription-security/extended-148-detectors.json"),
+    )
+    .map_err(|e| e.to_string())?;
+    let doc_148: Value = fdai_http_runtime::serde_json::from_str(&raw_148).map_err(|e| e.to_string())?;
+    let dets_148 = doc_148
+        .get("detectors")
+        .and_then(Value::as_array)
+        .ok_or_else(|| String::from("missing 148 detectors array"))?;
+    let rust_148 = fdai_domain_core::subscription_security_shield::all_148_extended_detectors();
+    assert_eq!(dets_148.len(), 148);
+    assert_eq!(dets_148.len(), rust_148.len());
+    for (idx, desc) in rust_148.iter().enumerate() {
+        let entry = &dets_148[idx];
+        assert_eq!(entry.get("id").and_then(Value::as_str), Some(desc.id));
+        assert_eq!(entry.get("attack_path_id").and_then(Value::as_str), Some(desc.attack_path_id));
+        assert_eq!(entry.get("rule_id").and_then(Value::as_str), Some(desc.rule_id));
+    }
+    let rep_148 = fdai_domain_core::subscription_security_shield::evaluate_extended_148_threats(&bundle);
+    assert_eq!(rep_148.detectors_evaluated, 148);
+    assert!(rep_148.findings.len() >= report.findings.len());
     Ok(())
 }
 

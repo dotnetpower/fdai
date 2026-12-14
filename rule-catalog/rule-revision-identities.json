@@ -965,12 +965,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:f7a15f5e93b01278e96c9427780e302441e3a5de9bfc444e43bf95eab90eb15b"
@@ -989,12 +989,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:b1732189aed3d3c1f1fa2fae90e2673210e24e03aa854954357cbbe675650c62"
@@ -1013,12 +1013,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:7165da2f03f93fb2d333101397199c5e0558d8b81ccbd83e0607cce06621dd38"
@@ -1037,12 +1037,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:d156e99c2c3c4654e8aef0d280d9b05f0abd643c8302bc4807a3ffb6abcb5619"
@@ -1061,12 +1061,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:82677ed06ada27f6e9b69bf8591d9bd2a3a64e46c5395818bffae8b3cd2a1859"
@@ -1085,12 +1085,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:b5754a5087678b1adea05feda95768e12a0f1c0a1e8f36f41c4c261fbf5a38b2"
@@ -1109,12 +1109,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:e57ca6de77a5bc73ccf26d799b2f609c7ffc731255a00d0502458935f34403ce"
@@ -1133,12 +1133,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:f625448ef8ba8841aa0ba21090c64c256e2263b0653e29c3287ff5cd1790df55"
@@ -1157,12 +1157,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:c546c3903c87ecccf9e9d007feb2dc945f4f7aacbc353519b8fe7a52767e3b27"
@@ -1181,12 +1181,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:c7ac1ac02c3660990089834b0143e149a605164707e39e305fe5d54a84534ce8"
@@ -1205,12 +1205,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:79d206ca292063ff488e0b6666dc08f14b65f4e7b083fd43d297ee6316e0a343"
@@ -1229,12 +1229,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:a25d2a5757a3eb63a9859810f7105c77bc771992877a0dcdb64c9a0161d1bfd0"
@@ -1253,12 +1253,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:c1c30dbaaeba847d8e1ae405589c44b1e3c8f67887c963319180012b98f480ac"
@@ -1277,12 +1277,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:fd8b362f8327b87921d0eba3f6435ee6fe3e43f998cf96ed85d53570e4f620fc"
@@ -1301,12 +1301,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:06be092e25e5f64ebffd13e423547bd0521257bb132c7eeacc4607e5dc20d865"
@@ -1325,12 +1325,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:005abc55f457727b7c1e802c63ccd8b348dc34c8e9fa049facc549fee06f2782"
@@ -1349,12 +1349,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:bd48f75fa9ef1a7bdeb62841a734e51051b903c47727fac04299034be7c0f6a8"
@@ -1373,12 +1373,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:d3d1bbe702aa737baef200f55a3d34d408438a549197a76e33aec9a218810948"
@@ -1397,12 +1397,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:0b71bafeedcd4502cceaa13b59effb3e4925b827cd8ec644a050e8f53ef2c1ab"
@@ -1421,12 +1421,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:80e14d29741f61f718a6708d6313decaa1d0b317e9fc457f93a61dc30486495f"
@@ -1445,12 +1445,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:c05e736c06c1261514d4f37e666109d8c2fb2a2775c94a9c5c6bee0dc8c00968"
@@ -1469,12 +1469,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:bd98ddc006499f522d54fd92fa53806524aa49e62152ae4b4c0f9b7effbbdec3"
@@ -1493,12 +1493,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:d37bc45eff97767845834b891cf21bdc75f1d481df4fd034b4c855072f076223"
@@ -1517,12 +1517,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:e322cce09dccd99e334dd5e5d6044748af1ed7a1fce7a3f186bb68d7b975b808"
@@ -1541,12 +1541,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:c142a4c3de732b3faeb472107188c33a488772eaefb74058f33b18536feebcfc"
@@ -1565,12 +1565,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:cd73c0b8519d8d93d62ce48f64e6e3f968e232c1c92a3a039b34e87af79c64b6"
@@ -1589,12 +1589,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:389bf758b4096d59ff762d38e22af1e01fcd42aba7a1decea4caa78980cc7592"
@@ -1613,12 +1613,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:08b1b434ac4eab30e31e443267160a8fdf947c6a4872e4482fc36960c1e7900c"
@@ -1637,12 +1637,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:fb3308422e76894dc92a4931794f63f9a0bc8d8a512664974ecdbe59ab197ddd"
@@ -1661,12 +1661,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:634d81d1e2277f13c80716425b7042ae09f566ed6fc41b99ea5856460485e60a"
@@ -1685,12 +1685,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:7e5676157c7ab72733fc8e851b33a0a9c3d203fc874f98c36004be3bd9eb5521"
@@ -1709,12 +1709,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:b626facd7ec67984d8f4e4149fe384c7d013a9894f72ed4238abc130391e5cc6"
@@ -1733,12 +1733,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:afef0601b762f882bac2ccd1b16bb28b9c38f0709d6497431b65136db666bd66"
@@ -1757,12 +1757,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:61302770ca2c759c1f2432eef742611f1fe58cc278c01c9f9629917c2bd9feea"
@@ -1781,12 +1781,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:1b1f557b3ba8267b16e4b4f52d338a9be9af65c7c94d693f7a134850eda329f4"
@@ -1805,12 +1805,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:2a8930bba00d6d5aa872d0dcfaf6ec2d53c525d3b4271382a497198934375108"
@@ -1829,12 +1829,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:91d65cb71d18b73386cfd890d2db72f9f56083fdef881acb45df91234dcf4c1f"
@@ -1853,12 +1853,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:0131132d325cdbfe8d757058afa44eea5ed34415cb710a2aeecf73163102185c"
@@ -1877,12 +1877,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:d966d66e4376bf41b877617989fc80e0ddd3f795efbb8d9fc2e48f42d3e4195c"
@@ -1901,12 +1901,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:ea7ca37297f89b5a00b8e7416c4501f1bde6c171c30f7277bfc3d7adb3b666ff"
@@ -1925,12 +1925,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:94a0ef5c35fde7ed2c75cc9be9dfb0406e858d272e67607fb3fb562aa702aed5"
@@ -1949,12 +1949,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:41665c5bbb29964863b568e43209187f623c6950bc4f20e86b9b5e775ee78198"
@@ -1973,12 +1973,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:3f15ba1297dc1a181b2b235990de8963febdb0c06e8e68634e8b8651b2af8f6d"
@@ -1997,12 +1997,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:6f9f016f26af9ed44102143cc51d373307342867298a4e7763e93ee125e3fab7"
@@ -2021,12 +2021,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:0496531f38351f654127bcc7d8e57296f02b32397f41f32f6af79f2addeb247d"
@@ -2083,12 +2083,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:1aa96c02750e6ecadd3aa726d6ba7d23c10b03c457a21d67800c5cb7fbbb0575"
@@ -2107,12 +2107,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:369145c8f9ae969967fd60d3276695ae3b138b78385936fbe800f9b3f4123b65"
@@ -2131,12 +2131,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:9e205ba9df949240ed98d41fb6c982e22240f9e4346c0f2613bf8335e1136c23"
@@ -2155,12 +2155,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:929cffb29b8ff28d7435476368f306e842e5f3973662b23c0792329a353ef235"
@@ -2179,12 +2179,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:9c7beff2ec0204f421a4f8fa51bd5ad916719798c24c6db6e87b70f0f8b3062e"
@@ -2203,12 +2203,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:3ed8267fcb8f6dc585e020ad79062b9cf1834e4916e564077659170db42fda32"
@@ -2227,12 +2227,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:083bed0f50453699aab06d527d511c090ba769cc4bff210d364be6d89beafbf5"
@@ -2251,12 +2251,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:5f35f9c2b375010ff9882856d75894533deb7095d34561c9ffc1b2130794b9fa"
@@ -2275,12 +2275,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:f4d6a4b3f983d4cd211a1fc878cb660581a65fafc9fafd8dadf1f787aecaa166"
@@ -2299,12 +2299,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:15c6ae09ad8bb128b1fe8099c4290cf7081462c183e36ff4d3a95e9c55082415"
@@ -2323,12 +2323,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:6abd3fa4830d8432d504a600da478e36c7f6b3e036a61eb26b3f63b429c28711"
@@ -2347,12 +2347,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:496939a7189db8c5408bfdd4af7b27a854e8882def6fb53aacc041175b0ba883"
@@ -2371,12 +2371,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:efdd58eac13160f9fd55f6ed1058bb484865f8ee9e98e04c250afc4215c391af"
@@ -2395,12 +2395,12 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:a119c1837ffb7af49a09a2da3994893d622faf8e17eb8a27ada3a83a5672b96f"
@@ -2419,15 +2419,111 @@
         {
           "path": "rule-catalog/subscription-security/rules.json",
           "kind": "subscription-security-catalog",
-          "content_digest": "sha256:1ace08f615e9fe5c6f0f4875048421a3d2d1008e6dfd6caea4c3726b53999fdc"
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
         },
         {
           "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
           "kind": "rule-set",
-          "content_digest": "sha256:a87a9ac2010bf7b6a6e6b1f15b7f824b86c9ab770945bd228c3c5053b4bd20d9"
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
         }
       ],
       "revision_digest": "sha256:1808727cd696053d4c02b20d6d45032bf295041c8b3b2c13131b235a65bbe247"
+    },
+    {
+      "schema_version": "1.0.0",
+      "rule_id": "sub-shield.ap-27",
+      "rule_version": "1.0.0",
+      "definition_digest": "sha256:f8428004dc3d9e2d815be4ec68f0b6e0b145fbe896d4a0a4d7fafe15dd1f0593",
+      "policy_identity_digest": "sha256:2e60e4c2397c9fcfd1c264988ed2dbca3ba6e6d7b29ddae326aca11c651372ca",
+      "opa_version": "1.18.2",
+      "opa_toolchain_digest": "sha256:fcc0e7fbd40eccab1b0267f7bd02f87e253391658ee75c29b81f9dd777dc7a17",
+      "normalization_version": "1.0.0",
+      "normalization_source_digest": "sha256:a47f730f7d6249a16533b3742415b3e21a9f41ce4b437772679a55e7b39a3e3d",
+      "artifacts": [
+        {
+          "path": "rule-catalog/subscription-security/rules.json",
+          "kind": "subscription-security-catalog",
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
+        },
+        {
+          "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
+          "kind": "rule-set",
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
+        }
+      ],
+      "revision_digest": "sha256:233b98450cfcfc96a6420e65b3d2a1e9f9ec5affc7938d4dd065df60bfea01e0"
+    },
+    {
+      "schema_version": "1.0.0",
+      "rule_id": "sub-shield.ap-28",
+      "rule_version": "1.0.0",
+      "definition_digest": "sha256:91068cf8179c823fac3533964eb3a67160e523ff0ecafa733bd75c51946cdbe2",
+      "policy_identity_digest": "sha256:8aa9a0a7332c3a06189f8840e77fb4964a0bae01e684d76c92c06794dec3e4a3",
+      "opa_version": "1.18.2",
+      "opa_toolchain_digest": "sha256:fcc0e7fbd40eccab1b0267f7bd02f87e253391658ee75c29b81f9dd777dc7a17",
+      "normalization_version": "1.0.0",
+      "normalization_source_digest": "sha256:a47f730f7d6249a16533b3742415b3e21a9f41ce4b437772679a55e7b39a3e3d",
+      "artifacts": [
+        {
+          "path": "rule-catalog/subscription-security/rules.json",
+          "kind": "subscription-security-catalog",
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
+        },
+        {
+          "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
+          "kind": "rule-set",
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
+        }
+      ],
+      "revision_digest": "sha256:77b05436ece381d75f394b8ca7fa2777d85287e9c25c8d3179f33a8decd8cc7a"
+    },
+    {
+      "schema_version": "1.0.0",
+      "rule_id": "sub-shield.ap-29",
+      "rule_version": "1.0.0",
+      "definition_digest": "sha256:cad648897af265ba92213f6b9464be3e48c03707259a5ce7a572af64d73c6816",
+      "policy_identity_digest": "sha256:3d99f3c896a8cd2e4b99456b0be8d014b072e81bda16529480b13e88a0f63d57",
+      "opa_version": "1.18.2",
+      "opa_toolchain_digest": "sha256:fcc0e7fbd40eccab1b0267f7bd02f87e253391658ee75c29b81f9dd777dc7a17",
+      "normalization_version": "1.0.0",
+      "normalization_source_digest": "sha256:a47f730f7d6249a16533b3742415b3e21a9f41ce4b437772679a55e7b39a3e3d",
+      "artifacts": [
+        {
+          "path": "rule-catalog/subscription-security/rules.json",
+          "kind": "subscription-security-catalog",
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
+        },
+        {
+          "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
+          "kind": "rule-set",
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
+        }
+      ],
+      "revision_digest": "sha256:7915188c4e7d00891a20594ede4ea2bc6e0dd1c310ae236eb7a76dea3a97301b"
+    },
+    {
+      "schema_version": "1.0.0",
+      "rule_id": "sub-shield.ap-30",
+      "rule_version": "1.0.0",
+      "definition_digest": "sha256:af76da960d8c5bbb9f7dd2cf8d1df8bd87c6319480d4be8040ff938482912e42",
+      "policy_identity_digest": "sha256:f463e27f252455b826b3f10fdaff642f47e6e471a95e7d20bdc5abbc08ff2ce3",
+      "opa_version": "1.18.2",
+      "opa_toolchain_digest": "sha256:fcc0e7fbd40eccab1b0267f7bd02f87e253391658ee75c29b81f9dd777dc7a17",
+      "normalization_version": "1.0.0",
+      "normalization_source_digest": "sha256:a47f730f7d6249a16533b3742415b3e21a9f41ce4b437772679a55e7b39a3e3d",
+      "artifacts": [
+        {
+          "path": "rule-catalog/subscription-security/rules.json",
+          "kind": "subscription-security-catalog",
+          "content_digest": "sha256:bc2a8bcc16275d63257fbd11574004b2683101618c3796c98540c355e73df81f"
+        },
+        {
+          "path": "rule-catalog/rule-sets/subscription-security-ironclad.yaml",
+          "kind": "rule-set",
+          "content_digest": "sha256:a82bacb00ffa0ee40f56ec9a63ec1e3000e7ef6a7a16cd1e8c0004725db3c059"
+        }
+      ],
+      "revision_digest": "sha256:972bc834bb8fd02f65626008704f55e038b6144fbebcd7a3d5c0f0a8faea91f8"
     }
   ]
 }

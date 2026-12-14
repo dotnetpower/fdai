@@ -123,6 +123,14 @@ members:
   version: 1.0.0
 - rule_id: sub-shield.ap-26
   version: 1.0.0
+- rule_id: sub-shield.ap-27
+  version: 1.0.0
+- rule_id: sub-shield.ap-28
+  version: 1.0.0
+- rule_id: sub-shield.ap-29
+  version: 1.0.0
+- rule_id: sub-shield.ap-30
+  version: 1.0.0
 provenance:
   created_at: '2026-11-29T00:25:00Z'
   created_by: fdai-security-governance

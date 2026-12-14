@@ -21,16 +21,52 @@ pub mod domain_g_dataplane_storage;
 pub mod domain_h_network_egress;
 pub mod domain_i_observability;
 pub mod domain_j_aks_supplychain;
+pub mod domain_k_multisub_control;
+pub mod domain_l_resilience_outage;
+pub mod domain_m_paas_blindspots;
+pub mod domain_n_autonomy_safety;
 pub mod registry;
 pub mod types;
 
-pub use registry::{find_extended_detector_descriptor, ALL_110_EXTENDED_DETECTORS};
+pub use registry::{
+    all_148_extended_detectors, find_extended_detector_descriptor, ALL_110_EXTENDED_DETECTORS,
+    TIER1_38_EXTENDED_DETECTORS,
+};
 pub use types::{
     ExtendedChangeWindow, ExtendedDetectorDescriptor, ExtendedResourceSnapshot,
     ExtendedRuntimeEvent, ExtendedTelemetryBundle, ExtendedThreatDomain,
     ExtendedThreatEvaluationReport, ExtendedThreatFinding, DETECTORS_PER_DOMAIN,
-    EXTENDED_DETECTOR_COUNT,
+    EXTENDED_148_DETECTOR_COUNT, EXTENDED_DETECTOR_COUNT, TIER1_DETECTOR_COUNT,
 };
+
+fn build_report(
+    findings: Vec<ExtendedThreatFinding>,
+    detectors_evaluated: usize,
+) -> ExtendedThreatEvaluationReport {
+    let mut domain_hit_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut blindspots: BTreeSet<String> = BTreeSet::new();
+    let (mut critical_count, mut high_count, mut medium_count) = (0usize, 0usize, 0usize);
+    for f in &findings {
+        *domain_hit_counts.entry(f.domain.code().to_string()).or_insert(0) += 1;
+        if f.is_observability_blindspot && !f.target_resource.is_empty() {
+            blindspots.insert(f.target_resource.clone());
+        }
+        match f.severity {
+            AttackPathSeverity::Critical => critical_count += 1,
+            AttackPathSeverity::High => high_count += 1,
+            AttackPathSeverity::Medium | AttackPathSeverity::Low => medium_count += 1,
+        }
+    }
+    ExtendedThreatEvaluationReport {
+        findings,
+        domain_hit_counts,
+        blindspot_targets: blindspots.into_iter().collect(),
+        detectors_evaluated,
+        critical_count,
+        high_count,
+        medium_count,
+    }
+}
 
 #[must_use]
 pub fn evaluate_extended_110_threats(
@@ -47,31 +83,19 @@ pub fn evaluate_extended_110_threats(
     findings.extend(domain_h_network_egress::evaluate_domain_h(bundle));
     findings.extend(domain_i_observability::evaluate_domain_i(bundle));
     findings.extend(domain_j_aks_supplychain::evaluate_domain_j(bundle));
+    build_report(findings, EXTENDED_DETECTOR_COUNT)
+}
 
-    let mut domain_hit_counts: BTreeMap<String, usize> = BTreeMap::new();
-    let mut blindspots: BTreeSet<String> = BTreeSet::new();
-    let (mut critical_count, mut high_count, mut medium_count) = (0usize, 0usize, 0usize);
-    for f in &findings {
-        *domain_hit_counts.entry(f.domain.code().to_string()).or_insert(0) += 1;
-        if f.is_observability_blindspot && !f.target_resource.is_empty() {
-            blindspots.insert(f.target_resource.clone());
-        }
-        match f.severity {
-            AttackPathSeverity::Critical => critical_count += 1,
-            AttackPathSeverity::High => high_count += 1,
-            AttackPathSeverity::Medium | AttackPathSeverity::Low => medium_count += 1,
-        }
-    }
-
-    ExtendedThreatEvaluationReport {
-        findings,
-        domain_hit_counts,
-        blindspot_targets: blindspots.into_iter().collect(),
-        detectors_evaluated: EXTENDED_DETECTOR_COUNT,
-        critical_count,
-        high_count,
-        medium_count,
-    }
+#[must_use]
+pub fn evaluate_extended_148_threats(
+    bundle: &ExtendedTelemetryBundle,
+) -> ExtendedThreatEvaluationReport {
+    let mut findings = evaluate_extended_110_threats(bundle).findings;
+    findings.extend(domain_k_multisub_control::evaluate_domain_k(bundle));
+    findings.extend(domain_l_resilience_outage::evaluate_domain_l(bundle));
+    findings.extend(domain_m_paas_blindspots::evaluate_domain_m(bundle));
+    findings.extend(domain_n_autonomy_safety::evaluate_domain_n(bundle));
+    build_report(findings, EXTENDED_148_DETECTOR_COUNT)
 }
 
 #[must_use]
@@ -133,6 +157,12 @@ fn domain_to_signal_kind(f: &ExtendedThreatFinding) -> ActivitySignalKind {
         ExtendedThreatDomain::DomainIObservabilityBlinding => ActivitySignalKind::LogQuotaExhausted,
         ExtendedThreatDomain::DomainJAksSupplyChainBilling => {
             ActivitySignalKind::UnsignedImageDeployed
+        }
+        ExtendedThreatDomain::DomainKMultiSubControl => ActivitySignalKind::RbacEscalation,
+        ExtendedThreatDomain::DomainLResilienceOutage => ActivitySignalKind::PolicyAssignmentDeleted,
+        ExtendedThreatDomain::DomainMPaasBlindspots => ActivitySignalKind::KeyVaultMassSecretRead,
+        ExtendedThreatDomain::DomainNAutonomySafety => {
+            ActivitySignalKind::SuspiciousPromptInjectionAttempt
         }
     }
 }

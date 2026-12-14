@@ -13,6 +13,8 @@ use super::super::entra_signin_detector::EntraSignInRecord;
 use super::super::m365_audit_detector::M365AuditRecord;
 
 pub const EXTENDED_DETECTOR_COUNT: usize = 110;
+pub const TIER1_DETECTOR_COUNT: usize = 38;
+pub const EXTENDED_148_DETECTOR_COUNT: usize = EXTENDED_DETECTOR_COUNT + TIER1_DETECTOR_COUNT;
 pub const DETECTORS_PER_DOMAIN: usize = 11;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -27,6 +29,10 @@ pub enum ExtendedThreatDomain {
     DomainHNetworkEgress,
     DomainIObservabilityBlinding,
     DomainJAksSupplyChainBilling,
+    DomainKMultiSubControl,
+    DomainLResilienceOutage,
+    DomainMPaasBlindspots,
+    DomainNAutonomySafety,
 }
 
 impl ExtendedThreatDomain {
@@ -43,6 +49,10 @@ impl ExtendedThreatDomain {
             Self::DomainHNetworkEgress => "domain_h_network_egress",
             Self::DomainIObservabilityBlinding => "domain_i_observability_blinding",
             Self::DomainJAksSupplyChainBilling => "domain_j_aks_supplychain_billing",
+            Self::DomainKMultiSubControl => "domain_k_multisub_control",
+            Self::DomainLResilienceOutage => "domain_l_resilience_outage",
+            Self::DomainMPaasBlindspots => "domain_m_paas_blindspots",
+            Self::DomainNAutonomySafety => "domain_n_autonomy_safety",
         }
     }
 
@@ -59,6 +69,10 @@ impl ExtendedThreatDomain {
             Self::DomainHNetworkEgress => "AP-24",
             Self::DomainIObservabilityBlinding => "AP-25",
             Self::DomainJAksSupplyChainBilling => "AP-26",
+            Self::DomainKMultiSubControl => "AP-27",
+            Self::DomainLResilienceOutage => "AP-28",
+            Self::DomainMPaasBlindspots => "AP-29",
+            Self::DomainNAutonomySafety => "AP-30",
         }
     }
 
@@ -75,6 +89,10 @@ impl ExtendedThreatDomain {
             Self::DomainHNetworkEgress => "sub-shield.ap-24",
             Self::DomainIObservabilityBlinding => "sub-shield.ap-25",
             Self::DomainJAksSupplyChainBilling => "sub-shield.ap-26",
+            Self::DomainKMultiSubControl => "sub-shield.ap-27",
+            Self::DomainLResilienceOutage => "sub-shield.ap-28",
+            Self::DomainMPaasBlindspots => "sub-shield.ap-29",
+            Self::DomainNAutonomySafety => "sub-shield.ap-30",
         }
     }
 }
@@ -149,6 +167,10 @@ pub struct ExtendedTelemetryBundle {
     pub finance_principals: Vec<String>,
     pub ca_exclusion_groups: Vec<String>,
     pub approved_mcp_tools: BTreeMap<String, String>,
+    pub approved_regions: Vec<String>,
+    pub break_glass_accounts: Vec<String>,
+    pub prod_subscriptions: Vec<String>,
+    pub nonprod_subscriptions: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

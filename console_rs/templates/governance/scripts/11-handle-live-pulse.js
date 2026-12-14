@@ -1001,8 +1001,8 @@
       );
       addKpi(
         tr("구독 보안 가드 규칙", "Subscription Guard Rules"),
-        tr("60건 적용", "60 Rules"),
-        tr("절대 잠금 40종 · 기한부 예외 20종", "40 locked floor · 20 time-bound"),
+        tr("64건 적용", "64 Rules"),
+        tr("절대 잠금 44종 · 기한부 예외 20종", "44 locked floor · 20 time-bound"),
         "var(--sig-sre)"
       );
       bodyWrap.appendChild(kpiGrid);

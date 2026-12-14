@@ -280,6 +280,50 @@
       "recommended_action_type": "tool.file-security-followup",
       "notification_route": "subscription_security_attack_path_alert",
       "bypasses_cooldown_and_change_window": true
+    },
+    {
+      "id": "AP-27",
+      "severity": "critical",
+      "category": "multi_subscription_lateral_and_control_integrity",
+      "title_en": "Multi-subscription lateral blast, subscription transfer, non-prod/prod peering, unbounded exemptions, listKeys sweep, and anti-containment (DET-111..DET-121)",
+      "title_ko": "다중 구독 횡적 확산·구독 이전·비프로덕션 Peering·무기한 예외·키 스위핑·침해대응 방해 차단 (DET-111~121)",
+      "mitre_techniques": ["T1078.004", "T1098", "T1133", "T1562", "T1552.001", "T1485"],
+      "recommended_action_type": "tool.file-security-followup",
+      "notification_route": "subscription_security_attack_path_alert",
+      "bypasses_cooldown_and_change_window": true
+    },
+    {
+      "id": "AP-28",
+      "severity": "critical",
+      "category": "proactive_outage_prevention_and_resilience_drift",
+      "title_en": "Certificate/key expiry, quota/SNAT exhaustion, health-probe block, KV firewall break, Private DNS link loss, and ReadOnly self-outage (DET-122..DET-132)",
+      "title_ko": "인증서 만료·쿼터/SNAT 고갈·헬스프로브 차단·KV 방화벽 단절·Private DNS 누락·ReadOnly 자가 장애 사전 예방 (DET-122~132)",
+      "mitre_techniques": ["T1499", "T1562.004", "T1489", "T1496"],
+      "recommended_action_type": "tool.file-security-followup",
+      "notification_route": "subscription_security_attack_path_alert",
+      "bypasses_cooldown_and_change_window": true
+    },
+    {
+      "id": "AP-29",
+      "severity": "critical",
+      "category": "paas_storage_eventgrid_and_key_blindspots",
+      "title_en": "Front Door origin bypass, slot parity swap, Kudu/FTPS basic auth, SFTP/$web, Event Grid rogue webhook, CMK mass disable, and open AKS API (DET-133..DET-143)",
+      "title_ko": "Front Door 우회·슬롯 불일치·Kudu 기본인증·Storage SFTP/$web·Event Grid 외부 웹훅·CMK 마비·AKS API 개방 차단 (DET-133~143)",
+      "mitre_techniques": ["T1190", "T1078", "T1195.002", "T1567", "T1486", "T1490"],
+      "recommended_action_type": "tool.file-security-followup",
+      "notification_route": "subscription_security_attack_path_alert",
+      "bypasses_cooldown_and_change_window": true
+    },
+    {
+      "id": "AP-30",
+      "severity": "critical",
+      "category": "autonomous_control_plane_and_telemetry_safety",
+      "title_en": "Auto-remediation flapping DoS, HIL approval fatigue flood, Agent Confused Deputy, cross-tenant leak, and >=30m ingestion lag blindspot (DET-144..DET-148)",
+      "title_ko": "자율 복구 Flapping DoS·HIL 승인 피로 홍수·에이전트 Confused Deputy·교차 테넌트 누출·30분+ 수집 지연 공백 차단 (DET-144~148)",
+      "mitre_techniques": ["T1499", "T1036", "T1078.004", "T1530", "T1562.008"],
+      "recommended_action_type": "tool.file-security-followup",
+      "notification_route": "subscription_security_attack_path_alert",
+      "bypasses_cooldown_and_change_window": true
     }
   ]
 }

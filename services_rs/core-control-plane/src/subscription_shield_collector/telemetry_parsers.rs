@@ -538,7 +538,8 @@ pub async fn collect_subscription_telemetry_live_with_receipt(
         "{arm_base}/subscriptions/{subscription_id}/providers/Microsoft.Authorization/locks?api-version=2020-05-01"
     );
     let mut locked_ids = BTreeSet::new();
-    if let Ok(locks_json) = send_arm_json(Method::GET, &locks_url, &token, None).await {
+    let locks_json_opt = send_arm_json(Method::GET, &locks_url, &token, None).await.ok();
+    if let Some(locks_json) = locks_json_opt.as_ref() {
         if let Some(vals) = locks_json.get("value").and_then(Value::as_array) {
             for item in vals {
                 let level = item
@@ -572,10 +573,22 @@ pub async fn collect_subscription_telemetry_live_with_receipt(
     let act_url = format!(
         "{arm_base}/subscriptions/{subscription_id}/providers/Microsoft.Insights/eventtypes/management/values?api-version=2015-04-01"
     );
-    let mut activity_signals = match send_arm_json(Method::GET, &act_url, &token, None).await {
-        Ok(act_json) => parse_activity_log_events(&act_json, now_ms),
-        Err(_) => Vec::new(),
-    };
+    let act_json_opt = send_arm_json(Method::GET, &act_url, &token, None).await.ok();
+    let mut activity_signals = act_json_opt
+        .as_ref()
+        .map(|act_json| parse_activity_log_events(act_json, now_ms))
+        .unwrap_or_default();
+    let approved_regions = super::parse_approved_regions_env();
+    let ext_bundle = super::build_live_extended_telemetry_bundle(
+        subscription_id,
+        now_ms,
+        &rg_json,
+        act_json_opt.as_ref(),
+        locks_json_opt.as_ref(),
+        &approved_regions,
+    );
+    let (_ext_report, ext_signals, _ext_edges) = super::evaluate_live_extended_148(&ext_bundle, now_ms);
+    activity_signals.extend(ext_signals);
     let (multi_surface_signals, multi_surface_receipt) =
         super::collect_multi_surface_telemetry_live_for_workspaces(
             &adapter,

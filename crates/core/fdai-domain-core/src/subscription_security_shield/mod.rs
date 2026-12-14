@@ -61,12 +61,14 @@ pub use security_ontology_distiller::{
 };
 pub mod extended_threats;
 pub use extended_threats::{
-    evaluate_extended_110_threats, extended_findings_to_activity_signals,
-    find_extended_detector_descriptor, promote_extended_findings_to_bitemporal_edges,
-    ExtendedChangeWindow, ExtendedDetectorDescriptor, ExtendedResourceSnapshot,
-    ExtendedRuntimeEvent, ExtendedTelemetryBundle, ExtendedThreatDomain,
-    ExtendedThreatEvaluationReport, ExtendedThreatFinding, ALL_110_EXTENDED_DETECTORS,
-    DETECTORS_PER_DOMAIN, EXTENDED_DETECTOR_COUNT,
+    all_148_extended_detectors, evaluate_extended_110_threats, evaluate_extended_148_threats,
+    extended_findings_to_activity_signals, find_extended_detector_descriptor,
+    promote_extended_findings_to_bitemporal_edges, ExtendedChangeWindow,
+    ExtendedDetectorDescriptor, ExtendedResourceSnapshot, ExtendedRuntimeEvent,
+    ExtendedTelemetryBundle, ExtendedThreatDomain, ExtendedThreatEvaluationReport,
+    ExtendedThreatFinding, ALL_110_EXTENDED_DETECTORS, DETECTORS_PER_DOMAIN,
+    EXTENDED_148_DETECTOR_COUNT, EXTENDED_DETECTOR_COUNT, TIER1_38_EXTENDED_DETECTORS,
+    TIER1_DETECTOR_COUNT,
 };
 pub mod offline_geoip;
 pub use offline_geoip::{
