@@ -1,4 +1,4 @@
-<section class="panel-view" data-panel-id="agent-activity" data-hub-root="agent-activity" data-panel-title="에이전트 작업 이력" data-panel-summary="에이전트 6단계 처리 흐름, 멀티 에이전트 스윔레인 및 이벤트 버스 페이로드 추적" hidden>
+<section class="panel-view" data-panel-id="agent-activity" data-hub-root="agent-activity" data-panel-title="에이전트 작업 이력" data-panel-summary="에이전트 6단계 처리 흐름, 다중 에이전트 협업 타임라인 및 작업 상세 추적" hidden>
   <div class="ag-act-shell">
   <div class="ag-unified-bar">
     <div class="ag-filter-row">
@@ -10,7 +10,7 @@
       </div>
       <div class="cs-subtabs" role="group" aria-label="작업 단계 필터" data-act-non-delib>
         <button type="button" class="cs-subtab is-active" data-act-step-mode="all" aria-pressed="true">전체</button>
-        <button type="button" class="cs-subtab" data-act-step-mode="multi" aria-pressed="false">멀티스텝만</button>
+        <button type="button" class="cs-subtab" data-act-step-mode="multi" aria-pressed="false">다단계 작업만</button>
       </div>
       <select class="cs-select" id="actAgentSelect" aria-label="에이전트 15명 필터" data-act-non-delib></select>
       <select class="cs-select" id="actStatusSelect" aria-label="작업 상태 필터" data-act-non-delib>
@@ -22,7 +22,7 @@
       <select class="cs-select" id="actCorrSelect" aria-label="작업 묶음 필터" hidden data-act-non-delib></select>
       <div class="search-wrap" data-act-non-delib>
         <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-        <input type="search" class="cs-input search-input" id="actSearchInput" data-resource-autocomplete="1" maxlength="200" autocomplete="off" spellcheck="false" placeholder="작업, 리소스, 규칙 검색..." aria-label="작업 이력 검색">
+        <input type="search" class="cs-input search-input" id="actSearchInput" data-resource-autocomplete="1" maxlength="200" autocomplete="off" spellcheck="false" placeholder="작업·규칙 검색..." aria-label="작업 이력 검색">
         <button type="button" class="search-clear" id="actSearchClear" aria-label="검색어 지우기" hidden>×</button>
       </div>
     </div>
@@ -36,7 +36,7 @@
         <span class="ag-live-chip-text" id="actLivePulseText">실시간 스트림</span>
         <span class="ag-live-chip-meta" id="actLivePulseMeta"></span>
       </span>
-      <button type="button" class="cs-btn cs-btn-sm" id="actManualRefreshBtn" data-action-surface="none" aria-label="에이전트 작업 이력 수동 새로고침" data-ut-title="최신 에이전트 활동 원장 수동 새로고침">새로고침</button>
+      <button type="button" class="cs-btn cs-btn-sm" id="actManualRefreshBtn" data-action-surface="none" aria-label="에이전트 작업 이력 수동 새로고침" data-ut-title="최신 에이전트 작업 이력 새로고침">새로고침</button>
     </div>
     <div class="ag-filter-row delib-top-controls" id="delibTopControls" hidden>
       <span class="cs-badge tone-neutral" id="delibBudgetPill"><span class="cs-dot"></span>토큰 예산 확인 중</span>
@@ -68,8 +68,8 @@
         <span class="ag-obs-seq" id="actObsSeq">#-</span>
       </div>
       <div class="ag-obs-lanes">
-        <span class="ag-obs-lane"><span class="ag-obs-lane-k">ARM 고속</span><span class="ag-obs-lane-v" id="actObsArmMeta">확인 중</span></span>
-        <span class="ag-obs-lane"><span class="ag-obs-lane-k">ARG 심층</span><span class="ag-obs-lane-v" id="actObsArgMeta">확인 중</span></span>
+        <span class="ag-obs-lane"><span class="ag-obs-lane-k" title="Azure Resource Manager 빠른 상태 점검">빠른 자원 점검</span><span class="ag-obs-lane-v" id="actObsArmMeta">확인 중</span></span>
+        <span class="ag-obs-lane"><span class="ag-obs-lane-k" title="Azure Resource Graph 전체 자산 스캔">전체 자산 스캔</span><span class="ag-obs-lane-v" id="actObsArgMeta">확인 중</span></span>
       </div>
       <div class="ag-obs-right">
         <div class="ag-obs-spark" id="actObsSpark" aria-label="최근 감시 스캔 추이"></div>
@@ -89,7 +89,7 @@
   <div class="ag-phase-bar cs-stepper" id="actPhaseBar" aria-label="6단계 수명주기 진행 상태" hidden></div>
 
   <!-- View 1: Elegant 2-Pane Agent Trajectory Workbench (Left Sticky Scrollable List + Right Narrative Detail Card) -->
-  <section class="ag-act-3pane" id="actPaneSwimlane" aria-label="에이전트 작업 흐름(Trajectory) 및 단계별 근거 타임라인">
+  <section class="ag-act-3pane" id="actPaneSwimlane" aria-label="에이전트 작업 흐름 및 단계별 상세 타임라인">
     <div class="wb-col-list">
       <div class="wb-list-head">
         <strong style="font-size:13px">작업 흐름 목록</strong>
@@ -111,8 +111,8 @@
         </div>
         <div class="ag-filter-row">
           <span class="cs-badge tone-neutral" id="actSwimBadge"><span class="cs-dot"></span>미측정</span>
-          <button type="button" class="cs-btn cs-btn-sm" id="actTrajExportCsvBtn" data-action-surface="download" aria-label="작업 흐름 목록 CSV 내보내기">CSV 내보내기</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="actTrajExportJsonlBtn" data-action-surface="download" aria-label="작업 흐름 목록 JSONL 내보내기">JSONL 내보내기</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="actTrajExportCsvBtn" data-action-surface="download" aria-label="작업 흐름 표 CSV 다운로드">표 다운로드</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="actTrajExportJsonlBtn" data-action-surface="download" aria-label="작업 흐름 목록 파일 다운로드">목록 다운로드</button>
           <button type="button" class="cs-btn cs-btn-sm" id="actChecklistBtn" data-action-surface="none" aria-label="현재 작업을 운영 체크리스트에 추가">체크리스트 추가</button>
           <button type="button" class="cs-btn cs-btn-sm" id="actOpenStepDetailBtn" data-action-surface="sidebar">단계 상세</button>
         </div>
@@ -124,8 +124,8 @@
       <ol class="ag-tj-phases" id="actTjPhases" aria-label="6단계 수명 주기"></ol>
       <figure class="ag-tj-map-box" id="actTjMapBox" style="margin:0">
         <figcaption class="ag-tj-map-head">
-          <h4>작업 흐름 맵 (Trajectory Map)</h4>
-          <span>에이전트 전환은 곡선으로 연결됩니다 · 막대를 누르면 아래 해당 단계 상세가 열립니다.</span>
+          <h4>작업 흐름도</h4>
+          <span>순차 전환은 곡선으로 연결됩니다 · 막대를 누르면 아래 해당 단계 상세가 열립니다.</span>
         </figcaption>
         <div id="actSwimLanes"></div>
         <div class="ag-swim-axis" id="actSwimAxis"></div>
@@ -134,7 +134,7 @@
         <div class="ag-tj-timeline-head">
           <div>
             <h4>단계별 근거 타임라인</h4>
-            <p>시각은 한국 표준시(KST) 기준이며 원장에 기록된 입력·출력·판정·사유 필드만 정직하게 표시합니다.</p>
+            <p>시각은 한국 표준시(KST) 기준이며 운영 이력에 기록된 입력·출력·판정·사유만 정직하게 표시합니다.</p>
           </div>
           <div class="seg-group" role="group" aria-label="단계 아코디언 일괄 제어">
             <button type="button" class="seg-btn" id="actStepsExpandAllBtn">모두 펼치기</button>
@@ -145,15 +145,15 @@
       </section>
       <footer class="ag-tj-footer" id="actTjFooter"></footer>
     </article>
-    <aside class="wb-col-inspector" id="actPayloadInspector" data-float-scrim="none" aria-label="이벤트 버스 페이로드 및 감사 해시 인스펙터"></aside>
+    <aside class="wb-col-inspector" id="actPayloadInspector" data-float-scrim="none" aria-label="작업 상세 및 위변조 점검 정보"></aside>
   </section>
 
   <!-- View 2: Live Activity Log -->
   <section class="surface-card" id="actPaneLiveLog" aria-label="실시간 에이전트 활동 로그" hidden>
     <div class="card-head">
       <div>
-        <h3 class="card-title">실시간 이벤트 버스 활동 로그</h3>
-        <p class="card-desc">운영 레인별 필터와 실시간 스트림 일시정지를 지원합니다. 행을 클릭해 스윔레인과 상세 근거를 확인하세요.</p>
+        <h3 class="card-title">실시간 에이전트 활동 로그</h3>
+        <p class="card-desc">역할 영역별 필터와 실시간 스트림 일시정지를 지원합니다. 행을 클릭해 협업 흐름과 상세 내역을 확인하세요.</p>
       </div>
       <div class="ag-filter-row">
         <button type="button" class="ag-pill-btn is-active" data-log-lane="all">전체 레인</button>
@@ -178,7 +178,9 @@
             <th scope="col" data-sortable="corr" tabindex="0" aria-sort="none">작업 묶음</th>
           </tr>
         </thead>
-        <tbody id="actLiveLogBody"></tbody>
+        <tbody id="actLiveLogBody">
+          <tr><td colspan="6" style="text-align:center;color:var(--cs-text-soft);padding:14px">실시간 에이전트 활동 로그를 동기화 중입니다...</td></tr>
+        </tbody>
       </table>
     </div>
   </section>
@@ -203,7 +205,7 @@
   </section>
 
   <!-- View 4: Off-Path Autonomous Pantheon Roundtable (3-Pane Studio + Slide-Over Drawer) -->
-  <section class="delib-shell" id="actPaneDeliberations" aria-label="자율 판테온 에이전트 토론 및 멘션 이력" hidden>
+  <section class="delib-shell" id="actPaneDeliberations" aria-label="자율 에이전트 토론 및 멘션 이력" hidden>
     <div class="delib-grid" id="delibWorkbench">
       <!-- Left Column: Searchable Deliberation Thread List -->
       <div class="delib-list-col">
@@ -262,7 +264,7 @@
 
         <div class="delib-live-progress" id="delibLiveProgress" role="status" aria-live="polite" hidden>
           <span class="ag-pulse-dot is-live" aria-hidden="true"></span>
-          <span id="delibLiveProgressText">판테온 에이전트들이 토론을 진행하고 있습니다...</span>
+          <span id="delibLiveProgressText">에이전트들이 토론을 진행하고 있습니다...</span>
         </div>
 
         <button type="button" class="delib-new-notice" id="delibNewNoticeBtn" aria-label="새 토론 발언으로 이동" hidden></button>
@@ -291,7 +293,7 @@
       </article>
 
       <!-- Right Collapsible Rail: Bragi Brief, Humanized Data, Draft Artifacts & Token Metrics -->
-      <section class="surface-card delib-brief-rail" id="delibBriefRail" aria-label="Bragi 요약 및 참고 자료 인스펙터">
+      <section class="surface-card delib-brief-rail" id="delibBriefRail" aria-label="Bragi 요약 및 참고 자료">
         <div class="delib-brief-head">
           <strong>Bragi 요약 · 참고 자료</strong>
           <button type="button" class="cs-btn cs-btn-sm" id="delibBriefCloseBtn" data-action-surface="none" aria-label="요약 패널 접기">접기</button>
@@ -304,7 +306,7 @@
           <div class="delib-brief-block">
             <div class="delib-sec-head">
               <h4 class="delib-subhead">사용 모델 · 토큰 사용량</h4>
-              <button type="button" class="cs-btn cs-btn-sm" id="delibBriefPromptBtn" data-action-surface="modal">전체 프롬프트</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="delibBriefPromptBtn" data-action-surface="sidebar">전체 프롬프트</button>
             </div>
             <div class="delib-detail-stats" id="delibDetailStats"></div>
           </div>
@@ -341,7 +343,7 @@
               <h3 id="delibDrawerTitle">토론 주기 · 토큰 예산 설정</h3>
               <p class="card-desc" id="delibDrawerSub">오프패스 읽기 전용 토론 주기, 허용 주제, 실측 기반 토큰 한도를 관리합니다.</p>
             </div>
-            <button type="button" class="icon-btn delib-drawer-close-btn" id="delibDrawerCloseBtn" aria-label="토론 설정 드로어 닫기">×</button>
+            <button type="button" class="icon-btn delib-drawer-close-btn" id="delibDrawerCloseBtn" aria-label="토론 설정 드로어 닫기" data-ut-tip="닫기"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg></button>
           </div>
           <div class="delib-drawer-tabs">
             <div class="seg-group" role="tablist" aria-label="토론 설정 드로어 전환">
@@ -384,7 +386,7 @@
                 <span>주제 영역</span>
                 <select class="cs-select" id="delibRunCategory" aria-label="수동 실행 주제 영역">
                   <option value="auto">자동 선택 (가장 시급한 근거 기반)</option>
-                  <option value="security">보안 · 취약점 · 해킹 차단</option>
+                  <option value="security">보안 · 노출 위험 · 해킹 차단</option>
                   <option value="resilience">안정성 · 신뢰성 · 장애 예방</option>
                   <option value="cost">비용 · FinOps · 스케일 검토</option>
                   <option value="distillation">문서 증류 · 런북 개선</option>
@@ -456,7 +458,7 @@
                   </label>
                 </div>
                 <div class="delib-cat-checks" role="group" aria-label="토론 주제 영역 선택">
-                  <label class="delib-check-pill"><input type="checkbox" data-delib-cat="security" checked aria-label="보안 취약점 해킹 차단 주제 허용"><span>보안 · 취약점 · 해킹 차단</span></label>
+                  <label class="delib-check-pill"><input type="checkbox" data-delib-cat="security" checked aria-label="보안 노출 위험 해킹 차단 주제 허용"><span>보안 · 노출 위험 · 해킹 차단</span></label>
                   <label class="delib-check-pill"><input type="checkbox" data-delib-cat="resilience" checked aria-label="안정성 신뢰성 장애 예방 주제 허용"><span>안정성 · 신뢰성 · 장애 예방</span></label>
                   <label class="delib-check-pill"><input type="checkbox" data-delib-cat="cost" checked aria-label="비용 FinOps 스케일 검토 주제 허용"><span>비용 · FinOps · 스케일 검토</span></label>
                   <label class="delib-check-pill"><input type="checkbox" data-delib-cat="distillation" checked aria-label="문서 증류 런북 정리 주제 허용"><span>문서 증류 · 런북 정리</span></label>
@@ -558,7 +560,9 @@
                       <th scope="col">추정 비용</th>
                     </tr>
                   </thead>
-                  <tbody id="delibCalibSamplesBody"></tbody>
+                  <tbody id="delibCalibSamplesBody">
+                    <tr><td colspan="6" style="text-align:center;color:var(--cs-text-soft);padding:14px">4대 주기 실측 토큰 측정 표를 준비 중입니다...</td></tr>
+                  </tbody>
                 </table>
               </div>
             </div>

@@ -949,7 +949,7 @@
       // Sync always-visible above-the-fold top command strip pill (#govTopShieldPill) & blast-radius summary
       const topDot = document.getElementById("govTopShieldDot");
       const topTxt = document.getElementById("govTopShieldText");
-      const scoreLabel = minScore != null ? `${minScore}/100` : "—";
+      const scoreLabel = minScore != null ? `${minScore}/100` : "-";
       if (topDot) topDot.style.background = gradeDotColor;
       if (topTxt) {
         topTxt.textContent = tr(
@@ -981,7 +981,7 @@
       };
       addKpi(
         tr("구독 방어 점수", "Subscription Defense Score"),
-        minScore != null ? `${minScore} / 100` : "—",
+        minScore != null ? `${minScore} / 100` : "-",
         gradeMeta.lbl,
         gradeDotColor
       );
@@ -1002,7 +1002,7 @@
       addKpi(
         tr("구독 보안 가드 규칙", "Subscription Guard Rules"),
         tr("35건 적용", "35 Rules"),
-        tr("절대 잠금 16종 · 기한부 예외 19종", "16 locked floor · 19 time-bound"),
+        tr("절대 잠금 26종 · 기한부 예외 19종", "26 locked floor · 19 time-bound"),
         "var(--sig-sre)"
       );
       bodyWrap.appendChild(kpiGrid);
@@ -1055,7 +1055,7 @@
             const tone = Number(cp.critical_paths_severed || 0) > 0 ? "tone-sec" : "tone-human";
             const art = mkEl("article", { className: "fdai-choke-point-card" });
             const r1 = mkEl("div", { className: "fdai-shield-row" });
-            const resName = String(cp.resource_name || cp.node_id || "—");
+            const resName = String(cp.resource_name || cp.node_id || "-");
             r1.appendChild(mkEl("strong", { style: "overflow-wrap:anywhere" }, resName));
             const b1 = mkEl("span", { className: `cs-badge ${tone}` });
             b1.appendChild(mkEl("span", { className: "cs-dot" }));
@@ -1065,7 +1065,7 @@
             art.appendChild(mkEl("p", { className: "fdai-shield-sub" }, String(isEn ? (cp.rationale_en || cp.rationale_ko || "") : (cp.rationale_ko || cp.rationale_en || ""))));
             const r2 = mkEl("div", { className: "fdai-shield-row", style: "flex-wrap:wrap;gap:6px" });
             const rawAct = String(cp.recommended_action_type || "");
-            const actHuman = rawAct ? hAction(rawAct) : "—";
+            const actHuman = rawAct ? hAction(rawAct) : "-";
             const actLabel = isEn && window.fdaiV4I18n && typeof window.fdaiV4I18n.translate === "function"
               ? window.fdaiV4I18n.translate(actHuman)
               : actHuman;

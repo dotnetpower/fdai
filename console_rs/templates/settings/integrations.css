@@ -82,10 +82,18 @@
   gap: 12px;
 }
 
-/* Status banner (#slA1SlackNextStepCard) */
+/* Status banner (#slA1SlackNextStepCard): tone-aware Calm Slate surface */
 [data-panel-id="settings-integrations"] #slA1SlackNextStepCard {
-  background: color-mix(in srgb, var(--sig-live) 3%, var(--cs-bg));
-  border-color: color-mix(in srgb, var(--sig-live) 20%, var(--cs-edge));
+  background: var(--cs-bg);
+  border-color: var(--cs-edge);
+}
+[data-panel-id="settings-integrations"] #slA1SlackNextStepCard[data-sl-banner-tone="live"] {
+  background: color-mix(in srgb, var(--sig-live) 4%, var(--cs-bg));
+  border-color: color-mix(in srgb, var(--sig-live) 24%, var(--cs-edge));
+}
+[data-panel-id="settings-integrations"] #slA1SlackNextStepCard[data-sl-banner-tone="sre"] {
+  background: color-mix(in srgb, var(--sig-sre) 5%, var(--cs-bg));
+  border-color: color-mix(in srgb, var(--sig-sre) 28%, var(--cs-edge));
 }
 [data-panel-id="settings-integrations"] #slA1SlackNextStepCard .card-head {
   padding-bottom: 6px;
@@ -98,10 +106,19 @@
   line-height: 1.5;
   color: var(--cs-text);
 }
-[data-panel-id="settings-integrations"] #slA1SlackNextStepCard > .toolbar-inline {
+[data-panel-id="settings-integrations"] #slA1SlackNextStepCard > .sl-slack-banner-actions {
   padding-top: 8px;
   border-top: 1px solid var(--cs-hairline-soft);
-  gap: 6px 8px;
+  gap: 8px;
+}
+[data-panel-id="settings-integrations"] #slA1SlackNextStepCard .cs-btn:not(.cs-btn-accent) {
+  background: var(--cs-card);
+  border: 1px solid var(--cs-edge);
+}
+[data-panel-id="settings-integrations"] .sl-slack-links-disc {
+  margin-top: 2px;
+  background: var(--cs-card);
+  border-color: var(--cs-hairline-soft);
 }
 
 /* Direct token progressive disclosure (collapse verbose setup copy when already applied) */
@@ -120,10 +137,10 @@
   background: transparent;
 }
 
-/* 4. Readiness 5-cell key-value grid (replaces cramped wrapped sentence) */
+/* 4. Readiness 6-cell symmetric 3x2 key-value grid */
 [data-panel-id="settings-integrations"] #slA1SlackReadinessStrip {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   padding: 0;
   border: 0;
@@ -140,6 +157,7 @@
   border: 1px solid var(--cs-hairline-soft);
   border-radius: var(--cs-radius-sm);
   background: var(--cs-card);
+  min-width: 0;
 }
 [data-panel-id="settings-integrations"] #slA1SlackReadinessStrip .sl-venue-item > span {
   font-size: 12px;
@@ -151,6 +169,7 @@
   font-weight: 600;
   color: var(--cs-text);
   line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 /* 5. Unidirectional notification channels: connected list first, flat quick-connect below */
@@ -270,7 +289,243 @@
   border-bottom: 0;
 }
 
+/* 8. Right-hand live channel status sidebar (insp-card) */
+[data-panel-id="settings-integrations"] .sl-int-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 316px;
+  gap: 18px;
+  align-items: start;
+}
+[data-panel-id="settings-integrations"] .sl-int-main-col {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+[data-panel-id="settings-integrations"] .sl-int-status-aside {
+  display: grid;
+  gap: 12px;
+  padding: 16px 18px;
+  border: 1px solid var(--cs-edge);
+  border-radius: var(--cs-radius);
+  background: var(--cs-card);
+  box-shadow: var(--cs-card-lift);
+  min-width: 0;
+}
+[data-panel-id="settings-integrations"] .sl-int-status-aside > .card-head {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--cs-hairline-soft);
+}
+[data-panel-id="settings-integrations"] .sl-int-aside-list {
+  display: grid;
+  gap: 0;
+}
+[data-panel-id="settings-integrations"] .sl-int-aside-row {
+  display: grid;
+  gap: 4px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--cs-hairline-soft);
+}
+[data-panel-id="settings-integrations"] .sl-int-aside-row:first-child {
+  padding-top: 2px;
+}
+[data-panel-id="settings-integrations"] .sl-int-aside-row:last-child {
+  padding-bottom: 2px;
+  border-bottom: 0;
+}
+[data-panel-id="settings-integrations"] .sl-int-aside-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+[data-panel-id="settings-integrations"] .sl-int-aside-row-head > strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cs-text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+[data-panel-id="settings-integrations"] .sl-int-aside-meta {
+  font-size: 12px;
+  color: var(--cs-text-soft);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+[data-panel-id="settings-integrations"] .sl-int-aside-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--cs-hairline-soft);
+}
+[data-panel-id="settings-integrations"] .sl-int-aside-actions > .cs-btn-accent {
+  flex: 1 1 100%;
+  justify-content: center;
+}
+[data-panel-id="settings-integrations"] .sl-int-aside-actions > .cs-btn:not(.cs-btn-accent) {
+  flex: 1 1 100%;
+  justify-content: center;
+  white-space: nowrap;
+}
+[data-panel-id="settings-integrations"] .sl-int-lead-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--cs-text-soft);
+  line-height: 1.5;
+}
+[data-panel-id="settings-integrations"] .sl-role-boundary-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  align-items: center;
+}
+[data-panel-id="settings-integrations"] .sl-role-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: 999px;
+  background: var(--cs-bg);
+  color: var(--cs-text-soft);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+[data-panel-id="settings-integrations"] .sl-channel-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--sig-live-text, var(--sig-live));
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+[data-panel-id="settings-integrations"] .sl-channel-link:hover,
+[data-panel-id="settings-integrations"] .sl-channel-link:focus-visible {
+  text-decoration: underline;
+}
+[data-panel-id="settings-integrations"] .sl-channel-id-sub {
+  font-family: var(--cs-mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--cs-text-soft);
+}
+
+/* Slack 2-mode progressive disclosure: Connected Summary + 3-Step Guided Stepper */
+[data-panel-id="settings-integrations"] .sl-slack-connected-card {
+  display: grid;
+  gap: 12px;
+  background: color-mix(in srgb, var(--sig-live) 4%, var(--cs-bg));
+  border-color: color-mix(in srgb, var(--sig-live) 24%, var(--cs-edge));
+}
+[data-panel-id="settings-integrations"] .sl-slack-connected-card .cs-btn:not(.cs-btn-accent) {
+  background: var(--cs-card);
+  border: 1px solid var(--cs-edge);
+}
+[data-panel-id="settings-integrations"] .sl-slack-summary-channel-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--cs-hairline-soft);
+  border-radius: var(--cs-radius-sm);
+  background: var(--cs-card);
+  font-size: 13px;
+}
+[data-panel-id="settings-integrations"] .sl-summary-k {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--cs-text-soft);
+}
+[data-panel-id="settings-integrations"] .sl-wizard-stepper {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+[data-panel-id="settings-integrations"] .sl-wizard-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 12px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: var(--cs-radius-sm);
+  background: var(--cs-card);
+  color: var(--cs-text-soft);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+[data-panel-id="settings-integrations"] .sl-wizard-step:hover {
+  border-color: var(--cs-edge);
+  color: var(--cs-text);
+}
+[data-panel-id="settings-integrations"] .sl-wizard-step.is-active {
+  border-color: var(--sig-live);
+  background: color-mix(in srgb, var(--sig-live) 7%, var(--cs-card));
+  color: var(--cs-text);
+}
+[data-panel-id="settings-integrations"] .sl-wizard-step.is-done .sl-step-num {
+  background: var(--sig-live);
+  color: #ffffff;
+}
+[data-panel-id="settings-integrations"] .sl-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--cs-hairline);
+  color: var(--cs-text);
+  font-size: 12px;
+  font-weight: 700;
+  flex: 0 0 auto;
+}
+[data-panel-id="settings-integrations"] .sl-wizard-step.is-active .sl-step-num {
+  background: var(--sig-live);
+  color: #ffffff;
+}
+[data-panel-id="settings-integrations"] #slA1TeamsWizardWrap .cs-btn:not(.cs-btn-accent),
+[data-panel-id="settings-integrations"] #slA1SlackWizardWrap .cs-btn:not(.cs-btn-accent) {
+  background: var(--cs-card);
+  border: 1px solid var(--cs-edge);
+}
+[data-panel-id="settings-integrations"] .sl-step-checklist {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--cs-text);
+}
+@media (max-width: 720px) {
+  [data-panel-id="settings-integrations"] .sl-wizard-stepper {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.sl-settings-wrap .cell-num {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1180px) {
+  [data-panel-id="settings-integrations"] .sl-int-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  [data-panel-id="settings-integrations"] .sl-int-status-aside {
+    position: static;
+  }
+}
+
 @media (max-width: 960px) {
+  [data-panel-id="settings-integrations"] #slA1SlackReadinessStrip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   [data-panel-id="settings-integrations"] #slIntegrationsDbSummary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -282,6 +537,9 @@
   }
 }
 @media (max-width: 600px) {
+  [data-panel-id="settings-integrations"] #slA1SlackReadinessStrip {
+    grid-template-columns: minmax(0, 1fr);
+  }
   [data-panel-id="settings-integrations"] #slIntegrationsDbSummary {
     grid-template-columns: minmax(0, 1fr);
   }

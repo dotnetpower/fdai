@@ -88,7 +88,11 @@ pub fn compute_deterministic_384_embedding(text: &str) -> String {
             h = h.wrapping_mul(0x0100_0000_01b3);
         }
         let idx = (h as usize) % 384;
-        let sign = if ((h >> 32) & 1) == 0 { 1.0_f32 } else { -1.0_f32 };
+        let sign = if ((h >> 32) & 1) == 0 {
+            1.0_f32
+        } else {
+            -1.0_f32
+        };
         vec[idx] += sign * weight;
         count += 1;
     };
@@ -153,7 +157,12 @@ pub fn extract_prose_and_table_causal_links(
     let mut reg = |raw: &str, loc: &str| -> String {
         let clean = raw
             .trim()
-            .trim_matches(|c: char| matches!(c, '|' | '*' | '`' | '-' | '"' | '\'' | '.' | ',' | ':' | ';'))
+            .trim_matches(|c: char| {
+                matches!(
+                    c,
+                    '|' | '*' | '`' | '-' | '"' | '\'' | '.' | ',' | ':' | ';'
+                )
+            })
             .trim();
         let id = canonicalize_concept_id(clean);
         if id.len() < 2 || entities.len() >= 32 {
@@ -194,7 +203,11 @@ pub fn extract_prose_and_table_causal_links(
             continue;
         }
         if line.starts_with('#') {
-            sec = format!("§ {} {}", idx + 1, utf8_truncate(line.trim_start_matches('#').trim(), 48));
+            sec = format!(
+                "§ {} {}",
+                idx + 1,
+                utf8_truncate(line.trim_start_matches('#').trim(), 48)
+            );
             continue;
         }
         if line.starts_with('|') && line.ends_with('|') && !line.contains("---") {
@@ -208,7 +221,14 @@ pub fn extract_prose_and_table_causal_links(
                 let first_low = cells[0].to_ascii_lowercase();
                 let is_header = matches!(
                     first_low.as_str(),
-                    "리소스" | "항목" | "대상" | "원인" | "resource" | "source" | "component" | "cause"
+                    "리소스"
+                        | "항목"
+                        | "대상"
+                        | "원인"
+                        | "resource"
+                        | "source"
+                        | "component"
+                        | "cause"
                 );
                 if !is_header {
                     let from_id = reg(cells[0], &sec);
@@ -233,7 +253,11 @@ pub fn extract_prose_and_table_causal_links(
                         if !mit_id.is_empty()
                             && !to_id.is_empty()
                             && mit_id != to_id
-                            && seen.insert((mit_id.clone(), to_id.clone(), String::from("mitigates")))
+                            && seen.insert((
+                                mit_id.clone(),
+                                to_id.clone(),
+                                String::from("mitigates"),
+                            ))
                         {
                             edges.push(json!({
                                 "from": mit_id,
@@ -258,8 +282,22 @@ pub fn extract_prose_and_table_causal_links(
             if let Some(pos) = low.find(pat) {
                 let lhs = line.get(..pos).unwrap_or("").trim();
                 let rhs = line.get(pos + pat.len()..).unwrap_or("").trim();
-                let lhs_short: String = lhs.split([',', ';', '.']).next_back().unwrap_or(lhs).trim().chars().take(60).collect();
-                let rhs_short: String = rhs.split([',', ';', '.']).next().unwrap_or(rhs).trim().chars().take(60).collect();
+                let lhs_short: String = lhs
+                    .split([',', ';', '.'])
+                    .next_back()
+                    .unwrap_or(lhs)
+                    .trim()
+                    .chars()
+                    .take(60)
+                    .collect();
+                let rhs_short: String = rhs
+                    .split([',', ';', '.'])
+                    .next()
+                    .unwrap_or(rhs)
+                    .trim()
+                    .chars()
+                    .take(60)
+                    .collect();
                 if lhs_short.chars().count() >= 2 && rhs_short.chars().count() >= 2 {
                     let from_id = reg(&lhs_short, &sec);
                     let to_id = reg(&rhs_short, &sec);
@@ -311,9 +349,14 @@ pub(super) async fn resolve_live_ontology_targets(
     }
     let mut tokens: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let collect_tokens = |src: &str, out: &mut std::collections::BTreeSet<String>| {
-        for tok in src.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '/' | '.'))) {
+        for tok in
+            src.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '/' | '.')))
+        {
             let t = tok.trim_matches(['.', '/', '-', '_']).to_ascii_lowercase();
-            if t.len() >= 4 && t.len() <= 96 && (t.contains('-') || t.contains('_') || t.starts_with("rule")) {
+            if t.len() >= 4
+                && t.len() <= 96
+                && (t.contains('-') || t.contains('_') || t.starts_with("rule"))
+            {
                 out.insert(t);
             }
         }
@@ -386,11 +429,18 @@ pub fn build_document_projection_sql_batch(
     target_resource_ids: &[String],
     now_iso: &str,
 ) -> Vec<String> {
-    let doc_id = doc_record.get("doc_id").and_then(Value::as_str).unwrap_or("").trim();
+    let doc_id = doc_record
+        .get("doc_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
     if doc_id.is_empty() {
         return Vec::new();
     }
-    let active = doc_record.get("active").and_then(Value::as_bool).unwrap_or(true);
+    let active = doc_record
+        .get("active")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
     if !active {
         return build_document_purge_sql_batch(doc_id, now_iso);
     }
@@ -448,8 +498,12 @@ pub fn build_document_projection_sql_batch(
     let now_lit = pg_quote_literal(now_iso);
 
     let mut stmts = Vec::new();
-    stmts.push(format!("DELETE FROM knowledge_chunk WHERE doc_id = {doc_lit}"));
-    stmts.push(format!("DELETE FROM ontology_link WHERE from_id = {node_lit}"));
+    stmts.push(format!(
+        "DELETE FROM knowledge_chunk WHERE doc_id = {doc_lit}"
+    ));
+    stmts.push(format!(
+        "DELETE FROM ontology_link WHERE from_id = {node_lit}"
+    ));
     stmts.push(format!(
         "UPDATE ontology_topology_bitemporal SET valid_to = {now_lit}::timestamptz \
          WHERE (source_ref = {node_lit} OR source_ref LIKE {edge_prefix_lit} ESCAPE '\\' OR target_ref LIKE {edge_prefix_lit} ESCAPE '\\') \
@@ -567,13 +621,19 @@ pub fn build_document_projection_sql_batch(
     if let Some(edges) = causal_edges_arr {
         let mut summary_lines: Vec<String> = Vec::new();
         for edge in edges.iter().take(MAX_DOC_CAUSAL_EDGES_PROJECTED) {
-            let from_raw = edge.get("from").and_then(Value::as_str).unwrap_or("").trim();
+            let from_raw = edge
+                .get("from")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
             let to_raw = edge.get("to").and_then(Value::as_str).unwrap_or("").trim();
             if from_raw.is_empty() || to_raw.is_empty() || from_raw == to_raw {
                 continue;
             }
             let rel_clean = sanitize_bitemporal_relation_type(
-                edge.get("relation").and_then(Value::as_str).unwrap_or("causes"),
+                edge.get("relation")
+                    .and_then(Value::as_str)
+                    .unwrap_or("causes"),
             );
             let src_ref = build_doc_causal_ref(&doc_node_id, from_raw);
             let tgt_ref = build_doc_causal_ref(&doc_node_id, to_raw);
@@ -659,11 +719,20 @@ pub fn build_document_projection_sql_batch(
 /// Atomically synchronize a document record to PostgreSQL ontology & RAG projections,
 /// then synchronously invalidate all in-memory caches.
 pub async fn sync_document_projection_atomic(db: &DbHandle, doc_record: &Value) -> Value {
-    let doc_id = doc_record.get("doc_id").and_then(Value::as_str).unwrap_or("");
-    let active = doc_record.get("active").and_then(Value::as_bool).unwrap_or(true);
+    let doc_id = doc_record
+        .get("doc_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let active = doc_record
+        .get("active")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
     let now_iso = format_utc_now_iso();
     let targets = if active {
-        let title = doc_record.get("title").and_then(Value::as_str).unwrap_or("");
+        let title = doc_record
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("");
         let latest = find_current_version_entry(doc_record);
         let md = latest
             .and_then(|v| v.get("markdown").and_then(Value::as_str))

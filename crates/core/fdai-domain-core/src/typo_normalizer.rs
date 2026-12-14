@@ -458,6 +458,7 @@ const KO_KNOWN_SAFE_WORDS: &[&str] = &[
     "이외", "이외에", "제외", "외에", "계정", "사용자", "관리자", "소유자", "역할", "주체",
     "구성원", "멤버", "예산", "청구", "과금", "소진", "요금", "단가", "지출", "할인", "계약",
     "누가", "누구", "어디", "언제", "무엇", "어느", "어떤",
+    "중이", "중이야", "중인", "중인가", "중인지", "운영", "진행", "실행", "동작", "작동",
 ];
 
 const EN_CANONICAL_TERMS: &[&str] = &[
@@ -519,8 +520,12 @@ fn match_ko_canonical_jamo(stem: &str) -> Option<&'static str> {
     for &cand in KO_CANONICAL_TERMS {
         if stem_syllables == 2 {
             // For 2-syllable Korean words, require identical first syllable and never fuzzy-rewrite
-            // common pronouns like "나는" (blocks false positives such as 동료->종료, 나눈->나는, 이외->예외).
-            if cand == "나는" || cand == "내가" || cand.chars().next() != stem_first_char {
+            // common pronouns or copula forms like "중이(야)" -> "중지(야)" (opposite operational meaning!).
+            if cand == "나는"
+                || cand == "내가"
+                || (cand == "중지" && stem == "중이")
+                || cand.chars().next() != stem_first_char
+            {
                 continue;
             }
         }

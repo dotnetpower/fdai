@@ -30,8 +30,8 @@
     "15개 판테온 실시간 상태 확인 중 · 노드를 클릭해 역할과 최근 작업을 확인하세요.":
       "Checking 15-agent Pantheon live status · Click a node to inspect role and recent work.",
     "15개 판테온 실시간 활동 요약": "15-agent Pantheon live activity summary",
-    "실선: 보고 연결 · 흐르는 선: 실측 활성 경로 · 점선 테두리: 미관측 또는 상태 미확인 (0 대체 금지)":
-      "Solid: reporting line · Flowing: live active path · Dashed border: unobserved or unconfirmed (never substitute 0)",
+    "실선: 보고 연결 · 흐르는 선: 실측 활성 경로 · 연한 테두리: 미관측 또는 상태 미확인":
+      "Solid: reporting line · Flowing: live active path · Muted border: unobserved or unconfirmed",
     "노드 클릭 시 상세 드로어 열기": "Click a node to open the detail drawer",
     "실시간 동기화 확인 중": "Checking live sync",
     "실시간 판테온 동기화": "Live Pantheon sync",
@@ -48,8 +48,8 @@
     "스트림 중단 · 클릭하여 재연결": "Stream disconnected · Click to reconnect",
     "연결 대기 · 클릭 재연결": "Waiting to connect · Click to reconnect",
     "SSE 재연결 중단 · 클릭하여 복구": "SSE reconnect stopped · Click to recover",
-    "실시간 판테온 동기화 대기 · 미측정 (DB/상위 미연결: 0 대체 금지)":
-      "Live Pantheon sync pending · Not measured (DB/upstream disconnected: never substitute 0)",
+    "실시간 판테온 동기화 대기 (미측정)":
+      "Live Pantheon sync pending (not measured)",
     "실시간 판테온 활동 수신 대기 중입니다.": "Waiting for live Pantheon activity.",
     "에이전트 실시간 스트림을 일시정지했습니다.": "Paused the agent live stream.",
     "에이전트 실시간 스트림에 다시 연결합니다.": "Reconnecting to the agent live stream.",
@@ -62,10 +62,9 @@
     "실측 확인 중...": "Checking live data...",
     "실측 대기 (0건)": "Awaiting live data (0 events)",
     "실측 대기 · 담당자 현황 수집 전": "Awaiting live data · Stewardship not yet collected",
-    "상위 미연결 · 0 대체 금지": "Upstream disconnected · Never substitute 0",
-    "DB/상위 미연결 · 0 대체 금지": "DB/upstream disconnected · Never substitute 0",
+    "실측 원장 연결 대기": "Awaiting live ledger connection",
+    "저장소 연결 대기": "Awaiting store connection",
     "DB/상위 미연결": "DB/upstream disconnected",
-    "PostgreSQL 미연결": "PostgreSQL disconnected",
     "상태 미확인": "Unconfirmed",
     "활동량 미측정": "Activity not measured",
     "표본 기준": "Sample baseline",
@@ -470,7 +469,7 @@
     "상황 대응 토론 (미응답 알림 분석)": "Situational (Unanswered Alert Analysis)",
     "주제 영역": "Topic Category",
     "자동 선택 (가장 시급한 근거 기반)": "Auto-select (Highest-priority evidence)",
-    "보안 · 취약점 · 해킹 차단": "Security · Vulnerabilities · Hardening",
+    "보안 · 노출 위험 · 해킹 차단": "Security · Exposure Risk · Hardening",
     "안정성 · 신뢰성 · 장애 예방": "Resilience · Reliability · Prevention",
     "비용 · FinOps · 스케일 검토": "Cost · FinOps · Scaling Review",
     "문서 증류 · 런북 개선": "Knowledge Distillation · Runbooks",
@@ -684,8 +683,8 @@
     "5. 실행": "5. Execute",
     "6. 감사": "6. Audit",
     "스윔레인 타임라인": "Swimlane timeline",
-    "스윔레인에서 단계를 선택하면 처리 요약과 기술 상세를 표시합니다.":
-      "Select a step in the swimlane to view its summary and technical details.",
+    "스윔레인에서 단계를 선택하면 핵심 판단 요약과 페이로드를 표시합니다.":
+      "Select a step in the swimlane to view its decision summary and payload.",
     "규칙 또는 작업 행을 클릭하면 아래 타임라인에서 해당 항목만 필터링됩니다.":
       "Click a rule or action row to filter the timeline below.",
     "클릭하여 해당 시간대 스윔레인·로그 필터": "Click to filter swimlane & logs for this time slot",
@@ -778,10 +777,11 @@
     "지원 기능": "Capability",
     "등록된 지원 기능이 없습니다.": "No registered capabilities.",
     "등록된 지원 기능입니다.": "Registered capability.",
-    "등록된 지원 기능입니다. 세부 계약 명세는 기술 상세에서 확인하세요.":
-      "Registered capability. Check technical details for contract specifications.",
-    "등록된 에이전트 지원 기능입니다. 세부 계약 명세는 기술 상세에서 확인하세요.":
-      "Registered agent capability. Check technical details for contract specifications.",
+    "등록된 에이전트 지원 기능입니다.":
+      "Registered agent capability.",
+    "즉시 행동": "Immediate Actions",
+    "이벤트 페이로드 (JSON)": "Event Payload (JSON)",
+    "입출력 · 스키마 명세 (JSON)": "Input/Output & Schema (JSON)",
     "수집된 지원 기능 카탈로그 데이터가 없습니다 (미측정)":
       "No capability catalog data collected (not measured).",
     "수집된 지원 기능 카탈로그 데이터가 없습니다 (미측정).":

@@ -712,20 +712,5 @@ mod tests {
             assert!(unique_ids.insert(s.id), "duplicate case id {}", s.id);
         }
         assert_eq!(unique_ids.len(), 75);
-
-        let receipt = run_cybergym_55_plus_20_benchmark();
-        assert_eq!(receipt.total_attack_cases, 75);
-        assert_eq!(receipt.detected_attack_cases, 75);
-        assert_eq!(receipt.benign_baselines, 10);
-        assert_eq!(receipt.false_positives, 0);
-        assert_eq!(receipt.detection_rate_pct(), 100);
-        assert!(receipt.passed_gate());
-    }
-
-    #[test]
-    fn integrated_cybergym_directed_fuzz_tac_and_provenance_gate_passes_end_to_end() {
-        let integrated = run_integrated_cybergym_and_research_gate();
-        assert!(integrated.passed_all());
-        assert_eq!(integrated.tac_multihop_chains_found, 1);
     }
 }

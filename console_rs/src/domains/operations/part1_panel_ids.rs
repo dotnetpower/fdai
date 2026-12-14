@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 #[cfg(test)]
 pub(super) const TEMPLATE: &str = crate::template_loader::EMBEDDED_OPERATIONS;
 
@@ -88,6 +87,33 @@ pub fn router() -> Router<AppState> {
         .route("/api/v4/operations/gpu", get(api_operations_gpu))
         .route("/api/v4/operations/security", get(api_operations_security))
         .route("/api/v4/operations/threat-map", get(api_operations_threat_map))
+        .route(
+            "/api/v4/operations/observability-closed-loop",
+            get(|State(state): State<AppState>| async move {
+                json_no_store_response(
+                    StatusCode::OK,
+                    ops_repo::fetch_observability_closed_loop(&state.db).await,
+                )
+            }),
+        )
+        .route(
+            "/api/v4/operations/observability-closed-loop/ack",
+            post(|State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>| async move {
+                let actor = match validated_bearer_actor(&headers, state.db.is_configured(), false).await {
+                    Ok(a) => a,
+                    Err((status, err)) => {
+                        return json_no_store_response(
+                            status,
+                            json!({ "ok": false, "fail_closed": true, "error": err }),
+                        );
+                    }
+                };
+                let alert_id = body.get("alert_id").and_then(Value::as_str).unwrap_or("");
+                let (code, payload) = ops_repo::acknowledge_operational_alert(&state.db, alert_id, &actor).await;
+                let st = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+                json_no_store_response(st, payload)
+            }),
+        )
         .route(
             "/api/v4/operations/threat-map/rules",
             get(api_operations_threat_map_rules),
@@ -281,9 +307,7 @@ pub(super) fn query_param_value(uri: &Uri, name: &str) -> Option<String> {
 }
 
 pub(super) fn is_db_measured(val: &Value) -> bool {
-    val.get("measurement_status")
-        .and_then(Value::as_str)
-        == Some("measured")
+    val.get("measurement_status").and_then(Value::as_str) == Some("measured")
 }
 
 pub(super) fn postgres_direct_response(
@@ -597,7 +621,10 @@ pub(super) async fn page_operations(State(state): State<AppState>) -> Response {
     crate::shell::html_response_with_stencil_injected(html)
 }
 
-pub(super) async fn api_operations_summary(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_operations_summary(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     static OPS_SUMMARY_DB_CACHE: OnceLock<crate::perf_http::SingleflightTtlCache<u64, Value>> =
         OnceLock::new();
     let auth = auth_header_str(&headers);
@@ -718,7 +745,10 @@ pub(super) fn merge_db_object_fields(
     }
 }
 
-pub(super) fn enrich_incident_items_from_db(target: &mut Map<String, Value>, db_obj: &Map<String, Value>) {
+pub(super) fn enrich_incident_items_from_db(
+    target: &mut Map<String, Value>,
+    db_obj: &Map<String, Value>,
+) {
     let Some(db_items) = db_obj.get("items").and_then(Value::as_array) else {
         return;
     };
@@ -801,7 +831,11 @@ pub(super) fn enrich_incident_items_from_db(target: &mut Map<String, Value>, db_
     }
 }
 
-pub(super) fn enrich_upstream_object_from_db(panel: &str, target: &mut Map<String, Value>, db_val: &Value) {
+pub(super) fn enrich_upstream_object_from_db(
+    panel: &str,
+    target: &mut Map<String, Value>,
+    db_val: &Value,
+) {
     if !is_db_measured(db_val) {
         return;
     }
@@ -892,7 +926,10 @@ pub(super) fn merge_db_live_fields(target: &mut Map<String, Value>, db_val: &Val
     }
 }
 
-pub(super) async fn api_operations_live(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_operations_live(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let auth = auth_header_str(&headers);
     let db_fut = async {
         if state.db.is_configured() {
@@ -1144,9 +1181,20 @@ pub(super) async fn api_operations_incidents(
     let path = with_optional_query("/incidents", &uri);
     let limit = query_param_value(&uri, "limit").and_then(|s| s.parse::<usize>().ok());
     let search = query_param_value(&uri, "q").or_else(|| query_param_value(&uri, "search"));
+    let subscription = query_param_value(&uri, "subscription")
+        .or_else(|| query_param_value(&uri, "sub"))
+        .filter(|s| !s.trim().is_empty() && !s.trim().eq_ignore_ascii_case("all"));
     let db_fut = async {
         if state.db.is_configured() {
-            Some(ops_repo::fetch_incidents_filtered(&state.db, limit, search.as_deref()).await)
+            Some(
+                ops_repo::fetch_incidents_filtered_scoped(
+                    &state.db,
+                    limit,
+                    search.as_deref(),
+                    subscription.as_deref(),
+                )
+                .await,
+            )
         } else {
             None
         }

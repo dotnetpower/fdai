@@ -139,7 +139,8 @@ pub(super) async fn api_chat_sessions(
         .await;
     if up.reachable && up.status == 200 {
         if let Some(payload) = up.payload {
-            let mut merged_sessions = list_stored_session_values(&store, filter_norm, &q_norm).await;
+            let mut merged_sessions =
+                list_stored_session_values(&store, filter_norm, &q_norm).await;
             let mut seen_ids: std::collections::HashSet<String> = merged_sessions
                 .iter()
                 .filter_map(|s| s.get("id").and_then(Value::as_str).map(String::from))
@@ -162,7 +163,8 @@ pub(super) async fn api_chat_sessions(
                 }
             }
             if state.db.is_configured() {
-                let db_payload = fetch_chat_sessions_filtered(&state.db, filter_norm, &q_norm).await;
+                let db_payload =
+                    fetch_chat_sessions_filtered(&state.db, filter_norm, &q_norm).await;
                 if db_payload.get("measurement_status").and_then(Value::as_str) == Some("measured")
                 {
                     if let Some(arr) = db_payload.get("sessions").and_then(Value::as_array) {
@@ -206,7 +208,11 @@ pub(super) async fn api_chat_sessions(
                     .collect();
                 for mut p in list_persisted_chat_sessions(&state.db).await {
                     redact_session_summary_title(&mut p);
-                    let pid = p.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                    let pid = p
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
                     if pid.is_empty() || !seen.insert(pid) {
                         continue;
                     }
@@ -227,14 +233,14 @@ pub(super) async fn api_chat_sessions(
             }
             if let Some(obj) = db_payload.as_object_mut() {
                 if !stored_vals.is_empty() {
-                    let updated_len = obj
-                        .get_mut("sessions")
-                        .and_then(Value::as_array_mut)
-                        .map(|arr| {
-                            stored_vals.append(arr);
-                            *arr = stored_vals;
-                            arr.len()
-                        });
+                    let updated_len =
+                        obj.get_mut("sessions")
+                            .and_then(Value::as_array_mut)
+                            .map(|arr| {
+                                stored_vals.append(arr);
+                                *arr = stored_vals;
+                                arr.len()
+                            });
                     if let Some(n) = updated_len {
                         obj.insert("count".to_string(), json!(n));
                     }
@@ -343,7 +349,10 @@ pub(super) async fn api_chat_session_delete(
     let mut deleted = guard.sessions.len() < before;
     drop(guard);
     if state.db.is_configured() {
-        if load_persisted_chat_session(&state.db, &clean_id).await.is_some() {
+        if load_persisted_chat_session(&state.db, &clean_id)
+            .await
+            .is_some()
+        {
             delete_persisted_chat_session(&state.db, &clean_id).await;
             deleted = true;
         }
@@ -419,10 +428,11 @@ pub(super) async fn api_chat_session_rename(
             );
         }
     };
-    let next_title = sanitize_prompt_contract_markers(&redact_sensitive_text(&strip_control_chars(
-        parsed.get("title").and_then(Value::as_str).unwrap_or(""),
-        80,
-    )));
+    let next_title =
+        sanitize_prompt_contract_markers(&redact_sensitive_text(&strip_control_chars(
+            parsed.get("title").and_then(Value::as_str).unwrap_or(""),
+            80,
+        )));
     if next_title.is_empty() {
         return secure_json_response(
             StatusCode::BAD_REQUEST,
@@ -455,12 +465,16 @@ pub(super) async fn api_chat_session_rename(
     if state.db.is_configured() {
         if let Some(snap) = persisted_snap {
             upsert_persisted_chat_session(&state.db, &clean_id, &snap).await;
-        } else if let Some(mut persisted) = load_persisted_chat_session(&state.db, &clean_id).await {
+        } else if let Some(mut persisted) = load_persisted_chat_session(&state.db, &clean_id).await
+        {
             if let Some(obj) = persisted.as_object_mut() {
                 let now_iso = now_utc_iso();
                 obj.insert(String::from("title"), Value::String(next_title.clone()));
                 obj.insert(String::from("updated_at"), Value::String(now_iso.clone()));
-                obj.insert(String::from("updated_at_kst"), Value::String(format_iso_utc_to_kst(&now_iso)));
+                obj.insert(
+                    String::from("updated_at_kst"),
+                    Value::String(format_iso_utc_to_kst(&now_iso)),
+                );
             }
             upsert_persisted_chat_session(&state.db, &clean_id, &persisted).await;
             renamed = true;
@@ -569,8 +583,7 @@ pub(super) async fn api_chat_context(
     }
 
     if state.db.is_configured() {
-        let mut db_payload =
-            fetch_chat_context_for_node(&state.db, explicit_node.as_deref()).await;
+        let mut db_payload = fetch_chat_context_for_node(&state.db, explicit_node.as_deref()).await;
         if db_payload.get("measurement_status").and_then(Value::as_str) == Some("measured") {
             let resolved_node = explicit_node.unwrap_or_else(|| {
                 db_payload
@@ -591,7 +604,10 @@ pub(super) async fn api_chat_context(
                 obj.insert("panel".to_string(), json!(panel));
                 obj.insert("selected_node".to_string(), json!(resolved_node));
                 obj.insert("upstream_status".to_string(), json!(sources_up.status));
-                obj.insert("upstream_reachable".to_string(), json!(sources_up.reachable));
+                obj.insert(
+                    "upstream_reachable".to_string(),
+                    json!(sources_up.reachable),
+                );
                 obj.insert("safeguards".to_string(), json!(SEVEN_SAFEGUARDS));
                 obj.insert("pantheon".to_string(), json!(PANTHEON_AGENTS));
             }
@@ -617,4 +633,3 @@ pub(super) async fn api_chat_context(
     }
     secure_json_response(StatusCode::OK, envelope)
 }
-

@@ -334,7 +334,7 @@
             }
           }
           if (opts2.techRows && opts2.techRows.length) {
-            listHtml += '<details class="drawer-tech-details"><summary><span>' + escHtml(tUi("기술 상세 · 원천 메타데이터", "Technical details & provenance")) + '</span><span class="drawer-tech-hint">' + escHtml(tUi("펼치기", "Expand")) + '</span></summary><div class="drawer-tech-list">' +
+            listHtml += '<details class="drawer-tech-details"><summary><span>' + escHtml(tUi("상세 내역 · 출처 메타데이터", "Details & provenance")) + '</span><span class="drawer-tech-hint">' + escHtml(tUi("펼치기", "Expand")) + '</span></summary><div class="drawer-tech-list">' +
               opts2.techRows.map(function (tr) {
                 return '<div class="drawer-tech-row"><span>' + escHtml(tr[0]) + '</span><span class="ops-mono">' + escHtml(tr[1]) + "</span></div>";
               }).join("") + "</div></details>";
@@ -469,7 +469,7 @@
         var aItems = st.simulationOn
           ? t2Events.map(function (ev) { return { title: ev.vector, tone: "human", badge: "A3 승인 대기", sub: ev.resource + " (" + ev.hubCode + ")", meta: ev.ts }; })
           : (t2Audit.length
-              ? t2Audit.map(function (a) { return { title: a.action_kind, tone: "human", badge: "T2 · HIL", sub: (a.actor || "Forseti") + " · " + (a.target || "-"), meta: String(a.created_at || "").slice(11, 19) }; })
+              ? t2Audit.map(function (a) { return { title: a.action_kind, tone: "human", badge: tUi("T2 · 담당자 승인", "T2 · Approval"), sub: (a.actor || "Forseti") + " · " + (a.target || "-"), meta: String(a.created_at || "").slice(11, 19) }; })
               : t2Events.map(function (ev) { return { title: ev.vector, tone: "human", badge: "A3 승인 대기", sub: ev.resource + " (" + ev.hubCode + ")", meta: ev.ts }; }));
         openDetailInspector(
           tUi("담당자 승인 대기 (T2 · A3)", "Human Approval Pending (T2 · A3)"),
@@ -499,9 +499,21 @@
       var originText = ev.srcIp
         ? ((ev.originCountry ? (ev.originCountry + " ") : "") + "(" + ev.srcIp + ")")
         : tUi("내부 보안 노출 관측 (외부 공격 IP 없음)", "Internal security exposure scan (no external attacker IP)");
+      var mitreLabel = (function (m) {
+        var s = String(m || "");
+        if (/T1552/.test(s)) return tUi("T1552 · 자격 증명 및 키 볼트 보호", s);
+        if (/T1190/.test(s)) return tUi("T1190 · 외부 공개 노출 보호", s);
+        if (/T1078/.test(s)) return tUi("T1078 · 클라우드 ID · 권한 경계", s);
+        if (/T1562/.test(s)) return tUi("T1562.008 · 클라우드 로그 · 관측성", s);
+        if (/T1499/.test(s)) return tUi("T1499 · 가용성 · 복원력 보호", s);
+        if (/T1486/.test(s)) return tUi("T1486 · 악성코드 · 컨테이너 방어", s);
+        if (/T1528/.test(s)) return tUi("T1528 · 자격 증명 · 토큰 방어", s);
+        if (/T1498/.test(s)) return tUi("T1498 · 네트워크 가용성 방어", s);
+        return s;
+      })(ev.mitre);
       openDetailInspector(
         ev.vector,
-        ev.id + " · " + ev.ts + " UTC · " + ev.mitre,
+        ev.ts + " UTC · " + mitreLabel,
         [
           [tUi("데이터 출처 구분", "Data provenance"), ev.synthetic ? tUi("시뮬레이션 표본 (RFC 5737)", "Synthetic sample (RFC 5737)") : tUi("실제 운영 관측 (" + (ev.sourceTable || "postgres") + ")", "Live operational telemetry (" + (ev.sourceTable || "postgres") + ")")],
           [tUi("관측 형태", "Telemetry kind"), ev.telemetryKind === "live_trajectory" ? tUi("실시간 외부 궤적", "Live external trajectory") : tUi("클라우드 보안 노출 표면", "Cloud security exposure surface")],
@@ -513,7 +525,7 @@
         ],
         ev.synthetic
           ? tUi("시뮬레이션 예시(RFC 5737) 이벤트입니다. 실제 클라우드 리소스나 방화벽 규칙을 변경하지 않습니다.", "Synthetic example event (RFC 5737). No cloud resource or firewall rule is modified.")
-          : (ev.observation || tUi("실제 운영 원장에서 탐지된 보안 이벤트입니다. 고위험 격리·차단 조치는 담당자 승인 대기함(A3)을 거쳐 실행됩니다.", "Live telemetry threat event. High-risk containment routes through human approval (A3).")),
+          : (ev.observation || tUi("실제 운영 DB에서 탐지된 보안 이벤트입니다. 고위험 격리·차단 조치는 담당자 승인 대기함(A3)을 거쳐 실행됩니다.", "Live telemetry threat event. High-risk containment routes through human approval (A3).")),
         { lon: ev.dstLon, lat: ev.dstLat },
         {
           badges: [
@@ -521,11 +533,11 @@
             { tone: ev.tone || "sec", label: ev.tier + " · " + ev.cat.toUpperCase() }
           ],
           techRows: [
-            ["Event ID", ev.id],
-            ["Rule / Vector", ev.vector],
-            ["MITRE", ev.mitre],
-            ["GeoIP Engine", ev.geoPrecision ? ("Offline Pure-Rust (" + ev.geoPrecision + (ev.originNetworkClass ? (" · " + ev.originNetworkClass) : "") + ")") : "None (Internal Posture)"],
-            ["Target Scope", ev.subscription + " / " + ev.resource]
+            [tUi("이벤트 ID", "Event ID"), ev.id],
+            [tUi("규칙 · 탐지 유형", "Rule / Vector"), ev.vector],
+            [tUi("MITRE 분류", "MITRE"), mitreLabel],
+            [tUi("위치 조회 엔진", "GeoIP Engine"), ev.geoPrecision ? tUi("오프라인 내장 (" + ev.geoPrecision + ")", "Offline Pure-Rust (" + ev.geoPrecision + ")") : tUi("내부 상태 점검 (외부 IP 없음)", "None (Internal Posture)")],
+            [tUi("대상 범위", "Target Scope"), ev.subscription + " / " + ev.resource]
           ],
           href: "/operations/vulnerability-risk",
           hrefLabel: tUi("취약점 · 노출 위험 열기 →", "Open Vulnerabilities & Exposure Risk →")
@@ -692,8 +704,8 @@
         setText("[data-tm-kpi-t0-title]", isEnf ? tUi("자동 차단 · 보안 가드", "Auto-Block & Guard") : tUi("T0 규칙 평가 · 보안 가드", "T0 Rule Eval & Guard"));
         setText("[data-tm-kpi-t0-badge]", isEnf ? tUi("보안 기준 충족", "Baseline Met") : tUi("Shadow 평가", "Shadow Eval"));
         var t0FootText = isEnf
-          ? tUi("T0 자동 차단 " + st.tierCounts.T0.toLocaleString() + "건", "T0 blocked " + st.tierCounts.T0.toLocaleString())
-          : tUi("Shadow 평가 " + st.tierCounts.T0.toLocaleString() + "건 · 실제 차단 0건", "Shadow eval " + st.tierCounts.T0.toLocaleString() + " · 0 blocks");
+          ? tUi("T0 자동 차단 " + st.tierCounts.T0.toLocaleString() + " / 전체 " + totalTier.toLocaleString() + "건", "T0 blocked " + st.tierCounts.T0.toLocaleString() + " / " + totalTier.toLocaleString())
+          : tUi("Shadow 평가 " + st.tierCounts.T0.toLocaleString() + " / 전체 " + totalTier.toLocaleString() + "건", "Shadow eval " + st.tierCounts.T0.toLocaleString() + " / " + totalTier.toLocaleString());
         setText("[data-tm-kpi-t0-foot]", t0FootText);
 
         var covHost = rootEl.querySelector("[data-tm-cov-pills]");

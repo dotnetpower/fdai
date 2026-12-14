@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) async fn api_governance_documents(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -112,10 +111,7 @@ pub(super) async fn api_governance_documents_save(
         .get("collection")
         .and_then(Value::as_str)
         .unwrap_or("sre-runbooks");
-    let blocks: Option<Vec<Value>> = body
-        .get("blocks")
-        .and_then(Value::as_array)
-        .cloned();
+    let blocks: Option<Vec<Value>> = body.get("blocks").and_then(Value::as_array).cloned();
     let markdown = body.get("markdown").and_then(Value::as_str);
     let commit_message = body
         .get("commit_message")
@@ -207,9 +203,15 @@ pub(super) async fn api_governance_documents_commit_upload(
         Ok(a) => a,
         Err(resp) => return resp,
     };
-    let filename = body.get("filename").and_then(Value::as_str).unwrap_or("uploaded-document");
+    let filename = body
+        .get("filename")
+        .and_then(Value::as_str)
+        .unwrap_or("uploaded-document");
     let format = body.get("format").and_then(Value::as_str).unwrap_or("md");
-    let title = body.get("title").and_then(Value::as_str).unwrap_or(filename);
+    let title = body
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or(filename);
     let collection = body
         .get("collection")
         .and_then(Value::as_str)
@@ -289,7 +291,11 @@ pub(super) async fn api_governance_documents_toggle_active(
     };
     let reason = body.get("reason").and_then(Value::as_str).unwrap_or("");
     let idem = mutation_idempotency_key(&headers, &format!("gov-doc-toggle-{doc_id}"));
-    match gov_repo::toggle_operational_document_active(&state.db, &doc_id, active, reason, &actor, &idem).await {
+    match gov_repo::toggle_operational_document_active(
+        &state.db, &doc_id, active, reason, &actor, &idem,
+    )
+    .await
+    {
         Ok(val) => json_no_store_status(
             StatusCode::OK,
             json!({
@@ -330,8 +336,13 @@ pub(super) async fn api_governance_documents_revert(
             }),
         );
     };
-    let idem = mutation_idempotency_key(&headers, &format!("gov-doc-revert-{doc_id}-v{target_version}"));
-    match gov_repo::revert_operational_document(&state.db, &doc_id, target_version, &actor, &idem).await {
+    let idem = mutation_idempotency_key(
+        &headers,
+        &format!("gov-doc-revert-{doc_id}-v{target_version}"),
+    );
+    match gov_repo::revert_operational_document(&state.db, &doc_id, target_version, &actor, &idem)
+        .await
+    {
         Ok(val) => json_no_store_status(
             StatusCode::OK,
             json!({
@@ -446,7 +457,10 @@ pub(super) async fn api_governance_documents_causal_infer(
         Ok(a) => a,
         Err(resp) => return resp,
     };
-    let scope = body.get("scope").and_then(Value::as_str).unwrap_or("all_active");
+    let scope = body
+        .get("scope")
+        .and_then(Value::as_str)
+        .unwrap_or("all_active");
     if !matches!(scope, "doc" | "all_active") {
         return json_no_store_status(
             StatusCode::BAD_REQUEST,
@@ -484,7 +498,8 @@ pub(super) async fn api_governance_documents_causal_infer(
             }
         }
     }
-    let mut inhibitors: std::collections::BTreeMap<String, Option<bool>> = std::collections::BTreeMap::new();
+    let mut inhibitors: std::collections::BTreeMap<String, Option<bool>> =
+        std::collections::BTreeMap::new();
     if let Some(obj) = body.get("active_inhibitors").and_then(Value::as_object) {
         for (k, v) in obj.iter().take(128) {
             if k.is_empty() || k.len() > 96 || k.chars().any(char::is_control) {
@@ -538,7 +553,11 @@ pub(super) async fn api_governance_trust_routing(
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Response {
-    let path = build_upstream_path("/trust-routing", query.as_deref(), &["window", "subscription"]);
+    let path = build_upstream_path(
+        "/trust-routing",
+        query.as_deref(),
+        &["window", "subscription"],
+    );
     let params = parse_query_params(query.as_deref());
     let db = state.db.clone();
     proxy_governance_get_or_db(
@@ -717,8 +736,8 @@ pub(super) static INTERVIEW_QUEUE_CACHE: OnceLock<
     std::sync::Arc<crate::perf_http::SingleflightTtlCache<u64, Value>>,
 > = OnceLock::new();
 
-pub(super) fn interview_queue_cache() -> &'static std::sync::Arc<crate::perf_http::SingleflightTtlCache<u64, Value>>
-{
+pub(super) fn interview_queue_cache(
+) -> &'static std::sync::Arc<crate::perf_http::SingleflightTtlCache<u64, Value>> {
     INTERVIEW_QUEUE_CACHE.get_or_init(|| {
         std::sync::Arc::new(crate::perf_http::SingleflightTtlCache::new(
             std::time::Duration::from_secs(INTERVIEW_QUEUE_CACHE_TTL_SECS),
@@ -836,10 +855,7 @@ pub(super) async fn api_governance_assessment_interviews_save(
         .or_else(|| body.get("framework"))
         .and_then(Value::as_str)
         .unwrap_or("");
-    let control_id = body
-        .get("control_id")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+    let control_id = body.get("control_id").and_then(Value::as_str).unwrap_or("");
     let selected_choices: Vec<String> = body
         .get("selected_choices")
         .and_then(Value::as_array)
@@ -855,7 +871,8 @@ pub(super) async fn api_governance_assessment_interviews_save(
         .get("evidence_ref")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let responder = sanitize_interview_responder(&headers, body.get("responder").and_then(Value::as_str));
+    let responder =
+        sanitize_interview_responder(&headers, body.get("responder").and_then(Value::as_str));
     let idem = mutation_idempotency_key(&headers, &format!("csa-iv-{assessment_key}-{control_id}"));
     match gov_repo::save_assessment_interview(
         &state.db,
@@ -1050,8 +1067,9 @@ pub(super) async fn api_governance_security_unknown_vulns(
 }
 
 pub(super) const SHIELD_LIVE_CACHE_TTL_SECS: u64 = 30;
-pub(super) static SUBSCRIPTION_SHIELD_LIVE_CACHE: OnceLock<crate::perf_http::SingleflightTtlCache<u64, Value>> =
-    OnceLock::new();
+pub(super) static SUBSCRIPTION_SHIELD_LIVE_CACHE: OnceLock<
+    crate::perf_http::SingleflightTtlCache<u64, Value>,
+> = OnceLock::new();
 
 pub(super) async fn api_governance_security_subscription_shield(
     State(state): State<AppState>,
@@ -1062,21 +1080,22 @@ pub(super) async fn api_governance_security_subscription_shield(
     }
     let auth = extract_auth(&headers);
     let (ov_res, cp_res, al_res) = tokio::join!(
-        state
-            .upstream
-            .get_json("/api/v1/operator/security/subscription-shield/overview", auth),
-        state
-            .upstream
-            .get_json("/api/v1/operator/security/subscription-shield/choke-points", auth),
-        state
-            .upstream
-            .get_json("/api/v1/operator/security/subscription-shield/inbox-alerts", auth),
+        state.upstream.get_json(
+            "/api/v1/operator/security/subscription-shield/overview",
+            auth
+        ),
+        state.upstream.get_json(
+            "/api/v1/operator/security/subscription-shield/choke-points",
+            auth
+        ),
+        state.upstream.get_json(
+            "/api/v1/operator/security/subscription-shield/inbox-alerts",
+            auth
+        ),
     );
     if ov_res.reachable && ov_res.status == 200 {
         if let Some(ov_body) = ov_res.payload {
-            let is_up_measured = ov_body
-                .get("measurement_status")
-                .and_then(Value::as_str)
+            let is_up_measured = ov_body.get("measurement_status").and_then(Value::as_str)
                 == Some("measured")
                 && ov_body
                     .get("subscriptions")

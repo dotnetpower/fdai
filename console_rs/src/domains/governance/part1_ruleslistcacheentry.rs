@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub(super) struct RulesListCacheEntry {
     pub(super) fetched_at: Instant,
     pub(super) is_postgres: bool,
@@ -14,7 +13,8 @@ pub(super) struct RulesListCacheEntry {
 pub(super) const RULES_LIST_CACHE_TTL_SECS: u64 = 20;
 pub(super) const RULES_LIST_CACHE_MAX_ENTRIES: usize = 32;
 
-pub(super) static RULES_LIST_CACHE: OnceLock<RwLock<HashMap<String, RulesListCacheEntry>>> = OnceLock::new();
+pub(super) static RULES_LIST_CACHE: OnceLock<RwLock<HashMap<String, RulesListCacheEntry>>> =
+    OnceLock::new();
 pub(super) static RULES_LIST_SINGLEFLIGHT: OnceLock<
     tokio::sync::Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
 > = OnceLock::new();
@@ -23,7 +23,9 @@ pub(super) fn rules_list_cache() -> &'static RwLock<HashMap<String, RulesListCac
     RULES_LIST_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
-pub(super) async fn acquire_rules_singleflight_lock(key: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+pub(super) async fn acquire_rules_singleflight_lock(
+    key: &str,
+) -> std::sync::Arc<tokio::sync::Mutex<()>> {
     let map_lock = RULES_LIST_SINGLEFLIGHT.get_or_init(|| tokio::sync::Mutex::new(HashMap::new()));
     let mut map = map_lock.lock().await;
     if map.len() > RULES_LIST_CACHE_MAX_ENTRIES * 2 {
@@ -92,8 +94,7 @@ pub(super) fn is_exact_loopback_host(origin: &str) -> bool {
             Some(end) => {
                 let after = &authority[end + 1..];
                 if !after.is_empty()
-                    && (!after.starts_with(':')
-                        || !after[1..].chars().all(|c| c.is_ascii_digit()))
+                    && (!after.starts_with(':') || !after[1..].chars().all(|c| c.is_ascii_digit()))
                 {
                     return false;
                 }
@@ -162,7 +163,11 @@ pub(super) fn validate_same_origin_mutation(headers: &HeaderMap) -> Result<(), &
             .split_once("://")
             .map(|(scheme, rest)| {
                 let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
-                format!("{}://{}", scheme.to_ascii_lowercase(), auth.to_ascii_lowercase())
+                format!(
+                    "{}://{}",
+                    scheme.to_ascii_lowercase(),
+                    auth.to_ascii_lowercase()
+                )
             })
             .unwrap_or_default();
         let host_match = headers
@@ -193,7 +198,10 @@ pub(super) fn sanitize_interview_responder(headers: &HeaderMap, raw: Option<&str
     };
     let cleaned: String = val
         .chars()
-        .filter(|c| !c.is_control() && (c.is_alphanumeric() || matches!(*c, '-' | '_' | '.' | '@' | ':' | ' ')))
+        .filter(|c| {
+            !c.is_control()
+                && (c.is_alphanumeric() || matches!(*c, '-' | '_' | '.' | '@' | ':' | ' '))
+        })
         .take(96)
         .collect();
     let trimmed = cleaned.trim();
@@ -397,7 +405,9 @@ pub(super) fn validate_security_cves_query(raw_query: Option<&str>) -> Result<()
             );
             if let Some(v) = val {
                 if has_forbidden_query_sequence(v, allow_encoded_slash) {
-                    return Err("query string contains forbidden control or path traversal sequence");
+                    return Err(
+                        "query string contains forbidden control or path traversal sequence",
+                    );
                 }
             }
         }
@@ -405,10 +415,15 @@ pub(super) fn validate_security_cves_query(raw_query: Option<&str>) -> Result<()
     Ok(())
 }
 
-pub(super) fn validate_security_filter_enums(params: &HashMap<String, String>) -> Result<(), &'static str> {
+pub(super) fn validate_security_filter_enums(
+    params: &HashMap<String, String>,
+) -> Result<(), &'static str> {
     if let Some(sev) = params.get("severity") {
         let s = sev.trim().to_ascii_lowercase();
-        if !matches!(s.as_str(), "" | "all" | "critical" | "high" | "medium" | "low") {
+        if !matches!(
+            s.as_str(),
+            "" | "all" | "critical" | "high" | "medium" | "low"
+        ) {
             return Err("invalid severity filter value");
         }
     }
@@ -528,10 +543,7 @@ pub(super) fn query_usize(params: &HashMap<String, String>, key: &str) -> Option
 }
 
 pub(super) fn is_repo_measured(payload: &Value) -> bool {
-    payload
-        .get("measurement_status")
-        .and_then(Value::as_str)
-        == Some("measured")
+    payload.get("measurement_status").and_then(Value::as_str) == Some("measured")
 }
 
 pub(super) fn mutation_idempotency_key(headers: &HeaderMap, prefix: &str) -> String {
@@ -708,17 +720,11 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/v4/governance/workflows/validate",
-            post(
-                api_governance_workflows_validate
-                    .layer(DefaultBodyLimit::max(64 * 1024)),
-            ),
+            post(api_governance_workflows_validate.layer(DefaultBodyLimit::max(64 * 1024))),
         )
         .route(
             "/api/v4/governance/workflows/drafts",
-            post(
-                api_governance_workflows_draft_save
-                    .layer(DefaultBodyLimit::max(64 * 1024)),
-            ),
+            post(api_governance_workflows_draft_save.layer(DefaultBodyLimit::max(64 * 1024))),
         )
         .route(
             "/api/v4/governance/workflows/drafts/{draft_id}",
@@ -734,10 +740,8 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/v4/governance/documents",
-            get(api_governance_documents).post(
-                api_governance_documents_save
-                    .layer(DefaultBodyLimit::max(2 * 1024 * 1024)),
-            ),
+            get(api_governance_documents)
+                .post(api_governance_documents_save.layer(DefaultBodyLimit::max(2 * 1024 * 1024))),
         )
         .route(
             "/api/v4/governance/documents/analyze-upload",
@@ -755,10 +759,7 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/v4/governance/documents/causal-infer",
-            post(
-                api_governance_documents_causal_infer
-                    .layer(DefaultBodyLimit::max(256 * 1024)),
-            ),
+            post(api_governance_documents_causal_infer.layer(DefaultBodyLimit::max(256 * 1024))),
         )
         .route(
             "/api/v4/governance/documents/{doc_id}/toggle-active",
@@ -937,7 +938,11 @@ pub(super) fn json_no_store_response(payload: Value) -> Response {
     fdai_http_runtime::json_no_store(StatusCode::OK, payload)
 }
 
-pub(super) fn build_upstream_path(base_path: &str, raw_query: Option<&str>, allowed_keys: &[&str]) -> String {
+pub(super) fn build_upstream_path(
+    base_path: &str,
+    raw_query: Option<&str>,
+    allowed_keys: &[&str],
+) -> String {
     let filtered = sanitize_query_string(raw_query, allowed_keys);
     if filtered.is_empty() {
         base_path.to_string()
@@ -977,7 +982,11 @@ pub(super) fn measured_envelope(endpoint: &str, payload: Value, contract: Value)
     }))
 }
 
-pub(super) fn postgres_measured_envelope(endpoint: &str, payload: Value, contract: Value) -> Response {
+pub(super) fn postgres_measured_envelope(
+    endpoint: &str,
+    payload: Value,
+    contract: Value,
+) -> Response {
     json_no_store_response(json!({
         "source": "postgres-direct",
         "domain": "governance",
@@ -1017,10 +1026,7 @@ pub(super) fn not_measured_response(
             "upstream_reachable".to_string(),
             Value::Bool(outcome.reachable),
         );
-        obj.insert(
-            "upstream_status".to_string(),
-            Value::from(outcome.status),
-        );
+        obj.insert("upstream_status".to_string(), Value::from(outcome.status));
         obj.insert("contract".to_string(), contract);
     }
     json_no_store_response(base)
@@ -1107,7 +1113,8 @@ pub(super) fn enrich_ontology_explore_nodes_from_db(payload: &mut Value, db_payl
             }
         }
     }
-    let copy_missing_fields = |dst: &mut serde_json::Map<String, Value>, src: &serde_json::Map<String, Value>| {
+    let copy_missing_fields = |dst: &mut serde_json::Map<String, Value>,
+                               src: &serde_json::Map<String, Value>| {
         for k in [
             "location",
             "resource_group",
@@ -1175,7 +1182,11 @@ pub(super) fn normalize_ontology_graph_payload(payload: &mut Value) {
         for n in nodes.iter_mut() {
             if let Some(nobj) = n.as_object_mut() {
                 if !nobj.contains_key("id") {
-                    if let Some(name) = nobj.get("name").and_then(Value::as_str).map(ToOwned::to_owned) {
+                    if let Some(name) = nobj
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned)
+                    {
                         nobj.insert("id".to_string(), Value::String(name));
                     }
                 }
@@ -1276,7 +1287,36 @@ where
         }
     }
     if state.db.is_configured() {
-        let db_payload = db_fetch().await;
+        let cacheable = !endpoint_label.contains("documents") && !endpoint_label.contains("knowledge");
+        let db_payload = if cacheable {
+            static GOV_PROXY_DB_CACHE: std::sync::OnceLock<
+                crate::perf_http::SingleflightTtlCache<String, Value>,
+            > = std::sync::OnceLock::new();
+            let cache = GOV_PROXY_DB_CACHE.get_or_init(|| {
+                crate::perf_http::SingleflightTtlCache::new(std::time::Duration::from_secs(8), 64)
+            });
+            let cache_key = format!(
+                "{}::{}::{}",
+                state.db.cache_scope_key(),
+                endpoint_label,
+                upstream_path
+            );
+            match cache
+                .get_or_try_load(cache_key, false, || async move {
+                    let v = db_fetch().await;
+                    if is_repo_measured(&v) {
+                        Ok(v)
+                    } else {
+                        Err(v)
+                    }
+                })
+                .await
+            {
+                Ok(v) | Err(v) => v,
+            }
+        } else {
+            db_fetch().await
+        };
         if is_repo_measured(&db_payload) {
             return postgres_measured_envelope(endpoint_label, db_payload, contract);
         }
@@ -1327,7 +1367,10 @@ where
     not_measured_response(state, primary_path, &primary, contract)
 }
 
-pub(super) async fn api_governance_summary(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_governance_summary(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let auth = extract_auth(&headers);
     let (rules_up, findings_up, instances_up) = tokio::join!(
         state.upstream.get_json("/rules", auth),
@@ -1368,7 +1411,17 @@ pub(super) async fn api_governance_summary(State(state): State<AppState>, header
         if state.db.is_configured() {
             let (onto, rules, findings, gates, workflows, trust) = tokio::join!(
                 gov_repo::fetch_ontology_summary(&state.db),
-                gov_repo::fetch_rules_filtered(&state.db, None, None, None, None, None, None, Some(20), None),
+                gov_repo::fetch_rules_filtered(
+                    &state.db,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some(20),
+                    None
+                ),
                 gov_repo::fetch_rules_findings_summary(&state.db),
                 gov_repo::fetch_promotion_gates(&state.db, None, None),
                 gov_repo::fetch_workflows(&state.db, None, None),
@@ -1438,7 +1491,10 @@ pub(super) async fn fetch_live_shield_outcomes(
     let auth = extract_auth(headers);
     let outcome = state
         .upstream
-        .get_json("/api/v1/operator/security/subscription-shield/rule-outcomes", auth)
+        .get_json(
+            "/api/v1/operator/security/subscription-shield/rule-outcomes",
+            auth,
+        )
         .await;
     if outcome.reachable && (200..300).contains(&outcome.status) {
         if let Some(payload) = outcome.payload.as_ref() {
@@ -1538,15 +1594,28 @@ pub(super) async fn api_governance_rules(
         }
         crate::perf_http::record_cache_miss();
     }
+    let orig_param = params.get("origin").map(String::as_str);
     let fw_param = params
         .get("framework")
         .or_else(|| params.get("source"))
         .map(String::as_str);
     let act_param = params.get("activation_state").map(String::as_str);
-    let is_sub_shield_query = fw_param.is_some_and(|v| {
+    let mode_param = params.get("mode").map(String::as_str);
+    let is_sub_shield_query = orig_param.is_some_and(|v| {
         let low = v.trim().to_ascii_lowercase();
         low == "subscription-shield" || low == "subscription shield"
-    }) || act_param.is_some_and(|v| v.eq_ignore_ascii_case("locked_constitutional_floor"));
+    }) || fw_param.is_some_and(|v| {
+        let low = v.trim().to_ascii_lowercase();
+        low == "subscription-shield" || low == "subscription shield"
+    }) || act_param
+        .is_some_and(|v| v.eq_ignore_ascii_case("locked_constitutional_floor"));
+    let requires_pg_local_filter = act_param.is_some_and(|v| {
+        let low = v.trim().to_ascii_lowercase();
+        !low.is_empty() && low != "all"
+    }) || mode_param.is_some_and(|v| {
+        let low = v.trim().to_ascii_lowercase();
+        !low.is_empty() && low != "all"
+    });
     if is_sub_shield_query && state.db.is_configured() {
         let search = params
             .get("search")
@@ -1587,7 +1656,16 @@ pub(super) async fn api_governance_rules(
             return postgres_measured_envelope("/api/v4/governance/rules", db_payload, contract);
         }
     }
-    let outcome = state.upstream.get_json(&path, auth).await;
+    let _ = requires_pg_local_filter;
+    let outcome = if state.db.is_configured() {
+        crate::upstream::UpstreamOutcome {
+            reachable: false,
+            status: 0,
+            payload: None,
+        }
+    } else {
+        state.upstream.get_json(&path, auth).await
+    };
     if outcome.reachable && outcome.status == 200 {
         if let Some(mut payload) = outcome.payload {
             gov_repo::enrich_upstream_rules_payload(&state.db, &mut payload, summary_only).await;
@@ -1615,7 +1693,18 @@ pub(super) async fn api_governance_rules(
             .get("search")
             .or_else(|| params.get("q"))
             .map(String::as_str);
-        let act_state = params.get("activation_state").map(String::as_str);
+        let act_state_raw = params.get("activation_state").map(String::as_str);
+        let mode_raw = params.get("mode").map(String::as_str);
+        let combined_act = match (act_state_raw, mode_raw) {
+            (Some(a), Some(m)) if !a.trim().is_empty() && !m.trim().is_empty() && !m.eq_ignore_ascii_case("all") => {
+                Some(format!("{}|mode:{}", a.trim(), m.trim()))
+            }
+            (Some(a), _) if !a.trim().is_empty() && !a.eq_ignore_ascii_case("all") => Some(a.trim().to_string()),
+            (_, Some(m)) if !m.trim().is_empty() && !m.eq_ignore_ascii_case("all") => {
+                Some(format!("mode:{}", m.trim()))
+            }
+            _ => None,
+        };
         let sev = params.get("severity").map(String::as_str);
         let cat = params.get("category").map(String::as_str);
         let orig = params.get("origin").map(String::as_str);
@@ -1632,7 +1721,7 @@ pub(super) async fn api_governance_rules(
         };
         let db_payload = gov_repo::fetch_rules_filtered_view_with_outcomes(
             &db,
-            act_state,
+            combined_act.as_deref(),
             search,
             sev,
             cat,

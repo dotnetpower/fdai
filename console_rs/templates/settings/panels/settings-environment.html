@@ -15,13 +15,13 @@
                   <div class="sl-venue-item"><span>상태 저장소</span><strong id="slEnvStore">PostgreSQL :5432 (영속 저장)</strong></div>
                   <div class="sl-venue-item"><span>수집기 정상</span><strong id="slEnvCollectorHealthy">2 / 3</strong></div>
                   <div class="sl-venue-item"><span>미수집</span><span class="cs-status-inline tone-neutral" id="slEnvCollectorUnmeasured" data-ut-title="미측정 ≠ 0 원칙" data-ut-body="수집기가 비활성이거나 권한이 누락된 항목은 0으로 꾸미지 않고 미수집으로 구분합니다." data-ut-tone="neutral"><span class="cs-dot"></span>미수집 1건</span></div>
-                  <div class="sl-venue-item"><span>마지막 점검</span><strong class="cell-mono" id="slEnvCheckedAt" data-live-reltime="true">04:42:10 KST</strong></div>
-                  <div class="sl-venue-item"><span>실시간 감지</span><strong class="cell-mono" id="slEnvLivePulse">대기 중</strong></div>
+                  <div class="sl-venue-item"><span>마지막 점검</span><strong class="cell-num" id="slEnvCheckedAt" data-live-reltime="true">04:42:10 KST</strong></div>
+                  <div class="sl-venue-item"><span>실시간 감지</span><strong class="cell-num" id="slEnvLivePulse">대기 중</strong></div>
                 </div>
                 <div class="sl-legend-row" aria-label="수집기 상태 범례">
                   <span class="sl-legend-item"><span class="cs-status-inline tone-live"><span class="cs-dot"></span><span class="sl-a11y-glyph" aria-hidden="true">✓</span>정상</span></span>
                   <span class="sl-legend-item"><span class="cs-status-inline tone-sre"><span class="cs-dot"></span><span class="sl-a11y-glyph" aria-hidden="true">!</span>주의</span></span>
-                  <span class="sl-legend-item"><span class="cs-status-inline tone-neutral"><span class="cs-dot"></span><span class="sl-a11y-glyph" aria-hidden="true">-</span>미수집 (0 대체 금지)</span></span>
+                  <span class="sl-legend-item"><span class="cs-status-inline tone-neutral"><span class="cs-dot"></span><span class="sl-a11y-glyph" aria-hidden="true">-</span>미수집 (실측 대기)</span></span>
                   <span class="sl-legend-item" id="slEnvTzLegend">· 표시 기준 시각: KST (한국 표준시)</span>
                 </div>
                 <div class="sl-env-stack">

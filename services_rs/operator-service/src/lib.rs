@@ -1,5 +1,6 @@
 pub mod migrated;
 pub mod slack_bidirectional_gateway;
+pub mod slack_channel_formatter;
 pub use fdai_contracts::sse_guard;
 pub mod subscription_shield_projection;
 pub use fdai_domain_core::GateVerdict;

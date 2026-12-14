@@ -1498,46 +1498,6 @@
         }
       });
 
-      // W8-025: Subtle Top Workspace Scroll Progress Indicator
-      let w8ScrollProgressBar = null;
-      let w8ScrollProgressRaf = 0;
-      const ensureScrollProgress = () => {
-        if (w8ScrollProgressBar && w8ScrollProgressBar.isConnected) return w8ScrollProgressBar;
-        if (!document.body) return null;
-        const track = document.createElement("div");
-        track.className = "fdai-scroll-progress";
-        track.setAttribute("aria-hidden", "true");
-        const fill = document.createElement("div");
-        fill.className = "fdai-scroll-progress-bar";
-        track.appendChild(fill);
-        document.body.appendChild(track);
-        w8ScrollProgressBar = fill;
-        return fill;
-      };
-      const updateScrollProgressFor = (scroller) => {
-        const fill = ensureScrollProgress();
-        if (!fill || !scroller) return;
-        const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-        const pct = maxScroll > 40 ? Math.min(100, Math.max(0, (scroller.scrollTop / maxScroll) * 100)) : 0;
-        fill.style.width = `${pct.toFixed(1)}%`;
-      };
-      const bindScrollProgress = () => {
-        const scroller = document.querySelector(".workspace, main.main-stage, #fdaiMain, .content-scroll") || document.scrollingElement;
-        if (!scroller) return;
-        const onScroll = () => {
-          if (w8ScrollProgressRaf) return;
-          w8ScrollProgressRaf = window.requestAnimationFrame(() => {
-            w8ScrollProgressRaf = 0;
-            updateScrollProgressFor(scroller);
-          });
-        };
-        scroller.addEventListener("scroll", onScroll, { passive: true });
-        updateScrollProgressFor(scroller);
-      };
-      if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bindScrollProgress, { once: true });
-      else bindScrollProgress();
-      window.fdaiScrollProgress = { refresh: bindScrollProgress };
-
       // W8-028: Recent Panels MRU History (up to 8 entries)
       const RECENT_PANELS_KEY = "fdai-console-recent-panels-v8";
       const readRecentPanels = () => {

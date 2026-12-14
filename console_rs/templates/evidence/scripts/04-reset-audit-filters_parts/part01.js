@@ -526,7 +526,7 @@
     /* 2. TRACE */
     var SAMPLE_TRACES = {
       "corr-8a91f": {
-        title: "corr-8a91f · 분산 실행 워터폴 플레임그래프 (총 4.8초 · 6단계)", duration: "4.8초", complete: "완전 (결손 0건)",
+        title: "사건 추적 · 단계별 실행 타임라인 (총 4.8초 · 6단계)", duration: "4.8초", complete: "정상 검증됨 (누락 0건)",
         badge: "전체 기록 · 누락 링크 0건", target: "prod-aks-02", targetIcon: "/azure-icons/kubernetes-services.svg",
         ticks: ["0ms", "1.2s", "2.4s", "3.6s", "4.8s"], defaultSpan: 3,
         lifecycle: [
@@ -572,7 +572,7 @@
           { key: "rule", stage: "(규칙)", title: "rego.kv.no_expired_exception [보안 정책]", meta: "만료된 IP 예외 자동 차단 · T0" },
           { key: "ontology", stage: "(온톨로지)", title: "KeyVault(kv-prod-kr) <- READS_SECRET <- checkout-api", meta: "사설 엔드포인트 우회 영향 없음 확인" },
           { key: "decision", stage: "(판정)", title: "Var -> 보안 변경 담당자 승인 필수 (#8839)", meta: "승인자·실행자 분리 원칙 적용" },
-          { key: "audit", stage: "(감사)", title: "Saga 원장 #86639 봉인 완료", meta: "sha256:3e88...04fd · 결손 0건" }
+          { key: "audit", stage: "(운영 이력)", title: "Saga 운영 이력 #86639 검증 완료", meta: "위변조 방지 해시 검증 · 누락 0건" }
         ]
       },
       "corr-8a88b": {
@@ -582,7 +582,7 @@
         lifecycle: [
           { step: "1. 제안", state: "완료", current: false }, { step: "2. 정책 평가", state: "자동(A1)", current: false },
           { step: "3. 승인 확인", state: "상시위임", current: false }, { step: "4. 실행", state: "완료(Thor)", current: false },
-          { step: "5. 독립 관측", state: "정상(61%)", current: false }, { step: "6. 종결", state: "봉인 완료", current: true }
+          { step: "5. 독립 관측", state: "정상(61%)", current: false }, { step: "6. 운영 이력 기록", state: "검증 완료", current: false }
         ],
         spans: [
           { seq: 86637, name: "1. 메모리 경보 감지", actor: "Heimdall", icon: "/agent-icons/heimdall.svg", left: 0, width: 14, color: "var(--sig-live)", offset: "+0ms", dur: "420ms", tier: "T0 · Enforce", status: "완료", lineageKey: "input", body: "kr-central-redis 메모리 사용률 89.4%(임계 85%) 초과를 감지했습니다.", auditSeq: 86637 },
@@ -590,7 +590,7 @@
           { seq: 86637, name: "3. 의존성 영향 확인", actor: "Muninn", icon: "/agent-icons/muninn.svg", left: 28, width: 15, color: "var(--sig-auto)", offset: "+930ms", dur: "480ms", tier: "T1 · 온톨로지", status: "세션 안전", lineageKey: "ontology", body: "세션 저장소 키 prefix를 제외하고 만료 캐시만 대상임을 확인했습니다.", auditSeq: 86637 },
           { seq: 86637, name: "4. 안전 실행 수행", actor: "Thor", icon: "/agent-icons/thor.svg", left: 43, width: 24, color: "var(--sig-sre)", offset: "+1.4s", dur: "780ms", tier: "Enforce · 잠금", status: "실행 완료", lineageKey: "decision", body: "대상 잠금 및 멱등키 idem-redis-evict-7721로 만료 캐시 정리를 완료했습니다.", auditSeq: 86637 },
           { seq: 86638, name: "5. 독립 효과 검증", actor: "Vidar", icon: "/agent-icons/vidar.svg", left: 67, width: 21, color: "var(--sig-live)", offset: "+2.2s", dur: "690ms", tier: "독립 관측", status: "회복 확인", lineageKey: "audit", body: "실행 후 독립 지표에서 메모리 89.4% -> 61.2%, 오류율 0%를 확인했습니다.", auditSeq: 86638 },
-          { seq: 86638, name: "6. 원장 해시 종결", actor: "Saga", icon: "/agent-icons/saga.svg", left: 88, width: 12, color: "var(--sig-live)", offset: "+2.9s", dur: "310ms", tier: "Append-only", status: "종결", lineageKey: "audit", body: "감사 레코드 #86638을 sha256:1a9d...8821로 봉인했습니다.", auditSeq: 86638 }
+          { seq: 86638, name: "6. 운영 이력 기록 검증", actor: "Saga", icon: "/agent-icons/saga.svg", left: 88, width: 12, color: "var(--sig-live)", offset: "+2.9초", dur: "310ms", tier: "변경 불가 이력", status: "완료", lineageKey: "audit", body: "감사 레코드 #86638을 sha256:1a9d...8821로 봉인했습니다.", auditSeq: 86638 }
         ],
         lineage: [
           { key: "input", stage: "(입력)", title: "Redis Metric · used_memory_pct 89.4%", meta: "5초 전 수집 · heimdall-poller" },
@@ -670,7 +670,7 @@
       document.getElementById("evTraceRows").replaceChildren(emptyCard);
       document.getElementById("evTraceLifecycle").replaceChildren();
       document.getElementById("evTraceLineage").replaceChildren(
-        mk("div", { className: "ev-empty-box" }, [mk("span", { text: "판단 근거 흐름 정보가 없습니다." })])
+        mk("div", { className: "ev-empty-box" }, [mk("span", { text: "단계별 판단 흐름 정보가 없습니다." })])
       );
       document.getElementById("evTraceSelTitle").textContent = "-";
       document.getElementById("evTraceSelActor").textContent = "-";
@@ -688,13 +688,13 @@
       if (window.fdaiTip) window.fdaiTip.hide();
       if (isEvidenceLiveMode() && livePanelStatus.trace === "loading") {
         setPanelBusy("trace", true);
-        renderTraceEmpty("실행 추적 불러오는 중...", "워크플로와 운영 이력에서 단계별 실행 흐름을 조회하고 있습니다.", "실측 조회 중");
+        renderTraceEmpty("실행 추적 불러오는 중...", "워크플로와 운영 이력에서 단계별 실행 흐름을 조회하고 있습니다.", "운영 데이터 조회 중");
         return;
       }
       setPanelBusy("trace", false);
       if (isEvidenceLiveMode() && livePanelStatus.trace === "not-measured") {
-        var rTxt = livePanelReason.trace || "실시간 원천에 연결되지 않았습니다.";
-        renderTraceEmpty("실행 추적 미측정", "현재 실시간 실행 추적 원천에 연결할 수 없어 값을 표시하지 않습니다 (" + rTxt + ").", "미측정");
+        var rTxt = livePanelReason.trace || "실시간 운영 이력에 연결되지 않았습니다.";
+        renderTraceEmpty("실행 추적 미측정", "현재 실시간 운영 이력에 연결할 수 없어 값을 표시하지 않습니다 (" + rTxt + ").", "미측정");
         return;
       }
       var trKeys = Object.keys(TRACES);
@@ -717,14 +717,14 @@
       setBadge(document.getElementById("evTraceModeBadge"), tr.badgeTone || "live", tr.badge);
       document.getElementById("evTraceTitle").textContent = hzClean(tr.title);
       var activeStatusLead = activeSpan ? (activeSpan.status || "기록됨") : "확인 중";
-      document.getElementById("evTraceSub").textContent = "총 " + tr.spans.length + "단계 · 소요 " + tr.duration + " · 현재 단계 상태: " + activeStatusLead + ": 단계를 누르면 근거가 연동됩니다.";
+      document.getElementById("evTraceSub").textContent = "총 " + tr.spans.length + "단계 · 전체 소요 " + tr.duration + " · 선택 단계 상태: " + activeStatusLead + " · 단계를 선택하면 상세 내용과 판단 흐름이 연동됩니다.";
       document.getElementById("evTraceTarget").textContent = hzClean(hzResourceType(tr.target));
       document.getElementById("evTraceResIcon").src = safeAssetSrc(tr.targetIcon || "/azure-icons/monitor.svg");
       var traceCorrHost = document.getElementById("evTraceCorrChipHost");
       if (traceCorrHost) {
         traceCorrHost.replaceChildren();
         if (traceState.id) {
-          traceCorrHost.appendChild(makeCopyChip("추적 ID", traceState.id, "사건 추적 ID를 클립보드에 복사했습니다."));
+          traceCorrHost.appendChild(makeCopyChip("추적 번호", traceState.id, "사건 추적 번호를 클립보드에 복사했습니다."));
         }
       }
       var traceHeadTime = document.getElementById("evTraceHeadTime");
@@ -809,8 +809,9 @@
         var spTone = toneFromCssVar(sp.color);
         var titleChildren = [mk("span", { className: "ev-wf-label-title", text: sp.name })];
         if (isBottleneck) {
-          var bnLbl = safeFormatDurationMs(maxSpanMs);
-          titleChildren.push(mk("span", { className: "ev-bottleneck-badge", text: "최대 지연 · " + bnLbl }));
+          var bnLbl = sp.latencyLabel || safeFormatDurationMs(maxSpanMs);
+          var bnPrefix = sp.durationMeasured === false ? "최장 구간 · " : "최대 지연 · ";
+          titleChildren.push(mk("span", { className: "ev-bottleneck-badge", text: bnPrefix + bnLbl }));
         }
         rowsFrag.appendChild(mk("button", {
           type: "button",
@@ -822,7 +823,7 @@
           "data-ut-title": sp.name + " · " + sp.actor,
           "data-ut-val": sp.offset + " · " + sp.status,
           "data-ut-body": sp.body,
-          "data-ut-meta": sp.tier + (sp.stepLabel ? (" · " + sp.stepLabel) : (sp.dur ? (" · " + sp.dur) : "")) + " · 클릭하여 판단 근거 흐름 연동",
+          "data-ut-meta": sp.tier + (sp.stepLabel ? (" · " + sp.stepLabel) : (sp.dur ? (" · " + sp.dur) : "")) + " · 클릭하여 단계별 흐름 연동",
           "data-ut-tone": spTone,
           onClick: function () {
             traceState.spanIdx = idx;
@@ -895,18 +896,29 @@
       (tr.lifecycle || []).forEach(function (lc, idx) {
         var st = String(lc.state || "");
         var isAlert = st.indexOf("차단") !== -1 || st.indexOf("경고") !== -1;
-        var isWait = lc.current || st.indexOf("대기") !== -1 || st.indexOf("요청") !== -1;
-        var isDone = !isAlert && !isWait && (st === "완료" || st === "통과" || st === "기록 완료" || st === "기록됨" || st === "평가 완료" || st === "연결됨" || st === "봉인 완료" || st === "실행 기록됨" || st === "검증 완료" || st === "승인 완료" || st === "승인 기록");
+        var isDoneLabel = (st === "완료" || st === "통과" || st === "기록 완료" || st === "기록됨" || st === "평가 완료" || st === "연결됨" || st === "검증 완료" || st === "실행 기록됨" || st === "승인 완료" || st === "승인 기록" || st === "승인 단계 기록");
+        var isWait = !isAlert && !isDoneLabel && (lc.current || st.indexOf("대기") !== -1 || st.indexOf("요청") !== -1);
+        var isDone = !isAlert && !isWait && isDoneLabel;
         var tone = isAlert ? "sec" : (isWait ? "human" : (isDone ? "live" : "neutral"));
         var dotColor = isAlert ? "var(--sig-sec)" : (isWait ? "var(--sig-human)" : (isDone ? "var(--sig-live)" : "var(--cs-hairline)"));
         var stepSym = isAlert ? "!" : (isWait ? "▲" : (isDone ? "✓" : "○"));
-        lcFrag.appendChild(mk("div", {
-          className: "cs-step" + (lc.current ? " is-current" : isDone ? " is-done" : ""),
-          "aria-current": lc.current ? "step" : null,
+        var stageMatchIdx = lc.key ? tr.spans.findIndex(function (s) { return s.lineageKey === lc.key; }) : -1;
+        var isCurrentSpanStage = activeSpan && lc.key && activeSpan.lineageKey === lc.key;
+        lcFrag.appendChild(mk("button", {
+          type: "button",
+          className: "cs-step ev-lc-step-btn" + (isCurrentSpanStage || (lc.current && !isDone) ? " is-current" : isDone ? " is-done" : "") + (stageMatchIdx < 0 ? " is-disabled" : ""),
+          "aria-current": isCurrentSpanStage ? "step" : null,
           "data-ut-title": lc.step,
           "data-ut-val": lc.state,
-          "data-ut-body": (tr.target || traceState.id) + " 사건의 6단계 안전 수명주기 중 " + lc.step + " 상태입니다.",
-          "data-ut-tone": tone
+          "data-ut-body": (tr.target || traceState.id) + " 사건의 6단계 안전 실행 흐름 중 " + lc.step + " 상태입니다." + (stageMatchIdx >= 0 ? " 클릭하면 해당 단계로 이동합니다." : ""),
+          "data-ut-tone": tone,
+          onClick: function () {
+            if (stageMatchIdx >= 0) {
+              traceState.spanIdx = stageMatchIdx;
+              if (traceState.id) setUrlSelectedItem("trace:" + traceState.id, { extraParams: { span: stageMatchIdx } });
+              renderTrace();
+            }
+          }
         }, [
           mk("span", { className: "cs-dot", style: { background: dotColor } }),
           mk("strong", { text: stepSym + " " + lc.step }),
@@ -920,22 +932,22 @@
 
       var lineageHost = document.getElementById("evTraceLineage");
       var lineageFrag = document.createDocumentFragment();
-      (tr.lineage || []).forEach(function (ln, i) {
+      (tr.lineage || []).forEach(function (ln) {
         var on = activeSpan && ln.key === activeSpan.lineageKey;
-        var headChildren = [mk("strong", { text: ln.stage + " " + ln.title })];
-        if (on) headChildren.push(makeBadgeEl("live", "연동됨"));
+        var matchIdx = tr.spans.findIndex(function (s) { return s.lineageKey === ln.key; });
+        var headChildren = [mk("strong", { text: ln.stage + " · " + ln.title })];
+        if (on) headChildren.push(makeBadgeEl("live", "현재 선택"));
         lineageFrag.appendChild(mk("button", {
           type: "button",
           className: "ev-lineage-btn" + (on ? " is-active" : ""),
           "data-lineage-key": ln.key,
           "aria-pressed": String(!!on),
           "data-ut-title": ln.stage + " " + ln.title,
-          "data-ut-val": on ? "현재 연동됨" : "계통 단계",
+          "data-ut-val": on ? "현재 선택됨" : (matchIdx >= 0 ? "클릭하여 이동" : "기록 없음"),
           "data-ut-body": ln.meta,
-          "data-ut-meta": "클릭하면 상단 실행 단계와 양방향 강조됩니다",
+          "data-ut-meta": matchIdx >= 0 ? "클릭하면 해당 실행 단계로 이동합니다" : "이 사건에서 실행되지 않은 단계입니다",
           "data-ut-tone": on ? "live" : "auto",
           onClick: function () {
-            var matchIdx = tr.spans.findIndex(function (s) { return s.lineageKey === ln.key; });
             if (matchIdx >= 0) {
               traceState.spanIdx = matchIdx;
               if (traceState.id) setUrlSelectedItem("trace:" + traceState.id, { extraParams: { span: matchIdx } });
@@ -946,17 +958,45 @@
           mk("div", { className: "ev-lineage-head" }, headChildren),
           mk("span", { className: "cell-muted", style: { fontSize: "12px" }, text: ln.meta })
         ]));
-        if (i < tr.lineage.length - 1) {
-          lineageFrag.appendChild(mk("div", { className: "lineage-arrow", "aria-hidden": "true", text: "↓" }));
-        }
       });
       lineageHost.replaceChildren(lineageFrag);
 
       if (activeSpan) {
         document.getElementById("evTraceSelTitle").textContent = activeSpan.name;
         document.getElementById("evTraceSelActor").textContent = activeSpan.actor;
-        var selDurFmt = typeof activeSpan.durationMs === "number" ? safeFormatDurationMs(activeSpan.durationMs) : (activeSpan.latencyLabel || "");
-        document.getElementById("evTraceSelMeta").textContent = activeSpan.offset + (selDurFmt ? (" (" + selDurFmt + ")") : "") + " · " + activeSpan.status + (activeSpan.stepLabel ? (" (" + activeSpan.stepLabel + ")") : "");
+        var selDurFmt = activeSpan.latencyLabel || (typeof activeSpan.durationMs === "number" ? safeFormatDurationMs(activeSpan.durationMs) : "");
+        var isBottleneckSpan = traceState.spanIdx === bottleneckIdx && maxSpanMs > 0 && tr.spans.length > 1;
+        var bnBadgeEl = document.getElementById("evTraceSelBottleneck");
+        if (bnBadgeEl) {
+          bnBadgeEl.hidden = false;
+          var bnBadgeText = isBottleneckSpan
+            ? (activeSpan.durationMeasured === false ? "최장 구간" : "지연 구간")
+            : "정상 구간";
+          setBadge(bnBadgeEl, isBottleneckSpan ? (activeSpan.durationMeasured === false ? "human" : "sec") : "live", bnBadgeText);
+        }
+        var prevSpanBtn = document.getElementById("evTracePrevSpan");
+        var nextSpanBtn = document.getElementById("evTraceNextSpan");
+        if (prevSpanBtn) {
+          prevSpanBtn.disabled = traceState.spanIdx <= 0;
+          prevSpanBtn.title = prevSpanBtn.disabled ? "첫 번째 단계여서 이전 단계로 이동할 수 없습니다" : "이전 단계로 이동";
+          prevSpanBtn.onclick = function () {
+            if (traceState.spanIdx > 0) {
+              traceState.spanIdx -= 1;
+              renderTrace();
+            }
+          };
+        }
+        if (nextSpanBtn) {
+          nextSpanBtn.disabled = traceState.spanIdx >= (tr.spans.length - 1);
+          nextSpanBtn.title = nextSpanBtn.disabled ? "마지막 단계여서 다음 단계로 이동할 수 없습니다" : "다음 단계로 이동";
+          nextSpanBtn.onclick = function () {
+            if (traceState.spanIdx < tr.spans.length - 1) {
+              traceState.spanIdx += 1;
+              renderTrace();
+            }
+          };
+        }
+        document.getElementById("evTraceSelMeta").textContent = activeSpan.offset + (selDurFmt ? (" · " + selDurFmt) : "") + " · " + activeSpan.status + (activeSpan.stepLabel ? (" (" + activeSpan.stepLabel + ")") : "");
         document.getElementById("evTraceSelTier").textContent = activeSpan.tier;
         renderRichProseInto(document.getElementById("evTraceSelBody"), activeSpan.body, traceState.q || "", "terms");
         var selTimeEl = document.getElementById("evTraceSelTime");
@@ -964,62 +1004,43 @@
           var spanWhen = (activeSpan.recordedAt || activeSpan.startedAt)
             ? safeFormatTimezone(activeSpan.recordedAt || activeSpan.startedAt, "full")
             : "시각 미측정";
-          var fullTargetAndWhen = hzClean(hzResourceType(tr.target || "대상 미지정")) + " · " + spanWhen;
           selTimeEl.classList.add("insp-kv-wrap");
-          selTimeEl.setAttribute("data-ut-tip", (tr.target || fullTargetAndWhen) + " (" + spanWhen + ")");
-          selTimeEl.textContent = fullTargetAndWhen;
+          selTimeEl.setAttribute("data-ut-tip", (tr.target || "") + " (" + spanWhen + ")");
+          selTimeEl.textContent = spanWhen;
         }
         var selAdviceEl = document.getElementById("evTraceSelAdvice");
         if (selAdviceEl) {
           var stTxt = String(activeSpan.status || "");
           var isSlowSpan = typeof activeSpan.durationMs === "number" && activeSpan.durationMs > 500;
           var adviceTxt = /차단|거부|실패|오류/.test(stTxt)
-            ? "연결 운영 이력과 정책 위반 사유를 대조한 뒤 담당자 승인 경로를 확인하세요."
+            ? "연결된 운영 이력과 정책 위반 사유를 대조한 뒤 담당자 승인 경로를 확인하세요."
             : (/보류|대기/.test(stTxt)
-              ? "근거 부족 또는 승인 대기 단계입니다. 원인 분석(RCA)에서 추가 관측 항목을 확인하세요."
+              ? "추가 확인 또는 승인 대기 단계입니다. 원인 분석(RCA)에서 관련 관측 항목을 확인하세요."
               : (isSlowSpan
-                ? "500ms 초과 지연 병목 단계입니다. 상단 '병목 체크리스트'로 추적 항목을 등록하세요."
-                : "정상 기록된 단계입니다. 필요 시 연결 운영 이력(#" + (activeSpan.auditSeq || "-") + ")에서 원장 해시를 교차 검증하세요."));
+                ? (activeSpan.durationMeasured === false
+                  ? "이전 단계 이후 500ms 이상 경과한 구간입니다. 필요 시 상단 '조사 체크리스트 추가'로 후속 확인을 등록하세요."
+                  : "500ms를 초과한 지연 단계입니다. 상단 '조사 체크리스트 추가'로 후속 확인을 등록하세요.")
+                : "정상 기록된 단계입니다. 필요 시 연결 운영 이력(#" + (activeSpan.auditSeq || "-") + ")에서 기록 위변조 여부를 확인하세요."));
           selAdviceEl.classList.add("insp-kv-wrap");
           selAdviceEl.setAttribute("data-ut-tip", adviceTxt);
           selAdviceEl.textContent = adviceTxt;
         }
         var techRowsHost = document.getElementById("evTraceSelTechRows");
         if (techRowsHost) {
+          var readableSource = activeSpan.sourceLabel
+            || (activeSpan.rawSource === "process_event" ? "워크플로 실행 기록" : (activeSpan.rawSource === "audit_log" ? "운영 이력 기록" : "운영 기록"));
           var traceTechRows = [
             makeTechRow("사건 추적 번호", traceState.id || "-"),
-            makeTechRow("원본 이벤트 키", activeSpan.rawKind || activeSpan.name || "-"),
-            makeTechRow("원본 기록 출처", activeSpan.rawSource || "-")
+            makeTechRow("기록 출처 구분", readableSource),
+            makeTechRow("처리 구분", activeSpan.tier || "-")
           ];
-          if (activeSpan.rawStepId) traceTechRows.push(makeTechRow("원본 단계 ID", activeSpan.rawStepId));
+          if (activeSpan.stepLabel) traceTechRows.push(makeTechRow("세부 단계명", activeSpan.stepLabel));
           var spanStartStr = (activeSpan.startedAt || activeSpan.recordedAt) ? safeFormatTimezone(activeSpan.startedAt || activeSpan.recordedAt, "full") : "-";
           var spanEndStr = activeSpan.endedAt ? safeFormatTimezone(activeSpan.endedAt, "full") : spanStartStr;
           traceTechRows.push(
             makeTechRow("연결 운영 이력 번호", activeSpan.auditSeq ? ("#" + activeSpan.auditSeq) : "-"),
             makeTechRow("시작 · 종료 시각", spanStartStr === spanEndStr ? spanStartStr : (spanStartStr + " → " + spanEndStr)),
-            makeTechRow("기록 시각 (UTC 원본)", activeSpan.recordedAt || "-")
-          );
-          var spanPayloadObj = {
-            correlation_id: traceState.id || null,
-            seq: activeSpan.seq || null,
-            step_id: activeSpan.rawStepId || null,
-            kind: activeSpan.rawKind || activeSpan.name || null,
-            source_table: activeSpan.rawSource || null,
-            actor: activeSpan.actor || null,
-            tier: activeSpan.tier || null,
-            status: activeSpan.status || null,
-            offset: activeSpan.offset || null,
-            audit_seq: activeSpan.auditSeq || null,
-            recorded_at: activeSpan.recordedAt || null,
-            summary: activeSpan.body || null
-          };
-          traceTechRows.push(
-            mk("div", { className: "ev-code-host", style: { marginTop: "6px" } }, [
-              createHighlightedCodeBlock(JSON.stringify(spanPayloadObj, null, 2), "json", {
-                title: "선택 Span Payload (JSON)",
-                maxHeight: "200px"
-              })
-            ])
+            makeTechRow("소요 측정 구분", activeSpan.durationMeasured ? "단계 자체 실측 지연" : "이전 단계와의 시각 간격")
           );
           techRowsHost.replaceChildren.apply(techRowsHost, traceTechRows);
         }
@@ -1061,15 +1082,11 @@
       }, [
         mk("span", { text: "이 사건의 원인 분석 보기" })
       ]);
-      var traceTargetLink = resolveTargetCrossLink(tr.target, "");
       linksHost.replaceChildren(
         auditLinkBtn,
         rcaLinkBtn,
-        mk("a", { className: "insp-action-item", "data-action-surface": "navigate", href: traceTargetLink.href }, [
-          mk("span", { text: traceTargetLink.isRule ? "운영 규칙 카탈로그 보기" : "영향 리소스 관계도 보기" })
-        ]),
         mk("button", { type: "button", className: "insp-action-item", "data-open-chat-context": "", "data-action-surface": "chat" }, [
-          mk("span", { text: "AI에게 이 단계 근거 물어보기" })
+          mk("span", { text: "AI에게 이 단계 상세 물어보기" })
         ])
       );
 
@@ -1083,7 +1100,7 @@
           var isBn = idx === bottleneckIdx && maxSpanMs > 0 && tr.spans.length > 1;
           var nameCellChildren = [mk("span", { text: sp.name })];
           if (isBn) {
-            nameCellChildren.push(mk("span", { className: "ev-bottleneck-badge", text: "병목" }));
+            nameCellChildren.push(mk("span", { className: "ev-bottleneck-badge", text: sp.durationMeasured === false ? "최장 구간" : "지연" }));
           }
           var isSpanOn = idx === traceState.spanIdx;
           function pickRawSpan() {
@@ -1103,10 +1120,10 @@
               }
             }
           }, [
-            mk("td", { className: "cell-mono", text: String(idx + 1) }),
+            mk("td", { className: "ev-num-tabular", text: String(idx + 1) }),
             mk("td", null, nameCellChildren),
             mk("td", { text: sp.actor }),
-            mk("td", { className: "cell-mono", text: sp.latencyLabel ? (sp.offset + " (" + sp.latencyLabel + ")") : sp.offset }),
+            mk("td", { className: "ev-num-tabular", text: sp.latencyLabel ? (sp.offset + " (" + sp.latencyLabel + ")") : sp.offset }),
             mk("td", { text: sp.status })
           ]);
         })
@@ -1139,7 +1156,7 @@
       traceAddChecklistBtn.addEventListener("click", function () {
         var tr = TRACES[traceState.id];
         if (!tr || !Array.isArray(tr.spans) || tr.spans.length === 0) {
-          showToast("체크리스트에 추가할 실행 추적 스팬이 없습니다.");
+          showToast("체크리스트에 추가할 실행 단계가 없습니다.");
           return;
         }
         var bottleneckSpan = null;
@@ -1151,10 +1168,10 @@
           }
         });
         var pickSpan = bottleneckSpan || tr.spans[traceState.spanIdx] || tr.spans[0];
-        var durTxt = typeof pickSpan.durationMs === "number" ? safeFormatDurationMs(pickSpan.durationMs) : (pickSpan.latencyLabel || pickSpan.offset || "미측정");
+        var durTxt = pickSpan.latencyLabel || (typeof pickSpan.durationMs === "number" ? safeFormatDurationMs(pickSpan.durationMs) : (pickSpan.offset || "미측정"));
         safeAddChecklistItem(
-          "병목 스팬 조사 · " + (pickSpan.name || "단계") + " (" + durTxt + ")",
-          "상관 ID: " + (traceState.id || "-") + " · 담당 주체: " + (pickSpan.actor || "-") + " · 상태: " + (pickSpan.status || "-"),
+          "지연 단계 조사 · " + (pickSpan.name || "단계") + " (" + durTxt + ")",
+          "사건 추적 번호: " + (traceState.id || "-") + " · 담당 주체: " + (pickSpan.actor || "-") + " · 상태: " + (pickSpan.status || "-"),
           { panel: "trace", correlation_id: traceState.id || null, duration_ms: pickSpan.durationMs || null },
           this
         );
@@ -1181,7 +1198,7 @@
       traceExportCsvBtn.addEventListener("click", function () {
         var tr = TRACES[traceState.id];
         if (!tr || !Array.isArray(tr.spans) || tr.spans.length === 0) {
-          showToast("내보낼 실행 추적 스팬이 없습니다.");
+          showToast("내보낼 실행 단계가 없습니다.");
           return;
         }
         var cols = ["order", "correlation_id", "step_name", "actor", "offset", "duration_ms", "status", "tier", "audit_seq", "recorded_at"];
@@ -1203,8 +1220,8 @@
         safeExportCsvRows(
           cols,
           rows,
-          "trace-spans-" + safeCid + ".csv",
-          "실행 추적 스팬 " + rows.length + "건을 CSV로 내보냈습니다.",
+          "trace-steps-" + safeCid + ".csv",
+          "실행 단계 " + rows.length + "건을 CSV로 내보냈습니다.",
           document.getElementById("evTraceShareMenuBtn")
         );
       });
@@ -1214,7 +1231,7 @@
       traceExportJsonlBtn.addEventListener("click", function () {
         var tr = TRACES[traceState.id];
         if (!tr || !Array.isArray(tr.spans) || tr.spans.length === 0) {
-          showToast("내보낼 실행 추적 스팬이 없습니다.");
+          showToast("내보낼 실행 단계가 없습니다.");
           return;
         }
         var safeCid = String(traceState.id || "trace").replace(/[^A-Za-z0-9._-]/g, "-");
@@ -1226,7 +1243,7 @@
             actor: sp.actor || "",
             offset: sp.offset || "",
             duration_ms: typeof sp.durationMs === "number" ? sp.durationMs : null,
-            duration_label: typeof sp.durationMs === "number" ? safeFormatDurationMs(sp.durationMs) : (sp.latencyLabel || ""),
+            duration_label: sp.latencyLabel || (typeof sp.durationMs === "number" ? safeFormatDurationMs(sp.durationMs) : ""),
             status: sp.status || "",
             tier: sp.tier || "",
             audit_seq: sp.auditSeq || null,
@@ -1235,8 +1252,8 @@
         });
         safeExportJsonl(
           records,
-          "trace-spans-" + safeCid + ".jsonl",
-          "실행 추적 스팬 " + records.length + "건을 JSONL로 내보냈습니다.",
+          "trace-steps-" + safeCid + ".jsonl",
+          "실행 단계 " + records.length + "건을 JSONL로 내보냈습니다.",
           document.getElementById("evTraceShareMenuBtn")
         );
       });
@@ -1253,7 +1270,7 @@
       } else if (TRACES[traceState.id]) {
         traceState.spanIdx = TRACES[traceState.id].defaultSpan || 0;
         renderTrace();
-        showToast("선택한 사건의 실행 추적 워터폴과 데이터 계통을 갱신했습니다.");
+        showToast("선택한 사건의 실행 타임라인과 판단 흐름을 갱신했습니다.");
       }
     });
     function setTraceLookupError(msg) {
@@ -1273,7 +1290,7 @@
       if (!inputEl) return;
       var q = inputEl.value.trim();
       if (!q) {
-        setTraceLookupError("조회할 사건 추적 ID를 입력해 주세요. (예: corr-8a91f)");
+        setTraceLookupError("조회할 사건 추적 번호를 입력해 주세요. (예: corr-8a91f)");
         inputEl.focus();
         return;
       }
@@ -1301,7 +1318,7 @@
         traceState.id = q;
         traceState.spanIdx = TRACES[q].defaultSpan || 0;
         renderTrace();
-        showToast("선택한 실행 추적 워터폴을 열었습니다.");
+        showToast("선택한 실행 타임라인을 열었습니다.");
       } else {
         setTraceLookupError("Sample 모드에서 해당 사건 추적 번호를 찾을 수 없습니다.");
       }
@@ -1398,7 +1415,7 @@
         ],
         competingHypotheses: [
           { verdict: "adopted", verdictLabel: "근거 확인", title: "배포 Rev#4810 커넥션 해제 누락", supporting: "배포 14.2초 후 커넥션 98/100 급증 · 온톨로지 의존 경로 일치", missingOrRefuting: "독립 관측 및 운영 이력 대조 완료" },
-          { verdict: "abstained", verdictLabel: "근거 부족 보류", title: "AKS-DB 네트워크 패킷 손실", supporting: "지연 급증 시점과 중첩 가능성", missingOrRefuting: "네트워크 패킷 손실 원천 지표 미연결 (0 대체 금지)" },
+          { verdict: "abstained", verdictLabel: "근거 부족 보류", title: "AKS-DB 네트워크 패킷 손실", supporting: "지연 급증 시점과 중첩 가능성", missingOrRefuting: "네트워크 패킷 손실 원천 지표 미연결" },
           { verdict: "refuted", verdictLabel: "반증 기각 (비인과)", title: "cdn-cache-warmup · nightly-backup-job", supporting: "동일 시간대 실행 로그 존재", missingOrRefuting: "의존 경로 0건 및 스토리지 IOPS 정상(1.4ms)으로 기각" }
         ],
         blastRadius: {
@@ -1419,7 +1436,7 @@
           { label: "RCA 보고서 프리뷰 열기", tab: "reports" }
         ],
         abstainedTitle: "보류 가설 #2 · 네트워크 패킷 손실 가능성",
-        abstainedBody: "신뢰도: 데이터 없음 (미수집 · 0 대체 금지): AKS-DB 구간 패킷 손실 원천 지표가 미연결 상태여서 추측하지 않고 명시적으로 보류했습니다."
+        abstainedBody: "신뢰도: 데이터 없음 (미수집): AKS-DB 구간 패킷 손실 원천 지표가 미연결 상태여서 추측하지 않고 명시적으로 보류했습니다."
       },
       "rca-439": {
         title: "RCA-2026-439 · prod-aks-02 간헐적 응답 지연 (근거 부족으로 보류됨)",
@@ -1430,7 +1447,7 @@
         severityRaw: "medium",
         openedAt: "2026-11-25T18:10:00Z",
         nodes: [
-          { id: "root", x: 12, role: "보류 가설", roleColor: "var(--cs-text-soft)", stroke: "var(--cs-hairline)", icon: "/azure-icons/monitor.svg", title: "외부 결제 게이트웨이 지연?", sub: "원천 트레이스 미수집", detail: "외부 결제 구간 응답 트레이스가 수집되지 않아 근본 원인으로 확정할 수 없습니다. (데이터 없음 · 0 대체 금지)", uncertain: true },
+          { id: "root", x: 12, role: "보류 가설", roleColor: "var(--cs-text-soft)", stroke: "var(--cs-hairline)", icon: "/azure-icons/monitor.svg", title: "외부 결제 게이트웨이 지연?", sub: "원천 트레이스 미수집", detail: "외부 결제 구간 응답 트레이스가 수집되지 않아 근본 원인으로 확정할 수 없습니다. (데이터 없음)", uncertain: true },
           { id: "prop", x: 282, role: "부분 근거", roleColor: "var(--sig-sre-text)", stroke: "var(--sig-sre)", icon: "/azure-icons/kubernetes-services.svg", title: "prod-aks-02 워커 대기", sub: "스레드 대기 증가 관측", detail: "애플리케이션 스레드 대기 증가는 관측되었으나 내부 CPU/메모리 포화는 확인되지 않았습니다." },
           { id: "fail", x: 552, role: "관측 증상", roleColor: "var(--sig-human-text)", stroke: "var(--sig-human)", icon: "/azure-icons/application-gateway.svg", title: "P99 지연 2.8초 상승", sub: "오류율 정상 (0.02%)", detail: "5xx 장애는 없으나 P99 지연만 일시 상승했습니다. 추가 관측 데이터 연결이 필요합니다." }
         ],

@@ -3,11 +3,10 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 #[cfg(test)]
 pub(super) const TEMPLATE: &str = crate::template_loader::EMBEDDED_LABS;
 
-pub(super) const PANELS: [&str; 8] = [
+pub(super) const PANELS: [&str; 14] = [
     "labs",
     "aks-commerce",
     "assurance-twin",
@@ -16,6 +15,12 @@ pub(super) const PANELS: [&str; 8] = [
     "context-selection-comparisons",
     "agent-gateway",
     "threat-map",
+    "components-overview",
+    "components-drawer",
+    "components-actions",
+    "components-data",
+    "components-chat",
+    "components-visuals",
 ];
 
 pub(super) const SANDBOX_SCOPE: &str = "lab-sandbox";
@@ -31,7 +36,10 @@ pub fn panel_ids() -> &'static [&'static str] {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/labs", get(page_labs))
-        .route("/labs/labs", get(|| async { axum::response::Redirect::permanent("/labs") }))
+        .route(
+            "/labs/labs",
+            get(|| async { axum::response::Redirect::permanent("/labs") }),
+        )
         .route("/api/v4/labs/summary", get(api_labs_summary))
         .route("/api/v4/labs/aks-commerce", get(api_labs_aks_commerce))
         .route("/api/v4/labs/assurance-twin", get(api_labs_assurance_twin))
@@ -199,8 +207,8 @@ pub(super) fn percent_encode_query_component(input: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(input.len());
     for byte in input.bytes() {
-        let is_unreserved = byte.is_ascii_alphanumeric()
-            || matches!(byte, b'-' | b'_' | b'.' | b'~');
+        let is_unreserved =
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~');
         if is_unreserved {
             out.push(char::from(byte));
         } else {
@@ -217,8 +225,14 @@ pub(super) fn outcome_reason(up: &UpstreamOutcome) -> String {
         return "operator-service offline or unreachable".to_string();
     }
     match up.status {
-        401 | 403 => format!("operator-service unauthenticated or forbidden (HTTP {})", up.status),
-        404 | 503 => format!("operator-service projection unavailable (HTTP {})", up.status),
+        401 | 403 => format!(
+            "operator-service unauthenticated or forbidden (HTTP {})",
+            up.status
+        ),
+        404 | 503 => format!(
+            "operator-service projection unavailable (HTTP {})",
+            up.status
+        ),
         200 => "operator-service returned non-JSON payload".to_string(),
         code => format!("operator-service returned HTTP {code}"),
     }
@@ -315,7 +329,9 @@ pub(super) fn build_not_measured_response(
     extra: Vec<(&str, Value)>,
 ) -> Response {
     let reason = outcome_reason(up);
-    let mut envelope = state.upstream.not_measured_envelope("labs", endpoint, &reason);
+    let mut envelope = state
+        .upstream
+        .not_measured_envelope("labs", endpoint, &reason);
     if let Value::Object(ref mut obj) = envelope {
         obj.insert("schema_version".to_string(), json!(SCHEMA_VERSION));
         obj.insert("panel".to_string(), json!(panel));
@@ -449,7 +465,10 @@ pub(super) fn merge_db_enrichment(payload: &mut Value, db_val: &Value) {
     }
 }
 
-pub(super) async fn api_labs_summary(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn api_labs_summary(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let auth = extract_auth(&headers);
     let extra = vec![
         ("panel_count", json!(PANELS.len())),
@@ -673,7 +692,10 @@ pub(super) struct TwinScenarioModel {
     pub(super) initial_state: BTreeMap<String, f64>,
 }
 
-pub(super) fn twin_scenario_model(scenario_kind: &str, blast_hops: usize) -> Option<TwinScenarioModel> {
+pub(super) fn twin_scenario_model(
+    scenario_kind: &str,
+    blast_hops: usize,
+) -> Option<TwinScenarioModel> {
     let blast_factor = 1.0 + (blast_hops.min(12) as f64 * 0.04);
     match scenario_kind {
         "scale_capacity" => {
@@ -894,7 +916,10 @@ pub(super) async fn api_labs_assurance_twin_simulate(
             "branches must contain between 1 and 8 scenarios",
         );
     }
-    if !(1..=32).contains(&req.steps) || !req.damping.is_finite() || !(0.05..=0.95).contains(&req.damping) {
+    if !(1..=32).contains(&req.steps)
+        || !req.damping.is_finite()
+        || !(0.05..=0.95).contains(&req.damping)
+    {
         return build_bad_request_response(
             "assurance-twin",
             "/api/v4/labs/assurance-twin/simulate",
@@ -1028,40 +1053,46 @@ pub(super) async fn api_labs_assurance_twin_simulate(
         })
         .collect();
 
-    let (ontology_grounding, ontology_rev, target_label, target_type, direct_links, blast_nodes_json) =
-        match blast {
-            Some(b) => {
-                let nodes: Vec<Value> = b
-                    .two_hop_nodes
-                    .iter()
-                    .map(|n| {
-                        json!({
-                            "id": n.id,
-                            "label": n.label,
-                            "resource_type": n.resource_type,
-                            "hop": n.hop,
-                            "via_link": n.via_link
-                        })
+    let (
+        ontology_grounding,
+        ontology_rev,
+        target_label,
+        target_type,
+        direct_links,
+        blast_nodes_json,
+    ) = match blast {
+        Some(b) => {
+            let nodes: Vec<Value> = b
+                .two_hop_nodes
+                .iter()
+                .map(|n| {
+                    json!({
+                        "id": n.id,
+                        "label": n.label,
+                        "resource_type": n.resource_type,
+                        "hop": n.hop,
+                        "via_link": n.via_link
                     })
-                    .collect();
-                (
-                    "measured_postgres_ontology",
-                    format!("ontology-rev-{}", b.ontology_revision),
-                    b.target_label,
-                    b.target_resource_type,
-                    Some(b.direct_links),
-                    nodes,
-                )
-            }
-            None => (
-                "sandbox_structural_model",
-                String::from("not-measured"),
-                target.to_string(),
-                String::from("SandboxTarget"),
-                None,
-                Vec::new(),
-            ),
-        };
+                })
+                .collect();
+            (
+                "measured_postgres_ontology",
+                format!("ontology-rev-{}", b.ontology_revision),
+                b.target_label,
+                b.target_resource_type,
+                Some(b.direct_links),
+                nodes,
+            )
+        }
+        None => (
+            "sandbox_structural_model",
+            String::from("not-measured"),
+            target.to_string(),
+            String::from("SandboxTarget"),
+            None,
+            Vec::new(),
+        ),
+    };
 
     let source = if ontology_grounding == "measured_postgres_ontology" {
         "fdai-domain-core+postgres-ontology"

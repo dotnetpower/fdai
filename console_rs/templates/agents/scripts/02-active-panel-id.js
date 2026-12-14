@@ -339,12 +339,16 @@
       agentRecentCache.set(agentName, { ts: Date.now(), items });
       a.liveRecentItems = items;
       if (la.event_count != null) a.liveEventCount = Number(la.event_count);
+      if (la.event_count_7d != null) a.liveEventCount7d = Number(la.event_count_7d);
       if (Array.isArray(la.modes)) a.liveModes = la.modes;
       const tsMs = parseEventEpochMs(la);
       if (tsMs != null) a.since = H.timestamp(tsMs);
       if (agState.selected === agentName) {
         renderAgentsInspector(agentName, { skipFetch: true });
         renderCanvasSummaryCard(agentName);
+      }
+      if (typeof hoState === "object" && hoState && hoState.target === agentName && hoState.measured && typeof renderHandoverChecklist === "function") {
+        renderHandoverChecklist();
       }
       const bd = document.getElementById("fdaiDrawerBackdrop");
       if (bd && !bd.hidden && bd.getAttribute("data-drawer-agent") === agentName) {
@@ -366,64 +370,71 @@
       return `${diffDay}일 전`;
     }
 
+    function getAgentAuthoritySummary(a) {
+      if (!a) return { label: "읽기 전용", tone: "live", desc: "관측·추론·감사 기록만 수행합니다." };
+      if (a.name === "Thor") {
+        return { label: "실행 권한 (격리 실행)", tone: "sre", desc: "승인(Var) 완료 작업만 7중 안전장치 하에 격리 실행합니다." };
+      }
+      if (a.name === "Var") {
+        return { label: "담당자 승인 중재", tone: "human", desc: "담당자의 명시적 승인을 중재하며 직접 변경·실행하지 않습니다." };
+      }
+      if (a.name === "Forseti" || a.name === "Loki") {
+        return {
+          label: a.name === "Loki" ? "승인 게이트 (카오스)" : "정책 · 위험 게이트",
+          tone: "human",
+          desc: a.name === "Loki"
+            ? "카오스 검증 시나리오 제안 전용이며 실행은 담당자 승인이 필수입니다."
+            : "정책·위험등급(A0~A4) 판정만 수행하며 직접 실행하지 않습니다."
+        };
+      }
+      return { label: "읽기 전용 (관측 · 분석)", tone: "live", desc: "관측·추론·증거 검증만 수행하며 리소스를 직접 변경하지 않습니다." };
+    }
+
     function buildRichAgentBlocks(a, opts) {
       const options = opts || {};
       const liveMode = isLiveModeNow();
       const totalAll = getPantheonTotalEvents();
       const evCount = typeof a.liveEventCount === "number" ? a.liveEventCount : null;
+      const evCount7d = typeof a.liveEventCount7d === "number" ? a.liveEventCount7d : null;
       const sharePct = (evCount != null && totalAll > 0) ? Math.round((evCount / totalAll) * 1000) / 10 : null;
       const modeVal = a.liveModes && a.liveModes.length
         ? a.liveModes.map((mv) => H.modeShort(mv)).join(" · ")
         : (liveMode ? (evCount != null ? "기록 없음" : "미측정") : "Sample 표본");
-      const stewardPrimary = liveMode && !a.stewardMeasured ? "미측정" : a.primary;
+      const auth = getAgentAuthoritySummary(a);
+      const isPrimUnassigned = liveMode && a.stewardMeasured && a.name !== "Loki" && !a.isAutonomousOnly
+        && (Boolean(a.isPlaceholderSteward) || !a.primary || String(a.primary).startsWith("미지정") || a.primary === "미측정");
+      const stewardPrimary = liveMode && !a.stewardMeasured
+        ? "미측정"
+        : (a.name === "Loki" || a.isAutonomousOnly ? "자율 예외" : (isPrimUnassigned ? "미배정" : a.primary));
       const stewardBackup = liveMode && !a.stewardMeasured
         ? "미측정"
-        : (a.backup || (a.name === "Loki" || a.isAutonomousOnly ? "자율 예외 (승인 필요)" : "미지정"));
+        : (a.backup || (a.name === "Loki" || a.isAutonomousOnly ? "플랫폼 관리자" : "미배정"));
+      const isStewardAtRisk = liveMode && a.stewardMeasured && a.name !== "Loki" && !a.isAutonomousOnly
+        && (isPrimUnassigned || !a.backup);
 
       const blocks = [];
 
-      // Block 1: 3-second operator briefing
-      const sharePhrase = sharePct != null && evCount > 0
-        ? `전체 판테온 활동의 ${sharePct}% (${evCount.toLocaleString()} / ${totalAll.toLocaleString()}건)를 처리 중입니다. `
-        : (liveMode && (a.status === "idle" || a.status === "unobserved")
-            ? "현재 대기 또는 미확인 상태입니다: 작업 이력에서 과거 기록을 보거나 담당자·인수인계에서 백업 체계를 점검하세요. "
-            : "");
-      blocks.push(createSummaryCallout(`${sharePhrase}${a.work} · ${a.separation}`));
-
-      // Block 2: Activity Share Gauge & Runtime Mode (shared .cs-dr-* primitives + honest unmeasured state)
-      const isMeterUnmeasured = liveMode && evCount == null;
-      const gaugeFillPct = sharePct != null ? Math.max(evCount > 0 ? 4 : 0, Math.min(100, sharePct)) : (liveMode ? 0 : (a.status === "working" ? 68 : a.status === "watching" ? 36 : 8));
-      const eventValText = evCount != null
-        ? (evCount > 0 ? `${evCount.toLocaleString()}건 (${sharePct != null ? `${sharePct}%` : "실측"})` : "활동 0건 · 대기")
-        : (liveMode ? "미측정" : "Sample 표본");
-      const gaugeBar = createEl("div", {
-        className: `cs-dr-meter${isMeterUnmeasured ? " is-unmeasured" : ""}`,
-        attrs: {
-          "data-ut-title": `${a.name} 활동 비중`,
-          "data-ut-val": isMeterUnmeasured ? "미측정" : `${gaugeFillPct}%`,
-          "data-ut-body": isMeterUnmeasured
-            ? "운영 이력 활동량이 아직 수집되지 않아 0%로 대체하지 않습니다."
-            : `전체 판테온 활동 대비 ${a.name} 처리 비중 (${eventValText})`,
-          "data-ut-tone": isMeterUnmeasured ? "neutral" : safeTone(a.tone)
-        }
-      },
-        isMeterUnmeasured
-          ? null
-          : createEl("div", { className: "cs-dr-meter-bar", style: `width:${gaugeFillPct}%;background:${statusDotColor(a.status)}` })
-      );
+      // Block 1: Operational summary + 4 high-signal live metrics (7d count, authority boundary, recency, steward)
+      const active7dText = evCount7d != null
+        ? (evCount7d > 0 ? `${evCount7d.toLocaleString()}건` : "0건 (대기)")
+        : (evCount != null
+            ? (evCount > 0 ? `${evCount.toLocaleString()}건 (누적)` : "0건 (대기)")
+            : (liveMode ? "미측정" : "Sample 표본"));
+      const shareLabel = sharePct != null && evCount > 0 ? ` · 전체 ${sharePct}%` : "";
+      const kvGrid = createKvGridEl([
+        ["최근 7일 활동", `${active7dText}${shareLabel}`],
+        ["권한 경계", createBadgeEl(auth.tone, auth.label)],
+        ["실행 모드 · 최근 관측", `${modeVal} · ${a.observed && a.since ? a.since : "미측정"}`],
+        ["주 / 백업 담당자", isStewardAtRisk
+          ? createBadgeEl("sre", `주 ${stewardPrimary} · 백업 ${stewardBackup}`)
+          : `주 ${stewardPrimary} · 백업 ${stewardBackup}`]
+      ]);
       blocks.push(createEl("div", { className: "ag-dr-section cs-dr-section" },
-        createEl("div", { className: "ag-dr-sec-head" },
-          createEl("span", { className: "cs-dr-section-title", text: "활동 비중 및 실행 모드" }),
-          createEl("span", { className: "cell-mono", text: eventValText })
-        ),
-        gaugeBar,
-        createEl("div", { className: "ag-dr-bar-legend" },
-          createEl("span", { text: `모드: ${modeVal}` }),
-          createEl("span", { text: `최근 관측: ${a.observed && a.since ? a.since : "미측정"}` })
-        )
+        createSummaryCallout(`${a.work} (${auth.desc})`),
+        kvGrid
       ));
 
-      // Block 3: Top Recent Observed Events (deduplicated consecutive repeats + relative age + deep links)
+      // Block 2: Top 3 Recent Observed Events (deduplicated + relative age + deep links)
       let recentRows = [];
       if (liveMode) {
         if (Array.isArray(a.liveRecentItems)) {
@@ -464,7 +475,7 @@
               href: Sel.buildUrl("agent-activity", `${cid}::seq-${r.seq || 0}`)
             });
           });
-          recentRows = grouped.slice(0, 4).map((g) => ({
+          recentRows = grouped.slice(0, 3).map((g) => ({
             title: g.repeatCount > 1 ? `${g.title} (×${g.repeatCount})` : g.title,
             sub: g.sub,
             badge: g.badge,
@@ -481,13 +492,17 @@
           badge: s.tier,
           tone: s.tone,
           href: Sel.buildUrl("agent-activity", `${tr.id}::${s.id}`)
-        }))).slice(0, 4);
+        }))).slice(0, 3);
       }
 
       const evList = createEl("div", { className: "ag-dr-event-list" });
       if (recentRows.length > 0) {
         recentRows.forEach((ev) => {
-          evList.appendChild(createEl("a", { className: "ag-dr-event-row cs-dr-event-row", href: ev.href },
+          evList.appendChild(createEl("a", {
+            className: "ag-dr-event-row cs-dr-event-row",
+            attrs: { "data-action-surface": "navigate" },
+            href: ev.href
+          },
             createEl("div", { style: "min-width:0;display:grid;gap:2px" },
               createEl("span", { className: "ag-dr-event-title", attrs: { title: ev.title }, text: ev.title }),
               createEl("span", { className: "ag-dr-event-sub", attrs: { title: ev.sub }, text: ev.sub })
@@ -498,8 +513,8 @@
       } else {
         const emptyMsg = liveMode
           ? (evCount === 0
-              ? "최근 기록된 활동이 없어 대기 중입니다."
-              : (Array.isArray(a.liveRecentItems) ? "표시할 상세 사건 기록이 없습니다." : "최근 실측 사건을 불러오는 중..."))
+              ? "최근 처리 이벤트가 없어 대기 중입니다."
+              : (Array.isArray(a.liveRecentItems) ? "표시할 상세 이벤트 기록이 없습니다." : "최근 처리 이벤트를 불러오는 중..."))
           : "Sample 표본 이력에 이 에이전트 단계가 없습니다.";
         evList.appendChild(createEl("p", {
           className: "insp-summary",
@@ -509,8 +524,9 @@
       }
       blocks.push(createEl("div", { className: "ag-dr-section cs-dr-section cs-subpanel" },
         createEl("div", { className: "ag-dr-sec-head" },
-          createEl("span", { className: "cs-dr-section-title", text: `최근 실측 사건 (Top ${Math.max(recentRows.length, 3)})` }),
+          createEl("span", { className: "cs-dr-section-title", text: "최근 처리 작업 (상위 3건)" }),
           createEl("a", {
+            attrs: { "data-action-surface": "navigate" },
             href: Sel.buildUrl("agent-activity", "", { agent: a.name }),
             style: "font-size:12px;color:var(--cs-text-soft);text-decoration:none",
             text: "전체 이력 →"
@@ -519,7 +535,7 @@
         evList
       ));
 
-      // Block 4: Handoff Collaboration Chain & Accountability Steward
+      // Block 3: Collaboration Handoff Chain (clickable peers)
       const graph = AGENT_HANDOFF_GRAPH[a.name] || { upstream: [], downstream: [] };
       const chainWrap = createEl("div", { className: "ag-handoff-chain cs-handoff-chain" });
       const pickPeer = (peerName) => {
@@ -545,9 +561,9 @@
         }
       };
       if (graph.upstream.length) {
-        graph.upstream.slice(0, 3).forEach((nm) => {
+        graph.upstream.forEach((nm) => {
           chainWrap.appendChild(createEl("button", {
-            type: "button", className: "ag-handoff-chip", text: nm,
+            type: "button", className: "ag-handoff-chip", attrs: { "data-action-surface": "none" }, text: nm,
             onClick: () => pickPeer(nm)
           }));
         });
@@ -556,43 +572,20 @@
       chainWrap.appendChild(createEl("span", { className: "ag-handoff-chip is-current", text: a.name }));
       if (graph.downstream.length) {
         chainWrap.appendChild(createEl("span", { text: "→" }));
-        graph.downstream.slice(0, 3).forEach((nm) => {
+        graph.downstream.forEach((nm) => {
           chainWrap.appendChild(createEl("button", {
-            type: "button", className: "ag-handoff-chip", text: nm,
+            type: "button", className: "ag-handoff-chip", attrs: { "data-action-surface": "none" }, text: nm,
             onClick: () => pickPeer(nm)
           }));
         });
       }
       blocks.push(createEl("div", { className: "ag-dr-section cs-dr-section cs-subpanel" },
         createEl("div", { className: "ag-dr-sec-head" },
-          createEl("span", { className: "cs-dr-section-title", text: "협력 핸드오프 및 담당자" }),
-          createEl("span", { text: a.branchLabel })
+          createEl("span", { className: "cs-dr-section-title", text: "협력 에이전트 체인" }),
+          createEl("span", { text: `보고 상위: ${a.reportsTo || "-"}` })
         ),
-        chainWrap,
-        createKvEl("주 / 백업 담당자", `${stewardPrimary} / ${stewardBackup}`)
+        chainWrap
       ));
-
-      // Block 5: Next Recommended Actions + Collapsible Technical Details
-      const techRows = [
-        ["에이전트 식별자", a.id],
-        ["역할 정의", a.role],
-        ["보고 상위", a.reportsTo],
-        ["권한 경계", a.authority],
-        ["소유 리소스 유형", `${a.owns.length}종`],
-        ["구독 토픽", a.subscribes.join(", ")],
-        ["발행 토픽", a.publishes.join(", ")]
-      ];
-      if (a.rawIncidentKey) techRows.push(["최신 원본 액션 키", a.rawIncidentKey]);
-      if (a.liveDirectCount != null) {
-        techRows.push(["원장 집계 내역", `직접 ${Number(a.liveDirectCount).toLocaleString()}건 · 귀속 ${Number(a.liveAttributedCount || 0).toLocaleString()}건`]);
-      }
-      const techDetails = createTechDetailsEl(techRows, [
-        createEl("div", { style: "margin-top:4px" },
-          createEl("span", { style: "font-size:12px;color:var(--cs-text-soft);display:block;margin-bottom:4px", text: `담당 리소스 유형 (${a.owns.length})` }),
-          createCodeChipsEl(a.owns)
-        )
-      ]);
-      if (techDetails) blocks.push(techDetails);
 
       return blocks;
     }
@@ -1018,58 +1011,15 @@
         createEl("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px" },
           createBadgeEl(a.tone, a.statusLabel),
           createEl("span", { className: "cell-mono", style: "font-size:12px;color:var(--cs-text-soft)", text: a.observed && a.since ? a.since : "미측정" })
-        ),
-        (() => {
-          const latestCorr = (Array.isArray(a.liveRecentItems) && a.liveRecentItems[0] && a.liveRecentItems[0].correlation_id)
-            ? String(a.liveRecentItems[0].correlation_id).trim()
-            : "";
-          const chipRow = createEl("div", { className: "ag-copy-chip-row" });
-          const makeCopyChip = (label, rawVal) => createEl("button", {
-            type: "button",
-            className: "fdai-copy-chip",
-            attrs: { "data-copy-value": rawVal, "aria-label": `${label} 복사: ${rawVal}`, title: `${label} 클릭하여 복사` },
-            onClick: (ev) => {
-              copyText(rawVal, label, ev.currentTarget);
-              window.fdaiAnnounce?.(`${label} ${rawVal} 복사됨`);
-            }
-          },
-            createEl("span", { className: "fdai-copy-chip-k", text: label }),
-            createEl("code", { className: "fdai-copy-chip-v", text: rawVal })
-          );
-          chipRow.appendChild(makeCopyChip("에이전트 ID", a.id || a.name.toLowerCase()));
-          if (latestCorr) {
-            chipRow.appendChild(makeCopyChip("추적 ID", latestCorr));
-          }
-          return chipRow;
-        })()
+        )
       );
 
       const richBlocks = buildRichAgentBlocks(a, opts);
 
-      const btnDrawer = createEl("button", {
-        type: "button", className: "insp-action-item",
-        attrs: { "data-action-surface": "sidebar" },
-        onClick: () => openSafeAgentDrawer(a)
-      }, createEl("span", { text: "자세히 보기" }));
-
-      const btnOrg = createEl("button", {
-        type: "button", className: "insp-action-item",
+      const primaryActBtn = createEl("button", {
+        type: "button", className: "cs-btn cs-btn-sm cs-btn-accent",
         attrs: { "data-action-surface": "navigate" },
-        onClick: () => {
-          orgState.selected = a.name;
-          renderOrgInspector(a.name);
-          highlightOrgNode(a.name);
-          if (isLiveModeNow() && typeof fetchPantheonAgentLive === "function") {
-            fetchPantheonAgentLive(a.name);
-          }
-          jumpToTab("pantheon");
-          Sel.set(a.id);
-        }
-      }, createEl("span", { text: "역할 · 3개 분기 협력 구조 보기" }));
-
-      const btnAct = createEl("button", {
-        type: "button", className: "insp-action-item",
-        attrs: { "data-action-surface": "navigate" },
+        text: `${a.name} 작업 이력 보기`,
         onClick: () => {
           actState.agent = a.name;
           const sel = document.getElementById("actAgentSelect");
@@ -1081,85 +1031,51 @@
           jumpToTab("agent-activity");
           Sel.set(a.id);
         }
-      }, createEl("span", { text: `${a.name} 작업 이력 전체 보기` }));
-
-      const btnHo = createEl("button", {
-        type: "button", className: "insp-action-item",
-        attrs: { "data-action-surface": "navigate" },
-        onClick: () => {
-          hoState.target = a.name;
-          const sel = document.getElementById("hoTargetSelect");
-          if (sel) sel.value = a.name;
-          renderHandoverChecklist();
-          jumpToTab("handover");
-          Sel.set(a.id);
-        }
-      }, createEl("span", { text: "담당자 · 단독 담당 위험 점검" }));
-
-      const btnAudit = createEl("a", {
-        className: "insp-action-item",
-        attrs: { "data-action-surface": "navigate" },
-        href: Sel.buildUrl("audit", a.id)
-      }, createEl("span", { text: "운영 이력 증적 보기" }));
-
-      const btnCross = ["Var", "Thor", "Forseti"].includes(a.name)
-        ? createEl("a", {
-            className: "insp-action-item",
-            attrs: { "data-action-surface": "navigate" },
-            href: Sel.buildUrl("hil-queue", a.id)
-          }, createEl("span", { text: "승인 요청 대기열 보기" }))
-        : createEl("a", {
-            className: "insp-action-item",
-            attrs: { "data-action-surface": "navigate" },
-            href: Sel.buildUrl("ontology", a.owns[0] || a.id)
-          }, createEl("span", { text: "온톨로지 담당 영역 보기" }));
-
-      const copySpecBtn = createEl("button", {
-        type: "button", className: "cs-btn cs-btn-sm",
-        attrs: { "data-action-surface": "copy", "aria-label": `${a.name} 스펙 JSON 복사` },
-        text: "스펙 JSON 복사",
-        onClick: (ev) => {
-          const specPayload = {
-            id: a.id, name: a.name, role: a.role, shortRole: a.shortRole,
-            branch: a.branch, layer: a.layer, roleGroup: AGENT_ROLE_GROUP_MAP[a.name] || "reason",
-            status: a.status, reportsTo: a.reportsTo, owns: a.owns, llm: a.llm
-          };
-          if (typeof window.fdaiCopyJson === "function") {
-            window.fdaiCopyJson(specPayload, ev.currentTarget);
-          } else {
-            copyText(JSON.stringify(specPayload, null, 2), `${a.name} 스펙 JSON`, ev.currentTarget);
-          }
-        }
       });
 
-      const addCheckBtn = createEl("button", {
+      const needsStewardFix = isLiveModeNow() && a.stewardMeasured && a.name !== "Loki" && !a.isAutonomousOnly
+        && (Boolean(a.isPlaceholderSteward) || !a.primary || String(a.primary).startsWith("미지정") || !a.backup);
+
+      const secRouteBtn = needsStewardFix
+        ? createEl("button", {
+            type: "button", className: "cs-btn cs-btn-sm",
+            attrs: { "data-action-surface": "navigate" },
+            text: "담당자 · 인수인계 점검",
+            onClick: () => {
+              hoState.target = a.name;
+              const sel = document.getElementById("hoTargetSelect");
+              if (sel) sel.value = a.name;
+              renderHandoverChecklist();
+              jumpToTab("handover");
+              Sel.set(a.id);
+            }
+          })
+        : createEl("button", {
+            type: "button", className: "cs-btn cs-btn-sm",
+            attrs: { "data-action-surface": "navigate" },
+            text: "역할 · 협력 구조",
+            onClick: () => {
+              orgState.selected = a.name;
+              renderOrgInspector(a.name);
+              highlightOrgNode(a.name);
+              if (isLiveModeNow() && typeof fetchPantheonAgentLive === "function") {
+                fetchPantheonAgentLive(a.name);
+              }
+              jumpToTab("pantheon");
+              Sel.set(a.id);
+            }
+          });
+
+      const secChatBtn = createEl("button", {
         type: "button", className: "cs-btn cs-btn-sm",
-        attrs: { "data-action-surface": "none", "aria-label": `${a.name} 점검 항목을 운영 체크리스트에 추가` },
-        text: "체크리스트 추가",
-        onClick: (ev) => {
-          addAgentsChecklistItem(
-            `[에이전트] ${a.name} (${a.statusLabel}) 상태 점검`,
-            `${a.shortRole} · 최근 작업: ${a.work || "미측정"}`,
-            ev.currentTarget
-          );
-        }
+        attrs: { "data-action-surface": "chat" },
+        text: `${a.name} 질문하기`,
+        onClick: () => askInChat(buildAgentChatPrompt(a))
       });
 
-      const btnRow = createEl("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
-        createCopyLinkBtn("agents", a.id, `${a.name} 고유 링크`),
-        copySpecBtn,
-        addCheckBtn,
-        createEl("button", {
-          type: "button", className: "cs-btn cs-btn-accent cs-btn-sm",
-          attrs: { "data-action-surface": "chat" },
-          text: `${a.name} 질문하기`,
-          onClick: () => askInChat(buildAgentChatPrompt(a))
-        })
-      );
-
-      const cardActions = createEl("div", { className: "insp-card cs-subpanel" },
-        createEl("div", { className: "insp-title", text: "권장 다음 행동 · 공유" }),
-        btnAct, btnOrg, btnHo, btnAudit, btnCross, btnDrawer, btnRow
+      const cardActions = createEl("div", { className: "ag-dr-section cs-dr-section" },
+        createEl("div", { className: "cs-dr-section-title", text: "바로 이동" }),
+        createEl("div", { className: "ag-insp-action-bar" }, primaryActBtn, secRouteBtn, secChatBtn)
       );
 
       setInspectorContent(document.getElementById("agInspector"), [cardHead, ...richBlocks, cardActions]);
@@ -1218,7 +1134,7 @@
       const legend = document.getElementById("agConstellationLegend");
       if (legend) {
         legend.textContent = liveMode
-          ? "실선: 보고 연결 · 흐르는 선: 실측 활성 경로 · 점선 테두리: 미관측 또는 상태 미확인 (0 대체 금지)"
+          ? "실선: 보고 연결 · 흐르는 선: 실측 활성 경로 · 연한 테두리: 미관측 또는 상태 미확인"
           : "실선: 보고 연결 · 주황 점선: 활성 인시던트(INC-2026-441) 협력 · 점선 테두리: 상태 미확인 (Sample)";
       }
       AGENTS.forEach((a) => {

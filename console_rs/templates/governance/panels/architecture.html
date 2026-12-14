@@ -1,11 +1,11 @@
-<section class="panel-view" data-panel-id="architecture" data-hub-root="ontology" data-panel-title="시스템 구성도" data-panel-summary="계층별 클라우드 아키텍처 토폴로지, 네트워크 경로 검증 및 인스펙터" hidden>
+<section class="panel-view" data-panel-id="architecture" data-hub-root="ontology" data-panel-title="시스템 구성도" data-panel-summary="계층별 클라우드 아키텍처 토폴로지, 네트워크 경로 검증 및 상세 패널" hidden>
   <div class="stat-strip" aria-label="시스템 구성도 핵심 요약">
-    <button type="button" class="stat-pill" data-drawer-title="시스템 구성도 · 관측 리소스" data-drawer-meta="도메인: governance · 실측" data-drawer-facts="항목|관측 리소스;상태|실측 대기" data-drawer-body="온톨로지 실측 리소스 수입니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">관측 리소스</span><span class="stat-pill-v">-</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="시스템 구성도 · 온톨로지 링크" data-drawer-meta="도메인: governance · 실측" data-drawer-facts="항목|검증된 링크;상태|실측 대기" data-drawer-body="온톨로지 실측 관계 수입니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">검증된 링크</span><span class="stat-pill-v">-</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="시스템 구성도 · 리소스 그룹" data-drawer-meta="도메인: governance · PostgreSQL 실측" data-drawer-facts="항목|리소스 그룹;상태|실측 대기" data-drawer-body="인벤토리에서 관측된 리소스 그룹 수입니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">리소스 그룹</span><span class="stat-pill-v">-</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="시스템 구성도 · 네트워크 경계" data-drawer-meta="도메인: governance · PostgreSQL 실측" data-drawer-facts="항목|네트워크 리소스;상태|실측 대기" data-drawer-body="VNet, Subnet, Private Endpoint, NSG 실측 수입니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">네트워크 경계</span><span class="stat-pill-v">-</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="시스템 구성도 · 관측 리소스" data-drawer-meta="시스템 구성도 · 토폴로지 리소스 집계" data-drawer-badge="집계 대기" data-drawer-tone="neutral" data-drawer-facts="관측 리소스|집계 대기;표시 방식|리소스 그룹·네트워크 계층 자동 배치;탐색 지원|리소스 클릭 시 연결 경로·인스펙터 동기화" data-drawer-body="활성 스냅샷에서 관측된 전체 클라우드 리소스 수와 현재 토폴로지 배치 현황을 요약합니다." data-drawer-href="/governance/ontology" data-drawer-href-label="온톨로지 상세 탐색"><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">관측 리소스</span><span class="stat-pill-v">-</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="시스템 구성도 · 검증된 링크" data-drawer-meta="시스템 구성도 · 의존성 연결 집계" data-drawer-badge="집계 대기" data-drawer-tone="neutral" data-drawer-facts="검증된 링크|집계 대기;포함 관계|네트워크 연결 · 포함 소속 · 서비스 호출;활용 용도|장애 전파 경로 및 변경 영향 반경 확인" data-drawer-body="구성도 내 리소스 간 검증된 연결 관계 수와 현재 스코프에 표시된 토폴로지 엣지 현황입니다." data-drawer-href="/governance/blast-radius" data-drawer-href-label="변경 영향 분석 열기"><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">검증된 링크</span><span class="stat-pill-v">-</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="시스템 구성도 · 리소스 그룹" data-drawer-meta="시스템 구성도 · 구독 경계 현황" data-drawer-badge="집계 대기" data-drawer-tone="neutral" data-drawer-facts="관측 리소스 그룹|집계 대기;스코프 전환|상단 드롭다운으로 특정 그룹 집중 탐색;연계 화면|관리 대상 범위 허용 목록과 교차 확인" data-drawer-body="인벤토리에서 관측된 리소스 그룹 분포와 주요 배포 지역을 요약합니다." data-drawer-href="/governance/scope" data-drawer-href-label="관리 대상 범위 확인"><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">리소스 그룹</span><span class="stat-pill-v">-</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="시스템 구성도 · 네트워크 경계" data-drawer-meta="시스템 구성도 · 네트워크 격리 구성" data-drawer-badge="집계 대기" data-drawer-tone="neutral" data-drawer-facts="핵심 구성|VNet · Subnet · Private Endpoint · NSG;점검 초점|외부 노출 경로 및 사설 연결 분리;연계 화면|네트워크 보안 규칙 점검" data-drawer-body="가상 네트워크, 서브넷, 프라이빗 엔드포인트, 보안 그룹(NSG) 등 핵심 네트워크 격리 리소스 현황입니다." data-drawer-href="/governance/rules" data-drawer-href-label="네트워크 보안 규칙 확인"><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">네트워크 경계</span><span class="stat-pill-v">-</span></button>
   </div>
-  <section class="graph-wb" data-graph-wb aria-label="시스템 구성도 - 실측 VNet·Subnet·리소스 그룹 인프라 및 네트워크 경로 워크벤치">
+  <section class="graph-wb" data-graph-wb aria-label="시스템 구성도 - VNet·Subnet·리소스 그룹 인프라 및 네트워크 경로 탐색 화면">
     <div class="graph-toolbar">
       <div class="toolbar-inline">
         <select class="cs-select" id="archScopeSelect" aria-label="구성도 범위 선택">
@@ -20,7 +20,7 @@
         <span class="cs-badge tone-live" id="archSummaryBadge"><span class="cs-dot"></span>실측 토폴로지 동기화 중</span>
         <button type="button" class="cs-btn cs-btn-sm" id="archFocusModeBtn" data-gov-focus-toggle data-action-surface="none" aria-pressed="false" aria-label="시스템 구성도 집중 모드 풀화면 전환">집중 모드</button>
         <button type="button" class="cs-btn cs-btn-sm" id="archCopyMdBtn" data-action-surface="copy" aria-label="시스템 구성도 요소 목록 마크다운 요약 복사">마크다운 요약</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="archCopySummaryJsonBtn" data-action-surface="copy" aria-label="시스템 구성도 요약 JSON 안전 복사">요약 JSON 복사</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="archCopySummaryJsonBtn" data-action-surface="copy" aria-label="시스템 구성도 요약 복사">구성 요약 복사</button>
         <a class="cs-btn cs-btn-sm" href="/governance/ontology" data-action-surface="navigate">온톨로지에서 관계 보기</a>
       </div>
     </div>
@@ -29,7 +29,7 @@
         <div class="gov-tree-search-wrap">
           <div class="search-wrap" style="width:100%">
             <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-            <input type="search" class="cs-input search-input" id="archTreeSearch" maxlength="200" autocomplete="off" spellcheck="false" data-resource-autocomplete="1" placeholder="구성도 대상 검색..." aria-label="시스템 구성도 좌측 계층 대상 검색">
+            <input type="search" class="cs-input search-input" id="archTreeSearch" maxlength="200" autocomplete="off" spellcheck="false" data-resource-autocomplete="1" placeholder="대상 검색" aria-label="시스템 구성도 좌측 계층 대상 검색">
           </div>
         </div>
         <div id="archTreeListHost">
@@ -42,7 +42,7 @@
             <div class="cs-res-combo">
               <div class="search-wrap" style="min-width:240px;width:100%">
                 <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                <input type="search" class="cs-input search-input" id="archResSearch" maxlength="200" autocomplete="off" spellcheck="false" data-resource-autocomplete="1" placeholder="구성도 실측 리소스 · 유형 · 리소스 그룹 검색..." aria-label="시스템 구성도 실측 리소스 검색">
+                <input type="search" class="cs-input search-input" id="archResSearch" maxlength="200" autocomplete="off" spellcheck="false" data-resource-autocomplete="1" placeholder="리소스·유형 검색" aria-label="시스템 구성도 실측 리소스 검색">
               </div>
             </div>
             <span class="cs-badge tone-live" id="archResSearchCount" hidden></span>
@@ -63,8 +63,8 @@
           </div>
           <div class="svg-graph-scroll svg-graph-stage" id="archSvgStage">
             <div class="arch-svg-scroll-inner" id="archSvgScrollInner">
-              <svg class="graph-canvas-svg" id="archDynamicSvg" style="width:1180px;min-width:1180px;height:540px;max-width:none;max-height:none" viewBox="0 0 1180 540" role="img" aria-label="PostgreSQL 실측 온톨로지 시스템 구성도">
-                <text x="590" y="260" text-anchor="middle" font-size="13" fill="var(--cs-text-soft)">PostgreSQL 실측 온톨로지 리소스와 링크를 불러오는 중...</text>
+              <svg class="graph-canvas-svg" id="archDynamicSvg" style="width:1180px;min-width:1180px;height:540px;max-width:none;max-height:none" viewBox="0 0 1180 540" role="img" aria-label="실측 온톨로지 시스템 구성도">
+                <text x="590" y="260" text-anchor="middle" font-size="13" fill="var(--cs-text-soft)">실측 온톨로지 리소스와 연결 구조를 불러오는 중...</text>
               </svg>
             </div>
           </div>
@@ -83,9 +83,9 @@
             <div class="lineage-step"><strong>실측 노드 로드 대기 중</strong><span class="cell-muted">선택 스코프의 온톨로지 연결 관계를 기반으로 실제 경로를 계산합니다.</span></div>
           </div>
         </div>
-        <div class="graph-canvas-foot"><span id="archFootSummary">PostgreSQL 실측 인벤토리 기반 동적 토폴로지</span><span>리소스 카드를 클릭하면 우측 인스펙터와 딥링크 URL(?item=)이 즉시 동기화됩니다.</span></div>
+        <div class="graph-canvas-foot"><span id="archFootSummary">실측 인벤토리 기반 동적 토폴로지</span><span>리소스 카드를 클릭하면 우측 상세 패널과 URL 선택 상태가 즉시 동기화됩니다.</span></div>
       </div>
-      <aside class="wb-col-inspector" id="archDetailInspector" data-arch-inspector="1" data-float-scrim="none" aria-label="구성도 선택 리소스 인스펙터">
+      <aside class="wb-col-inspector" id="archDetailInspector" data-arch-inspector="1" data-float-scrim="none" aria-label="구성도 선택 리소스 상세 패널">
         <div class="insp-card">
           <div class="insp-title">선택 인프라 속성</div>
           <div class="insp-kv"><span>리소스 이름</span><strong data-ginsp-name>리소스를 선택하세요</strong></div>
@@ -93,19 +93,18 @@
           <div class="insp-kv"><span>위치 · 리비전</span><strong data-ginsp-status>-</strong></div>
           <div class="insp-kv"><span>리소스 그룹 · 연결</span><strong data-ginsp-lineage>-</strong></div>
         </div>
-        <div class="insp-card"><div class="insp-title">온톨로지 식별자 · 메타</div><p class="insp-summary" data-ginsp-note>가운데 구성도 카드 또는 좌측 트리에서 리소스를 클릭하면 실측 속성과 연결된 링크 목록이 표시됩니다.</p></div>
         <div class="insp-card">
-          <div class="insp-title">연결된 실측 링크</div>
+          <div class="insp-title">상위 · 하위 연결 리소스 (클릭 이동)</div>
           <ul class="gov-timeline-list" id="archInspEdges">
             <li class="gov-timeline-item"><strong>연결 정보 대기 중</strong><span class="cell-muted">리소스 선택 시 실제 연결 링크가 표시됩니다.</span></li>
           </ul>
+          <p class="insp-summary" data-ginsp-note hidden></p>
         </div>
         <div class="insp-card">
-          <div class="insp-title">연계 뷰 · AI 질의</div>
+          <div class="insp-title">핵심 액션</div>
           <button type="button" class="insp-action-item" id="archAskChatBtn" data-action-surface="chat"><span>이 항목 채팅으로 질문</span></button>
-          <a class="insp-action-item" href="/governance/ontology" data-action-surface="navigate"><span>온톨로지 인스턴스·타임라인 열기</span></a>
+          <a class="insp-action-item" href="/governance/ontology" data-action-surface="navigate"><span>온톨로지 인스턴스 열기</span></a>
           <a class="insp-action-item" href="/governance/blast-radius" data-action-surface="navigate"><span>변경 영향 반경 시뮬레이션</span></a>
-          <button type="button" class="insp-action-item" id="archChecklistBtn" data-action-surface="none" aria-label="선택 구성도 경고 노드를 운영 체크리스트에 등록"><span>경고 노드 체크리스트 추가</span></button>
         </div>
       </aside>
     </div>

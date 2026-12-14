@@ -15,23 +15,61 @@
 
       const items = rawItems;
       const tzLabel = getLocalTzLabel();
-      const groups = new Map();
+      const rawGroups = new Map();
       items.forEach((item, idx) => {
         const cid = item.correlation_id && String(item.correlation_id).trim()
           ? String(item.correlation_id).trim()
           : `audit-seq-${item.seq || idx}`;
-        if (!groups.has(cid)) groups.set(cid, []);
-        groups.get(cid).push(item);
+        if (!rawGroups.has(cid)) rawGroups.set(cid, []);
+        rawGroups.get(cid).push(item);
       });
 
-      const nextTrajs = [];
-      for (const [cid, rows] of groups.entries()) {
-        const ordered = [...rows].sort((a, b) => {
+      const CYCLE_SPLIT_GAP_MS = 20000;
+      const groups = new Map();
+      for (const [rawCid, rawRows] of rawGroups.entries()) {
+        const sortedRaw = [...rawRows].sort((a, b) => {
           const ta = parseEventEpochMs(a);
           const tb = parseEventEpochMs(b);
           if (ta != null && tb != null && ta !== tb) return ta - tb;
-          return Number(a.seq || 0) - Number(b.seq || 0);
+          const seqDiff = Number(a.seq || 0) - Number(b.seq || 0);
+          if (seqDiff !== 0) return seqDiff;
+          return String(a.event_id || a.id || a.action_kind || "").localeCompare(String(b.event_id || b.id || b.action_kind || ""));
         });
+        const isDailySynthetic = /:\d{4}-\d{2}-\d{2}$/.test(rawCid) || rawCid === "live";
+        if (!isDailySynthetic || sortedRaw.length <= 1) {
+          groups.set(rawCid, { baseCid: rawCid, rows: sortedRaw });
+          continue;
+        }
+        const bursts = [];
+        let curBurst = [];
+        let prevMs = null;
+        sortedRaw.forEach((row) => {
+          const ms = parseEventEpochMs(row);
+          if (curBurst.length > 0 && ms != null && prevMs != null && (ms - prevMs) >= CYCLE_SPLIT_GAP_MS) {
+            bursts.push(curBurst);
+            curBurst = [];
+          }
+          curBurst.push(row);
+          if (ms != null) prevMs = ms;
+        });
+        if (curBurst.length) bursts.push(curBurst);
+        if (bursts.length <= 1) {
+          groups.set(rawCid, { baseCid: rawCid, rows: sortedRaw });
+        } else {
+          bursts.forEach((bRows, bIdx) => {
+            const firstMs = parseEventEpochMs(bRows[0]);
+            const clkTag = firstMs != null ? H.localClock(firstMs) : `c${bIdx + 1}`;
+            const cycleCid = `${rawCid}@${clkTag}`;
+            groups.set(cycleCid, { baseCid: rawCid, rows: bRows });
+          });
+        }
+      }
+
+      const nextTrajs = [];
+      for (const [cid, groupEntry] of groups.entries()) {
+        const baseCid = groupEntry.baseCid || cid;
+        const rows = groupEntry.rows || [];
+        const ordered = rows;
         const stepCount = ordered.length;
         const tsValues = ordered.map((r) => parseEventEpochMs(r)).filter((v) => v != null);
         const minTs = tsValues.length ? Math.min(...tsValues) : null;
@@ -67,21 +105,11 @@
         const steps = ordered.map((r, sIdx) => {
           const agName = AGENT_MAP[r.canonical_agent] ? r.canonical_agent : "Odin";
           const stepMs = parseEventEpochMs(r);
+          const prevStepMs = sIdx > 0 ? parseEventEpochMs(ordered[sIdx - 1]) : null;
           const elapsedMs = (stepMs != null && minTs != null) ? Math.max(0, stepMs - minTs) : null;
-          let left;
-          let width;
-          if (spanMs > 0 && elapsedMs != null) {
-            left = Math.max(1, Math.min(82, Math.round((elapsedMs / spanMs) * 80) + 1));
-            const nextMs = sIdx + 1 < ordered.length ? parseEventEpochMs(ordered[sIdx + 1]) : null;
-            if (nextMs != null && nextMs > stepMs) {
-              width = Math.max(12, Math.min(28, Math.round(((nextMs - stepMs) / spanMs) * 80)));
-            } else {
-              width = 16;
-            }
-          } else {
-            left = Math.min(80, Math.round((sIdx / Math.max(1, stepCount)) * 78) + 2);
-            width = Math.max(12, Math.min(30, Math.round(74 / Math.max(1, stepCount))));
-          }
+          const stepDeltaMs = sIdx === 0 ? 0 : (stepMs != null && prevStepMs != null ? Math.max(0, stepMs - prevStepMs) : null);
+          const left = stepCount <= 1 ? 4 : Math.min(82, Math.round((sIdx / Math.max(1, stepCount - 1)) * 78) + 2);
+          const width = Math.max(14, Math.min(28, Math.round(76 / Math.max(1, stepCount))));
           const lane = ["Huginn", "Heimdall", "Freyr", "Njord", "Muninn"].includes(agName)
             ? "ingest"
             : ["Forseti", "Var", "Mimir", "Odin", "Norns"].includes(agName)
@@ -121,15 +149,18 @@
             "azure.monitor.metrics.read": "Monitor 메트릭 관측",
             "azure.log_analytics.query": "Log Analytics 질의",
             "fdai.rule_evaluator.tick": "규칙 카탈로그 평가",
-            "observation_campaign.metrics": "메트릭 관측 캠페인",
-            "observation_campaign.logs": "로그 관측 캠페인",
-            "observation_campaign.guest-logs": "게스트 로그 관측 캠페인",
-            "observation_campaign.rules": "규칙 전수 평가 캠페인",
-            "observation_campaign.activity-log": "활동 로그 수집 캠페인",
-            "observation_campaign.inventory": "인벤토리 관측 캠페인",
-            "observation_campaign.cost": "비용 관측 캠페인",
-            "observation_campaign.recovery": "복구 검증 관측 캠페인",
-            "observation-campaign.source-transition": "관측 캠페인 상태 전환",
+            "observation_campaign.metrics": "성능 지표 정기 점검",
+            "observation_campaign.logs": "운영 로그 정기 점검",
+            "observation_campaign.guest-logs": "게스트 로그 정기 점검",
+            "observation_campaign.rules": "정책 규칙 전체 점검",
+            "observation_campaign.activity-log": "활동 기록 정기 수집",
+            "observation_campaign.inventory": "자산 목록 정기 동기화",
+            "observation_campaign.cost": "비용 정기 점검",
+            "observation_campaign.recovery": "복구 검증 정기 점검",
+            "observation_campaign.resource-health": "리소스 상태 정기 점검",
+            "observation_campaign.service-health": "서비스 상태 정기 점검",
+            "observation_campaign.network-config": "네트워크 구성 정기 점검",
+            "observation-campaign.source-transition": "정기 점검 원천 상태 변경",
             "analyzer.finding.detected": "T0 규칙 위반 탐지",
             "ontology.finding.open": "온톨로지 규칙 탐지",
             "control_loop.t1_evaluate": "규칙 유사도 평가",
@@ -154,17 +185,25 @@
                 ? `${copy.targetDisplay} · ${copy.ruleKo}${reasonKo ? ` : ${reasonKo}` : ""}`
                 : (reasonKo ? `${copy.sentence} (${reasonKo})` : copy.sentence));
           const summaryText = reasonKo ? `${copy.sentence} (${reasonKo})` : copy.sentence;
+          const stableStepId = (r.event_id && String(r.event_id).trim())
+            || (r.id && String(r.id).trim())
+            || `seq-${r.seq || 0}-${stepMs || 0}-${sIdx}`;
+          const stepDeltaLabel = sIdx === 0
+            ? "시작"
+            : (stepDeltaMs != null ? `+${formatElapsedMs(stepDeltaMs)}` : (elapsedMs != null ? `+${formatElapsedMs(elapsedMs)}` : "-"));
           return {
-            id: `seq-${r.seq || sIdx}`,
+            id: stableStepId,
+            stepNo: sIdx + 1,
             seq: r.seq != null ? r.seq : null,
             agent: agName,
             rawActor: r.actor || "",
             lane,
             left,
             width,
-            time: stepMs != null ? H.timestamp(stepMs) : (r.created_at ? H.timestamp(r.created_at) : "—"),
+            time: stepMs != null ? H.timestamp(stepMs) : (r.created_at ? H.timestamp(r.created_at) : "-"),
             offset: elapsedMs != null ? `+${formatElapsedMs(elapsedMs)}` : "단일 시점",
-            elapsedLabel: elapsedMs != null ? `+${formatElapsedMs(elapsedMs)}` : "—",
+            stepDeltaLabel,
+            elapsedLabel: elapsedMs != null ? `+${formatElapsedMs(elapsedMs)}` : "-",
             dur: r.mode || "shadow",
             durationMs: r.duration_ms != null ? Number(r.duration_ms) : null,
             modeLabel: H.mode(r.mode || "shadow"),
@@ -234,26 +273,43 @@
           if (bSum.sevCounts.medium > 0) sevParts.push(`보통 ${bSum.sevCounts.medium}`);
           if (bSum.sevCounts.low > 0) sevParts.push(`낮음 ${bSum.sevCounts.low}`);
           if (cidLow.startsWith("analyzer-t0:") || cidLow.startsWith("ontology-findings:")) {
-            trajHeadline = `T0 정책 일괄 평가 · ${bSum.groups.length}개 규칙 / ${stepCount}건 탐지`;
+            trajHeadline = `자동 규칙 일괄 평가 · ${bSum.groups.length}개 규칙 / ${stepCount}건 탐지`;
             trajSubtitle = `${sevParts.length ? `심각도 분포: ${sevParts.join(" · ")} · ` : ""}영향 리소스 ${bSum.uniqueResourceCount}개 · 규칙 행을 클릭해 해당 리소스만 필터링하세요.`;
             trajStatus = highTotal > 0 ? `높음 ${highTotal}건 · ${statusText}` : statusText;
           } else if (cidLow.startsWith("ontology-sync:")) {
-            trajHeadline = `온톨로지 리소스 그래프 반영 · ${bSum.uniqueResourceCount || stepCount}건`;
-            trajSubtitle = `Muninn 온톨로지 일괄 갱신 · 대상 리소스 ${bSum.uniqueResourceCount}개`;
+            trajHeadline = `자산 관계 그래프 반영 · ${bSum.uniqueResourceCount || stepCount}건`;
+            trajSubtitle = `Muninn 자산 관계 일괄 갱신 · 대상 리소스 ${bSum.uniqueResourceCount}개`;
           } else if (cidLow === "live" || cidLow.startsWith("azure-arg-") || cidLow.startsWith("azure-arm-") || cidLow.startsWith("inventory-observer:")) {
-            trajHeadline = `Azure 관측·수집 일괄 배치 · ${bSum.groups.length}종 / ${stepCount}건`;
+            trajHeadline = `Azure 자산 수집 일괄 작업 · ${bSum.groups.length}종 / ${stepCount}건`;
             trajSubtitle = `대상 리소스 ${bSum.uniqueResourceCount}개 · 작업 유형 ${bSum.groups.length}종`;
           } else {
             trajHeadline = `${richestStep ? richestStep.agent : "에이전트"} 일괄 작업 · ${bSum.groups.length}종 / ${stepCount}건`;
             trajSubtitle = `${sevParts.length ? `심각도: ${sevParts.join(" · ")} · ` : ""}대상 리소스 ${bSum.uniqueResourceCount}개`;
           }
         } else if (cidLow.startsWith("observation-campaign:")) {
+          const OBS_DOMAIN_KO = {
+            "resource-health": "리소스 상태",
+            "service-health": "서비스 상태",
+            "network-config": "네트워크 구성",
+            "guest-logs": "게스트 로그",
+            "activity-log": "활동 기록",
+            "inventory": "자산 목록",
+            "metrics": "성능 지표",
+            "logs": "운영 로그",
+            "cost": "비용",
+            "recovery": "복구 검증",
+            "rules": "정책 규칙"
+          };
           const domains = [...new Set(steps.map((s) => String(s.topic || "").replace("observation_campaign.", "")).filter(Boolean))];
-          trajHeadline = `관측 캠페인 일괄 완료 (${domains.slice(0, 4).join(" · ") || `${stepCount}종`})`;
-          trajSubtitle = `참여 에이전트 ${[...agentsInTraj].join(" → ")} · ${stepCount}개 관측 원천 동기화`;
+          const domainsKo = domains.map((d) => OBS_DOMAIN_KO[d] || d);
+          const summaryDomains = domainsKo.length > 3
+            ? `${domainsKo.slice(0, 3).join(" · ")} 외 ${domainsKo.length - 3}종`
+            : (domainsKo.join(" · ") || `${stepCount}종`);
+          trajHeadline = `정기 점검 일괄 완료 (${summaryDomains})`;
+          trajSubtitle = `참여 에이전트 ${[...agentsInTraj].join(" → ")} · ${stepCount}건 점검 완료`;
         } else if (cidLow.startsWith("console-settings:")) {
-          trajHeadline = `콘솔 설정 변경 감사 이력 · ${stepCount}건`;
-          trajSubtitle = `운영자 설정 변경에 대한 Saga 감사 원장 기록`;
+          trajHeadline = `콘솔 설정 변경 이력 · ${stepCount}건`;
+          trajSubtitle = `운영자 설정 변경에 대한 Saga 운영 이력 기록`;
         }
         const latestWhenKo = maxTs != null ? H.timestamp(maxTs) : "시각 미측정";
         const corrLabel = richestStep && richestStep.incidentNumber
@@ -261,16 +317,26 @@
           : (cid.startsWith("audit-seq-") ? `단일 기록 · ${latestWhenKo}` : `작업 묶음 · ${latestWhenKo}`);
 
         const phaseCounts = {
-          intake: steps.filter((s) => stepCategoryInfo(s).id === "intake").length,
-          evidence: steps.filter((s) => stepCategoryInfo(s).id === "evidence").length,
-          judgment: steps.filter((s) => ["decision", "risk"].includes(stepCategoryInfo(s).id)).length,
-          approval: steps.filter((s) => stepCategoryInfo(s).id === "approval").length,
-          execution: steps.filter((s) => ["recovery", "activity"].includes(stepCategoryInfo(s).id) && s.dur === "enforce").length,
-          outcome: steps.filter((s) => ["verification", "record"].includes(stepCategoryInfo(s).id)).length
+          intake: 0,
+          evidence: 0,
+          judgment: 0,
+          approval: 0,
+          execution: 0,
+          outcome: 0
         };
+        steps.forEach((s) => {
+          const cidStep = stepCategoryInfo(s).id;
+          if (cidStep === "intake") phaseCounts.intake += 1;
+          else if (cidStep === "evidence") phaseCounts.evidence += 1;
+          else if (cidStep === "decision" || cidStep === "risk") phaseCounts.judgment += 1;
+          else if (cidStep === "approval") phaseCounts.approval += 1;
+          else if ((cidStep === "recovery" || cidStep === "activity") && s.dur === "enforce") phaseCounts.execution += 1;
+          else phaseCounts.outcome += 1;
+        });
 
         nextTrajs.push({
           id: cid,
+          baseCorrelationId: baseCid,
           displayLabel: corrLabel,
           baseTitle: trajHeadline,
           subtitle: trajSubtitle,
@@ -470,7 +536,9 @@
           summary: cleanParens(koAt.summary),
           allowedAgents: inferSkillAgents(`${at.category || ""} ${at.name || ""}`),
           requiredTools: [String(at.execution_path || "event_bus"), `rollback:${at.rollback_contract || "required"}`],
-          missingTools: irreversible ? ["explicit_hil_owner_approval"] : [],
+          operation: at.operation || "update",
+          irreversible,
+          missingTools: irreversible ? ["소유자 명시적 승인 필수 (비가역 작업)"] : [],
           sha256: String(data.action_types_revision || "state-kv-projection"),
           schema: {
             category: at.category,
@@ -527,6 +595,12 @@
         `실측 연결 · 워크플로 ${workflows.length} · 실행 작업 ${actionTypes.length}`
       );
       renderSkillsPanel();
+      if (orgState.selected && document.getElementById("agOrgInspector")) {
+        renderOrgInspector(orgState.selected, { skipFetch: true });
+      }
+      if (capState.measured) {
+        renderCapabilitiesPanel();
+      }
       if (!fromPulse) {
         Shimmer.bg(document.getElementById("skillLiveBadge"), 950);
         tryResolvePendingDeepLink("skills", opts);
@@ -577,7 +651,7 @@
           category: mappedCat,
           rawCategory: rawCat,
           effect: isMutating ? "mutating" : "read-only",
-          effectLabel: isMutating ? "변경 수반" : (isSimulate ? "시뮬레이션 · 비변경" : "읽기 전용"),
+          effectLabel: isMutating ? "변경 수반" : (isSimulate ? "사전 검증 · 비변경" : "읽기 전용"),
           requiredRole,
           defaultMode: mode,
           status: String(c.runtime_status || c.lifecycle || "").toLowerCase(),
@@ -587,7 +661,13 @@
           states: {
             declared: { label: "목록 등록됨", tone: "live" },
             runtime: { label: c.runtime_status ? H.modeShort(c.runtime_status) : "미측정", tone: c.runtime_status ? "live" : "neutral" },
-            binding: { label: c.binding_status ? H.modeShort(c.binding_status) : (c.parity ? "기본 연결" : "미측정"), tone: c.parity ? "live" : "neutral" },
+            binding: c.binding_status
+              ? { label: H.modeShort(c.binding_status), tone: "live" }
+              : (String(c.parity || "").toLowerCase() === "external-binding"
+                  ? { label: "외부 연동 필요", tone: "human" }
+                  : (String(c.parity || "").toLowerCase() === "safer-alternative"
+                      ? { label: "안전 대체 제공", tone: "live" }
+                      : (c.parity ? { label: "기본 내장", tone: "live" } : { label: "미측정", tone: "neutral" }))),
             role: { label: `${H.role(requiredRole)} 필요`, tone: isMutating ? "human" : "live" },
             execution: { label: "실행 권한 없음", tone: "neutral" }
           },
@@ -604,7 +684,7 @@
           },
           evidence: (Array.isArray(c.evidence_refs) && c.evidence_refs.length)
             ? c.evidence_refs
-            : ["state_kv:capabilities", `category:${rawCat}`, ...(Array.isArray(c.tags) ? c.tags.slice(0, 3) : [])]
+            : ["지원 기능 목록", H.category(rawCat), ...(Array.isArray(c.tags) ? c.tags.slice(0, 3) : [])]
         };
       });
 
@@ -616,7 +696,7 @@
       setBadgeTextSafe(
         document.getElementById("capLiveBadge"),
         CAPABILITIES.length > 0 ? "live" : "neutral",
-        `실측 연결됨 · 선언 ${CAPABILITIES.length}건 · 변경 수반 ${mutCount}건 · 실행 권한 부여: 0건`
+        `실측 연결됨 · 등록 ${CAPABILITIES.length}건 · 변경 수반 ${mutCount}건 · 자동 실행 0건`
       );
       renderCapabilitiesPanel();
       if (!fromPulse) {
@@ -709,15 +789,24 @@
         if (!fromPulse) {
           await fetchPantheonAgentLive(orgState.selected);
           if (!hoState.measured) probePanelEndpoint("handover");
+          if (!skillState.measured) probePanelEndpoint("skills");
         }
       } else if (panelId === "handover") {
         applyLiveHandover(res.data, opts);
+        if (!fromPulse) {
+          if (!liveSummaryCache) probePanelEndpoint("agents");
+          if (typeof fetchAgentRecentEvents === "function" && hoState.target) {
+            fetchAgentRecentEvents(hoState.target);
+          }
+        }
       } else if (panelId === "agent-activity") {
         applyLiveActivity(res.data, opts);
       } else if (panelId === "skills") {
         applyLiveSkills(res.data, opts);
+        if (!fromPulse && !liveSummaryCache) probePanelEndpoint("agents");
       } else if (panelId === "capabilities") {
         applyLiveCapabilities(res.data, opts);
+        if (!fromPulse && !skillState.measured) probePanelEndpoint("skills");
       }
     }
 
@@ -734,7 +823,7 @@
         renderActiveAgentPanel(activePanelId());
         applyDeepLinkFromUrl({ focus: true });
         updateLiveBoundaryBadge("sample");
-        updateLivePulseBanner("sample", "Sample 모드 · 실시간 동기화 일시정지 (표본 데이터 표시)", "Live 전환 시 실시간 운영 원장 동기화가 자동 재개됩니다", false);
+        updateLivePulseBanner("sample", "예시 데이터 모드 · 실시간 동기화 일시정지", "Live 전환 시 실시간 운영 이력 동기화가 자동 재개됩니다", false);
         scheduleTipEnhance();
         return;
       }
@@ -1175,7 +1264,7 @@
               : "읽기 전용";
         return [
           a.name, a.shortRole || a.role || "", a.branchLabel || a.branch || "",
-          a.layerLabel || a.layer || "", boundary, String((a.owns && a.owns.length) || 0), a.reportsTo || "—"
+          a.layerLabel || a.layer || "", boundary, String((a.owns && a.owns.length) || 0), a.reportsTo || "-"
         ];
       });
       if (typeof window.fdaiExportTableCsv === "function") {
@@ -1228,9 +1317,11 @@
     document.getElementById("hoExportCsvBtn")?.addEventListener("click", (ev) => {
       const headers = ["에이전트", "역할", "주 담당자", "백업 담당자", "단독 담당 위험", "에스컬레이션"];
       const rows = (hoState.lastRenderedRows || AGENTS).map((a) => [
-        a.name, a.shortRole, a.primary || "미측정", (isLiveModeNow() && !a.stewardMeasured) ? "미측정" : a.backup || "미지정",
-        (isLiveModeNow() && !a.stewardMeasured) ? "미측정" : isBusFactorRiskAgent(a) ? "단독 위험" : (a.name === "Loki" ? "자율 예외" : "백업 완비"),
-        a.sla || "—"
+        a.name, a.shortRole,
+        (isLiveModeNow() && !a.stewardMeasured) ? "미측정" : (a.name === "Loki" || a.isAutonomousOnly) ? "자율 운영 (예외)" : (isPrimaryUnassignedAgent(a) ? "미배정" : a.primary),
+        (isLiveModeNow() && !a.stewardMeasured) ? "미측정" : (a.name === "Loki" || a.isAutonomousOnly) ? "플랫폼 관리자" : (a.backup || "미배정"),
+        (isLiveModeNow() && !a.stewardMeasured) ? "미측정" : (a.name === "Loki" || a.isAutonomousOnly) ? "자율 예외" : isPrimaryUnassignedAgent(a) ? "담당자 미배정" : isBusFactorRiskAgent(a) ? "단독 담당(1인)" : "2인 완비",
+        a.sla || "-"
       ]);
       if (typeof window.fdaiExportTableCsv === "function") {
         const tbl = document.querySelector(".ag-ho-table");

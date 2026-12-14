@@ -47,6 +47,34 @@ pub(super) fn build_single_shot_sse_response(
     )
 }
 
+pub(super) fn build_channel_sse_response(
+    leases: Arc<AtomicUsize>,
+    rx: tokio::sync::mpsc::Receiver<Event>,
+    entitlement: Option<&str>,
+) -> Response {
+    if leases.load(Ordering::SeqCst) >= MAX_CONCURRENT_SSE_STREAMS {
+        let err = serde_json::json!({"error":{"status":503,"message":"SSE connection limit reached"}});
+        return json_api_response(StatusCode::SERVICE_UNAVAILABLE, &err, entitlement, &[], false);
+    }
+    leases.fetch_add(1, Ordering::SeqCst);
+    let guard = SseLeaseGuard { leases };
+    let live_stream = stream::unfold((rx, guard), |(mut rx, guard)| async move {
+        match rx.recv().await {
+            Some(ev) => Some((Ok::<Event, Infallible>(ev), (rx, guard))),
+            None => {
+                drop(guard);
+                None
+            }
+        }
+    });
+    decorate_sse_headers(
+        Sse::new(live_stream)
+            .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text("keepalive"))
+            .into_response(),
+        entitlement,
+    )
+}
+
 pub(super) fn build_live_broadcast_sse_response(
     leases: Arc<AtomicUsize>,
     initial_events: Vec<Event>,

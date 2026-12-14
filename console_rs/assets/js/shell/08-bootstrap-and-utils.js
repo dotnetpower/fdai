@@ -36,11 +36,26 @@
   window.fdaiOpenChatWithPrompt = function fdaiOpenChatWithPrompt(promptText, opts) {
     const clean = String(promptText || "").trim();
     const autoSend = Boolean(opts && opts.autoSend);
-    const focusContext = opts && typeof opts.focusContext === "object" ? opts.focusContext : null;
+    let focusContext = opts && typeof opts.focusContext === "object" ? opts.focusContext : null;
+    if (!focusContext && clean && typeof currentPanelId === "string" && currentPanelId) {
+      const quoted = clean.match(/'([^']{2,100})'/);
+      const inferredTitle = quoted ? quoted[1].trim() : (typeof currentPanelTitle === "string" ? currentPanelTitle : "");
+      if (inferredTitle) {
+        focusContext = {
+          source_domain: typeof activeDomain === "string" ? activeDomain : "",
+          source_panel: currentPanelId,
+          entity_kind: typeof inferFocusEntityKind === "function" ? inferFocusEntityKind(currentPanelId, inferredTitle, "") : "panel",
+          entity_id: "",
+          display_title: inferredTitle,
+          raw_reason: `${typeof activeDomainLabel === "string" ? activeDomainLabel : ""} · ${typeof currentPanelTitle === "string" ? currentPanelTitle : ""}`.trim(),
+        };
+      }
+    }
     const trigger = document.getElementById("fdaiChatTrigger") || document.querySelector("[data-open-chat-context]");
     if (typeof closeDrawer === "function") closeDrawer({ viaUi: false });
     if (typeof closeFloatingDrawer === "function") closeFloatingDrawer(false);
     if (typeof toggleChatSidebar === "function" && document.getElementById("chatInput")) {
+      const wasSidebarClosed = !chatOpen;
       toggleChatSidebar(true);
       if (autoSend && clean && typeof appendUserAndAgentTurn === "function") {
         const inp = document.getElementById("chatInput");
@@ -48,9 +63,12 @@
           inp.value = "";
           inp.dispatchEvent(new Event("input", { bubbles: true }));
         }
-        appendUserAndAgentTurn(clean, focusContext ? { focusContext } : undefined);
+        appendUserAndAgentTurn(clean, { focusContext: focusContext || undefined, freshSession: wasSidebarClosed });
         return true;
       }
+      window.__fdaiPendingPrefillFocus = focusContext || null;
+      window.__fdaiPendingPrefillText = clean || "";
+      if (focusContext && typeof setChatFocusIndicator === "function") setChatFocusIndicator(focusContext);
       window.setTimeout(() => {
         const input = document.getElementById("chatInput") || document.querySelector("textarea[data-chat-input]");
         if (input) {

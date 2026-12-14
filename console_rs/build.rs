@@ -20,7 +20,7 @@ const MAX_INCLUDE_DEPTH: usize = 8;
 
 const LOCKED_CORE_PANELS: [&str; 3] = ["audit", "dashboard", "settings-general"];
 
-const ALL_PANELS: [&str; 68] = [
+const ALL_PANELS: [&str; 74] = [
     // Overview (7)
     "dashboard",
     "resources",
@@ -86,6 +86,12 @@ const ALL_PANELS: [&str; 68] = [
     "context-selection-comparisons",
     "agent-gateway",
     "threat-map",
+    "components-overview",
+    "components-drawer",
+    "components-actions",
+    "components-data",
+    "components-chat",
+    "components-visuals",
     // Settings (10)
     "settings-general",
     "settings-environment",
@@ -116,6 +122,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=FDAI_STENCIL_ENABLED_PANELS");
     println!("cargo:rerun-if-env-changed=FDAI_STENCIL_DISABLED_PANELS");
     println!("cargo:rerun-if-env-changed=FDAI_STENCIL_ID");
+    println!("cargo:rerun-if-env-changed=FDAI_EDITION");
+    println!("cargo:rerun-if-env-changed=FDAI_STENCIL_EDITION");
     println!("cargo:rerun-if-env-changed=FDAI_STENCIL_ENFORCE_INACTIVE_MENUS");
 
     let valid: BTreeSet<&str> = ALL_PANELS.iter().copied().collect();

@@ -247,13 +247,13 @@
         resLabel: "Storage Account",
         objType: "Resource / StorageAccount",
         beforeAfter: "공용 익명 허용 → Private Endpoint 전용 전환",
-        summary: "수집 코퍼스 규칙: Azure Storage 계정에서 allowBlobPublicAccess가 true인 구성을 탐지합니다.",
+        summary: "외부 수집 규칙: Azure Storage 계정에서 allowBlobPublicAccess가 true인 구성을 탐지합니다.",
         condition: `package fdai.collected.sec_041\ndefault trigger = false\ntrigger if {\n  input.resource.type == "storage-account"\n  input.properties.allowBlobPublicAccess == true\n}`,
-        actState: "수집 코퍼스 (Advise · 활성화 요청 가능)",
+        actState: "외부 수집 규칙 (권고 안내 · 활성화 요청 가능)",
         actActors: "미활성 (활성 카탈로그 편입 전)",
         actAt: "-",
         history: [
-          { title: "수집 코퍼스 등록", meta: "2026-11-01 · MCSB v2 기준 동기화" }
+          { title: "외부 수집 규칙 등록", meta: "2026-11-01 · MCSB v2 기준 동기화" }
         ],
         citations: [
           { id: "MCSB-DP-01", fw: "fw-mcsb" }
@@ -362,11 +362,11 @@
         beforeAfter: "단일 리전 429 지연 → 할당량·폴백 사전 점검",
         summary: "LLM 모델 배포의 분당 토큰(TPM) 사용량이 85%를 넘고 429 응답이 발생하면 T0/T1 규칙 승격 후보와 할당량 조정을 안내합니다.",
         condition: `package fdai.collected.chg_012\ndefault trigger = false\ntrigger if {\n  input.resource.type == "llm-model-deployment"\n  input.metrics.tpm_utilization_pct >= 85\n}`,
-        actState: "수집 코퍼스 (Advise · 권고 전용)",
+        actState: "외부 수집 규칙 (권고 안내)",
         actActors: "ai-platform@corp",
         actAt: "2026-11-23 15:40 KST",
         history: [
-          { title: "수집 코퍼스 편입", meta: "2026-11-23 15:40 · AI 거버넌스 규칙 추가" }
+          { title: "외부 수집 규칙 편입", meta: "2026-11-23 15:40 · AI 거버넌스 규칙 추가" }
         ],
         citations: [
           { id: "CAF-AI-03", fw: "fw-caf" }
@@ -410,7 +410,7 @@
       "fw-mcsb": {
         title: "보안 벤치마크 (MCSB: Microsoft Cloud Security Benchmark)",
         desc: "네트워크 보안, 신원 관리, 데이터 보호, 취약점 관리 도메인별 기준 충족 여부와 연결된 탐지 규칙을 평가합니다.",
-        summary: "자동 점검 <strong>4</strong> · 부분 매핑 <strong>1</strong> · 수동 검토 <strong>1</strong> · 미측정(0 대체 금지) <strong>1</strong>",
+        summary: "자동 점검 <strong>4</strong> · 부분 매핑 <strong>1</strong> · 수동 검토 <strong>1</strong> · 미측정 <strong>1</strong>",
         items: [
           { id: "MCSB-NS-01", title: "네트워크 세그먼테이션 및 인터넷 관리 포트 차단", domain: "네트워크 보안", cov: "자동 점검", status: "충족", tone: "live", citing: ["RULE-SEC-052"], guidance: "NSG에서 0.0.0.0/0 대상 22/3389 인바운드를 차단하고 Azure Bastion 경유만 허용합니다." },
           { id: "MCSB-NS-02", title: "Private Endpoint 기반 핵심 PaaS 네트워크 보호", domain: "네트워크 보안", cov: "자동 점검", status: "미충족 (예외 2건)", tone: "sec", citing: ["RULE-SEC-008"], guidance: "Key Vault 및 PostgreSQL의 공용 접근을 비활성화하고 만료된 임시 IP 예외를 회수합니다." },
@@ -424,7 +424,7 @@
       "fw-caf": {
         title: "클라우드 도입 기준 (CAF: Cloud Adoption Framework)",
         desc: "랜딩 존 거버넌스, 운영 자동화, 비용 관리 및 AI 워크로드 도입 준비도를 기준별로 점검합니다.",
-        summary: "자동 점검 <strong>3</strong> · 부분 매핑 <strong>1</strong> · 미측정(0 대체 금지) <strong>1</strong>",
+        summary: "자동 점검 <strong>3</strong> · 부분 매핑 <strong>1</strong> · 미측정 <strong>1</strong>",
         items: [
           { id: "CAF-OPS-12", title: "핵심 워크로드 예측 기반 용량 탄력성 확보", domain: "운영 관리", cov: "자동 점검", status: "충족", tone: "live", citing: ["RULE-SRE-014"], guidance: "AKS HPA와 예측 기반 스케일링을 결합해 CPU 포화를 사전 완화합니다." },
           { id: "CAF-SEC-02", title: "구독 경계 및 직무 분리(SoD) RBAC 통제", domain: "보안 기준선", cov: "자동 점검", status: "주의 (1건)", tone: "sre", citing: ["RULE-SEC-019"], guidance: "승인자와 실행자 신원을 분리하고 과다 권한 관리 ID를 정리합니다." },
@@ -477,13 +477,17 @@
     let rulesLiveCollected = null;
     let rulesLiveSecurity = null;
     let rulesLiveSubShield = null;
+    let rulesLiveSeverityFacets = null;
+    let rulesLiveMandatoryTotal = null;
+    let rulesLiveEnabledTotal = null;
+    let rulesLiveDisabledTotal = null;
     let rulesLoadedRail = "rules-all";
     let rulesSourceMode = "sample";
     let rulesLiveStatusText = "";
 
     function clearRuleInspector(titleText, summaryText) {
       const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
-      set("inspRuleId", "—");
+      set("inspRuleId", "-");
       set("inspRuleTitle", titleText || "선택된 규칙 없음");
       const titleEnEl = document.getElementById("inspRuleTitleEn");
       if (titleEnEl) { titleEnEl.textContent = ""; titleEnEl.hidden = true; }
@@ -491,25 +495,25 @@
       if (copyBtn) copyBtn.setAttribute("data-copy-text", "");
       clearEl(document.getElementById("inspRuleBadges"));
       set("inspRuleSummary", summaryText || "실측 규칙이 로드되면 상세 평가 조건과 권장 구성이 표시됩니다.");
-      set("inspRuleObjType", "—");
-      set("inspRuleResource", "—");
-      set("inspRuleBeforeAfter", "—");
+      set("inspRuleObjType", "-");
+      set("inspRuleResource", "-");
+      set("inspRuleBeforeAfter", "-");
       const srcRow = document.getElementById("inspRuleSourceRow");
       if (srcRow) srcRow.hidden = true;
-      set("inspRuleCurrentState", "—");
-      set("inspRuleRecommended", "—");
-      set("inspRuleBenefit", "—");
-      set("inspRuleVerify", "—");
+      set("inspRuleCurrentState", "-");
+      set("inspRuleRecommended", "-");
+      set("inspRuleBenefit", "-");
+      set("inspRuleVerify", "-");
       setBadgeEl(document.getElementById("inspRuleBaselineBadge"), "neutral", "미측정", false);
       const remRef = document.getElementById("inspRuleRemediationRef");
       if (remRef) remRef.hidden = true;
       const evalProps = document.getElementById("inspRuleEvalProps");
       if (evalProps) evalProps.hidden = true;
-      renderGovCodeHost("inspRuleCondition", "# 선택된 규칙 없음", "auto", "결정론적 평가 조건");
-      set("inspActState", "—");
-      set("inspActPolicy", "—");
-      set("inspActActors", "—");
-      set("inspActAt", "—");
+      renderGovCodeHost("inspRuleCondition", "# 선택된 규칙 없음", "auto", "규칙 기반 평가 조건");
+      set("inspActState", "-");
+      set("inspActPolicy", "-");
+      set("inspActActors", "-");
+      set("inspActAt", "-");
       clearEl(document.getElementById("inspActHistory"));
       clearEl(document.getElementById("inspRuleCitations"));
       clearEl(document.getElementById("inspRuleFindings"));
@@ -537,7 +541,7 @@
         if (!rule.mode || rule.mode === "Disabled" || rule.mode === "Advise") {
           rule.mode = "Enforce";
         }
-        rule.actState = `필수 활성화 (🔒 ${rule.severity === "긴급" ? "Critical" : "High"} 잠금 · 비활성화 불가)`;
+        rule.actState = `필수 활성화 (${rule.severity} 잠금 · 비활성화 불가)`;
       } else {
         if (typeof rule.enabled !== "boolean") {
           rule.enabled = rule.origin === "active" && rule.mode !== "Disabled";
@@ -548,7 +552,7 @@
           rule.actState = "비활성화 (OFF · 관리자가 즉시 활성화 가능)";
         } else {
           if (!rule.mode || rule.mode === "Disabled") rule.mode = "Enforce";
-          rule.actState = `활성화됨 (ON · ${rule.mode} · 관리자 토글 가능)`;
+          rule.actState = `활성화됨 (ON · ${hMode(rule.mode)} · 관리자 전환 가능)`;
         }
       }
       return rule;
@@ -591,18 +595,25 @@
       const railSubShield = document.getElementById("govRailCountSubShield");
       const subShieldLoadedCnt = RULES.filter((r) => r.source === "Subscription Shield" || String(r.id || "").startsWith("sub-shield.")).length;
       if (rulesSourceMode === "live" && rulesLiveTotal == null) {
-        setBadgeEl(badge, "neutral", rulesLiveStatusText || "실DB 확인 중...", true);
-        if (railAll) railAll.textContent = "—";
-        if (railAct) railAct.textContent = "—";
-        if (railCol) railCol.textContent = "—";
-        if (railSec) railSec.textContent = "—";
-        if (railSubShield) railSubShield.textContent = subShieldLoadedCnt > 0 ? String(subShieldLoadedCnt) : "35";
+        setBadgeEl(badge, "neutral", rulesLiveStatusText || "운영 규칙 확인 중...", true);
+        if (railAll) railAll.textContent = "-";
+        if (railAct) railAct.textContent = "-";
+        if (railCol) railCol.textContent = "-";
+        if (railSec) railSec.textContent = "-";
+        if (railSubShield) railSubShield.textContent = subShieldLoadedCnt > 0 ? String(subShieldLoadedCnt) : "-";
         return;
       }
+      const useLiveCounts = rulesSourceMode === "live" && rulesLiveTotal != null && rulesLiveMandatoryTotal != null;
+      const dispMand = useLiveCounts ? rulesLiveMandatoryTotal : mandatoryCnt;
+      const dispEn = useLiveCounts && rulesLiveEnabledTotal != null ? rulesLiveEnabledTotal : enabledCnt;
+      const dispOptOn = Math.max(0, dispEn - dispMand);
+      const dispDis = useLiveCounts && rulesLiveDisabledTotal != null
+        ? rulesLiveDisabledTotal
+        : Math.max(0, (useLiveCounts ? rulesLiveTotal : RULES.length) - dispEn);
       setBadgeEl(
         badge,
         "live",
-        `필수 잠금 ${mandatoryCnt} · 선택 활성 ${Math.max(0, enabledCnt - mandatoryCnt)} · 비활성 ${disabledCnt}`,
+        `필수 잠금 ${Number(dispMand).toLocaleString("ko-KR")} · 선택 활성 ${Number(dispOptOn).toLocaleString("ko-KR")} · 비활성 ${Number(dispDis).toLocaleString("ko-KR")}`,
         true
       );
       if (rulesSourceMode === "live" && rulesLiveTotal != null) {
@@ -610,7 +621,7 @@
         if (railAct) railAct.textContent = Number(rulesLiveActive != null ? rulesLiveActive : enabledCnt).toLocaleString("ko-KR");
         if (railCol) railCol.textContent = Number(rulesLiveCollected != null ? rulesLiveCollected : disabledCnt).toLocaleString("ko-KR");
         if (railSec && rulesLiveSecurity != null) railSec.textContent = Number(rulesLiveSecurity).toLocaleString("ko-KR");
-        if (railSubShield) railSubShield.textContent = String(rulesLiveSubShield != null ? rulesLiveSubShield : (subShieldLoadedCnt > 0 ? subShieldLoadedCnt : 35));
+        if (railSubShield) railSubShield.textContent = String(rulesLiveSubShield != null ? rulesLiveSubShield : (subShieldLoadedCnt > 0 ? subShieldLoadedCnt : "-"));
       } else {
         if (railAll) railAll.textContent = String(RULES.length);
         if (railAct) railAct.textContent = String(enabledCnt);
@@ -667,11 +678,18 @@
           if (!resp.ok || !governanceMutationPersisted(payload)) {
             throw new Error(`Rule activation persistence was not confirmed (HTTP ${resp.status}).`);
           }
-          const readback = await fetch(`/api/v4/governance/rules?limit=200&view=summary&search=${encodeURIComponent(rule.id)}`, { cache: "no-store", headers: { Accept: "application/json" } });
-          const observed = await readback.json();
-          const rows = observed?.data?.rules || observed?.data?.items || [];
-          const current = Array.isArray(rows) ? rows.find((r) => (r.id || r.rule_id) === rule.id) : null;
-          if (!readback.ok || observed.measurement_state !== "measured" || !current || current.enabled !== desiredEnabled) {
+          const detailRb = await fetch(`/api/v4/governance/rules/${encodeURIComponent(rule.id)}`, { cache: "no-store", headers: { Accept: "application/json" } });
+          const detailObs = detailRb.ok ? await detailRb.json().catch(() => null) : null;
+          let current = detailObs?.measurement_state === "measured" && detailObs?.data?.rule ? detailObs.data.rule : null;
+          if (!current || current.enabled !== desiredEnabled) {
+            const readback = await fetch(`/api/v4/governance/rules?limit=200&view=summary&search=${encodeURIComponent(rule.id)}`, { cache: "no-store", headers: { Accept: "application/json" } });
+            const observed = await readback.json();
+            const rows = observed?.data?.rules || observed?.data?.items || [];
+            current = (readback.ok && observed.measurement_state === "measured" && Array.isArray(rows))
+              ? rows.find((r) => (r.id || r.rule_id) === rule.id)
+              : null;
+          }
+          if (!current || current.enabled !== desiredEnabled) {
             throw new Error("Rule activation readback is unavailable or mismatched.");
           }
           persistMsg = "운영 원장 저장 · 독립 재조회 일치";
@@ -793,7 +811,7 @@
             href: m.ontology_link || `/governance/ontology?item=${encodeURIComponent(m.resource_id || "")}`,
             className: "gov-source-link",
             style: "font-weight:600;font-size:12.5px"
-          }, String(m.name || m.resource_id || "—"));
+          }, String(m.name || m.resource_id || "-"));
           top.appendChild(link);
           const vMeta = verdictLabel[m.verdict] || ["neutral", String(m.verdict || "관측")];
           top.appendChild(mkStatusInline(vMeta[0], vMeta[1]));
@@ -832,11 +850,18 @@
       };
       set("inspRuleId", rule.id);
       const isEn = isGovEnglishLocale();
-      set("inspRuleTitle", isEn ? (rule.titleEn || rule.title || rule.id) : (rule.titleKo || rule.title || rule.id));
+      const primaryTitle = isEn ? (rule.titleEn || rule.title || rule.id) : (rule.titleKo || rule.title || rule.id);
+      set("inspRuleTitle", primaryTitle);
       const enEl = document.getElementById("inspRuleTitleEn");
       if (enEl) {
-        enEl.textContent = "";
-        enEl.hidden = true;
+        const rawEn = String(rule.titleEn || "").trim();
+        if (!isEn && rawEn && rawEn !== primaryTitle && rawEn !== rule.id) {
+          enEl.textContent = rawEn;
+          enEl.hidden = false;
+        } else {
+          enEl.textContent = "";
+          enEl.hidden = true;
+        }
       }
       const copyBtn = document.getElementById("inspRuleCopyBtn");
       if (copyBtn) copyBtn.setAttribute("data-copy-text", rule.id);
@@ -855,12 +880,15 @@
         badgesEl.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, `${rule.category} · ${rule.source}`));
       }
       setRich("inspRuleSummary", rule.descriptionKo || rule.summary);
-      set("inspRuleObjType", hResourceType(rule.resLabel));
+      const resKoLabel = hResourceType(rule.resLabel);
+      set("inspRuleObjType", rule.category || resKoLabel);
+      const objTypeRow = document.getElementById("inspRuleObjTypeRow");
+      if (objTypeRow) objTypeRow.hidden = (rule.category || resKoLabel) === resKoLabel;
       const resEl = document.getElementById("inspRuleResource");
       if (resEl) {
         clearEl(resEl);
         resEl.appendChild(mkEl("img", { src: safeAssetPath(rule.icon), width: "16", height: "16", alt: "" }));
-        resEl.appendChild(document.createTextNode(hResourceType(rule.resLabel)));
+        resEl.appendChild(document.createTextNode(resKoLabel));
       }
       set("inspRuleBeforeAfter", hRemediation(rule.remediationAction || rule.beforeAfter));
       const inspCard1 = document.getElementById("inspRuleSummary")?.closest(".insp-card");
@@ -900,13 +928,13 @@
         if (bo && bo.evaluated) {
           if (bo.violated > 0) {
             tone = "sec";
-            label = `실DB 위반 ${bo.violated}건 · 준수 ${bo.compliant}건`;
+            label = `운영 위반 ${bo.violated}건 · 준수 ${bo.compliant}건`;
           } else if (bo.compliant > 0) {
             tone = "live";
-            label = `실DB 준수 ${bo.compliant}건 · 위반 0건`;
+            label = `운영 준수 ${bo.compliant}건 · 위반 0건`;
           } else {
             tone = "sre";
-            label = `실DB 보류 ${bo.abstained}건`;
+            label = `운영 보류 ${bo.abstained}건`;
           }
         }
         baseBadge.className = `cs-badge tone-${tone}`;
@@ -931,16 +959,20 @@
         evalEl.hidden = !ep;
       }
 
-      set("inspCodeTitle", "4. 결정론적 평가 조건 (YAML / Rego)");
-      renderGovCodeHost("inspRuleCondition", rule.condition || "# 정의된 평가 조건 없음", "auto", "결정론적 평가 조건");
+      set("inspCodeTitle", "4. 규칙 기반 평가 조건 (YAML / Rego)");
+      renderGovCodeHost("inspRuleCondition", rule.condition || "# 정의된 평가 조건 없음", "auto", "규칙 기반 평가 조건");
 
       const actBlock = document.getElementById("inspActivationBlock");
       if (actBlock) actBlock.hidden = false;
       const ivCard = document.getElementById("inspAssessmentInterviewCard");
       if (ivCard) ivCard.hidden = true;
       set("inspActState", rule.actState);
-      set("inspActPolicy", rule.mandatoryActive ? "필수 활성화 (Critical/High: 비활성화 불가)" : "선택 관리 (Medium/Low: 관리자 ON/OFF 전환 가능)");
-      set("inspActActors", rule.actActors);
+      set("inspActPolicy", rule.mandatoryActive ? "필수 활성화 (긴급·높음: 비활성화 불가)" : "선택 관리 (보통·낮음: 관리자 ON/OFF 전환 가능)");
+      const actorRaw = String(rule.actActors || "").trim();
+      const actorDisplay = actorRaw === "mandatory-policy"
+        ? "필수 보호 정책 자동 적용"
+        : (actorRaw === "catalog-projection" || actorRaw === "system-policy" ? "기본 운영 정책" : actorRaw);
+      set("inspActActors", actorDisplay);
       set("inspActAt", rule.actAt);
 
       if (isGovernanceLiveMode() && rule.detailLoaded === false && typeof fetchLazyRuleDetail === "function") {
@@ -979,7 +1011,7 @@
       }
       if (quickHint) {
         quickHint.textContent = rule.mandatoryActive
-          ? "심각도 Critical/High 규칙은 항상 활성 유지"
+          ? "심각도 긴급·높음 규칙은 항상 활성 유지"
           : "영향 검토 → 별도 확인 → 저장 상태 재조회";
       }
 
@@ -996,7 +1028,7 @@
       const fb = document.getElementById("inspActFeedback");
       if (fb) fb.hidden = true;
 
-      set("inspCiteTitle", "6. 인용 프레임워크 기준 · 실DB 평가 결과 (Findings)");
+      set("inspCiteTitle", "6. 연계 프레임워크 기준 · 운영 평가 결과");
       const citeEl = document.getElementById("inspRuleCitations");
       if (citeEl) {
         clearEl(citeEl);
@@ -1023,20 +1055,28 @@
           // Rendered real agent observation & matched ontology resources
         } else if (bo && bo.evaluated) {
           const li0 = mkEl("li", { className: "gov-timeline-item" });
-          li0.appendChild(mkEl("strong", null, `실DB 기준선 평가 집계 (${bo.total_evaluated}건)`));
+          li0.appendChild(mkEl("strong", null, `운영 기준선 평가 집계 (${bo.total_evaluated}건)`));
           li0.appendChild(mkEl("span", { className: "cell-muted" }, `위반 ${bo.violated}건 · 준수 ${bo.compliant}건 · 보류 ${bo.abstained}건`));
           findEl.appendChild(li0);
           const samples = Array.isArray(bo.sample_violated_resources) ? bo.sample_violated_resources : [];
           samples.forEach((s) => {
+            const resRef = String(s || "").trim();
+            if (!resRef) return;
             const li = mkEl("li", { className: "gov-timeline-item" });
-            li.appendChild(mkEl("strong", null, String(s || "")));
-            li.appendChild(mkEl("span", { className: "cell-muted" }, "실측 기준선 위반 대상"));
+            const link = mkEl("a", {
+              href: `/governance/ontology?item=${encodeURIComponent(resRef)}&tab=instances`,
+              className: "insp-action-item",
+              style: "padding:4px 8px;min-height:28px"
+            });
+            link.appendChild(mkEl("span", { style: "min-width:0;overflow-wrap:anywhere" }, shortRefName(resRef)));
+            link.appendChild(mkEl("span", { className: "cell-muted", style: "flex:0 0 auto;font-size:12px" }, "위반 · 열기"));
+            li.appendChild(link);
             findEl.appendChild(li);
           });
         } else {
           const li = mkEl("li", { className: "gov-timeline-item" });
           li.appendChild(mkEl("strong", null, "기준선 평가 결과 대기 중"));
-          li.appendChild(mkEl("span", { className: "cell-muted" }, "다음 인벤토리 수집 주기에서 결정론 평가가 수행됩니다."));
+          li.appendChild(mkEl("span", { className: "cell-muted" }, "다음 인벤토리 수집 주기에서 규칙 기반 평가가 수행됩니다."));
           findEl.appendChild(li);
         }
       }
@@ -1065,15 +1105,63 @@
       }
       set("inspRuleSummary", dispGuidance);
       set("inspRuleObjType", "프레임워크 통제 기준 · " + fwKey.replace("fw-", "").toUpperCase());
+      const cveDet = ctrl.cveDetail || null;
+      const obsMatched = Array.isArray(ctrl.observationEvidence?.matched_resources)
+        ? ctrl.observationEvidence.matched_resources
+        : [];
+      const obsMatchedTotal = Number(ctrl.observationEvidence?.summary?.matched_total || obsMatched.length || 0);
       const resEl = document.getElementById("inspRuleResource");
-      if (resEl) resEl.textContent = dispDomain + " 영역 전체 리소스";
-      set("inspRuleBeforeAfter", "인용 규칙 " + ctrl.citing.length + "건 연계");
+      if (resEl) {
+        if (cveDet) {
+          const prodName = String(cveDet.primary_product_name || dispDomain);
+          resEl.textContent = cveDet.runtime_detected
+            ? (isEn ? `${prodName} · Runtime scanner detected` : `${prodName} · 런타임 스캐너 실측 탐지`)
+            : (obsMatchedTotal > 0
+              ? (isEn ? `${prodName} · ${obsMatchedTotal} ontology candidates` : `${prodName} · 구독 온톨로지 후보 ${obsMatchedTotal}개`)
+              : (ctrl.assessmentState === "not_in_scope"
+                ? (isEn ? `${prodName} · 0 matching resources in subscription` : `${prodName} · 구독 내 해당 리소스 0개`)
+                : (isEn ? `${prodName} · No auto-mapped resources` : `${prodName} · 자동 매핑 리소스 없음`)));
+        } else {
+          resEl.textContent = obsMatchedTotal > 0
+            ? (isEn ? `${dispDomain} · ${obsMatchedTotal} observed resources` : `${dispDomain} · 관측 리소스 ${obsMatchedTotal}개`)
+            : (isEn ? `All resources in ${dispDomain}` : `${dispDomain} 영역 전체 리소스`);
+        }
+      }
+      if (cveDet) {
+        const cvssVal = Number(cveDet.cvss_base_score || 0);
+        const cvssTxt = cvssVal > 0 ? `CVSS ${cvssVal.toFixed(1)}` : (isEn ? "CVSS N/A" : "CVSS 미기재");
+        const slaTxt = isEn
+          ? String(cveDet.kev_sla_tier || "standard").replace(/_/g, " ")
+          : String(cveDet.kev_sla_ko || "표준 조치");
+        const sampleNames = obsMatched.slice(0, 3).map((r) => String(r.name || r.resource_id || "")).filter(Boolean);
+        const sampleLabel = cveDet.runtime_detected
+          ? (isEn ? "Target" : "탐지 대상")
+          : (isEn ? "Candidates" : "후보");
+        set(
+          "inspRuleBeforeAfter",
+          sampleNames.length
+            ? `${cvssTxt} · ${slaTxt} · ${sampleLabel}: ${sampleNames.join(", ")}`
+            : `${cvssTxt} · ${slaTxt}`
+        );
+      } else {
+        set("inspRuleBeforeAfter", isEn ? `${ctrl.citing.length} linked rules` : "인용 규칙 " + ctrl.citing.length + "건 연계");
+      }
       const srcRow = document.getElementById("inspRuleSourceRow");
       const srcLink = document.getElementById("inspRuleSourceLink");
       const safeUrl = safeExternalHttpsUrl(ctrl.sourceUrl);
+      const rawOps = cveDet && typeof cveDet.operations_link === "string" ? cveDet.operations_link : "";
+      const safeOpsLink = rawOps.length > 1 && rawOps.charAt(0) === "/" && rawOps.charAt(1) !== "/" ? rawOps : "";
+      const targetHref = safeUrl || (cveDet?.runtime_detected ? safeOpsLink : "");
       if (srcRow && srcLink) {
-        srcRow.hidden = !safeUrl;
-        if (safeUrl) srcLink.setAttribute("href", safeUrl);
+        srcRow.hidden = !targetHref;
+        if (targetHref) {
+          srcLink.setAttribute("href", targetHref);
+          if (!safeUrl && safeOpsLink) {
+            srcLink.removeAttribute("target");
+          } else {
+            srcLink.setAttribute("target", "_blank");
+          }
+        }
       }
       const guideCard = document.getElementById("inspRuleGuidanceCard");
       const benCard = document.getElementById("inspRuleBenefitCard");
@@ -1189,13 +1277,36 @@
                 if (resp.ok && body.persisted) {
                   ctrl.interview = body.data?.response || { selected_choices: selected, note: noteVal };
                   if (ctrl.interviewRequest) ctrl.interviewRequest.status = "answered";
-                  ctrl.assessmentState = "operator_interviewed";
-                  ctrl.status = "인터뷰 응답 완료";
-                  ctrl.tone = "live";
+                  const isActiveRuntimeViolation =
+                    ctrl.assessmentState === "auto_violated"
+                    || Number(ctrl.autoPrefill?.violated || 0) > 0;
+                  if (isActiveRuntimeViolation) {
+                    ctrl.assessmentState = "auto_violated";
+                    ctrl.tone = "sec";
+                  } else {
+                    ctrl.assessmentState = "operator_interviewed";
+                    if (selected.includes("patched_verified")) {
+                      ctrl.status = "인터뷰 응답 완료";
+                      ctrl.tone = "live";
+                    } else if (selected.includes("not_affected_component")) {
+                      ctrl.status = "비영향 확인 (인터뷰)";
+                      ctrl.tone = "neutral";
+                      ctrl.inScope = false;
+                    } else if (selected.includes("mitigation_applied")) {
+                      ctrl.status = "완화 적용 확인 (인터뷰)";
+                      ctrl.tone = "live";
+                    } else if (selected.includes("remediation_scheduled")) {
+                      ctrl.status = "패치 일정 수립 (인터뷰)";
+                      ctrl.tone = "sre";
+                    } else {
+                      ctrl.status = "인터뷰 응답 완료";
+                      ctrl.tone = "live";
+                    }
+                  }
                   setBadgeEl(ivBadge, "live", "인터뷰 응답 저장됨", true);
                   if (ivFb) {
                     ivFb.style.color = "var(--sig-live-text)";
-                    ivFb.textContent = `PostgreSQL 원장에 저장되었습니다 (선택 ${selected.length}건 · 실행 권한 부여 없음).`;
+                    ivFb.textContent = `운영 이력에 저장되었습니다 (선택 ${selected.length}건 · 실행 권한 부여 없음).`;
                     ivFb.hidden = false;
                   }
                   if (typeof renderFrameworkMatrix === "function") renderFrameworkMatrix(fwKey);
@@ -1316,23 +1427,35 @@
       }
       const sevSelEl = document.getElementById("govRuleSev");
       if (sevSelEl && sevSelEl.options.length >= 5) {
+        const useServerSev = rulesSourceMode === "live" && rulesLiveSeverityFacets != null;
         const hasLoadedRules = RULES.length > 0 || rulesSourceMode !== "live";
-        if (hasLoadedRules) {
+        if (useServerSev) {
+          const c = Number(rulesLiveSeverityFacets.critical || 0);
+          const h = Number(rulesLiveSeverityFacets.high || 0);
+          const m = Number(rulesLiveSeverityFacets.medium || 0);
+          const l = Number(rulesLiveSeverityFacets.low || 0);
+          const tot = rulesLiveTotal != null ? Number(rulesLiveTotal) : (c + h + m + l);
+          sevSelEl.options[0].textContent = `심각도: 전체 (${tot.toLocaleString("ko-KR")})`;
+          sevSelEl.options[1].textContent = `긴급 (${c.toLocaleString("ko-KR")})`;
+          sevSelEl.options[2].textContent = `높음 (${h.toLocaleString("ko-KR")})`;
+          sevSelEl.options[3].textContent = `보통 (${m.toLocaleString("ko-KR")})`;
+          sevSelEl.options[4].textContent = `낮음 (${l.toLocaleString("ko-KR")})`;
+        } else if (hasLoadedRules) {
           const sevCounts = { "긴급": 0, "높음": 0, "보통": 0, "낮음": 0 };
           RULES.forEach((r) => {
             if (Object.prototype.hasOwnProperty.call(sevCounts, r.severity)) sevCounts[r.severity] += 1;
           });
           sevSelEl.options[0].textContent = `심각도: 전체 (${RULES.length})`;
-          sevSelEl.options[1].textContent = `긴급 (Critical · ${sevCounts["긴급"]})`;
-          sevSelEl.options[2].textContent = `높음 (High · ${sevCounts["높음"]})`;
-          sevSelEl.options[3].textContent = `보통 (Medium · ${sevCounts["보통"]})`;
-          sevSelEl.options[4].textContent = `낮음 (Low · ${sevCounts["낮음"]})`;
+          sevSelEl.options[1].textContent = `긴급 (${sevCounts["긴급"]})`;
+          sevSelEl.options[2].textContent = `높음 (${sevCounts["높음"]})`;
+          sevSelEl.options[3].textContent = `보통 (${sevCounts["보통"]})`;
+          sevSelEl.options[4].textContent = `낮음 (${sevCounts["낮음"]})`;
         } else {
           sevSelEl.options[0].textContent = "심각도: 전체";
-          sevSelEl.options[1].textContent = "긴급 (Critical)";
-          sevSelEl.options[2].textContent = "높음 (High)";
-          sevSelEl.options[3].textContent = "보통 (Medium)";
-          sevSelEl.options[4].textContent = "낮음 (Low)";
+          sevSelEl.options[1].textContent = "긴급";
+          sevSelEl.options[2].textContent = "높음";
+          sevSelEl.options[3].textContent = "보통";
+          sevSelEl.options[4].textContent = "낮음";
         }
       }
       const copyJsonBtn = document.getElementById("inspRuleCopyJsonBtn");
@@ -1409,7 +1532,12 @@
       const totalDisplay = rulesSourceMode === "live"
         ? (rulesLiveTotal != null ? rulesLiveTotal : RULES.length)
         : RULES.length;
-      const scopeTotalDisplay = rulesSourceMode === "live" && activeRail !== "rules-all" && typeof rulesLiveFilteredTotal === "number"
+      const hasActiveRuleFilters = Boolean(
+        q || cat !== "all" || sev !== "all" || src !== "all" || mode !== "all" || actState !== "all"
+      );
+      const scopeTotalDisplay = rulesSourceMode === "live"
+        && (activeRail !== "rules-all" || hasActiveRuleFilters)
+        && typeof rulesLiveFilteredTotal === "number"
         ? rulesLiveFilteredTotal
         : totalDisplay;
       const activeRailCount = rulesSourceMode === "live"
@@ -1432,12 +1560,12 @@
           ? "탐지 규칙 카탈로그 · 활성 카탈로그 (미측정)"
           : `탐지 규칙 카탈로그 · 활성 카탈로그 (${Number(activeRailCount).toLocaleString("ko-KR")}건)`,
         "rules-collected": rulesSourceMode === "live" && rulesLiveCollected == null && rulesLiveTotal == null
-          ? "탐지 규칙 카탈로그 · 수집 코퍼스 (미측정)"
-          : `탐지 규칙 카탈로그 · 수집 코퍼스 (${Number(collectedRailCount).toLocaleString("ko-KR")}건)`,
+          ? "탐지 규칙 카탈로그 · 외부 수집 규칙 (미측정)"
+          : `탐지 규칙 카탈로그 · 외부 수집 규칙 (${Number(collectedRailCount).toLocaleString("ko-KR")}건)`,
         "rules-security": rulesSourceMode === "live" && rulesLiveTotal == null
           ? "탐지 규칙 카탈로그 · 보안 규칙 전용 (미측정)"
           : `탐지 규칙 카탈로그 · 보안 규칙 전용 (${Number(securityRailCount).toLocaleString("ko-KR")}건)`,
-        "rules-subscription-shield": `탐지 규칙 카탈로그 · 구독 보안 가드 (${Number(subShieldRailCount).toLocaleString("ko-KR")}건 · 절대 잠금 16종)`
+        "rules-subscription-shield": `탐지 규칙 카탈로그 · 구독 보안 가드 (${Number(subShieldRailCount).toLocaleString("ko-KR")}건 · 절대 잠금 26종)`
       };
       const titleEl = document.getElementById("govRulesCenterTitle");
       if (titleEl && titleMap[activeRail]) titleEl.textContent = titleMap[activeRail];
@@ -1446,7 +1574,9 @@
         if (rulesSourceMode === "live" && rulesLiveTotal == null) {
           countEl.textContent = rulesLiveStatusText || "미측정 (실측 대기)";
         } else {
-          const srcTag = rulesSourceMode === "live" ? (activeRail === "rules-all" ? "실측 전체" : "선택 분류") : "표본 전체";
+          const srcTag = rulesSourceMode === "live"
+            ? (hasActiveRuleFilters ? "필터 결과" : (activeRail === "rules-all" ? "실측 전체" : "선택 분류"))
+            : "표본 전체";
           countEl.textContent = `표시 ${filtered.length} / ${srcTag} ${Number(scopeTotalDisplay).toLocaleString("ko-KR")}건`;
         }
       }
@@ -1488,9 +1618,16 @@
           tabindex: "0"
         });
         const tdTitle = mkEl("td");
+        const primaryTitleText = r.titleKo || r.title;
         const titleSpan = mkEl("span", { className: "gov-rule-title" });
-        govHighlightInto(titleSpan, r.titleKo || r.title, q);
+        govHighlightInto(titleSpan, primaryTitleText, q);
         tdTitle.appendChild(titleSpan);
+        const enHint = String(r.titleEn || "").trim();
+        if (enHint && enHint !== primaryTitleText && enHint !== r.id && !primaryTitleText.includes(enHint.slice(0, 24))) {
+          const enSpan = mkEl("span", { className: "gov-rule-en-sub" });
+          govHighlightInto(enSpan, enHint, q);
+          tdTitle.appendChild(enSpan);
+        }
         const subId = mkEl("span", { className: "gov-rule-id", title: String(r.id || "") });
         const humanRuleSub = (rawId, rawRes) => {
           const s = String(rawId || "").trim();
@@ -1548,7 +1685,7 @@
         const swWrap = mkEl("div", {
           className: "gov-switch-wrap",
           "data-ut-tip": r.mandatoryActive
-            ? "심각도 Critical/High 규칙은 필수 활성화 대상입니다 (비활성화 불가)"
+            ? "심각도 긴급·높음 규칙은 필수 활성화 대상입니다 (비활성화 불가)"
             : (r.enabled ? "클릭하여 이 규칙을 비활성화(OFF)합니다" : "클릭하여 이 규칙을 활성화(ON)합니다")
         });
         const swBtn = mkEl("button", {
@@ -1577,7 +1714,7 @@
         tr.appendChild(mkEl("td", { className: "cell-muted" }, hMode(r.mode)));
 
         const findingsText = r.findings24h == null ? "미측정" : `${Number(r.findings24h).toLocaleString("ko-KR")}건`;
-        tr.appendChild(mkEl("td", { className: "cell-mono" }, findingsText));
+        tr.appendChild(mkEl("td", { className: r.findings24h == null ? "cell-muted" : "", style: "font-variant-numeric:tabular-nums" }, findingsText));
         frag.appendChild(tr);
       });
       tbody.appendChild(frag);
@@ -1589,20 +1726,28 @@
         const rVal = document.getElementById("govRuleSrc")?.value || "all";
         const mVal = document.getElementById("govRuleMode")?.value || "all";
         const aVal = document.getElementById("govRuleActState")?.value || "all";
-        if (qVal) chips.push({ label: `검색: ${qVal}`, onRemove: () => { const el = document.getElementById("govRuleSearch"); if (el) el.value = ""; renderRulesTable(); } });
-        if (cVal !== "all") chips.push({ label: `분류: ${cVal}`, onRemove: () => { const el = document.getElementById("govRuleCat"); if (el) el.value = "all"; renderRulesTable(); } });
-        if (sVal !== "all") chips.push({ label: `심각도: ${sVal}`, onRemove: () => { const el = document.getElementById("govRuleSev"); if (el) el.value = "all"; renderRulesTable(); } });
-        if (rVal !== "all") chips.push({ label: `출처: ${rVal}`, onRemove: () => { const el = document.getElementById("govRuleSrc"); if (el) el.value = "all"; renderRulesTable(); } });
-        if (mVal !== "all") chips.push({ label: `모드: ${mVal}`, onRemove: () => { const el = document.getElementById("govRuleMode"); if (el) el.value = "all"; renderRulesTable(); } });
+        const triggerRefetchOrRender = () => {
+          syncRulesFacetUrl();
+          if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function") {
+            fetchLiveRulesPage({ reset: true });
+          } else {
+            renderRulesTable();
+          }
+        };
+        if (qVal) chips.push({ label: `검색: ${qVal}`, onRemove: () => { const el = document.getElementById("govRuleSearch"); if (el) el.value = ""; triggerRefetchOrRender(); } });
+        if (cVal !== "all") chips.push({ label: `분류: ${cVal}`, onRemove: () => { const el = document.getElementById("govRuleCat"); if (el) el.value = "all"; triggerRefetchOrRender(); } });
+        if (sVal !== "all") chips.push({ label: `심각도: ${sVal}`, onRemove: () => { const el = document.getElementById("govRuleSev"); if (el) el.value = "all"; triggerRefetchOrRender(); } });
+        if (rVal !== "all") chips.push({ label: `출처: ${rVal}`, onRemove: () => { const el = document.getElementById("govRuleSrc"); if (el) el.value = "all"; triggerRefetchOrRender(); } });
+        if (mVal !== "all") chips.push({ label: `모드: ${mVal}`, onRemove: () => { const el = document.getElementById("govRuleMode"); if (el) el.value = "all"; triggerRefetchOrRender(); } });
         if (aVal !== "all") {
           const actLabelMap = {
             enabled: "활성화됨 (ON)",
             disabled: "비활성화됨 (OFF)",
-            mandatory: "필수 잠금 (Critical·High)",
+            mandatory: "필수 잠금 (긴급·높음)",
             optional: "선택 제어 가능",
-            locked_constitutional_floor: "절대 잠금 (16종)"
+            locked_constitutional_floor: "절대 잠금 (26종)"
           };
-          chips.push({ label: `활성: ${actLabelMap[aVal] || aVal}`, onRemove: () => { const el = document.getElementById("govRuleActState"); if (el) el.value = "all"; renderRulesTable(); } });
+          chips.push({ label: `활성: ${actLabelMap[aVal] || aVal}`, onRemove: () => { const el = document.getElementById("govRuleActState"); if (el) el.value = "all"; triggerRefetchOrRender(); } });
         }
         renderActiveFilterBar("govRuleActiveFilters", chips, () => document.getElementById("govRuleReset")?.click());
       }

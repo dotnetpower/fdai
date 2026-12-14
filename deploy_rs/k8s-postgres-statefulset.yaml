@@ -38,6 +38,24 @@ spec:
         - podSelector:
             matchLabels:
               app: fdai-core-control-plane
+        - podSelector:
+            matchLabels:
+              app: fdai-release-hub
+        - podSelector:
+            matchLabels:
+              app: fdai-lifecycle-hub
+        - podSelector:
+            matchLabels:
+              app: fdai-isolated-executor
+        - podSelector:
+            matchLabels:
+              app: fdai-document-ingestion-api
+        - podSelector:
+            matchLabels:
+              app: fdai-document-processing-worker
+        - podSelector:
+            matchLabels:
+              app: fdai-system-knowledge-service
       ports:
         - protocol: TCP
           port: 5432
@@ -106,7 +124,7 @@ spec:
               command:
                 - /bin/sh
                 - -c
-                - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+                - pg_isready -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
             initialDelaySeconds: 5
             periodSeconds: 5
             timeoutSeconds: 3
@@ -115,7 +133,7 @@ spec:
               command:
                 - /bin/sh
                 - -c
-                - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+                - pg_isready -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
             initialDelaySeconds: 15
             periodSeconds: 10
             timeoutSeconds: 3

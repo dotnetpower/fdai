@@ -25,6 +25,15 @@ spec:
           image: fdai-operator-service:distroless
           ports:
             - containerPort: 8010
+          env:
+            - name: FDAI_REPO_ROOT
+              value: "/app"
+            - name: FDAI_OPERATOR_SERVICE_HOST
+              value: "0.0.0.0"
+            - name: HOST
+              value: "0.0.0.0"
+            - name: FDAI_OPERATOR_SERVICE_PORT
+              value: "8010"
           livenessProbe:
             httpGet:
               path: /healthz
@@ -42,3 +51,9 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+          volumeMounts:
+            - name: operator-tmp
+              mountPath: /tmp
+      volumes:
+        - name: operator-tmp
+          emptyDir: {}

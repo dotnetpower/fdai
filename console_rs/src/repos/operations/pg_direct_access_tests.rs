@@ -1,4 +1,3 @@
-
 use super::detect_pg_query_tool_name;
 
 #[test]
@@ -8,7 +7,10 @@ fn detects_interactive_query_tools_without_matching_service_clients() {
         detect_pg_query_tool_name("DBeaver 24.2.0 - Main"),
         Some("DBeaver")
     );
-    assert_eq!(detect_pg_query_tool_name("DataGrip 2026.1"), Some("DataGrip"));
+    assert_eq!(
+        detect_pg_query_tool_name("DataGrip 2026.1"),
+        Some("DataGrip")
+    );
     assert_eq!(detect_pg_query_tool_name("pgAdmin 4"), Some("pgAdmin"));
     assert_eq!(
         detect_pg_query_tool_name("Azure Data Studio"),
@@ -21,9 +23,7 @@ fn detects_interactive_query_tools_without_matching_service_clients() {
 
 #[test]
 fn gpu_inventory_filters_synthetic_seed_and_maps_azure_gpu_skus() {
-    use super::{
-        infer_azure_gpu_model, is_synthetic_gpu_observation, is_vm_power_state_stopped,
-    };
+    use super::{infer_azure_gpu_model, is_synthetic_gpu_observation, is_vm_power_state_stopped};
     use serde_json::json;
 
     let synth = json!({

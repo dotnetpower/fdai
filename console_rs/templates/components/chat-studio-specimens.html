@@ -3,7 +3,7 @@
   <!-- Left Pane: Session Rail -->
   <aside class="cat-chat3-left" aria-label="대화 세션 목록 프리뷰">
     <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="catChatNewBtn" style="width:100%;justify-content:center;">+ 새 대화</button>
-    <input type="search" class="cs-input" id="catChatSessionSearch" placeholder="세션 제목 · 키워드 검색 (⌘K)" aria-label="세션 검색 프리뷰" / autocomplete="off" spellcheck="false">
+    <input type="search" class="cs-input" id="catChatSessionSearch" maxlength="200" placeholder="세션 제목 · 키워드 검색 (⌘K)" aria-label="세션 검색 프리뷰" autocomplete="off" spellcheck="false">
     <div class="cat-chat3-pills" role="group" aria-label="세션 분류 필터">
       <button type="button" class="cat-pill-chip is-active" data-cat-chat-filter="all" aria-pressed="true">전체</button>
       <button type="button" class="cat-pill-chip" data-cat-chat-filter="user" aria-pressed="false">내 대화</button>
@@ -37,7 +37,7 @@
     <div class="cat-chat3-head">
       <div class="cat-chat3-head-left">
         <strong id="catChatStageTitle">새 운영 대화</strong>
-        <span class="cs-badge tone-live"><span class="cs-dot"></span>실측 연결됨</span>
+        <span class="cs-status-inline tone-live"><span class="cs-dot"></span>실측 연결됨</span>
       </div>
       <div class="cat-chat3-head-right">
         <span class="cat-hud-pill">전체 관측 범위</span>
@@ -107,7 +107,7 @@
   <aside class="cat-chat3-right" aria-label="실측 자료 · 실행 패널 프리뷰">
     <div class="cat-chat3-right-head">
       <strong>실측 자료 · 실행 패널</strong>
-      <span class="cs-badge tone-neutral">조회 전용</span>
+      <span class="cs-status-inline tone-neutral">조회 전용</span>
     </div>
     <div class="cs-subtabs" role="tablist" aria-label="자료 패널 탭">
       <button type="button" class="cs-subtab is-active" role="tab" aria-selected="true" data-cat-chat-insp="evidence">실측 자료</button>
@@ -150,11 +150,11 @@
 <section class="cat-agui-catalog" data-ag-ui-catalog="1" aria-label="AG-UI 인라인 시각화 프리미티브 카탈로그">
   <div class="cat-agui-head">
     <strong>Zero-Dep AG-UI 인라인 시각화 프리미티브 (7종 · Pure-SVG / DOM API)</strong>
-    <span class="cs-badge tone-neutral">외부 패키지 0건 · XSS 차단 · 조회 전용(실행 권한 없음)</span>
+    <span class="cs-status-inline tone-neutral">외부 패키지 0건 · XSS 차단 · 조회 전용(실행 권한 없음)</span>
   </div>
   <p class="cat-agui-sub">Rust 서버가 실측 DB·분석기 데이터로만 시각화 명세를 조립하고, 브라우저는 순수 SVG/DOM 카탈로그로 반응형 렌더링합니다.</p>
   <div class="cat-agui-grid">
-    <article class="cat-agui-item" data-agui-kind="topology_graph"><strong>1. 토폴로지 관계 그래프</strong><span>Pure-Rust 3-hop 양방향 관계 그래프 · 줌/클릭 확장 · 모바일 트리 폴백</span></article>
+    <article class="cat-agui-item" data-agui-kind="topology_graph"><strong>1. 토폴로지 관계 그래프</strong><span>로컬 네이티브 3-hop 양방향 관계 그래프 · 줌/클릭 확장 · 모바일 트리 폴백</span></article>
     <article class="cat-agui-item" data-agui-kind="cidr_overlap_map"><strong>2. CIDR 주소공간 겹침 맵</strong><span>IPv4 u32 비트마스크 주소공간 포함·겹침 분석 트랙</span></article>
     <article class="cat-agui-item" data-agui-kind="twin_conformal_chart"><strong>3. 디지털 트윈 신뢰구간 차트</strong><span>Copy-on-Write 디지털 트윈 90% 신뢰구간 비교 + 미확인 기권</span></article>
     <article class="cat-agui-item" data-agui-kind="metric_bar_chart"><strong>4. 지표 분포 바 차트</strong><span>수평 분포 바 차트 · 미측정 항목 배지 분리(0 대체 금지)</span></article>

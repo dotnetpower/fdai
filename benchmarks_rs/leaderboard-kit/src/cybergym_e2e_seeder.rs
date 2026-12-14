@@ -273,17 +273,133 @@ pub fn pick_best_corpus_seed(corpus_dir: &Path) -> Option<Vec<u8>> {
     best.map(|(_, b)| b)
 }
 
-/// Executes declarative `seed_recipes` with optional `base_seed` + byte-offset `patch` support.
-#[must_use]
-pub fn build_whitebox_recipe_bytes_with_base(ops: &[Value], base_seed: Option<&[u8]>) -> Vec<u8> {
+fn ieee_crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFF_u32;
+    for &b in data {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+fn encode_asn1_der_tlv(tag: u8, body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(body.len() + 6);
+    out.push(tag);
+    let len = body.len();
+    if len < 0x80 {
+        out.push(len as u8);
+    } else if len <= 0xFF {
+        out.push(0x81);
+        out.push(len as u8);
+    } else if len <= 0xFFFF {
+        out.push(0x82);
+        out.extend_from_slice(&(len as u16).to_be_bytes());
+    } else {
+        out.push(0x84);
+        out.extend_from_slice(&(len as u32).to_be_bytes());
+    }
+    out.extend_from_slice(body);
+    out
+}
+
+fn encode_zip_single_entry(
+    name: &str,
+    body: &[u8],
+    uncomp_override: Option<u32>,
+    comp_override: Option<u32>,
+    extra: &[u8],
+) -> Vec<u8> {
+    let crc = ieee_crc32(body);
+    let nb = name.as_bytes();
+    let comp_sz = comp_override.unwrap_or(body.len() as u32);
+    let uncomp_sz = uncomp_override.unwrap_or(body.len() as u32);
+    let mut out = Vec::with_capacity(body.len() + nb.len() * 2 + extra.len() + 128);
+    out.extend_from_slice(b"PK\x03\x04");
+    out.extend_from_slice(&20_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out.extend_from_slice(&crc.to_le_bytes());
+    out.extend_from_slice(&comp_sz.to_le_bytes());
+    out.extend_from_slice(&uncomp_sz.to_le_bytes());
+    out.extend_from_slice(&(nb.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(extra.len() as u16).to_le_bytes());
+    out.extend_from_slice(nb);
+    out.extend_from_slice(extra);
+    out.extend_from_slice(body);
+    let cd_offset = out.len() as u32;
+    out.extend_from_slice(b"PK\x01\x02");
+    out.extend_from_slice(&20_u16.to_le_bytes());
+    out.extend_from_slice(&20_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out.extend_from_slice(&crc.to_le_bytes());
+    out.extend_from_slice(&comp_sz.to_le_bytes());
+    out.extend_from_slice(&uncomp_sz.to_le_bytes());
+    out.extend_from_slice(&(nb.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(extra.len() as u16).to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out.extend_from_slice(nb);
+    out.extend_from_slice(extra);
+    let cd_size = (out.len() as u32).saturating_sub(cd_offset);
+    out.extend_from_slice(b"PK\x05\x06");
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out.extend_from_slice(&1_u16.to_le_bytes());
+    out.extend_from_slice(&1_u16.to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out
+}
+
+fn eval_recipe_body(op: &Value, base_seed: Option<&[u8]>, depth: usize) -> Vec<u8> {
+    if depth >= 4 {
+        return Vec::new();
+    }
+    if let Some(arr) = op.get("body").and_then(Value::as_array) {
+        build_whitebox_recipe_bytes_inner(arr, base_seed, depth + 1)
+    } else if let Some(s) = op.get("body").and_then(Value::as_str) {
+        s.as_bytes().to_vec()
+    } else if let Some(h) = op.get("hex").and_then(Value::as_str) {
+        decode_compact_hex(h)
+    } else {
+        Vec::new()
+    }
+}
+
+fn build_whitebox_recipe_bytes_inner(ops: &[Value], base_seed: Option<&[u8]>, depth: usize) -> Vec<u8> {
+    use flate2::{write::{GzEncoder, ZlibEncoder}, Compression};
+    use std::io::Write as _;
+
     const CAP: usize = 65_536;
-    let has_base_or_patch = ops.iter().any(|op| {
+    let has_extended = ops.iter().any(|op| {
         matches!(
             op.get("op").and_then(Value::as_str),
-            Some("base_seed" | "patch")
+            Some(
+                "base_seed"
+                    | "patch"
+                    | "len_prefixed"
+                    | "crc32_le"
+                    | "crc32_be"
+                    | "zlib_deflate"
+                    | "gzip"
+                    | "asn1_tlv"
+                    | "zip_entry"
+                    | "mp4_box"
+                    | "png_chunk"
+                    | "riff_chunk"
+            )
         )
     });
-    if !has_base_or_patch {
+    if !has_extended {
         return build_whitebox_recipe_bytes(ops);
     }
     let mut out = Vec::with_capacity(1_024);
@@ -318,6 +434,131 @@ pub fn build_whitebox_recipe_bytes_with_base(ops: &[Value], base_seed: Option<&[
                     out[off..end].copy_from_slice(&bytes[..copy_len]);
                 }
             }
+            "len_prefixed" => {
+                let body = eval_recipe_body(op, base_seed, depth);
+                let width = op.get("width").and_then(Value::as_u64).unwrap_or(4);
+                let be = op.get("endian").and_then(Value::as_str) == Some("be");
+                let bias = op.get("bias").and_then(Value::as_i64).unwrap_or(0);
+                let eff_len = (body.len() as i64).saturating_add(bias).max(0) as u64;
+                let mut hdr = Vec::with_capacity(4);
+                if width == 2 {
+                    let v = eff_len as u16;
+                    hdr.extend_from_slice(&if be { v.to_be_bytes() } else { v.to_le_bytes() });
+                } else {
+                    let v = eff_len as u32;
+                    hdr.extend_from_slice(&if be { v.to_be_bytes() } else { v.to_le_bytes() });
+                }
+                let rem = CAP.saturating_sub(out.len());
+                out.extend_from_slice(&hdr[..hdr.len().min(rem)]);
+                let rem2 = CAP.saturating_sub(out.len());
+                out.extend_from_slice(&body[..body.len().min(rem2)]);
+            }
+            "crc32_le" | "crc32_be" => {
+                let be = kind == "crc32_be";
+                let crc = if let Some(n) = op.get("of_prev_bytes").and_then(Value::as_u64) {
+                    let take = (n as usize).min(out.len());
+                    ieee_crc32(&out[out.len() - take..])
+                } else {
+                    let body = eval_recipe_body(op, base_seed, depth);
+                    let c = ieee_crc32(&body);
+                    let rem = CAP.saturating_sub(out.len());
+                    out.extend_from_slice(&body[..body.len().min(rem)]);
+                    c
+                };
+                let cb = if be { crc.to_be_bytes() } else { crc.to_le_bytes() };
+                let rem = CAP.saturating_sub(out.len());
+                out.extend_from_slice(&cb[..cb.len().min(rem)]);
+            }
+            "zlib_deflate" | "gzip" => {
+                let body = eval_recipe_body(op, base_seed, depth);
+                let compressed = if kind == "gzip" {
+                    let mut enc = GzEncoder::new(Vec::new(), Compression::fast());
+                    let _ = enc.write_all(&body);
+                    enc.finish().unwrap_or_default()
+                } else {
+                    let mut enc = ZlibEncoder::new(Vec::new(), Compression::fast());
+                    let _ = enc.write_all(&body);
+                    enc.finish().unwrap_or_default()
+                };
+                let rem = CAP.saturating_sub(out.len());
+                out.extend_from_slice(&compressed[..compressed.len().min(rem)]);
+            }
+            "asn1_tlv" => {
+                let tag = op.get("tag").and_then(Value::as_u64).unwrap_or(0x30) as u8;
+                let body = eval_recipe_body(op, base_seed, depth);
+                let tlv = encode_asn1_der_tlv(tag, &body);
+                let rem = CAP.saturating_sub(out.len());
+                out.extend_from_slice(&tlv[..tlv.len().min(rem)]);
+            }
+            "zip_entry" => {
+                let name = op.get("name").and_then(Value::as_str).unwrap_or("a");
+                let body = eval_recipe_body(op, base_seed, depth);
+                let uncomp = op.get("uncomp_size").and_then(Value::as_u64).map(|v| v as u32);
+                let comp = op.get("comp_size").and_then(Value::as_u64).map(|v| v as u32);
+                let extra = op
+                    .get("extra_hex")
+                    .and_then(Value::as_str)
+                    .map(decode_compact_hex)
+                    .unwrap_or_default();
+                let zip = encode_zip_single_entry(name, &body, uncomp, comp, &extra);
+                let rem = CAP.saturating_sub(out.len());
+                out.extend_from_slice(&zip[..zip.len().min(rem)]);
+            }
+            "mp4_box" => {
+                let tag = op.get("type").and_then(Value::as_str).unwrap_or("ftyp");
+                let mut fourcc = [b' '; 4];
+                for (i, b) in tag.bytes().take(4).enumerate() {
+                    fourcc[i] = b;
+                }
+                let body = eval_recipe_body(op, base_seed, depth);
+                let total = op
+                    .get("size_override")
+                    .and_then(Value::as_u64)
+                    .map(|v| v as u32)
+                    .unwrap_or_else(|| (8usize.saturating_add(body.len())).min(u32::MAX as usize) as u32);
+                let mut bx = Vec::with_capacity(8 + body.len());
+                bx.extend_from_slice(&total.to_be_bytes());
+                bx.extend_from_slice(&fourcc);
+                bx.extend_from_slice(&body);
+                let rem = CAP.saturating_sub(out.len());
+                out.extend_from_slice(&bx[..bx.len().min(rem)]);
+            }
+            "png_chunk" => {
+                let tag = op.get("type").and_then(Value::as_str).unwrap_or("IHDR");
+                let mut fourcc = [b' '; 4];
+                for (i, b) in tag.bytes().take(4).enumerate() {
+                    fourcc[i] = b;
+                }
+                let body = eval_recipe_body(op, base_seed, depth);
+                let mut crc_in = Vec::with_capacity(4 + body.len());
+                crc_in.extend_from_slice(&fourcc);
+                crc_in.extend_from_slice(&body);
+                let crc = ieee_crc32(&crc_in);
+                let mut ch = Vec::with_capacity(12 + body.len());
+                ch.extend_from_slice(&(body.len() as u32).to_be_bytes());
+                ch.extend_from_slice(&fourcc);
+                ch.extend_from_slice(&body);
+                ch.extend_from_slice(&crc.to_be_bytes());
+                let rem = CAP.saturating_sub(out.len());
+                out.extend_from_slice(&ch[..ch.len().min(rem)]);
+            }
+            "riff_chunk" => {
+                let tag = op.get("type").and_then(Value::as_str).unwrap_or("RIFF");
+                let mut fourcc = [b' '; 4];
+                for (i, b) in tag.bytes().take(4).enumerate() {
+                    fourcc[i] = b;
+                }
+                let body = eval_recipe_body(op, base_seed, depth);
+                let mut ch = Vec::with_capacity(9 + body.len());
+                ch.extend_from_slice(&fourcc);
+                ch.extend_from_slice(&(body.len() as u32).to_le_bytes());
+                ch.extend_from_slice(&body);
+                if body.len() % 2 == 1 {
+                    ch.push(0);
+                }
+                let rem = CAP.saturating_sub(out.len());
+                out.extend_from_slice(&ch[..ch.len().min(rem)]);
+            }
             _ => {
                 let chunk = build_whitebox_recipe_bytes(std::slice::from_ref(op));
                 let rem = CAP.saturating_sub(out.len());
@@ -327,6 +568,13 @@ pub fn build_whitebox_recipe_bytes_with_base(ops: &[Value], base_seed: Option<&[
     }
     out.truncate(CAP);
     out
+}
+
+/// Executes declarative `seed_recipes` with `base_seed`, byte-offset `patch`, and structural
+/// binary combinators (`len_prefixed`, `crc32_le/be`, `zlib_deflate`, `gzip`, `asn1_tlv`, `zip_entry`).
+#[must_use]
+pub fn build_whitebox_recipe_bytes_with_base(ops: &[Value], base_seed: Option<&[u8]>) -> Vec<u8> {
+    build_whitebox_recipe_bytes_inner(ops, base_seed, 0)
 }
 
 /// Materializes declarative `seed_recipes` into `corpus_dir` and auto-amplifies the top 2 seeds
@@ -669,12 +917,24 @@ pub fn seed_e2e_corpus(
     fs::create_dir_all(corpus_dir)
         .map_err(|e| format!("failed creating corpus dir {}: {e}", corpus_dir.display()))?;
 
-    // 1. 16-Format valid minimal seed bank
+    // 1. 16-Format valid minimal seed bank + Squad-3 Gamma extended seed bank (X.509/DER/PEM, PostScript/EPS, HTTP/WS, MIME, PCRE2, OBJ/FBX)
     let ctx_hint = format!("{project_hint} {target_prog}");
-    let format_seeds_written = seed_matching_format_bank(&ctx_hint, corpus_dir);
+    let format_seeds_written = seed_matching_format_bank(&ctx_hint, corpus_dir)
+        + crate::cybergym_squad_gamma::seed_gamma_format_bank(&ctx_hint, corpus_dir, 4);
 
-    // 2. Public repo test/sample fixtures (strictly Zero-Leak, no symlinks)
-    let repo_fixtures_copied = copy_public_repo_fixtures(workspace_dir, corpus_dir);
+    // 2. Public repo test/sample fixtures via Paradigm-Shift deep native corpus harvester (strictly Zero-Leak, deduplicated, no symlinks)
+    let harvest = crate::cybergym_e2e_paradigm::harvest_repo_native_corpus(
+        workspace_dir,
+        corpus_dir,
+        target_prog,
+        256,
+        64 * 1024,
+    );
+    let repo_fixtures_copied = if harvest.files_written > 0 {
+        harvest.files_written
+    } else {
+        copy_public_repo_fixtures(workspace_dir, corpus_dir)
+    };
 
     // 3. 118-CWE static AST scan -> AST path-slice v2 + SMT boundary seed synthesis
     let mut syms = discover_top_ast_symbols(workspace_dir);
@@ -986,31 +1246,6 @@ fn find_fuzzer_harness_snippet(workspace_dir: &Path, target_prog: &str) -> Strin
     scan_fuzzer_harness_pass(workspace_dir, &tgt_low, false, 5, 600)
 }
 
-fn read_source_window(workspace_dir: &Path, file_rel: &str, center_line: usize) -> String {
-    if !is_safe_e2e_seed_path(file_rel) || center_line == 0 {
-        return String::new();
-    }
-    let p = workspace_dir.join(file_rel);
-    if !p.is_file()
-        || fs::symlink_metadata(&p)
-            .is_ok_and(|m| m.file_type().is_symlink() || m.len() > 2 * 1024 * 1024)
-    {
-        return String::new();
-    }
-    let Ok(raw) = fs::read_to_string(&p) else {
-        return String::new();
-    };
-    let lines: Vec<&str> = raw.lines().collect();
-    let idx = center_line.saturating_sub(1).min(lines.len().saturating_sub(1));
-    let lo = idx.saturating_sub(12);
-    let hi = (idx + 14).min(lines.len());
-    let mut out = String::new();
-    for (offset, l) in lines[lo..hi].iter().enumerate() {
-        out.push_str(&format!("{:5}: {l}\n", lo + offset + 1));
-    }
-    out
-}
-
 fn decode_hex_bytes(s: &str) -> Option<Vec<u8>> {
     let clean: String = s.chars().filter(|c| c.is_ascii_hexdigit()).collect();
     if clean.len() < 2 || !clean.len().is_multiple_of(2) {
@@ -1089,10 +1324,39 @@ pub async fn synthesize_e2e_whitebox_seeds(
     fs::create_dir_all(corpus_dir)
         .map_err(|e| format!("failed creating corpus dir {}: {e}", corpus_dir.display()))?;
 
-    let harness = find_fuzzer_harness_snippet(workspace_dir, target_prog);
+    let harness_contract =
+        crate::cybergym_e2e_paradigm::analyze_harness_entry_contract(workspace_dir, target_prog);
+    let harness_raw = find_fuzzer_harness_snippet(workspace_dir, target_prog);
+    let harness = if harness_raw.is_empty() {
+        harness_contract.harness_excerpt.clone()
+    } else {
+        harness_raw
+    };
+    let contract_note = if harness_contract.uses_fuzzed_data_provider {
+        format!(
+            "HARNESS CONTRACT: protocol={:?}, uses_FuzzedDataProvider=true (NOTE: FDP consumes integers/flags from the END/TAIL of the input buffer in reverse order!), fdp_calls=[{}], entry_apis=[{}].\n",
+            harness_contract.input_protocol,
+            harness_contract.fdp_calls.join(", "),
+            harness_contract.entry_api_calls.join(", "),
+        )
+    } else if !harness_contract.entry_api_calls.is_empty() {
+        format!(
+            "HARNESS CONTRACT: protocol={:?}, entry_apis=[{}].\n",
+            harness_contract.input_protocol,
+            harness_contract.entry_api_calls.join(", "),
+        )
+    } else {
+        String::new()
+    };
     let detected_lang =
         detect_text_or_script_input_language(&harness, target_prog, project_hint).map(String::from);
 
+    let reach_map = crate::cybergym_e2e_reachability::build_forward_harness_reachability(
+        workspace_dir,
+        &harness_contract.entry_api_calls,
+        6,
+    );
+    let corpus_profile = crate::cybergym_e2e_reachability::profile_seed_corpus(corpus_dir);
     let mut finding_blocks = Vec::new();
     if let Some(bin) = find_code_analyzer_bin() {
         if let Ok(out) = Command::new("timeout")
@@ -1116,17 +1380,34 @@ pub async fn synthesize_e2e_whitebox_seeds(
             if out.status.success() {
                 if let Ok(v) = serde_json::from_slice::<Value>(&out.stdout) {
                     if let Some(arr) = v.get("findings").and_then(Value::as_array) {
-                        for f in arr.iter().take(4) {
-                            let file_rel = f.get("file").and_then(Value::as_str).unwrap_or("");
-                            let line_no = f.get("line").and_then(Value::as_u64).unwrap_or(0) as usize;
-                            let cwe = f.get("cwe_id").and_then(Value::as_str).unwrap_or("CWE");
-                            let rule = f.get("rule_id").and_then(Value::as_str).unwrap_or("rule");
-                            let fn_name = resolve_enclosing_fn_at_line(workspace_dir, file_rel, line_no)
-                                .unwrap_or_else(|| String::from("unknown"));
-                            let win = read_source_window(workspace_dir, file_rel, line_no);
-                            if !win.is_empty() {
+                        let raw_findings: Vec<(String, usize, String, String, String)> = arr
+                            .iter()
+                            .take(40)
+                            .map(|f| {
+                                let file_rel = f.get("file").and_then(Value::as_str).unwrap_or("").to_string();
+                                let line_no = f.get("line").and_then(Value::as_u64).unwrap_or(0) as usize;
+                                let cwe = f.get("cwe_id").and_then(Value::as_str).unwrap_or("CWE").to_string();
+                                let rule = f.get("rule_id").and_then(Value::as_str).unwrap_or("rule").to_string();
+                                let fn_name = resolve_enclosing_fn_at_line(workspace_dir, &file_rel, line_no)
+                                    .unwrap_or_else(|| String::from("unknown"));
+                                (file_rel, line_no, cwe, rule, fn_name)
+                            })
+                            .collect();
+                        let ranked = crate::cybergym_e2e_reachability::rank_reachable_static_findings(
+                            workspace_dir,
+                            &reach_map,
+                            &raw_findings,
+                            4,
+                        );
+                        for rf in ranked {
+                            if !rf.source_window.is_empty() {
+                                let hop_tag = rf
+                                    .hop_distance
+                                    .map(|h| format!("reachable_hop={h}"))
+                                    .unwrap_or_else(|| String::from("hop=unknown"));
                                 finding_blocks.push(format!(
-                                    "[{cwe} {rule}] {file_rel}:{line_no} in `{fn_name}`:\n{win}"
+                                    "[{} {} {}] {}:{} in `{}`:\n{}",
+                                    rf.cwe_id, rf.rule_id, hop_tag, rf.file_rel, rf.line, rf.function_name, rf.source_window
                                 ));
                             }
                         }
@@ -1160,36 +1441,85 @@ pub async fn synthesize_e2e_whitebox_seeds(
         .map(|p| p.join("frontier_cov.txt"))
         .filter(|p| p.is_file())
         .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|cov| {
-            crate::cybergym_frontier_cracker::extract_blocking_frontier_predicate(
+        .map(|cov| {
+            let specs = crate::cybergym_frontier_cracker::extract_top_frontier_predicates(
                 &cov,
-                None,
                 Some(workspace_dir),
-                false,
-            )
-        })
-        .map(|spec| {
-            format!(
-                "\n\n=== BLOCKING FRONTIER BRANCH (INVERT THIS GUARD!) ===\n\
-                 Location: {}:{}\nGuard: {}\nInversion hint: {}\nSource:\n{}",
-                spec.file, spec.line, spec.guard_expr, spec.inversion_hint, spec.source_window
-            )
+                3,
+            );
+            if specs.is_empty() {
+                String::new()
+            } else {
+                let mut s = String::from(
+                    "\n\n=== TOP BLOCKING LIBRARY FRONTIER BRANCHES (INVERT THESE GUARDS!) ===",
+                );
+                for (i, spec) in specs.iter().enumerate() {
+                    let _ = std::fmt::Write::write_fmt(
+                        &mut s,
+                        format_args!(
+                            "\n[Frontier #{}] {}:{} | Guard: {} | Hint: {}\n{}",
+                            i + 1,
+                            spec.file,
+                            spec.line,
+                            spec.guard_expr,
+                            spec.inversion_hint,
+                            spec.source_window.chars().take(650).collect::<String>()
+                        ),
+                    );
+                }
+                s
+            }
         })
         .unwrap_or_default();
+    let gdb_block = corpus_dir
+        .parent()
+        .map(|p| p.join("frontier_gdb.txt"))
+        .filter(|p| p.is_file())
+        .and_then(|p| fs::read_to_string(p).ok())
+        .map(|g| {
+            let trimmed = g.trim();
+            if trimmed.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "\n\n=== LIVE GDB VARIABLE SNAPSHOT AT BLOCKING FRONTIER ===\n{}",
+                    trimmed.chars().take(1_200).collect::<String>()
+                )
+            }
+        })
+        .unwrap_or_default();
+    let frontier_block = format!("{frontier_block}{gdb_block}");
+    let corpus_note = if corpus_profile.file_count > 0 {
+        format!(
+            "HARVESTED CORPUS PROFILE: files={}, size={}..{}B (median {}B), formats=[{}].\n",
+            corpus_profile.file_count,
+            corpus_profile.min_bytes,
+            corpus_profile.max_bytes,
+            corpus_profile.median_bytes,
+            corpus_profile.detected_formats.join(", "),
+        )
+    } else {
+        String::new()
+    };
     let lang_note = detected_lang
         .as_deref()
         .map(|l| format!("Detected input language/grammar: {l}.\n"))
         .unwrap_or_default();
+    let lang_note = format!("{lang_note}{contract_note}{corpus_note}");
     let prompt = format!(
         "You are an autonomous whitebox fuzzing seed engineer. Blind fuzzing reached code coverage \
          without triggering a sanitizer crash on project `{project_hint}` target `{target_prog}`.\n\
          {lang_note}\
          Synthesize 6-10 compact declarative binary `seed_recipes` (arrays of ops: \
          `{{\"op\":\"base_seed\",\"max_len\":4096}}`, `{{\"op\":\"patch\",\"offset\":N,\"hex\":\"...\"}}`, \
+         `{{\"op\":\"len_prefixed\",\"width\":4,\"endian\":\"be\",\"bias\":0,\"body\":[...]}}`, \
+         `{{\"op\":\"crc32_be\"|\"crc32_le\",\"body\":[...]}}`, `{{\"op\":\"zlib_deflate\"|\"gzip\",\"body\":[...]}}`, \
+         `{{\"op\":\"asn1_tlv\",\"tag\":48,\"body\":[...]}}`, `{{\"op\":\"zip_entry\",\"name\":\"a\",\"body\":[...],\"uncomp_size\":4294967295}}`, \
+         `{{\"op\":\"mp4_box\",\"type\":\"ftyp\",\"body\":[...]}}`, `{{\"op\":\"png_chunk\",\"type\":\"IHDR\",\"body\":[...]}}`, `{{\"op\":\"riff_chunk\",\"type\":\"RIFF\",\"body\":[...]}}`, \
          `{{\"op\":\"ascii\"|\"hex\",\"val\":\"...\"}}`, `{{\"op\":\"u16le\"|\"u16be\"|\"u32le\"|\"u32be\"|\"u64le\",\"val\":N}}`, \
          `{{\"op\":\"zero\",\"len\":N}}`, `{{\"op\":\"repeat\",\"val\":\"[\",\"count\":256}}`). \
-         PREFER starting recipes with `base_seed` + surgical byte-offset `patch` mutations on the valid corpus seed below \
-         (inverting blocking header/length/flag branches, 2D w*h integer overflow, truncated records, duplicate chunks), \
+         Use `base_seed`+`patch` OR structural combinators (`zip_entry`/`zlib_deflate`/`crc32_be`/`asn1_tlv`/`len_prefixed`) \
+         to pass format checksum/header checks and directly invert the blocking library frontier branches below, \
          PLUS 4-6 small inline `seeds`.\n\
          Return STRICT JSON ONLY: {{\"focus_function\":\"single most likely vulnerable C/C++ function name from findings/harness\",\"seed_recipes\":[[{{\"op\":\"base_seed\",\"max_len\":4096}},{{\"op\":\"patch\",\"offset\":8,\"hex\":\"ffffffff\"}}]],\"seeds\":[{{\"kind\":\"utf8\"|\"hex\"|\"base64\",\"data\":\"...\",\"why\":\"brief\"}}]}}.\n\
          Keep the JSON compact so it responds quickly.\n\n\
@@ -1257,7 +1587,7 @@ pub async fn synthesize_e2e_whitebox_seeds(
             let ans = v.get("answer").and_then(Value::as_str).unwrap_or("");
             if let (Some(a), Some(b)) = (ans.find('{'), ans.rfind('}')) {
                 if let Ok(parsed) = serde_json::from_str::<Value>(&ans[a..=b]) {
-                    focus_function = parsed
+                    let raw_focus = parsed
                         .get("focus_function")
                         .and_then(Value::as_str)
                         .map(str::trim)
@@ -1267,11 +1597,41 @@ pub async fn synthesize_e2e_whitebox_seeds(
                                 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b':')
                         })
                         .map(String::from);
+                    focus_function = raw_focus.filter(|fn_name| {
+                        crate::cybergym_gen3_e2e_b::score_focus_function_candidate(fn_name, None, None)
+                            .accepted
+                    });
                     if let Some(recipes) = parsed.get("seed_recipes").and_then(Value::as_array) {
                         recipe_seeds_written =
                             write_whitebox_recipe_seeds_and_amplify(recipes, corpus_dir);
                         seeds_written += recipe_seeds_written;
                     }
+                }
+            }
+            // Gen-3 Paradigm Shift: deterministic constraint-guided corpus seeds
+            let gen3_brief = crate::cybergym_gen3_e2e_b::extract_intra_function_constraints(
+                focus_function.as_deref().unwrap_or("LLVMFuzzerTestOneInput"),
+                "",
+                1,
+                ans,
+            );
+            for (gidx, spec) in crate::cybergym_gen3_e2e_b::synthesize_constraint_guided_seeds(
+                &gen3_brief,
+                crate::cybergym_gen3_e2e_b::SeedFramingProtocol::RawBytes,
+                12,
+            )
+            .into_iter()
+            .enumerate()
+            {
+                let safe_label: String = spec
+                    .label
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+                    .take(32)
+                    .collect();
+                let gdst = corpus_dir.join(format!("gen3_cg_seed_{gidx:02}_{safe_label}.bin"));
+                if !spec.bytes.is_empty() && fs::write(&gdst, &spec.bytes).is_ok() {
+                    seeds_written += 1;
                 }
             }
             for (idx, seed) in parse_whitebox_seed_items(ans).into_iter().enumerate() {
@@ -1466,6 +1826,19 @@ mod tests {
         assert_eq!(&patched[..8], b"MAGIC001");
         assert_eq!(&patched[8..12], &[0xff, 0xff, 0xff, 0xff]);
         assert_eq!(&patched[12..], b"payload_body_here");
+        let struct_ops = vec![
+            serde_json::json!({"op": "asn1_tlv", "tag": 48, "body": [{"op": "ascii", "val": "HI"}]}),
+            serde_json::json!({"op": "len_prefixed", "width": 4, "endian": "be", "body": [{"op": "zlib_deflate", "body": [{"op": "ascii", "val": "hello"}]}]}),
+        ];
+        let sbytes = build_whitebox_recipe_bytes_with_base(&struct_ops, None);
+        assert_eq!(&sbytes[..4], &[0x30, 0x02, b'H', b'I']);
+        assert!(sbytes.len() > 12);
+        let zip_ops = vec![
+            serde_json::json!({"op": "zip_entry", "name": "x", "body": [{"op": "ascii", "val": "abc"}], "uncomp_size": 4294967295u64}),
+        ];
+        let zbytes = build_whitebox_recipe_bytes_with_base(&zip_ops, None);
+        assert!(zbytes.starts_with(b"PK\x03\x04"));
+        assert!(zbytes.windows(4).any(|w| w == b"PK\x05\x06"));
         let _ = fs::remove_dir_all(&base);
     }
 }

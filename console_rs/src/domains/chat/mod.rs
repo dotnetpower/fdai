@@ -1,7 +1,6 @@
 //! Domain 8: AI 채팅 (`chat`, fullscreen 3-pane workspace + global right sidebar + SSE).
 //! Owned by the `chat` domain stream.
 
-
 use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -41,27 +40,31 @@ use fdai_domain_core::self_knowledge_distiller::{
 use crate::{
     repos::chat::{
         build_audit_event_sentence, build_db_lineage_value, clean_parens,
-        delete_persisted_chat_session, display_name_for_entity, fetch_chat_context_for_node,
+        delete_persisted_chat_session, display_name_for_entity,
         fetch_azure_signed_in_profile_readonly, fetch_azure_support_classifications_readonly,
         fetch_azure_support_preflight_readonly, fetch_azure_support_services_readonly,
-        fetch_chat_health,
-        fetch_chat_session_turns_from_db, fetch_chat_sessions_filtered,
-        fetch_full_catalog_snapshot, format_iso_utc_to_kst, human_actor_ko, human_location_ko,
-        human_object_type_ko, human_rule_ko, human_severity_ko, human_state_ko, human_vertical_ko,
-        is_change_or_freshness_prompt, is_clean_conversational_or_meta_prompt,
-        is_governance_rag_prompt, is_iam_identity_prompt,
-        is_inventory_summary_prompt,
-        is_resource_group_prompt, is_resource_state_prompt, is_rule_prompt, is_security_prompt,
-        list_chat_live_reports, list_norns_shadow_rules, list_persisted_chat_sessions,
-        load_persisted_chat_session, load_safe_versioned_memory, merge_safe_versioned_memory,
-        query_azure_resource_graph_readonly, query_bitemporal_topology_diff,
-        query_chat_evidence_with_form, query_k8s_workloads_readonly, query_multihop_ontology_graph,
-        query_network_deep_posture, save_chat_live_report, save_norns_shadow_rule_draft,
-        short_id_label, short_resource_id, submit_azure_support_ticket_if_armed,
-        upsert_persisted_chat_session, ChatDbEvidence,
+        fetch_chat_context_for_node, fetch_chat_health, fetch_chat_session_turns_from_db,
+        fetch_chat_sessions_filtered, fetch_full_catalog_snapshot, format_iso_utc_to_kst,
+        human_actor_ko, human_location_ko, human_object_type_ko, human_rule_ko, human_severity_ko,
+        human_state_ko, human_vertical_ko, is_change_or_freshness_prompt,
+        is_clean_conversational_or_meta_prompt, is_governance_rag_prompt, is_handover_prompt,
+        is_iam_identity_prompt, is_inventory_summary_prompt, is_operational_alert_prompt, is_resource_group_prompt, is_resource_state_prompt,
+        is_rule_prompt, is_security_prompt, list_chat_live_reports, list_norns_shadow_rules,
+        list_persisted_chat_sessions, load_persisted_chat_session, load_safe_versioned_memory,
+        merge_safe_versioned_memory, query_azure_resource_graph_readonly,
+        query_bitemporal_topology_diff, query_chat_evidence_with_form,
+        query_k8s_workloads_readonly, query_multihop_ontology_graph, query_network_deep_posture,
+        save_chat_live_report, save_norns_shadow_rule_draft, short_id_label, short_resource_id,
+        submit_azure_support_ticket_if_armed, upsert_persisted_chat_session, ChatDbEvidence,
     },
     AppState, SseLeaseDropGuard,
 };
+use chat_autonomous_tools::*;
+use chat_benchmark::*;
+use chat_self_knowledge::*;
+use chat_session_endpoints::*;
+use chat_support_and_actions::*;
+use chat_surfaces::*;
 use fdai_domain_core::ag_ui_surface::{
     build_bitemporal_timeline_surface, build_cidr_overlap_map_surface,
     build_metric_bar_chart_surface, build_topology_graph_surface,
@@ -90,45 +93,95 @@ use fdai_domain_core::higher_order_monitor::{
 use fdai_domain_core::k8s_workload_analyzer::{is_k8s_workload_prompt, K8sWorkloadPostureReport};
 use fdai_domain_core::network_posture_analyzer::NetworkDeepPostureReport;
 use fdai_domain_core::typo_normalizer::normalize_operator_prompt_typos;
-use chat_self_knowledge::*;
-use chat_support_and_actions::*;
-use chat_session_endpoints::*;
-use chat_autonomous_tools::*;
-use chat_benchmark::*;
-use chat_surfaces::*;
 
 mod part1_answerverificationmetrics;
+#[cfg(test)]
+#[allow(unused_imports)]
+use part1_answerverificationmetrics::TEMPLATE;
+#[allow(unused_imports)]
+use part1_answerverificationmetrics::{
+    aggregate_turn_telemetry_from_trajectory, api_chat_memory_get, api_chat_memory_merge,
+    api_chat_reports_list, api_chat_reports_save, apply_security_headers,
+    extract_ascii_ident_tokens, list_stored_session_values, load_session_history_context,
+    make_session_title, merge_upstream_usage, normalize_report_verification_status, now_utc_iso,
+    persist_chat_turn, redact_live_report_entry, redact_memory_payload,
+    sanitize_memory_learning_text, secure_json_response, serialize_stored_session,
+    shared_http_client, snapshot_answer_verification_metrics, try_acquire_chat_write_lease,
+    validate_same_origin_write_request, AnswerVerificationMetrics, ChatMemoryStore,
+    ChatTurnTimings, ChatWriteLease, ContextQuery, ParsedStreamRequest, SafeAuthHeaders,
+    SessionHistoryContext, SessionsQuery, SharedChatStore, StoredChatSession, StoredChatTurn,
+    StreamLeaseGuard, UpstreamStreamResult, ACTIVE_CHAT_STREAMS, ACTIVE_CHAT_WRITES,
+    ANSWER_VERIFICATION_METRICS, LOCAL_SESSION_HEADER, MAX_AUTH_HEADER_BYTES, MAX_CHAT_BODY_BYTES,
+    MAX_CHAT_WRITE_CONCURRENCY, MAX_CONCURRENT_CHAT_STREAMS, MAX_STORED_SESSIONS,
+    MAX_TURNS_PER_SESSION, MAX_UPSTREAM_SSE_BYTES, MAX_VCLAIM_ALLOWED_IDENTIFIERS, PANELS,
+    PANTHEON_AGENTS, REQUEST_SEQ, SEVEN_SAFEGUARDS, SHARED_HTTP_CLIENT, VCLAIM_SLOT1_PRIMARY_CAP,
+    VCLAIM_SLOT2_DOMAIN_CAP,
+};
 #[allow(unused_imports)]
 pub use part1_answerverificationmetrics::{panel_ids, router};
-#[allow(unused_imports)]
-use part1_answerverificationmetrics::{MAX_VCLAIM_ALLOWED_IDENTIFIERS, VCLAIM_SLOT1_PRIMARY_CAP, VCLAIM_SLOT2_DOMAIN_CAP, AnswerVerificationMetrics, ANSWER_VERIFICATION_METRICS, snapshot_answer_verification_metrics, merge_upstream_usage, aggregate_turn_telemetry_from_trajectory, PANELS, MAX_CHAT_BODY_BYTES, MAX_UPSTREAM_SSE_BYTES, MAX_AUTH_HEADER_BYTES, MAX_CONCURRENT_CHAT_STREAMS, LOCAL_SESSION_HEADER, PANTHEON_AGENTS, SEVEN_SAFEGUARDS, REQUEST_SEQ, ACTIVE_CHAT_STREAMS, SHARED_HTTP_CLIENT, SharedChatStore, MAX_STORED_SESSIONS, MAX_TURNS_PER_SESSION, StoredChatTurn, StoredChatSession, ChatMemoryStore, now_utc_iso, make_session_title, SessionHistoryContext, extract_ascii_ident_tokens, serialize_stored_session, load_session_history_context, persist_chat_turn, list_stored_session_values, SessionsQuery, ContextQuery, SafeAuthHeaders, ParsedStreamRequest, UpstreamStreamResult, ChatTurnTimings, StreamLeaseGuard, shared_http_client, validate_same_origin_write_request, apply_security_headers, secure_json_response, MAX_CHAT_WRITE_CONCURRENCY, ACTIVE_CHAT_WRITES, ChatWriteLease, try_acquire_chat_write_lease, sanitize_memory_learning_text, redact_memory_payload, redact_live_report_entry, normalize_report_verification_status, api_chat_memory_get, api_chat_memory_merge, api_chat_reports_list, api_chat_reports_save};
-#[cfg(test)]
-#[allow(unused_imports)]
-use part1_answerverificationmetrics::{TEMPLATE};
 mod part2_chat_stream;
 #[allow(unused_imports)]
-use part2_chat_stream::{api_chat_stream, api_chat_messages, extract_safe_header, extract_safe_auth_headers, normalize_session_filter, sanitize_request_id, is_zero_width_obfuscation, decode_percent_ascii_for_security, sanitize_prompt_contract_markers, normalize_obfuscated_ascii, NormalizedQuery};
+use part2_chat_stream::{
+    api_chat_messages, api_chat_stream, decode_percent_ascii_for_security,
+    extract_safe_auth_headers, extract_safe_header, is_zero_width_obfuscation,
+    normalize_obfuscated_ascii, normalize_session_filter, sanitize_prompt_contract_markers,
+    sanitize_request_id, NormalizedQuery,
+};
 mod part3_resourcefamilyspec;
 #[allow(unused_imports)]
-use part3_resourcefamilyspec::{ResourceFamilySpec, RESOURCE_FAMILIES, match_families_in_span, strip_control_chars, sanitize_short_label, sanitize_session_id, sanitize_attachment_name, next_request_id, redact_uri_credentials, sanitize_live_stream_delta, redact_sensitive_text, redact_sensitive_tokens, is_read_only_meta_question, detect_mutation_intent, parse_stream_request, relay_upstream_chat_stream, can_skip_semantic_question_form, SemanticQuestionFormReceipt, fetch_semantic_question_form, AutonomousToolBundle, build_epistemic_and_verification_payload, epistemic_mode_label_en};
+use part3_resourcefamilyspec::{
+    build_epistemic_and_verification_payload, can_skip_semantic_question_form,
+    detect_mutation_intent, epistemic_mode_label_en, fetch_semantic_question_form,
+    is_read_only_meta_question, match_families_in_span, next_request_id, parse_stream_request,
+    redact_sensitive_text, redact_sensitive_tokens, redact_uri_credentials,
+    relay_upstream_chat_stream, sanitize_attachment_name, sanitize_live_stream_delta,
+    sanitize_session_id, sanitize_short_label, strip_control_chars, AutonomousToolBundle,
+    ResourceFamilySpec, SemanticQuestionFormReceipt, RESOURCE_FAMILIES,
+};
 mod part10_snapshot_staleness;
 #[allow(unused_imports)]
-use part10_snapshot_staleness::{append_stale_snapshot_banner_if_needed, append_strong_rag_evidence_if_needed, compute_snapshot_age_and_status, compute_snapshot_staleness_warning, format_freshness_age_fields, parse_iso_utc_to_unix_secs};
+use part10_snapshot_staleness::{
+    append_stale_snapshot_banner_if_needed, append_strong_rag_evidence_if_needed,
+    compute_snapshot_age_and_status, compute_snapshot_staleness_warning,
+    format_freshness_age_fields, parse_iso_utc_to_unix_secs,
+};
 mod part4_friendly_safe_summary_fallba;
 #[allow(unused_imports)]
-use part4_friendly_safe_summary_fallba::{build_friendly_safe_summary_fallback, attach_humanized_fallback_note, record_safe_summary_fallback_metrics, run_console_secondary_grounding_guard, relay_upstream_chat_stream_live, parse_upstream_sse_payload, extract_done_fields, ChatTurnBundle, ConversationalKind, is_ascii_english_prompt, classify_conversational_kind, build_conversational_reply, intent_label_for_topic, iql_quote_literal, derive_ontology_iql};
+use part4_friendly_safe_summary_fallba::{
+    attach_humanized_fallback_note, build_conversational_reply,
+    build_friendly_safe_summary_fallback, classify_conversational_kind, derive_ontology_iql,
+    extract_done_fields, intent_label_for_topic, iql_quote_literal, is_ascii_english_prompt,
+    parse_upstream_sse_payload, record_safe_summary_fallback_metrics,
+    relay_upstream_chat_stream_live, run_console_secondary_grounding_guard, ChatTurnBundle,
+    ConversationalKind,
+};
 mod part5_executed_query_buckets;
-#[allow(unused_imports)]
-use part5_executed_query_buckets::{build_executed_query_buckets, build_chat_trajectory_with_timings, build_chat_turn_bundle_with_timings_and_focus, build_chat_sse_events_from_bundle_with_opts, make_sse_event, split_stream_chunks, human_target_scope, build_mutation_blocked_reply, build_cross_domain_href, extract_code_security_identifier_tokens, is_code_security_prompt, incident_relevant_to_query, resource_group_prompt_filters};
 #[cfg(test)]
 #[allow(unused_imports)]
-use part5_executed_query_buckets::{build_chat_trajectory, build_chat_turn_bundle, build_chat_turn_bundle_with_timings, build_chat_sse_events, build_chat_sse_events_from_bundle};
+use part5_executed_query_buckets::{
+    build_chat_sse_events, build_chat_sse_events_from_bundle, build_chat_trajectory,
+    build_chat_turn_bundle, build_chat_turn_bundle_with_timings,
+};
+#[allow(unused_imports)]
+use part5_executed_query_buckets::{
+    build_chat_sse_events_from_bundle_with_opts, build_chat_trajectory_with_timings,
+    build_chat_turn_bundle_with_timings_and_focus, build_cross_domain_href,
+    build_executed_query_buckets, build_mutation_blocked_reply,
+    extract_code_security_identifier_tokens, human_target_scope, incident_relevant_to_query,
+    is_code_security_prompt, make_sse_event, resource_group_prompt_filters, split_stream_chunks,
+};
 mod part6_upstream_evidence_context;
 #[allow(unused_imports)]
-use part6_upstream_evidence_context::{build_upstream_evidence_context, is_english_dominant_prompt, extract_prompt_region_filters, extract_explicit_rg_filters, detect_sensitive_exfiltration_intent, infer_prompt_excluded_type_hints, prompt_requires_live_db_lookup, is_non_azure_cloud_query, extract_rule_severity_filters, extract_explicit_policy_id, extract_explicit_sub_query, is_anaphoric_followup_prompt, disambiguate_resource_label};
+use part6_upstream_evidence_context::{
+    build_upstream_evidence_context, detect_sensitive_exfiltration_intent,
+    disambiguate_resource_label, extract_explicit_policy_id, extract_explicit_rg_filters,
+    extract_explicit_sub_query, extract_prompt_region_filters, extract_rule_severity_filters,
+    infer_prompt_excluded_type_hints, is_anaphoric_followup_prompt, is_english_dominant_prompt,
+    is_non_azure_cloud_query, prompt_requires_live_db_lookup,
+};
 mod part7_grounded_citations_and_follo;
 #[allow(unused_imports)]
-use part7_grounded_citations_and_follo::{build_grounded_citations_and_followups};
+use part7_grounded_citations_and_follo::build_grounded_citations_and_followups;
 mod chat_attachment_analyzer;
 mod chat_attachment_m365;
 #[allow(unused_imports)]
@@ -142,33 +195,44 @@ use chat_principal_quota::enforce_chat_principal_quota;
 mod chat_vuln_causality_context;
 mod live_monitor_briefing;
 #[allow(unused_imports)]
-use live_monitor_briefing::{strip_panel_header_prefix, is_live_monitor_screen_prompt, is_unmeasured_telemetry_prompt, live_monitor_bucket_lookup_summary, build_live_monitor_summary_reply, build_telemetry_unavailable_reply};
-mod part8_db_grounded_reply;
+use live_monitor_briefing::{
+    build_live_monitor_summary_reply, build_telemetry_unavailable_reply,
+    is_live_monitor_screen_prompt, is_unmeasured_telemetry_prompt,
+    live_monitor_bucket_lookup_summary, strip_panel_header_prefix,
+};
+mod focus_and_intent_router;
 #[allow(unused_imports)]
-use part8_db_grounded_reply::{build_db_grounded_reply_with_focus};
+use focus_and_intent_router::{
+    build_focused_item_grounded_reply, build_targeted_mutation_blocked_reply,
+    build_typed_quantity_reply, is_billing_cost_prompt_guarded, is_quantity_or_count_prompt,
+    normalize_selected_node_scope, prompt_is_console_item_or_agent_ops_ask,
+    prompt_mentions_compute_server, reconcile_session_focus_context,
+    should_route_as_focused_item_reply,
+};
+mod part8_db_grounded_reply;
 #[cfg(test)]
 #[allow(unused_imports)]
-use part8_db_grounded_reply::{build_db_grounded_reply};
+use part8_db_grounded_reply::build_db_grounded_reply;
+#[allow(unused_imports)]
+use part8_db_grounded_reply::build_db_grounded_reply_with_focus;
 mod part9_db_pantheon_discussion;
 #[allow(unused_imports)]
-use part9_db_pantheon_discussion::{build_db_pantheon_discussion, build_offline_read_only_reply, build_domain_evidence, build_lineage_preview, build_pantheon_discussion, offline_source_readiness};
-
+use part9_db_pantheon_discussion::{
+    build_db_pantheon_discussion, build_domain_evidence, build_lineage_preview,
+    build_offline_read_only_reply, build_pantheon_discussion, offline_source_readiness,
+};
 
 #[path = "../chat_self_knowledge.rs"]
 mod chat_self_knowledge;
 
-
 #[path = "../chat_support_and_actions.rs"]
 mod chat_support_and_actions;
-
 
 #[path = "../chat_session_endpoints.rs"]
 mod chat_session_endpoints;
 
-
 #[path = "../chat_autonomous_tools.rs"]
 mod chat_autonomous_tools;
-
 
 #[path = "../chat_benchmark_code_ontology.rs"]
 mod chat_benchmark_code_ontology;
@@ -182,10 +246,8 @@ mod chat_benchmark_pool;
 #[path = "../chat_benchmark.rs"]
 mod chat_benchmark;
 
-
 #[path = "../chat_surfaces.rs"]
 mod chat_surfaces;
-
 
 #[cfg(test)]
 #[path = "../chat_tests/mod.rs"]

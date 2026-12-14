@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 /// Executes a real, read-only deterministic scan against a registered repository's local path
 /// (or repo_root if `repo_id == "fdai"`), running Trivy (if installed) + Pure-Rust deterministic
 /// manifest/SBOM/secret/IaC scanner, computing commit-to-commit diff and honest coverage receipt,
@@ -34,7 +33,12 @@ pub async fn run_deterministic_scan(
         .trigger_kind
         .as_deref()
         .map(|s| s.trim().to_ascii_lowercase())
-        .filter(|s| matches!(s.as_str(), "manual" | "schedule" | "pr" | "push" | "rescan_verify"))
+        .filter(|s| {
+            matches!(
+                s.as_str(),
+                "manual" | "schedule" | "pr" | "push" | "rescan_verify"
+            )
+        })
         .unwrap_or_else(|| String::from("manual"));
     let actor = req
         .actor_oid
@@ -131,8 +135,14 @@ pub async fn run_deterministic_scan(
     let (rust_findings, rust_sbom, rust_secrets, files_scanned, files_limit_reached) =
         run_pure_rust_deterministic_lane(&scan_dir, repo_id, &commit_sha, &forbidden_licenses);
     secrets_count += rust_secrets;
-    let rust_sast_cnt = rust_findings.iter().filter(|f| f.category == "sast").count();
-    let rust_sec_cnt = rust_findings.iter().filter(|f| f.category == "secret").count();
+    let rust_sast_cnt = rust_findings
+        .iter()
+        .filter(|f| f.category == "sast")
+        .count();
+    let rust_sec_cnt = rust_findings
+        .iter()
+        .filter(|f| f.category == "secret")
+        .count();
     let rust_iac_cnt = rust_findings.iter().filter(|f| f.category == "iac").count();
     lane_statuses.push(ScannerLaneStatus {
         scanner_id: String::from("fdai-rust-sast"),
@@ -262,7 +272,15 @@ pub async fn run_deterministic_scan(
         .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"));
     if external_trivy_enabled {
         if let Some(trivy_bin) = find_binary("trivy", &["/usr/local/bin/trivy", "/usr/bin/trivy"]) {
-            match run_trivy_fs_lane(&trivy_bin, &scan_dir, repo_id, &commit_sha, &forbidden_licenses).await {
+            match run_trivy_fs_lane(
+                &trivy_bin,
+                &scan_dir,
+                repo_id,
+                &commit_sha,
+                &forbidden_licenses,
+            )
+            .await
+            {
                 Ok((t_issues, t_sbom, t_secrets)) => {
                     secrets_count += t_secrets;
                     let t_len = t_issues.len();
@@ -328,7 +346,9 @@ pub async fn run_deterministic_scan(
             .replace('\\', "/");
         let sline = item.get("start_line").and_then(Value::as_i64).unwrap_or(0);
         let wclass = canonical_weakness_class(
-            item.get("weakness_class").and_then(Value::as_str).unwrap_or(""),
+            item.get("weakness_class")
+                .and_then(Value::as_str)
+                .unwrap_or(""),
         );
         let rule_id = item
             .get("rule_id")
@@ -475,7 +495,9 @@ pub async fn run_deterministic_scan(
     let duration_ms = started.elapsed().as_millis() as i64;
     let has_critical_analyzer_limit = analyzer_coverage_limits.iter().any(|cl| {
         let code = cl.get("code").and_then(Value::as_str).unwrap_or("");
-        code.contains("corrupted") || code.starts_with("budget.") || code.contains("osv_db_load_failed")
+        code.contains("corrupted")
+            || code.starts_with("budget.")
+            || code.contains("osv_db_load_failed")
     });
     let effective_coverage_complete = diff_cov.coverage_complete
         && !files_limit_reached
@@ -569,10 +591,19 @@ pub async fn run_deterministic_scan(
             let name = comp.get("name").and_then(Value::as_str).unwrap_or("");
             let ver = comp.get("version").and_then(Value::as_str).unwrap_or("");
             let eco = comp.get("ecosystem").and_then(Value::as_str).unwrap_or("");
-            let lic = comp.get("license_spdx").and_then(Value::as_str).unwrap_or("UNKNOWN");
-            let lic_forb = comp.get("license_forbidden").and_then(Value::as_bool).unwrap_or(false);
+            let lic = comp
+                .get("license_spdx")
+                .and_then(Value::as_str)
+                .unwrap_or("UNKNOWN");
+            let lic_forb = comp
+                .get("license_forbidden")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let direct = comp.get("direct").and_then(Value::as_bool).unwrap_or(true);
-            let vex = comp.get("vex_status").and_then(Value::as_str).unwrap_or("under_investigation");
+            let vex = comp
+                .get("vex_status")
+                .and_then(Value::as_str)
+                .unwrap_or("under_investigation");
             let vulns = dedupe_json_string_array(
                 comp.get("vulnerability_ids")
                     .cloned()
@@ -608,22 +639,27 @@ pub async fn run_deterministic_scan(
     // 6. Auto-promote any `fix_claimed` adjudications that disappeared in this independent rescan.
     let curr_issue_ids: BTreeSet<String> = deduped_issues
         .iter()
-        .filter_map(|it| it.get("issue_id").and_then(Value::as_str).map(ToOwned::to_owned))
+        .filter_map(|it| {
+            it.get("issue_id")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned)
+        })
         .collect();
     let promoted_verified_count =
         promote_rescan_verified_claims(db, repo_id, &run_id, &curr_issue_ids).await;
-    let settled_hot_tickets_count = if trigger_kind == "rescan_verify" || promoted_verified_count > 0 {
-        auto_settle_open_hot_tickets_after_rescan(
-            db,
-            repo_id,
-            &run_id,
-            deduped_issues.len(),
-            promoted_verified_count,
-        )
-        .await
-    } else {
-        0
-    };
+    let settled_hot_tickets_count =
+        if trigger_kind == "rescan_verify" || promoted_verified_count > 0 {
+            auto_settle_open_hot_tickets_after_rescan(
+                db,
+                repo_id,
+                &run_id,
+                deduped_issues.len(),
+                promoted_verified_count,
+            )
+            .await
+        } else {
+            0
+        };
 
     Ok(json!({
         "run_id": run_id,
@@ -674,7 +710,11 @@ pub(super) async fn promote_rescan_verified_claims(
         let iid = cell_str(r, 0);
         let dec = cell_str(r, 1);
         if dec == "fix_claimed" && !iid.is_empty() && !curr_issue_ids.contains(&iid) {
-            let adj_id = format!("adj-verify-{}-{}", short_digest_id(&deterministic_hex_digest(&[run_id, &iid])), now_epoch_ms());
+            let adj_id = format!(
+                "adj-verify-{}-{}",
+                short_digest_id(&deterministic_hex_digest(&[run_id, &iid])),
+                now_epoch_ms()
+            );
             let digest = deterministic_hex_digest(&[&adj_id, &iid, "verified_fixed", run_id]);
             let rationale = format!("Independent rescan {run_id} confirmed issue absent");
             let ins_sql = format!(
@@ -740,7 +780,11 @@ pub(super) async fn fetch_latest_run_fingerprints(db: &DbHandle, repo_id: &str) 
         .map(|items| {
             items
                 .iter()
-                .filter_map(|it| it.get("fingerprint").and_then(Value::as_str).map(ToOwned::to_owned))
+                .filter_map(|it| {
+                    it.get("fingerprint")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned)
+                })
                 .collect()
         })
         .unwrap_or_default()
@@ -803,9 +847,15 @@ pub(super) async fn run_trivy_fs_lane(
 
             if let Some(vulns) = target.get("Vulnerabilities").and_then(Value::as_array) {
                 for v in vulns.iter().take(120) {
-                    let cve = v.get("VulnerabilityID").and_then(Value::as_str).unwrap_or("CVE-UNKNOWN");
+                    let cve = v
+                        .get("VulnerabilityID")
+                        .and_then(Value::as_str)
+                        .unwrap_or("CVE-UNKNOWN");
                     let pkg = v.get("PkgName").and_then(Value::as_str).unwrap_or("");
-                    let ver = v.get("InstalledVersion").and_then(Value::as_str).unwrap_or("");
+                    let ver = v
+                        .get("InstalledVersion")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
                     let fixed = v.get("FixedVersion").and_then(Value::as_str).unwrap_or("");
                     let sev = v
                         .get("Severity")
@@ -855,12 +905,16 @@ pub(super) async fn run_trivy_fs_lane(
 
             if let Some(secs) = target.get("Secrets").and_then(Value::as_array) {
                 for s in secs.iter().take(40) {
-                    let rid = s.get("RuleID").and_then(Value::as_str).unwrap_or("secret-detected");
+                    let rid = s
+                        .get("RuleID")
+                        .and_then(Value::as_str)
+                        .unwrap_or("secret-detected");
                     let raw = s.get("Match").and_then(Value::as_str).unwrap_or("");
                     let line = s.get("StartLine").and_then(Value::as_i64).unwrap_or(1);
                     let masked = mask_and_classify_secret(rid, raw);
                     secrets_count += 1;
-                    let fp = deterministic_hex_digest(&[repo_id, target_path, rid, &line.to_string()]);
+                    let fp =
+                        deterministic_hex_digest(&[repo_id, target_path, rid, &line.to_string()]);
                     issues.push(json!({
                         "issue_id": format!("CS-SEC-{}", short_digest_id(&fp)),
                         "fingerprint": fp,
@@ -908,12 +962,8 @@ pub(super) async fn run_trivy_fs_lane(
                         .and_then(Value::as_i64)
                         .unwrap_or(1)
                         .max(1);
-                    let fp = deterministic_hex_digest(&[
-                        repo_id,
-                        target_path,
-                        mid,
-                        &line.to_string(),
-                    ]);
+                    let fp =
+                        deterministic_hex_digest(&[repo_id, target_path, mid, &line.to_string()]);
                     issues.push(json!({
                         "issue_id": format!("CS-TRIVY-CFG-{}", short_digest_id(&fp)),
                         "fingerprint": fp,
@@ -936,7 +986,10 @@ pub(super) async fn run_trivy_fs_lane(
 
             if let Some(lics) = target.get("Licenses").and_then(Value::as_array) {
                 for l in lics.iter().take(60) {
-                    let pkg = l.get("PkgName").and_then(Value::as_str).unwrap_or("package");
+                    let pkg = l
+                        .get("PkgName")
+                        .and_then(Value::as_str)
+                        .unwrap_or("package");
                     let lic_name = l.get("Name").and_then(Value::as_str).unwrap_or("UNKNOWN");
                     let purl = format!("pkg:{target_type}/{pkg}");
                     let verdict = evaluate_sbom_license_policy(&purl, lic_name, forbidden_licenses);
@@ -1143,7 +1196,16 @@ pub(super) async fn run_fdai_code_analyzer_lane(
     repo_id: &str,
     commit_sha: &str,
     forbidden_licenses: &[String],
-) -> Result<(Vec<RuleFinding>, Vec<RuleFinding>, Vec<Value>, bool, Vec<Value>), String> {
+) -> Result<
+    (
+        Vec<RuleFinding>,
+        Vec<RuleFinding>,
+        Vec<Value>,
+        bool,
+        Vec<Value>,
+    ),
+    String,
+> {
     let mut cmd = Command::new(bin_path);
     cmd.arg("scan")
         .arg("--format")
@@ -1246,16 +1308,19 @@ pub(super) async fn run_fdai_code_analyzer_lane(
             sast_findings.push(f);
         }
     }
-    Ok((sast_findings, sca_findings, sbom_rows, osv_db_loaded, coverage_limits))
+    Ok((
+        sast_findings,
+        sca_findings,
+        sbom_rows,
+        osv_db_loaded,
+        coverage_limits,
+    ))
 }
 
 /// Imports an external SARIF 2.1.0 report (e.g., CodeQL, GitHub Actions, CI) into
 /// `code_security_scan_run` with reachability enrichment and 5-axis enterprise priority,
 /// without executing or bundling any third-party scanner engine.
-pub async fn import_sarif_report(
-    db: &DbHandle,
-    req: &ImportSarifRequest,
-) -> Result<Value, String> {
+pub async fn import_sarif_report(db: &DbHandle, req: &ImportSarifRequest) -> Result<Value, String> {
     let repo_id = req.repo_id.trim();
     if !is_safe_identifier(repo_id) {
         return Err(String::from("invalid_repo_id"));
@@ -1298,7 +1363,8 @@ pub async fn import_sarif_report(
             secrets_count += 1;
         }
         curr_fps.push(rf.fingerprint.clone());
-        let prio = compute_enterprise_priority(&rf.severity, &rf.confidence, false, None, &reach_repo);
+        let prio =
+            compute_enterprise_priority(&rf.severity, &rf.confidence, false, None, &reach_repo);
         let mut item = rf.to_json("live-scan");
         if let Value::Object(ref mut map) = item {
             map.insert("priority".to_string(), json!(prio.priority));
@@ -1348,7 +1414,11 @@ pub async fn import_sarif_report(
     );
     let duration_ms = started.elapsed().as_millis() as i64;
     let coverage_complete = parsed.rejected_count == 0;
-    let run_status = if coverage_complete { "completed" } else { "partial" };
+    let run_status = if coverage_complete {
+        "completed"
+    } else {
+        "partial"
+    };
     let coverage_receipt = json!({
         "source_kind": "sarif_import",
         "coverage_complete": coverage_complete,
@@ -1449,9 +1519,9 @@ pub(super) fn sanitize_container_image_target(raw: &str) -> Result<String, Strin
             .trim_start_matches("docker://")
             .trim_start_matches("registry://");
         if rest.is_empty()
-            || !rest
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b':' | b'.' | b'_' | b'-' | b'@'))
+            || !rest.bytes().all(|b| {
+                b.is_ascii_alphanumeric() || matches!(b, b'/' | b':' | b'.' | b'_' | b'-' | b'@')
+            })
         {
             return Err(String::from("invalid_image_reference_chars"));
         }
@@ -1467,8 +1537,9 @@ pub(super) fn sanitize_container_image_target(raw: &str) -> Result<String, Strin
     }
     // Registry host reference (e.g. `myacr.azurecr.io/app/api:v1.2.3`)
     if t.contains('/')
-        && t.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b':' | b'.' | b'_' | b'-' | b'@'))
+        && t.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'/' | b':' | b'.' | b'_' | b'-' | b'@')
+        })
     {
         return Ok(format!("registry://{t}"));
     }

@@ -35,6 +35,8 @@ pub(super) struct OntologyGraphCausalReceipt {
     pub rung3_ite: f64,
     pub pn_est: f64,
     pub ps_est: f64,
+    pub empirical_coverage_ratio: f64,
+    pub empirical_pn_verified: Option<f64>,
     pub evidence_basis: &'static str,
     pub requires_telemetry_corroboration: bool,
     pub feedback_loops_detected: usize,
@@ -64,6 +66,8 @@ impl OntologyGraphCausalReceipt {
             "rung3_ite": (self.rung3_ite * 10_000.0).round() / 10_000.0,
             "pn_est": (self.pn_est * 10_000.0).round() / 10_000.0,
             "ps_est": (self.ps_est * 10_000.0).round() / 10_000.0,
+            "empirical_coverage_ratio": (self.empirical_coverage_ratio * 10_000.0).round() / 10_000.0,
+            "empirical_pn_verified": self.empirical_pn_verified.map(|v| (v * 10_000.0).round() / 10_000.0),
             "execution_authority": false,
         })
     }
@@ -195,7 +199,10 @@ pub(super) fn run_ontology_graph_causal_analysis(
     for e in edges_arr.iter().take(32) {
         let raw_from = e.get("from_id").and_then(Value::as_str).unwrap_or("");
         let raw_to = e.get("to_id").and_then(Value::as_str).unwrap_or("");
-        let link_type = e.get("link_type").and_then(Value::as_str).unwrap_or("linked_to");
+        let link_type = e
+            .get("link_type")
+            .and_then(Value::as_str)
+            .unwrap_or("linked_to");
         let src = short_ontology_node_label(raw_from);
         let dst = short_ontology_node_label(raw_to);
         if src.is_empty() || dst.is_empty() || src == dst {
@@ -277,6 +284,8 @@ pub(super) fn run_ontology_graph_causal_analysis(
             rung3_ite: fb.rung3_individual_treatment_effect,
             pn_est: fb.probability_of_necessity_est,
             ps_est: fb.probability_of_sufficiency_est,
+            empirical_coverage_ratio: 0.0,
+            empirical_pn_verified: None,
             evidence_basis: "network_posture_fallback_unverified",
             requires_telemetry_corroboration: true,
             feedback_loops_detected: 0,
@@ -318,8 +327,9 @@ pub(super) fn run_ontology_graph_causal_analysis(
             .is_some_and(|v| v.is_finite() && v > 0.0)
     });
     let mut empirical_nodes_matched = 0usize;
-    let anomaly_pressure =
-        ((overlap_count + failed_pe_count + unprotected_subnet_count) as f64 * 0.18).clamp(0.15, 0.90);
+    let anomaly_pressure = ((overlap_count + failed_pe_count + unprotected_subnet_count) as f64
+        * 0.18)
+        .clamp(0.15, 0.90);
     let mut observed: BTreeMap<String, f64> = BTreeMap::new();
     for node in &graph.nodes {
         if let Some(tv) = telemetry_map
@@ -343,13 +353,23 @@ pub(super) fn run_ontology_graph_causal_analysis(
     let empirically_grounded = has_empirical_edge_weights && empirical_nodes_matched >= 2;
 
     let mut inhibitors: BTreeMap<String, Option<bool>> = BTreeMap::new();
+    if let Some(obs_inh) = multihop_graph
+        .get("observed_inhibitor_states")
+        .and_then(Value::as_object)
+    {
+        for (k, v) in obs_inh {
+            inhibitors.insert(k.clone(), v.as_bool());
+        }
+    }
     let guard_state = if overlap_count == 0 && failed_pe_count == 0 && unprotected_subnet_count == 0
     {
         None
     } else {
         Some(unprotected_subnet_count == 0 && failed_pe_count == 0)
     };
-    inhibitors.insert(String::from("zero_trust_nsg_guard"), guard_state);
+    inhibitors
+        .entry(String::from("zero_trust_nsg_guard"))
+        .or_insert(guard_state);
 
     let empty_exog = BTreeMap::new();
     let (severed, post_outcome) = match graph.do_intervention(
@@ -409,10 +429,11 @@ pub(super) fn run_ontology_graph_causal_analysis(
                 to: cd.clone(),
                 weight: *cw,
                 polarity: fdai_domain_core::causal_ontology::CausalPolarity::Excitatory,
-                mechanism: fdai_domain_core::causal_ontology::CausalMechanismKind::PiecewiseSaturation {
-                    threshold: 0.80,
-                    knee_gain: 0.35,
-                },
+                mechanism:
+                    fdai_domain_core::causal_ontology::CausalMechanismKind::PiecewiseSaturation {
+                        threshold: 0.80,
+                        knee_gain: 0.35,
+                    },
                 lag_steps: 1,
                 unless_inhibitors: vec![String::from("zero_trust_nsg_guard")],
             });
@@ -450,6 +471,16 @@ pub(super) fn run_ontology_graph_causal_analysis(
         rung3_ite: ite,
         pn_est,
         ps_est,
+        empirical_coverage_ratio: if graph.nodes.is_empty() {
+            0.0
+        } else {
+            (empirical_nodes_matched as f64 / graph.nodes.len() as f64).clamp(0.0, 1.0)
+        },
+        empirical_pn_verified: if empirically_grounded {
+            Some(pn_est)
+        } else {
+            None
+        },
         evidence_basis: if empirically_grounded {
             "empirical_telemetry_and_causal_evidence"
         } else {
@@ -573,20 +604,61 @@ pub(super) fn evaluate_chat_preflight_hot_and_rl(
         0.0,
     );
 
+    // Independent empirical verification rate (eliminates `s1_confidence + 0.04` self-echo)
+    // and real Postgres `hot_domain_calibration_state` Brier EMA when settled history exists.
+    let empirical_tel_nodes = multihop_graph
+        .get("empirical_telemetry_nodes")
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as usize;
+    let total_graph_nodes = ontology_causal.live_node_count.max(1);
+    let empirical_verify_rate = if !ontology_causal.requires_telemetry_corroboration {
+        ((empirical_tel_nodes as f64 / total_graph_nodes as f64) * 0.65 + 0.30).clamp(0.25, 0.95)
+    } else if empirical_tel_nodes > 0 {
+        ((empirical_tel_nodes as f64 / total_graph_nodes as f64) * 0.55).clamp(0.15, 0.70)
+    } else if ontology_causal.live_edge_count > 0 {
+        0.35
+    } else {
+        0.10
+    };
+    let domain_brier_ema = multihop_graph
+        .get("hot_calibration_brier_ema")
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
+        .unwrap_or_else(|| dyn_mod.hot_drift.clamp(0.06, 0.45));
+    let open_preventive_gaps = multihop_graph
+        .get("open_preventive_guard_gaps")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .max(0);
+    let active_operational_alerts = multihop_graph
+        .get("active_operational_alerts")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .max(0);
+    let unauthorized_changes_open = multihop_graph
+        .get("unauthorized_changes_open")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .max(0);
     let hot_pre = evaluate_pre_reasoning_meta(
         &format!("s1-preflight-{}", req.session_id),
-        usize::from(resources_total > 0),
-        1,
+        usize::from(resources_total > 0) + usize::from(empirical_tel_nodes > 0),
+        2,
         observed_edges.min(4),
         4,
-        dyn_mod.hot_drift.clamp(0.06, 0.45),
-        if req.tier.eq_ignore_ascii_case("t2") { 3 } else { 1 },
+        domain_brier_ema,
+        if req.tier.eq_ignore_ascii_case("t2") {
+            3
+        } else {
+            1
+        },
     );
     let convergence = compute_recurrent_convergence(
         observed_edges.min(4),
         dyn_mod.s1_confidence,
-        Some((dyn_mod.s1_confidence + 0.04).min(0.95)),
-        usize::from(hot_pre.tot_active),
+        Some(empirical_verify_rate),
+        usize::from(hot_pre.tot_active)
+            + usize::from(ontology_causal.requires_telemetry_corroboration),
         true,
     );
     let binding = bind_higher_order_thought(
@@ -594,7 +666,7 @@ pub(super) fn evaluate_chat_preflight_hot_and_rl(
         dyn_mod.s1_confidence,
         convergence,
         DEFAULT_IGNITION_THRESHOLD,
-        dyn_mod.hot_drift.min(0.32),
+        domain_brier_ema.min(0.45),
         1,
     );
     let needs_deep_ontology_sweep =
@@ -608,12 +680,11 @@ pub(super) fn evaluate_chat_preflight_hot_and_rl(
         ontology_causal.pn_est,
         0.50,
     );
-    let (rl_decision, distilled_seq) =
-        chat_benchmark::select_shared_continual_rl_option(
-            workspace_root,
-            &rl_features,
-            dyn_mod.exploration_temperature,
-        );
+    let (rl_decision, distilled_seq) = chat_benchmark::select_shared_continual_rl_option(
+        workspace_root,
+        &rl_features,
+        dyn_mod.exploration_temperature,
+    );
 
     let preflight_hot_json = json!({
         "phase": "pre_flight_before_llm",
@@ -626,6 +697,11 @@ pub(super) fn evaluate_chat_preflight_hot_and_rl(
         "recurrent_convergence": convergence,
         "calibrated_confidence": binding.calibrated_confidence,
         "hot_drift": dyn_mod.hot_drift,
+        "domain_brier_ema": domain_brier_ema,
+        "independent_verify_rate": (empirical_verify_rate * 10_000.0).round() / 10_000.0,
+        "open_preventive_guard_gaps": open_preventive_gaps,
+        "active_operational_alerts": active_operational_alerts,
+        "unauthorized_changes_open": unauthorized_changes_open,
         "awareness_ignited": binding.awareness_ignited,
         "misrepresentation_blocked": binding.misrepresentation_blocked,
         "self_reward": 0.0,
@@ -650,13 +726,16 @@ pub(super) fn evaluate_chat_preflight_hot_and_rl(
 
     let prompt_block = format!(
         "[PRE-FLIGHT ONTOLOGY CAUSAL, HOT & SUTTON RL GUIDANCE (execution_authority=false, self_reward=0.0)]\n\
-         - Ontology Causal Source: {} (nodes={}, live_edges={})\n\
+         - Ontology Causal Source: {} (basis={}, needs_telemetry_corroboration={}, nodes={}, live_edges={})\n\
          - Pearl Rung 2 do({}=0.05) -> {}: severed_edges={}, post_outcome={:.4}\n\
          - Pearl Rung 3 Counterfactual: factual={:.4} -> counterfactual={:.4} (ITE={:.4}, PN_est={:.4}, PS_est={:.4})\n\
-         - Pre-Flight HOT: FoK={:.4}, edge_completeness={:.4}, ToT_active={}, recommended_sweeps={}, ignition={}, deep_sweep={}\n\
+         - Dynamical Feedback Loops: detected={}, converged={:?}, final_pressure={:?}\n\
+         - Pre-Flight HOT: FoK={:.4}, edge_completeness={:.4}, ToT_active={}, recommended_sweeps={}, ignition={}, deep_sweep={}, brier_ema={:.4}, open_preventive_gaps={}\n\
          - Sutton Continual RL Advisory: {} (bucket={}, Q={:.4}, Dyna_E[r]={:.4}, mode={})\n\
          - Cognitive Guidance: {}",
         ontology_causal.source,
+        ontology_causal.evidence_basis,
+        ontology_causal.requires_telemetry_corroboration,
         ontology_causal.live_node_count,
         ontology_causal.live_edge_count,
         ontology_causal.treatment_node,
@@ -668,12 +747,17 @@ pub(super) fn evaluate_chat_preflight_hot_and_rl(
         ontology_causal.rung3_ite,
         ontology_causal.pn_est,
         ontology_causal.ps_est,
+        ontology_causal.feedback_loops_detected,
+        ontology_causal.feedback_converged,
+        ontology_causal.feedback_final_pressure,
         hot_pre.fok_score,
         hot_pre.edge_completeness,
         hot_pre.tot_active,
         hot_pre.recommended_sweeps,
         binding.awareness_ignited,
         needs_deep_ontology_sweep,
+        domain_brier_ema,
+        open_preventive_gaps,
         rl_decision.option.code(),
         rl_decision.state_bucket,
         rl_decision.q_value,
@@ -797,9 +881,20 @@ mod tests {
                 "psql-c": 0.68
             }
         });
-        let emp_res = run_ontology_graph_causal_analysis("Analyze vnet-a impact on psql-c", &empirical, 1, 0, 0);
-        assert_eq!(emp_res.evidence_basis, "empirical_telemetry_and_causal_evidence");
+        let emp_res = run_ontology_graph_causal_analysis(
+            "Analyze vnet-a impact on psql-c",
+            &empirical,
+            1,
+            0,
+            0,
+        );
+        assert_eq!(
+            emp_res.evidence_basis,
+            "empirical_telemetry_and_causal_evidence"
+        );
         assert!(!emp_res.requires_telemetry_corroboration);
+        assert!((emp_res.empirical_coverage_ratio - 1.0).abs() < 1e-6);
+        assert!(emp_res.empirical_pn_verified.is_some());
 
         let prior_only = json!({
             "available": true,
@@ -807,9 +902,15 @@ mod tests {
                 { "from_id": "scope-1/vnet-a", "to_id": "scope-1/psql-c", "link_type": "depends_on" }
             ]
         });
-        let prior_res = run_ontology_graph_causal_analysis("Analyze vnet-a impact", &prior_only, 0, 0, 0);
-        assert_eq!(prior_res.evidence_basis, "structural_topology_prior_unverified");
+        let prior_res =
+            run_ontology_graph_causal_analysis("Analyze vnet-a impact", &prior_only, 0, 0, 0);
+        assert_eq!(
+            prior_res.evidence_basis,
+            "structural_topology_prior_unverified"
+        );
         assert!(prior_res.requires_telemetry_corroboration);
+        assert_eq!(prior_res.empirical_coverage_ratio, 0.0);
+        assert!(prior_res.empirical_pn_verified.is_none());
     }
 
     #[test]
@@ -840,7 +941,15 @@ mod tests {
         assert_eq!(rec.preflight_hot_json["self_reward"], 0.0);
         assert_eq!(rec.sutton_rl_json["execution_authority"], false);
         assert_eq!(rec.sutton_rl_json["self_reward"], 0.0);
-        assert!(rec.prompt_block.contains("PRE-FLIGHT ONTOLOGY CAUSAL, HOT & SUTTON RL"));
+        assert!(rec
+            .prompt_block
+            .contains("PRE-FLIGHT ONTOLOGY CAUSAL, HOT & SUTTON RL"));
+        assert!(rec
+            .prompt_block
+            .contains("basis=network_posture_fallback_unverified"));
+        assert!(rec
+            .prompt_block
+            .contains("Dynamical Feedback Loops: detected=0"));
     }
 
     #[test]
@@ -872,5 +981,68 @@ mod tests {
         assert_eq!(expanded.len(), 6);
         assert_eq!(expanded[0], "/subs/1/rg/a/aks-bad");
         assert!(!expanded.iter().any(|s| s == "/subs/1/rg/a/res-0"));
+    }
+
+    #[test]
+    fn preflight_hot_uses_independent_empirical_verify_rate_and_db_brier_ema() {
+        let req = ParsedStreamRequest {
+            request_id: String::from("req-hot-hardening"),
+            session_id: String::from("sess-hot-hardening"),
+            prompt: String::from("vm-a failure root cause analysis"),
+            raw_prompt: String::from("vm-a failure root cause analysis"),
+            typo_corrections: Vec::new(),
+            mode: String::from("operator"),
+            tier: String::from("t2"),
+            context: String::from("ops"),
+            selected_node: String::new(),
+            busy_mode: String::from("normal"),
+            attachments: Vec::new(),
+            attachment_analysis_token: None,
+            mutation_blocked: false,
+            include_visuals: true,
+            focus_context: None,
+            prior_user_prompt: None,
+        };
+        let tools = AutonomousToolBundle::default();
+        let ungrounded_graph = json!({
+            "edges": [{"from_id": "scope-1/vm-a", "to_id": "scope-1/db-b", "link_type": "depends_on"}],
+            "empirical_telemetry_nodes": 0,
+            "node_telemetry": {},
+            "hot_calibration_brier_ema": 0.27,
+            "open_preventive_guard_gaps": 5
+        });
+        let r_ungrounded =
+            evaluate_chat_preflight_hot_and_rl(None, &req, None, &tools, &ungrounded_graph);
+        assert_eq!(
+            r_ungrounded.preflight_hot_json["open_preventive_guard_gaps"],
+            5
+        );
+        assert!(
+            (r_ungrounded.preflight_hot_json["domain_brier_ema"]
+                .as_f64()
+                .unwrap()
+                - 0.27)
+                .abs()
+                < 1e-6
+        );
+        assert!(r_ungrounded.prompt_block.contains("open_preventive_gaps=5"));
+
+        let grounded_graph = json!({
+            "edges": [{"from_id": "scope-1/vm-a", "to_id": "scope-1/db-b", "link_type": "depends_on", "granger_r2_gain": 0.65}],
+            "empirical_telemetry_nodes": 2,
+            "node_telemetry": {"vm-a": 0.85, "db-b": 0.72},
+            "observed_inhibitor_states": {"zero_trust_nsg_guard": true},
+            "hot_calibration_brier_ema": 0.09,
+            "open_preventive_guard_gaps": 0
+        });
+        let r_grounded =
+            evaluate_chat_preflight_hot_and_rl(None, &req, None, &tools, &grounded_graph);
+        let rate_un = r_ungrounded.preflight_hot_json["independent_verify_rate"]
+            .as_f64()
+            .unwrap();
+        let rate_gr = r_grounded.preflight_hot_json["independent_verify_rate"]
+            .as_f64()
+            .unwrap();
+        assert!(rate_gr > rate_un + 0.30, "grounded empirical verify rate ({rate_gr}) must strictly exceed ungrounded ({rate_un})");
     }
 }

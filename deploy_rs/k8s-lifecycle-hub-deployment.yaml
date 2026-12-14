@@ -18,6 +18,9 @@ spec:
     spec:
       securityContext:
         runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -25,16 +28,33 @@ spec:
           image: fdai-hub:distroless
           ports:
             - containerPort: 8080
+          env:
+            - name: FDAI_LIFECYCLE_HUB_HOST
+              value: "0.0.0.0"
+            - name: FDAI_LIFECYCLE_HUB_PORT
+              value: "8080"
+            - name: FDAI_LIFECYCLE_HUB_STATIC_DIR
+              value: "/app/ui"
+            - name: FDAI_LIFECYCLE_HUB_STATE_PATH
+              value: "/state/lifecycle-hub-state.json"
+            - name: FDAI_LIFECYCLE_HUB_KEY_FILE
+              value: "/state/lifecycle-hub-ed25519.pkcs8"
           livenessProbe:
             httpGet:
               path: /healthz
               port: 8080
+              httpHeaders:
+                - name: Host
+                  value: localhost
             initialDelaySeconds: 3
             periodSeconds: 10
           readinessProbe:
             httpGet:
               path: /readyz
               port: 8080
+              httpHeaders:
+                - name: Host
+                  value: localhost
             initialDelaySeconds: 2
             periodSeconds: 5
           resources:
@@ -52,6 +72,10 @@ spec:
           volumeMounts:
             - name: hub-state
               mountPath: /state
+            - name: hub-tmp
+              mountPath: /tmp
       volumes:
         - name: hub-state
+          emptyDir: {}
+        - name: hub-tmp
           emptyDir: {}

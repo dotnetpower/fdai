@@ -44,7 +44,7 @@ mod part3_auth_me_payload;
 #[allow(unused_imports)]
 pub use part3_auth_me_payload::{format_utc_rfc3339_now};
 #[allow(unused_imports)]
-use part3_auth_me_payload::{build_auth_me_payload, build_single_shot_sse_response, build_live_broadcast_sse_response, decorate_sse_headers, serve_runtime_config_js, try_serve_static_spa, content_type_for_ext, header_str, auth_error_response, escape_prometheus_label, json_api_response, raw_bytes_response, handle_fallback_get_projection, handle_fallback_mutation, handle_metrics_endpoint};
+use part3_auth_me_payload::{build_auth_me_payload, build_channel_sse_response, build_single_shot_sse_response, build_live_broadcast_sse_response, decorate_sse_headers, serve_runtime_config_js, try_serve_static_spa, content_type_for_ext, header_str, auth_error_response, escape_prometheus_label, json_api_response, raw_bytes_response, handle_fallback_get_projection, handle_fallback_mutation, handle_metrics_endpoint};
 
 #[cfg(test)]
 mod tests;

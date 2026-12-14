@@ -1,11 +1,36 @@
     /* ── 10c. Interactive Workflow Builder Studio (Dynamic DAG · Step CRUD · 7-Safeguard Validator · Shadow Draft Persistence) ── */
     const WF_STEP_KIND_META = {
-      trigger: { labelKo: "트리거 (Heimdall)", labelEn: "Trigger (Heimdall)", dot: "var(--sig-live)", color: "var(--sig-live-text)", badge: "T0" },
-      gate: { labelKo: "정책·영향 가드 (Forseti)", labelEn: "Policy & Risk Guard (Forseti)", dot: "var(--sig-sre)", color: "var(--sig-sre-text)", badge: "Guard" },
+      trigger: { labelKo: "트리거 (Heimdall)", labelEn: "Trigger (Heimdall)", dot: "var(--sig-live)", color: "var(--sig-live-text)", badge: "신호 감지" },
+      gate: { labelKo: "정책·영향 가드 (Forseti)", labelEn: "Policy & Risk Guard (Forseti)", dot: "var(--sig-sre)", color: "var(--sig-sre-text)", badge: "정책 가드" },
       approval: { labelKo: "담당자 승인 (Var)", labelEn: "Human Approval (Var)", dot: "var(--sig-human)", color: "var(--sig-human-text)", badge: "승인" },
-      action: { labelKo: "격리 실행 (Thor · Shadow)", labelEn: "Isolated Action (Thor · Shadow)", dot: "var(--sig-auto)", color: "var(--cs-text)", badge: "Shadow" },
-      verify: { labelKo: "독립 검증·감사 (Vidar·Saga)", labelEn: "Verify & Audit (Vidar·Saga)", dot: "var(--sig-live)", color: "var(--sig-live-text)", badge: "Verify" }
+      action: { labelKo: "관찰 전용 실행 (Thor)", labelEn: "Isolated Action (Thor)", dot: "var(--sig-auto)", color: "var(--cs-text)", badge: "관찰 실행" },
+      verify: { labelKo: "독립 검증·이력 (Vidar·Saga)", labelEn: "Verify & Audit (Vidar·Saga)", dot: "var(--sig-live)", color: "var(--sig-live-text)", badge: "독립 검증" },
+      parallel: { labelKo: "병렬 영역 검토", labelEn: "Parallel Review", dot: "var(--sig-sre)", color: "var(--sig-sre-text)", badge: "병렬 검토" },
+      wait: { labelKo: "근거·조건 대기", labelEn: "Wait for Evidence", dot: "var(--sig-auto)", color: "var(--cs-text-soft)", badge: "조건 대기" },
+      decision: { labelKo: "판정·분기", labelEn: "Decision Gate", dot: "var(--sig-human)", color: "var(--sig-human-text)", badge: "판정 분기" },
+      audit: { labelKo: "운영 이력 기록 (Saga)", labelEn: "Operational History (Saga)", dot: "var(--sig-live)", color: "var(--sig-live-text)", badge: "이력 기록" }
     };
+    const WF_STEP_ID_KO = {
+      approve_plan: "계획 승인",
+      tune_evaluation: "알림 평가 기준 조정",
+      set_notification_window: "알림 시간창 설정",
+      update_routing: "알림 라우팅 변경",
+      domain_reviews: "영역별 병렬 검토",
+      evidence: "근거 자료 수집 대기",
+      design_approval: "설계 승인",
+      design_decision: "설계 판정",
+      production_evidence: "운영 전환 근거 대기",
+      production_gate: "운영 전환 게이트",
+      production_approval: "운영 전환 승인",
+      production_decision: "운영 전환 판정"
+    };
+    function humanizeWorkflowStepTitle(st, meta, isEn) {
+      if (st?.title) return String(st.title);
+      const id = String(st?.id || "").trim();
+      if (!isEn && WF_STEP_ID_KO[id]) return WF_STEP_ID_KO[id];
+      if (id) return id.replace(/[_-]+/g, " ");
+      return isEn ? meta.labelEn : meta.labelKo;
+    }
 
     const wfStudioState = {
       draftId: "",
@@ -218,10 +243,10 @@
       if (!modeOk) errors.push(wfStudioT("초안은 반드시 shadow 모드여야 합니다.", "Drafts must stay in shadow mode."));
       checks.push({
         id: "shadow_mode_lock",
-        title_ko: "1. 관찰 전용(Shadow) 기본 잠금",
+        title_ko: "1. 관찰 전용 기본 잠금",
         title_en: "1. Shadow Mode Default Lock",
         passed: modeOk && nameOk,
-        detail_ko: modeOk && nameOk ? "mode=shadow · 슬러그 유효" : (modeOk ? "워크플로 이름 형식 확인 필요" : "shadow 잠금 필수"),
+        detail_ko: modeOk && nameOk ? "관찰 전용 잠금 · 이름 형식 유효" : (modeOk ? "워크플로 이름 형식 확인 필요" : "관찰 전용 잠금 필수"),
         detail_en: modeOk && nameOk ? "mode=shadow · valid slug" : (modeOk ? "Check workflow name slug" : "Shadow mode lock required")
       });
 
@@ -230,7 +255,7 @@
       if (!trigOk) errors.push(wfStudioT("트리거 신호를 입력하세요.", "Trigger signal is required."));
       checks.push({
         id: "deterministic_trigger",
-        title_ko: "2. 결정론적 트리거(Heimdall) 조건",
+        title_ko: "2. 규칙 기반 트리거(Heimdall) 조건",
         title_en: "2. Deterministic Trigger (Heimdall)",
         passed: trigOk,
         detail_ko: trigOk ? trigSig : "트리거 미입력",
@@ -356,7 +381,7 @@
         setBadgeEl(
           badgeEl,
           ok ? "live" : "human",
-          wfStudioT(`정적 검증 ${passed}/${total} (비실행)`, `Static Check ${passed}/${total} (No Exec)`),
+          wfStudioT(`사전 점검 ${passed}/${total}`, `Pre-check ${passed}/${total}`),
           true
         );
       }
@@ -396,38 +421,55 @@
           kind: "trigger",
           title: wfStudioT("1. 트리거", "1. Trigger"),
           sub: String(model.trigger?.signal_type || "signal"),
-          meta: String(model.trigger?.kind || "signal"),
+          meta: wfStudioT("신호 감지", "Signal"),
           agent: "Heimdall"
         },
         ...(model.steps || []).map((st, idx) => {
           const meta = WF_STEP_KIND_META[st.kind] || WF_STEP_KIND_META.gate;
+          const roleKoMap = { owner: "소유자", approver: "승인자", sre_lead: "SRE 리드", security_lead: "보안 담당자", operator: "운영자" };
           let sub = st.gate_ref || st.action_type_ref || st.verify_ref || st.approval_role || st.id || "";
           if (st.kind === "approval") {
-            sub = `${st.approval_role || "owner"} · quorum ${st.quorum || 1} · ${Math.round(Number(st.timeout_seconds || 900) / 60)}m`;
+            const rRaw = String(st.approval_role || "owner").toLowerCase();
+            const rLbl = isEn ? rRaw : (roleKoMap[rRaw] || rRaw);
+            const mins = Math.round(Number(st.timeout_seconds || 900) / 60);
+            sub = isEn
+              ? `${rLbl} · quorum ${st.quorum || 1} · ${mins}m`
+              : `${rLbl} · 정족수 ${st.quorum || 1}명 · ${mins}분`;
+          } else if (st.kind === "parallel" && Array.isArray(st.branches)) {
+            sub = isEn ? `${st.branches.length} branches` : `${st.branches.length}개 영역 병렬 검토`;
+          } else if (st.kind === "wait") {
+            sub = String(st.wait_for || (isEn ? "wait condition" : "조건 대기"));
+          } else if (st.kind === "decision" && Array.isArray(st.outcomes)) {
+            sub = st.outcomes.join(" / ");
           }
+          const agentLbl = st.kind === "gate" ? "Forseti"
+            : (st.kind === "approval" ? "Var"
+              : (st.kind === "action" ? "Thor"
+                : (st.kind === "verify" || st.kind === "audit" ? "Vidar·Saga" : "Odin")));
           return {
             idx,
             kind: st.kind || "gate",
-            title: `${idx + 2}. ${st.title || st.id || (isEn ? meta.labelEn : meta.labelKo)}`,
+            title: `${idx + 2}. ${humanizeWorkflowStepTitle(st, meta, isEn)}`,
             sub: String(sub || st.id || ""),
             meta: meta.badge,
-            agent: st.kind === "gate" ? "Forseti" : (st.kind === "approval" ? "Var" : (st.kind === "action" ? "Thor" : "Vidar·Saga"))
+            agent: agentLbl
           };
         })
       ];
 
-      const cardW = 248;
+      const cardW = 216;
       const cardH = 92;
-      const gapX = 56;
-      const padX = 24;
-      const svgW = Math.max(960, padX * 2 + allNodes.length * cardW + Math.max(0, allNodes.length - 1) * gapX);
+      const gapX = 36;
+      const padX = 20;
+      const svgW = Math.max(760, padX * 2 + allNodes.length * cardW + Math.max(0, allNodes.length - 1) * gapX);
       const svgH = 236;
       svg.setAttribute("viewBox", `0 0 ${svgW} ${svgH}`);
       svg.setAttribute("data-orig-vbw", String(svgW));
       svg.setAttribute("data-orig-vbh", String(svgH));
-      svg.style.minWidth = `${svgW}px`;
-      svg.style.width = `${svgW}px`;
-      svg.style.height = `${svgH}px`;
+      svg.style.minWidth = allNodes.length > 4 ? `${svgW}px` : "0";
+      svg.style.width = allNodes.length > 4 ? `${svgW}px` : "100%";
+      svg.style.maxWidth = allNodes.length > 4 ? "none" : "100%";
+      svg.style.height = "auto";
 
       const defs = mkSvgEl("defs");
       const m = mkSvgEl("marker", { id: "wf-dag-arr", markerUnits: "userSpaceOnUse", markerWidth: "10", markerHeight: "10", refX: "1.5", refY: "5", orient: "auto" });
@@ -799,14 +841,14 @@
       setBadgeEl(
         document.getElementById("wfModeBadge"),
         "human",
-        wfStudioT("관찰 전용 (Shadow) 잠금", "Shadow Mode Locked"),
+        wfStudioT("관찰 전용 잠금", "Observe-Only Locked"),
         true
       );
       const dirtyBadge = document.getElementById("wfDirtyBadge");
       if (dirtyBadge) {
         dirtyBadge.hidden = !localWorkflowDraftActive;
         const forkSuffix = wfStudioState.origin !== "operator-draft"
-          ? wfStudioT(" · 새 Shadow 초안으로 분기 저장", " · Will fork as Shadow draft")
+          ? wfStudioT(" · 새 관찰 전용 초안으로 분기 저장", " · Will fork as observe-only draft")
           : "";
         dirtyBadge.textContent = `${wfStudioT("미저장 변경", "Unsaved Changes")}${forkSuffix}`;
       }
@@ -847,11 +889,11 @@
         const setF = (sel, v) => { const el = panel.querySelector(sel); if (el) el.textContent = String(v); };
         const selStep = wfStudioState.selectedIdx >= 0 ? wfStudioState.steps[wfStudioState.selectedIdx] : null;
         const isEn = wfStudioIsEn();
-        setF("[data-ginsp-name]", selStep ? (selStep.title || selStep.id) : wfStudioT("1. 트리거 (Heimdall)", "1. Trigger (Heimdall)"));
-        setF("[data-ginsp-type]", selStep ? (isEn ? (WF_STEP_KIND_META[selStep.kind]?.labelEn || selStep.kind) : (WF_STEP_KIND_META[selStep.kind]?.labelKo || selStep.kind)) : "Trigger");
-        setF("[data-ginsp-status]", `${wfStudioT("Shadow 잠금", "Shadow Locked")} · ${(wfStudioState.steps || []).length + 1}${wfStudioT("단계", " steps")}`);
-        setF("[data-ginsp-lineage]", (wfStudioState.steps || []).map((s) => s.id).join(" → "));
-        setF("[data-ginsp-note]", wfStudioState.anti_scope || wfStudioT("관찰 전용(Shadow) 잠금 상태입니다.", "Locked in Shadow mode."));
+        setF("[data-ginsp-name]", selStep ? humanizeWorkflowStepTitle(selStep, WF_STEP_KIND_META[selStep.kind] || WF_STEP_KIND_META.gate, isEn) : wfStudioT("1. 트리거 (Heimdall)", "1. Trigger (Heimdall)"));
+        setF("[data-ginsp-type]", selStep ? (isEn ? (WF_STEP_KIND_META[selStep.kind]?.labelEn || selStep.kind) : (WF_STEP_KIND_META[selStep.kind]?.labelKo || selStep.kind)) : wfStudioT("신호 감지", "Trigger"));
+        setF("[data-ginsp-status]", `${wfStudioT("관찰 전용 잠금", "Observe-Only Locked")} · ${(wfStudioState.steps || []).length + 1}${wfStudioT("단계", " steps")}`);
+        setF("[data-ginsp-lineage]", (wfStudioState.steps || []).map((s) => humanizeWorkflowStepTitle(s, WF_STEP_KIND_META[s.kind] || WF_STEP_KIND_META.gate, isEn)).join(" → "));
+        setF("[data-ginsp-note]", wfStudioState.anti_scope || wfStudioT("관찰 전용 잠금 상태입니다.", "Locked in observe-only mode."));
       }
 
       renderWorkflowSafeguards(wfLocalStaticValidate(wfStudioState));
@@ -996,7 +1038,7 @@
       if (!isGovernanceLiveMode()) {
         localWorkflowDraftActive = false;
         syncWorkflowStudioUi(false, true);
-        showWfValidation(wfStudioT("Sample 모드에서는 브라우저 내 미리보기만 갱신됩니다. Live 모드에서 PostgreSQL 원장에 Shadow 초안을 저장할 수 있습니다.", "Preview updated in Sample mode. Switch to Live mode to persist Shadow drafts to PostgreSQL."));
+        showWfValidation(wfStudioT("Sample 모드에서는 브라우저 내 미리보기만 갱신됩니다. Live 모드에서 운영 이력에 Shadow 초안을 저장할 수 있습니다.", "Preview updated in Sample mode. Switch to Live mode to persist Shadow drafts."));
         return;
       }
       wfInFlight = true;
@@ -1045,7 +1087,7 @@
         syncWorkflowStudioUi(false, true);
         showWfValidation(wfStudioT(
           `Shadow 초안 '${wfStudioState.name}'이 PostgreSQL 감사 기록에 저장되었습니다 (Rev #${saved?.revision || 1} · 실행 권한 부여 없음).`,
-          `Shadow draft '${wfStudioState.name}' saved to PostgreSQL audit ledger (Rev #${saved?.revision || 1} · no execution authority).`
+          `Shadow draft '${wfStudioState.name}' saved to operational history (Rev #${saved?.revision || 1} · no execution authority).`
         ));
         if (typeof probeGovernanceApi === "function") {
           await probeGovernanceApi("workflow-builder", true);

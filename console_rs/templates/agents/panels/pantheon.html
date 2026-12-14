@@ -1,23 +1,24 @@
 <section class="panel-view" data-panel-id="pantheon" data-hub-root="pantheon" data-panel-title="역할 · 담당 영역" data-panel-summary="15개 에이전트의 협력 구조, 담당 리소스 유형 및 승인·실행 권한 분리 현황" hidden>
-  <section class="ag-org-split" aria-label="15개 에이전트 3개 운영 분기 협력 구조도 및 역할 인스펙터">
+  <section class="ag-org-split" aria-label="15개 에이전트 3개 운영 분기 협력 구조도 및 역할 상세">
     <div class="ag-org-canvas-col">
       <div class="ag-unified-bar">
         <div class="ag-status-chips" role="group" aria-label="협력 분기 필터">
           <button type="button" class="ag-status-chip is-active" data-org-branch="all" aria-pressed="true"><span>전체</span><span class="stat-pill-v">15</span></button>
+          <button type="button" class="ag-status-chip" data-org-branch="root" aria-pressed="false"><span>Odin 총괄</span><span class="stat-pill-v">1</span></button>
           <button type="button" class="ag-status-chip" data-org-branch="forseti" aria-pressed="false"><span>Forseti 관할</span><span class="stat-pill-v">6</span></button>
           <button type="button" class="ag-status-chip" data-org-branch="thor" aria-pressed="false"><span>Thor 관할</span><span class="stat-pill-v">4</span></button>
-          <button type="button" class="ag-status-chip" data-org-branch="staff" aria-pressed="false"><span>Odin 직속</span><span class="stat-pill-v">4</span></button>
+          <button type="button" class="ag-status-chip" data-org-branch="staff" aria-pressed="false"><span>Odin 직속 지원</span><span class="stat-pill-v">4</span></button>
         </div>
         <div class="ag-filter-row">
           <div class="search-wrap">
             <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-            <input type="search" class="cs-input search-input" id="orgResourceSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="담당 영역(38종)·에이전트 찾기..." aria-label="담당 영역 및 에이전트 검색">
+            <input type="search" class="cs-input search-input" id="orgResourceSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="영역·에이전트 찾기..." aria-label="담당 영역 및 에이전트 검색">
             <button type="button" class="search-clear" id="orgResourceClear" aria-label="검색어 지우기" hidden>×</button>
           </div>
-          <span class="cs-status-inline" id="orgInvariantBadge" data-ut-title="PANTHEON_SPECS 공식 38종 단일 소유 불변식"><span class="cs-dot" style="background:var(--sig-live)"></span>승인(Var) ≠ 실행(Thor) · 38종 전담</span>
+          <span class="cs-status-inline" id="orgInvariantBadge" data-ut-title="15개 에이전트 38종 담당 영역 단일 소유 원칙"><span class="cs-dot" style="background:var(--sig-live)"></span>승인(Var) ≠ 실행(Thor) · 38종 전담</span>
           <span id="orgColPickerSlot" class="ag-col-picker-slot"></span>
-          <button type="button" class="cs-btn cs-btn-sm" id="orgExportCsvBtn" data-action-surface="download" aria-label="15개 에이전트 역할 매트릭스 CSV 내보내기">역할 매트릭스 CSV</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="orgExportJsonlBtn" data-action-surface="download" aria-label="15개 에이전트 책임 매트릭스 JSONL 내보내기">책임 매트릭스 JSONL</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="orgExportCsvBtn" data-action-surface="download" aria-label="15개 에이전트 역할 표 CSV 다운로드">역할 표 다운로드</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="orgExportJsonlBtn" data-action-surface="download" aria-label="15개 에이전트 담당 영역 목록 다운로드">담당 영역 다운로드</button>
           <button type="button" class="cs-btn cs-btn-sm" id="orgFocusModeBtn" data-action-surface="none" aria-pressed="false" aria-label="15개 에이전트 뷰 집중 모드 전환">집중 모드</button>
         </div>
       </div>
@@ -47,7 +48,7 @@
 
           <!-- Branch Headers -->
           <rect x="808" y="132" width="368" height="40" rx="4" fill="var(--cs-shade)" fill-opacity="1" stroke="var(--cs-hairline)"/>
-          <text x="992" y="157" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--cs-text-soft)">Odin 직속 스태프 (4)</text>
+          <text x="992" y="157" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--cs-text-soft)">Odin 직속 지원 (4)</text>
 
           <!-- Root: Odin (Calm Slate neutral hairline + localized status dot) -->
           <g class="ag-cnode is-selected" tabindex="0" role="button" aria-label="Odin 총괄 조정자" data-org-node="Odin" data-branch="root">
@@ -95,7 +96,7 @@
             <text x="246" y="358" font-size="12" fill="var(--cs-text-soft)">용량 예측</text>
           </g>
           <g class="ag-cnode" tabindex="0" role="button" aria-label="Loki 카오스 복원력 검증" data-org-node="Loki" data-branch="forseti">
-            <rect class="ag-node-box" x="112" y="400" width="176" height="54" rx="4" fill="var(--cs-card)" stroke-dasharray="4 3"/>
+            <rect class="ag-node-box" x="112" y="400" width="176" height="54" rx="4" fill="var(--cs-card)"/>
             <circle data-org-status-dot="Loki" cx="277" cy="419" r="3" fill="var(--cs-text-soft)"/>
             <image class="ag-icon" href="/agent-icons/loki.svg" x="122" y="416" width="22" height="22"/>
             <text x="150" y="423" font-size="12.5" font-weight="700" fill="var(--cs-text)">Loki</text>
@@ -163,7 +164,7 @@
           </g>
         </svg>
       </div>
-      <div class="ag-canvas-summary" id="orgCanvasSummaryCard" aria-label="선택된 판테온 에이전트 역할 요약"></div>
+      <div class="ag-canvas-summary" id="orgCanvasSummaryCard" aria-label="선택된 에이전트 역할 요약"></div>
       <div class="ag-org-boundary-bar">
         <span>권한 분리 원칙: 승인자(Var) ≠ 실행자(Thor) · 모든 에이전트는 중앙 이벤트 통로로만 협력합니다.</span>
         <span id="orgSearchHint">노드를 클릭하거나 담당 영역 이름으로 검색해 담당 에이전트를 찾으세요.</span>

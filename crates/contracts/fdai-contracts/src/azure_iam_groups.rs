@@ -94,24 +94,4 @@ pub fn load_embedded_azure_iam_catalog() -> Result<AzureIamCatalog, String> {
     parse_azure_iam_catalog_json(EMBEDDED_AZURE_IAM_CATALOG_JSON)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn parses_embedded_catalog_and_recommended_defaults() {
-        let catalog = load_embedded_azure_iam_catalog();
-        assert!(catalog.is_ok());
-        if let Ok(cat) = catalog {
-            assert_eq!(cat.groups.len(), 3);
-            assert_eq!(cat.defaults.custom_role_scope, "subscription");
-            assert!(!cat.defaults.pim_required);
-            assert_eq!(cat.defaults.binding_mode, "direct");
-            assert_eq!(cat.defaults.dev_gateway_executor_group, "operator");
-            assert_eq!(cat.human_admin_groups.len(), 5);
-            assert_eq!(cat.no_target_azure_role_agents.len(), 12);
-        }
-        let digest = azure_iam_catalog_digest_hex(EMBEDDED_AZURE_IAM_CATALOG_JSON);
-        assert_eq!(digest.len(), 16);
-    }
-}

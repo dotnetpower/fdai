@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
     let cs = load_code_security_governance_async().await;
 
@@ -27,7 +26,13 @@ pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
     );
 
     let mut conf_counts: BTreeMap<String, i64> = BTreeMap::new();
-    for k in ["hypothesis", "reported", "corroborated", "verified", "proven"] {
+    for k in [
+        "hypothesis",
+        "reported",
+        "corroborated",
+        "verified",
+        "proven",
+    ] {
         conf_counts.insert(k.to_string(), 0);
     }
     let db_available = conf_res.is_ok();
@@ -50,7 +55,7 @@ pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
     let mut worker_status = json!({
         "recorded": false,
         "status": "unrecorded",
-        "message_ko": "AI 사전 보안 점검 및 격리 재현 검증 워커 실행 이력이 아직 기록되지 않았습니다. 현재 실측 이슈는 결정론적 정적/패키지 스캐너 결과입니다."
+        "message_ko": "AI 사전 보안 점검 및 격리 재현 검증 워커 실행 이력이 아직 기록되지 않았습니다. 현재 확인된 이슈는 규칙 기반 정적/패키지 스캐너 결과입니다."
     });
     let mut pack_count = 0usize;
     let mut review_count = 0usize;
@@ -59,7 +64,8 @@ pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
         for row in &wq.rows {
             let k = cell_str(row, 0);
             if k == "runtime:code-security-worker:v1" {
-                let parsed: Value = serde_json::from_str(&cell_str(row, 1)).unwrap_or_else(|_| json!({}));
+                let parsed: Value =
+                    serde_json::from_str(&cell_str(row, 1)).unwrap_or_else(|_| json!({}));
                 worker_status = json!({
                     "recorded": true,
                     "status": parsed.get("status").and_then(Value::as_str).unwrap_or("recorded"),
@@ -88,7 +94,8 @@ pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
         .filter(|c| c.status == "active")
         .count();
     let total_components = cs.analysis_components.len();
-    let engine_wilson_lb95 = wilson_assurance_lb95(active_components as u64, total_components as u64);
+    let engine_wilson_lb95 =
+        wilson_assurance_lb95(active_components as u64, total_components as u64);
     let active_ratio = security_coverage_ratio(active_components as u64, total_components as u64);
     let gate_ready = promotion_gate_margin_passed(active_ratio, 0.50, 0.10) && cs.lens_quorum >= 2;
 
@@ -136,7 +143,7 @@ pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
                 "focus": l.focus,
                 "quorum": l.quorum,
                 "mode": l.mode,
-                "mode_ko": "모의 검증 (Shadow · 자동 변경 금지)",
+                "mode_ko": "관찰 전용 (자동 변경 금지)",
                 "promotion_gate_ready": gate_ready,
                 "live_hypothesis_count": hypothesis_cnt,
                 "interview": interview,
@@ -155,8 +162,7 @@ pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
                 "연구·비교 전용"
             };
             let purpose_ko = crate::repos::framework_i18n::humanize_analysis_component_purpose_ko(
-                &c.id,
-                &c.purpose,
+                &c.id, &c.purpose,
             );
             json!({
                 "id": c.id,
@@ -186,7 +192,11 @@ pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
         })
         .collect();
 
-    let db_status = if db_available { "measured" } else { "not-measured" };
+    let db_status = if db_available {
+        "measured"
+    } else {
+        "not-measured"
+    };
     let opt_db_i64 = |v: i64| -> Value {
         if db_available {
             json!(v)
@@ -226,7 +236,7 @@ pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
                     "label_ko": "② 스캐너 보고 (SAST/SCA)",
                     "count": opt_db_i64(reported_cnt),
                     "separate_from_confirmed": false,
-                    "gate_ko": "Trivy · OSV-Scanner · Gitleaks 결정론 보고"
+                    "gate_ko": "Trivy · OSV-Scanner · Gitleaks 규칙 기반 보고"
                 },
                 {
                     "stage": "corroborated",
@@ -237,7 +247,7 @@ pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
                 },
                 {
                     "stage": "verified",
-                    "label_ko": "④ 결정론적 검증 (코드 그래프)",
+                    "label_ko": "④ 규칙 기반 검증 (코드 그래프)",
                     "count": opt_db_i64(verified_cnt),
                     "separate_from_confirmed": false,
                     "gate_ko": "함수 간 데이터흐름(Taint) · AST/컴파일러 검증"

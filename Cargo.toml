@@ -8,6 +8,8 @@ members = [
     "crates/adapters/fdai-adapter-postgres",
     "crates/adapters/fdai-adapter-kafka",
     "crates/adapters/fdai-adapter-cloud",
+    "crates/adapters/fdai-pdf-extract",
+    "crates/adapters/fdai-table-vision",
     "crates/adapters/fdai-http-runtime",
     "benchmarks_rs/cybergym",
     "benchmarks_rs/leaderboard-kit",
@@ -39,6 +41,8 @@ default-members = [
     "crates/adapters/fdai-adapter-postgres",
     "crates/adapters/fdai-adapter-kafka",
     "crates/adapters/fdai-adapter-cloud",
+    "crates/adapters/fdai-pdf-extract",
+    "crates/adapters/fdai-table-vision",
     "crates/adapters/fdai-http-runtime",
     "services_rs/core-control-plane",
     "services_rs/operator-service",
@@ -92,3 +96,12 @@ debug = 0
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+[profile.fast-release]
+inherits = "release"
+opt-level = 1
+debug = 0
+lto = "off"
+codegen-units = 64
+incremental = true
+strip = "none"

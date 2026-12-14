@@ -99,7 +99,10 @@ async fn code_security_hot_causal_http_wire_contracts() -> Result<(), String> {
     .await;
     assert_eq!(r_hot.status(), StatusCode::OK);
     assert_eq!(
-        r_hot.headers().get("cache-control").and_then(|v| v.to_str().ok()),
+        r_hot
+            .headers()
+            .get("cache-control")
+            .and_then(|v| v.to_str().ok()),
         Some("no-store")
     );
     let j_hot = read_json(r_hot).await?;
@@ -123,8 +126,7 @@ async fn code_security_hot_causal_http_wire_contracts() -> Result<(), String> {
     assert_eq!(r_ap.status(), StatusCode::OK);
     let j_ap = read_json(r_ap).await?;
     assert_eq!(
-        j_ap["data"]["policy_gate"]["verdict"],
-        d_hot["policy_gate"]["verdict"],
+        j_ap["data"]["policy_gate"]["verdict"], d_hot["policy_gate"]["verdict"],
         "policy_gate verdict must match SSOT across /attack-paths and /hot-attack-paths"
     );
 
@@ -139,8 +141,7 @@ async fn code_security_hot_causal_http_wire_contracts() -> Result<(), String> {
     assert_eq!(r_pg.status(), StatusCode::OK);
     let j_pg = read_json(r_pg).await?;
     assert_eq!(
-        j_pg["data"]["policy_gate"]["verdict"],
-        d_hot["policy_gate"]["verdict"],
+        j_pg["data"]["policy_gate"]["verdict"], d_hot["policy_gate"]["verdict"],
         "policy_gate verdict must match SSOT across /policy-gate and /hot-attack-paths"
     );
 
@@ -194,13 +195,23 @@ async fn code_security_hot_causal_http_wire_contracts() -> Result<(), String> {
     .await;
     assert_eq!(r_pr.status(), StatusCode::OK);
     assert_eq!(
-        r_pr.headers().get("cache-control").and_then(|v| v.to_str().ok()),
+        r_pr.headers()
+            .get("cache-control")
+            .and_then(|v| v.to_str().ok()),
         Some("no-store")
     );
     let j_pr = read_json(r_pr).await?;
-    assert!(j_pr["data"]["specialist_auditors_total"].as_u64().unwrap_or(0) >= 100);
+    assert!(
+        j_pr["data"]["specialist_auditors_total"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 100
+    );
     assert!(j_pr["data"]["findings_hints_fed"].is_u64());
-    assert_eq!(j_pr["data"]["stages_wired"].as_array().map(Vec::len), Some(7));
+    assert_eq!(
+        j_pr["data"]["stages_wired"].as_array().map(Vec::len),
+        Some(7)
+    );
     assert!(j_pr["data"]["live_pipeline"]["stage7_ab_verdict"].is_string());
     assert!(j_pr["data"]["live_pipeline"]["stage4_output_clusters"].is_u64());
     assert!(j_pr["data"]["live_pipeline"]["proof_contracts_emitted"].is_u64());

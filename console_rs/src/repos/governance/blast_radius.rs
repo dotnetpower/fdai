@@ -1,83 +1,71 @@
-//! Blast-radius graph traversal and bounded TTL cache for Domain 4 (`governance`).
+//! Governance blast-radius graph query and meta-node filtering.
 
+#[allow(unused_imports)]
 use super::*;
 
-fn blast_radius_cache() -> &'static tokio::sync::RwLock<
-    std::collections::HashMap<String, (std::time::Instant, Value)>,
-> {
-    static CACHE: std::sync::OnceLock<
-        tokio::sync::RwLock<std::collections::HashMap<String, (std::time::Instant, Value)>>,
-    > = std::sync::OnceLock::new();
-    CACHE.get_or_init(|| tokio::sync::RwLock::new(std::collections::HashMap::new()))
+const BLAST_NON_RESOURCE_OBJECT_TYPES_SQL: &str = "'ResourceType','ResourceClass','Property','Change','CausalHypothesis','CostObservation','BenchmarkValidation','DiagnosticMechanism','FrameworkControl','PolicyArtifact','Rule','Framework','ControlObjective','RuleObjectiveBinding','SignalType','ActionType','ReviewCase','ReviewCheck','EvidenceArtifact','AuditEvent','Conversation','ConversationTurn'";
+
+const BLAST_EXCLUDED_LINK_TYPES_SQL: &str = "'resource_classified_as','change_targets_resource','evidence_refutes_hypothesis','evidence_supports_hypothesis','hypothesis_explains_finding','hypothesis_claims_change','hypothesis_claims_experiment','cost_observation_targets_resource','diagnostic_finding_affects_resource','drift_finding_affects_resource'";
+
+pub(super) fn is_blast_radius_meta_node(
+    object_type: &str,
+    resource_type: &str,
+    link_type: &str,
+) -> bool {
+    let ot = object_type.trim();
+    let rt = resource_type.trim();
+    let lt = link_type.trim();
+    let is_non_res_ot = [
+        "ResourceType",
+        "ResourceClass",
+        "Property",
+        "Change",
+        "CausalHypothesis",
+        "CostObservation",
+        "BenchmarkValidation",
+        "DiagnosticMechanism",
+        "FrameworkControl",
+        "PolicyArtifact",
+        "Rule",
+        "Framework",
+        "ControlObjective",
+        "RuleObjectiveBinding",
+        "SignalType",
+        "ActionType",
+        "ReviewCase",
+        "ReviewCheck",
+        "EvidenceArtifact",
+        "AuditEvent",
+        "Conversation",
+        "ConversationTurn",
+    ]
+    .iter()
+    .any(|k| ot.eq_ignore_ascii_case(k) || rt.eq_ignore_ascii_case(k));
+    let is_excluded_lt = [
+        "resource_classified_as",
+        "change_targets_resource",
+        "evidence_refutes_hypothesis",
+        "evidence_supports_hypothesis",
+        "hypothesis_explains_finding",
+        "hypothesis_claims_change",
+        "hypothesis_claims_experiment",
+        "cost_observation_targets_resource",
+        "diagnostic_finding_affects_resource",
+        "drift_finding_affects_resource",
+    ]
+    .iter()
+    .any(|k| lt.eq_ignore_ascii_case(k));
+    is_non_res_ot || is_excluded_lt
 }
 
-pub async fn fetch_blast_radius(
-    db: &DbHandle,
-    target: Option<&str>,
-    hop: Option<usize>,
-) -> Value {
+pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option<usize>) -> Value {
     let max_hop = hop.unwrap_or(3).clamp(1, 3);
-    let clean_target = clean_opt(target);
-    let cache_key = format!("{}|{max_hop}", clean_target.unwrap_or("*"));
-    let ttl = std::time::Duration::from_secs(30);
 
-    if db.is_configured() {
-        let guard = blast_radius_cache().read().await;
-        if let Some((stored_at, cached)) = guard.get(&cache_key) {
-            if stored_at.elapsed() < ttl {
-                return cached.clone();
-            }
-        }
-    }
-
-    let payload = fetch_blast_radius_uncached(db, clean_target, max_hop).await;
-    if db.is_configured()
-        && payload.get("measurement_status").and_then(Value::as_str) == Some("measured")
-    {
-        let mut guard = blast_radius_cache().write().await;
-        guard.retain(|_, (ts, _)| ts.elapsed() < ttl);
-        if guard.len() >= 64 {
-            if let Some(oldest_key) = guard
-                .iter()
-                .min_by_key(|(_, (ts, _))| *ts)
-                .map(|(k, _)| k.clone())
-            {
-                guard.remove(&oldest_key);
-            }
-        }
-        guard.insert(cache_key, (std::time::Instant::now(), payload.clone()));
-    }
-    payload
-}
-
-async fn fetch_blast_radius_uncached(
-    db: &DbHandle,
-    target: Option<&str>,
-    max_hop: usize,
-) -> Value {
-    let cand_sql = "WITH edges AS ( \
-                        SELECT from_id AS rid, to_id AS peer FROM ontology_link WHERE link_type <> 'resource_classified_as' \
-                        UNION ALL \
-                        SELECT to_id AS rid, from_id AS peer FROM ontology_link WHERE link_type <> 'resource_classified_as' \
-                    ) \
-                    SELECT r.id, COALESCE(r.properties->>'name', r.id), \
-                           COALESCE(r.properties->>'type', r.object_type), count(*) AS deg, \
-                           COALESCE(r.properties->>'location', '') \
-                    FROM edges e \
-                    JOIN ontology_resource r ON r.id = e.rid \
-                    JOIN ontology_resource r2 ON r2.id = e.peer \
-                    WHERE r.object_type = 'Resource' \
-                      AND COALESCE(r.properties->>'type', r.object_type) <> 'ResourceType' \
-                      AND r2.object_type <> 'ResourceType' \
-                      AND COALESCE(r2.properties->>'type', r2.object_type) <> 'ResourceType' \
-                    GROUP BY r.id, r.properties, r.object_type \
-                    ORDER BY deg DESC LIMIT 12";
-
-    let (target_meta, candidates): (Option<(String, String, String, String)>, Vec<Value>) =
-        if let Some(t) = target {
+    let target_sql = match clean_opt(target) {
+        Some(t) => {
             let exact = pg_quote_literal(t);
             let pat = quote_like_contains(t);
-            let target_sql = format!(
+            format!(
                 "SELECT id, COALESCE(properties->>'name', id), COALESCE(properties->>'type', object_type), \
                  COALESCE(properties->>'location', '') \
                  FROM ontology_resource \
@@ -86,52 +74,53 @@ async fn fetch_blast_radius_uncached(
                    AND (id = {exact} OR COALESCE(properties->>'name','') = {exact} OR id ILIKE {pat} ESCAPE '\\' OR COALESCE(properties->>'name','') ILIKE {pat} ESCAPE '\\') \
                  ORDER BY CASE WHEN id = {exact} THEN 0 WHEN COALESCE(properties->>'name','') = {exact} THEN 1 ELSE 2 END \
                  LIMIT 1"
-            );
-            let (t_res, c_res) = tokio::join!(
-                db.query_single_readonly(&target_sql),
-                db.query_single_readonly(cand_sql),
-            );
-            let Ok(tq) = t_res else {
-                return db.not_measured(
-                    "governance",
-                    "/api/v4/governance/blast-radius",
-                    "postgres_unreachable",
-                );
-            };
-            let cands = c_res
-                .map(|r| {
-                    r.rows
-                        .iter()
-                        .map(|row| {
-                            json!({
-                                "id": cell_str(row, 0),
-                                "name": cell_str(row, 1),
-                                "resource_type": cell_str(row, 2),
-                                "degree": cell_i64(row, 3),
-                            })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            let meta = tq.rows.first().map(|r| {
-                (
-                    cell_str(r, 0),
-                    cell_str(r, 1),
-                    cell_str(r, 2),
-                    cell_str(r, 3),
-                )
-            });
-            (meta, cands)
-        } else {
-            let Ok(cq) = db.query_single_readonly(cand_sql).await else {
-                return db.not_measured(
-                    "governance",
-                    "/api/v4/governance/blast-radius",
-                    "postgres_unreachable",
-                );
-            };
-            let cands: Vec<Value> = cq
-                .rows
+            )
+        }
+        None => format!(
+            "SELECT r.id, COALESCE(r.properties->>'name', r.id), COALESCE(r.properties->>'type', r.object_type), \
+             COALESCE(r.properties->>'location', '') \
+             FROM ontology_resource r \
+             JOIN ontology_link l ON (l.from_id = r.id OR l.to_id = r.id) AND l.link_type NOT IN ({BLAST_EXCLUDED_LINK_TYPES_SQL}) \
+             JOIN ontology_resource r2 ON r2.id = CASE WHEN l.from_id = r.id THEN l.to_id ELSE l.from_id END \
+             WHERE r.object_type = 'Resource' \
+               AND COALESCE(r.properties->>'type', r.object_type) NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
+               AND r2.object_type = 'Resource' \
+               AND COALESCE(r2.properties->>'type', r2.object_type) NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
+             GROUP BY r.id, r.properties, r.object_type \
+             ORDER BY count(DISTINCT r2.id) DESC \
+             LIMIT 1"
+        ),
+    };
+
+    let cand_sql = format!(
+        "SELECT r.id, COALESCE(r.properties->>'name', r.id), \
+         COALESCE(r.properties->>'type', r.object_type), count(DISTINCT r2.id) AS deg \
+         FROM ontology_resource r \
+         JOIN ontology_link l ON (l.from_id = r.id OR l.to_id = r.id) AND l.link_type NOT IN ({BLAST_EXCLUDED_LINK_TYPES_SQL}) \
+         JOIN ontology_resource r2 ON r2.id = CASE WHEN l.from_id = r.id THEN l.to_id ELSE l.from_id END \
+         WHERE r.object_type = 'Resource' \
+           AND COALESCE(r.properties->>'type', r.object_type) NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
+           AND r2.object_type = 'Resource' \
+           AND COALESCE(r2.properties->>'type', r2.object_type) NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
+         GROUP BY r.id, r.properties, r.object_type \
+         ORDER BY deg DESC LIMIT 12"
+    );
+
+    let (t_res, c_res) = tokio::join!(
+        db.query_single_readonly(&target_sql),
+        db.query_single_readonly(&cand_sql),
+    );
+    let Ok(tq) = t_res else {
+        return db.not_measured(
+            "governance",
+            "/api/v4/governance/blast-radius",
+            "postgres_unreachable",
+        );
+    };
+
+    let candidates: Vec<Value> = c_res
+        .map(|r| {
+            r.rows
                 .iter()
                 .map(|row| {
                     json!({
@@ -141,19 +130,11 @@ async fn fetch_blast_radius_uncached(
                         "degree": cell_i64(row, 3),
                     })
                 })
-                .collect();
-            let meta = cq.rows.first().map(|r| {
-                (
-                    cell_str(r, 0),
-                    cell_str(r, 1),
-                    cell_str(r, 2),
-                    cell_str(r, 4),
-                )
-            });
-            (meta, cands)
-        };
+                .collect()
+        })
+        .unwrap_or_default();
 
-    let Some((target_id, target_name, target_type, target_loc)) = target_meta else {
+    let Some(t_row) = tq.rows.first() else {
         return json!({
             "measurement_status": "measured",
             "source": "postgres-direct",
@@ -167,6 +148,11 @@ async fn fetch_blast_radius_uncached(
             "candidates": candidates
         });
     };
+
+    let target_id = cell_str(t_row, 0);
+    let target_name = cell_str(t_row, 1);
+    let target_type = cell_str(t_row, 2);
+    let target_loc = cell_str(t_row, 3);
     let q_tid = pg_quote_literal(&target_id);
 
     let cte_sql = format!(
@@ -176,38 +162,36 @@ async fn fetch_blast_radius_uncached(
             FROM ontology_link l \
             JOIN ontology_resource rf ON rf.id = l.from_id \
             JOIN ontology_resource rt ON rt.id = l.to_id \
-            WHERE l.link_type <> 'resource_classified_as' \
-              AND rf.object_type <> 'ResourceType' \
-              AND rt.object_type <> 'ResourceType' \
-              AND COALESCE(rf.properties->>'type', rf.object_type) <> 'ResourceType' \
-              AND COALESCE(rt.properties->>'type', rt.object_type) <> 'ResourceType' \
-         ), \
-         adj AS ( \
-            SELECT from_id AS src, to_id AS dst, link_type FROM valid_links \
-            UNION ALL \
-            SELECT to_id AS src, from_id AS dst, link_type FROM valid_links \
+            WHERE l.link_type NOT IN ({BLAST_EXCLUDED_LINK_TYPES_SQL}) \
+              AND rf.object_type NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
+              AND rt.object_type NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
+              AND COALESCE(rf.properties->>'type', rf.object_type) NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
+              AND COALESCE(rt.properties->>'type', rt.object_type) NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
          ), \
          h1 AS ( \
-            SELECT dst AS node_id, min(link_type) AS via_link \
-            FROM adj \
-            WHERE src = {q_tid} AND dst <> {q_tid} \
+            SELECT CASE WHEN from_id = {q_tid} THEN to_id ELSE from_id END AS node_id, \
+                   min(link_type) AS via_link \
+            FROM valid_links \
+            WHERE from_id = {q_tid} OR to_id = {q_tid} \
             GROUP BY 1 \
          ), \
          h2 AS ( \
-            SELECT a.dst AS node_id, min(a.link_type) AS via_link \
+            SELECT CASE WHEN l.from_id = h1.node_id THEN l.to_id ELSE l.from_id END AS node_id, \
+                   min(l.link_type) AS via_link \
             FROM h1 \
-            JOIN adj a ON a.src = h1.node_id \
-            WHERE a.dst <> {q_tid} \
-              AND NOT EXISTS (SELECT 1 FROM h1 x WHERE x.node_id = a.dst) \
+            JOIN valid_links l ON l.from_id = h1.node_id OR l.to_id = h1.node_id \
+            WHERE CASE WHEN l.from_id = h1.node_id THEN l.to_id ELSE l.from_id END <> {q_tid} \
+              AND NOT EXISTS (SELECT 1 FROM h1 x WHERE x.node_id = CASE WHEN l.from_id = h1.node_id THEN l.to_id ELSE l.from_id END) \
             GROUP BY 1 \
          ), \
          h3 AS ( \
-            SELECT a.dst AS node_id, min(a.link_type) AS via_link \
+            SELECT CASE WHEN l.from_id = h2.node_id THEN l.to_id ELSE l.from_id END AS node_id, \
+                   min(l.link_type) AS via_link \
             FROM h2 \
-            JOIN adj a ON a.src = h2.node_id \
-            WHERE a.dst <> {q_tid} \
-              AND NOT EXISTS (SELECT 1 FROM h1 x WHERE x.node_id = a.dst) \
-              AND NOT EXISTS (SELECT 1 FROM h2 x WHERE x.node_id = a.dst) \
+            JOIN valid_links l ON l.from_id = h2.node_id OR l.to_id = h2.node_id \
+            WHERE CASE WHEN l.from_id = h2.node_id THEN l.to_id ELSE l.from_id END <> {q_tid} \
+              AND NOT EXISTS (SELECT 1 FROM h1 x WHERE x.node_id = CASE WHEN l.from_id = h2.node_id THEN l.to_id ELSE l.from_id END) \
+              AND NOT EXISTS (SELECT 1 FROM h2 x WHERE x.node_id = CASE WHEN l.from_id = h2.node_id THEN l.to_id ELSE l.from_id END) \
             GROUP BY 1 \
          ), \
          best AS ( \
@@ -227,6 +211,13 @@ async fn fetch_blast_radius_uncached(
             count(*) FILTER (WHERE hop = 3) \
          FROM best"
     );
+    let target_is_subscription = target_type.eq_ignore_ascii_case("subscription")
+        || target_type.to_ascii_lowercase().ends_with("/subscriptions")
+        || (!target_id.contains('/') && target_id.to_ascii_lowercase().starts_with("scope-"));
+    let blast_prio_sql = sql_ontology_resource_priority_case(
+        "COALESCE(r.properties->>'type', r.properties->>'resource_type', r.object_type, '')",
+        target_is_subscription,
+    );
     let sample_sql = format!(
         "{cte_sql}, ranked AS ( \
             SELECT b.node_id, b.hop, b.via_link, \
@@ -235,17 +226,13 @@ async fn fetch_blast_radius_uncached(
                    COALESCE(r.properties::text, '{{}}') AS props_txt, \
                    ROW_NUMBER() OVER ( \
                        PARTITION BY b.hop \
-                       ORDER BY CASE \
-                           WHEN COALESCE(r.properties->>'type', '') ILIKE '%role-assignment%' \
-                             OR COALESCE(r.properties->>'type', '') ILIKE '%roleassignment%' THEN 1 \
-                           ELSE 0 \
-                       END ASC, \
+                       ORDER BY {blast_prio_sql} ASC, \
                        b.node_id ASC \
                    ) AS rn \
             FROM best b \
             JOIN ontology_resource r ON r.id = b.node_id \
-            WHERE r.object_type <> 'ResourceType' \
-              AND COALESCE(r.properties->>'type', r.object_type) <> 'ResourceType' \
+            WHERE r.object_type NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
+              AND COALESCE(r.properties->>'type', r.object_type) NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
          ) \
          SELECT k.node_id, k.hop, k.via_link, k.ot, k.rtype, k.props_txt \
          FROM ranked k \
@@ -259,8 +246,8 @@ async fn fetch_blast_radius_uncached(
                 count(*) AS cnt \
          FROM best b \
          JOIN ontology_resource r ON r.id = b.node_id \
-         WHERE r.object_type <> 'ResourceType' \
-           AND COALESCE(r.properties->>'type', r.object_type) <> 'ResourceType' \
+         WHERE r.object_type NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
+           AND COALESCE(r.properties->>'type', r.object_type) NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
          GROUP BY 1, 2 \
          ORDER BY b.hop ASC, cnt DESC, rtype ASC \
          LIMIT 60"
@@ -285,19 +272,24 @@ async fn fetch_blast_radius_uncached(
     let hop_3 = cnt_row.and_then(|r| cell_i64(r, 2)).unwrap_or(0).max(0) as usize;
     let total_affected = hop_1 + hop_2 + hop_3;
 
+    let target_sub = extract_subscription_scope_from_id(&target_id, &json!({}));
     let mut affected = Vec::with_capacity(bq.rows.len());
+    let mut sub_counts: BTreeMap<String, usize> = BTreeMap::new();
     for row in &bq.rows {
         let nid = cell_str(row, 0);
         let h = cell_i64(row, 1).unwrap_or(1);
         let link_type = cell_str(row, 2);
         let ot = cell_str(row, 3);
         let rtype = cell_str(row, 4);
-        if exemptions_and_gates_p1::is_blast_radius_meta_node(&ot, &rtype, &link_type) {
+        if is_blast_radius_meta_node(&ot, &rtype, &link_type) {
             continue;
         }
-        let props: Value =
-            serde_json::from_str(&cell_str(row, 5)).unwrap_or_else(|_| json!({}));
+        let props: Value = serde_json::from_str(&cell_str(row, 5)).unwrap_or_else(|_| json!({}));
         let dname = resolve_ontology_display_name(&nid, &ot, &props);
+        let sub_scope = extract_subscription_scope_from_id(&nid, &props);
+        if !sub_scope.is_empty() && sub_scope != "default-subscription" {
+            *sub_counts.entry(sub_scope.clone()).or_insert(0) += 1;
+        }
         affected.push(json!({
             "id": nid,
             "hop": h,
@@ -307,8 +299,18 @@ async fn fetch_blast_radius_uncached(
             "name": dname,
             "display_name": dname,
             "resource_type": rtype,
+            "subscription_id": sub_scope,
         }));
     }
+    let affected_subscriptions: Vec<String> = sub_counts.keys().cloned().collect();
+    let cross_subscription_impact = affected_subscriptions
+        .iter()
+        .any(|s| s != &target_sub && target_sub != "default-subscription")
+        || affected_subscriptions.len() > 1;
+    let affected_subscription_breakdown: Vec<Value> = sub_counts
+        .into_iter()
+        .map(|(sub, cnt)| json!({ "subscription_id": sub, "count": cnt }))
+        .collect();
 
     let type_breakdown: Vec<Value> = brk_res
         .map(|r| {
@@ -344,12 +346,16 @@ async fn fetch_blast_radius_uncached(
         "target_id": target_id,
         "target_type": target_type,
         "target_location": target_loc,
+        "target_subscription": target_sub,
         "max_hop": max_hop,
         "risk_class": risk_class,
         "hop_1": hop_1,
         "hop_2": hop_2,
         "hop_3": hop_3,
         "total_affected": total_affected,
+        "cross_subscription_impact": cross_subscription_impact,
+        "affected_subscriptions": affected_subscriptions,
+        "affected_subscription_breakdown": affected_subscription_breakdown,
         "affected_resources": affected,
         "type_breakdown": type_breakdown,
         "candidates": candidates

@@ -1,16 +1,16 @@
-<section class="panel-view" data-panel-id="browser-evidence" data-hub-root="trace" data-panel-title="웹 수집 기록" data-panel-summary="격리 브라우저 수집 아티팩트, 프롬프트 인젝션 차단, 3종 검증 지문 및 자동 삭제 중지(법적 보류)를 관리합니다" hidden>
+<section class="panel-view" data-panel-id="browser-evidence" data-hub-root="trace" data-panel-title="웹 수집 기록" data-panel-summary="격리 브라우저 수집 자료, 프롬프트 인젝션 차단, 3종 검증 지문 및 자동 삭제 중지(법적 보류)를 관리합니다" hidden>
   <div class="stat-strip" aria-label="웹 수집 기록 핵심 요약">
-    <button type="button" class="stat-pill" data-drawer-title="웹 수집 기록 · 보관 아티팩트" data-drawer-meta="격리 브라우저 수집 보관소" data-drawer-facts="상태|실측 조회 중;민감정보 마스킹|수집 시 자동 적용" data-drawer-body="외부 웹 페이지에서 수집한 정보는 원문을 직접 실행하지 않고 민감정보 마스킹 후 3종 검증 지문으로 보관합니다.">
+    <button type="button" class="stat-pill" data-drawer-title="웹 수집 기록 · 보관 수집 자료" data-drawer-meta="격리 브라우저 수집 보관소" data-drawer-facts="상태|조회 중;민감정보 마스킹|수집 시 자동 적용" data-drawer-body="외부 웹 페이지에서 수집한 정보는 원문을 직접 실행하지 않고 민감정보 마스킹 후 3종 검증 지문으로 보관합니다.">
       <span class="cs-dot" style="background:var(--sig-live)"></span>
-      <span class="stat-pill-k">보관 아티팩트</span>
+      <span class="stat-pill-k">보관 수집 자료</span>
       <span class="stat-pill-v" id="evBeStatTotal">-</span>
     </button>
-    <button type="button" class="stat-pill" data-drawer-title="웹 수집 기록 · 프롬프트 인젝션 탐지" data-drawer-meta="신뢰 경계 보호" data-drawer-facts="상태|실측 조회 중" data-drawer-body="외부 웹 문서에 숨겨진 프롬프트 인젝션 패턴을 탐지해 자동 격리하고 경고로 표시합니다.">
+    <button type="button" class="stat-pill" data-drawer-title="웹 수집 기록 · 프롬프트 인젝션 탐지" data-drawer-meta="신뢰 경계 보호" data-drawer-facts="상태|조회 중" data-drawer-body="외부 웹 문서에 숨겨진 프롬프트 인젝션 패턴을 탐지해 자동 격리하고 경고로 표시합니다.">
       <span class="cs-dot" style="background:var(--sig-sec)"></span>
       <span class="stat-pill-k">프롬프트 인젝션 차단</span>
       <span class="stat-pill-v" id="evBeStatInj">-</span>
     </button>
-    <button type="button" class="stat-pill" data-drawer-title="웹 수집 기록 · 자동 삭제 중지 (법적 보류)" data-drawer-meta="법적 보류 보관 정책" data-drawer-facts="상태|실측 조회 중" data-drawer-body="법적 보류가 지정된 증적은 보관 기간이 만료되어도 자동 삭제되지 않습니다.">
+    <button type="button" class="stat-pill" data-drawer-title="웹 수집 기록 · 자동 삭제 중지 (법적 보류)" data-drawer-meta="법적 보류 보관 정책" data-drawer-facts="상태|조회 중" data-drawer-body="법적 보류가 지정된 수집 자료는 보관 기간이 만료되어도 자동 삭제되지 않습니다.">
       <span class="cs-dot" style="background:var(--sig-human)"></span>
       <span class="stat-pill-k">자동 삭제 중지 (법적 보류)</span>
       <span class="stat-pill-v" id="evBeStatHold">-</span>
@@ -22,7 +22,7 @@
       <div class="wb-list-head">
         <div class="search-wrap" style="width:100%">
           <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-          <input type="search" class="cs-input search-input" style="width:100%" id="evBeSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="아티팩트 ID, 호스트, 정책, 지문 검색..." aria-label="웹 수집 기록 검색">
+          <input type="search" class="cs-input search-input" style="width:100%" id="evBeSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="자료·호스트 검색" aria-label="웹 수집 기록 검색">
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
           <select class="cs-select" id="evBeRetention" aria-label="보관 상태 필터" style="height:34px;font-size:12.5px;min-width:0;width:100%">
@@ -54,11 +54,10 @@
         <div class="toolbar-inline">
           <span class="ev-sync-indicator" id="evBeSyncIndicator" aria-live="polite" hidden></span>
           <time class="ev-reltime-chip" id="evBeRelTime" data-live-reltime="" data-fdai-reltime="" hidden></time>
-          <span class="cs-badge tone-neutral" id="evBeBadge"><span class="cs-dot"></span>실측 조회 중</span>
-          <button type="button" class="cs-btn cs-btn-sm" id="evBeCopyLink" data-action-surface="copy" data-ut-title="웹 수집 기록 고유 링크 복사" data-ut-body="선택한 격리 브라우저 아티팩트로 바로 이동하는 딥링크를 복사합니다." data-ut-tone="neutral">링크 복사</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="evBeAddChecklist" data-action-surface="none" data-ut-title="웹 수집 실패·점검 항목 체크리스트 등록" data-ut-body="선택한 웹 수집 아티팩트의 수집 실패·지문 누락·인젝션 차단 점검 항목을 운영 체크리스트에 등록합니다." data-ut-tone="neutral">체크리스트 등록</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="evBeExportJsonl" data-action-surface="download" data-ut-title="웹 수집 아티팩트 JSONL 내보내기" data-ut-body="현재 필터 조건의 웹 수집 아티팩트 메타데이터와 3종 지문 검증 결과를 JSONL 파일로 저장합니다. (원문 비노출)" data-ut-tone="neutral">JSONL 내보내기</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="evBeCopyHash" data-action-surface="copy" data-ut-title="아티팩트 SHA-256 지문 복사" data-ut-body="원문을 노출하지 않고 검증 지문 해시만 클립보드에 복사합니다." data-ut-tone="live">지문 복사</button>
+          <span class="cs-badge tone-neutral" id="evBeBadge"><span class="cs-dot"></span>조회 중</span>
+          <button type="button" class="cs-btn cs-btn-sm" id="evBeCopyLink" data-action-surface="copy" data-ut-title="웹 수집 기록 고유 링크 복사" data-ut-body="선택한 웹 수집 자료로 바로 이동하는 링크를 복사합니다." data-ut-tone="neutral">링크 복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evBeAddChecklist" data-action-surface="none" data-ut-title="웹 수집 실패·점검 항목 체크리스트 등록" data-ut-body="선택한 웹 수집 자료의 수집 실패·지문 누락·인젝션 차단 점검 항목을 운영 체크리스트에 등록합니다." data-ut-tone="neutral">체크리스트 등록</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evBeExportJsonl" data-action-surface="download" data-ut-title="웹 수집 자료 목록 내보내기" data-ut-body="현재 필터 조건의 웹 수집 자료 요약과 3종 지문 검증 결과를 파일로 저장합니다. (원문 비노출)" data-ut-tone="neutral">목록 내보내기</button>
         </div>
       </div>
       <div class="wb-center-body">
@@ -73,23 +72,17 @@
             <span id="evBeFailReasonBody"></span>
           </div>
 
-          <div class="ev-preview-frame">
-            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
-              <span class="insp-title">원문 비노출 보호 프리뷰 프레임 (격리 샌드박스)</span>
-              <span class="cs-status-inline tone-neutral"><span class="cs-dot" style="background:var(--sig-live)"></span>원시 HTML·스크립트 실행 차단</span>
-            </div>
-            <p class="drawer-summary-card" id="evBePreviewDesc"></p>
-          </div>
-
           <div class="cs-subpanel">
-            <div class="insp-title">출발 → 최종 호스트 리다이렉트 추적</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+              <div class="insp-title" style="margin:0">출발 → 최종 호스트 리다이렉트 · 보관 상태</div>
+              <span class="cs-status-inline tone-neutral"><span class="cs-dot" style="background:var(--sig-live)"></span>원시 HTML·스크립트 차단</span>
+            </div>
             <div class="ev-redirect-flow" id="evBeRedirect"></div>
             <dl class="drawer-kv-grid">
               <div class="drawer-kv-cell"><dt>리다이렉트 판정</dt><dd id="evBeRedirectPolicy">-</dd></div>
               <div class="drawer-kv-cell"><dt>정제 · 마스킹 검증</dt><dd id="evBeSanitize">-</dd></div>
               <div class="drawer-kv-cell"><dt>보관 상태</dt><dd id="evBeRetentionVal">-</dd></div>
-              <div class="drawer-kv-cell"><dt>자동 삭제 중지 (법적 보류)</dt><dd id="evBeHoldVal">-</dd></div>
-              <div class="drawer-kv-cell"><dt>아티팩트 크기</dt><dd id="evBeSizeVal">미측정</dd></div>
+              <div class="drawer-kv-cell"><dt>법적 보류 · 크기</dt><dd><span id="evBeHoldVal">-</span> · <span id="evBeSizeVal">미측정</span></dd></div>
             </dl>
           </div>
 
@@ -99,22 +92,22 @@
           </div>
 
           <div class="cs-subpanel">
-            <div class="insp-title">교차 조사 · 후속 연계</div>
+            <div class="insp-title">즉시 후속 액션</div>
             <div class="ev-cross-links-row">
-              <button type="button" class="cs-btn cs-btn-sm" id="evBeOpenAudit" data-action-surface="navigate" data-ut-title="연계 감사 기록으로 이동" data-ut-body="이 웹 수집 아티팩트와 연결된 운영 이력 화면으로 이동합니다. (읽기 전용)" data-ut-tone="auto">관련 감사 기록 보기</button>
-              <button type="button" class="cs-btn cs-btn-sm" data-open-chat-context data-action-surface="chat" data-ut-title="AI에게 수집 기록 질문" data-ut-body="선택한 아티팩트의 보안 검증 상태와 정책 요약을 채팅 입력창에 자동으로 채웁니다." data-ut-tone="auto">AI에게 수집 기록 질문하기</button>
+              <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="evBeOpenAudit" data-action-surface="navigate" data-ut-title="연계 운영 이력으로 이동" data-ut-body="이 웹 수집 자료와 연결된 운영 이력 화면으로 이동합니다." data-ut-tone="auto">관련 운영 이력 보기</button>
+              <button type="button" class="cs-btn cs-btn-sm" data-open-chat-context data-action-surface="chat" data-ut-title="AI에게 수집 기록 질문" data-ut-body="선택한 수집 자료의 보안 검증 상태와 정책 요약을 채팅 입력창에 자동으로 채웁니다." data-ut-tone="auto">AI에게 수집 기록 질문하기</button>
             </div>
           </div>
 
           <details class="drawer-tech-details">
-            <summary><span>기술 상세 · 아티팩트 지문 및 감사 연계</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
+            <summary><span>기록 위변조 검증 지문 · 참조 정보</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
             <div class="drawer-tech-list">
               <div class="ev-hash-row">
-                <span><strong>아티팩트 지문 (SHA-256)</strong></span>
+                <span><strong>수집 자료 지문 (SHA-256)</strong></span>
+                <button type="button" class="cs-btn cs-btn-sm" id="evBeCopyHash" data-action-surface="copy" data-ut-title="수집 자료 SHA-256 지문 복사" data-ut-body="원문을 노출하지 않고 검증 지문 해시만 클립보드에 복사합니다." data-ut-tone="live">지문 복사</button>
                 <code id="evBeArtifactHash"></code>
               </div>
-              <div class="drawer-tech-row"><span>수집 런타임 · 감사 연계</span><code id="evBeCustodyVal"></code></div>
-              <div class="ev-code-host" id="evBeJsonBlock"></div>
+              <div class="drawer-tech-row"><span>수집 런타임 · 운영 이력 연계</span><code id="evBeCustodyVal"></code></div>
             </div>
           </details>
         </div>
@@ -125,7 +118,7 @@
   <div class="ev-withheld-strip" id="evBeWithheldStrip" role="note" aria-label="보류된 스냅샷 사유 요약">
     <div>
       <strong id="evBeWithheldTitle">보류된 스냅샷 (미측정)</strong>:
-      <span id="evBeWithheldDetail">실측 조회 중...</span>
+      <span id="evBeWithheldDetail">조회 중...</span>
     </div>
     <span class="cs-status-inline tone-sre"><span class="cs-dot" style="background:var(--sig-sre)"></span>검증 실패 원문 자동 제외</span>
   </div>

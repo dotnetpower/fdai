@@ -1,5 +1,5 @@
-    "침묵은 자동 거절이며, 모든 고위험 변경(A3)은 7대 안전장치 검증과 명시적 인간 승인이 필요합니다.":
-      "Silence auto-denies; all high-risk (A3) changes require 7 safeguards verification and explicit human approval.",
+    "미응답(침묵)은 자동 거부되며, 승인 필수 변경은 7대 안전장치 확인과 명시적 담당자 승인이 필요합니다.":
+      "Silence auto-denies; approval-required changes require 7 safeguards verification and explicit operator approval.",
     "캐시 히트율": "Cache hit rate",
     "커버리지 경계 (미측정)": "Coverage boundary (not measured)",
     "코드 보안 Diff에서 패치 검토 →": "Review patch in Code Security Diff →",
@@ -105,7 +105,7 @@
     "힙 증가 속도": "Heap growth rate",
 
     // 2nd live Playwright sweep: OPS_RESOURCE_KO, hActor, proc steps, provision stages, status badges
-    "현재 관측 (After)": "Current Observation (After)",
+    "현재 설정 상태": "Current Configuration State",
     "Now 관측 (After)": "Current Observation (After)",
     "현재 상황": "Current Status",
     "Now 상황": "Current Status",
@@ -412,6 +412,7 @@
     [/^동결 창 ([0-9,]+)건$/, (_, n) => `${n} freeze window(s)`],
     [/^탐지 ([0-9,]+)건$/, (_, n) => `${n} detected`],
     [/^동일 시각대 인벤토리 관측 보기 \(#([0-9]+)\) →$/, (_, seq) => `View Nearby Inventory Observation (#${seq}) →`],
+    [/^추적 참조 ID \(([0-9,]+)건\)$/, (_, n) => `Reference IDs (${n})`],
     [/^([0-9,]+)건 확인됨$/, (_, n) => `${n} verified`],
 
     // Day of week + schedule & alert quality chart tooltips

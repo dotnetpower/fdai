@@ -55,6 +55,21 @@ impl ServerRuntimeConfig {
             "hub" => std::env::var("FDAI_LIFECYCLE_HUB_HOST")
                 .or_else(|_| std::env::var("HOST"))
                 .unwrap_or_else(|_| String::from("127.0.0.1")),
+            "core-control-plane" => std::env::var("FDAI_CORE_CONTROL_PLANE_HOST")
+                .or_else(|_| std::env::var("HOST"))
+                .unwrap_or_else(|_| String::from("127.0.0.1")),
+            "isolated-executor" => std::env::var("FDAI_ISOLATED_EXECUTOR_HOST")
+                .or_else(|_| std::env::var("HOST"))
+                .unwrap_or_else(|_| String::from("127.0.0.1")),
+            "document-ingestion-api" => std::env::var("FDAI_DOCUMENT_INGESTION_API_HOST")
+                .or_else(|_| std::env::var("HOST"))
+                .unwrap_or_else(|_| String::from("127.0.0.1")),
+            "document-processing-worker" => std::env::var("FDAI_DOCUMENT_PROCESSING_WORKER_HOST")
+                .or_else(|_| std::env::var("HOST"))
+                .unwrap_or_else(|_| String::from("127.0.0.1")),
+            "system-knowledge-service" => std::env::var("FDAI_SYSTEM_KNOWLEDGE_SERVICE_HOST")
+                .or_else(|_| std::env::var("HOST"))
+                .unwrap_or_else(|_| String::from("127.0.0.1")),
             _ => std::env::var("FDAI_OPERATOR_SERVICE_HOST")
                 .or_else(|_| std::env::var("HOST"))
                 .unwrap_or_else(|_| String::from("127.0.0.1")),
@@ -66,6 +81,31 @@ impl ServerRuntimeConfig {
                 .and_then(|v| v.parse::<u16>().ok())
                 .unwrap_or(default_port),
             "hub" => std::env::var("FDAI_LIFECYCLE_HUB_PORT")
+                .or_else(|_| std::env::var("PORT"))
+                .ok()
+                .and_then(|v| v.parse::<u16>().ok())
+                .unwrap_or(default_port),
+            "core-control-plane" => std::env::var("FDAI_CORE_CONTROL_PLANE_PORT")
+                .or_else(|_| std::env::var("PORT"))
+                .ok()
+                .and_then(|v| v.parse::<u16>().ok())
+                .unwrap_or(default_port),
+            "isolated-executor" => std::env::var("FDAI_ISOLATED_EXECUTOR_PORT")
+                .or_else(|_| std::env::var("PORT"))
+                .ok()
+                .and_then(|v| v.parse::<u16>().ok())
+                .unwrap_or(default_port),
+            "document-ingestion-api" => std::env::var("FDAI_DOCUMENT_INGESTION_API_PORT")
+                .or_else(|_| std::env::var("PORT"))
+                .ok()
+                .and_then(|v| v.parse::<u16>().ok())
+                .unwrap_or(default_port),
+            "document-processing-worker" => std::env::var("FDAI_DOCUMENT_PROCESSING_WORKER_PORT")
+                .or_else(|_| std::env::var("PORT"))
+                .ok()
+                .and_then(|v| v.parse::<u16>().ok())
+                .unwrap_or(default_port),
+            "system-knowledge-service" => std::env::var("FDAI_SYSTEM_KNOWLEDGE_SERVICE_PORT")
                 .or_else(|_| std::env::var("PORT"))
                 .ok()
                 .and_then(|v| v.parse::<u16>().ok())
@@ -124,9 +164,16 @@ impl ServerRuntimeConfig {
             .collect();
         if cors_allow_origins.is_empty() {
             cors_allow_origins = DEFAULT_LOOPBACK_ORIGINS.iter().map(|s| String::from(*s)).collect();
-            let self_origin = format!("http://{host}:{port}");
-            if !cors_allow_origins.contains(&self_origin) {
-                cors_allow_origins.push(self_origin);
+        }
+        let self_origin = format!("http://{host}:{port}");
+        if !cors_allow_origins.contains(&self_origin) {
+            cors_allow_origins.push(self_origin);
+        }
+        if matches!(host.as_str(), "127.0.0.1" | "localhost" | "0.0.0.0" | "::1") {
+            for loopback in [format!("http://127.0.0.1:{port}"), format!("http://localhost:{port}")] {
+                if !cors_allow_origins.contains(&loopback) {
+                    cors_allow_origins.push(loopback);
+                }
             }
         }
         let entitlement_notice = std::env::var("FDAI_ENTITLEMENT_NOTICE")

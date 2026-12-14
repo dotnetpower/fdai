@@ -1,0 +1,128 @@
+          <section class="panel-view" data-panel-id="components-drawer" data-panel-title="컴포넌트 · 우측 사이드바" data-panel-subtitle="전 8개 도메인 20종 우측 사이드바 · 와이드 권고 워크벤치 · AI 채팅 사이드바 · 1:1 실측 표본" hidden>
+            <nav class="comp-subnav" aria-label="컴포넌트 하위 페이지">
+              <a class="comp-subnav-link" href="/labs/components-overview" data-action-surface="navigate">개요 · 토큰</a>
+              <a class="comp-subnav-link is-active" href="/labs/components-drawer" data-action-surface="navigate">우측 사이드바 (1:1)</a>
+              <a class="comp-subnav-link" href="/labs/components-actions" data-action-surface="navigate">버튼 · 액션 예고</a>
+              <a class="comp-subnav-link" href="/labs/components-data" data-action-surface="navigate">카드 · 테이블</a>
+              <a class="comp-subnav-link" href="/labs/components-chat" data-action-surface="navigate">채팅 · 코드블록</a>
+              <a class="comp-subnav-link" href="/labs/components-visuals" data-action-surface="navigate">모니터링 · 시각화</a>
+            </nav>
+
+            <div class="cd-group-bar">
+              <div class="cd-group-tabs" role="tablist" aria-label="도메인별 사이드바 필터">
+                <button type="button" role="tab" class="cd-group-btn is-active" aria-selected="true" data-cd-group="all">전체 20종</button>
+                <button type="button" role="tab" class="cd-group-btn" aria-selected="false" data-cd-group="overview">전체 현황 (7)</button>
+                <button type="button" role="tab" class="cd-group-btn" aria-selected="false" data-cd-group="operations">운영 (3)</button>
+                <button type="button" role="tab" class="cd-group-btn" aria-selected="false" data-cd-group="governance">거버넌스 (3)</button>
+                <button type="button" role="tab" class="cd-group-btn" aria-selected="false" data-cd-group="agents">에이전트 (2)</button>
+                <button type="button" role="tab" class="cd-group-btn" aria-selected="false" data-cd-group="shared">감사 · 채팅 · 설정 · 공용 (5)</button>
+              </div>
+              <div class="toolbar-inline">
+                <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="cdOpenLiveSlideBtn" data-action-surface="drawer">실제 우측 드로어로 열기</button>
+              </div>
+            </div>
+
+            <div class="cd-toolbar">
+              <div class="cd-variant-tabs" id="cdVariantTabs" role="tablist" aria-label="우측 사이드바 20종 선택">
+                <button type="button" role="tab" class="cd-variant-btn is-active" aria-selected="true" data-cd-variant="resources" data-cd-cat="overview">리소스 현황</button>
+                <button type="button" role="tab" class="cd-variant-btn" aria-selected="false" data-cd-variant="risks" data-cd-cat="overview">리스크 현황</button>
+                <button type="button" role="tab" class="cd-variant-btn" aria-selected="false" data-cd-variant="human" data-cd-cat="overview">담당자 확인</button>
+                <button type="button" role="tab" class="cd-variant-btn" aria-selected="false" data-cd-variant="governance" data-cd-cat="overview">운영 거버넌스</button>
+                <button type="button" role="tab" class="cd-variant-btn" aria-selected="false" data-cd-variant="resource-6axis" data-cd-cat="overview">리소스 6축 상태</button>
+                <button type="button" role="tab" class="cd-variant-btn" aria-selected="false" data-cd-variant="incident-detail" data-cd-cat="overview">인시던트 단건 상세</button>
+                <button type="button" role="tab" class="cd-variant-btn" aria-selected="false" data-cd-variant="advisor-wide" data-cd-cat="overview">권고 분석 · 일괄 조치 (와이드)</button>
+                <button type="button" role="tab" class="cd-variant-btn" aria-selected="false" data-cd-variant="incident" data-cd-cat="operations">장애 · 인시던트 (3단)</button>
+                <button type="button" role="tab" class="cd-variant-btn" aria-selected="false" data-cd-variant="hil-approval" data-cd-cat="operations">승인 요청</button>
+                <button type="button" role="tab" class="cd-variant-btn" aria-selected="false" data-cd-variant="code-security" data-cd-cat="operations">보안 · 기준선</button>
+                <button type="button" role="tab" class="cd-variant-btn" aria-selected="false" data-cd-variant="policy-rule" data-cd-cat="governance">운영 규칙 · Rego</button>
+                <button type="button" role="tab" class="cd-variant-btn" aria-selected="false" data-cd-variant="ontology-blast" data-cd-cat="governance">온톨로지 · 영향 반경</button>
+                <button type="button" role="tab" class="cd-variant-btn" aria-selected="false" data-cd-variant="workflow-step" data-cd-cat="governance">워크플로 단계 편집</button>
+                <button type="button" role="tab" class="cd-variant-btn" aria-selected="false" data-cd-variant="agent-delib" data-cd-cat="agents">에이전트 · 작업 이력</button>
+                <button type="button" role="tab" class="cd-variant-btn" aria-selected="false" data-cd-variant="delib-tabs" data-cd-cat="agents">토론 주기 · 4탭 설정</button>
+                <button type="button" role="tab" class="cd-variant-btn" aria-selected="false" data-cd-variant="audit-trace" data-cd-cat="shared">감사 · 실행 추적</button>
+                <button type="button" role="tab" class="cd-variant-btn" aria-selected="false" data-cd-variant="rca-binder" data-cd-cat="shared">원인 분석 근거 바인더</button>
+                <button type="button" role="tab" class="cd-variant-btn" aria-selected="false" data-cd-variant="chat-context" data-cd-cat="shared">채팅 컨텍스트</button>
+                <button type="button" role="tab" class="cd-variant-btn" aria-selected="false" data-cd-variant="ai-chat-sidebar" data-cd-cat="shared">AI 채팅 사이드바 (Ctrl+J)</button>
+                <button type="button" role="tab" class="cd-variant-btn" aria-selected="false" data-cd-variant="channel-job" data-cd-cat="shared">외부 연동 · 작업 모니터</button>
+              </div>
+            </div>
+
+            <div class="cd-res-bar" aria-label="모니터 해상도별 사이드바 폭 시뮬레이션">
+              <div class="cd-res-tabs">
+                <span>해상도별 폭:</span>
+                <button type="button" class="cd-res-btn is-active" data-cd-width="auto">현재 화면 (<span id="cdAutoWidthPx">자동</span>)</button>
+                <button type="button" class="cd-res-btn" data-cd-width="420px">1024px → 420px</button>
+                <button type="button" class="cd-res-btn" data-cd-width="448px">1280px → 448px</button>
+                <button type="button" class="cd-res-btn" data-cd-width="504px">1440px → 504px</button>
+                <button type="button" class="cd-res-btn" data-cd-width="520px">1920px+ → 520px</button>
+              </div>
+              <span id="cdLiveDataBadge">실측 원장 동기화 중...</span>
+            </div>
+
+            <div class="cd-stage-layout">
+              <div class="cd-stage-frame">
+                <!-- Same DOM and shared <fdai-drawer-kit> CSS as live #fdaiDrawerPanel across all 8 domains -->
+                <aside class="drawer-panel cd-drawer-specimen" id="cdDrawerSpecimen" role="region" aria-label="우측 사이드바 1:1 실측 표본">
+                  <div class="drawer-head adv-drawer-head">
+                    <div class="adv-drawer-head-top">
+                      <div class="adv-drawer-badges">
+                        <span class="ov-drawer-boundary-note" id="cdSpecEyebrow">실측 상세</span>
+                      </div>
+                      <button type="button" id="cdPinBtn" class="icon-btn" aria-label="사이드바 핀 고정" aria-pressed="false" data-ut-tip="핀 고정" hidden>
+                        <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M7 3h6l-1 5 3 3H5l3-3-1-5zm3 8v6"/></svg>
+                      </button>
+                      <button type="button" id="cdCopyLinkBtn" class="icon-btn drawer-copy-btn" aria-label="현재 항목 링크 복사" data-ut-tip="링크 복사">
+                        <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 11.5a3.5 3.5 0 005 0l2.5-2.5a3.5 3.5 0 00-5-5L10 5"></path><path d="M11.5 8.5a3.5 3.5 0 00-5 0L4 11a3.5 3.5 0 005 5l1-1"></path></svg>
+                      </button>
+                      <button type="button" class="icon-btn adv-drawer-close-btn" id="cdCloseBtn" aria-label="상세 패널 닫기" data-ut-title="상세 패널 닫기" data-ut-body="상세 패널을 닫습니다 (Esc 또는 뒤로가기).">
+                        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
+                      </button>
+                    </div>
+                    <div class="adv-drawer-title-block">
+                      <h3 class="drawer-title" id="cdSpecTitle">관측 중인 Azure 리소스 현황</h3>
+                      <p class="drawer-meta" id="cdSpecMeta">
+                        <span class="cs-status-inline tone-live"><span class="cs-dot"></span>수집률 100.0%</span>
+                        <span>실측 원장 불러오는 중...</span>
+                      </p>
+                    </div>
+                  </div>
+
+                  <div class="drawer-body" id="cdSpecBody">
+                    <dl class="drawer-facts" id="cdSpecFacts"></dl>
+                  </div>
+
+                  <div class="drawer-foot" id="cdSpecFoot">
+                    <button type="button" class="cs-btn cs-btn-accent" id="cdAskChatBtn" data-action-surface="chat">이 항목 채팅으로 질문</button>
+                    <button type="button" class="cs-btn" id="cdDismissBtn" data-action-surface="none">닫기</button>
+                  </div>
+                </aside>
+              </div>
+
+              <div class="cd-spec-col">
+                <article class="cd-spec-card">
+                  <h3 class="cd-spec-title">규격 · 적용 대상 (공통 드로어 키트)</h3>
+                  <dl class="cd-spec-list">
+                    <div class="cd-spec-row"><dt>패널 너비 공식</dt><dd>clamp(420px, 35vw, 520px)</dd></div>
+                    <div class="cd-spec-row"><dt>현재 실측 너비</dt><dd id="cdSpecMeasuredW">-</dd></div>
+                    <div class="cd-spec-row"><dt>적용 콘솔 화면</dt><dd id="cdSpecScreenRef">/overview/dashboard</dd></div>
+                    <div class="cd-spec-row"><dt>스타일 SSOT</dt><dd>fdai-drawer-kit (0-Nesting 공통)</dd></div>
+                    <div class="cd-spec-row"><dt>호버 규격</dt><dd>링크 › · 섹션 점프 ⌄ · 행 틴트 통일</dd></div>
+                    <div class="cd-spec-row"><dt>타이포그래피</dt><dd>Sans + tabular-nums (코드만 모노)</dd></div>
+                    <div class="cd-spec-row"><dt>데이터 출처</dt><dd id="cdSpecDataSource">/api/v4/overview/dashboard (Live)</dd></div>
+                  </dl>
+                  <div class="cd-prim-tags" id="cdSpecPrimTags" aria-label="사용된 드로어 프리미티브"></div>
+                </article>
+
+                <article class="cd-spec-card">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                    <h3 class="cd-spec-title">실시간 버튼 · 인터랙션 로그</h3>
+                    <button type="button" class="cs-btn cs-btn-sm" id="cdClearLogBtn" data-action-surface="none">지우기</button>
+                  </div>
+                  <p class="cell-muted" style="margin:0;font-size:12px;">20종 모든 사이드바의 KPI 셀·목록 행·타임라인·코드 복사·승인/닫기 버튼을 직접 눌러 통일된 호버와 동작을 검증하세요.</p>
+                  <div class="cd-event-log" id="cdEventLog" role="log" aria-live="polite">
+                    <div class="cd-event-entry"><span>실측 원장 연동 대기 중...</span><span class="cd-event-time">대기</span></div>
+                  </div>
+                </article>
+              </div>
+            </div>
+          </section>

@@ -141,13 +141,13 @@
       const drfEl = document.getElementById("govBpCountDraft");
       const isEn = govBpIsEn();
       if (govBpSourceState === "loading" || govBpSourceState === "not-measured") {
-        if (allEl) allEl.textContent = "—";
-        if (proEl) proEl.textContent = "—";
-        if (drfEl) drfEl.textContent = "—";
+        if (allEl) allEl.textContent = "-";
+        if (proEl) proEl.textContent = "-";
+        if (drfEl) drfEl.textContent = "-";
         if (sel && sel.options.length >= 3) {
           sel.options[0].textContent = isEn ? "Status: All" : "상태: 전체";
           sel.options[1].textContent = isEn ? "Promoted" : "승격 완료";
-          sel.options[2].textContent = isEn ? "Draft · Shadow" : "초안 · 모의 실행";
+          sel.options[2].textContent = isEn ? "Draft · Shadow" : "초안 · 관찰 전용";
         }
         return;
       }
@@ -161,7 +161,7 @@
       if (sel && sel.options.length >= 3) {
         sel.options[0].textContent = isEn ? `Status: All (${fmtN(total)})` : `상태: 전체 (${fmtN(total)})`;
         sel.options[1].textContent = isEn ? `Promoted (${fmtN(matCnt)})` : `승격 완료 (${fmtN(matCnt)})`;
-        sel.options[2].textContent = isEn ? `Draft · Shadow (${fmtN(draftCnt)})` : `초안 · 모의 실행 (${fmtN(draftCnt)})`;
+        sel.options[2].textContent = isEn ? `Draft · Shadow (${fmtN(draftCnt)})` : `초안 · 관찰 전용 (${fmtN(draftCnt)})`;
       }
     }
 
@@ -199,18 +199,12 @@
             [isEn ? "Estimated Cost" : "추정 비용", cost]
           ],
           body: isEn
-            ? "Inspect the isolation profile, allowed tool boundary, and promotion readiness for this automation blueprint candidate. New templates always start in Shadow mode without mutation authority."
-            : "자동화 템플릿 후보의 격리 프로필, 허용 도구 경계 및 추정 비용을 확인합니다. 신규 템플릿은 기본적으로 모의 실행(Shadow) 모드로 시작하며 실행 권한을 자동 부여하지 않습니다.",
+            ? `Schedule: ${bp.scheduleEn || "-"} · Confidence: ${bp.confidence || "-"} · Verified: ${bp.updatedAtRaw ? hTimestamp(bp.updatedAtRaw) : "Not measured"}`
+            : `실행 주기: ${bp.scheduleKo || "-"} · 신뢰도: ${bp.confidence || "-"} · 최근 갱신: ${bp.updatedAtRaw ? hTimestamp(bp.updatedAtRaw) : "미측정"}`,
           itemId: bp.id,
           triggerEl: triggerEl || null,
           userGesture: opts && Object.prototype.hasOwnProperty.call(opts, "userGesture") ? opts.userGesture : true,
-          techFacts: [
-            [isEn ? "Blueprint ID" : "템플릿 ID", bp.id],
-            [isEn ? "Isolation Profile" : "격리 프로필", iso],
-            [isEn ? "Raw Tool Identifiers" : "허용 도구 식별자", bp.rawTools || tools],
-            [isEn ? "Last Verified / Updated" : "수정 · 검증 시각", bp.updatedAtRaw ? hTimestamp(bp.updatedAtRaw) : (isEn ? "Not measured" : "미측정")],
-            [isEn ? "Data Source Mode" : "데이터 출처 구분", govBpSourceState === "sample" ? "Sample" : "Live"]
-          ],
+          techFacts: [[isEn ? "Blueprint ID" : "템플릿 ID", bp.id]],
           footerLinks: [
             { label: isEn ? "Open Promotion Gates →" : "승격 심사 확인 →", href: promoHref },
             { label: isEn ? "Open Execution Board →" : "자동화 실행 보드 →", href: "/operations/workflow-apps" }
@@ -243,7 +237,7 @@
         if (govBpSourceState === "loading") {
           metaEl.textContent = isEn ? "Loading measured templates..." : "실측 자동화 템플릿 불러오는 중...";
         } else if (govBpSourceState === "not-measured") {
-          metaEl.textContent = isEn ? "Not measured · ledger unavailable" : "미측정 · 원장 연결 대기 (0 대체 금지)";
+          metaEl.textContent = isEn ? "Not measured · awaiting connection" : "미측정 · 연결 대기";
         } else if (govBpSourceState === "sample") {
           metaEl.textContent = isEn
             ? `Showing ${rows.length} of ${GOV_BLUEPRINTS.length} sample templates`

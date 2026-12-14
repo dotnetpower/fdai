@@ -274,7 +274,7 @@
           const errDesc = isTimeout
             ? "응답 지연으로 요청을 안전하게 중단했습니다. 예제나 0으로 대체하지 않고 미측정 상태로 유지합니다."
             : "연결이 복구될 때까지 미측정 상태를 정직하게 표시합니다. [다시 시도]하거나 모의(Sample) 모드로 화면을 먼저 둘러볼 수 있습니다.";
-          applyLivePanelEmptyState(panelId, `${errHeadline} (미측정 · 0 대체 금지)`);
+          applyLivePanelEmptyState(panelId, `${errHeadline} (미측정)`);
           setBadgeWithDot(badge, "cs-badge tone-sre", isTimeout ? "Live 응답 지연" : "Live 연결 오류");
           const statusCodeTxt = res && res.status ? `HTTP ${res.status}` : (isTimeout ? "TIMEOUT(12s)" : "NETWORK_ERR");
           showOvErrorCallout(
@@ -318,7 +318,7 @@
           if (!el) return;
           let tsSpan = el.querySelector("[data-ov-ts]");
           if (!tsSpan) {
-            tsSpan = createEl("span", "cell-mono");
+            tsSpan = createEl("span", "ov-num-cell");
             tsSpan.style.marginLeft = "6px";
             el.appendChild(tsSpan);
           }
@@ -391,7 +391,7 @@
         } else {
           const reason = env.reason ? ` (${env.reason})` : "";
           applyLivePanelEmptyState(panelId, `실측 수집기 오프라인 또는 미구성${reason}`);
-          setBadgeWithDot(badge, "cs-badge", "Live 미측정 (0 대체 금지)");
+          setBadgeWithDot(badge, "cs-badge", "Live 미측정");
           showOvErrorCallout(
             "연결된 실측 수집기가 없거나 오프라인 상태입니다",
             "미측정",
@@ -769,7 +769,16 @@
             setBadgeWithDot(stateBadge, "cs-badge tone-sre", "동기화 지연 (Stale)");
           }
         } else if (lastPulsePayload && lastPulsePayload.measurement_status === "measured") {
-          if (ovStaleWarnActive) {
+          const latestObsIso = (lastPulsePayload.latest_event && lastPulsePayload.latest_event.recorded_at)
+            || (typeof liveDashSnapshot === "object" && liveDashSnapshot && liveDashSnapshot.last_recorded_at)
+            || "";
+          const obsMs = latestObsIso ? Date.parse(latestObsIso) : NaN;
+          const obsAgeMin = Number.isFinite(obsMs) ? Math.max(0, Math.floor((Date.now() - obsMs) / 60000)) : 0;
+          const isObsDelayed = Number.isFinite(obsMs) && obsAgeMin >= 15;
+          if (isObsDelayed) {
+            ovStaleWarnActive = true;
+            setBadgeWithDot(stateBadge, "cs-badge tone-sre", `Live 실측 연동 · 관측 ${obsAgeMin}분 지연`);
+          } else if (ovStaleWarnActive) {
             ovStaleWarnActive = false;
             setBadgeWithDot(stateBadge, "cs-badge tone-live", "Live 실측 연동 · 실시간 운영 기록");
           }
@@ -781,7 +790,8 @@
               ? `리소스 갱신 +${dWm}건`
               : "동기화 완료";
           const dropNote = ovDroppedPulseCount > 0 ? ` · 누락 프레임 ${ovDroppedPulseCount}건 보정` : "";
-          nextText = `실시간 관측 중 · ${deltaNote}${dropNote} · ${formatPulseAge(lastPulseRxAt)}`;
+          const obsDelayNote = isObsDelayed ? ` · 마지막 수집 ${obsAgeMin}분 전 (수집기 확인 필요)` : "";
+          nextText = `${isObsDelayed ? "관측 지연" : "실시간 관측 중"} · ${deltaNote}${dropNote} · ${formatPulseAge(lastPulseRxAt)}${obsDelayNote}`;
         }
         if (refTs > 0) {
           const iso = new Date(refTs).toISOString();
@@ -829,6 +839,11 @@
             valEl.textContent = nextTxt;
             ovShimmer.pulse(cards[1], 1150);
           }
+          const foots = cards[1].querySelectorAll(".kpi-foot span");
+          const footTxt = `진행 장애 ${payload.open_incidents.toLocaleString()}건`;
+          if (foots[0] && foots[0].textContent !== footTxt) {
+            foots[0].textContent = footTxt;
+          }
         }
         if (typeof payload.hil_pending === "number") {
           const el = sec.querySelector('[data-ov-kpi="human"]');
@@ -868,7 +883,7 @@
         const latestLin = payload.latest_lineage && typeof payload.latest_lineage === "object" ? payload.latest_lineage : null;
         const ticker = sec.querySelector(".decision-ticker");
         if (ticker && (latestEv || latestLin)) {
-          const tMono = ticker.querySelector(".cell-mono");
+          const tMono = ticker.querySelector(".ov-num-cell, .cell-mono");
           const tBadge = ticker.querySelector(".cs-badge");
           const tText = ticker.querySelector(".ticker-text");
           const tLink = ticker.querySelector("a.cs-btn");
@@ -1171,13 +1186,104 @@
         return payload;
       }
 
-      function drSection(title, rightText) {
+      function drSection(title, rightText, opts) {
+        const o = opts || {};
         const sec = createEl("section", "ov-dr-section");
+        if (o.id) sec.id = o.id;
         const head = createEl("div", "ov-dr-sec-head");
-        head.appendChild(createEl("span", "", title));
-        if (rightText) head.appendChild(createEl("span", "cell-mono", rightText));
+        const titleWrap = createEl("span", "ov-dr-sec-title");
+        if (o.dotColor) {
+          const dot = createEl("span", "ov-dr-sec-dot");
+          dot.style.background = o.dotColor;
+          dot.setAttribute("aria-hidden", "true");
+          titleWrap.appendChild(dot);
+        }
+        titleWrap.appendChild(document.createTextNode(title));
+        if (o.countText) {
+          titleWrap.appendChild(createEl("span", "ov-dr-sec-count", o.countText));
+        }
+        head.appendChild(titleWrap);
+        if (o.moreHref && o.moreLabel) {
+          const more = createEl("a", "ov-dr-sec-link", o.moreLabel);
+          more.href = safeRouteHref(o.moreHref, "/overview/dashboard");
+          more.setAttribute("data-action-surface", "navigate");
+          head.appendChild(more);
+        } else if (rightText) {
+          head.appendChild(createEl("span", "ov-dr-sec-meta", rightText));
+        }
         sec.appendChild(head);
         return sec;
+      }
+
+      function drKpiStrip(cells, barSegments) {
+        const sec = createEl("section", "ov-dr-section ov-dr-strip-sec");
+        const grid = createEl("div", "ov-dr-kpi-strip");
+        grid.style.gridTemplateColumns = `repeat(${Math.max(1, cells.length)}, minmax(0, 1fr))`;
+        cells.forEach((c) => {
+          const cell = createEl(c.targetId || c.href ? (c.href ? "a" : "button") : "div", "ov-dr-kpi-cell");
+          if (c.href) {
+            cell.href = safeRouteHref(c.href, "/overview/dashboard");
+            cell.setAttribute("data-action-surface", "navigate");
+          } else if (c.targetId) {
+            cell.type = "button";
+            cell.addEventListener("click", () => {
+              document.getElementById(c.targetId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+            });
+          }
+          const lbl = createEl("span", "ov-dr-kpi-label");
+          if (c.dotColor) {
+            const d = createEl("span", "ov-dr-sec-dot");
+            d.style.background = c.dotColor;
+            d.setAttribute("aria-hidden", "true");
+            lbl.appendChild(d);
+          }
+          lbl.appendChild(document.createTextNode(c.label));
+          // Exception-first summary: an alert value is emphasised, a zero value recedes, the unit stays quiet.
+          // textContent is unchanged ("3건"); only the unit is wrapped for typography.
+          const valText = String(c.value == null ? "" : c.value);
+          const valParts = valText.match(/^([+-]?[\d.,]+)(\s*[^\d\s.,].*)$/);
+          const isZero = /^[+-]?0+(?:[.,]0+)?$/.test(valParts ? valParts[1] : valText.trim());
+          const val = createEl("strong", `ov-dr-kpi-val${c.tone ? " is-" + c.tone : ""}${isZero && !c.tone ? " is-zero" : ""}`);
+          if (valParts) {
+            val.append(document.createTextNode(valParts[1]), createEl("span", "ov-dr-kpi-unit", valParts[2]));
+          } else {
+            val.textContent = valText;
+          }
+          cell.append(lbl, val);
+          grid.appendChild(cell);
+        });
+        sec.appendChild(grid);
+        if (Array.isArray(barSegments) && barSegments.length) {
+          const bar = createEl("div", "ov-dr-bar ov-dr-bar-thin");
+          // Decorative proportion only: the same values are already readable in the cells above.
+          bar.setAttribute("aria-hidden", "true");
+          barSegments.forEach((seg) => {
+            const pct = Math.max(0, Math.min(100, Number(seg.pct || 0)));
+            if (pct > 0) {
+              const s = document.createElement("span");
+              s.style.width = `${pct}%`;
+              s.style.background = seg.color || "var(--sig-live)";
+              bar.appendChild(s);
+            }
+          });
+          sec.appendChild(bar);
+        }
+        return sec;
+      }
+
+      function drParentChildName(rawId, fallbackName) {
+        const cleanName = String(fallbackName || "").trim();
+        const idStr = String(rawId || "");
+        const segs = idStr.split("/").filter(Boolean);
+        const provIdx = segs.findIndex((s) => s.toLowerCase() === "providers");
+        if (provIdx >= 0 && segs.length >= provIdx + 6) {
+          const parentName = segs[provIdx + 3];
+          const childName = segs[segs.length - 1];
+          if (parentName && childName && parentName.toLowerCase() !== childName.toLowerCase()) {
+            return { parent: parentName, name: cleanName || childName };
+          }
+        }
+        return { parent: "", name: cleanName || (segs.length ? segs[segs.length - 1] : "리소스") };
       }
 
       function drBar(segments) {
@@ -1202,14 +1308,16 @@
         return wrap;
       }
 
-      function drStatGrid(stats) {
+      // opts.layout === "rows" renders quiet label/value lines instead of boxed tiles (same DOM, one modifier class).
+      function drStatGrid(stats, opts) {
         const grid = createEl("div", "ov-dr-stat-grid");
+        if (opts && opts.layout === "rows") grid.classList.add("is-rows");
         stats.forEach(([label, val]) => {
           const box = createEl("div", "ov-dr-stat");
           const valText = val || "-";
           const valEl = createEl("strong", "ov-dr-stat-val", valText);
-          valEl.title = val || "";
-          if (val) valEl.setAttribute("data-ut-tip", String(val));
+          // Tooltip only while the value is actually clipped (shell tooltip engine: [data-ut-trunc]).
+          if (val) valEl.setAttribute("data-ut-trunc", "");
           box.append(createEl("span", "ov-dr-stat-label", label), valEl);
           grid.appendChild(box);
         });
@@ -1219,9 +1327,11 @@
       function drItemLink(opts) {
         const a = createEl("a", "ov-dr-item");
         a.href = safeRouteHref(opts.href, "/overview/dashboard");
+        a.setAttribute("data-action-surface", "navigate");
+        const rowMain = createEl("div", "ov-dr-item-row");
         const left = createEl("div", "ov-dr-item-left");
         if (opts.icon) {
-          const ico = createEl("img", "ov-az-ico");
+          const ico = createEl("img", "ov-az-ico ov-dr-ico-sm");
           ico.src = safeRouteHref(opts.icon, "/azure-icons/monitor.svg");
           ico.alt = "";
           ico.setAttribute("aria-hidden", "true");
@@ -1229,14 +1339,31 @@
         }
         const copy = createEl("div", "ov-dr-item-copy");
         const ttlText = opts.title || "항목";
-        const ttl = createEl("span", "ov-dr-item-title", ttlText);
-        ttl.title = opts.title || "";
-        if (opts.title) ttl.setAttribute("data-ut-tip", String(opts.title));
+        const ttl = createEl("span", "ov-dr-item-title");
+        if (opts.parentPrefix) {
+          ttl.append(
+            createEl("span", "ov-dr-item-parent", `${opts.parentPrefix} / `),
+            document.createTextNode(ttlText)
+          );
+        } else {
+          ttl.textContent = ttlText;
+        }
+        // No blanket title/data-ut-tip: the full text appears only when the ellipsis actually clips it.
+        ttl.setAttribute("data-ut-trunc", "");
         copy.appendChild(ttl);
-        if (opts.sub) {
-          const sub = createEl("span", "ov-dr-item-sub", opts.sub);
-          sub.title = opts.sub;
-          sub.setAttribute("data-ut-tip", String(opts.sub));
+        if (opts.sub && opts.subTail) {
+          // subTail (e.g. an expiry) never truncates: only the leading context ellipsizes.
+          // textContent stays identical to the single-string form: `${sub} · ${subTail}`.
+          const sub = createEl("span", "ov-dr-item-sub has-tail");
+          const tail = createEl("span", "ov-dr-item-sub-tail");
+          tail.append(document.createTextNode(" · "), createEl("span", "ov-dr-item-sub-tail-text", opts.subTail));
+          sub.append(createEl("span", "ov-dr-item-sub-main", opts.sub), tail);
+          sub.setAttribute("data-ut-trunc", "");
+          copy.appendChild(sub);
+        } else if (opts.sub || opts.subTail) {
+          const subText = opts.sub || opts.subTail;
+          const sub = createEl("span", "ov-dr-item-sub", subText);
+          sub.setAttribute("data-ut-trunc", "");
           copy.appendChild(sub);
         }
         left.appendChild(copy);
@@ -1245,9 +1372,22 @@
           const b = createEl("span", `cs-badge ${opts.tone ? "tone-" + opts.tone : ""}`.trim());
           setBadgeWithDot(b, `cs-badge ${opts.tone ? "tone-" + opts.tone : ""}`.trim(), opts.badge);
           right.appendChild(b);
+        } else if (opts.rightLabel) {
+          right.appendChild(createEl("span", "ov-dr-item-metric", opts.rightLabel));
         }
-        right.appendChild(createEl("span", "", "→"));
-        a.append(left, right);
+        // Glyph is drawn by the shared drawer kit (CSS mask), so the node carries no text arrow.
+        const chev = createEl("span", "ov-dr-item-chev");
+        chev.setAttribute("aria-hidden", "true");
+        right.appendChild(chev);
+        rowMain.append(left, right);
+        a.appendChild(rowMain);
+        if (typeof opts.sharePct === "number" && Number.isFinite(opts.sharePct)) {
+          const track = createEl("div", "ov-dr-share-track");
+          const fill = createEl("span", "ov-dr-share-fill");
+          fill.style.width = `${Math.max(2, Math.min(100, opts.sharePct))}%`;
+          track.appendChild(fill);
+          a.appendChild(track);
+        }
         return a;
       }
 
@@ -1346,7 +1486,7 @@
 
       function drActionsSection(actions) {
         const plan = planDrawerActions(actions, readDrawerJump());
-        const sec = drSection("다음 행동");
+        const sec = drSection("바로가기");
         sec.setAttribute("data-drawer-block", "actions");
         const list = createEl("div", "ov-dr-actions");
         if (plan.primary) list.appendChild(drActionNode(plan.primary, "ov-dr-action is-primary"));
@@ -1359,18 +1499,49 @@
       }
 
       // Skeleton placeholder for lazily loaded drawer sections (no spinner text; label stays accessible).
+      // Two row-shaped placeholders approximate the list rows that replace them, so the section keeps its height.
       function drLoading(label) {
         const box = createEl("div", "ov-dr-loading ov-dr-skeleton");
         box.setAttribute("role", "status");
         box.setAttribute("aria-live", "polite");
         box.setAttribute("aria-busy", "true");
         box.setAttribute("aria-label", label || "불러오는 중");
-        ["", "is-med", "is-short"].forEach((mod) => {
-          const bar = createEl("span", `cs-skeleton cs-skel-line ${mod}`.trim());
-          bar.setAttribute("aria-hidden", "true");
-          box.appendChild(bar);
+        [["is-med", "is-short"], ["is-short", "is-med"]].forEach((mods) => {
+          const row = createEl("span", "ov-dr-skel-row");
+          row.setAttribute("aria-hidden", "true");
+          mods.forEach((mod) => {
+            const bar = createEl("span", `cs-skeleton cs-skel-line ${mod}`);
+            bar.setAttribute("aria-hidden", "true");
+            row.appendChild(bar);
+          });
+          box.appendChild(row);
         });
         return box;
+      }
+
+      // Adds a content-local state cue to a readable status line (the text node itself is untouched).
+      // kind: "empty" (nothing to show), "ok" (verified good), "info" (a count without sample rows),
+      // "unavailable" (source missing; neutral, never error styling).
+      function drState(node, kind) {
+        if (!node) return node;
+        node.classList.add("ov-dr-state", `is-${kind || "empty"}`);
+        return node;
+      }
+
+      // Sets the count chip beside a section title, creating it when the section was built without one.
+      function drSetSectionCount(sec, text) {
+        const title = sec ? sec.querySelector(".ov-dr-sec-title") : null;
+        if (!title) return;
+        let count = title.querySelector(".ov-dr-sec-count");
+        if (!text) {
+          if (count) count.remove();
+          return;
+        }
+        if (!count) {
+          count = createEl("span", "ov-dr-sec-count");
+          title.appendChild(count);
+        }
+        count.textContent = text;
       }
 
       // One quiet line replaces the boundary boilerplate that used to repeat on every item.
@@ -1452,7 +1623,7 @@
           jumpEl.setAttribute("data-drawer-merged", "1");
         }
 
-        // Block 4: one collapsed evidence block (technical rows + overflow routes + JSON snapshot).
+        // Block 4: collapsed tracking IDs (Principle B) or overflow actions only (no auto-generated JSON dump).
         const extras = [];
         const overflow = actionsSec && Array.isArray(actionsSec.ovOverflowActions) ? actionsSec.ovOverflowActions : [];
         if (overflow.length) {
@@ -1461,30 +1632,6 @@
           overflow.forEach((node) => list.appendChild(node));
           more.appendChild(list);
           extras.push(more);
-        }
-        const triggerItemId = lastDrawerTriggerEl ? (lastDrawerTriggerEl.getAttribute("data-drawer-item-id") || "").trim() : "";
-        const hasTechMeta = Boolean(lastDrawerTriggerEl && (lastDrawerTriggerEl.getAttribute("data-drawer-tech") || "").trim());
-        const isSummaryTrigger = /^(?:kpi|signal):/i.test(triggerItemId);
-        if (lastDrawerTriggerEl && hasTechMeta && !isSummaryTrigger) {
-          const trg = lastDrawerTriggerEl;
-          const panelNode = trg.closest(".panel-view[data-panel-id]");
-          const payload = {
-            panel: panelNode ? panelNode.getAttribute("data-panel-id") : resolveActivePanelId(),
-            item_id: (trg.getAttribute("data-drawer-item-id") || "").trim() || null,
-            scope: resState.sub || "all",
-            mode: isLiveModeActive() ? "live" : "sample",
-            read_only_boundary: true,
-            facts: parseKvPairsAttr(trg.getAttribute("data-drawer-facts")),
-            technical_metadata: parseKvPairsAttr(trg.getAttribute("data-drawer-tech")),
-            canonical_href: (trg.getAttribute("data-drawer-href") || "").trim() || null,
-          };
-          const snap = drEvidenceExtra("ov-dr-json-details", "원장 · 기술 근거 스냅샷 (JSON)", "읽기 전용");
-          const host = createEl("div", "ov-dr-code-host");
-          host.appendChild(
-            buildOvCodeBlock(JSON.stringify(payload, null, 2), "json", "원장 · 기술 근거 스냅샷 (읽기 전용)", "220px")
-          );
-          snap.appendChild(host);
-          extras.push(snap);
         }
 
         let evidence = factsHost.querySelector(".drawer-tech-details");
@@ -1498,11 +1645,14 @@
           }
           evidence.setAttribute("data-drawer-block", "evidence");
           const sumLabel = evidence.querySelector("summary span");
-          if (sumLabel) sumLabel.textContent = "기술 근거 · 원본 스냅샷";
+          if (sumLabel) sumLabel.textContent = "추적 참조 · 추가 이동";
           extras.forEach((node) => evidence.appendChild(node));
         } else if (evidence && evidence.getAttribute("data-ov-created") === "1") {
           evidence.remove();
           evidence = null;
+        } else if (evidence) {
+          const sumLabel = evidence.querySelector("summary span");
+          if (sumLabel) sumLabel.textContent = "추적 참조 ID";
         }
 
         if (evidence) {

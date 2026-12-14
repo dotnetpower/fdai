@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub async fn fetch_reports_detailed(
     db: &DbHandle,
     window: Option<&str>,
@@ -43,7 +42,13 @@ pub async fn fetch_reports_detailed(
         String::from("object_type = 'Resource'")
     } else {
         let pat = quote_like_contains(sc);
-        format!("object_type = 'Resource' AND id ILIKE {pat} ESCAPE '\\'")
+        let q_exact = pg_quote_literal(sc);
+        let scope_hash = crate::repos::overview::subscription_scope_hash(sc);
+        let q_scope_exact = pg_quote_literal(&scope_hash);
+        let scope_pat = quote_like_contains(&scope_hash);
+        format!(
+            "object_type = 'Resource' AND (id = {q_scope_exact} OR id ILIKE {scope_pat} ESCAPE '\\' OR id ILIKE {pat} ESCAPE '\\' OR COALESCE(properties->>'subscription_id', '') = {q_exact} OR COALESCE(properties->'properties'->>'subscriptionId', '') = {q_exact})"
+        )
     };
     let q_win_iv = pg_quote_literal(win_iv);
 
@@ -375,10 +380,28 @@ pub async fn fetch_reports_detailed(
                             .and_then(Value::as_str)
                             .unwrap_or("");
                         let base_rule = advisory_first
-                            .or_else(|| item.get("rule_id").and_then(Value::as_str).filter(|s| !s.trim().is_empty()))
-                            .or_else(|| if !weakness_raw.is_empty() { Some(weakness_raw) } else { None })
-                            .or_else(|| item.get("category").and_then(Value::as_str).filter(|s| !s.trim().is_empty()))
-                            .or_else(|| item.get("cwe").and_then(Value::as_str).filter(|s| !s.trim().is_empty()))
+                            .or_else(|| {
+                                item.get("rule_id")
+                                    .and_then(Value::as_str)
+                                    .filter(|s| !s.trim().is_empty())
+                            })
+                            .or_else(|| {
+                                if !weakness_raw.is_empty() {
+                                    Some(weakness_raw)
+                                } else {
+                                    None
+                                }
+                            })
+                            .or_else(|| {
+                                item.get("category")
+                                    .and_then(Value::as_str)
+                                    .filter(|s| !s.trim().is_empty())
+                            })
+                            .or_else(|| {
+                                item.get("cwe")
+                                    .and_then(Value::as_str)
+                                    .filter(|s| !s.trim().is_empty())
+                            })
                             .unwrap_or("");
                         let producer_first = item
                             .get("producers")
@@ -405,11 +428,17 @@ pub async fn fetch_reports_detailed(
                             let wk_ko = match weakness_raw.trim().to_ascii_lowercase().as_str() {
                                 "vulnerable_dependency" => "취약한 의존성 패키지",
                                 "misconfiguration" => "보안 설정 오류",
-                                "secret" | "hardcoded_secret" | "exposed_secret" => "민감 정보 노출",
-                                "" => "보안 취약점 항목",
+                                "secret" | "hardcoded_secret" | "exposed_secret" => {
+                                    "민감 정보 노출"
+                                }
+                                "" => "사전 보안 점검 항목",
                                 _ => weakness_raw,
                             };
-                            let prio = item.get("priority").and_then(Value::as_str).unwrap_or("").trim();
+                            let prio = item
+                                .get("priority")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .trim();
                             let due = item.get("due_days").and_then(Value::as_i64);
                             match (!prio.is_empty(), due) {
                                 (true, Some(d)) => format!("{wk_ko} ({prio} · 기한 {d}일)"),
@@ -425,7 +454,11 @@ pub async fn fetch_reports_detailed(
                             .or_else(|| item.get("package"))
                             .and_then(Value::as_str)
                             .filter(|s| !s.trim().is_empty())
-                            .or_else(|| item.get("issue_id").and_then(Value::as_str).filter(|s| !s.trim().is_empty()))
+                            .or_else(|| {
+                                item.get("issue_id")
+                                    .and_then(Value::as_str)
+                                    .filter(|s| !s.trim().is_empty())
+                            })
                             .unwrap_or("");
                         code_sec_ranked.push((
                             rank,
@@ -530,7 +563,11 @@ pub async fn fetch_reports_detailed(
         .map(|(_, v)| v)
         .collect();
 
-    let denom_res = if scoped_resources > 0 { scoped_resources as f64 } else { 0.0 };
+    let denom_res = if scoped_resources > 0 {
+        scoped_resources as f64
+    } else {
+        0.0
+    };
     let by_type: Vec<Value> = type_res
         .ok()
         .map(|qr| {
@@ -691,32 +728,52 @@ pub async fn fetch_reports_detailed(
         })
         .unwrap_or_default();
 
-    let (integrity_status, integrity_verified, integrity_gaps_val, checked_window, integrity_summary_ko) =
-        match head_integrity {
-            Some((gaps, cw, _latest)) => {
-                let is_partial = (cw as i64) < audit_total;
-                let summary_ko = if is_partial {
-                    format!("최근 {cw}건 부분 검사 · 결손 {gaps}건")
-                } else {
-                    format!("전체 {cw}건 검사 · 결손 {gaps}건")
-                };
-                if gaps == 0 {
-                    ("verified", Value::Bool(true), Value::from(0), cw, summary_ko)
-                } else {
-                    ("tampered", Value::Bool(false), Value::from(gaps), cw, summary_ko)
-                }
+    let (
+        integrity_status,
+        integrity_verified,
+        integrity_gaps_val,
+        checked_window,
+        integrity_summary_ko,
+    ) = match head_integrity {
+        Some((gaps, cw, _latest)) => {
+            let is_partial = (cw as i64) < audit_total;
+            let summary_ko = if is_partial {
+                format!("최근 {cw}건 부분 검사 · 결손 {gaps}건")
+            } else {
+                format!("전체 {cw}건 검사 · 결손 {gaps}건")
+            };
+            if gaps == 0 {
+                (
+                    "verified",
+                    Value::Bool(true),
+                    Value::from(0),
+                    cw,
+                    summary_ko,
+                )
+            } else {
+                (
+                    "tampered",
+                    Value::Bool(false),
+                    Value::from(gaps),
+                    cw,
+                    summary_ko,
+                )
             }
-            None => (
-                "not-measured",
-                Value::Null,
-                Value::Null,
-                0,
-                String::from("미측정 (무결성 검사 미수행)"),
-            ),
-        };
+        }
+        None => (
+            "not-measured",
+            Value::Null,
+            Value::Null,
+            0,
+            String::from("미측정 (무결성 검사 미수행)"),
+        ),
+    };
 
     let shadow_pct_str = if audit_in_window > 0 {
-        format!("{:.1}%", (shadow_in_window as f64 / audit_in_window as f64) * 100.0)
+        format!(
+            "{:.1}%",
+            (shadow_in_window as f64 / audit_in_window as f64) * 100.0
+        )
     } else {
         String::from("미측정")
     };
@@ -872,7 +929,7 @@ pub async fn fetch_reports_detailed(
             "step": 4,
             "id": "verify_seal",
             "agent": "Vidar · Saga",
-            "title_ko": "독립 검증 · 변경 불가 봉인",
+            "title_ko": "독립 검증 · 변경 불가 기록",
             "title_en": "Verification & WORM Audit",
             "count": st_act,
             "sealed_total": audit_in_window,
@@ -893,7 +950,10 @@ pub async fn fetch_reports_detailed(
     let active_inc_cnt = incidents
         .iter()
         .filter(|it| {
-            let st = it.get("projected_state").and_then(Value::as_str).unwrap_or("");
+            let st = it
+                .get("projected_state")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             st != "resolved" && st != "closed"
         })
         .count() as i64;
@@ -908,13 +968,18 @@ pub async fn fetch_reports_detailed(
     }
     let cs_crit = code_security
         .iter()
-        .filter(|it| matches!(it.get("severity").and_then(Value::as_str).unwrap_or(""), "critical" | "high" | "error"))
+        .filter(|it| {
+            matches!(
+                it.get("severity").and_then(Value::as_str).unwrap_or(""),
+                "critical" | "high" | "error"
+            )
+        })
         .count() as i64;
     let cs_other = (code_security.len() as i64 - cs_crit).max(0);
     if cs_crit > 0 {
         risk_landscape.push(json!({
-            "label_ko": "코드 보안 중요·높음 취약점",
-            "label_en": "Critical & High Code Vulnerabilities",
+            "label_ko": "코드 보안 중요·높음 사전 점검 항목",
+            "label_en": "Critical & High Code Security Findings",
             "category": "security",
             "count": cs_crit,
             "severity": "critical",
@@ -931,7 +996,12 @@ pub async fn fetch_reports_detailed(
     }
     let find_high = analyzer_findings
         .iter()
-        .filter(|it| matches!(it.get("severity").and_then(Value::as_str).unwrap_or(""), "critical" | "high"))
+        .filter(|it| {
+            matches!(
+                it.get("severity").and_then(Value::as_str).unwrap_or(""),
+                "critical" | "high"
+            )
+        })
         .count() as i64;
     let find_med = (analyzer_findings.len() as i64 - find_high).max(0);
     if find_high > 0 {
@@ -1045,7 +1115,12 @@ pub async fn fetch_reports_detailed(
         }
     }
     for h in &hil_pending {
-        let rid = h.get("rule_id").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let rid = h
+            .get("rule_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
         if rid.is_empty() {
             continue;
         }
@@ -1060,14 +1135,23 @@ pub async fn fetch_reports_detailed(
         }
     }
     for f in &analyzer_findings {
-        let rid = f.get("rule_id").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let rid = f
+            .get("rule_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
         if rid.is_empty() {
             continue;
         }
-        let sev = f.get("severity").and_then(Value::as_str).unwrap_or("medium");
+        let sev = f
+            .get("severity")
+            .and_then(Value::as_str)
+            .unwrap_or("medium");
         let e = rule_map.entry(rid).or_default();
         e.finding_count += 1;
-        if e.severity.is_empty() || sev == "critical" || (sev == "high" && e.severity != "critical") {
+        if e.severity.is_empty() || sev == "critical" || (sev == "high" && e.severity != "critical")
+        {
             e.severity = sev.to_string();
         }
         if e.mode.is_empty() {
@@ -1085,11 +1169,16 @@ pub async fn fetch_reports_detailed(
                 "T1 Catalog"
             };
             let sev = if st.severity.is_empty() {
-                if st.hil_count > 0 || st.violation_count > 0 { "high" } else { "medium" }
+                if st.hil_count > 0 || st.violation_count > 0 {
+                    "high"
+                } else {
+                    "medium"
+                }
             } else {
                 st.severity.as_str()
             };
-            let score = st.hil_count * 5 + st.finding_count * 4 + st.violation_count * 3 + st.eval_count;
+            let score =
+                st.hil_count * 5 + st.finding_count * 4 + st.violation_count * 3 + st.eval_count;
             json!({
                 "rule_id": rid,
                 "rule_label_ko": humanize_rule_id_ko(&rid),
@@ -1116,7 +1205,11 @@ pub async fn fetch_reports_detailed(
 
     let rules_by_domain: Vec<Value> = [
         ("security", "보안 · 접근 통제", "Security & Access"),
-        ("change_safety", "변경 안전 · 정책 준수", "Change Safety & Policy"),
+        (
+            "change_safety",
+            "변경 안전 · 정책 준수",
+            "Change Safety & Policy",
+        ),
         ("resilience", "복원력 · 가용성", "Resilience & Availability"),
         ("cost", "비용 거버넌스", "Cost Governance"),
     ]
@@ -1148,7 +1241,10 @@ pub async fn fetch_reports_detailed(
     top_triggered_rules.truncate(15);
 
     let (mandatory_total_u64, mandatory_not_active_u64) = mandatory_counts_opt.unwrap_or((
-        rules_summary_val.get("mandatory_rules").and_then(Value::as_u64).unwrap_or(0),
+        rules_summary_val
+            .get("mandatory_rules")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
         0,
     ));
     let exemptions_active = exemptions_res
@@ -1177,7 +1273,12 @@ pub async fn fetch_reports_detailed(
     let promo_ready = promo_gates_val
         .get("ready_count")
         .and_then(Value::as_u64)
-        .unwrap_or_else(|| promo_rows.iter().filter(|r| r.get("ready").and_then(Value::as_bool) == Some(true)).count() as u64);
+        .unwrap_or_else(|| {
+            promo_rows
+                .iter()
+                .filter(|r| r.get("ready").and_then(Value::as_bool) == Some(true))
+                .count() as u64
+        });
     let promo_blocked = promo_gates_val
         .get("blocked_count")
         .and_then(Value::as_u64)

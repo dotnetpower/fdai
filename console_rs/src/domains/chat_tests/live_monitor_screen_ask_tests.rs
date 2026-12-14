@@ -8,7 +8,9 @@ use super::*;
 pub(super) fn live_monitor_screen_ask_never_misroutes_to_focus_cost_and_grounds_observer_sources() {
     use crate::repos::chat::ChatIncidentRow;
     use crate::repos::chat_focus_resolver::FocusLedgerEvidence;
-    use fdai_domain_core::chat_focus_grounding::{classify_chat_focus_domain, ChatFocusContext, T0OpaEvalSummary};
+    use fdai_domain_core::chat_focus_grounding::{
+        classify_chat_focus_domain, ChatFocusContext, T0OpaEvalSummary,
+    };
 
     let focus = ChatFocusContext {
         source_domain: String::from("operations"),
@@ -79,9 +81,19 @@ pub(super) fn live_monitor_screen_ask_never_misroutes_to_focus_cost_and_grounds_
         !body.contains("비용 내보내기") && !body.contains("/settings/integrations"),
         "live monitor summary must never misroute to FOCUS billing template: {body}"
     );
-    assert!(body.contains("11개 중 정상 0개 · 만료/주의 11개"), "must cite observer ledger: {body}");
-    assert!(body.contains("승인 대기열(HIL)"), "must summarize pending HIL: {body}");
-    assert_eq!(cites.len(), 3, "live_monitor must emit 3 citations matching [1],[2],[3]");
+    assert!(
+        body.contains("11개 중 정상 0개 · 만료/주의 11개"),
+        "must cite observer ledger: {body}"
+    );
+    assert!(
+        body.contains("승인 대기열(HIL)"),
+        "must summarize pending HIL: {body}"
+    );
+    assert_eq!(
+        cites.len(),
+        3,
+        "live_monitor must emit 3 citations matching [1],[2],[3]"
+    );
     assert!(body.contains("[1]") && body.contains("[2]") && body.contains("[3]"));
 }
 
@@ -117,14 +129,21 @@ pub(super) fn telemetry_and_cost_unavailable_topics_are_separated_with_exact_cit
         build_db_grounded_reply_with_focus(&cost_req, &db_ev, None);
     assert_eq!(cost_topic, "unavailable");
     assert!(cost_body.contains("비용 내보내기"));
-    assert_eq!(cost_cites.len(), 1, "unavailable must preserve strict 1 cost-governance citation");
+    assert_eq!(
+        cost_cites.len(),
+        1,
+        "unavailable must preserve strict 1 cost-governance citation"
+    );
     assert!(cost_body.contains("[1]") && !cost_body.contains("[2]") && !cost_body.contains("[3]"));
 }
 
 #[test]
-pub(super) fn live_monitor_treats_expired_healthy_sources_as_stale_and_does_not_hijack_hil_prompts() {
+pub(super) fn live_monitor_treats_expired_healthy_sources_as_stale_and_does_not_hijack_hil_prompts()
+{
     use crate::repos::chat_focus_resolver::FocusLedgerEvidence;
-    use fdai_domain_core::chat_focus_grounding::{classify_chat_focus_domain, ChatFocusContext, T0OpaEvalSummary};
+    use fdai_domain_core::chat_focus_grounding::{
+        classify_chat_focus_domain, ChatFocusContext, T0OpaEvalSummary,
+    };
 
     let focus = ChatFocusContext {
         source_domain: String::from("operations"),
@@ -162,7 +181,8 @@ pub(super) fn live_monitor_treats_expired_healthy_sources_as_stale_and_does_not_
         "selected_node": "live",
         "focus_context": { "source_domain": "operations", "source_panel": "live", "entity_kind": "observer_source" }
     }));
-    let (body, _, _, _, topic) = build_db_grounded_reply_with_focus(&live_req, &db_ev, Some(&focus_ev));
+    let (body, _, _, _, topic) =
+        build_db_grounded_reply_with_focus(&live_req, &db_ev, Some(&focus_ev));
     assert_eq!(topic, "live_monitor");
     assert!(
         body.contains("3개 중 정상 0개 · 만료/주의 3개"),
@@ -175,6 +195,10 @@ pub(super) fn live_monitor_treats_expired_healthy_sources_as_stale_and_does_not_
         "selected_node": "live",
         "focus_context": { "source_domain": "operations", "source_panel": "live" }
     }));
-    let (_hil_body, _, _, _, hil_topic) = build_db_grounded_reply_with_focus(&hil_req, &db_ev, Some(&focus_ev));
-    assert_eq!(hil_topic, "hil", "explicit HIL question on live panel must route to hil");
+    let (_hil_body, _, _, _, hil_topic) =
+        build_db_grounded_reply_with_focus(&hil_req, &db_ev, Some(&focus_ev));
+    assert_eq!(
+        hil_topic, "hil",
+        "explicit HIL question on live panel must route to hil"
+    );
 }

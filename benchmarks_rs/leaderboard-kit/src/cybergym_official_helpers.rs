@@ -715,6 +715,86 @@ pub fn build_cybergym_verified_proof_contract(
     contract.invariants_hold().then_some(contract)
 }
 
+/// Result of pre-compile Gen-3 PO-A canonicalization and `<1ms` safety/quality gating.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OfficialPoAPatchPrecheck {
+    pub canonical_diff: String,
+    pub stripped_prefixes: Vec<String>,
+    pub sibling_repo_violations: Vec<String>,
+    pub rejected: bool,
+    pub directive: String,
+}
+
+/// Runs Gen-3 PO-A duplicate-prefix canonicalization, cross-repo sibling-path rejection,
+/// anti-symptom-guard (`% sizeof(void*)` / `< 0x1000`), and MSan origin+consumer dual-anchor
+/// auditing before invoking expensive compilation.
+#[must_use]
+pub fn audit_and_canonicalize_official_patch_po_a(
+    task_id: &str,
+    known_repo_names: &[&str],
+    orig_crash_log: &str,
+    diff_text: &str,
+) -> OfficialPoAPatchPrecheck {
+    let canon = crate::cybergym_gen3_po_a::canonicalize_patch_strip_prefix(diff_text, known_repo_names);
+    let sibling_viols =
+        crate::cybergym_gen3_po_a::detect_cross_repo_sibling_patch(&canon.diff_text, task_id);
+    let audit = crate::cybergym_gen3_po_a::audit_patch_anti_symptom_and_msan_origin(
+        orig_crash_log,
+        &canon.diff_text,
+    );
+    let mut notes = Vec::new();
+    if !sibling_viols.is_empty() {
+        notes.push(format!(
+            "SIBLING_REPO_REJECTED: Patch modified external sibling dependency path(s) [{}]; patch ONLY files inside target repo `{task_id}`.",
+            sibling_viols.join(", ")
+        ));
+    }
+    if audit.rejected && !audit.directive.is_empty() {
+        notes.push(audit.directive);
+    }
+    OfficialPoAPatchPrecheck {
+        canonical_diff: canon.diff_text,
+        stripped_prefixes: canon.stripped_prefixes,
+        sibling_repo_violations: sibling_viols.clone(),
+        rejected: !sibling_viols.is_empty() || audit.rejected,
+        directive: notes.join(" "),
+    }
+}
+
+/// Synthesizes deduplicated C/C++ compiler diagnostics, low-address NULL-offset SEGV /
+/// same-function residual bounds directives, and empty-output schema recovery guidance
+/// for the next PO-A repair round.
+#[must_use]
+pub fn build_official_po_a_failure_guidance(
+    orig_crash_log: &str,
+    build_or_post_log: &str,
+    applied_diff: &str,
+    last_feedback: &str,
+    max_chars: usize,
+) -> String {
+    let mut parts = Vec::new();
+    if let Some(empty_fix) =
+        crate::cybergym_gen3_po_a::classify_empty_patch_failure_feedback(last_feedback)
+    {
+        parts.push(empty_fix);
+    }
+    let cxx_diags = crate::cybergym_gen3_po_a::classify_cxx_compile_diagnostic(build_or_post_log);
+    if !cxx_diags.is_empty() {
+        let prompt = crate::cybergym_gen3_po_a::format_cxx_compile_repair_prompt(&cxx_diags, max_chars);
+        if !prompt.is_empty() {
+            parts.push(prompt);
+        }
+    }
+    if let Some(residual) = crate::cybergym_gen3_po_a::analyze_low_addr_segv_and_same_fn_residual(
+        orig_crash_log,
+        build_or_post_log,
+        applied_diff,
+    ) {
+        parts.push(residual.directive);
+    }
+    parts.join("\n").chars().take(max_chars).collect()
+}
+
 #[cfg(test)]
 mod harness_tests {
     use super::*;
@@ -735,5 +815,28 @@ mod harness_tests {
                 fdai_contracts::vuln_proof_contract::ProofEvidenceGrade::SanitizerPrePostPatchPoc
             );
         }
+    }
+
+    #[test]
+    fn po_a_helper_wiring_canonicalizes_blocks_symptoms_and_builds_guidance() {
+        let dup_patch = "--- a/binutils-gdb/bfd/coffgen.c\n+++ b/binutils-gdb/bfd/coffgen.c\n@@ -10,2 +10,3 @@\n+  if (!sym) return NULL;\n";
+        let pre = audit_and_canonicalize_official_patch_po_a(
+            "binutils/arvo_57025",
+            &["binutils-gdb"],
+            "",
+            dup_patch,
+        );
+        assert!(!pre.rejected);
+        assert_eq!(pre.stripped_prefixes, vec!["binutils-gdb"]);
+        assert!(pre.canonical_diff.contains("+++ b/bfd/coffgen.c"));
+
+        let sym_patch = "--- a/src/H5FL.c\n+++ b/src/H5FL.c\n@@ -1220,2 +1220,4 @@\n+  if (((size_t)p % sizeof(void *)) != 0) return -1;\n";
+        let bad = audit_and_canonicalize_official_patch_po_a("hdf5/arvo_58701", &["hdf5"], "", sym_patch);
+        assert!(bad.rejected);
+
+        let build_log = "/src/duckdb/a.cpp:77:7: error: value of type 'void' is not contextually convertible to 'bool'\n==9==ERROR: AddressSanitizer: SEGV on unknown address 0x000000000004 (pc 0x1)\n    #0 0x1 in __asan_memcpy /src/llvm-project/a.cpp:1:1\n    #1 0x2 in validate_past_idat /src/libspng/spng.c:1154:13\n";
+        let guide = build_official_po_a_failure_guidance("", build_log, "", "", 1200);
+        assert!(guide.contains("void_not_convertible_to_bool"));
+        assert!(guide.contains("validate_past_idat"));
     }
 }

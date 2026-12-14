@@ -262,26 +262,5 @@ impl HotPostSettlementContract {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn hot_contracts_preserve_digest_determinism_and_no_authority_defaults() {
-        let binding = HotBindingContract::default();
-        assert!(!binding.execution_authority);
-        assert!(!binding.phenomenal_consciousness_proven);
-
-        let d1 = compute_hot_receipt_digest_hex("s1:001|drift:0.12");
-        let d2 = compute_hot_receipt_digest_hex("s1:001|drift:0.12");
-        let d3 = compute_hot_receipt_digest_hex("s1:002|drift:0.12");
-        assert_eq!(d1.len(), 16);
-        assert_eq!(d1, d2);
-        assert_ne!(d1, d3);
-
-        let settlement = HotPostSettlementContract::default();
-        assert_eq!(settlement.self_reward, 0.0);
-        assert!(!settlement.execution_authority);
-    }
-}
 

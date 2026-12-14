@@ -43,7 +43,7 @@
         <div class="title-with-badge">
           <h3 class="card-title">에이전트 관제 흐름 · SRE 및 보안 리스크 추이</h3>
           <span class="cs-badge tone-live" data-stream-badge><span class="cs-dot"></span>LIVE</span>
-          <span class="cell-mono" id="ovDashLastUpdated" data-live-reltime="" style="font-size:12px;color:var(--cs-text-soft)">방금 갱신</span>
+          <span class="ov-num-cell" id="ovDashLastUpdated" data-live-reltime="" style="font-size:12px;color:var(--cs-text-soft)">방금 갱신</span>
         </div>
         <p class="card-desc">구독 상태 변경 중 SRE 이상과 잠재 보안 취약점을 감지·예측하고, 사람에게 꼭 필요한 알림만 전달합니다.</p>
       </div>
@@ -190,20 +190,20 @@
     </div>
     <div class="chart-box" data-chart-view="domain" hidden>
       <div class="domain-bars">
-        <div class="domain-bar-row" data-ut-title="복원력 (Resilience)" data-ut-val="214건" data-ut-body="자동 처리 80% · SRE 주의 15% · 사람 알림 5%" data-ut-tone="live"><span>복원력 (Resilience)</span><div class="bar-track" data-ut-title="복원력 (Resilience)" data-ut-val="214건" data-ut-body="자동 처리 80% · SRE 주의 15% · 사람 알림 5%" data-ut-tone="live"><span style="width:80%;background:var(--sig-auto)"></span><span style="width:15%;background:var(--sig-sre)"></span><span style="width:5%;background:var(--sig-human)"></span></div><span class="cell-mono">214</span></div>
-        <div class="domain-bar-row" data-ut-title="변경 안전 (Change Safety)" data-ut-val="124건" data-ut-body="자동 처리 76% · SRE 10% · 보안 10% · 사람 알림 4%" data-ut-tone="human"><span>변경 안전 (Change Safety)</span><div class="bar-track" data-ut-title="변경 안전 (Change Safety)" data-ut-val="124건" data-ut-body="자동 처리 76% · SRE 10% · 보안 10% · 사람 알림 4%" data-ut-tone="human"><span style="width:76%;background:var(--sig-auto)"></span><span style="width:10%;background:var(--sig-sre)"></span><span style="width:10%;background:var(--sig-sec)"></span><span style="width:4%;background:var(--sig-human)"></span></div><span class="cell-mono">124</span></div>
-        <div class="domain-bar-row" data-ut-title="비용 거버넌스 (FinOps)" data-ut-val="74건" data-ut-body="자동 처리 88% · 주의 8% · 사람 알림 4%" data-ut-tone="sre"><span>비용 거버넌스 (FinOps)</span><div class="bar-track" data-ut-title="비용 거버넌스 (FinOps)" data-ut-val="74건" data-ut-body="자동 처리 88% · 주의 8% · 사람 알림 4%" data-ut-tone="sre"><span style="width:88%;background:var(--sig-auto)"></span><span style="width:8%;background:var(--sig-sre)"></span><span style="width:4%;background:var(--sig-human)"></span></div><span class="cell-mono">74</span></div>
+        <div class="domain-bar-row" data-ut-title="복원력 (Resilience)" data-ut-val="214건" data-ut-body="자동 처리 80% · SRE 주의 15% · 사람 알림 5%" data-ut-tone="live"><span>복원력 (Resilience)</span><div class="bar-track" data-ut-title="복원력 (Resilience)" data-ut-val="214건" data-ut-body="자동 처리 80% · SRE 주의 15% · 사람 알림 5%" data-ut-tone="live"><span style="width:80%;background:var(--sig-auto)"></span><span style="width:15%;background:var(--sig-sre)"></span><span style="width:5%;background:var(--sig-human)"></span></div><span class="ov-num-cell">214</span></div>
+        <div class="domain-bar-row" data-ut-title="변경 안전 (Change Safety)" data-ut-val="124건" data-ut-body="자동 처리 76% · SRE 10% · 보안 10% · 사람 알림 4%" data-ut-tone="human"><span>변경 안전 (Change Safety)</span><div class="bar-track" data-ut-title="변경 안전 (Change Safety)" data-ut-val="124건" data-ut-body="자동 처리 76% · SRE 10% · 보안 10% · 사람 알림 4%" data-ut-tone="human"><span style="width:76%;background:var(--sig-auto)"></span><span style="width:10%;background:var(--sig-sre)"></span><span style="width:10%;background:var(--sig-sec)"></span><span style="width:4%;background:var(--sig-human)"></span></div><span class="ov-num-cell">124</span></div>
+        <div class="domain-bar-row" data-ut-title="비용 거버넌스 (FinOps)" data-ut-val="74건" data-ut-body="자동 처리 88% · 주의 8% · 사람 알림 4%" data-ut-tone="sre"><span>비용 거버넌스 (FinOps)</span><div class="bar-track" data-ut-title="비용 거버넌스 (FinOps)" data-ut-val="74건" data-ut-body="자동 처리 88% · 주의 8% · 사람 알림 4%" data-ut-tone="sre"><span style="width:88%;background:var(--sig-auto)"></span><span style="width:8%;background:var(--sig-sre)"></span><span style="width:4%;background:var(--sig-human)"></span></div><span class="ov-num-cell">74</span></div>
       </div>
     </div>
     <div class="signal-rail">
       <span class="rail-caption">실시간 시그널</span>
-      <button type="button" class="signal-chip" data-drawer-title="담당자 승인 요청 12건 · pg-orders-kr 외" data-drawer-meta="사람 확인 필요" data-drawer-facts="고위험 A3 변경|9건;긴급 SRE 조치|3건;자동 처리율|99.1%" data-drawer-body="pg-orders-kr 연결 풀 증설, kv-prod-kr 방화벽 예외 회수 등 12건이 담당자 승인을 기다리고 있습니다." data-drawer-href="/operations/hil-queue" data-drawer-href-label="승인 요청 12건 검토 →"><span class="cs-dot" style="background:var(--sig-human)"></span>승인 요청 12건</button>
-      <button type="button" class="signal-chip" data-drawer-title="prod-aks-02 CPU 포화 예측 (+5m)" data-drawer-meta="SRE 예측 4건 중 최우선" data-drawer-facts="대상|prod-aks-02;산출 방식|EWMA 최근 추세 가중 + 14일 주기;선행 시간|+5분" data-drawer-body="노드 풀 CPU 85% 초과 예상: 사전 자동 확장 기준을 검토할 수 있습니다." data-drawer-href="/overview/resources" data-drawer-href-label="리소스 현황에서 확인 →"><span class="cs-dot" style="background:var(--sig-sre)"></span>prod-aks-02 CPU 예측 (+5m)</button>
-      <button type="button" class="signal-chip" data-drawer-title="kv-prod-kr 방화벽 예외 만료 외 7건" data-drawer-meta="잠재 보안 취약점 8건" data-drawer-facts="치명|1건;높음|7건;정책 위반|0건" data-drawer-body="권한 과다 부여 및 만료 예정 인증서 8건을 사전에 격리 분석했습니다." data-drawer-href="/operations/code-security" data-drawer-href-label="보안 취약점 목록 보기 →"><span class="cs-dot" style="background:var(--sig-sec)"></span>kv-prod-kr 예외 만료 (보안 8건)</button>
+      <button type="button" class="signal-chip" data-action-surface="sidebar" data-drawer-title="담당자 승인 요청 12건 · pg-orders-kr 외" data-drawer-meta="사람 확인 필요" data-drawer-facts="고위험 A3 변경|9건;긴급 SRE 조치|3건;자동 처리율|99.1%" data-drawer-body="pg-orders-kr 연결 풀 증설, kv-prod-kr 방화벽 예외 회수 등 12건이 담당자 승인을 기다리고 있습니다." data-drawer-href="/operations/hil-queue" data-drawer-href-label="승인 요청 12건 검토 →"><span class="cs-dot" style="background:var(--sig-human)"></span>승인 요청 12건</button>
+      <button type="button" class="signal-chip" data-action-surface="sidebar" data-drawer-title="prod-aks-02 CPU 포화 예측 (+5m)" data-drawer-meta="SRE 예측 4건 중 최우선" data-drawer-facts="대상|prod-aks-02;산출 방식|EWMA 최근 추세 가중 + 14일 주기;선행 시간|+5분" data-drawer-body="노드 풀 CPU 85% 초과 예상: 사전 자동 확장 기준을 검토할 수 있습니다." data-drawer-href="/overview/resources" data-drawer-href-label="리소스 현황에서 확인 →"><span class="cs-dot" style="background:var(--sig-sre)"></span>prod-aks-02 CPU 예측 (+5m)</button>
+      <button type="button" class="signal-chip" data-action-surface="sidebar" data-drawer-title="kv-prod-kr 방화벽 예외 만료 외 7건" data-drawer-meta="잠재 보안 취약점 8건" data-drawer-facts="치명|1건;높음|7건;정책 위반|0건" data-drawer-body="권한 과다 부여 및 만료 예정 인증서 8건을 사전에 격리 분석했습니다." data-drawer-href="/operations/code-security" data-drawer-href-label="보안 취약점 목록 보기 →"><span class="cs-dot" style="background:var(--sig-sec)"></span>kv-prod-kr 예외 만료 (보안 8건)</button>
     </div>
     <div class="decision-ticker" role="status" aria-live="polite">
       <img class="ov-agent-ico" src="/agent-icons/heimdall.svg" alt="" aria-hidden="true" loading="lazy" decoding="async">
-      <span class="cell-mono">19:41:12</span>
+      <span class="ov-num-cell">19:41:12</span>
       <span class="cs-badge tone-live"><span class="cs-dot"></span>자동 처리</span>
       <span class="ticker-text">Heimdall(실시간 감시) · kr-central-redis 일시적 응답 지연 급증(142ms) → 자동 회복 확인, 알림 생략</span>
       <a class="cs-btn cs-btn-sm" href="/evidence/audit" data-action-surface="navigate">판단 이력</a>
@@ -212,14 +212,14 @@
 
   <div class="ov-dash-right-col" id="ovDashRightRail">
   <details class="cs-disclosure" id="ovDashboardAuditDisclosure" open data-auto-fit-disclosure="240" data-auto-fit-bento="1180">
-    <summary><span>실측 주요 관측 항목 및 감사 드릴다운 (4건)</span><span class="disc-meta">조회 전용 · 정책 위반 0건</span></summary>
+    <summary><span>실측 주요 관측 항목 및 상세 분석 (4건)</span><span class="disc-meta">조회 전용 · 정책 위반 0건</span></summary>
     <div class="disc-body">
       <div class="surface-card">
         <div class="card-head">
           <div class="toolbar-inline">
             <div class="search-wrap">
               <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-              <input type="search" class="cs-input search-input" maxlength="200" placeholder="관측 대상 · 분류 · 상태 검색..." aria-label="대시보드 최근 관측 이벤트 검색" data-table-search="tbl-dashboard" data-resource-autocomplete="1" autocomplete="off" spellcheck="false">
+              <input type="search" class="cs-input search-input" maxlength="200" placeholder="관측 대상 검색" aria-label="대시보드 최근 관측 이벤트 검색" data-table-search="tbl-dashboard" data-resource-autocomplete="1" autocomplete="off" spellcheck="false">
               <button type="button" class="search-clear" aria-label="검색어 지우기" data-clear-search="tbl-dashboard" hidden>×</button>
             </div>
           </div>
@@ -240,28 +240,28 @@
                 <td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/kubernetes-services.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>prod-aks-02</span></span></td>
                 <td class="cell-muted">노드 풀 CPU 추세 +5m 임계 도달 예측 (EWMA 가중 추세)</td>
                 <td><span class="cs-badge tone-sre"><span class="cs-dot"></span>SRE 예측</span></td>
-                <td class="cell-mono">19:41:08</td>
+                <td class="ov-num-cell">19:41:08</td>
                 <td><button type="button" class="cs-btn cs-btn-sm" data-action-surface="sidebar" data-drawer-title="prod-aks-02" data-drawer-meta="대시보드 · SRE 예측 · 19:41:08" data-drawer-facts="대상|prod-aks-02 (AKS);구독|prod-core-kr;상태|SRE 예측 (+5m);정책 위반|0건" data-drawer-body="노드 풀 CPU 추세 +5m 임계 도달 예측: 사전 확장 초안을 검토할 수 있습니다." data-drawer-href="/operations/incidents" data-drawer-href-label="장애 대응 화면 보기 →">상세</button></td>
               </tr>
               <tr data-row-tone="sec">
                 <td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/key-vault.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>kv-prod-kr</span></span></td>
                 <td class="cell-muted">방화벽 예외 규칙 만료 지연 감지 · 승인 요청 연결</td>
                 <td><span class="cs-badge tone-sec"><span class="cs-dot"></span>보안 취약점</span></td>
-                <td class="cell-mono">19:40:44</td>
+                <td class="ov-num-cell">19:40:44</td>
                 <td><button type="button" class="cs-btn cs-btn-sm" data-action-surface="sidebar" data-drawer-title="kv-prod-kr" data-drawer-meta="대시보드 · 보안 취약점 · 19:40:44" data-drawer-facts="대상|kv-prod-kr (Key Vault);구독|sec-shared-hub;상태|보안 취약점;정책 위반|0건" data-drawer-body="임시 IP 방화벽 예외 규칙 만료 지연이 감지되어 승인 요청에 연결되었습니다." data-drawer-href="/operations/hil-queue" data-drawer-href-label="승인 요청 검토하기 →">상세</button></td>
               </tr>
               <tr data-row-tone="human">
                 <td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/postgresql.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>pg-orders-kr</span></span></td>
                 <td class="cell-muted">연결 풀 78% 접근 · 읽기 복제본 분산 제안 초안 생성</td>
                 <td><span class="cs-badge tone-human"><span class="cs-dot"></span>사람 확인</span></td>
-                <td class="cell-mono">19:39:51</td>
+                <td class="ov-num-cell">19:39:51</td>
                 <td><button type="button" class="cs-btn cs-btn-sm" data-action-surface="sidebar" data-drawer-title="pg-orders-kr" data-drawer-meta="대시보드 · 사람 확인 · 19:39:51" data-drawer-facts="대상|pg-orders-kr (PostgreSQL);구독|prod-core-kr;상태|사람 확인 필요;정책 위반|0건" data-drawer-body="연결 풀 78% 접근: 읽기 복제본 분산 제안 초안을 검토해 주세요." data-drawer-href="/operations/hil-queue" data-drawer-href-label="승인 요청 검토하기 →">상세</button></td>
               </tr>
               <tr data-row-tone="live">
                 <td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/cache-redis.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>kr-central-redis</span></span></td>
                 <td class="cell-muted">일시적 응답 지연(142ms) 자동 회복 확인 · 알림 억제</td>
                 <td><span class="cs-badge tone-live"><span class="cs-dot"></span>자동 처리</span></td>
-                <td class="cell-mono">19:39:12</td>
+                <td class="ov-num-cell">19:39:12</td>
                 <td><button type="button" class="cs-btn cs-btn-sm" data-action-surface="sidebar" data-drawer-title="kr-central-redis" data-drawer-meta="대시보드 · 자동 처리 · 19:39:12" data-drawer-facts="대상|kr-central-redis (Redis);구독|prod-core-kr;상태|자동 처리 완료;정책 위반|0건" data-drawer-body="일시적 응답 지연(142ms)이 자동 회복되어 운영자 알림 노이즈를 생략했습니다." data-drawer-href="/evidence/audit" data-drawer-href-label="감사 로그에서 보기 →">상세</button></td>
               </tr>
               <tr class="empty-row" data-empty-row="tbl-dashboard" hidden><td colspan="5">표시할 주요 관측 항목이 없습니다.</td></tr>

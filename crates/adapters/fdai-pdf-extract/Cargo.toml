@@ -1,0 +1,13 @@
+[package]
+name = "fdai-pdf-extract"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Pure-Rust permissive PDF parser, glyph-source tracer, layout/table analyzer, and Azure-compatible structured exporter"
+
+[lints]
+workspace = true
+
+[dependencies]
+flate2 = { workspace = true }
+serde = { workspace = true }

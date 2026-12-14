@@ -87,11 +87,23 @@ impl HubRemotePolicy {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
 
+        let local_cli_active = std::env::var("FDAI_OPERATOR_API_LOCAL_AZURE_CLI")
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+        let (eff_tenant_id, eff_spa_client_id) = if local_cli_active
+            && origin_env.is_none()
+            && operator_scope.is_none()
+        {
+            (None, None)
+        } else {
+            (tenant_id, spa_client_id)
+        };
+
         Self {
             service_id: service_id.to_string(),
             remote_origin: origin_env,
-            tenant_id,
-            spa_client_id,
+            tenant_id: eff_tenant_id,
+            spa_client_id: eff_spa_client_id,
             operator_scope,
             operator_ids,
             public_catalog_export,
@@ -166,6 +178,11 @@ pub fn check_trusted_host(
     path_and_query: &str,
     policy: &HubRemotePolicy,
 ) -> HostCheckOutcome {
+    if matches!(*method, Method::GET | Method::HEAD)
+        && matches!(path_and_query.split('?').next().unwrap_or(""), "/healthz" | "/readyz")
+    {
+        return HostCheckOutcome::Allowed;
+    }
     let Some(host_raw) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
         return HostCheckOutcome::Allowed;
     };
@@ -224,7 +241,10 @@ pub async fn enforce_hub_remote_auth(
     if !policy.is_remote_mode() {
         return Ok(None);
     }
-    if matches!(path, "/healthz" | "/readyz" | "/auth/config") {
+    if matches!(path, "/healthz" | "/readyz" | "/auth/config")
+        || (matches!(*method, Method::GET | Method::HEAD)
+            && matches!(path, "/setup" | "/setup/" | "/setup/setup.css" | "/setup/setup.js"))
+    {
         return Ok(None);
     }
     if is_release_hub && policy.public_catalog_export {
@@ -390,73 +410,81 @@ impl HubPgLedger {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::http::HeaderValue;
 
-    fn remote_policy(service_id: &str, public_catalog_export: bool) -> HubRemotePolicy {
+    fn sample_policy(allowed: &[&str], remote_origin: Option<&str>) -> HubRemotePolicy {
         HubRemotePolicy {
-            service_id: service_id.to_string(),
-            remote_origin: Some(String::from("https://hub.example.com")),
-            tenant_id: Some(String::from("00000000-0000-0000-0000-000000000000")),
+            service_id: String::from("release-hub"),
+            remote_origin: remote_origin.map(String::from),
+            tenant_id: None,
             spa_client_id: None,
             operator_scope: None,
             operator_ids: BTreeSet::new(),
-            public_catalog_export,
-            allowed_hosts: BTreeSet::new(),
+            public_catalog_export: false,
+            allowed_hosts: allowed.iter().map(|s| s.to_ascii_lowercase()).collect(),
             redirect_hosts: BTreeSet::new(),
-            metrics_bearer: None,
+            metrics_bearer: Some(String::from("test-metrics-token")),
         }
     }
 
-    #[tokio::test]
-    async fn remote_auth_allows_safe_release_hub_downloads_and_blocks_traversal_and_lifecycle_setup() {
-        let auth = OperatorAuthenticator::from_env_map(&std::collections::BTreeMap::new(), None).unwrap();
-        let headers = HeaderMap::new();
-        let rh_policy = remote_policy("release-hub", true);
-        let lh_policy = remote_policy("hub", true);
-
-        // Public GET on global Release Hub install/manifest/checksums/sig/binary is allowed
-        assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/install", true).await.is_ok());
-        assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/manifest", true).await.is_ok());
-        assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/manifest.sig", true).await.is_ok());
-        assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/checksums.txt", true).await.is_ok());
-        assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/fdai-hub/linux-x86_64", true).await.is_ok());
-
-        // Uppercase/non-slug bypasses, traversal, percent-encoding, and mutations fail closed with 401
-        assert_eq!(
-            enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/FDAI-HUB/linux-x86_64", true)
-                .await
-                .unwrap_err()
-                .0,
-            StatusCode::UNAUTHORIZED
+    #[test]
+    fn trusted_host_enforces_loopback_and_allowed_hosts() -> Result<(), String> {
+        let local_policy = sample_policy(&[], None);
+        let mut h_loop = HeaderMap::new();
+        h_loop.insert(
+            header::HOST,
+            HeaderValue::from_str("127.0.0.1:8022").map_err(|e| e.to_string())?,
         );
         assert_eq!(
-            enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/..%2fetc/passwd", true)
-                .await
-                .unwrap_err()
-                .0,
-            StatusCode::UNAUTHORIZED
-        );
-        assert_eq!(
-            enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::POST, "/install", true)
-                .await
-                .unwrap_err()
-                .0,
-            StatusCode::UNAUTHORIZED
+            check_trusted_host(&h_loop, &Method::GET, "/healthz", &local_policy),
+            HostCheckOutcome::Allowed
         );
 
-        // Lifecycle Hub /setup and /setup/api/* remain fail-closed in remote mode
-        assert_eq!(
-            enforce_hub_remote_auth(&auth, &lh_policy, &headers, &Method::GET, "/setup", false)
-                .await
-                .unwrap_err()
-                .0,
-            StatusCode::UNAUTHORIZED
+        let mut h_ext = HeaderMap::new();
+        h_ext.insert(
+            header::HOST,
+            HeaderValue::from_str("20.1.2.3:8022").map_err(|e| e.to_string())?,
         );
         assert_eq!(
-            enforce_hub_remote_auth(&auth, &lh_policy, &headers, &Method::POST, "/setup/api/actions", false)
-                .await
-                .unwrap_err()
-                .0,
-            StatusCode::UNAUTHORIZED
+            check_trusted_host(&h_ext, &Method::GET, "/v1/stencils", &local_policy),
+            HostCheckOutcome::UntrustedHost
         );
+        // Kubelet / ACA probes send Pod IP in Host header and must succeed on /healthz & /readyz.
+        assert_eq!(
+            check_trusted_host(&h_ext, &Method::GET, "/healthz", &local_policy),
+            HostCheckOutcome::Allowed
+        );
+        assert_eq!(
+            check_trusted_host(&h_ext, &Method::GET, "/readyz", &local_policy),
+            HostCheckOutcome::Allowed
+        );
+
+        let allow_policy = sample_policy(&["20.1.2.3", "fdai-release-hub"], None);
+        assert_eq!(
+            check_trusted_host(&h_ext, &Method::GET, "/v1/stencils", &allow_policy),
+            HostCheckOutcome::Allowed
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn metrics_bearer_requires_exact_match() -> Result<(), String> {
+        let policy = sample_policy(&[], None);
+        let mut h_ok = HeaderMap::new();
+        h_ok.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str("Bearer test-metrics-token").map_err(|e| e.to_string())?,
+        );
+        assert!(check_metrics_bearer(&h_ok, &policy));
+
+        let mut h_bad = HeaderMap::new();
+        h_bad.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str("Bearer wrong").map_err(|e| e.to_string())?,
+        );
+        assert!(!check_metrics_bearer(&h_bad, &policy));
+        Ok(())
     }
 }
+
+

@@ -1,38 +1,38 @@
-          <section class="panel-view" data-panel-id="live" data-hub-root="live" data-panel-title="실시간 모니터링" data-panel-summary="제어 루프 이벤트 흐름, 관측 소스 헬스, 실시간 차단 및 에스컬레이션 스트림">
-            <div class="ops-coverage-strip is-live-2row" aria-label="관측 커버리지 요약">
+          <section class="panel-view" data-panel-id="live" data-hub-root="live" data-panel-title="실시간 모니터링" data-panel-summary="실시간 운영 활동, 수집기 상태, 정책 점검 및 승인 대기 현황">
+            <div class="ops-coverage-strip is-live-2row" aria-label="실시간 모니터링 상태 요약">
               <div class="ops-cov-row">
                 <div class="ops-coverage-items">
                   <span class="cs-badge tone-neutral" id="liveStreamStatusBadge"><span class="cs-dot"></span>실시간 연결 확인 중...</span>
-                  <span class="cs-badge tone-neutral" id="liveDataFreshnessBadge"><span class="cs-dot"></span>데이터 신선도 확인 중</span>
+                  <span class="cs-badge tone-neutral" id="liveDataFreshnessBadge"><span class="cs-dot"></span>최근 활동 확인 중</span>
                   <span class="cs-badge tone-neutral" id="liveLastUpdatedKst" data-live-reltime="" aria-live="polite"><span class="cs-dot"></span>마지막 갱신 - KST</span>
-                  <span class="cs-badge tone-neutral" id="liveHealthSummary" aria-live="polite"><span class="cs-dot"></span>장애 - · 주의 -</span>
-                  <span class="cs-badge tone-neutral" id="liveUnmeasuredNotice"><span class="cs-dot"></span>관측 소스 확인 중...</span>
+                  <span class="cs-badge tone-neutral" id="liveHealthSummary" aria-live="polite"><span class="cs-dot"></span>진행 장애 - · 주의 -</span>
+                  <span class="cs-badge tone-neutral" id="liveUnmeasuredNotice"><span class="cs-dot"></span>수집기 확인 중...</span>
                 </div>
                 <div class="toolbar-inline">
                   <button type="button" class="cs-btn cs-btn-sm" id="liveFocusModeBtn" aria-pressed="false" data-no-float-open="true" data-action-surface="none">집중 모드</button>
                   <button type="button" class="cs-btn cs-btn-sm" id="liveRefreshNowBtn" data-no-float-open="true" data-action-surface="none">지금 새로고침</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="livePauseBtn" aria-pressed="false" data-no-float-open="true" data-action-surface="none">스트림 일시정지</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="livePauseBtn" aria-pressed="false" data-no-float-open="true" data-action-surface="none">자동 갱신 일시정지</button>
                   <button type="button" class="cs-btn cs-btn-sm" data-jump-panel="gpu" data-no-float-open="true" data-action-surface="navigate">GPU 현황 열기</button>
                 </div>
               </div>
               <div class="ops-cov-row ops-cov-row-sub" id="liveCoverageItems">
                 <div class="ops-coverage-items">
                   <span class="ops-coverage-item"><img class="ops-ico-sm" src="/azure-icons/monitor.svg" alt="" loading="lazy" decoding="async"><span id="liveActiveRulesLabel">승인 대기</span> <strong id="liveActiveRulesCount">조회 중...</strong></span>
-                  <span class="ops-coverage-item"><img class="ops-ico-sm" src="/azure-icons/subscriptions.svg" alt="" loading="lazy" decoding="async">관측 리소스 <strong id="liveObservedCount">조회 중...</strong></span>
-                  <span class="ops-coverage-item">드롭 프레임 <strong id="liveDroppedFrames">조회 중...</strong></span>
+                  <span class="ops-coverage-item"><img class="ops-ico-sm" src="/azure-icons/subscriptions.svg" alt="" loading="lazy" decoding="async">관리 리소스 <strong id="liveObservedCount">조회 중...</strong></span>
+                  <span class="ops-coverage-item">연결 품질 <strong id="liveDroppedFrames">연결 준비 중</strong></span>
                 </div>
               </div>
             </div>
 
             <div class="ops-live-top">
-              <section class="surface-card ops-hm-card" aria-label="시간대별 활동 밀도 히트맵">
+              <section class="surface-card ops-hm-card" aria-label="시간대별 운영 활동 밀도">
                 <div class="card-head">
                   <div>
                     <h3 class="card-title" id="liveHeatmapTitle">운영 활동 밀도</h3>
-                    <p class="card-desc" id="liveHeatmapDesc">일주일(30분 단위)과 하루(5분 단위)로 활동 집중 구간을 확인합니다.</p>
+                    <p class="card-desc" id="liveHeatmapDesc">최근 7일(30분 단위)과 하루(5분 단위) 기준으로 운영 활동 집중 구간을 확인합니다.</p>
                   </div>
                   <div class="toolbar-inline" style="flex-shrink:0">
-                    <div class="seg-group" role="tablist" aria-label="히트맵 기간 선택" id="liveHeatmapRangeGroup">
+                    <div class="seg-group" role="tablist" aria-label="활동 기간 선택" id="liveHeatmapRangeGroup">
                       <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-hm-range="week">일주일</button>
                       <button type="button" role="tab" class="seg-btn" aria-selected="false" data-hm-range="day">하루</button>
                     </div>
@@ -41,16 +41,16 @@
                 </div>
                 <div class="ops-hm-kpis" id="liveHeatmapKpiRow" aria-label="운영 활동 핵심 요약"></div>
                 <div class="ops-hm-scroll">
-                  <div class="heatmap-grid ops-hm-gh" id="liveHeatmapGrid" role="grid" aria-label="세밀한 시간대별 운영 활동 히트맵"></div>
+                  <div class="heatmap-grid ops-hm-gh" id="liveHeatmapGrid" role="grid" aria-label="시간대별 운영 활동 밀도 표"></div>
                 </div>
                 <div class="ops-hm-daily" id="liveHeatmapDailyBars" aria-label="일자별 운영 활동 분포"></div>
                 <div class="ops-hm-readout" id="liveHeatmapReadout" aria-live="polite">
                   <span><strong>활동 밀도 확인 중</strong></span>
-                  <span class="ops-mono">주요 대상: -</span>
+                  <span class="ops-muted">주요 대상: -</span>
                 </div>
                 <div class="ops-hm-footer">
-                  <span id="liveHeatmapSummaryText">실측 활동 집계 준비 중</span>
-                  <div class="ops-hm-legend" id="liveHeatmapLegend" aria-label="히트맵 밀도 범례">
+                  <span id="liveHeatmapSummaryText">운영 활동 집계 준비 중</span>
+                  <div class="ops-hm-legend" id="liveHeatmapLegend" aria-label="활동 밀도 범례">
                     <span>적음</span>
                     <i class="hm-gh-0" title="0건"></i>
                     <i class="hm-gh-1" title="낮음"></i>
@@ -62,55 +62,55 @@
                 </div>
               </section>
 
-              <section class="surface-card" aria-label="관측 소스 헬스 및 수집기 신선도">
+              <section class="surface-card" aria-label="수집기 연결 상태">
                 <div class="card-head">
                   <div>
-                    <h3 class="card-title">관측 소스 헬스 · 수집기 신선도</h3>
-                    <p class="card-desc">각 수집 소스의 마지막 관측 시각과 응답 지연을 실측 기준으로 표시합니다.</p>
+                    <h3 class="card-title">수집기 연결 상태</h3>
+                    <p class="card-desc">각 데이터 수집기의 현재 상태, 마지막 확인 시각, 응답 속도를 표시합니다.</p>
                   </div>
                 </div>
                 <div id="liveSourceHealthList" style="display:grid;gap:8px">
                   <div class="ops-unmeasured">
-                    <div class="ops-inline-flex"><strong>관측 소스 신선도 조회 중</strong><span class="cs-badge tone-neutral"><span class="cs-dot"></span>확인 중</span></div>
-                    <span class="ops-muted">각 수집기의 마지막 관측 시각을 실측 기준으로 불러오고 있습니다.</span>
+                    <div class="ops-inline-flex"><strong>수집기 상태 조회 중</strong><span class="cs-badge tone-neutral"><span class="cs-dot"></span>확인 중</span></div>
+                    <span class="ops-muted">각 데이터 수집기의 마지막 확인 시각과 응답 속도를 불러오고 있습니다.</span>
                   </div>
                 </div>
               </section>
             </div>
 
-            <section class="surface-card" id="liveTileWallCard" aria-label="실시간 제어 루프 타일 월">
+            <section class="surface-card" id="liveTileWallCard" aria-label="실시간 운영 활동 피드">
               <div class="card-head" style="margin-bottom:4px">
                 <div>
-                  <h3 class="card-title">실시간 제어 루프 · 원천 관측 타일 월</h3>
-                  <p class="card-desc">타일을 클릭하면 정책 판정·자율성 등급·실행 여부·독립 효과 검증 근거가 드로어에 열립니다.</p>
+                  <h3 class="card-title">실시간 운영 활동 피드</h3>
+                  <p class="card-desc">항목을 선택하면 점검 결과, 담당 에이전트, 관련 화면 링크가 상세 패널에 열립니다.</p>
                 </div>
                 <div class="toolbar-inline">
-                  <span class="cs-badge tone-neutral" id="liveTileFreshnessBadge"><span class="cs-dot"></span>관측 대기</span>
+                  <span class="cs-badge tone-neutral" id="liveTileFreshnessBadge"><span class="cs-dot"></span>연결 대기</span>
                   <div class="search-wrap" style="min-width:170px">
                     <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                    <input type="search" class="cs-input search-input" id="liveTileSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="리소스·조치 검색" aria-label="실시간 타일 검색" data-resource-autocomplete="1">
+                    <input type="search" class="cs-input search-input" id="liveTileSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="리소스·점검 항목 검색" aria-label="실시간 활동 검색" data-resource-autocomplete="1">
                   </div>
-                  <a class="cs-btn cs-btn-sm" href="/evidence/audit" data-action-surface="navigate">감사 로그 전체 보기</a>
+                  <a class="cs-btn cs-btn-sm" href="/evidence/audit" data-action-surface="navigate">운영 이력 전체 보기</a>
                 </div>
               </div>
-              <div class="ops-panel-toolbar" aria-label="실시간 타일 필터 및 보기 전환">
-                <div class="wb-filter-chips" role="group" aria-label="실시간 타일 필터" id="liveTileFilters">
+              <div class="ops-panel-toolbar" aria-label="실시간 활동 필터 및 보기 전환">
+                <div class="wb-filter-chips" role="group" aria-label="활동 분류 필터" id="liveTileFilters">
                   <button type="button" class="wb-chip is-active" data-live-filter="all">전체</button>
-                  <button type="button" class="wb-chip" data-live-filter="control">제어 루프</button>
-                  <button type="button" class="wb-chip" data-live-filter="source">원천 관측</button>
+                  <button type="button" class="wb-chip" data-live-filter="control">정책·대응</button>
+                  <button type="button" class="wb-chip" data-live-filter="source">리소스 변경</button>
                   <button type="button" class="wb-chip" data-live-filter="hil">승인 요청</button>
                   <button type="button" class="wb-chip" data-live-filter="deny">정책 차단</button>
                 </div>
-                <div class="wb-filter-chips" role="group" aria-label="리소스 상태 빠른 필터" id="liveHealthFilters">
+                <div class="wb-filter-chips" role="group" aria-label="상태 빠른 필터" id="liveHealthFilters">
                   <button type="button" class="wb-chip is-active" aria-pressed="true" data-live-health="all">상태: 전체</button>
                   <button type="button" class="wb-chip" aria-pressed="false" data-live-health="healthy">정상</button>
                   <button type="button" class="wb-chip" aria-pressed="false" data-live-health="warn">주의</button>
                   <button type="button" class="wb-chip" aria-pressed="false" data-live-health="error">장애</button>
-                  <button type="button" class="wb-chip" aria-pressed="false" data-live-health="unmeasured">미측정</button>
+                  <button type="button" class="wb-chip" aria-pressed="false" data-live-health="unmeasured">미수집</button>
                 </div>
-                <div class="seg-group" role="group" aria-label="타일 보기 전환">
-                  <button type="button" class="seg-btn is-active" aria-pressed="true" data-live-view="flow">흐름 카드</button>
-                  <button type="button" class="seg-btn" aria-pressed="false" data-live-view="queue">목록 줄</button>
+                <div class="seg-group" role="group" aria-label="활동 보기 전환">
+                  <button type="button" class="seg-btn is-active" aria-pressed="true" data-live-view="flow">카드 보기</button>
+                  <button type="button" class="seg-btn" aria-pressed="false" data-live-view="queue">목록 보기</button>
                 </div>
               </div>
               <div class="ops-tile-sync-notice" id="liveTileSyncNotice" hidden></div>

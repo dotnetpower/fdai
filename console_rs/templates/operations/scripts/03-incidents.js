@@ -7,7 +7,7 @@
         resource: "pg-orders-kr", origin: "자동 탐지 (Heimdall)",
         icon: "/azure-icons/postgresql.svg", tone: "human", status: "승인 대기", severity: "치명", sevCode: "SEV-1",
         time: "19:38:10", elapsed: "경과 6분", sla: "SLA 15분 (잔여 9분)",
-        blastRadius: "주문 결제 API · 3개 서비스", confidence: "검증됨 (verified)", authorityMode: "A3 승인 필수 · Shadow 통과",
+        blastRadius: "주문 결제 API · 3개 서비스", confidence: "규칙 검증", authorityMode: "A3 승인 필수 · 사전 검증 통과",
         vertical: "복원력(SRE)", agents: ["Heimdall", "Mimir", "Forseti", "Vidar", "Var"],
         linkedHil: "HIL-8841",
         headline: "결제 트래픽 1.9배 급증으로 PgBouncer 풀(150) 포화: 240 증설 승인(HIL-8841) 대기",
@@ -84,7 +84,7 @@
         resource: "prod-aks-02 / payment-worker", origin: "자동 탐지 (Huginn)",
         icon: "/azure-icons/kubernetes-services.svg", tone: "sre", status: "조사 중", severity: "높음", sevCode: "SEV-2",
         time: "19:24:05", elapsed: "경과 18분", sla: "SLA 30분 (잔여 12분)",
-        blastRadius: "결제 비동기 정산 워커 · 4개 파드", confidence: "교차확인 (corroborated)", authorityMode: "A3 롤백 초안 준비 중",
+        blastRadius: "결제 비동기 정산 워커 · 4개 파드", confidence: "교차 확인", authorityMode: "A3 롤백 초안 준비 중",
         vertical: "복원력(SRE)", agents: ["Huginn", "Mimir", "Vidar"],
         linkedHil: null,
         headline: "v2.14.3 배포 직후 payment-worker 힙 누수(+48MiB/m): v2.14.2 롤백 초안 준비",
@@ -153,7 +153,7 @@
         resource: "kv-prod-kr", origin: "기준선 이탈 탐지 (Forseti)",
         icon: "/azure-icons/key-vault.svg", tone: "sre", status: "대응 중", severity: "높음", sevCode: "SEV-2",
         time: "19:12:30", elapsed: "경과 29분", sla: "보안 기준 30분",
-        blastRadius: "운영 비밀 저장소 ACL · 2개 IP 규칙", confidence: "입증됨 (proven)", authorityMode: "A3 보안 회수 · HIL-8839",
+        blastRadius: "운영 비밀 저장소 ACL · 2개 IP 규칙", confidence: "실행 입증", authorityMode: "A3 보안 회수 · HIL-8839",
         vertical: "보안·변경 안전", agents: ["Forseti", "Var", "Thor"],
         linkedHil: "HIL-8839",
         headline: "kv-prod-kr 만료 임시 IP 예외 2건 45분 잔존: HIL-8839 즉시 회수 대기",
@@ -214,7 +214,7 @@
         resource: "kr-central-redis", origin: "자동 탐지 (Heimdall)",
         icon: "/azure-icons/cache-redis.svg", tone: "live", status: "해결됨", severity: "보통", sevCode: "SEV-3",
         time: "18:55:20", elapsed: "5분 18초 만에 해결", sla: "SLA 30분 준수",
-        blastRadius: "세션 캐시 클러스터 · 단일 인스턴스", confidence: "입증됨 (proven)", authorityMode: "A2 정책 자동 처리 완료",
+        blastRadius: "세션 캐시 클러스터 · 단일 인스턴스", confidence: "실행 입증", authorityMode: "A2 정책 자동 처리 완료",
         vertical: "복원력(SRE)", agents: ["Odin", "Heimdall", "Thor", "Vidar", "Saga"],
         linkedHil: null,
         headline: "Redis 지연 142ms → 18ms 정상 복구: A2 자동 정리 및 감사 봉인(#86638) 완료",
@@ -322,6 +322,7 @@
           || (incSevFilter === "critical" && /sev-?1|crit|p0|치명/.test(sevRaw))
           || (incSevFilter === "high" && /sev-?2|high|p1|높음/.test(sevRaw))
           || (incSevFilter === "medium" && /sev-?3|med|p2|보통/.test(sevRaw))
+          || (incSevFilter === "low" && /sev-?4|low|p3|낮음/.test(sevRaw))
           || sevRaw.includes(incSevFilter);
         const qOk = !q || `${it.id} ${it.canonicalId || ""} ${it.correlationId || ""} ${it.rawTitle || ""} ${it.title} ${it.sub} ${it.rawResource || ""} ${it.resource || ""} ${it.agents.join(" ")} ${it.severity}`.toLowerCase().includes(q);
         return subOk && fOk && sevOk && qOk && matchesOpsQuery("incidents", it);
@@ -336,7 +337,7 @@
       const countEl = document.getElementById("incListCount");
       if (!listEl || !centerEl || !inspEl) return;
       const rows = filteredIncidents();
-      const filterNames = { all: "전체", human: "승인 대기", sre: "조사·대응", live: "해결됨" };
+      const filterNames = { all: "전체", unresolved: "미해결만", human: "승인 대기", sre: "조사·대응", live: "해결됨" };
       if (countEl) countEl.textContent = `표시 ${rows.length} / 전체 ${INCIDENTS.length} · 필터: ${filterNames[incFilter] || incFilter}`;
       if (!rows.length) {
         const resetBtn = domEl("button", {
@@ -371,7 +372,7 @@
           },
         });
         listEl.replaceChildren(domEl("div", { className: "cs-empty-state ops-wb-empty" }, domEl("span", { text: "조건에 일치하는 장애가 없습니다." }), resetBtn));
-        centerEl.replaceChildren(mkEmptyBox("표시할 장애 항목이 없습니다", "최근 7일 PostgreSQL 실측 범위 또는 현재 필터 조건에 일치하는 장애가 없습니다."));
+        centerEl.replaceChildren(mkEmptyBox("표시할 장애 항목이 없습니다", "최근 7일 범위 또는 현재 필터 조건에 일치하는 장애가 없습니다."));
         replaceInspectorBody(
           inspEl,
           domEl(
@@ -412,7 +413,7 @@
               mkBadge(sevT, it.sevCode || it.severity, false)
             ),
             domEl("div", { className: "wb-item-sub", text: it.title }),
-            domEl("div", { className: "wb-item-meta" }, mkBadge(it.tone, it.status, true), domEl("span", { className: "ops-mono", text: it.time }))
+            domEl("div", { className: "wb-item-meta" }, mkBadge(it.tone, it.status, true), domEl("span", { className: "ops-mono", attrs: { title: it.time }, text: it.shortTime || it.time }))
           )
         );
       });
@@ -528,7 +529,7 @@
             `- 관측 현상: ${cur.summary}`,
             ...(cur.metrics && cur.metrics.length
               ? cur.metrics.map((m) => `- 실측 지표 · ${m.label}: ${m.val} (${m.th})`)
-              : [`- 실측 메트릭: 연결된 표본 없음 (미측정 0 대체 금지)`]),
+              : [`- 실측 메트릭: 미측정 (연결된 표본 없음)`]),
             ``,
             `■ 2. 영향 및 원인 평가 (${hypUnconfirmed ? "가설 · 미확정" : "확인됨"})`,
             `- 추정 원인: ${cur.hypothesis || "추가 원인 수집 대기 중"}`,
@@ -573,7 +574,7 @@
               attrs: { "aria-expanded": String(incInterveneOpen), "data-no-float-open": "true", "data-action-surface": "menu" },
               text: incInterveneOpen ? "개입 입력 접기" : "+ 개입 메모",
             }),
-            domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "incOpenInspectorBtn", attrs: { "data-action-surface": "sidebar" }, text: "AI 요약 · 기술 상세" })
+            domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "incOpenInspectorBtn", attrs: { "data-action-surface": "sidebar" }, text: "AI 분석 요약" })
           )
         ),
         domEl(
@@ -582,7 +583,7 @@
           domEl(
             "div",
             { className: "cs-wb-links" },
-            domEl("a", { className: "cs-wb-link", href: incOntologyUrl, attrs: { "data-action-surface": "navigate" }, text: "온톨로지 영향" }),
+            domEl("a", { className: "cs-wb-link", href: incOntologyUrl, attrs: { "data-action-surface": "navigate" }, text: "연결 리소스 영향" }),
             domEl("a", { className: "cs-wb-link", href: incTraceQuickUrl, attrs: { "data-action-surface": "navigate" }, text: "실행 추적" }),
             domEl("a", { className: "cs-wb-link", href: incRcaQuickUrl, attrs: { "data-action-surface": "navigate" }, text: "원인 분석" }),
             domEl("a", { className: "cs-wb-link", href: incAuditQuickUrl, attrs: { "data-action-surface": "navigate" }, text: "운영 이력" })
@@ -702,7 +703,7 @@
                     domEl("span", { text: ev.actor }),
                     domEl("span", { className: "ops-tl-cat", text: `· ${ev.catLabel || "기록"}` })
                   ),
-                  domEl("button", { type: "button", className: "ops-tl-link-btn", attrs: { "data-tl-open": String(idx), "data-action-surface": "sidebar" }, text: "근거 상세" })
+                  domEl("button", { type: "button", className: "ops-tl-link-btn", attrs: { "data-tl-open": String(idx), "data-action-surface": "sidebar" }, text: "상세 보기" })
                 ),
                 domEl("div", { className: "ops-tl-title", text: ev.title }),
                 domEl("p", { className: "ops-tl-detail", text: ev.detail }),
@@ -739,7 +740,7 @@
                   "div",
                   { className: "cs-brief-head" },
                   domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "01" }), domEl("h4", { className: "cs-brief-title", text: isResolved ? "발생 경위 및 실제 결과" : "검증된 사실" })),
-                  domEl("span", { className: "cs-brief-tag", text: "관측 팩트" })
+                  domEl("span", { className: "cs-brief-tag", text: "확인된 사실" })
                 ),
                 domEl(
                   "dl",
@@ -747,11 +748,11 @@
                   domEl("div", { className: "cs-fact-row" }, domEl("dt", { text: "발생 시각" }), domEl("dd", { text: `${cur.time}${cur.elapsed ? ` · ${cur.elapsed}` : ""}` })),
                   domEl("div", { className: "cs-fact-row" }, domEl("dt", { text: "심각도 · 이력" }), domEl("dd", { text: `${cur.sevCode || "SEV"} (${cur.severity}) · ${slaSub}` })),
                   domEl("div", { className: "cs-fact-row" }, domEl("dt", { text: "대상 · 영역" }), domEl("dd", { text: `${cleanRes} · ${cur.vertical}` })),
-                  domEl("div", { className: "cs-fact-row" }, domEl("dt", { text: "관측 현상" }), domEl("dd", { text: cur.summary }))
+                  domEl("div", { className: "cs-fact-row" }, domEl("dt", { text: "확인된 현상" }), domEl("dd", { text: cur.summary }))
                 ),
                 metricsNodes.length
                   ? domEl("div", { className: "ops-inc-metric-list" }, ...metricsNodes)
-                  : domEl("p", { className: "cs-editorial-note", text: "연결된 실시간 메트릭 표본이 아직 없습니다 · 미수집 항목은 0으로 대체하지 않습니다." })
+                  : domEl("p", { className: "cs-editorial-note", text: "연결된 실시간 성능 지표가 아직 수집되지 않았습니다." })
               ),
               domEl(
                 "section",
@@ -760,7 +761,7 @@
                   "div",
                   { className: "cs-brief-head" },
                   domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "02" }), domEl("h4", { className: "cs-brief-title", text: isResolved ? "원인 분석 및 영향 경로" : "영향 및 원인 평가" })),
-                  domEl("span", { className: `cs-brief-tag ${isResolved ? "is-ok" : (hypUnconfirmed ? "is-warn" : "")}`.trim(), text: isResolved ? "확인 완료" : (hypUnconfirmed ? "추정 가설 · 미확정" : "원인 분석 완료") })
+                  domEl("span", { className: `cs-brief-tag ${isResolved ? "is-ok" : (hypUnconfirmed ? "is-warn" : "")}`.trim(), text: isResolved ? "확인 완료" : (hypUnconfirmed ? "원인 확인 중" : "원인 분석 완료") })
                 ),
                 domEl(
                   "dl",
@@ -805,7 +806,7 @@
                   { className: "ops-tl-head-top" },
                   domEl("h4", { className: "cs-editorial-sec-title", text: `변화 타임라인 (${tlItems.length} / ${allTl.length}건)` }),
                   hasTlArtifact
-                    ? domEl("button", { type: "button", className: "cs-wb-link", id: "incTlExpandBtn", attrs: { "aria-pressed": String(incTimelineExpandAll), "data-no-float-open": "true" }, text: incTimelineExpandAll ? "기술 상세 접기" : "기술 상세 펼치기" })
+                    ? domEl("button", { type: "button", className: "cs-wb-link", id: "incTlExpandBtn", attrs: { "aria-pressed": String(incTimelineExpandAll), "data-no-float-open": "true" }, text: incTimelineExpandAll ? "기록 ID 접기" : "기록 ID 펼치기" })
                     : null
                 ),
                 showTlFilters
@@ -886,15 +887,15 @@
               ["대상 리소스", cur.resource || cur.sub],
               ["행위자", ev.actor],
               ["이벤트 분류", ev.catLabel || "기록"],
-              ["원시 근거", ev.artifact || "연결된 원시 페이로드 없음"],
+              ["관련 기록", ev.artifact || "추가 기록 없음"],
             ],
             ev.detail,
             {
-              badgeText: ev.catLabel || "타임라인 근거",
+              badgeText: ev.catLabel || "타임라인 기록",
               badgeTone: ev.tone || "live",
               footerLinks: [
-                { label: "실행 추적 (Trace) →", href: "/evidence/trace" },
-                { label: "감사 로그 (Audit) →", href: "/evidence/audit" },
+                { label: "실행 추적 보기 →", href: "/evidence/trace" },
+                { label: "운영 이력 보기 →", href: "/evidence/audit" },
               ],
             }
           );
@@ -937,7 +938,7 @@
             const res = await live.fetchJson("/api/v4/operations/incidents/intervention", {
               method: "POST",
               headers: { "Content-Type": "application/json", Accept: "application/json" },
-              body: JSON.stringify({ correlation_id: cur.id, action, reason }),
+              body: JSON.stringify({ correlation_id: cur.correlationId || cur.id, action, reason }),
             });
             if (res.ok && res.data?.recorded) {
               cur.timeline.push({
@@ -948,19 +949,19 @@
                 category: "approval",
                 catLabel: actionLabels[action] || "운영자 개입",
                 tone: "human",
-                title: `${actionLabels[action] || "운영자 개입"} 원장 기록 완료`,
+                title: `${actionLabels[action] || "운영자 개입"} 기록 완료`,
                 detail: reason,
-                chips: [`action=${action}`, "recorded=operator-service", "exec_auth=false"],
-                artifact: `correlation_id=${cur.id} | action=${action} | source=operator-service`,
+                chips: [actionLabels[action] || "운영자 개입", "운영 이력 저장", "조회 전용 · 자동 실행 차단"],
+                artifact: `사건 번호 ${cur.id} · ${actionLabels[action] || "운영자 개입"} · 운영 이력`,
               });
-              showToast(`${cur.id} 운영자 개입 메모가 운영 원장에 기록되었습니다.`);
+              showToast(`${cur.id} 운영자 개입 메모가 운영 이력에 기록되었습니다.`);
               renderIncidents();
               opsPanelFetchedAt.delete("incidents");
               probeActivePanelApi("incidents", { force: true });
               if (action === "close") probeSummaryForBadges();
               return;
             } else {
-              showToast(`${cur.id} Live 모드: operator-service 미연결로 개입 기록이 차단되었습니다 (Fail-Closed).`);
+              showToast(`${cur.id}: 운영 서비스가 연결되지 않아 개입 기록이 안전 차단되었습니다.`);
               return;
             }
           } else {
@@ -974,8 +975,8 @@
               tone: "human",
               title: `${actionLabels[action] || "운영자 개입"} 기록 (Sample 모드)`,
               detail: reason,
-              chips: [`action=${action}`, "mode=sample", "exec_auth=false"],
-              artifact: `correlation_id=${cur.id} | action=${action} | mode=sample-draft`,
+              chips: [actionLabels[action] || "운영자 개입", "Sample 시연", "조회 전용 · 자동 실행 차단"],
+              artifact: `사건 추적 번호 ${cur.id} · ${actionLabels[action] || "운영자 개입"} · Sample 초안`,
             });
             showToast(`${cur.id} 운영자 개입 요청이 타임라인에 기록되었습니다 (Sample 모드).`);
             renderIncidents();
@@ -994,17 +995,12 @@
       const incRcaUrl = buildPanelItemUrl("rca", cur.correlationId || cur.id);
       const incAuditUrl = buildSafeAuditHref(cur.lastSeq ? `audit-${cur.lastSeq}` : (cur.correlationId || cur.id), cur.rawResource || cur.id);
       const incTechRows = [
-        ["장애 번호", cur.id],
-        cur.rawTitle && cur.rawTitle !== cur.title ? ["원본 영문 제목", cur.rawTitle] : null,
-        cur.rawSub ? ["원본 구독 ID", cur.rawSub] : null,
-        cur.canonicalId ? ["정규 인시던트 ID", cur.canonicalId] : null,
-        cur.correlationId ? ["상관 ID (Correlation)", cur.correlationId] : null,
-        cur.lastSeq ? ["원장 시퀀스", `#${cur.lastSeq}`] : null,
-        cur.rawResource ? ["원본 리소스 경로", cur.rawResource] : null,
-      ].filter(Boolean);
+        cur.correlationId ? ["상관 ID", cur.correlationId] : (cur.canonicalId ? ["인시던트 ID", cur.canonicalId] : null),
+        cur.rawResource ? ["대상 리소스 ID", cur.rawResource] : (cur.lastSeq ? ["감사 시퀀스", `#${cur.lastSeq}`] : null),
+      ].filter(Boolean).slice(0, 2);
 
       const incActionChildren = [
-        domEl("div", { className: "insp-title", text: "권장 조치 · 연결 증적" }),
+        domEl("div", { className: "insp-title", text: "권장 조치 · 즉시 연계" }),
         domEl("p", { className: "insp-summary", text: cur.recommendedAction || "근거 타임라인을 확인하고 필요 시 승인 요청으로 진행합니다." }),
       ];
       if (cur.linkedHil) {
@@ -1033,45 +1029,47 @@
         );
       }
       incActionChildren.push(
-        domEl("a", { className: "insp-action-item", href: buildPanelItemUrl("ontology", cur.rawResource || cur.id), attrs: { "data-action-surface": "navigate" } }, domEl("span", { text: "온톨로지 영향 보기" })),
-        domEl("a", { className: "insp-action-item", href: incTraceUrl, attrs: { "data-action-surface": "navigate" } }, domEl("span", { text: "실행 추적 (Trace) 열기" })),
-        domEl("a", { className: "insp-action-item", href: incRcaUrl, attrs: { "data-action-surface": "navigate" } }, domEl("span", { text: "원인 분석 (RCA) 열기" })),
-        domEl("a", { className: "insp-action-item", href: incAuditUrl, attrs: { "data-action-surface": "navigate" } }, domEl("span", { text: "운영 이력 (Audit) 열기" })),
-        domEl("button", {
-          type: "button",
-          className: "cs-btn cs-btn-sm",
-          text: "장애 근거 JSON 복사",
-          attrs: { "data-no-float-open": "true", "data-action-surface": "copy" },
-          on: {
-            click: (ev) => opsCopyJson({
-              id: cur.id,
-              canonical_id: cur.canonicalId || null,
-              correlation_id: cur.correlationId || null,
-              title: cur.title,
-              severity: cur.severity,
-              status: cur.status,
-              subscription: cur.sub,
-              resource: cur.rawResource || cur.resource || null,
-              agents: cur.agents || [],
-              summary: cur.aiSummary || "",
-              recommended_action: cur.recommendedAction || "",
-              trace_url: incTraceUrl,
-            }, "장애 근거 JSON", ev.currentTarget),
-          },
-        }),
-        domEl("button", {
-          type: "button",
-          className: "cs-btn cs-btn-sm",
-          text: "체크리스트 추가",
-          attrs: { "data-no-float-open": "true" },
-          on: {
-            click: (ev) => opsAddChecklist(
-              `[${cur.id}] ${cur.title}`,
-              { panel: "incidents", entityId: cur.id, severity: cur.severity || "" },
-              ev.currentTarget
-            ),
-          },
-        })
+        domEl("a", { className: "insp-action-item", href: incTraceUrl, attrs: { "data-action-surface": "navigate" } }, domEl("span", { text: "실행 추적 열기" })),
+        domEl("a", { className: "insp-action-item", href: cur.linkedHil ? incAuditUrl : incRcaUrl, attrs: { "data-action-surface": "navigate" } }, domEl("span", { text: cur.linkedHil ? "운영 이력 열기" : "원인 분석 열기" })),
+        domEl(
+          "div",
+          { className: "toolbar-inline", style: "flex-wrap:wrap;gap:6px;margin-top:4px" },
+          domEl("button", {
+            type: "button",
+            className: "cs-btn cs-btn-sm",
+            text: "요약 데이터 복사",
+            attrs: { "data-no-float-open": "true", "data-action-surface": "copy" },
+            on: {
+              click: (ev) => opsCopyJson({
+                id: cur.id,
+                canonical_id: cur.canonicalId || null,
+                correlation_id: cur.correlationId || null,
+                title: cur.title,
+                severity: cur.severity,
+                status: cur.status,
+                subscription: cur.sub,
+                resource: cur.rawResource || cur.resource || null,
+                agents: cur.agents || [],
+                summary: cur.aiSummary || "",
+                recommended_action: cur.recommendedAction || "",
+                trace_url: incTraceUrl,
+              }, "장애 요약 데이터", ev.currentTarget),
+            },
+          }),
+          domEl("button", {
+            type: "button",
+            className: "cs-btn cs-btn-sm",
+            text: "체크리스트 추가",
+            attrs: { "data-no-float-open": "true" },
+            on: {
+              click: (ev) => opsAddChecklist(
+                `[${cur.id}] ${cur.title}`,
+                { panel: "incidents", entityId: cur.id, severity: cur.severity || "" },
+                ev.currentTarget
+              ),
+            },
+          })
+        )
       );
 
       replaceInspectorBody(
@@ -1118,7 +1116,7 @@
             })
           )
         ),
-        cur.linkedHil ? domEl("div", { className: "insp-card" }, ...incActionChildren) : null,
+        domEl("div", { className: "insp-card" }, ...incActionChildren),
         incTechRows.length ? mkTechDetails(incTechRows) : null
       );
       window.fdaiTip?.enhance?.(centerEl);
@@ -1190,12 +1188,12 @@
         hypothesis: "운영자 수동 제보를 기반으로 관측 에이전트가 메트릭·로그·최근 변경분을 수집하는 초기 조사 단계입니다.",
         recommendedAction: "조회 전용 초기 근거 수집 완료 후 원인 확정 및 완화안 사전 모의 검증(Dry-Run) 진행.",
         limitation: modeTag === "draft"
-          ? "operator-service 미연결로 공식 원장에 저장되지 않은 로컬 미리보기 초안입니다."
-          : "자동 원인 확정 전 단계이며, 실제 리소스 변경은 별도 사전 모의 검증과 승인(A3)이 필요합니다.",
+          ? "운영 제어 서비스 미연결로 공식 원장에 저장되지 않은 로컬 미리보기 초안입니다."
+          : "자동 원인 확정 전 단계이며, 실제 리소스 변경은 별도 사전 검증과 승인(A3)이 필요합니다.",
         hops: [data.subscription, data.resource, "연결 의존성 탐색 중"],
         focusHops: [1],
         metrics: [
-          { label: "수집 상태", val: modeTag === "live" ? "조사 개시" : "미측정", th: "0 대체 금지", tone: "neutral", tip: "에이전트 초기 프로브 대기" },
+          { label: "수집 상태", val: modeTag === "live" ? "조사 개시" : "미측정", th: "표본 대기", tone: "neutral", tip: "에이전트 초기 프로브 대기" },
           { label: "심각도 등급", val: sev.code, th: sev.label, tone: sev.tone, tip: "운영자 지정 등급" },
           { label: "등록 출처", val: "Human", th: "수동 생성", tone: "human", tip: "감사 추적 기록" },
           { label: "실행 권한", val: "READ-ONLY", th: "변경 차단", tone: "live", tip: "승인 없이 실행 불가" },
@@ -1323,7 +1321,7 @@
           }
           pendingDraftPayload = payload;
           if (incCreateOfflineNotice) incCreateOfflineNotice.hidden = false;
-          showToast("Live 모드: operator-service 미연결로 원장 등록이 차단되었습니다 (Fail-Closed).");
+          showToast("Live 모드: 운영 제어 서비스 미연결로 원장 등록이 차단되었습니다 (Fail-Closed).");
           return;
         }
         appendCreatedIncident(payload, "sample");

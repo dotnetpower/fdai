@@ -142,7 +142,10 @@ fn infer_mitre_technique(rule_id: &str, cat: &str) -> &'static str {
     }
 }
 
-fn infer_tier_and_agent(severity: &str, category: &str) -> (&'static str, &'static str, &'static str, &'static str) {
+fn infer_tier_and_agent(
+    severity: &str,
+    category: &str,
+) -> (&'static str, &'static str, &'static str, &'static str) {
     let s = severity.trim().to_ascii_lowercase();
     if s == "critical" {
         return ("T2", "Forseti", "T2 승인 대기", "T2 Approval Pending");
@@ -167,13 +170,52 @@ fn short_resource_name(resource_ref: &str, details: &Value) -> String {
         .to_string()
 }
 
+fn scope_prefix_for_subscription_id(sub: &str) -> String {
+    let norm = sub.trim().to_ascii_lowercase();
+    if norm.starts_with("scope-") && norm.len() > 6 {
+        return norm;
+    }
+    let hex = crate::domains::agent_gateway::sha256_hex(&norm);
+    format!("scope-{}", hex.get(..16).unwrap_or(&hex))
+}
+
+fn is_real_subscription_scope_token(raw: &str) -> bool {
+    let s = raw.trim();
+    if s.is_empty() || s.eq_ignore_ascii_case("unknown") {
+        return false;
+    }
+    let low = s.to_ascii_lowercase();
+    if low.starts_with("scope-") && low.len() >= 14 {
+        return true;
+    }
+    // Standard Azure subscription UUID (8-4-4-4-12 hex)
+    let bytes = low.as_bytes();
+    bytes.len() == 36
+        && bytes[8] == b'-'
+        && bytes[13] == b'-'
+        && bytes[18] == b'-'
+        && bytes[23] == b'-'
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(i, b)| matches!(i, 8 | 13 | 18 | 23) || b.is_ascii_hexdigit())
+}
+
 fn subscription_matches(event_sub: &str, filter: Option<&str>) -> bool {
-    let Some(raw) = filter.map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all")) else {
+    let Some(raw) = filter
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
+    else {
         return true;
     };
     let f = raw.to_ascii_lowercase();
     let s = event_sub.trim().to_ascii_lowercase();
-    s == f || s.contains(&f) || f.contains(&s)
+    if s == f || s.contains(&f) || f.contains(&s) {
+        return true;
+    }
+    let f_scope = scope_prefix_for_subscription_id(&f);
+    let s_scope = scope_prefix_for_subscription_id(&s);
+    s == f_scope || s.starts_with(&format!("{f_scope}/")) || s_scope == f || s_scope == f_scope
 }
 
 #[derive(Default)]
@@ -222,9 +264,12 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
 
     // 2. Real observed Azure region distribution from ontology_resource
     let hubs_sql = "SELECT COALESCE(NULLIF(properties->>'location',''), NULLIF(properties->>'region',''), 'unknown') AS loc, \
-                    COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->>'subscription',''), split_part(id, '/', 1)) AS sub, \
+                    COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''), NULLIF(properties->>'subscription',''), CASE WHEN id LIKE 'scope-%' THEN split_part(id, '/', 1) WHEN id LIKE '/subscriptions/%' THEN split_part(id, '/', 3) ELSE '' END) AS sub, \
                     COUNT(*)::bigint \
                     FROM ontology_resource \
+                    WHERE object_type = 'Resource' \
+                      AND (id LIKE 'scope-%' OR id LIKE '/subscriptions/%') \
+                      AND COALESCE(properties->>'type', '') <> 'ResourceType' \
                     GROUP BY 1, 2 \
                     ORDER BY 3 DESC \
                     LIMIT 64";
@@ -264,7 +309,8 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
                            to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                            FROM state_kv \
                            WHERE key LIKE 'runtime:threat-event:%' \
-                           ORDER BY updated_at DESC LIMIT 80";
+                              OR key LIKE 'runtime:operational-alert:%' \
+                           ORDER BY updated_at DESC LIMIT 100";
 
     // 7. Latest 6-surface telemetry coverage snapshot from state_kv
     let coverage_sql = "SELECT value::text, \
@@ -299,7 +345,7 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
             let loc_raw = cell_str(row, 0);
             let sub_raw = cell_str(row, 1);
             let cnt = cell_i64(row, 2).unwrap_or(0);
-            if !sub_raw.is_empty() && sub_raw != "unknown" {
+            if is_real_subscription_scope_token(&sub_raw) {
                 all_subscriptions.insert(sub_raw.clone());
             }
             if !subscription_matches(&sub_raw, subscription_filter) {
@@ -310,16 +356,18 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
                 continue;
             }
             let geo = azure_region_coords(&norm_loc);
-            let entry = hub_map.entry(geo.code.to_string()).or_insert_with(|| HubAccumulator {
-                region_key: norm_loc.clone(),
-                code: geo.code,
-                name: geo.display_name,
-                provider: geo.provider,
-                country_code: geo.country_code,
-                lon: geo.lon,
-                lat: geo.lat,
-                ..Default::default()
-            });
+            let entry = hub_map
+                .entry(geo.code.to_string())
+                .or_insert_with(|| HubAccumulator {
+                    region_key: norm_loc.clone(),
+                    code: geo.code,
+                    name: geo.display_name,
+                    provider: geo.provider,
+                    country_code: geo.country_code,
+                    lon: geo.lon,
+                    lat: geo.lat,
+                    ..Default::default()
+                });
             entry.resource_count += cnt;
             if !sub_raw.is_empty() {
                 entry.subscriptions.insert(sub_raw);
@@ -328,12 +376,8 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
     }
 
     let mut events: Vec<Value> = Vec::new();
-    let mut cat_counts: BTreeMap<&'static str, i64> = BTreeMap::from([
-        ("exploit", 0),
-        ("malware", 0),
-        ("phishing", 0),
-        ("ddos", 0),
-    ]);
+    let mut cat_counts: BTreeMap<&'static str, i64> =
+        BTreeMap::from([("exploit", 0), ("malware", 0), ("phishing", 0), ("ddos", 0)]);
     let mut target_counts: BTreeMap<String, i64> = BTreeMap::new();
     let mut vector_counts: BTreeMap<String, i64> = BTreeMap::new();
     let mut source_counts: BTreeMap<String, i64> = BTreeMap::new();
@@ -366,7 +410,11 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
             .and_then(Value::as_str)
             .unwrap_or(&rule_id);
         let resource_name = short_resource_name(&resource_ref, &details);
-        let geo = azure_region_coords(if loc_raw.is_empty() { "global" } else { &loc_raw });
+        let geo = azure_region_coords(if loc_raw.is_empty() {
+            "global"
+        } else {
+            &loc_raw
+        });
         let cat = classify_threat_category(&rule_id, category, observation);
         let mitre = infer_mitre_technique(&rule_id, cat);
         let (tier, agent, action_ko, action_en) = infer_tier_and_agent(&severity, category);
@@ -392,14 +440,19 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
         };
 
         *cat_counts.entry(cat).or_insert(0) += 1;
-        *target_counts.entry(geo.display_name.to_string()).or_insert(0) += 1;
+        *target_counts
+            .entry(geo.display_name.to_string())
+            .or_insert(0) += 1;
         *vector_counts.entry(rule_id.clone()).or_insert(0) += 1;
         let origin_label = match (&origin_country, &source_ip) {
             (Some(country), Some(ip)) => format!("{country} ({ip})"),
             (None, Some(ip)) => ip.clone(),
             _ => format!(
                 "ontology:{}",
-                details.get("evaluator").and_then(Value::as_str).unwrap_or("opa-rego")
+                details
+                    .get("evaluator")
+                    .and_then(Value::as_str)
+                    .unwrap_or("opa-rego")
             ),
         };
         *source_counts.entry(origin_label).or_insert(0) += 1;
@@ -410,21 +463,29 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
             _ => finding_tier_counts.2 += 1,
         }
 
-        let hub_entry = hub_map.entry(geo.code.to_string()).or_insert_with(|| HubAccumulator {
-            region_key: if loc_raw.is_empty() { String::from("global") } else { loc_raw.to_ascii_lowercase() },
-            code: geo.code,
-            name: geo.display_name,
-            provider: geo.provider,
-            country_code: geo.country_code,
-            lon: geo.lon,
-            lat: geo.lat,
-            ..Default::default()
-        });
+        let hub_entry = hub_map
+            .entry(geo.code.to_string())
+            .or_insert_with(|| HubAccumulator {
+                region_key: if loc_raw.is_empty() {
+                    String::from("global")
+                } else {
+                    loc_raw.to_ascii_lowercase()
+                },
+                code: geo.code,
+                name: geo.display_name,
+                provider: geo.provider,
+                country_code: geo.country_code,
+                lon: geo.lon,
+                lat: geo.lat,
+                ..Default::default()
+            });
         hub_entry.finding_count += 1;
         if !sub_raw.is_empty() {
             hub_entry.subscriptions.insert(sub_raw.clone());
         }
-        if hub_entry.sample_resources.len() < 4 && !hub_entry.sample_resources.contains(&resource_name) {
+        if hub_entry.sample_resources.len() < 4
+            && !hub_entry.sample_resources.contains(&resource_name)
+        {
             hub_entry.sample_resources.push(resource_name.clone());
         }
 
@@ -485,7 +546,7 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
                 .and_then(Value::as_str)
                 .unwrap_or("local-airgapped")
                 .to_string();
-            if !sub_raw.is_empty() {
+            if is_real_subscription_scope_token(&sub_raw) {
                 all_subscriptions.insert(sub_raw.clone());
             }
             if !subscription_matches(&sub_raw, subscription_filter) {
@@ -533,7 +594,10 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
                     obj.insert(String::from("origin_country"), json!(g.country_name));
                     obj.insert(String::from("origin_lon"), json!(g.lon));
                     obj.insert(String::from("origin_lat"), json!(g.lat));
-                    obj.insert(String::from("origin_network_class"), json!(g.network_class.as_str()));
+                    obj.insert(
+                        String::from("origin_network_class"),
+                        json!(g.network_class.as_str()),
+                    );
                     obj.insert(String::from("geo_precision"), json!(g.precision));
                 }
             }
@@ -541,10 +605,19 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
                 && obj.get("origin_lat").and_then(Value::as_f64).is_some();
             obj.insert(
                 String::from("telemetry_kind"),
-                json!(if has_coords { "live_trajectory" } else { "exposure_surface" }),
+                json!(if has_coords {
+                    "live_trajectory"
+                } else {
+                    "exposure_surface"
+                }),
             );
             obj.insert(String::from("synthetic"), json!(false));
-            if obj.get("id").and_then(Value::as_str).unwrap_or("").is_empty() {
+            if obj
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .is_empty()
+            {
                 obj.insert(String::from("id"), json!(key));
             }
 
@@ -582,16 +655,18 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
             };
             *source_counts.entry(origin_label).or_insert(0) += 1;
 
-            let hub_entry = hub_map.entry(geo.code.to_string()).or_insert_with(|| HubAccumulator {
-                region_key: region_raw.to_ascii_lowercase(),
-                code: geo.code,
-                name: geo.display_name,
-                provider: geo.provider,
-                country_code: geo.country_code,
-                lon: geo.lon,
-                lat: geo.lat,
-                ..Default::default()
-            });
+            let hub_entry = hub_map
+                .entry(geo.code.to_string())
+                .or_insert_with(|| HubAccumulator {
+                    region_key: region_raw.to_ascii_lowercase(),
+                    code: geo.code,
+                    name: geo.display_name,
+                    provider: geo.provider,
+                    country_code: geo.country_code,
+                    lon: geo.lon,
+                    lat: geo.lat,
+                    ..Default::default()
+                });
             hub_entry.finding_count += 1;
             if !sub_raw.is_empty() {
                 hub_entry.subscriptions.insert(sub_raw);
@@ -639,10 +714,13 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
                         .to_string();
                     let geo = azure_region_coords("global");
                     let cat = classify_threat_category(&title, "code_security", &title);
-                    let (tier, agent, action_ko, action_en) = infer_tier_and_agent(&sev, "security");
+                    let (tier, agent, action_ko, action_en) =
+                        infer_tier_and_agent(&sev, "security");
                     *cat_counts.entry(cat).or_insert(0) += 1;
                     *vector_counts.entry(title.clone()).or_insert(0) += 1;
-                    *source_counts.entry(format!("code-security:{repo_name}")).or_insert(0) += 1;
+                    *source_counts
+                        .entry(format!("code-security:{repo_name}"))
+                        .or_insert(0) += 1;
                     events.push(json!({
                         "id": iid,
                         "detected_at": updated_at,
@@ -721,7 +799,9 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
                     }
                 }
                 "control_loop.t1_evaluate" | "rca.hypothesis" => audit_t1 += cnt,
-                "hil.requested" | "risk_gate.unified" | "hil.request.dispatch_unavailable" => audit_t2 += cnt,
+                "hil.requested" | "risk_gate.unified" | "hil.request.dispatch_unavailable" => {
+                    audit_t2 += cnt
+                }
                 _ => {}
             }
         }
@@ -803,9 +883,21 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
     }
 
     let total_tier_audit = audit_t0 + audit_t1 + audit_t2;
-    let effective_t0 = if total_tier_audit > 0 { audit_t0 } else { finding_tier_counts.0 };
-    let effective_t1 = if total_tier_audit > 0 { audit_t1 } else { finding_tier_counts.1 };
-    let effective_t2 = if total_tier_audit > 0 { audit_t2 } else { finding_tier_counts.2 };
+    let effective_t0 = if total_tier_audit > 0 {
+        audit_t0
+    } else {
+        finding_tier_counts.0
+    };
+    let effective_t1 = if total_tier_audit > 0 {
+        audit_t1
+    } else {
+        finding_tier_counts.1
+    };
+    let effective_t2 = if total_tier_audit > 0 {
+        audit_t2
+    } else {
+        finding_tier_counts.2
+    };
     let tier_mode = if audit_t0_enforced > 0 {
         "enforced"
     } else if total_tier_audit > 0 {
@@ -824,7 +916,8 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
         .filter(|e| matches!(e["severity"].as_str(), Some("critical" | "high")))
         .count();
 
-    let catalog_summary = fdai_domain_core::subscription_security_shield::threat_catalog_summary_json();
+    let catalog_summary =
+        fdai_domain_core::subscription_security_shield::threat_catalog_summary_json();
     let rule_cnt = |surf_key: &str| -> u64 {
         catalog_summary
             .pointer(&format!("/by_surface/{surf_key}"))
@@ -1028,6 +1121,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn subscription_matches_bridges_uuid_and_neutralized_scope_hash() {
+        let sub_uuid = "635f8861-9d50-4b05-b1f9-1ae35cf98389";
+        let scope_hash = scope_prefix_for_subscription_id(sub_uuid);
+        assert_eq!(scope_hash, "scope-ddcc51d93c16973d");
+        assert!(subscription_matches(&scope_hash, Some(sub_uuid)));
+        assert!(subscription_matches(sub_uuid, Some(&scope_hash)));
+        assert!(!subscription_matches("scope-49c6c38785e230d1", Some(sub_uuid)));
+        assert!(is_real_subscription_scope_token(sub_uuid));
+        assert!(is_real_subscription_scope_token(&scope_hash));
+        assert!(!is_real_subscription_scope_token("change:arg:39260:17:096b1aa4d5f9"));
+        assert!(!is_real_subscription_scope_token("network.nsg"));
+    }
+
+    #[test]
     fn azure_region_coords_maps_real_azure_regions_precisely() {
         let wus3 = azure_region_coords("westus3");
         assert_eq!(wus3.code, "WUS3");
@@ -1064,16 +1171,28 @@ mod tests {
     #[test]
     fn threat_category_classifier_avoids_ddos_misclassification_and_detects_real_ddos() {
         assert_eq!(
-            classify_threat_category("object-storage.private-endpoint.required", "security", "public access"),
+            classify_threat_category(
+                "object-storage.private-endpoint.required",
+                "security",
+                "public access"
+            ),
             "exploit"
         );
         assert_eq!(
-            classify_threat_category("secret-store.purge-protection.enabled", "security", "keyvault"),
+            classify_threat_category(
+                "secret-store.purge-protection.enabled",
+                "security",
+                "keyvault"
+            ),
             "phishing"
         );
         // Must NEVER misclassify missing diagnostic settings or HA drift as DDoS
         assert_ne!(
-            classify_threat_category("secret-store.diagnostic-settings-required", "security", "telemetry"),
+            classify_threat_category(
+                "secret-store.diagnostic-settings-required",
+                "security",
+                "telemetry"
+            ),
             "ddos"
         );
         assert_ne!(
@@ -1082,7 +1201,11 @@ mod tests {
         );
         // Real L3/L4 and L7 DDoS signals must classify cleanly as "ddos"
         assert_eq!(
-            classify_threat_category("ddos.syn-flood.mitigation", "security", "syn-flood volumetric"),
+            classify_threat_category(
+                "ddos.syn-flood.mitigation",
+                "security",
+                "syn-flood volumetric"
+            ),
             "ddos"
         );
         assert_eq!(

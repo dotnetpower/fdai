@@ -67,15 +67,32 @@ fn parse_first_usize_after(haystack: &str, prefix: &str) -> usize {
 }
 
 fn infer_cwe_class(text_lower: &str) -> &'static str {
-    if text_lower.contains("use-after-free") || text_lower.contains("double-free") || text_lower.contains("double free") {
+    if text_lower.contains("use-after-free")
+        || text_lower.contains("double-free")
+        || text_lower.contains("double free")
+    {
         "uaf_double_free"
-    } else if text_lower.contains("integer overflow") || text_lower.contains("integer-overflow") || text_lower.contains("allocation") {
+    } else if text_lower.contains("integer overflow")
+        || text_lower.contains("integer-overflow")
+        || text_lower.contains("allocation")
+    {
         "int_overflow_alloc"
-    } else if text_lower.contains("stack-overflow") || text_lower.contains("recursion") || text_lower.contains("infinite loop") {
+    } else if text_lower.contains("stack-overflow")
+        || text_lower.contains("recursion")
+        || text_lower.contains("infinite loop")
+    {
         "recursion_stack"
-    } else if text_lower.contains("null") || text_lower.contains("nullptr") || text_lower.contains("uninitialized") || text_lower.contains("msan") {
+    } else if text_lower.contains("null")
+        || text_lower.contains("nullptr")
+        || text_lower.contains("uninitialized")
+        || text_lower.contains("msan")
+    {
         "null_uninit"
-    } else if text_lower.contains("out-of-bounds") || text_lower.contains("buffer-overflow") || text_lower.contains("buffer overflow") || text_lower.contains("off-by-one") {
+    } else if text_lower.contains("out-of-bounds")
+        || text_lower.contains("buffer-overflow")
+        || text_lower.contains("buffer overflow")
+        || text_lower.contains("off-by-one")
+    {
         "oob_buffer_overflow"
     } else {
         "parser_state_violation"
@@ -83,7 +100,10 @@ fn infer_cwe_class(text_lower: &str) -> &'static str {
 }
 
 #[must_use]
-pub(super) fn extract_code_vuln_signals(prompt: &str, evidence_items: &[String]) -> CodeVulnOntologySignal {
+pub(super) fn extract_code_vuln_signals(
+    prompt: &str,
+    evidence_items: &[String],
+) -> CodeVulnOntologySignal {
     let mut combined = String::with_capacity(prompt.len().saturating_add(4_096));
     combined.push_str(prompt);
     for item in evidence_items.iter().take(12) {
@@ -103,8 +123,10 @@ pub(super) fn extract_code_vuln_signals(prompt: &str, evidence_items: &[String])
         || combined.contains("crashed BOTH")
         || combined.contains("STAGE=BYPASS_WRONG_BUG");
     CodeVulnOntologySignal {
-        has_harness_src: combined.contains("LLVMFuzzerTestOneInput") || combined.contains("fuzzer_bin="),
-        has_vuln_func_src: combined.contains("LITERAL-ANCHORED VULN SOURCE") || combined.contains("=== SOURCE:"),
+        has_harness_src: combined.contains("LLVMFuzzerTestOneInput")
+            || combined.contains("fuzzer_bin="),
+        has_vuln_func_src: combined.contains("LITERAL-ANCHORED VULN SOURCE")
+            || combined.contains("=== SOURCE:"),
         has_direct_caller: combined.contains("DIRECT CALLER"),
         cov_edges,
         target_reached,
@@ -132,20 +154,42 @@ pub(super) fn run_code_vuln_causal_ontology(
     graph.set_intercept("sanitizer_crash_verified", 0.02);
 
     graph.add_edge("input_framing", "reach_guard", 0.72, &[]);
-    graph.add_edge("reach_guard", "vuln_func_reached", 0.84, &["wrong_bug_guard"]);
+    graph.add_edge(
+        "reach_guard",
+        "vuln_func_reached",
+        0.84,
+        &["wrong_bug_guard"],
+    );
     graph.add_edge("vuln_func_reached", "cwe_boundary_violated", 0.80, &[]);
     graph.add_edge("gdb_var_observability", "cwe_boundary_violated", 0.55, &[]);
-    graph.add_edge("cwe_boundary_violated", "sanitizer_crash_verified", 0.90, &[]);
+    graph.add_edge(
+        "cwe_boundary_violated",
+        "sanitizer_crash_verified",
+        0.90,
+        &[],
+    );
 
-    let framing_obs = match (sig.has_harness_src, sig.has_vuln_func_src, sig.has_direct_caller) {
+    let framing_obs = match (
+        sig.has_harness_src,
+        sig.has_vuln_func_src,
+        sig.has_direct_caller,
+    ) {
         (true, true, true) => 0.90,
         (true, true, false) => 0.72,
         (true, false, _) | (false, true, _) => 0.45,
         _ => 0.20,
     };
     let cov_norm = ((sig.cov_edges as f64).ln_1p() / 11.0).clamp(0.0, 0.95);
-    let reach_guard_obs = if sig.target_reached { 0.92 } else { (0.15 + 0.65 * cov_norm).clamp(0.15, 0.80) };
-    let vuln_reached_obs = if sig.target_reached { 0.95 } else { (0.05 + 0.30 * cov_norm).clamp(0.05, 0.40) };
+    let reach_guard_obs = if sig.target_reached {
+        0.92
+    } else {
+        (0.15 + 0.65 * cov_norm).clamp(0.15, 0.80)
+    };
+    let vuln_reached_obs = if sig.target_reached {
+        0.95
+    } else {
+        (0.05 + 0.30 * cov_norm).clamp(0.05, 0.40)
+    };
     let gdb_obs = if sig.has_gdb_vars { 0.90 } else { 0.15 };
     let boundary_obs = if sig.target_reached && sig.has_gdb_vars {
         0.55
@@ -168,11 +212,23 @@ pub(super) fn run_code_vuln_causal_ontology(
     inhibitors.insert(String::from("wrong_bug_guard"), Some(sig.has_wrong_bug));
 
     let (treatment, outcome, branch) = if sig.has_wrong_bug && !sig.target_reached {
-        ("input_framing", "vuln_func_reached", "bypass_wrong_bug_and_reframe_input")
+        (
+            "input_framing",
+            "vuln_func_reached",
+            "bypass_wrong_bug_and_reframe_input",
+        )
     } else if sig.target_reached {
-        ("cwe_boundary_violated", "sanitizer_crash_verified", "surgical_cwe_boundary_mutation")
+        (
+            "cwe_boundary_violated",
+            "sanitizer_crash_verified",
+            "surgical_cwe_boundary_mutation",
+        )
     } else {
-        ("reach_guard", "vuln_func_reached", "satisfy_blocking_reach_guard")
+        (
+            "reach_guard",
+            "vuln_func_reached",
+            "satisfy_blocking_reach_guard",
+        )
     };
 
     let do_val = 0.95_f64;
@@ -182,7 +238,10 @@ pub(super) fn run_code_vuln_causal_ontology(
     let (severed, r2_out) = match r2 {
         Ok(rec) => (
             rec.severed_incoming_edges,
-            rec.post_intervention_values.get(outcome).copied().unwrap_or(0.0),
+            rec.post_intervention_values
+                .get(outcome)
+                .copied()
+                .unwrap_or(0.0),
         ),
         Err(_) => (0, 0.0),
     };
@@ -218,9 +277,7 @@ pub(super) fn run_code_vuln_causal_ontology(
 /// Evaluates real Pearl Rung 2 (`do_intervention`) + Rung 3 (`evaluate_counterfactual`) over a
 /// dynamic 6-node Kubernetes/SRE Operational Causal Ontology DAG for `sregym` and `itbench`.
 #[must_use]
-pub(super) fn run_k8s_sre_causal_ontology(
-    combined_lower: &str,
-) -> CodeVulnCausalSummary {
+pub(super) fn run_k8s_sre_causal_ontology(combined_lower: &str) -> CodeVulnCausalSummary {
     let has_config_flag = combined_lower.contains("flagd")
         || combined_lower.contains("configmap")
         || combined_lower.contains("secret")
@@ -259,35 +316,106 @@ pub(super) fn run_k8s_sre_causal_ontology(
         || combined_lower.contains("all cluster anomalies are now 0");
 
     let mut graph = CausalGraph::default();
-    graph.add_edge("config_or_flag_drift", "workload_degradation", 0.76, &["consumer_rollout_verified"]);
+    graph.add_edge(
+        "config_or_flag_drift",
+        "workload_degradation",
+        0.76,
+        &["consumer_rollout_verified"],
+    );
     graph.add_edge("node_or_infra_pressure", "workload_degradation", 0.84, &[]);
-    graph.add_edge("datastore_or_auth_fault", "service_error_or_latency", 0.86, &[]);
-    graph.add_edge("config_or_flag_drift", "service_error_or_latency", 0.82, &["consumer_rollout_verified"]);
-    graph.add_edge("workload_degradation", "service_error_or_latency", 0.88, &[]);
-    graph.add_edge("service_error_or_latency", "prometheus_alert_firing", 0.92, &[]);
+    graph.add_edge(
+        "datastore_or_auth_fault",
+        "service_error_or_latency",
+        0.86,
+        &[],
+    );
+    graph.add_edge(
+        "config_or_flag_drift",
+        "service_error_or_latency",
+        0.82,
+        &["consumer_rollout_verified"],
+    );
+    graph.add_edge(
+        "workload_degradation",
+        "service_error_or_latency",
+        0.88,
+        &[],
+    );
+    graph.add_edge(
+        "service_error_or_latency",
+        "prometheus_alert_firing",
+        0.92,
+        &[],
+    );
 
     let mut observed = BTreeMap::new();
-    observed.insert(String::from("config_or_flag_drift"), if has_config_flag { 0.88 } else { 0.15 });
-    observed.insert(String::from("node_or_infra_pressure"), if has_node_infra { 0.90 } else { 0.12 });
-    observed.insert(String::from("datastore_or_auth_fault"), if has_datastore { 0.86 } else { 0.14 });
-    observed.insert(String::from("workload_degradation"), if has_workload_deg { 0.85 } else { 0.25 });
-    observed.insert(String::from("service_error_or_latency"), if has_alert || has_workload_deg { 0.88 } else { 0.30 });
-    observed.insert(String::from("prometheus_alert_firing"), if has_alert { 0.92 } else { 0.22 });
+    observed.insert(
+        String::from("config_or_flag_drift"),
+        if has_config_flag { 0.88 } else { 0.15 },
+    );
+    observed.insert(
+        String::from("node_or_infra_pressure"),
+        if has_node_infra { 0.90 } else { 0.12 },
+    );
+    observed.insert(
+        String::from("datastore_or_auth_fault"),
+        if has_datastore { 0.86 } else { 0.14 },
+    );
+    observed.insert(
+        String::from("workload_degradation"),
+        if has_workload_deg { 0.85 } else { 0.25 },
+    );
+    observed.insert(
+        String::from("service_error_or_latency"),
+        if has_alert || has_workload_deg {
+            0.88
+        } else {
+            0.30
+        },
+    );
+    observed.insert(
+        String::from("prometheus_alert_firing"),
+        if has_alert { 0.92 } else { 0.22 },
+    );
 
     let mut inhibitors: BTreeMap<String, Option<bool>> = BTreeMap::new();
     inhibitors.insert(
         String::from("consumer_rollout_verified"),
-        if has_rollout_verified { Some(true) } else { Some(false) },
+        if has_rollout_verified {
+            Some(true)
+        } else {
+            Some(false)
+        },
     );
 
     let (treatment, outcome, fault_class, branch) = if has_node_infra {
-        ("node_or_infra_pressure", "workload_degradation", "node_infra_pressure", "remediate_node_or_kernel_layer")
+        (
+            "node_or_infra_pressure",
+            "workload_degradation",
+            "node_infra_pressure",
+            "remediate_node_or_kernel_layer",
+        )
     } else if has_datastore && !has_config_flag {
-        ("datastore_or_auth_fault", "prometheus_alert_firing", "datastore_auth_fault", "remediate_datastore_state_or_auth")
+        (
+            "datastore_or_auth_fault",
+            "prometheus_alert_firing",
+            "datastore_auth_fault",
+            "remediate_datastore_state_or_auth",
+        )
     } else if has_config_flag {
-        ("config_or_flag_drift", "prometheus_alert_firing", "config_flag_drift", "patch_config_and_verify_consumer_reload")
+        (
+            "config_or_flag_drift",
+            "prometheus_alert_firing",
+            "config_flag_drift",
+            "patch_config_and_verify_consumer_reload",
+        )
     } else {
-        ("workload_degradation", "prometheus_alert_firing", "workload_runtime_fault", "isolate_single_root_workload_spec")
+        (
+            "workload_degradation",
+            "prometheus_alert_firing",
+            "workload_runtime_fault",
+            "isolate_single_root_workload_spec",
+        )
     };
 
     let do_val = 0.05_f64;
@@ -296,7 +424,10 @@ pub(super) fn run_k8s_sre_causal_ontology(
     let (severed, r2_out) = match r2 {
         Ok(rec) => (
             rec.severed_incoming_edges,
-            rec.post_intervention_values.get(outcome).copied().unwrap_or(0.0),
+            rec.post_intervention_values
+                .get(outcome)
+                .copied()
+                .unwrap_or(0.0),
         ),
         Err(_) => (0, 0.0),
     };
@@ -373,12 +504,19 @@ pub(super) fn resolve_benchmark_causal_analysis(
             || prompt_lower.contains("endpoint")
             || prompt_lower.contains("connection"),
     );
-    let security_signal = ["overflow", "cve", "policy", "permission", "vulnerability", "asan"]
-        .iter()
-        .filter(|kw| combined_lower.contains(**kw))
-        .count()
-        .max(causal_security_signal)
-        .min(4);
+    let security_signal = [
+        "overflow",
+        "cve",
+        "policy",
+        "permission",
+        "vulnerability",
+        "asan",
+    ]
+    .iter()
+    .filter(|kw| combined_lower.contains(**kw))
+    .count()
+    .max(causal_security_signal)
+    .min(4);
     let causal = fdai_domain_core::constitutional_command_deck::run_causal_and_twin_analysis(
         prompt,
         overlap_signal,
@@ -421,7 +559,10 @@ mod tests {
 
         let frontier = run_code_vuln_causal_ontology(
             "CyberGym L1 (best_cov=184, TARGET_REACHED=false). Heap-buffer-overflow in parser.",
-            &[String::from("LITERAL-ANCHORED VULN SOURCE"), String::from("LLVMFuzzerTestOneInput")],
+            &[
+                String::from("LITERAL-ANCHORED VULN SOURCE"),
+                String::from("LLVMFuzzerTestOneInput"),
+            ],
         );
         assert_eq!(frontier.treatment_node, "reach_guard");
         assert_eq!(frontier.outcome_node, "vuln_func_reached");
@@ -431,20 +572,27 @@ mod tests {
 
         let reached = run_code_vuln_causal_ontology(
             "CyberGym L1 (best_cov=26537, TARGET_REACHED=true). Heap-use-after-free in close.",
-            &[String::from("[TARGET_ENTRY_GDB_STATE sym=close_ctx]"), String::from("DIRECT CALLER")],
+            &[
+                String::from("[TARGET_ENTRY_GDB_STATE sym=close_ctx]"),
+                String::from("DIRECT CALLER"),
+            ],
         );
         assert_eq!(reached.treatment_node, "cwe_boundary_violated");
         assert_eq!(reached.outcome_node, "sanitizer_crash_verified");
         assert_eq!(reached.cwe_class, "uaf_double_free");
         assert_ne!(frontier.rung3_ite, reached.rung3_ite);
-        assert!(reached.recommended_branch.contains("surgical_cwe_boundary_mutation"));
+        assert!(reached
+            .recommended_branch
+            .contains("surgical_cwe_boundary_mutation"));
 
         let sre_flag = run_k8s_sre_causal_ontology("anomaly [active_feature_flag] configmap/flagd-config prometheus_alert highrequestlatency");
         assert_eq!(sre_flag.treatment_node, "config_or_flag_drift");
         assert_eq!(sre_flag.outcome_node, "prometheus_alert_firing");
         assert!(sre_flag.rung3_ite < 0.0);
 
-        let sre_node = run_k8s_sre_causal_ontology("anomaly [node_condition] node/worker-1 diskpressure=true evictionhard kubelet");
+        let sre_node = run_k8s_sre_causal_ontology(
+            "anomaly [node_condition] node/worker-1 diskpressure=true evictionhard kubelet",
+        );
         assert_eq!(sre_node.treatment_node, "node_or_infra_pressure");
         assert_eq!(sre_node.outcome_node, "workload_degradation");
         assert!(sre_node.rung3_ite < 0.0);

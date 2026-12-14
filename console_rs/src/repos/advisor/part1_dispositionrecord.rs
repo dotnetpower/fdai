@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub const FORMULA_VERSION: &str = "fdai-advisor-score-v1.2";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -107,7 +106,8 @@ pub(super) struct CachedDbRaw {
     pub(super) audit_changes: Vec<Value>,
 }
 
-pub(super) static DB_RAW_CACHE: OnceLock<tokio::sync::RwLock<Option<CachedDbRaw>>> = OnceLock::new();
+pub(super) static DB_RAW_CACHE: OnceLock<tokio::sync::RwLock<Option<CachedDbRaw>>> =
+    OnceLock::new();
 pub(super) const DB_CACHE_TTL: Duration = Duration::from_secs(20);
 
 pub(super) fn db_raw_cache() -> &'static tokio::sync::RwLock<Option<CachedDbRaw>> {
@@ -256,7 +256,7 @@ pub(super) struct RuleMeta {
     pub(super) action_label_ko: &'static str,
     pub(super) automation_mode: &'static str, // fix_pr | hil_guided_fix | shadow_simulation | manual_guidance
     pub(super) risk_tier: &'static str,       // A0 | A1 | A2 | A3
-    pub(super) downtime_class: &'static str,  // zero_downtime | restart_required | redeploy_required
+    pub(super) downtime_class: &'static str, // zero_downtime | restart_required | redeploy_required
     pub(super) waf_ref: &'static str,
     pub(super) cost_implication_tier: &'static str, // no_cost_impact | low | medium | high | unknown
     pub(super) cost_factors: &'static [&'static str],
@@ -279,8 +279,8 @@ pub struct EvaluatedResourceInstance {
     pub environment: String,
     pub workload: String,
     pub cluster_key: Option<String>,
-    pub platform_state: String,  // active | compliant
-    pub customer_state: String,  // open | manually_completed | effect_verified | postponed | dismissed | in_remediation
+    pub platform_state: String,   // active | compliant
+    pub customer_state: String, // open | manually_completed | effect_verified | postponed | dismissed | in_remediation
     pub effective_bucket: String, // active | completed | postponed | dismissed
     pub disposition_reason: Option<String>,
     pub postponed_until: Option<String>,

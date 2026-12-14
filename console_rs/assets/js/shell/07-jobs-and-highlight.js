@@ -1077,6 +1077,223 @@
     return wrap;
   }
 
+  const FDAI_SHARED_ROUTE_LABELS = {
+    "/overview/dashboard": ["대시보드", "Dashboard"],
+    "/overview/resources": ["리소스 현황", "Resources"],
+    "/overview/operating-outcomes": ["운영 성과", "Operating Outcomes"],
+    "/overview/control-assurance": ["안전 통제", "Control Assurance"],
+    "/overview/verticals": ["영역별 현황", "Verticals"],
+    "/overview/cost-governance": ["비용 거버넌스", "Cost Governance"],
+    "/overview/llm-cost": ["AI 모델 비용", "LLM Cost"],
+    "/operations/live": ["실시간 모니터링", "Live Monitor"],
+    "/operations/gpu": ["GPU 현황", "GPU Status"],
+    "/operations/incidents": ["인시던트", "Incidents"],
+    "/operations/code-security": ["코드 보안", "Code Security"],
+    "/operations/vulnerability-risk": ["취약점 · 노출 위험", "Vulnerability & Risk"],
+    "/operations/configuration-baselines": ["구성 기준선", "Config Baselines"],
+    "/operations/hil-queue": ["승인 대기열", "Approval Queue"],
+    "/operations/alert-quality": ["경보 품질", "Alert Quality"],
+    "/operations/detection-readiness": ["탐지 준비도", "Detection Readiness"],
+    "/operations/workflow-apps": ["워크플로 앱", "Workflow Apps"],
+    "/operations/processes": ["프로세스", "Processes"],
+    "/operations/scheduler-runs": ["스케줄러 실행", "Scheduler Runs"],
+    "/operations/background-tasks": ["백그라운드 작업", "Background Tasks"],
+    "/operations/change-requests": ["변경 요청", "Change Requests"],
+    "/operations/change-calendar": ["변경 일정", "Change Calendar"],
+    "/agents": ["에이전트 목록", "Agents"],
+    "/agents/agents": ["에이전트 목록", "Agents"],
+    "/agents/pantheon": ["에이전트 편대", "Agent Pantheon"],
+    "/agents/handover": ["교대 핸드오버", "Shift Handover"],
+    "/agents/agent-activity": ["에이전트 활동", "Agent Activity"],
+    "/agents/skills": ["도구 카탈로그", "Skills"],
+    "/agents/capabilities": ["지원 기능 목록", "Capabilities"],
+    "/governance/rules": ["운영 규칙", "Governance Rules"],
+    "/governance/trust-routing": ["신뢰 라우팅", "Trust Routing"],
+    "/governance/ontology": ["거버넌스 온톨로지", "Governance Ontology"],
+    "/governance/scope": ["관측 범위 · 동기화", "Scope & Sync"],
+    "/governance/architecture": ["아키텍처 토폴로지", "Architecture"],
+    "/governance/blast-radius": ["영향 범위", "Blast Radius"],
+    "/governance/promotion-gates": ["승격 게이트", "Promotion Gates"],
+    "/governance/change-policies": ["변경 정책", "Change Policies"],
+    "/governance/workflow-builder": ["워크플로 빌더", "Workflow Builder"],
+    "/governance/automation-blueprints": ["자동화 블루프린트", "Automation Blueprints"],
+    "/governance/knowledge": ["지식 베이스", "Knowledge Base"],
+    "/governance/documents": ["거버넌스 문서", "Documents"],
+    "/evidence/audit": ["운영 이력", "Audit Trail"],
+    "/evidence/trace": ["분산 추적", "Distributed Trace"],
+    "/evidence/rca": ["원인 분석", "Root Cause Analysis"],
+    "/evidence/browser-evidence": ["수집 증적", "Browser Evidence"],
+    "/evidence/conversation-search": ["대화 검색", "Conversation Search"],
+    "/evidence/reports": ["증적 보고서", "Reports"],
+    "/labs": ["실험실", "Labs"],
+    "/labs/aks-commerce": ["AKS 커머스", "AKS Commerce"],
+    "/labs/assurance-twin": ["보증 트윈", "Assurance Twin"],
+    "/labs/forecast-learning": ["예측 학습", "Forecast Learning"],
+    "/labs/conversation-assurance": ["대화 검증", "Conversation Assurance"],
+    "/labs/agent-gateway": ["에이전트 게이트웨이", "Agent Gateway"],
+    "/settings/general": ["일반 설정", "General Settings"],
+    "/settings/environment": ["환경 설정", "Environment"],
+    "/settings/provision": ["프로비저닝 설정", "Provisioning"],
+    "/settings/models": ["모델 설정", "Model Settings"],
+    "/settings/runtime": ["런타임 설정", "Runtime Settings"],
+    "/settings/iam": ["권한 설정", "IAM Settings"],
+    "/settings/integrations": ["연동 설정", "Integrations"],
+    "/settings/diagnostics": ["진단 설정", "Diagnostics"],
+    "/settings/memory": ["메모리 설정", "Memory Settings"],
+    "/chat": ["AI 채팅", "AI Chat"],
+  };
+  const FDAI_SHARED_ROUTE_DOMAINS = new Set([
+    "overview", "operations", "agents", "governance", "evidence", "labs", "settings", "chat",
+  ]);
+
+  function fdaiParseConsoleRoute(raw) {
+    const clean = String(raw || "").trim();
+    if (!clean.startsWith("/") || clean.startsWith("//") || clean.includes("..")) return null;
+    const qIdx = clean.indexOf("?");
+    const pathPart = qIdx >= 0 ? clean.slice(0, qIdx) : clean;
+    const queryPart = qIdx >= 0 ? clean.slice(qIdx + 1) : "";
+    const segs = pathPart.split("/").filter(Boolean);
+    if (segs.length < 1 || segs.length > 2) return null;
+    if (!FDAI_SHARED_ROUTE_DOMAINS.has(segs[0])) return null;
+    if (segs.length === 2 && !/^[a-z0-9-]+$/.test(segs[1])) return null;
+    if (queryPart && !/^[a-zA-Z0-9_=&%.-]+$/.test(queryPart)) return null;
+    const basePath = "/" + segs.join("/");
+    const pair = FDAI_SHARED_ROUTE_LABELS[basePath];
+    const isEn = window.fdaiV4I18n && typeof window.fdaiV4I18n.getLang === "function" && window.fdaiV4I18n.getLang() === "en";
+    const label = pair ? (isEn ? pair[1] : pair[0]) : segs.join(" · ");
+    return { href: clean, label, ko: pair ? pair[0] : "", en: pair ? pair[1] : "" };
+  }
+
+  function fdaiCreateConsoleRouteButton(href, label) {
+    const a = document.createElement("a");
+    a.className = "chat-route-btn";
+    a.href = href;
+    a.setAttribute("data-action-surface", "navigate");
+    const txt = document.createElement("span");
+    txt.textContent = label;
+    const arr = document.createElement("span");
+    arr.className = "chat-route-btn-arrow";
+    arr.setAttribute("aria-hidden", "true");
+    arr.textContent = "→";
+    a.append(txt, arr);
+    return a;
+  }
+
+  function fdaiTrimDuplicateRouteLabel(precedingText, routeInfo) {
+    if (!precedingText || !routeInfo) return precedingText;
+    const cands = [
+      routeInfo.label,
+      routeInfo.ko,
+      routeInfo.en,
+      routeInfo.ko === "거버넌스 온톨로지" ? "온톨로지" : "",
+      routeInfo.ko === "승격 게이트" ? "거버넌스 승격 게이트" : "",
+      routeInfo.ko === "관측 범위 · 동기화" ? "거버넌스 스코프" : "",
+      routeInfo.ko === "연동 설정" ? "설정" : "",
+    ].filter(Boolean);
+    const rtrimmed = precedingText.replace(/\s+$/, "");
+    for (const c of cands) {
+      if (rtrimmed.endsWith(c)) return rtrimmed.slice(0, rtrimmed.length - c.length);
+    }
+    return precedingText;
+  }
+
+  function fdaiScanBareRouteAt(src, pos) {
+    if (src[pos] !== "/") return null;
+    if (pos > 0 && /[A-Za-z0-9_.:/]/.test(src[pos - 1])) return null;
+    let end = pos + 1;
+    while (end < src.length && /[a-zA-Z0-9_/?=&%.-]/.test(src[end])) {
+      end += 1;
+    }
+    while (end > pos + 1 && /[.,;:!?]/.test(src[end - 1])) {
+      end -= 1;
+    }
+    const candidate = src.slice(pos, end);
+    if (!candidate.includes("/", 1) && candidate !== "/chat") return null;
+    const info = fdaiParseConsoleRoute(candidate);
+    return info ? { info, end } : null;
+  }
+
+  function fdaiAppendPlainTextWithRouteButtons(parent, rawChunk) {
+    const src = String(rawChunk || "");
+    const n = src.length;
+    let pos = 0;
+    let textStart = 0;
+    const flush = (endIdx, trimInfo) => {
+      if (endIdx <= textStart) return;
+      let piece = src.slice(textStart, endIdx);
+      if (trimInfo) piece = fdaiTrimDuplicateRouteLabel(piece, trimInfo);
+      if (piece) parent.appendChild(document.createTextNode(piece));
+    };
+    while (pos < n) {
+      const ch = src[pos];
+      if (ch === "(") {
+        const closeP = src.indexOf(")", pos + 1);
+        if (closeP > pos + 2 && closeP - pos <= 96) {
+          let inner = src.slice(pos + 1, closeP).trim();
+          if (inner.startsWith("`") && inner.endsWith("`")) inner = inner.slice(1, -1).trim();
+          const info = fdaiParseConsoleRoute(inner);
+          if (info) {
+            flush(pos, info);
+            parent.appendChild(fdaiCreateConsoleRouteButton(info.href, info.label));
+            pos = closeP + 1;
+            textStart = pos;
+            continue;
+          }
+        }
+      }
+      if (ch === "/") {
+        const bare = fdaiScanBareRouteAt(src, pos);
+        if (bare) {
+          flush(pos, bare.info);
+          parent.appendChild(fdaiCreateConsoleRouteButton(bare.info.href, bare.info.label));
+          pos = bare.end;
+          textStart = pos;
+          continue;
+        }
+      }
+      pos += 1;
+    }
+    flush(n, null);
+  }
+
+  function fdaiUpgradeElementConsoleRoutes(rootEl) {
+    if (!(rootEl instanceof Element)) return;
+    const skipTags = new Set(["A", "BUTTON", "PRE", "SCRIPT", "STYLE", "TEXTAREA", "INPUT"]);
+    const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
+    const textNodes = [];
+    let cur = walker.nextNode();
+    while (cur) {
+      const p = cur.parentElement;
+      if (p && !skipTags.has(p.tagName) && !p.closest("a, button, pre")) {
+        const val = cur.nodeValue || "";
+        if (val.includes("/")) textNodes.push(cur);
+      }
+      cur = walker.nextNode();
+    }
+    for (const tn of textNodes) {
+      const val = tn.nodeValue || "";
+      const testFrag = document.createDocumentFragment();
+      fdaiAppendPlainTextWithRouteButtons(testFrag, val);
+      if (testFrag.querySelector("a.chat-route-btn")) {
+        tn.parentNode.replaceChild(testFrag, tn);
+      }
+    }
+    rootEl.querySelectorAll("code.cs-inline-code, code.chat-inline-code, code.inline-code").forEach((codeEl) => {
+      if (codeEl.closest("pre, a, button")) return;
+      const info = fdaiParseConsoleRoute(codeEl.textContent || "");
+      if (info) {
+        codeEl.replaceWith(fdaiCreateConsoleRouteButton(info.href, info.label));
+      }
+    });
+  }
+
+  window.fdaiConsoleRouteButtons = {
+    parse: fdaiParseConsoleRoute,
+    createButton: fdaiCreateConsoleRouteButton,
+    appendTextWithRoutes: fdaiAppendPlainTextWithRouteButtons,
+    upgradeElement: fdaiUpgradeElementConsoleRoutes,
+  };
+
   function fdaiRenderInlineMarkdown(targetEl, rawText) {
     if (!(targetEl instanceof Element)) return;
     const text = String(rawText ?? "");
@@ -1085,13 +1302,21 @@
     let last = 0;
     let m;
     while ((m = re.exec(text)) !== null) {
-      if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+      if (m.index > last) {
+        fdaiAppendPlainTextWithRouteButtons(frag, text.slice(last, m.index));
+      }
       const tok = m[0];
       if (tok.startsWith("`") && tok.endsWith("`")) {
-        const code = document.createElement("code");
-        code.className = "cs-inline-code";
-        code.textContent = tok.slice(1, -1);
-        frag.appendChild(code);
+        const inner = tok.slice(1, -1);
+        const routeInfo = fdaiParseConsoleRoute(inner);
+        if (routeInfo) {
+          frag.appendChild(fdaiCreateConsoleRouteButton(routeInfo.href, routeInfo.label));
+        } else {
+          const code = document.createElement("code");
+          code.className = "cs-inline-code";
+          code.textContent = inner;
+          frag.appendChild(code);
+        }
       } else if (tok.startsWith("**") && tok.endsWith("**")) {
         const strong = document.createElement("strong");
         strong.className = "cs-md-strong";
@@ -1110,22 +1335,29 @@
       } else {
         const lm = tok.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
         if (lm) {
-          const a = document.createElement("a");
-          a.className = "cs-md-link";
-          a.href = lm[2];
-          if (/^https?:\/\//i.test(lm[2])) {
-            a.target = "_blank";
-            a.rel = "noopener noreferrer";
+          const routeInfo = fdaiParseConsoleRoute(lm[2]);
+          if (routeInfo) {
+            frag.appendChild(fdaiCreateConsoleRouteButton(routeInfo.href, lm[1].trim() || routeInfo.label));
+          } else {
+            const a = document.createElement("a");
+            a.className = "cs-md-link";
+            a.href = lm[2];
+            if (/^https?:\/\//i.test(lm[2])) {
+              a.target = "_blank";
+              a.rel = "noopener noreferrer";
+            }
+            a.textContent = lm[1];
+            frag.appendChild(a);
           }
-          a.textContent = lm[1];
-          frag.appendChild(a);
         } else {
-          frag.appendChild(document.createTextNode(tok));
+          fdaiAppendPlainTextWithRouteButtons(frag, tok);
         }
       }
       last = m.index + tok.length;
     }
-    if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+    if (last < text.length) {
+      fdaiAppendPlainTextWithRouteButtons(frag, text.slice(last));
+    }
     targetEl.replaceChildren(frag);
   }
 

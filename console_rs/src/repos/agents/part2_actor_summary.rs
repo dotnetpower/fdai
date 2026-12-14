@@ -3,7 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
 pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
     let totals_sql = "SELECT count(*), \
                       count(*) FILTER (WHERE mode = 'shadow'), \
@@ -64,14 +63,18 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
         let last_seen_ms = cell_i64(row, 5).unwrap_or(0);
         let count_7d = cell_i64(row, 6).unwrap_or(0);
 
-        let raw_entry = raw_actor_totals.entry(actor.clone()).or_insert_with(|| {
-            (0_i64, String::new(), BTreeSet::new())
-        });
+        let raw_entry = raw_actor_totals
+            .entry(actor.clone())
+            .or_insert_with(|| (0_i64, String::new(), BTreeSet::new()));
         raw_entry.0 = raw_entry.0.saturating_add(count);
         if last_seen > raw_entry.1 {
             raw_entry.1 = last_seen.clone();
         }
-        for m in modes_csv.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        for m in modes_csv
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             raw_entry.2.insert(m.to_string());
         }
 
@@ -90,7 +93,11 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
                 } else if last_seen_ms > agg.last_seen_epoch_ms {
                     agg.last_seen_epoch_ms = last_seen_ms;
                 }
-                for m in modes_csv.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                for m in modes_csv
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
                     agg.modes.insert(m.to_string());
                 }
                 if agg.top_actions.len() < 6 {
@@ -242,8 +249,7 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
     for name in PANTHEON_NAMES {
         if let Some(agg) = pantheon_map.get(name) {
             let total = agg.direct_count.saturating_add(agg.attributed_count);
-            let status =
-                classify_agent_status_with_recency(total, agg.last_seen_epoch_ms, now_ms);
+            let status = classify_agent_status_with_recency(total, agg.last_seen_epoch_ms, now_ms);
             let recent_24h = agg.last_seen_epoch_ms > 0
                 && now_ms.saturating_sub(agg.last_seen_epoch_ms) <= RECENT_ACTIVE_WINDOW_MS;
             match status {
@@ -309,11 +315,7 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
     })
 }
 
-pub async fn fetch_agent_detail(
-    db: &DbHandle,
-    agent_name: &str,
-    limit: Option<usize>,
-) -> Value {
+pub async fn fetch_agent_detail(db: &DbHandle, agent_name: &str, limit: Option<usize>) -> Value {
     let lim = clamp_limit(limit, 20, 100);
     let where_clause = build_agent_where_clause(agent_name);
 
@@ -519,7 +521,7 @@ pub async fn fetch_handover_stewardship(db: &DbHandle) -> Value {
         })
         .unwrap_or_default();
 
-    json!({
+    let mut out = json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
         "projection_key": "operator-projection:operations:stewardship.coverage",
@@ -530,7 +532,344 @@ pub async fn fetch_handover_stewardship(db: &DbHandle) -> Value {
         "identity_health": parsed.get("identity_health").cloned().unwrap_or(Value::Null),
         "readiness_observation_count": obs_count,
         "readiness_observations": readiness_observations
-    })
+    });
+    apply_handover_steward_overrides(db, &mut out).await;
+    out
+}
+
+pub const HANDOVER_STEWARD_OVERRIDES_KV_KEY: &str = "runtime:agents:stewardship:overrides:v1";
+
+fn sanitize_steward_field(raw: &str, max_len: usize) -> String {
+    raw.trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(max_len)
+        .collect()
+}
+
+fn is_zero_placeholder_id(raw: &str) -> bool {
+    let t = raw.trim();
+    t.is_empty()
+        || t == "미지정"
+        || t == "미배정"
+        || t == "unassigned"
+        || t == "00000000-0000-0000-0000-000000000000"
+        || t.starts_with("00000000-0000-0000-0000-")
+}
+
+/// Merges PostgreSQL-persisted human stewardship & escalation assignments
+/// (`runtime:agents:stewardship:overrides:v1`) into a handover projection payload.
+/// Never alters agent names, role bindings, RBAC, approval, or execution authority.
+pub async fn apply_handover_steward_overrides(db: &DbHandle, payload: &mut Value) {
+    if !db.is_configured() {
+        return;
+    }
+    let ov_sql = format!(
+        "SELECT value::text, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+         FROM state_kv WHERE key = {} LIMIT 1",
+        pg_quote_literal(HANDOVER_STEWARD_OVERRIDES_KV_KEY)
+    );
+    let Ok(qr) = db.query_single_readonly(&ov_sql).await else {
+        return;
+    };
+    let Some(row) = qr.rows.first() else {
+        return;
+    };
+    let ov_raw = cell_str(row, 0);
+    let ov_updated_at = cell_str(row, 1);
+    let Ok(ov_doc) = serde_json::from_str::<Value>(&ov_raw) else {
+        return;
+    };
+    let Some(ov_agents) = ov_doc.get("agents").and_then(Value::as_object) else {
+        return;
+    };
+    if ov_agents.is_empty() {
+        return;
+    }
+    if let Some(map_agents) = payload
+        .pointer_mut("/map/agents")
+        .and_then(Value::as_array_mut)
+    {
+        for entry in map_agents.iter_mut() {
+            let ag_name = entry
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let Some(ov) = ov_agents.get(&ag_name).and_then(Value::as_object) else {
+                continue;
+            };
+            let primary = ov
+                .get("primary")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            let backup = ov
+                .get("backup")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            let sla = ov
+                .get("sla")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            let mut stewards = Vec::new();
+            if !primary.is_empty() {
+                stewards.push(json!({ "duty": "primary", "id": primary }));
+            }
+            if !backup.is_empty() {
+                stewards.push(json!({ "duty": "backup", "id": backup }));
+            }
+            if let Some(obj) = entry.as_object_mut() {
+                let bf = stewards.len();
+                obj.insert(String::from("stewards"), Value::Array(stewards));
+                obj.insert(String::from("bus_factor"), json!(bf));
+                if !sla.is_empty() {
+                    obj.insert(String::from("escalation_sla"), json!(sla));
+                }
+                obj.insert(String::from("persisted_override"), json!(true));
+            }
+        }
+    }
+    // Recompute truthful coverage summary from merged map.agents
+    let mut assigned_agents: usize = 0;
+    let mut unassigned_agents: usize = 0;
+    let mut single_point_agents: usize = 0;
+    let mut total_agents: usize = 0;
+    let mut assigned_set: BTreeSet<String> = BTreeSet::new();
+    let mut dual_set: BTreeSet<String> = BTreeSet::new();
+    if let Some(map_agents) = payload.pointer("/map/agents").and_then(Value::as_array) {
+        total_agents = map_agents.len();
+        for entry in map_agents {
+            let name = entry.get("name").and_then(Value::as_str).unwrap_or("");
+            let autonomous = entry
+                .get("autonomous")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let stewards = entry
+                .get("stewards")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let valid_stewards: Vec<&str> = stewards
+                .iter()
+                .filter_map(|s| s.get("id").and_then(Value::as_str))
+                .filter(|id| !is_zero_placeholder_id(id))
+                .collect();
+            if valid_stewards.is_empty() {
+                if !autonomous {
+                    unassigned_agents += 1;
+                }
+            } else {
+                assigned_agents += 1;
+                assigned_set.insert(name.to_string());
+                if valid_stewards.len() == 1 {
+                    single_point_agents += 1;
+                } else {
+                    dual_set.insert(name.to_string());
+                }
+            }
+        }
+    }
+    if let Some(cov) = payload.get_mut("coverage").and_then(Value::as_object_mut) {
+        cov.insert(String::from("total_agents"), json!(total_agents));
+        cov.insert(String::from("assigned_agents"), json!(assigned_agents));
+        cov.insert(String::from("unassigned_agents"), json!(unassigned_agents));
+        cov.insert(
+            String::from("single_point_agents"),
+            json!(single_point_agents),
+        );
+        cov.insert(
+            String::from("ready"),
+            json!(unassigned_agents == 0 && single_point_agents == 0),
+        );
+        if let Some(findings) = cov.get_mut("findings").and_then(Value::as_array_mut) {
+            findings.retain(|f| {
+                let ag = f.get("agent").and_then(Value::as_str).unwrap_or("");
+                let code = f.get("code").and_then(Value::as_str).unwrap_or("");
+                if assigned_set.contains(ag)
+                    && (code == "missing_steward" || code == "placeholder_steward")
+                {
+                    return false;
+                }
+                if dual_set.contains(ag)
+                    && (code == "backup_missing"
+                        || code == "single_point_risk"
+                        || code == "bus_factor_one")
+                {
+                    return false;
+                }
+                true
+            });
+        }
+    }
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert(
+            String::from("steward_overrides"),
+            Value::Object(ov_agents.clone()),
+        );
+        if !ov_updated_at.is_empty() {
+            obj.insert(String::from("updated_at"), json!(ov_updated_at));
+        }
+    }
+}
+
+/// Persists a validated human steward assignment (primary, optional backup, escalation SLA)
+/// for one of the 15 fixed Pantheon agents into PostgreSQL `state_kv` with audit logging.
+/// Grants zero execution authority and never alters agent roles or RBAC.
+pub async fn upsert_handover_steward_assignment(
+    db: &DbHandle,
+    agent: &str,
+    primary: &str,
+    backup: &str,
+    sla: &str,
+    actor: &str,
+) -> (u16, Value) {
+    let clean_agent = agent.trim();
+    let Some(&canonical_agent) = PANTHEON_NAMES
+        .iter()
+        .find(|n| n.eq_ignore_ascii_case(clean_agent))
+    else {
+        return (
+            400,
+            json!({
+                "ok": false,
+                "error": "invalid_agent_name",
+                "message": "Agent must be one of the 15 fixed Pantheon agents.",
+                "grants_execution_authority": false
+            }),
+        );
+    };
+    let clean_primary = sanitize_steward_field(primary, 80);
+    let clean_backup = sanitize_steward_field(backup, 80);
+    let clean_sla = sanitize_steward_field(sla, 80);
+    if clean_primary.chars().count() < 2 || is_zero_placeholder_id(&clean_primary) {
+        return (
+            400,
+            json!({
+                "ok": false,
+                "error": "invalid_primary_steward",
+                "message": "Primary steward name must be at least 2 characters.",
+                "grants_execution_authority": false
+            }),
+        );
+    }
+    if !clean_backup.is_empty() && clean_primary.eq_ignore_ascii_case(&clean_backup) {
+        return (
+            400,
+            json!({
+                "ok": false,
+                "error": "duplicate_primary_and_backup",
+                "message": "Primary and backup stewards must be different people.",
+                "grants_execution_authority": false
+            }),
+        );
+    }
+    if !db.is_configured() {
+        return (
+            503,
+            json!({
+                "ok": false,
+                "error": "postgres_unconfigured",
+                "grants_execution_authority": false
+            }),
+        );
+    }
+    if !db.mutations_allowed() {
+        return (
+            403,
+            json!({
+                "ok": false,
+                "error": "db_writes_disabled",
+                "grants_execution_authority": false
+            }),
+        );
+    }
+
+    let read_sql = format!(
+        "SELECT value::text FROM state_kv WHERE key = {} LIMIT 1",
+        pg_quote_literal(HANDOVER_STEWARD_OVERRIDES_KV_KEY)
+    );
+    let mut agents_map: Map<String, Value> = db
+        .query_single_readonly(&read_sql)
+        .await
+        .ok()
+        .and_then(|qr| qr.rows.first().map(|r| cell_str(r, 0)))
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|v| v.get("agents").and_then(Value::as_object).cloned())
+        .unwrap_or_default();
+
+    let clean_actor = if actor.trim().is_empty() {
+        "console-operator"
+    } else {
+        actor.trim()
+    };
+    let now_iso = fdai_http_runtime::format_utc_rfc3339_now();
+    let effective_sla = if clean_sla.is_empty() {
+        String::from("15분 내 2차 호출")
+    } else {
+        clean_sla
+    };
+    agents_map.insert(
+        canonical_agent.to_string(),
+        json!({
+            "primary": clean_primary,
+            "backup": clean_backup,
+            "sla": effective_sla,
+            "updated_at": now_iso,
+            "updated_by": clean_actor
+        }),
+    );
+
+    let payload = json!({
+        "schema_version": "fdai.stewardship-overrides.v1",
+        "accountability_only": true,
+        "grants_execution_authority": false,
+        "updated_at": now_iso,
+        "agents": Value::Object(agents_map)
+    });
+    let now_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let idem_key = format!("agents-handover-steward:{canonical_agent}:{now_unix}");
+    match db
+        .execute_audited_kv_mutation(
+            HANDOVER_STEWARD_OVERRIDES_KV_KEY,
+            &payload.to_string(),
+            clean_actor,
+            "agents.handover.steward_assign",
+            &idem_key,
+        )
+        .await
+    {
+        Ok(_) => {
+            let updated = fetch_handover_stewardship(db).await;
+            (
+                200,
+                json!({
+                    "ok": true,
+                    "persisted": true,
+                    "agent": canonical_agent,
+                    "primary": clean_primary,
+                    "backup": clean_backup,
+                    "sla": effective_sla,
+                    "updated_at": now_iso,
+                    "grants_execution_authority": false,
+                    "data": updated
+                }),
+            )
+        }
+        Err(err) => (
+            500,
+            json!({
+                "ok": false,
+                "error": "steward_persist_failed",
+                "message": err.to_string(),
+                "grants_execution_authority": false
+            }),
+        ),
+    }
 }
 
 pub async fn fetch_activity(
@@ -854,8 +1193,12 @@ pub async fn fetch_activity(
     items.sort_by(|a, b| {
         let ta = a["created_at_ms"].as_i64().unwrap_or(0);
         let tb = b["created_at_ms"].as_i64().unwrap_or(0);
-        tb.cmp(&ta)
-            .then_with(|| b["seq"].as_i64().unwrap_or(0).cmp(&a["seq"].as_i64().unwrap_or(0)))
+        tb.cmp(&ta).then_with(|| {
+            b["seq"]
+                .as_i64()
+                .unwrap_or(0)
+                .cmp(&a["seq"].as_i64().unwrap_or(0))
+        })
     });
     items.truncate(lim);
 
@@ -963,8 +1306,8 @@ pub async fn fetch_skills(db: &DbHandle) -> Value {
         .iter()
         .map(|row| {
             let resolved_raw = cell_str(row, 8);
-            let resolved_actions = serde_json::from_str::<Value>(&resolved_raw)
-                .unwrap_or_else(|_| json!({}));
+            let resolved_actions =
+                serde_json::from_str::<Value>(&resolved_raw).unwrap_or_else(|_| json!({}));
             json!({
                 "definition_id": cell_str(row, 0),
                 "workflow_name": cell_str(row, 1),
@@ -1010,7 +1353,11 @@ pub async fn fetch_capabilities(db: &DbHandle) -> Value {
     );
 
     let Ok(res) = db.query_single_readonly(&sql).await else {
-        return db.not_measured("agents", "/api/v4/agents/capabilities", "postgres_unreachable");
+        return db.not_measured(
+            "agents",
+            "/api/v4/agents/capabilities",
+            "postgres_unreachable",
+        );
     };
     let Some(row) = res.rows.first() else {
         return db.not_measured(
@@ -1209,4 +1556,3 @@ pub async fn fetch_stream_snapshot(db: &DbHandle) -> Value {
         "inventory_telemetry": inv_telemetry
     })
 }
-

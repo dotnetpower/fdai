@@ -102,16 +102,46 @@ async fn require_advisor_mutation_auth(
 pub fn router() -> Router<AppState> {
     Router::new()
         // Permanent redirects from legacy standalone /advisor/* routes to native integrated panels
-        .route("/advisor", get(|| async { Redirect::permanent("/overview/dashboard") }))
-        .route("/advisor/overview", get(|| async { Redirect::permanent("/overview/dashboard") }))
-        .route("/advisor/score", get(|| async { Redirect::permanent("/overview/verticals") }))
-        .route("/advisor/recommendations", get(|| async { Redirect::permanent("/governance/rules") }))
-        .route("/advisor/retirements", get(|| async { Redirect::permanent("/governance/rules?advisor_view=retirements") }))
-        .route("/advisor/assessments", get(|| async { Redirect::permanent("/governance/rules?advisor_view=assessments") }))
-        .route("/advisor/workbooks", get(|| async { Redirect::permanent("/governance/ontology") }))
-        .route("/advisor/alerts", get(|| async { Redirect::permanent("/operations/alert-quality") }))
-        .route("/advisor/digests", get(|| async { Redirect::permanent("/evidence/reports") }))
-        .route("/advisor/config", get(|| async { Redirect::permanent("/settings/runtime") }))
+        .route(
+            "/advisor",
+            get(|| async { Redirect::permanent("/overview/dashboard") }),
+        )
+        .route(
+            "/advisor/overview",
+            get(|| async { Redirect::permanent("/overview/dashboard") }),
+        )
+        .route(
+            "/advisor/score",
+            get(|| async { Redirect::permanent("/overview/verticals") }),
+        )
+        .route(
+            "/advisor/recommendations",
+            get(|| async { Redirect::permanent("/governance/rules") }),
+        )
+        .route(
+            "/advisor/retirements",
+            get(|| async { Redirect::permanent("/governance/rules?advisor_view=retirements") }),
+        )
+        .route(
+            "/advisor/assessments",
+            get(|| async { Redirect::permanent("/governance/rules?advisor_view=assessments") }),
+        )
+        .route(
+            "/advisor/workbooks",
+            get(|| async { Redirect::permanent("/governance/ontology") }),
+        )
+        .route(
+            "/advisor/alerts",
+            get(|| async { Redirect::permanent("/operations/alert-quality") }),
+        )
+        .route(
+            "/advisor/digests",
+            get(|| async { Redirect::permanent("/evidence/reports") }),
+        )
+        .route(
+            "/advisor/config",
+            get(|| async { Redirect::permanent("/settings/runtime") }),
+        )
         .route("/api/v4/advisor/overview", get(api_advisor_overview))
         .route("/api/v4/advisor/score", get(api_advisor_score))
         .route(
@@ -481,7 +511,11 @@ async fn api_advisor_recommendations(
     .await;
 
     let pillar_f = q.pillar.as_deref().unwrap_or("all").to_ascii_lowercase();
-    let viewing_f = q.viewing.as_deref().unwrap_or("active").to_ascii_lowercase();
+    let viewing_f = q
+        .viewing
+        .as_deref()
+        .unwrap_or("active")
+        .to_ascii_lowercase();
     let subcat_f = q
         .subcategory
         .as_deref()
@@ -493,7 +527,12 @@ async fn api_advisor_recommendations(
         .as_deref()
         .unwrap_or("all")
         .to_ascii_lowercase();
-    let search_f = q.search.as_deref().unwrap_or("").trim().to_ascii_lowercase();
+    let search_f = q
+        .search
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
 
     let mut items: Vec<Value> = Vec::new();
     let mut subcats: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
@@ -544,7 +583,11 @@ async fn api_advisor_recommendations(
         items.push(summarize_rule_for_list(r));
     }
 
-    let sort_f = q.sort.as_deref().unwrap_or("score_desc").to_ascii_lowercase();
+    let sort_f = q
+        .sort
+        .as_deref()
+        .unwrap_or("score_desc")
+        .to_ascii_lowercase();
     match sort_f.as_str() {
         "savings_desc" => items.sort_by(|a, b| {
             b.get("total_yearly_savings_usd")
@@ -654,7 +697,10 @@ async fn api_advisor_recommendation_detail(
 ) -> Response {
     let _auth = extract_auth(&headers);
     if !is_safe_rule_id(&rule_id) {
-        return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": "invalid_rule_id" }));
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "invalid_rule_id" }),
+        );
     }
     let snap = adv_repo::evaluate_live(
         &state.db,
@@ -718,7 +764,10 @@ async fn api_advisor_disposition(
         return resp;
     }
     if !is_safe_rule_id(&rule_id) {
-        return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": "invalid_rule_id" }));
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "invalid_rule_id" }),
+        );
     }
     if body.resource_ids.is_empty() || body.resource_ids.len() > MAX_RESOURCE_IDS {
         return json_no_store(
@@ -760,7 +809,10 @@ async fn api_advisor_review_fix(
         return resp;
     }
     if !is_safe_rule_id(&rule_id) {
-        return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": "invalid_rule_id" }));
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "invalid_rule_id" }),
+        );
     }
     if body.resource_ids.len() > MAX_RESOURCE_IDS {
         return json_no_store(
@@ -909,7 +961,12 @@ async fn api_advisor_create_assessment(
     let name = body.name.trim();
     let framework = body.framework.trim();
     let workload = body.workload.trim();
-    if name.is_empty() || name.len() > 160 || workload.is_empty() || workload.len() > 160 || has_control_chars(name) {
+    if name.is_empty()
+        || name.len() > 160
+        || workload.is_empty()
+        || workload.len() > 160
+        || has_control_chars(name)
+    {
         return json_no_store(
             StatusCode::BAD_REQUEST,
             json!({ "error": "invalid assessment name or workload" }),
@@ -1179,28 +1236,47 @@ async fn api_advisor_upsert_alert(
         return resp;
     }
     let name = body.name.trim();
-    if name.is_empty() || name.len() > 160 || has_control_chars(name) || has_control_chars(&body.description) {
+    if name.is_empty()
+        || name.len() > 160
+        || has_control_chars(name)
+        || has_control_chars(&body.description)
+    {
         return json_no_store(
             StatusCode::BAD_REQUEST,
             json!({ "error": "invalid alert name or description" }),
         );
     }
     if !ALLOWED_ALERT_SIGNALS.contains(&body.signal.as_str()) {
-        return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": "invalid_alert_signal" }));
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "invalid_alert_signal" }),
+        );
     }
     if !ALLOWED_PILLARS.contains(&body.category.as_str()) {
-        return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": "invalid_alert_category" }));
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "invalid_alert_category" }),
+        );
     }
     if !ALLOWED_IMPACTS.contains(&body.impact.as_str()) {
-        return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": "invalid_alert_impact" }));
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "invalid_alert_impact" }),
+        );
     }
     if body.channels.len() > MAX_CHANNELS {
-        return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": "too_many_channels" }));
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "too_many_channels" }),
+        );
     }
     let clean_rule_id = body.rule_id.filter(|s| !s.trim().is_empty());
     if let Some(ref rid) = clean_rule_id {
         if !is_safe_rule_id(rid) {
-            return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": "invalid_rule_id" }));
+            return json_no_store(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "invalid_rule_id" }),
+            );
         }
     }
     let item = AdvisorAlertItem {
@@ -1696,7 +1772,9 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("POST")
-                    .uri("/api/v4/advisor/recommendations/adv.rel.vm-availability-zones/disposition")
+                    .uri(
+                        "/api/v4/advisor/recommendations/adv.rel.vm-availability-zones/disposition",
+                    )
                     .header("content-type", "application/json")
                     .body(Body::from(
                         r#"{"resource_ids":["r1"],"action":"dismiss","reason":"short"}"#,

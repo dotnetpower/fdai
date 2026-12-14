@@ -6,7 +6,8 @@ use super::*;
 pub(super) const EMBEDDED_CSA_DEVOPS_JSON: &str =
     include_str!("../../../../rule-catalog/framework-assessments/csa-assessments/devops.json");
 
-pub(super) const ASSESSMENT_INTERVIEWS_KV_KEY: &str = "operator-state:governance:assessment-interviews";
+pub(super) const ASSESSMENT_INTERVIEWS_KV_KEY: &str =
+    "operator-state:governance:assessment-interviews";
 
 pub(super) static CSA_ASSESSMENT_CATALOGS: OnceLock<HashMap<&'static str, Value>> = OnceLock::new();
 
@@ -92,7 +93,8 @@ pub async fn load_assessment_interviews(db: &DbHandle) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-pub(super) static ASSESSMENT_INTERVIEWS_WRITE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+pub(super) static ASSESSMENT_INTERVIEWS_WRITE_LOCK: OnceLock<tokio::sync::Mutex<()>> =
+    OnceLock::new();
 
 pub(super) fn assessment_interviews_write_lock() -> &'static tokio::sync::Mutex<()> {
     ASSESSMENT_INTERVIEWS_WRITE_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
@@ -152,8 +154,8 @@ pub(super) fn sanitize_optional_evidence_ref(raw: &str) -> Result<String, (u16, 
         ));
     }
     let low = trimmed.to_ascii_lowercase();
-    let is_safe = low.starts_with("https://")
-        || (trimmed.starts_with('/') && !trimmed.starts_with("//"));
+    let is_safe =
+        low.starts_with("https://") || (trimmed.starts_with('/') && !trimmed.starts_with("//"));
     if !is_safe {
         return Err((
             400,
@@ -188,7 +190,9 @@ pub async fn save_assessment_interview(
         ));
     }
     let cid_norm = cid.to_ascii_uppercase();
-    if is_csa_assessment_key(canon_key).is_some() && !catalog_contains_control_id(canon_key, &cid_norm) {
+    if is_csa_assessment_key(canon_key).is_some()
+        && !catalog_contains_control_id(canon_key, &cid_norm)
+    {
         return Err((
             400,
             json!({ "code": "unknown_control_id", "message": "Control ID does not exist in the selected assessment catalog." }),
@@ -298,8 +302,10 @@ pub async fn fetch_csa_assessment(
     let off = offset.unwrap_or(0).min(10_000);
     let q_low = clean_opt(search).map(|s| s.to_ascii_lowercase());
 
-    let (interviews, observed_types, baseline_outcomes, shield_outcomes, onto_index) = if db.is_configured() {
-        let obs_sql = "SELECT DISTINCT lower(COALESCE(NULLIF(resource_type,''), object_type, '')) FROM ontology_resource LIMIT 400";
+    let (interviews, observed_types, baseline_outcomes, shield_outcomes, onto_index) = if db
+        .is_configured()
+    {
+        let obs_sql = "SELECT DISTINCT lower(COALESCE(NULLIF(properties->>'type',''), NULLIF(properties->>'resource_type',''), object_type, '')) FROM ontology_resource LIMIT 400";
         let (iv, obs_res, bo, so, oi) = tokio::join!(
             load_assessment_interviews(db),
             db.query_single_readonly(obs_sql),
@@ -346,21 +352,39 @@ pub async fn fetch_csa_assessment(
     let mut enriched = Vec::with_capacity(raw_controls.len());
     for ctrl in &raw_controls {
         let control_id = ctrl.get("control_id").and_then(Value::as_str).unwrap_or("");
-        let code = ctrl.get("code").and_then(Value::as_str).unwrap_or(control_id);
+        let code = ctrl
+            .get("code")
+            .and_then(Value::as_str)
+            .unwrap_or(control_id);
         let title_en = ctrl.get("title").and_then(Value::as_str).unwrap_or("");
-        let title_ko = ctrl.get("title_ko").and_then(Value::as_str).unwrap_or(title_en);
-        let area_en = ctrl.get("area").and_then(Value::as_str).unwrap_or("General");
-        let area_ko = ctrl.get("area_ko").and_then(Value::as_str).unwrap_or(area_en);
+        let title_ko = ctrl
+            .get("title_ko")
+            .and_then(Value::as_str)
+            .unwrap_or(title_en);
+        let area_en = ctrl
+            .get("area")
+            .and_then(Value::as_str)
+            .unwrap_or("General");
+        let area_ko = ctrl
+            .get("area_ko")
+            .and_then(Value::as_str)
+            .unwrap_or(area_en);
         let tier = ctrl
             .get("automation_tier")
             .and_then(Value::as_str)
             .unwrap_or("manual_evidence");
-        let severity = ctrl.get("severity").and_then(Value::as_str).unwrap_or("medium");
+        let severity = ctrl
+            .get("severity")
+            .and_then(Value::as_str)
+            .unwrap_or("medium");
         let owner_slot = ctrl
             .get("owner_slot")
             .and_then(Value::as_str)
             .unwrap_or("governance-owner");
-        let cadence_days = ctrl.get("cadence_days").and_then(Value::as_u64).unwrap_or(90);
+        let cadence_days = ctrl
+            .get("cadence_days")
+            .and_then(Value::as_u64)
+            .unwrap_or(90);
         let q_type = ctrl
             .get("question_type")
             .and_then(Value::as_str)
@@ -370,7 +394,10 @@ pub async fn fetch_csa_assessment(
             .get("interview_guide_ko")
             .and_then(Value::as_str)
             .unwrap_or("");
-        let azure_service = ctrl.get("azure_service").and_then(Value::as_str).unwrap_or("");
+        let azure_service = ctrl
+            .get("azure_service")
+            .and_then(Value::as_str)
+            .unwrap_or("");
         let choices = ctrl.get("choices").cloned().unwrap_or_else(|| json!([]));
         let crosswalk: Vec<String> = ctrl
             .get("crosswalk")
@@ -519,8 +546,10 @@ pub async fn fetch_csa_assessment(
         };
 
         if let Some(q) = &q_low {
-            let hay = format!("{control_id} {code} {title_ko} {title_en} {area_ko} {area_en} {azure_service}")
-                .to_ascii_lowercase();
+            let hay = format!(
+                "{control_id} {code} {title_ko} {title_en} {area_ko} {area_en} {azure_service}"
+            )
+            .to_ascii_lowercase();
             if !hay.contains(q.as_str()) {
                 continue;
             }
@@ -637,29 +666,36 @@ pub async fn fetch_frameworks(
         _ => None,
     };
 
-    let (counts_res, rule_snap_res, controls_res, onto_index, baseline_outcomes, shield_outcomes, interviews) =
-        if let Some(kv_key) = target_key {
-            let (a, b, c, oi, bo, so, iv) = tokio::join!(
-                db.query_single_readonly(counts_sql),
-                load_rule_catalog_snapshot(db),
-                load_framework_controls_cached(db, kv_key),
-                load_governance_ontology_index(db),
-                load_baseline_outcomes(db),
-                load_subscription_shield_live_outcomes(db),
-                load_assessment_interviews(db),
-            );
-            (a, b, Some(c), oi, bo, so, iv)
-        } else {
-            let (a, b, oi, bo, so, iv) = tokio::join!(
-                db.query_single_readonly(counts_sql),
-                load_rule_catalog_snapshot(db),
-                load_governance_ontology_index(db),
-                load_baseline_outcomes(db),
-                load_subscription_shield_live_outcomes(db),
-                load_assessment_interviews(db),
-            );
-            (a, b, None, oi, bo, so, iv)
-        };
+    let (
+        counts_res,
+        rule_snap_res,
+        controls_res,
+        onto_index,
+        baseline_outcomes,
+        shield_outcomes,
+        interviews,
+    ) = if let Some(kv_key) = target_key {
+        let (a, b, c, oi, bo, so, iv) = tokio::join!(
+            db.query_single_readonly(counts_sql),
+            load_rule_catalog_snapshot(db),
+            load_framework_controls_cached(db, kv_key),
+            load_governance_ontology_index(db),
+            load_baseline_outcomes(db),
+            load_subscription_shield_live_outcomes(db),
+            load_assessment_interviews(db),
+        );
+        (a, b, Some(c), oi, bo, so, iv)
+    } else {
+        let (a, b, oi, bo, so, iv) = tokio::join!(
+            db.query_single_readonly(counts_sql),
+            load_rule_catalog_snapshot(db),
+            load_governance_ontology_index(db),
+            load_baseline_outcomes(db),
+            load_subscription_shield_live_outcomes(db),
+            load_assessment_interviews(db),
+        );
+        (a, b, None, oi, bo, so, iv)
+    };
 
     let Ok(cq) = counts_res else {
         return db.not_measured(
@@ -711,16 +747,21 @@ pub async fn fetch_frameworks(
 
     let effective_msrc = load_effective_cve_catalog_async(db).await;
     let msrc_catalog = &effective_msrc.catalog;
-    let (msrc_proj_cnt, runtime_cves, _rt_db_ok) =
-        fetch_msrc_projection_and_runtime_cves(db).await;
+    let (msrc_proj_cnt, runtime_cves, _rt_db_ok) = fetch_msrc_projection_and_runtime_cves(db).await;
     let catalog_cve_cnt = msrc_catalog.cves.len() as i64;
     let msrc_urgent_cnt = msrc_catalog
         .cves
         .iter()
         .filter(|c| is_urgent_msrc_advisory(c, &runtime_cves))
         .count() as i64;
-    let msrc_cnt = if msrc_urgent_cnt > 0 {
-        msrc_urgent_cnt
+    let msrc_runtime_matched_early = msrc_catalog
+        .cves
+        .iter()
+        .filter(|c| runtime_cves.contains(&c.cve_id))
+        .count() as i64;
+    let runtime_extra_est = (runtime_cves.len() as i64).saturating_sub(msrc_runtime_matched_early);
+    let mut msrc_cnt = if msrc_urgent_cnt > 0 || runtime_extra_est > 0 {
+        msrc_urgent_cnt + runtime_extra_est
     } else {
         msrc_proj_cnt.max(rule_list_msrc_cnt)
     };
@@ -735,122 +776,47 @@ pub async fn fetch_frameworks(
         "msrc".to_string(),
         Value::String(msrc_catalog.source_revision.clone()),
     );
-    eval_sources.insert("msrc".to_string(), Value::String(msrc_eval_source.to_string()));
+    eval_sources.insert(
+        "msrc".to_string(),
+        Value::String(msrc_eval_source.to_string()),
+    );
 
     let mut controls: Vec<Value> = Vec::new();
     let mut fw_open_high_interviews = 0usize;
     let mut fw_answered_interviews = 0usize;
     let mut fw_auto_observed_cnt = 0usize;
     let mut fw_not_in_scope_cnt = 0usize;
+    let mut msrc_runtime_violated_cnt = 0usize;
+    let mut msrc_extra_runtime_cnt = 0usize;
+    let mut runtime_cves = runtime_cves;
 
     if target_fw == "msrc" {
-        let filtered = query_msrc_cves_from_cache(
+        let ops_sec = crate::repos::operations::fetch_security(db).await;
+        let msrc_page = build_msrc_framework_controls_page(
             msrc_catalog,
-            &runtime_cves,
+            &ops_sec,
+            &onto_index,
+            &interviews,
+            &mut runtime_cves,
             search,
-            None,
-            Some("urgent"),
-            None,
-            false,
             lim,
             off,
         );
-        for item in filtered.items {
-            let cve_id = item
-                .get("cve_id")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let title_ko = item
-                .get("title_ko")
-                .or_else(|| item.get("title"))
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let title_en = item
-                .get("title_en")
-                .or_else(|| item.get("title"))
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let sev = item
-                .get("severity")
-                .and_then(Value::as_str)
-                .unwrap_or("medium")
-                .to_string();
-            let exploit = item
-                .get("exploit_status")
-                .and_then(Value::as_str)
-                .unwrap_or("unproven")
-                .to_string();
-            let priority = item
-                .get("priority_tier")
-                .and_then(Value::as_str)
-                .unwrap_or("P2")
-                .to_string();
-            let sla_ko = item
-                .get("kev_sla_ko")
-                .and_then(Value::as_str)
-                .unwrap_or("표준 조치")
-                .to_string();
-            let runtime_hit = item
-                .get("runtime_detected")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let area_ko = if runtime_hit {
-                "런타임 실측 탐지 CVE".to_string()
-            } else if exploit == "exploited" {
-                "실제 악용 확인 (KEV)".to_string()
-            } else if item
-                .get("publicly_disclosed")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-            {
-                "미패치 공개 CVE (긴급)".to_string()
-            } else {
-                item.get("primary_product_name")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("MSRC CSAF 보안 권고")
-                    .to_string()
-            };
-            let sat = if runtime_hit || exploit == "exploited" {
-                "failed"
-            } else {
-                "unknown"
-            };
-            let rationale = item
-                .get("remediation_summary")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let source_url = item
-                .get("source_url")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let rec_actions = item
-                .get("recommended_actions")
-                .cloned()
-                .unwrap_or_else(|| json!([]));
-            controls.push(json!({
-                "control_id": cve_id,
-                "id": cve_id,
-                "framework": "msrc",
-                "title": title_en,
-                "title_ko": format!("[{priority} · {sla_ko}] {title_ko}"),
-                "area": exploit,
-                "area_ko": area_ko,
-                "severity": sev,
-                "rationale": utf8_truncate(&rationale, 500),
-                "source_url": source_url,
-                "owner_slot": "security-owner",
-                "satisfaction": sat,
-                "enablement": { "mode": if runtime_hit { "enforce" } else { "shadow" } },
-                "crosswalk": item.get("affected_products").cloned().unwrap_or_else(|| json!([])),
-                "rule_ids": rec_actions,
-                "cve_detail": item
-            }));
+        msrc_extra_runtime_cnt = msrc_page.extra_runtime_count;
+        msrc_runtime_violated_cnt = msrc_page.runtime_violated_in_page;
+        fw_auto_observed_cnt = msrc_page.auto_observed_count;
+        fw_not_in_scope_cnt = msrc_page.not_in_scope_count;
+        fw_answered_interviews = msrc_page.answered_interviews;
+        fw_open_high_interviews = msrc_page.open_high_interviews;
+        controls = msrc_page.controls;
+        if search.is_none() {
+            let refreshed_urgent = msrc_catalog
+                .cves
+                .iter()
+                .filter(|c| is_urgent_msrc_advisory(c, &runtime_cves))
+                .count() as i64;
+            msrc_cnt = (refreshed_urgent + msrc_extra_runtime_cnt as i64)
+                .max(msrc_proj_cnt.max(rule_list_msrc_cnt));
         }
     } else if let Some(Ok(fw_cache)) = controls_res {
         let search_low = clean_opt_bounded(search).map(|q| q.to_lowercase());
@@ -936,7 +902,8 @@ pub async fn fetch_frameworks(
                             auto_compliant += i64::try_from(so.compliant).unwrap_or(0);
                             auto_abstained += i64::try_from(so.abstained).unwrap_or(0);
                             v_refs.extend(so.sample_violated_resources.iter().cloned());
-                            last_ts_secs = last_ts_secs.max((so.observed_at_ms.max(0) as u64) / 1000);
+                            last_ts_secs =
+                                last_ts_secs.max((so.observed_at_ms.max(0) as u64) / 1000);
                         }
                     }
                 }
@@ -1074,6 +1041,16 @@ pub async fn fetch_frameworks(
         .iter()
         .filter(|c| runtime_cves.contains(&c.cve_id))
         .count() as i64;
+    let msrc_runtime_violated_total = if search.is_none() {
+        let extra_total = if target_fw == "msrc" {
+            msrc_extra_runtime_cnt
+        } else {
+            usize::try_from(runtime_cve_count.saturating_sub(msrc_runtime_matched)).unwrap_or(0)
+        };
+        extra_total + usize::try_from(msrc_runtime_matched).unwrap_or(0)
+    } else {
+        msrc_runtime_violated_cnt
+    };
 
     json!({
         "measurement_status": "measured",
@@ -1099,12 +1076,16 @@ pub async fn fetch_frameworks(
         "msrc_summary": {
             "total_cves": msrc_catalog.cves.len(),
             "total_advisories": msrc_catalog.total_advisories,
-            "urgent_advisories_count": msrc_urgent_cnt,
+            "urgent_advisories_count": msrc_cnt,
             "exploited_count": msrc_catalog.exploited_count,
             "publicly_disclosed_count": msrc_catalog.publicly_disclosed_count,
             "product_mapping_count": msrc_catalog.product_mapping_count,
             "runtime_detected_cves": runtime_cve_count,
             "runtime_msrc_matched": msrc_runtime_matched,
+            "runtime_violated_count": msrc_runtime_violated_total,
+            "interview_required_count": fw_open_high_interviews,
+            "operator_verified_count": fw_answered_interviews,
+            "not_in_scope_count": fw_not_in_scope_cnt,
             "source_revision": msrc_catalog.source_revision,
             "evaluation_source": msrc_eval_source
         },
