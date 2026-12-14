@@ -376,6 +376,34 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12
 .stencil-upload-row[hidden] { display: none; }
 .preflight-card, .diagnostics-card { border: 1px solid var(--setup-rule); border-radius: 8px; padding: 14px; background: var(--setup-surface); word-break: keep-all; overflow-wrap: break-word; }
 .toolchain-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+/* Simplified progressive-disclosure controls & 4-phase progress overview */
+fieldset#configuration-fields:disabled { opacity: 0.68; transition: opacity 0.16s ease; }
+.setup-disclosure { margin-top: 12px; }
+.setup-disclosure > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--setup-muted); list-style: none; display: flex; align-items: center; justify-content: flex-start; gap: 6px; user-select: none; }
+.setup-disclosure > summary::-webkit-details-marker { display: none; }
+.setup-disclosure > summary::before { content: "▸"; font-size: 11px; color: var(--setup-accent); transition: transform 0.14s ease; }
+.setup-disclosure[open] > summary::before { transform: rotate(90deg); }
+.setup-disclosure--card { margin-top: 0; background: var(--setup-surface); border: 1px solid var(--setup-rule); border-radius: 8px; padding: 14px 16px; }
+.setup-disclosure--card > summary { color: var(--setup-text); }
+.disclosure-pill { margin-left: auto; font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--setup-shade); color: var(--setup-muted); }
+.disclosure-pill[data-status="pass"] { background: var(--setup-success-bg); color: var(--setup-success); }
+.disclosure-pill[data-status="warn"] { background: var(--setup-warning-bg); color: var(--setup-warning); }
+.advanced-diag-stack { margin-top: 14px; display: flex; flex-direction: column; gap: 14px; }
+.stages-details-body { margin-top: 10px; }
+.stages-details-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.stages-details-toolbar .stage-list-head { flex: 1; border-bottom: 0; padding-bottom: 0; }
+.phase-overview { list-style: none; margin: 10px 0 4px; padding: 0; display: grid; gap: 8px; }
+.phase-overview-item { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 9px 11px; border: 1px solid var(--setup-rule); border-radius: 8px; background: var(--setup-shade); }
+.phase-overview-item--active { border-color: var(--setup-accent); background: var(--setup-active); }
+.phase-overview-item--completed { background: var(--setup-success-bg); }
+.phase-overview-item--failed { border-color: var(--setup-danger); background: var(--setup-danger-bg); }
+.phase-overview-num { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--setup-rule-strong); background: var(--setup-surface); font-size: 11.5px; font-weight: 700; color: var(--setup-muted); }
+.phase-overview-item--active .phase-overview-num { border-color: var(--setup-accent); color: var(--setup-accent); }
+.phase-overview-item--completed .phase-overview-num { border-color: var(--setup-success); color: var(--setup-success); }
+.phase-overview-body { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
+.phase-overview-body strong { font-size: 13px; color: var(--setup-text); }
+.phase-overview-meta { font-family: var(--setup-mono); font-size: 11.5px; color: var(--setup-muted); }
 .tool-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--setup-rule); font-size: 11.5px; font-family: var(--setup-mono); }
 .tool-chip .pf-dot { margin-top: 0; }
 .preflight-list { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 8px; }

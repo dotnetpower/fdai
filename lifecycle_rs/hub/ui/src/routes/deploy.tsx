@@ -44,7 +44,26 @@ const EDITIONS: readonly { id: string; en: string; ko: string }[] = [
   { id: "role-finops-cost", en: "Role: FinOps & Cost", ko: "Role: FinOps · 비용" },
 ];
 
-const REGIONS = ["koreacentral", "westus3", "eastus2", "japaneast", "westeurope", "southeastasia"] as const;
+const REGIONS: readonly { id: string; en: string; ko: string }[] = [
+  { id: "koreacentral", en: "Korea Central (koreacentral)", ko: "한국 중부 (koreacentral)" },
+  { id: "westus3", en: "West US 3 (westus3)", ko: "미국 서부 3 (westus3)" },
+  { id: "eastus2", en: "East US 2 (eastus2)", ko: "미국 동부 2 (eastus2)" },
+  { id: "japaneast", en: "Japan East (japaneast)", ko: "일본 동부 (japaneast)" },
+  { id: "westeurope", en: "West Europe (westeurope)", ko: "서유럽 (westeurope)" },
+  { id: "southeastasia", en: "Southeast Asia (southeastasia)", ko: "동남아시아 (southeastasia)" },
+];
+
+function friendlyChannelLabel(channel: string, locale: "en" | "ko"): string {
+  if (channel === "RELEASE") return tr(locale, "RELEASE (Stable)", "RELEASE (안정판)");
+  if (channel === "RELEASE_CANDIDATE") return tr(locale, "RELEASE_CANDIDATE (RC)", "RELEASE_CANDIDATE (RC)");
+  if (channel === "DEV") return tr(locale, "DEV (Internal)", "DEV (내부 테스트)");
+  return channel;
+}
+
+function shortChannelTag(channel: string): string {
+  if (channel === "RELEASE_CANDIDATE") return "RC";
+  return channel;
+}
 
 function readQueryDefaults(): {
   mode: DeployScenario;
@@ -202,10 +221,11 @@ export function DeployPage() {
     qs.set("database", bsDatabase);
     qs.set("region", bsRegion);
     qs.set("edition", bsEdition);
+    qs.set("lang", locale);
     if (bsChannel) qs.set("channel", bsChannel);
     if (bsReleaseId) qs.set("release", bsReleaseId);
     return `/setup?${qs.toString()}`;
-  }, [bsRuntime, bsDatabase, bsRegion, bsEdition, bsChannel, bsReleaseId]);
+  }, [bsRuntime, bsDatabase, bsRegion, bsEdition, bsChannel, bsReleaseId, locale]);
 
   const azureCliCommand = useMemo(
     () =>
@@ -269,75 +289,77 @@ export function DeployPage() {
     }
   }
 
+  const selectedEditionObj = EDITIONS.find((ed) => ed.id === bsEdition) ?? EDITIONS[0]!;
+  const selectedRegionObj = REGIONS.find((r) => r.id === bsRegion);
+  const selectedRuntimeSummary =
+    bsRuntime === "aks"
+      ? tr(locale, "AKS", "AKS")
+      : tr(locale, "Container Apps", "Container Apps");
+  const selectedDbSummary =
+    bsDatabase === "managed"
+      ? tr(locale, "Managed PostgreSQL", "관리형 PostgreSQL")
+      : tr(locale, "Self-hosted PostgreSQL", "자체 호스팅 PostgreSQL");
+
   return (
     <div class="lc-deploy-page">
       <div class="m-head">
         <div>
-          <p class="lc-kicker">{tr(locale, "DEPLOY & INSTALL CENTER", "설치 · 배포 센터")}</p>
-          <h1>{tr(locale, "Deploy & Install Center", "설치 · 배포 마법사")}</h1>
+          <h1>{tr(locale, "Deploy & Connect", "FDAI 설치 · 연결")}</h1>
           <p class="sub">
             {tr(
               locale,
-              "Choose your exact installation path: provision a new Azure environment, issue a signed upgrade Plan to an enrolled fleet, connect an existing cluster, or import an offline bundle.",
-              "목적에 맞는 설치 경로를 선택하세요: 새 Azure 환경 최초 설치, 등록된 환경 업그레이드 계획 발급, 기존 클러스터 에이전트 연결, 오프라인 번들 설치를 단계별로 안내합니다.",
+              "Pick what you want to do. Recommended defaults are pre-selected so you can start right away.",
+              "원하는 작업을 선택하세요. 추천 설정이 기본으로 채워져 있어 바로 시작할 수 있습니다.",
             )}
           </p>
         </div>
         <div class="acts">
           <Link href={availableReleasesPath()} class="btn">
-            {tr(locale, "Browse catalog", "카탈로그 보기")}
+            {tr(locale, "View releases", "버전 목록 보기")}
           </Link>
         </div>
       </div>
 
-      <section class="lc-scenario-grid" aria-label={tr(locale, "Deployment scenarios", "설치 시나리오 선택")}>
+      <section class="lc-scenario-grid lc-scenario-grid--3" aria-label={tr(locale, "Choose a task", "작업 선택")}>
         {(
           [
             {
               id: "bootstrap" as const,
-              step: "01",
-              title: tr(locale, "New Azure Environment", "새 Azure 환경 설치"),
+              title: tr(locale, "Install new FDAI in Azure", "Azure에 새로 설치"),
               desc: tr(
                 locale,
-                "First-install FDAI Console + PostgreSQL on AKS or ACA using signed Release Hub images.",
-                "서명된 Release Hub 이미지로 AKS 또는 ACA + 동일 리전 PostgreSQL을 새로 배포합니다.",
+                "Deploy a fresh FDAI environment in your Azure subscription with guided setup.",
+                "새 Azure 구독에 FDAI와 데이터베이스를 처음 설치합니다.",
               ),
               badge: bootstrapAvailable
-                ? tr(locale, "Guided /setup", "마법사 지원")
-                : tr(locale, "CLI only (Remote)", "로컬 CLI 안내"),
-            },
-            {
-              id: "upgrade" as const,
-              step: "02",
-              title: tr(locale, "Upgrade Enrolled Fleet", "기존 환경 업그레이드"),
-              desc: tr(
-                locale,
-                "Switch ring (DEV → RC → RELEASE) and issue a signed Plan for an enrolled installation.",
-                "등록된 환경의 채널(DEV → RC → RELEASE)을 선택하고 서명된 업그레이드 계획을 발급합니다.",
-              ),
-              badge: tr(locale, `${installations.length} enrolled`, `등록 ${installations.length}곳`),
+                ? tr(locale, "Recommended", "처음 시작 · 추천")
+                : tr(locale, "CLI install", "CLI 설치"),
             },
             {
               id: "enroll" as const,
-              step: "03",
-              title: tr(locale, "Connect Existing Cluster", "기존 클러스터 연결"),
+              title: tr(locale, "Connect existing FDAI", "이미 설치된 FDAI 연결"),
               desc: tr(
                 locale,
-                "Generate the Installation Agent enroll command so an already-deployed cluster reports live state.",
-                "이미 설치된 환경이 현재 버전과 상태를 보고하도록 에이전트 등록 명령을 생성하고 승인합니다.",
+                "Link an already-running cluster so its version and status appear in Installations.",
+                "이미 운영 중인 FDAI를 이 Hub에 연결해 상태와 버전을 확인합니다.",
               ),
-              badge: tr(locale, "Agent onboarding", "에이전트 온보딩"),
+              badge: tr(locale, "Existing cluster", "기존 환경"),
             },
             {
-              id: "offline" as const,
-              step: "04",
-              title: tr(locale, "Offline / Air-Gapped", "오프라인 · 에어갭 설치"),
-              desc: tr(
-                locale,
-                "Verify and import signed offline bundles for disconnected environments without internet access.",
-                "인터넷이 차단된 환경에서 서명된 오프라인 번들을 검증·반입하고 계획을 계산합니다.",
-              ),
-              badge: tr(locale, "Disconnected", "폐쇄망"),
+              id: "upgrade" as const,
+              title: tr(locale, "Update connected FDAI", "등록된 FDAI 업데이트"),
+              desc: devChannelEnabled
+                ? tr(
+                    locale,
+                    "Upgrade an enrolled environment across DEV, RC, or RELEASE.",
+                    "연결된 환경의 버전을 DEV · RC · RELEASE 릴리스로 업그레이드합니다.",
+                  )
+                : tr(
+                    locale,
+                    "Upgrade an enrolled environment across RC or RELEASE.",
+                    "연결된 환경의 버전을 RC · RELEASE 릴리스로 업그레이드합니다.",
+                  ),
+              badge: tr(locale, `${installations.length} connected`, `연결 ${installations.length}곳`),
             },
           ] as const
         ).map((item) => (
@@ -349,83 +371,121 @@ export function DeployPage() {
             onClick={() => setScenario(item.id)}
           >
             <div class="lc-scenario-top">
-              <span class="lc-scenario-num mono">{item.step}</span>
+              <strong>{item.title}</strong>
               <span class="badge">{item.badge}</span>
             </div>
-            <strong>{item.title}</strong>
             <span class="lc-scenario-desc">{item.desc}</span>
           </button>
         ))}
       </section>
 
       {scenario === "bootstrap" && (
-        <section class="lc-panel" aria-label={tr(locale, "New Azure Environment Setup", "새 Azure 환경 설치 구성")}>
-          <div class="lc-panel-head">
-            <div>
-              <h2 class="panel-title">
-                {tr(locale, "1. Configure Azure 2x2 Target & Release", "1. Azure 2x2 대상 아키텍처 및 릴리스 선택")}
-              </h2>
-              <p class="note">
-                {tr(
-                  locale,
-                  `Synced Release Hub: ${releaseHubUrl}. Select the target channel, release version, runtime, and same-region database.`,
-                  `연결된 Release Hub: ${releaseHubUrl}. 배포할 채널·릴리스·런타임·동일 리전 데이터베이스를 선택하세요.`,
-                )}
+        <section class="lc-panel" aria-label={tr(locale, "New Azure Environment Setup", "Azure 새 환경 설치")}>
+          <div class="lc-quick-launch">
+            <div class="lc-quick-launch-copy">
+              <div class="lc-quick-launch-head">
+                <h2 class="panel-title">
+                  {tr(locale, "Ready to install in Azure", "Azure에 새 FDAI 설치")}
+                </h2>
+                <Badge variant={bootstrapAvailable ? "ok" : "warn"}>
+                  {bootstrapAvailable
+                    ? tr(locale, "Guided setup ready", "웹 마법사 지원")
+                    : tr(locale, "Remote CLI mode", "원격 CLI 모드")}
+                </Badge>
+              </div>
+              <div class="lc-summary-pills" aria-label={tr(locale, "Selected defaults", "선택된 설치 구성")}>
+                <span class="lc-summary-pill mono">
+                  {bsReleaseId ? `v${bsReleaseId}` : tr(locale, "Latest release", "최신 릴리스")} ({shortChannelTag(bsChannel)})
+                </span>
+                <span class="lc-summary-pill">{selectedRuntimeSummary} · {selectedDbSummary}</span>
+                <span class="lc-summary-pill">
+                  {selectedRegionObj ? tr(locale, selectedRegionObj.en, selectedRegionObj.ko) : bsRegion}
+                </span>
+                <span class="lc-summary-pill">
+                  {tr(locale, selectedEditionObj.en, selectedEditionObj.ko)}
+                </span>
+              </div>
+              <p class="lc-quick-hint">
+                {bootstrapAvailable
+                  ? tr(
+                      locale,
+                      "Uses your local Azure CLI sign-in inside /setup. No separate Hub sign-in is needed.",
+                      "로컬 PC의 Azure 로그인(az login)만 사용하며, 별도 Hub 로그인은 필요하지 않습니다.",
+                    )
+                  : tr(
+                      locale,
+                      "Browser setup is disabled in remote mode. Copy and run the CLI command below on your workstation.",
+                      "원격 모드에서는 웹 마법사 대신 아래 CLI 명령어를 로컬 PC에서 실행하세요.",
+                    )}
               </p>
             </div>
-            <Badge variant={bootstrapAvailable ? "ok" : "warn"}>
-              {bootstrapAvailable
-                ? tr(locale, "Local Bootstrap Ready", "로컬 마법사 실행 가능")
-                : tr(locale, "Remote Mode (CLI Export)", "원격 모드 (CLI 생성)")}
-            </Badge>
+            <div class="lc-quick-launch-cta">
+              {bootstrapAvailable ? (
+                <a href={setupWizardHref} class="btn primary lc-cta-lg">
+                  {tr(locale, "Start Azure Setup Wizard →", "Azure 설치 마법사 시작하기 →")}
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  class="btn primary lc-cta-lg"
+                  onClick={() => void copyText("azure-cli", azureCliCommand)}
+                >
+                  {copiedKey === "azure-cli"
+                    ? tr(locale, "CLI command copied ✓", "CLI 명령어 복사됨 ✓")
+                    : tr(locale, "Copy install command", "설치 명령어 복사")}
+                </button>
+              )}
+            </div>
           </div>
 
-          <div class="lc-auth-hint" role="note">
-            <span class="status-dot is-live" aria-hidden="true" />
-            <span>
-              {tr(
-                locale,
-                "No Hub Entra ID sign-in is required to deploy locally. Only your workstation Azure CLI (az login) is used inside /setup, and tokens never leave your machine.",
-                "로컬 배포에는 Hub Entra ID 로그인이 필수가 아닙니다. /setup 단계에서 내 PC의 Azure CLI(az login)만 사용하며, 자격증명 토큰은 Hub로 전송되지 않습니다.",
-              )}
-            </span>
+          <div class="lc-preset-group">
+            <span class="lc-sub-label">{tr(locale, "Deployment style", "설치 방식")}</span>
+            <div class="lc-preset-grid" role="group" aria-label={tr(locale, "Deployment style", "설치 방식")}>
+              <button
+                type="button"
+                class={`lc-preset-btn${bsRuntime === "aks" ? " is-selected" : ""}`}
+                aria-pressed={bsRuntime === "aks"}
+                onClick={() => setBsRuntime("aks")}
+              >
+                <div class="lc-preset-head">
+                  <strong>{tr(locale, "Standard (AKS)", "표준 운영 (AKS)")}</strong>
+                  <span class="badge">{tr(locale, "Recommended", "추천")}</span>
+                </div>
+                <span class="lc-scenario-desc">
+                  {tr(locale, "Production Kubernetes baseline with full observability.", "프로덕션 운영에 권장되는 Kubernetes 기반 구성")}
+                </span>
+              </button>
+              <button
+                type="button"
+                class={`lc-preset-btn${bsRuntime === "container-apps" ? " is-selected" : ""}`}
+                aria-pressed={bsRuntime === "container-apps"}
+                onClick={() => setBsRuntime("container-apps")}
+              >
+                <div class="lc-preset-head">
+                  <strong>{tr(locale, "Lightweight (Container Apps)", "간편 시작 (Container Apps)")}</strong>
+                  <span class="badge">{tr(locale, "Managed", "관리형")}</span>
+                </div>
+                <span class="lc-scenario-desc">
+                  {tr(locale, "Simpler managed apps without running a Kubernetes cluster.", "Kubernetes 클러스터 운영 부담 없이 가볍게 시작")}
+                </span>
+              </button>
+            </div>
           </div>
 
           <div class="lc-form-grid">
             <label class="lc-field">
-              <span>{tr(locale, "Release channel", "릴리스 채널")}</span>
-              <select
-                class="input"
-                value={bsChannel}
-                onChange={(e) => {
-                  const nextCh = e.currentTarget.value;
-                  setBsChannel(nextCh);
-                  const firstInRing = selectableReleases.find((r) => r.channels.includes(nextCh));
-                  if (firstInRing) setBsReleaseId(firstInRing.id);
-                }}
-              >
-                {availableChannels.map((ch) => (
-                  <option key={ch} value={ch}>
-                    {ch}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label class="lc-field">
-              <span>{tr(locale, "Target release version", "대상 릴리스 버전")}</span>
+              <span>{tr(locale, "Release version", "설치할 버전")}</span>
               <select
                 class="input"
                 value={bsReleaseId}
                 onChange={(e) => setBsReleaseId(e.currentTarget.value)}
               >
                 {filteredBsReleases.length === 0 ? (
-                  <option value="">{tr(locale, "No releases in catalog yet", "카탈로그 릴리스 없음")}</option>
+                  <option value="">{tr(locale, "No releases in catalog yet", "사용 가능한 버전 없음")}</option>
                 ) : (
                   filteredBsReleases.map((rel) => (
                     <option key={rel.id} value={rel.id}>
-                      v{rel.id} [{rel.channels.join(", ")}]
-                      {rel.platform_tag ? ` · ${rel.platform_tag}` : ""}
+                      v{rel.id} ({rel.channels.map(shortChannelTag).join(" · ")})
                     </option>
                   ))
                 )}
@@ -433,46 +493,18 @@ export function DeployPage() {
             </label>
 
             <label class="lc-field">
-              <span>{tr(locale, "Azure Runtime", "Azure 런타임")}</span>
-              <select
-                class="input"
-                value={bsRuntime}
-                onChange={(e) => setBsRuntime(e.currentTarget.value as "aks" | "container-apps")}
-              >
-                <option value="aks">AKS (Azure Kubernetes Service · Recommended)</option>
-                <option value="container-apps">ACA (Azure Container Apps · Managed)</option>
-              </select>
-            </label>
-
-            <label class="lc-field">
-              <span>{tr(locale, "Same-region PostgreSQL", "동일 리전 PostgreSQL")}</span>
-              <select
-                class="input"
-                value={bsDatabase}
-                onChange={(e) => setBsDatabase(e.currentTarget.value as "managed" | "self-hosted")}
-              >
-                <option value="managed">
-                  {tr(locale, "Managed PostgreSQL Flexible Server", "관리형 PostgreSQL Flexible Server")}
-                </option>
-                <option value="self-hosted">
-                  {tr(locale, "Self-hosted PostgreSQL 16 (pgvector)", "자체 호스팅 PostgreSQL 16 (pgvector)")}
-                </option>
-              </select>
-            </label>
-
-            <label class="lc-field">
-              <span>{tr(locale, "Azure Region", "Azure 리전")}</span>
+              <span>{tr(locale, "Azure region", "Azure 리전")}</span>
               <select class="input" value={bsRegion} onChange={(e) => setBsRegion(e.currentTarget.value)}>
                 {REGIONS.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
+                  <option key={r.id} value={r.id}>
+                    {tr(locale, r.en, r.ko)}
                   </option>
                 ))}
               </select>
             </label>
 
             <label class="lc-field">
-              <span>{tr(locale, "Console Edition", "Console 에디션")}</span>
+              <span>{tr(locale, "Edition", "에디션")}</span>
               <select class="input" value={bsEdition} onChange={(e) => setBsEdition(e.currentTarget.value)}>
                 {EDITIONS.map((ed) => (
                   <option key={ed.id} value={ed.id}>
@@ -483,82 +515,110 @@ export function DeployPage() {
             </label>
           </div>
 
-          <div class="lc-cli-panel">
-            <div class="lc-cli-head" style="flex-wrap:wrap;gap:8px;">
-              <strong>
-                {tr(
-                  locale,
-                  "Equivalent CLI command (run from repository root)",
-                  "동일한 CLI 설치 명령어 (저장소 루트에서 실행)",
-                )}
-              </strong>
-              <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
-                  <input
-                    type="checkbox"
-                    checked={bsDryRun}
-                    onChange={(e) => setBsDryRun(e.currentTarget.checked)}
-                  />
-                  <span>{tr(locale, "Dry-run preview (--dry-run)", "사전 검증 모드 (--dry-run)")}</span>
+          <details class="lc-disclosure">
+            <summary>{tr(locale, "Advanced options (channel & database hosting)", "세부 설정 (채널 · 데이터베이스 방식)")}</summary>
+            <div class="lc-disclosure-body">
+              <div class="lc-form-grid lc-form-grid--2">
+                <label class="lc-field">
+                  <span>{tr(locale, "Release channel", "릴리스 채널")}</span>
+                  <select
+                    class="input"
+                    value={bsChannel}
+                    onChange={(e) => {
+                      const nextCh = e.currentTarget.value;
+                      setBsChannel(nextCh);
+                      const firstInRing = selectableReleases.find((r) => r.channels.includes(nextCh));
+                      if (firstInRing) setBsReleaseId(firstInRing.id);
+                    }}
+                  >
+                    {availableChannels.map((ch) => (
+                      <option key={ch} value={ch}>
+                        {friendlyChannelLabel(ch, locale)}
+                      </option>
+                    ))}
+                  </select>
                 </label>
-                <button
-                  type="button"
-                  class="btn"
-                  onClick={() => void copyText("azure-cli", azureCliCommand)}
-                >
-                  {copiedKey === "azure-cli"
-                    ? tr(locale, "Copied ✓", "복사됨 ✓")
-                    : tr(locale, "Copy command", "명령 복사")}
-                </button>
-              </div>
-            </div>
-            <pre class="lc-code-block">{azureCliCommand}</pre>
-          </div>
 
-          <div class="lc-deploy-actions">
-            {bootstrapAvailable ? (
-              <a href={setupWizardHref} class="btn primary">
-                {tr(locale, "Launch Guided Azure Setup Wizard (/setup) →", "선택 설정으로 Azure 2x2 설치 마법사 열기 (/setup) →")}
-              </a>
-            ) : (
-              <p class="note">
+                <label class="lc-field">
+                  <span>{tr(locale, "PostgreSQL hosting", "PostgreSQL 구성")}</span>
+                  <select
+                    class="input"
+                    value={bsDatabase}
+                    onChange={(e) => setBsDatabase(e.currentTarget.value as "managed" | "self-hosted")}
+                  >
+                    <option value="managed">
+                      {tr(locale, "Managed PostgreSQL Flexible Server (Recommended)", "관리형 PostgreSQL Flexible Server (추천)")}
+                    </option>
+                    <option value="self-hosted">
+                      {tr(locale, "Self-hosted PostgreSQL 16 (In-region)", "자체 호스팅 PostgreSQL 16 (동일 리전)")}
+                    </option>
+                  </select>
+                </label>
+              </div>
+              <p class="soft lc-inline-note">
                 {tr(
                   locale,
-                  "Browser bootstrap (/setup) is disabled in remote Hub mode by security policy. Run the copied CLI command on your local workstation or bastion with active Azure CLI credentials.",
-                  "원격 Hub 모드에서는 보안 정책상 브라우저 직접 설치(/setup)가 차단됩니다. 위 CLI 명령을 Azure CLI가 로그인된 로컬 PC 또는 배스천에서 실행하세요.",
+                  `Release source: ${releaseHubUrl}. After installing, use "Connect existing FDAI" to link it here.`,
+                  `릴리스 소스: ${releaseHubUrl}. 설치가 끝나면 "이미 설치된 FDAI 연결"에서 이 Hub에 연결할 수 있습니다.`,
                 )}
               </p>
-            )}
-            <span class="soft">
-              {tr(
-                locale,
-                "Boundary: First-install deploys Azure resources without auto-enrolling. Connect its Agent in Step 03 afterwards.",
-                "경계 안내: 최초 설치가 자동 등록(Enrollment)을 수행하지 않습니다. 배포 완료 후 03단계로 에이전트를 연결하세요.",
-              )}
-            </span>
-          </div>
+            </div>
+          </details>
+
+          <details class="lc-disclosure" open={!bootstrapAvailable}>
+            <summary>
+              {tr(locale, "Run from terminal (CLI command)", "터미널(CLI)로 직접 설치하기")}
+            </summary>
+            <div class="lc-disclosure-body">
+              <div class="lc-cli-panel">
+                <div class="lc-cli-head">
+                  <strong>
+                    {tr(
+                      locale,
+                      "Run from repository root",
+                      "저장소 루트에서 실행",
+                    )}
+                  </strong>
+                  <div class="lc-cli-controls">
+                    <label class="lc-check-inline">
+                      <input
+                        type="checkbox"
+                        checked={bsDryRun}
+                        onChange={(e) => setBsDryRun(e.currentTarget.checked)}
+                      />
+                      <span>{tr(locale, "Dry-run preview (--dry-run)", "사전 검증 모드 (--dry-run)")}</span>
+                    </label>
+                    <button
+                      type="button"
+                      class="btn"
+                      onClick={() => void copyText("azure-cli", azureCliCommand)}
+                    >
+                      {copiedKey === "azure-cli"
+                        ? tr(locale, "Copied ✓", "복사됨 ✓")
+                        : tr(locale, "Copy command", "명령 복사")}
+                    </button>
+                  </div>
+                </div>
+                <pre class="lc-code-block">{azureCliCommand}</pre>
+              </div>
+            </div>
+          </details>
         </section>
       )}
 
       {scenario === "upgrade" && (
-        <section class="lc-panel" aria-label={tr(locale, "Issue Upgrade Plan", "기존 설치 환경 업그레이드 계획 발급")}>
+        <section class="lc-panel" aria-label={tr(locale, "Update connected FDAI", "등록된 FDAI 업데이트")}>
           <div class="lc-panel-head">
             <div>
               <h2 class="panel-title">
-                {tr(locale, "2. Issue Signed Upgrade Plan to Enrolled Installation", "2. 등록된 환경에 서명된 업그레이드 계획 발급")}
+                {tr(locale, "Update a connected FDAI environment", "연결된 FDAI 버전 업데이트")}
               </h2>
               <p class="note">
-                {devChannelEnabled
-                  ? tr(
-                      locale,
-                      "Choose an enrolled installation and target release. Optionally switch its subscription ring (DEV → RELEASE_CANDIDATE → RELEASE) before issuing a signed Plan.",
-                      "대상 설치 환경과 목표 릴리스를 선택하세요. 필요 시 구독 채널(DEV → RELEASE_CANDIDATE → RELEASE)을 전환한 뒤 서명된 배포 계획을 발급합니다.",
-                    )
-                  : tr(
-                      locale,
-                      "Choose an enrolled installation and target release. Optionally switch its subscription ring (RELEASE_CANDIDATE → RELEASE) before issuing a signed Plan.",
-                      "대상 설치 환경과 목표 릴리스를 선택하세요. 필요 시 구독 채널(RELEASE_CANDIDATE → RELEASE)을 전환한 뒤 서명된 배포 계획을 발급합니다.",
-                    )}
+                {tr(
+                  locale,
+                  "Select an environment and target release to send a signed upgrade plan.",
+                  "업데이트할 환경과 목표 버전을 선택하면 서명된 업그레이드 계획을 전송합니다.",
+                )}
               </p>
             </div>
           </div>
@@ -566,24 +626,29 @@ export function DeployPage() {
           {installations.length === 0 ? (
             <div class="lc-agent-wait-box">
               <div>
-                <strong>{tr(locale, "No enrolled installations yet.", "아직 등록된 설치 환경이 없습니다.")}</strong>
+                <strong>{tr(locale, "No connected FDAI environments yet.", "아직 연결된 FDAI 환경이 없습니다.")}</strong>
                 <p class="note">
                   {tr(
                     locale,
-                    "Provision a new environment in Scenario 01 or enroll an existing cluster in Scenario 03 first.",
-                    "먼저 01단계에서 새 환경을 설치하거나 03단계에서 기존 클러스터를 등록하세요.",
+                    "Install a new FDAI in Azure or connect an existing cluster first.",
+                    "먼저 Azure에 새로 설치하거나 이미 설치된 FDAI를 연결하세요.",
                   )}
                 </p>
               </div>
-              <button type="button" class="btn primary" onClick={() => setScenario("bootstrap")}>
-                {tr(locale, "Go to 01. New Azure Setup", "01. 새 Azure 환경 설치로")}
-              </button>
+              <div class="lc-row-actions">
+                <button type="button" class="btn primary" onClick={() => setScenario("bootstrap")}>
+                  {tr(locale, "Install new FDAI", "Azure에 새로 설치")}
+                </button>
+                <button type="button" class="btn" onClick={() => setScenario("enroll")}>
+                  {tr(locale, "Connect existing FDAI", "기존 FDAI 연결")}
+                </button>
+              </div>
             </div>
           ) : (
             <>
               <div class="lc-form-grid">
                 <label class="lc-field">
-                  <span>{tr(locale, "Target installation", "대상 설치 환경")}</span>
+                  <span>{tr(locale, "Target environment", "대상 환경")}</span>
                   <select
                     class="input"
                     value={upInstallationId}
@@ -596,11 +661,26 @@ export function DeployPage() {
                   >
                     {installations.map((inst) => (
                       <option key={inst.installation_id} value={inst.installation_id}>
-                        {inst.installation_id} ({inst.channel} ·{" "}
+                        {inst.installation_id} ({shortChannelTag(inst.channel)} ·{" "}
                         {inst.current_release
                           ? `v${inst.current_release}`
-                          : tr(locale, "unreported", "미보고")}
+                          : tr(locale, "waiting", "연결 대기")}
                         )
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label class="lc-field">
+                  <span>{tr(locale, "Target version", "목표 버전")}</span>
+                  <select
+                    class="input"
+                    value={upReleaseId}
+                    onChange={(e) => setUpReleaseId(e.currentTarget.value)}
+                  >
+                    {selectableReleases.map((rel) => (
+                      <option key={rel.id} value={rel.id}>
+                        v{rel.id} ({rel.channels.map(shortChannelTag).join(" · ")})
                       </option>
                     ))}
                   </select>
@@ -615,30 +695,15 @@ export function DeployPage() {
                   >
                     {availableChannels.map((ch) => (
                       <option key={ch} value={ch}>
-                        {ch}
+                        {friendlyChannelLabel(ch, locale)}
                       </option>
                     ))}
                     {selectedUpInstallation &&
                       !availableChannels.includes(selectedUpInstallation.channel) && (
                         <option value={selectedUpInstallation.channel}>
-                          {selectedUpInstallation.channel}
+                          {friendlyChannelLabel(selectedUpInstallation.channel, locale)}
                         </option>
                       )}
-                  </select>
-                </label>
-
-                <label class="lc-field">
-                  <span>{tr(locale, "Target release", "목표 릴리스")}</span>
-                  <select
-                    class="input"
-                    value={upReleaseId}
-                    onChange={(e) => setUpReleaseId(e.currentTarget.value)}
-                  >
-                    {selectableReleases.map((rel) => (
-                      <option key={rel.id} value={rel.id}>
-                        v{rel.id} [{rel.channels.join(", ")}]
-                      </option>
-                    ))}
                   </select>
                 </label>
               </div>
@@ -646,24 +711,24 @@ export function DeployPage() {
               {selectedUpInstallation && (
                 <div class="lc-preflight-card">
                   <div class="lc-preflight-row">
-                    <span>{tr(locale, "Current reported state", "현재 보고된 버전")}</span>
+                    <span>{tr(locale, "Version change", "버전 변경")}</span>
                     <strong class="mono">
                       {selectedUpInstallation.current_release
                         ? `v${selectedUpInstallation.current_release}`
                         : tr(locale, "Not reported", "미보고")}
                     </strong>
+                    <span class="soft" aria-hidden="true">→</span>
+                    <strong class="mono">{upReleaseId ? `v${upReleaseId}` : "–"}</strong>
                     <Badge variant={freshnessBadgeVariant(resolveReportFreshness(selectedUpInstallation))}>
                       {freshnessLabel(resolveReportFreshness(selectedUpInstallation), locale)}
                     </Badge>
                   </div>
-                  <div class="lc-preflight-row">
-                    <span>{tr(locale, "Target release channels", "목표 릴리스 채널")}</span>
-                    {selectedUpRelease ? (
+                  {selectedUpRelease && (
+                    <div class="lc-preflight-row">
+                      <span>{tr(locale, "Target channels", "목표 채널")}</span>
                       <ChannelBadges channels={selectedUpRelease.channels} />
-                    ) : (
-                      <span class="soft">–</span>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -675,16 +740,16 @@ export function DeployPage() {
                   onClick={() => void handleIssueUpgradePlan()}
                 >
                   {upBusy
-                    ? tr(locale, "Issuing signed Plan...", "서명 계획 발급 중...")
+                    ? tr(locale, "Sending upgrade plan...", "업데이트 계획 전송 중...")
                     : tr(
                         locale,
-                        `Issue signed Plan v${upReleaseId} → ${upInstallationId}`,
-                        `서명 계획 발급: v${upReleaseId} → ${upInstallationId}`,
+                        `Send update to v${upReleaseId}`,
+                        `v${upReleaseId} 업데이트 계획 보내기`,
                       )}
                 </button>
                 {selectedUpInstallation && (
                   <Link href={installationPath(selectedUpInstallation.installation_id)} class="btn">
-                    {tr(locale, "Open installation workspace", "설치 상세 워크스페이스 열기")}
+                    {tr(locale, "View environment details", "환경 상세 보기")}
                   </Link>
                 )}
               </div>
@@ -696,30 +761,25 @@ export function DeployPage() {
                     ✓{" "}
                     {tr(
                       locale,
-                      `Signed Plan issued: ${upReceipt.installation_id} → v${upReceipt.release_id}`,
-                      `서명 배포 계획 발급 완료: ${upReceipt.installation_id} → v${upReceipt.release_id}`,
+                      `Upgrade plan sent: ${upReceipt.installation_id} → v${upReceipt.release_id}`,
+                      `업데이트 계획 전송 완료: ${upReceipt.installation_id} → v${upReceipt.release_id}`,
                     )}
                   </strong>
-                  <div class="soft mono stack-xs">
-                    Plan: {upReceipt.plan_id ?? "issued"} · Stencil: {upReceipt.stencil_id ?? "custom"} ·{" "}
-                    {upReceipt.enabled_workloads.join(", ")} ({upReceipt.enabled_panel_count}{" "}
-                    {tr(locale, "menus", "콘솔 메뉴")})
-                  </div>
                   <p class="note stack-xs">
                     {tr(
                       locale,
-                      "Next step: the cluster's Installation Agent fetches this signed Plan, applies workloads inside its maintenance window, and reports verified state back to Lifecycle Hub.",
-                      "다음 단계: 클러스터의 설치 에이전트가 이 서명 계획을 가져가 유지보수 구간 내에서 적용한 뒤, 독립 검증 결과를 보고해야 현재 설치 버전이 갱신됩니다.",
+                      "The cluster's Installation Agent will pick up this plan, apply it in its maintenance window, and report back once verified.",
+                      "대상 환경의 에이전트가 이 계획을 받아 유지보수 구간에 적용하고, 검증을 마치면 설치 현황의 버전이 갱신됩니다.",
                     )}
                   </p>
                   <div class="acts stack-xs">
                     {upReceipt.plan_id && (
                       <Link href={planPath(upReceipt.installation_id, upReceipt.plan_id)} class="btn">
-                        {tr(locale, "Inspect Plan details →", "발급된 계획 상세 확인 →")}
+                        {tr(locale, "Inspect plan →", "계획 상세 보기 →")}
                       </Link>
                     )}
                     <Link href={installationPath(upReceipt.installation_id)} class="btn">
-                      {tr(locale, "Track pipeline on installation →", "설치 파이프라인 추적 →")}
+                      {tr(locale, "Track progress →", "진행 상태 추적 →")}
                     </Link>
                   </div>
                 </div>
@@ -730,116 +790,139 @@ export function DeployPage() {
       )}
 
       {scenario === "enroll" && (
-        <section class="lc-panel" aria-label={tr(locale, "Connect Existing Cluster", "기존 클러스터 에이전트 연결")}>
+        <section class="lc-panel" aria-label={tr(locale, "Connect existing FDAI", "이미 설치된 FDAI 연결")}>
           <div class="lc-panel-head">
             <div>
               <h2 class="panel-title">
-                {tr(locale, "3. Enroll an Already-Deployed FDAI Cluster", "3. 이미 배포된 FDAI 환경 연결 (에이전트 온보딩)")}
+                {tr(locale, "Connect an existing FDAI environment", "이미 설치된 FDAI 연결")}
               </h2>
               <p class="note">
                 {tr(
                   locale,
-                  "Generate the enrollment command to run on your cluster, then approve the signed request out of band so current release and health appear in Installations.",
-                  "클러스터에서 실행할 에이전트 등록 명령을 생성한 뒤, 등록 요청 화면에서 공개키 ID를 대조·승인하면 설치 현황에 현재 버전과 상태가 실시간 보고됩니다.",
+                  "Follow 3 quick steps so your existing cluster reports its version and health here.",
+                  "아래 3단계만 진행하면 이미 운영 중인 FDAI가 설치 현황에 실시간으로 표시됩니다.",
                 )}
               </p>
             </div>
           </div>
 
-          <div class="lc-form-grid">
-            <label class="lc-field">
-              <span>{tr(locale, "Installation ID", "설치 환경 ID")}</span>
-              <input
-                class="input mono"
-                value={enrollInstId}
-                onInput={(e) => setEnrollInstId(e.currentTarget.value)}
-                placeholder="inst-prod-kr-01"
-              />
-            </label>
-            <label class="lc-field">
-              <span>{tr(locale, "Initial channel", "초기 구독 채널")}</span>
-              <select
-                class="input"
-                value={enrollChannel}
-                onChange={(e) => setEnrollChannel(e.currentTarget.value)}
-              >
-                {availableChannels.map((ch) => (
-                  <option key={ch} value={ch}>
-                    {ch}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label class="lc-field">
-              <span>{tr(locale, "Azure Region", "Azure 리전")}</span>
-              <select
-                class="input"
-                value={enrollRegion}
-                onChange={(e) => setEnrollRegion(e.currentTarget.value)}
-              >
-                {REGIONS.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          <div class="lc-cli-panel">
-            <div class="lc-cli-head" style="flex-wrap:wrap;gap:8px;">
-              <strong>{tr(locale, "Run on target cluster / workstation", "대상 클러스터 또는 워크스테이션에서 실행")}</strong>
-              <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+          <ol class="lc-simple-steps">
+            <li>
+              <strong>{tr(locale, "1. Name this environment", "1. 연결할 환경 정보 입력")}</strong>
+              <div class="lc-form-grid">
+                <label class="lc-field">
+                  <span>{tr(locale, "Environment ID", "환경 ID")}</span>
                   <input
-                    type="checkbox"
-                    checked={enrollFromSource}
-                    onChange={(e) => setEnrollFromSource(e.currentTarget.checked)}
+                    class="input mono"
+                    value={enrollInstId}
+                    onInput={(e) => setEnrollInstId(e.currentTarget.value)}
+                    placeholder="inst-prod-kr-01"
                   />
-                  <span>{tr(locale, "From source checkout (cargo run)", "소스 체크아웃 실행 (cargo run)")}</span>
                 </label>
-                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
-                  <input
-                    type="checkbox"
-                    checked={enrollDryRun}
-                    onChange={(e) => setEnrollDryRun(e.currentTarget.checked)}
-                  />
-                  <span>{tr(locale, "Dry-run (--dry-run)", "사전 검증 (--dry-run)")}</span>
+                <label class="lc-field">
+                  <span>{tr(locale, "Azure region", "Azure 리전")}</span>
+                  <select
+                    class="input"
+                    value={enrollRegion}
+                    onChange={(e) => setEnrollRegion(e.currentTarget.value)}
+                  >
+                    {REGIONS.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {tr(locale, r.en, r.ko)}
+                      </option>
+                    ))}
+                  </select>
                 </label>
-                <button
-                  type="button"
-                  class="btn"
-                  onClick={() => void copyText("enroll-cli", enrollCliCommand)}
-                >
-                  {copiedKey === "enroll-cli"
-                    ? tr(locale, "Copied ✓", "복사됨 ✓")
-                    : tr(locale, "Copy command", "명령 복사")}
-                </button>
+                <label class="lc-field">
+                  <span>{tr(locale, "Initial channel", "구독 채널")}</span>
+                  <select
+                    class="input"
+                    value={enrollChannel}
+                    onChange={(e) => setEnrollChannel(e.currentTarget.value)}
+                  >
+                    {availableChannels.map((ch) => (
+                      <option key={ch} value={ch}>
+                        {friendlyChannelLabel(ch, locale)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </div>
-            </div>
-            <pre class="lc-code-block">{enrollCliCommand}</pre>
-          </div>
+            </li>
 
-          <div class="acts">
-            <Link href={enrollmentsPath()} class="btn primary">
-              {tr(locale, "Open Enrollment Requests & Approval →", "등록 요청 업로드 · 승인 화면으로 →")}
-            </Link>
-          </div>
+            <li>
+              <strong>{tr(locale, "2. Run this command on your cluster or workstation", "2. 대상 클러스터 또는 PC에서 명령어 실행")}</strong>
+              <div class="lc-cli-panel">
+                <div class="lc-cli-head">
+                  <span class="soft">
+                    {tr(locale, "Registers the cluster's public key with this Hub", "환경의 공개키를 이 Hub에 등록 요청합니다")}
+                  </span>
+                  <button
+                    type="button"
+                    class="btn primary"
+                    onClick={() => void copyText("enroll-cli", enrollCliCommand)}
+                  >
+                    {copiedKey === "enroll-cli"
+                      ? tr(locale, "Copied ✓", "복사됨 ✓")
+                      : tr(locale, "Copy command", "명령 복사")}
+                  </button>
+                </div>
+                <pre class="lc-code-block">{enrollCliCommand}</pre>
+              </div>
+              <details class="lc-disclosure lc-disclosure--inline">
+                <summary>{tr(locale, "Command options", "명령어 옵션")}</summary>
+                <div class="lc-disclosure-body lc-cli-controls">
+                  <label class="lc-check-inline">
+                    <input
+                      type="checkbox"
+                      checked={enrollFromSource}
+                      onChange={(e) => setEnrollFromSource(e.currentTarget.checked)}
+                    />
+                    <span>{tr(locale, "From source checkout (cargo run)", "소스 체크아웃 실행 (cargo run)")}</span>
+                  </label>
+                  <label class="lc-check-inline">
+                    <input
+                      type="checkbox"
+                      checked={enrollDryRun}
+                      onChange={(e) => setEnrollDryRun(e.currentTarget.checked)}
+                    />
+                    <span>{tr(locale, "Dry-run preview (--dry-run)", "사전 검증 (--dry-run)")}</span>
+                  </label>
+                </div>
+              </details>
+            </li>
+
+            <li>
+              <strong>{tr(locale, "3. Approve the connection request", "3. 등록 요청 승인")}</strong>
+              <p class="note">
+                {tr(
+                  locale,
+                  "Compare the public key ID on the Cluster Approvals screen and approve to finish connecting.",
+                  "클러스터 승인 화면에서 공개키 ID를 확인하고 수락하면 연결이 완료됩니다.",
+                )}
+              </p>
+              <div class="acts">
+                <Link href={enrollmentsPath()} class="btn primary">
+                  {tr(locale, "Open Cluster Approvals →", "클러스터 승인 화면 열기 →")}
+                </Link>
+              </div>
+            </li>
+          </ol>
         </section>
       )}
 
       {scenario === "offline" && (
-        <section class="lc-panel" aria-label={tr(locale, "Offline Air-Gapped Bundle", "오프라인 에어갭 번들 설치")}>
+        <section class="lc-panel" aria-label={tr(locale, "Offline Air-Gapped Bundle", "오프라인 폐쇄망 번들 설치")}>
           <div class="lc-panel-head">
             <div>
               <h2 class="panel-title">
-                {tr(locale, "4. Offline / Air-Gapped Bundle Deployment", "4. 오프라인 · 에어갭 번들 설치 절차")}
+                {tr(locale, "Offline / Air-Gapped Bundle", "오프라인 · 폐쇄망 번들 설치")}
               </h2>
               <p class="note">
                 {tr(
                   locale,
-                  "For air-gapped environments without direct Release Hub connectivity, verify vendor signatures and SHA-256 checksums before importing.",
-                  "Release Hub에 직접 연결할 수 없는 폐쇄망 환경에서는 공급자 서명과 SHA-256 체크섬을 검증한 뒤 번들을 반입합니다.",
+                  "For environments without internet access, verify the signed release bundle and import it into your local catalog.",
+                  "인터넷이 차단된 환경에서는 서명된 오프라인 번들을 검증한 뒤 로컬 카탈로그에 반입합니다.",
                 )}
               </p>
             </div>
@@ -848,31 +931,51 @@ export function DeployPage() {
             <li>
               {tr(
                 locale,
-                "Transfer the signed offline release bundle and detached signature archive across your approved air-gap boundary.",
+                "Bring the signed offline release bundle and detached signature archive across your approved air-gap boundary.",
                 "승인된 망 연계 절차를 통해 서명된 오프라인 릴리스 번들과 서명 아카이브를 반입합니다.",
               )}
             </li>
             <li>
               {tr(
                 locale,
-                "Record checksum, signature, lineage, and recall continuity verification on the Offline Bundles screen.",
-                "오프라인 번들 화면에서 체크섬·서명·계보·회수 연속성 검증을 기록합니다.",
+                "Verify checksums and signatures on the Offline Bundles screen.",
+                "오프라인 번들 화면에서 체크섬과 서명을 검증하고 반입합니다.",
               )}
             </li>
             <li>
               {tr(
                 locale,
-                "Return to Installations or Scenario 02 to compute and issue signed Plans against the imported catalog.",
-                "반입 완료 후 설치 현황 또는 02단계에서 서명된 배포 계획을 계산·발급합니다.",
+                "Once imported, switch to Update connected FDAI to send a signed upgrade plan.",
+                "반입이 끝나면 '등록된 FDAI 업데이트'에서 업그레이드 계획을 전송할 수 있습니다.",
               )}
             </li>
           </ol>
           <div class="acts">
             <Link href={bundleImportPath()} class="btn primary">
-              {tr(locale, "Open Offline Bundle Import →", "오프라인 번들 가져오기 화면으로 →")}
+              {tr(locale, "Open Offline Bundle Import →", "오프라인 번들 가져오기 →")}
             </Link>
           </div>
         </section>
+      )}
+
+      {scenario !== "offline" && (
+        <div class="lc-offline-strip">
+          <span class="soft">
+            {tr(
+              locale,
+              "Working in an air-gapped environment without internet access?",
+              "인터넷이 차단된 폐쇄망 환경에 설치하시나요?",
+            )}
+          </span>
+          <div class="lc-row-actions">
+            <button type="button" class="lc-text-btn" onClick={() => setScenario("offline")}>
+              {tr(locale, "See offline bundle steps", "오프라인 절차 보기")}
+            </button>
+            <Link href={bundleImportPath()} class="lc-text-btn">
+              {tr(locale, "Import offline bundle →", "오프라인 번들 가져오기 →")}
+            </Link>
+          </div>
+        </div>
       )}
     </div>
   );

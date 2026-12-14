@@ -396,46 +396,161 @@
   margin-bottom: 18px;
 }
 
+.lc-scenario-grid--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .lc-scenario-card {
   text-align: left;
   background: var(--surface, #fff);
   color: var(--text, #0f172a);
   border: 1px solid var(--border, #e2e8f0);
   border-radius: 12px;
-  padding: 14px;
+  padding: 15px 16px;
   display: flex;
   flex-direction: column;
   gap: 6px;
   cursor: pointer;
-  transition: border-color 140ms ease, box-shadow 140ms ease;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
 }
 
 .lc-scenario-card:hover {
-  border-color: var(--accent, #2563eb);
+  border-color: var(--accent, #0f766e);
 }
 
 .lc-scenario-card.is-selected {
-  border-color: var(--accent, #2563eb);
-  box-shadow: 0 0 0 1px var(--accent, #2563eb);
+  border-color: var(--accent, #0f766e);
+  box-shadow: 0 0 0 1px var(--accent, #0f766e);
+  background: color-mix(in srgb, var(--accent, #0f766e) 4%, var(--surface, #fff));
 }
 
 .lc-scenario-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-}
-
-.lc-scenario-num {
-  font-size: 0.78rem;
-  font-weight: 700;
-  color: var(--soft, #64748b);
+  gap: 8px;
 }
 
 .lc-scenario-desc {
   font-size: 0.82rem;
-  line-height: 1.45;
+  line-height: 1.48;
   color: var(--soft, #64748b);
+}
+
+.lc-quick-launch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 18px;
+  margin-bottom: 18px;
+  border-radius: 10px;
+  border: 1px solid var(--border, #e2e8f0);
+  background: var(--surface-alt, rgba(148, 163, 184, 0.06));
+}
+
+.lc-quick-launch-copy {
+  flex: 1 1 360px;
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.lc-quick-launch-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.lc-quick-launch-head .panel-title {
+  margin: 0;
+}
+
+.lc-summary-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lc-summary-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  border: 1px solid var(--border, #cbd5e1);
+  background: var(--surface, #fff);
+  color: var(--text, #0f172a);
+}
+
+.lc-quick-hint {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--soft, #64748b);
+}
+
+.lc-quick-launch-cta {
+  flex-shrink: 0;
+}
+
+.lc-cta-lg {
+  padding: 10px 18px;
+  font-size: 0.92rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.lc-preset-group {
+  margin-bottom: 16px;
+}
+
+.lc-sub-label {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 600;
+  margin-bottom: 8px;
+  color: var(--text, #0f172a);
+}
+
+.lc-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.lc-preset-btn {
+  text-align: left;
+  background: var(--surface, #fff);
+  color: var(--text, #0f172a);
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.lc-preset-btn:hover {
+  border-color: var(--accent, #0f766e);
+}
+
+.lc-preset-btn.is-selected {
+  border-color: var(--accent, #0f766e);
+  box-shadow: 0 0 0 1px var(--accent, #0f766e);
+  background: color-mix(in srgb, var(--accent, #0f766e) 4%, var(--surface, #fff));
+}
+
+.lc-preset-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.88rem;
 }
 
 .lc-form-grid {
@@ -443,6 +558,10 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 14px;
+}
+
+.lc-form-grid--2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .lc-field {
@@ -453,21 +572,84 @@
   font-weight: 600;
 }
 
+.lc-disclosure {
+  border-top: 1px solid var(--border, #e2e8f0);
+  padding-top: 12px;
+  margin-top: 12px;
+}
+
+.lc-disclosure--inline {
+  border-top: 0;
+  padding-top: 0;
+  margin-top: 8px;
+}
+
+.lc-disclosure > summary {
+  cursor: pointer;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--soft, #475569);
+  user-select: none;
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lc-disclosure > summary::before {
+  content: "▸";
+  font-size: 0.78rem;
+  transition: transform 140ms ease;
+}
+
+.lc-disclosure[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.lc-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.lc-disclosure-body {
+  margin-top: 12px;
+}
+
+.lc-inline-note {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
 .lc-cli-panel {
   border: 1px solid var(--border, #e2e8f0);
   border-radius: 10px;
   padding: 12px 14px;
   background: var(--surface-alt, rgba(148, 163, 184, 0.08));
-  margin-bottom: 14px;
+  margin-bottom: 6px;
 }
 
 .lc-cli-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 8px;
   font-size: 0.84rem;
+}
+
+.lc-cli-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.lc-check-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  cursor: pointer;
 }
 
 .lc-code-block {
@@ -481,6 +663,39 @@
   line-height: 1.5;
   overflow-x: auto;
   white-space: pre;
+}
+
+.lc-simple-steps {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 18px;
+}
+
+.lc-simple-steps > li {
+  display: grid;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border, #e2e8f0);
+}
+
+.lc-simple-steps > li:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.lc-offline-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border, #e2e8f0);
+  background: var(--surface, #fff);
+  font-size: 0.82rem;
 }
 
 .lc-deploy-actions {
@@ -514,6 +729,7 @@
 
 @media (max-width: 1040px) {
   .lc-scenario-grid,
+  .lc-scenario-grid--3,
   .lc-stepper {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -524,9 +740,12 @@
 
 @media (max-width: 720px) {
   .lc-scenario-grid,
+  .lc-scenario-grid--3,
+  .lc-preset-grid,
   .lc-stepper,
   .lc-diff-grid,
-  .lc-form-grid {
+  .lc-form-grid,
+  .lc-form-grid--2 {
     grid-template-columns: 1fr;
   }
   .lc-dist-row {

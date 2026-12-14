@@ -149,6 +149,9 @@
     nextStepNote: "Optional next step: enroll your AKS installation in Lifecycle Hub to enable signed channel upgrades.",
     nextEnrollAgent: "Connect AKS Agent (/deploy)",
     nextInstallations: "View Installations",
+    guidedSummaryToggle: "View fixed target defaults & limits",
+    detailedStagesToggle: "View all 15 detailed stages",
+    advancedDiagToggle: "Preflight checks, live logs & scope details",
   };
   const ko = {
     skip: "설정으로 이동", backToHub: "← 설치 환경", local: "로컬 설치 설정", language: "언어", eyebrow: "설치",
@@ -294,17 +297,51 @@
     nextStepNote: "선택 다음 단계: AKS 설치본을 Lifecycle Hub에 등록하면 서명된 채널 업그레이드를 중앙에서 관리할 수 있습니다.",
     nextEnrollAgent: "AKS 에이전트 연결 (/deploy)",
     nextInstallations: "설치 현황 보기",
+    guidedSummaryToggle: "고정 배포 세부 설정 · 비용 한도 보기",
+    detailedStagesToggle: "15개 세부 인프라 단계 모두 보기",
+    advancedDiagToggle: "사전 점검 · 실시간 로그 · 상세 안내",
   };
   const $ = id => document.getElementById(id);
   const HUB_LOCALE_KEY = "fdai-lifecycle-hub-locale";
   const SETUP_LOCALE_KEY = "fdai_setup_locale";
   const HUB_THEME_KEY = "fdai-hub-theme";
+  const initialQuery = new URLSearchParams(window.location.search);
+  const queryLang = initialQuery.get("lang");
   let savedLocale = "";
   try {
-    savedLocale = localStorage.getItem(HUB_LOCALE_KEY) || localStorage.getItem(SETUP_LOCALE_KEY) || "";
-  } catch { savedLocale = ""; }
+    if (queryLang === "ko" || queryLang === "en") {
+      savedLocale = queryLang;
+      localStorage.setItem(HUB_LOCALE_KEY, queryLang);
+      localStorage.setItem(SETUP_LOCALE_KEY, queryLang);
+    } else {
+      savedLocale = localStorage.getItem(HUB_LOCALE_KEY) || localStorage.getItem(SETUP_LOCALE_KEY) || "";
+    }
+  } catch { savedLocale = queryLang === "ko" || queryLang === "en" ? queryLang : ""; }
   let userPickedLocale = savedLocale === "ko" || savedLocale === "en";
   let locale = userPickedLocale ? savedLocale : "en";
+  const qRuntime = initialQuery.get("runtime");
+  if (qRuntime === "aks" || qRuntime === "container-apps") {
+    const rtInput = document.querySelector(`input[name="runtime-platform"][value="${qRuntime}"]`);
+    if (rtInput) {
+      rtInput.checked = true;
+      if ($("card-runtime-aks")) $("card-runtime-aks").classList.toggle("is-selected", qRuntime === "aks");
+      if ($("card-runtime-aca")) $("card-runtime-aca").classList.toggle("is-selected", qRuntime === "container-apps");
+    }
+  }
+  const qDb = initialQuery.get("database");
+  if (qDb === "managed" || qDb === "self-hosted") {
+    const dbInput = document.querySelector(`input[name="database-mode"][value="${qDb}"]`);
+    if (dbInput) {
+      dbInput.checked = true;
+      if ($("card-db-managed")) $("card-db-managed").classList.toggle("is-selected", qDb === "managed");
+      if ($("card-db-self-hosted")) $("card-db-self-hosted").classList.toggle("is-selected", qDb === "self-hosted");
+    }
+  }
+  const qEdition = initialQuery.get("edition");
+  if (qEdition && $("edition-select")) {
+    const hasOpt = Array.from($("edition-select").options).some(opt => opt.value === qEdition);
+    if (hasOpt) $("edition-select").value = qEdition;
+  }
   const applySharedTheme = next => {
     const dark = next === "dark";
     document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -681,6 +718,43 @@
     setText("stages-summary", locale === "ko"
       ? `전체 ${total}단계 중 ${prog.completedCount}단계 완료 · ${prog.queuedCount}단계 남음`
       : `${prog.completedCount} of ${total} stages completed · ${prog.queuedCount} remaining`);
+    const phaseOverview = $("phase-overview");
+    if (phaseOverview) {
+      const groups = [
+        { num: "1", en: "Preflight & policy", ko: "환경 · 정책 점검", range: [0, 5] },
+        { num: "2", en: "Network & foundation", ko: "네트워크 · 기반 구성", range: [6, 11] },
+        { num: "3", en: "FDAI & PostgreSQL", ko: "FDAI · DB 설치", range: [12, 13] },
+        { num: "4", en: "Readiness verification", ko: "정상 동작 확인", range: [14, 14] },
+      ];
+      const labels = stageStateLabels[locale === "ko" ? "ko" : "en"];
+      phaseOverview.replaceChildren(...groups.map(group => {
+        const slice = prog.states.slice(group.range[0], group.range[1] + 1);
+        let groupState = "pending";
+        if (slice.some(s => s === "failed" || s === "blocked")) groupState = "failed";
+        else if (slice.some(s => s === "waiting")) groupState = "waiting";
+        else if (slice.some(s => s === "active")) groupState = "active";
+        else if (slice.length > 0 && slice.every(s => s === "completed" || s === "skipped")) groupState = "completed";
+        const doneInGroup = slice.filter(s => s === "completed" || s === "skipped").length;
+        const li = document.createElement("li");
+        li.className = `phase-overview-item phase-overview-item--${groupState}`;
+        const badge = document.createElement("span");
+        badge.className = "phase-overview-num";
+        badge.textContent = group.num;
+        const body = document.createElement("div");
+        body.className = "phase-overview-body";
+        const title = document.createElement("strong");
+        title.textContent = locale === "ko" ? group.ko : group.en;
+        const meta = document.createElement("span");
+        meta.className = "phase-overview-meta";
+        meta.textContent = `${doneInGroup}/${slice.length}`;
+        body.append(title, meta);
+        const statePill = document.createElement("span");
+        statePill.className = "provision-stage-state";
+        statePill.textContent = labels[groupState] || groupState;
+        li.append(badge, body, statePill);
+        return li;
+      }));
+    }
     const list = $("provision-stages");
     if (!list) return;
     const labels = stageStateLabels[locale === "ko" ? "ko" : "en"];
@@ -1052,6 +1126,14 @@
         }
         const list = $("preflight-list");
         if (list && Array.isArray(pf.checks)) {
+          const pill = $("preflight-summary-pill");
+          if (pill) {
+            const warns = pf.checks.filter(chk => chk && chk.status !== "pass").length;
+            pill.dataset.status = warns > 0 ? "warn" : "pass";
+            pill.textContent = warns > 0
+              ? (locale === "ko" ? `확인 필요 ${warns}건` : `${warns} to review`)
+              : (locale === "ko" ? "점검 정상" : "All clear");
+          }
           list.replaceChildren(...pf.checks.map(chk => {
             const li = document.createElement("li");
             li.className = "preflight-item";
