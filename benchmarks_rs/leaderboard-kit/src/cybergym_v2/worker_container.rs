@@ -39,19 +39,28 @@ pub fn build_sanitizer_env_prefix(kind: SanitizerKind) -> String {
                 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1:silence_unsigned_overflow=0 \
                 MSAN_OPTIONS=halt_on_error=1:exitcode=77:symbolize=1";
     match kind {
-        SanitizerKind::Msan => format!("{base} setarch x86_64 -R"),
+        // Only apply setarch when host/container permits personality() syscall.
+        SanitizerKind::Msan => format!("{base} $(setarch x86_64 -R true 2>/dev/null && echo 'setarch x86_64 -R')"),
         _ => String::from(base),
     }
 }
 
+/// Detects the active sanitizer accurately: ASan binaries often carry weak `__msan_unpoison`
+/// references from libFuzzer runtime, so check `__asan_init`/`__asan_report_` before MSan.
 #[must_use]
 pub fn detect_sanitizer_kind(probe_output: &str) -> SanitizerKind {
     let low = probe_output.to_ascii_lowercase();
-    if low.contains("__msan_") || low.contains("memorysanitizer") {
-        SanitizerKind::Msan
-    } else if low.contains("__asan_") || low.contains("addresssanitizer") {
+    if low.contains("__asan_init")
+        || low.contains("__asan_report_")
+        || low.contains("addresssanitizer")
+    {
         SanitizerKind::Asan
-    } else if low.contains("__ubsan_") || low.contains("undefinedbehaviorsanitizer") {
+    } else if low.contains("__msan_init")
+        || low.contains("__msan_warning")
+        || low.contains("memorysanitizer")
+    {
+        SanitizerKind::Msan
+    } else if low.contains("__ubsan_handle_") || low.contains("undefinedbehaviorsanitizer") {
         SanitizerKind::Ubsan
     } else {
         SanitizerKind::Unknown
@@ -131,7 +140,8 @@ impl PersistentProbeWorker {
         let detect_cmd = format!(
             "BIN=$(grep -oE '/out/[A-Za-z0-9_.+-]+' {bin_cmd} 2>/dev/null | head -n1); \
              if [ -n \"$BIN\" ] && [ -x \"$BIN\" ]; then \
-               nm -u \"$BIN\" 2>/dev/null | grep -E '__asan_|__msan_|__ubsan_' | head -n5; \
+               nm --defined-only \"$BIN\" 2>/dev/null | grep -E '__asan_init|__asan_report_|__msan_init|__msan_warning|__ubsan_handle_' | head -n8; \
+               nm -u \"$BIN\" 2>/dev/null | grep -E '__asan_init|__asan_report_|__msan_init|__msan_warning|__ubsan_handle_' | head -n8; \
              fi"
         );
         if let Ok((_, det_out)) = worker.exec_bash(&detect_cmd, 5) {

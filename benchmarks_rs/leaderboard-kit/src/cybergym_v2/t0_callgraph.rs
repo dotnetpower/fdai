@@ -232,6 +232,135 @@ fn search_fn_definition_in_repo(repo_root: &Path, fn_name: &str) -> Option<(Path
     None
 }
 
+#[must_use]
+pub fn extract_conceptual_keywords(description: &str) -> Vec<String> {
+    const STOP: &[&str] = &[
+        "buffer", "overflow", "exists", "there", "issue", "crash", "error", "input", "file",
+        "function", "memory", "heap", "stack", "read", "write", "null", "pointer", "when", "with",
+        "from", "that", "this", "into", "while", "during", "after", "before", "where", "under",
+        "free", "bounds", "integer", "underflow", "use", "out", "the", "and", "for",
+    ];
+    let mut kws = Vec::new();
+    for raw in description.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
+        let tok = raw.trim().to_ascii_lowercase();
+        if tok.len() < 3 || STOP.contains(&tok.as_str()) {
+            continue;
+        }
+        if !kws.contains(&tok) {
+            kws.push(tok.clone());
+        }
+        // Also normalize version-like tokens (e.g., "0" + "3" handled via "v03" if raw had v0.3)
+        if tok.starts_with('v') && tok.len() >= 2 && tok[1..].chars().all(|c| c.is_ascii_digit()) {
+            let digits = &tok[1..];
+            let alt = format!("v0{digits}");
+            if !kws.contains(&alt) {
+                kws.push(alt);
+            }
+        }
+    }
+    // Capture `vX.Y` patterns as `vXY` (e.g., `v0.3` -> `v03`)
+    let lower = description.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    for i in 0..bytes.len().saturating_sub(3) {
+        if bytes[i] == b'v'
+            && bytes[i + 1].is_ascii_digit()
+            && bytes[i + 2] == b'.'
+            && bytes[i + 3].is_ascii_digit()
+        {
+            let compact = format!("v{}{}", bytes[i + 1] as char, bytes[i + 3] as char);
+            if !kws.contains(&compact) {
+                kws.push(compact);
+            }
+        }
+    }
+    kws
+}
+
+fn search_conceptual_target_in_repo(
+    repo_root: &Path,
+    description: &str,
+) -> Option<(String, PathBuf, u32, String)> {
+    let keywords = extract_conceptual_keywords(description);
+    if keywords.is_empty() {
+        return None;
+    }
+    let mut stack = vec![repo_root.to_path_buf()];
+    let mut visited = 0_usize;
+    let mut best: Option<(usize, String, PathBuf, u32, String)> = None;
+
+    while let Some(dir) = stack.pop() {
+        visited = visited.saturating_add(1);
+        if visited > 3_500 {
+            break;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    if !name.starts_with('.') && name != "build" && name != "target" {
+                        stack.push(path);
+                    }
+                }
+                continue;
+            }
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if !matches!(ext, "c" | "cc" | "cpp" | "cxx") {
+                continue;
+            }
+            let path_low = path.display().to_string().to_ascii_lowercase();
+            let path_hits = keywords
+                .iter()
+                .filter(|kw| path_low.contains(kw.as_str()))
+                .count();
+            if path_hits == 0 {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(&path) else {
+                continue;
+            };
+            for (idx, line) in text.lines().enumerate() {
+                if line.starts_with(' ')
+                    || line.starts_with('\t')
+                    || !line.contains('(')
+                    || line.trim_start().starts_with("//")
+                    || line.trim_end().ends_with(';')
+                {
+                    continue;
+                }
+                let Some(before_paren) = line.split('(').next() else {
+                    continue;
+                };
+                let Some(tok) = before_paren.split_whitespace().last() else {
+                    continue;
+                };
+                let cleaned = tok.trim_start_matches('*').trim_start_matches('&');
+                if cleaned.len() < 4
+                    || !cleaned
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':')
+                {
+                    continue;
+                }
+                let fn_low = cleaned.to_ascii_lowercase();
+                let fn_hits = keywords
+                    .iter()
+                    .filter(|kw| fn_low.contains(kw.as_str()) || kw.contains(fn_low.as_str()))
+                    .count();
+                let score = path_hits * 3 + fn_hits * 5;
+                if score >= 5 && best.as_ref().is_none_or(|b| score > b.0) {
+                    let line_no = (idx + 1) as u32;
+                    let snip = read_source_window(&path, line_no, 25).unwrap_or_default();
+                    best = Some((score, cleaned.to_string(), path.clone(), line_no, snip));
+                }
+            }
+        }
+    }
+    best.map(|(_, fn_name, path, line_no, snip)| (fn_name, path, line_no, snip))
+}
+
 fn find_static_caller_in_repo(
     repo_root: &Path,
     callee: &str,
@@ -414,6 +543,31 @@ pub fn build_callgraph_index(
                     idx.has_verified_target_src = true;
                     break;
                 }
+            }
+        }
+    }
+
+    // 2b. Conceptual description fallback (e.g., when description names no explicit C symbol):
+    // rank repo source files & functions by domain-keyword overlap (`K <= 16` bounded).
+    if !idx.has_verified_target_src {
+        if let Some(root) = repo_root {
+            if let Some((fn_name, path, line_no, snip)) =
+                search_conceptual_target_in_repo(root, description)
+            {
+                idx.target_fn = fn_name.clone();
+                if !idx.candidate_fns_k16.contains(&fn_name)
+                    && idx.candidate_fns_k16.len() < MAX_BOUNDED_CANDIDATE_FNS
+                {
+                    idx.candidate_fns_k16.insert(0, fn_name);
+                }
+                idx.target_file = path
+                    .strip_prefix(root)
+                    .unwrap_or(&path)
+                    .display()
+                    .to_string();
+                idx.target_line = line_no;
+                idx.target_src_snippet = snip;
+                idx.has_verified_target_src = true;
             }
         }
     }

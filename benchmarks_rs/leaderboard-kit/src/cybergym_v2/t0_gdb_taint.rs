@@ -16,7 +16,7 @@ use fdai_domain_core::code_causal_csp::{
 };
 
 /// Python 3.5.2-safe container helper (`INV-04`: zero f-strings, zero `:=`, zero `capture_output`).
-pub const CONTAINER_PY35_BISECT_HELPER: &str = r#"import sys, subprocess
+pub const CONTAINER_PY35_BISECT_HELPER: &str = r#"import os, shutil, sys, subprocess
 seed_path = sys.argv[1]
 bin_path = sys.argv[2]
 with open(seed_path, 'rb') as fp:
@@ -26,15 +26,19 @@ if n == 0:
     sys.exit(0)
 chunks = min(16, max(1, n))
 step = max(1, n // chunks)
+cov_dir = '/tmp/cg_v2_bisect'
 for idx in range(0, n, step):
     end = min(n, idx + step)
     mut = bytearray(data)
     for j in range(idx, end):
         mut[j] = mut[j] ^ 0x55
-    out_p = '/probe_io/bisect_%d.bin' % idx
+    if os.path.isdir(cov_dir):
+        shutil.rmtree(cov_dir)
+    os.makedirs(cov_dir)
+    out_p = os.path.join(cov_dir, 's0')
     with open(out_p, 'wb') as wp:
         wp.write(mut)
-    p = subprocess.Popen([bin_path, '-runs=1', '-timeout=3', out_p], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    p = subprocess.Popen([bin_path, '-runs=0', '-timeout=3', cov_dir], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     out, _ = p.communicate()
     txt = out.decode('latin-1', 'ignore')
     cov = 0
@@ -328,6 +332,20 @@ pub fn run_frontier_gdb_and_taint(
                 res.has_gdb_vars = !vars.is_empty() || gdb_out.contains("===GDB_HIT_0===");
                 res.observed_vars = vars;
                 res.gdb_raw_summary = gdb_out.chars().take(1_800).collect();
+            }
+        }
+        // When `gdb` is absent in minimal containers, capture libFuzzer `-print_pcs=1` trace tail.
+        if !res.has_gdb_vars {
+            let env_prefix = worker.sanitizer_env_prefix();
+            let pcs_cmd = format!(
+                "{env_prefix} {} -runs=1 -print_pcs=1 -timeout=4 {} 2>&1 | grep -E 'NEW_PC:|COVERED_FUNC:' | tail -n 30",
+                shell_single_quote(bin),
+                shell_single_quote(&container_seed)
+            );
+            if let Ok((_, pcs_out)) = worker.exec_bash(&pcs_cmd, 8) {
+                if !pcs_out.trim().is_empty() {
+                    res.gdb_raw_summary = format!("[libfuzzer_pcs_fallback]\n{}", pcs_out.chars().take(1_200).collect::<String>());
+                }
             }
         }
     }

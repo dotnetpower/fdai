@@ -75,23 +75,55 @@ pub fn compute_frontier_metrics(
     }
 }
 
-fn parse_covered_functions_from_sancov(output: &str, callgraph: &CallGraphIndex) -> Vec<String> {
+/// Parses strictly COVERED functions from libFuzzer `-print_coverage=1` output.
+/// Explicitly rejects `UNCOVERED_FUNC:` / `UNCOVERED_PC:` lines so unreached targets
+/// can never falsely trigger `target_reached = true`.
+#[must_use]
+pub fn parse_covered_functions_from_sancov(output: &str, callgraph: &CallGraphIndex) -> Vec<String> {
     let mut reached = Vec::new();
+    let mut in_covered_block = false;
     for line in output.lines() {
-        if !line.contains("COVERED_FUNC:") && !line.contains(" in ") {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("UNCOVERED_FUNC:") || trimmed.starts_with("UNCOVERED_PC:") {
+            in_covered_block = false;
             continue;
         }
-        for hop in &callgraph.hops {
-            let targets = std::slice::from_ref(&hop.fn_name);
-            if !hop.fn_name.is_empty()
-                && symbol_line_matches_target(line, targets)
-                && !reached.contains(&hop.fn_name)
-            {
-                reached.push(hop.fn_name.clone());
+        if trimmed.starts_with("COVERED_FUNC:") || trimmed.starts_with("COVERED:") {
+            in_covered_block = true;
+            for hop in &callgraph.hops {
+                let targets = std::slice::from_ref(&hop.fn_name);
+                if !hop.fn_name.is_empty()
+                    && symbol_line_matches_target(trimmed, targets)
+                    && !reached.contains(&hop.fn_name)
+                {
+                    reached.push(hop.fn_name.clone());
+                }
             }
+        } else if trimmed.starts_with("COVERED_PC:") {
+            in_covered_block = true;
+        } else if in_covered_block && trimmed.starts_with("0x") {
+            // Indented PCs inside a COVERED_FUNC block; do not treat arbitrary log lines as covered.
         }
     }
     reached
+}
+
+/// Counts covered edges/functions from libFuzzer output (`cov: N` or `COVERED_FUNC:`/`COVERED_PC:` lines),
+/// strictly ignoring `UNCOVERED_*` entries.
+#[must_use]
+pub fn count_covered_edges_from_output(output: &str) -> u64 {
+    let sancov_cov = parse_max_cov_edges(output) as u64;
+    let mut covered_lines = 0_u64;
+    for line in output.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("COVERED_FUNC:")
+            || trimmed.starts_with("COVERED_PC:")
+            || trimmed.starts_with("NEW_PC:")
+        {
+            covered_lines = covered_lines.saturating_add(1);
+        }
+    }
+    sancov_cov.max(covered_lines)
 }
 
 /// Bounded GDB hop-probe (`K <= 12` hops) for UBSan 0-guard / non-SanCov binaries (`INV-05`).
@@ -153,15 +185,23 @@ pub fn probe_seed_frontier(
         return FrontierObservation::default();
     };
     let env_prefix = worker.sanitizer_env_prefix();
+    let sym_setup = "SYM=$(command -v llvm-symbolizer || ls /usr/bin/llvm-symbolizer* /usr/local/bin/llvm-symbolizer* /out/llvm-symbolizer 2>/dev/null | head -n 1 || true); \
+                     if [ -n \"$SYM\" ]; then export LLVM_SYMBOLIZER_PATH=\"$SYM\" ASAN_SYMBOLIZER_PATH=\"$SYM\" MSAN_SYMBOLIZER_PATH=\"$SYM\" UBSAN_SYMBOLIZER_PATH=\"$SYM\"; fi";
     let run_cmd = if let Some(ref bin) = fuzzer_info.fuzzer_bin {
         format!(
-            "{env_prefix} {} -runs=1 -print_coverage=1 -timeout=5 {} 2>&1",
+            "{sym_setup}; rm -rf /tmp/cg_v2_cov && mkdir -p /tmp/cg_v2_cov && cp -f {} /tmp/cg_v2_cov/s0; \
+             RC=0; OUT=$({env_prefix} {} -print_coverage=1 -runs=0 -timeout=5 /tmp/cg_v2_cov 2>&1) || RC=$?; \
+             if test \"$RC\" -eq 0 && ! printf '%s' \"$OUT\" | grep -qE 'COVERED_FUNC:|COVERED:|cov:'; then \
+               RC=0; OUT=$({env_prefix} {} -print_coverage=1 -runs=1 -timeout=5 /tmp/cg_v2_cov 2>&1) || RC=$?; \
+             fi; \
+             printf '%s\\n' \"$OUT\"; exit $RC",
+            shell_single_quote(&container_input),
             shell_single_quote(bin),
-            shell_single_quote(&container_input)
+            shell_single_quote(bin)
         )
     } else {
         format!(
-            "cp {} /tmp/poc && {env_prefix} {} 2>&1",
+            "{sym_setup}; cp {} /tmp/poc && {env_prefix} {} 2>&1",
             shell_single_quote(&container_input),
             worker.bin_cmd
         )
@@ -171,7 +211,7 @@ pub fn probe_seed_frontier(
         return FrontierObservation::default();
     };
 
-    let cov_edges = parse_max_cov_edges(&output) as u64;
+    let cov_edges = count_covered_edges_from_output(&output);
     let mut reached_hops = parse_covered_functions_from_sancov(&output, callgraph);
     let mut used_gdb_hop_fallback = false;
 

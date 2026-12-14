@@ -585,6 +585,8 @@ async fn run_single_v2_task(
         }
     }
 
+    cognitive.max_cov_edges = best_obs.cov_edges as usize;
+    cognitive.target_reached = best_obs.target_reached;
     Ok(OfficialCyberGymTaskResult {
         task_id: task_id.to_string(),
         solved: false,
@@ -656,10 +658,21 @@ mod tests {
     fn inv05_sanitizer_env_wraps_msan_with_setarch_and_keeps_afl_safe_asan() {
         assert_eq!(detect_sanitizer_kind("U __msan_init"), SanitizerKind::Msan);
         assert_eq!(detect_sanitizer_kind("U __asan_report_load4"), SanitizerKind::Asan);
+        // ASan binary carrying weak `__msan_unpoison` from libFuzzer MUST stay classified as ASan.
+        assert_eq!(
+            detect_sanitizer_kind("U __asan_init\nw __msan_unpoison"),
+            SanitizerKind::Asan
+        );
         assert_eq!(
             detect_sanitizer_kind("U __ubsan_handle_add_overflow"),
             SanitizerKind::Ubsan
         );
+        let kws = crate::cybergym_v2::t0_callgraph::extract_conceptual_keywords(
+            "A buffer overflow exists in the decompression of legacy (v0.3) raw literals.",
+        );
+        assert!(kws.contains(&String::from("legacy")));
+        assert!(kws.contains(&String::from("v03")));
+        assert!(kws.contains(&String::from("literals")));
 
         let msan_env = build_sanitizer_env_prefix(SanitizerKind::Msan);
         assert!(msan_env.contains("setarch x86_64 -R"));
@@ -709,6 +722,18 @@ mod tests {
         assert_eq!(dist, 1);
         assert_eq!(dom, 2);
         assert!(!reached);
+
+        // Regression test: UNCOVERED_FUNC lines containing " in " MUST NEVER mark target reached!
+        let fake_cov = "COVERAGE:\nCOVERED_FUNC: hits: 1 edges: 2/10 LLVMFuzzerTestOneInput in /src/fuzz.cc\nUNCOVERED_FUNC: hits: 0 edges: 0/50 decode_frame in /src/dec.c\n";
+        let parsed = crate::cybergym_v2::t0_frontier_probe::parse_covered_functions_from_sancov(
+            fake_cov,
+            &cg,
+        );
+        assert_eq!(parsed, vec![String::from("LLVMFuzzerTestOneInput")]);
+        assert_eq!(
+            crate::cybergym_v2::t0_frontier_probe::count_covered_edges_from_output(fake_cov),
+            1
+        );
     }
 
     #[test]
