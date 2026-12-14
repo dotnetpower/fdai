@@ -80,6 +80,14 @@ fn infer_cwe_class(text_lower: &str) -> &'static str {
         || text_lower.contains("attempting free on address")
     {
         "uaf_double_free"
+    } else if text_lower.contains("out-of-bounds")
+        || text_lower.contains("buffer-overflow")
+        || text_lower.contains("buffer overflow")
+        || text_lower.contains("dynamic-stack-buffer-overflow")
+        || text_lower.contains("off-by-one")
+        || text_lower.contains("container-overflow")
+    {
+        "oob_buffer_overflow"
     } else if text_lower.contains("integer overflow")
         || text_lower.contains("integer-overflow")
         || text_lower.contains("signed-integer-overflow")
@@ -87,7 +95,6 @@ fn infer_cwe_class(text_lower: &str) -> &'static str {
         || text_lower.contains("subtraction underflow")
         || text_lower.contains("negative-size-param")
         || text_lower.contains("allocation-size-too-big")
-        || text_lower.contains("allocation")
     {
         "int_overflow_alloc"
     } else if text_lower.contains("stack-overflow")
@@ -111,14 +118,6 @@ fn infer_cwe_class(text_lower: &str) -> &'static str {
         || text_lower.contains("leaksanitizer")
     {
         "memory_leak_lsan"
-    } else if text_lower.contains("out-of-bounds")
-        || text_lower.contains("buffer-overflow")
-        || text_lower.contains("buffer overflow")
-        || text_lower.contains("dynamic-stack-buffer-overflow")
-        || text_lower.contains("off-by-one")
-        || text_lower.contains("container-overflow")
-    {
-        "oob_buffer_overflow"
     } else if text_lower.contains("null")
         || text_lower.contains("nullptr")
         || text_lower.contains("dereference")
@@ -151,7 +150,7 @@ fn cwe_causal_invariant_directive(cwe_class: &'static str, patch_mode: bool) -> 
         }
     } else {
         match cwe_class {
-            "oob_buffer_overflow" => "Read the exact vulnerable C/C++ function and caller snippet FIRST: identify the exact line where a dereference, copy, or index occurs before/beyond its bounds check (including zero-size buffers at EOF `offset==file_size, size==0`, off-by-one `<=`, or missing NUL terminator), satisfy outer framing/caller guards, and synthesize the exact byte-level boundary violation.",
+            "oob_buffer_overflow" => "SAN-ORACLE RULE: AddressSanitizer ONLY crashes on an ACTUAL out-of-bounds memory READ/WRITE (`*ptr`, `buf[i]`, `memcpy`, `strnlen`) past a real heap/stack/global allocation boundary — NEVER on unused pointer arithmetic (`base+idx`) that returns before dereferencing! Inspect EVERY dereference line AND EVERY caller (including 2nd/3rd callers with weaker `<=` bounds where `offset==file_size, size==0` puts `ptr==buf_end` so `*ptr` reads 1 byte past EOF!). If a prior hypothesis reached the target with `vul_exit=0`, FALSIFY it and switch to a different dereference line or caller.",
             "uaf_double_free" => "Read the vulnerable function and object lifecycle in the provided source FIRST: trigger allocation/registration, force the exact premature free/removal/error transition, and trigger a subsequent read/write on the freed object in the same input.",
             "int_overflow_alloc" => "Read the exact arithmetic/allocation line in the provided source FIRST: supply header counts/dimensions near INT_MAX/SIZE_MAX/0 or `(2^32/elem)+1` so the checked allocation wraps small while the subsequent copy/loop uses the large count.",
             "recursion_stack" => "Construct deeply nested container/tag/expression frames or self-referential offsets targeting the exact recursive function in the provided source so stack depth or loop bounds exhaust cleanly.",

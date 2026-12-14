@@ -127,7 +127,7 @@
     "console_rs/src/domains/chat_autonomous_tools.rs": "6423586371b10f4e17ad0a09e4d8640e366dedefe9cba085fb8fe4523eb1a59a",
     "console_rs/src/domains/chat_benchmark.rs": "7d7fa1d91bbe1c6ad4b1d3214109c4999a284d53c1318e0104b767cca17d20d5",
     "console_rs/src/domains/chat_benchmark_chat_tail.rs": "422ea4cd9e40b1f0262c3eed85522c06058c8a3532ae069d354de38b17107ec0",
-    "console_rs/src/domains/chat_benchmark_code_ontology.rs": "3f55c9e0e3f4a544dee4b99a36d81f0be7fcfcfa43cee2c21609d821aa2b97d0",
+    "console_rs/src/domains/chat_benchmark_code_ontology.rs": "2b616206581d5103d7de4a530e8a731a8bfbadb40993689ed29bd47cb96c7624",
     "console_rs/src/domains/chat_benchmark_pool.rs": "2d4865422e85bfa3d2eb178f83a20af062ab2dd304131551ae8d45528a9c8354",
     "console_rs/src/domains/chat_benchmark_tests.rs": "9497f62ee7957fcd9826c9e26aed8a6ed86240d0c6c5f46ef2e950b87eb38fe5",
     "console_rs/src/domains/chat_ontology_cognitive_bridge.rs": "9378152d9a4328a0a10db18afbe8c175b88b246747c0bcbeac203b5a4d144667",
@@ -4798,7 +4798,7 @@
     "tools_rs/fdai-xtask/src/repo_ops.rs": "747f3b0bcd3eacaf94fec0de4e992452ffabc5126505fbb4864761357a20ecf2",
     "tools_rs/fdai-xtask/tests/integration.rs": "028a3fef5f28abfe1ff5a5ef9c89a322a2d6df402bd3b6d4f5791b1ad718bac8"
   },
-  "generated_at": "2026-12-14T16:59:10Z",
+  "generated_at": "2026-12-14T18:42:26Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",
