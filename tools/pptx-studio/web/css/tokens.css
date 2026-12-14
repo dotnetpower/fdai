@@ -1,0 +1,54 @@
+:root {
+  --bg-page: #f4f6f9;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f1f5f9;
+  --bg-hover: #eef2f7;
+  --bg-stage: #e9edf3;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --accent: #0f62fe;
+  --accent-hover: #0043ce;
+  --accent-soft: #eff6ff;
+  --accent-ring: rgba(15, 98, 254, 0.24);
+  --ok-bg: #ecfdf5;
+  --ok-text: #065f46;
+  --ok-dot: #10b981;
+  --warn-bg: #fffbeb;
+  --warn-text: #92400e;
+  --warn-dot: #f59e0b;
+  --err-bg: #fef2f2;
+  --err-text: #991b1b;
+  --err-dot: #ef4444;
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-sm: 0 4px 12px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 16px 40px rgba(15, 23, 42, 0.1);
+  --shadow-slide: 0 22px 60px rgba(15, 23, 42, 0.16), 0 4px 14px rgba(15, 23, 42, 0.08);
+  --topbar-h: 52px;
+  --left-w: 244px;
+  --right-w: 320px;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg-page);
+  color: var(--text-primary);
+  font-family: 'Pretendard', 'Malgun Gothic', 'Segoe UI', system-ui, sans-serif;
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input, select, textarea {
+  font-family: inherit;
+}
+
+.hidden { display: none !important; }

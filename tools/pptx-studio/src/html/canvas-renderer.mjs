@@ -16,12 +16,21 @@ function cssColor(spec) {
   return hexToRgba(hex, alpha);
 }
 
+function sanitizeFontName(name, fallback = "Segoe UI") {
+  const cleaned = String(name ?? "").replace(/[^a-zA-Z0-9 _-]/g, "").trim();
+  return cleaned || fallback;
+}
+
+function isSafeImageDataUrl(url) {
+  return typeof url === "string" && /^data:image\/(png|jpeg|jpg|svg\+xml|webp);base64,[A-Za-z0-9+/=]+$/i.test(url);
+}
+
 function cssBackground(fill, mediaDataUrls = null) {
   if (!fill || fill === "none") return "transparent";
   if (typeof fill === "string") return cssColor(fill);
   if (fill.type === "image") {
     const src = fill.mediaKey && mediaDataUrls ? mediaDataUrls.get(fill.mediaKey) : null;
-    if (src) {
+    if (src && isSafeImageDataUrl(src)) {
       return `url('${src}') center / cover no-repeat`;
     }
     return cssBackground(fill.fallbackFill, mediaDataUrls);
@@ -65,17 +74,17 @@ function cssRadius(geom, cornerRadius, wIn, hIn) {
 function resolveFontStack(role, theme) {
   const f = theme.fonts ?? {};
   if (role === "serif") {
-    const latin = f.latinSerif ?? f.latinFallbackSerif ?? "Georgia";
-    const ea = f.serifAccent ?? "Noto Serif KR";
+    const latin = sanitizeFontName(f.latinSerif ?? f.latinFallbackSerif, "Georgia");
+    const ea = sanitizeFontName(f.serifAccent, "Noto Serif KR");
     return `'${latin}', '${ea}', Georgia, serif`;
   }
   if (role === "display") {
-    const latin = f.latinDisplay ?? f.latinFallbackSans ?? "Segoe UI";
-    const ea = f.sansDisplay ?? "Pretendard";
+    const latin = sanitizeFontName(f.latinDisplay ?? f.latinFallbackSans, "Segoe UI");
+    const ea = sanitizeFontName(f.sansDisplay, "Pretendard");
     return `'${latin}', '${ea}', 'Malgun Gothic', sans-serif`;
   }
-  const latin = f.latinBody ?? f.latinFallbackSans ?? "Segoe UI";
-  const ea = f.sansBody ?? "Pretendard";
+  const latin = sanitizeFontName(f.latinBody ?? f.latinFallbackSans, "Segoe UI");
+  const ea = sanitizeFontName(f.sansBody, "Pretendard");
   return `'${latin}', '${ea}', 'Malgun Gothic', sans-serif`;
 }
 
@@ -122,10 +131,69 @@ function renderTextHtml(textSpec, theme) {
   return `<div class="ps-text-inner" style="width:100%;height:100%;box-sizing:border-box;padding:${padCss};display:flex;flex-direction:column;justify-content:${justify};">${pHtml}</div>`;
 }
 
-function renderPrimitiveHtml(prim, theme, mediaDataUrls) {
+function isDecorativePrimitive(prim) {
+  const name = String(prim.name ?? "");
+  if (/Glow|morph-orb|morph-rule|Divider|Spine|Backdrop|Ambient|Frame Bg|Stage Card|Card Bg|Tile Bg|Strip Bg/i.test(name)) {
+    return true;
+  }
+  if (prim.kind === "shape" && !prim.text && (prim.w >= 12.5 || prim.h <= 0.08)) {
+    return true;
+  }
+  return false;
+}
+
+export function inferIrField(prim) {
+  if (typeof prim.irField === "string" && prim.irField) return prim.irField;
+  const name = String(prim.name ?? "");
+  if (/Brand Subtitle/i.test(name)) return "brandSubtitle";
+  if (/Cover Reference Note/i.test(name)) return "coverNote";
+  if (/Headline|Chapter Statement|Roadmap Title|Paradigm Title|Story Title|Showcase Title|Bento Title|Dual Title/i.test(name)) {
+    return "title";
+  }
+  if (/Subtitle|Chapter Caption/i.test(name)) return "subtitle";
+  if (/Eyebrow|morph-pill|Kicker/i.test(name)) return "eyebrow";
+  if (/Footer Left/i.test(name)) return "footer";
+  if (/Statement Card Title/i.test(name)) return "cardTitle";
+  if (/Statement Card Body/i.test(name)) return "cardBody";
+  const pillarMatch = name.match(/(?:Statement Pillar|Cover Chip)\s+(\d+)/i);
+  if (pillarMatch) return `pillars[${Number(pillarMatch[1]) - 1}]`;
+  if (/Statement Pill\b/i.test(name)) return "pillText";
+  const laneTitle = name.match(/Roadmap Lane Title\s+(\d+)/i);
+  if (laneTitle) return `lanes[${Number(laneTitle[1]) - 1}].title`;
+  const laneDetail = name.match(/Roadmap Lane Detail\s+(\d+)/i);
+  if (laneDetail) return `lanes[${Number(laneDetail[1]) - 1}].detail`;
+  const pillarCardTitle = name.match(/Roadmap Pillar Title\s+(\d+)-(\d+)/i);
+  if (pillarCardTitle) return `lanes[${Number(pillarCardTitle[1]) - 1}].cards[${Number(pillarCardTitle[2]) - 1}].title`;
+  const pillarCardDetail = name.match(/Roadmap Pillar Detail\s+(\d+)-(\d+)/i);
+  if (pillarCardDetail) return `lanes[${Number(pillarCardDetail[1]) - 1}].cards[${Number(pillarCardDetail[2]) - 1}].detail`;
+  const cardTitle = name.match(/(?:Card|Dual Card|Feature Card)\s+Title\s+(\d+)/i);
+  if (cardTitle) return `cards[${Number(cardTitle[1]) - 1}].title`;
+  const cardBody = name.match(/(?:Card|Dual Card|Feature Card)\s+Body\s+(\d+)/i);
+  if (cardBody) return `cards[${Number(cardBody[1]) - 1}].body`;
+  const kpiVal = name.match(/KPI\s+Value\s+(\d+)/i);
+  if (kpiVal) return `kpis[${Number(kpiVal[1]) - 1}].value`;
+  const kpiLabel = name.match(/KPI\s+Label\s+(\d+)/i);
+  if (kpiLabel) return `kpis[${Number(kpiLabel[1]) - 1}].label`;
+  if (prim.kind === "image" || prim.kind === "svg") return "media";
+  return "readonly";
+}
+
+function buildMetaAttrs(prim, slideIdx, counter) {
+  const primIdx = counter.n++;
+  const primId = `s${slideIdx + 1}-p${primIdx}`;
+  const irField = inferIrField(prim);
+  const selectable = !isDecorativePrimitive(prim);
+  const x = Number(prim.x ?? 0).toFixed(2);
+  const y = Number(prim.y ?? 0).toFixed(2);
+  const w = Number(prim.w ?? 0).toFixed(2);
+  const h = Number(prim.h ?? 0).toFixed(2);
+  return `data-prim-id="${primId}" data-name="${escXml(prim.name ?? "")}" data-kind="${escXml(prim.kind ?? "")}" data-ir-field="${escXml(irField)}" data-selectable="${selectable ? "true" : "false"}" data-x="${x}" data-y="${y}" data-w="${w}" data-h="${h}"`;
+}
+
+function renderPrimitiveHtml(prim, theme, mediaDataUrls, slideIdx = 0, counter = { n: 0 }) {
   if (prim.kind === "group") {
     return (prim.children ?? [])
-      .map((child) => renderPrimitiveHtml(child, theme, mediaDataUrls))
+      .map((child) => renderPrimitiveHtml(child, theme, mediaDataUrls, slideIdx, counter))
       .join("\n");
   }
 
@@ -133,6 +201,7 @@ function renderPrimitiveHtml(prim, theme, mediaDataUrls) {
   const top = inToPx(prim.y);
   const width = inToPx(prim.w);
   const height = inToPx(prim.h);
+  const metaAttrs = buildMetaAttrs(prim, slideIdx, counter);
 
   if (prim.kind === "shape") {
     const bg = cssBackground(prim.fill);
@@ -142,21 +211,22 @@ function renderPrimitiveHtml(prim, theme, mediaDataUrls) {
     const shadow = prim.shadow ? `box-shadow:${cssShadow(prim.shadow)};` : "";
     const radius = cssRadius(prim.geom ?? "rect", prim.cornerRadius, prim.w, prim.h);
     const inner = prim.text ? renderTextHtml(prim.text, theme) : "";
-    return `<div class="ps-el ps-shape" data-name="${escXml(prim.name ?? "")}" style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;background:${bg};border-radius:${radius};${border}${shadow}">${inner}</div>`;
+    return `<div class="ps-el ps-shape" ${metaAttrs} style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;background:${bg};border-radius:${radius};${border}${shadow}">${inner}</div>`;
   }
 
   if (prim.kind === "text") {
-    return `<div class="ps-el ps-text" data-name="${escXml(prim.name ?? "")}" style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;">${renderTextHtml(prim, theme)}</div>`;
+    return `<div class="ps-el ps-text" ${metaAttrs} style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;">${renderTextHtml(prim, theme)}</div>`;
   }
 
   if (prim.kind === "image" || prim.kind === "svg") {
-    const src = mediaDataUrls.get(prim.svgKey) ?? mediaDataUrls.get(prim.pngKey) ?? "";
+    const rawSrc = mediaDataUrls.get(prim.svgKey) ?? mediaDataUrls.get(prim.pngKey) ?? "";
+    const src = isSafeImageDataUrl(rawSrc) ? rawSrc : "";
     const radius = prim.mask === "roundRect"
       ? cssRadius("roundRect", prim.cornerRadius ?? 4500, prim.w, prim.h)
       : "0px";
     const shadow = prim.shadow ? `box-shadow:${cssShadow(prim.shadow)};` : "";
     const fit = prim.fit ?? (prim.kind === "svg" ? "contain" : "cover");
-    return `<img class="ps-el ps-media" data-name="${escXml(prim.name ?? "")}" src="${src}" alt="${escXml(prim.alt ?? prim.name ?? "")}" style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;border-radius:${radius};object-fit:${fit};${shadow}"/>`;
+    return `<img class="ps-el ps-media" ${metaAttrs} src="${src}" alt="${escXml(prim.alt ?? prim.name ?? "")}" style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;border-radius:${radius};object-fit:${fit};${shadow}"/>`;
   }
 
   return "";
@@ -176,8 +246,9 @@ export function renderHtmlPreview({ meta, theme, scenes, mediaRegistry }) {
   const slidesHtml = scenes
     .map((scene, idx) => {
       const bg = cssBackground(scene.background, mediaDataUrls);
+      const counter = { n: 0 };
       const body = (scene.primitives ?? [])
-        .map((p) => renderPrimitiveHtml(p, theme, mediaDataUrls))
+        .map((p) => renderPrimitiveHtml(p, theme, mediaDataUrls, idx, counter))
         .join("\n");
       const transLabel = typeof scene.transition === "string" ? scene.transition : (scene.transition?.type ?? "fade");
       return `<section class="ps-slide-card" data-slide="${idx + 1}" data-id="${escXml(scene.id)}" data-transition="${escXml(transLabel)}">
