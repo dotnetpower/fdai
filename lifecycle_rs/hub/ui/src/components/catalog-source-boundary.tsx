@@ -1,17 +1,21 @@
 import type { ComponentChildren } from "preact";
+import { useState } from "preact/hooks";
 import { request } from "../api";
+import { releaseChannelsFor } from "../channels";
 import { useAsync } from "../hooks/use-async";
 import { releaseStateLabel, tr, useHubLocale } from "../locale";
 import {
   hasCatalogTrustSource, type ReleaseCatalogPreview, type ReleaseConnection,
 } from "../routes/release-connection";
 import { AsyncBoundary } from "./async-boundary";
+import { ChannelBadges, ChannelSummary } from "./channel-badges";
 import { Link } from "./link";
 
 function LocalCatalogStatus({ title, connection }: {
   title: string; connection: ReleaseConnection;
 }) {
   const [locale] = useHubLocale();
+  const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
   const preview = useAsync(() => request<ReleaseCatalogPreview>(
     "/v1/release-hub/catalog", { signal: AbortSignal.timeout(10_000) },
   ), [connection.endpoint]);
@@ -41,12 +45,39 @@ function LocalCatalogStatus({ title, connection }: {
           `Release Hub preview could not be read (${data.error}).`,
           `Release Hub 미리보기를 불러오지 못했습니다 (${data.error}).`)}</p>}
         <p>{tr(locale, "Registered releases", "등록된 릴리스")}: {data.release_count}</p>
-        {data.releases.length === 0
-          ? <p class="empty">{tr(locale, "No releases registered in the selected Release Hub.",
-            "선택한 Release Hub에 등록된 릴리스가 없습니다.")}</p>
-          : <ul>{data.releases.map(release => <li key={release.id}>
-            <code>{release.id}</code> ({releaseStateLabel(release.state, locale)})
-          </li>)}</ul>}
+        <ChannelSummary
+          channels={data.channels}
+          selectedChannel={selectedChannel}
+          onSelectChannel={setSelectedChannel}
+        />
+        {(() => {
+          const visibleReleases = selectedChannel
+            ? data.releases.filter(release => releaseChannelsFor(release.id, data).includes(selectedChannel))
+            : data.releases;
+          if (data.releases.length === 0) {
+            return <p class="empty">{tr(locale, "No releases registered in the selected Release Hub.",
+              "선택한 Release Hub에 등록된 릴리스가 없습니다.")}</p>;
+          }
+          if (visibleReleases.length === 0) {
+            return <p class="note">{tr(
+              locale,
+              `No releases currently assigned to ${selectedChannel}.`,
+              `${selectedChannel} 채널에 등록된 릴리스가 없습니다.`,
+            )}</p>;
+          }
+          return <ul class="release-preview-list">{visibleReleases.map(release => {
+            const detail = data.release_details?.[release.id];
+            const channels = releaseChannelsFor(release.id, data);
+            return <li key={release.id} class="release-preview-item">
+              <code>{release.id}</code> ({releaseStateLabel(release.state, locale)})
+              <ChannelBadges channels={channels} />
+              {detail?.stencil_id && <span class="soft">
+                {" · "}{detail.stencil_id} · {detail.enabled_workloads.length} {tr(locale, "workloads", "워크로드")} · {detail.enabled_panel_count} {tr(locale, "menus", "메뉴")}
+                {detail.digest_verified ? ` · ✓ ${tr(locale, "OCI digests verified", "OCI 다이제스트 검증됨")}` : ""}
+              </span>}
+            </li>;
+          })}</ul>;
+        })()}
         {data.expired && <p class="note">{tr(locale,
           "The export metadata is expired. A preview never renews it or makes it eligible for import.",
           "내보내기 메타데이터의 유효기간이 만료되었습니다. 조회만으로 갱신되거나 가져오기가 허용되지는 않습니다.")}</p>}

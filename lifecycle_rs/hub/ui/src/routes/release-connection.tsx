@@ -1,5 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { request } from "../api";
+import { releaseChannelsFor } from "../channels";
+import { ChannelBadges, ChannelSummary } from "../components/channel-badges";
 import { connectionSourceLabel, releaseStateLabel, tr, useHubLocale } from "../locale";
 
 export type ReleaseConnection = {
@@ -45,8 +47,9 @@ export type ReleaseCatalogPreview = {
   revision: number;
   mode: string;
   expired: boolean;
-  releases: { id: string; state: "draft" | "published" | "recalled" }[];
+  releases: { id: string; state: "draft" | "published" | "recalled"; channels?: string[] }[];
   release_count: number;
+  channels?: Record<string, string[]>;
   build_verification: "not-performed";
   trusted: false;
   release_details?: Record<string, ReleaseDetailSummary>;
@@ -103,6 +106,7 @@ export function ReleaseConnectionPanel(
   const [saved, setSaved] = useState(false);
   const [selectedReleaseId, setSelectedReleaseId] = useState("");
   const [selectedInstallationId, setSelectedInstallationId] = useState("");
+  const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
   const [provisionBusy, setProvisionBusy] = useState(false);
   const [provisionReceipt, setProvisionReceipt] = useState<ReleaseProvisionReceipt | null>(null);
 
@@ -239,22 +243,42 @@ export function ReleaseConnectionPanel(
     </p>}
     {preview && <section aria-label={tr(locale, "Registered catalog preview", "등록된 카탈로그 조회 결과")}>
       <p>{tr(locale, "Registered releases", "등록된 릴리스")}: {preview.release_count}</p>
+      <ChannelSummary
+        channels={preview.channels}
+        selectedChannel={selectedChannel}
+        onSelectChannel={setSelectedChannel}
+      />
       {preview.expired && <p class="note">{tr(locale,
         "The catalog export is expired. This preview does not make it eligible for import.",
         "카탈로그 내보내기 데이터의 유효기간이 만료되었습니다. 이 조회 결과로 가져오기가 허용되지는 않습니다.")}</p>}
-      {preview.releases.length === 0
-        ? <p>{tr(locale, "No registered releases. No sample releases are substituted.",
-          "등록된 릴리스가 없습니다. 샘플 릴리스로 대체하지 않습니다.")}</p>
-        : <ul class="release-preview-list">{preview.releases.map((release) => {
+      {(() => {
+        const visibleReleases = selectedChannel
+          ? preview.releases.filter((release) => releaseChannelsFor(release.id, preview).includes(selectedChannel))
+          : preview.releases;
+        if (preview.releases.length === 0) {
+          return <p>{tr(locale, "No registered releases. No sample releases are substituted.",
+            "등록된 릴리스가 없습니다. 샘플 릴리스로 대체하지 않습니다.")}</p>;
+        }
+        if (visibleReleases.length === 0) {
+          return <p class="note">{tr(
+            locale,
+            `No releases currently assigned to ${selectedChannel}.`,
+            `${selectedChannel} 채널에 등록된 릴리스가 없습니다.`,
+          )}</p>;
+        }
+        return <ul class="release-preview-list">{visibleReleases.map((release) => {
           const detail = preview.release_details?.[release.id];
-          return <li key={release.id}>
+          const channels = releaseChannelsFor(release.id, preview);
+          return <li key={release.id} class="release-preview-item">
             <code>{release.id}</code> ({releaseStateLabel(release.state, locale)})
+            <ChannelBadges channels={channels} />
             {detail?.stencil_id && <span class="soft">
               {" · "}{detail.stencil_id} · {detail.enabled_workloads.length} {tr(locale, "workloads", "워크로드")} · {detail.enabled_panel_count} {tr(locale, "menus", "메뉴")}
               {detail.digest_verified ? ` · ✓ ${tr(locale, "OCI digests verified", "OCI 다이제스트 검증됨")}` : ""}
             </span>}
           </li>;
-        })}</ul>}
+        })}</ul>;
+      })()}
       {preview.releases.some((r) => r.state === "published") && (preview.enrolled_installations?.length ?? 0) > 0 && (
         <div class="quick-provision-box">
           <div class="quick-provision-header">
@@ -282,11 +306,15 @@ export function ReleaseConnectionPanel(
               value={selectedReleaseId}
               onChange={(event) => setSelectedReleaseId(event.currentTarget.value)}
             >
-              {preview.releases.filter((r) => r.state === "published").map((r) => (
-                <option key={r.id} value={r.id}>
-                  v{r.id}{preview.release_details?.[r.id]?.stencil_id ? ` (${preview.release_details[r.id]?.stencil_id})` : ""}
-                </option>
-              ))}
+              {preview.releases.filter((r) => r.state === "published").map((r) => {
+                const channels = releaseChannelsFor(r.id, preview);
+                const chSuffix = channels.length > 0 ? ` [${channels.join(", ")}]` : "";
+                return (
+                  <option key={r.id} value={r.id}>
+                    v{r.id}{chSuffix}{preview.release_details?.[r.id]?.stencil_id ? ` (${preview.release_details[r.id]?.stencil_id})` : ""}
+                  </option>
+                );
+              })}
             </select>
             <button
               type="button"

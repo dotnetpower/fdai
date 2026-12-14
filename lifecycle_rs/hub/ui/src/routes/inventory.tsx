@@ -1,6 +1,7 @@
 import { hubApi } from "../api";
 import { AsyncBoundary } from "../components/async-boundary";
 import { CatalogSourceBoundary } from "../components/catalog-source-boundary";
+import { ChannelBadges } from "../components/channel-badges";
 import { Link } from "../components/link";
 import { formatTimestamp } from "../format";
 import { useAsync } from "../hooks/use-async";
@@ -49,7 +50,7 @@ function TrustedReleasesPage() {
           aria-label={`${tr(locale, "Release", "릴리스")} ${release.release_id}`}>
           <h2 class="panel-title">{tr(locale, "Release", "릴리스")} {release.release_id}</h2>
           <dl class="catalog-trust">
-            <dt>{tr(locale, "Channels", "채널")}</dt><dd>{release.channels.join(", ") || tr(locale, "No channel membership", "채널 소속 없음")}</dd>
+            <dt>{tr(locale, "Channels", "채널")}</dt><dd>{release.channels.length > 0 ? <ChannelBadges channels={release.channels} /> : tr(locale, "No channel membership", "채널 소속 없음")}</dd>
             <dt>{tr(locale, "Manifest digest", "매니페스트 다이제스트")}</dt><dd class="mono inventory-value">{release.digest}</dd>
             <dt>{tr(locale, "Source commit", "소스 커밋")}</dt><dd class="mono inventory-value">{release.source_commit}</dd>
             <dt>{tr(locale, "Platform", "플랫폼")}</dt><dd>{release.platform_tag}</dd>

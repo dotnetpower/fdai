@@ -17,6 +17,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::time::Duration;
 
+fn channel_order_rank(channel: &str) -> (usize, &str) {
+    let rank = match channel {
+        "DEV" => 0,
+        "RELEASE_CANDIDATE" => 1,
+        "RELEASE" => 2,
+        _ => 3,
+    };
+    (rank, channel)
+}
+
+/// Sort release channels in canonical promotion ring order (DEV -> RELEASE_CANDIDATE -> RELEASE, then alphabetical).
+pub fn sort_channels_in_place(channels: &mut Vec<String>) {
+    channels.sort_by(|a, b| channel_order_rank(a).cmp(&channel_order_rank(b)));
+    channels.dedup();
+}
+
 /// Strictly normalize a Release Hub endpoint origin (HTTP loopback-only or HTTPS:443; no path/query/credentials).
 pub fn normalize_release_hub_endpoint(raw: &str) -> Result<String, HubError> {
     let trimmed = raw.trim();
@@ -219,11 +235,12 @@ pub fn extract_release_detail_summary(item: &Value) -> Value {
     let (_, component_digests) = extract_manifest_images(&manifest_val);
     let digest_verified = !component_digests.is_empty()
         && component_digests.values().all(|d| is_valid_sha256_digest(d));
-    let channels: Vec<String> = item
+    let mut channels: Vec<String> = item
         .get("channels")
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
         .unwrap_or_default();
+    sort_channels_in_place(&mut channels);
     let stencil_obj = manifest_val.get("stencil").and_then(Value::as_object);
     let ff_obj = manifest_val.get("feature_flags").and_then(Value::as_object);
     let stencil_id = stencil_obj
@@ -392,9 +409,10 @@ pub fn parse_export_releases(export_doc: &Value) -> Vec<AcceptedCatalogRelease> 
     for item in arr {
         let Some(id) = item.get("id").and_then(Value::as_str) else { continue; };
         let digest = item.get("digest").and_then(Value::as_str).unwrap_or("").to_string();
-        let channels: Vec<String> = item.get("channels").and_then(Value::as_array)
+        let mut channels: Vec<String> = item.get("channels").and_then(Value::as_array)
             .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
             .unwrap_or_default();
+        sort_channels_in_place(&mut channels);
         let recalled = derive_release_state(item) == "recalled";
         let manifest_val = parse_release_manifest_json(item);
         let source_commit = manifest_val.get("source_commit").and_then(Value::as_str).unwrap_or("").to_string();
@@ -448,7 +466,10 @@ pub fn compute_catalog_diff(
     let mut ch_adds = Vec::new();
     let mut ch_rems = Vec::new();
     let mut new_chs = Vec::new();
-    for (ch, ids) in next_channels {
+    let mut next_channel_keys: Vec<&String> = next_channels.keys().collect();
+    next_channel_keys.sort_by(|a, b| channel_order_rank(a).cmp(&channel_order_rank(b)));
+    for ch in next_channel_keys {
+        let Some(ids) = next_channels.get(ch) else { continue; };
         let old_set: BTreeSet<&str> = cur_channels
             .and_then(|m| m.get(ch))
             .map(|v| v.iter().map(String::as_str).collect())
@@ -463,7 +484,10 @@ pub fn compute_catalog_diff(
         }
     }
     if let Some(cm) = cur_channels {
-        for (ch, old_ids) in cm {
+        let mut cur_channel_keys: Vec<&String> = cm.keys().collect();
+        cur_channel_keys.sort_by(|a, b| channel_order_rank(a).cmp(&channel_order_rank(b)));
+        for ch in cur_channel_keys {
+            let Some(old_ids) = cm.get(ch) else { continue; };
             let new_set: BTreeSet<&str> = next_channels
                 .get(ch)
                 .map(|v| v.iter().map(String::as_str).collect())
@@ -992,5 +1016,47 @@ mod tests {
         let err = provision_from_release_catalog(&st, &mut data, "https://hub.msfdai.com", &recalled_doc, &body)
             .expect_err("recalled release must be rejected");
         assert_eq!(err.code, "release_recalled");
+    }
+
+    #[test]
+    fn canonical_channel_order_is_preserved_in_preview_parse_and_diff() {
+        let doc = json!({
+            "revision": 9,
+            "expires_at": "2099-12-31T00:00:00Z",
+            "channels": {
+                "RELEASE": [],
+                "RELEASE_CANDIDATE": ["0.5.1", "0.5.0"],
+                "DEV": ["0.5.0", "0.5.1"],
+                "CUSTOM": ["0.5.1"]
+            },
+            "releases": [{
+                "id": "0.5.1",
+                "digest": "d".repeat(64),
+                "published_at": "2026-12-14T00:00:00Z",
+                "channels": ["RELEASE", "CUSTOM", "DEV", "RELEASE_CANDIDATE", "DEV"],
+                "manifest": "{}"
+            }]
+        });
+        let preview = build_release_hub_preview_from_doc("https://hub.msfdai.com", &doc, &[]);
+        assert_eq!(
+            preview["release_details"]["0.5.1"]["channels"],
+            json!(["DEV", "RELEASE_CANDIDATE", "RELEASE", "CUSTOM"])
+        );
+        let parsed = parse_export_releases(&doc);
+        assert_eq!(parsed[0].channels, vec!["DEV", "RELEASE_CANDIDATE", "RELEASE", "CUSTOM"]);
+
+        let mut next_chs = BTreeMap::new();
+        next_chs.insert(String::from("RELEASE"), vec![]);
+        next_chs.insert(String::from("RELEASE_CANDIDATE"), vec![String::from("0.5.1")]);
+        next_chs.insert(String::from("DEV"), vec![String::from("0.5.1")]);
+        let diff = compute_catalog_diff(None, &parsed, &next_chs);
+        assert_eq!(diff["new_channels"], json!(["DEV", "RELEASE_CANDIDATE", "RELEASE"]));
+        assert_eq!(
+            diff["channel_additions"],
+            json!([
+                {"channel": "DEV", "release_id": "0.5.1"},
+                {"channel": "RELEASE_CANDIDATE", "release_id": "0.5.1"}
+            ])
+        );
     }
 }

@@ -3,7 +3,9 @@ import type { HubSetupStatus, InstallationSummary } from "../api";
 import { HubApiError, hubApi, request } from "../api";
 import { AsyncBoundary } from "../components/async-boundary";
 import { HealthBadge, OutcomeBadge } from "../components/badge";
+import { ChannelBadges } from "../components/channel-badges";
 import { EmptyState } from "../components/empty-state";
+import { releaseChannelsFor } from "../channels";
 import { Link } from "../components/link";
 import { useEntraSession } from "../components/nav";
 import { FleetSummary, OnboardingLaunchpad } from "../components/onboarding-launchpad";
@@ -246,6 +248,7 @@ export function InstallationsPage() {
             </div>
             {selectedDetail && (
               <div class="quick-provision-badges">
+                <ChannelBadges channels={releaseChannelsFor(selectedReleaseId, releasePreview)} />
                 {selectedDetail.stencil_id && <span class="badge">{selectedDetail.stencil_id}</span>}
                 <span class="badge">
                   {selectedDetail.enabled_workloads.length} {tr(locale, "workloads", "워크로드")} · {selectedDetail.enabled_panel_count} {tr(locale, "menus", "콘솔 메뉴")}
@@ -279,9 +282,11 @@ export function InstallationsPage() {
             >
               {publishedReleases.map((rel) => {
                 const detail = releasePreview?.release_details?.[rel.id];
+                const channels = releaseChannelsFor(rel.id, releasePreview);
+                const chSuffix = channels.length > 0 ? ` [${channels.join(", ")}]` : "";
                 return (
                   <option key={rel.id} value={rel.id}>
-                    v{rel.id}{detail?.stencil_id ? ` · ${detail.stencil_id} (${detail.enabled_workloads.length}W/${detail.enabled_panel_count}M)` : ""}
+                    v{rel.id}{chSuffix}{detail?.stencil_id ? ` · ${detail.stencil_id} (${detail.enabled_workloads.length}W/${detail.enabled_panel_count}M)` : ""}
                   </option>
                 );
               })}
