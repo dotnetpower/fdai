@@ -763,7 +763,9 @@
             if (sexp && sexp.value !== params.sec_exp) sexp.value = params.sec_exp;
           }
           const advisorLink = params.framework === "adv-waf" || params.adv_pillar || params.adv_rule || params.adv_viewing || params.adv_sort || params.advisor_view;
-          const rail = advisorLink ? "adv-waf" : governanceRulesRailKey(params.framework || "rules-all");
+          const hasExplicitRulesFilter = Boolean(params.cat || params.sev || params.src || params.mode || params.act || params.q || params.shield_family || params.item);
+          const defaultRulesRail = hasExplicitRulesFilter ? "rules-all" : "rules-overview";
+          const rail = advisorLink ? "adv-waf" : governanceRulesRailKey(params.framework || defaultRulesRail);
           const isLegacyRulesRail = rail === "rules-active" || rail === "rules-collected";
           const button = isLegacyRulesRail ? document.querySelector('[data-rule-rail="rules-all"]') : document.querySelector(`[data-rule-rail="${CSS.escape(rail)}"]`);
           if (button) {

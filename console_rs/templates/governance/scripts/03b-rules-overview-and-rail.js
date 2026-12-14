@@ -298,36 +298,112 @@
         }
 
         if (section === "security") {
+          const rtChecked = Boolean(document.getElementById("govSecCveRuntimeOnly")?.checked);
+          const rtBadge = document.getElementById("govSecCountPolicies")?.textContent?.trim() || "-";
+          const rtNumMatch = rtBadge.match(/\d+/);
+          const rtShort = rtNumMatch ? `${rtNumMatch[0]}건` : rtBadge;
           const secItems = [
-            makeRailItem(tr("전체 CVE · 연계 매핑", "All CVEs & Crosswalk"), document.getElementById("govSecCountCves")?.textContent?.trim() || "-", "", rk === "sec-cves", () => activateRulesRail("sec-cves")),
+            makeRailItem(tr("전체 CVE · 연계 매핑", "All CVEs & Crosswalk"), document.getElementById("govSecCountCves")?.textContent?.trim() || "-", "", rk === "sec-cves" && !rtChecked, () => {
+              const rtEl = document.getElementById("govSecCveRuntimeOnly");
+              if (rtEl) rtEl.checked = false;
+              activateRulesRail("sec-cves");
+            }),
+            makeRailItem(tr("내 환경 런타임 탐지", "Runtime Detected"), rtShort, rtNumMatch && Number(rtNumMatch[0]) > 0 ? "is-alert" : "", rk === "sec-cves" && rtChecked, () => {
+              const rtEl = document.getElementById("govSecCveRuntimeOnly");
+              if (rtEl) rtEl.checked = true;
+              if (activeRail === "sec-cves" && typeof loadAndRenderSecurityCves === "function") {
+                loadAndRenderSecurityCves(true);
+                renderGovRulesSideRail("security", "sec-cves");
+              } else {
+                activateRulesRail("sec-cves");
+              }
+            }),
             makeRailItem(tr("사전 보안 점검 (AI)", "Proactive AI Checks"), document.getElementById("govSecCountUnknown")?.textContent?.trim() || "-", "", rk === "sec-unknown", () => activateRulesRail("sec-unknown")),
-            makeRailItem(tr("보안 정책 · 런타임 CVE", "Policies & Runtime"), document.getElementById("govSecCountPolicies")?.textContent?.trim() || "-", "", rk === "sec-policies", () => activateRulesRail("sec-policies"))
+            makeRailItem(tr("보안 정책 · 런타임 CVE", "Policies & Runtime"), tr("정책 4종", "4 Policies"), "", rk === "sec-policies", () => activateRulesRail("sec-policies"))
           ];
           rail.appendChild(makeRailGroup(tr("보안 점검 영역", "Security Views"), true, secItems));
+          rail.appendChild(mkEl("p", { className: "gov-subrail-note" }, tr(
+            "확인된 공식 취약점(CVE·KEV)과 AI 사전 점검 신호(검토 필요)는 절대 합산하지 않고 분리 집계합니다.",
+            "Confirmed CVEs/KEVs and AI proactive signals are never summed together."
+          )));
           return;
         }
 
         if (section === "advisor") {
-          const curPillar = new URLSearchParams(window.location.search).get("adv_pillar") || "all";
+          const advSt = window.fdaiAdvisor?.getState ? window.fdaiAdvisor.getState() : {};
+          const sp = new URLSearchParams(window.location.search);
+          const curPillar = advSt.pillar || sp.get("adv_pillar") || "all";
+          const curView = advSt.advisorView || sp.get("advisor_view") || "";
+          const advCache = window.__govAdvisorSummaryCache || {};
+          const ovPillars = Array.isArray(advCache.overview?.pillars) ? advCache.overview.pillars : [];
+          const findPillar = (id) => ovPillars.find((p) => p.pillar === id);
+          const totalActive = advCache.totalActiveRecs != null
+            ? tr(`${fmtNum(advCache.totalActiveRecs)}건`, `${fmtNum(advCache.totalActiveRecs)}`)
+            : (document.getElementById("govAdvWafCount")?.textContent?.trim() || null);
+
           const pillars = [
-            { id: "all", ko: "전체 6대 영역", en: "All Pillars" },
-            { id: "cost", ko: "비용 최적화", en: "Cost Optimization" },
+            { id: "all", ko: "전체 영역 (5대)", en: "All 5 Pillars" },
+            { id: "operational_excellence", ko: "운영 우수성", en: "Operational Excellence" },
+            { id: "performance", ko: "성능 효율성", en: "Performance" },
             { id: "security", ko: "보안", en: "Security" },
             { id: "reliability", ko: "신뢰성", en: "Reliability" },
-            { id: "operational_excellence", ko: "운영 우수성", en: "Operational Excellence" },
-            { id: "performance", ko: "성능 효율성", en: "Performance" }
+            { id: "cost", ko: "비용 최적화", en: "Cost Optimization" }
           ];
-          const advItems = pillars.map((p) => makeRailItem(tr(p.ko, p.en), null, "", curPillar === p.id, () => {
-            if (window.FdaiUrlState) {
-              window.FdaiUrlState.set({ framework: "adv-waf", adv_pillar: p.id === "all" ? null : p.id });
+          const advItems = pillars.map((p) => {
+            const pObj = p.id === "all" ? null : findPillar(p.id);
+            let pill = p.id === "all" ? totalActive : null;
+            let tone = "";
+            if (pObj) {
+              const pct = typeof pObj.score_pct === "number" ? `${pObj.score_pct.toFixed(1)}%` : "-";
+              const cnt = Number(pObj.active_recommendations ?? 0);
+              pill = `${pct} · ${cnt}`;
+              if (typeof pObj.score_pct === "number" && pObj.score_pct < 25) tone = "is-alert";
+              else if (typeof pObj.score_pct === "number" && pObj.score_pct < 50) tone = "is-pending";
             }
-            const advPane = document.getElementById("govAdvisorWafPane");
-            if (window.fdaiAdvisor && typeof window.fdaiAdvisor.loadRulesPane === "function" && advPane) {
-              window.fdaiAdvisor.loadRulesPane(advPane);
-            }
-            renderGovRulesSideRail("advisor", "adv-waf");
-          }));
-          rail.appendChild(makeRailGroup(tr("Well-Architected 영역", "WAF Pillars"), true, advItems));
+            const isActive = !curView && curPillar === p.id;
+            return makeRailItem(tr(p.ko, p.en), pill, tone, isActive, () => {
+              if (window.fdaiAdvisor && typeof window.fdaiAdvisor.setRulesFilter === "function") {
+                window.fdaiAdvisor.setRulesFilter({ pillar: p.id, advisorView: "", impact: "all" });
+              } else {
+                if (window.FdaiUrlState) window.FdaiUrlState.set({ framework: "adv-waf", adv_pillar: p.id === "all" ? null : p.id, advisor_view: null });
+                const advPane = document.getElementById("govAdvisorWafPane");
+                if (window.fdaiAdvisor && typeof window.fdaiAdvisor.loadRulesPane === "function" && advPane) {
+                  window.fdaiAdvisor.loadRulesPane(advPane);
+                }
+              }
+              renderGovRulesSideRail("advisor", "adv-waf");
+            });
+          });
+          rail.appendChild(makeRailGroup(tr("아키텍처 영역 (5대)", "5 Architecture Pillars"), true, advItems));
+
+          const retCnt = advCache.retirementsCount;
+          const savCnt = advCache.savingsRecsCount;
+          const assCnt = advCache.assessCount;
+          const specialItems = [
+            makeRailItem(tr("서비스 은퇴 임박", "Service Retirements"), retCnt != null ? `${fmtNum(retCnt)}건` : null, retCnt > 0 ? "is-alert" : "", curView === "retirements", () => {
+              if (window.fdaiAdvisor?.setRulesFilter) {
+                window.fdaiAdvisor.setRulesFilter({ pillar: "reliability", advisorView: "retirements", impact: "all" });
+              }
+              renderGovRulesSideRail("advisor", "adv-waf");
+            }),
+            makeRailItem(tr("비용 절감 항목", "Cost Savings"), savCnt != null ? `${fmtNum(savCnt)}건` : null, "", curView === "savings", () => {
+              if (window.fdaiAdvisor?.setRulesFilter) {
+                window.fdaiAdvisor.setRulesFilter({ pillar: "cost", advisorView: "savings", impact: "all" });
+              }
+              renderGovRulesSideRail("advisor", "adv-waf");
+            }),
+            makeRailItem(tr("워크로드 평가 이력", "Workload Assessments"), assCnt != null ? `${fmtNum(assCnt)}건` : "0건", "is-muted", curView === "assessments", () => {
+              if (window.fdaiAdvisor?.setRulesFilter) {
+                window.fdaiAdvisor.setRulesFilter({ pillar: "all", advisorView: "assessments", impact: "all" });
+              }
+              renderGovRulesSideRail("advisor", "adv-waf");
+            })
+          ];
+          rail.appendChild(makeRailGroup(tr("특수 보기", "Special Views"), true, specialItems));
+          rail.appendChild(mkEl("p", { className: "gov-subrail-note" }, tr(
+            "Azure Service Health는 실시간 수집기 미연결 상태로 미측정 표기하며 0 또는 정상으로 대체하지 않습니다.",
+            "Azure Service Health is reported as not-measured while no live collector is connected."
+          )));
         }
       }
 
@@ -347,15 +423,26 @@
         }
         if (fwSummaryCache && !force) return fwSummaryCache;
         if (fwSummaryLoading) return fwSummaryCache;
-        const live = window.fdaiV4Live;
-        if (!live || typeof live.fetchJson !== "function") return null;
+        const fetchJsonSafe = async (url) => {
+          const live = window.fdaiV4Live;
+          if (live && typeof live.fetchJson === "function") {
+            return live.fetchJson(url);
+          }
+          try {
+            const r = await fetch(url, { credentials: "same-origin" });
+            const j = await r.json().catch(() => null);
+            return { ok: r.ok, data: j };
+          } catch (_e) {
+            return { ok: false, data: null };
+          }
+        };
         fwSummaryLoading = true;
         try {
           const [fwRes, advRes] = await Promise.all([
-            live.fetchJson("/api/v4/governance/frameworks/summary"),
+            fetchJsonSafe("/api/v4/governance/frameworks/summary"),
             advSummaryCache && !force
               ? Promise.resolve(null)
-              : live.fetchJson("/api/v4/advisor/overview").catch(() => null)
+              : fetchJsonSafe("/api/v4/advisor/overview").catch(() => null)
           ]);
           if (advRes && advRes.ok && advRes.data) {
             advSummaryCache = advRes.data.data || advRes.data;
@@ -1054,6 +1141,7 @@
 
       // Expose hooks for 02-rules.js & 03-render-framework-matrix.js
       window.__renderGovRulesSideRail = renderGovRulesSideRail;
+      window.fdaiRefreshGovRulesSideRail = () => renderGovRulesSideRail(getCurrentRulesSection(activeRail), activeRail);
       window.__loadAndRenderGovRulesOverview = loadAndRenderGovRulesOverview;
       window.__renderGovFrameworkVisualSummary = renderGovFrameworkVisualSummary;
       window.__renderGovRulesVisualSummary = renderGovRulesVisualSummary;

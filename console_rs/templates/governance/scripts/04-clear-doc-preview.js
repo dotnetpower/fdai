@@ -1579,16 +1579,26 @@
         secCache.set(secCacheKey, { ts: Date.now(), data: d });
       }
       secCvePageCache = d;
+      const tblSec = document.getElementById("tbl-gov-security");
+      if (tblSec) tblSec.classList.remove("is-unknown-grid");
       const s = d.summary || {};
       const lf = d.live_feed_sync || {};
       const dbMeasured = d.db_measurement_status !== "not-measured";
+      const isAllCveActive = !q && sev === "all" && exp === "all" && pri === "ALL" && !rtOnly;
       const liveFeedSummary = lf.synced_at_unix
         ? ` · 실시간 피드(MSRC Delta ${fmtNumKo(lf.msrc_delta_count || 0)}건 · CISA KEV ${fmtNumKo(lf.cisa_kev_count || 0)}건${lf.cisa_kev_catalog_version ? ` v${lf.cisa_kev_catalog_version}` : ""})`
         : " · 실시간 피드 미동기화 (로컬 기준 스냅샷)";
       if (titleEl) titleEl.textContent = `전체 CVE · MSRC CSAF · CISA KEV 크로스워크 (${fmtNumKo(s.msrc_total_cves)}건)`;
-      if (descEl) descEl.textContent = `MSRC CSAF ${d.source_revision || ""} (${d.evaluation_source || "catalog"})${liveFeedSummary} · 제품 매핑 ${fmtNumKo(s.product_mapping_count)}개 · 런타임 코드 보안 탐지 고유 CVE ${dbMeasured ? `${fmtNumKo(s.runtime_detected_unique_cves)}건` : "미측정"} 교차 조회`;
-      if (bannerEl) bannerEl.textContent = `확인된 CVE 기준(${fmtNumKo(s.msrc_total_cves)}건)은 사전 점검 신호(검토 필요)와 분리 집계됩니다. 현재 조건 일치 ${fmtNumKo(s.filtered_total)}건.`;
-      setBadgeEl(statusBadge, "live", `실측 ${fmtNumKo(s.filtered_total)} / ${fmtNumKo(s.msrc_total_cves)} CVE`, true);
+      if (descEl) descEl.textContent = `MSRC CSAF ${d.source_revision || ""} (${d.evaluation_source || "catalog"})${liveFeedSummary} · 제품 매핑 ${fmtNumKo(s.product_mapping_count)}개 · 내 환경 런타임 탐지 고유 CVE ${dbMeasured ? `${fmtNumKo(s.runtime_detected_unique_cves)}건` : "미측정"} 교차 조회`;
+      if (bannerEl) bannerEl.textContent = `확인된 공식 취약점(카탈로그 ${fmtNumKo(s.msrc_total_cves)}건 · 내 환경 런타임 ${dbMeasured ? `${fmtNumKo(s.runtime_detected_unique_cves)}건` : "미측정"})은 AI 사전 점검 신호(검토 필요)와 분리 집계됩니다.`;
+      setBadgeEl(
+        statusBadge,
+        "live",
+        isAllCveActive
+          ? `카탈로그 ${fmtNumKo(s.msrc_total_cves)} · 내 환경 ${dbMeasured ? fmtNumKo(s.runtime_detected_unique_cves) : "미측정"}`
+          : `조건 일치 ${fmtNumKo(s.filtered_total)}건`,
+        true
+      );
 
       const applyCveQuickFilter = (patch) => {
         const expEl = document.getElementById("govSecCveExploit");
@@ -1603,19 +1613,22 @@
           if (priEl) priEl.value = "ALL";
           if (rtEl) rtEl.checked = false;
         } else {
+          if (patch.severity !== undefined && sevEl) {
+            sevEl.value = sevEl.value === patch.severity ? "all" : patch.severity;
+          }
           if (patch.exploit !== undefined && expEl) {
             expEl.value = expEl.value === patch.exploit ? "all" : patch.exploit;
           }
           if (patch.runtimeOnly !== undefined && rtEl) {
-            rtEl.checked = !rtEl.checked;
+            rtEl.checked = patch.runtimeOnly === "toggle" ? !rtEl.checked : Boolean(patch.runtimeOnly);
           }
         }
+        if (typeof window.fdaiRefreshGovRulesSideRail === "function") window.fdaiRefreshGovRulesSideRail();
         loadAndRenderSecurityCves(true);
       };
-      const isAllCveActive = !q && sev === "all" && exp === "all" && pri === "ALL" && !rtOnly;
       renderSecKpiCards([
         {
-          label: "통합 공식 CVE",
+          label: "공식 카탈로그 CVE",
           value: fmtNumKo(s.msrc_total_cves),
           sub: `기준 ${fmtNumKo(s.baseline_msrc_cves || s.msrc_total_cves)} · Delta +${fmtNumKo(s.live_msrc_delta_cves || 0)}`,
           active: isAllCveActive,
@@ -1636,15 +1649,154 @@
           onClick: () => applyCveQuickFilter({ exploit: "publicly_disclosed" })
         },
         {
-          label: "런타임 탐지 CVE",
-          value: dbMeasured ? fmtNumKo(s.runtime_detected_unique_cves) : "미측정",
+          label: "내 환경 런타임 탐지",
+          value: dbMeasured ? `${fmtNumKo(s.runtime_detected_unique_cves)}건` : "미측정",
           sub: dbMeasured ? `MSRC 교차 ${fmtNumKo(s.runtime_msrc_crosswalk_matched)}건` : "실시간 연결 대기",
           active: rtOnly,
-          onClick: () => applyCveQuickFilter({ runtimeOnly: true })
+          onClick: () => applyCveQuickFilter({ runtimeOnly: "toggle" })
         }
       ]);
 
+      renderSecCveVisualSummary(d, { q, sev, exp, pri, rtOnly }, applyCveQuickFilter);
+      if (!secPostureCache) {
+        loadLiveSecurityPosture().then(() => {
+          if (activeRail === "sec-cves" && secCvePageCache === d) {
+            renderSecCveVisualSummary(d, { q, sev, exp, pri, rtOnly }, applyCveQuickFilter);
+          }
+        });
+      }
+      if (typeof window.fdaiRefreshGovRulesSideRail === "function") window.fdaiRefreshGovRulesSideRail();
       renderSecCveRows(Array.isArray(d.cves) ? d.cves : [], Number(s.filtered_total || 0), Number(d.offset || 0), Number(d.limit || SEC_CVE_LIMIT));
+    }
+
+    function renderSecCveVisualSummary(d, filters, applyQuickFilter) {
+      const host = document.getElementById("govSecVisualSummary");
+      if (!host) return;
+      const s = d?.summary || {};
+      const lf = d?.live_feed_sync || {};
+      const mc = secPostureCache?.msrc_csaf || {};
+      const totalCves = Number(s.msrc_total_cves || mc.total_cves || 0);
+      if (!totalCves) {
+        host.hidden = true;
+        return;
+      }
+      host.hidden = false;
+      const collapsed = Boolean(window.__govSecVisualCollapsed);
+      host.setAttribute("data-collapsed", collapsed ? "true" : "false");
+      clearEl(host);
+
+      const critCnt = Number(mc.critical_count || 0);
+      const highCnt = Number(mc.high_count || 0);
+      const otherCnt = Math.max(0, totalCves - critCnt - highCnt);
+      const sevBase = Math.max(1, totalCves);
+      const expKev = Number(s.exploited_count || mc.exploited_count || 0);
+      const expPub = Number(s.publicly_disclosed_count || 0);
+      const rtCnt = Number(s.runtime_detected_unique_cves || mc.runtime_detected_unique_cves || 0);
+      const actMax = Math.max(1, expKev, expPub, rtCnt);
+
+      const baseFeed = Number(lf.baseline_cve_count || s.baseline_msrc_cves || 0);
+      const deltaFeed = Number(lf.msrc_delta_count || s.live_msrc_delta_cves || 0);
+      const kevFeed = Number(lf.cisa_kev_count || 0);
+      const feedSum = Math.max(1, baseFeed + deltaFeed + kevFeed);
+
+      const head = mkEl("div", { className: "gov-visual-summary-head" });
+      const meta = mkEl("div", { className: "gov-visual-summary-meta" });
+      meta.appendChild(mkEl("span", null, `공식 카탈로그 ${fmtNumKo(totalCves)}건`));
+      meta.appendChild(mkEl("span", null, `내 환경 탐지 ${fmtNumKo(rtCnt)}건`));
+      meta.appendChild(mkEl("span", null, `현재 표시 조건 ${fmtNumKo(s.filtered_total)}건`));
+      head.appendChild(meta);
+      const toggleBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm", "data-action-surface": "none" }, collapsed ? "요약 펼치기" : "요약 접기");
+      toggleBtn.addEventListener("click", () => {
+        window.__govSecVisualCollapsed = !window.__govSecVisualCollapsed;
+        host.setAttribute("data-collapsed", window.__govSecVisualCollapsed ? "true" : "false");
+        toggleBtn.textContent = window.__govSecVisualCollapsed ? "요약 펼치기" : "요약 접기";
+      });
+      head.appendChild(toggleBtn);
+      host.appendChild(head);
+
+      const grid = mkEl("div", { className: "gov-visual-summary-grid" });
+
+      // Col 1: Severity distribution
+      const col1 = mkEl("div", { className: "gov-vsum-col" });
+      col1.appendChild(mkEl("div", { className: "gov-vsum-col-title" }, "1. 심각도 분포 (클릭 필터)"));
+      const sevList = mkEl("div", { className: "cs-bar-list" });
+      [
+        { key: "critical", label: "긴급 (Critical)", cnt: critCnt, cls: "is-violated" },
+        { key: "high", label: "높음 (High)", cnt: highCnt, cls: "is-pending" },
+        { key: "medium", label: "보통 · 낮음", cnt: otherCnt, cls: "is-inactive" }
+      ].forEach((row) => {
+        const isAct = filters.sev === row.key;
+        const btn = mkEl("button", { type: "button", className: `cs-bar-btn${isAct ? " is-active" : ""}`, "aria-pressed": String(isAct) });
+        btn.appendChild(mkEl("span", { className: "cs-bar-label" }, row.label));
+        const trk = mkEl("span", { className: "cs-bar-track" });
+        const fill = mkEl("span", { className: `cs-bar-fill ${row.cls}` });
+        fill.style.width = `${Math.max(row.cnt > 0 ? 4 : 0, Math.round((row.cnt / sevBase) * 100))}%`;
+        trk.appendChild(fill);
+        btn.appendChild(trk);
+        btn.appendChild(mkEl("span", { className: "cs-bar-num" }, fmtNumKo(row.cnt)));
+        btn.addEventListener("click", () => applyQuickFilter({ severity: row.key }));
+        sevList.appendChild(btn);
+      });
+      col1.appendChild(sevList);
+      grid.appendChild(col1);
+
+      // Col 2: Exploit & Runtime priority
+      const col2 = mkEl("div", { className: "gov-vsum-col" });
+      col2.appendChild(mkEl("div", { className: "gov-vsum-col-title" }, "2. 악용 · 우선 조치 (클릭 필터)"));
+      const expList = mkEl("div", { className: "cs-bar-list" });
+      [
+        { label: "실제 악용 (KEV · P0)", cnt: expKev, cls: "is-violated", active: filters.exp === "exploited", onClick: () => applyQuickFilter({ exploit: "exploited" }) },
+        { label: "미패치 공개 (P1)", cnt: expPub, cls: "is-pending", active: filters.exp === "publicly_disclosed", onClick: () => applyQuickFilter({ exploit: "publicly_disclosed" }) },
+        { label: "내 환경 런타임 탐지", cnt: rtCnt, cls: "is-compliant", active: Boolean(filters.rtOnly), onClick: () => applyQuickFilter({ runtimeOnly: "toggle" }) }
+      ].forEach((row) => {
+        const btn = mkEl("button", { type: "button", className: `cs-bar-btn${row.active ? " is-active" : ""}`, "aria-pressed": String(row.active) });
+        btn.appendChild(mkEl("span", { className: "cs-bar-label" }, row.label));
+        const trk = mkEl("span", { className: "cs-bar-track" });
+        const fill = mkEl("span", { className: `cs-bar-fill ${row.cls}` });
+        fill.style.width = `${Math.max(row.cnt > 0 ? 5 : 0, Math.round((row.cnt / actMax) * 100))}%`;
+        trk.appendChild(fill);
+        btn.appendChild(trk);
+        btn.appendChild(mkEl("span", { className: "cs-bar-num" }, fmtNumKo(row.cnt)));
+        btn.addEventListener("click", row.onClick);
+        expList.appendChild(btn);
+      });
+      col2.appendChild(expList);
+      grid.appendChild(col2);
+
+      // Col 3: Feed provenance & quick runtime action
+      const col3 = mkEl("div", { className: "gov-vsum-col" });
+      col3.appendChild(mkEl("div", { className: "gov-vsum-col-title" }, "3. 피드 출처 · 빠른 전환"));
+      const stack = mkEl("div", { className: "cs-stack-bar is-compact", role: "img", "aria-label": `기준 ${baseFeed}건, MSRC Delta ${deltaFeed}건, CISA KEV ${kevFeed}건` });
+      [
+        { cls: "is-inactive", w: (baseFeed / feedSum) * 100 },
+        { cls: "is-compliant", w: (deltaFeed / feedSum) * 100 },
+        { cls: "is-violated", w: (kevFeed / feedSum) * 100 }
+      ].forEach((seg) => {
+        const sp = mkEl("span", { className: `cs-stack-seg ${seg.cls}` });
+        sp.style.width = `${seg.w.toFixed(1)}%`;
+        stack.appendChild(sp);
+      });
+      col3.appendChild(stack);
+      const kvs = mkEl("div", { className: "gov-vsum-kv-list" });
+      [
+        ["기준 스냅샷", `${fmtNumKo(baseFeed)}건`],
+        ["MSRC 실시간 Delta", `+${fmtNumKo(deltaFeed)}건`],
+        ["CISA KEV 피드", `${fmtNumKo(kevFeed)}건`]
+      ].forEach(([k, v]) => {
+        const kv = mkEl("div", { className: "gov-vsum-kv" });
+        kv.appendChild(mkEl("span", null, k));
+        kv.appendChild(mkEl("strong", null, v));
+        kvs.appendChild(kv);
+      });
+      col3.appendChild(kvs);
+      const acts = mkEl("div", { className: "gov-vsum-actions" });
+      const rtBtn = mkEl("button", { type: "button", className: `cs-btn cs-btn-sm${filters.rtOnly ? " cs-btn-accent" : ""}`, "data-action-surface": "none" }, filters.rtOnly ? "전체 카탈로그 보기" : `내 환경 ${fmtNumKo(rtCnt)}건만 보기`);
+      rtBtn.addEventListener("click", () => applyQuickFilter({ runtimeOnly: "toggle" }));
+      acts.appendChild(rtBtn);
+      col3.appendChild(acts);
+      grid.appendChild(col3);
+
+      host.appendChild(grid);
     }
 
     function renderSecCveRows(rows, totalFiltered, offset, limit) {
