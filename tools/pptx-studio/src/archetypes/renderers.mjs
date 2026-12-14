@@ -53,15 +53,50 @@ function makePill(name, x, y, w, h, label, dark, theme, animate) {
 
 function makeFooter(slideNumber, totalSlides, footerText, dark, theme) {
   const color = dark ? theme.text.onDarkMuted : theme.text.onLightMuted;
+  const marginX = theme.layout?.marginXIn ?? 0.72;
+  const footerY = theme.layout?.footerYIn ?? 7.06;
+  const footerStyle = theme.layout?.footerStyle ?? "split-right";
+  const captionPt = theme.typography?.captionPt ?? 9.5;
+  const label = footerText ?? "FDAI Autonomous Cloud Operations";
+
+  if (footerStyle === "left-number") {
+    return [
+      {
+        kind: "text",
+        name: `Slide Counter S${slideNumber}`,
+        x: marginX,
+        y: footerY,
+        w: 0.52,
+        h: 0.28,
+        runs: [{ text: String(slideNumber).padStart(2, "0"), sizePt: captionPt, bold: true, color }],
+        align: "left",
+        valign: "middle",
+        lineHeight: 1.0,
+      },
+      {
+        kind: "text",
+        name: `Footer Left S${slideNumber}`,
+        x: marginX + 0.58,
+        y: footerY,
+        w: 9.2,
+        h: 0.28,
+        runs: [{ text: label, sizePt: captionPt, color }],
+        align: "left",
+        valign: "middle",
+        lineHeight: 1.0,
+      },
+    ];
+  }
+
   return [
     {
       kind: "text",
       name: `Footer Left S${slideNumber}`,
-      x: 0.72,
-      y: 7.06,
+      x: marginX,
+      y: footerY,
       w: 8.5,
       h: 0.28,
-      runs: [{ text: footerText ?? "FDAI Autonomous Cloud Operations", sizePt: 9.5, color }],
+      runs: [{ text: label, sizePt: captionPt, color }],
       align: "left",
       valign: "middle",
       lineHeight: 1.0,
@@ -69,13 +104,13 @@ function makeFooter(slideNumber, totalSlides, footerText, dark, theme) {
     {
       kind: "text",
       name: `Slide Counter S${slideNumber}`,
-      x: 11.4,
-      y: 7.06,
+      x: SLIDE_WIDTH_IN - marginX - 1.21,
+      y: footerY,
       w: 1.21,
       h: 0.28,
       runs: [{
         text: `${String(slideNumber).padStart(2, "0")} / ${String(totalSlides).padStart(2, "0")}`,
-        sizePt: 9.5,
+        sizePt: captionPt,
         bold: true,
         color,
       }],
@@ -1102,6 +1137,154 @@ const ARCHETYPE_MAP = {
   "icon-matrix": renderIconMatrix,
 };
 
+function mapLightColorToDark(hex, theme) {
+  if (!hex || typeof hex !== "string") return hex;
+  const norm = hex.replace(/^#/, "").toUpperCase();
+  const t = theme.text ?? {};
+  if (norm === (t.onLightPrimary ?? "").toUpperCase()) return t.onDarkPrimary;
+  if (norm === (t.onLightSecondary ?? "").toUpperCase()) return t.onDarkSecondary;
+  if (norm === (t.onLightMuted ?? "").toUpperCase()) return t.onDarkMuted;
+  if (norm === (t.onLightAccent ?? "").toUpperCase()) return t.onDarkAccent;
+  return hex;
+}
+
+function transformRunsForBlueprint(runs, { convertDark, disableSerif, titleScale, bodyScale }, theme) {
+  if (!Array.isArray(runs)) return runs;
+  return runs.map((r) => {
+    if (typeof r === "string") return r;
+    const next = { ...r };
+    if (convertDark && next.color) {
+      next.color = mapLightColorToDark(next.color, theme);
+    }
+    if (disableSerif && next.fontRole === "serif") {
+      next.fontRole = "display";
+      next.italic = false;
+      next.bold = true;
+    }
+    if (typeof next.sizePt === "number") {
+      const scale = next.sizePt >= 22 ? titleScale : bodyScale;
+      if (scale !== 1) {
+        next.sizePt = Number((next.sizePt * scale).toFixed(1));
+      }
+    }
+    return next;
+  });
+}
+
+function applyBlueprintToScene(scene, theme) {
+  const layout = theme.layout ?? {};
+  const typo = theme.typography ?? null;
+
+  const baseMarginX = 0.72;
+  const targetMarginX = typeof layout.marginXIn === "number" ? layout.marginXIn : baseMarginX;
+  const baseContentW = SLIDE_WIDTH_IN - baseMarginX * 2;
+  const targetContentW = SLIDE_WIDTH_IN - targetMarginX * 2;
+  const scaleX = targetContentW / baseContentW;
+  const needMarginScale = Math.abs(targetMarginX - baseMarginX) >= 0.02;
+
+  const convertDark = Boolean(layout.contentDark) && !scene.dark;
+  const disableSerif = typo ? typo.serifPairing === false : false;
+  const titleScale = typo?.slideTitlePt ? Math.max(0.9, Math.min(1.06, typo.slideTitlePt / 28)) : 1;
+  const bodyScale = typo?.bodyPt ? Math.max(0.92, Math.min(1.06, typo.bodyPt / 12.2)) : 1;
+  const customBorderPt = typeof layout.cardBorderWidthPt === "number" ? layout.cardBorderWidthPt : null;
+  const disableCardShadow = layout.cardShadowEnabled === false;
+
+  const mapX = (x) => Number((targetMarginX + (x - baseMarginX) * scaleX).toFixed(3));
+  const mapW = (w) => Number((w * scaleX).toFixed(3));
+
+  const transformPrim = (prim) => {
+    const name = prim.name ?? "";
+    const isFooter = name.startsWith("Footer Left") || name.startsWith("Slide Counter");
+    const isAmbient = /Glow|morph-orb/i.test(name);
+    const next = { ...prim };
+
+    if (needMarginScale && !isFooter && !isAmbient && typeof next.x === "number" && typeof next.w === "number") {
+      next.x = mapX(next.x);
+      next.w = mapW(next.w);
+    }
+
+    if (next.kind === "group" && Array.isArray(next.children)) {
+      next.children = next.children.map(transformPrim);
+      return next;
+    }
+
+    if (next.kind === "shape") {
+      if (customBorderPt !== null && next.border && typeof next.border === "object" && !isAmbient) {
+        if ((next.border.widthPt ?? 0) >= 0.45 && (next.border.widthPt ?? 0) <= 1.0) {
+          next.border = { ...next.border, widthPt: customBorderPt };
+        }
+      }
+      if (disableCardShadow && next.shadow && !/Showcase|Frame/i.test(name)) {
+        next.shadow = null;
+      }
+      if (convertDark && !isAmbient) {
+        if (next.fill === theme.surfaces?.lightCard || next.fill?.hex === theme.surfaces?.lightCard?.hex) {
+          next.fill = theme.surfaces.darkCard;
+        } else if (next.fill === theme.surfaces?.pillLightBg || next.fill?.hex === theme.surfaces?.pillLightBg?.hex) {
+          next.fill = theme.surfaces.pillDarkBg;
+        }
+        if (next.border && typeof next.border === "object") {
+          if (next.border.hex === theme.surfaces?.lightCardBorder?.hex) {
+            next.border = { ...theme.surfaces.darkCardBorder, widthPt: next.border.widthPt };
+          } else if (next.border.hex === theme.surfaces?.pillLightBorder?.hex) {
+            next.border = { ...theme.surfaces.pillDarkBorder, widthPt: next.border.widthPt };
+          }
+        }
+      }
+      if (next.text) {
+        const nextText = { ...next.text };
+        if (convertDark && nextText.color) nextText.color = mapLightColorToDark(nextText.color, theme);
+        if (nextText.runs) {
+          nextText.runs = transformRunsForBlueprint(
+            nextText.runs,
+            { convertDark, disableSerif, titleScale, bodyScale },
+            theme,
+          );
+        }
+        if (Array.isArray(nextText.paragraphs)) {
+          nextText.paragraphs = nextText.paragraphs.map((p) => ({
+            ...p,
+            runs: transformRunsForBlueprint(p.runs, { convertDark, disableSerif, titleScale, bodyScale }, theme),
+          }));
+        }
+        next.text = nextText;
+      }
+    }
+
+    if (next.kind === "text") {
+      if (convertDark && next.color) {
+        next.color = mapLightColorToDark(next.color, theme);
+      }
+      if (typeof next.sizePt === "number" && !isFooter) {
+        const scale = next.sizePt >= 22 ? titleScale : bodyScale;
+        if (scale !== 1) next.sizePt = Number((next.sizePt * scale).toFixed(1));
+      }
+      if (next.runs) {
+        next.runs = transformRunsForBlueprint(
+          next.runs,
+          { convertDark, disableSerif, titleScale, bodyScale },
+          theme,
+        );
+      }
+      if (Array.isArray(next.paragraphs)) {
+        next.paragraphs = next.paragraphs.map((p) => ({
+          ...p,
+          runs: transformRunsForBlueprint(p.runs, { convertDark, disableSerif, titleScale, bodyScale }, theme),
+        }));
+      }
+    }
+
+    return next;
+  };
+
+  return {
+    ...scene,
+    dark: convertDark ? true : scene.dark,
+    background: convertDark ? theme.surfaces.darkCanvas : scene.background,
+    primitives: (scene.primitives ?? []).map(transformPrim),
+  };
+}
+
 /**
  * Render all Slide IR entries into normalized layout scenes shared by OOXML and HTML Canvas.
  */
@@ -1112,7 +1295,8 @@ export function buildScenesFromIr(ir, theme) {
     if (!renderer) {
       throw new Error(`Unsupported slide archetype '${slide.archetype}' on slide ${idx + 1}`);
     }
-    return renderer(slide, idx, slides.length, theme);
+    const rawScene = renderer(slide, idx, slides.length, theme);
+    return applyBlueprintToScene(rawScene, theme);
   });
 }
 

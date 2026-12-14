@@ -1,6 +1,6 @@
 /** Unit and OOXML package integrity tests for @fdai/pptx-studio. */
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -8,7 +8,15 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { runFactCheck } from "../src/fact-check.mjs";
 import { formatPolicyPromptBlock, runCopyGuard } from "../src/copy-guard.mjs";
-import { extractStylePackFromPptxBuffer } from "../src/style-extractor.mjs";
+import {
+  extractDesignProfileFromFile,
+  extractDesignProfileFromPacket,
+  extractStylePackFromPptxBuffer,
+} from "../src/style-extractor.mjs";
+import {
+  normalizeLocalPath,
+  scanReferenceDirectory,
+} from "../src/reference-library.mjs";
 import { buildDeckFromFiles, DEFAULT_POLICY_PATH } from "../src/cli.mjs";
 import { createStudioServer } from "../src/server.mjs";
 
@@ -170,5 +178,137 @@ test("local PPTX Studio SPA server serves UI, bootstrap, fast preview, and style
     assert.ok(prev.html.includes("ps-slide-card"));
   } finally {
     await new Promise((resolveClose) => server.close(resolveClose));
+  }
+});
+
+test("Reference PPTX scanner, DesignProfile v2 extraction, packet import, and Mode B template master export", async () => {
+  const workDir = await mkdtemp(join(tmpdir(), "fdai-pptx-ref-test-"));
+  const stateDir = join(workDir, "state");
+  const prevStateEnv = process.env.PPTX_STUDIO_STATE_DIR;
+  process.env.PPTX_STUDIO_STATE_DIR = stateDir;
+
+  try {
+    // Verify Windows drive -> WSL path normalization on POSIX
+    if (process.platform !== "win32") {
+      assert.equal(normalizeLocalPath("G:\\Samples\\Decks"), "/mnt/g/Samples/Decks");
+    }
+
+    // 1. Create a valid reference .pptx and a simulated OLE2 protected .pptx in workDir
+    const refPptx = join(workDir, "reference-keynote.pptx");
+    await buildDeckFromFiles({
+      irPath: join(STUDIO_ROOT, "samples/fdai-keynote.ir.json"),
+      factsPath: join(STUDIO_ROOT, "samples/fdai-keynote.facts.json"),
+      themeOverride: "foundry-azure-pro",
+      outPptxPath: refPptx,
+      captureConsoleUrl: null,
+    });
+    const protectedPptx = join(workDir, "protected-deck.pptx");
+    await writeFile(
+      protectedPptx,
+      Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+    );
+
+    // 2. Scan directory and verify ready vs protected classification
+    const scan = await scanReferenceDirectory(workDir);
+    assert.equal(scan.total, 2);
+    assert.equal(scan.readyCount, 1);
+    assert.equal(scan.protectedCount, 1);
+    const readyItem = scan.items.find((i) => i.fileName === "reference-keynote.pptx");
+    assert.equal(readyItem.status, "ready");
+    assert.equal(readyItem.slideCount, 6);
+    assert.ok(readyItem.swatches.length >= 4);
+
+    // 3. Random-Access DesignProfile v2 extraction from disk
+    const profile = await extractDesignProfileFromFile(refPptx, { name: "Reference Keynote" });
+    assert.equal(profile.profileVersion, 2);
+    assert.equal(profile.sourceMeta.totalSlides, 6);
+    assert.ok(profile.sourceMeta.masters.length >= 1);
+    assert.equal(typeof profile.layout.marginXIn, "number");
+    assert.equal(typeof profile.layout.cardBorderWidthPt, "number");
+    assert.ok(profile.typography.slideTitlePt >= 24);
+    assert.equal(profile.layout.coverDark, true); // foundry-azure-pro has a dark cover
+
+    // 4. Mode B template-backed export inheriting slideMaster/slideLayout/theme from reference .pptx
+    const outDir = await mkdtemp(join(tmpdir(), "fdai-pptx-modeb-out-"));
+    const inheritedOut = join(outDir, "mode-b-inherited.pptx");
+    try {
+      const modeBRes = await buildDeckFromFiles({
+        irPath: join(STUDIO_ROOT, "samples/fdai-keynote.ir.json"),
+        factsPath: join(STUDIO_ROOT, "samples/fdai-keynote.facts.json"),
+        referencePptxPath: refPptx,
+        exportMode: "template-master",
+        outPptxPath: inheritedOut,
+        captureConsoleUrl: null,
+      });
+      assert.equal(modeBRes.stats.mode, "template-master");
+      assert.equal(modeBRes.stats.slides, 6);
+
+      const verifyModeBPy = `
+import sys, zipfile, xml.etree.ElementTree as ET
+with zipfile.ZipFile(sys.argv[1]) as z:
+    assert z.testzip() is None
+    names = set(z.namelist())
+    assert "ppt/theme/theme_notes.xml" in names, "Missing dedicated notesMaster theme"
+    nm_rels = z.read("ppt/notesMasters/_rels/notesMaster1.xml.rels").decode("utf-8")
+    assert "../theme/theme_notes.xml" in nm_rels
+    for n in names:
+        if n.endswith(".xml") or n.endswith(".rels"):
+            ET.fromstring(z.read(n))
+    for i in range(1, 7):
+        rr = ET.fromstring(z.read(f"ppt/slides/_rels/slide{i}.xml.rels"))
+        for rel in rr:
+            tgt = rel.attrib["Target"]
+            resolved = "ppt/" + tgt.replace("../", "")
+            assert resolved in names, f"Broken Mode B rel target: {resolved}"
+print("MODE_B_OK")
+`;
+      const pyOut = execFileSync("python3", ["-c", verifyModeBPy, inheritedOut], { encoding: "utf8" });
+      assert.ok(pyOut.includes("MODE_B_OK"));
+    } finally {
+      await rm(outDir, { recursive: true, force: true });
+    }
+
+    // 5. Verify SPA server reference-deck scan/extract and browser packet endpoints
+    const server = createStudioServer();
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    try {
+      const scanResp = await fetch(`${base}/api/reference-decks/scan`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dirPath: workDir }),
+      });
+      const scanJson = await scanResp.json();
+      assert.equal(scanResp.status, 200);
+      assert.equal(scanJson.scan.readyCount, 1);
+
+      const extResp = await fetch(`${base}/api/reference-decks/extract`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filePath: refPptx, name: "Scanned Ref" }),
+      });
+      const extJson = await extResp.json();
+      assert.equal(extResp.status, 200);
+      assert.equal(extJson.stylePack.profileVersion, 2);
+
+      // Verify lightweight browser packet extraction
+      const packetProfile = await extractDesignProfileFromPacket(
+        {
+          name: "Packet Deck",
+          entries: {
+            "ppt/theme/theme1.xml": '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:clrScheme name="PacketScheme"><a:dk1><a:srgbClr val="111827"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:accent1><a:srgbClr val="2563EB"/></a:accent1><a:accent2><a:srgbClr val="10B981"/></a:accent2></a:clrScheme><a:fontScheme name="PacketFonts"><a:majorFont><a:latin typeface="Aptos Display"/></a:majorFont><a:minorFont><a:latin typeface="Aptos"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>',
+          },
+        },
+        { name: "Packet Deck" },
+      );
+      assert.equal(packetProfile.fonts.latinDisplay, "Aptos Display");
+      assert.equal(packetProfile.palette.accent1, "2563EB");
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+  } finally {
+    if (prevStateEnv === undefined) delete process.env.PPTX_STUDIO_STATE_DIR;
+    else process.env.PPTX_STUDIO_STATE_DIR = prevStateEnv;
+    await rm(workDir, { recursive: true, force: true });
   }
 });

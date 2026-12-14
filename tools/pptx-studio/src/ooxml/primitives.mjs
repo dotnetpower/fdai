@@ -64,14 +64,26 @@ function prstGeomXml(geom = "rect", cornerRadius) {
   return `<a:prstGeom prst="${escXml(geom)}"><a:avLst/></a:prstGeom>`;
 }
 
-function resolveFontName(runFontRole, theme) {
+function resolveFontPair(runFontRole, theme) {
+  const fonts = theme.fonts ?? {};
   if (runFontRole === "serif") {
-    return theme.fonts.serifAccent;
+    return {
+      latin: fonts.latinSerif ?? fonts.latinFallbackSerif ?? "Georgia",
+      ea: fonts.serifAccent ?? "Noto Serif KR",
+    };
   }
   if (runFontRole === "display") {
-    return theme.fonts.sansDisplay;
+    const ea = fonts.sansDisplay ?? "Pretendard";
+    return {
+      latin: fonts.latinDisplay ?? fonts.latinFallbackSans ?? ea,
+      ea,
+    };
   }
-  return theme.fonts.sansBody;
+  const ea = fonts.sansBody ?? "Pretendard";
+  return {
+    latin: fonts.latinBody ?? fonts.latinFallbackSans ?? ea,
+    ea,
+  };
 }
 
 function renderRunXml(run, defaults, theme) {
@@ -83,7 +95,9 @@ function renderRunXml(run, defaults, theme) {
   const letterSpacing = run.letterSpacingPt !== undefined
     ? Math.round(run.letterSpacingPt * 100)
     : (defaults.letterSpacingPt !== undefined ? Math.round(defaults.letterSpacingPt * 100) : undefined);
-  const fontFace = run.fontFace ?? resolveFontName(run.fontRole ?? defaults.fontRole ?? "body", theme);
+  const pair = resolveFontPair(run.fontRole ?? defaults.fontRole ?? "body", theme);
+  const latinFace = run.fontFace ?? pair.latin;
+  const eaFace = run.eaFontFace ?? run.fontFace ?? pair.ea;
   const color = run.color ?? defaults.color ?? "0F172A";
   const attrs = [
     'lang="ko-KR"',
@@ -96,7 +110,7 @@ function renderRunXml(run, defaults, theme) {
     .filter(Boolean)
     .join(" ");
 
-  const rPr = `<a:rPr ${attrs}><a:solidFill>${colorXml(color)}</a:solidFill><a:latin typeface="${escXml(fontFace)}"/><a:ea typeface="${escXml(fontFace)}"/><a:cs typeface="${escXml(fontFace)}"/></a:rPr>`;
+  const rPr = `<a:rPr ${attrs}><a:solidFill>${colorXml(color)}</a:solidFill><a:latin typeface="${escXml(latinFace)}"/><a:ea typeface="${escXml(eaFace)}"/><a:cs typeface="${escXml(latinFace)}"/></a:rPr>`;
   const lines = String(text).split("\n");
   return lines
     .map((line, i) => {

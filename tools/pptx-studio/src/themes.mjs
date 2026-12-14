@@ -468,7 +468,24 @@ export function listThemes() {
     name: t.name,
     description: t.description ?? "",
     extracted: Boolean(t.sourceMeta?.extracted),
+    profileVersion: t.profileVersion ?? 1,
     layout: t.layout ?? {},
+    fonts: t.fonts ?? {},
+    typography: t.typography ?? null,
+    sourceMeta: t.sourceMeta
+      ? {
+          schemeName: t.sourceMeta.schemeName,
+          sourcePath: t.sourceMeta.sourcePath ?? null,
+          totalSlides: t.sourceMeta.totalSlides ?? 0,
+          activeMasterIndex: t.sourceMeta.activeMasterIndex ?? 0,
+          coverSlideNumber: t.sourceMeta.coverSlideNumber ?? 1,
+          contentSlideNumber: t.sourceMeta.contentSlideNumber ?? null,
+          originalFonts: t.sourceMeta.originalFonts ?? null,
+          thumbnailDataUrl: t.sourceMeta.thumbnailDataUrl ?? null,
+          masters: t.sourceMeta.masters ?? [],
+          slideRhythmSample: t.sourceMeta.slideRhythmSample ?? [],
+        }
+      : null,
     swatches: [
       t.surfaces?.lightCanvas?.stops?.[0]?.hex ?? t.palette.lt1,
       t.surfaces?.darkCanvas?.stops?.[0]?.hex ?? t.palette.dk1,

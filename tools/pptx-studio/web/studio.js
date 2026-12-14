@@ -1,4 +1,5 @@
 /** Frontend controller for FDAI PPTX Studio SPA. */
+import { extractDesignPacketFromFile } from "./pptx-browser-reader.js";
 
 const state = {
   ir: null,
@@ -7,6 +8,9 @@ const state = {
   policyPromptBlock: "",
   themes: [],
   customThemesById: new Map(),
+  scannedDecks: [],
+  lastScanInfo: null,
+  lastBrowserPacket: null,
   activeSlideIndex: 0,
   viewMode: "single",
   lastPreviewHtml: "",
@@ -23,7 +27,20 @@ function showToast(msg) {
   el.textContent = msg;
   el.classList.add("show");
   clearTimeout(el._t);
-  el._t = setTimeout(() => el.classList.remove("show"), 2600);
+  el._t = setTimeout(() => el.classList.remove("show"), 2800);
+}
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function getActiveThemeRecord() {
+  const activeId = state.ir?.theme ?? "copilot-luminous";
+  return state.customThemesById.get(activeId) ?? state.themes.find((t) => t.id === activeId) ?? null;
 }
 
 function titleRunsToMarkup(title) {
@@ -86,10 +103,16 @@ function renderSlideList() {
 
 function renderStyleList() {
   const list = $("styleList");
+  const cachedList = $("cachedStyleList");
   const activeId = state.ir?.theme ?? "copilot-luminous";
   list.innerHTML = "";
+  cachedList.innerHTML = "";
 
-  for (const theme of state.themes) {
+  const builtinThemes = state.themes.filter((t) => !t.extracted);
+  const extractedThemes = state.themes.filter((t) => t.extracted);
+  $("cachedCountChip").textContent = String(extractedThemes.length);
+
+  const buildCard = (theme) => {
     const card = document.createElement("button");
     card.type = "button";
     card.className = `style-card${theme.id === activeId ? " active" : ""}`;
@@ -98,28 +121,187 @@ function renderStyleList() {
     const swatchesHtml = (theme.swatches ?? [])
       .map((hex) => `<span class="swatch" style="background:#${String(hex).replace(/^#/, "")}"></span>`)
       .join("");
-    const badge = theme.extracted ? "PPTX 추출" : (theme.layout?.coverDark ? "Dark Keynote" : "Editorial Light");
+    const badge = theme.extracted
+      ? (theme.layout?.contentDark ? "PPTX Dark" : "PPTX Light")
+      : (theme.layout?.coverDark ? "Dark Keynote" : "Editorial Light");
 
     card.innerHTML = `
       <div class="style-card-head">
-        <span class="style-name">${theme.name}</span>
-        <span class="style-tag">${badge}</span>
+        <span class="style-name">${escapeHtml(theme.name)}</span>
+        <span class="style-tag">${escapeHtml(badge)}</span>
       </div>
-      <div class="style-desc">${theme.description || ""}</div>
+      <div class="style-desc">${escapeHtml(theme.description || "")}</div>
       <div class="swatches">${swatchesHtml}</div>
     `;
     card.addEventListener("click", () => {
       state.ir.theme = theme.id;
       $("irJsonEditor").value = JSON.stringify(state.ir, null, 2);
       renderStyleList();
+      renderRefDeckList();
+      renderDesignDnaInspector();
       requestPreview();
-      showToast(`스타일 적용: ${theme.name}`);
+      showToast(`디자인 적용: ${theme.name}`);
     });
-    list.appendChild(card);
+    return card;
+  };
+
+  for (const theme of builtinThemes) list.appendChild(buildCard(theme));
+  if (extractedThemes.length === 0) {
+    cachedList.innerHTML = `<p class="hint">아직 추출된 예시 PPTX 프로파일이 없습니다.</p>`;
+  } else {
+    for (const theme of extractedThemes) cachedList.appendChild(buildCard(theme));
   }
 
   const activeTheme = state.themes.find((t) => t.id === activeId);
   $("activeStyleBadge").textContent = `Style: ${activeTheme?.name ?? activeId}`;
+}
+
+function renderRefDeckList() {
+  const container = $("refDeckList");
+  const filter = ($("refSearchInput")?.value ?? "").trim().toLowerCase();
+  if (!state.lastScanInfo) return;
+
+  const activeTheme = getActiveThemeRecord();
+  const activeSourcePath = activeTheme?.sourceMeta?.sourcePath ?? null;
+
+  const filtered = state.scannedDecks.filter((d) => {
+    if (!filter) return true;
+    const hay = `${d.displayName} ${d.themeName} ${d.majorFont} ${d.minorFont}`.toLowerCase();
+    return hay.includes(filter);
+  });
+
+  container.innerHTML = "";
+  if (filtered.length === 0) {
+    container.innerHTML = `<p class="hint">조건에 일치하는 .pptx 파일이 없습니다.</p>`;
+    return;
+  }
+
+  for (const deck of filtered) {
+    const isActive = activeSourcePath && activeSourcePath === deck.filePath;
+    const card = document.createElement("div");
+    card.className = `ref-card${deck.status !== "ready" ? " disabled" : ""}${isActive ? " active" : ""}`;
+    card.dataset.filePath = deck.filePath;
+
+    const thumbHtml = deck.thumbnailDataUrl
+      ? `<img class="ref-thumb" src="${deck.thumbnailDataUrl}" alt="${escapeHtml(deck.displayName)}"/>`
+      : `<div class="ref-thumb-placeholder">PPTX</div>`;
+
+    const swatchesHtml = (deck.swatches ?? [])
+      .slice(0, 5)
+      .map((hex) => `<span class="swatch" style="background:#${String(hex).replace(/^#/, "")}"></span>`)
+      .join("");
+
+    const statusMeta =
+      deck.status === "ready"
+        ? `${deck.slideCount}장 · ${deck.sizeMb}MB · ${escapeHtml(deck.majorFont || "Theme")}`
+        : escapeHtml(deck.reason ?? deck.status);
+
+    const actionHtml =
+      deck.status === "ready"
+        ? `<button class="btn ${isActive ? "primary" : "secondary"}" type="button" data-apply-ref="1">${isActive ? "적용됨" : "적용"}</button>`
+        : `<span class="ref-status-pill ${deck.status}">${deck.status === "protected" ? "보호·암호화" : "읽기 불가"}</span>`;
+
+    card.innerHTML = `
+      <div class="ref-card-top">
+        ${thumbHtml}
+        <div class="ref-info">
+          <div class="ref-title">${escapeHtml(deck.displayName)}</div>
+          <div class="ref-sub">${statusMeta}</div>
+        </div>
+      </div>
+      <div class="ref-card-foot">
+        <div class="swatches">${swatchesHtml}</div>
+        ${actionHtml}
+      </div>
+    `;
+
+    const applyBtn = card.querySelector("[data-apply-ref]");
+    if (applyBtn) {
+      applyBtn.addEventListener("click", () => applyLocalReferenceDeck(deck.filePath, deck.displayName));
+    }
+    container.appendChild(card);
+  }
+}
+
+function renderDesignDnaInspector() {
+  const theme = getActiveThemeRecord();
+  if (!theme) return;
+
+  const layout = theme.layout ?? {};
+  const fonts = theme.fonts ?? {};
+  const typo = theme.typography ?? {};
+  const meta = theme.sourceMeta ?? null;
+
+  $("dnaThemeTitle").textContent = theme.name ?? theme.id;
+  $("dnaVersionChip").textContent = meta?.extracted ? `DNA v${theme.profileVersion ?? 2}` : "Preset";
+
+  const swatchEl = $("dnaSwatches");
+  const swatches = theme.swatches ?? [
+    theme.palette?.lt1,
+    theme.palette?.dk1,
+    theme.palette?.accent1,
+    theme.palette?.accent2,
+    theme.palette?.accent3,
+  ].filter(Boolean);
+  swatchEl.innerHTML = swatches
+    .map((hex) => {
+      const h = String(hex).replace(/^#/, "").toUpperCase();
+      return `<span class="dna-swatch-chip"><span class="swatch" style="width:12px;height:12px;background:#${h}"></span>#${h}</span>`;
+    })
+    .join("");
+
+  const metrics = [
+    { label: "Latin Display / Body", val: `${fonts.latinDisplay ?? fonts.latinFallbackSans ?? "Segoe UI"} / ${fonts.latinBody ?? fonts.latinFallbackSans ?? "Segoe UI"}` },
+    { label: "한글 페어링 (EA)", val: `${fonts.sansDisplay ?? "Pretendard"}` },
+    { label: "여백 · 푸터", val: `${layout.marginXIn ?? 0.72}" · ${layout.footerStyle === "left-number" ? "좌측 번호" : "좌우 분할"}` },
+    { label: "카드 보더 · 반경", val: `${layout.cardBorderWidthPt ?? 0.65}pt · adj ${layout.cardRadius ?? 7500}` },
+    { label: "명암 리듬", val: `표지 ${layout.coverDark ? "Dark" : "Light"} / 본문 ${layout.contentDark ? "Dark" : "Light"}` },
+    { label: "타이포 스케일", val: `제목 ${typo.slideTitlePt ?? 30}pt · 본문 ${typo.bodyPt ?? 12.5}pt` },
+  ];
+  $("dnaMetaGrid").innerHTML = metrics
+    .map((m) => `<div class="dna-metric"><div class="dna-metric-label">${escapeHtml(m.label)}</div><div class="dna-metric-val">${escapeHtml(m.val)}</div></div>`)
+    .join("");
+
+  const sourceCtrl = $("dnaSourceControls");
+  const canReextract = Boolean(meta?.sourcePath || state.lastBrowserPacket);
+  if (meta?.extracted && canReextract) {
+    sourceCtrl.style.display = "flex";
+    const masterSel = $("dnaMasterSelect");
+    const masters = meta.masters ?? [];
+    masterSel.innerHTML = masters.length > 0
+      ? masters
+          .map(
+            (m) =>
+              `<option value="${m.index}"${m.index === (meta.activeMasterIndex ?? 0) ? " selected" : ""}>#${m.index + 1} ${escapeHtml(m.themeName)} (${m.slideCount}장, 레이아웃 ${m.layoutCount})</option>`,
+          )
+          .join("")
+      : `<option value="0">기본 마스터 (#1)</option>`;
+    $("dnaCoverSlide").value = String(meta.coverSlideNumber ?? 1);
+    $("dnaContentSlide").value = meta.contentSlideNumber ? String(meta.contentSlideNumber) : "";
+  } else {
+    sourceCtrl.style.display = "none";
+  }
+
+  // Sync instant tweak checkboxes
+  $("tweakCoverDark").checked = Boolean(layout.coverDark);
+  $("tweakContentDark").checked = Boolean(layout.contentDark);
+  $("tweakCardShadow").checked = layout.cardShadowEnabled !== false;
+  $("tweakSerifPairing").checked = typo.serifPairing !== false;
+  $("tweakKoFont").value = fonts.sansDisplay ?? "Pretendard";
+
+  // Enable Mode B export option visually when a local PPTX source path is available
+  const modeSel = $("exportModeSelect");
+  const modeBOpt = modeSel?.querySelector('option[value="template-master"]');
+  if (modeBOpt) {
+    const hasLocalTemplate = Boolean(meta?.sourcePath);
+    modeBOpt.disabled = !hasLocalTemplate;
+    modeBOpt.textContent = hasLocalTemplate
+      ? "Mode B: 원본 마스터 상속 (.pptx)"
+      : "Mode B: 원본 마스터 상속 (폴더 스캔 덱 필요)";
+    if (!hasLocalTemplate && modeSel.value === "template-master") {
+      modeSel.value = "design-dna";
+    }
+  }
 }
 
 function syncEditorToActiveSlide() {
@@ -321,16 +503,100 @@ function schedulePreview() {
 async function handlePptxStyleImport(file) {
   if (!file) return;
   const status = $("importStatus");
-  status.textContent = `"${file.name}" 스타일 추출 중...`;
+  const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+  status.textContent = `"${file.name}" (${sizeMb}MB) ZIP 구조 분석 중...`;
   try {
-    const buf = await file.arrayBuffer();
-    const resp = await fetch("/api/import-style", {
+    let data;
+    if (typeof DecompressionStream === "function") {
+      const packet = await extractDesignPacketFromFile(file);
+      state.lastBrowserPacket = packet;
+      const resp = await fetch("/api/import-style-packet", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(packet),
+      });
+      data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error ?? resp.statusText);
+      }
+    } else {
+      const buf = await file.arrayBuffer();
+      const resp = await fetch("/api/import-style", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-Style-Name": encodeURIComponent(file.name),
+        },
+        body: buf,
+      });
+      data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error ?? resp.statusText);
+      }
+    }
+
+    state.themes = data.themes;
+    state.customThemesById.set(data.stylePack.id, data.stylePack);
+    state.ir.theme = data.stylePack.id;
+    $("irJsonEditor").value = JSON.stringify(state.ir, null, 2);
+    renderStyleList();
+    renderRefDeckList();
+    renderDesignDnaInspector();
+    await requestPreview();
+    status.textContent = `적용 완료: ${data.stylePack.name} (${data.stylePack.sourceMeta?.totalSlides ?? 0}장 분석)`;
+    showToast(`예시 PPTX 디자인 적용 완료: ${data.stylePack.name}`);
+  } catch (err) {
+    status.textContent = `분석 실패: ${err.message}`;
+    showToast(`추출 실패: ${err.message}`);
+  }
+}
+
+async function handleScanFolder(dirPath) {
+  const clean = String(dirPath ?? "").trim();
+  if (!clean) {
+    showToast("폴더 경로를 입력해 주세요.");
+    return;
+  }
+  const btn = $("scanFolderBtn");
+  const summary = $("refScanSummary");
+  btn.disabled = true;
+  summary.textContent = "스캔 중...";
+  try {
+    const resp = await fetch("/api/reference-decks/scan", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/octet-stream",
-        "X-Style-Name": encodeURIComponent(file.name),
-      },
-      body: buf,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dirPath: clean }),
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) {
+      throw new Error(data.error ?? resp.statusText);
+    }
+    state.lastScanInfo = data.scan;
+    state.scannedDecks = data.scan.items ?? [];
+    summary.textContent = `가능 ${data.scan.readyCount} / 전체 ${data.scan.total}`;
+    renderRefDeckList();
+    showToast(`${data.scan.folderName}: 읽을 수 있는 PPTX ${data.scan.readyCount}개를 찾았습니다.`);
+  } catch (err) {
+    summary.textContent = "오류";
+    $("refDeckList").innerHTML = `<p class="hint">폴더 스캔 실패: ${escapeHtml(err.message)}</p>`;
+    showToast(`폴더 스캔 실패: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function applyLocalReferenceDeck(filePath, displayName, overrides = {}) {
+  const status = $("importStatus");
+  status.textContent = `"${displayName}" Design DNA 추출 중...`;
+  try {
+    const resp = await fetch("/api/reference-decks/extract", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        filePath,
+        name: displayName,
+        ...overrides,
+      }),
     });
     const data = await resp.json();
     if (!resp.ok || !data.ok) {
@@ -339,13 +605,50 @@ async function handlePptxStyleImport(file) {
     state.themes = data.themes;
     state.customThemesById.set(data.stylePack.id, data.stylePack);
     state.ir.theme = data.stylePack.id;
+    $("irJsonEditor").value = JSON.stringify(state.ir, null, 2);
     renderStyleList();
+    renderRefDeckList();
+    renderDesignDnaInspector();
     await requestPreview();
-    status.textContent = `등록 완료: ${data.stylePack.name}`;
-    showToast(`PPTX 스타일 추출 및 적용 완료: ${data.stylePack.name}`);
+    status.textContent = `적용 완료: ${data.stylePack.name}`;
+    showToast(`예시 PPTX 적용: ${data.stylePack.name}`);
   } catch (err) {
     status.textContent = `추출 실패: ${err.message}`;
+    showToast(`추출 실패: ${err.message}`);
   }
+}
+
+async function applyInstantDesignTweaks() {
+  const activeId = state.ir?.theme ?? "copilot-luminous";
+  const base = state.customThemesById.get(activeId);
+  if (!base) {
+    // Builtin preset selected: pull full spec by tweaking a lightweight patch on custom copy only when extracted,
+    // or inform user for builtin presets if full palette isn't cached locally.
+    showToast("미세 조정은 예시 PPTX를 적용한 프로파일에서 즉시 반영됩니다.");
+    return;
+  }
+  const patched = structuredClone(base);
+  patched.layout = {
+    ...(patched.layout ?? {}),
+    coverDark: $("tweakCoverDark").checked,
+    contentDark: $("tweakContentDark").checked,
+    chapterDark: $("tweakCoverDark").checked,
+    archDark: $("tweakContentDark").checked || $("tweakCoverDark").checked,
+    cardShadowEnabled: $("tweakCardShadow").checked,
+  };
+  patched.typography = {
+    ...(patched.typography ?? {}),
+    serifPairing: $("tweakSerifPairing").checked,
+  };
+  const koFont = $("tweakKoFont").value;
+  patched.fonts = {
+    ...(patched.fonts ?? {}),
+    sansDisplay: koFont,
+    sansBody: koFont,
+  };
+  state.customThemesById.set(patched.id, patched);
+  renderDesignDnaInspector();
+  await requestPreview();
 }
 
 async function handleExportPptx() {
@@ -354,6 +657,10 @@ async function handleExportPptx() {
   btn.textContent = "PPTX 생성 중...";
   try {
     const customTheme = state.customThemesById.get(state.ir.theme) ?? null;
+    const exportMode = $("exportModeSelect")?.value ?? "design-dna";
+    const templateSourcePath = customTheme?.sourceMeta?.sourcePath ?? null;
+    const preserveTemplateBackground = Boolean($("tweakPreserveBg")?.checked);
+
     const resp = await fetch("/api/export", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -364,6 +671,9 @@ async function handleExportPptx() {
         themeId: state.ir.theme,
         customTheme,
         strictPolicy: true,
+        exportMode,
+        templateSourcePath,
+        preserveTemplateBackground,
       }),
     });
     if (!resp.ok) {
@@ -374,12 +684,13 @@ async function handleExportPptx() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${state.ir.theme || "fdai"}-keynote.pptx`;
+    const suffix = exportMode === "template-master" ? "inherited" : "dna";
+    a.download = `${state.ir.theme || "fdai"}-${suffix}.pptx`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    showToast("PPTX 파일이 생성되어 다운로드되었습니다.");
+    showToast(`PPTX 파일이 생성되었습니다 (${exportMode === "template-master" ? "Mode B 원본 마스터 상속" : "Mode A Design DNA"}).`);
   } catch (err) {
     showToast(`내보내기 차단: ${err.message}`);
   } finally {
@@ -518,6 +829,52 @@ function wireEvents() {
     }
   });
 
+  $("scanFolderBtn").addEventListener("click", () => handleScanFolder($("refDirInput").value));
+  $("refDirInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") handleScanFolder($("refDirInput").value);
+  });
+  $("refSearchInput").addEventListener("input", () => renderRefDeckList());
+
+  $("reextractProfileBtn").addEventListener("click", async () => {
+    const theme = getActiveThemeRecord();
+    const masterIndex = Number($("dnaMasterSelect").value ?? 0);
+    const coverSlideNumber = Number($("dnaCoverSlide").value || 1);
+    const contentRaw = $("dnaContentSlide").value.trim();
+    const contentSlideNumber = contentRaw ? Number(contentRaw) : undefined;
+    if (theme?.sourceMeta?.sourcePath) {
+      await applyLocalReferenceDeck(theme.sourceMeta.sourcePath, theme.name, {
+        masterIndex,
+        coverSlideNumber,
+        contentSlideNumber,
+      });
+    } else if (state.lastBrowserPacket) {
+      const resp = await fetch("/api/import-style-packet", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...state.lastBrowserPacket,
+          masterIndex,
+          coverSlideNumber,
+          contentSlideNumber,
+        }),
+      });
+      const data = await resp.json();
+      if (resp.ok && data.ok) {
+        state.themes = data.themes;
+        state.customThemesById.set(data.stylePack.id, data.stylePack);
+        state.ir.theme = data.stylePack.id;
+        renderStyleList();
+        renderDesignDnaInspector();
+        await requestPreview();
+        showToast("선택한 마스터/슬라이드 기준으로 재추출했습니다.");
+      }
+    }
+  });
+
+  ["tweakCoverDark", "tweakContentDark", "tweakCardShadow", "tweakSerifPairing", "tweakKoFont"].forEach((id) => {
+    $(id).addEventListener("change", () => applyInstantDesignTweaks());
+  });
+
   $("exportPptxBtn").addEventListener("click", handleExportPptx);
 }
 
@@ -530,12 +887,23 @@ async function init() {
   state.policy = data.policy;
   state.policyPromptBlock = data.policyPromptBlock;
   state.themes = data.themes;
+  for (const prof of data.cachedProfiles ?? []) {
+    state.customThemesById.set(prof.id, prof);
+  }
+  if (data.userSettings?.referenceDir) {
+    $("refDirInput").value = data.userSettings.referenceDir;
+  }
 
   renderSlideList();
   renderStyleList();
   renderPolicySummary();
+  renderDesignDnaInspector();
   syncEditorToActiveSlide();
   await requestPreview();
+
+  if (data.userSettings?.referenceDir) {
+    handleScanFolder(data.userSettings.referenceDir);
+  }
 }
 
 init().catch((err) => {

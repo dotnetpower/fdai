@@ -201,14 +201,14 @@ export function themeXml(theme) {
     </a:clrScheme>
     <a:fontScheme name="${escXml(theme.name)}">
       <a:majorFont>
-        <a:latin typeface="${escXml(f.sansDisplay)}"/>
+        <a:latin typeface="${escXml(f.latinDisplay ?? f.latinFallbackSans ?? f.sansDisplay)}"/>
         <a:ea typeface="${escXml(f.sansDisplay)}"/>
-        <a:cs typeface="${escXml(f.sansDisplay)}"/>
+        <a:cs typeface="${escXml(f.latinDisplay ?? f.sansDisplay)}"/>
       </a:majorFont>
       <a:minorFont>
-        <a:latin typeface="${escXml(f.sansBody)}"/>
+        <a:latin typeface="${escXml(f.latinBody ?? f.latinFallbackSans ?? f.sansBody)}"/>
         <a:ea typeface="${escXml(f.sansBody)}"/>
-        <a:cs typeface="${escXml(f.sansBody)}"/>
+        <a:cs typeface="${escXml(f.latinBody ?? f.sansBody)}"/>
       </a:minorFont>
     </a:fontScheme>
     <a:fmtScheme name="Keynote">

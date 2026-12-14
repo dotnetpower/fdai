@@ -5,9 +5,14 @@ import { fileURLToPath } from "node:url";
 import { registerCustomTheme, resolveTheme } from "./themes.mjs";
 import { runFactCheck } from "./fact-check.mjs";
 import { runCopyGuard } from "./copy-guard.mjs";
-import { extractStylePackFromPptxBuffer } from "./style-extractor.mjs";
+import {
+  extractDesignProfileFromFile,
+  extractStylePackFromPptxBuffer,
+} from "./style-extractor.mjs";
+import { normalizeLocalPath } from "./reference-library.mjs";
 import { buildScenesFromIr } from "./archetypes/renderers.mjs";
 import { compilePptx } from "./ooxml/compiler.mjs";
+import { compilePptxFromTemplate } from "./ooxml/template-compiler.mjs";
 import { renderHtmlPreview } from "./html/canvas-renderer.mjs";
 import { buildFallbackConsoleSvg, rasterizeAssets } from "./assets/svg-rasterizer.mjs";
 
@@ -59,6 +64,9 @@ export async function compileDeckInMemory({
   captureConsoleUrl = null,
   strictPolicy = true,
   skipRasterize = false,
+  exportMode = "design-dna",
+  templateSourcePath = null,
+  preserveTemplateBackground = false,
 }) {
   let factReport = null;
   if (factsDoc) {
@@ -120,14 +128,28 @@ export async function compileDeckInMemory({
   }
 
   const scenes = buildScenesFromIr(ir, theme);
-  const { buffer, stats } = skipRasterize
-    ? { buffer: null, stats: { slides: scenes.length } }
-    : compilePptx({
-        meta: ir.meta,
-        theme,
-        scenes,
-        mediaRegistry,
-      });
+  const resolvedTemplatePath = templateSourcePath ?? theme?.sourceMeta?.sourcePath ?? null;
+  let compileResult;
+  if (skipRasterize) {
+    compileResult = { buffer: null, stats: { slides: scenes.length } };
+  } else if (exportMode === "template-master" && resolvedTemplatePath) {
+    compileResult = await compilePptxFromTemplate({
+      templatePath: normalizeLocalPath(resolvedTemplatePath),
+      meta: ir.meta,
+      theme,
+      scenes,
+      mediaRegistry,
+      preserveTemplateBackground,
+    });
+  } else {
+    compileResult = compilePptx({
+      meta: ir.meta,
+      theme,
+      scenes,
+      mediaRegistry,
+    });
+  }
+  const { buffer, stats } = compileResult;
 
   const htmlContent = renderHtmlPreview({ meta: ir.meta, theme, scenes, mediaRegistry });
   return {
@@ -147,6 +169,9 @@ export async function buildDeckFromFiles({
   factsPath = null,
   policyPath = DEFAULT_POLICY_PATH,
   themeOverride = null,
+  referencePptxPath = null,
+  exportMode = "design-dna",
+  preserveTemplateBackground = false,
   outPptxPath = null,
   outHtmlPath = null,
   captureConsoleUrl = null,
@@ -159,10 +184,19 @@ export async function buildDeckFromFiles({
   const policyDoc = policyPath ? JSON.parse(await readFile(resolve(policyPath), "utf8")) : null;
 
   let resolvedThemeOverride = themeOverride;
-  if (typeof themeOverride === "string" && themeOverride.endsWith(".json")) {
+  let templateSourcePath = null;
+  if (referencePptxPath) {
+    const absRef = resolve(normalizeLocalPath(referencePptxPath));
+    const refName = basename(absRef).replace(/\.pptx$/i, "");
+    const profile = await extractDesignProfileFromFile(absRef, { name: refName });
+    registerCustomTheme(profile);
+    resolvedThemeOverride = profile;
+    templateSourcePath = absRef;
+  } else if (typeof themeOverride === "string" && themeOverride.endsWith(".json")) {
     const customTheme = JSON.parse(await readFile(resolve(themeOverride), "utf8"));
     registerCustomTheme(customTheme);
     resolvedThemeOverride = customTheme;
+    templateSourcePath = customTheme?.sourceMeta?.sourcePath ?? null;
   }
 
   const compiled = await compileDeckInMemory({
@@ -173,6 +207,9 @@ export async function buildDeckFromFiles({
     themeOverride: resolvedThemeOverride,
     captureConsoleUrl,
     strictPolicy,
+    exportMode,
+    templateSourcePath,
+    preserveTemplateBackground,
   });
 
   if (outPptxPath && compiled.buffer) {
@@ -202,11 +239,16 @@ async function main() {
   if (cmd === "extract-style") {
     const pptxPath = args.pptx ?? args._[1];
     if (!pptxPath) {
-      throw new Error("Usage: node src/cli.mjs extract-style --pptx <file.pptx> [--name <label>] [--out <style.json>]");
+      throw new Error("Usage: node src/cli.mjs extract-style --pptx <file.pptx> [--name <label>] [--master <idx>] [--cover-slide <n>] [--content-slide <n>] [--out <style.json>]");
     }
-    const buf = await readFile(resolve(pptxPath));
-    const name = typeof args.name === "string" ? args.name : basename(pptxPath, ".pptx").replace(/\.PPTX$/i, "");
-    const stylePack = extractStylePackFromPptxBuffer(buf, { name });
+    const resolvedPptx = resolve(normalizeLocalPath(pptxPath));
+    const name = typeof args.name === "string" ? args.name : basename(resolvedPptx).replace(/\.pptx$/i, "");
+    const stylePack = await extractDesignProfileFromFile(resolvedPptx, {
+      name,
+      masterIndex: args.master !== undefined ? Number(args.master) : undefined,
+      coverSlideNumber: args["cover-slide"] !== undefined ? Number(args["cover-slide"]) : undefined,
+      contentSlideNumber: args["content-slide"] !== undefined ? Number(args["content-slide"]) : undefined,
+    });
     const json = JSON.stringify(stylePack, null, 2);
     if (typeof args.out === "string") {
       await mkdir(dirname(resolve(args.out)), { recursive: true });
@@ -235,7 +277,7 @@ async function main() {
     throw new Error(`Unknown command: ${cmd}. Supported commands: build, check-copy, extract-style`);
   }
   if (!args.ir || !args.out) {
-    throw new Error("Usage: node src/cli.mjs build --ir <path> --out <pptx> [--facts <path>] [--policy <path>] [--theme <id|json>] [--html <path>] [--capture-console <url>]");
+    throw new Error("Usage: node src/cli.mjs build --ir <path> --out <pptx> [--facts <path>] [--policy <path>] [--theme <id|json>] [--reference-pptx <file.pptx>] [--export-mode design-dna|template-master] [--preserve-template-bg] [--html <path>] [--capture-console <url>]");
   }
 
   const result = await buildDeckFromFiles({
@@ -243,6 +285,9 @@ async function main() {
     factsPath: args.facts ?? null,
     policyPath: args["no-policy"] ? null : (typeof args.policy === "string" ? args.policy : DEFAULT_POLICY_PATH),
     themeOverride: typeof args.theme === "string" ? args.theme : null,
+    referencePptxPath: typeof args["reference-pptx"] === "string" ? args["reference-pptx"] : null,
+    exportMode: typeof args["export-mode"] === "string" ? args["export-mode"] : "design-dna",
+    preserveTemplateBackground: Boolean(args["preserve-template-bg"]),
     outPptxPath: args.out,
     outHtmlPath: args.html ?? null,
     captureConsoleUrl: typeof args["capture-console"] === "string" ? args["capture-console"] : null,

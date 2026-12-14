@@ -10,7 +10,19 @@ import {
 } from "./cli.mjs";
 import { formatPolicyPromptBlock, runCopyGuard } from "./copy-guard.mjs";
 import { runFactCheck } from "./fact-check.mjs";
-import { extractStylePackFromPptxBuffer } from "./style-extractor.mjs";
+import {
+  extractDesignProfileFromFile,
+  extractDesignProfileFromPacket,
+  extractStylePackFromPptxBuffer,
+} from "./style-extractor.mjs";
+import {
+  loadCachedProfiles,
+  loadUserSettings,
+  normalizeLocalPath,
+  saveCachedProfile,
+  saveUserSettings,
+  scanReferenceDirectory,
+} from "./reference-library.mjs";
 import { listThemes, registerCustomTheme, resolveTheme } from "./themes.mjs";
 
 const STUDIO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -60,11 +72,16 @@ export function createStudioServer() {
       const pathname = url.pathname;
 
       if (req.method === "GET" && pathname === "/api/bootstrap") {
-        const [irRaw, factsRaw, policy] = await Promise.all([
+        const [irRaw, factsRaw, policy, userSettings, cachedProfiles] = await Promise.all([
           readFile(join(SAMPLES_ROOT, "fdai-keynote.ir.json"), "utf8"),
           readFile(join(SAMPLES_ROOT, "fdai-keynote.facts.json"), "utf8"),
           loadDefaultPolicy(DEFAULT_POLICY_PATH),
+          loadUserSettings(),
+          loadCachedProfiles(),
         ]);
+        for (const prof of cachedProfiles) {
+          registerCustomTheme(prof);
+        }
         const ir = JSON.parse(irRaw);
         const facts = JSON.parse(factsRaw);
         return sendJson(res, 200, {
@@ -74,11 +91,88 @@ export function createStudioServer() {
           policy,
           policyPromptBlock: formatPolicyPromptBlock(policy, "executive"),
           themes: listThemes(),
+          userSettings,
+          cachedProfiles,
         });
       }
 
       if (req.method === "GET" && pathname === "/api/themes") {
         return sendJson(res, 200, { ok: true, themes: listThemes() });
+      }
+
+      if (req.method === "GET" && pathname === "/api/reference-decks") {
+        const [userSettings, cachedProfiles] = await Promise.all([
+          loadUserSettings(),
+          loadCachedProfiles(),
+        ]);
+        for (const prof of cachedProfiles) {
+          registerCustomTheme(prof);
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          userSettings,
+          cachedProfiles,
+          themes: listThemes(),
+        });
+      }
+
+      if (req.method === "POST" && pathname === "/api/reference-decks/scan") {
+        const raw = await readRequestBody(req, 1024 * 1024);
+        const body = JSON.parse(raw.toString("utf8") || "{}");
+        const dirPath = String(body.dirPath ?? "").trim();
+        if (!dirPath) {
+          return sendJson(res, 400, { ok: false, error: "dirPath is required." });
+        }
+        const scan = await scanReferenceDirectory(dirPath);
+        const userSettings = await saveUserSettings({ referenceDir: dirPath });
+        return sendJson(res, 200, {
+          ok: true,
+          scan,
+          userSettings,
+        });
+      }
+
+      if (req.method === "POST" && pathname === "/api/reference-decks/extract") {
+        const raw = await readRequestBody(req, 1024 * 1024);
+        const body = JSON.parse(raw.toString("utf8") || "{}");
+        const rawPath = String(body.filePath ?? "").trim();
+        if (!rawPath) {
+          return sendJson(res, 400, { ok: false, error: "filePath is required." });
+        }
+        const resolvedPath = resolve(normalizeLocalPath(rawPath));
+        const defaultName = resolvedPath.split(/[\\/]/).pop().replace(/\.pptx$/i, "").trim() || "Reference PPTX";
+        const stylePack = await extractDesignProfileFromFile(resolvedPath, {
+          name: body.name ? String(body.name) : defaultName,
+          masterIndex: body.masterIndex !== undefined && body.masterIndex !== null ? Number(body.masterIndex) : undefined,
+          coverSlideNumber: body.coverSlideNumber ? Number(body.coverSlideNumber) : undefined,
+          contentSlideNumber: body.contentSlideNumber ? Number(body.contentSlideNumber) : undefined,
+        });
+        registerCustomTheme(stylePack);
+        await saveCachedProfile(stylePack).catch(() => {});
+        return sendJson(res, 200, {
+          ok: true,
+          stylePack,
+          themes: listThemes(),
+        });
+      }
+
+      if (req.method === "POST" && pathname === "/api/import-style-packet") {
+        const raw = await readRequestBody(req, 24 * 1024 * 1024);
+        const body = JSON.parse(raw.toString("utf8") || "{}");
+        const cleanName = String(body.name ?? "Imported PPTX").replace(/\.pptx$/i, "").trim() || "Imported PPTX";
+        const stylePack = await extractDesignProfileFromPacket(body, {
+          name: cleanName,
+          masterIndex: body.masterIndex !== undefined && body.masterIndex !== null ? Number(body.masterIndex) : undefined,
+          coverSlideNumber: body.coverSlideNumber ? Number(body.coverSlideNumber) : undefined,
+          contentSlideNumber: body.contentSlideNumber ? Number(body.contentSlideNumber) : undefined,
+        });
+        registerCustomTheme(stylePack);
+        await saveCachedProfile(stylePack).catch(() => {});
+        return sendJson(res, 200, {
+          ok: true,
+          stylePack,
+          themes: listThemes(),
+        });
       }
 
       if (req.method === "POST" && pathname === "/api/preview") {
@@ -123,13 +217,14 @@ export function createStudioServer() {
       }
 
       if (req.method === "POST" && pathname === "/api/import-style") {
-        const buf = await readRequestBody(req, 128 * 1024 * 1024);
+        const buf = await readRequestBody(req, 512 * 1024 * 1024);
         const rawName = req.headers["x-style-name"]
           ? decodeURIComponent(String(req.headers["x-style-name"]))
           : "Imported PPTX";
         const cleanName = rawName.replace(/\.pptx$/i, "").trim() || "Imported PPTX";
         const stylePack = extractStylePackFromPptxBuffer(buf, { name: cleanName });
         registerCustomTheme(stylePack);
+        await saveCachedProfile(stylePack).catch(() => {});
         return sendJson(res, 200, {
           ok: true,
           stylePack,
@@ -150,7 +245,9 @@ export function createStudioServer() {
           registerCustomTheme(body.customTheme);
         }
         const themeOverride = body.customTheme ?? body.themeId ?? ir.theme;
-        resolveTheme(themeOverride);
+        const resolvedTheme = resolveTheme(themeOverride);
+        const exportMode = body.exportMode === "template-master" ? "template-master" : "design-dna";
+        const templateSourcePath = body.templateSourcePath ?? resolvedTheme?.sourceMeta?.sourcePath ?? null;
 
         const compiled = await compileDeckInMemory({
           ir,
@@ -161,6 +258,9 @@ export function createStudioServer() {
           captureConsoleUrl: body.captureConsoleUrl ?? null,
           strictPolicy: body.strictPolicy !== false,
           skipRasterize: false,
+          exportMode,
+          templateSourcePath,
+          preserveTemplateBackground: Boolean(body.preserveTemplateBackground),
         });
 
         const safeSlug = String(ir.meta?.title ?? "fdai-presentation")

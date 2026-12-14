@@ -56,10 +56,20 @@ function cssRadius(geom, cornerRadius, wIn, hIn) {
 }
 
 function resolveFontStack(role, theme) {
+  const f = theme.fonts ?? {};
   if (role === "serif") {
-    return `'${theme.fonts.serifAccent}', '${theme.fonts.latinFallbackSerif}', serif`;
+    const latin = f.latinSerif ?? f.latinFallbackSerif ?? "Georgia";
+    const ea = f.serifAccent ?? "Noto Serif KR";
+    return `'${latin}', '${ea}', Georgia, serif`;
   }
-  return `'${theme.fonts.sansDisplay}', 'Malgun Gothic', '${theme.fonts.latinFallbackSans}', sans-serif`;
+  if (role === "display") {
+    const latin = f.latinDisplay ?? f.latinFallbackSans ?? "Segoe UI";
+    const ea = f.sansDisplay ?? "Pretendard";
+    return `'${latin}', '${ea}', 'Malgun Gothic', sans-serif`;
+  }
+  const latin = f.latinBody ?? f.latinFallbackSans ?? "Segoe UI";
+  const ea = f.sansBody ?? "Pretendard";
+  return `'${latin}', '${ea}', 'Malgun Gothic', sans-serif`;
 }
 
 function renderTextHtml(textSpec, theme) {

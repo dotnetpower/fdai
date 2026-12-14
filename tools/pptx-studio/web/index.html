@@ -24,6 +24,10 @@
       </div>
 
       <div class="topbar-actions">
+        <select class="mode-select" id="exportModeSelect" title="PPTX 내보내기 엔진 선택">
+          <option value="design-dna">Mode A: Design DNA (클린 OOXML)</option>
+          <option value="template-master">Mode B: 원본 마스터 상속 (.pptx)</option>
+        </select>
         <button class="btn secondary" id="copyPromptPolicyBtn" type="button" title="Copy editorial policy prompt block for LLM slide drafting">
           프롬프트 정책 복사
         </button>
@@ -36,11 +40,47 @@
     <main class="workspace">
       <aside class="panel left-rail">
         <div class="tab-bar" role="tablist">
-          <button class="tab-btn active" data-rail-tab="slides" type="button">슬라이드</button>
-          <button class="tab-btn" data-rail-tab="styles" type="button">스타일 팩</button>
+          <button class="tab-btn active" data-rail-tab="reference" type="button">예시 PPTX</button>
+          <button class="tab-btn" data-rail-tab="slides" type="button">슬라이드</button>
+          <button class="tab-btn" data-rail-tab="styles" type="button">프리셋</button>
         </div>
 
-        <section class="rail-pane active" id="rail-slides">
+        <section class="rail-pane active" id="rail-reference">
+          <div class="import-box" id="importDropZone">
+            <div class="import-title">예시 PPTX 파일 직접 열기</div>
+            <p class="import-desc">
+              로컬 .pptx 파일을 선택하거나 드래그하면 대용량(600MB+) 파일도 브라우저에서 XML만 초고속 분석해 컬러, 폰트, 여백, 카드 스타일을 즉시 적용합니다.
+            </p>
+            <input type="file" id="pptxImportInput" accept=".pptx,.PPTX" hidden/>
+            <button class="btn primary full" id="pptxImportBtn" type="button">예시 PPTX 파일 열기</button>
+            <div class="import-status" id="importStatus"></div>
+          </div>
+
+          <div class="folder-box" id="folderScanBox">
+            <div class="pane-head">
+              <span>로컬 PPTX 폴더 연결</span>
+              <span class="count-chip" id="refScanSummary">미연결</span>
+            </div>
+            <div class="folder-row">
+              <input id="refDirInput" type="text" placeholder="예: G:\Presentations 또는 /mnt/g/..."/>
+              <button class="btn secondary" id="scanFolderBtn" type="button">스캔</button>
+            </div>
+            <input id="refSearchInput" type="text" placeholder="파일명·테마·폰트 필터..." class="ref-search"/>
+            <div class="ref-deck-list" id="refDeckList">
+              <p class="hint">폴더 경로를 입력하고 스캔하면 읽을 수 있는 예시 .pptx 목록이 썸네일·팔레트와 함께 표시됩니다.</p>
+            </div>
+          </div>
+
+          <div class="cached-section">
+            <div class="pane-head">
+              <span>저장된 추출 프로파일</span>
+              <span class="count-chip" id="cachedCountChip">0</span>
+            </div>
+            <div class="style-list" id="cachedStyleList"></div>
+          </div>
+        </section>
+
+        <section class="rail-pane" id="rail-slides">
           <div class="pane-head">
             <span>슬라이드 목록</span>
             <span class="count-chip" id="slideCountChip">0</span>
@@ -53,20 +93,12 @@
 
         <section class="rail-pane" id="rail-styles">
           <div class="pane-head">
-            <span>원클릭 스타일 팩</span>
+            <span>기본 내장 프리셋</span>
           </div>
           <p class="hint">
-            Gamma 방식처럼 콘텐츠를 유지한 채 전체 덱의 색감, 표면, 여백, 프레임 스타일을 즉시 전환합니다.
+            예시 PPTX가 없을 때 바로 적용할 수 있는 5종 기본 디자인 프리셋입니다.
           </p>
           <div class="style-list" id="styleList"></div>
-
-          <div class="import-box" id="importDropZone">
-            <div class="import-title">기존 PPTX에서 스타일 추출</div>
-            <p class="import-desc">보유한 Microsoft PPTX 파일을 선택하면 테마 컬러, 폰트, 라운드니스 토큰만 추출해 스타일 팩으로 등록합니다.</p>
-            <input type="file" id="pptxImportInput" accept=".pptx,.PPTX" hidden/>
-            <button class="btn secondary full" id="pptxImportBtn" type="button">PPTX 파일 불러오기</button>
-            <div class="import-status" id="importStatus"></div>
-          </div>
         </section>
       </aside>
 
@@ -94,8 +126,9 @@
       <aside class="panel right-inspector">
         <div class="tab-bar" role="tablist">
           <button class="tab-btn active" data-insp-tab="edit" type="button">편집</button>
-          <button class="tab-btn" data-insp-tab="guard" type="button">문구·수치 검수</button>
-          <button class="tab-btn" data-insp-tab="json" type="button">IR JSON</button>
+          <button class="tab-btn" data-insp-tab="design" type="button">디자인 DNA</button>
+          <button class="tab-btn" data-insp-tab="guard" type="button">검수</button>
+          <button class="tab-btn" data-insp-tab="json" type="button">JSON</button>
         </div>
 
         <section class="insp-pane active" id="insp-edit">
@@ -134,6 +167,72 @@
           <div class="field-group">
             <label for="fieldNotes">발표자 노트 (PowerPoint 슬라이드 노트 동기화)</label>
             <textarea id="fieldNotes" rows="7"></textarea>
+          </div>
+        </section>
+
+        <section class="insp-pane" id="insp-design">
+          <div class="dna-card" id="dnaSummaryCard">
+            <div class="pane-head">
+              <span id="dnaThemeTitle">활성 디자인 프로파일</span>
+              <span class="count-chip" id="dnaVersionChip">v2</span>
+            </div>
+            <div class="dna-swatches" id="dnaSwatches"></div>
+            <div class="dna-meta-grid" id="dnaMetaGrid"></div>
+          </div>
+
+          <div class="dna-card" id="dnaSourceControls" style="display:none;">
+            <div class="pane-head">
+              <span>예시 PPTX 마스터 · 샘플 슬라이드</span>
+            </div>
+            <div class="field-group">
+              <label for="dnaMasterSelect">활성 Slide Master</label>
+              <select id="dnaMasterSelect"></select>
+            </div>
+            <div class="inline-row">
+              <div class="field-group">
+                <label for="dnaCoverSlide">표지 기준 슬라이드 #</label>
+                <input id="dnaCoverSlide" type="number" min="1" value="1"/>
+              </div>
+              <div class="field-group">
+                <label for="dnaContentSlide">본문 기준 슬라이드 #</label>
+                <input id="dnaContentSlide" type="number" min="1" placeholder="자동"/>
+              </div>
+            </div>
+            <button class="btn secondary full" id="reextractProfileBtn" type="button">선택 기준으로 재추출</button>
+          </div>
+
+          <div class="dna-card">
+            <div class="pane-head">
+              <span>즉석 미세 조정</span>
+            </div>
+            <label class="toggle-row">
+              <input id="tweakCoverDark" type="checkbox"/>
+              <span>표지 슬라이드 다크 모드</span>
+            </label>
+            <label class="toggle-row">
+              <input id="tweakContentDark" type="checkbox"/>
+              <span>본문 슬라이드 다크 모드</span>
+            </label>
+            <label class="toggle-row">
+              <input id="tweakCardShadow" type="checkbox"/>
+              <span>카드 입체 그림자 사용</span>
+            </label>
+            <label class="toggle-row">
+              <input id="tweakSerifPairing" type="checkbox"/>
+              <span>강조 헤드라인 세리프 페어링</span>
+            </label>
+            <label class="toggle-row">
+              <input id="tweakPreserveBg" type="checkbox"/>
+              <span>Mode B 내보내기 시 원본 마스터 배경 투과</span>
+            </label>
+            <div class="field-group">
+              <label for="tweakKoFont">한글 페어링 폰트 (EA)</label>
+              <select id="tweakKoFont">
+                <option value="Pretendard">Pretendard</option>
+                <option value="Malgun Gothic">맑은 고딕 (Malgun Gothic)</option>
+                <option value="Noto Sans KR">Noto Sans KR</option>
+              </select>
+            </div>
           </div>
         </section>
 

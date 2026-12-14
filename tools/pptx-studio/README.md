@@ -5,11 +5,13 @@ Keynote-grade OOXML `.pptx` compiler, Gamma-style multi-theme Style Pack engine,
 ## Capabilities
 
 - **Zero-dependency OOXML packaging**: emits PowerPoint 365/2019+ compliant `.pptx` archives with dedicated `theme2.xml` for `notesMaster`, Sans + Serif typography pairing, multi-stop linear/radial gradients (`a:gradFill`), translucent glass layers (`a:alpha`), soft 25pt floating shadows (`a:outerShdw`), grouped movable components (`p:grpSp`), rounded image masking (`roundRect`), lossless SVG + 2x PNG dual embedding (`asvg:svgBlip`), Morph transitions (`p159:morph` with `mc:AlternateContent` Fade fallback), Fade + Glide micro-animations (`p:timing`), and speaker notes (`notesSlide`).
-- **Gamma-style Style Packs & PPTX Style Extractor**:
-  - 5 built-in Style Packs (`copilot-luminous`, `foundry-azure-pro`, `foundry-iq-violet`, `control-plane-slate`, `executive-navy-emerald`) that restyle an entire deck without modifying slide content.
-  - Zero-dependency `.pptx` Style Pack extractor (`src/style-extractor.mjs`) extracts theme colors, fonts, and corner-radius tokens from any existing `.pptx` file into a reusable Style Pack JSON.
+- **Reference PPTX Engine (Design DNA v2 + Template Master Inheritance)**:
+  - **Zero-RAM Random-Access PPTX Reader (`src/pptx-reader.mjs`)**: parses 150MB-640MB+ `.pptx` archives (including ZIP64) in `<50ms` by reading only ZIP EOCD, Central Directory, XML parts, and thumbnails.
+  - **Deep Design DNA & Layout Blueprint Extractor (`src/style-extractor.mjs`)**: follows the `slide -> slideLayout -> slideMaster -> theme` graph, resolves DrawingML `clrMap`/`schemeClr` modifiers and `gradFill` stops, detects cover/section/content dark-light rhythm, extracts Latin+EA typography scale and serif pairing, and measures margins, footer alignment, card border hairline width, corner radius, and shadows.
+  - **Mode A (Design DNA) & Mode B (Template-Backed Master Inheritance, `src/ooxml/template-compiler.mjs`)**: export either a clean OOXML deck styled with extracted Design DNA tokens or inherit the active `slideMaster`, `slideLayouts`, `theme`, and master background media from a chosen local reference `.pptx` (stripping all original slides and content media).
+  - **5 built-in Style Packs** (`copilot-luminous`, `foundry-azure-pro`, `foundry-iq-violet`, `control-plane-slate`, `executive-navy-emerald`) for instant presets when no reference `.pptx` is selected.
 - **Local PPTX Studio SPA (`src/server.mjs` + `web/`)**:
-  - Interactive browser workspace on `http://127.0.0.1:5298` with one-click Style Pack switching, `.pptx` style drag-and-drop import, live 16:9 Canvas preview, slide/notes editor, live Copy-Guard & Fact-Check panel, and direct `.pptx` download.
+  - Interactive browser workspace on `http://127.0.0.1:5298` with direct `.pptx` file open/drag-and-drop (browser `File.slice()` zero-upload-limit analyzer), local reference folder scanner with thumbnails/swatches/DRM-status badges (cached under `~/.fdai/pptx-studio/`), Design DNA inspector & instant tweaks, live 16:9 Canvas preview, Copy-Guard & Fact-Check panel, and Mode A / Mode B `.pptx` export.
 - **Deterministic quality gates**:
   - Editorial Copy-Guard (`src/copy-guard.mjs` + `config/editorial-policy.json`) blocks exaggerated superlatives and non-canonical terms and exports a prompt policy block for LLM drafting.
   - Numeric Fact-Check (`src/fact-check.mjs`) rejects ungrounded slide metrics against a source facts JSON.
