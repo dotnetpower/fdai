@@ -317,13 +317,18 @@
         <span class="edge-handle-pill"></span>
       </button>
 
-      <!-- Right Collapsible Panel: Context-Aware Inspector -->
-      <aside class="panel right-panel" id="rightPanel" aria-label="속성 및 디자인 인스펙터">
+      <!-- Right Collapsible Panel: Context-Aware Inspector & Docked AI -->
+      <aside class="panel right-panel" id="rightPanel" aria-label="속성, 디자인, 검수 및 AI">
         <div class="tab-bar" role="tablist">
-          <button class="tab-btn active" data-insp-tab="props" type="button">속성</button>
-          <button class="tab-btn" data-insp-tab="design" type="button">디자인</button>
-          <button class="tab-btn" data-insp-tab="guard" type="button">검수</button>
-          <button class="tab-btn" data-insp-tab="json" type="button">JSON</button>
+          <button class="tab-btn active" data-insp-tab="props" role="tab" aria-selected="true" type="button">속성</button>
+          <button class="tab-btn" data-insp-tab="design" role="tab" aria-selected="false" type="button">디자인</button>
+          <button class="tab-btn" data-insp-tab="guard" role="tab" aria-selected="false" type="button">검수</button>
+          <button class="tab-btn tab-btn-ai" data-insp-tab="ai" role="tab" aria-selected="false" type="button" title="AI 코파일럿">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <path d="M8 1.5 9.6 6.4 14.5 8 9.6 9.6 8 14.5 6.4 9.6 1.5 8 6.4 6.4Z" stroke-linejoin="round"/>
+            </svg>
+            <span>AI</span>
+          </button>
         </div>
 
         <!-- Tab 1: Context-Aware Element / Slide Inspector -->
@@ -607,23 +612,30 @@
             <div class="insp-card-head"><span>도구 및 라이브 캡처</span></div>
             <button class="btn full" id="refreshCapturesBtn" type="button">로컬 콘솔 화면 라이브 캡처 (5290)</button>
             <button class="btn full" id="copyPromptPolicyBtn" type="button">Editorial 프롬프트 정책 복사</button>
+            <button class="btn subtle full" id="openJsonModalBtn" type="button">Slide IR JSON 보기 · 편집</button>
           </div>
         </section>
 
-        <!-- Tab 4: Raw JSON IR -->
-        <section class="insp-pane" id="insp-json">
-          <div class="insp-card-head">
-            <span>Slide IR JSON</span>
-            <div class="json-actions">
-              <button class="btn xs subtle" id="formatJsonBtn" type="button">정렬</button>
-              <button class="btn xs subtle" id="copyJsonBtn" type="button">복사</button>
-              <button class="btn primary xs" id="applyJsonBtn" type="button">적용</button>
-            </div>
-          </div>
-          <textarea class="json-editor" id="jsonEditor" spellcheck="false"></textarea>
-        </section>
+        <!-- Tab 4: Docked AI Copilot Workspace -->
+        <section class="insp-pane insp-pane-ai" id="insp-ai" aria-label="AI 코파일럿"></section>
       </aside>
     </main>
+  </div>
+
+  <!-- Raw Slide IR JSON Modal (on-demand developer tool) -->
+  <div class="modal-backdrop hidden" id="jsonModal" role="dialog" aria-modal="true" aria-labelledby="jsonModalTitle">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-head">
+        <h2 id="jsonModalTitle">Slide IR JSON</h2>
+        <div class="json-actions">
+          <button class="btn xs subtle" id="formatJsonBtn" type="button">정렬</button>
+          <button class="btn xs subtle" id="copyJsonBtn" type="button">복사</button>
+          <button class="btn primary xs" id="applyJsonBtn" type="button">적용</button>
+          <button class="btn icon sm" id="closeJsonModalBtn" type="button" aria-label="닫기">✕</button>
+        </div>
+      </div>
+      <textarea class="json-editor json-editor-modal" id="jsonEditor" spellcheck="false"></textarea>
+    </div>
   </div>
 
   <!-- Create Deck Modal -->

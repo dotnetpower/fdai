@@ -5,7 +5,9 @@
  */
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { normalizeChartSpec, renderChartSvg } from "./assets/chart-renderer.mjs";
@@ -124,6 +126,154 @@ function parseCopilotJsonLine(line) {
   }
 }
 
+let cachedDisabledMcpArgs = null;
+
+function getDisabledUserMcpArgs() {
+  if (cachedDisabledMcpArgs) return cachedDisabledMcpArgs;
+  const args = [];
+  try {
+    const cfgPath = join(homedir(), ".copilot", "mcp-config.json");
+    const parsed = JSON.parse(readFileSync(cfgPath, "utf8"));
+    const servers = parsed?.mcpServers && typeof parsed.mcpServers === "object" ? Object.keys(parsed.mcpServers) : [];
+    for (const name of servers) {
+      if (typeof name === "string" && /^[a-zA-Z0-9._-]{1,64}$/.test(name)) {
+        args.push("--disable-mcp-server", name);
+      }
+    }
+  } catch {
+    // Best-effort startup speedup only; ignore if user has no mcp-config.json
+  }
+  cachedDisabledMcpArgs = args;
+  return args;
+}
+
+/**
+ * Incremental 2-channel parser for conversational Copilot streams:
+ * - Channel 1 (visible prose): streams Korean Markdown tokens immediately via `onTextDelta`
+ * - Channel 2 (structured action): hides ```fdai-action / ```json fenced blocks (or raw JSON-first output)
+ *   and triggers `onActionStart` so users never see raw JSON syntax flicker inside chat bubbles.
+ */
+export function createTwoChannelStreamParser({ onTextDelta = null, onActionStart = null } = {}) {
+  let pending = "";
+  let emittedProse = false;
+  let inAction = false;
+
+  const enterAction = (reason) => {
+    if (inAction) return;
+    inAction = true;
+    onActionStart?.(reason);
+  };
+
+  const emitProse = (text) => {
+    if (!text) return;
+    if (!emittedProse && text.trim()) emittedProse = true;
+    onTextDelta?.(text);
+  };
+
+  const isPotentialFencePrefix = (tail) => {
+    const lower = tail.toLowerCase();
+    const targets = ["```fdai-action", "```json"];
+    for (const t of targets) {
+      if (t.startsWith(lower)) return true;
+    }
+    return false;
+  };
+
+  return {
+    push(chunk) {
+      if (inAction || !chunk) return;
+      pending += String(chunk);
+
+      // If model outputs raw JSON immediately without prose, hide it cleanly
+      if (!emittedProse) {
+        const trimmedStart = pending.trimStart();
+        if (!trimmedStart) return;
+        if (trimmedStart.startsWith("{")) {
+          pending = "";
+          enterAction("응답 구조를 분석하는 중...");
+          return;
+        }
+      }
+
+      // Detect complete action fence start (```fdai-action or ```json)
+      const fenceMatch = pending.match(/```(?:fdai-action|json)\b/i);
+      if (fenceMatch && fenceMatch.index !== undefined) {
+        const before = pending.slice(0, fenceMatch.index).replace(/\s+$/, "");
+        if (before) emitProse(before);
+        pending = "";
+        enterAction("슬라이드 초안·레이아웃 카드를 조립하는 중...");
+        return;
+      }
+
+      // Hold back a potential partial fence prefix starting at the last backtick
+      const lastTick = pending.lastIndexOf("`");
+      if (lastTick >= 0) {
+        // Check backwards for contiguous backticks (up to 3)
+        let startTick = lastTick;
+        while (startTick > 0 && pending[startTick - 1] === "`" && lastTick - startTick < 2) {
+          startTick -= 1;
+        }
+        const tail = pending.slice(startTick);
+        if (tail.length <= 16 && isPotentialFencePrefix(tail)) {
+          const safe = pending.slice(0, startTick);
+          if (safe) emitProse(safe);
+          pending = tail;
+          return;
+        }
+      }
+
+      emitProse(pending);
+      pending = "";
+    },
+    flush() {
+      if (!inAction && pending) {
+        emitProse(pending);
+        pending = "";
+      }
+    },
+    isInAction() {
+      return inAction;
+    },
+  };
+}
+
+/**
+ * Split a completed 2-channel conversational response into clean Korean Markdown prose
+ * and optional structured action JSON (```fdai-action / ```json or raw JSON fallback).
+ */
+export function parseConversationalResponse(rawText) {
+  const text = String(rawText ?? "").trim();
+  if (!text) return { replyText: "", actionJson: null };
+
+  // Prefer explicit ```fdai-action block, then trailing ```json block
+  const actionFenceRe = /```fdai-action\s*([\s\S]*?)```/i;
+  const actionMatch = text.match(actionFenceRe);
+  if (actionMatch) {
+    const actionJson = extractJsonObject(actionMatch[1]);
+    const replyText = text.replace(actionFenceRe, "").trim() || String(actionJson?.reply ?? "").trim();
+    return { replyText, actionJson };
+  }
+
+  const jsonFenceRe = /```json\s*([\s\S]*?)```/i;
+  const jsonMatch = text.match(jsonFenceRe);
+  if (jsonMatch) {
+    const actionJson = extractJsonObject(jsonMatch[1]);
+    const stripped = text.replace(jsonFenceRe, "").trim();
+    const replyText = stripped || String(actionJson?.reply ?? "").trim();
+    return { replyText, actionJson };
+  }
+
+  // Fallback: model returned raw JSON only
+  if (text.startsWith("{")) {
+    const actionJson = extractJsonObject(text);
+    if (actionJson && typeof actionJson === "object") {
+      return { replyText: String(actionJson.reply ?? "").trim(), actionJson };
+    }
+  }
+
+  return { replyText: text, actionJson: null };
+}
+
 /**
  * Execute a non-interactive prompt via local `copilot -p` with JSONL streaming,
  * strict non-shell argv execution, tool lockout, timeout, and AbortSignal cancellation.
@@ -135,6 +285,7 @@ export function runCopilotCliPrompt({
   signal = null,
   onDelta = null,
   onStatus = null,
+  onMeta = null,
   spawnFn = spawn,
 }) {
   return new Promise((resolvePromise, rejectPromise) => {
@@ -147,6 +298,11 @@ export function runCopilotCliPrompt({
       "on",
       "--disable-builtin-mcps",
       "--no-ask-user",
+      "--no-custom-instructions",
+      "--no-auto-update",
+      "--reasoning-effort",
+      "low",
+      ...getDisabledUserMcpArgs(),
       "--available-tools",
       "",
     ];
@@ -157,6 +313,7 @@ export function runCopilotCliPrompt({
 
     const child = spawnFn("copilot", args, {
       shell: false,
+      cwd: tmpdir(),
       stdio: ["ignore", "pipe", "pipe"],
       env: { ...process.env, NO_COLOR: "1" },
     });
@@ -166,6 +323,7 @@ export function runCopilotCliPrompt({
     let rawFallback = "";
     let finalAssistantText = "";
     let streamedDeltaText = "";
+    let activeModel = cleanModel && cleanModel !== "auto" ? cleanModel : "";
     let settled = false;
 
     const finish = (fn, val) => {
@@ -205,6 +363,11 @@ export function runCopilotCliPrompt({
       finish(rejectPromise, new Error(`Copilot CLI 응답 시간이 초과되었습니다 (${Math.round(timeoutMs / 1000)}초).`));
     }, timeoutMs);
 
+    const resolveSuccess = (code = 0) => {
+      const text = (finalAssistantText || streamedDeltaText || rawFallback).trim();
+      finish(resolvePromise, { text, model: activeModel, stderr: stderrBuf.trim(), exitCode: code });
+    };
+
     const handleEvent = (ev) => {
       const type = String(ev?.type ?? "");
       if (type === "assistant.message_delta") {
@@ -218,8 +381,31 @@ export function runCopilotCliPrompt({
         if (typeof content === "string" && content.trim()) {
           finalAssistantText = content;
         }
-      } else if (type === "assistant.reasoning_delta" || type === "session.start") {
-        onStatus?.("Copilot CLI가 초안을 구성하는 중...");
+        const m = ev?.data?.model;
+        if (typeof m === "string" && m) {
+          activeModel = m;
+          onMeta?.({ model: activeModel });
+        }
+      } else if (type === "session.model_change" || type === "model.call_start") {
+        const m = ev?.data?.newModel ?? ev?.data?.model ?? "";
+        if (typeof m === "string" && m) {
+          activeModel = m;
+          onMeta?.({ model: activeModel });
+        }
+        if (type === "model.call_start") {
+          onStatus?.("AI 모델 응답 생성 중...");
+        }
+      } else if (type === "session.start") {
+        onStatus?.("Copilot 세션 연결됨...");
+      } else if (type === "assistant.reasoning_delta") {
+        onStatus?.("발표 구성 방향을 정리하는 중...");
+      } else if (type === "assistant.message_start") {
+        onStatus?.("응답을 작성하는 중...");
+      } else if (type === "result") {
+        // Resolve promptly once CLI emits final result so teardown latency doesn't stall UX
+        if (finalAssistantText || streamedDeltaText) {
+          resolveSuccess(Number(ev?.exitCode ?? 0));
+        }
       } else if (type === "error" || type === "session.error") {
         const msg = ev?.data?.message ?? ev?.message ?? "Copilot CLI error";
         onStatus?.(`오류: ${msg}`);
@@ -256,7 +442,7 @@ export function runCopilotCliPrompt({
         finish(rejectPromise, new Error(stderrBuf.trim() || `Copilot CLI exited with code ${code}`));
         return;
       }
-      finish(resolvePromise, { text, stderr: stderrBuf.trim(), exitCode: code ?? 0 });
+      resolveSuccess(code ?? 0);
     });
   });
 }
@@ -437,23 +623,33 @@ export function normalizeDraftSlide(raw = {}, idx = 0, deckTitle = "Presentation
 
 export function buildConversationalDraftPrompt({ messages = [], currentIr = null, activeSlideIndex = 0, policyBlock = "" }) {
   const deckTitle = currentIr?.meta?.title ?? "새 프레젠테이션";
-  const currentOutline = (currentIr?.slides ?? []).map((s, i) => `${i + 1}. [${s.archetype}] ${typeof s.title === "string" ? s.title : ""}`).join("\n");
+  const slides = currentIr?.slides ?? [];
+  const activeSlide = slides[activeSlideIndex] ?? null;
+  const currentOutline = slides
+    .map((s, i) => `${i + 1}. [${s.archetype}] ${typeof s.title === "string" ? s.title : ""}${i === activeSlideIndex ? "  <-- ACTIVE SLIDE" : ""}`)
+    .join("\n");
+  const activeSlideBrief = activeSlide
+    ? `Active slide #${activeSlideIndex + 1} details: ${JSON.stringify({
+        archetype: activeSlide.archetype,
+        eyebrow: activeSlide.eyebrow,
+        title: activeSlide.title,
+        subtitle: activeSlide.subtitle,
+        bullets: activeSlide.bullets,
+        kpis: activeSlide.kpis,
+        cards: activeSlide.cards,
+        speakerNotes: activeSlide.speakerNotes,
+      }).slice(0, 1400)}`
+    : "";
   const history = messages.slice(-8).map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`).join("\n");
 
   return [
-    "You are FDAI PPTX Studio Copilot, an executive keynote presentation architect.",
-    "Respond ONLY with a single valid JSON object (no surrounding markdown prose) in Korean.",
-    policyBlock ? `Editorial policy rules:\n${policyBlock}` : "",
-    ARCHETYPE_BRIEF,
-    `Current deck title: ${deckTitle}`,
-    `Active slide index (1-based): ${activeSlideIndex + 1}`,
-    currentOutline ? `Current slide outline:\n${currentOutline}` : "Current deck is empty.",
-    "Conversation history:",
-    history,
-    `Return JSON strictly matching this schema:
-{
-  "reply": "사용자에게 보여줄 친절하고 간결한 한국어 설명 (2~4문장)",
-  "mode": "outline" | "replace_slide" | "insert_slides" | "element" | "advice",
+    "You are FDAI PPTX Studio AI Copilot, an executive keynote presentation architect speaking Korean.",
+    "RESPONSE FORMAT (CRITICAL — FOLLOW EXACTLY):",
+    "1. FIRST, write a concise, friendly, natural Korean Markdown reply (2~5 sentences or short bullet points) directly answering the user. Do NOT wrap your conversational reply in JSON.",
+    "2. SECOND, ONLY when proposing slide drafts, layout recommendations, or chart/SVG/capture elements, append ONE fenced block at the very end using the exact tag ```fdai-action containing valid JSON:",
+    "```fdai-action",
+    `{
+  "mode": "outline" | "replace_slide" | "insert_slides" | "recommendations" | "element" | "advice",
   "deckTitle": "제안 덱 제목 (선택)",
   "outline": [
     {
@@ -463,14 +659,25 @@ export function buildConversationalDraftPrompt({ messages = [], currentIr = null
       "slide": { "archetype": "...", "title": "...", "subtitle": "...", "eyebrow": "...", "kpis": [], "cards": [], "pillars": [], "bullets": [], "lanes": [], "speakerNotes": "..." }
     }
   ],
+  "recommendations": [
+    { "archetype": "one of the 12 archetypes", "score": 92, "reason": "추천 이유 한 줄" }
+  ],
   "elementSuggestion": {
     "kind": "chart" | "svg" | "capture" | "callout",
     "prompt": "요소 생성 지시",
     "chartSpec": { "type": "bar|horizontal-bar|line|donut|comparison", "title": "...", "subtitle": "...", "unit": "...", "data": [{"label": "...", "value": 100, "highlight": false}] },
     "capturePlan": { "url": "http://127.0.0.1:5290/...", "label": "...", "viewportWidth": 1440, "viewportHeight": 900 }
   }
-}
-Include "outline" when proposing slides, and include "elementSuggestion" ONLY when the user explicitly asks for a chart, graphic/diagram, browser capture, or callout. Keep every slide concise and keynote-ready.`,
+}`,
+    "```",
+    "Omit unused fields (outline / recommendations / elementSuggestion) inside ```fdai-action, and omit the entire ```fdai-action block for pure Q&A or copywriting advice.",
+    policyBlock ? `Editorial policy rules:\n${policyBlock}` : "",
+    ARCHETYPE_BRIEF,
+    `Current deck title: ${deckTitle}`,
+    currentOutline ? `Current slide outline:\n${currentOutline}` : "Current deck is empty.",
+    activeSlideBrief,
+    "Conversation history:",
+    history,
   ].filter(Boolean).join("\n\n");
 }
 

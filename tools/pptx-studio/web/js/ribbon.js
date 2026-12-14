@@ -130,7 +130,7 @@ export function wireRibbonEvents(callbacks) {
     const prompt = slide
       ? `현재 ${state.activeSlideIndex + 1}번 슬라이드("${slide.title ?? ""}")의 문구를 FDAI 임원 발표 톤(Copy-Guard 준수)에 맞게 더 간결하고 임팩트 있게 다듬어줘.`
       : "현재 슬라이드 문구를 다듬어줘.";
-    openCopilotDrawer(callbacks, { initialPrompt: prompt });
+    openCopilotDrawer(callbacks, { initialPrompt: prompt, autoSend: true });
   });
 
   const handleQuickPrompt = () => {
@@ -147,7 +147,7 @@ export function wireRibbonEvents(callbacks) {
     } else if (/다이어그램|도식|흐름도|아키텍처|그래픽|svg|일러스트/i.test(prompt)) {
       openSvgInsertModal(callbacks, { initialPrompt: prompt });
     } else {
-      openCopilotDrawer(callbacks, { initialPrompt: prompt });
+      openCopilotDrawer(callbacks, { initialPrompt: prompt, autoSend: true });
     }
   };
 

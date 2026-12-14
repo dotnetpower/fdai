@@ -2,9 +2,11 @@
 import { ARCHETYPE_KEYS, getArchetypeInfo, renderArchetypeSvg } from "./archetype-meta.js";
 import { renderElementInspector } from "./inspector-element.js";
 import { clearSelection, listSelectableElements, selectElementByPrimId } from "./selection.js";
-import { playStageMotion } from "./stage.js";
+import { applyZoomLayout, playStageMotion } from "./stage.js";
 import { $, escapeHtml, markupToTitleRuns, showToast, state, titleRunsToMarkup } from "./state.js";
 import { pushTypingSnapshot, pushUndoSnapshot, resetTypingUndoGroup } from "./undo.js";
+
+let inspectorCallbacks = null;
 
 function setInputValueSafe(el, value, forceSync) {
   if (!el) return;
@@ -199,14 +201,29 @@ export function syncSlideInspectorFields(callbacks, { forceSync = false } = {}) 
 
 export function switchInspectorTab(tabId) {
   document.querySelectorAll("[data-insp-tab]").forEach((b) => {
-    b.classList.toggle("active", b.dataset.inspTab === tabId);
+    const active = b.dataset.inspTab === tabId;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-selected", active ? "true" : "false");
   });
   document.querySelectorAll(".insp-pane").forEach((p) => {
     p.classList.toggle("active", p.id === `insp-${tabId}`);
   });
+  const rightPanel = $("rightPanel");
+  if (rightPanel) {
+    const wasAi = rightPanel.classList.contains("is-ai-active");
+    const isAi = tabId === "ai";
+    rightPanel.classList.toggle("is-ai-active", isAi);
+    if (wasAi !== isAi && state.view === "editor" && state.zoomMode === "fit") {
+      setTimeout(() => applyZoomLayout(), 220);
+    }
+  }
+  if (tabId === "ai") {
+    inspectorCallbacks?.onAiTabShown?.();
+  }
 }
 
 export function wireInspectorEvents(callbacks) {
+  inspectorCallbacks = callbacks;
   document.querySelectorAll("[data-insp-tab]").forEach((btn) => {
     btn.addEventListener("click", () => switchInspectorTab(btn.dataset.inspTab));
   });
@@ -299,6 +316,19 @@ export function wireInspectorEvents(callbacks) {
   bindField("fieldFooter", (s, v) => { s.footer = v; });
   bindField("fieldNotes", (s, v) => { s.speakerNotes = v; });
 
+  const closeJsonModal = () => $("jsonModal")?.classList.add("hidden");
+  $("openJsonModalBtn")?.addEventListener("click", () => {
+    if ($("jsonEditor") && state.ir) {
+      $("jsonEditor").value = JSON.stringify(state.ir, null, 2);
+    }
+    $("jsonModal")?.classList.remove("hidden");
+    $("jsonEditor")?.focus();
+  });
+  $("closeJsonModalBtn")?.addEventListener("click", closeJsonModal);
+  $("jsonModal")?.addEventListener("click", (e) => {
+    if (e.target === $("jsonModal")) closeJsonModal();
+  });
+
   $("formatJsonBtn")?.addEventListener("click", () => {
     try {
       const parsed = JSON.parse($("jsonEditor").value);
@@ -330,6 +360,7 @@ export function wireInspectorEvents(callbacks) {
       state.selectedElement = null;
       if ($("deckTitleInput")) $("deckTitleInput").value = state.ir.meta?.title ?? "Untitled Deck";
       callbacks.onDeckMutated({ forceSync: true });
+      closeJsonModal();
       showToast("JSON IR이 적용되었습니다.");
     } catch (err) {
       showToast(`JSON 오류: ${err.message}`);

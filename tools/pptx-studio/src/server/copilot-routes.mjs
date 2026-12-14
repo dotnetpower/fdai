@@ -7,18 +7,24 @@ import { formatPolicyPromptBlock, runCopyGuard } from "../copy-guard.mjs";
 import {
   buildConversationalDraftPrompt,
   clearDeckChatHistory,
+  createTwoChannelStreamParser,
   extractJsonObject,
   generateElementResult,
   getCopilotCliStatus,
   loadDeckChatHistory,
   normalizeDraftSlide,
+  parseConversationalResponse,
   recommendLayoutsHeuristic,
   runCopilotCliPrompt,
   saveDeckChatHistory,
+  VALID_ARCHETYPES,
 } from "../copilot-bridge.mjs";
 import { normalizeChartSpec, renderChartSvg } from "../assets/chart-renderer.mjs";
+import { sanitizeSvg } from "../assets/svg-sanitizer.mjs";
 import { resolveTheme } from "../themes.mjs";
 import { readJsonBody, sendJson } from "./http-utils.mjs";
+
+const VALID_ARCH_SET = new Set(VALID_ARCHETYPES);
 
 function writeSse(res, event, data) {
   if (res.writableEnded) return;
@@ -117,16 +123,20 @@ export async function handleCopilotRoutes(req, res, pathname) {
     const policyBlock = policy ? formatPolicyPromptBlock(policy, "executive") : "";
     const theme = resolveTheme(body.currentIr?.theme ?? "copilot-luminous");
 
+    req.socket?.setNoDelay?.(true);
     res.writeHead(200, {
       "Content-Type": "text/event-stream; charset=utf-8",
       "Cache-Control": "no-cache, no-transform",
       Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
     });
+    res.flushHeaders?.();
+    res.write(": connected\n\n");
 
     const ac = new AbortController();
     req.on("close", () => ac.abort());
 
-    writeSse(res, "status", { message: "Copilot CLI에 요청을 전달했습니다..." });
+    writeSse(res, "status", { message: "Copilot CLI 세션을 시작하는 중..." });
 
     try {
       const prompt = buildConversationalDraftPrompt({
@@ -136,15 +146,22 @@ export async function handleCopilotRoutes(req, res, pathname) {
         policyBlock,
       });
 
+      const streamParser = createTwoChannelStreamParser({
+        onTextDelta: (delta) => writeSse(res, "delta", { delta }),
+        onActionStart: (message) => writeSse(res, "phase", { phase: "structuring", message }),
+      });
+
       const out = await runCopilotCliPrompt({
         prompt,
         model: body.model ?? "",
         signal: ac.signal,
+        onMeta: (meta) => writeSse(res, "meta", meta),
         onStatus: (message) => writeSse(res, "status", { message }),
-        onDelta: (delta) => writeSse(res, "delta", { delta }),
+        onDelta: (delta) => streamParser.push(delta),
       });
+      streamParser.flush();
 
-      const parsed = extractJsonObject(out.text);
+      const { replyText: parsedReply, actionJson: parsed } = parseConversationalResponse(out.text);
       const deckTitle = parsed?.deckTitle || body.currentIr?.meta?.title || "Presentation";
       const outline = Array.isArray(parsed?.outline)
         ? parsed.outline.slice(0, 15).map((item, idx) => ({
@@ -153,6 +170,17 @@ export async function handleCopilotRoutes(req, res, pathname) {
             summary: String(item?.summary ?? "").slice(0, 180),
             slide: normalizeDraftSlide(item?.slide ?? item, idx, deckTitle),
           }))
+        : [];
+
+      const recommendations = Array.isArray(parsed?.recommendations)
+        ? parsed.recommendations
+            .filter((r) => r && VALID_ARCH_SET.has(r.archetype))
+            .slice(0, 3)
+            .map((r) => ({
+              archetype: r.archetype,
+              score: Math.max(50, Math.min(99, Math.round(Number(r.score ?? 85)))),
+              reason: String(r.reason ?? "").slice(0, 160),
+            }))
         : [];
 
       let elementSuggestion = null;
@@ -166,6 +194,11 @@ export async function handleCopilotRoutes(req, res, pathname) {
             svg: renderChartSvg(spec, theme),
             name: spec.title,
           };
+        } else if (es.kind === "svg" && typeof es.svg === "string" && es.svg.trim()) {
+          const cleanSvg = sanitizeSvg(es.svg);
+          elementSuggestion = cleanSvg
+            ? { kind: "svg", svg: cleanSvg, name: String(es.name || "AI 벡터 그래픽").slice(0, 60) }
+            : { kind: "svg", prompt: String(es.prompt || userMessage) };
         } else if (es.kind === "capture" && es.capturePlan) {
           elementSuggestion = { kind: "capture", plan: es.capturePlan };
         } else {
@@ -177,13 +210,15 @@ export async function handleCopilotRoutes(req, res, pathname) {
         ? runCopyGuard({ meta: { title: deckTitle }, slides: outline.map((o) => o.slide) }, policy)
         : null;
 
-      const replyText = parsed?.reply || out.text || "초안을 구성했습니다.";
+      const replyText = parsedReply || parsed?.reply || "요청하신 구성을 준비했습니다.";
       const assistantRecord = {
         role: "assistant",
         content: replyText,
-        mode: parsed?.mode ?? (outline.length > 0 ? "outline" : "advice"),
+        model: out.model || "",
+        mode: parsed?.mode ?? (outline.length > 0 ? "outline" : recommendations.length > 0 ? "recommendations" : "advice"),
         deckTitle,
         outline,
+        recommendations,
         elementSuggestion,
         copyPassed: copyCheck ? copyCheck.passed : true,
         ts: new Date().toISOString(),

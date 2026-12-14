@@ -10,8 +10,10 @@ import { normalizeChartSpec, renderChartSvg } from "../src/assets/chart-renderer
 import { sanitizeSvg } from "../src/assets/svg-sanitizer.mjs";
 import {
   clearDeckChatHistory,
+  createTwoChannelStreamParser,
   extractJsonObject,
   loadDeckChatHistory,
+  parseConversationalResponse,
   recommendLayoutsHeuristic,
   runCopilotCliPrompt,
   saveDeckChatHistory,
@@ -205,4 +207,57 @@ test("HTTP server serves SPA fallback for /decks/:deckId and chart/recommend rou
   } finally {
     await new Promise((r) => server.close(r));
   }
+});
+
+test("Two-channel stream parser streams Korean prose cleanly and hides fdai-action / raw JSON blocks", () => {
+  let visible = "";
+  let actionStarted = 0;
+  const parser = createTwoChannelStreamParser({
+    onTextDelta: (d) => {
+      visible += d;
+    },
+    onActionStart: () => {
+      actionStarted += 1;
+    },
+  });
+
+  // Split right in the middle of the ```fdai-action fence and include inline `code`
+  const chunks = [
+    "핵심 `KPI` 요약과 함께 ",
+    "추천 레이아웃을 준비했습니다.\n\n`",
+    "``fdai-",
+    "action\n{\"mode\":\"recommendations\",\"recommendations\":[{\"archetype\":\"bento-kpi\",\"score\":94}]}",
+    "\n```",
+  ];
+  for (const ch of chunks) parser.push(ch);
+  parser.flush();
+
+  assert.equal(visible.trim(), "핵심 `KPI` 요약과 함께 추천 레이아웃을 준비했습니다.");
+  assert.equal(visible.includes("fdai-action"), false);
+  assert.equal(visible.includes("{"), false);
+  assert.equal(actionStarted, 1);
+
+  const parsed = parseConversationalResponse(chunks.join(""));
+  assert.equal(parsed.replyText, "핵심 `KPI` 요약과 함께 추천 레이아웃을 준비했습니다.");
+  assert.equal(parsed.actionJson?.recommendations?.[0]?.archetype, "bento-kpi");
+
+  // Raw JSON-first fallback must never leak JSON characters into streamed prose
+  let rawVisible = "";
+  let rawAction = 0;
+  const rawParser = createTwoChannelStreamParser({
+    onTextDelta: (d) => {
+      rawVisible += d;
+    },
+    onActionStart: () => {
+      rawAction += 1;
+    },
+  });
+  rawParser.push('  {"reply":"안녕하세요","outline":[]}');
+  rawParser.flush();
+  assert.equal(rawVisible, "");
+  assert.equal(rawAction, 1);
+
+  const rawParsed = parseConversationalResponse('{"reply":"안녕하세요","outline":[]}');
+  assert.equal(rawParsed.replyText, "안녕하세요");
+  assert.deepEqual(rawParsed.actionJson?.outline, []);
 });

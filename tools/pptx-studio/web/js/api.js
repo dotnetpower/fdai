@@ -170,7 +170,7 @@ export const api = {
       signal,
     }),
 
-  streamCopilotChat: async (payload, { signal, onStatus, onDelta } = {}) => {
+  streamCopilotChat: async (payload, { signal, onStatus, onDelta, onPhase, onMeta } = {}) => {
     const resp = await fetch("/api/copilot/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -186,31 +186,43 @@ export const api = {
     let buffer = "";
     let finalMessage = null;
 
+    const processBlock = (block) => {
+      if (!block || !block.trim()) return;
+      let evName = "message";
+      const dataLines = [];
+      for (const rawLine of block.split(/\r?\n/)) {
+        const line = rawLine.trimEnd();
+        if (!line || line.startsWith(":")) continue;
+        if (line.startsWith("event:")) evName = line.slice(6).trim();
+        else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+      }
+      if (dataLines.length === 0) return;
+      let parsed = null;
+      try {
+        parsed = JSON.parse(dataLines.join("\n"));
+      } catch {
+        return;
+      }
+      if (evName === "status") onStatus?.(parsed.message ?? "");
+      else if (evName === "meta") onMeta?.(parsed);
+      else if (evName === "phase") onPhase?.(parsed);
+      else if (evName === "delta") onDelta?.(parsed.delta ?? "");
+      else if (evName === "done") finalMessage = parsed.message ?? null;
+      else if (evName === "error") throw new Error(parsed.error ?? "Copilot 오류가 발생했습니다.");
+    };
+
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
-      const blocks = buffer.split("\n\n");
+      const blocks = buffer.split(/\r?\n\r?\n/);
       buffer = blocks.pop() ?? "";
       for (const block of blocks) {
-        let evName = "message";
-        let dataStr = "";
-        for (const line of block.split("\n")) {
-          if (line.startsWith("event:")) evName = line.slice(6).trim();
-          else if (line.startsWith("data:")) dataStr += line.slice(5).trim();
-        }
-        if (!dataStr) continue;
-        let parsed = null;
-        try {
-          parsed = JSON.parse(dataStr);
-        } catch {
-          continue;
-        }
-        if (evName === "status") onStatus?.(parsed.message ?? "");
-        else if (evName === "delta") onDelta?.(parsed.delta ?? "");
-        else if (evName === "done") finalMessage = parsed.message ?? null;
-        else if (evName === "error") throw new Error(parsed.error ?? "Copilot 오류가 발생했습니다.");
+        processBlock(block);
       }
+    }
+    if (buffer.trim()) {
+      processBlock(buffer);
     }
     return finalMessage;
   },

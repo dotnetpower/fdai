@@ -1,6 +1,12 @@
 /** Main application orchestrator for FDAI PPTX Studio SPA. */
 import { api } from "./api.js";
-import { closeCopilotDrawer, openCopilotDrawer } from "./copilot-drawer.js";
+import {
+  closeCopilotDrawer,
+  loadActiveDeckCopilotChat,
+  mountDockedCopilot,
+  openCopilotDrawer,
+  syncCopilotContext,
+} from "./copilot-drawer.js";
 import { renderDesignPanel, wireDesignPanelEvents } from "./design-panel.js";
 import { renderGates, wireGatesEvents } from "./gates-panel.js";
 import { renderHomeDecks, wireHomeEvents } from "./home.js";
@@ -201,6 +207,8 @@ async function openDeckById(deckId, { slideIndex = 0, viewMode = "single", updat
     renderContextInspector(callbacks);
     renderDesignPanel(callbacks);
     syncRibbonState();
+    syncCopilotContext();
+    loadActiveDeckCopilotChat({ force: true });
     await requestPreview();
     return true;
   } catch (err) {
@@ -273,6 +281,14 @@ async function exportCurrentDeck() {
 const callbacks = {
   onOpenDeck: openDeckById,
   onRefreshDecks: refreshDeckList,
+  onActivateAiTab: () => {
+    if (state.rightCollapsed) toggleRightPanel();
+    switchInspectorTab("ai");
+  },
+  onAiTabShown: () => {
+    syncCopilotContext();
+    loadActiveDeckCopilotChat();
+  },
   onSelectSlide: (idx) => {
     const slides = state.ir?.slides ?? [];
     if (idx < 0 || idx >= slides.length) return;
@@ -282,6 +298,7 @@ const callbacks = {
     renderStageSlide(callbacks);
     renderContextInspector(callbacks, { forceSync: true });
     syncRibbonState();
+    syncCopilotContext();
     if (state.activeDeckId) {
       syncSlideUrl(state.activeDeckId, state.activeSlideIndex, state.viewMode);
     }
@@ -300,6 +317,7 @@ const callbacks = {
     if (rerenderStage) renderStageSlide(callbacks);
     if (!keepSelection || forceSync) renderContextInspector(callbacks, { forceSync });
     syncRibbonState();
+    syncCopilotContext();
     if (state.activeDeckId) {
       syncSlideUrl(state.activeDeckId, state.activeSlideIndex, state.viewMode);
     }
@@ -445,6 +463,7 @@ async function init() {
   wireStageEvents(callbacks);
   wireSelectionEvents(callbacks);
   wireInspectorEvents(callbacks);
+  mountDockedCopilot(callbacks);
   wireDesignPanelEvents(callbacks);
   wireGatesEvents(callbacks);
   wireSlideshowEvents();

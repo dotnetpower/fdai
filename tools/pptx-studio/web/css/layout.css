@@ -228,6 +228,10 @@
   border-left: 1px solid var(--border);
 }
 
+.right-panel.is-ai-active {
+  width: 404px;
+}
+
 .workspace.left-collapsed .left-panel {
   width: 0;
   border-right-width: 0;
