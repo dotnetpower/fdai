@@ -1,8 +1,8 @@
 //! Release Hub Stencils, FDAI Console v4 (8 domains / 68 panels) alignment, feature flags, and decisions.
 
 use crate::hub_state::{
-    canonical_json_bytes, is_hex_len, is_valid_semver, sha256_hex, CatalogError,
-    ReleaseHubState, SYNCED_COMPONENT_DIGESTS,
+    canonical_json_bytes, is_hex_len, is_valid_semver, is_valid_sha256_digest, sha256_hex,
+    CatalogError, ReleaseHubState, SYNCED_COMPONENT_DIGESTS,
 };
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -725,12 +725,48 @@ pub fn compose_stencil_response(
     let mut footprint = evaluate_footprint(&fp_inp);
     let feature_flags = footprint.get("feature_flags").cloned().unwrap_or_else(|| compile_feature_flags(&fp_inp));
 
-    let mut images = Map::new();
-    for w in &ws_vec {
-        if let Some(&(_, dg)) = SYNCED_COMPONENT_DIGESTS.iter().find(|&&(c, _)| c == w.as_str()) {
-            images.insert(w.clone(), Value::String(dg.to_string()));
+    let mut explicit_digests: BTreeMap<String, String> = BTreeMap::new();
+    if let Some(raw_digests) = body.get("image_digests") {
+        let Some(obj) = raw_digests.as_object() else {
+            return Err(CatalogError::unprocessable("image_digests must be a JSON object mapping component -> sha256 digest."));
+        };
+        for (comp, val) in obj {
+            let known = ALL_WORKLOADS.contains(&comp.as_str())
+                || SYNCED_COMPONENT_DIGESTS.iter().any(|&(c, _)| c == comp.as_str());
+            if !known {
+                return Err(CatalogError::unprocessable(format!("Unknown workload in image_digests: {comp}")));
+            }
+            let Some(dg) = val.as_str().map(str::trim).filter(|s| is_valid_sha256_digest(s)) else {
+                return Err(CatalogError::unprocessable(format!("Invalid sha256 digest for workload '{comp}'.")));
+            };
+            explicit_digests.insert(comp.clone(), dg.to_string());
         }
     }
+
+    let mut image_components = ws_vec.clone();
+    if !image_components.iter().any(|c| c == "console-v4") {
+        image_components.insert(0, String::from("console-v4"));
+    }
+    let mut images = Map::new();
+    let mut image_provenance = Map::new();
+    let mut real_digest_count: usize = 0;
+    for w in &image_components {
+        if let Some(dg) = explicit_digests.get(w) {
+            images.insert(w.clone(), Value::String(dg.clone()));
+            image_provenance.insert(w.clone(), Value::String(String::from("explicit-image-digest")));
+            real_digest_count += 1;
+        } else if let Some((dg, prov)) = state.resolve_component_digest(w, Some(release_version)) {
+            images.insert(w.clone(), Value::String(dg));
+            image_provenance.insert(w.clone(), Value::String(String::from(prov)));
+            if prov == "uploaded-oci-manifest" {
+                real_digest_count += 1;
+            }
+        } else if let Some(&(_, dg)) = SYNCED_COMPONENT_DIGESTS.iter().find(|&&(c, _)| c == w.as_str()) {
+            images.insert(w.clone(), Value::String(dg.to_string()));
+            image_provenance.insert(w.clone(), Value::String(String::from("synchronized-seed-fallback")));
+        }
+    }
+    let all_real_digests_bound = !image_components.is_empty() && real_digest_count == image_components.len();
     let manifest = json!({
         "schema_version": "fdai.application-release.v2",
         "release_id": release_version,
@@ -753,6 +789,8 @@ pub fn compose_stencil_response(
     if let Some(obj) = footprint.as_object_mut() {
         obj.insert(String::from("source_commit"), Value::String(source_commit));
         obj.insert(String::from("source_provenance_mode"), Value::String(String::from(provenance_mode)));
+        obj.insert(String::from("image_provenance"), Value::Object(image_provenance));
+        obj.insert(String::from("all_real_digests_bound"), Value::Bool(all_real_digests_bound));
         obj.insert(String::from("registry_pipeline"), state.registry_inventory_payload());
     }
 

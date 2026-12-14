@@ -62,10 +62,16 @@ cargo run --locked -p fdai-release-hub -- --host 127.0.0.1 --port 8091
 npm --prefix lifecycle_rs/release-hub/ui run dev
 ```
 
+## Real OCI Digest Binding & Existing Installation Upgrades
+
+- Upload real built OCI manifests via `PUT /v2/fdai/{component}/manifests/{semver}` (or pass `--release-version <semver> --release-hub-url <url> --publish-release-hub` to `scripts/deployment/azure/deploy-console-azure.sh`).
+- `POST /v1/stencils/compose` resolves component digests in strict order: explicit `image_digests`, uploaded OCI manifests for `{component}@{release_version}` / `{component}@latest`, and seed fallback only when no real upload exists, reporting exact `image_provenance` and `all_real_digests_bound`.
+- Lifecycle Hub embeds digest-pinned `target_images` and `target_schema_revision` into Ed25519-signed upgrade Plans, and `fdai-agent reconcile` / `fdai-agent daemon` verifies signatures, runs dry-run + rollout + independent health observation + automatic tested rollback, and posts signed reports back to Lifecycle Hub.
+
 ## Testing
 
 ```bash
-cargo test --locked -p fdai-release-hub
+cargo test --locked -p fdai-release-hub -p fdai-hub -p fdai-agent
 npm --prefix lifecycle_rs/release-hub/ui test
 ```
 
