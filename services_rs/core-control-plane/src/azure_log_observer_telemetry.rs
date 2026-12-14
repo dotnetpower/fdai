@@ -422,13 +422,27 @@ pub fn next_metric_rotation_offset(total_eligible: usize, window_size: usize) ->
     (step % pages) * window_size
 }
 
-/// Full summary KQL spanning infrastructure, container, application, Windows/Linux guest OS,
-/// and Entra ID / Security logs so zero Log Analytics surfaces are blind.
+/// Full summary KQL spanning every active table in the workspace without tripping
+/// `PartialError: Failed to resolve table expression` on optional tables that have never ingested
+/// data into a workspace. Uses null-safe `coalesce(toint(...), 0)` so empty `ResultType` strings
+/// are never misclassified as errors (`toint('') != 0` evaluates to `true` in KQL).
 #[must_use]
 pub fn build_log_analytics_summary_kql() -> &'static str {
-    "union isfuzzy=true AzureDiagnostics, AzureActivity, ContainerLogV2, KubeEvents, AppExceptions, AppRequests, AppDependencies, AppTraces, Syslog, Heartbeat, Event, Perf, SecurityEvent, SigninLogs, AuditLogs \
+    "search * \
      | where TimeGenerated > ago(30m) \
-     | summarize total=count(), errors=countif(tostring(column_ifexists('Level', '')) in~ ('Error','Critical','Fatal') or tostring(column_ifexists('SeverityLevel', '')) in~ ('err','crit','alert','emerg') or tostring(column_ifexists('EventLevelName', '')) in~ ('Error','Critical') or tostring(column_ifexists('ActivityStatusValue', '')) =~ 'Failed' or tostring(column_ifexists('LogLevel', '')) in~ ('Error','Critical') or tostring(column_ifexists('Success', '')) =~ 'false' or toint(column_ifexists('SeverityLevel', 0)) >= 3 or toint(column_ifexists('ResultType', '0')) != 0 or Type =~ 'AppExceptions') by Type \
+     | where Type != 'AzureMetrics' \
+     | summarize total=count(), errors=countif(\
+         tostring(column_ifexists('Level', '')) in~ ('Error','Critical','Fatal') \
+         or tostring(column_ifexists('SeverityLevel', '')) in~ ('err','crit','alert','emerg') \
+         or tostring(column_ifexists('EventLevelName', '')) in~ ('Error','Critical') \
+         or tostring(column_ifexists('ActivityStatusValue', '')) =~ 'Failed' \
+         or tostring(column_ifexists('LogLevel', '')) in~ ('Error','Critical') \
+         or tostring(column_ifexists('Success', '')) =~ 'false' \
+         or coalesce(toint(column_ifexists('SeverityLevel', 0)), 0) >= 3 \
+         or (isnotempty(tostring(column_ifexists('ResultType', ''))) \
+             and tostring(column_ifexists('ResultType', '')) !in~ ('0','200','201','202','204','Success','Succeeded') \
+             and coalesce(toint(column_ifexists('ResultType', '0')), 0) != 0) \
+         or Type =~ 'AppExceptions') by Type \
      | top 24 by total desc"
 }
 
@@ -464,11 +478,12 @@ pub async fn dispatch_log_or_activity_alert(
 }
 
 pub fn build_resource_scoped_log_error_kql() -> &'static str {
-    "union isfuzzy=true AzureDiagnostics, AzureActivity, ContainerLogV2, KubeEvents, AppExceptions, AppRequests, AppDependencies, Syslog, Event, Perf, Heartbeat \
+    "search * \
      | where TimeGenerated > ago(30m) \
+     | where Type != 'AzureMetrics' \
      | extend rid = tostring(coalesce(column_ifexists('_ResourceId', ''), column_ifexists('ResourceId', ''))) \
      | where isnotempty(rid) \
-     | summarize total=count(), errors=countif(tostring(column_ifexists('Level', '')) in~ ('Error','Critical','Fatal') or tostring(column_ifexists('SeverityLevel', '')) in~ ('err','crit','alert','emerg') or tostring(column_ifexists('EventLevelName', '')) in~ ('Error','Critical') or tostring(column_ifexists('ActivityStatusValue', '')) =~ 'Failed' or tostring(column_ifexists('LogLevel', '')) in~ ('Error','Critical') or tostring(column_ifexists('Success', '')) =~ 'false' or toint(column_ifexists('SeverityLevel', 0)) >= 3 or Type =~ 'AppExceptions') by rid, Type \
+     | summarize total=count(), errors=countif(tostring(column_ifexists('Level', '')) in~ ('Error','Critical','Fatal') or tostring(column_ifexists('SeverityLevel', '')) in~ ('err','crit','alert','emerg') or tostring(column_ifexists('EventLevelName', '')) in~ ('Error','Critical') or tostring(column_ifexists('ActivityStatusValue', '')) =~ 'Failed' or tostring(column_ifexists('LogLevel', '')) in~ ('Error','Critical') or tostring(column_ifexists('Success', '')) =~ 'false' or coalesce(toint(column_ifexists('SeverityLevel', 0)), 0) >= 3 or Type =~ 'AppExceptions') by rid, Type \
      | where errors > 0 or Type in~ ('Syslog', 'Event', 'Heartbeat') \
      | top 48 by errors desc"
 }
@@ -801,6 +816,9 @@ mod tests {
 
     #[test]
     fn guest_kql_includes_syslog_event_heartbeat_and_rotation_covers_all_pages() {
+        let summary_kql = build_log_analytics_summary_kql();
+        assert!(summary_kql.starts_with("search *"));
+        assert!(summary_kql.contains("coalesce(toint("));
         let kql = build_resource_scoped_log_error_kql();
         assert!(kql.contains("Syslog") && kql.contains("Event") && kql.contains("Heartbeat"));
         assert_eq!(next_metric_rotation_offset(32, 64), 0);

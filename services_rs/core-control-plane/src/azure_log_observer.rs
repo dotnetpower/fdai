@@ -1714,6 +1714,53 @@ async fn persist_activity_outcome(
     });
     upsert_state_kv(client, "observation-campaign:source:activity-log", &val).await?;
 
+    // Append verified continuous Activity Log coverage receipt into the append-only
+    // `operational_state_transition_coverage` ledger (one content-addressed entry per 5m UTC bucket
+    // per subscription, strictly `complete=true, limitation=NULL, synthetic=false` only when the
+    // live ARM Activity Log query succeeded without errors).
+    if outcome.status == "healthy" && outcome.error.is_none() && !outcome.subscription_id.is_empty() {
+        let bucket_5m = current_unix_secs() / 300;
+        let scope_ref = format!("scope-{}", &sha256_hex(outcome.subscription_id.as_bytes())[..16]);
+        let batch_id = format!(
+            "sha256:{}",
+            sha256_hex(format!("activity-log-batch:{scope_ref}:{bucket_5m}").as_bytes())
+        );
+        let coverage_id = format!(
+            "sha256:{}",
+            sha256_hex(format!("activity-log-coverage:{scope_ref}:{bucket_5m}").as_bytes())
+        );
+        let revision = format!("activity-log-5m-{bucket_5m}");
+        let evidence_ref = format!("azure-activity-log:{scope_ref}:bucket-{bucket_5m}");
+        let batch_q = pg_quote_literal(&batch_id);
+        let cov_q = pg_quote_literal(&coverage_id);
+        let subj_q = pg_quote_literal(&scope_ref);
+        let rev_q = pg_quote_literal(&revision);
+        let ev_q = pg_quote_literal(&evidence_ref);
+        let batch_sql = format!(
+            "INSERT INTO operational_state_transition_batch (batch_id, recorded_at) \
+             VALUES ({batch_q}, NOW()) \
+             ON CONFLICT (batch_id) DO NOTHING"
+        );
+        let cov_sql = format!(
+            "INSERT INTO operational_state_transition_coverage ( \
+                 coverage_id, batch_id, subject_ref, state_type, \
+                 coverage_start_at, coverage_end_at, recorded_at, \
+                 source_identity, source_revision, watermark, evidence_ref, \
+                 complete, limitation, synthetic \
+             ) VALUES ( \
+                 {cov_q}, {batch_q}, {subj_q}, 'resource.management_event', \
+                 NOW() - INTERVAL '15 minutes', NOW(), NOW(), \
+                 'azure-activity-log', {rev_q}, {rev_q}, {ev_q}, \
+                 TRUE, NULL, FALSE \
+             ) ON CONFLICT (coverage_id) DO NOTHING"
+        );
+        if let Err(err) = client.simple_query(&batch_sql).await {
+            eprintln!("[azure-log-observer] state-transition batch append skipped: {err}");
+        } else if let Err(err) = client.simple_query(&cov_sql).await {
+            eprintln!("[azure-log-observer] state-transition coverage append skipped: {err}");
+        }
+    }
+
     if !outcome.events.is_empty() {
         for ev in outcome
             .events
