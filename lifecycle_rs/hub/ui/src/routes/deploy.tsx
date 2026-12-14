@@ -101,12 +101,17 @@ export function DeployPage() {
   // Scenario 1: Azure Bootstrap
   const [bsChannel, setBsChannel] = useState(initial.channel || "RELEASE_CANDIDATE");
   const [bsReleaseId, setBsReleaseId] = useState(initial.release);
-  const [bsRuntime, setBsRuntime] = useState<"aks" | "container-apps">("aks");
-  const [bsDatabase, setBsDatabase] = useState<"managed" | "self-hosted">("managed");
+  const [bsRuntime, setBsRuntime] = useState<"aks" | "container-apps">("container-apps");
+  const [bsDatabase, setBsDatabase] = useState<"managed" | "self-hosted">("self-hosted");
   const [bsRegion, setBsRegion] = useState("koreacentral");
   const [bsEdition, setBsEdition] = useState("lite-observe-alert");
   const [bsDryRun, setBsDryRun] = useState(true);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  function selectBsRuntime(next: "aks" | "container-apps") {
+    setBsRuntime(next);
+    setBsDatabase(next === "container-apps" ? "self-hosted" : "managed");
+  }
 
   // Scenario 2: Upgrade Plan
   const [upInstallationId, setUpInstallationId] = useState(initial.installation);
@@ -292,9 +297,9 @@ export function DeployPage() {
   const selectedEditionObj = EDITIONS.find((ed) => ed.id === bsEdition) ?? EDITIONS[0]!;
   const selectedRegionObj = REGIONS.find((r) => r.id === bsRegion);
   const selectedRuntimeSummary =
-    bsRuntime === "aks"
-      ? tr(locale, "AKS", "AKS")
-      : tr(locale, "Container Apps", "Container Apps");
+    bsRuntime === "container-apps"
+      ? tr(locale, "ACA (Container Apps)", "ACA (Container Apps)")
+      : tr(locale, "AKS", "AKS");
   const selectedDbSummary =
     bsDatabase === "managed"
       ? tr(locale, "Managed PostgreSQL", "관리형 PostgreSQL")
@@ -443,30 +448,30 @@ export function DeployPage() {
             <div class="lc-preset-grid" role="group" aria-label={tr(locale, "Deployment style", "설치 방식")}>
               <button
                 type="button"
-                class={`lc-preset-btn${bsRuntime === "aks" ? " is-selected" : ""}`}
-                aria-pressed={bsRuntime === "aks"}
-                onClick={() => setBsRuntime("aks")}
+                class={`lc-preset-btn${bsRuntime === "container-apps" ? " is-selected" : ""}`}
+                aria-pressed={bsRuntime === "container-apps"}
+                onClick={() => selectBsRuntime("container-apps")}
               >
                 <div class="lc-preset-head">
-                  <strong>{tr(locale, "Standard (AKS)", "표준 운영 (AKS)")}</strong>
+                  <strong>{tr(locale, "Lightweight (ACA · Container Apps)", "간편 시작 (ACA · Container Apps)")}</strong>
                   <span class="badge">{tr(locale, "Recommended", "추천")}</span>
                 </div>
                 <span class="lc-scenario-desc">
-                  {tr(locale, "Production Kubernetes baseline with full observability.", "프로덕션 운영에 권장되는 Kubernetes 기반 구성")}
+                  {tr(locale, "Managed Container Apps without Kubernetes cluster operations. Defaults to self-hosted PostgreSQL.", "Kubernetes 클러스터 운영 부담 없이 가볍게 시작 (PostgreSQL 자체 호스팅 기본)")}
                 </span>
               </button>
               <button
                 type="button"
-                class={`lc-preset-btn${bsRuntime === "container-apps" ? " is-selected" : ""}`}
-                aria-pressed={bsRuntime === "container-apps"}
-                onClick={() => setBsRuntime("container-apps")}
+                class={`lc-preset-btn${bsRuntime === "aks" ? " is-selected" : ""}`}
+                aria-pressed={bsRuntime === "aks"}
+                onClick={() => selectBsRuntime("aks")}
               >
                 <div class="lc-preset-head">
-                  <strong>{tr(locale, "Lightweight (Container Apps)", "간편 시작 (Container Apps)")}</strong>
-                  <span class="badge">{tr(locale, "Managed", "관리형")}</span>
+                  <strong>{tr(locale, "Standard (AKS)", "표준 운영 (AKS)")}</strong>
+                  <span class="badge">{tr(locale, "Kubernetes", "Kubernetes")}</span>
                 </div>
                 <span class="lc-scenario-desc">
-                  {tr(locale, "Simpler managed apps without running a Kubernetes cluster.", "Kubernetes 클러스터 운영 부담 없이 가볍게 시작")}
+                  {tr(locale, "Production Kubernetes baseline with full observability. Defaults to managed PostgreSQL.", "프로덕션 운영에 권장되는 Kubernetes 기반 구성 (관리형 PostgreSQL 기본)")}
                 </span>
               </button>
             </div>
@@ -546,11 +551,15 @@ export function DeployPage() {
                     value={bsDatabase}
                     onChange={(e) => setBsDatabase(e.currentTarget.value as "managed" | "self-hosted")}
                   >
-                    <option value="managed">
-                      {tr(locale, "Managed PostgreSQL Flexible Server (Recommended)", "관리형 PostgreSQL Flexible Server (추천)")}
-                    </option>
                     <option value="self-hosted">
-                      {tr(locale, "Self-hosted PostgreSQL 16 (In-region)", "자체 호스팅 PostgreSQL 16 (동일 리전)")}
+                      {bsRuntime === "container-apps"
+                        ? tr(locale, "Self-hosted PostgreSQL 16 (ACA default · In-region)", "자체 호스팅 PostgreSQL 16 (ACA 기본 · 동일 리전)")
+                        : tr(locale, "Self-hosted PostgreSQL 16 (In-region)", "자체 호스팅 PostgreSQL 16 (동일 리전)")}
+                    </option>
+                    <option value="managed">
+                      {bsRuntime === "aks"
+                        ? tr(locale, "Managed PostgreSQL Flexible Server (AKS default)", "관리형 PostgreSQL Flexible Server (AKS 기본)")
+                        : tr(locale, "Managed PostgreSQL Flexible Server", "관리형 PostgreSQL Flexible Server")}
                     </option>
                   </select>
                 </label>

@@ -12,7 +12,7 @@
   <a class="skip-link" href="#main" data-i18n="skip">Skip to setup</a>
   <header class="masthead">
     <div class="brand-wrap">
-      <a href="/deploy" class="back-hub-link" data-i18n="backToDeploy">← Deploy Center</a>
+      <a href="/deploy" class="back-deploy-link" data-i18n="backToDeploy">← Deploy Center</a>
       <a href="/installations" class="back-hub-link" data-i18n="backToHub">Installations</a>
       <span class="brand-dot" aria-hidden="true">F</span>
       <div class="brand-stack">
@@ -23,7 +23,7 @@
         </span>
         <span class="local-label" data-i18n="local">Local setup</span>
       </div>
-      <span id="header-arch-tag" class="meta-tag">AKS · PostgreSQL Flex</span>
+      <span id="header-arch-tag" class="meta-tag">ACA · Self-hosted PG (ACA)</span>
     </div>
     <div class="masthead-controls">
       <div id="operator-pill" class="account-pill" hidden>
@@ -182,40 +182,40 @@
                 <div class="field">
                   <span class="field-label" data-i18n="runtimePlatformLabel">Deployment runtime platform</span>
                   <div class="segmented-cards" role="radiogroup" aria-label="Deployment runtime platform" data-i18n-aria-label="runtimePlatformAria">
-                    <label class="seg-card is-selected" id="card-runtime-aks">
-                      <input type="radio" name="runtime-platform" value="aks" checked>
-                      <span class="seg-card-head">
-                        <strong data-i18n="runtimeAksTitle">AKS (Azure Kubernetes Service)</strong>
-                        <span class="seg-card-tag" data-i18n="recommendedTag">Recommended</span>
-                      </span>
-                      <span class="seg-card-desc" data-i18n="runtimeAksDesc">Kubernetes runtime with the full production baseline.</span>
-                    </label>
-                    <label class="seg-card" id="card-runtime-aca">
-                      <input type="radio" name="runtime-platform" value="container-apps">
+                    <label class="seg-card is-selected" id="card-runtime-aca">
+                      <input type="radio" name="runtime-platform" value="container-apps" checked>
                       <span class="seg-card-head">
                         <strong data-i18n="runtimeAcaTitle">ACA (Azure Container Apps)</strong>
-                        <span class="seg-card-tag seg-card-tag--muted" data-i18n="managedTag">Managed</span>
+                        <span class="seg-card-tag" data-i18n="recommendedTag">Recommended</span>
                       </span>
                       <span class="seg-card-desc" data-i18n="runtimeAcaDesc">Managed Container Apps runtime without Kubernetes cluster operations. Keyless ACA remains observation-only.</span>
+                    </label>
+                    <label class="seg-card" id="card-runtime-aks">
+                      <input type="radio" name="runtime-platform" value="aks">
+                      <span class="seg-card-head">
+                        <strong data-i18n="runtimeAksTitle">AKS (Azure Kubernetes Service)</strong>
+                        <span class="seg-card-tag seg-card-tag--muted" data-i18n="managedTag">Kubernetes</span>
+                      </span>
+                      <span class="seg-card-desc" data-i18n="runtimeAksDesc">Kubernetes runtime with the full production baseline.</span>
                     </label>
                   </div>
                 </div>
                 <div class="field">
                   <span class="field-label" data-i18n="databaseModeLabel">Same-region PostgreSQL hosting</span>
                   <div class="segmented-cards" role="radiogroup" aria-label="Same-region PostgreSQL hosting" data-i18n-aria-label="databaseModeAria">
-                    <label class="seg-card is-selected" id="card-db-managed">
-                      <input type="radio" name="database-mode" value="managed" checked>
+                    <label class="seg-card" id="card-db-managed">
+                      <input type="radio" name="database-mode" value="managed">
                       <span class="seg-card-head">
                         <strong data-i18n="dbManagedTitle">Managed PostgreSQL Flexible Server</strong>
-                        <span class="seg-card-tag" data-i18n="recommendedTag">Recommended</span>
+                        <span class="seg-card-tag seg-card-tag--muted" data-i18n="dbManagedTag">AKS default</span>
                       </span>
                       <span class="seg-card-desc" data-i18n="dbManagedDesc">Azure PostgreSQL Flexible Server co-located in the same region (SSL, automated backups, PITR).</span>
                     </label>
-                    <label class="seg-card" id="card-db-self-hosted">
-                      <input type="radio" name="database-mode" value="self-hosted">
+                    <label class="seg-card is-selected" id="card-db-self-hosted">
+                      <input type="radio" name="database-mode" value="self-hosted" checked>
                       <span class="seg-card-head">
                         <strong data-i18n="dbSelfHostedTitle">Self-hosted PostgreSQL 16 (pgvector)</strong>
-                        <span class="seg-card-tag seg-card-tag--muted" data-i18n="selfHostedTag">In-region</span>
+                        <span class="seg-card-tag" data-i18n="selfHostedTag">ACA default</span>
                       </span>
                       <span class="seg-card-desc" data-i18n="dbSelfHostedDesc">AKS StatefulSet with Managed Disk PVC or ACA internal TCP container when Managed PG SKUs are restricted.</span>
                     </label>

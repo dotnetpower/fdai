@@ -4,7 +4,7 @@
   const en = {
     skip: "Skip to setup", backToHub: "← Installations", local: "Local setup", language: "Language", eyebrow: "INSTALLATION",
     title: "Set up FDAI in Azure",
-    intro: "Connect Azure, choose AKS or ACA, and deploy FDAI Console with reviewed launcher defaults.",
+    intro: "Connect Azure, choose ACA or AKS, and deploy FDAI Console with reviewed launcher defaults.",
     standalone: "This local Hub starts without an FDAI Runtime or PostgreSQL.",
     stepConnect: "Connect Azure", stepTarget: "Choose target", stepReview: "Review & apply", stepReady: "Ready",
     status: "Installation status", refresh: "Refresh status", connecting: "Connecting",
@@ -129,16 +129,17 @@
     readOnlyTargetAria: "Read-only deployment target",
     runtimeAksTitle: "AKS (Azure Kubernetes Service)", recommendedTag: "Recommended",
     runtimeAksDesc: "Isolated executor, NetworkPolicy, full observability topology, and production baseline",
-    runtimeAcaTitle: "ACA (Azure Container Apps)", managedTag: "Managed",
+    runtimeAcaTitle: "ACA (Azure Container Apps)", managedTag: "Kubernetes",
     runtimeAcaDesc: "Managed Container Apps runtime without Kubernetes cluster operations. Keyless ACA remains observation-only.",
     databasePlacement: "Database placement",
     databaseModeLabel: "Same-region PostgreSQL hosting",
     databaseModeAria: "Same-region PostgreSQL hosting",
     dbManagedTitle: "Managed PostgreSQL Flexible Server",
+    dbManagedTag: "AKS default",
     dbManagedDesc: "Azure PostgreSQL Flexible Server co-located in the same region (SSL, automated backups, PITR).",
     dbSelfHostedTitle: "Self-hosted PostgreSQL 16 (pgvector)",
     dbSelfHostedDesc: "AKS StatefulSet with Managed Disk PVC or ACA internal TCP container when Managed PG SKUs are restricted.",
-    selfHostedTag: "In-region",
+    selfHostedTag: "ACA default",
     dbPostgresFlex: "PostgreSQL Flexible Server (recommended)",
     dbPostgresAks: "In-cluster AKS PostgreSQL (non-production)",
     dbHelp: "Managed PostgreSQL Flexible Server with pgvector and per-service roles.",
@@ -156,7 +157,7 @@
   const ko = {
     skip: "설정으로 이동", backToHub: "← 설치 환경", local: "로컬 설치 설정", language: "언어", eyebrow: "설치",
     title: "Azure에 FDAI 설치",
-    intro: "Azure를 연결하고 AKS 또는 ACA를 선택한 다음, 검토된 시작 기본값으로 FDAI Console을 배포하세요.",
+    intro: "Azure를 연결하고 ACA 또는 AKS를 선택한 다음, 검토된 시작 기본값으로 FDAI Console을 배포하세요.",
     standalone: "이 로컬 Hub는 FDAI Runtime이나 PostgreSQL 없이 시작됩니다.",
     stepConnect: "Azure 연결", stepTarget: "설치 대상 선택", stepReview: "계획 검토 및 실행", stepReady: "설치 완료",
     railEdition: "에디션",
@@ -273,20 +274,21 @@
     permRpTitle: "Azure Policy 및 18개 리소스 공급자",
     permRpDesc: "차단 Deny 정책 없음 · Microsoft.ContainerService, Microsoft.App, Microsoft.DBforPostgreSQL, Microsoft.KeyVault 등록",
     permStateReady: "필수", permStateVerified: "✓ 검증 완료",
-    runtimePlatformLabel: "배포 런타임 아키텍처 (AKS vs ACA)", runtimePlatformAria: "배포 런타임 플랫폼",
+    runtimePlatformLabel: "배포 런타임 아키텍처 (ACA vs AKS)", runtimePlatformAria: "배포 런타임 플랫폼",
     readOnlyTargetAria: "읽기 전용 배포 대상",
     runtimeAksTitle: "AKS (Azure Kubernetes Service)", recommendedTag: "권장 · 기본값",
     runtimeAksDesc: "격리된 실행기, NetworkPolicy, 전체 관측 토폴로지 및 프로덕션 표준 구성",
-    runtimeAcaTitle: "ACA (Azure Container Apps)", managedTag: "관리형",
+    runtimeAcaTitle: "ACA (Azure Container Apps)", managedTag: "Kubernetes",
     runtimeAcaDesc: "Kubernetes 클러스터 운영 없이 사용하는 관리형 Container Apps 런타임입니다. 키 없이 설치한 ACA는 관찰 전용으로 유지됩니다.",
     databasePlacement: "데이터베이스 배치",
     databaseModeLabel: "동일 리전 PostgreSQL 호스팅",
     databaseModeAria: "동일 리전 PostgreSQL 호스팅",
     dbManagedTitle: "Managed PostgreSQL Flexible Server",
+    dbManagedTag: "AKS 기본",
     dbManagedDesc: "동일 리전에 배치되는 관리형 Azure PostgreSQL Flexible Server(SSL, 자동 백업, PITR)입니다.",
-    dbSelfHostedTitle: "설치형 PostgreSQL 16 (pgvector)",
-    dbSelfHostedDesc: "Managed PG SKU가 제한된 리전에서도 사용할 수 있는 AKS StatefulSet(Managed Disk PVC) 또는 ACA 내부 TCP 컨테이너입니다.",
-    selfHostedTag: "동일 리전",
+    dbSelfHostedTitle: "자체 호스팅 PostgreSQL 16 (pgvector)",
+    dbSelfHostedDesc: "Managed PG SKU가 제한된 리전에서도 사용할 수 있는 ACA 내부 TCP 컨테이너 또는 AKS StatefulSet(Managed Disk PVC)입니다.",
+    selfHostedTag: "ACA 기본",
     dbPostgresFlex: "PostgreSQL Flexible Server (권장)",
     dbPostgresAks: "AKS 클러스터 내부 PostgreSQL (비프로덕션)",
     dbHelp: "pgvector 및 서비스별 최소 권한 역할이 분리된 관리형 PostgreSQL Flexible Server입니다.",
@@ -319,6 +321,15 @@
   } catch { savedLocale = queryLang === "ko" || queryLang === "en" ? queryLang : ""; }
   let userPickedLocale = savedLocale === "ko" || savedLocale === "en";
   let locale = userPickedLocale ? savedLocale : "en";
+  const defaultDbModeForRuntime = rt => (rt === "container-apps" ? "self-hosted" : "managed");
+  const applyDatabaseMode = mode => {
+    const dbInput = document.querySelector(`input[name="database-mode"][value="${mode}"]`);
+    if (dbInput) {
+      dbInput.checked = true;
+      if ($("card-db-managed")) $("card-db-managed").classList.toggle("is-selected", mode === "managed");
+      if ($("card-db-self-hosted")) $("card-db-self-hosted").classList.toggle("is-selected", mode === "self-hosted");
+    }
+  };
   const qRuntime = initialQuery.get("runtime");
   if (qRuntime === "aks" || qRuntime === "container-apps") {
     const rtInput = document.querySelector(`input[name="runtime-platform"][value="${qRuntime}"]`);
@@ -328,14 +339,12 @@
       if ($("card-runtime-aca")) $("card-runtime-aca").classList.toggle("is-selected", qRuntime === "container-apps");
     }
   }
+  const activeInitialRuntime = document.querySelector('input[name="runtime-platform"]:checked')?.value || "container-apps";
   const qDb = initialQuery.get("database");
   if (qDb === "managed" || qDb === "self-hosted") {
-    const dbInput = document.querySelector(`input[name="database-mode"][value="${qDb}"]`);
-    if (dbInput) {
-      dbInput.checked = true;
-      if ($("card-db-managed")) $("card-db-managed").classList.toggle("is-selected", qDb === "managed");
-      if ($("card-db-self-hosted")) $("card-db-self-hosted").classList.toggle("is-selected", qDb === "self-hosted");
-    }
+    applyDatabaseMode(qDb);
+  } else {
+    applyDatabaseMode(defaultDbModeForRuntime(activeInitialRuntime));
   }
   const qEdition = initialQuery.get("edition");
   if (qEdition && $("edition-select")) {
@@ -548,8 +557,8 @@
     const tel = status?.telemetry || null;
     const profile = status?.guided_profile || null;
     const formEditable = !$("configuration-fields")?.disabled;
-    const checkedRuntime = document.querySelector('input[name="runtime-platform"]:checked')?.value || "aks";
-    const checkedDbMode = document.querySelector('input[name="database-mode"]:checked')?.value || "managed";
+    const checkedRuntime = document.querySelector('input[name="runtime-platform"]:checked')?.value || "container-apps";
+    const checkedDbMode = document.querySelector('input[name="database-mode"]:checked')?.value || defaultDbModeForRuntime(checkedRuntime);
     const runtimeVal = formEditable ? checkedRuntime : (tel?.runtime_platform || checkedRuntime);
     const regionVal = tel?.region || profile?.region || "westus3";
     const account = status?.accounts?.[0] || null;
@@ -557,7 +566,7 @@
     const runtimeLabel = runtimeVal === "container-apps" ? "ACA" : "AKS";
     const activeDbPlacement = formEditable
       ? (checkedDbMode === "self-hosted" ? (runtimeVal === "container-apps" ? "postgres-aca" : "postgres-aks") : "postgres-flex")
-      : (profile?.database_placement || "postgres-flex");
+      : (profile?.database_placement || (runtimeVal === "container-apps" ? "postgres-aca" : "postgres-flex"));
     const dbLabel = activeDbPlacement === "postgres-aks"
       ? "Self-hosted PG (AKS)"
       : (activeDbPlacement === "postgres-aca" ? "Self-hosted PG (ACA)" : "Postgres Flex");
@@ -1294,8 +1303,8 @@
 
   $("install-form").addEventListener("submit", event => {
     event.preventDefault();
-    const runtimePlatform = document.querySelector('input[name="runtime-platform"]:checked')?.value || "aks";
-    const dbMode = document.querySelector('input[name="database-mode"]:checked')?.value || "managed";
+    const runtimePlatform = document.querySelector('input[name="runtime-platform"]:checked')?.value || "container-apps";
+    const dbMode = document.querySelector('input[name="database-mode"]:checked')?.value || defaultDbModeForRuntime(runtimePlatform);
     const edition = $("edition-select")?.value || "lite-observe-alert";
     const subscriptionId = status?.accounts?.[0]?.id;
     if (typeof subscriptionId !== "string") return notice("signInFirst");
@@ -1305,6 +1314,8 @@
     }
     if (dbMode === "self-hosted") {
       payload.database_placement = runtimePlatform === "container-apps" ? "postgres-aca" : "postgres-aks";
+    } else if (runtimePlatform === "container-apps") {
+      payload.database_placement = "postgres-flex";
     }
     action("install", payload);
   });
@@ -1366,9 +1377,10 @@
   }
   document.querySelectorAll('input[name="runtime-platform"]').forEach(node => {
     node.addEventListener("change", () => {
-      const val = document.querySelector('input[name="runtime-platform"]:checked')?.value || "aks";
+      const val = document.querySelector('input[name="runtime-platform"]:checked')?.value || "container-apps";
       if ($("card-runtime-aks")) $("card-runtime-aks").classList.toggle("is-selected", val === "aks");
       if ($("card-runtime-aca")) $("card-runtime-aca").classList.toggle("is-selected", val === "container-apps");
+      applyDatabaseMode(defaultDbModeForRuntime(val));
       renderTelemetryAndArch();
     });
   });

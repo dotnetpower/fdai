@@ -129,15 +129,20 @@ impl BootstrapDefaults {
             .to_ascii_lowercase()
             .as_str()
         {
-            "aca" | "container-apps" => String::from("container-apps"),
-            _ => String::from("aks"),
+            "aks" => String::from("aks"),
+            _ => String::from("container-apps"),
+        };
+        let default_db = if runtime_platform == "container-apps" {
+            "postgres-aca"
+        } else {
+            "postgres-flex"
         };
         let raw_db = std::env::var("FDAI_BOOTSTRAP_DATABASE")
-            .unwrap_or_else(|_| String::from("postgres-flex"));
+            .unwrap_or_else(|_| String::from(default_db));
         let database_placement =
             validate_bootstrap_matrix(&runtime_platform, &raw_db, "production", &region)
                 .map(|v| v.database_placement)
-                .unwrap_or_else(|_| String::from("postgres-flex"));
+                .unwrap_or_else(|_| String::from(default_db));
         let deployment_mode = match std::env::var("FDAI_BOOTSTRAP_MODE")
             .unwrap_or_default()
             .trim()
@@ -411,7 +416,14 @@ pub fn validate_bootstrap_matrix(
         _ => return Err("unsupported_runtime_platform"),
     };
     let db = match database_placement.trim().to_ascii_lowercase().as_str() {
-        "" | "managed" | "postgres-flex" => "postgres-flex",
+        "" => {
+            if runtime == "container-apps" {
+                "postgres-aca"
+            } else {
+                "postgres-flex"
+            }
+        }
+        "managed" | "postgres-flex" => "postgres-flex",
         "self-hosted" => {
             if runtime == "aks" {
                 "postgres-aks"
@@ -629,10 +641,10 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
         },
         "log_count": s.logs.len(),
         "supported_matrix": {
-            "runtimes": ["aks", "container-apps"],
+            "runtimes": ["container-apps", "aks"],
             "databases": {
-                "aks": ["postgres-flex", "postgres-aks"],
-                "container-apps": ["postgres-flex", "postgres-aca"]
+                "container-apps": ["postgres-aca", "postgres-flex"],
+                "aks": ["postgres-flex", "postgres-aks"]
             },
             "deployment_modes": ["production", "test"],
             "editions": [
@@ -782,10 +794,17 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 .get("runtime_platform")
                 .and_then(Value::as_str)
                 .unwrap_or(&guard.runtime_platform);
+            let default_db = if runtime.eq_ignore_ascii_case("aca")
+                || runtime.eq_ignore_ascii_case("container-apps")
+            {
+                "postgres-aca"
+            } else {
+                "postgres-flex"
+            };
             let db = payload
                 .get("database_placement")
                 .and_then(Value::as_str)
-                .unwrap_or("postgres-flex");
+                .unwrap_or(default_db);
             let mode = payload
                 .get("deployment_mode")
                 .and_then(Value::as_str)
@@ -1512,6 +1531,14 @@ mod tests {
         assert_eq!(b.runtime_platform, "container-apps");
         assert_eq!(b.database_placement, "postgres-aca");
         assert_eq!(b.deployment_mode, "test");
+
+        let aca_default = validate_bootstrap_matrix("aca", "", "production", "koreacentral").unwrap();
+        assert_eq!(aca_default.runtime_platform, "container-apps");
+        assert_eq!(aca_default.database_placement, "postgres-aca");
+
+        let aks_default = validate_bootstrap_matrix("aks", "", "production", "koreacentral").unwrap();
+        assert_eq!(aks_default.runtime_platform, "aks");
+        assert_eq!(aks_default.database_placement, "postgres-flex");
 
         let c = validate_bootstrap_matrix("aks", "self-hosted", "production", "koreacentral").unwrap();
         assert_eq!(c.runtime_platform, "aks");
