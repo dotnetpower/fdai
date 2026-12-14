@@ -266,32 +266,38 @@ pub fn extract_literal_anchored_source_snippets(
                     break;
                 }
             }
-            // Also search inside the SAME file for a direct call-site (e.g. `case 'w': unpack_BER(...)`)
+            // Also search inside the SAME file for up to 2 distinct direct call-sites
+            // (e.g. both section-name and symtab string-table callers) so alternate vulnerable
+            // call paths with weaker guards are never hidden behind the first call-site.
             if let Some(ref callee) = primary_fn_to_find_caller {
                 let call_pat = format!("{callee}(");
-                if let Some(cidx) = lines.iter().enumerate().find_map(|(li, l)| {
-                    let dist = li.abs_diff(idx);
-                    if dist >= 10 && l.contains(&call_pat) && is_non_comment_code(l) {
-                        Some(li)
-                    } else {
-                        None
+                let mut captured_callers: Vec<usize> = Vec::new();
+                for (li, l) in lines.iter().enumerate() {
+                    if li.abs_diff(idx) < 10 || !l.contains(&call_pat) || !is_non_comment_code(l) {
+                        continue;
                     }
-                }) {
-                    if result.snippets.len() < 4 && used_chars < MAX_SNIPPET_CHARS {
-                        let cs = cidx.saturating_sub(45);
-                        let ce = (cidx + 25).min(lines.len());
+                    if captured_callers.iter().any(|&prev| prev.abs_diff(li) < 50) {
+                        continue;
+                    }
+                    captured_callers.push(li);
+                    if result.snippets.len() < 5 && used_chars < MAX_SNIPPET_CHARS {
+                        let cs = li.saturating_sub(35);
+                        let ce = (li + 55).min(lines.len());
                         let mut cbody = String::new();
-                        for (li, line) in lines[cs..ce].iter().enumerate() {
-                            cbody.push_str(&format!("{:>5}: {line}\n", cs + li + 1));
+                        for (ci, line) in lines[cs..ce].iter().enumerate() {
+                            cbody.push_str(&format!("{:>5}: {line}\n", cs + ci + 1));
                         }
                         let chdr = format!(
                             "=== DIRECT CALLER & PRE-CALL GUARDS OF `{callee}` ({rel}:{}) ===\n",
-                            cidx + 1
+                            li + 1
                         );
                         let rem = MAX_SNIPPET_CHARS.saturating_sub(used_chars);
                         let cchunk: String = format!("{chdr}{cbody}").chars().take(rem).collect();
                         used_chars = used_chars.saturating_add(cchunk.len());
                         result.snippets.push(cchunk);
+                    }
+                    if captured_callers.len() >= 2 {
+                        break;
                     }
                 }
             }
