@@ -386,61 +386,24 @@ export function DeployPage() {
 
       {scenario === "bootstrap" && (
         <section class="lc-panel" aria-label={tr(locale, "New Azure Environment Setup", "Azure 새 환경 설치")}>
-          <div class="lc-quick-launch">
-            <div class="lc-quick-launch-copy">
-              <div class="lc-quick-launch-head">
-                <h2 class="panel-title">
-                  {tr(locale, "Ready to install in Azure", "Azure에 새 FDAI 설치")}
-                </h2>
-                <Badge variant={bootstrapAvailable ? "ok" : "warn"}>
-                  {bootstrapAvailable
-                    ? tr(locale, "Guided setup ready", "웹 마법사 지원")
-                    : tr(locale, "Remote CLI mode", "원격 CLI 모드")}
-                </Badge>
-              </div>
-              <div class="lc-summary-pills" aria-label={tr(locale, "Selected defaults", "선택된 설치 구성")}>
-                <span class="lc-summary-pill mono">
-                  {bsReleaseId ? `v${bsReleaseId}` : tr(locale, "Latest release", "최신 릴리스")} ({shortChannelTag(bsChannel)})
-                </span>
-                <span class="lc-summary-pill">{selectedRuntimeSummary} · {selectedDbSummary}</span>
-                <span class="lc-summary-pill">
-                  {selectedRegionObj ? tr(locale, selectedRegionObj.en, selectedRegionObj.ko) : bsRegion}
-                </span>
-                <span class="lc-summary-pill">
-                  {tr(locale, selectedEditionObj.en, selectedEditionObj.ko)}
-                </span>
-              </div>
-              <p class="lc-quick-hint">
-                {bootstrapAvailable
-                  ? tr(
-                      locale,
-                      "Uses your local Azure CLI sign-in inside /setup. No separate Hub sign-in is needed.",
-                      "로컬 PC의 Azure 로그인(az login)만 사용하며, 별도 Hub 로그인은 필요하지 않습니다.",
-                    )
-                  : tr(
-                      locale,
-                      "Browser setup is disabled in remote mode. Copy and run the CLI command below on your workstation.",
-                      "원격 모드에서는 웹 마법사 대신 아래 CLI 명령어를 로컬 PC에서 실행하세요.",
-                    )}
+          <div class="lc-panel-head">
+            <div>
+              <h2 class="panel-title">
+                {tr(locale, "Ready to install in Azure", "Azure에 새 FDAI 설치")}
+              </h2>
+              <p class="note">
+                {tr(
+                  locale,
+                  "Confirm your deployment style and basics below, then start the Azure Setup Wizard.",
+                  "아래에서 설치 방식과 기본 항목을 확인한 뒤 하단 버튼으로 Azure 설치 마법사를 시작하세요.",
+                )}
               </p>
             </div>
-            <div class="lc-quick-launch-cta">
-              {bootstrapAvailable ? (
-                <a href={setupWizardHref} class="btn primary lc-cta-lg">
-                  {tr(locale, "Start Azure Setup Wizard →", "Azure 설치 마법사 시작하기 →")}
-                </a>
-              ) : (
-                <button
-                  type="button"
-                  class="btn primary lc-cta-lg"
-                  onClick={() => void copyText("azure-cli", azureCliCommand)}
-                >
-                  {copiedKey === "azure-cli"
-                    ? tr(locale, "CLI command copied ✓", "CLI 명령어 복사됨 ✓")
-                    : tr(locale, "Copy install command", "설치 명령어 복사")}
-                </button>
-              )}
-            </div>
+            <Badge variant={bootstrapAvailable ? "ok" : "warn"}>
+              {bootstrapAvailable
+                ? tr(locale, "Guided setup ready", "웹 마법사 지원")
+                : tr(locale, "Remote CLI mode", "원격 CLI 모드")}
+            </Badge>
           </div>
 
           <div class="lc-preset-group">
@@ -612,6 +575,53 @@ export function DeployPage() {
               </div>
             </div>
           </details>
+
+          <div class="lc-launch-footer">
+            <div class="lc-quick-launch-copy">
+              <div class="lc-summary-pills" aria-label={tr(locale, "Selected defaults", "선택된 설치 구성")}>
+                <span class="lc-summary-pill mono">
+                  {bsReleaseId ? `v${bsReleaseId}` : tr(locale, "Latest release", "최신 릴리스")} ({shortChannelTag(bsChannel)})
+                </span>
+                <span class="lc-summary-pill">{selectedRuntimeSummary} · {selectedDbSummary}</span>
+                <span class="lc-summary-pill">
+                  {selectedRegionObj ? tr(locale, selectedRegionObj.en, selectedRegionObj.ko) : bsRegion}
+                </span>
+                <span class="lc-summary-pill">
+                  {tr(locale, selectedEditionObj.en, selectedEditionObj.ko)}
+                </span>
+              </div>
+              <p class="lc-quick-hint">
+                {bootstrapAvailable
+                  ? tr(
+                      locale,
+                      "Uses your local Azure CLI sign-in inside /setup. No separate Hub sign-in is needed.",
+                      "로컬 PC의 Azure 로그인(az login)만 사용하며, 별도 Hub 로그인은 필요하지 않습니다.",
+                    )
+                  : tr(
+                      locale,
+                      "Browser setup is disabled in remote mode. Copy and run the CLI command above on your workstation.",
+                      "원격 모드에서는 웹 마법사 대신 위 CLI 명령어를 로컬 PC에서 실행하세요.",
+                    )}
+              </p>
+            </div>
+            <div class="lc-quick-launch-cta">
+              {bootstrapAvailable ? (
+                <a href={setupWizardHref} class="btn primary lc-cta-lg">
+                  {tr(locale, "Start Azure Setup Wizard →", "Azure 설치 마법사 시작하기 →")}
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  class="btn primary lc-cta-lg"
+                  onClick={() => void copyText("azure-cli", azureCliCommand)}
+                >
+                  {copiedKey === "azure-cli"
+                    ? tr(locale, "CLI command copied ✓", "CLI 명령어 복사됨 ✓")
+                    : tr(locale, "Copy install command", "설치 명령어 복사")}
+                </button>
+              )}
+            </div>
+          </div>
         </section>
       )}
 

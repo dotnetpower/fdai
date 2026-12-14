@@ -437,14 +437,14 @@
   color: var(--soft, #64748b);
 }
 
-.lc-quick-launch {
+.lc-launch-footer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   padding: 16px 18px;
-  margin-bottom: 18px;
+  margin-top: 18px;
   border-radius: 10px;
   border: 1px solid var(--border, #e2e8f0);
   background: var(--surface-alt, rgba(148, 163, 184, 0.06));
