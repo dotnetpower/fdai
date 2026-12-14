@@ -42,6 +42,7 @@ pub mod migrated;
 pub mod anti_hallucination;
 pub mod assurance_twin_core;
 pub mod causal_ontology;
+pub mod code_causal_csp;
 pub mod ontology_catalog;
 pub mod ontology_storage_tier;
 pub mod self_knowledge_distiller;

@@ -11,4 +11,5 @@ workspace = true
 
 [dependencies]
 fdai-contracts = { path = "../../contracts/fdai-contracts" }
+serde = { workspace = true }
 serde_json = { workspace = true }
