@@ -145,6 +145,10 @@
     stageColTitle: "STAGE", stageColTiming: "START ~ END · DURATION",
     configSummaryTitle: "✓ Target & connection summary",
     showConfigForm: "Show settings ⌄", hideConfigForm: "Hide settings ⌃",
+    backToDeploy: "← Deploy Center",
+    nextStepNote: "Optional next step: enroll your AKS installation in Lifecycle Hub to enable signed channel upgrades.",
+    nextEnrollAgent: "Connect AKS Agent (/deploy)",
+    nextInstallations: "View Installations",
   };
   const ko = {
     skip: "설정으로 이동", backToHub: "← 설치 환경", local: "로컬 설치 설정", language: "언어", eyebrow: "설치",
@@ -286,6 +290,10 @@
     stageColTitle: "단계 (STAGE)", stageColTiming: "시작 ~ 완료 · 소요 시간",
     configSummaryTitle: "✓ Azure 연결 및 설치 대상 요약",
     showConfigForm: "설정 상세 보기 ⌄", hideConfigForm: "설정 상세 접기 ⌃",
+    backToDeploy: "← 설치 · 배포 센터",
+    nextStepNote: "선택 다음 단계: AKS 설치본을 Lifecycle Hub에 등록하면 서명된 채널 업그레이드를 중앙에서 관리할 수 있습니다.",
+    nextEnrollAgent: "AKS 에이전트 연결 (/deploy)",
+    nextInstallations: "설치 현황 보기",
   };
   const $ = id => document.getElementById(id);
   const HUB_LOCALE_KEY = "fdai-lifecycle-hub-locale";

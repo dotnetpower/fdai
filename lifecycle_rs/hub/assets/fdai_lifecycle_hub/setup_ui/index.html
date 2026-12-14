@@ -12,12 +12,17 @@
   <a class="skip-link" href="#main" data-i18n="skip">Skip to setup</a>
   <header class="masthead">
     <div class="brand-wrap">
-      <a href="/deploy" class="back-hub-link">← Deploy Center</a>
+      <a href="/deploy" class="back-hub-link" data-i18n="backToDeploy">← Deploy Center</a>
       <a href="/installations" class="back-hub-link" data-i18n="backToHub">Installations</a>
       <span class="brand-dot" aria-hidden="true">F</span>
-      <strong class="brand">FDAI Lifecycle Hub</strong>
-      <span class="brand-sep" aria-hidden="true">/</span>
-      <span class="local-label" data-i18n="local">Local setup</span>
+      <div class="brand-stack">
+        <span class="brand-row">
+          <strong class="brand">FDAI</strong>
+          <span class="brand-sep" aria-hidden="true">/</span>
+          <span>Lifecycle Hub</span>
+        </span>
+        <span class="local-label" data-i18n="local">Local setup</span>
+      </div>
       <span id="header-arch-tag" class="meta-tag">AKS · PostgreSQL Flex</span>
     </div>
     <div class="masthead-controls">
@@ -257,6 +262,13 @@
               <div class="button-row">
                 <a id="console-link" class="button-link" target="_blank" rel="noopener noreferrer" hidden data-i18n="openConsole">Open FDAI Console</a>
                 <button id="copy-console-url" type="button" class="secondary" hidden data-i18n="copyConsoleUrl">Copy Console URL</button>
+              </div>
+              <div class="ready-handoff">
+                <p class="muted" data-i18n="nextStepNote">Optional next step: enroll your AKS installation in Lifecycle Hub to enable signed channel upgrades.</p>
+                <div class="button-row">
+                  <a href="/deploy?mode=enroll" class="button-link secondary-link" data-i18n="nextEnrollAgent">Connect AKS Agent (/deploy)</a>
+                  <a href="/installations" class="button-link secondary-link" data-i18n="nextInstallations">View Installations</a>
+                </div>
               </div>
               <p id="console-unavailable" class="warning" hidden data-i18n="consoleUnavailable">A safe HTTPS Console destination is unavailable. Inspect the deployment before continuing.</p>
             </section>

@@ -9,6 +9,7 @@ import { CANONICAL_CHANNEL_ORDER, releaseChannelsFor } from "../channels";
 import { Link } from "../components/link";
 import { useEntraSession } from "../components/nav";
 import { FleetSummary, OnboardingLaunchpad } from "../components/onboarding-launchpad";
+import { ProductContextGuide } from "../components/product-context-guide";
 import {
   computeVersionDistribution,
   freshnessBadgeVariant,
@@ -97,6 +98,13 @@ export function InstallationsPage() {
   const [setupStatus, setSetupStatus] = useState<HubSetupStatus | null>(null);
   const [bootstrapStatus, setBootstrapStatus] = useState<BootstrapStatus | null>(null);
   const [auxEpoch, setAuxEpoch] = useState(0);
+  const [guideOpen, setGuideOpen] = useState<boolean>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get("guide") === "1";
+    } catch {
+      return false;
+    }
+  });
 
   // Hub readiness is advisory on this screen: a failed read keeps the launchpad on its
   // conservative defaults instead of blocking the installation list.
@@ -205,6 +213,7 @@ export function InstallationsPage() {
     <>
       <div class="m-head">
         <div>
+          <p class="lc-kicker">{tr(locale, "FLEET LIFECYCLE · OVERVIEW", "플릿 라이프사이클 · 현황")}</p>
           <h1>{tr(locale, "Installations", "설치 현황")}</h1>
           <p class="sub">
             {tr(
@@ -220,12 +229,24 @@ export function InstallationsPage() {
           </Link>
           {bootstrapAvailable && (
             <a href="/setup" class="btn">
-              {tr(locale, "Azure 2x2 Setup (/setup)", "Azure 2x2 빠른 설치 (/setup)")}
+              {tr(locale, "Azure Setup (/setup)", "Azure 설치 (/setup)")}
             </a>
+          )}
+          {hasInstallations && (
+            <button
+              type="button"
+              class={`btn ${guideOpen ? "is-active" : ""}`}
+              aria-expanded={guideOpen}
+              onClick={() => setGuideOpen((open) => !open)}
+            >
+              {guideOpen
+                ? tr(locale, "Hide guide", "가이드 닫기")
+                : tr(locale, "How it works", "시작 가이드")}
+            </button>
           )}
           {pendingCount > 0 && (
             <Link href={enrollmentsPath()} class="btn">
-              {tr(locale, `Pending enrollments (${pendingCount})`, `등록 승인 대기 (${pendingCount})`)}
+              {tr(locale, `Pending (${pendingCount})`, `승인 대기 (${pendingCount})`)}
             </Link>
           )}
           <button
@@ -238,6 +259,9 @@ export function InstallationsPage() {
           </button>
         </div>
       </div>
+      {hasInstallations && guideOpen && (
+        <ProductContextGuide locale={locale} remoteMode={Boolean(setupStatus?.remote_mode)} compact />
+      )}
       {recentUnenrolledConsole && (
         <section class="lc-bridge-banner" role="status">
           <div>

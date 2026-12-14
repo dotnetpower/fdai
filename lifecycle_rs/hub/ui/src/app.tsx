@@ -1,6 +1,14 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { hubApi, type HubSetupStatus } from "./api";
+import { isRemoteMsalSession, requestEntraLogout, signOutEntraMsal } from "./auth";
 import { Link } from "./components/link";
-import { Nav } from "./components/nav";
+import {
+  EntraSignInDialog,
+  Nav,
+  OPEN_ENTRA_LOGIN_EVENT,
+  useEntraSession,
+} from "./components/nav";
+import { WorkspaceBar } from "./components/workspace-bar";
 import { tr, useHubLocale } from "./locale";
 import { CATALOG_SUBNAV, screenTitle, showsCatalogSubNav } from "./navigation";
 import { currentRoute, installationsPath, subscribe, type Route } from "./router";
@@ -74,24 +82,46 @@ function Screen({ route }: { route: Route }) {
   }
 }
 
-/** Section navigation for the Updates & Catalog area; one link carries `aria-current`. */
+/** Section navigation for the Updates & Catalog area, grouped into Core vs Governance. */
 function CatalogSubNav({ route }: { route: Route }) {
   const [locale] = useHubLocale();
   if (!showsCatalogSubNav(route)) return null;
+  const coreItems = CATALOG_SUBNAV.filter(
+    (item) => item.id === "updates" || item.id === "catalog" || item.id === "releases",
+  );
+  const governanceItems = CATALOG_SUBNAV.filter(
+    (item) => item.id === "bundle-import" || item.id === "audit",
+  );
   return (
     <nav
-      class="lc-subnav"
+      class="lc-subnav lc-subnav-grouped"
       aria-label={tr(locale, "Catalog and governance sections", "카탈로그 및 거버넌스 영역")}
     >
-      {CATALOG_SUBNAV.map((item) => (
-        <Link
-          key={item.id}
-          href={item.href}
-          aria-current={route.kind === item.kind ? "page" : undefined}
-        >
-          {tr(locale, item.en, item.ko)}
-        </Link>
-      ))}
+      <div class="lc-subnav-group" role="group" aria-label={tr(locale, "Core release operations", "핵심 릴리스 운영")}>
+        <span class="lc-subnav-group-label">{tr(locale, "Core", "핵심")}</span>
+        {coreItems.map((item) => (
+          <Link
+            key={item.id}
+            href={item.href}
+            aria-current={route.kind === item.kind ? "page" : undefined}
+          >
+            {tr(locale, item.en, item.ko)}
+          </Link>
+        ))}
+      </div>
+      <span class="lc-subnav-divider" aria-hidden="true" />
+      <div class="lc-subnav-group" role="group" aria-label={tr(locale, "Governance and offline tools", "거버넌스 · 오프라인")}>
+        <span class="lc-subnav-group-label">{tr(locale, "Governance", "거버넌스")}</span>
+        {governanceItems.map((item) => (
+          <Link
+            key={item.id}
+            href={item.href}
+            aria-current={route.kind === item.kind ? "page" : undefined}
+          >
+            {tr(locale, item.en, item.ko)}
+          </Link>
+        ))}
+      </div>
     </nav>
   );
 }
@@ -100,6 +130,60 @@ export function App() {
   const route = useRoute();
   const [locale] = useHubLocale();
   const mainRef = useRef<HTMLElement>(null);
+  const entraStatus = useEntraSession();
+  const [setupStatus, setSetupStatus] = useState<HubSetupStatus | null>(null);
+  const [entraDialogOpen, setEntraDialogOpen] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    try {
+      const saved = localStorage.getItem("fdai-hub-theme");
+      if (saved === "dark" || saved === "light") return saved;
+    } catch {
+      // Ignore storage errors
+    }
+    return "light";
+  });
+
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem("fdai-hub-theme", theme);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    let active = true;
+    hubApi.getSetupStatus()
+      .then((status) => {
+        if (active) setSetupStatus(status);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [route.kind]);
+
+  useEffect(() => {
+    const open = () => setEntraDialogOpen(true);
+    window.addEventListener(OPEN_ENTRA_LOGIN_EVENT, open);
+    return () => window.removeEventListener(OPEN_ENTRA_LOGIN_EVENT, open);
+  }, []);
+
+  async function handleSignOut() {
+    setAuthBusy(true);
+    try {
+      if (isRemoteMsalSession()) {
+        await signOutEntraMsal();
+        return;
+      }
+      await requestEntraLogout();
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
   const title = screenTitle(route);
   const screenName = tr(locale, title.en, title.ko);
   // The tab title names the current screen, so history entries and screen readers can tell
@@ -107,8 +191,9 @@ export function App() {
   useEffect(() => {
     document.title = `${screenName} - FDAI Lifecycle Hub`;
   }, [screenName]);
+
   return (
-    <div class="app" lang={locale}>
+    <div class="app lc-unified-shell" lang={locale}>
       <a
         class="skip-link"
         href="#hub-main"
@@ -120,11 +205,28 @@ export function App() {
       >
         {tr(locale, "Skip to main content", "본문으로 건너뛰기")}
       </a>
-      <Nav route={route} />
-      <main class="main" id="hub-main" tabIndex={-1} ref={mainRef}>
-        <CatalogSubNav route={route} />
-        <Screen route={route} />
+      <Nav route={route} setupStatus={setupStatus} entraStatus={entraStatus} />
+      <main class="main lc-shell-main" id="hub-main" tabIndex={-1} ref={mainRef}>
+        <WorkspaceBar
+          setupStatus={setupStatus}
+          entraStatus={entraStatus}
+          theme={theme}
+          authBusy={authBusy}
+          onToggleTheme={() => setTheme((cur) => (cur === "dark" ? "light" : "dark"))}
+          onOpenEntraDialog={() => setEntraDialogOpen(true)}
+          onSignOut={() => void handleSignOut()}
+        />
+        <div class="lc-page-canvas">
+          <CatalogSubNav route={route} />
+          <Screen route={route} />
+        </div>
       </main>
+      <EntraSignInDialog
+        open={entraDialogOpen}
+        remoteMode={Boolean(setupStatus?.remote_mode)}
+        entraStatus={entraStatus}
+        onClose={() => setEntraDialogOpen(false)}
+      />
     </div>
   );
 }

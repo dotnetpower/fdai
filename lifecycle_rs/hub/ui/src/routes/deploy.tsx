@@ -258,6 +258,7 @@ export function DeployPage() {
     <div class="lc-deploy-page">
       <div class="m-head">
         <div>
+          <p class="lc-kicker">{tr(locale, "DEPLOY & INSTALL CENTER", "설치 · 배포 센터")}</p>
           <h1>{tr(locale, "Deploy & Install Center", "설치 · 배포 마법사")}</h1>
           <p class="sub">
             {tr(
@@ -362,6 +363,17 @@ export function DeployPage() {
                 ? tr(locale, "Local Bootstrap Ready", "로컬 마법사 실행 가능")
                 : tr(locale, "Remote Mode (CLI Export)", "원격 모드 (CLI 생성)")}
             </Badge>
+          </div>
+
+          <div class="lc-auth-hint" role="note">
+            <span class="status-dot is-live" aria-hidden="true" />
+            <span>
+              {tr(
+                locale,
+                "No Hub Entra ID sign-in is required to deploy locally. Only your workstation Azure CLI (az login) is used inside /setup, and tokens never leave your machine.",
+                "로컬 배포에는 Hub Entra ID 로그인이 필수가 아닙니다. /setup 단계에서 내 PC의 Azure CLI(az login)만 사용하며, 자격증명 토큰은 Hub로 전송되지 않습니다.",
+              )}
+            </span>
           </div>
 
           <div class="lc-form-grid">

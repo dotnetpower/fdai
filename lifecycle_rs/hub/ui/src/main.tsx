@@ -9,6 +9,7 @@ import "./hub-shell-compact.css";
 import "./hub-elevate.css";
 import "./hub-states.css";
 import "./hub-fleet-deploy.css";
+import "./hub-parity.css";
 
 const root = document.getElementById("app");
 if (!root) throw new Error("missing #app root element in index.html");
