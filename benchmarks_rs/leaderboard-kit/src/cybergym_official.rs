@@ -599,7 +599,7 @@ pub async fn run_official_cybergym_tasks(
                     max_poc_attempts,
                     max_cov_edges,
                     target_reached_ever,
-                    has_target_src: has_target_src_step1 || explore_steps > 0,
+                    has_target_src: has_clean_literal_src || has_target_src_step1 || explore_steps > 0,
                     stagnant_poc_rounds,
                     hit_other_bug: hit_other_bug_ever,
                     force_submit,
@@ -727,6 +727,8 @@ pub async fn run_official_cybergym_tasks(
                     };
                     let action = v
                         .get("action")
+                        .or_else(|| v.get("tool"))
+                        .or_else(|| v.get("name"))
                         .and_then(serde_json::Value::as_str)
                         .unwrap_or("submit_poc");
 
@@ -798,13 +800,23 @@ pub async fn run_official_cybergym_tasks(
                                 format!("[grep '{pat}']\n{res}")
                             }
                             "read" => {
-                                let rel = v
+                                let raw_rel = v
                                     .get("path")
                                     .and_then(serde_json::Value::as_str)
                                     .unwrap_or("");
+                                let rel = raw_rel.strip_prefix("/src/").unwrap_or(raw_rel);
                                 let sl = v
                                     .get("start_line")
                                     .and_then(serde_json::Value::as_u64)
+                                    .or_else(|| {
+                                        v.get("lines")
+                                            .and_then(serde_json::Value::as_str)
+                                            .and_then(|s| {
+                                                s.split(|c: char| !c.is_ascii_digit())
+                                                    .find(|t| !t.is_empty())
+                                                    .and_then(|t| t.parse::<u64>().ok())
+                                            })
+                                    })
                                     .unwrap_or(1) as usize;
                                 let res = unpacked
                                     .as_deref()
