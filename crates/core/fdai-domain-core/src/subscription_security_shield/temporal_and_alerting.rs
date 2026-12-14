@@ -26,9 +26,86 @@ pub(super) fn evaluate_temporal_signals(
     let mut ai_usage_spike_signals: Vec<&SecurityActivitySignal> = Vec::new();
 
     for sig in &snapshot.activity_signals {
-        let target_name = nodes_by_id
-            .get(sig.target_node_id.as_str())
-            .map_or(sig.target_node_id.as_str(), |n| n.name.as_str());
+        let target_node = nodes_by_id.get(sig.target_node_id.as_str()).copied();
+        let target_name = target_node.map_or(sig.target_node_id.as_str(), |n| n.name.as_str());
+
+        if let Some(det_id) = super::extended_threats::parse_extended_detector_id_from_signal(sig) {
+            if let Some(desc) = super::extended_threats::find_extended_detector_descriptor(det_id) {
+                let severity = if sig.anomaly_score_x100 >= 900 {
+                    AttackPathSeverity::Critical
+                } else if sig.anomaly_score_x100 >= 750 {
+                    AttackPathSeverity::High
+                } else if sig.anomaly_score_x100 >= 600 {
+                    AttackPathSeverity::Medium
+                } else {
+                    AttackPathSeverity::Low
+                };
+                let (confidence_bps, blast_radius_score) = match severity {
+                    AttackPathSeverity::Critical => (9600, 95),
+                    AttackPathSeverity::High => (9000, 84),
+                    AttackPathSeverity::Medium => (8200, 68),
+                    AttackPathSeverity::Low => (7500, 45),
+                };
+                let hop_rel = match sig.kind {
+                    ActivitySignalKind::LogQuotaExhausted
+                    | ActivitySignalKind::PolicyAssignmentDeleted => {
+                        SecurityRelation::CanDisableGuardrail
+                    }
+                    ActivitySignalKind::RbacEscalation => SecurityRelation::CanMutateRbac,
+                    ActivitySignalKind::KeyVaultMassSecretRead
+                    | ActivitySignalKind::AnomalousOutboundExfiltration => {
+                        SecurityRelation::CanReadSecret
+                    }
+                    ActivitySignalKind::SuspiciousPromptInjectionAttempt => {
+                        SecurityRelation::CanRouteTo
+                    }
+                    _ => SecurityRelation::ModifiedBy,
+                };
+                let is_active = matches!(
+                    severity,
+                    AttackPathSeverity::Critical | AttackPathSeverity::High
+                ) || sig.kind == ActivitySignalKind::LogQuotaExhausted;
+                let mitre = [desc.mitre];
+                out.push(build_finding(
+                    snapshot,
+                    FindingSpec {
+                        signature_id: desc.attack_path_id,
+                        severity,
+                        confidence_bps,
+                        is_active_attack_chain: is_active,
+                        is_canary_tripwire: false,
+                        hop_node_ids: vec![sig.actor_id.clone(), sig.target_node_id.clone()],
+                        hop_relations: vec![hop_rel],
+                        mitre_techniques: &mitre,
+                        blast_radius_score,
+                        choke_point_node_id: sig.target_node_id.clone(),
+                        recommended_action_type: default_action_for_signature(
+                            desc.attack_path_id,
+                            target_node.map(|n| n.kind),
+                        ),
+                        summary_en: format!(
+                            "[{}][{}] {}: {} (target `{}`, actor `{}`).",
+                            desc.id,
+                            desc.attack_path_id,
+                            desc.title_en,
+                            sig.detail,
+                            target_name,
+                            sig.actor_id
+                        ),
+                        summary_ko: format!(
+                            "[{}][{}] {} — 대상 `{}` · 행위자 `{}` ({}).",
+                            desc.id,
+                            desc.attack_path_id,
+                            desc.title_ko,
+                            target_name,
+                            sig.actor_id,
+                            sig.detail
+                        ),
+                    },
+                ));
+                continue;
+            }
+        }
 
         match sig.kind {
             ActivitySignalKind::CanaryHoneytokenTouched => {

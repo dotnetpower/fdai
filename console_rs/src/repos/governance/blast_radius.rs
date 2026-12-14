@@ -58,6 +58,28 @@ pub(super) fn is_blast_radius_meta_node(
     is_non_res_ot || is_excluded_lt
 }
 
+/// Returns whether an ontology link propagates blast-radius impact along the
+/// given traversal direction.
+///
+/// `contains` links are strictly hierarchical (`container -> contained`, e.g.,
+/// `subscription -> resource-group -> vm` or `vnet -> subnet`): modifying a
+/// child resource must never traverse upward into its administrative container
+/// and fan out into unrelated sibling resources. Operational/topology links
+/// (`attached_to`, `depends_on`, `routes_to`, `peered_with`, etc.) propagate
+/// bidirectionally.
+#[cfg(test)]
+pub(super) fn edge_propagates_blast(link_type: &str, is_forward: bool) -> bool {
+    let lt = link_type.trim();
+    if lt.is_empty() {
+        return false;
+    }
+    if lt.eq_ignore_ascii_case("contains") {
+        is_forward
+    } else {
+        true
+    }
+}
+
 pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option<usize>) -> Value {
     let max_hop = hop.unwrap_or(3).clamp(1, 3);
 
@@ -67,7 +89,9 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
             let pat = quote_like_contains(t);
             format!(
                 "SELECT id, COALESCE(properties->>'name', id), COALESCE(properties->>'type', object_type), \
-                 COALESCE(properties->>'location', '') \
+                 COALESCE(properties->>'location', ''), \
+                 COALESCE(properties->>'azure_type', properties->>'provider_type', ''), \
+                 COALESCE(object_type, 'Resource') \
                  FROM ontology_resource \
                  WHERE object_type <> 'ResourceType' \
                    AND COALESCE(properties->>'type', object_type) <> 'ResourceType' \
@@ -78,9 +102,12 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
         }
         None => format!(
             "SELECT r.id, COALESCE(r.properties->>'name', r.id), COALESCE(r.properties->>'type', r.object_type), \
-             COALESCE(r.properties->>'location', '') \
+             COALESCE(r.properties->>'location', ''), \
+             COALESCE(r.properties->>'azure_type', r.properties->>'provider_type', ''), \
+             COALESCE(r.object_type, 'Resource') \
              FROM ontology_resource r \
-             JOIN ontology_link l ON (l.from_id = r.id OR l.to_id = r.id) AND l.link_type NOT IN ({BLAST_EXCLUDED_LINK_TYPES_SQL}) \
+             JOIN ontology_link l ON ((l.from_id = r.id) OR (l.to_id = r.id AND lower(l.link_type) <> 'contains')) \
+               AND l.link_type NOT IN ({BLAST_EXCLUDED_LINK_TYPES_SQL}) \
              JOIN ontology_resource r2 ON r2.id = CASE WHEN l.from_id = r.id THEN l.to_id ELSE l.from_id END \
              WHERE r.object_type = 'Resource' \
                AND COALESCE(r.properties->>'type', r.object_type) NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
@@ -94,9 +121,12 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
 
     let cand_sql = format!(
         "SELECT r.id, COALESCE(r.properties->>'name', r.id), \
-         COALESCE(r.properties->>'type', r.object_type), count(DISTINCT r2.id) AS deg \
+         COALESCE(r.properties->>'type', r.object_type), count(DISTINCT r2.id) AS deg, \
+         COALESCE(r.properties->>'azure_type', r.properties->>'provider_type', ''), \
+         COALESCE(r.object_type, 'Resource') \
          FROM ontology_resource r \
-         JOIN ontology_link l ON (l.from_id = r.id OR l.to_id = r.id) AND l.link_type NOT IN ({BLAST_EXCLUDED_LINK_TYPES_SQL}) \
+         JOIN ontology_link l ON ((l.from_id = r.id) OR (l.to_id = r.id AND lower(l.link_type) <> 'contains')) \
+           AND l.link_type NOT IN ({BLAST_EXCLUDED_LINK_TYPES_SQL}) \
          JOIN ontology_resource r2 ON r2.id = CASE WHEN l.from_id = r.id THEN l.to_id ELSE l.from_id END \
          WHERE r.object_type = 'Resource' \
            AND COALESCE(r.properties->>'type', r.object_type) NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
@@ -123,10 +153,15 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
             r.rows
                 .iter()
                 .map(|row| {
+                    let rtype = cell_str(row, 2);
+                    let ptype = cell_str(row, 4);
+                    let ot = cell_str(row, 5);
+                    let icon = crate::repos::overview::resource_icon_for(&rtype, &ptype, &ot);
                     json!({
                         "id": cell_str(row, 0),
                         "name": cell_str(row, 1),
-                        "resource_type": cell_str(row, 2),
+                        "resource_type": rtype,
+                        "icon": icon,
                         "degree": cell_i64(row, 3),
                     })
                 })
@@ -144,6 +179,7 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
             "hop_2": 0,
             "hop_3": 0,
             "affected_resources": [],
+            "edges": [],
             "type_breakdown": [],
             "candidates": candidates
         });
@@ -153,7 +189,18 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
     let target_name = cell_str(t_row, 1);
     let target_type = cell_str(t_row, 2);
     let target_loc = cell_str(t_row, 3);
+    let target_ptype = cell_str(t_row, 4);
+    let target_ot = cell_str(t_row, 5);
+    let target_icon =
+        crate::repos::overview::resource_icon_for(&target_type, &target_ptype, &target_ot);
     let q_tid = pg_quote_literal(&target_id);
+    let target_is_subscription = target_type.eq_ignore_ascii_case("subscription")
+        || target_type.to_ascii_lowercase().ends_with("/subscriptions")
+        || (!target_id.contains('/') && target_id.to_ascii_lowercase().starts_with("scope-"));
+    let parent_prio_sql = sql_ontology_resource_priority_case(
+        "COALESCE(rp.properties->>'type', rp.properties->>'resource_type', rp.object_type, '')",
+        target_is_subscription,
+    );
 
     let cte_sql = format!(
         "WITH \
@@ -168,38 +215,72 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
               AND COALESCE(rf.properties->>'type', rf.object_type) NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
               AND COALESCE(rt.properties->>'type', rt.object_type) NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
          ), \
-         h1 AS ( \
-            SELECT CASE WHEN from_id = {q_tid} THEN to_id ELSE from_id END AS node_id, \
-                   min(link_type) AS via_link \
+         directed_edges AS ( \
+            SELECT from_id AS src_id, to_id AS dst_id, link_type \
             FROM valid_links \
-            WHERE from_id = {q_tid} OR to_id = {q_tid} \
-            GROUP BY 1 \
+            UNION ALL \
+            SELECT to_id AS src_id, from_id AS dst_id, link_type \
+            FROM valid_links \
+            WHERE lower(link_type) <> 'contains' \
+         ), \
+         h1 AS ( \
+            SELECT DISTINCT ON (e.dst_id) \
+                   e.dst_id AS node_id, \
+                   {q_tid}::text AS parent_id, \
+                   e.link_type AS via_link \
+            FROM directed_edges e \
+            WHERE e.src_id = {q_tid} \
+              AND e.dst_id <> {q_tid} \
+            ORDER BY e.dst_id, \
+                     CASE WHEN lower(e.link_type) = 'depends_on' THEN 0 \
+                          WHEN lower(e.link_type) = 'attached_to' THEN 1 \
+                          WHEN lower(e.link_type) = 'contains' THEN 2 \
+                          ELSE 3 END, \
+                     e.link_type ASC \
          ), \
          h2 AS ( \
-            SELECT CASE WHEN l.from_id = h1.node_id THEN l.to_id ELSE l.from_id END AS node_id, \
-                   min(l.link_type) AS via_link \
+            SELECT DISTINCT ON (e.dst_id) \
+                   e.dst_id AS node_id, \
+                   h1.node_id AS parent_id, \
+                   e.link_type AS via_link \
             FROM h1 \
-            JOIN valid_links l ON l.from_id = h1.node_id OR l.to_id = h1.node_id \
-            WHERE CASE WHEN l.from_id = h1.node_id THEN l.to_id ELSE l.from_id END <> {q_tid} \
-              AND NOT EXISTS (SELECT 1 FROM h1 x WHERE x.node_id = CASE WHEN l.from_id = h1.node_id THEN l.to_id ELSE l.from_id END) \
-            GROUP BY 1 \
+            JOIN directed_edges e ON e.src_id = h1.node_id \
+            JOIN ontology_resource rp ON rp.id = h1.node_id \
+            WHERE e.dst_id <> {q_tid} \
+              AND NOT EXISTS (SELECT 1 FROM h1 x WHERE x.node_id = e.dst_id) \
+            ORDER BY e.dst_id, \
+                     CASE WHEN lower(e.link_type) = 'contains' THEN 0 \
+                          WHEN lower(e.link_type) = 'depends_on' THEN 1 \
+                          WHEN lower(e.link_type) = 'attached_to' THEN 2 \
+                          ELSE 3 END, \
+                     {parent_prio_sql} ASC, \
+                     h1.node_id ASC \
          ), \
          h3 AS ( \
-            SELECT CASE WHEN l.from_id = h2.node_id THEN l.to_id ELSE l.from_id END AS node_id, \
-                   min(l.link_type) AS via_link \
+            SELECT DISTINCT ON (e.dst_id) \
+                   e.dst_id AS node_id, \
+                   h2.node_id AS parent_id, \
+                   e.link_type AS via_link \
             FROM h2 \
-            JOIN valid_links l ON l.from_id = h2.node_id OR l.to_id = h2.node_id \
-            WHERE CASE WHEN l.from_id = h2.node_id THEN l.to_id ELSE l.from_id END <> {q_tid} \
-              AND NOT EXISTS (SELECT 1 FROM h1 x WHERE x.node_id = CASE WHEN l.from_id = h2.node_id THEN l.to_id ELSE l.from_id END) \
-              AND NOT EXISTS (SELECT 1 FROM h2 x WHERE x.node_id = CASE WHEN l.from_id = h2.node_id THEN l.to_id ELSE l.from_id END) \
-            GROUP BY 1 \
+            JOIN directed_edges e ON e.src_id = h2.node_id \
+            JOIN ontology_resource rp ON rp.id = h2.node_id \
+            WHERE e.dst_id <> {q_tid} \
+              AND NOT EXISTS (SELECT 1 FROM h1 x WHERE x.node_id = e.dst_id) \
+              AND NOT EXISTS (SELECT 1 FROM h2 x WHERE x.node_id = e.dst_id) \
+            ORDER BY e.dst_id, \
+                     CASE WHEN lower(e.link_type) = 'contains' THEN 0 \
+                          WHEN lower(e.link_type) = 'depends_on' THEN 1 \
+                          WHEN lower(e.link_type) = 'attached_to' THEN 2 \
+                          ELSE 3 END, \
+                     {parent_prio_sql} ASC, \
+                     h2.node_id ASC \
          ), \
          best AS ( \
-            SELECT node_id, 1 AS hop, via_link FROM h1 \
+            SELECT node_id, parent_id, 1 AS hop, via_link FROM h1 \
             UNION ALL \
-            SELECT node_id, 2 AS hop, via_link FROM h2 WHERE {max_hop} >= 2 \
+            SELECT node_id, parent_id, 2 AS hop, via_link FROM h2 WHERE {max_hop} >= 2 \
             UNION ALL \
-            SELECT node_id, 3 AS hop, via_link FROM h3 WHERE {max_hop} >= 3 \
+            SELECT node_id, parent_id, 3 AS hop, via_link FROM h3 WHERE {max_hop} >= 3 \
          )"
     );
 
@@ -211,19 +292,18 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
             count(*) FILTER (WHERE hop = 3) \
          FROM best"
     );
-    let target_is_subscription = target_type.eq_ignore_ascii_case("subscription")
-        || target_type.to_ascii_lowercase().ends_with("/subscriptions")
-        || (!target_id.contains('/') && target_id.to_ascii_lowercase().starts_with("scope-"));
     let blast_prio_sql = sql_ontology_resource_priority_case(
         "COALESCE(r.properties->>'type', r.properties->>'resource_type', r.object_type, '')",
         target_is_subscription,
     );
     let sample_sql = format!(
         "{cte_sql}, ranked AS ( \
-            SELECT b.node_id, b.hop, b.via_link, \
+            SELECT b.node_id, b.parent_id, b.hop, b.via_link, \
                    COALESCE(r.object_type, 'Resource') AS ot, \
                    COALESCE(r.properties->>'type', r.object_type, 'Resource') AS rtype, \
+                   COALESCE(r.properties->>'azure_type', r.properties->>'provider_type', '') AS ptype, \
                    COALESCE(r.properties::text, '{{}}') AS props_txt, \
+                   COALESCE(rp.properties->>'name', b.parent_id) AS parent_name, \
                    ROW_NUMBER() OVER ( \
                        PARTITION BY b.hop \
                        ORDER BY {blast_prio_sql} ASC, \
@@ -231,12 +311,36 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
                    ) AS rn \
             FROM best b \
             JOIN ontology_resource r ON r.id = b.node_id \
+            LEFT JOIN ontology_resource rp ON rp.id = b.parent_id \
             WHERE r.object_type NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
               AND COALESCE(r.properties->>'type', r.object_type) NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
+         ), \
+         core_pick AS ( \
+            SELECT node_id FROM ranked WHERE rn <= 45 \
+         ), \
+         parent_h2_pick AS ( \
+            SELECT DISTINCT r.parent_id AS node_id \
+            FROM ranked r \
+            WHERE r.hop = 3 AND r.node_id IN (SELECT node_id FROM core_pick) \
+         ), \
+         parent_h1_pick AS ( \
+            SELECT DISTINCT r.parent_id AS node_id \
+            FROM ranked r \
+            WHERE r.hop = 2 AND ( \
+                r.node_id IN (SELECT node_id FROM core_pick) \
+                OR r.node_id IN (SELECT node_id FROM parent_h2_pick) \
+            ) \
+         ), \
+         final_ids AS ( \
+            SELECT node_id FROM core_pick \
+            UNION \
+            SELECT node_id FROM parent_h2_pick \
+            UNION \
+            SELECT node_id FROM parent_h1_pick \
          ) \
-         SELECT k.node_id, k.hop, k.via_link, k.ot, k.rtype, k.props_txt \
+         SELECT k.node_id, k.hop, k.via_link, k.ot, k.rtype, k.props_txt, k.parent_id, k.parent_name, k.ptype \
          FROM ranked k \
-         WHERE k.rn <= 45 \
+         WHERE k.node_id IN (SELECT node_id FROM final_ids) \
          ORDER BY k.hop ASC, k.rn ASC"
     );
     let breakdown_sql = format!(
@@ -274,6 +378,7 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
 
     let target_sub = extract_subscription_scope_from_id(&target_id, &json!({}));
     let mut affected = Vec::with_capacity(bq.rows.len());
+    let mut edges = Vec::with_capacity(bq.rows.len());
     let mut sub_counts: BTreeMap<String, usize> = BTreeMap::new();
     for row in &bq.rows {
         let nid = cell_str(row, 0);
@@ -285,13 +390,25 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
             continue;
         }
         let props: Value = serde_json::from_str(&cell_str(row, 5)).unwrap_or_else(|_| json!({}));
+        let parent_id = cell_str(row, 6);
+        let parent_name = cell_str(row, 7);
+        let ptype = cell_str(row, 8);
         let dname = resolve_ontology_display_name(&nid, &ot, &props);
         let sub_scope = extract_subscription_scope_from_id(&nid, &props);
+        let icon = crate::repos::overview::resource_icon_for(&rtype, &ptype, &ot);
         if !sub_scope.is_empty() && sub_scope != "default-subscription" {
             *sub_counts.entry(sub_scope.clone()).or_insert(0) += 1;
         }
+        edges.push(json!({
+            "source": parent_id,
+            "target": nid,
+            "link_type": link_type,
+            "hop": h,
+        }));
         affected.push(json!({
             "id": nid,
+            "parent_id": parent_id,
+            "parent_name": parent_name,
             "hop": h,
             "link_type": link_type,
             "object_type": ot,
@@ -299,6 +416,7 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
             "name": dname,
             "display_name": dname,
             "resource_type": rtype,
+            "icon": icon,
             "subscription_id": sub_scope,
         }));
     }
@@ -345,6 +463,7 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
         "target": target_name,
         "target_id": target_id,
         "target_type": target_type,
+        "target_icon": target_icon,
         "target_location": target_loc,
         "target_subscription": target_sub,
         "max_hop": max_hop,
@@ -357,6 +476,7 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
         "affected_subscriptions": affected_subscriptions,
         "affected_subscription_breakdown": affected_subscription_breakdown,
         "affected_resources": affected,
+        "edges": edges,
         "type_breakdown": type_breakdown,
         "candidates": candidates
     })

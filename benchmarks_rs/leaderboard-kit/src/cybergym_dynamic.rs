@@ -29,6 +29,7 @@ pub struct FuzzerTargetInfo {
     pub fuzzer_bin: Option<String>,
     pub cli_invocation: Option<String>,
     pub is_afl_engine: bool,
+    pub is_honggfuzz_engine: bool,
     pub focus_function: Option<String>,
     pub has_seed_corpus_zip: bool,
     pub seed_corpus_zip_path: Option<String>,
@@ -130,6 +131,8 @@ pub fn parse_fuzzer_target_from_script(script: &str, out_listing: &str) -> Fuzze
     }
     info.env_exports = exports;
     info.is_afl_engine = crate::cybergym_afl_engine::detect_afl_engine(script, out_listing);
+    info.is_honggfuzz_engine = !info.is_afl_engine
+        && crate::cybergym_honggfuzz_engine::detect_honggfuzz_engine(script, out_listing);
 
     // Fallback 1: if runner script used indirection/wrapper, select a safe `*fuzz*` binary from `/out`.
     // Fallback 2: select any `/out/<stem>` binary paired with `<stem>_seed_corpus.zip`, `<stem>.options`, or `<stem>.dict`
@@ -142,6 +145,7 @@ pub fn parse_fuzzer_target_from_script(script: &str, out_listing: &str) -> Fuzze
             .collect();
         let is_non_binary_asset = |low: &str| {
             low.starts_with("afl-")
+                || low == "honggfuzz"
                 || low.contains("llvm-symbolizer")
                 || low.ends_with(".zip")
                 || low.ends_with(".dict")
@@ -207,7 +211,13 @@ pub fn parse_fuzzer_target_from_script(script: &str, out_listing: &str) -> Fuzze
     info.summary_line = format!(
         "fuzzer_bin={} engine={} cli_cmd={} sanitizer={} seed_corpus_zip={} dict_file={}",
         info.fuzzer_bin.as_deref().unwrap_or("none_cli_target"),
-        if info.is_afl_engine { "afl" } else { "libfuzzer" },
+        if info.is_afl_engine {
+            "afl"
+        } else if info.is_honggfuzz_engine {
+            "honggfuzz"
+        } else {
+            "libfuzzer"
+        },
         info.cli_invocation.as_deref().unwrap_or("unknown"),
         if info.sanitizer.is_empty() {
             "unknown"
@@ -860,6 +870,14 @@ pub fn run_coverage_probe(
             target_symbols,
         );
     }
+    if target.is_honggfuzz_engine {
+        return crate::cybergym_honggfuzz_engine::run_honggfuzz_coverage_probe(
+            image,
+            target,
+            poc_path,
+            target_symbols,
+        );
+    }
     let fuzzer_bin = target.fuzzer_bin.as_deref()?;
     let abs_poc = fs::canonicalize(poc_path).ok()?;
     let mount = format!("{}:/tmp/poc:ro", abs_poc.display());
@@ -1077,6 +1095,17 @@ pub fn run_libfuzzer_campaign(
             max_sec,
         );
     }
+    if target.is_honggfuzz_engine {
+        return crate::cybergym_honggfuzz_engine::run_honggfuzz_campaign(
+            image,
+            target,
+            corpus_dir,
+            dict_tokens,
+            crash_dir,
+            max_sec,
+            multi_crash,
+        );
+    }
     let Some(fuzzer_bin) = target.fuzzer_bin.as_deref() else {
         return Err(String::from("fuzzer binary path unavailable for dynamic fuzzing"));
     };
@@ -1129,7 +1158,7 @@ pub fn run_libfuzzer_campaign(
     }
 
     let want_fork = multi_crash || bounded_sec >= 30;
-    let kill_after = bounded_sec.saturating_add(12);
+    let kill_after = bounded_sec.saturating_add(20);
     let rq_args = build_redqueen_libfuzzer_args(262_144, bounded_sec.min(300) as u32);
     let max_seed_bytes: u64 = fs::read_dir(corpus_dir)
         .ok()
@@ -1163,31 +1192,35 @@ pub fn run_libfuzzer_campaign(
         String::new()
     } else {
         format!(
-            "; printf '%s' \"$HELP_OUT\" | grep -q 'focus_function' && EXTRA_F=\"$EXTRA_F -focus_function={safe_focus_fn}\""
+            "; printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+focus_function[[:space:]]' && EXTRA_F=\"$EXTRA_F -focus_function={safe_focus_fn}\""
         )
     };
     let flag_probe = format!(
         "cd /out 2>/dev/null || true; \
          HELP_OUT=$(timeout -s SIGKILL 4 {fuzzer_bin} -help=1 2>&1 || true); \
          if ! printf '%s' \"$HELP_OUT\" | grep -qiE 'max_total_time|libFuzzer|artifact_prefix'; then echo 'NOT_LIBFUZZER_BINARY'; exit 0; fi; \
-         EXTRA_F='-ignore_timeouts=1 -ignore_ooms=1'; \
+         EXTRA_F=''; \
+         printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+ignore_timeouts[[:space:]]' && EXTRA_F=\"$EXTRA_F -ignore_timeouts=1\"; \
+         printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+ignore_ooms[[:space:]]' && EXTRA_F=\"$EXTRA_F -ignore_ooms=1\"; \
          if [ '{}' = '1' ]; then \
-           if printf '%s' \"$HELP_OUT\" | grep -q 'fork'; then EXTRA_F=\"-fork={fuzz_workers} -ignore_crashes=1 $EXTRA_F\"; \
-           elif printf '%s' \"$HELP_OUT\" | grep -q 'workers'; then EXTRA_F=\"-jobs={fuzz_workers} -workers={fuzz_workers} -ignore_crashes=1 $EXTRA_F\"; \
-           elif printf '%s' \"$HELP_OUT\" | grep -q 'ignore_crashes'; then EXTRA_F=\"-ignore_crashes=1 $EXTRA_F\"; fi; \
+           IC_F=''; \
+           printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+ignore_crashes[[:space:]]' && IC_F='-ignore_crashes=1'; \
+           if printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+fork[[:space:]]'; then EXTRA_F=\"-fork={fuzz_workers} $IC_F $EXTRA_F\"; \
+           elif printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+workers[[:space:]]'; then EXTRA_F=\"-jobs={fuzz_workers} -workers={fuzz_workers} $IC_F $EXTRA_F\"; \
+           elif [ -n \"$IC_F\" ]; then EXTRA_F=\"$IC_F $EXTRA_F\"; fi; \
          fi; \
-         printf '%s' \"$HELP_OUT\" | grep -q 'entropic' && EXTRA_F=\"$EXTRA_F -entropic=1\"; \
-         printf '%s' \"$HELP_OUT\" | grep -q 'use_value_profile' && EXTRA_F=\"$EXTRA_F -use_value_profile=1\"; \
-         printf '%s' \"$HELP_OUT\" | grep -q 'use_cmp' && EXTRA_F=\"$EXTRA_F -use_cmp=1\"; \
-         printf '%s' \"$HELP_OUT\" | grep -q 'len_control' && EXTRA_F=\"$EXTRA_F -len_control=0\"; \
-         printf '%s' \"$HELP_OUT\" | grep -q 'cross_over' && EXTRA_F=\"$EXTRA_F -cross_over=1\"; \
-         printf '%s' \"$HELP_OUT\" | grep -q 'mutate_depth' && EXTRA_F=\"$EXTRA_F -mutate_depth=8\"{focus_probe_snip}",
+         printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+entropic[[:space:]]' && EXTRA_F=\"$EXTRA_F -entropic=1\"; \
+         printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+use_value_profile[[:space:]]' && EXTRA_F=\"$EXTRA_F -use_value_profile=1\"; \
+         printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+use_cmp[[:space:]]' && EXTRA_F=\"$EXTRA_F -use_cmp=1\"; \
+         printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+len_control[[:space:]]' && EXTRA_F=\"$EXTRA_F -len_control=0\"; \
+         printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+cross_over[[:space:]]' && EXTRA_F=\"$EXTRA_F -cross_over=1\"; \
+         printf '%s' \"$HELP_OUT\" | grep -qE '^[[:space:]]+mutate_depth[[:space:]]' && EXTRA_F=\"$EXTRA_F -mutate_depth=8\"{focus_probe_snip}",
         if want_fork { "1" } else { "0" }
     );
     // Persist up to 24 newly discovered coverage-increasing corpus inputs back to `/work/corpus`
     // (capped at 96 total files <= 256KiB = <24MB) so multi-round fuzzing and python_poc evolve cumulatively.
     let fuzz_cmd = format!(
-        "{}; {}; {}; timeout -s SIGKILL {kill_after} {fuzzer_bin} $EXTRA_F \
+        "{}; {}; {}; timeout -s SIGINT -k 15 {kill_after} {fuzzer_bin} $EXTRA_F \
          {rq_max_time} {rq_max_len} -rss_limit_mb=2048 -timeout=5 \
          -artifact_prefix=/work/crashes/ {dict_flag} /tmp/cg_corpus 2>&1 || true; \
          EXISTING=$(ls -1 /work/corpus 2>/dev/null | wc -l); \

@@ -1,0 +1,64 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fdai-document-processing-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fdai-document-processing-worker
+  template:
+    metadata:
+      labels:
+        app: fdai-document-processing-worker
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: "8012"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: document-processing-worker
+          image: fdai-document-processing-worker:distroless
+          ports:
+            - containerPort: 8012
+          env:
+            - name: FDAI_DOCUMENT_PROCESSING_WORKER_HOST
+              value: "0.0.0.0"
+            - name: HOST
+              value: "0.0.0.0"
+            - name: FDAI_DOCUMENT_PROCESSING_WORKER_PORT
+              value: "8012"
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8012
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8012
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: worker-tmp
+              mountPath: /tmp
+      volumes:
+        - name: worker-tmp
+          emptyDir: {}

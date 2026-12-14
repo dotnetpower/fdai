@@ -1,12 +1,9 @@
-import { useEffect, useRef, useState } from "preact/hooks";
-import { hubApi, type HubSetupStatus } from "../api";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import type { HubSetupStatus } from "../api";
 import {
   getEntraSession,
-  isRemoteMsalSession,
   refreshEntraSession,
   requestEntraLogin,
-  requestEntraLogout,
-  signOutEntraMsal,
   subscribeEntraSession,
   type EntraSessionStatus,
 } from "../auth";
@@ -14,8 +11,13 @@ import { NAV_GROUPS, isNavItemActive, type NavItemId } from "../navigation";
 import type { Route } from "../router";
 import { tr, useHubLocale } from "../locale";
 import { Link } from "./link";
-import { CatalogIcon, EnrollmentsIcon, InstallationsIcon } from "./nav-icons";
-import { useDisclosurePanel } from "./use-disclosure-panel";
+import {
+  AuditIcon,
+  CatalogIcon,
+  DeployIcon,
+  InstallationsIcon,
+  ReleasesIcon,
+} from "./nav-icons";
 
 /** Lets a screen (for example, the onboarding launchpad) open the sidebar sign-in dialog. */
 export const OPEN_ENTRA_LOGIN_EVENT = "fdai-hub-open-entra-login";
@@ -25,8 +27,10 @@ export function openEntraLoginDialog(): void {
 }
 
 function NavIcon({ id }: { id: NavItemId }) {
-  if (id === "updates") return <CatalogIcon />;
-  if (id === "enrollments") return <EnrollmentsIcon />;
+  if (id === "updates") return <ReleasesIcon />;
+  if (id === "catalog") return <CatalogIcon />;
+  if (id === "deploy") return <DeployIcon />;
+  if (id === "audit") return <AuditIcon />;
   return <InstallationsIcon />;
 }
 
@@ -36,117 +40,33 @@ export function useEntraSession(): EntraSessionStatus | null {
   return state;
 }
 
-export function Nav({ route }: { route: Route }) {
-  const [locale, setLocale] = useHubLocale();
-  const [theme, setTheme] = useState<"light" | "dark">(() => {
-    try {
-      const saved = localStorage.getItem("fdai-hub-theme");
-      if (saved === "dark" || saved === "light") return saved;
-    } catch {
-      // Ignore storage errors
-    }
-    return "light";
-  });
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    try {
-      localStorage.setItem("fdai-hub-theme", theme);
-    } catch {
-      // Ignore storage errors
-    }
-  }, [theme]);
-  const entraStatus = useEntraSession();
-  const [entraDialogOpen, setEntraDialogOpen] = useState(false);
-  const [principalInput, setPrincipalInput] = useState("");
-  const [tenantInput, setTenantInput] = useState("");
-  const [authBusy, setAuthBusy] = useState(false);
-  const [authError, setAuthError] = useState("");
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const [setupStatus, setSetupStatus] = useState<HubSetupStatus | null>(null);
-  // Compact shell (tablet and phone): account, runtime identity, language, and theme fold into one
-  // disclosure panel so the top bar keeps only the brand and the three destinations. The wide
-  // sidebar always shows these controls, so the state only matters while the toggle is visible.
-  const controls = useDisclosurePanel(JSON.stringify(route), dialogRef);
+export interface NavProps {
+  route: Route;
+  setupStatus: HubSetupStatus | null;
+  entraStatus: EntraSessionStatus | null;
+}
 
-  // The runtime identity card and the pending badge are advisory: a failed or unauthorized
-  // status read leaves both hidden instead of blocking navigation.
-  useEffect(() => {
-    let active = true;
-    hubApi.getSetupStatus()
-      .then((status) => {
-        if (active) setSetupStatus(status);
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, [route.kind]);
+export function Nav({ route, setupStatus, entraStatus }: NavProps) {
+  const [locale] = useHubLocale();
   const pendingCount = setupStatus?.pending_count ?? 0;
-
-  useEffect(() => {
-    const open = () => setEntraDialogOpen(true);
-    window.addEventListener(OPEN_ENTRA_LOGIN_EVENT, open);
-    return () => window.removeEventListener(OPEN_ENTRA_LOGIN_EVENT, open);
-  }, []);
-
-  useEffect(() => {
-    if (!entraDialogOpen) return;
-    dialogRef.current?.showModal();
-    void refreshEntraSession().then((latest) => {
-      const def = latest?.detected_accounts?.[0];
-      if (def) {
-        setPrincipalInput((prev) => prev || def.principal);
-        setTenantInput((prev) => prev || def.tenant_id);
-      }
-    });
-    return () => {
-      dialogRef.current?.close();
-    };
-  }, [entraDialogOpen]);
-
-  async function handleWorkstationSignIn(principal?: string, tenantId?: string, label?: string) {
-    setAuthBusy(true);
-    setAuthError("");
-    try {
-      await requestEntraLogin({
-        mode: "workstation",
-        principal: (principal ?? principalInput).trim(),
-        tenant_id: (tenantId ?? tenantInput).trim(),
-        display_name: label ?? "",
-      });
-      setEntraDialogOpen(false);
-    } catch (failure) {
-      setAuthError(failure instanceof Error ? failure.message : "Entra ID sign-in failed.");
-    } finally {
-      setAuthBusy(false);
-    }
-  }
-
-  async function handleSignOut() {
-    setAuthBusy(true);
-    setAuthError("");
-    try {
-      if (isRemoteMsalSession()) {
-        await signOutEntraMsal();
-        return;
-      }
-      await requestEntraLogout();
-    } finally {
-      setAuthBusy(false);
-    }
-  }
+  const remoteMode = Boolean(setupStatus?.remote_mode);
+  const signedIn = Boolean(entraStatus?.authenticated && entraStatus.session);
 
   return (
     <aside
       class="side"
-      data-controls={controls.open ? "open" : "closed"}
       aria-label={tr(locale, "Workspace sidebar", "작업 영역 사이드바")}
     >
       <div class="brand">
-        <img class="brand-logo" src={`${import.meta.env.BASE_URL}brand/fdai-logo.png`} alt="" />
-        <span class="brand-wordmark">FDAI</span>
-        <span class="brand-separator" aria-hidden="true" />
-        <span class="brand-product">Lifecycle Hub</span>
+        <img class="brand-logo" src={`${import.meta.env.BASE_URL}brand/fdai-logo.png`} alt="FDAI" />
+        <div class="brand-text">
+          <span class="brand-row">
+            <strong>FDAI</strong>
+            <span class="brand-sep" aria-hidden="true" />
+            <span>Lifecycle Hub</span>
+          </span>
+          <small>{tr(locale, "Lifecycle control plane", "라이프사이클 컨트롤 플레인")}</small>
+        </div>
       </div>
       <nav class="side-nav" aria-label="Lifecycle Hub">
         {NAV_GROUPS.map((group) => (
@@ -166,7 +86,7 @@ export function Nav({ route }: { route: Route }) {
                     >
                       <NavIcon id={item.id} />
                       <span class="it-label">{tr(locale, item.en, item.ko)}</span>
-                      {item.id === "enrollments" && pendingCount > 0 && (
+                      {item.id === "deploy" && pendingCount > 0 && (
                         <span
                           class="side-count-badge"
                           aria-label={tr(locale, `${pendingCount} pending`, `대기 ${pendingCount}건`)}
@@ -182,213 +102,214 @@ export function Nav({ route }: { route: Route }) {
           </div>
         ))}
       </nav>
-      <button
-        ref={controls.triggerRef}
-        type="button"
-        class="btn side-controls-toggle"
-        aria-expanded={controls.open}
-        aria-controls="hub-side-controls"
-        aria-label={tr(locale, "Account and display settings", "계정 및 화면 설정")}
-        title={tr(locale, "Account and display settings", "계정 및 화면 설정")}
-        onClick={controls.toggle}
-      >
-        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
-          <path d="M3 6h7M14 6h3M3 14h3M10 14h7" />
-          <circle cx="12" cy="6" r="2" />
-          <circle cx="8" cy="14" r="2" />
-        </svg>
-        <span class="side-controls-label" aria-hidden="true">{tr(locale, "Settings", "설정")}</span>
-        <span
-          class={`side-dot side-controls-dot ${entraStatus?.authenticated ? "ok" : "warn"}`}
-          aria-hidden="true"
-        />
-      </button>
-      <div class="side-foot" id="hub-side-controls" ref={controls.panelRef}>
-        {setupStatus && (
-          <div
-            class="side-mode-card"
-            role="group"
-            aria-label={tr(locale, "Hub runtime identity", "허브 실행 경계")}
-          >
-            <div class="side-mode-row">
-              <span class={`side-dot ${setupStatus.remote_mode ? "ok" : "warn"}`} aria-hidden="true" />
-              <strong>
-                {setupStatus.remote_mode
-                  ? tr(locale, "Remote Entra ID Hub", "원격 Entra ID 허브")
-                  : tr(locale, "Local Bootstrap Hub", "로컬 부트스트랩 허브")}
-              </strong>
-            </div>
-            <div class="side-mode-meta mono" title={setupStatus.hub_key_id}>
-              {setupStatus.hub_key_id.slice(0, 16)} · {setupStatus.storage_backend}
-            </div>
-          </div>
+      <div class="side-note" role="group" aria-label={tr(locale, "Hub runtime boundary", "허브 실행 경계")}>
+        <div class="side-note-head">
+          <span
+            class={`status-dot ${signedIn || !remoteMode ? "is-live" : "is-warn"}`}
+            aria-hidden="true"
+          />
+          <strong>
+            {remoteMode
+              ? signedIn
+                ? tr(locale, "Entra ID verified", "Entra ID 인증됨")
+                : tr(locale, "Remote Entra ID Hub", "원격 Entra ID 허브")
+              : signedIn
+              ? tr(locale, "Local Hub · Entra linked", "로컬 허브 · Entra 연결됨")
+              : tr(locale, "Local Bootstrap Hub", "로컬 부트스트랩 허브")}
+          </strong>
+        </div>
+        <p>
+          {signedIn && entraStatus?.session
+            ? `${entraStatus.session.principal}${setupStatus ? ` · ${setupStatus.storage_backend}` : ""}`
+            : remoteMode
+            ? tr(
+                locale,
+                "Remote boundary. Sign in with Entra ID in the top bar for operator changes.",
+                "원격 실행 경계입니다. 상단에서 Entra ID로 로그인해야 관리 작업을 실행할 수 있습니다.",
+              )
+            : tr(
+                locale,
+                "Local executor ready without Entra ID. Link Entra ID in the top bar for personal audit attribution.",
+                "Entra ID 없이 바로 사용할 수 있습니다. 감사 귀속이 필요하면 상단에서 선택 연결하세요.",
+              )}
+        </p>
+        {setupStatus?.hub_key_id && (
+          <p class="mono side-note-meta" title={setupStatus.hub_key_id}>
+            {setupStatus.hub_key_id.slice(0, 14)} · {setupStatus.storage_backend}
+          </p>
         )}
-        <div class="side-entra">
-          <div class="side-entra-row">
-            <span class="side-entra-status">
-              <span class={`side-dot ${entraStatus?.authenticated ? "ok" : "warn"}`} aria-hidden="true" />
-              <strong>
-                {entraStatus?.authenticated && entraStatus.session
-                  ? entraStatus.session.principal
-                  : tr(locale, "Not signed in", "Entra ID 미로그인")}
-              </strong>
-            </span>
-          </div>
-          <div class="side-entra-actions">
-            {entraStatus?.authenticated ? (
-              <>
-                {!isRemoteMsalSession() && (
-                  <button
-                    type="button"
-                    class="btn"
-                    onClick={() => setEntraDialogOpen(true)}
-                    disabled={authBusy}
-                  >
-                    {tr(locale, "Account", "계정 전환")}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  class="btn"
-                  onClick={() => void handleSignOut()}
-                  disabled={authBusy}
-                >
-                  {tr(locale, "Sign out", "로그아웃")}
-                </button>
-              </>
-            ) : (
+      </div>
+    </aside>
+  );
+}
+
+export interface EntraSignInDialogProps {
+  open: boolean;
+  remoteMode: boolean;
+  entraStatus: EntraSessionStatus | null;
+  onClose: () => void;
+}
+
+export function EntraSignInDialog({
+  open,
+  remoteMode,
+  entraStatus,
+  onClose,
+}: EntraSignInDialogProps) {
+  const [locale] = useHubLocale();
+  const [principalInput, setPrincipalInput] = useState("");
+  const [tenantInput, setTenantInput] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState("");
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    void refreshEntraSession().then((latest) => {
+      const def = latest?.detected_accounts?.[0];
+      if (def) {
+        setPrincipalInput((prev) => prev || def.principal);
+        setTenantInput((prev) => prev || def.tenant_id);
+      }
+    });
+    return () => {
+      if (dialog?.open) dialog.close();
+    };
+  }, [open]);
+
+  if (!open) return null;
+
+  async function handleWorkstationSignIn(principal?: string, tenantId?: string, label?: string) {
+    setAuthBusy(true);
+    setAuthError("");
+    try {
+      await requestEntraLogin({
+        mode: "workstation",
+        principal: (principal ?? principalInput).trim(),
+        tenant_id: (tenantId ?? tenantInput).trim(),
+        display_name: label ?? "",
+      });
+      onClose();
+    } catch (failure) {
+      setAuthError(failure instanceof Error ? failure.message : "Entra ID sign-in failed.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      class="entra-dialog"
+      aria-labelledby="hub-entra-dialog-title"
+      onClose={onClose}
+    >
+      <h2 id="hub-entra-dialog-title" class="panel-title">
+        {tr(locale, "Microsoft Entra ID Operator Identity", "Microsoft Entra ID 운영자 신원 연결")}
+      </h2>
+      <p class="note">
+        {remoteMode
+          ? tr(
+              locale,
+              "Remote Hub mode requires a verified Microsoft Entra ID operator session for approvals, channel updates, and audit logs.",
+              "원격 허브 모드에서는 승인, 채널 변경, 감사 로그 기록을 위해 검증된 Microsoft Entra ID 로그인이 필수입니다.",
+            )
+          : tr(
+              locale,
+              "Optional in local mode — you can already browse, accept catalogs, and deploy via /setup as local-operator. Linking Entra ID records your personal identity on approvals and audit history.",
+              "로컬 모드에서는 필수가 아닙니다 — 로그인 없이도 탐색·카탈로그 승인·/setup 배포가 가능합니다. 연결하면 승인 및 감사 이력에 local-operator 대신 귀하의 계정이 기록됩니다.",
+            )}
+      </p>
+
+      <div class="lc-auth-compare is-dialog">
+        <div class="lc-auth-role">
+          <strong>{tr(locale, "Entra ID (This dialog)", "Entra ID (현재 창)")}</strong>
+          <p>
+            {tr(
+              locale,
+              "Attributes Hub approvals and audit events. Mandatory in remote/team Hubs; optional locally.",
+              "Hub 승인·감사 이력의 작업자 신원을 기록합니다. 원격/팀 허브 필수 · 로컬 선택.",
+            )}
+          </p>
+        </div>
+        <div class="lc-auth-role">
+          <strong>{tr(locale, "Azure CLI (az login in /setup)", "Azure CLI (/setup의 az login)")}</strong>
+          <p>
+            {tr(
+              locale,
+              "Authorizes actual Azure resource provisioning on your local executor. Tokens never enter the Hub.",
+              "실제 Azure 리소스 생성 권한으로 로컬 실행기에서만 사용됩니다. 토큰은 Hub로 전송되지 않습니다.",
+            )}
+          </p>
+        </div>
+      </div>
+
+      {authError && <p class="banner fail" role="alert">{authError}</p>}
+      {(entraStatus?.detected_accounts?.length ?? 0) > 0 && (
+        <div class="entra-detected-list">
+          <strong class="soft">
+            {tr(locale, "Detected Workstation Accounts (az login)", "감지된 로컬 워크스테이션 계정 (az login)")}
+          </strong>
+          {(entraStatus?.detected_accounts ?? []).map((acct) => (
+            <div key={`${acct.principal}-${acct.tenant_id}`} class="entra-detected-item">
+              <div>
+                <div><strong>{acct.principal}</strong></div>
+                <div class="soft mono">{acct.tenant_label} ({acct.tenant_id.slice(0, 8)}...)</div>
+              </div>
               <button
                 type="button"
                 class="btn primary"
-                onClick={() => setEntraDialogOpen(true)}
                 disabled={authBusy}
+                onClick={() => void handleWorkstationSignIn(acct.principal, acct.tenant_id, `${acct.principal} (${acct.tenant_label})`)}
               >
-                {tr(locale, "Sign in with Entra ID", "Entra ID 로그인")}
-              </button>
-            )}
-          </div>
-        </div>
-        <div class="side-locale">
-          <span>{tr(locale, "Language", "언어")}</span>
-          <div class="side-locale-actions">
-            <div class="lc-segmented" role="group" aria-label={tr(locale, "Language", "언어 선택")}>
-              <button
-                type="button"
-                class={`lc-seg-btn ${locale === "en" ? "is-active" : ""}`}
-                aria-pressed={locale === "en"}
-                lang="en"
-                onClick={() => setLocale("en")}
-              >
-                EN
-              </button>
-              <button
-                type="button"
-                class={`lc-seg-btn ${locale === "ko" ? "is-active" : ""}`}
-                aria-pressed={locale === "ko"}
-                lang="ko"
-                onClick={() => setLocale("ko")}
-              >
-                한국어
+                {tr(locale, "1-Click Sign In", "원클릭 연결")}
               </button>
             </div>
-            <button
-              type="button"
-              class="btn side-theme-btn"
-              aria-label={theme === "dark" ? tr(locale, "Switch to light theme", "라이트 테마") : tr(locale, "Switch to dark theme", "다크 테마")}
-              title={theme === "dark" ? tr(locale, "Light theme", "라이트 테마") : tr(locale, "Dark theme", "다크 테마")}
-              onClick={() => setTheme((cur) => (cur === "dark" ? "light" : "dark"))}
-            >
-              <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-                <circle cx="10" cy="10" r="5.5" />
-                <path d="M10 4.5v11a5.5 5.5 0 000-11z" fill="currentColor" />
-              </svg>
-            </button>
-          </div>
+          ))}
         </div>
-      </div>
-      {entraDialogOpen && (
-        <dialog
-          ref={dialogRef}
-          class="entra-dialog"
-          aria-labelledby="hub-entra-dialog-title"
-          onClose={() => setEntraDialogOpen(false)}
-        >
-          <h2 id="hub-entra-dialog-title" class="panel-title">
-            {tr(locale, "Microsoft Entra ID Operator Sign-In", "Microsoft Entra ID 운영자 로그인")}
-          </h2>
-          <p class="note">
-            {tr(
-              locale,
-              "Bind your Microsoft Entra ID operator identity for execution schedule changes, application binding, and audit attribution.",
-              "실행 일정 변경, 애플리케이션 바인딩 및 감사 기록 귀속을 위해 Microsoft Entra ID 운영자 계정을 연결합니다.",
-            )}
-          </p>
-          {authError && <p class="banner fail" role="alert">{authError}</p>}
-          {(entraStatus?.detected_accounts?.length ?? 0) > 0 && (
-            <div class="entra-detected-list">
-              <strong class="soft">
-                {tr(locale, "Detected Workstation Accounts (az login)", "감지된 로컬 워크스테이션 계정 (az login)")}
-              </strong>
-              {(entraStatus?.detected_accounts ?? []).map((acct) => (
-                <div key={`${acct.principal}-${acct.tenant_id}`} class="entra-detected-item">
-                  <div>
-                    <div><strong>{acct.principal}</strong></div>
-                    <div class="soft mono">{acct.tenant_label} ({acct.tenant_id.slice(0, 8)}...)</div>
-                  </div>
-                  <button
-                    type="button"
-                    class="btn primary"
-                    disabled={authBusy}
-                    onClick={() => void handleWorkstationSignIn(acct.principal, acct.tenant_id, `${acct.principal} (${acct.tenant_label})`)}
-                  >
-                    {tr(locale, "1-Click Sign In", "원클릭 로그인")}
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-          <details open={(entraStatus?.detected_accounts?.length ?? 0) === 0}>
-            <summary>{tr(locale, "Sign in with custom UPN and Tenant ID", "직접 UPN 및 테넌트 ID 입력")}</summary>
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                void handleWorkstationSignIn();
-              }}
-            >
-              <label>
-                {tr(locale, "Operator UPN / Email", "운영자 UPN / 이메일")}
-                <input
-                  class="input"
-                  required
-                  value={principalInput}
-                  placeholder="operator@example.com"
-                  onInput={(event) => setPrincipalInput(event.currentTarget.value)}
-                />
-              </label>
-              <label>
-                {tr(locale, "Entra Tenant ID (UUID)", "Entra 테넌트 ID (UUID)")}
-                <input
-                  class="input mono"
-                  required
-                  value={tenantInput}
-                  placeholder="00000000-0000-0000-0000-000000000000"
-                  onInput={(event) => setTenantInput(event.currentTarget.value)}
-                />
-              </label>
-              <div class="acts acts-gap-sm">
-                <button type="submit" class="btn primary" disabled={authBusy}>
-                  {tr(locale, "Sign in", "로그인")}
-                </button>
-              </div>
-            </form>
-          </details>
-          <div class="acts acts-gap-md acts-end">
-            <button type="button" class="btn" onClick={() => setEntraDialogOpen(false)}>
-              {tr(locale, "Close", "닫기")}
-            </button>
-          </div>
-        </dialog>
       )}
-    </aside>
+      <details open={(entraStatus?.detected_accounts?.length ?? 0) === 0}>
+        <summary>{tr(locale, "Sign in with custom UPN and Tenant ID", "직접 UPN 및 테넌트 ID 입력")}</summary>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleWorkstationSignIn();
+          }}
+        >
+          <label>
+            {tr(locale, "Operator UPN / Email", "운영자 UPN / 이메일")}
+            <input
+              class="input"
+              required
+              value={principalInput}
+              placeholder="operator@example.com"
+              onInput={(event) => setPrincipalInput(event.currentTarget.value)}
+            />
+          </label>
+          <label>
+            {tr(locale, "Entra Tenant ID (UUID)", "Entra 테넌트 ID (UUID)")}
+            <input
+              class="input mono"
+              required
+              value={tenantInput}
+              placeholder="00000000-0000-0000-0000-000000000000"
+              onInput={(event) => setTenantInput(event.currentTarget.value)}
+            />
+          </label>
+          <div class="acts acts-gap-sm">
+            <button type="submit" class="btn primary" disabled={authBusy}>
+              {tr(locale, "Link identity", "신원 연결")}
+            </button>
+          </div>
+        </form>
+      </details>
+      <div class="acts acts-gap-md acts-end">
+        <button type="button" class="btn" onClick={onClose}>
+          {tr(locale, "Close", "닫기")}
+        </button>
+      </div>
+    </dialog>
   );
 }

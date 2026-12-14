@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 350" width="1180" height="350">
+  <defs>
+    <linearGradient id="stageBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0D1E38" stop-opacity="0.0"/>
+      <stop offset="100%" stop-color="#0A2538" stop-opacity="0.0"/>
+    </linearGradient>
+    <linearGradient id="t0Grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0F2942" stop-opacity="0.92"/>
+    </linearGradient>
+    <linearGradient id="t1Grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#0F2942" stop-opacity="0.92"/>
+    </linearGradient>
+    <linearGradient id="t2Grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#0F2942" stop-opacity="0.92"/>
+    </linearGradient>
+    <linearGradient id="gateGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0EA5A4" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0.24"/>
+    </linearGradient>
+    <marker id="arrowMint" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#34D399"/>
+    </marker>
+    <marker id="arrowSky" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#38BDF8"/>
+    </marker>
+  </defs>
+
+  <rect width="1180" height="350" fill="url(#stageBg)"/>
+
+  <!-- Step 1: Signal & Ontology Grounding -->
+  <rect x="18" y="42" width="198" height="222" rx="16" fill="#0F223D" stroke="#38BDF8" stroke-opacity="0.38" stroke-width="1.4"/>
+  <rect x="34" y="60" width="96" height="24" rx="12" fill="#38BDF8" fill-opacity="0.16"/>
+  <text x="82" y="76" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#7DD3FC">STEP 01</text>
+  <text x="34" y="114" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="17" font-weight="700" fill="#F8FAFC">Intent &amp; Ontology</text>
+  <text x="34" y="138" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="13" fill="#CBD5E1">실시간 텔레메트리</text>
+  <text x="34" y="158" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="13" fill="#CBD5E1">토폴로지 + 시간 상관</text>
+  <rect x="34" y="182" width="166" height="64" rx="10" fill="#09162B" stroke="#334155" stroke-width="1"/>
+  <text x="48" y="206" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11.5" font-weight="700" fill="#34D399">Freshness &amp; Scope</text>
+  <text x="48" y="228" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" fill="#94A3B8">근거 부족 시 즉시 보류</text>
+
+  <!-- Connector 1 -> 2 -->
+  <line x1="216" y1="153" x2="254" y2="153" stroke="#38BDF8" stroke-width="2.2" marker-end="url(#arrowSky)"/>
+
+  <!-- Step 2: Trust Router (T0 / T1 / T2) -->
+  <rect x="260" y="20" width="276" height="266" rx="18" fill="#0D1E36" stroke="#34D399" stroke-opacity="0.45" stroke-width="1.5"/>
+  <text x="282" y="50" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12" font-weight="700" letter-spacing="0.6" fill="#34D399">STEP 02 - TRUST ROUTER</text>
+
+  <rect x="280" y="66" width="236" height="62" rx="12" fill="url(#t0Grad)" stroke="#10B981" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="298" y="92" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="14" font-weight="700" fill="#F8FAFC">T0 Deterministic Rules</text>
+  <text x="298" y="114" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11.5" fill="#CBD5E1">반복 장애 및 정책 위반 즉시 판별</text>
+
+  <rect x="280" y="138" width="236" height="62" rx="12" fill="url(#t1Grad)" stroke="#38BDF8" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="298" y="164" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="14" font-weight="700" fill="#F8FAFC">T1 Policy &amp; Graph Check</text>
+  <text x="298" y="186" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11.5" fill="#CBD5E1">OPA 정책 및 리소스 영향 범위 검증</text>
+
+  <rect x="280" y="210" width="236" height="62" rx="12" fill="url(#t2Grad)" stroke="#818CF8" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="298" y="236" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="14" font-weight="700" fill="#F8FAFC">T2 Bounded Reasoning</text>
+  <text x="298" y="258" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11.5" fill="#CBD5E1">잔여 모호성에만 근거 기반 LLM 호출</text>
+
+  <!-- Connector 2 -> 3 -->
+  <line x1="536" y1="153" x2="574" y2="153" stroke="#34D399" stroke-width="2.2" marker-end="url(#arrowMint)"/>
+
+  <!-- Step 3: 7 Safeguards & Approval Gate -->
+  <rect x="580" y="42" width="272" height="222" rx="16" fill="#0F223D" stroke="#10B981" stroke-opacity="0.5" stroke-width="1.5"/>
+  <rect x="598" y="60" width="128" height="24" rx="12" fill="#10B981" fill-opacity="0.18"/>
+  <text x="662" y="76" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#34D399">STEP 03 - GATE</text>
+  <text x="598" y="112" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="17" font-weight="700" fill="#F8FAFC">7 Safety Safeguards</text>
+
+  <rect x="598" y="128" width="114" height="30" rx="8" fill="url(#gateGrad)" stroke="#34D399" stroke-opacity="0.35"/>
+  <text x="655" y="147" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#E2E8F0">Dry-Run 검증</text>
+  <rect x="720" y="128" width="114" height="30" rx="8" fill="url(#gateGrad)" stroke="#34D399" stroke-opacity="0.35"/>
+  <text x="777" y="147" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#E2E8F0">Blast Radius</text>
+
+  <rect x="598" y="166" width="114" height="30" rx="8" fill="url(#gateGrad)" stroke="#34D399" stroke-opacity="0.35"/>
+  <text x="655" y="185" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#E2E8F0">Tested Rollback</text>
+  <rect x="720" y="166" width="114" height="30" rx="8" fill="url(#gateGrad)" stroke="#34D399" stroke-opacity="0.35"/>
+  <text x="777" y="185" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#E2E8F0">Target Lock</text>
+
+  <rect x="598" y="204" width="236" height="42" rx="10" fill="#09162B" stroke="#F59E0B" stroke-opacity="0.5"/>
+  <text x="716" y="229" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#FBBF24">Human Approval + Two-Phase Audit</text>
+
+  <!-- Connector 3 -> 4 -->
+  <line x1="852" y1="153" x2="890" y2="153" stroke="#34D399" stroke-width="2.2" marker-end="url(#arrowMint)"/>
+
+  <!-- Step 4: Independent Effect Verification -->
+  <rect x="896" y="42" width="266" height="222" rx="16" fill="#0F223D" stroke="#38BDF8" stroke-opacity="0.45" stroke-width="1.5"/>
+  <rect x="914" y="60" width="136" height="24" rx="12" fill="#38BDF8" fill-opacity="0.18"/>
+  <text x="982" y="76" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#7DD3FC">STEP 04 - VERIFY</text>
+  <text x="914" y="114" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="17" font-weight="700" fill="#F8FAFC">Independent Effect</text>
+  <text x="914" y="138" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="13" fill="#CBD5E1">API 200 성공만으로는 미완료</text>
+  <text x="914" y="158" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="13" fill="#CBD5E1">독립 관측으로 실제 회복 검증</text>
+  <rect x="914" y="182" width="230" height="64" rx="10" fill="#09162B" stroke="#10B981" stroke-opacity="0.45"/>
+  <text x="930" y="206" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11.5" font-weight="700" fill="#34D399">Audit &amp; Replay Receipt</text>
+  <text x="930" y="228" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" fill="#94A3B8">불일치 시 자동 롤백 또는 에스컬레이션</text>
+
+  <!-- Feedback Loop Arrow (Bottom) -->
+  <path d="M 1029 264 L 1029 316 Q 1029 328 1017 328 L 129 328 Q 117 328 117 316 L 117 272" fill="none" stroke="#38BDF8" stroke-opacity="0.65" stroke-width="1.8" stroke-dasharray="6 5" marker-end="url(#arrowSky)"/>
+  <rect x="444" y="314" width="292" height="24" rx="12" fill="#09162B" stroke="#38BDF8" stroke-opacity="0.35"/>
+  <text x="590" y="330" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#7DD3FC">Event-Bus Pub/Sub Evidence Feedback Loop</text>
+</svg>

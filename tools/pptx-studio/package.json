@@ -1,0 +1,18 @@
+{
+  "name": "@fdai/pptx-studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Keynote-grade OOXML PPTX compiler, HTML 16:9 canvas previewer, and visual/fact quality gate.",
+  "scripts": {
+    "studio": "node src/server.mjs",
+    "check-copy": "node src/cli.mjs check-copy --ir samples/fdai-keynote.ir.json",
+    "build-sample": "node src/cli.mjs build --ir samples/fdai-keynote.ir.json --facts samples/fdai-keynote.facts.json --out /tmp/pptx-studio-verify/fdai-keynote-sample.pptx --html /tmp/pptx-studio-verify/fdai-keynote-preview.html --capture-console http://127.0.0.1:5290/overview/dashboard",
+    "verify-visual": "node test/visual-verify.mjs /tmp/pptx-studio-verify",
+    "test": "node --test test/*.test.mjs",
+    "check": "node -e 'import(\"node:fs\").then(async ({readdirSync, statSync}) => { const {execFileSync} = await import(\"node:child_process\"); const walk = (d) => readdirSync(d).flatMap((f) => { const p = d + \"/\" + f; return statSync(p).isDirectory() ? walk(p) : /\\.(m?js)$/.test(f) ? [p] : []; }); for (const f of [...walk(\"src\"), ...walk(\"web\"), ...walk(\"test\")]) execFileSync(process.execPath, [\"--check\", f], {stdio: \"inherit\"}); })' && npm test"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

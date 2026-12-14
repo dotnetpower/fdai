@@ -54,13 +54,20 @@ pub const ENTRA_AND_GRAPH_LOG_ANALYTICS_KQL: &str = concat!(
     "ResultType=toint(coalesce(column_ifexists('ResultType', 0), 0)), ",
     "Location=coalesce(column_ifexists('Location', ''), ''), ",
     "LocationDetails=column_ifexists('LocationDetails', dynamic(null)), ",
+    "authenticationProtocol=coalesce(column_ifexists('AuthenticationProtocol', ''), ''), ",
+    "authenticationRequirement=coalesce(column_ifexists('AuthenticationRequirement', ''), ''), ",
+    "conditionalAccessStatus=coalesce(column_ifexists('ConditionalAccessStatus', ''), ''), ",
+    "clientAppUsed=coalesce(column_ifexists('ClientAppUsed', ''), ''), ",
+    "appDisplayName=coalesce(column_ifexists('AppDisplayName', ''), ''), ",
+    "appId=coalesce(column_ifexists('AppId', ''), ''), ",
+    "resourceDisplayName=coalesce(column_ifexists('ResourceDisplayName', ''), ''), ",
     "result=coalesce(column_ifexists('Result', ''), iff(toint(column_ifexists('ResultType', 0)) != 0, 'Failure', 'Success')), ",
     "targetRole=coalesce(tostring(column_ifexists('TargetResources', '')), '') ",
     "| limit 2000"
 );
 
 /// Server-side pre-aggregated KQL for high-volume Entra SigninLogs tenants (>1,000 events/30m),
-/// preserving IP-fanout Password Spray visibility without exceeding row limits.
+/// preserving IP-fanout Password Spray, MFA-block (50076/50079), and revoked SP secret (7000215) visibility.
 pub const ENTRA_SIGNIN_AGGREGATE_DETECTION_KQL: &str = concat!(
     "SigninLogs ",
     "| where TimeGenerated > ago(30m) ",
@@ -68,9 +75,11 @@ pub const ENTRA_SIGNIN_AGGREGATE_DETECTION_KQL: &str = concat!(
     "TimeGenerated=max(TimeGenerated), ",
     "distinctFailedUsers=dcountif(UserPrincipalName, tostring(ResultType) in ('50126','50053','50034','50055','50056','50057','50144')), ",
     "credFailCount=countif(tostring(ResultType) in ('50126','50053','50034','50055','50056','50057','50144')), ",
+    "mfaChallengeCount=countif(tostring(ResultType) in ('50076','50079')), ",
+    "revokedSecretCount=countif(tostring(ResultType) == '7000215'), ",
     "distinctSuccessUsers=dcountif(UserPrincipalName, tostring(ResultType) == '0') ",
     "by ipAddress=IPAddress ",
-    "| where distinctFailedUsers >= 5 ",
+    "| where distinctFailedUsers >= 5 or mfaChallengeCount >= 3 or revokedSecretCount >= 2 ",
     "| top 500 by distinctFailedUsers desc"
 );
 

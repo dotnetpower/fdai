@@ -918,7 +918,8 @@ fn build_benchmark_cognitive_context(
          [FDAI PEARL RUNG 2/3 CAUSAL SCM & ONTOLOGY ({})]\n\
          - Pearl Rung 2 do({}=0.95) -> {}: severed_edges={}, post_outcome={:.4}\n\
          - Pearl Rung 3 Counterfactual: factual={:.4} -> counterfactual={:.4} (ITE={:.4}, PN_est={:.4}, PS_est={:.4})\n\
-         - CoW Twin recommended_branch={} (branches={}, execution_authority=false)\n\n\
+         - CoW Twin recommended_branch={} (branches={}, execution_authority=false)\n\
+         - Causal Invariant Directive: {}\n\n\
          [FDAI SUTTON CONTINUAL RL OPTION-POLICY (OptionPolicy | self_reward=0.0 | benchmark_id_stripped=true)]\n\
          - Recommended Option: {} (bucket={}, Q={:.4}, Dyna_E[r]={:.4}, mode={})\n\
          - Option Guidance: {}",
@@ -943,6 +944,7 @@ fn build_benchmark_cognitive_context(
         causal_res.ps_est,
         causal_res.recommended_branch,
         causal_res.twin_branches_count,
+        causal_res.causal_invariant_directive,
         temporal_option,
         option_decision.state_bucket,
         option_decision.q_value,

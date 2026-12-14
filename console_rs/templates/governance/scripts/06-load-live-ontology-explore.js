@@ -1752,8 +1752,14 @@
                 ? `/api/v4/governance/ontology/instances?search=${encodeURIComponent(q)}&limit=20`
                 : "/api/v4/governance/ontology/instances?limit=16";
               const res = await govFetchAbortable("onto:search", url);
-              if (seq !== ontoSearchSeq || res?.aborted || !isGovernanceLiveMode()) return [];
-              const found = res && res.ok && res.data && res.data.data && Array.isArray(res.data.data.items) ? res.data.data.items : [];
+              if (res?.aborted) {
+                const err = new Error("Aborted");
+                err.name = "AbortError";
+                throw err;
+              }
+              if (seq !== ontoSearchSeq || !isGovernanceLiveMode()) return [];
+              const d = res && res.ok && res.data && res.data.data ? res.data.data : null;
+              const found = d && Array.isArray(d.resources) ? d.resources : (d && Array.isArray(d.items) ? d.items : []);
               if (countEl) {
                 if (q) { countEl.textContent = `운영 검색 ${found.length}건`; countEl.hidden = false; }
                 else countEl.hidden = true;

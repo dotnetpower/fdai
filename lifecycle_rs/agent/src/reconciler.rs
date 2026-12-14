@@ -1,0 +1,821 @@
+//! Outbound Lifecycle Hub polling, cryptographic Plan verification, 7-safeguard rollout/rollback,
+//! independent health observation, and signed report/state delivery for `fdai-agent`.
+
+use crate::executor::{KubectlExecutor, WorkloadExecutor};
+use crate::journal::{AgentTransitionJournal, TransitionPhase, TransitionRecord};
+use crate::plan_verifier::{
+    canonical_json_bytes, is_valid_k8s_namespace, verify_signed_plan, LocalEffectBoundary,
+    SignedUpgradePlan,
+};
+use fdai_http_runtime::axum::body::Bytes;
+use fdai_http_runtime::base64::engine::general_purpose::STANDARD as B64;
+use fdai_http_runtime::base64::Engine as _;
+use fdai_http_runtime::format_utc_rfc3339_now;
+use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
+use fdai_http_runtime::hyper::Request as HyperRequest;
+use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
+use fdai_http_runtime::hyper_util::client::legacy::Client;
+use fdai_http_runtime::hyper_util::rt::TokioExecutor;
+use fdai_http_runtime::ring::rand::SystemRandom;
+use fdai_http_runtime::ring::signature::Ed25519KeyPair;
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const MAX_HTTP_BODY_BYTES: usize = 256 * 1024;
+
+#[derive(Clone, Debug)]
+pub struct ReconcilerConfig {
+    pub hub_url: String,
+    pub installation_id: String,
+    pub namespace: String,
+    pub registry_prefix: String,
+    pub pinned_hub_key_id: String,
+    pub pinned_hub_public_key_b64: String,
+    pub allowed_entities: BTreeSet<String>,
+    pub journal_path: PathBuf,
+    pub key_file: PathBuf,
+    pub poll_interval_secs: u64,
+    pub rollout_timeout_secs: u64,
+    pub dry_run_only: bool,
+    pub max_cycles: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReconcileOutcome {
+    Idle,
+    AlreadyApplied {
+        plan_id: String,
+        target_release_id: String,
+    },
+    Rejected {
+        plan_id: String,
+        reason_code: String,
+    },
+    DryRunVerified {
+        plan_id: String,
+        target_release_id: String,
+    },
+    Applied {
+        plan_id: String,
+        target_release_id: String,
+    },
+    RolledBack {
+        plan_id: String,
+        reason_code: String,
+    },
+    Failed {
+        plan_id: String,
+        reason_code: String,
+    },
+}
+
+pub struct AgentReconciler {
+    config: ReconcilerConfig,
+    keypair: Ed25519KeyPair,
+}
+
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn load_or_create_keypair(path: &Path) -> Result<Ed25519KeyPair, String> {
+    if path.exists() {
+        let bytes = fs::read(path)
+            .map_err(|e| format!("failed to read installation key {}: {e}", path.display()))?;
+        return Ed25519KeyPair::from_pkcs8(&bytes)
+            .map_err(|_| format!("invalid PKCS#8 Ed25519 key in {}", path.display()));
+    }
+    let rng = SystemRandom::new();
+    let doc = Ed25519KeyPair::generate_pkcs8(&rng)
+        .map_err(|_| String::from("failed to generate Ed25519 keypair"))?;
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create key dir {}: {e}", parent.display()))?;
+        }
+    }
+    fs::write(path, doc.as_ref())
+        .map_err(|e| format!("failed to write key {}: {e}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
+    Ed25519KeyPair::from_pkcs8(doc.as_ref())
+        .map_err(|_| String::from("failed to load newly generated Ed25519 keypair"))
+}
+
+fn validate_hub_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err(String::from("--hub-url is required"));
+    }
+    let allowed = trimmed.starts_with("https://")
+        || trimmed.starts_with("http://127.0.0.1")
+        || trimmed.starts_with("http://localhost")
+        || trimmed.starts_with("http://[::1]");
+    if !allowed {
+        return Err(format!("non-loopback --hub-url must use https:// (got: {trimmed})"));
+    }
+    Ok(trimmed.to_string())
+}
+
+async fn http_request(
+    method: &str,
+    url: &str,
+    body: Option<Vec<u8>>,
+    extra_header: Option<(&str, &str)>,
+) -> Result<(u16, Vec<u8>), String> {
+    let https = HttpsConnectorBuilder::new()
+        .with_webpki_roots()
+        .https_or_http()
+        .enable_http1()
+        .build();
+    let client = Client::builder(TokioExecutor::new()).build::<_, Full<Bytes>>(https);
+    let mut builder = HyperRequest::builder()
+        .method(method)
+        .uri(url)
+        .header("accept", "application/json");
+    if body.is_some() {
+        builder = builder.header("content-type", "application/json");
+    }
+    if let Some((k, v)) = extra_header {
+        builder = builder.header(k, v);
+    }
+    let req = builder
+        .body(Full::new(Bytes::from(body.unwrap_or_default())))
+        .map_err(|e| format!("failed to build HTTP request: {e}"))?;
+    let resp = tokio::time::timeout(Duration::from_secs(15), client.request(req))
+        .await
+        .map_err(|_| format!("HTTP request to {url} timed out"))?
+        .map_err(|e| format!("HTTP request to {url} failed: {e}"))?;
+    let status = resp.status().as_u16();
+    let bytes = Limited::new(resp.into_body(), MAX_HTTP_BODY_BYTES)
+        .collect()
+        .await
+        .map_err(|e| format!("failed to read HTTP response body: {e}"))?
+        .to_bytes()
+        .to_vec();
+    Ok((status, bytes))
+}
+
+struct SignedReportInput<'a> {
+    plan: &'a SignedUpgradePlan,
+    attempt: u64,
+    outcome: &'a str,
+    reason_code: &'a str,
+    summary: &'a str,
+    observed_schema_revision: Option<u64>,
+    observed_health: Option<&'a str>,
+}
+
+impl AgentReconciler {
+    pub fn new(config: ReconcilerConfig) -> Result<Self, String> {
+        if !is_valid_k8s_namespace(&config.namespace) {
+            return Err(format!("invalid Kubernetes namespace '{}'", config.namespace));
+        }
+        let hub_url = validate_hub_url(&config.hub_url)?;
+        let keypair = load_or_create_keypair(&config.key_file)?;
+        let mut normalized = config;
+        normalized.hub_url = hub_url;
+        Ok(Self {
+            config: normalized,
+            keypair,
+        })
+    }
+
+    #[must_use]
+    pub fn installation_public_key_b64(&self) -> String {
+        use fdai_http_runtime::ring::signature::KeyPair as _;
+        B64.encode(self.keypair.public_key().as_ref())
+    }
+
+    pub async fn fetch_open_plan(&self) -> Result<Option<SignedUpgradePlan>, String> {
+        let url = format!(
+            "{}/v1/installations/{}/plan",
+            self.config.hub_url, self.config.installation_id
+        );
+        let (status, bytes) = http_request("GET", &url, None, None).await?;
+        if status == 204 {
+            return Ok(None);
+        }
+        if status != 200 {
+            let msg = String::from_utf8_lossy(&bytes);
+            return Err(format!("GET {url} returned HTTP {status}: {msg}"));
+        }
+        let plan: SignedUpgradePlan = serde_json::from_slice(&bytes)
+            .map_err(|e| format!("failed to decode signed upgrade plan: {e}"))?;
+        Ok(Some(plan))
+    }
+
+    async fn post_signed_report(&self, input: SignedReportInput<'_>) -> Result<(), String> {
+        let reported_at = format_utc_rfc3339_now();
+        let signed_body = canonical_json_bytes(&json!({
+            "installation_id": self.config.installation_id,
+            "plan_id": input.plan.plan_id,
+            "attempt": input.attempt,
+            "outcome": input.outcome,
+            "reason_code": input.reason_code,
+            "exact_plan_digest": input.plan.exact_plan_digest,
+            "reported_at": reported_at,
+        }));
+        let sig = B64.encode(self.keypair.sign(&signed_body).as_ref());
+        let mut payload = json!({
+            "attempt": input.attempt,
+            "outcome": input.outcome,
+            "reason_code": input.reason_code,
+            "exact_plan_digest": input.plan.exact_plan_digest,
+            "summary": input.summary,
+            "reported_at": reported_at,
+            "signature": sig,
+        });
+        if let Some(sr) = input.observed_schema_revision {
+            payload["observed_schema_revision"] = json!(sr);
+        }
+        if let Some(h) = input.observed_health {
+            payload["observed_health"] = json!(h);
+        }
+        let url = format!(
+            "{}/v1/installations/{}/plans/{}/reports",
+            self.config.hub_url, self.config.installation_id, input.plan.plan_id
+        );
+        let body = serde_json::to_vec(&payload)
+            .map_err(|e| format!("failed to serialize plan report: {e}"))?;
+        let (status, resp_bytes) = http_request(
+            "POST",
+            &url,
+            Some(body),
+            Some(("x-fdai-agent-signature", sig.as_str())),
+        )
+        .await?;
+        if status != 200 && status != 202 {
+            let msg = String::from_utf8_lossy(&resp_bytes);
+            return Err(format!("POST {url} returned HTTP {status}: {msg}"));
+        }
+        Ok(())
+    }
+
+    async fn post_signed_state(
+        &self,
+        current_release: Option<&str>,
+        health: &str,
+        schema_revision: u64,
+    ) -> Result<(), String> {
+        let reported_at = format_utc_rfc3339_now();
+        let signed_body = canonical_json_bytes(&json!({
+            "installation_id": self.config.installation_id,
+            "reported_at": reported_at,
+            "current_release": current_release,
+            "health": health,
+            "schema_revision": schema_revision,
+        }));
+        let sig = B64.encode(self.keypair.sign(&signed_body).as_ref());
+        let payload = json!({
+            "reported_at": reported_at,
+            "current_release": current_release,
+            "health": health,
+            "schema_revision": schema_revision,
+            "signature": sig,
+        });
+        let url = format!(
+            "{}/v1/installations/{}/state",
+            self.config.hub_url, self.config.installation_id
+        );
+        let body = serde_json::to_vec(&payload)
+            .map_err(|e| format!("failed to serialize state update: {e}"))?;
+        let (status, resp_bytes) = http_request(
+            "POST",
+            &url,
+            Some(body),
+            Some(("x-fdai-agent-signature", sig.as_str())),
+        )
+        .await?;
+        if status != 200 && status != 202 {
+            let msg = String::from_utf8_lossy(&resp_bytes);
+            return Err(format!("POST {url} returned HTTP {status}: {msg}"));
+        }
+        Ok(())
+    }
+
+    /// Executes one full bounded reconcile pass: poll -> verify -> snapshot -> dry-run ->
+    /// schema-expand -> apply -> independent health observation -> report (or rollback + report).
+    pub async fn reconcile_once(
+        &self,
+        executor: &dyn WorkloadExecutor,
+    ) -> Result<ReconcileOutcome, String> {
+        let Some(plan) = self.fetch_open_plan().await? else {
+            return Ok(ReconcileOutcome::Idle);
+        };
+        let mut journal = AgentTransitionJournal::load_or_fresh(
+            &self.config.journal_path,
+            &self.config.installation_id,
+            None,
+            1,
+        )?;
+        if journal.is_plan_completed(&plan.plan_id, &plan.exact_plan_digest) {
+            return Ok(ReconcileOutcome::AlreadyApplied {
+                plan_id: plan.plan_id,
+                target_release_id: plan.target_release_id,
+            });
+        }
+
+        let boundary = LocalEffectBoundary {
+            installation_id: self.config.installation_id.clone(),
+            pinned_hub_key_id: self.config.pinned_hub_key_id.clone(),
+            pinned_hub_public_key_b64: self.config.pinned_hub_public_key_b64.clone(),
+            allowed_entities: self.config.allowed_entities.clone(),
+            allowed_namespace: self.config.namespace.clone(),
+            current_schema_revision: journal.current_schema_revision,
+            last_applied_sequence: journal.last_applied_sequence,
+            require_target_images: true,
+        };
+        if let Err(rej) = verify_signed_plan(&plan, &boundary, now_unix_secs()) {
+            let rec = TransitionRecord {
+                plan_id: plan.plan_id.clone(),
+                sequence: plan.sequence,
+                exact_plan_digest: plan.exact_plan_digest.clone(),
+                idempotency_key: AgentTransitionJournal::stable_idempotency_key(
+                    &self.config.installation_id,
+                    &plan.plan_id,
+                    &plan.exact_plan_digest,
+                ),
+                target_release_id: plan.target_release_id.clone(),
+                previous_images: Default::default(),
+                target_images: plan.target_images.clone(),
+                phase: TransitionPhase::Rejected,
+                fencing_generation: journal.fencing_generation,
+                attempts: 1,
+                updated_at: format_utc_rfc3339_now(),
+                reason_code: String::from(rej.reason_code),
+            };
+            journal.transitions.insert(plan.plan_id.clone(), rec);
+            journal.save_atomic(&self.config.journal_path)?;
+            let _ = self
+                .post_signed_report(SignedReportInput {
+                    plan: &plan,
+                    attempt: 1,
+                    outcome: "rejected",
+                    reason_code: rej.reason_code,
+                    summary: &rej.detail,
+                    observed_schema_revision: None,
+                    observed_health: None,
+                })
+                .await;
+            return Ok(ReconcileOutcome::Rejected {
+                plan_id: plan.plan_id,
+                reason_code: String::from(rej.reason_code),
+            });
+        }
+
+        // 1. Snapshot previous images for tested rollback before any mutation.
+        let components: Vec<String> = plan.target_images.keys().cloned().collect();
+        let previous_images = executor
+            .snapshot_current_images(&self.config.namespace, &components)
+            .await?;
+
+        // 2. Mandatory dry-run safeguard before mutating live workloads.
+        if let Err(dry_err) = executor
+            .dry_run_upgrade(
+                &self.config.namespace,
+                &self.config.registry_prefix,
+                &plan.target_images,
+            )
+            .await
+        {
+            let rec = TransitionRecord {
+                plan_id: plan.plan_id.clone(),
+                sequence: plan.sequence,
+                exact_plan_digest: plan.exact_plan_digest.clone(),
+                idempotency_key: AgentTransitionJournal::stable_idempotency_key(
+                    &self.config.installation_id,
+                    &plan.plan_id,
+                    &plan.exact_plan_digest,
+                ),
+                target_release_id: plan.target_release_id.clone(),
+                previous_images,
+                target_images: plan.target_images.clone(),
+                phase: TransitionPhase::Failed,
+                fencing_generation: journal.fencing_generation,
+                attempts: 1,
+                updated_at: format_utc_rfc3339_now(),
+                reason_code: String::from("dry_run_failed"),
+            };
+            journal.transitions.insert(plan.plan_id.clone(), rec);
+            journal.save_atomic(&self.config.journal_path)?;
+            self.post_signed_report(SignedReportInput {
+                plan: &plan,
+                attempt: 1,
+                outcome: "failed",
+                reason_code: "dry_run_failed",
+                summary: &dry_err,
+                observed_schema_revision: None,
+                observed_health: None,
+            })
+            .await?;
+            return Ok(ReconcileOutcome::Failed {
+                plan_id: plan.plan_id,
+                reason_code: String::from("dry_run_failed"),
+            });
+        }
+
+        if self.config.dry_run_only {
+            return Ok(ReconcileOutcome::DryRunVerified {
+                plan_id: plan.plan_id,
+                target_release_id: plan.target_release_id,
+            });
+        }
+
+        // 3. Advance fencing generation, persist Applying state, and report apply-started.
+        journal.fencing_generation += 1;
+        let gen = journal.fencing_generation;
+        let idem_key = AgentTransitionJournal::stable_idempotency_key(
+            &self.config.installation_id,
+            &plan.plan_id,
+            &plan.exact_plan_digest,
+        );
+        journal.transitions.insert(
+            plan.plan_id.clone(),
+            TransitionRecord {
+                plan_id: plan.plan_id.clone(),
+                sequence: plan.sequence,
+                exact_plan_digest: plan.exact_plan_digest.clone(),
+                idempotency_key: idem_key.clone(),
+                target_release_id: plan.target_release_id.clone(),
+                previous_images: previous_images.clone(),
+                target_images: plan.target_images.clone(),
+                phase: TransitionPhase::Applying,
+                fencing_generation: gen,
+                attempts: 1,
+                updated_at: format_utc_rfc3339_now(),
+                reason_code: String::from("apply_started"),
+            },
+        );
+        journal.save_atomic(&self.config.journal_path)?;
+        let start_summary = format!(
+            "applying digest-pinned release {} (generation {gen}, key {idem_key})",
+            plan.target_release_id
+        );
+        self.post_signed_report(SignedReportInput {
+            plan: &plan,
+            attempt: 1,
+            outcome: "apply-started",
+            reason_code: "apply_started",
+            summary: &start_summary,
+            observed_schema_revision: None,
+            observed_health: None,
+        })
+        .await?;
+
+        // 4. Schema expand + workload rollout + independent health observation.
+        let expand_res = executor.apply_schema_expand(&plan).await;
+        let new_schema = match expand_res {
+            Ok(sr) => sr.unwrap_or(journal.current_schema_revision),
+            Err(err) => {
+                if let Some(slot) = journal.transitions.get_mut(&plan.plan_id) {
+                    slot.phase = TransitionPhase::Failed;
+                    slot.attempts = 2;
+                    slot.reason_code = String::from("schema_expand_failed");
+                    slot.updated_at = format_utc_rfc3339_now();
+                }
+                journal.save_atomic(&self.config.journal_path)?;
+                self.post_signed_report(SignedReportInput {
+                    plan: &plan,
+                    attempt: 2,
+                    outcome: "failed",
+                    reason_code: "schema_expand_failed",
+                    summary: &err,
+                    observed_schema_revision: Some(journal.current_schema_revision),
+                    observed_health: Some("degraded"),
+                })
+                .await?;
+                return Ok(ReconcileOutcome::Failed {
+                    plan_id: plan.plan_id,
+                    reason_code: String::from("schema_expand_failed"),
+                });
+            }
+        };
+
+        let apply_res = executor
+            .apply_upgrade(
+                &self.config.namespace,
+                &self.config.registry_prefix,
+                &plan.target_images,
+                self.config.rollout_timeout_secs,
+            )
+            .await;
+
+        let observation = match apply_res {
+            Ok(_) => {
+                if let Some(slot) = journal.transitions.get_mut(&plan.plan_id) {
+                    slot.phase = TransitionPhase::Observing;
+                    slot.updated_at = format_utc_rfc3339_now();
+                }
+                journal.save_atomic(&self.config.journal_path)?;
+                executor
+                    .observe_health(
+                        &self.config.namespace,
+                        &plan.target_images,
+                        self.config.rollout_timeout_secs,
+                    )
+                    .await
+            }
+            Err(err) => Err(err),
+        };
+
+        match observation {
+            Ok(obs) if obs.healthy => {
+                journal.last_applied_sequence = plan.sequence;
+                journal.current_release = Some(plan.target_release_id.clone());
+                if new_schema >= journal.current_schema_revision {
+                    journal.current_schema_revision = new_schema;
+                }
+                if let Some(slot) = journal.transitions.get_mut(&plan.plan_id) {
+                    slot.phase = TransitionPhase::Applied;
+                    slot.attempts = 2;
+                    slot.reason_code = String::from("verified");
+                    slot.updated_at = format_utc_rfc3339_now();
+                }
+                journal.save_atomic(&self.config.journal_path)?;
+                self.post_signed_report(SignedReportInput {
+                    plan: &plan,
+                    attempt: 2,
+                    outcome: "applied",
+                    reason_code: "verified",
+                    summary: &obs.summary,
+                    observed_schema_revision: Some(journal.current_schema_revision),
+                    observed_health: Some("healthy"),
+                })
+                .await?;
+                let _ = self
+                    .post_signed_state(
+                        journal.current_release.as_deref(),
+                        "healthy",
+                        journal.current_schema_revision,
+                    )
+                    .await;
+                Ok(ReconcileOutcome::Applied {
+                    plan_id: plan.plan_id,
+                    target_release_id: plan.target_release_id,
+                })
+            }
+            other => {
+                let fail_reason = match other {
+                    Ok(obs) => format!("post_rollout_unhealthy: {}", obs.summary),
+                    Err(err) => format!("rollout_error: {err}"),
+                };
+                if let Some(slot) = journal.transitions.get_mut(&plan.plan_id) {
+                    slot.phase = TransitionPhase::RollingBack;
+                    slot.updated_at = format_utc_rfc3339_now();
+                }
+                journal.save_atomic(&self.config.journal_path)?;
+                let rb = executor
+                    .rollback(
+                        &self.config.namespace,
+                        &previous_images,
+                        self.config.rollout_timeout_secs,
+                    )
+                    .await;
+                match rb {
+                    Ok(rb_obs) if rb_obs.healthy => {
+                        if let Some(slot) = journal.transitions.get_mut(&plan.plan_id) {
+                            slot.phase = TransitionPhase::RolledBack;
+                            slot.attempts = 2;
+                            slot.reason_code = String::from("health_check_failed_rolled_back");
+                            slot.updated_at = format_utc_rfc3339_now();
+                        }
+                        journal.save_atomic(&self.config.journal_path)?;
+                        let rb_summary = format!("{fail_reason}; rollback verified: {}", rb_obs.summary);
+                        self.post_signed_report(SignedReportInput {
+                            plan: &plan,
+                            attempt: 2,
+                            outcome: "rolled-back",
+                            reason_code: "health_check_failed_rolled_back",
+                            summary: &rb_summary,
+                            observed_schema_revision: Some(journal.current_schema_revision),
+                            observed_health: Some("healthy"),
+                        })
+                        .await?;
+                        Ok(ReconcileOutcome::RolledBack {
+                            plan_id: plan.plan_id,
+                            reason_code: String::from("health_check_failed_rolled_back"),
+                        })
+                    }
+                    rb_err => {
+                        let rb_msg = match rb_err {
+                            Ok(o) => o.summary,
+                            Err(e) => e,
+                        };
+                        if let Some(slot) = journal.transitions.get_mut(&plan.plan_id) {
+                            slot.phase = TransitionPhase::Failed;
+                            slot.attempts = 2;
+                            slot.reason_code = String::from("rollback_verification_failed");
+                            slot.updated_at = format_utc_rfc3339_now();
+                        }
+                        journal.save_atomic(&self.config.journal_path)?;
+                        let fail_summary = format!("{fail_reason}; rollback failed: {rb_msg}");
+                        self.post_signed_report(SignedReportInput {
+                            plan: &plan,
+                            attempt: 2,
+                            outcome: "failed",
+                            reason_code: "rollback_verification_failed",
+                            summary: &fail_summary,
+                            observed_schema_revision: Some(journal.current_schema_revision),
+                            observed_health: Some("unhealthy"),
+                        })
+                        .await?;
+                        Ok(ReconcileOutcome::Failed {
+                            plan_id: plan.plan_id,
+                            reason_code: String::from("rollback_verification_failed"),
+                        })
+                    }
+                }
+            }
+        }
+    }
+
+    pub async fn run_poll_loop(&self, executor: &dyn WorkloadExecutor) -> Result<u64, String> {
+        let mut cycles: u64 = 0;
+        let interval = Duration::from_secs(self.config.poll_interval_secs.max(1));
+        loop {
+            cycles += 1;
+            match self.reconcile_once(executor).await {
+                Ok(outcome) => {
+                    eprintln!("[fdai-agent] cycle={cycles} outcome={outcome:?}");
+                }
+                Err(err) => {
+                    eprintln!("[fdai-agent] cycle={cycles} error={err}");
+                }
+            }
+            if let Some(max) = self.config.max_cycles {
+                if cycles >= max {
+                    return Ok(cycles);
+                }
+            }
+            tokio::time::sleep(interval).await;
+        }
+    }
+}
+
+pub async fn fetch_hub_public_key(hub_url: &str) -> Result<(String, String), String> {
+    let base = validate_hub_url(hub_url)?;
+    let url = format!("{base}/v1/hub/public-key");
+    let (status, bytes) = http_request("GET", &url, None, None).await?;
+    if status != 200 {
+        return Err(format!("GET {url} returned HTTP {status}"));
+    }
+    let doc: Value = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("invalid hub public-key JSON: {e}"))?;
+    let key_id = doc
+        .get("hub_key_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| String::from("missing hub_key_id in response"))?;
+    let pk = doc
+        .get("public_key_b64")
+        .and_then(Value::as_str)
+        .ok_or_else(|| String::from("missing public_key_b64 in response"))?;
+    Ok((key_id.to_string(), pk.to_string()))
+}
+
+pub async fn run_reconcile_cli(args: &[String], daemon_mode: bool) -> i32 {
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        println!(
+            "fdai-agent {} {}\n\n\
+             Usage:\n  \
+             fdai-agent {} --hub-url <url> --installation-id <id> --namespace <ns> \\\n    \
+             --hub-key-id <kid> --hub-public-key-b64 <b64> [--registry <prefix>] \\\n    \
+             [--allowed-entity <id>]... [--key-file <path>] [--journal-file <path>] \\\n    \
+             [--kubeconfig <path>] [--poll-interval-secs <n>] [--rollout-timeout-secs <n>] \\\n    \
+             [--max-cycles <n>] [--dry-run]\n",
+            if daemon_mode { "daemon" } else { "reconcile" },
+            env!("CARGO_PKG_VERSION"),
+            if daemon_mode { "daemon" } else { "reconcile" },
+        );
+        return 0;
+    }
+
+    let mut hub_url = String::new();
+    let mut installation_id = String::new();
+    let mut namespace = String::from("fdai");
+    let mut registry_prefix = String::new();
+    let mut hub_key_id = String::new();
+    let mut hub_public_key_b64 = String::new();
+    let mut allowed_entities = BTreeSet::new();
+    let mut key_file: Option<PathBuf> = None;
+    let mut journal_path: Option<PathBuf> = None;
+    let mut kubeconfig: Option<String> = None;
+    let mut schema_expand_bin: Option<String> = None;
+    let mut poll_interval_secs: u64 = 30;
+    let mut rollout_timeout_secs: u64 = 300;
+    let mut max_cycles: Option<u64> = if daemon_mode { None } else { Some(1) };
+    let mut dry_run_only = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--hub-url" if i + 1 < args.len() => { hub_url = args[i + 1].clone(); i += 2; }
+            "--installation-id" if i + 1 < args.len() => { installation_id = args[i + 1].clone(); i += 2; }
+            "--namespace" if i + 1 < args.len() => { namespace = args[i + 1].clone(); i += 2; }
+            "--registry" if i + 1 < args.len() => { registry_prefix = args[i + 1].clone(); i += 2; }
+            "--hub-key-id" if i + 1 < args.len() => { hub_key_id = args[i + 1].clone(); i += 2; }
+            "--hub-public-key-b64" if i + 1 < args.len() => { hub_public_key_b64 = args[i + 1].clone(); i += 2; }
+            "--allowed-entity" if i + 1 < args.len() => { allowed_entities.insert(args[i + 1].clone()); i += 2; }
+            "--key-file" if i + 1 < args.len() => { key_file = Some(PathBuf::from(&args[i + 1])); i += 2; }
+            "--journal-file" if i + 1 < args.len() => { journal_path = Some(PathBuf::from(&args[i + 1])); i += 2; }
+            "--kubeconfig" if i + 1 < args.len() => { kubeconfig = Some(args[i + 1].clone()); i += 2; }
+            "--schema-expand-bin" if i + 1 < args.len() => { schema_expand_bin = Some(args[i + 1].clone()); i += 2; }
+            "--poll-interval-secs" if i + 1 < args.len() => {
+                let Ok(v) = args[i + 1].parse::<u64>() else { eprintln!("invalid --poll-interval-secs"); return 2; };
+                poll_interval_secs = v;
+                i += 2;
+            }
+            "--rollout-timeout-secs" if i + 1 < args.len() => {
+                let Ok(v) = args[i + 1].parse::<u64>() else { eprintln!("invalid --rollout-timeout-secs"); return 2; };
+                rollout_timeout_secs = v;
+                i += 2;
+            }
+            "--max-cycles" if i + 1 < args.len() => {
+                let Ok(v) = args[i + 1].parse::<u64>() else { eprintln!("invalid --max-cycles"); return 2; };
+                max_cycles = Some(v);
+                i += 2;
+            }
+            "--dry-run" => { dry_run_only = true; i += 1; }
+            other => {
+                eprintln!("unknown argument: {other}");
+                return 2;
+            }
+        }
+    }
+
+    if installation_id.trim().is_empty() {
+        eprintln!("--installation-id is required");
+        return 2;
+    }
+    if hub_key_id.trim().is_empty() || hub_public_key_b64.trim().is_empty() {
+        eprintln!("--hub-key-id and --hub-public-key-b64 are required (fail-closed key pinning)");
+        return 2;
+    }
+    if allowed_entities.is_empty() {
+        allowed_entities.insert(format!("{installation_id}-core"));
+    }
+    let key_path = key_file.unwrap_or_else(|| PathBuf::from(format!(".fdai/agent-{installation_id}.pkcs8")));
+    let journal_file = journal_path.unwrap_or_else(|| PathBuf::from(format!(".fdai/agent-{installation_id}-journal.json")));
+
+    let cfg = ReconcilerConfig {
+        hub_url,
+        installation_id,
+        namespace,
+        registry_prefix,
+        pinned_hub_key_id: hub_key_id,
+        pinned_hub_public_key_b64: hub_public_key_b64,
+        allowed_entities,
+        journal_path: journal_file,
+        key_file: key_path,
+        poll_interval_secs,
+        rollout_timeout_secs,
+        dry_run_only,
+        max_cycles,
+    };
+
+    let reconciler = match AgentReconciler::new(cfg) {
+        Ok(r) => r,
+        Err(err) => {
+            eprintln!("fdai-agent configuration error: {err}");
+            return 2;
+        }
+    };
+    let executor = KubectlExecutor {
+        kubectl_bin: String::from("kubectl"),
+        kubeconfig,
+        schema_expand_bin,
+    };
+
+    if daemon_mode {
+        match reconciler.run_poll_loop(&executor).await {
+            Ok(_) => 0,
+            Err(err) => {
+                eprintln!("fdai-agent daemon error: {err}");
+                1
+            }
+        }
+    } else {
+        match reconciler.reconcile_once(&executor).await {
+            Ok(outcome) => {
+                println!("{outcome:?}");
+                match outcome {
+                    ReconcileOutcome::Failed { .. } | ReconcileOutcome::Rejected { .. } => 1,
+                    _ => 0,
+                }
+            }
+            Err(err) => {
+                eprintln!("fdai-agent reconcile error: {err}");
+                1
+            }
+        }
+    }
+}

@@ -190,6 +190,15 @@ pub(crate) fn node_kind_slug(kind: SecurityNodeKind) -> &'static str {
         SecurityNodeKind::RunnerHost => "runner_host",
         SecurityNodeKind::ManagedDisk => "managed_disk",
         SecurityNodeKind::DiskSnapshot => "disk_snapshot",
+        SecurityNodeKind::EntraApplication => "entra_application",
+        SecurityNodeKind::ServicePrincipal => "service_principal",
+        SecurityNodeKind::EphemeralCredential => "ephemeral_credential",
+        SecurityNodeKind::OAuthConsentGrant => "oauth_consent_grant",
+        SecurityNodeKind::ConditionalAccessPolicy => "conditional_access_policy",
+        SecurityNodeKind::ManagementGroup => "management_group",
+        SecurityNodeKind::PolicyAssignment => "policy_assignment",
+        SecurityNodeKind::AiModelDeployment => "ai_model_deployment",
+        SecurityNodeKind::SessionFingerprint => "session_fingerprint",
     }
 }
 

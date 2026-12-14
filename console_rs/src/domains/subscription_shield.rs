@@ -314,7 +314,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn catalog_endpoint_serves_15_signatures_and_enforces_ui_invariants() -> Result<(), String>
+    async fn catalog_endpoint_serves_30_signatures_and_enforces_ui_invariants() -> Result<(), String>
     {
         let app = test_app();
         let req = Request::builder()
@@ -331,7 +331,7 @@ mod tests {
             .pointer("/catalog/signatures")
             .and_then(Value::as_array)
             .map_or(0, Vec::len);
-        assert_eq!(sig_count, 15);
+        assert_eq!(sig_count, 30);
         assert_eq!(
             body.pointer("/ui_contract/colored_left_accent_border"),
             Some(&Value::Bool(false))

@@ -395,13 +395,40 @@ pub fn parse_activity_log_events(payload: &Value, default_ts_ms: i64) -> Vec<Sec
             let ts = row
                 .get("eventTimestampMs")
                 .and_then(Value::as_i64)
+                .or_else(|| {
+                    row.get("eventTimestamp")
+                        .and_then(Value::as_str)
+                        .and_then(fdai_domain_core::subscription_security_shield::parse_iso8601_utc_ms)
+                })
                 .unwrap_or(default_ts_ms);
+            let caller_ip = row
+                .pointer("/httpRequest/clientIpAddress")
+                .or_else(|| row.get("callerIpAddress"))
+                .or_else(|| row.pointer("/properties/callerIpAddress"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let user_agent = row
+                .pointer("/httpRequest/headers/User-Agent")
+                .or_else(|| row.pointer("/httpRequest/headers/user-agent"))
+                .or_else(|| row.pointer("/properties/userAgent"))
+                .or_else(|| row.get("userAgent"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
             let final_score = if is_failed { score.saturating_sub(40) } else { score };
-            let final_detail = if is_failed {
+            let mut final_detail = if is_failed {
                 format!("denied_attempt:{detail_text}")
             } else {
                 String::from(detail_text)
             };
+            if !caller_ip.is_empty() {
+                final_detail.push_str(&format!(" ip={caller_ip}"));
+            }
+            if !user_agent.is_empty() {
+                let short_ua: String = user_agent.chars().take(120).collect();
+                final_detail.push_str(&format!(" ua={short_ua}"));
+            }
             signals.push(SecurityActivitySignal {
                 signal_id: format!("arm-act-{idx}-{ts}"),
                 event_time_ms: ts,
@@ -511,7 +538,8 @@ pub async fn collect_subscription_telemetry_live_with_receipt(
         "{arm_base}/subscriptions/{subscription_id}/providers/Microsoft.Authorization/locks?api-version=2020-05-01"
     );
     let mut locked_ids = BTreeSet::new();
-    if let Ok(locks_json) = send_arm_json(Method::GET, &locks_url, &token, None).await {
+    let locks_json_opt = send_arm_json(Method::GET, &locks_url, &token, None).await.ok();
+    if let Some(locks_json) = locks_json_opt.as_ref() {
         if let Some(vals) = locks_json.get("value").and_then(Value::as_array) {
             for item in vals {
                 let level = item
@@ -545,10 +573,35 @@ pub async fn collect_subscription_telemetry_live_with_receipt(
     let act_url = format!(
         "{arm_base}/subscriptions/{subscription_id}/providers/Microsoft.Insights/eventtypes/management/values?api-version=2015-04-01"
     );
-    let mut activity_signals = match send_arm_json(Method::GET, &act_url, &token, None).await {
-        Ok(act_json) => parse_activity_log_events(&act_json, now_ms),
-        Err(_) => Vec::new(),
-    };
+    let act_json_opt = send_arm_json(Method::GET, &act_url, &token, None).await.ok();
+    let mut activity_signals = act_json_opt
+        .as_ref()
+        .map(|act_json| parse_activity_log_events(act_json, now_ms))
+        .unwrap_or_default();
+    let policy_exemptions_url = format!(
+        "{arm_base}/subscriptions/{subscription_id}/providers/Microsoft.Authorization/policyExemptions?api-version=2022-07-01-preview"
+    );
+    let policy_exemptions_json_opt = send_arm_json(Method::GET, &policy_exemptions_url, &token, None)
+        .await
+        .ok();
+    let approved_regions = super::parse_approved_regions_env();
+    let prod_subscriptions = super::parse_prod_subscriptions_env();
+    let nonprod_subscriptions = super::parse_nonprod_subscriptions_env();
+    let approved_registries = super::parse_approved_registries_env();
+    let ext_bundle = super::build_live_extended_telemetry_bundle_full(
+        subscription_id,
+        now_ms,
+        &rg_json,
+        act_json_opt.as_ref(),
+        locks_json_opt.as_ref(),
+        policy_exemptions_json_opt.as_ref(),
+        &approved_regions,
+        &prod_subscriptions,
+        &nonprod_subscriptions,
+        &approved_registries,
+    );
+    let (_ext_report, ext_signals, _ext_edges) = super::evaluate_live_extended_148(&ext_bundle, now_ms);
+    activity_signals.extend(ext_signals);
     let (multi_surface_signals, multi_surface_receipt) =
         super::collect_multi_surface_telemetry_live_for_workspaces(
             &adapter,
@@ -1041,6 +1094,11 @@ pub const fn arm_api_version_for_probe(kind: AzureReadOnlyProbeKind) -> &'static
         | AzureReadOnlyProbeKind::MonitorAmplsAndDiagnosticExfil => "2021-05-01-preview",
         AzureReadOnlyProbeKind::DanglingDnsCheck => "2023-07-01",
         AzureReadOnlyProbeKind::ComputeDiskSnapshotExportBoundary => "2024-03-02",
+        AzureReadOnlyProbeKind::ConditionalAccessRopcPolicy
+        | AzureReadOnlyProbeKind::EntraAppCredentialAndConsent => "v1.0",
+        AzureReadOnlyProbeKind::AiDiagnosticSettingsCoverage => "2021-05-01-preview",
+        AzureReadOnlyProbeKind::AiPolicyAndLocalAuth => "2023-10-01-preview",
+        AzureReadOnlyProbeKind::ManagementGroupNestedRbac => "2022-04-01",
     }
 }
 
@@ -1081,7 +1139,9 @@ pub(super) fn trusted_authority_for_probe(kind: AzureReadOnlyProbeKind) -> &'sta
         AzureReadOnlyProbeKind::K8sSubjectAccessReview => "azure-aks-sar",
         AzureReadOnlyProbeKind::DanglingDnsCheck => "azure-dns-resolver",
         AzureReadOnlyProbeKind::DiagnosticTelemetryWatchdog
-        | AzureReadOnlyProbeKind::MonitorAmplsAndDiagnosticExfil => "azure-monitor-diagnostic",
+        | AzureReadOnlyProbeKind::MonitorAmplsAndDiagnosticExfil
+        | AzureReadOnlyProbeKind::AiDiagnosticSettingsCoverage => "azure-monitor-diagnostic",
+        AzureReadOnlyProbeKind::ManagementGroupNestedRbac => "azure-rbac-checkaccess",
         _ => "azure-arm-read-only-probe",
     }
 }

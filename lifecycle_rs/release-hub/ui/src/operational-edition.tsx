@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { extractReleaseStencil, type Catalog, type Release } from "./api";
+import { extractReleaseStencil, sortChannels, type Catalog, type Release } from "./api";
 import { buildConnectorGeometry, CARD_HEIGHT, CARD_WIDTH, BADGE_HEIGHT } from "./release-lineage.geometry";
 import { buildReleaseLineageGraph, compareSemVer } from "./release-lineage.model";
 import "./operational-edition.css";
@@ -39,7 +39,7 @@ export function OperationalEdition({ catalog, locale, selectedReleaseId }: {
   const [channel, setChannel] = useState("all");
   const graph = useMemo(() => buildReleaseLineageGraph(catalog), [catalog]);
   const records = filterEditionReleases(catalog.releases, query, channel);
-  const channels = [...new Set(catalog.releases.flatMap((release) => release.channels))].sort();
+  const channels = sortChannels([...new Set(catalog.releases.flatMap((release) => release.channels))]);
   const canvas = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -124,7 +124,7 @@ export function OperationalEdition({ catalog, locale, selectedReleaseId }: {
             return <tr key={release.id} data-selected={highlightedId === release.id}>
               <td><a href={editionReleasePath(release.id)} onFocus={() => setHighlightedId(release.id)}
                 onClick={(event) => rememberSelection(event, release.id)}>v{release.id}</a><span>{release.label || t("No label", "설명 없음")}</span></td>
-              <td>{release.channels.join(" · ") || "-"}</td><td>{editionStage(release, node?.status === "recalled")}</td>
+              <td>{sortChannels(release.channels).join(" · ") || "-"}</td><td>{editionStage(release, node?.status === "recalled")}</td>
             </tr>;
           })}</tbody>
         </table>

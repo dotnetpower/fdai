@@ -304,6 +304,12 @@ pub struct PlanRecord {
     pub sequence: u64,
     pub plan_type: String,
     pub target_release_id: String,
+    #[serde(default)]
+    pub target_release_digest: String,
+    #[serde(default)]
+    pub target_images: BTreeMap<String, String>,
+    #[serde(default)]
+    pub target_schema_revision: Option<u64>,
     pub source_state_digest: String,
     pub configuration_digest: String,
     pub hub_key_id: String,
@@ -333,6 +339,8 @@ impl PlanRecord {
 pub struct PendingEnrollmentRecord {
     pub installation_id: String,
     pub installation_key_id: String,
+    #[serde(default)]
+    pub installation_public_key_b64: Option<String>,
     pub requested_at: String,
     pub request_id: Option<String>,
     pub requested_by: Option<String>,
@@ -352,6 +360,8 @@ pub struct InstallationRecord {
     pub installation_id: String,
     pub enrollment: String,
     pub installation_key_id: String,
+    #[serde(default)]
+    pub installation_public_key_b64: Option<String>,
     pub channel: String,
     pub version_range: String,
     pub region: String,
@@ -596,12 +606,60 @@ pub fn add_minutes_rfc3339(start: &str, mins: u32) -> String {
     }
 }
 
+#[must_use]
+pub fn detect_dev_channel_enabled_with(
+    env_override: Option<&str>,
+    integrity_key_env: Option<&str>,
+    cwd: &Path,
+) -> bool {
+    if let Some(raw) = env_override.map(str::trim).filter(|s| !s.is_empty()) {
+        if raw.eq_ignore_ascii_case("1")
+            || raw.eq_ignore_ascii_case("true")
+            || raw.eq_ignore_ascii_case("yes")
+            || raw.eq_ignore_ascii_case("on")
+        {
+            return true;
+        }
+        if raw.eq_ignore_ascii_case("0")
+            || raw.eq_ignore_ascii_case("false")
+            || raw.eq_ignore_ascii_case("no")
+            || raw.eq_ignore_ascii_case("off")
+        {
+            return false;
+        }
+    }
+    if let Some(key_path) = integrity_key_env.map(str::trim).filter(|s| !s.is_empty()) {
+        return Path::new(key_path).is_file();
+    }
+    let mut cur = Some(cwd);
+    for _ in 0..6 {
+        let Some(dir) = cur else { break };
+        if dir.join("secrets/integrity-signing-key.pem").is_file() {
+            return true;
+        }
+        if dir.join(".git").exists() {
+            break;
+        }
+        cur = dir.parent();
+    }
+    false
+}
+
+#[must_use]
+pub fn detect_dev_channel_enabled() -> bool {
+    let env_override = std::env::var("FDAI_LIFECYCLE_HUB_ALLOW_DEV_CHANNEL").ok();
+    let key_env = std::env::var("FDAI_INTEGRITY_KEY").ok();
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    detect_dev_channel_enabled_with(env_override.as_deref(), key_env.as_deref(), &cwd)
+}
+
 pub struct LifecycleHubState {
     pub state_path: Option<PathBuf>,
     pub pg_ledger: Option<fdai_http_runtime::HubPgLedger>,
     pub remote_policy: fdai_http_runtime::HubRemotePolicy,
     pub authenticator: fdai_http_runtime::OperatorAuthenticator,
     pub op_semaphore: Arc<tokio::sync::Semaphore>,
+    pub dev_channel_enabled: bool,
     pub hub_key_id: String,
     pub hub_public_key_b64: String,
     pub hub_public_key_pem: String,
@@ -612,6 +670,20 @@ pub struct LifecycleHubState {
 }
 
 impl LifecycleHubState {
+    #[must_use]
+    pub fn allowed_channels(&self) -> Vec<&'static str> {
+        if self.dev_channel_enabled {
+            vec!["DEV", "RELEASE_CANDIDATE", "RELEASE"]
+        } else {
+            vec!["RELEASE_CANDIDATE", "RELEASE"]
+        }
+    }
+
+    #[must_use]
+    pub fn is_channel_allowed(&self, channel: &str) -> bool {
+        self.dev_channel_enabled || !channel.eq_ignore_ascii_case("DEV")
+    }
+
     #[must_use]
     pub fn open_from_env() -> Arc<Self> {
         let state_path = std::env::var("FDAI_LIFECYCLE_HUB_STATE_PATH")
@@ -643,13 +715,22 @@ impl LifecycleHubState {
 
     #[must_use]
     pub fn open_ephemeral(release_hub_endpoint: &str) -> Arc<Self> {
-        Self::open_with_config(
+        Self::open_ephemeral_with_dev_channel(release_hub_endpoint, false)
+    }
+
+    #[must_use]
+    pub fn open_ephemeral_with_dev_channel(
+        release_hub_endpoint: &str,
+        dev_channel_enabled: bool,
+    ) -> Arc<Self> {
+        Self::open_with_config_and_dev_channel(
             None,
             None,
             release_hub_endpoint.to_string(),
             String::from("local-default"),
             None,
             fdai_http_runtime::HubRemotePolicy::from_env("hub"),
+            dev_channel_enabled,
         )
     }
 
@@ -678,6 +759,27 @@ impl LifecycleHubState {
         source: String,
         pg_ledger: Option<fdai_http_runtime::HubPgLedger>,
         remote_policy: fdai_http_runtime::HubRemotePolicy,
+    ) -> Arc<Self> {
+        Self::open_with_config_and_dev_channel(
+            state_path,
+            key_path,
+            default_endpoint,
+            source,
+            pg_ledger,
+            remote_policy,
+            detect_dev_channel_enabled(),
+        )
+    }
+
+    #[must_use]
+    pub fn open_with_config_and_dev_channel(
+        state_path: Option<PathBuf>,
+        key_path: Option<PathBuf>,
+        default_endpoint: String,
+        source: String,
+        pg_ledger: Option<fdai_http_runtime::HubPgLedger>,
+        remote_policy: fdai_http_runtime::HubRemotePolicy,
+        dev_channel_enabled: bool,
     ) -> Arc<Self> {
         let keypair = load_or_generate_ed25519(key_path.as_deref()).ok();
         let pub_bytes = keypair.as_ref().map(|k| k.public_key().as_ref().to_vec()).unwrap_or_default();
@@ -717,6 +819,7 @@ impl LifecycleHubState {
             remote_policy,
             authenticator,
             op_semaphore: Arc::new(tokio::sync::Semaphore::new(16)),
+            dev_channel_enabled,
             hub_key_id,
             hub_public_key_b64,
             hub_public_key_pem,
@@ -997,12 +1100,30 @@ impl LifecycleHubState {
         let plan_id = format!("plan-{installation_id}-{next_seq}");
         let expires_at = format_unix_rfc3339(now_u.saturating_add(u64::from(inst.plan_duration_minutes.max(15)) * 60));
         let source_state_digest = sha256_hex(format!("{installation_id}|{}|{}", inst.reported_at, inst.schema_revision).as_bytes());
+        let mut target_images = BTreeMap::new();
+        for img in &target.images {
+            if let (Some(comp), Some(dg)) = (
+                img.get("component").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()),
+                img.get("image_digest")
+                    .or_else(|| img.get("digest"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty()),
+            ) {
+                target_images.insert(comp.to_string(), dg.to_string());
+            }
+        }
+        let target_release_digest = target.digest.clone();
+        let target_schema_revision = target.schema_target;
         let plan_payload = json!({
             "plan_id": plan_id,
             "installation_id": installation_id,
             "sequence": next_seq,
             "plan_type": "upgrade",
             "target_release_id": target.release_id,
+            "target_release_digest": target_release_digest,
+            "target_images": target_images,
+            "target_schema_revision": target_schema_revision,
             "source_state_digest": source_state_digest,
             "configuration_digest": inst.configuration_digest,
             "hub_key_id": self.hub_key_id,
@@ -1025,6 +1146,9 @@ impl LifecycleHubState {
             sequence: next_seq,
             plan_type: String::from("upgrade"),
             target_release_id: target.release_id,
+            target_release_digest,
+            target_images,
+            target_schema_revision,
             source_state_digest,
             configuration_digest: inst.configuration_digest,
             hub_key_id: self.hub_key_id.clone(),
@@ -1045,6 +1169,47 @@ impl LifecycleHubState {
         Ok(eval)
     }
 
+    fn compute_report_freshness(data: &PersistedLifecycleHubData, inst: &InstallationRecord) -> &'static str {
+        let has_plan_report = data
+            .plans
+            .values()
+            .any(|p| p.installation_id == inst.installation_id && !p.reports.is_empty());
+        if inst.current_release.is_none() && !has_plan_report {
+            return "never_reported";
+        }
+        let now = now_unix_secs();
+        match parse_rfc3339_to_unix(&inst.reported_at) {
+            Some(ts) if now.saturating_sub(ts) <= 86_400 => "recent",
+            Some(_) => "stale",
+            None => "never_reported",
+        }
+    }
+
+    fn compute_lifecycle_stage(
+        inst: &InstallationRecord,
+        open_plan: Option<&PlanRecord>,
+        target_release: Option<&str>,
+    ) -> &'static str {
+        if inst.current_release.is_none() {
+            if open_plan.is_some() {
+                return "plan_issued_awaiting_agent";
+            }
+            return "enrolled_awaiting_report";
+        }
+        if open_plan.is_some() {
+            return "upgrade_plan_issued";
+        }
+        if let (Some(cur), Some(target)) = (inst.current_release.as_deref(), target_release) {
+            if cur != target {
+                return "upgrade_available";
+            }
+        }
+        if inst.health.as_deref() != Some("healthy") {
+            return "attention_needed";
+        }
+        "up_to_date"
+    }
+
     #[must_use]
     pub fn build_installation_summary(data: &PersistedLifecycleHubData, inst: &InstallationRecord) -> Value {
         let open_plan = data.plans.values().find(|p| p.installation_id == inst.installation_id && p.is_open());
@@ -1055,12 +1220,26 @@ impl LifecycleHubState {
             (Some(w), Some(end)) => w.start.as_str() <= now_s.as_str() && now_s.as_str() < end,
             _ => false,
         };
+        let target_release = open_plan
+            .map(|p| p.target_release_id.as_str())
+            .or_else(|| inst.last_evaluation.as_ref().and_then(|e| e.target_release_id.as_deref()));
+        let report_freshness = Self::compute_report_freshness(data, inst);
+        let lifecycle_stage = Self::compute_lifecycle_stage(inst, open_plan, target_release);
         json!({
             "installation_id": inst.installation_id,
             "channel": inst.channel,
             "version_range": inst.version_range,
+            "region": inst.region,
+            "product": inst.product,
+            "console_url": Value::Null,
+            "reported_at": inst.reported_at,
+            "entity_count": inst.entities.len(),
             "current_release": inst.current_release,
-            "target_release_id": open_plan.map(|p| p.target_release_id.as_str()).or_else(|| inst.last_evaluation.as_ref().and_then(|e| e.target_release_id.as_deref())),
+            "target_release_id": target_release,
+            "open_plan_id": open_plan.map(|p| p.plan_id.as_str()),
+            "open_plan_expires_at": open_plan.map(|p| p.expires_at.as_str()),
+            "report_freshness": report_freshness,
+            "lifecycle_stage": lifecycle_stage,
             "outcome": inst.last_evaluation.as_ref().map(|e| e.outcome.as_str()),
             "health": inst.health,
             "next_window_starts_at": first_win.map(|w| w.start.as_str()),
@@ -1072,7 +1251,8 @@ impl LifecycleHubState {
 
     #[must_use]
     pub fn build_installation_detail(data: &PersistedLifecycleHubData, inst: &InstallationRecord) -> Value {
-        let open_plan = data.plans.values().find(|p| p.installation_id == inst.installation_id && p.is_open()).map(|p| {
+        let open_plan_rec = data.plans.values().find(|p| p.installation_id == inst.installation_id && p.is_open());
+        let open_plan = open_plan_rec.map(|p| {
             json!({
                 "plan_id": p.plan_id,
                 "sequence": p.sequence,
@@ -1080,6 +1260,11 @@ impl LifecycleHubState {
                 "expires_at": p.expires_at,
             })
         });
+        let target_release = open_plan_rec
+            .map(|p| p.target_release_id.as_str())
+            .or_else(|| inst.last_evaluation.as_ref().and_then(|e| e.target_release_id.as_deref()));
+        let report_freshness = Self::compute_report_freshness(data, inst);
+        let lifecycle_stage = Self::compute_lifecycle_stage(inst, open_plan_rec, target_release);
         let mut reports: Vec<&PlanReportRecord> = data
             .plans
             .values()
@@ -1092,6 +1277,9 @@ impl LifecycleHubState {
             "installation_id": inst.installation_id,
             "enrollment": inst.enrollment,
             "console_url": Value::Null,
+            "product": inst.product,
+            "report_freshness": report_freshness,
+            "lifecycle_stage": lifecycle_stage,
             "settings": {
                 "channel": inst.channel,
                 "version_range": inst.version_range,

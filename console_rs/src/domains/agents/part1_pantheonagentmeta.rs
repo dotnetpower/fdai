@@ -1406,12 +1406,22 @@ pub(super) fn ensure_observer_relay_started(operator_url: &str) {
                 tokio::time::sleep(Duration::from_secs(2)).await;
                 continue;
             }
-            let req = match HyperRequest::builder()
+            let mut req_builder = HyperRequest::builder()
                 .method("GET")
                 .uri(&stream_url)
-                .header(header::ACCEPT, "text/event-stream")
-                .body(Empty::<Bytes>::new())
-            {
+                .header(header::ACCEPT, "text/event-stream");
+            if let Ok(tok) = std::env::var("FDAI_INTERNAL_SERVICE_TOKEN") {
+                let t = tok.trim();
+                if t.len() >= 16 {
+                    req_builder = req_builder.header("x-fdai-internal-token", t);
+                }
+            } else if let Ok(bearer) = std::env::var("FDAI_E2E_BEARER") {
+                let b = bearer.trim();
+                if !b.is_empty() {
+                    req_builder = req_builder.header(header::AUTHORIZATION, format!("Bearer {b}"));
+                }
+            }
+            let req = match req_builder.body(Empty::<Bytes>::new()) {
                 Ok(r) => r,
                 Err(_) => {
                     tokio::time::sleep(Duration::from_secs(10)).await;

@@ -525,30 +525,19 @@ pub(super) async fn api_chat_stream(
                         merge_causal_ids_into_vclaim(&mut v_in, &mut v_ctx, &causal_whitelist_ids);
                     }
                     // Pre-Flight 3-hop Ontology -> CausalGraph + HOT + Sutton RL Advisory BEFORE LLM generation.
-                    // Skip heavy 3-hop DB sweep when a focused console ledger item is already resolved
-                    // and the operator did not request topology, causal, or blast-radius analysis.
-                    let focus_resolved = focus_ledger_ev.as_ref().is_some_and(|fl| fl.ledger_found)
-                        || (!req.selected_node.trim().is_empty()
-                            && !req.selected_node.trim().eq_ignore_ascii_case("active-scope")
-                            && req.selected_node.contains('/'));
-                    let p_lc_pf = req.prompt.to_ascii_lowercase();
-                    let asks_deep_topology = req.prompt.contains("계통")
-                        || req.prompt.contains("의존")
-                        || req.prompt.contains("연결")
-                        || req.prompt.contains("영향")
-                        || req.prompt.contains("파급")
-                        || req.prompt.contains("원인")
-                        || req.prompt.contains("인과")
-                        || req.prompt.contains("토폴로지")
-                        || p_lc_pf.contains("topology")
-                        || p_lc_pf.contains("dependenc")
-                        || p_lc_pf.contains("blast")
-                        || p_lc_pf.contains("causal")
-                        || p_lc_pf.contains("root cause")
-                        || p_lc_pf.contains("lineage");
+                    // Only run the expensive 3-hop recursive DB sweep when the prompt requests topology,
+                    // dependency, causal, blast-radius, forecast/inference, or deep network analysis —
+                    // never on simple read-only inventory lists or status summaries where Step 2 already
+                    // collected the complete measured ledger.
+                    let needs_preflight_multihop =
+                        chat_ontology_cognitive_bridge::prompt_needs_preflight_multihop_graph(
+                            &req.prompt,
+                            semantic_form.as_ref(),
+                            &tool_bundle,
+                        );
                     if !req.mutation_blocked
                         && !is_clean_conversational_or_meta_prompt(&req.prompt)
-                        && (!focus_resolved || asks_deep_topology)
+                        && needs_preflight_multihop
                     {
                         let preflight_seeds =
                             select_topology_seed_ids(&req.prompt, "", Some(ev), &tool_bundle);
@@ -1485,7 +1474,16 @@ pub(super) async fn api_chat_messages(
                     merge_causal_ids_into_vclaim(&mut v_in, &mut v_ctx, &causal_whitelist_ids);
                 }
                 // Pre-Flight 3-hop Ontology -> CausalGraph + HOT + Sutton RL Advisory BEFORE LLM generation.
-                if !req.mutation_blocked && !is_clean_conversational_or_meta_prompt(&req.prompt) {
+                let needs_preflight_multihop =
+                    chat_ontology_cognitive_bridge::prompt_needs_preflight_multihop_graph(
+                        &req.prompt,
+                        semantic_form.as_ref(),
+                        &tool_bundle,
+                    );
+                if !req.mutation_blocked
+                    && !is_clean_conversational_or_meta_prompt(&req.prompt)
+                    && needs_preflight_multihop
+                {
                     let preflight_seeds =
                         select_topology_seed_ids(&req.prompt, "", Some(ev), &tool_bundle);
                     let mut preflight_multihop = if !preflight_seeds.is_empty() {

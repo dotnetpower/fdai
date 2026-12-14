@@ -14,6 +14,7 @@ pub mod labs;
 pub mod operations;
 pub mod overview;
 pub mod private_aks;
+pub mod service_bridge;
 pub mod settings;
 pub mod subscription_shield;
 
@@ -194,6 +195,7 @@ pub fn router() -> Router<AppState> {
         .merge(changes::router())
         .merge(private_aks::router())
         .merge(subscription_shield::router())
+        .merge(service_bridge::router())
         .merge(operations::router())
         .merge(agents::router())
         .merge(governance::router())

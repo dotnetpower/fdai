@@ -1,0 +1,36 @@
+{
+  "schemaVersion": "1.0",
+  "description": "Grounded facts for the FDAI Keynote verification sample deck.",
+  "facts": [
+    {
+      "id": "pantheon-agents",
+      "value": "15",
+      "aliases": ["15개"],
+      "source": "docs/roadmap/architecture/fdai-constitution.md (Fixed 15-agent pantheon)"
+    },
+    {
+      "id": "safety-safeguards",
+      "value": "7",
+      "aliases": ["7대", "7가지"],
+      "source": "docs/roadmap/architecture/fdai-constitution.md (Seven operational safeguards)"
+    },
+    {
+      "id": "decision-tiers",
+      "value": "3",
+      "aliases": ["3단계"],
+      "source": "docs/roadmap/architecture/fdai-constitution.md (T0/T1/T2 decision routing)"
+    },
+    {
+      "id": "target-subscriptions",
+      "value": "50+",
+      "aliases": ["50"],
+      "source": "Multi-subscription real-time operational scale target (50+ Azure subscriptions)"
+    },
+    {
+      "id": "azure-showcase-services",
+      "value": "12",
+      "aliases": ["12종"],
+      "source": "tools/architecture-diagrams/assets/azure/ official icon inventory"
+    }
+  ]
+}

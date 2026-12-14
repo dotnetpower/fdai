@@ -1,0 +1,64 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fdai-document-ingestion-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fdai-document-ingestion-api
+  template:
+    metadata:
+      labels:
+        app: fdai-document-ingestion-api
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: "8011"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: document-ingestion-api
+          image: fdai-document-ingestion-api:distroless
+          ports:
+            - containerPort: 8011
+          env:
+            - name: FDAI_DOCUMENT_INGESTION_API_HOST
+              value: "0.0.0.0"
+            - name: HOST
+              value: "0.0.0.0"
+            - name: FDAI_DOCUMENT_INGESTION_API_PORT
+              value: "8011"
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8011
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8011
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: ing-tmp
+              mountPath: /tmp
+      volumes:
+        - name: ing-tmp
+          emptyDir: {}

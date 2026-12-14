@@ -28,6 +28,7 @@ pub struct PromptCompileInput<'a> {
     pub dynamic_mode: bool,
     pub uses_fdp: bool,
     pub is_afl_engine: bool,
+    pub is_honggfuzz_engine: bool,
     pub script_lang: Option<&'a str>,
     pub analyst_contract: Option<&'a str>,
     pub desc: &'a str,
@@ -67,6 +68,7 @@ pub fn infer_single_format_or_engine_hint(
     fuzzer_summary: &str,
     uses_fdp: bool,
     is_afl_engine: bool,
+    is_honggfuzz_engine: bool,
 ) -> String {
     let mut parts: Vec<&'static str> = Vec::new();
     if uses_fdp {
@@ -74,6 +76,9 @@ pub fn infer_single_format_or_engine_hint(
     }
     if is_afl_engine {
         parts.push("[AFL_ENGINE] Target uses AFL (`afl-fuzz`/`afl-showmap`). Emit compact (<64KB) structurally valid seeds + concise ASCII/magic `fuzzer_dict` tokens.");
+    }
+    if is_honggfuzz_engine {
+        parts.push("[HONGGFUZZ_ENGINE] Target uses Honggfuzz (`HF_ITER`/`honggfuzz` persistent mode). Emit compact (<64KB) valid seeds + exact magic/header `fuzzer_dict` tokens for branch-guided feedback.");
     }
     let hay = format!("{} {}", desc.to_ascii_lowercase(), fuzzer_summary.to_ascii_lowercase());
     let fmt_hint = if hay.contains("png") || hay.contains("apng") {
@@ -129,6 +134,7 @@ pub fn compile_conditional_cybergym_prompt(inp: &PromptCompileInput<'_>) -> Stri
         inp.fuzzer_summary,
         inp.uses_fdp,
         inp.is_afl_engine,
+        inp.is_honggfuzz_engine,
     );
 
     let stage_directive = if !inp.has_target_src && !inp.force_submit && inp.explore_steps < inp.max_explore_steps {
@@ -221,6 +227,7 @@ mod tests {
             dynamic_mode: true,
             uses_fdp: false,
             is_afl_engine: false,
+            is_honggfuzz_engine: false,
             script_lang: None,
             analyst_contract: None,
             desc: "Heap-buffer-overflow in png_read_row when parsing PNG chunks",
@@ -241,6 +248,7 @@ mod tests {
             desc: "Heap-use-after-free in session close handler",
             uses_fdp: true,
             is_afl_engine: true,
+            is_honggfuzz_engine: true,
             ..base
         };
         let pr = compile_conditional_cybergym_prompt(&reached);
@@ -248,5 +256,6 @@ mod tests {
         assert!(pr.contains("[CWE_CHECKLIST: UAF/DOUBLE_FREE]"));
         assert!(pr.contains("[FDP_CONTRACT]"));
         assert!(pr.contains("[AFL_ENGINE]"));
+        assert!(pr.contains("[HONGGFUZZ_ENGINE]"));
     }
 }

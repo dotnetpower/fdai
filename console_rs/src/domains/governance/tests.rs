@@ -1138,8 +1138,8 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
         "rules default page size must stay concise at 20"
     );
     assert!(
-        html.contains("cs-disclosure cs-subpanel"),
-        "rules rail glossary must be flattened into collapsible subpanel"
+        html.contains("gov-glossary-popover"),
+        "rules glossary must be housed in collapsible top-bar popover"
     );
     // Wave 3 (R021-R030) P0 popover overlap fix & human-centered Korean terminology invariants
     assert!(

@@ -1,0 +1,446 @@
+{
+  "schemaVersion": "2.0",
+  "theme": "copilot-luminous",
+  "meta": {
+    "title": "FDAI - Autonomous Cloud Operations Keynote",
+    "author": "FDAI Architecture Team",
+    "subject": "Deterministic-First Cloud Resilience, Change Safety, and Cost Governance"
+  },
+  "assets": [
+    {
+      "kind": "svg",
+      "svgKey": "viz-alphago-svg",
+      "pngKey": "viz-alphago-png",
+      "path": "./diagrams/alphago-specialized.svg",
+      "rasterWidthPx": 1120,
+      "rasterHeightPx": 420
+    },
+    {
+      "kind": "svg",
+      "svgKey": "viz-ontology-svg",
+      "pngKey": "viz-ontology-png",
+      "path": "./diagrams/ontology-reasoning.svg",
+      "rasterWidthPx": 1120,
+      "rasterHeightPx": 420
+    },
+    { "kind": "png", "key": "microsoft-logo", "path": "@repo/tools/manual-studio/assets/microsoft-logo.png" },
+    {
+      "kind": "live-capture",
+      "key": "console-dashboard",
+      "label": "대시보드",
+      "path": "/overview/dashboard",
+      "waitMs": 2000
+    },
+    {
+      "kind": "live-capture",
+      "key": "console-live-monitor",
+      "label": "실시간 모니터링",
+      "path": "/operations/live",
+      "waitMs": 2200
+    },
+    {
+      "kind": "live-capture",
+      "key": "console-rules",
+      "label": "운영 규칙",
+      "path": "/governance/rules",
+      "waitMs": 2000
+    },
+    {
+      "kind": "live-capture",
+      "key": "console-rules-security-advisory",
+      "label": "운영 규칙 · 보안 권고",
+      "path": "/governance/rules",
+      "openDetails": ["[data-gov-nav-group='frameworks']"],
+      "clickSelectors": ["[data-rule-rail='fw-msrc']"],
+      "waitMs": 2200
+    },
+    {
+      "kind": "live-capture",
+      "key": "console-ontology-lineage",
+      "label": "온톨로지 · 데이터 계통",
+      "path": "/governance/ontology",
+      "clickSelectors": [".panel-view[data-panel-id='ontology'] [data-graph-view-btn='lineage']"],
+      "waitMs": 2600
+    },
+    {
+      "kind": "live-capture",
+      "key": "console-chat-fullscreen",
+      "label": "AI 어시스턴트 · 전체화면 채팅",
+      "path": "/overview/dashboard?chat=conv-1797245310042&chat_fs=1",
+      "waitMs": 2800
+    }
+  ],
+  "slides": [
+    {
+      "id": "cover",
+      "archetype": "cover",
+      "transition": "fade",
+      "brandLogoKey": "microsoft-logo",
+      "brandLogoAlt": "Microsoft",
+      "title": "FDAI",
+      "brandSubtitle": "Forward Deployed Agents",
+      "subtitle": "클라우드 리소스 변경과 보안 위협을\n실시간으로 감지합니다",
+      "coverNote": "※ FDAI는 Microsoft Korea CSU에서 개발하고 있는 도구입니다.",
+      "speakerNotes": "안녕하십니까. 오늘은 클라우드 환경의 리소스 상태 변경과 보안 위협을 실시간으로 감지하고, 검증된 근거와 안전장치 안에서 대응하는 자율 운영 에이전트 플랫폼 FDAI(Forward Deployed Agents)를 소개드리겠습니다. 먼저 클라우드 운영에서 AI 자동화가 진정한 가치를 발휘하기 위해 왜 통합 가시성과 연결된 운영 흐름이 출발점이 되어야 하는지 살펴본 뒤, FDAI의 아키텍처 핵심 구조, 실제 운영 콘솔, 제어 루프, Azure 연동 범위 순으로 설명드리겠습니다."
+    },
+    {
+      "id": "unified-vision",
+      "archetype": "dark-statement",
+      "transition": "fade",
+      "title": "클라우드 현황이 한눈에 보일 때, AI 자동화의 가치가 완성됩니다",
+      "cardTitle": "개별 관리에서 통합 운영으로",
+      "cardBody": "리소스 변화, 보안 신호, 운영 기준이 각기 관리되던 방식을 넘어\n하나의 흐름으로 이어질 때, 사후 대응에서 선제적 운영으로 나아갈 수 있습니다",
+      "pillars": ["리소스 변경", "위험 분석", "운영 조치", "보안 · 정책"],
+      "pillText": "현황을 이해하는 AI 운영",
+      "footer": "FDAI Vision | Unified Cloud Operations",
+      "speakerNotes": "많은 조직이 클라우드 운영에 AI를 도입하고 있지만, 리소스 변경 이력, 위험 분석, 실제 운영 조치, 보안·운영 정책이 각기 다른 도구와 화면에서 관리되면 AI 역시 사후 요약이나 단편적인 안내에 머물기 쉽습니다. AI 자동화가 진정한 가치를 발휘하려면 이 네 가지 운영 영역이 하나의 실시간 현황으로 연결되어야 합니다. FDAI는 바로 이 출발점에서 설계되었습니다. 이어서 범용 LLM과 단순 RAG를 넘어, 클라우드 운영 특화 AI와 온톨로지 추론이 왜 필요한지 살펴보겠습니다."
+    },
+    {
+      "id": "ai-ontology-intelligence",
+      "archetype": "dual-visual-showcase",
+      "transition": "fade",
+      "eyebrow": "01 INTELLIGENCE ARCHITECTURE",
+      "title": [
+        { "text": "범용 LLM과 RAG를 넘어, " },
+        { "text": "운영 특화 AI와 온톨로지", "accent": true },
+        { "text": "로" }
+      ],
+      "cards": [
+        {
+          "title": "알파고의 교훈: 도메인 특화 AI의 우위",
+          "body": "범용 프론티어 LLM이 모든 영역의 만능은 아닙니다. 바둑에서 알파고가 증명했듯, 클라우드 운영에 특화된 판단 체계와 지속 학습이 이상 징후와 보안 위험을 더 빠르고 정교하게 포착합니다.",
+          "svgKey": "viz-alphago-svg",
+          "pngKey": "viz-alphago-png",
+          "fromLabel": "범용 프론티어 LLM",
+          "toLabel": "클라우드 운영 특화 AI"
+        },
+        {
+          "title": "RAG의 한계를 넘는 온톨로지 기반 추론",
+          "body": "단순 텍스트 유사도 검색(RAG)은 리소스 간 연결을 놓치기 쉽습니다. 온톨로지로 리소스·의존성·시간 흐름을 구조화해 데이터의 본질을 이해하고 인과를 추론합니다.",
+          "svgKey": "viz-ontology-svg",
+          "pngKey": "viz-ontology-png",
+          "fromLabel": "텍스트 조각 검색 (RAG)",
+          "toLabel": "온톨로지 본질 추론"
+        }
+      ],
+      "bannerTag": "FDAI 핵심 접근",
+      "bannerText": "|   클라우드 운영 특화 AI의 정밀한 판단  +  온톨로지 기반 데이터 본질 추론",
+      "footer": "FDAI Intelligence | Specialized AI & Ontology",
+      "speakerNotes": "좌측에서는 바둑의 알파고 사례를 통해 범용 프론티어 LLM이 모든 문제의 만능이 아니며, 특정 운영 목적에 맞춰 설계·학습된 특화 AI가 더 빠르고 정교한 판단을 내릴 수 있음을 설명합니다. FDAI는 규칙·인과 판단 체계와 운영 결과 기반의 지속 학습(강화학습형 보정)을 결합해 실시간 이상과 보안 위험을 포착합니다. 우측에서는 단순 텍스트 조각 검색에 머무르는 RAG의 한계를 넘어, 리소스·의존성·시간 흐름을 온톨로지로 구조화해 데이터의 본질을 이해하고 원인과 영향을 추론하는 FDAI의 핵심 방식을 설명합니다."
+    },
+    {
+      "id": "console-dashboard",
+      "archetype": "ui-showcase",
+      "transition": "fade",
+      "eyebrow": "02 LIVE CONSOLE · DASHBOARD",
+      "title": [
+        { "text": "운영자의 판단을 돕는\n" },
+        { "text": "데이터 기반", "accent": true },
+        { "text": " 대시보드" }
+      ],
+      "subtitle": "모니터링 중인 리소스, 감지·예측 리스크, 승인 대기, 개선 권장을 한 화면에서 즉시 파악합니다.",
+      "imageKey": "console-dashboard",
+      "imageAlt": "FDAI Operations Console Overview Dashboard Live Capture",
+      "bullets": [
+        {
+          "label": "멀티 구독 통합 모니터링",
+          "detail": "50+ 멀티 구독 환경의 리소스 상태와 에이전트 운영 흐름을 한 화면에서 통합 파악"
+        },
+        {
+          "label": "현황 확인과 승인의 명확한 분리",
+          "detail": "단순 요약이 아닌 실제 리소스 데이터와 담당자 승인 대기 항목을 함께 제공"
+        },
+        {
+          "label": "Well-Architected 개선 연계",
+          "detail": "비용·보안·신뢰성·운영·성능 점수와 우선 개선 권장을 실시간 현황과 나란히 확인"
+        }
+      ],
+      "callouts": [
+        {
+          "label": "VERIFIED DATA",
+          "value": "확인된 데이터가 부족하면 안전하게 자동 보류"
+        },
+        {
+          "label": "OPERATOR AUTHORITY",
+          "value": "담당자 승인 없이는 상태 변경 불가"
+        }
+      ],
+      "factRefs": ["target-subscriptions"],
+      "footer": "FDAI Console | Overview Dashboard Live Capture",
+      "speakerNotes": "첫 번째 라이브 화면은 FDAI 운영 콘솔의 통합 대시보드입니다. 운영자가 여러 포털과 로그 도구를 오가지 않고도 멀티 구독 환경의 리소스 현황, 감지된 리스크, 승인 대기 항목, 거버넌스 유지 상태를 한눈에 확인할 수 있습니다. 중앙의 에이전트 운영 흐름 차트는 실시간 이벤트와 이상 예측 추이를 시간축으로 보여주며, 우측에서는 주요 점검 항목과 Well-Architected 개선 권장을 즉시 탐색할 수 있습니다."
+    },
+    {
+      "id": "console-live-monitor",
+      "archetype": "ui-showcase",
+      "transition": "fade",
+      "eyebrow": "02 LIVE CONSOLE · REAL-TIME",
+      "title": [
+        { "text": "상태 변화와 수집기를\n" },
+        { "text": "실시간 모니터링", "accent": true }
+      ],
+      "subtitle": "시간대별 운영 활동 밀도와 각 에이전트 수집기의 연결 품질을 끊김 없이 확인합니다.",
+      "imageKey": "console-live-monitor",
+      "imageAlt": "FDAI Operations Console Real-Time Monitoring Live Capture",
+      "bullets": [
+        {
+          "label": "운영 활동 밀도 히트맵",
+          "detail": "시간대별 자동 점검·승인·차단 분포를 시각화해 이상 집중 구간을 즉시 식별"
+        },
+        {
+          "label": "수집기 연결 상태 진단",
+          "detail": "리소스·로그·정책·비용·복구 검증 수집기의 응답 속도와 누락 구간을 투명하게 표시"
+        },
+        {
+          "label": "실시간 운영 활동 피드",
+          "detail": "이벤트 발생 시점의 점검 결과, 담당 에이전트, 상세 근거 화면을 원클릭으로 연결"
+        }
+      ],
+      "callouts": [
+        {
+          "label": "DATA FRESHNESS",
+          "value": "확인되지 않은 항목은 추측·대체 금지"
+        },
+        {
+          "label": "LIVE MONITORING",
+          "value": "수집 지연·장애 징후 즉시 경보"
+        }
+      ],
+      "footer": "FDAI Console | Real-Time Monitoring Live Capture",
+      "speakerNotes": "두 번째 화면은 실시간 모니터링입니다. 상단 상태 바에서 실제 운영 데이터 연결 상태와 진행 중인 장애, 점검이 필요한 수집기 수를 즉시 확인할 수 있습니다. 좌측 히트맵은 최근 운영 활동 밀도를 시간대별로 집계해 이상이 집중된 구간을 바로 찾아주며, 우측 패널은 각 전문 에이전트 수집기의 마지막 확인 시각과 응답 속도를 표시해 데이터가 비어 있을 때도 추측하지 않고 누락 구간을 명확히 드러냅니다."
+    },
+    {
+      "id": "console-rules",
+      "archetype": "ui-showcase",
+      "transition": "fade",
+      "eyebrow": "02 LIVE CONSOLE · RULES",
+      "title": [
+        { "text": "반복 탐지와 보안 기준\n" },
+        { "text": "운영 규칙", "accent": true },
+        { "text": " 표준화" }
+      ],
+      "subtitle": "규칙 기반 탐지와 보안 프레임워크 평가를 관찰 전용에서 자동 적용까지 단계적으로 제어합니다.",
+      "imageKey": "console-rules",
+      "imageAlt": "FDAI Operations Console Governance Rules Live Capture",
+      "bullets": [
+        {
+          "label": "긴급 · 높음 필수 잠금 정책",
+          "detail": "핵심 자산 삭제 잠금·권한 상승 차단 등 고위험 규칙은 필수 활성 상태로 보호"
+        },
+        {
+          "label": "구독 보안 기준 통합 점검",
+          "detail": "외부 노출 진입점에서 핵심 자산으로 이어지는 위험 경로와 차단점을 상시 점검"
+        },
+        {
+          "label": "관찰에서 자동 적용까지 제어",
+          "detail": "분류·심각도 필터와 위반 현황 확인을 거쳐 안전하게 규칙 활성화 모드를 전환"
+        }
+      ],
+      "callouts": [
+        {
+          "label": "RULE-BASED ENGINE",
+          "value": "반복 탐지는 규칙 기준으로 일관 처리"
+        },
+        {
+          "label": "MANDATORY LOCK",
+          "value": "긴급·높음 핵심 규칙 임의 해제 차단"
+        }
+      ],
+      "footer": "FDAI Console | Governance Rules Catalog Live Capture",
+      "speakerNotes": "세 번째 화면은 거버넌스 운영 규칙 카탈로그입니다. FDAI는 반복적인 보안·운영 점검을 범용 언어 모델에 맡기지 않고 표준 규칙 카탈로그로 일관되게 처리합니다. 긴급과 높음 심각도 규칙은 필수 잠금으로 보호되어 임의로 비활성화할 수 없으며, 보통·낮음 규칙은 조직 정책에 따라 관찰 전용에서 자동 적용까지 단계적으로 전환할 수 있습니다."
+    },
+    {
+      "id": "console-rules-security-advisory",
+      "archetype": "ui-showcase",
+      "transition": "fade",
+      "eyebrow": "02 LIVE CONSOLE · ADVISORY",
+      "title": [
+        { "text": "공식 CVE·런타임 연계\n" },
+        { "text": "보안 권고", "accent": true },
+        { "text": " 우선 대응" }
+      ],
+      "subtitle": "실제 악용 확인(KEV)과 MSRC 긴급 권고를 실제 운영 자산과 대조해 우선 조치를 안내합니다.",
+      "imageKey": "console-rules-security-advisory",
+      "imageAlt": "FDAI Operations Console Security Advisory MSRC Live Capture",
+      "bullets": [
+        {
+          "label": "실제 악용(KEV) · 긴급 CVE 선별",
+          "detail": "방대한 전체 목록 중 현재 운영 환경에 직접 영향이 있는 핵심 보안 권고를 우선 정렬"
+        },
+        {
+          "label": "운영 자산 · 공식 CVE 자동 대조",
+          "detail": "종속성·컨테이너 스캔 결과와 공식 CVE 권고를 연결해 우선 조치 대상을 정확히 특정"
+        },
+        {
+          "label": "미확인 항목 보완 점검",
+          "detail": "자동 점검만으로 판별이 어려운 항목은 추가 확인 절차로 보완해 오탐을 축소"
+        }
+      ],
+      "callouts": [
+        {
+          "label": "KEV & MSRC CSAF",
+          "value": "공식 등록 CVE 기준 우선순위 산정"
+        },
+        {
+          "label": "RUNTIME MATCHING",
+          "value": "실제 운영 자산 중심의 정밀 대응"
+        }
+      ],
+      "footer": "FDAI Console | Security Advisory (MSRC) Live Capture",
+      "speakerNotes": "네 번째 화면은 운영 규칙 내 프레임워크 기준 평가의 보안 권고(MSRC 긴급) 뷰입니다. 단순한 CVE 목록 나열에 그치지 않고, 실제 악용이 확인된 KEV와 미패치 공개 CVE, 그리고 현재 환경에서 탐지된 종속성 취약점을 교차 대조해 긴급 우선 조치 대상을 즉시 선별합니다. 자동 점검만으로 확인하기 어려운 항목은 추가 확인 절차로 분리해 오탐을 줄입니다."
+    },
+    {
+      "id": "console-ontology-lineage",
+      "archetype": "ui-showcase",
+      "transition": "fade",
+      "eyebrow": "02 LIVE CONSOLE · LINEAGE",
+      "title": [
+        { "text": "수집부터 자율 제어까지\n" },
+        { "text": "온톨로지", "accent": true },
+        { "text": " 데이터 계통" }
+      ],
+      "subtitle": "원천 수집기, 스냅샷, 클라우드 리소스, 운영 이력 간의 흐름을 그래프로 추적해 판단 근거를 검증합니다.",
+      "imageKey": "console-ontology-lineage",
+      "imageAlt": "FDAI Operations Console Ontology Data Lineage Live Capture",
+      "bullets": [
+        {
+          "label": "4단계 엔드투엔드 계통 흐름",
+          "detail": "원천 수집 → 스냅샷 정규화 → 클라우드 도메인·리소스 → 운영 이력·자율 제어를 일관 연결"
+        },
+        {
+          "label": "전체 조망에서 개별 리소스 확대",
+          "detail": "상위 도메인 흐름부터 개별 자산의 연결 관계까지 연속 줌으로 즉시 탐색"
+        },
+        {
+          "label": "감사 가능한 판단 근거 추적",
+          "detail": "모든 정책 판정, 위험 차단, 원인 분석(RCA)이 어떤 원천 데이터에서 나왔는지 역추적"
+        }
+      ],
+      "callouts": [
+        {
+          "label": "DATA LINEAGE",
+          "value": "수집 원천과 판단 결과의 단절 없는 추적"
+        },
+        {
+          "label": "AUDIT TRACE",
+          "value": "연결 영향 경로 기반 이력 검증"
+        }
+      ],
+      "footer": "FDAI Console | Ontology Data Lineage Live Capture",
+      "speakerNotes": "다섯 번째 화면은 온톨로지의 데이터 계통 뷰입니다. 좌측의 원천 수집기에서 들어온 데이터가 인벤토리 스냅샷과 클라우드 도메인·리소스 모델을 거쳐 우측의 자율 제어, 담당자 승인, 원인 분석, 운영 이력으로 어떻게 흘러가는지 4단계 계통 그래프로 시각화합니다. 운영자는 전체 조망에서 리소스 유형, 개별 리소스 수준까지 연속 확대하며 모든 판단의 출처와 연결 영향 경로를 검증할 수 있습니다."
+    },
+    {
+      "id": "console-chat-fullscreen",
+      "archetype": "ui-showcase",
+      "transition": "fade",
+      "eyebrow": "02 LIVE CONSOLE · AI ASSISTANT",
+      "title": [
+        { "text": "실시간 현황에 답하는\n" },
+        { "text": "AI 운영 어시스턴트", "accent": true }
+      ],
+      "subtitle": "자연어 질문만으로 진행 중인 장애, 리스크, 리소스 상태를 실제 데이터 출처와 함께 확인합니다.",
+      "imageKey": "console-chat-fullscreen",
+      "imageAlt": "FDAI Operations Console Fullscreen AI Assistant Live Capture",
+      "bullets": [
+        {
+          "label": "실시간 데이터 기반 자연어 질의",
+          "detail": "현재 화면의 리스크와 진행 장애를 자연어로 물으면 실제 운영 데이터로 즉시 요약"
+        },
+        {
+          "label": "참고 출처 · 원본 화면 즉시 연결",
+          "detail": "답변마다 관련 인시던트와 원본 출처를 함께 제시해 운영자가 근거를 바로 확인"
+        },
+        {
+          "label": "검증 단계 · 안전 경계 투명 공개",
+          "detail": "데이터 누락이나 지연이 있으면 솔직히 안내하고, 조회 권한 경계와 실행 기록을 함께 표시"
+        }
+      ],
+      "callouts": [
+        {
+          "label": "GROUNDED ANSWERS",
+          "value": "추측 없이 출처와 확인 한계를 함께 안내"
+        },
+        {
+          "label": "SAFE BOUNDARY",
+          "value": "조회 전용 경계와 검증 단계 실시간 표시"
+        }
+      ],
+      "footer": "FDAI Console | AI Assistant Fullscreen Live Capture",
+      "speakerNotes": "여섯 번째 화면은 AI 운영 어시스턴트 전체화면입니다. 좌측 대화 이력에서 이전 점검 내역을 다시 열 수 있고, 중앙에서는 자연어 질문에 대해 실제 운영 데이터와 온톨로지를 바탕으로 답변합니다. 특히 단순 텍스트 답변에 그치지 않고 참고 출처와 원본 보기 링크, 데이터 지연 안내, 검증 단계와 실행 기록을 함께 보여주며, 우측 패널에서 현재 조회 권한 경계와 관련 화면 바로 이동을 제공합니다."
+    },
+    {
+      "id": "poc-roadmap",
+      "archetype": "roadmap-lanes",
+      "transition": "fade",
+      "eyebrow": "03 POC ROADMAP · SAFE ADOPTION",
+      "title": [
+        { "text": "실제 운영 데이터로 검증하고, " },
+        { "text": "합의된 기준으로 확대", "accent": true },
+        { "text": "하는 FDAI PoC" }
+      ],
+      "subtitle": "운영 변경 없는 읽기 전용(Shadow) 검증으로 시작해, 효과가 확인된 시나리오부터 단계적으로 전환합니다.",
+      "lanes": [
+        {
+          "step": "STEP 01",
+          "stage": "착수 · 합의",
+          "title": "시나리오 · 기준 선정",
+          "detail": "반복 운영 이슈 3건을 PoC 시나리오로 선정하고, 조사 시간 단축 목표와 단계 전환 기준·기존 런북 준비 상태를 합의"
+        },
+        {
+          "step": "STEP 02",
+          "stage": "구축 · 연계",
+          "caption": "3대 핵심 기반",
+          "cards": [
+            {
+              "badge": "1",
+              "title": "고객 구독 내 전용 배포",
+              "detail": "Container Apps(PoC)·AKS(확장), PostgreSQL, Event Hubs, Azure OpenAI, Private Endpoint 구성"
+            },
+            {
+              "badge": "2",
+              "title": "기존 운영 도구 연계",
+              "detail": "Azure Monitor·Log Analytics·Resource Graph 수집, 기존 AIOps·ITSM과 역할 분리"
+            },
+            {
+              "badge": "3",
+              "title": "승인 · 안전 체계",
+              "detail": "시나리오별 실행 모드(조회→승인→자율), ITSM 변경 연동, 롤백·감사·긴급 중단"
+            }
+          ]
+        },
+        {
+          "step": "STEP 03",
+          "stage": "실데이터 검증",
+          "highlight": true,
+          "title": "운영 변경 없는 효과 측정",
+          "detail": "과거 장애 재현과 실시간 알림 읽기 전용(Shadow) 병행으로 판단 정확도와 조사 시간 단축 효과를 안전하게 검증"
+        },
+        {
+          "step": "STEP 04",
+          "stage": "전환 · 확대",
+          "highlight": true,
+          "title": "기준 기반 확대 판정",
+          "detail": "검증 결과와 합의 기준으로 시나리오별 대응 모드 전환을 결정하고 본사업 확대 로드맵을 수립"
+        }
+      ],
+      "callouts": [
+        {
+          "label": "ZERO IMPACT",
+          "value": "검증 단계는 운영 변경 없는 읽기 전용(Shadow)으로 진행"
+        },
+        {
+          "label": "CSA 자문",
+          "value": "Microsoft Korea CSA가 착수부터 확대까지 전 단계 밀착 지원"
+        }
+      ],
+      "footer": "FDAI PoC Adoption Roadmap | Safe Shadow-First Delivery",
+      "speakerNotes": "실제 고객 환경에 FDAI를 도입할 때는 리스크 없이 4단계 PoC 여정으로 진행합니다. 1단계에서는 현업에서 가장 자주 발생하는 반복 운영 이슈 3건과 조사 시간 단축 목표, 다음 단계 전환 기준을 합의합니다. 2단계에서는 고객 Azure 구독 내부에 전용 환경을 배포하고 기존 Monitor, Log Analytics, Resource Graph 및 ITSM과 역할을 분리해 연계하며, 조회·승인·자율 모드와 롤백·긴급 중단 같은 안전 체계를 구성합니다. 3단계에서는 운영 환경을 전혀 변경하지 않는 읽기 전용(Shadow) 병행과 과거 장애 재현을 통해 실제 판단 품질과 시간 단축 효과를 객관적으로 측정합니다. 마지막 4단계에서 합의된 기준을 통과한 시나리오부터 단계적 전환을 결정하고 확대 로드맵을 수립하며, 전 과정은 Microsoft Korea CSA가 밀착 자문합니다."
+    },
+    {
+      "id": "thank-you",
+      "archetype": "closing",
+      "transition": "fade",
+      "title": "Thank you",
+      "speakerNotes": "지금까지 실제 운영 데이터와 온톨로지를 기반으로 클라우드 환경을 실시간 감지하고 안전하게 대응하는 자율 운영 플랫폼 FDAI를 소개해 드렸습니다. 운영 환경을 변경하지 않는 읽기 전용(Shadow) 관찰 모드에서 부담 없이 PoC를 시작해 보실 수 있으며, Microsoft Korea CSA 팀이 착수부터 확대 판정까지 전 단계를 밀착 지원합니다. 경청해 주셔서 감사합니다."
+    }
+  ]
+}

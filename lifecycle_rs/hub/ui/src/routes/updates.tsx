@@ -9,6 +9,7 @@ import { Link } from "../components/link";
 import { formatRelative, formatTimestamp } from "../format";
 import { useAsync } from "../hooks/use-async";
 import { tr, useHubLocale } from "../locale";
+import { availableReleasesPath, deployPath, installationPath } from "../router";
 import {
   canApply, describeActionError, describeDetail, describeIntegrity, describePlanOutcome,
   describeSchedule, describeVersions, hasUrgentRecall, isTimestampExpired, outcomeBadge, shortDigest,
@@ -202,10 +203,18 @@ function PlanResults({ record }: { record: UpdateCheckRecord }) {
         <caption>{tr(locale, "Plan result per installation", "설치 환경별 계획 평가 결과")}</caption>
         <thead><tr><th scope="col">{tr(locale, "Installation", "설치 환경")}</th><th scope="col">{tr(locale, "Outcome", "결과")}</th></tr></thead>
         <tbody>{record.plans.map(plan => <tr key={plan.installation_id}>
-          <td>{plan.installation_id}</td>
+          <td><Link href={installationPath(plan.installation_id)}>{plan.installation_id}</Link></td>
           <td>{describePlanOutcome(plan.outcome, locale)}{plan.reason ? ` (${plan.reason})` : ""}</td>
         </tr>)}</tbody>
       </table></div>}
+    <div class="acts stack-sm">
+      <Link href={availableReleasesPath()} class="btn">
+        {tr(locale, "Browse accepted releases →", "수락된 릴리스 목록 보기 →")}
+      </Link>
+      <Link href={deployPath()} class="btn primary">
+        {tr(locale, "Open Deploy & Install wizard →", "설치 · 배포 마법사 열기 →")}
+      </Link>
+    </div>
     <p class="note">{tr(
       locale,
       "Issuing a Plan never applies it. Each installation applies a Plan only inside its own maintenance window and constraints.",

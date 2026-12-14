@@ -1,0 +1,87 @@
+/** Keynote slide archetype renderers: single layout source shared by OOXML compiler and HTML Canvas. */
+import { applyBlueprintToScene } from "./blueprint.mjs";
+import { renderChapterMorph, renderCover } from "./cover-chapter.mjs";
+import { buildCustomElementPrimitives } from "./custom-elements.mjs";
+import { renderArchitectureSvg, renderIconMatrix } from "./diagrams-matrix.mjs";
+import {
+  renderClosing,
+  renderDarkParadigmShift,
+  renderDarkStatement,
+  renderDualVisualShowcase,
+  renderRoadmapLanes,
+  renderVisualStorySplit,
+} from "./editorial-variants.mjs";
+import { renderBentoKpi, renderUiShowcase } from "./kpi-showcase.mjs";
+import { SLIDE_HEIGHT_IN, SLIDE_WIDTH_IN, makeFooter } from "./shared.mjs";
+
+const EDITORIAL_HELPERS = { makeFooter };
+
+const ARCHETYPE_MAP = {
+  cover: renderCover,
+  "dark-statement": (slide, idx, total, theme) => renderDarkStatement(slide, idx, total, theme, EDITORIAL_HELPERS),
+  "dual-visual-showcase": (slide, idx, total, theme) => renderDualVisualShowcase(slide, idx, total, theme, EDITORIAL_HELPERS),
+  "dark-paradigm-shift": (slide, idx, total, theme) => renderDarkParadigmShift(slide, idx, total, theme, EDITORIAL_HELPERS),
+  "visual-story-split": (slide, idx, total, theme) => renderVisualStorySplit(slide, idx, total, theme, EDITORIAL_HELPERS),
+  "roadmap-lanes": (slide, idx, total, theme) => renderRoadmapLanes(slide, idx, total, theme, EDITORIAL_HELPERS),
+  closing: (slide, idx, total, theme) => renderClosing(slide, idx, total, theme),
+  "chapter-morph": renderChapterMorph,
+  "bento-kpi": renderBentoKpi,
+  "ui-showcase": renderUiShowcase,
+  "architecture-svg": renderArchitectureSvg,
+  "icon-matrix": renderIconMatrix,
+};
+
+function applyMotionOverrideToPrimitive(prim, overrides) {
+  if (!prim || typeof prim !== "object") return prim;
+  if (overrides.disabled === true) {
+    if (prim.animate) delete prim.animate;
+  } else if (overrides.byName && prim.name && Object.prototype.hasOwnProperty.call(overrides.byName, prim.name)) {
+    const ov = overrides.byName[prim.name];
+    if (!ov || ov.preset === "none") {
+      delete prim.animate;
+    } else {
+      prim.animate = {
+        preset: ov.preset ?? prim.animate?.preset ?? "fade-glide",
+        delayMs: Math.max(0, Math.min(5000, Math.round(Number(ov.delayMs ?? prim.animate?.delayMs ?? 120)))),
+        durMs: Math.max(150, Math.min(3000, Math.round(Number(ov.durMs ?? prim.animate?.durMs ?? 450)))),
+      };
+    }
+  }
+  if (prim.kind === "group" && Array.isArray(prim.children)) {
+    for (const child of prim.children) {
+      applyMotionOverrideToPrimitive(child, overrides);
+    }
+  }
+  return prim;
+}
+
+function applySlideMotionOverrides(scene, slide) {
+  const overrides = slide?.motionOverrides;
+  if (!overrides || typeof overrides !== "object") return scene;
+  for (const prim of scene.primitives ?? []) {
+    applyMotionOverrideToPrimitive(prim, overrides);
+  }
+  return scene;
+}
+
+/**
+ * Render all Slide IR entries into normalized layout scenes shared by OOXML and HTML Canvas.
+ */
+export function buildScenesFromIr(ir, theme) {
+  const slides = ir.slides ?? [];
+  return slides.map((slide, idx) => {
+    const renderer = ARCHETYPE_MAP[slide.archetype];
+    if (!renderer) {
+      throw new Error(`Unsupported slide archetype '${slide.archetype}' on slide ${idx + 1}`);
+    }
+    const rawScene = renderer(slide, idx, slides.length, theme);
+    const blueprinted = applyBlueprintToScene(rawScene, theme);
+    const customPrims = buildCustomElementPrimitives(slide, theme);
+    if (customPrims.length > 0) {
+      blueprinted.primitives = [...(blueprinted.primitives ?? []), ...customPrims];
+    }
+    return applySlideMotionOverrides(blueprinted, slide);
+  });
+}
+
+export { SLIDE_HEIGHT_IN, SLIDE_WIDTH_IN };

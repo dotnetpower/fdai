@@ -136,6 +136,7 @@ test("guided installation sends the selected runtime with its edition and langua
   const app = await fixture(page);
   await app.open();
   await page.locator("#card-runtime-aca").click();
+  await expect(page.locator('#card-db-self-hosted input[name="database-mode"]')).toBeChecked();
   app.failAction();
   await page.getByRole("button", { name: "Deploy FDAI Console" }).click();
   await expect(page.getByRole("alert")).toContainText("outcome is unknown");
@@ -145,6 +146,7 @@ test("guided installation sends the selected runtime with its edition and langua
     payload: {
       runtime_platform: "container-apps", subscription_id: account.id,
       edition: "lite-observe-alert", default_lang: "en",
+      database_placement: "postgres-aca",
     },
   });
   await app.refresh();
@@ -155,11 +157,15 @@ test("guided installation sends the selected runtime with its edition and langua
 test("launcher defaults are read-only and trust material is absent from the browser", async ({ page }) => {
   const app = await fixture(page);
   await app.open();
+  await page.locator("#guided-summary").locator("..").locator("summary").click();
   await expect(page.locator("#guided-subscription")).toContainText(account.name);
   await expect(page.locator("#guided-region")).toHaveText("westus3");
   await expect(page.locator("#guided-cost")).toHaveText("1200 USD");
   await expect(page.getByText("Signed prebuilt images", { exact: true })).toBeVisible();
   await expect(page.locator("#card-runtime-aca")).toContainText("observation-only");
+  const acaBox = await page.locator("#card-runtime-aca").boundingBox();
+  const aksBox = await page.locator("#card-runtime-aks").boundingBox();
+  expect(acaBox && aksBox && acaBox.x < aksBox.x).toBe(true);
   await expect(page.locator("#perm-heading")).toHaveText("Account & required permissions");
   await expect(page.locator("#perm-heading")).toHaveAttribute("data-verified", "false");
   await expect(page.locator("#subscription, #region, #cost, #public-key, #key-file, #source-root")).toHaveCount(0);
@@ -168,8 +174,9 @@ test("launcher defaults are read-only and trust material is absent from the brow
   expect(app.posts[0].body).toEqual({
     action: "install",
     payload: {
-      runtime_platform: "aks", subscription_id: account.id,
+      runtime_platform: "container-apps", subscription_id: account.id,
       edition: "lite-observe-alert", default_lang: "en",
+      database_placement: "postgres-aca",
     },
   });
 });
@@ -177,14 +184,15 @@ test("launcher defaults are read-only and trust material is absent from the brow
 test("runtime cards expose keyboard focus and arrow-key selection", async ({ page }) => {
   const app = await fixture(page);
   await app.open();
-  const aks = runtimePlatform(page).getByRole("radio", { name: /AKS/ });
   const aca = runtimePlatform(page).getByRole("radio", { name: /ACA/ });
-  await aks.focus();
-  await expect(page.locator("#card-runtime-aks")).toHaveCSS("outline-style", "solid");
-  await page.keyboard.press("ArrowRight");
-  await expect(aca).toBeChecked();
-  await expect(page.locator("#card-runtime-aca")).toHaveClass(/is-selected/);
+  const aks = runtimePlatform(page).getByRole("radio", { name: /AKS/ });
+  await aca.focus();
   await expect(page.locator("#card-runtime-aca")).toHaveCSS("outline-style", "solid");
+  await page.keyboard.press("ArrowRight");
+  await expect(aks).toBeChecked();
+  await expect(page.locator("#card-runtime-aks")).toHaveClass(/is-selected/);
+  await expect(page.locator("#card-runtime-aks")).toHaveCSS("outline-style", "solid");
+  await expect(page.locator('#card-db-managed input[name="database-mode"]')).toBeChecked();
 });
 
 test("exact plan remains inert text and requires its exact confirmation", async ({ page }) => {
@@ -382,6 +390,7 @@ test("constrained and mobile viewports retain controls, Korean scope and no over
   const app = await fixture(page, { ...idle(), phase: "review", request_id: "x".repeat(180), review: exactReview() });
   await app.open();
   await page.locator("#locale").selectOption("ko");
+  await page.locator("#advanced-diag-details > summary").click();
   for (const size of [{ width: 993, height: 641 }, { width: 390, height: 844 }, { width: 320, height: 844 }]) {
     await page.setViewportSize(size);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
@@ -439,7 +448,7 @@ test("minimal wizard displays operator permissions, read-only defaults, runtime 
   await expect(page.locator("#provision-stages")).toContainText("2m 10s");
 
   await page.locator("#card-runtime-aca").click();
-  await expect(page.locator("#header-arch-tag")).toHaveText("ACA · Postgres Flex");
+  await expect(page.locator("#header-arch-tag")).toHaveText("ACA · Self-hosted PG (ACA)");
   await expect(page.locator("#rail-runtime-val")).toHaveText("ACA");
   await page.locator("#install").click();
   await expect.poll(() => app.posts.length).toBeGreaterThanOrEqual(1);
@@ -448,6 +457,7 @@ test("minimal wizard displays operator permissions, read-only defaults, runtime 
     payload: {
       runtime_platform: "container-apps", subscription_id: account.id,
       edition: "lite-observe-alert", default_lang: "en",
+      database_placement: "postgres-aca",
     },
   });
 });

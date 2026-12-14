@@ -246,16 +246,28 @@
 
       const tree = panel.querySelector(".graph-tree");
       const listHost = document.getElementById("blastTargetListHost") || tree;
-      const cands = Array.isArray(payload.candidates) ? payload.candidates : [];
+      const rawCands = Array.isArray(payload.candidates) ? payload.candidates : [];
+      const activeTargetIdStr = String(payload.target_id || "");
+      const cands = activeTargetIdStr && !rawCands.some((c) => String(c.id || "") === activeTargetIdStr)
+        ? [{
+            id: activeTargetIdStr,
+            name: targetName,
+            resource_type: targetType,
+            icon: payload.target_icon || "",
+            degree: h1
+          }, ...rawCands]
+        : rawCands;
       window.__govBlastLastCandidates = cands;
-      window.__govBlastLastTargetId = String(payload.target_id || "");
+      window.__govBlastLastTargetId = activeTargetIdStr;
       window.__govBlastLastTargetName = targetName;
 
-      const resolveBlastIcon = (rt, nm) => (
-        typeof window.fdaiResolveAzureIcon === "function"
+      const resolveBlastIcon = (rt, nm, backendIcon) => {
+        const raw = String(backendIcon || "").trim();
+        if (raw.startsWith("/azure-icons/") && !raw.includes("..")) return raw;
+        return typeof window.fdaiResolveAzureIcon === "function"
           ? window.fdaiResolveAzureIcon(rt, nm)
-          : safeAssetPath(iconForResourceType(rt))
-      );
+          : safeAssetPath(iconForResourceType(rt));
+      };
 
       const renderBlastTargetItems = (items) => {
         if (!listHost) return;
@@ -294,7 +306,7 @@
               "data-gnode-note": `${displayNm} (${rtKo}) 중심 변경 영향 시뮬레이션`
             });
             const rowWrap = mkEl("span", { className: "blast-tree-item-row" });
-            rowWrap.appendChild(mkEl("img", { className: "blast-tree-item-ico", src: resolveBlastIcon(rtRaw, nm), width: "18", height: "18", alt: "" }));
+            rowWrap.appendChild(mkEl("img", { className: "blast-tree-item-ico", src: resolveBlastIcon(rtRaw, nm, c.icon), width: "18", height: "18", alt: "" }));
             const bodyWrap = mkEl("span", { className: "blast-tree-item-body" });
             bodyWrap.appendChild(mkEl("span", { className: "blast-tree-item-name", title: nm, "data-ut-tip": fullTip }, displayNm));
             bodyWrap.appendChild(mkEl("span", { className: "blast-tree-item-sub", title: subHint, "data-ut-tip": fullTip }, subHint));
@@ -340,10 +352,10 @@
         const toAcItem = (c) => {
           const rawId = String(c.id || "");
           const nm = String(c.display_name || c.name || shortRefName(rawId));
-          const rtRaw = String(c.resource_type || c.object_type || "Resource");
-          const rg = String(c.resource_group || (rawId.match(/\/(?:resource-group|resourcegroups)\/([^/]+)/i) || [])[1] || "");
-          const subRaw = String(c.subscription || (rawId.match(/^(scope-[^/]+)/i) || [])[1] || (rawId.match(/\/subscriptions\/([^/]+)/i) || [])[1] || "");
-          const subHint = [subRaw ? hShortSub(subRaw) : "", c.degree != null ? `연결 ${c.degree}` : ""].filter(Boolean).join(" · ");
+          const rtRaw = String(c.rawType || c.resource_type || c.object_type || "Resource");
+          const rg = String(c.resourceGroup || c.resource_group || c.rg || (rawId.match(/\/(?:resource-group|resourcegroups)\/([^/]+)/i) || [])[1] || "");
+          const subRaw = String(c.subHint || c.subscription || (rawId.match(/^(scope-[^/]+)/i) || [])[1] || (rawId.match(/\/subscriptions\/([^/]+)/i) || [])[1] || "");
+          const subHint = [subRaw && subRaw !== "global" ? hShortSub(subRaw) : "", c.degree != null ? `연결 ${c.degree}` : ""].filter(Boolean).join(" · ");
           return {
             id: rawId,
             name: nm,
@@ -351,14 +363,22 @@
             typeLabel: hResourceType(rtRaw),
             resourceGroup: rg,
             subHint,
-            icon: resolveBlastIcon(rtRaw, nm),
+            icon: resolveBlastIcon(rtRaw, nm, c.icon),
             degree: c.degree ?? null
           };
         };
+        const nonBlastTargetTypes = new Set([
+          "resourcetype", "resourceclass", "property", "change", "causalhypothesis",
+          "costobservation", "benchmarkvalidation", "diagnosticmechanism", "frameworkcontrol",
+          "policyartifact", "rule", "framework", "controlobjective", "ruleobjectivebinding",
+          "signaltype", "actiontype", "reviewcase", "reviewcheck", "evidenceartifact",
+          "auditevent", "conversation", "conversationturn"
+        ]);
         const isBlastResourceItem = (it) => {
           const ot = String(it?.object_type || "").trim().toLowerCase();
           const rt = String(it?.rawType || it?.resource_type || "").trim().toLowerCase();
-          return ot !== "resourcetype" && rt !== "resourcetype";
+          const lbl = String(it?.typeLabel || "").trim().toLowerCase();
+          return !nonBlastTargetTypes.has(ot) && !nonBlastTargetTypes.has(rt) && !nonBlastTargetTypes.has(lbl);
         };
         window.fdaiMountResourceAutocomplete({
           input: targetSearchInp,
@@ -374,10 +394,12 @@
             if (typeof window.fdaiSearchAutocompleteSync !== "function") return null;
             const syncRes = window.fdaiSearchAutocompleteSync(trimmed, { limit: 16 });
             if (!syncRes) return null;
-            const items = syncRes.notMeasured ? [] : (Array.isArray(syncRes.items) ? syncRes.items : []).filter(isBlastResourceItem).map((it) => toAcItem({ id: it.id, name: it.name, display_name: it.name, resource_type: it.rawType || it.resource_type || "Resource", resource_group: it.resourceGroup || "", subscription: it.subHint || "" }));
+            const items = syncRes.notMeasured
+              ? []
+              : (Array.isArray(syncRes.items) ? syncRes.items : []).filter(isBlastResourceItem).map(toAcItem);
             return { heading: syncRes.heading, items, notMeasured: Boolean(syncRes.notMeasured), needsRemote: Boolean(syncRes.needsRemote) };
           },
-          fetchItems: async (q) => {
+          fetchItems: async (q, fetchOpts) => {
             const trimmed = String(q || "").trim();
             const baseCands = Array.isArray(window.__govBlastLastCandidates) ? window.__govBlastLastCandidates : [];
             if (!trimmed) {
@@ -392,15 +414,39 @@
                 .filter((c) => `${c.name || ""} ${c.id || ""} ${c.resource_type || ""} ${hResourceType(c.resource_type || "Resource")}`.toLowerCase().includes(qLow))
                 .map(toAcItem);
             }
+            if (typeof window.fdaiFetchAutocompleteResources === "function") {
+              const acRes = await window.fdaiFetchAutocompleteResources(trimmed, { limit: 16, signal: fetchOpts?.signal });
+              const acItems = Array.isArray(acRes?.items) ? acRes.items.filter(isBlastResourceItem).map(toAcItem) : [];
+              if (acItems.length > 0 || acRes?.notMeasured) {
+                return {
+                  heading: acRes?.heading || "",
+                  items: acItems,
+                  notMeasured: Boolean(acRes?.notMeasured)
+                };
+              }
+            }
             const res = await govFetchAbortable(
               "blast:target-search",
               `/api/v4/governance/ontology/instances?search=${encodeURIComponent(normQ)}&limit=16`
             );
-            const apiItems = Array.isArray(res?.data?.data?.items) ? res.data.data.items : [];
+            if (res?.aborted) {
+              const err = new Error("Aborted");
+              err.name = "AbortError";
+              throw err;
+            }
+            const d = res?.data?.data;
+            const apiItems = Array.isArray(d?.resources)
+              ? d.resources
+              : (Array.isArray(d?.items) ? d.items : []);
             return apiItems.filter(isBlastResourceItem).map(toAcItem);
           },
           onSelect: async (it) => {
-            if (it && it.id) await runBlastTargetSimulation(it.id);
+            if (!it || !it.id) return;
+            const pickedName = String(it.name || shortRefName(it.id));
+            targetSearchInp.value = pickedName;
+            const clearElBtn = targetSearchInp.parentElement?.querySelector(".cs-ac-clear");
+            if (clearElBtn) clearElBtn.hidden = !pickedName;
+            await runBlastTargetSimulation(it.id);
           },
           onClear: () => {
             if (targetSearchMeta) targetSearchMeta.hidden = true;
@@ -561,7 +607,7 @@
               const rTip = [rNm, rRtKo, `${rHp}-Hop (${rLtKo})`, rScope, rId].filter(Boolean).join(" · ");
               const rBtn = mkEl("button", { type: "button", className: "blast-insp-rel-btn", title: rTip, "data-ut-tip": rTip });
               const rLeft = mkEl("span", { className: "blast-tree-item-row" });
-              rLeft.appendChild(mkEl("img", { className: "blast-insp-chip-ico", src: resolveBlastIcon(rRtRaw, rNm), width: "16", height: "16", alt: "" }));
+              rLeft.appendChild(mkEl("img", { className: "blast-insp-chip-ico", src: resolveBlastIcon(rRtRaw, rNm, rel.icon), width: "16", height: "16", alt: "" }));
               rLeft.appendChild(mkEl("span", { className: "blast-insp-rel-name", "data-ut-tip": rTip }, rNm));
               rBtn.appendChild(rLeft);
               rBtn.appendChild(mkEl("span", { className: "cell-muted", style: "flex-shrink:0" }, `${rHp}단계 · ${rLtKo} →`));
@@ -672,6 +718,41 @@
       const hop1All = affected.filter((a) => Number(a.hop || 1) === 1);
       const hop2All = affected.filter((a) => Number(a.hop || 1) === 2);
       const hop3All = affected.filter((a) => Number(a.hop || 1) >= 3);
+      const affById = new Map();
+      affected.forEach((a) => {
+        if (a && a.id) affById.set(String(a.id), a);
+      });
+      const targetIdKey = String(payload.target_id || targetName);
+      const childrenByParent = new Map();
+      affected.forEach((a) => {
+        const pid = String(a?.parent_id || (Number(a?.hop || 1) === 1 ? targetIdKey : ""));
+        if (!pid) return;
+        if (!childrenByParent.has(pid)) childrenByParent.set(pid, []);
+        childrenByParent.get(pid).push(a);
+      });
+      const buildBlastPath = (aff) => {
+        if (!aff) return targetName;
+        const parts = [];
+        const seen = new Set();
+        let cur = aff;
+        while (cur && parts.length < 4) {
+          const cid = String(cur.id || "");
+          if (cid && seen.has(cid)) break;
+          if (cid) seen.add(cid);
+          parts.unshift(String(cur.display_name || cur.name || shortRefName(cid)));
+          const pid = String(cur.parent_id || "");
+          if (!pid || pid === targetIdKey) break;
+          const pNode = affById.get(pid);
+          if (pNode) {
+            cur = pNode;
+          } else {
+            if (cur.parent_name) parts.unshift(String(cur.parent_name));
+            break;
+          }
+        }
+        parts.unshift(targetName);
+        return parts.join(" → ");
+      };
 
       const renderBlastConcentricSvg = (selectedHop, selectedResId) => {
         if (!svg) return;
@@ -709,68 +790,280 @@
         ringsLayer.appendChild(mkSvgEl("text", { x: "480", y: "96", "text-anchor": "middle", "font-size": "12", "font-weight": curHop >= 2 ? "600" : "500", fill: curHop >= 2 ? "var(--cs-text)" : "var(--cs-text-soft)", "data-hop-ring": "2" }, `2단계 간접 영향 (${h2.toLocaleString("ko-KR")}개)`));
         ringsLayer.appendChild(mkSvgEl("text", { x: "480", y: "158", "text-anchor": "middle", "font-size": "12", "font-weight": "600", fill: "var(--sig-sre-text)", "data-hop-ring": "1" }, `1단계 직접 영향 (${h1.toLocaleString("ko-KR")}개)`));
 
-        // Non-overlapping 4-column radial card coordinates (172x48 cards around 394..566 center)
-        const slotSets = {
-          1: [
-            { hop: 1, x: 196, y: 66 },  { hop: 1, x: 592, y: 66 },
-            { hop: 1, x: 196, y: 134 }, { hop: 1, x: 592, y: 134 },
-            { hop: 1, x: 196, y: 278 }, { hop: 1, x: 592, y: 278 },
-            { hop: 1, x: 196, y: 346 }, { hop: 1, x: 592, y: 346 },
-            { hop: 2, x: 10,  y: 134 }, { hop: 2, x: 778, y: 134 },
-            { hop: 3, x: 10,  y: 278 }, { hop: 3, x: 778, y: 278 }
-          ],
-          2: [
-            { hop: 1, x: 196, y: 134 }, { hop: 1, x: 592, y: 134 },
-            { hop: 1, x: 196, y: 278 }, { hop: 1, x: 592, y: 278 },
-            { hop: 2, x: 196, y: 66 },  { hop: 2, x: 592, y: 66 },
-            { hop: 2, x: 196, y: 346 }, { hop: 2, x: 592, y: 346 },
-            { hop: 2, x: 10,  y: 134 }, { hop: 2, x: 778, y: 134 },
-            { hop: 3, x: 10,  y: 278 }, { hop: 3, x: 778, y: 278 }
-          ],
-          3: [
-            { hop: 1, x: 196, y: 134 }, { hop: 1, x: 592, y: 134 },
-            { hop: 1, x: 196, y: 278 }, { hop: 1, x: 592, y: 278 },
-            { hop: 2, x: 196, y: 66 },  { hop: 2, x: 592, y: 66 },
-            { hop: 2, x: 196, y: 346 }, { hop: 2, x: 592, y: 346 },
-            { hop: 3, x: 10,  y: 134 }, { hop: 3, x: 778, y: 134 },
-            { hop: 3, x: 10,  y: 278 }, { hop: 3, x: 778, y: 278 }
-          ]
+        // Coherent parent-child slot assignment so every 2-hop edge connects to its true 1-hop parent
+        // and every 3-hop edge connects to its true 2-hop parent without crossing unrelated cards.
+        const h1Slots = curHop === 1
+          ? [
+              { x: 196, y: 66, q: "TL" },  { x: 592, y: 66, q: "TR" },
+              { x: 196, y: 134, q: "TL" }, { x: 592, y: 134, q: "TR" },
+              { x: 196, y: 278, q: "BL" }, { x: 592, y: 278, q: "BR" },
+              { x: 196, y: 346, q: "BL" }, { x: 592, y: 346, q: "BR" }
+            ]
+          : [
+              { x: 196, y: 134, q: "TL" }, { x: 592, y: 134, q: "TR" },
+              { x: 196, y: 278, q: "BL" }, { x: 592, y: 278, q: "BR" }
+            ];
+        const h2SlotsByQ = {
+          TL: [{ x: 196, y: 66, q: "TL" }, ...(curHop === 2 ? [{ x: 10, y: 134, q: "TL" }] : [])],
+          TR: [{ x: 592, y: 66, q: "TR" }, ...(curHop === 2 ? [{ x: 778, y: 134, q: "TR" }] : [])],
+          BL: [{ x: 196, y: 346, q: "BL" }, ...(curHop === 2 ? [{ x: 10, y: 278, q: "BL" }] : [])],
+          BR: [{ x: 592, y: 346, q: "BR" }, ...(curHop === 2 ? [{ x: 778, y: 278, q: "BR" }] : [])]
         };
-        const hopCursor = { 1: 0, 2: 0, 3: 0 };
-        const hopPools = { 1: hop1All, 2: hop2All, 3: hop3All };
+        const h3SlotsByQ = {
+          TL: [{ x: 10, y: 134, q: "TL" }],
+          TR: [{ x: 778, y: 134, q: "TR" }],
+          BL: [{ x: 10, y: 278, q: "BL" }],
+          BR: [{ x: 778, y: 278, q: "BR" }]
+        };
+
+        const pickedH1 = [];
+        const pickedH1Ids = new Set();
+        const pushH1 = (node) => {
+          if (!node || !node.id || pickedH1Ids.has(String(node.id)) || pickedH1.length >= h1Slots.length) return;
+          pickedH1Ids.add(String(node.id));
+          pickedH1.push(node);
+        };
+        // Keep selected node's ancestor chain visible when user selects a 2-hop or 3-hop item
+        if (selectedResId && affById.has(selectedResId)) {
+          const selNode = affById.get(selectedResId);
+          const selHop = Number(selNode.hop || 1);
+          if (selHop === 1) pushH1(selNode);
+          else if (selHop === 2 && selNode.parent_id && affById.has(String(selNode.parent_id))) pushH1(affById.get(String(selNode.parent_id)));
+          else if (selHop >= 3 && selNode.parent_id && affById.has(String(selNode.parent_id))) {
+            const p2 = affById.get(String(selNode.parent_id));
+            if (p2?.parent_id && affById.has(String(p2.parent_id))) pushH1(affById.get(String(p2.parent_id)));
+          }
+        }
+        // When showing hop >= 2, prioritize Hop-1 nodes that actually parent Hop-2/Hop-3 descendants
+        if (curHop >= 2) {
+          const h1WithH3 = [];
+          const h1WithH2 = [];
+          const h1Leaf = [];
+          hop1All.forEach((n) => {
+            const kids2 = (childrenByParent.get(String(n.id)) || []).filter((k) => Number(k.hop) === 2);
+            const hasH3 = curHop >= 3 && kids2.some((k2) => (childrenByParent.get(String(k2.id)) || []).some((k3) => Number(k3.hop) >= 3));
+            if (hasH3) h1WithH3.push(n);
+            else if (kids2.length > 0) h1WithH2.push(n);
+            else h1Leaf.push(n);
+          });
+          h1WithH3.forEach(pushH1);
+          h1WithH2.forEach(pushH1);
+          h1Leaf.forEach(pushH1);
+        } else {
+          hop1All.forEach(pushH1);
+        }
+
+        const placements = [];
+        const placedById = new Map();
         const placedByHop = { 1: 0, 2: 0, 3: 0 };
-        const activeSlots = slotSets[curHop] || slotSets[1];
 
-        activeSlots.forEach((sl) => {
-          const pool = hopPools[sl.hop] || [];
-          const idx = hopCursor[sl.hop];
-          const aff = pool[idx];
-          if (!aff) return;
-          hopCursor[sl.hop] = idx + 1;
-          placedByHop[sl.hop] += 1;
+        pickedH1.forEach((aff, i) => {
+          const sl = h1Slots[i];
+          if (!sl) return;
+          const entry = { aff, x: sl.x, y: sl.y, q: sl.q, hop: 1 };
+          placements.push(entry);
+          placedById.set(String(aff.id), entry);
+          placedByHop[1] += 1;
+        });
 
+        // Place Hop-2 nodes adjacent to their actual displayed Hop-1 parent
+        if (curHop >= 2 && hop2All.length > 0) {
+          const freeH2 = {
+            TL: h2SlotsByQ.TL.slice(),
+            TR: h2SlotsByQ.TR.slice(),
+            BL: h2SlotsByQ.BL.slice(),
+            BR: h2SlotsByQ.BR.slice()
+          };
+          const h2Cap = curHop === 2 ? 6 : 4;
+          const placedH2Ids = new Set();
+          const takeH2Slot = (prefQ) => {
+            if (prefQ && freeH2[prefQ] && freeH2[prefQ].length) return freeH2[prefQ].shift();
+            const sameSide = prefQ === "TL" ? ["BL", "TR", "BR"]
+              : prefQ === "BL" ? ["TL", "BR", "TR"]
+              : prefQ === "TR" ? ["BR", "TL", "BL"]
+              : ["TR", "BL", "TL"];
+            for (let i = 0; i < sameSide.length; i += 1) {
+              if (freeH2[sameSide[i]].length) return freeH2[sameSide[i]].shift();
+            }
+            return null;
+          };
+          const h2Ordered = [];
+          const pushH2Cand = (n) => {
+            if (!n || !n.id || placedH2Ids.has(String(n.id))) return;
+            placedH2Ids.add(String(n.id));
+            h2Ordered.push(n);
+          };
+          if (selectedResId && affById.has(selectedResId)) {
+            const selNode = affById.get(selectedResId);
+            if (Number(selNode.hop) === 2) pushH2Cand(selNode);
+            else if (Number(selNode.hop) >= 3 && selNode.parent_id && affById.has(String(selNode.parent_id))) {
+              pushH2Cand(affById.get(String(selNode.parent_id)));
+            }
+          }
+          // Prefer Hop-2 nodes whose Hop-1 parent is displayed (and that have Hop-3 children when curHop===3)
+          const h2LinkedH3 = [];
+          const h2Linked = [];
+          const h2Other = [];
+          hop2All.forEach((n) => {
+            const parentPlaced = placedById.has(String(n.parent_id || ""));
+            const hasH3 = curHop >= 3 && (childrenByParent.get(String(n.id)) || []).some((k) => Number(k.hop) >= 3);
+            if (parentPlaced && hasH3) h2LinkedH3.push(n);
+            else if (parentPlaced) h2Linked.push(n);
+            else h2Other.push(n);
+          });
+          h2LinkedH3.forEach(pushH2Cand);
+          h2Linked.forEach(pushH2Cand);
+          h2Other.forEach(pushH2Cand);
+
+          for (let i = 0; i < h2Ordered.length && placedByHop[2] < h2Cap; i += 1) {
+            const aff = h2Ordered[i];
+            const parentPl = placedById.get(String(aff.parent_id || ""));
+            const sl = takeH2Slot(parentPl?.q || null);
+            if (!sl) break;
+            const entry = { aff, x: sl.x, y: sl.y, q: sl.q, hop: 2 };
+            placements.push(entry);
+            placedById.set(String(aff.id), entry);
+            placedByHop[2] += 1;
+          }
+        }
+
+        // Place Hop-3 nodes adjacent to their actual displayed Hop-2 parent
+        if (curHop >= 3 && hop3All.length > 0) {
+          const freeH3 = {
+            TL: h3SlotsByQ.TL.slice(),
+            TR: h3SlotsByQ.TR.slice(),
+            BL: h3SlotsByQ.BL.slice(),
+            BR: h3SlotsByQ.BR.slice()
+          };
+          const placedH3Ids = new Set();
+          const takeH3Slot = (prefQ) => {
+            if (prefQ && freeH3[prefQ] && freeH3[prefQ].length) return freeH3[prefQ].shift();
+            const sameSide = prefQ === "TL" ? ["BL", "TR", "BR"]
+              : prefQ === "BL" ? ["TL", "BR", "TR"]
+              : prefQ === "TR" ? ["BR", "TL", "BL"]
+              : ["TR", "BL", "TL"];
+            for (let i = 0; i < sameSide.length; i += 1) {
+              if (freeH3[sameSide[i]].length) return freeH3[sameSide[i]].shift();
+            }
+            return null;
+          };
+          const h3Ordered = [];
+          const pushH3Cand = (n) => {
+            if (!n || !n.id || placedH3Ids.has(String(n.id))) return;
+            placedH3Ids.add(String(n.id));
+            h3Ordered.push(n);
+          };
+          if (selectedResId && affById.has(selectedResId) && Number(affById.get(selectedResId).hop) >= 3) {
+            pushH3Cand(affById.get(selectedResId));
+          }
+          hop3All.filter((n) => placedById.has(String(n.parent_id || ""))).forEach(pushH3Cand);
+          hop3All.filter((n) => !placedById.has(String(n.parent_id || ""))).forEach(pushH3Cand);
+
+          for (let i = 0; i < h3Ordered.length && placedByHop[3] < 4; i += 1) {
+            const aff = h3Ordered[i];
+            const parentPl = placedById.get(String(aff.parent_id || ""));
+            const sl = takeH3Slot(parentPl?.q || null);
+            if (!sl) break;
+            const entry = { aff, x: sl.x, y: sl.y, q: sl.q, hop: 3 };
+            placements.push(entry);
+            placedById.set(String(aff.id), entry);
+            placedByHop[3] += 1;
+          }
+        }
+
+        const buildEdgePath = (childPl, parentPl) => {
+          const cx = childPl.x;
+          const cy = childPl.y;
+          const childMidY = cy + 24;
+          const childIsLeft = cx < 480;
+          if (!parentPl) {
+            // Center -> Hop-1 card
+            const sx = childIsLeft ? 394 : 566;
+            const sy = 230;
+            const ex = childIsLeft ? cx + 172 : cx;
+            const ey = childMidY;
+            const mx = Math.round((sx + ex) / 2);
+            return `M${sx} ${sy} C${mx} ${sy} ${mx} ${ey} ${ex} ${ey}`;
+          }
+          const px = parentPl.x;
+          const py = parentPl.y;
+          const parentMidY = py + 24;
+          // Vertically stacked cards in the same column (e.g. H1-TL -> H2-TL or H1-BL -> H2-BL)
+          if (px === cx) {
+            const anchorX = px + 86;
+            const sy = cy < py ? py : py + 48;
+            const ey = cy < py ? cy + 48 : cy;
+            return `M${anchorX} ${sy} L${anchorX} ${ey}`;
+          }
+          // Horizontally adjacent cards (e.g. H2-TL -> H3-TL or H1-TL -> H2 outer)
+          const goingLeft = cx < px;
+          const sx = goingLeft ? px : px + 172;
+          const ex = goingLeft ? cx + 172 : cx;
+          const sy = parentMidY;
+          const ey = childMidY;
+          const dx = Math.abs(ex - sx);
+          if (dx >= 12) {
+            const mx = Math.round((sx + ex) / 2);
+            return `M${sx} ${sy} C${mx} ${sy} ${mx} ${ey} ${ex} ${ey}`;
+          }
+          // Outer gutter routing when parent and child share a side in different rows
+          const gutterX = goingLeft ? Math.min(px, cx) - 10 : Math.max(px, cx) + 182;
+          return `M${sx} ${sy} C${gutterX} ${sy} ${gutterX} ${ey} ${ex} ${ey}`;
+        };
+
+        placements.forEach((pl) => {
+          const aff = pl.aff;
+          const sl = pl;
           const nm = String(aff.display_name || aff.name || shortRefName(aff.id));
           const rt = String(aff.resource_type || "Resource");
           const rtKo = hResourceType(rt);
           const ltKo = hLinkType(aff.link_type || "linked");
-          const hp = Number(aff.hop || sl.hop);
+          const hp = Number(aff.hop || pl.hop);
           const resId = String(aff.id || nm);
           const affKey = `blast-aff:${resId}`;
-          const isLeft = sl.x < 480;
-          const ex = isLeft ? sl.x + 172 : sl.x;
-          const ey = sl.y + 24;
+          const parentId = String(aff.parent_id || (hp === 1 ? targetIdKey : ""));
+          const parentPl = hp === 1 ? null : (placedById.get(parentId) || null);
+          const parentName = hp === 1
+            ? targetName
+            : String(aff.parent_name || (parentPl ? (parentPl.aff.display_name || parentPl.aff.name) : "") || shortRefName(parentId));
+          const lineagePath = buildBlastPath(aff);
           const edgeStroke = hp === 1 ? "var(--sig-sre)" : (hp === 2 ? "var(--sig-auto)" : "var(--cs-text-soft)");
-          const edgeOpacity = hp === 1 ? "0.78" : (hp === 2 ? "0.52" : "0.38");
-          const ctrlX = isLeft ? Math.round((480 + ex) / 2) : Math.round((480 + ex) / 2);
+          const edgeOpacity = hp === 1 ? "0.78" : (hp === 2 ? "0.62" : "0.48");
 
-          const eg = mkSvgEl("g", { class: "svg-edge-group", "pointer-events": "none", "data-hop-ring": String(hp), "data-edge-src": targetName, "data-edge-dst": `${nm} (${hp}-Hop)` });
-          eg.appendChild(mkSvgEl("path", {
-            d: `M480 230 Q${ctrlX} ${ey} ${ex} ${ey}`,
-            fill: "none",
-            stroke: edgeStroke,
-            "stroke-width": hp === 1 ? "1.3" : "1.1",
-            "stroke-opacity": edgeOpacity
-          }));
+          const eg = mkSvgEl("g", {
+            class: "svg-edge-group",
+            "pointer-events": "none",
+            "data-hop-ring": String(hp),
+            "data-edge-src": parentName || targetName,
+            "data-edge-dst": `${nm} (${hp}-Hop)`,
+            "data-edge-link": String(aff.link_type || "")
+          });
+          if (hp === 1 || parentPl) {
+            eg.appendChild(mkSvgEl("path", {
+              d: buildEdgePath(pl, parentPl),
+              fill: "none",
+              stroke: edgeStroke,
+              "stroke-width": hp === 1 ? "1.35" : "1.15",
+              "stroke-opacity": edgeOpacity
+            }));
+          } else {
+            // If this node's parent was not among the top displayed slots, connect from the previous hop ring
+            // perimeter instead of falsely drawing a line from the center target node.
+            const ringR = hp === 2 ? 86 : 148;
+            const isLeft = sl.x < 480;
+            const ex = isLeft ? sl.x + 172 : sl.x;
+            const ey = sl.y + 24;
+            const ang = Math.atan2(ey - 230, ex - 480);
+            const sx = Math.round(480 + Math.cos(ang) * ringR);
+            const sy = Math.round(230 + Math.sin(ang) * ringR);
+            eg.appendChild(mkSvgEl("path", {
+              d: `M${sx} ${sy} L${ex} ${ey}`,
+              fill: "none",
+              stroke: edgeStroke,
+              "stroke-width": "1.1",
+              "stroke-opacity": "0.42"
+            }));
+          }
           edgesLayer.appendChild(eg);
 
           const isSelected = Boolean(selectedResId && selectedResId === resId);
@@ -780,20 +1073,20 @@
             role: "button",
             style: "cursor:pointer",
             "aria-label": `${nm} · ${hp}-Hop 파급`,
-            "data-ut-tip": `${nm} · ${rtKo} · ${hp}-Hop (${ltKo}) · ${resId}`,
+            "data-ut-tip": `${nm} · ${rtKo} · ${hp}-Hop (${ltKo}) · 경로: ${lineagePath} · ${resId}`,
             "data-resource-id": resId,
             "data-hop-ring": String(hp),
             "data-gnode-name": nm,
             "data-gnode-type": `${hp}단계 파급 · ${rtKo}`,
             "data-gnode-status": ltKo,
-            "data-gnode-lineage": `${targetName} → ${nm}`,
-            "data-gnode-note": `조회 전용 시뮬레이션입니다. '${targetName}' 변경 시 '${ltKo}' 관계를 통해 ${hp}단계 범위에서 영향을 받는 ${rtKo} 리소스이며, 7대 안전장치 및 사전 승인 검증 대상입니다.`
+            "data-gnode-lineage": lineagePath,
+            "data-gnode-note": `조회 전용 시뮬레이션입니다. '${lineagePath}' 경로의 '${ltKo}' 관계를 통해 ${hp}단계 범위에서 영향을 받는 ${rtKo} 리소스이며, 7대 안전장치 및 사전 승인 검증 대상입니다.`
           });
-          ng.appendChild(mkSvgEl("title", null, `${nm} · ${rtKo} · ${hp}-Hop (${ltKo})`));
+          ng.appendChild(mkSvgEl("title", null, `${nm} · ${rtKo} · ${hp}-Hop (${ltKo}) · ${lineagePath}`));
           ng.appendChild(mkSvgEl("rect", { class: "node-hit-area", x: String(sl.x), y: String(sl.y), width: "172", height: "48", rx: "6", fill: "transparent", "pointer-events": "all" }));
           ng.appendChild(mkSvgEl("rect", { x: String(sl.x), y: String(sl.y), width: "172", height: "48", rx: "6", fill: "var(--cs-surface, var(--cs-card))", stroke: isSelected ? "var(--sig-live)" : "var(--cs-hairline)", "stroke-width": isSelected ? "2" : "1" }));
           ng.appendChild(mkSvgEl("circle", { cx: String(sl.x + 160), cy: String(sl.y + 11), r: "3", fill: edgeStroke }));
-          ng.appendChild(mkSvgEl("image", { href: resolveBlastIcon(rt, nm), x: String(sl.x + 10), y: String(sl.y + 12), width: "24", height: "24" }));
+          ng.appendChild(mkSvgEl("image", { href: resolveBlastIcon(rt, nm, aff.icon), x: String(sl.x + 10), y: String(sl.y + 12), width: "24", height: "24" }));
           ng.appendChild(mkSvgEl("text", { x: String(sl.x + 40), y: String(sl.y + 22), "font-size": "12", "font-weight": "700", fill: "var(--cs-text)" }, truncateAsciiEllipsis(nm, 15)));
           ng.appendChild(mkSvgEl("text", { x: String(sl.x + 40), y: String(sl.y + 39), "font-size": "12", fill: hp === 1 ? "var(--sig-sre-text)" : "var(--cs-text-soft)" }, truncateAsciiEllipsis(`${hp}단계 · ${ltKo}`, 17)));
 
@@ -816,11 +1109,11 @@
               name: nm,
               type: `${hp}단계 파급 · ${rtKo}`,
               status: `${hp}-Hop · ${rc} · ${ltKo}`,
-              lineage: `${targetName} → ${nm}`,
+              lineage: lineagePath,
               scopeLabel: parseBlastScopeFromId(resId, payload.target_location),
               obsState: "실측 확인됨 · 조회 전용 시뮬레이션",
               note: "",
-              techRows: [["원본 리소스 ID", resId]]
+              techRows: [["원본 리소스 ID", resId], ["경유 부모 리소스", parentName || targetName]]
             });
             openBlastInspector(ng);
             if (activeGovernancePanelId() === "blast-radius") selSetItem(affKey);
@@ -842,8 +1135,8 @@
         // Remaining count "+N개 더 보기" pills synced to bottom #tbl-blast-affected table
         const remCounts = [
           { hop: 1, rem: Math.max(0, h1 - placedByHop[1]), cx: 220 },
-          { hop: 2, rem: Math.max(0, h2 - placedByHop[2]), cx: 480 },
-          { hop: 3, rem: Math.max(0, h3 - placedByHop[3]), cx: 740 }
+          ...(curHop >= 2 ? [{ hop: 2, rem: Math.max(0, h2 - placedByHop[2]), cx: 480 }] : []),
+          ...(curHop >= 3 ? [{ hop: 3, rem: Math.max(0, h3 - placedByHop[3]), cx: 740 }] : [])
         ].filter((x) => x.rem > 0);
         remCounts.forEach((rcItem) => {
           const pillW = 166;
@@ -903,7 +1196,7 @@
         cg.appendChild(mkSvgEl("rect", { class: "node-hit-area", x: "394", y: "198", width: "172", height: "64", rx: "6", fill: "transparent", "pointer-events": "all" }));
         cg.appendChild(mkSvgEl("rect", { x: "394", y: "198", width: "172", height: "64", rx: "6", fill: "var(--cs-surface, var(--cs-card))", stroke: "var(--sig-live)", "stroke-width": centerSelected ? "2" : "1.5" }));
         cg.appendChild(mkSvgEl("circle", { cx: "554", cy: "210", r: "3.5", fill: "var(--sig-human)" }));
-        cg.appendChild(mkSvgEl("image", { href: resolveBlastIcon(targetType, targetName), x: "404", y: "214", width: "30", height: "30" }));
+        cg.appendChild(mkSvgEl("image", { href: resolveBlastIcon(targetType, targetName, payload.target_icon), x: "404", y: "214", width: "30", height: "30" }));
         cg.appendChild(mkSvgEl("text", { x: "442", y: "226", "font-size": "12.5", "font-weight": "700", fill: "var(--cs-text)" }, truncateAsciiEllipsis(targetName, 15)));
         cg.appendChild(mkSvgEl("text", { x: "442", y: "246", "font-size": "12", fill: "var(--sig-human-text)" }, `${rc} · 영향 ${total.toLocaleString("ko-KR")}건`));
         const activateCenter = (ev) => {
@@ -1006,7 +1299,7 @@
             });
             const td1 = mkEl("td", { className: "cell-strong" });
             const wrap = mkEl("span", { className: "gov-res-cell" });
-            wrap.appendChild(mkEl("img", { src: safeAssetPath(iconForResourceType(rt)), width: "16", height: "16", alt: "" }));
+            wrap.appendChild(mkEl("img", { src: resolveBlastIcon(rt, nm, aff.icon), width: "16", height: "16", alt: "" }));
             const nmSpan = mkEl("span");
             govHighlightInto(nmSpan, nm, qVal);
             wrap.appendChild(nmSpan);
@@ -1015,11 +1308,14 @@
             const td2 = mkEl("td", { "data-sort-val": String(hp) });
             td2.appendChild(mkStatusInline(tone, `${hp}단계`));
             tr.appendChild(td2);
-            tr.appendChild(mkEl("td", { className: "cell-muted" }, ltKo));
+            const viaParentName = hp > 1 && aff.parent_name ? String(aff.parent_name) : "";
+            const relCellTxt = viaParentName ? `${ltKo} (${viaParentName})` : ltKo;
+            tr.appendChild(mkEl("td", { className: "cell-muted" }, relCellTxt));
             const td4 = mkEl("td");
             td4.appendChild(mkStatusInline("live", "검증됨"));
             tr.appendChild(td4);
-            tr.appendChild(mkEl("td", { className: "cell-muted" }, `${rtKo} · ${ltKo}`));
+            const rowLineage = buildBlastPath(aff);
+            tr.appendChild(mkEl("td", { className: "cell-muted", title: rowLineage }, `${rtKo} · ${relCellTxt}`));
             const openRowInspector = () => {
               tbody.querySelectorAll("tr").forEach((r) => r.classList.toggle("is-selected", r === tr));
               const matchSvg = panel.querySelector(`svg.graph-canvas-svg g.graph-node[data-resource-id="${CSS.escape(String(aff.id || nm))}"]`);
@@ -1033,11 +1329,11 @@
                 name: nm,
                 type: `${hp}단계 파급 · ${rtKo}`,
                 status: `${hp}단계 · ${rc} · ${ltKo}`,
-                lineage: `${targetName} → ${nm}`,
+                lineage: rowLineage,
                 scopeLabel: parseBlastScopeFromId(aff.id, payload.target_location),
                 obsState: "실측 확인됨 · 조회 전용 시뮬레이션",
                 note: "",
-                techRows: [["원본 리소스 ID", aff.id || "-"]]
+                techRows: [["원본 리소스 ID", aff.id || "-"], ...(viaParentName ? [["경유 부모 리소스", viaParentName]] : [])]
               });
               if (activeGovernancePanelId() === "blast-radius") selSetItem(affKey);
               openBlastInspector(tr);

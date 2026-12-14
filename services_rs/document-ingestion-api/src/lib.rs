@@ -1,3 +1,4 @@
+pub mod ingestion_gateway;
 pub mod migrated;
 pub use fdai_contracts::sse_guard;
 pub use fdai_domain_core::GateVerdict;
@@ -19,7 +20,9 @@ pub fn build_service_http_router() -> fdai_contracts::http_compat::Router {
 }
 
 pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
+    let state = ingestion_gateway::DocumentIngestionState::from_env();
     fdai_http_runtime::build_migrated_routes_router(build_service_http_router)
+        .merge(ingestion_gateway::build_ingestion_routes(state))
 }
 
 #[must_use]

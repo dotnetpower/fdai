@@ -10,7 +10,9 @@ pub async fn attach_mcsb_assessment(mut payload: std::collections::BTreeMap<Stri
         return Ok(without_assessment(attached.clone(), detail, String::from("not_assessed")));
     }
     let mut by_id: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> = std::collections::BTreeMap::<String, std::collections::BTreeMap<String, String>>::new();
-    let summary: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::from([(String::from("status"), String::from("evaluated\" if evaluated else \"not_evaluated")), (String::from("framework_id"), String::from(MCSB_ASSESSMENT_FRAMEWORK_ID)), (String::from("framework_version"), String::new()), (String::from("catalog_digest"), String::new()), (String::from("last_evaluated_at"), String::new()), (String::from("satisfaction_counts"), String::new()), (String::from("execution_authority"), String::new())]);
+    let evaluated = !by_id.is_empty();
+    let status_val = if evaluated { "evaluated" } else { "not_evaluated" };
+    let summary: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::from([(String::from("status"), String::from(status_val)), (String::from("framework_id"), String::from(MCSB_ASSESSMENT_FRAMEWORK_ID)), (String::from("framework_version"), String::new()), (String::from("catalog_digest"), String::new()), (String::from("last_evaluated_at"), String::new()), (String::from("satisfaction_counts"), String::new()), (String::from("execution_authority"), String::new())]);
     if detail {
         let mut control_id: Option<String> = (attached.clone()).get("control_id").cloned();
     } else {

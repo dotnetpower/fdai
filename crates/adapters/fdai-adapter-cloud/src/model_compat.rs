@@ -16,6 +16,7 @@ pub struct DeploymentCapabilities {
     pub omit_temperature: bool,
     pub supports_reasoning_effort: bool,
     pub supports_minimal_effort: bool,
+    pub prefers_none_over_minimal: bool,
     pub supports_prompt_cache_key: bool,
     pub supports_stream_options: bool,
     pub supports_streaming: bool,
@@ -32,6 +33,7 @@ impl DeploymentCapabilities {
             omit_temperature: reasoning,
             supports_reasoning_effort: reasoning,
             supports_minimal_effort: true,
+            prefers_none_over_minimal: false,
             supports_prompt_cache_key: true,
             supports_stream_options: true,
             supports_streaming: true,
@@ -250,8 +252,15 @@ pub fn apply_capabilities_to_payload(
 
         if caps.supports_reasoning_effort {
             if let Some(raw_eff) = opts.requested_effort {
-                let eff = if raw_eff.eq_ignore_ascii_case("minimal") && !caps.supports_minimal_effort
-                {
+                let eff = if raw_eff.eq_ignore_ascii_case("minimal") {
+                    if caps.prefers_none_over_minimal {
+                        "none"
+                    } else if !caps.supports_minimal_effort {
+                        "low"
+                    } else {
+                        "minimal"
+                    }
+                } else if raw_eff.eq_ignore_ascii_case("none") && !caps.supports_minimal_effort && !caps.prefers_none_over_minimal {
                     "low"
                 } else {
                     raw_eff
@@ -312,15 +321,32 @@ pub fn adapt_payload_on_400(
         stripped_cache_key = true;
     }
 
-    // 2. reasoning_effort rejection (step down "minimal" -> "low" first before stripping)
+    // 2. reasoning_effort rejection (prefer "none" when the deployment advertises it, else step down "minimal"/"none" -> "low")
     if obj.contains_key("reasoning_effort") && low.contains("reasoning_effort") {
         let cur = obj
             .get("reasoning_effort")
             .and_then(serde_json::Value::as_str)
             .unwrap_or("");
         if cur.eq_ignore_ascii_case("minimal") {
+            if low.contains("'none'") || low.contains("\"none\"") {
+                obj.insert(String::from("reasoning_effort"), serde_json::json!("none"));
+                update_capabilities(deployment, |c| {
+                    c.supports_minimal_effort = false;
+                    c.prefers_none_over_minimal = true;
+                });
+            } else {
+                obj.insert(String::from("reasoning_effort"), serde_json::json!("low"));
+                update_capabilities(deployment, |c| {
+                    c.supports_minimal_effort = false;
+                    c.prefers_none_over_minimal = false;
+                });
+            }
+        } else if cur.eq_ignore_ascii_case("none") {
             obj.insert(String::from("reasoning_effort"), serde_json::json!("low"));
-            update_capabilities(deployment, |c| c.supports_minimal_effort = false);
+            update_capabilities(deployment, |c| {
+                c.supports_minimal_effort = false;
+                c.prefers_none_over_minimal = false;
+            });
         } else {
             obj.remove("reasoning_effort");
             update_capabilities(deployment, |c| c.supports_reasoning_effort = false);
@@ -580,6 +606,60 @@ mod tests {
         );
         assert_eq!(meta2.effective_reasoning_effort.as_deref(), Some("low"));
         assert_eq!(next["messages"].as_array().unwrap().len(), 1);
+        reset_capabilities_for_test(dep);
+    }
+
+    #[test]
+    fn minimal_effort_prefers_none_when_deployment_advertises_none_and_caches() {
+        let dep = "test-gpt-6-luna-none-effort-v1";
+        reset_capabilities_for_test(dep);
+
+        let mut payload = serde_json::json!({
+            "messages": [{"role": "user", "content": "list running VMs"}]
+        });
+        let meta = apply_capabilities_to_payload(
+            dep,
+            &mut payload,
+            &PayloadCapOptions {
+                token_cap: 2048,
+                temperature: 0.15,
+                json_mode: false,
+                want_stream: true,
+                requested_effort: Some("minimal"),
+                prompt_cache_key: None,
+            },
+        );
+        assert_eq!(meta.effective_reasoning_effort.as_deref(), Some("minimal"));
+
+        // Deployment rejects 'minimal' and advertises 'none' -> step down to 'none' (0 reasoning tokens)
+        let (m1, _) = adapt_payload_on_400(
+            dep,
+            &mut payload,
+            400,
+            "Invalid value: 'minimal'. Supported values are: 'none', 'low', 'medium', and 'high'. (param: reasoning_effort)",
+            2048,
+        );
+        assert!(m1);
+        assert_eq!(payload["reasoning_effort"], "none");
+
+        // Subsequent requests go directly to "none" without another 400 round-trip
+        let mut next = serde_json::json!({
+            "messages": [{"role": "user", "content": "summarize incidents"}]
+        });
+        let meta2 = apply_capabilities_to_payload(
+            dep,
+            &mut next,
+            &PayloadCapOptions {
+                token_cap: 2048,
+                temperature: 0.15,
+                json_mode: false,
+                want_stream: true,
+                requested_effort: Some("minimal"),
+                prompt_cache_key: None,
+            },
+        );
+        assert_eq!(meta2.effective_reasoning_effort.as_deref(), Some("none"));
+        assert_eq!(next["reasoning_effort"], "none");
         reset_capabilities_for_test(dep);
     }
 }

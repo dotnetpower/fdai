@@ -14,6 +14,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 pub const CHANNELS: [&str; 3] = ["DEV", "RELEASE_CANDIDATE", "RELEASE"];
+
+fn channel_sort_key(ch: &str) -> (usize, &str) {
+    let rank = CHANNELS.iter().position(|c| *c == ch).unwrap_or(CHANNELS.len());
+    (rank, ch)
+}
+
+pub fn sort_channels_in_place(channels: &mut [String]) {
+    channels.sort_by(|a, b| channel_sort_key(a).cmp(&channel_sort_key(b)));
+}
 pub const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_STENCIL_BODY_BYTES: usize = 64 * 1024;
 pub const MAX_REQUEST_BODY_BYTES: usize = 2048;
@@ -154,6 +163,11 @@ pub fn is_valid_uuid(s: &str) -> bool {
 #[must_use]
 pub fn is_hex_len(s: &str, len: usize) -> bool {
     s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+#[must_use]
+pub fn is_valid_sha256_digest(s: &str) -> bool {
+    s.strip_prefix("sha256:").is_some_and(|hex| is_hex_len(hex, 64))
 }
 
 #[must_use]
@@ -880,7 +894,7 @@ impl ReleaseHubState {
                 .filter(|(_, ids)| ids.contains(&rel.id))
                 .map(|(ch, _)| ch.clone())
                 .collect();
-            chs.sort();
+            sort_channels_in_place(&mut chs);
             let state = if rel.recalled_at.is_some() {
                 "recalled"
             } else if rel.signature.is_some() {
@@ -1005,24 +1019,87 @@ impl ReleaseHubState {
         String::from("127.0.0.1:8022")
     }
 
+    #[must_use]
+    pub fn resolve_component_digest_locked(
+        data: &PersistedReleaseHubData,
+        component: &str,
+        preferred_tag: Option<&str>,
+    ) -> Option<(String, &'static str)> {
+        if let Some(tag) = preferred_tag.map(str::trim).filter(|s| !s.is_empty()) {
+            let key = format!("{component}@{tag}");
+            if let Some(raw) = data.oci_manifests.get(&key) {
+                let dg = format!("sha256:{}", sha256_hex(raw.as_bytes()));
+                return Some((dg, "uploaded-oci-manifest"));
+            }
+        }
+        let latest_key = format!("{component}@latest");
+        if let Some(raw) = data.oci_manifests.get(&latest_key) {
+            let dg = format!("sha256:{}", sha256_hex(raw.as_bytes()));
+            return Some((dg, "uploaded-oci-manifest"));
+        }
+        let prefix = format!("{component}@sha256:");
+        if let Some((k, _)) = data.oci_manifests.iter().rev().find(|(k, _)| k.starts_with(&prefix)) {
+            if let Some(dg) = k.strip_prefix(&format!("{component}@")) {
+                if is_valid_sha256_digest(dg) {
+                    return Some((dg.to_string(), "uploaded-oci-manifest"));
+                }
+            }
+        }
+        SYNCED_COMPONENT_DIGESTS
+            .iter()
+            .find(|&&(c, _)| c == component)
+            .map(|&(_, dg)| (String::from(dg), "synchronized-seed-fallback"))
+    }
+
+    #[must_use]
+    pub fn resolve_component_digest(
+        &self,
+        component: &str,
+        preferred_tag: Option<&str>,
+    ) -> Option<(String, &'static str)> {
+        let guard = self.data.read().ok()?;
+        Self::resolve_component_digest_locked(&guard, component, preferred_tag)
+    }
+
     pub fn registry_inventory_payload(&self) -> Value {
-        let oci_count = self.data.read().map(|d| d.oci_manifests.len()).unwrap_or(0);
         let authority = self.registry_authority();
+        let guard = self.data.read().ok();
+        let oci_count = guard.as_ref().map_or(0, |d| d.oci_manifests.len());
         let mut components = Vec::new();
-        for &(comp, digest_ref) in SYNCED_COMPONENT_DIGESTS {
+        let mut uploaded_verified_count: usize = 0;
+        for &(comp, seed_digest) in SYNCED_COMPONENT_DIGESTS {
+            let (digest_ref, provenance) = guard
+                .as_ref()
+                .and_then(|d| Self::resolve_component_digest_locked(d, comp, None))
+                .unwrap_or_else(|| (String::from(seed_digest), "synchronized-seed-fallback"));
+            if provenance == "uploaded-oci-manifest" {
+                uploaded_verified_count += 1;
+            }
             components.push(json!({
                 "component": comp,
                 "image_digest": digest_ref,
                 "image_ref": format!("{authority}/fdai/{comp}@{digest_ref}"),
                 "oci_manifest_path": format!("/v2/fdai/{comp}/manifests/{digest_ref}"),
-                "provenance": "synchronized-release-digest",
+                "provenance": provenance,
             }));
         }
+        let total = components.len();
+        let digest_mode = if uploaded_verified_count == total && total > 0 {
+            "uploaded-oci-verified"
+        } else if uploaded_verified_count > 0 {
+            "hybrid-verified"
+        } else {
+            "seed-fallback"
+        };
         json!({
             "registry_api_version": "registry/2.0",
             "registry_authority": authority,
-            "digest_mode": "verified-oci-sha256",
-            "published_manifest_count": oci_count.max(components.len()),
+            "digest_mode": digest_mode,
+            "verified_component_count": uploaded_verified_count,
+            "total_component_count": total,
+            "all_real_digests_bound": uploaded_verified_count == total && total > 0,
+            "uploaded_manifest_count": oci_count,
+            "published_manifest_count": oci_count.max(total),
             "components": components,
         })
     }
@@ -1132,4 +1209,65 @@ pub fn detect_workstation_entra_accounts() -> Vec<EntraAccountCandidate> {
     let mut out: Vec<EntraAccountCandidate> = seen.into_values().collect();
     out.sort_by(|a, b| b.is_default.cmp(&a.is_default).then_with(|| a.principal.to_ascii_lowercase().cmp(&b.principal.to_ascii_lowercase())));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sort_channels_orders_canonical_rings_before_custom_channels() {
+        let mut channels = vec![
+            String::from("RELEASE"),
+            String::from("custom-zeta"),
+            String::from("DEV"),
+            String::from("custom-alpha"),
+            String::from("RELEASE_CANDIDATE"),
+        ];
+        sort_channels_in_place(&mut channels);
+        assert_eq!(
+            channels,
+            vec!["DEV", "RELEASE_CANDIDATE", "RELEASE", "custom-alpha", "custom-zeta"]
+        );
+    }
+
+    #[test]
+    fn catalog_snapshot_orders_release_channels_canonically() {
+        let state = ReleaseHubState::open_ephemeral();
+        let mut data = PersistedReleaseHubData::fresh();
+        data.releases.insert(
+            String::from("0.5.1"),
+            StoredRelease {
+                id: String::from("0.5.1"),
+                label: String::from("v0.5.1"),
+                manifest: String::from("{\"schema_version\":\"fdai.application-release.v2\",\"release_id\":\"0.5.1\"}"),
+                digest: sha256_hex(b"{}"),
+                signature: None,
+                published_at: None,
+                recalled_at: None,
+                capability_ids: Vec::new(),
+                stencil_id: None,
+            },
+        );
+        for ch in ["DEV", "RELEASE", "RELEASE_CANDIDATE", "custom-pilot"] {
+            data.channel_memberships
+                .entry(String::from(ch))
+                .or_default()
+                .push(String::from("0.5.1"));
+        }
+        let snapshot = state.build_catalog_snapshot_locked(&data);
+        assert!(snapshot.is_ok());
+        let release_channels: Vec<String> = snapshot
+            .ok()
+            .and_then(|doc| {
+                doc["releases"][0]["channels"]
+                    .as_array()
+                    .map(|arr| arr.iter().filter_map(Value::as_str).map(String::from).collect())
+            })
+            .unwrap_or_default();
+        assert_eq!(
+            release_channels,
+            vec!["DEV", "RELEASE_CANDIDATE", "RELEASE", "custom-pilot"]
+        );
+    }
 }

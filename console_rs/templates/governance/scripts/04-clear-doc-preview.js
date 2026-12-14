@@ -470,8 +470,13 @@
       });
     }
     function iconForResourceType(resType) {
+      if (typeof window.fdaiResolveAzureIcon === "function") {
+        return window.fdaiResolveAzureIcon(resType, "");
+      }
       const t = String(resType || "").toLowerCase();
-      if (t.includes("kubernetes") || t.includes("aks") || t.includes("managedcluster")) return "/azure-icons/kubernetes-services.svg";
+      if (t.includes("resource-group") || t.includes("resourcegroup")) return "/azure-icons/resource-groups.svg";
+      if (t.includes("subscription")) return "/azure-icons/subscriptions.svg";
+      if (t.includes("kubernetes") || t.includes("managedcluster")) return "/azure-icons/kubernetes-services.svg";
       if (t.includes("containerapp") || t.includes("container-app")) return "/azure-icons/container-apps.svg";
       if (t.includes("postgres")) return "/azure-icons/postgresql.svg";
       if (t.includes("cosmos")) return "/azure-icons/cosmos-db.svg";
@@ -486,7 +491,8 @@
       if (t.includes("waf")) return "/azure-icons/waf-policy.svg";
       if (t.includes("firewall")) return "/azure-icons/firewall.svg";
       if (t.includes("load-balancer") || t.includes("loadbalancer")) return "/azure-icons/load-balancer.svg";
-      if (t.includes("gateway") || t.includes("apim") || t.includes("apimanagement")) return "/azure-icons/application-gateway.svg";
+      if (t.includes("apim") || t.includes("apimanagement") || t.includes("api-gateway")) return "/azure-icons/api-management-services.svg";
+      if (t.includes("gateway")) return "/azure-icons/application-gateway.svg";
       if (t.includes("registry") || t.includes("acr")) return "/azure-icons/container-registry.svg";
       if (t.includes("vmss") || t.includes("scaleset") || t.includes("scale-set")) return "/azure-icons/vm-scale-sets.svg";
       if (t.includes("virtualmachine") || t.includes("virtual-machine") || t.includes("compute.vm")) return "/azure-icons/virtual-machine.svg";
@@ -498,9 +504,9 @@
       if (t.includes("public-ip") || t.includes("publicip")) return "/azure-icons/public-ip.svg";
       if (t.includes("nsg") || t.includes("securitygroup")) return "/azure-icons/network-security-group.svg";
       if (t.includes("networkinterface") || t.includes("network.interface")) return "/azure-icons/network-interface.svg";
+      if (t.includes("dns")) return "/azure-icons/dns-zones.svg";
       if (t.includes("network") || t.includes("vnet")) return "/azure-icons/virtual-network.svg";
-      if (t.includes("subscription")) return "/azure-icons/subscriptions.svg";
-      return "/azure-icons/resource-groups.svg";
+      return "/azure-icons/resource-graph.svg";
     }
     function normalizeRuleCategory(rawCat) {
       const c = String(rawCat || "").trim().toLowerCase();
@@ -653,6 +659,7 @@
       else if (activeRail === "rules-security" && typeof payload.filtered_total === "number") rulesLiveSecurity = payload.filtered_total;
       if (typeof sum.subscription_shield_total === "number") rulesLiveSubShield = sum.subscription_shield_total;
       else if (activeRail === "rules-subscription-shield" && typeof payload.filtered_total === "number") rulesLiveSubShield = payload.filtered_total;
+      if (typeof sum.locked_mandatory_count === "number") rulesLiveLockedMandatory = sum.locked_mandatory_count;
       const linkedRule = findRuleByDeepLink(selGetItem());
       if (linkedRule) selectedRuleId = linkedRule.id;
       else if (!RULES.some((r) => r.id === selectedRuleId)) selectedRuleId = RULES.length ? RULES[0].id : "";
@@ -681,11 +688,15 @@
       }
       const badge = document.getElementById("govRulePolicySummaryBadge");
       if (badge && typeof sum.mandatory_count === "number") {
-        const optEnabled = Math.max(0, (rulesLiveActive || 0) - sum.mandatory_count);
+        const effEnabled = rulesLiveEnabledTotal != null ? rulesLiveEnabledTotal : sum.mandatory_count;
+        const optEnabled = Math.max(0, effEnabled - sum.mandatory_count);
+        const effDisabled = rulesLiveDisabledTotal != null
+          ? rulesLiveDisabledTotal
+          : Math.max(0, (rulesLiveTotal || 0) - effEnabled);
         setBadgeEl(
           badge,
           "live",
-          `실DB 필수 잠금 ${Number(sum.mandatory_count).toLocaleString("ko-KR")} · 선택 활성 ${Number(optEnabled).toLocaleString("ko-KR")} · 비활성 ${Number(rulesLiveCollected || 0).toLocaleString("ko-KR")}`,
+          `필수 잠금 ${Number(sum.mandatory_count).toLocaleString("ko-KR")} · 선택 활성 ${Number(optEnabled).toLocaleString("ko-KR")} · 비활성 ${Number(effDisabled).toLocaleString("ko-KR")}`,
           true
         );
       }
@@ -769,6 +780,20 @@
       if (domMode !== "all") qs.set("mode", domMode);
       if (actVal !== "all") qs.set("activation_state", actVal);
 
+      const cacheMap = (window.__govRulesPageCache ||= new Map());
+      const pageCacheKey = `${governanceDataEpoch}:${qs.toString()}`;
+      if (reset && !opts.bypassCache) {
+        const hit = cacheMap.get(pageCacheKey);
+        if (hit && (Date.now() - hit.ts) < 20000) {
+          rulesReqSeq += 1;
+          rulesInfLoading = false;
+          rulesLoadedRail = activeRail;
+          hydrateLiveRulesFromApi(hit.data, false);
+          if (activeGovernancePanelId() === "rules") await applyUrlStateToActivePanel(window.FdaiUrlState?.get() || {}, true, { fromRulesPage: true });
+          return;
+        }
+      }
+
       const seq = ++rulesReqSeq;
       const reqRail = activeRail;
       rulesInfLoading = true;
@@ -783,6 +808,13 @@
       }
       rulesInfLoading = false;
       if (res && res.ok && res.data && res.data.measurement_state === "measured" && res.data.data) {
+        if (reset) {
+          if (cacheMap.size >= 24) {
+            const oldestKey = cacheMap.keys().next().value;
+            if (oldestKey !== undefined) cacheMap.delete(oldestKey);
+          }
+          cacheMap.set(pageCacheKey, { ts: Date.now(), data: res.data.data });
+        }
         rulesLoadedRail = reqRail;
         hydrateLiveRulesFromApi(res.data.data, !reset);
         if (activeGovernancePanelId() === "rules") await applyUrlStateToActivePanel(window.FdaiUrlState?.get() || {}, true, { fromRulesPage: true });
@@ -872,7 +904,7 @@
         renderFrameworkMatrix(fwKey);
         return;
       }
-      const lim = countsOnly ? 1 : 200;
+      const lim = countsOnly ? 1 : 100;
       const res = await live.fetchJson(`/api/v4/governance/frameworks?framework=${encodeURIComponent(apiKey)}&limit=${lim}`);
       if (!isGovernanceLiveMode() || epoch !== governanceDataEpoch) return;
       if (countsOnly && loadedLiveFrameworks.has(fwKey)) return;
@@ -1159,10 +1191,18 @@
       if (!grid) return;
       clearEl(grid);
       cards.forEach((c) => {
-        const box = mkEl("div", { className: "gov-sec-kpi" });
-        box.appendChild(mkEl("span", { className: "gov-sec-kpi-label" }, c.label));
-        box.appendChild(mkEl("strong", { className: "gov-sec-kpi-val" }, c.value));
+        const interactive = typeof c.onClick === "function";
+        const box = mkEl(interactive ? "button" : "div", {
+          ...(interactive ? { type: "button", "aria-pressed": String(Boolean(c.active)) } : {}),
+          className: `gov-sec-kpi${interactive ? " is-clickable" : ""}${c.active ? " is-active" : ""}`,
+          ...(c.sub ? { title: c.sub } : {})
+        });
+        const top = mkEl("div", { className: "gov-sec-kpi-head" });
+        top.appendChild(mkEl("span", { className: "gov-sec-kpi-label" }, c.label));
+        top.appendChild(mkEl("strong", { className: "gov-sec-kpi-val" }, c.value));
+        box.appendChild(top);
         if (c.sub) box.appendChild(mkEl("span", { className: "gov-sec-kpi-sub" }, c.sub));
+        if (interactive) box.addEventListener("click", c.onClick);
         grid.appendChild(box);
       });
     }
@@ -1406,8 +1446,15 @@
         const d = res.data.data;
         secPostureCache = d;
         const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
-        setTxt("govRailCountSecurity", fmtNumKo(d.security_rules?.security_rules_total));
+        if (rulesLiveSecurity == null) {
+          setTxt("govRailCountSecurity", fmtNumKo(d.security_rules?.security_rules_total));
+        }
         setTxt("govSecCountCves", fmtNumKo(d.msrc_csaf?.total_cves));
+        const tabSec = document.getElementById("govTabCountSecurity");
+        if (tabSec && typeof d.msrc_csaf?.total_cves === "number") {
+          tabSec.textContent = `${fmtNumKo(d.msrc_csaf.total_cves)} CVE`;
+          tabSec.hidden = false;
+        }
         setTxt("govSecCountUnknown", `${fmtNumKo(d.unknown_vulnerability_governance?.summary?.lens_count)}종`);
         setTxt("govSecCountPolicies", `${fmtNumKo(d.msrc_csaf?.runtime_detected_unique_cves)} CVE`);
         if (typeof d.msrc_csaf?.urgent_advisories_count === "number") {
@@ -1507,16 +1554,30 @@
       }
 
       const mySeq = ++secCveReqSeq;
-      setSecPaneBusy(true);
-      setBadgeEl(statusBadge, "neutral", "CVE 조회 중…", true);
-      const res = await live.fetchJson(`/api/v4/governance/security/cves?${qs.toString()}`);
-      if (!isGovernanceLiveMode() || activeRail !== "sec-cves" || mySeq !== secCveReqSeq) return;
-      setSecPaneBusy(false);
-      if (!res || !res.ok || !res.data || !res.data.data) {
-        renderSecErrorState("전체 CVE · 크로스워크 (미측정)", "보안 CVE 카탈로그 API 응답을 불러오지 못했습니다. 잠시 후 다시 시도하세요.");
-        return;
+      const secCache = (window.__govSecCveCache ||= new Map());
+      const secCacheKey = `${governanceDataEpoch}:${qs.toString()}`;
+      const secHit = secCache.get(secCacheKey);
+      let d = null;
+      if (secHit && (Date.now() - secHit.ts) < 30000) {
+        setSecPaneBusy(false);
+        d = secHit.data;
+      } else {
+        setSecPaneBusy(true);
+        setBadgeEl(statusBadge, "neutral", "CVE 조회 중…", true);
+        const res = await live.fetchJson(`/api/v4/governance/security/cves?${qs.toString()}`);
+        if (!isGovernanceLiveMode() || activeRail !== "sec-cves" || mySeq !== secCveReqSeq) return;
+        setSecPaneBusy(false);
+        if (!res || !res.ok || !res.data || !res.data.data) {
+          renderSecErrorState("전체 CVE · 크로스워크 (미측정)", "보안 CVE 카탈로그 API 응답을 불러오지 못했습니다. 잠시 후 다시 시도하세요.");
+          return;
+        }
+        d = res.data.data;
+        if (secCache.size >= 16) {
+          const oldestKey = secCache.keys().next().value;
+          if (oldestKey !== undefined) secCache.delete(oldestKey);
+        }
+        secCache.set(secCacheKey, { ts: Date.now(), data: d });
       }
-      const d = res.data.data;
       secCvePageCache = d;
       const s = d.summary || {};
       const lf = d.live_feed_sync || {};
@@ -1529,11 +1590,58 @@
       if (bannerEl) bannerEl.textContent = `확인된 CVE 기준(${fmtNumKo(s.msrc_total_cves)}건)은 사전 점검 신호(검토 필요)와 분리 집계됩니다. 현재 조건 일치 ${fmtNumKo(s.filtered_total)}건.`;
       setBadgeEl(statusBadge, "live", `실측 ${fmtNumKo(s.filtered_total)} / ${fmtNumKo(s.msrc_total_cves)} CVE`, true);
 
+      const applyCveQuickFilter = (patch) => {
+        const expEl = document.getElementById("govSecCveExploit");
+        const rtEl = document.getElementById("govSecCveRuntimeOnly");
+        const sevEl = document.getElementById("govSecCveSev");
+        const priEl = document.getElementById("govSecCvePriority");
+        if (patch.resetAll) {
+          const sEl = document.getElementById("govSecCveSearch");
+          if (sEl) sEl.value = "";
+          if (sevEl) sevEl.value = "all";
+          if (expEl) expEl.value = "all";
+          if (priEl) priEl.value = "ALL";
+          if (rtEl) rtEl.checked = false;
+        } else {
+          if (patch.exploit !== undefined && expEl) {
+            expEl.value = expEl.value === patch.exploit ? "all" : patch.exploit;
+          }
+          if (patch.runtimeOnly !== undefined && rtEl) {
+            rtEl.checked = !rtEl.checked;
+          }
+        }
+        loadAndRenderSecurityCves(true);
+      };
+      const isAllCveActive = !q && sev === "all" && exp === "all" && pri === "ALL" && !rtOnly;
       renderSecKpiCards([
-        { label: "통합 공식 CVE (MSRC+KEV)", value: fmtNumKo(s.msrc_total_cves), sub: `기준 ${fmtNumKo(s.baseline_msrc_cves || s.msrc_total_cves)}건 · MSRC Delta +${fmtNumKo(s.live_msrc_delta_cves || 0)}건` },
-        { label: "실제 악용 확인 (KEV)", value: fmtNumKo(s.exploited_count), sub: lf.cisa_kev_catalog_version ? `CISA KEV ${lf.cisa_kev_catalog_version} · P0 24시간` : "P0 · 24시간 긴급 조치 대상" },
-        { label: "미패치 공개 CVE (긴급)", value: fmtNumKo(s.publicly_disclosed_count), sub: "P1 · 72시간 우선 조치 대상" },
-        { label: "런타임 탐지 고유 CVE", value: dbMeasured ? fmtNumKo(s.runtime_detected_unique_cves) : "미측정", sub: dbMeasured ? `MSRC 교차 일치 ${fmtNumKo(s.runtime_msrc_crosswalk_matched)}건` : "실시간 연결 대기 · 미측정" }
+        {
+          label: "통합 공식 CVE",
+          value: fmtNumKo(s.msrc_total_cves),
+          sub: `기준 ${fmtNumKo(s.baseline_msrc_cves || s.msrc_total_cves)} · Delta +${fmtNumKo(s.live_msrc_delta_cves || 0)}`,
+          active: isAllCveActive,
+          onClick: () => applyCveQuickFilter({ resetAll: true })
+        },
+        {
+          label: "실제 악용 (KEV)",
+          value: fmtNumKo(s.exploited_count),
+          sub: lf.cisa_kev_catalog_version ? `KEV ${lf.cisa_kev_catalog_version} · P0` : "P0 · 24시간 긴급",
+          active: exp === "exploited",
+          onClick: () => applyCveQuickFilter({ exploit: "exploited" })
+        },
+        {
+          label: "미패치 공개 CVE",
+          value: fmtNumKo(s.publicly_disclosed_count),
+          sub: "P1 · 72시간 우선 조치",
+          active: exp === "publicly_disclosed",
+          onClick: () => applyCveQuickFilter({ exploit: "publicly_disclosed" })
+        },
+        {
+          label: "런타임 탐지 CVE",
+          value: dbMeasured ? fmtNumKo(s.runtime_detected_unique_cves) : "미측정",
+          sub: dbMeasured ? `MSRC 교차 ${fmtNumKo(s.runtime_msrc_crosswalk_matched)}건` : "실시간 연결 대기",
+          active: rtOnly,
+          onClick: () => applyCveQuickFilter({ runtimeOnly: true })
+        }
       ]);
 
       renderSecCveRows(Array.isArray(d.cves) ? d.cves : [], Number(s.filtered_total || 0), Number(d.offset || 0), Number(d.limit || SEC_CVE_LIMIT));

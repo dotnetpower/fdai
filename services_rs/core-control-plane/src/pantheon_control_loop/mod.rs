@@ -26,7 +26,7 @@ use fdai_http_runtime::axum::{
 };
 use fdai_http_runtime::format_utc_rfc3339_now;
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
-use fdai_http_runtime::serde::Serialize;
+use fdai_http_runtime::serde::{Deserialize, Serialize};
 use fdai_http_runtime::serde_json::{self, json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -47,6 +47,8 @@ mod part2_forseti_evaluate_with_opa;
 pub use part2_forseti_evaluate_with_opa::{evaluate_forseti_verdict_hot};
 #[allow(unused_imports)]
 use part2_forseti_evaluate_with_opa::{forseti_evaluate_with_opa, saga_append_audit_entry, upsert_state_kv, normalize_severity, severity_rank, sha256_hex, deterministic_uuid_v4, current_unix_secs};
+pub mod outbox_bridge;
+pub mod pantheon_roster_workers;
 
 #[cfg(test)]
 mod tests;

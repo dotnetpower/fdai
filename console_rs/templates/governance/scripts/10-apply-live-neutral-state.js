@@ -16,8 +16,14 @@
         rulesLiveCollected = null;
         rulesLiveSecurity = null;
         rulesLiveSubShield = null;
+        rulesLiveLockedMandatory = null;
+        rulesLiveMandatoryTotal = null;
+        rulesLiveEnabledTotal = null;
+        rulesLiveDisabledTotal = null;
         rulesLiveStatusText = isNotMeasured ? "미측정 · 운영 규칙 원장 연결 대기" : "실측 운영 규칙 불러오는 중...";
         selectedRuleId = "";
+        const tabSecEl = document.getElementById("govTabCountSecurity");
+        if (tabSecEl) { tabSecEl.textContent = "-"; tabSecEl.hidden = true; }
         ["govFwCountMcsb", "govFwCountCaf", "govFwCountWara", "govFwCountMsrc", "govFwCountWaf"].forEach((id) => {
           const el = document.getElementById(id);
           if (el) el.textContent = "-";
@@ -494,6 +500,10 @@
       rulesLiveCollected = null;
       rulesLiveSecurity = null;
       rulesLiveSubShield = null;
+      rulesLiveLockedMandatory = null;
+      rulesLiveMandatoryTotal = null;
+      rulesLiveEnabledTotal = null;
+      rulesLiveDisabledTotal = null;
       rulesLiveStatusText = "";
       selectedRuleId = RULES[0].id;
       const sampleFwCounts = { govFwCountMcsb: "58", govFwCountCaf: "42", govFwCountWara: "64", govFwCountMsrc: "18", govFwCountWaf: "54" };
@@ -612,8 +622,9 @@
       secCvePageCache = null;
       secUnknownCache = null;
       const setSampleCnt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
-      setSampleCnt("govRailCountSecurity", "샘플");
       setSampleCnt("govSecCountCves", "2");
+      const tabSecSample = document.getElementById("govTabCountSecurity");
+      if (tabSecSample) { tabSecSample.textContent = "2 CVE"; tabSecSample.hidden = false; }
       setSampleCnt("govSecCountUnknown", "10종");
       setSampleCnt("govSecCountPolicies", "4 정책");
       if (activeRail.startsWith("sec-")) {

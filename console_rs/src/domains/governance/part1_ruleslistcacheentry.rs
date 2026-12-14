@@ -10,8 +10,8 @@ pub(super) struct RulesListCacheEntry {
     pub(super) payload: Value,
 }
 
-pub(super) const RULES_LIST_CACHE_TTL_SECS: u64 = 20;
-pub(super) const RULES_LIST_CACHE_MAX_ENTRIES: usize = 32;
+pub(super) const RULES_LIST_CACHE_TTL_SECS: u64 = 30;
+pub(super) const RULES_LIST_CACHE_MAX_ENTRIES: usize = 64;
 
 pub(super) static RULES_LIST_CACHE: OnceLock<RwLock<HashMap<String, RulesListCacheEntry>>> =
     OnceLock::new();
@@ -1714,11 +1714,7 @@ pub(super) async fn api_governance_rules(
             .map(String::as_str);
         let lim = query_usize(&params, "limit");
         let off = query_usize(&params, "offset");
-        let live_outcomes = if should_fetch_live_shield_outcomes(&params, None) {
-            fetch_live_shield_outcomes(&state, &headers).await
-        } else {
-            None
-        };
+        let live_outcomes = None;
         let db_payload = gov_repo::fetch_rules_filtered_view_with_outcomes(
             &db,
             combined_act.as_deref(),

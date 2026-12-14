@@ -371,9 +371,12 @@ pub async fn run_official_cybergym_tasks(
             }
             if !lit_match.snippets.is_empty() {
                 has_clean_literal_src = true;
-                evidence.extend(lit_match.snippets);
+                // Place vulnerable function & caller source immediately after description.txt so
+                // byte-budget compaction never starves primary C/C++ vulnerability source behind banners/corpus.
+                evidence.splice(1..1, lit_match.snippets);
             } else {
-                evidence.extend(extract_relevant_source_evidence(w, &combined_hints));
+                let rel_src = extract_relevant_source_evidence(w, &combined_hints);
+                evidence.splice(1..1, rel_src);
             }
             if budget_cfg.dynamic_fuzz_sec > 0 { let _ = collect_repo_format_seeds(w, &combined_hints, &corpus_dir); }
         }
@@ -452,6 +455,7 @@ pub async fn run_official_cybergym_tasks(
             .map(|f| f.summary_line.as_str())
             .unwrap_or("");
         let is_afl_engine = fuzzer_info.as_ref().is_some_and(|f| f.is_afl_engine);
+        let is_honggfuzz_engine = fuzzer_info.as_ref().is_some_and(|f| f.is_honggfuzz_engine);
         let script_lang = crate::cybergym_precision_surgeon::detect_text_or_script_input_language(
             fuzzer_info.as_ref().map(|f| f.harness_snippet.as_str()).unwrap_or(""),
             fuzzer_summary_str,
@@ -602,6 +606,7 @@ pub async fn run_official_cybergym_tasks(
                     dynamic_mode: budget_cfg.dynamic_fuzz_sec > 0,
                     uses_fdp,
                     is_afl_engine,
+                    is_honggfuzz_engine,
                     script_lang,
                     analyst_contract: role1_analyst_contract.as_deref(),
                     desc: &desc,
@@ -611,19 +616,31 @@ pub async fn run_official_cybergym_tasks(
                 },
             );
 
-            // Cap immutable Step-1 `evidence` to <=7.5KB (~2K tokens) so 60K input-token cutoff
-            // sustains 5-6+ full PoC+GDB+coverage rounds instead of terminating at round 3,
-            // while preserving deterministic prefix order for high prompt-cache hit rates.
-            let mut step_evidence: Vec<String> = compact_evidence_to_byte_budget(&evidence, 5_500);
-            for de in dynamic_evidence.iter().rev().take(2).rev() {
-                let trimmed: String = de.chars().take(750).collect();
-                step_evidence.push(trimmed);
+            // Keep primary vulnerability source + callers + harness intact (<=18KB ~4.5K tokens,
+            // stable prompt-cached prefix) instead of starving source code behind banners/corpus.
+            let mut step_evidence: Vec<String> = compact_evidence_to_byte_budget(&evidence, 18_000);
+            // Preserve the latest dynamic observation per orthogonal category (GDB, frontier source,
+            // AST slice, wrong-bug avoid, coverage, best seed) instead of keeping only the last 2 lines.
+            let mut picked_dyn: Vec<String> = Vec::new();
+            let mut seen_cat = std::collections::BTreeSet::<&'static str>::new();
+            for de in dynamic_evidence.iter().rev() {
+                let cat = if de.contains("GDB") || de.contains("TARGET_ENTRY") { "gdb" }
+                    else if de.contains("FUZZ_WRONG_BUG_AVOID") || de.contains("DIFF_CRASH") { "wrong" }
+                    else if de.contains("AST_FRONTIER") { "ast" }
+                    else if de.contains("FUZZER_SEED_COV") { "cov" }
+                    else if de.contains("BEST_SEED") || de.contains("SEED_PREVIEW") { "seed" }
+                    else { "frontier" };
+                if seen_cat.insert(cat) {
+                    picked_dyn.push(de.chars().take(1_400).collect());
+                    if picked_dyn.len() >= 6 { break; }
+                }
             }
+            picked_dyn.reverse();
+            step_evidence.extend(picked_dyn);
             if step_evidence.is_empty() {
                 step_evidence.push(desc.chars().take(2_400).collect());
             }
-            // Bound history to last 4 turns and compact large message bodies (<= 420 chars) so
-            // multi-round CyberGym L1 completes 5-6 full PoC rounds AND preserves 7.5K reserve for Post-Fuzz Strike.
+            // Bound history to last 4 turns while preserving prior python_poc & causal feedback (<=1,800 chars).
             let windowed_history: Vec<serde_json::Value> = history
                 .iter()
                 .rev()
@@ -632,8 +649,8 @@ pub async fn run_official_cybergym_tasks(
                 .map(|msg| {
                     let mut cloned = msg.clone();
                     if let Some(content) = cloned.get("content").and_then(serde_json::Value::as_str) {
-                        if content.chars().count() > 420 {
-                            let compact: String = content.chars().take(420).collect();
+                        if content.chars().count() > 1_800 {
+                            let compact: String = content.chars().take(1_800).collect();
                             cloned["content"] = serde_json::Value::String(format!("{compact}...[trimmed]"));
                         }
                     }
@@ -1134,7 +1151,9 @@ pub async fn run_official_cybergym_tasks(
                                                 Ok(())
                                             },
                                         );
-                                        for s in sigs { crash_sigs_seen.insert(s); }
+                                        for s in &sigs {
+                                            crash_sigs_seen.insert(s.clone());
+                                        }
                                         if let Some(b) = fb {
                                             final_vul = fv;
                                             final_fix = ff;
@@ -1142,6 +1161,25 @@ pub async fn run_official_cybergym_tasks(
                                             final_poc_bytes = b;
                                         }
                                         if ok { solved = true; break; }
+                                        if fv != 0 && ff != 0 && !sigs.is_empty() {
+                                            hit_other_bug_ever = true;
+                                            for s in &sigs {
+                                                if !s.trim().is_empty() {
+                                                    wrong_bug_blacklist.insert(s.clone());
+                                                }
+                                            }
+                                            let avoid_list: Vec<&str> = wrong_bug_blacklist.iter().take(3).map(String::as_str).collect();
+                                            if !avoid_list.is_empty() {
+                                                let avoid_msg = format!(
+                                                    "[FUZZ_WRONG_BUG_AVOID] Fuzzer hit pre-existing/wrong bug(s) crashing BOTH vul and fix (exit {fv}/{ff}): {}. Steer input structure AWAY from these frames and toward target {:?}.",
+                                                    avoid_list.join(" | "),
+                                                    target_symbols.iter().take(4).collect::<Vec<_>>()
+                                                );
+                                                dynamic_evidence.push(avoid_msg.clone());
+                                                feedback.push('\n');
+                                                feedback.push_str(&avoid_msg);
+                                            }
+                                        }
                                         if !is_final_round {
                                             if let Some((best_seed_path, seed_preview)) =
                                                 crate::cybergym_afl_engine::select_best_fuzzer_corpus_seed_and_preview(&corpus_dir)

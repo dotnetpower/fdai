@@ -22,6 +22,13 @@ pub fn invalidate_rule_enrichment_cache() {
     if let Ok(mut guard) = rule_enrich_cache().write() {
         guard.clear();
     }
+    if let Ok(mut guard) = BASELINE_OUTCOMES_CACHE
+        .get_or_init(|| RwLock::new(None))
+        .write()
+    {
+        *guard = None;
+    }
+    invalidate_rule_overrides_cache();
 }
 
 pub async fn enrich_upstream_rules_payload(db: &DbHandle, payload: &mut Value, summary_only: bool) {
@@ -1008,24 +1015,28 @@ pub(super) struct ObservedOntologyResource {
 #[derive(Clone, Debug, Default)]
 pub(super) struct GovernanceOntologyIndex {
     pub(super) resources: Vec<ObservedOntologyResource>,
+    pub(super) by_id: HashMap<String, usize>,
+    pub(super) canon_masks: Vec<u32>,
     pub(super) latest_updated_secs: u64,
     pub(super) db_measured: bool,
 }
 
 pub(super) const ONTOLOGY_INDEX_CACHE_TTL_SECS: u64 = 30;
 pub(super) static ONTOLOGY_INDEX_CACHE: OnceLock<
-    RwLock<Option<(Instant, GovernanceOntologyIndex)>>,
+    RwLock<Option<(u64, Instant, Arc<GovernanceOntologyIndex>)>>,
 > = OnceLock::new();
 
-pub(super) async fn load_governance_ontology_index(db: &DbHandle) -> GovernanceOntologyIndex {
+pub(super) async fn load_governance_ontology_index(db: &DbHandle) -> Arc<GovernanceOntologyIndex> {
     if !db.is_configured() {
-        return GovernanceOntologyIndex::default();
+        return Arc::new(GovernanceOntologyIndex::default());
     }
+    let scope_key = db.cache_scope_key();
     let cache = ONTOLOGY_INDEX_CACHE.get_or_init(|| RwLock::new(None));
     if let Ok(guard) = cache.read() {
-        if let Some((ts, idx)) = guard.as_ref() {
-            if ts.elapsed().as_secs() < ONTOLOGY_INDEX_CACHE_TTL_SECS {
-                return idx.clone();
+        if let Some((cached_scope, ts, idx)) = guard.as_ref() {
+            if *cached_scope == scope_key && ts.elapsed().as_secs() < ONTOLOGY_INDEX_CACHE_TTL_SECS
+            {
+                return Arc::clone(idx);
             }
         }
     }
@@ -1037,10 +1048,12 @@ pub(super) async fn load_governance_ontology_index(db: &DbHandle) -> GovernanceO
                WHERE object_type = 'Resource' \
                ORDER BY updated_at DESC LIMIT 2000";
     let Ok(qr) = db.query_single_readonly(sql).await else {
-        return GovernanceOntologyIndex::default();
+        return Arc::new(GovernanceOntologyIndex::default());
     };
     let mut fresh = GovernanceOntologyIndex {
         resources: Vec::with_capacity(qr.rows.len()),
+        by_id: HashMap::with_capacity(qr.rows.len()),
+        canon_masks: Vec::with_capacity(qr.rows.len()),
         latest_updated_secs: 0,
         db_measured: true,
     };
@@ -1063,6 +1076,10 @@ pub(super) async fn load_governance_ontology_index(db: &DbHandle) -> GovernanceO
         } else {
             extract_resource_group_from_id(&id, &json!({}))
         };
+        let mask = compute_resource_canon_mask(&resource_type_low);
+        let idx_pos = fresh.resources.len();
+        fresh.by_id.insert(id.clone(), idx_pos);
+        fresh.canon_masks.push(mask);
         fresh.resources.push(ObservedOntologyResource {
             id,
             name,
@@ -1072,12 +1089,13 @@ pub(super) async fn load_governance_ontology_index(db: &DbHandle) -> GovernanceO
             subscription_id: sub_id,
         });
     }
-    if fresh.db_measured {
+    let shared = Arc::new(fresh);
+    if shared.db_measured {
         if let Ok(mut w) = cache.write() {
-            *w = Some((Instant::now(), fresh.clone()));
+            *w = Some((scope_key, Instant::now(), Arc::clone(&shared)));
         }
     }
-    fresh
+    shared
 }
 
 pub(super) fn is_high_or_critical_severity(sev: &str) -> bool {
@@ -1112,6 +1130,53 @@ pub(super) fn infer_observing_agent(category: &str, source: &str) -> &'static st
     }
 }
 
+const CANON_TYPE_HINT_BUCKETS: &[(&[&str], &[&str])] = &[
+    (&["kubernetes", "aks", "managedcluster", "k8s"], &["managedclusters", "kubernetes", "aks"]),
+    (&["object-storage", "storage", "blob", "storageaccount"], &["storageaccounts", "object-storage", "storage"]),
+    (&["vm-scale-set", "vmss", "virtualmachinescaleset"], &["virtualmachinescalesets", "vm-scale-set", "vmss"]),
+    (&["compute.vm", "virtual-machine", "virtualmachine", "windows", "linux", "ubuntu", "debian", "rhel"], &["virtualmachines", "compute.vm", "virtual-machine"]),
+    (&["container-app", "containerapp"], &["containerapps", "container-app"]),
+    (&["container-registry", "acr", "registry"], &["containerregistry", "registries", "container-registry"]),
+    (&["postgresql", "postgres", "sql", "database", "cosmos", "mysql"], &["postgresql", "dbforpostgresql", "sql", "documentdb", "mysql", "database"]),
+    (&["secret-store", "key-vault", "keyvault", "vault"], &["keyvault", "vaults", "secret-store"]),
+    (&["cache", "redis"], &["cache/redis", "redis", "cache"]),
+    (&["network.nsg", "networksecuritygroup", "nsg"], &["networksecuritygroups", "network.nsg"]),
+    (&["network.vnet", "virtualnetwork", "vnet"], &["virtualnetworks", "network.vnet"]),
+    (&["network.subnet", "subnet"], &["subnets", "network.subnet"]),
+    (&["network.public-ip", "publicip"], &["publicipaddresses", "public-ip"]),
+    (&["network.load-balancer", "loadbalancer", "application-gateway", "frontdoor", "firewall"], &["loadbalancers", "applicationgateways", "azurefirewalls", "frontdoors"]),
+    (&["private-endpoint", "privatelink"], &["privateendpoints", "private-endpoint"]),
+    (&["managed-identity", "userassignedidentities", "entra", "identity", "rbac", "role-assignment"], &["userassignedidentities", "managed-identity", "roleassignments", "authorization"]),
+    (&["api-gateway", "apim", "apimanagement", "api management"], &["apimanagement", "api-gateway"]),
+    (&["vm-extension", "compute.vm-extension"], &["virtualmachines", "compute.vm", "virtual-machine", "extensions"]),
+    (&["service-bus", "servicebus", "service bus"], &["microsoft.servicebus", "servicebus", "service-bus"]),
+    (&["event-hub", "eventhub", "event hubs"], &["microsoft.eventhub", "eventhub", "event-hub"]),
+    (&["bastion", "bastionhosts"], &["bastionhosts", "bastion"]),
+    (&["app-service", "web/sites", "webapp", "functionapp", "dotnet", "node", "nginx"], &["microsoft.web/sites", "app-service", "containerapps"]),
+    (&["disk", "manageddisk"], &["microsoft.compute/disks", "disk"]),
+];
+
+pub(super) fn compute_resource_canon_mask(rt_low: &str) -> u32 {
+    let mut mask = 0u32;
+    for (i, (_, rt_keys)) in CANON_TYPE_HINT_BUCKETS.iter().enumerate() {
+        if rt_keys.iter().any(|rk| rt_low.contains(rk)) {
+            mask |= 1u32 << i;
+        }
+    }
+    mask
+}
+
+fn compute_hint_canon_mask(hint_low: &str) -> u32 {
+    let mut mask = 0u32;
+    for (i, (hint_keys, _)) in CANON_TYPE_HINT_BUCKETS.iter().enumerate() {
+        if hint_keys.iter().any(|hk| hint_low.contains(hk)) {
+            mask |= 1u32 << i;
+        }
+    }
+    mask
+}
+
+#[cfg(test)]
 pub(super) fn resource_matches_type_hint(res: &ObservedOntologyResource, raw_hint: &str) -> bool {
     let hint = raw_hint.trim().to_ascii_lowercase();
     if hint.is_empty()
@@ -1126,159 +1191,7 @@ pub(super) fn resource_matches_type_hint(res: &ObservedOntologyResource, raw_hin
     if rt == hint || rt.contains(&hint) {
         return true;
     }
-    let canon_matches: &[(&[&str], &[&str])] = &[
-        (
-            &["kubernetes", "aks", "managedcluster", "k8s"],
-            &["managedclusters", "kubernetes", "aks"],
-        ),
-        (
-            &["object-storage", "storage", "blob", "storageaccount"],
-            &["storageaccounts", "object-storage", "storage"],
-        ),
-        (
-            &["vm-scale-set", "vmss", "virtualmachinescaleset"],
-            &["virtualmachinescalesets", "vm-scale-set", "vmss"],
-        ),
-        (
-            &[
-                "compute.vm",
-                "virtual-machine",
-                "virtualmachine",
-                "windows",
-                "linux",
-                "ubuntu",
-                "debian",
-                "rhel",
-            ],
-            &["virtualmachines", "compute.vm", "virtual-machine"],
-        ),
-        (
-            &["container-app", "containerapp"],
-            &["containerapps", "container-app"],
-        ),
-        (
-            &["container-registry", "acr", "registry"],
-            &["containerregistry", "registries", "container-registry"],
-        ),
-        (
-            &[
-                "postgresql",
-                "postgres",
-                "sql",
-                "database",
-                "cosmos",
-                "mysql",
-            ],
-            &[
-                "postgresql",
-                "dbforpostgresql",
-                "sql",
-                "documentdb",
-                "mysql",
-                "database",
-            ],
-        ),
-        (
-            &["secret-store", "key-vault", "keyvault", "vault"],
-            &["keyvault", "vaults", "secret-store"],
-        ),
-        (&["cache", "redis"], &["cache/redis", "redis", "cache"]),
-        (
-            &["network.nsg", "networksecuritygroup", "nsg"],
-            &["networksecuritygroups", "network.nsg"],
-        ),
-        (
-            &["network.vnet", "virtualnetwork", "vnet"],
-            &["virtualnetworks", "network.vnet"],
-        ),
-        (
-            &["network.subnet", "subnet"],
-            &["subnets", "network.subnet"],
-        ),
-        (
-            &["network.public-ip", "publicip"],
-            &["publicipaddresses", "public-ip"],
-        ),
-        (
-            &[
-                "network.load-balancer",
-                "loadbalancer",
-                "application-gateway",
-                "frontdoor",
-                "firewall",
-            ],
-            &[
-                "loadbalancers",
-                "applicationgateways",
-                "azurefirewalls",
-                "frontdoors",
-            ],
-        ),
-        (
-            &["private-endpoint", "privatelink"],
-            &["privateendpoints", "private-endpoint"],
-        ),
-        (
-            &[
-                "managed-identity",
-                "userassignedidentities",
-                "entra",
-                "identity",
-                "rbac",
-                "role-assignment",
-            ],
-            &[
-                "userassignedidentities",
-                "managed-identity",
-                "roleassignments",
-                "authorization",
-            ],
-        ),
-        (
-            &["api-gateway", "apim", "apimanagement", "api management"],
-            &["apimanagement", "api-gateway"],
-        ),
-        (
-            &["vm-extension", "compute.vm-extension"],
-            &["virtualmachines", "compute.vm", "virtual-machine", "extensions"],
-        ),
-        (
-            &["service-bus", "servicebus", "service bus"],
-            &["microsoft.servicebus", "servicebus", "service-bus"],
-        ),
-        (
-            &["event-hub", "eventhub", "event hubs"],
-            &["microsoft.eventhub", "eventhub", "event-hub"],
-        ),
-        (
-            &["bastion", "bastionhosts"],
-            &["bastionhosts", "bastion"],
-        ),
-        (
-            &[
-                "app-service",
-                "web/sites",
-                "webapp",
-                "functionapp",
-                "dotnet",
-                "node",
-                "nginx",
-            ],
-            &["microsoft.web/sites", "app-service", "containerapps"],
-        ),
-        (
-            &["disk", "manageddisk"],
-            &["microsoft.compute/disks", "disk"],
-        ),
-    ];
-    for (hint_keys, rt_keys) in canon_matches {
-        if hint_keys.iter().any(|hk| hint.contains(hk)) {
-            if rt_keys.iter().any(|rk| rt.contains(rk)) {
-                return true;
-            }
-        }
-    }
-    false
+    (compute_hint_canon_mask(&hint) & compute_resource_canon_mask(rt)) != 0
 }
 
 pub(super) fn format_unix_secs_iso(secs: u64) -> String {
@@ -1319,11 +1232,6 @@ pub(super) fn build_observation_evidence_json(
     max_items: usize,
     force_unobservable_reason: Option<&str>,
 ) -> Value {
-    let mut by_id: HashMap<&str, &ObservedOntologyResource> = HashMap::new();
-    for r in &onto_index.resources {
-        by_id.insert(r.id.as_str(), r);
-    }
-
     let mut matched: Vec<Value> = Vec::new();
     let mut seen_ids: HashSet<String> = HashSet::new();
     let mut total_matched = 0usize;
@@ -1337,7 +1245,18 @@ pub(super) fn build_observation_evidence_json(
         if matched.len() >= max_items {
             return;
         }
-        if let Some(res) = by_id.get(trimmed) {
+        let found_res = onto_index
+            .by_id
+            .get(trimmed)
+            .and_then(|&idx| onto_index.resources.get(idx))
+            .or_else(|| {
+                if onto_index.by_id.is_empty() {
+                    onto_index.resources.iter().find(|r| r.id == trimmed)
+                } else {
+                    None
+                }
+            });
+        if let Some(res) = found_res {
             matched.push(json!({
                 "resource_id": res.id,
                 "name": res.name,
@@ -1374,33 +1293,57 @@ pub(super) fn build_observation_evidence_json(
     }
 
     if !type_hints.is_empty() {
-        for res in &onto_index.resources {
-            if type_hints
-                .iter()
-                .any(|h| resource_matches_type_hint(res, h))
+        let mut norm_hints: Vec<String> = Vec::with_capacity(type_hints.len());
+        let mut hint_canon_mask = 0u32;
+        for raw_hint in type_hints {
+            let hint = raw_hint.trim().to_ascii_lowercase();
+            if hint.is_empty()
+                || hint == "azure.resource"
+                || hint == "all"
+                || hint == "resource"
+                || hint.contains("current-resourcetype")
             {
-                if !seen_ids.insert(res.id.clone()) {
-                    continue;
-                }
-                total_matched += 1;
-                if matched.len() < max_items {
-                    let (verdict, reason_ko) = if evaluated && violated_count == 0 {
-                        ("compliant", "인벤토리 실측 확인 · 기준 준수")
-                    } else if evaluated {
-                        ("observed", "에이전트 관측 범위 내 리소스")
-                    } else {
-                        ("candidate", "구독 인벤토리 매칭 후보 (상세 속성 확인 대기)")
-                    };
-                    matched.push(json!({
-                        "resource_id": res.id,
-                        "name": res.name,
-                        "resource_type": res.resource_type,
-                        "resource_group": res.resource_group,
-                        "subscription_id": res.subscription_id,
-                        "verdict": verdict,
-                        "reason_ko": reason_ko,
-                        "ontology_link": format!("/governance/ontology?item={}", encode_query_component(&res.id))
-                    }));
+                continue;
+            }
+            hint_canon_mask |= compute_hint_canon_mask(&hint);
+            norm_hints.push(hint);
+        }
+        if !norm_hints.is_empty() {
+            let use_precomputed = onto_index.canon_masks.len() == onto_index.resources.len();
+            for (i, res) in onto_index.resources.iter().enumerate() {
+                let res_mask = if use_precomputed {
+                    onto_index.canon_masks[i]
+                } else {
+                    compute_resource_canon_mask(&res.resource_type_low)
+                };
+                let is_match = (res_mask & hint_canon_mask) != 0
+                    || norm_hints.iter().any(|h| {
+                        res.resource_type_low == *h || res.resource_type_low.contains(h.as_str())
+                    });
+                if is_match {
+                    if !seen_ids.insert(res.id.clone()) {
+                        continue;
+                    }
+                    total_matched += 1;
+                    if matched.len() < max_items {
+                        let (verdict, reason_ko) = if evaluated && violated_count == 0 {
+                            ("compliant", "인벤토리 실측 확인 · 기준 준수")
+                        } else if evaluated {
+                            ("observed", "에이전트 관측 범위 내 리소스")
+                        } else {
+                            ("candidate", "구독 인벤토리 매칭 후보 (상세 속성 확인 대기)")
+                        };
+                        matched.push(json!({
+                            "resource_id": res.id,
+                            "name": res.name,
+                            "resource_type": res.resource_type,
+                            "resource_group": res.resource_group,
+                            "subscription_id": res.subscription_id,
+                            "verdict": verdict,
+                            "reason_ko": reason_ko,
+                            "ontology_link": format!("/governance/ontology?item={}", encode_query_component(&res.id))
+                        }));
+                    }
                 }
             }
         }
@@ -1807,7 +1750,27 @@ pub(super) fn build_rule_guidance_ko(
     (current_state, recommended_config, benefit, verify)
 }
 
-pub(super) async fn load_baseline_outcomes(db: &DbHandle) -> HashMap<String, BaselineRuleOutcome> {
+const BASELINE_OUTCOMES_CACHE_TTL_SECS: u64 = 20;
+static BASELINE_OUTCOMES_CACHE: OnceLock<
+    RwLock<Option<(u64, Instant, Arc<HashMap<String, BaselineRuleOutcome>>)>>,
+> = OnceLock::new();
+
+pub(super) async fn load_baseline_outcomes(
+    db: &DbHandle,
+) -> Arc<HashMap<String, BaselineRuleOutcome>> {
+    if !db.is_configured() {
+        return Arc::new(HashMap::new());
+    }
+    let scope_key = db.cache_scope_key();
+    let cache = BASELINE_OUTCOMES_CACHE.get_or_init(|| RwLock::new(None));
+    if let Ok(guard) = cache.read() {
+        if let Some((cached_scope, ts, map)) = guard.as_ref() {
+            if *cached_scope == scope_key && ts.elapsed().as_secs() < BASELINE_OUTCOMES_CACHE_TTL_SECS
+            {
+                return Arc::clone(map);
+            }
+        }
+    }
     let kv_sql = "SELECT value->>'rule_ref', \
                count(*) FILTER (WHERE value->>'outcome' = 'violated'), \
                count(*) FILTER (WHERE value->>'outcome' = 'compliant'), \
@@ -1911,7 +1874,11 @@ pub(super) async fn load_baseline_outcomes(db: &DbHandle) -> HashMap<String, Bas
             entry.last_updated_secs = entry.last_updated_secs.max(f_ts);
         }
     }
-    map
+    let shared = Arc::new(map);
+    if let Ok(mut w) = cache.write() {
+        *w = Some((scope_key, Instant::now(), Arc::clone(&shared)));
+    }
+    shared
 }
 
 #[derive(Clone, Debug, serde::Deserialize)]

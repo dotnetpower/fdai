@@ -316,17 +316,7 @@ impl DbHandle {
             .acquire()
             .await
             .map_err(|_| String::from("db_semaphore_closed"))?;
-        let run = async {
-            let mut client = PgWireClient::connect(cfg).await?;
-            client.simple_query("BEGIN TRANSACTION READ ONLY").await?;
-            let mut results = Vec::with_capacity(safe_sqls.len());
-            for sql in safe_sqls {
-                results.push(client.simple_query(sql).await?);
-            }
-            client.simple_query("COMMIT").await?;
-            let _ = client.terminate().await;
-            Ok::<Vec<PgQueryResult>, String>(results)
-        };
+        let run = PgWireClient::query_many_readonly_pooled(cfg, &safe_sqls);
         let ts = now_epoch_s();
         match tokio::time::timeout(QUERY_TIMEOUT, run).await {
             Ok(Ok(results)) => {

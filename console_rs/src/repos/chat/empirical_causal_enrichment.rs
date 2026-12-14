@@ -112,7 +112,8 @@ pub(super) async fn enrich_multihop_graph_with_empirical_evidence(
     let quoted_nodes: Vec<String> = node_list.iter().map(|n| pg_quote_literal(n)).collect();
     let in_clause = quoted_nodes.join(", ");
 
-    // 1. Live bitemporal weights & unless_inhibitors for edges in this subgraph
+    // Build all 5 independent empirical enrichment queries up front and run them concurrently
+    // via `tokio::join!` instead of 5 sequential PostgreSQL round-trips.
     let bitemp_sql = format!(
         "SELECT source_ref, target_ref, weight, COALESCE(unless_inhibitors::text, '[]') \
          FROM ontology_topology_bitemporal \
@@ -120,8 +121,43 @@ pub(super) async fn enrich_multihop_graph_with_empirical_evidence(
            AND (source_ref IN ({in_clause}) OR target_ref IN ({in_clause})) \
          ORDER BY recorded_at DESC LIMIT 64"
     );
+    let causal_sql = "SELECT cause_concept, effect_concept, evidence_grade, granger_r2_gain, \
+                             optimal_lag_seconds, confounder_controlled \
+                      FROM causal_edge_evidence \
+                      WHERE subscription_id <> 'code-security' \
+                        AND evidence_grade IN ('temporal_granger_supported', 'quasi_experimental', 'interventional_verified') \
+                      ORDER BY granger_r2_gain DESC LIMIT 64";
+    let tel_sql_opt =
+        fdai_adapter_postgres::temporal_causal_pg::build_fetch_latest_telemetry_by_resources_sql(
+            &node_list, 1_440, 128,
+        )
+        .ok();
+    let prop_sql = format!(
+        "SELECT COALESCE(properties::text, '{{}}') FROM ontology_resource WHERE id IN ({in_clause}) LIMIT 48"
+    );
+    let hot_sql = "SELECT \
+        (SELECT AVG(rolling_brier_ema)::text FROM hot_domain_calibration_state WHERE total_settlements > 0), \
+        (SELECT count(*)::text FROM preventive_guard_gaps WHERE resolved_at IS NULL), \
+        (SELECT count(*)::text FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' AND COALESCE(value->>'state', 'open') = 'open'), \
+        (SELECT count(*)::text FROM unauthorized_change_finding WHERE matched_change_id IS NULL)";
+
+    let (bitemp_res, causal_res, tel_res, prop_res, hot_res) = tokio::join!(
+        db.query_single_readonly(&bitemp_sql),
+        db.query_single_readonly(causal_sql),
+        async {
+            if let Some(ref sql) = tel_sql_opt {
+                db.query_single_readonly(sql).await.ok()
+            } else {
+                None
+            }
+        },
+        db.query_single_readonly(&prop_sql),
+        db.query_single_readonly(hot_sql),
+    );
+
+    // 1. Live bitemporal weights & unless_inhibitors for edges in this subgraph
     let mut bitemp_map: BTreeMap<(String, String), (f64, Vec<String>)> = BTreeMap::new();
-    if let Ok(qr) = db.query_single_readonly(&bitemp_sql).await {
+    if let Ok(qr) = bitemp_res {
         for r in &qr.rows {
             let s = cell_str(r, 0);
             let t = cell_str(r, 1);
@@ -144,14 +180,8 @@ pub(super) async fn enrich_multihop_graph_with_empirical_evidence(
     }
 
     // 2. Live empirical causal_edge_evidence (strictly operational, excluding static code-security)
-    let causal_sql = "SELECT cause_concept, effect_concept, evidence_grade, granger_r2_gain, \
-                             optimal_lag_seconds, confounder_controlled \
-                      FROM causal_edge_evidence \
-                      WHERE subscription_id <> 'code-security' \
-                        AND evidence_grade IN ('temporal_granger_supported', 'quasi_experimental', 'interventional_verified') \
-                      ORDER BY granger_r2_gain DESC LIMIT 64";
     let mut causal_map: BTreeMap<(String, String), (String, f64, i64, bool)> = BTreeMap::new();
-    if let Ok(qr) = db.query_single_readonly(causal_sql).await {
+    if let Ok(qr) = causal_res {
         for r in &qr.rows {
             let c = cell_str(r, 0).to_ascii_lowercase();
             let e = cell_str(r, 1).to_ascii_lowercase();
@@ -196,26 +226,20 @@ pub(super) async fn enrich_multihop_graph_with_empirical_evidence(
 
     // 3. Live latest azure_telemetry_series values per node (preserving multi-metric vectors + peak stress)
     let mut node_metrics_acc: BTreeMap<String, BTreeMap<String, f64>> = BTreeMap::new();
-    if let Ok(tel_sql) =
-        fdai_adapter_postgres::temporal_causal_pg::build_fetch_latest_telemetry_by_resources_sql(
-            &node_list, 1_440, 128,
-        )
-    {
-        if let Ok(qr) = db.query_single_readonly(&tel_sql).await {
-            for r in &qr.rows {
-                let rid = cell_str(r, 0);
-                let concept = cell_str(r, 1);
-                if let Ok(raw_val) = cell_str(r, 2).parse::<f64>() {
-                    if raw_val.is_finite() {
-                        let lbl = short_label(&rid);
-                        if !lbl.is_empty() {
-                            let norm = normalize_telemetry_value_unit(&concept, raw_val);
-                            node_metrics_acc
-                                .entry(lbl)
-                                .or_default()
-                                .entry(concept)
-                                .or_insert(norm);
-                        }
+    if let Some(qr) = tel_res {
+        for r in &qr.rows {
+            let rid = cell_str(r, 0);
+            let concept = cell_str(r, 1);
+            if let Ok(raw_val) = cell_str(r, 2).parse::<f64>() {
+                if raw_val.is_finite() {
+                    let lbl = short_label(&rid);
+                    if !lbl.is_empty() {
+                        let norm = normalize_telemetry_value_unit(&concept, raw_val);
+                        node_metrics_acc
+                            .entry(lbl)
+                            .or_default()
+                            .entry(concept)
+                            .or_insert(norm);
                     }
                 }
             }
@@ -232,11 +256,8 @@ pub(super) async fn enrich_multihop_graph_with_empirical_evidence(
     }
 
     // 4. Live observed `unless_inhibitors` states from subgraph resource JSON properties
-    let prop_sql = format!(
-        "SELECT COALESCE(properties::text, '{{}}') FROM ontology_resource WHERE id IN ({in_clause}) LIMIT 48"
-    );
     let mut guard_states: BTreeMap<String, Option<bool>> = BTreeMap::new();
-    if let Ok(qr) = db.query_single_readonly(&prop_sql).await {
+    if let Ok(qr) = prop_res {
         for r in &qr.rows {
             if let Ok(v) = serde_json::from_str::<Value>(&cell_str(r, 0)) {
                 let inner = v.get("properties").unwrap_or(&v);
@@ -283,12 +304,7 @@ pub(super) async fn enrich_multihop_graph_with_empirical_evidence(
     }
 
     // 5. Live Postgres HOT domain calibration Brier EMA + open preventive guard gaps + alerts + unauthorized changes
-    let hot_sql = "SELECT \
-        (SELECT AVG(rolling_brier_ema)::text FROM hot_domain_calibration_state WHERE total_settlements > 0), \
-        (SELECT count(*)::text FROM preventive_guard_gaps WHERE resolved_at IS NULL), \
-        (SELECT count(*)::text FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' AND COALESCE(value->>'state', 'open') = 'open'), \
-        (SELECT count(*)::text FROM unauthorized_change_finding WHERE matched_change_id IS NULL)";
-    if let Ok(qr) = db.query_single_readonly(hot_sql).await {
+    if let Ok(qr) = hot_res {
         if let Some(r) = qr.rows.first() {
             out.hot_calibration_brier_ema = cell_str(r, 0)
                 .parse::<f64>()

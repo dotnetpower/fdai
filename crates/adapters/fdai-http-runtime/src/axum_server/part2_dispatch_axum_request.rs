@@ -70,7 +70,15 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
     state.requests_total.fetch_add(1, Ordering::Relaxed);
     match (eff_method, norm_path) {
         ("GET", "/healthz") => {
-            let body = serde_json::json!({"service": state.cfg.service_id, "status": "ok"});
+            let uptime_seconds = state.started_at.elapsed().as_secs();
+            let mut body = serde_json::json!({
+                "service": state.cfg.service_id,
+                "status": "ok",
+                "uptime_seconds": uptime_seconds,
+            });
+            if let Some(rss_mb) = read_process_rss_mb() {
+                body["rss_mb"] = serde_json::json!(rss_mb);
+            }
             return json_api_response(StatusCode::OK, &body, None, &[], head_only);
         }
         ("GET", "/readyz") => {
@@ -469,8 +477,10 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
                     .or_else(|| {
                         if !req_busy_mode && (req_tier == "deep" || req_mode == "discussion") {
                             Some("medium")
-                        } else {
+                        } else if req_tier == "precise" {
                             Some("low")
+                        } else {
+                            Some("minimal")
                         }
                     });
             fn sanitize_history_content(raw: &str) -> String {
@@ -661,8 +671,10 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                         ));
                     }
                 }
-                let bragi_cache_seed = if !conv_history.is_empty()
-                    && !chat_session_hint.is_empty()
+                // Keep prompt_cache_key stable from Turn 1 onward whenever a session_id is present
+                // so Turn 2+ reuses Turn 1's cached system prompt + conversation prefix instead of
+                // switching keys between Turn 1 ("shared:bragi-v1") and Turn 2 ("sess:<id>").
+                let bragi_cache_seed = if !chat_session_hint.is_empty()
                     && !chat_session_hint.eq_ignore_ascii_case("active")
                 {
                     format!("sess:{chat_session_hint}")

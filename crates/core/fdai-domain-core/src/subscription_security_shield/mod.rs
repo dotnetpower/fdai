@@ -26,6 +26,12 @@ pub use crate::unknown_vuln_discovery::{
 pub use temporal_and_alerting::{alert_state_delta_gate, AlertStateDeltaDecision};
 pub mod global_geo_catalog;
 pub use global_geo_catalog::{resolve_csp_or_country_geo, GlobalGeoLocation};
+pub mod entra_advanced_detectors;
+pub use entra_advanced_detectors::{
+    evaluate_entra_advanced_signals, is_ai_application_surface, is_cognitive_services_audience,
+    is_first_party_public_client, is_ropc_protocol, is_script_tool_user_agent,
+    is_single_factor_auth,
+};
 pub mod entra_signin_detector;
 pub use entra_signin_detector::{
     classify_entra_error_code, evaluate_entra_signin_csv, evaluate_entra_signin_records,
@@ -37,8 +43,32 @@ pub use entra_signin_detector::{
 pub mod m365_audit_detector;
 pub use m365_audit_detector::{
     evaluate_m365_audit_csv, evaluate_m365_audit_records, evaluate_m365_audit_rows,
-    is_m365_audit_headers, parse_m365_audit_record_from_json, M365AuditDetectionReport,
-    M365AuditDetectionSummary, M365AuditRecord,
+    is_m365_audit_headers, is_suspicious_temp_secret_name, parse_m365_audit_record_from_json,
+    EphemeralSecretWindow, M365AuditDetectionReport, M365AuditDetectionSummary, M365AuditRecord,
+};
+pub mod cross_plane_correlator;
+pub use cross_plane_correlator::{
+    audit_mg_rbac_policy_bypass, evaluate_aoai_diagnostic_records,
+    evaluate_cross_plane_correlation, extract_subscription_from_arm_id,
+    parse_arm_activity_records_from_json, AoaiDiagnosticRecord, ArmActivityRecord,
+    ContainmentWatchEntry, CrossPlaneCorrelationReport, MgRbacAssignmentRecord,
+};
+pub mod security_ontology_distiller;
+pub use security_ontology_distiller::{
+    distill_security_events_to_ontology, is_confounded_runner_or_maintenance,
+    BitemporalSecurityEdge, DistilledCausalClaim, DistilledSecurityOntologyBundle,
+    SecurityConfounderContext,
+};
+pub mod extended_threats;
+pub use extended_threats::{
+    all_148_extended_detectors, evaluate_extended_110_threats, evaluate_extended_148_threats,
+    extended_findings_to_activity_signals, find_extended_detector_descriptor,
+    promote_extended_findings_to_bitemporal_edges, ExtendedChangeWindow,
+    ExtendedDetectorDescriptor, ExtendedResourceSnapshot, ExtendedRuntimeEvent,
+    ExtendedTelemetryBundle, ExtendedThreatDomain, ExtendedThreatEvaluationReport,
+    ExtendedThreatFinding, ALL_110_EXTENDED_DETECTORS, DETECTORS_PER_DOMAIN,
+    EXTENDED_148_DETECTOR_COUNT, EXTENDED_DETECTOR_COUNT, TIER1_38_EXTENDED_DETECTORS,
+    TIER1_DETECTOR_COUNT,
 };
 pub mod offline_geoip;
 pub use offline_geoip::{
@@ -173,8 +203,14 @@ pub(super) fn default_action_for_signature(signature_id: &str, target_kind: Opti
         "AP-07" => "remediate.enable-rbac",
         "AP-08" => "remediate.enable-diagnostic-settings",
         "AP-09" => "remediate.set-retention-policy",
-        "AP-10" => "remediate.kubernetes-network-policy",
-        "AP-12" | "AP-13" | "AP-14" | "AP-15" => "tool.file-security-followup",
+        "AP-10" | "AP-26" => "remediate.kubernetes-network-policy",
+        "AP-17" | "AP-18" | "AP-27" => "remediate.right-size-role",
+        "AP-21" | "AP-28" => "remediate.azure-policy-managed",
+        "AP-23" | "AP-24" | "AP-29" => "remediate.restrict-network-access",
+        "AP-25" => "remediate.enable-diagnostic-settings",
+        "AP-12" | "AP-13" | "AP-14" | "AP-15" | "AP-16" | "AP-19" | "AP-20" | "AP-22" | "AP-30" => {
+            "tool.file-security-followup"
+        }
         _ => "tool.file-security-followup",
     }
 }

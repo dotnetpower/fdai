@@ -14,7 +14,16 @@ pub fn project_analyzer_lifecycle(mut rows: Vec<std::collections::BTreeMap<Strin
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
 #[allow(clippy::type_complexity)]
 pub fn assessment(mut receipts: Vec<std::collections::BTreeMap<String, String>>) -> Result<std::collections::BTreeMap<String, String>, &'static str> {
-    let recovery_state: String = String::from("verified\" if recovery_closed is True else \"open\" if recovery_closed is False else \"unknown");
+    let recovery_state: String = match receipts
+        .last()
+        .and_then(|r| r.get("recovery_closed"))
+        .map(|s| s.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("true") => String::from("verified"),
+        Some("false") => String::from("open"),
+        _ => String::from("unknown"),
+    };
     Ok(std::collections::BTreeMap::from([(String::from("assessment_id"), String::new()), (String::from("idempotency_key"), String::new()), (String::from("resource_ref"), String::new()), (String::from("resource_kind"), String::new()), (String::from("signal"), String::new()), (String::from("occurred_at"), String::new()), (String::from("recorded_at"), String::new()), (String::from("current_state"), String::new()), (String::from("detection_latency_seconds"), String::new()), (String::from("evidence_complete"), String::new()), (String::from("evidence_state"), String::new()), (String::from("publication"), String::new()), (String::from("recovery_state"), recovery_state.clone()), (String::from("evidence_refs"), String::new()), (String::from("cause_claim_supported"), String::new()), (String::from("execution_authority"), String::new())]))
 }
 

@@ -646,3 +646,68 @@ async fn inbox_alert_mutation_denies_reader_role_and_binds_contributor_subject()
 
     Ok(())
 }
+
+#[test]
+fn locked_constitutional_floor_protects_ap25_ap30_and_rule_outcomes_track_ap27_to_ap30() {
+    use fdai_contracts::subscription_security::{
+        AttackPathFinding, AttackPathSeverity, SubscriptionDefenseAssessment,
+    };
+    assert!(is_locked_constitutional_alert_key("sub-1:AP-25:la-ws-1:la-ws-1"));
+    assert!(is_locked_constitutional_alert_key("sub-1:AP-30:pipeline:pipeline"));
+    assert!(is_locked_constitutional_alert_key("sub-shield.ap-30"));
+    assert!(!is_locked_constitutional_alert_key("sub-1:AP-04:aks-1:aks-1"));
+
+    let mut assessments = BTreeMap::new();
+    let mk_finding = |sig: &str, target: &str| AttackPathFinding {
+        finding_id: format!("f-{sig}"),
+        signature_id: sig.to_string(),
+        severity: AttackPathSeverity::Critical,
+        confidence_bps: 9600,
+        is_active_attack_chain: true,
+        is_canary_tripwire: false,
+        hop_node_ids: vec!["actor".to_string(), target.to_string()],
+        hop_relations: Vec::new(),
+        mitre_techniques: vec!["T1562".to_string()],
+        blast_radius_score: 95,
+        choke_point_node_id: target.to_string(),
+        target_crown_jewel_id: target.to_string(),
+        entry_node_id: "actor".to_string(),
+        recommended_action_type: "tool.file-security-followup".to_string(),
+        requires_hil_approval: true,
+        autonomy_mode: String::from(SHADOW_AUTONOMY_MODE),
+        summary_en: String::new(),
+        summary_ko: String::new(),
+        evidence_digest_fnv1a: 0,
+    };
+    assessments.insert(
+        "sub-1".to_string(),
+        SubscriptionDefenseAssessment {
+            schema_version: "1".to_string(),
+            subscription_id: "sub-1".to_string(),
+            observed_at_ms: 1_760_000_000_000,
+            evaluated_resources: 10,
+            evaluated_edges: 4,
+            evaluated_signals: 4,
+            attack_paths: vec![
+                mk_finding("AP-27", "ex-1"),
+                mk_finding("AP-28", "nsg-1"),
+                mk_finding("AP-29", "st-1"),
+                mk_finding("AP-30", "pipe-1"),
+            ],
+            choke_points: Vec::new(),
+            notifications: Vec::new(),
+            defense_score_100: 40,
+            posture_grade: "ACTIVE_THREAT".to_string(),
+            stale_evidence_abstained: false,
+            abstention_reason: None,
+        },
+    );
+    let payload = build_rule_outcomes_payload(&assessments);
+    for sig in ["AP-27", "AP-28", "AP-29", "AP-30"] {
+        assert_eq!(
+            payload.pointer(&format!("/outcomes_by_signature/{sig}/violated")).and_then(Value::as_u64),
+            Some(1),
+            "expected violated=1 for {sig} in rule-outcomes payload"
+        );
+    }
+}

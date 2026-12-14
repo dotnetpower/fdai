@@ -256,6 +256,99 @@ h3 {
   gap: 8px;
   flex-wrap: wrap;
 }
+.channel-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+.channel-chip {
+  font-family: var(--cs-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.channel-summary {
+  margin: 12px 0 16px;
+}
+.channel-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.channel-summary-title {
+  font-size: var(--cs-type-label-size);
+  font-weight: 600;
+  color: var(--cs-text-soft);
+}
+.channel-reset-btn {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+.channel-ring-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+}
+.channel-ring-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: 8px;
+  background: var(--cs-card);
+  color: var(--cs-text);
+  text-align: left;
+}
+.channel-ring-card.interactive {
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+.channel-ring-card.interactive:hover {
+  border-color: var(--lc-accent);
+  background: var(--cs-shade);
+}
+.channel-ring-card.active {
+  border-color: var(--lc-accent);
+  background: var(--cs-shade);
+}
+.channel-ring-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+.channel-ring-count {
+  font-size: 12px;
+  color: var(--cs-text-soft);
+}
+.channel-ring-stage {
+  font-size: 12px;
+  color: var(--cs-text-soft);
+}
+.channel-ring-releases {
+  font-size: 12px;
+  color: var(--cs-text);
+  overflow-wrap: anywhere;
+}
+.release-preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-left: 18px;
+}
+.release-preview-item {
+  line-height: 1.6;
+}
 .quick-provision-controls .input {
   width: auto;
   min-width: 180px;

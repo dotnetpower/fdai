@@ -1250,6 +1250,7 @@ mod tests {
                 consecutive_successes: 0,
                 last_updated_epoch: now,
                 recent_total_ms: vec![],
+                recent_ttft_ms: vec![],
             },
         );
         let prev_dec = snap1.profile_selections.get("t1.standard");

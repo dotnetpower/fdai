@@ -3,6 +3,7 @@
 import type {
   IntegrityResult, IntegrityState, UpdateChange, UpdateCheckRecord, UpdateOutcome, UpdateStatus,
 } from "./api";
+import { sortChannels } from "./channels";
 import { tr, type HubLocale } from "./locale";
 
 export type BadgeVariant = "ok" | "warn" | "fail" | "info" | "mute";
@@ -316,7 +317,7 @@ export function summarizeChange(change: UpdateChange, locale: HubLocale = "en"):
     {
       label: tr(locale, "Added releases", "추가된 릴리스"),
       items: change.added_releases.map(
-        r => `${r.release_id} (${r.channels.length > 0 ? r.channels.join(", ") : noChannel})`),
+        r => `${r.release_id} (${r.channels.length > 0 ? sortChannels(r.channels).join(", ") : noChannel})`),
     },
     { label: tr(locale, "Removed releases", "제거된 릴리스"), items: [...change.removed_releases] },
     { label: tr(locale, "Changed releases", "변경된 릴리스"), items: [...change.changed_releases] },
@@ -330,7 +331,7 @@ export function summarizeChange(change: UpdateChange, locale: HubLocale = "en"):
       items: change.channel_removals.map(c =>
         locale === "ko" ? `${c.channel}: ${c.release_id}` : `${c.release_id} from ${c.channel}`),
     },
-    { label: tr(locale, "New channels", "신규 채널"), items: [...change.new_channels] },
+    { label: tr(locale, "New channels", "신규 채널"), items: sortChannels(change.new_channels) },
     {
       label: tr(locale, "New recalls", "신규 회수"),
       items: change.new_recalls.map(r => `${r.scope} ${r.target} (${seqLabel} ${r.sequence})`),

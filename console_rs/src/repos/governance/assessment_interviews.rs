@@ -68,7 +68,20 @@ pub fn csa_assessment_counts() -> Map<String, Value> {
     out
 }
 
-pub async fn load_assessment_interviews(db: &DbHandle) -> Map<String, Value> {
+const ASSESSMENT_INTERVIEWS_CACHE_TTL_SECS: u64 = 30;
+static ASSESSMENT_INTERVIEWS_CACHE: OnceLock<RwLock<Option<(u64, Instant, Map<String, Value>)>>> =
+    OnceLock::new();
+
+fn invalidate_assessment_interviews_cache() {
+    if let Ok(mut guard) = ASSESSMENT_INTERVIEWS_CACHE
+        .get_or_init(|| RwLock::new(None))
+        .write()
+    {
+        *guard = None;
+    }
+}
+
+async fn load_assessment_interviews_fresh(db: &DbHandle) -> Map<String, Value> {
     if !db.is_configured() {
         return Map::new();
     }
@@ -91,6 +104,28 @@ pub async fn load_assessment_interviews(db: &DbHandle) -> Map<String, Value> {
         .ok()
         .and_then(|v| v.get("responses").and_then(Value::as_object).cloned())
         .unwrap_or_default()
+}
+
+pub async fn load_assessment_interviews(db: &DbHandle) -> Map<String, Value> {
+    if !db.is_configured() {
+        return Map::new();
+    }
+    let scope_key = db.cache_scope_key();
+    let cache = ASSESSMENT_INTERVIEWS_CACHE.get_or_init(|| RwLock::new(None));
+    if let Ok(guard) = cache.read() {
+        if let Some((cached_scope, ts, map)) = guard.as_ref() {
+            if *cached_scope == scope_key
+                && ts.elapsed().as_secs() < ASSESSMENT_INTERVIEWS_CACHE_TTL_SECS
+            {
+                return map.clone();
+            }
+        }
+    }
+    let fresh = load_assessment_interviews_fresh(db).await;
+    if let Ok(mut w) = cache.write() {
+        *w = Some((scope_key, Instant::now(), fresh.clone()));
+    }
+    fresh
 }
 
 pub(super) static ASSESSMENT_INTERVIEWS_WRITE_LOCK: OnceLock<tokio::sync::Mutex<()>> =
@@ -212,7 +247,7 @@ pub async fn save_assessment_interview(
         ));
     }
     let _write_guard = assessment_interviews_write_lock().lock().await;
-    let mut responses = load_assessment_interviews(db).await;
+    let mut responses = load_assessment_interviews_fresh(db).await;
     let entry_key = format!("{canon_key}:{cid_norm}");
     if !responses.contains_key(&entry_key) && responses.len() >= MAX_ASSESSMENT_INTERVIEWS {
         return Err((
@@ -260,6 +295,7 @@ pub async fn save_assessment_interview(
             json!({ "code": "interview_persist_failed", "message": "Failed to save interview response to the ledger. Please retry shortly." }),
         )
     })?;
+    invalidate_assessment_interviews_cache();
     Ok(json!({
         "persisted": true,
         "entry_key": entry_key,
@@ -305,32 +341,26 @@ pub async fn fetch_csa_assessment(
     let (interviews, observed_types, baseline_outcomes, shield_outcomes, onto_index) = if db
         .is_configured()
     {
-        let obs_sql = "SELECT DISTINCT lower(COALESCE(NULLIF(properties->>'type',''), NULLIF(properties->>'resource_type',''), object_type, '')) FROM ontology_resource LIMIT 400";
-        let (iv, obs_res, bo, so, oi) = tokio::join!(
+        let (iv, bo, so, oi) = tokio::join!(
             load_assessment_interviews(db),
-            db.query_single_readonly(obs_sql),
             load_baseline_outcomes(db),
             load_subscription_shield_live_outcomes(db),
             load_governance_ontology_index(db),
         );
-        let types: HashSet<String> = obs_res
-            .ok()
-            .map(|r| {
-                r.rows
-                    .iter()
-                    .map(|row| cell_str(row, 0).trim().to_ascii_lowercase())
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let types: HashSet<String> = oi
+            .resources
+            .iter()
+            .map(|r| r.resource_type_low.clone())
+            .filter(|s| !s.is_empty())
+            .collect();
         (iv, types, bo, so, oi)
     } else {
         (
             Map::new(),
             HashSet::new(),
+            Arc::new(HashMap::new()),
             HashMap::new(),
-            HashMap::new(),
-            GovernanceOntologyIndex::default(),
+            Arc::new(GovernanceOntologyIndex::default()),
         )
     };
 
@@ -628,24 +658,31 @@ pub async fn fetch_csa_assessment(
     })
 }
 
-pub async fn fetch_frameworks(
-    db: &DbHandle,
-    framework: Option<&str>,
-    search: Option<&str>,
-    limit: Option<usize>,
-    offset: Option<usize>,
-) -> Value {
-    let selected = match clean_opt(framework).map(str::to_ascii_lowercase).as_deref() {
-        Some("mcsb") | Some("fw-mcsb") => "mcsb",
-        Some("caf") | Some("fw-caf") => "caf",
-        Some("wara") | Some("fw-wara") => "wara",
-        Some("waf") | Some("best-practice") | Some("best_practice") | Some("fw-waf") => "waf",
-        Some("msrc") | Some("fw-msrc") => "msrc",
-        _ => "all",
-    };
-    let lim = clamp_limit(limit, 120, 500);
-    let off = offset.unwrap_or(0).min(100_000);
+#[derive(Clone)]
+struct CachedFrameworkCounts {
+    mcsb_cnt: i64,
+    caf_cnt: i64,
+    wara_cnt: i64,
+    waf_cnt: i64,
+    versions: Map<String, Value>,
+    eval_sources: Map<String, Value>,
+}
 
+const FRAMEWORK_COUNTS_CACHE_TTL_SECS: u64 = 30;
+static FRAMEWORK_COUNTS_CACHE: OnceLock<RwLock<Option<(u64, Instant, CachedFrameworkCounts)>>> =
+    OnceLock::new();
+
+async fn load_framework_counts_cached(db: &DbHandle) -> Result<CachedFrameworkCounts, String> {
+    let scope_key = db.cache_scope_key();
+    let cache = FRAMEWORK_COUNTS_CACHE.get_or_init(|| RwLock::new(None));
+    if let Ok(guard) = cache.read() {
+        if let Some((cached_scope, ts, data)) = guard.as_ref() {
+            if *cached_scope == scope_key && ts.elapsed().as_secs() < FRAMEWORK_COUNTS_CACHE_TTL_SECS
+            {
+                return Ok(data.clone());
+            }
+        }
+    }
     let counts_sql = "SELECT key, \
         COALESCE(jsonb_array_length(value->'controls'), 0), \
         COALESCE(value->>'framework_version', value->>'source_revision', ''), \
@@ -657,61 +694,13 @@ pub async fn fetch_frameworks(
             'operator-projection:workflow:wara.list', \
             'operator-projection:workflow:best-practice.list' \
         )";
-    let target_fw = if selected == "all" { "mcsb" } else { selected };
-    let target_key = match target_fw {
-        "mcsb" => Some("operator-projection:workflow:mcsb-assessment.list"),
-        "caf" => Some("operator-projection:workflow:caf.list"),
-        "wara" => Some("operator-projection:workflow:wara.list"),
-        "waf" => Some("operator-projection:workflow:best-practice.list"),
-        _ => None,
-    };
-
-    let (
-        counts_res,
-        rule_snap_res,
-        controls_res,
-        onto_index,
-        baseline_outcomes,
-        shield_outcomes,
-        interviews,
-    ) = if let Some(kv_key) = target_key {
-        let (a, b, c, oi, bo, so, iv) = tokio::join!(
-            db.query_single_readonly(counts_sql),
-            load_rule_catalog_snapshot(db),
-            load_framework_controls_cached(db, kv_key),
-            load_governance_ontology_index(db),
-            load_baseline_outcomes(db),
-            load_subscription_shield_live_outcomes(db),
-            load_assessment_interviews(db),
-        );
-        (a, b, Some(c), oi, bo, so, iv)
-    } else {
-        let (a, b, oi, bo, so, iv) = tokio::join!(
-            db.query_single_readonly(counts_sql),
-            load_rule_catalog_snapshot(db),
-            load_governance_ontology_index(db),
-            load_baseline_outcomes(db),
-            load_subscription_shield_live_outcomes(db),
-            load_assessment_interviews(db),
-        );
-        (a, b, None, oi, bo, so, iv)
-    };
-
-    let Ok(cq) = counts_res else {
-        return db.not_measured(
-            "governance",
-            "/api/v4/governance/frameworks",
-            "postgres_unreachable",
-        );
-    };
-
+    let cq = db.query_single_readonly(counts_sql).await?;
     let mut mcsb_cnt: i64 = 0;
     let mut caf_cnt: i64 = 0;
     let mut wara_cnt: i64 = 0;
     let mut waf_cnt: i64 = 0;
     let mut versions = Map::new();
     let mut eval_sources = Map::new();
-
     for row in &cq.rows {
         let k = cell_str(row, 0);
         let cnt = cell_i64(row, 1).unwrap_or(0);
@@ -739,15 +728,107 @@ pub async fn fetch_frameworks(
         versions.insert(fw_name.to_string(), Value::String(ver));
         eval_sources.insert(fw_name.to_string(), Value::String(esrc));
     }
+    let fresh = CachedFrameworkCounts {
+        mcsb_cnt,
+        caf_cnt,
+        wara_cnt,
+        waf_cnt,
+        versions,
+        eval_sources,
+    };
+    if let Ok(mut w) = cache.write() {
+        *w = Some((scope_key, Instant::now(), fresh.clone()));
+    }
+    Ok(fresh)
+}
+
+pub async fn fetch_frameworks(
+    db: &DbHandle,
+    framework: Option<&str>,
+    search: Option<&str>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+) -> Value {
+    let selected = match clean_opt(framework).map(str::to_ascii_lowercase).as_deref() {
+        Some("mcsb") | Some("fw-mcsb") => "mcsb",
+        Some("caf") | Some("fw-caf") => "caf",
+        Some("wara") | Some("fw-wara") => "wara",
+        Some("waf") | Some("best-practice") | Some("best_practice") | Some("fw-waf") => "waf",
+        Some("msrc") | Some("fw-msrc") => "msrc",
+        _ => "all",
+    };
+    let lim = clamp_limit(limit, 120, 500);
+    let off = offset.unwrap_or(0).min(100_000);
+
+    let target_fw = if selected == "all" { "mcsb" } else { selected };
+    let target_key = match target_fw {
+        "mcsb" => Some("operator-projection:workflow:mcsb-assessment.list"),
+        "caf" => Some("operator-projection:workflow:caf.list"),
+        "wara" => Some("operator-projection:workflow:wara.list"),
+        "waf" => Some("operator-projection:workflow:best-practice.list"),
+        _ => None,
+    };
+
+    let (
+        counts_res,
+        rule_snap_res,
+        controls_res,
+        onto_index,
+        baseline_outcomes,
+        shield_outcomes,
+        interviews,
+        effective_msrc,
+        msrc_rt_bundle,
+    ) = if let Some(kv_key) = target_key {
+        let (a, b, c, oi, bo, so, iv, em, mr) = tokio::join!(
+            load_framework_counts_cached(db),
+            load_rule_catalog_snapshot(db),
+            load_framework_controls_cached(db, kv_key),
+            load_governance_ontology_index(db),
+            load_baseline_outcomes(db),
+            load_subscription_shield_live_outcomes(db),
+            load_assessment_interviews(db),
+            load_effective_cve_catalog_async(db),
+            fetch_msrc_projection_and_runtime_cves_with_ops_sec(db),
+        );
+        (a, b, Some(c), oi, bo, so, iv, em, mr)
+    } else {
+        let (a, b, oi, bo, so, iv, em, mr) = tokio::join!(
+            load_framework_counts_cached(db),
+            load_rule_catalog_snapshot(db),
+            load_governance_ontology_index(db),
+            load_baseline_outcomes(db),
+            load_subscription_shield_live_outcomes(db),
+            load_assessment_interviews(db),
+            load_effective_cve_catalog_async(db),
+            fetch_msrc_projection_and_runtime_cves_with_ops_sec(db),
+        );
+        (a, b, None, oi, bo, so, iv, em, mr)
+    };
+
+    let Ok(cached_counts) = counts_res else {
+        return db.not_measured(
+            "governance",
+            "/api/v4/governance/frameworks",
+            "postgres_unreachable",
+        );
+    };
+
+    let mcsb_cnt = cached_counts.mcsb_cnt;
+    let caf_cnt = cached_counts.caf_cnt;
+    let wara_cnt = cached_counts.wara_cnt;
+    let waf_cnt = cached_counts.waf_cnt;
+    let mut versions = cached_counts.versions;
+    let mut eval_sources = cached_counts.eval_sources;
 
     let (rule_list_msrc_cnt, security_rule_cnt) = rule_snap_res
         .ok()
         .map(|s| (s.details_msrc_cnt, s.details_security_cnt))
         .unwrap_or((0, 0));
 
-    let effective_msrc = load_effective_cve_catalog_async(db).await;
     let msrc_catalog = &effective_msrc.catalog;
-    let (msrc_proj_cnt, runtime_cves, _rt_db_ok) = fetch_msrc_projection_and_runtime_cves(db).await;
+    let (msrc_proj_cnt, runtime_cves_arc, _rt_db_ok, ops_sec) = msrc_rt_bundle;
+    let runtime_cves = (*runtime_cves_arc).clone();
     let catalog_cve_cnt = msrc_catalog.cves.len() as i64;
     let msrc_urgent_cnt = msrc_catalog
         .cves
@@ -791,7 +872,6 @@ pub async fn fetch_frameworks(
     let mut runtime_cves = runtime_cves;
 
     if target_fw == "msrc" {
-        let ops_sec = crate::repos::operations::fetch_security(db).await;
         let msrc_page = build_msrc_framework_controls_page(
             msrc_catalog,
             &ops_sec,
@@ -1100,8 +1180,7 @@ pub async fn fetch_frameworks(
         },
         "limit": lim,
         "offset": off,
-        "controls": controls,
-        "items": controls
+        "controls": controls
     })
 }
 

@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>FDAI PPTX Studio</title>
+  <link rel="stylesheet" href="/studio.css"/>
+</head>
+<body>
+  <div class="studio-shell">
+    <!-- 2-Tier PowerPoint/Keynote Header: Title + Menu Tabs + Contextual Ribbon -->
+    <div class="studio-header" id="studioHeader">
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="brand" id="homeBrand">
+            <span class="brand-mark" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
+                <rect x="2" y="2.5" width="12" height="8.5" rx="2"/>
+                <path d="M5 13.5h6M8 11v2.5M5 6.5h4M5 8.5h2.5"/>
+              </svg>
+            </span>
+            <span class="brand-title">FDAI PPTX Studio</span>
+          </div>
+          <button class="btn subtle sm hidden" id="backHomeBtn" type="button" title="덱 목록으로 돌아가기">← 덱 목록</button>
+          <input class="deck-title-input hidden" id="deckTitleInput" type="text" aria-label="프레젠테이션 제목"/>
+          <span class="save-badge hidden" id="saveStatusBadge">저장됨</span>
+          <button class="btn subtle sm hidden" id="saveCopyBtn" type="button" title="샘플 덱을 내 덱으로 복제하여 저장">사본으로 저장</button>
+        </div>
+
+        <nav class="menu-tabs hidden" id="editorTopCenter" role="tablist" aria-label="편집기 상단 메뉴">
+          <button class="menu-tab-btn active" data-ribbon-tab="home" role="tab" aria-selected="true" type="button">홈</button>
+          <button class="menu-tab-btn" data-ribbon-tab="insert" role="tab" aria-selected="false" type="button">삽입</button>
+          <button class="menu-tab-btn" data-ribbon-tab="view" role="tab" aria-selected="false" type="button">보기</button>
+          <button class="menu-tab-btn is-ai" data-ribbon-tab="copilot" role="tab" aria-selected="false" type="button">✦ AI 코파일럿</button>
+        </nav>
+
+        <div class="topbar-right">
+          <div class="gate-strip hidden" id="editorGateStrip" aria-live="polite">
+            <span class="gate-pill" id="factGateBadge" title="팩트체크 검수 상태">Fact</span>
+            <span class="gate-pill" id="copyGateBadge" title="에디토리얼 카피 검수 상태">Copy</span>
+          </div>
+          <button class="btn hidden" id="startSlideshowBtn" type="button" title="전체화면 프레젠테이션 미리보기 (P)">미리보기</button>
+          <button class="btn primary hidden" id="exportPptxBtn" type="button">PPTX 내보내기</button>
+        </div>
+      </header>
+
+      <!-- Tier 2: Contextual PowerPoint-style Ribbon (visible in Editor view) -->
+      <div class="ribbon-bar hidden" id="editorRibbon" aria-label="작업 리본 메뉴">
+        <!-- Tab 1: 홈 (Home) -->
+        <div class="ribbon-pane active" data-ribbon-pane="home">
+          <div class="ribbon-group">
+            <button class="ribbon-btn" id="undoBtn" type="button" title="실행 취소 (Ctrl+Z)" disabled>
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4.5 6.5H10a3 3 0 1 1 0 6H7"/><path d="M6.5 4 4 6.5 6.5 9"/></svg>
+              <span>취소</span>
+            </button>
+            <button class="ribbon-btn" id="redoBtn" type="button" title="다시 실행 (Ctrl+Shift+Z)" disabled>
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M11.5 6.5H6a3 3 0 1 0 0 6h3"/><path d="M9.5 4 12 6.5 9.5 9"/></svg>
+              <span>다시</span>
+            </button>
+          </div>
+          <span class="ribbon-sep" aria-hidden="true"></span>
+          <div class="ribbon-group">
+            <span class="ribbon-group-label">슬라이드</span>
+            <button class="ribbon-btn" id="ribbonNewSlideBtn" type="button" title="새 슬라이드 삽입">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M8 5.5v5M5.5 8h5"/></svg>
+              <span>새 슬라이드</span>
+            </button>
+            <button class="ribbon-btn" id="ribbonDupSlideBtn" type="button" title="현재 슬라이드 복제">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5"/><path d="M3.5 11H3a1.5 1.5 0 0 1-1.5-1.5V3A1.5 1.5 0 0 1 3 1.5h6.5A1.5 1.5 0 0 1 11 3v.5"/></svg>
+              <span>복제</span>
+            </button>
+            <button class="ribbon-btn is-danger" id="ribbonDeleteSlideBtn" type="button" title="현재 슬라이드 삭제">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5l.6 8.5h4.8l.6-8.5"/></svg>
+              <span>삭제</span>
+            </button>
+          </div>
+          <span class="ribbon-sep" aria-hidden="true"></span>
+          <div class="ribbon-group">
+            <span class="ribbon-group-label">전환 · 모션</span>
+            <select class="ribbon-select" id="ribbonTransitionSelect" aria-label="슬라이드 전환 효과">
+              <option value="fade">Fade 전환</option>
+              <option value="morph">Morph 전환</option>
+              <option value="none">전환 없음</option>
+            </select>
+            <button class="ribbon-btn" id="ribbonPlayMotionBtn" type="button" title="현재 슬라이드 모션 미리보기">
+              <svg viewBox="0 0 16 16" fill="currentColor"><path d="M5 3.5 12.5 8 5 12.5z"/></svg>
+              <span>모션 재생</span>
+            </button>
+          </div>
+          <span class="ribbon-sep" aria-hidden="true"></span>
+          <div class="ribbon-group">
+            <span class="ribbon-group-label">Copilot</span>
+            <button class="ribbon-btn is-accent" id="ribbonOpenCopilotBtn" type="button" title="Copilot CLI 대화로 초안 및 슬라이드 작성">
+              <span>✦ AI 초안 대화</span>
+            </button>
+            <button class="ribbon-btn" id="ribbonRecommendLayoutBtn" type="button" title="현재 슬라이드 내용 기반 레이아웃 3안 추천">
+              <span>✦ 레이아웃 추천</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Tab 2: 삽입 (Insert) -->
+        <div class="ribbon-pane" data-ribbon-pane="insert">
+          <div class="ribbon-group">
+            <span class="ribbon-group-label">장표</span>
+            <button class="ribbon-btn" id="ribbonInsertSlideBtn" type="button">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M8 5.5v5M5.5 8h5"/></svg>
+              <span>새 슬라이드</span>
+            </button>
+          </div>
+          <span class="ribbon-sep" aria-hidden="true"></span>
+          <div class="ribbon-group">
+            <span class="ribbon-group-label">시각화 · 캡처 (자연어 지원)</span>
+            <button class="ribbon-btn is-accent" id="ribbonInsertChartBtn" type="button">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 13V8M8 13V4M13 13V6.5M2 13h12"/></svg>
+              <span>차트</span>
+            </button>
+            <button class="ribbon-btn is-accent" id="ribbonInsertSvgBtn" type="button">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2.5" width="5" height="4" rx="1"/><rect x="9" y="9.5" width="5" height="4" rx="1"/><path d="M7 4.5h2.5v5"/></svg>
+              <span>그래픽 · 도식</span>
+            </button>
+            <button class="ribbon-btn is-accent" id="ribbonInsertCaptureBtn" type="button">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="12" height="9" rx="1.5"/><path d="M5.5 14h5M8 12v2"/></svg>
+              <span>브라우저 캡처</span>
+            </button>
+          </div>
+          <span class="ribbon-sep" aria-hidden="true"></span>
+          <div class="ribbon-group">
+            <span class="ribbon-group-label">오버레이</span>
+            <button class="ribbon-btn" id="ribbonInsertCalloutBtn" type="button">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="12" height="9" rx="2"/><path d="M5 6.5h6M5 9h4"/></svg>
+              <span>콜아웃 카드</span>
+            </button>
+            <button class="ribbon-btn" id="ribbonInsertBadgeBtn" type="button">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="5" width="12" height="6" rx="3"/></svg>
+              <span>강조 배지</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Tab 3: 보기 (View) -->
+        <div class="ribbon-pane" data-ribbon-pane="view">
+          <div class="ribbon-group">
+            <span class="ribbon-group-label">보기 모드</span>
+            <div class="segmented" role="group" aria-label="보기 모드">
+              <button class="seg-btn active" id="viewSingleBtn" type="button">단일</button>
+              <button class="seg-btn" id="viewGridBtn" type="button">그리드</button>
+            </div>
+            <button class="ribbon-btn" id="ribbonSlideshowBtn" type="button" title="전체화면 발표 미리보기 (P)">
+              <svg viewBox="0 0 16 16" fill="currentColor"><path d="M4.5 3.2 12.5 8l-8 4.8z"/></svg>
+              <span>발표 미리보기</span>
+            </button>
+          </div>
+          <span class="ribbon-sep" aria-hidden="true"></span>
+          <div class="ribbon-group">
+            <span class="ribbon-group-label">확대</span>
+            <button class="ribbon-btn" id="zoomOutBtn" type="button" aria-label="축소" title="축소 (-)">−</button>
+            <select class="ribbon-select" id="zoomSelect" aria-label="확대 배율">
+              <option value="fit" selected>맞춤 (Fit)</option>
+              <option value="0.5">50%</option>
+              <option value="0.75">75%</option>
+              <option value="1">100%</option>
+              <option value="1.25">125%</option>
+              <option value="1.5">150%</option>
+            </select>
+            <button class="ribbon-btn" id="zoomInBtn" type="button" aria-label="확대" title="확대 (+)">+</button>
+          </div>
+          <span class="ribbon-sep" aria-hidden="true"></span>
+          <div class="ribbon-group">
+            <span class="ribbon-group-label">배경</span>
+            <div class="segmented" role="group" aria-label="캔버스 배경 패턴">
+              <button class="seg-btn active" data-canvas-bg="dots" type="button">도트</button>
+              <button class="seg-btn" data-canvas-bg="grid" type="button">격자</button>
+              <button class="seg-btn" data-canvas-bg="clean" type="button">클린</button>
+            </div>
+          </div>
+          <span class="ribbon-sep" aria-hidden="true"></span>
+          <div class="ribbon-group">
+            <span class="ribbon-group-label">패널</span>
+            <button class="ribbon-btn" id="toggleLeftPanelBtn" type="button" title="좌측 패널 접기/펼치기 ([)">좌측 패널</button>
+            <button class="ribbon-btn" id="toggleRightPanelBtn" type="button" title="우측 패널 접기/펼치기 (])">우측 패널</button>
+            <button class="ribbon-btn" id="toggleFocusModeBtn" type="button" title="집중 모드 (F)">집중 모드</button>
+          </div>
+        </div>
+
+        <!-- Tab 4: AI 코파일럿 -->
+        <div class="ribbon-pane" data-ribbon-pane="copilot">
+          <div class="ribbon-group">
+            <button class="ribbon-btn is-accent" id="ribbonAiDraftBtn" type="button">✦ 대화형 덱 초안</button>
+            <button class="ribbon-btn" id="ribbonAiLayoutBtn" type="button">✦ 레이아웃 3안 추천</button>
+            <button class="ribbon-btn" id="ribbonAiCopyBtn" type="button">✦ 카피 다듬기</button>
+          </div>
+          <span class="ribbon-sep" aria-hidden="true"></span>
+          <div class="ribbon-prompt-wrap">
+            <input class="ribbon-prompt-input" id="ribbonAiQuickInput" type="text" placeholder="자연어 지시: 예) 분기별 절감 추이 막대 차트, 로컬 콘솔 캡처, 3단계 흐름도..."/>
+            <button class="btn primary sm" id="ribbonAiQuickBtn" type="button">실행</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- View 1: Multi-Deck Home Gallery -->
+    <main class="home-view" id="homeView">
+      <div class="home-inner">
+        <div class="home-hero">
+          <div>
+            <h1>프레젠테이션 덱</h1>
+            <p>Copilot CLI와 대화하며 장표 초안을 만들거나, 기존 덱·.pptx 파일에서 바로 작업을 이어가세요.</p>
+          </div>
+          <div class="home-actions">
+            <input class="home-search" id="homeSearchInput" type="search" placeholder="덱 제목·테마 검색..."/>
+            <input type="file" id="homeImportPptxInput" accept=".pptx,.PPTX,.potx,.POTX" hidden/>
+            <button class="btn" id="homeImportPptxBtn" type="button">.pptx 가져오기</button>
+            <button class="btn" id="homeAiDraftBtn" type="button">✦ AI 초안으로 시작</button>
+            <button class="btn primary" id="openCreateDeckModalBtn" type="button">+ 새 덱 만들기</button>
+          </div>
+        </div>
+
+        <div class="home-quickstart" aria-label="빠른 시작">
+          <button class="qs-card is-ai" id="qsAiDeckBtn" type="button">
+            <span class="qs-icon" aria-hidden="true">✦</span>
+            <div class="qs-body">
+              <div class="qs-title">Copilot CLI와 대화하며 초안 만들기</div>
+              <div class="qs-desc">주제와 청중만 말하면 장표별 초안, 추천 아키타입, 차트·캡처 구성을 자동으로 제안합니다.</div>
+            </div>
+          </button>
+          <button class="qs-card" id="qsNewDeckBtn" type="button">
+            <span class="qs-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="2.5" y="3.5" width="13" height="11" rx="2.2"/><path d="M9 6.5v5M6.5 9h5"/></svg>
+            </span>
+            <div class="qs-body">
+              <div class="qs-title">새 프레젠테이션 덱 생성</div>
+              <div class="qs-desc">Keynote 스타일 팩과 12종 아키타입으로 처음부터 깔끔한 발표 자료를 구성합니다.</div>
+            </div>
+          </button>
+          <button class="qs-card" id="qsImportPptxBtn" type="button">
+            <span class="qs-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 12V3.5M5.5 7 9 3.5 12.5 7"/><path d="M3 12.5v1.5a1.5 1.5 0 0 0 1.5 1.5h9a1.5 1.5 0 0 0 1.5-1.5v-1.5"/></svg>
+            </span>
+            <div class="qs-body">
+              <div class="qs-title">기존 .pptx 파일 가져오기</div>
+              <div class="qs-desc">보유한 PowerPoint 파일을 편집 가능한 Slide IR로 변환해 즉시 다듬고 내보냅니다.</div>
+            </div>
+          </button>
+        </div>
+
+        <div class="home-section-head">
+          <span class="home-section-title">내 프레젠테이션 및 샘플</span>
+        </div>
+
+        <div class="deck-grid" id="deckGrid" aria-live="polite"></div>
+      </div>
+    </main>
+
+    <!-- View 2: Slide-Focused Editor Workspace -->
+    <main class="workspace hidden" id="editorView">
+      <!-- Left Collapsible Panel: Slide Navigation Only -->
+      <aside class="panel left-panel" id="leftPanel" aria-label="슬라이드 탐색">
+        <div class="panel-head">
+          <div class="panel-head-left">
+            <span class="panel-head-title">슬라이드</span>
+            <span class="count-chip" id="slideCountChip">0</span>
+          </div>
+          <button class="btn subtle sm" id="insertSlideHeaderBtn" type="button" title="현재 슬라이드 뒤에 새 슬라이드 삽입">+ 삽입</button>
+        </div>
+        <div class="panel-body">
+          <div class="slide-nav-list" id="slideList"></div>
+        </div>
+        <div class="add-slide-bar">
+          <button class="btn subtle sm full" id="addSlideBtn" type="button">+ 맨 끝에 새 슬라이드 삽입</button>
+        </div>
+      </aside>
+
+      <button class="edge-handle" id="leftEdgeToggle" type="button" title="좌측 패널 접기/펼치기 ([)" aria-label="좌측 패널 토글">
+        <span class="edge-handle-pill"></span>
+      </button>
+
+      <!-- Center Canvas Stage -->
+      <section class="stage-area" id="stageArea">
+        <div class="stage-canvas-wrap bg-dots" id="stageCanvasWrap" tabindex="0">
+          <!-- Single Slide Scaled Board -->
+          <div class="stage-zoom-sizer" id="stageZoomSizer">
+            <div class="canvas-stage-board" id="canvasStageBoard">
+              <div class="ps-slide-host" id="slideHost"></div>
+              <div class="selection-overlay" id="selectionOverlay" aria-hidden="true">
+                <div class="sel-hover-box" id="selHoverBox"></div>
+                <div class="sel-active-box" id="selActiveBox">
+                  <div class="sel-label" id="selLabel">Element</div>
+                  <span class="sel-handle nw"></span>
+                  <span class="sel-handle n"></span>
+                  <span class="sel-handle ne"></span>
+                  <span class="sel-handle e"></span>
+                  <span class="sel-handle se"></span>
+                  <span class="sel-handle s"></span>
+                  <span class="sel-handle sw"></span>
+                  <span class="sel-handle w"></span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Grid Overview Container -->
+          <div class="stage-grid-wrap hidden" id="stageGridWrap"></div>
+
+          <!-- Floating Minimal Slide & Zoom Pill -->
+          <div class="stage-float-bar" aria-label="슬라이드 탐색">
+            <button class="stage-float-btn" id="prevSlideBtn" type="button" aria-label="이전 슬라이드" title="이전 슬라이드 (←)">←</button>
+            <span class="stage-counter" id="stageCounter">1 / 1</span>
+            <button class="stage-float-btn" id="nextSlideBtn" type="button" aria-label="다음 슬라이드" title="다음 슬라이드 (→)">→</button>
+            <span class="divider-v" aria-hidden="true"></span>
+            <button class="stage-float-zoom" id="stageFloatZoomBtn" type="button" title="화면 맞춤 (0)">맞춤</button>
+          </div>
+        </div>
+      </section>
+
+      <button class="edge-handle" id="rightEdgeToggle" type="button" title="우측 패널 접기/펼치기 (])" aria-label="우측 패널 토글">
+        <span class="edge-handle-pill"></span>
+      </button>
+
+      <!-- Right Collapsible Panel: Context-Aware Inspector & Docked AI -->
+      <aside class="panel right-panel" id="rightPanel" aria-label="속성, 디자인, 검수 및 AI">
+        <div class="tab-bar" role="tablist">
+          <button class="tab-btn active" data-insp-tab="props" role="tab" aria-selected="true" type="button">속성</button>
+          <button class="tab-btn" data-insp-tab="design" role="tab" aria-selected="false" type="button">디자인</button>
+          <button class="tab-btn" data-insp-tab="guard" role="tab" aria-selected="false" type="button">검수</button>
+          <button class="tab-btn tab-btn-ai" data-insp-tab="ai" role="tab" aria-selected="false" type="button" title="AI 코파일럿">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <path d="M8 1.5 9.6 6.4 14.5 8 9.6 9.6 8 14.5 6.4 9.6 1.5 8 6.4 6.4Z" stroke-linejoin="round"/>
+            </svg>
+            <span>AI</span>
+          </button>
+        </div>
+
+        <!-- Tab 1: Context-Aware Element / Slide Inspector -->
+        <section class="insp-pane active" id="insp-props">
+          <!-- Element Inspector (shown when a canvas element is selected) -->
+          <div id="elementInspectorWrap" class="hidden insp-stack">
+            <div class="insp-card">
+              <div class="context-card-head">
+                <div class="context-id-wrap">
+                  <span class="type-pill" id="elKindBadge">텍스트</span>
+                  <span class="context-title" id="elInspName">선택된 요소</span>
+                </div>
+                <button class="btn xs subtle" id="deselectElBtn" type="button" title="선택 해제 (Esc)">슬라이드</button>
+              </div>
+              <div class="layer-switch-row">
+                <label class="micro-label" for="elLayerSelect">레이어</label>
+                <select id="elLayerSelect" class="compact-select" aria-label="슬라이드 내 요소 전환"></select>
+              </div>
+              <div class="geom-grid" id="elGeomGrid">
+                <div class="geom-chip"><span>X</span><strong id="elGeomX">0"</strong></div>
+                <div class="geom-chip"><span>Y</span><strong id="elGeomY">0"</strong></div>
+                <div class="geom-chip"><span>W</span><strong id="elGeomW">0"</strong></div>
+                <div class="geom-chip"><span>H</span><strong id="elGeomH">0"</strong></div>
+              </div>
+              <p class="hint" id="elInspMeta"></p>
+            </div>
+
+            <div class="insp-card">
+              <div class="insp-card-head"><span>콘텐츠 편집</span></div>
+              <div id="elEditorFields" class="field-group"></div>
+            </div>
+
+            <div class="insp-card">
+              <div class="insp-card-head">
+                <span>PPTX 진입 애니메이션</span>
+                <span class="mini-tag">OOXML 동기화</span>
+              </div>
+              <div id="elMotionControls" class="motion-controls-wrap"></div>
+            </div>
+          </div>
+
+          <!-- Slide Inspector (shown when no element is selected) -->
+          <div id="slideInspectorWrap" class="insp-stack">
+            <!-- Section 1: Visual Layout & Archetype -->
+            <div class="insp-card">
+              <div class="insp-card-head">
+                <span>슬라이드 레이아웃</span>
+                <button class="btn xs subtle" id="toggleArchPickerBtn" type="button">변경 ▾</button>
+              </div>
+              <div class="arch-active-summary">
+                <div class="arch-active-thumb" id="archActiveThumb"></div>
+                <div class="arch-active-info">
+                  <div class="arch-active-top">
+                    <strong id="archActiveLabel">표지</strong>
+                    <span class="mini-tag" id="archActiveCat">오프닝</span>
+                  </div>
+                  <p class="hint" id="archActiveDesc"></p>
+                </div>
+              </div>
+              <div id="archPickerDrawer" class="arch-picker-drawer hidden">
+                <div class="arch-picker-grid" id="archPickerGrid"></div>
+              </div>
+              <select id="fieldArchetype" class="hidden" aria-hidden="true">
+                <option value="cover">cover</option>
+                <option value="dark-statement">dark-statement</option>
+                <option value="dual-visual-showcase">dual-visual-showcase</option>
+                <option value="dark-paradigm-shift">dark-paradigm-shift</option>
+                <option value="visual-story-split">visual-story-split</option>
+                <option value="roadmap-lanes">roadmap-lanes</option>
+                <option value="closing">closing</option>
+                <option value="chapter-morph">chapter-morph</option>
+                <option value="bento-kpi">bento-kpi</option>
+                <option value="ui-showcase">ui-showcase</option>
+                <option value="architecture-svg">architecture-svg</option>
+                <option value="icon-matrix">icon-matrix</option>
+              </select>
+            </div>
+
+            <!-- Section 2: Slide Transition & PPTX Motion Timeline -->
+            <div class="insp-card">
+              <div class="insp-card-head">
+                <span>전환 &amp; PPTX 모션</span>
+                <span class="count-chip" id="slideMotionCountChip">0개</span>
+              </div>
+              <div class="pill-seg" role="group" aria-label="슬라이드 전환 효과">
+                <button class="pill-seg-btn active" data-slide-trans="fade" type="button">Fade</button>
+                <button class="pill-seg-btn" data-slide-trans="morph" type="button">Morph</button>
+                <button class="pill-seg-btn" data-slide-trans="none" type="button">없음</button>
+              </div>
+              <div class="speed-row" id="slideSpeedRow">
+                <span class="micro-label">전환 속도</span>
+                <div class="pill-seg compact" role="group" aria-label="전환 속도">
+                  <button class="pill-seg-btn" data-slide-speed="fast" type="button">빠름</button>
+                  <button class="pill-seg-btn active" data-slide-speed="med" type="button">보통</button>
+                  <button class="pill-seg-btn" data-slide-speed="slow" type="button">느림</button>
+                </div>
+              </div>
+              <div class="switch-row">
+                <span class="switch-label">요소 진입 애니메이션 (PPTX)</span>
+                <label class="switch-toggle">
+                  <input id="slideMotionEnabledToggle" type="checkbox" checked/>
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+              <div class="motion-timeline" id="slideMotionTimeline"></div>
+              <button class="btn sm full" id="inspPlayMotionBtn" type="button">▶ 현재 장표 모션 미리보기</button>
+            </div>
+
+            <!-- Section 3: Slide Copy & Content -->
+            <div class="insp-card">
+              <div class="insp-card-head"><span>핵심 텍스트</span></div>
+              <div class="field-group">
+                <label for="fieldEyebrow">Eyebrow 배지</label>
+                <input id="fieldEyebrow" type="text" placeholder="예: REAL-TIME OBSERVABILITY"/>
+              </div>
+              <div class="field-group">
+                <div class="field-label-row">
+                  <label for="fieldTitle">헤드라인</label>
+                  <button class="mini-pill-btn" id="titleWrapAccentBtn" type="button" title="선택 텍스트를 *강조*로 감싸기">*강조*</button>
+                </div>
+                <textarea id="fieldTitle" rows="2"></textarea>
+              </div>
+              <div class="field-group" id="brandSubtitleGroup">
+                <label for="fieldBrandSubtitle">브랜드 부제 (표지 전용)</label>
+                <input id="fieldBrandSubtitle" type="text" placeholder="예: Forward Deployed Agents"/>
+              </div>
+              <div class="field-group">
+                <label for="fieldSubtitle">서브타이틀</label>
+                <textarea id="fieldSubtitle" rows="2"></textarea>
+              </div>
+              <div class="field-group" id="coverNoteGroup">
+                <label for="fieldCoverNote">하단 참고 설명 (표지 전용)</label>
+                <input id="fieldCoverNote" type="text"/>
+              </div>
+              <div class="field-group">
+                <label for="fieldFooter">푸터</label>
+                <input id="fieldFooter" type="text"/>
+              </div>
+            </div>
+
+            <!-- Section 4: Slide Elements Quick Selector -->
+            <details class="insp-card insp-collapsible">
+              <summary class="insp-card-head">
+                <span>슬라이드 요소 바로가기</span>
+                <span class="count-chip" id="slideElementsCountChip">0</span>
+              </summary>
+              <div class="layer-chip-list" id="slideElementsQuickList"></div>
+            </details>
+
+            <!-- Section 5: Speaker Notes -->
+            <div class="insp-card">
+              <div class="insp-card-head">
+                <span>발표자 노트</span>
+                <span class="count-chip" id="notesMetaChip">0자</span>
+              </div>
+              <div class="field-group">
+                <textarea id="fieldNotes" rows="4" placeholder="발표 시 참고할 스크립트를 입력하세요..."></textarea>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Tab 2: Design Theme, Templates & Mode A/B -->
+        <section class="insp-pane" id="insp-design">
+          <div class="insp-card">
+            <div class="insp-card-head">
+              <span id="dnaThemeTitle">활성 테마</span>
+              <span class="count-chip" id="dnaVersionChip">v2</span>
+            </div>
+            <div class="dna-hero-specimen" id="dnaHeroSpecimen"></div>
+            <div class="swatch-row" id="dnaSwatches"></div>
+            <div class="field-group">
+              <label for="exportModeSelect">PPTX 내보내기 엔진</label>
+              <select id="exportModeSelect">
+                <option value="design-dna">Mode A · Design DNA (클린 OOXML)</option>
+                <option value="template-master">Mode B · 원본 마스터 상속 (.pptx)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="insp-card">
+            <div class="insp-card-head"><span>기본 내장 프리셋</span></div>
+            <div class="preset-grid" id="styleList"></div>
+          </div>
+
+          <div class="insp-card">
+            <div class="insp-card-head">
+              <span>추출된 템플릿 프로파일</span>
+              <span class="count-chip" id="cachedCountChip">0</span>
+            </div>
+            <div class="style-list" id="cachedStyleList"></div>
+            <details class="sub-collapsible">
+              <summary class="sub-summary">+ 새 .pptx / .potx / .thmx 디자인 추출</summary>
+              <div class="drop-zone" id="importDropZone">
+                <p class="hint">파일을 드래그하거나 선택하면 XML만 분석해 테마와 표지·클로징 배경을 적용합니다.</p>
+                <input type="file" id="pptxImportInput" accept=".pptx,.PPTX,.potx,.POTX,.thmx,.THMX" hidden/>
+                <button class="btn primary sm full" id="pptxImportBtn" type="button">템플릿 파일 열기</button>
+                <div class="hint" id="importStatus"></div>
+              </div>
+              <div class="inline-row">
+                <input id="refDirInput" type="text" placeholder="로컬 폴더 경로 (/mnt/g/...)" style="flex:2"/>
+                <button class="btn sm" id="scanFolderBtn" type="button" style="flex:0 0 auto">스캔</button>
+              </div>
+              <div class="ref-deck-list" id="refDeckList"></div>
+            </details>
+          </div>
+
+          <div class="insp-card">
+            <div class="insp-card-head"><span>세부 디자인 튜닝 &amp; 배경 핀</span></div>
+            <div class="field-group">
+              <label for="dnaCoverBgSource">표지 · 클로징 배경 고정</label>
+              <select id="dnaCoverBgSource">
+                <option value="">활성 테마 기본값</option>
+              </select>
+            </div>
+            <div class="switch-row">
+              <span class="switch-label">표지 슬라이드 다크 모드</span>
+              <label class="switch-toggle"><input id="tweakCoverDark" type="checkbox"/><span class="switch-track"></span></label>
+            </div>
+            <div class="switch-row">
+              <span class="switch-label">추출된 표지 배경 이미지 사용</span>
+              <label class="switch-toggle"><input id="tweakUseCoverBg" type="checkbox"/><span class="switch-track"></span></label>
+            </div>
+            <div class="switch-row">
+              <span class="switch-label">본문 슬라이드 다크 모드</span>
+              <label class="switch-toggle"><input id="tweakContentDark" type="checkbox"/><span class="switch-track"></span></label>
+            </div>
+            <div class="switch-row">
+              <span class="switch-label">카드 입체 그림자 사용</span>
+              <label class="switch-toggle"><input id="tweakCardShadow" type="checkbox"/><span class="switch-track"></span></label>
+            </div>
+            <div class="switch-row">
+              <span class="switch-label">강조 헤드라인 세리프 페어링</span>
+              <label class="switch-toggle"><input id="tweakSerifPairing" type="checkbox"/><span class="switch-track"></span></label>
+            </div>
+            <div class="switch-row">
+              <span class="switch-label">Mode B 원본 마스터 배경 투과</span>
+              <label class="switch-toggle"><input id="tweakPreserveBg" type="checkbox"/><span class="switch-track"></span></label>
+            </div>
+            <div class="field-group">
+              <label for="tweakKoFont">한글 폰트 (EA)</label>
+              <select id="tweakKoFont">
+                <option value="Pretendard">Pretendard</option>
+                <option value="Malgun Gothic">맑은 고딕 (Malgun Gothic)</option>
+                <option value="Noto Sans KR">Noto Sans KR</option>
+              </select>
+            </div>
+          </div>
+        </section>
+
+        <!-- Tab 3: Quality Gates & Live Captures -->
+        <section class="insp-pane" id="insp-guard">
+          <div class="scorecard-grid">
+            <div class="score-card" id="guardScoreFact">
+              <span class="score-label">Numeric Fact-Check</span>
+              <strong class="score-val muted">대기 중</strong>
+            </div>
+            <div class="score-card" id="guardScoreCopy">
+              <span class="score-label">Editorial Copy-Guard</span>
+              <strong class="score-val muted">대기 중</strong>
+            </div>
+          </div>
+
+          <div class="insp-card">
+            <div class="insp-card-head">
+              <span>Editorial Copy-Guard</span>
+              <span class="count-chip" id="copyFindingsCount">0</span>
+            </div>
+            <div id="copyFindingsList" class="findings-list"></div>
+          </div>
+
+          <div class="insp-card">
+            <div class="insp-card-head">
+              <span>Numeric Fact-Check</span>
+              <span class="count-chip" id="factFindingsCount">0</span>
+            </div>
+            <div id="factFindingsList" class="findings-list"></div>
+          </div>
+
+          <div class="insp-card">
+            <div class="insp-card-head"><span>도구 및 라이브 캡처</span></div>
+            <button class="btn full" id="refreshCapturesBtn" type="button">로컬 콘솔 화면 라이브 캡처 (5290)</button>
+            <button class="btn full" id="copyPromptPolicyBtn" type="button">Editorial 프롬프트 정책 복사</button>
+            <button class="btn subtle full" id="openJsonModalBtn" type="button">Slide IR JSON 보기 · 편집</button>
+          </div>
+        </section>
+
+        <!-- Tab 4: Docked AI Copilot Workspace -->
+        <section class="insp-pane insp-pane-ai" id="insp-ai" aria-label="AI 코파일럿"></section>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Raw Slide IR JSON Modal (on-demand developer tool) -->
+  <div class="modal-backdrop hidden" id="jsonModal" role="dialog" aria-modal="true" aria-labelledby="jsonModalTitle">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-head">
+        <h2 id="jsonModalTitle">Slide IR JSON</h2>
+        <div class="json-actions">
+          <button class="btn xs subtle" id="formatJsonBtn" type="button">정렬</button>
+          <button class="btn xs subtle" id="copyJsonBtn" type="button">복사</button>
+          <button class="btn primary xs" id="applyJsonBtn" type="button">적용</button>
+          <button class="btn icon sm" id="closeJsonModalBtn" type="button" aria-label="닫기">✕</button>
+        </div>
+      </div>
+      <textarea class="json-editor json-editor-modal" id="jsonEditor" spellcheck="false"></textarea>
+    </div>
+  </div>
+
+  <!-- Create Deck Modal -->
+  <div class="modal-backdrop hidden" id="createDeckModal" role="dialog" aria-modal="true" aria-labelledby="createDeckModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="createDeckModalTitle">새 프레젠테이션 만들기</h2>
+        <button class="btn icon sm" id="closeCreateDeckModalBtn" type="button" aria-label="닫기">✕</button>
+      </div>
+      <div class="field-group">
+        <label for="newDeckTitleInput">덱 제목</label>
+        <input id="newDeckTitleInput" type="text" placeholder="예: 2026 클라우드 운영 전략 브리핑"/>
+      </div>
+      <div class="field-group">
+        <label for="newDeckTemplateSelect">시작 템플릿</label>
+        <select id="newDeckTemplateSelect">
+          <option value="keynote-starter">키노트 스타터 (4장 구성)</option>
+          <option value="blank">빈 프레젠테이션 (2장 구성)</option>
+          <option value="sample-fdai-keynote">FDAI Keynote 샘플 복제 (11장)</option>
+        </select>
+      </div>
+      <div class="field-group">
+        <label for="newDeckThemeSelect">기본 디자인 테마</label>
+        <select id="newDeckThemeSelect"></select>
+      </div>
+      <div class="modal-actions">
+        <button class="btn" id="cancelCreateDeckBtn" type="button">취소</button>
+        <button class="btn primary" id="confirmCreateDeckBtn" type="button">만들기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Fullscreen Slideshow Preview Overlay -->
+  <div class="slideshow-overlay hidden" id="slideshowOverlay" role="dialog" aria-modal="true" aria-label="프레젠테이션 미리보기">
+    <div class="slideshow-main" id="slideshowMain">
+      <div class="slideshow-stage" id="slideshowStage"></div>
+    </div>
+    <div class="ss-notes-drawer hidden" id="ssNotesDrawer">
+      <div class="ss-notes-title">발표자 노트</div>
+      <div id="ssNotesBody"></div>
+    </div>
+    <div class="ss-grid-overlay hidden" id="ssGridOverlay">
+      <div class="ss-grid-list" id="ssGridList"></div>
+    </div>
+    <div class="slideshow-controls">
+      <button class="ss-btn" id="ssPrevBtn" type="button" title="이전 (← / 스크롤 위)">←</button>
+      <span class="ss-counter" id="ssCounter">1 / 1</span>
+      <button class="ss-btn" id="ssNextBtn" type="button" title="다음 (→ / Space / 스크롤 아래)">→</button>
+      <span class="ss-divider" aria-hidden="true"></span>
+      <span class="ss-motion-badge" id="ssMotionBadge">Fade · 모션 0</span>
+      <button class="ss-btn" id="ssReplayMotionBtn" type="button" title="현재 슬라이드 애니메이션 다시 재생 (R)">↻ 재생</button>
+      <button class="ss-btn active" id="ssMotionToggleBtn" type="button" title="PPTX 모션 켜기/끄기 (M)">모션</button>
+      <span class="ss-divider" aria-hidden="true"></span>
+      <button class="ss-btn" id="ssNotesBtn" type="button" title="발표자 노트 (N)">노트</button>
+      <button class="ss-btn" id="ssGridBtn" type="button" title="슬라이드 오버뷰 (G)">전체</button>
+      <button class="ss-btn" id="ssFullscreenBtn" type="button" title="전체화면 전환">전체화면</button>
+      <button class="ss-btn" id="ssCloseBtn" type="button" title="종료 (Esc)">종료</button>
+    </div>
+    <div class="ss-progress-track">
+      <div class="ss-progress-fill" id="ssProgressFill" style="width:0%"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="/studio.js"></script>
+</body>
+</html>

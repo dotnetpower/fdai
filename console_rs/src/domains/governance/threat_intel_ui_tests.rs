@@ -93,11 +93,11 @@ async fn threat_intel_candidate_rule_validates_closed_ast_and_preserves_45_rule_
         .expect_err("hallucinated AST must be rejected");
     assert_eq!(err.0, 400);
 
-    // 3. Static 45 constitutional rules remain strictly intact
+    // 3. Static 64 constitutional rules remain strictly intact
     let static_rules = gov_repo::load_subscription_security_operational_rules();
-    assert_eq!(static_rules.len(), 45);
+    assert_eq!(static_rules.len(), 64);
     assert_eq!(
         static_rules.iter().filter(|r| r.locked_mandatory).count(),
-        26
+        44
     );
 }

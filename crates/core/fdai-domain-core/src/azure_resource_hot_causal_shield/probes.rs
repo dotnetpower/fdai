@@ -405,6 +405,19 @@ pub(crate) fn probe_kind_for_guard(guard_predicate: &str, kind: SecurityNodeKind
         AzureReadOnlyProbeKind::ApiGatewayAndRagPiiBoundary
     } else if guard_predicate.contains("compute_disk_snapshot_locked") {
         AzureReadOnlyProbeKind::ComputeDiskSnapshotExportBoundary
+    } else if guard_predicate.contains("ca_block_legacy_ropc") {
+        AzureReadOnlyProbeKind::ConditionalAccessRopcPolicy
+    } else if guard_predicate.contains("ai_diagnostic_logs_enabled") {
+        AzureReadOnlyProbeKind::AiDiagnosticSettingsCoverage
+    } else if guard_predicate.contains("azure_policy_aoai_kind_deny")
+        || guard_predicate.contains("ai_endpoint_disable_local_auth")
+        || guard_predicate.contains("ai_endpoint_private_network_only")
+    {
+        AzureReadOnlyProbeKind::AiPolicyAndLocalAuth
+    } else if guard_predicate.contains("mg_rbac_policy_lock") {
+        AzureReadOnlyProbeKind::ManagementGroupNestedRbac
+    } else if guard_predicate.contains("app_federated_identity_no_secret") {
+        AzureReadOnlyProbeKind::EntraAppCredentialAndConsent
     } else {
         match kind {
             SecurityNodeKind::KeyVault => AzureReadOnlyProbeKind::KeyVaultPurgeAndPrivateEndpoint,
@@ -427,6 +440,19 @@ pub(crate) fn probe_kind_for_guard(guard_predicate: &str, kind: SecurityNodeKind
             | SecurityNodeKind::SubscriptionControlPlane
             | SecurityNodeKind::HumanPrincipal => AzureReadOnlyProbeKind::ArmCheckAccess,
             SecurityNodeKind::PublicEndpoint => AzureReadOnlyProbeKind::DanglingDnsCheck,
+            SecurityNodeKind::ConditionalAccessPolicy => {
+                AzureReadOnlyProbeKind::ConditionalAccessRopcPolicy
+            }
+            SecurityNodeKind::ManagementGroup | SecurityNodeKind::PolicyAssignment => {
+                AzureReadOnlyProbeKind::ManagementGroupNestedRbac
+            }
+            SecurityNodeKind::EntraApplication
+            | SecurityNodeKind::ServicePrincipal
+            | SecurityNodeKind::EphemeralCredential
+            | SecurityNodeKind::OAuthConsentGrant => {
+                AzureReadOnlyProbeKind::EntraAppCredentialAndConsent
+            }
+            SecurityNodeKind::AiModelDeployment => AzureReadOnlyProbeKind::AiPolicyAndLocalAuth,
             _ => AzureReadOnlyProbeKind::EffectiveNsgRules,
         }
     }
@@ -437,9 +463,19 @@ pub(crate) fn action_type_for_guard(guard_predicate: &str) -> &'static str {
         || guard_predicate.contains("database_private_aad_only")
         || guard_predicate.contains("acr_signed_private_registry")
         || guard_predicate.contains("ai_endpoint_private_managed_auth")
+        || guard_predicate.contains("ai_endpoint_private_network_only")
     {
         "remediate.disable-public-access"
-    } else if guard_predicate.contains("rbac_least_privilege_abac")
+    } else if guard_predicate.contains("azure_policy_aoai_kind_deny") {
+        "remediate.azure-policy-managed"
+    } else if guard_predicate.contains("ai_endpoint_disable_local_auth") {
+        "remediate.enable-rbac"
+    } else if guard_predicate.contains("ai_diagnostic_logs_enabled") {
+        "remediate.enable-diagnostic-settings"
+    } else if guard_predicate.contains("ca_block_legacy_ropc")
+        || guard_predicate.contains("app_federated_identity_no_secret")
+        || guard_predicate.contains("mg_rbac_policy_lock")
+        || guard_predicate.contains("rbac_least_privilege_abac")
         || guard_predicate.contains("single_scoped_managed_identity")
         || guard_predicate.contains("entra_mfa_and_ca_enforced")
     {

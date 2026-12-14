@@ -185,6 +185,18 @@ fn blast_radius_meta_node_filter_rejects_resource_type_and_classification_links(
 }
 
 #[test]
+fn blast_radius_edge_propagation_blocks_upward_contains_fanout() {
+    assert!(blast_radius::edge_propagates_blast("contains", true));
+    assert!(!blast_radius::edge_propagates_blast("contains", false));
+    assert!(!blast_radius::edge_propagates_blast("CONTAINS", false));
+    assert!(blast_radius::edge_propagates_blast("attached_to", true));
+    assert!(blast_radius::edge_propagates_blast("attached_to", false));
+    assert!(blast_radius::edge_propagates_blast("depends_on", true));
+    assert!(blast_radius::edge_propagates_blast("depends_on", false));
+    assert!(!blast_radius::edge_propagates_blast("", true));
+}
+
+#[test]
 fn expand_ontology_search_terms_maps_korean_resource_aliases() {
     let k8s = ontology_graph::expand_ontology_search_terms("쿠버네티스");
     assert!(k8s.iter().any(|t| t == "kubernetes"));

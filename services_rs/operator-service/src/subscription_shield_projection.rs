@@ -86,6 +86,12 @@ pub fn is_locked_constitutional_alert_key(dedup_key: &str) -> bool {
         || lower.contains("sub-shield.ap-13")
         || lower.contains(":ap-13")
         || lower.starts_with("ap-13")
+        || lower.contains("sub-shield.ap-25")
+        || lower.contains(":ap-25")
+        || lower.starts_with("ap-25")
+        || lower.contains("sub-shield.ap-30")
+        || lower.contains(":ap-30")
+        || lower.starts_with("ap-30")
         || lower.contains("pg_direct_access")
         || lower.contains("unauthorized_pg_access")
 }

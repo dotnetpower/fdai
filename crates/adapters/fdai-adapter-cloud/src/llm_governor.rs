@@ -658,6 +658,7 @@ tokio::task_local! {
 #[must_use]
 pub fn normalize_reasoning_effort(raw: &str) -> Option<&'static str> {
     match raw.trim().to_ascii_lowercase().as_str() {
+        "none" => Some("none"),
         "minimal" => Some("minimal"),
         "low" => Some("low"),
         "medium" => Some("medium"),
@@ -760,6 +761,7 @@ pub struct LiveSseAccumulated {
     pub reasoning_tokens: Option<u64>,
     pub total_tokens: Option<u64>,
     pub aborted_degenerate: bool,
+    pub first_delta_at: Option<std::time::Instant>,
 }
 
 fn process_live_sse_line(
@@ -819,6 +821,9 @@ fn process_live_sse_line(
                 global_llm_governor().record_degenerate_stream_abort();
                 acc.aborted_degenerate = true;
                 return true;
+            }
+            if acc.first_delta_at.is_none() {
+                acc.first_delta_at = Some(std::time::Instant::now());
             }
             acc.text.push_str(delta);
             if let Some(tx) = delta_tx {

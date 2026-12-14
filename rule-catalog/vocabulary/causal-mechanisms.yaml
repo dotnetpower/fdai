@@ -128,6 +128,54 @@ mechanisms:
       - reverse_direction_check
     refutation_reads:
       - healthy_upstream_service_degradation_window
+  - id: mfa_block_precedes_ropc_bypass
+    required_evidence:
+      - complete_activity_window
+      - confounder_check
+      - mechanism_operation_evidence
+      - reverse_direction_check
+    refutation_reads:
+      - approved_change_window_legacy_client_test
+      - unchanged_peer_tenant_ropc_baseline
+  - id: ephemeral_secret_add_precedes_sp_arm_burst
+    required_evidence:
+      - complete_activity_window
+      - complete_state_transition_window
+      - confounder_check
+      - mechanism_operation_evidence
+      - reverse_direction_check
+    refutation_reads:
+      - baseline_runner_schedule_window
+      - pre_existing_sp_arm_burst_before_secret_add
+  - id: sp_ai_provision_precedes_key_extraction_and_abuse
+    required_evidence:
+      - complete_activity_window
+      - complete_state_transition_window
+      - confounder_check
+      - mechanism_operation_evidence
+      - reverse_direction_check
+    refutation_reads:
+      - unchanged_peer_subscription_window
+      - approved_ai_onboarding_change_window
+  - id: mg_rbac_scope_precedes_policy_bypass
+    required_evidence:
+      - complete_state_transition_window
+      - confounder_check
+      - mechanism_operation_evidence
+      - reverse_direction_check
+    refutation_reads:
+      - pim_eligible_only_without_standing_assignment
+      - policy_assignment_enforced_without_exemption
+  - id: containment_precedes_residual_oauth_persistence
+    required_evidence:
+      - complete_activity_window
+      - complete_state_transition_window
+      - confounder_check
+      - mechanism_operation_evidence
+      - reverse_direction_check
+    refutation_reads:
+      - approved_remediation_operator_oauth_grant
+      - session_revocation_complete_without_replay
       - isolated_workload_local_fault_window
   - id: code_vulnerability_enables_crown_jewel_exposure
     required_evidence:

@@ -1,14 +1,29 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { hubApi, type HubSetupStatus } from "./api";
+import { isRemoteMsalSession, requestEntraLogout, signOutEntraMsal } from "./auth";
 import { Link } from "./components/link";
-import { Nav } from "./components/nav";
+import {
+  EntraSignInDialog,
+  Nav,
+  OPEN_ENTRA_LOGIN_EVENT,
+  useEntraSession,
+} from "./components/nav";
+import { WorkspaceBar } from "./components/workspace-bar";
 import { tr, useHubLocale } from "./locale";
-import { CATALOG_SUBNAV, screenTitle, showsCatalogSubNav } from "./navigation";
+import {
+  CATALOG_SUBNAV,
+  DEPLOY_SUBNAV,
+  screenTitle,
+  showsCatalogSubNav,
+  showsDeploySubNav,
+} from "./navigation";
 import { currentRoute, installationsPath, subscribe, type Route } from "./router";
 import { AuditPage } from "./routes/audit";
 import { BundleImportPage } from "./routes/bundle-import";
 import { CatalogPage } from "./routes/catalog";
 import { CommandsPage } from "./routes/commands";
 import { ConfirmationsPage } from "./routes/confirmations";
+import { DeployPage } from "./routes/deploy";
 import { EnrollmentsPage } from "./routes/enrollments";
 import { InstallationPage } from "./routes/installation";
 import { InstallationsPage } from "./routes/installations";
@@ -47,6 +62,8 @@ function Screen({ route }: { route: Route }) {
       return <InstallationPage installationId={route.installationId} />;
     case "plan":
       return <PlanPage installationId={route.installationId} planId={route.planId} />;
+    case "deploy":
+      return <DeployPage />;
     case "enrollments":
       return <EnrollmentsPage selectedId={null} />;
     case "enrollment":
@@ -71,32 +88,111 @@ function Screen({ route }: { route: Route }) {
   }
 }
 
-/** Section navigation for the Updates & Catalog area; one link carries `aria-current`. */
-function CatalogSubNav({ route }: { route: Route }) {
+/** Compact single-row section switcher for Releases (3 views) or Deploy & Connect (2 views). */
+function SectionSubNav({ route, pendingCount }: { route: Route; pendingCount: number }) {
   const [locale] = useHubLocale();
-  if (!showsCatalogSubNav(route)) return null;
-  return (
-    <nav
-      class="lc-subnav"
-      aria-label={tr(locale, "Catalog and governance sections", "카탈로그 및 거버넌스 영역")}
-    >
-      {CATALOG_SUBNAV.map((item) => (
-        <Link
-          key={item.id}
-          href={item.href}
-          aria-current={route.kind === item.kind ? "page" : undefined}
-        >
-          {tr(locale, item.en, item.ko)}
-        </Link>
-      ))}
-    </nav>
-  );
+  if (showsCatalogSubNav(route)) {
+    return (
+      <nav
+        class="lc-subnav"
+        aria-label={tr(locale, "Release Catalog views", "버전 카탈로그 보기")}
+      >
+        {CATALOG_SUBNAV.map((item) => (
+          <Link
+            key={item.id}
+            href={item.href}
+            aria-current={item.kinds.includes(route.kind) ? "page" : undefined}
+          >
+            {tr(locale, item.en, item.ko)}
+          </Link>
+        ))}
+      </nav>
+    );
+  }
+  if (showsDeploySubNav(route)) {
+    return (
+      <nav
+        class="lc-subnav"
+        aria-label={tr(locale, "Deploy and connection views", "설치 및 연결 보기")}
+      >
+        {DEPLOY_SUBNAV.map((item) => (
+          <Link
+            key={item.id}
+            href={item.href}
+            aria-current={item.kinds.includes(route.kind) ? "page" : undefined}
+          >
+            {tr(locale, item.en, item.ko)}
+            {item.id === "enrollments" && pendingCount > 0 && (
+              <span class="side-count-badge" style="margin-left: 6px;">
+                {pendingCount}
+              </span>
+            )}
+          </Link>
+        ))}
+      </nav>
+    );
+  }
+  return null;
 }
 
 export function App() {
   const route = useRoute();
   const [locale] = useHubLocale();
   const mainRef = useRef<HTMLElement>(null);
+  const entraStatus = useEntraSession();
+  const [setupStatus, setSetupStatus] = useState<HubSetupStatus | null>(null);
+  const [entraDialogOpen, setEntraDialogOpen] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    try {
+      const saved = localStorage.getItem("fdai-hub-theme");
+      if (saved === "dark" || saved === "light") return saved;
+    } catch {
+      // Ignore storage errors
+    }
+    return "light";
+  });
+
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem("fdai-hub-theme", theme);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    let active = true;
+    hubApi.getSetupStatus()
+      .then((status) => {
+        if (active) setSetupStatus(status);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [route.kind]);
+
+  useEffect(() => {
+    const open = () => setEntraDialogOpen(true);
+    window.addEventListener(OPEN_ENTRA_LOGIN_EVENT, open);
+    return () => window.removeEventListener(OPEN_ENTRA_LOGIN_EVENT, open);
+  }, []);
+
+  async function handleSignOut() {
+    setAuthBusy(true);
+    try {
+      if (isRemoteMsalSession()) {
+        await signOutEntraMsal();
+        return;
+      }
+      await requestEntraLogout();
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
   const title = screenTitle(route);
   const screenName = tr(locale, title.en, title.ko);
   // The tab title names the current screen, so history entries and screen readers can tell
@@ -104,8 +200,9 @@ export function App() {
   useEffect(() => {
     document.title = `${screenName} - FDAI Lifecycle Hub`;
   }, [screenName]);
+
   return (
-    <div class="app" lang={locale}>
+    <div class="app lc-unified-shell" lang={locale}>
       <a
         class="skip-link"
         href="#hub-main"
@@ -117,11 +214,28 @@ export function App() {
       >
         {tr(locale, "Skip to main content", "본문으로 건너뛰기")}
       </a>
-      <Nav route={route} />
-      <main class="main" id="hub-main" tabIndex={-1} ref={mainRef}>
-        <CatalogSubNav route={route} />
-        <Screen route={route} />
+      <Nav route={route} setupStatus={setupStatus} entraStatus={entraStatus} />
+      <main class="main lc-shell-main" id="hub-main" tabIndex={-1} ref={mainRef}>
+        <WorkspaceBar
+          setupStatus={setupStatus}
+          entraStatus={entraStatus}
+          theme={theme}
+          authBusy={authBusy}
+          onToggleTheme={() => setTheme((cur) => (cur === "dark" ? "light" : "dark"))}
+          onOpenEntraDialog={() => setEntraDialogOpen(true)}
+          onSignOut={() => void handleSignOut()}
+        />
+        <div class="lc-page-canvas">
+          <SectionSubNav route={route} pendingCount={setupStatus?.pending_count ?? 0} />
+          <Screen route={route} />
+        </div>
       </main>
+      <EntraSignInDialog
+        open={entraDialogOpen}
+        remoteMode={Boolean(setupStatus?.remote_mode)}
+        entraStatus={entraStatus}
+        onClose={() => setEntraDialogOpen(false)}
+      />
     </div>
   );
 }

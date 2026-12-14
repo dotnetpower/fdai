@@ -159,6 +159,171 @@
       "recommended_action_type": "tool.file-security-followup",
       "notification_route": "subscription_security_attack_path_alert",
       "bypasses_cooldown_and_change_window": true
+    },
+    {
+      "id": "AP-16",
+      "severity": "critical",
+      "category": "cross_plane_identity_to_ai_hijacking",
+      "title_en": "Cross-plane identity compromise (MFA->ROPC / ephemeral secret / surviving JWT) chained into multi-subscription AI resource hijacking",
+      "title_ko": "크로스플레인 신원 탈취(MFA→ROPC·단명 시크릿·삭제 후 토큰 생존)에서 다중 구독 AI 리소스 대량 탈취(LLMjacking)로 이어지는 복합 공격 경로",
+      "mitre_techniques": ["T1078.004", "T1098.001", "T1528", "T1496", "AML.T0051"],
+      "recommended_action_type": "tool.file-security-followup",
+      "notification_route": "subscription_security_attack_path_alert",
+      "bypasses_cooldown_and_change_window": true
+    },
+    {
+      "id": "AP-17",
+      "severity": "critical",
+      "category": "entra_auth_token_session_bypass",
+      "title_en": "Entra ID authentication bypass, non-CAE token survival, FOCI lateral exchange, and Conditional Access tampering (DET-001..DET-011)",
+      "title_ko": "Entra ID 인증 우회·비-CAE 토큰 생존·FOCI 횡적 교환·조건부 액세스 변조 (DET-001~011)",
+      "mitre_techniques": ["T1528", "T1078.004", "T1556", "T1199", "T1098.005"],
+      "recommended_action_type": "tool.file-security-followup",
+      "notification_route": "subscription_security_attack_path_alert",
+      "bypasses_cooldown_and_change_window": true
+    },
+    {
+      "id": "AP-18",
+      "severity": "critical",
+      "category": "app_sp_mi_workload_identity_abuse",
+      "title_en": "Entra App, Service Principal, Managed Identity, and WIF credential/ownership hijacking (DET-012..DET-022)",
+      "title_ko": "Entra 앱·Service Principal·Managed Identity·WIF 자격증명 및 소유권 탈취 (DET-012~022)",
+      "mitre_techniques": ["T1098.001", "T1098.003", "T1528", "T1078.004", "T1556"],
+      "recommended_action_type": "tool.file-security-followup",
+      "notification_route": "subscription_security_attack_path_alert",
+      "bypasses_cooldown_and_change_window": true
+    },
+    {
+      "id": "AP-19",
+      "severity": "critical",
+      "category": "ai_foundry_aoai_llmjacking_extended",
+      "title_en": "Azure OpenAI, AI Foundry, AML, and RAG indirect exfiltration or guardrail bypass (DET-023..DET-033)",
+      "title_ko": "Azure OpenAI·AI Foundry·AML·RAG 간접 유출 및 AI 가드레일 우회 (DET-023~033)",
+      "mitre_techniques": ["T1496", "T1552.001", "AML.T0025", "AML.T0054", "AML.T0010"],
+      "recommended_action_type": "tool.file-security-followup",
+      "notification_route": "subscription_security_attack_path_alert",
+      "bypasses_cooldown_and_change_window": true
+    },
+    {
+      "id": "AP-20",
+      "severity": "critical",
+      "category": "mcp_agentic_orchestration_abuse",
+      "title_en": "MCP Sampling/URI traversal/Tool Shadowing, A2A taint laundering, and agentic approval spoofing (DET-034..DET-044)",
+      "title_ko": "MCP 역지시·URI 트래버설·도구 섀도잉·A2A Taint 세탁·HIL 승인 스푸핑 (DET-034~044)",
+      "mitre_techniques": ["AML.T0051", "T1005", "T1189", "T1552.005", "T1036"],
+      "recommended_action_type": "tool.file-security-followup",
+      "notification_route": "subscription_security_attack_path_alert",
+      "bypasses_cooldown_and_change_window": true
+    },
+    {
+      "id": "AP-21",
+      "severity": "critical",
+      "category": "mg_policy_subscription_governance_bypass",
+      "title_en": "Management Group relocation, Policy notScopes/Remediation MI abuse, PIM weakening, and Lighthouse backdoor (DET-045..DET-055)",
+      "title_ko": "Management Group 일시 이동·Policy notScopes/Remediation MI 악용·PIM 완화·Lighthouse 백도어 (DET-045~055)",
+      "mitre_techniques": ["T1562", "T1098.003", "T1556", "T1578", "T1199"],
+      "recommended_action_type": "tool.file-security-followup",
+      "notification_route": "subscription_security_attack_path_alert",
+      "bypasses_cooldown_and_change_window": true
+    },
+    {
+      "id": "AP-22",
+      "severity": "critical",
+      "category": "arm_compute_serverless_lateral_pivot",
+      "title_en": "VM runCommand, Disk Snapshot SAS, Kudu/Function keys, Logic App egress, Arc MI, and CI runner pivot (DET-056..DET-066)",
+      "title_ko": "VM runCommand·디스크 스냅샷 SAS·Kudu/Function 키·Arc MI·CI 러너 횡적 이동 (DET-056~066)",
+      "mitre_techniques": ["T1059", "T1537", "T1552.001", "T1609", "T1552.005"],
+      "recommended_action_type": "tool.file-security-followup",
+      "notification_route": "subscription_security_attack_path_alert",
+      "bypasses_cooldown_and_change_window": true
+    },
+    {
+      "id": "AP-23",
+      "severity": "critical",
+      "category": "dataplane_storage_db_messaging_theft",
+      "title_en": "Flash Public Blob, CMK crypto-shredding, SQL/Cosmos/Redis/Messaging key theft, backup wipe, and SHIR exfil (DET-067..DET-077)",
+      "title_ko": "Flash Public Exposure·CMK 크립토-슈레딩·DB/메시징 키 탈취·백업 파괴·SHIR 반출 (DET-067~077)",
+      "mitre_techniques": ["T1528", "T1530", "T1486", "T1490", "T1567"],
+      "recommended_action_type": "tool.file-security-followup",
+      "notification_route": "subscription_security_attack_path_alert",
+      "bypasses_cooldown_and_change_window": true
+    },
+    {
+      "id": "AP-24",
+      "severity": "critical",
+      "category": "network_dns_boundary_egress_bypass",
+      "title_en": "External Private Endpoint/Peering, transient FW hole, UDR hijack, DNS tunneling, WAF downgrade, and IPv6 gap (DET-078..DET-088)",
+      "title_ko": "외부 PE/Peering·단명 방화벽 구멍·UDR 우회·DNS 터널링·WAF 하향·IPv6 공백 (DET-078~088)",
+      "mitre_techniques": ["T1567", "T1090", "T1562.004", "T1071.004", "T1133"],
+      "recommended_action_type": "tool.file-security-followup",
+      "notification_route": "subscription_security_attack_path_alert",
+      "bypasses_cooldown_and_change_window": true
+    },
+    {
+      "id": "AP-25",
+      "severity": "critical",
+      "category": "observability_blinding_and_audit_tampering",
+      "title_en": "Partial diagnostic blinding, DCR transformKql log drop, Sentinel auto-close, LA purge, and dataplane blindspots (DET-089..DET-099)",
+      "title_ko": "부분 진단 맹목화·DCR 선택 로그 삭제·Sentinel 오탐 종결·LA 퍼지·데이터플레인 관측 공백 (DET-089~099)",
+      "mitre_techniques": ["T1562.008", "T1562.001", "T1070", "T1036", "T1496"],
+      "recommended_action_type": "tool.file-security-followup",
+      "notification_route": "subscription_security_attack_path_alert",
+      "bypasses_cooldown_and_change_window": true
+    },
+    {
+      "id": "AP-26",
+      "severity": "critical",
+      "category": "aks_containers_supplychain_billing_abuse",
+      "title_en": "AKS clusterAdmin/Webhook/CSI Pod escape, tfstate theft, Dependency Confusion, GPU sprawl, and GitOps hijack (DET-100..DET-110)",
+      "title_ko": "AKS 로컬 Admin/Webhook/CSI 탈취·tfstate 열람·Dependency Confusion·GPU 폭주·GitOps 변조 (DET-100~110)",
+      "mitre_techniques": ["T1552.001", "T1610", "T1611", "T1195.001", "T1496"],
+      "recommended_action_type": "tool.file-security-followup",
+      "notification_route": "subscription_security_attack_path_alert",
+      "bypasses_cooldown_and_change_window": true
+    },
+    {
+      "id": "AP-27",
+      "severity": "critical",
+      "category": "multi_subscription_lateral_and_control_integrity",
+      "title_en": "Multi-subscription lateral blast, subscription transfer, non-prod/prod peering, unbounded exemptions, listKeys sweep, and anti-containment (DET-111..DET-121)",
+      "title_ko": "다중 구독 횡적 확산·구독 이전·비프로덕션 Peering·무기한 예외·키 스위핑·침해대응 방해 차단 (DET-111~121)",
+      "mitre_techniques": ["T1078.004", "T1098", "T1133", "T1562", "T1552.001", "T1485"],
+      "recommended_action_type": "tool.file-security-followup",
+      "notification_route": "subscription_security_attack_path_alert",
+      "bypasses_cooldown_and_change_window": true
+    },
+    {
+      "id": "AP-28",
+      "severity": "critical",
+      "category": "proactive_outage_prevention_and_resilience_drift",
+      "title_en": "Certificate/key expiry, quota/SNAT exhaustion, health-probe block, KV firewall break, Private DNS link loss, and ReadOnly self-outage (DET-122..DET-132)",
+      "title_ko": "인증서 만료·쿼터/SNAT 고갈·헬스프로브 차단·KV 방화벽 단절·Private DNS 누락·ReadOnly 자가 장애 사전 예방 (DET-122~132)",
+      "mitre_techniques": ["T1499", "T1562.004", "T1489", "T1496"],
+      "recommended_action_type": "tool.file-security-followup",
+      "notification_route": "subscription_security_attack_path_alert",
+      "bypasses_cooldown_and_change_window": true
+    },
+    {
+      "id": "AP-29",
+      "severity": "critical",
+      "category": "paas_storage_eventgrid_and_key_blindspots",
+      "title_en": "Front Door origin bypass, slot parity swap, Kudu/FTPS basic auth, SFTP/$web, Event Grid rogue webhook, CMK mass disable, and open AKS API (DET-133..DET-143)",
+      "title_ko": "Front Door 우회·슬롯 불일치·Kudu 기본인증·Storage SFTP/$web·Event Grid 외부 웹훅·CMK 마비·AKS API 개방 차단 (DET-133~143)",
+      "mitre_techniques": ["T1190", "T1078", "T1195.002", "T1567", "T1486", "T1490"],
+      "recommended_action_type": "tool.file-security-followup",
+      "notification_route": "subscription_security_attack_path_alert",
+      "bypasses_cooldown_and_change_window": true
+    },
+    {
+      "id": "AP-30",
+      "severity": "critical",
+      "category": "autonomous_control_plane_and_telemetry_safety",
+      "title_en": "Auto-remediation flapping DoS, HIL approval fatigue flood, Agent Confused Deputy, cross-tenant leak, and >=30m ingestion lag blindspot (DET-144..DET-148)",
+      "title_ko": "자율 복구 Flapping DoS·HIL 승인 피로 홍수·에이전트 Confused Deputy·교차 테넌트 누출·30분+ 수집 지연 공백 차단 (DET-144~148)",
+      "mitre_techniques": ["T1499", "T1036", "T1078.004", "T1530", "T1562.008"],
+      "recommended_action_type": "tool.file-security-followup",
+      "notification_route": "subscription_security_attack_path_alert",
+      "bypasses_cooldown_and_change_window": true
     }
   ]
 }

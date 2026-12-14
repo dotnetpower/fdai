@@ -518,6 +518,14 @@ pub fn project_subscription_snapshot_to_code_security_graph(
             SecurityRelation::CanRouteTo => "CAN_ROUTE_TO",
             SecurityRelation::SharesHostWith => "SHARES_HOST_WITH",
             SecurityRelation::CanDisableGuardrail => "CAN_DISABLE_GUARDRAIL",
+            SecurityRelation::AuthenticatesViaLegacyRopc => "AUTHENTICATES_VIA_LEGACY_ROPC",
+            SecurityRelation::MintsEphemeralCredential => "MINTS_EPHEMERAL_CREDENTIAL",
+            SecurityRelation::UsesSurvivingTokenAfterRevoke => "USES_SURVIVING_TOKEN_AFTER_REVOKE",
+            SecurityRelation::ProvisionsAiResource => "PROVISIONS_AI_RESOURCE",
+            SecurityRelation::ExtractsAiApiKey => "EXTRACTS_AI_API_KEY",
+            SecurityRelation::GrantsOAuthConsent => "GRANTS_OAUTH_CONSENT",
+            SecurityRelation::BypassesPolicyViaMgRbac => "BYPASSES_POLICY_VIA_MG_RBAC",
+            SecurityRelation::LacksDataplaneDiagnosticSink => "LACKS_DATAPLANE_DIAGNOSTIC_SINK",
         };
         let inh = match e.relation {
             SecurityRelation::ExposesToInternet

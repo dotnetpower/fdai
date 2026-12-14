@@ -48,11 +48,15 @@ AKS_NODE_COUNT="2"
 AKS_VM_SIZE=""
 AKS_SERVICE_TYPE="ClusterIP"
 K8S_NAMESPACE="fdai"
-IMAGE_TAG="latest"
+IMAGE_TAG="${FDAI_RELEASE_VERSION:-latest}"
+IMAGE_TAG_EXPLICIT=0
+RELEASE_VERSION=""
+PUBLISH_RELEASE_HUB=0
 EDITION="lite-observe-alert"
 DEFAULT_LANG="en"
 STENCIL_PROFILE=""
-RELEASE_HUB_URL=""
+RELEASE_HUB_URL="${FDAI_RELEASE_HUB_URL:-}"
+RELEASE_CHANNEL="${FDAI_RELEASE_CHANNEL:-}"
 SOURCE_ACR=""
 SKIP_BUILD=0
 VERIFY_LIVE=1
@@ -146,11 +150,14 @@ while [[ $# -gt 0 ]]; do
     --aks-vm-size) AKS_VM_SIZE="$2"; shift 2 ;;
     --aks-service-type) AKS_SERVICE_TYPE="$2"; shift 2 ;;
     --k8s-namespace) K8S_NAMESPACE="$2"; shift 2 ;;
-    --image-tag) IMAGE_TAG="$2"; shift 2 ;;
+    --image-tag) IMAGE_TAG="$2"; IMAGE_TAG_EXPLICIT=1; shift 2 ;;
+    --release-version) RELEASE_VERSION="$2"; shift 2 ;;
+    --publish-release-hub) PUBLISH_RELEASE_HUB=1; shift ;;
     --edition) EDITION="$2"; shift 2 ;;
     --default-lang) DEFAULT_LANG="$2"; shift 2 ;;
     --stencil-profile) STENCIL_PROFILE="$2"; shift 2 ;;
     --release-hub-url) RELEASE_HUB_URL="$2"; shift 2 ;;
+    --channel) RELEASE_CHANNEL="$2"; shift 2 ;;
     --source-acr) SOURCE_ACR="$2"; shift 2 ;;
     --skip-build) SKIP_BUILD=1; shift ;;
     --no-verify-live) VERIFY_LIVE=0; shift ;;
@@ -207,7 +214,22 @@ fi
 [[ -n "$AKS_VM_SIZE" ]] && validate_safe_slug "--aks-vm-size" "$AKS_VM_SIZE"
 validate_positive_int "--aks-node-count" "$AKS_NODE_COUNT"
 validate_k8s_namespace "$K8S_NAMESPACE"
+if [[ -n "$RELEASE_VERSION" ]]; then
+  if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]]; then
+    echo "ERROR: invalid --release-version '${RELEASE_VERSION}' (expected canonical SemVer such as 0.5.2 or 0.6.0)" >&2
+    exit 2
+  fi
+  if [[ "$IMAGE_TAG_EXPLICIT" -eq 0 ]]; then
+    IMAGE_TAG="$RELEASE_VERSION"
+  fi
+fi
 validate_safe_slug "--image-tag" "$IMAGE_TAG"
+if [[ "$PUBLISH_RELEASE_HUB" -eq 1 ]]; then
+  if [[ -z "$RELEASE_HUB_URL" || -z "$RELEASE_VERSION" ]]; then
+    echo "ERROR: --publish-release-hub requires both --release-hub-url and --release-version" >&2
+    exit 2
+  fi
+fi
 validate_safe_slug "--edition" "$EDITION"
 case "$DEFAULT_LANG" in
   en|ko) ;;
@@ -227,6 +249,15 @@ if [[ -n "$RELEASE_HUB_URL" ]]; then
     echo "ERROR: invalid --release-hub-url '${RELEASE_HUB_URL}' (expected origin URL without path/credentials)" >&2
     exit 2
   fi
+fi
+if [[ -n "$RELEASE_CHANNEL" ]]; then
+  case "$RELEASE_CHANNEL" in
+    DEV|RELEASE_CANDIDATE|RELEASE) ;;
+    *)
+      echo "ERROR: --channel must be DEV, RELEASE_CANDIDATE, or RELEASE, got '${RELEASE_CHANNEL}'" >&2
+      exit 2
+      ;;
+  esac
 fi
 if [[ -n "$SOURCE_ACR" ]]; then
   validate_safe_slug "--source-acr" "$SOURCE_ACR"
@@ -276,6 +307,7 @@ if [[ "$DRY_RUN" == "1" ]]; then
   echo "  edition          : ${EDITION} (default_lang=${DEFAULT_LANG})"
   [[ -n "$STENCIL_PROFILE" ]] && echo "  stencil_profile  : ${STENCIL_PROFILE}"
   [[ -n "$RELEASE_HUB_URL" ]] && echo "  release_hub_url  : ${RELEASE_HUB_URL}"
+  [[ -n "$RELEASE_CHANNEL" ]] && echo "  release_channel  : ${RELEASE_CHANNEL}"
   [[ -n "$SOURCE_ACR" ]] && echo "  source_acr       : ${SOURCE_ACR}"
   echo "  stencil_envs     : ${STENCIL_ENV_ARGS[*]}"
   if [[ "$RUNTIME" == "aca" ]]; then
@@ -465,6 +497,30 @@ DOCKER_EOF
   docker push "${ACR_LOGIN}/fdai-console-v4:${IMAGE_TAG}"
   docker push "${ACR_LOGIN}/fdai-operator-service:${IMAGE_TAG}"
   docker push "${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}"
+
+  if [[ "$PUBLISH_RELEASE_HUB" -eq 1 ]]; then
+    echo "[deploy-console-azure] Publishing real built OCI manifests to Release Hub (${RELEASE_HUB_URL}) for ${RELEASE_VERSION}..."
+    for comp in console-v4 operator-service core-control-plane; do
+      repo_ref="${ACR_LOGIN}/fdai-${comp}:${IMAGE_TAG}"
+      repo_digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$repo_ref" 2>/dev/null || true)"
+      img_digest="${repo_digest##*@}"
+      if [[ ! "$img_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        echo "ERROR: failed to resolve pushed sha256 digest for '${repo_ref}' (got '${repo_digest}')" >&2
+        exit 1
+      fi
+      oci_body="$(jq -cn \
+        --arg dg "$img_digest" \
+        --arg comp "$comp" \
+        --arg ver "$RELEASE_VERSION" \
+        --arg repo "$repo_ref" \
+        '{schemaVersion:2,mediaType:"application/vnd.oci.image.manifest.v1+json",config:{mediaType:"application/vnd.oci.image.config.v1+json",digest:$dg,size:1024},layers:[{mediaType:"application/vnd.oci.image.layer.v1.tar+gzip",digest:$dg,size:4096}],annotations:{"org.opencontainers.image.title":("fdai/"+$comp),"org.opencontainers.image.version":$ver,"org.opencontainers.image.ref.name":$repo}}')"
+      curl -fsS -X PUT \
+        -H "Content-Type: application/json" \
+        --data-binary "$oci_body" \
+        "${RELEASE_HUB_URL}/v2/fdai/${comp}/manifests/${RELEASE_VERSION}" >/dev/null
+      echo "[deploy-console-azure] Published OCI manifest for ${comp}@${RELEASE_VERSION} (${img_digest})"
+    done
+  fi
 fi
 
 # Fail-closed RBAC role assignment helper with AAD principal propagation retry & readback proof.

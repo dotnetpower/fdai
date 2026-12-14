@@ -1,0 +1,283 @@
+.stage-area {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-stage);
+}
+
+.stage-toolbar {
+  height: 44px;
+  padding: 0 14px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.stage-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stage-counter {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  min-width: 52px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom-select {
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  border-radius: var(--radius-xs);
+  padding: 4px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.segmented {
+  display: inline-flex;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  padding: 2px;
+  gap: 2px;
+}
+
+.segmented .seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.segmented .seg-btn.active {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-xs);
+}
+
+/* Stage Canvas Backgrounds (Dot / Grid / Clean) */
+.stage-canvas-wrap {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  align-items: safe center;
+  justify-content: safe center;
+  padding: 32px;
+  position: relative;
+  user-select: none;
+}
+
+.stage-canvas-wrap.bg-dots {
+  background-color: #eef2f6;
+  background-image: radial-gradient(rgba(15, 23, 42, 0.14) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+.stage-canvas-wrap.bg-grid {
+  background-color: #eef2f6;
+  background-image:
+    linear-gradient(to right, rgba(15, 23, 42, 0.065) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.065) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.stage-canvas-wrap.bg-clean {
+  background-color: #eef2f6;
+  background-image: none;
+}
+
+.stage-canvas-wrap.panning { cursor: grabbing; }
+.stage-canvas-wrap.pan-ready { cursor: grab; }
+
+/* Explicit zoom sizer so scrollbars and centering are always accurate */
+.stage-zoom-sizer {
+  position: relative;
+  flex-shrink: 0;
+  border-radius: 10px;
+  box-shadow: var(--shadow-slide);
+  background: #ffffff;
+}
+
+.canvas-stage-board {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1536px;
+  height: 864px;
+  transform-origin: top left;
+  border-radius: 10px;
+  overflow: visible;
+}
+
+.ps-slide-host {
+  position: relative;
+  width: 1536px;
+  height: 864px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+/* Scoped styles for mounted .ps-slide across Stage, Slideshow, Grid, Left Nav, and Home Deck Cards */
+.ps-slide-host .ps-slide,
+.slideshow-stage .ps-slide,
+.grid-card-stage .ps-slide,
+.ps-thumb-stage .ps-slide {
+  position: relative;
+  width: 1536px;
+  height: 864px;
+  overflow: hidden;
+  transform-origin: top left;
+}
+
+.ps-slide-host .ps-el,
+.slideshow-stage .ps-el,
+.grid-card-stage .ps-el,
+.ps-thumb-stage .ps-el {
+  position: absolute;
+  box-sizing: border-box;
+}
+
+.ps-thumb-stage {
+  position: relative;
+  overflow: hidden;
+}
+
+.ps-thumb-stage .ps-slide,
+.ps-thumb-stage .ps-el {
+  pointer-events: none;
+  user-select: none;
+}
+
+.ps-slide-host .ps-el[data-selectable="true"] {
+  cursor: pointer;
+}
+
+.ps-slide-host .ps-el[data-selectable="false"] {
+  pointer-events: none;
+}
+
+/* PPT-Style Selection Overlay (same 1536x864 logical space) */
+.selection-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 15;
+}
+
+.sel-hover-box {
+  position: absolute;
+  border: 2px dashed rgba(15, 98, 254, 0.55);
+  border-radius: 4px;
+  pointer-events: none;
+  display: none;
+}
+
+.sel-active-box {
+  position: absolute;
+  border: 2.5px solid #0f62fe;
+  border-radius: 4px;
+  pointer-events: none;
+  display: none;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.7);
+}
+
+.sel-label {
+  position: absolute;
+  left: -2px;
+  top: -32px;
+  background: #0f62fe;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 6px;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(15, 98, 254, 0.3);
+}
+
+.sel-handle {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  background: #ffffff;
+  border: 2.5px solid #0f62fe;
+  border-radius: 2px;
+}
+
+.sel-handle.nw { left: -7px; top: -7px; }
+.sel-handle.n  { left: calc(50% - 6px); top: -7px; }
+.sel-handle.ne { right: -7px; top: -7px; }
+.sel-handle.e  { right: -7px; top: calc(50% - 6px); }
+.sel-handle.se { right: -7px; bottom: -7px; }
+.sel-handle.s  { left: calc(50% - 6px); bottom: -7px; }
+.sel-handle.sw { left: -7px; bottom: -7px; }
+.sel-handle.w  { left: -7px; top: calc(50% - 6px); }
+
+/* Grid View Mode */
+.stage-grid-wrap {
+  width: 100%;
+  max-width: 1280px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 20px;
+  align-self: flex-start;
+}
+
+.grid-slide-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.grid-slide-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.grid-slide-card.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-ring);
+}
+
+.grid-card-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.grid-card-stage .ps-slide {
+  transform-origin: top left;
+}
+
+.grid-card-foot {
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
+}

@@ -1149,10 +1149,43 @@ pub(super) fn extract_sub_and_rg(id: &str, props: &Value) -> (String, String) {
     (sub, rg)
 }
 
-pub(super) async fn load_rule_overrides(db: &DbHandle) -> Map<String, Value> {
+const RULE_OVERRIDES_CACHE_TTL_SECS: u64 = 20;
+static RULE_OVERRIDES_CACHE: OnceLock<RwLock<Option<(u64, Instant, Arc<Map<String, Value>>)>>> =
+    OnceLock::new();
+
+pub(super) fn invalidate_rule_overrides_cache() {
+    if let Ok(mut guard) = RULE_OVERRIDES_CACHE
+        .get_or_init(|| RwLock::new(None))
+        .write()
+    {
+        *guard = None;
+    }
+}
+
+pub(super) async fn load_rule_overrides(db: &DbHandle) -> Arc<Map<String, Value>> {
+    if !db.is_configured() {
+        return Arc::new(Map::new());
+    }
+    let scope_key = db.cache_scope_key();
+    let cache = RULE_OVERRIDES_CACHE.get_or_init(|| RwLock::new(None));
+    if let Ok(guard) = cache.read() {
+        if let Some((cached_scope, ts, map)) = guard.as_ref() {
+            if *cached_scope == scope_key && ts.elapsed().as_secs() < RULE_OVERRIDES_CACHE_TTL_SECS
+            {
+                return Arc::clone(map);
+            }
+        }
+    }
     let mut overrides = Map::new();
     let bulk_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-state:governance:rule-activations' LIMIT 1";
-    if let Ok(res) = db.query_single_readonly(bulk_sql).await {
+    let single_sql = "SELECT key, value::text FROM state_kv \
+                      WHERE key LIKE 'operator-state:governance:rule-activation:%' \
+                      ORDER BY updated_at ASC LIMIT 500";
+    let (bulk_res, single_res) = tokio::join!(
+        db.query_single_readonly(bulk_sql),
+        db.query_single_readonly(single_sql),
+    );
+    if let Ok(res) = bulk_res {
         if let Some(raw) = res.rows.first().map(|r| cell_str(r, 0)) {
             if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
                 if let Some(map) = parsed.get("activations").and_then(Value::as_object) {
@@ -1163,10 +1196,7 @@ pub(super) async fn load_rule_overrides(db: &DbHandle) -> Map<String, Value> {
             }
         }
     }
-    let single_sql = "SELECT key, value::text FROM state_kv \
-                      WHERE key LIKE 'operator-state:governance:rule-activation:%' \
-                      ORDER BY updated_at ASC LIMIT 500";
-    if let Ok(res) = db.query_single_readonly(single_sql).await {
+    if let Ok(res) = single_res {
         for row in &res.rows {
             let key = cell_str(row, 0);
             let raw = cell_str(row, 1);
@@ -1177,7 +1207,11 @@ pub(super) async fn load_rule_overrides(db: &DbHandle) -> Map<String, Value> {
             }
         }
     }
-    overrides
+    let shared = Arc::new(overrides);
+    if let Ok(mut w) = cache.write() {
+        *w = Some((scope_key, Instant::now(), Arc::clone(&shared)));
+    }
+    shared
 }
 
 pub async fn fetch_rule_severity(db: &DbHandle, rule_id: &str) -> Option<String> {

@@ -60,4 +60,28 @@ mod tests {
         { let _g = sse_guard::SseLeaseDropGuard::acquire(Arc::clone(&leases)); assert_eq!(leases.load(Ordering::SeqCst), 1); }
         assert_eq!(leases.load(Ordering::SeqCst), 0);
     }
+
+    #[test]
+    fn cleaned_migrated_projections_return_native_rust_values() {
+        let mut rec = std::collections::BTreeMap::new();
+        rec.insert(String::from("case_kind"), String::from("report_line"));
+        assert_eq!(
+            migrated::assignment_notice::assignment_notice_from_record(rec),
+            Ok(String::from("1.3.0"))
+        );
+
+        let mut rev = std::collections::BTreeMap::new();
+        rev.insert(String::from("decision"), String::from("approve"));
+        let res = migrated::postgres_iam_access_projection::reviewed_access_request(
+            std::collections::BTreeMap::new(),
+            rev,
+        )
+        .expect("reviewed");
+        assert_eq!(res.get("status").map(String::as_str), Some("approved"));
+
+        let mut r = std::collections::BTreeMap::new();
+        r.insert(String::from("recovery_closed"), String::from("true"));
+        let assessed = migrated::analyzer_lifecycle_projection::assessment(vec![r]).expect("assessed");
+        assert_eq!(assessed.get("recovery_state").map(String::as_str), Some("verified"));
+    }
 }

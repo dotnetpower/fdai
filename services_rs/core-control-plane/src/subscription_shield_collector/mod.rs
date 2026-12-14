@@ -58,7 +58,17 @@ pub const SUBSCRIPTION_DEFENSE_KQL: &str = concat!(
     "'microsoft.authorization/roledefinitions',",
     "'microsoft.machinelearningservices/workspaces',",
     "'microsoft.batch/batchaccounts/pools',",
-    "'microsoft.app/managedenvironments'",
+    "'microsoft.app/managedenvironments',",
+    "'microsoft.network/privatednszones',",
+    "'microsoft.eventgrid/topics',",
+    "'microsoft.eventgrid/systemtopics',",
+    "'microsoft.dataprotection/backupvaults',",
+    "'microsoft.recoveryservices/vaults',",
+    "'microsoft.cdn/profiles',",
+    "'microsoft.network/frontdoors',",
+    "'microsoft.network/publicipaddresses',",
+    "'microsoft.web/sites/slots',",
+    "'microsoft.network/loadbalancers'",
     ") ",
     "| project id, type, name, location, sku, plan, resourceGroup, properties, identity, tags ",
     "| limit 1000"
@@ -80,6 +90,7 @@ mod open_world_delta;
 mod open_world_tier2_fanout;
 mod ransomware_delta_signals;
 mod agentic_multi_surface;
+mod live_extended_bridge;
 #[cfg(test)]
 mod tests;
 
@@ -89,3 +100,4 @@ pub use arg_uami_pool::*;
 pub use open_world_delta::*;
 pub use ransomware_delta_signals::*;
 pub use agentic_multi_surface::*;
+pub use live_extended_bridge::*;

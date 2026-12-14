@@ -96,6 +96,28 @@ pub fn build_deploy_console_argv_with_edition(
     Ok(argv)
 }
 
+const EMBEDDED_DEPLOY_SCRIPT: &str =
+    include_str!("../../../scripts/deployment/azure/deploy-console-azure.sh");
+
+fn materialize_embedded_deploy_script() -> Result<PathBuf, &'static str> {
+    let dir = std::env::temp_dir().join(format!("fdai-hub-bootstrap-{}", std::process::id()));
+    fs::create_dir_all(&dir).map_err(|_| "deploy_script_materialize_failed")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    }
+    let script_path = dir.join("deploy-console-azure.sh");
+    fs::write(&script_path, EMBEDDED_DEPLOY_SCRIPT)
+        .map_err(|_| "deploy_script_materialize_failed")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = fs::set_permissions(&script_path, fs::Permissions::from_mode(0o700));
+    }
+    validate_script_file(&script_path)
+}
+
 pub fn resolve_deploy_script_path() -> Result<PathBuf, &'static str> {
     if let Ok(explicit) = std::env::var("FDAI_BOOTSTRAP_DEPLOY_SCRIPT") {
         let trimmed = explicit.trim();
@@ -114,7 +136,7 @@ pub fn resolve_deploy_script_path() -> Result<PathBuf, &'static str> {
             return Ok(valid);
         }
     }
-    Err("deploy_script_not_found")
+    materialize_embedded_deploy_script()
 }
 
 fn validate_script_file(path: &Path) -> Result<PathBuf, &'static str> {

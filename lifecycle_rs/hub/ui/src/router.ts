@@ -6,6 +6,7 @@ export type Route =
   | { kind: "installations" }
   | { kind: "installation"; installationId: string }
   | { kind: "plan"; installationId: string; planId: string }
+  | { kind: "deploy" }
   | { kind: "enrollments" }
   | { kind: "enrollment"; installationId: string }
   | { kind: "catalog" }
@@ -19,11 +20,13 @@ export type Route =
   | { kind: "not-found"; path: string };
 
 export function parseRoute(pathname: string): Route {
-  const segments = pathname.split("/").filter(Boolean);
+  const cleanPath = pathname.split("?")[0] ?? pathname;
+  const segments = cleanPath.split("/").filter(Boolean);
   if (segments.length === 0) return { kind: "installations" };
+  if (segments.length === 1 && segments[0] === "deploy") return { kind: "deploy" };
   if (segments.length === 1 && segments[0] === "catalog") return { kind: "catalog" };
   if (segments.length === 1 && segments[0] === "updates") return { kind: "updates" };
-  if (segments.length === 1 && segments[0] === "available-releases") return { kind: "releases" };
+  if (segments.length === 1 && (segments[0] === "available-releases" || segments[0] === "releases")) return { kind: "releases" };
   if (segments.length === 1 && (segments[0] === "configuration-packages" || segments[0] === "configurations")) return { kind: "configurations" };
   if (segments.length === 1 && segments[0] === "confirmations") return { kind: "confirmations" };
   if (segments.length === 1 && segments[0] === "bundle-import") return { kind: "bundle-import" };
@@ -45,6 +48,22 @@ export function parseRoute(pathname: string): Route {
 
 export function installationsPath(): string {
   return "/installations";
+}
+
+export function deployPath(params?: {
+  mode?: "bootstrap" | "upgrade" | "enroll" | "offline" | undefined;
+  release?: string | undefined;
+  channel?: string | undefined;
+  installation?: string | undefined;
+}): string {
+  if (!params) return "/deploy";
+  const qs = new URLSearchParams();
+  if (params.mode) qs.set("mode", params.mode);
+  if (params.release) qs.set("release", params.release);
+  if (params.channel) qs.set("channel", params.channel);
+  if (params.installation) qs.set("installation", params.installation);
+  const encoded = qs.toString();
+  return encoded ? `/deploy?${encoded}` : "/deploy";
 }
 
 export function updatesPath(): string {
@@ -93,9 +112,10 @@ export function enrollmentPath(installationId: string): string {
 
 const LISTENERS = new Set<() => void>();
 
-/** Push a path onto history and notify every subscribed router hook. */
+/** Push a path (with optional query string) onto history and notify every subscribed router hook. */
 export function navigate(path: string): void {
-  if (path !== window.location.pathname) {
+  const current = `${window.location.pathname}${window.location.search}`;
+  if (path !== current) {
     window.history.pushState(null, "", path);
   }
   for (const listener of LISTENERS) listener();

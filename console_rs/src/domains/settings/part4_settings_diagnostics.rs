@@ -30,23 +30,48 @@ pub(super) async fn api_settings_diagnostics(
                     "message": "Too many concurrent diagnostic probes; retry shortly"
                 }));
             };
+            let resolve_probe_url = |primary: &str, alias: &str, fallback: &str| -> String {
+                std::env::var(primary)
+                    .or_else(|_| std::env::var(alias))
+                    .ok()
+                    .map(|v| v.trim().trim_end_matches('/').to_string())
+                    .filter(|v| v.starts_with("http://") || v.starts_with("https://"))
+                    .unwrap_or_else(|| String::from(fallback))
+            };
             let op_url = state_clone.operator_url.clone();
+            let ingestion_url = resolve_probe_url(
+                "FDAI_INGESTION_URL",
+                "FDAI_DOCUMENT_INGESTION_API_URL",
+                "http://127.0.0.1:8011",
+            );
+            let worker_url = resolve_probe_url(
+                "FDAI_WORKER_URL",
+                "FDAI_DOCUMENT_PROCESSING_WORKER_URL",
+                "http://127.0.0.1:8012",
+            );
+            let executor_url = resolve_probe_url(
+                "FDAI_EXECUTOR_URL",
+                "FDAI_ISOLATED_EXECUTOR_URL",
+                "http://127.0.0.1:8013",
+            );
+            let core_url = resolve_probe_url(
+                "FDAI_CORE_URL",
+                "FDAI_CORE_CONTROL_PLANE_URL",
+                "http://127.0.0.1:8014",
+            );
+            let knowledge_url = resolve_probe_url(
+                "FDAI_KNOWLEDGE_URL",
+                "FDAI_SYSTEM_KNOWLEDGE_SERVICE_URL",
+                "http://127.0.0.1:8016",
+            );
             let auth_ref = auth_owned.as_deref();
             let (s8010, s8011, s8012, s8013, s8014, s8016, ds_up) = tokio::join!(
                 probe_service_healthz("fdai-operator-service", 8010, &op_url),
-                probe_service_healthz("fdai-document-ingestion-api", 8011, "http://127.0.0.1:8011"),
-                probe_service_healthz(
-                    "fdai-document-processing-worker",
-                    8012,
-                    "http://127.0.0.1:8012"
-                ),
-                probe_service_healthz("fdai-isolated-executor", 8013, "http://127.0.0.1:8013"),
-                probe_service_healthz("fdai-core-control-plane", 8014, "http://127.0.0.1:8014"),
-                probe_service_healthz(
-                    "fdai-system-knowledge-service",
-                    8016,
-                    "http://127.0.0.1:8016"
-                ),
+                probe_service_healthz("fdai-document-ingestion-api", 8011, &ingestion_url),
+                probe_service_healthz("fdai-document-processing-worker", 8012, &worker_url),
+                probe_service_healthz("fdai-isolated-executor", 8013, &executor_url),
+                probe_service_healthz("fdai-core-control-plane", 8014, &core_url),
+                probe_service_healthz("fdai-system-knowledge-service", 8016, &knowledge_url),
                 state_clone.upstream.get_json("/system/data-sources", auth_ref),
             );
 
@@ -60,25 +85,32 @@ pub(super) async fn api_settings_diagnostics(
                 .filter(|s| s.get("measurement_state").and_then(Value::as_str) == Some("measured"))
                 .count();
 
-            let db_infra =
-                if !(ds_up.reachable && ds_up.status == 200) && state_clone.db.is_configured() {
-                    repos::settings::fetch_settings_diagnostics_db(&state_clone.db).await
-                } else {
-                    None
-                };
+            let db_infra = if state_clone.db.is_configured() {
+                repos::settings::fetch_settings_diagnostics_db(&state_clone.db).await
+            } else {
+                None
+            };
 
             let db_measured = db_infra.is_some();
             let infra = if ds_up.reachable && ds_up.status == 200 {
-                json!({
-                    "measurement_status": "measured",
-                    "measurement_state": "measured",
-                    "data_sources": ds_up.payload.unwrap_or(Value::Null),
-                    "optional_runtime_profile": {
-                        "measurement_status": "not-measured",
-                        "measurement_state": "not-measured",
-                        "reason": "on_demand_only_never_fabricated_as_zero"
+                let ds_payload = ds_up.payload.unwrap_or(Value::Null);
+                if let Some(mut pg_infra) = db_infra {
+                    if let Some(obj) = pg_infra.as_object_mut() {
+                        obj.insert(String::from("data_sources"), ds_payload);
                     }
-                })
+                    pg_infra
+                } else {
+                    json!({
+                        "measurement_status": "measured",
+                        "measurement_state": "measured",
+                        "data_sources": ds_payload,
+                        "optional_runtime_profile": {
+                            "measurement_status": "not-measured",
+                            "measurement_state": "not-measured",
+                            "reason": "on_demand_only_never_fabricated_as_zero"
+                        }
+                    })
+                }
             } else if let Some(pg_infra) = db_infra {
                 pg_infra
             } else {

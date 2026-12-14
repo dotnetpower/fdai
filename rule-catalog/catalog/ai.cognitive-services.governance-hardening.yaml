@@ -1,0 +1,71 @@
+schema_version: 1.0.0
+kind: rule
+id: ai.cognitive-services.governance-hardening
+version: 1.0.0
+category: security
+severity: critical
+source: fdai
+resource_type: ai.cognitive-services
+remediates: remediate.azure-policy-managed
+explanation:
+  title: Enforce 6 Azure Policy AI Governance Controls on Cognitive Services and Azure OpenAI
+  description: >-
+    Enforces approved Cognitive Services account kinds (custom kind restriction), approved Foundry model deployments,
+    disableLocalAuth=true (Entra ID / Managed Identity only), publicNetworkAccess=Disabled with Private Link,
+    mandatory RequestResponse/Audit diagnostic settings, and Foundry agent/MCP tool governance across subscriptions.
+    Existing non-compliant rogue AI resources must follow the quarantine (disableLocalAuth + disable public access)
+    -> forensic export -> HIL-approved deletion playbook.
+  details:
+    title_ko: Azure OpenAI · Cognitive Services 6대 거버넌스 정책 강제 (로컬키 금지 · 사설망 · 진단 로그 필수)
+    description_ko: >-
+      Azure OpenAI 및 Cognitive Services 리소스에 대해 6대 통제(커스텀 kind 생성 제한, Foundry 승인 모델 제한,
+      disableLocalAuth=true, publicNetworkAccess=Disabled/Private Link, RequestResponse·Audit 진단 로그 필수,
+      Foundry 에이전트·MCP 도구 통제)를 Audit→Deny 단계로 강제하고, 기존 미준수 리소스는 격리→포렌식 백업→승인 삭제 절차를 적용합니다.
+    remediation_action: remediate.azure-policy-managed
+    evaluated_properties: properties.disableLocalAuth, properties.publicNetworkAccess, kind, diagnosticSettings
+    trigger_signals: UnapprovedAiResourceCreated, UnauthorizedModelDeploymentBurst, AiEndpointUsageSpike
+applies_to:
+  resource_types:
+    - ai.cognitive-services
+    - ai.openai
+parameters:
+  azure_policy_controls:
+    - control: custom_kind_restriction
+      mode: Audit_to_Deny
+      target: Microsoft.CognitiveServices/accounts
+    - control: approved_foundry_models
+      builtin_policy_ids:
+        - 71ef260a-8f18-47b7-abcb-62d0673d94dc
+        - 14de9e63-22d0-43b9-984d-a18f2b12b8e2
+    - control: disable_local_auth
+      builtin_policy_ids:
+        - 55eff01b-0641-4090-a7d5-a596c0036895
+        - 47ba1dd7-d434-4391-8176-6f73e4c36d21
+    - control: disable_public_network_access_and_private_link
+      builtin_policy_ids:
+        - 037eea7a-bd0a-46c5-9a66-03aea78705d3
+        - d6759c02-6c2a-4360-9549-8387822e4f0e
+        - db630ad5-48b6-46a0-914c-834b8a5b942d
+    - control: mandatory_diagnostic_settings
+      builtin_policy_ids:
+        - 1b4d1c4e-9580-49f1-9621-2c0606b7f0a3
+        - 55d1f543-095b-4a53-9191-52a0f2232c19
+    - control: foundry_agent_and_mcp_governance
+      builtin_policy_ids:
+        - aafe3651-67f0-4a86-93d4-431978f3b219
+        - 8791d062-84c3-4364-a316-56a2c6b74b07
+        - e7352ad2-911e-4449-90ab-321e5b27f418
+        - 7740c22b-c801-43c9-9434-7b8e1f0e8c92
+  rogue_cleanup_playbook:
+    - step_1_quarantine: "Set disableLocalAuth=true and publicNetworkAccess=Disabled; revoke caller tokens"
+    - step_2_forensic_export: "Snapshot ARM Activity Logs, Entra Sign-in/Audit logs, and any existing diagnostic records to WORM evidence store"
+    - step_3_delete_with_hil: "Obtain explicit Var HIL approval and delete confirmed rogue Cognitive Services accounts"
+check_logic:
+  kind: rust_cross_plane_ontology
+  reference: crates/core/fdai-domain-core/src/subscription_security_shield/cross_plane_correlator.rs::evaluate_aoai_diagnostic_records
+remediation:
+  template_ref: rule-catalog/action-types/remediate.azure-policy-managed.yaml
+provenance:
+  source_url: https://learn.microsoft.com/azure/ai-services/security-controls-policy
+  created_at: '2026-12-14T00:00:00Z'
+  created_by: fdai-security-governance

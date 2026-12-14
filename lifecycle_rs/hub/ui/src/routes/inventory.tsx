@@ -1,11 +1,13 @@
+import { useState } from "preact/hooks";
 import { hubApi } from "../api";
 import { AsyncBoundary } from "../components/async-boundary";
 import { CatalogSourceBoundary } from "../components/catalog-source-boundary";
+import { ChannelBadges, ChannelSummary } from "../components/channel-badges";
 import { Link } from "../components/link";
 import { formatTimestamp } from "../format";
 import { useAsync } from "../hooks/use-async";
 import { tr, useHubLocale } from "../locale";
-import { installationPath } from "../router";
+import { deployPath, installationPath } from "../router";
 
 function InventoryHeader({ title, reload, loading }: {
   title: string; reload: () => void; loading: boolean;
@@ -30,6 +32,7 @@ export function ReleasesPage() {
 
 function TrustedReleasesPage() {
   const [locale] = useHubLocale();
+  const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
   const inventory = useAsync(() => hubApi.listReleases(), []);
   return <div class="inventory-page">
     <InventoryHeader title={tr(locale, "Available releases", "사용 가능한 릴리스")} reload={inventory.reload}
@@ -38,61 +41,147 @@ function TrustedReleasesPage() {
       <strong>{tr(locale, "Accepted catalog metadata only", "수락된 카탈로그 메타데이터 전용")}</strong>
       <p>{tr(
         locale,
-        "Reads the already imported catalog and rechecks its pin, signature and expiry. This does not import, publish or apply anything. Catalog membership does not prove artifact availability, installation eligibility or readiness to deploy.",
-        "이미 가져온 카탈로그를 읽어 고정값, 서명 및 만료 여부를 재확인합니다. 가져오기, 게시 또는 적용은 수행하지 않습니다. 카탈로그에 포함되어 있다는 사실만으로 아티팩트 가용성, 설치 적격성 또는 배포 준비 상태가 입증되지는 않습니다.",
+        "Reads the already imported catalog and rechecks its pin, signature and expiry. Pick a channel ring below and jump straight to Azure bootstrap or upgrade Plan issuance.",
+        "이미 수락된 서명 카탈로그를 읽어 고정값·서명·만료 여부를 재확인합니다. 아래 채널 링을 선택한 뒤 원하는 릴리스에서 신규 Azure 설치 또는 기존 환경 계획 발급으로 바로 이동할 수 있습니다.",
       )}</p>
     </div>
     <AsyncBoundary state={inventory}>
-      {({ releases }) => releases.length === 0
-        ? <p class="empty">{tr(locale, "The verified catalog contains no releases.", "검증된 카탈로그에 릴리스가 없습니다.")}</p>
-        : releases.map(release => <section class="catalog-panel" key={release.release_id}
-          aria-label={`${tr(locale, "Release", "릴리스")} ${release.release_id}`}>
-          <h2 class="panel-title">{tr(locale, "Release", "릴리스")} {release.release_id}</h2>
-          <dl class="catalog-trust">
-            <dt>{tr(locale, "Channels", "채널")}</dt><dd>{release.channels.join(", ") || tr(locale, "No channel membership", "채널 소속 없음")}</dd>
-            <dt>{tr(locale, "Manifest digest", "매니페스트 다이제스트")}</dt><dd class="mono inventory-value">{release.digest}</dd>
-            <dt>{tr(locale, "Source commit", "소스 커밋")}</dt><dd class="mono inventory-value">{release.source_commit}</dd>
-            <dt>{tr(locale, "Platform", "플랫폼")}</dt><dd>{release.platform_tag}</dd>
-            <dt>{tr(locale, "Schema target", "대상 스키마")}</dt><dd>{release.schema_target ?? tr(locale, "Not declared", "선언되지 않음")}</dd>
-            <dt>{tr(locale, "Tolerated schema", "허용 스키마 범위")}</dt><dd>{release.schema_range
-              ? tr(
-                  locale,
-                  `${release.schema_range.minimum} to ${release.schema_range.maximum}`,
-                  `${release.schema_range.minimum} ~ ${release.schema_range.maximum}`,
-                )
-              : tr(locale, "Not declared", "선언되지 않음")}</dd>
-          </dl>
-          <details>
-            <summary>{tr(
-              locale,
-              `Inspect component images and recall notices for ${release.release_id}`,
-              `${release.release_id}의 컴포넌트 이미지 및 회수 공지 확인`,
-            )}</summary>
-            <div class="table-scroll"><table class="t">
-              <caption>{tr(locale, `Image digests for ${release.release_id}`, `${release.release_id} 이미지 다이제스트`)}</caption>
-              <thead><tr>
-                <th scope="col">{tr(locale, "Section", "영역")}</th>
-                <th scope="col">{tr(locale, "Component", "컴포넌트")}</th>
-                <th scope="col">{tr(locale, "Image digest", "이미지 다이제스트")}</th>
-              </tr></thead>
-              <tbody>{release.images.map(image => <tr key={`${image.section}/${image.component}`}>
-                <td>{image.section}</td><td>{image.component}</td>
-                <td class="mono inventory-value">{image.image_digest}</td>
-              </tr>)}</tbody>
-            </table></div>
-            <p class="note">{tr(
-              locale,
-              "Release recall notices are historical facts, not an eligibility decision. The planner also checks capability recalls and installation constraints.",
-              "릴리스 회수 공지는 이력 사실이며 그 자체로 적격성 판정이 아닙니다. 플래너는 기능 회수와 설치 제약 조건도 함께 검사합니다.",
-            )}</p>
-            {release.recall_notices.length === 0
-              ? <p class="note">{tr(locale, "No release-scoped recall notices in this catalog.", "이 카탈로그에 릴리스 단위 회수 공지가 없습니다.")}</p>
-              : <ul>{release.recall_notices.map(notice => <li key={notice.sequence}>
-                {tr(locale, "Sequence", "시퀀스")} {notice.sequence}: {notice.action}
-                <div class="mono inventory-value">{notice.notice_digest}</div>
-              </li>)}</ul>}
-          </details>
-        </section>)}
+      {({ releases, dev_channel_enabled }) => {
+        if (releases.length === 0) {
+          return <p class="empty">{tr(locale, "The verified catalog contains no releases.", "검증된 카탈로그에 릴리스가 없습니다.")}</p>;
+        }
+        const channelMap: Record<string, string[]> = {};
+        for (const rel of releases) {
+          for (const ch of rel.channels) {
+            (channelMap[ch] ??= []).push(rel.release_id);
+          }
+        }
+        const visibleReleases = selectedChannel
+          ? releases.filter((rel) => rel.channels.includes(selectedChannel))
+          : releases;
+        return <>
+          <ChannelSummary
+            channels={channelMap}
+            selectedChannel={selectedChannel}
+            onSelectChannel={setSelectedChannel}
+            devChannelEnabled={dev_channel_enabled}
+          />
+          {visibleReleases.length === 0
+            ? <p class="note">{tr(locale, `No releases currently assigned to ${selectedChannel}.`, `${selectedChannel} 채널에 속한 릴리스가 없습니다.`)}</p>
+            : visibleReleases.map(release => {
+                const primaryChannel = selectedChannel ?? release.channels[release.channels.length - 1] ?? "RELEASE_CANDIDATE";
+                const installedCount = release.installed_count ?? 0;
+                const targetedCount = release.targeted_count ?? 0;
+                return <section class="catalog-panel lc-release-card" key={release.release_id}
+                  aria-label={`${tr(locale, "Release", "릴리스")} ${release.release_id}`}>
+                  <div class="lc-release-card-head">
+                    <div>
+                      <div class="lc-title-chips">
+                        <h2 class="panel-title">{tr(locale, "Release", "릴리스")} v{release.release_id}</h2>
+                        <ChannelBadges channels={release.channels} />
+                        {release.platform_tag && <span class="badge">{release.platform_tag}</span>}
+                      </div>
+                      <div class="lc-adoption-chips">
+                        <span class={`badge${installedCount > 0 ? " ok" : ""}`}>
+                          {tr(locale, `Installed: ${installedCount}`, `실제 설치됨: ${installedCount}곳`)}
+                        </span>
+                        <span class={`badge${targetedCount > 0 ? " info" : ""}`}>
+                          {tr(locale, `Planned: ${targetedCount}`, `계획 발급됨: ${targetedCount}곳`)}
+                        </span>
+                        <span class="badge">
+                          {tr(locale, `${release.images.length} images`, `이미지 ${release.images.length}개`)}
+                        </span>
+                      </div>
+                    </div>
+                    <div class="acts">
+                      <Link
+                        href={deployPath({ mode: "bootstrap", release: release.release_id, channel: primaryChannel })}
+                        class="btn primary"
+                      >
+                        {tr(locale, "Install new in Azure →", "이 버전으로 신규 설치 →")}
+                      </Link>
+                      <Link
+                        href={deployPath({ mode: "upgrade", release: release.release_id, channel: primaryChannel })}
+                        class="btn"
+                      >
+                        {tr(locale, "Issue upgrade Plan", "기존 환경 계획 발급")}
+                      </Link>
+                    </div>
+                  </div>
+                  {(release.installed_installation_ids?.length || release.targeted_installation_ids?.length) ? (
+                    <div class="lc-release-fleet-links">
+                      {release.installed_installation_ids && release.installed_installation_ids.length > 0 && (
+                        <span>
+                          <strong>{tr(locale, "Running on:", "실행 중인 환경:")}</strong>{" "}
+                          {release.installed_installation_ids.map((id, idx) => (
+                            <span key={id}>
+                              {idx > 0 ? ", " : ""}
+                              <Link href={installationPath(id)}>{id}</Link>
+                            </span>
+                          ))}
+                        </span>
+                      )}
+                      {release.targeted_installation_ids && release.targeted_installation_ids.length > 0 && (
+                        <span>
+                          <strong>{tr(locale, "Targeted by Plan:", "계획 대상 환경:")}</strong>{" "}
+                          {release.targeted_installation_ids.map((id, idx) => (
+                            <span key={id}>
+                              {idx > 0 ? ", " : ""}
+                              <Link href={installationPath(id)}>{id}</Link>
+                            </span>
+                          ))}
+                        </span>
+                      )}
+                    </div>
+                  ) : null}
+                  <dl class="catalog-trust">
+                    <dt>{tr(locale, "Channels", "채널")}</dt><dd>{release.channels.length > 0 ? <ChannelBadges channels={release.channels} /> : tr(locale, "No channel membership", "채널 소속 없음")}</dd>
+                    <dt>{tr(locale, "Manifest digest", "매니페스트 다이제스트")}</dt><dd class="mono inventory-value">{release.digest}</dd>
+                    <dt>{tr(locale, "Source commit", "소스 커밋")}</dt><dd class="mono inventory-value">{release.source_commit}</dd>
+                    <dt>{tr(locale, "Platform", "플랫폼")}</dt><dd>{release.platform_tag}</dd>
+                    <dt>{tr(locale, "Schema target", "대상 스키마")}</dt><dd>{release.schema_target ?? tr(locale, "Not declared", "선언되지 않음")}</dd>
+                    <dt>{tr(locale, "Tolerated schema", "허용 스키마 범위")}</dt><dd>{release.schema_range
+                      ? tr(
+                          locale,
+                          `${release.schema_range.minimum} to ${release.schema_range.maximum}`,
+                          `${release.schema_range.minimum} ~ ${release.schema_range.maximum}`,
+                        )
+                      : tr(locale, "Not declared", "선언되지 않음")}</dd>
+                  </dl>
+                  <details>
+                    <summary>{tr(
+                      locale,
+                      `Inspect component images and recall notices for ${release.release_id}`,
+                      `${release.release_id}의 컴포넌트 이미지 및 회수 공지 확인`,
+                    )}</summary>
+                    <div class="table-scroll"><table class="t">
+                      <caption>{tr(locale, `Image digests for ${release.release_id}`, `${release.release_id} 이미지 다이제스트`)}</caption>
+                      <thead><tr>
+                        <th scope="col">{tr(locale, "Section", "영역")}</th>
+                        <th scope="col">{tr(locale, "Component", "컴포넌트")}</th>
+                        <th scope="col">{tr(locale, "Image digest", "이미지 다이제스트")}</th>
+                      </tr></thead>
+                      <tbody>{release.images.map(image => <tr key={`${image.section}/${image.component}`}>
+                        <td>{image.section}</td><td>{image.component}</td>
+                        <td class="mono inventory-value">{image.image_digest}</td>
+                      </tr>)}</tbody>
+                    </table></div>
+                    <p class="note">{tr(
+                      locale,
+                      "Release recall notices are historical facts, not an eligibility decision. The planner also checks capability recalls and installation constraints.",
+                      "릴리스 회수 공지는 이력 사실이며 그 자체로 적격성 판정이 아닙니다. 플래너는 기능 회수와 설치 제약 조건도 함께 검사합니다.",
+                    )}</p>
+                    {release.recall_notices.length === 0
+                      ? <p class="note">{tr(locale, "No release-scoped recall notices in this catalog.", "이 카탈로그에 릴리스 단위 회수 공지가 없습니다.")}</p>
+                      : <ul>{release.recall_notices.map(notice => <li key={notice.sequence}>
+                        {tr(locale, "Sequence", "시퀀스")} {notice.sequence}: {notice.action}
+                        <div class="mono inventory-value">{notice.notice_digest}</div>
+                      </li>)}</ul>}
+                  </details>
+                </section>;
+              })}
+        </>;
+      }}
     </AsyncBoundary>
   </div>;
 }

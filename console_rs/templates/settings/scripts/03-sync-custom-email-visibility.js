@@ -248,8 +248,17 @@
               track.appendChild(fill);
               p95Cell.replaceChildren(document.createTextNode(`${svc.latency_ms} ms`), track);
             }
+            const upLabel = svc.uptime
+              ? String(svc.uptime)
+              : (svc.uptime_seconds != null
+                  ? (svc.uptime_seconds >= 3600
+                      ? `${Math.floor(svc.uptime_seconds / 3600)}h ${Math.floor((svc.uptime_seconds % 3600) / 60)}m`
+                      : (svc.uptime_seconds >= 60
+                          ? `${Math.floor(svc.uptime_seconds / 60)}m ${svc.uptime_seconds % 60}s`
+                          : `${svc.uptime_seconds}s`))
+                  : "-");
             if (rssCell) rssCell.textContent = svc.rss_mb != null ? `${svc.rss_mb} MB` : "-";
-            if (upCell) upCell.textContent = svc.uptime ? String(svc.uptime) : "-";
+            if (upCell) upCell.textContent = upLabel;
             renderStatusBadge(
               statusCell,
               svc.status === "healthy" ? "live" : "sre",
@@ -343,9 +352,12 @@
             const info = document.createElement("div");
             const strong = document.createElement("strong");
             strong.textContent = String(c.name || cid);
+            const isEn = document.documentElement.lang === "en";
+            const detailText = String((isEn ? (c.detail || c.detail_ko) : (c.detail_ko || c.detail))
+              || (measured ? "실측 연결 확인됨" : "기동 프로브 기록 대기 중"));
             const sub = document.createElement("div");
             sub.className = "wb-item-sub";
-            sub.textContent = String(c.detail || (measured ? "실측 확인됨" : "미수집 (연결되지 않음)"));
+            sub.textContent = detailText;
             info.appendChild(strong);
             info.appendChild(sub);
             pair.appendChild(img);
@@ -357,10 +369,6 @@
             card.appendChild(pair);
             card.appendChild(badge);
             frag.appendChild(card);
-
-            const isEn = document.documentElement.lang === "en";
-            const detailText = String((isEn ? (c.detail || c.detail_ko) : (c.detail_ko || c.detail))
-              || (measured ? "실측 연결 확인됨" : "기동 프로브 기록 대기 중"));
             const infraFacts = [
               ["연결 상태", !measured ? "미연결 (기동 점검 대기)" : (c.status === "healthy" ? "정상 연결됨" : "응답 주의 (저하)")]
             ];

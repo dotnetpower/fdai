@@ -93,6 +93,44 @@ members:
   version: 1.0.0
 - rule_id: sub-shield.mcp-04
   version: 1.0.0
+- rule_id: sub-shield.ap-16
+  version: 1.0.0
+- rule_id: sub-shield.entra-07
+  version: 1.0.0
+- rule_id: sub-shield.entra-08
+  version: 1.0.0
+- rule_id: sub-shield.mcp-05
+  version: 1.0.0
+- rule_id: sub-shield.inv-16
+  version: 1.0.0
+- rule_id: sub-shield.ap-17
+  version: 1.0.0
+- rule_id: sub-shield.ap-18
+  version: 1.0.0
+- rule_id: sub-shield.ap-19
+  version: 1.0.0
+- rule_id: sub-shield.ap-20
+  version: 1.0.0
+- rule_id: sub-shield.ap-21
+  version: 1.0.0
+- rule_id: sub-shield.ap-22
+  version: 1.0.0
+- rule_id: sub-shield.ap-23
+  version: 1.0.0
+- rule_id: sub-shield.ap-24
+  version: 1.0.0
+- rule_id: sub-shield.ap-25
+  version: 1.0.0
+- rule_id: sub-shield.ap-26
+  version: 1.0.0
+- rule_id: sub-shield.ap-27
+  version: 1.0.0
+- rule_id: sub-shield.ap-28
+  version: 1.0.0
+- rule_id: sub-shield.ap-29
+  version: 1.0.0
+- rule_id: sub-shield.ap-30
+  version: 1.0.0
 provenance:
   created_at: '2026-11-29T00:25:00Z'
   created_by: fdai-security-governance

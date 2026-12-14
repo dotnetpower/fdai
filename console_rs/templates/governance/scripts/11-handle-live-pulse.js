@@ -725,7 +725,7 @@
             const fBtn = document.getElementById("fdaiOntologyKgFocusToggle");
             if (fBtn && fBtn.getAttribute("aria-pressed") !== "true") fBtn.click();
           }
-        } else if (pid === "rules") {
+        } else if (pid === "rules" && !opts.fromRulesPage) {
           const inp = document.getElementById("govRuleSearch");
           if (inp) inp.value = params.q || "";
           const setSel = (id, v) => {
@@ -764,7 +764,8 @@
           }
           const advisorLink = params.framework === "adv-waf" || params.adv_pillar || params.adv_rule || params.adv_viewing || params.adv_sort || params.advisor_view;
           const rail = advisorLink ? "adv-waf" : governanceRulesRailKey(params.framework || "rules-all");
-          const button = document.querySelector(`[data-rule-rail="${CSS.escape(rail)}"]`);
+          const isLegacyRulesRail = rail === "rules-active" || rail === "rules-collected";
+          const button = isLegacyRulesRail ? document.querySelector('[data-rule-rail="rules-all"]') : document.querySelector(`[data-rule-rail="${CSS.escape(rail)}"]`);
           if (button) {
             if (advisorLink) {
               const advHidden = Boolean(document.getElementById("govAdvisorWafPane")?.hidden);
@@ -946,15 +947,15 @@
         ? "var(--sig-sec)"
         : (gradeMeta.tone === "tone-human" ? "var(--sig-human)" : "var(--sig-live)");
 
-      // Sync always-visible above-the-fold top command strip pill (#govTopShieldPill) & blast-radius summary
+      // Sync single unified Subscription Guard toggle pill (#govTopShieldPill) & blast-radius summary
       const topDot = document.getElementById("govTopShieldDot");
       const topTxt = document.getElementById("govTopShieldText");
       const scoreLabel = minScore != null ? `${minScore}/100` : "-";
       if (topDot) topDot.style.background = gradeDotColor;
       if (topTxt) {
         topTxt.textContent = tr(
-          `구독 보안 가드 · ${gradeMeta.lbl} (${scoreLabel}) · 차단점 ${cps.length}건 · 경보 ${alerts.length}건`,
-          `Subscription Guard · ${gradeMeta.lbl} (${scoreLabel}) · ${cps.length} choke pts · ${alerts.length} alerts`
+          `구독 보안 가드 · ${scoreLabel}`,
+          `Subscription Guard · ${scoreLabel}`
         );
       }
       const blastDot = document.getElementById("blastShieldSummaryDot");
@@ -1001,8 +1002,8 @@
       );
       addKpi(
         tr("구독 보안 가드 규칙", "Subscription Guard Rules"),
-        tr("35건 적용", "35 Rules"),
-        tr("절대 잠금 26종 · 기한부 예외 19종", "26 locked floor · 19 time-bound"),
+        tr("64건 적용", "64 Rules"),
+        tr("절대 잠금 44종 · 기한부 예외 20종", "44 locked floor · 20 time-bound"),
         "var(--sig-sre)"
       );
       bodyWrap.appendChild(kpiGrid);
@@ -1012,12 +1013,12 @@
         const famBar = mkEl("div", { className: "gov-shield-family-bar", role: "group", "aria-label": tr("구독 보안 가드 5대 영역 필터", "Subscription Guard 5-Family Filter") });
         const curFam = String(window.__govShieldFamilyFilter || "all");
         const families = [
-          ["all", tr("전체 (35)", "All (35)")],
-          ["attack_path", tr("공격 경로 (14)", "Attack Paths (14)")],
-          ["entra_user_defense", tr("Entra ID (6)", "Entra ID (6)")],
-          ["unknown_vuln_invariant", tr("사전 점검 기준 (6)", "Pre-Check Baselines (6)")],
+          ["all", tr("전체 (60)", "All (60)")],
+          ["attack_path", tr("공격 경로 (26)", "Attack Paths (26)")],
+          ["entra_user_defense", tr("Entra ID (8)", "Entra ID (8)")],
+          ["unknown_vuln_invariant", tr("사전 점검 기준 (16)", "Pre-Check Baselines (16)")],
           ["supply_chain", tr("공급망 (5)", "Supply Chain (5)")],
-          ["ai_mcp_defense", tr("AI · MCP (4)", "AI · MCP (4)")]
+          ["ai_mcp_defense", tr("AI · MCP (5)", "AI · MCP (5)")]
         ];
         families.forEach(([fk, fl]) => {
           const on = curFam === fk;
@@ -1191,7 +1192,6 @@
           }
         }
       }
-      if (guideStrip) guideStrip.hidden = isShieldRail;
       if (topPill) {
         topPill.classList.toggle("is-active", isShieldRail);
         topPill.setAttribute("aria-pressed", String(isShieldRail));
@@ -1331,7 +1331,7 @@
       });
       polishGovernanceShieldCards();
       const topPill = document.getElementById("govTopShieldPill");
-      if (topPill && !topPill.dataset.govShieldPillWired) {
+      if (topPill && !topPill.dataset.govShieldPillWired && !topPill.closest("#govRulesQuickChips")) {
         topPill.dataset.govShieldPillWired = "1";
         topPill.addEventListener("click", () => {
           const host = document.getElementById("govSubShieldHost");

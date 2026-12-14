@@ -224,8 +224,8 @@ async fn subscription_security_36_operational_rules_integrate_with_governance_wo
     let rules = gov_repo::load_subscription_security_operational_rules();
     assert_eq!(
         rules.len(),
-        45,
-        "expected 45 subscription security operational rules"
+        64,
+        "expected 64 subscription security operational rules"
     );
 
     let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -275,20 +275,20 @@ async fn subscription_security_36_operational_rules_integrate_with_governance_wo
         Some("security"),
         None,
         Some("subscription-shield"),
-        Some(50),
+        Some(64),
         Some(0),
     )
     .await;
     assert_eq!(
         filtered.get("filtered_total").and_then(Value::as_u64),
-        Some(45)
+        Some(64)
     );
     assert_eq!(
         filtered
             .get("rules")
             .and_then(Value::as_array)
             .map(Vec::len),
-        Some(45)
+        Some(64)
     );
 
     let deny = gov_repo::update_rule_activation(
@@ -317,7 +317,7 @@ async fn subscription_security_36_operational_rules_integrate_with_governance_wo
         posture
             .pointer("/security_rules/subscription_shield_rules/total")
             .and_then(Value::as_u64),
-        Some(45)
+        Some(64)
     );
     Ok(())
 }
@@ -329,7 +329,33 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
         .ok_or_else(|| String::from("missing repo root"))?
         .to_path_buf();
 
-    // Stage 1 [P0 UI]: Verify governance.html exposes subscription-shield rail + locked_constitutional_floor filter
+    // Stage 1 [P0 UI]: Verify governance.html exposes top 4-section tabs, reconciled status chips, subscription-shield rail + locked_constitutional_floor filter
+    assert!(
+        TEMPLATE.contains("id=\"govRulesTopNav\"")
+            && TEMPLATE.contains("id=\"govRulesSubNav\"")
+            && TEMPLATE.contains("id=\"govRulesScrollTopBtn\"")
+            && TEMPLATE.contains("data-rules-section=\"rules\"")
+            && TEMPLATE.contains("data-rules-section=\"frameworks\"")
+            && TEMPLATE.contains("data-rules-section=\"security\"")
+            && TEMPLATE.contains("data-rules-section=\"advisor\""),
+        "governance.html missing sticky unified 4-section top/sub navigation bar"
+    );
+    assert!(
+        !TEMPLATE.contains("class=\"gov-nav-group\""),
+        "governance.html should not render collapsible left-rail accordion groups"
+    );
+    assert!(
+        TEMPLATE.contains("id=\"govRailCountAll\"")
+            && TEMPLATE.contains("id=\"govCountMandatory\"")
+            && TEMPLATE.contains("id=\"govCountOptionalEnabled\"")
+            && TEMPLATE.contains("id=\"govCountDisabled\"")
+            && TEMPLATE.contains("value=\"optional|enabled\"")
+            && TEMPLATE.contains("class=\"gov-filter-popover gov-policy-popover\" id=\"govMandatoryPolicyBanner\"")
+            && TEMPLATE.contains("class=\"gov-filter-popover gov-fw-more-popover\" id=\"govCsaAssessmentsGroup\"")
+            && TEMPLATE.contains("Azure 권장 조치")
+            && !TEMPLATE.contains(">집중 보기<"),
+        "governance.html missing compact 3-tier status strip, policy/maturity popovers, and deduplicated controls"
+    );
     assert!(
         TEMPLATE.contains("data-rule-rail=\"rules-subscription-shield\""),
         "governance.html missing subscription-shield rail button"
@@ -671,11 +697,11 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
     assert_eq!(resp_prom_ok.status(), StatusCode::OK);
 
     // Stage 5 [P2 5-Way Parity & Revision Lock Gate]:
-    // 1) config/subscription-security-attack-paths.json (15 signatures: AP-01..AP-15)
-    // 2) rule-catalog/subscription-security/rules.json (45 rules: 26 locked, 19 exemptable)
-    // 3) rule-catalog/rule-sets/subscription-security-ironclad.yaml (45 members)
-    // 4) rule-catalog/action-types/*.yaml (45 valid action types)
-    // 5) rule-catalog/rule-revision-identities.json (45 sub-shield.* SHA-256 digests)
+    // 1) config/subscription-security-attack-paths.json (30 signatures: AP-01..AP-30)
+    // 2) rule-catalog/subscription-security/rules.json (64 rules: 44 locked, 20 exemptable)
+    // 3) rule-catalog/rule-sets/subscription-security-ironclad.yaml (64 members)
+    // 4) rule-catalog/action-types/*.yaml (64 valid action types)
+    // 5) rule-catalog/rule-revision-identities.json (64 sub-shield.* SHA-256 digests)
     let attack_paths_json: Value = serde_json::from_str(
         &std::fs::read_to_string(repo_root.join("config/subscription-security-attack-paths.json"))
             .map_err(|e| e.to_string())?,
@@ -685,12 +711,12 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
         .get("signatures")
         .and_then(Value::as_array)
         .ok_or_else(|| String::from("missing signatures array"))?;
-    assert_eq!(sigs.len(), 15, "expected 15 attack-path signatures");
+    assert_eq!(sigs.len(), 30, "expected 30 attack-path signatures");
 
     let rules = gov_repo::load_subscription_security_operational_rules();
-    assert_eq!(rules.len(), 45);
-    assert_eq!(rules.iter().filter(|r| r.locked_mandatory).count(), 26);
-    assert_eq!(rules.iter().filter(|r| r.exemption_allowed).count(), 19);
+    assert_eq!(rules.len(), 64);
+    assert_eq!(rules.iter().filter(|r| r.locked_mandatory).count(), 44);
+    assert_eq!(rules.iter().filter(|r| r.exemption_allowed).count(), 20);
     for sig in sigs {
         let sig_id = sig
             .get("id")

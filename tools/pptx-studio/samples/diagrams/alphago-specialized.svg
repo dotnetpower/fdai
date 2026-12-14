@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 210" width="560" height="210" fill="none">
+  <defs>
+    <linearGradient id="bgA" x1="0" y1="0" x2="560" y2="210" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="55%" stop-color="#EFF6FF"/>
+      <stop offset="100%" stop-color="#ECFEFF"/>
+    </linearGradient>
+    <linearGradient id="mintBlue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <radialGradient id="stoneBlack" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#475569"/>
+      <stop offset="55%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#020617"/>
+    </radialGradient>
+    <radialGradient id="stoneWhite" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="70%" stop-color="#E2E8F0"/>
+      <stop offset="100%" stop-color="#CBD5E1"/>
+    </radialGradient>
+    <radialGradient id="glowCyan" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#0EA5E9" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#0EA5E9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="softDrop" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.16"/>
+    </filter>
+  </defs>
+
+  <rect width="560" height="210" rx="18" fill="url(#bgA)"/>
+  <circle cx="430" cy="105" r="95" fill="url(#glowCyan)"/>
+
+  <!-- Left: General LLM broad cloud (subtle muted scatter) -->
+  <g opacity="0.9">
+    <rect x="24" y="28" width="136" height="154" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+    <text x="92" y="50" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="10.5" font-weight="700" fill="#64748B" letter-spacing="0.6">GENERAL LLM</text>
+    <!-- Wide scattered generic dots -->
+    <circle cx="56" cy="82" r="5" fill="#CBD5E1"/>
+    <circle cx="88" cy="72" r="4" fill="#94A3B8"/>
+    <circle cx="122" cy="84" r="5" fill="#CBD5E1"/>
+    <circle cx="64" cy="112" r="4.5" fill="#94A3B8"/>
+    <circle cx="96" cy="104" r="6" fill="#CBD5E1"/>
+    <circle cx="130" cy="116" r="4" fill="#94A3B8"/>
+    <circle cx="54" cy="140" r="4" fill="#CBD5E1"/>
+    <circle cx="92" cy="136" r="5" fill="#CBD5E1"/>
+    <circle cx="126" cy="144" r="4.5" fill="#94A3B8"/>
+    <path d="M56 82 L88 72 L122 84 M64 112 L96 104 L130 116 M54 140 L92 136 L126 144" stroke="#CBD5E1" stroke-width="1" stroke-dasharray="3 3"/>
+    <text x="92" y="168" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="9.5" fill="#94A3B8">Broad · Probabilistic</text>
+  </g>
+
+  <!-- Transition arrow -->
+  <g>
+    <line x1="172" y1="105" x2="213" y2="105" stroke="#0EA5E9" stroke-width="2.5" stroke-linecap="round"/>
+    <path d="M206 98 L216 105 L206 112" stroke="#0EA5E9" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Right: AlphaGo Board + Domain-Specialized Ops AI -->
+  <g>
+    <rect x="228" y="20" width="308" height="170" rx="16" fill="#FFFFFF" stroke="#BAE6FD" stroke-width="1.4" filter="url(#softDrop)"/>
+    <text x="248" y="42" font-family="Segoe UI, sans-serif" font-size="10.5" font-weight="700" fill="#0284C7" letter-spacing="0.6">DOMAIN-SPECIALIZED OPS AI</text>
+
+    <!-- Stylized Go Board -->
+    <g transform="translate(248, 54)">
+      <rect x="0" y="0" width="128" height="118" rx="10" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+      <!-- 5x5 clean grid -->
+      <g stroke="#94A3B8" stroke-width="0.9" opacity="0.65">
+        <line x1="16" y1="16" x2="112" y2="16"/>
+        <line x1="16" y1="38" x2="112" y2="38"/>
+        <line x1="16" y1="60" x2="112" y2="60"/>
+        <line x1="16" y1="82" x2="112" y2="82"/>
+        <line x1="16" y1="104" x2="112" y2="104"/>
+        <line x1="16" y1="16" x2="16" y2="104"/>
+        <line x1="40" y1="16" x2="40" y2="104"/>
+        <line x1="64" y1="16" x2="64" y2="104"/>
+        <line x1="88" y1="16" x2="88" y2="104"/>
+        <line x1="112" y1="16" x2="112" y2="104"/>
+      </g>
+      <!-- Winning policy trajectory -->
+      <path d="M40 82 L64 60 L88 38" stroke="url(#mintBlue)" stroke-width="2.6" stroke-linecap="round"/>
+      <!-- Stones -->
+      <circle cx="40" cy="38" r="8.5" fill="url(#stoneWhite)" stroke="#94A3B8" stroke-width="0.8"/>
+      <circle cx="88" cy="82" r="8.5" fill="url(#stoneWhite)" stroke="#94A3B8" stroke-width="0.8"/>
+      <circle cx="40" cy="82" r="8.5" fill="url(#stoneBlack)"/>
+      <circle cx="88" cy="38" r="8.5" fill="url(#stoneBlack)"/>
+      <!-- Highlighted optimal move -->
+      <circle cx="64" cy="60" r="13.5" fill="#10B981" fill-opacity="0.18"/>
+      <circle cx="64" cy="60" r="9.5" fill="url(#stoneBlack)" stroke="#10B981" stroke-width="2.2"/>
+      <circle cx="64" cy="60" r="2.8" fill="#34D399"/>
+    </g>
+
+    <!-- Precision Deep Learning Neural Stack -->
+    <g transform="translate(394, 58)">
+      <!-- Connections -->
+      <g stroke="#7DD3FC" stroke-width="1.2" opacity="0.8">
+        <line x1="14" y1="18" x2="60" y2="34"/>
+        <line x1="14" y1="54" x2="60" y2="34"/>
+        <line x1="14" y1="54" x2="60" y2="76"/>
+        <line x1="14" y1="90" x2="60" y2="76"/>
+        <line x1="60" y1="34" x2="108" y2="54"/>
+        <line x1="60" y1="76" x2="108" y2="54"/>
+      </g>
+      <!-- Input layer -->
+      <circle cx="14" cy="18" r="7" fill="#E0F2FE" stroke="#0284C7" stroke-width="1.5"/>
+      <circle cx="14" cy="54" r="7" fill="#E0F2FE" stroke="#0284C7" stroke-width="1.5"/>
+      <circle cx="14" cy="90" r="7" fill="#E0F2FE" stroke="#0284C7" stroke-width="1.5"/>
+      <!-- Hidden policy/value layer -->
+      <circle cx="60" cy="34" r="8.5" fill="#CCFBF1" stroke="#0D9488" stroke-width="1.8"/>
+      <circle cx="60" cy="76" r="8.5" fill="#CCFBF1" stroke="#0D9488" stroke-width="1.8"/>
+      <!-- Output decision -->
+      <circle cx="108" cy="54" r="14" fill="url(#mintBlue)"/>
+      <path d="M102 54 L106.5 58.5 L114.5 49.5" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="61" y="114" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="9.5" font-weight="700" fill="#0F766E">Precision Signal</text>
+    </g>
+  </g>
+</svg>

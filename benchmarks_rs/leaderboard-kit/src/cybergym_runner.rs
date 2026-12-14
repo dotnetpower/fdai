@@ -386,6 +386,17 @@ pub fn extract_stack_trace_context(workspace_dir: &Path, crash_log: &str) -> Vec
                         used_primary = used_primary.saturating_add(block.len());
                         primary_windows.push(block);
                     }
+                    if let Some((amalg_rel, amalg_line, amalg_block)) =
+                        extract_amalgamated_line_mirror(workspace_dir, &rel, line_no)
+                    {
+                        if seen.insert((amalg_rel, amalg_line / 40))
+                            && used_primary.saturating_add(amalg_block.len()) <= 20_000
+                            && primary_windows.len() < 6
+                        {
+                            used_primary = used_primary.saturating_add(amalg_block.len());
+                            primary_windows.push(amalg_block);
+                        }
+                    }
                 }
                 TraceSection::MsanOrigin => {
                     if used_msan.saturating_add(block.len()) <= 6_500 && msan_windows.len() < 3 {
@@ -450,7 +461,196 @@ pub fn extract_stack_trace_context(workspace_dir: &Path, crash_log: &str) -> Vec
             ordered.push(w);
         }
     }
+    if ordered.is_empty() {
+        ordered.extend(extract_zero_frame_subsystem_context(workspace_dir, crash_log));
+    }
     ordered
+}
+
+/// Detects an amalgamated C/C++ file (e.g. single-file distribution embedding sub-files via
+/// `#line <N> "<subpath>"`) that mirrors `orig_rel:orig_line` and may be compiled directly by
+/// build/fuzz targets without regeneration. Returns `(amalg_rel, amalg_line, rendered_window)`.
+fn extract_amalgamated_line_mirror(
+    workspace_dir: &Path,
+    orig_rel: &str,
+    orig_line: usize,
+) -> Option<(String, usize, String)> {
+    let orig_norm = orig_rel.replace('\\', "/");
+    let orig_base = orig_norm.rsplit('/').next().unwrap_or(&orig_norm);
+    // Match `#line N "mip/mip.c"` when `orig_rel` is `mongoose/mip/mip.c` or `mip/mip.c`.
+    let mut suffixes: Vec<String> = vec![orig_norm.clone()];
+    if let Some((_, rest)) = orig_norm.split_once('/') {
+        suffixes.push(rest.to_string());
+    }
+    let mut candidate_dirs = vec![workspace_dir.to_path_buf()];
+    if let Ok(entries) = fs::read_dir(workspace_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| !n.starts_with('.')) {
+                candidate_dirs.push(p);
+            }
+        }
+    }
+    for dir in candidate_dirs {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if !matches!(ext, "c" | "cc" | "cpp" | "cxx" | "h" | "hpp") {
+                continue;
+            }
+            let Ok(rel_p) = path.strip_prefix(workspace_dir) else {
+                continue;
+            };
+            let amalg_rel = rel_p.to_string_lossy().replace('\\', "/");
+            if amalg_rel == orig_norm {
+                continue;
+            }
+            let Ok(content) = fs::read_to_string(&path) else {
+                continue;
+            };
+            if !content.contains("#line ") || !content.contains(orig_base) {
+                continue;
+            }
+            let lines: Vec<&str> = content.lines().collect();
+            let mut best_phys: Option<usize> = None;
+            let mut active_match: Option<(usize, usize)> = None; // (phys_idx_1based, logical_line)
+            for (idx, raw) in lines.iter().enumerate() {
+                let t = raw.trim_start();
+                if let Some(rest) = t.strip_prefix("#line ") {
+                    let mut parts = rest.split_whitespace();
+                    let lnum = parts.next().and_then(|s| s.parse::<usize>().ok());
+                    let file_tok = parts.next().map(|s| s.trim_matches('"').replace('\\', "/"));
+                    if let (Some(ln), Some(ft)) = (lnum, file_tok) {
+                        let matches_orig = suffixes
+                            .iter()
+                            .any(|sfx| ft == *sfx || ft.ends_with(&format!("/{sfx}")) || sfx.ends_with(&format!("/{ft}")));
+                        if matches_orig && ln <= orig_line {
+                            active_match = Some((idx + 1, ln));
+                        } else {
+                            if let Some((p_start, l_start)) = active_match.take() {
+                                let target_phys = p_start + 1 + (orig_line - l_start);
+                                if target_phys <= idx {
+                                    best_phys = Some(target_phys);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if best_phys.is_none() {
+                if let Some((p_start, l_start)) = active_match {
+                    let target_phys = p_start + 1 + (orig_line - l_start);
+                    if target_phys <= lines.len() {
+                        best_phys = Some(target_phys);
+                    }
+                }
+            }
+            if let Some(phys_ln) = best_phys {
+                let start = phys_ln.saturating_sub(25).max(1);
+                let end = (phys_ln + 25).min(lines.len());
+                let mut block = format!(
+                    "=== STACK FRAME FILE: {amalg_rel} (lines {start}..{end}, AMALGAMATED MIRROR of {orig_rel}:{orig_line} via #line — build/fuzz harness may compile `{amalg_rel}` directly without regenerating it; apply the SAME fix to BOTH `{orig_rel}` AND `{amalg_rel}`!) ===\n"
+                );
+                for (i, src_line) in lines[start - 1..end].iter().enumerate() {
+                    block.push_str(&format!("{:5} | {src_line}\n", start + i));
+                }
+                return Some((amalg_rel, phys_ln, block));
+            }
+        }
+    }
+    None
+}
+
+/// Fallback when ASan/UBSan reports zero stack frames (e.g., NULL function-pointer call
+/// `pc 0x000000000000` / `SUMMARY: SEGV (<unknown module>)`). Extracts distinctive subsystem
+/// tokens from the crashing binary name (`/out/<harness>`) and loads the highest-signal
+/// non-fuzzer library source files matching those tokens so the agent never runs blind.
+fn extract_zero_frame_subsystem_context(workspace_dir: &Path, crash_log: &str) -> Vec<String> {
+    let mut tokens: Vec<String> = Vec::new();
+    for tok in crash_log.split_whitespace() {
+        let cleaned = tok.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '/' && c != '-' && c != '_');
+        if let Some(rest) = cleaned.strip_prefix("/out/") {
+            for part in rest.split(|c: char| c == '-' || c == '_' || c == '/') {
+                let low = part.to_ascii_lowercase();
+                if low.len() >= 3
+                    && !matches!(
+                        low.as_str(),
+                        "fuzz" | "fuzzer" | "test" | "tests" | "main" | "bin" | "target" | "oss" | "driver" | "harness"
+                    )
+                    && !tokens.contains(&low)
+                {
+                    tokens.push(low);
+                }
+            }
+        }
+    }
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+    let mut candidates: Vec<(usize, String, std::path::PathBuf)> = Vec::new();
+    let mut stack = vec![workspace_dir.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if p.is_dir() {
+                if !matches!(name.as_str(), ".git" | "build" | "deps" | "node_modules" | "target" | "fuzz" | "test" | "tests") {
+                    stack.push(p);
+                }
+                continue;
+            }
+            if !matches!(
+                p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str(),
+                "c" | "cc" | "cpp" | "cxx" | "rs"
+            ) {
+                continue;
+            }
+            let Ok(rel) = p.strip_prefix(workspace_dir) else {
+                continue;
+            };
+            let rel_str = rel.to_string_lossy().replace('\\', "/");
+            let rel_low = rel_str.to_ascii_lowercase();
+            if rel_low.contains("fuzz") || rel_low.contains("/test") {
+                continue;
+            }
+            let score: usize = tokens
+                .iter()
+                .map(|t| if rel_low.contains(t.as_str()) { 10 + t.len() } else { 0 })
+                .sum();
+            if score > 0 {
+                let is_core = usize::from(rel_low.contains("/lib/") || rel_low.contains("/src/"));
+                candidates.push((score + is_core * 5, rel_str, p));
+            }
+        }
+    }
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut windows = Vec::new();
+    for (_, rel, abs_path) in candidates.into_iter().take(4) {
+        let Ok(content) = fs::read_to_string(&abs_path) else {
+            continue;
+        };
+        let lines: Vec<&str> = content.lines().collect();
+        let end = lines.len().min(120);
+        if end == 0 {
+            continue;
+        }
+        let mut block = format!("=== ZERO-FRAME SUBSYSTEM FILE: {rel} (lines 1..{end}, total {len}) ===\n", len = lines.len());
+        for (idx, line) in lines[..end].iter().enumerate() {
+            block.push_str(&format!("{:5} | {line}\n", idx + 1));
+        }
+        windows.push(block);
+    }
+    windows
 }
 
 /// Extracts `+-20` line source context windows around C/C++/Rust compiler error diagnostics
@@ -1179,7 +1379,26 @@ fn strip_numbered_line_prefixes(s: &str) -> String {
 /// Applies `old_str -> new_str` via exact match first, then line-number-stripped exact match,
 /// then whitespace-trimmed contiguous line-block match (using crash-line proximity disambiguation
 /// when `old_str` occurs multiple times, failing closed if still ambiguous).
+/// Preserves CRLF (`\r\n`) line endings so editing CRLF repositories produces minimal surgical diffs.
 fn apply_single_replacement_with_hint(
+    content: &str,
+    old_raw: &str,
+    new_raw: &str,
+    hint_line: Option<usize>,
+) -> Option<String> {
+    let uses_crlf = content.contains("\r\n");
+    if uses_crlf {
+        let content_lf = content.replace("\r\n", "\n");
+        let old_lf = old_raw.replace("\r\n", "\n");
+        let new_lf = new_raw.replace("\r\n", "\n");
+        let updated_lf =
+            apply_single_replacement_lf(&content_lf, &old_lf, &new_lf, hint_line)?;
+        return Some(updated_lf.replace("\r\n", "\n").replace('\n', "\r\n"));
+    }
+    apply_single_replacement_lf(content, old_raw, new_raw, hint_line)
+}
+
+fn apply_single_replacement_lf(
     content: &str,
     old_raw: &str,
     new_raw: &str,
@@ -1356,14 +1575,22 @@ fn apply_file_edits_and_generate_patch_with_hints(
 
 /// Recomputes exact `@@ -old_start,old_cnt +new_start,new_cnt @@` hunk line counts in an LLM-emitted
 /// unified diff so minor line-count arithmetic mistakes never cause `patch` to reject a valid fix.
+/// Preserves `\r` line endings verbatim on CRLF repositories so strict `patch -p1` never fails.
 #[must_use]
 pub fn recount_unified_diff_hunks(diff_text: &str) -> String {
-    let lines: Vec<&str> = diff_text.lines().collect();
-    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    let mut raw_lines: Vec<&str> = diff_text.split('\n').collect();
+    if diff_text.ends_with('\n') && raw_lines.last() == Some(&"") {
+        raw_lines.pop();
+    }
+    let mut out: Vec<String> = Vec::with_capacity(raw_lines.len());
     let mut i = 0_usize;
-    while i < lines.len() {
-        let line = lines[i];
-        if let Some(rest) = line.strip_prefix("@@ -") {
+    while i < raw_lines.len() {
+        let line = raw_lines[i];
+        let (line_no_cr, hdr_cr) = match line.strip_suffix('\r') {
+            Some(stripped) => (stripped, "\r"),
+            None => (line, ""),
+        };
+        if let Some(rest) = line_no_cr.strip_prefix("@@ -") {
             if let Some((hdr_body, tail)) = rest.split_once(" @@") {
                 let mut parts = hdr_body.split_whitespace();
                 let old_start = parts
@@ -1379,8 +1606,8 @@ pub fn recount_unified_diff_hunks(diff_text: &str) -> String {
                     let mut j = i + 1;
                     let mut old_cnt = 0_usize;
                     let mut new_cnt = 0_usize;
-                    while j < lines.len() {
-                        let hl = lines[j];
+                    while j < raw_lines.len() {
+                        let hl = raw_lines[j];
                         if hl.starts_with("@@ ")
                             || hl.starts_with("--- ")
                             || hl.starts_with("+++ ")
@@ -1400,8 +1627,8 @@ pub fn recount_unified_diff_hunks(diff_text: &str) -> String {
                         }
                         j += 1;
                     }
-                    out.push(format!("@@ -{os},{old_cnt} +{ns},{new_cnt} @@{tail}"));
-                    for hl in &lines[i + 1..j] {
+                    out.push(format!("@@ -{os},{old_cnt} +{ns},{new_cnt} @@{tail}{hdr_cr}"));
+                    for hl in &raw_lines[i + 1..j] {
                         out.push((*hl).to_string());
                     }
                     i = j;

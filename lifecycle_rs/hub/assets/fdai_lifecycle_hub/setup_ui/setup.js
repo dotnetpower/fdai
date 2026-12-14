@@ -4,7 +4,7 @@
   const en = {
     skip: "Skip to setup", backToHub: "← Installations", local: "Local setup", language: "Language", eyebrow: "INSTALLATION",
     title: "Set up FDAI in Azure",
-    intro: "Connect Azure, choose AKS or ACA, and deploy FDAI Console with reviewed launcher defaults.",
+    intro: "Connect Azure, choose ACA or AKS, and deploy FDAI Console with reviewed launcher defaults.",
     standalone: "This local Hub starts without an FDAI Runtime or PostgreSQL.",
     stepConnect: "Connect Azure", stepTarget: "Choose target", stepReview: "Review & apply", stepReady: "Ready",
     status: "Installation status", refresh: "Refresh status", connecting: "Connecting",
@@ -129,27 +129,35 @@
     readOnlyTargetAria: "Read-only deployment target",
     runtimeAksTitle: "AKS (Azure Kubernetes Service)", recommendedTag: "Recommended",
     runtimeAksDesc: "Isolated executor, NetworkPolicy, full observability topology, and production baseline",
-    runtimeAcaTitle: "ACA (Azure Container Apps)", managedTag: "Managed",
+    runtimeAcaTitle: "ACA (Azure Container Apps)", managedTag: "Kubernetes",
     runtimeAcaDesc: "Managed Container Apps runtime without Kubernetes cluster operations. Keyless ACA remains observation-only.",
     databasePlacement: "Database placement",
     databaseModeLabel: "Same-region PostgreSQL hosting",
     databaseModeAria: "Same-region PostgreSQL hosting",
     dbManagedTitle: "Managed PostgreSQL Flexible Server",
+    dbManagedTag: "AKS default",
     dbManagedDesc: "Azure PostgreSQL Flexible Server co-located in the same region (SSL, automated backups, PITR).",
     dbSelfHostedTitle: "Self-hosted PostgreSQL 16 (pgvector)",
     dbSelfHostedDesc: "AKS StatefulSet with Managed Disk PVC or ACA internal TCP container when Managed PG SKUs are restricted.",
-    selfHostedTag: "In-region",
+    selfHostedTag: "ACA default",
     dbPostgresFlex: "PostgreSQL Flexible Server (recommended)",
     dbPostgresAks: "In-cluster AKS PostgreSQL (non-production)",
     dbHelp: "Managed PostgreSQL Flexible Server with pgvector and per-service roles.",
     stageColTitle: "STAGE", stageColTiming: "START ~ END · DURATION",
     configSummaryTitle: "✓ Target & connection summary",
     showConfigForm: "Show settings ⌄", hideConfigForm: "Hide settings ⌃",
+    backToDeploy: "← Deploy Center",
+    nextStepNote: "Optional next step: enroll your AKS installation in Lifecycle Hub to enable signed channel upgrades.",
+    nextEnrollAgent: "Connect AKS Agent (/deploy)",
+    nextInstallations: "View Installations",
+    guidedSummaryToggle: "View fixed target defaults & limits",
+    detailedStagesToggle: "View all 15 detailed stages",
+    advancedDiagToggle: "Preflight checks, live logs & scope details",
   };
   const ko = {
     skip: "설정으로 이동", backToHub: "← 설치 환경", local: "로컬 설치 설정", language: "언어", eyebrow: "설치",
     title: "Azure에 FDAI 설치",
-    intro: "Azure를 연결하고 AKS 또는 ACA를 선택한 다음, 검토된 시작 기본값으로 FDAI Console을 배포하세요.",
+    intro: "Azure를 연결하고 ACA 또는 AKS를 선택한 다음, 검토된 시작 기본값으로 FDAI Console을 배포하세요.",
     standalone: "이 로컬 Hub는 FDAI Runtime이나 PostgreSQL 없이 시작됩니다.",
     stepConnect: "Azure 연결", stepTarget: "설치 대상 선택", stepReview: "계획 검토 및 실행", stepReady: "설치 완료",
     railEdition: "에디션",
@@ -266,37 +274,83 @@
     permRpTitle: "Azure Policy 및 18개 리소스 공급자",
     permRpDesc: "차단 Deny 정책 없음 · Microsoft.ContainerService, Microsoft.App, Microsoft.DBforPostgreSQL, Microsoft.KeyVault 등록",
     permStateReady: "필수", permStateVerified: "✓ 검증 완료",
-    runtimePlatformLabel: "배포 런타임 아키텍처 (AKS vs ACA)", runtimePlatformAria: "배포 런타임 플랫폼",
+    runtimePlatformLabel: "배포 런타임 아키텍처 (ACA vs AKS)", runtimePlatformAria: "배포 런타임 플랫폼",
     readOnlyTargetAria: "읽기 전용 배포 대상",
     runtimeAksTitle: "AKS (Azure Kubernetes Service)", recommendedTag: "권장 · 기본값",
     runtimeAksDesc: "격리된 실행기, NetworkPolicy, 전체 관측 토폴로지 및 프로덕션 표준 구성",
-    runtimeAcaTitle: "ACA (Azure Container Apps)", managedTag: "관리형",
+    runtimeAcaTitle: "ACA (Azure Container Apps)", managedTag: "Kubernetes",
     runtimeAcaDesc: "Kubernetes 클러스터 운영 없이 사용하는 관리형 Container Apps 런타임입니다. 키 없이 설치한 ACA는 관찰 전용으로 유지됩니다.",
     databasePlacement: "데이터베이스 배치",
     databaseModeLabel: "동일 리전 PostgreSQL 호스팅",
     databaseModeAria: "동일 리전 PostgreSQL 호스팅",
     dbManagedTitle: "Managed PostgreSQL Flexible Server",
+    dbManagedTag: "AKS 기본",
     dbManagedDesc: "동일 리전에 배치되는 관리형 Azure PostgreSQL Flexible Server(SSL, 자동 백업, PITR)입니다.",
-    dbSelfHostedTitle: "설치형 PostgreSQL 16 (pgvector)",
-    dbSelfHostedDesc: "Managed PG SKU가 제한된 리전에서도 사용할 수 있는 AKS StatefulSet(Managed Disk PVC) 또는 ACA 내부 TCP 컨테이너입니다.",
-    selfHostedTag: "동일 리전",
+    dbSelfHostedTitle: "자체 호스팅 PostgreSQL 16 (pgvector)",
+    dbSelfHostedDesc: "Managed PG SKU가 제한된 리전에서도 사용할 수 있는 ACA 내부 TCP 컨테이너 또는 AKS StatefulSet(Managed Disk PVC)입니다.",
+    selfHostedTag: "ACA 기본",
     dbPostgresFlex: "PostgreSQL Flexible Server (권장)",
     dbPostgresAks: "AKS 클러스터 내부 PostgreSQL (비프로덕션)",
     dbHelp: "pgvector 및 서비스별 최소 권한 역할이 분리된 관리형 PostgreSQL Flexible Server입니다.",
     stageColTitle: "단계 (STAGE)", stageColTiming: "시작 ~ 완료 · 소요 시간",
     configSummaryTitle: "✓ Azure 연결 및 설치 대상 요약",
     showConfigForm: "설정 상세 보기 ⌄", hideConfigForm: "설정 상세 접기 ⌃",
+    backToDeploy: "← 설치 · 배포 센터",
+    nextStepNote: "선택 다음 단계: AKS 설치본을 Lifecycle Hub에 등록하면 서명된 채널 업그레이드를 중앙에서 관리할 수 있습니다.",
+    nextEnrollAgent: "AKS 에이전트 연결 (/deploy)",
+    nextInstallations: "설치 현황 보기",
+    guidedSummaryToggle: "고정 배포 세부 설정 · 비용 한도 보기",
+    detailedStagesToggle: "15개 세부 인프라 단계 모두 보기",
+    advancedDiagToggle: "사전 점검 · 실시간 로그 · 상세 안내",
   };
   const $ = id => document.getElementById(id);
   const HUB_LOCALE_KEY = "fdai-lifecycle-hub-locale";
   const SETUP_LOCALE_KEY = "fdai_setup_locale";
   const HUB_THEME_KEY = "fdai-hub-theme";
+  const initialQuery = new URLSearchParams(window.location.search);
+  const queryLang = initialQuery.get("lang");
   let savedLocale = "";
   try {
-    savedLocale = localStorage.getItem(HUB_LOCALE_KEY) || localStorage.getItem(SETUP_LOCALE_KEY) || "";
-  } catch { savedLocale = ""; }
+    if (queryLang === "ko" || queryLang === "en") {
+      savedLocale = queryLang;
+      localStorage.setItem(HUB_LOCALE_KEY, queryLang);
+      localStorage.setItem(SETUP_LOCALE_KEY, queryLang);
+    } else {
+      savedLocale = localStorage.getItem(HUB_LOCALE_KEY) || localStorage.getItem(SETUP_LOCALE_KEY) || "";
+    }
+  } catch { savedLocale = queryLang === "ko" || queryLang === "en" ? queryLang : ""; }
   let userPickedLocale = savedLocale === "ko" || savedLocale === "en";
   let locale = userPickedLocale ? savedLocale : "en";
+  const defaultDbModeForRuntime = rt => (rt === "container-apps" ? "self-hosted" : "managed");
+  const applyDatabaseMode = mode => {
+    const dbInput = document.querySelector(`input[name="database-mode"][value="${mode}"]`);
+    if (dbInput) {
+      dbInput.checked = true;
+      if ($("card-db-managed")) $("card-db-managed").classList.toggle("is-selected", mode === "managed");
+      if ($("card-db-self-hosted")) $("card-db-self-hosted").classList.toggle("is-selected", mode === "self-hosted");
+    }
+  };
+  const qRuntime = initialQuery.get("runtime");
+  if (qRuntime === "aks" || qRuntime === "container-apps") {
+    const rtInput = document.querySelector(`input[name="runtime-platform"][value="${qRuntime}"]`);
+    if (rtInput) {
+      rtInput.checked = true;
+      if ($("card-runtime-aks")) $("card-runtime-aks").classList.toggle("is-selected", qRuntime === "aks");
+      if ($("card-runtime-aca")) $("card-runtime-aca").classList.toggle("is-selected", qRuntime === "container-apps");
+    }
+  }
+  const activeInitialRuntime = document.querySelector('input[name="runtime-platform"]:checked')?.value || "container-apps";
+  const qDb = initialQuery.get("database");
+  if (qDb === "managed" || qDb === "self-hosted") {
+    applyDatabaseMode(qDb);
+  } else {
+    applyDatabaseMode(defaultDbModeForRuntime(activeInitialRuntime));
+  }
+  const qEdition = initialQuery.get("edition");
+  if (qEdition && $("edition-select")) {
+    const hasOpt = Array.from($("edition-select").options).some(opt => opt.value === qEdition);
+    if (hasOpt) $("edition-select").value = qEdition;
+  }
   const applySharedTheme = next => {
     const dark = next === "dark";
     document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -503,8 +557,8 @@
     const tel = status?.telemetry || null;
     const profile = status?.guided_profile || null;
     const formEditable = !$("configuration-fields")?.disabled;
-    const checkedRuntime = document.querySelector('input[name="runtime-platform"]:checked')?.value || "aks";
-    const checkedDbMode = document.querySelector('input[name="database-mode"]:checked')?.value || "managed";
+    const checkedRuntime = document.querySelector('input[name="runtime-platform"]:checked')?.value || "container-apps";
+    const checkedDbMode = document.querySelector('input[name="database-mode"]:checked')?.value || defaultDbModeForRuntime(checkedRuntime);
     const runtimeVal = formEditable ? checkedRuntime : (tel?.runtime_platform || checkedRuntime);
     const regionVal = tel?.region || profile?.region || "westus3";
     const account = status?.accounts?.[0] || null;
@@ -512,7 +566,7 @@
     const runtimeLabel = runtimeVal === "container-apps" ? "ACA" : "AKS";
     const activeDbPlacement = formEditable
       ? (checkedDbMode === "self-hosted" ? (runtimeVal === "container-apps" ? "postgres-aca" : "postgres-aks") : "postgres-flex")
-      : (profile?.database_placement || "postgres-flex");
+      : (profile?.database_placement || (runtimeVal === "container-apps" ? "postgres-aca" : "postgres-flex"));
     const dbLabel = activeDbPlacement === "postgres-aks"
       ? "Self-hosted PG (AKS)"
       : (activeDbPlacement === "postgres-aca" ? "Self-hosted PG (ACA)" : "Postgres Flex");
@@ -528,6 +582,22 @@
       setText("guided-subscription", account ? `${account.name} (${account.id})` : text("signInFirst"));
     }
     if ($("guided-region")) setText("guided-region", regionVal);
+    if ($("guided-release-hub")) {
+      setText("guided-release-hub", profile?.release_hub_url || "https://hub.msfdai.com");
+    }
+    if ($("guided-catalog-release")) {
+      const qs = new URLSearchParams(window.location.search);
+      const qRel = qs.get("release");
+      const qCh = qs.get("channel");
+      const avail = Array.isArray(status?.available_releases) ? status.available_releases : [];
+      if (qRel) {
+        setText("guided-catalog-release", qCh ? `v${qRel} [${qCh}]` : `v${qRel}`);
+      } else if (avail.length > 0) {
+        const top = avail[0];
+        const chText = Array.isArray(top.channels) && top.channels.length > 0 ? ` [${top.channels.join(", ")}]` : "";
+        setText("guided-catalog-release", `v${top.release_id}${chText}`);
+      }
+    }
     if ($("guided-cost")) {
       const ceiling = profile?.monthly_cost_ceiling;
       setText("guided-cost", Number.isSafeInteger(ceiling) ? `${ceiling} USD` : text("unavailable"));
@@ -657,6 +727,43 @@
     setText("stages-summary", locale === "ko"
       ? `전체 ${total}단계 중 ${prog.completedCount}단계 완료 · ${prog.queuedCount}단계 남음`
       : `${prog.completedCount} of ${total} stages completed · ${prog.queuedCount} remaining`);
+    const phaseOverview = $("phase-overview");
+    if (phaseOverview) {
+      const groups = [
+        { num: "1", en: "Preflight & policy", ko: "환경 · 정책 점검", range: [0, 5] },
+        { num: "2", en: "Network & foundation", ko: "네트워크 · 기반 구성", range: [6, 11] },
+        { num: "3", en: "FDAI & PostgreSQL", ko: "FDAI · DB 설치", range: [12, 13] },
+        { num: "4", en: "Readiness verification", ko: "정상 동작 확인", range: [14, 14] },
+      ];
+      const labels = stageStateLabels[locale === "ko" ? "ko" : "en"];
+      phaseOverview.replaceChildren(...groups.map(group => {
+        const slice = prog.states.slice(group.range[0], group.range[1] + 1);
+        let groupState = "pending";
+        if (slice.some(s => s === "failed" || s === "blocked")) groupState = "failed";
+        else if (slice.some(s => s === "waiting")) groupState = "waiting";
+        else if (slice.some(s => s === "active")) groupState = "active";
+        else if (slice.length > 0 && slice.every(s => s === "completed" || s === "skipped")) groupState = "completed";
+        const doneInGroup = slice.filter(s => s === "completed" || s === "skipped").length;
+        const li = document.createElement("li");
+        li.className = `phase-overview-item phase-overview-item--${groupState}`;
+        const badge = document.createElement("span");
+        badge.className = "phase-overview-num";
+        badge.textContent = group.num;
+        const body = document.createElement("div");
+        body.className = "phase-overview-body";
+        const title = document.createElement("strong");
+        title.textContent = locale === "ko" ? group.ko : group.en;
+        const meta = document.createElement("span");
+        meta.className = "phase-overview-meta";
+        meta.textContent = `${doneInGroup}/${slice.length}`;
+        body.append(title, meta);
+        const statePill = document.createElement("span");
+        statePill.className = "provision-stage-state";
+        statePill.textContent = labels[groupState] || groupState;
+        li.append(badge, body, statePill);
+        return li;
+      }));
+    }
     const list = $("provision-stages");
     if (!list) return;
     const labels = stageStateLabels[locale === "ko" ? "ko" : "en"];
@@ -1028,6 +1135,14 @@
         }
         const list = $("preflight-list");
         if (list && Array.isArray(pf.checks)) {
+          const pill = $("preflight-summary-pill");
+          if (pill) {
+            const warns = pf.checks.filter(chk => chk && chk.status !== "pass").length;
+            pill.dataset.status = warns > 0 ? "warn" : "pass";
+            pill.textContent = warns > 0
+              ? (locale === "ko" ? `확인 필요 ${warns}건` : `${warns} to review`)
+              : (locale === "ko" ? "점검 정상" : "All clear");
+          }
           list.replaceChildren(...pf.checks.map(chk => {
             const li = document.createElement("li");
             li.className = "preflight-item";
@@ -1188,8 +1303,8 @@
 
   $("install-form").addEventListener("submit", event => {
     event.preventDefault();
-    const runtimePlatform = document.querySelector('input[name="runtime-platform"]:checked')?.value || "aks";
-    const dbMode = document.querySelector('input[name="database-mode"]:checked')?.value || "managed";
+    const runtimePlatform = document.querySelector('input[name="runtime-platform"]:checked')?.value || "container-apps";
+    const dbMode = document.querySelector('input[name="database-mode"]:checked')?.value || defaultDbModeForRuntime(runtimePlatform);
     const edition = $("edition-select")?.value || "lite-observe-alert";
     const subscriptionId = status?.accounts?.[0]?.id;
     if (typeof subscriptionId !== "string") return notice("signInFirst");
@@ -1199,6 +1314,8 @@
     }
     if (dbMode === "self-hosted") {
       payload.database_placement = runtimePlatform === "container-apps" ? "postgres-aca" : "postgres-aks";
+    } else if (runtimePlatform === "container-apps") {
+      payload.database_placement = "postgres-flex";
     }
     action("install", payload);
   });
@@ -1260,9 +1377,10 @@
   }
   document.querySelectorAll('input[name="runtime-platform"]').forEach(node => {
     node.addEventListener("change", () => {
-      const val = document.querySelector('input[name="runtime-platform"]:checked')?.value || "aks";
+      const val = document.querySelector('input[name="runtime-platform"]:checked')?.value || "container-apps";
       if ($("card-runtime-aks")) $("card-runtime-aks").classList.toggle("is-selected", val === "aks");
       if ($("card-runtime-aca")) $("card-runtime-aca").classList.toggle("is-selected", val === "container-apps");
+      applyDatabaseMode(defaultDbModeForRuntime(val));
       renderTelemetryAndArch();
     });
   });

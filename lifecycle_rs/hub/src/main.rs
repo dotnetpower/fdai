@@ -2,6 +2,37 @@ use fdai_hub::hub_bootstrap::{
     validate_bootstrap_edition, validate_bootstrap_lang, validate_bootstrap_matrix,
     validate_release_hub_url, BootstrapDefaults,
 };
+use std::path::PathBuf;
+
+include!(concat!(env!("OUT_DIR"), "/embedded_spa.rs"));
+
+fn materialize_embedded_spa_dir() -> Option<PathBuf> {
+    if EMBEDDED_SPA_FILES.is_empty() {
+        return None;
+    }
+    let root = std::env::temp_dir().join(format!("fdai-hub-spa-{}", std::process::id()));
+    std::fs::create_dir_all(&root).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700));
+    }
+    for (rel, bytes) in EMBEDDED_SPA_FILES {
+        if rel.is_empty() || rel.starts_with('/') || rel.contains("..") {
+            continue;
+        }
+        let target = root.join(rel);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).ok()?;
+        }
+        std::fs::write(&target, bytes).ok()?;
+    }
+    if root.join("index.html").is_file() {
+        Some(root)
+    } else {
+        None
+    }
+}
 
 fn print_hub_help() {
     println!(
@@ -132,15 +163,22 @@ async fn main() {
         }
     }
 
-    let cfg = fdai_http_runtime::ServerRuntimeConfig::from_env_and_args(
+    let mut cfg = fdai_http_runtime::ServerRuntimeConfig::from_env_and_args(
         "hub",
         8021,
         true,
         &args,
     );
+    if cfg.static_dir.is_none() {
+        cfg.static_dir = materialize_embedded_spa_dir();
+    }
     if print_launch_url {
         println!(
-            "FDAI Lifecycle Hub Bootstrap UI: http://{}:{}/setup",
+            "FDAI Lifecycle Hub UI         : http://{}:{}/",
+            cfg.host, cfg.port
+        );
+        println!(
+            "FDAI Lifecycle Hub Bootstrap  : http://{}:{}/setup",
             cfg.host, cfg.port
         );
     }

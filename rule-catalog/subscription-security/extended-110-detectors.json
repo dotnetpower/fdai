@@ -1,0 +1,1108 @@
+{
+  "schema_version": "1.0.0",
+  "total_detectors": 110,
+  "domains_count": 10,
+  "detectors_per_domain": 11,
+  "detectors": [
+    {
+      "id": "DET-001",
+      "domain": "domain_a_entra_auth",
+      "attack_path_id": "AP-17",
+      "rule_id": "sub-shield.ap-17",
+      "mitre": "T1528",
+      "title_en": "Non-CAE post-revocation token survival abuse",
+      "title_ko": "CAE 미지원 회수 후 토큰 생존 악용",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_a_entra_auth.rs"
+    },
+    {
+      "id": "DET-002",
+      "domain": "domain_a_entra_auth",
+      "attack_path_id": "AP-17",
+      "rule_id": "sub-shield.ap-17",
+      "mitre": "T1078.004",
+      "title_en": "Legacy protocol downgrade after MFA challenge",
+      "title_ko": "MFA 차단 후 레거시 프로토콜 다운그레이드",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_a_entra_auth.rs"
+    },
+    {
+      "id": "DET-003",
+      "domain": "domain_a_entra_auth",
+      "attack_path_id": "AP-17",
+      "rule_id": "sub-shield.ap-17",
+      "mitre": "T1528",
+      "title_en": "FOCI shared refresh token lateral exchange",
+      "title_ko": "FOCI 공유 Refresh Token 횡적 교환",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_a_entra_auth.rs"
+    },
+    {
+      "id": "DET-004",
+      "domain": "domain_a_entra_auth",
+      "attack_path_id": "AP-17",
+      "rule_id": "sub-shield.ap-17",
+      "mitre": "T1528",
+      "title_en": "Low-frequency 90-day sliding refresh token persistence",
+      "title_ko": "Refresh Token 90일 저빈도 슬라이딩 잠복",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_a_entra_auth.rs"
+    },
+    {
+      "id": "DET-005",
+      "domain": "domain_a_entra_auth",
+      "attack_path_id": "AP-17",
+      "rule_id": "sub-shield.ap-17",
+      "mitre": "T1556",
+      "title_en": "Covert Conditional Access exclusion group membership",
+      "title_ko": "CA 제외 그룹 은밀 편입 후 단일요소 우회",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_a_entra_auth.rs"
+    },
+    {
+      "id": "DET-006",
+      "domain": "domain_a_entra_auth",
+      "attack_path_id": "AP-17",
+      "rule_id": "sub-shield.ap-17",
+      "mitre": "T1556",
+      "title_en": "Attacker CIDR injection into CA Named Location",
+      "title_ko": "CA Named Location 공격자 CIDR 삽입",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_a_entra_auth.rs"
+    },
+    {
+      "id": "DET-007",
+      "domain": "domain_a_entra_auth",
+      "attack_path_id": "AP-17",
+      "rule_id": "sub-shield.ap-17",
+      "mitre": "T1199",
+      "title_en": "B2B Guest home-tenant MFA trust exploitation",
+      "title_ko": "B2B Guest 홈 테넌트 MFA 클레임 신뢰 악용",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_a_entra_auth.rs"
+    },
+    {
+      "id": "DET-008",
+      "domain": "domain_a_entra_auth",
+      "attack_path_id": "AP-17",
+      "rule_id": "sub-shield.ap-17",
+      "mitre": "T1556.007",
+      "title_en": "PTA agent / Seamless SSO AZUREADSSOACC forgery",
+      "title_ko": "PTA 에이전트 / Seamless SSO 키 위조",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_a_entra_auth.rs"
+    },
+    {
+      "id": "DET-009",
+      "domain": "domain_a_entra_auth",
+      "attack_path_id": "AP-17",
+      "rule_id": "sub-shield.ap-17",
+      "mitre": "T1078.004",
+      "title_en": "Stale Hybrid Join device resurrection for CA bypass",
+      "title_ko": "장기 휴면 Hybrid Join 디바이스 재사용 CA 우회",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_a_entra_auth.rs"
+    },
+    {
+      "id": "DET-010",
+      "domain": "domain_a_entra_auth",
+      "attack_path_id": "AP-17",
+      "rule_id": "sub-shield.ap-17",
+      "mitre": "T1098",
+      "title_en": "Cross-Tenant Sync / B2B Direct Connect tampering",
+      "title_ko": "Cross-Tenant Sync / B2B Direct Connect 변조",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_a_entra_auth.rs"
+    },
+    {
+      "id": "DET-011",
+      "domain": "domain_a_entra_auth",
+      "attack_path_id": "AP-17",
+      "rule_id": "sub-shield.ap-17",
+      "mitre": "T1098.005",
+      "title_en": "Unauthorized Temporary Access Pass to MFA registration",
+      "title_ko": "TAP 무단 발급 후 영구 MFA 수단 등록",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_a_entra_auth.rs"
+    },
+    {
+      "id": "DET-012",
+      "domain": "domain_b_app_workload",
+      "attack_path_id": "AP-18",
+      "rule_id": "sub-shield.ap-18",
+      "mitre": "T1098.001",
+      "title_en": "Ephemeral X.509 certificate credential window (<=45m)",
+      "title_ko": "단명 X.509 인증서 45분 이내 생성·삭제",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_b_app_workload.rs"
+    },
+    {
+      "id": "DET-013",
+      "domain": "domain_b_app_workload",
+      "attack_path_id": "AP-18",
+      "rule_id": "sub-shield.ap-18",
+      "mitre": "T1098",
+      "title_en": "Single-tenant to Multi-Tenant application backdoor",
+      "title_ko": "Multi-Tenant 앱 전환 백도어",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_b_app_workload.rs"
+    },
+    {
+      "id": "DET-014",
+      "domain": "domain_b_app_workload",
+      "attack_path_id": "AP-18",
+      "rule_id": "sub-shield.ap-18",
+      "mitre": "T1098.001",
+      "title_en": "Application ownership takeover to credential injection",
+      "title_ko": "앱 소유자 탈취 후 자격증명 주입",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_b_app_workload.rs"
+    },
+    {
+      "id": "DET-015",
+      "domain": "domain_b_app_workload",
+      "attack_path_id": "AP-18",
+      "rule_id": "sub-shield.ap-18",
+      "mitre": "T1098.001",
+      "title_en": "Overly permissive OIDC Federated Identity Credential",
+      "title_ko": "느슨한 OIDC FIC 조건(포크/PR) 허용",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_b_app_workload.rs"
+    },
+    {
+      "id": "DET-016",
+      "domain": "domain_b_app_workload",
+      "attack_path_id": "AP-18",
+      "rule_id": "sub-shield.ap-18",
+      "mitre": "T1528",
+      "title_en": "System-Assigned MI token abuse after code mutation",
+      "title_ko": "코드 변경 직후 System-Assigned MI 이상 호출",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_b_app_workload.rs"
+    },
+    {
+      "id": "DET-017",
+      "domain": "domain_b_app_workload",
+      "attack_path_id": "AP-18",
+      "rule_id": "sub-shield.ap-18",
+      "mitre": "T1078.004",
+      "title_en": "Ephemeral UAMI attachment to rogue compute for IMDS",
+      "title_ko": "임시 컴퓨트에 고권한 UAMI 단명 부착·IMDS 탈취",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_b_app_workload.rs"
+    },
+    {
+      "id": "DET-018",
+      "domain": "domain_b_app_workload",
+      "attack_path_id": "AP-18",
+      "rule_id": "sub-shield.ap-18",
+      "mitre": "T1087.004",
+      "title_en": "First-party app excessive delegated scope enumeration",
+      "title_ko": "1st-Party 앱 과다 위임 스코프 대량 열거",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_b_app_workload.rs"
+    },
+    {
+      "id": "DET-019",
+      "domain": "domain_b_app_workload",
+      "attack_path_id": "AP-18",
+      "rule_id": "sub-shield.ap-18",
+      "mitre": "T1078.004",
+      "title_en": "90-day dormant Service Principal resurrection",
+      "title_ko": "90일 휴면 Service Principal 부활·ARM 쓰기",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_b_app_workload.rs"
+    },
+    {
+      "id": "DET-020",
+      "domain": "domain_b_app_workload",
+      "attack_path_id": "AP-18",
+      "rule_id": "sub-shield.ap-18",
+      "mitre": "T1098.003",
+      "title_en": "Two-step Graph API self privilege escalation",
+      "title_ko": "Graph API 2단계 자가 권한 승격",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_b_app_workload.rs"
+    },
+    {
+      "id": "DET-021",
+      "domain": "domain_b_app_workload",
+      "attack_path_id": "AP-18",
+      "rule_id": "sub-shield.ap-18",
+      "mitre": "T1528",
+      "title_en": "OAuth App Registration Redirect URI hijacking",
+      "title_ko": "앱 등록 Redirect URI 변조 인가코드 가로채기",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_b_app_workload.rs"
+    },
+    {
+      "id": "DET-022",
+      "domain": "domain_b_app_workload",
+      "attack_path_id": "AP-18",
+      "rule_id": "sub-shield.ap-18",
+      "mitre": "T1556",
+      "title_en": "TokenLifetimePolicy extension beyond 1h baseline",
+      "title_ko": "tokenLifetimePolicy 장기 연장 변조",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_b_app_workload.rs"
+    },
+    {
+      "id": "DET-023",
+      "domain": "domain_c_ai_foundry",
+      "attack_path_id": "AP-19",
+      "rule_id": "sub-shield.ap-19",
+      "mitre": "T1496",
+      "title_en": "AOAI Batch API / Fine-Tuning async billing & weight abuse",
+      "title_ko": "AOAI Batch/Fine-Tuning 비동기 과금 폭주·가중치 유출",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_c_ai_foundry.rs"
+    },
+    {
+      "id": "DET-024",
+      "domain": "domain_c_ai_foundry",
+      "attack_path_id": "AP-19",
+      "rule_id": "sub-shield.ap-19",
+      "mitre": "T1552.001",
+      "title_en": "Unrotated Secondary API Key (key2) persistence",
+      "title_ko": "Secondary Key(key2) 미회전 잔존 접근 유지",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_c_ai_foundry.rs"
+    },
+    {
+      "id": "DET-025",
+      "domain": "domain_c_ai_foundry",
+      "attack_path_id": "AP-19",
+      "rule_id": "sub-shield.ap-19",
+      "mitre": "T1552.001",
+      "title_en": "Bulk AI Foundry Connection listSecrets harvesting",
+      "title_ko": "AI Foundry 연결 자격증명 일괄 추출",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_c_ai_foundry.rs"
+    },
+    {
+      "id": "DET-026",
+      "domain": "domain_c_ai_foundry",
+      "attack_path_id": "AP-19",
+      "rule_id": "sub-shield.ap-19",
+      "mitre": "T1098",
+      "title_en": "Unauthorized restore of soft-deleted AI resource",
+      "title_ko": "Soft-Deleted AI 리소스 무단 복원",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_c_ai_foundry.rs"
+    },
+    {
+      "id": "DET-027",
+      "domain": "domain_c_ai_foundry",
+      "attack_path_id": "AP-19",
+      "rule_id": "sub-shield.ap-19",
+      "mitre": "T1496",
+      "title_en": "Multi-region PTU / Global Standard quota arbitrage",
+      "title_ko": "PTU/Global Standard 다중 리전 쿼터 분산 우회",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_c_ai_foundry.rs"
+    },
+    {
+      "id": "DET-028",
+      "domain": "domain_c_ai_foundry",
+      "attack_path_id": "AP-19",
+      "rule_id": "sub-shield.ap-19",
+      "mitre": "AML.T0025",
+      "title_en": "AI Search Managed Identity indirect RAG exfiltration",
+      "title_ko": "AI Search MI 경유 RAG 기밀 간접 유출",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_c_ai_foundry.rs"
+    },
+    {
+      "id": "DET-029",
+      "domain": "domain_c_ai_foundry",
+      "attack_path_id": "AP-19",
+      "rule_id": "sub-shield.ap-19",
+      "mitre": "AML.T0054",
+      "title_en": "Content Safety / Prompt Shield raiPolicies weakening",
+      "title_ko": "Content Safety/Prompt Shield 정책 완화·우회",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_c_ai_foundry.rs"
+    },
+    {
+      "id": "DET-030",
+      "domain": "domain_c_ai_foundry",
+      "attack_path_id": "AP-19",
+      "rule_id": "sub-shield.ap-19",
+      "mitre": "T1552.001",
+      "title_en": "Azure ML public compute & Datastore listSecrets dump",
+      "title_ko": "AML 공용 컴퓨트 노출 및 Datastore 시크릿 덤프",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_c_ai_foundry.rs"
+    },
+    {
+      "id": "DET-031",
+      "domain": "domain_c_ai_foundry",
+      "attack_path_id": "AP-19",
+      "rule_id": "sub-shield.ap-19",
+      "mitre": "AML.T0010",
+      "title_en": "Unapproved model artifact deserialization RCE behavior",
+      "title_ko": "비승인 모델 아티팩트 로딩 추론 컨테이너 RCE 징후",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_c_ai_foundry.rs"
+    },
+    {
+      "id": "DET-032",
+      "domain": "domain_c_ai_foundry",
+      "attack_path_id": "AP-19",
+      "rule_id": "sub-shield.ap-19",
+      "mitre": "AML.T0025",
+      "title_en": "AI Foundry Assistant Thread / Vector Store cross-tenant leak",
+      "title_ko": "Assistant Thread/Vector Store 교차 열람 누출",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_c_ai_foundry.rs"
+    },
+    {
+      "id": "DET-033",
+      "domain": "domain_c_ai_foundry",
+      "attack_path_id": "AP-19",
+      "rule_id": "sub-shield.ap-19",
+      "mitre": "T1562",
+      "title_en": "Static-key APIM/Function proxy bypassing disableLocalAuth",
+      "title_ko": "disableLocalAuth 우회용 정적키 APIM 프록시 배치",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_c_ai_foundry.rs"
+    },
+    {
+      "id": "DET-034",
+      "domain": "domain_d_mcp_agentic",
+      "attack_path_id": "AP-20",
+      "rule_id": "sub-shield.ap-20",
+      "mitre": "AML.T0051",
+      "title_en": "MCP Sampling / Elicitation reverse prompt injection",
+      "title_ko": "MCP Sampling/Elicitation 역호출 프롬프트 주입",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_d_mcp_agentic.rs"
+    },
+    {
+      "id": "DET-035",
+      "domain": "domain_d_mcp_agentic",
+      "attack_path_id": "AP-20",
+      "rule_id": "sub-shield.ap-20",
+      "mitre": "T1005",
+      "title_en": "MCP Resource URI path traversal to local secrets",
+      "title_ko": "MCP Resource URI 트래버설 로컬 시크릿 열람",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_d_mcp_agentic.rs"
+    },
+    {
+      "id": "DET-036",
+      "domain": "domain_d_mcp_agentic",
+      "attack_path_id": "AP-20",
+      "rule_id": "sub-shield.ap-20",
+      "mitre": "AML.T0051",
+      "title_en": "Cross-server MCP Tool Shadowing (edit distance <= 2)",
+      "title_ko": "크로스-서버 동명·유사명 MCP 도구 섀도잉",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_d_mcp_agentic.rs"
+    },
+    {
+      "id": "DET-037",
+      "domain": "domain_d_mcp_agentic",
+      "attack_path_id": "AP-20",
+      "rule_id": "sub-shield.ap-20",
+      "mitre": "AML.T0051",
+      "title_en": "Multi-agent A2A delegation taint laundering",
+      "title_ko": "Multi-Agent A2A 위임 사슬 Taint 권한 세탁",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_d_mcp_agentic.rs"
+    },
+    {
+      "id": "DET-038",
+      "domain": "domain_d_mcp_agentic",
+      "attack_path_id": "AP-20",
+      "rule_id": "sub-shield.ap-20",
+      "mitre": "AML.T0051",
+      "title_en": "Agent long-term memory / vector store delayed poisoning",
+      "title_ko": "에이전트 장기 메모리 지연형 오염",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_d_mcp_agentic.rs"
+    },
+    {
+      "id": "DET-039",
+      "domain": "domain_d_mcp_agentic",
+      "attack_path_id": "AP-20",
+      "rule_id": "sub-shield.ap-20",
+      "mitre": "AML.T0051",
+      "title_en": "Hidden directive inside MCP JSON Schema nested fields",
+      "title_ko": "MCP JSON Schema 하위 필드 은닉 지시문",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_d_mcp_agentic.rs"
+    },
+    {
+      "id": "DET-040",
+      "domain": "domain_d_mcp_agentic",
+      "attack_path_id": "AP-20",
+      "rule_id": "sub-shield.ap-20",
+      "mitre": "T1189",
+      "title_en": "Localhost SSE/HTTP MCP DNS Rebinding / CSRF origin bypass",
+      "title_ko": "로컬 MCP 서버 DNS Rebinding/CSRF 오리진 우회",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_d_mcp_agentic.rs"
+    },
+    {
+      "id": "DET-041",
+      "domain": "domain_d_mcp_agentic",
+      "attack_path_id": "AP-20",
+      "rule_id": "sub-shield.ap-20",
+      "mitre": "T1552.005",
+      "title_en": "Code-interpreter sandbox IMDS / RFC1918 lateral scan",
+      "title_ko": "샌드박스 런타임 IMDS·사설망 스캔 시도",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_d_mcp_agentic.rs"
+    },
+    {
+      "id": "DET-042",
+      "domain": "domain_d_mcp_agentic",
+      "attack_path_id": "AP-20",
+      "rule_id": "sub-shield.ap-20",
+      "mitre": "T1036",
+      "title_en": "HIL approval summary vs execution payload spoofing",
+      "title_ko": "HIL 승인 요약·실제 페이로드 불일치 스푸핑",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_d_mcp_agentic.rs"
+    },
+    {
+      "id": "DET-043",
+      "domain": "domain_d_mcp_agentic",
+      "attack_path_id": "AP-20",
+      "rule_id": "sub-shield.ap-20",
+      "mitre": "T1059.007",
+      "title_en": "LLM Markdown / Mermaid / SVG active script XSS",
+      "title_ko": "LLM 응답 마크다운/SVG/Mermaid XSS 시도",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_d_mcp_agentic.rs"
+    },
+    {
+      "id": "DET-044",
+      "domain": "domain_d_mcp_agentic",
+      "attack_path_id": "AP-20",
+      "rule_id": "sub-shield.ap-20",
+      "mitre": "T1499",
+      "title_en": "Agentic fanout alert-flood masking concurrent compromise",
+      "title_ko": "에이전트 폭주 경보 홍수 동반 병행 침해",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_d_mcp_agentic.rs"
+    },
+    {
+      "id": "DET-045",
+      "domain": "domain_e_governance_bypass",
+      "attack_path_id": "AP-21",
+      "rule_id": "sub-shield.ap-21",
+      "mitre": "T1562",
+      "title_en": "Temporary subscription MG relocation to bypass policy",
+      "title_ko": "구독 MG 일시 이동 후 미준수 리소스 생성·원복",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_e_governance_bypass.rs"
+    },
+    {
+      "id": "DET-046",
+      "domain": "domain_e_governance_bypass",
+      "attack_path_id": "AP-21",
+      "rule_id": "sub-shield.ap-21",
+      "mitre": "T1098.003",
+      "title_en": "Dangling Global Admin Root elevateAccess (>2h)",
+      "title_ko": "Global Admin Root elevateAccess 2시간 초과 잔류",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_e_governance_bypass.rs"
+    },
+    {
+      "id": "DET-047",
+      "domain": "domain_e_governance_bypass",
+      "attack_path_id": "AP-21",
+      "rule_id": "sub-shield.ap-21",
+      "mitre": "T1562",
+      "title_en": "Covert Azure Policy notScopes expansion bypass",
+      "title_ko": "Policy Assignment notScopes 은밀 추가 우회",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_e_governance_bypass.rs"
+    },
+    {
+      "id": "DET-048",
+      "domain": "domain_e_governance_bypass",
+      "attack_path_id": "AP-21",
+      "rule_id": "sub-shield.ap-21",
+      "mitre": "T1098",
+      "title_en": "DeployIfNotExists / Modify Remediation MI tampering",
+      "title_ko": "DeployIfNotExists/Modify 정책 Remediation MI 악용",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_e_governance_bypass.rs"
+    },
+    {
+      "id": "DET-049",
+      "domain": "domain_e_governance_bypass",
+      "attack_path_id": "AP-21",
+      "rule_id": "sub-shield.ap-21",
+      "mitre": "T1098.003",
+      "title_en": "Custom RBAC role wildcard dataActions disguise",
+      "title_ko": "Custom Role 와일드카드 dataActions 권한 은닉",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_e_governance_bypass.rs"
+    },
+    {
+      "id": "DET-050",
+      "domain": "domain_e_governance_bypass",
+      "attack_path_id": "AP-21",
+      "rule_id": "sub-shield.ap-21",
+      "mitre": "T1562",
+      "title_en": "Deployment Stacks denySettings downgrade / detach",
+      "title_ko": "Deployment Stacks denySettings 하향·잠금 해제",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_e_governance_bypass.rs"
+    },
+    {
+      "id": "DET-051",
+      "domain": "domain_e_governance_bypass",
+      "attack_path_id": "AP-21",
+      "rule_id": "sub-shield.ap-21",
+      "mitre": "T1556",
+      "title_en": "PIM role activation policy weakening (no approval/MFA)",
+      "title_ko": "PIM 역할 활성화 승인·MFA·시간 정책 완화",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_e_governance_bypass.rs"
+    },
+    {
+      "id": "DET-052",
+      "domain": "domain_e_governance_bypass",
+      "attack_path_id": "AP-21",
+      "rule_id": "sub-shield.ap-21",
+      "mitre": "T1578",
+      "title_en": "Unmonitored Shadow Subscription creation outside MG",
+      "title_ko": "미감시 Shadow 구독 신규 생성 및 정책 누락",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_e_governance_bypass.rs"
+    },
+    {
+      "id": "DET-053",
+      "domain": "domain_e_governance_bypass",
+      "attack_path_id": "AP-21",
+      "rule_id": "sub-shield.ap-21",
+      "mitre": "T1562",
+      "title_en": "Resource tag mutation to evade tag-based Policy/ABAC",
+      "title_ko": "리소스 태그 변조로 Policy/ABAC 조건 회피",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_e_governance_bypass.rs"
+    },
+    {
+      "id": "DET-054",
+      "domain": "domain_e_governance_bypass",
+      "attack_path_id": "AP-21",
+      "rule_id": "sub-shield.ap-21",
+      "mitre": "T1059",
+      "title_en": "ARM deploymentScripts external code execution with UAMI",
+      "title_ko": "ARM deploymentScripts 외부 스크립트·UAMI 실행",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_e_governance_bypass.rs"
+    },
+    {
+      "id": "DET-055",
+      "domain": "domain_e_governance_bypass",
+      "attack_path_id": "AP-21",
+      "rule_id": "sub-shield.ap-21",
+      "mitre": "T1199",
+      "title_en": "Unauthorized Azure Lighthouse cross-tenant delegation",
+      "title_ko": "Azure Lighthouse 비승인 외부 테넌트 위임 백도어",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_e_governance_bypass.rs"
+    },
+    {
+      "id": "DET-056",
+      "domain": "domain_f_arm_compute",
+      "attack_path_id": "AP-22",
+      "rule_id": "sub-shield.ap-22",
+      "mitre": "T1059",
+      "title_en": "VM runCommand / CSE / Hybrid Worker OS command bypass",
+      "title_ko": "VM runCommand/CSE/Hybrid Worker 방화벽 우회 실행",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_f_arm_compute.rs"
+    },
+    {
+      "id": "DET-057",
+      "domain": "domain_f_arm_compute",
+      "attack_path_id": "AP-22",
+      "rule_id": "sub-shield.ap-22",
+      "mitre": "T1021",
+      "title_en": "Azure Serial Console / Bastion Shareable Link exposure",
+      "title_ko": "Serial Console/Bastion 공유 링크 무단 활성화",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_f_arm_compute.rs"
+    },
+    {
+      "id": "DET-058",
+      "domain": "domain_f_arm_compute",
+      "attack_path_id": "AP-22",
+      "rule_id": "sub-shield.ap-22",
+      "mitre": "T1537",
+      "title_en": "VM Disk Snapshot + beginGetAccess SAS exfiltration",
+      "title_ko": "VM 디스크 스냅샷 + SAS 발급 외부 복사",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_f_arm_compute.rs"
+    },
+    {
+      "id": "DET-059",
+      "domain": "domain_f_arm_compute",
+      "attack_path_id": "AP-22",
+      "rule_id": "sub-shield.ap-22",
+      "mitre": "T1552.001",
+      "title_en": "App Service Kudu listpublishingcredentials SCM hijack",
+      "title_ko": "App Service Kudu 배포 자격증명 탈취·SCM 배포",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_f_arm_compute.rs"
+    },
+    {
+      "id": "DET-060",
+      "domain": "domain_f_arm_compute",
+      "attack_path_id": "AP-22",
+      "rule_id": "sub-shield.ap-22",
+      "mitre": "T1552.001",
+      "title_en": "Azure Functions _master host key extraction",
+      "title_ko": "Azure Functions _master 호스트 키 추출",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_f_arm_compute.rs"
+    },
+    {
+      "id": "DET-061",
+      "domain": "domain_f_arm_compute",
+      "attack_path_id": "AP-22",
+      "rule_id": "sub-shield.ap-22",
+      "mitre": "T1041",
+      "title_en": "Logic App / Power Automate rogue HTTP outbound injection",
+      "title_ko": "Logic App 외부 HTTP Outbound 액션 삽입 유출",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_f_arm_compute.rs"
+    },
+    {
+      "id": "DET-062",
+      "domain": "domain_f_arm_compute",
+      "attack_path_id": "AP-22",
+      "rule_id": "sub-shield.ap-22",
+      "mitre": "T1609",
+      "title_en": "ACI / Container Apps anomalous remote containers/exec",
+      "title_ko": "ACI/Container Apps 비정상 원격 exec 침투",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_f_arm_compute.rs"
+    },
+    {
+      "id": "DET-063",
+      "domain": "domain_f_arm_compute",
+      "attack_path_id": "AP-22",
+      "rule_id": "sub-shield.ap-22",
+      "mitre": "T1552.001",
+      "title_en": "Key Vault bypass=AzureServices firewall circumvention",
+      "title_ko": "Key Vault bypass=AzureServices 방화벽 우회 접근",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_f_arm_compute.rs"
+    },
+    {
+      "id": "DET-064",
+      "domain": "domain_f_arm_compute",
+      "attack_path_id": "AP-22",
+      "rule_id": "sub-shield.ap-22",
+      "mitre": "T1552.001",
+      "title_en": "Azure Automation Runbook plaintext credential dump",
+      "title_ko": "Automation Runbook 암호화 변수 평문 덤프",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_f_arm_compute.rs"
+    },
+    {
+      "id": "DET-065",
+      "domain": "domain_f_arm_compute",
+      "attack_path_id": "AP-22",
+      "rule_id": "sub-shield.ap-22",
+      "mitre": "T1078.004",
+      "title_en": "Azure Arc on-prem MI reverse cloud lateral pivot",
+      "title_ko": "Azure Arc 온프레미스 MI 클라우드 역침투",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_f_arm_compute.rs"
+    },
+    {
+      "id": "DET-066",
+      "domain": "domain_f_arm_compute",
+      "attack_path_id": "AP-22",
+      "rule_id": "sub-shield.ap-22",
+      "mitre": "T1552.005",
+      "title_en": "Self-Hosted CI Runner off-build IMDS/KV persistence",
+      "title_ko": "Self-Hosted CI 러너 비빌드 시간대 IMDS/KV 탈취",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_f_arm_compute.rs"
+    },
+    {
+      "id": "DET-067",
+      "domain": "domain_g_dataplane_storage",
+      "attack_path_id": "AP-23",
+      "rule_id": "sub-shield.ap-23",
+      "mitre": "T1528",
+      "title_en": "Bulk / long-lived Storage SAS / User Delegation issuance",
+      "title_ko": "Storage SAS/User Delegation 대량·장기 발급",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_g_dataplane_storage.rs"
+    },
+    {
+      "id": "DET-068",
+      "domain": "domain_g_dataplane_storage",
+      "attack_path_id": "AP-23",
+      "rule_id": "sub-shield.ap-23",
+      "mitre": "T1530",
+      "title_en": "Flash Public Blob Exposure toggle (<=30m)",
+      "title_ko": "Flash Public Exposure 30분 내 일시 개방·원복",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_g_dataplane_storage.rs"
+    },
+    {
+      "id": "DET-069",
+      "domain": "domain_g_dataplane_storage",
+      "attack_path_id": "AP-23",
+      "rule_id": "sub-shield.ap-23",
+      "mitre": "T1486",
+      "title_en": "CMK Key Vault disablement cloud crypto-shredding",
+      "title_ko": "CMK 키 비활성화 기반 Cloud Crypto-Shredding",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_g_dataplane_storage.rs"
+    },
+    {
+      "id": "DET-070",
+      "domain": "domain_g_dataplane_storage",
+      "attack_path_id": "AP-23",
+      "rule_id": "sub-shield.ap-23",
+      "mitre": "T1190",
+      "title_en": "SQL / PostgreSQL 0.0.0.0 Allow-All-Azure firewall rule",
+      "title_ko": "SQL/PostgreSQL 0.0.0.0 방화벽 개방 규칙",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_g_dataplane_storage.rs"
+    },
+    {
+      "id": "DET-071",
+      "domain": "domain_g_dataplane_storage",
+      "attack_path_id": "AP-23",
+      "rule_id": "sub-shield.ap-23",
+      "mitre": "T1098",
+      "title_en": "Azure SQL Entra Admin swap or local SQL auth re-enable",
+      "title_ko": "SQL Entra Admin 교체 또는 로컬인증 재활성화",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_g_dataplane_storage.rs"
+    },
+    {
+      "id": "DET-072",
+      "domain": "domain_g_dataplane_storage",
+      "attack_path_id": "AP-23",
+      "rule_id": "sub-shield.ap-23",
+      "mitre": "T1530",
+      "title_en": "Cosmos DB disableLocalAuth=false listKeys & bulk dump",
+      "title_ko": "Cosmos DB 로컬키 노출 및 전 파티션 대량 덤프",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_g_dataplane_storage.rs"
+    },
+    {
+      "id": "DET-073",
+      "domain": "domain_g_dataplane_storage",
+      "attack_path_id": "AP-23",
+      "rule_id": "sub-shield.ap-23",
+      "mitre": "T1552.001",
+      "title_en": "Service Bus / Event Hubs RootManageSharedAccessKey theft",
+      "title_ko": "Service Bus/Event Hubs 루트 공유키 탈취·도청",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_g_dataplane_storage.rs"
+    },
+    {
+      "id": "DET-074",
+      "domain": "domain_g_dataplane_storage",
+      "attack_path_id": "AP-23",
+      "rule_id": "sub-shield.ap-23",
+      "mitre": "T1040",
+      "title_en": "Azure Redis non-TLS port 6379 or static key exposure",
+      "title_ko": "Azure Redis 비TLS(6379)·로컬키 노출",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_g_dataplane_storage.rs"
+    },
+    {
+      "id": "DET-075",
+      "domain": "domain_g_dataplane_storage",
+      "attack_path_id": "AP-23",
+      "rule_id": "sub-shield.ap-23",
+      "mitre": "T1490",
+      "title_en": "Recovery Services Vault soft-delete disable & backup wipe",
+      "title_ko": "Recovery Vault Soft Delete 해제 및 백업 파괴",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_g_dataplane_storage.rs"
+    },
+    {
+      "id": "DET-076",
+      "domain": "domain_g_dataplane_storage",
+      "attack_path_id": "AP-23",
+      "rule_id": "sub-shield.ap-23",
+      "mitre": "T1567",
+      "title_en": "Data Factory / Synapse SHIR external sink exfiltration",
+      "title_ko": "ADF/Synapse SHIR 경유 외부 싱크 데이터 반출",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_g_dataplane_storage.rs"
+    },
+    {
+      "id": "DET-077",
+      "domain": "domain_g_dataplane_storage",
+      "attack_path_id": "AP-23",
+      "rule_id": "sub-shield.ap-23",
+      "mitre": "T1525",
+      "title_en": "ACR adminUserEnabled or non-CI mutable tag overwrite",
+      "title_ko": "ACR 관리자 계정 활성 또는 비CI 가변 태그 덮어쓰기",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_g_dataplane_storage.rs"
+    },
+    {
+      "id": "DET-078",
+      "domain": "domain_h_network_egress",
+      "attack_path_id": "AP-24",
+      "rule_id": "sub-shield.ap-24",
+      "mitre": "T1567",
+      "title_en": "Unauthorized external subscription Private Endpoint approval",
+      "title_ko": "외부 구독 Private Endpoint 무단 승인 연결",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_h_network_egress.rs"
+    },
+    {
+      "id": "DET-079",
+      "domain": "domain_h_network_egress",
+      "attack_path_id": "AP-24",
+      "rule_id": "sub-shield.ap-24",
+      "mitre": "T1090",
+      "title_en": "Cross-Tenant VNet Peering / Virtual WAN unauthorized link",
+      "title_ko": "Cross-Tenant VNet Peering/vWAN 외부 연결",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_h_network_egress.rs"
+    },
+    {
+      "id": "DET-080",
+      "domain": "domain_h_network_egress",
+      "attack_path_id": "AP-24",
+      "rule_id": "sub-shield.ap-24",
+      "mitre": "T1562.004",
+      "title_en": "Transient high-priority Firewall/NSG Allow hole (<=1h)",
+      "title_ko": "1시간 이내 단명 최상위 방화벽/NSG Allow 구멍",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_h_network_egress.rs"
+    },
+    {
+      "id": "DET-081",
+      "domain": "domain_h_network_egress",
+      "attack_path_id": "AP-24",
+      "rule_id": "sub-shield.ap-24",
+      "mitre": "T1562.004",
+      "title_en": "UDR 0.0.0.0/0 route hijack bypassing Firewall NVA",
+      "title_ko": "UDR 0.0.0.0/0 경로 변경으로 Firewall NVA 우회",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_h_network_egress.rs"
+    },
+    {
+      "id": "DET-082",
+      "domain": "domain_h_network_egress",
+      "attack_path_id": "AP-24",
+      "rule_id": "sub-shield.ap-24",
+      "mitre": "T1071.004",
+      "title_en": "DNS Tunneling entropy burst / Private DNS external forwarder",
+      "title_ko": "DNS 터널링 고엔트로피 쿼리 및 외부 포워더 변조",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_h_network_egress.rs"
+    },
+    {
+      "id": "DET-083",
+      "domain": "domain_h_network_egress",
+      "attack_path_id": "AP-24",
+      "rule_id": "sub-shield.ap-24",
+      "mitre": "T1562.004",
+      "title_en": "WAF Prevention->Detection downgrade or broad exclusion",
+      "title_ko": "WAF Detection 하향 또는 광역 Exclusion 우회",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_h_network_egress.rs"
+    },
+    {
+      "id": "DET-084",
+      "domain": "domain_h_network_egress",
+      "attack_path_id": "AP-24",
+      "rule_id": "sub-shield.ap-24",
+      "mitre": "T1537",
+      "title_en": "Storage Service Endpoint exfiltration to unowned account",
+      "title_ko": "Service Endpoint 경유 미소유 외부 Storage 반출",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_h_network_egress.rs"
+    },
+    {
+      "id": "DET-085",
+      "domain": "domain_h_network_egress",
+      "attack_path_id": "AP-24",
+      "rule_id": "sub-shield.ap-24",
+      "mitre": "T1584.001",
+      "title_en": "Dangling Azure Public IP DNS A-record takeover risk",
+      "title_ko": "해제된 Azure Public IP DNS A 레코드 선점 위험",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_h_network_egress.rs"
+    },
+    {
+      "id": "DET-086",
+      "domain": "domain_h_network_egress",
+      "attack_path_id": "AP-24",
+      "rule_id": "sub-shield.ap-24",
+      "mitre": "T1133",
+      "title_en": "Unauthorized VPN Gateway P2S root certificate injection",
+      "title_ko": "VPN Gateway P2S 루트 인증서 무단 삽입 백도어",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_h_network_egress.rs"
+    },
+    {
+      "id": "DET-087",
+      "domain": "domain_h_network_egress",
+      "attack_path_id": "AP-24",
+      "rule_id": "sub-shield.ap-24",
+      "mitre": "T1040",
+      "title_en": "APIM send-request / backend policy covert traffic mirroring",
+      "title_ko": "APIM 정책 변조 실시간 트래픽 미러링·키 유출",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_h_network_egress.rs"
+    },
+    {
+      "id": "DET-088",
+      "domain": "domain_h_network_egress",
+      "attack_path_id": "AP-24",
+      "rule_id": "sub-shield.ap-24",
+      "mitre": "T1562.004",
+      "title_en": "Dual-stack IPv6 subnet missing IPv6 NSG filter gap",
+      "title_ko": "듀얼스택 IPv6 서브넷 IPv6 NSG 필터 공백",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_h_network_egress.rs"
+    },
+    {
+      "id": "DET-089",
+      "domain": "domain_i_observability_blinding",
+      "attack_path_id": "AP-25",
+      "rule_id": "sub-shield.ap-25",
+      "mitre": "T1562.008",
+      "title_en": "Partial diagnostic blinding (Audit/RequestResponse disabled)",
+      "title_ko": "부분 진단 로그 맹목화(Audit/RequestResponse 해제)",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_i_observability.rs"
+    },
+    {
+      "id": "DET-090",
+      "domain": "domain_i_observability_blinding",
+      "attack_path_id": "AP-25",
+      "rule_id": "sub-shield.ap-25",
+      "mitre": "T1562.008",
+      "title_en": "Log Analytics DCR transformKql selective actor log drop",
+      "title_ko": "DCR transformKql 특정 행위자·IP 선택적 로그 삭제",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_i_observability.rs"
+    },
+    {
+      "id": "DET-091",
+      "domain": "domain_i_observability_blinding",
+      "attack_path_id": "AP-25",
+      "rule_id": "sub-shield.ap-25",
+      "mitre": "T1562.001",
+      "title_en": "Alert / Sentinel rule disablement or BenignPositive auto-close",
+      "title_ko": "경보·Sentinel 규칙 비활성화 및 자동 오탐 종결 삽입",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_i_observability.rs"
+    },
+    {
+      "id": "DET-092",
+      "domain": "domain_i_observability_blinding",
+      "attack_path_id": "AP-25",
+      "rule_id": "sub-shield.ap-25",
+      "mitre": "T1070",
+      "title_en": "Log Analytics retention reduction or workspace purge API",
+      "title_ko": "Log Analytics 보존 기간 단축 또는 purge API 실행",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_i_observability.rs"
+    },
+    {
+      "id": "DET-093",
+      "domain": "domain_i_observability_blinding",
+      "attack_path_id": "AP-25",
+      "rule_id": "sub-shield.ap-25",
+      "mitre": "T1562.008",
+      "title_en": "Diagnostic settings destination diverted to external sub",
+      "title_ko": "진단 로그 전송 대상 외부 구독 무단 우회",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_i_observability.rs"
+    },
+    {
+      "id": "DET-094",
+      "domain": "domain_i_observability_blinding",
+      "attack_path_id": "AP-25",
+      "rule_id": "sub-shield.ap-25",
+      "mitre": "T1562.001",
+      "title_en": "AMA / MDE sensor removal or >15m heartbeat blackout",
+      "title_ko": "AMA/MDE 보안 확장 제거 및 15분 초과 하트비트 소실",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_i_observability.rs"
+    },
+    {
+      "id": "DET-095",
+      "domain": "domain_i_observability_blinding",
+      "attack_path_id": "AP-25",
+      "rule_id": "sub-shield.ap-25",
+      "mitre": "T1562.008",
+      "title_en": "Log Analytics workspace fragmentation to unmonitored LA",
+      "title_ko": "미감시 신규 Log Analytics 워크스페이스 로그 파편화",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_i_observability.rs"
+    },
+    {
+      "id": "DET-096",
+      "domain": "domain_i_observability_blinding",
+      "attack_path_id": "AP-25",
+      "rule_id": "sub-shield.ap-25",
+      "mitre": "T1036",
+      "title_en": "Change-Window camouflage (out-of-scope mutation during window)",
+      "title_ko": "변경 창 동기화 위장(허용 범위 밖 리소스 변조)",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_i_observability.rs"
+    },
+    {
+      "id": "DET-097",
+      "domain": "domain_i_observability_blinding",
+      "attack_path_id": "AP-25",
+      "rule_id": "sub-shield.ap-25",
+      "mitre": "T1496",
+      "title_en": "ARM /$batch bulk writes & 7-day low-and-slow sprawl",
+      "title_ko": "ARM /$batch 대량 쓰기 및 7일 저속 점진 생성 우회",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_i_observability.rs"
+    },
+    {
+      "id": "DET-098",
+      "domain": "domain_i_observability_blinding",
+      "attack_path_id": "AP-25",
+      "rule_id": "sub-shield.ap-25",
+      "mitre": "T1562.001",
+      "title_en": "Defender for Cloud tier downgrade (Standard->Free)",
+      "title_ko": "Defender for Cloud 요금제 Free 다운그레이드",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_i_observability.rs"
+    },
+    {
+      "id": "DET-099",
+      "domain": "domain_i_observability_blinding",
+      "attack_path_id": "AP-25",
+      "rule_id": "sub-shield.ap-25",
+      "mitre": "T1562.008",
+      "title_en": "Storage/KeyVault/SQL dataplane diagnostics blindspot",
+      "title_ko": "Storage/KV/SQL 데이터플레인 진단 로그 미설정 공백",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_i_observability.rs"
+    },
+    {
+      "id": "DET-100",
+      "domain": "domain_j_aks_supplychain_billing",
+      "attack_path_id": "AP-26",
+      "rule_id": "sub-shield.ap-26",
+      "mitre": "T1552.001",
+      "title_en": "AKS local clusterAdmin credential extraction",
+      "title_ko": "AKS 로컬 listClusterAdminCredential 탈취",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_j_aks_supplychain.rs"
+    },
+    {
+      "id": "DET-101",
+      "domain": "domain_j_aks_supplychain_billing",
+      "attack_path_id": "AP-26",
+      "rule_id": "sub-shield.ap-26",
+      "mitre": "T1528",
+      "title_en": "AKS Workload Identity Pod annotation hijacking",
+      "title_ko": "AKS Workload Identity Pod 어노테이션 탈취",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_j_aks_supplychain.rs"
+    },
+    {
+      "id": "DET-102",
+      "domain": "domain_j_aks_supplychain_billing",
+      "attack_path_id": "AP-26",
+      "rule_id": "sub-shield.ap-26",
+      "mitre": "T1610",
+      "title_en": "Malicious Kubernetes Admission Webhook secret exfil",
+      "title_ko": "K8s 외부 악성 Admission Webhook 등록",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_j_aks_supplychain.rs"
+    },
+    {
+      "id": "DET-103",
+      "domain": "domain_j_aks_supplychain_billing",
+      "attack_path_id": "AP-26",
+      "rule_id": "sub-shield.ap-26",
+      "mitre": "T1611",
+      "title_en": "AKS privileged/hostPath Pod harvesting Key Vault CSI",
+      "title_ko": "AKS privileged/hostPath Pod의 KV CSI 시크릿 수확",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_j_aks_supplychain.rs"
+    },
+    {
+      "id": "DET-104",
+      "domain": "domain_j_aks_supplychain_billing",
+      "attack_path_id": "AP-26",
+      "rule_id": "sub-shield.ap-26",
+      "mitre": "T1552.001",
+      "title_en": "Non-CI Terraform/Bicep tfstate Blob credential harvest",
+      "title_ko": "비CI 주체의 terraform.tfstate Blob 평문 시크릿 열람",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_j_aks_supplychain.rs"
+    },
+    {
+      "id": "DET-105",
+      "domain": "domain_j_aks_supplychain_billing",
+      "attack_path_id": "AP-26",
+      "rule_id": "sub-shield.ap-26",
+      "mitre": "T1556",
+      "title_en": "CI/CD OIDC Environment required-reviewers removal",
+      "title_ko": "CI/CD 프로덕션 환경 승인자 보호 규칙 해제",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_j_aks_supplychain.rs"
+    },
+    {
+      "id": "DET-106",
+      "domain": "domain_j_aks_supplychain_billing",
+      "attack_path_id": "AP-26",
+      "rule_id": "sub-shield.ap-26",
+      "mitre": "T1195.001",
+      "title_en": "Azure Artifacts / Registry Dependency Confusion pull",
+      "title_ko": "Azure Artifacts 업스트림 Dependency Confusion 감염",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_j_aks_supplychain.rs"
+    },
+    {
+      "id": "DET-107",
+      "domain": "domain_j_aks_supplychain_billing",
+      "attack_path_id": "AP-26",
+      "rule_id": "sub-shield.ap-26",
+      "mitre": "T1496",
+      "title_en": "24h cross-subscription GPU VM / AKS GPU hijacking",
+      "title_ko": "24시간 다중 구독 GPU VM/AKS GPU 노드풀 대량 생성",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_j_aks_supplychain.rs"
+    },
+    {
+      "id": "DET-108",
+      "domain": "domain_j_aks_supplychain_billing",
+      "attack_path_id": "AP-26",
+      "rule_id": "sub-shield.ap-26",
+      "mitre": "T1566",
+      "title_en": "Azure Communication Services / Exchange mass-send hijack",
+      "title_ko": "ACS/Exchange 대량 발송 권한 탈취·BEC 악용",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_j_aks_supplychain.rs"
+    },
+    {
+      "id": "DET-109",
+      "domain": "domain_j_aks_supplychain_billing",
+      "attack_path_id": "AP-26",
+      "rule_id": "sub-shield.ap-26",
+      "mitre": "T1496",
+      "title_en": "Non-finance Azure Marketplace SaaS billing fraud",
+      "title_ko": "비재무 주체의 Azure Marketplace 고액 SaaS 무단 구매",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_j_aks_supplychain.rs"
+    },
+    {
+      "id": "DET-110",
+      "domain": "domain_j_aks_supplychain_billing",
+      "attack_path_id": "AP-26",
+      "rule_id": "sub-shield.ap-26",
+      "mitre": "T1195.002",
+      "title_en": "GitOps ArgoCD / Flux source repository URL hijacking",
+      "title_ko": "GitOps(ArgoCD/Flux) 리포지토리 소스 URL 변조",
+      "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_j_aks_supplychain.rs"
+    }
+  ]
+}

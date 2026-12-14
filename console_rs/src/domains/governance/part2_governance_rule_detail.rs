@@ -1048,26 +1048,60 @@ pub(super) async fn api_governance_ontology_instances(
         || params.contains_key("resource_type")
         || has_structured_or_tag_query;
     let contract = json!({ "panel": "ontology", "layout": "3-zone", "state_axes": ["operational", "availability", "configuration"], "mutation_authority": false });
-    if has_structured_or_tag_query && state.db.is_configured() {
-        let merged = [
-            sub_param.map(|v| format!("sub:{v}")),
-            params.get("rg").map(|v| format!("rg:{v}")),
-            params.get("env").map(|v| format!("env:{v}")),
-            params.get("tag").map(|v| format!("tag:{v}")),
-            params.get("search").cloned(),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" ");
-        let db_payload = gov_repo::fetch_ontology_instances(
-            &state.db,
-            (!merged.is_empty()).then_some(merged.as_str()),
-            params.get("resource_type").map(String::as_str),
-            query_usize(&params, "limit"),
-            query_usize(&params, "offset"),
-        )
-        .await;
+    if state.db.is_configured() {
+        static ONTO_LIST_CACHE: OnceLock<
+            crate::perf_http::SingleflightTtlCache<String, Value>,
+        > = OnceLock::new();
+        let cache = ONTO_LIST_CACHE.get_or_init(|| {
+            crate::perf_http::SingleflightTtlCache::new(std::time::Duration::from_secs(15), 64)
+        });
+        let merged = if has_structured_or_tag_query {
+            [
+                sub_param.map(|v| format!("sub:{v}")),
+                params.get("rg").map(|v| format!("rg:{v}")),
+                params.get("env").map(|v| format!("env:{v}")),
+                params.get("tag").map(|v| format!("tag:{v}")),
+                params.get("search").cloned(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ")
+        } else {
+            params.get("search").cloned().unwrap_or_default()
+        };
+        let rtype = params.get("resource_type").cloned();
+        let lim = query_usize(&params, "limit");
+        let off = query_usize(&params, "offset");
+        let cache_key = format!(
+            "{}::onto::{}::{:?}::{:?}::{:?}",
+            state.db.cache_scope_key(),
+            merged,
+            rtype,
+            lim,
+            off,
+        );
+        let db = state.db.clone();
+        let loaded = cache
+            .get_or_try_load(cache_key, false, || async move {
+                let v = gov_repo::fetch_ontology_instances(
+                    &db,
+                    (!merged.is_empty()).then_some(merged.as_str()),
+                    rtype.as_deref(),
+                    lim,
+                    off,
+                )
+                .await;
+                if is_repo_measured(&v) {
+                    Ok(v)
+                } else {
+                    Err(v)
+                }
+            })
+            .await;
+        let db_payload = match loaded {
+            Ok(v) | Err(v) => v,
+        };
         if is_repo_measured(&db_payload) {
             return postgres_measured_envelope(
                 "/api/v4/governance/ontology/instances",

@@ -266,9 +266,99 @@ pub(super) struct AppState {
     pub(super) authenticator: OperatorAuthenticator,
     pub(super) store: RuntimeStateStore,
     pub(super) infra: crate::live_infra::LiveInfraHandle,
+    pub(super) started_at: std::time::Instant,
     pub(super) active_sse_leases: Arc<AtomicUsize>,
     pub(super) requests_total: Arc<AtomicUsize>,
     pub(super) causal_inferences_total: Arc<AtomicUsize>,
+}
+
+pub(super) fn read_process_rss_mb() -> Option<f64> {
+    let status = fs::read_to_string("/proc/self/status").ok()?;
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("VmRSS:") {
+            let kb: f64 = rest.split_whitespace().next()?.parse().ok()?;
+            if kb.is_finite() && kb > 0.0 {
+                return Some((kb / 1024.0 * 10.0).round() / 10.0);
+            }
+        }
+    }
+    None
+}
+
+fn ct_header_matches_env(headers: &HeaderMap, env_key: &str, header_name: &str, min_len: usize) -> bool {
+    use subtle::ConstantTimeEq as _;
+    let Ok(expected) = std::env::var(env_key) else {
+        return false;
+    };
+    let expected = expected.trim();
+    if expected.len() < min_len {
+        return false;
+    }
+    let Some(provided) = headers
+        .get(header_name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+    else {
+        return false;
+    };
+    if provided.len() != expected.len() {
+        return false;
+    }
+    bool::from(provided.as_bytes().ct_eq(expected.as_bytes()))
+}
+
+fn is_executor_authority_boundary(service_id: &str, path: &str) -> bool {
+    service_id == "isolated-executor" || path.starts_with("/internal/executor/")
+}
+
+fn verify_internal_service_token(headers: &HeaderMap) -> bool {
+    ct_header_matches_env(headers, "FDAI_INTERNAL_SERVICE_TOKEN", "x-fdai-internal-token", 16)
+        || ct_header_matches_env(headers, "FDAI_OPERATOR_CONTROL_TOKEN", "x-fdai-operator-token", 16)
+}
+
+fn verify_executor_dispatch_token(headers: &HeaderMap) -> bool {
+    ct_header_matches_env(headers, "FDAI_EXECUTOR_DISPATCH_TOKEN", "x-fdai-executor-token", 16)
+}
+
+async fn enforce_service_route_auth(
+    State(state): State<AppState>,
+    req: Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let method = req.method().clone();
+    let path = req.uri().path();
+    if method == Method::OPTIONS || matches!(path, "/healthz" | "/readyz" | "/metrics") {
+        return next.run(req).await;
+    }
+    if matches!(state.cfg.service_id.as_str(), "hub" | "release-hub") {
+        // Lifecycle Hub and Release Hub enforce their own fail-closed `check_trusted_host` +
+        // `enforce_hub_remote_auth` middleware on service routes, distinguishing local loopback
+        // bootstrap, public read-only catalog/install endpoints, and remote Entra JWT auth.
+        return next.run(req).await;
+    }
+    if is_executor_authority_boundary(&state.cfg.service_id, path) {
+        if verify_executor_dispatch_token(req.headers()) {
+            return next.run(req).await;
+        }
+    } else if verify_internal_service_token(req.headers()) {
+        return next.run(req).await;
+    }
+    let auth_header = header_str(req.headers(), header::AUTHORIZATION);
+    let required_roles = if method == Method::GET || method == Method::HEAD {
+        READER_ROLES.as_slice()
+    } else if path == "/ocr/extract"
+        || path == "/internal/executor/dry-run"
+        || path.starts_with("/documents/")
+        || path.starts_with("/knowledge/")
+    {
+        CONTRIBUTOR_ROLES.as_slice()
+    } else {
+        APPROVAL_ROLES.as_slice()
+    };
+    match state.authenticator.require_any(auth_header, required_roles).await {
+        Ok(_) => next.run(req).await,
+        Err(err) => auth_error_response(&err),
+    }
 }
 
 pub(super) struct SseLeaseGuard {
@@ -350,16 +440,21 @@ pub(super) fn build_axum_router_with_store_infra_and_routes(
         authenticator,
         store,
         infra,
+        started_at: std::time::Instant::now(),
         active_sse_leases: Arc::new(AtomicUsize::new(0)),
         requests_total: Arc::new(AtomicUsize::new(0)),
         causal_inferences_total: Arc::new(AtomicUsize::new(0)),
     };
     let fallback_app = Router::new()
         .fallback(dispatch_axum_request)
-        .with_state(state);
+        .with_state(state.clone());
     if let Some(routes) = service_routes {
+        let guarded_routes = routes.layer(axum::middleware::from_fn_with_state(
+            state,
+            enforce_service_route_auth,
+        ));
         Router::new()
-            .merge(routes)
+            .merge(guarded_routes)
             .fallback_service(fallback_app)
             .layer(cors_layer)
     } else {

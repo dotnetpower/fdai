@@ -1,0 +1,127 @@
+{
+  "schemaVersion": "1.0",
+  "name": "FDAI Presentation Editorial Policy",
+  "description": "Single source of truth for presentation tone, canonical terminology, and overstatement prevention across PPTX generation and copy review.",
+  "tonePrinciples": [
+    "Lead with what the reader can understand, decide, or verify rather than marketing superlatives.",
+    "Write concrete mechanism and boundary statements: actor + action + evidence or constraint + result.",
+    "Explicitly label current implementation, examples, targets, and in-progress scope.",
+    "Never equate correlation with causation, or API acceptance with verified operational effect.",
+    "Reserve '취약점' strictly for officially registered CVEs or KEVs; use '노출 위험' or '사전 점검 신호' otherwise."
+  ],
+  "termReplacements": [
+    {
+      "id": "term-observation-mode",
+      "avoid": "섀도우 관측",
+      "prefer": "관찰 모드",
+      "severity": "error",
+      "reason": "Use FDAI canonical display term '관찰 모드' instead of mixed loanword '섀도우 관측'."
+    },
+    {
+      "id": "term-shadow-mode",
+      "avoid": "섀도우 모드",
+      "prefer": "관찰 모드",
+      "severity": "warn",
+      "reason": "Prefer plain Korean display term '관찰 모드' in presentation copy."
+    },
+    {
+      "id": "term-human-approval",
+      "avoid": "인간 승인",
+      "prefer": "사람 승인",
+      "severity": "error",
+      "reason": "Use FDAI canonical display term '사람 승인' (see manual-studio Tone Rules)."
+    },
+    {
+      "id": "term-blast-radius",
+      "avoid": "영향 반경",
+      "prefer": "영향 범위",
+      "severity": "warn",
+      "reason": "Prefer plain display term '영향 범위' over literal translation '영향 반경'."
+    },
+    {
+      "id": "term-unregistered-vuln",
+      "avoid": "미지 취약점",
+      "prefer": "사전 점검 신호",
+      "severity": "error",
+      "reason": "Reserve '취약점' strictly for registered CVEs/KEVs."
+    },
+    {
+      "id": "term-zeroday-lens",
+      "avoid": "0-Day 렌즈",
+      "prefer": "사전 보안 점검",
+      "severity": "error",
+      "reason": "Avoid speculative '0-Day 렌즈' phrasing in presentation copy."
+    },
+    {
+      "id": "term-ironclad",
+      "avoid": "철통방어",
+      "prefer": "보안 가드",
+      "severity": "error",
+      "reason": "Prohibited exaggerated security term; use '보안 가드' or '보안 기준 충족'."
+    }
+  ],
+  "overstatementPatterns": [
+    {
+      "id": "overstate-nextgen",
+      "pattern": "차세대",
+      "severity": "error",
+      "suggestion": "Remove marketing adjective '차세대' and describe the concrete operating role."
+    },
+    {
+      "id": "overstate-zero-latency",
+      "pattern": "지연\\s*없이|무지연",
+      "severity": "error",
+      "suggestion": "Replace absolute zero-latency claim with '실시간으로' or a measured latency window."
+    },
+    {
+      "id": "overstate-no-spof",
+      "pattern": "단일\\s*장애점\\s*없이",
+      "severity": "error",
+      "suggestion": "State the actual architectural isolation mechanism (e.g., '공유 가변 상태 없이 독립적으로')."
+    },
+    {
+      "id": "overstate-perfect",
+      "pattern": "완벽한|완벽하게|무결점|원천\\s*차단|전혀\\s*없는",
+      "severity": "error",
+      "suggestion": "Avoid absolute guarantees; specify bounded controls, gates, or failure handling."
+    },
+    {
+      "id": "overstate-superlative",
+      "pattern": "혁신적|압도적|최고의|세계\\s*최초|전례\\s*없는|재정의하다",
+      "severity": "warn",
+      "suggestion": "Replace promotional phrasing with measurable operating behavior and reader outcomes."
+    },
+    {
+      "id": "overstate-millisecond-unverified",
+      "pattern": "밀리초\\s*단위",
+      "severity": "warn",
+      "suggestion": "Only cite latency units when backed by a measured benchmark in facts.json."
+    }
+  ],
+  "contextQualifiers": [
+    {
+      "id": "qualify-subscription-scale",
+      "pattern": "50\\+\\s*(?:Azure\\s*)?구독|50개\\s*이상\\s*구독",
+      "requireOneOf": ["목표", "규모", "환경", "대상", "멀티"],
+      "severity": "warn",
+      "suggestion": "Qualify multi-subscription scale with context such as '멀티 구독 환경', '대상 규모', or '목표'."
+    }
+  ],
+  "audiencePresets": {
+    "executive": {
+      "label": "Executive Briefing",
+      "maxWordsPerSlide": 75,
+      "guidance": "Focus on operating risk, decision clarity, governance boundaries, and phased adoption."
+    },
+    "architecture": {
+      "label": "Technical Architecture",
+      "maxWordsPerSlide": 95,
+      "guidance": "Show explicit boundaries, contracts, event flows, and failure modes without marketing fluff."
+    },
+    "customer": {
+      "label": "Customer Proposal",
+      "maxWordsPerSlide": 80,
+      "guidance": "Keep claims verifiable, separate current capabilities from roadmap targets, and start with read-only observation."
+    }
+  }
+}

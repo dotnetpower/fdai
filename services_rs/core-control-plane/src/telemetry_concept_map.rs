@@ -49,6 +49,18 @@ pub fn canonical_concept_for_metric(raw_concept: &str) -> &'static str {
         "traffic_load_surge"
     } else if low.contains("recovery") || low.contains("backup") {
         "recovery_readiness_gap"
+    } else if low.contains("entra_mfa_block") || low.contains("mfa_challenge") {
+        "entra_mfa_block_rate"
+    } else if low.contains("entra_ropc") || low.contains("ropc_bypass") {
+        "entra_ropc_success_rate"
+    } else if low.contains("ephemeral_secret") || low.contains("app_credential") {
+        "entra_ephemeral_secret_rate"
+    } else if low.contains("ai_account_put") || low.contains("ai_sprawl") {
+        "arm_ai_account_put_rate"
+    } else if low.contains("ai_listkeys") || low.contains("api_key_extract") {
+        "arm_ai_listkeys_rate"
+    } else if low.contains("aoai_token") || low.contains("prompttokens") {
+        "aoai_dataplane_token_rate"
     } else {
         "unclassified_telemetry_signal"
     }

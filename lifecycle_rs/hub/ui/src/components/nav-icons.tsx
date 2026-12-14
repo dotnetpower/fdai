@@ -47,3 +47,32 @@ export function CatalogIcon(): JSX.Element {
     </svg>
   );
 }
+
+export function DeployIcon(): JSX.Element {
+  return (
+    <svg {...iconProps} aria-hidden="true">
+      <path d="M12 3 V15" />
+      <path d="M7.5 10.5 L12 15 L16.5 10.5" />
+      <path d="M4 17 V19 A2 2 0 0 0 6 21 H18 A2 2 0 0 0 20 19 V17" />
+    </svg>
+  );
+}
+
+export function ReleasesIcon(): JSX.Element {
+  return (
+    <svg {...iconProps} aria-hidden="true">
+      <path d="M21 16 V8 A2 2 0 0 0 20 6.27 L13 2.27 A2 2 0 0 0 11 2.27 L4 6.27 A2 2 0 0 0 3 8 V16 A2 2 0 0 0 4 17.73 L11 21.73 A2 2 0 0 0 13 21.73 L20 17.73 A2 2 0 0 0 21 16 Z" />
+      <path d="M3.27 6.96 L12 12.01 L20.73 6.96" />
+      <path d="M12 22.08 V12" />
+    </svg>
+  );
+}
+
+export function AuditIcon(): JSX.Element {
+  return (
+    <svg {...iconProps} aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7 V12 L15 14" />
+    </svg>
+  );
+}

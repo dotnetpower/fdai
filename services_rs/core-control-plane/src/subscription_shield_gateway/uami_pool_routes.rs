@@ -560,6 +560,17 @@ pub(super) async fn execute_arg_uami_pool_collection(
                 .iter()
                 .filter(|n| n.title_en.contains("[AP-15]") && n.should_deliver_now)
                 .count();
+            let ext_ap_cnt = eval_resp
+                .assessment
+                .attack_paths
+                .iter()
+                .filter(|p| {
+                    p.signature_id
+                        .strip_prefix("AP-")
+                        .and_then(|n| n.parse::<u16>().ok())
+                        .is_some_and(|n| (17..=30).contains(&n))
+                })
+                .count();
             let inv_deliv = eval_resp
                 .assessment
                 .notifications
@@ -572,6 +583,7 @@ pub(super) async fn execute_arg_uami_pool_collection(
                 "subscription_id": sub_id,
                 "ap15_findings": ap15_cnt,
                 "ap15_alerts_delivered": ap15_deliv,
+                "extended_ap_findings": ext_ap_cnt,
                 "invariant_alerts_delivered": inv_deliv,
                 "invariant_violations_count": eval_resp.invariant_violations_count,
                 "total_attack_paths": eval_resp.assessment.attack_paths.len(),

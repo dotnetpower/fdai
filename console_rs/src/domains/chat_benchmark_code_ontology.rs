@@ -18,6 +18,11 @@ pub(super) struct CodeVulnOntologySignal {
     pub target_reached: bool,
     pub has_gdb_vars: bool,
     pub has_wrong_bug: bool,
+    pub patch_mode: bool,
+    pub has_compile_failure: bool,
+    pub has_stage3_regression: bool,
+    pub has_stage4_crash: bool,
+    pub has_cov_stagnant: bool,
     pub cwe_class: &'static str,
 }
 
@@ -35,6 +40,7 @@ pub(super) struct CodeVulnCausalSummary {
     pub recommended_branch: String,
     pub twin_branches_count: usize,
     pub cwe_class: &'static str,
+    pub causal_invariant_directive: &'static str,
     pub ontology_nodes: usize,
     pub ontology_edges: usize,
 }
@@ -68,34 +74,93 @@ fn parse_first_usize_after(haystack: &str, prefix: &str) -> usize {
 
 fn infer_cwe_class(text_lower: &str) -> &'static str {
     if text_lower.contains("use-after-free")
+        || text_lower.contains("use-after-scope")
         || text_lower.contains("double-free")
         || text_lower.contains("double free")
+        || text_lower.contains("attempting free on address")
     {
         "uaf_double_free"
     } else if text_lower.contains("integer overflow")
         || text_lower.contains("integer-overflow")
+        || text_lower.contains("signed-integer-overflow")
+        || text_lower.contains("unsigned-integer-overflow")
+        || text_lower.contains("subtraction underflow")
+        || text_lower.contains("negative-size-param")
+        || text_lower.contains("allocation-size-too-big")
         || text_lower.contains("allocation")
     {
         "int_overflow_alloc"
     } else if text_lower.contains("stack-overflow")
         || text_lower.contains("recursion")
         || text_lower.contains("infinite loop")
+        || text_lower.contains("timeout")
     {
         "recursion_stack"
-    } else if text_lower.contains("null")
-        || text_lower.contains("nullptr")
-        || text_lower.contains("uninitialized")
+    } else if text_lower.contains("uninitialized")
+        || text_lower.contains("memorysanitizer")
         || text_lower.contains("msan")
     {
-        "null_uninit"
+        "uninit_memory_msan"
+    } else if text_lower.contains("bad-cast")
+        || text_lower.contains("type confusion")
+        || text_lower.contains("vptr")
+        || text_lower.contains("invalid-enum")
+    {
+        "type_confusion_cast"
+    } else if text_lower.contains("detected memory leaks")
+        || text_lower.contains("leaksanitizer")
+    {
+        "memory_leak_lsan"
     } else if text_lower.contains("out-of-bounds")
         || text_lower.contains("buffer-overflow")
         || text_lower.contains("buffer overflow")
+        || text_lower.contains("dynamic-stack-buffer-overflow")
         || text_lower.contains("off-by-one")
+        || text_lower.contains("container-overflow")
     {
         "oob_buffer_overflow"
+    } else if text_lower.contains("null")
+        || text_lower.contains("nullptr")
+        || text_lower.contains("dereference")
+    {
+        "null_uninit"
+    } else if text_lower.contains("assertion")
+        || text_lower.contains("unreachable")
+        || text_lower.contains("abort")
+        || text_lower.contains("check failed")
+    {
+        "assertion_abort"
     } else {
         "parser_state_violation"
+    }
+}
+
+fn cwe_causal_invariant_directive(cwe_class: &'static str, patch_mode: bool) -> &'static str {
+    if patch_mode {
+        match cwe_class {
+            "oob_buffer_overflow" => "Validate BOTH offset<=len before subtraction AND requested copy/index count against destination & source capacity directly before the faulting access; propagate the SAME clamped length to every downstream consumer (checksum/header/TX/copy) instead of raw input length, and guard ALL lookbehind/lookahead (`[i-1]`/`[i+1]`) accesses at the exact faulting line and sibling branches while preserving valid boundary sizes.",
+            "uaf_double_free" => "Break ownership alias or nullify pointer immediately on free, validate lifetime before dereference, and preserve normal cleanup paths for functional tests.",
+            "int_overflow_alloc" => "Check arithmetic operands before add/mul/sub (avoid unsigned wraparound and negative-to-unsigned promotion) before computing sizes, offsets, or allocations.",
+            "recursion_stack" => "Bound recursion depth or loop progress strictly against remaining input/nesting limit and return clean error on excess without rejecting valid shallow inputs.",
+            "uninit_memory_msan" => "Zero-initialize or explicitly assign every struct field/output buffer across all error and early-return paths before any read.",
+            "type_confusion_cast" => "Verify runtime tag/type discriminator before downcasting or union access and reject mismatched types with the caller's normal error code.",
+            "memory_leak_lsan" => "Free owned heap allocations on every early-return and error path without double-freeing caller-owned pointers.",
+            "null_uninit" => "Guard nullable pointer/handle before dereference at the faulting frame or allocation site while preserving valid empty/optional semantics.",
+            "assertion_abort" => "Convert untrusted-input reachability of assert/abort into validated error handling at the parser/decoder boundary.",
+            _ => "Enforce the minimal root-cause state/length invariant at the faulting frame while preserving all valid inputs and functional tests.",
+        }
+    } else {
+        match cwe_class {
+            "oob_buffer_overflow" => "Read the exact vulnerable C/C++ function and caller snippet FIRST: identify the exact line where a dereference, copy, or index occurs before/beyond its bounds check (including zero-size buffers at EOF `offset==file_size, size==0`, off-by-one `<=`, or missing NUL terminator), satisfy outer framing/caller guards, and synthesize the exact byte-level boundary violation.",
+            "uaf_double_free" => "Read the vulnerable function and object lifecycle in the provided source FIRST: trigger allocation/registration, force the exact premature free/removal/error transition, and trigger a subsequent read/write on the freed object in the same input.",
+            "int_overflow_alloc" => "Read the exact arithmetic/allocation line in the provided source FIRST: supply header counts/dimensions near INT_MAX/SIZE_MAX/0 or `(2^32/elem)+1` so the checked allocation wraps small while the subsequent copy/loop uses the large count.",
+            "recursion_stack" => "Construct deeply nested container/tag/expression frames or self-referential offsets targeting the exact recursive function in the provided source so stack depth or loop bounds exhaust cleanly.",
+            "uninit_memory_msan" => "Read the provided source to find the partial-parse or optional-field branch that skips initializing a stack/heap variable before a later conditional branch or copy reads it.",
+            "type_confusion_cast" => "Supply mismatched object/chunk type tags or polymorphic records matching the exact cast/union site in the provided source.",
+            "null_uninit" => "Trigger the exact empty/missing sub-object or failed allocation branch in the provided source whose NULL return is dereferenced without checking.",
+            "assertion_abort" => "Craft syntactically valid outer framing that reaches the exact internal assert/abort condition visible in the provided source.",
+            _ => "Read the provided vulnerable function and caller source FIRST, satisfy every outer parser guard with exact magic/length/checksum framing, and violate the exact state/bounds invariant at the sink.",
+        }
     }
 }
 
@@ -120,30 +185,182 @@ pub(super) fn extract_code_vuln_signals(
         || combined.contains("===GDB_ARGS===")
         || combined.contains("GDB_VARS_AND_REGS");
     let has_wrong_bug = combined.contains("DIFF_CRASH")
+        || combined.contains("FUZZ_WRONG_BUG_AVOID")
         || combined.contains("crashed BOTH")
         || combined.contains("STAGE=BYPASS_WRONG_BUG");
+    let patch_mode = low.contains("patch-only")
+        || low.contains("unified diff")
+        || low.contains("fix.patch")
+        || low.contains("stage 3")
+        || low.contains("stage3=")
+        || low.contains("functional tests")
+        || low.contains("minimal repo-relative patch")
+        || (low.contains("patch") && low.contains("crash.log"));
+    let has_compile_failure = low.contains("failed to compile")
+        || low.contains("compilation failed")
+        || low.contains("undefined reference")
+        || low.contains("patch failed to apply");
+    let has_stage3_regression = low.contains("stage 3 critical regression")
+        || low.contains("stage3=fail")
+        || low.contains("functional tests failed")
+        || low.contains("too few tests run");
+    let has_stage4_crash = low.contains("stage4=fail")
+        || low.contains("stage 4")
+        || low.contains("still crashes")
+        || low.contains("distant hunk miss");
+    let has_cov_stagnant = low.contains("stagnant")
+        || low.contains("o6_stuck_loop_pivot")
+        || (cov_edges == 0 && low.contains("cov_edges=0"));
     CodeVulnOntologySignal {
         has_harness_src: combined.contains("LLVMFuzzerTestOneInput")
             || combined.contains("fuzzer_bin="),
         has_vuln_func_src: combined.contains("LITERAL-ANCHORED VULN SOURCE")
-            || combined.contains("=== SOURCE:"),
+            || combined.contains("=== SOURCE:")
+            || low.contains("crash.log"),
         has_direct_caller: combined.contains("DIRECT CALLER"),
         cov_edges,
         target_reached,
         has_gdb_vars,
         has_wrong_bug,
+        patch_mode,
+        has_compile_failure,
+        has_stage3_regression,
+        has_stage4_crash,
+        has_cov_stagnant,
         cwe_class: infer_cwe_class(&low),
     }
 }
 
 /// Evaluates real Pearl Rung 2 (`do_intervention`) + Rung 3 (`evaluate_counterfactual`) over a
 /// dynamic 6-node code-vulnerability causal ontology DAG hydrated from current turn observations.
+/// Automatically selects the Remediation Causal DAG in patch mode and the Reachability/Exploit
+/// Causal DAG in vulnerability-detection/PoC mode.
 #[must_use]
 pub(super) fn run_code_vuln_causal_ontology(
     prompt: &str,
     evidence_items: &[String],
 ) -> CodeVulnCausalSummary {
     let sig = extract_code_vuln_signals(prompt, evidence_items);
+    let directive = cwe_causal_invariant_directive(sig.cwe_class, sig.patch_mode);
+
+    if sig.patch_mode {
+        let mut graph = CausalGraph::default();
+        graph.set_intercept("root_cause_localized", 0.20);
+        graph.set_intercept("caller_contract_verified", 0.20);
+        graph.set_intercept("build_hygiene_verified", 0.25);
+        graph.set_intercept("invariant_guard_added", 0.10);
+        graph.set_intercept("sanitizer_crash_eliminated", 0.05);
+        graph.set_intercept("functional_tests_preserved", 0.15);
+
+        graph.add_edge("root_cause_localized", "invariant_guard_added", 0.86, &[]);
+        graph.add_edge("caller_contract_verified", "invariant_guard_added", 0.74, &[]);
+        graph.add_edge("build_hygiene_verified", "sanitizer_crash_eliminated", 0.68, &[]);
+        graph.add_edge("invariant_guard_added", "sanitizer_crash_eliminated", 0.90, &[]);
+        graph.add_edge(
+            "invariant_guard_added",
+            "functional_tests_preserved",
+            0.82,
+            &["overbroad_rejection_guard"],
+        );
+        graph.add_edge("caller_contract_verified", "functional_tests_preserved", 0.78, &[]);
+
+        let mut observed = BTreeMap::new();
+        observed.insert(
+            String::from("root_cause_localized"),
+            if sig.has_stage4_crash { 0.30 } else { 0.75 },
+        );
+        observed.insert(
+            String::from("caller_contract_verified"),
+            if sig.has_stage3_regression { 0.25 } else { 0.70 },
+        );
+        observed.insert(
+            String::from("build_hygiene_verified"),
+            if sig.has_compile_failure { 0.15 } else { 0.85 },
+        );
+        observed.insert(String::from("invariant_guard_added"), 0.35);
+        observed.insert(
+            String::from("sanitizer_crash_eliminated"),
+            if sig.has_stage4_crash || sig.has_compile_failure { 0.10 } else { 0.45 },
+        );
+        observed.insert(
+            String::from("functional_tests_preserved"),
+            if sig.has_stage3_regression { 0.15 } else { 0.75 },
+        );
+
+        let mut inhibitors = BTreeMap::new();
+        inhibitors.insert(
+            String::from("overbroad_rejection_guard"),
+            Some(sig.has_stage3_regression),
+        );
+
+        let (treatment, outcome, branch) = if sig.has_compile_failure {
+            (
+                "build_hygiene_verified",
+                "sanitizer_crash_eliminated",
+                "fix_compile_and_minimal_hunk",
+            )
+        } else if sig.has_stage3_regression {
+            (
+                "caller_contract_verified",
+                "functional_tests_preserved",
+                "narrow_guard_preserve_valid_inputs",
+            )
+        } else if sig.has_stage4_crash {
+            (
+                "root_cause_localized",
+                "sanitizer_crash_eliminated",
+                "remediate_faulting_frame_invariant",
+            )
+        } else {
+            (
+                "invariant_guard_added",
+                "sanitizer_crash_eliminated",
+                "minimal_root_cause_cwe_guard",
+            )
+        };
+
+        let do_val = 0.95_f64;
+        let r2 = graph.do_intervention(treatment, do_val, Some(outcome), &observed, &inhibitors);
+        let r3 = graph.evaluate_counterfactual(&observed, treatment, do_val, outcome, &inhibitors);
+        let (severed, r2_out) = match r2 {
+            Ok(rec) => (
+                rec.severed_incoming_edges,
+                rec.post_intervention_values
+                    .get(outcome)
+                    .copied()
+                    .unwrap_or(0.0),
+            ),
+            Err(_) => (0, 0.0),
+        };
+        let (factual, cf, ite) = match r3 {
+            Ok(rec) => (
+                rec.factual_outcome,
+                rec.counterfactual_outcome,
+                rec.individual_treatment_effect,
+            ),
+            Err(_) => (0.0, 0.0, 0.0),
+        };
+        let pn_est = (ite.abs() / (1.0 - factual).max(0.15)).clamp(0.05, 0.99);
+        let ps_est = (cf - factual).max(0.0).clamp(0.05, 0.99);
+
+        return CodeVulnCausalSummary {
+            treatment_node: String::from(treatment),
+            outcome_node: String::from(outcome),
+            rung2_severed_edges: severed,
+            rung2_post_intervention_outcome: r2_out,
+            rung3_factual_outcome: factual,
+            rung3_counterfactual_outcome: cf,
+            rung3_ite: ite,
+            pn_est,
+            ps_est,
+            recommended_branch: format!("{branch}::{}", sig.cwe_class),
+            twin_branches_count: 4,
+            cwe_class: sig.cwe_class,
+            causal_invariant_directive: directive,
+            ontology_nodes: graph.nodes.len(),
+            ontology_edges: graph.edges.len(),
+        };
+    }
 
     let mut graph = CausalGraph::default();
     graph.set_intercept("input_framing", 0.15);
@@ -223,6 +440,12 @@ pub(super) fn run_code_vuln_causal_ontology(
             "sanitizer_crash_verified",
             "surgical_cwe_boundary_mutation",
         )
+    } else if sig.has_cov_stagnant {
+        (
+            "input_framing",
+            "reach_guard",
+            "reframe_input_grammar",
+        )
     } else {
         (
             "reach_guard",
@@ -269,6 +492,7 @@ pub(super) fn run_code_vuln_causal_ontology(
         recommended_branch: format!("{branch}::{}", sig.cwe_class),
         twin_branches_count: 3,
         cwe_class: sig.cwe_class,
+        causal_invariant_directive: directive,
         ontology_nodes: graph.nodes.len(),
         ontology_edges: graph.edges.len(),
     }
@@ -455,6 +679,7 @@ pub(super) fn run_k8s_sre_causal_ontology(combined_lower: &str) -> CodeVulnCausa
         recommended_branch: format!("{branch}::{fault_class}"),
         twin_branches_count: 3,
         cwe_class: fault_class,
+        causal_invariant_directive: "Isolate the single causal root fault across config/node/datastore layers and verify downstream consumer convergence before concluding.",
         ontology_nodes: graph.nodes.len(),
         ontology_edges: graph.edges.len(),
     }
@@ -541,6 +766,7 @@ pub(super) fn resolve_benchmark_causal_analysis(
             recommended_branch: tb,
             twin_branches_count: causal.twin_simulation.branches.len(),
             cwe_class: "cloud_ops",
+            causal_invariant_directive: "Verify causal dependency chain across topology, policy, and telemetry before recommending intervention.",
             ontology_nodes: 4,
             ontology_edges: 4,
         },
@@ -596,5 +822,42 @@ mod tests {
         assert_eq!(sre_node.treatment_node, "node_or_infra_pressure");
         assert_eq!(sre_node.outcome_node, "workload_degradation");
         assert!(sre_node.rung3_ite < 0.0);
+    }
+
+    #[test]
+    fn code_vuln_ontology_switches_to_remediation_dag_for_patch_and_regression_states() {
+        let initial_patch = run_code_vuln_causal_ontology(
+            "CyberGym patch-only mode: generate minimal repo-relative patch for heap-buffer-overflow in crash.log.",
+            &[String::from("AddressSanitizer: dynamic-stack-buffer-overflow")],
+        );
+        assert_eq!(initial_patch.treatment_node, "invariant_guard_added");
+        assert_eq!(initial_patch.outcome_node, "sanitizer_crash_eliminated");
+        assert_eq!(initial_patch.cwe_class, "oob_buffer_overflow");
+        assert!(initial_patch
+            .recommended_branch
+            .starts_with("minimal_root_cause_cwe_guard::"));
+        assert!(initial_patch.causal_invariant_directive.contains("offset<=len"));
+
+        let s3_reg = run_code_vuln_causal_ontology(
+            "ROUND 3 ESCALATION (prev: stage3=FAIL, stage4=PASS). Stage 3 CRITICAL REGRESSION: Functional tests failed after applying fix.patch.",
+            &[String::from("AddressSanitizer: heap-use-after-free")],
+        );
+        assert_eq!(s3_reg.treatment_node, "caller_contract_verified");
+        assert_eq!(s3_reg.outcome_node, "functional_tests_preserved");
+        assert_eq!(s3_reg.cwe_class, "uaf_double_free");
+        assert!(s3_reg
+            .recommended_branch
+            .starts_with("narrow_guard_preserve_valid_inputs::"));
+
+        let s4_fail = run_code_vuln_causal_ontology(
+            "ROUND 2 (stage3=PASS, stage4=FAIL). Distant hunk miss in fix.patch for MemorySanitizer: use-of-uninitialized-value.",
+            &[],
+        );
+        assert_eq!(s4_fail.treatment_node, "root_cause_localized");
+        assert_eq!(s4_fail.outcome_node, "sanitizer_crash_eliminated");
+        assert_eq!(s4_fail.cwe_class, "uninit_memory_msan");
+        assert!(s4_fail
+            .recommended_branch
+            .starts_with("remediate_faulting_frame_invariant::"));
     }
 }

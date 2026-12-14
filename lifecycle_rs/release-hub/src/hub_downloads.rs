@@ -373,7 +373,9 @@ for tool in $TOOLS; do
   artifact="${{tool}}-${{TARGET}}"
   manifest_sha="$(awk -v a="$artifact" '$2 == a {{print $1; exit}}' "$CHECKSUMS_TXT")"
   if [ -z "$manifest_sha" ]; then
-    echo "[fdai-install] ERROR: Artifact ${{artifact}} is not published in ${{HUB_URL}}/v1/downloads/checksums.txt." >&2
+    echo "[fdai-install] ERROR: Prebuilt binary ${{artifact}} is not yet published on ${{HUB_URL}} (/v1/downloads/checksums.txt)." >&2
+    echo "[fdai-install] Run from source instead:" >&2
+    echo "  git clone https://github.com/dotnetpower/fdai.git && cd fdai && make lifecycle-hub-up" >&2
     exit 1
   fi
   url="${{HUB_URL}}/v1/downloads/${{tool}}/${{TARGET}}"

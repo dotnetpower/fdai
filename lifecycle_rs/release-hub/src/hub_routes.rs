@@ -1133,4 +1133,89 @@ mod tests {
 
         srv.abort();
     }
+
+    #[tokio::test]
+    async fn uploaded_oci_manifest_and_explicit_digests_bind_into_composed_release() {
+        let st = ReleaseHubState::open_ephemeral();
+        let app = build_release_hub_router_with_state(Arc::clone(&st));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let srv = tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(listener, app).await;
+        });
+
+        let oci_payload = json!({
+            "schemaVersion": 2,
+            "mediaType": OCI_IMAGE_MANIFEST_MEDIA_TYPE,
+            "config": {"digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111", "size": 512},
+            "layers": []
+        })
+        .to_string();
+        let expected_oci_digest = format!("sha256:{}", sha256_hex(oci_payload.as_bytes()));
+
+        let (put_code, put_hdrs, _) = send_req(
+            addr.port(),
+            "PUT",
+            "/v2/fdai/console-v4/manifests/0.6.0",
+            Some(oci_payload),
+            None,
+        )
+        .await;
+        assert_eq!(put_code, StatusCode::CREATED);
+        assert_eq!(
+            put_hdrs.get("docker-content-digest").and_then(|v| v.to_str().ok()),
+            Some(expected_oci_digest.as_str())
+        );
+
+        let explicit_core = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let explicit_op = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let (compose_code, _, compose_body) = send_req(
+            addr.port(),
+            "POST",
+            "/v1/stencils/compose",
+            Some(
+                json!({
+                    "stencil_id": "lite-observe-alert",
+                    "release_version": "0.6.0",
+                    "topology_profile": "lite-observe-alert",
+                    "image_digests": {
+                        "core-control-plane": explicit_core,
+                        "operator-service": explicit_op
+                    }
+                })
+                .to_string(),
+            ),
+            None,
+        )
+        .await;
+        assert_eq!(compose_code, StatusCode::OK);
+        let composed: Value = serde_json::from_slice(&compose_body).expect("json");
+        assert_eq!(composed["release_manifest"]["images"]["console-v4"], expected_oci_digest);
+        assert_eq!(composed["release_manifest"]["images"]["core-control-plane"], explicit_core);
+        assert_eq!(composed["release_manifest"]["images"]["operator-service"], explicit_op);
+        assert_eq!(composed["footprint"]["image_provenance"]["console-v4"], "uploaded-oci-manifest");
+        assert_eq!(composed["footprint"]["image_provenance"]["core-control-plane"], "explicit-image-digest");
+        assert_eq!(composed["footprint"]["all_real_digests_bound"], true);
+
+        let (bad_dg_code, _, _) = send_req(
+            addr.port(),
+            "POST",
+            "/v1/stencils/compose",
+            Some(
+                json!({
+                    "stencil_id": "lite-observe-alert",
+                    "release_version": "0.6.0",
+                    "image_digests": {
+                        "core-control-plane": "latest"
+                    }
+                })
+                .to_string(),
+            ),
+            None,
+        )
+        .await;
+        assert_eq!(bad_dg_code, StatusCode::UNPROCESSABLE_ENTITY);
+
+        srv.abort();
+    }
 }

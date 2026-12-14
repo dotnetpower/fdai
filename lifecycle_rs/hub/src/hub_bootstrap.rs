@@ -129,15 +129,20 @@ impl BootstrapDefaults {
             .to_ascii_lowercase()
             .as_str()
         {
-            "aca" | "container-apps" => String::from("container-apps"),
-            _ => String::from("aks"),
+            "aks" => String::from("aks"),
+            _ => String::from("container-apps"),
+        };
+        let default_db = if runtime_platform == "container-apps" {
+            "postgres-aca"
+        } else {
+            "postgres-flex"
         };
         let raw_db = std::env::var("FDAI_BOOTSTRAP_DATABASE")
-            .unwrap_or_else(|_| String::from("postgres-flex"));
+            .unwrap_or_else(|_| String::from(default_db));
         let database_placement =
             validate_bootstrap_matrix(&runtime_platform, &raw_db, "production", &region)
                 .map(|v| v.database_placement)
-                .unwrap_or_else(|_| String::from("postgres-flex"));
+                .unwrap_or_else(|_| String::from(default_db));
         let deployment_mode = match std::env::var("FDAI_BOOTSTRAP_MODE")
             .unwrap_or_default()
             .trim()
@@ -411,7 +416,14 @@ pub fn validate_bootstrap_matrix(
         _ => return Err("unsupported_runtime_platform"),
     };
     let db = match database_placement.trim().to_ascii_lowercase().as_str() {
-        "" | "managed" | "postgres-flex" => "postgres-flex",
+        "" => {
+            if runtime == "container-apps" {
+                "postgres-aca"
+            } else {
+                "postgres-flex"
+            }
+        }
+        "managed" | "postgres-flex" => "postgres-flex",
         "self-hosted" => {
             if runtime == "aks" {
                 "postgres-aks"
@@ -546,6 +558,49 @@ fn sync_accounts_with_hub_entra(s: &mut BootstrapSessionState, hub: &LifecycleHu
 fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> Value {
     let active_entra = st.entra_session.read().ok().and_then(|g| g.clone());
     let telemetry = build_bootstrap_telemetry(active_entra.as_ref().map(|e| e.principal.as_str()), active_entra.as_ref().map(|e| e.auth_method.as_str()), &s.accounts, &s.runtime_platform, &s.region);
+    let (effective_release_hub_url, available_releases) = st
+        .data
+        .read()
+        .map(|guard| {
+            let url = if s.release_hub_url == DEFAULT_RELEASE_HUB_ENDPOINT
+                && !guard.release_connection.endpoint.trim().is_empty()
+            {
+                guard.release_connection.endpoint.clone()
+            } else {
+                s.release_hub_url.clone()
+            };
+            let rels: Vec<Value> = guard
+                .accepted_catalog
+                .as_ref()
+                .map(|c| {
+                    c.releases
+                        .iter()
+                        .filter(|r| !r.recalled)
+                        .filter_map(|r| {
+                            let mut channels: Vec<String> = r
+                                .channels
+                                .iter()
+                                .filter(|ch| st.dev_channel_enabled || !ch.eq_ignore_ascii_case("DEV"))
+                                .cloned()
+                                .collect();
+                            crate::hub_catalog::sort_channels_in_place(&mut channels);
+                            if !st.dev_channel_enabled && !r.channels.is_empty() && channels.is_empty() {
+                                return None;
+                            }
+                            Some(json!({
+                                "release_id": r.release_id,
+                                "channels": channels,
+                                "platform_tag": r.platform_tag,
+                                "digest": r.digest,
+                                "image_count": r.images.len(),
+                            }))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            (url, rels)
+        })
+        .unwrap_or_else(|_| (s.release_hub_url.clone(), Vec::new()));
     json!({
         "phase": s.phase,
         "csrf_token": s.csrf_token,
@@ -559,6 +614,9 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
         "entra_session": active_entra,
         "telemetry": telemetry,
         "hub_key_id": st.hub_key_id,
+        "dev_channel_enabled": st.dev_channel_enabled,
+        "allowed_channels": st.allowed_channels(),
+        "available_releases": available_releases,
         "guided_profile": {
             "region": s.region,
             "runtime_platform": s.runtime_platform,
@@ -566,7 +624,7 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
             "deployment_mode": s.deployment_mode,
             "monthly_cost_ceiling": s.monthly_cost_ceiling,
             "artifact_source": "hub",
-            "release_hub_url": s.release_hub_url,
+            "release_hub_url": effective_release_hub_url,
             "edition": s.edition,
             "default_lang": s.default_lang,
             "edition_watermark_free": s.edition == "lite-observe-alert"
@@ -583,10 +641,10 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
         },
         "log_count": s.logs.len(),
         "supported_matrix": {
-            "runtimes": ["aks", "container-apps"],
+            "runtimes": ["container-apps", "aks"],
             "databases": {
-                "aks": ["postgres-flex", "postgres-aks"],
-                "container-apps": ["postgres-flex", "postgres-aca"]
+                "container-apps": ["postgres-aca", "postgres-flex"],
+                "aks": ["postgres-flex", "postgres-aks"]
             },
             "deployment_modes": ["production", "test"],
             "editions": [
@@ -736,10 +794,17 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 .get("runtime_platform")
                 .and_then(Value::as_str)
                 .unwrap_or(&guard.runtime_platform);
+            let default_db = if runtime.eq_ignore_ascii_case("aca")
+                || runtime.eq_ignore_ascii_case("container-apps")
+            {
+                "postgres-aca"
+            } else {
+                "postgres-flex"
+            };
             let db = payload
                 .get("database_placement")
                 .and_then(Value::as_str)
-                .unwrap_or("postgres-flex");
+                .unwrap_or(default_db);
             let mode = payload
                 .get("deployment_mode")
                 .and_then(Value::as_str)
@@ -1467,6 +1532,14 @@ mod tests {
         assert_eq!(b.database_placement, "postgres-aca");
         assert_eq!(b.deployment_mode, "test");
 
+        let aca_default = validate_bootstrap_matrix("aca", "", "production", "koreacentral").unwrap();
+        assert_eq!(aca_default.runtime_platform, "container-apps");
+        assert_eq!(aca_default.database_placement, "postgres-aca");
+
+        let aks_default = validate_bootstrap_matrix("aks", "", "production", "koreacentral").unwrap();
+        assert_eq!(aks_default.runtime_platform, "aks");
+        assert_eq!(aks_default.database_placement, "postgres-flex");
+
         let c = validate_bootstrap_matrix("aks", "self-hosted", "production", "koreacentral").unwrap();
         assert_eq!(c.runtime_platform, "aks");
         assert_eq!(c.database_placement, "postgres-aks");
@@ -1492,6 +1565,51 @@ mod tests {
         );
         assert!(validate_release_hub_url("https://hub.msfdai.com").is_ok());
         assert!(validate_release_hub_url("http://127.0.0.1:8022").is_ok());
+    }
+
+    #[test]
+    fn bootstrap_status_inherits_hub_release_endpoint_and_canonical_releases() {
+        let st_customer = LifecycleHubState::open_ephemeral_with_dev_channel("https://hub.msfdai.com", false);
+        let st_vendor = LifecycleHubState::open_ephemeral_with_dev_channel("https://hub.msfdai.com", true);
+        for st in [&st_customer, &st_vendor] {
+            let mut g = st.data.write().unwrap();
+            g.release_connection.endpoint = String::from("https://hub.msfdai.com");
+            g.accepted_catalog = Some(crate::hub_state::AcceptedCatalogState {
+                revision: 9,
+                sha256: String::from("abc"),
+                expires_at: String::from("2026-12-31T00:00:00Z"),
+                channels: std::collections::BTreeMap::new(),
+                releases: vec![crate::hub_state::AcceptedCatalogRelease {
+                    release_id: String::from("0.5.1"),
+                    channels: vec![String::from("RELEASE"), String::from("DEV"), String::from("RELEASE_CANDIDATE")],
+                    digest: String::from("dig-051"),
+                    source_commit: String::from("commit-051"),
+                    platform_tag: String::from("v0.5.1"),
+                    schema_target: Some(1),
+                    schema_range: None,
+                    images: Vec::new(),
+                    recalled: false,
+                    recall_notices: Vec::new(),
+                }],
+            });
+        }
+        let session = new_bootstrap_session(BootstrapDefaults::from_env());
+        let customer_payload = render_status_payload(&session, &st_customer);
+        assert_eq!(customer_payload["guided_profile"]["release_hub_url"], "https://hub.msfdai.com");
+        assert_eq!(customer_payload["dev_channel_enabled"], false);
+        assert_eq!(
+            customer_payload["available_releases"][0]["channels"],
+            json!(["RELEASE_CANDIDATE", "RELEASE"])
+        );
+
+        let vendor_payload = render_status_payload(&session, &st_vendor);
+        assert_eq!(vendor_payload["dev_channel_enabled"], true);
+        assert_eq!(vendor_payload["available_releases"][0]["release_id"], "0.5.1");
+        assert_eq!(vendor_payload["available_releases"][0]["platform_tag"], "v0.5.1");
+        assert_eq!(
+            vendor_payload["available_releases"][0]["channels"],
+            json!(["DEV", "RELEASE_CANDIDATE", "RELEASE"])
+        );
         assert!(validate_release_hub_url("http://evil.example.com").is_err());
     }
 

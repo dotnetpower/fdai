@@ -1680,6 +1680,31 @@ pub(super) fn chat_llm_generation_step_carries_actual_prompt_and_step4_omits_it(
 }
 
 #[test]
+pub(super) fn preflight_multihop_graph_skips_simple_list_and_summary_but_runs_on_topology_and_causal() {
+    let empty_tools = AutonomousToolBundle::default();
+    assert!(!chat_ontology_cognitive_bridge::prompt_needs_preflight_multihop_graph(
+        "실행중인 vm 목록을 알려줘",
+        None,
+        &empty_tools,
+    ));
+    assert!(!chat_ontology_cognitive_bridge::prompt_needs_preflight_multihop_graph(
+        "/risks 현재 화면 리스크와 진행 인시던트 요약해 줘",
+        None,
+        &empty_tools,
+    ));
+    assert!(chat_ontology_cognitive_bridge::prompt_needs_preflight_multihop_graph(
+        "aks-prod-01 의존 관계와 장애 파급 범위 분석해 줘",
+        None,
+        &empty_tools,
+    ));
+    assert!(chat_ontology_cognitive_bridge::prompt_needs_preflight_multihop_graph(
+        "What is the root cause and blast radius for sql-prod?",
+        None,
+        &empty_tools,
+    ));
+}
+
+#[test]
 pub(super) fn chat_general_conversation_and_greeting_do_not_dump_ontology_summary() {
     let offline_upstream = UpstreamStreamResult {
         reachable: false,

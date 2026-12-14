@@ -12,12 +12,18 @@
   <a class="skip-link" href="#main" data-i18n="skip">Skip to setup</a>
   <header class="masthead">
     <div class="brand-wrap">
-      <a href="/installations" class="back-hub-link" data-i18n="backToHub">← Installations</a>
+      <a href="/deploy" class="back-deploy-link" data-i18n="backToDeploy">← Deploy Center</a>
+      <a href="/installations" class="back-hub-link" data-i18n="backToHub">Installations</a>
       <span class="brand-dot" aria-hidden="true">F</span>
-      <strong class="brand">FDAI Lifecycle Hub</strong>
-      <span class="brand-sep" aria-hidden="true">/</span>
-      <span class="local-label" data-i18n="local">Local setup</span>
-      <span id="header-arch-tag" class="meta-tag">AKS · PostgreSQL Flex</span>
+      <div class="brand-stack">
+        <span class="brand-row">
+          <strong class="brand">FDAI</strong>
+          <span class="brand-sep" aria-hidden="true">/</span>
+          <span>Lifecycle Hub</span>
+        </span>
+        <span class="local-label" data-i18n="local">Local setup</span>
+      </div>
+      <span id="header-arch-tag" class="meta-tag">ACA · Self-hosted PG (ACA)</span>
     </div>
     <div class="masthead-controls">
       <div id="operator-pill" class="account-pill" hidden>
@@ -176,40 +182,40 @@
                 <div class="field">
                   <span class="field-label" data-i18n="runtimePlatformLabel">Deployment runtime platform</span>
                   <div class="segmented-cards" role="radiogroup" aria-label="Deployment runtime platform" data-i18n-aria-label="runtimePlatformAria">
-                    <label class="seg-card is-selected" id="card-runtime-aks">
-                      <input type="radio" name="runtime-platform" value="aks" checked>
-                      <span class="seg-card-head">
-                        <strong data-i18n="runtimeAksTitle">AKS (Azure Kubernetes Service)</strong>
-                        <span class="seg-card-tag" data-i18n="recommendedTag">Recommended</span>
-                      </span>
-                      <span class="seg-card-desc" data-i18n="runtimeAksDesc">Kubernetes runtime with the full production baseline.</span>
-                    </label>
-                    <label class="seg-card" id="card-runtime-aca">
-                      <input type="radio" name="runtime-platform" value="container-apps">
+                    <label class="seg-card is-selected" id="card-runtime-aca">
+                      <input type="radio" name="runtime-platform" value="container-apps" checked>
                       <span class="seg-card-head">
                         <strong data-i18n="runtimeAcaTitle">ACA (Azure Container Apps)</strong>
-                        <span class="seg-card-tag seg-card-tag--muted" data-i18n="managedTag">Managed</span>
+                        <span class="seg-card-tag" data-i18n="recommendedTag">Recommended</span>
                       </span>
                       <span class="seg-card-desc" data-i18n="runtimeAcaDesc">Managed Container Apps runtime without Kubernetes cluster operations. Keyless ACA remains observation-only.</span>
+                    </label>
+                    <label class="seg-card" id="card-runtime-aks">
+                      <input type="radio" name="runtime-platform" value="aks">
+                      <span class="seg-card-head">
+                        <strong data-i18n="runtimeAksTitle">AKS (Azure Kubernetes Service)</strong>
+                        <span class="seg-card-tag seg-card-tag--muted" data-i18n="managedTag">Kubernetes</span>
+                      </span>
+                      <span class="seg-card-desc" data-i18n="runtimeAksDesc">Kubernetes runtime with the full production baseline.</span>
                     </label>
                   </div>
                 </div>
                 <div class="field">
                   <span class="field-label" data-i18n="databaseModeLabel">Same-region PostgreSQL hosting</span>
                   <div class="segmented-cards" role="radiogroup" aria-label="Same-region PostgreSQL hosting" data-i18n-aria-label="databaseModeAria">
-                    <label class="seg-card is-selected" id="card-db-managed">
-                      <input type="radio" name="database-mode" value="managed" checked>
+                    <label class="seg-card" id="card-db-managed">
+                      <input type="radio" name="database-mode" value="managed">
                       <span class="seg-card-head">
                         <strong data-i18n="dbManagedTitle">Managed PostgreSQL Flexible Server</strong>
-                        <span class="seg-card-tag" data-i18n="recommendedTag">Recommended</span>
+                        <span class="seg-card-tag seg-card-tag--muted" data-i18n="dbManagedTag">AKS default</span>
                       </span>
                       <span class="seg-card-desc" data-i18n="dbManagedDesc">Azure PostgreSQL Flexible Server co-located in the same region (SSL, automated backups, PITR).</span>
                     </label>
-                    <label class="seg-card" id="card-db-self-hosted">
-                      <input type="radio" name="database-mode" value="self-hosted">
+                    <label class="seg-card is-selected" id="card-db-self-hosted">
+                      <input type="radio" name="database-mode" value="self-hosted" checked>
                       <span class="seg-card-head">
                         <strong data-i18n="dbSelfHostedTitle">Self-hosted PostgreSQL 16 (pgvector)</strong>
-                        <span class="seg-card-tag seg-card-tag--muted" data-i18n="selfHostedTag">In-region</span>
+                        <span class="seg-card-tag" data-i18n="selfHostedTag">ACA default</span>
                       </span>
                       <span class="seg-card-desc" data-i18n="dbSelfHostedDesc">AKS StatefulSet with Managed Disk PVC or ACA internal TCP container when Managed PG SKUs are restricted.</span>
                     </label>
@@ -233,14 +239,19 @@
                     <span id="stencil-file-status" class="muted"></span>
                   </div>
                 </div>
-                <dl id="guided-summary" class="guided-defaults" aria-label="Read-only deployment target" data-i18n-aria-label="readOnlyTargetAria">
-                  <div><dt data-i18n="activeSubscription">Active subscription</dt><dd id="guided-subscription">Sign in first</dd></div>
-                  <div><dt data-i18n="region">Azure region</dt><dd id="guided-region">westus3</dd></div>
-                  <div><dt data-i18n="databasePlacement">Database</dt><dd id="guided-database" data-i18n="dbPostgresFlex">PostgreSQL Flexible Server</dd></div>
-                  <div><dt data-i18n="artifacts">Artifacts</dt><dd data-i18n="hubMode">Signed prebuilt images</dd></div>
-                  <div><dt data-i18n="cost">Monthly planning ceiling</dt><dd id="guided-cost">1500 USD</dd></div>
-                  <div><dt data-i18n="approvalMode">Approval</dt><dd data-i18n="approvalContinuous">Continuous non-destructive</dd></div>
-                </dl>
+                <details class="setup-disclosure">
+                  <summary data-i18n="guidedSummaryToggle">View fixed target defaults &amp; limits</summary>
+                  <dl id="guided-summary" class="guided-defaults" aria-label="Read-only deployment target" data-i18n-aria-label="readOnlyTargetAria">
+                    <div><dt data-i18n="activeSubscription">Active subscription</dt><dd id="guided-subscription">Sign in first</dd></div>
+                    <div><dt data-i18n="region">Azure region</dt><dd id="guided-region">westus3</dd></div>
+                    <div><dt data-i18n="databasePlacement">Database</dt><dd id="guided-database" data-i18n="dbPostgresFlex">PostgreSQL Flexible Server</dd></div>
+                    <div><dt data-i18n="artifacts">Artifacts</dt><dd id="guided-artifacts" data-i18n="hubMode">Signed prebuilt images</dd></div>
+                    <div><dt>Release Hub</dt><dd id="guided-release-hub">https://hub.msfdai.com</dd></div>
+                    <div><dt>Catalog release</dt><dd id="guided-catalog-release">Latest accepted</dd></div>
+                    <div><dt data-i18n="cost">Monthly planning ceiling</dt><dd id="guided-cost">1500 USD</dd></div>
+                    <div><dt data-i18n="approvalMode">Approval</dt><dd data-i18n="approvalContinuous">Continuous non-destructive</dd></div>
+                  </dl>
+                </details>
                 <p id="prepare-help" data-i18n="prepareHelp">The launcher fixes these defaults outside the browser. Review the active subscription and runtime, then deploy. Destructive changes still pause for exact confirmation.</p>
                 <button id="install" type="submit" aria-describedby="prepare-help" data-i18n="prepare">Deploy FDAI Console</button>
               </fieldset>
@@ -254,6 +265,13 @@
               <div class="button-row">
                 <a id="console-link" class="button-link" target="_blank" rel="noopener noreferrer" hidden data-i18n="openConsole">Open FDAI Console</a>
                 <button id="copy-console-url" type="button" class="secondary" hidden data-i18n="copyConsoleUrl">Copy Console URL</button>
+              </div>
+              <div class="ready-handoff">
+                <p class="muted" data-i18n="nextStepNote">Optional next step: enroll your AKS installation in Lifecycle Hub to enable signed channel upgrades.</p>
+                <div class="button-row">
+                  <a href="/deploy?mode=enroll" class="button-link secondary-link" data-i18n="nextEnrollAgent">Connect AKS Agent (/deploy)</a>
+                  <a href="/installations" class="button-link secondary-link" data-i18n="nextInstallations">View Installations</a>
+                </div>
               </div>
               <p id="console-unavailable" class="warning" hidden data-i18n="consoleUnavailable">A safe HTTPS Console destination is unavailable. Inspect the deployment before continuing.</p>
             </section>
@@ -297,38 +315,6 @@
                 <button id="reset" type="button" class="secondary" disabled data-i18n="reset">Reset setup</button>
               </div>
             </section>
-            <section id="stages-section" class="provision-panel" aria-labelledby="stages-heading">
-              <div class="provision-section-head">
-                <div>
-                  <span class="eyebrow" data-i18n="orderedLifecycle">ORDERED LIFECYCLE</span>
-                  <h2 id="stages-heading" data-i18n="stagesTitle">Setup stages</h2>
-                  <p id="stages-summary" class="muted"></p>
-                </div>
-                <button id="toggle-completed-stages" type="button" class="quiet" aria-expanded="true" data-i18n="hideCompletedStages">Hide completed</button>
-              </div>
-              <div class="stage-list-head">
-                <span data-i18n="stageColTitle">STAGE</span>
-                <span data-i18n="stageColTiming">START ~ END · DURATION</span>
-              </div>
-              <ol id="provision-stages" class="provision-stages"></ol>
-            </section>
-            <section id="next-section" aria-labelledby="next-heading">
-              <h2 id="next-heading" data-i18n="next">Review, apply, verify</h2>
-              <ol class="next-steps">
-                <li data-i18n="nextReview">Review the actual plan, immutable digest, scope, and confirmation.</li>
-                <li data-i18n="nextApply">Approve each stage separately and follow its reported progress.</li>
-                <li data-i18n="nextVerify">Open Console only after authoritative readiness verification.</li>
-              </ol>
-              <p class="muted" data-i18n="disconnect">You can reconnect to observe the same job. Closing this page does not cancel it or submit another installation.</p>
-            </section>
-            <section id="preflight-section" class="preflight-card" aria-labelledby="preflight-heading">
-              <div class="section-heading">
-                <h2 id="preflight-heading" data-i18n="preflightTitle">Preflight checklist</h2>
-                <button id="refresh-preflight" type="button" class="quiet" data-i18n="preflightRefresh">Re-check</button>
-              </div>
-              <div id="toolchain-chips" class="toolchain-chips" aria-label="Local CLI toolchain"></div>
-              <ul id="preflight-list" class="preflight-list" aria-live="polite"></ul>
-            </section>
             <section id="failure-diagnosis-card" class="preflight-card" aria-labelledby="failure-diag-heading" hidden>
               <div class="section-heading">
                 <h2 id="failure-diag-heading" data-i18n="failureDiagTitle">Failure root-cause diagnosis</h2>
@@ -336,39 +322,86 @@
               </div>
               <p id="failure-diag-text" class="muted"></p>
             </section>
-            <section id="diagnostics-section" class="diagnostics-card" aria-labelledby="diagnostics-heading">
-              <div class="section-heading">
-                <h2 id="diagnostics-heading" data-i18n="diagnosticsTitle">Live diagnostics &amp; rollback guard</h2>
-                <div class="diag-toolbar">
-                  <select id="log-level-filter" aria-label="Log level filter">
-                    <option value="all" data-i18n="logAll">All</option>
-                    <option value="warn" data-i18n="logWarn">Warn</option>
-                    <option value="error" data-i18n="logError">Error</option>
-                  </select>
-                  <button id="copy-diagnostics" type="button" class="quiet" data-i18n="copyDiagnostics">Copy diagnostic JSON</button>
-                  <button id="show-rollback-plan" type="button" class="quiet" data-i18n="rollbackGuide">Rollback checklist</button>
-                  <button id="abort-bootstrap" type="button" class="quiet" data-i18n="abortRun">Safe abort</button>
+            <section id="stages-section" class="provision-panel" aria-labelledby="stages-heading">
+              <div class="provision-section-head">
+                <div>
+                  <h2 id="stages-heading" data-i18n="stagesTitle">Setup progress</h2>
+                  <p id="stages-summary" class="muted"></p>
                 </div>
               </div>
-              <pre id="bootstrap-log-stream" class="log-stream" role="log" aria-live="polite"></pre>
-              <div id="abort-confirm-panel" class="rollback-drawer abort-confirm-panel" hidden>
-                <label for="abort-confirm-input" data-i18n="abortPrompt">Type ABORT to safely interrupt the bootstrap session:</label>
-                <div class="abort-confirm-row">
-                  <input id="abort-confirm-input" type="text" autocomplete="off" spellcheck="false" placeholder="ABORT">
-                  <button id="abort-confirm-submit" type="button" class="secondary" disabled data-i18n="abortConfirmBtn">Confirm abort</button>
-                  <button id="abort-confirm-cancel" type="button" class="quiet" data-i18n="abortCancelBtn">Cancel</button>
+              <ol id="phase-overview" class="phase-overview" aria-label="4-phase setup overview"></ol>
+              <details id="stages-details" class="setup-disclosure">
+                <summary data-i18n="detailedStagesToggle">View all 15 detailed stages</summary>
+                <div class="stages-details-body">
+                  <div class="stages-details-toolbar">
+                    <div class="stage-list-head">
+                      <span data-i18n="stageColTitle">STAGE</span>
+                      <span data-i18n="stageColTiming">START ~ END · DURATION</span>
+                    </div>
+                    <button id="toggle-completed-stages" type="button" class="quiet" aria-expanded="true" data-i18n="hideCompletedStages">Hide completed</button>
+                  </div>
+                  <ol id="provision-stages" class="provision-stages"></ol>
                 </div>
-              </div>
-              <div id="rollback-plan-drawer" class="rollback-drawer" hidden>
-                <strong data-i18n="rollbackPlanTitle">Non-destructive rollback checklist</strong>
-                <ol id="rollback-steps" class="rollback-steps"></ol>
-              </div>
+              </details>
             </section>
-            <section class="scope-notes" aria-labelledby="scope-heading">
-              <h3 id="scope-heading" data-i18n="scope">Installation scope</h3>
-              <p data-i18n="enrollment">Installation does not enroll this target in managed lifecycle or prove managed-lifecycle readiness.</p>
-              <p data-i18n="offline">Offline installation is not supported in this screen. The existing signed offline CLI workflow remains unchanged.</p>
-            </section>
+            <details id="advanced-diag-details" class="setup-disclosure setup-disclosure--card">
+              <summary>
+                <span data-i18n="advancedDiagToggle">Preflight checks, live logs &amp; scope details</span>
+                <span id="preflight-summary-pill" class="disclosure-pill"></span>
+              </summary>
+              <div class="advanced-diag-stack">
+                <section id="next-section" aria-labelledby="next-heading">
+                  <h2 id="next-heading" data-i18n="next">Review, apply, verify</h2>
+                  <ol class="next-steps">
+                    <li data-i18n="nextReview">Review the actual plan, immutable digest, scope, and confirmation.</li>
+                    <li data-i18n="nextApply">Approve each stage separately and follow its reported progress.</li>
+                    <li data-i18n="nextVerify">Open Console only after authoritative readiness verification.</li>
+                  </ol>
+                  <p class="muted" data-i18n="disconnect">You can reconnect to observe the same job. Closing this page does not cancel it or submit another installation.</p>
+                </section>
+                <section id="preflight-section" class="preflight-card" aria-labelledby="preflight-heading">
+                  <div class="section-heading">
+                    <h2 id="preflight-heading" data-i18n="preflightTitle">Preflight checklist</h2>
+                    <button id="refresh-preflight" type="button" class="quiet" data-i18n="preflightRefresh">Re-check</button>
+                  </div>
+                  <div id="toolchain-chips" class="toolchain-chips" aria-label="Local CLI toolchain"></div>
+                  <ul id="preflight-list" class="preflight-list" aria-live="polite"></ul>
+                </section>
+                <section id="diagnostics-section" class="diagnostics-card" aria-labelledby="diagnostics-heading">
+                  <div class="section-heading">
+                    <h2 id="diagnostics-heading" data-i18n="diagnosticsTitle">Live diagnostics &amp; rollback guard</h2>
+                    <div class="diag-toolbar">
+                      <select id="log-level-filter" aria-label="Log level filter">
+                        <option value="all" data-i18n="logAll">All</option>
+                        <option value="warn" data-i18n="logWarn">Warn</option>
+                        <option value="error" data-i18n="logError">Error</option>
+                      </select>
+                      <button id="copy-diagnostics" type="button" class="quiet" data-i18n="copyDiagnostics">Copy diagnostic JSON</button>
+                      <button id="show-rollback-plan" type="button" class="quiet" data-i18n="rollbackGuide">Rollback checklist</button>
+                      <button id="abort-bootstrap" type="button" class="quiet" data-i18n="abortRun">Safe abort</button>
+                    </div>
+                  </div>
+                  <pre id="bootstrap-log-stream" class="log-stream" role="log" aria-live="polite"></pre>
+                  <div id="abort-confirm-panel" class="rollback-drawer abort-confirm-panel" hidden>
+                    <label for="abort-confirm-input" data-i18n="abortPrompt">Type ABORT to safely interrupt the bootstrap session:</label>
+                    <div class="abort-confirm-row">
+                      <input id="abort-confirm-input" type="text" autocomplete="off" spellcheck="false" placeholder="ABORT">
+                      <button id="abort-confirm-submit" type="button" class="secondary" disabled data-i18n="abortConfirmBtn">Confirm abort</button>
+                      <button id="abort-confirm-cancel" type="button" class="quiet" data-i18n="abortCancelBtn">Cancel</button>
+                    </div>
+                  </div>
+                  <div id="rollback-plan-drawer" class="rollback-drawer" hidden>
+                    <strong data-i18n="rollbackPlanTitle">Non-destructive rollback checklist</strong>
+                    <ol id="rollback-steps" class="rollback-steps"></ol>
+                  </div>
+                </section>
+                <section class="scope-notes" aria-labelledby="scope-heading">
+                  <h3 id="scope-heading" data-i18n="scope">Installation scope</h3>
+                  <p data-i18n="enrollment">Installation does not enroll this target in managed lifecycle or prove managed-lifecycle readiness.</p>
+                  <p data-i18n="offline">Offline installation is not supported in this screen. The existing signed offline CLI workflow remains unchanged.</p>
+                </section>
+              </div>
+            </details>
           </aside>
         </div>
       </div>
