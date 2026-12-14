@@ -23,26 +23,33 @@ COPY extensions_rs ./extensions_rs
 COPY benchmarks_rs ./benchmarks_rs
 COPY tools_rs ./tools_rs
 COPY console_rs ./console_rs
+COPY --from=ui-builder /ui/hub/dist ./lifecycle_rs/hub/ui/dist
 RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=fdai-cargo-git,target=/usr/local/cargo/git \
     --mount=type=cache,id=fdai-hubs-target,target=/src/target \
     cargo build --release --locked -p fdai-release-hub --bin fdai-release-hub \
       -p fdai-hub --bin fdai-hub \
-    && install -d /out /out-state /out-tmp \
-    && chmod 0755 /out-state \
+    && install -d /out /out-downloads /out-state /out-tmp \
+    && chmod 0755 /out-downloads /out-state \
     && chmod 1777 /out-tmp \
     && cp /src/target/release/fdai-release-hub /out/fdai-release-hub \
-    && cp /src/target/release/fdai-hub /out/fdai-hub
+    && cp /src/target/release/fdai-hub /out/fdai-hub \
+    && arch="$(uname -m)" \
+    && case "$arch" in x86_64|amd64) arch=x86_64 ;; aarch64|arm64) arch=aarch64 ;; *) echo "Unsupported arch: $arch" >&2; exit 1 ;; esac \
+    && cp /src/target/release/fdai-hub "/out-downloads/fdai-hub-linux-${arch}" \
+    && chmod 0755 "/out-downloads/fdai-hub-linux-${arch}"
 
 FROM gcr.io/distroless/cc-debian12:nonroot AS release-hub
 WORKDIR /app
 COPY --from=rust-builder /out/fdai-release-hub /usr/local/bin/fdai-release-hub
 COPY --from=ui-builder /ui/release-hub/dist /app/ui
+COPY --from=rust-builder /out-downloads /app/downloads
 COPY --from=rust-builder --chown=65532:65532 /out-state /state
 COPY --from=rust-builder --chown=65532:65532 /out-tmp /tmp
 ENV FDAI_RELEASE_HUB_HOST=0.0.0.0 \
     FDAI_RELEASE_HUB_PORT=8080 \
     FDAI_RELEASE_HUB_STATIC_DIR=/app/ui \
+    FDAI_RELEASE_HUB_BIN_DIR=/app/downloads \
     FDAI_RELEASE_HUB_STATE_PATH=/state/release-hub-state.json \
     FDAI_RELEASE_HUB_KEY_FILE=/state/release-hub-ed25519.pkcs8
 EXPOSE 8080
