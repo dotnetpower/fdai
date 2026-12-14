@@ -1,5 +1,9 @@
 pub mod enroll_cli;
+pub mod executor;
+pub mod journal;
 pub mod migrated;
+pub mod plan_verifier;
+pub mod reconciler;
 pub use fdai_contracts::sse_guard;
 pub use fdai_domain_core::GateVerdict;
 pub use fdai_ports::TransactionalOutboxPort;
