@@ -1,7 +1,10 @@
-<section class="panel-view" data-panel-id="rules" data-hub-root="rules" data-panel-title="운영 규칙" data-panel-summary="규칙 기반 자동 탐지 카탈로그 · 표준 기준 평가(MCSB/CAF/WARA/MSRC/WAF) · 관찰 전용에서 자동 적용까지 활성화 관리">
+<section class="panel-view" data-panel-id="rules" data-hub-root="rules" data-side-rail-open="true" data-panel-title="운영 규칙" data-panel-summary="규칙 기반 자동 탐지 카탈로그 · 표준 기준 평가(MCSB/CAF/WARA/MSRC/WAF) · 관찰 전용에서 자동 적용까지 활성화 관리">
   <nav class="gov-rules-nav-bar" id="govRulesTopNav" aria-label="운영 규칙 영역 전환">
     <div class="gov-rules-nav-primary">
-      <div class="seg-group gov-rules-seg-tabs" role="tablist" aria-label="운영 규칙 4대 영역">
+      <div class="seg-group gov-rules-seg-tabs" role="tablist" aria-label="운영 규칙 5대 영역">
+        <button type="button" class="seg-btn" role="tab" aria-selected="false" data-rules-section="overview" data-rule-rail="rules-overview" id="govRulesTabOverview">
+          <span>전체 요약</span>
+        </button>
         <button type="button" class="seg-btn is-active" role="tab" aria-selected="true" data-rules-section="rules" id="govRulesTabRules">
           <span>탐지 규칙</span><span class="gov-tab-count" id="govTabCountRules">-</span>
         </button>
@@ -16,6 +19,7 @@
         </button>
       </div>
       <div class="gov-rules-nav-utils">
+        <button type="button" class="cs-btn cs-btn-sm gov-side-toggle-btn" id="govRulesSideRailToggleBtn" data-action-surface="none" aria-pressed="true" aria-controls="govRulesSideRail" aria-label="좌측 세부 메뉴 접기 또는 펼치기">좌측 메뉴 접기</button>
         <button type="button" class="cs-btn cs-btn-sm gov-scroll-top-btn" id="govRulesScrollTopBtn" data-action-surface="none" aria-label="목록 맨 위로 이동" title="목록 맨 위로 이동" hidden>↑ 맨 위로</button>
         <details class="gov-filter-popover gov-policy-popover" id="govMandatoryPolicyBanner">
           <summary aria-label="필수 잠금 정책 및 일괄 활성화 설정 열기">
@@ -128,10 +132,62 @@
     </div>
   </nav>
   <section class="gov-rules-wb" id="govRulesWorkbench" aria-label="운영 규칙 및 표준 기준 평가 관리 화면">
-    <div class="gov-center-card">
-      <div id="govRulesCatalogPane">
-        <h3 class="sr-only" id="govRulesCenterTitle">탐지 규칙 카탈로그 · 전체 규칙</h3>
-        <section class="fdai-shield-card gov-shield-hero-dock" data-fdai-subscription-shield="rules" id="govSubShieldHost" aria-label="구독 보안 가드 공격 경로 및 핵심 차단점" hidden></section>
+    <div class="cs-subrail-shell gov-rules-shell" id="govRulesShell" data-subrail-collapsed="false">
+      <aside class="cs-subrail" id="govRulesSideRail" aria-label="운영 규칙 세부 탐색 메뉴"></aside>
+      <div class="gov-center-card">
+        <div id="govRulesOverviewPane" class="gov-overview-pane" hidden>
+          <div class="gov-overview-head">
+            <div>
+              <h3 class="gov-overview-title" id="govOverviewTitle">운영 규칙 통합 요약</h3>
+              <p class="gov-overview-sub" id="govOverviewSubtitle">탐지 규칙 · 표준 기준 12종 · 취약점 사전 점검 · Azure 권장 조치의 실측 현황을 한눈에 비교하고 항목 클릭으로 상세 목록에 진입합니다.</p>
+            </div>
+            <div class="gov-overview-head-actions">
+              <span class="cell-muted" id="govOverviewUpdatedAt" style="font-size:12px">실측 집계 확인 중...</span>
+              <button type="button" class="cs-btn cs-btn-sm" id="govOverviewRefreshBtn" data-action-surface="none">요약 새로고침</button>
+            </div>
+          </div>
+          <div class="cs-kpi-strip" id="govOverviewKpiStrip" role="region" aria-label="운영 규칙 4대 영역 핵심 지표"></div>
+          <section class="gov-overview-section" aria-label="표준 기준 12종 관측 및 평가 분포">
+            <div class="gov-overview-sec-head">
+              <div>
+                <h4 class="gov-overview-sec-title" id="govOverviewFwTitle">표준 기준 12종 관측 · 평가 분포</h4>
+                <p class="gov-overview-sec-sub" id="govOverviewFwSub">측정되지 않은 항목은 0점으로 대체하지 않고 대상 외 · 미적용 구간으로 분리 표시합니다. 행을 클릭하면 상세 목록으로 이동합니다.</p>
+              </div>
+              <div class="cs-stack-legend" aria-label="분포 범례">
+                <span class="cs-stack-legend-item"><span class="cs-stack-dot is-violated"></span>자동 위반</span>
+                <span class="cs-stack-legend-item"><span class="cs-stack-dot is-compliant"></span>자동 준수 · 완료</span>
+                <span class="cs-stack-legend-item"><span class="cs-stack-dot is-pending"></span>인터뷰 · 증적 대기</span>
+                <span class="cs-stack-legend-item"><span class="cs-stack-dot is-inactive"></span>대상 외 · 미적용</span>
+              </div>
+            </div>
+            <div class="gov-fw-dist-list" id="govOverviewFwDistList"></div>
+          </section>
+          <div class="gov-overview-grid-2">
+            <section class="gov-overview-section" aria-label="즉시 조치 우선순위">
+              <div class="gov-overview-sec-head">
+                <div>
+                  <h4 class="gov-overview-sec-title">즉시 조치 우선순위</h4>
+                  <p class="gov-overview-sec-sub">실측 위반과 우선 인터뷰 대상을 영향도 순으로 정렬했습니다.</p>
+                </div>
+              </div>
+              <ol class="gov-insight-list" id="govOverviewPriorityList"></ol>
+            </section>
+            <section class="gov-overview-section" aria-label="미적용 및 관측 확장 현황">
+              <div class="gov-overview-sec-head">
+                <div>
+                  <h4 class="gov-overview-sec-title">미적용 · 관측 확장 현황</h4>
+                  <p class="gov-overview-sec-sub">구독 내 대상 없음 · 선택 미활성 · 수동 전용 기준을 성격별로 분리했습니다.</p>
+                </div>
+              </div>
+              <ul class="gov-insight-list" id="govOverviewExpansionList"></ul>
+            </section>
+          </div>
+        </div>
+
+        <div id="govRulesCatalogPane">
+          <h3 class="sr-only" id="govRulesCenterTitle">탐지 규칙 카탈로그 · 전체 규칙</h3>
+          <section class="gov-visual-summary" id="govRulesVisualSummary" aria-label="탐지 규칙 분포 요약"></section>
+          <section class="fdai-shield-card gov-shield-hero-dock" data-fdai-subscription-shield="rules" id="govSubShieldHost" aria-label="구독 보안 가드 공격 경로 및 핵심 차단점" hidden></section>
         <div class="gov-facet-bar is-simplified gov-rules-toolbar-wrap" role="search" aria-label="탐지 규칙 검색 및 필터">
           <div class="gov-facet-primary gov-rules-toolbar">
             <div class="search-wrap">
@@ -250,9 +306,11 @@
           </div>
           <span class="cs-badge tone-neutral" id="govFwCount">기준 6건 표시</span>
         </div>
+        <section class="gov-visual-summary" id="govFwVisualSummary" aria-label="선택 표준 기준 분포 요약"></section>
         <div class="gov-fw-banner gov-pane-compact-bar" id="govFwSummaryBar">
           <span id="govFwSummaryText">자동 점검 <strong>3</strong> · 부분 매핑 <strong>1</strong> · 수동 검토 <strong>1</strong> · 미측정 <strong>1</strong></span>
           <div class="toolbar-inline">
+            <button type="button" class="gov-scope-toggle-chip" id="govFwHideOutOfScopeBtn" data-action-surface="none" aria-pressed="false" hidden>대상 외 숨기기</button>
             <select class="cs-select" id="govFwTierFilter" aria-label="평가 방식 및 인터뷰 상태 필터" style="height:32px;min-height:32px;font-size:12.5px" hidden>
               <option value="all">방식/상태: 전체</option>
               <option value="auto_violated">실측 탐지 · 조치 필요</option>
@@ -372,6 +430,7 @@
           </div>
           <span class="cs-badge tone-neutral">불러오는 중...</span>
         </div>
+      </div>
       </div>
     </div>
 

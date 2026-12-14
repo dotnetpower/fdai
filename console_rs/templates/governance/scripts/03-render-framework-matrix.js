@@ -97,9 +97,13 @@
         if (tierVal === "manual_evidence" && it.automationTier !== "manual_evidence") return false;
         if (tierVal === "in_scope" && it.inScope === false) return false;
         if (tierVal === "not_in_scope" && it.assessmentState !== "not_in_scope") return false;
+        if (tierVal !== "not_in_scope" && typeof window.__govShouldHideOutOfScope === "function" && window.__govShouldHideOutOfScope() && it.assessmentState === "not_in_scope") return false;
         if (q && !(it.id + " " + (it.titleKo || it.title || "") + " " + (it.titleEn || "") + " " + dLbl).toLowerCase().includes(q)) return false;
         return true;
       });
+      if (typeof window.__renderGovFrameworkVisualSummary === "function") {
+        window.__renderGovFrameworkVisualSummary(fwKey, fw);
+      }
       set("govFwCount", fw.notMeasured ? "미측정" : `기준 ${rows.length}건`);
       if (!tbody) return;
       if (window.__govFwLastKey !== `${domCacheKey}|${domVal}|${tierVal}|${q}`) {
@@ -193,6 +197,7 @@
         "devops-capability": "devops"
       };
       const canonical = aliases[key] || key;
+      if (canonical === "overview" || canonical === "rules-overview") return "rules-overview";
       return /^(mcsb|caf|waf|wara|msrc|casa|alz-review|golive|mission-critical|waf-maturity|finops|devops)$/.test(canonical) ? `fw-${canonical}` : canonical;
     }
 
@@ -200,13 +205,15 @@
     let lastSecRail = "sec-cves";
 
     function syncRulesTopSectionTabs(railKey) {
-      const section = railKey.startsWith("fw-")
-        ? "frameworks"
-        : railKey.startsWith("sec-")
-          ? "security"
-          : railKey === "adv-waf"
-            ? "advisor"
-            : "rules";
+      const section = railKey === "rules-overview"
+        ? "overview"
+        : railKey.startsWith("fw-")
+          ? "frameworks"
+          : railKey.startsWith("sec-")
+            ? "security"
+            : railKey === "adv-waf"
+              ? "advisor"
+              : "rules";
       document.querySelectorAll("#govRulesTopNav [data-rules-section]").forEach((tab) => {
         const on = tab.getAttribute("data-rules-section") === section;
         tab.classList.toggle("is-active", on);
@@ -308,18 +315,21 @@
           fwMoreLabel.textContent = "성숙도 평가 (7종)";
         }
       }
+      const overviewPane = document.getElementById("govRulesOverviewPane");
       const catPane = document.getElementById("govRulesCatalogPane");
       const fwPane = document.getElementById("govFrameworkPane");
       const secPane = document.getElementById("govSecurityVulnPane");
       const advPane = document.getElementById("govAdvisorWafPane");
       const wasNonRulesPane = Boolean(catPane?.hidden);
       const loadAdvisor = railChanged || Boolean(advPane?.hidden);
+      const isOverview = railKey === "rules-overview";
       const isFw = railKey.startsWith("fw-");
       const isSec = railKey.startsWith("sec-");
       const isAdv = railKey === "adv-waf";
       const policyBanner = document.getElementById("govMandatoryPolicyBanner");
-      if (policyBanner) policyBanner.hidden = isFw || isSec || isAdv;
-      if (catPane) catPane.hidden = isFw || isSec || isAdv;
+      if (policyBanner) policyBanner.hidden = isOverview || isFw || isSec || isAdv;
+      if (overviewPane) overviewPane.hidden = !isOverview;
+      if (catPane) catPane.hidden = isOverview || isFw || isSec || isAdv;
       if (typeof window.__syncGovSubShieldHostVisibility === "function") {
         window.__syncGovSubShieldHostVisibility(railKey);
       }
@@ -327,16 +337,24 @@
       if (secPane) secPane.hidden = !isSec;
       if (advPane) advPane.hidden = !isAdv;
       if (!isAdv && window.fdaiAdvisor && typeof window.fdaiAdvisor.closeDrawer === "function") window.fdaiAdvisor.closeDrawer();
-      const railUrlPatch = { framework: isFw ? railKey.replace(/^fw-/, "") : (railKey === "rules-all" ? null : railKey) };
+      const railUrlPatch = { framework: isOverview ? null : (isFw ? railKey.replace(/^fw-/, "") : (railKey === "rules-all" ? "rules-all" : railKey)) };
       if (!isAdv) Object.assign(railUrlPatch, { adv_pillar: null, adv_rule: null, adv_viewing: null, adv_sort: null, advisor_view: null });
       if (!isSec) Object.assign(railUrlPatch, { sec_q: null, sec_sev: null, sec_exp: null });
-      if (isFw || isSec || isAdv) {
+      if (isOverview || isFw || isSec || isAdv) {
         if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "rules") {
           applyingGovernanceUrlState = true;
           try { window.FdaiUrlState.set(railUrlPatch); } finally { applyingGovernanceUrlState = false; }
         }
       }
-      if (isFw) {
+      if (typeof window.__renderGovRulesSideRail === "function") {
+        const secName = isOverview ? "overview" : (isFw ? "frameworks" : (isSec ? "security" : (isAdv ? "advisor" : "rules")));
+        window.__renderGovRulesSideRail(secName, railKey);
+      }
+      if (isOverview) {
+        if (typeof window.__loadAndRenderGovRulesOverview === "function") {
+          window.__loadAndRenderGovRulesOverview(false);
+        }
+      } else if (isFw) {
         renderFrameworkMatrix(railKey);
         if (typeof loadLiveFramework === "function") {
           loadLiveFramework(railKey, false);
@@ -396,14 +414,16 @@
       tab.addEventListener("click", () => {
         const sec = tab.getAttribute("data-rules-section") || "rules";
         selSetItem(null);
-        if (sec === "frameworks") {
+        if (sec === "overview") {
+          activateRulesRail("rules-overview");
+        } else if (sec === "frameworks") {
           activateRulesRail(lastFwRail || "fw-mcsb");
         } else if (sec === "security") {
           activateRulesRail(lastSecRail || "sec-cves");
         } else if (sec === "advisor") {
           activateRulesRail("adv-waf");
         } else {
-          activateRulesRail(activeRail.startsWith("rules-") ? activeRail : "rules-all");
+          activateRulesRail(activeRail.startsWith("rules-") && activeRail !== "rules-overview" ? activeRail : "rules-all");
         }
       });
     });

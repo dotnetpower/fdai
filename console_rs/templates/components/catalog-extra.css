@@ -3,6 +3,7 @@
  * overview/style.css, operations/style.css, fdai-subscription-shield-inline.js).
  * Invariants: font-size >= 12px (px only), neutral 1px borders (no colored left/top rails),
  * localized semantic dots/badges, zero unbounded motion. */
+/* @include: components/summary-primitives.css */
 
 :root {
   --sig-auto: #0f766e;

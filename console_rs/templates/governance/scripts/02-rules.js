@@ -635,6 +635,12 @@
         if (railSec) railSec.textContent = fmtCount(RULES.filter((r) => r.category === "보안").length);
         if (railSubShield) railSubShield.textContent = String(subShieldLoadedCnt > 0 ? subShieldLoadedCnt : 35);
       }
+      if (typeof window.__renderGovRulesVisualSummary === "function") {
+        window.__renderGovRulesVisualSummary();
+      }
+      if (typeof window.__renderGovRulesSideRail === "function") {
+        window.__renderGovRulesSideRail();
+      }
     }
 
     const inFlightRuleToggles = new Set();

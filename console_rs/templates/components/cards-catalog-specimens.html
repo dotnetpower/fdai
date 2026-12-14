@@ -125,5 +125,38 @@
         </div>
       </div>
     </article>
+
+    <!-- 6. Multi-State Summary KPI Strip & Stacked Distribution Bar (.cs-kpi-strip · .cs-stack-bar · .cs-subrail) -->
+    <article class="cat-webgl-card">
+      <div class="cat-webgl-head">
+        <div class="cat-webgl-title-col">
+          <h4 class="cat-webgl-title">6. 통합 요약 KPI · 다중 상태 누적 분포 바 · 보조 레일 (.cs-kpi-strip · .cs-stack-bar · .cs-subrail)</h4>
+          <p class="cat-webgl-sub"><code class="inline-code">/governance/rules</code> 운영 규칙 전체 요약 및 기준별 평가 분포 시각화(클릭 시 하단 목록 교차 필터링)에 사용되는 공용 컴포넌트입니다.</p>
+        </div>
+        <span class="cat-runtime-src">components/summary-primitives.css · governance/panels/rules.html</span>
+      </div>
+      <div class="cs-stack-legend" style="margin-bottom:8px">
+        <span class="cs-stack-legend-item"><span class="cs-stack-dot is-violated"></span>자동 위반</span>
+        <span class="cs-stack-legend-item"><span class="cs-stack-dot is-compliant"></span>자동 준수</span>
+        <span class="cs-stack-legend-item"><span class="cs-stack-dot is-pending"></span>인터뷰 · 증적 대기</span>
+        <span class="cs-stack-legend-item"><span class="cs-stack-dot is-inactive"></span>대상 외 · 미적용</span>
+      </div>
+      <div class="cs-bar-list">
+        <div style="display:grid;gap:4px">
+          <div class="cat-shield-row"><span>MCSB 보안 (86건)</span><span class="mono">위반 3 · 증적 23 · 대상 외 60</span></div>
+          <div class="cs-stack-bar" role="img" aria-label="MCSB 상태 분포">
+            <span class="cs-stack-seg is-violated" style="width:4%"></span>
+            <span class="cs-stack-seg is-pending" style="width:27%"></span>
+            <span class="cs-stack-seg is-inactive" style="width:69%"></span>
+          </div>
+        </div>
+        <div style="display:grid;gap:4px">
+          <div class="cat-shield-row"><span>WAF 모범 사례 (59건)</span><span class="mono">인터뷰 46 · 증적 13</span></div>
+          <div class="cs-stack-bar" role="img" aria-label="WAF 상태 분포">
+            <span class="cs-stack-seg is-pending" style="width:100%"></span>
+          </div>
+        </div>
+      </div>
+    </article>
   </div>
 </div>
