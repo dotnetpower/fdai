@@ -292,13 +292,13 @@ impl StencilPolicy {
     /// Loads compile-time (`option_env!`) + runtime (`std::env::var` / `FDAI_STENCIL_PROFILE_FILE`)
     /// Stencil configuration.
     pub fn from_current_env_checked() -> Result<Self, String> {
-        let mut rt_enabled = std::env::var("FDAI_STENCIL_ENABLED_PANELS")
+        let rt_enabled = std::env::var("FDAI_STENCIL_ENABLED_PANELS")
             .ok()
             .filter(|s| !s.trim().is_empty());
         let rt_disabled = std::env::var("FDAI_STENCIL_DISABLED_PANELS")
             .ok()
             .filter(|s| !s.trim().is_empty());
-        let mut rt_id = std::env::var("FDAI_STENCIL_ID")
+        let rt_id = std::env::var("FDAI_STENCIL_ID")
             .ok()
             .filter(|s| !s.trim().is_empty())
             .or_else(|| {

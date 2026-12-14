@@ -42,6 +42,8 @@ async fn slack_a1_interaction_denies_unmapped_and_records_mapped_principal() {
         oauth_client_secret: None,
         default_channel_id: Some(String::from("C0C02MQB9J7")),
         console_chat_url: String::from("http://127.0.0.1:59999/api/v4/chat/ask"),
+        console_public_url: String::from("http://127.0.0.1:5290"),
+        console_url_is_local: true,
         principal_map: pmap,
     });
 

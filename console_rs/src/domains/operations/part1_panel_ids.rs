@@ -99,9 +99,17 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v4/operations/observability-closed-loop/ack",
             post(|State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>| async move {
+                let actor = match validated_bearer_actor(&headers, state.db.is_configured(), false).await {
+                    Ok(a) => a,
+                    Err((status, err)) => {
+                        return json_no_store_response(
+                            status,
+                            json!({ "ok": false, "fail_closed": true, "error": err }),
+                        );
+                    }
+                };
                 let alert_id = body.get("alert_id").and_then(Value::as_str).unwrap_or("");
-                let actor = validated_bearer_actor(&headers).unwrap_or("console-operator");
-                let (code, payload) = ops_repo::acknowledge_operational_alert(&state.db, alert_id, actor).await;
+                let (code, payload) = ops_repo::acknowledge_operational_alert(&state.db, alert_id, &actor).await;
                 let st = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
                 json_no_store_response(st, payload)
             }),

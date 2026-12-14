@@ -45,6 +45,9 @@ impl Drop for SseLeaseDropGuard {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
 
     #[test]
     fn try_acquire_enforces_cap_and_drop_releases_without_underflow() {
