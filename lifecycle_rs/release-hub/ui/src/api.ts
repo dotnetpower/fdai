@@ -206,6 +206,27 @@ export function extractReleaseStencil(
   return null;
 }
 
+export const CANONICAL_CHANNEL_ORDER = ["DEV", "RELEASE_CANDIDATE", "RELEASE"] as const;
+
+export function compareChannels(a: string, b: string): number {
+  const rankA = CANONICAL_CHANNEL_ORDER.indexOf(a as (typeof CANONICAL_CHANNEL_ORDER)[number]);
+  const rankB = CANONICAL_CHANNEL_ORDER.indexOf(b as (typeof CANONICAL_CHANNEL_ORDER)[number]);
+  if (rankA !== -1 && rankB !== -1) return rankA - rankB;
+  if (rankA !== -1) return -1;
+  if (rankB !== -1) return 1;
+  return a.localeCompare(b);
+}
+
+export function sortChannels(channels: readonly string[]): string[] {
+  return [...channels].sort(compareChannels);
+}
+
+export function orderedChannelEntries(
+  channels: Readonly<Record<string, string[]>>,
+): [string, string[]][] {
+  return Object.entries(channels).sort(([a], [b]) => compareChannels(a, b));
+}
+
 export function nextPromotionTransition(
   release: Release,
 ): { sourceChannel: "DEV" | "RELEASE_CANDIDATE"; targetChannel: "RELEASE_CANDIDATE" | "RELEASE" } | null {

@@ -14,6 +14,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 pub const CHANNELS: [&str; 3] = ["DEV", "RELEASE_CANDIDATE", "RELEASE"];
+
+fn channel_sort_key(ch: &str) -> (usize, &str) {
+    let rank = CHANNELS.iter().position(|c| *c == ch).unwrap_or(CHANNELS.len());
+    (rank, ch)
+}
+
+pub fn sort_channels_in_place(channels: &mut [String]) {
+    channels.sort_by(|a, b| channel_sort_key(a).cmp(&channel_sort_key(b)));
+}
 pub const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_STENCIL_BODY_BYTES: usize = 64 * 1024;
 pub const MAX_REQUEST_BODY_BYTES: usize = 2048;
@@ -880,7 +889,7 @@ impl ReleaseHubState {
                 .filter(|(_, ids)| ids.contains(&rel.id))
                 .map(|(ch, _)| ch.clone())
                 .collect();
-            chs.sort();
+            sort_channels_in_place(&mut chs);
             let state = if rel.recalled_at.is_some() {
                 "recalled"
             } else if rel.signature.is_some() {
@@ -1132,4 +1141,65 @@ pub fn detect_workstation_entra_accounts() -> Vec<EntraAccountCandidate> {
     let mut out: Vec<EntraAccountCandidate> = seen.into_values().collect();
     out.sort_by(|a, b| b.is_default.cmp(&a.is_default).then_with(|| a.principal.to_ascii_lowercase().cmp(&b.principal.to_ascii_lowercase())));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sort_channels_orders_canonical_rings_before_custom_channels() {
+        let mut channels = vec![
+            String::from("RELEASE"),
+            String::from("custom-zeta"),
+            String::from("DEV"),
+            String::from("custom-alpha"),
+            String::from("RELEASE_CANDIDATE"),
+        ];
+        sort_channels_in_place(&mut channels);
+        assert_eq!(
+            channels,
+            vec!["DEV", "RELEASE_CANDIDATE", "RELEASE", "custom-alpha", "custom-zeta"]
+        );
+    }
+
+    #[test]
+    fn catalog_snapshot_orders_release_channels_canonically() {
+        let state = ReleaseHubState::open_ephemeral();
+        let mut data = PersistedReleaseHubData::fresh();
+        data.releases.insert(
+            String::from("0.5.1"),
+            StoredRelease {
+                id: String::from("0.5.1"),
+                label: String::from("v0.5.1"),
+                manifest: String::from("{\"schema_version\":\"fdai.application-release.v2\",\"release_id\":\"0.5.1\"}"),
+                digest: sha256_hex(b"{}"),
+                signature: None,
+                published_at: None,
+                recalled_at: None,
+                capability_ids: Vec::new(),
+                stencil_id: None,
+            },
+        );
+        for ch in ["DEV", "RELEASE", "RELEASE_CANDIDATE", "custom-pilot"] {
+            data.channel_memberships
+                .entry(String::from(ch))
+                .or_default()
+                .push(String::from("0.5.1"));
+        }
+        let snapshot = state.build_catalog_snapshot_locked(&data);
+        assert!(snapshot.is_ok());
+        let release_channels: Vec<String> = snapshot
+            .ok()
+            .and_then(|doc| {
+                doc["releases"][0]["channels"]
+                    .as_array()
+                    .map(|arr| arr.iter().filter_map(Value::as_str).map(String::from).collect())
+            })
+            .unwrap_or_default();
+        assert_eq!(
+            release_channels,
+            vec!["DEV", "RELEASE_CANDIDATE", "RELEASE", "custom-pilot"]
+        );
+    }
 }

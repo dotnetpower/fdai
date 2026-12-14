@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { actionsFor, artifacts, catalogChangeObserved, catalogRecovery, CatalogRequestError, isCustomChannel, parseReleaseManifest, releaseStateIndex, releaseTitle, requestCatalog, requestCatalogExport, requestEntraLogout, requestStencilCatalog, requestStencilCompose, schemaCompatibility, type Catalog, type Release, type StencilComposePayload } from "./api";
+import { actionsFor, artifacts, catalogChangeObserved, catalogRecovery, CatalogRequestError, isCustomChannel, orderedChannelEntries, parseReleaseManifest, releaseStateIndex, releaseTitle, requestCatalog, requestCatalogExport, requestEntraLogout, requestStencilCatalog, requestStencilCompose, schemaCompatibility, sortChannels, type Catalog, type Release, type StencilComposePayload } from "./api";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -126,6 +126,31 @@ describe("release action boundaries", () => {
     for (const name of ["DEV", "development", "custom-", "custom-Pilot", "custom-a--b", "custom-a\n", `custom-${"a".repeat(58)}`]) {
       expect(isCustomChannel(name)).toBe(false);
     }
+  });
+  it("orders channels canonically as DEV -> RELEASE_CANDIDATE -> RELEASE followed by custom channels", () => {
+    const rawChannels = {
+      "custom-zeta": ["0.4.0"],
+      DEV: ["0.5.0", "0.5.1"],
+      RELEASE: [],
+      RELEASE_CANDIDATE: ["0.5.1", "0.5.0"],
+      "custom-alpha": ["0.5.0"],
+    };
+    expect(orderedChannelEntries(rawChannels).map(([name]) => name)).toEqual([
+      "DEV",
+      "RELEASE_CANDIDATE",
+      "RELEASE",
+      "custom-alpha",
+      "custom-zeta",
+    ]);
+    const input = ["RELEASE", "custom-beta", "DEV", "custom-alpha", "RELEASE_CANDIDATE"];
+    expect(sortChannels(input)).toEqual([
+      "DEV",
+      "RELEASE_CANDIDATE",
+      "RELEASE",
+      "custom-alpha",
+      "custom-beta",
+    ]);
+    expect(input).toEqual(["RELEASE", "custom-beta", "DEV", "custom-alpha", "RELEASE_CANDIDATE"]);
   });
   it("transmits the independently reviewed destination confirmation without retry", async () => {
     const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => catalog() });

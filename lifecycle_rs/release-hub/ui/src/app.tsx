@@ -3,8 +3,8 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import {
   activeCapabilityRecalls, catalogChangeObserved, catalogRecovery, computeApolloReleaseDiff,
   extractReleaseStencil, isCustomChannel, isInitialCatalog, latestEligibleChannelHead, nextPromotionTransition,
-  releaseCapabilityIds, releaseStateIndex, releaseTitle, requestCatalog, requestCatalogExport, requestEntraLogin, requestEntraLogout,
-  requestEntraSession, requestStencilCatalog, requestStencilCompose, safeParseReleaseManifest, syncManifestReleaseVersion,
+  orderedChannelEntries, releaseCapabilityIds, releaseStateIndex, releaseTitle, requestCatalog, requestCatalogExport, requestEntraLogin, requestEntraLogout,
+  requestEntraSession, requestStencilCatalog, requestStencilCompose, safeParseReleaseManifest, sortChannels, syncManifestReleaseVersion,
   type Action, type Catalog, type Change, type EntraSessionStatus, type Release,
 } from "./api";
 import { DeploymentRequests } from "./deployment-requests";
@@ -135,7 +135,7 @@ function Confirm({ pending, catalog, locale, registration, setRegistration, clos
   const [channel, setChannel] = useState(
     pending.action === "promote" && transition
       ? transition.targetChannel
-      : Object.keys(catalog.channels).find((name) => !pending.release?.channels.includes(name)) ?? "",
+      : sortChannels(Object.keys(catalog.channels)).find((name) => !pending.release?.channels.includes(name)) ?? "",
   );
   const [channelConfirmation, setChannelConfirmation] = useState("");
   const [labelsInput, setLabelsInput] = useState(
@@ -357,7 +357,7 @@ function Confirm({ pending, catalog, locale, registration, setRegistration, clos
       {action === "contribute" && <>
         <label>{t("Destination channel", "대상 채널")}<input required list="contribution-channels" maxLength={64} pattern="DEV|RELEASE_CANDIDATE|RELEASE|custom-[a-z0-9]+(-[a-z0-9]+)*" aria-describedby="channel-help" value={channel} onInput={(e) => setChannel(e.currentTarget.value)} /></label>
         <datalist id="contribution-channels">
-          {Object.keys(catalog.channels).filter((c) => !pending.release?.channels.includes(c)).map((c) => <option key={c} value={c} />)}
+          {sortChannels(Object.keys(catalog.channels)).filter((c) => !pending.release?.channels.includes(c)).map((c) => <option key={c} value={c} />)}
         </datalist>
         <p id="channel-help">{t("Choose an existing channel or enter custom-name, using lowercase letters, numbers and single hyphens (64 characters maximum).", "기존 채널(DEV, RELEASE_CANDIDATE, RELEASE)을 선택하거나 custom-이름 형식으로 새 커스텀 채널을 입력하세요.")}</p>
         {customChannel && <label class="channel-confirmation">{t(`Type ${channel} to confirm destination`, `대상 채널 확인을 위해 ${channel} 입력`)}<input required maxLength={64} autoComplete="off" value={channelConfirmation} onInput={(e) => setChannelConfirmation(e.currentTarget.value)} /></label>}
@@ -441,7 +441,7 @@ function Channels({ catalog, locale = "en" }: { catalog: Catalog; locale?: "en" 
   );
   return <>
     <div class="page-head"><div><p class="eyebrow">{t("Eligibility curation", "단계별 배포 링 관리")}</p><h1>{t("Channels", "배포 채널 (Channels)")}</h1><p>{t("Manual contributions and Apollo stage-promoted channel rings.", "DEV → RELEASE_CANDIDATE → RELEASE 3단계 배포 링의 자격 기준과 현재 소속 릴리스를 확인합니다.")}</p></div></div>
-    <div class="channel-grid">{Object.entries(catalog.channels).map(([channel, members]) => {
+    <div class="channel-grid">{orderedChannelEntries(catalog.channels).map(([channel, members]) => {
       const guardrail = CHANNEL_GUARDRAILS[channel] ?? {
         tier: "Custom channel ring",
         tier_ko: "커스텀 배포 링",
@@ -1497,7 +1497,7 @@ export function App() {
                         )}
                       </div>
                       <Status release={r} locale={locale} />
-                      <div class="stage-pills" aria-label={r.channels.join(" / ") || "No channel"}>
+                      <div class="stage-pills" aria-label={sortChannels(r.channels).join(" / ") || "No channel"}>
                         <span class={`stage-pill ${inDev ? "done" : ""}`}>DEV</span>
                         <span>→</span>
                         <span class={`stage-pill ${inRc ? "done" : ""}`}>RC</span>
