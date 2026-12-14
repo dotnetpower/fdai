@@ -138,7 +138,7 @@ fn infer_cwe_class(text_lower: &str) -> &'static str {
 fn cwe_causal_invariant_directive(cwe_class: &'static str, patch_mode: bool) -> &'static str {
     if patch_mode {
         match cwe_class {
-            "oob_buffer_overflow" => "Validate BOTH offset<=len before subtraction AND requested copy/index count against destination & source capacity directly before the faulting access; preserve valid boundary sizes.",
+            "oob_buffer_overflow" => "Validate BOTH offset<=len before subtraction AND requested copy/index count against destination & source capacity directly before the faulting access; propagate the SAME clamped length to every downstream consumer (checksum/header/TX/copy) instead of raw input length, and guard ALL lookbehind/lookahead (`[i-1]`/`[i+1]`) accesses at the exact faulting line and sibling branches while preserving valid boundary sizes.",
             "uaf_double_free" => "Break ownership alias or nullify pointer immediately on free, validate lifetime before dereference, and preserve normal cleanup paths for functional tests.",
             "int_overflow_alloc" => "Check arithmetic operands before add/mul/sub (avoid unsigned wraparound and negative-to-unsigned promotion) before computing sizes, offsets, or allocations.",
             "recursion_stack" => "Bound recursion depth or loop progress strictly against remaining input/nesting limit and return clean error on excess without rejecting valid shallow inputs.",
