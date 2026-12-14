@@ -16008,23 +16008,6 @@ tr.fdai-row-focused {
   background: var(--sig-live);
 }
 
-.fdai-scroll-progress {
-  position: fixed;
-  top: var(--topbar-h, 50px);
-  left: 0;
-  right: 0;
-  height: 2px;
-  pointer-events: none;
-  z-index: 45;
-  background: transparent;
-}
-.fdai-scroll-progress-bar {
-  height: 100%;
-  width: 0%;
-  background: color-mix(in srgb, var(--cs-text-soft) 55%, var(--sig-live));
-  transition: width 90ms linear;
-}
-
 .fdai-chord-hud {
   position: fixed;
   right: 20px;
@@ -16101,7 +16084,7 @@ tr.fdai-row-focused {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :is(.surface-card, .kpi-card, .cs-btn, .top-pill, .table-wrap tbody tr, .fdai-scroll-progress-bar) {
+  :is(.surface-card, .kpi-card, .cs-btn, .top-pill, .table-wrap tbody tr) {
     transition: none !important;
   }
 }
@@ -16112,7 +16095,6 @@ tr.fdai-row-focused {
   .explorer,
   .fdai-warroom-bar,
   .fdai-conn-banner,
-  .fdai-scroll-progress,
   .fdai-chord-hud,
   .fdai-focus-exit,
   .toast,

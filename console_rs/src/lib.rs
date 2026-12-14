@@ -1121,7 +1121,6 @@ async fn api_console_capabilities(
                 "offline-connection-guard",
                 "sr-live-announcer",
                 "recent-panels-mru",
-                "scroll-progress-indicator",
                 "shortcuts-catalog-api",
                 "design-tokens-api"
             ]

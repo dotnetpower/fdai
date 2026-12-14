@@ -704,6 +704,9 @@ async fn api_console_shortcuts_and_design_tokens_contract() -> Result<(), Box<dy
     assert!(feats.contains(&"two-stroke-domain-chords"));
     assert!(feats.contains(&"shortcuts-catalog-api"));
     assert!(feats.contains(&"design-tokens-api"));
+    assert!(!feats.contains(&"scroll-progress-indicator"));
+    assert!(!assets::SHARED_CSS.contains(".fdai-scroll-progress"));
+    assert!(!assets::SHARED_SHELL_JS.contains("fdai-scroll-progress"));
     Ok(())
 }
 

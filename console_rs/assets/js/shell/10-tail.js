@@ -43,7 +43,6 @@
         disarmChord();
         if (w8RelTimeIntervalId) { window.clearInterval(w8RelTimeIntervalId); w8RelTimeIntervalId = null; }
         if (w8AnnounceClearId) { window.clearTimeout(w8AnnounceClearId); w8AnnounceClearId = null; }
-        if (w8ScrollProgressRaf) { window.cancelAnimationFrame(w8ScrollProgressRaf); w8ScrollProgressRaf = 0; }
       });
     })();
 
@@ -1173,7 +1172,6 @@
       quickChord: window.fdaiQuickChord,
       relTime: window.fdaiRelTime,
       connectionGuard: window.fdaiConnectionGuard,
-      scrollProgress: window.fdaiScrollProgress,
       emptyState: window.fdaiEmptyState,
       copyChip: window.fdaiCopyChip,
       announce: window.fdaiAnnounce,
