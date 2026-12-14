@@ -14,7 +14,7 @@
         hydrateSummaryBadges(res.data.data);
       } else {
         setHubBadge("hubBadgeIncidents", "-", "장애 대응 미측정");
-        setHubBadge("hubBadgeCodeSecurity", "-", "코드 보안 미측정");
+        setHubBadge("hubBadgeSecurity", "-", "취약점 · 노출 위험 미측정");
         setHubBadge("hubBadgeHilQueue", "-", "승인 요청 미측정");
       }
       // Hydrate unified end-to-end observability closed-loop state (alerts, RCA, preventive gaps, unauthorized changes)

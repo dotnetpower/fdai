@@ -482,7 +482,7 @@ function loadFloatPlanner() {
 
 function loadNavChildren() {
   const code = between(SHELL, "// <fdai-nav-child-panels>", "// </fdai-nav-child-panels>");
-  return vm.runInNewContext(`${code}\n;({ NAV_CHILD_PANELS, navChildPanelsFor, parseExplorerSubExpanded, EXPLORER_SUB_STORAGE_KEY })`, {});
+  return vm.runInNewContext(`${code}\n;({ NAV_CHILD_PANELS, navChildPanelsFor, filterDomainItemsForStencil, parseExplorerSubExpanded, EXPLORER_SUB_STORAGE_KEY })`, {});
 }
 
 test("float action planner keeps every valid link, one primary, and rejects unsafe input", () => {
@@ -564,6 +564,32 @@ test("subtab-only panels are discoverable from the explorer and the command pale
   assert.deepEqual(Array.from(nav.navChildPanelsFor("workflow-apps", (id) => id !== "processes"), (c) => c.id), ["scheduler-runs", "background-tasks"], "disabled panels stay hidden");
   assert.equal(nav.navChildPanelsFor("workflow-apps", () => "yes").length, 0, "only a strict true enables a panel");
   for (const bad of ["", null, undefined, "dashboard", "gpu", 7]) assert.equal(nav.navChildPanelsFor(bad).length, 0);
+
+  // Operations security hierarchy: vulnerability-risk owns the hub, code-security and baselines are explicit children.
+  assert.ok(!SHELL.includes('{ id: "code-security", label: "보안 · 취약점" }'), "code-security must not masquerade as top-level 보안 · 취약점");
+  assert.ok(SHELL.includes('{ id: "vulnerability-risk", label: "취약점 · 노출 위험" }'), "vulnerability-risk is the operations security hub root");
+  assert.ok(
+    between(SHELL, "const PANEL_DOMAIN_MAP = (() => {", "})();").includes('"code-security"'),
+    "code-security keeps its canonical /operations/code-security domain mapping",
+  );
+  assert.deepEqual(
+    Array.from(nav.navChildPanelsFor("vulnerability-risk"), (c) => c.id),
+    ["code-security", "configuration-baselines"],
+    "code-security and configuration-baselines are children of vulnerability-risk",
+  );
+  // Stencil orphan guard: if vulnerability-risk is excluded (e.g. Lite edition) while configuration-baselines is enabled, promote the child.
+  const promoted = nav.filterDomainItemsForStencil(
+    [
+      { id: "live", label: "실시간 모니터링" },
+      { id: "vulnerability-risk", label: "취약점 · 노출 위험" },
+    ],
+    (id) => id === "live" || id === "configuration-baselines",
+  );
+  assert.deepEqual(
+    Array.from(promoted, (it) => it.id),
+    ["live", "configuration-baselines"],
+    "enabled child panels promote cleanly instead of being orphaned when their parent hub is disabled",
+  );
 
   const link = functionSource(SHELL, "function renderExplorerLink(it, domId)");
   assert.match(link, /navChildPanelsFor\(it\.id, isStencilPanelEnabled\)\.map\(\(c\) => renderExplorerLink\(\{ id: c\.id, label: c\.label, child: true \}, domId\)\)/);

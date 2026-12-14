@@ -745,6 +745,29 @@ mod tests {
         assert!(!is_panel_set_within_lite(&elevated));
         Ok(())
     }
+
+    #[test]
+    fn code_security_label_and_vulnerability_risk_independence_invariants() {
+        let cat = console_menu_catalog();
+        let cs = cat
+            .panels
+            .iter()
+            .find(|p| p.id == "code-security")
+            .expect("code-security panel must exist");
+        assert_eq!(cs.label, "Code security");
+        assert_eq!(cs.label_ko, "코드 보안");
+
+        let vr = cat
+            .panels
+            .iter()
+            .find(|p| p.id == "vulnerability-risk")
+            .expect("vulnerability-risk panel must exist");
+        assert_eq!(vr.label_ko, "취약점 · 노출 위험");
+        assert!(
+            !vr.requires_panels.iter().any(|p| p == "code-security"),
+            "vulnerability-risk must not force code-security as a parent dependency"
+        );
+    }
 }
 
 

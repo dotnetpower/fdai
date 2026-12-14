@@ -78,7 +78,7 @@
             <button type="button" role="tab" class="hub-tab is-active" aria-selected="true" data-hub-trigger="live"><span>실시간 모니터링</span></button>
             <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="incidents"><span>장애 대응</span><span class="cs-badge tone-sre" id="hubBadgeIncidents" aria-label="진행 중 3건">3</span></button>
             <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="hil-queue"><span>승인 요청</span><span class="cs-badge tone-human" id="hubBadgeHilQueue" aria-label="대기 중 3건">3</span></button>
-            <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="code-security"><span>보안 · 취약점</span><span class="cs-badge tone-sec" id="hubBadgeCodeSecurity" aria-label="치명·높음 4건">4</span></button>
+            <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="vulnerability-risk"><span>취약점 · 노출 위험</span><span class="cs-badge tone-sec" id="hubBadgeSecurity" aria-label="취약점 · 노출 위험 6건">6</span></button>
             <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="workflow-apps"><span>자동화 실행</span></button>
             <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="change-requests"><span>변경 관리</span></button>
             <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="alert-quality"><span>알림 · 탐지 품질</span></button>
@@ -90,11 +90,11 @@
               <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="gpu" data-hub-owner="live" data-panel-title="GPU 현황">GPU 현황</button>
             </div>
           </div>
-          <div class="subtab-bar" data-subtab-group="code-security" hidden>
-            <div class="seg-group" role="tablist" aria-label="보안 · 취약점 하위 탭">
-              <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-panel-tab="code-security" data-hub-owner="code-security" data-panel-title="코드 보안">코드 보안</button>
-              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="vulnerability-risk" data-hub-owner="code-security" data-panel-title="취약점 · 노출 위험">취약점 · 노출 위험</button>
-              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="configuration-baselines" data-hub-owner="code-security" data-panel-title="설정 기준선">설정 기준선</button>
+          <div class="subtab-bar" data-subtab-group="vulnerability-risk" hidden>
+            <div class="seg-group" role="tablist" aria-label="취약점 · 보안 하위 탭">
+              <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-panel-tab="vulnerability-risk" data-hub-owner="vulnerability-risk" data-panel-title="취약점 · 노출 위험">취약점 · 노출 위험</button>
+              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="code-security" data-hub-owner="vulnerability-risk" data-panel-title="코드 보안">코드 보안</button>
+              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="configuration-baselines" data-hub-owner="vulnerability-risk" data-panel-title="설정 기준선">설정 기준선</button>
             </div>
           </div>
           <div class="subtab-bar" data-subtab-group="workflow-apps" hidden>

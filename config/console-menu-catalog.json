@@ -243,7 +243,7 @@
       "path": "/operations/code-security",
       "group": "operations",
       "label": "Code security",
-      "label_ko": "보안 · 취약점",
+      "label_ko": "코드 보안",
       "locked": false,
       "edition_tier": "enterprise",
       "workloads": [],
@@ -270,9 +270,6 @@
       "addons": [],
       "features": [
         "F14.1"
-      ],
-      "requires_panels": [
-        "code-security"
       ]
     },
     {

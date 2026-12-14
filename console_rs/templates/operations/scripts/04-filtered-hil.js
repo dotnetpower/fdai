@@ -1021,10 +1021,6 @@
           badge.textContent = String(counts[k]);
         }
       });
-      if (!isLiveDataMode() || hydratedPanels.has("code-security") || hydratedPanels.has("vulnerability-risk")) {
-        const critHigh = counts.critical + counts.high;
-        setHubBadge("hubBadgeCodeSecurity", String(critHigh), `치명·높음 ${critHigh}건`);
-      }
     }
     function normalizeCodeSecDisplayPath(rawPath) {
       let s = String(rawPath || "").trim();

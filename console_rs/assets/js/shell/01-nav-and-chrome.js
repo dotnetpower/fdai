@@ -94,7 +94,7 @@
         { id: "live", label: "실시간 모니터링" },
         { id: "incidents", label: "장애 대응" },
         { id: "hil-queue", label: "승인 요청" },
-        { id: "code-security", label: "보안 · 취약점" },
+        { id: "vulnerability-risk", label: "취약점 · 노출 위험" },
         { id: "workflow-apps", label: "자동화 실행" },
         { id: "change-requests", label: "변경 관리" },
         { id: "alert-quality", label: "알림 · 탐지 품질" }
@@ -181,14 +181,6 @@
     if (!STENCIL_ACTIVE || !STENCIL_ENABLED_SET || !panelId) return true;
     return STENCIL_ENABLED_SET.has(panelId);
   }
-  if (STENCIL_ACTIVE && STENCIL_ENABLED_SET) {
-    for (let i = NAV_DOMAINS.length - 1; i >= 0; i -= 1) {
-      NAV_DOMAINS[i].items = (NAV_DOMAINS[i].items || []).filter((it) => isStencilPanelEnabled(it.id));
-      if (NAV_DOMAINS[i].items.length === 0) {
-        NAV_DOMAINS.splice(i, 1);
-      }
-    }
-  }
 
   const LAB_SUBPANELS = new Set([
     "aks-commerce",
@@ -219,8 +211,8 @@
 
   const PANEL_NAV_PARENT_MAP = new Map([
     ["gpu", "live"],
-    ["vulnerability-risk", "code-security"],
-    ["configuration-baselines", "code-security"],
+    ["code-security", "vulnerability-risk"],
+    ["configuration-baselines", "vulnerability-risk"],
     ["processes", "workflow-apps"],
     ["scheduler-runs", "workflow-apps"],
     ["background-tasks", "workflow-apps"],
@@ -237,8 +229,8 @@
   // and the command palette can search them. Labels mirror the hub tab's data-panel-title.
   const NAV_CHILD_PANELS = [
     { id: "gpu", parent: "live", label: "GPU 현황" },
-    { id: "vulnerability-risk", parent: "code-security", label: "취약점 · 노출 위험" },
-    { id: "configuration-baselines", parent: "code-security", label: "설정 기준선" },
+    { id: "code-security", parent: "vulnerability-risk", label: "코드 보안" },
+    { id: "configuration-baselines", parent: "vulnerability-risk", label: "설정 기준선" },
     { id: "processes", parent: "workflow-apps", label: "실행 중인 작업" },
     { id: "scheduler-runs", parent: "workflow-apps", label: "정기 작업 이력" },
     { id: "background-tasks", parent: "workflow-apps", label: "백그라운드 작업" },
@@ -250,6 +242,29 @@
     if (!parentId) return [];
     const allow = typeof isEnabled === "function" ? isEnabled : () => true;
     return NAV_CHILD_PANELS.filter((c) => c.parent === parentId && allow(c.id) === true);
+  }
+  function filterDomainItemsForStencil(items, isEnabled) {
+    const allow = typeof isEnabled === "function" ? isEnabled : () => true;
+    const out = [];
+    const seen = new Set();
+    (items || []).forEach((it) => {
+      if (allow(it.id) === true) {
+        if (!seen.has(it.id)) {
+          seen.add(it.id);
+          out.push(it);
+        }
+        return;
+      }
+      // Promote enabled child panels when their parent hub is excluded by stencil policy
+      // (for example, `configuration-baselines` in the Lite edition when `vulnerability-risk` is disabled).
+      navChildPanelsFor(it.id, allow).forEach((c) => {
+        if (!seen.has(c.id)) {
+          seen.add(c.id);
+          out.push({ id: c.id, label: c.label, sub: Boolean(it.sub) });
+        }
+      });
+    });
+    return out;
   }
   // Session-scoped disclosure state for the explorer's collapsed sub menus.
   const EXPLORER_SUB_STORAGE_KEY = "fdai_explorer_sub_expanded_v1";
@@ -269,6 +284,15 @@
   }
   // </fdai-nav-child-panels>
 
+  if (STENCIL_ACTIVE && STENCIL_ENABLED_SET) {
+    for (let i = NAV_DOMAINS.length - 1; i >= 0; i -= 1) {
+      NAV_DOMAINS[i].items = filterDomainItemsForStencil(NAV_DOMAINS[i].items, isStencilPanelEnabled);
+      if (NAV_DOMAINS[i].items.length === 0) {
+        NAV_DOMAINS.splice(i, 1);
+      }
+    }
+  }
+
   const PANEL_DOMAIN_MAP = (() => {
     const map = new Map();
     NAV_DOMAINS.forEach((d) => {
@@ -286,6 +310,7 @@
     // Subtab-only panels (not duplicated in left explorer) keep canonical domain paths
     [
       "gpu",
+      "code-security",
       "vulnerability-risk",
       "configuration-baselines",
       "processes",
@@ -295,6 +320,11 @@
       "detection-readiness"
     ].forEach((pid) => {
       if (!map.has(pid)) map.set(pid, "operations");
+    });
+    NAV_CHILD_PANELS.forEach((c) => {
+      if (!map.has(c.id) && map.has(c.parent)) {
+        map.set(c.id, map.get(c.parent));
+      }
     });
     if (!map.has("automation-blueprints")) map.set("automation-blueprints", "governance");
     return map;
@@ -945,7 +975,7 @@
 
   const SAMPLE_MENU_BADGES = {
     incidents: "3",
-    "code-security": "4",
+    "vulnerability-risk": "6",
     "hil-queue": "12"
   };
   let liveMenuBadges = {};

@@ -629,6 +629,8 @@
   "힌트 2 · quorum 2": "2 hints · quorum 2",
   "힌트 4 · quorum 2": "4 hints · quorum 2",
   "보안 · 취약점": "Security & Vulnerabilities",
+  "취약점 · 노출 위험": "Vulnerability & Exposure Risk",
+  "코드 보안": "Code Security",
   "변경 관리": "Change Management",
   "알림 · 탐지 품질": "Alert & Detection Quality",
   "설정 기준선": "Configuration Baselines",

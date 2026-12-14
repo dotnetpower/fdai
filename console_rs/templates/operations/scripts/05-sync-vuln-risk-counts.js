@@ -46,6 +46,10 @@
           );
         }
       }
+      if (!isLiveDataMode() || hydratedPanels.has("vulnerability-risk") || hydratedPanels.has("code-security") || VR_ITEMS.length) {
+        const riskCnt = confCnt + latCnt;
+        setHubBadge("hubBadgeSecurity", String(riskCnt), `취약점 · 노출 위험 ${opsFormatNumber(riskCnt)}건`);
+      }
     }
     function renderVulnRiskInspector(cur) {
       const insp = document.getElementById("vrInspectorPane");

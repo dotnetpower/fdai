@@ -1422,8 +1422,10 @@
       if (d.incidents && typeof d.incidents.open === "number") {
         setHubBadge("hubBadgeIncidents", String(d.incidents.open), `진행 중 ${d.incidents.open}건`);
       }
-      if (d.code_security && typeof d.code_security.critical_high === "number") {
-        setHubBadge("hubBadgeCodeSecurity", String(d.code_security.critical_high), `치명·높음 ${d.code_security.critical_high}건`);
+      if (d.vulnerability_risk && typeof d.vulnerability_risk.actionable_count === "number") {
+        setHubBadge("hubBadgeSecurity", String(d.vulnerability_risk.actionable_count), `취약점 · 노출 위험 ${d.vulnerability_risk.actionable_count}건`);
+      } else if (d.code_security && typeof d.code_security.critical_high === "number") {
+        setHubBadge("hubBadgeSecurity", String(d.code_security.critical_high), `치명·높음 ${d.code_security.critical_high}건`);
       }
       if (d.hil_queue && typeof d.hil_queue.pending_total === "number") {
         hilTotalCountFromDb = d.hil_queue.pending_total;
