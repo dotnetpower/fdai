@@ -1,0 +1,215 @@
+/** Compile normalized Slide Scenes (built from Slide IR v2) into a complete OOXML .pptx ZIP buffer. */
+import { buildZip } from "../zip-writer.mjs";
+import {
+  appPropsXml,
+  contentTypesXml,
+  corePropsXml,
+  notesMasterRelsXml,
+  notesMasterXml,
+  notesSlideRelsXml,
+  notesSlideXml,
+  presPropsXml,
+  presentationRelsXml,
+  presentationXml,
+  rootRelsXml,
+  slideLayoutRelsXml,
+  slideLayoutXml,
+  slideMasterRelsXml,
+  slideMasterXml,
+  tableStylesXml,
+  themeXml,
+  viewPropsXml,
+} from "./boilerplate.mjs";
+import { emitPrimitiveXml, slideBackgroundXml } from "./primitives.mjs";
+import { timingXml, transitionXml } from "./motion.mjs";
+
+const XML_DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+
+/**
+ * Compile scenes + theme + resolved media buffers into a valid PowerPoint .pptx Buffer.
+ * @param {{ meta?: object, theme: object, scenes: Array<object>, mediaRegistry: Map<string, { ext: string, data: Buffer }> }} input
+ * @returns {{ buffer: Buffer, stats: object }}
+ */
+export function compilePptx({ meta, theme, scenes, mediaRegistry }) {
+  const entries = [];
+  const slideCount = scenes.length;
+  const hasNotes = true;
+  const mediaExtensions = new Set();
+  const mediaFilenameByKey = new Map();
+  let mediaCounter = 1;
+
+  function ensureMediaFile(key) {
+    if (!key) return null;
+    if (mediaFilenameByKey.has(key)) {
+      return mediaFilenameByKey.get(key);
+    }
+    const item = mediaRegistry.get(key);
+    if (!item) {
+      throw new Error(`Missing resolved media asset in registry: ${key}`);
+    }
+    const ext = item.ext.toLowerCase().replace(/^\./, "");
+    const fileName = `media${mediaCounter++}.${ext}`;
+    mediaExtensions.add(ext);
+    mediaFilenameByKey.set(key, fileName);
+    entries.push({ name: `ppt/media/${fileName}`, data: item.data });
+    return fileName;
+  }
+
+  let totalShapes = 0;
+  let totalGroups = 0;
+  let totalSvgs = 0;
+  let morphSlides = 0;
+  let animatedSlides = 0;
+
+  for (let idx = 0; idx < slideCount; idx += 1) {
+    const scene = scenes[idx];
+    const slideNumber = idx + 1;
+    let shapeIdCounter = 2;
+    let relIdCounter = 1;
+
+    const slideRels = [];
+    const relForLayout = `rId${relIdCounter++}`;
+    slideRels.push(
+      `<Relationship Id="${relForLayout}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>`,
+    );
+    if (hasNotes) {
+      const relForNotes = `rId${relIdCounter++}`;
+      slideRels.push(
+        `<Relationship Id="${relForNotes}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide${slideNumber}.xml"/>`,
+      );
+    }
+
+    const slideRelByFile = new Map();
+    const animItems = [];
+
+    const ctx = {
+      nextId() {
+        return shapeIdCounter++;
+      },
+      registerAnim(spid, spec) {
+        animItems.push({
+          spid,
+          preset: typeof spec === "string" ? spec : (spec.preset ?? "fade-glide"),
+          delayMs: typeof spec === "object" ? spec.delayMs : 120,
+          durMs: typeof spec === "object" ? spec.durMs : 450,
+        });
+      },
+      addMedia(prim) {
+        const result = { pngRelId: null, svgRelId: null };
+        if (prim.pngKey) {
+          const fname = ensureMediaFile(prim.pngKey);
+          if (!slideRelByFile.has(fname)) {
+            const rid = `rId${relIdCounter++}`;
+            slideRelByFile.set(fname, rid);
+            slideRels.push(
+              `<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/${fname}"/>`,
+            );
+          }
+          result.pngRelId = slideRelByFile.get(fname);
+        }
+        if (prim.svgKey) {
+          const fname = ensureMediaFile(prim.svgKey);
+          if (!slideRelByFile.has(fname)) {
+            const rid = `rId${relIdCounter++}`;
+            slideRelByFile.set(fname, rid);
+            slideRels.push(
+              `<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/${fname}"/>`,
+            );
+          }
+          result.svgRelId = slideRelByFile.get(fname);
+          totalSvgs += 1;
+        }
+        return result;
+      },
+    };
+
+    const countPrimitives = (list) => {
+      for (const p of list ?? []) {
+        if (p.kind === "group") {
+          totalGroups += 1;
+          countPrimitives(p.children);
+        } else {
+          totalShapes += 1;
+        }
+      }
+    };
+    countPrimitives(scene.primitives);
+
+    const shapesXml = (scene.primitives ?? [])
+      .map((prim) => emitPrimitiveXml(prim, ctx, theme))
+      .join("\n");
+
+    const transXml = transitionXml(scene.transition);
+    if (scene.transition === "morph" || scene.transition?.type === "morph") {
+      morphSlides += 1;
+    }
+    const animXml = timingXml(animItems);
+    if (animItems.length > 0) {
+      animatedSlides += 1;
+    }
+
+    const slideXml = `${XML_DECL}
+<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld>
+    ${slideBackgroundXml(scene.background)}
+    <p:spTree>
+      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+      <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>
+      ${shapesXml}
+    </p:spTree>
+  </p:cSld>
+  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
+  ${transXml}
+  ${animXml}
+</p:sld>`;
+
+    const slideRelsDoc = `${XML_DECL}
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  ${slideRels.join("\n  ")}
+</Relationships>`;
+
+    entries.push({ name: `ppt/slides/slide${slideNumber}.xml`, data: slideXml });
+    entries.push({ name: `ppt/slides/_rels/slide${slideNumber}.xml.rels`, data: slideRelsDoc });
+    entries.push({
+      name: `ppt/notesSlides/notesSlide${slideNumber}.xml`,
+      data: notesSlideXml(slideNumber, scene.speakerNotes ?? ""),
+    });
+    entries.push({
+      name: `ppt/notesSlides/_rels/notesSlide${slideNumber}.xml.rels`,
+      data: notesSlideRelsXml(slideNumber),
+    });
+  }
+
+  // Package boilerplate parts
+  entries.push({ name: "[Content_Types].xml", data: contentTypesXml(slideCount, hasNotes, mediaExtensions) });
+  entries.push({ name: "_rels/.rels", data: rootRelsXml() });
+  entries.push({ name: "docProps/core.xml", data: corePropsXml(meta) });
+  entries.push({ name: "docProps/app.xml", data: appPropsXml(slideCount, meta?.title) });
+  entries.push({ name: "ppt/presentation.xml", data: presentationXml(slideCount, hasNotes) });
+  entries.push({ name: "ppt/_rels/presentation.xml.rels", data: presentationRelsXml(slideCount, hasNotes) });
+  entries.push({ name: "ppt/presProps.xml", data: presPropsXml() });
+  entries.push({ name: "ppt/viewProps.xml", data: viewPropsXml() });
+  entries.push({ name: "ppt/tableStyles.xml", data: tableStylesXml() });
+  entries.push({ name: "ppt/theme/theme1.xml", data: themeXml(theme) });
+  entries.push({ name: "ppt/slideMasters/slideMaster1.xml", data: slideMasterXml() });
+  entries.push({ name: "ppt/slideMasters/_rels/slideMaster1.xml.rels", data: slideMasterRelsXml() });
+  entries.push({ name: "ppt/slideLayouts/slideLayout1.xml", data: slideLayoutXml() });
+  entries.push({ name: "ppt/slideLayouts/_rels/slideLayout1.xml.rels", data: slideLayoutRelsXml() });
+  entries.push({ name: "ppt/notesMasters/notesMaster1.xml", data: notesMasterXml() });
+  entries.push({ name: "ppt/notesMasters/_rels/notesMaster1.xml.rels", data: notesMasterRelsXml() });
+
+  const buffer = buildZip(entries);
+  return {
+    buffer,
+    stats: {
+      slides: slideCount,
+      totalShapes,
+      totalGroups,
+      totalSvgs,
+      morphSlides,
+      animatedSlides,
+      mediaFiles: mediaFilenameByKey.size,
+      bytes: buffer.length,
+    },
+  };
+}

@@ -1,0 +1,1063 @@
+/** Keynote slide archetype renderers: single layout source shared by OOXML compiler and HTML Canvas. */
+import { SLIDE_HEIGHT_IN, SLIDE_WIDTH_IN } from "../xml-utils.mjs";
+
+function normalizeRuns(value, accentHex, serifAccent = true) {
+  if (Array.isArray(value)) {
+    return value.map((seg) => {
+      if (typeof seg === "string") return { text: seg };
+      const out = { text: seg.text ?? "" };
+      if (seg.serif && serifAccent) {
+        out.fontRole = "serif";
+        out.italic = seg.italic ?? false;
+      }
+      if (seg.accent) {
+        out.color = accentHex;
+      } else if (seg.color) {
+        out.color = seg.color;
+      }
+      if (seg.bold !== undefined) out.bold = seg.bold;
+      if (seg.sizePt !== undefined) out.sizePt = seg.sizePt;
+      return out;
+    });
+  }
+  return [{ text: String(value ?? "") }];
+}
+
+function makePill(name, x, y, w, h, label, dark, theme, animate) {
+  const fill = dark ? theme.surfaces.pillDarkBg : theme.surfaces.pillLightBg;
+  const border = dark
+    ? { ...theme.surfaces.pillDarkBorder, widthPt: 0.9 }
+    : { ...theme.surfaces.pillLightBorder, widthPt: 0.9 };
+  const color = dark ? theme.text.onDarkAccent : theme.text.onLightAccent;
+  return {
+    kind: "shape",
+    name,
+    geom: "roundRect",
+    cornerRadius: 50000,
+    x,
+    y,
+    w,
+    h,
+    fill,
+    border,
+    animate,
+    text: {
+      runs: [{ text: label, bold: true, sizePt: 10.5, color, letterSpacingPt: 0.6 }],
+      align: "center",
+      valign: "middle",
+      lineHeight: 1.0,
+      paddingIn: { l: 0.1, t: 0.02, r: 0.1, b: 0.02 },
+    },
+  };
+}
+
+function makeFooter(slideNumber, totalSlides, footerText, dark, theme) {
+  const color = dark ? theme.text.onDarkMuted : theme.text.onLightMuted;
+  return [
+    {
+      kind: "text",
+      name: `Footer Left S${slideNumber}`,
+      x: 0.72,
+      y: 7.06,
+      w: 8.5,
+      h: 0.28,
+      runs: [{ text: footerText ?? "FDAI Autonomous Cloud Operations", sizePt: 9.5, color }],
+      align: "left",
+      valign: "middle",
+      lineHeight: 1.0,
+    },
+    {
+      kind: "text",
+      name: `Slide Counter S${slideNumber}`,
+      x: 11.4,
+      y: 7.06,
+      w: 1.21,
+      h: 0.28,
+      runs: [{
+        text: `${String(slideNumber).padStart(2, "0")} / ${String(totalSlides).padStart(2, "0")}`,
+        sizePt: 9.5,
+        bold: true,
+        color,
+      }],
+      align: "right",
+      valign: "middle",
+      lineHeight: 1.0,
+    },
+  ];
+}
+
+function renderCover(slide, idx, total, theme) {
+  const prims = [
+    // Atmospheric radial glow orbs (top-right emerald, bottom-left cyan)
+    {
+      kind: "shape",
+      name: "Cover Glow Emerald",
+      geom: "ellipse",
+      x: 8.4,
+      y: -1.6,
+      w: 6.4,
+      h: 6.4,
+      fill: {
+        type: "radial",
+        stops: [
+          { pos: 0, hex: theme.palette.accent2, alpha: 0.34 },
+          { pos: 55, hex: theme.palette.accent1, alpha: 0.12 },
+          { pos: 100, hex: "071124", alpha: 0.0 },
+        ],
+      },
+      border: "none",
+    },
+    {
+      kind: "shape",
+      name: "Cover Glow Cyan",
+      geom: "ellipse",
+      x: -1.5,
+      y: 4.3,
+      w: 5.8,
+      h: 5.2,
+      fill: {
+        type: "radial",
+        stops: [
+          { pos: 0, hex: theme.palette.accent3, alpha: 0.24 },
+          { pos: 60, hex: theme.palette.accent4, alpha: 0.08 },
+          { pos: 100, hex: "071124", alpha: 0.0 },
+        ],
+      },
+      border: "none",
+    },
+    // Subtle decorative horizon glass card on the right
+    {
+      kind: "shape",
+      name: "Cover Accent Line",
+      geom: "roundRect",
+      cornerRadius: 50000,
+      x: 0.85,
+      y: 2.02,
+      w: 0.92,
+      h: 0.06,
+      fill: {
+        type: "linear",
+        angle: 0,
+        stops: [
+          { pos: 0, hex: theme.palette.accent2 },
+          { pos: 100, hex: theme.palette.accent3 },
+        ],
+      },
+      border: "none",
+      animate: { preset: "fade-glide", delayMs: 80, durMs: 420 },
+    },
+    makePill(
+      "Cover Eyebrow Pill",
+      0.85,
+      1.36,
+      3.15,
+      0.38,
+      slide.eyebrow ?? "EXECUTIVE KEYNOTE",
+      true,
+      theme,
+      { preset: "fade-glide", delayMs: 60, durMs: 400 },
+    ),
+    {
+      kind: "text",
+      name: "Cover Headline",
+      x: 0.85,
+      y: 2.3,
+      w: 11.4,
+      h: 2.35,
+      runs: normalizeRuns(slide.title, theme.text.onDarkAccent),
+      fontRole: "display",
+      sizePt: 46,
+      bold: true,
+      color: theme.text.onDarkPrimary,
+      lineHeight: 1.04,
+      valign: "top",
+      animate: { preset: "fade-glide", delayMs: 140, durMs: 500 },
+    },
+    {
+      kind: "text",
+      name: "Cover Subtitle",
+      x: 0.85,
+      y: 4.82,
+      w: 8.8,
+      h: 1.1,
+      runs: normalizeRuns(slide.subtitle, theme.text.onDarkAccent, false),
+      fontRole: "body",
+      sizePt: 17,
+      color: theme.text.onDarkSecondary,
+      lineHeight: 1.38,
+      valign: "top",
+      animate: { preset: "fade-glide", delayMs: 260, durMs: 480 },
+    },
+  ];
+
+  // Bottom metadata chips
+  const chips = slide.chips ?? [];
+  chips.forEach((chip, i) => {
+    const cx = 0.85 + i * 2.55;
+    prims.push({
+      kind: "shape",
+      name: `Cover Chip ${i + 1}`,
+      geom: "roundRect",
+      cornerRadius: 16000,
+      x: cx,
+      y: 6.12,
+      w: 2.35,
+      h: 0.56,
+      fill: { hex: "FFFFFF", alpha: 0.06 },
+      border: { hex: "94A3B8", alpha: 0.24, widthPt: 0.8 },
+      animate: { preset: "fade-glide", delayMs: 360 + i * 90, durMs: 420 },
+      text: {
+        paragraphs: [
+          {
+            runs: [{ text: chip.label, sizePt: 9, bold: true, color: theme.text.onDarkMuted }],
+            lineHeight: 1.0,
+          },
+          {
+            runs: [{ text: chip.value, sizePt: 11.5, bold: true, color: theme.text.onDarkPrimary }],
+            lineHeight: 1.15,
+          },
+        ],
+        align: "left",
+        valign: "middle",
+        paddingIn: { l: 0.16, t: 0.05, r: 0.12, b: 0.05 },
+      },
+    });
+  });
+
+  prims.push(...makeFooter(idx + 1, total, slide.footer, true, theme));
+  return {
+    id: slide.id,
+    archetype: slide.archetype,
+    dark: true,
+    background: theme.surfaces.darkCanvas,
+    transition: slide.transition ?? "fade",
+    speakerNotes: slide.speakerNotes ?? "",
+    primitives: prims,
+  };
+}
+
+function renderChapterMorph(slide, idx, total, theme) {
+  const prims = [
+    // Named with "!!" so PowerPoint Morph smoothly tracks and transforms them onto Slide 3
+    {
+      kind: "shape",
+      name: "!!morph-orb",
+      geom: "ellipse",
+      x: 7.9,
+      y: 0.7,
+      w: 5.8,
+      h: 5.8,
+      fill: {
+        type: "radial",
+        stops: [
+          { pos: 0, hex: theme.palette.accent2, alpha: 0.35 },
+          { pos: 52, hex: theme.palette.accent3, alpha: 0.14 },
+          { pos: 100, hex: "071124", alpha: 0.0 },
+        ],
+      },
+      border: "none",
+    },
+    makePill(
+      "!!morph-pill",
+      0.85,
+      2.1,
+      2.75,
+      0.4,
+      slide.eyebrow ?? "01 ARCHITECTURE",
+      true,
+      theme,
+    ),
+    {
+      kind: "shape",
+      name: "!!morph-rule",
+      geom: "roundRect",
+      cornerRadius: 50000,
+      x: 0.85,
+      y: 2.72,
+      w: 1.6,
+      h: 0.07,
+      fill: {
+        type: "linear",
+        angle: 0,
+        stops: [
+          { pos: 0, hex: theme.palette.accent2 },
+          { pos: 100, hex: theme.palette.accent3 },
+        ],
+      },
+      border: "none",
+    },
+    {
+      kind: "text",
+      name: "Chapter Statement",
+      x: 0.85,
+      y: 3.04,
+      w: 10.6,
+      h: 2.25,
+      runs: normalizeRuns(slide.title, theme.text.onDarkAccent),
+      fontRole: "display",
+      sizePt: 42,
+      bold: true,
+      color: theme.text.onDarkPrimary,
+      lineHeight: 1.08,
+      valign: "top",
+      animate: { preset: "fade-glide", delayMs: 120, durMs: 480 },
+    },
+    {
+      kind: "text",
+      name: "Chapter Caption",
+      x: 0.85,
+      y: 5.42,
+      w: 8.6,
+      h: 0.9,
+      runs: normalizeRuns(slide.subtitle, theme.text.onDarkAccent, false),
+      fontRole: "body",
+      sizePt: 16,
+      color: theme.text.onDarkSecondary,
+      lineHeight: 1.38,
+      valign: "top",
+      animate: { preset: "fade-glide", delayMs: 220, durMs: 460 },
+    },
+    ...makeFooter(idx + 1, total, slide.footer, true, theme),
+  ];
+
+  return {
+    id: slide.id,
+    archetype: slide.archetype,
+    dark: true,
+    background: theme.surfaces.darkCanvas,
+    transition: slide.transition ?? "fade",
+    speakerNotes: slide.speakerNotes ?? "",
+    primitives: prims,
+  };
+}
+
+function renderBentoKpi(slide, idx, total, theme) {
+  const prims = [
+    // Morph destinations matching Slide 2 ("!!morph-orb", "!!morph-pill", "!!morph-rule")
+    {
+      kind: "shape",
+      name: "!!morph-orb",
+      geom: "ellipse",
+      x: 10.8,
+      y: -1.1,
+      w: 3.4,
+      h: 3.4,
+      fill: {
+        type: "radial",
+        stops: [
+          { pos: 0, hex: theme.palette.accent2, alpha: 0.16 },
+          { pos: 65, hex: theme.palette.accent3, alpha: 0.06 },
+          { pos: 100, hex: "F8FAFC", alpha: 0.0 },
+        ],
+      },
+      border: "none",
+    },
+    makePill(
+      "!!morph-pill",
+      0.72,
+      0.56,
+      2.65,
+      0.34,
+      slide.eyebrow ?? "01 ARCHITECTURE",
+      false,
+      theme,
+    ),
+    {
+      kind: "shape",
+      name: "!!morph-rule",
+      geom: "roundRect",
+      cornerRadius: 50000,
+      x: 0.72,
+      y: 1.04,
+      w: 0.72,
+      h: 0.055,
+      fill: {
+        type: "linear",
+        angle: 0,
+        stops: [
+          { pos: 0, hex: theme.palette.accent1 },
+          { pos: 100, hex: theme.palette.accent2 },
+        ],
+      },
+      border: "none",
+    },
+    {
+      kind: "text",
+      name: "Bento Headline",
+      x: 0.72,
+      y: 1.18,
+      w: 11.8,
+      h: 0.9,
+      runs: normalizeRuns(slide.title, theme.text.onLightAccent),
+      fontRole: "display",
+      sizePt: 30,
+      bold: true,
+      color: theme.text.onLightPrimary,
+      lineHeight: 1.08,
+      valign: "top",
+    },
+    {
+      kind: "text",
+      name: "Bento Subtitle",
+      x: 0.72,
+      y: 2.02,
+      w: 10.6,
+      h: 0.52,
+      runs: normalizeRuns(slide.subtitle, theme.text.onLightAccent, false),
+      fontRole: "body",
+      sizePt: 14,
+      color: theme.text.onLightSecondary,
+      lineHeight: 1.32,
+      valign: "top",
+    },
+  ];
+
+  // 3 grouped Glass Bento Cards (movable as single groups in PowerPoint!)
+  const cards = slide.cards ?? [];
+  const gap = 0.28;
+  const startX = 0.72;
+  const totalW = SLIDE_WIDTH_IN - startX * 2;
+  const cardW = (totalW - gap * (cards.length - 1)) / Math.max(1, cards.length);
+  const cardY = 2.74;
+  const cardH = 3.92;
+
+  cards.forEach((card, i) => {
+    const cx = startX + i * (cardW + gap);
+    const accentHex = card.accentHex ?? (i === 0 ? theme.palette.accent1 : i === 1 ? theme.palette.accent2 : theme.palette.accent4);
+    const groupChildren = [
+      {
+        kind: "shape",
+        name: `Bento Card Bg ${i + 1}`,
+        geom: "roundRect",
+        cornerRadius: 6500,
+        x: cx,
+        y: cardY,
+        w: cardW,
+        h: cardH,
+        fill: theme.surfaces.lightCard,
+        border: { ...theme.surfaces.lightCardBorder, widthPt: 0.9 },
+        shadow: theme.shadows.cardLight,
+      },
+      // Icon badge container
+      {
+        kind: "shape",
+        name: `Bento Icon Badge ${i + 1}`,
+        geom: "roundRect",
+        cornerRadius: 18000,
+        x: cx + 0.3,
+        y: cardY + 0.3,
+        w: 0.62,
+        h: 0.62,
+        fill: { hex: accentHex, alpha: 0.12 },
+        border: { hex: accentHex, alpha: 0.25, widthPt: 0.75 },
+      },
+    ];
+
+    if (card.svgKey) {
+      groupChildren.push({
+        kind: "svg",
+        name: `Bento Icon ${i + 1}`,
+        x: cx + 0.43,
+        y: cardY + 0.43,
+        w: 0.36,
+        h: 0.36,
+        svgKey: card.svgKey,
+        pngKey: card.pngKey,
+        alt: card.kicker ?? card.title,
+      });
+    }
+
+    groupChildren.push(
+      {
+        kind: "text",
+        name: `Bento Kicker ${i + 1}`,
+        x: cx + 1.06,
+        y: cardY + 0.44,
+        w: cardW - 1.32,
+        h: 0.34,
+        runs: [{ text: card.kicker ?? "", sizePt: 10.5, bold: true, color: accentHex, letterSpacingPt: 0.4 }],
+        align: "left",
+        valign: "middle",
+        lineHeight: 1.0,
+      },
+      {
+        kind: "text",
+        name: `Bento Metric ${i + 1}`,
+        x: cx + 0.3,
+        y: cardY + 1.12,
+        w: cardW - 0.6,
+        h: 0.88,
+        runs: [{ text: card.metric ?? "", sizePt: 40, bold: true, color: theme.text.onLightPrimary, fontRole: "display" }],
+        align: "left",
+        valign: "middle",
+        lineHeight: 0.96,
+      },
+      {
+        kind: "text",
+        name: `Bento Title ${i + 1}`,
+        x: cx + 0.3,
+        y: cardY + 2.08,
+        w: cardW - 0.6,
+        h: 0.46,
+        runs: [{ text: card.title ?? "", sizePt: 15.5, bold: true, color: theme.text.onLightPrimary }],
+        align: "left",
+        valign: "top",
+        lineHeight: 1.18,
+      },
+      {
+        kind: "text",
+        name: `Bento Body ${i + 1}`,
+        x: cx + 0.3,
+        y: cardY + 2.6,
+        w: cardW - 0.6,
+        h: 1.08,
+        runs: [{ text: card.body ?? "", sizePt: 12.5, color: theme.text.onLightSecondary }],
+        align: "left",
+        valign: "top",
+        lineHeight: 1.42,
+      },
+    );
+
+    prims.push({
+      kind: "group",
+      name: `Bento Card Group ${i + 1}`,
+      x: cx,
+      y: cardY,
+      w: cardW,
+      h: cardH,
+      animate: { preset: "fade-glide", delayMs: 120 + i * 110, durMs: 460 },
+      children: groupChildren,
+    });
+  });
+
+  prims.push(...makeFooter(idx + 1, total, slide.footer, false, theme));
+  return {
+    id: slide.id,
+    archetype: slide.archetype,
+    dark: false,
+    background: theme.surfaces.lightCanvas,
+    transition: slide.transition ?? "morph",
+    speakerNotes: slide.speakerNotes ?? "",
+    primitives: prims,
+  };
+}
+
+function renderUiShowcase(slide, idx, total, theme) {
+  const prims = [
+    // Subtle decorative ambient light behind the UI frame
+    {
+      kind: "shape",
+      name: "Showcase Glow",
+      geom: "ellipse",
+      x: 5.4,
+      y: 0.4,
+      w: 7.8,
+      h: 6.8,
+      fill: {
+        type: "radial",
+        stops: [
+          { pos: 0, hex: theme.palette.accent3, alpha: 0.22 },
+          { pos: 55, hex: theme.palette.accent2, alpha: 0.08 },
+          { pos: 100, hex: "F8FAFC", alpha: 0.0 },
+        ],
+      },
+      border: "none",
+    },
+    makePill(
+      "Showcase Pill",
+      0.72,
+      0.66,
+      3.25,
+      0.36,
+      slide.eyebrow ?? "02 LIVE CONSOLE",
+      false,
+      theme,
+    ),
+    {
+      kind: "text",
+      name: "Showcase Headline",
+      x: 0.72,
+      y: 1.18,
+      w: 4.5,
+      h: 1.48,
+      runs: normalizeRuns(slide.title, theme.text.onLightAccent),
+      fontRole: "display",
+      sizePt: 30,
+      bold: true,
+      color: theme.text.onLightPrimary,
+      lineHeight: 1.08,
+      valign: "top",
+      animate: { preset: "fade-glide", delayMs: 80, durMs: 460 },
+    },
+    {
+      kind: "text",
+      name: "Showcase Subtitle",
+      x: 0.72,
+      y: 2.74,
+      w: 4.45,
+      h: 0.85,
+      runs: normalizeRuns(slide.subtitle, theme.text.onLightAccent, false),
+      fontRole: "body",
+      sizePt: 13.5,
+      color: theme.text.onLightSecondary,
+      lineHeight: 1.4,
+      valign: "top",
+      animate: { preset: "fade-glide", delayMs: 160, durMs: 460 },
+    },
+  ];
+
+  // Left narrative bullet rows (grouped)
+  (slide.bullets ?? []).forEach((b, i) => {
+    const by = 3.78 + i * 0.96;
+    prims.push({
+      kind: "group",
+      name: `Showcase Point ${i + 1}`,
+      x: 0.72,
+      y: by,
+      w: 4.45,
+      h: 0.82,
+      animate: { preset: "fade-glide", delayMs: 240 + i * 95, durMs: 420 },
+      children: [
+        {
+          kind: "shape",
+          name: `Showcase Point Card ${i + 1}`,
+          geom: "roundRect",
+          cornerRadius: 12000,
+          x: 0.72,
+          y: by,
+          w: 4.45,
+          h: 0.82,
+          fill: { hex: "FFFFFF", alpha: 0.9 },
+          border: { hex: "CBD5E1", alpha: 0.8, widthPt: 0.8 },
+          shadow: theme.shadows.cardLight,
+        },
+        {
+          kind: "shape",
+          name: `Showcase Dot ${i + 1}`,
+          geom: "ellipse",
+          x: 0.94,
+          y: by + 0.31,
+          w: 0.16,
+          h: 0.16,
+          fill: i === 0 ? theme.palette.accent1 : i === 1 ? theme.palette.accent2 : theme.palette.accent4,
+          border: "none",
+        },
+        {
+          kind: "text",
+          name: `Showcase Point Text ${i + 1}`,
+          x: 1.24,
+          y: by + 0.1,
+          w: 3.78,
+          h: 0.64,
+          paragraphs: [
+            { runs: [{ text: b.label, sizePt: 12.5, bold: true, color: theme.text.onLightPrimary }], lineHeight: 1.1 },
+            { runs: [{ text: b.detail, sizePt: 10.5, color: theme.text.onLightSecondary }], lineHeight: 1.25 },
+          ],
+          valign: "middle",
+        },
+      ],
+    });
+  });
+
+  // Right UI Showcase Screenshot Frame with roundRect mask + 25pt floating shadow!
+  const frameX = 5.52;
+  const frameY = 1.06;
+  const frameW = 7.08;
+  const frameH = 4.42;
+
+  prims.push({
+    kind: "shape",
+    name: "UI Bezel Backdrop",
+    geom: "roundRect",
+    cornerRadius: 4800,
+    x: frameX - 0.1,
+    y: frameY - 0.1,
+    w: frameW + 0.2,
+    h: frameH + 0.2,
+    fill: { hex: "0F172A", alpha: 0.94 },
+    border: { hex: "334155", alpha: 0.7, widthPt: 1.0 },
+    shadow: theme.shadows.floatingUi,
+    animate: { preset: "fade-glide", delayMs: 180, durMs: 520 },
+  });
+
+  prims.push({
+    kind: "image",
+    name: "UI Live Screenshot",
+    x: frameX,
+    y: frameY,
+    w: frameW,
+    h: frameH,
+    pngKey: slide.imageKey,
+    mask: "roundRect",
+    cornerRadius: 3600,
+    alt: slide.imageAlt ?? "FDAI Console Live Dashboard",
+    animate: { preset: "fade-glide", delayMs: 200, durMs: 520 },
+  });
+
+  // Floating pill callouts below / overlapping corner of screenshot
+  const callouts = slide.callouts ?? [];
+  callouts.forEach((c, i) => {
+    const cx = frameX + i * 3.62;
+    const cy = 5.84;
+    prims.push({
+      kind: "group",
+      name: `Showcase Callout ${i + 1}`,
+      x: cx,
+      y: cy,
+      w: 3.44,
+      h: 0.84,
+      animate: { preset: "fade-glide", delayMs: 360 + i * 100, durMs: 420 },
+      children: [
+        {
+          kind: "shape",
+          name: `Callout Bg ${i + 1}`,
+          geom: "roundRect",
+          cornerRadius: 16000,
+          x: cx,
+          y: cy,
+          w: 3.44,
+          h: 0.84,
+          fill: { hex: "0F172A", alpha: 0.92 },
+          border: { hex: "34D399", alpha: 0.4, widthPt: 0.9 },
+          shadow: theme.shadows.cardLight,
+        },
+        {
+          kind: "text",
+          name: `Callout Content ${i + 1}`,
+          x: cx + 0.22,
+          y: cy + 0.1,
+          w: 3.0,
+          h: 0.64,
+          paragraphs: [
+            { runs: [{ text: c.label, sizePt: 9.5, bold: true, color: theme.text.onDarkAccent }], lineHeight: 1.05 },
+            { runs: [{ text: c.value, sizePt: 12, bold: true, color: theme.text.onDarkPrimary }], lineHeight: 1.2 },
+          ],
+          valign: "middle",
+        },
+      ],
+    });
+  });
+
+  prims.push(...makeFooter(idx + 1, total, slide.footer, false, theme));
+  return {
+    id: slide.id,
+    archetype: slide.archetype,
+    dark: false,
+    background: theme.surfaces.lightCanvas,
+    transition: slide.transition ?? "fade",
+    speakerNotes: slide.speakerNotes ?? "",
+    primitives: prims,
+  };
+}
+
+function renderArchitectureSvg(slide, idx, total, theme) {
+  const prims = [
+    makePill(
+      "Arch Pill",
+      0.72,
+      0.54,
+      2.85,
+      0.34,
+      slide.eyebrow ?? "03 CONTROL LOOP",
+      true,
+      theme,
+    ),
+    {
+      kind: "text",
+      name: "Arch Headline",
+      x: 0.72,
+      y: 1.02,
+      w: 11.8,
+      h: 0.82,
+      runs: normalizeRuns(slide.title, theme.text.onDarkAccent),
+      fontRole: "display",
+      sizePt: 29,
+      bold: true,
+      color: theme.text.onDarkPrimary,
+      lineHeight: 1.08,
+      valign: "top",
+    },
+    // Glass stage frame housing lossless SVG diagram
+    {
+      kind: "shape",
+      name: "Arch Stage Card",
+      geom: "roundRect",
+      cornerRadius: 4800,
+      x: 0.72,
+      y: 1.96,
+      w: 11.89,
+      h: 3.68,
+      fill: theme.surfaces.darkCard,
+      border: { ...theme.surfaces.darkCardBorder, widthPt: 1.0 },
+      shadow: theme.shadows.cardDark,
+      animate: { preset: "fade-glide", delayMs: 100, durMs: 480 },
+    },
+    {
+      kind: "svg",
+      name: "Arch Vector Diagram",
+      x: 0.92,
+      y: 2.1,
+      w: 11.49,
+      h: 3.4,
+      svgKey: slide.diagramSvgKey,
+      pngKey: slide.diagramPngKey,
+      alt: slide.diagramAlt ?? "FDAI Control Loop Vector Architecture",
+      animate: { preset: "fade-glide", delayMs: 160, durMs: 500 },
+    },
+  ];
+
+  // Bottom 3-column summary strips (grouped)
+  const strips = slide.strips ?? [];
+  const gap = 0.24;
+  const startX = 0.72;
+  const stripW = (SLIDE_WIDTH_IN - startX * 2 - gap * (strips.length - 1)) / Math.max(1, strips.length);
+  strips.forEach((s, i) => {
+    const sx = startX + i * (stripW + gap);
+    const sy = 5.84;
+    const sh = 1.0;
+    prims.push({
+      kind: "group",
+      name: `Arch Strip ${i + 1}`,
+      x: sx,
+      y: sy,
+      w: stripW,
+      h: sh,
+      animate: { preset: "fade-glide", delayMs: 260 + i * 95, durMs: 420 },
+      children: [
+        {
+          kind: "shape",
+          name: `Arch Strip Bg ${i + 1}`,
+          geom: "roundRect",
+          cornerRadius: 10000,
+          x: sx,
+          y: sy,
+          w: stripW,
+          h: sh,
+          fill: { hex: "FFFFFF", alpha: 0.06 },
+          border: { hex: "38BDF8", alpha: 0.2, widthPt: 0.8 },
+        },
+        {
+          kind: "text",
+          name: `Arch Strip Copy ${i + 1}`,
+          x: sx + 0.2,
+          y: sy + 0.1,
+          w: stripW - 0.4,
+          h: sh - 0.2,
+          paragraphs: [
+            { runs: [{ text: s.title, sizePt: 12, bold: true, color: theme.text.onDarkAccent }], lineHeight: 1.1 },
+            { runs: [{ text: s.detail, sizePt: 11, color: theme.text.onDarkSecondary }], lineHeight: 1.3 },
+          ],
+          valign: "middle",
+        },
+      ],
+    });
+  });
+
+  prims.push(...makeFooter(idx + 1, total, slide.footer, true, theme));
+  return {
+    id: slide.id,
+    archetype: slide.archetype,
+    dark: true,
+    background: theme.surfaces.darkCanvas,
+    transition: slide.transition ?? "fade",
+    speakerNotes: slide.speakerNotes ?? "",
+    primitives: prims,
+  };
+}
+
+function renderIconMatrix(slide, idx, total, theme) {
+  const prims = [
+    makePill(
+      "Matrix Pill",
+      0.72,
+      0.62,
+      2.8,
+      0.34,
+      slide.eyebrow ?? "04 AZURE ECOSYSTEM",
+      false,
+      theme,
+    ),
+    {
+      kind: "text",
+      name: "Matrix Headline",
+      x: 0.72,
+      y: 1.12,
+      w: 4.35,
+      h: 1.86,
+      runs: normalizeRuns(slide.title, theme.text.onLightAccent),
+      fontRole: "display",
+      sizePt: 27,
+      bold: true,
+      color: theme.text.onLightPrimary,
+      lineHeight: 1.12,
+      valign: "top",
+    },
+    {
+      kind: "text",
+      name: "Matrix Subtitle",
+      x: 0.72,
+      y: 3.02,
+      w: 4.3,
+      h: 1.0,
+      runs: normalizeRuns(slide.subtitle, theme.text.onLightAccent, false),
+      fontRole: "body",
+      sizePt: 13.5,
+      color: theme.text.onLightSecondary,
+      lineHeight: 1.42,
+      valign: "top",
+    },
+    // Executive closing callout card on lower-left
+    {
+      kind: "group",
+      name: "Closing Action Card",
+      x: 0.72,
+      y: 4.18,
+      w: 4.3,
+      h: 2.52,
+      animate: { preset: "fade-glide", delayMs: 220, durMs: 460 },
+      children: [
+        {
+          kind: "shape",
+          name: "Closing Card Bg",
+          geom: "roundRect",
+          cornerRadius: 7500,
+          x: 0.72,
+          y: 4.18,
+          w: 4.3,
+          h: 2.52,
+          fill: {
+            type: "linear",
+            angle: 135,
+            stops: [
+              { pos: 0, hex: "0C1D3A" },
+              { pos: 100, hex: "0A2F3F" },
+            ],
+          },
+          border: { hex: "34D399", alpha: 0.35, widthPt: 1.0 },
+          shadow: theme.shadows.cardLight,
+        },
+        {
+          kind: "text",
+          name: "Closing Card Copy",
+          x: 0.98,
+          y: 4.4,
+          w: 3.78,
+          h: 2.1,
+          paragraphs: [
+            { runs: [{ text: slide.closingKicker ?? "NEXT STEP", sizePt: 10, bold: true, color: theme.text.onDarkAccent, letterSpacingPt: 0.6 }], lineHeight: 1.1, spaceAfterPt: 6 },
+            { runs: [{ text: slide.closingTitle ?? "", sizePt: 16, bold: true, color: theme.text.onDarkPrimary }], lineHeight: 1.22, spaceAfterPt: 8 },
+            ...(slide.bullets ?? []).map((b) => ({
+              runs: [{ text: `- ${b.label}`, sizePt: 11.5, color: theme.text.onDarkSecondary }],
+              lineHeight: 1.35,
+              spaceAfterPt: 3,
+            })),
+          ],
+          valign: "top",
+        },
+      ],
+    },
+  ];
+
+  // Right 4x3 Azure Ecosystem Official SVG Icon Matrix (12 grouped tiles)
+  const tiles = slide.tiles ?? [];
+  const cols = 4;
+  const startX = 5.38;
+  const startY = 1.02;
+  const gapX = 0.2;
+  const gapY = 0.22;
+  const tileW = (SLIDE_WIDTH_IN - 0.72 - startX - gapX * (cols - 1)) / cols;
+  const tileH = 1.74;
+
+  tiles.slice(0, 12).forEach((tile, i) => {
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const tx = startX + col * (tileW + gapX);
+    const ty = startY + row * (tileH + gapY);
+
+    prims.push({
+      kind: "group",
+      name: `Azure Tile ${i + 1}`,
+      x: tx,
+      y: ty,
+      w: tileW,
+      h: tileH,
+      animate: { preset: "fade-glide", delayMs: 100 + row * 90 + col * 35, durMs: 400 },
+      children: [
+        {
+          kind: "shape",
+          name: `Tile Bg ${i + 1}`,
+          geom: "roundRect",
+          cornerRadius: 10000,
+          x: tx,
+          y: ty,
+          w: tileW,
+          h: tileH,
+          fill: theme.surfaces.lightCard,
+          border: { ...theme.surfaces.lightCardBorder, widthPt: 0.85 },
+          shadow: theme.shadows.cardLight,
+        },
+        {
+          kind: "svg",
+          name: `Tile Icon ${i + 1}`,
+          x: tx + (tileW - 0.56) / 2,
+          y: ty + 0.22,
+          w: 0.56,
+          h: 0.56,
+          svgKey: tile.svgKey,
+          pngKey: tile.pngKey,
+          alt: tile.name,
+        },
+        {
+          kind: "text",
+          name: `Tile Label ${i + 1}`,
+          x: tx + 0.08,
+          y: ty + 0.88,
+          w: tileW - 0.16,
+          h: 0.74,
+          paragraphs: [
+            { runs: [{ text: tile.name, sizePt: 10.5, bold: true, color: theme.text.onLightPrimary }], align: "center", lineHeight: 1.15 },
+            { runs: [{ text: tile.role, sizePt: 9, color: theme.text.onLightMuted }], align: "center", lineHeight: 1.15 },
+          ],
+          align: "center",
+          valign: "top",
+        },
+      ],
+    });
+  });
+
+  prims.push(...makeFooter(idx + 1, total, slide.footer, false, theme));
+  return {
+    id: slide.id,
+    archetype: slide.archetype,
+    dark: false,
+    background: theme.surfaces.lightCanvas,
+    transition: slide.transition ?? "fade",
+    speakerNotes: slide.speakerNotes ?? "",
+    primitives: prims,
+  };
+}
+
+const ARCHETYPE_MAP = {
+  cover: renderCover,
+  "chapter-morph": renderChapterMorph,
+  "bento-kpi": renderBentoKpi,
+  "ui-showcase": renderUiShowcase,
+  "architecture-svg": renderArchitectureSvg,
+  "icon-matrix": renderIconMatrix,
+};
+
+/**
+ * Render all Slide IR entries into normalized layout scenes shared by OOXML and HTML Canvas.
+ */
+export function buildScenesFromIr(ir, theme) {
+  const slides = ir.slides ?? [];
+  return slides.map((slide, idx) => {
+    const renderer = ARCHETYPE_MAP[slide.archetype];
+    if (!renderer) {
+      throw new Error(`Unsupported slide archetype '${slide.archetype}' on slide ${idx + 1}`);
+    }
+    return renderer(slide, idx, slides.length, theme);
+  });
+}
+
+export { SLIDE_HEIGHT_IN, SLIDE_WIDTH_IN };

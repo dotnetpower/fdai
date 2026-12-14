@@ -1,0 +1,218 @@
+{
+  "schemaVersion": "2.0",
+  "theme": "executive-navy-emerald",
+  "meta": {
+    "title": "FDAI - Autonomous Cloud Operations Keynote",
+    "author": "FDAI Architecture Team",
+    "subject": "Deterministic-First Cloud Resilience, Change Safety, and Cost Governance"
+  },
+  "assets": [
+    {
+      "kind": "svg",
+      "svgKey": "diagram-control-loop-svg",
+      "pngKey": "diagram-control-loop-png",
+      "path": "./diagrams/control-loop.svg",
+      "rasterWidthPx": 1180,
+      "rasterHeightPx": 350
+    },
+    { "kind": "svg", "svgKey": "az-aks-svg", "pngKey": "az-aks-png", "path": "@repo/tools/architecture-diagrams/assets/azure/kubernetes-services.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
+    { "kind": "svg", "svgKey": "az-aca-svg", "pngKey": "az-aca-png", "path": "@repo/tools/architecture-diagrams/assets/azure/container-apps.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
+    { "kind": "svg", "svgKey": "az-kv-svg", "pngKey": "az-kv-png", "path": "@repo/tools/architecture-diagrams/assets/azure/key-vault.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
+    { "kind": "svg", "svgKey": "az-cosmos-svg", "pngKey": "az-cosmos-png", "path": "@repo/tools/architecture-diagrams/assets/azure/cosmos-db.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
+    { "kind": "svg", "svgKey": "az-pg-svg", "pngKey": "az-pg-png", "path": "@repo/tools/architecture-diagrams/assets/azure/postgresql.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
+    { "kind": "svg", "svgKey": "az-mon-svg", "pngKey": "az-mon-png", "path": "@repo/tools/architecture-diagrams/assets/azure/monitor.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
+    { "kind": "svg", "svgKey": "az-alert-svg", "pngKey": "az-alert-png", "path": "@repo/tools/architecture-diagrams/assets/azure/alerts.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
+    { "kind": "svg", "svgKey": "az-fw-svg", "pngKey": "az-fw-png", "path": "@repo/tools/architecture-diagrams/assets/azure/firewall.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
+    { "kind": "svg", "svgKey": "az-sb-svg", "pngKey": "az-sb-png", "path": "@repo/tools/architecture-diagrams/assets/azure/service-bus.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
+    { "kind": "svg", "svgKey": "az-eh-svg", "pngKey": "az-eh-png", "path": "@repo/tools/architecture-diagrams/assets/azure/event-hubs.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
+    { "kind": "svg", "svgKey": "az-arg-svg", "pngKey": "az-arg-png", "path": "@repo/tools/architecture-diagrams/assets/azure/resource-graph.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
+    { "kind": "svg", "svgKey": "az-aoai-svg", "pngKey": "az-aoai-png", "path": "@repo/tools/architecture-diagrams/assets/azure/azure-openai.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 }
+  ],
+  "slides": [
+    {
+      "id": "cover",
+      "archetype": "cover",
+      "transition": "fade",
+      "eyebrow": "FDAI EXECUTIVE BRIEFING",
+      "title": [
+        { "text": "클라우드 운영의 기준을\n" },
+        { "text": "결정론적 신뢰", "serif": true, "accent": true },
+        { "text": "로 재정의하다" }
+      ],
+      "subtitle": "50+ Azure 구독의 상태 변화와 노출 위험을 실시간으로 감지하고, 검증된 안전장치 안에서 자율적으로 대응하는 차세대 운영 컨트롤 플레인",
+      "chips": [
+        { "label": "OPERATING MODEL", "value": "SRE / SLO First" },
+        { "label": "ARCHITECTURE", "value": "T0 / T1 / T2 Routing" },
+        { "label": "GOVERNANCE", "value": "7 Mandatory Safeguards" }
+      ],
+      "factRefs": ["target-subscriptions", "safety-safeguards"],
+      "footer": "FDAI Autonomous Cloud Operations | Keynote Quality Verification Deck",
+      "speakerNotes": "안녕하십니까. 오늘은 대규모 Azure 운영 환경에서 장애 예방, 변경 안전성, 비용 거버넌스를 하나의 제어 루프로 통합하는 FDAI 컨트롤 플레인을 소개드리겠습니다. 기존의 모니터링 도구가 사후 알림에 머물렀다면, FDAI는 50개 이상 구독의 토폴로지와 상태 변화를 실시간 온톨로지로 구조화합니다. 반복적인 운영 이벤트는 규칙과 정책으로 결정론적으로 해결하고, LLM 추론은 근거가 검증된 잔여 모호성에만 제한적으로 투입해 속도와 안전성을 동시에 확보합니다. 이어서 아키텍처 핵심 지표, 실제 운영 콘솔, 제어 루프, Azure 연동 범위 순으로 살펴보겠습니다."
+    },
+    {
+      "id": "chapter-foundation",
+      "archetype": "chapter-morph",
+      "transition": "fade",
+      "eyebrow": "01 ARCHITECTURAL PILLARS",
+      "title": [
+        { "text": "반복 운영은 " },
+        { "text": "규칙으로,", "serif": true, "accent": true },
+        { "text": "\n잔여 모호성만 지능으로" }
+      ],
+      "subtitle": "속도는 결정론에서 나오고, 안전은 증거와 승인의 분리에서 나옵니다.",
+      "footer": "FDAI Architecture | Chapter 01",
+      "speakerNotes": "첫 번째 챕터는 FDAI의 설계 철학입니다. 많은 AI 운영 시도가 실패하는 이유는 모든 판단을 확률적인 언어 모델에 맡기기 때문입니다. FDAI는 정반대의 원칙을 택합니다. 반복적으로 발생하는 탐지와 진단은 T0 결정론적 규칙과 T1 정책 검증으로 밀리초 단위에 해결합니다. 언어 모델은 오직 근거와 시간 범위가 고정된 T2 잔여 모호성 판단에만 참여하며, 어떤 언어 출력도 직접 실행 권한을 부여하지 못합니다. 다음 슬라이드에서 이 철학을 지탱하는 세 가지 핵심 구조 지표를 확인하겠습니다."
+    },
+    {
+      "id": "pillars-bento",
+      "archetype": "bento-kpi",
+      "transition": "morph",
+      "eyebrow": "01 ARCHITECTURAL PILLARS",
+      "title": [
+        { "text": "예측 가능한 자율 운영을 만드는 " },
+        { "text": "3가지 핵심 구조", "serif": true, "accent": true }
+      ],
+      "subtitle": "각 구성 요소는 스키마 검증 이벤트 버스로 분리되어 단일 장애점 없이 감사 가능하게 동작합니다.",
+      "cards": [
+        {
+          "kicker": "ACCOUNTABLE PANTHEON",
+          "metric": "15개",
+          "title": "독립 실행 전문 에이전트",
+          "body": "탐지, 인과 분석, 리스크 게이트, 롤백 검증을 역할별로 분리해 공유 상태 없이 이벤트 버스로만 협업합니다.",
+          "svgKey": "az-aks-svg",
+          "pngKey": "az-aks-png",
+          "accentHex": "0EA5A4"
+        },
+        {
+          "kicker": "EXECUTION SAFETY",
+          "metric": "7대",
+          "title": "필수 실행 안전장치",
+          "body": "중단 조건, 검증된 롤백, 영향 반경 제한, 드라이런, 대상 잠금, 멱등성 키, 2단계 감사를 모두 충족해야 실행됩니다.",
+          "svgKey": "az-kv-svg",
+          "pngKey": "az-kv-png",
+          "accentHex": "10B981"
+        },
+        {
+          "kicker": "TRUST ROUTING",
+          "metric": "3단계",
+          "title": "T0 / T1 / T2 계층 라우팅",
+          "body": "규칙 우선(T0)과 정책 검증(T1)을 먼저 적용하고, 경계된 잔여 모호성만 검증된 T2 추론으로 라우팅합니다.",
+          "svgKey": "az-aoai-svg",
+          "pngKey": "az-aoai-png",
+          "accentHex": "6366F1"
+        }
+      ],
+      "factRefs": ["pantheon-agents", "safety-safeguards", "decision-tiers"],
+      "footer": "FDAI Architecture | Grounded Structural Metrics",
+      "speakerNotes": "방금 보신 챕터 배지와 강조선이 모프 전환으로 자연스럽게 상단 헤더로 이동했습니다. FDAI의 안정성은 세 가지 구조적 약속에서 나옵니다. 첫째, 15개의 독립 실행 에이전트가 각자의 책임 경계를 가지며, 직접 호출이나 공유 가변 상태 없이 스키마 검증된 이벤트 버스로만 통신합니다. 둘째, 실제 인프라 변경이 필요한 모든 조치는 중단 조건과 검증된 롤백을 포함한 7대 필수 안전장치를 통과해야만 합니다. 셋째, T0, T1, T2 3단계 신뢰 라우팅으로 불필요한 LLM 비용과 환각 리스크를 원천 차단합니다."
+    },
+    {
+      "id": "console-showcase",
+      "archetype": "ui-showcase",
+      "transition": "fade",
+      "eyebrow": "02 LIVE OPERATIONS CONSOLE",
+      "title": [
+        { "text": "운영자의 판단을 돕는\n" },
+        { "text": "증거 중심", "serif": true, "accent": true },
+        { "text": " 컨트롤 뷰" }
+      ],
+      "subtitle": "실시간 상태 변화, 사전 점검 신호, 승인 대기 조치를 하나의 통합 콘솔에서 즉시 추적합니다.",
+      "imageKey": "console-showcase",
+      "imageAlt": "FDAI Operations Console Live Overview Dashboard",
+      "bullets": [
+        {
+          "label": "멀티 구독 실시간 감시",
+          "detail": "50+ 구독의 구성 변경과 SLO 이탈을 지연 없이 상관 분석"
+        },
+        {
+          "label": "근거와 승인의 명확한 분리",
+          "detail": "언어 요약이 아닌 온톨로지 근거 체인과 명시적 승인 기록 제공"
+        },
+        {
+          "label": "즉시 재현 가능한 감사 추적",
+          "detail": "모든 탐지, 판단, 드라이런, 효과 검증 결과를 리플레이 가능하게 보존"
+        }
+      ],
+      "callouts": [
+        {
+          "label": "VERIFIED EVIDENCE",
+          "value": "근거 불충분 시 Fail-Closed 보류"
+        },
+        {
+          "label": "OPERATOR AUTHORITY",
+          "value": "인간 승인 없이는 상태 변경 불가"
+        }
+      ],
+      "factRefs": ["target-subscriptions"],
+      "footer": "FDAI Console | Live Capture & Editorial Framing",
+      "speakerNotes": "우측에 보이시는 화면은 현재 로컬 환경에서 구동 중인 실제 FDAI 운영 콘솔의 라이브 캡처입니다. 운영자가 여러 포털과 로그 도구를 오가지 않고도 전체 구독의 건강 상태, 보안 노출 신호, 변경 위험, 비용 이상을 한 화면에서 확인할 수 있습니다. 중요한 점은 화면의 모든 권고 사항이 온톨로지 근거와 신선도 타임스탬프에 연결되어 있다는 것입니다. 데이터가 오래되었거나 충돌하면 억지로 결론을 내리지 않고 명시적으로 보류하거나 운영자에게 에스컬레이션합니다."
+    },
+    {
+      "id": "control-loop-arch",
+      "archetype": "architecture-svg",
+      "transition": "fade",
+      "eyebrow": "03 CLOSED-LOOP CONTROL",
+      "title": [
+        { "text": "API 성공이 아닌 " },
+        { "text": "독립 효과 검증", "serif": true, "accent": true },
+        { "text": "으로 완성되는 제어 루프" }
+      ],
+      "diagramSvgKey": "diagram-control-loop-svg",
+      "diagramPngKey": "diagram-control-loop-png",
+      "diagramAlt": "FDAI Four-Stage Closed Control Loop Vector Diagram",
+      "strips": [
+        {
+          "title": "01. Correlation != Causation",
+          "detail": "토폴로지와 시간 경계 텔레메트리를 결합하되 상관관계를 인과로 단정하지 않습니다."
+        },
+        {
+          "title": "02. Shadow-First Promotion",
+          "detail": "모든 신규 역량은 섀도우 모드에서 시작해 검증된 게이트 증거로만 승격됩니다."
+        },
+        {
+          "title": "03. Effect-Verified Closure",
+          "detail": "브로커 접수나 HTTP 성공 응답이 아닌 독립 관측 지표로 실제 복구를 확정합니다."
+        }
+      ],
+      "factRefs": ["safety-safeguards"],
+      "footer": "FDAI Control Loop | Lossless Vector SVG Architecture",
+      "speakerNotes": "이 다이어그램은 어떤 해상도로 확대해도 깨지지 않는 네이티브 SVG 벡터로 삽입되어 있습니다. FDAI 제어 루프는 네 단계로 닫힙니다. 1단계에서는 텔레메트리와 리소스 토폴로지를 온톨로지에 접지하고 신선도를 검사합니다. 2단계 트러스트 라우터는 T0 규칙, T1 정책 검증, T2 제한 추론 순으로 판단을 라우팅합니다. 3단계에서는 드라이런, 영향 반경 제한, 검증된 롤백 등 7대 안전장치와 인간 승인을 확인합니다. 마지막 4단계에서는 실행 직후 API 응답만 믿지 않고 독립된 관측 지표로 실제 운영 효과가 달성되었는지 검증합니다."
+    },
+    {
+      "id": "azure-ecosystem",
+      "archetype": "icon-matrix",
+      "transition": "fade",
+      "eyebrow": "04 AZURE ECOSYSTEM",
+      "title": [
+        { "text": "12종 핵심 Azure 리소스를\n" },
+        { "text": "단일 온톨로지", "serif": true, "accent": true },
+        { "text": "로 통합 관측" }
+      ],
+      "subtitle": "컴퓨트, 데이터, 보안, 메시징, 모니터링 자산을 표준 계약으로 연결해 대규모 멀티 구독 운영을 표준화합니다.",
+      "closingKicker": "READY FOR OBSERVATION MODE",
+      "closingTitle": "지금 바로 섀도우 관측으로 시작하세요",
+      "bullets": [
+        { "label": "기존 프로덕션 변경 없이 읽기 전용 토폴로지 수집" },
+        { "label": "7대 안전장치 및 승인 정책 사전 리허설" },
+        { "label": "독립 효과 검증 기준선(SLO) 합의 후 단계 승격" }
+      ],
+      "tiles": [
+        { "name": "AKS", "role": "Kubernetes", "svgKey": "az-aks-svg", "pngKey": "az-aks-png" },
+        { "name": "Container Apps", "role": "Serverless App", "svgKey": "az-aca-svg", "pngKey": "az-aca-png" },
+        { "name": "Key Vault", "role": "Secrets & Keys", "svgKey": "az-kv-svg", "pngKey": "az-kv-png" },
+        { "name": "Cosmos DB", "role": "Global Data", "svgKey": "az-cosmos-svg", "pngKey": "az-cosmos-png" },
+        { "name": "PostgreSQL", "role": "Relational DB", "svgKey": "az-pg-svg", "pngKey": "az-pg-png" },
+        { "name": "Azure Monitor", "role": "Telemetry", "svgKey": "az-mon-svg", "pngKey": "az-mon-png" },
+        { "name": "Alerts", "role": "SLO Signals", "svgKey": "az-alert-svg", "pngKey": "az-alert-png" },
+        { "name": "Firewall", "role": "Network Guard", "svgKey": "az-fw-svg", "pngKey": "az-fw-png" },
+        { "name": "Service Bus", "role": "Event Queue", "svgKey": "az-sb-svg", "pngKey": "az-sb-png" },
+        { "name": "Event Hubs", "role": "Live Stream", "svgKey": "az-eh-svg", "pngKey": "az-eh-png" },
+        { "name": "Resource Graph", "role": "Inventory", "svgKey": "az-arg-svg", "pngKey": "az-arg-png" },
+        { "name": "Azure OpenAI", "role": "T2 Reasoning", "svgKey": "az-aoai-svg", "pngKey": "az-aoai-png" }
+      ],
+      "factRefs": ["azure-showcase-services", "safety-safeguards"],
+      "footer": "FDAI Azure Ecosystem | Official Vector Icons & Executive Summary",
+      "speakerNotes": "마지막 슬라이드는 FDAI가 실시간으로 통합 관측하는 12종 핵심 Azure 리소스 매트릭스입니다. 우측의 모든 타일은 공식 Azure 벡터 아이콘과 그룹 카드로 구성되어 PowerPoint에서 개별 타일을 그대로 재배치하거나 편집할 수 있습니다. 도입은 프로덕션 변경 위험이 전혀 없는 섀도우 관측 모드에서 시작합니다. 먼저 읽기 전용으로 리소스 토폴로지와 SLO 기준선을 확보하고, 7대 안전장치 리허설을 거친 뒤 합의된 범위부터 단계적으로 승격하는 것이 가장 안전하고 빠른 시작점입니다. 감사합니다."
+    }
+  ]
+}

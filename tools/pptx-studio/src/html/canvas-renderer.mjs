@@ -1,0 +1,271 @@
+/** Render normalized Slide Scenes into a 1:1 1536x864 (16:9) HTML Canvas preview with speaker notes. */
+import {
+  CANVAS_HEIGHT_PX,
+  CANVAS_WIDTH_PX,
+  escXml,
+  hexToRgba,
+  inToPx,
+  ptToPx,
+} from "../xml-utils.mjs";
+
+function cssColor(spec) {
+  if (!spec) return "transparent";
+  if (typeof spec === "string") return `#${spec.replace(/^#/, "")}`;
+  const hex = spec.hex ?? spec.color ?? "000000";
+  const alpha = spec.alpha ?? 1;
+  return hexToRgba(hex, alpha);
+}
+
+function cssBackground(fill) {
+  if (!fill || fill === "none") return "transparent";
+  if (typeof fill === "string") return cssColor(fill);
+  if (fill.type === "linear") {
+    // OOXML angle 0=left-to-right (CSS 90deg), OOXML 90=top-to-bottom (CSS 180deg)
+    const cssDeg = ((Number(fill.angle ?? 90) + 90) % 360 + 360) % 360;
+    const stops = (fill.stops ?? [])
+      .map((s) => `${cssColor(s)} ${s.pos}%`)
+      .join(", ");
+    return `linear-gradient(${cssDeg}deg, ${stops})`;
+  }
+  if (fill.type === "radial") {
+    const stops = (fill.stops ?? [])
+      .map((s) => `${cssColor(s)} ${s.pos}%`)
+      .join(", ");
+    return `radial-gradient(circle at 50% 50%, ${stops})`;
+  }
+  return cssColor(fill);
+}
+
+function cssShadow(shadow) {
+  if (!shadow) return "";
+  const distPx = ptToPx(shadow.distPt ?? 4);
+  const blurPx = ptToPx(shadow.blurPt ?? 12);
+  const rad = ((shadow.angleDeg ?? 90) * Math.PI) / 180;
+  const dx = Number((Math.cos(rad) * distPx).toFixed(1));
+  const dy = Number((Math.sin(rad) * distPx).toFixed(1));
+  return `${dx}px ${dy}px ${blurPx}px ${cssColor(shadow)}`;
+}
+
+function cssRadius(geom, cornerRadius, wIn, hIn) {
+  if (geom === "ellipse") return "50%";
+  if (geom !== "roundRect") return "0px";
+  const adj = Math.max(0, Math.min(50000, cornerRadius ?? 12000));
+  const shorterPx = inToPx(Math.min(wIn, hIn));
+  const px = (shorterPx * adj) / 100000;
+  return `${px.toFixed(1)}px`;
+}
+
+function resolveFontStack(role, theme) {
+  if (role === "serif") {
+    return `'${theme.fonts.serifAccent}', '${theme.fonts.latinFallbackSerif}', serif`;
+  }
+  return `'${theme.fonts.sansDisplay}', 'Malgun Gothic', '${theme.fonts.latinFallbackSans}', sans-serif`;
+}
+
+function renderTextHtml(textSpec, theme) {
+  const valignMap = { top: "flex-start", middle: "center", bottom: "flex-end" };
+  const align = textSpec.align ?? "left";
+  const justify = valignMap[textSpec.valign ?? "top"] ?? "flex-start";
+  const pad = textSpec.paddingIn ?? { l: 0.04, t: 0.02, r: 0.04, b: 0.02 };
+  const padCss = `${inToPx(pad.t ?? 0.02)}px ${inToPx(pad.r ?? 0.04)}px ${inToPx(pad.b ?? 0.02)}px ${inToPx(pad.l ?? 0.04)}px`;
+
+  const paragraphs = Array.isArray(textSpec.paragraphs)
+    ? textSpec.paragraphs
+    : [{ runs: Array.isArray(textSpec.runs) ? textSpec.runs : [{ text: String(textSpec.text ?? "") }] }];
+
+  const pHtml = paragraphs
+    .map((para) => {
+      const pAlign = para.align ?? align;
+      const lh = para.lineHeight ?? textSpec.lineHeight ?? 1.15;
+      const mb = para.spaceAfterPt !== undefined ? ptToPx(para.spaceAfterPt) : ptToPx(textSpec.spaceAfterPt ?? 0);
+      const runs = Array.isArray(para.runs) ? para.runs : [{ text: String(para.text ?? "") }];
+      const spans = runs
+        .map((r) => {
+          const run = typeof r === "string" ? { text: r } : r;
+          const sizePx = ptToPx(run.sizePt ?? textSpec.sizePt ?? 14);
+          const weight = (run.bold ?? textSpec.bold) ? 700 : 400;
+          const style = (run.italic ?? textSpec.italic) ? "italic" : "normal";
+          const color = cssColor(run.color ?? textSpec.color ?? "0F172A");
+          const ff = resolveFontStack(run.fontRole ?? textSpec.fontRole ?? "body", theme);
+          const ls = run.letterSpacingPt !== undefined
+            ? `letter-spacing:${ptToPx(run.letterSpacingPt)}px;`
+            : "";
+          const escaped = escXml(run.text ?? "").replaceAll("\n", "<br/>");
+          return `<span style="font-family:${ff};font-size:${sizePx}px;font-weight:${weight};font-style:${style};color:${color};${ls}">${escaped}</span>`;
+        })
+        .join("");
+      return `<p style="margin:0 0 ${mb}px 0;text-align:${pAlign};line-height:${lh};word-break:keep-all;">${spans}</p>`;
+    })
+    .join("");
+
+  return `<div class="ps-text-inner" style="width:100%;height:100%;box-sizing:border-box;padding:${padCss};display:flex;flex-direction:column;justify-content:${justify};">${pHtml}</div>`;
+}
+
+function renderPrimitiveHtml(prim, theme, mediaDataUrls) {
+  if (prim.kind === "group") {
+    return (prim.children ?? [])
+      .map((child) => renderPrimitiveHtml(child, theme, mediaDataUrls))
+      .join("\n");
+  }
+
+  const left = inToPx(prim.x);
+  const top = inToPx(prim.y);
+  const width = inToPx(prim.w);
+  const height = inToPx(prim.h);
+
+  if (prim.kind === "shape") {
+    const bg = cssBackground(prim.fill);
+    const border = prim.border && prim.border !== "none"
+      ? `border:${ptToPx(prim.border.widthPt ?? 1)}px solid ${cssColor(prim.border)};`
+      : "";
+    const shadow = prim.shadow ? `box-shadow:${cssShadow(prim.shadow)};` : "";
+    const radius = cssRadius(prim.geom ?? "rect", prim.cornerRadius, prim.w, prim.h);
+    const inner = prim.text ? renderTextHtml(prim.text, theme) : "";
+    return `<div class="ps-el ps-shape" data-name="${escXml(prim.name ?? "")}" style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;background:${bg};border-radius:${radius};${border}${shadow}">${inner}</div>`;
+  }
+
+  if (prim.kind === "text") {
+    return `<div class="ps-el ps-text" data-name="${escXml(prim.name ?? "")}" style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;">${renderTextHtml(prim, theme)}</div>`;
+  }
+
+  if (prim.kind === "image" || prim.kind === "svg") {
+    const src = mediaDataUrls.get(prim.svgKey) ?? mediaDataUrls.get(prim.pngKey) ?? "";
+    const radius = prim.mask === "roundRect"
+      ? cssRadius("roundRect", prim.cornerRadius ?? 4500, prim.w, prim.h)
+      : "0px";
+    const shadow = prim.shadow ? `box-shadow:${cssShadow(prim.shadow)};` : "";
+    const fit = prim.kind === "svg" ? "contain" : "cover";
+    return `<img class="ps-el ps-media" data-name="${escXml(prim.name ?? "")}" src="${src}" alt="${escXml(prim.alt ?? prim.name ?? "")}" style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;border-radius:${radius};object-fit:${fit};${shadow}"/>`;
+  }
+
+  return "";
+}
+
+/**
+ * Render all scenes into a standalone interactive 16:9 HTML Canvas preview document.
+ */
+export function renderHtmlPreview({ meta, theme, scenes, mediaRegistry }) {
+  const mediaDataUrls = new Map();
+  for (const [key, item] of mediaRegistry.entries()) {
+    const ext = item.ext.toLowerCase().replace(/^\./, "");
+    const mime = ext === "svg" ? "image/svg+xml" : ext === "jpg" || ext === "jpeg" ? "image/jpeg" : "image/png";
+    mediaDataUrls.set(key, `data:${mime};base64,${item.data.toString("base64")}`);
+  }
+
+  const slidesHtml = scenes
+    .map((scene, idx) => {
+      const bg = cssBackground(scene.background);
+      const body = (scene.primitives ?? [])
+        .map((p) => renderPrimitiveHtml(p, theme, mediaDataUrls))
+        .join("\n");
+      const transLabel = typeof scene.transition === "string" ? scene.transition : (scene.transition?.type ?? "fade");
+      return `<section class="ps-slide-card" data-slide="${idx + 1}" data-id="${escXml(scene.id)}" data-transition="${escXml(transLabel)}">
+        <div class="ps-slide" style="background:${bg};">
+          ${body}
+        </div>
+        <aside class="ps-notes">
+          <div class="ps-notes-head">Slide ${idx + 1} (${escXml(scene.archetype)} | transition: ${escXml(transLabel)})</div>
+          <p>${escXml(scene.speakerNotes ?? "")}</p>
+        </aside>
+      </section>`;
+    })
+    .join("\n");
+
+  return `<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>${escXml(meta?.title ?? "FDAI Keynote Preview")}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 28px;
+      background: #0b1120;
+      color: #e2e8f0;
+      font-family: 'Pretendard', 'Malgun Gothic', 'Segoe UI', sans-serif;
+    }
+    .ps-header {
+      max-width: ${CANVAS_WIDTH_PX}px;
+      margin: 0 auto 24px auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid rgba(148,163,184,0.2);
+      padding-bottom: 14px;
+    }
+    .ps-header h1 { margin: 0; font-size: 20px; font-weight: 700; }
+    .ps-header span { font-size: 13px; color: #94a3b8; }
+    .ps-deck {
+      display: flex;
+      flex-direction: column;
+      gap: 32px;
+      align-items: center;
+    }
+    .ps-slide-card {
+      width: ${CANVAS_WIDTH_PX}px;
+      max-width: 100%;
+    }
+    .ps-slide {
+      position: relative;
+      width: ${CANVAS_WIDTH_PX}px;
+      height: ${CANVAS_HEIGHT_PX}px;
+      overflow: hidden;
+      border-radius: 12px;
+      box-shadow: 0 24px 64px rgba(0,0,0,0.45);
+    }
+    .ps-el {
+      position: absolute;
+      box-sizing: border-box;
+    }
+    .ps-notes {
+      margin-top: 10px;
+      padding: 12px 16px;
+      background: rgba(15,23,42,0.8);
+      border: 1px solid rgba(148,163,184,0.18);
+      border-radius: 10px;
+      font-size: 13px;
+      line-height: 1.55;
+      color: #cbd5e1;
+    }
+    .ps-notes-head {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: #34d399;
+      margin-bottom: 6px;
+    }
+    .ps-notes p { margin: 0; white-space: pre-wrap; }
+    body.single-slide {
+      padding: 0;
+      background: #000;
+      overflow: hidden;
+    }
+    body.single-slide .ps-header,
+    body.single-slide .ps-notes { display: none; }
+    body.single-slide .ps-slide { border-radius: 0; box-shadow: none; }
+  </style>
+</head>
+<body>
+  <header class="ps-header">
+    <h1>${escXml(meta?.title ?? "FDAI Keynote Preview")}</h1>
+    <span>16:9 Canvas (${CANVAS_WIDTH_PX}x${CANVAS_HEIGHT_PX}) | ${scenes.length} Slides</span>
+  </header>
+  <main class="ps-deck">
+    ${slidesHtml}
+  </main>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const targetSlide = params.get("slide");
+    if (targetSlide) {
+      document.body.classList.add("single-slide");
+      for (const el of document.querySelectorAll(".ps-slide-card")) {
+        if (el.dataset.slide !== targetSlide) el.style.display = "none";
+      }
+    }
+  </script>
+</body>
+</html>`;
+}
