@@ -31,54 +31,6 @@
       "rasterWidthPx": 1120,
       "rasterHeightPx": 420
     },
-    {
-      "kind": "svg",
-      "svgKey": "viz-hero-story-svg",
-      "pngKey": "viz-hero-story-png",
-      "path": "./diagrams/specialized-ontology-hero.svg",
-      "rasterWidthPx": 1360,
-      "rasterHeightPx": 1000
-    },
-    {
-      "kind": "svg",
-      "svgKey": "icon-llm-chat-svg",
-      "pngKey": "icon-llm-chat-png",
-      "path": "./diagrams/icon-llm-chat.svg",
-      "rasterWidthPx": 192,
-      "rasterHeightPx": 192
-    },
-    {
-      "kind": "svg",
-      "svgKey": "icon-rag-chunks-svg",
-      "pngKey": "icon-rag-chunks-png",
-      "path": "./diagrams/icon-rag-chunks.svg",
-      "rasterWidthPx": 192,
-      "rasterHeightPx": 192
-    },
-    {
-      "kind": "svg",
-      "svgKey": "icon-alphago-svg",
-      "pngKey": "icon-alphago-png",
-      "path": "./diagrams/icon-alphago.svg",
-      "rasterWidthPx": 192,
-      "rasterHeightPx": 192
-    },
-    {
-      "kind": "svg",
-      "svgKey": "icon-ontology-graph-svg",
-      "pngKey": "icon-ontology-graph-png",
-      "path": "./diagrams/icon-ontology-graph.svg",
-      "rasterWidthPx": 192,
-      "rasterHeightPx": 192
-    },
-    {
-      "kind": "svg",
-      "svgKey": "icon-fdai-synergy-svg",
-      "pngKey": "icon-fdai-synergy-png",
-      "path": "./diagrams/icon-fdai-synergy.svg",
-      "rasterWidthPx": 192,
-      "rasterHeightPx": 192
-    },
     { "kind": "svg", "svgKey": "az-aks-svg", "pngKey": "az-aks-png", "path": "@repo/tools/architecture-diagrams/assets/azure/kubernetes-services.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
     { "kind": "svg", "svgKey": "az-aca-svg", "pngKey": "az-aca-png", "path": "@repo/tools/architecture-diagrams/assets/azure/container-apps.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
     { "kind": "svg", "svgKey": "az-kv-svg", "pngKey": "az-kv-png", "path": "@repo/tools/architecture-diagrams/assets/azure/key-vault.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
@@ -154,26 +106,26 @@
       "pillars": ["리소스 변경", "위험 분석", "운영 조치", "보안 · 정책"],
       "pillText": "현황을 이해하는 AI 운영",
       "footer": "FDAI Vision | Unified Cloud Operations",
-      "speakerNotes": "많은 조직이 클라우드 운영에 AI를 도입하고 있지만, 리소스 변경 이력, 위험 분석, 실제 운영 조치, 보안·운영 정책이 각기 다른 도구와 화면에서 관리되면 AI 역시 사후 요약이나 단편적인 안내에 머물기 쉽습니다. AI 자동화가 진정한 가치를 발휘하려면 이 네 가지 운영 영역이 하나의 실시간 현황으로 연결되어야 합니다. FDAI는 바로 이 출발점에서 설계되었습니다. 이어서 범용 LLM과 단순 RAG를 넘어, 도메인 특화 딥러닝과 온톨로지 추론이 왜 필요한지 살펴보겠습니다."
+      "speakerNotes": "많은 조직이 클라우드 운영에 AI를 도입하고 있지만, 리소스 변경 이력, 위험 분석, 실제 운영 조치, 보안·운영 정책이 각기 다른 도구와 화면에서 관리되면 AI 역시 사후 요약이나 단편적인 안내에 머물기 쉽습니다. AI 자동화가 진정한 가치를 발휘하려면 이 네 가지 운영 영역이 하나의 실시간 현황으로 연결되어야 합니다. FDAI는 바로 이 출발점에서 설계되었습니다. 이어서 범용 LLM과 단순 RAG를 넘어, 클라우드 운영 특화 AI와 온톨로지 추론이 왜 필요한지 살펴보겠습니다."
     },
     {
-      "id": "ai-ontology-option-a",
+      "id": "ai-ontology-intelligence",
       "archetype": "dual-visual-showcase",
       "transition": "fade",
-      "eyebrow": "시안 A · DUAL VISUAL INSIGHT",
+      "eyebrow": "01 INTELLIGENCE ARCHITECTURE",
       "title": [
         { "text": "범용 LLM과 RAG를 넘어, " },
-        { "text": "특화 딥러닝과 온톨로지", "accent": true },
+        { "text": "운영 특화 AI와 온톨로지", "accent": true },
         { "text": "로" }
       ],
       "cards": [
         {
-          "title": "알파고의 교훈: 도메인 특화 딥러닝의 우위",
-          "body": "범용 프론티어 LLM이 모든 영역의 만능은 아닙니다. 바둑에서 알파고가 증명했듯, 클라우드 운영에 특화된 딥러닝이 이상 징후와 보안 위험을 더 빠르고 정교하게 포착합니다.",
+          "title": "알파고의 교훈: 도메인 특화 AI의 우위",
+          "body": "범용 프론티어 LLM이 모든 영역의 만능은 아닙니다. 바둑에서 알파고가 증명했듯, 클라우드 운영에 특화된 판단 체계와 지속 학습이 이상 징후와 보안 위험을 더 빠르고 정교하게 포착합니다.",
           "svgKey": "viz-alphago-svg",
           "pngKey": "viz-alphago-png",
           "fromLabel": "범용 프론티어 LLM",
-          "toLabel": "클라우드 특화 딥러닝"
+          "toLabel": "클라우드 운영 특화 AI"
         },
         {
           "title": "RAG의 한계를 넘는 온톨로지 기반 추론",
@@ -185,84 +137,9 @@
         }
       ],
       "bannerTag": "FDAI 핵심 접근",
-      "bannerText": "|   도메인 특화 딥러닝의 정밀한 판단  +  온톨로지 기반 데이터 본질 추론",
-      "footer": "FDAI Intelligence | Option A · Dual Visual",
-      "speakerNotes": "시안 A는 밝은 에디토리얼 스타일의 2열 비주얼 인사이트 레이아웃입니다. 좌측에서는 바둑의 알파고 사례를 통해 범용 프론티어 LLM이 모든 문제의 만능이 아니며, 특정 운영 영역에 특화된 딥러닝이 더 정확하고 빠른 판단을 내릴 수 있음을 시각적으로 보여줍니다. 우측에서는 단순 텍스트 조각 검색에 머무르는 RAG의 한계를 넘어, 리소스와 관계, 시간 흐름을 구조화한 온톨로지가 데이터의 본질을 이해하고 인과 관계를 추론하는 방식을 대비해 설명합니다."
-    },
-    {
-      "id": "ai-ontology-option-b",
-      "archetype": "dark-paradigm-shift",
-      "transition": "fade",
-      "eyebrow": "시안 B · PARADIGM SHIFT",
-      "title": "범용 LLM · 단순 RAG를 넘어, 특화 딥러닝과 온톨로지 추론으로",
-      "leftColumnTitle": "기존 범용 AI 접근의 한계",
-      "rightColumnTitle": "FDAI의 특화 딥러닝 · 온톨로지 접근",
-      "rows": [
-        {
-          "leftTag": "GENERAL-PURPOSE LLM",
-          "leftTitle": "범용 프론티어 LLM 단독 활용",
-          "leftBody": "폭넓은 언어 생성에는 강하지만, 실시간 클라우드 상태 변화 감지와 정밀한 운영 판단에서는 속도·일관성·비용 면에서 한계가 나타납니다.",
-          "leftSvgKey": "icon-llm-chat-svg",
-          "leftPngKey": "icon-llm-chat-png",
-          "rightTag": "ALPHAGO LESSON · SPECIALIZED AI",
-          "rightTitle": "알파고처럼, 도메인 특화 딥러닝",
-          "rightBody": "바둑에 특화된 알파고가 범용 모델을 뛰어넘듯, 클라우드 운영에 특화된 딥러닝이 프론티어 LLM보다 빠르고 정교하게 이상 징후를 판단합니다.",
-          "rightSvgKey": "icon-alphago-svg",
-          "rightPngKey": "icon-alphago-png"
-        },
-        {
-          "leftTag": "SIMPLE TEXT-CHUNK RAG",
-          "leftTitle": "텍스트 유사도에 의존하는 RAG",
-          "leftBody": "문서 조각을 검색해 붙이는 방식만으로는 멀티 구독 리소스의 의존 관계, 변경의 연쇄 영향, 장애의 근본 원인을 구조적으로 파악하기 어렵습니다.",
-          "leftSvgKey": "icon-rag-chunks-svg",
-          "leftPngKey": "icon-rag-chunks-png",
-          "rightTag": "ONTOLOGY-GROUNDED REASONING",
-          "rightTitle": "데이터의 본질을 추론하는 온톨로지",
-          "rightBody": "리소스·관계·권한·시간을 온톨로지로 구조화해, 단순 검색을 넘어 데이터의 본질을 이해하고 검증된 근거로 원인과 조치를 추론합니다.",
-          "rightSvgKey": "icon-ontology-graph-svg",
-          "rightPngKey": "icon-ontology-graph-png"
-        }
-      ],
-      "footer": "FDAI Intelligence | Option B · Dark Paradigm Shift",
-      "speakerNotes": "시안 B는 2페이지의 다크 대비 톤과 민트-스카이블루 그라데이션 문법을 그대로 이어받는 패러다임 전환 레이아웃입니다. 상단 행에서는 범용 프론티어 LLM 단독 활용과 알파고처럼 클라우드 운영에 특화된 딥러닝을 대비하고, 하단 행에서는 텍스트 조각 검색에 의존하는 단순 RAG와 데이터의 본질·관계를 이해하고 추론하는 온톨로지를 직관적으로 비교합니다."
-    },
-    {
-      "id": "ai-ontology-option-c",
-      "archetype": "visual-story-split",
-      "transition": "fade",
-      "eyebrow": "시안 C · VISUAL STORY",
-      "title": [
-        { "text": "왜 " },
-        { "text": "프론티어 LLM과 RAG", "accent": true },
-        { "text": "만으로는 충분하지 않을까?" }
-      ],
-      "heroSvgKey": "viz-hero-story-svg",
-      "heroPngKey": "viz-hero-story-png",
-      "cards": [
-        {
-          "kicker": "01 · 알파고의 교훈",
-          "title": "특화 딥러닝이 범용 LLM을 넘어서다",
-          "body": "LLM은 만능이 아닙니다. 특정 운영 영역에 특화된 딥러닝 모델이 프론티어 LLM보다 더 빠르고 정확한 탐지·판단을 수행합니다.",
-          "svgKey": "icon-alphago-svg",
-          "pngKey": "icon-alphago-png"
-        },
-        {
-          "kicker": "02 · RAG의 한계 돌파",
-          "title": "온톨로지로 데이터의 본질을 추론",
-          "body": "단순 텍스트 검색을 넘어, 리소스·의존성·시간 관계를 온톨로지로 구조화해 장애의 근본 원인과 파급 영향을 논리적으로 추론합니다.",
-          "svgKey": "icon-ontology-graph-svg",
-          "pngKey": "icon-ontology-graph-png"
-        },
-        {
-          "kicker": "03 · FDAI의 동작 방식",
-          "title": "특화 AI와 온톨로지의 선제적 운영",
-          "body": "특화 딥러닝의 정밀함과 온톨로지 추론이 결합되어, 운영자가 신뢰하고 즉시 활용할 수 있는 판단과 안전한 조치를 제공합니다.",
-          "svgKey": "icon-fdai-synergy-svg",
-          "pngKey": "icon-fdai-synergy-png"
-        }
-      ],
-      "footer": "FDAI Intelligence | Option C · Visual Story",
-      "speakerNotes": "시안 C는 좌측에 알파고 특화 딥러닝과 온톨로지 지식 그래프를 하나의 통합 인포그래픽으로 크게 배치하고, 우측에 3단계 스토리 카드를 정렬한 에디토리얼 분할 레이아웃입니다. 청중이 왼쪽 그림으로 구조를 한눈에 이해하면서 오른쪽 3개 핵심 메시지로 발표 흐름을 따라올 수 있도록 설계했습니다."
+      "bannerText": "|   클라우드 운영 특화 AI의 정밀한 판단  +  온톨로지 기반 데이터 본질 추론",
+      "footer": "FDAI Intelligence | Specialized AI & Ontology",
+      "speakerNotes": "좌측에서는 바둑의 알파고 사례를 통해 범용 프론티어 LLM이 모든 문제의 만능이 아니며, 특정 운영 목적에 맞춰 설계·학습된 특화 AI가 더 빠르고 정교한 판단을 내릴 수 있음을 설명합니다. FDAI는 규칙·인과 판단 체계와 운영 결과 기반의 지속 학습(강화학습형 보정)을 결합해 실시간 이상과 보안 위험을 포착합니다. 우측에서는 단순 텍스트 조각 검색에 머무르는 RAG의 한계를 넘어, 리소스·의존성·시간 흐름을 온톨로지로 구조화해 데이터의 본질을 이해하고 원인과 영향을 추론하는 FDAI의 핵심 방식을 설명합니다."
     },
     {
       "id": "console-dashboard",

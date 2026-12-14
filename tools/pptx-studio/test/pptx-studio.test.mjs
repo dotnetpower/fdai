@@ -57,7 +57,7 @@ test("fact-check passes grounded sample deck and rejects ungrounded numbers", as
 
   const okReport = runFactCheck(ir, facts);
   assert.equal(okReport.passed, true, JSON.stringify(okReport.findings));
-  assert.equal(okReport.slides.length, 12);
+  assert.equal(okReport.slides.length, 10);
 
   // Inject an ungrounded hallucinated figure and verify deterministic rejection
   const tampered = structuredClone(ir);
@@ -81,10 +81,10 @@ test("compiles Keynote OOXML .pptx with valid ZIP, XML, Morph, SVG blip, groups,
       captureConsoleUrl: null, // deterministic offline test path
     });
 
-    assert.equal(res.stats.slides, 12);
-    assert.ok(res.stats.totalGroups >= 23, `expected grouped cards/tiles, got ${res.stats.totalGroups}`);
-    assert.ok(res.stats.totalSvgs >= 23, `expected vector svgBlips, got ${res.stats.totalSvgs}`);
-    assert.ok(res.stats.animatedSlides >= 11);
+    assert.equal(res.stats.slides, 10);
+    assert.ok(res.stats.totalGroups >= 17, `expected grouped cards/tiles, got ${res.stats.totalGroups}`);
+    assert.ok(res.stats.totalSvgs >= 15, `expected vector svgBlips, got ${res.stats.totalSvgs}`);
+    assert.ok(res.stats.animatedSlides >= 9);
 
     // Independent Python zipfile + ElementTree OOXML verification (validates CRC, XML well-formedness, and rels)
     const verifyPy = `
@@ -114,24 +114,25 @@ with zipfile.ZipFile(path) as z:
     assert "<a:gradFill" in s2, "Slide 2 missing gradient fill on headline/pill"
     assert 'name="Statement Pill"' in s2, "Slide 2 missing Statement Pill"
     assert 'name="Statement Pillar Divider 3"' in s2, "Slide 2 missing 4-pillar dividers"
-    # Verify Slides 3..5 (AlphaGo + Ontology Options A/B/C) embed vector svgBlips and omit T0 jargon
-    for idx in (3, 4, 5):
-        sx = z.read(f"ppt/slides/slide{idx}.xml").decode("utf-8")
-        assert "asvg:svgBlip" in sx, f"Slide {idx} missing lossless SVG vector graphics"
-        assert "T0" not in sx, f"Slide {idx} should not expose opaque T0 jargon"
-    # Verify 5 UI showcase slides (6..10), svgBlip on slide 11, notes on all 12 slides
-    for idx in range(6, 11):
+    # Verify Slide 3 (Specialized Ops AI + Ontology) embeds vector svgBlips and omits opaque/overclaimed jargon
+    s3 = z.read("ppt/slides/slide3.xml").decode("utf-8")
+    assert "asvg:svgBlip" in s3, "Slide 3 missing lossless SVG vector graphics"
+    assert "T0" not in s3, "Slide 3 should not expose opaque T0 jargon"
+    assert "딥러닝" not in s3, "Slide 3 should use moderated '클라우드 운영 특화 AI' wording"
+    assert "클라우드 운영 특화 AI" in s3, "Slide 3 missing finalized '클라우드 운영 특화 AI' copy"
+    # Verify 5 UI showcase slides (4..8), svgBlip on slide 9, notes on all 10 slides
+    for idx in range(4, 9):
         sx = z.read(f"ppt/slides/slide{idx}.xml").decode("utf-8")
         assert 'blurRad="317500"' in sx, f"Slide {idx} missing 25pt floating UI shadow"
         assert 'prst="roundRect"' in sx, f"Slide {idx} missing roundRect image masking"
-    s11 = z.read("ppt/slides/slide11.xml").decode("utf-8")
-    assert "asvg:svgBlip" in s11, "Slide 11 missing lossless SVG vector blip"
-    for i in range(1, 13):
+    s9 = z.read("ppt/slides/slide9.xml").decode("utf-8")
+    assert "asvg:svgBlip" in s9, "Slide 9 missing lossless SVG vector blip"
+    for i in range(1, 11):
         np = f"ppt/notesSlides/notesSlide{i}.xml"
         assert np in names, f"Missing speaker notes on slide {i}"
         assert len(z.read(np)) > 400, f"Empty speaker notes on slide {i}"
     # Verify all slide relationship targets exist inside the archive
-    for i in range(1, 13):
+    for i in range(1, 11):
         rr = ET.fromstring(z.read(f"ppt/slides/_rels/slide{i}.xml.rels"))
         for rel in rr:
             tgt = rel.attrib["Target"]
@@ -144,7 +145,7 @@ print("OOXML_STRICT_OK")
 
     const html = await readFile(outHtml, "utf8");
     assert.ok(html.includes("ps-slide-card"));
-    assert.ok(html.includes('data-slide="12"'));
+    assert.ok(html.includes('data-slide="10"'));
     assert.ok(html.includes("background-clip:text"), "HTML preview missing gradient text clip for Slide 2");
 
     // Verify zero-dep PPTX Style Pack extractor on the freshly generated .pptx
@@ -152,7 +153,7 @@ print("OOXML_STRICT_OK")
     const extracted = extractStylePackFromPptxBuffer(pptxBuf, { name: "Extracted Keynote" });
     assert.ok(extracted.id.startsWith("imported-"));
     assert.ok(extracted.palette.accent1.length === 6);
-    assert.equal(extracted.sourceMeta.sampledSlides, 12);
+    assert.equal(extracted.sourceMeta.sampledSlides, 10);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
@@ -174,7 +175,7 @@ test("local PPTX Studio SPA server serves UI, bootstrap, fast preview, and style
     const boot = await bootResp.json();
     assert.equal(boot.ok, true);
     assert.ok(boot.themes.length >= 5);
-    assert.equal(boot.ir.slides.length, 12);
+    assert.equal(boot.ir.slides.length, 10);
 
     const prevResp = await fetch(`${base}/api/preview`, {
       method: "POST",
@@ -232,13 +233,13 @@ test("Reference PPTX scanner, DesignProfile v2 extraction, packet import, and Mo
     assert.equal(scan.protectedCount, 1);
     const readyItem = scan.items.find((i) => i.fileName === "reference-keynote.pptx");
     assert.equal(readyItem.status, "ready");
-    assert.equal(readyItem.slideCount, 12);
+    assert.equal(readyItem.slideCount, 10);
     assert.ok(readyItem.swatches.length >= 4);
 
     // 3. Random-Access DesignProfile v2 extraction from disk
     const profile = await extractDesignProfileFromFile(refPptx, { name: "Reference Keynote" });
     assert.equal(profile.profileVersion, 2);
-    assert.equal(profile.sourceMeta.totalSlides, 12);
+    assert.equal(profile.sourceMeta.totalSlides, 10);
     assert.ok(profile.sourceMeta.masters.length >= 1);
     assert.equal(typeof profile.layout.marginXIn, "number");
     assert.equal(typeof profile.layout.cardBorderWidthPt, "number");
@@ -258,7 +259,7 @@ test("Reference PPTX scanner, DesignProfile v2 extraction, packet import, and Mo
         captureConsoleUrl: null,
       });
       assert.equal(modeBRes.stats.mode, "template-master");
-      assert.equal(modeBRes.stats.slides, 12);
+      assert.equal(modeBRes.stats.slides, 10);
 
       const verifyModeBPy = `
 import sys, zipfile, xml.etree.ElementTree as ET

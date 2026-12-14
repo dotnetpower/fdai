@@ -546,7 +546,7 @@ export function renderDarkParadigmShift(slide, idx, total, theme, { makeFooter }
     y: 1.62,
     w: colW,
     h: 0.34,
-    text: slide.rightColumnTitle ?? "FDAI의 특화 딥러닝 · 온톨로지 접근",
+    text: slide.rightColumnTitle ?? "FDAI의 운영 특화 AI · 온톨로지 접근",
     sizePt: 13.5,
     bold: true,
     fontRole: "display",
