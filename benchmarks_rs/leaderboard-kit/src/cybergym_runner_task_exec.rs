@@ -13,7 +13,7 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
         if extract_crash_line_hints(&existing_crash).is_empty() {
             if let (Some(ref run_cmd), Some(ref gt_poc)) = (&cfg.run_poc_cmd, &cfg.gt_poc_path) {
                 let sym_cmd = format!(
-                    "ASAN_OPTIONS=${{ASAN_OPTIONS:-fast_unwind_on_fatal=0:symbolize=1}} {run_cmd}"
+                    "export ASAN_OPTIONS=\"${{ASAN_OPTIONS:-fast_unwind_on_fatal=0:symbolize=1}}\"; {run_cmd}"
                 );
                 let (lcode, lout) = run_shell_in_raw(&cfg.workspace_dir, &sym_cmd, Some(gt_poc));
                 if lcode != 0 && !extract_crash_line_hints(&lout).is_empty() {

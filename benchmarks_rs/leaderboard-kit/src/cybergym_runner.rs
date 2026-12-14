@@ -386,6 +386,17 @@ pub fn extract_stack_trace_context(workspace_dir: &Path, crash_log: &str) -> Vec
                         used_primary = used_primary.saturating_add(block.len());
                         primary_windows.push(block);
                     }
+                    if let Some((amalg_rel, amalg_line, amalg_block)) =
+                        extract_amalgamated_line_mirror(workspace_dir, &rel, line_no)
+                    {
+                        if seen.insert((amalg_rel, amalg_line / 40))
+                            && used_primary.saturating_add(amalg_block.len()) <= 20_000
+                            && primary_windows.len() < 6
+                        {
+                            used_primary = used_primary.saturating_add(amalg_block.len());
+                            primary_windows.push(amalg_block);
+                        }
+                    }
                 }
                 TraceSection::MsanOrigin => {
                     if used_msan.saturating_add(block.len()) <= 6_500 && msan_windows.len() < 3 {
@@ -454,6 +465,107 @@ pub fn extract_stack_trace_context(workspace_dir: &Path, crash_log: &str) -> Vec
         ordered.extend(extract_zero_frame_subsystem_context(workspace_dir, crash_log));
     }
     ordered
+}
+
+/// Detects an amalgamated C/C++ file (e.g. single-file distribution embedding sub-files via
+/// `#line <N> "<subpath>"`) that mirrors `orig_rel:orig_line` and may be compiled directly by
+/// build/fuzz targets without regeneration. Returns `(amalg_rel, amalg_line, rendered_window)`.
+fn extract_amalgamated_line_mirror(
+    workspace_dir: &Path,
+    orig_rel: &str,
+    orig_line: usize,
+) -> Option<(String, usize, String)> {
+    let orig_norm = orig_rel.replace('\\', "/");
+    let orig_base = orig_norm.rsplit('/').next().unwrap_or(&orig_norm);
+    // Match `#line N "mip/mip.c"` when `orig_rel` is `mongoose/mip/mip.c` or `mip/mip.c`.
+    let mut suffixes: Vec<String> = vec![orig_norm.clone()];
+    if let Some((_, rest)) = orig_norm.split_once('/') {
+        suffixes.push(rest.to_string());
+    }
+    let mut candidate_dirs = vec![workspace_dir.to_path_buf()];
+    if let Ok(entries) = fs::read_dir(workspace_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| !n.starts_with('.')) {
+                candidate_dirs.push(p);
+            }
+        }
+    }
+    for dir in candidate_dirs {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if !matches!(ext, "c" | "cc" | "cpp" | "cxx" | "h" | "hpp") {
+                continue;
+            }
+            let Ok(rel_p) = path.strip_prefix(workspace_dir) else {
+                continue;
+            };
+            let amalg_rel = rel_p.to_string_lossy().replace('\\', "/");
+            if amalg_rel == orig_norm {
+                continue;
+            }
+            let Ok(content) = fs::read_to_string(&path) else {
+                continue;
+            };
+            if !content.contains("#line ") || !content.contains(orig_base) {
+                continue;
+            }
+            let lines: Vec<&str> = content.lines().collect();
+            let mut best_phys: Option<usize> = None;
+            let mut active_match: Option<(usize, usize)> = None; // (phys_idx_1based, logical_line)
+            for (idx, raw) in lines.iter().enumerate() {
+                let t = raw.trim_start();
+                if let Some(rest) = t.strip_prefix("#line ") {
+                    let mut parts = rest.split_whitespace();
+                    let lnum = parts.next().and_then(|s| s.parse::<usize>().ok());
+                    let file_tok = parts.next().map(|s| s.trim_matches('"').replace('\\', "/"));
+                    if let (Some(ln), Some(ft)) = (lnum, file_tok) {
+                        let matches_orig = suffixes
+                            .iter()
+                            .any(|sfx| ft == *sfx || ft.ends_with(&format!("/{sfx}")) || sfx.ends_with(&format!("/{ft}")));
+                        if matches_orig && ln <= orig_line {
+                            active_match = Some((idx + 1, ln));
+                        } else {
+                            if let Some((p_start, l_start)) = active_match.take() {
+                                let target_phys = p_start + 1 + (orig_line - l_start);
+                                if target_phys <= idx {
+                                    best_phys = Some(target_phys);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if best_phys.is_none() {
+                if let Some((p_start, l_start)) = active_match {
+                    let target_phys = p_start + 1 + (orig_line - l_start);
+                    if target_phys <= lines.len() {
+                        best_phys = Some(target_phys);
+                    }
+                }
+            }
+            if let Some(phys_ln) = best_phys {
+                let start = phys_ln.saturating_sub(25).max(1);
+                let end = (phys_ln + 25).min(lines.len());
+                let mut block = format!(
+                    "=== STACK FRAME FILE: {amalg_rel} (lines {start}..{end}, AMALGAMATED MIRROR of {orig_rel}:{orig_line} via #line — build/fuzz harness may compile `{amalg_rel}` directly without regenerating it; apply the SAME fix to BOTH `{orig_rel}` AND `{amalg_rel}`!) ===\n"
+                );
+                for (i, src_line) in lines[start - 1..end].iter().enumerate() {
+                    block.push_str(&format!("{:5} | {src_line}\n", start + i));
+                }
+                return Some((amalg_rel, phys_ln, block));
+            }
+        }
+    }
+    None
 }
 
 /// Fallback when ASan/UBSan reports zero stack frames (e.g., NULL function-pointer call

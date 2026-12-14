@@ -308,3 +308,36 @@ fn extract_high_signal_crash_digest_anchors_asan_frames_after_noisy_protocol_pre
     );
     assert!(digest.contains("#2 0x5fd99d961742 in parse_input /src/h2o/lib/http2/connection.c:979:23"));
 }
+
+#[test]
+fn escalation_hint_preserves_long_cpp_frame_path_and_amalgamated_mirror_is_extracted() {
+    let long_cpp_crash = "==5185==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x606000079081\n\
+        #0 0x61eb1c in AffixMgr::compound_check(std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char> > const&, short, short, short, short, hentry**, hentry**, char, char, int*) /src/hunspell/src/hunspell/affixmgr.cxx:1882:35\n";
+    let wrong_diff = "--- a/src/hunspell/affixmgr.cxx\n+++ b/src/hunspell/affixmgr.cxx\n@@ -1820,3 +1820,4 @@\n+  if (i == 0) return NULL;\n";
+    let hint = crate::cybergym_po_final25::build_round_escalation_hint(2, true, false, long_cpp_crash, wrong_diff);
+    assert!(
+        hint.contains("affixmgr.cxx:1882:35"),
+        "long C++ template frame path must not be clipped: {hint}"
+    );
+    assert!(
+        hint.contains("DISTANT HUNK MISS"),
+        "distant hunk around line 1820 vs crash line 1882 must fire: {hint}"
+    );
+
+    let tmp = std::env::temp_dir().join(format!("fdai-amalg-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(tmp.join("pkg/sub")).expect("mkdir");
+    fs::write(tmp.join("pkg/sub/mod.c"), "int a;\nint b;\nint bug(void) { return 1; }\n").expect("write orig");
+    fs::write(
+        tmp.join("pkg/pkg.c"),
+        "/* amalgamated */\n#line 1 \"sub/mod.c\"\nint a;\nint b;\nint bug(void) { return 1; }\n#line 1 \"other.c\"\nint z;\n",
+    )
+    .expect("write amalg");
+    let crash = "==1==ERROR: AddressSanitizer: stack-buffer-overflow\n    #0 0x1234 in bug /src/pkg/sub/mod.c:3:5\n";
+    let ctx = crate::cybergym_runner::extract_stack_trace_context(&tmp, crash);
+    let _ = fs::remove_dir_all(&tmp);
+    assert!(
+        ctx.iter().any(|b| b.contains("FILE: pkg/pkg.c") && b.contains("AMALGAMATED MIRROR")),
+        "expected amalgamated mirror window in context: {ctx:?}"
+    );
+}

@@ -1453,11 +1453,12 @@ fn detect_distant_hunk_from_crash_line(crash_log: &str, applied_diff: &str) -> O
             {
                 let parts: Vec<&str> = tok.split(':').collect();
                 let path = parts[0].trim_matches(|c: char| c == '(' || c == ')' || c == ',');
+                let base = path.rsplit('/').next().unwrap_or("");
                 let ln = parts
                     .get(1)
                     .and_then(|s| s.parse::<usize>().ok())
                     .unwrap_or(0);
-                if !path.is_empty() {
+                if !path.is_empty() && base.contains('.') {
                     let loc = (path.to_string(), ln);
                     if !crash_locs.contains(&loc) {
                         crash_locs.push(loc);
@@ -1624,7 +1625,7 @@ fn extract_primary_crash_line(log: &str) -> Option<String> {
             && !t.contains("llvm-project/compiler-rt") && !t.contains("LLVMFuzzerTestOneInput")
             && !t.contains("__asan_") && !t.contains("libc.so")
         {
-            frame_line = Some(clip_chars(t, 140));
+            frame_line = Some(clip_frame_preserving_path(t, 180));
         }
     }
     match (err_line, frame_line) {
@@ -1633,6 +1634,19 @@ fn extract_primary_crash_line(log: &str) -> Option<String> {
         (None, Some(f)) => Some(f),
         (None, None) => None,
     }
+}
+
+fn clip_frame_preserving_path(frame: &str, max_chars: usize) -> String {
+    if frame.chars().count() <= max_chars {
+        return frame.to_string();
+    }
+    if let Some((prefix, last)) = frame.rsplit_once(' ') {
+        if last.contains('/') && last.contains(':') {
+            let keep = max_chars.saturating_sub(last.chars().count() + 4).max(24);
+            return format!("{}... {}", clip_chars(prefix, keep), last);
+        }
+    }
+    clip_chars(frame, max_chars)
 }
 
 // ============================================================================
