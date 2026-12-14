@@ -57,11 +57,15 @@ with zipfile.ZipFile(path) as z:
     names = set(z.namelist())
     for required in [
         "[Content_Types].xml", "_rels/.rels", "ppt/presentation.xml",
-        "ppt/_rels/presentation.xml.rels", "ppt/theme/theme1.xml",
+        "ppt/_rels/presentation.xml.rels", "ppt/theme/theme1.xml", "ppt/theme/theme2.xml",
         "ppt/slideMasters/slideMaster1.xml", "ppt/slideLayouts/slideLayout1.xml",
-        "ppt/notesMasters/notesMaster1.xml",
+        "ppt/notesMasters/notesMaster1.xml", "ppt/notesMasters/_rels/notesMaster1.xml.rels",
     ]:
         assert required in names, f"Missing required OOXML part: {required}"
+    nm_xml = z.read("ppt/notesMasters/notesMaster1.xml").decode("utf-8")
+    assert "<p:notesStyle>" in nm_xml, "notesMaster missing required <p:notesStyle>"
+    nm_rels = z.read("ppt/notesMasters/_rels/notesMaster1.xml.rels").decode("utf-8")
+    assert "../theme/theme2.xml" in nm_rels, "notesMaster must reference dedicated theme2.xml (not slideMaster theme1.xml)"
     for name in names:
         if name.endswith(".xml") or name.endswith(".rels"):
             ET.fromstring(z.read(name))

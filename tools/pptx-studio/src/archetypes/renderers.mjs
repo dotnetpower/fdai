@@ -100,8 +100,9 @@ function renderCover(slide, idx, total, theme) {
       fill: {
         type: "radial",
         stops: [
-          { pos: 0, hex: theme.palette.accent2, alpha: 0.34 },
-          { pos: 55, hex: theme.palette.accent1, alpha: 0.12 },
+          { pos: 0, hex: theme.palette.accent2, alpha: 0.28 },
+          { pos: 42, hex: theme.palette.accent1, alpha: 0.1 },
+          { pos: 72, hex: "071124", alpha: 0.0 },
           { pos: 100, hex: "071124", alpha: 0.0 },
         ],
       },
@@ -118,8 +119,9 @@ function renderCover(slide, idx, total, theme) {
       fill: {
         type: "radial",
         stops: [
-          { pos: 0, hex: theme.palette.accent3, alpha: 0.24 },
-          { pos: 60, hex: theme.palette.accent4, alpha: 0.08 },
+          { pos: 0, hex: theme.palette.accent3, alpha: 0.2 },
+          { pos: 44, hex: theme.palette.accent4, alpha: 0.06 },
+          { pos: 72, hex: "071124", alpha: 0.0 },
           { pos: 100, hex: "071124", alpha: 0.0 },
         ],
       },
@@ -250,8 +252,9 @@ function renderChapterMorph(slide, idx, total, theme) {
       fill: {
         type: "radial",
         stops: [
-          { pos: 0, hex: theme.palette.accent2, alpha: 0.35 },
-          { pos: 52, hex: theme.palette.accent3, alpha: 0.14 },
+          { pos: 0, hex: theme.palette.accent2, alpha: 0.28 },
+          { pos: 40, hex: theme.palette.accent3, alpha: 0.1 },
+          { pos: 72, hex: "071124", alpha: 0.0 },
           { pos: 100, hex: "071124", alpha: 0.0 },
         ],
       },
@@ -345,8 +348,9 @@ function renderBentoKpi(slide, idx, total, theme) {
       fill: {
         type: "radial",
         stops: [
-          { pos: 0, hex: theme.palette.accent2, alpha: 0.16 },
-          { pos: 65, hex: theme.palette.accent3, alpha: 0.06 },
+          { pos: 0, hex: theme.palette.accent2, alpha: 0.14 },
+          { pos: 45, hex: theme.palette.accent3, alpha: 0.05 },
+          { pos: 72, hex: "F8FAFC", alpha: 0.0 },
           { pos: 100, hex: "F8FAFC", alpha: 0.0 },
         ],
       },
@@ -882,14 +886,14 @@ function renderIconMatrix(slide, idx, total, theme) {
       name: "Matrix Headline",
       x: 0.72,
       y: 1.12,
-      w: 4.35,
-      h: 1.86,
+      w: 4.42,
+      h: 1.68,
       runs: normalizeRuns(slide.title, theme.text.onLightAccent),
       fontRole: "display",
-      sizePt: 27,
+      sizePt: 24.5,
       bold: true,
       color: theme.text.onLightPrimary,
-      lineHeight: 1.12,
+      lineHeight: 1.14,
       valign: "top",
     },
     {
@@ -945,9 +949,9 @@ function renderIconMatrix(slide, idx, total, theme) {
           h: 2.1,
           paragraphs: [
             { runs: [{ text: slide.closingKicker ?? "NEXT STEP", sizePt: 10, bold: true, color: theme.text.onDarkAccent, letterSpacingPt: 0.6 }], lineHeight: 1.1, spaceAfterPt: 6 },
-            { runs: [{ text: slide.closingTitle ?? "", sizePt: 16, bold: true, color: theme.text.onDarkPrimary }], lineHeight: 1.22, spaceAfterPt: 8 },
+            { runs: [{ text: slide.closingTitle ?? "", sizePt: 14.5, bold: true, color: theme.text.onDarkPrimary }], lineHeight: 1.22, spaceAfterPt: 8 },
             ...(slide.bullets ?? []).map((b) => ({
-              runs: [{ text: `- ${b.label}`, sizePt: 11.5, color: theme.text.onDarkSecondary }],
+              runs: [{ text: `- ${b.label}`, sizePt: 11.2, color: theme.text.onDarkSecondary }],
               lineHeight: 1.35,
               spaceAfterPt: 3,
             })),

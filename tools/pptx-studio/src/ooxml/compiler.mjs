@@ -180,25 +180,28 @@ export function compilePptx({ meta, theme, scenes, mediaRegistry }) {
     });
   }
 
-  // Package boilerplate parts
-  entries.push({ name: "[Content_Types].xml", data: contentTypesXml(slideCount, hasNotes, mediaExtensions) });
-  entries.push({ name: "_rels/.rels", data: rootRelsXml() });
-  entries.push({ name: "docProps/core.xml", data: corePropsXml(meta) });
-  entries.push({ name: "docProps/app.xml", data: appPropsXml(slideCount, meta?.title) });
-  entries.push({ name: "ppt/presentation.xml", data: presentationXml(slideCount, hasNotes) });
-  entries.push({ name: "ppt/_rels/presentation.xml.rels", data: presentationRelsXml(slideCount, hasNotes) });
-  entries.push({ name: "ppt/presProps.xml", data: presPropsXml() });
-  entries.push({ name: "ppt/viewProps.xml", data: viewPropsXml() });
-  entries.push({ name: "ppt/tableStyles.xml", data: tableStylesXml() });
-  entries.push({ name: "ppt/theme/theme1.xml", data: themeXml(theme) });
-  entries.push({ name: "ppt/slideMasters/slideMaster1.xml", data: slideMasterXml() });
-  entries.push({ name: "ppt/slideMasters/_rels/slideMaster1.xml.rels", data: slideMasterRelsXml() });
-  entries.push({ name: "ppt/slideLayouts/slideLayout1.xml", data: slideLayoutXml() });
-  entries.push({ name: "ppt/slideLayouts/_rels/slideLayout1.xml.rels", data: slideLayoutRelsXml() });
-  entries.push({ name: "ppt/notesMasters/notesMaster1.xml", data: notesMasterXml() });
-  entries.push({ name: "ppt/notesMasters/_rels/notesMaster1.xml.rels", data: notesMasterRelsXml() });
+  // Package boilerplate parts placed first for standard OPC layout
+  const packageEntries = [
+    { name: "[Content_Types].xml", data: contentTypesXml(slideCount, hasNotes, mediaExtensions) },
+    { name: "_rels/.rels", data: rootRelsXml() },
+    { name: "docProps/core.xml", data: corePropsXml(meta) },
+    { name: "docProps/app.xml", data: appPropsXml(slideCount, meta?.title) },
+    { name: "ppt/presentation.xml", data: presentationXml(slideCount, hasNotes) },
+    { name: "ppt/_rels/presentation.xml.rels", data: presentationRelsXml(slideCount, hasNotes) },
+    { name: "ppt/presProps.xml", data: presPropsXml() },
+    { name: "ppt/viewProps.xml", data: viewPropsXml() },
+    { name: "ppt/tableStyles.xml", data: tableStylesXml() },
+    { name: "ppt/theme/theme1.xml", data: themeXml(theme) },
+    { name: "ppt/theme/theme2.xml", data: themeXml(theme) },
+    { name: "ppt/slideMasters/slideMaster1.xml", data: slideMasterXml() },
+    { name: "ppt/slideMasters/_rels/slideMaster1.xml.rels", data: slideMasterRelsXml() },
+    { name: "ppt/slideLayouts/slideLayout1.xml", data: slideLayoutXml() },
+    { name: "ppt/slideLayouts/_rels/slideLayout1.xml.rels", data: slideLayoutRelsXml() },
+    { name: "ppt/notesMasters/notesMaster1.xml", data: notesMasterXml() },
+    { name: "ppt/notesMasters/_rels/notesMaster1.xml.rels", data: notesMasterRelsXml() },
+  ];
 
-  const buffer = buildZip(entries);
+  const buffer = buildZip([...packageEntries, ...entries]);
   return {
     buffer,
     stats: {

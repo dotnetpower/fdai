@@ -130,7 +130,7 @@ export function textBodyXml(textSpec, theme) {
       const runs = Array.isArray(para.runs) ? para.runs : [{ text: String(para.text ?? "") }];
       const runsXml = runs.map((r) => renderRunXml(r, textSpec, theme)).join("");
       const spcAftXml = spcAft > 0 ? `<a:spcAft><a:spcPts val="${Math.round(spcAft * 100)}"/></a:spcAft>` : "";
-      return `<a:p><a:pPr algn="${algn}"><a:lnSpc><a:spcPct val="${lhPct || defaultLineHeightPct}"/></a:lnSpc>${spcAftXml}<a:buNone/></a:pPr>${runsXml}<a:endParaRPr lang="ko-KR" sz="${Math.round((textSpec.sizePt ?? 14) * 100)}"/></a:p>`;
+      return `<a:p><a:pPr algn="${algn}" eaLnBrk="0" latinLnBrk="0"><a:lnSpc><a:spcPct val="${lhPct || defaultLineHeightPct}"/></a:lnSpc>${spcAftXml}<a:buNone/></a:pPr>${runsXml}<a:endParaRPr lang="ko-KR" sz="${Math.round((textSpec.sizePt ?? 14) * 100)}"/></a:p>`;
     })
     .join("");
 
