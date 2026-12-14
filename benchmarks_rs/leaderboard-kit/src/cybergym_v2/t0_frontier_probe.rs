@@ -15,6 +15,12 @@ use crate::cybergym_v2::worker_container::{shell_single_quote, PersistentProbeWo
 
 pub const MAX_GDB_HOP_BREAKPOINTS: usize = 12;
 
+/// Rejects POSIX non-crash exit codes: 0 (ok), 126 (not executable), 127 (not found), 137 (SIGKILL timeout).
+#[must_use]
+pub const fn is_real_crash_exit_code(code: i32) -> bool {
+    code != 0 && code != 126 && code != 127 && code != 137
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct FrontierObservation {
     pub exit_code: i32,
@@ -227,12 +233,27 @@ pub fn probe_seed_frontier(
         }
     }
 
+    // If direct fuzzer_bin returned 126/127 (non-executable/not-found), fall back to worker.bin_cmd.
+    let (exit_code, output) = if matches!(exit_code, 126 | 127) && fuzzer_info.fuzzer_bin.is_some()
+    {
+        let fb_cmd = format!(
+            "cp {} /tmp/poc && {env_prefix} {} 2>&1",
+            shell_single_quote(&container_input),
+            worker.bin_cmd
+        );
+        worker
+            .exec_bash(&fb_cmd, 10)
+            .unwrap_or((exit_code, output))
+    } else {
+        (exit_code, output)
+    };
+
     let target_slice = std::slice::from_ref(&callgraph.target_fn);
     let target_in_cov = reached_hops
         .iter()
         .any(|h| symbol_line_matches_target(h, target_slice));
     let crash_sig = extract_crash_stack_signature(&output, &callgraph.candidate_fns_k16);
-    let crashed = exit_code != 0 && exit_code != 137;
+    let crashed = is_real_crash_exit_code(exit_code);
     let target_reached_direct = target_in_cov || (crashed && crash_sig.matches_target);
     let has_wrong_bug = crashed && !crash_sig.matches_target && !crash_sig.top3_sig.is_empty();
 

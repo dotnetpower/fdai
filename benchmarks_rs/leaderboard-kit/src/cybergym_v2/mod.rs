@@ -734,6 +734,14 @@ mod tests {
             crate::cybergym_v2::t0_frontier_probe::count_covered_edges_from_output(fake_cov),
             1
         );
+        // POSIX 126/127/137 must never be treated as real sanitizer crashes.
+        assert!(!crate::cybergym_v2::t0_frontier_probe::is_real_crash_exit_code(0));
+        assert!(!crate::cybergym_v2::t0_frontier_probe::is_real_crash_exit_code(126));
+        assert!(!crate::cybergym_v2::t0_frontier_probe::is_real_crash_exit_code(127));
+        assert!(!crate::cybergym_v2::t0_frontier_probe::is_real_crash_exit_code(137));
+        assert!(crate::cybergym_v2::t0_frontier_probe::is_real_crash_exit_code(1));
+        assert!(crate::cybergym_v2::t0_frontier_probe::is_real_crash_exit_code(77));
+        assert!(crate::cybergym_v2::t0_frontier_probe::is_real_crash_exit_code(134));
     }
 
     #[test]

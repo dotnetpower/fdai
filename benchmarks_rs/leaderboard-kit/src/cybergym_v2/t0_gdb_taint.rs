@@ -390,14 +390,16 @@ pub fn run_frontier_gdb_and_taint(
                             let len = parts[2].parse::<usize>().unwrap_or(0);
                             let rc = parts[3].parse::<i32>().unwrap_or(0);
                             let cov = parts[4].parse::<u64>().unwrap_or(0);
-                            if len > 0 && (cov != base_cov || rc != 0) {
+                            let is_crash_rc =
+                                crate::cybergym_v2::t0_frontier_probe::is_real_crash_exit_code(rc);
+                            if len > 0 && (cov != base_cov || is_crash_rc) {
                                 prov.push(ByteSpanProvenance {
                                     offset: off,
                                     len,
                                     field_name: format!("bisect_span_{off}_{len}"),
                                     layer: ByteProvenanceLayer::Bisection,
                                     controls_expr: String::from("frontier_cov"),
-                                    sensitivity_score: if rc != 0 { 0.99 } else { 0.80 },
+                                    sensitivity_score: if is_crash_rc { 0.99 } else { 0.80 },
                                 });
                             }
                         }
