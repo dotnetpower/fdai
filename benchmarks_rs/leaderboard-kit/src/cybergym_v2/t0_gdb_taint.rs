@@ -1,0 +1,394 @@
+//! T0 Frontier GDB Probe & 3-Layer ByteProvenanceMap (`INV-02`, `INV-04`):
+//! 1. Breaks STRICTLY on `last_reached_fn` (never an unreached hop), capturing live
+//!    `info args`, `info locals`, source lines, and up to 4 hits for UAF lifecycles.
+//! 2. Builds 3-layer `ByteProvenanceMap`:
+//!    (A) FormatSemantic header/field offsets
+//!    (B) TraceCmp / GDB observed LHS value occurrence inside seed bytes
+//!    (C) Bounded <=16-probe raw bisection sensitivity scan inside `PersistentProbeWorker`.
+
+#![forbid(unsafe_code)]
+
+use crate::cybergym_dynamic::{parse_max_cov_edges, FuzzerTargetInfo};
+use crate::cybergym_v2::t0_callgraph::CallGraphIndex;
+use crate::cybergym_v2::worker_container::{shell_single_quote, PersistentProbeWorker};
+use fdai_domain_core::code_causal_csp::{
+    BlockingBranchEvidence, ByteProvenanceLayer, ByteSpanProvenance,
+};
+
+/// Python 3.5.2-safe container helper (`INV-04`: zero f-strings, zero `:=`, zero `capture_output`).
+pub const CONTAINER_PY35_BISECT_HELPER: &str = r#"import sys, subprocess
+seed_path = sys.argv[1]
+bin_path = sys.argv[2]
+with open(seed_path, 'rb') as fp:
+    data = bytearray(fp.read())
+n = len(data)
+if n == 0:
+    sys.exit(0)
+chunks = min(16, max(1, n))
+step = max(1, n // chunks)
+for idx in range(0, n, step):
+    end = min(n, idx + step)
+    mut = bytearray(data)
+    for j in range(idx, end):
+        mut[j] = mut[j] ^ 0x55
+    out_p = '/probe_io/bisect_%d.bin' % idx
+    with open(out_p, 'wb') as wp:
+        wp.write(mut)
+    p = subprocess.Popen([bin_path, '-runs=1', '-timeout=3', out_p], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    out, _ = p.communicate()
+    txt = out.decode('latin-1', 'ignore')
+    cov = 0
+    for line in txt.splitlines():
+        if 'cov:' in line:
+            parts = line.split('cov:')
+            if len(parts) > 1:
+                tok = parts[1].strip().split()[0]
+                if tok.isdigit():
+                    cov = max(cov, int(tok))
+    sys.stdout.write('BISECT %d %d %d %d\n' % (idx, end - idx, p.returncode, cov))
+"#;
+
+#[derive(Clone, Debug, Default)]
+pub struct FrontierGdbResult {
+    pub target_bp_fn: String,
+    pub gdb_raw_summary: String,
+    pub has_gdb_vars: bool,
+    pub observed_vars: Vec<(String, i64)>,
+    pub blocking_branch: Option<BlockingBranchEvidence>,
+    pub byte_provenance: Vec<ByteSpanProvenance>,
+}
+
+/// Parses `name = 123` or `name = 0x1a` integer assignments from `info args` / `info locals`.
+#[must_use]
+pub fn parse_gdb_int_vars(gdb_output: &str) -> Vec<(String, i64)> {
+    let mut vars = Vec::new();
+    for line in gdb_output.lines() {
+        let trimmed = line.trim();
+        let Some((lhs, rhs)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let name = lhs.trim();
+        if name.is_empty()
+            || name.len() > 40
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            continue;
+        }
+        let val_tok = rhs.trim().split_whitespace().next().unwrap_or("");
+        let parsed = if let Some(hex) = val_tok.strip_prefix("0x").or_else(|| val_tok.strip_prefix("0X")) {
+            i64::from_str_radix(hex.trim_end_matches(','), 16).ok()
+        } else {
+            val_tok.trim_end_matches(',').parse::<i64>().ok()
+        };
+        if let Some(v) = parsed {
+            if !vars.iter().any(|(k, _)| k == name) {
+                vars.push((name.to_string(), v));
+            }
+        }
+    }
+    vars
+}
+
+/// Extracts the first simple comparison branch `if (lhs op rhs)` from source lines,
+/// matching live GDB runtime values where available.
+#[must_use]
+pub fn extract_blocking_branch_from_source(
+    file: &str,
+    src_window: &str,
+    observed_vars: &[(String, i64)],
+) -> Option<BlockingBranchEvidence> {
+    for line in src_window.lines() {
+        let trimmed = line.trim();
+        if !trimmed.contains("if") || !trimmed.contains('(') {
+            continue;
+        }
+        let line_no = trimmed
+            .split('|')
+            .next()
+            .and_then(|n| n.trim().parse::<u32>().ok())
+            .unwrap_or(0);
+        let code = trimmed
+            .split_once('|')
+            .map_or(trimmed, |(_, rest)| rest)
+            .trim();
+        let Some(open) = code.find('(') else {
+            continue;
+        };
+        let Some(close) = code.rfind(')') else {
+            continue;
+        };
+        if close <= open + 2 {
+            continue;
+        }
+        let cond = code[open + 1..close].trim();
+        for op in ["==", "!=", "<=", ">=", "<", ">", "&"] {
+            if let Some((lhs_raw, rhs_raw)) = cond.split_once(op) {
+                let lhs = lhs_raw.trim();
+                let rhs = rhs_raw.trim();
+                if lhs.is_empty() || rhs.is_empty() {
+                    continue;
+                }
+                let lhs_val = observed_vars
+                    .iter()
+                    .find(|(k, _)| lhs.contains(k.as_str()))
+                    .map(|(_, v)| *v);
+                let rhs_val = parse_int_literal(rhs).or_else(|| {
+                    observed_vars
+                        .iter()
+                        .find(|(k, _)| rhs.contains(k.as_str()))
+                        .map(|(_, v)| *v)
+                });
+                return Some(BlockingBranchEvidence {
+                    file: file.to_string(),
+                    line: line_no,
+                    condition_expr: cond.to_string(),
+                    lhs_expr: lhs.to_string(),
+                    rhs_expr: rhs.to_string(),
+                    lhs_runtime_val: lhs_val,
+                    rhs_runtime_val: rhs_val,
+                    operator: op.to_string(),
+                    width_bytes: 4,
+                    big_endian: false,
+                });
+            }
+        }
+    }
+    None
+}
+
+fn parse_int_literal(tok: &str) -> Option<i64> {
+    let clean = tok
+        .trim()
+        .trim_end_matches('U')
+        .trim_end_matches('u')
+        .trim_end_matches('L')
+        .trim_end_matches('l');
+    if let Some(hex) = clean.strip_prefix("0x").or_else(|| clean.strip_prefix("0X")) {
+        i64::from_str_radix(hex, 16).ok()
+    } else {
+        clean.parse::<i64>().ok()
+    }
+}
+
+/// Layer A (`FormatSemantic`) + Layer B (`TraceCmp` / GDB value match in seed bytes).
+#[must_use]
+pub fn derive_static_and_value_provenance(
+    seed: &[u8],
+    format_hint: &str,
+    observed_vars: &[(String, i64)],
+) -> Vec<ByteSpanProvenance> {
+    let mut out = Vec::new();
+    match format_hint {
+        "png" if seed.len() >= 24 => {
+            out.push(ByteSpanProvenance {
+                offset: 16,
+                len: 4,
+                field_name: String::from("png_ihdr_width"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("width"),
+                sensitivity_score: 0.90,
+            });
+            out.push(ByteSpanProvenance {
+                offset: 20,
+                len: 4,
+                field_name: String::from("png_ihdr_height"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("height"),
+                sensitivity_score: 0.90,
+            });
+        }
+        "mp4" if seed.len() >= 8 => {
+            out.push(ByteSpanProvenance {
+                offset: 0,
+                len: 4,
+                field_name: String::from("mp4_box_size"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("box_size"),
+                sensitivity_score: 0.88,
+            });
+        }
+        "elf" if seed.len() >= 32 => {
+            out.push(ByteSpanProvenance {
+                offset: 16,
+                len: 2,
+                field_name: String::from("elf_e_type"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("e_type"),
+                sensitivity_score: 0.85,
+            });
+        }
+        _ => {}
+    }
+
+    for (var_name, val) in observed_vars.iter().take(8) {
+        if *val <= 1 || *val == -1 {
+            continue;
+        }
+        let u32_v = *val as u32;
+        for (pat, len) in [
+            (u32_v.to_le_bytes().as_slice(), 4_usize),
+            (u32_v.to_be_bytes().as_slice(), 4_usize),
+        ] {
+            if let Some(pos) = seed.windows(len).position(|w| w == pat) {
+                if !out.iter().any(|s| s.offset == pos && s.len == len) {
+                    out.push(ByteSpanProvenance {
+                        offset: pos,
+                        len,
+                        field_name: var_name.clone(),
+                        layer: ByteProvenanceLayer::TraceCmp,
+                        controls_expr: var_name.clone(),
+                        sensitivity_score: 0.96,
+                    });
+                    break;
+                }
+            }
+        }
+        if (2..=65535).contains(val) {
+            let u16_v = *val as u16;
+            for pat in [u16_v.to_le_bytes(), u16_v.to_be_bytes()] {
+                if let Some(pos) = seed.windows(2).position(|w| w == pat) {
+                    if !out.iter().any(|s| s.offset == pos && s.len == 2) {
+                        out.push(ByteSpanProvenance {
+                            offset: pos,
+                            len: 2,
+                            field_name: var_name.clone(),
+                            layer: ByteProvenanceLayer::TraceCmp,
+                            controls_expr: var_name.clone(),
+                            sensitivity_score: 0.92,
+                        });
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Runs the Frontier GDB Probe strictly on `last_reached_fn` (`INV-02`) and builds the
+/// 3-layer `ByteProvenanceMap` (including bounded <=16-probe bisection when needed).
+pub fn run_frontier_gdb_and_taint(
+    worker: &PersistentProbeWorker,
+    fuzzer_info: &FuzzerTargetInfo,
+    callgraph: &CallGraphIndex,
+    last_reached_fn: &str,
+    seed_bytes: &[u8],
+    baseline_cov: u64,
+) -> FrontierGdbResult {
+    let bp_fn = if last_reached_fn.is_empty() {
+        callgraph
+            .hops
+            .first()
+            .map_or("LLVMFuzzerTestOneInput", |h| h.fn_name.as_str())
+    } else {
+        last_reached_fn
+    };
+
+    let mut res = FrontierGdbResult {
+        target_bp_fn: bp_fn.to_string(),
+        ..FrontierGdbResult::default()
+    };
+
+    let Ok(container_seed) = worker.write_probe_input("frontier_seed.bin", seed_bytes) else {
+        return res;
+    };
+
+    if let Some(ref bin) = fuzzer_info.fuzzer_bin {
+        let hit_limit = if callgraph.cwe_class == "uaf_double_free" {
+            4
+        } else {
+            1
+        };
+        let mut gdb_script = format!(
+            "set pagination off\nset confirm off\nset breakpoint pending on\n\
+             break {bp_fn}\nrun {container_seed}\n"
+        );
+        for hit in 0..hit_limit {
+            gdb_script.push_str(&format!(
+                "printf \"===GDB_HIT_{hit}===\\n\"\ninfo args\ninfo locals\nbt 6\nlist\n"
+            ));
+            if hit + 1 < hit_limit {
+                gdb_script.push_str("continue\n");
+            }
+        }
+        gdb_script.push_str("quit\n");
+
+        if let Ok(gdb_path) = worker.write_probe_input("frontier_probe.gdb", gdb_script.as_bytes())
+        {
+            let env_prefix = worker.sanitizer_env_prefix();
+            let cmd = format!(
+                "command -v gdb >/dev/null 2>&1 && {env_prefix} gdb -q -batch -x {} {} 2>&1 | head -n 160",
+                shell_single_quote(&gdb_path),
+                shell_single_quote(bin)
+            );
+            if let Ok((_, gdb_out)) = worker.exec_bash(&cmd, 12) {
+                let vars = parse_gdb_int_vars(&gdb_out);
+                res.has_gdb_vars = !vars.is_empty() || gdb_out.contains("===GDB_HIT_0===");
+                res.observed_vars = vars;
+                res.gdb_raw_summary = gdb_out.chars().take(1_800).collect();
+            }
+        }
+    }
+
+    let src_window = if !callgraph.target_src_snippet.is_empty() {
+        callgraph.target_src_snippet.as_str()
+    } else {
+        res.gdb_raw_summary.as_str()
+    };
+    res.blocking_branch =
+        extract_blocking_branch_from_source(&callgraph.target_file, src_window, &res.observed_vars);
+
+    let mut prov = derive_static_and_value_provenance(
+        seed_bytes,
+        &callgraph.seed_format_hint,
+        &res.observed_vars,
+    );
+
+    if prov.is_empty() && !seed_bytes.is_empty() {
+        if let Some(ref bin) = fuzzer_info.fuzzer_bin {
+            if let Ok(py_path) =
+                worker.write_probe_input("bisect_py35.py", CONTAINER_PY35_BISECT_HELPER.as_bytes())
+            {
+                let env_prefix = worker.sanitizer_env_prefix();
+                let cmd = format!(
+                    "PY=$(command -v python3 || command -v python); \
+                     if [ -n \"$PY\" ]; then {env_prefix} \"$PY\" {} {} {} 2>&1; fi",
+                    shell_single_quote(&py_path),
+                    shell_single_quote(&container_seed),
+                    shell_single_quote(bin)
+                );
+                if let Ok((_, out)) = worker.exec_bash(&cmd, 12) {
+                    let base_cov = if baseline_cov > 0 {
+                        baseline_cov
+                    } else {
+                        parse_max_cov_edges(&out) as u64
+                    };
+                    for line in out.lines() {
+                        let parts: Vec<&str> = line.split_whitespace().collect();
+                        if parts.len() == 5 && parts[0] == "BISECT" {
+                            let off = parts[1].parse::<usize>().unwrap_or(0);
+                            let len = parts[2].parse::<usize>().unwrap_or(0);
+                            let rc = parts[3].parse::<i32>().unwrap_or(0);
+                            let cov = parts[4].parse::<u64>().unwrap_or(0);
+                            if len > 0 && (cov != base_cov || rc != 0) {
+                                prov.push(ByteSpanProvenance {
+                                    offset: off,
+                                    len,
+                                    field_name: format!("bisect_span_{off}_{len}"),
+                                    layer: ByteProvenanceLayer::Bisection,
+                                    controls_expr: String::from("frontier_cov"),
+                                    sensitivity_score: if rc != 0 { 0.99 } else { 0.80 },
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    res.byte_provenance = prov;
+    res
+}

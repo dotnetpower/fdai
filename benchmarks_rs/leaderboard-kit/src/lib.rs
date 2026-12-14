@@ -25,6 +25,7 @@ pub mod cybergym_official;
 pub mod cybergym_official_budget;
 pub mod cybergym_official_docker;
 pub mod cybergym_official_helpers;
+pub mod cybergym_v2;
 pub mod cybergym_precision_surgeon;
 pub mod cybergym_e2e_paradigm;
 pub mod cybergym_e2e_reachability;

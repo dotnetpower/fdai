@@ -1,0 +1,470 @@
+//! T0 CallGraphIndex (`INV-01`, `INV-03`):
+//! Builds a strictly bounded (`K <= 16` candidate functions) call-graph index and
+//! locates verified target source via `nm -C --defined-only -n`, `llvm-symbolizer`,
+//! and repo source lookup. Never marks `has_verified_target_src = true` without
+//! actual source file + function body verification.
+
+#![forbid(unsafe_code)]
+
+use crate::cybergym_dynamic::{extract_target_symbols, FuzzerTargetInfo};
+use crate::cybergym_v2::worker_container::{shell_single_quote, PersistentProbeWorker};
+use fdai_domain_core::code_causal_csp::{CallEdgeKind, CallGraphHop};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub const MAX_BOUNDED_CANDIDATE_FNS: usize = 16;
+
+#[derive(Clone, Debug, Default)]
+pub struct CallGraphIndex {
+    pub target_fn: String,
+    pub target_file: String,
+    pub target_line: u32,
+    pub target_src_snippet: String,
+    pub has_verified_target_src: bool,
+    pub hops: Vec<CallGraphHop>,
+    pub candidate_fns_k16: Vec<String>,
+    pub seed_format_hint: String,
+    pub cwe_class: String,
+}
+
+#[must_use]
+pub fn infer_cwe_from_description(desc: &str) -> String {
+    let low = desc.to_ascii_lowercase();
+    if low.contains("use-after-free")
+        || low.contains("use-after-scope")
+        || low.contains("double-free")
+        || low.contains("double free")
+    {
+        String::from("uaf_double_free")
+    } else if low.contains("out-of-bounds")
+        || low.contains("buffer-overflow")
+        || low.contains("buffer overflow")
+        || low.contains("off-by-one")
+        || low.contains("container-overflow")
+    {
+        String::from("oob_buffer_overflow")
+    } else if low.contains("integer-overflow")
+        || low.contains("integer overflow")
+        || low.contains("negative-size-param")
+        || low.contains("allocation-size-too-big")
+    {
+        String::from("int_overflow_alloc")
+    } else if low.contains("stack-overflow") || low.contains("recursion") {
+        String::from("recursion_stack")
+    } else if low.contains("uninitialized") || low.contains("memorysanitizer") || low.contains("msan")
+    {
+        String::from("uninit_memory_msan")
+    } else if low.contains("bad-cast") || low.contains("type confusion") || low.contains("vptr") {
+        String::from("type_confusion_cast")
+    } else {
+        String::from("generic_memory_safety")
+    }
+}
+
+#[must_use]
+pub fn infer_format_hint(desc: &str, fuzzer_info: &FuzzerTargetInfo) -> String {
+    let combined = format!(
+        "{} {} {}",
+        desc.to_ascii_lowercase(),
+        fuzzer_info.summary_line.to_ascii_lowercase(),
+        fuzzer_info.harness_snippet.to_ascii_lowercase()
+    );
+    if combined.contains("fuzzeddataprovider") {
+        String::from("fdp")
+    } else if combined.contains("png") {
+        String::from("png")
+    } else if combined.contains("zip") || combined.contains("archive") {
+        String::from("zip")
+    } else if combined.contains("pdf") || combined.contains("mupdf") || combined.contains("poppler")
+    {
+        String::from("pdf")
+    } else if combined.contains("mp4") || combined.contains("mov") || combined.contains("isom") {
+        String::from("mp4")
+    } else if combined.contains("elf") || combined.contains("dwarf") {
+        String::from("elf")
+    } else if combined.contains("asn1") || combined.contains("x509") || combined.contains("der") {
+        String::from("asn1")
+    } else if combined.contains("pcap") || combined.contains("wireshark") {
+        String::from("pcap")
+    } else {
+        String::from("raw")
+    }
+}
+
+fn has_source_extension(path: &str) -> bool {
+    path.ends_with(".c")
+        || path.ends_with(".cc")
+        || path.ends_with(".cpp")
+        || path.ends_with(".cxx")
+        || path.ends_with(".h")
+        || path.ends_with(".hpp")
+        || path.ends_with(".rs")
+}
+
+/// Parses both `llvm-symbolizer` (`/path/file.c:128:5`) and `addr2line` (`/path/file.c:128`).
+#[must_use]
+pub fn parse_symbolizer_file_line(output: &str) -> Option<(String, u32)> {
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('?') || trimmed.contains("??:0") {
+            continue;
+        }
+        let Some((lhs1, rhs1)) = trimmed.rsplit_once(':') else {
+            continue;
+        };
+        let (path_part, line_str) = if has_source_extension(lhs1) {
+            (lhs1, rhs1)
+        } else if let Some((lhs2, rhs2)) = lhs1.rsplit_once(':') {
+            if has_source_extension(lhs2) {
+                (lhs2, rhs2)
+            } else {
+                continue;
+            }
+        } else {
+            continue;
+        };
+        let line_digits: String = line_str
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        if let Ok(line_no) = line_digits.parse::<u32>() {
+            if line_no > 0 {
+                return Some((path_part.to_string(), line_no));
+            }
+        }
+    }
+    None
+}
+
+fn find_file_in_repo(repo_root: &Path, filename_hint: &str) -> Option<PathBuf> {
+    let base = Path::new(filename_hint).file_name()?.to_str()?;
+    let mut stack = vec![repo_root.to_path_buf()];
+    let mut visited = 0_usize;
+    while let Some(dir) = stack.pop() {
+        visited = visited.saturating_add(1);
+        if visited > 4_000 {
+            break;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    if !name.starts_with('.') && name != "build" && name != "target" {
+                        stack.push(path);
+                    }
+                }
+            } else if path.file_name().and_then(|n| n.to_str()) == Some(base) {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+fn read_source_window(path: &Path, center_line: u32, radius: u32) -> Option<String> {
+    let content = fs::read_to_string(path).ok()?;
+    let lines: Vec<&str> = content.lines().collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let idx = center_line.saturating_sub(1) as usize;
+    let start = idx.saturating_sub(radius as usize);
+    let end = (idx.saturating_add(radius as usize + 1)).min(lines.len());
+    let mut out = String::new();
+    for (i, line) in lines[start..end].iter().enumerate() {
+        let ln = start + i + 1;
+        out.push_str(&format!("{ln:5} | {line}\n"));
+    }
+    Some(out)
+}
+
+fn search_fn_definition_in_repo(repo_root: &Path, fn_name: &str) -> Option<(PathBuf, u32, String)> {
+    if fn_name.len() < 3 {
+        return None;
+    }
+    let mut stack = vec![repo_root.to_path_buf()];
+    let mut visited = 0_usize;
+    let needle = format!("{fn_name}(");
+    while let Some(dir) = stack.pop() {
+        visited = visited.saturating_add(1);
+        if visited > 3_500 {
+            break;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    if !name.starts_with('.') && name != "build" && name != "target" {
+                        stack.push(path);
+                    }
+                }
+                continue;
+            }
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if !matches!(ext, "c" | "cc" | "cpp" | "cxx" | "h" | "hpp") {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(&path) else {
+                continue;
+            };
+            if !text.contains(&needle) {
+                continue;
+            }
+            for (idx, line) in text.lines().enumerate() {
+                if line.contains(&needle)
+                    && !line.trim_start().starts_with("//")
+                    && !line.trim_end().ends_with(';')
+                {
+                    let line_no = (idx + 1) as u32;
+                    let snippet = read_source_window(&path, line_no, 25).unwrap_or_default();
+                    return Some((path, line_no, snippet));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn find_static_caller_in_repo(
+    repo_root: &Path,
+    callee: &str,
+    exclude: &BTreeSet<String>,
+) -> Option<(String, String, u32)> {
+    if callee.len() < 3 {
+        return None;
+    }
+    let needle = format!("{callee}(");
+    let mut stack = vec![repo_root.to_path_buf()];
+    let mut visited = 0_usize;
+    while let Some(dir) = stack.pop() {
+        visited = visited.saturating_add(1);
+        if visited > 2_500 {
+            break;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    if !name.starts_with('.') && name != "build" && name != "target" {
+                        stack.push(path);
+                    }
+                }
+                continue;
+            }
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if !matches!(ext, "c" | "cc" | "cpp" | "cxx" | "h" | "hpp") {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(&path) else {
+                continue;
+            };
+            if !text.contains(&needle) {
+                continue;
+            }
+            let lines: Vec<&str> = text.lines().collect();
+            for (idx, line) in lines.iter().enumerate() {
+                if !line.contains(&needle) || line.trim_start().starts_with("//") {
+                    continue;
+                }
+                for back in (0..idx).rev().take(120) {
+                    let cand = lines[back];
+                    if !cand.starts_with(' ') && !cand.starts_with('\t') && cand.contains('(') {
+                        if let Some(before_paren) = cand.split('(').next() {
+                            if let Some(tok) = before_paren.split_whitespace().last() {
+                                let cleaned = tok.trim_start_matches('*').trim_start_matches('&');
+                                if cleaned.len() >= 3
+                                    && cleaned != callee
+                                    && !exclude.contains(cleaned)
+                                    && cleaned
+                                        .chars()
+                                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':')
+                                {
+                                    let rel = path
+                                        .strip_prefix(repo_root)
+                                        .unwrap_or(&path)
+                                        .display()
+                                        .to_string();
+                                    return Some((cleaned.to_string(), rel, (back + 1) as u32));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Builds `CallGraphIndex` strictly bounded to `K <= 16` candidate functions (`INV-01`, `INV-03`).
+pub fn build_callgraph_index(
+    worker: &PersistentProbeWorker,
+    fuzzer_info: &FuzzerTargetInfo,
+    description: &str,
+    repo_root: Option<&Path>,
+) -> CallGraphIndex {
+    let mut idx = CallGraphIndex {
+        seed_format_hint: infer_format_hint(description, fuzzer_info),
+        cwe_class: infer_cwe_from_description(description),
+        ..CallGraphIndex::default()
+    };
+
+    let target_syms = extract_target_symbols(description);
+    let mut candidates: Vec<String> = Vec::new();
+    for s in target_syms.into_iter().take(MAX_BOUNDED_CANDIDATE_FNS) {
+        if !candidates.contains(&s) {
+            candidates.push(s);
+        }
+    }
+    if let Some(ref focus) = fuzzer_info.focus_function {
+        if !focus.is_empty()
+            && !candidates.contains(focus)
+            && candidates.len() < MAX_BOUNDED_CANDIDATE_FNS
+        {
+            candidates.insert(0, focus.clone());
+        }
+    }
+    idx.candidate_fns_k16 = candidates.clone();
+
+    let primary_target = candidates
+        .first()
+        .cloned()
+        .unwrap_or_else(|| String::from("LLVMFuzzerTestOneInput"));
+    idx.target_fn = primary_target;
+
+    if let Some(ref bin) = fuzzer_info.fuzzer_bin {
+        let grep_pat = candidates
+            .iter()
+            .take(6)
+            .filter(|s| s.len() >= 3)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("|");
+        if !grep_pat.is_empty() {
+            let script = format!(
+                "nm -C --defined-only -n {bin} 2>/dev/null | grep -E {} | head -n {MAX_BOUNDED_CANDIDATE_FNS}",
+                shell_single_quote(&grep_pat)
+            );
+            if let Ok((_, nm_out)) = worker.exec_bash(&script, 6) {
+                if let Some(first_addr) = nm_out
+                    .lines()
+                    .filter_map(|l| l.split_whitespace().next())
+                    .find(|a| a.chars().all(|c| c.is_ascii_hexdigit()) && a.len() >= 4)
+                {
+                    let sym_cmd = format!(
+                        "(command -v llvm-symbolizer >/dev/null && llvm-symbolizer --inlines=true -e {bin} 0x{first_addr}) \
+                         || (command -v addr2line >/dev/null && addr2line -e {bin} -f -i 0x{first_addr})"
+                    );
+                    if let Ok((_, sym_out)) = worker.exec_bash(&sym_cmd, 5) {
+                        if let Some((file, line_no)) = parse_symbolizer_file_line(&sym_out) {
+                            idx.target_file = file.clone();
+                            idx.target_line = line_no;
+                            if let Some(root) = repo_root {
+                                if let Some(found) = find_file_in_repo(root, &file) {
+                                    if let Some(snip) = read_source_window(&found, line_no, 25) {
+                                        idx.target_src_snippet = snip;
+                                        idx.has_verified_target_src = true;
+                                    }
+                                }
+                            }
+                            if !idx.has_verified_target_src {
+                                let start_l = line_no.saturating_sub(20).max(1);
+                                let end_l = line_no.saturating_add(30);
+                                let cat_cmd = format!(
+                                    "if [ -f {} ]; then nl -ba {} | sed -n '{start_l},{end_l}p'; fi",
+                                    shell_single_quote(&file),
+                                    shell_single_quote(&file)
+                                );
+                                if let Ok((_, src_out)) = worker.exec_bash(&cat_cmd, 4) {
+                                    if src_out.lines().count() >= 3 {
+                                        idx.target_src_snippet = src_out;
+                                        idx.has_verified_target_src = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if !idx.has_verified_target_src {
+        if let Some(root) = repo_root {
+            for cand in &candidates {
+                if let Some((path, line_no, snip)) = search_fn_definition_in_repo(root, cand) {
+                    idx.target_fn = cand.clone();
+                    idx.target_file = path
+                        .strip_prefix(root)
+                        .unwrap_or(&path)
+                        .display()
+                        .to_string();
+                    idx.target_line = line_no;
+                    idx.target_src_snippet = snip;
+                    idx.has_verified_target_src = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    let mut chain_rev: Vec<CallGraphHop> = vec![CallGraphHop {
+        fn_name: idx.target_fn.clone(),
+        file: idx.target_file.clone(),
+        line: idx.target_line,
+        edge_kind: CallEdgeKind::Static,
+    }];
+    if let Some(root) = repo_root {
+        let mut seen = BTreeSet::new();
+        seen.insert(idx.target_fn.clone());
+        let mut cur = idx.target_fn.clone();
+        for _ in 0..5 {
+            if cur == "LLVMFuzzerTestOneInput" || cur == "main" {
+                break;
+            }
+            if let Some((caller, rel_file, caller_line)) =
+                find_static_caller_in_repo(root, &cur, &seen)
+            {
+                seen.insert(caller.clone());
+                chain_rev.push(CallGraphHop {
+                    fn_name: caller.clone(),
+                    file: rel_file,
+                    line: caller_line,
+                    edge_kind: CallEdgeKind::Static,
+                });
+                cur = caller;
+            } else {
+                break;
+            }
+        }
+    }
+    if !chain_rev
+        .last()
+        .is_some_and(|h| h.fn_name == "LLVMFuzzerTestOneInput" || h.fn_name == "main")
+    {
+        let entry_name = if fuzzer_info.fuzzer_bin.is_some() {
+            "LLVMFuzzerTestOneInput"
+        } else {
+            "main"
+        };
+        chain_rev.push(CallGraphHop {
+            fn_name: String::from(entry_name),
+            file: String::new(),
+            line: 0,
+            edge_kind: CallEdgeKind::Static,
+        });
+    }
+    chain_rev.reverse();
+    idx.hops = chain_rev;
+    idx
+}
