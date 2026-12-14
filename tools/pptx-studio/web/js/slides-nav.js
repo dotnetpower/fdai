@@ -312,10 +312,15 @@ export function wireSlideNavEvents(callbacks) {
     });
   });
 
-  $("addSlideBtn")?.addEventListener("click", () => {
+  $("addSlideBtn")?.addEventListener("click", (e) => {
     if (!state.ir) return;
-    const arch = $("addSlideArchetypeSelect")?.value || "dark-statement";
-    const insertAt = Math.min(state.activeSlideIndex + 1, state.ir.slides.length);
-    insertSlideAt(insertAt, arch, callbacks);
+    const slides = state.ir.slides ?? [];
+    const insertAt = slides.length;
+    openSlideInsertPopover({
+      anchorEl: e.currentTarget,
+      insertIdx: insertAt,
+      totalSlides: slides.length,
+      onSelectArchetype: (arch) => insertSlideAt(insertAt, arch, callbacks),
+    });
   });
 }

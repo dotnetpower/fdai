@@ -119,7 +119,50 @@ export function renderElementInspector(sel, callbacks, { forceSync = false } = {
     fieldsWrap.innerHTML = "";
     const currentVal = getIrFieldValue(slide, sel.irField);
 
-    if (sel.irField === "media") {
+    if (sel.irField?.startsWith("custom:")) {
+      const customId = sel.irField.slice(7);
+      const customList = Array.isArray(slide.customElements) ? slide.customElements : [];
+      const customEl = customList.find((c) => c.id === customId);
+      if (customEl) {
+        if (metaEl) metaEl.textContent = `사용자 삽입 요소 (${customEl.kind.toUpperCase()}) · 위치·크기·내용을 직접 조정할 수 있습니다.`;
+        fieldsWrap.innerHTML = `<div class="field-row">
+            <label>요소 이름</label>
+            <input id="customElNameInput" type="text" value="${escapeHtml(customEl.name || "")}"/>
+          </div>
+          <div class="geom-input-grid">
+            <div class="geom-input-cell"><span>X (in)</span><input id="customElX" type="number" step="0.1" value="${Number(customEl.x ?? 6.4).toFixed(2)}"/></div>
+            <div class="geom-input-cell"><span>Y (in)</span><input id="customElY" type="number" step="0.1" value="${Number(customEl.y ?? 1.7).toFixed(2)}"/></div>
+            <div class="geom-input-cell"><span>W (in)</span><input id="customElW" type="number" step="0.1" value="${Number(customEl.w ?? 6.0).toFixed(2)}"/></div>
+            <div class="geom-input-cell"><span>H (in)</span><input id="customElH" type="number" step="0.1" value="${Number(customEl.h ?? 4.2).toFixed(2)}"/></div>
+          </div>
+          ${customEl.kind === "callout" || customEl.kind === "badge" ? `<div class="field-row">
+            <label>표시 텍스트</label>
+            <textarea id="customElTextInput" rows="3">${escapeHtml(customEl.text || "")}</textarea>
+          </div>` : ""}
+          <button class="btn danger sm full" id="deleteCustomElBtn" type="button">이 삽입 요소 삭제</button>`;
+
+        const applyGeom = () => {
+          pushTypingSnapshot();
+          customEl.name = $("customElNameInput")?.value || customEl.name;
+          customEl.x = Number($("customElX")?.value) || customEl.x;
+          customEl.y = Number($("customElY")?.value) || customEl.y;
+          customEl.w = Number($("customElW")?.value) || customEl.w;
+          customEl.h = Number($("customElH")?.value) || customEl.h;
+          if ($("customElTextInput")) customEl.text = $("customElTextInput").value;
+          callbacks.onDeckMutated({ keepSelection: true });
+        };
+
+        ["customElNameInput", "customElX", "customElY", "customElW", "customElH", "customElTextInput"].forEach((id) => {
+          $(id)?.addEventListener("change", applyGeom);
+        });
+        $("deleteCustomElBtn")?.addEventListener("click", () => {
+          pushUndoSnapshot();
+          slide.customElements = customList.filter((c) => c.id !== customId);
+          state.selectedElement = null;
+          callbacks.onDeckMutated({ forceSync: true });
+        });
+      }
+    } else if (sel.irField === "media") {
       if (metaEl) metaEl.textContent = "시각 에셋 (PNG/SVG) · 검수 탭의 콘솔 캡처 또는 디자인 탭에서 교체할 수 있습니다.";
       if (sel.mediaSrc) {
         fieldsWrap.innerHTML = `<div class="media-preview-box">

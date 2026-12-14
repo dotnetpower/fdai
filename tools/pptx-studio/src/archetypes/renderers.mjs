@@ -1,6 +1,7 @@
 /** Keynote slide archetype renderers: single layout source shared by OOXML compiler and HTML Canvas. */
 import { applyBlueprintToScene } from "./blueprint.mjs";
 import { renderChapterMorph, renderCover } from "./cover-chapter.mjs";
+import { buildCustomElementPrimitives } from "./custom-elements.mjs";
 import { renderArchitectureSvg, renderIconMatrix } from "./diagrams-matrix.mjs";
 import {
   renderClosing,
@@ -75,6 +76,10 @@ export function buildScenesFromIr(ir, theme) {
     }
     const rawScene = renderer(slide, idx, slides.length, theme);
     const blueprinted = applyBlueprintToScene(rawScene, theme);
+    const customPrims = buildCustomElementPrimitives(slide, theme);
+    if (customPrims.length > 0) {
+      blueprinted.primitives = [...(blueprinted.primitives ?? []), ...customPrims];
+    }
     return applySlideMotionOverrides(blueprinted, slide);
   });
 }

@@ -1,9 +1,12 @@
 /** Main application orchestrator for FDAI PPTX Studio SPA. */
 import { api } from "./api.js";
+import { closeCopilotDrawer, openCopilotDrawer } from "./copilot-drawer.js";
 import { renderDesignPanel, wireDesignPanelEvents } from "./design-panel.js";
 import { renderGates, wireGatesEvents } from "./gates-panel.js";
 import { renderHomeDecks, wireHomeEvents } from "./home.js";
 import { renderContextInspector, switchInspectorTab, wireInspectorEvents } from "./inspector.js";
+import { syncRibbonState, wireRibbonEvents } from "./ribbon.js";
+import { navigateToDeck, navigateToHome, parseRoute, syncSlideUrl, watchPopState } from "./router.js";
 import { clearSelection, cycleSelection, syncSelectionOverlay, wireSelectionEvents } from "./selection.js";
 import { cancelSlideNavTransientUi, renderSlideList, wireSlideNavEvents } from "./slides-nav.js";
 import { isSlideshowOpen, openSlideshow, wireSlideshowEvents } from "./slideshow.js";
@@ -25,6 +28,7 @@ let saveTimer = null;
 function setView(viewName) {
   state.view = viewName;
   const isEditor = viewName === "editor";
+  $("studioHeader")?.classList.toggle("is-editor", isEditor);
   $("homeView")?.classList.toggle("hidden", isEditor);
   $("editorView")?.classList.toggle("hidden", !isEditor);
   $("homeBrand")?.classList.toggle("hidden", isEditor);
@@ -33,12 +37,18 @@ function setView(viewName) {
   $("saveStatusBadge")?.classList.toggle("hidden", !isEditor);
   $("saveCopyBtn")?.classList.toggle("hidden", !(isEditor && state.activeDeckIsSample));
   $("editorTopCenter")?.classList.toggle("hidden", !isEditor);
+  $("editorRibbon")?.classList.toggle("hidden", !isEditor);
+  $("editorGateStrip")?.classList.toggle("hidden", !isEditor);
   $("startSlideshowBtn")?.classList.toggle("hidden", !isEditor);
   $("exportPptxBtn")?.classList.toggle("hidden", !isEditor);
   if (isEditor) {
-    requestAnimationFrame(() => applyZoomLayout());
+    requestAnimationFrame(() => {
+      applyZoomLayout();
+      syncRibbonState();
+    });
   } else {
     cancelSlideNavTransientUi();
+    closeCopilotDrawer();
   }
 }
 
@@ -160,7 +170,7 @@ async function refreshDeckList() {
   renderHomeDecks(callbacks);
 }
 
-async function openDeckById(deckId) {
+async function openDeckById(deckId, { slideIndex = 0, viewMode = "single", updateUrl = true, replaceUrl = false } = {}) {
   try {
     const res = await api.getDeck(deckId);
     const deck = res.deck;
@@ -169,22 +179,33 @@ async function openDeckById(deckId) {
     state.activeDeckRevision = Number(deck.revision ?? 1);
     state.ir = deck.ir;
     state.facts = deck.facts ?? null;
-    state.activeSlideIndex = 0;
+    const maxIdx = Math.max(0, (state.ir?.slides?.length ?? 1) - 1);
+    state.activeSlideIndex = Math.max(0, Math.min(slideIndex, maxIdx));
+    state.viewMode = viewMode === "grid" ? "grid" : "single";
     state.selectedElement = null;
     state.dirty = false;
     if (deck.settings?.pinnedCoverBgThemeId !== undefined) {
       state.pinnedCoverBgThemeId = deck.settings.pinnedCoverBgThemeId;
     }
     if ($("deckTitleInput")) $("deckTitleInput").value = state.ir.meta?.title ?? "Untitled Deck";
+    document.title = `${state.ir.meta?.title ?? "Deck"} — FDAI PPTX Studio`;
     updateSaveBadge(state.activeDeckIsSample ? "기본 샘플" : "저장됨");
+    $("viewSingleBtn")?.classList.toggle("active", state.viewMode === "single");
+    $("viewGridBtn")?.classList.toggle("active", state.viewMode === "grid");
     clearUndoHistory();
     setView("editor");
+    if (updateUrl) {
+      navigateToDeck(deck.id, { slideIndex: state.activeSlideIndex, viewMode: state.viewMode, replace: replaceUrl });
+    }
     renderSlideList(callbacks);
     renderContextInspector(callbacks);
     renderDesignPanel(callbacks);
+    syncRibbonState();
     await requestPreview();
+    return true;
   } catch (err) {
     showToast(`덱 열기 실패: ${err.message}`);
+    return false;
   }
 }
 
@@ -203,6 +224,7 @@ async function saveSampleAsCopy() {
     state.activeDeckRevision = res.deck.revision;
     if ($("deckTitleInput")) $("deckTitleInput").value = res.deck.ir.meta.title;
     $("saveCopyBtn")?.classList.add("hidden");
+    navigateToDeck(res.deck.id, { slideIndex: state.activeSlideIndex, viewMode: state.viewMode, replace: true });
     updateSaveBadge("저장됨");
     showToast(`"${res.deck.ir.meta.title}"으로 저장했습니다.`);
   } catch (err) {
@@ -259,9 +281,14 @@ const callbacks = {
     renderSlideList(callbacks);
     renderStageSlide(callbacks);
     renderContextInspector(callbacks, { forceSync: true });
+    syncRibbonState();
+    if (state.activeDeckId) {
+      syncSlideUrl(state.activeDeckId, state.activeSlideIndex, state.viewMode);
+    }
   },
   onSlideMounted: () => {
     syncSelectionOverlay();
+    syncRibbonState();
   },
   onSelectionChanged: (sel) => {
     if (sel) switchInspectorTab("props");
@@ -272,6 +299,10 @@ const callbacks = {
     renderSlideList(callbacks);
     if (rerenderStage) renderStageSlide(callbacks);
     if (!keepSelection || forceSync) renderContextInspector(callbacks, { forceSync });
+    syncRibbonState();
+    if (state.activeDeckId) {
+      syncSlideUrl(state.activeDeckId, state.activeSlideIndex, state.viewMode);
+    }
     schedulePreview();
     scheduleAutoSave();
   },
@@ -287,8 +318,27 @@ function isTyping(el) {
 function wireGlobalEvents() {
   $("backHomeBtn")?.addEventListener("click", async () => {
     await flushAutoSave();
+    document.title = "FDAI PPTX Studio";
+    navigateToHome();
     setView("home");
     await refreshDeckList();
+  });
+
+  $("homeAiDraftBtn")?.addEventListener("click", () => openCopilotDrawer(callbacks));
+  $("qsAiDeckBtn")?.addEventListener("click", () => openCopilotDrawer(callbacks));
+  $("qsNewDeckBtn")?.addEventListener("click", () => $("openCreateDeckModalBtn")?.click());
+  $("qsImportPptxBtn")?.addEventListener("click", () => $("homeImportPptxBtn")?.click());
+  $("stageFloatZoomBtn")?.addEventListener("click", () => {
+    setZoom("fit");
+    syncRibbonState();
+  });
+  $("factGateBadge")?.addEventListener("click", () => {
+    if (state.rightCollapsed) toggleRightPanel();
+    switchInspectorTab("guard");
+  });
+  $("copyGateBadge")?.addEventListener("click", () => {
+    if (state.rightCollapsed) toggleRightPanel();
+    switchInspectorTab("guard");
   });
 
   $("deckTitleInput")?.addEventListener("input", (e) => {
@@ -389,6 +439,7 @@ async function init() {
   }
 
   wireGlobalEvents();
+  wireRibbonEvents(callbacks);
   wireHomeEvents(callbacks);
   wireSlideNavEvents(callbacks);
   wireStageEvents(callbacks);
@@ -400,6 +451,32 @@ async function init() {
   applyPanelState();
   applyCanvasBackground(state.canvasBg);
   updateUndoButtons();
+
+  const applyRoute = async (route, { replaceUrl = false } = {}) => {
+    if (route.view === "editor" && route.deckId) {
+      const opened = await openDeckById(route.deckId, {
+        slideIndex: route.slideIndex,
+        viewMode: route.viewMode,
+        updateUrl: true,
+        replaceUrl,
+      });
+      if (!opened) {
+        document.title = "FDAI PPTX Studio";
+        navigateToHome({ replace: true });
+        setView("home");
+        renderHomeDecks(callbacks);
+      }
+      return;
+    }
+    await flushAutoSave();
+    document.title = "FDAI PPTX Studio";
+    setView("home");
+    renderHomeDecks(callbacks);
+  };
+
+  watchPopState((route) => {
+    applyRoute(route, { replaceUrl: true });
+  });
 
   try {
     const boot = await api.bootstrap();
@@ -417,8 +494,7 @@ async function init() {
       state.customThemesById.set(prof.id, prof);
     }
     state.decks = boot.decks ?? [];
-    setView("home");
-    renderHomeDecks(callbacks);
+    await applyRoute(parseRoute(), { replaceUrl: true });
   } catch (err) {
     showToast(`초기화 실패: ${err.message}`);
   }

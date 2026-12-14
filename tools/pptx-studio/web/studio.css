@@ -1,7 +1,9 @@
 @import url("/css/tokens.css");
 @import url("/css/layout.css");
+@import url("/css/ribbon.css");
 @import url("/css/home.css");
 @import url("/css/stage.css");
 @import url("/css/inspector.css");
 @import url("/css/slides-nav.css");
+@import url("/css/copilot.css");
 @import url("/css/slideshow.css");

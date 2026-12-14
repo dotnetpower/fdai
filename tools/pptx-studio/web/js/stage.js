@@ -1,5 +1,6 @@
 /** Center Stage: safe DOM slide mounting, Dot/Grid/Clean canvas, Zoom & Pan, Wheel slide nav, Motion preview. */
 import { playSlideAnimations, stopSlideAnimations } from "./motion-player.js";
+import { syncSlideUrl } from "./router.js";
 import { $, escapeHtml, plainTitle, showToast, state } from "./state.js";
 import { attachWheelSlideNav } from "./wheel-nav.js";
 
@@ -47,7 +48,7 @@ export function computeFitZoom() {
   const wrap = $("stageCanvasWrap");
   if (!wrap) return 0.7;
   const availW = Math.max(320, wrap.clientWidth - 64);
-  const availH = Math.max(200, wrap.clientHeight - 64);
+  const availH = Math.max(200, wrap.clientHeight - 92);
   return Math.max(0.25, Math.min(1.5, Math.min(availW / SLIDE_W, availH / SLIDE_H)));
 }
 
@@ -69,6 +70,10 @@ export function applyZoomLayout() {
       const match = [...sel.options].find((o) => Math.abs(Number(o.value) - state.zoom) < 0.02);
       if (match) sel.value = match.value;
     }
+  }
+  const floatZoom = $("stageFloatZoomBtn");
+  if (floatZoom) {
+    floatZoom.textContent = state.zoomMode === "fit" ? `맞춤 (${Math.round(state.zoom * 100)}%)` : `${Math.round(state.zoom * 100)}%`;
   }
 }
 
@@ -183,12 +188,14 @@ export function wireStageEvents(callbacks) {
     $("viewSingleBtn")?.classList.add("active");
     $("viewGridBtn")?.classList.remove("active");
     renderStageSlide(callbacks);
+    if (state.activeDeckId) syncSlideUrl(state.activeDeckId, state.activeSlideIndex, "single");
   });
   $("viewGridBtn")?.addEventListener("click", () => {
     state.viewMode = "grid";
     $("viewGridBtn")?.classList.add("active");
     $("viewSingleBtn")?.classList.remove("active");
     renderStageSlide(callbacks);
+    if (state.activeDeckId) syncSlideUrl(state.activeDeckId, state.activeSlideIndex, "grid");
   });
 
   // Ctrl + Mouse Wheel Zoom

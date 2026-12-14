@@ -38,17 +38,22 @@
 }
 
 .brand-mark {
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
-  background: linear-gradient(135deg, #0f62fe, #2563eb);
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #0f62fe, #0ea5e9 70%, #10b981);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 3px 10px rgba(15, 98, 254, 0.24);
   flex-shrink: 0;
 }
 
 .brand-title {
-  font-weight: 700;
+  font-weight: 800;
   font-size: 14px;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
   white-space: nowrap;
 }
 
@@ -58,12 +63,13 @@
   border-radius: var(--radius-xs);
   padding: 4px 8px;
   font-size: 13.5px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--text-primary);
-  min-width: 140px;
-  max-width: 280px;
+  min-width: 170px;
+  max-width: 320px;
   width: 100%;
   outline: none;
+  transition: background 0.14s ease, border-color 0.14s ease;
 }
 
 .deck-title-input:hover { background: var(--bg-subtle); }
@@ -319,23 +325,24 @@
 
 .toast {
   position: fixed;
-  right: 20px;
-  bottom: 20px;
-  background: #0f172a;
+  left: 50%;
+  top: 100px;
+  background: rgba(15, 23, 42, 0.94);
+  backdrop-filter: blur(8px);
   color: #f8fafc;
-  padding: 10px 15px;
-  border-radius: 10px;
+  padding: 9px 16px;
+  border-radius: 999px;
   font-size: 12.5px;
-  font-weight: 500;
-  box-shadow: var(--shadow-md);
+  font-weight: 600;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.22);
   opacity: 0;
-  transform: translateY(8px);
+  transform: translate(-50%, -8px);
   pointer-events: none;
   transition: opacity 0.2s ease, transform 0.2s ease;
-  z-index: 120;
+  z-index: 260;
 }
 
 .toast.show {
   opacity: 1;
-  transform: translateY(0);
+  transform: translate(-50%, 0);
 }

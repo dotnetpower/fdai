@@ -20,6 +20,8 @@ import { buildScenesFromIr } from "./archetypes/renderers.mjs";
 import { compilePptx } from "./ooxml/compiler.mjs";
 import { compilePptxFromTemplate } from "./ooxml/template-compiler.mjs";
 import { renderHtmlPreview } from "./html/canvas-renderer.mjs";
+import { renderChartSvg } from "./assets/chart-renderer.mjs";
+import { sanitizeSvg } from "./assets/svg-sanitizer.mjs";
 import { buildFallbackConsoleSvg, rasterizeAssets } from "./assets/svg-rasterizer.mjs";
 
 const STUDIO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -143,6 +145,44 @@ export async function compileDeckInMemory({
         ext: rawExt === "jpg" ? "jpeg" : rawExt,
         data,
       });
+    }
+
+    for (const el of slide.customElements ?? []) {
+      if (!el || !el.id) continue;
+      if (el.kind === "chart") {
+        const svgText = renderChartSvg(el.spec ?? {}, theme);
+        mediaRegistry.set(`custom-svg-${el.id}`, { ext: "svg", data: Buffer.from(svgText, "utf8") });
+        svgsToRasterize.push({
+          pngKey: `custom-png-${el.id}`,
+          svgText,
+          widthPx: Math.max(480, Math.round((Number(el.w) || 6.2) * 144)),
+          heightPx: Math.max(270, Math.round((Number(el.h) || 4.2) * 144)),
+        });
+      } else if (el.kind === "svg" && el.svg) {
+        const safeSvg = sanitizeSvg(el.svg);
+        if (safeSvg) {
+          mediaRegistry.set(`custom-svg-${el.id}`, { ext: "svg", data: Buffer.from(safeSvg, "utf8") });
+          svgsToRasterize.push({
+            pngKey: `custom-png-${el.id}`,
+            svgText: safeSvg,
+            widthPx: Math.max(480, Math.round((Number(el.w) || 6.2) * 144)),
+            heightPx: Math.max(270, Math.round((Number(el.h) || 4.2) * 144)),
+          });
+        }
+      } else if (el.kind === "capture" || el.kind === "image") {
+        if (el.captureKey) {
+          const cached = await loadCachedCapture(el.captureKey);
+          if (cached?.data) {
+            mediaRegistry.set(`custom-cap-${el.id}`, { ext: "png", data: cached.data });
+          } else if (el.dataUrl) {
+            const decoded = decodeImageDataUrl(el.dataUrl);
+            if (decoded) mediaRegistry.set(`custom-cap-${el.id}`, decoded);
+          }
+        } else if (el.dataUrl) {
+          const decoded = decodeImageDataUrl(el.dataUrl);
+          if (decoded) mediaRegistry.set(`custom-img-${el.id}`, decoded);
+        }
+      }
     }
   }
 
