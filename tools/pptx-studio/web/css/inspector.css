@@ -74,35 +74,7 @@
 
 .insp-pane.active { display: flex; }
 
-/* Left Panel: Slide Navigator */
-.slide-nav-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.slide-nav-item {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface);
-  padding: 8px;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  transition: border-color 0.14s ease, background 0.14s ease;
-}
-
-.slide-nav-item:hover {
-  border-color: var(--border-strong);
-  background: #fafbfd;
-}
-
-.slide-nav-item.active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
+/* Left Panel: Slide Navigator Thumbnail Internals (layout & DnD in slides-nav.css) */
 .slide-nav-thumb {
   position: relative;
   aspect-ratio: 16 / 9;

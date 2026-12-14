@@ -63,8 +63,11 @@
       <!-- Left Collapsible Panel: Slide Navigation Only -->
       <aside class="panel left-panel" id="leftPanel" aria-label="슬라이드 탐색">
         <div class="panel-head">
-          <span class="panel-head-title">슬라이드</span>
-          <span class="count-chip" id="slideCountChip">0</span>
+          <div class="panel-head-left">
+            <span class="panel-head-title">슬라이드</span>
+            <span class="count-chip" id="slideCountChip">0</span>
+          </div>
+          <button class="btn subtle sm" id="insertSlideHeaderBtn" type="button" title="현재 슬라이드 뒤에 새 슬라이드 삽입">+ 삽입</button>
         </div>
         <div class="panel-body">
           <div class="slide-nav-list" id="slideList"></div>
@@ -73,9 +76,11 @@
           <select id="addSlideArchetypeSelect" aria-label="추가할 슬라이드 아키타입">
             <option value="dark-statement">다크 스테이트먼트</option>
             <option value="bento-kpi">Bento KPI</option>
-            <option value="dual-visual-showcase">듀얼 비주얼 쇼케이스</option>
+            <option value="dual-visual-showcase">듀얼 비주얼 비교</option>
+            <option value="dark-paradigm-shift">패러다임 전환</option>
+            <option value="visual-story-split">비주얼 스토리 분할</option>
             <option value="chapter-morph">챕터 모프</option>
-            <option value="ui-showcase">UI 쇼케이스</option>
+            <option value="ui-showcase">제품 UI 쇼케이스</option>
             <option value="architecture-svg">아키텍처 SVG</option>
             <option value="roadmap-lanes">로드맵 레인</option>
             <option value="icon-matrix">아이콘 매트릭스</option>

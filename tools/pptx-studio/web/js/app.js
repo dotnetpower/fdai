@@ -5,7 +5,7 @@ import { renderGates, wireGatesEvents } from "./gates-panel.js";
 import { renderHomeDecks, wireHomeEvents } from "./home.js";
 import { renderContextInspector, switchInspectorTab, wireInspectorEvents } from "./inspector.js";
 import { clearSelection, cycleSelection, syncSelectionOverlay, wireSelectionEvents } from "./selection.js";
-import { renderSlideList, wireSlideNavEvents } from "./slides-nav.js";
+import { cancelSlideNavTransientUi, renderSlideList, wireSlideNavEvents } from "./slides-nav.js";
 import { isSlideshowOpen, openSlideshow, wireSlideshowEvents } from "./slideshow.js";
 import {
   applyCanvasBackground,
@@ -37,6 +37,8 @@ function setView(viewName) {
   $("exportPptxBtn")?.classList.toggle("hidden", !isEditor);
   if (isEditor) {
     requestAnimationFrame(() => applyZoomLayout());
+  } else {
+    cancelSlideNavTransientUi();
   }
 }
 
@@ -67,6 +69,7 @@ function applyPanelState() {
 
 function toggleLeftPanel() {
   state.leftCollapsed = !state.leftCollapsed;
+  if (state.leftCollapsed) cancelSlideNavTransientUi();
   applyPanelState();
 }
 
@@ -264,9 +267,10 @@ const callbacks = {
     if (sel) switchInspectorTab("props");
     renderContextInspector(callbacks, { forceSync: true });
   },
-  onDeckMutated: ({ keepSelection = false, forceSync = false } = {}) => {
+  onDeckMutated: ({ keepSelection = false, forceSync = false, rerenderStage = false } = {}) => {
     if (!keepSelection) state.selectedElement = null;
     renderSlideList(callbacks);
+    if (rerenderStage) renderStageSlide(callbacks);
     if (!keepSelection || forceSync) renderContextInspector(callbacks, { forceSync });
     schedulePreview();
     scheduleAutoSave();
