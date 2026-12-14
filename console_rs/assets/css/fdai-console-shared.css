@@ -16333,6 +16333,11 @@ tr.fdai-row-focused {
   padding-right: 32px;
   box-sizing: border-box;
 }
+.cs-ac-wrap input[type="search"]::-webkit-search-cancel-button,
+.cs-ac-wrap input[type="search"]::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
 .cs-ac-clear {
   position: absolute;
   right: 6px;

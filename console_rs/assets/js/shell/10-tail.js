@@ -47,37 +47,157 @@
     })();
 
     // Shared Component-First Azure Official Icon SSOT + Floating Resource Autocomplete (.cs-ac-*)
+    const resolveAzureIconFromTypeOnly = (rawType) => {
+      const t = String(rawType || "").trim().toLowerCase();
+      if (!t || t === "resource" || t === "클라우드 리소스" || t === "unknown" || t === "azure") return "";
+      const EXACT_ICON_MAP = {
+        "subscription": "/azure-icons/subscriptions.svg",
+        "resource-group": "/azure-icons/resource-groups.svg",
+        "authorization.role-assignment": "/azure-icons/users.svg",
+        "managed-identity": "/azure-icons/managed-identity.svg",
+        "kubernetes-cluster": "/azure-icons/kubernetes-services.svg",
+        "kubernetes-node-pool": "/azure-icons/kubernetes-services.svg",
+        "container-registry": "/azure-icons/container-registry.svg",
+        "compute.container-app": "/azure-icons/container-apps.svg",
+        "compute.container-app-job": "/azure-icons/container-apps.svg",
+        "compute.container-app-environment": "/azure-icons/container-apps.svg",
+        "managed-certificate": "/azure-icons/container-apps.svg",
+        "compute.vm-scale-set": "/azure-icons/vm-scale-sets.svg",
+        "compute.vm": "/azure-icons/virtual-machine.svg",
+        "compute.vm-extension": "/azure-icons/virtual-machine.svg",
+        "compute.vm-run-command": "/azure-icons/virtual-machine.svg",
+        "compute.vm-shutdown-schedule": "/azure-icons/virtual-machine.svg",
+        "compute.image": "/azure-icons/virtual-machine.svg",
+        "compute.image-gallery": "/azure-icons/virtual-machine.svg",
+        "compute.gallery-image": "/azure-icons/virtual-machine.svg",
+        "compute.gallery-image-version": "/azure-icons/virtual-machine.svg",
+        "disk": "/azure-icons/disks.svg",
+        "disk-snapshot": "/azure-icons/disk-snapshots.svg",
+        "object-storage": "/azure-icons/storage-account.svg",
+        "postgresql-server": "/azure-icons/postgresql.svg",
+        "mysql-server": "/azure-icons/mysql-server.svg",
+        "secret-store": "/azure-icons/key-vault.svg",
+        "network.nsg": "/azure-icons/network-security-group.svg",
+        "network.vnet": "/azure-icons/virtual-network.svg",
+        "network.subnet": "/azure-icons/subnet.svg",
+        "network.interface": "/azure-icons/network-interface.svg",
+        "network.public-ip": "/azure-icons/public-ip.svg",
+        "network.private-endpoint": "/azure-icons/private-endpoint.svg",
+        "network.private-dns-zone": "/azure-icons/dns-zones.svg",
+        "network.private-dns-zone-link": "/azure-icons/dns-zones.svg",
+        "network.private-dns-zone-group": "/azure-icons/dns-zones.svg",
+        "network.dns-zone": "/azure-icons/dns-zones.svg",
+        "network.registered-domain": "/azure-icons/dns-zones.svg",
+        "network.nat-gateway": "/azure-icons/nat.svg",
+        "network.load-balancer": "/azure-icons/load-balancer.svg",
+        "network.bastion-host": "/azure-icons/bastion.svg",
+        "network.route-table": "/azure-icons/route-table.svg",
+        "network.firewall": "/azure-icons/firewall.svg",
+        "network.firewall-policy": "/azure-icons/waf-policy.svg",
+        "api-gateway": "/azure-icons/api-management-services.svg",
+        "event-hub": "/azure-icons/event-hubs.svg",
+        "static-web-app": "/azure-icons/static-web-app.svg",
+        "app-service-plan": "/azure-icons/app-service-plans.svg",
+        "compute.function": "/azure-icons/function-apps.svg",
+        "workflow.logic-app": "/azure-icons/logic-apps.svg",
+        "llm-endpoint": "/azure-icons/azure-openai.svg",
+        "llm-model-deployment": "/azure-icons/azure-openai.svg",
+        "ai-project": "/azure-icons/ai-foundry.svg",
+        "managed-sre-agent": "/azure-icons/ai-foundry.svg",
+        "data-collection-rule": "/azure-icons/data-collection-rules.svg",
+        "anomaly-alert-rule": "/azure-icons/alerts.svg",
+        "action-group": "/azure-icons/alerts.svg",
+        "communication-service": "/azure-icons/communication-services.svg",
+        "email-service": "/azure-icons/communication-services.svg",
+        "email-domain": "/azure-icons/communication-services.svg",
+        "log-workspace": "/azure-icons/monitor.svg",
+        "application-insights": "/azure-icons/monitor.svg",
+        "observability.network-monitor": "/azure-icons/monitor.svg",
+      };
+      if (EXACT_ICON_MAP[t]) return EXACT_ICON_MAP[t];
+      // Provider-qualified or localized type strings (type only — never contaminated by resource names)
+      if (t.includes("microsoft.resources/subscriptions") || t === "구독" || t === "azure 구독") return "/azure-icons/subscriptions.svg";
+      if (t.includes("microsoft.resources/resourcegroups") || t.includes("resource-group") || t.includes("resourcegroup") || t.includes("리소스 그룹")) return "/azure-icons/resource-groups.svg";
+      if (t.includes("microsoft.authorization/roleassignments") || t.includes("role-assignment") || t.includes("roleassignment") || t.includes("역할 할당")) return "/azure-icons/users.svg";
+      if (t.includes("microsoft.managedidentity") || t.includes("managed-identity") || t.includes("managedidentity") || t.includes("관리 id")) return "/azure-icons/managed-identity.svg";
+      if (t.includes("microsoft.containerservice") || t.includes("kubernetes") || t.includes("managedcluster") || t.includes("nodepool") || t.includes("쿠버네티스")) return "/azure-icons/kubernetes-services.svg";
+      if (t.includes("microsoft.containerregistry") || t.includes("container-registry") || t.includes("레지스트리")) return "/azure-icons/container-registry.svg";
+      if (t.includes("microsoft.app/agents") || t.includes("accounts/projects") || t.includes("ai-foundry")) return "/azure-icons/ai-foundry.svg";
+      if (t.includes("microsoft.app/") || t.includes("container-app") || t.includes("containerapp") || t.includes("컨테이너 앱")) return "/azure-icons/container-apps.svg";
+      if (t.includes("microsoft.apimanagement") || t.includes("api-management") || t.includes("api management") || t.includes("api-gateway") || t.includes("api 게이트웨이")) return "/azure-icons/api-management-services.svg";
+      if (t.includes("applicationgateways") || t.includes("application-gateway")) return "/azure-icons/application-gateway.svg";
+      if (t.includes("openai") || t.includes("cognitive") || t.includes("llm-") || t.includes("ai 모델")) return "/azure-icons/azure-openai.svg";
+      if (t.includes("microsoft.dbforpostgresql") || t.includes("postgres")) return "/azure-icons/postgresql.svg";
+      if (t.includes("microsoft.dbformysql") || t.includes("mysql")) return "/azure-icons/mysql-server.svg";
+      if (t.includes("cosmos")) return "/azure-icons/cosmos-db.svg";
+      if (t.includes("microsoft.sql/servers/") || t.includes("sql-database") || t.includes("sql database")) return "/azure-icons/sql-database.svg";
+      if (t.includes("microsoft.sql/servers") || t.includes("sql-server")) return "/azure-icons/sql-server.svg";
+      if (t.includes("sql")) return "/azure-icons/sql-database.svg";
+      if (t.includes("redis") || t.includes("cache")) return "/azure-icons/cache-redis.svg";
+      if (t.includes("key-vault") || t.includes("key vault") || t.includes("keyvault") || t.includes("secret-store") || t.includes("키 볼트")) return "/azure-icons/key-vault.svg";
+      if (t.includes("virtualmachinescalesets") || t.includes("vm-scale-set") || t.includes("vmss") || t.includes("확장 집합")) return "/azure-icons/vm-scale-sets.svg";
+      if (t.includes("microsoft.compute/snapshots") || t.includes("disk-snapshot")) return "/azure-icons/disk-snapshots.svg";
+      if (t.includes("microsoft.compute/disks") || t === "disk" || t.includes("관리 디스크") || t.includes("디스크")) return "/azure-icons/disks.svg";
+      if (t.includes("microsoft.compute/virtualmachines") || t.includes("virtual-machine") || t.includes("compute.vm") || t.includes("가상 머신")) return "/azure-icons/virtual-machine.svg";
+      if (t.includes("subnet") || t.includes("서브넷")) return "/azure-icons/subnet.svg";
+      if (t.includes("virtualnetworkgateways") || t.includes("vnet-gateway")) return "/azure-icons/virtual-network-gateway.svg";
+      if (t.includes("virtualnetworks") || t.includes("virtual-network") || t.includes("network.vnet") || t.includes("가상 네트워크")) return "/azure-icons/virtual-network.svg";
+      if (t.includes("networksecuritygroups") || t.includes("network-security-group") || t.includes("network.nsg") || t.includes("보안 그룹")) return "/azure-icons/network-security-group.svg";
+      if (t.includes("privateendpoints") || t.includes("private-endpoint") || t.includes("비공개 엔드포인트")) return "/azure-icons/private-endpoint.svg";
+      if (t.includes("firewallpolicies") || t.includes("waf")) return "/azure-icons/waf-policy.svg";
+      if (t.includes("firewall") || t.includes("방화벽")) return "/azure-icons/firewall.svg";
+      if (t.includes("natgateways") || t.includes("nat-gateway")) return "/azure-icons/nat.svg";
+      if (t.includes("bastionhosts") || t.includes("bastion")) return "/azure-icons/bastion.svg";
+      if (t.includes("routetables") || t.includes("route-table")) return "/azure-icons/route-table.svg";
+      if (t.includes("loadbalancers") || t.includes("load-balancer") || t.includes("로드 밸런서")) return "/azure-icons/load-balancer.svg";
+      if (t.includes("publicipaddresses") || t.includes("public-ip") || t.includes("공용 ip")) return "/azure-icons/public-ip.svg";
+      if (t.includes("networkinterfaces") || t.includes("network.interface") || t.includes("네트워크 인터페이스")) return "/azure-icons/network-interface.svg";
+      if (t.includes("dns")) return "/azure-icons/dns-zones.svg";
+      if (t.includes("storage") || t.includes("스토리지")) return "/azure-icons/storage-account.svg";
+      if (t.includes("service-bus") || t.includes("servicebus")) return "/azure-icons/service-bus.svg";
+      if (t.includes("event-hub") || t.includes("eventhub")) return "/azure-icons/event-hubs.svg";
+      if (t.includes("eventgrid")) return "/azure-icons/event-grid-topics.svg";
+      if (t.includes("static-web-app") || t.includes("staticsites")) return "/azure-icons/static-web-app.svg";
+      if (t.includes("serverfarms") || t.includes("app-service-plan")) return "/azure-icons/app-service-plans.svg";
+      if (t.includes("function")) return "/azure-icons/function-apps.svg";
+      if (t.includes("logic")) return "/azure-icons/logic-apps.svg";
+      if (t.includes("data-collection") || t.includes("datacollectionrules")) return "/azure-icons/data-collection-rules.svg";
+      if (t.includes("alert") || t.includes("action-group") || t.includes("anomaly") || t.includes("알림")) return "/azure-icons/alerts.svg";
+      if (t.includes("monitor") || t.includes("log-workspace") || t.includes("operationalinsights") || t.includes("insights")) return "/azure-icons/monitor.svg";
+      if (t.includes("identity") || t.includes("rbac")) return "/azure-icons/managed-identity.svg";
+      if (t.includes("subscription") || t.includes("구독")) return "/azure-icons/subscriptions.svg";
+      return "";
+    };
+
     window.fdaiResolveAzureIcon = function fdaiResolveAzureIcon(typeStr, nameStr) {
-      const s = `${String(typeStr || "")} ${String(nameStr || "")}`.toLowerCase();
-      if (s.includes("kubernetes") || s.includes("managedcluster") || s.includes("aks") || s.includes("nodepool")) return "/azure-icons/kubernetes-services.svg";
-      if (s.includes("apim") || s.includes("api-management") || s.includes("api management") || s.includes("api 게이트웨이")) return "/azure-icons/api-management-services.svg";
-      if (s.includes("openai") || s.includes("cognitive") || s.includes("ai 모델")) return "/azure-icons/azure-openai.svg";
-      if (s.includes("postgres")) return "/azure-icons/postgresql.svg";
-      if (s.includes("cosmos")) return "/azure-icons/cosmos-db.svg";
-      if (s.includes("sql")) return "/azure-icons/sql-database.svg";
-      if (s.includes("redis")) return "/azure-icons/cache-redis.svg";
-      if (s.includes("key-vault") || s.includes("key vault") || s.includes("keyvault") || s.includes("키 볼트")) return "/azure-icons/key-vault.svg";
-      if (s.includes("container-app") || s.includes("container app") || s.includes("컨테이너 앱")) return "/azure-icons/container-apps.svg";
-      if (s.includes("container-registry") || s.includes("registry") || s.includes("acr")) return "/azure-icons/container-registry.svg";
-      if (s.includes("vm-scale-set") || s.includes("vmss") || s.includes("확장 집합")) return "/azure-icons/vm-scale-sets.svg";
-      if (s.includes("virtual-machine") || s.includes("compute.vm") || s.includes("가상 머신")) return "/azure-icons/virtual-machine.svg";
-      if (s.includes("subnet") || s.includes("서브넷")) return "/azure-icons/subnet.svg";
-      if (s.includes("virtual-network") || s.includes("vnet") || s.includes("가상 네트워크")) return "/azure-icons/virtual-network.svg";
-      if (s.includes("network-security-group") || s.includes("nsg") || s.includes("보안 그룹")) return "/azure-icons/network-security-group.svg";
-      if (s.includes("private-endpoint") || s.includes("비공개 엔드포인트")) return "/azure-icons/private-endpoint.svg";
-      if (s.includes("firewall") || s.includes("방화벽")) return "/azure-icons/firewall.svg";
-      if (s.includes("load-balancer") || s.includes("로드 밸런서")) return "/azure-icons/load-balancer.svg";
-      if (s.includes("public-ip") || s.includes("공용 ip")) return "/azure-icons/public-ip.svg";
-      if (s.includes("interface") || s.includes("nic")) return "/azure-icons/network-interface.svg";
-      if (s.includes("dns")) return "/azure-icons/dns-zones.svg";
-      if (s.includes("storage") || s.includes("disk") || s.includes("스토리지") || s.includes("디스크")) return "/azure-icons/storage-account.svg";
-      if (s.includes("service-bus") || s.includes("servicebus")) return "/azure-icons/service-bus.svg";
-      if (s.includes("event-hub") || s.includes("eventhub")) return "/azure-icons/event-hubs.svg";
-      if (s.includes("identity") || s.includes("rbac") || s.includes("role") || s.includes("관리 id") || s.includes("역할")) return "/azure-icons/managed-identity.svg";
-      if (s.includes("monitor") || s.includes("log") || s.includes("insights") || s.includes("data-collection")) return "/azure-icons/monitor.svg";
-      if (s.includes("alert") || s.includes("anomaly") || s.includes("알림")) return "/azure-icons/alerts.svg";
-      if (s.includes("resource-group") || s.includes("resourcegroup") || s.includes("리소스 그룹")) return "/azure-icons/resource-groups.svg";
-      if (s.includes("subscription") || s.includes("구독")) return "/azure-icons/subscriptions.svg";
+      const fromType = resolveAzureIconFromTypeOnly(typeStr);
+      if (fromType) return fromType;
+      // Only when typeStr is empty/generic, use safe prefix/token heuristics on nameStr
+      // (never bare substring checks like `.includes("aks")` which misclassify `rg-fdaiaks-*` or `psql-fdaiaks-*`).
+      const n = String(nameStr || "").trim().toLowerCase();
+      if (!n) return "/azure-icons/resource-graph.svg";
+      if (/^rg[-_]/.test(n)) return "/azure-icons/resource-groups.svg";
+      if (/^(psql|pg)[-_]/.test(n)) return "/azure-icons/postgresql.svg";
+      if (/^mysql[-_]/.test(n)) return "/azure-icons/mysql-server.svg";
+      if (/^cosmos[-_]/.test(n)) return "/azure-icons/cosmos-db.svg";
+      if (/^sql[-_]/.test(n)) return "/azure-icons/sql-database.svg";
+      if (/^redis[-_]/.test(n)) return "/azure-icons/cache-redis.svg";
+      if (/^kv[-_]/.test(n)) return "/azure-icons/key-vault.svg";
+      if (/^(aks|k8s)[-_]/.test(n)) return "/azure-icons/kubernetes-services.svg";
+      if (/^acr[-_]/.test(n)) return "/azure-icons/container-registry.svg";
+      if (/^ca[-_]/.test(n)) return "/azure-icons/container-apps.svg";
+      if (/^apim[-_]/.test(n)) return "/azure-icons/api-management-services.svg";
+      if (/^snet[-_]/.test(n)) return "/azure-icons/subnet.svg";
+      if (/^vnet[-_]/.test(n)) return "/azure-icons/virtual-network.svg";
+      if (/^nsg[-_]/.test(n)) return "/azure-icons/network-security-group.svg";
+      if (/^(pe|pep)[-_]/.test(n)) return "/azure-icons/private-endpoint.svg";
+      if (/^(pip|publicip)[-_]/.test(n) || /publicip$/.test(n)) return "/azure-icons/public-ip.svg";
+      if (/^nic[-_]/.test(n) || /vmnic$/.test(n)) return "/azure-icons/network-interface.svg";
+      if (/^vmss[-_]/.test(n)) return "/azure-icons/vm-scale-sets.svg";
+      if (/^vm[-_]/.test(n)) return "/azure-icons/virtual-machine.svg";
+      if (/_osdisk_|_datadisk_/.test(n) || /^disk[-_]/.test(n)) return "/azure-icons/disks.svg";
+      if (/^law[-_]/.test(n)) return "/azure-icons/monitor.svg";
+      if (/^scope-[0-9a-f]{8,}$/.test(n)) return "/azure-icons/subscriptions.svg";
       return "/azure-icons/resource-graph.svg";
     };
 
