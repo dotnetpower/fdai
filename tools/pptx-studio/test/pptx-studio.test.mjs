@@ -129,6 +129,9 @@ with zipfile.ZipFile(path) as z:
         assert 'typeface="Georgia"' not in sx, f"Slide {idx} title should not mix serif Georgia font"
         for term in disallowed_jargon:
             assert term not in sx, f"Slide {idx} should not contain difficult jargon '{term}'"
+    s4 = z.read("ppt/slides/slide4.xml").decode("utf-8")
+    assert "데이터 기반" in s4, "Slide 4 missing '데이터 기반' headline"
+    assert "근거" not in s4, "Slide 4 should use data-based wording instead of '근거'"
     s9 = z.read("ppt/slides/slide9.xml").decode("utf-8")
     assert "AI 운영 어시스턴트" in s9, "Slide 9 missing fullscreen AI assistant headline"
     s10 = z.read("ppt/slides/slide10.xml").decode("utf-8")

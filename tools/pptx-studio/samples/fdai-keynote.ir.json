@@ -155,7 +155,7 @@
       "eyebrow": "02 LIVE CONSOLE · DASHBOARD",
       "title": [
         { "text": "운영자의 판단을 돕는\n" },
-        { "text": "근거 중심", "accent": true },
+        { "text": "데이터 기반", "accent": true },
         { "text": " 대시보드" }
       ],
       "subtitle": "모니터링 중인 리소스, 감지·예측 리스크, 승인 대기, 개선 권장을 한 화면에서 즉시 파악합니다.",
@@ -167,8 +167,8 @@
           "detail": "50+ 멀티 구독 환경의 리소스 상태와 에이전트 운영 흐름을 한 화면에서 통합 파악"
         },
         {
-          "label": "근거와 승인의 명확한 분리",
-          "detail": "단순 요약이 아닌 온톨로지 근거와 담당자 승인 대기 항목을 함께 제공"
+          "label": "현황 확인과 승인의 명확한 분리",
+          "detail": "단순 요약이 아닌 실제 리소스 데이터와 담당자 승인 대기 항목을 함께 제공"
         },
         {
           "label": "Well-Architected 개선 연계",
@@ -178,7 +178,7 @@
       "callouts": [
         {
           "label": "VERIFIED DATA",
-          "value": "근거가 부족하면 안전하게 자동 보류"
+          "value": "확인된 데이터가 부족하면 안전하게 자동 보류"
         },
         {
           "label": "OPERATOR AUTHORITY",
