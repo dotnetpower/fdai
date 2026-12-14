@@ -119,6 +119,16 @@ export async function compileDeckInMemory({
     }
   }
 
+  if (
+    theme.surfaces?.closingBackgroundImage?.dataUrl &&
+    theme.layout?.useClosingBackgroundImage !== false
+  ) {
+    const decoded = decodeImageDataUrl(theme.surfaces.closingBackgroundImage.dataUrl);
+    if (decoded) {
+      mediaRegistry.set("closing-bg-image", decoded);
+    }
+  }
+
   for (const slide of ir.slides ?? []) {
     if (slide.backgroundImage?.dataUrl) {
       const decoded = decodeImageDataUrl(slide.backgroundImage.dataUrl);

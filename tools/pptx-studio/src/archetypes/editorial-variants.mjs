@@ -1359,3 +1359,183 @@ export function renderRoadmapLanes(slide, idx, total, theme, { makeFooter }) {
     primitives: prims,
   };
 }
+
+/**
+ * Archetype 12: Closing / Thank You Slide (template full-bleed closing background image with serene
+ * top-left headline + brand lockup leaving right/bottom 3D hero artwork unobstructed, plus clean fallback).
+ */
+export function renderClosing(slide, idx, total, theme) {
+  const hasSlideBgImg = Boolean(slide.backgroundImage?.dataUrl || slide.backgroundImage?.path);
+  const hasThemeBgImg = Boolean(
+    theme.surfaces?.closingBackgroundImage?.dataUrl && theme.layout?.useClosingBackgroundImage !== false,
+  );
+  const hasClosingBgImg = hasSlideBgImg || hasThemeBgImg;
+  const closingBgKey = hasSlideBgImg
+    ? `slide-bg-${slide.id}`
+    : hasThemeBgImg
+      ? "closing-bg-image"
+      : null;
+
+  const dark =
+    hasSlideBgImg && typeof slide.backgroundImage?.closingDark === "boolean"
+      ? slide.backgroundImage.closingDark
+      : Boolean(theme.layout?.closingDark ?? false);
+
+  const primaryColor = dark ? "F8FAFC" : "0F172A";
+  const accentColor = dark ? "7CC2FA" : "0284C7";
+  const secondaryColor = dark ? "CBD5E1" : "475569";
+
+  const prims = [];
+
+  if (!hasClosingBgImg) {
+    // Clean Keynote fallback ambient canvas when no external template closing artwork is active
+    prims.push(
+      {
+        kind: "shape",
+        name: "Closing Glow Primary",
+        geom: "ellipse",
+        x: 6.4,
+        y: 2.0,
+        w: 6.6,
+        h: 5.4,
+        fill: {
+          type: "radial",
+          stops: [
+            { pos: 0, hex: "38BDF8", alpha: 0.24 },
+            { pos: 52, hex: "2563EB", alpha: 0.1 },
+            { pos: 100, hex: "F8FAFC", alpha: 0.0 },
+          ],
+        },
+        border: "none",
+      },
+      {
+        kind: "shape",
+        name: "Closing Glow Secondary",
+        geom: "ellipse",
+        x: 8.8,
+        y: 0.2,
+        w: 4.3,
+        h: 4.3,
+        fill: {
+          type: "radial",
+          stops: [
+            { pos: 0, hex: "818CF8", alpha: 0.16 },
+            { pos: 60, hex: "60A5FA", alpha: 0.05 },
+            { pos: 100, hex: "F8FAFC", alpha: 0.0 },
+          ],
+        },
+        border: "none",
+      },
+    );
+  }
+
+  const leftX = 0.72;
+  prims.push({
+    kind: "text",
+    name: "Closing Headline",
+    x: leftX,
+    y: 0.6,
+    w: 5.8,
+    h: 1.0,
+    runs: buildTitleRuns(slide.title ?? "Thank you", {
+      sizePt: 44,
+      bold: true,
+      fontRole: "display",
+      color: primaryColor,
+      accentColor,
+    }),
+    align: "left",
+    valign: "top",
+    lineHeight: 1.08,
+    animate: { preset: "fade-glide", delayMs: 60, durMs: 460 },
+  });
+
+  let nextY = 1.62;
+  if (slide.brandSubtitle) {
+    prims.push({
+      kind: "text",
+      name: "Closing Brand Subtitle",
+      x: leftX,
+      y: nextY,
+      w: 5.4,
+      h: 0.38,
+      text: slide.brandSubtitle,
+      sizePt: 15,
+      bold: true,
+      fontRole: "display",
+      color: accentColor,
+      align: "left",
+      valign: "top",
+      lineHeight: 1.2,
+      animate: { preset: "fade-glide", delayMs: 140, durMs: 440 },
+    });
+    nextY += 0.44;
+  }
+
+  const subtitleText = plainText(slide.subtitle).trim();
+  if (subtitleText) {
+    prims.push({
+      kind: "text",
+      name: "Closing Subtitle",
+      x: leftX,
+      y: nextY,
+      w: 5.9,
+      h: 0.44,
+      text: subtitleText,
+      sizePt: 12.5,
+      color: secondaryColor,
+      align: "left",
+      valign: "top",
+      lineHeight: 1.4,
+      animate: { preset: "fade-glide", delayMs: 200, durMs: 440 },
+    });
+    nextY += 0.54;
+  }
+
+  const brandLogoKey = String(slide.brandLogoKey ?? "").trim();
+  if (brandLogoKey) {
+    prims.push({
+      kind: "image",
+      name: "Closing Brand Logo",
+      pngKey: brandLogoKey,
+      alt: String(slide.brandLogoAlt ?? "Microsoft").trim(),
+      fit: "contain",
+      x: leftX,
+      y: Number(Math.max(nextY + 0.04, 2.48).toFixed(3)),
+      w: 1.42,
+      h: 0.305,
+      animate: { preset: "fade-glide", delayMs: 260, durMs: 420 },
+    });
+  }
+
+  const fallbackBg = dark
+    ? {
+        type: "linear",
+        angle: 135,
+        stops: [
+          { pos: 0, hex: "071124" },
+          { pos: 100, hex: "0F172A" },
+        ],
+      }
+    : {
+        type: "linear",
+        angle: 145,
+        stops: [
+          { pos: 0, hex: "FFFFFF" },
+          { pos: 100, hex: "F1F5F9" },
+        ],
+      };
+
+  return {
+    id: slide.id,
+    archetype: slide.archetype,
+    dark,
+    preserveOwnSurface: true,
+    background: closingBgKey
+      ? { type: "image", mediaKey: closingBgKey, fallbackFill: fallbackBg }
+      : fallbackBg,
+    transition: slide.transition ?? "fade",
+    speakerNotes: slide.speakerNotes ?? "",
+    primitives: prims,
+  };
+}

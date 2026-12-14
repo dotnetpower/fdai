@@ -83,7 +83,7 @@ test("compiles Keynote OOXML .pptx with valid ZIP, XML, Morph, SVG blip, groups,
 
     assert.equal(res.stats.slides, 11);
     assert.ok(res.stats.totalGroups >= 17, `expected grouped cards/tiles, got ${res.stats.totalGroups}`);
-    assert.ok(res.stats.totalSvgs >= 14, `expected vector svgBlips, got ${res.stats.totalSvgs}`);
+    assert.ok(res.stats.totalSvgs >= 2, `expected vector svgBlips, got ${res.stats.totalSvgs}`);
     assert.ok(res.stats.animatedSlides >= 10);
 
     // Independent Python zipfile + ElementTree OOXML verification (validates CRC, XML well-formedness, and rels)
@@ -141,7 +141,9 @@ with zipfile.ZipFile(path) as z:
     assert "ZERO IMPACT" in s10 and "CSA 자문" in s10, "Slide 10 missing bottom executive callouts"
     assert 'typeface="Georgia"' not in s10, "Slide 10 title should not mix serif Georgia font"
     s11 = z.read("ppt/slides/slide11.xml").decode("utf-8")
-    assert "asvg:svgBlip" in s11, "Slide 11 missing lossless Azure SVG vector blips"
+    assert "Thank you" in s11, "Slide 11 missing Thank you closing headline"
+    assert "FDAI" in s11, "Slide 11 missing FDAI closing brand subtitle"
+    assert 'typeface="Georgia"' not in s11, "Slide 11 title should not mix serif Georgia font"
     for i in range(1, 12):
         np = f"ppt/notesSlides/notesSlide{i}.xml"
         assert np in names, f"Missing speaker notes on slide {i}"
@@ -590,13 +592,23 @@ test("Cover slide blipFill background extraction, multi-master coverDark detecti
           { id: "rId1", type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster", target: "../slideMasters/slideMaster1.xml" },
           { id: "rId2", type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image", target: "../media/cover-bg.png" },
         ]) },
+        { name: "ppt/slideLayouts/slideLayout3.xml", data: coverLayoutXml },
+        { name: "ppt/slideLayouts/_rels/slideLayout3.xml.rels", data: rels([
+          { id: "rId1", type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster", target: "../slideMasters/slideMaster1.xml" },
+          { id: "rId2", type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image", target: "../media/closing-bg.png" },
+        ]) },
         { name: "ppt/media/cover-bg.png", data: tinyPng },
+        { name: "ppt/media/closing-bg.png", data: tinyPng },
         { name: "ppt/slides/slide1.xml", data: slideEmptyXml },
         { name: "ppt/slides/_rels/slide1.xml.rels", data: rels([{ id: "rId1", type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout", target: "../slideLayouts/slideLayout1.xml" }]) },
         { name: "ppt/slides/slide2.xml", data: slideEmptyXml },
         { name: "ppt/slides/_rels/slide2.xml.rels", data: rels([{ id: "rId1", type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout", target: "../slideLayouts/slideLayout2.xml" }]) },
         { name: "ppt/slides/slide3.xml", data: slideEmptyXml },
         { name: "ppt/slides/_rels/slide3.xml.rels", data: rels([{ id: "rId1", type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout", target: "../slideLayouts/slideLayout1.xml" }]) },
+        { name: "ppt/slides/slide4.xml", data: slideEmptyXml },
+        { name: "ppt/slides/_rels/slide4.xml.rels", data: rels([{ id: "rId1", type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout", target: "../slideLayouts/slideLayout1.xml" }]) },
+        { name: "ppt/slides/slide5.xml", data: slideEmptyXml },
+        { name: "ppt/slides/_rels/slide5.xml.rels", data: rels([{ id: "rId1", type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout", target: "../slideLayouts/slideLayout3.xml" }]) },
       ]),
     );
 
@@ -611,9 +623,12 @@ test("Cover slide blipFill background extraction, multi-master coverDark detecti
     assert.equal(profile.layout.coverDark, false);
     assert.equal(profile.layout.contentDark, true);
     assert.equal(profile.layout.useCoverBackgroundImage, true);
+    assert.equal(profile.layout.useClosingBackgroundImage, true);
     assert.equal(profile.sourceMeta.coverBackgroundInfo?.sourcePart, "slideLayout2.xml");
+    assert.equal(profile.sourceMeta.closingBackgroundInfo?.sourcePart, "slideLayout3.xml");
     assert.equal(profile.text.onLightAccent, "0078D4");
     assert.ok(profile.surfaces.coverBackgroundImage?.dataUrl?.startsWith("data:image/png;base64,"));
+    assert.ok(profile.surfaces.closingBackgroundImage?.dataUrl?.startsWith("data:image/png;base64,"));
 
     const ir = JSON.parse(await readFile(join(STUDIO_ROOT, "samples/fdai-keynote.ir.json"), "utf8"));
     const compiled = await compileDeckInMemory({
@@ -624,6 +639,9 @@ test("Cover slide blipFill background extraction, multi-master coverDark detecti
     });
     assert.ok(compiled.htmlContent.includes("background:url('data:image/png;base64,"));
     assert.ok(compiled.htmlContent.includes('data-name="Cover Brand Logo"'));
+    assert.ok(compiled.htmlContent.includes('data-name="Closing Brand Logo"'));
+    assert.equal(compiled.scenes[compiled.scenes.length - 1].background?.type, "image");
+    assert.equal(compiled.scenes[compiled.scenes.length - 1].background?.mediaKey, "closing-bg-image");
     assert.ok(compiled.htmlContent.includes("Microsoft Korea CSU"));
     assert.equal(
       compiled.scenes[0].primitives.some((p) => p.name === "Cover Hairline"),

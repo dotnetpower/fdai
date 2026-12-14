@@ -23,18 +23,6 @@
       "rasterWidthPx": 1120,
       "rasterHeightPx": 420
     },
-    { "kind": "svg", "svgKey": "az-aks-svg", "pngKey": "az-aks-png", "path": "@repo/tools/architecture-diagrams/assets/azure/kubernetes-services.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
-    { "kind": "svg", "svgKey": "az-aca-svg", "pngKey": "az-aca-png", "path": "@repo/tools/architecture-diagrams/assets/azure/container-apps.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
-    { "kind": "svg", "svgKey": "az-kv-svg", "pngKey": "az-kv-png", "path": "@repo/tools/architecture-diagrams/assets/azure/key-vault.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
-    { "kind": "svg", "svgKey": "az-cosmos-svg", "pngKey": "az-cosmos-png", "path": "@repo/tools/architecture-diagrams/assets/azure/cosmos-db.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
-    { "kind": "svg", "svgKey": "az-pg-svg", "pngKey": "az-pg-png", "path": "@repo/tools/architecture-diagrams/assets/azure/postgresql.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
-    { "kind": "svg", "svgKey": "az-mon-svg", "pngKey": "az-mon-png", "path": "@repo/tools/architecture-diagrams/assets/azure/monitor.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
-    { "kind": "svg", "svgKey": "az-alert-svg", "pngKey": "az-alert-png", "path": "@repo/tools/architecture-diagrams/assets/azure/alerts.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
-    { "kind": "svg", "svgKey": "az-fw-svg", "pngKey": "az-fw-png", "path": "@repo/tools/architecture-diagrams/assets/azure/firewall.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
-    { "kind": "svg", "svgKey": "az-sb-svg", "pngKey": "az-sb-png", "path": "@repo/tools/architecture-diagrams/assets/azure/service-bus.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
-    { "kind": "svg", "svgKey": "az-eh-svg", "pngKey": "az-eh-png", "path": "@repo/tools/architecture-diagrams/assets/azure/event-hubs.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
-    { "kind": "svg", "svgKey": "az-arg-svg", "pngKey": "az-arg-png", "path": "@repo/tools/architecture-diagrams/assets/azure/resource-graph.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
-    { "kind": "svg", "svgKey": "az-aoai-svg", "pngKey": "az-aoai-png", "path": "@repo/tools/architecture-diagrams/assets/azure/azure-openai.svg", "rasterWidthPx": 128, "rasterHeightPx": 128 },
     { "kind": "png", "key": "microsoft-logo", "path": "@repo/tools/manual-studio/assets/microsoft-logo.png" },
     {
       "kind": "live-capture",
@@ -448,40 +436,15 @@
       "speakerNotes": "실제 고객 환경에 FDAI를 도입할 때는 리스크 없이 4단계 PoC 여정으로 진행합니다. 1단계에서는 현업에서 가장 자주 발생하는 반복 운영 이슈 3건과 조사 시간 단축 목표, 다음 단계 전환 기준을 합의합니다. 2단계에서는 고객 Azure 구독 내부에 전용 환경을 배포하고 기존 Monitor, Log Analytics, Resource Graph 및 ITSM과 역할을 분리해 연계하며, 조회·승인·자율 모드와 롤백·긴급 중단 같은 안전 체계를 구성합니다. 3단계에서는 운영 환경을 전혀 변경하지 않는 읽기 전용(Shadow) 병행과 과거 장애 재현을 통해 실제 판단 품질과 시간 단축 효과를 객관적으로 측정합니다. 마지막 4단계에서 합의된 기준을 통과한 시나리오부터 단계적 전환을 결정하고 확대 로드맵을 수립하며, 전 과정은 Microsoft Korea CSA가 밀착 자문합니다."
     },
     {
-      "id": "azure-ecosystem",
-      "archetype": "icon-matrix",
+      "id": "thank-you",
+      "archetype": "closing",
       "transition": "fade",
-      "eyebrow": "04 AZURE ECOSYSTEM",
-      "title": [
-        { "text": "12종 핵심 Azure 리소스를\n" },
-        { "text": "단일 온톨로지", "accent": true },
-        { "text": "로 통합 관리" }
-      ],
-      "subtitle": "컴퓨트, 데이터, 보안, 메시징, 모니터링 자산을 표준 계약으로 연결해 대규모 멀티 구독 운영을 표준화합니다.",
-      "closingKicker": "READY FOR OBSERVATION MODE",
-      "closingTitle": "지금 바로 관찰 모드로 시작하세요",
-      "bullets": [
-        { "label": "기존 프로덕션 변경 없이 읽기 전용 토폴로지 수집" },
-        { "label": "7개 실행 안전장치 및 사람 승인 정책 사전 리허설" },
-        { "label": "독립 효과 검증 기준선(SLO) 합의 후 단계 승격" }
-      ],
-      "tiles": [
-        { "name": "AKS", "role": "Kubernetes", "svgKey": "az-aks-svg", "pngKey": "az-aks-png" },
-        { "name": "Container Apps", "role": "Serverless App", "svgKey": "az-aca-svg", "pngKey": "az-aca-png" },
-        { "name": "Key Vault", "role": "Secrets & Keys", "svgKey": "az-kv-svg", "pngKey": "az-kv-png" },
-        { "name": "Cosmos DB", "role": "Global Data", "svgKey": "az-cosmos-svg", "pngKey": "az-cosmos-png" },
-        { "name": "PostgreSQL", "role": "Relational DB", "svgKey": "az-pg-svg", "pngKey": "az-pg-png" },
-        { "name": "Azure Monitor", "role": "Telemetry", "svgKey": "az-mon-svg", "pngKey": "az-mon-png" },
-        { "name": "Alerts", "role": "SLO Signals", "svgKey": "az-alert-svg", "pngKey": "az-alert-png" },
-        { "name": "Firewall", "role": "Network Guard", "svgKey": "az-fw-svg", "pngKey": "az-fw-png" },
-        { "name": "Service Bus", "role": "Event Queue", "svgKey": "az-sb-svg", "pngKey": "az-sb-png" },
-        { "name": "Event Hubs", "role": "Live Stream", "svgKey": "az-eh-svg", "pngKey": "az-eh-png" },
-        { "name": "Resource Graph", "role": "Inventory", "svgKey": "az-arg-svg", "pngKey": "az-arg-png" },
-        { "name": "Azure OpenAI", "role": "Ontology Reasoning", "svgKey": "az-aoai-svg", "pngKey": "az-aoai-png" }
-      ],
-      "factRefs": ["azure-showcase-services", "safety-safeguards"],
-      "footer": "FDAI Azure Ecosystem | Official Vector Icons & Executive Summary",
-      "speakerNotes": "마지막 슬라이드는 FDAI가 실시간으로 통합 관리하는 12종 핵심 Azure 리소스 매트릭스입니다. 우측의 모든 타일은 공식 Azure 벡터 아이콘과 그룹 카드로 구성되어 PowerPoint에서 개별 타일을 그대로 재배치하거나 편집할 수 있습니다. 도입은 프로덕션 변경을 수행하지 않는 관찰 모드에서 시작합니다. 먼저 읽기 전용으로 리소스 토폴로지와 SLO 기준선을 확보하고, 7개 실행 안전장치 리허설을 거친 뒤 합의된 범위부터 단계적으로 승격할 수 있습니다. 감사합니다."
+      "brandLogoKey": "microsoft-logo",
+      "brandLogoAlt": "Microsoft",
+      "title": "Thank you",
+      "brandSubtitle": "FDAI · Forward Deployed Agents",
+      "subtitle": "클라우드 운영의 새로운 기준, 관찰 모드로 안전하게 시작하세요",
+      "speakerNotes": "지금까지 실제 운영 데이터와 온톨로지를 기반으로 클라우드 환경을 실시간 감지하고 안전하게 대응하는 자율 운영 플랫폼 FDAI를 소개해 드렸습니다. 운영 환경을 변경하지 않는 읽기 전용(Shadow) 관찰 모드에서 부담 없이 PoC를 시작해 보실 수 있으며, Microsoft Korea CSA 팀이 착수부터 확대 판정까지 전 단계를 밀착 지원합니다. 경청해 주셔서 감사합니다."
     }
   ]
 }

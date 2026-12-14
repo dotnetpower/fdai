@@ -274,47 +274,59 @@ export async function extractDesignPacketFromFile(file, options = {}) {
   }
 
   let coverBackgroundImage = null;
+  let closingBackgroundImage = null;
   const orderedSlides = [...slidePaths].sort(
     (a, b) => Number(a.match(/slide(\d+)\.xml$/)?.[1] ?? 0) - Number(b.match(/slide(\d+)\.xml$/)?.[1] ?? 0),
   );
-  const coverSlidePath =
-    orderedSlides.find((p) => p.endsWith(`/slide${coverSlideNumber}.xml`)) ?? orderedSlides[0] ?? null;
-  const bgCandidates = [];
-  if (coverSlidePath) {
-    bgCandidates.push(coverSlidePath);
-    const sRels = parseRelsSimple(entries[relsPathForPart(coverSlidePath)], coverSlidePath);
+  const extractBgForSlide = async (targetSlidePath, slideNum) => {
+    if (!targetSlidePath) return null;
+    const cands = [targetSlidePath];
+    const sRels = parseRelsSimple(entries[relsPathForPart(targetSlidePath)], targetSlidePath);
     const layoutRel = [...sRels.values()].find((r) => r.type.includes("/slideLayout"));
     if (layoutRel?.resolved) {
-      bgCandidates.push(layoutRel.resolved);
+      cands.push(layoutRel.resolved);
       const lRels = parseRelsSimple(entries[relsPathForPart(layoutRel.resolved)], layoutRel.resolved);
       const masterRel = [...lRels.values()].find((r) => r.type.includes("/slideMaster"));
-      if (masterRel?.resolved) bgCandidates.push(masterRel.resolved);
+      if (masterRel?.resolved) cands.push(masterRel.resolved);
     }
-  }
-  for (const partPath of bgCandidates) {
-    const xml = entries[partPath];
-    if (!xml) continue;
-    const bgM = xml.match(/<p:bg\b[^>]*>([\s\S]*?)<\/p:bg>/);
-    const rid = bgM?.[1]?.match(/<a:blip\b[^>]*\br:embed="([^"]+)"/)?.[1];
-    if (!rid) continue;
-    const rels = parseRelsSimple(entries[relsPathForPart(partPath)], partPath);
-    const mediaPath = rels.get(rid)?.resolved;
-    if (mediaPath && /\.(jpe?g|png|webp)$/i.test(mediaPath) && metaByName.has(mediaPath)) {
-      const raw = await readEntryBytes(mediaPath);
-      if (raw && raw.length > 0 && raw.length <= 6 * 1024 * 1024) {
-        const rawExt = (mediaPath.match(/\.([a-z0-9]+)$/i)?.[1] ?? "jpeg").toLowerCase();
-        const ext = rawExt === "jpg" ? "jpeg" : rawExt;
-        const mime = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
-        coverBackgroundImage = {
-          dataUrl: `data:${mime};base64,${bytesToBase64(raw)}`,
-          ext,
-          mediaPath,
-          sourceSlideNumber: coverSlideNumber,
-          sourcePart: partPath.split("/").pop(),
-        };
-        break;
+    for (const partPath of cands) {
+      const xml = entries[partPath];
+      if (!xml) continue;
+      const bgM = xml.match(/<p:bg\b[^>]*>([\s\S]*?)<\/p:bg>/);
+      const rid = bgM?.[1]?.match(/<a:blip\b[^>]*\br:embed="([^"]+)"/)?.[1];
+      if (!rid) continue;
+      const rels = parseRelsSimple(entries[relsPathForPart(partPath)], partPath);
+      const mediaPath = rels.get(rid)?.resolved;
+      if (mediaPath && /\.(jpe?g|png|webp)$/i.test(mediaPath) && metaByName.has(mediaPath)) {
+        const raw = await readEntryBytes(mediaPath);
+        if (raw && raw.length > 0 && raw.length <= 6 * 1024 * 1024) {
+          const rawExt = (mediaPath.match(/\.([a-z0-9]+)$/i)?.[1] ?? "jpeg").toLowerCase();
+          const ext = rawExt === "jpg" ? "jpeg" : rawExt;
+          const mime = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
+          return {
+            dataUrl: `data:${mime};base64,${bytesToBase64(raw)}`,
+            ext,
+            mediaPath,
+            sourceSlideNumber: slideNum,
+            sourcePart: partPath.split("/").pop(),
+          };
+        }
       }
     }
+    return null;
+  };
+
+  const coverSlidePath =
+    orderedSlides.find((p) => p.endsWith(`/slide${coverSlideNumber}.xml`)) ?? orderedSlides[0] ?? null;
+  coverBackgroundImage = await extractBgForSlide(coverSlidePath, coverSlideNumber);
+
+  if (orderedSlides.length >= 2) {
+    const lastSlidePath = orderedSlides[orderedSlides.length - 1];
+    const lastSlideNum = Number(lastSlidePath.match(/slide(\d+)\.xml$/)?.[1] ?? orderedSlides.length);
+    if (!entries[lastSlidePath] && metaByName.has(lastSlidePath)) {
+      entries[lastSlidePath] = await readEntryText(lastSlidePath);
+    }
+    closingBackgroundImage = await extractBgForSlide(lastSlidePath, lastSlideNum);
   }
 
   return {
@@ -324,5 +336,6 @@ export async function extractDesignPacketFromFile(file, options = {}) {
     entries,
     thumbnailDataUrl,
     coverBackgroundImage,
+    closingBackgroundImage,
   };
 }

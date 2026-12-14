@@ -57,19 +57,30 @@ function buildRequestIr() {
   if (!state.ir) return null;
   const activeTheme = getActiveThemeRecord();
   const activeHasOwnBg = Boolean(activeTheme?.surfaces?.coverBackgroundImage?.dataUrl);
+  const activeHasOwnClosingBg = Boolean(activeTheme?.surfaces?.closingBackgroundImage?.dataUrl);
   const pinnedProf = state.pinnedCoverBgThemeId
     ? state.customThemesById.get(state.pinnedCoverBgThemeId) ?? null
     : null;
   const pinnedBg = pinnedProf?.surfaces?.coverBackgroundImage ?? null;
+  const pinnedClosingBg = pinnedProf?.surfaces?.closingBackgroundImage ?? null;
 
-  // Apply pinned cover background whenever the user pinned another profile's cover image
-  // (or switched to a profile/preset that has no cover background of its own).
-  if (!pinnedBg?.dataUrl || (activeHasOwnBg && pinnedProf.id === activeTheme.id)) {
+  const needPinnedCover =
+    Boolean(pinnedBg?.dataUrl) && !(activeHasOwnBg && pinnedProf.id === activeTheme.id);
+  const needPinnedClosing =
+    Boolean(pinnedClosingBg?.dataUrl) && !(activeHasOwnClosingBg && pinnedProf.id === activeTheme.id);
+
+  if (!needPinnedCover && !needPinnedClosing) {
     return state.ir;
   }
 
   const clonedSlides = (state.ir.slides ?? []).map((slide, idx) => {
-    if (idx === 0 && slide.archetype === "cover" && !slide.backgroundImage?.dataUrl && !slide.backgroundImage?.path) {
+    if (
+      needPinnedCover &&
+      idx === 0 &&
+      slide.archetype === "cover" &&
+      !slide.backgroundImage?.dataUrl &&
+      !slide.backgroundImage?.path
+    ) {
       return {
         ...slide,
         backgroundImage: {
@@ -77,6 +88,21 @@ function buildRequestIr() {
           ext: pinnedBg.ext ?? "jpeg",
           coverDark: Boolean(pinnedProf.layout?.coverDark),
           coverTextZone: pinnedProf.layout?.coverTextZone ?? null,
+        },
+      };
+    }
+    if (
+      needPinnedClosing &&
+      slide.archetype === "closing" &&
+      !slide.backgroundImage?.dataUrl &&
+      !slide.backgroundImage?.path
+    ) {
+      return {
+        ...slide,
+        backgroundImage: {
+          dataUrl: pinnedClosingBg.dataUrl,
+          ext: pinnedClosingBg.ext ?? "jpeg",
+          closingDark: Boolean(pinnedProf.layout?.closingDark ?? pinnedClosingBg.closingDark),
         },
       };
     }

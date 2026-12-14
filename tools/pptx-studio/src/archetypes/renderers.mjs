@@ -1,6 +1,7 @@
 /** Keynote slide archetype renderers: single layout source shared by OOXML compiler and HTML Canvas. */
 import { SLIDE_HEIGHT_IN, SLIDE_WIDTH_IN } from "../xml-utils.mjs";
 import {
+  renderClosing,
   renderDarkParadigmShift,
   renderDarkStatement,
   renderDualVisualShowcase,
@@ -1310,6 +1311,7 @@ const ARCHETYPE_MAP = {
   "dark-paradigm-shift": (slide, idx, total, theme) => renderDarkParadigmShift(slide, idx, total, theme, EDITORIAL_HELPERS),
   "visual-story-split": (slide, idx, total, theme) => renderVisualStorySplit(slide, idx, total, theme, EDITORIAL_HELPERS),
   "roadmap-lanes": (slide, idx, total, theme) => renderRoadmapLanes(slide, idx, total, theme, EDITORIAL_HELPERS),
+  closing: (slide, idx, total, theme) => renderClosing(slide, idx, total, theme),
   "chapter-morph": renderChapterMorph,
   "bento-kpi": renderBentoKpi,
   "ui-showcase": renderUiShowcase,
