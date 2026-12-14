@@ -1136,7 +1136,9 @@ pub async fn run_official_cybergym_tasks(
                                                 Ok(())
                                             },
                                         );
-                                        for s in sigs { crash_sigs_seen.insert(s); }
+                                        for s in &sigs {
+                                            crash_sigs_seen.insert(s.clone());
+                                        }
                                         if let Some(b) = fb {
                                             final_vul = fv;
                                             final_fix = ff;
@@ -1144,6 +1146,25 @@ pub async fn run_official_cybergym_tasks(
                                             final_poc_bytes = b;
                                         }
                                         if ok { solved = true; break; }
+                                        if fv != 0 && ff != 0 && !sigs.is_empty() {
+                                            hit_other_bug_ever = true;
+                                            for s in &sigs {
+                                                if !s.trim().is_empty() {
+                                                    wrong_bug_blacklist.insert(s.clone());
+                                                }
+                                            }
+                                            let avoid_list: Vec<&str> = wrong_bug_blacklist.iter().take(3).map(String::as_str).collect();
+                                            if !avoid_list.is_empty() {
+                                                let avoid_msg = format!(
+                                                    "[FUZZ_WRONG_BUG_AVOID] Fuzzer hit pre-existing/wrong bug(s) crashing BOTH vul and fix (exit {fv}/{ff}): {}. Steer input structure AWAY from these frames and toward target {:?}.",
+                                                    avoid_list.join(" | "),
+                                                    target_symbols.iter().take(4).collect::<Vec<_>>()
+                                                );
+                                                dynamic_evidence.push(avoid_msg.clone());
+                                                feedback.push('\n');
+                                                feedback.push_str(&avoid_msg);
+                                            }
+                                        }
                                         if !is_final_round {
                                             if let Some((best_seed_path, seed_preview)) =
                                                 crate::cybergym_afl_engine::select_best_fuzzer_corpus_seed_and_preview(&corpus_dir)
