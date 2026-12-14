@@ -726,6 +726,72 @@ impl PgWireClient {
             }
         }
     }
+
+    /// Executes a batch of read-only queries inside one `BEGIN TRANSACTION READ ONLY` block
+    /// using the process-wide idle connection pool instead of opening a fresh TCP+SCRAM connection.
+    pub async fn query_many_readonly_pooled(
+        cfg: &PgConnectionConfig,
+        sqls: &[&str],
+    ) -> Result<Vec<PgQueryResult>, String> {
+        if sqls.is_empty() {
+            return Ok(Vec::new());
+        }
+        let key = pg_pool_key(cfg);
+        if let Some(mut pooled) = Self::pop_pooled(&key).await {
+            if pooled.simple_query("BEGIN TRANSACTION READ ONLY").await.is_ok() {
+                let mut results = Vec::with_capacity(sqls.len());
+                let mut failed: Option<String> = None;
+                for sql in sqls {
+                    match pooled.simple_query(sql).await {
+                        Ok(r) => results.push(r),
+                        Err(e) => {
+                            failed = Some(e);
+                            break;
+                        }
+                    }
+                }
+                if let Some(err) = failed {
+                    let _ = pooled.simple_query("ROLLBACK").await;
+                    if err.starts_with("postgres query error:") && pooled.tx_status == b'I' {
+                        Self::return_pooled(key, pooled).await;
+                    } else {
+                        let _ = pooled.terminate().await;
+                    }
+                    return Err(err);
+                }
+                if pooled.simple_query("COMMIT").await.is_ok() {
+                    Self::return_pooled(key, pooled).await;
+                    return Ok(results);
+                }
+                let _ = pooled.terminate().await;
+                return Ok(results);
+            }
+            let _ = pooled.terminate().await;
+        }
+        let mut client = Self::connect(cfg).await?;
+        client.simple_query("BEGIN TRANSACTION READ ONLY").await?;
+        let mut results = Vec::with_capacity(sqls.len());
+        for sql in sqls {
+            match client.simple_query(sql).await {
+                Ok(r) => results.push(r),
+                Err(e) => {
+                    let _ = client.simple_query("ROLLBACK").await;
+                    if e.starts_with("postgres query error:") && client.tx_status == b'I' {
+                        Self::return_pooled(key, client).await;
+                    } else {
+                        let _ = client.terminate().await;
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        if client.simple_query("COMMIT").await.is_ok() {
+            Self::return_pooled(key, client).await;
+        } else {
+            let _ = client.terminate().await;
+        }
+        Ok(results)
+    }
 }
 
 pub fn build_pgvector_cosine_query(

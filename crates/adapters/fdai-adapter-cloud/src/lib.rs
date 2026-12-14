@@ -47,7 +47,8 @@ impl AzureOpenAiConfig {
     /// falling back to `narrator_auto_selected` and explicit env vars.
     #[must_use]
     pub fn from_env_for_profile(profile: &str) -> Option<Self> {
-        let profile_key = model_routing_policy::ModelTaskProfile::parse(profile).as_str();
+        let parsed_profile = model_routing_policy::ModelTaskProfile::parse(profile);
+        let profile_key = parsed_profile.as_str();
         let env_endpoint = std::env::var("AZURE_OPENAI_ENDPOINT")
             .ok()
             .map(|s| s.trim().to_string())
@@ -62,7 +63,8 @@ impl AzureOpenAiConfig {
             .filter(|s| !s.is_empty());
 
         // When T1 latency auto-selection is enabled (default on unless FDAI_NARRATOR_AUTO_SELECT=0),
-        // prefer the fastest healthy T1 deployment persisted in resolved-models*.json.
+        // prefer the fastest healthy T1 deployment persisted in resolved-models*.json, failing over
+        // immediately when passive live telemetry shows a circuit trip or severe SLO breach.
         let auto_select_enabled = std::env::var("FDAI_NARRATOR_AUTO_SELECT")
             .ok()
             .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off"))
@@ -83,6 +85,10 @@ impl AzureOpenAiConfig {
             if let Some(mpath) = manifest_candidate {
                 if let Ok(raw) = std::fs::read_to_string(&mpath) {
                     if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw) {
+                        let now_s = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0);
                         let profile_sel = parsed
                             .get("profile_auto_selected")
                             .and_then(|m| m.get(profile_key))
@@ -105,6 +111,34 @@ impl AzureOpenAiConfig {
                                 .map(String::from)
                                 .or_else(|| env_endpoint.clone());
                             if let (Some(deployment), Some(endpoint)) = (dep, ep) {
+                                if parsed_profile.is_t1()
+                                    && model_routing_policy::is_deployment_passive_unhealthy_for_profile(
+                                        deployment,
+                                        parsed_profile,
+                                        now_s,
+                                    )
+                                {
+                                    if let Some((f_dep, f_ep, f_ver)) =
+                                        model_routing_policy::select_passive_healthy_t1_candidate(
+                                            &parsed,
+                                            parsed_profile,
+                                            deployment,
+                                            now_s,
+                                            env_endpoint.as_deref(),
+                                            env_api_version.as_deref(),
+                                        )
+                                    {
+                                        return Some(Self {
+                                            endpoint: f_ep,
+                                            deployment: f_dep,
+                                            api_version: f_ver,
+                                            token_endpoint_override: std::env::var(
+                                                "FDAI_AZURE_IMDS_ENDPOINT",
+                                            )
+                                            .ok(),
+                                        });
+                                    }
+                                }
                                 let api_ver = env_api_version
                                     .clone()
                                     .or_else(|| {
@@ -905,14 +939,18 @@ impl KeylessAzureAdapter {
         .map_err(|_| String::from("Azure OpenAI stream timed out"))??;
 
         let elapsed_ms = req_started.elapsed().as_millis() as u64;
+        let ttft_ms = acc
+            .first_delta_at
+            .map(|t| t.saturating_duration_since(req_started).as_millis() as u64);
         let now_s = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        model_routing_policy::record_passive_outcome(
+        model_routing_policy::record_passive_outcome_with_ttft(
             &cfg.deployment,
             status.as_u16(),
             Some(elapsed_ms),
+            ttft_ms,
             now_s,
         );
         if acc.text.trim().is_empty() {
@@ -1340,8 +1378,14 @@ impl KeylessAzureAdapter {
                     }
                 }
                 if let Some(effort) = raw_effort {
-                    let eff = if effort == "minimal" && !caps.supports_minimal_effort {
-                        "low"
+                    let eff = if effort == "minimal" {
+                        if caps.prefers_none_over_minimal {
+                            "none"
+                        } else if !caps.supports_minimal_effort {
+                            "low"
+                        } else {
+                            "minimal"
+                        }
                     } else {
                         effort
                     };

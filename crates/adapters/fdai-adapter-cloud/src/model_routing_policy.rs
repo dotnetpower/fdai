@@ -187,6 +187,8 @@ pub struct PassiveCircuitState {
     pub last_updated_epoch: u64,
     #[serde(default)]
     pub recent_total_ms: Vec<u64>,
+    #[serde(default)]
+    pub recent_ttft_ms: Vec<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -851,7 +853,7 @@ pub fn compute_multi_profile_routing(
 
 #[derive(Default)]
 struct PassiveCircuitRegistry {
-    by_deployment: BTreeMap<String, (PassiveCircuitState, VecDeque<u64>)>,
+    by_deployment: BTreeMap<String, (PassiveCircuitState, VecDeque<u64>, VecDeque<u64>)>,
 }
 
 fn passive_registry() -> &'static Mutex<PassiveCircuitRegistry> {
@@ -867,6 +869,17 @@ pub fn record_passive_outcome(
     total_ms: Option<u64>,
     now_secs: u64,
 ) {
+    record_passive_outcome_with_ttft(deployment, status_code, total_ms, None, now_secs);
+}
+
+/// Records an observed live inference outcome with optional Time-To-First-Token (`ttft_ms`).
+pub fn record_passive_outcome_with_ttft(
+    deployment: &str,
+    status_code: u16,
+    total_ms: Option<u64>,
+    ttft_ms: Option<u64>,
+    now_secs: u64,
+) {
     let dep = deployment.trim().to_ascii_lowercase();
     if dep.is_empty() {
         return;
@@ -874,10 +887,13 @@ pub fn record_passive_outcome(
     let Ok(mut guard) = passive_registry().lock() else {
         return;
     };
-    let (state, lat_win) = guard
-        .by_deployment
-        .entry(dep)
-        .or_insert_with(|| (PassiveCircuitState::default(), VecDeque::with_capacity(PASSIVE_LATENCY_WINDOW)));
+    let (state, lat_win, ttft_win) = guard.by_deployment.entry(dep).or_insert_with(|| {
+        (
+            PassiveCircuitState::default(),
+            VecDeque::with_capacity(PASSIVE_LATENCY_WINDOW),
+            VecDeque::with_capacity(PASSIVE_LATENCY_WINDOW),
+        )
+    });
     state.last_status_code = Some(status_code);
     state.last_updated_epoch = now_secs;
     if (200..=299).contains(&status_code) {
@@ -890,6 +906,13 @@ pub fn record_passive_outcome(
             }
             lat_win.push_back(ms);
             state.recent_total_ms = lat_win.iter().copied().collect();
+        }
+        if let Some(t_ms) = ttft_ms {
+            if ttft_win.len() >= PASSIVE_LATENCY_WINDOW {
+                ttft_win.pop_front();
+            }
+            ttft_win.push_back(t_ms);
+            state.recent_ttft_ms = ttft_win.iter().copied().collect();
         }
     } else if status_code == 429 || status_code == 0 || (500..=599).contains(&status_code) {
         state.consecutive_successes = 0;
@@ -915,7 +938,7 @@ pub fn snapshot_passive_circuits() -> BTreeMap<String, PassiveCircuitState> {
     guard
         .by_deployment
         .iter()
-        .map(|(k, (st, _))| (k.clone(), st.clone()))
+        .map(|(k, (st, _, _))| (k.clone(), st.clone()))
         .collect()
 }
 
@@ -928,6 +951,154 @@ pub fn median_passive_latency_ms(state: &PassiveCircuitState) -> Option<u64> {
     let mut sorted = state.recent_total_ms.clone();
     sorted.sort_unstable();
     sorted.get(sorted.len() / 2).copied()
+}
+
+/// Returns median passive TTFT latency for a deployment when recent streaming samples exist.
+#[must_use]
+pub fn median_passive_ttft_ms(state: &PassiveCircuitState) -> Option<u64> {
+    if state.recent_ttft_ms.is_empty() {
+        return None;
+    }
+    let mut sorted = state.recent_ttft_ms.clone();
+    sorted.sort_unstable();
+    sorted.get(sorted.len() / 2).copied()
+}
+
+/// Returns `true` when recent live traffic proves a deployment is circuit-broken or severely
+/// exceeding the profile's interactive latency/TTFT SLO, so `AzureOpenAiConfig::from_env_for_profile`
+/// can immediately fail over to the next healthy priority candidate without waiting for a probe cycle.
+#[must_use]
+pub fn is_deployment_passive_unhealthy_for_profile(
+    deployment: &str,
+    profile: ModelTaskProfile,
+    now_secs: u64,
+) -> bool {
+    let dep = deployment.trim().to_ascii_lowercase();
+    if dep.is_empty() {
+        return false;
+    }
+    let Ok(guard) = passive_registry().lock() else {
+        return false;
+    };
+    let Some((state, _, _)) = guard.by_deployment.get(&dep) else {
+        return false;
+    };
+    // Expire stale passive latency observations after the hysteresis cooldown window so
+    // recovered deployments can be re-evaluated cleanly.
+    if state.last_updated_epoch > 0
+        && now_secs.saturating_sub(state.last_updated_epoch) > DEFAULT_HYSTERESIS_COOLDOWN_SECS
+        && state.circuit_open_until_epoch <= now_secs
+    {
+        return false;
+    }
+    let thresholds = profile.default_thresholds();
+    if state.circuit_open_until_epoch > now_secs {
+        return true;
+    }
+    if state.consecutive_failures >= thresholds.max_consecutive_failures {
+        return true;
+    }
+    if let Some(ttft_med) = median_passive_ttft_ms(state) {
+        if ttft_med > thresholds.max_ttft_p50_ms.saturating_mul(2) {
+            return true;
+        }
+    }
+    if let Some(tot_med) = median_passive_latency_ms(state) {
+        if state.recent_total_ms.len() >= 2
+            && tot_med > thresholds.max_total_p50_ms.saturating_mul(2)
+        {
+            return true;
+        }
+        if state.recent_total_ms.len() == 1
+            && tot_med > thresholds.max_total_p50_ms.saturating_mul(3)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Selects the highest-priority passive-healthy T1 `(deployment, endpoint, api_version)` from
+/// `narrator_candidates` in `resolved-models*.json` when the pinned primary is circuit-broken
+/// or severely exceeding interactive latency/TTFT SLOs.
+#[must_use]
+pub fn select_passive_healthy_t1_candidate(
+    parsed_manifest: &serde_json::Value,
+    profile: ModelTaskProfile,
+    skip_deployment: &str,
+    now_secs: u64,
+    env_endpoint: Option<&str>,
+    env_api_version: Option<&str>,
+) -> Option<(String, String, String)> {
+    let candidates = parsed_manifest
+        .get("narrator_candidates")
+        .and_then(serde_json::Value::as_array)?;
+    let priority = priority_families_for_profile(profile);
+    let mut ranked: Vec<(usize, String, String, String)> = Vec::new();
+    for item in candidates {
+        let Some(dep) = item
+            .get("deployment")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        if dep.eq_ignore_ascii_case(skip_deployment) {
+            continue;
+        }
+        let family = item
+            .get("family")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .unwrap_or(dep);
+        if profile.is_t1() && is_deep_reasoning_family(family) {
+            continue;
+        }
+        if is_deployment_passive_unhealthy_for_profile(dep, profile, now_secs) {
+            continue;
+        }
+        let Some(endpoint) = item
+            .get("endpoint")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or(env_endpoint)
+        else {
+            continue;
+        };
+        let api_ver = env_api_version
+            .map(String::from)
+            .or_else(|| {
+                item.get("api_version")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+            })
+            .unwrap_or_else(|| String::from("2024-10-21"));
+        let fam_lc = family.to_ascii_lowercase();
+        let rank = priority
+            .iter()
+            .position(|p| *p == fam_lc)
+            .unwrap_or(priority.len().saturating_add(1));
+        ranked.push((
+            rank,
+            dep.to_string(),
+            endpoint.trim_end_matches('/').to_string(),
+            api_ver,
+        ));
+    }
+    ranked.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    let (_, deployment, endpoint, api_version) = ranked.into_iter().next()?;
+    Some((deployment, endpoint, api_version))
+}
+
+#[cfg(test)]
+pub fn reset_passive_registry_for_test() {
+    if let Ok(mut guard) = passive_registry().lock() {
+        guard.by_deployment.clear();
+    }
 }
 
 #[cfg(test)]
@@ -1005,6 +1176,63 @@ mod tests {
             Some("gpt-4.1-nano"),
         );
         assert!(closed.selected_deployment.is_none());
+    }
+
+    #[test]
+    fn passive_slo_breach_and_ttft_trigger_unhealthy_with_cooldown_expiry() {
+        let now = 50_000_u64;
+        let dep_slow = "test-passive-slow-luna-v1";
+        let dep_fast = "test-passive-fast-mini-v1";
+        let dep_ttft = "test-passive-slow-ttft-v1";
+
+        // Fast model within SLO stays healthy
+        record_passive_outcome_with_ttft(dep_fast, 200, Some(1_150), Some(480), now);
+        assert!(!is_deployment_passive_unhealthy_for_profile(
+            dep_fast,
+            ModelTaskProfile::T1Standard,
+            now + 5,
+        ));
+
+        // Single severe 11.4s stall (> 3x 2,500ms T1Standard SLO) immediately triggers failover
+        record_passive_outcome_with_ttft(dep_slow, 200, Some(11_385), Some(3_900), now);
+        assert!(is_deployment_passive_unhealthy_for_profile(
+            dep_slow,
+            ModelTaskProfile::T1Standard,
+            now + 5,
+        ));
+        // After hysteresis cooldown expires, deployment becomes eligible for re-evaluation
+        assert!(!is_deployment_passive_unhealthy_for_profile(
+            dep_slow,
+            ModelTaskProfile::T1Standard,
+            now + DEFAULT_HYSTERESIS_COOLDOWN_SECS + 10,
+        ));
+
+        // High TTFT (> 2x 1,500ms = 3,000ms) triggers failover even if total latency is moderate
+        record_passive_outcome_with_ttft(dep_ttft, 200, Some(4_200), Some(3_400), now);
+        assert!(is_deployment_passive_unhealthy_for_profile(
+            dep_ttft,
+            ModelTaskProfile::T1Standard,
+            now + 5,
+        ));
+
+        // Manifest failover selects highest-priority healthy T1 candidate
+        let manifest = serde_json::json!({
+            "narrator_candidates": [
+                {"deployment": dep_slow, "family": "gpt-6-luna", "endpoint": "https://example.openai.azure.com", "api_version": "2024-10-21"},
+                {"deployment": "test-failover-gpt-4.1-mini", "family": "gpt-4.1-mini", "endpoint": "https://example.openai.azure.com", "api_version": "2024-10-21"},
+                {"deployment": "test-failover-gpt-5.6-luna", "family": "gpt-5.6-luna", "endpoint": "https://example.openai.azure.com", "api_version": "2024-10-21"}
+            ]
+        });
+        let (picked_dep, _, _) = select_passive_healthy_t1_candidate(
+            &manifest,
+            ModelTaskProfile::T1Standard,
+            dep_slow,
+            now + 5,
+            None,
+            None,
+        )
+        .expect("must fail over to healthy candidate");
+        assert_eq!(picked_dep, "test-failover-gpt-5.6-luna");
     }
 
     #[test]

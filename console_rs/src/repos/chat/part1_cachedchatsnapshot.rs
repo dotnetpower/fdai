@@ -12,6 +12,7 @@ pub(super) struct CachedChatSnapshot {
     pub(super) links_total: i64,
     pub(super) distinct_link_types: i64,
     pub(super) broken_links: i64,
+    pub(super) connected_nodes: i64,
     pub(super) observed_resource_groups: Vec<ChatResourceGroupRow>,
     pub(super) resource_type_counts: Vec<(String, i64)>,
     pub(super) location_counts: Vec<(String, i64)>,

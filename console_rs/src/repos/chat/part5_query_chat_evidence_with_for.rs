@@ -445,33 +445,54 @@ pub async fn query_chat_evidence_with_form(
                                          'compute.vm-scale-set', 'object-storage', 'secret-store', 'container-registry', 'network.firewall', 'api-gateway' \
                                      ) \
                                    ORDER BY prio ASC, rtype ASC, rname ASC LIMIT 220";
-    let counts_and_freshness_sql = "SELECT \
-                         (SELECT count(*) FROM ontology_resource), \
-                         (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%'), \
-                         (SELECT count(*) FROM ontology_resource WHERE object_type = 'Rule'), \
-                         (SELECT count(*) FROM ontology_resource WHERE object_type = 'PolicyArtifact'), \
-                         (SELECT count(*) FROM ontology_resource WHERE id ILIKE '%focus-cost-export%'), \
-                         (SELECT count(DISTINCT object_type) FROM ontology_resource), \
-                         (SELECT count(*) FROM ontology_resource WHERE EXISTS (SELECT 1 FROM ontology_link l WHERE l.from_id = ontology_resource.id OR l.to_id = ontology_resource.id)), \
-                         (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%' AND (COALESCE(properties->>'type', '') = 'resource-group' OR (split_part(id, '/', 2) = 'resource-group' AND split_part(id, '/', 4) = ''))), \
-                         COALESCE((SELECT to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM inventory_snapshot WHERE status = 'active' ORDER BY completed_at DESC LIMIT 1), ''), \
-                         COALESCE((SELECT source FROM inventory_snapshot WHERE status = 'active' ORDER BY completed_at DESC LIMIT 1), ''), \
-                         COALESCE((SELECT min(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FROM ontology_resource WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%'), ''), \
-                         COALESCE((SELECT max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FROM ontology_resource WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%'), ''), \
-                         (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%' AND updated_at >= now() - interval '24 hours'), \
-                         (SELECT count(*) FROM audit_log WHERE created_at >= now() - interval '24 hours'), \
-                         (SELECT count(*) FROM operational_state_transition WHERE recorded_at >= now() - interval '24 hours'), \
-                         (SELECT count(*) FROM audit_log), \
-                         (SELECT max(seq) FROM audit_log), \
-                         COALESCE((SELECT max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FROM audit_log), ''), \
-                         (SELECT count(*) FROM conversation_outbound_delivery), \
-                         (SELECT count(*) FROM llm_invocation), \
-                         (SELECT count(*) FROM knowledge_chunk WHERE COALESCE((metadata->>'active')::boolean, true) = true), \
-                         ((SELECT count(*) FROM document_version WHERE active = true) + (SELECT count(*) FROM ontology_resource WHERE object_type = 'EvidenceArtifact' AND id LIKE 'doc:%')), \
-                         (SELECT count(*) FROM catalog_search_generation_document), \
-                         (SELECT count(*) FROM ontology_resource WHERE object_type = 'FrameworkControl'), \
-                         (SELECT count(*) FROM ontology_link), \
-                         (SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%')";
+    let counts_and_freshness_sql = "WITH res_stats AS ( \
+                             SELECT \
+                                 count(*) AS total_all, \
+                                 count(*) FILTER (WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%') AS azure_res, \
+                                 count(*) FILTER (WHERE object_type = 'Rule') AS rules_cnt, \
+                                 count(*) FILTER (WHERE object_type = 'PolicyArtifact') AS policies_cnt, \
+                                 count(*) FILTER (WHERE id ILIKE '%focus-cost-export%') AS focus_cost_cnt, \
+                                 count(DISTINCT object_type) AS distinct_types, \
+                                 count(*) FILTER (WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%' AND (COALESCE(properties->>'type', '') = 'resource-group' OR (split_part(id, '/', 2) = 'resource-group' AND split_part(id, '/', 4) = ''))) AS rg_cnt, \
+                                 COALESCE(min(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FILTER (WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%'), '') AS oldest_res, \
+                                 COALESCE(max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FILTER (WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%'), '') AS newest_res, \
+                                 count(*) FILTER (WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%' AND updated_at >= now() - interval '24 hours') AS updated_24h, \
+                                 count(*) FILTER (WHERE object_type = 'EvidenceArtifact' AND id LIKE 'doc:%') AS doc_ev_cnt, \
+                                 count(*) FILTER (WHERE object_type = 'FrameworkControl') AS fw_ctrl_cnt \
+                             FROM ontology_resource \
+                         ), \
+                         audit_stats AS ( \
+                             SELECT \
+                                 count(*) FILTER (WHERE created_at >= now() - interval '24 hours') AS audits_24h, \
+                                 count(*) AS audits_total, \
+                                 max(seq) AS max_seq, \
+                                 COALESCE(max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')), '') AS latest_audit \
+                             FROM audit_log \
+                         ), \
+                         inv_snap AS ( \
+                             SELECT \
+                                 COALESCE(to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS completed_at, \
+                                 COALESCE(source, '') AS source \
+                             FROM inventory_snapshot WHERE status = 'active' ORDER BY completed_at DESC LIMIT 1 \
+                         ) \
+                         SELECT \
+                             r.total_all, r.azure_res, r.rules_cnt, r.policies_cnt, r.focus_cost_cnt, r.distinct_types, \
+                             0::bigint, r.rg_cnt, \
+                             COALESCE((SELECT completed_at FROM inv_snap), ''), \
+                             COALESCE((SELECT source FROM inv_snap), ''), \
+                             r.oldest_res, r.newest_res, r.updated_24h, \
+                             a.audits_24h, \
+                             (SELECT count(*) FROM operational_state_transition WHERE recorded_at >= now() - interval '24 hours'), \
+                             a.audits_total, a.max_seq, a.latest_audit, \
+                             (SELECT count(*) FROM conversation_outbound_delivery), \
+                             (SELECT count(*) FROM llm_invocation), \
+                             (SELECT count(*) FROM knowledge_chunk WHERE COALESCE((metadata->>'active')::boolean, true) = true), \
+                             ((SELECT count(*) FROM document_version WHERE active = true) + r.doc_ev_cnt), \
+                             (SELECT count(*) FROM catalog_search_generation_document), \
+                             r.fw_ctrl_cnt, \
+                             (SELECT count(*) FROM ontology_link), \
+                             (SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%') \
+                         FROM res_stats r CROSS JOIN audit_stats a";
     let window_sql_interval: &'static str = match semantic_form
         .and_then(|f| f.time_window.as_deref())
         .map(str::trim)
@@ -622,10 +643,20 @@ pub async fn query_chat_evidence_with_form(
     let rag_unified_sql = build_rag_unified_sql(&kc_hybrid_order, true);
     let rag_unified_fallback_sql = build_rag_unified_sql(&kc_fallback_order, false);
 
-    let (match_q, counts_q, inc_q) = tokio::join!(
+    let (match_q, counts_q, inc_q, initial_rag_q_raw) = tokio::join!(
         db.query_single_readonly(&match_res_sql),
         db.query_single_readonly(counts_and_freshness_sql),
         db.query_single_readonly(inc_sql),
+        async {
+            if prompt.trim().is_empty() {
+                None
+            } else {
+                Some(match db.query_single_readonly(&rag_unified_sql).await {
+                    Ok(qr) => Ok(qr),
+                    Err(_) => db.query_single_readonly(&rag_unified_fallback_sql).await,
+                })
+            }
+        }
     );
     // Single bounded cold-start retry if counts_q transiently fails right after server restart
     let counts_res = match counts_q {
@@ -700,32 +731,65 @@ pub async fn query_chat_evidence_with_form(
             .collect()
     };
 
-    let links_meta_sql = "SELECT count(*), count(DISTINCT link_type), \
-                          count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = ontology_link.from_id) \
-                                              OR NOT EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = ontology_link.to_id)) \
-                          FROM ontology_link";
+    let links_meta_sql = "SELECT count(*), count(DISTINCT l.link_type), \
+                          count(*) FILTER (WHERE rf.id IS NULL OR rt.id IS NULL) \
+                          FROM ontology_link l \
+                          LEFT JOIN ontology_resource rf ON rf.id = l.from_id \
+                          LEFT JOIN ontology_resource rt ON rt.id = l.to_id";
+    let connected_nodes_sql = "SELECT count(*) FROM ( \
+                                   SELECT from_id AS nid FROM ontology_link \
+                                   UNION \
+                                   SELECT to_id AS nid FROM ontology_link \
+                               ) u";
+    let link_types_sql = "SELECT DISTINCT link_type FROM ontology_link ORDER BY link_type ASC LIMIT 80";
     let rule_findings_sql = "SELECT rule_id, COALESCE(NULLIF(trim(severity), ''), 'medium'), count(*) \
                              FROM ontology_finding \
                              GROUP BY 1, 2 \
                              ORDER BY 3 DESC, 1 ASC \
                              LIMIT 50";
     let was_cache_hit = cached_hit.is_some();
+    let initial_rag_rows: Option<Vec<(String, String, String, String, String, String, f64)>> =
+        initial_rag_q_raw.and_then(|res| {
+            res.ok().map(|u_res| {
+                u_res
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        (
+                            cell_str(row, 0),
+                            cell_str(row, 1),
+                            cell_str(row, 2),
+                            cell_str(row, 3),
+                            cell_str(row, 4),
+                            cell_str(row, 5),
+                            cell_str(row, 6).parse::<f64>().unwrap_or(1.0),
+                        )
+                    })
+                    .collect()
+            })
+        });
     let snapshot = if let Some(hit) = cached_hit {
         hit
     } else {
-        let (rg_q, type_loc_q, state_wl_q, rules_q, rule_findings_q, rag_unified_q_raw, links_cnt_q) = tokio::join!(
+        let (
+            rg_q,
+            type_loc_q,
+            state_wl_q,
+            rules_q,
+            rule_findings_q,
+            links_cnt_q,
+            connected_q,
+            link_types_q,
+        ) = tokio::join!(
             db.query_single_readonly(rg_inventory_sql),
             db.query_single_readonly(type_loc_sql),
             db.query_single_readonly(state_and_workloads_sql),
             db.query_single_readonly(rules_sql),
             db.query_single_readonly(rule_findings_sql),
-            db.query_single_readonly(&rag_unified_sql),
             db.query_single_readonly(links_meta_sql),
+            db.query_single_readonly(connected_nodes_sql),
+            db.query_single_readonly(link_types_sql),
         );
-        let rag_unified_q = match rag_unified_q_raw {
-            Ok(qr) => Ok(qr),
-            Err(_) => db.query_single_readonly(&rag_unified_fallback_sql).await,
-        };
         let lmr = links_cnt_q
             .ok()
             .and_then(|r| r.rows.into_iter().next())
@@ -733,6 +797,11 @@ pub async fn query_chat_evidence_with_form(
         let links_total = cell_i64(&lmr, 0).unwrap_or(0);
         let distinct_link_types = cell_i64(&lmr, 1).unwrap_or(0);
         let broken_links = cell_i64(&lmr, 2).unwrap_or(0);
+        let snap_connected_nodes = connected_q
+            .ok()
+            .and_then(|r| r.rows.into_iter().next())
+            .and_then(|row| cell_i64(&row, 0))
+            .unwrap_or(0);
         let observed_resource_groups: Vec<ChatResourceGroupRow> = rg_q
             .ok()
             .map(|r| {
@@ -868,26 +937,34 @@ pub async fn query_chat_evidence_with_form(
             .unwrap_or_default();
 
         let rag_raw_rows: Vec<(String, String, String, String, String, String, f64)> =
-            rag_unified_q
-                .ok()
-                .map(|u_res| {
-                    u_res
-                        .rows
-                        .iter()
-                        .map(|row| {
-                            (
-                                cell_str(row, 0),
-                                cell_str(row, 1),
-                                cell_str(row, 2),
-                                cell_str(row, 3),
-                                cell_str(row, 4),
-                                cell_str(row, 5),
-                                cell_str(row, 6).parse::<f64>().unwrap_or(1.0),
-                            )
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
+            if let Some(rows) = initial_rag_rows.as_ref() {
+                rows.clone()
+            } else {
+                let rag_unified_q = match db.query_single_readonly(&rag_unified_sql).await {
+                    Ok(qr) => Ok(qr),
+                    Err(_) => db.query_single_readonly(&rag_unified_fallback_sql).await,
+                };
+                rag_unified_q
+                    .ok()
+                    .map(|u_res| {
+                        u_res
+                            .rows
+                            .iter()
+                            .map(|row| {
+                                (
+                                    cell_str(row, 0),
+                                    cell_str(row, 1),
+                                    cell_str(row, 2),
+                                    cell_str(row, 3),
+                                    cell_str(row, 4),
+                                    cell_str(row, 5),
+                                    cell_str(row, 6).parse::<f64>().unwrap_or(1.0),
+                                )
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
 
         let snap_kst = if !newest_resource_updated_at.is_empty() {
             format_iso_utc_to_kst(&newest_resource_updated_at)
@@ -896,11 +973,7 @@ pub async fn query_chat_evidence_with_form(
         } else {
             String::from("현재 실측 스냅샷")
         };
-        let cached_link_types: Vec<String> = db
-            .query_single_readonly(
-                "SELECT DISTINCT link_type FROM ontology_link ORDER BY link_type ASC LIMIT 80",
-            )
-            .await
+        let cached_link_types: Vec<String> = link_types_q
             .map(|r| {
                 r.rows
                     .iter()
@@ -938,6 +1011,7 @@ pub async fn query_chat_evidence_with_form(
             links_total,
             distinct_link_types,
             broken_links,
+            connected_nodes: snap_connected_nodes,
             observed_resource_groups,
             resource_type_counts,
             location_counts,
@@ -954,6 +1028,11 @@ pub async fn query_chat_evidence_with_form(
         built
     };
 
+    let connected_nodes = if connected_nodes > 0 {
+        connected_nodes
+    } else {
+        snapshot.connected_nodes
+    };
     let links_total = snapshot.links_total;
     let distinct_link_types = snapshot.distinct_link_types;
     let broken_links = snapshot.broken_links;
@@ -966,31 +1045,8 @@ pub async fn query_chat_evidence_with_form(
     let observed_rules = snapshot.observed_rules;
     let rule_findings_total = snapshot.rule_findings_total;
     let rule_finding_counts = snapshot.rule_finding_counts;
-    let rag_raw_rows = if was_cache_hit && !prompt.trim().is_empty() {
-        let fresh_rag = match db.query_single_readonly(&rag_unified_sql).await {
-            Ok(qr) => Ok(qr),
-            Err(_) => db.query_single_readonly(&rag_unified_fallback_sql).await,
-        };
-        fresh_rag
-            .ok()
-            .map(|u_res| {
-                u_res
-                    .rows
-                    .iter()
-                    .map(|row| {
-                        (
-                            cell_str(row, 0),
-                            cell_str(row, 1),
-                            cell_str(row, 2),
-                            cell_str(row, 3),
-                            cell_str(row, 4),
-                            cell_str(row, 5),
-                            cell_str(row, 6).parse::<f64>().unwrap_or(1.0),
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or(snapshot.rag_raw_rows)
+    let rag_raw_rows = if was_cache_hit {
+        initial_rag_rows.unwrap_or(snapshot.rag_raw_rows)
     } else {
         snapshot.rag_raw_rows
     };

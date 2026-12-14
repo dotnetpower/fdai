@@ -477,8 +477,10 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
                     .or_else(|| {
                         if !req_busy_mode && (req_tier == "deep" || req_mode == "discussion") {
                             Some("medium")
-                        } else {
+                        } else if req_tier == "precise" {
                             Some("low")
+                        } else {
+                            Some("minimal")
                         }
                     });
             fn sanitize_history_content(raw: &str) -> String {
@@ -669,8 +671,10 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                         ));
                     }
                 }
-                let bragi_cache_seed = if !conv_history.is_empty()
-                    && !chat_session_hint.is_empty()
+                // Keep prompt_cache_key stable from Turn 1 onward whenever a session_id is present
+                // so Turn 2+ reuses Turn 1's cached system prompt + conversation prefix instead of
+                // switching keys between Turn 1 ("shared:bragi-v1") and Turn 2 ("sess:<id>").
+                let bragi_cache_seed = if !chat_session_hint.is_empty()
                     && !chat_session_hint.eq_ignore_ascii_case("active")
                 {
                     format!("sess:{chat_session_hint}")
