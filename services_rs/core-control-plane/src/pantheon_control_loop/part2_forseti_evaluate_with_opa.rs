@@ -174,6 +174,7 @@ pub(super) async fn forseti_evaluate_with_opa(
     // 5. Interpret OPA Policy-as-Code verdicts with Evidence-Governed Abstention.
     let mut current_open: Vec<(RuleMeta, &ProjectedRegoInput, String)> = Vec::new();
     let mut evaluated_compliant_pairs: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut outcome_rows: Vec<(String, String, &'static str)> = Vec::new();
     let mut compliant_checks = 0usize;
     let mut abstained_checks = 0usize;
     let mut verdict_events: Vec<VerdictEvent> = Vec::new();
@@ -191,6 +192,7 @@ pub(super) async fn forseti_evaluate_with_opa(
             if let Some(req_prop) = required_observed_prop_for_rule(&rule.rule_id) {
                 if !proj.observed_props.contains(req_prop) {
                     abstained_checks += 1;
+                    outcome_rows.push((rule.rule_id.clone(), proj.resource_ref.clone(), "abstained"));
                     continue;
                 }
             }
@@ -201,6 +203,7 @@ pub(super) async fn forseti_evaluate_with_opa(
             // MUST abstain rather than fabricating compliance.
             let Some(denied) = pkg_obj.and_then(|o| o.get("deny")).and_then(Value::as_bool) else {
                 abstained_checks += 1;
+                outcome_rows.push((rule.rule_id.clone(), proj.resource_ref.clone(), "abstained"));
                 continue;
             };
             if denied {
@@ -210,10 +213,12 @@ pub(super) async fn forseti_evaluate_with_opa(
                     .and_then(Value::as_str)
                     .unwrap_or("policy_violation")
                     .to_string();
+                outcome_rows.push((rule.rule_id.clone(), proj.resource_ref.clone(), "violated"));
                 current_open.push((rule.clone(), proj, reason));
             } else {
                 compliant_checks += 1;
                 resource_compliant += 1;
+                outcome_rows.push((rule.rule_id.clone(), proj.resource_ref.clone(), "compliant"));
                 evaluated_compliant_pairs.insert((rule.rule_id.clone(), proj.resource_ref.clone()));
             }
         }
@@ -490,6 +495,36 @@ pub(super) async fn forseti_evaluate_with_opa(
             &baseline_coverage,
         )
         .await;
+        if !outcome_rows.is_empty() {
+            let mut outcome_values: Vec<String> = Vec::with_capacity(outcome_rows.len().min(600));
+            for (rule_id, res_ref, outcome) in outcome_rows.iter().take(600) {
+                let kh = &sha256_hex(format!("{rule_id}|{res_ref}").as_bytes())[..16];
+                let kv_key = format!("baseline-evaluation:outcomes:{kh}");
+                let kv_val = json!({
+                    "rule_ref": rule_id,
+                    "resource_ref": res_ref,
+                    "outcome": outcome,
+                    "evaluated_at": now_iso,
+                    "source": PANTHEON_EVALUATOR_IDENTITY,
+                });
+                outcome_values.push(format!(
+                    "({}, {}::jsonb, NOW())",
+                    pg_quote_literal(&kv_key),
+                    pg_quote_literal(&kv_val.to_string()),
+                ));
+            }
+            let _ = client
+                .simple_query("DELETE FROM state_kv WHERE key LIKE 'baseline-evaluation:outcomes:%'")
+                .await;
+            for chunk in outcome_values.chunks(150) {
+                let sql = format!(
+                    "INSERT INTO state_kv (key, value, updated_at) VALUES {} \
+                     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()",
+                    chunk.join(", ")
+                );
+                let _ = client.simple_query(&sql).await;
+            }
+        }
     }
     let _ = client.terminate().await;
 

@@ -54,6 +54,8 @@ const ALLOWED_ACTION_OPERATIONS: &[&str] = &[
     "attach",
     "detach",
     "quarantine",
+    "restrict",
+    "revoke",
 ];
 const ALLOWED_ROLLBACK_CONTRACTS: &[&str] = &[
     "pr_revert",
