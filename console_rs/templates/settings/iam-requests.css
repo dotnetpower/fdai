@@ -480,11 +480,34 @@ body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .settings-body 
 }
 
 /* Compact row quick-action buttons inside IAM tables */
+[data-panel-id="settings-iam"] .sl-iam-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
 body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .settings-body .cs-btn.cs-btn-sm.sl-iam-row-act {
   min-height: 28px;
   padding: 3px 10px;
   font-size: 12px;
   white-space: nowrap;
+}
+
+body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .settings-body .cs-btn.cs-btn-sm.sl-iam-row-revoke {
+  color: var(--cs-bad-text, #b91c1c);
+  border-color: color-mix(in srgb, var(--cs-bad-text, #b91c1c) 32%, var(--cs-edge));
+}
+
+body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .settings-body .cs-btn.cs-btn-sm.sl-iam-row-revoke:hover {
+  background: color-mix(in srgb, var(--cs-bad-text, #b91c1c) 8%, var(--cs-card));
+}
+
+[data-panel-id="settings-iam"] .sl-iam-req-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 /* Azure IAM header split & wider select controls so labels never truncate */

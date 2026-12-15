@@ -554,3 +554,168 @@ async fn settings_slack_tenant_manifest_oauth_and_webhook_registration_contracts
         assert!(!body_str.contains("secretvalue9876"));
     }
 }
+
+#[tokio::test]
+async fn settings_iam_revoke_endpoints_and_multi_panel_db_degraded_contract() {
+    use axum::routing::get;
+    use tokio::net::TcpListener;
+
+    let app = build_router(offline_state());
+
+    let short_user_revoke = HttpRequest::builder()
+        .method("POST")
+        .uri("/api/v4/settings/iam/users/revoke")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "subject_id": "dev@contoso.com",
+                "reason": "too short"
+            })
+            .to_string(),
+        ));
+    assert!(short_user_revoke.is_ok());
+    if let Ok(req) = short_user_revoke {
+        let Ok(resp) = app.clone().oneshot(req).await;
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    let ok_user_revoke = HttpRequest::builder()
+        .method("POST")
+        .uri("/api/v4/settings/iam/users/revoke")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "subject_id": "dev@contoso.com",
+                "reason": "Offboarding completed after project handover."
+            })
+            .to_string(),
+        ));
+    assert!(ok_user_revoke.is_ok());
+    if let Ok(req) = ok_user_revoke {
+        let Ok(resp) = app.clone().oneshot(req).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        if let Some(body) = read_json(resp).await {
+            assert_eq!(body["revoked"], json!(true));
+            assert_eq!(body["validated"], json!(true));
+        }
+    }
+
+    let bad_agent_revoke = HttpRequest::builder()
+        .method("POST")
+        .uri("/api/v4/settings/iam/assignments/revoke")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "agent": "NotAnAgent",
+                "duty": "primary",
+                "reason": "Rotating on-call stewardship override cleanly."
+            })
+            .to_string(),
+        ));
+    assert!(bad_agent_revoke.is_ok());
+    if let Ok(req) = bad_agent_revoke {
+        let Ok(resp) = app.clone().oneshot(req).await;
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    let ok_steward_revoke = HttpRequest::builder()
+        .method("POST")
+        .uri("/api/v4/settings/iam/assignments/revoke")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "agent": "Odin",
+                "duty": "primary",
+                "reason": "Rotating on-call stewardship override cleanly."
+            })
+            .to_string(),
+        ));
+    assert!(ok_steward_revoke.is_ok());
+    if let Ok(req) = ok_steward_revoke {
+        let Ok(resp) = app.clone().oneshot(req).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        if let Some(body) = read_json(resp).await {
+            assert_eq!(body["revoked"], json!(true));
+            assert_eq!(body["agent"], json!("Odin"));
+            assert_eq!(body["duty"], json!("primary"));
+        }
+    }
+
+    let mock_op = Router::new()
+        .route("/iam/self", get(|| async { axum::Json(json!({ "principal": { "subject_id": "owner@org", "role": "Owner" } })) }))
+        .route("/me/context", get(|| async { axum::Json(json!({ "locale": "ko", "timezone": "Asia/Seoul" })) }))
+        .route("/runtime/settings", get(|| async { axum::Json(json!({ "autonomy_default": "shadow" })) }))
+        .route("/system/data-sources", get(|| async { axum::Json(json!({ "sources": [] })) }))
+        .route("/routes", get(|| async { axum::Json(json!({ "routes": [] })) }));
+    if let Ok(listener) = TcpListener::bind("127.0.0.1:0").await {
+        if let Ok(addr) = listener.local_addr() {
+            let srv = tokio::spawn(async move {
+                let _ = axum::serve(listener, mock_op).await;
+            });
+            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("."));
+            let mut state = AppState::from_repo_root(root, format!("http://{addr}"));
+            state.db = crate::db::DbHandle::from_dsn_opt(
+                Some("postgres://127.0.0.1:59994/fdai"),
+                false,
+            );
+            let degraded_app = build_router(state);
+            for path in [
+                "/api/v4/settings/summary",
+                "/api/v4/settings/general",
+                "/api/v4/settings/environment",
+            ] {
+                if let Ok(req) = HttpRequest::builder().method("GET").uri(path).body(Body::empty()) {
+                    let Ok(resp) = degraded_app.clone().oneshot(req).await;
+                    assert_eq!(resp.status(), StatusCode::OK, "path={path}");
+                    if let Some(body) = read_json(resp).await {
+                        assert_eq!(body["db_connected"], json!(false), "path={path}");
+                        assert_eq!(body["db_degraded"], json!(true), "path={path}");
+                    }
+                }
+            }
+            srv.abort();
+        }
+    }
+
+    for marker in [
+        "id=\"slIamRevokeUserCard\"",
+        "id=\"slIamRevokeStewardCard\"",
+        "id=\"slIamReqSearch\"",
+        "id=\"slIamReqRoleFilter\"",
+        "data-iam-revoke-user",
+        "data-iam-revoke-steward",
+        "td.colSpan = 5;",
+    ] {
+        assert!(
+            TEMPLATE.contains(marker),
+            "settings.html missing IAM v2 lifecycle contract marker: {marker}"
+        );
+    }
+
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for rel in [
+        "templates/settings/style.css",
+        "templates/settings/style-responsive.css",
+        "templates/settings/iam-requests.css",
+        "templates/settings/scripts/00-settings-i18n.js",
+        "templates/settings/scripts/00b-settings-i18n-rules.js",
+        "templates/settings/scripts/02-normalize-settings-item-id.js",
+        "templates/settings/scripts/02a-settings-filters-and-iam-helpers.js",
+        "templates/settings/scripts/04-hydrate-models-panel.js",
+        "templates/settings/scripts/04b-hydrate-iam-panel.js",
+        "src/domains/settings/part3_settings_iam_azure_groups_ge.rs",
+        "src/domains/settings/part3b_iam_lifecycle.rs",
+    ] {
+        let p = manifest_dir.join(rel);
+        if let Ok(content) = std::fs::read_to_string(&p) {
+            let line_count = content.lines().count();
+            assert!(
+                line_count <= 2000,
+                "SRP 2000-line ceiling exceeded for {rel}: {line_count} lines"
+            );
+        }
+    }
+}

@@ -298,6 +298,37 @@ vm_forensic_inspection_mode    = "off"</pre>
                       </table>
                     </div>
                 </div>
+                <div class="settings-group" id="slIamRevokeUserCard" hidden>
+                  <div class="card-head">
+                    <div>
+                      <div class="insp-title">사용자 · 그룹 역할 회수 (감사 기록 보존)</div>
+                      <div class="wb-item-sub">콘솔에 할당된 역할을 안전하게 회수합니다. 본인 Owner 역할 및 마지막 활성 Owner는 잠금 방지를 위해 회수할 수 없습니다.</div>
+                    </div>
+                    <div class="toolbar-inline">
+                      <span class="sl-scope-meta" id="slIamRevokeUserTargetBadge">대상 미선택</span>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slIamCloseRevokeUserBtn">닫기</button>
+                    </div>
+                  </div>
+                  <div class="sl-iam-form-grid">
+                    <label class="sl-field-stack" for="slIamRevokeUserSubject">
+                      <span>회수 대상 식별자</span>
+                      <input type="text" class="cs-input" id="slIamRevokeUserSubject" maxlength="200" readonly aria-label="회수 대상 사용자 또는 그룹 식별자">
+                    </label>
+                    <label class="sl-field-stack sl-iam-span-full" for="slIamRevokeUserReason">
+                      <span>회수 사유 (최소 10자 필수 · <span id="slIamRevokeUserReasonChar" aria-live="polite">0 / 10자</span>)</span>
+                      <input type="text" class="cs-input" id="slIamRevokeUserReason" maxlength="500" aria-describedby="slIamRevokeUserFeedback" placeholder="빠른 사유를 선택하거나 역할 회수 사유를 입력하세요 (최소 10자)" aria-label="역할 회수 사유">
+                    </label>
+                  </div>
+                  <div class="sl-iam-quick-chips" role="group" aria-label="역할 회수 빠른 사유 선택">
+                    <button type="button" class="sl-iam-chip" data-iam-revoke-user-chip="프로젝트 종료 및 담당자 인수인계 완료에 따라 콘솔 역할을 회수합니다.">프로젝트 종료 · 인수인계</button>
+                    <button type="button" class="sl-iam-chip" data-iam-revoke-user-chip="최소 권한 원칙 정기 점검 결과 불필요한 콘솔 역할 할당을 회수합니다.">최소 권한 정기 점검</button>
+                    <button type="button" class="sl-iam-chip" data-iam-revoke-user-chip="퇴사 또는 조직 이동으로 인해 운영 접근 권한을 즉시 회수합니다.">퇴사 · 조직 이동</button>
+                  </div>
+                  <div class="card-head" style="align-items:center">
+                    <span class="wb-item-sub" id="slIamRevokeUserFeedback" role="status" aria-live="polite">회수 이력은 감사 로그에 영구 보존됩니다.</span>
+                    <button type="button" class="cs-btn cs-btn-sm sl-iam-row-revoke" id="slIamConfirmRevokeUserBtn" data-action-risk="write">역할 회수 확정</button>
+                  </div>
+                </div>
                 <div class="settings-group" id="slIamAssignUserCard" hidden>
                   <div class="card-head">
                     <div>
@@ -457,6 +488,44 @@ vm_forensic_inspection_mode    = "off"</pre>
                     <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slIamAssignStewardBtn" data-action-risk="write">담당자 배정 저장</button>
                   </div>
                 </div>
+                <div class="settings-group" id="slIamRevokeStewardCard" hidden>
+                  <div class="card-head">
+                    <div>
+                      <div class="insp-title">운영 에이전트 담당 배정 해제 (감사 기록 보존)</div>
+                      <div class="wb-item-sub">콘솔에서 수동 지정한 에이전트 담당자 오버라이드를 해제합니다. 해제 이력은 감사 로그에 남습니다.</div>
+                    </div>
+                    <div class="toolbar-inline">
+                      <span class="sl-scope-meta" id="slIamRevokeStewardTargetBadge">대상 미선택</span>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slIamCloseRevokeStewardBtn">닫기</button>
+                    </div>
+                  </div>
+                  <div class="sl-iam-form-grid">
+                    <label class="sl-field-stack" for="slIamRevokeStewardAgent">
+                      <span>대상 에이전트</span>
+                      <input type="text" class="cs-input" id="slIamRevokeStewardAgent" maxlength="64" readonly aria-label="해제 대상 에이전트">
+                    </label>
+                    <label class="sl-field-stack" for="slIamRevokeStewardDuty">
+                      <span>해제할 직무</span>
+                      <select class="cs-select" id="slIamRevokeStewardDuty" aria-label="해제할 담당 직무">
+                        <option value="primary">주 담당 (Primary)</option>
+                        <option value="backup">예비 담당 (Backup)</option>
+                        <option value="escalation">에스컬레이션 (Escalation)</option>
+                      </select>
+                    </label>
+                    <label class="sl-field-stack sl-iam-span-full" for="slIamRevokeStewardReason">
+                      <span>해제 사유 (최소 10자 필수 · <span id="slIamRevokeStewardReasonChar" aria-live="polite">0 / 10자</span>)</span>
+                      <input type="text" class="cs-input" id="slIamRevokeStewardReason" maxlength="500" aria-describedby="slIamRevokeStewardFeedback" placeholder="빠른 사유를 선택하거나 배정 해제 사유를 입력하세요 (최소 10자)" aria-label="담당 배정 해제 사유">
+                    </label>
+                  </div>
+                  <div class="sl-iam-quick-chips" role="group" aria-label="담당 해제 빠른 사유 선택">
+                    <button type="button" class="sl-iam-chip" data-iam-revoke-steward-chip="교대 근무 일정 변경에 따라 기존 콘솔 담당자 배정을 해제합니다.">교대 일정 변경</button>
+                    <button type="button" class="sl-iam-chip" data-iam-revoke-steward-chip="기본 조직 담당자 매핑으로 복귀하기 위해 수동 오버라이드를 해제합니다.">기본 매핑 복귀</button>
+                  </div>
+                  <div class="card-head" style="align-items:center">
+                    <span class="wb-item-sub" id="slIamRevokeStewardFeedback" role="status" aria-live="polite">해제 시 콘솔 수동 배정만 종료되며 기본 조직 정책은 유지됩니다.</span>
+                    <button type="button" class="cs-btn cs-btn-sm sl-iam-row-revoke" id="slIamConfirmRevokeStewardBtn" data-action-risk="write">담당 배정 해제</button>
+                  </div>
+                </div>
                 </div>
                 <div id="slIamPanel-requests" role="tabpanel" data-iam-subpanel="iam-requests" style="display:grid;gap:16px" hidden>
                 <div class="settings-group" id="slIamInboxGroup">
@@ -468,7 +537,19 @@ vm_forensic_inspection_mode    = "off"</pre>
                       </div>
                       <p class="sl-iam-section-sub">빠른 검토 사유를 선택하거나 사유(20자 이상)를 입력한 뒤 승인·반려하세요. 요청자 본인은 자신의 요청을 검토할 수 없습니다.</p>
                     </div>
-                    <div class="toolbar-inline">
+                    <div class="toolbar-inline sl-iam-req-toolbar">
+                      <div class="search-wrap" style="flex:1 1 180px">
+                        <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+                        <input type="search" class="cs-input search-input" id="slIamReqSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="요청자·대상·ID·사유 검색..." aria-label="권한 요청 검색">
+                      </div>
+                      <select class="cs-select" id="slIamReqRoleFilter" aria-label="요청 역할 필터" style="height:32px;min-height:32px;font-size:12.5px">
+                        <option value="all">요청 역할: 전체</option>
+                        <option value="Owner">소유자 (Owner)</option>
+                        <option value="Approver">승인자 (Approver)</option>
+                        <option value="Contributor">엔지니어 (Contributor)</option>
+                        <option value="Reader">조회자 (Reader)</option>
+                      </select>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slIamReqResetBtn" data-action-surface="none" hidden>초기화</button>
                       <button type="button" class="cs-btn cs-btn-sm sl-iam-btn-toggle" id="slIamToggleNewReqBtn" aria-expanded="false" aria-controls="slIamNewReqCard">+ 신규 권한 요청</button>
                     </div>
                   </div>
