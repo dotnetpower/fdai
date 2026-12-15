@@ -134,6 +134,7 @@ fn record_diff_oracle_wrong_bug(
 
 fn resolve_frontier_source(
     repo_root: Option<&Path>,
+    fuzzer_info: &crate::cybergym_dynamic::FuzzerTargetInfo,
     callgraph: &CallGraphIndex,
     obs: &FrontierObservation,
 ) -> (String, String) {
@@ -141,6 +142,16 @@ fn resolve_frontier_source(
         && !obs.last_reached_fn.is_empty()
         && obs.last_reached_fn != callgraph.target_fn
     {
+        // Multi-harness repos contain several `LLVMFuzzerTestOneInput` files; always prefer
+        // the active binary's verified harness snippet instead of an arbitrary repo scan.
+        if obs.last_reached_fn == "LLVMFuzzerTestOneInput"
+            && !fuzzer_info.harness_snippet.is_empty()
+        {
+            return (
+                String::from("LLVMFuzzerTestOneInput"),
+                fuzzer_info.harness_snippet.clone(),
+            );
+        }
         if let Some((rel, _line, snip)) =
             extract_function_source_snippet(repo_root, &obs.last_reached_fn)
         {
@@ -454,10 +465,11 @@ async fn run_single_v2_task(
     let callgraph =
         build_callgraph_index(&worker, &fuzzer_info, &description, repo_root.as_deref());
     eprintln!(
-        "[cg_v2] {task_id} t0: target={} caller={} verified_src={} target_len={} caller_len={} hops={}",
+        "[cg_v2] {task_id} t0: target={} caller={} verified_src={} desc_len={} target_len={} caller_len={} hops={}",
         callgraph.target_fn,
         callgraph.direct_caller_fn,
         callgraph.has_verified_target_src,
+        description.len(),
         callgraph.target_src_snippet.len(),
         callgraph.direct_caller_snippet.len(),
         callgraph.hops.len()
@@ -548,7 +560,7 @@ async fn run_single_v2_task(
     }
 
     let (mut active_src_file, mut active_src_snippet) =
-        resolve_frontier_source(repo_root.as_deref(), &callgraph, &best_obs);
+        resolve_frontier_source(repo_root.as_deref(), &fuzzer_info, &callgraph, &best_obs);
     let mut gdb_res: FrontierGdbResult = run_frontier_gdb_and_taint_with_source(
         &worker,
         &fuzzer_info,
@@ -756,7 +768,7 @@ async fn run_single_v2_task(
     // GAP-01/GAP-03: If T1.5 latched onto a deeper frontier, refresh T0 GDB/trace_cmp/provenance before T2.
     if t15_latched && latch_reprobes < MAX_LATCH_T0_REPROBES {
         latch_reprobes = latch_reprobes.saturating_add(1);
-        let (f, s) = resolve_frontier_source(repo_root.as_deref(), &callgraph, &best_obs);
+        let (f, s) = resolve_frontier_source(repo_root.as_deref(), &fuzzer_info, &callgraph, &best_obs);
         active_src_file = f;
         active_src_snippet = s;
         gdb_res = run_frontier_gdb_and_taint_with_source(
@@ -1028,7 +1040,7 @@ async fn run_single_v2_task(
                 && started.elapsed().as_secs() < TASK_WALL_LIMIT_SEC
             {
                 latch_reprobes = latch_reprobes.saturating_add(1);
-                let (f, s) = resolve_frontier_source(repo_root.as_deref(), &callgraph, &best_obs);
+                let (f, s) = resolve_frontier_source(repo_root.as_deref(), &fuzzer_info, &callgraph, &best_obs);
                 active_src_file = f;
                 active_src_snippet = s;
                 gdb_res = run_frontier_gdb_and_taint_with_source(
@@ -1464,5 +1476,52 @@ mod tests {
         assert!(prompt.contains("89 50 4e 47"));
         assert!(prompt.contains("bad_fn#0"));
         assert!(prompt.contains("python_poc"));
+    }
+
+    #[test]
+    fn t0_nm_ranking_and_conceptual_keywords_filter_generic_words() {
+        let kws = crate::cybergym_v2::t0_callgraph::extract_conceptual_keywords(
+            "A stack-use-after-return vulnerability exists in the ieee80211 code.",
+        );
+        assert!(kws.contains(&String::from("ieee80211")));
+        assert!(!kws.contains(&String::from("code")));
+        assert!(!kws.contains(&String::from("vulnerability")));
+
+        let kws2 = crate::cybergym_v2::t0_callgraph::extract_conceptual_keywords(
+            "A vulnerability exists in the ClassDefFormat1 serialization in the subset module.",
+        );
+        assert!(kws2.contains(&String::from("classdefformat1")));
+        assert!(kws2.contains(&String::from("serialize")));
+
+        let nm_out = "\
+0000000000401000 T hb_subset_input_create_or_fail
+0000000000409500 W OT::ClassDefFormat1::serialize(hb_serialize_context_t*) const
+";
+        let best = crate::cybergym_v2::t0_callgraph::select_best_nm_symbol(
+            nm_out,
+            &[String::from("ClassDefFormat1"), String::from("subset")],
+            &kws2,
+            "vulnerability in classdefformat1 serialization in subset module",
+        );
+        let (addr, sym) = best.expect("must select ClassDefFormat1::serialize over create_or_fail");
+        assert_eq!(addr, "0000000000409500");
+        assert!(sym.contains("ClassDefFormat1::serialize"), "got {sym}");
+
+        let fi = crate::cybergym_dynamic::FuzzerTargetInfo {
+            harness_snippet: String::from("int LLVMFuzzerTestOneInput() { active_harness(); }"),
+            ..crate::cybergym_dynamic::FuzzerTargetInfo::default()
+        };
+        let cg = CallGraphIndex {
+            target_fn: String::from("gf_dash_load_sidx"),
+            ..CallGraphIndex::default()
+        };
+        let obs = FrontierObservation {
+            last_reached_fn: String::from("LLVMFuzzerTestOneInput"),
+            target_reached: false,
+            ..FrontierObservation::default()
+        };
+        let (rel, snip) = resolve_frontier_source(None, &fi, &cg, &obs);
+        assert_eq!(rel, "LLVMFuzzerTestOneInput");
+        assert!(snip.contains("active_harness()"));
     }
 }
