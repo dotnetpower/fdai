@@ -163,9 +163,21 @@ impl BootstrapDefaults {
         let default_lang = std::env::var("FDAI_BOOTSTRAP_LANG")
             .or_else(|_| std::env::var("FDAI_CONSOLE_DEFAULT_LANG"))
             .or_else(|_| std::env::var("FDAI_DEFAULT_LANG"))
+            .or_else(|_| std::env::var("FDAI_LANG"))
             .ok()
             .and_then(|s| validate_bootstrap_lang(&s).ok())
-            .unwrap_or_else(|| String::from("en"));
+            .unwrap_or_else(|| {
+                let locale = std::env::var("LC_ALL")
+                    .or_else(|_| std::env::var("LANG"))
+                    .unwrap_or_default()
+                    .trim()
+                    .to_ascii_lowercase();
+                if locale == "ko" || locale.starts_with("ko_") || locale.starts_with("ko-") {
+                    String::from("ko")
+                } else {
+                    String::from("en")
+                }
+            });
         Self {
             runtime_platform,
             database_placement,

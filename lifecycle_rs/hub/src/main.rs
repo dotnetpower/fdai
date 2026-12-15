@@ -4,6 +4,8 @@ use fdai_hub::hub_bootstrap::{
 };
 use std::path::PathBuf;
 
+const PUBLIC_RELEASE_HUB_URL: &str = "https://hub.msfdai.com";
+
 include!(concat!(env!("OUT_DIR"), "/embedded_spa.rs"));
 
 fn materialize_embedded_spa_dir() -> Option<PathBuf> {
@@ -31,6 +33,42 @@ fn materialize_embedded_spa_dir() -> Option<PathBuf> {
         Some(root)
     } else {
         None
+    }
+}
+
+fn command_on_path(bin: &str) -> bool {
+    let Some(path_var) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&path_var).any(|dir| dir.join(bin).is_file())
+}
+
+fn print_bootstrap_banner(host: &str, port: u16, defaults: &BootstrapDefaults) {
+    let ui_url = format!("http://{host}:{port}/");
+    let setup_url = format!("http://{host}:{port}/setup");
+    let az_installed = command_on_path("az");
+    if defaults.default_lang == "ko" {
+        println!();
+        println!("FDAI Lifecycle Hub 실행 중 (v{})", env!("CARGO_PKG_VERSION"));
+        println!("  Lifecycle Hub UI      : {ui_url}");
+        println!("  Azure 배포 마법사     : {setup_url}");
+        println!("  Release Hub           : {}", defaults.release_hub_url);
+        if !az_installed {
+            println!("  참고: Azure 배포를 진행하려면 Azure CLI(az) 설치 및 'az login'이 필요합니다.");
+        }
+        println!("  브라우저에서 위 주소를 열어 진행하세요. 종료하려면 Ctrl+C를 누르세요.");
+        println!();
+    } else {
+        println!();
+        println!("FDAI Lifecycle Hub running (v{})", env!("CARGO_PKG_VERSION"));
+        println!("  Lifecycle Hub UI      : {ui_url}");
+        println!("  Azure Setup Wizard    : {setup_url}");
+        println!("  Release Hub           : {}", defaults.release_hub_url);
+        if !az_installed {
+            println!("  Tip: Install Azure CLI ('az') and run 'az login' to deploy into Azure.");
+        }
+        println!("  Open the URL above in your browser. Press Ctrl+C to stop.");
+        println!();
     }
 }
 
@@ -78,7 +116,12 @@ async fn main() {
     let mut db_arg = defaults.database_placement.clone();
     let mut mode_arg = defaults.deployment_mode.clone();
     let mut region_arg = defaults.region.clone();
-    let mut release_hub_arg = defaults.release_hub_url.clone();
+    let mut release_hub_arg = if is_bootstrap_start && std::env::var("FDAI_RELEASE_HUB_URL").is_err()
+    {
+        String::from(PUBLIC_RELEASE_HUB_URL)
+    } else {
+        defaults.release_hub_url.clone()
+    };
     let mut edition_arg = defaults.edition.clone();
     let mut lang_arg = defaults.default_lang.clone();
     let mut args: Vec<String> = Vec::new();
@@ -173,14 +216,7 @@ async fn main() {
         cfg.static_dir = materialize_embedded_spa_dir();
     }
     if print_launch_url {
-        println!(
-            "FDAI Lifecycle Hub UI         : http://{}:{}/",
-            cfg.host, cfg.port
-        );
-        println!(
-            "FDAI Lifecycle Hub Bootstrap  : http://{}:{}/setup",
-            cfg.host, cfg.port
-        );
+        print_bootstrap_banner(&cfg.host, cfg.port, &defaults);
     }
     let service_routes = fdai_hub::build_service_axum_routes_with_bootstrap(defaults);
     if let Err(err) = fdai_http_runtime::serve_axum_http_with_routes(cfg, router, service_routes).await {
