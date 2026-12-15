@@ -170,6 +170,26 @@ pub fn extract_blocking_branch_from_source(
             continue;
         }
         let cond = code[open + 1..close].trim();
+        let cond_low = cond.to_ascii_lowercase().replace(' ', "");
+        if matches!(
+            cond_low.as_str(),
+            "size<1"
+                | "size==0"
+                | "size<=0"
+                | "len<1"
+                | "len==0"
+                | "len<=0"
+                | "length<1"
+                | "length==0"
+                | "data==null"
+                | "data==nullptr"
+                | "!data"
+                | "!size"
+        ) || cond_low.contains("size<sizeof")
+            || cond_low.contains("length<sizeof")
+        {
+            continue;
+        }
         for op in ["==", "!=", "<=", ">=", "<", ">", "&"] {
             if let Some((lhs_raw, rhs_raw)) = cond.split_once(op) {
                 let lhs = lhs_raw.trim();

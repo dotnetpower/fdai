@@ -262,7 +262,12 @@ fn search_fn_definition_in_repo(repo_root: &Path, fn_name: &str) -> Option<(Path
                     && !line.trim_end().ends_with(';')
                 {
                     let line_no = (idx + 1) as u32;
-                    let snippet = read_source_window(&path, line_no, 25).unwrap_or_default();
+                    let snippet = read_source_span(
+                        &path,
+                        line_no.saturating_sub(4).max(1),
+                        line_no.saturating_add(58),
+                    )
+                    .unwrap_or_default();
                     return Some((path, line_no, snippet));
                 }
             }
@@ -507,31 +512,54 @@ fn collect_callsite_snippets_in_repo(
                 }
             }
             for ln in site_lines {
-                let win_start = ln.saturating_sub(18).max(1);
-                let win_end = ln.saturating_add(18);
-                if let Some(last) = windows.last_mut() {
-                    if last.0 == path && win_start <= last.3.saturating_add(16) {
-                        last.3 = last.3.max(win_end);
-                        continue;
-                    }
+                if windows.len() >= max_sites {
+                    break;
                 }
-                if windows.len() < max_sites {
-                    windows.push((path.clone(), rel.clone(), win_start, win_end));
-                }
+                let win_start = ln.saturating_sub(24).max(1);
+                let win_end = ln.saturating_add(8);
+                windows.push((path.clone(), rel.clone(), win_start, win_end));
             }
         }
     }
     if windows.is_empty() {
         return String::new();
     }
-    let total_budget = 2_550_usize;
+    let total_budget = 2_580_usize;
     let per_win_budget = (total_budget / windows.len()).max(650);
     let mut chunks: Vec<String> = Vec::with_capacity(windows.len());
     for (path, rel, start_l, end_l) in windows {
-        if let Some(snip) = read_source_span(&path, start_l, end_l) {
+        if let Some(raw_snip) = read_source_span(&path, start_l, end_l) {
+            let min_indent = raw_snip
+                .lines()
+                .filter_map(|l| l.split_once(" | ").map(|(_, c)| c))
+                .filter(|c| !c.trim().is_empty())
+                .map(|c| c.len().saturating_sub(c.trim_start_matches(' ').len()))
+                .min()
+                .unwrap_or(0);
+            let mut dedented = String::with_capacity(raw_snip.len());
+            for l in raw_snip.lines() {
+                if min_indent >= 2 {
+                    if let Some((pfx, code)) = l.split_once(" | ") {
+                        let s = if code.len() >= min_indent
+                            && code.as_bytes()[..min_indent].iter().all(|b| *b == b' ')
+                        {
+                            &code[min_indent..]
+                        } else {
+                            code
+                        };
+                        dedented.push_str(pfx);
+                        dedented.push('|');
+                        dedented.push_str(s);
+                        dedented.push('\n');
+                        continue;
+                    }
+                }
+                dedented.push_str(l);
+                dedented.push('\n');
+            }
             let header = format!("--- CALLSITE {rel}:{start_l}-{end_l} ---\n");
             let body_cap = per_win_budget.saturating_sub(header.len());
-            let body: String = snip.chars().take(body_cap).collect();
+            let body: String = dedented.chars().take(body_cap).collect();
             chunks.push(format!("{header}{body}"));
         }
     }
@@ -626,6 +654,30 @@ fn find_static_caller_in_repo(
                                             | "template"
                                             | "extern"
                                             | "static_assert"
+                                            | "copyright"
+                                            | "license"
+                                            | "bool"
+                                            | "void"
+                                            | "int"
+                                            | "char"
+                                            | "short"
+                                            | "long"
+                                            | "float"
+                                            | "double"
+                                            | "unsigned"
+                                            | "signed"
+                                            | "const"
+                                            | "static"
+                                            | "inline"
+                                            | "auto"
+                                            | "size_t"
+                                            | "ssize_t"
+                                            | "uint8_t"
+                                            | "uint16_t"
+                                            | "uint32_t"
+                                            | "uint64_t"
+                                            | "int32_t"
+                                            | "int64_t"
                                     )
                                     && cleaned
                                         .chars()
@@ -713,7 +765,11 @@ pub fn build_callgraph_index(
                             idx.target_line = line_no;
                             if let Some(root) = repo_root {
                                 if let Some(found) = find_file_in_repo(root, &file) {
-                                    if let Some(snip) = read_source_window(&found, line_no, 25) {
+                                    if let Some(snip) = read_source_span(
+                                        &found,
+                                        line_no.saturating_sub(6).max(1),
+                                        line_no.saturating_add(56),
+                                    ) {
                                         idx.target_src_snippet = snip;
                                         idx.has_verified_target_src = true;
                                     }
@@ -770,8 +826,12 @@ pub fn build_callgraph_index(
                     find_static_caller_in_repo(root, cand, &empty_excl)
                 {
                     let full_p = root.join(&rel_file);
-                    let snip = read_source_window(&full_p, caller_line, 28)
-                        .unwrap_or_else(|| collect_callsite_snippets_in_repo(root, cand, 2));
+                    let snip = read_source_span(
+                        &full_p,
+                        caller_line.saturating_sub(4).max(1),
+                        caller_line.saturating_add(58),
+                    )
+                    .unwrap_or_else(|| collect_callsite_snippets_in_repo(root, cand, 2));
                     if !snip.is_empty() {
                         idx.target_fn = caller_fn.clone();
                         if !idx.candidate_fns_k16.contains(&caller_fn)
