@@ -4,9 +4,21 @@ import { syncSlideUrl } from "./router.js";
 import { $, escapeHtml, plainTitle, showToast, state } from "./state.js";
 import { attachWheelSlideNav } from "./wheel-nav.js";
 
-const SLIDE_W = 1536;
-const SLIDE_H = 864;
+const PX_PER_IN = 115.2;
+const STAGE_RATIO_DIMS = {
+  "16:9": { w: 1536, h: 864 },
+  "4:3": { w: Math.round(10 * PX_PER_IN), h: Math.round(7.5 * PX_PER_IN) },
+  "16:10": { w: Math.round(10 * PX_PER_IN), h: Math.round(6.25 * PX_PER_IN) },
+  "a4-landscape": { w: Math.round(11.693 * PX_PER_IN), h: Math.round(8.268 * PX_PER_IN) },
+  "a4-portrait": { w: Math.round(8.268 * PX_PER_IN), h: Math.round(11.693 * PX_PER_IN) },
+  "9:16": { w: Math.round(5.625 * PX_PER_IN), h: Math.round(10 * PX_PER_IN) },
+};
 const FORBIDDEN_TAGS = new Set(["SCRIPT", "IFRAME", "OBJECT", "EMBED", "STYLE", "LINK", "META", "BASE", "FORM"]);
+
+export function getStageDimensions() {
+  const raw = String(state.ir?.meta?.aspectRatio || "16:9").trim().toLowerCase();
+  return STAGE_RATIO_DIMS[raw] ?? STAGE_RATIO_DIMS["16:9"];
+}
 
 /**
  * Sanitize a parsed slide DOM tree before mounting into the editor document.
@@ -47,19 +59,30 @@ export function parseSlidesFromPreviewHtml(html) {
 export function computeFitZoom() {
   const wrap = $("stageCanvasWrap");
   if (!wrap) return 0.7;
+  const { w, h } = getStageDimensions();
   const availW = Math.max(320, wrap.clientWidth - 64);
   const availH = Math.max(200, wrap.clientHeight - 92);
-  return Math.max(0.25, Math.min(1.5, Math.min(availW / SLIDE_W, availH / SLIDE_H)));
+  return Math.max(0.25, Math.min(1.5, Math.min(availW / w, availH / h)));
 }
 
 export function applyZoomLayout() {
   const sizer = $("stageZoomSizer");
   const board = $("canvasStageBoard");
+  const host = $("slideHost");
   if (!sizer || !board) return;
+  const { w, h } = getStageDimensions();
+  document.documentElement.style.setProperty("--stage-w", `${w}px`);
+  document.documentElement.style.setProperty("--stage-h", `${h}px`);
+  board.style.width = `${w}px`;
+  board.style.height = `${h}px`;
+  if (host) {
+    host.style.width = `${w}px`;
+    host.style.height = `${h}px`;
+  }
   const z = state.zoomMode === "fit" ? computeFitZoom() : state.zoom;
   state.zoom = Number(z.toFixed(3));
-  sizer.style.width = `${Math.round(SLIDE_W * state.zoom)}px`;
-  sizer.style.height = `${Math.round(SLIDE_H * state.zoom)}px`;
+  sizer.style.width = `${Math.round(w * state.zoom)}px`;
+  sizer.style.height = `${Math.round(h * state.zoom)}px`;
   board.style.transform = `scale(${state.zoom})`;
 
   const sel = $("zoomSelect");

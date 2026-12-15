@@ -147,6 +147,7 @@ async function flushAutoSave() {
         pinnedCoverBgThemeId: state.pinnedCoverBgThemeId,
         exportMode: $("exportModeSelect")?.value ?? "design-dna",
         preserveTemplateBackground: Boolean($("tweakPreserveBg")?.checked),
+        customTheme: state.customThemesById.get(state.ir.theme) ?? null,
       },
       expectedRevision: state.activeDeckRevision,
     });
@@ -195,6 +196,9 @@ async function openDeckById(deckId, { slideIndex = 0, viewMode = "single", updat
     state.dirty = false;
     if (deck.settings?.pinnedCoverBgThemeId !== undefined) {
       state.pinnedCoverBgThemeId = deck.settings.pinnedCoverBgThemeId;
+    }
+    if (deck.settings?.customTheme?.id) {
+      state.customThemesById.set(deck.settings.customTheme.id, deck.settings.customTheme);
     }
     if ($("deckTitleInput")) $("deckTitleInput").value = state.ir.meta?.title ?? "Untitled Deck";
     document.title = `${state.ir.meta?.title ?? "Deck"} — FDAI PPTX Studio`;

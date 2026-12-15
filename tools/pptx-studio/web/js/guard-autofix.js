@@ -11,21 +11,30 @@ import { $, escapeHtml, showToast, state } from "./state.js";
 import { pushUndoSnapshot } from "./undo.js";
 
 const SAFE_TERM_REPLACEMENTS = [
-  { pattern: /100%\s*보장/g, replacement: "목표 수준 지원" },
-  { pattern: /완벽한/g, replacement: "체계적인" },
-  { pattern: /혁명적/g, replacement: "구조적" },
-  { pattern: /압도적/g, replacement: "유의미한" },
-  { pattern: /철통방어/g, replacement: "보안 가드" },
-  { pattern: /무조건/g, replacement: "기준에 따라" },
-  { pattern: /제로\s*장애/g, replacement: "장애 최소화" },
+  { source: "100%\\s*보장", replacement: "목표 수준 지원" },
+  { source: "완벽하게", replacement: "체계적으로" },
+  { source: "완벽한", replacement: "체계적인" },
+  { source: "무결점", replacement: "검증 기반" },
+  { source: "원천\\s*차단", replacement: "사전 통제" },
+  { source: "전혀\\s*없는", replacement: "최소화된" },
+  { source: "차세대", replacement: "자율 운영" },
+  { source: "지연\\s*없이|무지연", replacement: "실시간으로" },
+  { source: "단일\\s*장애점\\s*없이", replacement: "공유 가변 상태 없이 독립적으로" },
+  { source: "혁명적|혁신적", replacement: "구조적" },
+  { source: "압도적|최고의|전례\\s*없는|세계\\s*최초", replacement: "검증된" },
+  { source: "무조건", replacement: "기준에 따라" },
+  { source: "제로\\s*장애", replacement: "장애 최소화" },
 ];
 
 export function computeReadinessScore({ factReport, copyReport, qaSummary, facts }) {
   const copyErrors = (copyReport?.findings ?? []).filter((f) => f.severity === "error").length;
   const copyWarns = (copyReport?.findings ?? []).filter((f) => f.severity !== "error").length;
   const factIssues = factReport ? (factReport.findings?.length ?? 0) : 0;
-  const overflowCount = qaSummary?.totalDefects ?? 0;
   const contrastIssues = qaSummary?.totalContrastIssues ?? 0;
+  const overflowCount =
+    qaSummary?.totalLayoutDefects !== undefined
+      ? Number(qaSummary.totalLayoutDefects)
+      : Math.max(0, Number(qaSummary?.totalDefects ?? 0) - contrastIssues);
   const staleFacts = qaSummary?.factsFreshness?.staleCount ?? 0;
 
   const factScore = !facts ? 70 : Math.max(0, 100 - factIssues * 18);
@@ -82,25 +91,32 @@ function replaceTextInObject(obj, matcher, replacement) {
 
 export function autoFixCopyFinding(ir, finding) {
   if (!ir || !finding) return 0;
-  const slideIdx = Number(finding.slideIndex);
+  const slideIdx = Number.isInteger(Number(finding.slideIndex))
+    ? Number(finding.slideIndex)
+    : Number.isInteger(Number(finding.slideNumber))
+      ? Number(finding.slideNumber) - 1
+      : -1;
   const targetSlides =
-    Number.isInteger(slideIdx) && ir.slides?.[slideIdx] ? [ir.slides[slideIdx]] : ir.slides ?? [];
+    slideIdx >= 0 && ir.slides?.[slideIdx] ? [ir.slides[slideIdx]] : ir.slides ?? [];
   const term = String(finding.matched ?? finding.term ?? "").trim();
-  const suggested = String(finding.suggestion ?? finding.replacement ?? "").trim();
+  const isTerminology = finding.kind === "terminology" || (!finding.kind && Boolean(finding.replacement));
+  const explicitReplacement = isTerminology
+    ? String(finding.prefer ?? finding.replacement ?? finding.suggestion ?? "").trim()
+    : String(finding.replacement ?? "").trim();
   let fixed = 0;
 
   for (const slide of targetSlides) {
     if (term) {
       const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const fallbackRule = SAFE_TERM_REPLACEMENTS.find((r) => r.pattern.test(term));
-      const rep = suggested || fallbackRule?.replacement || "";
+      const fallbackRule = SAFE_TERM_REPLACEMENTS.find((r) => new RegExp(r.source, "i").test(term));
+      const rep = explicitReplacement || fallbackRule?.replacement || "";
       if (rep) {
         fixed += replaceTextInObject(slide, new RegExp(escaped, "gi"), rep);
       }
     }
-    if (fixed === 0) {
+    if (fixed === 0 && finding.kind !== "missing-qualifier") {
       for (const rule of SAFE_TERM_REPLACEMENTS) {
-        fixed += replaceTextInObject(slide, rule.pattern, rule.replacement);
+        fixed += replaceTextInObject(slide, new RegExp(rule.source, "gi"), rule.replacement);
       }
     }
   }

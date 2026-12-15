@@ -17,7 +17,8 @@ export function renderGates(callbacks) {
       factBadge.textContent = "Fact: 미연결";
       factBadge.className = "gate-pill muted";
     } else if (fr.passed) {
-      factBadge.textContent = `Fact: 통과 (${fr.matchedCount ?? 0})`;
+      const checkedCount = fr.matchedCount ?? (fr.slides ?? []).reduce((acc, s) => acc + Number(s.numbersChecked ?? 0), 0);
+      factBadge.textContent = `Fact: 통과 (${checkedCount})`;
       factBadge.className = "gate-pill ok";
     } else {
       factBadge.textContent = `Fact: ${fr.findings?.length ?? 0}건 확인`;
@@ -72,19 +73,25 @@ export function renderGates(callbacks) {
     if (copyFindings.length === 0) {
       copyList.innerHTML = `<div class="timeline-empty"><span class="rp-dot ok"></span> 위반 표현이 없습니다.</div>`;
     } else {
+      const resolveCopySlideIdx = (f) => {
+        if (Number.isInteger(Number(f.slideIndex))) return Math.max(0, Number(f.slideIndex));
+        if (Number.isInteger(Number(f.slideNumber))) return Math.max(0, Number(f.slideNumber) - 1);
+        return 0;
+      };
       copyList.innerHTML = copyFindings
-        .map(
-          (f, idx) => `<div class="rp-finding-row">
+        .map((f, idx) => {
+          const sIdx = resolveCopySlideIdx(f);
+          return `<div class="rp-finding-row">
             <div class="rp-finding-head">
-              <span><span class="rp-dot ${f.severity === "error" ? "err" : "warn"}"></span> <strong>#${Number(f.slideIndex ?? 0) + 1}</strong> ${escapeHtml(f.matched || f.ruleId || "카피 검토")}</span>
+              <span><span class="rp-dot ${f.severity === "error" ? "err" : "warn"}"></span> <strong>#${sIdx + 1}</strong> ${escapeHtml(f.matched || f.ruleId || "카피 검토")}</span>
               <div class="rp-finding-actions">
-                <button class="btn xs subtle" type="button" data-copy-jump="${Number(f.slideIndex ?? 0)}">이동</button>
+                <button class="btn xs subtle" type="button" data-copy-jump="${sIdx}">이동</button>
                 <button class="btn xs primary" type="button" data-copy-fix="${idx}">자동 보정</button>
               </div>
             </div>
-            <p class="hint">${escapeHtml(f.message || f.reason || "")}</p>
-          </div>`,
-        )
+            <p class="hint">${escapeHtml(f.detail || f.message || f.reason || "")}</p>
+          </div>`;
+        })
         .join("");
 
       copyList.querySelectorAll("[data-copy-jump]").forEach((btn) => {
@@ -100,7 +107,7 @@ export function renderGates(callbacks) {
             callbacks.onDeckMutated({ forceSync: true, rerenderStage: true });
             showToast(`표현 ${count}건을 자동 보정했습니다.`);
           } else {
-            callbacks.onSelectSlide(Number(finding.slideIndex ?? 0));
+            callbacks.onSelectSlide(resolveCopySlideIdx(finding));
             showToast("해당 슬라이드로 이동했습니다. 문구를 직접 다듬어 주세요.");
           }
         });
@@ -118,15 +125,26 @@ export function renderGates(callbacks) {
       factList.innerHTML = `<div class="timeline-empty"><span class="rp-dot ok"></span> 모든 수치가 Facts 근거와 일치합니다.</div>`;
     } else {
       factList.innerHTML = factFindings
-        .map(
-          (f) => `<div class="rp-finding-row">
+        .map((f) => {
+          const sIdx = Number.isInteger(Number(f.slideIndex))
+            ? Math.max(0, Number(f.slideIndex))
+            : Number.isInteger(Number(f.slide))
+              ? Math.max(0, Number(f.slide) - 1)
+              : 0;
+          const label =
+            f.claim ||
+            f.token ||
+            (Array.isArray(f.tokens) && f.tokens.length > 0 ? f.tokens.join(", ") : "") ||
+            f.kind ||
+            "수치 확인";
+          return `<div class="rp-finding-row">
             <div class="rp-finding-head">
-              <span><span class="rp-dot err"></span> <strong>#${Number(f.slideIndex ?? 0) + 1}</strong> ${escapeHtml(f.claim || f.token || "수치 확인")}</span>
-              <button class="btn xs subtle" type="button" data-fact-jump="${Number(f.slideIndex ?? 0)}">이동</button>
+              <span><span class="rp-dot err"></span> <strong>#${sIdx + 1}</strong> ${escapeHtml(label)}</span>
+              <button class="btn xs subtle" type="button" data-fact-jump="${sIdx}">이동</button>
             </div>
-            <p class="hint">${escapeHtml(f.message || f.reason || "")}</p>
-          </div>`,
-        )
+            <p class="hint">${escapeHtml(f.detail || f.message || f.reason || "")}</p>
+          </div>`;
+        })
         .join("");
 
       factList.querySelectorAll("[data-fact-jump]").forEach((btn) => {

@@ -33,27 +33,54 @@ function parseDelimitedText(raw) {
   return lines.map((line) => line.split(sep).map((c) => c.trim()));
 }
 
+function mapLegacyChartType(raw) {
+  if (raw === "horizontal-bar") return "hbar";
+  if (raw === "donut") return "doughnut";
+  if (raw === "comparison") return "bar";
+  return raw || "bar";
+}
+
 export function renderChartEditor(container, customEl, callbacks) {
   if (!container || !customEl) return;
-  customEl.spec = customEl.spec ?? {
-    chartType: customEl.chartType || "bar",
-    type: customEl.chartType || "bar",
-    title: customEl.title || customEl.name || "차트",
-    categories: Array.isArray(customEl.categories) ? customEl.categories : ["Q1", "Q2", "Q3", "Q4"],
-    series: Array.isArray(customEl.series) ? customEl.series : [{ name: "실적", values: [28, 42, 61, 84] }],
-    showDataLabels: customEl.showDataLabels !== false,
-    showLegend: customEl.showLegend !== false,
+  const existingSpec = customEl.spec ?? {};
+  const legacyData = Array.isArray(existingSpec.data) ? existingSpec.data : [];
+  const hydratedCategories = Array.isArray(existingSpec.categories) && existingSpec.categories.length > 0
+    ? existingSpec.categories
+    : legacyData.length > 0
+      ? legacyData.map((d, idx) => String(d?.label ?? `항목 ${idx + 1}`))
+      : Array.isArray(customEl.categories)
+        ? customEl.categories
+        : ["Q1", "Q2", "Q3", "Q4"];
+  const hydratedSeries = Array.isArray(existingSpec.series) && existingSpec.series.length > 0
+    ? existingSpec.series
+    : legacyData.length > 0
+      ? [
+          { name: existingSpec.seriesLabel || "실적", values: legacyData.map((d) => Number(d?.value ?? 0)) },
+          ...(legacyData.some((d) => Number.isFinite(Number(d?.compareValue)))
+            ? [{ name: existingSpec.compareLabel || "비교", values: legacyData.map((d) => Number(d?.compareValue ?? 0)) }]
+            : []),
+        ]
+      : Array.isArray(customEl.series) && customEl.series.length > 0
+        ? customEl.series
+        : [{ name: "실적", values: hydratedCategories.map((_, idx) => 28 + idx * 18) }];
+
+  const activeType = mapLegacyChartType(existingSpec.chartType || existingSpec.type || customEl.chartType || "bar");
+  customEl.spec = {
+    ...existingSpec,
+    chartType: activeType,
+    type: activeType,
+    title: existingSpec.title || customEl.title || customEl.name || "차트",
+    categories: hydratedCategories,
+    series: hydratedSeries,
+    showDataLabels: existingSpec.showDataLabels ?? customEl.showDataLabels !== false,
+    showLegend: existingSpec.showLegend ?? customEl.showLegend !== false,
   };
   const spec = customEl.spec;
-  const activeType = spec.chartType || spec.type || customEl.chartType || "bar";
-  spec.chartType = activeType;
-  spec.type = activeType;
-  const categories = Array.isArray(spec.categories) ? spec.categories : ["A", "B", "C"];
-  const series = Array.isArray(spec.series) && spec.series.length > 0
-    ? spec.series
-    : [{ name: "시리즈 1", values: categories.map(() => 10) }];
-  spec.categories = categories;
-  spec.series = series;
+  const categories = spec.categories;
+  const series = spec.series;
+  const promoteNative = () => {
+    if (customEl.kind === "chart") customEl.kind = "native-chart";
+  };
 
   const wrap = document.createElement("div");
   wrap.className = "field-group";
@@ -112,6 +139,7 @@ export function renderChartEditor(container, customEl, callbacks) {
   wrap.querySelectorAll("[data-chart-type]").forEach((btn) => {
     btn.addEventListener("click", () => {
       pushUndoSnapshot();
+      promoteNative();
       spec.chartType = btn.dataset.chartType;
       spec.type = btn.dataset.chartType;
       customEl.chartType = btn.dataset.chartType;
@@ -121,12 +149,14 @@ export function renderChartEditor(container, customEl, callbacks) {
 
   wrap.querySelector("#rpChartLabelsToggle")?.addEventListener("change", (e) => {
     pushUndoSnapshot();
+    promoteNative();
     spec.showDataLabels = e.target.checked;
     callbacks.onDeckMutated({ keepSelection: true });
   });
 
   wrap.querySelector("#rpChartLegendToggle")?.addEventListener("change", (e) => {
     pushUndoSnapshot();
+    promoteNative();
     spec.showLegend = e.target.checked;
     callbacks.onDeckMutated({ keepSelection: true });
   });
@@ -134,6 +164,7 @@ export function renderChartEditor(container, customEl, callbacks) {
   wrap.querySelectorAll("[data-ch-cat]").forEach((inp) => {
     inp.addEventListener("change", () => {
       pushUndoSnapshot();
+      promoteNative();
       spec.categories[Number(inp.dataset.chCat)] = inp.value;
       callbacks.onDeckMutated({ keepSelection: true });
     });
@@ -142,6 +173,7 @@ export function renderChartEditor(container, customEl, callbacks) {
   wrap.querySelectorAll("[data-ch-sname]").forEach((inp) => {
     inp.addEventListener("change", () => {
       pushUndoSnapshot();
+      promoteNative();
       spec.series[Number(inp.dataset.chSname)].name = inp.value;
       callbacks.onDeckMutated({ keepSelection: true });
     });
@@ -151,6 +183,7 @@ export function renderChartEditor(container, customEl, callbacks) {
     inp.addEventListener("change", () => {
       const [si, ri] = inp.dataset.chVal.split(":").map(Number);
       pushUndoSnapshot();
+      promoteNative();
       if (!Array.isArray(spec.series[si].values)) spec.series[si].values = [];
       spec.series[si].values[ri] = Number(inp.value) || 0;
       callbacks.onDeckMutated({ keepSelection: true });

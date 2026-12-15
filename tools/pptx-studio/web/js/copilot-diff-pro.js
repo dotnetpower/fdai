@@ -5,6 +5,7 @@
  * - / Slash Command & @ Slide Reference autocomplete menu
  * - Offline deterministic fallback for /copy, /notes, /autofix, /chart, /table, /layout
  */
+import { getArchetypeInfo, searchArchetypes } from "./archetype-meta.js";
 import { autoFixCopyFinding } from "./guard-autofix.js";
 import { $, escapeHtml, plainTitle, showToast, state } from "./state.js";
 import { performUndo, pushUndoSnapshot } from "./undo.js";
@@ -190,6 +191,60 @@ export function tryDeterministicSlashCommand(rawText, callbacks) {
     return {
       role: "assistant",
       content: "현재 슬라이드에 편집 가능한 **네이티브 비교표**를 삽입했습니다. 요소를 클릭하면 우측 속성 탭에서 행·열을 직접 편집할 수 있습니다.",
+      ts: new Date().toISOString(),
+    };
+  }
+
+  if (cmd === "/chart") {
+    pushUndoSnapshot();
+    slide.customElements = Array.isArray(slide.customElements) ? slide.customElements : [];
+    const titleText = plainTitle(slide.title) || "핵심 지표 추이";
+    slide.customElements.push({
+      id: `cht-${Date.now().toString(36)}`,
+      kind: "native-chart",
+      name: `${titleText.slice(0, 14)} 차트`,
+      x: 1.0,
+      y: 2.0,
+      w: 11.2,
+      h: 4.1,
+      spec: {
+        chartType: "bar",
+        type: "bar",
+        title: titleText,
+        categories: ["Q1", "Q2", "Q3", "Q4"],
+        series: [
+          { name: "기준선", values: [42, 34, 21, 12] },
+          { name: "자동화 적용", values: [18, 12, 7, 4] },
+        ],
+        showDataLabels: true,
+        showLegend: true,
+      },
+    });
+    callbacks.onDeckMutated({ forceSync: true, rerenderStage: true });
+    return {
+      role: "assistant",
+      content: "현재 슬라이드에 **12종 네이티브 차트**(OOXML·HTML 동기화)를 삽입했습니다. 차트를 클릭하면 우측 속성 탭에서 유형·데이터를 바로 편집할 수 있습니다.",
+      ts: new Date().toISOString(),
+    };
+  }
+
+  if (cmd === "/layout") {
+    const query = text.slice(cmd.length).trim();
+    const candidates = searchArchetypes(query, "all")
+      .filter((k) => k !== slide.archetype)
+      .slice(0, 3);
+    const recommendations = candidates.map((key, idx) => {
+      const info = getArchetypeInfo(key);
+      return {
+        archetype: key,
+        score: 96 - idx * 4,
+        reason: `${info.label} (${info.category}) — ${info.desc}`,
+      };
+    });
+    return {
+      role: "assistant",
+      content: `현재 슬라이드(37종 아키타입 기준)에 적합한 **추천 레이아웃 ${recommendations.length}안**입니다.`,
+      recommendations,
       ts: new Date().toISOString(),
     };
   }

@@ -118,8 +118,8 @@
   position: absolute;
   top: 0;
   left: 0;
-  width: 1536px;
-  height: 864px;
+  width: var(--stage-w, 1536px);
+  height: var(--stage-h, 864px);
   transform-origin: top left;
   border-radius: 10px;
   overflow: visible;
@@ -127,8 +127,8 @@
 
 .ps-slide-host {
   position: relative;
-  width: 1536px;
-  height: 864px;
+  width: var(--stage-w, 1536px);
+  height: var(--stage-h, 864px);
   border-radius: 10px;
   overflow: hidden;
   background: #ffffff;
@@ -140,8 +140,8 @@
 .grid-card-stage .ps-slide,
 .ps-thumb-stage .ps-slide {
   position: relative;
-  width: 1536px;
-  height: 864px;
+  width: var(--stage-w, 1536px);
+  height: var(--stage-h, 864px);
   overflow: hidden;
   transform-origin: top left;
 }

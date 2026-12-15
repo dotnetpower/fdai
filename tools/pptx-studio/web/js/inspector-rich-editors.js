@@ -13,12 +13,26 @@ import { pushTypingSnapshot, pushUndoSnapshot, resetTypingUndoGroup } from "./un
 const STRUCTURED_KEYS = [
   { key: "cards", label: "카드 항목" },
   { key: "pillars", label: "핵심 필러" },
-  { key: "metrics", label: "KPI 지표" },
+  { key: "kpis", label: "KPI 지표" },
+  { key: "metrics", label: "성과 지표" },
   { key: "steps", label: "단계 · 프로세스" },
+  { key: "stages", label: "퍼널 · 전환 단계" },
+  { key: "milestones", label: "마일스톤" },
+  { key: "tasks", label: "간트 작업" },
   { key: "items", label: "리스트 항목" },
   { key: "lanes", label: "로드맵 레인" },
   { key: "tiers", label: "플랜 티어" },
+  { key: "members", label: "팀 멤버" },
   { key: "profiles", label: "팀 프로필" },
+  { key: "layers", label: "계층 레이어" },
+  { key: "sets", label: "벤 다이어그램 집합" },
+  { key: "quadrants", label: "4사분면 항목" },
+  { key: "devices", label: "디바이스 목업" },
+  { key: "callouts", label: "콜아웃 배지" },
+  { key: "tiles", label: "아이콘 타일" },
+  { key: "strips", label: "비교 스트립" },
+  { key: "points", label: "핵심 포인트" },
+  { key: "chips", label: "요약 칩" },
   { key: "faqs", label: "FAQ 항목" },
   { key: "bullets", label: "핵심 불릿" },
 ];
@@ -242,6 +256,9 @@ export function renderMediaOrSvgRichEditor(container, slide, sel, customEl, call
         } else {
           slide.imageDataUrl = dataUrl;
           slide.image = dataUrl;
+          const extMatch = dataUrl.match(/^data:image\/([a-z0-9+]+);/i);
+          const rawExt = (extMatch?.[1] ?? "png").toLowerCase().replace("svg+xml", "svg").replace("jpg", "jpeg");
+          slide.backgroundImage = { ...(slide.backgroundImage ?? {}), dataUrl, ext: rawExt };
         }
         callbacks.onDeckMutated({ keepSelection: true, forceSync: true, rerenderStage: true });
         showToast(`이미지 교체 완료: ${file.name}`);

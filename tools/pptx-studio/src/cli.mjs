@@ -135,6 +135,13 @@ export async function compileDeckInMemory({
   }
 
   for (const slide of ir.slides ?? []) {
+    if (slide.imageDataUrl) {
+      const decodedImg = decodeImageDataUrl(slide.imageDataUrl);
+      if (decodedImg) {
+        const key = slide.imageKey || `slide-bg-${slide.id}`;
+        mediaRegistry.set(key, decodedImg);
+      }
+    }
     if (slide.backgroundImage?.dataUrl) {
       const decoded = decodeImageDataUrl(slide.backgroundImage.dataUrl);
       if (decoded) {

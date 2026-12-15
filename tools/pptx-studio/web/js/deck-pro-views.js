@@ -62,15 +62,16 @@ export function openFindReplaceModal() {
     const useRegex = Boolean(modal.querySelector("#psFrRegex")?.checked);
     if (!query || !state.ir) return;
     try {
-      const res = await api.findReplaceDeck({ ir: state.ir, query, replacement, useRegex });
-      if (res.replacements > 0 && res.ir) {
+      const res = await api.findReplaceDeck({ ir: state.ir, query, replacement, options: { regex: useRegex } });
+      const count = Number(res.replacedCount ?? res.replacements ?? 0);
+      if (count > 0 && res.ir) {
         pushUndoSnapshot();
         state.ir = res.ir;
         window.dispatchEvent(new CustomEvent("fdai:deck-mutated", { detail: { forceSync: true, rerenderStage: true } }));
       }
       const resEl = modal.querySelector("#psFrResult");
-      if (resEl) resEl.textContent = `${res.replacements ?? 0}건이 치환되었습니다.`;
-      showToast(`전체 덱에서 ${res.replacements ?? 0}건 치환 완료`);
+      if (resEl) resEl.textContent = `${count}건이 치환되었습니다.`;
+      showToast(`전체 덱에서 ${count}건 치환 완료`);
     } catch (err) {
       showToast(`치환 오류: ${err.message}`);
     }

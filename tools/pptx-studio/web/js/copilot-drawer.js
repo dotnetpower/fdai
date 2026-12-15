@@ -153,11 +153,23 @@ function wireCopilotRootEvents(el) {
         return;
       }
       if (action === "copy") {
-        submitUserInput(`현재 ${slideNo}번 슬라이드("${slideTitle}")의 헤드라인과 본문을 임원 발표 톤(Copy-Guard 준수)에 맞게 더 간결하고 힘 있게 다듬어줘.`);
+        submitUserInput(
+          cliStatus.available
+            ? `현재 ${slideNo}번 슬라이드("${slideTitle}")의 헤드라인과 본문을 임원 발표 톤(Copy-Guard 준수)에 맞게 더 간결하고 힘 있게 다듬어줘.`
+            : "/copy",
+        );
       } else if (action === "chart") {
-        submitUserInput(`현재 ${slideNo}번 슬라이드("${slideTitle}")의 내용을 뒷받침할 핵심 데이터 차트 1개를 제안하고 바로 삽입할 수 있게 만들어줘.`);
+        submitUserInput(
+          cliStatus.available
+            ? `현재 ${slideNo}번 슬라이드("${slideTitle}")의 내용을 뒷받침할 핵심 데이터 차트 1개를 제안하고 바로 삽입할 수 있게 만들어줘.`
+            : "/chart",
+        );
       } else if (action === "notes") {
-        submitUserInput(`현재 ${slideNo}번 슬라이드("${slideTitle}")에 어울리는 30초 분량의 자연스러운 한국어 발표자 스크립트를 작성해줘.`);
+        submitUserInput(
+          cliStatus.available
+            ? `현재 ${slideNo}번 슬라이드("${slideTitle}")에 어울리는 30초 분량의 자연스러운 한국어 발표자 스크립트를 작성해줘.`
+            : "/notes",
+        );
       }
     });
   });

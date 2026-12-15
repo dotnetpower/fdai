@@ -234,7 +234,7 @@ export const api = {
   getArchPresets: () => jsonRequest("/api/architecture-presets"),
 
   convertDiagramDsl: (payload) =>
-    jsonRequest("/api/diagram/dsl", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+    jsonRequest("/api/diagram-dsl/convert", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
 
   renderQr: (payload) =>
     jsonRequest("/api/qr", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
@@ -243,7 +243,16 @@ export const api = {
     jsonRequest("/api/math", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
 
   findReplaceDeck: (payload) =>
-    jsonRequest("/api/deck/find-replace", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+    jsonRequest("/api/deck-ops/replace", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ir: payload?.ir,
+        query: payload?.query ?? "",
+        replacement: payload?.replacement ?? "",
+        options: payload?.options ?? { regex: Boolean(payload?.useRegex) },
+      }),
+    }),
 
   aiPersonas: () => jsonRequest("/api/ai/personas"),
 

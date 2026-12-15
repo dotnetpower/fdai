@@ -92,16 +92,33 @@ export async function handleCompileRoutes(req, res, pathname, { samplesRoot }) {
       compiled.theme?.colors?.bgLight ??
       "FFFFFF";
     const defects = [];
+    let totalLayoutDefects = 0;
     let totalContrastIssues = 0;
     compiled.scenes.forEach((scene, slideIndex) => {
+      const primIdByName = new Map();
+      const leafCounter = { n: 0 };
+      const mapPrimIds = (prim) => {
+        if (!prim || typeof prim !== "object") return;
+        if (prim.kind === "group" && Array.isArray(prim.children)) {
+          for (const ch of prim.children) mapPrimIds(ch);
+          return;
+        }
+        const pid = `s${slideIndex + 1}-p${leafCounter.n++}`;
+        if (prim.name && !primIdByName.has(prim.name)) primIdByName.set(prim.name, pid);
+      };
+      for (const p of scene.primitives ?? []) mapPrimIds(p);
+
       const ld = detectLayoutDefects(scene, { aspectRatio });
       const ldList = Array.isArray(ld) ? ld : (ld?.defects ?? []);
+      totalLayoutDefects += ldList.length;
       for (const d of ldList) {
+        const targetName = d.name ?? d.a ?? "";
         defects.push({
           ...d,
           type: d.code ?? d.type ?? "layout",
           severity: d.code === "TEXT_OVERFLOW" ? "error" : "warning",
-          message: d.name ? `${d.name} (${d.code ?? "layout"})` : (d.code ?? "layout"),
+          message: targetName ? `${targetName} (${d.code ?? "layout"})` : (d.code ?? "layout"),
+          primId: d.primId ?? (targetName ? (primIdByName.get(targetName) ?? "") : ""),
           slideIndex,
         });
       }
@@ -115,6 +132,7 @@ export async function handleCompileRoutes(req, res, pathname, { samplesRoot }) {
           type: c.code,
           severity: "warning",
           message: `${c.name ?? "텍스트"} 대비 ${c.ratio ?? "?"}:1 (권장 >= 4.5:1)`,
+          primId: c.primId ?? (c.name ? (primIdByName.get(c.name) ?? "") : ""),
           slideIndex,
         });
       }
@@ -136,6 +154,7 @@ export async function handleCompileRoutes(req, res, pathname, { samplesRoot }) {
       copyReport,
       qaSummary: {
         totalDefects: defects.length,
+        totalLayoutDefects,
         totalContrastIssues,
         defects: defects.slice(0, 40),
         factsFreshness,

@@ -5,7 +5,7 @@
  * - Live 2-slide Cover + Content mini-preview
  * - Typography scale, extracted profile rename/duplicate/delete, theme export/reset, master header/footer
  */
-import { $, escapeHtml, showToast, state } from "./state.js";
+import { $, escapeHtml, getActiveThemeRecord, showToast, state } from "./state.js";
 import { pushUndoSnapshot } from "./undo.js";
 
 const COLOR_TOKENS = [
@@ -97,7 +97,13 @@ export function writeThemeColor(theme, key, hex) {
     theme.colors.bg = h;
     theme.colors.bgLight = h;
     theme.palette.lt1 = h;
-    if (theme.surfaces.lightCanvas?.stops?.[0]) theme.surfaces.lightCanvas.stops[0].hex = h;
+    if (Array.isArray(theme.surfaces.lightCanvas?.stops)) {
+      theme.surfaces.lightCanvas.stops.forEach((st) => {
+        if (st && typeof st === "object") st.hex = h;
+      });
+    } else if (theme.surfaces.lightCanvas && typeof theme.surfaces.lightCanvas === "object") {
+      theme.surfaces.lightCanvas.hex = h;
+    }
   } else if (key === "surface") {
     theme.colors.surface = h;
     theme.colors.cardBg = h;
@@ -245,7 +251,10 @@ export function renderDesignTokenStudio(activeTheme, callbacks) {
   });
 
   host.querySelector("#rpTokenResetBtn")?.addEventListener("click", () => {
+    pushUndoSnapshot();
     state.customThemesById.delete(activeTheme.id);
+    const restored = getActiveThemeRecord();
+    if (restored) renderDesignTokenStudio(restored, callbacks);
     callbacks.onDeckMutated({ forceSync: true });
     showToast("테마 토큰을 기본값으로 되돌렸습니다.");
   });

@@ -12,16 +12,20 @@ import { pushUndoSnapshot } from "./undo.js";
 const ASPECT_DIMS = {
   "16:9": { w: 13.333, h: 7.5, label: "16:9 와이드스크린" },
   "4:3": { w: 10.0, h: 7.5, label: "4:3 클래식" },
-  "a4-landscape": { w: 11.693, h: 8.268, label: "A4 가로 (인쇄)" },
-  "a4-portrait": { w: 8.268, h: 11.693, label: "A4 세로 (보고서)" },
+  "16:10": { w: 10.0, h: 6.25, label: "16:10 와이드" },
+  "A4-landscape": { w: 11.693, h: 8.268, label: "A4 가로 (인쇄)" },
+  "A4-portrait": { w: 8.268, h: 11.693, label: "A4 세로 (보고서)" },
+  "9:16": { w: 5.625, h: 10.0, label: "9:16 세로 모바일" },
 };
 
 const SAFE_MARGIN_IN = 0.72;
 let aspectRatioLocked = false;
 
 export function getSlideDims() {
-  const ratio = state.ir?.meta?.aspectRatio || "16:9";
-  return ASPECT_DIMS[ratio] ?? ASPECT_DIMS["16:9"];
+  const raw = String(state.ir?.meta?.aspectRatio || "16:9").trim();
+  if (ASPECT_DIMS[raw]) return ASPECT_DIMS[raw];
+  const matchedKey = Object.keys(ASPECT_DIMS).find((k) => k.toLowerCase() === raw.toLowerCase());
+  return matchedKey ? ASPECT_DIMS[matchedKey] : ASPECT_DIMS["16:9"];
 }
 
 export function getCustomElementBySelection(slide, sel) {
@@ -78,6 +82,7 @@ function writeElementBox(slide, sel, nextBox, callbacks) {
     slide.elementOverrides = {
       ...(slide.elementOverrides ?? {}),
       [sel.primId]: {
+        ...(slide.elementOverrides?.[sel.primId] ?? {}),
         x: Number(nextBox.x.toFixed(2)),
         y: Number(nextBox.y.toFixed(2)),
         w: Math.max(0.4, Number(nextBox.w.toFixed(2))),

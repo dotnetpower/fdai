@@ -149,7 +149,9 @@ function hlinkXml(link, ctx) {
 
 function renderRunXml(run, defaults, theme, ctx = null) {
   const text = typeof run === "string" ? run : (run.text ?? "");
-  const fontSizePt = run.sizePt ?? defaults.sizePt ?? 14;
+  const rawScale = Number(theme?.typography?.scale ?? 1);
+  const typoScale = Number.isFinite(rawScale) ? Math.max(0.75, Math.min(1.4, rawScale)) : 1;
+  const fontSizePt = (run.sizePt ?? defaults.sizePt ?? 14) * typoScale;
   const sz = Math.round(fontSizePt * 100);
   const bold = run.bold ?? defaults.bold ?? false;
   const italic = run.italic ?? defaults.italic ?? false;

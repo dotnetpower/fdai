@@ -30,13 +30,16 @@ function collectMorphMatches(slideIdx) {
   const curSummary = state.lastMotionSummary?.[slideIdx];
   const prevSummary = slideIdx > 0 ? state.lastMotionSummary?.[slideIdx - 1] : null;
   if (!curSummary || !prevSummary) return [];
-  const prevKeys = new Set(
-    (prevSummary.items ?? []).map((it) => it.morphKey).filter(Boolean),
-  );
+  const prevKeys = new Set([
+    ...(Array.isArray(prevSummary.morphKeys) ? prevSummary.morphKeys : []),
+    ...(prevSummary.items ?? []).map((it) => it.morphKey).filter(Boolean),
+  ]);
   if (prevKeys.size === 0) return [];
-  return (curSummary.items ?? [])
-    .map((it) => it.morphKey)
-    .filter((k) => k && prevKeys.has(k));
+  const curKeys = new Set([
+    ...(Array.isArray(curSummary.morphKeys) ? curSummary.morphKeys : []),
+    ...(curSummary.items ?? []).map((it) => it.morphKey).filter(Boolean),
+  ]);
+  return [...curKeys].filter((k) => prevKeys.has(k));
 }
 
 function applyStaggerPreset(slide, items, mode, callbacks) {
