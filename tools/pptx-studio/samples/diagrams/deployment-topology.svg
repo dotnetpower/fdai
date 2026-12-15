@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 350" width="1180" height="350" fill="none">
+  <defs>
+    <linearGradient id="corePanelBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0D1D35" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#102542" stop-opacity="0.88"/>
+    </linearGradient>
+    <linearGradient id="optPanelBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#13223A" stop-opacity="0.86"/>
+      <stop offset="100%" stop-color="#0F1C31" stop-opacity="0.86"/>
+    </linearGradient>
+    <linearGradient id="cardSurface" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#162A47" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#0F1E36" stop-opacity="0.96"/>
+    </linearGradient>
+    <marker id="arrowSky" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#38BDF8"/>
+    </marker>
+    <marker id="arrowMint" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#34D399"/>
+    </marker>
+  </defs>
+
+  <!-- Customer Azure Subscription VNet Boundary (Mandatory Minimum Set) -->
+  <rect x="12" y="10" width="868" height="330" rx="16" fill="url(#corePanelBg)" stroke="#38BDF8" stroke-opacity="0.40" stroke-width="1.2" stroke-dasharray="6 4"/>
+
+  <!-- Boundary Top Badges -->
+  <rect x="28" y="22" width="332" height="24" rx="12" fill="#0EA5E9" fill-opacity="0.16" stroke="#38BDF8" stroke-opacity="0.35" stroke-width="0.9"/>
+  <circle cx="42" cy="34" r="3.5" fill="#38BDF8"/>
+  <text x="53" y="38" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#E0F2FE">고객 Azure 구독 전용 경계 · 필수 최소 리소스 세트</text>
+
+  <rect x="520" y="22" width="344" height="24" rx="12" fill="#10B981" fill-opacity="0.14" stroke="#34D399" stroke-opacity="0.35" stroke-width="0.9"/>
+  <circle cx="534" cy="34" r="3.5" fill="#34D399"/>
+  <text x="545" y="38" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" font-weight="700" fill="#A7F3D0">콘솔(읽기) ↔ Isolated Executor(실행) UAMI 신원 분리</text>
+
+  <!-- LAYER 01: Console & Entry -->
+  <g>
+    <rect x="28" y="58" width="180" height="266" rx="13" fill="#0A1629" fill-opacity="0.72" stroke="#334155" stroke-width="1"/>
+    <circle cx="44" cy="76" r="4" fill="#38BDF8"/>
+    <text x="55" y="80" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#7DD3FC">01 진입 · 콘솔</text>
+
+    <rect x="38" y="94" width="160" height="92" rx="10" fill="url(#cardSurface)" stroke="#334155" stroke-width="1"/>
+    <text x="50" y="116" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12.5" font-weight="700" fill="#F8FAFC">Static Web Apps</text>
+    <text x="50" y="136" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" fill="#94A3B8">Free / Standard 티어</text>
+    <text x="50" y="154" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" fill="#CBD5E1">읽기 전용 운영 콘솔</text>
+    <text x="50" y="172" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.5" fill="#7DD3FC">실행 권한 미보유</text>
+
+    <rect x="38" y="196" width="160" height="92" rx="10" fill="url(#cardSurface)" stroke="#334155" stroke-width="1"/>
+    <text x="50" y="218" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12.5" font-weight="700" fill="#F8FAFC">Operator API</text>
+    <text x="50" y="238" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" fill="#CBD5E1">별도 읽기 전용 UAMI</text>
+    <text x="50" y="256" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" fill="#94A3B8">근거 조회 · 승인 중계</text>
+    <text x="50" y="274" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.5" fill="#94A3B8">공개 인바운드 최소화</text>
+
+    <text x="118" y="311" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" fill="#64748B">관찰 · 승인 인터페이스</text>
+  </g>
+
+  <!-- Arrow 01 -> 02 -->
+  <line x1="208" y1="191" x2="228" y2="191" stroke="#38BDF8" stroke-width="1.8" marker-end="url(#arrowSky)"/>
+
+  <!-- LAYER 02: Compute & Execution -->
+  <g>
+    <rect x="232" y="58" width="206" height="266" rx="13" fill="#0A1629" fill-opacity="0.72" stroke="#334155" stroke-width="1"/>
+    <circle cx="248" cy="76" r="4" fill="#34D399"/>
+    <text x="259" y="80" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#6EE7B7">02 컴퓨트 · 실행</text>
+
+    <rect x="242" y="94" width="186" height="92" rx="10" fill="url(#cardSurface)" stroke="#334155" stroke-width="1"/>
+    <text x="254" y="116" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12.5" font-weight="700" fill="#F8FAFC">Container Apps + Jobs</text>
+    <text x="254" y="136" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" fill="#6EE7B7">PoC · 경량 기본 프로파일</text>
+    <text x="254" y="154" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" fill="#CBD5E1">Core 1복제본 + 예약 Job</text>
+    <text x="254" y="172" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.5" fill="#94A3B8">배치 유휴 시 Scale-to-Zero</text>
+
+    <rect x="242" y="196" width="186" height="92" rx="10" fill="url(#cardSurface)" stroke="#334155" stroke-width="1"/>
+    <text x="254" y="218" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12.5" font-weight="700" fill="#F8FAFC">AKS Standard (확장)</text>
+    <text x="254" y="238" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" fill="#7DD3FC">5개 독립 워크로드 · HPA</text>
+    <text x="254" y="256" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" fill="#CBD5E1">Core · Operator · 수집 · 처리</text>
+    <text x="254" y="274" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.5" fill="#A7F3D0">Isolated Executor 권한 격리</text>
+
+    <text x="335" y="311" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" fill="#64748B">서명 이미지 Digest 배포</text>
+  </g>
+
+  <!-- Arrow 02 -> 03 -->
+  <line x1="438" y1="191" x2="458" y2="191" stroke="#34D399" stroke-width="1.8" marker-end="url(#arrowMint)"/>
+
+  <!-- LAYER 03: State Store & Event Bus -->
+  <g>
+    <rect x="462" y="58" width="198" height="266" rx="13" fill="#0A1629" fill-opacity="0.72" stroke="#334155" stroke-width="1"/>
+    <circle cx="478" cy="76" r="4" fill="#A78BFA"/>
+    <text x="489" y="80" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#C4B5FD">03 데이터 · 이벤트 버스</text>
+
+    <rect x="472" y="94" width="178" height="92" rx="10" fill="url(#cardSurface)" stroke="#334155" stroke-width="1"/>
+    <text x="484" y="116" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12.5" font-weight="700" fill="#F8FAFC">PostgreSQL Flexible</text>
+    <text x="484" y="136" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" fill="#C4B5FD">+ pgvector 단일 저장소</text>
+    <text x="484" y="154" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" fill="#CBD5E1">감사 · 상태 · 임베딩 통합</text>
+    <text x="484" y="172" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.5" fill="#94A3B8">별도 Vector DB 불필요</text>
+
+    <rect x="472" y="196" width="178" height="92" rx="10" fill="url(#cardSurface)" stroke="#334155" stroke-width="1"/>
+    <text x="484" y="218" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12.5" font-weight="700" fill="#F8FAFC">Event Hubs (Kafka)</text>
+    <text x="484" y="238" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" fill="#CBD5E1">Primary · Operational 샤드</text>
+    <text x="484" y="256" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" fill="#94A3B8">+ Event Grid 인벤토리 구독</text>
+    <text x="484" y="274" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.5" fill="#94A3B8">스키마 검증 Pub/Sub 협업</text>
+
+    <text x="561" y="311" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" fill="#64748B">단일 DB + Kafka 호환 버스</text>
+  </g>
+
+  <!-- Arrow 03 -> 04 -->
+  <line x1="660" y1="191" x2="680" y2="191" stroke="#38BDF8" stroke-width="1.8" marker-end="url(#arrowSky)"/>
+
+  <!-- LAYER 04: AI, Security & Observability -->
+  <g>
+    <rect x="684" y="58" width="180" height="266" rx="13" fill="#0A1629" fill-opacity="0.72" stroke="#334155" stroke-width="1"/>
+    <circle cx="700" cy="76" r="4" fill="#FBBF24"/>
+    <text x="711" y="80" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#FDE68A">04 AI · 보안 · 관측</text>
+
+    <rect x="694" y="94" width="160" height="58" rx="10" fill="url(#cardSurface)" stroke="#334155" stroke-width="1"/>
+    <text x="706" y="116" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#F8FAFC">Azure OpenAI</text>
+    <text x="706" y="136" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.5" fill="#FDE68A">T2 잔여 모호성 전용 (소수)</text>
+
+    <rect x="694" y="160" width="160" height="60" rx="10" fill="url(#cardSurface)" stroke="#334155" stroke-width="1"/>
+    <text x="706" y="182" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#F8FAFC">Key Vault · UAMI · ACR</text>
+    <text x="706" y="202" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.5" fill="#CBD5E1">CSI 시크릿 · Basic/Prem ACR</text>
+
+    <rect x="694" y="228" width="160" height="60" rx="10" fill="url(#cardSurface)" stroke="#334155" stroke-width="1"/>
+    <text x="706" y="250" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#F8FAFC">Log Analytics · AppIns</text>
+    <text x="706" y="270" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.5" fill="#94A3B8">통합 관측 · 기본 30일 보존</text>
+
+    <text x="774" y="311" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" fill="#64748B">월간 예산 경보 기본 포함</text>
+  </g>
+
+  <!-- RIGHT PANEL: Opt-in Extensions -->
+  <g>
+    <rect x="896" y="10" width="272" height="330" rx="16" fill="url(#optPanelBg)" stroke="#94A3B8" stroke-opacity="0.45" stroke-width="1.2" stroke-dasharray="5 4"/>
+
+    <rect x="912" y="22" width="240" height="24" rx="12" fill="#F59E0B" fill-opacity="0.14" stroke="#FBBF24" stroke-opacity="0.35" stroke-width="0.9"/>
+    <circle cx="926" cy="34" r="3.5" fill="#FBBF24"/>
+    <text x="937" y="38" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" font-weight="700" fill="#FDE68A">선택 확장 (Opt-in · 필요 시 활성화)</text>
+
+    <rect x="912" y="58" width="240" height="78" rx="11" fill="url(#cardSurface)" stroke="#334155" stroke-width="1"/>
+    <text x="926" y="81" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12.5" font-weight="700" fill="#F8FAFC">문서 · 런북 수집 파이프라인</text>
+    <text x="926" y="101" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" fill="#CBD5E1">ADLS Gen2 · Document Intelligence S0</text>
+    <text x="926" y="120" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.5" fill="#94A3B8">ClamAV 검사 · pgvector 색인 워커</text>
+
+    <rect x="912" y="148" width="240" height="78" rx="11" fill="url(#cardSurface)" stroke="#334155" stroke-width="1"/>
+    <text x="926" y="171" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12.5" font-weight="700" fill="#F8FAFC">비공개 네트워크 · 엣지 보안</text>
+    <text x="926" y="191" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" fill="#CBD5E1">Private Endpoints · Private DNS</text>
+    <text x="926" y="210" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.5" fill="#94A3B8">ACR Premium · Front Door WAF</text>
+
+    <rect x="912" y="238" width="240" height="86" rx="11" fill="url(#cardSurface)" stroke="#334155" stroke-width="1"/>
+    <text x="926" y="261" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12.5" font-weight="700" fill="#F8FAFC">승인 채널 · 장기 이력 아카이브</text>
+    <text x="926" y="281" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" fill="#CBD5E1">Teams · Slack 사람 승인(HIL) 연동</text>
+    <text x="926" y="300" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.5" fill="#94A3B8">Case-History / 운영 이력 Blob (ZRS)</text>
+  </g>
+</svg>

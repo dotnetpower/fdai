@@ -57,7 +57,7 @@ test("fact-check passes grounded sample deck and rejects ungrounded numbers", as
 
   const okReport = runFactCheck(ir, facts);
   assert.equal(okReport.passed, true, JSON.stringify(okReport.findings));
-  assert.equal(okReport.slides.length, 11);
+  assert.equal(okReport.slides.length, 13);
 
   // Inject an ungrounded hallucinated figure and verify deterministic rejection
   const tampered = structuredClone(ir);
@@ -81,10 +81,10 @@ test("compiles Keynote OOXML .pptx with valid ZIP, XML, Morph, SVG blip, groups,
       captureConsoleUrl: null, // deterministic offline test path
     });
 
-    assert.equal(res.stats.slides, 11);
-    assert.ok(res.stats.totalGroups >= 17, `expected grouped cards/tiles, got ${res.stats.totalGroups}`);
-    assert.ok(res.stats.totalSvgs >= 2, `expected vector svgBlips, got ${res.stats.totalSvgs}`);
-    assert.ok(res.stats.animatedSlides >= 10);
+    assert.equal(res.stats.slides, 13);
+    assert.ok(res.stats.totalGroups >= 23, `expected grouped cards/tiles, got ${res.stats.totalGroups}`);
+    assert.ok(res.stats.totalSvgs >= 4, `expected vector svgBlips, got ${res.stats.totalSvgs}`);
+    assert.ok(res.stats.animatedSlides >= 12);
 
     // Independent Python zipfile + ElementTree OOXML verification (validates CRC, XML well-formedness, and rels)
     const verifyPy = `
@@ -135,22 +135,30 @@ with zipfile.ZipFile(path) as z:
     s9 = z.read("ppt/slides/slide9.xml").decode("utf-8")
     assert "AI 운영 어시스턴트" in s9, "Slide 9 missing fullscreen AI assistant headline"
     s10 = z.read("ppt/slides/slide10.xml").decode("utf-8")
-    assert "합의된 기준으로 확대" in s10, "Slide 10 missing PoC roadmap headline"
-    assert "실데이터 검증" in s10 and "전환 · 확대" in s10, "Slide 10 missing highlighted PoC phases"
-    assert "고객 구독 내 전용 배포" in s10 and "기존 운영 도구 연계" in s10 and "승인 · 안전 체계" in s10, "Slide 10 missing 3 build pillar cards"
-    assert "ZERO IMPACT" in s10 and "CSA 자문" in s10, "Slide 10 missing bottom executive callouts"
-    assert 'typeface="Georgia"' not in s10, "Slide 10 title should not mix serif Georgia font"
+    assert "요구에 맞춰 확장" in s10, "Slide 10 missing deployment topology headline"
+    assert "데이터 주권 · 신원 분리" in s10 and "관리 서비스 최소화 설계" in s10, "Slide 10 missing deployment summary strips"
+    assert "svgBlip" in s10, "Slide 10 missing vector deployment topology svgBlip"
     s11 = z.read("ppt/slides/slide11.xml").decode("utf-8")
-    assert "Thank you" in s11, "Slide 11 missing Thank you closing headline"
-    assert "FDAI" not in s11 and "관찰 모드" not in s11, "Slide 11 should omit extra closing description text"
-    assert "<p:pic>" not in s11, "Slide 11 should omit closing brand logo image"
-    assert 'typeface="Georgia"' not in s11, "Slide 11 title should not mix serif Georgia font"
-    for i in range(1, 12):
+    assert "비용 상한을 통제" in s11, "Slide 11 missing resource scale and cost headline"
+    assert "리소스 수 연동 스펙 상향" in s11 and "T0/T1 우선 · 토큰 예산 천장" in s11, "Slide 11 missing scale/cost summary strips"
+    assert "svgBlip" in s11, "Slide 11 missing vector scale-cost svgBlip"
+    s12 = z.read("ppt/slides/slide12.xml").decode("utf-8")
+    assert "합의된 기준으로 확대" in s12, "Slide 12 missing PoC roadmap headline"
+    assert "실데이터 검증" in s12 and "전환 · 확대" in s12, "Slide 12 missing highlighted PoC phases"
+    assert "고객 구독 내 전용 배포" in s12 and "기존 운영 도구 연계" in s12 and "승인 · 안전 체계" in s12, "Slide 12 missing 3 build pillar cards"
+    assert "ZERO IMPACT" in s12 and "CSA 자문" in s12, "Slide 12 missing bottom executive callouts"
+    assert 'typeface="Georgia"' not in s12, "Slide 12 title should not mix serif Georgia font"
+    s13 = z.read("ppt/slides/slide13.xml").decode("utf-8")
+    assert "Thank you" in s13, "Slide 13 missing Thank you closing headline"
+    assert "FDAI" not in s13 and "관찰 모드" not in s13, "Slide 13 should omit extra closing description text"
+    assert "<p:pic>" not in s13, "Slide 13 should omit closing brand logo image"
+    assert 'typeface="Georgia"' not in s13, "Slide 13 title should not mix serif Georgia font"
+    for i in range(1, 14):
         np = f"ppt/notesSlides/notesSlide{i}.xml"
         assert np in names, f"Missing speaker notes on slide {i}"
         assert len(z.read(np)) > 400, f"Empty speaker notes on slide {i}"
     # Verify all slide relationship targets exist inside the archive
-    for i in range(1, 12):
+    for i in range(1, 14):
         rr = ET.fromstring(z.read(f"ppt/slides/_rels/slide{i}.xml.rels"))
         for rel in rr:
             tgt = rel.attrib["Target"]
@@ -163,7 +171,7 @@ print("OOXML_STRICT_OK")
 
     const html = await readFile(outHtml, "utf8");
     assert.ok(html.includes("ps-slide-card"));
-    assert.ok(html.includes('data-slide="11"'));
+    assert.ok(html.includes('data-slide="13"'));
     assert.ok(html.includes("background-clip:text"), "HTML preview missing gradient text clip for Slide 2");
 
     // Verify zero-dep PPTX Style Pack extractor on the freshly generated .pptx
@@ -171,7 +179,7 @@ print("OOXML_STRICT_OK")
     const extracted = extractStylePackFromPptxBuffer(pptxBuf, { name: "Extracted Keynote" });
     assert.ok(extracted.id.startsWith("imported-"));
     assert.ok(extracted.palette.accent1.length === 6);
-    assert.equal(extracted.sourceMeta.sampledSlides, 11);
+    assert.equal(extracted.sourceMeta.sampledSlides, 13);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
@@ -193,7 +201,7 @@ test("local PPTX Studio SPA server serves UI, bootstrap, fast preview, and style
     const boot = await bootResp.json();
     assert.equal(boot.ok, true);
     assert.ok(boot.themes.length >= 5);
-    assert.equal(boot.ir.slides.length, 11);
+    assert.equal(boot.ir.slides.length, 13);
 
     const prevResp = await fetch(`${base}/api/preview`, {
       method: "POST",
@@ -251,13 +259,13 @@ test("Reference PPTX scanner, DesignProfile v2 extraction, packet import, and Mo
     assert.equal(scan.protectedCount, 1);
     const readyItem = scan.items.find((i) => i.fileName === "reference-keynote.pptx");
     assert.equal(readyItem.status, "ready");
-    assert.equal(readyItem.slideCount, 11);
+    assert.equal(readyItem.slideCount, 13);
     assert.ok(readyItem.swatches.length >= 4);
 
     // 3. Random-Access DesignProfile v2 extraction from disk
     const profile = await extractDesignProfileFromFile(refPptx, { name: "Reference Keynote" });
     assert.equal(profile.profileVersion, 2);
-    assert.equal(profile.sourceMeta.totalSlides, 11);
+    assert.equal(profile.sourceMeta.totalSlides, 13);
     assert.ok(profile.sourceMeta.masters.length >= 1);
     assert.equal(typeof profile.layout.marginXIn, "number");
     assert.equal(typeof profile.layout.cardBorderWidthPt, "number");
@@ -277,7 +285,7 @@ test("Reference PPTX scanner, DesignProfile v2 extraction, packet import, and Mo
         captureConsoleUrl: null,
       });
       assert.equal(modeBRes.stats.mode, "template-master");
-      assert.equal(modeBRes.stats.slides, 11);
+      assert.equal(modeBRes.stats.slides, 13);
 
       const verifyModeBPy = `
 import sys, zipfile, xml.etree.ElementTree as ET

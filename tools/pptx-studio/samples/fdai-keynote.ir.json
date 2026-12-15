@@ -23,6 +23,22 @@
       "rasterWidthPx": 1120,
       "rasterHeightPx": 420
     },
+    {
+      "kind": "svg",
+      "svgKey": "viz-deploy-topology-svg",
+      "pngKey": "viz-deploy-topology-png",
+      "path": "./diagrams/deployment-topology.svg",
+      "rasterWidthPx": 2360,
+      "rasterHeightPx": 700
+    },
+    {
+      "kind": "svg",
+      "svgKey": "viz-scale-cost-svg",
+      "pngKey": "viz-scale-cost-png",
+      "path": "./diagrams/resource-scale-cost.svg",
+      "rasterWidthPx": 2360,
+      "rasterHeightPx": 700
+    },
     { "kind": "png", "key": "microsoft-logo", "path": "@repo/tools/manual-studio/assets/microsoft-logo.png" },
     {
       "kind": "live-capture",
@@ -368,10 +384,77 @@
       "speakerNotes": "여섯 번째 화면은 AI 운영 어시스턴트 전체화면입니다. 좌측 대화 이력에서 이전 점검 내역을 다시 열 수 있고, 중앙에서는 자연어 질문에 대해 실제 운영 데이터와 온톨로지를 바탕으로 답변합니다. 특히 단순 텍스트 답변에 그치지 않고 참고 출처와 원본 보기 링크, 데이터 지연 안내, 검증 단계와 실행 기록을 함께 보여주며, 우측 패널에서 현재 조회 권한 경계와 관련 화면 바로 이동을 제공합니다."
     },
     {
+      "id": "deployment-topology",
+      "archetype": "architecture-svg",
+      "transition": "fade",
+      "eyebrow": "03 DEPLOYMENT TOPOLOGY",
+      "title": [
+        { "text": "고객 구독 내 최소 세트로 배포하고, " },
+        { "text": "요구에 맞춰 확장", "accent": true }
+      ],
+      "diagramSvgKey": "viz-deploy-topology-svg",
+      "diagramPngKey": "viz-deploy-topology-png",
+      "diagramAlt": "FDAI Customer Subscription Deployment Topology and Opt-in Extensions",
+      "factRefs": ["independent-runtime-workloads", "log-retention-days"],
+      "strips": [
+        {
+          "title": "데이터 주권 · 신원 분리",
+          "detail": "고객 구독 내부 전용 배포. 읽기 전용 콘솔과 Isolated Executor의 UAMI 권한을 완전 분리"
+        },
+        {
+          "title": "관리 서비스 최소화 설계",
+          "detail": "pgvector 내장 PostgreSQL과 Log Analytics(기본 30일)로 별도 Vector DB·APM 제거"
+        },
+        {
+          "title": "번들(Stencil) 기반 단계 배포",
+          "detail": "관찰·알림 경량(Lite)부터 5개 독립 워크로드(Enterprise)까지 필요 리소스만 활성화"
+        }
+      ],
+      "footer": "FDAI Deployment Architecture | Customer-Owned Azure Subscription Boundary",
+      "speakerNotes": "FDAI는 외부 SaaS로 고객 데이터를 반출하지 않고, 고객의 Azure 구독 내부에 전용 리소스로 배포됩니다. 최소 필수 세트는 진입·콘솔 계층(Static Web Apps, Operator API), 컴퓨트·실행 계층(PoC용 Container Apps+Jobs 또는 확장용 AKS Standard 5개 독립 워크로드), 단일 데이터·이벤트 버스 계층(pgvector 내장 PostgreSQL Flexible Server와 Kafka 호환 Event Hubs), 그리고 AI·보안·관측 계층(Azure OpenAI, Key Vault, UAMI, ACR, Log Analytics)으로 구성됩니다. 콘솔의 읽기 전용 신원과 실제 변경을 수행하는 Isolated Executor 신원은 완전히 분리되며, 문서·런북 수집이나 Private Endpoints, Front Door WAF, Teams 승인 채널은 필요 시에만 선택 활성화할 수 있습니다."
+    },
+    {
+      "id": "resource-scale-cost",
+      "archetype": "architecture-svg",
+      "transition": "fade",
+      "eyebrow": "04 SCALE & COST MODEL",
+      "title": [
+        { "text": "관리 리소스 규모에 맞춰 확장하고, " },
+        { "text": "비용 상한을 통제", "accent": true }
+      ],
+      "diagramSvgKey": "viz-scale-cost-svg",
+      "diagramPngKey": "viz-scale-cost-png",
+      "diagramAlt": "FDAI Resource Scale Spec Elevation and Relative Cost Structure",
+      "factRefs": [
+        "target-subscriptions",
+        "t2-escalation-band",
+        "prod-backup-retention-days",
+        "monthly-budget-alert-thresholds",
+        "basic-logs-savings",
+        "ri-savings-band"
+      ],
+      "strips": [
+        {
+          "title": "리소스 수 연동 스펙 상향",
+          "detail": "리소스·구독(50+) 증가 시 ARG 샤딩, AKS HPA, DB(B2s→D4ads_v5 HA·35일), Event Hubs 확장"
+        },
+        {
+          "title": "T0/T1 우선 · 토큰 예산 천장",
+          "detail": "T2 호출을 전체 이벤트의 약 5~10%로 제한하고, 예산 초과 시 사람 승인(HIL)으로 자동 강등"
+        },
+        {
+          "title": "유휴 절감 · 월간 예산 경보",
+          "detail": "예약 Job Scale-to-Zero, Basic Logs(~74%), DB RI(30~55%) 및 Terraform 90%/100% 알림 내장"
+        }
+      ],
+      "footer": "FDAI Scale & Cost Governance | Spec-Proportional Sizing & Budget Ceilings",
+      "speakerNotes": "FDAI의 인프라 스펙과 월간 비용은 관리 대상 Azure 리소스 수와 구독 규모에 연동됩니다. 소규모 PoC 단계에서는 Container Apps와 Burstable PostgreSQL(B1ms·B2s), Event Hubs 1 TU로 최소 고정비로 시작할 수 있습니다. 반면 관리 리소스가 수천에서 수만 개, 50개 이상 구독으로 늘어나면 ARG UAMI 풀 샤딩, AKS 5개 서비스 독립 HPA, General Purpose PostgreSQL 영역 중복 HA(35일 Geo 백업), Event Hubs 다중 TU로 스펙을 단계적으로 상향합니다. 동시에 변동비 폭주를 막기 위해 전체 이벤트의 약 5~10%만 T2 모델로 라우팅하고 토큰 예산 상한 초과 시 사람 승인(HIL)으로 자동 강등하며, 예약 Job Scale-to-Zero, Basic Logs(~74% 절감), DB RI(30~55%), Terraform 월간 예산 경보(90%/100%)를 기본 내장합니다. 실제 월간 금액은 리전과 계약 조건에 따라 PoC 착수 시 Azure Pricing Calculator로 정밀 산정합니다."
+    },
+    {
       "id": "poc-roadmap",
       "archetype": "roadmap-lanes",
       "transition": "fade",
-      "eyebrow": "03 POC ROADMAP · SAFE ADOPTION",
+      "eyebrow": "05 POC ROADMAP · SAFE ADOPTION",
       "title": [
         { "text": "실제 운영 데이터로 검증하고, " },
         { "text": "합의된 기준으로 확대", "accent": true },

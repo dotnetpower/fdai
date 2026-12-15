@@ -1,0 +1,208 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 350" width="1180" height="350" fill="none">
+  <defs>
+    <linearGradient id="leftPanelBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0D1D35" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#102542" stop-opacity="0.88"/>
+    </linearGradient>
+    <linearGradient id="rightPanelBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#101F38" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#0B1628" stop-opacity="0.94"/>
+    </linearGradient>
+    <linearGradient id="tierCardBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#162A47" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#0F1E36" stop-opacity="0.96"/>
+    </linearGradient>
+    <linearGradient id="barFixed" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <linearGradient id="barVar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+    <linearGradient id="barAi" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#C4B5FD"/>
+      <stop offset="100%" stop-color="#7C3AED"/>
+    </linearGradient>
+    <marker id="tierArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#7DD3FC"/>
+    </marker>
+  </defs>
+
+  <!-- LEFT PANEL: 3-Stage Resource Scale & Spec Elevation Matrix -->
+  <rect x="12" y="10" width="746" height="330" rx="16" fill="url(#leftPanelBg)" stroke="#334155" stroke-width="1.1"/>
+
+  <rect x="28" y="22" width="194" height="24" rx="12" fill="#0EA5E9" fill-opacity="0.16" stroke="#38BDF8" stroke-opacity="0.35" stroke-width="0.9"/>
+  <circle cx="42" cy="34" r="3.5" fill="#38BDF8"/>
+  <text x="53" y="38" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#E0F2FE">리소스 규모별 스펙 상향</text>
+  <text x="234" y="38" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" fill="#94A3B8">관리 리소스 · 구독 수 증가에 따라 컴퓨트 · DB · 버스 티어 확장</text>
+
+  <!-- STAGE 1: Lite / PoC -->
+  <g>
+    <rect x="28" y="58" width="224" height="268" rx="13" fill="url(#tierCardBg)" stroke="#334155" stroke-width="1"/>
+    <circle cx="45" cy="78" r="4.5" fill="#34D399"/>
+    <text x="57" y="82" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">Stage 1 · PoC / 경량</text>
+
+    <rect x="40" y="94" width="200" height="24" rx="8" fill="#10B981" fill-opacity="0.14" stroke="#34D399" stroke-opacity="0.3" stroke-width="0.8"/>
+    <text x="140" y="110" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" font-weight="700" fill="#A7F3D0">소규모 · 수백 리소스 · 1~5 구독</text>
+
+    <text x="42" y="138" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#64748B">컴퓨트</text>
+    <text x="42" y="154" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11.2" font-weight="700" fill="#F1F5F9">Container Apps (Core 1)</text>
+    <text x="42" y="169" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" fill="#94A3B8">예약 Job 유휴 시 Scale-to-Zero</text>
+
+    <line x1="42" y1="180" x2="238" y2="180" stroke="#1E293B" stroke-width="1"/>
+    <text x="42" y="196" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#64748B">DB · 상태</text>
+    <text x="42" y="212" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11.2" font-weight="700" fill="#F1F5F9">PostgreSQL B1ms / B2s</text>
+    <text x="42" y="227" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" fill="#94A3B8">Burstable · 단일 존 · 7일 백업</text>
+
+    <line x1="42" y1="238" x2="238" y2="238" stroke="#1E293B" stroke-width="1"/>
+    <text x="42" y="254" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#64748B">버스 · 레지스트리</text>
+    <text x="42" y="270" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" fill="#CBD5E1">Event Hubs 1 TU · ACR Basic</text>
+
+    <!-- Spec intensity meter (2/6) -->
+    <text x="42" y="294" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" fill="#94A3B8">스펙 밀도</text>
+    <text x="238" y="294" text-anchor="end" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#6EE7B7">최소 고정비 진입</text>
+    <rect x="42" y="302" width="30" height="7" rx="3.5" fill="#34D399"/>
+    <rect x="75" y="302" width="30" height="7" rx="3.5" fill="#34D399"/>
+    <rect x="108" y="302" width="30" height="7" rx="3.5" fill="#1E293B"/>
+    <rect x="141" y="302" width="30" height="7" rx="3.5" fill="#1E293B"/>
+    <rect x="174" y="302" width="30" height="7" rx="3.5" fill="#1E293B"/>
+    <rect x="207" y="302" width="30" height="7" rx="3.5" fill="#1E293B"/>
+  </g>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="254" y1="192" x2="270" y2="192" stroke="#7DD3FC" stroke-width="1.8" marker-end="url(#tierArrow)"/>
+
+  <!-- STAGE 2: Standard Operations -->
+  <g>
+    <rect x="274" y="58" width="224" height="268" rx="13" fill="url(#tierCardBg)" stroke="#38BDF8" stroke-opacity="0.38" stroke-width="1"/>
+    <circle cx="291" cy="78" r="4.5" fill="#38BDF8"/>
+    <text x="303" y="82" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">Stage 2 · 표준 운영</text>
+
+    <rect x="286" y="94" width="200" height="24" rx="8" fill="#0EA5E9" fill-opacity="0.16" stroke="#38BDF8" stroke-opacity="0.35" stroke-width="0.8"/>
+    <text x="386" y="110" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" font-weight="700" fill="#BAE6FD">중규모 · 수천 리소스 · 5~20 구독</text>
+
+    <text x="288" y="138" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#64748B">컴퓨트</text>
+    <text x="288" y="154" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11.2" font-weight="700" fill="#F1F5F9">ACA 다중 복제본 / AKS 기본</text>
+    <text x="288" y="169" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" fill="#94A3B8">Core · Operator · 수집 역할 분리</text>
+
+    <line x1="288" y1="180" x2="484" y2="180" stroke="#1E293B" stroke-width="1"/>
+    <text x="288" y="196" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#64748B">DB · 상태</text>
+    <text x="288" y="212" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11.2" font-weight="700" fill="#F1F5F9">PostgreSQL D2ds / D4ads_v5</text>
+    <text x="288" y="227" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" fill="#94A3B8">General Purpose · 스토리지 증설</text>
+
+    <line x1="288" y1="238" x2="484" y2="238" stroke="#1E293B" stroke-width="1"/>
+    <text x="288" y="254" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#64748B">버스 · 보안</text>
+    <text x="288" y="270" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" fill="#CBD5E1">Event Hubs 2샤드 · Private Link</text>
+
+    <!-- Spec intensity meter (4/6) -->
+    <text x="288" y="294" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" fill="#94A3B8">스펙 밀도</text>
+    <text x="484" y="294" text-anchor="end" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#7DD3FC">DB · 컴퓨트 상향</text>
+    <rect x="288" y="302" width="30" height="7" rx="3.5" fill="#38BDF8"/>
+    <rect x="321" y="302" width="30" height="7" rx="3.5" fill="#38BDF8"/>
+    <rect x="354" y="302" width="30" height="7" rx="3.5" fill="#38BDF8"/>
+    <rect x="387" y="302" width="30" height="7" rx="3.5" fill="#38BDF8"/>
+    <rect x="420" y="302" width="30" height="7" rx="3.5" fill="#1E293B"/>
+    <rect x="453" y="302" width="30" height="7" rx="3.5" fill="#1E293B"/>
+  </g>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="500" y1="192" x2="516" y2="192" stroke="#7DD3FC" stroke-width="1.8" marker-end="url(#tierArrow)"/>
+
+  <!-- STAGE 3: Enterprise Multi-Subscription -->
+  <g>
+    <rect x="520" y="58" width="224" height="268" rx="13" fill="url(#tierCardBg)" stroke="#818CF8" stroke-opacity="0.48" stroke-width="1.1"/>
+    <circle cx="537" cy="78" r="4.5" fill="#A78BFA"/>
+    <text x="549" y="82" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">Stage 3 · 전사 멀티구독</text>
+
+    <rect x="532" y="94" width="200" height="24" rx="8" fill="#8B5CF6" fill-opacity="0.18" stroke="#A78BFA" stroke-opacity="0.4" stroke-width="0.8"/>
+    <text x="632" y="110" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" font-weight="700" fill="#DDD6FE">대규모 · 수만 리소스 · 50+ 구독</text>
+
+    <text x="534" y="138" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#64748B">컴퓨트 · 수집</text>
+    <text x="534" y="154" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11.2" font-weight="700" fill="#F1F5F9">AKS 멀티노드 · 5서비스 HPA</text>
+    <text x="534" y="169" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" fill="#94A3B8">ARG UAMI 풀 샤딩 · Warm 레인</text>
+
+    <line x1="534" y1="180" x2="730" y2="180" stroke="#1E293B" stroke-width="1"/>
+    <text x="534" y="196" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#64748B">DB · 고가용성</text>
+    <text x="534" y="212" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11.2" font-weight="700" fill="#F1F5F9">PostgreSQL D4ads_v5+ HA</text>
+    <text x="534" y="227" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" fill="#94A3B8">영역 중복 HA · 35일 Geo 백업</text>
+
+    <line x1="534" y1="238" x2="730" y2="238" stroke="#1E293B" stroke-width="1"/>
+    <text x="534" y="254" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#64748B">버스 · 최적화</text>
+    <text x="534" y="270" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" fill="#CBD5E1">다중 TU/Dedicated · ACR Prem</text>
+
+    <!-- Spec intensity meter (6/6) -->
+    <text x="534" y="294" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" fill="#94A3B8">스펙 밀도</text>
+    <text x="730" y="294" text-anchor="end" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#C4B5FD">HA · 처리량 비례 확장</text>
+    <rect x="534" y="302" width="30" height="7" rx="3.5" fill="#A78BFA"/>
+    <rect x="567" y="302" width="30" height="7" rx="3.5" fill="#A78BFA"/>
+    <rect x="600" y="302" width="30" height="7" rx="3.5" fill="#A78BFA"/>
+    <rect x="633" y="302" width="30" height="7" rx="3.5" fill="#A78BFA"/>
+    <rect x="666" y="302" width="30" height="7" rx="3.5" fill="#A78BFA"/>
+    <rect x="699" y="302" width="30" height="7" rx="3.5" fill="#A78BFA"/>
+  </g>
+
+  <!-- RIGHT PANEL: Relative Cost Bucket Composition Chart -->
+  <rect x="772" y="10" width="396" height="330" rx="16" fill="url(#rightPanelBg)" stroke="#334155" stroke-width="1.1"/>
+
+  <rect x="788" y="22" width="210" height="24" rx="12" fill="#8B5CF6" fill-opacity="0.16" stroke="#A78BFA" stroke-opacity="0.35" stroke-width="0.9"/>
+  <circle cx="802" cy="34" r="3.5" fill="#A78BFA"/>
+  <text x="813" y="38" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#EDE9FE">규모별 상대 비용 구조</text>
+
+  <rect x="1044" y="22" width="108" height="24" rx="12" fill="#F59E0B" fill-opacity="0.14" stroke="#FBBF24" stroke-opacity="0.35" stroke-width="0.9"/>
+  <text x="1098" y="38" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" font-weight="700" fill="#FDE68A">상한선 통제</text>
+
+  <!-- Legend -->
+  <g font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" fill="#CBD5E1">
+    <rect x="788" y="58" width="9.5" height="9.5" rx="2.5" fill="#38BDF8"/>
+    <text x="802" y="66.5">고정 인프라(DB·버스·HA)</text>
+    <rect x="932" y="58" width="9.5" height="9.5" rx="2.5" fill="#34D399"/>
+    <text x="946" y="66.5">탄력 컴퓨트·로그</text>
+    <rect x="1050" y="58" width="9.5" height="9.5" rx="2.5" fill="#A78BFA"/>
+    <text x="1064" y="66.5">AI 추론(T2)</text>
+  </g>
+
+  <!-- Chart Gridlines -->
+  <line x1="794" y1="112" x2="1148" y2="112" stroke="#1E293B" stroke-width="1"/>
+  <line x1="794" y1="162" x2="1148" y2="162" stroke="#1E293B" stroke-width="1"/>
+  <line x1="794" y1="212" x2="1148" y2="212" stroke="#1E293B" stroke-width="1"/>
+  <line x1="794" y1="262" x2="1148" y2="262" stroke="#475569" stroke-width="1.2"/>
+
+  <!-- AI Budget Cap Ceiling Line -->
+  <line x1="794" y1="92" x2="1148" y2="92" stroke="#FBBF24" stroke-opacity="0.78" stroke-width="1.3" stroke-dasharray="5 4"/>
+  <rect x="814" y="79" width="230" height="20" rx="10" fill="#0F172A" stroke="#FBBF24" stroke-opacity="0.55" stroke-width="0.9"/>
+  <text x="929" y="92.5" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.8" font-weight="700" fill="#FDE68A">T2 토큰 예산 상한 (초과 시 사람 승인 강등)</text>
+
+  <!-- Bar 1: Stage 1 (Total 64px: Fixed 36 + Var 18 + AI 10) -->
+  <g>
+    <text x="852" y="190" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" font-weight="700" fill="#6EE7B7">최소 진입</text>
+    <rect x="822" y="226" width="60" height="36" fill="url(#barFixed)"/>
+    <rect x="822" y="208" width="60" height="18" fill="url(#barVar)"/>
+    <path d="M 822 204 Q 822 198 828 198 L 876 198 Q 882 198 882 204 L 882 208 L 822 208 Z" fill="url(#barAi)"/>
+    <text x="852" y="280" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#F1F5F9">Stage 1</text>
+    <text x="852" y="295" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.8" fill="#94A3B8">PoC · 소규모</text>
+  </g>
+
+  <!-- Bar 2: Stage 2 (Total 118px: Fixed 62 + Var 36 + AI 20) -->
+  <g>
+    <text x="970" y="136" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" font-weight="700" fill="#7DD3FC">스펙 상향</text>
+    <rect x="940" y="200" width="60" height="62" fill="url(#barFixed)"/>
+    <rect x="940" y="164" width="60" height="36" fill="url(#barVar)"/>
+    <path d="M 940 150 Q 940 144 946 144 L 994 144 Q 1000 144 1000 150 L 1000 164 L 940 164 Z" fill="url(#barAi)"/>
+    <text x="970" y="280" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#F1F5F9">Stage 2</text>
+    <text x="970" y="295" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.8" fill="#94A3B8">표준 · 중규모</text>
+  </g>
+
+  <!-- Bar 3: Stage 3 (Total 162px: Fixed 86 + Var 50 + AI 26 -> top at y=100, below y=92 ceiling!) -->
+  <g>
+    <rect x="1058" y="176" width="60" height="86" fill="url(#barFixed)"/>
+    <rect x="1058" y="126" width="60" height="50" fill="url(#barVar)"/>
+    <path d="M 1058 106 Q 1058 100 1064 100 L 1112 100 Q 1118 100 1118 106 L 1118 126 L 1058 126 Z" fill="url(#barAi)"/>
+    <text x="1088" y="117" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.6" font-weight="700" fill="#FFFFFF">T2 캡</text>
+    <text x="1088" y="280" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#F1F5F9">Stage 3</text>
+    <text x="1088" y="295" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.8" fill="#94A3B8">전사 · 50+ 구독</text>
+  </g>
+
+  <!-- Bottom Footnote -->
+  <text x="970" y="324" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.8" fill="#94A3B8">※ 실제 월간 비용은 리전 · 계약(EA/RI) · 리소스 수 기준으로 PoC 시 정밀 산정</text>
+</svg>

@@ -31,6 +31,48 @@
       "value": "12",
       "aliases": ["12종"],
       "source": "tools/architecture-diagrams/assets/azure/ official icon inventory"
+    },
+    {
+      "id": "independent-runtime-workloads",
+      "value": "5",
+      "aliases": ["5개", "5대"],
+      "source": "docs/roadmap/deployment/deploy-and-onboard-ko.md (5 independent Kubernetes workloads: Core, Operator, Ingestion, Processing, Isolated Executor)"
+    },
+    {
+      "id": "t2-escalation-band",
+      "value": "5~10%",
+      "aliases": ["5", "10%"],
+      "source": "docs/roadmap/deployment/deployment-ko.md & docs/roadmap/interfaces/cost-model-ko.md (T2 frontier inference designed for ~5-10% of events)"
+    },
+    {
+      "id": "log-retention-days",
+      "value": "30",
+      "aliases": ["30일"],
+      "source": "docs/roadmap/deployment/deploy-and-onboard-ko.md (Log Analytics default 30-day retention)"
+    },
+    {
+      "id": "prod-backup-retention-days",
+      "value": "35",
+      "aliases": ["35일"],
+      "source": "docs/roadmap/deployment/runtime-deployment-profiles-ko.md (PostgreSQL Flexible Server production 35-day geo-redundant backup)"
+    },
+    {
+      "id": "monthly-budget-alert-thresholds",
+      "value": "90% / 100%",
+      "aliases": ["90%", "100%"],
+      "source": "infra/main.tf (azurerm_consumption_budget_resource_group notifications at 90% Actual and 100% Forecasted)"
+    },
+    {
+      "id": "basic-logs-savings",
+      "value": "74%",
+      "aliases": ["~74%"],
+      "source": "docs/roadmap/interfaces/cost-model-ko.md (Basic Logs tier ~74% ingest cost reduction vs Analytics Logs)"
+    },
+    {
+      "id": "ri-savings-band",
+      "value": "30~55%",
+      "aliases": ["30", "55%"],
+      "source": "docs/roadmap/interfaces/cost-model-ko.md (PostgreSQL Reserved Instances / Savings Plans 30-55% compute reduction)"
     }
   ]
 }
