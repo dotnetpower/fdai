@@ -452,7 +452,9 @@ const BUILTIN_THEMES = {
   },
 };
 
-export const THEMES = { ...BUILTIN_THEMES };
+import { EXTENDED_BUILTIN_THEMES } from "./themes-extended.mjs";
+
+export const THEMES = { ...BUILTIN_THEMES, ...EXTENDED_BUILTIN_THEMES };
 
 export function registerCustomTheme(themeSpec) {
   if (!themeSpec || typeof themeSpec !== "object" || !themeSpec.id) {

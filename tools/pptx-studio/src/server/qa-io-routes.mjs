@@ -1,0 +1,70 @@
+/** REST API routes for Phase 5 QA gates, I/O exporters/importers, and offline bundle (Items 93-107). */
+import {
+  buildHandoutPrintHtml,
+  buildOfflineHtmlBundle,
+  exportIrToMarkdown,
+  importMarkdownToIr,
+  importPptxToSlideIr,
+  resolveLiveDataBindings,
+} from "../io/exporters-importers.mjs";
+import {
+  auditAccessibilityAndReadability,
+  auditFactsFreshness,
+  detectLayoutDefects,
+  lintDeckConsistency,
+} from "../qa/quality-gates.mjs";
+import { readJsonBody, sendJson } from "./http-utils.mjs";
+
+export async function handleQaIoRoutes(req, res, pathname) {
+  if (req.method === "POST" && pathname === "/api/qa/audit-scene") {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, {
+      ok: true,
+      layoutDefects: detectLayoutDefects(body.scene ?? {}),
+      accessibility: auditAccessibilityAndReadability(body.scene ?? {}, body.bgHex ?? "FFFFFF"),
+    });
+    return true;
+  }
+  if (req.method === "POST" && pathname === "/api/qa/lint-deck") {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, { ok: true, ...lintDeckConsistency(body.scenes ?? []) });
+    return true;
+  }
+  if (req.method === "POST" && pathname === "/api/qa/facts-freshness") {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, { ok: true, ...auditFactsFreshness(body.facts ?? {}, body.maxAgeDays ?? 30) });
+    return true;
+  }
+  if (req.method === "POST" && pathname === "/api/io/import-pptx") {
+    const body = await readJsonBody(req);
+    const buf = Buffer.from(String(body.base64 ?? ""), "base64");
+    sendJson(res, 200, { ok: true, ir: importPptxToSlideIr(buf, body.title ?? "Imported Deck") });
+    return true;
+  }
+  if (req.method === "POST" && pathname === "/api/io/export-markdown") {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, { ok: true, markdown: exportIrToMarkdown(body.ir ?? {}, body.format ?? "marp") });
+    return true;
+  }
+  if (req.method === "POST" && pathname === "/api/io/import-markdown") {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, { ok: true, ir: importMarkdownToIr(body.markdown ?? "", body.title ?? "Markdown Deck") });
+    return true;
+  }
+  if (req.method === "POST" && pathname === "/api/io/resolve-bindings") {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, { ok: true, ...resolveLiveDataBindings(body.ir ?? {}, body.data ?? {}) });
+    return true;
+  }
+  if (req.method === "POST" && pathname === "/api/io/handout-html") {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, { ok: true, html: buildHandoutPrintHtml(body.ir ?? {}, body) });
+    return true;
+  }
+  if (req.method === "POST" && pathname === "/api/io/offline-bundle") {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, { ok: true, html: buildOfflineHtmlBundle(body.ir ?? {}) });
+    return true;
+  }
+  return false;
+}

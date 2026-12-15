@@ -4,9 +4,13 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { handleCaptureRoutes } from "./server/capture-routes.mjs";
 import { handleCompileRoutes } from "./server/compile-routes.mjs";
+import { handleAiAuthoringRoutes } from "./server/ai-authoring-routes.mjs";
+import { handleQaIoRoutes } from "./server/qa-io-routes.mjs";
 import { handleCopilotRoutes } from "./server/copilot-routes.mjs";
+import { handleDeckOpsRoutes } from "./server/deck-ops-routes.mjs";
 import { handleDeckRoutes } from "./server/deck-routes.mjs";
 import { sendJson, serveStaticFile } from "./server/http-utils.mjs";
+import { handleStudioAssetsRoutes } from "./server/studio-assets-routes.mjs";
 import { handleStyleRoutes } from "./server/style-routes.mjs";
 
 const STUDIO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -21,10 +25,14 @@ export function createStudioServer() {
       const pathname = url.pathname;
 
       if (await handleDeckRoutes(req, res, pathname, ctx)) return;
+      if (await handleDeckOpsRoutes(req, res, pathname, ctx)) return;
       if (await handleCompileRoutes(req, res, pathname, ctx)) return;
       if (await handleStyleRoutes(req, res, pathname, ctx)) return;
+      if (await handleStudioAssetsRoutes(req, res, pathname, ctx)) return;
       if (await handleCaptureRoutes(req, res, pathname, ctx)) return;
       if (await handleCopilotRoutes(req, res, pathname, ctx)) return;
+      if (await handleAiAuthoringRoutes(req, res, pathname, ctx)) return;
+      if (await handleQaIoRoutes(req, res, pathname, ctx)) return;
 
       if (req.method === "GET") {
         // SPA client-side route fallback for unique deck URLs: /decks/:deckId
