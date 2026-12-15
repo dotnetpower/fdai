@@ -160,27 +160,27 @@
           const rulesTotal = typeof rulesLiveTotal === "number" ? rulesLiveTotal : RULES.length;
           const items = [
             makeRailItem(tr("통합 요약 홈", "Overview Home"), null, "", true, () => activateRulesRail("rules-overview")),
-            makeRailItem(tr("탐지 규칙 카탈로그", "Detection Rules"), fmtNum(rulesTotal), "", false, () => activateRulesRail("rules-all")),
+            makeRailItem(tr("탐지 규칙 카탈로그", "Detection Rules"), fmtNum(rulesTotal), "", false, () => activateRulesRail("rules-all", { resetFilters: true })),
             makeRailItem(
               tr("표준 기준 평가 12종", "Standard Frameworks"),
               totals.auto_violated > 0 ? tr(`위반 ${fmtNum(totals.auto_violated)}`, `${fmtNum(totals.auto_violated)} fail`) : "12",
               totals.auto_violated > 0 ? "is-alert" : "",
               false,
-              () => activateRulesRail(lastFwRail || "fw-msrc")
+              () => activateRulesRail(lastFwRail || "fw-msrc", { resetFilters: true })
             ),
             makeRailItem(
               tr("취약점 · 사전 점검", "CVE & Proactive"),
               document.getElementById("govTabCountSecurity")?.textContent?.trim() || "CVE",
               "",
               false,
-              () => activateRulesRail(lastSecRail || "sec-cves")
+              () => activateRulesRail("sec-cves", { resetFilters: true })
             ),
             makeRailItem(
               tr("Azure 권장 조치", "Azure Advisor"),
               document.getElementById("govAdvWafCount")?.textContent?.trim() || "WAF",
               "",
               false,
-              () => activateRulesRail("adv-waf")
+              () => activateRulesRail("adv-waf", { resetFilters: true })
             )
           ];
           rail.appendChild(makeRailGroup(tr("4대 영역 바로가기", "Core Areas"), true, items));
@@ -505,7 +505,7 @@
               { k: tr("필수 잠금", "Mandatory"), v: fmtNum(rulesMand) },
               { k: tr("선택 비활성", "Disabled"), v: fmtNum(rulesDisabled) }
             ],
-            onClick: () => activateRulesRail("rules-all")
+            onClick: () => activateRulesRail("rules-all", { resetFilters: true })
           },
           {
             label: tr("표준 기준 평가", "Standard Frameworks"),
@@ -521,7 +521,7 @@
               { k: tr("인터뷰 대기", "Interviews"), v: fmtNum(totals.interview_required || 0) },
               { k: tr("대상 외", "Out of Scope"), v: fmtNum(totals.not_in_scope || 0) }
             ],
-            onClick: () => activateRulesRail(lastFwRail || "fw-msrc")
+            onClick: () => activateRulesRail(lastFwRail || "fw-msrc", { resetFilters: true })
           },
           {
             label: tr("취약점 · 사전 점검", "CVE & Proactive"),
@@ -532,7 +532,7 @@
               { k: tr("KEV · 런타임", "KEV/Runtime"), v: tr("연동", "Linked") },
               { k: tr("구독 보안 가드", "Sub Guard"), v: `${fmtNum(rulesShield)}건` }
             ],
-            onClick: () => activateRulesRail(lastSecRail || "sec-cves")
+            onClick: () => activateRulesRail("sec-cves", { resetFilters: true })
           },
           {
             label: tr("Azure 권장 조치", "Azure Advisor"),
@@ -545,7 +545,7 @@
               { k: tr("예상 절감", "Est. Savings"), v: typeof advSavings === "number" ? `$${fmtNum(Math.round(advSavings))}/yr` : tr("상세 보기", "View details") },
               { k: tr("기준", "Scope"), v: "Well-Architected" }
             ],
-            onClick: () => activateRulesRail("adv-waf")
+            onClick: () => activateRulesRail("adv-waf", { resetFilters: true })
           }
         ];
 

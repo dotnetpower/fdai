@@ -744,34 +744,22 @@
           } else {
             window.__govShieldFamilyFilter = "all";
           }
-          if (params.fw_q != null) {
-            const fqi = document.getElementById("govFwSearch");
-            if (fqi && fqi.value !== params.fw_q) fqi.value = params.fw_q;
-          }
-          if (params.fw_domain) setSel("govFwDomainFilter", params.fw_domain);
-          if (params.fw_tier) setSel("govFwTierFilter", params.fw_tier);
-          if (params.sec_q) {
-            const sinp = document.getElementById("govSecCveSearch");
-            if (sinp && sinp.value !== params.sec_q) sinp.value = params.sec_q;
-          }
-          if (params.sec_sev) {
-            const ssev = document.getElementById("govSecCveSev");
-            if (ssev && ssev.value !== params.sec_sev) ssev.value = params.sec_sev;
-          }
-          if (params.sec_exp) {
-            const sexp = document.getElementById("govSecCveExploit");
-            if (sexp && sexp.value !== params.sec_exp) sexp.value = params.sec_exp;
-          }
-          if (params.sec_pri) {
-            const spri = document.getElementById("govSecCvePriority");
-            if (spri && spri.value !== params.sec_pri) spri.value = params.sec_pri;
-          }
-          if (params.sec_rt != null) {
-            const srt = document.getElementById("govSecCveRuntimeOnly");
-            const nextRt = params.sec_rt === "1" || params.sec_rt === "true";
-            if (srt && srt.checked !== nextRt) srt.checked = nextRt;
-          }
+          const fqi = document.getElementById("govFwSearch");
+          if (fqi) fqi.value = params.fw_q != null ? params.fw_q : "";
+          setSel("govFwDomainFilter", params.fw_domain || "all");
+          setSel("govFwTierFilter", params.fw_tier || "all");
+          const sinp = document.getElementById("govSecCveSearch");
+          if (sinp) sinp.value = params.sec_q || "";
+          setSel("govSecCveSev", params.sec_sev || "all");
+          setSel("govSecCveExploit", params.sec_exp || "all");
+          const spri = document.getElementById("govSecCvePriority");
+          if (spri) spri.value = params.sec_pri || "ALL";
+          const srt = document.getElementById("govSecCveRuntimeOnly");
+          if (srt) srt.checked = params.sec_rt === "1" || params.sec_rt === "true";
           const advisorLink = params.framework === "adv-waf" || params.adv_pillar || params.adv_rule || params.adv_viewing || params.adv_sort || params.advisor_view;
+          if (!advisorLink && window.fdaiAdvisor && typeof window.fdaiAdvisor.resetRulesFilters === "function") {
+            window.fdaiAdvisor.resetRulesFilters();
+          }
           const hasExplicitRulesFilter = Boolean(params.cat || params.sev || params.src || params.mode || params.act || params.q || params.shield_family || params.item);
           const defaultRulesRail = hasExplicitRulesFilter ? "rules-all" : "rules-overview";
           const rail = advisorLink ? "adv-waf" : governanceRulesRailKey(params.framework || defaultRulesRail);

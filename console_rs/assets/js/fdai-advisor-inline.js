@@ -135,6 +135,19 @@
     } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("advisor", _e); }
   }
 
+  function resetAdvisorRulesFilters() {
+    st.pillar = "all";
+    st.viewing = "active";
+    st.impact = "all";
+    st.resourceType = "all";
+    st.sort = "score_desc";
+    st.groupBy = "none";
+    st.search = "";
+    st.advisorView = "";
+    st.retirementsOnly = false;
+    st.savingsOnly = false;
+  }
+
   function hydrateFromUrl() {
     try {
       const sp = new URLSearchParams(location.search || "");
@@ -142,6 +155,11 @@
       const viewing = sp.get("adv_viewing");
       const sort = sp.get("adv_sort");
       const advView = (sp.get("advisor_view") || "").toLowerCase();
+      const onAdvisor = sp.get("framework") === "adv-waf" || Boolean(pillar || viewing || sort || advView);
+      if (!onAdvisor) {
+        resetAdvisorRulesFilters();
+        return sp.get("adv_rule") || "";
+      }
       st.pillar = pillar || "all";
       st.viewing = viewing || "active";
       st.sort = sort || "score_desc";
@@ -1079,7 +1097,7 @@
     if (!host) return;
     if (host.hidden && hasAdvisorDeepLinkParams()) {
       if (typeof window.fdaiActivateGovernanceRulesRail === "function") {
-        window.fdaiActivateGovernanceRulesRail("adv-waf");
+        window.fdaiActivateGovernanceRulesRail("adv-waf", { preserveFilters: true });
       } else {
         const railBtn = panel.querySelector('[data-rule-rail="adv-waf"], [data-rail="adv-waf"], [data-gov-rail="adv-waf"]');
         if (railBtn) railBtn.click();
@@ -1817,6 +1835,7 @@
   window.fdaiAdvisor = {
     openRule: openRuleDrawer,
     closeDrawer: closeAdvisorDrawer,
+    resetRulesFilters: resetAdvisorRulesFilters,
     loadRulesPane: (host) => enhanceGovernanceRules(host),
     setRulesFilter: (patch) => {
       if (!patch || typeof patch !== "object") return;

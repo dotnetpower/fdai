@@ -273,7 +273,53 @@
       onScroll();
     })();
 
-    function activateRulesRail(railKey) {
+    function rulesSectionOfRail(railKey) {
+      const rk = String(railKey || "");
+      if (rk === "rules-overview") return "overview";
+      if (rk.startsWith("fw-")) return "frameworks";
+      if (rk.startsWith("sec-")) return "security";
+      if (rk === "adv-waf") return "advisor";
+      return "rules";
+    }
+
+    function resetGovernanceSectionFilters(section) {
+      if (section === "security") {
+        const sEl = document.getElementById("govSecCveSearch");
+        const sevEl = document.getElementById("govSecCveSev");
+        const expEl = document.getElementById("govSecCveExploit");
+        const priEl = document.getElementById("govSecCvePriority");
+        const rtEl = document.getElementById("govSecCveRuntimeOnly");
+        if (sEl) sEl.value = "";
+        if (sevEl) sevEl.value = "all";
+        if (expEl) expEl.value = "all";
+        if (priEl) priEl.value = "ALL";
+        if (rtEl) rtEl.checked = false;
+        if (typeof secCveOffset !== "undefined") secCveOffset = 0;
+        lastSecRail = "sec-cves";
+      } else if (section === "advisor") {
+        if (window.fdaiAdvisor && typeof window.fdaiAdvisor.resetRulesFilters === "function") {
+          window.fdaiAdvisor.resetRulesFilters();
+        }
+      } else if (section === "frameworks") {
+        const fq = document.getElementById("govFwSearch");
+        const fd = document.getElementById("govFwDomainFilter");
+        const ft = document.getElementById("govFwTierFilter");
+        if (fq) fq.value = "";
+        if (fd) fd.value = "all";
+        if (ft) ft.value = "all";
+        window.__govFwLimit = 15;
+      } else if (section === "rules") {
+        const rq = document.getElementById("govRuleSearch");
+        if (rq) rq.value = "";
+        ["govRuleCat", "govRuleSev", "govRuleSrc", "govRuleMode", "govRuleActState"].forEach((id) => {
+          const el = document.getElementById(id);
+          if (el) el.value = "all";
+        });
+        window.__govShieldFamilyFilter = "all";
+      }
+    }
+
+    function activateRulesRail(railKey, opts) {
       railKey = governanceRulesRailKey(railKey);
       let legacyActState = null;
       if (railKey === "rules-active") {
@@ -282,6 +328,15 @@
       } else if (railKey === "rules-collected") {
         railKey = "rules-all";
         legacyActState = "disabled";
+      }
+      const prevSection = rulesSectionOfRail(activeRail);
+      const nextSection = rulesSectionOfRail(railKey);
+      const preserveFilters = Boolean(opts && opts.preserveFilters);
+      const resetFilters = Boolean(opts && opts.resetFilters);
+      const sectionChanged = prevSection !== nextSection;
+      if (!applyingGovernanceUrlState && !preserveFilters && (sectionChanged || resetFilters)) {
+        if (sectionChanged) resetGovernanceSectionFilters(prevSection);
+        resetGovernanceSectionFilters(nextSection);
       }
       const railChanged = activeRail !== railKey;
       activeRail = railKey;
@@ -321,7 +376,7 @@
       const secPane = document.getElementById("govSecurityVulnPane");
       const advPane = document.getElementById("govAdvisorWafPane");
       const wasNonRulesPane = Boolean(catPane?.hidden);
-      const loadAdvisor = railChanged || Boolean(advPane?.hidden);
+      const loadAdvisor = railChanged || resetFilters || Boolean(advPane?.hidden);
       const isOverview = railKey === "rules-overview";
       const isFw = railKey.startsWith("fw-");
       const isSec = railKey.startsWith("sec-");
@@ -338,8 +393,12 @@
       if (advPane) advPane.hidden = !isAdv;
       if (!isAdv && window.fdaiAdvisor && typeof window.fdaiAdvisor.closeDrawer === "function") window.fdaiAdvisor.closeDrawer();
       const railUrlPatch = { framework: isOverview ? null : (isFw ? railKey.replace(/^fw-/, "") : (railKey === "rules-all" ? "rules-all" : railKey)) };
-      if (!isAdv) Object.assign(railUrlPatch, { adv_pillar: null, adv_rule: null, adv_viewing: null, adv_sort: null, advisor_view: null });
-      if (!isSec) Object.assign(railUrlPatch, { sec_q: null, sec_sev: null, sec_exp: null, sec_pri: null, sec_rt: null });
+      if (!isAdv || resetFilters) Object.assign(railUrlPatch, { adv_pillar: null, adv_rule: null, adv_viewing: null, adv_sort: null, advisor_view: null });
+      if (!isSec || resetFilters) Object.assign(railUrlPatch, { sec_q: null, sec_sev: null, sec_exp: null, sec_pri: null, sec_rt: null });
+      if (!isFw || resetFilters) Object.assign(railUrlPatch, { fw_q: null, fw_domain: null, fw_tier: null });
+      if (isOverview || isFw || isSec || isAdv || resetFilters) {
+        Object.assign(railUrlPatch, { q: null, cat: null, sev: null, src: null, mode: null, act: null, shield_family: null });
+      }
       if (isOverview || isFw || isSec || isAdv) {
         if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "rules") {
           applyingGovernanceUrlState = true;
@@ -391,7 +450,7 @@
         }
         syncRulesFacetUrl(railUrlPatch);
         if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function"
-          && (railChanged || wasNonRulesPane || resetSecurityCategory || resetSubShieldSource || legacyApplied || (RULES.length === 0 && !rulesInfLoading))) {
+          && (railChanged || resetFilters || wasNonRulesPane || resetSecurityCategory || resetSubShieldSource || legacyApplied || (RULES.length === 0 && !rulesInfLoading))) {
           fetchLiveRulesPage({
             reset: true,
             origin: "",
@@ -417,13 +476,13 @@
         if (sec === "overview") {
           activateRulesRail("rules-overview");
         } else if (sec === "frameworks") {
-          activateRulesRail(lastFwRail || "fw-mcsb");
+          activateRulesRail(lastFwRail || "fw-mcsb", { resetFilters: true });
         } else if (sec === "security") {
-          activateRulesRail(lastSecRail || "sec-cves");
+          activateRulesRail("sec-cves", { resetFilters: true });
         } else if (sec === "advisor") {
-          activateRulesRail("adv-waf");
+          activateRulesRail("adv-waf", { resetFilters: true });
         } else {
-          activateRulesRail(activeRail.startsWith("rules-") && activeRail !== "rules-overview" ? activeRail : "rules-all");
+          activateRulesRail("rules-all", { resetFilters: true });
         }
       });
     });
