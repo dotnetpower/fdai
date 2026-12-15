@@ -314,8 +314,34 @@ pub fn derive_static_and_value_provenance(
     out
 }
 
-/// Runs the Frontier GDB Probe strictly on `last_reached_fn` (`INV-02`) and builds the
-/// 3-layer `ByteProvenanceMap` (including bounded <=16-probe bisection when needed).
+/// Checks whether a runtime comparison operand (`val`) actually appears in `seed_bytes`
+/// in little-endian or big-endian form, filtering out libFuzzer startup/init comparisons (`GAP-05`).
+#[must_use]
+pub fn value_occurs_in_seed(seed_bytes: &[u8], val: i64, width: u8) -> bool {
+    if seed_bytes.is_empty() || val <= 1 || val == -1 {
+        return false;
+    }
+    match width {
+        1 => {
+            let b = val as u8;
+            b > 1 && seed_bytes.contains(&b)
+        }
+        2 => {
+            let v = val as u16;
+            seed_bytes.windows(2).any(|w| w == v.to_le_bytes() || w == v.to_be_bytes())
+        }
+        8 => {
+            let v = val as u64;
+            seed_bytes.windows(8).any(|w| w == v.to_le_bytes() || w == v.to_be_bytes())
+        }
+        _ => {
+            let v = val as u32;
+            seed_bytes.windows(4).any(|w| w == v.to_le_bytes() || w == v.to_be_bytes())
+        }
+    }
+}
+
+/// Backward-compatible wrapper using `callgraph.target_src_snippet`.
 pub fn run_frontier_gdb_and_taint(
     worker: &PersistentProbeWorker,
     fuzzer_info: &FuzzerTargetInfo,
@@ -323,6 +349,28 @@ pub fn run_frontier_gdb_and_taint(
     last_reached_fn: &str,
     seed_bytes: &[u8],
     baseline_cov: u64,
+) -> FrontierGdbResult {
+    run_frontier_gdb_and_taint_with_source(
+        worker,
+        fuzzer_info,
+        callgraph,
+        last_reached_fn,
+        seed_bytes,
+        baseline_cov,
+        None,
+    )
+}
+
+/// Runs the Frontier GDB Probe strictly on `last_reached_fn` (`INV-02`) with optional
+/// frontier-function source override (`GAP-03`) and corpus-dir `-trace_cmp=1` seed-matched filtering (`GAP-05`).
+pub fn run_frontier_gdb_and_taint_with_source(
+    worker: &PersistentProbeWorker,
+    fuzzer_info: &FuzzerTargetInfo,
+    callgraph: &CallGraphIndex,
+    last_reached_fn: &str,
+    seed_bytes: &[u8],
+    baseline_cov: u64,
+    frontier_src_override: Option<(&str, &str)>,
 ) -> FrontierGdbResult {
     let bp_fn = if last_reached_fn.is_empty() {
         callgraph
@@ -377,22 +425,38 @@ pub fn run_frontier_gdb_and_taint(
                 res.gdb_raw_summary = gdb_out.chars().take(1_800).collect();
             }
         }
-        // When `gdb` is absent in minimal containers, capture libFuzzer `-trace_cmp=1` / `-print_pcs=1`
-        // runtime comparison operands so T0->T1->T1.5 still receives live LHS/RHS values.
+        // GAP-05: When `gdb` is absent, run `-trace_cmp=1` against a corpus dir (`-runs=0`)
+        // and prefer comparison pairs whose LHS actually occurs in `seed_bytes`.
         if !res.has_gdb_vars {
             let env_prefix = worker.sanitizer_env_prefix();
             let cmp_cmd = format!(
-                "{env_prefix} {} -runs=1 -trace_cmp=1 -print_pcs=1 -timeout=4 {} 2>&1 | grep -E 'CMP|trace_cmp|NEW_PC:|COVERED_FUNC:' | tail -n 40",
-                shell_single_quote(bin),
-                shell_single_quote(&container_seed)
+                "rm -rf /tmp/cg_v2_cmp && mkdir -p /tmp/cg_v2_cmp && cp -f {} /tmp/cg_v2_cmp/s0; \
+                 {env_prefix} {} -runs=0 -trace_cmp=1 -print_pcs=1 -timeout=4 /tmp/cg_v2_cmp 2>&1 | grep -E 'CMP|trace_cmp|NEW_PC:|COVERED_FUNC:' | tail -n 60",
+                shell_single_quote(&container_seed),
+                shell_single_quote(bin)
             );
             if let Ok((_, cmp_out)) = worker.exec_bash(&cmp_cmd, 8) {
                 let cmp_pairs = parse_trace_cmp_operands(&cmp_out);
-                for (idx, (lhs, rhs, width)) in cmp_pairs.iter().enumerate() {
+                let mut matched_pairs = Vec::new();
+                for &(lhs, rhs, width) in &cmp_pairs {
+                    if value_occurs_in_seed(seed_bytes, lhs, width) {
+                        matched_pairs.push((lhs, rhs, width));
+                    } else if value_occurs_in_seed(seed_bytes, rhs, width) {
+                        matched_pairs.push((rhs, lhs, width));
+                    }
+                }
+                let chosen = if matched_pairs.is_empty() {
+                    &cmp_pairs
+                } else {
+                    &matched_pairs
+                };
+                for (idx, (lhs, rhs, width)) in chosen.iter().enumerate() {
                     res.observed_vars.push((format!("trace_cmp_lhs_{idx}"), *lhs));
                     if res.blocking_branch.is_none() {
                         res.blocking_branch = Some(BlockingBranchEvidence {
-                            file: callgraph.target_file.clone(),
+                            file: frontier_src_override
+                                .map(|(f, _)| f.to_string())
+                                .unwrap_or_else(|| callgraph.target_file.clone()),
                             line: callgraph.target_line,
                             condition_expr: format!("trace_cmp_lhs_{idx} == 0x{rhs:x}"),
                             lhs_expr: format!("trace_cmp_lhs_{idx}"),
@@ -405,13 +469,14 @@ pub fn run_frontier_gdb_and_taint(
                         });
                     }
                 }
-                if !cmp_pairs.is_empty() {
+                if !chosen.is_empty() {
                     res.has_gdb_vars = true;
                 }
                 if !cmp_out.trim().is_empty() {
                     res.gdb_raw_summary = format!(
-                        "[libfuzzer_trace_cmp_fallback pairs={}]\n{}",
+                        "[libfuzzer_trace_cmp_fallback pairs={} seed_matched={}]\n{}",
                         cmp_pairs.len(),
+                        matched_pairs.len(),
                         cmp_out.chars().take(1_200).collect::<String>()
                     );
                 }
@@ -419,14 +484,22 @@ pub fn run_frontier_gdb_and_taint(
         }
     }
 
-    let src_window = if !callgraph.target_src_snippet.is_empty() {
-        callgraph.target_src_snippet.as_str()
+    let (branch_file, src_window) = if let Some((f, snip)) = frontier_src_override {
+        if !snip.is_empty() {
+            (f, snip)
+        } else if !callgraph.target_src_snippet.is_empty() {
+            (callgraph.target_file.as_str(), callgraph.target_src_snippet.as_str())
+        } else {
+            (callgraph.target_file.as_str(), res.gdb_raw_summary.as_str())
+        }
+    } else if !callgraph.target_src_snippet.is_empty() {
+        (callgraph.target_file.as_str(), callgraph.target_src_snippet.as_str())
     } else {
-        res.gdb_raw_summary.as_str()
+        (callgraph.target_file.as_str(), res.gdb_raw_summary.as_str())
     };
     if res.blocking_branch.is_none() {
         res.blocking_branch = extract_blocking_branch_from_source(
-            &callgraph.target_file,
+            branch_file,
             src_window,
             &res.observed_vars,
         );

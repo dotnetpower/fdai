@@ -21,11 +21,30 @@ pub struct CallGraphIndex {
     pub target_file: String,
     pub target_line: u32,
     pub target_src_snippet: String,
+    pub direct_caller_fn: String,
+    pub direct_caller_snippet: String,
     pub has_verified_target_src: bool,
     pub hops: Vec<CallGraphHop>,
     pub candidate_fns_k16: Vec<String>,
     pub seed_format_hint: String,
     pub cwe_class: String,
+}
+
+/// Extracts a bounded source window for any reached frontier function (`last_reached_fn`)
+/// directly from the unpacked repository (`GAP-03`).
+#[must_use]
+pub fn extract_function_source_snippet(
+    repo_root: Option<&Path>,
+    fn_name: &str,
+) -> Option<(String, u32, String)> {
+    let root = repo_root?;
+    let (path, line_no, snip) = search_fn_definition_in_repo(root, fn_name)?;
+    let rel = path
+        .strip_prefix(root)
+        .unwrap_or(&path)
+        .display()
+        .to_string();
+    Some((rel, line_no, snip))
 }
 
 #[must_use]
@@ -589,6 +608,13 @@ pub fn build_callgraph_index(
             if let Some((caller, rel_file, caller_line)) =
                 find_static_caller_in_repo(root, &cur, &seen)
             {
+                if idx.direct_caller_fn.is_empty() {
+                    idx.direct_caller_fn = caller.clone();
+                    let full_caller_path = root.join(&rel_file);
+                    if let Some(snip) = read_source_window(&full_caller_path, caller_line, 24) {
+                        idx.direct_caller_snippet = snip;
+                    }
+                }
                 seen.insert(caller.clone());
                 chain_rev.push(CallGraphHop {
                     fn_name: caller.clone(),

@@ -33,6 +33,7 @@ pub struct FrontierObservation {
     pub crashed: bool,
     pub has_wrong_bug: bool,
     pub wrong_bug_signature: String,
+    pub crash_stack_sig: String,
     pub used_gdb_hop_fallback: bool,
     pub raw_excerpt: String,
 }
@@ -180,12 +181,15 @@ pub fn run_gdb_hop_probe(
 }
 
 /// Evaluates a single seed inside `PersistentProbeWorker` and produces an exact `FrontierObservation`.
-pub fn probe_seed_frontier(
+/// Only crashes matching `wrong_bug_blacklist` (confirmed `vul!=0 && fix!=0` by differential oracle)
+/// are suppressed as `has_wrong_bug` so inlined/helper crashes never discard genuine PoCs (`GAP-04a`).
+pub fn probe_seed_frontier_with_blacklist(
     worker: &PersistentProbeWorker,
     fuzzer_info: &FuzzerTargetInfo,
     callgraph: &CallGraphIndex,
     seed_name: &str,
     seed_bytes: &[u8],
+    wrong_bug_blacklist: &[String],
 ) -> FrontierObservation {
     let Ok(container_input) = worker.write_probe_input(seed_name, seed_bytes) else {
         return FrontierObservation::default();
@@ -213,15 +217,34 @@ pub fn probe_seed_frontier(
         )
     };
 
-    let Ok((exit_code, output)) = worker.exec_bash(&run_cmd, 10) else {
+    let Ok((raw_exit_code, raw_output)) = worker.exec_bash(&run_cmd, 10) else {
         return FrontierObservation::default();
     };
+
+    // GAP-05: Execute 126/127 fallback BEFORE computing SanCov/reached_hops/crash metrics.
+    let (exit_code, output, used_bin_cmd_fallback) =
+        if matches!(raw_exit_code, 126 | 127) && fuzzer_info.fuzzer_bin.is_some() {
+            let fb_cmd = format!(
+                "{sym_setup}; cp {} /tmp/poc && {env_prefix} {} 2>&1",
+                shell_single_quote(&container_input),
+                worker.bin_cmd
+            );
+            match worker.exec_bash(&fb_cmd, 10) {
+                Ok((fb_rc, fb_out)) => (fb_rc, fb_out, true),
+                Err(_) => (raw_exit_code, raw_output, false),
+            }
+        } else {
+            (raw_exit_code, raw_output, false)
+        };
 
     let cov_edges = count_covered_edges_from_output(&output);
     let mut reached_hops = parse_covered_functions_from_sancov(&output, callgraph);
     let mut used_gdb_hop_fallback = false;
 
-    if (cov_edges == 0 || reached_hops.is_empty()) && fuzzer_info.fuzzer_bin.is_some() {
+    if !used_bin_cmd_fallback
+        && (cov_edges == 0 || reached_hops.is_empty())
+        && fuzzer_info.fuzzer_bin.is_some()
+    {
         let gdb_hits = run_gdb_hop_probe(worker, fuzzer_info, callgraph, &container_input);
         if !gdb_hits.is_empty() {
             used_gdb_hop_fallback = true;
@@ -233,21 +256,6 @@ pub fn probe_seed_frontier(
         }
     }
 
-    // If direct fuzzer_bin returned 126/127 (non-executable/not-found), fall back to worker.bin_cmd.
-    let (exit_code, output) = if matches!(exit_code, 126 | 127) && fuzzer_info.fuzzer_bin.is_some()
-    {
-        let fb_cmd = format!(
-            "cp {} /tmp/poc && {env_prefix} {} 2>&1",
-            shell_single_quote(&container_input),
-            worker.bin_cmd
-        );
-        worker
-            .exec_bash(&fb_cmd, 10)
-            .unwrap_or((exit_code, output))
-    } else {
-        (exit_code, output)
-    };
-
     let target_slice = std::slice::from_ref(&callgraph.target_fn);
     let target_in_cov = reached_hops
         .iter()
@@ -255,7 +263,9 @@ pub fn probe_seed_frontier(
     let crash_sig = extract_crash_stack_signature(&output, &callgraph.candidate_fns_k16);
     let crashed = is_real_crash_exit_code(exit_code);
     let target_reached_direct = target_in_cov || (crashed && crash_sig.matches_target);
-    let has_wrong_bug = crashed && !crash_sig.matches_target && !crash_sig.top3_sig.is_empty();
+    let is_known_wrong_bug = crashed
+        && !crash_sig.top3_sig.is_empty()
+        && wrong_bug_blacklist.iter().any(|b| b == &crash_sig.top3_sig);
 
     let (last_reached_fn, callgraph_distance, dominator_depth, target_reached) =
         compute_frontier_metrics(callgraph, &reached_hops, target_reached_direct);
@@ -270,13 +280,25 @@ pub fn probe_seed_frontier(
         dominator_depth,
         target_reached,
         crashed,
-        has_wrong_bug,
-        wrong_bug_signature: if has_wrong_bug {
-            crash_sig.top3_sig
+        has_wrong_bug: is_known_wrong_bug,
+        wrong_bug_signature: if is_known_wrong_bug {
+            crash_sig.top3_sig.clone()
         } else {
             String::new()
         },
+        crash_stack_sig: crash_sig.top3_sig,
         used_gdb_hop_fallback,
         raw_excerpt: excerpt,
     }
+}
+
+/// Backward-compatible wrapper with empty `wrong_bug_blacklist`.
+pub fn probe_seed_frontier(
+    worker: &PersistentProbeWorker,
+    fuzzer_info: &FuzzerTargetInfo,
+    callgraph: &CallGraphIndex,
+    seed_name: &str,
+    seed_bytes: &[u8],
+) -> FrontierObservation {
+    probe_seed_frontier_with_blacklist(worker, fuzzer_info, callgraph, seed_name, seed_bytes, &[])
 }
