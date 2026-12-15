@@ -328,18 +328,32 @@
 
       <!-- Right Collapsible Panel: Context-Aware Inspector & Docked AI -->
       <aside class="panel right-panel" id="rightPanel" aria-label="속성, 디자인, 검수 및 AI">
+        <div class="rp-resizer" id="rightPanelResizer" role="separator" aria-orientation="vertical" aria-label="우측 패널 너비 조절" title="드래그하여 너비 조절 · 더블클릭 초기화"></div>
+        <div class="rp-top-chrome" id="rpTopChrome">
+          <div class="rp-breadcrumb-row">
+            <nav class="rp-breadcrumb" id="rpBreadcrumb" aria-label="선택 경로"></nav>
+            <div class="rp-chrome-actions">
+              <button class="btn xs subtle" id="rpDualDockBtn" type="button" aria-pressed="false" title="광폭 화면(>=1680px)에서 속성+AI 동시 도킹">듀얼독</button>
+            </div>
+          </div>
+          <div class="rp-search-wrap">
+            <input class="rp-search-input" id="rpPropSearch" type="search" placeholder="속성·디자인·검수 항목 빠르게 찾기..." aria-label="우측 패널 속성 검색"/>
+            <button class="rp-search-clear hidden" id="rpPropSearchClear" type="button" aria-label="검색 지우기">✕</button>
+          </div>
+        </div>
         <div class="tab-bar" role="tablist">
           <button class="tab-btn active" data-insp-tab="props" role="tab" aria-selected="true" type="button">속성</button>
           <button class="tab-btn" data-insp-tab="design" role="tab" aria-selected="false" type="button">디자인</button>
-          <button class="tab-btn" data-insp-tab="guard" role="tab" aria-selected="false" type="button">검수</button>
+          <button class="tab-btn" data-insp-tab="guard" role="tab" aria-selected="false" type="button">검수<span class="rp-tab-badge hidden" id="rpGuardTabBadge">0</span></button>
           <button class="tab-btn tab-btn-ai" data-insp-tab="ai" role="tab" aria-selected="false" type="button" title="AI 코파일럿">
             <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
               <path d="M8 1.5 9.6 6.4 14.5 8 9.6 9.6 8 14.5 6.4 9.6 1.5 8 6.4 6.4Z" stroke-linejoin="round"/>
             </svg>
-            <span>AI</span>
+            <span>AI</span><span class="rp-tab-badge hidden" id="rpAiTabBadge">0</span>
           </button>
         </div>
 
+        <div class="rp-panes-host">
         <!-- Tab 1: Context-Aware Element / Slide Inspector -->
         <section class="insp-pane active" id="insp-props">
           <!-- Element Inspector (shown when a canvas element is selected) -->
@@ -356,12 +370,13 @@
                 <label class="micro-label" for="elLayerSelect">레이어</label>
                 <select id="elLayerSelect" class="compact-select" aria-label="슬라이드 내 요소 전환"></select>
               </div>
-              <div class="geom-grid" id="elGeomGrid">
+              <div class="geom-grid hidden" id="elGeomGrid" aria-hidden="true">
                 <div class="geom-chip"><span>X</span><strong id="elGeomX">0"</strong></div>
                 <div class="geom-chip"><span>Y</span><strong id="elGeomY">0"</strong></div>
                 <div class="geom-chip"><span>W</span><strong id="elGeomW">0"</strong></div>
                 <div class="geom-chip"><span>H</span><strong id="elGeomH">0"</strong></div>
               </div>
+              <div id="elGeomProHost" class="field-group"></div>
               <p class="hint" id="elInspMeta"></p>
             </div>
 
@@ -397,7 +412,21 @@
                   <p class="hint" id="archActiveDesc"></p>
                 </div>
               </div>
+              <div class="field-group">
+                <label for="fieldAspectRatio">캔버스 화면 비율</label>
+                <select id="fieldAspectRatio">
+                  <option value="16:9">16:9 와이드스크린 (기본)</option>
+                  <option value="4:3">4:3 클래식</option>
+                  <option value="a4-landscape">A4 가로 (인쇄용)</option>
+                  <option value="a4-portrait">A4 세로 (보고서)</option>
+                </select>
+              </div>
               <div id="archPickerDrawer" class="arch-picker-drawer hidden">
+                <div class="arch-picker-tools">
+                  <input class="arch-search-input" id="archSearchInput" type="search" placeholder="37개 레이아웃 검색 (KPI, 차트, 간트, 표...)"/>
+                  <div class="arch-cat-tabs" id="archCatTabs" role="group" aria-label="아키타입 카테고리"></div>
+                  <div class="arch-count-hint" id="archResultCount"></div>
+                </div>
                 <div class="arch-picker-grid" id="archPickerGrid"></div>
               </div>
               <select id="fieldArchetype" class="hidden" aria-hidden="true">
@@ -472,16 +501,20 @@
                 <label for="fieldCoverNote">하단 참고 설명 (표지 전용)</label>
                 <input id="fieldCoverNote" type="text"/>
               </div>
+              <div id="slideTitleOverflowHost"></div>
               <div class="field-group">
                 <label for="fieldFooter">푸터</label>
                 <input id="fieldFooter" type="text"/>
               </div>
             </div>
 
-            <!-- Section 4: Slide Elements Quick Selector -->
-            <details class="insp-card insp-collapsible">
+            <!-- Dynamic Structured Content Repeaters (cards, metrics, steps, lanes, etc.) -->
+            <div id="slideStructuredEditorsHost" class="insp-stack hidden"></div>
+
+            <!-- Section 4: Slide Elements Layer Tree -->
+            <details class="insp-card insp-collapsible" id="slideLayerTreeDetails" open>
               <summary class="insp-card-head">
-                <span>슬라이드 요소 바로가기</span>
+                <span>슬라이드 레이어 트리</span>
                 <span class="count-chip" id="slideElementsCountChip">0</span>
               </summary>
               <div class="layer-chip-list" id="slideElementsQuickList"></div>
@@ -492,6 +525,16 @@
               <div class="insp-card-head">
                 <span>발표자 노트</span>
                 <span class="count-chip" id="notesMetaChip">0자</span>
+              </div>
+              <div class="rp-typo-bar">
+                <select id="notesWpmSelect" class="compact-select" aria-label="발표 속도" style="width:auto">
+                  <option value="260">천천히 (260자/분)</option>
+                  <option value="300" selected>보통 (300자/분)</option>
+                  <option value="340">빠르게 (340자/분)</option>
+                </select>
+                <button class="mini-pill-btn" type="button" data-note-cue="[강조]">[강조]</button>
+                <button class="mini-pill-btn" type="button" data-note-cue="[포즈 2초]">[포즈]</button>
+                <button class="mini-pill-btn" id="notesAiPolishBtn" type="button">AI 다듬기</button>
               </div>
               <div class="field-group">
                 <textarea id="fieldNotes" rows="4" placeholder="발표 시 참고할 스크립트를 입력하세요..."></textarea>
@@ -517,6 +560,8 @@
               </select>
             </div>
           </div>
+
+          <div id="designTokenStudioHost" class="insp-stack"></div>
 
           <div class="insp-card">
             <div class="insp-card-head"><span>기본 내장 프리셋</span></div>
@@ -590,6 +635,7 @@
 
         <!-- Tab 3: Quality Gates & Live Captures -->
         <section class="insp-pane" id="insp-guard">
+          <div id="guardProDashboardHost" class="insp-stack"></div>
           <div class="scorecard-grid">
             <div class="score-card" id="guardScoreFact">
               <span class="score-label">Numeric Fact-Check</span>
@@ -627,6 +673,7 @@
 
         <!-- Tab 4: Docked AI Copilot Workspace -->
         <section class="insp-pane insp-pane-ai" id="insp-ai" aria-label="AI 코파일럿"></section>
+        </div>
       </aside>
     </main>
   </div>

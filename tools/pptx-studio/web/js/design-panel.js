@@ -1,5 +1,8 @@
 /** Design Tab: Built-in Style Packs, Reference PPTX/POTX/THMX Import, Cover Bg Pin, DNA Micro-Tweaks. */
 import { extractDesignPacketFromFile } from "../pptx-browser-reader.js";
+import { renderDesignTokenStudio } from "./design-tokens-editor.js";
+
+let latestDesignCallbacks = null;
 import { api } from "./api.js";
 import {
   $,
@@ -68,6 +71,7 @@ function renderExtractedCard(t, activeId) {
 }
 
 export function renderDesignPanel(callbacks) {
+  latestDesignCallbacks = callbacks;
   const activeId = state.ir?.theme ?? "copilot-luminous";
   const builtIn = state.themes.filter((t) => !t.extracted && !t.sourceMeta?.extracted);
   const custom = state.themes.filter((t) => Boolean(t.extracted || t.sourceMeta?.extracted));
@@ -97,6 +101,9 @@ export function renderDesignPanel(callbacks) {
 
 export function syncDnaControls() {
   const active = getActiveThemeRecord();
+  if (active && latestDesignCallbacks) {
+    renderDesignTokenStudio(active, latestDesignCallbacks);
+  }
   if ($("dnaThemeTitle")) $("dnaThemeTitle").textContent = active?.name ?? "활성 테마";
   if ($("dnaVersionChip")) $("dnaVersionChip").textContent = active?.profileVersion ? `v${active.profileVersion}` : "Preset";
   if ($("dnaSwatches")) $("dnaSwatches").innerHTML = renderSwatches(active);

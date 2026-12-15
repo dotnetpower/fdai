@@ -1,12 +1,30 @@
 /** Context-Aware Right Inspector: Premium Slide Inspector, Visual Archetype Picker, Motion Timeline & Element Inspector. */
-import { ARCHETYPE_KEYS, getArchetypeInfo, renderArchetypeSvg } from "./archetype-meta.js";
+import {
+  ARCHETYPE_CATEGORIES,
+  ARCHETYPE_KEYS,
+  getArchetypeInfo,
+  renderArchetypeSvg,
+  searchArchetypes,
+} from "./archetype-meta.js";
 import { renderElementInspector } from "./inspector-element.js";
-import { clearSelection, listSelectableElements, selectElementByPrimId } from "./selection.js";
+import { syncAspectRatioControl, wireAspectRatioControl } from "./inspector-geometry.js";
+import { renderLayerTree } from "./inspector-layers.js";
+import { renderInteractiveMotionGantt } from "./inspector-motion-gantt.js";
+import {
+  renderCjkOverflowMeterHtml,
+  renderStructuredSlideEditors,
+  updateRichNotesMeta,
+  wireRichNotesTools,
+} from "./inspector-rich-editors.js";
+import { renderRightPanelBreadcrumb } from "./right-panel-shell.js";
+import { clearSelection } from "./selection.js";
 import { applyZoomLayout, playStageMotion } from "./stage.js";
 import { $, escapeHtml, markupToTitleRuns, showToast, state, titleRunsToMarkup } from "./state.js";
 import { pushTypingSnapshot, pushUndoSnapshot, resetTypingUndoGroup } from "./undo.js";
 
 let inspectorCallbacks = null;
+let archSearchQuery = "";
+let archActiveCat = "all";
 
 function setInputValueSafe(el, value, forceSync) {
   if (!el) return;
@@ -35,6 +53,7 @@ export function renderContextInspector(callbacks, { forceSync = false } = {}) {
   const slideWrap = $("slideInspectorWrap");
   if (!elWrap || !slideWrap) return;
 
+  renderRightPanelBreadcrumb(callbacks);
   if (sel) {
     slideWrap.classList.add("hidden");
     elWrap.classList.remove("hidden");
@@ -46,24 +65,59 @@ export function renderContextInspector(callbacks, { forceSync = false } = {}) {
   }
 }
 
+function syncArchetypeHiddenSelect(activeKey) {
+  const sel = $("fieldArchetype");
+  if (!sel) return;
+  if (sel.options.length !== ARCHETYPE_KEYS.length) {
+    sel.innerHTML = ARCHETYPE_KEYS.map(
+      (k) => `<option value="${escapeHtml(k)}">${escapeHtml(k)}</option>`,
+    ).join("");
+  }
+  sel.value = activeKey;
+}
+
 function renderArchetypePicker(slide, callbacks) {
   const activeKey = slide.archetype ?? "dark-statement";
   const info = getArchetypeInfo(activeKey);
+  syncArchetypeHiddenSelect(activeKey);
   if ($("archActiveThumb")) $("archActiveThumb").innerHTML = renderArchetypeSvg(activeKey);
   if ($("archActiveLabel")) $("archActiveLabel").textContent = info.label;
   if ($("archActiveCat")) $("archActiveCat").textContent = info.category;
   if ($("archActiveDesc")) $("archActiveDesc").textContent = info.desc;
 
+  const catWrap = $("archCatTabs");
+  if (catWrap) {
+    catWrap.innerHTML = ARCHETYPE_CATEGORIES.map(
+      (c) => `<button class="arch-cat-pill${c.id === archActiveCat ? " active" : ""}" type="button" data-arch-cat="${c.id}">${escapeHtml(c.label)}</button>`,
+    ).join("");
+    catWrap.querySelectorAll("[data-arch-cat]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        archActiveCat = btn.dataset.archCat || "all";
+        renderArchetypePicker(slide, callbacks);
+      });
+    });
+  }
+
+  const keys = searchArchetypes(archSearchQuery, archActiveCat);
+  if ($("archResultCount")) {
+    $("archResultCount").textContent = `${keys.length} / ${ARCHETYPE_KEYS.length}개 레이아웃`;
+  }
+
   const grid = $("archPickerGrid");
   if (!grid) return;
-  grid.innerHTML = ARCHETYPE_KEYS.map((key) => {
-    const meta = getArchetypeInfo(key);
-    const active = key === activeKey ? " active" : "";
-    return `<button class="arch-tile${active}" data-arch-key="${escapeHtml(key)}" type="button" title="${escapeHtml(meta.desc)}">
-      <div class="arch-tile-svg">${renderArchetypeSvg(key)}</div>
-      <span class="arch-tile-name">${escapeHtml(meta.label)}</span>
-    </button>`;
-  }).join("");
+  grid.innerHTML =
+    keys.length === 0
+      ? `<div class="timeline-empty">일치하는 레이아웃이 없습니다.</div>`
+      : keys
+          .map((key) => {
+            const meta = getArchetypeInfo(key);
+            const active = key === activeKey ? " active" : "";
+            return `<button class="arch-tile${active}" data-arch-key="${escapeHtml(key)}" type="button" title="${escapeHtml(meta.desc)}">
+              <div class="arch-tile-svg">${renderArchetypeSvg(key)}</div>
+              <span class="arch-tile-name">${escapeHtml(meta.label)}</span>
+            </button>`;
+          })
+          .join("");
 
   grid.querySelectorAll("[data-arch-key]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -73,100 +127,29 @@ function renderArchetypePicker(slide, callbacks) {
       slide.archetype = nextKey;
       $("archPickerDrawer")?.classList.add("hidden");
       $("toggleArchPickerBtn")?.classList.remove("active");
-      callbacks.onDeckMutated();
+      callbacks.onDeckMutated({ forceSync: true, rerenderStage: true });
       showToast(`레이아웃 변경: ${getArchetypeInfo(nextKey).label}`);
     });
   });
 }
 
 function renderSlideMotionTimeline(slide, callbacks) {
-  const summary = state.lastMotionSummary?.[state.activeSlideIndex];
-  const items = summary?.items ?? [];
-  const disabled = Boolean(slide.motionOverrides?.disabled);
-
-  const toggleEl = $("slideMotionEnabledToggle");
-  if (toggleEl) toggleEl.checked = !disabled;
-
-  const countChip = $("slideMotionCountChip");
-  if (countChip) countChip.textContent = disabled ? "꺼짐" : `${items.length}개`;
-
-  const listEl = $("slideMotionTimeline");
-  if (!listEl) return;
-
-  if (disabled) {
-    listEl.innerHTML = `<div class="timeline-empty">이 슬라이드의 요소 진입 모션이 꺼져 있습니다.</div>`;
-    return;
-  }
-  if (items.length === 0) {
-    listEl.innerHTML = `<div class="timeline-empty">적용된 요소 애니메이션이 없습니다. 요소를 클릭해 모션을 추가할 수 있습니다.</div>`;
-    return;
-  }
-
-  const maxEnd = Math.max(600, ...items.map((it) => (it.delayMs ?? 0) + (it.durMs ?? 450)));
-  listEl.innerHTML = items
-    .map((it) => {
-      const leftPct = Math.min(88, Math.round(((it.delayMs ?? 0) / maxEnd) * 100));
-      const widthPct = Math.max(10, Math.min(100 - leftPct, Math.round(((it.durMs ?? 450) / maxEnd) * 100)));
-      const presetLabel = it.preset === "fade-glide" ? "Glide" : it.preset === "zoom-in" ? "Zoom" : "Fade";
-      return `<button class="timeline-row" data-timeline-prim="${escapeHtml(it.primId)}" type="button" title="클릭하여 요소 선택 (${it.delayMs}ms · ${it.durMs}ms)">
-        <div class="timeline-row-top">
-          <span class="timeline-name">${escapeHtml(it.name)}</span>
-          <span class="timeline-meta">${presetLabel} · ${it.delayMs}ms</span>
-        </div>
-        <div class="timeline-track">
-          <span class="timeline-bar" style="left:${leftPct}%;width:${widthPct}%;"></span>
-        </div>
-      </button>`;
-    })
-    .join("");
-
-  listEl.querySelectorAll("[data-timeline-prim]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      selectElementByPrimId(btn.dataset.timelinePrim, callbacks);
-    });
-  });
+  renderInteractiveMotionGantt(slide, callbacks);
 }
 
 function renderSlideElementsQuickList(callbacks) {
-  const wrap = $("slideElementsQuickList");
-  const countChip = $("slideElementsCountChip");
-  if (!wrap) return;
-  const elements = listSelectableElements();
-  if (countChip) countChip.textContent = String(elements.length);
-  if (elements.length === 0) {
-    wrap.innerHTML = `<div class="timeline-empty">선택 가능한 요소가 없습니다.</div>`;
-    return;
-  }
-  wrap.innerHTML = elements
-    .map((el) => {
-      const preview = el.textPreview ? el.textPreview.slice(0, 28) : el.kind;
-      return `<button class="layer-chip-btn" data-quick-prim="${escapeHtml(el.primId)}" type="button">
-        <span class="layer-chip-name">${escapeHtml(el.name)}</span>
-        <span class="layer-chip-preview">${escapeHtml(preview)}</span>
-      </button>`;
-    })
-    .join("");
-
-  wrap.querySelectorAll("[data-quick-prim]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      selectElementByPrimId(btn.dataset.quickPrim, callbacks);
-    });
-  });
+  renderLayerTree(callbacks);
 }
 
 function updateNotesMetrics(text) {
-  const len = String(text ?? "").trim().length;
-  const sec = len > 0 ? Math.max(5, Math.round((len / 300) * 60)) : 0;
-  if ($("notesMetaChip")) {
-    $("notesMetaChip").textContent = len > 0 ? `${len}자 · 약 ${sec}초` : "비어 있음";
-  }
+  updateRichNotesMeta(text);
 }
 
 export function syncSlideInspectorFields(callbacks, { forceSync = false } = {}) {
   const slide = state.ir?.slides?.[state.activeSlideIndex];
   if (!slide) return;
 
-  if ($("fieldArchetype")) $("fieldArchetype").value = slide.archetype ?? "dark-statement";
+  syncAspectRatioControl();
   renderArchetypePicker(slide, callbacks);
 
   const trans = getSlideTransition(slide);
@@ -191,6 +174,12 @@ export function syncSlideInspectorFields(callbacks, { forceSync = false } = {}) 
   $("brandSubtitleGroup")?.classList.toggle("hidden", !isCover);
   $("coverNoteGroup")?.classList.toggle("hidden", slide.archetype !== "cover");
 
+  const overflowHost = $("slideTitleOverflowHost");
+  if (overflowHost) {
+    const titleStr = titleRunsToMarkup(slide.title ?? "");
+    overflowHost.innerHTML = renderCjkOverflowMeterHtml(titleStr, 11.4, 1.15, 28);
+  }
+  renderStructuredSlideEditors(slide, callbacks);
   renderSlideMotionTimeline(slide, callbacks);
   renderSlideElementsQuickList(callbacks);
 
@@ -230,11 +219,21 @@ export function wireInspectorEvents(callbacks) {
 
   $("deselectElBtn")?.addEventListener("click", () => clearSelection(callbacks));
 
+  wireAspectRatioControl(callbacks);
+  wireRichNotesTools(callbacks);
+
   $("toggleArchPickerBtn")?.addEventListener("click", () => {
     const drawer = $("archPickerDrawer");
     if (!drawer) return;
     const isHidden = drawer.classList.toggle("hidden");
     $("toggleArchPickerBtn")?.classList.toggle("active", !isHidden);
+    if (!isHidden) $("archSearchInput")?.focus();
+  });
+
+  $("archSearchInput")?.addEventListener("input", (e) => {
+    archSearchQuery = e.target.value;
+    const slide = state.ir?.slides?.[state.activeSlideIndex];
+    if (slide) renderArchetypePicker(slide, callbacks);
   });
 
   document.querySelectorAll("[data-slide-trans]").forEach((btn) => {

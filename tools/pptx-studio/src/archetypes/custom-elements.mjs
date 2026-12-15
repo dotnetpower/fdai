@@ -65,6 +65,7 @@ export function buildCustomElementPrimitives(slide, theme) {
         title: spec.title ?? name,
         categories: Array.isArray(spec.categories) && spec.categories.length > 0 ? spec.categories : ["Q1", "Q2", "Q3", "Q4"],
         series: Array.isArray(spec.series) && spec.series.length > 0 ? spec.series : [{ name: "Series 1", values: [25, 40, 58, 76] }],
+        showDataLabels: spec.showDataLabels !== false,
         showLegend: spec.showLegend !== false,
       });
       continue;

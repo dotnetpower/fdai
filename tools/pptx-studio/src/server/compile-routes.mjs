@@ -12,6 +12,11 @@ import { listDecks } from "../deck-store.mjs";
 import { runFactCheck } from "../fact-check.mjs";
 import { collectSceneMotionSummary } from "../html/canvas-renderer.mjs";
 import {
+  auditAccessibilityAndReadability,
+  auditFactsFreshness,
+  detectLayoutDefects,
+} from "../qa/quality-gates.mjs";
+import {
   listCachedCaptures,
   loadCachedProfiles,
   loadUserSettings,
@@ -80,6 +85,45 @@ export async function handleCompileRoutes(req, res, pathname, { samplesRoot }) {
       skipRasterize: true,
     });
 
+    const aspectRatio = ir.meta?.aspectRatio ?? "16:9";
+    const bgHex =
+      compiled.theme?.palette?.lt1 ??
+      compiled.theme?.colors?.bg ??
+      compiled.theme?.colors?.bgLight ??
+      "FFFFFF";
+    const defects = [];
+    let totalContrastIssues = 0;
+    compiled.scenes.forEach((scene, slideIndex) => {
+      const ld = detectLayoutDefects(scene, { aspectRatio });
+      const ldList = Array.isArray(ld) ? ld : (ld?.defects ?? []);
+      for (const d of ldList) {
+        defects.push({
+          ...d,
+          type: d.code ?? d.type ?? "layout",
+          severity: d.code === "TEXT_OVERFLOW" ? "error" : "warning",
+          message: d.name ? `${d.name} (${d.code ?? "layout"})` : (d.code ?? "layout"),
+          slideIndex,
+        });
+      }
+      const a11y = auditAccessibilityAndReadability(scene, bgHex);
+      const a11yList = Array.isArray(a11y?.findings) ? a11y.findings : [];
+      const contrastFails = a11yList.filter((it) => it.code === "WCAG_LOW_CONTRAST");
+      totalContrastIssues += contrastFails.length;
+      for (const c of contrastFails) {
+        defects.push({
+          ...c,
+          type: c.code,
+          severity: "warning",
+          message: `${c.name ?? "텍스트"} 대비 ${c.ratio ?? "?"}:1 (권장 >= 4.5:1)`,
+          slideIndex,
+        });
+      }
+    });
+    const rawFresh = factsDoc ? auditFactsFreshness(factsDoc, 30) : null;
+    const factsFreshness = rawFresh
+      ? { ...rawFresh, staleCount: rawFresh.expired?.length ?? 0 }
+      : null;
+
     sendJson(res, 200, {
       ok: true,
       html: compiled.htmlContent,
@@ -90,6 +134,12 @@ export async function handleCompileRoutes(req, res, pathname, { samplesRoot }) {
       },
       factReport,
       copyReport,
+      qaSummary: {
+        totalDefects: defects.length,
+        totalContrastIssues,
+        defects: defects.slice(0, 40),
+        factsFreshness,
+      },
       motionSummary: collectSceneMotionSummary(compiled.scenes),
       slideCount: compiled.scenes.length,
     });

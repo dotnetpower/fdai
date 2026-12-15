@@ -144,23 +144,44 @@ function applySlideMotionOverrides(scene, slide) {
   return scene;
 }
 
+function applySlideElementOverrides(scene, slide, slideIdx) {
+  const overrides = slide?.elementOverrides;
+  if (!overrides || typeof overrides !== "object") return scene;
+  const prims = scene.primitives ?? [];
+  prims.forEach((prim, pIdx) => {
+    if (!prim || typeof prim !== "object") return;
+    const primId = `s${slideIdx + 1}-p${pIdx}`;
+    const ov = overrides[primId] ?? (prim.name ? overrides[prim.name] : null);
+    if (!ov || typeof ov !== "object") return;
+    if (Number.isFinite(Number(ov.x))) prim.x = Math.max(0, Math.min(SLIDE_WIDTH_IN - 0.5, Number(ov.x)));
+    if (Number.isFinite(Number(ov.y))) prim.y = Math.max(0, Math.min(SLIDE_HEIGHT_IN - 0.3, Number(ov.y)));
+    if (Number.isFinite(Number(ov.w))) prim.w = Math.max(0.4, Math.min(SLIDE_WIDTH_IN, Number(ov.w)));
+    if (Number.isFinite(Number(ov.h))) prim.h = Math.max(0.25, Math.min(SLIDE_HEIGHT_IN, Number(ov.h)));
+  });
+  return scene;
+}
+
 /**
  * Render all Slide IR entries into normalized layout scenes shared by OOXML and HTML Canvas.
  */
 export function buildScenesFromIr(ir, theme) {
   const slides = ir.slides ?? [];
+  const masterFooter = typeof ir?.meta?.masterFooter === "string" ? ir.meta.masterFooter.trim() : "";
   return slides.map((slide, idx) => {
     const renderer = ARCHETYPE_MAP[slide.archetype];
     if (!renderer) {
       throw new Error(`Unsupported slide archetype '${slide.archetype}' on slide ${idx + 1}`);
     }
-    const rawScene = renderer(slide, idx, slides.length, theme);
+    const effectiveSlide =
+      masterFooter && !slide.footer ? { ...slide, footer: masterFooter } : slide;
+    const rawScene = renderer(effectiveSlide, idx, slides.length, theme);
     const blueprinted = applyBlueprintToScene(rawScene, theme);
-    const customPrims = buildCustomElementPrimitives(slide, theme);
+    const customPrims = buildCustomElementPrimitives(effectiveSlide, theme);
     if (customPrims.length > 0) {
       blueprinted.primitives = [...(blueprinted.primitives ?? []), ...customPrims];
     }
-    return applySlideMotionOverrides(blueprinted, slide);
+    applySlideElementOverrides(blueprinted, effectiveSlide, idx);
+    return applySlideMotionOverrides(blueprinted, effectiveSlide);
   });
 }
 
