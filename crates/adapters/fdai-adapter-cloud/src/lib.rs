@@ -496,10 +496,20 @@ impl KeylessAzureAdapter {
                 }
             }
             AzureAuthMode::Auto => {
+                let prefer_local_az_cli = imds_override.is_none()
+                    && std::env::var("FDAI_RUNTIME_LOCAL_AZURE_CLI")
+                        .ok()
+                        .is_some_and(|v| {
+                            let low = v.trim().to_ascii_lowercase();
+                            matches!(low.as_str(), "1" | "true" | "yes" | "on")
+                        });
                 if let Some(wl) = try_workload_identity_token(resource).await? {
                     (wl, String::from("aks-workload-identity"))
                 } else if let Some(aca) = try_aca_identity_endpoint_token(resource).await? {
                     (aca, String::from("azure-aca-managed-identity"))
+                } else if prefer_local_az_cli {
+                    let tok = fetch_az_cli_token(resource).await?;
+                    (tok, String::from("az-cli-signed-in-user"))
                 } else {
                     let imds_url = imds_override.map(String::from).unwrap_or_else(|| {
                         format!(
@@ -756,8 +766,15 @@ impl KeylessAzureAdapter {
             None
         };
         let high_effort = matches!(configured_effort, Some("high" | "xhigh"));
+        let low_latency_effort = matches!(configured_effort, Some("none" | "minimal"));
         let token_cap: u32 = if omit_temp {
-            if high_effort { 12_288 } else { 4096 }
+            if high_effort {
+                12_288
+            } else if low_latency_effort {
+                1_536
+            } else {
+                4096
+            }
         } else {
             2048
         };

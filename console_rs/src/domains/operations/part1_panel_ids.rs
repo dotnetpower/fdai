@@ -88,6 +88,58 @@ pub fn router() -> Router<AppState> {
         .route("/api/v4/operations/security", get(api_operations_security))
         .route("/api/v4/operations/threat-map", get(api_operations_threat_map))
         .route(
+            "/api/v4/operations/easm/status",
+            get(|| async {
+                json_no_store_response(
+                    StatusCode::OK,
+                    ops_repo::easm_live_poller::build_easm_integrations_summary(),
+                )
+            }),
+        )
+        .route(
+            "/api/v4/operations/threat-coverage-specs",
+            get(|| async {
+                use fdai_domain_core::threat_coverage_control_plane::CANONICAL_THREAT_TRENDS;
+                json_no_store_response(
+                    StatusCode::OK,
+                    serde_json::json!({
+                        "schema_version": "fdai.console.operations.threat_coverage_specs.v1",
+                        "execution_authority": false,
+                        "false_healthy_blocked": true,
+                        "total_trends": CANONICAL_THREAT_TRENDS.len(),
+                        "trends": CANONICAL_THREAT_TRENDS,
+                    }),
+                )
+            }),
+        )
+        .route(
+            "/api/v4/operations/threat-coverage-matrix",
+            get(|| async {
+                use fdai_domain_core::threat_coverage_control_plane::{
+                    project_full_15_trend_matrix, CANONICAL_SECURITY_ACTION_TYPES,
+                    CANONICAL_THREAT_TRENDS,
+                };
+                let default_sub = std::env::var("FDAI_PRIMARY_SUBSCRIPTION_ID")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| String::from("unassigned_subscription"));
+                let (entries, summary) = project_full_15_trend_matrix(&default_sub, &[]);
+                json_no_store_response(
+                    StatusCode::OK,
+                    serde_json::json!({
+                        "schema_version": "fdai.console.operations.threat_coverage_matrix.v1",
+                        "execution_authority": false,
+                        "false_healthy_blocked": true,
+                        "total_trends": CANONICAL_THREAT_TRENDS.len(),
+                        "registered_security_action_types": CANONICAL_SECURITY_ACTION_TYPES,
+                        "specs": CANONICAL_THREAT_TRENDS,
+                        "summary": summary,
+                        "entries": entries,
+                    }),
+                )
+            }),
+        )
+        .route(
             "/api/v4/operations/observability-closed-loop",
             get(|State(state): State<AppState>| async move {
                 json_no_store_response(

@@ -1,3 +1,21 @@
+fn run_parallel_rust_gates(root: &std::path::Path) -> Result<(usize, usize, usize), String> {
+    std::thread::scope(|s| {
+        let t_verify = s.spawn(|| fdai_xtask::verify_workspace_zero_python_and_core_isolation(root));
+        let t_migs = s.spawn(|| fdai_xtask::ops::check_migrations_integrity(root));
+        let t_hygiene = s.spawn(|| fdai_xtask::ops::check_repo_hygiene(root));
+        let verified = t_verify
+            .join()
+            .map_err(|_| String::from("verify thread panicked"))??;
+        let migs = t_migs
+            .join()
+            .map_err(|_| String::from("migrations thread panicked"))??;
+        let hygiene = t_hygiene
+            .join()
+            .map_err(|_| String::from("hygiene thread panicked"))??;
+        Ok((verified, migs, hygiene))
+    })
+}
+
 fn main() {
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     let mdir = std::env::var_os("CARGO_MANIFEST_DIR").map_or_else(
@@ -35,30 +53,27 @@ fn main() {
             .map(|n| format!("Pure-Rust hygiene gate PASS ({n} files verified)")),
         "pre-commit" => {
             fdai_xtask::ops::check_staged_zero_python(&root).and_then(|staged| {
-                let verified =
-                    fdai_xtask::verify_workspace_zero_python_and_core_isolation(&root)?;
-                let migs = fdai_xtask::ops::check_migrations_integrity(&root)?;
-                let hygiene = fdai_xtask::ops::check_repo_hygiene(&root)?;
+                let (verified, migs, hygiene) = run_parallel_rust_gates(&root)?;
                 Ok(format!(
                     "Pre-commit Rust gate PASS (staged={staged}, verified={verified}, migrations={migs}, hygiene={hygiene})"
                 ))
             })
         }
-        "pre-push" => {
-            fdai_xtask::verify_workspace_zero_python_and_core_isolation(&root).and_then(|verified| {
-                let migs = fdai_xtask::ops::check_migrations_integrity(&root)?;
-                let hygiene = fdai_xtask::ops::check_repo_hygiene(&root)?;
-                Ok(format!(
-                    "Pre-push Rust gate PASS (verified={verified}, migrations={migs}, hygiene={hygiene})"
-                ))
-            })
-        }
+        "pre-push" => run_parallel_rust_gates(&root).map(|(verified, migs, hygiene)| {
+            format!(
+                "Pre-push Rust gate PASS (verified={verified}, migrations={migs}, hygiene={hygiene})"
+            )
+        }),
         "affected-crates" => {
             let base = args
                 .windows(2)
                 .find(|w| w[0] == "--base")
                 .map_or("HEAD^1", |w| w[1].as_str());
-            fdai_xtask::ops::run_affected_crates(&root, base).map(|scope| match scope {
+            let head = args
+                .windows(2)
+                .find(|w| w[0] == "--head")
+                .map_or("HEAD", |w| w[1].as_str());
+            fdai_xtask::ops::run_affected_crates_range(&root, base, head).map(|scope| match scope {
                 fdai_xtask::ops::AffectedScope::All => String::from("ALL"),
                 fdai_xtask::ops::AffectedScope::None => String::from("NONE"),
                 fdai_xtask::ops::AffectedScope::Crates(list) => list.join("\n"),

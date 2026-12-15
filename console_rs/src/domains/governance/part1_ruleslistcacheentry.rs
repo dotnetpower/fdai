@@ -803,6 +803,10 @@ pub fn router() -> Router<AppState> {
             get(api_governance_frameworks),
         )
         .route(
+            "/api/v4/governance/frameworks/summary",
+            get(api_governance_frameworks_summary),
+        )
+        .route(
             "/api/v4/governance/security/posture",
             get(api_governance_security_posture),
         )

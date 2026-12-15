@@ -895,6 +895,8 @@ fn build_benchmark_cognitive_context(
         "ps_est": causal_res.ps_est,
         "recommended_twin_branch": causal_res.recommended_branch,
         "twin_branches_count": causal_res.twin_branches_count,
+        "active_constraint_id": causal_res.active_constraint_id,
+        "active_constraint_summary": causal_res.active_constraint_summary,
         "predicted_return": dyna_plan_predicted_return,
         "temporal_option": temporal_option,
         "option_idx": option_decision.option.index(),
@@ -919,7 +921,8 @@ fn build_benchmark_cognitive_context(
          - Pearl Rung 2 do({}=0.95) -> {}: severed_edges={}, post_outcome={:.4}\n\
          - Pearl Rung 3 Counterfactual: factual={:.4} -> counterfactual={:.4} (ITE={:.4}, PN_est={:.4}, PS_est={:.4})\n\
          - CoW Twin recommended_branch={} (branches={}, execution_authority=false)\n\
-         - Causal Invariant Directive: {}\n\n\
+         - Causal Invariant Directive: {}\n\
+         - Active CSP Constraint: {} ({})\n\n\
          [FDAI SUTTON CONTINUAL RL OPTION-POLICY (OptionPolicy | self_reward=0.0 | benchmark_id_stripped=true)]\n\
          - Recommended Option: {} (bucket={}, Q={:.4}, Dyna_E[r]={:.4}, mode={})\n\
          - Option Guidance: {}",
@@ -945,6 +948,16 @@ fn build_benchmark_cognitive_context(
         causal_res.recommended_branch,
         causal_res.twin_branches_count,
         causal_res.causal_invariant_directive,
+        if causal_res.active_constraint_id.is_empty() {
+            "legacy_scalar"
+        } else {
+            causal_res.active_constraint_id.as_str()
+        },
+        if causal_res.active_constraint_summary.is_empty() {
+            "none"
+        } else {
+            causal_res.active_constraint_summary.as_str()
+        },
         temporal_option,
         option_decision.state_bucket,
         option_decision.q_value,

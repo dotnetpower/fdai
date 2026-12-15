@@ -1,21 +1,96 @@
 
+use ring::digest::{digest, SHA256};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::fs;
+use std::io::{BufRead, BufReader, Read, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const DEFAULT_MANIFEST_REL: &str = "security/integrity/manifest.json";
 const SURFACE_LIST_REL: &str = "scripts/lib/framework-surface.txt";
 
 fn sha256_bytes(bytes: &[u8]) -> String {
-    fdai_contracts::digest::sha256_hex_raw(bytes)
+    let d = digest(&SHA256, bytes);
+    let mut out = String::with_capacity(64);
+    for b in d.as_ref() {
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
 }
 
 fn sha256_file(path: &Path) -> Result<String, String> {
     let bytes = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
     Ok(sha256_bytes(&bytes))
+}
+
+fn worker_thread_count(work_items: usize) -> usize {
+    if work_items < 32 {
+        return 1;
+    }
+    let cpus = std::thread::available_parallelism()
+        .map(std::num::NonZeroUsize::get)
+        .unwrap_or(4);
+    cpus.clamp(1, 16).min(work_items)
+}
+
+fn hash_worktree_files_parallel(
+    workspace_root: &Path,
+    rels: &[String],
+) -> Result<BTreeMap<String, String>, String> {
+    let threads = worker_thread_count(rels.len());
+    if threads <= 1 {
+        let mut out = BTreeMap::new();
+        for rel in rels {
+            let full = workspace_root.join(rel);
+            if !full.is_file() {
+                return Err(format!("tracked framework-surface file missing on disk: {rel}"));
+            }
+            out.insert(rel.clone(), sha256_file(&full)?);
+        }
+        return Ok(out);
+    }
+
+    let chunk_size = rels.len().div_ceil(threads);
+    let partial: Result<Vec<Vec<(String, String)>>, String> = std::thread::scope(|s| {
+        let handles: Vec<_> = rels
+            .chunks(chunk_size)
+            .map(|chunk| {
+                s.spawn(move || -> Result<Vec<(String, String)>, String> {
+                    let mut local = Vec::with_capacity(chunk.len());
+                    for rel in chunk {
+                        let full = workspace_root.join(rel);
+                        if !full.is_file() {
+                            return Err(format!(
+                                "tracked framework-surface file missing on disk: {rel}"
+                            ));
+                        }
+                        local.push((rel.clone(), sha256_file(&full)?));
+                    }
+                    Ok(local)
+                })
+            })
+            .collect();
+
+        let mut collected = Vec::with_capacity(handles.len());
+        for handle in handles {
+            let res = handle
+                .join()
+                .map_err(|_| String::from("integrity-manifest worker thread panicked"))??;
+            collected.push(res);
+        }
+        Ok(collected)
+    });
+
+    let mut out = BTreeMap::new();
+    for group in partial? {
+        for (rel, digest_hex) in group {
+            out.insert(rel, digest_hex);
+        }
+    }
+    Ok(out)
 }
 
 fn sha256_git_index(workspace_root: &Path, rel: &str) -> Result<String, String> {
@@ -29,6 +104,127 @@ fn sha256_git_index(workspace_root: &Path, rel: &str) -> Result<String, String> 
         return Err(format!("git show {spec} exited non-zero"));
     }
     Ok(sha256_bytes(&out.stdout))
+}
+
+fn hash_git_index_batch(
+    workspace_root: &Path,
+    rels: &[String],
+) -> Result<BTreeMap<String, String>, String> {
+    let mut batch_rels = Vec::with_capacity(rels.len());
+    let mut fallback_rels = Vec::new();
+    for rel in rels {
+        if rel.contains('\n') || rel.contains('\r') {
+            fallback_rels.push(rel.clone());
+        } else {
+            batch_rels.push(rel.as_str());
+        }
+    }
+
+    let mut out = BTreeMap::new();
+    for rel in fallback_rels {
+        let digest_hex = sha256_git_index(workspace_root, &rel)?;
+        out.insert(rel, digest_hex);
+    }
+    if batch_rels.is_empty() {
+        return Ok(out);
+    }
+
+    let mut child = Command::new("git")
+        .args(["cat-file", "--batch"])
+        .current_dir(workspace_root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("spawn git cat-file --batch failed: {e}"))?;
+
+    let mut child_stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| String::from("git cat-file --batch missing stdin pipe"))?;
+    let child_stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| String::from("git cat-file --batch missing stdout pipe"))?;
+
+    let batch_slice: &[&str] = &batch_rels;
+    let batch_result: Result<Vec<(String, String)>, String> = std::thread::scope(|s| {
+        let writer = s.spawn(move || -> Result<(), String> {
+            let mut buf = String::with_capacity(16 * 1024);
+            for rel in batch_slice {
+                buf.push(':');
+                buf.push_str(rel);
+                buf.push('\n');
+                if buf.len() >= 16 * 1024 {
+                    child_stdin
+                        .write_all(buf.as_bytes())
+                        .map_err(|e| format!("write git cat-file stdin failed: {e}"))?;
+                    buf.clear();
+                }
+            }
+            if !buf.is_empty() {
+                child_stdin
+                    .write_all(buf.as_bytes())
+                    .map_err(|e| format!("write git cat-file stdin failed: {e}"))?;
+            }
+            child_stdin
+                .flush()
+                .map_err(|e| format!("flush git cat-file stdin failed: {e}"))?;
+            drop(child_stdin);
+            Ok(())
+        });
+
+        let mut reader = BufReader::with_capacity(128 * 1024, child_stdout);
+        let mut header = String::new();
+        let mut content_buf = Vec::new();
+        let mut trailing_nl = [0_u8; 1];
+        let mut results = Vec::with_capacity(batch_slice.len());
+
+        for rel in batch_slice {
+            header.clear();
+            let n = reader
+                .read_line(&mut header)
+                .map_err(|e| format!("read git cat-file header for {rel} failed: {e}"))?;
+            if n == 0 {
+                return Err(format!("unexpected EOF from git cat-file --batch for {rel}"));
+            }
+            let trimmed = header.trim_end_matches(['\r', '\n']);
+            if trimmed.ends_with(" missing") {
+                return Err(format!("git index object missing for :{rel}"));
+            }
+            let mut parts = trimmed.split_whitespace();
+            let (_oid, _obj_type, size_str) = (parts.next(), parts.next(), parts.next());
+            let size: usize = size_str
+                .ok_or_else(|| format!("malformed git cat-file header for {rel}: {trimmed}"))?
+                .parse()
+                .map_err(|e| format!("invalid git cat-file size for {rel}: {e}"))?;
+            content_buf.resize(size, 0);
+            reader
+                .read_exact(&mut content_buf)
+                .map_err(|e| format!("read git cat-file body for {rel} failed: {e}"))?;
+            reader
+                .read_exact(&mut trailing_nl)
+                .map_err(|e| format!("read git cat-file newline for {rel} failed: {e}"))?;
+            results.push(((*rel).to_string(), sha256_bytes(&content_buf)));
+        }
+
+        writer
+            .join()
+            .map_err(|_| String::from("git cat-file writer thread panicked"))??;
+        Ok(results)
+    });
+
+    let status = child
+        .wait()
+        .map_err(|e| format!("wait git cat-file --batch failed: {e}"))?;
+    let pairs = batch_result?;
+    if !status.success() {
+        return Err(format!("git cat-file --batch exited with status {status}"));
+    }
+    for (rel, digest_hex) in pairs {
+        out.insert(rel, digest_hex);
+    }
+    Ok(out)
 }
 
 fn utc_now_iso8601() -> String {
@@ -246,21 +442,15 @@ pub fn run_integrity_manifest(
     }
     let entries = load_surface_entries(workspace_root)?;
     let tracked = list_git_tracked_files(workspace_root)?;
-    let mut files_map: BTreeMap<String, String> = BTreeMap::new();
-    for rel in tracked {
-        if matches_surface(&rel, &entries) {
-            let digest = if source == "index" {
-                sha256_git_index(workspace_root, &rel)?
-            } else {
-                let full = workspace_root.join(&rel);
-                if !full.is_file() {
-                    return Err(format!("tracked framework-surface file missing on disk: {rel}"));
-                }
-                sha256_file(&full)?
-            };
-            files_map.insert(rel, digest);
-        }
-    }
+    let matched: Vec<String> = tracked
+        .into_iter()
+        .filter(|rel| matches_surface(rel, &entries))
+        .collect();
+    let files_map: BTreeMap<String, String> = if source == "index" {
+        hash_git_index_batch(workspace_root, &matched)?
+    } else {
+        hash_worktree_files_parallel(workspace_root, &matched)?
+    };
     if files_map.is_empty() {
         return Err(String::from(
             "no tracked files matched framework-surface.txt; refusing empty manifest",
@@ -421,6 +611,13 @@ pub enum AffectedScope {
     Crates(Vec<String>),
 }
 
+fn is_derived_integrity_manifest(path: &str) -> bool {
+    matches!(
+        path,
+        "security/integrity/manifest.json" | "security/integrity/manifest.json.sig"
+    )
+}
+
 fn is_global_ci_path(path: &str) -> bool {
     matches!(
         path,
@@ -437,7 +634,7 @@ fn is_global_ci_path(path: &str) -> bool {
         || path.starts_with("policies/")
         || path.starts_with("rule-catalog/")
         || path.starts_with("provider-schema-catalog/")
-        || path.starts_with("security/")
+        || (path.starts_with("security/") && !is_derived_integrity_manifest(path))
 }
 
 pub fn resolve_affected_crates(
@@ -585,19 +782,29 @@ fn load_workspace_crate_graph(workspace_root: &Path) -> Result<Vec<WorkspaceCrat
 }
 
 pub fn run_affected_crates(workspace_root: &Path, base_ref: &str) -> Result<AffectedScope, String> {
-    let verify = Command::new("git")
-        .args(["rev-parse", "--verify", "--quiet", base_ref])
-        .current_dir(workspace_root)
-        .output();
-    let Ok(verify_out) = verify else {
-        return Ok(AffectedScope::All);
-    };
-    if !verify_out.status.success() {
-        return Ok(AffectedScope::All);
+    run_affected_crates_range(workspace_root, base_ref, "HEAD")
+}
+
+pub fn run_affected_crates_range(
+    workspace_root: &Path,
+    base_ref: &str,
+    head_ref: &str,
+) -> Result<AffectedScope, String> {
+    for r in [base_ref, head_ref] {
+        let verify = Command::new("git")
+            .args(["rev-parse", "--verify", "--quiet", r])
+            .current_dir(workspace_root)
+            .output();
+        let Ok(verify_out) = verify else {
+            return Ok(AffectedScope::All);
+        };
+        if !verify_out.status.success() {
+            return Ok(AffectedScope::All);
+        }
     }
 
     let diff = Command::new("git")
-        .args(["diff", "--name-only", base_ref, "HEAD"])
+        .args(["diff", "--name-only", base_ref, head_ref])
         .current_dir(workspace_root)
         .output()
         .map_err(|e| format!("git diff failed: {e}"))?;
@@ -630,37 +837,45 @@ fn is_cargo_tracked_source(rel: &str) -> bool {
 }
 
 pub fn save_source_mtimes(workspace_root: &Path, manifest_path: &Path) -> Result<usize, String> {
-    let tracked = list_git_tracked_files(workspace_root)?;
-    let mut lines = Vec::with_capacity(tracked.len());
-    for rel in tracked {
-        if !is_cargo_tracked_source(&rel) {
-            continue;
+    let tracked: Vec<String> = list_git_tracked_files(workspace_root)?
+        .into_iter()
+        .filter(|rel| is_cargo_tracked_source(rel))
+        .collect();
+    let threads = worker_thread_count(tracked.len());
+    let lines: Vec<String> = if threads <= 1 {
+        let mut out = Vec::with_capacity(tracked.len());
+        for rel in &tracked {
+            if let Some(line) = format_mtime_line(workspace_root, rel) {
+                out.push(line);
+            }
         }
-        let abs = workspace_root.join(&rel);
-        let Ok(meta) = fs::symlink_metadata(&abs) else {
-            continue;
-        };
-        if !meta.file_type().is_file() {
-            continue;
-        }
-        let Ok(mtime) = meta.modified() else {
-            continue;
-        };
-        let Ok(dur) = mtime.duration_since(UNIX_EPOCH) else {
-            continue;
-        };
-        let Ok(bytes) = fs::read(&abs) else {
-            continue;
-        };
-        let digest = sha256_bytes(&bytes);
-        lines.push(format!(
-            "{}\t{}\t{}\t{}",
-            dur.as_secs(),
-            dur.subsec_nanos(),
-            digest,
-            rel
-        ));
-    }
+        out
+    } else {
+        let chunk_size = tracked.len().div_ceil(threads);
+        std::thread::scope(|s| {
+            let handles: Vec<_> = tracked
+                .chunks(chunk_size)
+                .map(|chunk| {
+                    s.spawn(move || {
+                        let mut local = Vec::with_capacity(chunk.len());
+                        for rel in chunk {
+                            if let Some(line) = format_mtime_line(workspace_root, rel) {
+                                local.push(line);
+                            }
+                        }
+                        local
+                    })
+                })
+                .collect();
+            let mut out = Vec::with_capacity(tracked.len());
+            for handle in handles {
+                if let Ok(group) = handle.join() {
+                    out.extend(group);
+                }
+            }
+            out
+        })
+    };
     if let Some(parent) = manifest_path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("create dir {}: {e}", parent.display()))?;
@@ -675,6 +890,25 @@ pub fn save_source_mtimes(workspace_root: &Path, manifest_path: &Path) -> Result
     Ok(lines.len())
 }
 
+fn format_mtime_line(workspace_root: &Path, rel: &str) -> Option<String> {
+    let abs = workspace_root.join(rel);
+    let meta = fs::symlink_metadata(&abs).ok()?;
+    if !meta.file_type().is_file() {
+        return None;
+    }
+    let mtime = meta.modified().ok()?;
+    let dur = mtime.duration_since(UNIX_EPOCH).ok()?;
+    let bytes = fs::read(&abs).ok()?;
+    let digest = sha256_bytes(&bytes);
+    Some(format!(
+        "{}\t{}\t{}\t{}",
+        dur.as_secs(),
+        dur.subsec_nanos(),
+        digest,
+        rel
+    ))
+}
+
 pub fn restore_source_mtimes(
     workspace_root: &Path,
     manifest_path: &Path,
@@ -684,42 +918,84 @@ pub fn restore_source_mtimes(
     }
     let raw = fs::read_to_string(manifest_path)
         .map_err(|e| format!("read {}: {e}", manifest_path.display()))?;
-    let mut restored = 0_usize;
-    let mut changed = 0_usize;
-    for line in raw.lines() {
-        let mut parts = line.splitn(4, '\t');
-        let (Some(secs_s), Some(nanos_s), Some(expected_sha), Some(rel)) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
-        else {
-            continue;
-        };
-        let (Ok(secs), Ok(nanos)) = (secs_s.parse::<u64>(), nanos_s.parse::<u32>()) else {
-            continue;
-        };
+    let entries: Vec<(u64, u32, &str, &str)> = raw
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(4, '\t');
+            let (Some(secs_s), Some(nanos_s), Some(expected_sha), Some(rel)) =
+                (parts.next(), parts.next(), parts.next(), parts.next())
+            else {
+                return None;
+            };
+            let (Ok(secs), Ok(nanos)) = (secs_s.parse::<u64>(), nanos_s.parse::<u32>()) else {
+                return None;
+            };
+            Some((secs, nanos, expected_sha, rel))
+        })
+        .collect();
+
+    let restore_one = |&(secs, nanos, expected_sha, rel): &(u64, u32, &str, &str)| -> (usize, usize) {
         let abs = workspace_root.join(rel);
         let Ok(meta) = fs::symlink_metadata(&abs) else {
-            changed += 1;
-            continue;
+            return (0, 1);
         };
         if !meta.file_type().is_file() {
-            changed += 1;
-            continue;
+            return (0, 1);
         }
         let Ok(bytes) = fs::read(&abs) else {
-            changed += 1;
-            continue;
+            return (0, 1);
         };
         if sha256_bytes(&bytes) != expected_sha {
-            changed += 1;
-            continue;
+            return (0, 1);
         }
         let target_time = UNIX_EPOCH + std::time::Duration::new(secs, nanos);
         if let Ok(file) = fs::File::options().write(true).open(&abs) {
             if file.set_modified(target_time).is_ok() {
-                restored += 1;
+                return (1, 0);
             }
         }
+        (0, 0)
+    };
+
+    let threads = worker_thread_count(entries.len());
+    if threads <= 1 {
+        let mut restored = 0_usize;
+        let mut changed = 0_usize;
+        for entry in &entries {
+            let (r, c) = restore_one(entry);
+            restored += r;
+            changed += c;
+        }
+        return Ok((restored, changed));
     }
+
+    let chunk_size = entries.len().div_ceil(threads);
+    let (restored, changed) = std::thread::scope(|s| {
+        let handles: Vec<_> = entries
+            .chunks(chunk_size)
+            .map(|chunk| {
+                s.spawn(move || {
+                    let mut r_sum = 0_usize;
+                    let mut c_sum = 0_usize;
+                    for entry in chunk {
+                        let (r, c) = restore_one(entry);
+                        r_sum += r;
+                        c_sum += c;
+                    }
+                    (r_sum, c_sum)
+                })
+            })
+            .collect();
+        let mut total_r = 0_usize;
+        let mut total_c = 0_usize;
+        for handle in handles {
+            if let Ok((r, c)) = handle.join() {
+                total_r += r;
+                total_c += c;
+            }
+        }
+        (total_r, total_c)
+    });
     Ok((restored, changed))
 }
 

@@ -155,7 +155,7 @@
             "CISA KEV 카탈로그",
             `${Number(cd.cisa_kev_count || 0).toLocaleString("ko-KR")}건${cd.cisa_kev_catalog_version ? ` (v${cd.cisa_kev_catalog_version})` : ""}`,
           ],
-          ["통합 기준 리비전", cd.source_revision || "-"],
+          ["기준 동기화 일자", (window.fdaiFormatRevisionDate && cd.source_revision) ? window.fdaiFormatRevisionDate(cd.source_revision) : (cd.source_revision || "-")],
           ["피드별 상태", feedStatusText],
           ["동기화 소스 · 저장소", "MSRC SUG v2.0 + CISA KEV · 로컬 캐시 + PostgreSQL"],
         ];
@@ -1065,7 +1065,7 @@
       schedTaskOptions: Array.from(document.getElementById("schedTaskFilter")?.options || []).map((o) => ({ value: o.value, label: o.textContent || "" })),
       hubBadges: {
         incidents: document.getElementById("hubBadgeIncidents")?.textContent || "3",
-        codeSecurity: document.getElementById("hubBadgeCodeSecurity")?.textContent || "4",
+        security: document.getElementById("hubBadgeSecurity")?.textContent || "6",
         hilQueue: document.getElementById("hubBadgeHilQueue")?.textContent || "3",
       },
       liveActiveRulesLabel: "활성 규칙",
@@ -1507,7 +1507,7 @@
       hydratedPanels.clear();
       resetInteractiveModeState();
       setHubBadge("hubBadgeIncidents", "-", "장애 대응 실측 조회 중");
-      setHubBadge("hubBadgeCodeSecurity", "-", "코드 보안 실측 조회 중");
+      setHubBadge("hubBadgeSecurity", "-", "취약점 · 노출 위험 실측 조회 중");
       setHubBadge("hubBadgeHilQueue", "-", "승인 요청 실측 조회 중");
       const opsSel = document.getElementById("opsSubFilter");
       if (opsSel) {
@@ -1551,7 +1551,7 @@
       const pulseFeed = document.getElementById("opsLivePulseFeed");
       if (pulseFeed) { pulseFeed.hidden = true; pulseFeed.textContent = ""; }
       setHubBadge("hubBadgeIncidents", SAMPLE_SNAPSHOT.hubBadges.incidents, `진행 중 ${SAMPLE_SNAPSHOT.hubBadges.incidents}건`);
-      setHubBadge("hubBadgeCodeSecurity", SAMPLE_SNAPSHOT.hubBadges.codeSecurity, `치명·높음 ${SAMPLE_SNAPSHOT.hubBadges.codeSecurity}건`);
+      setHubBadge("hubBadgeSecurity", SAMPLE_SNAPSHOT.hubBadges.security, `취약점 · 노출 위험 ${SAMPLE_SNAPSHOT.hubBadges.security}건`);
       setHubBadge("hubBadgeHilQueue", SAMPLE_SNAPSHOT.hubBadges.hilQueue, `대기 중 ${SAMPLE_SNAPSHOT.hubBadges.hilQueue}건`);
       setSelectOptions(document.getElementById("opsSubFilter"), SAMPLE_SNAPSHOT.opsSubOptions);
       setSelectOptions(document.getElementById("incNewSub"), SAMPLE_SNAPSHOT.incNewSubOptions);

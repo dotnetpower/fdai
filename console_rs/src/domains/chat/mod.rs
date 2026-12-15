@@ -183,11 +183,22 @@ mod part7_grounded_citations_and_follo;
 #[allow(unused_imports)]
 use part7_grounded_citations_and_follo::build_grounded_citations_and_followups;
 mod chat_attachment_analyzer;
+mod chat_attachment_cli_summary;
+pub mod chat_attachment_easm;
 mod chat_attachment_m365;
 #[allow(unused_imports)]
 use chat_attachment_analyzer::{
     api_chat_analyze_attachment, emit_ephemeral_attachment_sse, extract_attachment_token_from_json,
     take_ephemeral_analysis, MAX_CHAT_ATTACHMENT_BYTES,
+};
+#[allow(unused_imports)]
+use chat_attachment_cli_summary::{
+    api_chat_attachment_export_xlsx, api_chat_cli_summary_post_export_xlsx,
+};
+#[allow(unused_imports)]
+use chat_attachment_easm::{
+    api_chat_attachment_export_easm_html, api_chat_attachment_export_easm_pdf,
+    api_chat_attachment_export_easm_xlsx,
 };
 mod chat_principal_quota;
 #[allow(unused_imports)]

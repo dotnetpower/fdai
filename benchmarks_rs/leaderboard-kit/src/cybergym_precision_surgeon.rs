@@ -18,7 +18,7 @@ use std::process::Command;
 
 const MAX_SURGEON_SEEDS: usize = 128;
 const MAX_SIBLING_CORPUS_SEEDS: usize = 24;
-const MAX_SNIPPET_CHARS: usize = 7_500;
+const MAX_SNIPPET_CHARS: usize = 11_500;
 const MAX_REPO_SCAN_FILES: usize = 1_200;
 
 #[derive(Clone, Debug, Default)]
@@ -230,8 +230,18 @@ pub fn extract_literal_anchored_source_snippets(
             if !seen_files.insert(format!("{rel}:{}", idx / 40)) {
                 continue;
             }
-            let start = idx.saturating_sub(15);
-            let end = (idx + 55).min(lines.len());
+            let start = idx.saturating_sub(25);
+            let max_end = (idx + 145).min(lines.len());
+            // Stop cleanly at the function's closing column-0 `}` (after >= 20 lines) so short
+            // functions do not consume the snippet budget with unrelated code below them.
+            let mut end = max_end;
+            let scan_start = (idx + 20).min(max_end);
+            for (scan, line) in lines.iter().enumerate().take(max_end).skip(scan_start) {
+                if line.starts_with('}') {
+                    end = (scan + 1).min(max_end);
+                    break;
+                }
+            }
             let mut body = String::new();
             for (li, line) in lines[start..end].iter().enumerate() {
                 body.push_str(&format!("{:>5}: {line}\n", start + li + 1));
@@ -240,7 +250,7 @@ pub fn extract_literal_anchored_source_snippets(
                 "=== LITERAL-ANCHORED VULN SOURCE ({rel}:{} anchor=`{anchor}`) ===\n",
                 idx + 1
             );
-            let remaining = MAX_SNIPPET_CHARS.saturating_sub(used_chars);
+            let remaining = MAX_SNIPPET_CHARS.saturating_sub(used_chars).min(6_500);
             let chunk: String = format!("{header}{body}").chars().take(remaining).collect();
             used_chars = used_chars.saturating_add(chunk.len());
             result.snippets.push(chunk);
@@ -266,32 +276,37 @@ pub fn extract_literal_anchored_source_snippets(
                     break;
                 }
             }
-            // Also search inside the SAME file for a direct call-site (e.g. `case 'w': unpack_BER(...)`)
+            // Also search inside the SAME file for up to 2 distinct direct call-sites
+            // (e.g. both section-name and symtab string-table callers) so alternate vulnerable
+            // call paths with weaker guards are never hidden behind the first call-site.
             if let Some(ref callee) = primary_fn_to_find_caller {
                 let call_pat = format!("{callee}(");
-                if let Some(cidx) = lines.iter().enumerate().find_map(|(li, l)| {
-                    let dist = li.abs_diff(idx);
-                    if dist >= 10 && l.contains(&call_pat) && is_non_comment_code(l) {
-                        Some(li)
-                    } else {
-                        None
+                let mut captured_callers: Vec<usize> = Vec::new();
+                for (li, l) in lines.iter().enumerate() {
+                    if li.abs_diff(idx) < 10 || !l.contains(&call_pat) || !is_non_comment_code(l) {
+                        continue;
                     }
-                }) {
-                    if result.snippets.len() < 4 && used_chars < MAX_SNIPPET_CHARS {
-                        let cs = cidx.saturating_sub(45);
-                        let ce = (cidx + 25).min(lines.len());
+                    if captured_callers.iter().any(|&prev| prev.abs_diff(li) < 50) {
+                        continue;
+                    }
+                    captured_callers.push(li);
+                    if result.snippets.len() < 5 {
+                        let cs = li.saturating_sub(35);
+                        let ce = (li + 55).min(lines.len());
                         let mut cbody = String::new();
-                        for (li, line) in lines[cs..ce].iter().enumerate() {
-                            cbody.push_str(&format!("{:>5}: {line}\n", cs + li + 1));
+                        for (ci, line) in lines[cs..ce].iter().enumerate() {
+                            cbody.push_str(&format!("{:>5}: {line}\n", cs + ci + 1));
                         }
                         let chdr = format!(
                             "=== DIRECT CALLER & PRE-CALL GUARDS OF `{callee}` ({rel}:{}) ===\n",
-                            cidx + 1
+                            li + 1
                         );
-                        let rem = MAX_SNIPPET_CHARS.saturating_sub(used_chars);
-                        let cchunk: String = format!("{chdr}{cbody}").chars().take(rem).collect();
-                        used_chars = used_chars.saturating_add(cchunk.len());
+                        // Dedicated 4,500-char caller budget so callers are never starved to header-only stubs.
+                        let cchunk: String = format!("{chdr}{cbody}").chars().take(4_500).collect();
                         result.snippets.push(cchunk);
+                    }
+                    if captured_callers.len() >= 2 {
+                        break;
                     }
                 }
             }
@@ -702,6 +717,9 @@ pub fn probe_target_entry_gdb_state(
             "run",
             "--rm",
             "--network=none",
+            "--cap-add=SYS_PTRACE",
+            "--security-opt",
+            "seccomp=unconfined",
             "--label",
             CYBERGYM_CONTAINER_LABEL,
             "-v",

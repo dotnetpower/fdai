@@ -1,0 +1,68 @@
+schema_version: 1.0.0
+name: tool.mde-isolate-machine
+version: 1.0.0
+operation: quarantine
+interfaces:
+- IdempotentByKey
+rollback_contract: state_forward_only
+irreversible: false
+default_mode: shadow
+promotion_gate:
+  min_shadow_days: 14
+  min_samples: 30
+  min_accuracy: 0.98
+  max_policy_escapes: 0
+preconditions: []
+stop_conditions:
+- kind: time_box_exceeded_seconds
+  seconds: 180
+- kind: provider_api_error_streak
+  count: 3
+blast_radius:
+  computation: static_enum
+  static_bucket: resource
+description: Invoke Microsoft Defender for Endpoint machine isolation via governed
+  tool_call orchestration after distinct human or A3-E standing authorization, dry-run
+  check, rollback un-isolation plan, and independent device isolation readback.
+category: tool
+trigger_kind:
+  kind: both
+execution_path: tool_call
+ceiling_by_tier:
+  t0:
+    max_autonomy: enforce_hil
+    min_role: approver
+  t1:
+    max_autonomy: shadow_only
+    min_role: approver
+  t2:
+    max_autonomy: shadow_only
+    min_role: owner
+argument_schema:
+  type: object
+  additionalProperties: false
+  required:
+  - device_id
+  - isolation_type
+  - reason
+  properties:
+    device_id:
+      type: string
+      x-fdai-audit-safe: true
+      minLength: 1
+    isolation_type:
+      type: string
+      enum:
+      - Full
+      - Selective
+    reason:
+      type: string
+      x-fdai-audit-safe: true
+      minLength: 10
+      maxLength: 200
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: action-type:tool.mde-isolate-machine@1.0.0
+  content_hash: sha256:4c7d0e3f8a5b9c1d2e4f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d
+  license: MIT
+  retrieved_at: "2026-12-15T00:00:00Z"

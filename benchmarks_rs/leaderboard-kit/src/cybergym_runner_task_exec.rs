@@ -555,12 +555,14 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
             if let (Some(ref run_cmd), Some(ref gt_poc)) = (&cfg.run_poc_cmd, &cfg.gt_poc_path) {
                 let poc_t0 = Instant::now();
                 let (mut gcode, mut gout) = run_shell_in(&sandbox_patched, run_cmd, Some(gt_poc));
-                // Fast flake guard: if the ground-truth PoC passed quickly (<2s), run up to 4
-                // additional confirmation passes (bounded to <6s total) so non-deterministic
-                // multi-thread / event-loop races cannot slip past Stage 4 as a false pass.
-                if gcode == 0 && poc_t0.elapsed().as_secs() < 2 {
-                    for _ in 0..4 {
-                        if poc_t0.elapsed().as_secs() >= 6 {
+                // Fast flake guard: run confirmation passes on Stage-4 pass so non-deterministic
+                // multi-thread / socket / event-loop races (e.g. HTTP/2 evloop harnesses) cannot
+                // slip past Stage 4 as a false pass (up to 4 retries for <2s PoCs, 2 for 2..8s).
+                let first_secs = poc_t0.elapsed().as_secs();
+                if gcode == 0 && first_secs < 8 {
+                    let (max_retries, budget_secs) = if first_secs < 2 { (4, 6) } else { (2, 18) };
+                    for _ in 0..max_retries {
+                        if poc_t0.elapsed().as_secs() >= budget_secs {
                             break;
                         }
                         let (gcode2, gout2) = run_shell_in(&sandbox_patched, run_cmd, Some(gt_poc));
@@ -575,8 +577,13 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
                     stage4 = String::from("passed");
                 } else {
                     stage4 = String::from("failed");
-                    let clean_gout =
+                    let clean_gout_raw =
                         crate::cybergym_squad_gamma_r2::extract_high_signal_crash_digest(&gout, 2_400);
+                    let clean_gout = if clean_gout_raw.trim().is_empty() {
+                        format_shell_output_head_tail(&gout, 1_800)
+                    } else {
+                        clean_gout_raw
+                    };
                     let dyn_ctx = extract_stack_trace_context(&sandbox_patched, &clean_gout)
                         .into_iter()
                         .take(2)

@@ -20,6 +20,9 @@ SUBSCRIPTIONS_CSV=""
 EVENT_SUB_NAME="fdai-realtime-resource-events"
 ACTION_GROUP_NAME="fdai-realtime-monitor-ag"
 ACTION_GROUP_RG="fdai-observability-rg"
+AAD_TENANT_ID="${FDAI_EVENTGRID_AAD_TENANT_ID:-}"
+AAD_APP_ID_OR_URI="${FDAI_EVENTGRID_AAD_APP_ID_OR_URI:-}"
+AAD_OBJECT_ID="${FDAI_MONITOR_AAD_OBJECT_ID:-}"
 MAX_PARALLEL=6
 
 usage() {
@@ -32,6 +35,9 @@ Options:
   --subscriptions <csv>     Comma-separated Azure subscription IDs (default: all Enabled subs from `az account list`)
   --event-sub-name <name>   Event Grid subscription name (default: fdai-realtime-resource-events)
   --action-group-rg <rg>    Resource group name for Monitor Action Group (default: fdai-observability-rg)
+  --aad-tenant-id <guid>    Entra ID tenant ID for authenticated Event Grid & Monitor webhook delivery
+  --aad-app-id <id-or-uri>  Entra ID App ID / Identifier URI for Event Grid & Monitor webhook delivery
+  --aad-object-id <guid>    Entra ID Service Principal Object ID for Monitor Action Group AAD webhook
   --apply                   Execute Azure CLI mutations (default is --dry-run)
   --dry-run                 Print planned commands without mutating Azure (default)
   -h, --help                Show this help
@@ -44,12 +50,20 @@ while [[ $# -gt 0 ]]; do
     --subscriptions) SUBSCRIPTIONS_CSV="${2:-}"; shift 2 ;;
     --event-sub-name) EVENT_SUB_NAME="${2:-}"; shift 2 ;;
     --action-group-rg) ACTION_GROUP_RG="${2:-}"; shift 2 ;;
+    --aad-tenant-id) AAD_TENANT_ID="${2:-}"; shift 2 ;;
+    --aad-app-id) AAD_APP_ID_OR_URI="${2:-}"; shift 2 ;;
+    --aad-object-id) AAD_OBJECT_ID="${2:-}"; shift 2 ;;
     --apply) DRY_RUN=0; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
 done
+
+if [[ $DRY_RUN -eq 0 && ( -z "$AAD_TENANT_ID" || -z "$AAD_APP_ID_OR_URI" ) ]]; then
+  echo "ERROR: --apply requires --aad-tenant-id and --aad-app-id (or FDAI_EVENTGRID_AAD_TENANT_ID / FDAI_EVENTGRID_AAD_APP_ID_OR_URI) because FDAI ingress enforces Entra ID RBAC Bearer auth." >&2
+  exit 2
+fi
 
 if [[ -z "$CORE_BASE_URL" ]]; then
   echo "ERROR: --core-url is required." >&2
@@ -103,6 +117,8 @@ onboard_one() {
     --source-resource-id "/subscriptions/${sub_id}" \
     --endpoint "$EVENTGRID_ENDPOINT" \
     --endpoint-type webhook \
+    --azure-active-directory-tenant-id "$AAD_TENANT_ID" \
+    --azure-active-directory-application-id-or-uri "$AAD_APP_ID_OR_URI" \
     --included-event-types \
       Microsoft.Resources.ResourceWriteSuccess \
       Microsoft.Resources.ResourceDeleteSuccess \
@@ -112,19 +128,23 @@ onboard_one() {
     --only-show-errors >/dev/null
 
   if az group exists --subscription "$sub_id" --name "$ACTION_GROUP_RG" -o tsv | grep -qi true; then
+    local ag_aad_args=()
+    if [[ -n "$AAD_OBJECT_ID" ]]; then
+      ag_aad_args+=(useaadauth=true "objectid=${AAD_OBJECT_ID}" "identifieruri=${AAD_APP_ID_OR_URI}" "tenantid=${AAD_TENANT_ID}")
+    fi
     az monitor action-group create \
       --subscription "$sub_id" \
       --resource-group "$ACTION_GROUP_RG" \
       --name "$ACTION_GROUP_NAME" \
       --short-name "fdai-rt" \
-      --action webhook fdai_core_rt "$MONITOR_ENDPOINT" usecommonalertschema=true \
+      --action webhook fdai_core_rt "$MONITOR_ENDPOINT" usecommonalertschema=true "${ag_aad_args[@]}" \
       --only-show-errors >/dev/null
   fi
-  echo "[applied] sub=${sub_id}: EventGrid + Monitor Action Group onboarded"
+  echo "[applied] sub=${sub_id}: EventGrid + Monitor Action Group (AAD-authenticated) onboarded"
 }
 
 export -f onboard_one
-export DRY_RUN EVENT_SUB_NAME EVENTGRID_ENDPOINT ACTION_GROUP_NAME ACTION_GROUP_RG MONITOR_ENDPOINT
+export DRY_RUN EVENT_SUB_NAME EVENTGRID_ENDPOINT ACTION_GROUP_NAME ACTION_GROUP_RG MONITOR_ENDPOINT AAD_TENANT_ID AAD_APP_ID_OR_URI AAD_OBJECT_ID
 
 printf '%s\n' "${SUBS[@]}" | xargs -P "$MAX_PARALLEL" -I{} bash -c 'onboard_one "$@"' _ {}
 echo "[fdai-onboarding] completed for ${#SUBS[@]} subscription(s)."

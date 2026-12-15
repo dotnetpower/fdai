@@ -1,19 +1,24 @@
 # syntax=docker/dockerfile:1.7
 # Multi-stage Pure-Rust Distroless Containerfile for Release Hub & Lifecycle Hub
 FROM node:22-bookworm-slim AS ui-builder
-WORKDIR /ui
-COPY lifecycle_rs/release-hub/ui/package.json lifecycle_rs/release-hub/ui/package-lock.json ./release-hub/
-COPY lifecycle_rs/hub/ui/package.json lifecycle_rs/hub/ui/package-lock.json ./hub/
+WORKDIR /work
+COPY ui ./ui
+COPY lifecycle_rs/release-hub/ui/package.json lifecycle_rs/release-hub/ui/package-lock.json ./lifecycle_rs/release-hub/ui/
+COPY lifecycle_rs/hub/ui/package.json lifecycle_rs/hub/ui/package-lock.json ./lifecycle_rs/hub/ui/
 RUN --mount=type=cache,id=fdai-hubs-npm,target=/root/.npm \
-    npm --prefix /ui/release-hub ci --no-audit --no-fund \
-    && npm --prefix /ui/hub ci --no-audit --no-fund
-COPY lifecycle_rs/release-hub/ui ./release-hub
-COPY lifecycle_rs/hub/ui ./hub
-RUN npm --prefix /ui/release-hub run build \
-    && npm --prefix /ui/hub run build
+    npm --prefix /work/lifecycle_rs/release-hub/ui ci --no-audit --no-fund \
+    && npm --prefix /work/lifecycle_rs/hub/ui ci --no-audit --no-fund
+COPY lifecycle_rs/release-hub/ui ./lifecycle_rs/release-hub/ui
+COPY lifecycle_rs/hub/ui ./lifecycle_rs/hub/ui
+RUN npm --prefix /work/lifecycle_rs/release-hub/ui run build \
+    && npm --prefix /work/lifecycle_rs/hub/ui run build
 
 FROM rust:1-slim-bookworm AS rust-builder
 WORKDIR /src
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 binutils \
+    && rm -rf /var/lib/apt/lists/* \
+    && rustup target add x86_64-pc-windows-gnu
 COPY Cargo.toml Cargo.lock deny.toml ./
 COPY crates ./crates
 COPY config ./config
@@ -23,26 +28,57 @@ COPY extensions_rs ./extensions_rs
 COPY benchmarks_rs ./benchmarks_rs
 COPY tools_rs ./tools_rs
 COPY console_rs ./console_rs
+COPY scripts/deployment/azure/deploy-console-azure.sh ./scripts/deployment/azure/deploy-console-azure.sh
+COPY --from=ui-builder /work/lifecycle_rs/hub/ui/dist ./lifecycle_rs/hub/ui/dist
 RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=fdai-cargo-git,target=/usr/local/cargo/git \
     --mount=type=cache,id=fdai-hubs-target,target=/src/target \
-    cargo build --release --locked -p fdai-release-hub --bin fdai-release-hub \
+    cargo build --release --locked \
+      -p fdai-release-hub --bin fdai-release-hub \
       -p fdai-hub --bin fdai-hub \
-    && install -d /out /out-state /out-tmp \
-    && chmod 0755 /out-state \
+      -p fdai-deployment-cli --bin fdaictl \
+      -p fdai-log --bin fdai-log \
+    && CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
+       CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc \
+       AR_x86_64_pc_windows_gnu=x86_64-w64-mingw32-ar \
+       cargo build --release --locked --target x86_64-pc-windows-gnu \
+         -p fdai-deployment-cli --bin fdaictl \
+         -p fdai-log --bin fdai-log \
+    && install -d /out /out-downloads /out-state /out-tmp \
+    && chmod 0755 /out-downloads /out-state \
     && chmod 1777 /out-tmp \
     && cp /src/target/release/fdai-release-hub /out/fdai-release-hub \
-    && cp /src/target/release/fdai-hub /out/fdai-hub
+    && cp /src/target/release/fdai-hub /out/fdai-hub \
+    && arch="$(uname -m)" \
+    && case "$arch" in x86_64|amd64) arch=x86_64 ;; aarch64|arm64) arch=aarch64 ;; *) echo "Unsupported arch: $arch" >&2; exit 1 ;; esac \
+    && cp /src/target/release/fdai-hub "/out-downloads/fdai-hub-linux-${arch}" \
+    && cp /src/target/release/fdai-release-hub "/out-downloads/fdai-release-hub-linux-${arch}" \
+    && cp /src/target/release/fdaictl "/out-downloads/fdaictl-linux-${arch}" \
+    && cp /src/target/release/fdai-log "/out-downloads/fdai-log-linux-${arch}" \
+    && strip "/out-downloads/fdai-hub-linux-${arch}" \
+             "/out-downloads/fdai-release-hub-linux-${arch}" \
+             "/out-downloads/fdaictl-linux-${arch}" \
+             "/out-downloads/fdai-log-linux-${arch}" \
+    && chmod 0755 "/out-downloads/fdai-hub-linux-${arch}" \
+                  "/out-downloads/fdai-release-hub-linux-${arch}" \
+                  "/out-downloads/fdaictl-linux-${arch}" \
+                  "/out-downloads/fdai-log-linux-${arch}" \
+    && cp /src/target/x86_64-pc-windows-gnu/release/fdaictl.exe /out-downloads/fdaictl-windows-x86_64.exe \
+    && cp /src/target/x86_64-pc-windows-gnu/release/fdai-log.exe /out-downloads/fdai-log-windows-x86_64.exe \
+    && x86_64-w64-mingw32-strip /out-downloads/fdaictl-windows-x86_64.exe /out-downloads/fdai-log-windows-x86_64.exe \
+    && chmod 0644 /out-downloads/fdaictl-windows-x86_64.exe /out-downloads/fdai-log-windows-x86_64.exe
 
 FROM gcr.io/distroless/cc-debian12:nonroot AS release-hub
 WORKDIR /app
 COPY --from=rust-builder /out/fdai-release-hub /usr/local/bin/fdai-release-hub
-COPY --from=ui-builder /ui/release-hub/dist /app/ui
+COPY --from=ui-builder /work/lifecycle_rs/release-hub/ui/dist /app/ui
+COPY --from=rust-builder /out-downloads /app/downloads
 COPY --from=rust-builder --chown=65532:65532 /out-state /state
 COPY --from=rust-builder --chown=65532:65532 /out-tmp /tmp
 ENV FDAI_RELEASE_HUB_HOST=0.0.0.0 \
     FDAI_RELEASE_HUB_PORT=8080 \
     FDAI_RELEASE_HUB_STATIC_DIR=/app/ui \
+    FDAI_RELEASE_HUB_BIN_DIR=/app/downloads \
     FDAI_RELEASE_HUB_STATE_PATH=/state/release-hub-state.json \
     FDAI_RELEASE_HUB_KEY_FILE=/state/release-hub-ed25519.pkcs8
 EXPOSE 8080
@@ -52,7 +88,7 @@ ENTRYPOINT ["/usr/local/bin/fdai-release-hub"]
 FROM gcr.io/distroless/cc-debian12:nonroot AS lifecycle-hub
 WORKDIR /app
 COPY --from=rust-builder /out/fdai-hub /usr/local/bin/fdai-hub
-COPY --from=ui-builder /ui/hub/dist /app/ui
+COPY --from=ui-builder /work/lifecycle_rs/hub/ui/dist /app/ui
 COPY --from=rust-builder --chown=65532:65532 /out-state /state
 COPY --from=rust-builder --chown=65532:65532 /out-tmp /tmp
 ENV FDAI_LIFECYCLE_HUB_HOST=0.0.0.0 \

@@ -446,7 +446,7 @@ pub async fn fetch_csa_assessment(
             _ => manual_cnt += 1,
         }
 
-        // Go-Live service scoping against live ontology_resource
+        // Go-Live / CSA service scoping against live ontology_resource via canonical buckets
         let svc_types: Vec<String> = ctrl
             .get("azure_service_types")
             .and_then(Value::as_array)
@@ -457,36 +457,34 @@ pub async fn fetch_csa_assessment(
                     .collect()
             })
             .unwrap_or_default();
-        let in_scope: Option<bool> = if !svc_types.is_empty() && !observed_types.is_empty() {
-            let matched = svc_types.iter().any(|st| {
-                observed_types
-                    .iter()
-                    .any(|ot| ot == st || ot.contains(st.as_str()) || st.contains(ot.as_str()))
-            });
-            Some(matched)
-        } else {
-            None
-        };
+        let in_scope: Option<bool> =
+            framework_live_evaluator::service_types_match_inventory(&svc_types, &onto_index);
         if in_scope == Some(false) {
             not_in_scope_cnt += 1;
         } else {
             in_scope_cnt += 1;
         }
 
-        // Aggregate live auto-prefill outcomes from crosswalked shield/baseline rules
+        // Aggregate live auto-prefill outcomes from crosswalked shield/baseline rules + live ARM properties
         let mut auto_violated = 0i64;
         let mut auto_compliant = 0i64;
+        let mut auto_abstained = 0i64;
         let mut auto_evaluated = false;
         let mut v_refs: Vec<String> = Vec::new();
         let mut c_refs: Vec<String> = Vec::new();
+        let mut a_refs: Vec<String> = Vec::new();
         let mut last_ts_secs: u64 = 0;
+        let mut eval_agent = "fdai.pantheon.forseti";
+        let mut live_eval_reason_ko: Option<String> = None;
         for cw in &crosswalk {
             if let Some(o) = baseline_outcomes.get(cw) {
                 auto_evaluated = true;
                 auto_violated += o.violated;
                 auto_compliant += o.compliant;
+                auto_abstained += o.abstained;
                 v_refs.extend(o.sample_violated.iter().cloned());
                 c_refs.extend(o.sample_compliant.iter().cloned());
+                a_refs.extend(o.sample_abstained.iter().cloned());
                 last_ts_secs = last_ts_secs.max(o.last_updated_secs);
             }
             if let Some(sr) = find_subscription_shield_rule(cw) {
@@ -495,36 +493,76 @@ pub async fn fetch_csa_assessment(
                         auto_evaluated = true;
                         auto_violated += i64::try_from(so.violated).unwrap_or(0);
                         auto_compliant += i64::try_from(so.compliant).unwrap_or(0);
+                        auto_abstained += i64::try_from(so.abstained).unwrap_or(0);
                         v_refs.extend(so.sample_violated_resources.iter().cloned());
                         last_ts_secs = last_ts_secs.max((so.observed_at_ms.max(0) as u64) / 1000);
                     }
                 }
             }
         }
+        if !auto_evaluated && in_scope != Some(false) {
+            let live_ctx = framework_live_evaluator::LiveEvalContext {
+                framework_key: canon_key,
+                control_id,
+                title: title_en,
+                area: area_en,
+                linked_rules: &crosswalk,
+                onto_index: &onto_index,
+                baseline_outcomes: &baseline_outcomes,
+                shield_outcomes: &shield_outcomes,
+            };
+            if let Some(ev) = framework_live_evaluator::evaluate_framework_control_live(&live_ctx) {
+                auto_evaluated = true;
+                auto_violated += ev.violated;
+                auto_compliant += ev.compliant;
+                auto_abstained += ev.abstained;
+                v_refs.extend(ev.sample_violated);
+                c_refs.extend(ev.sample_compliant);
+                a_refs.extend(ev.sample_abstained);
+                eval_agent = ev.observed_by_agent;
+                live_eval_reason_ko = Some(ev.summary_reason_ko);
+            }
+        }
         let mut obs_hints = svc_types.clone();
         if obs_hints.is_empty() {
-            obs_hints = extract_hints_from_rule_ids_and_text(&crosswalk, area_en, title_en);
+            obs_hints = framework_live_evaluator::extract_canonical_resource_hints(
+                &crosswalk,
+                area_en,
+                title_en,
+                azure_service,
+            );
         }
-        let force_unobs = if tier == "manual_evidence" && !auto_evaluated {
+        let is_org_control = framework_live_evaluator::is_pure_organizational_control(
+            canon_key,
+            control_id,
+            title_en,
+            area_en,
+            tier,
+            &obs_hints,
+        );
+        let force_unobs = if (is_org_control || tier == "manual_evidence") && !auto_evaluated {
             Some("조직·절차 기반 수동 통제로 자동 관측이 불가합니다.")
         } else {
             None
         };
-        let obs_ev = build_observation_evidence_json(
+        let mut obs_ev = build_observation_evidence_json(
             &onto_index,
             &obs_hints,
             auto_evaluated,
             &v_refs,
             &c_refs,
-            &[],
+            &a_refs,
             auto_violated,
             auto_compliant,
-            0,
-            "fdai.pantheon.forseti",
+            auto_abstained,
+            eval_agent,
             last_ts_secs,
             15,
             force_unobs,
         );
+        if let (Some(reason), Some(obj)) = (live_eval_reason_ko, obs_ev.as_object_mut()) {
+            obj.insert("live_eval_reason_ko".to_string(), Value::String(reason));
+        }
 
         let iv_key = format!("{canon_key}:{}", control_id.to_ascii_uppercase());
         let interview = interviews
@@ -543,7 +581,7 @@ pub async fn fetch_csa_assessment(
         } else if auto_evaluated && auto_compliant > 0 {
             auto_verified_cnt += 1;
             ("auto_compliant", "satisfied")
-        } else if tier == "manual_evidence" {
+        } else if is_org_control || tier == "manual_evidence" {
             interview_req_cnt += 1;
             ("interview_required", "unknown")
         } else {
@@ -551,6 +589,14 @@ pub async fn fetch_csa_assessment(
             ("awaiting_evidence", "unknown")
         };
 
+        let obs_tier = obs_ev
+            .get("observability_tier")
+            .and_then(Value::as_str)
+            .unwrap_or("unobservable_manual");
+        let matched_total = obs_ev
+            .pointer("/summary/matched_total")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as usize;
         let needs_interview = is_high_or_critical_severity(severity)
             && matches!(assessment_state, "interview_required" | "awaiting_evidence")
             && in_scope != Some(false);
@@ -562,11 +608,11 @@ pub async fn fetch_csa_assessment(
                 "control_id": control_id,
                 "severity": severity,
                 "status": if interview.is_some() { "answered" } else { "open" },
-                "reason_unobservable_ko": if tier == "manual_evidence" {
-                    "클라우드 컨트롤 플레인 API만으로 관측할 수 없는 조직·절차 통제 항목입니다."
-                } else {
-                    "연계 규칙의 자동 관측 결과가 아직 없거나 일부 내부 설정이 미식별 상태입니다."
-                },
+                "reason_unobservable_ko": framework_live_evaluator::build_unobservable_reason_ko(
+                    is_org_control,
+                    obs_tier,
+                    matched_total,
+                ),
                 "question_ko": interview_guide_ko,
                 "cadence_days": cadence_days,
                 "execution_authority": false
@@ -988,13 +1034,50 @@ pub async fn fetch_frameworks(
                     }
                 }
             }
+            let mut eval_agent = if target_fw == "mcsb" {
+                "fdai.pantheon.tyr"
+            } else {
+                "fdai.pantheon.forseti"
+            };
+            let mut live_eval_reason_ko: Option<String> = None;
+            if !auto_evaluated {
+                let live_ctx = framework_live_evaluator::LiveEvalContext {
+                    framework_key: target_fw,
+                    control_id: &control_id,
+                    title: &title,
+                    area: &area,
+                    linked_rules: &linked_rules,
+                    onto_index: &onto_index,
+                    baseline_outcomes: &baseline_outcomes,
+                    shield_outcomes: &shield_outcomes,
+                };
+                if let Some(ev) = framework_live_evaluator::evaluate_framework_control_live(&live_ctx) {
+                    auto_evaluated = true;
+                    auto_violated += ev.violated;
+                    auto_compliant += ev.compliant;
+                    auto_abstained += ev.abstained;
+                    v_refs.extend(ev.sample_violated);
+                    c_refs.extend(ev.sample_compliant);
+                    a_refs.extend(ev.sample_abstained);
+                    eval_agent = ev.observed_by_agent;
+                    live_eval_reason_ko = Some(ev.summary_reason_ko);
+                }
+            }
             let type_hints = extract_hints_from_rule_ids_and_text(&linked_rules, &area, &title);
-            let force_unobs = if linked_rules.is_empty() && type_hints.is_empty() {
-                Some("자동 관측 규칙·리소스 매핑이 없는 조직/아키텍처 통제 기준입니다.")
+            let is_org_control = framework_live_evaluator::is_pure_organizational_control(
+                target_fw,
+                &control_id,
+                &title,
+                &area,
+                if auto_evaluated { "automated" } else { "manual_evidence" },
+                &type_hints,
+            );
+            let force_unobs = if !auto_evaluated && (is_org_control || (linked_rules.is_empty() && type_hints.is_empty())) {
+                Some("조직·절차 기반 수동 통제로 자동 관측이 불가합니다.")
             } else {
                 None
             };
-            let obs_ev = build_observation_evidence_json(
+            let mut obs_ev = build_observation_evidence_json(
                 &onto_index,
                 &type_hints,
                 auto_evaluated,
@@ -1004,19 +1087,22 @@ pub async fn fetch_frameworks(
                 auto_violated,
                 auto_compliant,
                 auto_abstained,
-                if target_fw == "mcsb" {
-                    "fdai.pantheon.tyr"
-                } else {
-                    "fdai.pantheon.forseti"
-                },
+                eval_agent,
                 last_ts_secs,
                 15,
                 force_unobs,
             );
+            if let (Some(reason), Some(obj)) = (live_eval_reason_ko, obs_ev.as_object_mut()) {
+                obj.insert("live_eval_reason_ko".to_string(), Value::String(reason));
+            }
             let obs_tier = obs_ev
                 .get("observability_tier")
                 .and_then(Value::as_str)
                 .unwrap_or("unobservable_manual");
+            let matched_total = obs_ev
+                .pointer("/summary/matched_total")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize;
             let iv_key = format!("{target_fw}:{}", control_id.to_ascii_uppercase());
             let interview = interviews
                 .get(&iv_key)
@@ -1031,20 +1117,21 @@ pub async fn fetch_frameworks(
             if interview.is_some() {
                 fw_answered_interviews += 1;
             }
-            let needs_high_interview = high_impact
+            let needs_high_interview = !auto_evaluated
+                && (high_impact || is_org_control)
                 && matches!(obs_tier, "partially_observed" | "unobservable_manual")
                 && interview.is_none();
             if needs_high_interview {
                 fw_open_high_interviews += 1;
             }
-            let effective_state = if obs_tier == "not_in_scope" {
-                "not_in_scope"
-            } else if interview.is_some() {
-                "operator_interviewed"
-            } else if auto_evaluated && auto_violated > 0 {
+            let effective_state = if auto_evaluated && auto_violated > 0 {
                 "auto_violated"
             } else if auto_evaluated && auto_compliant > 0 {
                 "auto_compliant"
+            } else if obs_tier == "not_in_scope" {
+                "not_in_scope"
+            } else if interview.is_some() {
+                "operator_interviewed"
             } else if needs_high_interview {
                 "interview_required"
             } else {
@@ -1058,11 +1145,11 @@ pub async fn fetch_frameworks(
                     "control_id": control_id,
                     "severity": severity,
                     "status": if interview.is_some() { "answered" } else { "open" },
-                    "reason_unobservable_ko": if obs_tier == "partially_observed" {
-                        "영향도 High 기준에 해당하는 구독 리소스가 식별되었으나 자동 평가 결과가 부족하여 운영자 확인이 필요합니다."
-                    } else {
-                        "영향도 High 기준 중 클라우드 컨트롤 플레인 자동 관측이 불가한 항목으로 최소 확인 인터뷰를 요청합니다."
-                    },
+                    "reason_unobservable_ko": framework_live_evaluator::build_unobservable_reason_ko(
+                        is_org_control,
+                        obs_tier,
+                        matched_total,
+                    ),
                     "question_ko": rationale_ko,
                     "choices": standard_framework_interview_choices(),
                     "cadence_days": 90,
@@ -1543,6 +1630,7 @@ pub struct MsrcCveEntry {
     pub primary_product_name: String,
     pub canonical_resource_types: Vec<String>,
     pub remediation_summary: String,
+    pub kb_articles: Vec<String>,
     pub recommended_actions: Vec<String>,
     pub search_blob: String,
 }

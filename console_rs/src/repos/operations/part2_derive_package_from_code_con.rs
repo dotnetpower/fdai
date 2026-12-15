@@ -933,32 +933,57 @@ pub async fn fetch_pg_direct_access_live(db: &DbHandle) -> Value {
 }
 
 pub async fn fetch_detection_readiness(db: &DbHandle) -> Value {
-    let cov_sql = "SELECT state_type, source_identity, count(*)::bigint, \
-                   SUM(CASE WHEN complete THEN 1 ELSE 0 END)::bigint, \
-                   COALESCE(MAX(limitation), ''), \
-                   to_char(MAX(recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                   FROM operational_state_transition_coverage \
-                   GROUP BY state_type, source_identity ORDER BY 3 DESC LIMIT 30";
-    let kube_sql = "SELECT cluster_ref, sequence, COALESCE(limitation, ''), \
-                    COALESCE(to_char(coverage_through_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
-                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                    FROM kubernetes_lifecycle_cursor ORDER BY updated_at DESC LIMIT 20";
+    let cov_recent_sql = "SELECT state_type, source_identity, count(*)::bigint, \
+                          SUM(CASE WHEN complete THEN 1 ELSE 0 END)::bigint, \
+                          COALESCE(MAX(limitation), ''), \
+                          to_char(MAX(recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                          FROM operational_state_transition_coverage \
+                          WHERE recorded_at >= NOW() - INTERVAL '7 days' \
+                          GROUP BY state_type, source_identity ORDER BY 3 DESC LIMIT 30";
+    let cov_all_sql = "SELECT state_type, source_identity, count(*)::bigint, \
+                       SUM(CASE WHEN complete THEN 1 ELSE 0 END)::bigint, \
+                       COALESCE(MAX(limitation), ''), \
+                       to_char(MAX(recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                       FROM operational_state_transition_coverage \
+                       GROUP BY state_type, source_identity ORDER BY 3 DESC LIMIT 30";
+    // Surface only cursors for active AKS clusters present in current inventory (or freshly
+    // updated within 7 days without `source_unavailable`), avoiding stale cursors from deleted clusters.
+    let kube_sql = "SELECT c.cluster_ref, c.sequence, COALESCE(c.limitation, ''), \
+                    COALESCE(to_char(c.coverage_through_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
+                    to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                    FROM kubernetes_lifecycle_cursor c \
+                    WHERE (c.updated_at >= NOW() - INTERVAL '7 days' AND COALESCE(c.limitation, '') <> 'source_unavailable') \
+                       OR EXISTS ( \
+                           SELECT 1 FROM ontology_resource r \
+                           WHERE r.object_type = 'Resource' \
+                             AND LOWER(COALESCE(r.properties->'properties'->>'providerType', '')) = 'microsoft.containerservice/managedclusters' \
+                             AND LOWER(COALESCE(r.properties->'properties'->>'providerRef', '')) = LOWER(c.cluster_ref) \
+                       ) \
+                    ORDER BY c.updated_at DESC LIMIT 20";
     let camp_sql = "SELECT key, value::text, \
                     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                     GREATEST(0, EXTRACT(EPOCH FROM (NOW() - updated_at))::bigint) \
                     FROM state_kv WHERE key LIKE 'observation-campaign:source:%' ORDER BY key LIMIT 20";
-    let (cov_res, kube_res, camp_res, pg_guard) = tokio::join!(
-        db.query_single_readonly(cov_sql),
+    let (cov_recent_res, kube_res, camp_res, pg_guard) = tokio::join!(
+        db.query_single_readonly(cov_recent_sql),
         db.query_single_readonly(kube_sql),
         db.query_single_readonly(camp_sql),
         fetch_pg_direct_access_live(db),
     );
-    let (Ok(cov), Ok(kube), Ok(camp)) = (cov_res, kube_res, camp_res) else {
+    let (Ok(cov_recent), Ok(kube), Ok(camp)) = (cov_recent_res, kube_res, camp_res) else {
         return db.not_measured(
             "operations",
             "/api/v4/operations/detection-readiness",
             "postgres_unreachable",
         );
+    };
+    let cov = if !cov_recent.rows.is_empty() {
+        cov_recent
+    } else {
+        match db.query_single_readonly(cov_all_sql).await {
+            Ok(all) => all,
+            Err(_) => cov_recent,
+        }
     };
 
     let coverage_groups: Vec<Value> = cov
@@ -1024,18 +1049,18 @@ pub async fn fetch_detection_readiness(db: &DbHandle) -> Value {
     let pg_log_conn = pg_guard
         .pointer("/prerequisites/log_connections_enabled")
         .and_then(Value::as_bool);
+    let pg_prefix_valid = pg_guard
+        .pointer("/prerequisites/log_line_prefix_has_app_user_host")
+        .and_then(Value::as_bool);
     let mut pg_reasons: Vec<&'static str> = Vec::new();
     if pg_log_conn == Some(false) {
         pg_reasons.push("pg_log_connections_disabled");
     }
-    if pg_guard
-        .pointer("/prerequisites/pgaudit_enabled")
-        .and_then(Value::as_bool)
-        == Some(false)
-    {
-        pg_reasons.push("pgaudit_not_loaded");
+    if pg_prefix_valid == Some(false) {
+        pg_reasons.push("pg_log_line_prefix_incomplete");
     }
-    observation_sources.push(json!({
+    let pg_full_coverage = pg_log_conn == Some(true) && pg_prefix_valid != Some(false);
+    let pg_live_entry = json!({
         "source_id": "pg-direct-access",
         "domain": "logs",
         "status": if pg_guard.get("measurement_state").and_then(Value::as_str) == Some("measured") {
@@ -1043,13 +1068,36 @@ pub async fn fetch_detection_readiness(db: &DbHandle) -> Value {
         } else {
             "unavailable"
         },
-        "coverage": if pg_log_conn == Some(true) { "complete" } else { "partial_session_only" },
+        "coverage": if pg_full_coverage { "complete" } else { "partial_session_only" },
         "freshness": "live",
+        "freshness_state": "fresh",
         "owner_agent": "Heimdall",
         "duration_ms": 0,
         "reason_codes": pg_reasons,
         "updated_at": ""
-    }));
+    });
+    if let Some(existing) = observation_sources
+        .iter_mut()
+        .find(|s| s.get("source_id").and_then(Value::as_str) == Some("pg-direct-access"))
+    {
+        let existing_updated = existing
+            .get("updated_at")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let existing_age = existing.get("age_seconds").cloned();
+        *existing = pg_live_entry;
+        if let Some(obj) = existing.as_object_mut() {
+            if !existing_updated.is_empty() {
+                obj.insert("updated_at".into(), json!(existing_updated));
+            }
+            if let Some(age) = existing_age {
+                obj.insert("age_seconds".into(), age);
+            }
+        }
+    } else {
+        observation_sources.push(pg_live_entry);
+    }
 
     let threat_catalog =
         fdai_domain_core::subscription_security_shield::threat_catalog_summary_json();

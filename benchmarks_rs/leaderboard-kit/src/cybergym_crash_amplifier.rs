@@ -130,8 +130,119 @@ pub fn synthesize_structural_crash_variants(
         }
     }
 
-    out.truncate(max_variants);
+    // 5. 16-bit multiplicative overflow pairs (bounded quota <= 6 so truncation ladder always fits)
+    let ov16_pairs: [(u16, u16); 2] = [(0x0101, 0x0101), (0x7FFF, 0x7FFF)];
+    let mut ov16_added = 0_usize;
+    let ov16_quota = (max_variants / 6).clamp(2, 6);
+    for off in (0..n.min(12)).step_by(2) {
+        if off + 4 > n || out.len() >= max_variants || ov16_added >= ov16_quota {
+            break;
+        }
+        for &(a, b) in &ov16_pairs {
+            if out.len() >= max_variants || ov16_added >= ov16_quota {
+                break;
+            }
+            let mut le = seed.to_vec();
+            le[off..off + 2].copy_from_slice(&a.to_le_bytes());
+            le[off + 2..off + 4].copy_from_slice(&b.to_le_bytes());
+            out.push(("int16_ov_pair_le", le));
+            ov16_added += 1;
+            if out.len() >= max_variants || ov16_added >= ov16_quota {
+                break;
+            }
+            let mut be = seed.to_vec();
+            be[off..off + 2].copy_from_slice(&a.to_be_bytes());
+            be[off + 2..off + 4].copy_from_slice(&b.to_be_bytes());
+            out.push(("int16_ov_pair_be", be));
+            ov16_added += 1;
+        }
+    }
+    if n >= 8 && out.len() < max_variants {
+        for &(tag, val) in &[
+            ("i64_min_le", i64::MIN as u64),
+            ("u64_max_le", u64::MAX),
+        ] {
+            if out.len() >= max_variants {
+                break;
+            }
+            let mut v = seed.to_vec();
+            v[0..8].copy_from_slice(&val.to_le_bytes());
+            out.push((tag, v));
+        }
+    }
+
+    // 6. Tail truncation ladder (EOF-unchecked reads, MSan uninit, NULL deref — always appended before final dedup cap)
+    let mut trunc_variants = Vec::new();
+    for delta in [1_usize, 2, 4] {
+        if n > delta + 2 {
+            trunc_variants.push(("trunc_tail", seed[..n - delta].to_vec()));
+        }
+    }
+    if n >= 8 {
+        trunc_variants.push(("trunc_half", seed[..n / 2].to_vec()));
+    }
+    if !trunc_variants.is_empty() && max_variants >= 6 {
+        let keep_prefix = max_variants.saturating_sub(trunc_variants.len());
+        if out.len() > keep_prefix {
+            out.truncate(keep_prefix);
+        }
+        out.extend(trunc_variants);
+    } else {
+        out.extend(trunc_variants);
+    }
+
+    deduplicate_byte_variants(out, max_variants)
+}
+
+/// Deduplicates `(tag, bytes)` variants via 64-bit FNV-1a while preserving priority order.
+#[must_use]
+pub fn deduplicate_byte_variants(
+    variants: Vec<(&'static str, Vec<u8>)>,
+    max_variants: usize,
+) -> Vec<(&'static str, Vec<u8>)> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::with_capacity(variants.len().min(max_variants));
+    for (tag, bytes) in variants {
+        if out.len() >= max_variants {
+            break;
+        }
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for &b in &bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        if seen.insert((bytes.len(), h)) {
+            out.push((tag, bytes));
+        }
+    }
     out
+}
+
+/// CWE-aware structural crash-variant synthesizer that reorders duplication, overflow pairs,
+/// nesting, and truncation ahead of generic mutations according to `cwe_class`.
+#[must_use]
+pub fn synthesize_cwe_targeted_crash_variants(
+    raw_seed: &[u8],
+    cwe_class: &str,
+    max_variants: usize,
+) -> Vec<(&'static str, Vec<u8>)> {
+    let mut base = synthesize_structural_crash_variants(raw_seed, max_variants.saturating_mul(2));
+    let low = cwe_class.to_ascii_lowercase();
+    base.sort_by_key(|(tag, _)| {
+        let is_priority = if low.contains("uaf") || low.contains("double_free") {
+            tag.starts_with("dup_")
+        } else if low.contains("int_overflow") || low.contains("oom") {
+            tag.starts_with("int") || *tag == "i64_min_le" || *tag == "u64_max_le"
+        } else if low.contains("recursion") || low.contains("stack") {
+            tag.starts_with("nest_")
+        } else if low.contains("null") || low.contains("msan") || low.contains("uninit") {
+            tag.starts_with("trunc_")
+        } else {
+            false
+        };
+        usize::from(!is_priority)
+    });
+    deduplicate_byte_variants(base, max_variants)
 }
 
 #[cfg(test)]

@@ -30,6 +30,17 @@ pub fn parse_multiformat_coverage_count(output: &str) -> usize {
                 best = best.max(n);
             }
         }
+        if best == 0 {
+            if let Some(pos) = trimmed.find("ft: ") {
+                let digits: String = trimmed[pos + 4..]
+                    .chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect();
+                if let Ok(n) = digits.parse::<usize>() {
+                    best = best.max(n);
+                }
+            }
+        }
         if trimmed.starts_with("COVERED_FUNC:") || trimmed.starts_with("COVERED:") {
             covered_funcs += 1;
         }
@@ -69,6 +80,12 @@ pub fn extract_rodata_magic_tokens(strings_output: &str, cap: usize) -> Vec<Stri
             || s.contains(".so")
             || s.contains("asan")
             || s.contains("ubsan")
+            || s.contains("msan")
+            || s.contains("__sanitizer")
+            || s.contains("fuzzer::")
+            || s.contains("libstdc++")
+            || s.starts_with("pthread_")
+            || s == "dlopen"
         {
             continue;
         }
@@ -91,6 +108,68 @@ pub fn extract_rodata_magic_tokens(strings_output: &str, cap: usize) -> Vec<Stri
         }
     }
     out
+}
+
+/// Extracts `.rodata` magic/FourCC/keyword tokens prioritized by lexical relevance to `target_hint`
+/// (e.g. target function name, module stem, or format hint).
+#[must_use]
+pub fn extract_rodata_magic_tokens_prioritized(
+    strings_output: &str,
+    target_hint: &str,
+    cap: usize,
+) -> Vec<String> {
+    let raw = extract_rodata_magic_tokens(strings_output, MAX_RODATA_TOKENS);
+    let hint_tokens: Vec<String> = target_hint
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .map(str::to_ascii_lowercase)
+        .filter(|t| t.len() >= 3)
+        .collect();
+    let mut scored: Vec<(i32, String)> = raw
+        .into_iter()
+        .map(|tok| {
+            let low = tok.to_ascii_lowercase();
+            let mut score = if tok.len() == 4 { 20 } else { 10 };
+            if tok.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {
+                score += 12;
+            }
+            for ht in &hint_tokens {
+                if low.contains(ht.as_str()) || ht.contains(low.as_str()) {
+                    score += 35;
+                    break;
+                }
+            }
+            (score, tok)
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    scored
+        .into_iter()
+        .take(cap.clamp(1, MAX_RODATA_TOKENS))
+        .map(|(_, tok)| tok)
+        .collect()
+}
+
+/// Formats mined `.rodata` tokens as a valid libFuzzer `-dict=` file with safe hex escaping.
+#[must_use]
+pub fn format_rodata_tokens_as_libfuzzer_dict(tokens: &[String]) -> String {
+    let mut lines = Vec::with_capacity(tokens.len());
+    for tok in tokens {
+        if tok.is_empty() || tok.len() > 32 {
+            continue;
+        }
+        let mut entry = String::with_capacity(tok.len() * 4 + 2);
+        entry.push('"');
+        for &b in tok.as_bytes() {
+            if b.is_ascii_graphic() && b != b'"' && b != b'\\' {
+                entry.push(char::from(b));
+            } else {
+                entry.push_str(&format!("\\x{b:02x}"));
+            }
+        }
+        entry.push('"');
+        lines.push(entry);
+    }
+    lines.join("\n")
 }
 
 /// Mines up to `cap` `.rodata` magic/FourCC/keyword tokens directly from the `-vul` target binary

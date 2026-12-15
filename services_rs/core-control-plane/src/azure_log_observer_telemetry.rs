@@ -13,7 +13,7 @@ use fdai_http_runtime::pg_adapter::temporal_causal_pg::{
 use fdai_http_runtime::pg_adapter::{PgConnectionConfig, PgWireClient};
 use fdai_http_runtime::serde_json::Value;
 
-pub const MAX_METRIC_TARGETS_PER_CYCLE: usize = 96;
+pub const MAX_METRIC_TARGETS_PER_CYCLE: usize = 256;
 pub const MAX_ACTIVITY_LOG_SUBSCRIPTIONS: usize = 256;
 pub const MAX_ACTIVITY_LOG_SUB_CONCURRENCY: usize = 8;
 pub const MAX_AZURE_HTTP_ATTEMPTS: usize = 4;
@@ -217,18 +217,47 @@ pub const ACTIVITY_LOG_RG_BATCH_SIZE: usize = 8;
 pub fn default_metrics_for_resource_type(rt: &str) -> &'static [&'static str] {
     match rt {
         "compute.vm" | "compute.vm-scale-set" => &["Percentage CPU", "Available Memory Bytes"],
-        "postgresql-server" => &["cpu_percent", "active_connections", "memory_percent"],
+        "postgresql-server" | "mysql-server" => &["cpu_percent", "active_connections", "memory_percent"],
         "object-storage" => &["Availability", "Transactions", "SuccessE2ELatency"],
         "kubernetes-cluster" => &["node_cpu_usage_percentage", "node_memory_working_set_percentage"],
-        "app-service" | "web-app" | "function-app" => &["Http5xx", "AverageResponseTime", "Requests"],
-        "container-app" => &["Requests", "CpuPercentage", "MemoryPercentage"],
-        "key-vault" => &["ServiceApiHit", "ServiceApiLatency", "Availability"],
+        "compute.web-app" | "compute.function" | "app-service" | "web-app" | "function-app" => {
+            &["Http5xx", "AverageResponseTime", "Requests"]
+        }
+        "compute.container-app" | "compute.container-app-environment" | "container-app" => {
+            &["Requests", "CpuPercentage", "MemoryPercentage"]
+        }
+        "secret-store" | "key-vault" => &["ServiceApiHit", "ServiceApiLatency", "Availability"],
         "network.load-balancer" => &["DipAvailability", "PacketCount"],
         "network.application-gateway" => &["FailedRequests", "TotalRequests", "BackendResponseStatus"],
-        "cache.redis" => &["percentProcessorTime", "usedmemorypercentage", "errors"],
-        "database.cosmos" => &["NormalizedRUConsumption", "TotalRequests"],
-        "database.sql" => &["cpu_percent", "dtu_consumption_percent", "connection_failed"],
-        "ai.openai" | "ai.cognitive-services" => &["TotalCalls", "ClientErrors", "Latency"],
+        "network.firewall" => &["FirewallHealth", "Throughput", "SNATPortUtilization"],
+        "api-gateway" => &["Requests", "FailedRequests", "Duration"],
+        "cache" | "redis-enterprise" | "cache.redis" => {
+            &["percentProcessorTime", "usedmemorypercentage", "errors"]
+        }
+        "nosql-database" | "database.cosmos" => &["NormalizedRUConsumption", "TotalRequests"],
+        "sql-server" | "sql-database" | "sql-managed-instance" | "database.sql" => {
+            &["cpu_percent", "dtu_consumption_percent", "connection_failed"]
+        }
+        "llm-endpoint" | "ai-project" | "ai.openai" | "ai.cognitive-services" => {
+            &["TotalCalls", "ClientErrors", "Latency"]
+        }
+        "event-hub" => &["IncomingMessages", "ThrottledRequests", "ServerErrors"],
+        "service-bus-namespace" => &["DeadletteredMessages", "ServerErrors", "ThrottledRequests"],
+        "container-registry" => &["SuccessfulPullCount", "SuccessfulPushCount"],
+        "search-service" => &["SearchQueriesPerSecond", "ThrottledSearchQueriesPercentage"],
+        "data-explorer-cluster" => &["CPU", "CacheUtilization", "IngestionUtilization"],
+        "network.cdn-profile" => &["RequestCount", "TotalLatency", "OriginHealthPercentage"],
+        "network.virtual-network-gateway" => &["AverageBandwidth", "TunnelIngressBytes", "TunnelEgressBytes"],
+        "iot-hub" => &["d2c.telemetry.ingress.allProtocol", "d2c.telemetry.egress.dropped"],
+        "event-grid-namespace" | "event-grid-topic" | "event-topic" => {
+            &["PublishSuccessCount", "DeliveryFailedCount", "DeadLetteredCount"]
+        }
+        "application-configuration" => &["HttpIncomingRequestCount", "ThrottledHttpRequestCount"],
+        "realtime-messaging-service" => &["ConnectionCount", "MessageCount", "ServerLoad"],
+        "stream-analytics-job" => &["RuntimeErrors", "WatermarkDelay", "ResourceUtilization"],
+        "workflow.logic-app" => &["RunsFailed", "RunsStarted", "ActionThrottledEvents"],
+        "ml-workspace" => &["CpuUtilization", "MemoryUtilization"],
+        "backup-vault" => &["BackupHealthEvent", "RestoreHealthEvent"],
         _ => &[],
     }
 }
@@ -255,7 +284,7 @@ pub fn build_activity_log_rg_batches(rgs: Option<&[String]>) -> Vec<Option<Vec<S
 /// Maximum Azure subscriptions observed concurrently by the log/activity observer (supports 50+ fleet scale).
 pub const MAX_OBSERVED_SUBSCRIPTIONS: usize = 256;
 /// Maximum Activity Log events persisted per cycle across multi-subscription fleets.
-pub const MAX_ACTIVITY_EVENTS_PERSISTED_PER_CYCLE: usize = 100;
+pub const MAX_ACTIVITY_EVENTS_PERSISTED_PER_CYCLE: usize = 1_000;
 
 /// Parse deduplicated Azure subscription IDs from raw env values (bounded to `MAX_OBSERVED_SUBSCRIPTIONS`).
 #[must_use]
@@ -422,13 +451,27 @@ pub fn next_metric_rotation_offset(total_eligible: usize, window_size: usize) ->
     (step % pages) * window_size
 }
 
-/// Full summary KQL spanning infrastructure, container, application, Windows/Linux guest OS,
-/// and Entra ID / Security logs so zero Log Analytics surfaces are blind.
+/// Full summary KQL spanning every active table in the workspace without tripping
+/// `PartialError: Failed to resolve table expression` on optional tables that have never ingested
+/// data into a workspace. Uses null-safe `coalesce(toint(...), 0)` so empty `ResultType` strings
+/// are never misclassified as errors (`toint('') != 0` evaluates to `true` in KQL).
 #[must_use]
 pub fn build_log_analytics_summary_kql() -> &'static str {
-    "union isfuzzy=true AzureDiagnostics, AzureActivity, ContainerLogV2, KubeEvents, AppExceptions, AppRequests, AppDependencies, AppTraces, Syslog, Heartbeat, Event, Perf, SecurityEvent, SigninLogs, AuditLogs \
+    "search * \
      | where TimeGenerated > ago(30m) \
-     | summarize total=count(), errors=countif(tostring(column_ifexists('Level', '')) in~ ('Error','Critical','Fatal') or tostring(column_ifexists('SeverityLevel', '')) in~ ('err','crit','alert','emerg') or tostring(column_ifexists('EventLevelName', '')) in~ ('Error','Critical') or tostring(column_ifexists('ActivityStatusValue', '')) =~ 'Failed' or tostring(column_ifexists('LogLevel', '')) in~ ('Error','Critical') or tostring(column_ifexists('Success', '')) =~ 'false' or toint(column_ifexists('SeverityLevel', 0)) >= 3 or toint(column_ifexists('ResultType', '0')) != 0 or Type =~ 'AppExceptions') by Type \
+     | where Type != 'AzureMetrics' \
+     | summarize total=count(), errors=countif(\
+         tostring(column_ifexists('Level', '')) in~ ('Error','Critical','Fatal') \
+         or tostring(column_ifexists('SeverityLevel', '')) in~ ('err','crit','alert','emerg') \
+         or tostring(column_ifexists('EventLevelName', '')) in~ ('Error','Critical') \
+         or tostring(column_ifexists('ActivityStatusValue', '')) =~ 'Failed' \
+         or tostring(column_ifexists('LogLevel', '')) in~ ('Error','Critical') \
+         or tostring(column_ifexists('Success', '')) =~ 'false' \
+         or coalesce(toint(column_ifexists('SeverityLevel', 0)), 0) >= 3 \
+         or (isnotempty(tostring(column_ifexists('ResultType', ''))) \
+             and tostring(column_ifexists('ResultType', '')) !in~ ('0','200','201','202','204','Success','Succeeded') \
+             and coalesce(toint(column_ifexists('ResultType', '0')), 0) != 0) \
+         or Type =~ 'AppExceptions') by Type \
      | top 24 by total desc"
 }
 
@@ -464,11 +507,12 @@ pub async fn dispatch_log_or_activity_alert(
 }
 
 pub fn build_resource_scoped_log_error_kql() -> &'static str {
-    "union isfuzzy=true AzureDiagnostics, AzureActivity, ContainerLogV2, KubeEvents, AppExceptions, AppRequests, AppDependencies, Syslog, Event, Perf, Heartbeat \
+    "search * \
      | where TimeGenerated > ago(30m) \
+     | where Type != 'AzureMetrics' \
      | extend rid = tostring(coalesce(column_ifexists('_ResourceId', ''), column_ifexists('ResourceId', ''))) \
      | where isnotempty(rid) \
-     | summarize total=count(), errors=countif(tostring(column_ifexists('Level', '')) in~ ('Error','Critical','Fatal') or tostring(column_ifexists('SeverityLevel', '')) in~ ('err','crit','alert','emerg') or tostring(column_ifexists('EventLevelName', '')) in~ ('Error','Critical') or tostring(column_ifexists('ActivityStatusValue', '')) =~ 'Failed' or tostring(column_ifexists('LogLevel', '')) in~ ('Error','Critical') or tostring(column_ifexists('Success', '')) =~ 'false' or toint(column_ifexists('SeverityLevel', 0)) >= 3 or Type =~ 'AppExceptions') by rid, Type \
+     | summarize total=count(), errors=countif(tostring(column_ifexists('Level', '')) in~ ('Error','Critical','Fatal') or tostring(column_ifexists('SeverityLevel', '')) in~ ('err','crit','alert','emerg') or tostring(column_ifexists('EventLevelName', '')) in~ ('Error','Critical') or tostring(column_ifexists('ActivityStatusValue', '')) =~ 'Failed' or tostring(column_ifexists('LogLevel', '')) in~ ('Error','Critical') or tostring(column_ifexists('Success', '')) =~ 'false' or coalesce(toint(column_ifexists('SeverityLevel', 0)), 0) >= 3 or Type =~ 'AppExceptions') by rid, Type \
      | where errors > 0 or Type in~ ('Syslog', 'Event', 'Heartbeat') \
      | top 48 by errors desc"
 }
@@ -539,6 +583,19 @@ pub struct ExpandedMetricTarget {
 /// up to 4 per resource type, primary + secondary SLO metrics, strictly inside scope envelope).
 /// Builds a subscription-fair SQL query using `ROW_NUMBER() OVER (PARTITION BY subscriptionId ...)`
 /// so large subscriptions never starve the remaining 50+ subscriptions during metric rotation.
+const METRIC_ELIGIBLE_TYPES_SQL: &str = "\
+    'compute.vm', 'compute.vm-scale-set', 'object-storage', 'postgresql-server', 'mysql-server', \
+    'kubernetes-cluster', 'compute.web-app', 'compute.function', 'compute.container-app', \
+    'compute.container-app-environment', 'secret-store', 'network.load-balancer', \
+    'network.application-gateway', 'network.firewall', 'api-gateway', 'cache', 'redis-enterprise', \
+    'nosql-database', 'sql-server', 'sql-database', 'sql-managed-instance', 'llm-endpoint', \
+    'ai-project', 'event-hub', 'service-bus-namespace', 'container-registry', 'search-service', \
+    'data-explorer-cluster', 'network.cdn-profile', 'network.virtual-network-gateway', 'iot-hub', \
+    'event-grid-namespace', 'event-grid-topic', 'event-topic', 'application-configuration', \
+    'realtime-messaging-service', 'stream-analytics-job', 'workflow.logic-app', 'ml-workspace', \
+    'backup-vault', 'app-service', 'web-app', 'function-app', 'container-app', \
+    'key-vault', 'cache.redis', 'database.cosmos', 'database.sql', 'ai.openai', 'ai.cognitive-services'";
+
 #[must_use]
 pub fn build_fair_multi_sub_metric_targets_sql(offset: usize) -> String {
     format!(
@@ -556,15 +613,10 @@ pub fn build_fair_multi_sub_metric_targets_sql(offset: usize) -> String {
                   ) AS sub_rank \
            FROM ontology_resource \
            WHERE object_type = 'Resource' \
-             AND properties->>'type' IN ( \
-               'compute.vm', 'compute.vm-scale-set', 'object-storage', 'postgresql-server', \
-               'kubernetes-cluster', 'app-service', 'web-app', 'function-app', 'container-app', \
-               'key-vault', 'network.load-balancer', 'network.application-gateway', \
-               'cache.redis', 'database.cosmos', 'database.sql', 'ai.openai', 'ai.cognitive-services' \
-             ) \
+             AND properties->>'type' IN ({METRIC_ELIGIBLE_TYPES_SQL}) \
          ) ranked \
          ORDER BY sub_rank ASC, updated_at DESC \
-         LIMIT 128 OFFSET {offset}"
+         LIMIT 256 OFFSET {offset}"
     )
 }
 
@@ -575,21 +627,18 @@ pub async fn load_expanded_metric_targets_from_pg(dsn: &str) -> Vec<ExpandedMetr
     let Ok(mut client) = PgWireClient::connect(&pg_cfg).await else {
         return Vec::new();
     };
-    let count_sql = "SELECT count(*) FROM ontology_resource \
-                     WHERE object_type = 'Resource' \
-                       AND properties->>'type' IN ( \
-                         'compute.vm', 'compute.vm-scale-set', 'object-storage', 'postgresql-server', \
-                         'kubernetes-cluster', 'app-service', 'web-app', 'function-app', 'container-app', \
-                         'key-vault', 'network.load-balancer', 'network.application-gateway', \
-                         'cache.redis', 'database.cosmos', 'database.sql', 'ai.openai', 'ai.cognitive-services' \
-                       )";
+    let count_sql = format!(
+        "SELECT count(*) FROM ontology_resource \
+         WHERE object_type = 'Resource' \
+           AND properties->>'type' IN ({METRIC_ELIGIBLE_TYPES_SQL})"
+    );
     let total_eligible = client
-        .simple_query(count_sql)
+        .simple_query(&count_sql)
         .await
         .ok()
         .and_then(|q| q.rows.first().and_then(|r| r.first()).and_then(|c| c.as_deref()).and_then(|s| s.parse::<usize>().ok()))
         .unwrap_or(0);
-    let offset = next_metric_rotation_offset(total_eligible, 128);
+    let offset = next_metric_rotation_offset(total_eligible, 256);
     let sql = build_fair_multi_sub_metric_targets_sql(offset);
     let mut envelope = crate::telemetry_gateway::TelemetryGatewayConfig::from_env().envelope;
     if let Ok(scope_q) = client
@@ -665,6 +714,71 @@ pub async fn load_expanded_metric_targets_from_pg(dsn: &str) -> Vec<ExpandedMetr
     out
 }
 
+#[must_use]
+pub fn decode_base64url_segment(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity((input.len() * 3) / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for b in input.bytes() {
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'-' | b'+' => 62,
+            b'_' | b'/' => 63,
+            b'=' => break,
+            _ => return None,
+        };
+        buf = (buf << 6) | u32::from(val);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    Some(out)
+}
+
+#[must_use]
+pub fn parse_jwt_exp_unix_secs(token: &str) -> Option<u64> {
+    let payload_b64 = token.split('.').nth(1)?;
+    let decoded = decode_base64url_segment(payload_b64)?;
+    let payload: Value = fdai_http_runtime::serde_json::from_slice(&decoded).ok()?;
+    payload.get("exp").and_then(Value::as_u64)
+}
+
+#[must_use]
+pub fn parse_log_analytics_summary(val: &Value) -> (u64, u64, Vec<(String, u64, u64)>) {
+    let mut total_rows = 0u64;
+    let mut error_rows = 0u64;
+    let mut tables = Vec::new();
+    let Some(rows) = val
+        .get("tables")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+        .and_then(|t| t.get("rows"))
+        .and_then(Value::as_array)
+    else {
+        return (0, 0, tables);
+    };
+    for row in rows {
+        let Some(cols) = row.as_array() else {
+            continue;
+        };
+        let tname = cols
+            .first()
+            .and_then(Value::as_str)
+            .unwrap_or("LogAnalytics")
+            .to_string();
+        let tot = cols.get(1).and_then(Value::as_u64).unwrap_or(0);
+        let errs = cols.get(2).and_then(Value::as_u64).unwrap_or(0);
+        total_rows = total_rows.saturating_add(tot);
+        error_rows = error_rows.saturating_add(errs);
+        tables.push((tname, tot, errs));
+    }
+    (total_rows, error_rows, tables)
+}
+
 /// Parse resource-scoped Log Analytics error rows `(resource_id, table_type, total, errors)`.
 #[must_use]
 pub fn parse_resource_scoped_log_errors(val: &Value) -> Vec<(String, String, u64, u64)> {
@@ -718,6 +832,17 @@ mod tests {
         assert!(default_metrics_for_resource_type("key-vault").contains(&"ServiceApiLatency"));
         assert!(default_metrics_for_resource_type("ai.openai").contains(&"ClientErrors"));
         assert!(default_metrics_for_resource_type("postgresql-server").len() >= 2);
+        assert!(default_metrics_for_resource_type("compute.web-app").contains(&"Http5xx"));
+        assert!(default_metrics_for_resource_type("compute.function").contains(&"Requests"));
+        assert!(default_metrics_for_resource_type("compute.container-app").contains(&"CpuPercentage"));
+        assert!(default_metrics_for_resource_type("secret-store").contains(&"ServiceApiLatency"));
+        assert!(default_metrics_for_resource_type("cache").contains(&"usedmemorypercentage"));
+        assert!(default_metrics_for_resource_type("nosql-database").contains(&"NormalizedRUConsumption"));
+        assert!(default_metrics_for_resource_type("sql-server").contains(&"dtu_consumption_percent"));
+        assert!(default_metrics_for_resource_type("llm-endpoint").contains(&"ClientErrors"));
+        assert!(default_metrics_for_resource_type("api-gateway").contains(&"FailedRequests"));
+        let sql = build_fair_multi_sub_metric_targets_sql(0);
+        assert!(sql.contains("'compute.web-app'") && sql.contains("'secret-store'") && sql.contains("'llm-endpoint'"));
     }
 
     #[test]
@@ -801,6 +926,9 @@ mod tests {
 
     #[test]
     fn guest_kql_includes_syslog_event_heartbeat_and_rotation_covers_all_pages() {
+        let summary_kql = build_log_analytics_summary_kql();
+        assert!(summary_kql.starts_with("search *"));
+        assert!(summary_kql.contains("coalesce(toint("));
         let kql = build_resource_scoped_log_error_kql();
         assert!(kql.contains("Syslog") && kql.contains("Event") && kql.contains("Heartbeat"));
         assert_eq!(next_metric_rotation_offset(32, 64), 0);

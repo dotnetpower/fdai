@@ -15,7 +15,7 @@ pub const DEFAULT_SYNC_INTERVAL_SECS: u64 = 60;
 pub(super) const MIN_SYNC_INTERVAL_SECS: u64 = 15;
 pub(super) const MAX_SYNC_INTERVAL_SECS: u64 = 3_600;
 pub(super) const ARG_PAGE_SIZE: usize = 1_000;
-pub(super) const ARG_MAX_PAGES: usize = 32;
+pub(super) const ARG_MAX_PAGES: usize = 128;
 pub(super) const ARM_LIST_MAX_PAGES: usize = 64;
 pub(super) const TOKEN_CACHE_TTL: Duration = Duration::from_secs(45 * 60);
 pub(super) const SSE_BROADCAST_CAPACITY: usize = 128;
@@ -42,6 +42,7 @@ pub(super) const RESOURCES_KQL: &str = concat!(
 pub(super) const AUTHORIZATION_RESOURCES_KQL: &str = concat!(
     "AuthorizationResources ",
     "| where type =~ 'microsoft.authorization/roleassignments' ",
+    "or type =~ 'microsoft.authorization/roledefinitions' ",
     "| project id, name, type, subscriptionId, resourceGroup, properties"
 );
 
@@ -49,9 +50,13 @@ pub const RESOURCE_CHANGES_DELTA_KQL: &str = concat!(
     "resourcechanges ",
     "| extend changeTime = todatetime(properties.changeAttributes.timestamp), ",
     "targetResourceId = tostring(properties.targetResourceId), ",
-    "changeType = tostring(properties.changeType) ",
+    "changeType = tostring(properties.changeType), ",
+    "changedBy = tostring(properties.changeAttributes.changedBy), ",
+    "changedByType = tostring(properties.changeAttributes.changedByType), ",
+    "clientType = tostring(properties.changeAttributes.clientType), ",
+    "changes = properties.changes ",
     "| where changeTime > ago(20m) ",
-    "| project changeTime, targetResourceId, changeType, subscriptionId, resourceGroup"
+    "| project changeTime, targetResourceId, changeType, changedBy, changedByType, clientType, changes, subscriptionId, resourceGroup"
 );
 
 /// Resource types that are nested sub-resources or populated by specialized collectors
@@ -61,6 +66,7 @@ pub(super) const NON_TOP_LEVEL_RESOURCE_TYPES: &[&str] = &[
     "subscription",
     "resource-group",
     "authorization.role-assignment",
+    "authorization.role-definition",
     "network.subnet",
     "network.private-dns-zone-group",
     "network.private-dns-zone-link",
@@ -1037,6 +1043,97 @@ pub(super) fn extract_resource_group_from_arm_id(arm_id: &str) -> String {
     String::new()
 }
 
+/// Extracts normalized runtime/engine/TLS/OS version properties from raw ARG `properties`
+/// so downstream MSRC CSAF CVE crosswalk evaluation has deterministic version inputs.
+pub(super) fn extract_runtime_version_properties(
+    arm_type: &str,
+    raw_props: &Value,
+) -> Vec<(String, Value)> {
+    let mut out = Vec::new();
+    let rt = arm_type.trim().to_ascii_lowercase();
+    let push_str = |out: &mut Vec<(String, Value)>, key: &str, val: Option<&str>| {
+        if let Some(v) = val.map(str::trim).filter(|s| !s.is_empty() && s.len() <= 128) {
+            out.push((String::from(key), Value::String(String::from(v))));
+        }
+    };
+    if let Some(tls) = raw_props
+        .get("minimumTlsVersion")
+        .or_else(|| raw_props.get("minimalTlsVersion"))
+        .or_else(|| raw_props.pointer("/siteConfig/minTlsVersion"))
+        .and_then(Value::as_str)
+    {
+        let normalized = tls
+            .trim()
+            .trim_start_matches("TLS")
+            .trim_start_matches("tls")
+            .replace('_', ".");
+        push_str(&mut out, "minimum_tls_version", Some(&normalized));
+    }
+    if rt.contains("containerservice/managedclusters") {
+        push_str(
+            &mut out,
+            "kubernetes_version",
+            raw_props
+                .get("currentKubernetesVersion")
+                .or_else(|| raw_props.get("kubernetesVersion"))
+                .and_then(Value::as_str),
+        );
+    } else if rt.contains("compute/virtualmachines") && !rt.contains("extensions") {
+        let os_ver = raw_props
+            .pointer("/storageProfile/imageReference/exactVersion")
+            .or_else(|| raw_props.pointer("/storageProfile/imageReference/version"))
+            .or_else(|| raw_props.pointer("/extended/instanceView/osVersion"))
+            .and_then(Value::as_str);
+        push_str(&mut out, "os_build_version", os_ver);
+    } else if rt.contains("compute/virtualmachines/extensions") {
+        push_str(
+            &mut out,
+            "type_handler_version",
+            raw_props.get("typeHandlerVersion").and_then(Value::as_str),
+        );
+    } else if rt.contains("sql/servers")
+        || rt.contains("sql/managedinstances")
+        || rt.contains("azurearcdata/sqlserverinstances")
+    {
+        push_str(
+            &mut out,
+            "sql_server_version",
+            raw_props
+                .get("version")
+                .or_else(|| raw_props.get("patchLevel"))
+                .and_then(Value::as_str),
+        );
+    } else if rt.contains("dbforpostgresql") || rt.contains("dbformysql") || rt.contains("cache/redis") {
+        push_str(
+            &mut out,
+            "engine_version",
+            raw_props
+                .get("version")
+                .or_else(|| raw_props.get("redisVersion"))
+                .and_then(Value::as_str),
+        );
+    } else if rt.contains("app/containerapps") {
+        push_str(
+            &mut out,
+            "image_version",
+            raw_props
+                .pointer("/template/containers/0/image")
+                .and_then(Value::as_str),
+        );
+    } else if rt.contains("web/sites") {
+        push_str(
+            &mut out,
+            "runtime_version",
+            raw_props
+                .pointer("/siteConfig/linuxFxVersion")
+                .or_else(|| raw_props.pointer("/siteConfig/windowsFxVersion"))
+                .or_else(|| raw_props.pointer("/siteConfig/netFrameworkVersion"))
+                .and_then(Value::as_str),
+        );
+    }
+    out
+}
+
 pub(super) fn extract_observed_state(props: &Value) -> Option<String> {
     let candidates = [
         props.pointer("/extended/instanceView/powerState/code"),
@@ -1400,6 +1497,9 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
     }
     if let Some(hints) = extract_unverified_telemetry_hints(row, &raw_props) {
         inner.insert(String::from("unverified_telemetry_hints"), hints);
+    }
+    for (vk, vv) in extract_runtime_version_properties(raw_type, &raw_props) {
+        inner.entry(vk).or_insert(vv);
     }
 
     let bounded_inner = truncate_inner_props(inner);

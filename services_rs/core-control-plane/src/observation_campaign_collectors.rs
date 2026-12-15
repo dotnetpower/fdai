@@ -38,8 +38,10 @@ const ARM_BASE_URL: &str = "https://management.azure.com";
 const ARM_SCOPE: &str = "https://management.azure.com/";
 const DEFAULT_CAMPAIGN_INTERVAL_SECS: u64 = 300;
 const MIN_CAMPAIGN_INTERVAL_SECS: u64 = 60;
-const HTTP_TIMEOUT_SECS: u64 = 20;
-const MAX_HTTP_BODY_BYTES: usize = 2 * 1024 * 1024;
+const HTTP_TIMEOUT_SECS: u64 = 45;
+const MAX_HTTP_BODY_BYTES: usize = 16 * 1024 * 1024;
+const MAX_ARM_HTTP_ATTEMPTS: usize = 3;
+const DEFAULT_COST_MIN_REFRESH_SECS: u64 = 1_800;
 const MAX_CAMPAIGN_SUBSCRIPTIONS: usize = 256;
 const CAMPAIGN_PROBE_CONCURRENCY: usize = 8;
 
@@ -167,18 +169,30 @@ impl ObservationCampaignCollectorsState {
         };
         let now_iso = format_utc_rfc3339_now();
         let token_res = acquire_arm_token().await;
-        let primary_sub = self.subscriptions.first().cloned();
-        let subs_slice: Vec<String> = self
-            .subscriptions
-            .iter()
+        let effective_subs = load_effective_subscriptions(dsn, &self.subscriptions).await;
+        let primary_sub = effective_subs.first().cloned();
+        let subs_slice: Vec<String> = effective_subs
+            .into_iter()
             .take(MAX_CAMPAIGN_SUBSCRIPTIONS)
-            .cloned()
             .collect();
+        let cost_min_refresh_secs = std::env::var("FDAI_COST_PROBE_MIN_INTERVAL_SECS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(DEFAULT_COST_MIN_REFRESH_SECS)
+            .clamp(300, 14_400);
+        let cached_cost = load_fresh_cost_outcome_if_within_cooldown(dsn, cost_min_refresh_secs).await;
+        let cost_reused_from_cooldown = cached_cost.is_some();
 
         let ((rh, rh_degraded_rids), (sh, sh_active_events), (cost, cost_rows), rec, net, guest) = tokio::join!(
             probe_resource_health_multi(&subs_slice, token_res.as_deref().ok(), &now_iso),
             probe_service_health_multi(&subs_slice, token_res.as_deref().ok(), &now_iso),
-            probe_cost_management_multi(&subs_slice, token_res.as_deref().ok(), &now_iso),
+            async {
+                if let Some(existing) = cached_cost {
+                    (existing, Vec::new())
+                } else {
+                    probe_cost_management_multi(&subs_slice, token_res.as_deref().ok(), &now_iso).await
+                }
+            },
             probe_recovery_vaults_multi(&subs_slice, token_res.as_deref().ok(), &now_iso),
             probe_network_config_from_pg(dsn, &now_iso),
             probe_guest_logs_from_pg(dsn, &now_iso),
@@ -199,6 +213,11 @@ impl ObservationCampaignCollectorsState {
         if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
             if let Ok(mut client) = PgWireClient::connect(&pg_cfg).await {
                 for oc in &outcomes {
+                    // When Cost Management was served from its verified cooldown window, preserve
+                    // the authentic `state_kv` row & `updated_at` timestamp instead of re-stamping it.
+                    if cost_reused_from_cooldown && oc.source_id == "cost" {
+                        continue;
+                    }
                     let kv_key = format!("observation-campaign:source:{}", oc.source_id);
                     let kv_val = json!({
                         "source_id": oc.source_id,
@@ -487,6 +506,110 @@ async fn acquire_arm_token() -> Result<String, String> {
         .await
 }
 
+async fn load_effective_subscriptions(dsn: &str, env_subs: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
+        if let Ok(qr) = PgWireClient::query_once(
+            &pg_cfg,
+            "SELECT value::text FROM state_kv WHERE key = 'settings:onboarding:azure-scope:v1' LIMIT 1",
+        )
+        .await
+        {
+            if let Some(raw) = qr.rows.first().and_then(|r| r.first()).and_then(|v| v.as_deref()) {
+                for sub in crate::azure_inventory_observer::parse_saved_azure_scope_subscription_ids(raw) {
+                    let key = sub.to_ascii_lowercase();
+                    if seen.insert(key) {
+                        out.push(sub);
+                    }
+                }
+            }
+        }
+    }
+    for sub in env_subs {
+        let trimmed = sub.trim();
+        if !trimmed.is_empty() && seen.insert(trimmed.to_ascii_lowercase()) {
+            out.push(trimmed.to_string());
+        }
+    }
+    out
+}
+
+async fn load_fresh_cost_outcome_if_within_cooldown(
+    dsn: &str,
+    min_refresh_secs: u64,
+) -> Option<DomainCollectorOutcome> {
+    let pg_cfg = PgConnectionConfig::from_dsn(dsn).ok()?;
+    let qr = PgWireClient::query_once(
+        &pg_cfg,
+        "SELECT value::text, GREATEST(0, EXTRACT(EPOCH FROM (NOW() - updated_at))::bigint) \
+         FROM state_kv WHERE key = 'observation-campaign:source:cost' LIMIT 1",
+    )
+    .await
+    .ok()?;
+    let row = qr.rows.first()?;
+    let raw = row.first()?.as_deref()?;
+    let age_secs = row
+        .get(1)
+        .and_then(|c| c.as_deref())
+        .and_then(|s| s.parse::<u64>().ok())?;
+    if age_secs >= min_refresh_secs {
+        return None;
+    }
+    let val: Value = serde_json::from_str(raw).ok()?;
+    let status = val.get("status").and_then(Value::as_str)?;
+    let has_err = val.get("error").is_some_and(|e| !e.is_null());
+    if !status.eq_ignore_ascii_case("healthy") || has_err {
+        return None;
+    }
+    Some(DomainCollectorOutcome {
+        source_id: String::from("cost"),
+        domain: String::from("cost"),
+        owner_agent: String::from("Njord"),
+        status: String::from("healthy"),
+        coverage: val
+            .get("coverage")
+            .and_then(Value::as_str)
+            .unwrap_or("ready")
+            .to_string(),
+        freshness: val
+            .get("freshness")
+            .and_then(Value::as_str)
+            .unwrap_or("fresh")
+            .to_string(),
+        items_observed: val.get("items_observed").and_then(Value::as_u64).unwrap_or(0),
+        degraded_items: val.get("degraded_items").and_then(Value::as_u64).unwrap_or(0),
+        duration_ms: val.get("duration_ms").and_then(Value::as_u64).unwrap_or(0),
+        observed_at: val
+            .get("observed_at")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        error: None,
+    })
+}
+
+/// Format UTC timestamp `days_ago` days prior to now as `YYYY-MM-DDT00:00:00Z` for Azure
+/// Service Health `queryStartTime` filtering.
+#[must_use]
+fn utc_date_days_ago_iso(days_ago: u64) -> String {
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let target_secs = now_secs.saturating_sub(days_ago.saturating_mul(86_400));
+    let z = (target_secs / 86_400) as i64 + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{year:04}-{m:02}-{d:02}T00:00:00Z")
+}
+
 async fn arm_request_json(
     method: Method,
     url: &str,
@@ -499,33 +622,73 @@ async fn arm_request_json(
         .enable_http1()
         .build();
     let client = Client::builder(TokioExecutor::new()).build::<_, Full<Bytes>>(https);
-    let mut builder = Request::builder()
-        .method(method)
-        .uri(url)
-        .header(header::AUTHORIZATION, format!("Bearer {token}"))
-        .header(header::ACCEPT, "application/json");
-    let req_body = if let Some(b) = body {
-        builder = builder.header(header::CONTENT_TYPE, "application/json");
-        Full::new(Bytes::from(b))
-    } else {
-        Full::new(Bytes::new())
-    };
-    let req = builder.body(req_body).map_err(|e| format!("request build: {e}"))?;
-    let resp = tokio::time::timeout(Duration::from_secs(HTTP_TIMEOUT_SECS), client.request(req))
-        .await
-        .map_err(|_| String::from("arm request timeout"))?
-        .map_err(|e| format!("arm transport error: {e}"))?;
-    let status = resp.status().as_u16();
-    let limited = Limited::new(resp.into_body(), MAX_HTTP_BODY_BYTES);
-    let bytes = limited
-        .collect()
-        .await
-        .map_err(|e| format!("arm response read error: {e}"))?
-        .to_bytes();
-    if !(200..300).contains(&status) {
-        return Err(format!("arm http status {status}"));
+    let mut last_err = String::from("arm request failed");
+    for attempt in 0..MAX_ARM_HTTP_ATTEMPTS {
+        let mut builder = Request::builder()
+            .method(method.clone())
+            .uri(url)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::ACCEPT, "application/json");
+        let req_body = if let Some(ref b) = body {
+            builder = builder.header(header::CONTENT_TYPE, "application/json");
+            Full::new(Bytes::from(b.clone()))
+        } else {
+            Full::new(Bytes::new())
+        };
+        let req = builder.body(req_body).map_err(|e| format!("request build: {e}"))?;
+        let resp = match tokio::time::timeout(Duration::from_secs(HTTP_TIMEOUT_SECS), client.request(req)).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => {
+                last_err = format!("arm transport error: {e}");
+                if attempt + 1 < MAX_ARM_HTTP_ATTEMPTS {
+                    tokio::time::sleep(Duration::from_secs(1u64 << attempt)).await;
+                    continue;
+                }
+                return Err(last_err);
+            }
+            Err(_) => {
+                last_err = String::from("arm request timeout");
+                if attempt + 1 < MAX_ARM_HTTP_ATTEMPTS {
+                    tokio::time::sleep(Duration::from_secs(1u64 << attempt)).await;
+                    continue;
+                }
+                return Err(last_err);
+            }
+        };
+        let status = resp.status().as_u16();
+        let retry_after = resp
+            .headers()
+            .get(header::RETRY_AFTER)
+            .or_else(|| resp.headers().get("x-ms-ratelimit-microsoft.costmanagement-entity-retry-after"))
+            .or_else(|| resp.headers().get("x-ms-ratelimit-microsoft.costmanagement-clienttype-retry-after"))
+            .and_then(|v| v.to_str().ok())
+            .map(String::from);
+        let limited = Limited::new(resp.into_body(), MAX_HTTP_BODY_BYTES);
+        let bytes = limited
+            .collect()
+            .await
+            .map_err(|e| format!("arm response read error: {e}"))?
+            .to_bytes();
+        if (200..300).contains(&status) {
+            return serde_json::from_slice::<Value>(&bytes)
+                .map_err(|e| format!("arm json parse error: {e}"));
+        }
+        last_err = format!("arm http status {status}");
+        if crate::azure_log_observer_telemetry::is_retryable_azure_status(status)
+            && attempt + 1 < MAX_ARM_HTTP_ATTEMPTS
+        {
+            let delay = crate::azure_log_observer_telemetry::parse_retry_after_secs(
+                retry_after.as_deref(),
+                None,
+                attempt,
+            )
+            .min(15);
+            tokio::time::sleep(Duration::from_secs(delay)).await;
+            continue;
+        }
+        return Err(last_err);
     }
-    serde_json::from_slice::<Value>(&bytes).map_err(|e| format!("arm json parse error: {e}"))
+    Err(last_err)
 }
 
 #[must_use]
@@ -810,6 +973,22 @@ async fn probe_recovery_vaults_multi(
     merge_multi_subscription_outcomes(outcomes)
 }
 
+async fn probe_resource_health_via_arg(sub: &str, token: &str) -> Result<Vec<Value>, String> {
+    let url = format!("{ARM_BASE_URL}/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01");
+    let body = json!({
+        "subscriptions": [sub],
+        "query": "healthresources | where type =~ 'microsoft.resourcehealth/availabilitystatuses' | project id, properties",
+        "options": { "resultFormat": "objectArray", "$top": 1000 }
+    })
+    .to_string();
+    let val = arm_request_json(Method::POST, &url, token, Some(body)).await?;
+    Ok(val
+        .get("data")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default())
+}
+
 async fn probe_resource_health(
     sub_id: Option<&str>,
     token: Option<&str>,
@@ -823,7 +1002,14 @@ async fn probe_resource_health(
     };
     let started = Instant::now();
     let url = format!("{ARM_BASE_URL}/subscriptions/{sub}/providers/Microsoft.ResourceHealth/availabilityStatuses?api-version=2024-02-01");
-    match arm_get_paginated_values(&url, tok).await {
+    let res = match arm_get_paginated_values(&url, tok).await {
+        Ok(items) => Ok(items),
+        Err(arm_err) => match probe_resource_health_via_arg(sub, tok).await {
+            Ok(arg_items) => Ok(arg_items),
+            Err(_) => Err(arm_err),
+        },
+    };
+    match res {
         Ok(items) => {
             let mut degraded_list = Vec::new();
             for it in &items {
@@ -879,7 +1065,10 @@ async fn probe_service_health(
         );
     };
     let started = Instant::now();
-    let url = format!("{ARM_BASE_URL}/subscriptions/{sub}/providers/Microsoft.ResourceHealth/events?api-version=2024-02-01");
+    let start_iso = utc_date_days_ago_iso(30);
+    let url = format!(
+        "{ARM_BASE_URL}/subscriptions/{sub}/providers/Microsoft.ResourceHealth/events?api-version=2024-02-01&queryStartTime={start_iso}"
+    );
     match arm_get_paginated_values(&url, tok).await {
         Ok(items) => {
             let mut active_events = Vec::new();
@@ -1095,14 +1284,36 @@ async fn probe_network_config_from_pg(dsn: &str, now_iso: &str) -> DomainCollect
     let Ok(cfg) = PgConnectionConfig::from_dsn(dsn) else {
         return unconfigured_outcome("network-config", "network-config", "Heimdall", now_iso, "pg_unconfigured");
     };
-    let sql = "SELECT count(*), \
-                      count(*) FILTER (WHERE updated_at >= NOW() - INTERVAL '6 hours' \
-                        AND (properties->'properties' ? 'securityRules' OR properties->'properties' ? 'routes' OR properties->'properties' ? 'addressSpace' OR properties->'properties' ? 'subnets')), \
+    // Inspect real ARM network properties (`properties->'properties'->'properties'` as projected by
+    // `azure_inventory_observer`, with flat `properties->'properties'` fallback). Freshness holds when
+    // either the resource row updated within 6h OR the live inventory campaign completed healthily
+    // within 6h (unchanged resources retain their original `updated_at` by design).
+    let sql = "WITH inv_fresh AS ( \
+                   SELECT EXISTS ( \
+                       SELECT 1 FROM state_kv \
+                       WHERE key = 'observation-campaign:source:inventory' \
+                         AND updated_at >= NOW() - INTERVAL '6 hours' \
+                         AND COALESCE(value->>'status', '') = 'healthy' \
+                   ) AS ok \
+               ) \
+               SELECT count(*), \
+                      count(*) FILTER (WHERE (updated_at >= NOW() - INTERVAL '6 hours' OR (SELECT ok FROM inv_fresh)) \
+                        AND ( \
+                            COALESCE(properties->'properties'->'properties', '{}'::jsonb) ?| ARRAY[ \
+                                'securityRules', 'defaultSecurityRules', 'routes', 'addressSpace', 'subnets', \
+                                'ipConfigurations', 'publicIPAllocationMethod', 'privateLinkServiceConnections', \
+                                'virtualNetwork', 'privateDnsZoneConfigs', 'dnsZoneConfigs', 'numberOfRecordSets', \
+                                'maxNumberOfRecordSets', 'frontendIPConfigurations', 'addressPrefix', 'provisioningState' \
+                            ] \
+                            OR COALESCE(properties->'properties', '{}'::jsonb) ?| ARRAY[ \
+                                'securityRules', 'security_rules', 'routes', 'addressSpace', 'subnets' \
+                            ] \
+                        )), \
                       count(*) FILTER (WHERE properties->>'type' = 'network.subnet' \
                         AND NOT EXISTS (SELECT 1 FROM ontology_link l WHERE (l.from_id = ontology_resource.id OR l.to_id = ontology_resource.id) AND l.link_type = 'attached_to')), \
                       count(*) FILTER (WHERE properties->>'type' = 'network.nsg' \
                         AND EXISTS ( \
-                            SELECT 1 FROM jsonb_array_elements(COALESCE(properties->'properties'->'securityRules', '[]'::jsonb)) sr \
+                            SELECT 1 FROM jsonb_array_elements(COALESCE(properties->'properties'->'properties'->'securityRules', properties->'properties'->'securityRules', '[]'::jsonb)) sr \
                             WHERE LOWER(COALESCE(sr->'properties'->>'access', '')) = 'allow' \
                               AND LOWER(COALESCE(sr->'properties'->>'direction', '')) = 'inbound' \
                               AND COALESCE(sr->'properties'->>'sourceAddressPrefix', '') IN ('*', '0.0.0.0/0', 'Internet') \
@@ -1422,5 +1633,15 @@ mod tests {
         assert!(sql.contains("'costobs:"));
         assert!(sql.contains("'sha256:"));
         assert!(sql.contains("ON CONFLICT (observation_id) DO NOTHING"));
+    }
+
+    #[test]
+    fn service_health_body_bound_and_query_start_time_support_large_arm_responses() {
+        assert!(MAX_HTTP_BODY_BYTES >= 16 * 1024 * 1024);
+        assert!(HTTP_TIMEOUT_SECS >= 45);
+        let iso = utc_date_days_ago_iso(30);
+        assert_eq!(iso.len(), 20);
+        assert!(iso.ends_with("T00:00:00Z"));
+        assert!(iso.starts_with("20"));
     }
 }

@@ -1,0 +1,69 @@
+schema_version: 1.0.0
+name: tool.revoke-developer-deploy-token
+version: 1.0.0
+operation: disable
+interfaces:
+- IdempotentByKey
+rollback_contract: state_forward_only
+irreversible: false
+default_mode: shadow
+promotion_gate:
+  min_shadow_days: 14
+  min_samples: 30
+  min_accuracy: 0.98
+  max_policy_escapes: 0
+preconditions: []
+stop_conditions:
+- kind: time_box_exceeded_seconds
+  seconds: 180
+- kind: provider_api_error_streak
+  count: 3
+blast_radius:
+  computation: static_enum
+  static_bucket: resource
+description: Revoke cloud deployment credentials and PAT/OIDC bindings associated with
+  a non-compliant or compromised developer endpoint via governed tool_call orchestration.
+category: tool
+trigger_kind:
+  kind: both
+execution_path: tool_call
+ceiling_by_tier:
+  t0:
+    max_autonomy: enforce_hil
+    min_role: approver
+  t1:
+    max_autonomy: shadow_only
+    min_role: approver
+  t2:
+    max_autonomy: shadow_only
+    min_role: owner
+argument_schema:
+  type: object
+  additionalProperties: false
+  required:
+  - principal_id
+  - severity
+  - reason
+  properties:
+    principal_id:
+      type: string
+      x-fdai-audit-safe: true
+      minLength: 1
+    severity:
+      type: string
+      enum:
+      - critical
+      - high
+      - medium
+      - low
+    reason:
+      type: string
+      x-fdai-audit-safe: true
+      minLength: 10
+      maxLength: 200
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: action-type:tool.revoke-developer-deploy-token@1.0.0
+  content_hash: sha256:7f0a3b6c1d8e2f4a5b7c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a
+  license: MIT
+  retrieved_at: "2026-12-15T00:00:00Z"

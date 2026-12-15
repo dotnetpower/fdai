@@ -1,0 +1,29 @@
+# FDAI Stage 2 Zero-Credential Headless Chromium Visual Probe Worker
+# Isolation contract:
+# - Non-root UID/GID 65532, read-only root filesystem compatible, zero cloud/Azure SDKs,
+#   zero mounted secrets or Managed Identity access.
+# - Network egress MUST be enforced at the Kata/container firewall layer to deny IMDS
+#   (169.254.169.254/32), RFC1918, loopback, CGNAT (100.64.0.0/10), and NAT64 (64:ff9b::/96).
+FROM debian:bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    CHROME_BIN=/usr/bin/chromium \
+    FDAI_VISUAL_PROBE_ZERO_CREDENTIAL=1 \
+    FDAI_EASM_EGRESS_DENY_CIDRS="169.254.0.0/16,127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,64:ff9b::/96"
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        chromium \
+        fonts-noto-cjk \
+        curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -g 65532 fdai-probe \
+    && useradd -u 65532 -g 65532 -d /tmp -s /usr/sbin/nologin fdai-probe
+
+COPY --chmod=0755 deploy_rs/easm-visual-probe-egress-check.sh /usr/local/bin/easm-visual-probe-egress-check.sh
+
+USER 65532:65532
+WORKDIR /tmp
+
+ENTRYPOINT ["/usr/local/bin/easm-visual-probe-egress-check.sh"]

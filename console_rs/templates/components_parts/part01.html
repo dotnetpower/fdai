@@ -969,8 +969,11 @@
       cursor: pointer;
     }
     .chat-ghost-action:hover { background: var(--cs-shade); color: var(--cs-text); }
-    .cs-table-pager { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; padding: 8px 12px; border: 1px solid var(--cs-hairline); border-radius: 8px; background: var(--cs-card); font-size: 13px; color: var(--cs-text-soft); font-variant-numeric: tabular-nums; }
-    .cs-table-pager-controls { display: inline-flex; align-items: center; gap: 8px; }
+    .cs-table-pager { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; padding: 9px 14px; border: 1px solid var(--cs-hairline); border-radius: 8px; background: var(--cs-card); font-size: 12.5px; color: var(--cs-text-soft); font-variant-numeric: tabular-nums; }
+    .cs-table-pager-controls { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+    .cs-pager-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; height: 28px; padding: 0 8px; border: 1px solid var(--cs-hairline); border-radius: 4px; background: var(--cs-card); color: var(--cs-text); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; }
+    .cs-pager-btn.is-active { background: var(--sig-live-soft); border-color: var(--sig-live); color: var(--sig-live-text); font-weight: 700; }
+    .cs-pager-btn:disabled { opacity: 0.42; cursor: not-allowed; }
     .cs-job-pill {
       appearance: none;
       display: inline-flex;

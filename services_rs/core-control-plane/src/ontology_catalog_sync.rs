@@ -38,6 +38,12 @@ fn resolve_catalog_root() -> PathBuf {
             return p;
         }
     }
+    if let Ok(raw) = std::env::var("FDAI_REPO_ROOT") {
+        let p = PathBuf::from(raw.trim()).join("rule-catalog");
+        if p.join("vocabulary").is_dir() {
+            return p;
+        }
+    }
     for candidate in [
         PathBuf::from("rule-catalog"),
         PathBuf::from("../rule-catalog"),

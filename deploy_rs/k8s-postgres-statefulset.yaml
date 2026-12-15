@@ -91,6 +91,11 @@ spec:
         - name: postgres
           image: pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5
           imagePullPolicy: IfNotPresent
+          args:
+            - -c
+            - log_connections=on
+            - -c
+            - "log_line_prefix=%m [%p] %u@%d %a %h "
           ports:
             - name: postgres
               containerPort: 5432

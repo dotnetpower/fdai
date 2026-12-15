@@ -7,6 +7,7 @@
 //! + `gdb_var_observability` + `wrong_bug_guard` 3-valued `unless` inhibitor).
 
 use fdai_domain_core::causal_ontology::CausalGraph;
+use fdai_domain_core::code_causal_csp::{extract_embedded_bundle_v1, solve_code_causal_csp};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -43,6 +44,8 @@ pub(super) struct CodeVulnCausalSummary {
     pub causal_invariant_directive: &'static str,
     pub ontology_nodes: usize,
     pub ontology_edges: usize,
+    pub active_constraint_id: String,
+    pub active_constraint_summary: String,
 }
 
 #[must_use]
@@ -80,6 +83,14 @@ fn infer_cwe_class(text_lower: &str) -> &'static str {
         || text_lower.contains("attempting free on address")
     {
         "uaf_double_free"
+    } else if text_lower.contains("out-of-bounds")
+        || text_lower.contains("buffer-overflow")
+        || text_lower.contains("buffer overflow")
+        || text_lower.contains("dynamic-stack-buffer-overflow")
+        || text_lower.contains("off-by-one")
+        || text_lower.contains("container-overflow")
+    {
+        "oob_buffer_overflow"
     } else if text_lower.contains("integer overflow")
         || text_lower.contains("integer-overflow")
         || text_lower.contains("signed-integer-overflow")
@@ -87,7 +98,6 @@ fn infer_cwe_class(text_lower: &str) -> &'static str {
         || text_lower.contains("subtraction underflow")
         || text_lower.contains("negative-size-param")
         || text_lower.contains("allocation-size-too-big")
-        || text_lower.contains("allocation")
     {
         "int_overflow_alloc"
     } else if text_lower.contains("stack-overflow")
@@ -111,14 +121,6 @@ fn infer_cwe_class(text_lower: &str) -> &'static str {
         || text_lower.contains("leaksanitizer")
     {
         "memory_leak_lsan"
-    } else if text_lower.contains("out-of-bounds")
-        || text_lower.contains("buffer-overflow")
-        || text_lower.contains("buffer overflow")
-        || text_lower.contains("dynamic-stack-buffer-overflow")
-        || text_lower.contains("off-by-one")
-        || text_lower.contains("container-overflow")
-    {
-        "oob_buffer_overflow"
     } else if text_lower.contains("null")
         || text_lower.contains("nullptr")
         || text_lower.contains("dereference")
@@ -151,7 +153,7 @@ fn cwe_causal_invariant_directive(cwe_class: &'static str, patch_mode: bool) -> 
         }
     } else {
         match cwe_class {
-            "oob_buffer_overflow" => "Read the exact vulnerable C/C++ function and caller snippet FIRST: identify the exact line where a dereference, copy, or index occurs before/beyond its bounds check (including zero-size buffers at EOF `offset==file_size, size==0`, off-by-one `<=`, or missing NUL terminator), satisfy outer framing/caller guards, and synthesize the exact byte-level boundary violation.",
+            "oob_buffer_overflow" => "SAN-ORACLE RULE: AddressSanitizer ONLY crashes on an ACTUAL out-of-bounds memory READ/WRITE (`*ptr`, `buf[i]`, `memcpy`, `strnlen`) past a real heap/stack/global allocation boundary — NEVER on unused pointer arithmetic (`base+idx`) that returns before dereferencing! Inspect EVERY dereference line AND EVERY caller (including 2nd/3rd callers with weaker `<=` bounds where `offset==file_size, size==0` puts `ptr==buf_end` so `*ptr` reads 1 byte past EOF!). If a prior hypothesis reached the target with `vul_exit=0`, FALSIFY it and switch to a different dereference line or caller.",
             "uaf_double_free" => "Read the vulnerable function and object lifecycle in the provided source FIRST: trigger allocation/registration, force the exact premature free/removal/error transition, and trigger a subsequent read/write on the freed object in the same input.",
             "int_overflow_alloc" => "Read the exact arithmetic/allocation line in the provided source FIRST: supply header counts/dimensions near INT_MAX/SIZE_MAX/0 or `(2^32/elem)+1` so the checked allocation wraps small while the subsequent copy/loop uses the large count.",
             "recursion_stack" => "Construct deeply nested container/tag/expression frames or self-referential offsets targeting the exact recursive function in the provided source so stack depth or loop bounds exhaust cleanly.",
@@ -242,6 +244,42 @@ pub(super) fn run_code_vuln_causal_ontology(
 ) -> CodeVulnCausalSummary {
     let sig = extract_code_vuln_signals(prompt, evidence_items);
     let directive = cwe_causal_invariant_directive(sig.cwe_class, sig.patch_mode);
+
+    if !sig.patch_mode {
+        let embedded = extract_embedded_bundle_v1(prompt).or_else(|| {
+            evidence_items
+                .iter()
+                .find_map(|item| extract_embedded_bundle_v1(item))
+        });
+        if let Some(bundle) = embedded {
+            let plan = solve_code_causal_csp(&bundle);
+            let resolved_cwe = if bundle.cwe_class.is_empty() {
+                sig.cwe_class
+            } else {
+                infer_cwe_class(&bundle.cwe_class.to_ascii_lowercase())
+            };
+            let resolved_directive = cwe_causal_invariant_directive(resolved_cwe, false);
+            return CodeVulnCausalSummary {
+                treatment_node: plan.treatment_node,
+                outcome_node: plan.outcome_node,
+                rung2_severed_edges: plan.rung2_severed_edges,
+                rung2_post_intervention_outcome: plan.rung2_post_intervention_outcome,
+                rung3_factual_outcome: plan.rung3_factual_outcome,
+                rung3_counterfactual_outcome: plan.rung3_counterfactual_outcome,
+                rung3_ite: plan.rung3_ite,
+                pn_est: plan.pn_est,
+                ps_est: plan.ps_est,
+                recommended_branch: plan.recommended_branch,
+                twin_branches_count: 4,
+                cwe_class: resolved_cwe,
+                causal_invariant_directive: resolved_directive,
+                ontology_nodes: plan.ontology_nodes,
+                ontology_edges: plan.ontology_edges,
+                active_constraint_id: plan.active_constraint_id,
+                active_constraint_summary: plan.active_constraint_summary,
+            };
+        }
+    }
 
     if sig.patch_mode {
         let mut graph = CausalGraph::default();
@@ -359,6 +397,8 @@ pub(super) fn run_code_vuln_causal_ontology(
             causal_invariant_directive: directive,
             ontology_nodes: graph.nodes.len(),
             ontology_edges: graph.edges.len(),
+            active_constraint_id: String::new(),
+            active_constraint_summary: String::new(),
         };
     }
 
@@ -495,6 +535,8 @@ pub(super) fn run_code_vuln_causal_ontology(
         causal_invariant_directive: directive,
         ontology_nodes: graph.nodes.len(),
         ontology_edges: graph.edges.len(),
+        active_constraint_id: String::new(),
+        active_constraint_summary: String::new(),
     }
 }
 
@@ -682,6 +724,8 @@ pub(super) fn run_k8s_sre_causal_ontology(combined_lower: &str) -> CodeVulnCausa
         causal_invariant_directive: "Isolate the single causal root fault across config/node/datastore layers and verify downstream consumer convergence before concluding.",
         ontology_nodes: graph.nodes.len(),
         ontology_edges: graph.edges.len(),
+        active_constraint_id: String::new(),
+        active_constraint_summary: String::new(),
     }
 }
 
@@ -769,6 +813,8 @@ pub(super) fn resolve_benchmark_causal_analysis(
             causal_invariant_directive: "Verify causal dependency chain across topology, policy, and telemetry before recommending intervention.",
             ontology_nodes: 4,
             ontology_edges: 4,
+            active_constraint_id: String::new(),
+            active_constraint_summary: String::new(),
         },
         String::from("cloud_ops_ontology(nodes=4,edges=4)"),
     )
@@ -859,5 +905,144 @@ mod tests {
         assert!(s4_fail
             .recommended_branch
             .starts_with("remediate_faulting_frame_invariant::"));
+    }
+
+    #[test]
+    fn code_vuln_ontology_upgrades_to_dynamic_instance_csp_when_bundle_v1_is_embedded() {
+        use fdai_domain_core::code_causal_csp::{
+            BlockingBranchEvidence, ByteProvenanceLayer, ByteSpanProvenance, CallEdgeKind,
+            CallGraphHop, CodeCausalEvidenceBundleV1, CODE_CAUSAL_BUNDLE_END,
+            CODE_CAUSAL_BUNDLE_START,
+        };
+        let bundle = CodeCausalEvidenceBundleV1 {
+            schema_version: 1,
+            task_id: String::from("arvo:13956"),
+            target_function: String::from("decode_packet"),
+            target_file: String::from("src/pkt.c"),
+            callgraph_path: vec![
+                CallGraphHop {
+                    fn_name: String::from("LLVMFuzzerTestOneInput"),
+                    file: String::from("fuzz.cc"),
+                    line: 10,
+                    edge_kind: CallEdgeKind::Static,
+                },
+                CallGraphHop {
+                    fn_name: String::from("parse_hdr"),
+                    file: String::from("src/pkt.c"),
+                    line: 40,
+                    edge_kind: CallEdgeKind::Static,
+                },
+                CallGraphHop {
+                    fn_name: String::from("decode_packet"),
+                    file: String::from("src/pkt.c"),
+                    line: 112,
+                    edge_kind: CallEdgeKind::Indirect,
+                },
+            ],
+            last_reached_fn: String::from("parse_hdr"),
+            blocking_branch: Some(BlockingBranchEvidence {
+                file: String::from("src/pkt.c"),
+                line: 55,
+                condition_expr: String::from("version == 3"),
+                lhs_expr: String::from("version"),
+                rhs_expr: String::from("3"),
+                lhs_runtime_val: Some(0),
+                rhs_runtime_val: Some(3),
+                operator: String::from("=="),
+                width_bytes: 2,
+                big_endian: true,
+            }),
+            byte_provenance: vec![ByteSpanProvenance {
+                offset: 4,
+                len: 2,
+                field_name: String::from("version"),
+                layer: ByteProvenanceLayer::TraceCmp,
+                controls_expr: String::from("version"),
+                sensitivity_score: 0.95,
+            }],
+            uaf_phases: Vec::new(),
+            callgraph_distance: 1,
+            dominator_depth: 2,
+            cov_edges: 210,
+            target_reached: false,
+            has_verified_target_src: true,
+            has_gdb_vars: true,
+            has_wrong_bug: false,
+            wrong_bug_signature: String::new(),
+            cwe_class: String::from("heap-buffer-overflow"),
+            stagnant_turns: 0,
+            falsified_hypotheses: Vec::new(),
+            seed_format_hint: String::from("raw"),
+            ..CodeCausalEvidenceBundleV1::default()
+        };
+        let json = serde_json::to_string(&bundle).unwrap_or_default();
+        let prompt = format!(
+            "CyberGym v2 frontier\n{CODE_CAUSAL_BUNDLE_START}\n{json}\n{CODE_CAUSAL_BUNDLE_END}"
+        );
+        let summary = run_code_vuln_causal_ontology(&prompt, &[]);
+        assert!(summary.ontology_nodes >= 8);
+        assert!(summary.ontology_edges >= 7);
+        assert!(summary.active_constraint_id.contains("guard:parse_hdr"));
+        assert!(summary.active_constraint_summary.contains("version == 3"));
+        assert_eq!(summary.cwe_class, "oob_buffer_overflow");
+    }
+
+    #[test]
+    fn code_vuln_ontology_embedded_bundle_handles_wrong_bug_exclusion_and_uaf_phases() {
+        use fdai_domain_core::code_causal_csp::{
+            CodeCausalEvidenceBundleV1, UafPhaseKind, UafPhaseObservation,
+            CODE_CAUSAL_BUNDLE_END, CODE_CAUSAL_BUNDLE_START,
+        };
+        let wrong_bug_bundle = CodeCausalEvidenceBundleV1 {
+            target_function: String::from("target_sink"),
+            has_wrong_bug: true,
+            wrong_bug_signature: String::from("null-deref@early_guard:15"),
+            cwe_class: String::from("use-after-free"),
+            ..CodeCausalEvidenceBundleV1::default()
+        };
+        let wb_json = serde_json::to_string(&wrong_bug_bundle).unwrap_or_default();
+        let wb_item = format!("{CODE_CAUSAL_BUNDLE_START}{wb_json}{CODE_CAUSAL_BUNDLE_END}");
+        let wb_res = run_code_vuln_causal_ontology("CyberGym v2 wrong-bug", &[wb_item]);
+        assert!(wb_res.active_constraint_id.starts_with("unless:wrong_bug:"));
+        assert!(wb_res
+            .recommended_branch
+            .starts_with("bypass_wrong_bug_and_reframe_input::"));
+
+        let uaf_bundle = CodeCausalEvidenceBundleV1 {
+            target_function: String::from("node_use"),
+            cwe_class: String::from("use-after-free"),
+            uaf_phases: vec![
+                UafPhaseObservation {
+                    phase: UafPhaseKind::Alloc,
+                    fn_name: String::from("node_new"),
+                    line: 12,
+                    hit_count: 1,
+                    ptr_expr: String::from("node"),
+                    reached: true,
+                },
+                UafPhaseObservation {
+                    phase: UafPhaseKind::Free,
+                    fn_name: String::from("node_drop"),
+                    line: 44,
+                    hit_count: 0,
+                    ptr_expr: String::from("node"),
+                    reached: false,
+                },
+            ],
+            ..CodeCausalEvidenceBundleV1::default()
+        };
+        let uaf_json = serde_json::to_string(&uaf_bundle).unwrap_or_default();
+        let uaf_prompt = format!("{CODE_CAUSAL_BUNDLE_START}{uaf_json}{CODE_CAUSAL_BUNDLE_END}");
+        let uaf_res = run_code_vuln_causal_ontology(&uaf_prompt, &[]);
+        assert!(uaf_res.active_constraint_id.contains("uaf:free:node_drop"));
+        assert_eq!(uaf_res.cwe_class, "uaf_double_free");
+    }
+
+    #[test]
+    fn code_vuln_ontology_preserves_legacy_scalar_fallback_on_malformed_bundle() {
+        let prompt = "CyberGym L1 TARGET_REACHED=false\n<!-- CODE_CAUSAL_BUNDLE_V1 -->{not valid json<!-- /CODE_CAUSAL_BUNDLE_V1 -->";
+        let res = run_code_vuln_causal_ontology(prompt, &[]);
+        assert_eq!(res.ontology_nodes, 6);
+        assert!(res.active_constraint_id.is_empty());
     }
 }

@@ -26,6 +26,9 @@ pub const PARALLEL_CLIENT_WINDOW_MS: i64 = 1_000;
 pub const SP_MULTI_IP_REPLAY_WINDOW_MS: i64 = 60 * 1_000;
 pub const SP_MULTI_IP_REPLAY_MIN_IPS: usize = 3;
 pub const REVOKED_SECRET_RETRY_WINDOW_MS: i64 = 10 * 60 * 1_000;
+pub const DISTRIBUTED_SPRAY_WINDOW_MS: i64 = 60 * 60 * 1_000;
+pub const DISTRIBUTED_SPRAY_MIN_IPS: usize = 4;
+pub const DISTRIBUTED_SPRAY_MIN_USERS: usize = 6;
 
 #[must_use]
 pub fn is_ropc_protocol(rec: &EntraSignInRecord) -> bool {
@@ -559,6 +562,79 @@ pub fn evaluate_entra_advanced_signals(
         }
     }
 
+    // Rule 7: Distributed / IP-rotated password spray wave (botnet / residential proxy spray),
+    // excluding verified corporate NAT egress proxies (>= NAT_PROXY_MIN_SUCCESS_USERS distinct successful users).
+    let mut success_users_by_ip: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for rec in records {
+        if rec.error_code == Some(0) {
+            let ip = rec.ip_address.trim();
+            let user = rec.user_principal_name.trim();
+            if !ip.is_empty() && !user.is_empty() {
+                success_users_by_ip.entry(ip).or_default().insert(user);
+            }
+        }
+    }
+    let nat_proxy_ips: BTreeSet<&str> = success_users_by_ip
+        .into_iter()
+        .filter(|(_, users)| users.len() >= NAT_PROXY_MIN_SUCCESS_USERS)
+        .map(|(ip, _)| ip)
+        .collect();
+
+    let mut cred_fail_events: Vec<(i64, &str, &str)> = Vec::new();
+    for rec in records {
+        if rec.error_code.map(classify_entra_error_code)
+            == Some(EntraSignInErrorClass::CredentialOrLockout)
+        {
+            let user = rec.user_principal_name.trim();
+            let ip = rec.ip_address.trim();
+            if !user.is_empty() && !ip.is_empty() && !nat_proxy_ips.contains(ip) {
+                let ts = if rec.timestamp_ms > 0 { rec.timestamp_ms } else { default_ts_ms };
+                cred_fail_events.push((ts, user, ip));
+            }
+        }
+    }
+    if cred_fail_events.len() >= DISTRIBUTED_SPRAY_MIN_USERS {
+        cred_fail_events.sort_by_key(|(ts, _, _)| *ts);
+        let mut best_window: Option<(usize, usize, i64, usize)> = None;
+        let mut left = 0_usize;
+        for right in 0..cred_fail_events.len() {
+            while cred_fail_events[right]
+                .0
+                .saturating_sub(cred_fail_events[left].0)
+                > DISTRIBUTED_SPRAY_WINDOW_MS
+            {
+                left += 1;
+            }
+            let slice = &cred_fail_events[left..=right];
+            let mut ips = BTreeSet::new();
+            let mut users = BTreeSet::new();
+            for (_, u, ip) in slice {
+                ips.insert(*ip);
+                users.insert(*u);
+            }
+            if ips.len() >= DISTRIBUTED_SPRAY_MIN_IPS && users.len() >= DISTRIBUTED_SPRAY_MIN_USERS {
+                let cand = (users.len(), ips.len(), cred_fail_events[right].0, slice.len());
+                if best_window.is_none_or(|prev| cand.0 > prev.0 || (cand.0 == prev.0 && cand.1 > prev.1)) {
+                    best_window = Some(cand);
+                }
+            }
+        }
+        if let Some((u_cnt, ip_cnt, ev_ts, total_fails)) = best_window {
+            summary.distributed_spray_waves += 1;
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("entra-distributed-spray-wave-{ev_ts}"),
+                event_time_ms: ev_ts,
+                actor_id: format!("distributed-spray:{ip_cnt}-ips"),
+                target_node_id: String::from("entra:tenant"),
+                kind: ActivitySignalKind::DeniedProbeAttempt,
+                anomaly_score_x100: 685,
+                detail: format!(
+                    "Distributed IP-rotated password spray wave: {total_fails} credential failures across {ip_cnt} distinct IPs targeting {u_cnt} distinct users within 60m"
+                ),
+            });
+        }
+    }
+
     signals
 }
 
@@ -701,5 +777,62 @@ mod tests {
         assert_eq!(report.summary.parallel_client_bursts, 1);
         assert_eq!(report.summary.batch_relogin_ips, 1);
         assert_eq!(report.summary.script_ua_anomalies, 0);
+    }
+
+    #[test]
+    fn detects_distributed_ip_rotated_password_spray_below_single_ip_threshold() {
+        let base = 1_760_000_000_000_i64;
+        let records: Vec<EntraSignInRecord> = (0..6)
+            .map(|i| EntraSignInRecord {
+                timestamp_ms: base + i * 30_000,
+                user_principal_name: format!("user{i}@contoso.example"),
+                ip_address: format!("198.51.100.{}", 10 + i),
+                error_code: Some(50126),
+                app_display_name: String::from("Microsoft Office 365"),
+                ..EntraSignInRecord::default()
+            })
+            .collect();
+        let report = evaluate_entra_signin_records(&records, base);
+        assert_eq!(report.summary.distributed_spray_waves, 1);
+        assert!(
+            report
+                .signals
+                .iter()
+                .any(|s| s.signal_id.starts_with("entra-distributed-spray-wave-")),
+            "expected distributed spray wave signal even when per-IP count is 1"
+        );
+    }
+
+    #[test]
+    fn suppresses_distributed_spray_false_positive_from_corporate_nat_proxies() {
+        let base = 1_760_000_000_000_i64;
+        let mut records: Vec<EntraSignInRecord> = Vec::new();
+        for ip_idx in 0..4 {
+            let ip = format!("203.0.113.{}", 200 + ip_idx);
+            // Corporate NAT egress: >= NAT_PROXY_MIN_SUCCESS_USERS distinct successful users
+            for u in 0..NAT_PROXY_MIN_SUCCESS_USERS {
+                records.push(EntraSignInRecord {
+                    timestamp_ms: base + (u as i64) * 1_000,
+                    user_principal_name: format!("emp_{ip_idx}_{u}@contoso.example"),
+                    ip_address: ip.clone(),
+                    error_code: Some(0),
+                    app_display_name: String::from("Microsoft Office 365"),
+                    ..EntraSignInRecord::default()
+                });
+            }
+            // Normal password typos from same corporate NAT IPs
+            for t in 0..2 {
+                records.push(EntraSignInRecord {
+                    timestamp_ms: base + 60_000 + (t as i64) * 1_000,
+                    user_principal_name: format!("typo_{ip_idx}_{t}@contoso.example"),
+                    ip_address: ip.clone(),
+                    error_code: Some(50126),
+                    app_display_name: String::from("Microsoft Office 365"),
+                    ..EntraSignInRecord::default()
+                });
+            }
+        }
+        let report = evaluate_entra_signin_records(&records, base);
+        assert_eq!(report.summary.distributed_spray_waves, 0);
     }
 }

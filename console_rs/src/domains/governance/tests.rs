@@ -741,6 +741,23 @@ async fn governance_repo_update_rule_activation_blocks_mandatory_severity() {
 async fn governance_frameworks_endpoint_returns_not_measured_offline_and_proxies_upstream(
 ) -> Result<(), String> {
     let offline_app = build_router(offline_state());
+    let req_fw_summary = Request::builder()
+        .uri("/api/v4/governance/frameworks/summary")
+        .body(Body::empty())
+        .map_err(|e| format!("req error: {e}"))?;
+    let Ok(resp_fw_summary) = offline_app.clone().oneshot(req_fw_summary).await;
+    assert_eq!(resp_fw_summary.status(), StatusCode::OK);
+    let summary_json: Value = serde_json::from_str(&read_body_string(resp_fw_summary).await?)
+        .map_err(|e| format!("json error: {e}"))?;
+    assert_eq!(
+        summary_json.get("measurement_state").and_then(Value::as_str),
+        Some("not-measured")
+    );
+    assert_eq!(
+        summary_json.pointer("/contract/endpoint_role").and_then(Value::as_str),
+        Some("frameworks_overview_summary")
+    );
+
     let req = Request::builder()
         .uri("/api/v4/governance/frameworks?framework=mcsb&limit=50")
         .body(Body::empty())

@@ -706,13 +706,73 @@
         }
 
         const unBanner = document.getElementById("ovResUncollectedBanner");
-        const unbox = document.querySelector('.panel-view[data-panel-id="resources"] .ov-uncollected-copy strong');
+        const unbox = document.querySelector("#ovResUncollectedBanner .ov-uncollected-copy strong");
         if (typeof data.unobserved_count === "number") {
           if (unBanner) unBanner.hidden = data.unobserved_count === 0;
           if (unbox) unbox.textContent = `상태 미수집 리소스 안내 (${data.unobserved_count.toLocaleString()}개)`;
         } else {
           if (unBanner) unBanner.hidden = false;
           if (unbox) unbox.textContent = "상태 미수집 리소스 안내 (확인 중)";
+        }
+
+        liveResState.agentDiscoveryCoverage = data.agent_discovery_coverage && typeof data.agent_discovery_coverage === "object"
+          ? data.agent_discovery_coverage
+          : null;
+        const agentCovBanner = document.getElementById("ovResAgentCoverageBanner");
+        if (agentCovBanner) {
+          const tx = (ko, en) => (typeof tUi === "function" ? tUi(ko, en) : ko);
+          const covWrap = liveResState.agentDiscoveryCoverage;
+          const cov = covWrap && covWrap.coverage && typeof covWrap.coverage === "object" ? covWrap.coverage : null;
+          const titleEl = document.getElementById("ovResAgentCovTitle");
+          const sumEl = document.getElementById("ovResAgentCovSummary");
+          const modeDot = document.getElementById("ovResAgentCovModeDot");
+          const modeText = document.getElementById("ovResAgentCovModeText");
+          const isAgentFilter = String(resState.type || "all").toLowerCase() === "agent";
+          if (cov) {
+            const confirmed = Number(cov.agents_confirmed || 0);
+            const high = Number(cov.agents_high || 0);
+            const suspected = Number(cov.agents_suspected || 0);
+            const gpuCnt = Number(cov.self_hosted_gpu_endpoints_found || covWrap.self_hosted_gpu_endpoints_count || 0);
+            const l3Cnt = Number(cov.l3_privacy_excluded_count || 0);
+            const blindSpots = Array.isArray(cov.blind_spots) ? cov.blind_spots.filter(Boolean) : [];
+            const modeRaw = String(cov.rollout_mode || "shadow");
+            const modeLabel = modeRaw.toLowerCase() === "promoted"
+              ? tx("운영 적용 (Promoted)", "Promoted")
+              : tx("섀도우 관측 (Shadow)", "Shadow");
+            agentCovBanner.hidden = !(isAgentFilter || confirmed > 0 || high > 0 || suspected > 0 || gpuCnt > 0 || blindSpots.length > 0);
+            if (titleEl) {
+              titleEl.textContent = tx(
+                `AI 에이전트 · 자체 호스팅 GPU 탐지 커버리지 (확정 ${confirmed} · 높음 ${high} · 의심 ${suspected} · GPU ${gpuCnt})`,
+                `AI Agent & Self-Hosted GPU Discovery Coverage (Confirmed ${confirmed} · High ${high} · Suspected ${suspected} · GPU ${gpuCnt})`,
+              );
+            }
+            if (sumEl) {
+              const blindText = blindSpots.length > 0
+                ? tx(`미관측 구간 ${blindSpots.length}건: ${blindSpots.slice(0, 3).join(", ")}`, `${blindSpots.length} blind spot(s): ${blindSpots.slice(0, 3).join(", ")}`)
+                : tx("미관측 블라인드스팟 없음", "No blind spots reported");
+              sumEl.textContent = tx(
+                `L3 프라이버시 제외 ${l3Cnt}건 · ${blindText}`,
+                `L3 privacy excluded: ${l3Cnt} · ${blindText}`,
+              );
+            }
+            if (modeDot) modeDot.style.background = blindSpots.length > 0 ? "var(--sig-human)" : "var(--sig-live)";
+            if (modeText) modeText.textContent = modeLabel;
+          } else if (isAgentFilter) {
+            agentCovBanner.hidden = false;
+            if (titleEl) {
+              titleEl.textContent = tx("AI 에이전트 · 자체 호스팅 GPU 탐지 커버리지 (미관측)", "AI Agent & Self-Hosted GPU Discovery Coverage (Not Measured)");
+            }
+            if (sumEl) {
+              sumEl.textContent = tx(
+                "아직 AI 에이전트 탐지 스윕 영수증이 기록되지 않았습니다. 미관측 상태는 0으로 간주하지 않고 별도로 표시합니다.",
+                "No AI agent discovery sweep receipt has been persisted yet. Unmeasured state is shown explicitly rather than coerced to zero.",
+              );
+            }
+            if (modeDot) modeDot.style.background = "var(--sig-auto)";
+            if (modeText) modeText.textContent = tx("미관측", "Not Measured");
+          } else {
+            agentCovBanner.hidden = true;
+          }
         }
 
         renderResourceViews();

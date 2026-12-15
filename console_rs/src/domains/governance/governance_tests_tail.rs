@@ -334,11 +334,16 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
         TEMPLATE.contains("id=\"govRulesTopNav\"")
             && TEMPLATE.contains("id=\"govRulesSubNav\"")
             && TEMPLATE.contains("id=\"govRulesScrollTopBtn\"")
+            && TEMPLATE.contains("id=\"govRulesSideRail\"")
+            && TEMPLATE.contains("id=\"govRulesOverviewPane\"")
+            && TEMPLATE.contains("id=\"govFwVisualSummary\"")
+            && TEMPLATE.contains("id=\"govRulesVisualSummary\"")
+            && TEMPLATE.contains("data-rules-section=\"overview\"")
             && TEMPLATE.contains("data-rules-section=\"rules\"")
             && TEMPLATE.contains("data-rules-section=\"frameworks\"")
             && TEMPLATE.contains("data-rules-section=\"security\"")
             && TEMPLATE.contains("data-rules-section=\"advisor\""),
-        "governance.html missing sticky unified 4-section top/sub navigation bar"
+        "governance.html missing top+left two-tier navigation and B-layout summary views"
     );
     assert!(
         !TEMPLATE.contains("class=\"gov-nav-group\""),

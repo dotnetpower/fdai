@@ -1200,6 +1200,7 @@ pub(super) async fn api_settings_integrations_get(
             "slack_oauth": slack_oauth,
             "a1_bidirectional": a1_bidirectional,
             "email_preview": resolved_email_preview,
+            "easm_connectors": repos::operations::easm_live_poller::build_easm_integrations_summary(),
             "data": data
         });
         if state.db.is_configured() {
@@ -1290,6 +1291,7 @@ pub(super) async fn api_settings_integrations_get(
                     "slack_oauth": slack_oauth,
                     "a1_bidirectional": a1_bidirectional,
                     "email_preview": db_email_preview,
+                    "easm_connectors": repos::operations::easm_live_poller::build_easm_integrations_summary(),
                     "db_writes_allowed": state.db.settings_mutations_allowed(),
                     "data": db_data
                 }),
@@ -1316,6 +1318,10 @@ pub(super) async fn api_settings_integrations_get(
             build_a1_bidirectional_summary(&headers, None, None),
         );
         obj.insert("email_preview".to_string(), email_preview);
+        obj.insert(
+            "easm_connectors".to_string(),
+            repos::operations::easm_live_poller::build_easm_integrations_summary(),
+        );
     }
     settings_json_response(StatusCode::OK, env)
 }

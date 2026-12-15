@@ -583,10 +583,19 @@
         "logs": "진단 로그",
         "metrics": "성능 지표 수집기",
         "activity-log": "활동 로그 수집기",
+        "azure-activity-log": "Azure 활동 로그",
+        "azure-resource-health": "Azure 리소스 상태",
+        "resource-health": "리소스 상태 수집기",
+        "service-health": "서비스 상태 수집기",
+        "network-config": "네트워크 설정 수집기",
+        "recovery": "복구 · 백업 수집기",
+        "rules": "정책 규칙 평가",
         "cost": "비용 데이터 수집기",
         "inventory": "리소스 목록 수집기",
+        "inventory-provider": "리소스 목록 수집기",
         "pg-direct-access": "운영 데이터 저장소",
         "pg_direct_access": "운영 데이터 저장소",
+        "airgapped-threat-signature-engine": "오프라인 위협 시그니처 엔진",
         "azure static web app default environment": "Azure Static Web App 기본 환경",
         "azure-static-web-app-default-environment": "Azure Static Web App 기본 환경",
       };
@@ -1422,8 +1431,10 @@
       if (d.incidents && typeof d.incidents.open === "number") {
         setHubBadge("hubBadgeIncidents", String(d.incidents.open), `진행 중 ${d.incidents.open}건`);
       }
-      if (d.code_security && typeof d.code_security.critical_high === "number") {
-        setHubBadge("hubBadgeCodeSecurity", String(d.code_security.critical_high), `치명·높음 ${d.code_security.critical_high}건`);
+      if (d.vulnerability_risk && typeof d.vulnerability_risk.actionable_count === "number") {
+        setHubBadge("hubBadgeSecurity", String(d.vulnerability_risk.actionable_count), `취약점 · 노출 위험 ${d.vulnerability_risk.actionable_count}건`);
+      } else if (d.code_security && typeof d.code_security.critical_high === "number") {
+        setHubBadge("hubBadgeSecurity", String(d.code_security.critical_high), `치명·높음 ${d.code_security.critical_high}건`);
       }
       if (d.hil_queue && typeof d.hil_queue.pending_total === "number") {
         hilTotalCountFromDb = d.hil_queue.pending_total;

@@ -1,5 +1,6 @@
 /** Editorial dual-visual-showcase and visual-story-split archetype renderers. */
 import { SLIDE_WIDTH_IN } from "../xml-utils.mjs";
+import { renderDualNativeVisual } from "./dual-visual-diagrams.mjs";
 import { buildTitleRuns, makeCustomPill } from "./editorial-helpers.mjs";
 
 /**
@@ -79,9 +80,16 @@ export function renderDualVisualShowcase(slide, idx, total, theme, { makeFooter 
       shadow: { hex: "0F172A", alpha: 0.08, blurPt: 18, distPt: 6, angleDeg: 90 },
     });
 
-    if (card.svgKey && card.pngKey) {
-      const imgW = Number((cardW - 0.40).toFixed(3));
-      const imgH = Number((imgW * (210 / 560)).toFixed(3));
+    const imgW = Number((cardW - 0.40).toFixed(3));
+    const imgH = Number((imgW * (210 / 560)).toFixed(3));
+    const renderedNative = card.nativeVisual
+      ? renderDualNativeVisual(
+        card.nativeVisual,
+        { x: Number((x + 0.20).toFixed(3)), y: Number((cardY + 0.20).toFixed(3)), w: imgW, h: imgH },
+        prims,
+      )
+      : false;
+    if (!renderedNative && card.svgKey && card.pngKey) {
       prims.push({
         kind: "svg",
         name: `Dual Card Visual ${i + 1}`,

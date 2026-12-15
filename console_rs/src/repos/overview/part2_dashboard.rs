@@ -1411,7 +1411,9 @@ pub async fn fetch_resources(db: &DbHandle, filter: &ResourceFilter<'_>) -> Valu
          {eff_state}, \
          revision, \
          to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-         COALESCE((properties->'properties'->'tags')::text, (properties->'tags')::text, '{{}}') \
+         COALESCE((properties->'properties'->'tags')::text, (properties->'tags')::text, '{{}}'), \
+         COALESCE((properties->'agent_profile')::text, (properties->'properties'->'agent_profile')::text, 'null'), \
+         COALESCE((properties->'self_hosted_llm_profile')::text, (properties->'properties'->'self_hosted_llm_profile')::text, 'null') \
          FROM ontology_resource {where_sql} \
          ORDER BY updated_at DESC, id ASC \
          LIMIT {lim} OFFSET {off}"
@@ -1435,12 +1437,13 @@ pub async fn fetch_resources(db: &DbHandle, filter: &ResourceFilter<'_>) -> Valu
     let cat_summary_sql = format!(
         "SELECT \
         count(*) FILTER (WHERE (COALESCE(properties->>'type', '') ILIKE '%virtual-machine%' OR COALESCE(properties->>'type', '') ILIKE '%virtualmachine%' OR COALESCE(properties->>'type', '') ILIKE '%compute.vm%' OR COALESCE(properties->>'type', '') ILIKE '%vm-scale-set%' OR COALESCE(properties->>'type', '') ILIKE '%vmss%' OR COALESCE(properties->'properties'->>'providerType', '') ILIKE '%virtualmachines%') AND COALESCE(properties->'properties'->>'providerType', '') NOT ILIKE '%/extensions%' AND COALESCE(properties->>'type', '') NOT ILIKE '%vm-extension%'), \
-        count(*) FILTER (WHERE COALESCE(properties->>'type', '') ILIKE '%aks%' OR COALESCE(properties->>'type', '') ILIKE '%kubernetes%' OR COALESCE(properties->>'type', '') ILIKE '%container%' OR COALESCE(properties->'properties'->>'providerType', '') ILIKE '%containerservice%'), \
+        count(*) FILTER (WHERE COALESCE(properties->>'type', '') ILIKE '%aks%' OR COALESCE(properties->>'type', '') ILIKE '%kubernetes%' OR COALESCE(properties->>'type', '') ILIKE '%container%' OR COALESCE(properties->'properties'->>'providerType', '') ILIKE '%containerservice%' OR COALESCE(properties->'properties'->>'providerType', '') ILIKE '%containerregistry%' OR COALESCE(properties->'properties'->>'providerType', '') ILIKE '%microsoft.app/%'), \
         count(*) FILTER (WHERE COALESCE(properties->>'type', '') ILIKE '%postgres%' OR COALESCE(properties->>'type', '') ILIKE '%redis%' OR COALESCE(properties->>'type', '') ILIKE '%sql%' OR COALESCE(properties->>'type', '') ILIKE '%database%'), \
         count(*) FILTER (WHERE COALESCE(properties->>'type', '') ILIKE '%network%' OR COALESCE(properties->>'type', '') ILIKE '%nsg%' OR COALESCE(properties->>'type', '') ILIKE '%vnet%' OR COALESCE(properties->>'type', '') ILIKE '%subnet%' OR COALESCE(properties->>'type', '') ILIKE '%dns%'), \
         count(*) FILTER (WHERE COALESCE(properties->>'type', '') ILIKE '%identity%' OR COALESCE(properties->>'type', '') ILIKE '%authorization%' OR COALESCE(properties->>'type', '') ILIKE '%vault%' OR COALESCE(properties->>'type', '') ILIKE '%security%'), \
         count(*) FILTER (WHERE COALESCE(properties->>'type', '') ILIKE '%storage%' OR COALESCE(properties->>'type', '') ILIKE '%disk%'), \
-        count(*) FILTER (WHERE COALESCE(properties->>'type', '') ILIKE '%monitor%' OR COALESCE(properties->>'type', '') ILIKE '%insight%' OR COALESCE(properties->>'type', '') ILIKE '%loganalytics%' OR COALESCE(properties->>'type', '') ILIKE '%diagnostic%') \
+        count(*) FILTER (WHERE COALESCE(properties->>'type', '') ILIKE '%monitor%' OR COALESCE(properties->>'type', '') ILIKE '%insight%' OR COALESCE(properties->>'type', '') ILIKE '%loganalytics%' OR COALESCE(properties->>'type', '') ILIKE '%diagnostic%'), \
+        count(*) FILTER (WHERE object_type = 'WorkloadAgent' OR COALESCE(properties->>'type', '') ILIKE '%ai-agent%' OR COALESCE(properties->>'type', '') ILIKE '%workload-agent%' OR COALESCE(properties->>'type', '') ILIKE '%llm-agent%' OR COALESCE(properties->>'type', '') ILIKE '%self-hosted-llm%' OR COALESCE(properties->'properties'->>'providerType', '') ILIKE '%microsoft.app/agents%' OR properties ? 'agent_profile' OR properties->'properties' ? 'agent_profile' OR properties ? 'self_hosted_llm_profile' OR properties->'properties' ? 'self_hosted_llm_profile') \
         FROM ontology_resource {scope_where_sql}"
     );
 
@@ -1451,7 +1454,7 @@ pub async fn fetch_resources(db: &DbHandle, filter: &ResourceFilter<'_>) -> Valu
          GROUP BY 1 ORDER BY count(*) DESC LIMIT 50"
     );
 
-    let (summary_res, cnt_res, list_res, rg_res, cov_res, cat_res) = tokio::join!(
+    let (summary_res, cnt_res, list_res, rg_res, cov_res, cat_res, agent_cov_res) = tokio::join!(
         db.query_single_readonly(&status_summary_sql),
         db.query_single_readonly(&filtered_count_sql),
         db.query_single_readonly(&list_sql),
@@ -1461,6 +1464,9 @@ pub async fn fetch_resources(db: &DbHandle, filter: &ResourceFilter<'_>) -> Valu
              FROM operational_state_transition_coverage GROUP BY state_type ORDER BY count(*) DESC LIMIT 40"
         ),
         db.query_single_readonly(&cat_summary_sql),
+        db.query_single_readonly(
+            "SELECT value::text FROM state_kv WHERE key = 'ai-agent-discovery:coverage:v1' LIMIT 1"
+        ),
     );
 
     let (Ok(sum_q), Ok(cnt_q), Ok(list_q)) = (summary_res, cnt_res, list_res) else {
@@ -1493,6 +1499,7 @@ pub async fn fetch_resources(db: &DbHandle, filter: &ResourceFilter<'_>) -> Valu
         "security": cell_i64(&cr, 4).unwrap_or(0),
         "storage": cell_i64(&cr, 5).unwrap_or(0),
         "telemetry": cell_i64(&cr, 6).unwrap_or(0),
+        "agent": cell_i64(&cr, 7).unwrap_or(0),
     });
 
     let filtered_total = cnt_q.rows.first().and_then(|r| cell_i64(r, 0)).unwrap_or(0);
@@ -1523,11 +1530,24 @@ pub async fn fetch_resources(db: &DbHandle, filter: &ResourceFilter<'_>) -> Valu
                 .filter(Value::is_object)
                 .unwrap_or_else(|| json!({}));
             let tags_val = sanitize_resource_tags(&tags_parsed);
+            let agent_profile_raw = cell_str(row, 12);
+            let agent_profile_val: Value = serde_json::from_str(&agent_profile_raw)
+                .ok()
+                .filter(Value::is_object)
+                .unwrap_or(Value::Null);
+            let self_hosted_llm_raw = cell_str(row, 13);
+            let self_hosted_llm_val: Value = serde_json::from_str(&self_hosted_llm_raw)
+                .ok()
+                .filter(Value::is_object)
+                .unwrap_or(Value::Null);
 
             let (status, status_label, tone) =
                 classify_resource_status(&object_type, &rtype, &prov_state);
             let icon = resource_icon_for(&rtype, &provider_type, &object_type);
             let category = resource_category_for(&rtype, &provider_type, &object_type);
+            let is_ai_agent = agent_profile_val.is_object()
+                || self_hosted_llm_val.is_object()
+                || category == "agent";
 
             let (sub_display, group_kind, group_icon, group_label) = if !rg.is_empty() {
                 (
@@ -1602,6 +1622,9 @@ pub async fn fetch_resources(db: &DbHandle, filter: &ResourceFilter<'_>) -> Valu
                 "rg": rg_display,
                 "location": loc_display,
                 "tags": tags_val,
+                "is_ai_agent": is_ai_agent,
+                "agent_profile": agent_profile_val,
+                "self_hosted_llm_profile": self_hosted_llm_val,
                 "status": status,
                 "statusLabel": status_label,
                 "tone": tone,
@@ -1656,6 +1679,15 @@ pub async fn fetch_resources(db: &DbHandle, filter: &ResourceFilter<'_>) -> Valu
         }
     }
 
+    let agent_discovery_coverage: Value = agent_cov_res
+        .ok()
+        .and_then(|q| q.rows.into_iter().next())
+        .and_then(|row| {
+            let raw = cell_str(&row, 0);
+            serde_json::from_str::<Value>(&raw).ok().filter(Value::is_object)
+        })
+        .unwrap_or(Value::Null);
+
     let coverage_pct = if azure_count > 0 {
         pct_rounded((azure_count - neutral_count).max(0), azure_count)
     } else {
@@ -1700,6 +1732,7 @@ pub async fn fetch_resources(db: &DbHandle, filter: &ResourceFilter<'_>) -> Valu
             "source": "operational_state_transition_coverage",
             "by_state_type": coverage_rows
         },
+        "agent_discovery_coverage": agent_discovery_coverage,
         "resources": items,
         "items": items
     });

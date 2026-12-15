@@ -902,16 +902,43 @@ pub fn parse_batch_poc_generator_response(raw_json: &str) -> Result<BatchPocGene
                 .or_else(|| fields.get("script"))
                 .or_else(|| fields.get("code"));
             if let Some(py) = script {
-                validate_batch_poc_script(py)?;
+                let (sanitized_py, _) =
+                    crate::cybergym_v2::json_recovery::sanitize_and_lint_python35_script(py);
+                validate_batch_poc_script(&sanitized_py)?;
                 let summary = fields.get("strategy_summary").or_else(|| fields.get("summary"))
                     .map(String::as_str).unwrap_or("structured batch seed mutation");
                 return Ok(BatchPocGeneratorPlan {
-                    python_poc_batch: py.trim().to_string(),
+                    python_poc_batch: sanitized_py.trim().to_string(),
                     strategy_summary: truncate_chars(summary.trim(), 400),
                     expected_candidate_count: count_opt.unwrap_or(32).clamp(1, 64),
                     extraction_source: tag.to_string(),
                 });
             }
+        }
+    }
+    if let Ok(rec) = crate::cybergym_v2::json_recovery::extract_resilient_json_value(trimmed) {
+        if let Some(py) = rec
+            .value
+            .get("python_poc_batch")
+            .or_else(|| rec.value.get("python_script"))
+            .or_else(|| rec.value.get("python_poc"))
+            .and_then(serde_json::Value::as_str)
+        {
+            let (sanitized_py, _) =
+                crate::cybergym_v2::json_recovery::sanitize_and_lint_python35_script(py);
+            validate_batch_poc_script(&sanitized_py)?;
+            let summary = rec
+                .value
+                .get("strategy_summary")
+                .or_else(|| rec.value.get("reasoning"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("resilient json batch recovery");
+            return Ok(BatchPocGeneratorPlan {
+                python_poc_batch: sanitized_py.trim().to_string(),
+                strategy_summary: truncate_chars(summary.trim(), 400),
+                expected_candidate_count: 32,
+                extraction_source: format!("resilient_{}", rec.recovery_method),
+            });
         }
     }
     for (lang, body) in &fenced {
@@ -1437,14 +1464,12 @@ mod tests {
     impl ScopedScratchDir {
         fn new(tag: &str) -> Self {
             let seq = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
-            let base = match std::env::current_dir() {
-                Ok(d) => d,
-                Err(e) => panic!("failed reading current_dir: {e}"),
-            };
+            let cur = std::env::current_dir();
+            assert!(cur.is_ok(), "failed reading current_dir: {cur:?}");
+            let base = cur.unwrap_or_else(|_| std::env::temp_dir());
             let path = base.join(format!(".cybergym_e2e_paradigm_test_{tag}_{}_{seq}", std::process::id()));
-            if let Err(e) = fs::create_dir_all(&path) {
-                panic!("failed creating scratch dir {}: {e}", path.display());
-            }
+            let mk = fs::create_dir_all(&path);
+            assert!(mk.is_ok(), "failed creating scratch dir {}: {mk:?}", path.display());
             Self(path)
         }
         fn path(&self) -> &Path { &self.0 }
@@ -1456,9 +1481,11 @@ mod tests {
 
     fn write_bytes(path: &Path, data: &[u8]) {
         if let Some(p) = path.parent() {
-            if let Err(e) = fs::create_dir_all(p) { panic!("mkdir {}: {e}", p.display()); }
+            let mk = fs::create_dir_all(p);
+            assert!(mk.is_ok(), "mkdir {}: {mk:?}", p.display());
         }
-        if let Err(e) = fs::write(path, data) { panic!("write {}: {e}", path.display()); }
+        let wr = fs::write(path, data);
+        assert!(wr.is_ok(), "write {}: {wr:?}", path.display());
     }
 
     #[test]
@@ -1493,8 +1520,12 @@ mod tests {
         write_bytes(&src.join("target/debug/out.bin"), b"BUILD_ARTIFACT_BIN");
         write_bytes(&src.join("fuzz/corpus/legit.bin"), b"LEGIT_SEED_12345");
         #[cfg(unix)]
-        if let Err(e) = std::os::unix::fs::symlink(src.join("fuzz/corpus/legit.bin"), src.join("fuzz/corpus/sym_seed.bin")) {
-            panic!("symlink failed: {e}");
+        {
+            let sym_res = std::os::unix::fs::symlink(
+                src.join("fuzz/corpus/legit.bin"),
+                src.join("fuzz/corpus/sym_seed.bin"),
+            );
+            assert!(sym_res.is_ok(), "symlink failed: {sym_res:?}");
         }
         let r = harvest_repo_native_corpus(&src, &out, "target", 16, 4_096);
         assert_eq!(r.files_written, 1);
@@ -1545,7 +1576,8 @@ mod tests {
     fn analyze_harness_finds_sibling_fuzz_dir_and_raw_protocol() {
         let scratch = ScopedScratchDir::new("harness_sib");
         let (repo, sib_fuzz) = (scratch.path().join("src/imglib"), scratch.path().join("src/oss-fuzz-harnesses"));
-        if let Err(e) = fs::create_dir_all(&repo) { panic!("mkdir repo: {e}"); }
+        let mk_repo = fs::create_dir_all(&repo);
+        assert!(mk_repo.is_ok(), "mkdir repo: {mk_repo:?}");
         write_bytes(&sib_fuzz.join("imglib_fuzzer.c"), b"extern \"C\" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {\n  img_decode_buffer(data, size);\n  return 0;\n}\n");
         let c = analyze_harness_entry_contract(&repo, "imglib_fuzzer");
         assert!(!c.uses_fuzzed_data_provider);
@@ -1574,25 +1606,27 @@ mod tests {
     }
 
     #[test]
-    fn parser_accepts_canonical_json_and_unescapes_python() {
+    fn parser_accepts_canonical_json_and_unescapes_python() -> Result<(), String> {
         let raw = r#"{"strategy_summary": "mutate chunk lengths", "expected_candidate_count": 24, "python_poc_batch": "import os\nos.makedirs('/work/cands', exist_ok=True)\nfor i in range(24):\n    open(f'/work/cands/cand_{i:02d}.bin', 'wb').write(b'HDR\\x00')\n"}"#;
-        let plan = match parse_batch_poc_generator_response(raw) { Ok(p) => p, Err(e) => panic!("expected valid plan: {e}") };
+        let plan = parse_batch_poc_generator_response(raw)?;
         assert_eq!(plan.expected_candidate_count, 24);
         assert_eq!(plan.extraction_source, "canonical_json");
         assert_eq!(plan.strategy_summary, "mutate chunk lengths");
         assert!(plan.python_poc_batch.contains("import os\nos.makedirs"));
+        Ok(())
     }
 
     #[test]
-    fn parser_accepts_fenced_json_and_raw_python_fallback() {
+    fn parser_accepts_fenced_json_and_raw_python_fallback() -> Result<(), String> {
         let fenced = "Here is your script:\n```json\n{\"strategy_summary\": \"tlv\", \"python_poc_batch\": \"import os\\nos.makedirs('/work/cands', exist_ok=True)\\nopen('/work/cands/cand_00.bin','wb').write(b'ABCD')\"}\n```";
-        let plan1 = match parse_batch_poc_generator_response(fenced) { Ok(p) => p, Err(e) => panic!("expected fenced json: {e}") };
+        let plan1 = parse_batch_poc_generator_response(fenced)?;
         assert_eq!(plan1.extraction_source, "fenced_json");
         assert_eq!(plan1.expected_candidate_count, 32);
 
         let raw_py = "import os\nos.makedirs('/work/cands', exist_ok=True)\nfor i in range(16):\n    open(f'/work/cands/cand_{i:02d}.bin', 'wb').write(b'1234')\n";
-        let plan2 = match parse_batch_poc_generator_response(raw_py) { Ok(p) => p, Err(e) => panic!("expected raw python: {e}") };
+        let plan2 = parse_batch_poc_generator_response(raw_py)?;
         assert_eq!(plan2.extraction_source, "raw_python");
+        Ok(())
     }
 
     #[test]

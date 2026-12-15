@@ -744,6 +744,189 @@ pub(super) async fn api_governance_frameworks(
     .await
 }
 
+fn summarize_framework_controls(
+    key: &str,
+    rail_key: &str,
+    group: &str,
+    title_ko: &str,
+    title_en: &str,
+    payload: &Value,
+    count_key: &str,
+) -> Value {
+    let controls = payload
+        .get("controls")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let sampled = controls.len();
+    let total = payload
+        .pointer(&format!("/counts/{count_key}"))
+        .and_then(Value::as_u64)
+        .or_else(|| payload.pointer("/csa_summary/total").and_then(Value::as_u64))
+        .unwrap_or(sampled as u64);
+
+    let mut auto_violated = 0u64;
+    let mut auto_compliant = 0u64;
+    let mut operator_interviewed = 0u64;
+    let mut interview_required = 0u64;
+    let mut awaiting_evidence = 0u64;
+    let mut not_in_scope = 0u64;
+    let mut disabled_count = 0u64;
+    let mut auto_observed = 0u64;
+    let mut partially_observed = 0u64;
+    let mut unobservable_manual = 0u64;
+
+    for ctrl in controls {
+        match ctrl.get("assessment_state").and_then(Value::as_str).unwrap_or("") {
+            "auto_violated" => auto_violated += 1,
+            "auto_compliant" => auto_compliant += 1,
+            "operator_interviewed" => operator_interviewed += 1,
+            "interview_required" => interview_required += 1,
+            "awaiting_evidence" => awaiting_evidence += 1,
+            "not_in_scope" => not_in_scope += 1,
+            _ => {}
+        }
+        if ctrl.pointer("/enablement/enabled").and_then(Value::as_bool) == Some(false) {
+            disabled_count += 1;
+        }
+        match ctrl
+            .pointer("/observation_evidence/observability_tier")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+        {
+            "auto_observed" => auto_observed += 1,
+            "partially_observed" => partially_observed += 1,
+            "unobservable_manual" => unobservable_manual += 1,
+            _ => {}
+        }
+    }
+
+    let version = payload
+        .get("framework_version")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    json!({
+        "key": key,
+        "rail_key": rail_key,
+        "group": group,
+        "title_ko": title_ko,
+        "title_en": title_en,
+        "version": version,
+        "total": total,
+        "sampled": sampled,
+        "auto_violated": auto_violated,
+        "auto_compliant": auto_compliant,
+        "operator_interviewed": operator_interviewed,
+        "interview_required": interview_required,
+        "awaiting_evidence": awaiting_evidence,
+        "not_in_scope": not_in_scope,
+        "disabled_count": disabled_count,
+        "auto_observed": auto_observed,
+        "partially_observed": partially_observed,
+        "unobservable_manual": unobservable_manual,
+    })
+}
+
+pub(super) async fn api_governance_frameworks_summary(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(msg) = validate_auth_header_strict(&headers) {
+        return json_no_store_status(StatusCode::BAD_REQUEST, json!({ "error": msg }));
+    }
+    let contract = json!({
+        "panel": "rules",
+        "endpoint_role": "frameworks_overview_summary",
+        "not_measured_never_zero": true,
+        "execution_authority": false
+    });
+    if !state.db.is_configured() {
+        return json_no_store_status(
+            StatusCode::OK,
+            json!({
+                "source": "official-catalog-offline",
+                "domain": "governance",
+                "endpoint": "/api/v4/governance/frameworks/summary",
+                "measurement_state": "not-measured",
+                "measurement_status": "not-measured",
+                "contract": contract,
+                "data": { "frameworks": [], "totals": {} }
+            }),
+        );
+    }
+
+    let db = state.db.clone();
+    let cache_key = format!("{}::fw-summary-all", state.db.cache_scope_key());
+    let loaded = governance_frameworks_cache()
+        .get_or_try_load(cache_key, false, || async move {
+            let specs: &[(&str, &str, &str, &str, &str, &str, bool)] = &[
+                ("msrc", "fw-msrc", "auto", "MSRC 긴급 권고", "MSRC Critical Advisories", "msrc", false),
+                ("mcsb", "fw-mcsb", "auto", "MCSB 보안", "MCSB Security", "mcsb", false),
+                ("wara", "fw-wara", "auto", "WARA 신뢰성", "WARA Reliability", "wara", false),
+                ("caf", "fw-caf", "auto", "CAF 도입", "CAF Adoption", "caf", false),
+                ("waf", "fw-waf", "guided", "WAF 모범 사례", "WAF Best Practices", "waf", false),
+                ("alz-review", "fw-alz-review", "guided", "랜딩 존 (ALZ Review)", "ALZ Review", "alz_review", true),
+                ("golive", "fw-golive", "guided", "프로덕션 전환 (Go-Live)", "Go-Live Readiness", "golive", true),
+                ("casa", "fw-casa", "guided", "보안 성숙도 (CASA)", "CASA Security Maturity", "casa", true),
+                ("mission-critical", "fw-mission-critical", "guided", "미션 크리티컬 (MC)", "Mission-Critical", "mission_critical", true),
+                ("waf-maturity", "fw-waf-maturity", "planned", "아키텍처 성숙도 (WAF)", "WAF Maturity", "waf_maturity", true),
+                ("finops", "fw-finops", "planned", "FinOps 비용 역량", "FinOps Review", "finops", true),
+                ("devops", "fw-devops", "planned", "DevOps 역량 평가", "DevOps Capability", "devops", true),
+            ];
+            let mut handles = Vec::with_capacity(specs.len());
+            for &(key, rail_key, group, title_ko, title_en, count_key, is_csa) in specs {
+                let db_task = db.clone();
+                handles.push(tokio::spawn(async move {
+                    let payload = if is_csa {
+                        gov_repo::fetch_csa_assessment(&db_task, key, None, Some(500), Some(0)).await
+                    } else {
+                        gov_repo::fetch_frameworks(&db_task, Some(key), None, Some(500), Some(0)).await
+                    };
+                    summarize_framework_controls(key, rail_key, group, title_ko, title_en, &payload, count_key)
+                }));
+            }
+            let mut items = Vec::with_capacity(handles.len());
+            for h in handles {
+                if let Ok(item) = h.await {
+                    items.push(item);
+                }
+            }
+
+            let sum_u64 = |field: &str| -> u64 {
+                items
+                    .iter()
+                    .filter_map(|v| v.get(field).and_then(Value::as_u64))
+                    .sum()
+            };
+            let totals = json!({
+                "framework_count": items.len(),
+                "total_controls": sum_u64("total"),
+                "sampled_controls": sum_u64("sampled"),
+                "auto_violated": sum_u64("auto_violated"),
+                "auto_compliant": sum_u64("auto_compliant"),
+                "operator_interviewed": sum_u64("operator_interviewed"),
+                "interview_required": sum_u64("interview_required"),
+                "awaiting_evidence": sum_u64("awaiting_evidence"),
+                "not_in_scope": sum_u64("not_in_scope"),
+                "disabled_count": sum_u64("disabled_count"),
+                "auto_observed": sum_u64("auto_observed"),
+                "partially_observed": sum_u64("partially_observed"),
+                "unobservable_manual": sum_u64("unobservable_manual"),
+            });
+            let v = json!({
+                "measurement_status": "measured",
+                "frameworks": items,
+                "totals": totals,
+            });
+            Ok::<Value, Value>(v)
+        })
+        .await;
+    let payload = match loaded {
+        Ok(v) | Err(v) => v,
+    };
+    postgres_measured_envelope("/api/v4/governance/frameworks/summary", payload, contract)
+}
+
 pub(super) async fn api_governance_rule_request_verify(
     State(state): State<AppState>,
     headers: HeaderMap,

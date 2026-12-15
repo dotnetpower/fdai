@@ -541,39 +541,46 @@ pub(super) fn expand_preflight_ontology_seeds(
 
 /// Decides whether the expensive pre-flight 3-hop recursive ontology walk + empirical enrichment
 /// (`query_multihop_ontology_graph`) is warranted for this turn.
-/// Simple read-only inventory/list/summary queries already have complete measured data from Step 2;
-/// running 2x 3-hop DB sweeps there adds 1.0-1.3s of latency with zero benefit.
+/// Simple read-only inventory/list/summary queries and non-resource ledger focus queries (such as
+/// detection-readiness, policy evaluation, HIL, code security, or audit items) already have complete
+/// measured data from Step 2; running 2x 3-hop DB sweeps there adds 1.0-1.5s of latency with zero
+/// topology edges.
 #[must_use]
 pub(super) fn prompt_needs_preflight_multihop_graph(
     prompt: &str,
     semantic_form: Option<&fdai_domain_core::conversation_grounding::SemanticQuestionForm>,
     tool_bundle: &AutonomousToolBundle,
+    is_non_resource_focus: bool,
 ) -> bool {
     if tool_bundle.network_report.is_some() {
         return true;
     }
-    if semantic_form.is_some_and(|f| f.needs_inference || f.needs_forecast) {
-        return true;
-    }
     let p_lc = prompt.to_ascii_lowercase();
-    prompt.contains("계통")
+    let explicit_topology_ask = prompt.contains("계통")
         || prompt.contains("의존")
         || prompt.contains("연결")
-        || prompt.contains("영향")
         || prompt.contains("파급")
-        || prompt.contains("원인")
-        || prompt.contains("인과")
         || prompt.contains("토폴로지")
         || prompt.contains("전파")
-        || prompt.contains("예측")
-        || prompt.contains("상관")
         || p_lc.contains("topology")
         || p_lc.contains("dependenc")
         || p_lc.contains("blast")
+        || p_lc.contains("lineage")
+        || p_lc.contains("propagat");
+    if is_non_resource_focus {
+        return explicit_topology_ask;
+    }
+    if semantic_form.is_some_and(|f| f.needs_inference || f.needs_forecast) {
+        return true;
+    }
+    explicit_topology_ask
+        || prompt.contains("영향")
+        || prompt.contains("원인")
+        || prompt.contains("인과")
+        || prompt.contains("예측")
+        || prompt.contains("상관")
         || p_lc.contains("causal")
         || p_lc.contains("root cause")
-        || p_lc.contains("lineage")
-        || p_lc.contains("propagat")
         || p_lc.contains("forecast")
         || p_lc.contains("correlat")
 }

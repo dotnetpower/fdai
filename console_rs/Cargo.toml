@@ -19,6 +19,7 @@ fdai-contracts = { path = "../crates/contracts/fdai-contracts" }
 fdai-domain-core = { path = "../crates/core/fdai-domain-core" }
 fdai-http-runtime = { path = "../crates/adapters/fdai-http-runtime" }
 fdai-pdf-extract = { path = "../crates/adapters/fdai-pdf-extract" }
+fdai-xlsx-export = { path = "../crates/adapters/fdai-xlsx-export" }
 flate2 = { workspace = true }
 futures-util = { workspace = true }
 http-body-util = { workspace = true }

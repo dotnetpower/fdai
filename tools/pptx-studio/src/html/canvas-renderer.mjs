@@ -1,4 +1,5 @@
 /** Render normalized Slide Scenes into a 1:1 1536x864 (16:9) HTML Canvas preview with speaker notes. */
+import { resolveSlideDimensions } from "../ooxml/aspect-ratios.mjs";
 import {
   CANVAS_HEIGHT_PX,
   CANVAS_WIDTH_PX,
@@ -7,6 +8,7 @@ import {
   inToPx,
   ptToPx,
 } from "../xml-utils.mjs";
+import { renderChartHtml, renderTableHtml, renderVectorPathHtml } from "./native-primitives-html.mjs";
 
 function cssColor(spec) {
   if (!spec) return "transparent";
@@ -120,11 +122,29 @@ function renderTextHtml(textSpec, theme) {
           const ls = run.letterSpacingPt !== undefined
             ? `letter-spacing:${ptToPx(run.letterSpacingPt)}px;`
             : "";
+          const decoParts = [];
+          if (run.underline ?? textSpec.underline) decoParts.push("underline");
+          if (run.strike ?? textSpec.strike) decoParts.push("line-through");
+          const deco = decoParts.length > 0 ? `text-decoration:${decoParts.join(" ")};` : "";
+          const hl = run.highlight ? `background:${cssColor(run.highlight)};padding:0 2px;border-radius:3px;` : "";
+          const va = run.superscript ? "vertical-align:super;font-size:0.72em;" : (run.subscript ? "vertical-align:sub;font-size:0.72em;" : "");
           const escaped = escXml(run.text ?? "").replaceAll("\n", "<br/>");
-          return `<span style="font-family:${ff};font-size:${sizePx}px;font-weight:${weight};font-style:${style};${colorCss}${ls}">${escaped}</span>`;
+          const innerSpan = `<span style="font-family:${ff};font-size:${sizePx}px;font-weight:${weight};font-style:${style};${colorCss}${ls}${deco}${hl}${va}">${escaped}</span>`;
+          if (run.link?.url || typeof run.link === "string") {
+            const href = escXml(typeof run.link === "string" ? run.link : run.link.url);
+            return `<a href="${href}" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline;">${innerSpan}</a>`;
+          }
+          return innerSpan;
         })
         .join("");
-      return `<p style="margin:0 0 ${mb}px 0;text-align:${pAlign};line-height:${lh};word-break:keep-all;">${spans}</p>`;
+      const bulSpec = para.bullet ?? textSpec.bullet;
+      const numSpec = para.numbered ?? textSpec.numbered;
+      const lvl = Math.max(0, Math.min(8, Math.round(Number(para.level ?? 0))));
+      const indentPx = (bulSpec || numSpec) ? (lvl + 1) * 18 : 0;
+      const prefix = numSpec
+        ? `<span style="display:inline-block;min-width:18px;font-weight:700;">${(para.startAt ?? 1)}.</span>`
+        : (bulSpec ? `<span style="display:inline-block;min-width:14px;">${escXml(typeof bulSpec === "string" ? bulSpec : "•")}</span>` : "");
+      return `<p style="margin:0 0 ${mb}px ${indentPx}px;text-align:${pAlign};line-height:${lh};word-break:keep-all;">${prefix}${spans}</p>`;
     })
     .join("");
 
@@ -209,6 +229,63 @@ function buildMetaAttrs(prim, slideIdx, counter, effectiveAnim = null) {
   return `data-prim-id="${primId}" data-name="${escXml(rawName)}" data-kind="${escXml(prim.kind ?? "")}" data-ir-field="${escXml(irField)}" data-selectable="${selectable ? "true" : "false"}" data-x="${x}" data-y="${y}" data-w="${w}" data-h="${h}"${animAttrs}${morphAttr}`;
 }
 
+function renderConnectorHtml(prim, metaAttrs) {
+  const raw = Array.isArray(prim.points) && prim.points.length >= 2
+    ? prim.points
+    : [
+      [Number(prim.x1 ?? prim.x ?? 0), Number(prim.y1 ?? prim.y ?? 0)],
+      [Number(prim.x2 ?? (prim.x ?? 0) + (prim.w ?? 0)), Number(prim.y2 ?? (prim.y ?? 0) + (prim.h ?? 0))],
+    ];
+  const pts = raw
+    .map((p) => [inToPx(Number(p[0])), inToPx(Number(p[1]))])
+    .filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]));
+  if (pts.length < 2) return "";
+
+  const pad = 10;
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+  const minX = Math.min(...xs) - pad;
+  const minY = Math.min(...ys) - pad;
+  const maxX = Math.max(...xs) + pad;
+  const maxY = Math.max(...ys) + pad;
+  const w = Math.max(20, Math.round(maxX - minX));
+  const h = Math.max(20, Math.round(maxY - minY));
+
+  const rel = pts.map(([x, y]) => [Number((x - minX).toFixed(1)), Number((y - minY).toFixed(1))]);
+  const stroke = cssColor(prim.color ?? "64748B");
+  const sw = Math.max(1, Number(ptToPx(prim.widthPt ?? 1.0)));
+  const dashMap = { dash: "5,3.5", sysDash: "4,3", dot: "2,2.5", lgDash: "8,4" };
+  const dashAttr = prim.dash && prim.dash !== "solid"
+    ? ` stroke-dasharray="${dashMap[prim.dash] ?? "5,3.5"}"`
+    : "";
+
+  const arrowLen = prim.arrowSize === "lg" ? 9 : prim.arrowSize === "med" ? 7.5 : 6;
+  const arrowHalfW = arrowLen * 0.48;
+  const buildArrow = (from, to, type) => {
+    if (!type || type === "none") return "";
+    const dx = to[0] - from[0];
+    const dy = to[1] - from[1];
+    const dist = Math.hypot(dx, dy);
+    if (dist < 0.5) return "";
+    const ux = dx / dist;
+    const uy = dy / dist;
+    const bx = to[0] - ux * arrowLen;
+    const by = to[1] - uy * arrowLen;
+    const px = -uy * arrowHalfW;
+    const py = ux * arrowHalfW;
+    const p1 = `${to[0].toFixed(1)},${to[1].toFixed(1)}`;
+    const p2 = `${(bx + px).toFixed(1)},${(by + py).toFixed(1)}`;
+    const p3 = `${(bx - px).toFixed(1)},${(by - py).toFixed(1)}`;
+    return `<polygon points="${p1} ${p2} ${p3}" fill="${stroke}"/>`;
+  };
+
+  const headArrow = buildArrow(rel[1], rel[0], prim.headEnd ?? "none");
+  const tailArrow = buildArrow(rel[rel.length - 2], rel[rel.length - 1], prim.tailEnd ?? "triangle");
+  const pointsAttr = rel.map(([x, y]) => `${x},${y}`).join(" ");
+
+  return `<svg class="ps-el ps-connector" ${metaAttrs} viewBox="0 0 ${w} ${h}" style="left:${minX.toFixed(1)}px;top:${minY.toFixed(1)}px;width:${w}px;height:${h}px;overflow:visible;pointer-events:none;"><polyline points="${pointsAttr}" fill="none" stroke="${stroke}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"${dashAttr}/>${headArrow}${tailArrow}</svg>`;
+}
+
 function renderPrimitiveHtml(prim, theme, mediaDataUrls, slideIdx = 0, counter = { n: 0 }, parentAnim = null) {
   const effectiveAnim = prim.animate !== undefined ? prim.animate : parentAnim;
   if (prim.kind === "group") {
@@ -217,36 +294,67 @@ function renderPrimitiveHtml(prim, theme, mediaDataUrls, slideIdx = 0, counter =
       .join("\n");
   }
 
+  const metaAttrs = buildMetaAttrs(prim, slideIdx, counter, effectiveAnim);
+
+  if (prim.kind === "table") {
+    return renderTableHtml(prim, metaAttrs, theme);
+  }
+  if (prim.kind === "chart") {
+    return renderChartHtml(prim, metaAttrs, theme);
+  }
+  if (prim.kind === "vectorPath") {
+    return renderVectorPathHtml(prim, metaAttrs);
+  }
+  if (prim.kind === "connector") {
+    return renderConnectorHtml(prim, metaAttrs);
+  }
+
   const left = inToPx(prim.x);
   const top = inToPx(prim.y);
   const width = inToPx(prim.w);
   const height = inToPx(prim.h);
-  const metaAttrs = buildMetaAttrs(prim, slideIdx, counter, effectiveAnim);
+  const rotCss = Number(prim.rotationDeg) ? `transform:rotate(${Number(prim.rotationDeg)}deg);` : "";
 
   if (prim.kind === "shape") {
     const bg = cssBackground(prim.fill);
+    const borderStyle = prim.border?.dash === "dot"
+      ? "dotted"
+      : prim.border?.dash && prim.border.dash !== "solid"
+        ? "dashed"
+        : "solid";
     const border = prim.border && prim.border !== "none"
-      ? `border:${ptToPx(prim.border.widthPt ?? 1)}px solid ${cssColor(prim.border)};`
+      ? `border:${ptToPx(prim.border.widthPt ?? 1)}px ${borderStyle} ${cssColor(prim.border)};`
       : "";
     const shadow = prim.shadow ? `box-shadow:${cssShadow(prim.shadow)};` : "";
     const radius = cssRadius(prim.geom ?? "rect", prim.cornerRadius, prim.w, prim.h);
     const inner = prim.text ? renderTextHtml(prim.text, theme) : "";
-    return `<div class="ps-el ps-shape" ${metaAttrs} style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;background:${bg};border-radius:${radius};${border}${shadow}">${inner}</div>`;
+    return `<div class="ps-el ps-shape" ${metaAttrs} style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;background:${bg};border-radius:${radius};${border}${shadow}${rotCss}">${inner}</div>`;
   }
 
   if (prim.kind === "text") {
-    return `<div class="ps-el ps-text" ${metaAttrs} style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;">${renderTextHtml(prim, theme)}</div>`;
+    return `<div class="ps-el ps-text" ${metaAttrs} style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;${rotCss}">${renderTextHtml(prim, theme)}</div>`;
   }
 
   if (prim.kind === "image" || prim.kind === "svg") {
     const rawSrc = mediaDataUrls.get(prim.svgKey) ?? mediaDataUrls.get(prim.pngKey) ?? "";
     const src = isSafeImageDataUrl(rawSrc) ? rawSrc : "";
-    const radius = prim.mask === "roundRect"
-      ? cssRadius("roundRect", prim.cornerRadius ?? 4500, prim.w, prim.h)
-      : "0px";
+    const radius = prim.mask === "ellipse"
+      ? "9999px"
+      : (prim.mask === "roundRect"
+        ? cssRadius("roundRect", prim.cornerRadius ?? 4500, prim.w, prim.h)
+        : "0px");
+    const clip = prim.mask === "diamond"
+      ? "clip-path:polygon(50% 0%,100% 50%,50% 100%,0% 50%);"
+      : (prim.mask === "hexagon"
+        ? "clip-path:polygon(25% 0%,75% 0%,100% 50%,75% 100%,25% 100%,0% 50%);"
+        : "");
     const shadow = prim.shadow ? `box-shadow:${cssShadow(prim.shadow)};` : "";
     const fit = prim.fit ?? (prim.kind === "svg" ? "contain" : "cover");
-    return `<img class="ps-el ps-media" ${metaAttrs} src="${src}" alt="${escXml(prim.alt ?? prim.name ?? "")}" style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;border-radius:${radius};object-fit:${fit};${shadow}"/>`;
+    if (!src) {
+      const label = escXml(prim.alt ?? prim.name ?? "Media Asset");
+      return `<div class="ps-el ps-media ps-media-placeholder" ${metaAttrs} style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;border-radius:${radius};${clip}${shadow}${rotCss}display:flex;align-items:center;justify-content:center;background:#F1F5F9;border:1px dashed #94A3B8;color:#475569;font-size:14px;font-weight:600;">${label}</div>`;
+    }
+    return `<img class="ps-el ps-media" ${metaAttrs} src="${src}" alt="${escXml(prim.alt ?? prim.name ?? "")}" style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;border-radius:${radius};${clip}object-fit:${fit};${shadow}${rotCss}"/>`;
   }
 
   return "";
@@ -316,6 +424,9 @@ export function collectSceneMotionSummary(scenes = []) {
  * Render all scenes into a standalone interactive 16:9 HTML Canvas preview document.
  */
 export function renderHtmlPreview({ meta, theme, scenes, mediaRegistry }) {
+  const dims = resolveSlideDimensions(meta?.aspectRatio ?? "16:9");
+  const canvasW = dims.id === "16:9" ? CANVAS_WIDTH_PX : Math.round(inToPx(dims.widthIn));
+  const canvasH = dims.id === "16:9" ? CANVAS_HEIGHT_PX : Math.round(inToPx(dims.heightIn));
   const mediaDataUrls = new Map();
   for (const [key, item] of mediaRegistry.entries()) {
     const ext = item.ext.toLowerCase().replace(/^\./, "");
@@ -360,7 +471,7 @@ export function renderHtmlPreview({ meta, theme, scenes, mediaRegistry }) {
       font-family: 'Pretendard', 'Malgun Gothic', 'Segoe UI', sans-serif;
     }
     .ps-header {
-      max-width: ${CANVAS_WIDTH_PX}px;
+      max-width: ${canvasW}px;
       margin: 0 auto 24px auto;
       display: flex;
       align-items: center;
@@ -377,13 +488,13 @@ export function renderHtmlPreview({ meta, theme, scenes, mediaRegistry }) {
       align-items: center;
     }
     .ps-slide-card {
-      width: ${CANVAS_WIDTH_PX}px;
+      width: ${canvasW}px;
       max-width: 100%;
     }
     .ps-slide {
       position: relative;
-      width: ${CANVAS_WIDTH_PX}px;
-      height: ${CANVAS_HEIGHT_PX}px;
+      width: ${canvasW}px;
+      height: ${canvasH}px;
       overflow: hidden;
       border-radius: 12px;
       box-shadow: 0 24px 64px rgba(0,0,0,0.45);
@@ -424,7 +535,7 @@ export function renderHtmlPreview({ meta, theme, scenes, mediaRegistry }) {
 <body>
   <header class="ps-header">
     <h1>${escXml(meta?.title ?? "FDAI Keynote Preview")}</h1>
-    <span>16:9 Canvas (${CANVAS_WIDTH_PX}x${CANVAS_HEIGHT_PX}) | ${scenes.length} Slides</span>
+    <span>${escXml(dims.id)} Canvas (${canvasW}x${canvasH}) | ${scenes.length} Slides</span>
   </header>
   <main class="ps-deck">
     ${slidesHtml}

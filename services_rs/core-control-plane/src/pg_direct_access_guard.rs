@@ -851,24 +851,75 @@ impl PgDirectAccessGuardState {
             loop {
                 ticker.tick().await;
                 let now_iso = fdai_http_runtime::format_utc_rfc3339_now();
-                let (alerts_count, not_measured) = st
-                    .inner
-                    .read()
-                    .map(|g| (g.recent_alerts.len(), g.readiness.not_measured_reason()))
-                    .unwrap_or((0, Some("pg_direct_access_guard_lock_unavailable")));
-                let ready = not_measured.is_none();
-                let val = json!({
-                    "source_id": "pg-direct-access",
-                    "domain": "logs",
-                    "owner_agent": "Heimdall",
-                    "status": if ready { "healthy" } else { "not-measured" },
-                    "coverage": if ready { "ready" } else { "partial" },
-                    "freshness": if ready { "fresh" } else { "unavailable" },
-                    "alerts_retained": alerts_count,
-                    "observed_at": now_iso,
-                    "reason_codes": not_measured.into_iter().collect::<Vec<_>>(),
-                });
+                let mut live_log_conn: Option<bool> = None;
+                let mut live_prefix_valid: Option<bool> = None;
+                let mut live_pgaudit: Option<bool> = None;
+                let mut pg_stat_ok = false;
                 if let Ok(cfg) = fdai_http_runtime::pg_adapter::PgConnectionConfig::from_dsn(&dsn) {
+                    if let Ok(qr) = fdai_http_runtime::pg_adapter::PgWireClient::query_once(
+                        &cfg,
+                        "SELECT name, COALESCE(setting, '') FROM pg_settings \
+                         WHERE name IN ('log_connections', 'log_line_prefix', 'shared_preload_libraries')",
+                    )
+                    .await
+                    {
+                        pg_stat_ok = true;
+                        for row in &qr.rows {
+                            let name = row.first().and_then(|c| c.as_deref()).unwrap_or("");
+                            let setting = row.get(1).and_then(|c| c.as_deref()).unwrap_or("");
+                            if name == "log_connections" {
+                                live_log_conn = Some(setting.eq_ignore_ascii_case("on"));
+                            } else if name == "log_line_prefix" {
+                                live_prefix_valid = Some(
+                                    setting.contains("%a")
+                                        && setting.contains("%u")
+                                        && setting.contains("%h"),
+                                );
+                            } else if name == "shared_preload_libraries" {
+                                live_pgaudit =
+                                    Some(setting.to_ascii_lowercase().contains("pgaudit"));
+                            }
+                        }
+                    }
+                    if let Ok(mut g) = st.inner.write() {
+                        g.readiness.pg_stat_activity_enabled = pg_stat_ok;
+                        if live_log_conn.is_some() {
+                            g.readiness.log_connections_enabled = live_log_conn;
+                        }
+                        if live_prefix_valid.is_some() {
+                            g.readiness.log_line_prefix_valid = live_prefix_valid;
+                        }
+                        if live_pgaudit.is_some() {
+                            g.readiness.pgaudit_enabled = live_pgaudit;
+                        }
+                    }
+                    let (alerts_count, not_measured, prefix_valid) = st
+                        .inner
+                        .read()
+                        .map(|g| {
+                            (
+                                g.recent_alerts.len(),
+                                g.readiness.not_measured_reason(),
+                                g.readiness.log_line_prefix_valid,
+                            )
+                        })
+                        .unwrap_or((0, Some("pg_direct_access_guard_lock_unavailable"), None));
+                    let mut reasons: Vec<&'static str> = not_measured.into_iter().collect();
+                    if prefix_valid == Some(false) {
+                        reasons.push("pg_log_line_prefix_incomplete");
+                    }
+                    let ready = pg_stat_ok && reasons.is_empty();
+                    let val = json!({
+                        "source_id": "pg-direct-access",
+                        "domain": "logs",
+                        "owner_agent": "Heimdall",
+                        "status": if ready { "healthy" } else if pg_stat_ok { "degraded" } else { "not-measured" },
+                        "coverage": if ready { "complete" } else if pg_stat_ok { "partial_session_only" } else { "unavailable" },
+                        "freshness": if pg_stat_ok { "fresh" } else { "unavailable" },
+                        "alerts_retained": alerts_count,
+                        "observed_at": now_iso,
+                        "reason_codes": reasons,
+                    });
                     let k = fdai_http_runtime::pg_adapter::pg_quote_literal("observation-campaign:source:pg-direct-access");
                     let v = fdai_http_runtime::pg_adapter::pg_quote_literal(&val.to_string());
                     let sql = format!(

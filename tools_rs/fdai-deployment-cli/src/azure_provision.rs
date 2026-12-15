@@ -18,8 +18,17 @@ Usage:
   fdaictl [--help | --version | version [--output json]]
   fdaictl provision [azure | aks-observer] [OPTIONS]
   fdaictl teardown azure --resource-group <rg> --confirm-delete-rg <rg> [--entra-app-id <app-id>]
+  fdaictl log [inspect | analyze | interactive] <paths...> [OPTIONS]
+  fdaictl entitlement status [--output text|json]
+  fdaictl copilot status [--output text|json]
+  fdaictl report [sample | render | analyze] [OPTIONS]
+  fdaictl analyze <input.csv|tsv|json|jsonl|-> --out <path.xlsx> [OPTIONS]
 
 Examples:
+  fdaictl log inspect ./logs/
+  fdaictl log analyze ./logs/ --date 2026-10-01 --report-html ./report.html --report-xlsx ./report.xlsx --copilot auto
+  fdaictl entitlement status --output json
+  fdaictl copilot status
   scripts/deployment/azure/fdai-up.sh --source . --region koreacentral
   fdaictl provision azure --source . --region koreacentral --dry-run
   fdaictl provision azure --hub . --hub-public-key /trusted/release-hub-public.pem --region koreacentral

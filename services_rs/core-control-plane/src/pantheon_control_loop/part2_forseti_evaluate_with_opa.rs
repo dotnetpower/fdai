@@ -459,6 +459,38 @@ pub(super) async fn forseti_evaluate_with_opa(
         "observed_at": now_iso,
     });
     let _ = upsert_state_kv(&mut client, "observation-campaign:source:rules", &health_val).await;
+    if filter_ids.is_none() {
+        let total_checks = compliant_checks + current_open.len() + abstained_checks;
+        let baseline_latest = json!({
+            "completed_at": now_iso,
+            "violated_count": current_open.len(),
+            "compliant_count": compliant_checks,
+            "abstained_count": abstained_checks,
+            "total_evaluated": total_checks,
+            "resources_scanned": candidates.len(),
+            "active_rules_loaded": active_rules_count,
+            "policy_engine": "opa-rego",
+            "assessed_by": "Forseti",
+            "source": PANTHEON_EVALUATOR_IDENTITY,
+        });
+        let _ = upsert_state_kv(&mut client, "baseline-evaluation:latest", &baseline_latest).await;
+        let baseline_coverage = json!({
+            "completed_at": now_iso,
+            "evaluated_resources": candidates.len(),
+            "violated_count": current_open.len(),
+            "compliant_count": compliant_checks,
+            "abstained_count": abstained_checks,
+            "active_rules_loaded": active_rules_count,
+            "coverage_pct": if candidates.is_empty() { 0.0 } else { 100.0 },
+            "source": PANTHEON_EVALUATOR_IDENTITY,
+        });
+        let _ = upsert_state_kv(
+            &mut client,
+            "baseline-evaluation:latest:coverage",
+            &baseline_coverage,
+        )
+        .await;
+    }
     let _ = client.terminate().await;
 
     Ok(ForsetiEvalReport {

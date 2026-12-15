@@ -1,0 +1,25 @@
+[package]
+name = "fdai-log"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Pure-Rust bounded-memory streaming security log analyzer CLI for multi-hundred-GB Entra Sign-in, M365 Unified Audit, ARM Activity, and custom logs"
+
+[[bin]]
+name = "fdai-log"
+path = "src/main.rs"
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+fdai-contracts = { path = "../../crates/contracts/fdai-contracts" }
+fdai-domain-core = { path = "../../crates/core/fdai-domain-core" }
+fdai-xlsx-export = { path = "../../crates/adapters/fdai-xlsx-export" }
+flate2 = { workspace = true }
+ring = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

@@ -120,6 +120,11 @@ export function applyBlueprintToScene(scene, theme) {
       }
     }
 
+    if (next.kind === "connector" && needMarginScale && Array.isArray(next.points)) {
+      next.points = next.points.map(([px, py]) => [mapX(px), py]);
+      return next;
+    }
+
     if (next.kind === "text") {
       if (convertDark && next.color) {
         next.color = mapLightColorToDark(next.color, theme);

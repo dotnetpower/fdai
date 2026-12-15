@@ -1,0 +1,24 @@
+schema_version: 1.0.0
+kind: config-baseline
+id: object-storage.hardening.baseline
+version: 1.0.0
+source: azure-storage-security-baseline
+resource_type: object-storage
+title: Object storage hardening baseline (encryption, TLS, private access, and backup immutability)
+controls:
+  - object-storage.diagnostic-settings-required
+  - object-storage.encryption-at-rest.required
+  - object-storage.https-only.required
+  - object-storage.min-tls-version
+  - object-storage.private-endpoint.required
+  - object-storage.public-access.deny
+  - object-storage.shared-key-access.disabled
+  - object-storage.soft-delete-blob
+  - object-storage.versioning-enabled
+provenance:
+  source_url: https://learn.microsoft.com/azure/storage/common/storage-security-guide
+  resolved_ref: "0000000000000000000000000000000000000000"
+  content_hash: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  license: LicenseRef-reference-only
+  retrieved_at: "2026-12-15T00:00:00Z"
+  mapped_by: catalog-team

@@ -265,6 +265,7 @@ pub async fn enforce_hub_remote_auth(
                     | "/v1/catalog/public-key"
                     | "/install"
                     | "/install.sh"
+                    | "/install.ps1"
                     | "/v1/downloads/manifest"
                     | "/v1/downloads/manifest.sig"
                     | "/v1/downloads/checksums.txt"

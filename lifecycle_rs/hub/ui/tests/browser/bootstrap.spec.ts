@@ -101,6 +101,7 @@ test("fragment session is exchanged once, removed before exchange, and never per
   expect(app.posts[0].headers.origin).toBe(origin);
   expect(app.posts[0].pageUrl).toBe(`${origin}/setup`);
   expect(await page.evaluate(() => [location.hash, localStorage.length, sessionStorage.length])).toEqual(["", 0, 0]);
+  await page.locator("#wizard-prev-btn").click();
   await page.getByRole("button", { name: "Refresh active subscription" }).click();
   await expect.poll(() => app.posts.length).toBe(2);
   expect(app.posts[1].body).toEqual({ action: "accounts", payload: {} });
@@ -138,7 +139,7 @@ test("guided installation sends the selected runtime with its edition and langua
   await page.locator("#card-runtime-aca").click();
   await expect(page.locator('#card-db-self-hosted input[name="database-mode"]')).toBeChecked();
   app.failAction();
-  await page.getByRole("button", { name: "Deploy FDAI Console" }).click();
+  await page.locator("#install").click();
   await expect(page.getByRole("alert")).toContainText("outcome is unknown");
   expect(app.posts).toHaveLength(1);
   expect(app.posts[0].body).toEqual({
@@ -166,10 +167,10 @@ test("launcher defaults are read-only and trust material is absent from the brow
   const acaBox = await page.locator("#card-runtime-aca").boundingBox();
   const aksBox = await page.locator("#card-runtime-aks").boundingBox();
   expect(acaBox && aksBox && acaBox.x < aksBox.x).toBe(true);
-  await expect(page.locator("#perm-heading")).toHaveText("Account & required permissions");
+  await expect(page.locator("#perm-heading")).toHaveText("Azure account connected");
   await expect(page.locator("#perm-heading")).toHaveAttribute("data-verified", "false");
   await expect(page.locator("#subscription, #region, #cost, #public-key, #key-file, #source-root")).toHaveCount(0);
-  await page.getByRole("button", { name: "Deploy FDAI Console" }).click();
+  await page.locator("#install").click();
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toEqual({
     action: "install",
@@ -195,22 +196,19 @@ test("runtime cards expose keyboard focus and arrow-key selection", async ({ pag
   await expect(page.locator('#card-db-managed input[name="database-mode"]')).toBeChecked();
 });
 
-test("exact plan remains inert text and requires its exact confirmation", async ({ page }) => {
+test("exact plan remains inert text and binds exact digest and confirmation internally", async ({ page }) => {
   const review = exactReview();
   const app = await fixture(page, { ...idle(), phase: "review", request_id: "request-1", action: "install", review });
   await app.open();
   await expect(page.locator("#review-heading")).toBeFocused();
+  await expect(page.locator("#confirmation")).toHaveCount(0);
+  await expect(page.locator("#review-tech-details")).not.toHaveAttribute("open", "");
+  await page.locator("#review-tech-details > summary").click();
   await expect(page.locator("#review-details")).toContainText("<img src=x onerror=alert(1)>");
   await expect(page.locator("#review-details img")).toHaveCount(0);
-  await expect(page.locator("#approve")).toBeDisabled();
-  await page.locator("#confirmation").fill("apply exact plan");
-  await expect(page.locator("#approve")).toBeDisabled();
-  await page.locator("#fill-confirmation").click();
-  await expect(page.locator("#confirmation")).toHaveValue(review.confirmation_required);
   await expect(page.locator("#approve")).toBeEnabled();
   const firstDetail = await page.locator("#review-details li").first().elementHandle();
   await app.refresh();
-  await expect(page.locator("#confirmation")).toHaveValue(review.confirmation_required);
   expect(await firstDetail!.evaluate(node => node === document.querySelector("#review-details li"))).toBe(true);
   await page.locator("#approve").click();
   await expect.poll(() => app.posts.length).toBe(1);
@@ -220,15 +218,21 @@ test("exact plan remains inert text and requires its exact confirmation", async 
   });
 });
 
-test("a revised digest clears confirmation and expired reviews fail closed", async ({ page }) => {
+test("a revised digest clears live confirmation and expired reviews fail closed", async ({ page }) => {
   const review = exactReview();
-  const app = await fixture(page, { ...idle(), phase: "review", request_id: "request-1", review });
+  const liveState = { ...idle(), telemetry: { execute_live_enabled: true }, phase: "review", request_id: "request-1", review };
+  const app = await fixture(page, liveState);
   await app.open();
-  await page.locator("#confirmation").fill(review.confirmation_required);
-  app.set({ ...idle(), phase: "review", request_id: "request-1", review: { ...review, digest: "sha256:changed" } });
+  await page.locator("#exec-mode-live-card").click();
+  await expect(page.locator("#live-confirm-row")).toBeVisible();
+  await expect(page.locator("#approve")).toBeDisabled();
+  await page.locator("#live-confirm-check").check();
+  await expect(page.locator("#approve")).toBeEnabled();
+  app.set({ ...liveState, review: { ...review, digest: "sha256:changed" } });
   await app.refresh();
-  await expect(page.locator("#confirmation")).toHaveValue("");
-  app.set({ ...idle(), phase: "review", request_id: "request-1", review: { ...review, expires_at: "2000-01-01T00:00:00Z" } });
+  await expect(page.locator("#live-confirm-check")).not.toBeChecked();
+  await expect(page.locator("#approve")).toBeDisabled();
+  app.set({ ...liveState, review: { ...review, expires_at: "2000-01-01T00:00:00Z" } });
   await app.refresh();
   await expect(page.locator("#expired")).toBeVisible();
   await expect(page.locator("#approve")).toBeDisabled();
@@ -294,7 +298,6 @@ test("lost status disables approval and invalid status cannot become readiness",
   const review = exactReview();
   const app = await fixture(page, { ...idle(), phase: "review", request_id: "request-1", review });
   await app.open();
-  await page.locator("#confirmation").fill(review.confirmation_required);
   await expect(page.locator("#approve")).toBeEnabled();
   app.set({ phase: "ready", deployment_ready: true, console_url: "https://console.example.invalid/" });
   await app.refresh();
@@ -313,6 +316,7 @@ test("lost status disables approval and invalid status cannot become readiness",
 test("safe API errors are explicit inert text and never retried", async ({ page }) => {
   const app = await fixture(page);
   await app.open();
+  await page.locator("#wizard-prev-btn").click();
   app.reject("Exact approval required. <strong>Not applied.</strong>");
   await page.locator("#login").click();
   await expect(page.getByRole("alert")).toHaveText("Exact approval required. <strong>Not applied.</strong>");
@@ -369,6 +373,8 @@ test("English fallback, Korean selector, long content, keyboard and desktop geom
   await page.locator("#locale").selectOption("ko");
   await expect(page.locator("html")).toHaveAttribute("lang", "ko");
   await expect(page.getByRole("heading", { name: "Azure에 FDAI 설치" })).toBeVisible();
+  await page.locator("#wizard-prev-btn").focus();
+  await page.keyboard.press("Enter");
   await expect(page.locator("#account-connected-badge")).toBeVisible();
   await expect(page.locator("#login")).toHaveClass(/secondary/);
   await page.getByRole("button", { name: "다른 계정으로 로그인", exact: true }).focus();
@@ -396,9 +402,8 @@ test("constrained and mobile viewports retain controls, Korean scope and no over
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await expect(page.locator("#review-section")).toBeVisible();
     await expect(page.locator(".scope-notes")).toBeVisible();
-    await page.locator("#confirmation").fill("APPLY exact plan");
     await expect(page.locator("#approve")).toBeEnabled();
-    for (const selector of ["#approve", "#decline", "#refresh", "#locale", "#confirmation"]) {
+    for (const selector of ["#approve", "#decline", "#refresh", "#locale"]) {
       const box = await page.locator(selector).boundingBox();
       expect(box!.height).toBeGreaterThanOrEqual(44);
     }
@@ -569,13 +574,260 @@ test("compact widths fold the step rail into a summary strip under a sticky mast
   await expect(toggle).toBeVisible();
   await expect(page.locator("#stepper .step-item").last().locator("span").last()).toBeVisible();
 
-  // Desktop: the rail is a sticky column with the full labelled summary and no toggle.
+  // Desktop: horizontal LR stepper bar on one row with full labelled summary and no toggle.
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(toggle).toBeHidden();
   const desktop = await read();
-  expect(desktop.railPosition).toBe("sticky");
   expect(desktop.termWidth).toBeGreaterThan(1);
-  expect(new Set(desktop.stepTops).size).toBe(4);
+  expect(new Set(desktop.stepTops).size).toBe(1);
   expect(desktop.overflow).toBeLessThanOrEqual(0);
   expect(app.posts).toHaveLength(0);
+});
+
+test("LR stepper, previous/next navigation, editable auto resource group, and reassuring review UX", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const app = await fixture(page, {
+    ...idle(),
+    guided_profile: {
+      ...idle().guided_profile,
+      resource_group: "rg-fdai-aca-westus3-a1b2c3",
+      default_resource_group: "rg-fdai-aca-westus3-a1b2c3",
+      resource_group_mode: "auto",
+    },
+  });
+  await app.open();
+
+  // Horizontal LR stepper lays out steps 1..4 strictly left-to-right on a single row.
+  const stepLefts = await page.evaluate(() =>
+    [...document.querySelectorAll("#stepper .step-item")].map(el => Math.round(el.getBoundingClientRect().left)),
+  );
+  expect(stepLefts).toHaveLength(4);
+  expect(stepLefts[0] < stepLefts[1] && stepLefts[1] < stepLefts[2] && stepLefts[2] < stepLefts[3]).toBe(true);
+
+  // Connected account starts on Step 2 and navigates cleanly back to Step 1 and forward again.
+  await expect(page.locator("#step-panel-2")).toBeVisible();
+  await expect(page.locator("#step-panel-1")).toBeHidden();
+  await page.locator("#wizard-prev-btn").click();
+  await expect(page.locator("#step-panel-1")).toBeVisible();
+  await expect(page.locator("#step-panel-2")).toBeHidden();
+  await page.locator("#wizard-next-btn").click();
+  await expect(page.locator("#step-panel-2")).toBeVisible();
+
+  // Auto-generated resource group updates on runtime switch and allows custom override + validation.
+  await expect(page.locator("#resource-group")).toHaveValue("rg-fdai-aca-westus3-a1b2c3");
+  await expect(page.locator("#rg-mode-badge")).toHaveAttribute("data-mode", "auto");
+  await page.locator("#card-runtime-aks").click();
+  await expect(page.locator("#resource-group")).toHaveValue("rg-fdai-aks-westus3-a1b2c3");
+  await page.locator("#card-runtime-aca").click();
+  await expect(page.locator("#resource-group")).toHaveValue("rg-fdai-aca-westus3-a1b2c3");
+
+  await page.locator("#resource-group").fill("invalid rg!");
+  await expect(page.locator("#rg-error")).toBeVisible();
+  await expect(page.locator("#install")).toBeDisabled();
+
+  await page.locator("#resource-group").fill("rg-fdai-custom-prod");
+  await expect(page.locator("#rg-error")).toBeHidden();
+  await expect(page.locator("#rg-mode-badge")).toHaveAttribute("data-mode", "custom");
+  await expect(page.locator("#rg-reset-btn")).toBeVisible();
+  await expect(page.locator("#rail-rg-val")).toHaveText("rg-fdai-custom-prod");
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toEqual({
+    action: "install",
+    payload: {
+      runtime_platform: "container-apps",
+      subscription_id: account.id,
+      edition: "lite-observe-alert",
+      default_lang: "en",
+      resource_group: "rg-fdai-custom-prod",
+      database_placement: "postgres-aca",
+    },
+  });
+
+  // Step 3 review shows target blueprint with resource group, hides fake 60% progress, localizes in KO, and Previous returns to Step 2.
+  const rev = {
+    ...exactReview(),
+    title: "Deploy FDAI Console (container-apps / postgres-aca)",
+    details: [
+      "Subscription: Contoso Dev",
+      "Resource group: rg-fdai-custom-prod (custom name; created automatically if absent)",
+      "Runtime: container-apps (same-region co-located in westus3)",
+    ],
+    target: {
+      subscription_id: account.id,
+      subscription_name: account.name,
+      resource_group: "rg-fdai-custom-prod",
+      resource_group_mode: "custom",
+      region: "westus3",
+      runtime_platform: "container-apps",
+      database_placement: "postgres-aca",
+      edition: "lite-observe-alert",
+    },
+  };
+  app.set({
+    ...idle(),
+    phase: "review",
+    request_id: "req-rg-1",
+    action: "install",
+    message: "Review the exact same-region deployment plan (container-apps + postgres-aca in westus3 / rg-fdai-custom-prod) before approval.",
+    review: rev,
+  });
+  await app.refresh();
+  await expect(page.locator("#step-panel-3")).toBeVisible();
+  await expect(page.locator("#provision-progress")).toBeHidden();
+  await expect(page.locator("#dryrun-mode-banner")).toBeVisible();
+  await expect(page.locator("#review-target-rg")).toHaveText("rg-fdai-custom-prod");
+
+  // Korean mode fully localizes review heading/details, hides redundant status/perm chrome, and keeps digest collapsed.
+  await page.locator("#locale").selectOption("ko");
+  await expect(page.locator("#header-arch-tag")).toHaveText("ACA · 자체 호스팅 PG (ACA)");
+  await expect(page.locator("#wizard-nav-bar")).toHaveAttribute("aria-label", "설치 마법사 단계 이동");
+  await expect(page.locator("#stepper")).toHaveAttribute("aria-label", "설치 단계");
+  await expect(page.locator("#status-section")).toBeHidden();
+  await expect(page.locator("#perm-strip")).toBeHidden();
+  await expect(page.locator("#review-title")).toContainText("FDAI Console 배포 계획");
+  await expect(page.locator(".rail-summary-strip")).toBeHidden();
+  await expect(page.locator("#review-tech-details")).not.toHaveAttribute("open", "");
+  await expect(page.locator("#confirmation")).toHaveCount(0);
+  await expect(page.locator("#review-target-edition")).not.toContainText("—");
+  await expect(page.locator("#review-target-resources .resource-chip")).toHaveCount(6);
+  const typographyAndLayout = await page.evaluate(() => {
+    const isMono = (sel: string) => /mono|consolas|cascadia|jetbrains/i.test(getComputedStyle(document.querySelector(sel)!).fontFamily);
+    const connectors = [...document.querySelectorAll("#stepper .step-item:not(:last-child)")].map(el => parseFloat(getComputedStyle(el, "::after").width));
+    const railPos = getComputedStyle(document.querySelector(".step-rail")!).position;
+    return {
+      headerMono: isMono("#header-arch-tag"),
+      runtimeMono: isMono("#review-target-runtime"),
+      editionMono: isMono("#review-target-edition"),
+      rgMono: isMono("#review-target-rg"),
+      regionMono: isMono("#review-target-region"),
+      connectors,
+      railPos,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    };
+  });
+  expect(typographyAndLayout.headerMono).toBe(false);
+  expect(typographyAndLayout.runtimeMono).toBe(false);
+  expect(typographyAndLayout.editionMono).toBe(false);
+  expect(typographyAndLayout.rgMono).toBe(true);
+  expect(typographyAndLayout.regionMono).toBe(true);
+  expect(typographyAndLayout.railPos).toBe("sticky");
+  for (const w of typographyAndLayout.connectors) expect(w).toBeGreaterThan(16);
+  expect(typographyAndLayout.overflow).toBeLessThanOrEqual(0);
+
+  // Clicking Previous in Step 3 review cancels review cleanly and returns to Step 2 with custom RG preserved.
+  app.set({
+    ...idle(),
+    phase: "idle",
+    request_id: null,
+    action: null,
+    review: null,
+    guided_profile: {
+      ...idle().guided_profile,
+      resource_group: "rg-fdai-custom-prod",
+      default_resource_group: "rg-fdai-aca-westus3-a1b2c3",
+      resource_group_mode: "custom",
+    },
+  });
+  await page.locator("#wizard-prev-btn").click();
+  await expect.poll(() => app.posts.length).toBe(2);
+  expect(app.posts[1].path).toBe("/setup/api/decisions");
+  expect(app.posts[1].body).toEqual({
+    request_id: "req-rg-1",
+    review_id: rev.id,
+    digest: rev.digest,
+    approved: false,
+    confirmation: "",
+  });
+  await expect(page.locator("#step-panel-2")).toBeVisible();
+
+  // Clicking "Restore auto default" when server still holds a custom RG must NOT snap back,
+  // and submitting sends resource_group: "" to clear the server override.
+  const rgInput = page.locator("#resource-group");
+  await expect(rgInput).toHaveValue("rg-fdai-custom-prod");
+  await expect(page.locator("#rg-reset-btn")).toBeVisible();
+  await page.locator("#rg-reset-btn").click();
+  await expect(rgInput).toHaveValue("rg-fdai-aca-westus3-a1b2c3");
+  await expect(page.locator("#rg-mode-badge")).toHaveAttribute("data-mode", "auto");
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(3);
+  expect(app.posts[2].body.payload.resource_group).toBe("");
+
+  // Clearing the resource group field while focused must not snap back mid-typing;
+  // leading hyphens fail validation with aria-invalid, and blurring empty restores default.
+  await rgInput.focus();
+  await rgInput.fill("");
+  await expect(rgInput).toHaveValue("");
+  await rgInput.fill("-bad-rg");
+  await expect(rgInput).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator("#rg-error")).toBeVisible();
+  await expect(page.locator("#install")).toBeDisabled();
+  await rgInput.fill("");
+  await rgInput.blur();
+  await expect(rgInput).toHaveValue("rg-fdai-aca-westus3-a1b2c3");
+  await expect(rgInput).toHaveAttribute("aria-invalid", "false");
+  await expect(page.locator("#install")).toBeEnabled();
+});
+
+test("dry-run completion renders dedicated summary card instead of crash-recovery UI", async ({ page }) => {
+  const dryRunState = {
+    ...idle(),
+    phase: "unverified",
+    request_id: "req-dryrun-1",
+    action: "install",
+    message: "Dry-run plan verified (container-apps + postgres-aca in westus3). No Azure resources were modified.",
+    telemetry: {
+      operator_user: "admin@example.com",
+      execute_live_enabled: false,
+      region: "westus3",
+      runtime_platform: "container-apps",
+      database_placement: "postgres-aca",
+    },
+    execution: {
+      job_id: "job-dry-1",
+      status: "succeeded",
+      dry_run: true,
+      runtime_platform: "container-apps",
+      database_placement: "postgres-aca",
+      region: "westus3",
+      resource_group: "rg-fdai-aca-westus3-demo",
+    },
+  };
+  const app = await fixture(page, dryRunState);
+  await app.open();
+  await page.locator("#locale").selectOption("ko");
+  await expect(page.locator("#dry-run-section")).toBeVisible();
+  await expect(page.locator("#dryrun-heading")).toHaveText("드라이런 검증 완료");
+  await expect(page.locator("#dryrun-rg")).toHaveText("rg-fdai-aca-westus3-demo");
+  await expect(page.locator("#recovery-section")).toBeHidden();
+  await expect(page.locator("#status-section")).toBeHidden();
+  await expect(page.locator("#perm-strip")).toBeHidden();
+  await expect(page.locator("#dryrun-live-hint")).toBeVisible();
+  await expect(page.locator("#dryrun-proceed-live")).toBeHidden();
+
+  // Clicking "Inspect verification logs" opens the diagnostics panel with a single-row compact toolbar
+  // and full-width scope notes (no stretched select or premature 76ch Korean wrap).
+  await page.locator("#dryrun-view-logs").click();
+  await expect(page.locator("#advanced-diag-details")).toHaveAttribute("open", "");
+  const diagLayout = await page.evaluate(() => {
+    const heading = document.getElementById("diagnostics-heading")?.getBoundingClientRect();
+    const filter = document.getElementById("log-level-filter")?.getBoundingClientRect();
+    const abort = document.getElementById("abort-bootstrap")?.getBoundingClientRect();
+    const scopeCard = document.querySelector(".scope-notes")?.getBoundingClientRect();
+    const scopePara = document.querySelector(".scope-notes p")?.getBoundingClientRect();
+    return { heading, filter, abort, scopeCard, scopePara };
+  });
+  expect(diagLayout.heading && diagLayout.filter && diagLayout.abort).toBeTruthy();
+  expect(diagLayout.filter!.width).toBeLessThan(160);
+  expect(diagLayout.filter!.height).toBeLessThanOrEqual(36);
+  expect(Math.abs(diagLayout.filter!.y - diagLayout.abort!.y)).toBeLessThanOrEqual(6);
+  expect(Math.abs(diagLayout.heading!.y - diagLayout.filter!.y)).toBeLessThanOrEqual(16);
+  expect(diagLayout.scopeCard && diagLayout.scopePara).toBeTruthy();
+  expect(diagLayout.scopePara!.width).toBeGreaterThanOrEqual(diagLayout.scopeCard!.width - 48);
+
+  // When server live execution is enabled, Proceed to live deploy CTA replaces the CLI restart hint.
+  app.set({ ...dryRunState, telemetry: { ...dryRunState.telemetry, execute_live_enabled: true } });
+  await app.refresh();
+  await expect(page.locator("#dryrun-proceed-live")).toBeVisible();
+  await expect(page.locator("#dryrun-live-hint")).toBeHidden();
 });

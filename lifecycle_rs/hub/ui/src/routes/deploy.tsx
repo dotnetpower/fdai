@@ -12,6 +12,11 @@ import { Badge } from "../components/badge";
 import { ChannelBadges } from "../components/channel-badges";
 import { Link } from "../components/link";
 import {
+  buildSetupWizardHref,
+  openSetupWizardModal,
+  type SetupWizardLaunchOptions,
+} from "../components/setup-wizard-modal";
+import {
   buildAgentEnrollCommand,
   buildAzureDeployCommand,
   freshnessBadgeVariant,
@@ -220,17 +225,23 @@ export function DeployPage() {
     [selectableReleases, upReleaseId],
   );
 
-  const setupWizardHref = useMemo(() => {
-    const qs = new URLSearchParams();
-    qs.set("runtime", bsRuntime);
-    qs.set("database", bsDatabase);
-    qs.set("region", bsRegion);
-    qs.set("edition", bsEdition);
-    qs.set("lang", locale);
-    if (bsChannel) qs.set("channel", bsChannel);
-    if (bsReleaseId) qs.set("release", bsReleaseId);
-    return `/setup?${qs.toString()}`;
+  const setupWizardLaunchOptions = useMemo<SetupWizardLaunchOptions>(() => {
+    const opts: SetupWizardLaunchOptions = {
+      runtime: bsRuntime,
+      database: bsDatabase,
+      region: bsRegion,
+      edition: bsEdition,
+      lang: locale,
+    };
+    if (bsChannel) opts.channel = bsChannel;
+    if (bsReleaseId) opts.release = bsReleaseId;
+    return opts;
   }, [bsRuntime, bsDatabase, bsRegion, bsEdition, bsChannel, bsReleaseId, locale]);
+
+  const setupWizardHref = useMemo(
+    () => buildSetupWizardHref(setupWizardLaunchOptions),
+    [setupWizardLaunchOptions],
+  );
 
   const azureCliCommand = useMemo(
     () =>
@@ -606,7 +617,17 @@ export function DeployPage() {
             </div>
             <div class="lc-quick-launch-cta">
               {bootstrapAvailable ? (
-                <a href={setupWizardHref} class="btn primary lc-cta-lg">
+                <a
+                  href={setupWizardHref}
+                  class="btn primary lc-cta-lg"
+                  onClick={(event) => {
+                    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+                      return;
+                    }
+                    event.preventDefault();
+                    openSetupWizardModal(setupWizardLaunchOptions);
+                  }}
+                >
                   {tr(locale, "Start Azure Setup Wizard →", "Azure 설치 마법사 시작하기 →")}
                 </a>
               ) : (

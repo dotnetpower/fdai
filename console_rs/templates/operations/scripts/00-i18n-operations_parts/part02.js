@@ -89,6 +89,14 @@
     "확인됨 · KEV": "Confirmed · KEV",
     "확인됨 · OS": "Confirmed · OS",
     "활동 로그 수집기": "Activity log collector",
+    "Azure 활동 로그": "Azure Activity Log",
+    "Azure 리소스 상태": "Azure Resource Health",
+    "리소스 상태 수집기": "Resource health collector",
+    "서비스 상태 수집기": "Service health collector",
+    "네트워크 설정 수집기": "Network configuration collector",
+    "복구 · 백업 수집기": "Recovery & backup collector",
+    "정책 규칙 평가": "Policy rule evaluation",
+    "오프라인 위협 시그니처 엔진": "Air-gapped threat signature engine",
     "활성 필터 조건에 해당하는 장애가 없습니다. 필터를 초기화하거나 새 인시던트를 수동 등록할 수 있습니다.":
       "No incidents match active filters. Reset filters or manually register a new incident.",
     "회귀 보안 테스트를 추가하고 PR 리뷰 및 정적 보안 검사 재스캔으로 해소를 검증하세요.":

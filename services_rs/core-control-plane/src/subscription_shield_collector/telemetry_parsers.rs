@@ -7,6 +7,228 @@ pub(super) fn current_unix_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
+/// Paginate an Azure Resource Graph query for one subscription using `$skipToken` so large
+/// subscriptions never truncate silently at 1,000 rows.
+pub async fn query_arg_paginated_for_subscription(
+    rg_url: &str,
+    token: &str,
+    subscription_id: &str,
+    kql: &str,
+    max_pages: usize,
+) -> Result<Value, String> {
+    let mut merged_rows: Vec<Value> = Vec::new();
+    let mut skip_token: Option<String> = None;
+    let pages = max_pages.clamp(1, 64);
+    for _ in 0..pages {
+        let mut options = json!({
+            "resultFormat": "objectArray",
+            "$top": 1000
+        });
+        if let Some(st) = skip_token.as_ref() {
+            if let Some(obj) = options.as_object_mut() {
+                obj.insert(String::from("$skipToken"), json!(st));
+            }
+        }
+        let body = json!({
+            "subscriptions": [subscription_id],
+            "query": kql,
+            "options": options
+        });
+        let page = send_arm_json(Method::POST, rg_url, token, Some(body)).await?;
+        if let Some(arr) = page.get("data").and_then(Value::as_array) {
+            merged_rows.extend(arr.iter().cloned());
+        }
+        let next_tok = page
+            .get("$skipToken")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+        if next_tok.is_none() {
+            break;
+        }
+        skip_token = next_tok;
+    }
+    Ok(json!({ "data": merged_rows }))
+}
+
+/// Parses Defender for Cloud `securityresources` (`assessments` & `subassessments`) into typed
+/// security signals (`(any_seen, signals)`), preserving CVE/TVM identifiers in `detail`.
+#[must_use]
+pub fn parse_defender_assessments_to_signals(
+    payload: &Value,
+    now_ms: i64,
+) -> (bool, Vec<SecurityActivitySignal>) {
+    let rows = payload
+        .get("data")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let any_seen = !rows.is_empty();
+    let mut out = Vec::new();
+    for (idx, row) in rows.iter().take(500).enumerate() {
+        let props = row.get("properties").unwrap_or(&Value::Null);
+        let status = props
+            .pointer("/status/code")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if !status.eq_ignore_ascii_case("Unhealthy") {
+            continue;
+        }
+        let id = row.get("id").and_then(Value::as_str).unwrap_or("").trim();
+        let target = props
+            .pointer("/resourceDetails/Id")
+            .or_else(|| props.pointer("/resourceDetails/id"))
+            .or_else(|| props.pointer("/resourceDetails/ResourceId"))
+            .and_then(Value::as_str)
+            .unwrap_or(id);
+        let display = props
+            .get("displayName")
+            .and_then(Value::as_str)
+            .or_else(|| row.get("name").and_then(Value::as_str))
+            .unwrap_or("Defender unhealthy assessment");
+        let severity = props
+            .pointer("/status/severity")
+            .or_else(|| props.pointer("/metadata/severity"))
+            .and_then(Value::as_str)
+            .unwrap_or("Medium");
+        let cve_hint = props
+            .pointer("/additionalData/cve")
+            .or_else(|| props.pointer("/additionalData/patchable"))
+            .map(Value::to_string)
+            .unwrap_or_default();
+        let score = if severity.eq_ignore_ascii_case("Critical") || severity.eq_ignore_ascii_case("High") {
+            420
+        } else {
+            280
+        };
+        let is_sub = row
+            .get("type")
+            .and_then(Value::as_str)
+            .is_some_and(|t| t.to_ascii_lowercase().contains("subassessments"));
+        let kind = if is_sub || !cve_hint.is_empty() {
+            ActivitySignalKind::UnsignedImageDeployed
+        } else {
+            ActivitySignalKind::PublicAccessEnabled
+        };
+        out.push(SecurityActivitySignal {
+            signal_id: format!("defender:{idx}:{}", id.rsplit('/').next().unwrap_or("assessment")),
+            event_time_ms: now_ms,
+            actor_id: String::from("microsoft.security/defender-for-cloud"),
+            target_node_id: String::from(target),
+            kind,
+            anomaly_score_x100: score,
+            detail: format!("Defender [{severity}] {display} {cve_hint}").trim().to_string(),
+        });
+    }
+    (any_seen, out)
+}
+
+/// Parses Azure Policy `policyresources` non-compliant rows into typed guardrail drift signals.
+#[must_use]
+pub fn parse_policy_noncompliant_to_signals(
+    payload: &Value,
+    now_ms: i64,
+) -> (bool, Vec<SecurityActivitySignal>) {
+    let rows = payload
+        .get("data")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let any_seen = !rows.is_empty();
+    let mut out = Vec::new();
+    for (idx, row) in rows.iter().take(500).enumerate() {
+        let props = row.get("properties").unwrap_or(&Value::Null);
+        let state = props
+            .get("complianceState")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if !state.eq_ignore_ascii_case("NonCompliant") {
+            continue;
+        }
+        let target = props
+            .get("resourceId")
+            .and_then(Value::as_str)
+            .or_else(|| row.get("id").and_then(Value::as_str))
+            .unwrap_or("");
+        let policy_name = props
+            .get("policyDefinitionName")
+            .or_else(|| props.get("policyAssignmentName"))
+            .and_then(Value::as_str)
+            .unwrap_or("policy-noncompliant");
+        out.push(SecurityActivitySignal {
+            signal_id: format!("policy-nc:{idx}:{policy_name}"),
+            event_time_ms: now_ms,
+            actor_id: String::from("microsoft.policyinsights/policystates"),
+            target_node_id: String::from(target),
+            kind: ActivitySignalKind::PolicyExemptionOrBypassRegistered,
+            anomaly_score_x100: 320,
+            detail: format!("Azure Policy NonCompliant: {policy_name}"),
+        });
+    }
+    (any_seen, out)
+}
+
+/// Audits custom RBAC `roledefinitions` returned from `AuthorizationResources` for wildcard `*` actions.
+#[must_use]
+pub fn parse_custom_role_definitions_to_signals(
+    payload: &Value,
+    now_ms: i64,
+) -> Vec<SecurityActivitySignal> {
+    let rows = payload
+        .get("data")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let mut out = Vec::new();
+    for (idx, row) in rows.iter().enumerate() {
+        let rtype = row.get("type").and_then(Value::as_str).unwrap_or("");
+        if !rtype.eq_ignore_ascii_case("microsoft.authorization/roledefinitions") {
+            continue;
+        }
+        let props = row.get("properties").unwrap_or(&Value::Null);
+        let role_type = props.get("type").and_then(Value::as_str).unwrap_or("");
+        if !role_type.eq_ignore_ascii_case("CustomRole") {
+            continue;
+        }
+        let has_wildcard = props
+            .get("permissions")
+            .and_then(Value::as_array)
+            .is_some_and(|perms| {
+                perms.iter().any(|p| {
+                    p.get("actions")
+                        .and_then(Value::as_array)
+                        .is_some_and(|acts| {
+                            acts.iter().filter_map(Value::as_str).any(|a| {
+                                let t = a.trim();
+                                t == "*"
+                                    || t.eq_ignore_ascii_case("Microsoft.Authorization/*")
+                                    || t.eq_ignore_ascii_case("Microsoft.Authorization/roleAssignments/*")
+                            })
+                        })
+                })
+            });
+        if !has_wildcard {
+            continue;
+        }
+        let id = row.get("id").and_then(Value::as_str).unwrap_or("");
+        let role_name = props
+            .get("roleName")
+            .and_then(Value::as_str)
+            .unwrap_or("custom-role");
+        out.push(SecurityActivitySignal {
+            signal_id: format!("custom-role-wildcard:{idx}:{role_name}"),
+            event_time_ms: now_ms,
+            actor_id: String::from("microsoft.authorization/roledefinitions"),
+            target_node_id: String::from(id),
+            kind: ActivitySignalKind::RbacEscalation,
+            anomaly_score_x100: 440,
+            detail: format!("CustomRole `{role_name}` grants wildcard control-plane actions"),
+        });
+    }
+    out
+}
+
 /// Fail-closed ARM endpoint allowlist (SSRF defense).
 pub fn validate_arm_base_url(base_url: &str, allow_loopback_test: bool) -> Result<String, &'static str> {
     let trimmed = base_url.trim().trim_end_matches('/');
@@ -526,13 +748,42 @@ pub async fn collect_subscription_telemetry_live_with_receipt(
         .await?;
 
     let rg_url = format!("{arm_base}/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01");
-    let rg_body = json!({
-        "subscriptions": [subscription_id],
-        "query": SUBSCRIPTION_DEFENSE_KQL,
-        "options": { "resultFormat": "objectArray" }
-    });
-    let rg_json = send_arm_json(Method::POST, &rg_url, &token, Some(rg_body)).await?;
+    let rg_json = query_arg_paginated_for_subscription(
+        &rg_url,
+        &token,
+        subscription_id,
+        SUBSCRIPTION_DEFENSE_KQL,
+        32,
+    )
+    .await?;
     let discovered_ws_ids = super::extract_log_analytics_workspace_ids_from_arg(&rg_json);
+    let authz_arg_opt = query_arg_paginated_for_subscription(
+        &rg_url,
+        &token,
+        subscription_id,
+        SUBSCRIPTION_AUTHORIZATION_KQL,
+        8,
+    )
+    .await
+    .ok();
+    let defender_arg_opt = query_arg_paginated_for_subscription(
+        &rg_url,
+        &token,
+        subscription_id,
+        DEFENDER_ASSESSMENTS_KQL,
+        8,
+    )
+    .await
+    .ok();
+    let policy_arg_opt = query_arg_paginated_for_subscription(
+        &rg_url,
+        &token,
+        subscription_id,
+        POLICY_NONCOMPLIANT_KQL,
+        8,
+    )
+    .await
+    .ok();
 
     let locks_url = format!(
         "{arm_base}/subscriptions/{subscription_id}/providers/Microsoft.Authorization/locks?api-version=2020-05-01"
@@ -559,7 +810,7 @@ pub async fn collect_subscription_telemetry_live_with_receipt(
         }
     }
 
-    let parsed_rg = parse_resource_graph_response(&rg_json, &locked_ids);
+    let mut parsed_rg = parse_resource_graph_response(&rg_json, &locked_ids);
 
     let rbac_url = format!(
         "{arm_base}/subscriptions/{subscription_id}/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01"
@@ -602,6 +853,23 @@ pub async fn collect_subscription_telemetry_live_with_receipt(
     );
     let (_ext_report, ext_signals, _ext_edges) = super::evaluate_live_extended_148(&ext_bundle, now_ms);
     activity_signals.extend(ext_signals);
+    if let Some(authz_json) = authz_arg_opt.as_ref() {
+        activity_signals.extend(parse_custom_role_definitions_to_signals(authz_json, now_ms));
+    }
+    if let Some(defender_json) = defender_arg_opt.as_ref() {
+        let (defender_seen, def_signals) = parse_defender_assessments_to_signals(defender_json, now_ms);
+        if defender_seen {
+            parsed_rg.defender_for_cloud_enabled = true;
+        }
+        activity_signals.extend(def_signals);
+    }
+    if let Some(policy_json) = policy_arg_opt.as_ref() {
+        let (policy_seen, pol_signals) = parse_policy_noncompliant_to_signals(policy_json, now_ms);
+        if policy_seen {
+            parsed_rg.azure_policy_guardrail_enabled = true;
+        }
+        activity_signals.extend(pol_signals);
+    }
     let (multi_surface_signals, multi_surface_receipt) =
         super::collect_multi_surface_telemetry_live_for_workspaces(
             &adapter,

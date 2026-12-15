@@ -24,6 +24,7 @@ pub mod subscription_shield_gateway;
 pub mod telemetry_concept_map;
 pub mod telemetry_gateway;
 pub mod telemetry_series_collector;
+pub mod threat_coverage_gateway;
 pub mod temporal_causal_hypothesis_links;
 pub mod temporal_causal_worker;
 pub mod threat_intel_feed;
@@ -164,6 +165,7 @@ pub fn build_service_axum_routes_with_deliberation(
             telemetry_gateway_state,
         ))
         .merge(telemetry_series_collector::build_telemetry_and_storage_routes())
+        .merge(threat_coverage_gateway::build_threat_coverage_routes())
 }
 
 #[must_use]

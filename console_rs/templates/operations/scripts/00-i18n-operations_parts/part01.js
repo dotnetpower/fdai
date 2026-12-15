@@ -83,6 +83,8 @@
     "운영 (20개 운영 화면)": "Operations (20 operational views)",
     "보안 · 취약점": "Security · Vulnerabilities",
     "보안 · 취약점 하위 탭": "Security & vulnerabilities subtabs",
+    "취약점 · 보안 하위 탭": "Vulnerability & security subtabs",
+    "코드 보안": "Code Security",
     "설정 기준선": "Configuration Baselines",
     "변경 관리": "Change Management",
     "변경 관리 하위 탭": "Change management subtabs",

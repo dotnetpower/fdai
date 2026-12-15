@@ -8,12 +8,12 @@
 //! - Strict boolean `approved` + `request_id` + `review_id` + constant-time `digest` & `confirmation` verification.
 
 use crate::hub_bootstrap_exec::{
-    build_bootstrap_telemetry, build_inspect_summary, build_rollback_plan_payload,
-    classify_bootstrap_failure, extract_verified_console_url, prepare_exec_spec_with_options,
+    build_bootstrap_telemetry, build_inspect_summary, build_rollback_plan_payload_with_target,
+    classify_bootstrap_failure, extract_verified_console_url, prepare_exec_spec_with_target,
     probe_active_azure_accounts_with_preference, probe_local_toolchain,
     probe_workstation_azure_accounts, run_az_login_interactive, run_exec_spec,
-    sync_hub_entra_from_account, write_ephemeral_stencil_profile_file, BootstrapExecutionRecord,
-    DEFAULT_EXEC_TIMEOUT_SECS,
+    sync_hub_entra_from_account, write_ephemeral_stencil_profile_file, BootstrapExecTarget,
+    BootstrapExecutionRecord, DEFAULT_EXEC_TIMEOUT_SECS,
 };
 use crate::hub_state::{
     format_unix_rfc3339, now_unix_secs, sha256_hex, LifecycleHubState, DEFAULT_RELEASE_HUB_ENDPOINT,
@@ -105,12 +105,81 @@ pub fn validate_bootstrap_lang(raw: &str) -> Result<String, &'static str> {
     Err("invalid_bootstrap_lang")
 }
 
+pub fn validate_azure_resource_group(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.len() > 90
+        || !trimmed.as_bytes()[0].is_ascii_alphanumeric()
+        || trimmed.ends_with('.')
+        || trimmed.contains("..")
+    {
+        return Err("invalid_resource_group");
+    }
+    let valid_chars = trimmed.bytes().all(|b| {
+        b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'(' | b')')
+    });
+    if !valid_chars {
+        return Err("invalid_resource_group");
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn validate_azure_subscription_id(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.len() > 128
+        || !trimmed.as_bytes()[0].is_ascii_alphanumeric()
+        || trimmed.contains("..")
+    {
+        return Err("invalid_subscription_id");
+    }
+    let valid_chars = trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+    if !valid_chars {
+        return Err("invalid_subscription_id");
+    }
+    Ok(trimmed.to_string())
+}
+
+#[must_use]
+pub fn default_resource_group_name(
+    runtime_platform: &str,
+    region: &str,
+    subscription_id: Option<&str>,
+) -> String {
+    let runtime_slug = if runtime_platform.eq_ignore_ascii_case("container-apps")
+        || runtime_platform.eq_ignore_ascii_case("aca")
+    {
+        "aca"
+    } else {
+        "aks"
+    };
+    let clean_region = region.trim().to_ascii_lowercase();
+    let region_slug = if clean_region.is_empty() {
+        "westus3"
+    } else {
+        clean_region.as_str()
+    };
+    if let Some(sub_id) = subscription_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let sub_hash = &sha256_hex(sub_id.as_bytes())[..6];
+        format!("rg-fdai-{runtime_slug}-{region_slug}-{sub_hash}")
+    } else {
+        format!("rg-fdai-{runtime_slug}-{region_slug}")
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct BootstrapDefaults {
     pub runtime_platform: String,
     pub database_placement: String,
     pub deployment_mode: String,
     pub region: String,
+    pub resource_group: Option<String>,
     pub release_hub_url: String,
     pub edition: String,
     pub default_lang: String,
@@ -163,14 +232,31 @@ impl BootstrapDefaults {
         let default_lang = std::env::var("FDAI_BOOTSTRAP_LANG")
             .or_else(|_| std::env::var("FDAI_CONSOLE_DEFAULT_LANG"))
             .or_else(|_| std::env::var("FDAI_DEFAULT_LANG"))
+            .or_else(|_| std::env::var("FDAI_LANG"))
             .ok()
             .and_then(|s| validate_bootstrap_lang(&s).ok())
-            .unwrap_or_else(|| String::from("en"));
+            .unwrap_or_else(|| {
+                let locale = std::env::var("LC_ALL")
+                    .or_else(|_| std::env::var("LANG"))
+                    .unwrap_or_default()
+                    .trim()
+                    .to_ascii_lowercase();
+                if locale == "ko" || locale.starts_with("ko_") || locale.starts_with("ko-") {
+                    String::from("ko")
+                } else {
+                    String::from("en")
+                }
+            });
+        let resource_group = std::env::var("FDAI_BOOTSTRAP_RESOURCE_GROUP")
+            .ok()
+            .and_then(|s| validate_azure_resource_group(&s).ok())
+            .filter(|s| !s.is_empty());
         Self {
             runtime_platform,
             database_placement,
             deployment_mode,
             region,
+            resource_group,
             release_hub_url,
             edition,
             default_lang,
@@ -300,6 +386,7 @@ struct BootstrapSessionState {
     database_placement: String,
     deployment_mode: String,
     region: String,
+    resource_group: Option<String>,
     monthly_cost_ceiling: u64,
     release_hub_url: String,
     edition: String,
@@ -318,6 +405,46 @@ struct BootstrapSessionState {
 }
 
 impl BootstrapSessionState {
+    fn active_subscription(&self) -> (Option<String>, Option<String>) {
+        let sub_id = self
+            .accounts
+            .first()
+            .and_then(|a| a.get("id"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let sub_name = self
+            .accounts
+            .first()
+            .and_then(|a| a.get("name"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        (sub_id, sub_name)
+    }
+
+    fn effective_resource_group_for(
+        &self,
+        runtime_platform: &str,
+        region: &str,
+        subscription_id: Option<&str>,
+    ) -> (String, &'static str, String) {
+        let default_rg = default_resource_group_name(runtime_platform, region, subscription_id);
+        if let Some(custom) = self
+            .resource_group
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if custom != default_rg {
+                return (custom.to_string(), "custom", default_rg);
+            }
+        }
+        (default_rg.clone(), "auto", default_rg)
+    }
+
     fn push_log(&mut self, level: &str, stage: &str, message: &str) {
         self.log_seq = self.log_seq.saturating_add(1);
         let entry = BootstrapLogEntry {
@@ -368,6 +495,7 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         database_placement: defaults.database_placement,
         deployment_mode: defaults.deployment_mode,
         region: defaults.region,
+        resource_group: defaults.resource_group,
         monthly_cost_ceiling: 1500,
         release_hub_url: defaults.release_hub_url,
         edition: defaults.edition,
@@ -464,8 +592,25 @@ pub fn validate_bootstrap_matrix(
 
 #[must_use]
 pub fn build_bootstrap_plan_details(sel: &BootstrapMatrixSelection, release_hub_url: &str) -> Vec<String> {
+    let default_rg = default_resource_group_name(&sel.runtime_platform, &sel.region, None);
+    build_bootstrap_plan_details_with_target(sel, &default_rg, "auto", None, release_hub_url)
+}
+
+#[must_use]
+pub fn build_bootstrap_plan_details_with_target(
+    sel: &BootstrapMatrixSelection,
+    resource_group: &str,
+    resource_group_mode: &str,
+    subscription_name: Option<&str>,
+    release_hub_url: &str,
+) -> Vec<String> {
     let runtime_flag = if sel.runtime_platform == "container-apps" { "aca" } else { "aks" };
     let db_flag = if sel.database_placement == "postgres-flex" { "managed" } else { "self-hosted" };
+    let rg_mode_note = if resource_group_mode == "custom" {
+        "custom name; created automatically if absent"
+    } else {
+        "auto-created if absent"
+    };
     let db_summary = match sel.database_placement.as_str() {
         "postgres-flex" => format!(
             "Database: Managed Azure PostgreSQL Flexible Server (PG 16, SSL, co-located in {})",
@@ -481,16 +626,20 @@ pub fn build_bootstrap_plan_details(sel: &BootstrapMatrixSelection, release_hub_
         ),
         _ => String::from("Database: PostgreSQL Flexible Server"),
     };
-    vec![
-        format!("Runtime: {} (same-region co-located in {})", sel.runtime_platform, sel.region),
-        db_summary,
-        format!("Deployment mode: {}", sel.deployment_mode),
-        format!("Artifact origin: global Release Hub ({release_hub_url})"),
-        format!(
-            "Equivalent CLI: scripts/deployment/azure/deploy-console-azure.sh --runtime {runtime_flag} --database {db_flag} --region {}",
-            sel.region
-        ),
-    ]
+    let mut lines = Vec::with_capacity(7);
+    if let Some(sub_name) = subscription_name.map(str::trim).filter(|s| !s.is_empty()) {
+        lines.push(format!("Subscription: {sub_name}"));
+    }
+    lines.push(format!("Resource group: {resource_group} ({rg_mode_note})"));
+    lines.push(format!("Runtime: {} (same-region co-located in {})", sel.runtime_platform, sel.region));
+    lines.push(db_summary);
+    lines.push(format!("Deployment mode: {}", sel.deployment_mode));
+    lines.push(format!("Artifact origin: global Release Hub ({release_hub_url})"));
+    lines.push(format!(
+        "Equivalent CLI: scripts/deployment/azure/deploy-console-azure.sh --runtime {runtime_flag} --database {db_flag} --region {} --resource-group {resource_group}",
+        sel.region
+    ));
+    lines
 }
 
 fn require_csrf(headers: &HeaderMap, expected: &str, is_remote_mode: bool) -> Result<(), Response> {
@@ -555,21 +704,37 @@ fn sync_accounts_with_hub_entra(s: &mut BootstrapSessionState, hub: &LifecycleHu
     }
 }
 
+fn resolve_effective_release_hub_url(s: &BootstrapSessionState, st: &LifecycleHubState) -> String {
+    st.data
+        .read()
+        .ok()
+        .and_then(|guard| {
+            if s.release_hub_url == DEFAULT_RELEASE_HUB_ENDPOINT
+                && !guard.release_connection.endpoint.trim().is_empty()
+            {
+                Some(guard.release_connection.endpoint.clone())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| s.release_hub_url.clone())
+}
+
 fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> Value {
     let active_entra = st.entra_session.read().ok().and_then(|g| g.clone());
+    let (active_sub_id, _active_sub_name) = s.active_subscription();
+    let (effective_rg, rg_mode, default_rg) = s.effective_resource_group_for(
+        &s.runtime_platform,
+        &s.region,
+        active_sub_id.as_deref(),
+    );
     let telemetry = build_bootstrap_telemetry(active_entra.as_ref().map(|e| e.principal.as_str()), active_entra.as_ref().map(|e| e.auth_method.as_str()), &s.accounts, &s.runtime_platform, &s.region);
-    let (effective_release_hub_url, available_releases) = st
+    let effective_release_hub_url = resolve_effective_release_hub_url(s, st);
+    let available_releases: Vec<Value> = st
         .data
         .read()
         .map(|guard| {
-            let url = if s.release_hub_url == DEFAULT_RELEASE_HUB_ENDPOINT
-                && !guard.release_connection.endpoint.trim().is_empty()
-            {
-                guard.release_connection.endpoint.clone()
-            } else {
-                s.release_hub_url.clone()
-            };
-            let rels: Vec<Value> = guard
+            guard
                 .accepted_catalog
                 .as_ref()
                 .map(|c| {
@@ -597,10 +762,9 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
                         })
                         .collect()
                 })
-                .unwrap_or_default();
-            (url, rels)
+                .unwrap_or_default()
         })
-        .unwrap_or_else(|_| (s.release_hub_url.clone(), Vec::new()));
+        .unwrap_or_default();
     json!({
         "phase": s.phase,
         "csrf_token": s.csrf_token,
@@ -619,6 +783,9 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
         "available_releases": available_releases,
         "guided_profile": {
             "region": s.region,
+            "resource_group": effective_rg,
+            "default_resource_group": default_rg,
+            "resource_group_mode": rg_mode,
             "runtime_platform": s.runtime_platform,
             "database_placement": s.database_placement,
             "deployment_mode": s.deployment_mode,
@@ -720,11 +887,37 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
     if action == "accounts" || action == "login" {
         let req_tenant = payload.get("tenant_id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
         let use_dc = payload.get("use_device_code").and_then(Value::as_bool).unwrap_or(false);
+        let (already_signed_in, exec_running) = ctx
+            .session
+            .read()
+            .map(|g| {
+                (
+                    !g.accounts.is_empty(),
+                    g.execution.as_ref().is_some_and(|e| e.status == "running"),
+                )
+            })
+            .unwrap_or((false, false));
+        if action == "login" && exec_running {
+            return json_resp(
+                StatusCode::CONFLICT,
+                &json!({"error": "execution_already_running"}),
+            );
+        }
         let active_entra = ctx.hub.entra_session.read().ok().and_then(|g| g.clone());
         let pref_user = active_entra.as_ref().map(|e| e.principal.as_str());
         let pref_tid = req_tenant.as_deref().or_else(|| active_entra.as_ref().map(|e| e.tenant_id.as_str()));
-        let probed = if action == "login" && use_dc { Vec::new() } else { probe_active_azure_accounts_with_preference(pref_user, pref_tid).await };
-        if action == "login" && probed.is_empty() {
+        let force_interactive = action == "login" && (use_dc || req_tenant.is_some() || already_signed_in);
+        let probed = if force_interactive {
+            Vec::new()
+        } else {
+            probe_active_azure_accounts_with_preference(pref_user, pref_tid).await
+        };
+        if action == "login" && (force_interactive || probed.is_empty()) {
+            if let Ok(mut tg) = ctx.active_task.lock() {
+                if let Some(prev) = tg.take() {
+                    prev.abort();
+                }
+            }
             let Ok(mut guard) = ctx.session.write() else { return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"})); };
             guard.phase = String::from("working");
             guard.action = Some(String::from("login"));
@@ -875,33 +1068,107 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     );
                 }
             }
+            if let Some(raw_rg_val) = payload.get("resource_group") {
+                if raw_rg_val.is_null() {
+                    guard.resource_group = None;
+                } else if let Some(raw_rg) = raw_rg_val.as_str() {
+                    match validate_azure_resource_group(raw_rg) {
+                        Ok(valid_rg) => {
+                            guard.resource_group = if valid_rg.is_empty() { None } else { Some(valid_rg) };
+                        }
+                        Err(code) => {
+                            return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
+                        }
+                    }
+                } else {
+                    return json_resp(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        &json!({"error": "invalid_resource_group"}),
+                    );
+                }
+            }
             guard.runtime_platform = sel.runtime_platform.clone();
             guard.database_placement = sel.database_placement.clone();
             guard.deployment_mode = sel.deployment_mode.clone();
             guard.region = sel.region.clone();
             guard.action = Some(action.to_string());
+            let (active_sub_id, active_sub_name) = guard.active_subscription();
+            let requested_sub_id = match payload.get("subscription_id") {
+                Some(val) if val.is_null() => None,
+                Some(val) => {
+                    let Some(raw_sub) = val.as_str() else {
+                        return json_resp(
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            &json!({"error": "invalid_subscription_id"}),
+                        );
+                    };
+                    match validate_azure_subscription_id(raw_sub) {
+                        Ok(valid) if !valid.is_empty() => Some(valid),
+                        Ok(_) => None,
+                        Err(code) => {
+                            return json_resp(
+                                StatusCode::UNPROCESSABLE_ENTITY,
+                                &json!({"error": code}),
+                            );
+                        }
+                    }
+                }
+                None => None,
+            };
+            let effective_sub_id = requested_sub_id.or(active_sub_id);
+            let effective_sub_name = effective_sub_id
+                .as_deref()
+                .and_then(|sid| {
+                    guard.accounts.iter().find_map(|a| {
+                        let id = a.get("id").and_then(Value::as_str).map(str::trim)?;
+                        if id == sid {
+                            a.get("name")
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string)
+                        } else {
+                            None
+                        }
+                    })
+                })
+                .or(active_sub_name);
+            let (effective_rg, rg_mode, default_rg) = guard.effective_resource_group_for(
+                &sel.runtime_platform,
+                &sel.region,
+                effective_sub_id.as_deref(),
+            );
             let log_msg = format!(
-                "Configured target runtime={} db={} region={} edition={}",
-                sel.runtime_platform, sel.database_placement, sel.region, guard.edition
+                "Configured target runtime={} db={} region={} resource_group={} edition={}",
+                sel.runtime_platform, sel.database_placement, sel.region, effective_rg, guard.edition
             );
             guard.push_log("info", action, &log_msg);
 
             if action == "install" {
                 let created_unix = now_unix_secs();
                 let nonce = generate_hex_random(16);
-                let details = build_bootstrap_plan_details(&sel, &guard.release_hub_url);
+                let effective_release_hub_url = resolve_effective_release_hub_url(&guard, &ctx.hub);
+                let details = build_bootstrap_plan_details_with_target(
+                    &sel,
+                    &effective_rg,
+                    rg_mode,
+                    effective_sub_name.as_deref(),
+                    &effective_release_hub_url,
+                );
                 let stencil_hash = guard
                     .stencil_profile_json
                     .as_deref()
                     .map(|s| sha256_hex(s.as_bytes()))
                     .unwrap_or_else(|| String::from("none"));
                 let digest_input = format!(
-                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
                     sel.runtime_platform,
                     sel.database_placement,
                     sel.deployment_mode,
                     sel.region,
-                    guard.release_hub_url,
+                    effective_sub_id.as_deref().unwrap_or(""),
+                    effective_rg,
+                    effective_release_hub_url,
                     guard.edition,
                     guard.default_lang,
                     stencil_hash,
@@ -919,8 +1186,8 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 guard.review_nonce = Some(nonce);
                 guard.phase = String::from("review");
                 guard.message = format!(
-                    "Review the exact same-region deployment plan ({} + {} in {}) before approval.",
-                    sel.runtime_platform, sel.database_placement, sel.region
+                    "Review the exact same-region deployment plan ({} + {} in {} / {}) before approval.",
+                    sel.runtime_platform, sel.database_placement, sel.region, effective_rg
                 );
                 guard.review_expires_at_unix = Some(expires_unix);
                 guard.review = Some(json!({
@@ -930,6 +1197,19 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     "confirmation_required": confirm_phrase,
                     "expires_at": expires_rfc3339,
                     "details": details,
+                    "target": {
+                        "subscription_id": effective_sub_id,
+                        "subscription_name": effective_sub_name,
+                        "resource_group": effective_rg,
+                        "default_resource_group": default_rg,
+                        "resource_group_mode": rg_mode,
+                        "region": sel.region,
+                        "runtime_platform": sel.runtime_platform,
+                        "database_placement": sel.database_placement,
+                        "deployment_mode": sel.deployment_mode,
+                        "edition": guard.edition,
+                        "release_hub_url": effective_release_hub_url,
+                    },
                 }));
             } else {
                 guard.message = format!(
@@ -1066,6 +1346,35 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
     let decision_runtime = guard.runtime_platform.clone();
     let decision_db = guard.database_placement.clone();
     let decision_region = guard.region.clone();
+    let (active_sub_id, _) = guard.active_subscription();
+    let decision_sub_id = review
+        .get("target")
+        .and_then(|t| t.get("subscription_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or(active_sub_id);
+    let decision_rg = review
+        .get("target")
+        .and_then(|t| t.get("resource_group"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            guard
+                .effective_resource_group_for(&decision_runtime, &decision_region, decision_sub_id.as_deref())
+                .0
+        });
+    let decision_release_hub_url = review
+        .get("target")
+        .and_then(|t| t.get("release_hub_url"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| resolve_effective_release_hub_url(&guard, &ctx.hub));
 
     guard.last_decision = Some(json!({
         "approved": approved,
@@ -1075,6 +1384,9 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         "runtime_platform": decision_runtime,
         "database_placement": decision_db,
         "region": decision_region,
+        "subscription_id": decision_sub_id,
+        "resource_group": decision_rg,
+        "release_hub_url": decision_release_hub_url,
     }));
     guard.review = None;
     guard.review_id = None;
@@ -1106,15 +1418,18 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
     };
     guard.last_failure_diagnosis = None;
     record_bootstrap_audit(&ctx.hub, "bootstrap_plan_approved", &decision_rev_id);
-    match prepare_exec_spec_with_options(
-        &decision_runtime,
-        &decision_db,
-        &decision_region,
-        Some(&decision_edition),
-        Some(&decision_lang),
-        ephemeral_stencil_path.as_deref(),
+    match prepare_exec_spec_with_target(&BootstrapExecTarget {
+        runtime_platform: &decision_runtime,
+        database_placement: &decision_db,
+        region: &decision_region,
+        subscription_id: decision_sub_id.as_deref(),
+        resource_group: Some(&decision_rg),
+        release_hub_url: Some(&decision_release_hub_url),
+        edition: Some(&decision_edition),
+        default_lang: Some(&decision_lang),
+        stencil_profile_path: ephemeral_stencil_path.as_deref(),
         live_apply_requested,
-    ) {
+    }) {
         Ok(spec) => {
             let preview = format!("{} {}", spec.script_path.display(), spec.argv.join(" "));
             let started_at = format_unix_rfc3339(now_unix_secs());
@@ -1123,11 +1438,11 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
             guard.console_url = None;
             guard.message = if spec.dry_run {
                 format!(
-                    "Approved exact plan ({decision_runtime} + {decision_db} in {decision_region}). Running bounded dry-run preflight ({job_id})."
+                    "Approved exact plan ({decision_runtime} + {decision_db} in {decision_region} / {decision_rg}). Running bounded dry-run preflight ({job_id})."
                 )
             } else {
                 format!(
-                    "Approved exact plan ({decision_runtime} + {decision_db} in {decision_region}). Executing Azure deployment ({job_id})."
+                    "Approved exact plan ({decision_runtime} + {decision_db} in {decision_region} / {decision_rg}). Executing Azure deployment ({job_id})."
                 )
             };
             guard.execution = Some(BootstrapExecutionRecord {
@@ -1139,6 +1454,7 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
                 runtime_platform: decision_runtime.clone(),
                 database_placement: decision_db.clone(),
                 region: decision_region.clone(),
+                resource_group: Some(decision_rg.clone()),
                 started_at,
                 finished_at: None,
                 exit_code: None,
@@ -1280,6 +1596,13 @@ async fn handle_setup_api_preflight(
     .is_ok();
     let hub_url_ok = validate_release_hub_url(&guard.release_hub_url).is_ok();
     let edition_ok = validate_bootstrap_edition(&guard.edition).is_ok();
+    let (active_sub_id, _) = guard.active_subscription();
+    let (effective_rg, rg_mode, _) = guard.effective_resource_group_for(
+        &guard.runtime_platform,
+        &guard.region,
+        active_sub_id.as_deref(),
+    );
+    let rg_ok = validate_azure_resource_group(&effective_rg).is_ok();
     let has_account = !guard.accounts.is_empty();
     let is_lite_free = guard.edition == "lite-observe-alert"
         || guard
@@ -1308,6 +1631,21 @@ async fn handle_setup_api_preflight(
             "detail": format!("{} + {} in {}", guard.runtime_platform, guard.database_placement, guard.region),
         }),
         json!({
+            "id": "target-resource-group",
+            "label": "Target Azure resource group",
+            "label_ko": "대상 Azure 리소스 그룹",
+            "status": if rg_ok { "pass" } else { "fail" },
+            "detail": format!(
+                "{} ({})",
+                effective_rg,
+                if rg_mode == "custom" {
+                    "custom · created automatically if absent"
+                } else {
+                    "auto-created if absent"
+                }
+            ),
+        }),
+        json!({
             "id": "release-hub-trust",
             "label": "Release Hub HTTPS endpoint & key trust",
             "label_ko": "Release Hub HTTPS 엔드포인트 및 신뢰 키",
@@ -1334,7 +1672,7 @@ async fn handle_setup_api_preflight(
         }),
     ];
     let toolchain = probe_local_toolchain();
-    let ready_for_plan = matrix_ok && hub_url_ok && edition_ok;
+    let ready_for_plan = matrix_ok && rg_ok && hub_url_ok && edition_ok;
     json_resp(
         StatusCode::OK,
         &json!({
@@ -1461,7 +1799,19 @@ async fn handle_setup_api_abort(
 }
 
 fn build_rollback_plan_json(guard: &BootstrapSessionState) -> Value {
-    build_rollback_plan_payload(&guard.runtime_platform, &guard.database_placement, &guard.region, &guard.edition)
+    let (active_sub_id, _) = guard.active_subscription();
+    let (effective_rg, _, _) = guard.effective_resource_group_for(
+        &guard.runtime_platform,
+        &guard.region,
+        active_sub_id.as_deref(),
+    );
+    build_rollback_plan_payload_with_target(
+        &guard.runtime_platform,
+        &guard.database_placement,
+        &guard.region,
+        &guard.edition,
+        Some(&effective_rg),
+    )
 }
 
 async fn handle_setup_api_rollback_plan(
@@ -1512,351 +1862,5 @@ pub fn build_bootstrap_routes(hub: Arc<LifecycleHubState>) -> Router<Arc<Lifecyc
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::hub_routes::build_lifecycle_hub_router_with_state;
-    use fdai_http_runtime::http_body_util::{BodyExt as _, Full};
-    use fdai_http_runtime::hyper::body::Bytes;
-    use fdai_http_runtime::hyper::Request as HyperRequest;
-    use fdai_http_runtime::hyper_util::client::legacy::Client;
-    use fdai_http_runtime::hyper_util::rt::TokioExecutor;
-
-    #[test]
-    fn bootstrap_matrix_enforces_2x2_same_region_compatibility() {
-        let a = validate_bootstrap_matrix("aca", "managed", "production", "westus3").unwrap();
-        assert_eq!(a.runtime_platform, "container-apps");
-        assert_eq!(a.database_placement, "postgres-flex");
-
-        let b = validate_bootstrap_matrix("aca", "self-hosted", "test", "koreacentral").unwrap();
-        assert_eq!(b.runtime_platform, "container-apps");
-        assert_eq!(b.database_placement, "postgres-aca");
-        assert_eq!(b.deployment_mode, "test");
-
-        let aca_default = validate_bootstrap_matrix("aca", "", "production", "koreacentral").unwrap();
-        assert_eq!(aca_default.runtime_platform, "container-apps");
-        assert_eq!(aca_default.database_placement, "postgres-aca");
-
-        let aks_default = validate_bootstrap_matrix("aks", "", "production", "koreacentral").unwrap();
-        assert_eq!(aks_default.runtime_platform, "aks");
-        assert_eq!(aks_default.database_placement, "postgres-flex");
-
-        let c = validate_bootstrap_matrix("aks", "self-hosted", "production", "koreacentral").unwrap();
-        assert_eq!(c.runtime_platform, "aks");
-        assert_eq!(c.database_placement, "postgres-aks");
-
-        let d = validate_bootstrap_matrix("aks", "postgres-flex", "production", "westus3").unwrap();
-        assert_eq!(d.database_placement, "postgres-flex");
-
-        assert_eq!(
-            validate_bootstrap_matrix("aks", "postgres-aca", "production", "westus3").unwrap_err(),
-            "postgres_aca_requires_container_apps_runtime"
-        );
-        assert_eq!(
-            validate_bootstrap_matrix("container-apps", "postgres-aks", "production", "westus3").unwrap_err(),
-            "postgres_aks_requires_aks_runtime"
-        );
-        assert_eq!(
-            validate_bootstrap_matrix("vm", "managed", "production", "westus3").unwrap_err(),
-            "unsupported_runtime_platform"
-        );
-        assert_eq!(
-            validate_bootstrap_matrix("aks", "managed", "production", "westus3; rm -rf /").unwrap_err(),
-            "invalid_azure_region"
-        );
-        assert!(validate_release_hub_url("https://hub.msfdai.com").is_ok());
-        assert!(validate_release_hub_url("http://127.0.0.1:8022").is_ok());
-    }
-
-    #[test]
-    fn bootstrap_status_inherits_hub_release_endpoint_and_canonical_releases() {
-        let st_customer = LifecycleHubState::open_ephemeral_with_dev_channel("https://hub.msfdai.com", false);
-        let st_vendor = LifecycleHubState::open_ephemeral_with_dev_channel("https://hub.msfdai.com", true);
-        for st in [&st_customer, &st_vendor] {
-            let mut g = st.data.write().unwrap();
-            g.release_connection.endpoint = String::from("https://hub.msfdai.com");
-            g.accepted_catalog = Some(crate::hub_state::AcceptedCatalogState {
-                revision: 9,
-                sha256: String::from("abc"),
-                expires_at: String::from("2026-12-31T00:00:00Z"),
-                channels: std::collections::BTreeMap::new(),
-                releases: vec![crate::hub_state::AcceptedCatalogRelease {
-                    release_id: String::from("0.5.1"),
-                    channels: vec![String::from("RELEASE"), String::from("DEV"), String::from("RELEASE_CANDIDATE")],
-                    digest: String::from("dig-051"),
-                    source_commit: String::from("commit-051"),
-                    platform_tag: String::from("v0.5.1"),
-                    schema_target: Some(1),
-                    schema_range: None,
-                    images: Vec::new(),
-                    recalled: false,
-                    recall_notices: Vec::new(),
-                }],
-            });
-        }
-        let session = new_bootstrap_session(BootstrapDefaults::from_env());
-        let customer_payload = render_status_payload(&session, &st_customer);
-        assert_eq!(customer_payload["guided_profile"]["release_hub_url"], "https://hub.msfdai.com");
-        assert_eq!(customer_payload["dev_channel_enabled"], false);
-        assert_eq!(
-            customer_payload["available_releases"][0]["channels"],
-            json!(["RELEASE_CANDIDATE", "RELEASE"])
-        );
-
-        let vendor_payload = render_status_payload(&session, &st_vendor);
-        assert_eq!(vendor_payload["dev_channel_enabled"], true);
-        assert_eq!(vendor_payload["available_releases"][0]["release_id"], "0.5.1");
-        assert_eq!(vendor_payload["available_releases"][0]["platform_tag"], "v0.5.1");
-        assert_eq!(
-            vendor_payload["available_releases"][0]["channels"],
-            json!(["DEV", "RELEASE_CANDIDATE", "RELEASE"])
-        );
-        assert!(validate_release_hub_url("http://evil.example.com").is_err());
-    }
-
-    #[test]
-    fn plan_details_include_same_region_and_cli_equivalence() {
-        let sel = validate_bootstrap_matrix("aks", "self-hosted", "test", "koreacentral").unwrap();
-        let details = build_bootstrap_plan_details(&sel, "https://hub.msfdai.com");
-        assert!(details.iter().any(|l| l.contains("k8s-postgres-statefulset.yaml")));
-        assert!(details.iter().any(|l| l.contains("--runtime aks --database self-hosted --region koreacentral")));
-    }
-
-    #[tokio::test]
-    async fn bootstrap_router_enforces_sec_fetch_csrf_replay_nonce_and_strict_decision() {
-        let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
-        let app = build_lifecycle_hub_router_with_state(hub);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let srv = tokio::spawn(async move {
-            let _ = fdai_http_runtime::axum::serve(listener, app).await;
-        });
-        let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
-
-        let send = |method: &'static str, path: &'static str, extra: Vec<(&'static str, String)>, body: Option<String>| {
-            let c = client.clone();
-            async move {
-                let mut b = HyperRequest::builder()
-                    .method(method)
-                    .uri(format!("http://127.0.0.1:{port}{path}"));
-                if body.is_some() {
-                    b = b.header("content-type", "application/json");
-                }
-                for (k, v) in extra {
-                    b = b.header(k, v);
-                }
-                let req = b.body(Full::new(Bytes::from(body.unwrap_or_default()))).unwrap();
-                let resp = c.request(req).await.unwrap();
-                let status = resp.status();
-                let bytes = resp.into_body().collect().await.unwrap().to_bytes().to_vec();
-                (status, bytes)
-            }
-        };
-
-        // Cross-site Sec-Fetch-Site is rejected on /setup/api/status with 403
-        let (st_xsite, _) = send("GET", "/setup/api/status", vec![("sec-fetch-site", "cross-site".to_string())], None).await;
-        assert_eq!(st_xsite, StatusCode::FORBIDDEN);
-
-        // Fetch status and CSRF token
-        let (st_status, status_bytes) = send("GET", "/setup/api/status", vec![], None).await;
-        assert_eq!(st_status, StatusCode::OK);
-        let st_json: Value = serde_json::from_slice(&status_bytes).unwrap();
-        let csrf = st_json["csrf_token"].as_str().unwrap().to_string();
-
-        // Missing CSRF is rejected fail-closed with 403
-        let (st_nocsrf, _) = send(
-            "POST",
-            "/setup/api/actions",
-            vec![],
-            Some(r#"{"action":"install","payload":{"runtime_platform":"aks"}}"#.to_string()),
-        )
-        .await;
-        assert_eq!(st_nocsrf, StatusCode::FORBIDDEN);
-
-        // Incompatible 2x2 matrix (aks + postgres-aca) is rejected with 422
-        let (st_bad, _) = send(
-            "POST",
-            "/setup/api/actions",
-            vec![("x-fdai-csrf", csrf.clone())],
-            Some(r#"{"action":"install","payload":{"runtime_platform":"aks","database_placement":"postgres-aca"}}"#.to_string()),
-        )
-        .await;
-        assert_eq!(st_bad, StatusCode::UNPROCESSABLE_ENTITY);
-
-        // Valid 2x2 matrix creates nonce-bound review
-        let (st_ok, rev_bytes) = send(
-            "POST",
-            "/setup/api/actions",
-            vec![("x-fdai-csrf", csrf.clone())],
-            Some(r#"{"action":"install","payload":{"runtime_platform":"container-apps","database_placement":"postgres-aca","region":"koreacentral","deployment_mode":"test"}}"#.to_string()),
-        )
-        .await;
-        assert_eq!(st_ok, StatusCode::OK);
-        let rev_json: Value = serde_json::from_slice(&rev_bytes).unwrap();
-        let req_id = rev_json["request_id"].as_str().unwrap().to_string();
-        let rev_id = rev_json["review"]["id"].as_str().unwrap().to_string();
-        let digest = rev_json["review"]["digest"].as_str().unwrap().to_string();
-        let confirm = rev_json["review"]["confirmation_required"].as_str().unwrap().to_string();
-
-        // Overwriting a pending review without reset returns 409 review_already_pending
-        let (st_dup, _) = send(
-            "POST",
-            "/setup/api/actions",
-            vec![("x-fdai-csrf", csrf.clone())],
-            Some(r#"{"action":"install","payload":{"runtime_platform":"aks","database_placement":"postgres-aks"}}"#.to_string()),
-        )
-        .await;
-        assert_eq!(st_dup, StatusCode::CONFLICT);
-
-        // Non-boolean approved is rejected with 422
-        let (st_nonbool, _) = send(
-            "POST",
-            "/setup/api/decisions",
-            vec![("x-fdai-csrf", csrf.clone())],
-            Some(format!(r#"{{"approved":"yes","request_id":"{req_id}","review_id":"{rev_id}","digest":"{digest}","confirmation":"{confirm}"}}"#)),
-        )
-        .await;
-        assert_eq!(st_nonbool, StatusCode::UNPROCESSABLE_ENTITY);
-
-        // Mismatched request_id is rejected with 409
-        let (st_badreq, _) = send(
-            "POST",
-            "/setup/api/decisions",
-            vec![("x-fdai-csrf", csrf.clone())],
-            Some(format!(r#"{{"approved":true,"request_id":"req-wrong","review_id":"{rev_id}","digest":"{digest}","confirmation":"{confirm}"}}"#)),
-        )
-        .await;
-        assert_eq!(st_badreq, StatusCode::CONFLICT);
-
-        // Exact request_id + review_id + digest + confirmation succeeds
-        let (st_done, done_bytes) = send(
-            "POST",
-            "/setup/api/decisions",
-            vec![("x-fdai-csrf", csrf.clone())],
-            Some(format!(r#"{{"approved":true,"request_id":"{req_id}","review_id":"{rev_id}","digest":"{digest}","confirmation":"{confirm}"}}"#)),
-        )
-        .await;
-        assert_eq!(st_done, StatusCode::OK);
-        let done_json: Value = serde_json::from_slice(&done_bytes).unwrap();
-        assert_eq!(done_json["phase"], "working");
-        assert_eq!(done_json["last_decision"]["approved"], true);
-
-        // Reset + second install generates a DIFFERENT nonce-bound digest (no replay!)
-        let (st_reset, _) = send(
-            "POST",
-            "/setup/api/actions",
-            vec![("x-fdai-csrf", csrf.clone())],
-            Some(r#"{"action":"reset","payload":{}}"#.to_string()),
-        )
-        .await;
-        assert_eq!(st_reset, StatusCode::OK);
-        let (st_ok2, rev_bytes2) = send(
-            "POST",
-            "/setup/api/actions",
-            vec![("x-fdai-csrf", csrf.clone())],
-            Some(r#"{"action":"install","payload":{"runtime_platform":"container-apps","database_placement":"postgres-aca","region":"koreacentral","deployment_mode":"test"}}"#.to_string()),
-        )
-        .await;
-        assert_eq!(st_ok2, StatusCode::OK);
-        let rev_json2: Value = serde_json::from_slice(&rev_bytes2).unwrap();
-        let digest2 = rev_json2["review"]["digest"].as_str().unwrap();
-        assert_ne!(digest2, digest);
-
-        // Approve second plan and verify bounded dry-run execution finishes cleanly without mutating Azure
-        let req2 = rev_json2["request_id"].as_str().unwrap();
-        let rev2 = rev_json2["review"]["id"].as_str().unwrap();
-        let conf2 = rev_json2["review"]["confirmation_required"].as_str().unwrap();
-        let (st_exec, exec_bytes) = send(
-            "POST",
-            "/setup/api/decisions",
-            vec![("x-fdai-csrf", csrf)],
-            Some(format!(
-                r#"{{"approved":true,"request_id":"{req2}","review_id":"{rev2}","digest":"{digest2}","confirmation":"{conf2}"}}"#
-            )),
-        )
-        .await;
-        assert_eq!(st_exec, StatusCode::OK);
-        let mut final_status: Value = serde_json::from_slice(&exec_bytes).unwrap();
-        assert_eq!(final_status["execution"]["dry_run"], true);
-        for _ in 0..60 {
-            if final_status["execution"]["status"] != "running" {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            let (_, polled) = send("GET", "/setup/api/status", vec![], None).await;
-            final_status = serde_json::from_slice(&polled).unwrap();
-        }
-        assert_eq!(final_status["execution"]["status"], "succeeded");
-        assert_eq!(final_status["execution"]["exit_code"], 0);
-        assert_eq!(final_status["phase"], "unverified");
-        assert_eq!(final_status["deployment_ready"], false);
-        assert!(final_status["execution"]["log_tail"]
-            .as_str()
-            .unwrap_or("")
-            .contains("DRY-RUN plan"));
-
-        // Preflight, redacted logs, rollback-plan, and safe abort confirmation guard
-        let (st_pf, pf_bytes) = send("GET", "/setup/api/preflight", vec![], None).await;
-        assert_eq!(st_pf, StatusCode::OK);
-        let pf_json: Value = serde_json::from_slice(&pf_bytes).unwrap();
-        assert_eq!(pf_json["ready_for_plan"], true);
-        assert!(pf_json["checks"].as_array().is_some_and(|a| a.len() >= 4));
-
-        let (st_logs, logs_bytes) = send("GET", "/setup/api/logs?level=all", vec![], None).await;
-        assert_eq!(st_logs, StatusCode::OK);
-        let logs_json: Value = serde_json::from_slice(&logs_bytes).unwrap();
-        assert_eq!(logs_json["redacted"], true);
-        assert!(logs_json["entries"].as_array().is_some_and(|a| !a.is_empty()));
-
-        let (st_rb, rb_bytes) = send("GET", "/setup/api/rollback-plan", vec![], None).await;
-        assert_eq!(st_rb, StatusCode::OK);
-        let rb_json: Value = serde_json::from_slice(&rb_bytes).unwrap();
-        assert_eq!(rb_json["destructive_auto_delete"], false);
-
-        let (_, st_latest) = send("GET", "/setup/api/status", vec![], None).await;
-        let csrf_latest = serde_json::from_slice::<Value>(&st_latest).unwrap()["csrf_token"]
-            .as_str()
-            .unwrap()
-            .to_string();
-
-        // Wrong abort confirmation rejected with 422
-        let (st_bad_abort, _) = send(
-            "POST",
-            "/setup/api/abort",
-            vec![("x-fdai-csrf", csrf_latest.clone())],
-            Some(r#"{"confirmation":"cancel"}"#.to_string()),
-        )
-        .await;
-        assert_eq!(st_bad_abort, StatusCode::UNPROCESSABLE_ENTITY);
-
-        // Exact ABORT confirmation transitions to interrupted and returns rollback checklist
-        let (st_abort, abort_bytes) = send(
-            "POST",
-            "/setup/api/abort",
-            vec![("x-fdai-csrf", csrf_latest)],
-            Some(r#"{"confirmation":"ABORT"}"#.to_string()),
-        )
-        .await;
-        assert_eq!(st_abort, StatusCode::OK);
-        let abort_json: Value = serde_json::from_slice(&abort_bytes).unwrap();
-        assert_eq!(abort_json["aborted"], true);
-        assert_eq!(abort_json["status"]["phase"], "interrupted");
-
-        srv.abort();
-    }
-
-    #[test]
-    fn redact_bootstrap_log_line_scrubs_secrets_tokens_and_private_keys() {
-        assert_eq!(
-            redact_bootstrap_log_line("Authorization: Bearer eyJhbGciOiJSUzI1NiJ9.secret.sig done"),
-            "Authorization: Bearer [REDACTED] done"
-        );
-        assert_eq!(
-            redact_bootstrap_log_line("url=https://x.blob.core.windows.net/c?sig=abc123&sv=2023"),
-            "url=https://x.blob.core.windows.net/c?sig=[REDACTED]&sv=2023"
-        );
-        assert_eq!(
-            redact_bootstrap_log_line("-----BEGIN PRIVATE KEY-----"),
-            "[REDACTED_PRIVATE_KEY_MATERIAL]"
-        );
-    }
-}
+#[path = "hub_bootstrap_tests.rs"]
+mod tests;

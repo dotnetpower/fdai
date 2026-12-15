@@ -32,18 +32,38 @@ function ensurePopoverEl() {
     </button>`;
   }).join("");
 
+  const cats = ["전체", ...new Set(ARCHETYPE_KEYS.map((k) => ARCHETYPE_META[k]?.category).filter(Boolean))];
+  const catButtons = cats
+    .map((c, idx) => `<button type="button" class="insert-cat-pill${idx === 0 ? " active" : ""}" data-cat-filter="${escapeHtml(c)}" style="padding:3px 9px;border-radius:999px;border:1px solid #CBD5E1;background:${idx === 0 ? "#0F172A" : "transparent"};color:${idx === 0 ? "#FFFFFF" : "inherit"};font-size:11px;cursor:pointer;">${escapeHtml(c)}</button>`)
+    .join("");
+
   el.innerHTML = `<div class="insert-popover-head">
       <div>
-        <div class="insert-popover-title" id="insertPopoverTitle">슬라이드 삽입</div>
-        <div class="insert-popover-sub">원하는 레이아웃 아키타입을 선택하면 해당 위치에 즉시 삽입됩니다.</div>
+        <div class="insert-popover-title" id="insertPopoverTitle">슬라이드 삽입 (${ARCHETYPE_KEYS.length}종)</div>
+        <div class="insert-popover-sub">원하는 레이아웃 아키타입을 카테고리별로 선택하면 해당 위치에 즉시 삽입됩니다.</div>
       </div>
       <button class="mini-icon-btn" id="closeInsertPopoverBtn" type="button" aria-label="닫기">✕</button>
     </div>
+    <div class="insert-cat-bar" style="display:flex;flex-wrap:wrap;gap:6px;padding:6px 12px 10px;">${catButtons}</div>
     <div class="insert-arch-grid">${cardsHtml}</div>`;
 
   el.addEventListener("click", (e) => {
     if (e.target.closest("#closeInsertPopoverBtn")) {
       closeSlideInsertPopover();
+      return;
+    }
+    const catBtn = e.target.closest("button[data-cat-filter]");
+    if (catBtn) {
+      const cat = catBtn.dataset.catFilter;
+      el.querySelectorAll("button[data-cat-filter]").forEach((b) => {
+        const on = b === catBtn;
+        b.style.background = on ? "#0F172A" : "transparent";
+        b.style.color = on ? "#FFFFFF" : "inherit";
+      });
+      el.querySelectorAll("button[data-insert-arch]").forEach((card) => {
+        const info = ARCHETYPE_META[card.dataset.insertArch];
+        card.style.display = cat === "전체" || info?.category === cat ? "" : "none";
+      });
       return;
     }
     const card = e.target.closest("button[data-insert-arch]");

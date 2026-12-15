@@ -1,0 +1,457 @@
+/* Shared Summary & Sub-Rail Workbench Primitives
+ * Reusable across Governance (Rules), Overview, Operations, and Evidence views.
+ * Invariants:
+ *  - font-size >= 12px (px only), tabular-nums for metrics
+ *  - neutral 1px borders only (zero colored left/top accent rails)
+ *  - semantic color localized to dots, badges, and chart bar segments
+ */
+
+/* 1. 4-Column Minimal KPI Summary Strip */
+.cs-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.cs-kpi-tile {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 13px 15px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: 8px;
+  background: var(--cs-card);
+  color: var(--cs-text);
+  text-align: left;
+  font-family: inherit;
+  min-width: 0;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.cs-kpi-tile:hover {
+  background: var(--cs-hover-tint, var(--cs-bg));
+  border-color: var(--cs-text-soft);
+}
+
+.cs-kpi-tile:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--cs-focus-ring);
+}
+
+.cs-kpi-tile.is-active {
+  background: var(--cs-shade);
+  border-color: var(--cs-text);
+}
+
+.cs-kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cs-kpi-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--cs-text-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cs-kpi-arrow {
+  font-size: 12px;
+  color: var(--cs-text-soft);
+  flex-shrink: 0;
+}
+
+.cs-kpi-metric-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cs-kpi-val {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--cs-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cs-kpi-unit {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cs-text-soft);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cs-kpi-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--cs-text-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.cs-kpi-meta strong {
+  color: var(--cs-text);
+  font-weight: 600;
+}
+
+/* 2. Multi-State Stacked Distribution Bar */
+.cs-stack-bar {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--cs-shade);
+  gap: 1px;
+}
+
+.cs-stack-bar.is-compact {
+  height: 6px;
+}
+
+.cs-stack-bar.is-tall {
+  height: 10px;
+}
+
+.cs-stack-seg {
+  min-width: 0;
+  height: 100%;
+  transition: width 220ms ease, opacity 140ms ease;
+}
+
+.cs-stack-seg.is-violated {
+  background: var(--sig-sec, #dc2626);
+}
+
+.cs-stack-seg.is-compliant {
+  background: var(--sig-live, #0f766e);
+}
+
+.cs-stack-seg.is-pending {
+  background: var(--sig-human, #d97706);
+}
+
+.cs-stack-seg.is-inactive {
+  background: var(--cs-hairline, #cbd5e1);
+}
+
+:root[data-theme="dark"] .cs-stack-seg.is-inactive {
+  background: #334155;
+}
+
+.cs-stack-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  font-size: 12px;
+  color: var(--cs-text-soft);
+}
+
+.cs-stack-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.cs-stack-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.cs-stack-dot.is-violated { background: var(--sig-sec, #dc2626); }
+.cs-stack-dot.is-compliant { background: var(--sig-live, #0f766e); }
+.cs-stack-dot.is-pending { background: var(--sig-human, #d97706); }
+.cs-stack-dot.is-inactive { background: var(--cs-hairline, #cbd5e1); }
+:root[data-theme="dark"] .cs-stack-dot.is-inactive { background: #475569; }
+
+/* 3. Interactive Cross-Filter Horizontal Bar Row */
+.cs-bar-list {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.cs-bar-btn {
+  appearance: none;
+  display: grid;
+  grid-template-columns: minmax(84px, 1.4fr) minmax(52px, 0.85fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cs-text);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.cs-bar-btn:hover {
+  background: var(--cs-hover-tint, var(--cs-bg));
+  border-color: var(--cs-hairline-soft);
+}
+
+.cs-bar-btn.is-active {
+  background: var(--cs-shade);
+  border-color: var(--cs-text);
+  font-weight: 600;
+}
+
+.cs-bar-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--cs-focus-ring);
+}
+
+.cs-bar-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--cs-text);
+}
+
+.cs-bar-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--cs-shade);
+  overflow: hidden;
+}
+
+.cs-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--sig-auto, #0f766e);
+}
+
+.cs-bar-fill.is-violated { background: var(--sig-sec, #dc2626); }
+.cs-bar-fill.is-compliant { background: var(--sig-live, #0f766e); }
+.cs-bar-fill.is-pending { background: var(--sig-human, #d97706); }
+.cs-bar-fill.is-inactive { background: var(--cs-text-soft, #64748b); }
+
+.cs-bar-num {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cs-text-soft);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-align: right;
+  min-width: 34px;
+}
+
+/* 4. Two-Tier Workbench: Collapsible Left Sub-Rail + Content */
+.cs-subrail-shell {
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  min-width: 0;
+}
+
+.cs-subrail-shell[data-subrail-collapsed="true"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.cs-subrail-shell[data-subrail-collapsed="true"] > .cs-subrail {
+  display: none;
+}
+
+.cs-subrail {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 10px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: 8px;
+  background: var(--cs-card);
+  max-height: calc(100vh - var(--gov-sticky-nav-h, 58px) - 56px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-width: 0;
+}
+
+.cs-subrail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 4px 8px;
+  border-bottom: 1px solid var(--cs-hairline-soft);
+}
+
+.cs-subrail-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--cs-text);
+  margin: 0;
+}
+
+.cs-subrail-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cs-subrail-group > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cs-text-soft);
+  cursor: pointer;
+  list-style: none;
+  border-radius: 5px;
+  user-select: none;
+}
+
+.cs-subrail-group > summary::-webkit-details-marker {
+  display: none;
+}
+
+.cs-subrail-group > summary:hover {
+  background: var(--cs-bg);
+  color: var(--cs-text);
+}
+
+.cs-subrail-group-chevron {
+  font-size: 12px;
+  color: var(--cs-text-soft);
+  transition: transform 140ms ease;
+}
+
+.cs-subrail-group[open] .cs-subrail-group-chevron {
+  transform: rotate(90deg);
+}
+
+.cs-subrail-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 2px;
+}
+
+.cs-subrail-item {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cs-text);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.cs-subrail-item:hover {
+  background: var(--cs-bg);
+  border-color: var(--cs-hairline-soft);
+}
+
+.cs-subrail-item.is-active {
+  background: var(--cs-shade);
+  border-color: var(--cs-hairline);
+  font-weight: 600;
+  color: var(--cs-text);
+}
+
+.cs-subrail-item:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--cs-focus-ring);
+}
+
+.cs-subrail-item-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cs-subrail-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--cs-hairline-soft);
+  background: var(--cs-bg);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cs-text-soft);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+.cs-subrail-pill.is-alert {
+  border-color: var(--cs-hairline);
+  color: var(--sig-sec-text, #b91c1c);
+}
+
+.cs-subrail-pill.is-pending {
+  border-color: var(--cs-hairline);
+  color: var(--sig-human-text, #b45309);
+}
+
+.cs-subrail-pill.is-muted {
+  color: var(--cs-text-soft);
+  font-weight: 500;
+}
+
+@media (max-width: 1120px) {
+  .cs-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cs-subrail-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cs-subrail {
+    position: static;
+    max-height: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .cs-kpi-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

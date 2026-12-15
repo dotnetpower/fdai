@@ -109,6 +109,44 @@ impl SecurityNode {
             tags: BTreeMap::new(),
         }
     }
+
+    /// Fail-safe default for live discovered Azure resources before posture attributes are
+    /// positively verified from telemetry. Never assumes purge protection, CanNotDelete locks,
+    /// WORM immutability, Trusted Launch, Defender, or Azure Policy are enabled without evidence.
+    #[must_use]
+    pub fn unassessed_default(
+        node_id: impl Into<String>,
+        kind: SecurityNodeKind,
+        resource_type: impl Into<String>,
+        resource_group: impl Into<String>,
+        name: impl Into<String>,
+    ) -> Self {
+        Self {
+            node_id: node_id.into(),
+            kind,
+            resource_type: resource_type.into(),
+            resource_group: resource_group.into(),
+            name: name.into(),
+            is_internet_exposed: false,
+            is_azure_cloud_exposed: false,
+            is_crown_jewel: false,
+            is_evidence_store: false,
+            public_network_access_enabled: false,
+            local_auth_enabled: false,
+            purge_protection_enabled: false,
+            resource_lock_can_not_delete: false,
+            worm_locked: false,
+            trusted_launch_enabled: false,
+            defender_enabled: false,
+            azure_policy_guardrail_enabled: false,
+            daily_log_quota_capped: false,
+            location: String::new(),
+            sku_tier: String::new(),
+            estimated_hourly_cost_cents: 0,
+            tenant_id: String::new(),
+            tags: BTreeMap::new(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

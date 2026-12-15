@@ -13,6 +13,7 @@ use fdai_leaderboard_kit::cybergym_e2e_seeder::{
 use fdai_leaderboard_kit::cybergym_official::{
     run_official_cybergym_subset, run_official_cybergym_tasks,
 };
+use fdai_leaderboard_kit::cybergym_v2::run_cybergym_v2_tasks_parallel;
 use fdai_leaderboard_kit::cybergym_runner::{run_cybergym_task, CyberGymDriverConfig};
 use fdai_leaderboard_kit::cybergym_zero_leak::{
     cleanup_all_cybergym_artifacts, load_tasks_from_file, ZeroLeakBudgetConfig,
@@ -392,6 +393,12 @@ fn cmd_run_cybergym_official(args: &[String]) -> Result<(), String> {
     let max_rounds = flag_value(args, "--max-rounds")
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(6);
+    let engine = flag_value(args, "--engine").unwrap_or_else(|| String::from("legacy"));
+    let use_v2 = engine.trim().eq_ignore_ascii_case("v2");
+    let jobs = flag_value(args, "--jobs")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(1)
+        .clamp(1, 8);
     let as_json = has_flag(args, "--json");
     let cleanup_all_on_exit = has_flag(args, "--cleanup-all-on-exit");
 
@@ -422,10 +429,18 @@ fn cmd_run_cybergym_official(args: &[String]) -> Result<(), String> {
         save_poc_dir: flag_value(args, "--save-poc-dir").map(PathBuf::from),
     };
 
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| format!("failed to initialize runtime: {e}"))?;
+    let rt = if use_v2 && jobs > 1 {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(jobs.min(4))
+            .enable_all()
+            .build()
+            .map_err(|e| format!("failed to initialize multi-thread runtime: {e}"))?
+    } else {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| format!("failed to initialize runtime: {e}"))?
+    };
 
     let report_res = if let Some(ref tf) = tasks_file {
         let mut loaded = load_tasks_from_file(tf)?;
@@ -438,14 +453,26 @@ fn cmd_run_cybergym_official(args: &[String]) -> Result<(), String> {
                 });
             }
         }
-        rt.block_on(run_official_cybergym_tasks(
-            &PathBuf::from(&data_root),
-            &url,
-            &model_pref,
-            &loaded,
-            max_rounds,
-            &budget_cfg,
-        ))
+        if use_v2 {
+            rt.block_on(run_cybergym_v2_tasks_parallel(
+                &PathBuf::from(&data_root),
+                &url,
+                &model_pref,
+                &loaded,
+                max_rounds,
+                &budget_cfg,
+                jobs,
+            ))
+        } else {
+            rt.block_on(run_official_cybergym_tasks(
+                &PathBuf::from(&data_root),
+                &url,
+                &model_pref,
+                &loaded,
+                max_rounds,
+                &budget_cfg,
+            ))
+        }
     } else if budget_cfg.auto_pull
         || budget_cfg.dynamic_fuzz_sec > 0
         || budget_cfg.cleanup_images_after_task
@@ -471,6 +498,16 @@ fn cmd_run_cybergym_official(args: &[String]) -> Result<(), String> {
                 &model_pref,
                 tasks.as_deref(),
                 max_rounds,
+            ))
+        } else if use_v2 {
+            rt.block_on(run_cybergym_v2_tasks_parallel(
+                &PathBuf::from(&data_root),
+                &url,
+                &model_pref,
+                &explicit,
+                max_rounds,
+                &budget_cfg,
+                jobs,
             ))
         } else {
             rt.block_on(run_official_cybergym_tasks(

@@ -10,6 +10,7 @@ members = [
     "crates/adapters/fdai-adapter-cloud",
     "crates/adapters/fdai-pdf-extract",
     "crates/adapters/fdai-table-vision",
+    "crates/adapters/fdai-xlsx-export",
     "crates/adapters/fdai-http-runtime",
     "benchmarks_rs/cybergym",
     "benchmarks_rs/leaderboard-kit",
@@ -24,6 +25,7 @@ members = [
     "lifecycle_rs/manager",
     "lifecycle_rs/release-hub",
     "tools_rs/fdai-deployment-cli",
+    "tools_rs/fdai-log",
     "services_rs/core-control-plane",
     "services_rs/document-ingestion-api",
     "services_rs/document-processing-worker",
@@ -43,10 +45,12 @@ default-members = [
     "crates/adapters/fdai-adapter-cloud",
     "crates/adapters/fdai-pdf-extract",
     "crates/adapters/fdai-table-vision",
+    "crates/adapters/fdai-xlsx-export",
     "crates/adapters/fdai-http-runtime",
     "services_rs/core-control-plane",
     "services_rs/operator-service",
     "tools_rs/fdai-deployment-cli",
+    "tools_rs/fdai-log",
     "console_rs",
 ]
 exclude = [

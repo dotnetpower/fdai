@@ -635,6 +635,12 @@
         if (railSec) railSec.textContent = fmtCount(RULES.filter((r) => r.category === "보안").length);
         if (railSubShield) railSubShield.textContent = String(subShieldLoadedCnt > 0 ? subShieldLoadedCnt : 35);
       }
+      if (typeof window.__renderGovRulesVisualSummary === "function") {
+        window.__renderGovRulesVisualSummary();
+      }
+      if (typeof window.__renderGovRulesSideRail === "function") {
+        window.__renderGovRulesSideRail();
+      }
     }
 
     const inFlightRuleToggles = new Set();
@@ -763,6 +769,14 @@
         { className: "cell-muted" },
         `위반 ${Number(sum.violated_count || 0)}건 · 준수 ${Number(sum.compliant_count || 0)}건 · 보류 ${Number(sum.abstained_count || 0)}건 · ${checkedTxt}`
       ));
+      const scopeReason = String(obsEv.scope_reason_ko || "").trim();
+      if (scopeReason) {
+        headerLi.appendChild(mkEl(
+          "span",
+          { className: "cell-muted", style: "display:block;margin-top:4px;color:var(--cs-text)" },
+          scopeReason
+        ));
+      }
       if (opts && opts.ruleId && isGovernanceLiveMode()) {
         const verifyBtn = mkEl("button", {
           type: "button",
@@ -926,6 +940,9 @@
       const benCard = document.getElementById("inspRuleBenefitCard");
       if (guideCard) guideCard.hidden = false;
       if (benCard) benCard.hidden = false;
+      set("inspRuleGuidanceTitle", "2. 위반 사유 · 수정 방향 (Before → After)");
+      set("inspRuleCurrentStateLabel", "현재 상태 (위반 조건 · 운영 평가)");
+      set("inspRuleRecommendedLabel", "권장 설정 (목표 구성 · 교정 템플릿)");
 
       const bo = rule.baselineOutcomes || null;
       const baseBadge = document.getElementById("inspRuleBaselineBadge");
@@ -1174,6 +1191,9 @@
       const benCard = document.getElementById("inspRuleBenefitCard");
       if (guideCard) guideCard.hidden = false;
       if (benCard) benCard.hidden = true;
+      set("inspRuleGuidanceTitle", "2. 기준 평가 상태 · 권장 구성 (Before → After)");
+      set("inspRuleCurrentStateLabel", "현재 평가 상태");
+      set("inspRuleRecommendedLabel", "권장 설정 · 통제 지침");
       const baseBadge = document.getElementById("inspRuleBaselineBadge");
       if (baseBadge) {
         clearEl(baseBadge);
@@ -1183,7 +1203,15 @@
       set("inspRuleCurrentState", `${dispDomain} 영역 평가 상태: ${ctrl.status} (${ctrl.cov})`);
       set("inspRuleRecommended", dispGuidance || "해당 프레임워크 통제 기준에 따른 운영·보안 구성을 적용하세요.");
       const remRefEl = document.getElementById("inspRuleRemediationRef");
-      if (remRefEl) remRefEl.hidden = true;
+      if (remRefEl) {
+        remRefEl.textContent = "";
+        remRefEl.hidden = true;
+      }
+      const evalPropsEl = document.getElementById("inspRuleEvalProps");
+      if (evalPropsEl) {
+        evalPropsEl.textContent = "";
+        evalPropsEl.hidden = true;
+      }
 
       set("inspCodeTitle", "4. 권장 조치 및 기준 평가 방식");
       renderGovCodeHost("inspRuleCondition", `control_id: ${ctrl.id}\ndomain: ${dispDomain}\ncoverage: ${ctrl.cov}\nassessment: ${ctrl.status}\nrecommended_action: "${dispGuidance}"`, "yaml", "권장 조치 및 기준 평가 방식");

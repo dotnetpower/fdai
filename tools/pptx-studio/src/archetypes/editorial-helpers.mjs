@@ -24,7 +24,7 @@ export function buildTitleRuns(value, { sizePt, bold = true, fontRole = "display
   });
 }
 
-export function makeCustomPill({ name, x, y, w, h, text, fill, border, textColor, sizePt = 10.5 }) {
+export function makeCustomPill({ name, x, y, w, h, text, fill, border, textColor, sizePt = 10.5, paddingIn, letterSpacingPt = 0.6 }) {
   return {
     kind: "shape",
     name,
@@ -37,11 +37,11 @@ export function makeCustomPill({ name, x, y, w, h, text, fill, border, textColor
     fill,
     border,
     text: {
-      runs: [{ text, bold: true, sizePt, color: textColor, letterSpacingPt: 0.6 }],
+      runs: [{ text, bold: true, sizePt, color: textColor, letterSpacingPt }],
       align: "center",
       valign: "middle",
       lineHeight: 1.0,
-      paddingIn: { l: 0.1, t: 0.02, r: 0.1, b: 0.02 },
+      paddingIn: paddingIn ?? { l: 0.1, t: 0.02, r: 0.1, b: 0.02 },
     },
   };
 }

@@ -1290,7 +1290,17 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             target_resource_label_ko: "로드 밸런서",
         },
     ];
-    RULES
+    static ALL_RULES: OnceLock<Vec<RuleMeta>> = OnceLock::new();
+    ALL_RULES
+        .get_or_init(|| {
+            let mut combined = Vec::with_capacity(
+                RULES.len() + super::part3_extended_security_rules::EXTENDED_SECURITY_RULES.len(),
+            );
+            combined.extend_from_slice(RULES);
+            combined.extend_from_slice(super::part3_extended_security_rules::EXTENDED_SECURITY_RULES);
+            combined
+        })
+        .as_slice()
 }
 
 pub(super) fn extract_rg(resource_id: &str, parent_id: &str) -> String {

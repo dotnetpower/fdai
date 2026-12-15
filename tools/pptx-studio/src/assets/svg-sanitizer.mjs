@@ -93,3 +93,38 @@ export function sanitizeSvg(rawSvg, { defaultWidth = 960, defaultHeight = 540 } 
   }
   return clean;
 }
+
+/**
+ * Normalize SVG markup for PowerPoint (Direct2D / Office SVG Engine) compatibility.
+ * PowerPoint drops entire subtrees referencing <filter> blocks that contain <feDropShadow>
+ * (SVG 2.0), causing cards/nodes inside asvg:svgBlip diagrams to vanish on export.
+ * Plain <feGaussianBlur> glow filters render cleanly and are preserved.
+ * @param {string} svgText
+ * @returns {string}
+ */
+export function normalizeSvgForPowerPoint(svgText) {
+  let out = String(svgText ?? "");
+  if (!out) return out;
+
+  const droppedFilterIds = new Set();
+  out = out.replace(/<filter\b([^>]*)>([\s\S]*?)<\/filter>/gi, (full, attrs, inner) => {
+    if (/<feDropShadow\b/i.test(inner)) {
+      const idMatch = /\bid\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(attrs);
+      const filterId = idMatch?.[1] ?? idMatch?.[2];
+      if (filterId) droppedFilterIds.add(filterId);
+      return "";
+    }
+    return full;
+  });
+
+  if (droppedFilterIds.size > 0) {
+    for (const id of droppedFilterIds) {
+      const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const attrRe = new RegExp(`\\s+filter\\s*=\\s*(?:"url\\(#${escaped}\\)"|'url\\(#${escaped}\\)')`, "gi");
+      out = out.replace(attrRe, "");
+    }
+  }
+
+  return out;
+}
+

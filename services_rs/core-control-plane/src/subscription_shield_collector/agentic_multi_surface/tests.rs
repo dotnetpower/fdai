@@ -8,6 +8,55 @@ use fdai_http_runtime::serde_json::{json, Value};
 use fdai_http_runtime::KeylessAzureAdapter;
 
 #[test]
+fn wave1_graph_5_surfaces_emit_deterministic_signals_without_silent_drop() {
+    let payload = json!({
+        "oauth2PermissionGrants": [
+            {
+                "id": "grant-evil-01",
+                "clientId": "app-rogue-01",
+                "consentType": "AllPrincipals",
+                "scope": "Directory.ReadWrite.All Mail.ReadWrite"
+            }
+        ],
+        "conditionalAccessPolicies": [
+            {
+                "id": "ca-mfa-admins",
+                "displayName": "Require MFA for Admins",
+                "state": "disabled"
+            }
+        ],
+        "authenticationMethodsPolicy": {
+            "authenticationMethodConfigurations": [
+                { "id": "Sms", "state": "enabled" },
+                { "id": "Fido2", "state": "disabled" }
+            ]
+        },
+        "authorizationPolicy": {
+            "defaultUserRolePermissions": {
+                "allowedToCreateApps": true,
+                "permissionGrantPoliciesAssigned": ["managePermissionGrantsForSelf.microsoft-user-default-legacy"]
+            }
+        },
+        "riskyUsers": [
+            {
+                "id": "usr-01",
+                "userPrincipalName": "admin.test@contoso.example",
+                "riskLevel": "high",
+                "riskState": "atRisk"
+            }
+        ]
+    });
+    let sigs = entra_and_xdr::parse_wave1_entra_posture_payload(&payload, 1_700_000_000_000);
+    assert!(sigs.iter().any(|s| s.signal_id.starts_with("wave1-oauth-grant-")));
+    assert!(sigs.iter().any(|s| s.signal_id.starts_with("wave1-ca-drift-")));
+    assert!(sigs.iter().any(|s| s.signal_id.starts_with("wave1-auth-method-sms-")));
+    assert!(sigs.iter().any(|s| s.signal_id.starts_with("wave1-auth-method-fido2-")));
+    assert!(sigs.iter().any(|s| s.signal_id.starts_with("wave1-authz-policy-")));
+    assert!(sigs.iter().any(|s| s.signal_id.starts_with("wave1-risky-user-")));
+    assert_eq!(sigs.len(), 6);
+}
+
+#[test]
 fn iso8601_parser_url_2pass_decoder_and_obfuscated_imds_defeat_evasion() {
     let t1 = parse_iso8601_utc_ms("2026-12-08T05:10:01.000Z").expect("valid utc");
     let t2 = parse_iso8601_utc_ms("2026-12-08T05:10:01.100Z").expect("valid utc +100ms");
@@ -532,4 +581,194 @@ fn canonical_136_rule_engine_wired_across_l7_kev_ddos_k8s_edr_and_ai_collectors(
     assert!(parse_azure_ddos_protection_logs(&ot_ev, now).iter().any(|s| s.detail.contains("ICS-OT-MODBUS-007")));
     let a2a_ev = json!({"value": [{"agent_id": "rogue", "detail": "a2a_agent_identity_spoof forged_agent_delegation_token"}]});
     assert!(parse_ai_llm_and_mcp_logs(&a2a_ev, now).iter().any(|s| s.detail.contains("ATLAS-A2A-SPOOF-022")));
+}
+
+#[test]
+fn parses_zero_content_ai_agent_discovery_kql_rows() {
+    let now = 1_760_000_000_000;
+    let payload = json!({
+        "value": [
+            {
+                "AppRoleName": "agent-triage-app",
+                "OperationId": "op-991",
+                "call_count": 10,
+                "throttle_errors": 2,
+                "_ResourceId": "/subscriptions/s1/resourceGroups/rg/providers/Microsoft.Web/sites/agent-triage-app"
+            },
+            {
+                "ServicePrincipalId": "mi-spn-01",
+                "ResourceDisplayName": "Azure OpenAI",
+                "token_requests": 42,
+                "_ResourceId": "/subscriptions/s1/resourceGroups/rg/providers/Microsoft.Web/sites/agent-triage-app"
+            },
+            {
+                "VM_s": "vm-worker-01",
+                "DestPort": 8000,
+                "total_flows": 120,
+                "_ResourceId": "/subscriptions/s1/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm-gpu-vllm"
+            }
+        ]
+    });
+    let sigs = parse_ai_agent_discovery_telemetry_logs(&payload, now);
+    assert_eq!(sigs.len(), 3);
+    assert_eq!(sigs[0].kind, ActivitySignalKind::AutonomousAgentRecursionBurst);
+    assert!(sigs[1].detail.contains("Managed Identity"));
+    assert!(sigs[2].detail.contains("port 8000"));
+
+    let diag_payload = json!({
+        "value": [
+            {
+                "_ResourceId": "/subscriptions/s1/resourceGroups/rg/providers/Microsoft.Web/sites/agent-triage-app",
+                "promptTokens_d": 420,
+                "completionTokens_d": 110,
+                "authType_s": "ApiKey",
+                "DurationMs": 950,
+                "ResultSignature": "200"
+            },
+            {
+                "_ResourceId": "/subscriptions/s1/resourceGroups/rg/providers/Microsoft.Web/sites/agent-triage-app",
+                "promptTokens_d": 980,
+                "completionTokens_d": 140,
+                "authType_s": "ApiKey",
+                "DurationMs": 1200,
+                "ResultSignature": "429"
+            }
+        ]
+    });
+    let diag_sigs = parse_ai_agent_discovery_telemetry_logs(&diag_payload, now);
+    assert_eq!(diag_sigs.len(), 2);
+    assert_eq!(diag_sigs[0].kind, ActivitySignalKind::UnapprovedAiResourceCreated);
+
+    let mut deltas = extract_ai_agent_telemetry_deltas(&payload, now);
+    deltas.extend(extract_ai_agent_telemetry_deltas(&diag_payload, now));
+    let merged = merge_ai_agent_telemetry_deltas(deltas);
+    let triage = merged
+        .iter()
+        .find(|d| d.resource_id.ends_with("/agent-triage-app"))
+        .expect("merged triage agent delta");
+    assert_eq!(triage.prompt_token_series, vec![420, 980]);
+    assert_eq!(triage.auth_mode, fdai_contracts::ai_agent_discovery::LlmEndpointAuthMode::ApiKey);
+    assert!(triage.observed_surfaces.contains(&String::from("app_dependencies")));
+    assert!(triage.observed_surfaces.contains(&String::from("mi_signin")));
+    assert!(triage.observed_surfaces.contains(&String::from("azure_diagnostics")));
+
+    let now_prune = 1_700_100_000_000_i64;
+    let stale_and_fresh = vec![
+        fdai_contracts::ai_agent_discovery::WorkloadTelemetryDeltaRecord {
+            resource_id: String::from("/subscriptions/sub-1/resourceGroups/rg-ai/providers/Microsoft.Compute/virtualMachines/vm-stale"),
+            event_time_ms: now_prune - 90_000_000,
+            call_count_24h: 10,
+            ..Default::default()
+        },
+        fdai_contracts::ai_agent_discovery::WorkloadTelemetryDeltaRecord {
+            resource_id: String::from("/subscriptions/sub-1/resourceGroups/rg-ai/providers/Microsoft.Compute/virtualMachines/vm-fresh"),
+            vnet_flow_destinations: vec![(String::from("10.0.0.8"), 8000, 12)],
+            event_time_ms: now_prune - 1_000,
+            ..Default::default()
+        },
+        fdai_contracts::ai_agent_discovery::WorkloadTelemetryDeltaRecord {
+            resource_id: String::from("/subscriptions/sub-1/resourceGroups/rg-ai/providers/Microsoft.Compute/virtualMachines/vm-fresh"),
+            vnet_flow_destinations: vec![(String::from("10.0.0.8"), 8000, 8)],
+            event_time_ms: now_prune - 500,
+            ..Default::default()
+        },
+    ];
+    let pruned = super::entra_and_xdr::merge_and_prune_ai_agent_telemetry_deltas(stale_and_fresh, now_prune);
+    assert_eq!(pruned.len(), 1);
+    assert!(pruned[0].resource_id.ends_with("vm-fresh"));
+    assert_eq!(pruned[0].vnet_flow_destinations, vec![(String::from("10.0.0.8"), 8000, 20)]);
+
+    let split_payload = json!({
+        "rows": [
+            {
+                "ServicePrincipalId": "sp-mi-caller-777",
+                "ResourceDisplayName": "Azure OpenAI",
+                "ResourceId": "00000000-cog-target-app-id",
+                "token_requests": 14
+            },
+            {
+                "VM_s": "sub-1/rg-ai/vm-caller-agent",
+                "DestIP": "10.24.3.15",
+                "DestPort": 8000,
+                "total_flows": 42
+            }
+        ]
+    });
+    let split_deltas = merge_ai_agent_telemetry_deltas(extract_ai_agent_telemetry_deltas(&split_payload, now));
+    let mi_rec = split_deltas.iter().find(|d| d.principal_id == "sp-mi-caller-777");
+    assert!(mi_rec.is_some());
+    if let Some(rec) = mi_rec {
+        assert!(rec.resource_id.is_empty());
+        assert_eq!(rec.mi_cognitive_audiences, vec![String::from("Azure OpenAI")]);
+    }
+    let vnet_rec = split_deltas.iter().find(|d| d.app_role_name.ends_with("vm-caller-agent"));
+    assert!(vnet_rec.is_some());
+    if let Some(rec) = vnet_rec {
+        assert_eq!(rec.vnet_flow_destinations, vec![(String::from("10.24.3.15"), 8000, 42)]);
+    }
+}
+
+#[test]
+fn ai_agent_kql_constants_comply_with_telemetry_privacy_and_collection_policies() {
+    use super::live_collect::{
+        AI_AGENT_APP_DEPENDENCIES_LOOP_KQL, AI_AGENT_DIAGNOSTICS_TOKEN_SERIES_KQL,
+        AI_AGENT_GPU_VNET_FLOW_AGGREGATE_KQL, AI_AGENT_MI_COGNITIVE_SIGNIN_KQL,
+    };
+
+    let policy = fdai_domain_core::telemetry_governance::load_embedded_telemetry_privacy_policy();
+    let queries = [
+        ("appdependencies", AI_AGENT_APP_DEPENDENCIES_LOOP_KQL),
+        ("aadmanagedidentitysigninlogs", AI_AGENT_MI_COGNITIVE_SIGNIN_KQL),
+        ("ntanetanalytics", AI_AGENT_GPU_VNET_FLOW_AGGREGATE_KQL),
+        ("azurediagnostics", AI_AGENT_DIAGNOSTICS_TOKEN_SERIES_KQL),
+    ];
+
+    for (table, kql) in queries {
+        assert!(
+            !policy.denied_tables.iter().any(|d| d.eq_ignore_ascii_case(table)),
+            "KQL table {table} must never be in L3 denied_tables"
+        );
+        let approved = policy
+            .l1_approved_table_columns
+            .get(table)
+            .unwrap_or_else(|| panic!("table {table} must exist in l1_approved_table_columns"));
+
+        let kql_low = kql.to_ascii_lowercase();
+        for forbidden in ["calleripaddress", "message", "properties_s", "requestbody", "querystring"] {
+            assert!(
+                !kql_low.contains(forbidden),
+                "Zero-Content KQL for {table} must never reference forbidden token `{forbidden}`"
+            );
+        }
+        let proj_start = kql.find("| project ").expect("KQL must contain explicit L1 | project clause")
+            + "| project ".len();
+        let proj_rest = &kql[proj_start..];
+        let proj_end = proj_rest.find('|').unwrap_or(proj_rest.len());
+        for col in proj_rest[..proj_end].split(',') {
+            let col_name = col.trim();
+            assert!(
+                approved.iter().any(|a| a.eq_ignore_ascii_case(col_name)),
+                "projected column `{col_name}` for table `{table}` must be in config/telemetry-privacy-policy.yaml approved_table_columns"
+            );
+            assert!(
+                !policy
+                    .pii_column_heuristics
+                    .iter()
+                    .any(|h| col_name.to_ascii_lowercase().contains(&h.to_ascii_lowercase())),
+                "projected column `{col_name}` must never trigger pii_column_name_heuristics"
+            );
+        }
+    }
+
+    let inv_policy_raw = include_str!("../../../../../config/inventory-collection-policy.json");
+    let inv_policy: Value = fdai_http_runtime::serde_json::from_str(inv_policy_raw)
+        .expect("valid inventory-collection-policy.json");
+    let sources = inv_policy["sources"].as_array().expect("sources array");
+    let delta_src = sources
+        .iter()
+        .find(|s| s["source_id"] == "ai-agent-telemetry-delta")
+        .expect("ai-agent-telemetry-delta source must exist");
+    assert!(delta_src["max_requests_per_window"].as_u64().unwrap_or(0) > 0);
+    assert!(delta_src["global_concurrency_limit"].as_u64().unwrap_or(0) > 0);
+    assert!(delta_src["max_run_seconds"].as_u64().unwrap_or(0) > 0);
 }

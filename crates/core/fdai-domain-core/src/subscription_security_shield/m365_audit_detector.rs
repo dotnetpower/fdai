@@ -62,6 +62,9 @@ pub struct M365AuditRecord {
     pub secret_display_name: String,
     pub target_app_id: String,
     pub is_secret_removal: bool,
+    pub secret_key_id: String,
+    pub target_display_name: String,
+    pub modified_properties_summary: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -258,7 +261,21 @@ fn enrich_record_from_audit_json(rec: &mut M365AuditRecord, ad: &Value, default_
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .trim();
-            if pname.contains("keydescription") || pname.contains("passwordcredential") {
+            if pname.contains("keyidentifier") || pname == "keyid" {
+                let candidate = if !new_val.is_empty() && new_val != "[]" {
+                    new_val
+                } else {
+                    old_val
+                };
+                if !candidate.is_empty() && rec.secret_key_id.is_empty() {
+                    rec.secret_key_id = candidate.trim_matches('"').chars().take(96).collect();
+                }
+            }
+            if pname.contains("keydescription")
+                || pname.contains("passwordcredential")
+                || pname.contains("keycredentials")
+                || pname.contains("federatedidentitycredential")
+            {
                 let candidate = if !new_val.is_empty() && new_val != "[]" {
                     new_val
                 } else {
@@ -267,8 +284,34 @@ fn enrich_record_from_audit_json(rec: &mut M365AuditRecord, ad: &Value, default_
                 if !candidate.is_empty() && rec.secret_display_name.is_empty() {
                     rec.secret_display_name = candidate.chars().take(160).collect();
                 }
+                if rec.secret_key_id.is_empty() {
+                    if let Some(kid) = extract_key_id_from_credential_blob(candidate) {
+                        rec.secret_key_id = kid;
+                    }
+                }
                 if !old_val.is_empty() && old_val != "[]" && (new_val.is_empty() || new_val == "[]") {
                     rec.is_secret_removal = true;
+                }
+            }
+            if pname.contains("signinaudience")
+                || pname.contains("replyurl")
+                || pname.contains("federatedidentitycredential")
+                || pname.contains("ipranges")
+                || pname.contains("namedlocation")
+                || pname.contains("temporaryaccesspass")
+            {
+                let val_excerpt = if !new_val.is_empty() && new_val != "[]" {
+                    new_val
+                } else {
+                    old_val
+                };
+                if !val_excerpt.is_empty() && rec.modified_properties_summary.len() < 320 {
+                    if !rec.modified_properties_summary.is_empty() {
+                        rec.modified_properties_summary.push(';');
+                    }
+                    let excerpt: String = val_excerpt.chars().take(120).collect();
+                    rec.modified_properties_summary
+                        .push_str(&format!("{pname}={excerpt}"));
                 }
             }
             if (pname == "appid" || pname.contains("targetid") || pname.contains("objectid"))
@@ -277,15 +320,21 @@ fn enrich_record_from_audit_json(rec: &mut M365AuditRecord, ad: &Value, default_
             {
                 rec.target_app_id = new_val.trim_matches('"').to_string();
             }
+            if (pname == "displayname" || pname == "appdisplayname")
+                && !new_val.is_empty()
+                && rec.target_display_name.is_empty()
+            {
+                rec.target_display_name = new_val.trim_matches('"').chars().take(120).collect();
+            }
         }
     }
-    if rec.target_app_id.is_empty() {
-        if let Some(targets) = ad
-            .get("Target")
-            .or_else(|| ad.get("targetResources"))
-            .and_then(Value::as_array)
-        {
-            for tgt in targets {
+    if let Some(targets) = ad
+        .get("Target")
+        .or_else(|| ad.get("targetResources"))
+        .and_then(Value::as_array)
+    {
+        for tgt in targets {
+            if rec.target_app_id.is_empty() {
                 if let Some(id) = tgt
                     .get("ID")
                     .or_else(|| tgt.get("id"))
@@ -294,11 +343,130 @@ fn enrich_record_from_audit_json(rec: &mut M365AuditRecord, ad: &Value, default_
                     .filter(|s| !s.is_empty())
                 {
                     rec.target_app_id = id.to_string();
-                    break;
+                }
+            }
+            if rec.target_hint.is_empty() {
+                if let Some(label) = tgt
+                    .get("displayName")
+                    .or_else(|| tgt.get("userPrincipalName"))
+                    .or_else(|| tgt.get("id"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    rec.target_hint = label.to_string();
+                }
+            }
+            if let Some(mods) = tgt.get("modifiedProperties").and_then(Value::as_array) {
+                for prop in mods {
+                    let pname = prop
+                        .get("displayName")
+                        .or_else(|| prop.get("Name"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    let new_val = prop
+                        .get("newValue")
+                        .or_else(|| prop.get("NewValue"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    let old_val = prop
+                        .get("oldValue")
+                        .or_else(|| prop.get("OldValue"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    if pname.contains("keyidentifier") || pname == "keyid" {
+                        let candidate = if !new_val.is_empty() && new_val != "[]" {
+                            new_val
+                        } else {
+                            old_val
+                        };
+                        if !candidate.is_empty() && rec.secret_key_id.is_empty() {
+                            rec.secret_key_id =
+                                candidate.trim_matches('"').chars().take(96).collect();
+                        }
+                    }
+                    if pname.contains("keydescription")
+                        || pname.contains("passwordcredential")
+                        || pname.contains("keycredentials")
+                        || pname.contains("federatedidentitycredential")
+                    {
+                        let candidate = if !new_val.is_empty() && new_val != "[]" {
+                            new_val
+                        } else {
+                            old_val
+                        };
+                        if !candidate.is_empty() && rec.secret_display_name.is_empty() {
+                            rec.secret_display_name = candidate.chars().take(160).collect();
+                        }
+                        if rec.secret_key_id.is_empty() {
+                            if let Some(kid) = extract_key_id_from_credential_blob(candidate) {
+                                rec.secret_key_id = kid;
+                            }
+                        }
+                        if !old_val.is_empty()
+                            && old_val != "[]"
+                            && (new_val.is_empty() || new_val == "[]")
+                        {
+                            rec.is_secret_removal = true;
+                        }
+                    }
+                    if pname.contains("signinaudience")
+                        || pname.contains("replyurl")
+                        || pname.contains("federatedidentitycredential")
+                        || pname.contains("ipranges")
+                        || pname.contains("namedlocation")
+                        || pname.contains("temporaryaccesspass")
+                    {
+                        let val_excerpt = if !new_val.is_empty() && new_val != "[]" {
+                            new_val
+                        } else {
+                            old_val
+                        };
+                        if !val_excerpt.is_empty() && rec.modified_properties_summary.len() < 320 {
+                            if !rec.modified_properties_summary.is_empty() {
+                                rec.modified_properties_summary.push(';');
+                            }
+                            let excerpt: String = val_excerpt.chars().take(120).collect();
+                            rec.modified_properties_summary
+                                .push_str(&format!("{pname}={excerpt}"));
+                        }
+                    }
+                }
+            }
+            if rec.target_display_name.is_empty() {
+                if let Some(dn) = tgt
+                    .get("displayName")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    rec.target_display_name = dn.chars().take(120).collect();
                 }
             }
         }
     }
+}
+
+fn extract_key_id_from_credential_blob(blob: &str) -> Option<String> {
+    let low = blob.to_ascii_lowercase();
+    for needle in ["keyidentifier=", "\"keyid\":", "keyid=", "\"keyidentifier\":"] {
+        if let Some(idx) = low.find(needle) {
+            let tail = &blob[idx + needle.len()..];
+            let cleaned = tail.trim_start_matches([' ', '"', '\'', ':', '=']);
+            let tok: String = cleaned
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                .take(64)
+                .collect();
+            if tok.len() >= 8 {
+                return Some(tok);
+            }
+        }
+    }
+    None
 }
 
 #[must_use]
@@ -320,6 +488,22 @@ pub fn parse_m365_audit_record_from_json(row: &Value, default_ts_ms: i64) -> M36
             if !s.is_empty() {
                 rec.actor = s.to_string();
                 break;
+            }
+        }
+    }
+    if rec.actor.is_empty() {
+        for ptr in [
+            "/initiatedBy/user/userPrincipalName",
+            "/initiatedBy/user/displayName",
+            "/initiatedBy/app/displayName",
+            "/initiatedBy/app/servicePrincipalName",
+            "/initiatedBy/app/appId",
+        ] {
+            if let Some(s) = row.pointer(ptr).and_then(Value::as_str).map(str::trim) {
+                if !s.is_empty() {
+                    rec.actor = s.to_string();
+                    break;
+                }
             }
         }
     }
@@ -364,6 +548,16 @@ pub fn parse_m365_audit_record_from_json(row: &Value, default_ts_ms: i64) -> M36
                 rec.client_ip = s.to_string();
                 break;
             }
+        }
+    }
+    if rec.client_ip.is_empty() {
+        if let Some(ip) = row
+            .pointer("/initiatedBy/user/ipAddress")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            rec.client_ip = ip.to_string();
         }
     }
     if let Some(ua) = row.get("UserAgent").and_then(Value::as_str).map(str::trim) {
@@ -1211,5 +1405,40 @@ mod tests {
         assert_eq!(report.summary.inbox_or_forwarding_rule_events, 1);
         assert_eq!(report.summary.hard_delete_events, 3);
         assert_eq!(report.summary.mass_delete_users, 1);
+    }
+
+    #[test]
+    fn parses_graph_directory_audit_initiated_by_and_nested_target_modified_properties() {
+        let row = serde_json::json!({
+            "activityDateTime": "2026-12-07T05:10:00Z",
+            "activityDisplayName": "Update application - Certificates and secrets management",
+            "loggedByService": "Core Directory",
+            "result": "success",
+            "initiatedBy": {
+                "user": {
+                    "userPrincipalName": "admin@example.invalid",
+                    "ipAddress": "203.0.113.55"
+                },
+                "app": null
+            },
+            "targetResources": [{
+                "id": "app-obj-1234",
+                "displayName": "PayrollConnector",
+                "type": "Application",
+                "modifiedProperties": [{
+                    "displayName": "KeyDescription",
+                    "oldValue": "[]",
+                    "newValue": "[KeyIdentifier=abcd,KeyType=Password,DisplayName=temp_debug_key]"
+                }]
+            }]
+        });
+        let rec = parse_m365_audit_record_from_json(&row, 0);
+        assert!(rec.timestamp_ms > 1_700_000_000_000);
+        assert_eq!(rec.actor, "admin@example.invalid");
+        assert_eq!(rec.client_ip, "203.0.113.55");
+        assert_eq!(rec.workload, "Core Directory");
+        assert_eq!(rec.target_app_id, "app-obj-1234");
+        assert_eq!(rec.target_hint, "PayrollConnector");
+        assert!(rec.secret_display_name.contains("temp_debug_key"));
     }
 }

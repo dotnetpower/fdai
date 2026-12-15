@@ -529,11 +529,15 @@ pub(super) async fn api_chat_stream(
                     // dependency, causal, blast-radius, forecast/inference, or deep network analysis —
                     // never on simple read-only inventory lists or status summaries where Step 2 already
                     // collected the complete measured ledger.
+                    let is_non_resource_focus = focus_ledger_ev
+                        .as_ref()
+                        .is_some_and(|fl| fl.classification.is_non_resource_ledger);
                     let needs_preflight_multihop =
                         chat_ontology_cognitive_bridge::prompt_needs_preflight_multihop_graph(
                             &req.prompt,
                             semantic_form.as_ref(),
                             &tool_bundle,
+                            is_non_resource_focus,
                         );
                     if !req.mutation_blocked
                         && !is_clean_conversational_or_meta_prompt(&req.prompt)
@@ -592,7 +596,7 @@ pub(super) async fn api_chat_stream(
                     if !tool_bundle.memory_block.is_empty() {
                         ctx_str.push_str(&tool_bundle.memory_block);
                     }
-                    ctx_str.push_str("\n\n[RESPONSE BREVITY]\n- Answer directly and concisely using compact bullets or a short table (<= 300 words). Cite only measured facts above without unnecessary repetition.\n");
+                    ctx_str.push_str("\n\n[RESPONSE BREVITY]\n- Answer directly and concisely (lead sentence + 3-5 focused bullets or a compact <= 6-row table, <= 160 words unless an exhaustive list was asked). Cite only measured facts above without repetition.\n");
                     local_v_guard = Some((v_in, fc_md));
                     (ctx_str, Some(v_ctx))
                 } else {
@@ -1474,11 +1478,15 @@ pub(super) async fn api_chat_messages(
                     merge_causal_ids_into_vclaim(&mut v_in, &mut v_ctx, &causal_whitelist_ids);
                 }
                 // Pre-Flight 3-hop Ontology -> CausalGraph + HOT + Sutton RL Advisory BEFORE LLM generation.
+                let is_non_resource_focus = focus_ledger_ev
+                    .as_ref()
+                    .is_some_and(|fl| fl.classification.is_non_resource_ledger);
                 let needs_preflight_multihop =
                     chat_ontology_cognitive_bridge::prompt_needs_preflight_multihop_graph(
                         &req.prompt,
                         semantic_form.as_ref(),
                         &tool_bundle,
+                        is_non_resource_focus,
                     );
                 if !req.mutation_blocked
                     && !is_clean_conversational_or_meta_prompt(&req.prompt)

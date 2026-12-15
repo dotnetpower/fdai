@@ -1,0 +1,60 @@
+schema_version: 1.0.0
+name: remediate.deploy-security-sensor
+version: 1.0.0
+operation: enable
+interfaces:
+- ControlPlane
+- IdempotentByKey
+- RequiresInventoryFresh
+- GraphTraversalRequired
+rollback_contract: state_forward_only
+irreversible: false
+default_mode: shadow
+promotion_gate:
+  min_shadow_days: 14
+  min_samples: 100
+  min_accuracy: 0.98
+  max_policy_escapes: 0
+preconditions:
+- kind: graph_fresh_within_seconds
+  value: 300
+- kind: no_conflicting_open_action_on_resource
+stop_conditions:
+- kind: dependent_resource_degraded
+- kind: provider_api_error_streak
+  count: 3
+- kind: time_box_exceeded_seconds
+  seconds: 600
+blast_radius:
+  computation: graph_derived
+  max_affected_resources: 20
+  traversal_depth: 2
+  traversal_links:
+  - contains
+  - depends_on
+description: Deploy or remediate missing Defender/EDR/AMA security sensor coverage on
+  unmonitored cloud workloads after distinct human or A3-E standing authorization,
+  dry-run validation, two-phase audit, and independent telemetry readback.
+category: remediation
+trigger_kind:
+  kind: rule_violation
+execution_path: direct_api
+ceiling_by_tier:
+  t0:
+    max_autonomy: enforce_hil
+    min_role: approver
+  t1:
+    max_autonomy: shadow_only
+    min_role: approver
+  t2:
+    max_autonomy: shadow_only
+    min_role: approver
+prod_downgrade:
+  mode: enforce_hil
+  detection_ref: risk-classification/env-detector
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: action-type:remediate.deploy-security-sensor@1.0.0
+  content_hash: sha256:8c1d4e7f2a9b3c5d6e8f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d
+  license: MIT
+  retrieved_at: "2026-12-15T00:00:00Z"

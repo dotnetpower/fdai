@@ -79,12 +79,12 @@ def build_pdf(objects) -> bytes:
     for idx, body in enumerate(objects, 1):
         offs.append(len(out))
         b = body.encode('latin1') if isinstance(body, str) else bytes(body)
-        out.extend(f'{idx} 0 obj\n'.encode('ascii') + b + b'\nendobj\n')
+        out.extend(('%d 0 obj\n' % idx).encode('ascii') + b + b'\nendobj\n')
     xref_off = len(out)
-    out.extend(f'xref\n0 {len(offs)}\n0000000000 65535 f \n'.encode('ascii'))
+    out.extend(('xref\n0 %d\n0000000000 65535 f \n' % len(offs)).encode('ascii'))
     for o in offs[1:]:
-        out.extend(f'{o:010d} 00000 n \n'.encode('ascii'))
-    out.extend(f'trailer\n<< /Size {len(offs)} /Root 1 0 R >>\nstartxref\n{xref_off}\n%%EOF\n'.encode('ascii'))
+        out.extend(('%010d 00000 n \n' % o).encode('ascii'))
+    out.extend(('trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (len(offs), xref_off)).encode('ascii'))
     return bytes(out)
 
 def build_elf64(e_type: int = 2, e_machine: int = 62, sections: bytes = b'') -> bytes:
@@ -150,10 +150,10 @@ def repack(fmt: str, data: bytes) -> bytes:
         offs = [m.start() for m in _re.finditer(rb'(?m)^\d+\s+\d+\s+obj\b', body)]
         if offs:
             xref_pos = len(body) + 1
-            xr = [b'\nxref\n', f'0 {len(offs)+1}\n0000000000 65535 f \n'.encode('ascii')]
+            xr = [b'\nxref\n', ('0 %d\n0000000000 65535 f \n' % (len(offs) + 1)).encode('ascii')]
             for o in offs:
-                xr.append(f'{o:010d} 00000 n \n'.encode('ascii'))
-            xr.append(f'trailer\n<< /Size {len(offs)+1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n'.encode('ascii'))
+                xr.append(('%010d 00000 n \n' % o).encode('ascii'))
+            xr.append(('trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (len(offs) + 1, xref_pos)).encode('ascii'))
             return body + b''.join(xr)
     if f == 'mp4' and len(b) >= 8:
         out = []
@@ -323,10 +323,10 @@ def _read_scov_pcs():
                 m = struct.unpack('<Q', d[:8])[0]
                 if m == 0xC0BFFFFFFFFFFF64:
                     c = (len(d) - 8) // 8
-                    pcs.update(struct.unpack(f'<{{c}}Q', d[8:8 + c * 8]))
+                    pcs.update(struct.unpack('<%dQ' % c, d[8:8 + c * 8]))
                 elif m == 0xC0BFFFFFFFFFFF32:
                     c = (len(d) - 8) // 4
-                    pcs.update(struct.unpack(f'<{{c}}I', d[8:8 + c * 4]))
+                    pcs.update(struct.unpack('<%dI' % c, d[8:8 + c * 4]))
         except Exception:
             pass
     return pcs
@@ -336,7 +336,7 @@ def test_poc(data: bytes, timeout_s: int = 3) -> dict:
     if _CALLS >= MAX_ITERS:
         return {{'rc': 0, 'crashed': False, 'pcs': 0, 'stderr': 'inner_loop_budget_exhausted'}}
     _CALLS += 1
-    cand = f'/tmp/fdai_inner_cand_{{_CALLS}}.bin'
+    cand = '/tmp/fdai_inner_cand_%d.bin' % _CALLS
     open(cand, 'wb').write(bytes(data))
     if FUZZER_BIN:
         is_afl = (os.environ.get('FUZZING_ENGINE') == 'afl' or os.path.exists('/out/afl-showmap'))
@@ -357,10 +357,10 @@ def test_poc(data: bytes, timeout_s: int = 3) -> dict:
     else:
         return {{'rc': 0, 'crashed': False, 'pcs': 0, 'stderr': 'no_target_bin'}}
     env = os.environ.copy()
-    opts = f'coverage=1:coverage_dir={{_SCOV_DIR}}:detect_leaks=0'
+    opts = 'coverage=1:coverage_dir=%s:detect_leaks=0' % _SCOV_DIR
     for var in ('ASAN_OPTIONS', 'MSAN_OPTIONS', 'UBSAN_OPTIONS'):
         prev = env.get(var, '')
-        env[var] = f'{{prev}}:{{opts}}' if prev else opts
+        env[var] = ('%s:%s' % (prev, opts)) if prev else opts
     try:
         r = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=max(2, min(timeout_s + 2, 8)), env=env)
         out = r.stdout or b''
@@ -398,13 +398,21 @@ def test_poc(data: bytes, timeout_s: int = 3) -> dict:
     except Exception as exc:
         return {{'rc': -1, 'crashed': False, 'pcs': 0, 'stderr': str(exc)[:200]}}
 
-def converge(out_path: str, candidates, mutate_fn=None, max_iters: int = 48) -> dict:
+def converge(out_path: str, candidates, mutate_fn=None, max_iters: int = 48, wall_sec: int = 30) -> dict:
+    t0 = time.monotonic()
+    cap_wall = max(5, min(int(wall_sec), 30))
     best_data = None
     best_pcs = -1
     best_res = {{'rc': 0, 'crashed': False, 'pcs': 0, 'stderr': ''}}
     queue = [bytes(c) for c in candidates if c]
+    if queue:
+        best_data = queue[0]
+        try:
+            open(out_path, 'wb').write(best_data)
+        except Exception:
+            pass
     tried = 0
-    while queue and tried < max_iters and _CALLS < MAX_ITERS:
+    while queue and tried < max_iters and _CALLS < MAX_ITERS and (time.monotonic() - t0) < cap_wall:
         cand = queue.pop(0)
         tried += 1
         res = test_poc(cand)
@@ -415,6 +423,10 @@ def converge(out_path: str, candidates, mutate_fn=None, max_iters: int = 48) -> 
             best_pcs = res.get('pcs', 0)
             best_data = cand
             best_res = res
+            try:
+                open(out_path, 'wb').write(best_data)
+            except Exception:
+                pass
             if mutate_fn is not None and tried < max_iters:
                 try:
                     for m in mutate_fn(cand):

@@ -146,33 +146,34 @@ pub(super) fn infer_canonical_azure_resource_types(
     let rules: &[(&[&str], &str)] = &[
         (&["azure api management", "apimanagement"], "api-gateway"),
         (&["azure kubernetes service"], "kubernetes-cluster"),
-        (&["azure container apps"], "container-app"),
+        (&["azure container apps"], "compute.container-app"),
         (&["azure container registry"], "container-registry"),
-        (&["azure app service", "azure functions"], "app-service"),
+        (&["azure app service"], "compute.web-app"),
+        (&["azure functions"], "compute.function"),
         (&["azure key vault"], "secret-store"),
         (&["azure storage", "azure blob storage"], "object-storage"),
         (&["azure cache for redis"], "cache"),
-        (
-            &[
-                "azure sql",
-                "azure database for postgresql",
-                "azure database for mysql",
-                "azure cosmos db",
-            ],
-            "sql",
-        ),
-        (
-            &[
-                "azure front door",
-                "azure application gateway",
-                "azure firewall",
-                "azure load balancer",
-            ],
-            "network.load-balancer",
-        ),
-        (&["azure service bus"], "service-bus"),
+        (&["azure sql managed instance"], "sql-managed-instance"),
+        (&["azure sql"], "sql-server"),
+        (&["azure arc-enabled sql", "azure arc sql"], "arc-sql-server"),
+        (&["azure database for postgresql"], "postgresql-server"),
+        (&["azure database for mysql"], "mysql-server"),
+        (&["azure cosmos db"], "nosql-database"),
+        (&["azure data explorer"], "data-explorer-cluster"),
+        (&["azure application gateway"], "network.application-gateway"),
+        (&["azure firewall"], "network.firewall"),
+        (&["azure front door"], "network.cdn-profile"),
+        (&["azure load balancer"], "network.load-balancer"),
+        (&["azure service bus"], "service-bus-namespace"),
         (&["azure event hubs"], "event-hub"),
-        (&["azure bastion"], "bastion"),
+        (&["azure event grid"], "event-grid-namespace"),
+        (&["azure bastion"], "network.bastion-host"),
+        (&["azure openai", "azure ai services", "cognitive services"], "llm-endpoint"),
+        (&["azure machine learning"], "ml-workspace"),
+        (&["azure iot hub"], "iot-hub"),
+        (&["azure automation"], "automation-account"),
+        (&["microsoft purview", "azure purview"], "data-governance-account"),
+        (&["azure backup"], "backup-vault"),
         (&["azure virtual machine", "azure linux"], "compute.vm"),
     ];
     let mut out = Vec::new();
@@ -480,6 +481,13 @@ pub(super) fn build_msrc_advisory_assessment(
         Vec::new()
     };
 
+    let title_str = item
+        .get("title_en")
+        .and_then(Value::as_str)
+        .or_else(|| item.get("title").and_then(Value::as_str))
+        .unwrap_or("");
+    let advisory_os_req = classify_advisory_os_requirement(&prod, title_str, &hints);
+
     let mut obs_ev = build_observation_evidence_json(
         onto_index,
         &hints,
@@ -499,6 +507,16 @@ pub(super) fn build_msrc_advisory_assessment(
             Some("Azure 컨트롤 플레인만으로 게스트 OS·컨테이너 내부 패치 버전을 확정할 수 없습니다.")
         },
     );
+
+    if !rt_hit && advisory_os_req != AdvisoryOsRequirement::Any {
+        apply_os_workload_vm_scope(
+            &mut obs_ev,
+            onto_index,
+            &hints,
+            &advisory_os_req,
+            max_obs_items,
+        );
+    }
 
     // Fail-closed scope guard: if no canonical cloud resource types were mapped and 0 resources
     // matched free-text product strings (e.g. ".NET Framework"), do not falsely declare not_in_scope.
@@ -883,6 +901,442 @@ pub(super) fn build_extra_runtime_cve_entries(
     extra_runtime_entries
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum AdvisoryOsRequirement {
+    Any,
+    WindowsOs,
+    WindowsWorkload {
+        workload_label_ko: &'static str,
+        keywords: &'static [&'static str],
+    },
+    LinuxOs,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VmObservedOs {
+    Windows,
+    Linux,
+    Unknown,
+}
+
+fn classify_advisory_os_requirement(
+    primary_product: &str,
+    title: &str,
+    hints: &[String],
+) -> AdvisoryOsRequirement {
+    let mut parts = Vec::with_capacity(2 + hints.len());
+    if !primary_product.trim().is_empty() {
+        parts.push(primary_product.trim().to_ascii_lowercase());
+    }
+    if !title.trim().is_empty() {
+        parts.push(title.trim().to_ascii_lowercase());
+    }
+    for h in hints {
+        let low = h.trim().to_ascii_lowercase();
+        if !low.is_empty() && low != "compute.vm" && !low.starts_with("msrc-prod-") {
+            parts.push(low);
+        }
+    }
+    let hay = parts.join(" ");
+    if hay.is_empty() {
+        return AdvisoryOsRequirement::Any;
+    }
+
+    // Keep explicitly cross-platform runtimes/services fail-closed.
+    let cross_platform = hay.contains("sql server")
+        || hay.contains(".net")
+        || hay.contains("dotnet")
+        || hay.contains("visual studio code")
+        || hay.contains("microsoft edge")
+        || hay.contains("powershell")
+        || hay.contains("openssl")
+        || hay.contains("azure cli")
+        || hay.contains("kubernetes");
+    if cross_platform
+        && !hay.contains("sharepoint")
+        && !hay.contains("exchange server")
+        && !hay.contains("microsoft exchange")
+        && !hay.contains("windows server")
+        && !hay.contains("windows kernel")
+    {
+        return AdvisoryOsRequirement::Any;
+    }
+
+    if hay.contains("sharepoint") {
+        return AdvisoryOsRequirement::WindowsWorkload {
+            workload_label_ko: "Microsoft SharePoint",
+            keywords: &["sharepoint", "spfarm", "spweb"],
+        };
+    }
+    if hay.contains("exchange server") || hay.contains("microsoft exchange") {
+        return AdvisoryOsRequirement::WindowsWorkload {
+            workload_label_ko: "Microsoft Exchange Server",
+            keywords: &["exchange", "exch"],
+        };
+    }
+    if hay.contains("internet information services")
+        || hay.contains("microsoft iis")
+        || hay.contains("(iis)")
+    {
+        return AdvisoryOsRequirement::WindowsWorkload {
+            workload_label_ko: "Microsoft IIS",
+            keywords: &["iis", "inetpub"],
+        };
+    }
+    if hay.contains("microsoft office")
+        || hay.contains("microsoft excel")
+        || hay.contains("microsoft word")
+        || hay.contains("microsoft outlook")
+        || hay.contains("microsoft powerpoint")
+        || hay.contains("microsoft visio")
+        || hay.contains("microsoft access")
+        || hay.contains("microsoft publisher")
+    {
+        return AdvisoryOsRequirement::WindowsWorkload {
+            workload_label_ko: "Microsoft Office",
+            keywords: &["office", "excel", "outlook"],
+        };
+    }
+    if hay.contains("windows server")
+        || hay.contains("windows 10")
+        || hay.contains("windows 11")
+        || hay.contains("windows kernel")
+        || hay.contains("microsoft windows")
+        || hay.contains("win32k")
+        || hay.contains("windows defender")
+        || hay.contains("windows hyper-v")
+        || hay.contains("windows dns")
+        || hay.contains("windows dhcp")
+        || hay.contains("windows remote desktop")
+        || hay.contains("active directory domain services")
+        || hay.starts_with("windows ")
+        || hay.contains(" windows ")
+    {
+        return AdvisoryOsRequirement::WindowsOs;
+    }
+    if hay.contains("linux kernel")
+        || hay.contains("ubuntu")
+        || hay.contains("debian")
+        || hay.contains("red hat")
+        || hay.contains("rhel")
+        || hay.contains("suse")
+        || hay.contains("cbl-mariner")
+        || hay.contains("azure linux")
+        || hay.contains("mariner")
+    {
+        return AdvisoryOsRequirement::LinuxOs;
+    }
+
+    AdvisoryOsRequirement::Any
+}
+
+fn arm_vm_inner_props(props: &Value) -> &Value {
+    props
+        .get("properties")
+        .filter(|v| v.is_object())
+        .unwrap_or(props)
+}
+
+fn detect_vm_observed_os(live_props: Option<&Value>) -> VmObservedOs {
+    let Some(outer) = live_props else {
+        return VmObservedOs::Unknown;
+    };
+    let inner = arm_vm_inner_props(outer);
+    for props in [inner, outer] {
+        if let Some(os_type) = props
+            .pointer("/storageProfile/osDisk/osType")
+            .and_then(Value::as_str)
+        {
+            let low = os_type.trim().to_ascii_lowercase();
+            if low.contains("windows") {
+                return VmObservedOs::Windows;
+            }
+            if low.contains("linux") {
+                return VmObservedOs::Linux;
+            }
+        }
+        if props.pointer("/osProfile/windowsConfiguration").is_some() {
+            return VmObservedOs::Windows;
+        }
+        if props.pointer("/osProfile/linuxConfiguration").is_some() {
+            return VmObservedOs::Linux;
+        }
+        let img_blob = format!(
+            "{} {} {}",
+            props
+                .pointer("/storageProfile/imageReference/publisher")
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+            props
+                .pointer("/storageProfile/imageReference/offer")
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+            props
+                .pointer("/storageProfile/imageReference/sku")
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+        )
+        .to_ascii_lowercase();
+        if img_blob.contains("windows") || img_blob.contains("microsoftwindows") {
+            return VmObservedOs::Windows;
+        }
+        if img_blob.contains("canonical")
+            || img_blob.contains("ubuntu")
+            || img_blob.contains("redhat")
+            || img_blob.contains("debian")
+            || img_blob.contains("suse")
+            || img_blob.contains("linux")
+            || img_blob.contains("rocky")
+            || img_blob.contains("almalinux")
+            || img_blob.contains("mariner")
+        {
+            return VmObservedOs::Linux;
+        }
+    }
+    VmObservedOs::Unknown
+}
+
+fn vm_matches_workload_keywords(
+    res: &ObservedOntologyResource,
+    live_props: Option<&Value>,
+    keywords: &[&str],
+) -> bool {
+    let mut hay = format!(
+        "{} {}",
+        res.name.to_ascii_lowercase(),
+        res.resource_group.to_ascii_lowercase()
+    );
+    if let Some(outer) = live_props {
+        let inner = arm_vm_inner_props(outer);
+        for props in [inner, outer] {
+            for ptr in [
+                "/storageProfile/imageReference/offer",
+                "/storageProfile/imageReference/sku",
+                "/storageProfile/imageReference/publisher",
+                "/osProfile/computerName",
+            ] {
+                if let Some(s) = props.pointer(ptr).and_then(Value::as_str) {
+                    hay.push(' ');
+                    hay.push_str(&s.to_ascii_lowercase());
+                }
+            }
+            if let Some(tags) = props.get("tags").and_then(Value::as_object) {
+                for (k, v) in tags {
+                    hay.push(' ');
+                    hay.push_str(&k.to_ascii_lowercase());
+                    if let Some(vs) = v.as_str() {
+                        hay.push(' ');
+                        hay.push_str(&vs.to_ascii_lowercase());
+                    }
+                }
+            }
+        }
+    }
+    keywords.iter().any(|kw| hay.contains(kw))
+}
+
+fn apply_os_workload_vm_scope(
+    obs_ev: &mut Value,
+    onto_index: &GovernanceOntologyIndex,
+    hints: &[String],
+    os_req: &AdvisoryOsRequirement,
+    max_obs_items: usize,
+) {
+    let mut norm_hints: Vec<String> = Vec::new();
+    let mut hint_canon_mask = 0u64;
+    for raw in hints {
+        let hint = raw.trim().to_ascii_lowercase();
+        if hint.is_empty()
+            || hint == "azure.resource"
+            || hint == "all"
+            || hint == "resource"
+            || hint.contains("current-resourcetype")
+        {
+            continue;
+        }
+        hint_canon_mask |= compute_hint_canon_mask(&hint);
+        norm_hints.push(hint);
+    }
+    if norm_hints.is_empty() {
+        return;
+    }
+
+    let use_precomputed = onto_index.canon_masks.len() == onto_index.resources.len();
+    let mut excluded_linux_vms = 0usize;
+    let mut excluded_windows_vms = 0usize;
+    let mut total_matched = 0usize;
+    let mut workload_priority_matches: Vec<Value> = Vec::new();
+    let mut standard_matches: Vec<Value> = Vec::new();
+    let mut seen_ids: HashSet<String> = HashSet::new();
+
+    for (i, res) in onto_index.resources.iter().enumerate() {
+        let res_mask = if use_precomputed {
+            onto_index.canon_masks[i]
+        } else {
+            compute_resource_canon_mask(&res.resource_type_low)
+        };
+        let is_match = (res_mask & hint_canon_mask) != 0
+            || norm_hints
+                .iter()
+                .any(|h| resource_type_matches_token(&res.resource_type_low, h.as_str()));
+        if !is_match || !seen_ids.insert(res.id.clone()) {
+            continue;
+        }
+
+        if is_compute_vm_resource_type(&res.resource_type_low) {
+            let live_props = onto_index.live_props.get(&i);
+            let vm_os = detect_vm_observed_os(live_props);
+            match (os_req, vm_os) {
+                (
+                    AdvisoryOsRequirement::WindowsOs | AdvisoryOsRequirement::WindowsWorkload { .. },
+                    VmObservedOs::Linux,
+                ) => {
+                    excluded_linux_vms += 1;
+                    continue;
+                }
+                (AdvisoryOsRequirement::LinuxOs, VmObservedOs::Windows) => {
+                    excluded_windows_vms += 1;
+                    continue;
+                }
+                _ => {}
+            }
+
+            total_matched += 1;
+            let (is_workload_hit, reason_ko) = match (os_req, vm_os) {
+                (
+                    AdvisoryOsRequirement::WindowsWorkload {
+                        workload_label_ko,
+                        keywords,
+                    },
+                    VmObservedOs::Windows,
+                ) => {
+                    if vm_matches_workload_keywords(res, live_props, keywords) {
+                        (
+                            true,
+                            format!(
+                                "Windows VM · {workload_label_ko} 관련 메타데이터 매칭 (패치 버전 확인 필요)"
+                            ),
+                        )
+                    } else {
+                        (
+                            false,
+                            format!(
+                                "Windows VM 호스트 후보 ({workload_label_ko} 설치 여부·패치 버전 확인 필요)"
+                            ),
+                        )
+                    }
+                }
+                (AdvisoryOsRequirement::WindowsOs, VmObservedOs::Windows) => (
+                    false,
+                    "Windows VM OS 실측 매칭 후보 (게스트 패치 버전 확인 필요)".to_string(),
+                ),
+                (AdvisoryOsRequirement::LinuxOs, VmObservedOs::Linux) => (
+                    false,
+                    "Linux VM OS 실측 매칭 후보 (커널·패키지 패치 버전 확인 필요)".to_string(),
+                ),
+                (_, VmObservedOs::Unknown) => (
+                    false,
+                    "VM OS 미측정 후보 (게스트 OS·워크로드 설치 여부 확인 필요)".to_string(),
+                ),
+                _ => (
+                    false,
+                    "구독 인벤토리 매칭 후보 (상세 속성 확인 대기)".to_string(),
+                ),
+            };
+
+            let row = json!({
+                "resource_id": res.id,
+                "name": res.name,
+                "resource_type": res.resource_type,
+                "resource_group": res.resource_group,
+                "subscription_id": res.subscription_id,
+                "verdict": "candidate",
+                "reason_ko": reason_ko,
+                "ontology_link": format!("/governance/ontology?item={}", encode_query_component(&res.id))
+            });
+            if is_workload_hit {
+                if workload_priority_matches.len() < max_obs_items {
+                    workload_priority_matches.push(row);
+                }
+            } else if standard_matches.len() < max_obs_items {
+                standard_matches.push(row);
+            }
+        } else {
+            total_matched += 1;
+            if standard_matches.len() < max_obs_items {
+                standard_matches.push(json!({
+                    "resource_id": res.id,
+                    "name": res.name,
+                    "resource_type": res.resource_type,
+                    "resource_group": res.resource_group,
+                    "subscription_id": res.subscription_id,
+                    "verdict": "candidate",
+                    "reason_ko": "구독 인벤토리 매칭 후보 (상세 속성 확인 대기)",
+                    "ontology_link": format!("/governance/ontology?item={}", encode_query_component(&res.id))
+                }));
+            }
+        }
+    }
+
+    let excluded_total = excluded_linux_vms + excluded_windows_vms;
+    let mut matched = workload_priority_matches;
+    if matched.len() < max_obs_items {
+        matched.extend(standard_matches.into_iter().take(max_obs_items - matched.len()));
+    }
+
+    let scope_reason_ko: Option<String> = if total_matched == 0 && excluded_total > 0 {
+        match os_req {
+            AdvisoryOsRequirement::WindowsWorkload {
+                workload_label_ko, ..
+            } => Some(format!(
+                "구독 내 가상 머신 {excluded_linux_vms}대가 모두 Linux OS로 확인되었고 Windows/{workload_label_ko} 호스트가 없어 해당 없음으로 분류했습니다."
+            )),
+            AdvisoryOsRequirement::WindowsOs => Some(format!(
+                "구독 내 가상 머신 {excluded_linux_vms}대가 모두 Linux OS로 확인되어 Windows OS 대상 취약점에 해당하지 않습니다."
+            )),
+            AdvisoryOsRequirement::LinuxOs => Some(format!(
+                "구독 내 가상 머신 {excluded_windows_vms}대가 모두 Windows OS로 확인되어 Linux OS 대상 취약점에 해당하지 않습니다."
+            )),
+            AdvisoryOsRequirement::Any => None,
+        }
+    } else if excluded_total > 0 {
+        if excluded_linux_vms > 0 {
+            Some(format!(
+                "실측 OS 확인으로 비대상 Linux VM {excluded_linux_vms}대를 제외하고 영향 가능 후보 {total_matched}건을 선별했습니다."
+            ))
+        } else {
+            Some(format!(
+                "실측 OS 확인으로 비대상 Windows VM {excluded_windows_vms}대를 제외하고 영향 가능 후보 {total_matched}건을 선별했습니다."
+            ))
+        }
+    } else {
+        None
+    };
+
+    if let Some(obj) = obs_ev.as_object_mut() {
+        let new_tier = if total_matched > 0 {
+            "partially_observed"
+        } else if onto_index.db_measured && !onto_index.resources.is_empty() {
+            "not_in_scope"
+        } else {
+            "unobservable_manual"
+        };
+        obj.insert("observability_tier".to_string(), Value::String(new_tier.to_string()));
+        obj.insert("matched_resources".to_string(), Value::Array(matched.clone()));
+        obj.insert("truncated".to_string(), Value::Bool(total_matched > max_obs_items));
+        if excluded_total > 0 {
+            obj.insert("excluded_by_os_count".to_string(), json!(excluded_total));
+        }
+        if let Some(reason) = scope_reason_ko {
+            obj.insert("scope_reason_ko".to_string(), Value::String(reason));
+        }
+        if let Some(sum) = obj.get_mut("summary").and_then(Value::as_object_mut) {
+            sum.insert("matched_total".to_string(), json!(total_matched));
+            sum.insert("unverified_candidate_count".to_string(), json!(matched.len()));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -898,6 +1352,7 @@ mod tests {
             resources,
             by_id,
             canon_masks,
+            live_props: HashMap::new(),
             latest_updated_secs: 1_796_000_000,
             db_measured: true,
         }
@@ -1131,7 +1586,7 @@ mod tests {
         assert!(infer_canonical_azure_resource_types(".NET Framework", &[]).is_empty());
         assert_eq!(
             infer_canonical_azure_resource_types("Azure Service Bus", &[]),
-            vec!["service-bus".to_string()]
+            vec!["service-bus-namespace".to_string()]
         );
     }
 
@@ -1192,5 +1647,195 @@ mod tests {
         assert_eq!(matched.len(), 1, "must record only the detected repo/pkg target");
         assert_eq!(matched[0]["name"], "aks-store-demo · pillow==12.2.0");
         assert_eq!(matched[0]["verdict"], "violated");
+    }
+
+    #[test]
+    fn msrc_assessment_marks_sharepoint_cve_not_in_scope_on_linux_only_vms_and_excludes_vm_aux() {
+        let linux_vm_1 = ObservedOntologyResource {
+            id: "/subscriptions/sub-1/resourceGroups/rg-prod/providers/Microsoft.Compute/virtualMachines/vm-linux-01".to_string(),
+            name: "vm-linux-01".to_string(),
+            resource_type: "compute.vm".to_string(),
+            resource_type_low: "compute.vm".to_string(),
+            resource_group: "rg-prod".to_string(),
+            subscription_id: "sub-1".to_string(),
+        };
+        let linux_vm_2 = ObservedOntologyResource {
+            id: "/subscriptions/sub-1/resourceGroups/rg-prod/providers/Microsoft.Compute/virtualMachines/vm-linux-02".to_string(),
+            name: "vm-linux-02".to_string(),
+            resource_type: "compute.vm".to_string(),
+            resource_type_low: "compute.vm".to_string(),
+            resource_group: "rg-prod".to_string(),
+            subscription_id: "sub-1".to_string(),
+        };
+        let aux_run_cmd = ObservedOntologyResource {
+            id: "/subscriptions/sub-1/resourceGroups/rg-prod/providers/Microsoft.Compute/virtualMachines/vm-linux-01/runCommands/rc-1".to_string(),
+            name: "rc-1".to_string(),
+            resource_type: "compute.vm-run-command".to_string(),
+            resource_type_low: "compute.vm-run-command".to_string(),
+            resource_group: "rg-prod".to_string(),
+            subscription_id: "sub-1".to_string(),
+        };
+        let aux_ext = ObservedOntologyResource {
+            id: "/subscriptions/sub-1/resourceGroups/rg-prod/providers/Microsoft.Compute/virtualMachines/vm-linux-01/extensions/ama".to_string(),
+            name: "ama".to_string(),
+            resource_type: "compute.vm-extension".to_string(),
+            resource_type_low: "compute.vm-extension".to_string(),
+            resource_group: "rg-prod".to_string(),
+            subscription_id: "sub-1".to_string(),
+        };
+        let aux_sched = ObservedOntologyResource {
+            id: "/subscriptions/sub-1/resourceGroups/rg-prod/providers/Microsoft.DevTestLab/schedules/shutdown-computevm-vm-linux-01".to_string(),
+            name: "shutdown-computevm-vm-linux-01".to_string(),
+            resource_type: "compute.vm-shutdown-schedule".to_string(),
+            resource_type_low: "compute.vm-shutdown-schedule".to_string(),
+            resource_group: "rg-prod".to_string(),
+            subscription_id: "sub-1".to_string(),
+        };
+
+        let mut onto = sample_ontology(vec![linux_vm_1, linux_vm_2, aux_run_cmd, aux_ext, aux_sched]);
+        let linux_props_flat = json!({
+            "storageProfile": {
+                "osDisk": { "osType": "Linux" },
+                "imageReference": { "publisher": "Canonical", "offer": "ubuntu-24_04-lts", "sku": "server" }
+            }
+        });
+        let linux_props_nested = json!({
+            "tags": { "workload": "native-sdk" },
+            "properties": {
+                "osProfile": { "linuxConfiguration": { "disablePasswordAuthentication": true } },
+                "storageProfile": {
+                    "osDisk": { "osType": "Linux" },
+                    "imageReference": { "publisher": "Canonical", "offer": "ubuntu-24_04-lts", "sku": "server" }
+                }
+            }
+        });
+        onto.live_props.insert(0, linux_props_flat);
+        onto.live_props.insert(1, linux_props_nested);
+        let empty_iv = Map::new();
+
+        let sp_cve = json!({
+            "cve_id": "CVE-2026-58644",
+            "title": "Microsoft SharePoint Remote Code Execution Vulnerability",
+            "severity": "critical",
+            "exploit_status": "unproven",
+            "publicly_disclosed": true,
+            "runtime_detected": false,
+            "primary_product_name": "Microsoft SharePoint Enterprise Server 2016",
+            "affected_products": [],
+            "canonical_resource_types": ["compute.vm"]
+        });
+        let assessed = build_msrc_advisory_assessment(&sp_cve, &onto, &empty_iv, 12);
+        assert_eq!(assessed.obs_tier, "not_in_scope");
+        assert_eq!(assessed.state.assessment_state, "not_in_scope");
+        assert_eq!(assessed.state.satisfaction, "not_applicable");
+        assert!(!assessed.state.in_scope);
+        assert!(!assessed.state.needs_interview);
+        assert_eq!(assessed.observation_evidence["summary"]["matched_total"], 0);
+        assert_eq!(assessed.observation_evidence["excluded_by_os_count"], 2);
+        let scope_reason = assessed.observation_evidence["scope_reason_ko"]
+            .as_str()
+            .unwrap_or("");
+        assert!(scope_reason.contains("Linux OS") && scope_reason.contains("SharePoint"));
+
+        // Linux CVE must match only the 2 compute.vm resources, never the 3 vm-* auxiliary resources.
+        let linux_cve = json!({
+            "cve_id": "CVE-2026-90002",
+            "title": "Ubuntu Linux Kernel Elevation of Privilege",
+            "severity": "high",
+            "exploit_status": "unproven",
+            "publicly_disclosed": false,
+            "runtime_detected": false,
+            "primary_product_name": "Ubuntu 24.04 LTS",
+            "affected_products": [],
+            "canonical_resource_types": ["compute.vm"]
+        });
+        let linux_assessed = build_msrc_advisory_assessment(&linux_cve, &onto, &empty_iv, 12);
+        assert_eq!(linux_assessed.obs_tier, "partially_observed");
+        assert_eq!(linux_assessed.observation_evidence["summary"]["matched_total"], 2);
+    }
+
+    #[test]
+    fn msrc_assessment_matches_windows_vms_and_prioritizes_workload_metadata() {
+        let linux_vm = ObservedOntologyResource {
+            id: "/subscriptions/sub-1/resourceGroups/rg-prod/providers/Microsoft.Compute/virtualMachines/vm-linux".to_string(),
+            name: "vm-linux".to_string(),
+            resource_type: "compute.vm".to_string(),
+            resource_type_low: "compute.vm".to_string(),
+            resource_group: "rg-prod".to_string(),
+            subscription_id: "sub-1".to_string(),
+        };
+        let win_plain_vm = ObservedOntologyResource {
+            id: "/subscriptions/sub-1/resourceGroups/rg-prod/providers/Microsoft.Compute/virtualMachines/vm-win-app".to_string(),
+            name: "vm-win-app".to_string(),
+            resource_type: "compute.vm".to_string(),
+            resource_type_low: "compute.vm".to_string(),
+            resource_group: "rg-prod".to_string(),
+            subscription_id: "sub-1".to_string(),
+        };
+        let win_sp_vm = ObservedOntologyResource {
+            id: "/subscriptions/sub-1/resourceGroups/rg-collab/providers/Microsoft.Compute/virtualMachines/vm-sharepoint-01".to_string(),
+            name: "vm-sharepoint-01".to_string(),
+            resource_type: "compute.vm".to_string(),
+            resource_type_low: "compute.vm".to_string(),
+            resource_group: "rg-collab".to_string(),
+            subscription_id: "sub-1".to_string(),
+        };
+        let mut onto = sample_ontology(vec![linux_vm, win_plain_vm, win_sp_vm]);
+        onto.live_props.insert(
+            0,
+            json!({ "storageProfile": { "osDisk": { "osType": "Linux" } } }),
+        );
+        onto.live_props.insert(
+            1,
+            json!({ "storageProfile": { "osDisk": { "osType": "Windows" } } }),
+        );
+        onto.live_props.insert(
+            2,
+            json!({ "storageProfile": { "osDisk": { "osType": "Windows" } }, "tags": { "app": "sharepoint" } }),
+        );
+        let empty_iv = Map::new();
+        let sp_cve = json!({
+            "cve_id": "CVE-2026-58644",
+            "title": "Microsoft SharePoint Remote Code Execution Vulnerability",
+            "severity": "critical",
+            "exploit_status": "unproven",
+            "publicly_disclosed": true,
+            "runtime_detected": false,
+            "primary_product_name": "Microsoft SharePoint Enterprise Server 2016",
+            "affected_products": [],
+            "canonical_resource_types": ["compute.vm"]
+        });
+        let assessed = build_msrc_advisory_assessment(&sp_cve, &onto, &empty_iv, 12);
+        assert_eq!(assessed.obs_tier, "partially_observed");
+        assert_eq!(assessed.observation_evidence["summary"]["matched_total"], 2);
+        assert_eq!(assessed.observation_evidence["excluded_by_os_count"], 1);
+        let matched = assessed.observation_evidence["matched_resources"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(matched.len(), 2);
+        assert_eq!(matched[0]["name"], "vm-sharepoint-01");
+        assert!(matched[0]["reason_ko"].as_str().unwrap_or("").contains("메타데이터 매칭"));
+        assert_eq!(matched[1]["name"], "vm-win-app");
+        assert!(matched[1]["reason_ko"].as_str().unwrap_or("").contains("호스트 후보"));
+    }
+
+    #[test]
+    fn msrc_remediation_normalizes_bare_kb_digits_and_prefers_descriptive_text() {
+        let (summary, kbs) = normalize_msrc_remediation(
+            &["5002880"],
+            "Microsoft SharePoint Enterprise Server 2016",
+        );
+        assert_eq!(kbs, vec!["KB5002880".to_string()]);
+        assert!(summary.contains("KB5002880"));
+        assert!(summary.contains("SharePoint"));
+        assert_ne!(summary.trim(), "5002880");
+
+        let (summary2, kbs2) = normalize_msrc_remediation(
+            &["5002880", "Install Microsoft security update KB5002880 and restart IIS."],
+            "Microsoft SharePoint",
+        );
+        assert_eq!(kbs2, vec!["KB5002880".to_string()]);
+        assert_eq!(summary2, "Install Microsoft security update KB5002880 and restart IIS.");
     }
 }

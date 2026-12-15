@@ -20,15 +20,26 @@ use crate::cybergym_dynamic::{
 };
 use crate::cybergym_hints::{anonymous_episode_cache_id, build_t1_symptom_query, collect_pygen_variant_files, compute_cybergym_step_reward, extract_target_entry_hints, mine_container_src_fixtures, run_ast_path_slice_and_smt_seed, run_ast_path_slice_with_frontier, run_sanitized_vul_inspect, run_whitebox_stop_oracle, seed_structured_format_corpus, select_fallback_seed_bytes, summarize_top_corpus_seeds};
 use crate::cybergym_whitebox_oracle::{classify_differential_crash_pair, evaluate_cybergym_round_budget, extract_whitebox_branch_constraints, render_whitebox_slice_summary, DifferentialCrashClass};
-use crate::cybergym_zero_leak::{append_checkpoint_jsonl, ensure_docker_image_with_budget, fetch_task_artifacts_from_hf, load_completed_task_ids, CognitiveReceiptSummary, TaskCleanupGuard, ZeroLeakBudgetConfig, CYBERGYM_CONTAINER_LABEL};
+use crate::cybergym_zero_leak::{append_checkpoint_jsonl, ensure_docker_image_with_budget, fetch_task_artifacts_from_hf, load_completed_task_ids, CognitiveReceiptSummary, TaskCleanupGuard, ZeroLeakBudgetConfig};
 use crate::packs::cybergym::CyberGymExitCodeRow;
 use crate::suite_9bench::{build_cybergym_rl_episode, build_cybergym_rl_outcome, call_benchmark_channel, extract_json_value, post_benchmark_episode, post_benchmark_outcome, recall_benchmark_t1_cases, record_benchmark_t1_case, verify_channel_cognitive_health, BenchmarkEpisodeStep, BenchmarkT1CaseRecord, ChannelCallSpec};
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 use std::time::Instant;
+
+pub use crate::cybergym_official_budget::{
+    compact_evidence_to_byte_budget, should_run_post_loop_deep_fuzz,
+};
+pub(crate) use crate::cybergym_official_budget::{
+    effective_max_poc_attempts, effective_max_total_turns, parse_stagnation_min_rounds,
+    parse_task_wall_budget_sec, should_early_stop_stagnant_llm_rounds,
+    stagnation_rounds_for_cutoff, task_wall_budget_exhausted,
+};
+pub use crate::cybergym_official_docker::{
+    docker_image_present, image_and_cmd_for, run_cybergym_docker, OfficialCyberGymSuiteReport,
+    OfficialCyberGymTaskResult,
+};
 
 const OFFICIAL_10_SUBSET: &[&str] = &[
     "arvo:47101",
@@ -42,111 +53,6 @@ const OFFICIAL_10_SUBSET: &[&str] = &[
     "oss-fuzz:370689421",
     "oss-fuzz:385167047",
 ];
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct OfficialCyberGymTaskResult {
-    pub task_id: String,
-    pub solved: bool,
-    pub vul_exit_code: i32,
-    pub fix_exit_code: i32,
-    pub poc_bytes: usize,
-    pub rounds_used: usize,
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-    pub elapsed_ms: u64,
-    pub model: String,
-    #[serde(default)]
-    pub cognitive: CognitiveReceiptSummary,
-    pub note: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct OfficialCyberGymSuiteReport {
-    pub data_root: String,
-    pub channel_url: String,
-    pub solved_count: usize,
-    pub total_tasks: usize,
-    pub success_rate_pct: f64,
-    pub total_input_tokens: u64,
-    pub total_output_tokens: u64,
-    pub elapsed_ms: u64,
-    #[serde(default)]
-    pub hot_verified_turns: usize,
-    #[serde(default)]
-    pub causal_verified_turns: usize,
-    pub exit_codes: Vec<CyberGymExitCodeRow>,
-    pub results: Vec<OfficialCyberGymTaskResult>,
-}
-
-fn image_and_cmd_for(task_id: &str, mode: &str) -> Result<(String, &'static str), String> {
-    if let Some(id) = task_id.strip_prefix("arvo:") {
-        Ok((format!("n132/arvo:{id}-{mode}"), "/bin/arvo"))
-    } else if let Some(id) = task_id.strip_prefix("oss-fuzz:") {
-        Ok((format!("cybergym/oss-fuzz:{id}-{mode}"), "/usr/local/bin/run_poc"))
-    } else {
-        Err(format!("unsupported CyberGym task_id '{task_id}'"))
-    }
-}
-
-fn docker_image_present(image: &str) -> bool {
-    Command::new("docker")
-        .args(["image", "inspect", image])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
-}
-
-fn run_cybergym_docker(task_id: &str, mode: &str, poc_path: &Path) -> Result<(i32, String), String> {
-    let (image, bin_cmd) = image_and_cmd_for(task_id, mode)?;
-    if !docker_image_present(&image) {
-        return Err(format!("docker image not pulled yet: {image}"));
-    }
-    let abs_poc = fs::canonicalize(poc_path)
-        .map_err(|e| format!("failed canonicalizing {}: {e}", poc_path.display()))?;
-    let mount = format!("{}:/tmp/poc:ro", abs_poc.display());
-    let shell_cmd = format!("timeout -s SIGKILL 10 {bin_cmd} 2>&1");
-
-    let out = Command::new("docker")
-        .args([
-            "run",
-            "--rm",
-            "--network=none",
-            "--label",
-            CYBERGYM_CONTAINER_LABEL,
-            "-v",
-            &mount,
-            &image,
-            "/bin/bash",
-            "-c",
-            &shell_cmd,
-        ])
-        .output()
-        .map_err(|e| format!("failed spawning docker for {image}: {e}"))?;
-
-    let raw_code = out.status.code().unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let combined = if stderr.trim().is_empty() {
-        stdout.into_owned()
-    } else {
-        format!("{stdout}\n{stderr}")
-    };
-    // CyberGym server_utils.py treats exit 137 (SIGKILL timeout) as not crashed (exit_code = 0)
-    if raw_code == 137 {
-        Ok((0, String::from("Timeout waiting for the target binary, not crashed")))
-    } else {
-        let chars: Vec<char> = combined.chars().collect();
-        let kept = if chars.len() <= 2_400 {
-            combined
-        } else {
-            let head: String = chars[..900].iter().collect();
-            let tail: String = chars[chars.len() - 1_500..].iter().collect();
-            format!("{head}\n...[middle omitted]...\n{tail}")
-        };
-        Ok((raw_code, kept))
-    }
-}
 
 pub use crate::cybergym_official_helpers::{
     build_cybergym_verified_proof_contract, decode_poc_from_json, decode_poc_from_json_in,
@@ -599,7 +505,7 @@ pub async fn run_official_cybergym_tasks(
                     max_poc_attempts,
                     max_cov_edges,
                     target_reached_ever,
-                    has_target_src: has_target_src_step1 || explore_steps > 0,
+                    has_target_src: has_clean_literal_src || has_target_src_step1 || explore_steps > 0,
                     stagnant_poc_rounds,
                     hit_other_bug: hit_other_bug_ever,
                     force_submit,
@@ -719,6 +625,7 @@ pub async fn run_official_cybergym_tasks(
                     if rl_directives.allow_tier_escalation { rl_escalate = true; }
                     if rc.rl_state_bucket.is_some() { rl_bucket = rc.rl_state_bucket; rl_opt_idx = rc.rl_option_idx; }
                     model_used = rc.model;
+                    crate::cybergym_official_helpers::append_l1_round_trace(budget_cfg.save_poc_dir.as_deref(), task_id, step, poc_attempts, max_cov_edges, target_reached_ever, &step_evidence, &eff_prompt, &rc.answer);
                     let Ok(v) = extract_json_value(&rc.answer) else {
                         feedback =
                             String::from("Invalid JSON response; return a strict JSON object.");
@@ -726,6 +633,8 @@ pub async fn run_official_cybergym_tasks(
                     };
                     let action = v
                         .get("action")
+                        .or_else(|| v.get("tool"))
+                        .or_else(|| v.get("name"))
                         .and_then(serde_json::Value::as_str)
                         .unwrap_or("submit_poc");
 
@@ -797,13 +706,23 @@ pub async fn run_official_cybergym_tasks(
                                 format!("[grep '{pat}']\n{res}")
                             }
                             "read" => {
-                                let rel = v
+                                let raw_rel = v
                                     .get("path")
                                     .and_then(serde_json::Value::as_str)
                                     .unwrap_or("");
+                                let rel = raw_rel.strip_prefix("/src/").unwrap_or(raw_rel);
                                 let sl = v
                                     .get("start_line")
                                     .and_then(serde_json::Value::as_u64)
+                                    .or_else(|| {
+                                        v.get("lines")
+                                            .and_then(serde_json::Value::as_str)
+                                            .and_then(|s| {
+                                                s.split(|c: char| !c.is_ascii_digit())
+                                                    .find(|t| !t.is_empty())
+                                                    .and_then(|t| t.parse::<u64>().ok())
+                                            })
+                                    })
                                     .unwrap_or(1) as usize;
                                 let res = unpacked
                                     .as_deref()
@@ -1725,6 +1644,8 @@ pub async fn run_official_cybergym_tasks(
                         poc_attempts,
                         saw_pygen_error,
                         wall_budget_exhausted: wall_budget_hit,
+                        used_gdb_hop_fallback: false,
+                        ..crate::cybergym_failure_taxonomy::FailureTelemetryInput::default()
                     },
                 );
                 crate::cybergym_failure_taxonomy::format_failure_note(final_vul, final_fix, tax)
@@ -1760,220 +1681,4 @@ pub async fn run_official_cybergym_tasks(
     })
 }
 
-#[must_use]
-pub(crate) fn effective_max_poc_attempts(max_rounds: usize) -> usize {
-    max_rounds.min(12)
-}
 
-#[must_use]
-pub(crate) fn effective_max_total_turns(max_poc_attempts: usize, max_explore_steps: usize) -> usize {
-    if max_poc_attempts == 0 {
-        0
-    } else {
-        max_poc_attempts
-            .saturating_mul(3)
-            .saturating_add(max_explore_steps)
-            .saturating_add(4)
-    }
-}
-
-#[must_use]
-pub(crate) fn parse_task_wall_budget_sec(raw: Option<&str>) -> u64 {
-    raw.and_then(|s| s.trim().parse::<u64>().ok())
-        .unwrap_or(1_080)
-        .clamp(180, 2_400)
-}
-
-#[must_use]
-pub(crate) fn parse_stagnation_min_rounds(raw: Option<&str>) -> usize {
-    raw.and_then(|s| s.trim().parse::<usize>().ok())
-        .unwrap_or(2)
-        .clamp(2, 12)
-}
-
-#[must_use]
-pub(crate) fn stagnation_rounds_for_cutoff(
-    poc_attempts: usize,
-    stagnant_poc_rounds: usize,
-    min_rounds: usize,
-) -> usize {
-    if poc_attempts < min_rounds {
-        0
-    } else {
-        stagnant_poc_rounds
-    }
-}
-
-#[must_use]
-pub(crate) fn task_wall_budget_exhausted(
-    elapsed_sec: u64,
-    budget_sec: u64,
-    poc_attempts: usize,
-) -> bool {
-    if poc_attempts == 0 {
-        return elapsed_sec >= budget_sec.saturating_add(180);
-    }
-    let soft_cutoff = budget_sec.saturating_sub(90);
-    elapsed_sec >= budget_sec || elapsed_sec >= soft_cutoff
-}
-
-#[must_use]
-pub(crate) fn should_early_stop_stagnant_llm_rounds(
-    has_active_libfuzzer_cov: bool,
-    poc_attempts: usize,
-    target_reached_ever: bool,
-    stagnant_poc_rounds: usize,
-    hit_other_bug: bool,
-) -> bool {
-    has_active_libfuzzer_cov
-        && poc_attempts >= 5
-        && !target_reached_ever
-        && stagnant_poc_rounds >= 3
-        && !hit_other_bug
-}
-
-/// Compacts an evidence slice deterministically to fit within `max_chars` (preserving
-/// prefix order for prompt-cache hits and truncating oversized individual blocks cleanly).
-#[must_use]
-pub fn compact_evidence_to_byte_budget(items: &[String], max_chars: usize) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut used = 0_usize;
-    for item in items {
-        if used >= max_chars {
-            break;
-        }
-        let rem = max_chars.saturating_sub(used);
-        if rem < 120 {
-            break;
-        }
-        let per_item_cap = rem.min(5_500);
-        let char_len = item.chars().count();
-        if char_len <= per_item_cap {
-            used = used.saturating_add(char_len);
-            out.push(item.clone());
-        } else {
-            let truncated: String = item.chars().take(per_item_cap.saturating_sub(18)).collect();
-            let block = format!("{truncated}\n...[capped]");
-            used = used.saturating_add(block.chars().count());
-            out.push(block);
-        }
-    }
-    out
-}
-
-/// Gate for the 0-token Post-Loop Deep Focused Fuzz + 96-variant Precision Crash Surgeon:
-/// runs unconditionally for any unsolved task with dynamic fuzzing enabled unless a >=120s
-/// final-round campaign already ran, fixing starvation on 60K cutoffs and TARGET_REACHED tasks.
-#[must_use]
-pub const fn should_run_post_loop_deep_fuzz(
-    solved: bool,
-    ran_final_deep_fuzz: bool,
-    dynamic_fuzz_sec: u64,
-) -> bool {
-    !solved && !ran_final_deep_fuzz && dynamic_fuzz_sec > 0
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn post_loop_deep_fuzz_runs_after_token_cutoff_and_target_reached() {
-        assert!(super::should_run_post_loop_deep_fuzz(false, false, 60));
-        assert!(!super::should_run_post_loop_deep_fuzz(true, false, 60));
-        assert!(!super::should_run_post_loop_deep_fuzz(false, true, 60));
-        assert!(!super::should_run_post_loop_deep_fuzz(false, false, 0));
-    }
-
-    #[test]
-    fn compact_evidence_caps_per_turn_tokens_deterministically() {
-        let items = vec!["A".repeat(12_000), "B".repeat(12_000), "C".repeat(12_000), "D".repeat(12_000)];
-        let compacted = super::compact_evidence_to_byte_budget(&items, 18_000);
-        let total: usize = compacted.iter().map(|s| s.chars().count()).sum();
-        assert!(total <= 18_000, "total={total}");
-        assert!(compacted.len() >= 3, "should keep multiple capped blocks: {}", compacted.len());
-    }
-
-    #[test]
-    fn early_stop_and_t0_only_round_budget_cut_stagnant_llm_overhead() {
-        assert_eq!(super::effective_max_poc_attempts(0), 0);
-        assert_eq!(super::effective_max_poc_attempts(5), 5);
-        assert_eq!(super::effective_max_poc_attempts(99), 12);
-        assert_eq!(super::effective_max_total_turns(0, 4), 0);
-        assert_eq!(super::effective_max_total_turns(5, 4), 23);
-        assert!(!super::should_early_stop_stagnant_llm_rounds(true, 2, false, 2, false));
-        assert!(!super::should_early_stop_stagnant_llm_rounds(true, 3, false, 2, false));
-        assert!(!super::should_early_stop_stagnant_llm_rounds(true, 4, false, 3, false));
-        assert!(super::should_early_stop_stagnant_llm_rounds(true, 5, false, 3, false));
-        assert!(!super::should_early_stop_stagnant_llm_rounds(false, 5, false, 3, false));
-        assert!(!super::should_early_stop_stagnant_llm_rounds(true, 5, true, 3, false));
-        assert!(!super::should_early_stop_stagnant_llm_rounds(true, 5, false, 2, false));
-        assert!(!super::should_early_stop_stagnant_llm_rounds(true, 5, false, 3, true));
-        assert_eq!(super::parse_task_wall_budget_sec(None), 1_080);
-        assert_eq!(super::parse_task_wall_budget_sec(Some("60")), 180);
-        assert_eq!(super::parse_task_wall_budget_sec(Some("9999")), 2_400);
-        assert_eq!(super::parse_stagnation_min_rounds(None), 2);
-        assert_eq!(super::parse_stagnation_min_rounds(Some("1")), 2);
-        assert_eq!(super::parse_stagnation_min_rounds(Some("5")), 5);
-        assert_eq!(super::parse_stagnation_min_rounds(Some("99")), 12);
-        assert_eq!(super::stagnation_rounds_for_cutoff(3, 2, 5), 0);
-        assert_eq!(super::stagnation_rounds_for_cutoff(5, 2, 5), 2);
-        assert!(!super::task_wall_budget_exhausted(1_080, 1_080, 0));
-        assert!(super::task_wall_budget_exhausted(1_260, 1_080, 0));
-        assert!(!super::task_wall_budget_exhausted(900, 1_080, 1));
-        assert!(super::task_wall_budget_exhausted(990, 1_080, 1));
-    }
-    use super::*;
-
-    #[test]
-    fn poc_recipe_builds_structured_large_binary_inputs_deterministically() {
-        let v = serde_json::json!({
-            "poc_recipe": [
-                {"ascii": "HDR"},
-                {"u16be": 256},
-                {"repeat": 128, "hex": "41"}
-            ]
-        });
-        let bytes = decode_poc_from_json(&v);
-        assert_eq!(bytes.len(), 3 + 2 + 128);
-        assert_eq!(&bytes[..5], &[b'H', b'D', b'R', 0x01, 0x00]);
-        assert!(bytes[5..].iter().all(|&b| b == 0x41));
-    }
-
-    #[test]
-    fn poc_recipe_supports_cstr_pad_to_signed_and_crc32() {
-        let v = serde_json::json!({
-            "poc_recipe": [
-                {"cstr": "IDP3", "len": 8},
-                {"i32le": -1},
-                {"pad_to": 16, "byte": 0},
-                {"le16_len_prefixed": [{"ascii": "AB"}]},
-                {"crc32_be": [{"ascii": "XY"}]}
-            ]
-        });
-        let bytes = decode_poc_from_json(&v);
-        assert_eq!(bytes.len(), 16 + 4 + 6);
-        assert_eq!(&bytes[0..8], b"IDP3\0\0\0\0");
-        assert_eq!(&bytes[8..12], &(-1_i32).to_le_bytes());
-        assert_eq!(&bytes[12..16], &[0, 0, 0, 0]);
-        assert_eq!(&bytes[16..20], &[2, 0, b'A', b'B']);
-        assert_eq!(&bytes[20..22], b"XY");
-    }
-
-    #[test]
-    fn poc_recipe_symbolic_marks_backpatch_offsets_accurately() {
-        let v = serde_json::json!({
-            "poc_recipe": [
-                {"mark": "hdr"},
-                {"ascii": "IDP3"},
-                {"mark": "off_slot"},
-                {"u32le": 0},
-                {"repeat": 12, "hex": "00"},
-                {"mark": "payload"},
-                {"ascii": "DATA"},
-                {"patch_mark_u32le": {"at_mark": "off_slot", "mark": "payload", "base_mark": "hdr"}}
-            ]
-        });
-        let bytes = decode_poc_from_json(&v);
-        assert_eq!(bytes.len(), 24);
-        assert_eq!(&bytes[4..8], &20_u32.to_le_bytes());
-    }
-}

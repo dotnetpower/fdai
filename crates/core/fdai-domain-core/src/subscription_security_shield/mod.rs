@@ -75,6 +75,36 @@ pub use offline_geoip::{
     parse_offline_geoip_csv, resolve_ip_offline, resolve_ip_offline_with_overrides,
     GeoPrefixOverride, IpNetworkClass, OfflineGeoResolution,
 };
+pub mod streaming_log;
+pub use streaming_log::{
+    classify_arm_high_risk_operation, parse_aoai_diagnostic_record_from_value,
+    parse_arm_activity_record_from_value, parse_mg_rbac_record_from_value,
+    synthesize_extended_runtime_events, ForensicEvidenceItem, SpSecretTrackingEntry,
+    StreamingCrossPlaneAggregator, StreamingCrossPlaneReport, StreamingEntraReport,
+    StreamingEntraSignInEvaluator, StreamingM365AuditEvaluator, StreamingM365Report,
+    StreamingWindowBudget,
+};
+pub mod external_attack_surface;
+pub use external_attack_surface::{
+    build_byok_provider_request_spec, build_zero_credential_chromium_plan,
+    cluster_visual_captures_by_hamming, compute_dhash_64, correlate_external_portals_with_entra,
+    evaluate_external_surface_observations, evaluate_passive_ct_and_tls_observations,
+    evaluate_passive_dns_and_email_hygiene, extract_public_fqdn_from_text,
+    extract_public_ipv4_from_text, hamming_distance_64,
+    is_blocked_internal_or_special_ip, is_easm_inventory_headers, is_valid_host_label,
+    normalize_byok_easm_json, normalize_ip_reputation_and_eoc_json, parse_easm_inventory_csv,
+    propose_sub5m_exposure_containment, reconcile_observation_state,
+    scan_public_js_bundle_for_secrets, validate_authorization_scope,
+    validate_entra_containment_safeguards, validate_sandbox_probe_url,
+    verify_external_containment_effect, ArmPublicExposureDelta, AzureInsideOutInventory,
+    ByokConnectorConfig, ByokEasmProvider, ByokProviderRequestSpec,
+    EncryptedVisualEvidenceVault, EntraConditionalAccessPosture, EntraContainmentActionKind,
+    EntraContainmentSafeguardBundle, ExternalPortalEntraCorrelation, PassiveCtTlsSnapshot,
+    PassiveDnsEmailSnapshot, PublicJsSecretFinding, ShadowContainmentProposal, VisualCaptureRef,
+    VisualClusterGroup, VisualEvidenceMetadata, VisualProbeExecutionPlan, VisualProbeJobSpec,
+    VisualVaultCallerRole, ACTION_BLOCK_CA_NAMED_LOCATION, ACTION_REMOVE_ROGUE_APP_CREDENTIAL,
+    ACTION_REVOKE_ENTRA_SESSIONS, SUB5M_CONTAINMENT_SLA_SECONDS,
+};
 pub mod threat_signature_engine;
 pub use threat_signature_engine::{
     all_rule_banks, evaluate_threat_text, normalize_threat_payload, threat_catalog_rules_json,

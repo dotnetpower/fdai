@@ -1338,6 +1338,501 @@
       }
     };
 
+    // Shared Metadata Summary Strip & Provenance Popover (.cs-meta-strip)
+    window.fdaiFormatRevisionDate = function fdaiFormatRevisionDate(rawRev) {
+      const s = String(rawRev || "").trim();
+      if (!s) return "";
+      const liveDate = s.match(/live\((\d{4}-\d{2}-\d{2})\)/i);
+      if (liveDate) return liveDate[1];
+      const isoDates = s.match(/\d{4}-\d{2}-\d{2}/g);
+      if (isoDates && isoDates.length) return isoDates[isoDates.length - 1];
+      const ym = s.match(/\b(\d{4}-\d{2})\b/);
+      if (ym) return ym[1];
+      return s.length > 24 ? `${s.slice(0, 22)}…` : s;
+    };
+
+    if (!document.documentElement.dataset.fdaiMetaStripEvents) {
+      document.documentElement.dataset.fdaiMetaStripEvents = "1";
+      document.addEventListener("click", (ev) => {
+        const target = ev.target;
+        document.querySelectorAll("details.cs-meta-details[open]").forEach((det) => {
+          if (!(target instanceof Node) || !det.contains(target)) det.open = false;
+        });
+      });
+      document.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Escape") return;
+        document.querySelectorAll("details.cs-meta-details[open]").forEach((det) => { det.open = false; });
+      });
+    }
+
+    window.fdaiRenderMetaStrip = function fdaiRenderMetaStrip(hostEl, cfg) {
+      if (!hostEl) return null;
+      const opt = cfg && typeof cfg === "object" ? cfg : {};
+      hostEl.textContent = "";
+      const strip = document.createElement("div");
+      strip.className = `cs-meta-strip${opt.compact ? " is-compact" : ""}`;
+      if (opt.ariaLabel) strip.setAttribute("aria-label", String(opt.ariaLabel));
+      if (opt.lead) {
+        const leadEl = document.createElement("span");
+        leadEl.className = "cs-meta-lead";
+        leadEl.textContent = String(opt.lead);
+        strip.appendChild(leadEl);
+      }
+      const items = Array.isArray(opt.items) ? opt.items : [];
+      items.forEach((it) => {
+        if (!it || (!it.label && !it.value)) return;
+        const isLink = Boolean(it.href);
+        const isBtn = !isLink && typeof it.onClick === "function";
+        const el = document.createElement(isLink ? "a" : (isBtn ? "button" : "span"));
+        if (isBtn) el.type = "button";
+        if (isLink) {
+          el.href = String(it.href);
+          el.setAttribute("data-action-surface", "navigate");
+        }
+        el.className = `cs-meta-item${it.tone ? ` tone-${it.tone}` : ""}`;
+        if (it.title) el.setAttribute("data-ut-tip", String(it.title));
+        if (it.dot) {
+          const dot = document.createElement("span");
+          dot.className = "cs-dot";
+          dot.setAttribute("aria-hidden", "true");
+          el.appendChild(dot);
+        }
+        if (it.label) {
+          const k = document.createElement("span");
+          k.className = "cs-meta-item-k";
+          k.textContent = String(it.label);
+          el.appendChild(k);
+        }
+        if (it.value !== undefined && it.value !== null && String(it.value) !== "") {
+          const v = document.createElement("span");
+          v.className = `cs-meta-item-v${it.mono ? " is-mono" : ""}`;
+          v.textContent = String(it.value);
+          el.appendChild(v);
+        }
+        if (isBtn) el.addEventListener("click", it.onClick);
+        strip.appendChild(el);
+      });
+      const detailRows = Array.isArray(opt.details)
+        ? opt.details.filter((row) => Array.isArray(row) && row.length >= 2 && row[1] !== undefined && row[1] !== null && String(row[1]).trim() !== "")
+        : [];
+      if (detailRows.length) {
+        const det = document.createElement("details");
+        det.className = "cs-meta-details";
+        const sum = document.createElement("summary");
+        sum.textContent = `${opt.detailsLabel || tUi("세부 출처", "Source details")} ▾`;
+        det.appendChild(sum);
+        const pop = document.createElement("div");
+        pop.className = "cs-meta-popover";
+        pop.setAttribute("role", "region");
+        pop.setAttribute("aria-label", opt.detailsTitle || tUi("데이터 출처 · 버전 상세", "Data Source & Version Details"));
+        const pTitle = document.createElement("div");
+        pTitle.className = "cs-meta-popover-title";
+        pTitle.textContent = opt.detailsTitle || tUi("데이터 출처 · 버전 상세", "Data Source & Version Details");
+        pop.appendChild(pTitle);
+        const dl = document.createElement("dl");
+        dl.className = "cs-meta-kv";
+        detailRows.forEach((row) => {
+          const dt = document.createElement("dt");
+          dt.textContent = String(row[0]);
+          const dd = document.createElement("dd");
+          if (row[2] === true) dd.className = "is-mono";
+          dd.textContent = String(row[1]);
+          dl.append(dt, dd);
+        });
+        pop.appendChild(dl);
+        det.appendChild(pop);
+        strip.appendChild(det);
+      }
+      hostEl.appendChild(strip);
+      return strip;
+    };
+
+    const fastScrollCancelMap = typeof WeakMap === "function" ? new WeakMap() : null;
+
+    function resolveFastScrollContainer(el) {
+      let cur = el && el.parentElement;
+      while (cur && cur !== document.body && cur !== document.documentElement) {
+        const st = window.getComputedStyle(cur);
+        const oy = st ? st.overflowY : "";
+        if ((oy === "auto" || oy === "scroll" || oy === "overlay") && cur.scrollHeight > cur.clientHeight + 2) {
+          return cur;
+        }
+        cur = cur.parentElement;
+      }
+      return document.scrollingElement || document.documentElement;
+    }
+
+    window.fdaiFastScrollTo = function fdaiFastScrollTo(target, opts) {
+      if (!target) return;
+      const opt = opts && typeof opts === "object" ? opts : {};
+      const isDirectTop = typeof opt.top === "number" && Number.isFinite(opt.top);
+      const container = isDirectTop ? target : resolveFastScrollContainer(target);
+      if (!container) return;
+
+      const isRootScroller =
+        container === document.scrollingElement ||
+        container === document.documentElement ||
+        container === document.body;
+      const curTop = isRootScroller
+        ? (window.scrollY || container.scrollTop || 0)
+        : (container.scrollTop || 0);
+      const maxTop = Math.max(0, (container.scrollHeight || 0) - (container.clientHeight || window.innerHeight || 0));
+
+      let targetTop;
+      if (isDirectTop) {
+        targetTop = Math.max(0, Math.min(maxTop, opt.top));
+      } else {
+        const elRect = target.getBoundingClientRect();
+        const cRect = isRootScroller
+          ? { top: 0, bottom: window.innerHeight || document.documentElement.clientHeight || 0 }
+          : container.getBoundingClientRect();
+        let offsetTop = typeof opt.offsetTop === "number" && Number.isFinite(opt.offsetTop)
+          ? opt.offsetTop
+          : ((parseFloat(window.getComputedStyle(target).scrollMarginTop) || 0) + 10);
+        if (opt.offsetTop == null) {
+          const panel = typeof target.closest === "function" ? target.closest(".panel-view") : null;
+          const stickyNav = panel ? panel.querySelector(".gov-rules-nav-bar") : null;
+          if (stickyNav && container.contains(stickyNav)) {
+            const navStyle = window.getComputedStyle(stickyNav);
+            if (navStyle && navStyle.position === "sticky") {
+              offsetTop += Math.ceil(stickyNav.getBoundingClientRect().height || 0);
+            }
+          }
+        }
+        const viewTop = cRect.top + offsetTop;
+        const block = opt.block === "start" ? "start" : "nearest";
+        if (block === "nearest") {
+          if (elRect.top >= viewTop && elRect.bottom <= cRect.bottom) return;
+          if (elRect.top < viewTop) {
+            targetTop = curTop + (elRect.top - viewTop);
+          } else {
+            targetTop = curTop + (elRect.bottom - cRect.bottom);
+          }
+        } else {
+          targetTop = curTop + (elRect.top - viewTop);
+        }
+        targetTop = Math.max(0, Math.min(maxTop, Math.round(targetTop)));
+      }
+
+      const delta = targetTop - curTop;
+      const dist = Math.abs(delta);
+      if (dist < 2) return;
+
+      const prevCancel = fastScrollCancelMap ? fastScrollCancelMap.get(container) : null;
+      if (typeof prevCancel === "function") prevCancel();
+
+      const applyTop = (y) => {
+        if (isRootScroller) {
+          window.scrollTo({ top: y, behavior: "auto" });
+        } else {
+          container.scrollTop = y;
+        }
+      };
+
+      const reduced = Boolean(
+        window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      );
+      if (reduced || typeof window.requestAnimationFrame !== "function") {
+        applyTop(targetTop);
+        return;
+      }
+
+      const durationMs =
+        typeof opt.durationMs === "number" && Number.isFinite(opt.durationMs) && opt.durationMs > 0
+          ? opt.durationMs
+          : Math.max(110, Math.min(230, Math.round(110 + dist * 0.045)));
+      let startTime = 0;
+      let rafId = 0;
+      let stopped = false;
+
+      const onUserInterrupt = (ev) => {
+        if (ev && ev.type === "keydown") {
+          const k = ev.key;
+          if (k !== "ArrowUp" && k !== "ArrowDown" && k !== "PageUp" && k !== "PageDown" && k !== "Home" && k !== "End" && k !== " ") {
+            return;
+          }
+        }
+        cleanup();
+      };
+
+      const cleanup = () => {
+        if (stopped) return;
+        stopped = true;
+        if (rafId) window.cancelAnimationFrame(rafId);
+        window.removeEventListener("wheel", onUserInterrupt, { passive: true });
+        window.removeEventListener("touchstart", onUserInterrupt, { passive: true });
+        window.removeEventListener("keydown", onUserInterrupt);
+        if (fastScrollCancelMap && fastScrollCancelMap.get(container) === cleanup) {
+          fastScrollCancelMap.delete(container);
+        }
+      };
+
+      if (fastScrollCancelMap) fastScrollCancelMap.set(container, cleanup);
+      window.addEventListener("wheel", onUserInterrupt, { passive: true });
+      window.addEventListener("touchstart", onUserInterrupt, { passive: true });
+      window.addEventListener("keydown", onUserInterrupt);
+
+      const step = (now) => {
+        if (stopped) return;
+        const ts = typeof now === "number" ? now : Date.now();
+        if (!startTime) startTime = ts;
+        const t = Math.min(1, Math.max(0, (ts - startTime) / durationMs));
+        const eased = 1 - Math.pow(1 - t, 3);
+        applyTop(curTop + delta * eased);
+        if (t < 1) {
+          rafId = window.requestAnimationFrame(step);
+        } else {
+          cleanup();
+        }
+      };
+      rafId = window.requestAnimationFrame(step);
+    };
+
+    function buildTablePagerTokens(currentPage, totalPages) {
+      if (totalPages <= 7) {
+        const all = [];
+        for (let i = 1; i <= totalPages; i += 1) all.push(i);
+        return all;
+      }
+      if (currentPage <= 4) {
+        return [1, 2, 3, 4, 5, "…", totalPages];
+      }
+      if (currentPage >= totalPages - 3) {
+        return [1, "…", totalPages - 4, totalPages - 3, totalPages - 2, totalPages - 1, totalPages];
+      }
+      return [1, "…", currentPage - 1, currentPage, currentPage + 1, "…", totalPages];
+    }
+
+    function ensureTablePagerKeyboardListener() {
+      if (window.__fdaiTablePagerKbdWired) return;
+      window.__fdaiTablePagerKbdWired = true;
+      document.addEventListener("keydown", (ev) => {
+        if (!ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+        if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+        const active = document.activeElement;
+        if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT" || active.isContentEditable)) {
+          return;
+        }
+        const candidates = Array.from(document.querySelectorAll('.cs-table-pager[data-pager-kbd="1"]'));
+        const host = candidates.find((el) => !el.hidden && el.offsetParent !== null && el.getAttribute("aria-busy") !== "true");
+        if (!host || typeof host.__fdaiPagerStep !== "function") return;
+        const delta = ev.key === "ArrowLeft" ? -1 : 1;
+        if (host.__fdaiPagerStep(delta)) {
+          ev.preventDefault();
+        }
+      });
+    }
+
+    window.fdaiRenderTablePager = function fdaiRenderTablePager(hostEl, cfg) {
+      if (!hostEl) return null;
+      const opt = cfg && typeof cfg === "object" ? cfg : {};
+      const total = Math.max(0, Number(opt.total || 0));
+      const pageSize = Math.max(1, Number(opt.pageSize || 25));
+      const totalPages = total > 0 ? Math.max(1, Math.ceil(total / pageSize)) : 1;
+      const currentPage = total > 0 ? Math.max(1, Math.min(totalPages, Math.floor(Number(opt.page || 1)))) : 1;
+      const pageSizes = Array.isArray(opt.pageSizes) && opt.pageSizes.length > 1
+        ? opt.pageSizes.map((n) => Math.max(1, Number(n))).filter((n, idx, arr) => Number.isFinite(n) && arr.indexOf(n) === idx)
+        : null;
+      const loading = Boolean(opt.loading);
+      const onPageChange = typeof opt.onPageChange === "function" ? opt.onPageChange : null;
+      const onPageSizeChange = typeof opt.onPageSizeChange === "function" ? opt.onPageSizeChange : null;
+      const minSelectableSize = pageSizes ? Math.min.apply(null, pageSizes) : pageSize;
+
+      hostEl.classList.add("cs-table-pager");
+      hostEl.classList.toggle("is-sticky", Boolean(opt.sticky));
+      hostEl.setAttribute("role", "navigation");
+      hostEl.setAttribute("aria-label", String(opt.ariaLabel || tUi("테이블 페이지 이동", "Table pagination")));
+      hostEl.setAttribute("aria-busy", loading ? "true" : "false");
+
+      if (opt.hideWhenSinglePage && total <= minSelectableSize && totalPages <= 1) {
+        hostEl.textContent = "";
+        hostEl.hidden = true;
+        hostEl.removeAttribute("data-pager-kbd");
+        hostEl.__fdaiPagerStep = null;
+        return hostEl;
+      }
+
+      hostEl.hidden = false;
+      hostEl.textContent = "";
+
+      const fmtN = (n) => Number(n || 0).toLocaleString(document.documentElement.lang === "en" ? "en-US" : "ko-KR");
+      const unitKo = opt.itemUnit != null ? String(opt.itemUnit) : tUi("건", " items");
+      const startIdx = total > 0 ? ((currentPage - 1) * pageSize) + 1 : 0;
+      const endIdx = total > 0 ? Math.min(total, currentPage * pageSize) : 0;
+
+      const meta = document.createElement("div");
+      meta.className = "cs-table-pager-meta";
+
+      const summary = document.createElement("span");
+      summary.className = "cs-table-pager-summary";
+      summary.setAttribute("aria-live", "polite");
+      if (total > 0) {
+        const prefix = document.createTextNode(tUi("표시 ", "Showing "));
+        const rangeStrong = document.createElement("strong");
+        rangeStrong.textContent = `${fmtN(startIdx)}–${fmtN(endIdx)}`;
+        const mid = document.createTextNode(` / ${tUi("전체 ", "of ")}${fmtN(total)}${unitKo}`);
+        summary.append(prefix, rangeStrong, mid);
+        if (opt.contextLabel) {
+          summary.appendChild(document.createTextNode(` (${String(opt.contextLabel)})`));
+        }
+      } else {
+        summary.textContent = tUi(`표시 0 / 전체 0${unitKo}`, `Showing 0 / 0${unitKo}`);
+      }
+      meta.appendChild(summary);
+
+      if (pageSizes && onPageSizeChange) {
+        const sizeWrap = document.createElement("label");
+        sizeWrap.className = "cs-table-pager-size";
+        const sel = document.createElement("select");
+        sel.setAttribute("aria-label", tUi("페이지당 표시 건수", "Items per page"));
+        sel.disabled = loading;
+        const sizesWithCur = pageSizes.includes(pageSize) ? pageSizes : [...pageSizes, pageSize].sort((a, b) => a - b);
+        sizesWithCur.forEach((sz) => {
+          const o = document.createElement("option");
+          o.value = String(sz);
+          o.textContent = `${sz}${tUi("건씩", " / page")}`;
+          if (sz === pageSize) o.selected = true;
+          sel.appendChild(o);
+        });
+        sel.addEventListener("change", () => {
+          const nextSz = Number(sel.value);
+          if (Number.isFinite(nextSz) && nextSz > 0 && nextSz !== pageSize) {
+            onPageSizeChange(nextSz);
+          }
+        });
+        sizeWrap.appendChild(sel);
+        meta.appendChild(sizeWrap);
+      }
+
+      hostEl.appendChild(meta);
+
+      const controls = document.createElement("div");
+      controls.className = "cs-table-pager-controls";
+
+      const goTo = (targetPage) => {
+        if (!onPageChange || loading) return;
+        const clamped = Math.max(1, Math.min(totalPages, Math.floor(Number(targetPage) || 1)));
+        if (clamped === currentPage) return;
+        onPageChange(clamped);
+        if (opt.scrollTarget && typeof window.fdaiFastScrollTo === "function") {
+          window.requestAnimationFrame(() => {
+            const resolved =
+              typeof opt.scrollTarget === "function"
+                ? opt.scrollTarget()
+                : typeof opt.scrollTarget === "string"
+                  ? document.querySelector(opt.scrollTarget)
+                  : opt.scrollTarget;
+            if (resolved) {
+              window.fdaiFastScrollTo(resolved, { block: opt.scrollBlock || "nearest" });
+            }
+          });
+        }
+      };
+
+      const mkBtn = (label, ariaLabel, target, disabled, isActive) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = `cs-pager-btn${isActive ? " is-active" : ""}`;
+        b.setAttribute("data-action-surface", "none");
+        b.textContent = label;
+        if (ariaLabel) b.setAttribute("aria-label", ariaLabel);
+        if (isActive) b.setAttribute("aria-current", "page");
+        b.disabled = Boolean(disabled || loading || !onPageChange);
+        if (!b.disabled && target != null) {
+          b.addEventListener("click", () => goTo(target));
+        }
+        return b;
+      };
+
+      if (totalPages > 5) {
+        controls.appendChild(mkBtn("«", tUi("첫 페이지", "First page"), 1, currentPage <= 1, false));
+      }
+      controls.appendChild(mkBtn("‹", tUi("이전 페이지", "Previous page"), currentPage - 1, currentPage <= 1, false));
+
+      const tokens = buildTablePagerTokens(currentPage, totalPages);
+      tokens.forEach((tok) => {
+        if (tok === "…") {
+          const sp = document.createElement("span");
+          sp.className = "cs-pager-ellipsis";
+          sp.setAttribute("aria-hidden", "true");
+          sp.textContent = "…";
+          controls.appendChild(sp);
+        } else {
+          controls.appendChild(
+            mkBtn(
+              String(tok),
+              tUi(`${tok}페이지로 이동`, `Go to page ${tok}`),
+              tok,
+              false,
+              tok === currentPage
+            )
+          );
+        }
+      });
+
+      controls.appendChild(mkBtn("›", tUi("다음 페이지", "Next page"), currentPage + 1, currentPage >= totalPages, false));
+      if (totalPages > 5) {
+        controls.appendChild(mkBtn("»", tUi("마지막 페이지", "Last page"), totalPages, currentPage >= totalPages, false));
+      }
+
+      const showJump = opt.showJump !== undefined ? Boolean(opt.showJump) : totalPages >= 6;
+      if (showJump && onPageChange) {
+        const jumpWrap = document.createElement("form");
+        jumpWrap.className = "cs-pager-jump";
+        jumpWrap.setAttribute("aria-label", tUi("페이지 직접 이동", "Jump to page"));
+        const inp = document.createElement("input");
+        inp.type = "number";
+        inp.className = "cs-pager-jump-input";
+        inp.min = "1";
+        inp.max = String(totalPages);
+        inp.step = "1";
+        inp.value = String(currentPage);
+        inp.disabled = loading;
+        inp.setAttribute("aria-label", tUi(`페이지 번호 입력 (1~${fmtN(totalPages)})`, `Enter page number (1 to ${fmtN(totalPages)})`));
+        const totalSpan = document.createElement("span");
+        totalSpan.className = "cs-pager-jump-total";
+        totalSpan.textContent = `/ ${fmtN(totalPages)}`;
+        const submitJump = (ev) => {
+          if (ev) ev.preventDefault();
+          const parsed = Math.floor(Number(inp.value));
+          if (!Number.isFinite(parsed)) {
+            inp.value = String(currentPage);
+            return;
+          }
+          const clamped = Math.max(1, Math.min(totalPages, parsed));
+          inp.value = String(clamped);
+          if (clamped !== currentPage) goTo(clamped);
+        };
+        jumpWrap.addEventListener("submit", submitJump);
+        const goBtn = document.createElement("button");
+        goBtn.type = "submit";
+        goBtn.className = "cs-pager-btn";
+        goBtn.setAttribute("data-action-surface", "none");
+        goBtn.textContent = tUi("이동", "Go");
+        goBtn.disabled = loading;
+        jumpWrap.append(inp, totalSpan, goBtn);
+        controls.appendChild(jumpWrap);
+      }
+
+      hostEl.appendChild(controls);
+
+      if (opt.keyboardNav !== false && onPageChange && totalPages > 1) {
+        ensureTablePagerKeyboardListener();
+        hostEl.setAttribute("data-pager-kbd", "1");
+        hostEl.__fdaiPagerStep = (delta) => {
+          const next = currentPage + delta;
+          if (next < 1 || next > totalPages) return false;
+          goTo(next);
+          return true;
+        };
+      } else {
+        hostEl.removeAttribute("data-pager-kbd");
+        hostEl.__fdaiPagerStep = null;
+      }
+
+      return hostEl;
+    };
+
     // W4-008: Executive Brief Markdown Export for current view
     window.fdaiExportExecutiveBrief = function fdaiExportExecutiveBrief() {
       try {

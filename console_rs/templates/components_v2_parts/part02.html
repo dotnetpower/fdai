@@ -782,12 +782,28 @@ az network nic show --name nic-prod-vm-01 \
                 </div>
               </div>
             </div>
-            <div class="cs-table-pager" id="demoPager" data-unit data-page="1">
-              <span id="demoPagerRange">표시 1–25 / 271건 (.cs-table-pager)</span>
-              <div class="cs-table-pager-controls">
-                <button type="button" class="cs-btn cs-btn-sm" id="demoPagerPrev" disabled title="첫 페이지입니다" data-ut-tip="첫 페이지입니다">이전</button>
-                <span id="demoPagerPage">1 / 11</span>
-                <button type="button" class="cs-btn cs-btn-sm" id="demoPagerNext">다음</button>
+            <div class="cs-table-pager" id="demoPager" data-unit data-page="3" role="navigation" aria-label="대규모 테이블 페이지 이동 예시">
+              <div class="cs-table-pager-meta">
+                <span class="cs-table-pager-summary" id="demoPagerRange">표시 <strong>101–150</strong> / 전체 13,904건 (.cs-table-pager · 6페이지 이상 확장형)</span>
+                <label class="cs-table-pager-size">
+                  <select id="demoPagerSize" aria-label="페이지당 표시 건수 예시">
+                    <option value="25">25건씩</option>
+                    <option value="50" selected>50건씩</option>
+                    <option value="100">100건씩</option>
+                  </select>
+                </label>
+              </div>
+              <div class="cs-table-pager-controls" id="demoPagerControls">
+                <button type="button" class="cs-pager-btn" id="demoPagerFirst" aria-label="첫 페이지">«</button>
+                <button type="button" class="cs-pager-btn" id="demoPagerPrev" aria-label="이전 페이지">‹</button>
+                <span id="demoPagerNums" style="display:inline-flex;align-items:center;gap:4px"></span>
+                <button type="button" class="cs-pager-btn" id="demoPagerNext" aria-label="다음 페이지">›</button>
+                <button type="button" class="cs-pager-btn" id="demoPagerLast" aria-label="마지막 페이지">»</button>
+                <form class="cs-pager-jump" id="demoPagerJumpForm" aria-label="페이지 직접 이동 예시">
+                  <input type="number" class="cs-pager-jump-input" id="demoPagerJumpInput" min="1" max="279" value="3" aria-label="이동할 페이지 번호" />
+                  <span id="demoPagerPage">/ 279</span>
+                  <button type="submit" class="cs-pager-btn">이동</button>
+                </form>
               </div>
             </div>
             <div class="cs-job" id="demoJob" data-unit>

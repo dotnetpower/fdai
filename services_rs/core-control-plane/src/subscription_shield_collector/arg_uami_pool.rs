@@ -38,8 +38,7 @@ pub const ARG_RESOURCE_CHANGES_DELTA_KQL: &str = concat!(
     "  changes = properties.changes ",
     "| where changeTime > ago(2m) and changeType in~ ('Create', 'Update', 'Delete') ",
     "| project targetId, targetType, changeType, changeTime, subscriptionId, correlationId, changedBy, changes ",
-    "| order by changeTime desc ",
-    "| limit 1000"
+    "| order by changeTime desc"
 );
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -359,6 +359,7 @@ export async function compilePptxFromTemplate({
     let mediaCounter = 1;
     let totalShapes = 0;
     let totalGroups = 0;
+    let totalConnectors = 0;
     let totalSvgs = 0;
     let morphSlides = 0;
     let animatedSlides = 0;
@@ -453,6 +454,9 @@ export async function compilePptxFromTemplate({
           if (p.kind === "group") {
             totalGroups += 1;
             countPrimitives(p.children);
+          } else if (p.kind === "connector") {
+            totalConnectors += 1;
+            totalShapes += 1;
           } else {
             totalShapes += 1;
           }
@@ -550,6 +554,7 @@ export async function compilePptxFromTemplate({
         slides: scenes.length,
         totalShapes,
         totalGroups,
+        totalConnectors,
         totalSvgs,
         morphSlides,
         animatedSlides,

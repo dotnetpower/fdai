@@ -8,6 +8,11 @@ import {
   OPEN_ENTRA_LOGIN_EVENT,
   useEntraSession,
 } from "./components/nav";
+import {
+  OPEN_SETUP_WIZARD_EVENT,
+  SetupWizardModal,
+  type SetupWizardLaunchOptions,
+} from "./components/setup-wizard-modal";
 import { WorkspaceBar } from "./components/workspace-bar";
 import { tr, useHubLocale } from "./locale";
 import {
@@ -142,6 +147,8 @@ export function App() {
   const entraStatus = useEntraSession();
   const [setupStatus, setSetupStatus] = useState<HubSetupStatus | null>(null);
   const [entraDialogOpen, setEntraDialogOpen] = useState(false);
+  const [setupWizardOpen, setSetupWizardOpen] = useState(false);
+  const [setupWizardLaunch, setSetupWizardLaunch] = useState<SetupWizardLaunchOptions>({});
   const [authBusy, setAuthBusy] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     try {
@@ -178,6 +185,16 @@ export function App() {
     const open = () => setEntraDialogOpen(true);
     window.addEventListener(OPEN_ENTRA_LOGIN_EVENT, open);
     return () => window.removeEventListener(OPEN_ENTRA_LOGIN_EVENT, open);
+  }, []);
+
+  useEffect(() => {
+    const openWizard = (event: Event) => {
+      const detail = (event as CustomEvent<SetupWizardLaunchOptions | undefined>).detail ?? {};
+      setSetupWizardLaunch({ ...detail });
+      setSetupWizardOpen(true);
+    };
+    window.addEventListener(OPEN_SETUP_WIZARD_EVENT, openWizard);
+    return () => window.removeEventListener(OPEN_SETUP_WIZARD_EVENT, openWizard);
   }, []);
 
   async function handleSignOut() {
@@ -235,6 +252,12 @@ export function App() {
         remoteMode={Boolean(setupStatus?.remote_mode)}
         entraStatus={entraStatus}
         onClose={() => setEntraDialogOpen(false)}
+      />
+      <SetupWizardModal
+        open={setupWizardOpen}
+        launchOptions={setupWizardLaunch}
+        theme={theme}
+        onClose={() => setSetupWizardOpen(false)}
       />
     </div>
   );

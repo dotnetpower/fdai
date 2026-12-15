@@ -1717,6 +1717,56 @@ async fn evidence_wef_vector_pdf_endpoint_compiles_all_variants_ko_and_en() -> T
     Ok(())
 }
 
+#[tokio::test]
+async fn evidence_xlsx_export_endpoint_compiles_ko_and_en_sample_workbooks() -> TestResult {
+    let app = build_router(test_state("http://127.0.0.1:1".to_string()));
+    for lang in ["ko", "en"] {
+        let uri = format!(
+            "/api/v4/evidence/reports/export.xlsx?lang={lang}&window=7d&scope=all&mode=sample"
+        );
+        let resp = app
+            .clone()
+            .oneshot(Request::builder().uri(&uri).body(Body::empty())?)
+            .await?;
+        assert_eq!(resp.status(), StatusCode::OK, "failed for {uri}");
+        assert_eq!(
+            resp.headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some(fdai_xlsx_export::XLSX_CONTENT_TYPE)
+        );
+        assert_eq!(
+            resp.headers()
+                .get("x-fdai-xlsx-engine")
+                .and_then(|v| v.to_str().ok()),
+            Some("rust-xlsxwriter")
+        );
+        assert_eq!(
+            resp.headers()
+                .get("x-fdai-measurement-state")
+                .and_then(|v| v.to_str().ok()),
+            Some("sample")
+        );
+        let bytes = resp.into_body().collect().await?.to_bytes();
+        assert!(bytes.starts_with(b"PK\x03\x04"), "missing XLSX ZIP header for {uri}");
+        assert!(
+            bytes.len() > 8_192,
+            "evidence xlsx unexpectedly small ({} bytes) for {uri}",
+            bytes.len()
+        );
+    }
+    // Live mode without configured DB must fail closed with 503 not-measured.
+    let live_resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/v4/evidence/reports/export.xlsx?lang=ko&window=7d&scope=all&mode=live")
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(live_resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    Ok(())
+}
+
 #[test]
 fn wave8_evidence_plain_korean_no_em_dash_and_nav_row_invariants() {
     // W8-081: No em-dash (U+2014) in evidence template UI text

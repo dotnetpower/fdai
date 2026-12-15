@@ -564,13 +564,26 @@ pub fn classify_chat_focus_domain(
 
     let strong_obs_q = q_low.contains("azure-monitor-metrics")
         || q_low.contains("observation-campaign")
-        || q_low.contains("관측 소스");
+        || q_low.contains("관측 소스")
+        || q_low.contains("탐지 커버리지")
+        || q_low.contains("수집 캠페인");
     let explicit_obs = kind_low == "observer_source"
-        || (panel_low == "live"
+        || (matches!(panel_low.as_str(), "live" | "detection-readiness")
             && (id_low.is_empty()
                 || matches!(
                     id_low.as_str(),
-                    "metrics" | "activity-log" | "logs" | "guest-logs" | "cost" | "inventory" | "rules"
+                    "metrics"
+                        | "activity-log"
+                        | "logs"
+                        | "guest-logs"
+                        | "cost"
+                        | "inventory"
+                        | "rules"
+                        | "network-config"
+                        | "pg-direct-access"
+                        | "resource-health"
+                        | "service-health"
+                        | "recovery"
                 )));
 
     let hil_tok = extract_token_prefix(question, &["hil-", "hil:"]);
@@ -993,5 +1006,22 @@ mod tests {
         assert!(!is_non_resource_concept_label("compute.vm"));
         assert!(!is_non_resource_concept_label("cache.redis"));
         assert!(!is_non_resource_concept_label("cosmosdb"));
+    }
+
+    #[test]
+    fn detection_readiness_and_collection_campaign_classify_as_observer_source() {
+        let focus = ChatFocusContext {
+            source_domain: String::from("operations"),
+            source_panel: String::from("detection-readiness"),
+            entity_id: String::from("logs"),
+            ..Default::default()
+        };
+        let cls = classify_chat_focus_domain(
+            "탐지 커버리지 '수집 캠페인 · 진단 로그' (메트릭) 항목의 공백(50%) 원인과 보완할 대응 규칙을 설명해 줘.",
+            &focus,
+        );
+        assert_eq!(cls.domain_kind, "observer_source");
+        assert!(cls.is_non_resource_ledger);
+        assert!(cls.has_strong_text_signal);
     }
 }

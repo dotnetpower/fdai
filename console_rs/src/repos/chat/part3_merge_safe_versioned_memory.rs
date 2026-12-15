@@ -219,16 +219,23 @@ pub(super) fn build_multihop_graph_walk_sql(seed_list: &str, hops: usize) -> Str
     let link_prio_gw = "CASE gw.link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 \
                         WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 9 ELSE 5 END";
     format!(
-        "WITH RECURSIVE graph_walk (root_id, cur_id, from_id, to_id, link_type, direction, hop_depth, path_ids) AS ( \
-             SELECT CASE WHEN l.from_id IN ({seed_list}) THEN l.from_id ELSE l.to_id END AS root_id, \
-                    CASE WHEN l.from_id IN ({seed_list}) THEN l.to_id ELSE l.from_id END AS cur_id, \
-                    l.from_id, l.to_id, l.link_type, \
-                    CASE WHEN l.from_id IN ({seed_list}) THEN 'outbound' ELSE 'inbound' END AS direction, \
-                    1 AS hop_depth, \
-                    CASE WHEN l.from_id IN ({seed_list}) THEN ARRAY[l.from_id, l.to_id] ELSE ARRAY[l.to_id, l.from_id] END AS path_ids \
+        "WITH RECURSIVE seed_edges (root_id, cur_id, from_id, to_id, link_type, direction, hop_depth, path_ids) AS ( \
+             SELECT l.from_id AS root_id, l.to_id AS cur_id, l.from_id, l.to_id, l.link_type, \
+                    'outbound' AS direction, 1 AS hop_depth, ARRAY[l.from_id, l.to_id] AS path_ids \
              FROM ontology_link l \
-             WHERE l.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
-               AND (l.from_id IN ({seed_list}) OR l.to_id IN ({seed_list})) \
+             WHERE l.from_id IN ({seed_list}) \
+               AND l.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
+             UNION ALL \
+             SELECT l.to_id AS root_id, l.from_id AS cur_id, l.from_id, l.to_id, l.link_type, \
+                    'inbound' AS direction, 1 AS hop_depth, ARRAY[l.to_id, l.from_id] AS path_ids \
+             FROM ontology_link l \
+             WHERE l.to_id IN ({seed_list}) \
+               AND l.from_id NOT IN ({seed_list}) \
+               AND l.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
+         ), \
+         graph_walk (root_id, cur_id, from_id, to_id, link_type, direction, hop_depth, path_ids) AS ( \
+             SELECT root_id, cur_id, from_id, to_id, link_type, direction, hop_depth, path_ids \
+             FROM seed_edges \
            UNION ALL \
              SELECT g.root_id, \
                     CASE WHEN l.from_id = g.cur_id THEN l.to_id ELSE l.from_id END AS cur_id, \
@@ -327,9 +334,13 @@ pub async fn query_multihop_ontology_graph(
             .collect::<Vec<_>>()
             .join(", ");
         let resolve_sql = format!(
-            "SELECT id FROM ontology_resource \
-             WHERE object_type IN ('Resource', 'EvidenceArtifact') \
-               AND (id IN ({name_in}) OR COALESCE(properties->>'name', '') IN ({name_in})) \
+            "(SELECT id FROM ontology_resource \
+              WHERE object_type IN ('Resource', 'EvidenceArtifact') AND id IN ({name_in}) \
+              LIMIT 6) \
+             UNION \
+             (SELECT id FROM ontology_resource \
+              WHERE object_type IN ('Resource', 'EvidenceArtifact') AND properties->>'name' IN ({name_in}) \
+              LIMIT 6) \
              LIMIT 6"
         );
         if let Ok(rtbl) = db.query_single_readonly(&resolve_sql).await {

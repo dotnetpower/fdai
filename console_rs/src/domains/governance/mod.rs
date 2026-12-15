@@ -74,7 +74,7 @@ use part3_governance_documents::{
     api_governance_documents_delete, api_governance_documents_distill,
     api_governance_documents_reconcile, api_governance_documents_revert,
     api_governance_documents_save, api_governance_documents_toggle_active,
-    api_governance_frameworks, api_governance_interviews_queue,
+    api_governance_frameworks, api_governance_frameworks_summary, api_governance_interviews_queue,
     api_governance_ontology_lineage_graph, api_governance_rule_request_verify,
     api_governance_scope, api_governance_security_cves, api_governance_security_cves_sync,
     api_governance_security_posture, api_governance_security_subscription_shield,

@@ -1,0 +1,572 @@
+use super::*;
+use crate::hub_routes::build_lifecycle_hub_router_with_state;
+use fdai_http_runtime::http_body_util::{BodyExt as _, Full};
+use fdai_http_runtime::hyper::body::Bytes;
+use fdai_http_runtime::hyper::Request as HyperRequest;
+use fdai_http_runtime::hyper_util::client::legacy::Client;
+use fdai_http_runtime::hyper_util::rt::TokioExecutor;
+
+#[test]
+fn bootstrap_matrix_enforces_2x2_same_region_compatibility() {
+    let a = validate_bootstrap_matrix("aca", "managed", "production", "westus3").unwrap();
+    assert_eq!(a.runtime_platform, "container-apps");
+    assert_eq!(a.database_placement, "postgres-flex");
+
+    let b = validate_bootstrap_matrix("aca", "self-hosted", "test", "koreacentral").unwrap();
+    assert_eq!(b.runtime_platform, "container-apps");
+    assert_eq!(b.database_placement, "postgres-aca");
+    assert_eq!(b.deployment_mode, "test");
+
+    let aca_default = validate_bootstrap_matrix("aca", "", "production", "koreacentral").unwrap();
+    assert_eq!(aca_default.runtime_platform, "container-apps");
+    assert_eq!(aca_default.database_placement, "postgres-aca");
+
+    let aks_default = validate_bootstrap_matrix("aks", "", "production", "koreacentral").unwrap();
+    assert_eq!(aks_default.runtime_platform, "aks");
+    assert_eq!(aks_default.database_placement, "postgres-flex");
+
+    let c = validate_bootstrap_matrix("aks", "self-hosted", "production", "koreacentral").unwrap();
+    assert_eq!(c.runtime_platform, "aks");
+    assert_eq!(c.database_placement, "postgres-aks");
+
+    let d = validate_bootstrap_matrix("aks", "postgres-flex", "production", "westus3").unwrap();
+    assert_eq!(d.database_placement, "postgres-flex");
+
+    assert_eq!(
+        validate_bootstrap_matrix("aks", "postgres-aca", "production", "westus3").unwrap_err(),
+        "postgres_aca_requires_container_apps_runtime"
+    );
+    assert_eq!(
+        validate_bootstrap_matrix("container-apps", "postgres-aks", "production", "westus3").unwrap_err(),
+        "postgres_aks_requires_aks_runtime"
+    );
+    assert_eq!(
+        validate_bootstrap_matrix("vm", "managed", "production", "westus3").unwrap_err(),
+        "unsupported_runtime_platform"
+    );
+    assert_eq!(
+        validate_bootstrap_matrix("aks", "managed", "production", "westus3; rm -rf /").unwrap_err(),
+        "invalid_azure_region"
+    );
+    assert!(validate_release_hub_url("https://hub.msfdai.com").is_ok());
+    assert!(validate_release_hub_url("http://127.0.0.1:8022").is_ok());
+}
+
+#[test]
+fn bootstrap_status_inherits_hub_release_endpoint_and_canonical_releases() {
+    let st_customer = LifecycleHubState::open_ephemeral_with_dev_channel("https://hub.msfdai.com", false);
+    let st_vendor = LifecycleHubState::open_ephemeral_with_dev_channel("https://hub.msfdai.com", true);
+    for st in [&st_customer, &st_vendor] {
+        let mut g = st.data.write().unwrap();
+        g.release_connection.endpoint = String::from("https://hub.msfdai.com");
+        g.accepted_catalog = Some(crate::hub_state::AcceptedCatalogState {
+            revision: 9,
+            sha256: String::from("abc"),
+            expires_at: String::from("2026-12-31T00:00:00Z"),
+            channels: std::collections::BTreeMap::new(),
+            releases: vec![crate::hub_state::AcceptedCatalogRelease {
+                release_id: String::from("0.5.1"),
+                channels: vec![String::from("RELEASE"), String::from("DEV"), String::from("RELEASE_CANDIDATE")],
+                digest: String::from("dig-051"),
+                source_commit: String::from("commit-051"),
+                platform_tag: String::from("v0.5.1"),
+                schema_target: Some(1),
+                schema_range: None,
+                images: Vec::new(),
+                recalled: false,
+                recall_notices: Vec::new(),
+            }],
+        });
+    }
+    let session = new_bootstrap_session(BootstrapDefaults::from_env());
+    let customer_payload = render_status_payload(&session, &st_customer);
+    assert_eq!(customer_payload["guided_profile"]["release_hub_url"], "https://hub.msfdai.com");
+    assert_eq!(customer_payload["dev_channel_enabled"], false);
+    assert_eq!(
+        customer_payload["available_releases"][0]["channels"],
+        json!(["RELEASE_CANDIDATE", "RELEASE"])
+    );
+
+    let vendor_payload = render_status_payload(&session, &st_vendor);
+    assert_eq!(vendor_payload["dev_channel_enabled"], true);
+    assert_eq!(vendor_payload["available_releases"][0]["release_id"], "0.5.1");
+    assert_eq!(vendor_payload["available_releases"][0]["platform_tag"], "v0.5.1");
+    assert_eq!(
+        vendor_payload["available_releases"][0]["channels"],
+        json!(["DEV", "RELEASE_CANDIDATE", "RELEASE"])
+    );
+    assert!(validate_release_hub_url("http://evil.example.com").is_err());
+}
+
+#[test]
+fn plan_details_include_same_region_and_cli_equivalence() {
+    let sel = validate_bootstrap_matrix("aks", "self-hosted", "test", "koreacentral").unwrap();
+    let details = build_bootstrap_plan_details(&sel, "https://hub.msfdai.com");
+    assert!(details.iter().any(|l| l.contains("k8s-postgres-statefulset.yaml")));
+    assert!(details.iter().any(|l| l.contains("Resource group: rg-fdai-aks-koreacentral")));
+    assert!(details.iter().any(|l| l.contains("--runtime aks --database self-hosted --region koreacentral --resource-group rg-fdai-aks-koreacentral")));
+}
+
+#[test]
+fn resource_group_validation_and_default_naming_work() {
+    assert_eq!(validate_azure_resource_group("").unwrap(), "");
+    assert_eq!(validate_azure_resource_group("  rg-fdai-prod_01(kr) ").unwrap(), "rg-fdai-prod_01(kr)");
+    assert!(validate_azure_resource_group("rg-ends-with-dot.").is_err());
+    assert!(validate_azure_resource_group("rg..traversal").is_err());
+    assert!(validate_azure_resource_group("rg with space").is_err());
+    assert!(validate_azure_resource_group(&"a".repeat(91)).is_err());
+
+    let auto_no_sub = default_resource_group_name("container-apps", "westus3", None);
+    assert_eq!(auto_no_sub, "rg-fdai-aca-westus3");
+    let auto_with_sub = default_resource_group_name("container-apps", "westus3", Some("sub-1234"));
+    assert!(auto_with_sub.starts_with("rg-fdai-aca-westus3-"));
+    assert_eq!(auto_with_sub.len(), "rg-fdai-aca-westus3-".len() + 6);
+}
+
+#[tokio::test]
+async fn bootstrap_router_enforces_sec_fetch_csrf_replay_nonce_and_strict_decision() {
+    let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+    let app = build_lifecycle_hub_router_with_state(hub);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, app).await;
+    });
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+
+    let send = |method: &'static str, path: &'static str, extra: Vec<(&'static str, String)>, body: Option<String>| {
+        let c = client.clone();
+        async move {
+            let mut b = HyperRequest::builder()
+                .method(method)
+                .uri(format!("http://127.0.0.1:{port}{path}"));
+            if body.is_some() {
+                b = b.header("content-type", "application/json");
+            }
+            for (k, v) in extra {
+                b = b.header(k, v);
+            }
+            let req = b.body(Full::new(Bytes::from(body.unwrap_or_default()))).unwrap();
+            let resp = c.request(req).await.unwrap();
+            let status = resp.status();
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes().to_vec();
+            (status, bytes)
+        }
+    };
+
+    // Cross-site Sec-Fetch-Site is rejected on /setup/api/status with 403
+    let (st_xsite, _) = send("GET", "/setup/api/status", vec![("sec-fetch-site", "cross-site".to_string())], None).await;
+    assert_eq!(st_xsite, StatusCode::FORBIDDEN);
+
+    // Fetch status and CSRF token
+    let (st_status, status_bytes) = send("GET", "/setup/api/status", vec![], None).await;
+    assert_eq!(st_status, StatusCode::OK);
+    let st_json: Value = serde_json::from_slice(&status_bytes).unwrap();
+    let csrf = st_json["csrf_token"].as_str().unwrap().to_string();
+
+    // Missing CSRF is rejected fail-closed with 403
+    let (st_nocsrf, _) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![],
+        Some(r#"{"action":"install","payload":{"runtime_platform":"aks"}}"#.to_string()),
+    )
+    .await;
+    assert_eq!(st_nocsrf, StatusCode::FORBIDDEN);
+
+    // Incompatible 2x2 matrix (aks + postgres-aca) is rejected with 422
+    let (st_bad, _) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("x-fdai-csrf", csrf.clone())],
+        Some(r#"{"action":"install","payload":{"runtime_platform":"aks","database_placement":"postgres-aca"}}"#.to_string()),
+    )
+    .await;
+    assert_eq!(st_bad, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Invalid resource group is rejected with 422
+    let (st_bad_rg, _) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("x-fdai-csrf", csrf.clone())],
+        Some(r#"{"action":"install","payload":{"runtime_platform":"container-apps","database_placement":"postgres-aca","region":"koreacentral","resource_group":"bad rg name!"}}"#.to_string()),
+    )
+    .await;
+    assert_eq!(st_bad_rg, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Valid 2x2 matrix with custom resource group creates nonce-bound review
+    let (st_ok, rev_bytes) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("x-fdai-csrf", csrf.clone())],
+        Some(r#"{"action":"install","payload":{"runtime_platform":"container-apps","database_placement":"postgres-aca","region":"koreacentral","resource_group":"rg-fdai-custom-kr","deployment_mode":"test"}}"#.to_string()),
+    )
+    .await;
+    assert_eq!(st_ok, StatusCode::OK);
+    let rev_json: Value = serde_json::from_slice(&rev_bytes).unwrap();
+    assert_eq!(rev_json["review"]["target"]["resource_group"], "rg-fdai-custom-kr");
+    assert_eq!(rev_json["review"]["target"]["resource_group_mode"], "custom");
+    let req_id = rev_json["request_id"].as_str().unwrap().to_string();
+    let rev_id = rev_json["review"]["id"].as_str().unwrap().to_string();
+    let digest = rev_json["review"]["digest"].as_str().unwrap().to_string();
+    let confirm = rev_json["review"]["confirmation_required"].as_str().unwrap().to_string();
+
+    // Overwriting a pending review without reset returns 409 review_already_pending
+    let (st_dup, _) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("x-fdai-csrf", csrf.clone())],
+        Some(r#"{"action":"install","payload":{"runtime_platform":"aks","database_placement":"postgres-aks"}}"#.to_string()),
+    )
+    .await;
+    assert_eq!(st_dup, StatusCode::CONFLICT);
+
+    // Non-boolean approved is rejected with 422
+    let (st_nonbool, _) = send(
+        "POST",
+        "/setup/api/decisions",
+        vec![("x-fdai-csrf", csrf.clone())],
+        Some(format!(r#"{{"approved":"yes","request_id":"{req_id}","review_id":"{rev_id}","digest":"{digest}","confirmation":"{confirm}"}}"#)),
+    )
+    .await;
+    assert_eq!(st_nonbool, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Mismatched request_id is rejected with 409
+    let (st_badreq, _) = send(
+        "POST",
+        "/setup/api/decisions",
+        vec![("x-fdai-csrf", csrf.clone())],
+        Some(format!(r#"{{"approved":true,"request_id":"req-wrong","review_id":"{rev_id}","digest":"{digest}","confirmation":"{confirm}"}}"#)),
+    )
+    .await;
+    assert_eq!(st_badreq, StatusCode::CONFLICT);
+
+    // Exact request_id + review_id + digest + confirmation succeeds
+    let (st_done, done_bytes) = send(
+        "POST",
+        "/setup/api/decisions",
+        vec![("x-fdai-csrf", csrf.clone())],
+        Some(format!(r#"{{"approved":true,"request_id":"{req_id}","review_id":"{rev_id}","digest":"{digest}","confirmation":"{confirm}"}}"#)),
+    )
+    .await;
+    assert_eq!(st_done, StatusCode::OK);
+    let done_json: Value = serde_json::from_slice(&done_bytes).unwrap();
+    assert_eq!(done_json["phase"], "working");
+    assert_eq!(done_json["last_decision"]["approved"], true);
+    assert_eq!(done_json["last_decision"]["resource_group"], "rg-fdai-custom-kr");
+
+    // Reset + second install with empty resource_group falls back to auto-generated default and DIFFERENT nonce-bound digest
+    let (st_reset, _) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("x-fdai-csrf", csrf.clone())],
+        Some(r#"{"action":"reset","payload":{}}"#.to_string()),
+    )
+    .await;
+    assert_eq!(st_reset, StatusCode::OK);
+    let (st_ok2, rev_bytes2) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("x-fdai-csrf", csrf.clone())],
+        Some(r#"{"action":"install","payload":{"runtime_platform":"container-apps","database_placement":"postgres-aca","region":"koreacentral","resource_group":"","deployment_mode":"test"}}"#.to_string()),
+    )
+    .await;
+    assert_eq!(st_ok2, StatusCode::OK);
+    let rev_json2: Value = serde_json::from_slice(&rev_bytes2).unwrap();
+    assert_eq!(rev_json2["review"]["target"]["resource_group"], "rg-fdai-aca-koreacentral");
+    assert_eq!(rev_json2["review"]["target"]["resource_group_mode"], "auto");
+    let digest2 = rev_json2["review"]["digest"].as_str().unwrap();
+    assert_ne!(digest2, digest);
+
+    // Approve second plan and verify bounded dry-run execution finishes cleanly without mutating Azure
+    let req2 = rev_json2["request_id"].as_str().unwrap();
+    let rev2 = rev_json2["review"]["id"].as_str().unwrap();
+    let conf2 = rev_json2["review"]["confirmation_required"].as_str().unwrap();
+    let (st_exec, exec_bytes) = send(
+        "POST",
+        "/setup/api/decisions",
+        vec![("x-fdai-csrf", csrf)],
+        Some(format!(
+            r#"{{"approved":true,"request_id":"{req2}","review_id":"{rev2}","digest":"{digest2}","confirmation":"{conf2}"}}"#
+        )),
+    )
+    .await;
+    assert_eq!(st_exec, StatusCode::OK);
+    let mut final_status: Value = serde_json::from_slice(&exec_bytes).unwrap();
+    assert_eq!(final_status["execution"]["dry_run"], true);
+    assert_eq!(final_status["execution"]["resource_group"], "rg-fdai-aca-koreacentral");
+    for _ in 0..60 {
+        if final_status["execution"]["status"] != "running" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let (_, polled) = send("GET", "/setup/api/status", vec![], None).await;
+        final_status = serde_json::from_slice(&polled).unwrap();
+    }
+    assert_eq!(final_status["execution"]["status"], "succeeded");
+    assert_eq!(final_status["execution"]["exit_code"], 0);
+    assert_eq!(final_status["phase"], "unverified");
+    assert_eq!(final_status["deployment_ready"], false);
+    assert!(final_status["execution"]["log_tail"]
+        .as_str()
+        .unwrap_or("")
+        .contains("rg-fdai-aca-koreacentral"));
+
+    // Preflight, redacted logs, rollback-plan, and safe abort confirmation guard
+    let (st_pf, pf_bytes) = send("GET", "/setup/api/preflight", vec![], None).await;
+    assert_eq!(st_pf, StatusCode::OK);
+    let pf_json: Value = serde_json::from_slice(&pf_bytes).unwrap();
+    assert_eq!(pf_json["ready_for_plan"], true);
+    assert!(pf_json["checks"].as_array().is_some_and(|a| a.len() >= 4));
+
+    let (st_logs, logs_bytes) = send("GET", "/setup/api/logs?level=all", vec![], None).await;
+    assert_eq!(st_logs, StatusCode::OK);
+    let logs_json: Value = serde_json::from_slice(&logs_bytes).unwrap();
+    assert_eq!(logs_json["redacted"], true);
+    assert!(logs_json["entries"].as_array().is_some_and(|a| !a.is_empty()));
+
+    let (st_rb, rb_bytes) = send("GET", "/setup/api/rollback-plan", vec![], None).await;
+    assert_eq!(st_rb, StatusCode::OK);
+    let rb_json: Value = serde_json::from_slice(&rb_bytes).unwrap();
+    assert_eq!(rb_json["destructive_auto_delete"], false);
+
+    let (_, st_latest) = send("GET", "/setup/api/status", vec![], None).await;
+    let csrf_latest = serde_json::from_slice::<Value>(&st_latest).unwrap()["csrf_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Wrong abort confirmation rejected with 422
+    let (st_bad_abort, _) = send(
+        "POST",
+        "/setup/api/abort",
+        vec![("x-fdai-csrf", csrf_latest.clone())],
+        Some(r#"{"confirmation":"cancel"}"#.to_string()),
+    )
+    .await;
+    assert_eq!(st_bad_abort, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Exact ABORT confirmation transitions to interrupted and returns rollback checklist
+    let (st_abort, abort_bytes) = send(
+        "POST",
+        "/setup/api/abort",
+        vec![("x-fdai-csrf", csrf_latest)],
+        Some(r#"{"confirmation":"ABORT"}"#.to_string()),
+    )
+    .await;
+    assert_eq!(st_abort, StatusCode::OK);
+    let abort_json: Value = serde_json::from_slice(&abort_bytes).unwrap();
+    assert_eq!(abort_json["aborted"], true);
+    assert_eq!(abort_json["status"]["phase"], "interrupted");
+
+    srv.abort();
+}
+
+#[test]
+fn redact_bootstrap_log_line_scrubs_secrets_tokens_and_private_keys() {
+    assert_eq!(
+        redact_bootstrap_log_line("Authorization: Bearer eyJhbGciOiJSUzI1NiJ9.secret.sig done"),
+        "Authorization: Bearer [REDACTED] done"
+    );
+    assert_eq!(
+        redact_bootstrap_log_line("url=https://x.blob.core.windows.net/c?sig=abc123&sv=2023"),
+        "url=https://x.blob.core.windows.net/c?sig=[REDACTED]&sv=2023"
+    );
+    assert_eq!(
+        redact_bootstrap_log_line("-----BEGIN PRIVATE KEY-----"),
+        "[REDACTED_PRIVATE_KEY_MATERIAL]"
+    );
+}
+
+#[tokio::test]
+async fn resource_group_validation_preflight_and_rollback_stay_aligned_with_deploy_script() {
+    // Leading hyphen (CLI option injection) must fail in both Rust and Bash.
+    assert!(validate_azure_resource_group("-leading-hyphen").is_err());
+    assert!(validate_azure_resource_group("rg-fdai(prod)").is_ok());
+
+    let script = crate::hub_bootstrap_exec::resolve_deploy_script_path().expect("deploy script");
+    let ok_out = tokio::process::Command::new("bash")
+        .arg(&script)
+        .args(["--runtime", "aca", "--database", "self-hosted", "--region", "westus3", "--resource-group", "rg-fdai(prod)", "--dry-run"])
+        .output()
+        .await
+        .expect("run dry-run with parens rg");
+    assert!(ok_out.status.success(), "stderr: {}", String::from_utf8_lossy(&ok_out.stderr));
+    let ok_stdout = String::from_utf8_lossy(&ok_out.stdout);
+    assert!(ok_stdout.contains("resource_group   : rg-fdai(prod)"), "stdout: {ok_stdout}");
+
+    let bad_out = tokio::process::Command::new("bash")
+        .arg(&script)
+        .args(["--runtime", "aca", "--database", "self-hosted", "--region", "westus3", "--resource-group", "-leading-hyphen", "--dry-run"])
+        .output()
+        .await
+        .expect("run dry-run with leading hyphen rg");
+    assert!(!bad_out.status.success(), "leading hyphen RG must be rejected by deploy script");
+
+    // Preflight and rollback-plan must surface the configured custom resource group.
+    let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+    let app = build_lifecycle_hub_router_with_state(hub);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, app).await;
+    });
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+
+    let send = |method: &'static str, path: &'static str, extra: Vec<(&'static str, String)>, body: Option<String>| {
+        let c = client.clone();
+        async move {
+            let mut b = HyperRequest::builder()
+                .method(method)
+                .uri(format!("http://127.0.0.1:{port}{path}"));
+            if body.is_some() {
+                b = b.header("content-type", "application/json");
+            }
+            for (k, v) in extra {
+                b = b.header(k, v);
+            }
+            let req = b.body(Full::new(Bytes::from(body.unwrap_or_default()))).unwrap();
+            let resp = c.request(req).await.unwrap();
+            let status = resp.status();
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            (status, bytes)
+        }
+    };
+
+    let (_, st_bytes) = send("GET", "/setup/api/status", vec![], None).await;
+    let st: Value = serde_json::from_slice(&st_bytes).unwrap();
+    let csrf = st["csrf_token"].as_str().unwrap().to_string();
+
+    let (cfg_status, _) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", format!("http://127.0.0.1:{port}")), ("x-fdai-csrf", csrf)],
+        Some(json!({
+            "action": "install",
+            "payload": {
+                "runtime_platform": "container-apps",
+                "database_placement": "postgres-aca",
+                "region": "westus3",
+                "resource_group": "rg-fdai(prod)"
+            }
+        }).to_string()),
+    )
+    .await;
+    assert_eq!(cfg_status, StatusCode::OK);
+
+    let (pf_status, pf_bytes) = send("GET", "/setup/api/preflight", vec![], None).await;
+    assert_eq!(pf_status, StatusCode::OK);
+    let pf: Value = serde_json::from_slice(&pf_bytes).unwrap();
+    let checks = pf["checks"].as_array().expect("checks");
+    let rg_check = checks.iter().find(|c| c["id"] == "target-resource-group").expect("rg preflight check");
+    assert_eq!(rg_check["status"], "pass");
+    assert!(rg_check["detail"].as_str().unwrap_or("").contains("rg-fdai(prod)"));
+
+    let (rb_status, rb_bytes) = send("GET", "/setup/api/rollback-plan", vec![], None).await;
+    assert_eq!(rb_status, StatusCode::OK);
+    let rb: Value = serde_json::from_slice(&rb_bytes).unwrap();
+    assert_eq!(rb["resource_group"], "rg-fdai(prod)");
+    let steps = rb["steps"].as_array().expect("steps");
+    assert!(steps[0]["command"].as_str().unwrap_or("").contains("rg-fdai(prod)"));
+    assert!(steps[2]["command"].as_str().unwrap_or("").contains("rg-fdai(prod)"));
+
+    srv.abort();
+}
+
+#[tokio::test]
+async fn exec_target_and_api_validate_subscription_and_forward_release_hub() {
+    use crate::hub_bootstrap::validate_azure_subscription_id;
+    use crate::hub_bootstrap_exec::{prepare_exec_spec_with_target, BootstrapExecTarget};
+
+    assert!(validate_azure_subscription_id("00000000-1111-2222-3333-444444444444").is_ok());
+    assert!(validate_azure_subscription_id("-leading-dash").is_err());
+    assert!(validate_azure_subscription_id("sub;rm -rf /").is_err());
+    assert!(validate_azure_subscription_id("sub..dot").is_err());
+
+    let spec = prepare_exec_spec_with_target(&BootstrapExecTarget {
+        runtime_platform: "container-apps",
+        database_placement: "postgres-aca",
+        region: "westus3",
+        subscription_id: Some("00000000-1111-2222-3333-444444444444"),
+        resource_group: Some("rg-fdai(prod)"),
+        release_hub_url: Some("https://hub.msfdai.com"),
+        edition: Some("lite-observe-alert"),
+        default_lang: Some("ko"),
+        stencil_profile_path: None,
+        live_apply_requested: false,
+    })
+    .expect("exec spec should build");
+
+    assert!(spec.argv.windows(2).any(|w| w == ["--subscription", "00000000-1111-2222-3333-444444444444"]));
+    assert!(spec.argv.windows(2).any(|w| w == ["--resource-group", "rg-fdai(prod)"]));
+    assert!(spec.argv.windows(2).any(|w| w == ["--release-hub-url", "https://hub.msfdai.com"]));
+
+    let out = std::process::Command::new(&spec.script_path)
+        .args(&spec.argv)
+        .output()
+        .expect("deploy-console-azure.sh dry-run with full target flags");
+    assert!(
+        out.status.success(),
+        "dry-run failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("subscription     : 00000000-1111-2222-3333-444444444444"));
+    assert!(stdout.contains("resource_group   : rg-fdai(prod)"));
+    assert!(stdout.contains("release_hub_url  : https://hub.msfdai.com"));
+
+    // Verify POST /setup/api/actions rejects malformed subscription_id with 422.
+    let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+    let app = build_lifecycle_hub_router_with_state(hub);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, app).await;
+    });
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+
+    let send = |method: &'static str, path: &'static str, extra: Vec<(&'static str, String)>, body: Option<String>| {
+        let c = client.clone();
+        async move {
+            let mut b = HyperRequest::builder()
+                .method(method)
+                .uri(format!("http://127.0.0.1:{port}{path}"));
+            if body.is_some() {
+                b = b.header("content-type", "application/json");
+            }
+            for (k, v) in extra {
+                b = b.header(k, v);
+            }
+            let req = b.body(Full::new(Bytes::from(body.unwrap_or_default()))).unwrap();
+            let resp = c.request(req).await.unwrap();
+            let status = resp.status();
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            (status, bytes)
+        }
+    };
+
+    let (_, st_bytes) = send("GET", "/setup/api/status", vec![], None).await;
+    let st: Value = serde_json::from_slice(&st_bytes).unwrap();
+    let csrf = st["csrf_token"].as_str().unwrap().to_string();
+
+    let (bad_status, bad_bytes) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", format!("http://127.0.0.1:{port}")), ("x-fdai-csrf", csrf)],
+        Some(json!({
+            "action": "install",
+            "payload": {
+                "runtime_platform": "container-apps",
+                "database_placement": "postgres-aca",
+                "region": "westus3",
+                "subscription_id": "--evil-flag"
+            }
+        }).to_string()),
+    )
+    .await;
+    assert_eq!(bad_status, StatusCode::UNPROCESSABLE_ENTITY);
+    let bad_body: Value = serde_json::from_slice(&bad_bytes).unwrap();
+    assert_eq!(bad_body["error"], "invalid_subscription_id");
+
+    srv.abort();
+}

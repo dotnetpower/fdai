@@ -457,7 +457,13 @@ pub fn screen_open_world_arg_deltas(
                 || rtype.contains("virtualnetworkpeerings")
                 || rtype.contains("privateendpointconnections")
                 || rtype.contains("federatedidentitycredentials")
-                || rtype.contains("microsoft.web/sites/slots"))
+                || rtype.contains("microsoft.web/sites/slots")
+                || rtype.contains("codesigning/codesigningaccounts")
+                || rtype.contains("purview/accounts")
+                || rtype.contains("awsconnector/s3bucketpolicies")
+                || rtype.contains("hybridconnectivity/publiccloudconnectors")
+                || rtype.contains("webapplicationfirewallpolicies")
+                || rtype.contains("azurearcdata/sqlserverinstances"))
         {
             signals.push(SecurityActivitySignal {
                 signal_id: format!("ow-stealth-{idx}-{observed_ts_ms}"),

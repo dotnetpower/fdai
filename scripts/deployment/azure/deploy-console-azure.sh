@@ -12,6 +12,7 @@
 #   scripts/deployment/azure/deploy-console-azure.sh \
 #     [--runtime aca|aks] \
 #     [--database managed|self-hosted] \
+#     [--subscription <subscription-id>] \
 #     [--resource-group <rg-name>] \
 #     [--region <azure-region>] \
 #     [--acr-name <acr-name>] \
@@ -31,6 +32,7 @@ umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 RUNTIME="aca"
 DATABASE_MODE="managed"
+SUBSCRIPTION_ID=""
 RG=""
 REGION=""
 ACR_NAME=""
@@ -58,7 +60,11 @@ STENCIL_PROFILE=""
 RELEASE_HUB_URL="${FDAI_RELEASE_HUB_URL:-}"
 RELEASE_CHANNEL="${FDAI_RELEASE_CHANNEL:-}"
 SOURCE_ACR=""
+SOURCE_REGISTRY=""
 SKIP_BUILD=0
+BUILD_FROM_SOURCE=0
+PREBUILT_MIGRATOR_AVAILABLE=0
+PREBUILT_PGVECTOR_AVAILABLE=0
 VERIFY_LIVE=1
 DRY_RUN=0
 
@@ -85,6 +91,14 @@ validate_safe_slug() {
   local label="$1" val="$2"
   if [[ ! "$val" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,89}$ ]]; then
     echo "ERROR: invalid ${label} '${val}' (allowed: [A-Za-z0-9._-], 1..90 chars)" >&2
+    exit 2
+  fi
+}
+
+validate_azure_resource_group() {
+  local label="$1" val="$2"
+  if [[ ! "$val" =~ ^[A-Za-z0-9][A-Za-z0-9._()-]{0,89}$ || "$val" == *. || "$val" == *..* ]]; then
+    echo "ERROR: invalid ${label} '${val}' (must start with [A-Za-z0-9], 1..90 chars of [A-Za-z0-9._()-], no trailing '.' or '..')" >&2
     exit 2
   fi
 }
@@ -133,6 +147,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --runtime|-r) RUNTIME="$2"; shift 2 ;;
     --database|--db-mode|-d) DATABASE_MODE="$2"; shift 2 ;;
+    --subscription|-s) SUBSCRIPTION_ID="$2"; shift 2 ;;
     --resource-group|-g) RG="$2"; shift 2 ;;
     --region|-l) REGION="$2"; shift 2 ;;
     --acr-name) ACR_NAME="$2"; shift 2 ;;
@@ -160,6 +175,7 @@ while [[ $# -gt 0 ]]; do
     --channel) RELEASE_CHANNEL="$2"; shift 2 ;;
     --source-acr) SOURCE_ACR="$2"; shift 2 ;;
     --skip-build) SKIP_BUILD=1; shift ;;
+    --build-from-source) BUILD_FROM_SOURCE=1; shift ;;
     --no-verify-live) VERIFY_LIVE=0; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help)
@@ -202,7 +218,8 @@ if [[ "$DATABASE_MODE" == "self-hosted" && -n "$EXISTING_PG_SERVER" ]]; then
 fi
 
 [[ -n "$REGION" ]] && validate_azure_region "$REGION"
-[[ -n "$RG" ]] && validate_safe_slug "--resource-group" "$RG"
+[[ -n "$SUBSCRIPTION_ID" ]] && validate_safe_slug "--subscription" "$SUBSCRIPTION_ID"
+[[ -n "$RG" ]] && validate_azure_resource_group "--resource-group" "$RG"
 [[ -n "$ACR_NAME" ]] && validate_safe_slug "--acr-name" "$ACR_NAME"
 [[ -n "$ENTRA_APP_NAME" ]] && validate_safe_slug "--entra-app-name" "$ENTRA_APP_NAME"
 [[ -n "$CUSTOM_DOMAIN" ]] && validate_safe_slug "--custom-domain" "$CUSTOM_DOMAIN"
@@ -297,8 +314,23 @@ fi
 
 if [[ "$DRY_RUN" == "1" ]]; then
   REGION_DISPLAY="${REGION:-auto-same-region}"
-  RG_DISPLAY="${RG:-rg-fdai-${RUNTIME}-${REGION_DISPLAY}}"
+  if [[ -n "$RG" ]]; then
+    RG_DISPLAY="$RG"
+  else
+    if [[ -n "$SUBSCRIPTION_ID" ]]; then
+      DRY_SUB_ID="$SUBSCRIPTION_ID"
+    else
+      DRY_SUB_ID="$(az account show --query id -o tsv 2>/dev/null || true)"
+    fi
+    if [[ -n "$DRY_SUB_ID" ]]; then
+      DRY_SUB_HASH="$(printf '%s' "$DRY_SUB_ID" | sha256sum | cut -c1-6)"
+      RG_DISPLAY="rg-fdai-${RUNTIME}-${REGION_DISPLAY}-${DRY_SUB_HASH}"
+    else
+      RG_DISPLAY="rg-fdai-${RUNTIME}-${REGION_DISPLAY}"
+    fi
+  fi
   echo "[deploy-console-azure] DRY-RUN plan (no Azure changes applied):"
+  [[ -n "$SUBSCRIPTION_ID" ]] && echo "  subscription     : ${SUBSCRIPTION_ID}"
   echo "  runtime          : ${RUNTIME} (same-region co-located)"
   echo "  database_mode    : ${DATABASE_MODE} (${DB_PROFILE_LABEL})"
   echo "  region           : ${REGION_DISPLAY}"
@@ -335,6 +367,9 @@ for req_bin in az jq openssl sha1sum sha256sum awk; do
   fi
 done
 
+if [[ -n "$SUBSCRIPTION_ID" ]]; then
+  az account set --subscription "$SUBSCRIPTION_ID"
+fi
 SUB_ID="$(az account show --query id -o tsv)"
 TENANT_ID="$(az account show --query tenantId -o tsv)"
 DEPLOYER_OID="$(az ad signed-in-user show --query id -o tsv)"
@@ -397,11 +432,12 @@ ACR_ID="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query id -o tsv)"
 ACR_LOGIN="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query loginServer -o tsv)"
 
 # 3. Verify Release Hub catalog (when requested) and either import prebuilt ACR images or build from source.
+PGVECTOR_PINNED_IMAGE="pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5"
 if [[ -n "$RELEASE_HUB_URL" ]]; then
   echo "[deploy-console-azure] Verifying published catalog from Release Hub (${RELEASE_HUB_URL}/v1/catalog/export)..."
   RH_EXPORT_TMP="$(mktemp /tmp/.fdai-rh-export-XXXXXX.json)"
   TEMP_FILES+=("$RH_EXPORT_TMP")
-  if ! curl -fsSL --max-time 20 "${RELEASE_HUB_URL}/v1/catalog/export" -o "$RH_EXPORT_TMP"; then
+  if ! curl --http1.1 -fsSL --connect-timeout 15 --max-time 30 --retry 4 --retry-delay 2 --retry-all-errors "${RELEASE_HUB_URL}/v1/catalog/export" -o "$RH_EXPORT_TMP"; then
     echo "ERROR: failed to fetch Release Hub catalog export from ${RELEASE_HUB_URL}/v1/catalog/export (refusing silent fallback)" >&2
     exit 1
   fi
@@ -410,28 +446,81 @@ if [[ -n "$RELEASE_HUB_URL" ]]; then
     echo "ERROR: Release Hub catalog export at ${RELEASE_HUB_URL} contains 0 published releases" >&2
     exit 1
   fi
-  RH_LATEST_ID="$(jq -r '.releases[-1].id // empty' "$RH_EXPORT_TMP")"
-  echo "[deploy-console-azure] Verified Release Hub catalog (${RH_REL_COUNT} published releases; latest=${RH_LATEST_ID})"
+  if [[ -n "$RELEASE_VERSION" ]]; then
+    RH_SELECTED_JSON="$(jq -c --arg ver "$RELEASE_VERSION" '[.releases[] | select(.id == $ver and (.recalled_at // null) == null)] | last // empty' "$RH_EXPORT_TMP")"
+  elif [[ -n "$RELEASE_CHANNEL" ]]; then
+    RH_SELECTED_JSON="$(jq -c --arg ch "$RELEASE_CHANNEL" '[.releases[] | select((.recalled_at // null) == null and ((.channels // []) | index($ch) != null))] | last // empty' "$RH_EXPORT_TMP")"
+  else
+    RH_SELECTED_JSON="$(jq -c '[.releases[] | select((.recalled_at // null) == null)] | last // empty' "$RH_EXPORT_TMP")"
+  fi
+  RH_LATEST_ID="$(printf '%s' "$RH_SELECTED_JSON" | jq -r '.id // empty' 2>/dev/null || true)"
+  if [[ -z "$RH_LATEST_ID" ]]; then
+    RH_LATEST_ID="$(jq -r '.releases[-1].id // empty' "$RH_EXPORT_TMP")"
+  fi
+  echo "[deploy-console-azure] Verified Release Hub catalog (${RH_REL_COUNT} published releases; selected=${RH_LATEST_ID})"
+
+  if [[ "$PUBLISH_RELEASE_HUB" -eq 0 && "$BUILD_FROM_SOURCE" -eq 0 && -z "$SOURCE_ACR" && -n "$RH_LATEST_ID" ]]; then
+    RH_MANIFEST_REG="$(printf '%s' "$RH_SELECTED_JSON" | jq -r '((.manifest | fromjson?) // {}) | (.distributions.oci.registry // .distributions.oci.source_acr // empty)' 2>/dev/null || true)"
+    if [[ -z "$RH_MANIFEST_REG" ]]; then
+      RH_OCI_REF="$(curl --http1.1 -fsSL --connect-timeout 15 --max-time 30 --retry 3 --retry-delay 2 --retry-all-errors "${RELEASE_HUB_URL}/v2/fdai/console-v4/manifests/${RH_LATEST_ID}" 2>/dev/null | jq -r '.annotations["org.opencontainers.image.ref.name"] // empty' 2>/dev/null || true)"
+      if [[ -n "$RH_OCI_REF" && "$RH_OCI_REF" == */* ]]; then
+        RH_MANIFEST_REG="${RH_OCI_REF%%/*}"
+      fi
+    fi
+    if [[ -n "$RH_MANIFEST_REG" ]]; then
+      SOURCE_REGISTRY="${RH_MANIFEST_REG#https://}"
+      SOURCE_REGISTRY="${SOURCE_REGISTRY#http://}"
+      SOURCE_REGISTRY="${SOURCE_REGISTRY%%/*}"
+      if [[ "$IMAGE_TAG_EXPLICIT" -eq 0 ]]; then
+        IMAGE_TAG="$RH_LATEST_ID"
+      fi
+      echo "[deploy-console-azure] Resolved Release Hub prebuilt registry '${SOURCE_REGISTRY}' for release '${IMAGE_TAG}' (cross-subscription import mode)"
+    fi
+  fi
 fi
 
-if [[ -n "$SOURCE_ACR" ]]; then
-  echo "[deploy-console-azure] Importing prebuilt images from source ACR '${SOURCE_ACR}' into '${ACR_NAME}' (no silent source fallback)..."
+if [[ -n "$SOURCE_ACR" && -z "$SOURCE_REGISTRY" ]]; then
+  if [[ "$SOURCE_ACR" == *.* ]]; then
+    SOURCE_REGISTRY="$SOURCE_ACR"
+  else
+    SOURCE_REGISTRY="${SOURCE_ACR}.azurecr.io"
+  fi
+fi
+
+if [[ -n "$SOURCE_REGISTRY" ]]; then
+  echo "[deploy-console-azure] Importing prebuilt images from registry '${SOURCE_REGISTRY}' into '${ACR_NAME}' (no silent source fallback)..."
   for pair in "fdai-console-v4:console-v4" "fdai-operator-service:operator-service" "fdai-core-control-plane:core-control-plane"; do
     dst_repo="${pair%%:*}"
     src_alt="${pair##*:}"
     imported=0
     for src_repo in "$dst_repo" "fdai/${src_alt}" "$src_alt"; do
-      if az acr import -n "$ACR_NAME" --source "${SOURCE_ACR}.azurecr.io/${src_repo}:${IMAGE_TAG}" -t "${dst_repo}:${IMAGE_TAG}" --force -o none 2>/dev/null; then
-        echo "[deploy-console-azure] Imported ${SOURCE_ACR}.azurecr.io/${src_repo}:${IMAGE_TAG} -> ${ACR_NAME}/${dst_repo}:${IMAGE_TAG}"
+      if az acr import -n "$ACR_NAME" --source "${SOURCE_REGISTRY}/${src_repo}:${IMAGE_TAG}" -t "${dst_repo}:${IMAGE_TAG}" --force -o none 2>/dev/null; then
+        echo "[deploy-console-azure] Imported ${SOURCE_REGISTRY}/${src_repo}:${IMAGE_TAG} -> ${ACR_NAME}/${dst_repo}:${IMAGE_TAG}"
         imported=1
         break
       fi
     done
     if [[ "$imported" -ne 1 ]]; then
-      echo "ERROR: required prebuilt image '${dst_repo}:${IMAGE_TAG}' not found in source ACR '${SOURCE_ACR}' (refusing silent source build fallback)" >&2
+      echo "ERROR: required prebuilt image '${dst_repo}:${IMAGE_TAG}' not found or not pullable from '${SOURCE_REGISTRY}' (refusing silent source build fallback)" >&2
       exit 1
     fi
   done
+  if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
+    for mig_repo in "fdai-pg-migrator" "fdai/pg-migrator"; do
+      if az acr import -n "$ACR_NAME" --source "${SOURCE_REGISTRY}/${mig_repo}:${IMAGE_TAG}" -t "fdai-pg-migrator:${IMAGE_TAG}" --force -o none 2>/dev/null; then
+        echo "[deploy-console-azure] Imported ${SOURCE_REGISTRY}/${mig_repo}:${IMAGE_TAG} -> ${ACR_NAME}/fdai-pg-migrator:${IMAGE_TAG}"
+        PREBUILT_MIGRATOR_AVAILABLE=1
+        break
+      fi
+    done
+    for pg_src in "${SOURCE_REGISTRY}/fdai-pgvector:pg16" "${SOURCE_REGISTRY}/fdai/pgvector:pg16" "docker.io/pgvector/pgvector@${PGVECTOR_PINNED_IMAGE#*@}"; do
+      if az acr import -n "$ACR_NAME" --source "$pg_src" -t "fdai-pgvector:pg16" --force -o none 2>/dev/null; then
+        echo "[deploy-console-azure] Imported ${pg_src} -> ${ACR_NAME}/fdai-pgvector:pg16"
+        PREBUILT_PGVECTOR_AVAILABLE=1
+        break
+      fi
+    done
+  fi
   SKIP_BUILD=1
 fi
 
@@ -575,6 +664,16 @@ UAMI_CORE_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_CORE" --query clientI
 ensure_role_assignment_with_readback "$UAMI_CONSOLE_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_CONSOLE"
 ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_CORE"
 ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Reader" "/subscriptions/${SUB_ID}" "$UAMI_CORE"
+# Strictly read-only FinOps & Monitor roles so Cost Management and Azure Monitor telemetry populate on fresh subscriptions.
+for ro_role in "Cost Management Reader" "Monitoring Reader"; do
+  az role assignment create \
+    --assignee-object-id "$UAMI_CORE_PRINCIPAL" \
+    --assignee-principal-type ServicePrincipal \
+    --role "$ro_role" \
+    --scope "/subscriptions/${SUB_ID}" -o none 2>/dev/null \
+    && echo "[deploy-console-azure] Read-only RBAC assigned: ${UAMI_CORE} -> ${ro_role}" \
+    || echo "[deploy-console-azure] NOTE: optional read-only role '${ro_role}' skipped (insufficient privilege or already inherited)" >&2
+done
 
 # Least-privilege RBAC boundary assertion (fail-closed):
 # - Console/Operator MI must NOT hold subscription-level Owner/Contributor/Reader
@@ -591,29 +690,57 @@ if [[ -n "$CORE_SUB_WRITE" ]]; then
   echo "ERROR: least-privilege violation: ${UAMI_CORE} holds write/admin subscription role(s): ${CORE_SUB_WRITE}" >&2
   exit 1
 fi
-echo "[deploy-console-azure] Least-privilege RBAC separation verified (${UAMI_CONSOLE}=AcrPull-only, ${UAMI_CORE}=AcrPull+Reader)"
+echo "[deploy-console-azure] Least-privilege RBAC separation verified (${UAMI_CONSOLE}=AcrPull-only, ${UAMI_CORE}=AcrPull+Reader+ReadOnlyObservability)"
 
-# 4b. Auto-discover existing Azure OpenAI / AI Services account in this subscription for keyless chat narration
+# 4b. Smart auto-discovery of Azure OpenAI / AI Services account with an active chat deployment
 OAI_ENDPOINT="${AZURE_OPENAI_ENDPOINT:-}"
 OAI_DEPLOYMENT="${AZURE_OPENAI_DEPLOYMENT_NAME:-}"
 OAI_API_VERSION="${AZURE_OPENAI_API_VERSION:-2024-10-21}"
-if [[ -z "$OAI_ENDPOINT" ]]; then
-  OAI_ROW="$(az cognitiveservices account list \
-    --query "[?kind=='OpenAI' || kind=='AIServices'] | [0].[resourceGroup, name, id, properties.endpoint]" \
-    -o tsv 2>/dev/null || true)"
-  if [[ -n "$OAI_ROW" ]]; then
-    OAI_RG="$(echo "$OAI_ROW" | awk 'NR==1{print $1}')"
-    OAI_NAME="$(echo "$OAI_ROW" | awk 'NR==1{print $2}')"
-    OAI_ID="$(echo "$OAI_ROW" | awk 'NR==1{print $3}')"
-    OAI_ENDPOINT="$(echo "$OAI_ROW" | awk 'NR==1{print $4}' | sed 's|/$||')"
-    if [[ -n "$OAI_ID" ]]; then
+if [[ -z "$OAI_ENDPOINT" || -z "$OAI_DEPLOYMENT" ]]; then
+  OAI_ACCOUNTS_JSON="$(az cognitiveservices account list -o json 2>/dev/null || echo '[]')"
+  while IFS=$'\t' read -r cand_rg cand_name cand_id cand_ep; do
+    [[ -n "$cand_rg" && -n "$cand_name" && -n "$cand_ep" ]] || continue
+    cand_deps="$(az cognitiveservices account deployment list -g "$cand_rg" -n "$cand_name" -o json 2>/dev/null || echo '[]')"
+    cand_dep="$(printf '%s' "$cand_deps" | jq -r '
+      [ .[]
+        | select((.properties.provisioningState // "Succeeded") == "Succeeded")
+        | { name: .name, model: ((.properties.model.name // .name) | ascii_downcase) }
+        | select((.model | test("embedding|whisper|tts|dall-e|sora|speech|transcribe|audio|moderation")) | not)
+        | . + { score: (
+            if (.name | ascii_downcase | test("gpt-6-luna|t1-gpt-6|gpt-5\\.4|t2\\.reasoner")) then 100
+            elif (.model | test("gpt-6|gpt-5|gpt-4\\.1|gpt-4o|gpt-chat")) then 80
+            elif (.model | test("gpt-|phi-4|mai-")) then 50
+            else 20 end
+          ) }
+      ] | sort_by(-.score) | .[0].name // empty
+    ' 2>/dev/null || true)"
+    if [[ -n "$cand_dep" ]]; then
+      OAI_RG="$cand_rg"
+      OAI_NAME="$cand_name"
+      OAI_ID="$cand_id"
+      OAI_ENDPOINT="${cand_ep%/}"
+      OAI_DEPLOYMENT="${OAI_DEPLOYMENT:-$cand_dep}"
       ensure_role_assignment_with_readback "$UAMI_CONSOLE_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" "$UAMI_CONSOLE"
+      ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" "$UAMI_CORE"
+      echo "[deploy-console-azure] Selected Azure OpenAI account ${OAI_RG}/${OAI_NAME} (${OAI_ENDPOINT}, deployment=${OAI_DEPLOYMENT})"
+      break
     fi
-    if [[ -z "$OAI_DEPLOYMENT" && -n "$OAI_RG" && -n "$OAI_NAME" ]]; then
-      OAI_DEPLOYMENT="$(az cognitiveservices account deployment list -g "$OAI_RG" -n "$OAI_NAME" \
-        --query "[?!contains(properties.model.name,'embedding')].name | [0]" -o tsv 2>/dev/null || true)"
-    fi
-  fi
+  done < <(printf '%s' "$OAI_ACCOUNTS_JSON" | jq -r --arg reg "$REGION" '
+    [ .[]
+      | select(.kind == "OpenAI" or .kind == "AIServices")
+      | {
+          rg: .resourceGroup,
+          name: .name,
+          id: .id,
+          ep: (.properties.endpoint // ""),
+          prio: (
+            (if .kind == "OpenAI" then 100 else 50 end)
+            + (if ((.location // "") | ascii_downcase) == ($reg | ascii_downcase) then 30 else 0 end)
+          )
+        }
+      | select(.ep != "")
+    ] | sort_by(-.prio) | .[] | [.rg, .name, .id, .ep] | @tsv
+  ' 2>/dev/null || true)
 fi
 
 # Helper: emit ordered migration SQL stream using pure Bash + jq
@@ -621,13 +748,13 @@ list_migration_files() {
   local mdir="$ROOT/migrations"
   {
     jq -r '.files[]' "$mdir/0000_execution_order.json"
-    find "$mdir" -maxdepth 1 -type f -name '000[2-9]_*.sql' -printf '%f\n' | sort
+    find "$mdir" -maxdepth 1 -type f -name '00[0-9][0-9]_*.sql' ! -name '0000_*' ! -name '0001_*' -printf '%f\n' | sort
   } | awk '!seen[$0]++'
 }
 
 build_migration_sql() {
   local mdir="$ROOT/migrations"
-  printf 'CREATE EXTENSION IF NOT EXISTS pgcrypto;\nCREATE EXTENSION IF NOT EXISTS "uuid-ossp";\n'
+  printf 'CREATE EXTENSION IF NOT EXISTS pgcrypto;\nCREATE EXTENSION IF NOT EXISTS "uuid-ossp";\nCREATE EXTENSION IF NOT EXISTS vector;\n'
   local rel
   while IFS= read -r rel; do
     if [[ -f "$mdir/$rel" ]]; then
@@ -794,6 +921,7 @@ PREAUTH_EOF
 # ==============================================================================
 if [[ "$RUNTIME" == "aca" ]]; then
   LLM_ENV_ARGS=("AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}" "FDAI_AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}")
+  CORE_LLM_ENV_ARGS=()
   if [[ -n "$OAI_ENDPOINT" && -n "$OAI_DEPLOYMENT" ]]; then
     echo "[deploy-console-azure] Keyless Azure OpenAI bound: endpoint=${OAI_ENDPOINT} deployment=${OAI_DEPLOYMENT}"
     LLM_ENV_ARGS+=(
@@ -802,11 +930,25 @@ if [[ "$RUNTIME" == "aca" ]]; then
       "AZURE_OPENAI_DEPLOYMENT_NAME=${OAI_DEPLOYMENT}"
       "AZURE_OPENAI_API_VERSION=${OAI_API_VERSION}"
       "LLM_MODE=azure"
+      "FDAI_NARRATOR_AUTO_SELECT=0"
+    )
+    CORE_LLM_ENV_ARGS+=(
+      "AZURE_OPENAI_ENDPOINT=${OAI_ENDPOINT}"
+      "FDAI_LLM_ENDPOINT=${OAI_ENDPOINT}"
+      "AZURE_OPENAI_DEPLOYMENT_NAME=${OAI_DEPLOYMENT}"
+      "AZURE_OPENAI_API_VERSION=${OAI_API_VERSION}"
+      "LLM_MODE=azure"
+      "FDAI_NARRATOR_AUTO_SELECT=0"
     )
   fi
 
   if ! az containerapp env show -g "$RG" -n "$ENV_NAME" >/dev/null 2>&1; then
     az containerapp env create -g "$RG" -n "$ENV_NAME" -l "$REGION" -o none
+  fi
+  ENV_DEFAULT_DOMAIN="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.defaultDomain -o tsv 2>/dev/null || true)"
+  OPERATOR_INTERNAL_TLS_URL="http://ca-fdai-operator"
+  if [[ -n "$ENV_DEFAULT_DOMAIN" ]]; then
+    OPERATOR_INTERNAL_TLS_URL="https://ca-fdai-operator.internal.${ENV_DEFAULT_DOMAIN}"
   fi
 
   if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
@@ -834,9 +976,20 @@ if [[ "$RUNTIME" == "aca" ]]; then
       echo "[deploy-console-azure] NOTE: ACA self-hosted PostgreSQL without --storage-account/--storage-share uses ephemeral storage (dev/test only; use --database managed or AKS StatefulSet PVC for durable production data)."
     fi
 
+    PG_ACA_IMAGE="$PGVECTOR_PINNED_IMAGE"
+    PG_REGISTRY_ARGS=()
+    if [[ "$PREBUILT_PGVECTOR_AVAILABLE" == "1" ]]; then
+      PG_ACA_IMAGE="${ACR_LOGIN}/fdai-pgvector:pg16"
+      PG_REGISTRY_ARGS=(--user-assigned "$UAMI_CONSOLE_ID" --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CONSOLE_ID")
+    elif az acr repository show-tags -n "$ACR_NAME" --repository fdai-pgvector --query "[?@=='pg16'] | [0]" -o tsv 2>/dev/null | grep -q '^pg16$'; then
+      PG_ACA_IMAGE="${ACR_LOGIN}/fdai-pgvector:pg16"
+      PG_REGISTRY_ARGS=(--user-assigned "$UAMI_CONSOLE_ID" --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CONSOLE_ID")
+    fi
+
     az containerapp create -g "$RG" -n ca-fdai-postgres \
       --environment "$ENV_NAME" \
-      --image "pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5" \
+      --image "$PG_ACA_IMAGE" \
+      "${PG_REGISTRY_ARGS[@]}" \
       --ingress internal --transport tcp --target-port 5432 --exposed-port 5432 \
       --min-replicas 1 --max-replicas 1 --cpu 1.0 --memory 2.0Gi \
       --secrets "pg-password=${PG_PW}" \
@@ -875,10 +1028,13 @@ if [[ "$RUNTIME" == "aca" ]]; then
       fi
     fi
 
-    MIG_WORK="$(mktemp -d /tmp/fdai-pg-migrator-XXXXXX)"
-    TEMP_FILES+=("$MIG_WORK")
-    build_migration_sql > "$MIG_WORK/migrations.sql"
-    cat > "$MIG_WORK/run-migrations.sh" <<'MIG_SH_EOF'
+    if [[ "$PREBUILT_MIGRATOR_AVAILABLE" == "1" ]]; then
+      echo "[deploy-console-azure] Reusing prebuilt ACA PostgreSQL migrator image ${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG} (zero local Docker required)..."
+    else
+      MIG_WORK="$(mktemp -d /tmp/fdai-pg-migrator-XXXXXX)"
+      TEMP_FILES+=("$MIG_WORK")
+      build_migration_sql > "$MIG_WORK/migrations.sql"
+      cat > "$MIG_WORK/run-migrations.sh" <<'MIG_SH_EOF'
 #!/bin/sh
 set -eu
 for _ in $(seq 1 40); do
@@ -893,19 +1049,20 @@ TABLE_COUNT="$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -tAc
 echo "[fdai-pg-migrator] public_tables=${TABLE_COUNT}"
 echo "$TABLE_COUNT" | grep -Eq '^[1-9][0-9]*$'
 MIG_SH_EOF
-    chmod 0755 "$MIG_WORK/run-migrations.sh"
-    cat > "$MIG_WORK/Dockerfile" <<'MIG_DOCKER_EOF'
+      chmod 0755 "$MIG_WORK/run-migrations.sh"
+      cat > "$MIG_WORK/Dockerfile" <<'MIG_DOCKER_EOF'
 FROM pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5
 COPY migrations.sql /tmp/fdai-migrations.sql
 COPY run-migrations.sh /usr/local/bin/fdai-run-migrations.sh
 ENTRYPOINT ["/usr/local/bin/fdai-run-migrations.sh"]
 MIG_DOCKER_EOF
 
-    echo "[deploy-console-azure] Building and pushing non-interactive ACA PostgreSQL migrator image..."
-    az acr login -n "$ACR_NAME" >/dev/null
-    docker build -f "$MIG_WORK/Dockerfile" -t "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" "$MIG_WORK" >/dev/null
-    docker push "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" >/dev/null
-    rm -rf "$MIG_WORK"
+      echo "[deploy-console-azure] Building and pushing non-interactive ACA PostgreSQL migrator image..."
+      az acr login -n "$ACR_NAME" >/dev/null
+      docker build -f "$MIG_WORK/Dockerfile" -t "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" "$MIG_WORK" >/dev/null
+      docker push "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" >/dev/null
+      rm -rf "$MIG_WORK"
+    fi
 
     echo "[deploy-console-azure] Running one-shot ACA migration job against ca-fdai-postgres:5432..."
     az containerapp job delete -g "$RG" -n job-fdai-pg-migrate --yes >/dev/null 2>&1 || true
@@ -962,16 +1119,24 @@ MIG_DOCKER_EOF
       HOST=0.0.0.0 \
       FDAI_CORE_CONTROL_PLANE_PORT=8014 \
       FDAI_DATABASE_URL=secretref:fdai-database-url \
+      FDAI_STATE_STORE_DSN=secretref:fdai-database-url \
       FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token \
+      FDAI_OPERATOR_URL="${OPERATOR_INTERNAL_TLS_URL}" \
       FDAI_ALERT_OPERATOR_URL=http://ca-fdai-operator \
       FDAI_AZURE_INVENTORY_OBSERVER_ENABLED=1 \
+      FDAI_EXTENDED_OBSERVERS_ENABLED=1 \
+      AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
       FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
       FDAI_AZURE_SUBSCRIPTION_IDS="${SUB_ID}" \
+      AZURE_REGION="${REGION}" \
+      AZURE_RESOURCE_GROUP="${RG}" \
+      AZURE_TENANT_ID="${TENANT_ID}" \
       AZURE_CLIENT_ID="${UAMI_CORE_CLIENT_ID}" \
       FDAI_AZURE_CLIENT_ID="${UAMI_CORE_CLIENT_ID}" \
       FDAI_MAINTAINERS="${DEPLOYER_OID}" \
       FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
       FDAI_API_AUDIENCE="api://${APP_ID}" \
+      "${CORE_LLM_ENV_ARGS[@]}" \
     -o none
 
   az containerapp create -g "$RG" -n ca-fdai-operator \
@@ -988,9 +1153,15 @@ MIG_DOCKER_EOF
       HOST=0.0.0.0 \
       FDAI_OPERATOR_SERVICE_PORT=8010 \
       FDAI_CORE_URL=http://ca-fdai-core \
+      AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
+      FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
+      AZURE_REGION="${REGION}" \
+      AZURE_RESOURCE_GROUP="${RG}" \
+      AZURE_TENANT_ID="${TENANT_ID}" \
       FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
       FDAI_API_AUDIENCE="api://${APP_ID}" \
       FDAI_DATABASE_URL=secretref:fdai-database-url \
+      FDAI_STATE_STORE_DSN=secretref:fdai-database-url \
       FDAI_EASY_AUTH_ASSERTION_KEY=secretref:easy-auth-assertion-key \
       FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token \
       "${LLM_ENV_ARGS[@]}" \
@@ -1010,11 +1181,16 @@ MIG_DOCKER_EOF
       FDAI_CORE_URL=http://ca-fdai-core \
       AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
       FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
+      FDAI_AZURE_SUBSCRIPTION_IDS="${SUB_ID}" \
+      AZURE_REGION="${REGION}" \
+      AZURE_RESOURCE_GROUP="${RG}" \
+      AZURE_TENANT_ID="${TENANT_ID}" \
       FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
       FDAI_API_AUDIENCE="api://${APP_ID}" \
       FDAI_CONSOLE_V4_TRUST_EASY_AUTH=1 \
       FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1 \
       FDAI_DATABASE_URL=secretref:fdai-database-url \
+      FDAI_STATE_STORE_DSN=secretref:fdai-database-url \
       FDAI_EASY_AUTH_ASSERTION_KEY=secretref:easy-auth-assertion-key \
       FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token \
       "${STENCIL_ENV_ARGS[@]}" \

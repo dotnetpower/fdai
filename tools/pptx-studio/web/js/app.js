@@ -46,6 +46,7 @@ function setView(viewName) {
   $("editorRibbon")?.classList.toggle("hidden", !isEditor);
   $("editorGateStrip")?.classList.toggle("hidden", !isEditor);
   $("startSlideshowBtn")?.classList.toggle("hidden", !isEditor);
+  $("openExportProBtn")?.classList.toggle("hidden", !isEditor);
   $("exportPptxBtn")?.classList.toggle("hidden", !isEditor);
   if (isEditor) {
     requestAnimationFrame(() => {
@@ -455,6 +456,17 @@ async function init() {
   } catch {
     // ignore
   }
+
+  window.addEventListener("fdai:select-slide", (ev) => {
+    const idx = Number(ev.detail?.index ?? 0);
+    callbacks.onSelectSlide(idx);
+  });
+  window.addEventListener("fdai:deck-mutated", (ev) => {
+    callbacks.onDeckMutated(ev.detail ?? { forceSync: true, rerenderStage: true });
+  });
+  window.addEventListener("fdai:request-preview", () => {
+    requestPreview();
+  });
 
   wireGlobalEvents();
   wireRibbonEvents(callbacks);

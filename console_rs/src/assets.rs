@@ -23,7 +23,12 @@ use crate::perf_http::{
 };
 use crate::AppState;
 
-pub const SHARED_CSS: &str = include_str!("../assets/css/fdai-console-shared.css");
+pub const META_STRIP_CSS: &str = include_str!("../templates/components/meta-strip.css");
+pub const SHARED_CSS: &str = concat!(
+    include_str!("../assets/css/fdai-console-shared.css"),
+    "\n",
+    include_str!("../templates/components/meta-strip.css"),
+);
 pub const SHARED_SHELL_JS: &str = concat!(
     include_str!("../assets/js/shell/01-nav-and-chrome.js"),
     include_str!("../assets/js/shell/02-chat-drawer.js"),
@@ -449,14 +454,27 @@ async fn serve_domain_asset(
 }
 
 async fn serve_shared_css(headers: HeaderMap, uri: Uri) -> Response {
-    serve_embedded_asset(
-        &headers,
-        &uri,
-        "css/fdai-console-shared.css",
-        SHARED_CSS,
-        prebuilt_shared_css(),
-        "text/css; charset=utf-8",
-    )
+    if crate::template_loader::dev_reload_enabled() {
+        let base = crate::template_loader::asset_text("css/fdai-console-shared.css", SHARED_CSS);
+        let extra_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("templates/components/meta-strip.css");
+        let extra = std::fs::read_to_string(&extra_path)
+            .unwrap_or_else(|_| META_STRIP_CSS.to_string());
+        let mut combined = String::with_capacity(base.len() + extra.len() + 2);
+        combined.push_str(&base);
+        combined.push('\n');
+        combined.push_str(&extra);
+        return (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "text/css; charset=utf-8"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            combined,
+        )
+            .into_response();
+    }
+    serve_prebuilt_response(&headers, &uri, prebuilt_shared_css(), "text/css; charset=utf-8")
 }
 
 async fn serve_shared_shell_js(headers: HeaderMap, uri: Uri) -> Response {

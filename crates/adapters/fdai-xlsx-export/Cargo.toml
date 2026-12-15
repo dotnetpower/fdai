@@ -1,0 +1,21 @@
+[package]
+name = "fdai-xlsx-export"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Pure-Rust executive Excel (.xlsx) workbook renderer shared by FDAI Console and fdaictl"
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+fdai-contracts = { path = "../../contracts/fdai-contracts" }
+rust_xlsxwriter = { version = "0.106", features = ["constant_memory"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+flate2 = { workspace = true }

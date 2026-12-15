@@ -301,7 +301,29 @@ pub(super) async fn api_settings_azure_scope_get(State(state): State<AppState>) 
                 writes_enabled,
             ),
         },
-        Ok(None) => scope_state_response("state_kv", "measured", &[], None, writes_enabled),
+        Ok(None) => {
+            let env_scopes: Vec<AzureScopeEntry> = ["FDAI_AZURE_SUBSCRIPTION_IDS", "FDAI_AZURE_SUBSCRIPTION_ID", "AZURE_SUBSCRIPTION_ID"]
+                .iter()
+                .find_map(|k| {
+                    std::env::var(k).ok().map(|raw| {
+                        raw.split([',', ';', ' '])
+                            .filter_map(normalize_subscription_id)
+                            .map(|sid| AzureScopeEntry {
+                                subscription_id: sid,
+                                mode: AzureScopeMode::All,
+                                resource_groups: Vec::new(),
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .filter(|v| !v.is_empty())
+                .unwrap_or_default();
+            if env_scopes.is_empty() {
+                scope_state_response("state_kv", "measured", &[], None, writes_enabled)
+            } else {
+                scope_state_response("env-default", "measured", &env_scopes, None, writes_enabled)
+            }
+        }
         Err(_) => scope_state_response("state_kv", "unavailable", &[], None, writes_enabled),
     }
 }

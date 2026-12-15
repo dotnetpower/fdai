@@ -1,0 +1,60 @@
+schema_version: 1.0.0
+name: remediate.revoke-entra-sessions
+version: 1.0.0
+operation: disable
+interfaces:
+- ControlPlane
+- IdempotentByKey
+- RequiresInventoryFresh
+- GraphTraversalRequired
+rollback_contract: state_forward_only
+irreversible: false
+default_mode: shadow
+promotion_gate:
+  min_shadow_days: 14
+  min_samples: 100
+  min_accuracy: 0.98
+  max_policy_escapes: 0
+preconditions:
+- kind: graph_fresh_within_seconds
+  value: 300
+- kind: no_conflicting_open_action_on_resource
+stop_conditions:
+- kind: dependent_resource_degraded
+- kind: provider_api_error_streak
+  count: 3
+- kind: time_box_exceeded_seconds
+  seconds: 300
+blast_radius:
+  computation: graph_derived
+  max_affected_resources: 5
+  traversal_depth: 2
+  traversal_links:
+  - contains
+  - depends_on
+description: Revoke active Microsoft Entra ID refresh tokens and sessions for a compromised
+  identity after distinct human approval, dry-run validation, and two-phase audit. Reverses
+  forward via verified interactive re-authentication with MFA.
+category: remediation
+trigger_kind:
+  kind: rule_violation
+execution_path: pr_native
+ceiling_by_tier:
+  t0:
+    max_autonomy: enforce_hil
+    min_role: approver
+  t1:
+    max_autonomy: shadow_only
+    min_role: approver
+  t2:
+    max_autonomy: shadow_only
+    min_role: approver
+prod_downgrade:
+  mode: enforce_hil
+  detection_ref: risk-classification/env-detector
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: action-type:remediate.revoke-entra-sessions@1.0.0
+  content_hash: sha256:9c8f4f5c7b6a1e3d2a4f8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e
+  license: MIT
+  retrieved_at: "2026-12-15T00:00:00Z"

@@ -197,34 +197,98 @@ if [ "${#changed_paths[@]}" -eq 0 ]; then
   exit 0
 fi
 
-# Validate the committed snapshot, not the maintainer's working tree. A dirty
-# worktree may contain unrelated in-progress files that are absent from the
-# push; scanning those files can either block a valid push or validate content
-# that the remote will never receive.
-validation_common="$(git rev-parse --path-format=absolute --git-common-dir)"
-validation_parent="$validation_common/fdai-pre-push/push-$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
-if ! mkdir -p -m 700 "$validation_parent"; then
-  echo "pre-push: BLOCKED - cannot create isolated validation state."
-  exit 1
+# Validate the committed snapshot, not unrelated dirty worktree edits.
+# Fast-path: when HEAD == local_sha and no tracked or workspace-surface
+# untracked edits exist, validate directly in the active checkout to reuse
+# its warm Cargo target/ without copying or cold-building the workspace.
+# Isolated-path: otherwise reuse a flock-guarded persistent validation
+# worktree + persistent CARGO_TARGET_DIR with mtime restoration so Cargo
+# performs fast incremental builds instead of cold-compiling from scratch.
+head_sha="$(git rev-parse --verify HEAD 2>/dev/null || true)"
+use_active_checkout=0
+if [[ "$head_sha" == "$local_sha" ]] \
+   && git diff --quiet HEAD -- 2>/dev/null \
+   && git diff --cached --quiet HEAD -- 2>/dev/null; then
+  untracked_surface="$(
+    git status --porcelain --untracked-files=all 2>/dev/null \
+      | awk '$1=="??"{print substr($0,4)}' \
+      | grep -E '^(Cargo\.toml|Cargo\.lock|deny\.toml|rust_cutover_manifest\.json|crates/|services_rs/|lifecycle_rs/|extensions_rs/|benchmarks_rs/|tools_rs/|console_rs/|migrations/|config/|policies/|rule-catalog/|provider-schema-catalog/|security/|scripts/)' \
+      || true
+  )"
+  if [[ -z "$untracked_surface" ]]; then
+    use_active_checkout=1
+  fi
 fi
-validation_root="$validation_parent/worktree"
+
+validation_root="$repo_root"
+validation_ephemeral_parent=""
+validation_mtime_manifest=""
 cleanup_validation_worktree() {
-  cd "$repo_root" >/dev/null 2>&1 || true
-  git worktree remove --force "$validation_root" >/dev/null 2>&1 || true
-  rmdir "$validation_parent" >/dev/null 2>&1 || true
+  if [[ -n "$validation_ephemeral_parent" ]]; then
+    cd "$repo_root" >/dev/null 2>&1 || true
+    git worktree remove --force "$validation_root" >/dev/null 2>&1 || true
+    rmdir "$validation_ephemeral_parent" >/dev/null 2>&1 || true
+  fi
 }
 trap cleanup_validation_worktree EXIT
-if ! git worktree add --quiet --detach "$validation_root" "$local_sha"; then
-  echo "pre-push: BLOCKED - failed to create isolated validation worktree."
-  exit 1
+
+if [[ "$use_active_checkout" -eq 1 ]]; then
+  echo "pre-push: clean checkout matches committed HEAD; reusing warm workspace..."
+else
+  validation_common="$(git rev-parse --path-format=absolute --git-common-dir)"
+  validation_base="$validation_common/fdai-pre-push"
+  if ! mkdir -p -m 700 "$validation_base"; then
+    echo "pre-push: BLOCKED - cannot create isolated validation state."
+    exit 1
+  fi
+  use_persistent=0
+  if command -v flock >/dev/null 2>&1; then
+    exec 9>"$validation_base/lock"
+    if flock -n 9; then
+      use_persistent=1
+    fi
+  fi
+  if [[ "$use_persistent" -eq 1 ]]; then
+    validation_root="$validation_base/persistent-worktree"
+    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$validation_base/target}"
+    validation_mtime_manifest="$validation_base/source-mtimes.tsv"
+    if [[ -e "$validation_root/.git" ]]; then
+      if ! git -C "$validation_root" checkout --quiet --detach --force "$local_sha" \
+         || ! git -C "$validation_root" clean -fdx -q; then
+        git worktree remove --force "$validation_root" >/dev/null 2>&1 || rm -rf "$validation_root"
+        if ! git worktree add --quiet --detach "$validation_root" "$local_sha"; then
+          echo "pre-push: BLOCKED - failed to recreate persistent validation worktree."
+          exit 1
+        fi
+      fi
+    else
+      rm -rf "$validation_root"
+      if ! git worktree add --quiet --detach "$validation_root" "$local_sha"; then
+        echo "pre-push: BLOCKED - failed to create persistent validation worktree."
+        exit 1
+      fi
+    fi
+    echo "pre-push: validating committed HEAD in persistent isolated worktree..."
+  else
+    validation_ephemeral_parent="$validation_base/push-$$-$(date +%s)"
+    if ! mkdir -p -m 700 "$validation_ephemeral_parent"; then
+      echo "pre-push: BLOCKED - cannot create isolated validation state."
+      exit 1
+    fi
+    validation_root="$validation_ephemeral_parent/worktree"
+    if ! git worktree add --quiet --detach "$validation_root" "$local_sha"; then
+      echo "pre-push: BLOCKED - failed to create isolated validation worktree."
+      exit 1
+    fi
+    echo "pre-push: validating committed HEAD in an isolated worktree..."
+  fi
+  cd "$validation_root" || exit 1
+  # Git exports repository-local variables to hooks. Clear them only after the
+  # detached worktree exists so every nested Git command resolves from that
+  # worktree instead of mutating the branch that invoked this hook.
+  mapfile -t repository_local_git_env < <(git rev-parse --local-env-vars)
+  unset "${repository_local_git_env[@]}"
 fi
-cd "$validation_root" || exit 1
-# Git exports repository-local variables to hooks. Clear them only after the
-# detached worktree exists so every nested Git command resolves from that
-# worktree instead of mutating the branch that invoked this hook.
-mapfile -t repository_local_git_env < <(git rev-parse --local-env-vars)
-unset "${repository_local_git_env[@]}"
-echo "pre-push: validating committed HEAD in an isolated worktree..."
 
 # ---------------------------------------------------------------------------
 # 2. Merge-conflict marker guard.
@@ -239,6 +303,21 @@ if [ -n "$markers" ]; then
   echo "pre-push: BLOCKED - merge-conflict markers found:"
   printf '%s' "$markers"
   exit 1
+fi
+
+# Build fdai-xtask once and reuse the compiled binary across integrity,
+# structural, mtime-cache, and affected-crate checks to avoid repeated cargo
+# invocation overhead.
+if ! cargo build --offline -q -p fdai-xtask; then
+  echo "pre-push: BLOCKED - failed to build fdai-xtask."
+  exit 1
+fi
+xtask_target_dir="${CARGO_TARGET_DIR:-$validation_root/target}"
+xtask_bin="$xtask_target_dir/debug/fdai-xtask"
+export FDAI_XTASK_BIN="$xtask_bin"
+
+if [[ -n "$validation_mtime_manifest" && -f "$validation_mtime_manifest" ]]; then
+  "$xtask_bin" restore-mtimes --manifest "$validation_mtime_manifest" >/dev/null 2>&1 || true
 fi
 
 # ---------------------------------------------------------------------------
@@ -266,16 +345,48 @@ if [ -f scripts/quality/localization/check-translations.sh ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 4. Pure-Rust structural, Zero-Python, SQL migration & workspace test gates.
+# 4. Pure-Rust structural, Zero-Python, SQL migration & affected crate tests.
 # ---------------------------------------------------------------------------
-echo "pre-push: running Pure-Rust xtask and workspace test gates..."
-if ! cargo run --offline -p fdai-xtask -- pre-push; then
+echo "pre-push: running Pure-Rust xtask and affected workspace test gates..."
+if ! "$xtask_bin" pre-push; then
   echo "pre-push: BLOCKED - Pure-Rust fdai-xtask pre-push gate failed."
   exit 1
 fi
-if ! cargo test --workspace --offline -q; then
-  echo "pre-push: BLOCKED - Pure-Rust workspace tests failed."
-  exit 1
+
+range_base="${range%%..*}"
+if [ "${FDAI_PRE_PUSH_FULL_WORKSPACE:-0}" = "1" ]; then
+  affected_scope="ALL"
+else
+  affected_scope="$("$xtask_bin" affected-crates --base "$range_base" --head "$local_sha" 2>/dev/null || echo "ALL")"
+fi
+
+if [ "$affected_scope" = "NONE" ]; then
+  echo "pre-push: no Rust workspace crates affected by push diff; skipping cargo test."
+elif [ "$affected_scope" = "ALL" ]; then
+  echo "pre-push: running full workspace tests (--lib --bins --tests)..."
+  if ! cargo test --workspace --offline --lib --bins --tests -q; then
+    echo "pre-push: BLOCKED - Pure-Rust workspace tests failed."
+    exit 1
+  fi
+else
+  pkg_args=()
+  pkg_names=()
+  while IFS= read -r crate; do
+    [ -n "$crate" ] || continue
+    pkg_args+=(-p "$crate")
+    pkg_names+=("$crate")
+  done <<<"$affected_scope"
+  if [ "${#pkg_args[@]}" -gt 0 ]; then
+    echo "pre-push: running affected crate tests (${pkg_names[*]})..."
+    if ! cargo test --offline --lib --bins --tests "${pkg_args[@]}" -q; then
+      echo "pre-push: BLOCKED - Pure-Rust affected crate tests failed."
+      exit 1
+    fi
+  fi
+fi
+
+if [[ -n "$validation_mtime_manifest" ]]; then
+  "$xtask_bin" save-mtimes --manifest "$validation_mtime_manifest" >/dev/null 2>&1 || true
 fi
 
 echo "pre-push: OK"

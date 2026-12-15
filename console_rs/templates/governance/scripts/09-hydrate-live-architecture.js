@@ -1279,8 +1279,17 @@
           return true;
         });
         clearEl(tbody);
-        const limit = window.__govBlastVisibleLimit || 20;
-        const pageSlice = filtered.slice(0, limit);
+        const blastFilterSig = `${qVal}|${hopFilter}|${filtered.length}`;
+        if (window.__govBlastLastSig !== blastFilterSig) {
+          window.__govBlastLastSig = blastFilterSig;
+          window.__govBlastPage = 1;
+        }
+        const blastPageSize = Number(window.__govBlastPageSize || 25);
+        const blastTotalPages = Math.max(1, Math.ceil(filtered.length / blastPageSize));
+        const blastPage = Math.max(1, Math.min(blastTotalPages, Number(window.__govBlastPage || 1)));
+        window.__govBlastPage = blastPage;
+        const blastStart = (blastPage - 1) * blastPageSize;
+        const pageSlice = filtered.slice(blastStart, blastStart + blastPageSize);
         if (pageSlice.length > 0) {
           const frag = document.createDocumentFragment();
           pageSlice.forEach((aff) => {
@@ -1362,20 +1371,27 @@
           tbody.appendChild(tr);
         }
         const pager = document.getElementById("blastAffPager");
-        if (pager) {
-          clearEl(pager);
-          if (filtered.length > pageSlice.length) {
-            pager.appendChild(mkEl("span", null, `표시 ${pageSlice.length} / 실측 전체 ${filtered.length}개 리소스`));
-            const moreBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm" }, `+20개 더 보기 (남은 ${filtered.length - pageSlice.length}개)`);
-            moreBtn.addEventListener("click", () => {
-              window.__govBlastVisibleLimit = (window.__govBlastVisibleLimit || 20) + 20;
+        if (pager && typeof window.fdaiRenderTablePager === "function") {
+          window.fdaiRenderTablePager(pager, {
+            total: filtered.length,
+            page: blastPage,
+            pageSize: blastPageSize,
+            pageSizes: [25, 50, 100],
+            itemUnit: "개 리소스",
+            sticky: true,
+            hideWhenSinglePage: true,
+            ariaLabel: "파급 리소스 목록 페이지 이동",
+            scrollTarget: "#tbl-blast-affected",
+            onPageChange: (nextPage) => {
+              window.__govBlastPage = nextPage;
               renderBlastAffectedRows();
-            });
-            pager.appendChild(moreBtn);
-            pager.hidden = false;
-          } else {
-            pager.hidden = true;
-          }
+            },
+            onPageSizeChange: (nextSize) => {
+              window.__govBlastPageSize = nextSize;
+              window.__govBlastPage = 1;
+              renderBlastAffectedRows();
+            }
+          });
         }
       };
       window.__govRenderBlastAffectedRows = renderBlastAffectedRows;
@@ -1700,7 +1716,17 @@
             }
             return;
           }
-          const slice = filtered.slice(0, window.__govPromoLimit);
+          const promoSig = `${fState}|${qVal}`;
+          if (window.__govPromoLastSig !== promoSig) {
+            window.__govPromoLastSig = promoSig;
+            window.__govPromoPage = 1;
+          }
+          const promoPageSize = Number(window.__govPromoPageSize || 25);
+          const promoTotalPages = Math.max(1, Math.ceil(filtered.length / promoPageSize));
+          const promoPage = Math.max(1, Math.min(promoTotalPages, Number(window.__govPromoPage || 1)));
+          window.__govPromoPage = promoPage;
+          const promoStart = (promoPage - 1) * promoPageSize;
+          const slice = filtered.slice(promoStart, promoStart + promoPageSize);
           const frag = document.createDocumentFragment();
           slice.forEach((r, idx) => {
             const btn = mkEl("button", {
@@ -1734,20 +1760,27 @@
           renderPromoDetail(slice[0].pid);
 
           const pager = document.getElementById("govPromoPager");
-          if (pager) {
-            clearEl(pager);
-            if (filtered.length > slice.length) {
-              pager.appendChild(mkEl("span", null, `표시 ${slice.length} / ${filtered.length}개 승격 후보`));
-              const moreBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm" }, `+20건 더 보기 (남은 ${filtered.length - slice.length}건)`);
-              moreBtn.addEventListener("click", () => {
-                window.__govPromoLimit += 20;
+          if (pager && typeof window.fdaiRenderTablePager === "function") {
+            window.fdaiRenderTablePager(pager, {
+              total: filtered.length,
+              page: promoPage,
+              pageSize: promoPageSize,
+              pageSizes: [25, 50, 100],
+              itemUnit: "개 승격 후보",
+              sticky: true,
+              hideWhenSinglePage: true,
+              ariaLabel: "승격 후보 목록 페이지 이동",
+              scrollTarget: () => pager.previousElementSibling,
+              onPageChange: (nextPage) => {
+                window.__govPromoPage = nextPage;
                 renderPromoRows();
-              });
-              pager.appendChild(moreBtn);
-              pager.hidden = false;
-            } else {
-              pager.hidden = true;
-            }
+              },
+              onPageSizeChange: (nextSize) => {
+                window.__govPromoPageSize = nextSize;
+                window.__govPromoPage = 1;
+                renderPromoRows();
+              }
+            });
           }
         };
         window.__govRenderPromoRows = renderPromoRows;

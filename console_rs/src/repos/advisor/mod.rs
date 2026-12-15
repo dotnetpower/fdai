@@ -31,6 +31,7 @@ pub use part1_dispositionrecord::{
     MAX_OVERLAY_ITEMS, MIN_GOVERNANCE_REASON_LEN,
 };
 mod part2_eval_rule_on_resource;
+mod part3_extended_security_rules;
 pub use part2_eval_rule_on_resource::{
     apply_disposition, build_review_fix_plan, create_assessment, evaluate_live, get_config,
     list_alerts, list_assessments, list_digests, mutate_alerts, mutate_digests, pillar_meta,

@@ -1016,7 +1016,8 @@ pub(super) struct ObservedOntologyResource {
 pub(super) struct GovernanceOntologyIndex {
     pub(super) resources: Vec<ObservedOntologyResource>,
     pub(super) by_id: HashMap<String, usize>,
-    pub(super) canon_masks: Vec<u32>,
+    pub(super) canon_masks: Vec<u64>,
+    pub(super) live_props: HashMap<usize, Value>,
     pub(super) latest_updated_secs: u64,
     pub(super) db_measured: bool,
 }
@@ -1043,7 +1044,13 @@ pub(super) async fn load_governance_ontology_index(db: &DbHandle) -> Arc<Governa
     let sql = "SELECT id, COALESCE(properties->>'name', id), \
                COALESCE(NULLIF(properties->>'type', ''), NULLIF(properties->>'resource_type', ''), object_type, ''), \
                COALESCE(properties->>'resourceGroup', ''), \
-               COALESCE(EXTRACT(EPOCH FROM updated_at)::BIGINT, 0) \
+               COALESCE(EXTRACT(EPOCH FROM updated_at)::BIGINT, 0), \
+               CASE WHEN lower(COALESCE(NULLIF(properties->>'type', ''), NULLIF(properties->>'resource_type', ''), '')) IN (\
+                 'object-storage','secret-store','postgresql-server','kubernetes-cluster','kubernetes-node-pool',\
+                 'container-registry','compute.vm','compute.function','compute.container-app',\
+                 'network.nsg','network.vnet','network.load-balancer','network.public-ip',\
+                 'disk','log-workspace','action-group','managed-identity'\
+               ) THEN COALESCE(properties->'properties', '{}'::jsonb)::text ELSE '' END \
                FROM ontology_resource \
                WHERE object_type = 'Resource' \
                ORDER BY updated_at DESC LIMIT 2000";
@@ -1054,6 +1061,7 @@ pub(super) async fn load_governance_ontology_index(db: &DbHandle) -> Arc<Governa
         resources: Vec::with_capacity(qr.rows.len()),
         by_id: HashMap::with_capacity(qr.rows.len()),
         canon_masks: Vec::with_capacity(qr.rows.len()),
+        live_props: HashMap::new(),
         latest_updated_secs: 0,
         db_measured: true,
     };
@@ -1067,6 +1075,7 @@ pub(super) async fn load_governance_ontology_index(db: &DbHandle) -> Arc<Governa
         let resource_type_low = resource_type.trim().to_ascii_lowercase();
         let rg_prop = cell_str(row, 3);
         let updated_at_secs = cell_i64(row, 4).unwrap_or(0).max(0) as u64;
+        let raw_props = cell_str(row, 5);
         if updated_at_secs > fresh.latest_updated_secs {
             fresh.latest_updated_secs = updated_at_secs;
         }
@@ -1080,6 +1089,11 @@ pub(super) async fn load_governance_ontology_index(db: &DbHandle) -> Arc<Governa
         let idx_pos = fresh.resources.len();
         fresh.by_id.insert(id.clone(), idx_pos);
         fresh.canon_masks.push(mask);
+        if !raw_props.is_empty() {
+            if let Ok(parsed) = serde_json::from_str::<Value>(&raw_props) {
+                fresh.live_props.insert(idx_pos, parsed);
+            }
+        }
         fresh.resources.push(ObservedOntologyResource {
             id,
             name,
@@ -1131,46 +1145,97 @@ pub(super) fn infer_observing_agent(category: &str, source: &str) -> &'static st
 }
 
 const CANON_TYPE_HINT_BUCKETS: &[(&[&str], &[&str])] = &[
-    (&["kubernetes", "aks", "managedcluster", "k8s"], &["managedclusters", "kubernetes", "aks"]),
+    (&["kubernetes", "aks", "managedcluster", "k8s", "nodepool", "node pool"], &["managedclusters", "kubernetes", "aks", "kubernetes-node-pool"]),
     (&["object-storage", "storage", "blob", "storageaccount"], &["storageaccounts", "object-storage", "storage"]),
     (&["vm-scale-set", "vmss", "virtualmachinescaleset"], &["virtualmachinescalesets", "vm-scale-set", "vmss"]),
     (&["compute.vm", "virtual-machine", "virtualmachine", "windows", "linux", "ubuntu", "debian", "rhel"], &["virtualmachines", "compute.vm", "virtual-machine"]),
-    (&["container-app", "containerapp"], &["containerapps", "container-app"]),
+    (&["container-app", "containerapp"], &["containerapps", "container-app", "compute.container-app"]),
     (&["container-registry", "acr", "registry"], &["containerregistry", "registries", "container-registry"]),
-    (&["postgresql", "postgres", "sql", "database", "cosmos", "mysql"], &["postgresql", "dbforpostgresql", "sql", "documentdb", "mysql", "database"]),
+    (&["postgresql", "postgres"], &["postgresql", "dbforpostgresql", "postgresql-server"]),
+    (&["sql-database", "sql-server", "azure sql", "mssql", "microsoft.sql"], &["microsoft.sql", "sql-database", "sql-server"]),
+    (&["cosmos-db", "cosmosdb", "documentdb"], &["documentdb", "cosmos"]),
+    (&["mysql-server", "mysql", "mariadb"], &["dbformysql", "mysql", "mariadb"]),
+    (&["oracle-db", "oracle", "odaa"], &["oracle.database", "oracle"]),
+    (&["avs-privatecloud", "vmware", "vsan"], &["microsoft.avs", "privateclouds"]),
+    (&["avd-hostpool", "virtual desktop", "hostpool", "fslogix"], &["desktopvirtualization", "hostpools"]),
+    (&["databricks"], &["databricks"]),
     (&["secret-store", "key-vault", "keyvault", "vault"], &["keyvault", "vaults", "secret-store"]),
-    (&["cache", "redis"], &["cache/redis", "redis", "cache"]),
+    (&["cache-redis", "cache", "redis"], &["cache/redis", "redis"]),
     (&["network.nsg", "networksecuritygroup", "nsg"], &["networksecuritygroups", "network.nsg"]),
     (&["network.vnet", "virtualnetwork", "vnet"], &["virtualnetworks", "network.vnet"]),
     (&["network.subnet", "subnet"], &["subnets", "network.subnet"]),
-    (&["network.public-ip", "publicip"], &["publicipaddresses", "public-ip"]),
-    (&["network.load-balancer", "loadbalancer", "application-gateway", "frontdoor", "firewall"], &["loadbalancers", "applicationgateways", "azurefirewalls", "frontdoors"]),
-    (&["private-endpoint", "privatelink"], &["privateendpoints", "private-endpoint"]),
-    (&["managed-identity", "userassignedidentities", "entra", "identity", "rbac", "role-assignment"], &["userassignedidentities", "managed-identity", "roleassignments", "authorization"]),
+    (&["network.public-ip", "publicip"], &["publicipaddresses", "network.public-ip"]),
+    (&["network.load-balancer", "loadbalancer"], &["loadbalancers", "network.load-balancer"]),
+    (&["network.nat-gateway", "natgateway"], &["natgateways", "network.nat-gateway"]),
+    (&["application-gateway", "applicationgateway"], &["applicationgateways"]),
+    (&["azure-firewall", "azurefirewalls"], &["azurefirewalls"]),
+    (&["cdn-frontdoor", "frontdoor", "cdn"], &["cdn/profiles", "frontdoors"]),
+    (&["vpn-gateway", "vpngateway", "expressroute", "virtualwan"], &["virtualnetworkgateways", "expressroute", "virtualwans"]),
+    (&["private-endpoint", "privatelink"], &["privateendpoints", "network.private-endpoint"]),
+    (&["managed-identity", "userassignedidentities", "entra", "identity", "rbac", "role-assignment"], &["userassignedidentities", "managed-identity", "roleassignments", "authorization.role-assignment"]),
     (&["api-gateway", "apim", "apimanagement", "api management"], &["apimanagement", "api-gateway"]),
     (&["vm-extension", "compute.vm-extension"], &["virtualmachines", "compute.vm", "virtual-machine", "extensions"]),
     (&["service-bus", "servicebus", "service bus"], &["microsoft.servicebus", "servicebus", "service-bus"]),
     (&["event-hub", "eventhub", "event hubs"], &["microsoft.eventhub", "eventhub", "event-hub"]),
+    (&["event-grid", "eventgrid"], &["eventgrid", "event-grid-topic"]),
     (&["bastion", "bastionhosts"], &["bastionhosts", "bastion"]),
-    (&["app-service", "web/sites", "webapp", "functionapp", "dotnet", "node", "nginx"], &["microsoft.web/sites", "app-service", "containerapps"]),
+    (&["app-service", "web/sites", "webapp", "functionapp", "compute.function", "dotnet", "node", "nginx"], &["microsoft.web/sites", "app-service", "app-service-plan", "compute.function", "containerapps"]),
     (&["disk", "manageddisk"], &["microsoft.compute/disks", "disk"]),
+    (&["log-workspace", "operationalinsights", "log analytics", "action-group"], &["operationalinsights", "log-workspace", "action-group"]),
+    (&["llm-endpoint", "llm-model-deployment", "cognitiveservices", "openai", "ai-project"], &["cognitiveservices", "llm-endpoint", "llm-model-deployment", "ai-project"]),
+    (&["workflow.logic-app", "logic-app", "logicapp"], &["logic/workflows", "workflow.logic-app"]),
 ];
 
-pub(super) fn compute_resource_canon_mask(rt_low: &str) -> u32 {
-    let mut mask = 0u32;
+pub(super) fn is_vm_auxiliary_resource_type(rt_low: &str) -> bool {
+    rt_low.contains("vm-run-command")
+        || rt_low.contains("vm-extension")
+        || rt_low.contains("vm-shutdown-schedule")
+        || rt_low.contains("vm-scale-set")
+        || rt_low.contains("virtualmachinescaleset")
+        || rt_low.contains("virtualmachines/extensions")
+        || rt_low.contains("virtualmachines/runcommands")
+}
+
+pub(super) fn is_compute_vm_resource_type(rt_low: &str) -> bool {
+    if is_vm_auxiliary_resource_type(rt_low) {
+        return false;
+    }
+    rt_low == "compute.vm"
+        || rt_low.starts_with("compute.vm/")
+        || rt_low == "virtual-machine"
+        || rt_low.ends_with("/virtual-machine")
+        || rt_low == "virtualmachines"
+        || rt_low.ends_with("/virtualmachines")
+}
+
+pub(super) fn resource_type_matches_token(rt_low: &str, token: &str) -> bool {
+    if rt_low == token {
+        return true;
+    }
+    if matches!(token, "compute.vm" | "virtualmachines" | "virtual-machine") {
+        return is_compute_vm_resource_type(rt_low);
+    }
+    rt_low.contains(token)
+}
+
+pub(super) fn compute_resource_canon_mask(rt_low: &str) -> u64 {
+    let mut mask = 0u64;
     for (i, (_, rt_keys)) in CANON_TYPE_HINT_BUCKETS.iter().enumerate() {
-        if rt_keys.iter().any(|rk| rt_low.contains(rk)) {
-            mask |= 1u32 << i;
+        if rt_keys
+            .iter()
+            .any(|rk| resource_type_matches_token(rt_low, rk))
+        {
+            mask |= 1u64 << i;
         }
     }
     mask
 }
 
-fn compute_hint_canon_mask(hint_low: &str) -> u32 {
-    let mut mask = 0u32;
+pub(super) fn compute_hint_canon_mask(hint_low: &str) -> u64 {
+    let mut mask = 0u64;
     for (i, (hint_keys, _)) in CANON_TYPE_HINT_BUCKETS.iter().enumerate() {
         if hint_keys.iter().any(|hk| hint_low.contains(hk)) {
-            mask |= 1u32 << i;
+            mask |= 1u64 << i;
         }
     }
     mask
@@ -1188,7 +1253,7 @@ pub(super) fn resource_matches_type_hint(res: &ObservedOntologyResource, raw_hin
         return false;
     }
     let rt = res.resource_type_low.as_str();
-    if rt == hint || rt.contains(&hint) {
+    if resource_type_matches_token(rt, &hint) {
         return true;
     }
     (compute_hint_canon_mask(&hint) & compute_resource_canon_mask(rt)) != 0
@@ -1294,7 +1359,7 @@ pub(super) fn build_observation_evidence_json(
 
     if !type_hints.is_empty() {
         let mut norm_hints: Vec<String> = Vec::with_capacity(type_hints.len());
-        let mut hint_canon_mask = 0u32;
+        let mut hint_canon_mask = 0u64;
         for raw_hint in type_hints {
             let hint = raw_hint.trim().to_ascii_lowercase();
             if hint.is_empty()
@@ -1317,9 +1382,9 @@ pub(super) fn build_observation_evidence_json(
                     compute_resource_canon_mask(&res.resource_type_low)
                 };
                 let is_match = (res_mask & hint_canon_mask) != 0
-                    || norm_hints.iter().any(|h| {
-                        res.resource_type_low == *h || res.resource_type_low.contains(h.as_str())
-                    });
+                    || norm_hints
+                        .iter()
+                        .any(|h| resource_type_matches_token(&res.resource_type_low, h.as_str()));
                 if is_match {
                     if !seen_ids.insert(res.id.clone()) {
                         continue;
@@ -1361,23 +1426,18 @@ pub(super) fn build_observation_evidence_json(
         None
     };
 
-    let observability_tier = if let Some(_reason) = force_unobservable_reason {
-        if total_matched > 0 {
-            "partially_observed"
-        } else if onto_index.db_measured
-            && !type_hints.is_empty()
-            && !onto_index.resources.is_empty()
-        {
-            "not_in_scope"
-        } else {
-            "unobservable_manual"
-        }
-    } else if evaluated {
+    let has_canonical_resource_hint = type_hints
+        .iter()
+        .any(|h| compute_hint_canon_mask(&h.trim().to_ascii_lowercase()) != 0);
+
+    let observability_tier = if evaluated {
         "auto_observed"
     } else if total_matched > 0 {
         "partially_observed"
-    } else if onto_index.db_measured && !type_hints.is_empty() && !onto_index.resources.is_empty() {
+    } else if onto_index.db_measured && has_canonical_resource_hint && !onto_index.resources.is_empty() {
         "not_in_scope"
+    } else if force_unobservable_reason.is_some() {
+        "unobservable_manual"
     } else {
         "unobservable_manual"
     };
@@ -1480,79 +1540,7 @@ pub(super) fn extract_hints_from_rule_ids_and_text(
     area: &str,
     title: &str,
 ) -> Vec<String> {
-    let mut hints = Vec::new();
-    let mut seen = HashSet::new();
-    let mut add = |h: &str| {
-        let low = h.trim().to_ascii_lowercase();
-        if !low.is_empty() && seen.insert(low.clone()) {
-            hints.push(low);
-        }
-    };
-    for rid in linked_rules {
-        let low = rid.to_ascii_lowercase();
-        if let Some(first) = low.split('.').next() {
-            if !matches!(
-                first,
-                "sub-shield" | "rule" | "azure-builtin" | "ops" | "governance"
-            ) {
-                add(first);
-            }
-        }
-        if low.contains("aks") || low.contains("kubernetes") {
-            add("kubernetes-cluster");
-        }
-        if low.contains("storage") || low.contains("blob") {
-            add("object-storage");
-        }
-        if low.contains("key-vault") || low.contains("keyvault") || low.contains("secret") {
-            add("secret-store");
-        }
-        if low.contains("postgres") || low.contains("sql") || low.contains("database") {
-            add("postgresql-server");
-        }
-        if low.contains("vm") || low.contains("compute") {
-            add("compute.vm");
-        }
-        if low.contains("nsg")
-            || low.contains("network")
-            || low.contains("vnet")
-            || low.contains("firewall")
-        {
-            add("network.nsg");
-        }
-        if low.contains("identity")
-            || low.contains("rbac")
-            || low.contains("role")
-            || low.contains("entra")
-        {
-            add("managed-identity");
-        }
-    }
-    let blob = format!("{area} {title}").to_ascii_lowercase();
-    for (kw, canon) in [
-        ("kubernetes", "kubernetes-cluster"),
-        ("aks", "kubernetes-cluster"),
-        ("storage", "object-storage"),
-        ("blob", "object-storage"),
-        ("key vault", "secret-store"),
-        ("secret", "secret-store"),
-        ("postgres", "postgresql-server"),
-        ("sql", "postgresql-server"),
-        ("database", "postgresql-server"),
-        ("virtual machine", "compute.vm"),
-        ("redis", "cache"),
-        ("container registry", "container-registry"),
-        ("network", "network.vnet"),
-        ("firewall", "network.load-balancer"),
-        ("private endpoint", "private-endpoint"),
-        ("identity", "managed-identity"),
-        ("rbac", "managed-identity"),
-    ] {
-        if blob.contains(kw) {
-            add(canon);
-        }
-    }
-    hints
+    super::framework_live_evaluator::extract_canonical_resource_hints(linked_rules, area, title, "")
 }
 
 pub(super) fn format_rule_resource_type(raw: &str) -> String {

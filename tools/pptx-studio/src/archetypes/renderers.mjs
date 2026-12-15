@@ -1,8 +1,11 @@
 /** Keynote slide archetype renderers: single layout source shared by OOXML compiler and HTML Canvas. */
 import { applyBlueprintToScene } from "./blueprint.mjs";
+import { renderArchitectureNative } from "./architecture-native.mjs";
+import { renderArchitectureOverviewNative } from "./architecture-overview-native.mjs";
 import { renderChapterMorph, renderCover } from "./cover-chapter.mjs";
 import { buildCustomElementPrimitives } from "./custom-elements.mjs";
 import { renderArchitectureSvg, renderIconMatrix } from "./diagrams-matrix.mjs";
+import { renderScaleCostNative } from "./scale-cost-native.mjs";
 import {
   renderClosing,
   renderDarkParadigmShift,
@@ -12,9 +15,51 @@ import {
   renderVisualStorySplit,
 } from "./editorial-variants.mjs";
 import { renderBentoKpi, renderUiShowcase } from "./kpi-showcase.mjs";
+import {
+  renderAgendaIndex,
+  renderComparisonTableNative,
+  renderExecutiveSummary3Col,
+  renderMilestoneTimeline,
+  renderProcessChevronFlow,
+  renderQuadrantMatrix,
+} from "./executive-layouts.mjs";
+import {
+  renderCaseStudySpotlight,
+  renderFunnelConversion,
+  renderHeroMetricFocus,
+  renderLayeredPyramid,
+  renderQuoteEditorial,
+  renderVennIntersection,
+} from "./storytelling-models.mjs";
+import {
+  renderAnalyticsDashboard,
+  renderGanttSchedule,
+  renderGrid4QuadrantCards,
+  renderPricingTiers,
+  renderTeamProfiles,
+} from "./business-grids.mjs";
+import {
+  renderCodeWalkthrough,
+  renderDeviceMockupGallery,
+  renderFaqGrid,
+  renderFreeformBlank,
+  renderFullBleedPhotoOverlay,
+} from "./technical-media.mjs";
 import { SLIDE_HEIGHT_IN, SLIDE_WIDTH_IN, makeFooter } from "./shared.mjs";
 
 const EDITORIAL_HELPERS = { makeFooter };
+
+export function registerArchetype(name, rendererFn) {
+  if (typeof name === "string" && name.trim() && typeof rendererFn === "function") {
+    ARCHETYPE_MAP[name.trim()] = rendererFn;
+    return true;
+  }
+  return false;
+}
+
+export function listRegisteredArchetypes() {
+  return Object.keys(ARCHETYPE_MAP);
+}
 
 const ARCHETYPE_MAP = {
   cover: renderCover,
@@ -28,8 +73,43 @@ const ARCHETYPE_MAP = {
   "bento-kpi": renderBentoKpi,
   "ui-showcase": renderUiShowcase,
   "architecture-svg": renderArchitectureSvg,
+  "architecture-native": renderArchitectureNative,
+  "architecture-overview-native": (slide, idx, total, theme) => renderArchitectureOverviewNative(slide, idx, total, theme, EDITORIAL_HELPERS),
+  "scale-cost-native": (slide, idx, total, theme) => renderScaleCostNative(slide, idx, total, theme, EDITORIAL_HELPERS),
   "icon-matrix": renderIconMatrix,
+  "agenda-index": renderAgendaIndex,
+  "executive-summary-3col": renderExecutiveSummary3Col,
+  "comparison-table-native": renderComparisonTableNative,
+  "quadrant-matrix": renderQuadrantMatrix,
+  "process-chevron-flow": renderProcessChevronFlow,
+  "milestone-timeline": renderMilestoneTimeline,
+  "case-study-spotlight": renderCaseStudySpotlight,
+  "quote-editorial": renderQuoteEditorial,
+  "hero-metric-focus": renderHeroMetricFocus,
+  "funnel-conversion": renderFunnelConversion,
+  "layered-pyramid": renderLayeredPyramid,
+  "venn-intersection": renderVennIntersection,
+  "grid-4-quadrant-cards": renderGrid4QuadrantCards,
+  "team-profiles": renderTeamProfiles,
+  "pricing-tiers": renderPricingTiers,
+  "gantt-schedule": renderGanttSchedule,
+  "analytics-dashboard": renderAnalyticsDashboard,
+  "code-walkthrough": renderCodeWalkthrough,
+  "device-mockup-gallery": renderDeviceMockupGallery,
+  "full-bleed-photo-overlay": renderFullBleedPhotoOverlay,
+  "faq-grid": renderFaqGrid,
+  "freeform-blank": renderFreeformBlank,
 };
+
+export function registerCustomArchetype(name, rendererFn) {
+  if (typeof name === "string" && name.trim() && typeof rendererFn === "function") {
+    ARCHETYPE_MAP[name.trim()] = rendererFn;
+  }
+}
+
+export function listArchetypeNames() {
+  return Object.keys(ARCHETYPE_MAP);
+}
 
 function applyMotionOverrideToPrimitive(prim, overrides) {
   if (!prim || typeof prim !== "object") return prim;

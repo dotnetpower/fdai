@@ -577,7 +577,14 @@ pub(super) fn eval_rule_on_resource(
         }
         "adv.sec.ai-cognitive-hardening" => {
             let rt_low = res.resource_type.to_ascii_lowercase();
-            if !(rt_low.contains("cognitive") || rt_low.contains("openai") || rt_low == "ai.endpoint") {
+            if !(rt_low.contains("cognitive")
+                || rt_low.contains("openai")
+                || rt_low == "ai.endpoint"
+                || rt_low == "llm-endpoint"
+                || rt_low == "ai-project"
+                || rt_low == "ml-workspace"
+                || rt_low.contains("machinelearning"))
+            {
                 return None;
             }
             let disable_local_auth = p
@@ -785,7 +792,7 @@ pub(super) fn eval_rule_on_resource(
                 }),
             ))
         }
-        _ => None,
+        _ => super::part3_extended_security_rules::eval_extended_security_rule(rule.id, res),
     }
 }
 

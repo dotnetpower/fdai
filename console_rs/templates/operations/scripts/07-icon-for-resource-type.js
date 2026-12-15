@@ -1837,6 +1837,22 @@
         if (cb && Number(cb.ontology_tag_drift_grouped_count) > 0) {
           covParts.push(`태그 기준선 ${Number(cb.ontology_tag_drift_grouped_count).toLocaleString()}건 별도 집계`);
         }
+        const easmProj = vrBackend?.easm_outside_in_projection && typeof vrBackend.easm_outside_in_projection === "object"
+          ? vrBackend.easm_outside_in_projection
+          : null;
+        if (easmProj) {
+          const et = Number(easmProj?.tier_counts?.total || 0);
+          const sh = Number(easmProj?.reconciliation_counts?.unmanaged_shadow_it || 0);
+          const dr = Number(easmProj?.reconciliation_counts?.managed_drift || 0);
+          const _easmCovEn = String(document.documentElement.lang || "").toLowerCase().startsWith("en");
+          covParts.push(
+            et > 0
+              ? (_easmCovEn
+                  ? `External Exposure (EASM) ${et.toLocaleString()} · Shadow IT ${sh.toLocaleString()} · Drift ${dr.toLocaleString()}`
+                  : `외부 노출(EASM) ${et.toLocaleString()}건 · Shadow IT ${sh.toLocaleString()} · Drift ${dr.toLocaleString()}`)
+              : (_easmCovEn ? "External Exposure (EASM) not collected" : "외부 노출(EASM) 관측 미수집")
+          );
+        }
         vrUnEl.replaceChildren(
           domEl("strong", { text: "점검 범위 요약" }),
           domEl("span", { className: "ops-muted", text: covParts.join(" · ") })

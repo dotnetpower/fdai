@@ -31,6 +31,114 @@
       "value": "12",
       "aliases": ["12종"],
       "source": "tools/architecture-diagrams/assets/azure/ official icon inventory"
+    },
+    {
+      "id": "independent-runtime-workloads",
+      "value": "5",
+      "aliases": ["5개", "5대"],
+      "source": "docs/roadmap/deployment/deploy-and-onboard-ko.md (5 independent Kubernetes workloads: Core, Operator, Ingestion, Processing, Isolated Executor)"
+    },
+    {
+      "id": "t2-escalation-band",
+      "value": "5~10%",
+      "aliases": ["5", "10%"],
+      "source": "docs/roadmap/deployment/deployment-ko.md & docs/roadmap/interfaces/cost-model-ko.md (T2 frontier inference designed for ~5-10% of events)"
+    },
+    {
+      "id": "log-retention-days",
+      "value": "30",
+      "aliases": ["30일"],
+      "source": "docs/roadmap/deployment/deploy-and-onboard-ko.md (Log Analytics default 30-day retention)"
+    },
+    {
+      "id": "prod-backup-retention-days",
+      "value": "35",
+      "aliases": ["35일"],
+      "source": "docs/roadmap/deployment/runtime-deployment-profiles-ko.md (PostgreSQL Flexible Server production 35-day geo-redundant backup)"
+    },
+    {
+      "id": "monthly-budget-alert-thresholds",
+      "value": "90% / 100%",
+      "aliases": ["90%", "100%"],
+      "source": "infra/main.tf (azurerm_consumption_budget_resource_group notifications at 90% Actual and 100% Forecasted)"
+    },
+    {
+      "id": "basic-logs-savings",
+      "value": "74%",
+      "aliases": ["~74%"],
+      "source": "docs/roadmap/interfaces/cost-model-ko.md (Basic Logs tier ~74% ingest cost reduction vs Analytics Logs)"
+    },
+    {
+      "id": "ri-savings-band",
+      "value": "30~55%",
+      "aliases": ["30", "55%"],
+      "source": "docs/roadmap/interfaces/cost-model-ko.md (PostgreSQL Reserved Instances / Savings Plans 30-55% compute reduction)"
+    },
+    {
+      "id": "stage1-monthly-usd",
+      "value": "$100~$250",
+      "aliases": ["100", "250", "87", "150", "15"],
+      "source": "config/cost-model-sku-reconciliation.json & docs/roadmap/interfaces/cost-model-ko.md (Stage 1 PoC/Lite: Infra $87-$150 + AI cap $15-$100, Korea Central PAYG)"
+    },
+    {
+      "id": "stage2-monthly-usd",
+      "value": "$550~$1,400",
+      "aliases": ["550", "1400", "1.4", "445", "1040", "350"],
+      "source": "docs/roadmap/interfaces/cost-model-ko.md (Stage 2 Standard: Infra $445-$1,040 + AI cap $100-$350, GP PostgreSQL 2 vCore + compressed 30-120 GB logs, Korea Central PAYG)"
+    },
+    {
+      "id": "stage3-monthly-usd",
+      "value": "$2,000~$4,500",
+      "aliases": ["2000", "4500", "2.0", "4.5", "1650", "3500", "1000"],
+      "source": "docs/roadmap/interfaces/cost-model-ko.md & hyperscale-cell-architecture-ko.md (Stage 3 Enterprise 50+ subs: Infra $1,650-$3,500 + AI cap $350-$1,000, Container Apps HA or optional AKS + Zone-Redundant PG HA + Basic Logs tiering, Korea Central PAYG)"
+    },
+    {
+      "id": "arg-delta-interval-seconds",
+      "value": "5초",
+      "aliases": ["5"],
+      "source": "services_rs/core-control-plane/src/subscription_shield_collector/arg_uami_pool.rs (5-second ResourceChanges delta queries with 14 req/5s safe cap and 1,000 rows/req)"
+    },
+    {
+      "id": "arg-uami-pool-max",
+      "value": "20",
+      "aliases": ["20개", "16.8만", "84만", "336만", "1~2만", "5~10만", "15~30만"],
+      "source": "crates/contracts/fdai-contracts/src/subscription_security.rs (MAX_ARG_UAMI_POOL_SIZE=20, SAFE_ARG_REQUESTS_PER_5S_PER_UAMI=14, MAX_ARG_RESOURCES_PER_REQUEST=1000; UNNEST batch 50k changes <= 60s)"
+    },
+    {
+      "id": "security-detection-rules-total",
+      "value": "434",
+      "aliases": ["434개", "200", "380", "241", "148", "30", "14", "15"],
+      "source": "crates/core/fdai-domain-core/src/subscription_security_shield (241 threat signature rules + 148 extended detectors across 14 domains + 30 attack paths + 15 security invariants)"
+    },
+    {
+      "id": "containment-sla-minutes",
+      "value": "5분",
+      "aliases": ["300"],
+      "source": "crates/core/fdai-domain-core/src/subscription_security_shield/external_attack_surface/containment_and_correlation.rs (SUB5M_CONTAINMENT_SLA_SECONDS=300)"
+    },
+    {
+      "id": "aca-scheduled-jobs",
+      "value": "14",
+      "aliases": ["14종"],
+      "source": "infra/modules/compute/container-apps/*.tf (14 Azure Container Apps Jobs for inventory, rule-watcher, slo-burn, analyzer/forecast, scheduler, blueprint, canary, dr-drill, wara, oob, ohl-evidence, observation-campaign, evidence-cleanup, migrations)"
+    },
+    {
+      "id": "aks-independent-workloads",
+      "value": "7",
+      "aliases": ["7개", "7대"],
+      "source": "infra/runtimes/aks/workloads/*.tf (operator-service, core-control-plane, isolated-executor, doc-ingestion/worker, system-knowledge, code-security-worker, optional lifecycle-agent)"
+    },
+    {
+      "id": "entra-rbac-groups",
+      "value": "5",
+      "aliases": ["5대"],
+      "source": "infra/main.tf (5 Microsoft Entra RBAC groups: Readers, Contributors, Approvers, Owners, Break-Glass)"
+    },
+    {
+      "id": "private-dns-zones",
+      "value": "6",
+      "aliases": ["6종"],
+      "source": "infra/main.tf & infra/modules/private-endpoint (Private DNS zones across Key Vault, ACR, Event Hubs, Storage Blob/DFS, OpenAI/Foundry, PostgreSQL)"
     }
   ]
 }

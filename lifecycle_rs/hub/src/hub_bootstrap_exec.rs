@@ -31,6 +31,8 @@ pub struct BootstrapExecutionRecord {
     pub runtime_platform: String,
     pub database_placement: String,
     pub region: String,
+    #[serde(default)]
+    pub resource_group: Option<String>,
     pub started_at: String,
     pub finished_at: Option<String>,
     pub exit_code: Option<i32>,
@@ -306,6 +308,19 @@ pub fn prepare_exec_spec_with_edition(
     )
 }
 
+pub struct BootstrapExecTarget<'a> {
+    pub runtime_platform: &'a str,
+    pub database_placement: &'a str,
+    pub region: &'a str,
+    pub subscription_id: Option<&'a str>,
+    pub resource_group: Option<&'a str>,
+    pub release_hub_url: Option<&'a str>,
+    pub edition: Option<&'a str>,
+    pub default_lang: Option<&'a str>,
+    pub stencil_profile_path: Option<&'a Path>,
+    pub live_apply_requested: bool,
+}
+
 pub fn prepare_exec_spec_with_options(
     runtime_platform: &str,
     database_placement: &str,
@@ -315,23 +330,54 @@ pub fn prepare_exec_spec_with_options(
     stencil_profile_path: Option<&Path>,
     live_apply_requested: bool,
 ) -> Result<ExecCommandSpec, &'static str> {
-    let live_env_enabled = std::env::var("FDAI_BOOTSTRAP_EXECUTE")
-        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-        .unwrap_or(false);
-    let dry_run = !(live_apply_requested && live_env_enabled);
-    let mut argv = build_deploy_console_argv_with_edition(
+    prepare_exec_spec_with_target(&BootstrapExecTarget {
         runtime_platform,
         database_placement,
         region,
+        subscription_id: None,
+        resource_group: None,
+        release_hub_url: None,
         edition,
+        default_lang,
+        stencil_profile_path,
+        live_apply_requested,
+    })
+}
+
+pub fn prepare_exec_spec_with_target(
+    target: &BootstrapExecTarget<'_>,
+) -> Result<ExecCommandSpec, &'static str> {
+    let live_env_enabled = std::env::var("FDAI_BOOTSTRAP_EXECUTE")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+    let dry_run = !(target.live_apply_requested && live_env_enabled);
+    let mut argv = build_deploy_console_argv_with_edition(
+        target.runtime_platform,
+        target.database_placement,
+        target.region,
+        target.edition,
         dry_run,
     )?;
-    if let Some(raw_lang) = default_lang.map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(raw_sub) = target.subscription_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let valid_sub = crate::hub_bootstrap::validate_azure_subscription_id(raw_sub)?;
+        if !valid_sub.is_empty() {
+            argv.push(String::from("--subscription"));
+            argv.push(valid_sub);
+        }
+    }
+    if let Some(raw_rg) = target.resource_group.map(str::trim).filter(|s| !s.is_empty()) {
+        let valid_rg = crate::hub_bootstrap::validate_azure_resource_group(raw_rg)?;
+        if !valid_rg.is_empty() {
+            argv.push(String::from("--resource-group"));
+            argv.push(valid_rg);
+        }
+    }
+    if let Some(raw_lang) = target.default_lang.map(str::trim).filter(|s| !s.is_empty()) {
         let valid_lang = crate::hub_bootstrap::validate_bootstrap_lang(raw_lang)?;
         argv.push(String::from("--default-lang"));
         argv.push(valid_lang);
     }
-    if let Some(sp) = stencil_profile_path {
+    if let Some(sp) = target.stencil_profile_path {
         let meta = fs::symlink_metadata(sp).map_err(|_| "stencil_profile_not_found")?;
         if meta.file_type().is_symlink() || !meta.is_file() {
             return Err("stencil_profile_must_be_regular_file");
@@ -339,11 +385,21 @@ pub fn prepare_exec_spec_with_options(
         argv.push(String::from("--stencil-profile"));
         argv.push(sp.display().to_string());
     }
-    if let Ok(rh_url) = std::env::var("FDAI_RELEASE_HUB_URL") {
-        let trimmed = rh_url.trim();
-        if !trimmed.is_empty() && crate::hub_bootstrap::validate_release_hub_url(trimmed).is_ok() {
+    let effective_rh = target
+        .release_hub_url
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            std::env::var("FDAI_RELEASE_HUB_URL")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        });
+    if let Some(rh_url) = effective_rh {
+        if let Ok(valid_rh) = crate::hub_bootstrap::validate_release_hub_url(&rh_url) {
             argv.push(String::from("--release-hub-url"));
-            argv.push(trimmed.to_string());
+            argv.push(valid_rh);
         }
     }
     let script_path = resolve_deploy_script_path()?;
@@ -790,19 +846,46 @@ pub fn build_inspect_summary(
 
 #[must_use]
 pub fn build_rollback_plan_payload(runtime: &str, db: &str, region: &str, edition: &str) -> Value {
+    build_rollback_plan_payload_with_target(runtime, db, region, edition, None)
+}
+
+#[must_use]
+pub fn build_rollback_plan_payload_with_target(
+    runtime: &str,
+    db: &str,
+    region: &str,
+    edition: &str,
+    resource_group: Option<&str>,
+) -> Value {
+    let rg_opt = resource_group.map(str::trim).filter(|s| !s.is_empty());
+    let inspect_rg_cmd = match rg_opt {
+        Some(rg) => format!("az group show -n {rg} -o table"),
+        None => format!(
+            "az group list --query \"[?location=='{region}' && starts_with(name, 'rg-fdai')]\" -o table"
+        ),
+    };
+    let rollback_cmd = if runtime == "container-apps" {
+        match rg_opt {
+            Some(rg) => format!("az containerapp revision list -g {rg} -n ca-fdai-console-v4 -o table"),
+            None => String::from("az containerapp revision list -g <rg> -n ca-fdai-console-v4 -o table"),
+        }
+    } else {
+        String::from("kubectl -n fdai rollout history deployment/fdai-console-v4")
+    };
     json!({
         "schema_version": "fdai.bootstrap-rollback-plan.v1",
         "destructive_auto_delete": false,
         "runtime_platform": runtime,
         "database_placement": db,
         "region": region,
+        "resource_group": rg_opt,
         "edition": edition,
         "steps": [
             {
                 "step": 1,
                 "title": "Inspect retained Azure resource group state",
                 "title_ko": "보존된 Azure 리소스 그룹 상태 점검",
-                "command": format!("az group list --query \"[?location=='{region}' && starts_with(name, 'rg-fdai')]\" -o table"),
+                "command": inspect_rg_cmd,
             },
             {
                 "step": 2,
@@ -814,11 +897,7 @@ pub fn build_rollback_plan_payload(runtime: &str, db: &str, region: &str, editio
                 "step": 3,
                 "title": "Roll back Container App / AKS revision without deleting PostgreSQL data",
                 "title_ko": "PostgreSQL 데이터를 유지한 채 이전 정상 리비전으로 안전 복구",
-                "command": if runtime == "container-apps" {
-                    "az containerapp revision list -g <rg> -n <app> -o table"
-                } else {
-                    "kubectl -n fdai rollout history deployment/fdai-console-v4"
-                },
+                "command": rollback_cmd,
             },
         ],
     })

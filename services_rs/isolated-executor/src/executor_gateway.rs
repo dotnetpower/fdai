@@ -21,6 +21,50 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const MAX_RECORDS: usize = 2048;
 const DRY_RUN_TTL_SECS: u64 = 1800;
 
+/// Governed security containment ActionTypes eligible for isolated Direct-API dispatch
+/// once Shadow-First promotion, seven safeguards, and A3-E / A3-H authorization pass.
+pub const DIRECT_API_SECURITY_ACTIONS: &[&str] = &[
+    "remediate.revoke-entra-sessions",
+    "remediate.remove-rogue-app-credential",
+    "remediate.revoke-oauth-consent",
+    "remediate.block-ca-named-location",
+    "remediate.restrict-network-access",
+    "remediate.kubernetes-network-policy",
+    "remediate.rotate-secret",
+    "remediate.enable-backup-protection",
+    "remediate.deploy-security-sensor",
+    "remediate.enforce-ca-mfa-policy",
+    "remediate.emergency-patch-workload",
+    "remediate.enforce-edr-hardening-policy",
+    "remediate.enforce-ai-mcp-guardrail",
+];
+
+/// Governed `tool_call` security orchestration actions registered at the isolated executor boundary.
+pub const GOVERNED_SECURITY_TOOL_ACTIONS: &[&str] = &[
+    "tool.sync-siem-incident",
+    "tool.mde-isolate-machine",
+    "tool.purview-dlp-alert",
+    "tool.block-cicd-deployment-and-rotate-token",
+    "tool.revoke-developer-deploy-token",
+];
+
+/// Server-side allowlist of reversible containment actions eligible for `autonomy.a3_e` standing
+/// emergency authorization. Any action outside this list requires explicit `autonomy.a3_h` approval
+/// even if a caller passes `irreversible: false`.
+pub const A3_E_ELIGIBLE_SECURITY_ACTIONS: &[&str] = &[
+    "remediate.revoke-entra-sessions",
+    "remediate.remove-rogue-app-credential",
+    "remediate.revoke-oauth-consent",
+    "remediate.block-ca-named-location",
+    "remediate.restrict-network-access",
+    "remediate.kubernetes-network-policy",
+    "remediate.rotate-secret",
+    "remediate.deploy-security-sensor",
+    "remediate.enforce-ca-mfa-policy",
+    "remediate.enforce-edr-hardening-policy",
+    "tool.mde-isolate-machine",
+];
+
 #[derive(Clone, Debug)]
 struct DryRunRecord {
     logical_target: String,
@@ -178,8 +222,12 @@ async fn get_capabilities(State(state): State<IsolatedExecutorState>) -> (Status
                 "blast_radius_limit",
                 "successful_dry_run",
                 "logical_target_lock",
-                "stable_idempotency_key_and_two_phase_audit"
+                "stable_idempotency_key_and_two_phase_audit",
+                "a3_e_standing_emergency_envelope_fail_closed"
             ],
+            "direct_api_security_actions": DIRECT_API_SECURITY_ACTIONS,
+            "governed_security_tool_actions": GOVERNED_SECURITY_TOOL_ACTIONS,
+            "a3_e_eligible_security_actions": A3_E_ELIGIBLE_SECURITY_ACTIONS,
             "active_target_locks": guard.active_locks.len(),
             "dry_run_count": guard.dry_runs.len(),
             "execution_count": guard.executions.len(),
@@ -333,6 +381,77 @@ fn evaluate_and_record_execute_sync(
     let Some(action_type) = non_empty_str(&body, "action_type") else {
         return deny(&mut guard, StatusCode::BAD_REQUEST, "missing_action_type", "action_type is required");
     };
+    if body
+        .get("autonomy_class")
+        .and_then(Value::as_str)
+        .is_some_and(|c| c.eq_ignore_ascii_case("autonomy.a3_e"))
+    {
+        let irreversible = body
+            .get("irreversible")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if irreversible {
+            return deny(
+                &mut guard,
+                StatusCode::FORBIDDEN,
+                "irreversible_requires_a3_h",
+                "irreversible actions never qualify for A3-E standing authorization",
+            );
+        }
+        if !A3_E_ELIGIBLE_SECURITY_ACTIONS
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(action_type))
+        {
+            return deny(
+                &mut guard,
+                StatusCode::FORBIDDEN,
+                "action_not_a3_e_eligible",
+                "action_type is not in the server-side reversible A3-E allowlist and requires A3-H approval",
+            );
+        }
+        let now_s = unix_now_s();
+        let expires_at_s = body
+            .get("standing_envelope_expires_at_s")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if expires_at_s <= now_s {
+            return deny(
+                &mut guard,
+                StatusCode::FORBIDDEN,
+                "standing_envelope_expired",
+                "A3-E standing authorization envelope is missing or expired",
+            );
+        }
+        let single_op = body
+            .get("single_operator_prod")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let distinct_approvers = body
+            .get("distinct_approvers")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let required_quorum = if single_op { 1 } else { 2 };
+        if distinct_approvers < required_quorum {
+            return deny(
+                &mut guard,
+                StatusCode::FORBIDDEN,
+                "standing_quorum_insufficient",
+                "A3-E standing authorization requires distinct human quorum",
+            );
+        }
+        let precedent_ok = body
+            .get("precedent_or_drill_verified")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if !precedent_ok {
+            return deny(
+                &mut guard,
+                StatusCode::FORBIDDEN,
+                "missing_precedent_or_drill_evidence",
+                "A3-E requires reviewed incident precedent or verified DR/Chaos drill evidence",
+            );
+        }
+    }
     let Some(stop_condition) = non_empty_str(&body, "stop_condition") else {
         return deny(&mut guard, StatusCode::BAD_REQUEST, "missing_stop_condition", "stop_condition is required");
     };
@@ -891,5 +1010,141 @@ mod tests {
         assert_eq!(st_rb, StatusCode::OK);
         assert_eq!(rb_body["status"], "rolled_back");
         assert_eq!(rb_body["two_phase_audit"].as_array().map(Vec::len), Some(3));
+    }
+
+    #[tokio::test]
+    async fn isolated_executor_enforces_a3e_standing_envelope_and_advertises_security_actions() {
+        let state = IsolatedExecutorState::new();
+        let (st_cap, Json(cap)) = get_capabilities(State(state.clone())).await;
+        assert_eq!(st_cap, StatusCode::OK);
+        let actions = cap["direct_api_security_actions"]
+            .as_array()
+            .expect("direct_api_security_actions array");
+        assert_eq!(actions.len(), DIRECT_API_SECURITY_ACTIONS.len());
+
+        let (st_dr, Json(dr)) = post_dry_run(
+            State(state.clone()),
+            Json(json!({
+                "logical_target": "entra/user-compromised-01",
+                "action_type": "remediate.revoke-entra-sessions",
+                "stop_condition": "slo_burn > 2%",
+                "rollback_plan": "reissue_session",
+                "affected_resources": 1,
+                "blast_radius_limit": 5
+            })),
+        )
+        .await;
+        assert_eq!(st_dr, StatusCode::OK);
+        let dry_run_id = dr["dry_run_id"].as_str().expect("dry_run_id").to_string();
+        let dry_run_digest = dr["dry_run_digest"].as_str().expect("dry_run_digest").to_string();
+        let future_exp = unix_now_s().saturating_add(3600);
+
+        let (st_irrev, Json(irrev_body)) = post_execute(
+            State(state.clone()),
+            Json(json!({
+                "approval_id": "a3e-standing-01",
+                "approver_id": "owner-human-01",
+                "executor_id": "thor-sp-01",
+                "logical_target": "entra/user-compromised-01",
+                "action_type": "remediate.revoke-entra-sessions",
+                "autonomy_class": "autonomy.a3_e",
+                "irreversible": true,
+                "standing_envelope_expires_at_s": future_exp,
+                "distinct_approvers": 2,
+                "precedent_or_drill_verified": true,
+                "stop_condition": "slo_burn > 2%",
+                "rollback_plan": "reissue_session",
+                "rollback_tested": true,
+                "affected_resources": 1,
+                "blast_radius_limit": 5,
+                "dry_run_id": dry_run_id,
+                "dry_run_digest": dry_run_digest,
+                "idempotency_key": "idem-a3e-irrev"
+            })),
+        )
+        .await;
+        assert_eq!(st_irrev, StatusCode::FORBIDDEN);
+        assert_eq!(irrev_body["error"], "irreversible_requires_a3_h");
+
+        let (st_ok, Json(ok_body)) = post_execute(
+            State(state),
+            Json(json!({
+                "approval_id": "a3e-standing-01",
+                "approver_id": "owner-human-01",
+                "executor_id": "thor-sp-01",
+                "logical_target": "entra/user-compromised-01",
+                "action_type": "remediate.revoke-entra-sessions",
+                "autonomy_class": "autonomy.a3_e",
+                "irreversible": false,
+                "standing_envelope_expires_at_s": future_exp,
+                "distinct_approvers": 2,
+                "precedent_or_drill_verified": true,
+                "stop_condition": "slo_burn > 2%",
+                "rollback_plan": "reissue_session",
+                "rollback_tested": true,
+                "affected_resources": 1,
+                "blast_radius_limit": 5,
+                "dry_run_id": dry_run_id,
+                "dry_run_digest": dry_run_digest,
+                "idempotency_key": "idem-a3e-ok"
+            })),
+        )
+        .await;
+        assert_eq!(st_ok, StatusCode::OK);
+        assert_eq!(ok_body["effect_verified"], false);
+
+        // Verify all 18 security actions pass the provider commit fence.
+        for act in DIRECT_API_SECURITY_ACTIONS
+            .iter()
+            .chain(GOVERNED_SECURITY_TOOL_ACTIONS.iter())
+        {
+            let fence = crate::executor_persistence::evaluate_provider_commit_fence(
+                act,
+                "sub-01/rg-prod/target-01",
+            );
+            assert!(fence.eligible, "expected commit fence eligibility for {act}");
+        }
+
+        // Verify server-side A3-E allowlist blocks non-allowlisted actions even when caller sends irreversible=false.
+        let state_block = IsolatedExecutorState::new();
+        let (st_dr2, Json(dr2)) = post_dry_run(
+            State(state_block.clone()),
+            Json(json!({
+                "logical_target": "sub-01/rg-prod/ai-gateway-01",
+                "action_type": "remediate.enforce-ai-mcp-guardrail",
+                "stop_condition": "slo_burn > 2%",
+                "rollback_plan": "restore_prior_gateway_policy",
+                "affected_resources": 1,
+                "blast_radius_limit": 5
+            })),
+        )
+        .await;
+        assert_eq!(st_dr2, StatusCode::OK);
+        let (st_non_a3e, Json(non_a3e_body)) = post_execute(
+            State(state_block),
+            Json(json!({
+                "approval_id": "a3e-standing-bypass-attempt",
+                "approver_id": "owner-human-01",
+                "executor_id": "thor-sp-01",
+                "logical_target": "sub-01/rg-prod/ai-gateway-01",
+                "action_type": "remediate.enforce-ai-mcp-guardrail",
+                "autonomy_class": "autonomy.a3_e",
+                "irreversible": false,
+                "standing_envelope_expires_at_s": future_exp,
+                "distinct_approvers": 2,
+                "precedent_or_drill_verified": true,
+                "stop_condition": "slo_burn > 2%",
+                "rollback_plan": "restore_prior_gateway_policy",
+                "rollback_tested": true,
+                "affected_resources": 1,
+                "blast_radius_limit": 5,
+                "dry_run_id": dr2["dry_run_id"].as_str().expect("dr2 id"),
+                "dry_run_digest": dr2["dry_run_digest"].as_str().expect("dr2 digest"),
+                "idempotency_key": "idem-a3e-non-eligible"
+            })),
+        )
+        .await;
+        assert_eq!(st_non_a3e, StatusCode::FORBIDDEN);
+        assert_eq!(non_a3e_body["error"], "action_not_a3_e_eligible");
     }
 }

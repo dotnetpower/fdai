@@ -1686,21 +1686,31 @@ pub(super) fn preflight_multihop_graph_skips_simple_list_and_summary_but_runs_on
         "실행중인 vm 목록을 알려줘",
         None,
         &empty_tools,
+        false,
     ));
     assert!(!chat_ontology_cognitive_bridge::prompt_needs_preflight_multihop_graph(
         "/risks 현재 화면 리스크와 진행 인시던트 요약해 줘",
         None,
         &empty_tools,
+        false,
+    ));
+    assert!(!chat_ontology_cognitive_bridge::prompt_needs_preflight_multihop_graph(
+        "탐지 커버리지 '수집 캠페인 · 진단 로그' (메트릭) 항목의 공백(50%) 원인과 보완할 대응 규칙을 설명해 줘.",
+        None,
+        &empty_tools,
+        true,
     ));
     assert!(chat_ontology_cognitive_bridge::prompt_needs_preflight_multihop_graph(
         "aks-prod-01 의존 관계와 장애 파급 범위 분석해 줘",
         None,
         &empty_tools,
+        false,
     ));
     assert!(chat_ontology_cognitive_bridge::prompt_needs_preflight_multihop_graph(
         "What is the root cause and blast radius for sql-prod?",
         None,
         &empty_tools,
+        false,
     ));
 }
 

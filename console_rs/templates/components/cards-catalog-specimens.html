@@ -125,5 +125,84 @@
         </div>
       </div>
     </article>
+
+    <!-- 6. Multi-State Summary KPI Strip & Stacked Distribution Bar (.cs-kpi-strip · .cs-stack-bar · .cs-subrail) -->
+    <article class="cat-webgl-card">
+      <div class="cat-webgl-head">
+        <div class="cat-webgl-title-col">
+          <h4 class="cat-webgl-title">6. 통합 요약 KPI · 다중 상태 누적 분포 바 · 보조 레일 (.cs-kpi-strip · .cs-stack-bar · .cs-subrail)</h4>
+          <p class="cat-webgl-sub"><code class="inline-code">/governance/rules</code> 운영 규칙 전체 요약 및 기준별 평가 분포 시각화(클릭 시 하단 목록 교차 필터링)에 사용되는 공용 컴포넌트입니다.</p>
+        </div>
+        <span class="cat-runtime-src">components/summary-primitives.css · governance/panels/rules.html</span>
+      </div>
+      <div class="cs-stack-legend" style="margin-bottom:8px">
+        <span class="cs-stack-legend-item"><span class="cs-stack-dot is-violated"></span>자동 위반</span>
+        <span class="cs-stack-legend-item"><span class="cs-stack-dot is-compliant"></span>자동 준수</span>
+        <span class="cs-stack-legend-item"><span class="cs-stack-dot is-pending"></span>인터뷰 · 증적 대기</span>
+        <span class="cs-stack-legend-item"><span class="cs-stack-dot is-inactive"></span>대상 외 · 미적용</span>
+      </div>
+      <div class="cs-bar-list">
+        <div style="display:grid;gap:4px">
+          <div class="cat-shield-row"><span>MCSB 보안 (86건)</span><span class="mono">위반 3 · 증적 23 · 대상 외 60</span></div>
+          <div class="cs-stack-bar" role="img" aria-label="MCSB 상태 분포">
+            <span class="cs-stack-seg is-violated" style="width:4%"></span>
+            <span class="cs-stack-seg is-pending" style="width:27%"></span>
+            <span class="cs-stack-seg is-inactive" style="width:69%"></span>
+          </div>
+        </div>
+        <div style="display:grid;gap:4px">
+          <div class="cat-shield-row"><span>WAF 모범 사례 (59건)</span><span class="mono">인터뷰 46 · 증적 13</span></div>
+          <div class="cs-stack-bar" role="img" aria-label="WAF 상태 분포">
+            <span class="cs-stack-seg is-pending" style="width:100%"></span>
+          </div>
+        </div>
+      </div>
+    </article>
+
+    <!-- 6b. AI Agent Discovery Profile Subpanel (.cs-subpanel · .insp-kv · neutral border, zero accent rails) -->
+    <article class="cat-webgl-card">
+      <div class="cat-webgl-head">
+        <div class="cat-webgl-title-col">
+          <h4 class="cat-webgl-title">6b. AI 에이전트 프로파일 인스펙터 서브패널 (.cs-subpanel · .insp-kv)</h4>
+          <p class="cat-webgl-sub"><code class="inline-code">/overview/resources</code>에서 식별된 워크로드 AI 에이전트와 관리형·GPU 오픈웨이트 LLM 엔드포인트, 24h 루프/토큰 요약, 3대 축 거버넌스를 중립 보더 기반으로 표시합니다.</p>
+        </div>
+        <span class="cat-runtime-src">overview/panels/resources.html</span>
+      </div>
+      <div class="cat-insp-stack">
+        <div class="cat-insp-kv"><span>탐지 신뢰도 · 롤아웃</span><strong>Confirmed (92) · Shadow</strong></div>
+        <div class="cat-insp-kv"><span>호출 LLM 대상</span><strong class="mono">self-hosted GPU (vllm) · 10.24.3.15:8000</strong></div>
+        <div class="cat-insp-kv"><span>24h 루프 · 토큰 요약</span><strong>최대 루프 4회 · 420호출 · 톱니파 감지</strong></div>
+        <div class="cat-insp-kv"><span>3대 축 거버넌스</span><strong>Resilience · Change Safety · Cost 연계</strong></div>
+      </div>
+    </article>
+
+    <!-- 7. Compact Metadata Summary Strip & Provenance Popover (.cs-meta-strip · .cs-meta-details) -->
+    <article class="cat-webgl-card">
+      <div class="cat-webgl-head">
+        <div class="cat-webgl-title-col">
+          <h4 class="cat-webgl-title">7. 요약 메타 스트립 · 세부 출처 팝오버 (.cs-meta-strip · .cs-meta-details)</h4>
+          <p class="cat-webgl-sub">카탈로그 리비전·피드 동기화·산식 버전 등 긴 기술 메타데이터를 스캔 가능한 칩으로 요약하고, 원문 기술 출처는 클릭 시 팝오버에 투명하게 보존하는 전 도메인 공용 컴포넌트입니다.</p>
+        </div>
+        <span class="cat-runtime-src">components/meta-strip.css · window.fdaiRenderMetaStrip</span>
+      </div>
+      <div class="cs-meta-strip" aria-label="요약 메타 스트립 표본">
+        <span class="cs-meta-item tone-live"><span class="cs-dot" aria-hidden="true"></span><span class="cs-meta-item-v">실시간 피드 동기화</span></span>
+        <span class="cs-meta-item"><span class="cs-meta-item-k">기준</span><span class="cs-meta-item-v">2026-12-11</span></span>
+        <span class="cs-meta-item"><span class="cs-meta-item-k">MSRC</span><span class="cs-meta-item-v">+3,098</span></span>
+        <span class="cs-meta-item"><span class="cs-meta-item-k">CISA KEV</span><span class="cs-meta-item-v">1,826</span></span>
+        <span class="cs-meta-item"><span class="cs-meta-item-k">내 환경 교차</span><span class="cs-meta-item-v">99건</span></span>
+        <details class="cs-meta-details">
+          <summary>세부 출처 ▾</summary>
+          <div class="cs-meta-popover" role="region" aria-label="데이터 출처 · 버전 상세">
+            <div class="cs-meta-popover-title">데이터 출처 · 버전 상세</div>
+            <dl class="cs-meta-kv">
+              <dt>카탈로그 리비전</dt><dd class="is-mono">2026-10-patch-tuesday-v1+live(2026-12-11)</dd>
+              <dt>평가 데이터 소스</dt><dd class="is-mono">repository-catalog+live-feeds</dd>
+              <dt>CISA KEV 버전</dt><dd class="is-mono">v2026.12.11</dd>
+            </dl>
+          </div>
+        </details>
+      </div>
+    </article>
   </div>
 </div>

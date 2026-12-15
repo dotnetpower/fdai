@@ -107,7 +107,11 @@ if [ ! -f "$PRIVKEY" ]; then
 fi
 
 if [ "$regen" = "1" ]; then
-  cargo run --offline -p fdai-xtask -- integrity-manifest --out "$MANIFEST" --source "$SOURCE"
+  if [ -n "${FDAI_XTASK_BIN:-}" ] && [ -x "${FDAI_XTASK_BIN}" ]; then
+    "${FDAI_XTASK_BIN}" integrity-manifest --out "$MANIFEST" --source "$SOURCE"
+  else
+    cargo run --offline -p fdai-xtask -- integrity-manifest --out "$MANIFEST" --source "$SOURCE"
+  fi
 fi
 
 if [ ! -f "$MANIFEST" ]; then

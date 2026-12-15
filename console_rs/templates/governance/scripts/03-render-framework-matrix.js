@@ -18,9 +18,20 @@
       const fw = FRAMEWORKS[fwKey];
       if (!fw) return;
       set("govFwTitle", fw.title);
-      set("govFwDesc", fw.desc);
+      const fwDescEl = document.getElementById("govFwDesc");
+      if (fwDescEl) {
+        if (fw.metaStrip && typeof window.fdaiRenderMetaStrip === "function") {
+          window.fdaiRenderMetaStrip(fwDescEl, fw.metaStrip);
+        } else {
+          fwDescEl.textContent = fw.desc || "";
+        }
+      }
       if (sumEl) {
-        sumEl.textContent = fw.summaryText || String(fw.summary || "").replace(/<[^>]*>/g, "");
+        if (Array.isArray(fw.summaryItems) && fw.summaryItems.length && typeof window.fdaiRenderMetaStrip === "function") {
+          window.fdaiRenderMetaStrip(sumEl, { compact: true, items: fw.summaryItems });
+        } else {
+          sumEl.textContent = fw.summaryText || String(fw.summary || "").replace(/<[^>]*>/g, "");
+        }
       }
 
       const isEn = isGovEnglishLocale();
@@ -97,16 +108,23 @@
         if (tierVal === "manual_evidence" && it.automationTier !== "manual_evidence") return false;
         if (tierVal === "in_scope" && it.inScope === false) return false;
         if (tierVal === "not_in_scope" && it.assessmentState !== "not_in_scope") return false;
+        if (tierVal !== "not_in_scope" && typeof window.__govShouldHideOutOfScope === "function" && window.__govShouldHideOutOfScope() && it.assessmentState === "not_in_scope") return false;
         if (q && !(it.id + " " + (it.titleKo || it.title || "") + " " + (it.titleEn || "") + " " + dLbl).toLowerCase().includes(q)) return false;
         return true;
       });
+      if (typeof window.__renderGovFrameworkVisualSummary === "function") {
+        window.__renderGovFrameworkVisualSummary(fwKey, fw);
+      }
       set("govFwCount", fw.notMeasured ? "미측정" : `기준 ${rows.length}건`);
       if (!tbody) return;
       if (window.__govFwLastKey !== `${domCacheKey}|${domVal}|${tierVal}|${q}`) {
         window.__govFwLastKey = `${domCacheKey}|${domVal}|${tierVal}|${q}`;
-        window.__govFwLimit = 15;
+        window.__govFwPage = 1;
       }
-      const fwLim = window.__govFwLimit || 15;
+      const fwPageSize = Number(window.__govFwPageSize || 25);
+      const fwTotalPages = Math.max(1, Math.ceil(rows.length / fwPageSize));
+      const fwPage = Math.max(1, Math.min(fwTotalPages, Number(window.__govFwPage || 1)));
+      window.__govFwPage = fwPage;
       clearEl(tbody);
       if (!rows.length) {
         const tr = mkEl("tr");
@@ -117,7 +135,8 @@
         if (fw.notMeasured) clearRuleInspector("프레임워크 기준 미측정", fw.emptyMessage || "프레임워크 원장에 연결할 수 없습니다.");
         return;
       }
-      const fwSlice = rows.slice(0, fwLim);
+      const fwStart = (fwPage - 1) * fwPageSize;
+      const fwSlice = rows.slice(fwStart, fwStart + fwPageSize);
       const frag = document.createDocumentFragment();
       fwSlice.forEach((it, idx) => {
         const dispTitle = fwDisplayTitle(it);
@@ -152,20 +171,32 @@
       });
       tbody.appendChild(frag);
       const fwPager = document.getElementById("govFwPager");
-      if (fwPager) {
-        clearEl(fwPager);
-        if (rows.length > fwSlice.length) {
-          fwPager.appendChild(mkEl("span", null, `표시 ${fwSlice.length} / ${rows.length}개 기준`));
-          const moreBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm" }, `+20건 더 보기 (남은 ${rows.length - fwSlice.length}건)`);
-          moreBtn.addEventListener("click", () => {
-            window.__govFwLimit = (window.__govFwLimit || 15) + 20;
+      if (fwPager && typeof window.fdaiRenderTablePager === "function") {
+        window.fdaiRenderTablePager(fwPager, {
+          total: rows.length,
+          page: fwPage,
+          pageSize: fwPageSize,
+          pageSizes: [25, 50, 100],
+          itemUnit: "개 기준",
+          sticky: true,
+          hideWhenSinglePage: true,
+          ariaLabel: "표준 기준 평가 목록 페이지 이동",
+          onPageChange: (nextPage) => {
+            window.__govFwPage = nextPage;
             renderFrameworkMatrix(fwKey);
-          });
-          fwPager.appendChild(moreBtn);
-          fwPager.hidden = false;
-        } else {
-          fwPager.hidden = true;
-        }
+            const fwAnchor = document.getElementById("govFwToolbar");
+            if (fwAnchor && typeof window.fdaiFastScrollTo === "function") {
+              window.fdaiFastScrollTo(fwAnchor, { block: "start" });
+            } else {
+              fwAnchor?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }
+          },
+          onPageSizeChange: (nextSize) => {
+            window.__govFwPageSize = nextSize;
+            window.__govFwPage = 1;
+            renderFrameworkMatrix(fwKey);
+          }
+        });
       }
       renderInspectorControl(fwKey, fwSlice[0]);
     }
@@ -193,6 +224,7 @@
         "devops-capability": "devops"
       };
       const canonical = aliases[key] || key;
+      if (canonical === "overview" || canonical === "rules-overview") return "rules-overview";
       return /^(mcsb|caf|waf|wara|msrc|casa|alz-review|golive|mission-critical|waf-maturity|finops|devops)$/.test(canonical) ? `fw-${canonical}` : canonical;
     }
 
@@ -200,13 +232,15 @@
     let lastSecRail = "sec-cves";
 
     function syncRulesTopSectionTabs(railKey) {
-      const section = railKey.startsWith("fw-")
-        ? "frameworks"
-        : railKey.startsWith("sec-")
-          ? "security"
-          : railKey === "adv-waf"
-            ? "advisor"
-            : "rules";
+      const section = railKey === "rules-overview"
+        ? "overview"
+        : railKey.startsWith("fw-")
+          ? "frameworks"
+          : railKey.startsWith("sec-")
+            ? "security"
+            : railKey === "adv-waf"
+              ? "advisor"
+              : "rules";
       document.querySelectorAll("#govRulesTopNav [data-rules-section]").forEach((tab) => {
         const on = tab.getAttribute("data-rules-section") === section;
         tab.classList.toggle("is-active", on);
@@ -254,8 +288,13 @@
       if (main) main.addEventListener("scroll", onScroll, { passive: true });
       if (topBtn) {
         topBtn.addEventListener("click", () => {
-          if (panel.scrollTop > 0) panel.scrollTo({ top: 0, behavior: "smooth" });
-          if (main && main.scrollTop > 0) main.scrollTo({ top: 0, behavior: "smooth" });
+          if (typeof window.fdaiFastScrollTo === "function") {
+            if (panel.scrollTop > 0) window.fdaiFastScrollTo(panel, { top: 0 });
+            if (main && main.scrollTop > 0) window.fdaiFastScrollTo(main, { top: 0 });
+          } else {
+            if (panel.scrollTop > 0) panel.scrollTo({ top: 0, behavior: "smooth" });
+            if (main && main.scrollTop > 0) main.scrollTo({ top: 0, behavior: "smooth" });
+          }
         });
       }
       if (typeof ResizeObserver === "function") {
@@ -266,7 +305,53 @@
       onScroll();
     })();
 
-    function activateRulesRail(railKey) {
+    function rulesSectionOfRail(railKey) {
+      const rk = String(railKey || "");
+      if (rk === "rules-overview") return "overview";
+      if (rk.startsWith("fw-")) return "frameworks";
+      if (rk.startsWith("sec-")) return "security";
+      if (rk === "adv-waf") return "advisor";
+      return "rules";
+    }
+
+    function resetGovernanceSectionFilters(section) {
+      if (section === "security") {
+        const sEl = document.getElementById("govSecCveSearch");
+        const sevEl = document.getElementById("govSecCveSev");
+        const expEl = document.getElementById("govSecCveExploit");
+        const priEl = document.getElementById("govSecCvePriority");
+        const rtEl = document.getElementById("govSecCveRuntimeOnly");
+        if (sEl) sEl.value = "";
+        if (sevEl) sevEl.value = "all";
+        if (expEl) expEl.value = "all";
+        if (priEl) priEl.value = "ALL";
+        if (rtEl) rtEl.checked = false;
+        if (typeof secCveOffset !== "undefined") secCveOffset = 0;
+        lastSecRail = "sec-cves";
+      } else if (section === "advisor") {
+        if (window.fdaiAdvisor && typeof window.fdaiAdvisor.resetRulesFilters === "function") {
+          window.fdaiAdvisor.resetRulesFilters();
+        }
+      } else if (section === "frameworks") {
+        const fq = document.getElementById("govFwSearch");
+        const fd = document.getElementById("govFwDomainFilter");
+        const ft = document.getElementById("govFwTierFilter");
+        if (fq) fq.value = "";
+        if (fd) fd.value = "all";
+        if (ft) ft.value = "all";
+        window.__govFwLimit = 15;
+      } else if (section === "rules") {
+        const rq = document.getElementById("govRuleSearch");
+        if (rq) rq.value = "";
+        ["govRuleCat", "govRuleSev", "govRuleSrc", "govRuleMode", "govRuleActState"].forEach((id) => {
+          const el = document.getElementById(id);
+          if (el) el.value = "all";
+        });
+        window.__govShieldFamilyFilter = "all";
+      }
+    }
+
+    function activateRulesRail(railKey, opts) {
       railKey = governanceRulesRailKey(railKey);
       let legacyActState = null;
       if (railKey === "rules-active") {
@@ -275,6 +360,15 @@
       } else if (railKey === "rules-collected") {
         railKey = "rules-all";
         legacyActState = "disabled";
+      }
+      const prevSection = rulesSectionOfRail(activeRail);
+      const nextSection = rulesSectionOfRail(railKey);
+      const preserveFilters = Boolean(opts && opts.preserveFilters);
+      const resetFilters = Boolean(opts && opts.resetFilters);
+      const sectionChanged = prevSection !== nextSection;
+      if (!applyingGovernanceUrlState && !preserveFilters && (sectionChanged || resetFilters)) {
+        if (sectionChanged) resetGovernanceSectionFilters(prevSection);
+        resetGovernanceSectionFilters(nextSection);
       }
       const railChanged = activeRail !== railKey;
       activeRail = railKey;
@@ -308,18 +402,21 @@
           fwMoreLabel.textContent = "성숙도 평가 (7종)";
         }
       }
+      const overviewPane = document.getElementById("govRulesOverviewPane");
       const catPane = document.getElementById("govRulesCatalogPane");
       const fwPane = document.getElementById("govFrameworkPane");
       const secPane = document.getElementById("govSecurityVulnPane");
       const advPane = document.getElementById("govAdvisorWafPane");
       const wasNonRulesPane = Boolean(catPane?.hidden);
-      const loadAdvisor = railChanged || Boolean(advPane?.hidden);
+      const loadAdvisor = railChanged || resetFilters || Boolean(advPane?.hidden);
+      const isOverview = railKey === "rules-overview";
       const isFw = railKey.startsWith("fw-");
       const isSec = railKey.startsWith("sec-");
       const isAdv = railKey === "adv-waf";
       const policyBanner = document.getElementById("govMandatoryPolicyBanner");
-      if (policyBanner) policyBanner.hidden = isFw || isSec || isAdv;
-      if (catPane) catPane.hidden = isFw || isSec || isAdv;
+      if (policyBanner) policyBanner.hidden = isOverview || isFw || isSec || isAdv;
+      if (overviewPane) overviewPane.hidden = !isOverview;
+      if (catPane) catPane.hidden = isOverview || isFw || isSec || isAdv;
       if (typeof window.__syncGovSubShieldHostVisibility === "function") {
         window.__syncGovSubShieldHostVisibility(railKey);
       }
@@ -327,23 +424,39 @@
       if (secPane) secPane.hidden = !isSec;
       if (advPane) advPane.hidden = !isAdv;
       if (!isAdv && window.fdaiAdvisor && typeof window.fdaiAdvisor.closeDrawer === "function") window.fdaiAdvisor.closeDrawer();
-      const railUrlPatch = { framework: isFw ? railKey.replace(/^fw-/, "") : (railKey === "rules-all" ? null : railKey) };
-      if (!isAdv) Object.assign(railUrlPatch, { adv_pillar: null, adv_rule: null, adv_viewing: null, adv_sort: null, advisor_view: null });
-      if (!isSec) Object.assign(railUrlPatch, { sec_q: null, sec_sev: null, sec_exp: null });
-      if (isFw || isSec || isAdv) {
+      const railUrlPatch = { framework: isOverview ? null : (isFw ? railKey.replace(/^fw-/, "") : (railKey === "rules-all" ? "rules-all" : railKey)) };
+      if (!isAdv || resetFilters) Object.assign(railUrlPatch, { adv_pillar: null, adv_rule: null, adv_viewing: null, adv_sort: null, advisor_view: null });
+      if (!isSec || resetFilters) Object.assign(railUrlPatch, { sec_q: null, sec_sev: null, sec_exp: null, sec_pri: null, sec_rt: null, sec_page: null, sec_limit: null });
+      else if (railKey !== "sec-cves") Object.assign(railUrlPatch, { sec_page: null, sec_limit: null });
+      if (!isFw || resetFilters) Object.assign(railUrlPatch, { fw_q: null, fw_domain: null, fw_tier: null });
+      if (isOverview || isFw || isSec || isAdv || resetFilters) {
+        Object.assign(railUrlPatch, { q: null, cat: null, sev: null, src: null, mode: null, act: null, shield_family: null });
+      }
+      if (isOverview || isFw || isSec || isAdv) {
         if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "rules") {
           applyingGovernanceUrlState = true;
           try { window.FdaiUrlState.set(railUrlPatch); } finally { applyingGovernanceUrlState = false; }
         }
       }
-      if (isFw) {
+      if (typeof window.__renderGovRulesSideRail === "function") {
+        const secName = isOverview ? "overview" : (isFw ? "frameworks" : (isSec ? "security" : (isAdv ? "advisor" : "rules")));
+        window.__renderGovRulesSideRail(secName, railKey);
+      }
+      if (isOverview) {
+        if (typeof window.__loadAndRenderGovRulesOverview === "function") {
+          window.__loadAndRenderGovRulesOverview(false);
+        }
+      } else if (isFw) {
         renderFrameworkMatrix(railKey);
         if (typeof loadLiveFramework === "function") {
           loadLiveFramework(railKey, false);
         }
       } else if (isSec) {
         if (typeof renderSecurityGovernanceView === "function") {
-          renderSecurityGovernanceView(railKey);
+          renderSecurityGovernanceView(railKey, {
+            preserveOffset: Boolean(applyingGovernanceUrlState) && !resetFilters,
+            preserveItem: Boolean(applyingGovernanceUrlState)
+          });
         }
       } else if (isAdv) {
         if (loadAdvisor && window.fdaiAdvisor && typeof window.fdaiAdvisor.loadRulesPane === "function" && advPane) {
@@ -373,7 +486,7 @@
         }
         syncRulesFacetUrl(railUrlPatch);
         if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function"
-          && (railChanged || wasNonRulesPane || resetSecurityCategory || resetSubShieldSource || legacyApplied || (RULES.length === 0 && !rulesInfLoading))) {
+          && (railChanged || resetFilters || wasNonRulesPane || resetSecurityCategory || resetSubShieldSource || legacyApplied || (RULES.length === 0 && !rulesInfLoading))) {
           fetchLiveRulesPage({
             reset: true,
             origin: "",
@@ -396,14 +509,16 @@
       tab.addEventListener("click", () => {
         const sec = tab.getAttribute("data-rules-section") || "rules";
         selSetItem(null);
-        if (sec === "frameworks") {
-          activateRulesRail(lastFwRail || "fw-mcsb");
+        if (sec === "overview") {
+          activateRulesRail("rules-overview");
+        } else if (sec === "frameworks") {
+          activateRulesRail(lastFwRail || "fw-mcsb", { resetFilters: true });
         } else if (sec === "security") {
-          activateRulesRail(lastSecRail || "sec-cves");
+          activateRulesRail("sec-cves", { resetFilters: true });
         } else if (sec === "advisor") {
-          activateRulesRail("adv-waf");
+          activateRulesRail("adv-waf", { resetFilters: true });
         } else {
-          activateRulesRail(activeRail.startsWith("rules-") ? activeRail : "rules-all");
+          activateRulesRail("rules-all", { resetFilters: true });
         }
       });
     });
@@ -582,6 +697,10 @@
         const el = document.getElementById(id);
         if (el) el.value = "all";
       });
+      const secPriEl = document.getElementById("govSecCvePriority");
+      if (secPriEl) secPriEl.value = "ALL";
+      const secRtEl = document.getElementById("govSecCveRuntimeOnly");
+      if (secRtEl) secRtEl.checked = false;
       window.__govShieldFamilyFilter = "all";
       document.querySelectorAll("#govRulesQuickChips [data-rule-quick]").forEach((btn) => {
         const isAll = btn.getAttribute("data-rule-quick") === "all";
@@ -592,7 +711,7 @@
         window.FdaiUrlState.set({
           q: null, cat: null, sev: null, src: null, mode: null, act: null,
           framework: null, fw_q: null, fw_domain: null, fw_tier: null,
-          shield_family: null, sec_q: null, sec_sev: null, sec_exp: null
+          shield_family: null, sec_q: null, sec_sev: null, sec_exp: null, sec_pri: null, sec_rt: null, sec_page: null, sec_limit: null
         });
       }
       if (typeof activeRail === "string" && activeRail !== "rules-all" && typeof activateRulesRail === "function") {

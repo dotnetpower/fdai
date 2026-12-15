@@ -685,7 +685,15 @@
             if (unobsOnly && hasActionAllowed && Number(rg.resource_count || 0) > 0) return false;
             return true;
           });
-          window.__govScopeLimit = window.__govScopeLimit || 12;
+          const scopeFilterSig = `${qVal}|${actFilter}|${unobsOnly}`;
+          if (window.__govScopeLastSig !== scopeFilterSig) {
+            window.__govScopeLastSig = scopeFilterSig;
+            window.__govScopePage = 1;
+          }
+          const scopePageSize = Number(window.__govScopePageSize || 25);
+          const scopeTotalPages = Math.max(1, Math.ceil(filteredRgs.length / scopePageSize));
+          const scopePage = Math.max(1, Math.min(scopeTotalPages, Number(window.__govScopePage || 1)));
+          window.__govScopePage = scopePage;
           const scopePager = document.getElementById("scopeTablePager");
           const scopeLiveEl = document.getElementById("scopeFilterLiveStatus");
           if (scopeLiveEl) {
@@ -698,7 +706,8 @@
             }
           }
           if (filteredRgs.length > 0) {
-            const scopeSlice = filteredRgs.slice(0, window.__govScopeLimit);
+            const scopeStart = (scopePage - 1) * scopePageSize;
+            const scopeSlice = filteredRgs.slice(scopeStart, scopeStart + scopePageSize);
             const frag = document.createDocumentFragment();
             scopeSlice.forEach((rg) => {
               const rgName = rg.resource_group || "-";
@@ -744,20 +753,27 @@
             });
             tbody.appendChild(frag);
             bindDelegatedTableRowClicks(tbody);
-            if (scopePager) {
-              clearEl(scopePager);
-              if (filteredRgs.length > scopeSlice.length) {
-                scopePager.appendChild(mkEl("span", null, `표시 ${scopeSlice.length} / ${filteredRgs.length}개 리소스 그룹`));
-                const moreBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm" }, `+15개 더 보기 (남은 ${filteredRgs.length - scopeSlice.length}개)`);
-                moreBtn.addEventListener("click", () => {
-                  window.__govScopeLimit = (window.__govScopeLimit || 12) + 15;
+            if (scopePager && typeof window.fdaiRenderTablePager === "function") {
+              window.fdaiRenderTablePager(scopePager, {
+                total: filteredRgs.length,
+                page: scopePage,
+                pageSize: scopePageSize,
+                pageSizes: [25, 50, 100],
+                itemUnit: "개 리소스 그룹",
+                sticky: true,
+                hideWhenSinglePage: true,
+                ariaLabel: "관리 범위 리소스 그룹 페이지 이동",
+                scrollTarget: () => scopePager.previousElementSibling,
+                onPageChange: (nextPage) => {
+                  window.__govScopePage = nextPage;
                   renderScopeRows();
-                });
-                scopePager.appendChild(moreBtn);
-                scopePager.hidden = false;
-              } else {
-                scopePager.hidden = true;
-              }
+                },
+                onPageSizeChange: (nextSize) => {
+                  window.__govScopePageSize = nextSize;
+                  window.__govScopePage = 1;
+                  renderScopeRows();
+                }
+              });
             }
           } else if (obsRgs.length > 0) {
             if (scopePager) scopePager.hidden = true;

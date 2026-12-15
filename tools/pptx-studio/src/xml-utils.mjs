@@ -14,6 +14,10 @@ export function inToEmu(inches) {
   return Math.round(inches * EMU_PER_INCH);
 }
 
+export function emuToIn(emu) {
+  return Number(emu) / EMU_PER_INCH;
+}
+
 export function ptToEmu(pt) {
   return Math.round(pt * EMU_PER_PT);
 }

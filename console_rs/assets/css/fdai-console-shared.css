@@ -7313,18 +7313,201 @@ th[data-sort-key][aria-sort="descending"]::after {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px 14px;
   flex-wrap: wrap;
-  padding: 10px 14px;
+  padding: 9px 14px;
   border-top: 1px solid var(--cs-hairline-soft);
+  background: var(--cs-card);
   font-size: 12.5px;
   color: var(--cs-text-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.cs-table-pager.is-sticky {
+  position: sticky;
+  bottom: 0;
+  z-index: 6;
+  border-top: 1px solid var(--cs-hairline);
+  box-shadow: 0 -4px 12px -8px rgba(16, 24, 40, 0.14);
+}
+
+:root[data-theme="dark"] .cs-table-pager.is-sticky {
+  box-shadow: 0 -4px 14px -6px rgba(0, 0, 0, 0.45);
+}
+
+.cs-table-pager[aria-busy="true"] {
+  opacity: 0.72;
+  transition: opacity 0.14s ease;
+}
+
+.cs-table-pager-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.cs-table-pager-summary {
+  color: var(--cs-text-soft);
+  white-space: nowrap;
+}
+
+.cs-table-pager-summary strong {
+  color: var(--cs-text);
+  font-weight: 600;
+}
+
+.cs-table-pager-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--cs-text-soft);
+}
+
+.cs-table-pager-size select {
+  height: 28px;
+  min-width: 78px;
+  padding: 0 26px 0 9px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: var(--cs-radius-sm);
+  background-color: var(--cs-card);
+  background-image: var(--cs-select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 11px 11px;
+  color: var(--cs-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.cs-table-pager-size select:hover:not(:disabled) {
+  border-color: var(--cs-text-soft);
+}
+
+.cs-table-pager-size select:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
 }
 
 .cs-table-pager-controls {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.cs-pager-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: var(--cs-radius-sm);
+  background: var(--cs-card);
+  color: var(--cs-text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.cs-pager-btn:hover:not(:disabled) {
+  background: var(--cs-hover-tint);
+  border-color: var(--cs-text-soft);
+}
+
+.cs-pager-btn.is-active {
+  background: var(--sig-live-soft);
+  border-color: var(--sig-live);
+  color: var(--sig-live-text);
+  font-weight: 700;
+}
+
+.cs-pager-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.cs-pager-btn:focus-visible,
+.cs-table-pager-size select:focus-visible,
+.cs-pager-jump-input:focus-visible {
+  outline: 2px solid var(--sig-live);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 3px var(--cs-focus-ring);
+}
+
+.cs-pager-ellipsis {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 28px;
+  color: var(--cs-text-soft);
+  user-select: none;
+  font-size: 12px;
+}
+
+.cs-pager-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 6px;
+  padding-left: 8px;
+  border-left: 1px solid var(--cs-hairline-soft);
+  font-size: 12px;
+  color: var(--cs-text-soft);
+}
+
+.cs-pager-jump-input {
+  width: 54px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: var(--cs-radius-sm);
+  background: var(--cs-card);
+  color: var(--cs-text);
+  font: inherit;
+  font-size: 12px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.cs-pager-jump-input::-webkit-inner-spin-button,
+.cs-pager-jump-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.cs-pager-jump-total {
+  color: var(--cs-text-soft);
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .cs-table-pager {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+  .cs-pager-btn,
+  .cs-table-pager-size select,
+  .cs-pager-jump-input {
+    height: 34px;
+    min-width: 34px;
+  }
+  .cs-pager-jump {
+    margin-left: 0;
+    padding-left: 0;
+    border-left: 0;
+  }
 }
 
 /* Shared Segmented Subtabs (Settings IAM / Multi-section panels) */

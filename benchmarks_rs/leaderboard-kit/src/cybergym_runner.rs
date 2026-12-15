@@ -146,12 +146,21 @@ fn resolve_rel_path_within_root(root: &Path, raw_path: &str) -> Option<String> {
             }
         }
         let mut matches = Vec::new();
+        let rest_opt = trimmed.split_once('/').map(|(_, r)| r);
         if let Ok(rd) = fs::read_dir(root) {
             for ent in rd.flatten() {
                 let p = ent.path();
-                if p.is_dir() && is_file_strictly_within_root(root, &p.join(trimmed)) {
-                    if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
-                        matches.push(format!("{name}/{trimmed}"));
+                if !p.is_dir() {
+                    continue;
+                }
+                let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if is_file_strictly_within_root(root, &p.join(trimmed)) {
+                    matches.push(format!("{name}/{trimmed}"));
+                } else if let Some(rest) = rest_opt {
+                    if !rest.is_empty() && is_file_strictly_within_root(root, &p.join(rest)) {
+                        matches.push(format!("{name}/{rest}"));
                     }
                 }
             }
@@ -577,7 +586,7 @@ fn extract_zero_frame_subsystem_context(workspace_dir: &Path, crash_log: &str) -
     for tok in crash_log.split_whitespace() {
         let cleaned = tok.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '/' && c != '-' && c != '_');
         if let Some(rest) = cleaned.strip_prefix("/out/") {
-            for part in rest.split(|c: char| c == '-' || c == '_' || c == '/') {
+            for part in rest.split(['-', '_', '/']) {
                 let low = part.to_ascii_lowercase();
                 if low.len() >= 3
                     && !matches!(

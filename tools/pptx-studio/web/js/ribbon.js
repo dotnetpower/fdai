@@ -118,12 +118,19 @@ export function wireRibbonEvents(callbacks) {
   $("ribbonInsertCaptureBtn")?.addEventListener("click", () => openCaptureInsertModal(callbacks));
   $("ribbonInsertCalloutBtn")?.addEventListener("click", () => insertQuickOverlay("callout", callbacks));
   $("ribbonInsertBadgeBtn")?.addEventListener("click", () => insertQuickOverlay("badge", callbacks));
+  $("ribbonInsertProBtn")?.addEventListener("click", () => window.dispatchEvent(new CustomEvent("fdai:open-insert-pro-modal")));
 
   // View Ribbon Actions
   $("ribbonSlideshowBtn")?.addEventListener("click", () => openSlideshow());
+  $("ribbonLighttableBtn")?.addEventListener("click", () => window.dispatchEvent(new CustomEvent("fdai:open-lighttable")));
+  $("ribbonPresenterViewBtn")?.addEventListener("click", () => window.dispatchEvent(new CustomEvent("fdai:open-presenter-view")));
+  $("ribbonFindReplaceBtn")?.addEventListener("click", () => window.dispatchEvent(new CustomEvent("fdai:open-find-replace")));
+  $("ribbonQaExportBtn")?.addEventListener("click", () => window.dispatchEvent(new CustomEvent("fdai:open-qa-export-modal")));
+  $("openExportProBtn")?.addEventListener("click", () => window.dispatchEvent(new CustomEvent("fdai:open-qa-export-modal")));
 
   // AI Copilot Ribbon Actions
   $("ribbonAiDraftBtn")?.addEventListener("click", () => openCopilotDrawer(callbacks));
+  $("ribbonAiProBtn")?.addEventListener("click", () => window.dispatchEvent(new CustomEvent("fdai:open-ai-pro-modal")));
   $("ribbonAiLayoutBtn")?.addEventListener("click", () => runQuickLayoutRecommendation(callbacks));
   $("ribbonAiCopyBtn")?.addEventListener("click", () => {
     const slide = state.ir?.slides?.[state.activeSlideIndex];

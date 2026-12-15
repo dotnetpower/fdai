@@ -700,6 +700,10 @@ pub fn merge_baseline_and_live_feeds(
                 existing.search_blob = build_search_blob(existing, "msrc_sug_live", false);
                 entry_source_feeds.insert(item.cve_id.clone(), String::from("msrc_sug_live"));
             } else {
+                let (norm_rem, kb_articles) = super::normalize_msrc_remediation(
+                    &[item.remediation_summary.as_str()],
+                    &item.primary_product_name,
+                );
                 let mut entry = MsrcCveEntry {
                     cve_id: item.cve_id.clone(),
                     tracking_id: item.tracking_id.clone(),
@@ -722,7 +726,8 @@ pub fn merge_baseline_and_live_feeds(
                         &item.primary_product_name,
                         &item.title,
                     ),
-                    remediation_summary: item.remediation_summary.clone(),
+                    remediation_summary: norm_rem,
+                    kb_articles,
                     recommended_actions: Vec::new(),
                     search_blob: String::new(),
                 };
@@ -764,7 +769,16 @@ pub fn merge_baseline_and_live_feeds(
                 if existing.remediation_summary.trim().is_empty()
                     && !item.remediation_summary.is_empty()
                 {
-                    existing.remediation_summary = item.remediation_summary.clone();
+                    let (norm_rem, kbs) = super::normalize_msrc_remediation(
+                        &[item.remediation_summary.as_str()],
+                        &existing.primary_product_name,
+                    );
+                    existing.remediation_summary = norm_rem;
+                    for kb in kbs {
+                        if !existing.kb_articles.contains(&kb) {
+                            existing.kb_articles.push(kb);
+                        }
+                    }
                 }
                 if existing.primary_product_name.trim().is_empty()
                     && !item.primary_product_name.is_empty()
@@ -789,6 +803,10 @@ pub fn merge_baseline_and_live_feeds(
                     true,
                     item.cvss_base_score,
                 );
+                let (norm_rem, kb_articles) = super::normalize_msrc_remediation(
+                    &[item.remediation_summary.as_str()],
+                    &item.primary_product_name,
+                );
                 let mut entry = MsrcCveEntry {
                     cve_id: item.cve_id.clone(),
                     tracking_id: item.tracking_id.clone(),
@@ -811,7 +829,8 @@ pub fn merge_baseline_and_live_feeds(
                         &item.primary_product_name,
                         &item.title,
                     ),
-                    remediation_summary: item.remediation_summary.clone(),
+                    remediation_summary: norm_rem,
+                    kb_articles,
                     recommended_actions: Vec::new(),
                     search_blob: String::new(),
                 };
@@ -878,6 +897,7 @@ pub fn merge_baseline_and_live_feeds(
                 remediation_summary: String::from(
                     "Detected by Threat-Intelligence Fast-Path Hot-CVE monitor; verify workload exposure and apply vendor mitigation.",
                 ),
+                kb_articles: Vec::new(),
                 recommended_actions: Vec::new(),
                 search_blob: String::new(),
             };
@@ -1494,6 +1514,7 @@ mod tests {
                 primary_product_name: String::from("Windows Server"),
                 canonical_resource_types: vec![String::from("compute.vm")],
                 remediation_summary: String::new(),
+                kb_articles: Vec::new(),
                 recommended_actions: Vec::new(),
                 search_blob: String::new(),
             }],

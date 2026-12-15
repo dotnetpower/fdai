@@ -1313,13 +1313,21 @@
         setPlainBadge(document.getElementById("slLauncherCountBadge"), "tone-neutral", "7개 모듈 · 실측 응답");
       }
       setPlainBadge(document.getElementById("slIsoSummaryBadge"), "tone-live", "운영 변경 없음");
-      const ontTotalTxt = typeof data.ontology_resource_count === "number"
-        ? ` · 전체 항목 ${data.ontology_resource_count.toLocaleString()}건`
-        : "";
-      setTxt(
-        "slIsoSummaryDesc",
-        `기준 스냅샷 #${data.ontology_revision ?? "-"}${ontTotalTxt} 운영 기준 데이터를 읽기 전용 격리 환경에서 검증합니다.`
-      );
+      const isoDescEl = document.getElementById("slIsoSummaryDesc");
+      if (isoDescEl && typeof window.fdaiRenderMetaStrip === "function") {
+        window.fdaiRenderMetaStrip(isoDescEl, {
+          compact: true,
+          lead: "읽기 전용 격리 환경에서 운영 기준 데이터를 검증합니다.",
+          items: [
+            { label: "스냅샷", value: `#${data.ontology_revision ?? "-"}`, tone: "live", dot: true },
+            ...(typeof data.ontology_resource_count === "number"
+              ? [{ label: "전체 항목", value: `${data.ontology_resource_count.toLocaleString()}건` }]
+              : [])
+          ]
+        });
+      } else {
+        setTxt("slIsoSummaryDesc", `기준 스냅샷 #${data.ontology_revision ?? "-"} · 읽기 전용 격리 검증`);
+      }
       setTxt("slIsoResCount", typeof resDisplayCnt === "number" ? `${resDisplayCnt.toLocaleString()}개` : "미측정");
       setTxt("slIsoBatchCount", typeof data.transition_batch_count === "number" ? `${data.transition_batch_count.toLocaleString()}건` : "미측정");
       setTxt("slIsoRuleCount", typeof data.rule_count === "number" ? `${data.rule_count.toLocaleString()}종` : "미측정");

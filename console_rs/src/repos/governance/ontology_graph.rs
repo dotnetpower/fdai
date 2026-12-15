@@ -446,9 +446,25 @@ pub(super) fn extract_key_ontology_properties(props: &Value, rt: &str) -> Vec<Va
         "currentKubernetesVersion",
         "kubernetesVersion",
         "kubernetes_version",
+        "sql_server_version",
+        "engine_version",
+        "os_build_version",
+        "type_handler_version",
+        "image_version",
+        "runtime_version",
         "version",
     ]) {
         push_kv(&mut out, "런타임 버전", "Runtime Version", kver, "live");
+    }
+    if let Some(min_tls) = find_str(&["minimum_tls_version", "minimumTlsVersion", "minimalTlsVersion"]) {
+        let is_weak = min_tls.contains("1.0") || min_tls.contains("1.1") || min_tls.eq_ignore_ascii_case("none");
+        push_kv(
+            &mut out,
+            "최소 TLS 버전",
+            "Minimum TLS",
+            min_tls,
+            if is_weak { "sec" } else { "live" },
+        );
     }
     let priv_cl = find_bool(&["private_cluster_enabled", "enablePrivateCluster"]).or_else(|| {
         inner2

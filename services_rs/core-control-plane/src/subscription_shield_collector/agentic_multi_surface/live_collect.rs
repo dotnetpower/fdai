@@ -13,15 +13,66 @@ use super::ddos_detector::{
     DDOS_PROTECTION_LOG_ANALYTICS_KQL, L7_HTTP_FLOOD_AGGREGATE_KQL,
 };
 use super::entra_and_xdr::{
-    extract_dataplane_pii_harvest_signals, parse_ai_llm_and_mcp_logs,
-    parse_defender_xdr_and_edr_alerts, parse_entra_and_graph_agentic_logs,
-    parse_k8s_and_supply_chain_logs,
+    extract_ai_agent_telemetry_deltas, extract_dataplane_pii_harvest_signals,
+    merge_and_prune_ai_agent_telemetry_deltas, parse_ai_agent_discovery_telemetry_logs,
+    parse_ai_llm_and_mcp_logs, parse_defender_xdr_and_edr_alerts,
+    parse_entra_and_graph_agentic_logs, parse_k8s_and_supply_chain_logs,
 };
 
 pub const K8S_AUDIT_AND_SUPPLY_CHAIN_KQL: &str = concat!(
     "union isfuzzy=true AKSAudit, AKSAuditAdmin, ContainerLogV2 ",
     "| where TimeGenerated > ago(30m) ",
     "| take 200"
+);
+
+/// Zero-Content L1 Positive Projection KQL for discovering workload AI agent loops across
+/// App Service, Function App, Container Apps, and AKS using only approved `AppDependencies`
+/// columns (never selects `Data`, query strings, or request/response bodies).
+pub const AI_AGENT_APP_DEPENDENCIES_LOOP_KQL: &str = concat!(
+    "AppDependencies ",
+    "| where TimeGenerated > ago(24h) ",
+    "| project TimeGenerated, AppRoleName, DependencyType, Target, ResultCode, Success, DurationMs, OperationId, _ResourceId ",
+    "| summarize call_count=count(), distinct_targets=dcount(Target), targets=make_set(Target, 16), ",
+    "   throttle_errors=countif(ResultCode in ('429','503')), p95_duration_ms=percentile(DurationMs, 95) ",
+    "   by AppRoleName, OperationId, _ResourceId ",
+    "| where call_count >= 2 ",
+    "| take 500"
+);
+
+/// Zero-Content L1 Positive Projection KQL for Managed Identity cognitive / AI Foundry token activity.
+pub const AI_AGENT_MI_COGNITIVE_SIGNIN_KQL: &str = concat!(
+    "AADManagedIdentitySignInLogs ",
+    "| where TimeGenerated > ago(24h) ",
+    "| where ResourceDisplayName has_any ('Cognitive Services','Azure AI','Machine Learning','OpenAI') ",
+    "| project TimeGenerated, ServicePrincipalId, ResourceDisplayName, ResourceId, ResultType, AppId, _ResourceId ",
+    "| summarize token_requests=count(), last_seen=max(TimeGenerated) by ServicePrincipalId, ResourceDisplayName, ResourceId, _ResourceId ",
+    "| take 500"
+);
+
+/// Zero-Content L1 Positive Projection KQL for aggregate VNet flows toward self-hosted GPU
+/// open-weight LLM serving ports (vLLM, Ollama, SGLang, TGI, LiteLLM, llama.cpp, Triton).
+pub const AI_AGENT_GPU_VNET_FLOW_AGGREGATE_KQL: &str = concat!(
+    "NTANetAnalytics ",
+    "| where TimeGenerated > ago(24h) ",
+    "| where FlowDirection == 'O' ",
+    "| where DestPort in (8000, 8001, 11434, 30000, 8080, 4000, 1234, 9000, 8081) ",
+    "| project TimeGenerated, DestIP, DestSubnet_s, DestPort, L7Protocol, AllowedOutFlows, BytesSrcToDest, BytesDestToSrc, SubType, FlowDirection, Subnet_s, VM_s, _ResourceId ",
+    "| summarize total_flows=sum(AllowedOutFlows), bytes_out=sum(BytesSrcToDest), bytes_in=sum(BytesDestToSrc) ",
+    "   by VM_s, Subnet_s, DestIP, DestSubnet_s, DestPort, L7Protocol, _ResourceId ",
+    "| where total_flows > 0 ",
+    "| take 500"
+);
+
+/// Zero-Content L1 Positive Projection KQL for Azure OpenAI / Cognitive Services token counters
+/// and auth posture (`promptTokens_d`, `completionTokens_d`, `authType_s`) using strictly approved
+/// non-PII `AzureDiagnostics` columns (never selects `CallerIPAddress`, `Message`, or `Data`).
+pub const AI_AGENT_DIAGNOSTICS_TOKEN_SERIES_KQL: &str = concat!(
+    "AzureDiagnostics ",
+    "| where TimeGenerated > ago(24h) ",
+    "| where ResourceProvider =~ 'MICROSOFT.COGNITIVESERVICES' or Category in ('RequestResponse', 'AzureOpenAIRequestUsage') ",
+    "| project TimeGenerated, ResourceProvider, Category, OperationName, ResultType, ResultSignature, DurationMs, _ResourceId, promptTokens_d, completionTokens_d, authType_s ",
+    "| order by TimeGenerated asc ",
+    "| take 500"
 );
 
 pub const AI_LLM_AND_MCP_TELEMETRY_KQL: &str = concat!(
@@ -300,6 +351,51 @@ pub async fn collect_multi_surface_telemetry_live_for_workspaces(
                         ok_calls += 1;
                         signals.extend(parse_entra_and_graph_agentic_logs(&val, now_ms));
                     }
+
+                    // Wave 1 Live Entra Posture & Identity Surfaces:
+                    // oauth2PermissionGrants, Conditional Access policies, AuthMethods, AuthorizationPolicy, riskyUsers.
+                    let wave1_graph_endpoints: [(&str, &str); 5] = [
+                        (
+                            "oauth2PermissionGrants",
+                            "/v1.0/oauth2PermissionGrants?$top=100",
+                        ),
+                        (
+                            "conditionalAccessPolicies",
+                            "/v1.0/identity/conditionalAccess/policies",
+                        ),
+                        (
+                            "authenticationMethodsPolicy",
+                            "/v1.0/policies/authenticationMethodsPolicy",
+                        ),
+                        (
+                            "authorizationPolicy",
+                            "/v1.0/policies/authorizationPolicy",
+                        ),
+                        (
+                            "riskyUsers",
+                            "/v1.0/identityProtection/riskyUsers?$top=100",
+                        ),
+                    ];
+                    for (wrapper_key, rel_path) in wave1_graph_endpoints {
+                        let ep_url = format!("{graph_base}{rel_path}");
+                        if let Ok(val) = crate::subscription_shield_collector::send_arm_json(
+                            Method::GET,
+                            &ep_url,
+                            &graph_token,
+                            None,
+                        )
+                        .await
+                        {
+                            ok_calls += 1;
+                            let wrapped = if let Some(arr) = val.get("value").cloned() {
+                                json!({ wrapper_key: arr, "value": arr })
+                            } else {
+                                json!({ wrapper_key: val })
+                            };
+                            signals.extend(parse_entra_and_graph_agentic_logs(&wrapped, now_ms));
+                        }
+                    }
+
                     receipt.entra_graph_status = if ok_calls > 0 {
                         SurfaceObservationStatus::Observed
                     } else {
@@ -324,21 +420,26 @@ pub async fn collect_multi_surface_telemetry_live_for_workspaces(
                 .await
             {
                 Ok(la_token) => {
-                    let kql_jobs: [(&str, fn(&Value, i64) -> Vec<SecurityActivitySignal>, u8); 9] = [
-                        (L7_WAF_AND_APP_HTTP_DETECTION_KQL, parse_l7_web_and_waf_logs, 0),
-                        (ENTRA_AND_GRAPH_LOG_ANALYTICS_KQL, parse_entra_and_graph_agentic_logs, 1),
-                        (ENTRA_SIGNIN_AGGREGATE_DETECTION_KQL, parse_entra_and_graph_agentic_logs, 1),
-                        (DEFENDER_XDR_AGENTIC_DETECTION_KQL, parse_defender_xdr_and_edr_alerts, 2),
-                        (DATAPLANE_PII_HARVEST_KQL, extract_dataplane_pii_harvest_signals, 3),
-                        (DDOS_PROTECTION_LOG_ANALYTICS_KQL, parse_azure_ddos_protection_logs, 4),
-                        (L7_HTTP_FLOOD_AGGREGATE_KQL, parse_l7_http_flood_aggregates, 4),
-                        (K8S_AUDIT_AND_SUPPLY_CHAIN_KQL, parse_k8s_and_supply_chain_logs, 2),
-                        (AI_LLM_AND_MCP_TELEMETRY_KQL, parse_ai_llm_and_mcp_logs, 0),
+                    let kql_jobs: [(&str, &str, fn(&Value, i64) -> Vec<SecurityActivitySignal>, u8, bool); 13] = [
+                        (L7_WAF_AND_APP_HTTP_DETECTION_KQL, "PT30M", parse_l7_web_and_waf_logs, 0, false),
+                        (ENTRA_AND_GRAPH_LOG_ANALYTICS_KQL, "PT30M", parse_entra_and_graph_agentic_logs, 1, false),
+                        (ENTRA_SIGNIN_AGGREGATE_DETECTION_KQL, "PT30M", parse_entra_and_graph_agentic_logs, 1, false),
+                        (DEFENDER_XDR_AGENTIC_DETECTION_KQL, "PT30M", parse_defender_xdr_and_edr_alerts, 2, false),
+                        (DATAPLANE_PII_HARVEST_KQL, "PT30M", extract_dataplane_pii_harvest_signals, 3, false),
+                        (DDOS_PROTECTION_LOG_ANALYTICS_KQL, "PT30M", parse_azure_ddos_protection_logs, 4, false),
+                        (L7_HTTP_FLOOD_AGGREGATE_KQL, "PT30M", parse_l7_http_flood_aggregates, 4, false),
+                        (K8S_AUDIT_AND_SUPPLY_CHAIN_KQL, "PT30M", parse_k8s_and_supply_chain_logs, 2, false),
+                        (AI_LLM_AND_MCP_TELEMETRY_KQL, "PT30M", parse_ai_llm_and_mcp_logs, 0, false),
+                        (AI_AGENT_APP_DEPENDENCIES_LOOP_KQL, "PT24H", parse_ai_agent_discovery_telemetry_logs, 0, true),
+                        (AI_AGENT_MI_COGNITIVE_SIGNIN_KQL, "PT24H", parse_ai_agent_discovery_telemetry_logs, 1, true),
+                        (AI_AGENT_GPU_VNET_FLOW_AGGREGATE_KQL, "PT24H", parse_ai_agent_discovery_telemetry_logs, 0, true),
+                        (AI_AGENT_DIAGNOSTICS_TOKEN_SERIES_KQL, "PT24H", parse_ai_agent_discovery_telemetry_logs, 0, true),
                     ];
+                    let mut collected_agent_deltas = Vec::new();
                     for ws_id in &resolved_workspaces {
                         let query_url = format!("{la_base}/v1/workspaces/{ws_id}/query");
-                        for (kql, parser, slot) in kql_jobs {
-                            let body = json!({ "query": kql, "timespan": "PT30M" });
+                        for (kql, timespan, parser, slot, is_agent_delta) in kql_jobs {
+                            let body = json!({ "query": kql, "timespan": timespan });
                             let st = match crate::subscription_shield_collector::send_arm_json(
                                 Method::POST,
                                 &query_url,
@@ -349,6 +450,11 @@ pub async fn collect_multi_surface_telemetry_live_for_workspaces(
                             {
                                 Ok(val) => {
                                     signals.extend(parser(&val, now_ms));
+                                    if is_agent_delta {
+                                        collected_agent_deltas.extend(
+                                            extract_ai_agent_telemetry_deltas(&val, now_ms),
+                                        );
+                                    }
                                     SurfaceObservationStatus::Observed
                                 }
                                 Err(_) => SurfaceObservationStatus::QueryFailed,
@@ -362,6 +468,66 @@ pub async fn collect_multi_surface_telemetry_live_for_workspaces(
                             };
                             if *target_slot != SurfaceObservationStatus::Observed {
                                 *target_slot = st;
+                            }
+                        }
+                    }
+                    if !collected_agent_deltas.is_empty() {
+                        if let Ok(dsn) = std::env::var("FDAI_DATABASE_URL") {
+                            if let Ok(pg_cfg) =
+                                fdai_http_runtime::pg_adapter::PgConnectionConfig::from_dsn(&dsn)
+                            {
+                                if let Ok(mut pg_client) =
+                                    fdai_http_runtime::pg_adapter::PgWireClient::connect(&pg_cfg)
+                                        .await
+                                {
+                                    let kv_key_lit = fdai_http_runtime::pg_adapter::pg_quote_literal(
+                                        fdai_contracts::ai_agent_discovery::AI_AGENT_TELEMETRY_DELTA_KV_KEY,
+                                    );
+                                    let mut combined = match pg_client
+                                        .simple_query(&format!(
+                                            "SELECT value::text FROM state_kv WHERE key = {kv_key_lit} LIMIT 1"
+                                        ))
+                                        .await
+                                    {
+                                        Ok(res) => res
+                                            .rows
+                                            .first()
+                                            .and_then(|r| r.first())
+                                            .and_then(|v| v.as_deref())
+                                            .and_then(|raw| fdai_http_runtime::serde_json::from_str::<Value>(raw).ok())
+                                            .and_then(|val| {
+                                                val.get("records")
+                                                    .cloned()
+                                                    .or(Some(val))
+                                                    .and_then(|v| {
+                                                        fdai_http_runtime::serde_json::from_value::<
+                                                            Vec<fdai_contracts::ai_agent_discovery::WorkloadTelemetryDeltaRecord>,
+                                                        >(v)
+                                                        .ok()
+                                                    })
+                                            })
+                                            .unwrap_or_default(),
+                                        Err(_) => Vec::new(),
+                                    };
+                                    combined.extend(collected_agent_deltas);
+                                    let merged =
+                                        merge_and_prune_ai_agent_telemetry_deltas(combined, now_ms);
+                                    let payload_val = json!({
+                                        "schema_version": fdai_contracts::ai_agent_discovery::AI_AGENT_DISCOVERY_SCHEMA_VERSION,
+                                        "updated_at_ms": now_ms,
+                                        "records": merged,
+                                    });
+                                    let val_lit = fdai_http_runtime::pg_adapter::pg_quote_literal(
+                                        &payload_val.to_string(),
+                                    );
+                                    let _ = pg_client
+                                        .simple_query(&format!(
+                                            "INSERT INTO state_kv (key, value, updated_at) VALUES ({kv_key_lit}, {val_lit}::jsonb, NOW()) \
+                                             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()"
+                                        ))
+                                        .await;
+                                    let _ = pg_client.terminate().await;
+                                }
                             }
                         }
                     }

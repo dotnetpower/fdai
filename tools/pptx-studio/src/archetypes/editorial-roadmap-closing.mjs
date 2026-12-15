@@ -490,15 +490,16 @@ export function renderClosing(slide, idx, total, theme) {
   }
 
   const leftX = 0.72;
+  const closingTitleLen = plainText(slide.title ?? "Thank you").length;
   prims.push({
     kind: "text",
     name: "Closing Headline",
     x: leftX,
-    y: 0.6,
-    w: 5.8,
-    h: 1.0,
+    y: 0.56,
+    w: 5.9,
+    h: 1.38,
     runs: buildTitleRuns(slide.title ?? "Thank you", {
-      sizePt: 44,
+      sizePt: closingTitleLen > 16 ? 32 : 44,
       bold: true,
       fontRole: "display",
       color: primaryColor,
@@ -506,11 +507,11 @@ export function renderClosing(slide, idx, total, theme) {
     }),
     align: "left",
     valign: "top",
-    lineHeight: 1.08,
+    lineHeight: 1.12,
     animate: { preset: "fade-glide", delayMs: 60, durMs: 460 },
   });
 
-  let nextY = 1.62;
+  let nextY = 1.98;
   if (slide.brandSubtitle) {
     prims.push({
       kind: "text",

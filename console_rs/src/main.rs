@@ -102,6 +102,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         state.workspace_root.clone(),
         state.db.clone(),
     );
+    fdai_console_v4::repos::operations::easm_live_poller::spawn_easm_live_poller_worker();
     let app = build_router(state);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     println!("fdai-console-v4 listening on http://{addr} (db_configured={db_configured} settings_writes_allowed={settings_writes_allowed} operator_url={operator_url})");

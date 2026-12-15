@@ -40,6 +40,7 @@
             <span class="gate-pill" id="copyGateBadge" title="에디토리얼 카피 검수 상태">Copy</span>
           </div>
           <button class="btn hidden" id="startSlideshowBtn" type="button" title="전체화면 프레젠테이션 미리보기 (P)">미리보기</button>
+          <button class="btn subtle hidden" id="openExportProBtn" type="button" title="핸드아웃 PDF, Markdown/Marp, SVG 4K ZIP, 오프라인 HTML 및 코멘트">내보내기+</button>
           <button class="btn primary hidden" id="exportPptxBtn" type="button">PPTX 내보내기</button>
         </div>
       </header>
@@ -135,6 +136,9 @@
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="5" width="12" height="6" rx="3"/></svg>
               <span>강조 배지</span>
             </button>
+            <button class="ribbon-btn is-accent" id="ribbonInsertProBtn" type="button" title="네이티브 표, Mermaid/D2 다이어그램 DSL, 아이콘 팩, QR 코드, LaTeX 수식 삽입">
+              <span>표 · DSL · QR · 아이콘</span>
+            </button>
           </div>
         </div>
 
@@ -180,6 +184,10 @@
             <button class="ribbon-btn" id="toggleLeftPanelBtn" type="button" title="좌측 패널 접기/펼치기 ([)">좌측 패널</button>
             <button class="ribbon-btn" id="toggleRightPanelBtn" type="button" title="우측 패널 접기/펼치기 (])">우측 패널</button>
             <button class="ribbon-btn" id="toggleFocusModeBtn" type="button" title="집중 모드 (F)">집중 모드</button>
+            <button class="ribbon-btn" id="ribbonLighttableBtn" type="button" title="전체 슬라이드 라이트테이블 보기">라이트테이블</button>
+            <button class="ribbon-btn" id="ribbonPresenterViewBtn" type="button" title="발표자 뷰 · 레이저 포인터 · 라이브 판서 · 리허설">발표자 뷰</button>
+            <button class="ribbon-btn" id="ribbonFindReplaceBtn" type="button" title="전체 덱 찾기 및 바꾸기 (Ctrl+H)">찾기/바꾸기</button>
+            <button class="ribbon-btn" id="ribbonQaExportBtn" type="button" title="핀 코멘트 · 품질 감사 · 다중 내보내기">코멘트 · QA</button>
           </div>
         </div>
 
@@ -189,6 +197,7 @@
             <button class="ribbon-btn is-accent" id="ribbonAiDraftBtn" type="button">✦ 대화형 덱 초안</button>
             <button class="ribbon-btn" id="ribbonAiLayoutBtn" type="button">✦ 레이아웃 3안 추천</button>
             <button class="ribbon-btn" id="ribbonAiCopyBtn" type="button">✦ 카피 다듬기</button>
+            <button class="ribbon-btn is-accent" id="ribbonAiProBtn" type="button" title="문서→덱 생성, 스토리라인 리뷰, 비주얼 디버거, 발표 대본, Q&A, 다국어 번역">✦ AI 프로 도구</button>
           </div>
           <span class="ribbon-sep" aria-hidden="true"></span>
           <div class="ribbon-prompt-wrap">

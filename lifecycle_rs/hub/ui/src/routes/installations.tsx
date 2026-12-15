@@ -10,6 +10,7 @@ import { Link } from "../components/link";
 import { useEntraSession } from "../components/nav";
 import { OnboardingLaunchpad } from "../components/onboarding-launchpad";
 import { ProductContextGuide } from "../components/product-context-guide";
+import { buildSetupWizardHref, openSetupWizardModal } from "../components/setup-wizard-modal";
 import {
   computeFleetCounts,
   computeVersionDistribution,
@@ -197,9 +198,6 @@ export function InstallationsPage() {
           </p>
         </div>
         <div class="acts">
-          <Link href={deployPath()} class="btn primary">
-            {tr(locale, "+ Install / Connect FDAI", "+ FDAI 설치 · 연결")}
-          </Link>
           {pendingCount > 0 && (
             <Link href={enrollmentsPath()} class="btn">
               {tr(locale, `Pending (${pendingCount})`, `승인 대기 (${pendingCount})`)}
@@ -308,9 +306,25 @@ export function InstallationsPage() {
             </p>
           </div>
           <div class="acts">
-            <Link href={deployPath({ mode: "bootstrap" })} class="btn primary">
-              {tr(locale, "Install in Azure", "Azure에 새로 설치")}
-            </Link>
+            {!setupStatus?.remote_mode ? (
+              <a
+                href={buildSetupWizardHref({ lang: locale })}
+                class="btn primary"
+                onClick={(event) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+                    return;
+                  }
+                  event.preventDefault();
+                  openSetupWizardModal({ lang: locale });
+                }}
+              >
+                {tr(locale, "Install in Azure", "Azure에 새로 설치")}
+              </a>
+            ) : (
+              <Link href={deployPath({ mode: "bootstrap" })} class="btn primary">
+                {tr(locale, "Install in Azure", "Azure에 새로 설치")}
+              </Link>
+            )}
             <Link href={deployPath({ mode: "enroll" })} class="btn">
               {tr(locale, "Connect existing FDAI", "기존 FDAI 연결")}
             </Link>

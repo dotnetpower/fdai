@@ -21,7 +21,10 @@ import { compilePptx } from "./ooxml/compiler.mjs";
 import { compilePptxFromTemplate } from "./ooxml/template-compiler.mjs";
 import { renderHtmlPreview } from "./html/canvas-renderer.mjs";
 import { renderChartSvg } from "./assets/chart-renderer.mjs";
-import { sanitizeSvg } from "./assets/svg-sanitizer.mjs";
+import { searchIcons } from "./assets/icon-packs.mjs";
+import { collectIconRefsFromScenes } from "./assets/icon-registry.mjs";
+import { renderMathSvg, renderQrSvg } from "./assets/qr-and-math.mjs";
+import { normalizeSvgForPowerPoint, sanitizeSvg } from "./assets/svg-sanitizer.mjs";
 import { buildFallbackConsoleSvg, rasterizeAssets } from "./assets/svg-rasterizer.mjs";
 
 const STUDIO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -150,7 +153,7 @@ export async function compileDeckInMemory({
     for (const el of slide.customElements ?? []) {
       if (!el || !el.id) continue;
       if (el.kind === "chart") {
-        const svgText = renderChartSvg(el.spec ?? {}, theme);
+        const svgText = normalizeSvgForPowerPoint(renderChartSvg(el.spec ?? {}, theme));
         mediaRegistry.set(`custom-svg-${el.id}`, { ext: "svg", data: Buffer.from(svgText, "utf8") });
         svgsToRasterize.push({
           pngKey: `custom-png-${el.id}`,
@@ -158,13 +161,26 @@ export async function compileDeckInMemory({
           widthPx: Math.max(480, Math.round((Number(el.w) || 6.2) * 144)),
           heightPx: Math.max(270, Math.round((Number(el.h) || 4.2) * 144)),
         });
-      } else if (el.kind === "svg" && el.svg) {
-        const safeSvg = sanitizeSvg(el.svg);
+      } else if (el.kind === "qr" || el.kind === "math" || el.kind === "icon" || (el.kind === "svg" && el.svg)) {
+        let rawSvg = el.svg ?? "";
+        if (!rawSvg && el.kind === "qr") {
+          rawSvg = renderQrSvg(String(el.text ?? el.url ?? "https://msfdai.com"), { fg: el.fg ?? "#0F172A", bg: el.bg ?? "#FFFFFF" });
+        } else if (!rawSvg && el.kind === "math") {
+          rawSvg = renderMathSvg(String(el.latex ?? el.text ?? "E = mc^2"));
+        } else if (!rawSvg && el.kind === "icon") {
+          const hits = searchIcons(String(el.iconId ?? el.query ?? "azure"));
+          const hit = hits[0];
+          if (hit?.path) {
+            rawSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${el.color || "#0F172A"}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${hit.path}"/></svg>`;
+          }
+        }
+        const safeSvg = rawSvg ? sanitizeSvg(rawSvg) : "";
         if (safeSvg) {
-          mediaRegistry.set(`custom-svg-${el.id}`, { ext: "svg", data: Buffer.from(safeSvg, "utf8") });
+          const pptSvg = normalizeSvgForPowerPoint(safeSvg);
+          mediaRegistry.set(`custom-svg-${el.id}`, { ext: "svg", data: Buffer.from(pptSvg, "utf8") });
           svgsToRasterize.push({
             pngKey: `custom-png-${el.id}`,
-            svgText: safeSvg,
+            svgText: pptSvg,
             widthPx: Math.max(480, Math.round((Number(el.w) || 6.2) * 144)),
             heightPx: Math.max(270, Math.round((Number(el.h) || 4.2) * 144)),
           });
@@ -195,7 +211,8 @@ export async function compileDeckInMemory({
     }
     const absFile = resolveAssetPath(asset.path, irDir);
     if (asset.kind === "svg") {
-      const svgText = await readFile(absFile, "utf8");
+      const rawSvg = await readFile(absFile, "utf8");
+      const svgText = normalizeSvgForPowerPoint(rawSvg);
       mediaRegistry.set(asset.svgKey, { ext: "svg", data: Buffer.from(svgText, "utf8") });
       svgsToRasterize.push({
         pngKey: asset.pngKey,
@@ -260,6 +277,21 @@ export async function compileDeckInMemory({
     }
   }
 
+  const scenes = buildScenesFromIr(ir, theme);
+  for (const icon of collectIconRefsFromScenes(scenes)) {
+    if (!mediaRegistry.has(icon.svgKey)) {
+      const rawSvg = await readFile(icon.absPath, "utf8");
+      const svgText = normalizeSvgForPowerPoint(rawSvg);
+      mediaRegistry.set(icon.svgKey, { ext: "svg", data: Buffer.from(svgText, "utf8") });
+      svgsToRasterize.push({
+        pngKey: icon.pngKey,
+        svgText,
+        widthPx: 96,
+        heightPx: 96,
+      });
+    }
+  }
+
   const needsLegacyShowcase = (ir.slides ?? []).some(
     (s) => s.imageKey === "console-showcase" && !mediaRegistry.has("console-showcase"),
   );
@@ -301,7 +333,6 @@ export async function compileDeckInMemory({
     }
   }
 
-  const scenes = buildScenesFromIr(ir, theme);
   const resolvedTemplatePath = templateSourcePath ?? theme?.sourceMeta?.sourcePath ?? null;
   let compileResult;
   if (skipRasterize) {

@@ -63,6 +63,7 @@
           <button type="button" class="seg-btn" aria-pressed="false" data-res-type-chip="security">보안 · Key Vault</button>
           <button type="button" class="seg-btn" aria-pressed="false" data-res-type-chip="storage">스토리지 · 디스크</button>
           <button type="button" class="seg-btn" aria-pressed="false" data-res-type-chip="telemetry">모니터링 · 수집기</button>
+          <button type="button" class="seg-btn" aria-pressed="false" data-res-type-chip="agent">AI 에이전트</button>
         </div>
 
         <!-- Single-row Non-duplicate Filters: Search + RG + Environment + Reset -->
@@ -126,6 +127,19 @@
           </div>
         </div>
       </div>
+
+      <!-- AI Agent & Self-Hosted GPU Discovery Coverage Receipt (quiet neutral subpanel, no colored border rails) -->
+      <div class="cs-subpanel" id="ovResAgentCoverageBanner" role="status" aria-live="polite" data-no-float-open hidden>
+        <div class="ov-ctrl-bar-split">
+          <div class="ov-uncollected-copy">
+            <strong id="ovResAgentCovTitle">AI 에이전트 · 자체 호스팅 GPU 탐지 커버리지</strong>
+            <small id="ovResAgentCovSummary">관측된 에이전트 및 블라인드스팟 요약이 표시됩니다.</small>
+          </div>
+          <div class="toolbar-inline" id="ovResAgentCovBadges">
+            <span class="cs-badge" id="ovResAgentCovMode"><span class="cs-dot" id="ovResAgentCovModeDot"></span><span id="ovResAgentCovModeText">Shadow</span></span>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- Sticky Right Resource Detail Inspector (flattened subpanels, zero raw DB/JSON exposure) -->
@@ -156,6 +170,13 @@
         <div class="insp-kv"><span>4. 서비스 운영</span><strong id="ovInspAxisServing">정상 응답 (P95 340ms)</strong></div>
         <div class="insp-kv"><span>5. 가용성</span><strong id="ovInspAxisAvail">가용 (99.95%)</strong></div>
         <div class="insp-kv"><span>6. 수집 최신성</span><strong id="ovInspAxisObs">최신 (12초 전)</strong></div>
+      </div>
+      <div class="cs-subpanel" id="ovInspAgentPanel" hidden>
+        <div class="insp-title">AI 에이전트 프로파일 (Zero-Content L1)</div>
+        <div class="insp-kv"><span>탐지 신뢰도 · 롤아웃</span><strong id="ovInspAgentConfidence">-</strong></div>
+        <div class="insp-kv"><span>호출 LLM 대상</span><strong id="ovInspAgentEndpoints">-</strong></div>
+        <div class="insp-kv"><span>24h 루프 · 토큰 요약</span><strong id="ovInspAgentBehavior">-</strong></div>
+        <div class="insp-kv"><span>3대 축 거버넌스</span><strong id="ovInspAgentGovernance">-</strong></div>
       </div>
       <div class="cs-subpanel">
         <div class="insp-title">확인 결과 및 다음 행동</div>
