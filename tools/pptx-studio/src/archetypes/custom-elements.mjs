@@ -3,6 +3,7 @@
  * (charts, SVG diagrams/graphics, browser captures, callouts, badges)
  * into normalized layout primitives shared by HTML preview and OOXML export.
  */
+import { convertDiagramDslToPrimitives } from "../assets/diagram-dsl.mjs";
 import { SLIDE_HEIGHT_IN, SLIDE_WIDTH_IN } from "./shared.mjs";
 
 function clamp(val, min, max, fallback) {
@@ -32,7 +33,53 @@ export function buildCustomElementPrimitives(slide, theme) {
     const irField = `custom:${el.id}`;
     const name = String(el.name || `${el.kind || "element"} ${i + 1}`);
 
-    if (el.kind === "chart" || el.kind === "svg") {
+    if (el.kind === "table") {
+      prims.push({
+        kind: "table",
+        name,
+        irField,
+        x,
+        y,
+        w,
+        h,
+        columns: Array.isArray(el.columns) && el.columns.length > 0 ? el.columns : [{ label: "Item" }, { label: "Value" }],
+        rows: Array.isArray(el.rows) ? el.rows : [["Metric", "100%"]],
+        merges: Array.isArray(el.merges) ? el.merges : [],
+        headerFill: el.headerFill ?? theme?.palette?.accent1 ?? "1D4ED8",
+        zebraFill: el.zebraFill ?? (isDark ? "1E293B" : "F8FAFC"),
+      });
+      continue;
+    }
+
+    if (el.kind === "native-chart") {
+      const spec = el.spec ?? el;
+      prims.push({
+        kind: "chart",
+        name,
+        irField,
+        x,
+        y,
+        w,
+        h,
+        chartType: spec.chartType ?? spec.type ?? "bar",
+        title: spec.title ?? name,
+        categories: Array.isArray(spec.categories) && spec.categories.length > 0 ? spec.categories : ["Q1", "Q2", "Q3", "Q4"],
+        series: Array.isArray(spec.series) && spec.series.length > 0 ? spec.series : [{ name: "Series 1", values: [25, 40, 58, 76] }],
+        showLegend: spec.showLegend !== false,
+      });
+      continue;
+    }
+
+    if (el.kind === "diagram" && typeof el.dsl === "string") {
+      const diagRes = convertDiagramDslToPrimitives(el.dsl, { x, y, w, h });
+      const diagPrims = Array.isArray(diagRes) ? diagRes : (diagRes?.primitives ?? []);
+      for (const dp of diagPrims) {
+        prims.push({ ...dp, irField });
+      }
+      continue;
+    }
+
+    if (el.kind === "chart" || el.kind === "svg" || el.kind === "qr" || el.kind === "math" || el.kind === "icon") {
       prims.push({
         kind: "svg",
         name,

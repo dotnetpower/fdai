@@ -126,9 +126,41 @@ export function applyInplaceTextAction(text, action = "concise", opts = {}) {
   }
   if (action === "translate") {
     const lang = String(opts.targetLang ?? "en").toLowerCase();
-    return `[${lang.toUpperCase()}] ${raw}`;
+    return translatePresentationText(raw, lang, opts.translations);
   }
   return raw;
+}
+
+const PRESENTATION_GLOSSARY = [
+  { ko: "아젠다", en: "Agenda", ja: "アジェンダ" },
+  { ko: "임원 요약", en: "Executive Summary", ja: "エグゼクティブサマリー" },
+  { ko: "핵심 지표", en: "Key Metrics", ja: "主要指標" },
+  { ko: "아키텍처", en: "Architecture", ja: "アーキテクチャ" },
+  { ko: "보안 가드", en: "Security Guard", ja: "セキュリティガード" },
+  { ko: "로드맵", en: "Roadmap", ja: "ロードマップ" },
+  { ko: "감사합니다", en: "Thank You", ja: "ありがとうございます" },
+  { ko: "질문 및 다음 단계", en: "Questions & Next Steps", ja: "質疑応答と次のステップ" },
+  { ko: "구독", en: "Subscriptions", ja: "サブスクリプション" },
+  { ko: "실시간 감지", en: "Real-Time Detection", ja: "リアルタイム検知" },
+];
+
+export function translatePresentationText(text, targetLang = "en", customMap = null) {
+  const raw = String(text ?? "");
+  if (!raw.trim()) return raw;
+  const lang = ["ko", "en", "ja"].includes(targetLang) ? targetLang : "en";
+  if (customMap && typeof customMap[raw] === "string") return customMap[raw];
+  let out = raw;
+  for (const entry of PRESENTATION_GLOSSARY) {
+    const targetTerm = entry[lang];
+    for (const srcLang of ["ko", "en", "ja"]) {
+      if (srcLang === lang) continue;
+      const srcTerm = entry[srcLang];
+      if (srcTerm && out.includes(srcTerm)) {
+        out = out.split(srcTerm).join(targetTerm);
+      }
+    }
+  }
+  return out;
 }
 
 /** Item 81: Natural language -> native OOXML chart or diagram IR patch generator. */
@@ -164,17 +196,32 @@ export function generateVisualIrFromPrompt(prompt) {
   };
 }
 
-/** Item 85: Multilingual 1-click deck translator (KO <-> EN <-> JA) with text-expansion auto-fit metadata. */
-export function translateDeckWithAutoFit(ir, targetLang = "en") {
+/** Item 85: Multilingual 1-click deck translator (KO <-> EN <-> JA) with glossary/map text translation and auto-fit scale. */
+export function translateDeckWithAutoFit(ir, targetLang = "en", opts = {}) {
   const lang = ["ko", "en", "ja"].includes(String(targetLang).toLowerCase()) ? String(targetLang).toLowerCase() : "en";
   const expansionFactor = lang === "en" ? 1.18 : (lang === "ja" ? 1.05 : 0.95);
   const fontScale = expansionFactor > 1.1 ? 0.9 : 1.0;
+  const customMap = opts?.translations ?? null;
   const clone = JSON.parse(JSON.stringify(ir));
-  clone.meta = { ...(clone.meta ?? {}), language: lang, autoFitFontScale: fontScale };
+  let translatedFields = 0;
+
+  const tx = (v) => {
+    if (typeof v !== "string") return v;
+    const next = translatePresentationText(v, lang, customMap);
+    if (next !== v) translatedFields += 1;
+    return next;
+  };
+
+  clone.meta = { ...(clone.meta ?? {}), title: tx(clone.meta?.title), language: lang, autoFitFontScale: fontScale };
   clone.slides = (clone.slides ?? []).map((s) => ({
     ...s,
+    title: tx(s.title),
+    subtitle: tx(s.subtitle),
+    eyebrow: tx(s.eyebrow),
+    bluf: tx(s.bluf),
+    speakerNotes: tx(s.speakerNotes),
     language: lang,
     autoFitFontScale: fontScale,
   }));
-  return { ir: clone, targetLang: lang, expansionFactor, autoFitFontScale: fontScale };
+  return { ir: clone, targetLang: lang, expansionFactor, autoFitFontScale: fontScale, translatedFields };
 }

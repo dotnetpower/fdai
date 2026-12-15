@@ -49,6 +49,18 @@ import { SLIDE_HEIGHT_IN, SLIDE_WIDTH_IN, makeFooter } from "./shared.mjs";
 
 const EDITORIAL_HELPERS = { makeFooter };
 
+export function registerArchetype(name, rendererFn) {
+  if (typeof name === "string" && name.trim() && typeof rendererFn === "function") {
+    ARCHETYPE_MAP[name.trim()] = rendererFn;
+    return true;
+  }
+  return false;
+}
+
+export function listRegisteredArchetypes() {
+  return Object.keys(ARCHETYPE_MAP);
+}
+
 const ARCHETYPE_MAP = {
   cover: renderCover,
   "dark-statement": (slide, idx, total, theme) => renderDarkStatement(slide, idx, total, theme, EDITORIAL_HELPERS),

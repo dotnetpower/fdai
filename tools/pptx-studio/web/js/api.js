@@ -226,4 +226,84 @@ export const api = {
     }
     return finalMessage;
   },
+
+  // Extended Studio Assets, Deck Ops, AI Authoring, QA, I/O & Collaboration APIs
+  searchIcons: (q = "", pack = "all") =>
+    jsonRequest(`/api/icons?q=${encodeURIComponent(q)}&pack=${encodeURIComponent(pack)}`),
+
+  getArchPresets: () => jsonRequest("/api/architecture-presets"),
+
+  convertDiagramDsl: (payload) =>
+    jsonRequest("/api/diagram/dsl", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+
+  renderQr: (payload) =>
+    jsonRequest("/api/qr", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+
+  renderMath: (payload) =>
+    jsonRequest("/api/math", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+
+  findReplaceDeck: (payload) =>
+    jsonRequest("/api/deck/find-replace", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+
+  aiPersonas: () => jsonRequest("/api/ai/personas"),
+
+  aiGenerateDeck: (payload) =>
+    jsonRequest("/api/ai/generate-deck", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+
+  aiVisualDebug: (payload) =>
+    jsonRequest("/api/ai/visual-debug", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+
+  aiReviewStoryline: (payload) =>
+    jsonRequest("/api/ai/review-storyline", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+
+  aiPresenterScript: (payload) =>
+    jsonRequest("/api/ai/presenter-script", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+
+  aiGenerateQa: (payload) =>
+    jsonRequest("/api/ai/generate-qa", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+
+  aiTranslateDeck: (payload) =>
+    jsonRequest("/api/ai/translate-deck", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+
+  qaAuditScene: (payload) =>
+    jsonRequest("/api/qa/audit-scene", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+
+  qaFactsFreshness: (payload) =>
+    jsonRequest("/api/qa/facts-freshness", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+
+  ioHandoutHtml: (payload) =>
+    jsonRequest("/api/io/handout-html", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+
+  ioExportMarkdown: (payload) =>
+    jsonRequest("/api/io/export-markdown", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+
+  ioOfflineBundle: (payload) =>
+    jsonRequest("/api/io/offline-bundle", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+
+  ioExportZip: async (payload) => {
+    const resp = await fetch("/api/io/export-zip", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    return await resp.blob();
+  },
+
+  listComments: (deckId, slideIndex) =>
+    jsonRequest(`/api/comments?deckId=${encodeURIComponent(deckId || "")}&slideIndex=${encodeURIComponent(String(slideIndex ?? ""))}`),
+
+  addComment: (payload) =>
+    jsonRequest("/api/comments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+
+  resolveComment: (threadId, resolved = true) =>
+    jsonRequest("/api/comments/resolve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ threadId, resolved }) }),
+
+  rehearsalEnter: (payload) =>
+    jsonRequest("/api/rehearsal/enter", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }).catch(() => {}),
+
+  rehearsalFinish: (payload) =>
+    jsonRequest("/api/rehearsal/finish", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }).catch(() => null),
+
+  listPlugins: () => jsonRequest("/api/plugins"),
 };

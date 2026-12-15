@@ -2,6 +2,7 @@
 import {
   buildHandoutPrintHtml,
   buildOfflineHtmlBundle,
+  buildSlideExportZip,
   exportIrToMarkdown,
   importMarkdownToIr,
   importPptxToSlideIr,
@@ -10,6 +11,7 @@ import {
 import {
   auditAccessibilityAndReadability,
   auditFactsFreshness,
+  autoFitScene,
   detectLayoutDefects,
   lintDeckConsistency,
 } from "../qa/quality-gates.mjs";
@@ -59,6 +61,23 @@ export async function handleQaIoRoutes(req, res, pathname) {
   if (req.method === "POST" && pathname === "/api/io/handout-html") {
     const body = await readJsonBody(req);
     sendJson(res, 200, { ok: true, html: buildHandoutPrintHtml(body.ir ?? {}, body) });
+    return true;
+  }
+  if (req.method === "POST" && pathname === "/api/qa/auto-fit") {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, { ok: true, scene: autoFitScene(body.scene ?? {}) });
+    return true;
+  }
+  if (req.method === "POST" && pathname === "/api/io/export-zip") {
+    const body = await readJsonBody(req, 8 * 1024 * 1024);
+    const zipBuf = buildSlideExportZip(body.ir ?? {}, { resolution: body.resolution ?? "1080p" });
+    res.writeHead(200, {
+      "Content-Type": "application/zip",
+      "Content-Disposition": "attachment; filename=\"slides-export.zip\"",
+      "Content-Length": zipBuf.length,
+      "Cache-Control": "no-store",
+    });
+    res.end(zipBuf);
     return true;
   }
   if (req.method === "POST" && pathname === "/api/io/offline-bundle") {
