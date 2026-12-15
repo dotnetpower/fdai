@@ -1,8 +1,8 @@
 ---
 title: FDAI 로드맵
 translation_of: README.md
-translation_source_sha: 37cbae819d6b567fb98e8a52da2a80ead59cb171
-translation_revised: 2026-12-01
+translation_source_sha: b5041de82a0997ff47f9e134571c96765283a540
+translation_revised: 2026-12-15
 ---
 # FDAI 로드맵
 
@@ -118,6 +118,10 @@ FDAI는 결정론 우선, 이벤트 기반, 위험 통제 방식으로 작동합
 | 21a | [code-security-findings-ko.md](operations/code-security-findings-ko.md) | FDAI 레인, MDASH 및 기타 SARIF 생산자의 코드 보안 점검 결과: 근본 원인마다 하나의 심각도, 결정론적 우선순위, GitHub Copilot과 Claude Code용 대화형 조치 팩 |
 | 21b | [code-security-scanning-ko.md](operations/code-security-scanning-ko.md) | FDAI가 직접 실행하는 코드 스캔: 정확한 커밋 확보, 네트워크 없는 bubblewrap 샌드박스, 스캐너 카탈로그, FDAI 작성 규칙 팩, 정직한 커버리지 증적 |
 | 21c | [code-security-analysis-engine-ko.md](operations/code-security-analysis-engine-ko.md) | 계획된 FDAI 자체 공통 코드 그래프, 함수 간 데이터 흐름, 버전 지정 규칙 및 경로 근거, 측정 기반 승격, 검증된 수정 경계 |
+| 21d | [external-attack-surface-management-ko.md](operations/external-attack-surface-management-ko.md) | 2계층 외부 관점(Outside-In) EASM 통합: 패시브 OSINT와 소유권 검증 프로브, 선택적 BYOK 전수 조사 커넥터, 내부 Azure ARG 대조, Shadow IT 탐지 및 콘솔 정보 구조 |
+| 21e | [easm-detection-taxonomy-ko.md](operations/easm-detection-taxonomy-ko.md) | 12대 EASM 탐지 항목 전체 분류(Defender EASM, Censys, Cortex Xpanse, Criminal IP)와 FDAI 3단계 분류, 탐지 계층, P0/P1/P2 도입 우선순위 매트릭스 |
+| 21f | [ai-offensive-exposure-defense-ko.md](operations/ai-offensive-exposure-defense-ko.md) | 실시간 포트 스캔 소요 시간, ARTEX 계열 에이전트 AI 공격 프레임워크, 공격자 ROI(패스워드 스프레이/로그인 공격) 및 4대 통제 방어 고도화 과제 |
+| 21g | [easm-visual-probe-and-reporting-ko.md](operations/easm-visual-probe-and-reporting-ko.md) | 3단계 EASM CSV 분류, 무자격증명 격리 Headless Chromium 로그인/VPN 화면 캡처, pHash 클러스터링, T0/T1 대 T2 분리 및 HTML/Typst PDF/XLSX 보고서 자동화 |
 | 22 | [operational-readiness-ko.md](operations/operational-readiness-ko.md) | 개발팀에서 운영팀으로 인계하는 게이트: 소유권 이전 트리거, 전체 범위 RBAC / 정책 / 신뢰성 검토, ReadinessReport, 환경 승격 게이트 |
 | 22a | [operator-initiated-sre-and-arb-ko.md](operations/operator-initiated-sre-and-arb-ko.md) | 인시던트가 아닌 작업의 신원, 운영자가 시작하는 SRE 응답, 실제 운영 단계 진행 상황, ARB 상태/수동 시작, 작업 흐름 강제 적용, 로컬/배포 환경 동등성 |
 
