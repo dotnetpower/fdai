@@ -297,7 +297,17 @@ fi
 
 if [[ "$DRY_RUN" == "1" ]]; then
   REGION_DISPLAY="${REGION:-auto-same-region}"
-  RG_DISPLAY="${RG:-rg-fdai-${RUNTIME}-${REGION_DISPLAY}}"
+  if [[ -n "$RG" ]]; then
+    RG_DISPLAY="$RG"
+  else
+    DRY_SUB_ID="$(az account show --query id -o tsv 2>/dev/null || true)"
+    if [[ -n "$DRY_SUB_ID" ]]; then
+      DRY_SUB_HASH="$(printf '%s' "$DRY_SUB_ID" | sha256sum | cut -c1-6)"
+      RG_DISPLAY="rg-fdai-${RUNTIME}-${REGION_DISPLAY}-${DRY_SUB_HASH}"
+    else
+      RG_DISPLAY="rg-fdai-${RUNTIME}-${REGION_DISPLAY}"
+    fi
+  fi
   echo "[deploy-console-azure] DRY-RUN plan (no Azure changes applied):"
   echo "  runtime          : ${RUNTIME} (same-region co-located)"
   echo "  database_mode    : ${DATABASE_MODE} (${DB_PROFILE_LABEL})"

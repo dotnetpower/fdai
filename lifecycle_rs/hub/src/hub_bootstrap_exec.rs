@@ -31,6 +31,8 @@ pub struct BootstrapExecutionRecord {
     pub runtime_platform: String,
     pub database_placement: String,
     pub region: String,
+    #[serde(default)]
+    pub resource_group: Option<String>,
     pub started_at: String,
     pub finished_at: Option<String>,
     pub exit_code: Option<i32>,
@@ -306,6 +308,17 @@ pub fn prepare_exec_spec_with_edition(
     )
 }
 
+pub struct BootstrapExecTarget<'a> {
+    pub runtime_platform: &'a str,
+    pub database_placement: &'a str,
+    pub region: &'a str,
+    pub resource_group: Option<&'a str>,
+    pub edition: Option<&'a str>,
+    pub default_lang: Option<&'a str>,
+    pub stencil_profile_path: Option<&'a Path>,
+    pub live_apply_requested: bool,
+}
+
 pub fn prepare_exec_spec_with_options(
     runtime_platform: &str,
     database_placement: &str,
@@ -315,23 +328,45 @@ pub fn prepare_exec_spec_with_options(
     stencil_profile_path: Option<&Path>,
     live_apply_requested: bool,
 ) -> Result<ExecCommandSpec, &'static str> {
-    let live_env_enabled = std::env::var("FDAI_BOOTSTRAP_EXECUTE")
-        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-        .unwrap_or(false);
-    let dry_run = !(live_apply_requested && live_env_enabled);
-    let mut argv = build_deploy_console_argv_with_edition(
+    prepare_exec_spec_with_target(&BootstrapExecTarget {
         runtime_platform,
         database_placement,
         region,
+        resource_group: None,
         edition,
+        default_lang,
+        stencil_profile_path,
+        live_apply_requested,
+    })
+}
+
+pub fn prepare_exec_spec_with_target(
+    target: &BootstrapExecTarget<'_>,
+) -> Result<ExecCommandSpec, &'static str> {
+    let live_env_enabled = std::env::var("FDAI_BOOTSTRAP_EXECUTE")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+    let dry_run = !(target.live_apply_requested && live_env_enabled);
+    let mut argv = build_deploy_console_argv_with_edition(
+        target.runtime_platform,
+        target.database_placement,
+        target.region,
+        target.edition,
         dry_run,
     )?;
-    if let Some(raw_lang) = default_lang.map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(raw_rg) = target.resource_group.map(str::trim).filter(|s| !s.is_empty()) {
+        let valid_rg = crate::hub_bootstrap::validate_azure_resource_group(raw_rg)?;
+        if !valid_rg.is_empty() {
+            argv.push(String::from("--resource-group"));
+            argv.push(valid_rg);
+        }
+    }
+    if let Some(raw_lang) = target.default_lang.map(str::trim).filter(|s| !s.is_empty()) {
         let valid_lang = crate::hub_bootstrap::validate_bootstrap_lang(raw_lang)?;
         argv.push(String::from("--default-lang"));
         argv.push(valid_lang);
     }
-    if let Some(sp) = stencil_profile_path {
+    if let Some(sp) = target.stencil_profile_path {
         let meta = fs::symlink_metadata(sp).map_err(|_| "stencil_profile_not_found")?;
         if meta.file_type().is_symlink() || !meta.is_file() {
             return Err("stencil_profile_must_be_regular_file");

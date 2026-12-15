@@ -49,20 +49,41 @@
       </div>
     </div>
     <p id="notice" role="alert" hidden></p>
-    <div class="wizard-layout">
-      <aside class="step-rail">
+    <div class="wizard-layout" id="wizard-layout" data-active-step="1" data-step-dir="forward">
+      <aside class="step-rail" aria-label="Setup steps">
         <div class="step-rail-inner">
         <ol id="stepper" class="stepper" aria-label="Setup steps">
-          <li id="step-1" class="step-item" data-state="active"><span class="step-badge">1</span><span data-i18n="stepConnect">Connect Azure</span></li>
-          <li id="step-2" class="step-item" data-state="pending"><span class="step-badge">2</span><span data-i18n="stepTarget">Choose target</span></li>
-          <li id="step-3" class="step-item" data-state="pending"><span class="step-badge">3</span><span data-i18n="stepReview">Review &amp; apply</span></li>
-          <li id="step-4" class="step-item" data-state="pending"><span class="step-badge">4</span><span data-i18n="stepReady">Ready</span></li>
+          <li id="step-1" class="step-item" data-state="active" data-step="1">
+            <button type="button" class="step-trigger" data-target-step="1">
+              <span class="step-badge">1</span>
+              <span class="step-label" data-i18n="stepConnect">Connect Azure</span>
+            </button>
+          </li>
+          <li id="step-2" class="step-item" data-state="pending" data-step="2">
+            <button type="button" class="step-trigger" data-target-step="2">
+              <span class="step-badge">2</span>
+              <span class="step-label" data-i18n="stepTarget">Choose target</span>
+            </button>
+          </li>
+          <li id="step-3" class="step-item" data-state="pending" data-step="3">
+            <button type="button" class="step-trigger" data-target-step="3">
+              <span class="step-badge">3</span>
+              <span class="step-label" data-i18n="stepReview">Review &amp; apply</span>
+            </button>
+          </li>
+          <li id="step-4" class="step-item" data-state="pending" data-step="4">
+            <button type="button" class="step-trigger" data-target-step="4">
+              <span class="step-badge">4</span>
+              <span class="step-label" data-i18n="stepReady">Ready</span>
+            </button>
+          </li>
         </ol>
         <div class="rail-summary-strip">
         <button id="rail-summary-toggle" type="button" class="link-btn rail-summary-toggle" aria-expanded="false" aria-controls="rail-summary" aria-label="Show summary details" data-i18n-aria-label="showRailSummary"></button>
         <dl id="rail-summary" class="rail-summary">
-          <div><dt data-i18n="railRuntime">Runtime</dt><dd id="rail-runtime-val">AKS</dd></div>
+          <div><dt data-i18n="railRuntime">Runtime</dt><dd id="rail-runtime-val">ACA</dd></div>
           <div><dt data-i18n="railSubscription">Subscription</dt><dd id="rail-subscription-val">Not connected</dd></div>
+          <div><dt data-i18n="railResourceGroup">Resource group</dt><dd id="rail-rg-val">rg-fdai-aca-westus3</dd></div>
           <div><dt data-i18n="railRegion">Region</dt><dd id="rail-region-val">westus3</dd></div>
           <div><dt data-i18n="railEdition">Edition</dt><dd id="rail-edition-val">lite-observe-alert</dd></div>
           <div><dt data-i18n="railArtifacts">Artifacts</dt><dd id="rail-artifact-val">Signed images</dd></div>
@@ -71,14 +92,17 @@
         </div>
       </aside>
       <div class="step-pane">
-        <section class="status-section" aria-labelledby="status-heading">
+        <section id="status-section" class="status-section" aria-labelledby="status-heading">
           <div class="section-heading">
-            <h2 id="status-heading" data-i18n="status">Installation status</h2>
+            <div class="status-heading-left">
+              <h2 id="status-heading" data-i18n="status">Installation status</h2>
+              <span id="phase" class="badge" data-i18n="connecting">Connecting</span>
+            </div>
             <span id="observed" class="muted"></span>
           </div>
           <div id="status-live" role="status" aria-live="polite" aria-atomic="true" aria-busy="true">
-            <span id="phase" class="badge" data-i18n="connecting">Connecting</span>
             <p id="message" data-i18n="initializing">Opening your authenticated setup session...</p>
+            <p id="review-preapply-note" class="preapply-note" hidden data-i18n="reviewPreapplyNote">No Azure resources have been created or modified yet. Deployment starts only after you approve the plan below.</p>
             <div id="skeleton" class="skeleton" aria-hidden="true"><span></span><span></span></div>
           </div>
           <div id="provision-progress" class="provision-progress" hidden>
@@ -110,7 +134,8 @@
         <section id="perm-strip" class="perm-strip" aria-labelledby="perm-heading">
           <div class="perm-strip-bar">
             <div class="perm-strip-summary">
-              <strong id="perm-heading" class="check-badge" data-i18n="permRequired">Account &amp; required permissions</strong>
+              <span id="perm-status-dot" class="perm-status-dot" aria-hidden="true"></span>
+              <strong id="perm-heading" class="check-badge" data-i18n="permRequired">Required Azure permissions</strong>
               <span id="perm-summary-text" class="muted" data-i18n="permSummaryDefault">Subscription Owner/Contributor, UAMI RBAC delegation, Entra ID apps/groups, and 18 Azure resource providers</span>
             </div>
             <button id="toggle-perm-btn" type="button" class="link-btn disclosure-btn" aria-expanded="false" aria-controls="perm-drawer" data-i18n="showPermDetails">Permission details</button>
@@ -119,36 +144,27 @@
             <div class="perm-row">
               <span class="perm-row-title" data-i18n="permSubTitle">Subscription provisioning</span>
               <span class="perm-row-desc" data-i18n="permSubDesc">Create ops/app resource groups, VNet, Bastion, AKS/ACA, PostgreSQL, and Key Vault (Owner or Contributor)</span>
-              <span id="perm-sub-state" class="perm-row-status" data-i18n="permStateReady">Required</span>
+              <span id="perm-sub-state" class="perm-row-status" data-i18n="permStateReady">Checked on preflight</span>
             </div>
             <div class="perm-row">
               <span class="perm-row-title" data-i18n="permUamiTitle">Managed Identity RBAC delegation</span>
               <span class="perm-row-desc" data-i18n="permUamiDesc">Assign Reader, AcrPull, and Key Vault Secrets User roles to workload identities (Owner or User Access Admin)</span>
-              <span id="perm-uami-state" class="perm-row-status" data-i18n="permStateReady">Required</span>
+              <span id="perm-uami-state" class="perm-row-status" data-i18n="permStateReady">Checked on preflight</span>
             </div>
             <div class="perm-row">
               <span class="perm-row-title" data-i18n="permEntraTitle">Entra ID apps &amp; RBAC groups</span>
               <span class="perm-row-desc" data-i18n="permEntraDesc">Configure fdai-api, fdai-console-spa, and 5 role groups (aw-owners, aw-approvers, aw-contributors, aw-readers, aw-break-glass)</span>
-              <span id="perm-entra-state" class="perm-row-status" data-i18n="permStateReady">Required</span>
+              <span id="perm-entra-state" class="perm-row-status" data-i18n="permStateReady">Checked on preflight</span>
             </div>
             <div class="perm-row">
               <span class="perm-row-title" data-i18n="permRpTitle">Azure Policy &amp; 18 Resource Providers</span>
               <span class="perm-row-desc" data-i18n="permRpDesc">No blocking Deny assignments; Microsoft.ContainerService, Microsoft.App, Microsoft.DBforPostgreSQL, Microsoft.KeyVault registered</span>
-              <span id="perm-rp-state" class="perm-row-status" data-i18n="permStateReady">Required</span>
+              <span id="perm-rp-state" class="perm-row-status" data-i18n="permStateReady">Checked on preflight</span>
             </div>
           </div>
         </section>
-        <section id="config-summary-card" class="perm-strip" aria-labelledby="config-summary-heading" hidden>
-          <div class="perm-strip-bar">
-            <div class="perm-strip-summary">
-              <strong id="config-summary-heading" class="check-badge" data-i18n="configSummaryTitle">✓ Target &amp; connection summary</strong>
-              <span id="config-summary-text" class="muted"></span>
-            </div>
-            <button id="toggle-config-btn" type="button" class="link-btn disclosure-btn" aria-expanded="false" aria-controls="config-form-wrap" data-i18n="showConfigForm">Show settings</button>
-          </div>
-        </section>
-        <div class="workspace">
-          <div id="config-form-wrap" class="configuration">
+        <div class="workspace" id="wizard-workspace" data-step-view="1">
+          <div id="step-panel-1" class="step-panel" data-panel-step="1">
             <section id="account-section" aria-labelledby="account-heading">
               <div class="step-heading">
                 <span class="step-number" aria-hidden="true">1</span>
@@ -176,6 +192,8 @@
                 <label class="checkbox-option"><input id="device-code" type="checkbox" disabled><span data-i18n="deviceCode">Use device code sign-in for SSH or headless terminals.</span></label>
               </details>
             </section>
+          </div>
+          <div id="step-panel-2" class="step-panel" data-panel-step="2" hidden>
             <form id="install-form">
               <fieldset id="configuration-fields" disabled>
                 <legend class="step-heading"><span class="step-number" aria-hidden="true">2</span><span data-i18n="configure">Choose Console runtime</span></legend>
@@ -221,28 +239,41 @@
                     </label>
                   </div>
                 </div>
-                <div class="field">
-                  <label class="field-label" for="edition-select" data-i18n="editionLabel">Console Edition</label>
-                  <select id="edition-select" name="edition">
-                    <option value="lite-observe-alert" data-i18n="editionLite">Lite — Observe &amp; Alert (Free, watermark-free)</option>
-                    <option value="standard-sre" data-i18n="editionStandard">Standard SRE (Signed entitlement or Trial watermark)</option>
-                    <option value="full-enterprise" data-i18n="editionEnterprise">Full Enterprise (All 8 domains, signed entitlement)</option>
-                    <option value="role-sre-agent" data-i18n="editionRoleSre">Role: SRE Agent</option>
-                    <option value="role-change-management" data-i18n="editionRoleChange">Role: Change Management</option>
-                    <option value="role-security-watch" data-i18n="editionRoleSecurity">Role: Security Watch</option>
-                    <option value="role-finops-cost" data-i18n="editionRoleFinops">Role: FinOps &amp; Cost</option>
-                  </select>
-                  <p id="edition-entitlement-note" class="hint" data-i18n="editionLiteHint">Lite runs freely without a trial or watermark when all enabled panels stay inside the Lite allowlist.</p>
-                  <div class="stencil-upload-row" hidden>
-                    <label for="stencil-profile-file" class="muted" data-i18n="stencilFileLabel">Optional Stencil profile JSON (&lt;= 256 KiB):</label>
-                    <input id="stencil-profile-file" type="file" accept="application/json,.json">
-                    <span id="stencil-file-status" class="muted"></span>
+                <div class="field-grid">
+                  <div class="field rg-field">
+                    <div class="rg-field-head">
+                      <label class="field-label" for="resource-group" data-i18n="resourceGroupLabel">Target resource group</label>
+                      <span id="rg-mode-badge" class="rg-mode-badge" data-mode="auto" data-i18n="rgModeAuto">Auto-created if absent</span>
+                      <button id="rg-reset-btn" type="button" class="link-btn rg-reset-btn" hidden data-i18n="rgResetAuto">Reset default</button>
+                    </div>
+                    <input id="resource-group" name="resource_group" type="text" maxlength="90" autocomplete="off" spellcheck="false" aria-describedby="rg-help">
+                    <p id="rg-help" class="hint" data-i18n="resourceGroupHelp">Auto-generated by default and created automatically if absent. Edit anytime to use a custom or existing resource group name.</p>
+                    <p id="rg-error" class="field-error" role="alert" hidden></p>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="edition-select" data-i18n="editionLabel">Console Edition</label>
+                    <select id="edition-select" name="edition">
+                      <option value="lite-observe-alert" data-i18n="editionLite">Lite — Observe &amp; Alert (Free, watermark-free)</option>
+                      <option value="standard-sre" data-i18n="editionStandard">Standard SRE (Signed entitlement or Trial watermark)</option>
+                      <option value="full-enterprise" data-i18n="editionEnterprise">Full Enterprise (All 8 domains, signed entitlement)</option>
+                      <option value="role-sre-agent" data-i18n="editionRoleSre">Role: SRE Agent</option>
+                      <option value="role-change-management" data-i18n="editionRoleChange">Role: Change Management</option>
+                      <option value="role-security-watch" data-i18n="editionRoleSecurity">Role: Security Watch</option>
+                      <option value="role-finops-cost" data-i18n="editionRoleFinops">Role: FinOps &amp; Cost</option>
+                    </select>
+                    <p id="edition-entitlement-note" class="hint" data-i18n="editionLiteHint">Lite runs freely without a trial or watermark when all enabled panels stay inside the Lite allowlist.</p>
+                    <div class="stencil-upload-row" hidden>
+                      <label for="stencil-profile-file" class="muted" data-i18n="stencilFileLabel">Optional Stencil profile JSON (&lt;= 256 KiB):</label>
+                      <input id="stencil-profile-file" type="file" accept="application/json,.json">
+                      <span id="stencil-file-status" class="muted"></span>
+                    </div>
                   </div>
                 </div>
                 <details class="setup-disclosure">
                   <summary data-i18n="guidedSummaryToggle">View fixed target defaults &amp; limits</summary>
                   <dl id="guided-summary" class="guided-defaults" aria-label="Read-only deployment target" data-i18n-aria-label="readOnlyTargetAria">
                     <div><dt data-i18n="activeSubscription">Active subscription</dt><dd id="guided-subscription">Sign in first</dd></div>
+                    <div><dt data-i18n="resourceGroupLabel">Target resource group</dt><dd id="guided-rg">rg-fdai-aca-westus3</dd></div>
                     <div><dt data-i18n="region">Azure region</dt><dd id="guided-region">westus3</dd></div>
                     <div><dt data-i18n="databasePlacement">Database</dt><dd id="guided-database" data-i18n="dbPostgresFlex">PostgreSQL Flexible Server</dd></div>
                     <div><dt data-i18n="artifacts">Artifacts</dt><dd id="guided-artifacts" data-i18n="hubMode">Signed prebuilt images</dd></div>
@@ -253,34 +284,27 @@
                   </dl>
                 </details>
                 <p id="prepare-help" data-i18n="prepareHelp">The launcher fixes these defaults outside the browser. Review the active subscription and runtime, then deploy. Destructive changes still pause for exact confirmation.</p>
-                <button id="install" type="submit" aria-describedby="prepare-help" data-i18n="prepare">Deploy FDAI Console</button>
               </fieldset>
             </form>
           </div>
-          <aside class="decision-column">
-            <section id="ready-section" aria-labelledby="ready-heading" hidden>
-              <h2 id="ready-heading" data-i18n="readyTitle">Installation verified ready</h2>
-              <p data-i18n="readyHelp">The backend reports deployment readiness. Open Console only through the verified HTTPS destination below.</p>
-              <p id="console-origin-text" class="exact-value" hidden></p>
-              <div class="button-row">
-                <a id="console-link" class="button-link" target="_blank" rel="noopener noreferrer" hidden data-i18n="openConsole">Open FDAI Console</a>
-                <button id="copy-console-url" type="button" class="secondary" hidden data-i18n="copyConsoleUrl">Copy Console URL</button>
-              </div>
-              <div class="ready-handoff">
-                <p class="muted" data-i18n="nextStepNote">Optional next step: enroll your AKS installation in Lifecycle Hub to enable signed channel upgrades.</p>
-                <div class="button-row">
-                  <a href="/deploy?mode=enroll" class="button-link secondary-link" data-i18n="nextEnrollAgent">Connect AKS Agent (/deploy)</a>
-                  <a href="/installations" class="button-link secondary-link" data-i18n="nextInstallations">View Installations</a>
-                </div>
-              </div>
-              <p id="console-unavailable" class="warning" hidden data-i18n="consoleUnavailable">A safe HTTPS Console destination is unavailable. Inspect the deployment before continuing.</p>
-            </section>
+          <div id="step-panel-3" class="step-panel decision-column" data-panel-step="3" hidden>
             <section id="review-section" aria-labelledby="review-heading" hidden>
               <p class="eyebrow" data-i18n="decision">YOUR DECISION</p>
               <h2 id="review-heading" tabindex="-1" data-i18n="review">Review the exact plan</h2>
               <h3 id="review-title"></h3>
               <p data-i18n="reviewHelp">Approval applies only to this request, review, and digest. Read every detail before continuing.</p>
-              <ul id="review-details" class="review-details"></ul>
+              <dl id="review-target-grid" class="review-target-grid" aria-label="Deployment target blueprint">
+                <div><dt data-i18n="reviewTargetSubscription">Azure subscription</dt><dd id="review-target-sub">-</dd></div>
+                <div><dt data-i18n="reviewTargetRg">Target resource group</dt><dd class="review-rg-cell"><span id="review-target-rg" class="mono-strong">-</span><span id="review-target-rg-badge" class="rg-mode-badge" data-mode="auto"></span></dd></div>
+                <div><dt data-i18n="reviewTargetRegion">Azure region</dt><dd id="review-target-region">-</dd></div>
+                <div><dt data-i18n="reviewTargetRuntime">Runtime &amp; database</dt><dd id="review-target-runtime">-</dd></div>
+                <div><dt data-i18n="reviewTargetEdition">Edition &amp; artifacts</dt><dd id="review-target-edition">-</dd></div>
+                <div><dt data-i18n="reviewTargetResources">Azure resources</dt><dd id="review-target-resources">-</dd></div>
+              </dl>
+              <details id="review-raw-details-wrap" class="setup-disclosure" open>
+                <summary data-i18n="reviewDetailsSummary">Exact plan details &amp; CLI equivalence</summary>
+                <ul id="review-details" class="review-details"></ul>
+              </details>
               <form id="decision-form">
                 <div id="confirmation-field" class="field" hidden>
                   <div class="confirmation-header">
@@ -322,7 +346,7 @@
               </div>
               <p id="failure-diag-text" class="muted"></p>
             </section>
-            <section id="stages-section" class="provision-panel" aria-labelledby="stages-heading">
+            <section id="stages-section" class="provision-panel" aria-labelledby="stages-heading" hidden>
               <div class="provision-section-head">
                 <div>
                   <h2 id="stages-heading" data-i18n="stagesTitle">Setup progress</h2>
@@ -402,7 +426,42 @@
                 </section>
               </div>
             </details>
-          </aside>
+          </div>
+          <div id="step-panel-4" class="step-panel" data-panel-step="4" hidden>
+            <section id="ready-section" aria-labelledby="ready-heading" hidden>
+              <h2 id="ready-heading" data-i18n="readyTitle">Installation verified ready</h2>
+              <p data-i18n="readyHelp">The backend reports deployment readiness. Open Console only through the verified HTTPS destination below.</p>
+              <p id="console-origin-text" class="exact-value" hidden></p>
+              <div class="button-row">
+                <a id="console-link" class="button-link" target="_blank" rel="noopener noreferrer" hidden data-i18n="openConsole">Open FDAI Console</a>
+                <button id="copy-console-url" type="button" class="secondary" hidden data-i18n="copyConsoleUrl">Copy Console URL</button>
+              </div>
+              <div class="ready-handoff">
+                <p class="muted" data-i18n="nextStepNote">Optional next step: enroll your AKS installation in Lifecycle Hub to enable signed channel upgrades.</p>
+                <div class="button-row">
+                  <a href="/deploy?mode=enroll" class="button-link secondary-link" data-i18n="nextEnrollAgent">Connect AKS Agent (/deploy)</a>
+                  <a href="/installations" class="button-link secondary-link" data-i18n="nextInstallations">View Installations</a>
+                </div>
+              </div>
+              <p id="console-unavailable" class="warning" hidden data-i18n="consoleUnavailable">A safe HTTPS Console destination is unavailable. Inspect the deployment before continuing.</p>
+            </section>
+          </div>
+        </div>
+        <div id="wizard-nav-bar" class="wizard-nav-bar" role="navigation" aria-label="Wizard step navigation">
+          <div class="wizard-nav-left">
+            <button id="wizard-prev-btn" type="button" class="secondary wizard-nav-btn" hidden>
+              <span aria-hidden="true">←</span>
+              <span id="wizard-prev-label" data-i18n="navPrev">Previous</span>
+            </button>
+          </div>
+          <span id="wizard-step-indicator" class="wizard-step-indicator"></span>
+          <div class="wizard-nav-right">
+            <button id="wizard-next-btn" type="button" class="wizard-nav-btn" hidden>
+              <span id="wizard-next-label" data-i18n="navNext">Next</span>
+              <span aria-hidden="true">→</span>
+            </button>
+            <button id="install" type="submit" form="install-form" aria-describedby="prepare-help" data-i18n="prepare" hidden>Next: Review plan →</button>
+          </div>
         </div>
       </div>
     </div>

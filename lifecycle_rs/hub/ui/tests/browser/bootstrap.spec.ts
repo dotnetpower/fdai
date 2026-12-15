@@ -101,6 +101,7 @@ test("fragment session is exchanged once, removed before exchange, and never per
   expect(app.posts[0].headers.origin).toBe(origin);
   expect(app.posts[0].pageUrl).toBe(`${origin}/setup`);
   expect(await page.evaluate(() => [location.hash, localStorage.length, sessionStorage.length])).toEqual(["", 0, 0]);
+  await page.locator("#wizard-prev-btn").click();
   await page.getByRole("button", { name: "Refresh active subscription" }).click();
   await expect.poll(() => app.posts.length).toBe(2);
   expect(app.posts[1].body).toEqual({ action: "accounts", payload: {} });
@@ -138,7 +139,7 @@ test("guided installation sends the selected runtime with its edition and langua
   await page.locator("#card-runtime-aca").click();
   await expect(page.locator('#card-db-self-hosted input[name="database-mode"]')).toBeChecked();
   app.failAction();
-  await page.getByRole("button", { name: "Deploy FDAI Console" }).click();
+  await page.locator("#install").click();
   await expect(page.getByRole("alert")).toContainText("outcome is unknown");
   expect(app.posts).toHaveLength(1);
   expect(app.posts[0].body).toEqual({
@@ -166,10 +167,10 @@ test("launcher defaults are read-only and trust material is absent from the brow
   const acaBox = await page.locator("#card-runtime-aca").boundingBox();
   const aksBox = await page.locator("#card-runtime-aks").boundingBox();
   expect(acaBox && aksBox && acaBox.x < aksBox.x).toBe(true);
-  await expect(page.locator("#perm-heading")).toHaveText("Account & required permissions");
+  await expect(page.locator("#perm-heading")).toHaveText("Azure account connected");
   await expect(page.locator("#perm-heading")).toHaveAttribute("data-verified", "false");
   await expect(page.locator("#subscription, #region, #cost, #public-key, #key-file, #source-root")).toHaveCount(0);
-  await page.getByRole("button", { name: "Deploy FDAI Console" }).click();
+  await page.locator("#install").click();
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toEqual({
     action: "install",
@@ -313,6 +314,7 @@ test("lost status disables approval and invalid status cannot become readiness",
 test("safe API errors are explicit inert text and never retried", async ({ page }) => {
   const app = await fixture(page);
   await app.open();
+  await page.locator("#wizard-prev-btn").click();
   app.reject("Exact approval required. <strong>Not applied.</strong>");
   await page.locator("#login").click();
   await expect(page.getByRole("alert")).toHaveText("Exact approval required. <strong>Not applied.</strong>");
@@ -369,6 +371,8 @@ test("English fallback, Korean selector, long content, keyboard and desktop geom
   await page.locator("#locale").selectOption("ko");
   await expect(page.locator("html")).toHaveAttribute("lang", "ko");
   await expect(page.getByRole("heading", { name: "Azure에 FDAI 설치" })).toBeVisible();
+  await page.locator("#wizard-prev-btn").focus();
+  await page.keyboard.press("Enter");
   await expect(page.locator("#account-connected-badge")).toBeVisible();
   await expect(page.locator("#login")).toHaveClass(/secondary/);
   await page.getByRole("button", { name: "다른 계정으로 로그인", exact: true }).focus();
@@ -569,13 +573,128 @@ test("compact widths fold the step rail into a summary strip under a sticky mast
   await expect(toggle).toBeVisible();
   await expect(page.locator("#stepper .step-item").last().locator("span").last()).toBeVisible();
 
-  // Desktop: the rail is a sticky column with the full labelled summary and no toggle.
+  // Desktop: horizontal LR stepper bar on one row with full labelled summary and no toggle.
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(toggle).toBeHidden();
   const desktop = await read();
-  expect(desktop.railPosition).toBe("sticky");
   expect(desktop.termWidth).toBeGreaterThan(1);
-  expect(new Set(desktop.stepTops).size).toBe(4);
+  expect(new Set(desktop.stepTops).size).toBe(1);
   expect(desktop.overflow).toBeLessThanOrEqual(0);
   expect(app.posts).toHaveLength(0);
+});
+
+test("LR stepper, previous/next navigation, editable auto resource group, and reassuring review UX", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const app = await fixture(page, {
+    ...idle(),
+    guided_profile: {
+      ...idle().guided_profile,
+      resource_group: "rg-fdai-aca-westus3-a1b2c3",
+      default_resource_group: "rg-fdai-aca-westus3-a1b2c3",
+      resource_group_mode: "auto",
+    },
+  });
+  await app.open();
+
+  // Horizontal LR stepper lays out steps 1..4 strictly left-to-right on a single row.
+  const stepLefts = await page.evaluate(() =>
+    [...document.querySelectorAll("#stepper .step-item")].map(el => Math.round(el.getBoundingClientRect().left)),
+  );
+  expect(stepLefts).toHaveLength(4);
+  expect(stepLefts[0] < stepLefts[1] && stepLefts[1] < stepLefts[2] && stepLefts[2] < stepLefts[3]).toBe(true);
+
+  // Connected account starts on Step 2 and navigates cleanly back to Step 1 and forward again.
+  await expect(page.locator("#step-panel-2")).toBeVisible();
+  await expect(page.locator("#step-panel-1")).toBeHidden();
+  await page.locator("#wizard-prev-btn").click();
+  await expect(page.locator("#step-panel-1")).toBeVisible();
+  await expect(page.locator("#step-panel-2")).toBeHidden();
+  await page.locator("#wizard-next-btn").click();
+  await expect(page.locator("#step-panel-2")).toBeVisible();
+
+  // Auto-generated resource group updates on runtime switch and allows custom override + validation.
+  await expect(page.locator("#resource-group")).toHaveValue("rg-fdai-aca-westus3-a1b2c3");
+  await expect(page.locator("#rg-mode-badge")).toHaveAttribute("data-mode", "auto");
+  await page.locator("#card-runtime-aks").click();
+  await expect(page.locator("#resource-group")).toHaveValue("rg-fdai-aks-westus3-a1b2c3");
+  await page.locator("#card-runtime-aca").click();
+  await expect(page.locator("#resource-group")).toHaveValue("rg-fdai-aca-westus3-a1b2c3");
+
+  await page.locator("#resource-group").fill("invalid rg!");
+  await expect(page.locator("#rg-error")).toBeVisible();
+  await expect(page.locator("#install")).toBeDisabled();
+
+  await page.locator("#resource-group").fill("rg-fdai-custom-prod");
+  await expect(page.locator("#rg-error")).toBeHidden();
+  await expect(page.locator("#rg-mode-badge")).toHaveAttribute("data-mode", "custom");
+  await expect(page.locator("#rg-reset-btn")).toBeVisible();
+  await expect(page.locator("#rail-rg-val")).toHaveText("rg-fdai-custom-prod");
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toEqual({
+    action: "install",
+    payload: {
+      runtime_platform: "container-apps",
+      subscription_id: account.id,
+      edition: "lite-observe-alert",
+      default_lang: "en",
+      resource_group: "rg-fdai-custom-prod",
+      database_placement: "postgres-aca",
+    },
+  });
+
+  // Step 3 review shows target blueprint with resource group, hides fake 60% progress, localizes in KO, and Previous returns to Step 2.
+  const rev = {
+    ...exactReview(),
+    title: "Deploy FDAI Console (container-apps / postgres-aca)",
+    details: [
+      "Subscription: Contoso Dev",
+      "Resource group: rg-fdai-custom-prod (custom name; created automatically if absent)",
+      "Runtime: container-apps (same-region co-located in westus3)",
+    ],
+    target: {
+      subscription_id: account.id,
+      subscription_name: account.name,
+      resource_group: "rg-fdai-custom-prod",
+      resource_group_mode: "custom",
+      region: "westus3",
+      runtime_platform: "container-apps",
+      database_placement: "postgres-aca",
+      edition: "lite-observe-alert",
+    },
+  };
+  app.set({
+    ...idle(),
+    phase: "review",
+    request_id: "req-rg-1",
+    action: "install",
+    message: "Review the exact same-region deployment plan (container-apps + postgres-aca in westus3 / rg-fdai-custom-prod) before approval.",
+    review: rev,
+  });
+  await app.refresh();
+  await expect(page.locator("#step-panel-3")).toBeVisible();
+  await expect(page.locator("#provision-progress")).toBeHidden();
+  await expect(page.locator("#review-preapply-note")).toBeVisible();
+  await expect(page.locator("#review-target-rg")).toHaveText("rg-fdai-custom-prod");
+
+  // Korean mode fully localizes review heading/message/details and reassuring account copy.
+  await page.locator("#locale").selectOption("ko");
+  await expect(page.locator("#message")).toContainText("rg-fdai-custom-prod");
+  await expect(page.locator("#message")).not.toContainText("Review the exact same-region");
+  await expect(page.locator("#review-title")).toContainText("FDAI Console 배포 계획");
+  await expect(page.locator("#perm-heading")).toHaveText("Azure 계정 연결됨");
+
+  // Clicking Previous in Step 3 review cancels review cleanly and returns to Step 2.
+  app.set({ ...idle(), phase: "idle", request_id: null, action: null, review: null });
+  await page.locator("#wizard-prev-btn").click();
+  await expect.poll(() => app.posts.length).toBe(2);
+  expect(app.posts[1].path).toBe("/setup/api/decisions");
+  expect(app.posts[1].body).toEqual({
+    request_id: "req-rg-1",
+    review_id: rev.id,
+    digest: rev.digest,
+    approved: false,
+    confirmation: "",
+  });
+  await expect(page.locator("#step-panel-2")).toBeVisible();
 });

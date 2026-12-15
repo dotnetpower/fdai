@@ -261,6 +261,19 @@ export function SetupWizardModal({
           </div>
         </div>
         <div class="lc-setup-modal-actions">
+          <button
+            type="button"
+            class="lc-setup-modal-refresh"
+            onClick={() => wizardRef.current?.refresh()}
+            title={tr(locale, "Refresh setup status", "설치 상태 새로 고침")}
+            aria-label={tr(locale, "Refresh setup status", "설치 상태 새로 고침")}
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7" />
+              <path d="M13.5 2.5v3h-3" />
+            </svg>
+            <span>{tr(locale, "Refresh", "새로 고침")}</span>
+          </button>
           <a
             href={standaloneHref}
             target="_blank"
