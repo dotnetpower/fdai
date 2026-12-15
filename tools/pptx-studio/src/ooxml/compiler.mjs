@@ -57,6 +57,7 @@ export function compilePptx({ meta, theme, scenes, mediaRegistry }) {
 
   let totalShapes = 0;
   let totalGroups = 0;
+  let totalConnectors = 0;
   let totalSvgs = 0;
   let morphSlides = 0;
   let animatedSlides = 0;
@@ -128,6 +129,9 @@ export function compilePptx({ meta, theme, scenes, mediaRegistry }) {
         if (p.kind === "group") {
           totalGroups += 1;
           countPrimitives(p.children);
+        } else if (p.kind === "connector") {
+          totalConnectors += 1;
+          totalShapes += 1;
         } else {
           totalShapes += 1;
         }
@@ -208,6 +212,7 @@ export function compilePptx({ meta, theme, scenes, mediaRegistry }) {
       slides: slideCount,
       totalShapes,
       totalGroups,
+      totalConnectors,
       totalSvgs,
       morphSlides,
       animatedSlides,

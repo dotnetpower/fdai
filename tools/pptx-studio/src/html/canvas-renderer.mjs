@@ -209,6 +209,63 @@ function buildMetaAttrs(prim, slideIdx, counter, effectiveAnim = null) {
   return `data-prim-id="${primId}" data-name="${escXml(rawName)}" data-kind="${escXml(prim.kind ?? "")}" data-ir-field="${escXml(irField)}" data-selectable="${selectable ? "true" : "false"}" data-x="${x}" data-y="${y}" data-w="${w}" data-h="${h}"${animAttrs}${morphAttr}`;
 }
 
+function renderConnectorHtml(prim, metaAttrs) {
+  const raw = Array.isArray(prim.points) && prim.points.length >= 2
+    ? prim.points
+    : [
+      [Number(prim.x1 ?? prim.x ?? 0), Number(prim.y1 ?? prim.y ?? 0)],
+      [Number(prim.x2 ?? (prim.x ?? 0) + (prim.w ?? 0)), Number(prim.y2 ?? (prim.y ?? 0) + (prim.h ?? 0))],
+    ];
+  const pts = raw
+    .map((p) => [inToPx(Number(p[0])), inToPx(Number(p[1]))])
+    .filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]));
+  if (pts.length < 2) return "";
+
+  const pad = 10;
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+  const minX = Math.min(...xs) - pad;
+  const minY = Math.min(...ys) - pad;
+  const maxX = Math.max(...xs) + pad;
+  const maxY = Math.max(...ys) + pad;
+  const w = Math.max(20, Math.round(maxX - minX));
+  const h = Math.max(20, Math.round(maxY - minY));
+
+  const rel = pts.map(([x, y]) => [Number((x - minX).toFixed(1)), Number((y - minY).toFixed(1))]);
+  const stroke = cssColor(prim.color ?? "64748B");
+  const sw = Math.max(1, Number(ptToPx(prim.widthPt ?? 1.0)));
+  const dashMap = { dash: "5,3.5", sysDash: "4,3", dot: "2,2.5", lgDash: "8,4" };
+  const dashAttr = prim.dash && prim.dash !== "solid"
+    ? ` stroke-dasharray="${dashMap[prim.dash] ?? "5,3.5"}"`
+    : "";
+
+  const arrowLen = prim.arrowSize === "lg" ? 9 : prim.arrowSize === "med" ? 7.5 : 6;
+  const arrowHalfW = arrowLen * 0.48;
+  const buildArrow = (from, to, type) => {
+    if (!type || type === "none") return "";
+    const dx = to[0] - from[0];
+    const dy = to[1] - from[1];
+    const dist = Math.hypot(dx, dy);
+    if (dist < 0.5) return "";
+    const ux = dx / dist;
+    const uy = dy / dist;
+    const bx = to[0] - ux * arrowLen;
+    const by = to[1] - uy * arrowLen;
+    const px = -uy * arrowHalfW;
+    const py = ux * arrowHalfW;
+    const p1 = `${to[0].toFixed(1)},${to[1].toFixed(1)}`;
+    const p2 = `${(bx + px).toFixed(1)},${(by + py).toFixed(1)}`;
+    const p3 = `${(bx - px).toFixed(1)},${(by - py).toFixed(1)}`;
+    return `<polygon points="${p1} ${p2} ${p3}" fill="${stroke}"/>`;
+  };
+
+  const headArrow = buildArrow(rel[1], rel[0], prim.headEnd ?? "none");
+  const tailArrow = buildArrow(rel[rel.length - 2], rel[rel.length - 1], prim.tailEnd ?? "triangle");
+  const pointsAttr = rel.map(([x, y]) => `${x},${y}`).join(" ");
+
+  return `<svg class="ps-el ps-connector" ${metaAttrs} viewBox="0 0 ${w} ${h}" style="left:${minX.toFixed(1)}px;top:${minY.toFixed(1)}px;width:${w}px;height:${h}px;overflow:visible;pointer-events:none;"><polyline points="${pointsAttr}" fill="none" stroke="${stroke}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"${dashAttr}/>${headArrow}${tailArrow}</svg>`;
+}
+
 function renderPrimitiveHtml(prim, theme, mediaDataUrls, slideIdx = 0, counter = { n: 0 }, parentAnim = null) {
   const effectiveAnim = prim.animate !== undefined ? prim.animate : parentAnim;
   if (prim.kind === "group") {
@@ -217,16 +274,26 @@ function renderPrimitiveHtml(prim, theme, mediaDataUrls, slideIdx = 0, counter =
       .join("\n");
   }
 
+  const metaAttrs = buildMetaAttrs(prim, slideIdx, counter, effectiveAnim);
+
+  if (prim.kind === "connector") {
+    return renderConnectorHtml(prim, metaAttrs);
+  }
+
   const left = inToPx(prim.x);
   const top = inToPx(prim.y);
   const width = inToPx(prim.w);
   const height = inToPx(prim.h);
-  const metaAttrs = buildMetaAttrs(prim, slideIdx, counter, effectiveAnim);
 
   if (prim.kind === "shape") {
     const bg = cssBackground(prim.fill);
+    const borderStyle = prim.border?.dash === "dot"
+      ? "dotted"
+      : prim.border?.dash && prim.border.dash !== "solid"
+        ? "dashed"
+        : "solid";
     const border = prim.border && prim.border !== "none"
-      ? `border:${ptToPx(prim.border.widthPt ?? 1)}px solid ${cssColor(prim.border)};`
+      ? `border:${ptToPx(prim.border.widthPt ?? 1)}px ${borderStyle} ${cssColor(prim.border)};`
       : "";
     const shadow = prim.shadow ? `box-shadow:${cssShadow(prim.shadow)};` : "";
     const radius = cssRadius(prim.geom ?? "rect", prim.cornerRadius, prim.w, prim.h);

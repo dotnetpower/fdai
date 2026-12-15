@@ -1,8 +1,10 @@
 /** Keynote slide archetype renderers: single layout source shared by OOXML compiler and HTML Canvas. */
 import { applyBlueprintToScene } from "./blueprint.mjs";
+import { renderArchitectureNative } from "./architecture-native.mjs";
 import { renderChapterMorph, renderCover } from "./cover-chapter.mjs";
 import { buildCustomElementPrimitives } from "./custom-elements.mjs";
 import { renderArchitectureSvg, renderIconMatrix } from "./diagrams-matrix.mjs";
+import { renderScaleCostNative } from "./scale-cost-native.mjs";
 import {
   renderClosing,
   renderDarkParadigmShift,
@@ -28,6 +30,8 @@ const ARCHETYPE_MAP = {
   "bento-kpi": renderBentoKpi,
   "ui-showcase": renderUiShowcase,
   "architecture-svg": renderArchitectureSvg,
+  "architecture-native": renderArchitectureNative,
+  "scale-cost-native": renderScaleCostNative,
   "icon-matrix": renderIconMatrix,
 };
 

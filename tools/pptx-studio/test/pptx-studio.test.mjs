@@ -84,7 +84,8 @@ test("compiles Keynote OOXML .pptx with valid ZIP, XML, Morph, SVG blip, groups,
 
     assert.equal(res.stats.slides, 15);
     assert.ok(res.stats.totalGroups >= 23, `expected grouped cards/tiles, got ${res.stats.totalGroups}`);
-    assert.ok(res.stats.totalSvgs >= 6, `expected vector svgBlips, got ${res.stats.totalSvgs}`);
+    assert.ok(res.stats.totalConnectors >= 40, `expected native OOXML connectors, got ${res.stats.totalConnectors}`);
+    assert.ok(res.stats.totalSvgs >= 40, `expected individual official Azure/K8s icon svgBlips, got ${res.stats.totalSvgs}`);
     assert.ok(res.stats.animatedSlides >= 14);
 
     // Independent Python zipfile + ElementTree OOXML verification (validates CRC, XML well-formedness, and rels)
@@ -115,9 +116,11 @@ with zipfile.ZipFile(path) as z:
     assert "<a:gradFill" in s2, "Slide 2 missing gradient fill on headline/pill"
     assert 'name="Statement Pill"' in s2, "Slide 2 missing Statement Pill"
     assert 'name="Statement Pillar Divider 3"' in s2, "Slide 2 missing 4-pillar dividers"
-    # Verify Slide 3 (Specialized Ops AI + Ontology) embeds vector svgBlips and omits opaque/overclaimed jargon
+    # Verify Slide 3 (Specialized Ops AI + Ontology) renders native shapes/connectors and omits opaque/overclaimed jargon
     s3 = z.read("ppt/slides/slide3.xml").decode("utf-8")
-    assert "asvg:svgBlip" in s3, "Slide 3 missing lossless SVG vector graphics"
+    assert "<p:cxnSp>" in s3, "Slide 3 should render native PowerPoint connectors instead of monolithic SVG"
+    assert "DOMAIN-SPECIALIZED OPS AI" in s3 and "ONTOLOGY-GROUNDED REASONING" in s3, "Slide 3 missing native editable diagram labels"
+    assert "Dual Card Visual 1" not in s3, "Slide 3 should not use monolithic SVG card images"
     assert "T0" not in s3, "Slide 3 should not expose opaque T0 jargon"
     assert "딥러닝" not in s3, "Slide 3 should use moderated '클라우드 운영 특화 AI' wording"
     assert "클라우드 운영 특화 AI" in s3, "Slide 3 missing finalized '클라우드 운영 특화 AI' copy"
@@ -136,13 +139,14 @@ with zipfile.ZipFile(path) as z:
     s9 = z.read("ppt/slides/slide9.xml").decode("utf-8")
     assert "AI 운영 어시스턴트" in s9, "Slide 9 missing fullscreen AI assistant headline"
     s10 = z.read("ppt/slides/slide10.xml").decode("utf-8")
-    assert "요구에 맞춰 확장" in s10, "Slide 10 missing deployment topology headline"
-    assert "데이터 주권 · 권한 완전 분리" in s10 and "관리 리소스 최소화 설계" in s10, "Slide 10 missing deployment summary strips"
-    assert "svgBlip" in s10, "Slide 10 missing vector deployment topology svgBlip"
+    assert "요구에 맞춰 단계적으로 확장" in s10, "Slide 10 missing native deployment topology headline"
+    assert "<p:cxnSp>" in s10 and "svgBlip" in s10, "Slide 10 must contain native connectors and individual Azure icon svgBlips"
+    assert "Arch Vector Diagram" not in s10, "Slide 10 must not use monolithic SVG"
     s11 = z.read("ppt/slides/slide11.xml").decode("utf-8")
     assert "예상 비용을 투명하게 통제" in s11, "Slide 11 missing resource scale and cost headline"
-    assert "Arch Strip 1" not in s11, "Slide 11 should use expanded full-stage layout without bottom 3 strip boxes"
-    assert "svgBlip" in s11, "Slide 11 missing vector scale-cost svgBlip"
+    assert "약 $100 ~ $250 / 월" in s11 and "약 $2,000 ~ $4,500 / 월" in s11, "Slide 11 missing native editable USD cost boxes"
+    assert "<p:cxnSp>" in s11 and "svgBlip" in s11, "Slide 11 must contain native connectors/gridlines and official Azure icons"
+    assert "Arch Vector Diagram" not in s11, "Slide 11 must not use monolithic SVG"
     s11_notes = z.read("ppt/notesSlides/notesSlide11.xml").decode("utf-8")
     assert "434개" in s11_notes and "20개" in s11_notes, "Slide 11 speaker notes missing grounded detection/pool metrics"
     s12 = z.read("ppt/slides/slide12.xml").decode("utf-8")
@@ -157,13 +161,13 @@ with zipfile.ZipFile(path) as z:
     assert "<p:pic>" not in s13, "Slide 13 should omit closing brand logo image"
     assert 'typeface="Georgia"' not in s13, "Slide 13 title should not mix serif Georgia font"
     s14 = z.read("ppt/slides/slide14.xml").decode("utf-8")
-    assert "Azure Container Apps 기준" in s14, "Slide 14 missing ACA Appendix headline"
-    assert "Arch Strip 1" not in s14, "Slide 14 should use expanded full-stage layout"
-    assert "svgBlip" in s14, "Slide 14 missing ACA architecture svgBlip"
+    assert "15 에이전트·14개 예약 작업" in s14, "Slide 14 missing native ACA Appendix headline"
+    assert "<p:cxnSp>" in s14 and "svgBlip" in s14, "Slide 14 must contain native connectors and individual Azure icons"
+    assert "Arch Vector Diagram" not in s14, "Slide 14 must not use monolithic SVG"
     s15 = z.read("ppt/slides/slide15.xml").decode("utf-8")
-    assert "Azure Kubernetes Service 기준" in s15, "Slide 15 missing AKS Appendix headline"
-    assert "Arch Strip 1" not in s15, "Slide 15 should use expanded full-stage layout"
-    assert "svgBlip" in s15, "Slide 15 missing AKS architecture svgBlip"
+    assert "7개 독립 워크로드·Pod별 OIDC 신원" in s15, "Slide 15 missing native AKS Appendix headline"
+    assert "<p:cxnSp>" in s15 and "svgBlip" in s15, "Slide 15 must contain native connectors and individual Azure/K8s icons"
+    assert "Arch Vector Diagram" not in s15, "Slide 15 must not use monolithic SVG"
     for name in names:
         if name.startswith("ppt/media/") and name.endswith(".svg"):
             svg_body = z.read(name).decode("utf-8")
@@ -173,7 +177,7 @@ with zipfile.ZipFile(path) as z:
         assert np in names, f"Missing speaker notes on slide {i}"
         assert len(z.read(np)) > 400, f"Empty speaker notes on slide {i}"
     # Verify all slide relationship targets exist inside the archive
-    for i in range(1, 14):
+    for i in range(1, 16):
         rr = ET.fromstring(z.read(f"ppt/slides/_rels/slide{i}.xml.rels"))
         for rel in rr:
             tgt = rel.attrib["Target"]
@@ -885,4 +889,37 @@ test("normalizeSvgForPowerPoint strips feDropShadow filters while preserving Gau
   assert.ok(out.includes("<feGaussianBlur"));
   assert.ok(out.includes('filter="url(#glow)"'));
   assert.ok(out.includes('<rect width="40" height="40"/>'));
+});
+
+test("emitPrimitiveXml emits native <p:cxnSp> straight and <a:custGeom> elbow connectors and icon-registry resolves official icons", async () => {
+  const { emitPrimitiveXml } = await import("../src/ooxml/primitives.mjs");
+  const { parseIconRef, resolveOfficialIconPath } = await import("../src/assets/icon-registry.mjs");
+  let nextIdVal = 10;
+  const ctx = { nextId: () => nextIdVal++, registerAnim: () => {}, addMedia: () => ({}) };
+
+  const straightXml = emitPrimitiveXml(
+    { kind: "connector", name: "Straight Arrow", points: [[2, 3], [5, 3]], color: "0284C7", dash: "sysDash", tailEnd: "triangle" },
+    ctx,
+    {},
+  );
+  assert.ok(straightXml.includes("<p:cxnSp>"));
+  assert.ok(straightXml.includes('prst="straightConnector1"'));
+  assert.ok(straightXml.includes('<a:prstDash val="sysDash"/>'));
+  assert.ok(straightXml.includes('<a:tailEnd type="triangle"'));
+
+  const elbowXml = emitPrimitiveXml(
+    { kind: "connector", name: "Elbow Arrow", points: [[1, 1], [3, 1], [3, 4]], color: "334155", headEnd: "triangle", tailEnd: "triangle" },
+    ctx,
+    {},
+  );
+  assert.ok(elbowXml.includes("<a:custGeom>"));
+  assert.ok(elbowXml.includes("<a:moveTo>"));
+  assert.ok(elbowXml.includes("<a:lnTo>"));
+  assert.ok(elbowXml.includes('<a:headEnd type="triangle"'));
+
+  assert.equal(parseIconRef("azure:postgresql")?.normalized, "azure:postgresql");
+  assert.equal(parseIconRef("k8s:deploy")?.normalized, "k8s:deploy");
+  assert.equal(parseIconRef("../etc/passwd"), null);
+  assert.ok(resolveOfficialIconPath("azure:container-apps")?.endsWith("container-apps.svg"));
+  assert.ok(resolveOfficialIconPath("k8s:cronjob")?.endsWith("cronjob.svg"));
 });

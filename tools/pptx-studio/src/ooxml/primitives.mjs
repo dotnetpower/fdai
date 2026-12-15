@@ -155,7 +155,116 @@ export function textBodyXml(textSpec, theme) {
   return `<p:txBody>${bodyPr}<a:lstStyle/>${pXml}</p:txBody>`;
 }
 
+function normalizeConnectorPoints(prim) {
+  const raw = Array.isArray(prim.points) && prim.points.length >= 2
+    ? prim.points
+    : [
+      [Number(prim.x1 ?? prim.x ?? 0), Number(prim.y1 ?? prim.y ?? 0)],
+      [Number(prim.x2 ?? (prim.x ?? 0) + (prim.w ?? 0)), Number(prim.y2 ?? (prim.y ?? 0) + (prim.h ?? 0))],
+    ];
+  const dedup = [];
+  for (const pt of raw) {
+    const x = Number(pt[0]);
+    const y = Number(pt[1]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const prev = dedup[dedup.length - 1];
+    if (prev && Math.abs(prev[0] - x) < 1e-4 && Math.abs(prev[1] - y) < 1e-4) continue;
+    dedup.push([x, y]);
+  }
+  if (dedup.length <= 2) return dedup;
+  // Remove collinear intermediate points so straight segments collapse cleanly to <p:cxnSp>
+  const simplified = [dedup[0]];
+  for (let i = 1; i < dedup.length - 1; i += 1) {
+    const a = simplified[simplified.length - 1];
+    const b = dedup[i];
+    const c = dedup[i + 1];
+    const cross = Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+    if (cross > 1e-5) {
+      simplified.push(b);
+    }
+  }
+  simplified.push(dedup[dedup.length - 1]);
+  return simplified;
+}
+
+function connectorEndXml(tag, endType, arrowSize = "sm") {
+  if (!endType || endType === "none") return "";
+  const validType = ["triangle", "stealth", "arrow", "oval", "diamond"].includes(endType) ? endType : "triangle";
+  const sz = ["sm", "med", "lg"].includes(arrowSize) ? arrowSize : "sm";
+  return `<a:${tag} type="${validType}" w="${sz}" len="${sz}"/>`;
+}
+
+function emitConnectorXml(prim, ctx) {
+  const pts = normalizeConnectorPoints(prim);
+  if (pts.length < 2) return "";
+  const id = ctx.nextId();
+  const name = escXml(prim.name ?? `Connector ${id}`);
+  if (prim.animate) {
+    ctx.registerAnim(id, prim.animate);
+  }
+  const color = prim.color ?? "64748B";
+  const widthEmu = ptToEmu(prim.widthPt ?? 1.0);
+  const dash = prim.dash && prim.dash !== "solid" ? `<a:prstDash val="${escXml(prim.dash)}"/>` : "";
+  const arrowSize = prim.arrowSize ?? "sm";
+  const headEnd = connectorEndXml("headEnd", prim.headEnd ?? "none", arrowSize);
+  const tailEnd = connectorEndXml("tailEnd", prim.tailEnd ?? "triangle", arrowSize);
+  const lnXml = `<a:ln w="${widthEmu}" cap="flat" cmpd="sng"><a:solidFill>${colorXml(color)}</a:solidFill>${dash}<a:round/>${headEnd}${tailEnd}</a:ln>`;
+
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const xEmu = inToEmu(minX);
+  const yEmu = inToEmu(minY);
+  const cxEmu = inToEmu(maxX - minX);
+  const cyEmu = inToEmu(maxY - minY);
+
+  if (pts.length === 2) {
+    const flipH = pts[1][0] < pts[0][0] ? ' flipH="1"' : "";
+    const flipV = pts[1][1] < pts[0][1] ? ' flipV="1"' : "";
+    return `<p:cxnSp>
+      <p:nvCxnSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>
+      <p:spPr>
+        <a:xfrm${flipH}${flipV}><a:off x="${xEmu}" y="${yEmu}"/><a:ext cx="${cxEmu}" cy="${cyEmu}"/></a:xfrm>
+        <a:prstGeom prst="straightConnector1"><a:avLst/></a:prstGeom>
+        ${lnXml}
+      </p:spPr>
+    </p:cxnSp>`;
+  }
+
+  const pathW = Math.max(1, cxEmu);
+  const pathH = Math.max(1, cyEmu);
+  const cmds = pts
+    .map((pt, i) => {
+      const rx = inToEmu(pt[0] - minX);
+      const ry = inToEmu(pt[1] - minY);
+      return i === 0
+        ? `<a:moveTo><a:pt x="${rx}" y="${ry}"/></a:moveTo>`
+        : `<a:lnTo><a:pt x="${rx}" y="${ry}"/></a:lnTo>`;
+    })
+    .join("");
+  return `<p:sp>
+      <p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+      <p:spPr>
+        <a:xfrm><a:off x="${xEmu}" y="${yEmu}"/><a:ext cx="${pathW}" cy="${pathH}"/></a:xfrm>
+        <a:custGeom>
+          <a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/>
+          <a:rect l="0" t="0" r="r" b="b"/>
+          <a:pathLst><a:path w="${pathW}" h="${pathH}" fill="none" stroke="1">${cmds}</a:path></a:pathLst>
+        </a:custGeom>
+        <a:noFill/>
+        ${lnXml}
+      </p:spPr>
+      <p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody>
+    </p:sp>`;
+}
+
 export function emitPrimitiveXml(prim, ctx, theme) {
+  if (prim.kind === "connector") {
+    return emitConnectorXml(prim, ctx);
+  }
   if (prim.kind === "group") {
     const id = ctx.nextId();
     const name = escXml(prim.name ?? `Group ${id}`);

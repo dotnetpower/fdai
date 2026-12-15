@@ -21,6 +21,7 @@ import { compilePptx } from "./ooxml/compiler.mjs";
 import { compilePptxFromTemplate } from "./ooxml/template-compiler.mjs";
 import { renderHtmlPreview } from "./html/canvas-renderer.mjs";
 import { renderChartSvg } from "./assets/chart-renderer.mjs";
+import { collectIconRefsFromScenes } from "./assets/icon-registry.mjs";
 import { normalizeSvgForPowerPoint, sanitizeSvg } from "./assets/svg-sanitizer.mjs";
 import { buildFallbackConsoleSvg, rasterizeAssets } from "./assets/svg-rasterizer.mjs";
 
@@ -262,6 +263,21 @@ export async function compileDeckInMemory({
     }
   }
 
+  const scenes = buildScenesFromIr(ir, theme);
+  for (const icon of collectIconRefsFromScenes(scenes)) {
+    if (!mediaRegistry.has(icon.svgKey)) {
+      const rawSvg = await readFile(icon.absPath, "utf8");
+      const svgText = normalizeSvgForPowerPoint(rawSvg);
+      mediaRegistry.set(icon.svgKey, { ext: "svg", data: Buffer.from(svgText, "utf8") });
+      svgsToRasterize.push({
+        pngKey: icon.pngKey,
+        svgText,
+        widthPx: 96,
+        heightPx: 96,
+      });
+    }
+  }
+
   const needsLegacyShowcase = (ir.slides ?? []).some(
     (s) => s.imageKey === "console-showcase" && !mediaRegistry.has("console-showcase"),
   );
@@ -303,7 +319,6 @@ export async function compileDeckInMemory({
     }
   }
 
-  const scenes = buildScenesFromIr(ir, theme);
   const resolvedTemplatePath = templateSourcePath ?? theme?.sourceMeta?.sourcePath ?? null;
   let compileResult;
   if (skipRasterize) {
