@@ -1164,6 +1164,12 @@
       },
       "note": "Generic PR-native shadow path only."
     },
+    "remediate.block-ca-named-location@1.0.0": {
+      "bindings": {
+        "core-pr-native": "pr-native-shadow"
+      },
+      "note": "Governed Entra Conditional Access blocked named-location shadow path; requires distinct human approver and executor, dry-run, rollback, and two-phase audit."
+    },
     "remediate.disable-public-access@1.0.0": {
       "bindings": {
         "core-pr-native": "pr-native-shadow"
@@ -1217,6 +1223,18 @@
         "core-pr-native": "pr-native-shadow"
       },
       "note": "Generic PR-native shadow path only."
+    },
+    "remediate.remove-rogue-app-credential@1.0.0": {
+      "bindings": {
+        "core-pr-native": "pr-native-shadow"
+      },
+      "note": "Governed Entra application/service-principal rogue credential removal shadow path; requires distinct human approver and executor, dry-run, rollback, and two-phase audit."
+    },
+    "remediate.revoke-entra-sessions@1.0.0": {
+      "bindings": {
+        "core-pr-native": "pr-native-shadow"
+      },
+      "note": "Governed Entra user session revocation shadow path; requires distinct human approver and executor, dry-run, rollback, and two-phase audit."
     },
     "remediate.kubernetes-network-policy@1.0.0": {
       "bindings": {
