@@ -20,6 +20,9 @@ import {
   themeXml,
   viewPropsXml,
 } from "./boilerplate.mjs";
+import { resolveSlideDimensions } from "./aspect-ratios.mjs";
+import { buildChartXml, buildEmbeddedChartXlsx, chartRelsXml } from "./charts.mjs";
+import { resolveFontEmbedOptions } from "./font-fallback.mjs";
 import { emitPrimitiveXml, slideBackgroundXml } from "./primitives.mjs";
 import { timingXml, transitionXml } from "./motion.mjs";
 
@@ -55,16 +58,23 @@ export function compilePptx({ meta, theme, scenes, mediaRegistry }) {
     return fileName;
   }
 
+  const dims = resolveSlideDimensions(meta?.aspectRatio ?? "16:9");
+  const fontOpts = resolveFontEmbedOptions(meta);
   let totalShapes = 0;
   let totalGroups = 0;
   let totalConnectors = 0;
   let totalSvgs = 0;
+  let totalTables = 0;
+  let totalCharts = 0;
   let morphSlides = 0;
   let animatedSlides = 0;
+  let hiddenSlides = 0;
+  let chartCounter = 0;
 
   for (let idx = 0; idx < slideCount; idx += 1) {
     const scene = scenes[idx];
     const slideNumber = idx + 1;
+    if (scene.hidden === true) hiddenSlides += 1;
     let shapeIdCounter = 2;
     let relIdCounter = 1;
 
@@ -93,7 +103,41 @@ export function compilePptx({ meta, theme, scenes, mediaRegistry }) {
           preset: typeof spec === "string" ? spec : (spec.preset ?? "fade-glide"),
           delayMs: typeof spec === "object" ? spec.delayMs : 120,
           durMs: typeof spec === "object" ? spec.durMs : 450,
+          trigger: typeof spec === "object" ? spec.trigger : undefined,
+          path: typeof spec === "object" ? spec.path : undefined,
         });
+      },
+      addHyperlink(url) {
+        const safeUrl = String(url ?? "").trim();
+        if (!safeUrl) return null;
+        const rid = `rId${relIdCounter++}`;
+        const escTarget = safeUrl.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+        slideRels.push(
+          `<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${escTarget}" TargetMode="External"/>`,
+        );
+        return rid;
+      },
+      addSlideJump(targetSlideNumber) {
+        const n = Math.max(1, Math.min(slideCount, Math.round(Number(targetSlideNumber))));
+        const rid = `rId${relIdCounter++}`;
+        slideRels.push(
+          `<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slide${n}.xml"/>`,
+        );
+        return rid;
+      },
+      addChart(chartSpec, chartTheme) {
+        chartCounter += 1;
+        totalCharts += 1;
+        const cNum = chartCounter;
+        const xlsxBuf = buildEmbeddedChartXlsx(chartSpec.categories, chartSpec.series);
+        entries.push({ name: `ppt/embeddings/Microsoft_Excel_Worksheet${cNum}.xlsx`, data: xlsxBuf });
+        entries.push({ name: `ppt/charts/chart${cNum}.xml`, data: buildChartXml(chartSpec, chartTheme, "rId1") });
+        entries.push({ name: `ppt/charts/_rels/chart${cNum}.xml.rels`, data: chartRelsXml(cNum) });
+        const rid = `rId${relIdCounter++}`;
+        slideRels.push(
+          `<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart${cNum}.xml"/>`,
+        );
+        return rid;
       },
       addMedia(prim) {
         const result = { pngRelId: null, svgRelId: null };
@@ -132,6 +176,9 @@ export function compilePptx({ meta, theme, scenes, mediaRegistry }) {
         } else if (p.kind === "connector") {
           totalConnectors += 1;
           totalShapes += 1;
+        } else if (p.kind === "table") {
+          totalTables += 1;
+          totalShapes += 1;
         } else {
           totalShapes += 1;
         }
@@ -152,8 +199,9 @@ export function compilePptx({ meta, theme, scenes, mediaRegistry }) {
       animatedSlides += 1;
     }
 
+    const showAttr = scene.hidden === true ? ' show="0"' : "";
     const slideXml = `${XML_DECL}
-<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"${showAttr}>
   <p:cSld>
     ${slideBackgroundXml(scene.background, ctx)}
     <p:spTree>
@@ -176,7 +224,7 @@ export function compilePptx({ meta, theme, scenes, mediaRegistry }) {
     entries.push({ name: `ppt/slides/_rels/slide${slideNumber}.xml.rels`, data: slideRelsDoc });
     entries.push({
       name: `ppt/notesSlides/notesSlide${slideNumber}.xml`,
-      data: notesSlideXml(slideNumber, scene.speakerNotes ?? ""),
+      data: notesSlideXml(slideNumber, scene.speakerNotes ?? "", scene.notesMeta ?? null),
     });
     entries.push({
       name: `ppt/notesSlides/_rels/notesSlide${slideNumber}.xml.rels`,
@@ -186,11 +234,19 @@ export function compilePptx({ meta, theme, scenes, mediaRegistry }) {
 
   // Package boilerplate parts placed first for standard OPC layout
   const packageEntries = [
-    { name: "[Content_Types].xml", data: contentTypesXml(slideCount, hasNotes, mediaExtensions) },
+    { name: "[Content_Types].xml", data: contentTypesXml(slideCount, hasNotes, mediaExtensions, chartCounter) },
     { name: "_rels/.rels", data: rootRelsXml() },
     { name: "docProps/core.xml", data: corePropsXml(meta) },
-    { name: "docProps/app.xml", data: appPropsXml(slideCount, meta?.title) },
-    { name: "ppt/presentation.xml", data: presentationXml(slideCount, hasNotes) },
+    { name: "docProps/app.xml", data: appPropsXml(slideCount, meta?.title, { formatName: dims.formatName, hiddenSlides }) },
+    {
+      name: "ppt/presentation.xml",
+      data: presentationXml(slideCount, hasNotes, {
+        widthEmu: dims.widthEmu,
+        heightEmu: dims.heightEmu,
+        saveSubsetFonts: fontOpts.saveSubsetFonts,
+        sections: meta?.sections,
+      }),
+    },
     { name: "ppt/_rels/presentation.xml.rels", data: presentationRelsXml(slideCount, hasNotes) },
     { name: "ppt/presProps.xml", data: presPropsXml() },
     { name: "ppt/viewProps.xml", data: viewPropsXml() },
@@ -214,6 +270,10 @@ export function compilePptx({ meta, theme, scenes, mediaRegistry }) {
       totalGroups,
       totalConnectors,
       totalSvgs,
+      totalTables,
+      totalCharts,
+      hiddenSlides,
+      aspectRatio: dims.id,
       morphSlides,
       animatedSlides,
       mediaFiles: mediaFilenameByKey.size,

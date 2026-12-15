@@ -33,14 +33,16 @@ export function corePropsXml(meta) {
 </cp:coreProperties>`;
 }
 
-export function appPropsXml(slideCount, title = "FDAI Keynote Deck") {
+export function appPropsXml(slideCount, title = "FDAI Keynote Deck", options = {}) {
+  const formatName = escXml(options.formatName ?? "On-screen Show (16:9)");
+  const hiddenSlides = Math.max(0, Math.round(Number(options.hiddenSlides ?? 0)));
   return `${XML_DECL}
 <Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">
   <TotalTime>0</TotalTime>
-  <PresentationFormat>On-screen Show (16:9)</PresentationFormat>
+  <PresentationFormat>${formatName}</PresentationFormat>
   <Slides>${slideCount}</Slides>
   <Notes>${slideCount}</Notes>
-  <HiddenSlides>0</HiddenSlides>
+  <HiddenSlides>${hiddenSlides}</HiddenSlides>
   <ScaleCrop>false</ScaleCrop>
   <Company>${escXml(title)}</Company>
   <LinksUpToDate>false</LinksUpToDate>
@@ -50,11 +52,14 @@ export function appPropsXml(slideCount, title = "FDAI Keynote Deck") {
 </Properties>`;
 }
 
-export function contentTypesXml(slideCount, hasNotes, mediaExtensions) {
+export function contentTypesXml(slideCount, hasNotes, mediaExtensions, chartCount = 0) {
   const defaults = [
     `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>`,
     `<Default Extension="xml" ContentType="application/xml"/>`,
   ];
+  if (chartCount > 0) {
+    defaults.push(`<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/>`);
+  }
   const extMap = {
     png: "image/png",
     jpeg: "image/jpeg",
@@ -98,6 +103,11 @@ export function contentTypesXml(slideCount, hasNotes, mediaExtensions) {
       );
     }
   }
+  for (let c = 1; c <= chartCount; c += 1) {
+    overrides.push(
+      `<Override PartName="/ppt/charts/chart${c}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`,
+    );
+  }
 
   return `${XML_DECL}
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -106,7 +116,7 @@ export function contentTypesXml(slideCount, hasNotes, mediaExtensions) {
 </Types>`;
 }
 
-export function presentationXml(slideCount, hasNotes) {
+export function presentationXml(slideCount, hasNotes, options = {}) {
   const sldIds = [];
   for (let i = 1; i <= slideCount; i += 1) {
     const rId = `rId${i + 5}`;
@@ -115,16 +125,35 @@ export function presentationXml(slideCount, hasNotes) {
   const notesMasterPart = hasNotes
     ? `<p:notesMasterIdLst><p:notesMasterId r:id="rId5"/></p:notesMasterIdLst>`
     : "";
+  const widthEmu = options.widthEmu ?? SLIDE_WIDTH_EMU;
+  const heightEmu = options.heightEmu ?? SLIDE_HEIGHT_EMU;
+  const saveSubsetFonts = options.saveSubsetFonts ?? "1";
+  const sections = Array.isArray(options.sections) && options.sections.length > 0 ? options.sections : null;
+  let extLstXml = "";
+  if (sections) {
+    const secXml = sections.map((sec, si) => {
+      const secId = escXml(sec.id ?? `{${String(si + 1).padStart(8, "0")}-1111-4000-8000-000000000001}`);
+      const secName = escXml(sec.name ?? `Section ${si + 1}`);
+      const slideNums = Array.isArray(sec.slideNumbers) ? sec.slideNumbers : [];
+      const idsXml = slideNums
+        .filter((n) => n >= 1 && n <= slideCount)
+        .map((n) => `<p14:sldId id="${255 + n}"/>`)
+        .join("");
+      return `<p14:section name="${secName}" id="${secId}"><p14:sldIdLst>${idsXml}</p14:sldIdLst></p14:section>`;
+    }).join("");
+    extLstXml = `<p:extLst><p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}"><p14:sectionLst xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">${secXml}</p14:sectionLst></p:ext></p:extLst>`;
+  }
 
   return `${XML_DECL}
-<p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" saveSubsetFonts="1">
+<p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" saveSubsetFonts="${saveSubsetFonts}">
   <p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>
   ${notesMasterPart}
   <p:sldIdLst>
     ${sldIds.join("\n    ")}
   </p:sldIdLst>
-  <p:sldSz cx="${SLIDE_WIDTH_EMU}" cy="${SLIDE_HEIGHT_EMU}"/>
+  <p:sldSz cx="${widthEmu}" cy="${heightEmu}"/>
   <p:notesSz cx="6858000" cy="9144000"/>
+  ${extLstXml}
 </p:presentation>`;
 }
 
@@ -325,15 +354,30 @@ export function notesMasterRelsXml() {
 </Relationships>`;
 }
 
-export function notesSlideXml(slideNumber, notesText) {
-  const paragraphs = String(notesText ?? "")
-    .split(/\r?\n/)
-    .map((line) => {
-      const trimmed = line.trim();
-      if (!trimmed) {
+export function notesSlideXml(slideNumber, notesText, notesMeta = null) {
+  const headerLine = notesMeta?.speakingTimeSec
+    ? `[Estimated Speaking Time: ${Math.round(Number(notesMeta.speakingTimeSec))}s]`
+    : "";
+  const rawLines = [];
+  if (headerLine) rawLines.push({ text: headerLine, bold: true });
+  if (Array.isArray(notesMeta?.paragraphs) && notesMeta.paragraphs.length > 0) {
+    for (const p of notesMeta.paragraphs) {
+      if (typeof p === "string") rawLines.push({ text: p, bold: false });
+      else rawLines.push({ text: String(p?.text ?? ""), bold: Boolean(p?.bold), italic: Boolean(p?.italic) });
+    }
+  } else {
+    for (const line of String(notesText ?? "").split(/\r?\n/)) {
+      rawLines.push({ text: line.trim(), bold: false });
+    }
+  }
+  const paragraphs = rawLines
+    .map((item) => {
+      if (!item.text) {
         return `<a:p><a:endParaRPr lang="ko-KR" sz="1200"/></a:p>`;
       }
-      return `<a:p><a:r><a:rPr lang="ko-KR" sz="1200" dirty="0"/><a:t>${escXml(trimmed)}</a:t></a:r><a:endParaRPr lang="ko-KR" sz="1200"/></a:p>`;
+      const bAttr = item.bold ? ' b="1"' : "";
+      const iAttr = item.italic ? ' i="1"' : "";
+      return `<a:p><a:r><a:rPr lang="ko-KR" sz="1200"${bAttr}${iAttr} dirty="0"/><a:t>${escXml(item.text)}</a:t></a:r><a:endParaRPr lang="ko-KR" sz="1200"/></a:p>`;
     })
     .join("");
 

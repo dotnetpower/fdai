@@ -111,6 +111,59 @@ export function timingXml(animItems) {
           </p:childTnLst>
         </p:cTn>
       </p:par>`);
+    } else if (preset === "pulse" || preset === "highlight") {
+      const emphParId = nextTnId++;
+      const scaleId = nextTnId++;
+      const nodeType = item.trigger === "onClick" ? "clickEffect" : "withEffect";
+      effectNodes.push(`<p:par>
+        <p:cTn id="${emphParId}" presetID="26" presetClass="emph" presetSubtype="0" fill="hold" grpId="2" nodeType="${nodeType}">
+          <p:stCondLst><p:cond delay="${delay}"/></p:stCondLst>
+          <p:childTnLst>
+            <p:animScale autoRev="1">
+              <p:cBhvr>
+                <p:cTn id="${scaleId}" dur="${fadeDur}" fill="hold"/>
+                <p:tgtEl><p:spTgt spid="${spid}"/></p:tgtEl>
+              </p:cBhvr>
+              <p:by x="106000" y="106000"/>
+            </p:animScale>
+          </p:childTnLst>
+        </p:cTn>
+      </p:par>`);
+    } else if (preset === "fade-out") {
+      const exitParId = nextTnId++;
+      const exitEffId = nextTnId++;
+      const nodeType = item.trigger === "onClick" ? "clickEffect" : "afterEffect";
+      effectNodes.push(`<p:par>
+        <p:cTn id="${exitParId}" presetID="10" presetClass="exit" presetSubtype="0" fill="hold" grpId="3" nodeType="${nodeType}">
+          <p:stCondLst><p:cond delay="${delay}"/></p:stCondLst>
+          <p:childTnLst>
+            <p:animEffect transition="out" filter="fade">
+              <p:cBhvr>
+                <p:cTn id="${exitEffId}" dur="${fadeDur}"/>
+                <p:tgtEl><p:spTgt spid="${spid}"/></p:tgtEl>
+              </p:cBhvr>
+            </p:animEffect>
+          </p:childTnLst>
+        </p:cTn>
+      </p:par>`);
+    } else if (preset === "path" && item.path) {
+      const pathParId = nextTnId++;
+      const motionId = nextTnId++;
+      const nodeType = item.trigger === "onClick" ? "clickEffect" : "withEffect";
+      effectNodes.push(`<p:par>
+        <p:cTn id="${pathParId}" presetID="42" presetClass="path" presetSubtype="0" decel="100000" fill="hold" grpId="4" nodeType="${nodeType}">
+          <p:stCondLst><p:cond delay="${delay}"/></p:stCondLst>
+          <p:childTnLst>
+            <p:animMotion origin="layout" path="${String(item.path).replace(/"/g, "")}" pathEditMode="relative" rAng="0" ptsTypes="AA">
+              <p:cBhvr>
+                <p:cTn id="${motionId}" dur="${glideDur}" fill="hold"/>
+                <p:tgtEl><p:spTgt spid="${spid}"/></p:tgtEl>
+                <p:attrNameLst><p:attrName>ppt_x</p:attrName><p:attrName>ppt_y</p:attrName></p:attrNameLst>
+              </p:cBhvr>
+            </p:animMotion>
+          </p:childTnLst>
+        </p:cTn>
+      </p:par>`);
     }
   }
 

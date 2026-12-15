@@ -7,6 +7,7 @@ import {
   inToPx,
   ptToPx,
 } from "../xml-utils.mjs";
+import { renderChartHtml, renderTableHtml, renderVectorPathHtml } from "./native-primitives-html.mjs";
 
 function cssColor(spec) {
   if (!spec) return "transparent";
@@ -120,11 +121,29 @@ function renderTextHtml(textSpec, theme) {
           const ls = run.letterSpacingPt !== undefined
             ? `letter-spacing:${ptToPx(run.letterSpacingPt)}px;`
             : "";
+          const decoParts = [];
+          if (run.underline ?? textSpec.underline) decoParts.push("underline");
+          if (run.strike ?? textSpec.strike) decoParts.push("line-through");
+          const deco = decoParts.length > 0 ? `text-decoration:${decoParts.join(" ")};` : "";
+          const hl = run.highlight ? `background:${cssColor(run.highlight)};padding:0 2px;border-radius:3px;` : "";
+          const va = run.superscript ? "vertical-align:super;font-size:0.72em;" : (run.subscript ? "vertical-align:sub;font-size:0.72em;" : "");
           const escaped = escXml(run.text ?? "").replaceAll("\n", "<br/>");
-          return `<span style="font-family:${ff};font-size:${sizePx}px;font-weight:${weight};font-style:${style};${colorCss}${ls}">${escaped}</span>`;
+          const innerSpan = `<span style="font-family:${ff};font-size:${sizePx}px;font-weight:${weight};font-style:${style};${colorCss}${ls}${deco}${hl}${va}">${escaped}</span>`;
+          if (run.link?.url || typeof run.link === "string") {
+            const href = escXml(typeof run.link === "string" ? run.link : run.link.url);
+            return `<a href="${href}" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline;">${innerSpan}</a>`;
+          }
+          return innerSpan;
         })
         .join("");
-      return `<p style="margin:0 0 ${mb}px 0;text-align:${pAlign};line-height:${lh};word-break:keep-all;">${spans}</p>`;
+      const bulSpec = para.bullet ?? textSpec.bullet;
+      const numSpec = para.numbered ?? textSpec.numbered;
+      const lvl = Math.max(0, Math.min(8, Math.round(Number(para.level ?? 0))));
+      const indentPx = (bulSpec || numSpec) ? (lvl + 1) * 18 : 0;
+      const prefix = numSpec
+        ? `<span style="display:inline-block;min-width:18px;font-weight:700;">${(para.startAt ?? 1)}.</span>`
+        : (bulSpec ? `<span style="display:inline-block;min-width:14px;">${escXml(typeof bulSpec === "string" ? bulSpec : "•")}</span>` : "");
+      return `<p style="margin:0 0 ${mb}px ${indentPx}px;text-align:${pAlign};line-height:${lh};word-break:keep-all;">${prefix}${spans}</p>`;
     })
     .join("");
 
@@ -276,6 +295,15 @@ function renderPrimitiveHtml(prim, theme, mediaDataUrls, slideIdx = 0, counter =
 
   const metaAttrs = buildMetaAttrs(prim, slideIdx, counter, effectiveAnim);
 
+  if (prim.kind === "table") {
+    return renderTableHtml(prim, metaAttrs, theme);
+  }
+  if (prim.kind === "chart") {
+    return renderChartHtml(prim, metaAttrs, theme);
+  }
+  if (prim.kind === "vectorPath") {
+    return renderVectorPathHtml(prim, metaAttrs);
+  }
   if (prim.kind === "connector") {
     return renderConnectorHtml(prim, metaAttrs);
   }
@@ -284,6 +312,7 @@ function renderPrimitiveHtml(prim, theme, mediaDataUrls, slideIdx = 0, counter =
   const top = inToPx(prim.y);
   const width = inToPx(prim.w);
   const height = inToPx(prim.h);
+  const rotCss = Number(prim.rotationDeg) ? `transform:rotate(${Number(prim.rotationDeg)}deg);` : "";
 
   if (prim.kind === "shape") {
     const bg = cssBackground(prim.fill);
@@ -298,22 +327,29 @@ function renderPrimitiveHtml(prim, theme, mediaDataUrls, slideIdx = 0, counter =
     const shadow = prim.shadow ? `box-shadow:${cssShadow(prim.shadow)};` : "";
     const radius = cssRadius(prim.geom ?? "rect", prim.cornerRadius, prim.w, prim.h);
     const inner = prim.text ? renderTextHtml(prim.text, theme) : "";
-    return `<div class="ps-el ps-shape" ${metaAttrs} style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;background:${bg};border-radius:${radius};${border}${shadow}">${inner}</div>`;
+    return `<div class="ps-el ps-shape" ${metaAttrs} style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;background:${bg};border-radius:${radius};${border}${shadow}${rotCss}">${inner}</div>`;
   }
 
   if (prim.kind === "text") {
-    return `<div class="ps-el ps-text" ${metaAttrs} style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;">${renderTextHtml(prim, theme)}</div>`;
+    return `<div class="ps-el ps-text" ${metaAttrs} style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;${rotCss}">${renderTextHtml(prim, theme)}</div>`;
   }
 
   if (prim.kind === "image" || prim.kind === "svg") {
     const rawSrc = mediaDataUrls.get(prim.svgKey) ?? mediaDataUrls.get(prim.pngKey) ?? "";
     const src = isSafeImageDataUrl(rawSrc) ? rawSrc : "";
-    const radius = prim.mask === "roundRect"
-      ? cssRadius("roundRect", prim.cornerRadius ?? 4500, prim.w, prim.h)
-      : "0px";
+    const radius = prim.mask === "ellipse"
+      ? "9999px"
+      : (prim.mask === "roundRect"
+        ? cssRadius("roundRect", prim.cornerRadius ?? 4500, prim.w, prim.h)
+        : "0px");
+    const clip = prim.mask === "diamond"
+      ? "clip-path:polygon(50% 0%,100% 50%,50% 100%,0% 50%);"
+      : (prim.mask === "hexagon"
+        ? "clip-path:polygon(25% 0%,75% 0%,100% 50%,75% 100%,25% 100%,0% 50%);"
+        : "");
     const shadow = prim.shadow ? `box-shadow:${cssShadow(prim.shadow)};` : "";
     const fit = prim.fit ?? (prim.kind === "svg" ? "contain" : "cover");
-    return `<img class="ps-el ps-media" ${metaAttrs} src="${src}" alt="${escXml(prim.alt ?? prim.name ?? "")}" style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;border-radius:${radius};object-fit:${fit};${shadow}"/>`;
+    return `<img class="ps-el ps-media" ${metaAttrs} src="${src}" alt="${escXml(prim.alt ?? prim.name ?? "")}" style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;border-radius:${radius};${clip}object-fit:${fit};${shadow}${rotCss}"/>`;
   }
 
   return "";
