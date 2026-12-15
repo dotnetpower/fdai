@@ -29,6 +29,10 @@ pub use baselines::fetch_baselines;
 mod part2_derive_package_from_code_con;
 pub mod easm_live_poller;
 mod vulnerability_risk;
+pub use vulnerability_risk::{
+    derive_live_easm_inputs_from_posture, merge_verified_monitored_domains,
+    project_outside_in_easm_into_vulnerability_risk,
+};
 pub use part2_derive_package_from_code_con::{
     fetch_alert_quality, fetch_conversation_delivery, fetch_detection_readiness, fetch_onboarding,
     fetch_pg_direct_access_live, fetch_provision, fetch_scheduled_continuations,

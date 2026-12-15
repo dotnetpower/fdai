@@ -16,10 +16,14 @@ use fdai_console_v4::domains::chat::chat_attachment_easm::{
     build_easm_typst_report_with_visual_assets, EasmVisualCaptureAttachment,
 };
 use fdai_console_v4::pdf_engine::compile_typst_to_pdf;
+use std::sync::{Arc, Mutex};
+
+use axum::http::HeaderMap;
 use fdai_console_v4::repos::operations::easm_live_poller::{
     build_easm_integrations_summary, cached_live_easm_observations, fetch_easm_feed_json_bounded,
-    poll_byok_easm_endpoint_async, poll_ct_log_endpoint_async, poll_ip_reputation_eoc_endpoint_async,
-    validate_easm_feed_url,
+    format_byok_auth_header_value, is_public_ipv4_for_eoc, poll_byok_easm_endpoint_async,
+    poll_ct_log_endpoint_async, poll_ip_reputation_eoc_endpoint_async,
+    run_easm_scheduled_poll_cycle, validate_easm_feed_url, EasmScheduledPollOverrides,
 };
 use fdai_console_v4::{build_router, AppState};
 use fdai_contracts::external_attack_surface::AuthorizationScopePolicy;
@@ -274,5 +278,264 @@ fn easm_typst_pdf_embeds_png_virtual_assets_and_recapture_receipts_without_ellip
         assert!(pdf_bytes.len() > 2_000, "unexpectedly small PDF: {}", pdf_bytes.len());
     }
     let _ = header::CONTENT_TYPE;
+    Ok(())
+}
+
+#[tokio::test]
+async fn easm_scheduled_poll_cycle_executes_ct_byok_bearer_prefix_and_p2_eoc() -> TestResult {
+    // 1. Unit assertions for Bearer scheme prefix formatting & public IPv4 EoC filtering
+    assert_eq!(
+        format_byok_auth_header_value("raw-jwt-123", "Bearer "),
+        "Bearer raw-jwt-123"
+    );
+    assert_eq!(
+        format_byok_auth_header_value("Bearer already-prefixed", "Bearer "),
+        "Bearer already-prefixed"
+    );
+    assert_eq!(
+        format_byok_auth_header_value("raw-api-key", ""),
+        "raw-api-key"
+    );
+    assert!(is_public_ipv4_for_eoc("203.0.113.55"));
+    assert!(!is_public_ipv4_for_eoc("169.254.169.254"));
+    assert!(!is_public_ipv4_for_eoc("10.0.0.5"));
+    assert!(!is_public_ipv4_for_eoc("100.64.0.1"));
+    assert!(!is_public_ipv4_for_eoc("127.0.0.1"));
+
+    // 2. Capture real HTTP auth headers delivered by run_easm_scheduled_poll_cycle
+    let captured_headers: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    let cap_defender = Arc::clone(&captured_headers);
+    let cap_shodan = Arc::clone(&captured_headers);
+    let cap_eoc = Arc::clone(&captured_headers);
+
+    let mock_router = Router::new()
+        .route(
+            "/ct",
+            get(|| async {
+                Json(json!([
+                    {
+                        "name_value": "edge.contoso.example",
+                        "issuer_name": "DigiCert",
+                        "not_after": "2027-06-01T00:00:00"
+                    }
+                ]))
+            }),
+        )
+        .route(
+            "/defender",
+            get(move |headers: HeaderMap| {
+                let cap = Arc::clone(&cap_defender);
+                async move {
+                    if let Some(val) = headers.get("authorization").and_then(|v| v.to_str().ok()) {
+                        if let Ok(mut guard) = cap.lock() {
+                            guard.push((String::from("authorization"), val.to_string()));
+                        }
+                    }
+                    Json(json!({
+                        "value": [
+                            {
+                                "host": "vpn-edge.contoso.example",
+                                "ip": "198.51.100.42",
+                                "port": 443,
+                                "protocol": "https",
+                                "url": "https://vpn-edge.contoso.example/login",
+                                "http_status": 200,
+                                "title": "Edge VPN"
+                            }
+                        ]
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/shodan",
+            get(move |headers: HeaderMap| {
+                let cap = Arc::clone(&cap_shodan);
+                async move {
+                    if let Some(val) = headers.get("x-api-key").and_then(|v| v.to_str().ok()) {
+                        if let Ok(mut guard) = cap.lock() {
+                            guard.push((String::from("x-api-key"), val.to_string()));
+                        }
+                    }
+                    Json(json!({
+                        "matches": [
+                            {
+                                "host": "ssh-edge.contoso.example",
+                                "ip_str": "203.0.113.88",
+                                "port": 22,
+                                "protocol": "tcp"
+                            }
+                        ]
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/eoc",
+            get(move |headers: HeaderMap| {
+                let cap = Arc::clone(&cap_eoc);
+                async move {
+                    if let Some(val) = headers.get("key").and_then(|v| v.to_str().ok()) {
+                        if let Ok(mut guard) = cap.lock() {
+                            guard.push((String::from("key"), val.to_string()));
+                        }
+                    }
+                    Json(json!({
+                        "indicators": [
+                            {
+                                "ip": "198.51.100.42",
+                                "indicator_type": "blocklisted_ip",
+                                "confidence": 88,
+                                "feed": "abuseipdb-eoc"
+                            }
+                        ]
+                    }))
+                }
+            }),
+        );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, mock_router).await;
+    });
+
+    let overrides = EasmScheduledPollOverrides {
+        ct_log_url: Some(format!("http://{addr}/ct")),
+        byok_endpoints: vec![
+            (
+                ByokEasmProvider::DefenderEasm,
+                format!("http://{addr}/defender"),
+                String::from("raw-defender-jwt-secret"),
+            ),
+            (
+                ByokEasmProvider::Shodan,
+                format!("http://{addr}/shodan"),
+                String::from("raw-shodan-key-secret"),
+            ),
+        ],
+        eoc_endpoint: Some((
+            format!("http://{addr}/eoc"),
+            String::from("raw-abuseipdb-key-secret"),
+        )),
+        extra_eoc_ips: vec![String::from("10.0.0.1")],
+    };
+
+    let receipts = run_easm_scheduled_poll_cycle(
+        &[String::from("contoso.example")],
+        Some(&overrides),
+        true,
+    )
+    .await;
+    assert_eq!(receipts.len(), 4, "expected CT + Defender + Shodan + EoC receipts");
+    assert!(receipts.iter().all(|r| r.status == "ok" && !r.secrets_exposed));
+
+    // Verify exact auth header scheme formatting was delivered to mock endpoints
+    let seen = captured_headers
+        .lock()
+        .map_err(|_| "mutex poisoned")?
+        .clone();
+    assert!(seen.contains(&(
+        String::from("authorization"),
+        String::from("Bearer raw-defender-jwt-secret"),
+    )));
+    assert!(seen.contains(&(
+        String::from("x-api-key"),
+        String::from("raw-shodan-key-secret"),
+    )));
+    assert!(seen.contains(&(
+        String::from("key"),
+        String::from("raw-abuseipdb-key-secret"),
+    )));
+
+    // Verify zero secret leakage in summary JSON
+    let summary_text = serde_json::to_string(&build_easm_integrations_summary())?;
+    assert!(!summary_text.contains("raw-defender-jwt-secret"));
+    assert!(!summary_text.contains("raw-shodan-key-secret"));
+    assert!(!summary_text.contains("raw-abuseipdb-key-secret"));
+
+    server.abort();
+    Ok(())
+}
+
+#[test]
+fn easm_kata_manifest_and_egress_guard_enforce_zero_credential_isolation() -> TestResult {
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let kata_yaml = std::fs::read_to_string(repo_root.join("deploy_rs/k8s-easm-visual-probe-kata.yaml"))?;
+    for required in [
+        "kind: NetworkPolicy",
+        "runtimeClassName: kata-vm-isolation",
+        "automountServiceAccountToken: false",
+        "runAsUser: 65532",
+        "readOnlyRootFilesystem: true",
+        "allowPrivilegeEscalation: false",
+        "169.254.0.0/16",
+        "100.64.0.0/10",
+        "pod-security.kubernetes.io/enforce: restricted",
+    ] {
+        assert!(kata_yaml.contains(required), "missing Kata isolation invariant: {required}");
+    }
+
+    let console_yaml = std::fs::read_to_string(repo_root.join("deploy_rs/k8s-console-v4-deployment.yaml"))?;
+    for required in [
+        "FDAI_EASM_MONITORED_DOMAINS",
+        "FDAI_BYOK_DEFENDER_EASM_KEY",
+        "FDAI_BYOK_SHODAN_API_KEY",
+        "fdai-easm-byok-secrets",
+        "optional: true",
+    ] {
+        assert!(console_yaml.contains(required), "missing Console K8s EASM secret wiring: {required}");
+    }
+
+    let egress_sh = std::fs::read_to_string(repo_root.join("deploy_rs/easm-visual-probe-egress-check.sh"))?;
+    assert!(egress_sh.contains("== *@*"));
+    assert!(egress_sh.contains("non-443 port rejected"));
+    Ok(())
+}
+
+#[test]
+fn easm_projection_honors_verified_monitored_domains_fail_closed() -> TestResult {
+    use fdai_console_v4::repos::operations::{
+        derive_live_easm_inputs_from_posture, merge_verified_monitored_domains,
+        project_outside_in_easm_into_vulnerability_risk,
+    };
+    use fdai_contracts::external_attack_surface::{
+        EasmProviderSource, ExternalSurfaceObservation,
+    };
+    use std::collections::BTreeSet;
+
+    let (mut obs, inv, mut policy) =
+        derive_live_easm_inputs_from_posture(&BTreeSet::new(), &[]);
+    merge_verified_monitored_domains(
+        &mut policy,
+        &[String::from("Contoso.Example."), String::from("contoso.example")],
+    );
+    assert_eq!(policy.verified_domains.iter().filter(|d| d.as_str() == "contoso.example").count(), 1);
+
+    obs.push(ExternalSurfaceObservation {
+        observation_id: String::from("ct-in-scope"),
+        source: EasmProviderSource::Tier1PassiveOsint,
+        host: String::from("vpn.contoso.example"),
+        port: 443,
+        protocol: String::from("https"),
+        url: String::from("https://vpn.contoso.example"),
+        ..Default::default()
+    });
+    obs.push(ExternalSurfaceObservation {
+        observation_id: String::from("ct-out-of-scope"),
+        source: EasmProviderSource::Tier1PassiveOsint,
+        host: String::from("rogue.unrelated.example"),
+        port: 443,
+        protocol: String::from("https"),
+        url: String::from("https://rogue.unrelated.example"),
+        ..Default::default()
+    });
+
+    let projected = project_outside_in_easm_into_vulnerability_risk(&obs, &inv, &policy);
+    assert_eq!(projected["scope_counts"]["allowed_for_probe"].as_u64(), Some(1));
+    assert_eq!(projected["scope_counts"]["denied_fail_closed"].as_u64(), Some(1));
     Ok(())
 }

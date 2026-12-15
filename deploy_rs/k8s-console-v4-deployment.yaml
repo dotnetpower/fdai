@@ -44,6 +44,42 @@ spec:
               value: "1"
             - name: FDAI_CONSOLE_V4_ALLOW_DB_WRITES
               value: "1"
+            - name: FDAI_EASM_MONITORED_DOMAINS
+              valueFrom:
+                secretKeyRef:
+                  name: fdai-easm-byok-secrets
+                  key: FDAI_EASM_MONITORED_DOMAINS
+                  optional: true
+            - name: FDAI_BYOK_DEFENDER_EASM_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: fdai-easm-byok-secrets
+                  key: FDAI_BYOK_DEFENDER_EASM_KEY
+                  optional: true
+            - name: FDAI_BYOK_CENSYS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: fdai-easm-byok-secrets
+                  key: FDAI_BYOK_CENSYS_TOKEN
+                  optional: true
+            - name: FDAI_BYOK_SHODAN_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: fdai-easm-byok-secrets
+                  key: FDAI_BYOK_SHODAN_API_KEY
+                  optional: true
+            - name: FDAI_BYOK_CRIMINAL_IP_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: fdai-easm-byok-secrets
+                  key: FDAI_BYOK_CRIMINAL_IP_KEY
+                  optional: true
+            - name: FDAI_BYOK_ABUSEIPDB_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: fdai-easm-byok-secrets
+                  key: FDAI_BYOK_ABUSEIPDB_KEY
+                  optional: true
           livenessProbe:
             httpGet:
               path: /healthz

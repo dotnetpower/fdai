@@ -1,0 +1,110 @@
+apiVersion: v1
+kind: List
+items:
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: fdai-easm-visual-probe
+      labels:
+        app.kubernetes.io/part-of: fdai
+        app.kubernetes.io/component: easm-visual-probe
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/enforce-version: latest
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: fdai-easm-visual-probe-egress-guard
+      namespace: fdai-easm-visual-probe
+    spec:
+      podSelector:
+        matchLabels:
+          app: fdai-easm-visual-probe
+      policyTypes:
+        - Ingress
+        - Egress
+      ingress: []
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: kube-system
+          ports:
+            - protocol: UDP
+              port: 53
+            - protocol: TCP
+              port: 53
+        - to:
+            - ipBlock:
+                cidr: 0.0.0.0/0
+                except:
+                  - 169.254.0.0/16
+                  - 127.0.0.0/8
+                  - 10.0.0.0/8
+                  - 172.16.0.0/12
+                  - 192.168.0.0/16
+                  - 100.64.0.0/10
+          ports:
+            - protocol: TCP
+              port: 443
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: fdai-easm-visual-probe
+      namespace: fdai-easm-visual-probe
+      labels:
+        app: fdai-easm-visual-probe
+        app.kubernetes.io/part-of: fdai
+        app.kubernetes.io/component: easm-visual-probe
+    spec:
+      replicas: 0
+      selector:
+        matchLabels:
+          app: fdai-easm-visual-probe
+      template:
+        metadata:
+          labels:
+            app: fdai-easm-visual-probe
+            app.kubernetes.io/part-of: fdai
+            app.kubernetes.io/component: easm-visual-probe
+        spec:
+          runtimeClassName: kata-vm-isolation
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: easm-visual-probe
+              image: fdai-easm-visual-probe:signed
+              imagePullPolicy: IfNotPresent
+              args:
+                - "--verify-egress-deny"
+              env:
+                - name: FDAI_VISUAL_PROBE_ZERO_CREDENTIAL
+                  value: "1"
+                - name: FDAI_EASM_EGRESS_DENY_CIDRS
+                  value: "169.254.0.0/16,127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,64:ff9b::/96"
+              resources:
+                requests:
+                  cpu: "250m"
+                  memory: "512Mi"
+                limits:
+                  cpu: "1000m"
+                  memory: "1Gi"
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: probe-tmp
+                  mountPath: /tmp
+          volumes:
+            - name: probe-tmp
+              emptyDir:
+                medium: Memory
+                sizeLimit: 256Mi

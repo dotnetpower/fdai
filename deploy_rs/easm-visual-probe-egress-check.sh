@@ -27,6 +27,16 @@ verify_egress_denied() {
 
 validate_public_https_url() {
   local raw="$1"
+  if [[ -z "${raw}" || ${#raw} -gt 2048 ]]; then
+    echo "FAIL: URL length invalid for visual capture" >&2
+    exit 1
+  fi
+  case "${raw}" in
+    *\\*|*[[:space:]]*|*[[:cntrl:]]*)
+      echo "FAIL: forbidden backslash or control/whitespace character in URL" >&2
+      exit 1
+      ;;
+  esac
   case "${raw}" in
     https://*) ;;
     *)
@@ -34,12 +44,25 @@ validate_public_https_url() {
       exit 1
       ;;
   esac
-  local host="${raw#https://}"
-  host="${host%%/*}"
-  host="${host%%\?*}"
-  host="${host%%#*}"
-  host="${host%%:*}"
+  local authority="${raw#https://}"
+  authority="${authority%%/*}"
+  authority="${authority%%\?*}"
+  authority="${authority%%#*}"
+  if [[ -z "${authority}" || "${authority}" == *@* ]]; then
+    echo "FAIL: forbidden empty or credential-bearing authority (${authority})" >&2
+    exit 1
+  fi
+  local host="${authority}"
+  if [[ "${authority}" == *:* ]]; then
+    local port="${authority##*:}"
+    host="${authority%:*}"
+    if [[ "${port}" != "443" ]]; then
+      echo "FAIL: non-443 port rejected for visual capture (${port})" >&2
+      exit 1
+    fi
+  fi
   host="$(printf '%s' "${host}" | tr '[:upper:]' '[:lower:]')"
+  host="${host%.}"
   if [[ -z "${host}" || "${host}" == "localhost" || "${host}" == *.local || "${host}" == *.internal ]]; then
     echo "FAIL: forbidden internal host (${host})" >&2
     exit 1

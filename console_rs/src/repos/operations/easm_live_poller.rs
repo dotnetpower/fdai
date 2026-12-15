@@ -149,6 +149,60 @@ fn is_env_secret_present(env_var: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn configured_poll_interval_secs() -> u64 {
+    std::env::var("FDAI_EASM_POLL_INTERVAL_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(EASM_CACHE_TTL_SECS)
+        .max(900)
+}
+
+fn byok_connector_spec_for_provider(
+    provider: ByokEasmProvider,
+) -> Option<&'static EasmConnectorEnvSpec> {
+    let target_id = match provider {
+        ByokEasmProvider::DefenderEasm => "microsoft_defender_easm",
+        ByokEasmProvider::Censys => "censys_asm",
+        ByokEasmProvider::Shodan => "shodan",
+        ByokEasmProvider::CriminalIp => "criminal_ip",
+    };
+    EASM_BYOK_CONNECTOR_SPECS
+        .iter()
+        .find(|spec| spec.provider_id == target_id)
+}
+
+/// Formats a hydrated BYOK credential for an HTTP header without duplicating an existing scheme prefix.
+#[must_use]
+pub fn format_byok_auth_header_value(raw_secret: &str, scheme_prefix: &str) -> String {
+    let trimmed = raw_secret.trim();
+    if trimmed.is_empty() || scheme_prefix.is_empty() {
+        return trimmed.to_string();
+    }
+    let prefix_lower = scheme_prefix.to_ascii_lowercase();
+    if trimmed.to_ascii_lowercase().starts_with(&prefix_lower) {
+        trimmed.to_string()
+    } else {
+        format!("{scheme_prefix}{trimmed}")
+    }
+}
+
+/// Returns true only for globally routable IPv4 addresses eligible for P2 IP reputation / EoC queries.
+#[must_use]
+pub fn is_public_ipv4_for_eoc(ip_str: &str) -> bool {
+    let Ok(IpAddr::V4(v4)) = ip_str.trim().parse::<IpAddr>() else {
+        return false;
+    };
+    let octets = v4.octets();
+    let is_cgnat = octets[0] == 100 && (64..=127).contains(&octets[1]);
+    !(v4.is_private()
+        || v4.is_loopback()
+        || v4.is_link_local()
+        || v4.is_multicast()
+        || v4.is_unspecified()
+        || v4.is_broadcast()
+        || is_cgnat)
+}
+
 /// Builds a secret-free summary of configured Tier 1/2/P2 EASM connectors for
 /// `settings/integrations` without ever emitting token values or secret prefixes.
 #[must_use]
@@ -195,6 +249,8 @@ pub fn build_easm_integrations_summary() -> Value {
             "rdap_dns_enabled": true,
             "monitored_domains_env_ref": "FDAI_EASM_MONITORED_DOMAINS",
             "monitored_domains_count": monitored_domains.len(),
+            "scheduler_active": !monitored_domains.is_empty(),
+            "poll_interval_secs": configured_poll_interval_secs(),
             "allowed_hosts": ALLOWED_EASM_FEED_HOSTS
         },
         "configured_byok_count": configured_count,
@@ -456,6 +512,9 @@ pub async fn poll_byok_easm_endpoint_async(
     };
     let target_url = endpoint_override_url.unwrap_or(spec.endpoint_url.as_str());
     let endpoint_host = extract_host_for_receipt(target_url);
+    let spec_meta = byok_connector_spec_for_provider(config.provider);
+    let effective_header_name = auth_header_name.or_else(|| spec_meta.map(|s| s.auth_header_name));
+    let scheme_prefix = spec_meta.map_or("", |s| s.auth_scheme_prefix);
     let env_secret = if hydrated_secret_value.is_none() {
         std::env::var(&spec.credential_env_var)
             .ok()
@@ -463,11 +522,13 @@ pub async fn poll_byok_easm_endpoint_async(
     } else {
         None
     };
-    let effective_secret = hydrated_secret_value.or(env_secret.as_deref());
+    let formatted_secret = hydrated_secret_value
+        .or(env_secret.as_deref())
+        .map(|raw| format_byok_auth_header_value(raw, scheme_prefix));
     match fetch_easm_feed_json_bounded(
         target_url,
-        auth_header_name,
-        effective_secret,
+        effective_header_name,
+        formatted_secret.as_deref(),
         allow_loopback_test,
     )
     .await
@@ -630,27 +691,181 @@ pub fn configured_monitored_domains_from_env() -> Vec<String> {
     out
 }
 
-/// Spawns the bounded background EASM Tier 1 passive CT-log polling scheduler when
-/// `FDAI_EASM_MONITORED_DOMAINS` is explicitly configured by the operator.
+/// Optional loopback-only endpoint overrides used by deterministic integration tests to verify
+/// the full Tier 1 CT-log -> Tier 2 BYOK -> P2 EoC scheduled polling cycle without live network calls.
+#[derive(Clone, Debug, Default)]
+pub struct EasmScheduledPollOverrides {
+    pub ct_log_url: Option<String>,
+    pub byok_endpoints: Vec<(ByokEasmProvider, String, String)>,
+    pub eoc_endpoint: Option<(String, String)>,
+    pub extra_eoc_ips: Vec<String>,
+}
+
+/// Runs one bounded Tier 1 CT-log -> Tier 2 BYOK -> P2 EoC polling cycle across verified domains.
+/// All BYOK providers remain strictly read-only (`read_only_enforced = true`) and honor the
+/// fail-closed `AuthorizationScopePolicy` and `FDAI_BYOK_*` env-only credential contract.
+pub async fn run_easm_scheduled_poll_cycle(
+    domains: &[String],
+    overrides: Option<&EasmScheduledPollOverrides>,
+    allow_loopback_test: bool,
+) -> Vec<EasmLivePollReceipt> {
+    if domains.is_empty() {
+        return Vec::new();
+    }
+    let mut receipts = Vec::new();
+    let mut discovered_public_ips = BTreeSet::new();
+    let policy = AuthorizationScopePolicy {
+        verified_domains: domains.iter().take(16).cloned().collect(),
+        max_requests_per_domain_per_min: 30,
+        ..AuthorizationScopePolicy::default()
+    };
+    let timeout_secs_u16 = u16::try_from(EASM_FEED_TIMEOUT_SECS).unwrap_or(8);
+
+    // 1. Tier 1 passive CT-log polling
+    for dom in domains.iter().take(16) {
+        let ct_url = overrides
+            .and_then(|o| o.ct_log_url.clone())
+            .unwrap_or_else(|| format!("https://crt.sh/?q=%25.{dom}&output=json"));
+        let (receipt, obs) = poll_ct_log_endpoint_async(&ct_url, allow_loopback_test).await;
+        for o in obs {
+            if is_public_ipv4_for_eoc(&o.ip) {
+                discovered_public_ips.insert(o.ip);
+            }
+        }
+        receipts.push(receipt);
+    }
+
+    // 2. Tier 2 BYOK read-only connectors (explicit test overrides or configured FDAI_BYOK_* env keys)
+    if let Some(ov) = overrides.filter(|o| !o.byok_endpoints.is_empty()) {
+        let target_domain = domains[0].as_str();
+        for (provider, override_url, raw_secret) in &ov.byok_endpoints {
+            if let Some(spec) = byok_connector_spec_for_provider(*provider) {
+                let cfg = ByokConnectorConfig {
+                    provider: *provider,
+                    credential_env_var: String::from(spec.env_var_name),
+                    read_only_enforced: true,
+                    max_requests_per_minute: 30,
+                    timeout_secs: timeout_secs_u16,
+                };
+                let (receipt, obs) = poll_byok_easm_endpoint_async(
+                    &cfg,
+                    &policy,
+                    target_domain,
+                    Some(override_url.as_str()),
+                    None,
+                    Some(raw_secret.as_str()),
+                    allow_loopback_test,
+                )
+                .await;
+                for o in obs {
+                    if is_public_ipv4_for_eoc(&o.ip) {
+                        discovered_public_ips.insert(o.ip);
+                    }
+                }
+                receipts.push(receipt);
+            }
+        }
+    } else {
+        let configured_providers: [(ByokEasmProvider, &str); 4] = [
+            (ByokEasmProvider::DefenderEasm, "FDAI_BYOK_DEFENDER_EASM_KEY"),
+            (ByokEasmProvider::Censys, "FDAI_BYOK_CENSYS_TOKEN"),
+            (ByokEasmProvider::Shodan, "FDAI_BYOK_SHODAN_API_KEY"),
+            (ByokEasmProvider::CriminalIp, "FDAI_BYOK_CRIMINAL_IP_KEY"),
+        ];
+        for (provider, env_var) in configured_providers {
+            if !is_env_secret_present(env_var) {
+                continue;
+            }
+            let cfg = ByokConnectorConfig {
+                provider,
+                credential_env_var: String::from(env_var),
+                read_only_enforced: true,
+                max_requests_per_minute: 30,
+                timeout_secs: timeout_secs_u16,
+            };
+            for dom in domains.iter().take(4) {
+                let (receipt, obs) = poll_byok_easm_endpoint_async(
+                    &cfg,
+                    &policy,
+                    dom,
+                    None,
+                    None,
+                    None,
+                    allow_loopback_test,
+                )
+                .await;
+                for o in obs {
+                    if is_public_ipv4_for_eoc(&o.ip) {
+                        discovered_public_ips.insert(o.ip);
+                    }
+                }
+                receipts.push(receipt);
+            }
+        }
+    }
+
+    // 3. P2 IP reputation / Evidence of Compromise (EoC) feed polling (bounded to 8 public IPv4s/cycle)
+    if let Some(ov) = overrides {
+        for ip in &ov.extra_eoc_ips {
+            if is_public_ipv4_for_eoc(ip) {
+                discovered_public_ips.insert(ip.clone());
+            }
+        }
+    }
+    for cached in cached_live_easm_observations() {
+        if is_public_ipv4_for_eoc(&cached.ip) {
+            discovered_public_ips.insert(cached.ip);
+        }
+    }
+    if let Some((eoc_url, eoc_secret)) = overrides.and_then(|o| o.eoc_endpoint.as_ref()) {
+        if !discovered_public_ips.is_empty() {
+            let (receipt, _obs) = poll_ip_reputation_eoc_endpoint_async(
+                ByokEasmProvider::CriminalIp,
+                eoc_url,
+                Some("key"),
+                Some(eoc_secret.as_str()),
+                allow_loopback_test,
+            )
+            .await;
+            receipts.push(receipt);
+        }
+    } else if let Ok(abuse_key) = std::env::var("FDAI_BYOK_ABUSEIPDB_KEY") {
+        let trimmed_key = abuse_key.trim();
+        if !trimmed_key.is_empty() {
+            for ip in discovered_public_ips.into_iter().take(8) {
+                let url = format!(
+                    "https://api.abuseipdb.com/api/v2/check?ipAddress={ip}&maxAgeInDays=30"
+                );
+                let (receipt, _obs) = poll_ip_reputation_eoc_endpoint_async(
+                    ByokEasmProvider::CriminalIp,
+                    &url,
+                    Some("key"),
+                    Some(trimmed_key),
+                    allow_loopback_test,
+                )
+                .await;
+                receipts.push(receipt);
+            }
+        }
+    }
+
+    receipts
+}
+
+/// Spawns the bounded background EASM Tier 1 CT-log + Tier 2 BYOK + P2 EoC polling scheduler
+/// when `FDAI_EASM_MONITORED_DOMAINS` is explicitly configured by the operator.
 /// When unconfigured, stays cleanly idle with zero outbound network traffic.
 pub fn spawn_easm_live_poller_worker() {
     let domains = configured_monitored_domains_from_env();
     if domains.is_empty() {
         return;
     }
-    let interval_secs = std::env::var("FDAI_EASM_POLL_INTERVAL_SECS")
-        .ok()
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .unwrap_or(EASM_CACHE_TTL_SECS)
-        .max(900);
+    let interval_secs = configured_poll_interval_secs();
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(Duration::from_secs(interval_secs));
         loop {
             ticker.tick().await;
-            for dom in &domains {
-                let url = format!("https://crt.sh/?q=%25.{dom}&output=json");
-                let _ = poll_ct_log_endpoint_async(&url, false).await;
-            }
+            let _ = run_easm_scheduled_poll_cycle(&domains, None, false).await;
         }
     });
 }
