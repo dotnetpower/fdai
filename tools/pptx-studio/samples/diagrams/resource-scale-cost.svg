@@ -1,208 +1,227 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 350" width="1180" height="350" fill="none">
   <defs>
-    <linearGradient id="leftPanelBg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0D1D35" stop-opacity="0.92"/>
-      <stop offset="100%" stop-color="#102542" stop-opacity="0.88"/>
+    <linearGradient id="softSlate" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#F1F5F9"/>
     </linearGradient>
-    <linearGradient id="rightPanelBg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#101F38" stop-opacity="0.92"/>
-      <stop offset="100%" stop-color="#0B1628" stop-opacity="0.94"/>
+    <linearGradient id="softSky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#EFF6FF"/>
     </linearGradient>
-    <linearGradient id="tierCardBg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#162A47" stop-opacity="0.96"/>
-      <stop offset="100%" stop-color="#0F1E36" stop-opacity="0.96"/>
+    <linearGradient id="barFixedLight" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0EA5E9"/>
+      <stop offset="100%" stop-color="#0369A1"/>
     </linearGradient>
-    <linearGradient id="barFixed" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="100%" stop-color="#0284C7"/>
+    <linearGradient id="barVarLight" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#047857"/>
     </linearGradient>
-    <linearGradient id="barVar" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#34D399"/>
-      <stop offset="100%" stop-color="#059669"/>
+    <linearGradient id="barAiLight" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#6D28D9"/>
     </linearGradient>
-    <linearGradient id="barAi" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#C4B5FD"/>
-      <stop offset="100%" stop-color="#7C3AED"/>
-    </linearGradient>
-    <marker id="tierArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#7DD3FC"/>
+    <filter id="cardLightShadow" x="-10%" y="-10%" width="120%" height="126%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+    <marker id="arrStep" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#0284C7"/>
     </marker>
   </defs>
 
+  <!-- Crisp bright canvas -->
+  <rect width="1180" height="350" rx="12" fill="#FFFFFF"/>
+
   <!-- LEFT PANEL: 3-Stage Resource Scale & Spec Elevation Matrix -->
-  <rect x="12" y="10" width="746" height="330" rx="16" fill="url(#leftPanelBg)" stroke="#334155" stroke-width="1.1"/>
+  <rect x="10" y="10" width="738" height="330" rx="16" fill="url(#softSlate)" stroke="#CBD5E1" stroke-width="1"/>
 
-  <rect x="28" y="22" width="194" height="24" rx="12" fill="#0EA5E9" fill-opacity="0.16" stroke="#38BDF8" stroke-opacity="0.35" stroke-width="0.9"/>
-  <circle cx="42" cy="34" r="3.5" fill="#38BDF8"/>
-  <text x="53" y="38" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#E0F2FE">리소스 규모별 스펙 상향</text>
-  <text x="234" y="38" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" fill="#94A3B8">관리 리소스 · 구독 수 증가에 따라 컴퓨트 · DB · 버스 티어 확장</text>
+  <rect x="24" y="21" width="184" height="24" rx="12" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="0.9"/>
+  <circle cx="38" cy="33" r="3.5" fill="#0284C7"/>
+  <text x="48" y="37" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0369A1">리소스 규모별 스펙 상향</text>
+  <text x="220" y="37" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" fill="#475569">관리 대상 리소스 · 구독이 늘어나면 인프라 스펙과 예상 비용이 단계적 상승</text>
 
-  <!-- STAGE 1: Lite / PoC -->
-  <g>
-    <rect x="28" y="58" width="224" height="268" rx="13" fill="url(#tierCardBg)" stroke="#334155" stroke-width="1"/>
-    <circle cx="45" cy="78" r="4.5" fill="#34D399"/>
-    <text x="57" y="82" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">Stage 1 · PoC / 경량</text>
+  <!-- STAGE 1: PoC / 경량 -->
+  <g filter="url(#cardLightShadow)">
+    <rect x="24" y="56" width="224" height="272" rx="13" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+    <circle cx="40" cy="75" r="4.5" fill="#10B981"/>
+    <text x="52" y="79" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12.6" font-weight="700" fill="#0F172A">1단계 · PoC / 경량</text>
 
-    <rect x="40" y="94" width="200" height="24" rx="8" fill="#10B981" fill-opacity="0.14" stroke="#34D399" stroke-opacity="0.3" stroke-width="0.8"/>
-    <text x="140" y="110" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" font-weight="700" fill="#A7F3D0">소규모 · 수백 리소스 · 1~5 구독</text>
+    <rect x="36" y="89" width="200" height="22" rx="7" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="0.8"/>
+    <text x="136" y="104" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.4" font-weight="700" fill="#047857">소규모 · 수백 리소스 · 1~5 구독</text>
 
-    <text x="42" y="138" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#64748B">컴퓨트</text>
-    <text x="42" y="154" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11.2" font-weight="700" fill="#F1F5F9">Container Apps (Core 1)</text>
-    <text x="42" y="169" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" fill="#94A3B8">예약 Job 유휴 시 Scale-to-Zero</text>
+    <rect x="36" y="117" width="200" height="28" rx="8" fill="#F0FDF4" stroke="#6EE7B7" stroke-width="1"/>
+    <text x="136" y="135.5" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="13.2" font-weight="800" fill="#065F46">약 $100 ~ $250 / 월</text>
 
-    <line x1="42" y1="180" x2="238" y2="180" stroke="#1E293B" stroke-width="1"/>
-    <text x="42" y="196" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#64748B">DB · 상태</text>
-    <text x="42" y="212" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11.2" font-weight="700" fill="#F1F5F9">PostgreSQL B1ms / B2s</text>
-    <text x="42" y="227" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" fill="#94A3B8">Burstable · 단일 존 · 7일 백업</text>
+    <svg x="38" y="155" width="16" height="16" viewBox="0 0 18 18"><defs><linearGradient id="az21_a3a44093-b157-426e-a8fe-cec9f9c23978" x1="11.729" y1="4.88" x2="11.729" y2="13.099" gradientUnits="userSpaceOnUse"><stop offset="0.001" stop-color="#773adc" /><stop offset="0.528" stop-color="#6635bb" /><stop offset="1" stop-color="#552f99" /></linearGradient><linearGradient id="az21_ad838859-03f4-472f-81bc-ebc921d71335" x1="6.35" y1="13.914" x2="6.35" y2="4.198" gradientUnits="userSpaceOnUse"><stop offset="0.001" stop-color="#773adc" /><stop offset="0.307" stop-color="#793ddd" /><stop offset="0.532" stop-color="#8046e1" /><stop offset="0.731" stop-color="#8c56e7" /><stop offset="0.915" stop-color="#9c6def" /><stop offset="1" stop-color="#a67af4" /></linearGradient></defs><g id="az21_ae82470d-7a6c-4dfe-8533-59d8ff948629"><g><path d="M8.617,8.644H.639V1.784A1.16,1.16,0,0,1,1.788.624H8.617ZM1.63,7.653h6V1.594H1.788a.158.158,0,0,0-.158.158h0Z" fill="#949494" /><path d="M17.5,8.644H9.523V.624h6.828A1.16,1.16,0,0,1,17.5,1.784Zm-6.987-.991h6V1.784a.157.157,0,0,0-.123-.187.2.2,0,0,0-.035,0H10.513Z" fill="#949494" /><path d="M8.617,17.485H1.788A1.149,1.149,0,0,1,.639,16.347V9.476H8.617ZM1.63,10.467v5.88a.158.158,0,0,0,.158.158H7.626V10.467Z" fill="#949494" /><path d="M16.351,17.485H9.523V9.476H17.5v6.871A1.149,1.149,0,0,1,16.351,17.485Zm-5.838-.991h5.838a.157.157,0,0,0,.158-.158V10.467h-6Z" fill="#949494" /><path d="M14.6,6.294a.294.294,0,0,0-.2-.278L9.044,4.205A.128.128,0,0,0,9,4.2H9a.132.132,0,0,0-.133.133v9.445A.133.133,0,0,0,9,13.911H9a.138.138,0,0,0,.049-.01l5.365-2.145a.292.292,0,0,0,.184-.272Z" fill="url(#az21_a3a44093-b157-426e-a8fe-cec9f9c23978)" /><path d="M8.966,4.2l-5.293.966a.161.161,0,0,0-.13.158V12.63a.16.16,0,0,0,.126.157L8.962,13.91a.161.161,0,0,0,.191-.121.22.22,0,0,0,0-.036V4.358A.16.16,0,0,0,9,4.2.163.163,0,0,0,8.966,4.2Z" fill="url(#az21_ad838859-03f4-472f-81bc-ebc921d71335)" /><path d="M6.52,5.656v6.8l1.842.3V5.335Zm-2.262.367v5.955l1.6.326V5.754Z" fill="#b796f9" opacity="0.5" /></g></g></svg>
+    <text x="60" y="167" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" font-weight="700" fill="#0F172A">Container Apps (경량)</text>
+    <text x="60" y="182" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.9" fill="#64748B">코어 1복제본 · 유휴 자동 중지</text>
 
-    <line x1="42" y1="238" x2="238" y2="238" stroke="#1E293B" stroke-width="1"/>
-    <text x="42" y="254" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#64748B">버스 · 레지스트리</text>
-    <text x="42" y="270" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" fill="#CBD5E1">Event Hubs 1 TU · ACR Basic</text>
+    <line x1="38" y1="193" x2="234" y2="193" stroke="#E2E8F0" stroke-width="1"/>
+    <svg x="38" y="202" width="16" height="16" viewBox="0 0 18 18"><defs><linearGradient id="az22_a28dee20-4c71-46b5-b957-804c67da725a" x1="2.44" y1="10.67" x2="15.27" y2="10.67" gradientTransform="translate(0.14 -0.5) rotate(-0.01)" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#005ba1" /><stop offset="0.07" stop-color="#0060a9" /><stop offset="0.36" stop-color="#0071c8" /><stop offset="0.52" stop-color="#0078d4" /><stop offset="0.64" stop-color="#0074cd" /><stop offset="0.82" stop-color="#006abb" /><stop offset="1" stop-color="#005ba1" /></linearGradient></defs><path d="M9,5.14c-3.54,0-6.41-1-6.41-2.32V15.18c0,1.27,2.82,2.3,6.32,2.32H9c3.54,0,6.41-1,6.41-2.32V2.82C15.41,4.1,12.54,5.14,9,5.14Z" fill="url(#az22_a28dee20-4c71-46b5-b957-804c67da725a)" /><path d="M15.41,2.82c0,1.28-2.87,2.32-6.41,2.32s-6.41-1-6.41-2.32S5.46.5,9,.5s6.41,1,6.41,2.32" fill="#e8e8e8" /><path d="M13.91,2.63c0,.82-2.2,1.48-4.91,1.48S4.08,3.45,4.08,2.64,6.28,1.16,9,1.16s4.91.66,4.91,1.47" fill="#50e6ff" /><path d="M9,3a11.65,11.65,0,0,0-3.9.57A11.53,11.53,0,0,0,9,4.11a11.47,11.47,0,0,0,3.89-.58A11.93,11.93,0,0,0,9,3Z" fill="#198ab3" /><path d="M12,9c0,.08,0,.24,0,.42a5.12,5.12,0,0,0-.08.63c0,.12,0,.3.05.46s0,.27,0,.36a1.68,1.68,0,0,1-.25.86.43.43,0,0,0,0,.07l.1.12a10.55,10.55,0,0,0,1.06-2.38h0c.28-.95.31-1.63.09-1.92a2.58,2.58,0,0,0-2.68-.86,3.29,3.29,0,0,1,.91.67A2.28,2.28,0,0,1,12,9Zm-.31.08a1.15,1.15,0,0,0-.79.09c-.29.18-.2.55,0,1a7.77,7.77,0,0,0,.35.85l.09.16h0c.05.08.08.15.11.2l.08.13a1.28,1.28,0,0,0,.18-.65,2.86,2.86,0,0,0,0-.33c0-.17,0-.36-.05-.49a6.1,6.1,0,0,1,.08-.69C11.71,9.24,11.72,9.13,11.73,9.05Zm-.3.41a.4.4,0,0,1-.18.1h0a.33.33,0,0,1-.14,0A.23.23,0,0,1,11,9.4h0c0-.07.11-.13.24-.15h.19s.09,0,.09.08A.2.2,0,0,1,11.43,9.46Zm-4.69.89c0-.07,0-.13,0-.17a1,1,0,0,0,0-.17,5.55,5.55,0,0,1,0-1A5.22,5.22,0,0,1,7,7.94,2.41,2.41,0,0,1,7.58,7,4.78,4.78,0,0,0,6.23,6.8a1.87,1.87,0,0,0-1.1.3A2,2,0,0,0,4.5,8.92,12.27,12.27,0,0,0,5,11.16c.34,1.14.73,1.84,1.07,1.95h0c.15.05.31,0,.47-.21.28-.34.54-.63.69-.8A1.88,1.88,0,0,1,6.74,10.35Zm.26.4a2.18,2.18,0,0,0,.06.56,1.5,1.5,0,0,0,.26.44,1.07,1.07,0,0,0,.35.25,1.09,1.09,0,0,0,.39.08c0-.17.14-.38.23-.6a4.35,4.35,0,0,0,.21-.59,6.61,6.61,0,0,0,0-1.11c0-.09,0-.19-.06-.3a.45.45,0,0,0-.12-.27l0,0A.66.66,0,0,0,8,9.08H7.8a1.56,1.56,0,0,0-.48.14A2,2,0,0,0,7,9.41v.11c0,.2,0,.41,0,.61v0a.86.86,0,0,1,0,.15l0,.39H7Zm.66-1.34,0,0a.46.46,0,0,1,.28,0,.6.6,0,0,1,.19.06c.09,0,.1.11.09.14h0a.37.37,0,0,1-.12.13A.3.3,0,0,1,8,9.73h0a.34.34,0,0,1-.28-.28Zm.74,3a.23.23,0,0,0-.13.06l-.14.17c-.17.21-.24.28-.73.38a.52.52,0,0,0-.26.1.58.58,0,0,0,.24.11,1.18,1.18,0,0,0,.72,0A1.7,1.7,0,0,0,8.45,13a.61.61,0,0,0,.2-.31.36.36,0,0,0-.1-.28A.15.15,0,0,0,8.4,12.39Zm4.61,0a1.63,1.63,0,0,1-1.13,0,.22.22,0,0,0-.14,0,.3.3,0,0,0-.17.14,1.09,1.09,0,0,0,0,.31,1.8,1.8,0,0,0,1.1-.1,1.36,1.36,0,0,0,.48-.34Zm-2.4-2.14c-.14-.41-.34-1,.18-1.36a1.35,1.35,0,0,1,.89-.15A3.18,3.18,0,0,0,11,7.64l-.1-.1-.06-.06h0a.34.34,0,0,0-.06-.06l0,0,0,0A2.34,2.34,0,0,0,10.11,7,2.63,2.63,0,0,0,9,6.78a1.52,1.52,0,0,0-.7.11A1.77,1.77,0,0,0,8,7a2.1,2.1,0,0,0-.74,1,5.84,5.84,0,0,0-.21,1,1.66,1.66,0,0,1,1-.23.84.84,0,0,1,.77.91,7.26,7.26,0,0,1,0,1.27,3.87,3.87,0,0,1-.23.63c-.06.17-.14.35-.18.49a.5.5,0,0,1,.38.14.66.66,0,0,1,.19.53H9c0,.08,0,.16,0,.24a6.55,6.55,0,0,0,.24,2.44.54.54,0,0,0,.24.21.6.6,0,0,0,.31.1,1.3,1.3,0,0,0,1-.34,1.05,1.05,0,0,0,.29-.66c.07-.45.22-1.7.24-2h0a.72.72,0,0,1,.09-.44.63.63,0,0,1,.27-.24A5.36,5.36,0,0,1,10.61,10.24Z" fill="#f2f2f2" /></svg>
+    <text x="60" y="214" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" font-weight="700" fill="#0F172A">PostgreSQL B1ms / B2s</text>
+    <text x="60" y="229" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.9" fill="#64748B">기본형 · 단일 존 · 7일 백업</text>
 
-    <!-- Spec intensity meter (2/6) -->
-    <text x="42" y="294" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" fill="#94A3B8">스펙 밀도</text>
-    <text x="238" y="294" text-anchor="end" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#6EE7B7">최소 고정비 진입</text>
-    <rect x="42" y="302" width="30" height="7" rx="3.5" fill="#34D399"/>
-    <rect x="75" y="302" width="30" height="7" rx="3.5" fill="#34D399"/>
-    <rect x="108" y="302" width="30" height="7" rx="3.5" fill="#1E293B"/>
-    <rect x="141" y="302" width="30" height="7" rx="3.5" fill="#1E293B"/>
-    <rect x="174" y="302" width="30" height="7" rx="3.5" fill="#1E293B"/>
-    <rect x="207" y="302" width="30" height="7" rx="3.5" fill="#1E293B"/>
+    <line x1="38" y1="240" x2="234" y2="240" stroke="#E2E8F0" stroke-width="1"/>
+    <svg x="38" y="249" width="16" height="16" viewBox="0 0 18 18"><g><g id="az23_a53a4de8-371c-49da-a662-c4631299fc03"><path d="M10.83,8.42a.26.26,0,0,1-.24.27H8.5a.26.26,0,0,1-.27-.24V6.89a.26.26,0,0,1,.24-.27h2.09a.26.26,0,0,1,.27.24V8.42Z" fill="#76bc2d" /><path d="M14.54,10a.26.26,0,0,1-.24.27H12.21a.26.26,0,0,1-.27-.24V8.48a.26.26,0,0,1,.24-.27h2.09a.26.26,0,0,1,.27.24V10Z" fill="#76bc2d" /><path d="M10.83,11.6a.26.26,0,0,1-.24.27H8.5a.26.26,0,0,1-.27-.24V10.07a.26.26,0,0,1,.24-.27h2.09a.26.26,0,0,1,.27.24V11.6Z" fill="#76bc2d" /><path d="M7.12,6.84a.25.25,0,0,1-.23.26H4.74a.26.26,0,0,1-.27-.23V5.25A.26.26,0,0,1,4.71,5H6.8c.22,0,.32.11.32.27Z" fill="#86d633" /><path d="M7.12,10a.25.25,0,0,1-.23.27H4.74A.26.26,0,0,1,4.47,10V8.42a.26.26,0,0,1,.24-.26H6.8c.22,0,.32.11.32.26Z" fill="#76bc2d" /><path d="M7.12,13.19a.25.25,0,0,1-.23.27H4.74a.26.26,0,0,1-.27-.24V11.6a.25.25,0,0,1,.24-.26H6.8c.22,0,.32.1.32.26Z" fill="#76bc2d" /><g><path d="M1.07,1.51H2.36a0,0,0,0,1,0,0v3.6a.29.29,0,0,1-.29.29H.79A.29.29,0,0,1,.5,5.11v-3A.57.57,0,0,1,1.07,1.51Z" fill="#999" /><path d="M1.07,1.51H2.36a0,0,0,0,1,0,0v3.6a.29.29,0,0,1-.29.29H.79A.29.29,0,0,1,.5,5.11v-3A.57.57,0,0,1,1.07,1.51Z" fill="#999" opacity="0.5" /></g><g><path d="M15.64,1.51h1.29a.57.57,0,0,1,.57.57v3a.29.29,0,0,1-.29.29H15.92a.29.29,0,0,1-.29-.29V1.51A0,0,0,0,1,15.64,1.51Z" fill="#999" /><path d="M15.64,1.51h1.29a.57.57,0,0,1,.57.57v3a.29.29,0,0,1-.29.29H15.92a.29.29,0,0,1-.29-.29V1.51A0,0,0,0,1,15.64,1.51Z" fill="#999" opacity="0.5" /></g><path d="M8.66-6.08H9.91a0,0,0,0,1,0,0v17a0,0,0,0,1,0,0H8.66a.57.57,0,0,1-.57-.57V-5.52A.57.57,0,0,1,8.66-6.08Z" transform="translate(11.42 -6.58) rotate(90)" fill="#949494" /><g><path d="M.79,12.76H2.08a.29.29,0,0,1,.29.29v3.6a0,0,0,0,1,0,0H1.07a.57.57,0,0,1-.57-.57V13A.29.29,0,0,1,.79,12.76Z" fill="#999" /><path d="M.79,12.76H2.08a.29.29,0,0,1,.29.29v3.6a0,0,0,0,1,0,0H1.07a.57.57,0,0,1-.57-.57V13A.29.29,0,0,1,.79,12.76Z" fill="#999" opacity="0.5" /></g><g><path d="M15.92,12.76h1.29a.29.29,0,0,1,.29.29v3a.57.57,0,0,1-.57.57H15.64a0,0,0,0,1,0,0V13A.29.29,0,0,1,15.92,12.76Z" fill="#999" /><path d="M15.92,12.76h1.29a.29.29,0,0,1,.29.29v3a.57.57,0,0,1-.57.57H15.64a0,0,0,0,1,0,0V13A.29.29,0,0,1,15.92,12.76Z" fill="#999" opacity="0.5" /></g><path d="M8.66,7.24H9.91a0,0,0,0,1,0,0v17a0,0,0,0,1,0,0H8.66a.57.57,0,0,1-.57-.57V7.81A.57.57,0,0,1,8.66,7.24Z" transform="translate(-6.74 24.74) rotate(-90)" fill="#949494" /></g></g></svg>
+    <text x="60" y="261" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.5" font-weight="700" fill="#334155">Event Hubs 1단위 · 기본 로그</text>
+    <text x="60" y="275" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.8" fill="#64748B">Static Web Apps Free · ACR Basic</text>
+
+    <text x="38" y="301" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.8" fill="#64748B">스펙 수준</text>
+    <text x="234" y="301" text-anchor="end" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.8" font-weight="700" fill="#059669">최소 비용 검증 시작</text>
+    <rect x="38" y="308" width="30" height="7" rx="3.5" fill="#10B981"/>
+    <rect x="71" y="308" width="30" height="7" rx="3.5" fill="#10B981"/>
+    <rect x="104" y="308" width="30" height="7" rx="3.5" fill="#E2E8F0"/>
+    <rect x="137" y="308" width="30" height="7" rx="3.5" fill="#E2E8F0"/>
+    <rect x="170" y="308" width="30" height="7" rx="3.5" fill="#E2E8F0"/>
+    <rect x="203" y="308" width="30" height="7" rx="3.5" fill="#E2E8F0"/>
   </g>
 
   <!-- Arrow 1 -> 2 -->
-  <line x1="254" y1="192" x2="270" y2="192" stroke="#7DD3FC" stroke-width="1.8" marker-end="url(#tierArrow)"/>
+  <line x1="250" y1="192" x2="265" y2="192" stroke="#0284C7" stroke-width="1.8" marker-end="url(#arrStep)"/>
 
-  <!-- STAGE 2: Standard Operations -->
-  <g>
-    <rect x="274" y="58" width="224" height="268" rx="13" fill="url(#tierCardBg)" stroke="#38BDF8" stroke-opacity="0.38" stroke-width="1"/>
-    <circle cx="291" cy="78" r="4.5" fill="#38BDF8"/>
-    <text x="303" y="82" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">Stage 2 · 표준 운영</text>
+  <!-- STAGE 2: 표준 운영 -->
+  <g filter="url(#cardLightShadow)">
+    <rect x="268" y="56" width="224" height="272" rx="13" fill="#FFFFFF" stroke="#7DD3FC" stroke-width="1.1"/>
+    <circle cx="284" cy="75" r="4.5" fill="#0284C7"/>
+    <text x="296" y="79" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12.6" font-weight="700" fill="#0F172A">2단계 · 표준 운영</text>
 
-    <rect x="286" y="94" width="200" height="24" rx="8" fill="#0EA5E9" fill-opacity="0.16" stroke="#38BDF8" stroke-opacity="0.35" stroke-width="0.8"/>
-    <text x="386" y="110" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" font-weight="700" fill="#BAE6FD">중규모 · 수천 리소스 · 5~20 구독</text>
+    <rect x="280" y="89" width="200" height="22" rx="7" fill="#E0F2FE" stroke="#BAE6FD" stroke-width="0.8"/>
+    <text x="380" y="104" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.4" font-weight="700" fill="#0369A1">중규모 · 수천 리소스 · 5~20 구독</text>
 
-    <text x="288" y="138" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#64748B">컴퓨트</text>
-    <text x="288" y="154" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11.2" font-weight="700" fill="#F1F5F9">ACA 다중 복제본 / AKS 기본</text>
-    <text x="288" y="169" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" fill="#94A3B8">Core · Operator · 수집 역할 분리</text>
+    <rect x="280" y="117" width="200" height="28" rx="8" fill="#F0F9FF" stroke="#38BDF8" stroke-width="1"/>
+    <text x="380" y="135.5" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="13.2" font-weight="800" fill="#0C4A6E">약 $550 ~ $1,400 / 월</text>
 
-    <line x1="288" y1="180" x2="484" y2="180" stroke="#1E293B" stroke-width="1"/>
-    <text x="288" y="196" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#64748B">DB · 상태</text>
-    <text x="288" y="212" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11.2" font-weight="700" fill="#F1F5F9">PostgreSQL D2ds / D4ads_v5</text>
-    <text x="288" y="227" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" fill="#94A3B8">General Purpose · 스토리지 증설</text>
+    <svg x="282" y="155" width="16" height="16" viewBox="0 0 18 18"><defs><linearGradient id="az24_a3a44093-b157-426e-a8fe-cec9f9c23978" x1="11.729" y1="4.88" x2="11.729" y2="13.099" gradientUnits="userSpaceOnUse"><stop offset="0.001" stop-color="#773adc" /><stop offset="0.528" stop-color="#6635bb" /><stop offset="1" stop-color="#552f99" /></linearGradient><linearGradient id="az24_ad838859-03f4-472f-81bc-ebc921d71335" x1="6.35" y1="13.914" x2="6.35" y2="4.198" gradientUnits="userSpaceOnUse"><stop offset="0.001" stop-color="#773adc" /><stop offset="0.307" stop-color="#793ddd" /><stop offset="0.532" stop-color="#8046e1" /><stop offset="0.731" stop-color="#8c56e7" /><stop offset="0.915" stop-color="#9c6def" /><stop offset="1" stop-color="#a67af4" /></linearGradient></defs><g id="az24_ae82470d-7a6c-4dfe-8533-59d8ff948629"><g><path d="M8.617,8.644H.639V1.784A1.16,1.16,0,0,1,1.788.624H8.617ZM1.63,7.653h6V1.594H1.788a.158.158,0,0,0-.158.158h0Z" fill="#949494" /><path d="M17.5,8.644H9.523V.624h6.828A1.16,1.16,0,0,1,17.5,1.784Zm-6.987-.991h6V1.784a.157.157,0,0,0-.123-.187.2.2,0,0,0-.035,0H10.513Z" fill="#949494" /><path d="M8.617,17.485H1.788A1.149,1.149,0,0,1,.639,16.347V9.476H8.617ZM1.63,10.467v5.88a.158.158,0,0,0,.158.158H7.626V10.467Z" fill="#949494" /><path d="M16.351,17.485H9.523V9.476H17.5v6.871A1.149,1.149,0,0,1,16.351,17.485Zm-5.838-.991h5.838a.157.157,0,0,0,.158-.158V10.467h-6Z" fill="#949494" /><path d="M14.6,6.294a.294.294,0,0,0-.2-.278L9.044,4.205A.128.128,0,0,0,9,4.2H9a.132.132,0,0,0-.133.133v9.445A.133.133,0,0,0,9,13.911H9a.138.138,0,0,0,.049-.01l5.365-2.145a.292.292,0,0,0,.184-.272Z" fill="url(#az24_a3a44093-b157-426e-a8fe-cec9f9c23978)" /><path d="M8.966,4.2l-5.293.966a.161.161,0,0,0-.13.158V12.63a.16.16,0,0,0,.126.157L8.962,13.91a.161.161,0,0,0,.191-.121.22.22,0,0,0,0-.036V4.358A.16.16,0,0,0,9,4.2.163.163,0,0,0,8.966,4.2Z" fill="url(#az24_ad838859-03f4-472f-81bc-ebc921d71335)" /><path d="M6.52,5.656v6.8l1.842.3V5.335Zm-2.262.367v5.955l1.6.326V5.754Z" fill="#b796f9" opacity="0.5" /></g></g></svg>
+    <text x="304" y="167" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" font-weight="700" fill="#0F172A">ACA 다중 / AKS 기본 풀</text>
+    <text x="304" y="182" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.9" fill="#64748B">코어 · 운영 API · 수집 분리</text>
 
-    <line x1="288" y1="238" x2="484" y2="238" stroke="#1E293B" stroke-width="1"/>
-    <text x="288" y="254" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#64748B">버스 · 보안</text>
-    <text x="288" y="270" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" fill="#CBD5E1">Event Hubs 2샤드 · Private Link</text>
+    <line x1="282" y1="193" x2="478" y2="193" stroke="#E2E8F0" stroke-width="1"/>
+    <svg x="282" y="202" width="16" height="16" viewBox="0 0 18 18"><defs><linearGradient id="az25_a28dee20-4c71-46b5-b957-804c67da725a" x1="2.44" y1="10.67" x2="15.27" y2="10.67" gradientTransform="translate(0.14 -0.5) rotate(-0.01)" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#005ba1" /><stop offset="0.07" stop-color="#0060a9" /><stop offset="0.36" stop-color="#0071c8" /><stop offset="0.52" stop-color="#0078d4" /><stop offset="0.64" stop-color="#0074cd" /><stop offset="0.82" stop-color="#006abb" /><stop offset="1" stop-color="#005ba1" /></linearGradient></defs><path d="M9,5.14c-3.54,0-6.41-1-6.41-2.32V15.18c0,1.27,2.82,2.3,6.32,2.32H9c3.54,0,6.41-1,6.41-2.32V2.82C15.41,4.1,12.54,5.14,9,5.14Z" fill="url(#az25_a28dee20-4c71-46b5-b957-804c67da725a)" /><path d="M15.41,2.82c0,1.28-2.87,2.32-6.41,2.32s-6.41-1-6.41-2.32S5.46.5,9,.5s6.41,1,6.41,2.32" fill="#e8e8e8" /><path d="M13.91,2.63c0,.82-2.2,1.48-4.91,1.48S4.08,3.45,4.08,2.64,6.28,1.16,9,1.16s4.91.66,4.91,1.47" fill="#50e6ff" /><path d="M9,3a11.65,11.65,0,0,0-3.9.57A11.53,11.53,0,0,0,9,4.11a11.47,11.47,0,0,0,3.89-.58A11.93,11.93,0,0,0,9,3Z" fill="#198ab3" /><path d="M12,9c0,.08,0,.24,0,.42a5.12,5.12,0,0,0-.08.63c0,.12,0,.3.05.46s0,.27,0,.36a1.68,1.68,0,0,1-.25.86.43.43,0,0,0,0,.07l.1.12a10.55,10.55,0,0,0,1.06-2.38h0c.28-.95.31-1.63.09-1.92a2.58,2.58,0,0,0-2.68-.86,3.29,3.29,0,0,1,.91.67A2.28,2.28,0,0,1,12,9Zm-.31.08a1.15,1.15,0,0,0-.79.09c-.29.18-.2.55,0,1a7.77,7.77,0,0,0,.35.85l.09.16h0c.05.08.08.15.11.2l.08.13a1.28,1.28,0,0,0,.18-.65,2.86,2.86,0,0,0,0-.33c0-.17,0-.36-.05-.49a6.1,6.1,0,0,1,.08-.69C11.71,9.24,11.72,9.13,11.73,9.05Zm-.3.41a.4.4,0,0,1-.18.1h0a.33.33,0,0,1-.14,0A.23.23,0,0,1,11,9.4h0c0-.07.11-.13.24-.15h.19s.09,0,.09.08A.2.2,0,0,1,11.43,9.46Zm-4.69.89c0-.07,0-.13,0-.17a1,1,0,0,0,0-.17,5.55,5.55,0,0,1,0-1A5.22,5.22,0,0,1,7,7.94,2.41,2.41,0,0,1,7.58,7,4.78,4.78,0,0,0,6.23,6.8a1.87,1.87,0,0,0-1.1.3A2,2,0,0,0,4.5,8.92,12.27,12.27,0,0,0,5,11.16c.34,1.14.73,1.84,1.07,1.95h0c.15.05.31,0,.47-.21.28-.34.54-.63.69-.8A1.88,1.88,0,0,1,6.74,10.35Zm.26.4a2.18,2.18,0,0,0,.06.56,1.5,1.5,0,0,0,.26.44,1.07,1.07,0,0,0,.35.25,1.09,1.09,0,0,0,.39.08c0-.17.14-.38.23-.6a4.35,4.35,0,0,0,.21-.59,6.61,6.61,0,0,0,0-1.11c0-.09,0-.19-.06-.3a.45.45,0,0,0-.12-.27l0,0A.66.66,0,0,0,8,9.08H7.8a1.56,1.56,0,0,0-.48.14A2,2,0,0,0,7,9.41v.11c0,.2,0,.41,0,.61v0a.86.86,0,0,1,0,.15l0,.39H7Zm.66-1.34,0,0a.46.46,0,0,1,.28,0,.6.6,0,0,1,.19.06c.09,0,.1.11.09.14h0a.37.37,0,0,1-.12.13A.3.3,0,0,1,8,9.73h0a.34.34,0,0,1-.28-.28Zm.74,3a.23.23,0,0,0-.13.06l-.14.17c-.17.21-.24.28-.73.38a.52.52,0,0,0-.26.1.58.58,0,0,0,.24.11,1.18,1.18,0,0,0,.72,0A1.7,1.7,0,0,0,8.45,13a.61.61,0,0,0,.2-.31.36.36,0,0,0-.1-.28A.15.15,0,0,0,8.4,12.39Zm4.61,0a1.63,1.63,0,0,1-1.13,0,.22.22,0,0,0-.14,0,.3.3,0,0,0-.17.14,1.09,1.09,0,0,0,0,.31,1.8,1.8,0,0,0,1.1-.1,1.36,1.36,0,0,0,.48-.34Zm-2.4-2.14c-.14-.41-.34-1,.18-1.36a1.35,1.35,0,0,1,.89-.15A3.18,3.18,0,0,0,11,7.64l-.1-.1-.06-.06h0a.34.34,0,0,0-.06-.06l0,0,0,0A2.34,2.34,0,0,0,10.11,7,2.63,2.63,0,0,0,9,6.78a1.52,1.52,0,0,0-.7.11A1.77,1.77,0,0,0,8,7a2.1,2.1,0,0,0-.74,1,5.84,5.84,0,0,0-.21,1,1.66,1.66,0,0,1,1-.23.84.84,0,0,1,.77.91,7.26,7.26,0,0,1,0,1.27,3.87,3.87,0,0,1-.23.63c-.06.17-.14.35-.18.49a.5.5,0,0,1,.38.14.66.66,0,0,1,.19.53H9c0,.08,0,.16,0,.24a6.55,6.55,0,0,0,.24,2.44.54.54,0,0,0,.24.21.6.6,0,0,0,.31.1,1.3,1.3,0,0,0,1-.34,1.05,1.05,0,0,0,.29-.66c.07-.45.22-1.7.24-2h0a.72.72,0,0,1,.09-.44.63.63,0,0,1,.27-.24A5.36,5.36,0,0,1,10.61,10.24Z" fill="#f2f2f2" /></svg>
+    <text x="304" y="214" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" font-weight="700" fill="#0F172A">PostgreSQL D2ds~D4ads_v5</text>
+    <text x="304" y="229" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.9" fill="#64748B">범용형(GP) · 스토리지 증설</text>
 
-    <!-- Spec intensity meter (4/6) -->
-    <text x="288" y="294" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" fill="#94A3B8">스펙 밀도</text>
-    <text x="484" y="294" text-anchor="end" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#7DD3FC">DB · 컴퓨트 상향</text>
-    <rect x="288" y="302" width="30" height="7" rx="3.5" fill="#38BDF8"/>
-    <rect x="321" y="302" width="30" height="7" rx="3.5" fill="#38BDF8"/>
-    <rect x="354" y="302" width="30" height="7" rx="3.5" fill="#38BDF8"/>
-    <rect x="387" y="302" width="30" height="7" rx="3.5" fill="#38BDF8"/>
-    <rect x="420" y="302" width="30" height="7" rx="3.5" fill="#1E293B"/>
-    <rect x="453" y="302" width="30" height="7" rx="3.5" fill="#1E293B"/>
+    <line x1="282" y1="240" x2="478" y2="240" stroke="#E2E8F0" stroke-width="1"/>
+    <svg x="282" y="249" width="16" height="16" viewBox="0 0 18 18"><defs><linearGradient id="az26_f386bb7a-bcb2-4b67-b5b2-06819618ff51" x1="9.084" y1="790.967" x2="9.084" y2="787.492" gradientTransform="matrix(1, 0, 0, -1, 0, 791.516)" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#50e6ff" /><stop offset="1" stop-color="#32bedd" /></linearGradient><linearGradient id="az26_a62a9cad-b173-4785-ba81-8ee30d4dc6eb" x1="9.065" y1="13.843" x2="9.065" y2="10.368" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#5e9624" /><stop offset="0.183" stop-color="#629c25" /><stop offset="0.435" stop-color="#6dae2a" /><stop offset="0.726" stop-color="#7fcb30" /><stop offset="0.822" stop-color="#86d633" /></linearGradient></defs><g id="az26_bdcd7268-31fc-4163-9544-651d61f1498e"><g><path d="M7.85,13.342a1.738,1.738,0,1,0,2.436-2.479,1.715,1.715,0,0,0-.626-.389V3.009H8.548v7.444a1.729,1.729,0,0,0-.7,2.891Z" fill="#b3b3b3" /><circle cx="9.084" cy="2.209" r="1.738" fill="url(#az26_f386bb7a-bcb2-4b67-b5b2-06819618ff51)" /><g><path d="M2.632,10.449h.937a.3.3,0,0,1,.3.3v6.909a.6.6,0,0,1-.6.6H2.332a0,0,0,0,1,0,0V10.749A.3.3,0,0,1,2.632,10.449Z" transform="translate(15.452 22.292) rotate(134.919)" fill="#50e6ff" /><path d="M2.581,6.093h.937a.3.3,0,0,1,.3.3v7.4a0,0,0,0,1,0,0H2.88a.6.6,0,0,1-.6-.6v-6.8A.3.3,0,0,1,2.581,6.093Z" transform="translate(7.91 0.749) rotate(44.919)" fill="#1490df" /><path d="M14.132,10.449h.937a.6.6,0,0,1,.6.6v6.909a.3.3,0,0,1-.3.3h-.937a.3.3,0,0,1-.3-.3V10.449a0,0,0,0,1,0,0Z" transform="translate(14.542 -6.333) rotate(45.081)" fill="#50e6ff" /><path d="M14.782,6.093h.937a0,0,0,0,1,0,0v7.4a.3.3,0,0,1-.3.3h-.937a.3.3,0,0,1-.3-.3v-6.8A.6.6,0,0,1,14.782,6.093Z" transform="translate(32.558 6.424) rotate(135.081)" fill="#1490df" /></g><circle cx="9.065" cy="12.106" r="1.738" fill="url(#az26_a62a9cad-b173-4785-ba81-8ee30d4dc6eb)" /></g></g></svg>
+    <text x="304" y="261" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.5" font-weight="700" fill="#334155">Event Hubs 2샤드 · 비공개망</text>
+    <text x="304" y="275" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.8" fill="#64748B">로그 일일 상한 · 선택 확장 적용</text>
+
+    <text x="282" y="301" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.8" fill="#64748B">스펙 수준</text>
+    <text x="478" y="301" text-anchor="end" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.8" font-weight="700" fill="#0284C7">DB · 컴퓨트 스펙 상향</text>
+    <rect x="282" y="308" width="30" height="7" rx="3.5" fill="#0EA5E9"/>
+    <rect x="315" y="308" width="30" height="7" rx="3.5" fill="#0EA5E9"/>
+    <rect x="348" y="308" width="30" height="7" rx="3.5" fill="#0EA5E9"/>
+    <rect x="381" y="308" width="30" height="7" rx="3.5" fill="#0EA5E9"/>
+    <rect x="414" y="308" width="30" height="7" rx="3.5" fill="#E2E8F0"/>
+    <rect x="447" y="308" width="30" height="7" rx="3.5" fill="#E2E8F0"/>
   </g>
 
   <!-- Arrow 2 -> 3 -->
-  <line x1="500" y1="192" x2="516" y2="192" stroke="#7DD3FC" stroke-width="1.8" marker-end="url(#tierArrow)"/>
+  <line x1="494" y1="192" x2="509" y2="192" stroke="#0284C7" stroke-width="1.8" marker-end="url(#arrStep)"/>
 
-  <!-- STAGE 3: Enterprise Multi-Subscription -->
-  <g>
-    <rect x="520" y="58" width="224" height="268" rx="13" fill="url(#tierCardBg)" stroke="#818CF8" stroke-opacity="0.48" stroke-width="1.1"/>
-    <circle cx="537" cy="78" r="4.5" fill="#A78BFA"/>
-    <text x="549" y="82" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">Stage 3 · 전사 멀티구독</text>
+  <!-- STAGE 3: 전사 멀티구독 -->
+  <g filter="url(#cardLightShadow)">
+    <rect x="512" y="56" width="224" height="272" rx="13" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.2"/>
+    <circle cx="528" cy="75" r="4.5" fill="#4F46E5"/>
+    <text x="540" y="79" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12.6" font-weight="700" fill="#0F172A">3단계 · 전사 멀티구독</text>
 
-    <rect x="532" y="94" width="200" height="24" rx="8" fill="#8B5CF6" fill-opacity="0.18" stroke="#A78BFA" stroke-opacity="0.4" stroke-width="0.8"/>
-    <text x="632" y="110" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" font-weight="700" fill="#DDD6FE">대규모 · 수만 리소스 · 50+ 구독</text>
+    <rect x="524" y="89" width="200" height="22" rx="7" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="0.8"/>
+    <text x="624" y="104" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.4" font-weight="700" fill="#4338CA">대규모 · 수만 리소스 · 50+ 구독</text>
 
-    <text x="534" y="138" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#64748B">컴퓨트 · 수집</text>
-    <text x="534" y="154" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11.2" font-weight="700" fill="#F1F5F9">AKS 멀티노드 · 5서비스 HPA</text>
-    <text x="534" y="169" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" fill="#94A3B8">ARG UAMI 풀 샤딩 · Warm 레인</text>
+    <rect x="524" y="117" width="200" height="28" rx="8" fill="#EEF2FF" stroke="#818CF8" stroke-width="1"/>
+    <text x="624" y="135.5" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="13.2" font-weight="800" fill="#312E81">약 $2,000 ~ $4,500 / 월</text>
 
-    <line x1="534" y1="180" x2="730" y2="180" stroke="#1E293B" stroke-width="1"/>
-    <text x="534" y="196" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#64748B">DB · 고가용성</text>
-    <text x="534" y="212" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11.2" font-weight="700" fill="#F1F5F9">PostgreSQL D4ads_v5+ HA</text>
-    <text x="534" y="227" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" fill="#94A3B8">영역 중복 HA · 35일 Geo 백업</text>
+    <svg x="526" y="155" width="16" height="16" viewBox="0 0 18 18"><defs><linearGradient id="az27_b70c9cf1-bab8-47e0-bbdb-ce1cd664d268" x1="2.94" y1="3.74" x2="8.67" y2="3.74" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#b77af4" /><stop offset="1" stop-color="#773adc" /></linearGradient><linearGradient id="az27_beb69953-bd96-4515-8843-ac12546af936" x1="9.13" y1="3.79" x2="14.85" y2="3.79" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#b77af4" /><stop offset="1" stop-color="#773adc" /></linearGradient><linearGradient id="az27_a39c76e8-547e-4eb4-bc25-d81c0f8cda62" x1="0.01" y1="9.12" x2="5.73" y2="9.12" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#b77af4" /><stop offset="1" stop-color="#773adc" /></linearGradient><linearGradient id="az27_f0a2a491-17dc-4bb8-bbfc-ee58a5cf47da" x1="6.18" y1="9.08" x2="11.9" y2="9.08" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#b77af4" /><stop offset="1" stop-color="#773adc" /></linearGradient><linearGradient id="az27_efc6a56d-8585-417d-931a-1dac2114ccd0" x1="12.35" y1="9.13" x2="18.08" y2="9.13" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#b77af4" /><stop offset="1" stop-color="#773adc" /></linearGradient><linearGradient id="az27_e399aa93-341f-4df2-9c02-603b82b484c2" x1="2.87" y1="14.56" x2="8.6" y2="14.56" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#b77af4" /><stop offset="1" stop-color="#773adc" /></linearGradient><linearGradient id="az27_a152bba0-ba2b-483a-b8c1-0ae7de355990" x1="9.05" y1="14.6" x2="14.78" y2="14.6" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#b77af4" /><stop offset="1" stop-color="#773adc" /></linearGradient></defs><polygon points="5.8 1.22 2.94 1.75 2.94 5.65 5.8 6.26 8.67 5.11 8.67 2.2 5.8 1.22" fill="url(#az27_b70c9cf1-bab8-47e0-bbdb-ce1cd664d268)" /><path d="M5.91,6.2,8.53,5.14A.2.2,0,0,0,8.65,5V2.36a.21.21,0,0,0-.13-.18l-2.65-.9H5.75l-2.6.48A.2.2,0,0,0,3,1.94V5.47a.19.19,0,0,0,.15.19l2.63.55A.32.32,0,0,0,5.91,6.2Z" fill="none" /><path d="M2.94,1.75v3.9l2.89.61v-5Zm1.22,3.6-.81-.16v-3l.81-.13Zm1.26.23-.93-.15V2l.93-.16Z" fill="#341a6e" /><polygon points="11.99 1.27 9.13 1.8 9.13 5.7 11.99 6.31 14.85 5.15 14.85 2.25 11.99 1.27" fill="url(#az27_beb69953-bd96-4515-8843-ac12546af936)" /><path d="M9.13,1.8V5.7L12,6.31v-5Zm1.21,3.6-.81-.16v-3l.81-.13Zm1.26.23-.93-.15V2.05l.93-.17Z" fill="#341a6e" /><polygon points="2.87 6.6 0.01 7.13 0.01 11.03 2.87 11.64 5.74 10.49 5.74 7.58 2.87 6.6" fill="url(#az27_a39c76e8-547e-4eb4-bc25-d81c0f8cda62)" /><path d="M0,7.13V11l2.89.61v-5Zm1.21,3.61-.81-.17v-3l.81-.14ZM2.48,11l-.93-.15V7.38l.93-.16Z" fill="#341a6e" /><polygon points="9.04 6.56 6.18 7.09 6.18 10.99 9.04 11.61 11.9 10.45 11.9 7.54 9.04 6.56" fill="url(#az27_f0a2a491-17dc-4bb8-bbfc-ee58a5cf47da)" /><path d="M6.18,7.09V11l2.88.61v-5ZM7.39,10.7l-.81-.17v-3l.81-.14Zm1.26.22-.93-.15V7.34l.93-.16Z" fill="#341a6e" /><polygon points="15.21 6.61 12.35 7.14 12.35 11.04 15.21 11.65 18.08 10.5 18.08 7.59 15.21 6.61" fill="url(#az27_efc6a56d-8585-417d-931a-1dac2114ccd0)" /><path d="M12.35,7.14V11l2.89.61v-5Zm1.22,3.61-.81-.17v-3l.81-.14Zm1.26.22-.93-.15V7.39l.93-.16Z" fill="#341a6e" /><polygon points="5.73 12.04 2.87 12.56 2.87 16.46 5.73 17.08 8.6 15.92 8.6 13.02 5.73 12.04" fill="url(#az27_e399aa93-341f-4df2-9c02-603b82b484c2)" /><path d="M5.84,17,8.45,16a.18.18,0,0,0,.12-.18v-2.6A.2.2,0,0,0,8.44,13L5.8,12.1a.17.17,0,0,0-.12,0l-2.6.47a.19.19,0,0,0-.16.19v3.54a.19.19,0,0,0,.15.19L5.7,17A.23.23,0,0,0,5.84,17Z" fill="none" /><path d="M2.87,12.56v3.9l2.89.62V12Zm1.22,3.61L3.28,16V13l.81-.14Zm1.26.23-.93-.15V12.81l.93-.16Z" fill="#341a6e" /><polygon points="11.91 12.08 9.05 12.61 9.05 16.51 11.91 17.12 14.78 15.97 14.78 13.06 11.91 12.08" fill="url(#az27_a152bba0-ba2b-483a-b8c1-0ae7de355990)" /><path d="M9.05,12.61v3.9l2.89.61v-5Zm1.22,3.61-.81-.17v-3l.81-.14Zm1.26.22-.93-.15V12.86l.93-.16Z" fill="#341a6e" /></svg>
+    <text x="548" y="167" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" font-weight="700" fill="#0F172A">AKS 멀티노드 · 5서비스 확장</text>
+    <text x="548" y="182" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.9" fill="#64748B">다중 구독 병렬 수집 · 긴급 대기</text>
 
-    <line x1="534" y1="238" x2="730" y2="238" stroke="#1E293B" stroke-width="1"/>
-    <text x="534" y="254" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#64748B">버스 · 최적화</text>
-    <text x="534" y="270" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" fill="#CBD5E1">다중 TU/Dedicated · ACR Prem</text>
+    <line x1="526" y1="193" x2="722" y2="193" stroke="#E2E8F0" stroke-width="1"/>
+    <svg x="526" y="202" width="16" height="16" viewBox="0 0 18 18"><defs><linearGradient id="az28_a28dee20-4c71-46b5-b957-804c67da725a" x1="2.44" y1="10.67" x2="15.27" y2="10.67" gradientTransform="translate(0.14 -0.5) rotate(-0.01)" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#005ba1" /><stop offset="0.07" stop-color="#0060a9" /><stop offset="0.36" stop-color="#0071c8" /><stop offset="0.52" stop-color="#0078d4" /><stop offset="0.64" stop-color="#0074cd" /><stop offset="0.82" stop-color="#006abb" /><stop offset="1" stop-color="#005ba1" /></linearGradient></defs><path d="M9,5.14c-3.54,0-6.41-1-6.41-2.32V15.18c0,1.27,2.82,2.3,6.32,2.32H9c3.54,0,6.41-1,6.41-2.32V2.82C15.41,4.1,12.54,5.14,9,5.14Z" fill="url(#az28_a28dee20-4c71-46b5-b957-804c67da725a)" /><path d="M15.41,2.82c0,1.28-2.87,2.32-6.41,2.32s-6.41-1-6.41-2.32S5.46.5,9,.5s6.41,1,6.41,2.32" fill="#e8e8e8" /><path d="M13.91,2.63c0,.82-2.2,1.48-4.91,1.48S4.08,3.45,4.08,2.64,6.28,1.16,9,1.16s4.91.66,4.91,1.47" fill="#50e6ff" /><path d="M9,3a11.65,11.65,0,0,0-3.9.57A11.53,11.53,0,0,0,9,4.11a11.47,11.47,0,0,0,3.89-.58A11.93,11.93,0,0,0,9,3Z" fill="#198ab3" /><path d="M12,9c0,.08,0,.24,0,.42a5.12,5.12,0,0,0-.08.63c0,.12,0,.3.05.46s0,.27,0,.36a1.68,1.68,0,0,1-.25.86.43.43,0,0,0,0,.07l.1.12a10.55,10.55,0,0,0,1.06-2.38h0c.28-.95.31-1.63.09-1.92a2.58,2.58,0,0,0-2.68-.86,3.29,3.29,0,0,1,.91.67A2.28,2.28,0,0,1,12,9Zm-.31.08a1.15,1.15,0,0,0-.79.09c-.29.18-.2.55,0,1a7.77,7.77,0,0,0,.35.85l.09.16h0c.05.08.08.15.11.2l.08.13a1.28,1.28,0,0,0,.18-.65,2.86,2.86,0,0,0,0-.33c0-.17,0-.36-.05-.49a6.1,6.1,0,0,1,.08-.69C11.71,9.24,11.72,9.13,11.73,9.05Zm-.3.41a.4.4,0,0,1-.18.1h0a.33.33,0,0,1-.14,0A.23.23,0,0,1,11,9.4h0c0-.07.11-.13.24-.15h.19s.09,0,.09.08A.2.2,0,0,1,11.43,9.46Zm-4.69.89c0-.07,0-.13,0-.17a1,1,0,0,0,0-.17,5.55,5.55,0,0,1,0-1A5.22,5.22,0,0,1,7,7.94,2.41,2.41,0,0,1,7.58,7,4.78,4.78,0,0,0,6.23,6.8a1.87,1.87,0,0,0-1.1.3A2,2,0,0,0,4.5,8.92,12.27,12.27,0,0,0,5,11.16c.34,1.14.73,1.84,1.07,1.95h0c.15.05.31,0,.47-.21.28-.34.54-.63.69-.8A1.88,1.88,0,0,1,6.74,10.35Zm.26.4a2.18,2.18,0,0,0,.06.56,1.5,1.5,0,0,0,.26.44,1.07,1.07,0,0,0,.35.25,1.09,1.09,0,0,0,.39.08c0-.17.14-.38.23-.6a4.35,4.35,0,0,0,.21-.59,6.61,6.61,0,0,0,0-1.11c0-.09,0-.19-.06-.3a.45.45,0,0,0-.12-.27l0,0A.66.66,0,0,0,8,9.08H7.8a1.56,1.56,0,0,0-.48.14A2,2,0,0,0,7,9.41v.11c0,.2,0,.41,0,.61v0a.86.86,0,0,1,0,.15l0,.39H7Zm.66-1.34,0,0a.46.46,0,0,1,.28,0,.6.6,0,0,1,.19.06c.09,0,.1.11.09.14h0a.37.37,0,0,1-.12.13A.3.3,0,0,1,8,9.73h0a.34.34,0,0,1-.28-.28Zm.74,3a.23.23,0,0,0-.13.06l-.14.17c-.17.21-.24.28-.73.38a.52.52,0,0,0-.26.1.58.58,0,0,0,.24.11,1.18,1.18,0,0,0,.72,0A1.7,1.7,0,0,0,8.45,13a.61.61,0,0,0,.2-.31.36.36,0,0,0-.1-.28A.15.15,0,0,0,8.4,12.39Zm4.61,0a1.63,1.63,0,0,1-1.13,0,.22.22,0,0,0-.14,0,.3.3,0,0,0-.17.14,1.09,1.09,0,0,0,0,.31,1.8,1.8,0,0,0,1.1-.1,1.36,1.36,0,0,0,.48-.34Zm-2.4-2.14c-.14-.41-.34-1,.18-1.36a1.35,1.35,0,0,1,.89-.15A3.18,3.18,0,0,0,11,7.64l-.1-.1-.06-.06h0a.34.34,0,0,0-.06-.06l0,0,0,0A2.34,2.34,0,0,0,10.11,7,2.63,2.63,0,0,0,9,6.78a1.52,1.52,0,0,0-.7.11A1.77,1.77,0,0,0,8,7a2.1,2.1,0,0,0-.74,1,5.84,5.84,0,0,0-.21,1,1.66,1.66,0,0,1,1-.23.84.84,0,0,1,.77.91,7.26,7.26,0,0,1,0,1.27,3.87,3.87,0,0,1-.23.63c-.06.17-.14.35-.18.49a.5.5,0,0,1,.38.14.66.66,0,0,1,.19.53H9c0,.08,0,.16,0,.24a6.55,6.55,0,0,0,.24,2.44.54.54,0,0,0,.24.21.6.6,0,0,0,.31.1,1.3,1.3,0,0,0,1-.34,1.05,1.05,0,0,0,.29-.66c.07-.45.22-1.7.24-2h0a.72.72,0,0,1,.09-.44.63.63,0,0,1,.27-.24A5.36,5.36,0,0,1,10.61,10.24Z" fill="#f2f2f2" /></svg>
+    <text x="548" y="214" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" font-weight="700" fill="#0F172A">PostgreSQL D4ads_v5+ HA</text>
+    <text x="548" y="229" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.9" fill="#64748B">영역 중복 이중화 · 35일 백업</text>
 
-    <!-- Spec intensity meter (6/6) -->
-    <text x="534" y="294" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" fill="#94A3B8">스펙 밀도</text>
-    <text x="730" y="294" text-anchor="end" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#C4B5FD">HA · 처리량 비례 확장</text>
-    <rect x="534" y="302" width="30" height="7" rx="3.5" fill="#A78BFA"/>
-    <rect x="567" y="302" width="30" height="7" rx="3.5" fill="#A78BFA"/>
-    <rect x="600" y="302" width="30" height="7" rx="3.5" fill="#A78BFA"/>
-    <rect x="633" y="302" width="30" height="7" rx="3.5" fill="#A78BFA"/>
-    <rect x="666" y="302" width="30" height="7" rx="3.5" fill="#A78BFA"/>
-    <rect x="699" y="302" width="30" height="7" rx="3.5" fill="#A78BFA"/>
+    <line x1="526" y1="240" x2="722" y2="240" stroke="#E2E8F0" stroke-width="1"/>
+    <svg x="526" y="249" width="16" height="16" viewBox="0 0 18 18"><g><g id="az29_a53a4de8-371c-49da-a662-c4631299fc03"><path d="M10.83,8.42a.26.26,0,0,1-.24.27H8.5a.26.26,0,0,1-.27-.24V6.89a.26.26,0,0,1,.24-.27h2.09a.26.26,0,0,1,.27.24V8.42Z" fill="#76bc2d" /><path d="M14.54,10a.26.26,0,0,1-.24.27H12.21a.26.26,0,0,1-.27-.24V8.48a.26.26,0,0,1,.24-.27h2.09a.26.26,0,0,1,.27.24V10Z" fill="#76bc2d" /><path d="M10.83,11.6a.26.26,0,0,1-.24.27H8.5a.26.26,0,0,1-.27-.24V10.07a.26.26,0,0,1,.24-.27h2.09a.26.26,0,0,1,.27.24V11.6Z" fill="#76bc2d" /><path d="M7.12,6.84a.25.25,0,0,1-.23.26H4.74a.26.26,0,0,1-.27-.23V5.25A.26.26,0,0,1,4.71,5H6.8c.22,0,.32.11.32.27Z" fill="#86d633" /><path d="M7.12,10a.25.25,0,0,1-.23.27H4.74A.26.26,0,0,1,4.47,10V8.42a.26.26,0,0,1,.24-.26H6.8c.22,0,.32.11.32.26Z" fill="#76bc2d" /><path d="M7.12,13.19a.25.25,0,0,1-.23.27H4.74a.26.26,0,0,1-.27-.24V11.6a.25.25,0,0,1,.24-.26H6.8c.22,0,.32.1.32.26Z" fill="#76bc2d" /><g><path d="M1.07,1.51H2.36a0,0,0,0,1,0,0v3.6a.29.29,0,0,1-.29.29H.79A.29.29,0,0,1,.5,5.11v-3A.57.57,0,0,1,1.07,1.51Z" fill="#999" /><path d="M1.07,1.51H2.36a0,0,0,0,1,0,0v3.6a.29.29,0,0,1-.29.29H.79A.29.29,0,0,1,.5,5.11v-3A.57.57,0,0,1,1.07,1.51Z" fill="#999" opacity="0.5" /></g><g><path d="M15.64,1.51h1.29a.57.57,0,0,1,.57.57v3a.29.29,0,0,1-.29.29H15.92a.29.29,0,0,1-.29-.29V1.51A0,0,0,0,1,15.64,1.51Z" fill="#999" /><path d="M15.64,1.51h1.29a.57.57,0,0,1,.57.57v3a.29.29,0,0,1-.29.29H15.92a.29.29,0,0,1-.29-.29V1.51A0,0,0,0,1,15.64,1.51Z" fill="#999" opacity="0.5" /></g><path d="M8.66-6.08H9.91a0,0,0,0,1,0,0v17a0,0,0,0,1,0,0H8.66a.57.57,0,0,1-.57-.57V-5.52A.57.57,0,0,1,8.66-6.08Z" transform="translate(11.42 -6.58) rotate(90)" fill="#949494" /><g><path d="M.79,12.76H2.08a.29.29,0,0,1,.29.29v3.6a0,0,0,0,1,0,0H1.07a.57.57,0,0,1-.57-.57V13A.29.29,0,0,1,.79,12.76Z" fill="#999" /><path d="M.79,12.76H2.08a.29.29,0,0,1,.29.29v3.6a0,0,0,0,1,0,0H1.07a.57.57,0,0,1-.57-.57V13A.29.29,0,0,1,.79,12.76Z" fill="#999" opacity="0.5" /></g><g><path d="M15.92,12.76h1.29a.29.29,0,0,1,.29.29v3a.57.57,0,0,1-.57.57H15.64a0,0,0,0,1,0,0V13A.29.29,0,0,1,15.92,12.76Z" fill="#999" /><path d="M15.92,12.76h1.29a.29.29,0,0,1,.29.29v3a.57.57,0,0,1-.57.57H15.64a0,0,0,0,1,0,0V13A.29.29,0,0,1,15.92,12.76Z" fill="#999" opacity="0.5" /></g><path d="M8.66,7.24H9.91a0,0,0,0,1,0,0v17a0,0,0,0,1,0,0H8.66a.57.57,0,0,1-.57-.57V7.81A.57.57,0,0,1,8.66,7.24Z" transform="translate(-6.74 24.74) rotate(-90)" fill="#949494" /></g></g></svg>
+    <text x="548" y="261" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.5" font-weight="700" fill="#334155">Event Hubs 확장 · ACR Prem</text>
+    <text x="548" y="275" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.8" fill="#64748B">예약 할인(30~55%) · 저비용 로그</text>
+
+    <text x="526" y="301" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.8" fill="#64748B">스펙 수준</text>
+    <text x="722" y="301" text-anchor="end" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.8" font-weight="700" fill="#4F46E5">이중화 · 처리량 비례 확장</text>
+    <rect x="526" y="308" width="30" height="7" rx="3.5" fill="#6366F1"/>
+    <rect x="559" y="308" width="30" height="7" rx="3.5" fill="#6366F1"/>
+    <rect x="592" y="308" width="30" height="7" rx="3.5" fill="#6366F1"/>
+    <rect x="625" y="308" width="30" height="7" rx="3.5" fill="#6366F1"/>
+    <rect x="658" y="308" width="30" height="7" rx="3.5" fill="#6366F1"/>
+    <rect x="691" y="308" width="30" height="7" rx="3.5" fill="#6366F1"/>
   </g>
 
-  <!-- RIGHT PANEL: Relative Cost Bucket Composition Chart -->
-  <rect x="772" y="10" width="396" height="330" rx="16" fill="url(#rightPanelBg)" stroke="#334155" stroke-width="1.1"/>
+  <!-- RIGHT PANEL: Estimated Monthly USD Cost Bar Chart -->
+  <rect x="762" y="10" width="408" height="330" rx="16" fill="url(#softSky)" stroke="#CBD5E1" stroke-width="1"/>
 
-  <rect x="788" y="22" width="210" height="24" rx="12" fill="#8B5CF6" fill-opacity="0.16" stroke="#A78BFA" stroke-opacity="0.35" stroke-width="0.9"/>
-  <circle cx="802" cy="34" r="3.5" fill="#A78BFA"/>
-  <text x="813" y="38" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#EDE9FE">규모별 상대 비용 구조</text>
+  <rect x="776" y="21" width="194" height="24" rx="12" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="0.9"/>
+  <circle cx="790" cy="33" r="3.5" fill="#4F46E5"/>
+  <text x="800" y="37" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#3730A3">월간 예상 비용 추이 (USD)</text>
 
-  <rect x="1044" y="22" width="108" height="24" rx="12" fill="#F59E0B" fill-opacity="0.14" stroke="#FBBF24" stroke-opacity="0.35" stroke-width="0.9"/>
-  <text x="1098" y="38" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" font-weight="700" fill="#FDE68A">상한선 통제</text>
+  <rect x="1044" y="21" width="112" height="24" rx="12" fill="#FEF3C7" stroke="#FCD34D" stroke-width="0.9"/>
+  <text x="1100" y="36.5" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#B45309">AI 예산 상한 적용</text>
 
   <!-- Legend -->
-  <g font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10" fill="#CBD5E1">
-    <rect x="788" y="58" width="9.5" height="9.5" rx="2.5" fill="#38BDF8"/>
-    <text x="802" y="66.5">고정 인프라(DB·버스·HA)</text>
-    <rect x="932" y="58" width="9.5" height="9.5" rx="2.5" fill="#34D399"/>
-    <text x="946" y="66.5">탄력 컴퓨트·로그</text>
-    <rect x="1050" y="58" width="9.5" height="9.5" rx="2.5" fill="#A78BFA"/>
-    <text x="1064" y="66.5">AI 추론(T2)</text>
+  <g font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.8" fill="#334155">
+    <rect x="778" y="56" width="9.5" height="9.5" rx="2.5" fill="#0EA5E9"/>
+    <text x="792" y="64.5">고정 인프라(DB·버스·HA)</text>
+    <rect x="920" y="56" width="9.5" height="9.5" rx="2.5" fill="#10B981"/>
+    <text x="934" y="64.5">컴퓨트·로그</text>
+    <rect x="1014" y="56" width="9.5" height="9.5" rx="2.5" fill="#8B5CF6"/>
+    <text x="1028" y="64.5">고급 AI 분석</text>
   </g>
 
-  <!-- Chart Gridlines -->
-  <line x1="794" y1="112" x2="1148" y2="112" stroke="#1E293B" stroke-width="1"/>
-  <line x1="794" y1="162" x2="1148" y2="162" stroke="#1E293B" stroke-width="1"/>
-  <line x1="794" y1="212" x2="1148" y2="212" stroke="#1E293B" stroke-width="1"/>
-  <line x1="794" y1="262" x2="1148" y2="262" stroke="#475569" stroke-width="1.2"/>
+  <!-- Y-axis & Gridlines (chart area y=110..260 => $0..$4,500; 150px = $4,500) -->
+  <g font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.5" fill="#64748B">
+    <text x="810" y="113" text-anchor="end">$4.5K</text>
+    <line x1="818" y1="110" x2="1154" y2="110" stroke="#CBD5E1" stroke-width="0.8" stroke-dasharray="3 3"/>
+    <text x="810" y="163" text-anchor="end">$3.0K</text>
+    <line x1="818" y1="160" x2="1154" y2="160" stroke="#E2E8F0" stroke-width="0.9"/>
+    <text x="810" y="213" text-anchor="end">$1.5K</text>
+    <line x1="818" y1="210" x2="1154" y2="210" stroke="#E2E8F0" stroke-width="0.9"/>
+    <text x="810" y="263" text-anchor="end">$0</text>
+    <line x1="818" y1="260" x2="1154" y2="260" stroke="#64748B" stroke-width="1.2"/>
+  </g>
 
-  <!-- AI Budget Cap Ceiling Line -->
-  <line x1="794" y1="92" x2="1148" y2="92" stroke="#FBBF24" stroke-opacity="0.78" stroke-width="1.3" stroke-dasharray="5 4"/>
-  <rect x="814" y="79" width="230" height="20" rx="10" fill="#0F172A" stroke="#FBBF24" stroke-opacity="0.55" stroke-width="0.9"/>
-  <text x="929" y="92.5" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.8" font-weight="700" fill="#FDE68A">T2 토큰 예산 상한 (초과 시 사람 승인 강등)</text>
+  <!-- AI Budget Cap Ceiling Callout (cleanly above Bar 3 label) -->
+  <line x1="818" y1="84" x2="1154" y2="84" stroke="#D97706" stroke-opacity="0.78" stroke-width="1.3" stroke-dasharray="5 4"/>
+  <rect x="832" y="72" width="234" height="20" rx="10" fill="#FFFBEB" stroke="#F59E0B" stroke-width="0.9"/>
+  <text x="949" y="85.5" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.5" font-weight="700" fill="#B45309">AI 예산 상한선 (초과 시 담당자 승인 전환)</text>
 
-  <!-- Bar 1: Stage 1 (Total 64px: Fixed 36 + Var 18 + AI 10) -->
+  <!-- Bar 1: Stage 1 (~$100-$250/mo -> visual height 24px for legibility, labeled $100~$250) -->
   <g>
-    <text x="852" y="190" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" font-weight="700" fill="#6EE7B7">최소 진입</text>
-    <rect x="822" y="226" width="60" height="36" fill="url(#barFixed)"/>
-    <rect x="822" y="208" width="60" height="18" fill="url(#barVar)"/>
-    <path d="M 822 204 Q 822 198 828 198 L 876 198 Q 882 198 882 204 L 882 208 L 822 208 Z" fill="url(#barAi)"/>
-    <text x="852" y="280" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#F1F5F9">Stage 1</text>
-    <text x="852" y="295" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.8" fill="#94A3B8">PoC · 소규모</text>
+    <text x="874" y="229" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" font-weight="800" fill="#047857">$100~$250</text>
+    <rect x="844" y="248" width="60" height="12" fill="url(#barFixedLight)"/>
+    <rect x="844" y="242" width="60" height="6" fill="url(#barVarLight)"/>
+    <path d="M 844 240 Q 844 236 848 236 L 900 236 Q 904 236 904 240 L 904 242 L 844 242 Z" fill="url(#barAiLight)"/>
+    <text x="874" y="278" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" font-weight="700" fill="#0F172A">1단계 (PoC)</text>
+    <text x="874" y="292" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.4" fill="#64748B">수백 리소스</text>
   </g>
 
-  <!-- Bar 2: Stage 2 (Total 118px: Fixed 62 + Var 36 + AI 20) -->
+  <!-- Bar 2: Stage 2 (~$550-$1,400/mo -> top near $1,400 => height ~54px) -->
   <g>
-    <text x="970" y="136" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" font-weight="700" fill="#7DD3FC">스펙 상향</text>
-    <rect x="940" y="200" width="60" height="62" fill="url(#barFixed)"/>
-    <rect x="940" y="164" width="60" height="36" fill="url(#barVar)"/>
-    <path d="M 940 150 Q 940 144 946 144 L 994 144 Q 1000 144 1000 150 L 1000 164 L 940 164 Z" fill="url(#barAi)"/>
-    <text x="970" y="280" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#F1F5F9">Stage 2</text>
-    <text x="970" y="295" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.8" fill="#94A3B8">표준 · 중규모</text>
+    <text x="988" y="198" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" font-weight="800" fill="#0369A1">$550~$1.4K</text>
+    <rect x="958" y="233" width="60" height="27" fill="url(#barFixedLight)"/>
+    <rect x="958" y="218" width="60" height="15" fill="url(#barVarLight)"/>
+    <path d="M 958 211 Q 958 206 963 206 L 1013 206 Q 1018 206 1018 211 L 1018 218 L 958 218 Z" fill="url(#barAiLight)"/>
+    <text x="988" y="278" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" font-weight="700" fill="#0F172A">2단계 (표준)</text>
+    <text x="988" y="292" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.4" fill="#64748B">수천 리소스</text>
   </g>
 
-  <!-- Bar 3: Stage 3 (Total 162px: Fixed 86 + Var 50 + AI 26 -> top at y=100, below y=92 ceiling!) -->
+  <!-- Bar 3: Stage 3 (~$2,000-$4,500/mo -> top at $4,500 => height 150px: y=110..260) -->
   <g>
-    <rect x="1058" y="176" width="60" height="86" fill="url(#barFixed)"/>
-    <rect x="1058" y="126" width="60" height="50" fill="url(#barVar)"/>
-    <path d="M 1058 106 Q 1058 100 1064 100 L 1112 100 Q 1118 100 1118 106 L 1118 126 L 1058 126 Z" fill="url(#barAi)"/>
-    <text x="1088" y="117" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.6" font-weight="700" fill="#FFFFFF">T2 캡</text>
-    <text x="1088" y="280" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#F1F5F9">Stage 3</text>
-    <text x="1088" y="295" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.8" fill="#94A3B8">전사 · 50+ 구독</text>
+    <text x="1102" y="104" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.2" font-weight="800" fill="#3730A3">$2.0K~$4.5K</text>
+    <rect x="1072" y="186" width="60" height="74" fill="url(#barFixedLight)"/>
+    <rect x="1072" y="140" width="60" height="46" fill="url(#barVarLight)"/>
+    <path d="M 1072 116 Q 1072 110 1078 110 L 1126 110 Q 1132 110 1132 116 L 1132 140 L 1072 140 Z" fill="url(#barAiLight)"/>
+    <text x="1102" y="129" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.2" font-weight="700" fill="#FFFFFF">예산 상한</text>
+    <text x="1102" y="278" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.8" font-weight="700" fill="#0F172A">3단계 (전사)</text>
+    <text x="1102" y="292" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.4" fill="#64748B">50+ 구독</text>
   </g>
 
-  <!-- Bottom Footnote -->
-  <text x="970" y="324" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.8" fill="#94A3B8">※ 실제 월간 비용은 리전 · 계약(EA/RI) · 리소스 수 기준으로 PoC 시 정밀 산정</text>
+  <!-- Honest Reference Footnote -->
+  <text x="966" y="317" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.3" fill="#475569">※ Korea Central 종량제(PAYG) 참고 예상치 (할인 계약·리전·이벤트량에 따라 변동)</text>
+  <text x="966" y="331" text-anchor="middle" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="9.1" fill="#64748B">예약 할인(30~55%) · 저비용 보관 로그(~74% 절감) 적용 시 운영비 추가 절감 가능</text>
 </svg>

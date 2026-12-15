@@ -136,11 +136,11 @@ with zipfile.ZipFile(path) as z:
     assert "AI 운영 어시스턴트" in s9, "Slide 9 missing fullscreen AI assistant headline"
     s10 = z.read("ppt/slides/slide10.xml").decode("utf-8")
     assert "요구에 맞춰 확장" in s10, "Slide 10 missing deployment topology headline"
-    assert "데이터 주권 · 신원 분리" in s10 and "관리 서비스 최소화 설계" in s10, "Slide 10 missing deployment summary strips"
+    assert "데이터 주권 · 권한 완전 분리" in s10 and "관리 리소스 최소화 설계" in s10, "Slide 10 missing deployment summary strips"
     assert "svgBlip" in s10, "Slide 10 missing vector deployment topology svgBlip"
     s11 = z.read("ppt/slides/slide11.xml").decode("utf-8")
-    assert "비용 상한을 통제" in s11, "Slide 11 missing resource scale and cost headline"
-    assert "리소스 수 연동 스펙 상향" in s11 and "T0/T1 우선 · 토큰 예산 천장" in s11, "Slide 11 missing scale/cost summary strips"
+    assert "예상 비용을 투명하게 통제" in s11, "Slide 11 missing resource scale and cost headline"
+    assert "리소스 수 연동 스펙 · 비용 확장" in s11 and "규칙 우선 처리 · AI 예산 상한" in s11, "Slide 11 missing scale/cost summary strips"
     assert "svgBlip" in s11, "Slide 11 missing vector scale-cost svgBlip"
     s12 = z.read("ppt/slides/slide12.xml").decode("utf-8")
     assert "합의된 기준으로 확대" in s12, "Slide 12 missing PoC roadmap headline"

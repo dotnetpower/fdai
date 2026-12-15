@@ -73,6 +73,24 @@
       "value": "30~55%",
       "aliases": ["30", "55%"],
       "source": "docs/roadmap/interfaces/cost-model-ko.md (PostgreSQL Reserved Instances / Savings Plans 30-55% compute reduction)"
+    },
+    {
+      "id": "stage1-monthly-usd",
+      "value": "$100~$250",
+      "aliases": ["100", "250"],
+      "source": "docs/roadmap/interfaces/cost-model-ko.md & Korea Central PAYG reference estimate (Stage 1 PoC/Lite: Container Apps Core 1 replica + Burstable PostgreSQL + Event Hubs 1 TU + bounded AI usage)"
+    },
+    {
+      "id": "stage2-monthly-usd",
+      "value": "$550~$1,400",
+      "aliases": ["550", "1400", "1.4"],
+      "source": "docs/roadmap/interfaces/cost-model-ko.md & Korea Central PAYG reference estimate (Stage 2 Standard: ACA multi-replica / AKS base + GP PostgreSQL D2ds-D4ads_v5 + 2-shard Event Hubs + Private Link + bounded AI usage)"
+    },
+    {
+      "id": "stage3-monthly-usd",
+      "value": "$2,000~$4,500",
+      "aliases": ["2000", "4500", "2.0", "4.5"],
+      "source": "docs/roadmap/interfaces/cost-model-ko.md & Korea Central PAYG reference estimate (Stage 3 Enterprise 50+ subs: AKS multi-node 5-service autoscaling + Zone-Redundant HA PostgreSQL D4ads_v5+ + multi-TU Event Hubs + bounded AI usage)"
     }
   ]
 }

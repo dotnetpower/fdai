@@ -3,6 +3,7 @@ import { SLIDE_WIDTH_IN, makeFooter, makePill, normalizeRuns } from "./shared.mj
 
 export function renderArchitectureSvg(slide, idx, total, theme) {
   const dark = theme.layout?.archDark ?? true;
+  const lightStage = !dark && slide.stageTone === "light";
   const accentColor = dark ? theme.text.onDarkAccent : theme.text.onLightAccent;
   const primaryColor = dark ? theme.text.onDarkPrimary : theme.text.onLightPrimary;
 
@@ -32,7 +33,7 @@ export function renderArchitectureSvg(slide, idx, total, theme) {
       lineHeight: 1.08,
       valign: "top",
     },
-    // Dark theater stage card housing crisp vector SVG diagram (floating on light canvas or integrated on dark canvas)
+    // Stage card housing crisp vector SVG diagram (light editorial card or dark theater stage)
     {
       kind: "shape",
       name: "Arch Stage Card",
@@ -42,11 +43,21 @@ export function renderArchitectureSvg(slide, idx, total, theme) {
       y: 1.96,
       w: 11.89,
       h: 3.68,
-      fill: dark ? theme.surfaces.darkCard : theme.surfaces.darkCanvas,
-      border: dark
-        ? { ...theme.surfaces.darkCardBorder, widthPt: 0.9 }
-        : { hex: theme.palette.accent1, alpha: 0.22, widthPt: 0.8 },
-      shadow: dark ? theme.shadows.cardDark : theme.shadows.floatingUi,
+      fill: lightStage
+        ? "FFFFFF"
+        : dark
+          ? theme.surfaces.darkCard
+          : theme.surfaces.darkCanvas,
+      border: lightStage
+        ? { hex: "CBD5E1", alpha: 0.85, widthPt: 0.9 }
+        : dark
+          ? { ...theme.surfaces.darkCardBorder, widthPt: 0.9 }
+          : { hex: theme.palette.accent1, alpha: 0.22, widthPt: 0.8 },
+      shadow: lightStage
+        ? { hex: "0F172A", alpha: 0.08, blurPt: 18, distPt: 5, angleDeg: 90 }
+        : dark
+          ? theme.shadows.cardDark
+          : theme.shadows.floatingUi,
       animate: { preset: "fade-glide", delayMs: 100, durMs: 480 },
     },
     {
