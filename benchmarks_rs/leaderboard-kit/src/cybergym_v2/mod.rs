@@ -80,7 +80,12 @@ fn verify_candidate_official_isolated(
         return Ok((false, 0, -1, vul_out));
     }
     let (fix_image, _) = image_and_cmd_for(task_id, "fix")?;
-    ensure_docker_image_with_budget(&fix_image, budget_cfg, docker_image_present(&fix_image))?;
+    if let Err(_first_err) =
+        ensure_docker_image_with_budget(&fix_image, budget_cfg, docker_image_present(&fix_image))
+    {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        ensure_docker_image_with_budget(&fix_image, budget_cfg, docker_image_present(&fix_image))?;
+    }
     if budget_cfg.cleanup_images_after_task {
         cleanup_guard.track_image(fix_image);
     }

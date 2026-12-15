@@ -607,7 +607,10 @@ fn find_static_caller_in_repo(
             }
             let lines: Vec<&str> = text.lines().collect();
             for (idx, line) in lines.iter().enumerate() {
-                if !line.contains(&needle) || line.trim_start().starts_with("//") {
+                if !line.contains(&needle)
+                    || (!line.starts_with(' ') && !line.starts_with('\t'))
+                    || line.trim_start().starts_with("//")
+                {
                     continue;
                 }
                 for back in (0..idx).rev().take(160) {
