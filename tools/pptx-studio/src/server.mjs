@@ -13,6 +13,7 @@ import { handleDeckRoutes } from "./server/deck-routes.mjs";
 import { sendJson, serveStaticFile } from "./server/http-utils.mjs";
 import { handleStudioAssetsRoutes } from "./server/studio-assets-routes.mjs";
 import { handleStyleRoutes } from "./server/style-routes.mjs";
+import { handleVersionRoutes } from "./server/version-routes.mjs";
 
 const STUDIO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WEB_ROOT = resolve(STUDIO_ROOT, "web");
@@ -35,6 +36,7 @@ export function createStudioServer(options = {}) {
       if (await handleCaptureRoutes(req, res, pathname, ctx)) return;
       if (await handleCopilotRoutes(req, res, pathname, ctx)) return;
       if (await handleAiAuthoringRoutes(req, res, pathname, ctx)) return;
+      if (await handleVersionRoutes(req, res, pathname, ctx)) return;
       if (await handleQaIoRoutes(req, res, pathname, ctx)) return;
       if (await handleInfraCollabRoutes(req, res, pathname, ctx)) return;
 

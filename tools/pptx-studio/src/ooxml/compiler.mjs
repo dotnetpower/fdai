@@ -22,6 +22,7 @@ import {
 } from "./boilerplate.mjs";
 import { resolveSlideDimensions } from "./aspect-ratios.mjs";
 import { buildChartXml, buildEmbeddedChartXlsx, chartRelsXml } from "./charts.mjs";
+import { collectCommentAuthors, commentAuthorsXml, slideCommentsXml } from "./comments.mjs";
 import { resolveFontEmbedOptions } from "./font-fallback.mjs";
 import { emitPrimitiveXml, slideBackgroundXml } from "./primitives.mjs";
 import { timingXml, transitionXml } from "./motion.mjs";
@@ -66,10 +67,13 @@ export function compilePptx({ meta, theme, scenes, mediaRegistry }) {
   let totalSvgs = 0;
   let totalTables = 0;
   let totalCharts = 0;
+  let totalComments = 0;
   let morphSlides = 0;
   let animatedSlides = 0;
   let hiddenSlides = 0;
   let chartCounter = 0;
+  const commentAuthors = collectCommentAuthors(scenes);
+  const commentSlideNums = [];
 
   for (let idx = 0; idx < slideCount; idx += 1) {
     const scene = scenes[idx];
@@ -215,6 +219,20 @@ export function compilePptx({ meta, theme, scenes, mediaRegistry }) {
   ${animXml}
 </p:sld>`;
 
+    const slideComments = Array.isArray(scene.comments) ? scene.comments : [];
+    if (slideComments.length > 0) {
+      const cmtRid = `rId${relIdCounter++}`;
+      slideRels.push(
+        `<Relationship Id="${cmtRid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments/comment${slideNumber}.xml"/>`,
+      );
+      entries.push({
+        name: `ppt/comments/comment${slideNumber}.xml`,
+        data: slideCommentsXml(slideComments, commentAuthors),
+      });
+      commentSlideNums.push(slideNumber);
+      totalComments += slideComments.length;
+    }
+
     const slideRelsDoc = `${XML_DECL}
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   ${slideRels.join("\n  ")}
@@ -232,9 +250,17 @@ export function compilePptx({ meta, theme, scenes, mediaRegistry }) {
     });
   }
 
+  const hasComments = commentSlideNums.length > 0;
+  if (hasComments) {
+    entries.push({
+      name: "ppt/commentAuthors.xml",
+      data: commentAuthorsXml(commentAuthors),
+    });
+  }
+
   // Package boilerplate parts placed first for standard OPC layout
   const packageEntries = [
-    { name: "[Content_Types].xml", data: contentTypesXml(slideCount, hasNotes, mediaExtensions, chartCounter) },
+    { name: "[Content_Types].xml", data: contentTypesXml(slideCount, hasNotes, mediaExtensions, chartCounter, commentSlideNums) },
     { name: "_rels/.rels", data: rootRelsXml() },
     { name: "docProps/core.xml", data: corePropsXml(meta) },
     { name: "docProps/app.xml", data: appPropsXml(slideCount, meta?.title, { formatName: dims.formatName, hiddenSlides }) },
@@ -247,7 +273,7 @@ export function compilePptx({ meta, theme, scenes, mediaRegistry }) {
         sections: meta?.sections,
       }),
     },
-    { name: "ppt/_rels/presentation.xml.rels", data: presentationRelsXml(slideCount, hasNotes) },
+    { name: "ppt/_rels/presentation.xml.rels", data: presentationRelsXml(slideCount, hasNotes, hasComments) },
     { name: "ppt/presProps.xml", data: presPropsXml() },
     { name: "ppt/viewProps.xml", data: viewPropsXml() },
     { name: "ppt/tableStyles.xml", data: tableStylesXml() },
@@ -272,6 +298,7 @@ export function compilePptx({ meta, theme, scenes, mediaRegistry }) {
       totalSvgs,
       totalTables,
       totalCharts,
+      totalComments,
       hiddenSlides,
       aspectRatio: dims.id,
       morphSlides,

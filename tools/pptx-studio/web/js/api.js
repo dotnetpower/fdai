@@ -315,4 +315,68 @@ export const api = {
     jsonRequest("/api/rehearsal/finish", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }).catch(() => null),
 
   listPlugins: () => jsonRequest("/api/plugins"),
+
+  exportPdf: async (payload) => {
+    const resp = await fetch("/api/export/pdf", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) {
+      const errJson = await resp.json().catch(() => ({ error: resp.statusText }));
+      throw new Error(errJson.error ?? resp.statusText);
+    }
+    return await resp.blob();
+  },
+
+  exportPngZip: async (payload) => {
+    const resp = await fetch("/api/export/png-zip", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) {
+      const errJson = await resp.json().catch(() => ({ error: resp.statusText }));
+      throw new Error(errJson.error ?? resp.statusText);
+    }
+    return await resp.blob();
+  },
+
+  qaDesignIntelligence: (payload) =>
+    jsonRequest("/api/qa/design-intelligence", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  qaAutoPolish: (payload) =>
+    jsonRequest("/api/qa/auto-polish", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  listDeckVersions: (deckId) =>
+    jsonRequest(`/api/decks/${encodeURIComponent(deckId)}/versions`),
+
+  saveDeckVersion: (deckId, payload) =>
+    jsonRequest(`/api/decks/${encodeURIComponent(deckId)}/versions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  diffDeckVersions: (deckId, payload) =>
+    jsonRequest(`/api/decks/${encodeURIComponent(deckId)}/versions/diff`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  restoreDeckVersion: (deckId, versionId) =>
+    jsonRequest(`/api/decks/${encodeURIComponent(deckId)}/versions/${encodeURIComponent(versionId)}/restore`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }),
 };

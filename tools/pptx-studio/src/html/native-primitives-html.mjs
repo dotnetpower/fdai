@@ -7,12 +7,43 @@ function hexCss(col, fallback = "#0F172A") {
   return `#${normHex(col)}`;
 }
 
-function fmtNum(v) {
+function fmtNum(v, valueFormat = null) {
   const n = Number(v);
   if (!Number.isFinite(n)) return "0";
+  if (valueFormat === "percent") return `${Math.round(n)}%`;
+  if (valueFormat === "currency") {
+    if (Math.abs(n) >= 1000000) return `$${(n / 1000000).toFixed(1)}M`;
+    if (Math.abs(n) >= 1000) return `$${(n / 1000).toFixed(1)}k`;
+    return `$${Math.round(n).toLocaleString("en-US")}`;
+  }
   if (Math.abs(n) >= 1000000) return `${(n / 1000000).toFixed(1)}M`;
   if (Math.abs(n) >= 1000) return `${(n / 1000).toFixed(1)}k`;
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+
+function buildLinearTrendlineSvg(values, xs, padT, plotH, minV, span, color) {
+  const n = Math.min(values.length, xs.length);
+  if (n < 2) return "";
+  let sumX = 0;
+  let sumY = 0;
+  let sumXY = 0;
+  let sumXX = 0;
+  for (let i = 0; i < n; i += 1) {
+    const y = Number(values[i] ?? 0);
+    sumX += i;
+    sumY += y;
+    sumXY += i * y;
+    sumXX += i * i;
+  }
+  const denom = n * sumXX - sumX * sumX;
+  if (Math.abs(denom) < 1e-9) return "";
+  const slope = (n * sumXY - sumX * sumY) / denom;
+  const intercept = (sumY - slope * sumX) / n;
+  const y0Val = intercept;
+  const y1Val = intercept + slope * (n - 1);
+  const y0 = Math.max(padT, Math.min(padT + plotH, padT + plotH - ((y0Val - minV) / span) * plotH));
+  const y1 = Math.max(padT, Math.min(padT + plotH, padT + plotH - ((y1Val - minV) / span) * plotH));
+  return `<line data-trendline="linear" x1="${xs[0].toFixed(1)}" y1="${y0.toFixed(1)}" x2="${xs[n - 1].toFixed(1)}" y2="${y1.toFixed(1)}" stroke="${color}" stroke-width="2" stroke-dasharray="6 4" stroke-opacity="0.85"/>`;
 }
 
 export function renderTableHtml(prim, metaAttrs, theme) {
@@ -79,8 +110,10 @@ export function renderChartSvgMarkup(prim, width, height, theme) {
   const showLegend = prim.showLegend !== false;
   const showDataLabels = prim.showDataLabels === true;
 
+  const valueFormat = prim.valueFormat ?? null;
+  const hasSecondaryAxis = type === "combo" && prim.secondaryAxis === true && series.length >= 2;
   const padL = type === "hbar" ? 92 : 52;
-  const padR = 24;
+  const padR = hasSecondaryAxis ? 54 : 24;
   const padT = prim.title ? 40 : 20;
   const padB = showLegend ? 54 : 34;
   const plotW = Math.max(60, width - padL - padR);
@@ -103,7 +136,7 @@ export function renderChartSvgMarkup(prim, width, height, theme) {
       const y = padT + plotH - ratio * plotH;
       const val = minV + ratio * (maxV - minV);
       out.push(`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${padL + plotW}" y2="${y.toFixed(1)}" stroke="${grid}" stroke-width="1"/>`);
-      out.push(`<text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="${muted}" font-size="11" font-family="${ff},sans-serif">${isPct ? `${Math.round(val)}%` : escXml(fmtNum(val))}</text>`);
+      out.push(`<text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="${muted}" font-size="11" font-family="${ff},sans-serif">${isPct ? `${Math.round(val)}%` : escXml(fmtNum(val, valueFormat))}</text>`);
     }
     return out.join("");
   };
@@ -208,8 +241,8 @@ export function renderChartSvgMarkup(prim, width, height, theme) {
       gridSvg += `<text x="${x.toFixed(1)}" y="${padT + plotH + 15}" text-anchor="middle" fill="${muted}" font-size="10">${escXml(fmtNum((rawMax * t) / 4))}</text>`;
     }
     bodySvg = bars.join("");
-  } else if (type === "stacked-bar" || type === "stacked-bar-100") {
-    const isPct = type === "stacked-bar-100";
+  } else if (type === "stacked-bar" || type === "stacked-bar-100" || type === "stacked100") {
+    const isPct = type === "stacked-bar-100" || type === "stacked100";
     const totals = categories.map((_, ci) => series.reduce((sum, s) => sum + Math.max(0, Number(s.values?.[ci] ?? 0)), 0) || 1);
     const maxStack = isPct ? 100 : Math.max(1, ...totals);
     gridSvg = drawHorizontalGrid(0, maxStack, isPct);
@@ -253,15 +286,35 @@ export function renderChartSvgMarkup(prim, width, height, theme) {
     }).join("");
     axisSvg = categories.map((cat, ci) => `<text x="${(padL + ci * stepX).toFixed(1)}" y="${padT + plotH + 16}" text-anchor="middle" fill="${muted}" font-size="11" font-family="${ff},sans-serif">${escXml(String(cat))}</text>`).join("");
   } else if (type === "combo" && series.length >= 2) {
-    gridSvg = drawHorizontalGrid(rawMin, rawMax);
+    const barSeries = series[0];
+    const barVals = (barSeries.values ?? []).map((v) => Number(v) || 0);
+    const pMin = hasSecondaryAxis ? Math.min(0, ...barVals) : rawMin;
+    const pMax = hasSecondaryAxis ? Math.max(1, ...barVals) : rawMax;
+    const pSpan = Math.max(1e-6, pMax - pMin);
+    const lineVals = series.slice(1).flatMap((s) => (s.values ?? []).map((v) => Number(v) || 0));
+    const sMin = hasSecondaryAxis ? Math.min(0, ...lineVals) : pMin;
+    const sMax = hasSecondaryAxis ? Math.max(1, ...lineVals) : pMax;
+    const sSpan = Math.max(1e-6, sMax - sMin);
+    gridSvg = drawHorizontalGrid(pMin, pMax);
+    if (hasSecondaryAxis) {
+      const rTicks = [];
+      for (let t = 0; t <= 4; t += 1) {
+        const ratio = t / 4;
+        const y = padT + plotH - ratio * plotH;
+        const val = sMin + ratio * (sMax - sMin);
+        rTicks.push(`<text x="${(padL + plotW + 8).toFixed(1)}" y="${(y + 4).toFixed(1)}" text-anchor="start" fill="${muted}" font-size="11" font-family="${ff},sans-serif">${escXml(fmtNum(val))}</text>`);
+      }
+      axisSvg += `<g data-secondary-axis="true"><line x1="${(padL + plotW).toFixed(1)}" y1="${padT}" x2="${(padL + plotW).toFixed(1)}" y2="${padT + plotH}" stroke="${grid}" stroke-width="1"/>${rTicks.join("")}</g>`;
+    }
     const groupW = plotW / Math.max(1, categories.length);
     const barW = Math.max(10, groupW * 0.48);
-    const barSeries = series[0];
     const barCol = hexCss(barSeries.color ?? palette[0]);
+    const centerXs = [];
     const bars = categories.map((cat, ci) => {
       const v = Math.max(0, Number(barSeries.values?.[ci] ?? 0));
-      const bh = ((v - rawMin) / rangeSpan) * plotH;
+      const bh = ((v - pMin) / pSpan) * plotH;
       const x = padL + ci * groupW + (groupW - barW) / 2;
+      centerXs.push(x + barW / 2);
       const y = padT + plotH - bh;
       axisSvg += `<text x="${(x + barW / 2).toFixed(1)}" y="${padT + plotH + 16}" text-anchor="middle" fill="${muted}" font-size="11" font-family="${ff},sans-serif">${escXml(String(cat))}</text>`;
       return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, bh).toFixed(1)}" rx="3" fill="${barCol}" fill-opacity="0.88"/>`;
@@ -271,12 +324,15 @@ export function renderChartSvgMarkup(prim, width, height, theme) {
       const pts = categories.map((_, ci) => {
         const v = Number(s.values?.[ci] ?? 0);
         const x = padL + (ci + 0.5) * groupW;
-        const y = padT + plotH - ((v - rawMin) / rangeSpan) * plotH;
+        const y = padT + plotH - ((v - sMin) / sSpan) * plotH;
         return `${x.toFixed(1)},${y.toFixed(1)}`;
       }).join(" ");
       return `<polyline points="${pts}" fill="none" stroke="${col}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>`;
     }).join("");
-    bodySvg = `${bars}${lines}`;
+    const trend = prim.trendline === "linear"
+      ? buildLinearTrendlineSvg(barSeries.values ?? [], centerXs, padT, plotH, pMin, pSpan, barCol)
+      : "";
+    bodySvg = `${bars}${lines}${trend}`;
   } else {
     gridSvg = drawHorizontalGrid(rawMin, rawMax);
     const groupW = plotW / Math.max(1, categories.length);
@@ -293,12 +349,16 @@ export function renderChartSvgMarkup(prim, width, height, theme) {
         const col = hexCss(s.color ?? palette[si % palette.length]);
         bars.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(4, barW - 2).toFixed(1)}" height="${Math.max(1, hPx).toFixed(1)}" rx="3" fill="${col}"/>`);
         if (showDataLabels) {
-          bars.push(`<text x="${(x + (barW - 2) / 2).toFixed(1)}" y="${(y - 4).toFixed(1)}" text-anchor="middle" fill="${fg}" font-size="10" font-weight="600">${escXml(fmtNum(v))}</text>`);
+          bars.push(`<text x="${(x + (barW - 2) / 2).toFixed(1)}" y="${(y - 4).toFixed(1)}" text-anchor="middle" fill="${fg}" font-size="10" font-weight="600">${escXml(fmtNum(v, valueFormat))}</text>`);
         }
       });
       axisSvg += `<text x="${(padL + (ci + 0.5) * groupW).toFixed(1)}" y="${padT + plotH + 16}" text-anchor="middle" fill="${muted}" font-size="11" font-family="${ff},sans-serif">${escXml(String(cat))}</text>`;
     });
-    bodySvg = bars.join("");
+    const trendXs = categories.map((_, ci) => padL + (ci + 0.5) * groupW);
+    const trendSvg = prim.trendline === "linear" && series[0]
+      ? buildLinearTrendlineSvg(series[0].values ?? [], trendXs, padT, plotH, rawMin, rangeSpan, hexCss(series[0].color ?? palette[0]))
+      : "";
+    bodySvg = `${bars.join("")}${trendSvg}`;
   }
 
   const titleSvg = prim.title

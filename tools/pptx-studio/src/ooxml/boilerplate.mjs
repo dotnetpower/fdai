@@ -52,7 +52,7 @@ export function appPropsXml(slideCount, title = "FDAI Keynote Deck", options = {
 </Properties>`;
 }
 
-export function contentTypesXml(slideCount, hasNotes, mediaExtensions, chartCount = 0) {
+export function contentTypesXml(slideCount, hasNotes, mediaExtensions, chartCount = 0, commentSlideNums = []) {
   const defaults = [
     `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>`,
     `<Default Extension="xml" ContentType="application/xml"/>`,
@@ -108,6 +108,16 @@ export function contentTypesXml(slideCount, hasNotes, mediaExtensions, chartCoun
       `<Override PartName="/ppt/charts/chart${c}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`,
     );
   }
+  if (Array.isArray(commentSlideNums) && commentSlideNums.length > 0) {
+    overrides.push(
+      `<Override PartName="/ppt/commentAuthors.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.commentAuthors+xml"/>`,
+    );
+    for (const sNum of commentSlideNums) {
+      overrides.push(
+        `<Override PartName="/ppt/comments/comment${sNum}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.comments+xml"/>`,
+      );
+    }
+  }
 
   return `${XML_DECL}
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -157,7 +167,7 @@ export function presentationXml(slideCount, hasNotes, options = {}) {
 </p:presentation>`;
 }
 
-export function presentationRelsXml(slideCount, hasNotes) {
+export function presentationRelsXml(slideCount, hasNotes, hasComments = false) {
   const rels = [
     `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/>`,
     `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/presProps" Target="presProps.xml"/>`,
@@ -177,6 +187,11 @@ export function presentationRelsXml(slideCount, hasNotes) {
   rels.push(
     `<Relationship Id="rId${slideCount + 6}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/tableStyles" Target="tableStyles.xml"/>`,
   );
+  if (hasComments) {
+    rels.push(
+      `<Relationship Id="rId${slideCount + 7}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/commentAuthors" Target="commentAuthors.xml"/>`,
+    );
+  }
   return `${XML_DECL}
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   ${rels.join("\n  ")}

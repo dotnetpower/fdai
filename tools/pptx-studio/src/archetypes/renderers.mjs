@@ -219,6 +219,9 @@ export function buildScenesFromIr(ir, theme) {
     if (customPrims.length > 0) {
       blueprinted.primitives = [...(blueprinted.primitives ?? []), ...customPrims];
     }
+    if (Array.isArray(effectiveSlide.comments) && effectiveSlide.comments.length > 0) {
+      blueprinted.comments = effectiveSlide.comments;
+    }
     applySlideElementOverrides(blueprinted, effectiveSlide, idx, dims);
     return applySlideMotionOverrides(blueprinted, effectiveSlide);
   });
