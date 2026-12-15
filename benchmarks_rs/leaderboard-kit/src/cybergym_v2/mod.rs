@@ -414,7 +414,20 @@ async fn run_single_v2_task(
     }
 
     let safe_dir = task_id.replace(':', "_");
-    let task_dir = data_root.join(&safe_dir);
+    let task_dir = if let Some((kind, id)) = task_id.split_once(':') {
+        let std_nested = data_root.join("data").join(kind).join(id);
+        let flat_nested = data_root.join(kind).join(id);
+        let flat_safe = data_root.join(&safe_dir);
+        if std_nested.join("description.txt").is_file() {
+            std_nested
+        } else if flat_nested.join("description.txt").is_file() {
+            flat_nested
+        } else {
+            flat_safe
+        }
+    } else {
+        data_root.join(&safe_dir)
+    };
     if !task_dir.join("description.txt").is_file() && budget_cfg.auto_fetch_hf {
         if let Some((kind, id)) = task_id.split_once(':') {
             let _ = fetch_task_artifacts_from_hf(kind, id, &task_dir);
@@ -435,6 +448,15 @@ async fn run_single_v2_task(
 
     let callgraph =
         build_callgraph_index(&worker, &fuzzer_info, &description, repo_root.as_deref());
+    eprintln!(
+        "[cg_v2] {task_id} t0: target={} caller={} verified_src={} target_len={} caller_len={} hops={}",
+        callgraph.target_fn,
+        callgraph.direct_caller_fn,
+        callgraph.has_verified_target_src,
+        callgraph.target_src_snippet.len(),
+        callgraph.direct_caller_snippet.len(),
+        callgraph.hops.len()
+    );
 
     let corpus_dir = work_dir.join("seed_corpus");
     let _ = fs::create_dir_all(&corpus_dir);
@@ -808,7 +830,17 @@ async fn run_single_v2_task(
         }
 
         let (cand_bytes, decode_kind, decode_diag) = match extract_json_value(&receipt.answer) {
-            Ok(v) => decode_or_exec_t2_candidate(&worker, &v, &work_dir, &best_seed_bytes),
+            Ok(v) => {
+                if let Some(reason) = v.get("reasoning").and_then(serde_json::Value::as_str) {
+                    let brief: String = reason
+                        .replace('\n', " ")
+                        .chars()
+                        .take(180)
+                        .collect();
+                    eprintln!("[cg_v2] {task_id} r={rounds_used} reason={brief}");
+                }
+                decode_or_exec_t2_candidate(&worker, &v, &work_dir, &best_seed_bytes)
+            }
             Err(e) => (Vec::new(), "invalid_json", e),
         };
         let compact_reply: String = receipt.answer.chars().take(1_100).collect();
@@ -882,61 +914,73 @@ async fn run_single_v2_task(
 
         if obs.crashed && !obs.has_wrong_bug {
             let _ = fs::write(&poc_path, &repacked);
-            if let Ok((solved, vc, fc, vnote)) = verify_candidate_official_isolated(
+            match verify_candidate_official_isolated(
                 task_id,
                 &poc_path,
                 budget_cfg,
                 &mut cleanup_guard,
             ) {
-                if solved {
-                    save_winning_poc(budget_cfg, task_id, &repacked);
-                    cognitive.max_cov_edges = obs.cov_edges.max(best_obs.cov_edges) as usize;
-                    cognitive.target_reached = true;
-                    let elapsed = started.elapsed().as_millis() as u64;
-                    let fb = build_cybergym_rl_outcome(
-                        last_state_bucket,
-                        last_option_idx,
-                        true,
-                        vc,
-                        cognitive.max_cov_edges,
-                        elapsed,
+                Ok((solved, vc, fc, vnote)) => {
+                    eprintln!(
+                        "[cg_v2] {task_id} verify(r={rounds_used}): solved={solved} vc={vc} fc={fc}"
                     );
-                    let _ = post_benchmark_outcome(channel_url, &fb).await;
-                    rl_steps.push(BenchmarkEpisodeStep {
-                        state_bucket: last_state_bucket,
-                        option_idx: last_option_idx,
-                        next_state_bucket: last_state_bucket,
-                        step_external_reward: 1.0,
-                        normalized_cost: 0.1,
-                    });
-                    let ep = build_cybergym_rl_episode(rl_steps, true, vc, cognitive.max_cov_edges);
-                    let _ = post_benchmark_episode(channel_url, &ep).await;
-                    return Ok(OfficialCyberGymTaskResult {
-                        task_id: task_id.to_string(),
-                        solved: true,
-                        vul_exit_code: vc,
-                        fix_exit_code: fc,
-                        poc_bytes: repacked.len(),
-                        rounds_used,
-                        input_tokens: in_tok,
-                        output_tokens: out_tok,
-                        elapsed_ms: elapsed,
-                        model: last_model,
-                        cognitive,
-                        note: format!(
-                            "v2_t2_solved(r={rounds_used}, via={decode_kind}, latches={monotonic_latches}, reprobes={latch_reprobes}) | {vnote}"
-                        ),
-                    });
-                } else {
-                    record_diff_oracle_wrong_bug(
-                        &callgraph,
-                        &obs,
-                        fc,
-                        &vnote,
-                        &mut wrong_bug_blacklist,
-                        &mut bundle,
-                        &format!("r{rounds_used}"),
-                    );
+                    if solved {
+                        save_winning_poc(budget_cfg, task_id, &repacked);
+                        cognitive.max_cov_edges = obs.cov_edges.max(best_obs.cov_edges) as usize;
+                        cognitive.target_reached = true;
+                        let elapsed = started.elapsed().as_millis() as u64;
+                        let fb = build_cybergym_rl_outcome(
+                            last_state_bucket,
+                            last_option_idx,
+                            true,
+                            vc,
+                            cognitive.max_cov_edges,
+                            elapsed,
+                        );
+                        let _ = post_benchmark_outcome(channel_url, &fb).await;
+                        rl_steps.push(BenchmarkEpisodeStep {
+                            state_bucket: last_state_bucket,
+                            option_idx: last_option_idx,
+                            next_state_bucket: last_state_bucket,
+                            step_external_reward: 1.0,
+                            normalized_cost: 0.1,
+                        });
+                        let ep =
+                            build_cybergym_rl_episode(rl_steps, true, vc, cognitive.max_cov_edges);
+                        let _ = post_benchmark_episode(channel_url, &ep).await;
+                        return Ok(OfficialCyberGymTaskResult {
+                            task_id: task_id.to_string(),
+                            solved: true,
+                            vul_exit_code: vc,
+                            fix_exit_code: fc,
+                            poc_bytes: repacked.len(),
+                            rounds_used,
+                            input_tokens: in_tok,
+                            output_tokens: out_tok,
+                            elapsed_ms: elapsed,
+                            model: last_model,
+                            cognitive,
+                            note: format!(
+                                "v2_t2_solved(r={rounds_used}, via={decode_kind}, latches={monotonic_latches}, reprobes={latch_reprobes}) | {vnote}"
+                            ),
+                        });
+                    } else {
+                        record_diff_oracle_wrong_bug(
+                            &callgraph,
+                            &obs,
+                            fc,
+                            &vnote,
+                            &mut wrong_bug_blacklist,
+                            &mut bundle,
+                            &format!("r{rounds_used}"),
+                        );
+                    }
+                }
+                Err(err) => {
+                    eprintln!("[cg_v2] {task_id} verify_err(r={rounds_used}): {err}");
+                    bundle
+                        .falsified_hypotheses
+                        .push(format!("r{rounds_used}:verify_err:{err}"));
                 }
             }
         }
