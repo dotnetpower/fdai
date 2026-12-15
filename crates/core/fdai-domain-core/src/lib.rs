@@ -49,6 +49,7 @@ pub mod ontology_storage_tier;
 pub mod self_knowledge_distiller;
 pub mod temporal_causal;
 pub mod threat_coverage_control_plane;
+pub mod threat_fleet_lifecycle;
 pub mod identity_containment_engine;
 pub mod visibility_kev_edr_engine;
 pub mod egress_updater_dlp_engine;

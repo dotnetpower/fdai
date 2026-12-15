@@ -37,12 +37,90 @@ use fdai_domain_core::visibility_kev_edr_engine::{
     evaluate_edr_tamper_and_byovd, evaluate_kev_emergency_patch_sla, evaluate_post_patch_closure,
     evaluate_sensor_coverage_gap, EdrTamperObservation, KevExposureRecord, PostPatchEvidence,
 };
+use crate::pantheon_control_loop::RelayChangeNotification;
+use crate::subscription_shield_gateway::SubscriptionShieldGatewayState;
+use fdai_domain_core::threat_fleet_lifecycle::{
+    aggregate_fleet_15_trend_matrix, build_pantheon_handoff_for_wave,
+    evaluate_security_action_promotion_gate, verify_security_action_independent_effect,
+    EffectVerificationInput, PromotionGateInput,
+};
 use fdai_http_runtime::axum::{
+    extract::{Query, State},
     http::StatusCode,
     routing::{get, post},
     Json, Router,
 };
+use fdai_http_runtime::serde::Deserialize;
 use fdai_http_runtime::serde_json::{self, json, Value};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::mpsc;
+
+/// Shared state wiring the Threat Coverage Gateway to live multi-subscription Shield telemetry
+/// and the 15-agent Pantheon event-bus relay without granting execution authority.
+#[derive(Clone)]
+pub struct ThreatCoverageGatewayState {
+    shield_state: SubscriptionShieldGatewayState,
+    pantheon_relay: Option<mpsc::Sender<RelayChangeNotification>>,
+    max_freshness_secs: u64,
+}
+
+impl Default for ThreatCoverageGatewayState {
+    fn default() -> Self {
+        Self {
+            shield_state: SubscriptionShieldGatewayState::default(),
+            pantheon_relay: None,
+            max_freshness_secs: 300,
+        }
+    }
+}
+
+impl ThreatCoverageGatewayState {
+    #[must_use]
+    pub fn new(
+        shield_state: SubscriptionShieldGatewayState,
+        pantheon_relay: Option<mpsc::Sender<RelayChangeNotification>>,
+    ) -> Self {
+        Self {
+            shield_state,
+            pantheon_relay,
+            max_freshness_secs: 300,
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(crate = "fdai_http_runtime::serde")]
+struct LiveMatrixQuery {
+    subscription_id: Option<String>,
+}
+
+fn unix_now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+fn emit_pantheon_relay(
+    relay: Option<&mpsc::Sender<RelayChangeNotification>>,
+    resource_id: String,
+    resource_type: &str,
+    change_kind: &str,
+) -> &'static str {
+    let Some(tx) = relay else {
+        return "unbound";
+    };
+    let notif = RelayChangeNotification {
+        resource_id,
+        resource_type: String::from(resource_type),
+        change_kind: String::from(change_kind),
+        source: String::from("threat_coverage_gateway"),
+    };
+    match tx.try_send(notif) {
+        Ok(()) => "emitted",
+        Err(mpsc::error::TrySendError::Full(_)) => "channel_full_dropped",
+        Err(mpsc::error::TrySendError::Closed(_)) => "channel_closed",
+    }
+}
 
 async fn get_threat_coverage_specs() -> (StatusCode, Json<Value>) {
     (
@@ -126,21 +204,43 @@ async fn post_evaluate_coverage_matrix(Json(body): Json<Value>) -> (StatusCode, 
     )
 }
 
-async fn get_live_coverage_matrix() -> (StatusCode, Json<Value>) {
-    let default_sub = std::env::var("FDAI_PRIMARY_SUBSCRIPTION_ID")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
+async fn get_live_coverage_matrix(
+    State(state): State<ThreatCoverageGatewayState>,
+    Query(query): Query<LiveMatrixQuery>,
+) -> (StatusCode, Json<Value>) {
+    let default_sub = query
+        .subscription_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .or_else(|| {
+            std::env::var("FDAI_PRIMARY_SUBSCRIPTION_ID")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        })
         .unwrap_or_else(|| String::from("unassigned_subscription"));
-    let (entries, summary) = project_full_15_trend_matrix(&default_sub, &[]);
+    let mut live_inputs = state.shield_state.snapshot_live_threat_telemetry(unix_now_ms());
+    if let Some(filter_sub) = query
+        .subscription_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        live_inputs.retain(|i| i.subscription_id.eq_ignore_ascii_case(filter_sub));
+    }
+    let fleet = aggregate_fleet_15_trend_matrix(&live_inputs, &default_sub, state.max_freshness_secs);
     (
         StatusCode::OK,
         Json(json!({
-            "schema_version": "fdai.threat_coverage.live_matrix.v1",
+            "schema_version": "fdai.threat_coverage.live_matrix.v2",
             "execution_authority": false,
             "false_healthy_blocked": true,
             "registered_security_action_types": CANONICAL_SECURITY_ACTION_TYPES,
-            "summary": summary,
-            "entries": entries,
+            "fleet_summary": fleet.fleet_summary,
+            "per_subscription_rollups": fleet.per_subscription_rollups,
+            "summary": fleet.summary,
+            "entries": fleet.entries,
         })),
     )
 }
@@ -335,23 +435,59 @@ fn dispatch_wave_evaluator(kind: &str, payload: Value) -> Result<Value, String> 
     }
 }
 
-async fn post_evaluate_wave(Json(body): Json<Value>) -> (StatusCode, Json<Value>) {
+async fn post_evaluate_wave(
+    State(state): State<ThreatCoverageGatewayState>,
+    Json(body): Json<Value>,
+) -> (StatusCode, Json<Value>) {
     let kind = body
         .get("evaluator")
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim();
     let payload = body.get("payload").cloned().unwrap_or_else(|| json!({}));
+    let target_hint = payload
+        .get("subscription_id")
+        .or_else(|| payload.get("cve_id"))
+        .or_else(|| payload.get("resource_id"))
+        .and_then(Value::as_str)
+        .unwrap_or(kind)
+        .to_owned();
 
     match dispatch_wave_evaluator(kind, payload) {
-        Ok(data) => (
-            StatusCode::OK,
-            Json(json!({
-                "evaluator": kind,
-                "execution_authority": false,
-                "result": data,
-            })),
-        ),
+        Ok(data) => {
+            let handoff = build_pantheon_handoff_for_wave(kind);
+            let trend_id = handoff
+                .get("trend_id")
+                .and_then(Value::as_str)
+                .unwrap_or("T01");
+            let now_s = u64::try_from(unix_now_ms().max(0) / 1000).unwrap_or(0);
+            let replay_digest = compute_security_replay_digest(
+                trend_id,
+                &target_hint,
+                kind,
+                data.get("recommended_action")
+                    .and_then(Value::as_str)
+                    .unwrap_or("advisory_only"),
+                now_s,
+            );
+            let relay_status = emit_pantheon_relay(
+                state.pantheon_relay.as_ref(),
+                format!("threat/{trend_id}/{target_hint}"),
+                "security_threat_evaluation",
+                kind,
+            );
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "evaluator": kind,
+                    "execution_authority": false,
+                    "replay_digest": replay_digest,
+                    "pantheon_relay_status": relay_status,
+                    "pantheon_handoff": handoff,
+                    "result": data,
+                })),
+            )
+        }
         Err(err) => (
             StatusCode::BAD_REQUEST,
             Json(json!({
@@ -363,7 +499,78 @@ async fn post_evaluate_wave(Json(body): Json<Value>) -> (StatusCode, Json<Value>
     }
 }
 
+async fn post_verify_independent_effect(
+    State(state): State<ThreatCoverageGatewayState>,
+    Json(input): Json<EffectVerificationInput>,
+) -> (StatusCode, Json<Value>) {
+    let verdict = verify_security_action_independent_effect(&input);
+    let relay_status = if verdict.auto_rollback_required {
+        emit_pantheon_relay(
+            state.pantheon_relay.as_ref(),
+            format!("effect/{}", verdict.execution_id),
+            "independent_effect_verification",
+            "auto_rollback_required",
+        )
+    } else {
+        "not_triggered"
+    };
+    let status = if verdict.effect_verified {
+        StatusCode::OK
+    } else if matches!(
+        verdict.status,
+        fdai_domain_core::threat_fleet_lifecycle::EffectVerificationStatus::PendingIndependentObservation
+    ) {
+        StatusCode::ACCEPTED
+    } else {
+        StatusCode::FORBIDDEN
+    };
+    (
+        status,
+        Json(json!({
+            "schema_version": "fdai.threat_coverage.effect_verification.v1",
+            "execution_authority": false,
+            "pantheon_relay_status": relay_status,
+            "verdict": verdict,
+        })),
+    )
+}
+
+async fn post_evaluate_promotion_gate(
+    State(state): State<ThreatCoverageGatewayState>,
+    Json(input): Json<PromotionGateInput>,
+) -> (StatusCode, Json<Value>) {
+    let verdict = evaluate_security_action_promotion_gate(&input);
+    let relay_status = if verdict.recall_overrode_operator {
+        emit_pantheon_relay(
+            state.pantheon_relay.as_ref(),
+            format!("promotion/{}", verdict.action_type),
+            "security_action_lifecycle",
+            "recall_demoted_to_shadow",
+        )
+    } else {
+        "not_triggered"
+    };
+    let status = if verdict.granted {
+        StatusCode::OK
+    } else {
+        StatusCode::FORBIDDEN
+    };
+    (
+        status,
+        Json(json!({
+            "schema_version": "fdai.threat_coverage.promotion_gate.v1",
+            "execution_authority": false,
+            "pantheon_relay_status": relay_status,
+            "verdict": verdict,
+        })),
+    )
+}
+
 pub fn build_threat_coverage_routes() -> Router {
+    build_threat_coverage_routes_with_state(ThreatCoverageGatewayState::default())
+}
+
+pub fn build_threat_coverage_routes_with_state(state: ThreatCoverageGatewayState) -> Router {
     Router::new()
         .route(
             "/v1/security/threat-coverage/specs",
@@ -381,6 +588,15 @@ pub fn build_threat_coverage_routes() -> Router {
             "/v1/security/threat-coverage/evaluate-wave",
             post(post_evaluate_wave),
         )
+        .route(
+            "/v1/security/threat-coverage/verify-effect",
+            post(post_verify_independent_effect),
+        )
+        .route(
+            "/v1/security/threat-coverage/promotion-gate",
+            post(post_evaluate_promotion_gate),
+        )
+        .with_state(state)
 }
 
 #[cfg(test)]
@@ -431,11 +647,102 @@ mod tests {
         assert_eq!(mat["entries"][13]["coverage_state"], "blindspot_unknown");
         assert_eq!(mat["entries"][13]["business_service_id"], "unknown_service");
 
-        let (st_live, Json(live)) = get_live_coverage_matrix().await;
+        let (st_live, Json(live)) = get_live_coverage_matrix(
+            State(ThreatCoverageGatewayState::default()),
+            Query(LiveMatrixQuery::default()),
+        )
+        .await;
         assert_eq!(st_live, StatusCode::OK);
         assert_eq!(live["execution_authority"], false);
         assert_eq!(live["entries"].as_array().map(Vec::len), Some(15));
         assert_eq!(live["summary"]["blindspot_count"], 15);
+        assert_eq!(live["fleet_summary"]["telemetry_mode"], "unobserved_empty_fleet");
+    }
+
+    #[tokio::test]
+    async fn threat_coverage_live_matrix_reads_real_shield_ledger_and_emits_pantheon_relay() {
+        use crate::subscription_shield_collector::{
+            MultiSurfaceCollectReceipt, SurfaceObservationStatus,
+        };
+        use fdai_contracts::subscription_security::SubscriptionSecuritySnapshot;
+
+        let shield = SubscriptionShieldGatewayState::default();
+        let now_ms = unix_now_ms();
+        let snap = SubscriptionSecuritySnapshot::new("sub-live-001", now_ms - 15_000);
+        let receipt = MultiSurfaceCollectReceipt {
+            entra_graph_status: SurfaceObservationStatus::Observed,
+            entra_la_status: SurfaceObservationStatus::Observed,
+            l7_waf_status: SurfaceObservationStatus::SkippedUnconfigured,
+            ddos_status: SurfaceObservationStatus::SkippedUnconfigured,
+            defender_xdr_status: SurfaceObservationStatus::Observed,
+            dataplane_pii_status: SurfaceObservationStatus::SkippedUnconfigured,
+            discovered_workspaces: vec![String::from("law-prod-01")],
+            signals_collected: 4,
+            blind_spots: vec![String::from("dataplane_pii")],
+            complete_coverage: false,
+        };
+        shield.seed_live_telemetry_for_test(snap, receipt, 2, now_ms);
+
+        let (tx, mut rx) = mpsc::channel(8);
+        let gw_state = ThreatCoverageGatewayState::new(shield, Some(tx));
+        let (st_live, Json(live)) = get_live_coverage_matrix(
+            State(gw_state.clone()),
+            Query(LiveMatrixQuery::default()),
+        )
+        .await;
+        assert_eq!(st_live, StatusCode::OK);
+        assert_eq!(live["fleet_summary"]["subscriptions_monitored"], 1);
+        assert_eq!(live["fleet_summary"]["telemetry_mode"], "live_shield_ledger");
+        assert_eq!(live["entries"][0]["trend_id"], "T01");
+        assert_eq!(live["entries"][0]["coverage_state"], "verified_covered");
+        assert_eq!(live["entries"][11]["trend_id"], "T12");
+        assert_eq!(live["entries"][11]["coverage_state"], "blindspot_unknown");
+
+        let (st_w, Json(w_body)) = post_evaluate_wave(
+            State(gw_state.clone()),
+            Json(json!({
+                "evaluator": "kev_sla",
+                "payload": {
+                    "cve_id": "CVE-2026-1001",
+                    "is_cisa_kev": true,
+                    "internet_exposed": true,
+                    "production_service": true,
+                    "detected_at_unix_s": 100,
+                    "now_unix_s": 80000,
+                    "patch_applied": false
+                }
+            })),
+        )
+        .await;
+        assert_eq!(st_w, StatusCode::OK);
+        assert_eq!(w_body["pantheon_relay_status"], "emitted");
+        assert!(w_body["replay_digest"].as_str().is_some_and(|s| !s.is_empty()));
+        assert_eq!(w_body["pantheon_handoff"]["trend_id"], "T03");
+        let relayed = rx.try_recv().expect("expected Pantheon relay notification");
+        assert_eq!(relayed.change_kind, "kev_sla");
+
+        let (st_p, Json(p_body)) = post_evaluate_promotion_gate(
+            State(gw_state),
+            Json(PromotionGateInput {
+                action_type: String::from("remediate.revoke-oauth-consent"),
+                current_mode: fdai_domain_core::threat_fleet_lifecycle::ActionLifecycleMode::ActiveA3E,
+                target_mode: fdai_domain_core::threat_fleet_lifecycle::ActionLifecycleMode::ActiveA3E,
+                verified_independent_effects: 10,
+                min_required_effects: 3,
+                unverified_regressions: 0,
+                recall_triggered: true,
+                regression_detected: false,
+                operator_override_requested: true,
+                dry_run_passed: true,
+                rollback_tested: true,
+                human_approver_id: String::from("owner-alice"),
+                executor_id: String::from("Thor"),
+            }),
+        )
+        .await;
+        assert_eq!(st_p, StatusCode::FORBIDDEN);
+        assert_eq!(p_body["verdict"]["resulting_mode"], "shadow");
+        assert_eq!(p_body["pantheon_relay_status"], "emitted");
     }
 
     #[test]
@@ -491,7 +798,9 @@ mod tests {
 
     #[tokio::test]
     async fn threat_coverage_gateway_evaluates_wave_endpoints_with_zero_execution_authority() {
-        let (st, Json(body)) = post_evaluate_wave(Json(json!({
+        let (st, Json(body)) = post_evaluate_wave(
+            State(ThreatCoverageGatewayState::default()),
+            Json(json!({
             "evaluator": "kev_sla",
             "payload": {
                 "cve_id": "CVE-2026-1001",

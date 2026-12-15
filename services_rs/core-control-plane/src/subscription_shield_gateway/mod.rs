@@ -74,5 +74,117 @@ pub use handlers_core::{build_subscription_shield_routes};
 #[allow(unused_imports)]
 use handlers_core::{handle_taint_check, handle_list_exemptions, handle_revoke_exemption, handle_sync_exemptions, handle_list_rule_candidates, handle_register_rule_candidate, handle_promote_rule_candidate, now_unix_ms_clamped, validate_predict_request_inputs, handle_hot_causal_predict, handle_hot_causal_verify_probes, handle_hot_causal_settle, handle_hot_causal_summary, handle_hot_causal_subscription_detail};
 
+impl SubscriptionShieldGatewayState {
+    /// Lock-minimized read-only snapshot of live multi-subscription telemetry for the
+    /// 15-trend Fleet Threat Coverage Matrix (holds the RwLock only to extract compact structs).
+    #[must_use]
+    pub fn snapshot_live_threat_telemetry(
+        &self,
+        now_unix_ms: i64,
+    ) -> Vec<fdai_domain_core::threat_fleet_lifecycle::LiveShieldTelemetryInput> {
+        use crate::subscription_shield_collector::SurfaceObservationStatus;
+        use fdai_domain_core::threat_fleet_lifecycle::LiveShieldTelemetryInput;
+        use std::collections::BTreeSet;
+
+        let guard = self.ledger.read().unwrap_or_else(|e| e.into_inner());
+        let mut sub_ids: BTreeSet<String> = BTreeSet::new();
+        for k in guard.snapshots.keys() {
+            sub_ids.insert(k.clone());
+        }
+        for k in guard.multi_surface_coverages.keys() {
+            sub_ids.insert(k.clone());
+        }
+        for k in guard.sensor_heartbeats.keys() {
+            sub_ids.insert(k.clone());
+        }
+        let active_dynamic_rules = guard.dynamic_rules.rules.len() as u64;
+        let mut out = Vec::with_capacity(sub_ids.len());
+        for sub_id in sub_ids {
+            let snap = guard.snapshots.get(&sub_id);
+            let ms = guard.multi_surface_coverages.get(&sub_id);
+            let hbs = guard.sensor_heartbeats.get(&sub_id);
+            let snapshot_age_secs = if let Some(s) = snap {
+                if s.observed_at_ms > 0 && now_unix_ms >= s.observed_at_ms {
+                    u64::try_from((now_unix_ms - s.observed_at_ms) / 1000).unwrap_or(0)
+                } else {
+                    s.freshness_seconds
+                }
+            } else {
+                0
+            };
+            let (healthy_sensors, expected_sensors) = match hbs {
+                Some(map) => {
+                    let expected = map.values().filter(|h| h.expected_active).count() as u64;
+                    let healthy = map
+                        .values()
+                        .filter(|h| {
+                            h.expected_active
+                                && now_unix_ms.saturating_sub(h.last_seen_ms) <= h.max_silence_ms
+                        })
+                        .count() as u64;
+                    (healthy, expected)
+                }
+                None => (0, 0),
+            };
+            let observed = |st: SurfaceObservationStatus| st == SurfaceObservationStatus::Observed;
+            out.push(LiveShieldTelemetryInput {
+                subscription_id: sub_id,
+                business_service_id: String::new(),
+                snapshot_age_secs,
+                resource_count: snap.map_or(0, |s| s.nodes.len() as u64),
+                role_binding_count: snap.map_or(0, |s| s.edges.len() as u64),
+                nsg_exposure_count: snap.map_or(0, |s| s.edges.len() as u64),
+                activity_signal_count: snap.map_or(0, |s| s.activity_signals.len() as u64),
+                entra_graph_observed: ms.is_some_and(|m| observed(m.entra_graph_status)),
+                entra_la_observed: ms.is_some_and(|m| observed(m.entra_la_status)),
+                defender_xdr_observed: ms.is_some_and(|m| observed(m.defender_xdr_status)),
+                l7_waf_observed: ms.is_some_and(|m| observed(m.l7_waf_status)),
+                ddos_observed: ms.is_some_and(|m| observed(m.ddos_status)),
+                dataplane_pii_observed: ms.is_some_and(|m| observed(m.dataplane_pii_status)),
+                healthy_sensor_count: healthy_sensors,
+                expected_sensor_count: expected_sensors,
+                active_dynamic_rule_count: active_dynamic_rules,
+                cleanroom_dr_verified: false,
+                ai_mlbom_verified: false,
+                cicd_perimeter_observed: false,
+                edge_gateway_observed: ms.is_some_and(|m| {
+                    observed(m.l7_waf_status) || observed(m.ddos_status)
+                }),
+                telemetry_source: String::from("live_shield_ledger"),
+            });
+        }
+        out
+    }
+
+    /// Test-only helper to seed a subscription's live snapshot + multi-surface receipt in-memory.
+    #[cfg(test)]
+    pub(crate) fn seed_live_telemetry_for_test(
+        &self,
+        snapshot: SubscriptionSecuritySnapshot,
+        receipt: crate::subscription_shield_collector::MultiSurfaceCollectReceipt,
+        healthy_sensors: usize,
+        now_unix_ms: i64,
+    ) {
+        let mut guard = self.ledger.write().unwrap_or_else(|e| e.into_inner());
+        let sub_id = snapshot.subscription_id.clone();
+        guard.snapshots.insert(sub_id.clone(), snapshot);
+        guard.multi_surface_coverages.insert(sub_id.clone(), receipt);
+        let entry = guard.sensor_heartbeats.entry(sub_id).or_default();
+        for i in 0..healthy_sensors {
+            let sid = format!("sensor-{i}");
+            entry.insert(
+                sid.clone(),
+                shield_persistence_and_discovery::TrackedSensorHeartbeat {
+                    sensor_id: sid,
+                    sensor_kind: String::from("defender_edr"),
+                    last_seen_ms: now_unix_ms,
+                    max_silence_ms: 300_000,
+                    expected_active: true,
+                },
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

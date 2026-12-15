@@ -201,6 +201,9 @@ fn execution_to_json(rec: &ExecutionRecord, replayed: bool) -> Value {
         "status": rec.status,
         "effect_verified": rec.effect_verified,
         "verification_required": true,
+        "dispatch_is_not_effect_success": true,
+        "expected_independent_observer": "Heimdall",
+        "three_party_identity_separation_required": true,
         "replayed": replayed,
         "created_at_s": rec.created_at_s,
         "rolled_back_at_s": rec.rolled_back_at_s,
@@ -763,7 +766,11 @@ async fn post_verify_effect(
 
     let (rev, payload) = {
         let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(exec_actor) = guard.executions.get(execution_id).map(|r| r.executor_id.clone()) else {
+        let Some((exec_actor, approver_actor)) = guard
+            .executions
+            .get(execution_id)
+            .map(|r| (r.executor_id.clone(), r.approver_id.clone()))
+        else {
             return (
                 StatusCode::NOT_FOUND,
                 Json(json!({"error": "execution_not_found", "execution_id": execution_id})),
@@ -779,6 +786,51 @@ async fn post_verify_effect(
                     "effect_verified": false,
                 })),
             );
+        }
+        if observer_id.eq_ignore_ascii_case(&approver_actor) {
+            guard.denied_audit_count = guard.denied_audit_count.saturating_add(1);
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "error": "approver_observer_separation_violation",
+                    "message": "observer_instance_id MUST be distinct from approver_id for 3-party identity separation (Constitution Principle 8)",
+                    "effect_verified": false,
+                })),
+            );
+        }
+        if outcome == "verified" {
+            let slo_regressed = body
+                .get("slo_regressed")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if slo_regressed {
+                guard.denied_audit_count = guard.denied_audit_count.saturating_add(1);
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "error": "effect_verification_slo_regressed",
+                        "message": "verified outcome denied when post-action SLO regression is observed",
+                        "effect_verified": false,
+                    })),
+                );
+            }
+            let max_lag = body
+                .get("max_freshness_secs")
+                .and_then(Value::as_u64)
+                .unwrap_or(300);
+            if let Some(lag) = body.get("freshness_lag_secs").and_then(Value::as_u64) {
+                if max_lag == 0 || lag > max_lag {
+                    guard.denied_audit_count = guard.denied_audit_count.saturating_add(1);
+                    return (
+                        StatusCode::FORBIDDEN,
+                        Json(json!({
+                            "error": "effect_verification_stale_evidence",
+                            "message": "verified outcome denied when observation freshness exceeds SLA",
+                            "effect_verified": false,
+                        })),
+                    );
+                }
+            }
         }
         let target = guard
             .executions
@@ -1146,5 +1198,106 @@ mod tests {
         .await;
         assert_eq!(st_non_a3e, StatusCode::FORBIDDEN);
         assert_eq!(non_a3e_body["error"], "action_not_a3_e_eligible");
+    }
+
+    #[tokio::test]
+    async fn isolated_executor_enforces_three_party_effect_verification_and_freshness() {
+        let state = IsolatedExecutorState::new();
+        let future_exp = unix_now_s() + 3600;
+        let (st_dr, Json(dr)) = post_dry_run(
+            State(state.clone()),
+            Json(json!({
+                "logical_target": "sub-01/rg-sec/oauth-app-99",
+                "action_type": "remediate.revoke-oauth-consent",
+                "stop_condition": "slo_burn > 1%",
+                "rollback_plan": "restore_app_grant",
+                "affected_resources": 1,
+                "blast_radius_limit": 5
+            })),
+        )
+        .await;
+        assert_eq!(st_dr, StatusCode::OK);
+        let (st_ex, Json(ex)) = post_execute(
+            State(state.clone()),
+            Json(json!({
+                "approval_id": "appr-3party-01",
+                "approver_id": "human-approver-01",
+                "executor_id": "thor-sp-01",
+                "logical_target": "sub-01/rg-sec/oauth-app-99",
+                "action_type": "remediate.revoke-oauth-consent",
+                "autonomy_class": "autonomy.a3_e",
+                "irreversible": false,
+                "standing_envelope_expires_at_s": future_exp,
+                "distinct_approvers": 2,
+                "precedent_or_drill_verified": true,
+                "stop_condition": "slo_burn > 1%",
+                "rollback_plan": "restore_app_grant",
+                "rollback_tested": true,
+                "affected_resources": 1,
+                "blast_radius_limit": 5,
+                "dry_run_id": dr["dry_run_id"].as_str().expect("dr id"),
+                "dry_run_digest": dr["dry_run_digest"].as_str().expect("dr digest"),
+                "idempotency_key": "idem-3party-01"
+            })),
+        )
+        .await;
+        assert_eq!(st_ex, StatusCode::OK);
+        assert_eq!(ex["dispatch_is_not_effect_success"], true);
+        assert_eq!(ex["expected_independent_observer"], "Heimdall");
+        let exec_id = ex["execution_id"].as_str().expect("exec id");
+
+        let (st_appr, Json(appr_body)) = post_verify_effect(
+            State(state.clone()),
+            Json(json!({
+                "execution_id": exec_id,
+                "observer_instance_id": "human-approver-01",
+                "outcome": "verified"
+            })),
+        )
+        .await;
+        assert_eq!(st_appr, StatusCode::FORBIDDEN);
+        assert_eq!(appr_body["error"], "approver_observer_separation_violation");
+
+        let (st_stale, Json(stale_body)) = post_verify_effect(
+            State(state.clone()),
+            Json(json!({
+                "execution_id": exec_id,
+                "observer_instance_id": "heimdall-obs-01",
+                "outcome": "verified",
+                "freshness_lag_secs": 900,
+                "max_freshness_secs": 300
+            })),
+        )
+        .await;
+        assert_eq!(st_stale, StatusCode::FORBIDDEN);
+        assert_eq!(stale_body["error"], "effect_verification_stale_evidence");
+
+        let (st_slo, Json(slo_body)) = post_verify_effect(
+            State(state.clone()),
+            Json(json!({
+                "execution_id": exec_id,
+                "observer_instance_id": "heimdall-obs-01",
+                "outcome": "verified",
+                "slo_regressed": true
+            })),
+        )
+        .await;
+        assert_eq!(st_slo, StatusCode::FORBIDDEN);
+        assert_eq!(slo_body["error"], "effect_verification_slo_regressed");
+
+        let (st_ok, Json(ok_body)) = post_verify_effect(
+            State(state),
+            Json(json!({
+                "execution_id": exec_id,
+                "observer_instance_id": "heimdall-obs-01",
+                "outcome": "verified",
+                "freshness_lag_secs": 15,
+                "max_freshness_secs": 300,
+                "slo_regressed": false
+            })),
+        )
+        .await;
+        assert_eq!(st_ok, StatusCode::OK);
+        assert_eq!(ok_body["effect_verified"], true);
     }
 }
