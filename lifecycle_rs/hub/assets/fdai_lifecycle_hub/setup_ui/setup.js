@@ -1,6 +1,15 @@
 "use strict";
 
 (() => {
+  function mountSetupWizard(options = {}) {
+  const root = options.root || document;
+  const embedded = Boolean(options.embedded);
+  const onNavigate = typeof options.onNavigate === "function" ? options.onNavigate : null;
+  const onArchChange = typeof options.onArchChange === "function" ? options.onArchChange : null;
+  const onStatusChange = typeof options.onStatusChange === "function" ? options.onStatusChange : null;
+  const abortCtrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const listenerOpts = abortCtrl ? { signal: abortCtrl.signal } : undefined;
+  let destroyed = false;
   const en = {
     skip: "Skip to setup", backToHub: "← Installations", local: "Local setup", language: "Language", eyebrow: "INSTALLATION",
     title: "Set up FDAI in Azure",
@@ -114,7 +123,7 @@
     notConnected: "Not connected", signInFirst: "Sign in first", signedImages: "Signed images", unavailable: "Unavailable",
     permRequired: "Account & required permissions", permVerified: "✓ Account & required permissions verified",
     permSummaryDefault: "Subscription Owner/Contributor, UAMI RBAC delegation, Entra ID apps/groups, and 18 Azure resource providers",
-    showPermDetails: "Permission details ⌄", hidePermDetails: "Hide details ⌃",
+    showPermDetails: "Permission details", hidePermDetails: "Hide details",
     showRailSummary: "Show summary details", hideRailSummary: "Hide summary details",
     permSubTitle: "Subscription provisioning",
     permSubDesc: "Create ops/app resource groups, VNet, Bastion, AKS/ACA, PostgreSQL, and Key Vault (Owner or Contributor)",
@@ -145,7 +154,7 @@
     dbHelp: "Managed PostgreSQL Flexible Server with pgvector and per-service roles.",
     stageColTitle: "STAGE", stageColTiming: "START ~ END · DURATION",
     configSummaryTitle: "✓ Target & connection summary",
-    showConfigForm: "Show settings ⌄", hideConfigForm: "Hide settings ⌃",
+    showConfigForm: "Show settings", hideConfigForm: "Hide settings",
     backToDeploy: "← Deploy Center",
     nextStepNote: "Optional next step: enroll your AKS installation in Lifecycle Hub to enable signed channel upgrades.",
     nextEnrollAgent: "Connect AKS Agent (/deploy)",
@@ -263,7 +272,7 @@
     notConnected: "연결되지 않음", signInFirst: "먼저 로그인하세요", signedImages: "서명 이미지", unavailable: "사용할 수 없음",
     permRequired: "로그인 계정 및 필요 권한", permVerified: "✓ 로그인 계정 및 필요 권한 검증 완료",
     permSummaryDefault: "구독 Owner/Contributor · UAMI RBAC 위임 · Entra ID 앱/그룹 · 18개 Azure 리소스 공급자",
-    showPermDetails: "권한 상세 보기 ⌄", hidePermDetails: "상세 접기 ⌃",
+    showPermDetails: "권한 상세 보기", hidePermDetails: "상세 접기",
     showRailSummary: "요약 상세 보기", hideRailSummary: "요약 상세 접기",
     permSubTitle: "구독 리소스 프로비저닝 권한",
     permSubDesc: "운영/앱 리소스 그룹, VNet, Bastion, AKS/ACA, PostgreSQL, Key Vault 생성 (Owner 또는 Contributor)",
@@ -294,7 +303,7 @@
     dbHelp: "pgvector 및 서비스별 최소 권한 역할이 분리된 관리형 PostgreSQL Flexible Server입니다.",
     stageColTitle: "단계 (STAGE)", stageColTiming: "시작 ~ 완료 · 소요 시간",
     configSummaryTitle: "✓ Azure 연결 및 설치 대상 요약",
-    showConfigForm: "설정 상세 보기 ⌄", hideConfigForm: "설정 상세 접기 ⌃",
+    showConfigForm: "설정 상세 보기", hideConfigForm: "설정 상세 접기",
     backToDeploy: "← 설치 · 배포 센터",
     nextStepNote: "선택 다음 단계: AKS 설치본을 Lifecycle Hub에 등록하면 서명된 채널 업그레이드를 중앙에서 관리할 수 있습니다.",
     nextEnrollAgent: "AKS 에이전트 연결 (/deploy)",
@@ -303,18 +312,23 @@
     detailedStagesToggle: "15개 세부 인프라 단계 모두 보기",
     advancedDiagToggle: "사전 점검 · 실시간 로그 · 상세 안내",
   };
-  const $ = id => document.getElementById(id);
+  const $ = id => (root === document ? document.getElementById(id) : root.querySelector(`[id="${id}"]`));
+  const qs = sel => root.querySelector(sel);
+  const qsa = sel => root.querySelectorAll(sel);
   const HUB_LOCALE_KEY = "fdai-lifecycle-hub-locale";
   const SETUP_LOCALE_KEY = "fdai_setup_locale";
   const HUB_THEME_KEY = "fdai-hub-theme";
-  const initialQuery = new URLSearchParams(window.location.search);
-  const queryLang = initialQuery.get("lang");
+  const initialQuery = new URLSearchParams(typeof options.search === "string" ? options.search : window.location.search);
+  const optLang = options.locale === "ko" || options.locale === "en" ? options.locale : "";
+  const queryLang = optLang || initialQuery.get("lang");
   let savedLocale = "";
   try {
     if (queryLang === "ko" || queryLang === "en") {
       savedLocale = queryLang;
-      localStorage.setItem(HUB_LOCALE_KEY, queryLang);
-      localStorage.setItem(SETUP_LOCALE_KEY, queryLang);
+      if (!embedded) {
+        localStorage.setItem(HUB_LOCALE_KEY, queryLang);
+        localStorage.setItem(SETUP_LOCALE_KEY, queryLang);
+      }
     } else {
       savedLocale = localStorage.getItem(HUB_LOCALE_KEY) || localStorage.getItem(SETUP_LOCALE_KEY) || "";
     }
@@ -323,7 +337,7 @@
   let locale = userPickedLocale ? savedLocale : "en";
   const defaultDbModeForRuntime = rt => (rt === "container-apps" ? "self-hosted" : "managed");
   const applyDatabaseMode = mode => {
-    const dbInput = document.querySelector(`input[name="database-mode"][value="${mode}"]`);
+    const dbInput = qs(`input[name="database-mode"][value="${mode}"]`);
     if (dbInput) {
       dbInput.checked = true;
       if ($("card-db-managed")) $("card-db-managed").classList.toggle("is-selected", mode === "managed");
@@ -332,14 +346,14 @@
   };
   const qRuntime = initialQuery.get("runtime");
   if (qRuntime === "aks" || qRuntime === "container-apps") {
-    const rtInput = document.querySelector(`input[name="runtime-platform"][value="${qRuntime}"]`);
+    const rtInput = qs(`input[name="runtime-platform"][value="${qRuntime}"]`);
     if (rtInput) {
       rtInput.checked = true;
       if ($("card-runtime-aks")) $("card-runtime-aks").classList.toggle("is-selected", qRuntime === "aks");
       if ($("card-runtime-aca")) $("card-runtime-aca").classList.toggle("is-selected", qRuntime === "container-apps");
     }
   }
-  const activeInitialRuntime = document.querySelector('input[name="runtime-platform"]:checked')?.value || "container-apps";
+  const activeInitialRuntime = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
   const qDb = initialQuery.get("database");
   if (qDb === "managed" || qDb === "self-hosted") {
     applyDatabaseMode(qDb);
@@ -353,14 +367,20 @@
   }
   const applySharedTheme = next => {
     const dark = next === "dark";
-    document.documentElement.dataset.theme = dark ? "dark" : "light";
-    if (dark) document.body.dataset.theme = "dark";
-    else delete document.body.dataset.theme;
+    if (!embedded) {
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+      if (dark) document.body.dataset.theme = "dark";
+      else delete document.body.dataset.theme;
+    } else if (root instanceof HTMLElement) {
+      root.dataset.theme = dark ? "dark" : "light";
+    }
   };
-  try {
-    const savedTheme = localStorage.getItem(HUB_THEME_KEY);
-    if (savedTheme === "dark" || savedTheme === "light") applySharedTheme(savedTheme);
-  } catch { /* ignore */ }
+  if (!embedded) {
+    try {
+      const savedTheme = localStorage.getItem(HUB_THEME_KEY);
+      if (savedTheme === "dark" || savedTheme === "light") applySharedTheme(savedTheme);
+    } catch { /* ignore */ }
+  }
   let status = null, csrf = "", connected = false, pending = false, loading = false;
   let authenticating = false, sessionVersion = 0, statusTask = null;
   let timer = null, observedAt = null, reviewKey = "", accountKey = "", noticeKey = "", noticeDetail = "";
@@ -557,8 +577,8 @@
     const tel = status?.telemetry || null;
     const profile = status?.guided_profile || null;
     const formEditable = !$("configuration-fields")?.disabled;
-    const checkedRuntime = document.querySelector('input[name="runtime-platform"]:checked')?.value || "container-apps";
-    const checkedDbMode = document.querySelector('input[name="database-mode"]:checked')?.value || defaultDbModeForRuntime(checkedRuntime);
+    const checkedRuntime = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
+    const checkedDbMode = qs('input[name="database-mode"]:checked')?.value || defaultDbModeForRuntime(checkedRuntime);
     const runtimeVal = formEditable ? checkedRuntime : (tel?.runtime_platform || checkedRuntime);
     const regionVal = tel?.region || profile?.region || "westus3";
     const account = status?.accounts?.[0] || null;
@@ -573,7 +593,9 @@
     if ($("guided-database")) {
       setText("guided-database", activeDbPlacement === "postgres-flex" ? text("dbPostgresFlex") : dbLabel);
     }
-    if ($("header-arch-tag")) setText("header-arch-tag", `${runtimeLabel} · ${dbLabel}`);
+    const archTag = `${runtimeLabel} · ${dbLabel}`;
+    if ($("header-arch-tag")) setText("header-arch-tag", archTag);
+    if (onArchChange) onArchChange(archTag);
     if ($("rail-runtime-val")) setText("rail-runtime-val", runtimeLabel);
     if ($("rail-subscription-val")) setText("rail-subscription-val", subscriptionLabel);
     if ($("rail-region-val")) setText("rail-region-val", regionVal);
@@ -586,9 +608,8 @@
       setText("guided-release-hub", profile?.release_hub_url || "https://hub.msfdai.com");
     }
     if ($("guided-catalog-release")) {
-      const qs = new URLSearchParams(window.location.search);
-      const qRel = qs.get("release");
-      const qCh = qs.get("channel");
+      const qRel = initialQuery.get("release");
+      const qCh = initialQuery.get("channel");
       const avail = Array.isArray(status?.available_releases) ? status.available_releases : [];
       if (qRel) {
         setText("guided-catalog-release", qCh ? `v${qRel} [${qCh}]` : `v${qRel}`);
@@ -820,11 +841,15 @@
     $("notice").hidden = !key && !detail;
   }
   function localize() {
-    document.documentElement.lang = locale;
-    document.title = `FDAI Lifecycle Hub - ${locale === "ko" ? "설치 설정" : "Setup"}`;
-    $("locale").value = locale;
-    document.querySelectorAll("[data-i18n]").forEach(node => { node.textContent = text(node.dataset.i18n); });
-    document.querySelectorAll("[data-i18n-aria-label]").forEach(node => {
+    if (!embedded) {
+      document.documentElement.lang = locale;
+      document.title = `FDAI Lifecycle Hub - ${locale === "ko" ? "설치 설정" : "Setup"}`;
+    } else if (root instanceof HTMLElement) {
+      root.lang = locale;
+    }
+    if ($("locale")) $("locale").value = locale;
+    qsa("[data-i18n]").forEach(node => { node.textContent = text(node.dataset.i18n); });
+    qsa("[data-i18n-aria-label]").forEach(node => {
       node.setAttribute("aria-label", text(node.dataset.i18nAriaLabel));
     });
     if (noticeKey) notice(noticeKey, noticeDetail);
@@ -908,7 +933,7 @@
     if (!compactMode) configFormExpanded = false;
     if ($("config-summary-card")) $("config-summary-card").hidden = !compactMode;
     if ($("config-form-wrap")) $("config-form-wrap").hidden = compactMode && !configFormExpanded;
-    const workspace = document.querySelector(".workspace");
+    const workspace = qs(".workspace");
     if (workspace) {
       workspace.dataset.activeDecision = String(
         phase === "working" || phase === "review" || ["blocked", "failed", "interrupted"].includes(phase) || ready
@@ -1001,6 +1026,7 @@
         diagCard.hidden = true;
       }
     }
+    if (onStatusChange) onStatusChange(status);
     refreshPreflightAndLogs();
   }
   function validStatus(value) {
@@ -1044,21 +1070,22 @@
   }
   function schedule() {
     clearTimeout(timer);
+    if (destroyed) return;
     const syntheticHidden = Object.prototype.hasOwnProperty.call(document, "hidden") && document.hidden;
     const needsPoll = status?.phase === "working" || status?.phase === "review";
     if (!syntheticHidden && needsPoll && !pending && !authenticating) {
-      timer = setTimeout(() => loadStatus(false), status?.phase === "working" ? 1500 : 5000);
+      timer = setTimeout(() => { if (!destroyed) loadStatus(false); }, status?.phase === "working" ? 1500 : 5000);
     }
   }
   function loadStatus(isManual = false) {
-    if (pending || authenticating) return Promise.resolve();
+    if (destroyed || pending || authenticating) return Promise.resolve();
     if (statusTask) return statusTask;
     const version = sessionVersion;
     statusTask = (async () => {
-      if (isManual) { loading = true; $("refresh").disabled = true; }
+      if (isManual && $("refresh")) { loading = true; $("refresh").disabled = true; }
       try {
         const data = await request("status");
-        if (version !== sessionVersion) return;
+        if (destroyed || version !== sessionVersion) return;
         if (!validStatus(data)) throw new Error(text("invalid"));
         status = data; csrf = data.csrf_token; connected = true; observedAt = new Date();
         const serverLang = data?.guided_profile?.default_lang;
@@ -1083,7 +1110,7 @@
   async function mutate(path, body) {
     if (pending || !connected) return;
     pending = true; clearTimeout(timer); notice(""); controls();
-    const statusSec = document.querySelector(".status-section");
+    const statusSec = qs(".status-section");
     if (statusSec && typeof statusSec.getBoundingClientRect === "function") {
       const rect = statusSec.getBoundingClientRect();
       if (rect.top < 0 || rect.top > window.innerHeight * 0.6) {
@@ -1295,16 +1322,45 @@
   }
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") {
-      if ($("rollback-plan-drawer")) $("rollback-plan-drawer").hidden = true;
-      if ($("perm-drawer")) $("perm-drawer").hidden = true;
-      closeAbortPanel();
+      let handled = false;
+      const rb = $("rollback-plan-drawer");
+      if (rb && !rb.hidden) { rb.hidden = true; handled = true; }
+      const pd = $("perm-drawer");
+      if (pd && !pd.hidden) {
+        pd.hidden = true;
+        const btn = $("toggle-perm-btn");
+        if (btn) {
+          btn.setAttribute("aria-expanded", "false");
+          btn.dataset.i18n = "showPermDetails";
+          btn.textContent = text("showPermDetails");
+        }
+        handled = true;
+      }
+      const ap = $("abort-confirm-panel");
+      if (ap && !ap.hidden) { closeAbortPanel(); handled = true; }
+      if (handled && embedded) {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
     }
-  });
+  }, listenerOpts);
+
+  if (embedded && onNavigate) {
+    qsa('a[href^="/"]').forEach(link => {
+      link.addEventListener("click", (ev) => {
+        if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
+        const href = link.getAttribute("href");
+        if (!href || href.startsWith("/setup")) return;
+        ev.preventDefault();
+        onNavigate(href);
+      }, listenerOpts);
+    });
+  }
 
   $("install-form").addEventListener("submit", event => {
     event.preventDefault();
-    const runtimePlatform = document.querySelector('input[name="runtime-platform"]:checked')?.value || "container-apps";
-    const dbMode = document.querySelector('input[name="database-mode"]:checked')?.value || defaultDbModeForRuntime(runtimePlatform);
+    const runtimePlatform = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
+    const dbMode = qs('input[name="database-mode"]:checked')?.value || defaultDbModeForRuntime(runtimePlatform);
     const edition = $("edition-select")?.value || "lite-observe-alert";
     const subscriptionId = status?.accounts?.[0]?.id;
     if (typeof subscriptionId !== "string") return notice("signInFirst");
@@ -1334,7 +1390,7 @@
     $("toggle-config-btn").addEventListener("click", () => {
       configFormExpanded = !configFormExpanded;
       $("config-form-wrap").hidden = !configFormExpanded;
-      const workspace = document.querySelector(".workspace");
+      const workspace = qs(".workspace");
       if (workspace) workspace.dataset.compactConfig = String(!configFormExpanded);
       $("toggle-config-btn").setAttribute("aria-expanded", String(configFormExpanded));
       const key = configFormExpanded ? "hideConfigForm" : "showConfigForm";
@@ -1375,18 +1431,18 @@
       try { localStorage.setItem(HUB_THEME_KEY, next); } catch { /* ignore */ }
     });
   }
-  document.querySelectorAll('input[name="runtime-platform"]').forEach(node => {
+  qsa('input[name="runtime-platform"]').forEach(node => {
     node.addEventListener("change", () => {
-      const val = document.querySelector('input[name="runtime-platform"]:checked')?.value || "container-apps";
+      const val = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
       if ($("card-runtime-aks")) $("card-runtime-aks").classList.toggle("is-selected", val === "aks");
       if ($("card-runtime-aca")) $("card-runtime-aca").classList.toggle("is-selected", val === "container-apps");
       applyDatabaseMode(defaultDbModeForRuntime(val));
       renderTelemetryAndArch();
     });
   });
-  document.querySelectorAll('input[name="database-mode"]').forEach(node => {
+  qsa('input[name="database-mode"]').forEach(node => {
     node.addEventListener("change", () => {
-      const val = document.querySelector('input[name="database-mode"]:checked')?.value || "managed";
+      const val = qs('input[name="database-mode"]:checked')?.value || "managed";
       if ($("card-db-managed")) $("card-db-managed").classList.toggle("is-selected", val === "managed");
       if ($("card-db-self-hosted")) $("card-db-self-hosted").classList.toggle("is-selected", val === "self-hosted");
       renderTelemetryAndArch();
@@ -1444,20 +1500,22 @@
       loadStatus(false);
     }
   };
-  window.addEventListener("focus", refreshIfStale);
-  $("locale").addEventListener("change", () => {
-    locale = $("locale").value === "ko" ? "ko" : "en";
-    userPickedLocale = true;
-    try {
-      localStorage.setItem(HUB_LOCALE_KEY, locale);
-      localStorage.setItem(SETUP_LOCALE_KEY, locale);
-    } catch { /* ignore */ }
-    localize();
-  });
-  document.addEventListener("visibilitychange", () => { clearTimeout(timer); if (!document.hidden) loadStatus(); });
+  window.addEventListener("focus", refreshIfStale, listenerOpts);
+  if ($("locale")) {
+    $("locale").addEventListener("change", () => {
+      locale = $("locale").value === "ko" ? "ko" : "en";
+      userPickedLocale = true;
+      try {
+        localStorage.setItem(HUB_LOCALE_KEY, locale);
+        localStorage.setItem(SETUP_LOCALE_KEY, locale);
+      } catch { /* ignore */ }
+      localize();
+    });
+  }
+  document.addEventListener("visibilitychange", () => { clearTimeout(timer); if (!destroyed && !document.hidden) loadStatus(); }, listenerOpts);
   async function initialize() {
-    let token = new URLSearchParams(location.hash.slice(1)).get("session");
-    if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+    let token = !embedded ? new URLSearchParams(location.hash.slice(1)).get("session") : null;
+    if (!embedded && location.hash) history.replaceState(null, "", location.pathname + location.search);
     if (token) {
       if (authenticating) { token = null; return; }
       authenticating = true; connected = false; csrf = ""; sessionVersion += 1;
@@ -1472,11 +1530,40 @@
         return;
       } finally { token = null; authenticating = false; controls(); }
     }
-    await loadStatus();
+    if (!destroyed) await loadStatus();
   }
-  window.addEventListener("hashchange", () => {
-    if (new URLSearchParams(location.hash.slice(1)).has("session")) initialize();
-  });
+  if (!embedded) {
+    window.addEventListener("hashchange", () => {
+      if (new URLSearchParams(location.hash.slice(1)).has("session")) initialize();
+    }, listenerOpts);
+  }
   localize();
   initialize();
+  return {
+    destroy() {
+      destroyed = true;
+      clearTimeout(timer);
+      if (abortCtrl) abortCtrl.abort();
+    },
+    setLocale(next) {
+      if (next !== "ko" && next !== "en") return;
+      if (locale === next) return;
+      locale = next;
+      userPickedLocale = true;
+      localize();
+    },
+    setTheme(next) {
+      if (next === "dark" || next === "light") applySharedTheme(next);
+    },
+    refresh() {
+      if (!destroyed) { notice(""); loadStatus(true); }
+    },
+  };
+  }
+  if (typeof window !== "undefined") {
+    window.__fdaiMountSetupWizard = mountSetupWizard;
+  }
+  if (typeof document !== "undefined" && document.body?.dataset?.setupStandalone === "true") {
+    mountSetupWizard({ root: document, embedded: false });
+  }
 })();

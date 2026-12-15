@@ -1,0 +1,311 @@
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import setupIndexHtml from "../../../assets/fdai_lifecycle_hub/setup_ui/index.html?raw";
+import "../../../assets/fdai_lifecycle_hub/setup_ui/setup.css";
+import "../../../assets/fdai_lifecycle_hub/setup_ui/setup.js";
+import { tr, useHubLocale, type HubLocale } from "../locale";
+import { navigate } from "../router";
+import "./setup-wizard-modal.css";
+
+export interface SetupWizardLaunchOptions {
+  runtime?: string;
+  database?: string;
+  region?: string;
+  edition?: string;
+  channel?: string;
+  release?: string;
+  lang?: HubLocale;
+}
+
+interface MountedSetupWizard {
+  destroy(): void;
+  setLocale(next: HubLocale): void;
+  setTheme(next: "light" | "dark"): void;
+  refresh(): void;
+}
+
+interface SetupWizardStatusSnapshot {
+  phase?: string;
+  deployment_ready?: boolean;
+}
+
+type SetupWizardMounter = (options: {
+  root: HTMLElement;
+  embedded: boolean;
+  search: string;
+  locale: HubLocale;
+  onNavigate?: (href: string) => void;
+  onArchChange?: (archLabel: string) => void;
+  onStatusChange?: (status: SetupWizardStatusSnapshot) => void;
+}) => MountedSetupWizard;
+
+declare global {
+  interface Window {
+    __fdaiMountSetupWizard?: SetupWizardMounter;
+  }
+}
+
+export const OPEN_SETUP_WIZARD_EVENT = "fdai:open-setup-wizard";
+
+export function buildSetupWizardSearch(opts?: SetupWizardLaunchOptions): string {
+  if (!opts) return "";
+  const qs = new URLSearchParams();
+  if (opts.runtime) qs.set("runtime", opts.runtime);
+  if (opts.database) qs.set("database", opts.database);
+  if (opts.region) qs.set("region", opts.region);
+  if (opts.edition) qs.set("edition", opts.edition);
+  if (opts.lang) qs.set("lang", opts.lang);
+  if (opts.channel) qs.set("channel", opts.channel);
+  if (opts.release) qs.set("release", opts.release);
+  const str = qs.toString();
+  return str ? `?${str}` : "";
+}
+
+export function buildSetupWizardHref(opts?: SetupWizardLaunchOptions): string {
+  return `/setup${buildSetupWizardSearch(opts)}`;
+}
+
+export function openSetupWizardModal(opts?: SetupWizardLaunchOptions): void {
+  window.dispatchEvent(
+    new CustomEvent<SetupWizardLaunchOptions>(OPEN_SETUP_WIZARD_EVENT, {
+      detail: opts ?? {},
+    }),
+  );
+}
+
+function phaseBadgeLabel(phase: string, locale: HubLocale): string {
+  switch (phase) {
+    case "working":
+      return tr(locale, "Running in background", "배포 진행 중");
+    case "review":
+      return tr(locale, "Approval required", "승인 필요");
+    case "ready":
+      return tr(locale, "Verified ready", "설치 완료");
+    case "failed":
+    case "blocked":
+    case "interrupted":
+    case "unverified":
+      return tr(locale, "Attention needed", "점검 필요");
+    default:
+      return "";
+  }
+}
+
+function prefersReducedMotion(): boolean {
+  try {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch {
+    return false;
+  }
+}
+
+function mountWizardMarkup(container: HTMLElement): void {
+  container.replaceChildren();
+  const doc = new DOMParser().parseFromString(setupIndexHtml, "text/html");
+  const mainEl = doc.body.querySelector("main.wizard");
+  if (mainEl) {
+    container.appendChild(document.importNode(mainEl, true));
+  }
+}
+
+export function SetupWizardModal({
+  open,
+  launchOptions,
+  theme,
+  onClose,
+}: {
+  open: boolean;
+  launchOptions: SetupWizardLaunchOptions;
+  theme: "light" | "dark";
+  onClose: () => void;
+}) {
+  const [locale] = useHubLocale();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const wizardRef = useRef<MountedSetupWizard | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+  const [closing, setClosing] = useState(false);
+  const [archTag, setArchTag] = useState("ACA · Self-hosted PG (ACA)");
+  const [wizardPhase, setWizardPhase] = useState<string>("");
+
+  const finishClose = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    wizardRef.current?.destroy();
+    wizardRef.current = null;
+    hostRef.current?.replaceChildren();
+    const dialog = dialogRef.current;
+    if (dialog?.open) dialog.close();
+    document.body.classList.remove("lc-setup-modal-open");
+    setClosing(false);
+    onClose();
+  }, [onClose]);
+
+  const requestClose = useCallback(() => {
+    if (closing) return;
+    if (prefersReducedMotion()) {
+      finishClose();
+      return;
+    }
+    setClosing(true);
+    closeTimerRef.current = window.setTimeout(finishClose, 195);
+  }, [closing, finishClose]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    const host = hostRef.current;
+    if (!dialog || !host) return;
+
+    if (!open) {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      wizardRef.current?.destroy();
+      wizardRef.current = null;
+      host.replaceChildren();
+      if (dialog.open) dialog.close();
+      document.body.classList.remove("lc-setup-modal-open");
+      setClosing(false);
+      return;
+    }
+
+    setClosing(false);
+    setWizardPhase("");
+    mountWizardMarkup(host);
+    host.dataset.theme = theme;
+    host.lang = launchOptions.lang ?? locale;
+
+    if (!dialog.open) {
+      dialog.showModal();
+    }
+    document.body.classList.add("lc-setup-modal-open");
+
+    const mounter = window.__fdaiMountSetupWizard;
+    if (typeof mounter === "function") {
+      wizardRef.current = mounter({
+        root: host,
+        embedded: true,
+        search: buildSetupWizardSearch({ ...launchOptions, lang: launchOptions.lang ?? locale }),
+        locale: launchOptions.lang ?? locale,
+        onNavigate: (href: string) => {
+          finishClose();
+          navigate(href);
+        },
+        onArchChange: (nextArch: string) => {
+          setArchTag(nextArch);
+        },
+        onStatusChange: (nextStatus: SetupWizardStatusSnapshot) => {
+          setWizardPhase(nextStatus?.phase ?? "");
+        },
+      });
+    }
+
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      wizardRef.current?.destroy();
+      wizardRef.current = null;
+      host.replaceChildren();
+      if (dialog.open) dialog.close();
+      document.body.classList.remove("lc-setup-modal-open");
+    };
+  }, [open, launchOptions]);
+
+  useEffect(() => {
+    if (!open) return;
+    wizardRef.current?.setLocale(locale);
+  }, [open, locale]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (hostRef.current) hostRef.current.dataset.theme = theme;
+    wizardRef.current?.setTheme(theme);
+  }, [open, theme]);
+
+  const standaloneHref = buildSetupWizardHref({ ...launchOptions, lang: locale });
+  const phaseLabel = phaseBadgeLabel(wizardPhase, locale);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      class={`lc-setup-modal${closing ? " is-closing" : ""}`}
+      aria-labelledby="lc-setup-modal-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        requestClose();
+      }}
+      onClick={(event) => {
+        if (event.target === dialogRef.current) {
+          requestClose();
+        }
+      }}
+    >
+      <header class="lc-setup-modal-header">
+        <div class="lc-setup-modal-title-group">
+          <span class="lc-setup-modal-brand" aria-hidden="true">F</span>
+          <div class="lc-setup-modal-title-wrap">
+            <h2 id="lc-setup-modal-title" class="lc-setup-modal-title">
+              {tr(locale, "Azure Setup Wizard", "Azure 설치 마법사")}
+            </h2>
+            <span class="lc-setup-modal-arch-pill">{archTag}</span>
+            {phaseLabel && (
+              <span class="lc-setup-modal-phase-pill" data-phase={wizardPhase}>
+                <span class="lc-setup-modal-phase-dot" aria-hidden="true" />
+                {phaseLabel}
+              </span>
+            )}
+          </div>
+        </div>
+        <div class="lc-setup-modal-actions">
+          <a
+            href={standaloneHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="lc-setup-modal-popout"
+            title={tr(locale, "Open full-page wizard in a new tab", "별도 탭으로 전체 화면 열기")}
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9.5 2.5h4v4" />
+              <path d="M13.5 2.5 7 9" />
+              <path d="M12 9v3.5a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1H7" />
+            </svg>
+            <span>{tr(locale, "Full page", "새 탭으로 열기")}</span>
+          </a>
+          <button
+            type="button"
+            class="lc-setup-modal-close"
+            onClick={requestClose}
+            aria-label={tr(locale, "Close setup wizard", "설치 마법사 닫기")}
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M3.5 3.5 12.5 12.5" />
+              <path d="M12.5 3.5 3.5 12.5" />
+            </svg>
+            <kbd>ESC</kbd>
+          </button>
+        </div>
+      </header>
+      <div class="lc-setup-modal-body">
+        <div
+          ref={hostRef}
+          class="setup-wizard-root setup-wizard-embedded lc-setup-modal-host"
+          data-theme={theme}
+        />
+      </div>
+      <div class="lc-setup-modal-footer-hint">
+        <span>
+          {tr(
+            locale,
+            "Closing this window never cancels an active Azure deployment — reopen anytime to resume observing.",
+            "이 창을 닫아도 진행 중인 Azure 배포는 취소되지 않습니다. 언제든 다시 열어 상태를 확인할 수 있습니다.",
+          )}
+        </span>
+        <span class="mono">/setup</span>
+      </div>
+    </dialog>
+  );
+}

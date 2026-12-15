@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="/setup/setup.css">
   <script src="/setup/setup.js" defer></script>
 </head>
-<body>
+<body class="setup-wizard-root" data-setup-standalone="true">
   <a class="skip-link" href="#main" data-i18n="skip">Skip to setup</a>
   <header class="masthead">
     <div class="brand-wrap">
@@ -113,7 +113,7 @@
               <strong id="perm-heading" class="check-badge" data-i18n="permRequired">Account &amp; required permissions</strong>
               <span id="perm-summary-text" class="muted" data-i18n="permSummaryDefault">Subscription Owner/Contributor, UAMI RBAC delegation, Entra ID apps/groups, and 18 Azure resource providers</span>
             </div>
-            <button id="toggle-perm-btn" type="button" class="link-btn" aria-expanded="false" data-i18n="showPermDetails">Permission details ⌄</button>
+            <button id="toggle-perm-btn" type="button" class="link-btn disclosure-btn" aria-expanded="false" aria-controls="perm-drawer" data-i18n="showPermDetails">Permission details</button>
           </div>
           <div id="perm-drawer" class="perm-drawer" hidden>
             <div class="perm-row">
@@ -144,7 +144,7 @@
               <strong id="config-summary-heading" class="check-badge" data-i18n="configSummaryTitle">✓ Target &amp; connection summary</strong>
               <span id="config-summary-text" class="muted"></span>
             </div>
-            <button id="toggle-config-btn" type="button" class="link-btn" aria-expanded="false" data-i18n="showConfigForm">Show form ⌄</button>
+            <button id="toggle-config-btn" type="button" class="link-btn disclosure-btn" aria-expanded="false" aria-controls="config-form-wrap" data-i18n="showConfigForm">Show settings</button>
           </div>
         </section>
         <div class="workspace">

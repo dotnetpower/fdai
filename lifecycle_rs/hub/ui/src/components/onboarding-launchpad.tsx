@@ -9,6 +9,7 @@ import { auditPath, bundleImportPath, deployPath, enrollmentsPath, updatesPath }
 import { Link } from "./link";
 import { openEntraLoginDialog } from "./nav";
 import { ProductContextGuide } from "./product-context-guide";
+import { buildSetupWizardHref, openSetupWizardModal } from "./setup-wizard-modal";
 
 export function OnboardingLaunchpad({
   locale,
@@ -204,8 +205,18 @@ export function OnboardingLaunchpad({
           </p>
           {bootstrapAvailable ? (
             <div class="lc-action-cta">
-              <a href="/setup" class="btn primary">
-                {tr(locale, "Start Azure Setup (/setup)", "Azure 설치 마법사 시작 (/setup)")}
+              <a
+                href={buildSetupWizardHref({ lang: locale })}
+                class="btn primary"
+                onClick={(event) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+                    return;
+                  }
+                  event.preventDefault();
+                  openSetupWizardModal({ lang: locale });
+                }}
+              >
+                {tr(locale, "Start Azure Setup Wizard", "Azure 설치 마법사 시작")}
               </a>
               <Link href={deployPath({ mode: "bootstrap" })} class="btn">
                 {tr(locale, "Preview options & CLI", "옵션 · CLI 미리보기")}
