@@ -178,6 +178,7 @@
           sticky: true,
           hideWhenSinglePage: true,
           ariaLabel: "운영 문서 목록 페이지 이동",
+          scrollTarget: "#tbl-documents",
           onPageChange: (nextPage) => {
             docPage = nextPage;
             renderDocsTable();

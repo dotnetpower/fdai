@@ -1352,8 +1352,26 @@
       return cleaned && cleaned !== "." && cleaned !== ".." ? cleaned : "attachment";
     }
 
-    function stageLocalFileForAnalysis(f) {
+    async function stageLocalFileForAnalysis(f) {
       if (!f) return;
+      if (window.fdaiChatEngine && typeof window.fdaiChatEngine.inspectAttachmentPreflight === "function") {
+        const pre = await window.fdaiChatEngine.inspectAttachmentPreflight(f);
+        if (pre && pre.offloadToCli && typeof window.fdaiChatEngine.buildCliOffloadGuidanceCard === "function") {
+          state.stagedFile = null;
+          state.stagedFileObj = null;
+          if (attachmentChipEl) attachmentChipEl.hidden = true;
+          if (turnsContainerEl) {
+            const card = window.fdaiChatEngine.buildCliOffloadGuidanceCard(pre, (node) => node.remove());
+            turnsContainerEl.appendChild(card);
+            if (transcriptEl) transcriptEl.scrollTop = transcriptEl.scrollHeight;
+          }
+          showMicroToast(chatT(
+            "대용량/압축 로그 감지 (" + pre.sizeLabel + ") — 로컬 fdai-log CLI 안내를 표시했습니다",
+            "Large/compressed log detected (" + pre.sizeLabel + ") — showing local fdai-log CLI instructions"
+          ));
+          return;
+        }
+      }
       const safeName = sanitizeClientFilename(f.name);
       state.stagedFile = safeName;
       state.stagedFileObj = f;
@@ -1379,6 +1397,12 @@
       });
       dropHostEl.addEventListener("drop", (ev) => {
         const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+        if (!f) return;
+        ev.preventDefault();
+        stageLocalFileForAnalysis(f);
+      });
+      inputEl?.addEventListener("paste", (ev) => {
+        const f = ev.clipboardData && ev.clipboardData.files && ev.clipboardData.files[0];
         if (!f) return;
         ev.preventDefault();
         stageLocalFileForAnalysis(f);

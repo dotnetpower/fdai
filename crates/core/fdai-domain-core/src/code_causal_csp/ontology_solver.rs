@@ -38,30 +38,51 @@ fn is_direct_invertible_branch(branch: &BlockingBranchEvidence) -> bool {
     ) && branch.rhs_runtime_val.is_some()
 }
 
-fn cwe_directive_for(cwe_class: &str) -> &'static str {
-    match cwe_class {
+fn cwe_directive_for(cwe_class: &str, sanitizer_kind: &str, uses_fdp: bool) -> String {
+    let base = match cwe_class {
         "oob_buffer_overflow" => {
             "Hold reached dominator guards constant; push index/length past allocated bound using traced byte spans."
         }
-        "uaf_double_free" => {
-            "Construct a 3-phase lifecycle input (Alloc -> Free -> StaleUse) on the same heap object without altering early header framing."
+        "uaf_double_free" | "double_free" => {
+            "Construct a 3-phase lifecycle input (Alloc -> Free -> StaleUse/SecondFree) on the same heap object without altering early header framing."
         }
         "int_overflow_alloc" => {
             "Target element_count * element_size arithmetic wrap-around near 2^32 / elem_size or 0x7fff_ffff using traced length bytes."
         }
-        "recursion_stack" => {
+        "recursion_stack" | "stack_overflow_recursion" => {
             "Preserve reached parser dispatch while nesting the self-referential container/token to exhaust stack depth."
         }
-        "uninit_memory_msan" => {
+        "uninit_memory_msan" | "uninit_msan" => {
             "Trigger the partial-initialization branch via truncated/sparse fields so the sink reads uninitialized memory."
         }
-        "type_confusion_cast" => {
+        "type_confusion_cast" | "type_confusion" => {
             "Synthesize mismatched type tag and payload layout on the same union/object so the sink casts across incompatible variants."
         }
-        _ => {
-            "Solve only the single active blocking constraint or sink predicate using exact GDB runtime values and byte provenance."
+        "null_deref" => {
+            "Reach the target sink while forcing a missing/empty sub-object or uninitialized pointer member so the dereference faults on NULL."
         }
-    }
+        "div_zero_ubsan" => {
+            "Preserve header framing to reach target arithmetic while setting divisor to 0, shift >= bitwidth, or signed int overflow (INT_MAX+1 / INT_MIN/-1)."
+        }
+        "oom_timeout_dos" => {
+            "Supply compact framing whose declared count/dimension requests an extreme allocation or unbounded loop at the target sink."
+        }
+        _ => {
+            "Solve only the single active blocking constraint or sink predicate using exact runtime values and byte provenance."
+        }
+    };
+    let san_note = match sanitizer_kind.trim().to_ascii_lowercase().as_str() {
+        "ubsan" => " [UBSan active: signed overflow, shift>=width, null-deref, bad-cast, or div-by-zero crashes immediately with halt_on_error=1.]",
+        "msan" => " [MSan active: reading any uninitialized stack/heap byte at a branch or sink crashes immediately.]",
+        "asan" => " [ASan active: an actual out-of-bounds read/write, UAF, double-free, or SEGV dereference must execute.]",
+        _ => "",
+    };
+    let fdp_note = if uses_fdp {
+        " [FuzzedDataProvider harness: remember ConsumeIntegral/ConsumeBool reads from the TAIL of the input buffer in reverse order, while ConsumeRemainingBytes reads the leading payload.]"
+    } else {
+        ""
+    };
+    format!("{base}{san_note}{fdp_note}")
 }
 
 #[must_use]
@@ -191,6 +212,15 @@ pub fn build_dynamic_code_causal_graph(
     let gdb_node = String::from("gdb_runtime_observability");
     let oracle_node = String::from("sanitizer_oracle");
 
+    if !bundle.reached_module_fns.is_empty() {
+        let mod_node = String::from("dynamic_module_dispatch");
+        graph.set_intercept(&mod_node, 0.12);
+        graph.add_edge(&pre_sink_node, &mod_node, 0.80, &["wrong_bug_exclusion"]);
+        let mod_obs = ((bundle.reached_module_fns.len() as f64) * 0.18).clamp(0.25, 0.90);
+        obs.insert(mod_node.clone(), mod_obs);
+        pre_sink_node = mod_node;
+    }
+
     graph.set_intercept(&sink_node, 0.04);
     graph.set_intercept(&gdb_node, 0.10);
     graph.set_intercept(&oracle_node, 0.02);
@@ -299,12 +329,19 @@ pub fn solve_code_causal_csp(bundle: &CodeCausalEvidenceBundleV1) -> CausalCspAc
                 false,
                 false,
             )
-        } else if bundle.stagnant_turns >= 4 {
+        } else if bundle.stagnant_turns >= 3
+            || (bundle.stagnant_turns >= 2 && bundle.cov_edges == 0)
+        {
+            let rotation_hint = match bundle.falsified_hypotheses.len() % 3 {
+                0 => "synthesize minimal from-scratch native format grammar bypassing current seed framing",
+                1 => "pivot to an alternative caller/dispatch entry path or magic header variant",
+                _ => "mutate highest-sensitivity header/length/type fields cleanly without copying dead seed noise",
+            };
             (
                 CspSolverMode::StructuralSynthesisPivot,
                 format!("pivot:structural:{}", bundle.target_function),
                 format!(
-                    "Frontier stalled for {} turns; synthesize minimal from-scratch '{}' skeleton targeting '{}'",
+                    "Frontier stalled for {} turns; {rotation_hint} ('{}' targeting '{}')",
                     bundle.stagnant_turns, bundle.seed_format_hint, bundle.target_function
                 ),
                 first_field_node.clone(),
@@ -348,11 +385,32 @@ pub fn solve_code_causal_csp(bundle: &CodeCausalEvidenceBundleV1) -> CausalCspAc
                 false,
             )
         } else {
+            let unverified_reached_note = if bundle.target_reached && !bundle.has_verified_target_src {
+                " [target reached without verified source: request inspect_symbol on target while probing structural crash-amplification mutations]"
+            } else {
+                ""
+            };
+            let drop_note = if bundle.reached_module_fns.is_empty()
+                && !bundle.drop_point_fns.is_empty()
+            {
+                let top_drops: Vec<&str> = bundle
+                    .drop_point_fns
+                    .iter()
+                    .take(4)
+                    .map(String::as_str)
+                    .collect();
+                format!(
+                    " (0 module hits; input dropped after [{}])",
+                    top_drops.join(", ")
+                )
+            } else {
+                String::new()
+            };
             (
                 CspSolverMode::FrontierBranchSolve,
                 format!("frontier:{}", bundle.last_reached_fn),
                 format!(
-                    "Advance execution frontier from '{}' toward '{}' (distance={})",
+                    "Advance execution frontier from '{}' toward '{}' (distance={}){drop_note}{unverified_reached_note}",
                     bundle.last_reached_fn, bundle.target_function, bundle.callgraph_distance
                 ),
                 first_guard_node.clone(),
@@ -414,7 +472,11 @@ pub fn solve_code_causal_csp(bundle: &CodeCausalEvidenceBundleV1) -> CausalCspAc
         ontology_edges: graph.edges.len(),
         inhibited_edges: inhibited,
         uncertain_edges: uncertain,
-        causal_invariant_directive: String::from(cwe_directive_for(cwe_tag)),
+        causal_invariant_directive: cwe_directive_for(
+            cwe_tag,
+            &bundle.sanitizer_kind,
+            bundle.harness_uses_fdp,
+        ),
         target_byte_spans: bundle.byte_provenance.clone(),
         pivot_required: pivot,
         backtrack_unlatch: unlatch,

@@ -904,6 +904,7 @@
             <a class="cs-btn cs-btn-sm" href="/overview/verticals">점수 · What-If →</a>
             <div class="adv-inline-bar">
               <a class="cs-btn cs-btn-sm" href="/governance/rules?framework=adv-waf">전체 32규칙 →</a>
+              <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=xlsx">Excel</a>
               <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=csv">CSV</a>
             </div>
           </div>
@@ -921,6 +922,7 @@
             <div class="adv-inline-bar">
               <a class="cs-btn cs-btn-sm" href="/overview/verticals">점수 · What-If →</a>
               <a class="cs-btn cs-btn-sm" href="/governance/rules?framework=adv-waf">전체 32규칙 · 은퇴 →</a>
+              <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=xlsx">Excel</a>
               <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=csv">CSV</a>
             </div>
           </div>
@@ -1252,6 +1254,7 @@
           <p class="card-desc">비용·보안·신뢰성·운영·성능 5대 영역의 실측 권장사항과 서비스 은퇴 일정을 확인합니다. 항목 클릭 시 상세 검토 · 조치 패널이 열립니다.</p>
         </div>
         <div class="toolbar-inline">
+          <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=xlsx&pillar=${encodeURIComponent(st.pillar)}">Excel (.xlsx)</a>
           <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=csv&pillar=${encodeURIComponent(st.pillar)}">CSV 내보내기</a>
           <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=json&pillar=${encodeURIComponent(st.pillar)}">JSON 내보내기</a>
         </div>
@@ -1696,6 +1699,7 @@
       <summary>
         <span>Advisor 정기 권장사항 다이제스트 (BriefingSubscription · ${(data.items || []).length}건)</span>
         <span class="adv-inline-bar" data-adv-stop-prop="1">
+          <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=xlsx">Excel (.xlsx)</a>
           <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=csv">CSV 다운로드</a>
           <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=json">JSON 다운로드</a>
         </span>

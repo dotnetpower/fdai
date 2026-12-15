@@ -119,6 +119,10 @@ pub fn router() -> Router<AppState> {
             "/api/v4/evidence/reports/export.pdf",
             get(api_evidence_reports_export_pdf),
         )
+        .route(
+            "/api/v4/evidence/reports/export.xlsx",
+            get(api_evidence_reports_export_xlsx),
+        )
 }
 
 pub(super) async fn page_evidence(State(state): State<AppState>) -> Response {
@@ -138,7 +142,9 @@ pub(super) async fn page_evidence(State(state): State<AppState>) -> Response {
                 "browser_evidence": "/api/v4/evidence/browser-evidence",
                 "conversations": "/api/v4/evidence/conversations",
                 "reports": "/api/v4/evidence/reports",
-                "reports_detailed": "/api/v4/evidence/reports/detailed"
+                "reports_detailed": "/api/v4/evidence/reports/detailed",
+                "reports_export_pdf": "/api/v4/evidence/reports/export.pdf",
+                "reports_export_xlsx": "/api/v4/evidence/reports/export.xlsx"
             }
         }),
         state.stencil_script_tag(),

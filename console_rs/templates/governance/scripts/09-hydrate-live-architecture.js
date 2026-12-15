@@ -1381,6 +1381,7 @@
             sticky: true,
             hideWhenSinglePage: true,
             ariaLabel: "파급 리소스 목록 페이지 이동",
+            scrollTarget: "#tbl-blast-affected",
             onPageChange: (nextPage) => {
               window.__govBlastPage = nextPage;
               renderBlastAffectedRows();
@@ -1769,6 +1770,7 @@
               sticky: true,
               hideWhenSinglePage: true,
               ariaLabel: "승격 후보 목록 페이지 이동",
+              scrollTarget: () => pager.previousElementSibling,
               onPageChange: (nextPage) => {
                 window.__govPromoPage = nextPage;
                 renderPromoRows();

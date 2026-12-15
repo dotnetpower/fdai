@@ -20,9 +20,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use super::chat_attachment_cli_summary::{
+    is_cli_log_summary_json, parse_cli_log_summary_attachment, render_cli_log_summary_markdown,
+    store_ephemeral_cli_summary_export, CliLogSummaryAttachment,
+};
+use super::chat_attachment_easm::{
+    render_easm_attachment_markdown, store_ephemeral_easm_export, summarize_easm_csv_attachment,
+    EasmAttachmentSummary,
+};
 use super::chat_attachment_m365::{
     is_m365_audit_json_record, render_m365_audit_markdown, summarize_m365_audit_report,
 };
+use fdai_domain_core::subscription_security_shield::external_attack_surface::is_easm_inventory_headers;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
@@ -65,6 +74,8 @@ pub(super) enum AttachmentDetectedKind {
     EntraSignInLog,
     M365UnifiedAuditLog,
     ArmActivityLog,
+    FdaiCliLogSummary,
+    EasmInventoryCsv,
     GeneralTable,
     JsonRecords,
 }
@@ -75,6 +86,8 @@ impl AttachmentDetectedKind {
             Self::EntraSignInLog => "entra_signin_log",
             Self::M365UnifiedAuditLog => "m365_unified_audit_log",
             Self::ArmActivityLog => "arm_activity_log",
+            Self::FdaiCliLogSummary => "fdai_cli_log_summary",
+            Self::EasmInventoryCsv => "easm_inventory_csv",
             Self::GeneralTable => "general_table",
             Self::JsonRecords => "json_records",
         }
@@ -127,6 +140,8 @@ pub(super) struct ChatAttachmentAnalysis {
     pub(super) entra_summary: Option<EntraSignInDetectionSummary>,
     pub(super) m365_summary: Option<M365AuditDetectionSummary>,
     pub(super) arm_summary: Option<ArmActivityAttachmentSummary>,
+    pub(super) cli_summary: Option<CliLogSummaryAttachment>,
+    pub(super) easm_summary: Option<EasmAttachmentSummary>,
     pub(super) entra_category_counts: BTreeMap<String, usize>,
     pub(super) entra_signals_emitted: usize,
     pub(super) entra_max_score_x100: u32,
@@ -143,10 +158,13 @@ fn ephemeral_store() -> &'static Mutex<BTreeMap<String, StoredEphemeralAnalysis>
     EPHEMERAL_STORE.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
-pub(super) fn store_ephemeral_analysis(analysis: ChatAttachmentAnalysis) -> String {
+fn allocate_ephemeral_token() -> (u64, String) {
     let now_s = unix_secs_now();
     let seq = TOKEN_SEQ.fetch_add(1, Ordering::Relaxed);
-    let token = format!("att-{now_s:x}-{seq:06x}");
+    (now_s, format!("att-{now_s:x}-{seq:06x}"))
+}
+
+fn store_ephemeral_analysis_with_token(now_s: u64, token: &str, analysis: ChatAttachmentAnalysis) {
     if let Ok(mut guard) = ephemeral_store().lock() {
         guard.retain(|_, v| now_s.saturating_sub(v.created_unix_s) <= EPHEMERAL_CACHE_TTL_SECS);
         while guard.len() >= EPHEMERAL_CACHE_MAX_ENTRIES {
@@ -161,13 +179,19 @@ pub(super) fn store_ephemeral_analysis(analysis: ChatAttachmentAnalysis) -> Stri
             }
         }
         guard.insert(
-            token.clone(),
+            token.to_string(),
             StoredEphemeralAnalysis {
                 created_unix_s: now_s,
                 analysis,
             },
         );
     }
+}
+
+#[cfg(test)]
+pub(super) fn store_ephemeral_analysis(analysis: ChatAttachmentAnalysis) -> String {
+    let (now_s, token) = allocate_ephemeral_token();
+    store_ephemeral_analysis_with_token(now_s, &token, analysis);
     token
 }
 
@@ -909,6 +933,8 @@ fn summarize_entra_report(
         entra_summary: Some(report.summary),
         m365_summary: None,
         arm_summary: None,
+        cli_summary: None,
+        easm_summary: None,
         entra_category_counts: cats,
         entra_signals_emitted: signals_emitted,
         entra_max_score_x100: max_score,
@@ -1116,6 +1142,8 @@ pub(super) fn analyze_ephemeral_attachment(
             entra_summary: None,
             m365_summary: None,
             arm_summary: None,
+            cli_summary: None,
+            easm_summary: None,
             entra_category_counts: BTreeMap::new(),
             entra_signals_emitted: 0,
             entra_max_score_x100: 0,
@@ -1131,6 +1159,13 @@ pub(super) fn analyze_ephemeral_attachment(
     if ext == "json" || ext == "jsonl" || trimmed.starts_with('{') || trimmed.starts_with('[') {
         let mut json_rows: Vec<Value> = Vec::new();
         if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
+            if is_cli_log_summary_json(&parsed) {
+                return parse_cli_log_summary_attachment(
+                    safe_name,
+                    &parsed,
+                    u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
+                );
+            }
             if let Some(arr) = parsed.as_array() {
                 json_rows.extend(arr.iter().take(MAX_CSV_ROWS_PARSED).cloned());
             } else if let Some(arr) = parsed
@@ -1308,6 +1343,8 @@ pub(super) fn analyze_ephemeral_attachment(
                     distilled_bitemporal_edges: ontology.bitemporal_edges.len() + ext_edges.len(),
                     ap16_killchain_detected: corr.ap16_killchain_detected,
                 }),
+                cli_summary: None,
+                easm_summary: None,
                 entra_category_counts: BTreeMap::new(),
                 entra_signals_emitted: corr.signals.len() + ext_signals.len(),
                 entra_max_score_x100: max_score,
@@ -1347,6 +1384,8 @@ pub(super) fn analyze_ephemeral_attachment(
             entra_summary: None,
             m365_summary: None,
             arm_summary: None,
+            cli_summary: None,
+            easm_summary: None,
             entra_category_counts: BTreeMap::new(),
             entra_signals_emitted: 0,
             entra_max_score_x100: 0,
@@ -1423,6 +1462,16 @@ pub(super) fn analyze_ephemeral_attachment(
             u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
         ));
     }
+    if delim == ',' && is_easm_inventory_headers(&headers) {
+        return Ok(summarize_easm_csv_attachment(
+            safe_name,
+            fmt_label,
+            headers,
+            trimmed,
+            now_ms,
+            u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
+        ));
+    }
 
     let data_rows: Vec<Vec<String>> = trimmed
         .lines()
@@ -1442,6 +1491,8 @@ pub(super) fn analyze_ephemeral_attachment(
         entra_summary: None,
         m365_summary: None,
         arm_summary: None,
+        cli_summary: None,
+        easm_summary: None,
         entra_category_counts: BTreeMap::new(),
         entra_signals_emitted: 0,
         entra_max_score_x100: 0,
@@ -1490,6 +1541,7 @@ pub(super) fn render_attachment_analysis_markdown(
             md.push_str(&format!("| Credential / lockout failures (`50126`/`50053`/`50034`) | {} | Active brute-force / spray failure volume |\n", s.credential_failure_count));
             md.push_str(&format!("| High-risk Identity Protection events (compromised successes) | {} ({}) | `atRisk`/`high`, `maliciousIPAddress`, `anonymizedIPAddress`, `unlikelyTravel` |\n", s.high_risk_events, s.high_risk_compromises));
             md.push_str(&format!("| IP-fanout Password Spray IPs (with success / NAT dampened) | {} ({} / {}) | Distinct failed accounts per IP with corporate NAT confounder control |\n", s.spray_ips_detected, s.spray_ips_compromised, s.nat_proxy_dampened_ips));
+            md.push_str(&format!("| Distributed IP-Rotated Password Spray Waves | {} | Cross-IP low-and-slow credential spray across >= 4 IPs and >= 6 accounts within 60m |\n", s.distributed_spray_waves));
             md.push_str(&format!("| Impossible Travel users (pairs) | {} ({}) | Haversine >= 500km, >= 800km/h or simultaneous distant sessions |\n", s.impossible_travel_users, s.impossible_travel_pairs));
             md.push_str(&format!("| MFA Fatigue users (`500121` >= 3 in 30m) | {} | Repeated strong-auth denials |\n", s.mfa_fatigue_users));
             md.push_str(&format!("| Post-Denial Breakout users (`>= 5` cred fails -> success in 15m) | {} | Direct `INV-12` compromise transition indicator |\n", s.post_denial_breakout_users));
@@ -1529,6 +1581,7 @@ pub(super) fn render_attachment_analysis_markdown(
             md.push_str(&format!("| 자격증명·계정잠금 오류 (`50126`/`50053`/`50034`) | {} | 브루트포스·스프레이 핵심 실패 모수 |\n", s.credential_failure_count));
             md.push_str(&format!("| 고위험 Identity Protection 이벤트 (성공 동반 침해) | {} (**{}**) | `atRisk`/`high`, `maliciousIPAddress`, `anonymizedIPAddress`, `unlikelyTravel` |\n", s.high_risk_events, s.high_risk_compromises));
             md.push_str(&format!("| IP 팬아웃 Password Spray IP (성공 동반 / 사내 NAT 완화) | {} (**{}** / {}) | IP당 다수 고유 계정 실패 집계 + 사내 공용 NAT 오탐 제어 |\n", s.spray_ips_detected, s.spray_ips_compromised, s.nat_proxy_dampened_ips));
+            md.push_str(&format!("| 분산 IP 회전 Password Spray 파동 | {} | 60분 내 4개 이상 IP에서 6개 이상 계정으로 분산 시도된 저빈도 스프레이 |\n", s.distributed_spray_waves));
             md.push_str(&format!("| Impossible Travel 사용자 (이동 쌍) | {} ({}) | Haversine ≥ 500km, ≥ 800km/h 또는 동시 원거리 세션 |\n", s.impossible_travel_users, s.impossible_travel_pairs));
             md.push_str(&format!("| MFA 피로 공격 의심 사용자 (`500121` 30분 내 ≥ 3회) | {} | 반복적 다단계 인증 거부 버스트 |\n", s.mfa_fatigue_users));
             md.push_str(&format!("| 실패 후 단시간 성공 돌파 (`Post-Denial Breakout`) | **{}** | 15분 내 자격증명 오류 ≥ 5회 직후 성공 (`INV-12` 직결) |\n", s.post_denial_breakout_users));
@@ -1540,6 +1593,10 @@ pub(super) fn render_attachment_analysis_markdown(
         }
     } else if let Some(ref m365) = analysis.m365_summary {
         md.push_str(&render_m365_audit_markdown(analysis, m365, english));
+    } else if let Some(ref cli) = analysis.cli_summary {
+        md.push_str(&render_cli_log_summary_markdown(analysis, cli, english));
+    } else if let Some(ref easm) = analysis.easm_summary {
+        md.push_str(&render_easm_attachment_markdown(analysis, easm, english));
     } else if let Some(ref arm) = analysis.arm_summary {
         if english {
             md.push_str(&format!(
@@ -1718,12 +1775,41 @@ pub(super) async fn api_chat_analyze_attachment(
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
 
-    let analyzed =
-        tokio::task::spawn_blocking(move || analyze_ephemeral_attachment(&raw_name, &body, now_ms))
-            .await;
+    let body_for_analysis = body.clone();
+    let analyzed = tokio::task::spawn_blocking(move || {
+        analyze_ephemeral_attachment(&raw_name, &body_for_analysis, now_ms)
+    })
+    .await;
 
     match analyzed {
-        Ok(Ok(analysis)) => {
+        Ok(Ok(mut analysis)) => {
+            let (now_s, token) = allocate_ephemeral_token();
+            let is_cli_summary = analysis.detected_kind == AttachmentDetectedKind::FdaiCliLogSummary;
+            let is_easm_csv = analysis.detected_kind == AttachmentDetectedKind::EasmInventoryCsv;
+            let xlsx_export_url = if is_cli_summary {
+                if let Some(ref mut cs) = analysis.cli_summary {
+                    cs.export_token = Some(token.clone());
+                }
+                store_ephemeral_cli_summary_export(&token, &analysis.filename, body.to_vec());
+                Some(format!("/api/v4/chat/attachments/{token}/export.xlsx"))
+            } else if is_easm_csv {
+                if let Some(ref mut es) = analysis.easm_summary {
+                    es.export_token = Some(token.clone());
+                    store_ephemeral_easm_export(&token, &analysis.filename, es.report.clone());
+                }
+                Some(format!("/api/v4/chat/attachments/{token}/easm.xlsx"))
+            } else {
+                None
+            };
+            let easm_export_urls = if is_easm_csv {
+                Some(json!({
+                    "html": format!("/api/v4/chat/attachments/{token}/easm.html"),
+                    "pdf": format!("/api/v4/chat/attachments/{token}/easm.pdf"),
+                    "xlsx": format!("/api/v4/chat/attachments/{token}/easm.xlsx"),
+                }))
+            } else {
+                None
+            };
             let meta = json!({
                 "ok": true,
                 "ephemeral_memory_only": true,
@@ -1736,8 +1822,11 @@ pub(super) async fn api_chat_analyze_attachment(
                 "category_counts": analysis.entra_category_counts,
                 "elapsed_ms": analysis.elapsed_ms,
                 "signals_emitted": analysis.entra_signals_emitted,
+                "xlsx_export_supported": is_cli_summary || is_easm_csv,
+                "xlsx_export_url": xlsx_export_url,
+                "easm_export_urls": easm_export_urls,
             });
-            let token = store_ephemeral_analysis(analysis);
+            store_ephemeral_analysis_with_token(now_s, &token, analysis);
             let mut resp_obj = meta;
             if let Some(map) = resp_obj.as_object_mut() {
                 map.insert(String::from("analysis_token"), Value::String(token));

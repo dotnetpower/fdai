@@ -44,6 +44,9 @@ pub enum EntraSignInErrorClass {
     MfaChallengeRequired,
     MfaDenied,
     InvalidClientSecret,
+    ExpiredClientSecret,
+    InvalidClientCertificate,
+    UnregisteredAppOrSp,
     ConditionalAccessBlocked,
     BenignDeviceOrSessionNoise,
     OtherFailure,
@@ -73,6 +76,12 @@ pub struct EntraSignInRecord {
     pub authentication_requirement: String,
     pub app_id: String,
     pub resource_display_name: String,
+    pub sp_credential_key_id: String,
+    pub sp_credential_thumbprint: String,
+    pub managed_identity_type: String,
+    pub federated_credential_id: String,
+    pub service_principal_id: String,
+    pub service_principal_name: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -101,6 +110,13 @@ pub struct EntraSignInDetectionSummary {
     pub parallel_client_bursts: usize,
     pub sp_secret_replay_events: usize,
     pub script_ua_anomalies: usize,
+    pub distributed_spray_waves: usize,
+    pub expired_client_secret_count: usize,
+    pub invalid_client_cert_count: usize,
+    pub unregistered_app_probe_count: usize,
+    pub mfa_block_to_sf_bypass_events: usize,
+    pub cognitive_token_events: usize,
+    pub mfa_fatigue_compromises: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -122,6 +138,9 @@ pub const fn classify_entra_error_code(error_code: i64) -> EntraSignInErrorClass
         50076 | 50079 => EntraSignInErrorClass::MfaChallengeRequired,
         500121 => EntraSignInErrorClass::MfaDenied,
         7000215 => EntraSignInErrorClass::InvalidClientSecret,
+        7000222 => EntraSignInErrorClass::ExpiredClientSecret,
+        700027 | 7000274 | 7000218 => EntraSignInErrorClass::InvalidClientCertificate,
+        700016 => EntraSignInErrorClass::UnregisteredAppOrSp,
         53003 | 53000 | 53001 | 53002 | 530032 => EntraSignInErrorClass::ConditionalAccessBlocked,
         50155 | 70044 | 50140 | 50078 | 50133 | 50074 | 50072 | 50097 | 50158 => {
             EntraSignInErrorClass::BenignDeviceOrSessionNoise
@@ -361,6 +380,13 @@ fn json_bool(val: &Value) -> Option<bool> {
     if let Some(b) = val.as_bool() {
         return Some(b);
     }
+    if let Some(n) = val.as_i64() {
+        return match n {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        };
+    }
     if let Some(s) = val.as_str() {
         let low = s.trim().to_ascii_lowercase();
         if low == "true" || low == "1" {
@@ -373,13 +399,92 @@ fn json_bool(val: &Value) -> Option<bool> {
     None
 }
 
+fn decode_ca_status(row: &Value) -> String {
+    let s = json_str(row, &["conditionalAccessStatus", "ConditionalAccessStatus"]);
+    if !s.is_empty() {
+        return s.to_ascii_lowercase();
+    }
+    for key in ["conditionalAccessStatus", "ConditionalAccessStatus"] {
+        if let Some(n) = row.get(key).and_then(json_i64) {
+            return match n {
+                0 => String::from("success"),
+                1 => String::from("failure"),
+                2 => String::from("notapplied"),
+                _ => String::new(),
+            };
+        }
+    }
+    String::new()
+}
+
+fn decode_risk_state(row: &Value) -> String {
+    let s = json_str(row, &["riskState", "RiskState", "risk_state"]);
+    if !s.is_empty() {
+        return s.to_ascii_lowercase();
+    }
+    for key in ["riskState", "RiskState", "risk_state"] {
+        if let Some(n) = row.get(key).and_then(json_i64) {
+            return match n {
+                0 => String::from("none"),
+                1 => String::from("confirmedsafe"),
+                2 => String::from("remediated"),
+                3 => String::from("dismissed"),
+                4 => String::from("atrisk"),
+                5 => String::from("confirmedcompromised"),
+                _ => String::new(),
+            };
+        }
+    }
+    String::new()
+}
+
+fn decode_risk_level(row: &Value) -> String {
+    let s = json_str(
+        row,
+        &[
+            "riskLevelDuringSignIn",
+            "RiskLevelDuringSignIn",
+            "riskLevelAggregated",
+            "RiskLevelAggregated",
+            "risk_level",
+        ],
+    );
+    if !s.is_empty() {
+        return s.to_ascii_lowercase();
+    }
+    for key in [
+        "riskLevelDuringSignIn",
+        "RiskLevelDuringSignIn",
+        "riskLevelAggregated",
+        "RiskLevelAggregated",
+    ] {
+        if let Some(n) = row.get(key).and_then(json_i64) {
+            return match n {
+                0 => String::from("none"),
+                1 | 10 => String::from("low"),
+                2 | 50 => String::from("medium"),
+                3 | 100 => String::from("high"),
+                _ => String::new(),
+            };
+        }
+    }
+    String::new()
+}
+
 fn extract_error_code(row: &Value) -> Option<i64> {
     if let Some(v) = row.pointer("/status/errorCode") {
         if let Some(code) = json_i64(v) {
             return Some(code);
         }
     }
-    for key in ["status.errorCode", "ResultType", "resultType", "errorCode", "error_code"] {
+    for key in [
+        "status.errorCode",
+        "ErrorCode",
+        "ResultType",
+        "resultType",
+        "errorCode",
+        "error_code",
+    ] {
         if let Some(v) = row.get(key) {
             if let Some(code) = json_i64(v) {
                 return Some(code);
@@ -394,12 +499,14 @@ fn extract_geo_coords(row: &Value) -> (Option<f64>, Option<f64>) {
         .pointer("/location/geoCoordinates/latitude")
         .or_else(|| row.get("location.geoCoordinates.latitude"))
         .or_else(|| row.pointer("/LocationDetails/geoCoordinates/latitude"))
+        .or_else(|| row.get("Latitude"))
         .or_else(|| row.get("latitude"))
         .and_then(json_f64);
     let lon = row
         .pointer("/location/geoCoordinates/longitude")
         .or_else(|| row.get("location.geoCoordinates.longitude"))
         .or_else(|| row.pointer("/LocationDetails/geoCoordinates/longitude"))
+        .or_else(|| row.get("Longitude"))
         .or_else(|| row.get("longitude"))
         .and_then(json_f64);
     match (lat, lon) {
@@ -419,7 +526,10 @@ fn extract_country(row: &Value) -> String {
     {
         return c.to_ascii_uppercase();
     }
-    let fallback = json_str(row, &["Location", "origin_country", "countryOrRegion", "country"]);
+    let fallback = json_str(
+        row,
+        &["Country", "Location", "origin_country", "countryOrRegion", "country"],
+    );
     if !fallback.is_empty() {
         return fallback.to_ascii_uppercase();
     }
@@ -442,6 +552,7 @@ pub fn parse_entra_signin_record_from_json(row: &Value, default_ts_ms: i64) -> E
     if ts == default_ts_ms {
         for k in [
             "createdDateTime",
+            "Timestamp",
             "TimeGenerated",
             "timeGenerated",
             "activityDateTime",
@@ -464,6 +575,8 @@ pub fn parse_entra_signin_record_from_json(row: &Value, default_ts_ms: i64) -> E
             &[
                 "userPrincipalName",
                 "UserPrincipalName",
+                "AccountUpn",
+                "AlternateSignInName",
                 "user_principal_name",
                 "servicePrincipalName",
                 "ServicePrincipalName",
@@ -476,7 +589,9 @@ pub fn parse_entra_signin_record_from_json(row: &Value, default_ts_ms: i64) -> E
             row.pointer("/initiatedBy/user/userPrincipalName")
                 .or_else(|| row.pointer("/initiatedBy/app/displayName"))
                 .or_else(|| row.get("appDisplayName"))
+                .or_else(|| row.get("Application"))
                 .or_else(|| row.get("appId"))
+                .or_else(|| row.get("ApplicationId"))
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .unwrap_or("")
@@ -493,10 +608,12 @@ pub fn parse_entra_signin_record_from_json(row: &Value, default_ts_ms: i64) -> E
     let is_managed = row
         .pointer("/deviceDetail/isManaged")
         .or_else(|| row.get("deviceDetail.isManaged"))
+        .or_else(|| row.get("IsManaged"))
         .and_then(json_bool);
     let is_compliant = row
         .pointer("/deviceDetail/isCompliant")
         .or_else(|| row.get("deviceDetail.isCompliant"))
+        .or_else(|| row.get("IsCompliant"))
         .and_then(json_bool);
 
     EntraSignInRecord {
@@ -505,23 +622,9 @@ pub fn parse_entra_signin_record_from_json(row: &Value, default_ts_ms: i64) -> E
         ip_address: ip,
         error_code,
         explicit_failure,
-        conditional_access_status: json_str(
-            row,
-            &["conditionalAccessStatus", "ConditionalAccessStatus"],
-        )
-        .to_ascii_lowercase(),
-        risk_state: json_str(row, &["riskState", "RiskState", "risk_state"]).to_ascii_lowercase(),
-        risk_level_during_signin: json_str(
-            row,
-            &[
-                "riskLevelDuringSignIn",
-                "RiskLevelDuringSignIn",
-                "riskLevelAggregated",
-                "RiskLevelAggregated",
-                "risk_level",
-            ],
-        )
-        .to_ascii_lowercase(),
+        conditional_access_status: decode_ca_status(row),
+        risk_state: decode_risk_state(row),
+        risk_level_during_signin: decode_risk_level(row),
         risk_detail: json_str(row, &["riskDetail", "RiskDetail", "risk_detail"]).to_ascii_lowercase(),
         risk_event_types: extract_risk_event_types_from_value(row),
         country_or_region: extract_country(row),
@@ -529,7 +632,7 @@ pub fn parse_entra_signin_record_from_json(row: &Value, default_ts_ms: i64) -> E
         longitude,
         user_agent: json_str(row, &["userAgent", "UserAgent", "user_agent"]).to_string(),
         client_app_used: json_str(row, &["clientAppUsed", "ClientAppUsed"]).to_string(),
-        app_display_name: json_str(row, &["appDisplayName", "AppDisplayName"]).to_string(),
+        app_display_name: json_str(row, &["appDisplayName", "AppDisplayName", "Application"]).to_string(),
         is_managed,
         is_compliant,
         authentication_protocol: json_str(
@@ -542,10 +645,49 @@ pub fn parse_entra_signin_record_from_json(row: &Value, default_ts_ms: i64) -> E
             &["authenticationRequirement", "AuthenticationRequirement"],
         )
         .to_ascii_lowercase(),
-        app_id: json_str(row, &["appId", "AppId", "servicePrincipalId"]).to_string(),
+        app_id: json_str(row, &["appId", "AppId", "ApplicationId", "servicePrincipalId"]).to_string(),
         resource_display_name: json_str(
             row,
-            &["resourceDisplayName", "ResourceDisplayName", "resourceId"],
+            &["resourceDisplayName", "ResourceDisplayName", "resourceId", "ResourceId"],
+        )
+        .to_string(),
+        sp_credential_key_id: json_str(
+            row,
+            &[
+                "servicePrincipalCredentialKeyId",
+                "ServicePrincipalCredentialKeyId",
+                "credentialKeyId",
+                "CredentialKeyId",
+            ],
+        )
+        .to_string(),
+        sp_credential_thumbprint: json_str(
+            row,
+            &[
+                "servicePrincipalCredentialThumbprint",
+                "ServicePrincipalCredentialThumbprint",
+                "thumbprint",
+            ],
+        )
+        .to_string(),
+        managed_identity_type: json_str(
+            row,
+            &["managedIdentityType", "ManagedIdentityType"],
+        )
+        .to_string(),
+        federated_credential_id: json_str(
+            row,
+            &["federatedCredentialId", "FederatedCredentialId"],
+        )
+        .to_string(),
+        service_principal_id: json_str(
+            row,
+            &["servicePrincipalId", "ServicePrincipalId"],
+        )
+        .to_string(),
+        service_principal_name: json_str(
+            row,
+            &["servicePrincipalName", "ServicePrincipalName"],
         )
         .to_string(),
     }
@@ -815,6 +957,7 @@ pub fn parse_entra_signin_csv(csv_text: &str, default_ts_ms: i64) -> Vec<EntraSi
             authentication_requirement: col_val(&cols, cmap.auth_req).to_ascii_lowercase(),
             app_id: col_val(&cols, cmap.app_id).to_string(),
             resource_display_name: col_val(&cols, cmap.resource_name).to_string(),
+            ..EntraSignInRecord::default()
         });
     }
     out
@@ -921,6 +1064,15 @@ pub fn evaluate_entra_signin_records(
             EntraSignInErrorClass::MfaDenied => summary.mfa_denied_count += 1,
             EntraSignInErrorClass::InvalidClientSecret => {
                 summary.invalid_client_secret_count += 1
+            }
+            EntraSignInErrorClass::ExpiredClientSecret => {
+                summary.expired_client_secret_count += 1
+            }
+            EntraSignInErrorClass::InvalidClientCertificate => {
+                summary.invalid_client_cert_count += 1
+            }
+            EntraSignInErrorClass::UnregisteredAppOrSp => {
+                summary.unregistered_app_probe_count += 1
             }
             EntraSignInErrorClass::ConditionalAccessBlocked => summary.ca_blocked_count += 1,
             EntraSignInErrorClass::BenignDeviceOrSessionNoise => {
@@ -1516,5 +1668,42 @@ mod tests {
             .find(|s| s.actor_id == "malip@example.invalid")
             .expect("maliciousIPAddress signal");
         assert!(malip.anomaly_score_x100 > unfam.anomaly_score_x100);
+    }
+
+    #[test]
+    fn parses_defender_advanced_hunting_entra_signin_events_with_numeric_enums() {
+        let row = serde_json::json!({
+            "Timestamp": "2026-12-07T05:00:12.345Z",
+            "AccountUpn": "hunting.user@example.invalid",
+            "IPAddress": "198.51.100.42",
+            "ErrorCode": 53003,
+            "ConditionalAccessStatus": 1,
+            "RiskState": 4,
+            "RiskLevelAggregated": 3,
+            "IsManaged": 0,
+            "IsCompliant": 1,
+            "Country": "KR",
+            "Latitude": 37.5665,
+            "Longitude": 126.9780,
+            "Application": "Graph Explorer",
+            "ApplicationId": "00000003-0000-0000-c000-000000000000",
+            "ResourceDisplayName": "Microsoft Graph",
+            "AuthenticationRequirement": "singleFactorAuthentication",
+            "LogonType": "[\"nonInteractiveUser\"]"
+        });
+        let rec = parse_entra_signin_record_from_json(&row, 0);
+        assert!(rec.timestamp_ms > 1_700_000_000_000);
+        assert_eq!(rec.user_principal_name, "hunting.user@example.invalid");
+        assert_eq!(rec.ip_address, "198.51.100.42");
+        assert_eq!(rec.error_code, Some(53003));
+        assert_eq!(rec.conditional_access_status, "failure");
+        assert_eq!(rec.risk_state, "atrisk");
+        assert_eq!(rec.risk_level_during_signin, "high");
+        assert_eq!(rec.is_managed, Some(false));
+        assert_eq!(rec.is_compliant, Some(true));
+        assert_eq!(rec.country_or_region, "KR");
+        assert_eq!(rec.app_display_name, "Graph Explorer");
+        assert_eq!(rec.app_id, "00000003-0000-0000-c000-000000000000");
+        assert!(rec.latitude.is_some() && rec.longitude.is_some());
     }
 }

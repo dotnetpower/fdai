@@ -35,7 +35,7 @@ pub const L7_WAF_AND_APP_HTTP_DETECTION_KQL: &str = concat!(
     "statusCode=toint(coalesce(column_ifexists('HttpStatus', 0), column_ifexists('httpStatus_d', 0), column_ifexists('ScStatus', 0))), ",
     "ruleMatch=coalesce(column_ifexists('Message', ''), column_ifexists('RuleId', ''), column_ifexists('ruleId_s', ''), ''), ",
     "resourceId=coalesce(column_ifexists('_ResourceId', ''), column_ifexists('ResourceId', ''), 'l7-web-surface') ",
-    "| limit 1000"
+    "| order by TimeGenerated desc | take 5000"
 );
 
 /// KQL query for Entra SigninLogs, Service Principal Sign-Ins, AuditLogs, and Microsoft Graph Activity Logs.
@@ -94,7 +94,7 @@ pub const DEFENDER_XDR_AGENTIC_DETECTION_KQL: &str = concat!(
     "folderPath=coalesce(column_ifexists('FolderPath', ''), ''), ",
     "actor=coalesce(column_ifexists('AccountName', ''), column_ifexists('CompromisedEntity', ''), column_ifexists('DeviceName', ''), 'unknown-host'), ",
     "resourceId=coalesce(column_ifexists('_ResourceId', ''), column_ifexists('DeviceId', ''), 'defender-xdr') ",
-    "| limit 1000"
+    "| order by TimeGenerated desc | take 5000"
 );
 
 /// KQL query for Dataplane PII/Secret bulk access velocity across Storage, Key Vault, DB, and APIM.
@@ -105,7 +105,7 @@ pub const DATAPLANE_PII_HARVEST_KQL: &str = concat!(
     "resourceId=coalesce(column_ifexists('_ResourceId', ''), column_ifexists('ResourceId', ''), 'dataplane-store'), ",
     "operation=coalesce(column_ifexists('OperationName', ''), column_ifexists('operation_Name', ''), ''), ",
     "exportedRecords=tolong(coalesce(column_ifexists('ResponseBodySize', 0), column_ifexists('RowCount', 0), 1)) ",
-    "| limit 1000"
+    "| order by TimeGenerated desc | take 5000"
 );
 
 mod ddos_detector;
@@ -122,9 +122,11 @@ pub use ddos_detector::{
     L7_HTTP_FLOOD_AGGREGATE_KQL,
 };
 pub use entra_and_xdr::{
-    extract_dataplane_pii_harvest_signals, parse_ai_llm_and_mcp_logs,
-    parse_defender_xdr_and_edr_alerts, parse_entra_and_graph_agentic_logs,
-    parse_entra_signin_csv_logs, parse_k8s_and_supply_chain_logs, parse_m365_audit_csv_logs,
+    extract_ai_agent_telemetry_deltas, extract_dataplane_pii_harvest_signals,
+    merge_ai_agent_telemetry_deltas, parse_ai_agent_discovery_telemetry_logs,
+    parse_ai_llm_and_mcp_logs, parse_defender_xdr_and_edr_alerts,
+    parse_entra_and_graph_agentic_logs, parse_entra_signin_csv_logs,
+    parse_k8s_and_supply_chain_logs, parse_m365_audit_csv_logs,
 };
 pub use l7_and_deception::parse_l7_web_and_waf_logs;
 pub use live_collect::{

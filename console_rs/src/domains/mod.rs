@@ -3,6 +3,7 @@
 //! are mounted inline across existing domains without adding a 9th top-level rail menu.
 
 pub mod advisor;
+pub(crate) mod advisor_xlsx;
 pub mod agent_gateway;
 pub mod agents;
 pub mod changes;

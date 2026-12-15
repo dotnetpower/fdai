@@ -420,11 +420,21 @@
     }, 55000);
     resetIdleWatchdog(25000);
 
+    let attachedXlsxExport = null;
     try {
       if (p.attachmentFile && typeof p.attachmentFile === "object" && typeof p.attachmentFile.size === "number") {
         const up = await uploadAttachmentForAnalysis(p.attachmentFile, turnCtrl.signal);
         if (up && up.analysis_token) {
           reqBody.attachment_analysis_token = String(up.analysis_token);
+        }
+        if (up && up.xlsx_export_supported && up.xlsx_export_url) {
+          const safeUrl = safeInternalHref(up.xlsx_export_url, "");
+          if (safeUrl) {
+            attachedXlsxExport = {
+              url: safeUrl,
+              filename: String(up.filename || "fdai-log-summary.json"),
+            };
+          }
         }
       }
       const resp = await fetch("/api/v4/chat/stream", {
@@ -521,6 +531,48 @@
           surfaceSlot.hidden = true;
         }
       }
+      if (attachedXlsxExport && attachedXlsxExport.url) {
+        const isEn = typeof document !== "undefined" && document.documentElement && document.documentElement.lang === "en";
+        const primaryLang = isEn ? "en" : "ko";
+        const secondaryLang = isEn ? "ko" : "en";
+        const actionBar = el(
+          "div",
+          {
+            className: "chat-xlsx-export-bar",
+            "data-cli-summary-xlsx-bar": "1",
+            style: "display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px;padding:8px 12px;border:1px solid var(--border-subtle,#d8dee9);border-radius:8px;font-size:12px;",
+          },
+          [
+            el("span", { style: "font-weight:600;" }, tUi("Executive Excel 보고서", "Executive Excel Report")),
+            el(
+              "a",
+              {
+                href: safeInternalHref(`${attachedXlsxExport.url}?lang=${primaryLang}`, "/overview/dashboard"),
+                download: "",
+                className: "btn btn-sm",
+                style: "padding:3px 10px;border:1px solid var(--border-subtle,#cbd5e1);border-radius:6px;text-decoration:none;font-weight:500;",
+              },
+              tUi("Excel (.xlsx) 다운로드", "Download Excel (.xlsx)")
+            ),
+            el(
+              "a",
+              {
+                href: safeInternalHref(`${attachedXlsxExport.url}?lang=${secondaryLang}`, "/overview/dashboard"),
+                download: "",
+                className: "btn btn-sm",
+                style: "padding:3px 8px;border:1px solid var(--border-subtle,#cbd5e1);border-radius:6px;text-decoration:none;opacity:0.85;",
+              },
+              isEn ? "한국어 (.xlsx)" : "English (.xlsx)"
+            ),
+            el(
+              "span",
+              { style: "opacity:0.7;" },
+              tUi("Zero-PII 메모리 전용 생성", "Zero-PII in-memory export")
+            ),
+          ]
+        );
+        proseWrap.appendChild(actionBar);
+      }
       if (pendingDonePayload) {
         finalizeTurnUi(pendingDonePayload);
       } else {
@@ -583,6 +635,183 @@
   }
 
   const MAX_CLIENT_ATTACHMENT_BYTES = 160 * 1024 * 1024;
+  const RELEASE_HUB_BASE_URL = "https://hub.msfdai.com";
+  const CLI_ARCHIVE_EXT_RE = /\.(?:tar\.gz|tar\.zst|tar\.bz2|tar\.xz|tgz|gz|gzip|zst|zstd|zip|tar|bz2|xz)$/i;
+
+  function formatHumanBytes(bytes) {
+    const n = Number(bytes) || 0;
+    if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MiB`;
+    if (n >= 1024) return `${Math.max(1, Math.round(n / 1024)).toLocaleString()} KiB`;
+    return `${n} B`;
+  }
+
+  function detectClientCliTarget() {
+    const ua = String(navigator.userAgent || "").toLowerCase();
+    const plat = String((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "").toLowerCase();
+    const isArm = ua.includes("arm64") || ua.includes("aarch64") || plat.includes("arm");
+    if (plat.includes("win") || ua.includes("windows")) return "windows-x86_64";
+    if (plat.includes("mac") || ua.includes("mac os")) return isArm ? "darwin-aarch64" : "darwin-x86_64";
+    return isArm ? "linux-aarch64" : "linux-x86_64";
+  }
+
+  function buildCliInstallCommand(target) {
+    if (target === "windows-x86_64") {
+      return `& ([scriptblock]::Create((irm ${RELEASE_HUB_BASE_URL}/install.ps1))) -Tool fdai-log`;
+    }
+    return `curl -fsSL ${RELEASE_HUB_BASE_URL}/install | sh -s -- --tool fdai-log`;
+  }
+
+  function sanitizeCliArgFilename(rawName) {
+    const base = String(rawName || "logs.jsonl.gz").replace(/\\/g, "/").split("/").pop() || "logs.jsonl.gz";
+    return base.replace(/["`$\\;\r\n|&<>]/g, "_").slice(0, 160);
+  }
+
+  async function sniffArchiveKindLocal(file) {
+    const name = String((file && file.name) || "");
+    const low = name.toLowerCase();
+    if (low.endsWith(".tar.gz") || low.endsWith(".tgz")) return "TAR.GZ";
+    if (low.endsWith(".gz") || low.endsWith(".gzip")) return "GZIP";
+    if (low.endsWith(".zst") || low.endsWith(".zstd") || low.endsWith(".tar.zst")) return "ZSTD";
+    if (low.endsWith(".zip")) return "ZIP";
+    if (low.endsWith(".tar")) return "TAR";
+    if (low.endsWith(".bz2") || low.endsWith(".tar.bz2")) return "BZIP2";
+    if (low.endsWith(".xz") || low.endsWith(".tar.xz")) return "XZ";
+    if (low.endsWith(".xlsx")) return "";
+    try {
+      if (file && typeof file.slice === "function") {
+        const buf = await file.slice(0, 512).arrayBuffer();
+        const b = new Uint8Array(buf);
+        if (b.length >= 2 && b[0] === 0x1f && b[1] === 0x8b) return "GZIP";
+        if (b.length >= 4 && b[0] === 0x28 && b[1] === 0xb5 && b[2] === 0x2f && b[3] === 0xfd) return "ZSTD";
+        if (b.length >= 4 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04) return "ZIP";
+        if (b.length >= 3 && b[0] === 0x42 && b[1] === 0x5a && b[2] === 0x68) return "BZIP2";
+        if (b.length >= 6 && b[0] === 0xfd && b[1] === 0x37 && b[2] === 0x7a && b[3] === 0x58 && b[4] === 0x5a) return "XZ";
+        if (b.length >= 263 && b[257] === 0x75 && b[258] === 0x73 && b[259] === 0x74 && b[260] === 0x61 && b[261] === 0x72) return "TAR";
+      }
+    } catch (_e) {
+      // Best-effort local magic sniff only.
+    }
+    return "";
+  }
+
+  async function inspectAttachmentPreflight(file) {
+    const safeName = sanitizeCliArgFilename(file && file.name);
+    const sizeBytes = Number((file && file.size) || 0);
+    const archiveKind = await sniffArchiveKindLocal(file);
+    const isOversize = sizeBytes > MAX_CLIENT_ATTACHMENT_BYTES;
+    const isCompressed = Boolean(archiveKind) || CLI_ARCHIVE_EXT_RE.test(safeName);
+    const offloadToCli = isOversize || isCompressed;
+    const osTarget = detectClientCliTarget();
+    const downloadUrl = `${RELEASE_HUB_BASE_URL}/v1/downloads/fdai-log/${osTarget}`;
+    const cliPath = `./${safeName}`;
+    return {
+      offloadToCli,
+      reason: isOversize && isCompressed ? "oversize_and_compressed" : isOversize ? "oversize" : isCompressed ? "compressed" : "ok",
+      filename: safeName,
+      sizeBytes,
+      sizeLabel: formatHumanBytes(sizeBytes),
+      kindLabel: archiveKind || (safeName.includes(".") ? safeName.split(".").pop().toUpperCase() : "LOG"),
+      osTarget,
+      downloadUrl,
+      installCmd: buildCliInstallCommand(osTarget),
+      inspectCmd: `fdai-log inspect "${cliPath}"`,
+      interactiveCmd: `fdai-log interactive "${cliPath}"`,
+      analyzeCmd: `fdai-log analyze "${cliPath}" --date YYYY-MM-DD --time-range 00:00-23:59 --report-html ./fdai-report.html --summary-json ./fdai-summary.json`,
+    };
+  }
+
+  function buildCliOffloadGuidanceCard(info, onDismiss) {
+    const targets = ["linux-x86_64", "linux-aarch64", "darwin-aarch64", "darwin-x86_64", "windows-x86_64"];
+    let activeTarget = info.osTarget || "linux-x86_64";
+    const card = el("div", {
+      className: "fdai-cli-offload-card",
+      role: "status",
+      style: "margin:8px 0;padding:12px 14px;border:1px solid var(--cs-border, #d8dee6);border-radius:10px;background:var(--cs-surface-subtle, var(--cs-card, #ffffff));color:var(--cs-text, inherit);display:grid;gap:8px;font-size:12.5px;line-height:1.5;",
+    });
+
+    const headRow = el("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;" });
+    const titleWrap = el("div", { style: "display:flex;align-items:center;gap:6px;flex-wrap:wrap;" });
+    titleWrap.appendChild(makeBadge(tUi("로컬 CLI 스트리밍 권장", "Local CLI Streaming Recommended"), "sec"));
+    titleWrap.appendChild(el("strong", {}, `${info.filename} (${info.sizeLabel} · ${info.kindLabel})`));
+    headRow.appendChild(titleWrap);
+    if (typeof onDismiss === "function") {
+      const closeBtn = el("button", {
+        type: "button",
+        "aria-label": tUi("안내 닫기", "Dismiss guidance"),
+        style: "border:1px solid var(--cs-border, #d8dee6);background:transparent;color:inherit;border-radius:6px;padding:2px 8px;cursor:pointer;font-size:12px;",
+      }, "×");
+      closeBtn.addEventListener("click", () => onDismiss(card));
+      headRow.appendChild(closeBtn);
+    }
+    card.appendChild(headRow);
+
+    card.appendChild(el("p", { style: "margin:0;color:var(--cs-text-muted, inherit);" }, tUi(
+      "네트워크로 1바이트도 업로드하지 않았습니다. 160 MiB 초과 또는 압축 로그(최대 수백 GB)는 원본 분할 없이 로컬 Pure-Rust CLI(fdai-log)로 날짜·시간 범위를 확인해 분석하세요.",
+      "Zero bytes were uploaded. Files over 160 MiB or compressed archives (up to hundreds of GB) should be analyzed locally without manual splitting using the Pure-Rust CLI (fdai-log)."
+    )));
+
+    const osRow = el("div", { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap;" });
+    osRow.appendChild(el("span", { style: "font-weight:600;" }, tUi("1) CLI 다운로드 (서명 검증):", "1) Download signed CLI:")));
+    const targetSel = el("select", {
+      "aria-label": tUi("대상 OS/아키텍처", "Target OS/architecture"),
+      style: "border:1px solid var(--cs-border, #d8dee6);border-radius:6px;padding:3px 6px;background:var(--cs-card, transparent);color:inherit;font-size:12px;",
+    });
+    for (const t of targets) {
+      const opt = el("option", { value: t }, t);
+      if (t === activeTarget) opt.selected = true;
+      targetSel.appendChild(opt);
+    }
+    const dlLink = el("a", {
+      href: `${RELEASE_HUB_BASE_URL}/v1/downloads/fdai-log/${activeTarget}`,
+      target: "_blank",
+      rel: "noopener noreferrer",
+      style: "font-weight:600;text-decoration:underline;color:var(--cs-link, inherit);",
+    }, `${RELEASE_HUB_BASE_URL}/v1/downloads/fdai-log/${activeTarget}`);
+    osRow.appendChild(targetSel);
+    osRow.appendChild(dlLink);
+    card.appendChild(osRow);
+
+    const makeCmdRow = (labelKo, labelEn, initialCmd) => {
+      const wrap = el("div", { style: "display:grid;gap:3px;" });
+      wrap.appendChild(el("span", { style: "font-size:11.5px;color:var(--cs-text-muted, inherit);" }, tUi(labelKo, labelEn)));
+      const box = el("div", { style: "display:flex;align-items:center;gap:6px;border:1px solid var(--cs-border, #d8dee6);border-radius:7px;padding:5px 8px;background:var(--cs-code-bg, rgba(127,127,127,0.06));" });
+      const codeEl = el("code", { style: "flex:1;overflow-x:auto;white-space:nowrap;font-family:var(--cs-mono, monospace);font-size:11.5px;" }, initialCmd);
+      const copyBtn = el("button", {
+        type: "button",
+        style: "border:1px solid var(--cs-border, #d8dee6);border-radius:6px;padding:2px 8px;background:var(--cs-card, transparent);color:inherit;cursor:pointer;font-size:11.5px;flex-shrink:0;",
+      }, tUi("복사", "Copy"));
+      copyBtn.addEventListener("click", () => copyWithFeedback(copyBtn, codeEl.textContent || ""));
+      box.appendChild(codeEl);
+      box.appendChild(copyBtn);
+      wrap.appendChild(box);
+      return { wrap, codeEl };
+    };
+
+    const installRow = makeCmdRow("설치 명령어 (SHA-256 검증 포함)", "Install command (with SHA-256 verification)", buildCliInstallCommand(activeTarget));
+    const inspectRow = makeCmdRow("2) 날짜·시간 범위 및 이상 날짜 스파이크 확인 (원본 분할 불필요)", "2) Inspect date/time coverage & anomaly spikes (no manual splitting)", info.inspectCmd);
+    const interRow = makeCmdRow("3) 대화형 날짜/시간 선택 정밀 분석 (HTML/MD + Zero-PII 요약 JSON 생성)", "3) Interactive date/time picker & deep analysis (HTML/MD + Zero-PII summary JSON)", info.interactiveCmd);
+    const analyzeRow = makeCmdRow("비대화형 배치 실행 예시", "Non-interactive batch example", info.analyzeCmd);
+
+    targetSel.addEventListener("change", () => {
+      activeTarget = targetSel.value;
+      const nextUrl = `${RELEASE_HUB_BASE_URL}/v1/downloads/fdai-log/${activeTarget}`;
+      dlLink.href = nextUrl;
+      dlLink.textContent = nextUrl;
+      installRow.codeEl.textContent = buildCliInstallCommand(activeTarget);
+    });
+
+    card.appendChild(installRow.wrap);
+    card.appendChild(inspectRow.wrap);
+    card.appendChild(interRow.wrap);
+    card.appendChild(analyzeRow.wrap);
+    card.appendChild(el("div", { style: "font-size:11.5px;color:var(--cs-text-muted, inherit);" }, tUi(
+      "4) 분석 완료 후 생성된 수십 KB의 Zero-PII 요약 파일(./fdai-summary.json)을 이 채팅창에 첨부하면 AI 브리핑과 대응 플레이북으로 바로 이어갈 수 있습니다.",
+      "4) After analysis, attach the tiny Zero-PII summary file (./fdai-summary.json) right back here for AI executive briefing and remediation playbooks."
+    )));
+    return card;
+  }
+
   async function uploadAttachmentForAnalysis(file, signal) {
     if (!file || typeof file.size !== "number" || file.size <= 0) {
       const e = new Error("empty_attachment");
@@ -616,6 +845,8 @@
 
   window.fdaiChatEngine = {
     el,
+    inspectAttachmentPreflight,
+    buildCliOffloadGuidanceCard,
     uploadAttachmentForAnalysis,
     makeBadge,
     setBadge,

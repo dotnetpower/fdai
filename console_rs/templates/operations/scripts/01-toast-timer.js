@@ -1059,6 +1059,7 @@
           pageSizes: opts?.pageSizes,
           sticky: Boolean(opts?.sticky),
           ariaLabel: opts?.ariaLabel || "테이블 페이지 이동",
+          scrollTarget: opts?.scrollTarget || (() => host.closest(".surface-card, .ops-wb-pane, .panel-view")?.querySelector(".ops-toolbar, table, .kanban-board") || host.previousElementSibling),
           onPageChange,
           onPageSizeChange: opts?.onPageSizeChange
         });

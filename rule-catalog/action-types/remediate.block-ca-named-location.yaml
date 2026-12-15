@@ -1,7 +1,7 @@
 schema_version: 1.0.0
 name: remediate.block-ca-named-location
 version: 1.0.0
-operation: restrict
+operation: update
 interfaces:
 - ControlPlane
 - IdempotentByKey

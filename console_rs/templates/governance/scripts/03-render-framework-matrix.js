@@ -184,7 +184,12 @@
           onPageChange: (nextPage) => {
             window.__govFwPage = nextPage;
             renderFrameworkMatrix(fwKey);
-            document.getElementById("govFwToolbar")?.scrollIntoView({ behavior: "smooth", block: "start" });
+            const fwAnchor = document.getElementById("govFwToolbar");
+            if (fwAnchor && typeof window.fdaiFastScrollTo === "function") {
+              window.fdaiFastScrollTo(fwAnchor, { block: "start" });
+            } else {
+              fwAnchor?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }
           },
           onPageSizeChange: (nextSize) => {
             window.__govFwPageSize = nextSize;
@@ -283,8 +288,13 @@
       if (main) main.addEventListener("scroll", onScroll, { passive: true });
       if (topBtn) {
         topBtn.addEventListener("click", () => {
-          if (panel.scrollTop > 0) panel.scrollTo({ top: 0, behavior: "smooth" });
-          if (main && main.scrollTop > 0) main.scrollTo({ top: 0, behavior: "smooth" });
+          if (typeof window.fdaiFastScrollTo === "function") {
+            if (panel.scrollTop > 0) window.fdaiFastScrollTo(panel, { top: 0 });
+            if (main && main.scrollTop > 0) window.fdaiFastScrollTo(main, { top: 0 });
+          } else {
+            if (panel.scrollTop > 0) panel.scrollTo({ top: 0, behavior: "smooth" });
+            if (main && main.scrollTop > 0) main.scrollTo({ top: 0, behavior: "smooth" });
+          }
         });
       }
       if (typeof ResizeObserver === "function") {

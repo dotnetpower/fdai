@@ -35,9 +35,18 @@ pub const SUBSCRIPTION_DEFENSE_KQL: &str = concat!(
     "| where type in~ (",
     "'microsoft.keyvault/vaults',",
     "'microsoft.dbforpostgresql/flexibleservers',",
+    "'microsoft.dbformysql/flexibleservers',",
     "'microsoft.sql/servers',",
+    "'microsoft.sql/managedinstances',",
+    "'microsoft.azurearcdata/sqlserverinstances',",
     "'microsoft.documentdb/databaseaccounts',",
+    "'microsoft.kusto/clusters',",
+    "'microsoft.cache/redis',",
+    "'microsoft.cache/redisenterprise',",
     "'microsoft.storage/storageaccounts',",
+    "'microsoft.compute/disks',",
+    "'microsoft.compute/snapshots',",
+    "'microsoft.compute/restorepointcollections',",
     "'microsoft.containerservice/managedclusters',",
     "'microsoft.containerregistry/registries',",
     "'microsoft.cognitiveservices/accounts',",
@@ -45,19 +54,41 @@ pub const SUBSCRIPTION_DEFENSE_KQL: &str = concat!(
     "'microsoft.compute/virtualmachines',",
     "'microsoft.app/containerapps',",
     "'microsoft.web/sites',",
+    "'microsoft.apimanagement/service',",
     "'microsoft.network/networksecuritygroups',",
+    "'microsoft.network/applicationsecuritygroups',",
+    "'microsoft.network/applicationgateways',",
+    "'microsoft.network/azurefirewalls',",
+    "'microsoft.network/firewallpolicies',",
+    "'microsoft.network/frontdoorwebapplicationfirewallpolicies',",
+    "'microsoft.network/applicationgatewaywebapplicationfirewallpolicies',",
+    "'microsoft.network/bastionhosts',",
+    "'microsoft.network/vpngateways',",
+    "'microsoft.network/virtualnetworkgateways',",
+    "'microsoft.network/virtualhubs',",
+    "'microsoft.network/privateendpoints',",
+    "'microsoft.network/dnszones',",
+    "'microsoft.network/routetables',",
     "'microsoft.operationalinsights/workspaces',",
+    "'microsoft.insights/components',",
     "'microsoft.managedidentity/userassignedidentities',",
     "'microsoft.compute/virtualmachinescalesets',",
     "'microsoft.logic/workflows',",
     "'microsoft.automation/automationaccounts',",
+    "'microsoft.datafactory/factories',",
     "'microsoft.network/natgateways',",
     "'microsoft.network/virtualnetworks',",
     "'microsoft.saas/resources',",
     "'microsoft.authorization/policyexemptions',",
-    "'microsoft.authorization/roledefinitions',",
     "'microsoft.machinelearningservices/workspaces',",
+    "'microsoft.search/searchservices',",
+    "'microsoft.servicebus/namespaces',",
+    "'microsoft.eventhub/namespaces',",
+    "'microsoft.eventgrid/namespaces',",
+    "'microsoft.batch/batchaccounts',",
     "'microsoft.batch/batchaccounts/pools',",
+    "'microsoft.databricks/workspaces',",
+    "'microsoft.synapse/workspaces',",
     "'microsoft.app/managedenvironments',",
     "'microsoft.network/privatednszones',",
     "'microsoft.eventgrid/topics',",
@@ -68,10 +99,51 @@ pub const SUBSCRIPTION_DEFENSE_KQL: &str = concat!(
     "'microsoft.network/frontdoors',",
     "'microsoft.network/publicipaddresses',",
     "'microsoft.web/sites/slots',",
-    "'microsoft.network/loadbalancers'",
+    "'microsoft.network/loadbalancers',",
+    "'microsoft.codesigning/codesigningaccounts',",
+    "'microsoft.purview/accounts',",
+    "'microsoft.fabric/capacities',",
+    "'microsoft.awsconnector/s3buckets',",
+    "'microsoft.awsconnector/s3bucketpolicies',",
+    "'microsoft.hybridconnectivity/publiccloudconnectors',",
+    "'microsoft.devices/iothubs',",
+    "'microsoft.devices/provisioningservices',",
+    "'microsoft.digitaltwins/digitaltwinsinstances',",
+    "'microsoft.signalrservice/signalr',",
+    "'microsoft.maps/accounts',",
+    "'microsoft.deviceupdate/accounts',",
+    "'microsoft.videoindexer/accounts',",
+    "'microsoft.appconfiguration/configurationstores',",
+    "'microsoft.app/jobs',",
+    "'microsoft.web/staticsites',",
+    "'microsoft.communication/communicationservices',",
+    "'microsoft.streamanalytics/streamingjobs',",
+    "'microsoft.web/connections'",
     ") ",
-    "| project id, type, name, location, sku, plan, resourceGroup, properties, identity, tags ",
-    "| limit 1000"
+    "| project id, type, name, location, sku, plan, resourceGroup, properties, identity, tags"
+);
+
+/// Canonical ARG query against `AuthorizationResources` for RBAC role assignments & custom role definitions.
+pub const SUBSCRIPTION_AUTHORIZATION_KQL: &str = concat!(
+    "AuthorizationResources ",
+    "| where type in~ ('microsoft.authorization/roleassignments','microsoft.authorization/roledefinitions') ",
+    "| project id, type, name, subscriptionId, resourceGroup, properties"
+);
+
+/// Canonical ARG query against `securityresources` for Defender for Cloud assessments & CVE/TVM sub-assessments.
+pub const DEFENDER_ASSESSMENTS_KQL: &str = concat!(
+    "securityresources ",
+    "| where type in~ ('microsoft.security/assessments','microsoft.security/assessments/subassessments') ",
+    "| where tostring(properties.status.code) =~ 'Unhealthy' ",
+    "| project id, type, name, subscriptionId, resourceGroup, properties"
+);
+
+/// Canonical ARG query against `policyresources` for Azure Policy non-compliant states.
+pub const POLICY_NONCOMPLIANT_KQL: &str = concat!(
+    "policyresources ",
+    "| where type =~ 'microsoft.policyinsights/policystates' ",
+    "| where tostring(properties.complianceState) =~ 'NonCompliant' ",
+    "| project id, type, name, subscriptionId, resourceGroup, properties"
 );
 
 #[derive(Clone, Debug, PartialEq, Eq)]

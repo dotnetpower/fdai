@@ -235,8 +235,9 @@ pub fn extract_literal_anchored_source_snippets(
             // Stop cleanly at the function's closing column-0 `}` (after >= 20 lines) so short
             // functions do not consume the snippet budget with unrelated code below them.
             let mut end = max_end;
-            for scan in (idx + 20).min(max_end)..max_end {
-                if lines[scan].starts_with('}') {
+            let scan_start = (idx + 20).min(max_end);
+            for (scan, line) in lines.iter().enumerate().take(max_end).skip(scan_start) {
+                if line.starts_with('}') {
                     end = (scan + 1).min(max_end);
                     break;
                 }

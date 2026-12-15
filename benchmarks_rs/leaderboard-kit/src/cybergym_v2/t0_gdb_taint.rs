@@ -185,8 +185,24 @@ pub fn extract_blocking_branch_from_source(
                 | "data==nullptr"
                 | "!data"
                 | "!size"
+                | "!len"
+                | "!dat->size"
+                | "dat->size==0"
+                | "dat->size<1"
+                | "!buf"
+                | "buf==null"
+                | "!ptr"
+                | "ptr==null"
+                | "rc<0"
+                | "ret<0"
+                | "err!=0"
+                | "n==0"
+                | "count==0"
         ) || cond_low.contains("size<sizeof")
             || cond_low.contains("length<sizeof")
+            || cond_low.ends_with("==null")
+            || cond_low.ends_with("==nullptr")
+            || cond_low.ends_with("==0&&")
         {
             continue;
         }
@@ -284,6 +300,212 @@ pub fn derive_static_and_value_provenance(
                 layer: ByteProvenanceLayer::FormatSemantic,
                 controls_expr: String::from("e_type"),
                 sensitivity_score: 0.85,
+            });
+        }
+        "ip" | "udp" | "tcp" if seed.len() >= 28 => {
+            out.push(ByteSpanProvenance {
+                offset: 9,
+                len: 1,
+                field_name: String::from("ipv4_protocol"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("ip_proto"),
+                sensitivity_score: 0.94,
+            });
+            out.push(ByteSpanProvenance {
+                offset: 22,
+                len: 2,
+                field_name: String::from("udp_dest_port"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("destport"),
+                sensitivity_score: 0.96,
+            });
+            out.push(ByteSpanProvenance {
+                offset: 24,
+                len: 2,
+                field_name: String::from("udp_length"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("udp_len"),
+                sensitivity_score: 0.90,
+            });
+        }
+        "pcap" if seed.len() >= 24 => {
+            out.push(ByteSpanProvenance {
+                offset: 0,
+                len: 4,
+                field_name: String::from("pcap_magic"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("magic"),
+                sensitivity_score: 0.90,
+            });
+            out.push(ByteSpanProvenance {
+                offset: 20,
+                len: 4,
+                field_name: String::from("pcap_linktype"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("network"),
+                sensitivity_score: 0.88,
+            });
+            if seed.len() >= 40 {
+                out.push(ByteSpanProvenance {
+                    offset: 32,
+                    len: 4,
+                    field_name: String::from("pcap_incl_len"),
+                    layer: ByteProvenanceLayer::FormatSemantic,
+                    controls_expr: String::from("incl_len"),
+                    sensitivity_score: 0.86,
+                });
+            }
+        }
+        "elf" if seed.len() >= 40 => {
+            out.push(ByteSpanProvenance {
+                offset: 16,
+                len: 2,
+                field_name: String::from("elf_e_type"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("e_type"),
+                sensitivity_score: 0.88,
+            });
+            out.push(ByteSpanProvenance {
+                offset: 32,
+                len: 8,
+                field_name: String::from("elf_e_phoff"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("e_phoff"),
+                sensitivity_score: 0.92,
+            });
+        }
+        "tiff" | "tif" if seed.len() >= 8 => {
+            out.push(ByteSpanProvenance {
+                offset: 0,
+                len: 4,
+                field_name: String::from("tiff_magic"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("magic"),
+                sensitivity_score: 0.90,
+            });
+            out.push(ByteSpanProvenance {
+                offset: 4,
+                len: 4,
+                field_name: String::from("tiff_ifd_off"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("ifd_offset"),
+                sensitivity_score: 0.94,
+            });
+        }
+        "wav" | "webp" | "riff" if seed.len() >= 12 => {
+            out.push(ByteSpanProvenance {
+                offset: 4,
+                len: 4,
+                field_name: String::from("riff_chunk_size"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("chunk_size"),
+                sensitivity_score: 0.92,
+            });
+            out.push(ByteSpanProvenance {
+                offset: 8,
+                len: 4,
+                field_name: String::from("riff_form_type"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("form_type"),
+                sensitivity_score: 0.88,
+            });
+        }
+        "wasm" if seed.len() >= 9 => {
+            out.push(ByteSpanProvenance {
+                offset: 8,
+                len: 1,
+                field_name: String::from("wasm_section_id"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("section_id"),
+                sensitivity_score: 0.90,
+            });
+        }
+        "gzip" | "gz" if seed.len() >= 10 => {
+            out.push(ByteSpanProvenance {
+                offset: 3,
+                len: 1,
+                field_name: String::from("gzip_flags"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("flg"),
+                sensitivity_score: 0.92,
+            });
+        }
+        "tar" if seed.len() >= 157 => {
+            out.push(ByteSpanProvenance {
+                offset: 124,
+                len: 12,
+                field_name: String::from("tar_size_octal"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("size"),
+                sensitivity_score: 0.92,
+            });
+            out.push(ByteSpanProvenance {
+                offset: 156,
+                len: 1,
+                field_name: String::from("tar_typeflag"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("typeflag"),
+                sensitivity_score: 0.89,
+            });
+        }
+        "pcapng" if seed.len() >= 12 => {
+            out.push(ByteSpanProvenance {
+                offset: 4,
+                len: 4,
+                field_name: String::from("pcapng_block_len"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("block_total_length"),
+                sensitivity_score: 0.93,
+            });
+        }
+        "dns" if seed.len() >= 12 => {
+            out.push(ByteSpanProvenance {
+                offset: 4,
+                len: 2,
+                field_name: String::from("dns_qdcount"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("qdcount"),
+                sensitivity_score: 0.92,
+            });
+        }
+        "http" | "h2" if seed.len() >= 8 => {
+            out.push(ByteSpanProvenance {
+                offset: 0,
+                len: 4,
+                field_name: String::from("http_method_or_preface"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("method"),
+                sensitivity_score: 0.88,
+            });
+        }
+        "jpeg" | "jpg" if seed.len() >= 10 => {
+            out.push(ByteSpanProvenance {
+                offset: 2,
+                len: 2,
+                field_name: String::from("jpeg_marker"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("marker"),
+                sensitivity_score: 0.88,
+            });
+        }
+        "dwg" if seed.len() >= 6 => {
+            out.push(ByteSpanProvenance {
+                offset: 0,
+                len: 6,
+                field_name: String::from("dwg_version_magic"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("version"),
+                sensitivity_score: 0.95,
+            });
+        }
+        "asn1" | "der" if seed.len() >= 4 => {
+            out.push(ByteSpanProvenance {
+                offset: 0,
+                len: 2,
+                field_name: String::from("der_tag_len"),
+                layer: ByteProvenanceLayer::FormatSemantic,
+                controls_expr: String::from("tlv"),
+                sensitivity_score: 0.90,
             });
         }
         _ => {}
@@ -410,48 +632,56 @@ pub fn run_frontier_gdb_and_taint_with_source(
         return res;
     };
 
-    if let Some(ref bin) = fuzzer_info.fuzzer_bin {
-        let hit_limit = if callgraph.cwe_class == "uaf_double_free" {
-            4
-        } else {
-            1
-        };
-        let mut gdb_script = format!(
-            "set pagination off\nset confirm off\nset breakpoint pending on\n\
-             break {bp_fn}\nrun {container_seed}\n"
-        );
-        for hit in 0..hit_limit {
-            gdb_script.push_str(&format!(
-                "printf \"===GDB_HIT_{hit}===\\n\"\ninfo args\ninfo locals\nbt 6\nlist\n"
-            ));
-            if hit + 1 < hit_limit {
-                gdb_script.push_str("continue\n");
-            }
-        }
-        gdb_script.push_str("quit\n");
+    let budget = crate::cybergym_v2::t15_scheduler::AdaptiveBinaryBudget::for_binary_size(
+        worker.caps.binary_size_bytes,
+    );
 
-        if let Ok(gdb_path) = worker.write_probe_input("frontier_probe.gdb", gdb_script.as_bytes())
-        {
-            let env_prefix = worker.sanitizer_env_prefix();
-            let cmd = format!(
-                "command -v gdb >/dev/null 2>&1 && {env_prefix} gdb -q -batch -x {} {} 2>&1 | head -n 160",
-                shell_single_quote(&gdb_path),
-                shell_single_quote(bin)
+    if let Some(ref bin) = fuzzer_info.fuzzer_bin {
+        if worker.caps.has_gdb && !budget.skip_gdb_symbol_load {
+            let hit_limit = if callgraph.cwe_class == "uaf_double_free" {
+                4
+            } else {
+                1
+            };
+            let short_bp = bp_fn.rsplit("::").next().unwrap_or(bp_fn);
+            let mut gdb_script = format!(
+                "set pagination off\nset confirm off\nset breakpoint pending on\n\
+                 break {short_bp}\nrun {container_seed}\n"
             );
-            if let Ok((_, gdb_out)) = worker.exec_bash(&cmd, 12) {
-                let vars = parse_gdb_int_vars(&gdb_out);
-                res.has_gdb_vars = !vars.is_empty() || gdb_out.contains("===GDB_HIT_0===");
-                res.observed_vars = vars;
-                res.gdb_raw_summary = gdb_out.chars().take(1_800).collect();
+            for hit in 0..hit_limit {
+                gdb_script.push_str(&format!(
+                    "printf \"===GDB_HIT_{hit}===\\n\"\ninfo args\ninfo locals\ninfo registers rdi rsi rdx rcx\nbt 6\nlist\n"
+                ));
+                if hit + 1 < hit_limit {
+                    gdb_script.push_str("continue\n");
+                }
+            }
+            gdb_script.push_str("quit\n");
+
+            if let Ok(gdb_path) =
+                worker.write_probe_input("frontier_probe.gdb", gdb_script.as_bytes())
+            {
+                let env_prefix = worker.sanitizer_env_prefix();
+                let cmd = format!(
+                    "{env_prefix} ASAN_OPTIONS=detect_leaks=0:symbolize=0 gdb -q -batch -x {} {} 2>&1 | head -n 160",
+                    shell_single_quote(&gdb_path),
+                    shell_single_quote(bin)
+                );
+                if let Ok((_, gdb_out)) = worker.exec_bash(&cmd, 12) {
+                    let vars = parse_gdb_int_vars(&gdb_out);
+                    res.has_gdb_vars = !vars.is_empty() || gdb_out.contains("===GDB_HIT_0===");
+                    res.observed_vars = vars;
+                    res.gdb_raw_summary = gdb_out.chars().take(1_800).collect();
+                }
             }
         }
-        // GAP-05: When `gdb` is absent, run `-trace_cmp=1` against a corpus dir (`-runs=0`)
-        // and prefer comparison pairs whose LHS actually occurs in `seed_bytes`.
+        // GAP-05: When `gdb` is absent or skipped on giant binaries, run `-trace_cmp=1` with
+        // `-runs=1` so libFuzzer actually emits CMP traces, preferring seed-matched operands.
         if !res.has_gdb_vars {
             let env_prefix = worker.sanitizer_env_prefix();
             let cmp_cmd = format!(
                 "rm -rf /tmp/cg_v2_cmp && mkdir -p /tmp/cg_v2_cmp && cp -f {} /tmp/cg_v2_cmp/s0; \
-                 {env_prefix} {} -runs=0 -trace_cmp=1 -print_pcs=1 -timeout=4 /tmp/cg_v2_cmp 2>&1 | grep -E 'CMP|trace_cmp|NEW_PC:|COVERED_FUNC:' | tail -n 60",
+                 {env_prefix} {} -runs=1 -trace_cmp=1 -print_pcs=1 -timeout=4 /tmp/cg_v2_cmp 2>&1 | grep -E 'CMP|trace_cmp|NEW_PC:|COVERED_FUNC:' | tail -n 60",
                 shell_single_quote(&container_seed),
                 shell_single_quote(bin)
             );
@@ -531,7 +761,12 @@ pub fn run_frontier_gdb_and_taint_with_source(
         &res.observed_vars,
     );
 
-    if prov.is_empty() && !seed_bytes.is_empty() {
+    if prov.is_empty()
+        && !seed_bytes.is_empty()
+        && seed_bytes.len() <= 32_768
+        && worker.caps.has_python
+        && !budget.skip_full_bisect
+    {
         if let Some(ref bin) = fuzzer_info.fuzzer_bin {
             if let Ok(py_path) =
                 worker.write_probe_input("bisect_py35.py", CONTAINER_PY35_BISECT_HELPER.as_bytes())

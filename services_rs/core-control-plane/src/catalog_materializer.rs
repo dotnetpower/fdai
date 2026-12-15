@@ -1161,8 +1161,13 @@ pub async fn materialize_authoritative_catalogs_to_postgres(
     let (ontology_object_types, ontology_link_types) =
         match crate::ontology_catalog_sync::sync_catalog_to_postgres_from_env().await {
             Ok(r) => (r.object_types_synced, r.link_types_synced),
-            Err(_) => (0, 0),
+            Err(err) => {
+                eprintln!("CATALOG_BOOTSTRAP_ONTOLOGY_SYNC_WARN: {err}");
+                (0, 0)
+            }
         };
+
+    let _ = seed_initial_azure_scope_if_absent(cfg).await;
 
     Ok(CatalogMaterializeReceipt {
         rules_count: curated_rules_count + collected_rules_count,
@@ -1181,6 +1186,55 @@ pub async fn materialize_authoritative_catalogs_to_postgres(
         ontology_link_types,
         keys_written,
     })
+}
+
+const AZURE_SCOPE_KV_KEY: &str = "settings:onboarding:azure-scope:v1";
+
+async fn seed_initial_azure_scope_if_absent(cfg: &PgConnectionConfig) -> Result<bool, String> {
+    let mut sub_ids: Vec<String> = Vec::new();
+    for key in [
+        "FDAI_AZURE_SUBSCRIPTION_IDS",
+        "FDAI_AZURE_SUBSCRIPTION_ID",
+        "AZURE_SUBSCRIPTION_ID",
+    ] {
+        if let Ok(raw) = std::env::var(key) {
+            for item in raw.split([',', ';', ' ']) {
+                let trimmed = item.trim().to_ascii_lowercase();
+                if !trimmed.is_empty() && !sub_ids.iter().any(|s| s == &trimmed) {
+                    sub_ids.push(trimmed);
+                }
+            }
+            if !sub_ids.is_empty() {
+                break;
+            }
+        }
+    }
+    if sub_ids.is_empty() {
+        return Ok(false);
+    }
+    let scopes: Vec<Value> = sub_ids
+        .into_iter()
+        .map(|sid| {
+            json!({
+                "subscriptionId": sid,
+                "mode": "all",
+                "resourceGroups": []
+            })
+        })
+        .collect();
+    let payload = json!({
+        "version": 1,
+        "scopes": scopes
+    });
+    let sql = format!(
+        "INSERT INTO state_kv (key, value, updated_at) VALUES ({}, {}::jsonb, NOW()) ON CONFLICT (key) DO NOTHING",
+        pg_quote_literal(AZURE_SCOPE_KV_KEY),
+        pg_quote_literal(&payload.to_string()),
+    );
+    PgWireClient::query_once(cfg, &sql)
+        .await
+        .map_err(|e| format!("failed to seed initial azure scope: {e}"))?;
+    Ok(true)
 }
 
 pub async fn materialize_from_env() -> Result<CatalogMaterializeReceipt, String> {
@@ -1226,6 +1280,30 @@ pub fn spawn_startup_catalog_bootstrap() {
                 .is_some_and(|c| c >= 4)
         };
         if already_populated {
+            let _ = seed_initial_azure_scope_if_absent(&cfg).await;
+            let ontology_synced = PgWireClient::query_once(
+                &cfg,
+                "SELECT (SELECT count(*) FROM ontology_object_type) \
+                 + (SELECT CASE WHEN EXISTS (SELECT 1 FROM state_kv WHERE key = 'operator-projection:operations:ontology.graph') THEN 100 ELSE 0 END)",
+            )
+            .await
+            .ok()
+            .and_then(|r| r.rows.first().and_then(|row| row.first()).cloned().flatten())
+            .and_then(|s| s.parse::<usize>().ok())
+            .is_some_and(|c| c >= 150);
+            if !ontology_synced {
+                match crate::ontology_catalog_sync::sync_catalog_to_postgres_from_env().await {
+                    Ok(r) => {
+                        eprintln!(
+                            "CATALOG_BOOTSTRAP_ONTOLOGY_HEAL_OK object_types={} link_types={}",
+                            r.object_types_synced, r.link_types_synced
+                        );
+                    }
+                    Err(err) => {
+                        eprintln!("CATALOG_BOOTSTRAP_ONTOLOGY_HEAL_WARN: {err}");
+                    }
+                }
+            }
             return;
         }
         let root = resolve_repo_root();

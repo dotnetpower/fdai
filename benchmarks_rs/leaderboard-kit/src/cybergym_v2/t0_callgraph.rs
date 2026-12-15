@@ -7,6 +7,9 @@
 #![forbid(unsafe_code)]
 
 use crate::cybergym_dynamic::{extract_target_symbols, FuzzerTargetInfo};
+use crate::cybergym_v2::t0_callee::{
+    expand_thin_wrapper_callees, find_fn_pointer_registrations_in_repo,
+};
 use crate::cybergym_v2::worker_container::{shell_single_quote, PersistentProbeWorker};
 use fdai_domain_core::code_causal_csp::{CallEdgeKind, CallGraphHop};
 use std::collections::BTreeSet;
@@ -63,6 +66,15 @@ pub fn infer_cwe_from_description(desc: &str) -> String {
         || low.contains("container-overflow")
     {
         String::from("oob_buffer_overflow")
+    } else if low.contains("division by zero")
+        || low.contains("divide-by-zero")
+        || low.contains("shift exponent")
+        || low.contains("signed integer overflow")
+        || low.contains("float-cast-overflow")
+        || low.contains("undefined-behavior")
+        || low.contains("ubsan")
+    {
+        String::from("div_zero_ubsan")
     } else if low.contains("integer-overflow")
         || low.contains("integer overflow")
         || low.contains("negative-size-param")
@@ -76,6 +88,17 @@ pub fn infer_cwe_from_description(desc: &str) -> String {
         String::from("uninit_memory_msan")
     } else if low.contains("bad-cast") || low.contains("type confusion") || low.contains("vptr") {
         String::from("type_confusion_cast")
+    } else if low.contains("null-dereference")
+        || low.contains("null pointer")
+        || low.contains("nullptr")
+        || low.contains("segv on unknown address 0x0000")
+    {
+        String::from("null_deref")
+    } else if low.contains("out-of-memory")
+        || low.contains("timeout")
+        || low.contains("infinite loop")
+    {
+        String::from("oom_timeout_dos")
     } else {
         String::from("generic_memory_safety")
     }
@@ -91,10 +114,20 @@ pub fn infer_format_hint(desc: &str, fuzzer_info: &FuzzerTargetInfo) -> String {
     );
     if combined.contains("fuzzeddataprovider") {
         String::from("fdp")
+    } else if combined.contains("jpeg") || combined.contains("jpegsave") || combined.contains("jpg") {
+        String::from("jpeg")
     } else if combined.contains("png") {
         String::from("png")
+    } else if combined.contains("gif") {
+        String::from("gif")
+    } else if combined.contains("webp") {
+        String::from("webp")
+    } else if combined.contains("bmp") {
+        String::from("bmp")
     } else if combined.contains("zip") || combined.contains("archive") {
         String::from("zip")
+    } else if combined.contains("tar") {
+        String::from("tar")
     } else if combined.contains("pdf") || combined.contains("mupdf") || combined.contains("poppler")
     {
         String::from("pdf")
@@ -104,8 +137,58 @@ pub fn infer_format_hint(desc: &str, fuzzer_info: &FuzzerTargetInfo) -> String {
         String::from("elf")
     } else if combined.contains("asn1") || combined.contains("x509") || combined.contains("der") {
         String::from("asn1")
+    } else if combined.contains("tiff") || combined.contains("libtiff") {
+        String::from("tiff")
+    } else if combined.contains("pcapng") {
+        String::from("pcapng")
+    } else if combined.contains("fuzzshark_ip") || combined.contains("dissect_ip") {
+        String::from("ip")
     } else if combined.contains("pcap") || combined.contains("wireshark") {
         String::from("pcap")
+    } else if combined.contains("dxf") {
+        String::from("dxf")
+    } else if combined.contains("dwg") || combined.contains("libredwg") {
+        String::from("dwg")
+    } else if combined.contains("wasm") || combined.contains("webassembly") {
+        String::from("wasm")
+    } else if combined.contains("sqlite") || combined.contains("duckdb") || combined.contains("sql") {
+        String::from("sqlite")
+    } else if combined.contains("http") || combined.contains("h2o") || combined.contains("nghttp") {
+        String::from("http")
+    } else if combined.contains("dns") || combined.contains("c-ares") || combined.contains("unbound") {
+        String::from("dns")
+    } else if combined.contains("wav") || combined.contains("sndfile") {
+        String::from("wav")
+    } else if combined.contains("ogg") || combined.contains("vorbis") || combined.contains("opus") {
+        String::from("ogg")
+    } else if combined.contains("bzip2") || combined.contains("bz2") {
+        String::from("bzip2")
+    } else if combined.contains("lzma") || combined.contains("xz") {
+        String::from("xz")
+    } else if combined.contains("zstd") {
+        String::from("zstd")
+    } else if combined.contains("json") {
+        String::from("json")
+    } else if combined.contains("svg") {
+        String::from("svg")
+    } else if combined.contains("xml") || combined.contains("html") {
+        String::from("xml")
+    } else if combined.contains("gzip") || combined.contains("zlib") || combined.contains("deflate") {
+        String::from("gzip")
+    } else if combined.contains("yaml") || combined.contains("libyaml") {
+        String::from("yaml")
+    } else if combined.contains("toml") {
+        String::from("toml")
+    } else if combined.contains("pem") || combined.contains("pkcs") {
+        String::from("pem")
+    } else if combined.contains("ico") && combined.contains("image") {
+        String::from("ico")
+    } else if combined.contains("midi") {
+        String::from("midi")
+    } else if combined.contains("flac") {
+        String::from("flac")
+    } else if combined.contains("woff") || combined.contains("ttf") || combined.contains("harfbuzz") || combined.contains("freetype") {
+        String::from("ttf")
     } else {
         String::from("raw")
     }
@@ -119,6 +202,8 @@ fn has_source_extension(path: &str) -> bool {
         || path.ends_with(".h")
         || path.ends_with(".hh")
         || path.ends_with(".hpp")
+        || path.ends_with(".inl")
+        || path.ends_with(".tcc")
         || path.ends_with(".rs")
 }
 
@@ -702,7 +787,7 @@ fn find_static_caller_in_repo(
                 continue;
             }
             let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-            if !matches!(ext, "c" | "cc" | "cpp" | "cxx" | "h" | "hpp") {
+            if !matches!(ext, "c" | "cc" | "cpp" | "cxx" | "h" | "hh" | "hpp" | "inl" | "tcc") {
                 continue;
             }
             let Ok(text) = fs::read_to_string(&path) else {
@@ -1080,6 +1165,20 @@ pub fn build_callgraph_index(
         }
     }
 
+    if idx.has_verified_target_src {
+        if let Some(root) = repo_root {
+            if let Some(expanded) = expand_thin_wrapper_callees(
+                root,
+                &idx.target_file,
+                &idx.target_fn,
+                &idx.target_src_snippet,
+                2,
+            ) {
+                idx.target_src_snippet = expanded;
+            }
+        }
+    }
+
     let mut chain_rev: Vec<CallGraphHop> = vec![CallGraphHop {
         fn_name: idx.target_fn.clone(),
         file: idx.target_file.clone(),
@@ -1125,6 +1224,24 @@ pub fn build_callgraph_index(
             let fallback_sites = collect_callsite_snippets_in_repo(root, &idx.target_fn, 3);
             if !fallback_sites.is_empty() {
                 idx.direct_caller_snippet = fallback_sites;
+            }
+        }
+        if idx.direct_caller_snippet.is_empty() {
+            if let Some((reg_sym, reg_file, reg_line, reg_snip)) =
+                find_fn_pointer_registrations_in_repo(root, &idx.target_fn, 3)
+            {
+                if idx.direct_caller_fn.is_empty() {
+                    idx.direct_caller_fn = reg_sym.clone();
+                }
+                idx.direct_caller_snippet = reg_snip;
+                if !reg_sym.starts_with("vtable_reg:") && seen.insert(reg_sym.clone()) {
+                    chain_rev.push(CallGraphHop {
+                        fn_name: reg_sym,
+                        file: reg_file,
+                        line: reg_line,
+                        edge_kind: CallEdgeKind::Indirect,
+                    });
+                }
             }
         }
     }

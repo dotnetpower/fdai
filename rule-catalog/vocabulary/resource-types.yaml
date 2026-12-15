@@ -1009,6 +1009,157 @@ types:
     description: Billing / RBAC boundary containing many resource-groups.
     azure_arm_type: Microsoft.Resources/subscriptions
     typical_parents: []
+  # ── extended multi-subscription / hybrid / security / analytics types ──
+  - id: arm-deployment
+    category: governance
+    description: Infrastructure-as-code template deployment execution record in a subscription or resource group.
+    azure_arm_type: Microsoft.Resources/deployments
+    query_terms: [deployment, arm deployment, template deployment, ARM 배포]
+    typical_parents: [resource-group, subscription]
+  - id: compute.restore-point-collection
+    category: storage
+    description: Collection of VM restore points used for crash-consistent recovery and backup governance.
+    azure_arm_type: Microsoft.Compute/restorePointCollections
+    query_terms: [restore point collection, vm restore points, 복원 지점 컬렉션]
+    typical_parents: [resource-group]
+  - id: multicloud.s3-bucket
+    category: storage
+    description: Connected external cloud object storage bucket projected into Azure Arc multi-cloud inventory.
+    azure_arm_type: Microsoft.AwsConnector/s3Buckets
+    query_terms: [aws s3 bucket, connected s3 bucket, 멀티클라우드 S3 버킷]
+    typical_parents: [resource-group]
+  - id: multicloud.s3-bucket-policy
+    category: security
+    description: Access control policy attached to a connected external cloud object storage bucket.
+    azure_arm_type: Microsoft.AwsConnector/s3BucketPolicies
+    query_terms: [s3 bucket policy, connected bucket policy, S3 버킷 정책]
+    typical_parents: [multicloud.s3-bucket, resource-group]
+  - id: event-grid-namespace
+    category: compute
+    description: Managed Event Grid namespace supporting MQTT broker and pull/push cloud event topics.
+    azure_arm_type: Microsoft.EventGrid/namespaces
+    query_terms: [event grid namespace, 이벤트 그리드 네임스페이스]
+    typical_parents: [resource-group]
+  - id: maps-account
+    category: compute
+    description: Managed geospatial mapping and location API account.
+    azure_arm_type: Microsoft.Maps/accounts
+    query_terms: [azure maps, maps account, 지도 계정]
+    typical_parents: [resource-group]
+  - id: arc-sql-server
+    category: database
+    description: Azure Arc-enabled SQL Server instance running on hybrid or on-premises infrastructure.
+    azure_arm_type: Microsoft.AzureArcData/sqlServerInstances
+    query_terms: [arc sql server, azure arc sql, 하이브리드 SQL 서버]
+    typical_parents: [resource-group]
+  - id: iot-dps
+    category: compute
+    description: Managed IoT Device Provisioning Service for zero-touch device onboarding.
+    azure_arm_type: Microsoft.Devices/provisioningServices
+    query_terms: [iot dps, device provisioning service, IoT 디바이스 프로비저닝]
+    typical_parents: [resource-group]
+  - id: data-explorer-cluster
+    category: database
+    description: Managed Kusto / Data Explorer analytics cluster for high-volume telemetry ingestion and queries.
+    azure_arm_type: Microsoft.Kusto/clusters
+    query_terms: [kusto cluster, azure data explorer, 데이터 탐색기 클러스터]
+    typical_parents: [resource-group]
+  - id: network.front-door-waf-policy
+    category: security
+    description: Edge Web Application Firewall policy guarding Front Door endpoints.
+    azure_arm_type: Microsoft.Network/FrontDoorWebApplicationFirewallPolicies
+    query_terms: [front door waf policy, edge waf, Front Door WAF 정책]
+    typical_parents: [resource-group]
+  - id: network.waf-policy
+    category: security
+    description: Regional Web Application Firewall policy attached to Application Gateway listeners.
+    azure_arm_type: Microsoft.Network/ApplicationGatewayWebApplicationFirewallPolicies
+    query_terms: [application gateway waf policy, waf policy, WAF 정책]
+    typical_parents: [resource-group]
+  - id: network.asg
+    category: network
+    description: Application Security Group defining micro-segmentation workload tags for NSG rules.
+    azure_arm_type: Microsoft.Network/applicationSecurityGroups
+    query_terms: [application security group, asg, 애플리케이션 보안 그룹]
+    typical_parents: [resource-group]
+  - id: compute.location-metadata
+    category: governance
+    description: Provider regional compute location and quota/capability metadata resource.
+    azure_arm_type: Microsoft.Compute/locations
+    query_terms: [compute location, regional compute metadata]
+    typical_parents: [subscription]
+  - id: backup.location-metadata
+    category: governance
+    description: Provider regional Recovery Services location metadata resource.
+    azure_arm_type: Microsoft.RecoveryServices/locations
+    query_terms: [recovery services location, backup location metadata]
+    typical_parents: [subscription]
+  - id: digital-twins-instance
+    category: compute
+    description: Managed Digital Twins graph platform modeling connected physical environments.
+    azure_arm_type: Microsoft.DigitalTwins/digitalTwinsInstances
+    query_terms: [digital twins, 디지털 트윈]
+    typical_parents: [resource-group]
+  - id: hybrid.public-cloud-connector
+    category: network
+    description: Hybrid connectivity connector bridging external public cloud accounts into Azure Arc.
+    azure_arm_type: Microsoft.HybridConnectivity/publicCloudConnectors
+    query_terms: [public cloud connector, hybrid connector, 멀티클라우드 커넥터]
+    typical_parents: [resource-group]
+  - id: notebook-proxy
+    category: compute
+    description: Managed proxy endpoint mediating interactive analytics notebook sessions.
+    azure_arm_type: Microsoft.Notebooks/notebookProxies
+    query_terms: [notebook proxy, 노트북 프록시]
+    typical_parents: [resource-group]
+  - id: authorization.role-definition
+    category: security
+    description: Built-in or custom RBAC role definition specifying allowed control-plane and data-plane actions.
+    azure_arm_type: Microsoft.Authorization/roleDefinitions
+    query_terms: [role definition, custom role, rbac role definition, 역할 정의]
+    typical_parents: [subscription]
+  - id: code-signing-account
+    category: security
+    description: Managed trusted code-signing service safeguarding software supply-chain signing certificates.
+    azure_arm_type: Microsoft.CodeSigning/codeSigningAccounts
+    query_terms: [code signing account, trusted signing, 코드 서명 계정]
+    typical_parents: [resource-group]
+  - id: cost.budget
+    category: governance
+    description: Subscription or resource-group cost threshold and alerting budget policy.
+    azure_arm_type: Microsoft.Consumption/budgets
+    query_terms: [consumption budget, cost budget, 비용 예산]
+    typical_parents: [subscription, resource-group]
+  - id: iot.device-update-account
+    category: compute
+    description: Managed Device Update for IoT Hub account distributing firmware patches.
+    azure_arm_type: Microsoft.DeviceUpdate/accounts
+    query_terms: [device update account, iot device update, 디바이스 업데이트 계정]
+    typical_parents: [resource-group]
+  - id: fabric-capacity
+    category: database
+    description: Dedicated analytics compute capacity hosting unified data and BI workloads.
+    azure_arm_type: Microsoft.Fabric/capacities
+    query_terms: [fabric capacity, analytics capacity, 패브릭 용량]
+    typical_parents: [resource-group]
+  - id: migration-project
+    category: governance
+    description: Cloud migration assessment and server discovery project workspace.
+    azure_arm_type: Microsoft.Migrate/migrateProjects
+    query_terms: [migrate project, migration project, 마이그레이션 프로젝트]
+    typical_parents: [resource-group]
+  - id: data-governance-account
+    category: security
+    description: Unified data governance, lineage, and sensitivity classification catalog account.
+    azure_arm_type: Microsoft.Purview/accounts
+    query_terms: [purview account, data governance account, 데이터 거버넌스 계정]
+    typical_parents: [resource-group]
+  - id: video-indexer-account
+    category: compute
+    description: Managed media AI indexing and video analytics service account.
+    azure_arm_type: Microsoft.VideoIndexer/accounts
+    query_terms: [video indexer account, 비디오 인덱서 계정]
+    typical_parents: [resource-group]
   - id: unclassified-resource
     category: governance
     description: Provider-observed resource whose native type has no reviewed neutral mapping; visible for read-only coverage and ineligible for type-specific rules.

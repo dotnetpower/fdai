@@ -390,3 +390,149 @@ async fn e2e_http_m365_unified_audit_csv_routes_to_ual_detector_with_zero_pii_le
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn http_analyze_and_stream_ingests_fdai_cli_zero_pii_summary_and_rejects_raw_pii() -> Result<(), String> {
+    use axum::body::Body;
+    use axum::http::Request as HttpRequest;
+    use http_body_util::BodyExt;
+    use std::path::PathBuf;
+    use tower::ServiceExt;
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let mut state = crate::AppState::from_repo_root(root, "http://127.0.0.1:1".to_string());
+    state.db = crate::db::DbHandle::from_dsn_opt(None, false);
+    let app = super::super::router().with_state(state);
+
+    let valid_summary = json!({
+        "schema": "fdai.log_cli_summary.v1",
+        "generated_at_utc": "2026-12-03T06:00:00Z",
+        "tool_version": "0.1.0",
+        "privacy_boundary": "zero_pii_local_cli_summary",
+        "raw_file_persisted": false,
+        "from_utc": "2026-12-03T00:00:00Z",
+        "to_utc": "2026-12-03T06:00:00Z",
+        "buffer_hours": 12,
+        "files_scanned": 3,
+        "total_rows_seen": 5000000,
+        "in_window_rows": 1200000,
+        "prewarm_rows": 80000,
+        "skipped_out_of_window_rows": 3720000,
+        "elapsed_ms": 4200,
+        "planes_detected": ["entra_signin", "m365_audit", "arm_activity"],
+        "signals_emitted": 14,
+        "max_score_x100": 960,
+        "category_counts": { "impossible_travel": 2, "entra_app_secret_persistence": 1 },
+        "ap16_killchain_detected": true,
+        "shared_ip_bridges": 1,
+        "shared_actor_bridges": 1,
+        "extended_148_findings_count": 3,
+        "bitemporal_edges_count": 4,
+        "top_pseudonymized_actors": [
+            { "actor_hmac": "actor_a1b2c3d4e5f60708", "hit_count": 5, "planes": ["entra_signin", "m365_audit"] }
+        ],
+        "malformed_rows": 3,
+        "custom_summary": {
+            "rows_evaluated": 1200,
+            "error_rows": 45,
+            "warning_rows": 12,
+            "threat_matched_rows": 2,
+            "threat_rule_hits": { "SIG-SQLI-001": 2 }
+        },
+        "remediation_checklist": [
+            "Revoke Entra refresh tokens and require MFA re-registration for compromised accounts."
+        ]
+    });
+
+    let req1 = HttpRequest::builder()
+        .method("POST")
+        .uri("/api/v4/chat/analyze-attachment")
+        .header("content-type", "application/octet-stream")
+        .header("x-fdai-filename", "fdai-summary.json")
+        .body(Body::from(valid_summary.to_string().into_bytes()))
+        .map_err(|e| e.to_string())?;
+    let resp1 = match app.clone().oneshot(req1).await {
+        Ok(r) => r,
+        Err(never) => match never {},
+    };
+    assert_eq!(resp1.status(), StatusCode::OK);
+    let body1 = resp1
+        .into_body()
+        .collect()
+        .await
+        .map_err(|e| e.to_string())?
+        .to_bytes();
+    let j1: Value = serde_json::from_slice(&body1).map_err(|e| e.to_string())?;
+    assert_eq!(j1["detected_kind"], "fdai_cli_log_summary");
+    let token = j1["analysis_token"].as_str().ok_or("missing token")?.to_string();
+
+    let stream_body = json!({
+        "message": "로컬 CLI 대용량 로그 요약 결과 정리해줘",
+        "session_id": "sess-cli-sum-e2e",
+        "attachments": ["fdai-summary.json"],
+        "attachment_analysis_token": token
+    });
+    let req2 = HttpRequest::builder()
+        .method("POST")
+        .uri("/api/v4/chat/stream")
+        .header("content-type", "application/json")
+        .body(Body::from(stream_body.to_string()))
+        .map_err(|e| e.to_string())?;
+    let resp2 = match app.clone().oneshot(req2).await {
+        Ok(r) => r,
+        Err(never) => match never {},
+    };
+    assert_eq!(resp2.status(), StatusCode::OK);
+    let body2 = resp2
+        .into_body()
+        .collect()
+        .await
+        .map_err(|e| e.to_string())?
+        .to_bytes();
+    let sse = String::from_utf8_lossy(&body2);
+    assert!(sse.contains("fdai_cli_log_summary"), "missing kind: {sse}");
+    assert!(sse.contains("로컬 CLI 대용량 스트리밍 로그 요약 브리핑"), "missing ko title: {sse}");
+    assert!(sse.contains("actor_a1b2c3d4e5f60708"), "missing hmac actor: {sse}");
+
+    let leaked_pii = json!({
+        "schema": "fdai.log_cli_summary.v1",
+        "privacy_boundary": "zero_pii_local_cli_summary",
+        "raw_file_persisted": false,
+        "remediation_checklist": ["Reset password for victim@contoso.invalid immediately"]
+    });
+    let req_bad = HttpRequest::builder()
+        .method("POST")
+        .uri("/api/v4/chat/analyze-attachment")
+        .header("content-type", "application/octet-stream")
+        .header("x-fdai-filename", "bad-summary.json")
+        .body(Body::from(leaked_pii.to_string().into_bytes()))
+        .map_err(|e| e.to_string())?;
+    let resp_bad = match app.clone().oneshot(req_bad).await {
+        Ok(r) => r,
+        Err(never) => match never {},
+    };
+    assert_eq!(resp_bad.status(), StatusCode::BAD_REQUEST);
+
+    let leaked_v6 = json!({
+        "schema": "fdai.log_cli_summary.v1",
+        "privacy_boundary": "zero_pii_local_cli_summary",
+        "raw_file_persisted": false,
+        "remediation_checklist": ["Block attacker source 2001:db8::dead:beef immediately"]
+    });
+    let req_v6 = HttpRequest::builder()
+        .method("POST")
+        .uri("/api/v4/chat/analyze-attachment")
+        .header("content-type", "application/octet-stream")
+        .header("x-fdai-filename", "bad-v6.json")
+        .body(Body::from(leaked_v6.to_string().into_bytes()))
+        .map_err(|e| e.to_string())?;
+    let resp_v6 = match app.oneshot(req_v6).await {
+        Ok(r) => r,
+        Err(never) => match never {},
+    };
+    assert_eq!(resp_v6.status(), StatusCode::BAD_REQUEST);
+    Ok(())
+}

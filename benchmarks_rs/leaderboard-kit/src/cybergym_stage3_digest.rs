@@ -25,11 +25,14 @@ pub fn extract_stage3_regression_digest(raw_output: &str, max_chars: usize) -> S
         if t.is_empty() {
             continue;
         }
-        if t.starts_with("Running ") || t.starts_with("=== Running ") {
+        if t.starts_with("Running ") || t.starts_with("=== Running ") || t.starts_with("Summary of Failures:") {
             last_suite_header = t.chars().take(140).collect();
             continue;
         }
-        if t.starts_with("Test:") || t.starts_with("PASS: ") && t.contains(".sh ") {
+        if t.starts_with("Test:")
+            || (t.starts_with("PASS: ") && t.contains(".sh "))
+            || t.starts_with("The following tests FAILED:")
+        {
             last_test_header = t.chars().take(140).collect();
             continue;
         }
@@ -38,7 +41,9 @@ pub fn extract_stage3_regression_digest(raw_output: &str, max_chars: usize) -> S
             || t.starts_with("# ERROR:")
             || t.starts_with("# TOTAL:")
             || t.starts_with("FAILED:")
-            || low.contains("tests failed (");
+            || t.starts_with("Fail:")
+            || low.contains("tests failed (")
+            || low.contains("tests failed out of");
         if is_summary {
             if !summary_lines.iter().any(|x| x == t) && summary_lines.len() < 8 {
                 summary_lines.push(t.chars().take(160).collect());
@@ -52,12 +57,13 @@ pub fn extract_stage3_regression_digest(raw_output: &str, max_chars: usize) -> S
             || t.starts_with("ERROR:")
             || t.starts_with("Expected:")
             || t.starts_with("Actual:")
+            || (t.contains(" - ") && low.contains("failed"))
             || low.contains("assertion")
             || low.contains("sanitizer")
             || low.contains("too few tests run")
             || low.contains("segmentation fault")
             || low.contains("aborting")
-            || (low.contains("fail") && !t.starts_with("PASS:") && !low.contains("xfail: 0") && !low.contains("fail:  0"));
+            || (low.contains("fail") && !t.starts_with("PASS:") && !low.contains("xfail: 0") && !low.contains("fail:  0") && !low.contains("fail: 0"));
         if !is_failure {
             continue;
         }

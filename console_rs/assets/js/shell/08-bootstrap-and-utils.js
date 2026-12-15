@@ -1447,6 +1447,147 @@
       return strip;
     };
 
+    const fastScrollCancelMap = typeof WeakMap === "function" ? new WeakMap() : null;
+
+    function resolveFastScrollContainer(el) {
+      let cur = el && el.parentElement;
+      while (cur && cur !== document.body && cur !== document.documentElement) {
+        const st = window.getComputedStyle(cur);
+        const oy = st ? st.overflowY : "";
+        if ((oy === "auto" || oy === "scroll" || oy === "overlay") && cur.scrollHeight > cur.clientHeight + 2) {
+          return cur;
+        }
+        cur = cur.parentElement;
+      }
+      return document.scrollingElement || document.documentElement;
+    }
+
+    window.fdaiFastScrollTo = function fdaiFastScrollTo(target, opts) {
+      if (!target) return;
+      const opt = opts && typeof opts === "object" ? opts : {};
+      const isDirectTop = typeof opt.top === "number" && Number.isFinite(opt.top);
+      const container = isDirectTop ? target : resolveFastScrollContainer(target);
+      if (!container) return;
+
+      const isRootScroller =
+        container === document.scrollingElement ||
+        container === document.documentElement ||
+        container === document.body;
+      const curTop = isRootScroller
+        ? (window.scrollY || container.scrollTop || 0)
+        : (container.scrollTop || 0);
+      const maxTop = Math.max(0, (container.scrollHeight || 0) - (container.clientHeight || window.innerHeight || 0));
+
+      let targetTop;
+      if (isDirectTop) {
+        targetTop = Math.max(0, Math.min(maxTop, opt.top));
+      } else {
+        const elRect = target.getBoundingClientRect();
+        const cRect = isRootScroller
+          ? { top: 0, bottom: window.innerHeight || document.documentElement.clientHeight || 0 }
+          : container.getBoundingClientRect();
+        let offsetTop = typeof opt.offsetTop === "number" && Number.isFinite(opt.offsetTop)
+          ? opt.offsetTop
+          : ((parseFloat(window.getComputedStyle(target).scrollMarginTop) || 0) + 10);
+        if (opt.offsetTop == null) {
+          const panel = typeof target.closest === "function" ? target.closest(".panel-view") : null;
+          const stickyNav = panel ? panel.querySelector(".gov-rules-nav-bar") : null;
+          if (stickyNav && container.contains(stickyNav)) {
+            const navStyle = window.getComputedStyle(stickyNav);
+            if (navStyle && navStyle.position === "sticky") {
+              offsetTop += Math.ceil(stickyNav.getBoundingClientRect().height || 0);
+            }
+          }
+        }
+        const viewTop = cRect.top + offsetTop;
+        const block = opt.block === "start" ? "start" : "nearest";
+        if (block === "nearest") {
+          if (elRect.top >= viewTop && elRect.bottom <= cRect.bottom) return;
+          if (elRect.top < viewTop) {
+            targetTop = curTop + (elRect.top - viewTop);
+          } else {
+            targetTop = curTop + (elRect.bottom - cRect.bottom);
+          }
+        } else {
+          targetTop = curTop + (elRect.top - viewTop);
+        }
+        targetTop = Math.max(0, Math.min(maxTop, Math.round(targetTop)));
+      }
+
+      const delta = targetTop - curTop;
+      const dist = Math.abs(delta);
+      if (dist < 2) return;
+
+      const prevCancel = fastScrollCancelMap ? fastScrollCancelMap.get(container) : null;
+      if (typeof prevCancel === "function") prevCancel();
+
+      const applyTop = (y) => {
+        if (isRootScroller) {
+          window.scrollTo({ top: y, behavior: "auto" });
+        } else {
+          container.scrollTop = y;
+        }
+      };
+
+      const reduced = Boolean(
+        window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      );
+      if (reduced || typeof window.requestAnimationFrame !== "function") {
+        applyTop(targetTop);
+        return;
+      }
+
+      const durationMs =
+        typeof opt.durationMs === "number" && Number.isFinite(opt.durationMs) && opt.durationMs > 0
+          ? opt.durationMs
+          : Math.max(110, Math.min(230, Math.round(110 + dist * 0.045)));
+      let startTime = 0;
+      let rafId = 0;
+      let stopped = false;
+
+      const onUserInterrupt = (ev) => {
+        if (ev && ev.type === "keydown") {
+          const k = ev.key;
+          if (k !== "ArrowUp" && k !== "ArrowDown" && k !== "PageUp" && k !== "PageDown" && k !== "Home" && k !== "End" && k !== " ") {
+            return;
+          }
+        }
+        cleanup();
+      };
+
+      const cleanup = () => {
+        if (stopped) return;
+        stopped = true;
+        if (rafId) window.cancelAnimationFrame(rafId);
+        window.removeEventListener("wheel", onUserInterrupt, { passive: true });
+        window.removeEventListener("touchstart", onUserInterrupt, { passive: true });
+        window.removeEventListener("keydown", onUserInterrupt);
+        if (fastScrollCancelMap && fastScrollCancelMap.get(container) === cleanup) {
+          fastScrollCancelMap.delete(container);
+        }
+      };
+
+      if (fastScrollCancelMap) fastScrollCancelMap.set(container, cleanup);
+      window.addEventListener("wheel", onUserInterrupt, { passive: true });
+      window.addEventListener("touchstart", onUserInterrupt, { passive: true });
+      window.addEventListener("keydown", onUserInterrupt);
+
+      const step = (now) => {
+        if (stopped) return;
+        const ts = typeof now === "number" ? now : Date.now();
+        if (!startTime) startTime = ts;
+        const t = Math.min(1, Math.max(0, (ts - startTime) / durationMs));
+        const eased = 1 - Math.pow(1 - t, 3);
+        applyTop(curTop + delta * eased);
+        if (t < 1) {
+          rafId = window.requestAnimationFrame(step);
+        } else {
+          cleanup();
+        }
+      };
+      rafId = window.requestAnimationFrame(step);
+    };
+
     function buildTablePagerTokens(currentPage, totalPages) {
       if (totalPages <= 7) {
         const all = [];
@@ -1573,6 +1714,19 @@
         const clamped = Math.max(1, Math.min(totalPages, Math.floor(Number(targetPage) || 1)));
         if (clamped === currentPage) return;
         onPageChange(clamped);
+        if (opt.scrollTarget && typeof window.fdaiFastScrollTo === "function") {
+          window.requestAnimationFrame(() => {
+            const resolved =
+              typeof opt.scrollTarget === "function"
+                ? opt.scrollTarget()
+                : typeof opt.scrollTarget === "string"
+                  ? document.querySelector(opt.scrollTarget)
+                  : opt.scrollTarget;
+            if (resolved) {
+              window.fdaiFastScrollTo(resolved, { block: opt.scrollBlock || "nearest" });
+            }
+          });
+        }
       };
 
       const mkBtn = (label, ariaLabel, target, disabled, isActive) => {

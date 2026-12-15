@@ -1170,8 +1170,156 @@ pub fn build_subscription_shield_routes(state: SubscriptionShieldGatewayState) -
             get(handle_get_assessment),
         )
         .route("/api/v1/security/subscription-shield/summary", get(handle_summary))
+        .route(
+            "/api/v1/ai-agent-discovery/coverage",
+            get(handle_get_ai_agent_discovery_coverage),
+        )
+        .route(
+            "/api/v1/ai-agent-discovery/overrides",
+            post(handle_upsert_ai_agent_discovery_override),
+        )
         .layer(DefaultBodyLimit::max(MAX_SHIELD_BODY_BYTES))
         .with_state(state)
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct AiAgentDiscoveryOverrideRequest {
+    #[serde(default)]
+    override_id: String,
+    target_resource_id: String,
+    disposition: fdai_contracts::ai_agent_discovery::AgentRolloutMode,
+    actor_id: String,
+    reason: String,
+    #[serde(default)]
+    expires_at_ms: i64,
+    #[serde(default)]
+    default_rollout_mode: Option<fdai_contracts::ai_agent_discovery::AgentRolloutMode>,
+}
+
+async fn handle_get_ai_agent_discovery_coverage(
+    State(state): State<SubscriptionShieldGatewayState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err((code, msg)) = state.verify_operator_token(&headers) {
+        return json_no_store(code, json!({ "error": msg }));
+    }
+    let Ok(dsn) = std::env::var("FDAI_DATABASE_URL") else {
+        return json_no_store(
+            StatusCode::OK,
+            json!({
+                "measurement_status": "not_measured",
+                "reason": "database_dsn_unconfigured",
+                "coverage": Value::Null,
+                "policy_state": Value::Null,
+            }),
+        );
+    };
+    let Ok(pg_cfg) = fdai_http_runtime::pg_adapter::PgConnectionConfig::from_dsn(&dsn) else {
+        return json_no_store(
+            StatusCode::OK,
+            json!({
+                "measurement_status": "not_measured",
+                "reason": "invalid_database_dsn",
+                "coverage": Value::Null,
+                "policy_state": Value::Null,
+            }),
+        );
+    };
+    let Ok(mut client) = fdai_http_runtime::pg_adapter::PgWireClient::connect(&pg_cfg).await else {
+        return json_no_store(
+            StatusCode::OK,
+            json!({
+                "measurement_status": "not_measured",
+                "reason": "postgres_unreachable",
+                "coverage": Value::Null,
+                "policy_state": Value::Null,
+            }),
+        );
+    };
+    let (coverage, policy_state) =
+        crate::azure_inventory_observer::agent_enrichment::load_ai_agent_discovery_coverage_and_policy(
+            &mut client,
+        )
+        .await;
+    let _ = client.terminate().await;
+    let status = if coverage.is_object() {
+        "measured"
+    } else {
+        "not_measured"
+    };
+    json_no_store(
+        StatusCode::OK,
+        json!({
+            "measurement_status": status,
+            "coverage": coverage,
+            "policy_state": policy_state,
+        }),
+    )
+}
+
+async fn handle_upsert_ai_agent_discovery_override(
+    State(state): State<SubscriptionShieldGatewayState>,
+    headers: HeaderMap,
+    Json(req): Json<AiAgentDiscoveryOverrideRequest>,
+) -> Response {
+    if let Err((code, msg)) = state.verify_operator_token(&headers) {
+        return json_no_store(code, json!({ "error": msg }));
+    }
+    let override_rec = fdai_contracts::ai_agent_discovery::AgentDiscoveryOverride {
+        override_id: req.override_id.trim().to_string(),
+        target_resource_id: req.target_resource_id.trim().to_string(),
+        disposition: req.disposition,
+        actor_id: req.actor_id.trim().to_string(),
+        reason: req.reason.trim().to_string(),
+        expires_at_ms: req.expires_at_ms,
+    };
+    let mut probe_state = fdai_contracts::ai_agent_discovery::AgentDiscoveryPolicyState::default();
+    if let Err(msg) =
+        crate::azure_inventory_observer::agent_enrichment::apply_ai_agent_discovery_override_to_policy(
+            &mut probe_state,
+            override_rec.clone(),
+        )
+    {
+        return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": msg }));
+    }
+    let Ok(dsn) = std::env::var("FDAI_DATABASE_URL") else {
+        return json_no_store(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({ "error": "database_dsn_unconfigured" }),
+        );
+    };
+    let Ok(pg_cfg) = fdai_http_runtime::pg_adapter::PgConnectionConfig::from_dsn(&dsn) else {
+        return json_no_store(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({ "error": "invalid_database_dsn" }),
+        );
+    };
+    let Ok(mut client) = fdai_http_runtime::pg_adapter::PgWireClient::connect(&pg_cfg).await else {
+        return json_no_store(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({ "error": "postgres_unreachable" }),
+        );
+    };
+    let res =
+        crate::azure_inventory_observer::agent_enrichment::persist_ai_agent_discovery_override(
+            &mut client,
+            override_rec,
+            req.default_rollout_mode,
+        )
+        .await;
+    let _ = client.terminate().await;
+    match res {
+        Ok(updated_policy) => json_no_store(
+            StatusCode::OK,
+            json!({
+                "status": "persisted",
+                "kv_key": fdai_contracts::ai_agent_discovery::AI_AGENT_OVERRIDES_KV_KEY,
+                "active_overrides_count": updated_policy.overrides.len(),
+                "default_rollout_mode": updated_policy.default_rollout_mode,
+            }),
+        ),
+        Err(err) => json_no_store(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": err })),
+    }
 }
 
 #[cfg(test)]
@@ -1498,6 +1646,74 @@ mod live_http_e2e_tests {
             j_clean["assessment"]["notifications"].as_array().is_some_and(Vec::is_empty),
             "expected 0 FP alerts: {j_clean}"
         );
+
+        srv.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn live_http_e2e_ai_agent_discovery_coverage_and_override_guards() -> Result<(), String> {
+        use fdai_http_runtime::http_body_util::{BodyExt, Full};
+        use fdai_http_runtime::hyper::{body::Bytes, Method, Request};
+        use fdai_http_runtime::hyper_util::{client::legacy::Client, rt::TokioExecutor};
+
+        let state = SubscriptionShieldGatewayState::new(Some(String::from("tok-agent-e2e")));
+        let app = build_subscription_shield_routes(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| e.to_string())?;
+        let addr = listener.local_addr().map_err(|e| e.to_string())?;
+        let srv = tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(listener, app).await;
+        });
+        let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
+
+        // 1. Unauthenticated GET /api/v1/ai-agent-discovery/coverage -> 401
+        let req_unauth = Request::builder()
+            .method(Method::GET)
+            .uri(format!("http://{addr}/api/v1/ai-agent-discovery/coverage"))
+            .body(Full::new(Bytes::new()))
+            .map_err(|e| e.to_string())?;
+        let resp_unauth = client.request(req_unauth).await.map_err(|e| e.to_string())?;
+        assert_eq!(resp_unauth.status(), StatusCode::UNAUTHORIZED);
+
+        // 2. Wrong token GET -> 403
+        let req_bad_tok = Request::builder()
+            .method(Method::GET)
+            .uri(format!("http://{addr}/api/v1/ai-agent-discovery/coverage"))
+            .header("x-fdai-operator-token", "wrong-tok")
+            .body(Full::new(Bytes::new()))
+            .map_err(|e| e.to_string())?;
+        let resp_bad_tok = client.request(req_bad_tok).await.map_err(|e| e.to_string())?;
+        assert_eq!(resp_bad_tok.status(), StatusCode::FORBIDDEN);
+
+        // 3. Valid token POST override with empty actor_id -> 400 Fail-Closed
+        let req_bad_ov = Request::builder()
+            .method(Method::POST)
+            .uri(format!("http://{addr}/api/v1/ai-agent-discovery/overrides"))
+            .header("content-type", "application/json")
+            .header("x-fdai-operator-token", "tok-agent-e2e")
+            .body(Full::new(Bytes::from(
+                json!({
+                    "target_resource_id": "scope-1/vm-gpu-01",
+                    "disposition": "approved_internal_endpoint",
+                    "actor_id": "",
+                    "reason": "no actor"
+                })
+                .to_string(),
+            )))
+            .map_err(|e| e.to_string())?;
+        let resp_bad_ov = client.request(req_bad_ov).await.map_err(|e| e.to_string())?;
+        assert_eq!(resp_bad_ov.status(), StatusCode::BAD_REQUEST);
+        let bytes = resp_bad_ov
+            .into_body()
+            .collect()
+            .await
+            .map_err(|e| e.to_string())?
+            .to_bytes();
+        let body: Value =
+            fdai_http_runtime::serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        assert!(body["error"].as_str().unwrap_or("").contains("actor_id"));
 
         srv.abort();
         Ok(())

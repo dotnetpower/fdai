@@ -36,6 +36,31 @@ l1_positive_projection:
       - Level
       - DurationMs
       - _ResourceId
+      - promptTokens_d
+      - completionTokens_d
+      - authType_s
+    AADManagedIdentitySignInLogs:
+      - TimeGenerated
+      - ServicePrincipalId
+      - ResourceDisplayName
+      - ResourceId
+      - ResultType
+      - AppId
+      - _ResourceId
+    NTANetAnalytics:
+      - TimeGenerated
+      - DestIP
+      - DestSubnet_s
+      - DestPort
+      - L7Protocol
+      - AllowedOutFlows
+      - BytesSrcToDest
+      - BytesDestToSrc
+      - SubType
+      - FlowDirection
+      - Subnet_s
+      - VM_s
+      - _ResourceId
     AppRequests:
       - TimeGenerated
       - AppRoleName

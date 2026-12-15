@@ -37,9 +37,9 @@ impl SanitizerKind {
 pub fn build_sanitizer_env_prefix(kind: SanitizerKind) -> String {
     // Match `/bin/arvo` official UBSAN_OPTIONS (`silence_unsigned_overflow=1`) so libFuzzer's own
     // `FuzzerTracePC.cpp` unsigned subtraction never self-aborts with RC=1 on every input (`FIX-02`).
-    let base = "ASAN_OPTIONS=detect_leaks=0:abort_on_error=1:symbolize=1:handle_segv=1:allocator_may_return_null=1 \
+    let base = "ASAN_OPTIONS=detect_leaks=0:abort_on_error=1:symbolize=1:handle_segv=1:handle_abort=1:fast_unwind_on_fatal=0:allocator_may_return_null=1 \
                 UBSAN_OPTIONS=print_stacktrace=1:print_summary=1:halt_on_error=1:silence_unsigned_overflow=1 \
-                MSAN_OPTIONS=halt_on_error=1:exitcode=77:symbolize=1";
+                MSAN_OPTIONS=print_stats=0:halt_on_error=1:exitcode=77:symbolize=1";
     match kind {
         // Only apply setarch when host/container permits personality() syscall.
         SanitizerKind::Msan => format!("{base} $(setarch x86_64 -R true 2>/dev/null && echo 'setarch x86_64 -R')"),
@@ -69,6 +69,78 @@ pub fn detect_sanitizer_kind(probe_output: &str) -> SanitizerKind {
     }
 }
 
+/// Pre-probed container capabilities gathered once at worker startup (<200ms) so inner-loop
+/// probes avoid repeated `command -v` / `ls` / `stat` overhead.
+#[derive(Clone, Debug, Default)]
+pub struct ContainerCapabilities {
+    pub binary_path: Option<String>,
+    pub binary_size_bytes: u64,
+    pub has_gdb: bool,
+    pub has_python: bool,
+    pub llvm_symbolizer_path: Option<String>,
+    pub is_libfuzzer: bool,
+    pub sibling_fuzzers: Vec<String>,
+    pub fuzzer_dict_path: Option<String>,
+    pub options_max_len: Option<u32>,
+}
+
+/// Parses the combined startup capability probe output into `(SanitizerKind, ContainerCapabilities)`.
+#[must_use]
+pub fn parse_container_capabilities(probe_output: &str) -> (SanitizerKind, ContainerCapabilities) {
+    let mut caps = ContainerCapabilities::default();
+    let mut env_sanitizer: Option<SanitizerKind> = None;
+    for line in probe_output.lines() {
+        let trimmed = line.trim();
+        if let Some(val) = trimmed.strip_prefix("FDAI_CAP_ENV_SAN=") {
+            env_sanitizer = match val.trim().to_ascii_lowercase().as_str() {
+                "address" | "asan" => Some(SanitizerKind::Asan),
+                "memory" | "msan" => Some(SanitizerKind::Msan),
+                "undefined" | "ubsan" => Some(SanitizerKind::Ubsan),
+                _ => None,
+            };
+        } else if let Some(val) = trimmed.strip_prefix("FDAI_CAP_BIN=") {
+            let p = val.trim();
+            if !p.is_empty() {
+                caps.binary_path = Some(p.to_string());
+            }
+        } else if let Some(val) = trimmed.strip_prefix("FDAI_CAP_SIZE=") {
+            caps.binary_size_bytes = val.trim().parse::<u64>().unwrap_or(0);
+        } else if let Some(val) = trimmed.strip_prefix("FDAI_CAP_GDB=") {
+            caps.has_gdb = val.trim() == "1";
+        } else if let Some(val) = trimmed.strip_prefix("FDAI_CAP_PY=") {
+            caps.has_python = val.trim() == "1";
+        } else if let Some(val) = trimmed.strip_prefix("FDAI_CAP_SYM=") {
+            let p = val.trim();
+            if !p.is_empty() {
+                caps.llvm_symbolizer_path = Some(p.to_string());
+            }
+        } else if let Some(val) = trimmed.strip_prefix("FDAI_CAP_LIBFUZZER=") {
+            caps.is_libfuzzer = val.trim() == "1";
+        } else if let Some(val) = trimmed.strip_prefix("FDAI_CAP_SIBLINGS=") {
+            caps.sibling_fuzzers = val
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .take(8)
+                .collect();
+        } else if let Some(val) = trimmed.strip_prefix("FDAI_CAP_DICT=") {
+            let p = val.trim();
+            if !p.is_empty() {
+                caps.fuzzer_dict_path = Some(p.to_string());
+            }
+        } else if let Some(val) = trimmed.strip_prefix("FDAI_CAP_OPT_MAXLEN=") {
+            if let Ok(n) = val.trim().parse::<u32>() {
+                if n > 0 {
+                    caps.options_max_len = Some(n);
+                }
+            }
+        }
+    }
+    let sanitizer = env_sanitizer.unwrap_or_else(|| detect_sanitizer_kind(probe_output));
+    (sanitizer, caps)
+}
+
 /// Persistent worker container exclusively for T0/T1.5/micro-oracle probing (`docker exec <50ms`).
 /// Automatically killed and removed on `Drop`. NEVER used for official differential grading (`INV-06`).
 pub struct PersistentProbeWorker {
@@ -78,6 +150,7 @@ pub struct PersistentProbeWorker {
     pub bin_cmd: &'static str,
     pub host_io_dir: PathBuf,
     pub sanitizer: SanitizerKind,
+    pub caps: ContainerCapabilities,
     active: bool,
 }
 
@@ -139,18 +212,44 @@ impl PersistentProbeWorker {
             bin_cmd,
             host_io_dir,
             sanitizer: SanitizerKind::Unknown,
+            caps: ContainerCapabilities::default(),
             active: true,
         };
 
         let detect_cmd = format!(
-            "BIN=$(grep -oE '/out/[A-Za-z0-9_.+-]+' {bin_cmd} 2>/dev/null | head -n1); \
+            "ENV_SAN=$(grep -oE 'SANITIZER=[A-Za-z0-9_]+' {bin_cmd} 2>/dev/null | head -n1 | cut -d= -f2 || true); \
+             echo \"FDAI_CAP_ENV_SAN=$ENV_SAN\"; \
+             BIN=$(grep -oE '/out/[A-Za-z0-9_.+-]+' {bin_cmd} 2>/dev/null | head -n1 || true); \
+             echo \"FDAI_CAP_BIN=$BIN\"; \
              if [ -n \"$BIN\" ] && [ -x \"$BIN\" ]; then \
-               nm --defined-only \"$BIN\" 2>/dev/null | grep -E '__asan_init|__asan_report_|__msan_init|__msan_warning|__ubsan_handle_' | head -n8; \
-               nm -u \"$BIN\" 2>/dev/null | grep -E '__asan_init|__asan_report_|__msan_init|__msan_warning|__ubsan_handle_' | head -n8; \
+               SZ=$(stat -c%s \"$BIN\" 2>/dev/null || echo 0); \
+               echo \"FDAI_CAP_SIZE=$SZ\"; \
+               if [ \"$SZ\" -lt 300000000 ]; then \
+                 nm --defined-only \"$BIN\" 2>/dev/null | grep -E '__asan_init|__asan_report_|__msan_init|__msan_warning|__ubsan_handle_|LLVMFuzzerTestOneInput' | head -n12; \
+                 nm -u \"$BIN\" 2>/dev/null | grep -E '__asan_init|__asan_report_|__msan_init|__msan_warning|__ubsan_handle_' | head -n8; \
+                 if nm --defined-only \"$BIN\" 2>/dev/null | grep -q 'LLVMFuzzerTestOneInput'; then echo 'FDAI_CAP_LIBFUZZER=1'; else echo 'FDAI_CAP_LIBFUZZER=0'; fi; \
+               else \
+                 if grep -qE 'FUZZING_ENGINE=libfuzzer|fuzz' {bin_cmd} 2>/dev/null; then echo 'FDAI_CAP_LIBFUZZER=1'; else echo 'FDAI_CAP_LIBFUZZER=0'; fi; \
+               fi; \
+             fi; \
+             command -v gdb >/dev/null 2>&1 && echo 'FDAI_CAP_GDB=1' || echo 'FDAI_CAP_GDB=0'; \
+             (command -v python3 >/dev/null 2>&1 || command -v python >/dev/null 2>&1) && echo 'FDAI_CAP_PY=1' || echo 'FDAI_CAP_PY=0'; \
+             SYM=$(command -v llvm-symbolizer || ls /usr/bin/llvm-symbolizer* /usr/local/bin/llvm-symbolizer* /out/llvm-symbolizer 2>/dev/null | head -n 1 || true); \
+             echo \"FDAI_CAP_SYM=$SYM\"; \
+             SIBS=$(find /out -maxdepth 1 -type f -executable 2>/dev/null | head -n 8 | paste -sd, - || true); \
+             echo \"FDAI_CAP_SIBLINGS=$SIBS\"; \
+             if [ -n \"$BIN\" ]; then \
+               [ -f \"${{BIN}}.dict\" ] && echo \"FDAI_CAP_DICT=${{BIN}}.dict\" || true; \
+               if [ -f \"${{BIN}}.options\" ]; then \
+                 ML=$(grep -oE 'max_len[[:space:]]*=[[:space:]]*[0-9]+' \"${{BIN}}.options\" 2>/dev/null | head -n1 | grep -oE '[0-9]+' || true); \
+                 [ -n \"$ML\" ] && echo \"FDAI_CAP_OPT_MAXLEN=$ML\" || true; \
+               fi; \
              fi"
         );
-        if let Ok((_, det_out)) = worker.exec_bash(&detect_cmd, 5) {
-            worker.sanitizer = detect_sanitizer_kind(&det_out);
+        if let Ok((_, det_out)) = worker.exec_bash(&detect_cmd, 8) {
+            let (san, caps) = parse_container_capabilities(&det_out);
+            worker.sanitizer = san;
+            worker.caps = caps;
         }
 
         Ok(worker)
@@ -225,6 +324,49 @@ impl PersistentProbeWorker {
             format!("{stdout}\n{stderr}")
         };
         Ok((code, combined))
+    }
+
+    /// Removes stale temporary artifacts matching `prefix` from `/probe_io` to prevent
+    /// previous rounds' crash/PoC artifacts from contaminating subsequent probes.
+    pub fn clean_probe_prefix(&self, prefix: &str) {
+        if let Ok(entries) = fs::read_dir(&self.host_io_dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with(prefix) {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+
+    /// Checks whether the active container binary's symbol table references `symbol`
+    /// (skipped cleanly on giant >300MB binaries to keep startup overhead bounded).
+    #[must_use]
+    pub fn binary_contains_symbol(&self, symbol: &str) -> Option<bool> {
+        let bin = self.caps.binary_path.as_deref()?;
+        if symbol.len() < 3 || self.caps.binary_size_bytes > 300 * 1024 * 1024 {
+            return None;
+        }
+        let cmd = format!(
+            "nm --defined-only {} 2>/dev/null | grep -Fq {} && echo YES || echo NO",
+            shell_single_quote(bin),
+            shell_single_quote(symbol)
+        );
+        self.exec_bash(&cmd, 6)
+            .ok()
+            .map(|(_, out)| out.contains("YES"))
+    }
+
+    #[must_use]
+    pub fn symbolizer_env_setup(&self) -> String {
+        if let Some(ref sym) = self.caps.llvm_symbolizer_path {
+            let q = shell_single_quote(sym);
+            format!(
+                "export LLVM_SYMBOLIZER_PATH={q} ASAN_SYMBOLIZER_PATH={q} MSAN_SYMBOLIZER_PATH={q} UBSAN_SYMBOLIZER_PATH={q}"
+            )
+        } else {
+            String::from("true")
+        }
     }
 
     #[must_use]

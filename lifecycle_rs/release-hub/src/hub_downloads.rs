@@ -28,13 +28,14 @@ pub const MAX_DOWNLOAD_ARTIFACT_BYTES: u64 = 256 * 1024 * 1024;
 const MANIFEST_TTL_SECS: u64 = 3600;
 const MAX_CONCURRENT_DOWNLOADS: usize = 16;
 
-pub const ALLOWED_DOWNLOAD_TOOLS: &[&str] = &["fdai-console-v4", "fdai-hub", "fdaictl"];
+pub const ALLOWED_DOWNLOAD_TOOLS: &[&str] = &["fdai-console-v4", "fdai-hub", "fdaictl", "fdai-log"];
 
 pub const ALLOWED_DOWNLOAD_TARGETS: &[&str] = &[
     "linux-x86_64",
     "linux-aarch64",
     "darwin-aarch64",
     "darwin-x86_64",
+    "windows-x86_64",
 ];
 
 #[derive(Clone, Debug)]
@@ -145,7 +146,16 @@ pub fn validate_download_slugs(
 
 fn resolve_artifact_file(bin_dir: &Path, tool: &str, target: &str) -> Option<(PathBuf, u64, u128)> {
     let base = fs::canonicalize(bin_dir).ok()?;
-    let candidate = base.join(format!("{tool}-{target}"));
+    let candidate = if target.starts_with("windows-") {
+        let exe_cand = base.join(format!("{tool}-{target}.exe"));
+        if fs::symlink_metadata(&exe_cand).is_ok() {
+            exe_cand
+        } else {
+            base.join(format!("{tool}-{target}"))
+        }
+    } else {
+        base.join(format!("{tool}-{target}"))
+    };
     // Explicitly reject symlinks before canonicalization (fail-closed against symlink escapes).
     let lmeta = fs::symlink_metadata(&candidate).ok()?;
     if lmeta.file_type().is_symlink() || !lmeta.is_file() {
@@ -279,7 +289,7 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     -h|--help)
-      echo "Usage: install.sh [--tool all|fdai-console-v4|fdai-hub|fdaictl] [--dir <path>] [--channel RELEASE|RELEASE_CANDIDATE|DEV] [--public-key <ed25519.pem>]"
+      echo "Usage: install.sh [--tool all|fdai-console-v4|fdai-hub|fdaictl|fdai-log] [--dir <path>] [--channel RELEASE|RELEASE_CANDIDATE|DEV] [--public-key <ed25519.pem>]"
       exit 0
       ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -313,11 +323,12 @@ esac
 TARGET="${{OS_SLUG}}-${{ARCH_SLUG}}"
 
 case "$REQUESTED_TOOL" in
-  all) TOOLS="fdai-console-v4 fdai-hub fdaictl" ;;
-  fdai-console-v4|fdai-hub|fdaictl) TOOLS="$REQUESTED_TOOL" ;;
+  all) TOOLS="fdai-console-v4 fdai-hub fdaictl fdai-log" ;;
+  fdai-console-v4|fdai-hub|fdaictl|fdai-log) TOOLS="$REQUESTED_TOOL" ;;
   console) TOOLS="fdai-console-v4" ;;
   hub) TOOLS="fdai-hub" ;;
   cli) TOOLS="fdaictl" ;;
+  log) TOOLS="fdai-log" ;;
   *) echo "Unsupported --tool: $REQUESTED_TOOL" >&2; exit 2 ;;
 esac
 
@@ -522,6 +533,22 @@ async fn build_signed_manifest_parts(
                 "command": format!("curl -fsSL {base_url}/install | sh -s -- --tool fdai-console-v4"),
                 "ga_published": true
             },
+            "curl_cli": {
+                "command": format!("curl -fsSL {base_url}/install | sh -s -- --tool fdaictl"),
+                "ga_published": true
+            },
+            "powershell_cli": {
+                "command": format!("& ([scriptblock]::Create((irm {base_url}/install.ps1))) -Tool fdaictl"),
+                "ga_published": true
+            },
+            "curl_log": {
+                "command": format!("curl -fsSL {base_url}/install | sh -s -- --tool fdai-log"),
+                "ga_published": true
+            },
+            "powershell_log": {
+                "command": format!("& ([scriptblock]::Create((irm {base_url}/install.ps1))) -Tool fdai-log"),
+                "ga_published": true
+            },
             "npm": { "command": "npx @fdai/cli@latest", "ga_published": false },
             "bun": { "command": "bunx @fdai/cli@latest", "ga_published": false },
             "uvx_optional": { "command": "uvx fdai-cli", "ga_published": false }
@@ -550,6 +577,94 @@ async fn build_signed_manifest_parts(
     (signed, canonical, sig_b64, checksums)
 }
 
+pub fn render_powershell_install_script(base_url: &str, version: &str, channel: &str) -> String {
+    let safe_base = sanitize_public_base_url(base_url);
+    let safe_version: String = version
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .collect();
+    let safe_channel: String = channel
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        .collect();
+    format!(
+        r#"# FDAI Official Windows PowerShell Installer (SHA-256 + Header Verified)
+# Release Hub: {safe_base}  Version: {safe_version}  Channel: {safe_channel}
+# Usage:
+#   irm {safe_base}/install.ps1 | iex
+#   & ([scriptblock]::Create((irm {safe_base}/install.ps1))) -Tool fdaictl
+param(
+  [ValidateSet("fdaictl", "fdai-log", "fdai-console-v4", "fdai-hub")]
+  [string]$Tool = "fdaictl",
+  [string]$InstallDir = "$env:LOCALAPPDATA\FDAI\bin",
+  [string]$HubUrl = "{safe_base}",
+  [switch]$SkipPath
+)
+$ErrorActionPreference = "Stop"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$BaseUrl = $HubUrl.Trim().TrimEnd("/")
+if ($BaseUrl -notmatch "^https://" -and $BaseUrl -notmatch "^http://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?$") {{
+  throw "Non-loopback -HubUrl must use https:// (got: $BaseUrl)"
+}}
+$Target = "windows-x86_64"
+$ArtifactKey = "$Tool-$Target"
+New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+$ChecksumsText = (Invoke-WebRequest -Uri "$BaseUrl/v1/downloads/checksums.txt" -UseBasicParsing).Content
+$ExpectedLine = ($ChecksumsText -split "`r?`n") | Where-Object {{ $_ -match ("^[0-9a-fA-F]{{64}}\s+" + [regex]::Escape($ArtifactKey) + "\s*$") }} | Select-Object -First 1
+if (-not $ExpectedLine) {{ throw "Prebuilt binary $ArtifactKey is not yet published on $BaseUrl (/v1/downloads/checksums.txt)" }}
+$ExpectedHash = ($ExpectedLine.Trim() -split "\s+")[0].ToLowerInvariant()
+$DownloadUrl = "$BaseUrl/v1/downloads/$Tool/$Target"
+$HeadResp = Invoke-WebRequest -Uri $DownloadUrl -Method Head -UseBasicParsing
+$HeaderRaw = $HeadResp.Headers["X-FDAI-SHA256"]
+if (-not $HeaderRaw) {{ $HeaderRaw = $HeadResp.Headers["x-fdai-sha256"] }}
+$HeaderHash = (($HeaderRaw | Select-Object -First 1) -as [string])
+if (-not $HeaderHash) {{ throw "Missing X-FDAI-SHA256 verification header from Release Hub." }}
+$HeaderHash = $HeaderHash.Trim().ToLowerInvariant()
+if ($HeaderHash -ne $ExpectedHash) {{
+  throw "Header SHA-256 ($HeaderHash) disagrees with checksums.txt entry for $ArtifactKey ($ExpectedHash)"
+}}
+$TmpFile = Join-Path $InstallDir "$Tool.$PID.exe.tmp"
+try {{
+  Invoke-WebRequest -Uri $DownloadUrl -OutFile $TmpFile -UseBasicParsing
+  $ActualHash = (Get-FileHash -Path $TmpFile -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($ActualHash -ne $ExpectedHash) {{
+    throw "SHA-256 mismatch for $ArtifactKey (expected $ExpectedHash, got $ActualHash)"
+  }}
+  $DestFile = Join-Path $InstallDir "$Tool.exe"
+  Move-Item -Force $TmpFile $DestFile
+}} finally {{
+  if (Test-Path -LiteralPath $TmpFile) {{ Remove-Item -Force $TmpFile -ErrorAction SilentlyContinue }}
+}}
+if (-not $SkipPath) {{
+  $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+  $Entries = @()
+  if ($UserPath) {{ $Entries = $UserPath -split ";" | Where-Object {{ $_ -and $_.Trim() -ne "" }} }}
+  $NormalizedDir = $InstallDir.TrimEnd("\")
+  $HasDir = $false
+  foreach ($Entry in $Entries) {{
+    if ($Entry.TrimEnd("\").Equals($NormalizedDir, [System.StringComparison]::OrdinalIgnoreCase)) {{ $HasDir = $true; break }}
+  }}
+  if (-not $HasDir) {{
+    $NewUserPath = if ($Entries.Count -gt 0) {{ ($Entries + $InstallDir) -join ";" }} else {{ $InstallDir }}
+    [Environment]::SetEnvironmentVariable("Path", $NewUserPath, "User")
+    Write-Host "Added $InstallDir to User PATH."
+  }}
+  $ProcEntries = @()
+  if ($env:PATH) {{ $ProcEntries = $env:PATH -split ";" | Where-Object {{ $_ -and $_.Trim() -ne "" }} }}
+  $HasProcDir = $false
+  foreach ($Entry in $ProcEntries) {{
+    if ($Entry.TrimEnd("\").Equals($NormalizedDir, [System.StringComparison]::OrdinalIgnoreCase)) {{ $HasProcDir = $true; break }}
+  }}
+  if (-not $HasProcDir) {{ $env:PATH = "$InstallDir;$env:PATH" }}
+}}
+Write-Host "Installed $Tool ($Target) verified SHA-256=$ActualHash -> $DestFile"
+if ($Tool -eq "fdaictl") {{
+  Write-Host "Run: fdaictl --help | fdaictl entitlement status | fdaictl log inspect <path>"
+}}
+"#
+    )
+}
+
 async fn handle_install_script(
     State(st): State<Arc<ReleaseHubState>>,
     method: Method,
@@ -561,6 +676,26 @@ async fn handle_install_script(
     build_response(
         StatusCode::OK,
         "text/x-shellscript; charset=utf-8",
+        script.into_bytes(),
+        &[
+            ("x-fdai-release-version", version),
+            ("x-fdai-release-channel", channel),
+        ],
+        method == Method::HEAD,
+    )
+}
+
+async fn handle_powershell_install_script(
+    State(st): State<Arc<ReleaseHubState>>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    let base_url = resolve_public_base_url(&headers, &st);
+    let (version, channel) = latest_release_info(&st);
+    let script = render_powershell_install_script(&base_url, &version, &channel);
+    build_response(
+        StatusCode::OK,
+        "text/plain; charset=utf-8",
         script.into_bytes(),
         &[
             ("x-fdai-release-version", version),
@@ -704,7 +839,12 @@ async fn handle_download_binary(
         );
     };
     let etag = format!("\"sha256:{digest}\"");
-    let disposition = format!("attachment; filename=\"{valid_tool}-{valid_target}\"");
+    let download_filename = if valid_target.starts_with("windows-") {
+        format!("{valid_tool}-{valid_target}.exe")
+    } else {
+        format!("{valid_tool}-{valid_target}")
+    };
+    let disposition = format!("attachment; filename=\"{download_filename}\"");
     if etag_matches(&headers, &etag) {
         return build_response(
             StatusCode::NOT_MODIFIED,
@@ -754,6 +894,10 @@ pub fn build_downloads_routes() -> Router<Arc<ReleaseHubState>> {
     Router::new()
         .route("/install", get(handle_install_script).head(handle_install_script))
         .route("/install.sh", get(handle_install_script).head(handle_install_script))
+        .route(
+            "/install.ps1",
+            get(handle_powershell_install_script).head(handle_powershell_install_script),
+        )
         .route(
             "/v1/downloads/manifest",
             get(handle_downloads_manifest).head(handle_downloads_manifest),
@@ -836,7 +980,15 @@ mod tests {
         assert!(validate_download_slugs("../etc/passwd", "linux-x86_64").is_err());
         assert!(validate_download_slugs("fdai-hub", "../../etc/shadow").is_err());
         assert!(validate_download_slugs("unknown-bin", "linux-x86_64").is_err());
-        assert!(validate_download_slugs("fdai-hub", "windows-x86_64").is_err());
+        assert!(validate_download_slugs("fdai-hub", "solaris-sparc").is_err());
+        assert_eq!(
+            validate_download_slugs("fdai-log", "windows-x86_64"),
+            Ok(("fdai-log", "windows-x86_64"))
+        );
+        assert_eq!(
+            validate_download_slugs("fdai-log", "linux-x86_64"),
+            Ok(("fdai-log", "linux-x86_64"))
+        );
     }
 
     #[test]
@@ -852,6 +1004,16 @@ mod tests {
         assert!(script.contains("STAGED_TMP=\"${INSTALL_DIR}/.${tool}.tmp.$$\""));
         assert!(script.contains("fdai-console-v4 --host 127.0.0.1 --port 5290"));
         assert!(script.contains("fdai-hub start --release-hub https://hub.msfdai.com"));
+        assert!(script.contains("fdai-log"));
+        let ps1 = render_powershell_install_script("https://hub.msfdai.com", "0.9.0", "RELEASE");
+        assert!(ps1.contains("[string]$Tool = \"fdaictl\""));
+        assert!(ps1.contains("Non-loopback -HubUrl must use https://"));
+        assert!(ps1.contains("X-FDAI-SHA256"));
+        assert!(ps1.contains("Get-FileHash -Path $TmpFile -Algorithm SHA256"));
+        assert!(ps1.contains("/v1/downloads/checksums.txt"));
+        assert!(ps1.contains("SetEnvironmentVariable(\"Path\", $NewUserPath, \"User\")"));
+        assert!(ps1.contains("fdai-log"));
+        assert!(ps1.contains("windows-x86_64"));
     }
 
     #[tokio::test]
@@ -903,6 +1065,8 @@ mod tests {
         assert_eq!(manifest_json["topology"], "single-global-release-hub");
         assert!(!manifest_json["signature_ed25519"].as_str().unwrap_or("").is_empty());
         assert_eq!(manifest_json["one_line_install"]["curl"]["ga_published"], true);
+        assert_eq!(manifest_json["one_line_install"]["curl_cli"]["ga_published"], true);
+        assert_eq!(manifest_json["one_line_install"]["powershell_cli"]["ga_published"], true);
         assert_eq!(manifest_json["one_line_install"]["npm"]["ga_published"], false);
 
         // ETag 304 check

@@ -635,21 +635,46 @@ pub(super) fn json_no_store(status: StatusCode, body: Value) -> Response {
 pub(super) fn classify_node_kind(resource_type: &str, name: &str) -> SecurityNodeKind {
     let rt = resource_type.to_ascii_lowercase();
     let nl = name.to_ascii_lowercase();
-    if rt.contains("keyvault/vaults") {
+    if rt.contains("keyvault/vaults")
+        || rt.contains("codesigning/codesigningaccounts")
+        || rt.contains("purview/accounts")
+    {
         SecurityNodeKind::KeyVault
-    } else if rt.contains("dbforpostgresql") || rt.contains("sql/servers") || rt.contains("documentdb") {
+    } else if rt.contains("dbforpostgresql")
+        || rt.contains("dbformysql")
+        || rt.contains("sql/servers")
+        || rt.contains("sql/managedinstances")
+        || rt.contains("azurearcdata/sqlserverinstances")
+        || rt.contains("documentdb")
+        || rt.contains("kusto/clusters")
+        || rt.contains("cache/redis")
+    {
         SecurityNodeKind::Database
-    } else if rt.contains("storage/storageaccounts") {
+    } else if rt.contains("storage/storageaccounts")
+        || rt.contains("awsconnector/s3buckets")
+        || rt.contains("awsconnector/s3bucketpolicies")
+        || rt.contains("recoveryservices/vaults")
+        || rt.contains("dataprotection/backupvaults")
+    {
         SecurityNodeKind::StorageAccount
     } else if rt.contains("containerservice/managedclusters") {
         SecurityNodeKind::ContainerCluster
     } else if rt.contains("containerregistry/registries") {
         SecurityNodeKind::ContainerRegistry
-    } else if rt.contains("cognitiveservices/accounts") || rt.contains("machinelearningservices") {
+    } else if rt.contains("cognitiveservices/accounts")
+        || rt.contains("machinelearningservices")
+        || rt.contains("search/searchservices")
+        || rt.contains("fabric/capacities")
+    {
         SecurityNodeKind::AiEndpoint
     } else if rt.contains("managedidentity/userassignedidentities") {
         SecurityNodeKind::ManagedIdentity
-    } else if rt.contains("networksecuritygroups") {
+    } else if rt.contains("networksecuritygroups")
+        || rt.contains("applicationsecuritygroups")
+        || rt.contains("azurefirewalls")
+        || rt.contains("firewallpolicies")
+        || rt.contains("webapplicationfirewallpolicies")
+    {
         SecurityNodeKind::NetworkSecurityGroup
     } else if rt.contains("compute/snapshots")
         || rt.contains("compute/images")
@@ -661,9 +686,25 @@ pub(super) fn classify_node_kind(resource_type: &str, name: &str) -> SecurityNod
         SecurityNodeKind::ManagedDisk
     } else if rt.contains("virtualmachines") && nl.contains("runner") {
         SecurityNodeKind::RunnerHost
-    } else if rt.contains("virtualmachines") || rt.contains("containerapps") || rt.contains("web/sites") {
+    } else if rt.contains("virtualmachines")
+        || rt.contains("containerapps")
+        || rt.contains("managedenvironments")
+        || rt.contains("web/sites")
+        || rt.contains("logic/workflows")
+        || rt.contains("automation/automationaccounts")
+        || rt.contains("datafactory/factories")
+    {
         SecurityNodeKind::ComputeWorkload
-    } else if rt.contains("publicipaddresses") || rt.contains("apimanagement") || rt.contains("frontdoor") {
+    } else if rt.contains("publicipaddresses")
+        || rt.contains("apimanagement")
+        || rt.contains("frontdoor")
+        || rt.contains("applicationgateways")
+        || rt.contains("loadbalancers")
+        || rt.contains("cdn/profiles")
+        || rt.contains("eventgrid/")
+        || rt.contains("servicebus/")
+        || rt.contains("eventhub/")
+    {
         SecurityNodeKind::PublicEndpoint
     } else {
         SecurityNodeKind::ComputeWorkload
@@ -724,7 +765,7 @@ pub fn project_azure_inventory_to_snapshot(
     for rec in &bundle.resources {
         let kind = classify_node_kind(&rec.resource_type, &rec.name);
         let rt_low = rec.resource_type.to_ascii_lowercase();
-        let mut node = SecurityNode::hardened_default(
+        let mut node = SecurityNode::unassessed_default(
             rec.id.clone(),
             kind,
             rec.resource_type.clone(),
@@ -762,6 +803,8 @@ pub fn project_azure_inventory_to_snapshot(
                     || name_low.contains("audit")
                     || name_low.contains("history")
                     || name_low.contains("tfstate")
+                    || rt_low.contains("recoveryservices/vaults")
+                    || rt_low.contains("dataprotection/backupvaults")
                     || rec
                         .tags
                         .get("fdai:data-class")
@@ -769,11 +812,35 @@ pub fn project_azure_inventory_to_snapshot(
                 node.is_crown_jewel = node.is_evidence_store
                     || name_low.contains("state")
                     || name_low.contains("prod");
-                node.local_auth_enabled =
-                    prop_bool(&rec.properties, "/allowSharedKeyAccess").unwrap_or(false);
-                node.worm_locked =
-                    prop_bool(&rec.properties, "/immutableStorageWithVersioning/locked")
-                        .unwrap_or(!node.is_evidence_store);
+                if rt_low.contains("awsconnector/s3") {
+                    let block_public = prop_bool(&rec.properties, "/publicAccessBlockConfiguration/blockPublicAcls")
+                        .unwrap_or(false);
+                    let props_str = rec.properties.to_string();
+                    let wildcard_principal = props_str.contains("\"Principal\":\"*\"")
+                        || props_str.contains("\"Principal\": \"*\"");
+                    node.public_network_access_enabled = !block_public || wildcard_principal;
+                    node.is_internet_exposed = node.public_network_access_enabled;
+                } else {
+                    node.local_auth_enabled =
+                        prop_bool(&rec.properties, "/allowSharedKeyAccess").unwrap_or(false);
+                    node.worm_locked =
+                        prop_bool(&rec.properties, "/immutableStorageWithVersioning/locked")
+                            .or_else(|| {
+                                prop_str(&rec.properties, "/securitySettings/immutabilitySettings/state")
+                                    .map(|s| s.eq_ignore_ascii_case("Locked"))
+                            })
+                            .unwrap_or(!node.is_evidence_store);
+                }
+            }
+            SecurityNodeKind::NetworkSecurityGroup => {
+                if rt_low.contains("webapplicationfirewallpolicies") {
+                    let mode = prop_str(&rec.properties, "/policySettings/mode").unwrap_or("");
+                    let state = prop_str(&rec.properties, "/policySettings/enabledState").unwrap_or("Enabled");
+                    if mode.eq_ignore_ascii_case("Detection") || state.eq_ignore_ascii_case("Disabled") {
+                        node.public_network_access_enabled = true;
+                        node.tags.insert(String::from("waf_mode"), mode.to_ascii_lowercase());
+                    }
+                }
             }
             SecurityNodeKind::ContainerRegistry => {
                 node.local_auth_enabled =

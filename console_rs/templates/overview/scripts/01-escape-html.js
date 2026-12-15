@@ -226,7 +226,13 @@
         const trimmed = String(rawQ || "").trim().toLowerCase();
         if (!trimmed) return true;
         const tagsStr = resourceTagsText(r).toLowerCase();
-        const fullHay = `${r.name || ""} ${r.id || ""} ${r.type || ""} ${r.resource_type || ""} ${r.category || ""} ${r.rg || ""} ${r.sub || ""} ${r.location || ""} ${tagsStr} ${r.note || ""}`.toLowerCase();
+        const apHay = r.agent_profile && typeof r.agent_profile === "object"
+          ? `${r.agent_profile.confidence || ""} ${r.agent_profile.rollout_mode || ""} ${(Array.isArray(r.agent_profile.target_endpoints) ? r.agent_profile.target_endpoints.map((e) => `${(e && e.endpoint_kind) || ""} ${(e && e.serving_engine) || ""} ${(e && e.host_or_resource_ref) || ""}`).join(" ") : "")}`
+          : "";
+        const gpHay = r.self_hosted_llm_profile && typeof r.self_hosted_llm_profile === "object"
+          ? `${r.self_hosted_llm_profile.serving_engine || ""} ${r.self_hosted_llm_profile.provider_sku || ""} ${(Array.isArray(r.self_hosted_llm_profile.model_hints) ? r.self_hosted_llm_profile.model_hints.join(" ") : "")} self-hosted-llm-endpoint`
+          : "";
+        const fullHay = `${r.name || ""} ${r.id || ""} ${r.type || ""} ${r.resource_type || ""} ${r.category || ""} ${r.rg || ""} ${r.sub || ""} ${r.location || ""} ${tagsStr} ${r.note || ""} ${apHay} ${gpHay}`.toLowerCase();
         const tokens = trimmed.split(/\s+/).filter(Boolean);
         let hasStructured = false;
         const free = [];
@@ -516,6 +522,10 @@
               const wantType = String(resState.type).toLowerCase();
               if (wantType === "vm" || wantType === "compute") {
                 if (rCat !== "vm" && !rType.includes("virtualmachine") && !rType.includes("virtual-machine") && !rType.includes("compute.vm")) return false;
+              } else if (wantType === "aks" || wantType === "kubernetes" || wantType === "k8s") {
+                if (rCat !== "aks" && !rType.includes("aks") && !rType.includes("kubernetes") && !rType.includes("managedcluster") && !rType.includes("container")) return false;
+              } else if (wantType === "agent" || wantType === "ai-agent" || wantType === "self-hosted-llm" || wantType === "self-hosted-llm-endpoint") {
+                if (rCat !== "agent" && !r.is_ai_agent && !r.agent_profile && !r.self_hosted_llm_profile && !rType.includes("agent") && !rType.includes("self-hosted-llm")) return false;
               } else if (rCat !== wantType && !rType.includes(wantType)) {
                 return false;
               }
@@ -625,6 +635,8 @@
         set("ovInspAxisServing", "미측정");
         set("ovInspAxisAvail", "미측정");
         set("ovInspAxisObs", "미측정");
+        const agentPanelClear = document.getElementById("ovInspAgentPanel");
+        if (agentPanelClear) agentPanelClear.hidden = true;
         set("ovInspNote", reasonText || "현재 조건에 해당하는 실측 리소스가 없습니다. 0이나 예제 리소스로 대체하지 않습니다.");
         setBadgeWithDot(document.getElementById("ovInspBadge"), "cs-badge", "미측정");
         renderInspectorCodeSnapshot(null);
@@ -705,6 +717,86 @@
         set("ovInspAxisServing", axes.serving || "-");
         set("ovInspAxisAvail", axes.availability || "-");
         set("ovInspAxisObs", humanizeResourceAxis("observation", item));
+        const agentPanel = document.getElementById("ovInspAgentPanel");
+        const ap = item && item.agent_profile && typeof item.agent_profile === "object" ? item.agent_profile : null;
+        const gp = item && item.self_hosted_llm_profile && typeof item.self_hosted_llm_profile === "object" ? item.self_hosted_llm_profile : null;
+        if (agentPanel) {
+          const isEn = String((document.documentElement && document.documentElement.lang) || "").toLowerCase().startsWith("en");
+          if (ap) {
+            agentPanel.hidden = false;
+            const conf = String(ap.confidence || "abstain").toUpperCase();
+            const scoreVal = typeof ap.score === "number" ? ` (${ap.score})` : "";
+            const modeVal = String(ap.rollout_mode || "shadow");
+            const gpHead = gp
+              ? ` | GPU: ${String(gp.serving_engine || "unknown")} (${String(gp.provider_sku || "-")})`
+              : "";
+            set("ovInspAgentConfidence", `${conf}${scoreVal} · ${modeVal}${gpHead}`);
+            const eps = Array.isArray(ap.target_endpoints) ? ap.target_endpoints : [];
+            const epText = eps.length > 0
+              ? eps.slice(0, 3).map((e) => {
+                  const kind = String((e && e.endpoint_kind) || "unknown");
+                  const eng = String((e && e.serving_engine) || "");
+                  const host = String((e && e.host_or_resource_ref) || "-");
+                  const port = e && e.port ? `:${e.port}` : "";
+                  return eng && eng !== "unknown" && eng !== "managed_provider"
+                    ? `${kind}(${eng}) · ${host}${port}`
+                    : `${kind} · ${host}${port}`;
+                }).join(", ")
+              : "-";
+            const gpEpTail = gp
+              ? ` | GPU Open-Weight (port ${(Array.isArray(gp.exposed_ports) ? gp.exposed_ports.join(", ") : "-") || "-"})`
+              : "";
+            set("ovInspAgentEndpoints", `${epText}${gpEpTail}`);
+            const beh = ap.behavior && typeof ap.behavior === "object" ? ap.behavior : {};
+            const calls = typeof beh.call_count === "number" ? beh.call_count.toLocaleString() : "0";
+            const maxLoop = typeof beh.max_loop_depth === "number" ? beh.max_loop_depth : 0;
+            const saw = beh.sawtooth_detected ? (isEn ? " · sawtooth detected" : " · 톱니파 감지") : "";
+            const gpBehTail = gp
+              ? (isEn
+                  ? ` | ${typeof gp.dependent_agent_count === "number" ? gp.dependent_agent_count : 0} dep agents`
+                  : ` | 연결 에이전트 ${typeof gp.dependent_agent_count === "number" ? gp.dependent_agent_count : 0}개`)
+              : "";
+            set(
+              "ovInspAgentBehavior",
+              (isEn
+                ? `${calls} calls · max loop ${maxLoop}${saw}`
+                : `${calls}호출 · 최대 루프 ${maxLoop}회${saw}`) + gpBehTail
+            );
+            const fnds = [
+              ...(Array.isArray(ap.findings) ? ap.findings : []),
+              ...(gp && Array.isArray(gp.findings) ? gp.findings : []),
+            ];
+            const govText = fnds.length > 0
+              ? fnds.slice(0, 4).map((f) => String((f && f.code) || "")).filter(Boolean).join(", ")
+              : (isEn ? "No active findings (observed)" : "이상 없음 (관측 유지)");
+            set("ovInspAgentGovernance", govText);
+          } else if (gp) {
+            agentPanel.hidden = false;
+            const eng = String(gp.serving_engine || "unknown");
+            const sku = String(gp.provider_sku || "-");
+            const approval = gp.approved ? (isEn ? "approved" : "승인됨") : (isEn ? "unapproved" : "미승인");
+            set("ovInspAgentConfidence", `${eng} · ${sku} · ${approval}`);
+            const ports = Array.isArray(gp.exposed_ports) ? gp.exposed_ports.join(", ") : "-";
+            const models = Array.isArray(gp.model_hints) && gp.model_hints.length > 0 ? ` · ${gp.model_hints.slice(0, 3).join(", ")}` : "";
+            set("ovInspAgentEndpoints", `GPU Open-Weight (port ${ports || "-"})${models}`);
+            const depAgents = typeof gp.dependent_agent_count === "number" ? gp.dependent_agent_count : 0;
+            const calls = typeof gp.call_count_24h === "number" ? gp.call_count_24h.toLocaleString() : "0";
+            const flags = [gp.is_spof ? "SPOF" : "", gp.is_idle_gpu ? (isEn ? "IDLE GPU" : "유휴 GPU") : ""].filter(Boolean).join(" · ");
+            set(
+              "ovInspAgentBehavior",
+              isEn
+                ? `${depAgents} dependent agents · ${calls} calls${flags ? ` · ${flags}` : ""}`
+                : `연결 에이전트 ${depAgents}개 · ${calls}호출${flags ? ` · ${flags}` : ""}`
+            );
+            const fnds = Array.isArray(gp.findings) ? gp.findings : [];
+            const govText = fnds.length > 0
+              ? fnds.slice(0, 3).map((f) => String((f && f.code) || "")).filter(Boolean).join(", ")
+              : (isEn ? "No active findings (observed)" : "이상 없음 (관측 유지)");
+            set("ovInspAgentGovernance", govText);
+          } else {
+            agentPanel.hidden = true;
+          }
+        }
         set("ovInspNote", item.note ? String(item.note).replace(/\b(?:compute|network|authorization|observability|workflow)\.[a-z0-9._-]+\b/gi, (m) => ovHumanize.resourceType(m)) : "");
         renderInspectorCodeSnapshot(item);
         const badge = document.getElementById("ovInspBadge");

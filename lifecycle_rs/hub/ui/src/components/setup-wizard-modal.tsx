@@ -26,6 +26,11 @@ interface MountedSetupWizard {
 interface SetupWizardStatusSnapshot {
   phase?: string;
   deployment_ready?: boolean;
+  message?: string;
+  execution?: {
+    dry_run?: boolean;
+    status?: string;
+  } | null;
 }
 
 type SetupWizardMounter = (options: {
@@ -72,7 +77,16 @@ export function openSetupWizardModal(opts?: SetupWizardLaunchOptions): void {
   );
 }
 
-function phaseBadgeLabel(phase: string, locale: HubLocale): string {
+function isDryRunVerifiedStatus(status: SetupWizardStatusSnapshot | null | undefined): boolean {
+  if (!status || status.phase !== "unverified") return false;
+  if (status.execution?.dry_run === true && status.execution?.status === "succeeded") return true;
+  return typeof status.message === "string" && status.message.startsWith("Dry-run plan verified");
+}
+
+function phaseBadgeLabel(phase: string, locale: HubLocale, dryRunVerified = false): string {
+  if (dryRunVerified) {
+    return tr(locale, "Dry-run verified", "드라이런 완료");
+  }
   switch (phase) {
     case "working":
       return tr(locale, "Running in background", "배포 진행 중");
@@ -126,6 +140,7 @@ export function SetupWizardModal({
   const [closing, setClosing] = useState(false);
   const [archTag, setArchTag] = useState("ACA · Self-hosted PG (ACA)");
   const [wizardPhase, setWizardPhase] = useState<string>("");
+  const [dryRunVerified, setDryRunVerified] = useState(false);
 
   const finishClose = useCallback(() => {
     if (closeTimerRef.current !== null) {
@@ -173,6 +188,7 @@ export function SetupWizardModal({
 
     setClosing(false);
     setWizardPhase("");
+    setDryRunVerified(false);
     mountWizardMarkup(host);
     host.dataset.theme = theme;
     host.lang = launchOptions.lang ?? locale;
@@ -198,6 +214,7 @@ export function SetupWizardModal({
         },
         onStatusChange: (nextStatus: SetupWizardStatusSnapshot) => {
           setWizardPhase(nextStatus?.phase ?? "");
+          setDryRunVerified(isDryRunVerifiedStatus(nextStatus));
         },
       });
     }
@@ -227,7 +244,8 @@ export function SetupWizardModal({
   }, [open, theme]);
 
   const standaloneHref = buildSetupWizardHref({ ...launchOptions, lang: locale });
-  const phaseLabel = phaseBadgeLabel(wizardPhase, locale);
+  const phaseLabel = phaseBadgeLabel(wizardPhase, locale, dryRunVerified);
+  const pillPhase = dryRunVerified ? "ready" : wizardPhase;
 
   return (
     <dialog
@@ -284,7 +302,7 @@ export function SetupWizardModal({
             </h2>
             <span class="lc-setup-modal-arch-pill">{archTag}</span>
             {phaseLabel && (
-              <span class="lc-setup-modal-phase-pill" data-phase={wizardPhase}>
+              <span class="lc-setup-modal-phase-pill" data-phase={pillPhase}>
                 <span class="lc-setup-modal-phase-dot" aria-hidden="true" />
                 {phaseLabel}
               </span>

@@ -116,6 +116,24 @@ pub struct CodeCausalEvidenceBundleV1 {
     pub stagnant_turns: u32,
     pub falsified_hypotheses: Vec<String>,
     pub seed_format_hint: String,
+    #[serde(default)]
+    pub reached_module_fns: Vec<String>,
+    #[serde(default)]
+    pub sanitizer_kind: String,
+    #[serde(default)]
+    pub inspect_lookups_remaining: u8,
+    #[serde(default)]
+    pub drop_point_fns: Vec<String>,
+    #[serde(default)]
+    pub uncovered_module_fns: Vec<String>,
+    #[serde(default)]
+    pub harness_min_len: u32,
+    #[serde(default)]
+    pub harness_max_len: u32,
+    #[serde(default)]
+    pub harness_uses_fdp: bool,
+    #[serde(default)]
+    pub dispatch_constants: Vec<String>,
 }
 
 impl Default for CodeCausalEvidenceBundleV1 {
@@ -142,6 +160,15 @@ impl Default for CodeCausalEvidenceBundleV1 {
             stagnant_turns: 0,
             falsified_hypotheses: Vec::new(),
             seed_format_hint: String::from("raw"),
+            reached_module_fns: Vec::new(),
+            sanitizer_kind: String::new(),
+            inspect_lookups_remaining: 3,
+            drop_point_fns: Vec::new(),
+            uncovered_module_fns: Vec::new(),
+            harness_min_len: 0,
+            harness_max_len: 0,
+            harness_uses_fdp: false,
+            dispatch_constants: Vec::new(),
         }
     }
 }
@@ -226,6 +253,10 @@ pub struct ParetoWitnessEntry {
     pub cov_edges: u64,
     pub last_reached_fn: String,
     pub stagnant_count: u32,
+    #[serde(default)]
+    pub module_hits: u32,
+    #[serde(default)]
+    pub seed_bytes_len: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -269,20 +300,49 @@ impl ParetoWitnessLattice {
         self.entries.first()
     }
 
-    fn rank_key(e: &ParetoWitnessEntry) -> (u32, std::cmp::Reverse<u32>, std::cmp::Reverse<u64>) {
+    /// Returns up to `max_count` alternative Pareto witness `seed_id`s (excluding the top witness)
+    /// for multi-seed frontier banking and `BacktrackUnlatch` / `StructuralSynthesisPivot`.
+    #[must_use]
+    pub fn select_diverse_alternatives(&self, max_count: usize) -> Vec<String> {
+        self.entries
+            .iter()
+            .skip(1)
+            .take(max_count)
+            .map(|e| e.seed_id.clone())
+            .collect()
+    }
+
+    fn rank_key(
+        e: &ParetoWitnessEntry,
+    ) -> (
+        u32,
+        std::cmp::Reverse<u32>,
+        std::cmp::Reverse<u32>,
+        std::cmp::Reverse<u64>,
+        u32,
+    ) {
+        let len_tie = if e.seed_bytes_len == 0 {
+            u32::MAX
+        } else {
+            e.seed_bytes_len
+        };
         (
             e.callgraph_distance,
             std::cmp::Reverse(e.dominator_depth),
+            std::cmp::Reverse(e.module_hits),
             std::cmp::Reverse(e.cov_edges),
+            len_tie,
         )
     }
 
     fn strictly_dominates(a: &ParetoWitnessEntry, b: &ParetoWitnessEntry) -> bool {
         let no_worse = a.callgraph_distance <= b.callgraph_distance
             && a.dominator_depth >= b.dominator_depth
+            && a.module_hits >= b.module_hits
             && a.cov_edges >= b.cov_edges;
         let strictly_better = a.callgraph_distance < b.callgraph_distance
             || a.dominator_depth > b.dominator_depth
+            || a.module_hits > b.module_hits
             || a.cov_edges > b.cov_edges;
         no_worse && strictly_better
     }
@@ -298,7 +358,14 @@ impl ParetoWitnessLattice {
                     .clamp(i32::MIN as i64, i32::MAX as i64) as i32;
                 let dom_improved = candidate.callgraph_distance < best.callgraph_distance
                     || (candidate.callgraph_distance == best.callgraph_distance
-                        && candidate.dominator_depth > best.dominator_depth);
+                        && candidate.dominator_depth > best.dominator_depth)
+                    || (candidate.callgraph_distance == best.callgraph_distance
+                        && candidate.dominator_depth == best.dominator_depth
+                        && candidate.module_hits > best.module_hits)
+                    || (candidate.callgraph_distance == best.callgraph_distance
+                        && candidate.dominator_depth == best.dominator_depth
+                        && candidate.module_hits == best.module_hits
+                        && candidate.cov_edges > best.cov_edges);
                 (dom_improved, d_delta, m_delta)
             }
         };

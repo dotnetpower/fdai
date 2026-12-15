@@ -66,23 +66,52 @@ impl AzureInventoryObserverState {
             ));
         }
 
+        let max_concurrency = std::env::var("FDAI_ARM_FAST_CONCURRENCY")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(8)
+            .clamp(1, 16);
+        let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(max_concurrency));
+        let mut join_set = tokio::task::JoinSet::new();
+        for sub_id in subscriptions.clone() {
+            let permit_sem = std::sync::Arc::clone(&semaphore);
+            let arm_base_owned = arm_base.clone();
+            let token_owned = token.to_string();
+            let allow_loopback = self.config.allow_loopback_test;
+            join_set.spawn(async move {
+                let _permit = permit_sem.acquire_owned().await.ok();
+                let rg_url = format!(
+                    "{arm_base_owned}/subscriptions/{sub_id}/resourcegroups?api-version=2021-04-01"
+                );
+                let res_url = format!(
+                    "{arm_base_owned}/subscriptions/{sub_id}/resources?api-version=2021-04-01"
+                );
+                let (rg_res, res_res) = tokio::join!(
+                    list_arm_paginated(&rg_url, &token_owned, allow_loopback),
+                    list_arm_paginated(&res_url, &token_owned, allow_loopback),
+                );
+                (sub_id, rg_res, res_res)
+            });
+        }
+
         let mut all_rows: Vec<Value> = Vec::new();
         let mut rgs_complete = true;
         let mut res_complete = true;
-
         let mut any_sub_succeeded = false;
         let mut last_rg_err: Option<String> = None;
         let mut failed_subscriptions: Vec<String> = Vec::new();
-        for sub_id in &subscriptions {
+        while let Some(joined) = join_set.join_next().await {
+            let Ok((sub_id, rg_res, res_res)) = joined else {
+                rgs_complete = false;
+                res_complete = false;
+                continue;
+            };
             let mut sub_failed = false;
-            let rg_url = format!(
-                "{arm_base}/subscriptions/{sub_id}/resourcegroups?api-version=2021-04-01"
-            );
-            match list_arm_paginated(&rg_url, token, self.config.allow_loopback_test).await {
-                Ok(rg_res) => {
+            match rg_res {
+                Ok(r) => {
                     any_sub_succeeded = true;
-                    rgs_complete &= rg_res.complete;
-                    all_rows.extend(rg_res.rows);
+                    rgs_complete &= r.complete;
+                    all_rows.extend(r.rows);
                 }
                 Err(err) => {
                     rgs_complete = false;
@@ -90,10 +119,7 @@ impl AzureInventoryObserverState {
                     last_rg_err = Some(err);
                 }
             }
-
-            let res_url =
-                format!("{arm_base}/subscriptions/{sub_id}/resources?api-version=2021-04-01");
-            match list_arm_paginated(&res_url, token, self.config.allow_loopback_test).await {
+            match res_res {
                 Ok(r) => {
                     any_sub_succeeded = true;
                     res_complete &= r.complete;
@@ -105,7 +131,7 @@ impl AzureInventoryObserverState {
                 }
             }
             if sub_failed {
-                failed_subscriptions.push(scope_prefix_for_subscription(sub_id));
+                failed_subscriptions.push(scope_prefix_for_subscription(&sub_id));
             }
         }
         if !failed_subscriptions.is_empty() && any_sub_succeeded {
@@ -182,6 +208,22 @@ impl AzureInventoryObserverState {
         )
         .await
         .ok();
+        let defender_assessments = query_arg_paginated(
+            &arm_base,
+            token,
+            &subscriptions,
+            crate::subscription_shield_collector::DEFENDER_ASSESSMENTS_KQL,
+        )
+        .await
+        .ok();
+        let policy_noncompliant = query_arg_paginated(
+            &arm_base,
+            token,
+            &subscriptions,
+            crate::subscription_shield_collector::POLICY_NONCOMPLIANT_KQL,
+        )
+        .await
+        .ok();
         let mut all_rows =
             Vec::with_capacity(containers.rows.len() + resources.rows.len() + role_assignments.rows.len());
         all_rows.extend(containers.rows);
@@ -205,22 +247,41 @@ impl AzureInventoryObserverState {
             seed,
         )
         .await?;
-        if let (Some(delta), Some(dsn)) = (recent_changes, self.config.database_url.as_deref()) {
+        if let Some(dsn) = self.config.database_url.as_deref() {
             if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
                 let now_iso = format_utc_rfc3339_now();
-                let arg_changed = super::delta_changes::persist_arg_delta_changes(
-                    &pg_cfg,
-                    &delta.rows,
-                    report.cycle_seq,
-                    &now_iso,
-                )
-                .await;
-                for rid in arg_changed {
-                    if report.changed_resource_ids.len() < 64
-                        && !report.changed_resource_ids.contains(&rid)
-                    {
-                        report.changed_resource_ids.push(rid);
+                if let Some(delta) = recent_changes {
+                    let arg_changed = super::delta_changes::persist_arg_delta_changes(
+                        &pg_cfg,
+                        &delta.rows,
+                        report.cycle_seq,
+                        &now_iso,
+                    )
+                    .await;
+                    for rid in arg_changed {
+                        if report.changed_resource_ids.len() < 1_024
+                            && !report.changed_resource_ids.contains(&rid)
+                        {
+                            report.changed_resource_ids.push(rid);
+                        }
                     }
+                }
+                let (def_rows, def_complete) = defender_assessments
+                    .map(|r| (r.rows, r.complete))
+                    .unwrap_or_else(|| (Vec::new(), false));
+                let (pol_rows, pol_complete) = policy_noncompliant
+                    .map(|r| (r.rows, r.complete))
+                    .unwrap_or_else(|| (Vec::new(), false));
+                if !def_rows.is_empty() || !pol_rows.is_empty() || def_complete || pol_complete {
+                    let _ = super::delta_changes::persist_cloud_security_posture_findings(
+                        &pg_cfg,
+                        &def_rows,
+                        def_complete,
+                        &pol_rows,
+                        pol_complete,
+                        &now_iso,
+                    )
+                    .await;
                 }
             }
         }
@@ -271,6 +332,17 @@ pub(super) async fn persist_observed_rows(
         .collect();
 
     let mut client = PgWireClient::connect(&pg_cfg).await?;
+
+    let (ai_telemetry_deltas, ai_policy_state) =
+        super::agent_enrichment::load_ai_agent_discovery_state(&mut client).await;
+    let agent_discovery_batch =
+        super::agent_enrichment::enrich_projected_inventory_with_ai_agents_with_state(
+            &mut projected_by_id,
+            &mut links_set,
+            &ai_telemetry_deltas,
+            &ai_policy_state,
+            current_unix_ms(),
+        );
 
     // Resolve existing catalog metadata dynamically so constraints stay 100% consistent.
     let res_meta = client
@@ -937,6 +1009,13 @@ pub(super) async fn persist_observed_rows(
              ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()"
         ))
         .await;
+
+    super::agent_enrichment::persist_ai_agent_discovery_outcomes(
+        &mut client,
+        &agent_discovery_batch,
+        &now_iso,
+    )
+    .await;
 
     let _ = client.terminate().await;
 

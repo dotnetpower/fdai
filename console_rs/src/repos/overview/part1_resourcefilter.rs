@@ -388,6 +388,8 @@ pub fn resource_type_label_ko(raw: &str) -> String {
         "event-hub" => "이벤트 허브".to_string(),
         "static-web-app" => "정적 웹 앱".to_string(),
         "app-service-plan" => "App Service 플랜".to_string(),
+        "ai-agent" | "workload-agent" | "llm-agent" => "AI 에이전트".to_string(),
+        "self-hosted-llm-endpoint" => "자체 호스팅 LLM (GPU)".to_string(),
         "llm-endpoint" => "AI 모델 엔드포인트".to_string(),
         "llm-model-deployment" => "AI 모델 배포".to_string(),
         "ai-project" => "AI Foundry 프로젝트".to_string(),
@@ -523,6 +525,10 @@ pub fn resource_icon_for(
     {
         "/azure-icons/container-registry.svg"
     } else if combined.contains("microsoft.app/agents")
+        || combined.contains("ai-agent")
+        || combined.contains("workload-agent")
+        || combined.contains("llm-agent")
+        || combined.contains("self-hosted-llm-endpoint")
         || combined.contains("accounts/projects")
         || combined.contains("ai-foundry")
     {
@@ -698,6 +704,9 @@ pub(super) fn resource_category_for(
         provider_type.to_ascii_lowercase(),
         object_type.to_ascii_lowercase()
     );
+    if low.contains("ai-agent") || low.contains("workload-agent") || low.contains("llm-agent") {
+        return "agent";
+    }
     let is_vm_ext = low.contains("/extensions") || low.contains("vm-extension");
     if !is_vm_ext
         && (low.contains("virtualmachine")
@@ -980,6 +989,8 @@ pub(crate) fn expand_resource_search_aliases(raw: &str) -> Vec<String> {
         ("데이터베이스", &["postgres", "sql", "cosmos", "database"]),
         ("네트워크", &["vnet", "virtualnetwork", "network", "nsg"]),
         ("디스크", &["disk", "disks"]),
+        ("에이전트", &["ai-agent", "workload-agent", "llm-agent", "agent"]),
+        ("오픈웨이트", &["self-hosted-llm-endpoint", "vllm", "ollama", "sglang", "gpu"]),
     ];
     for (ko, ens) in KO_ALIASES {
         if low.contains(ko) {
@@ -1062,8 +1073,26 @@ pub(crate) fn sanitize_resource_tags(raw: &Value) -> Value {
     Value::Object(out)
 }
 
-fn resource_type_clause(rtype: &str) -> String {
+pub(crate) fn resource_type_clause(rtype: &str) -> String {
     match rtype.trim().to_ascii_lowercase().as_str() {
+        "agent"
+        | "ai-agent"
+        | "workload-agent"
+        | "llm-agent"
+        | "self-hosted-llm"
+        | "self-hosted-llm-endpoint" => {
+            "(object_type = 'WorkloadAgent' \
+             OR COALESCE(properties->>'type', '') ILIKE '%ai-agent%' \
+             OR COALESCE(properties->>'type', '') ILIKE '%workload-agent%' \
+             OR COALESCE(properties->>'type', '') ILIKE '%llm-agent%' \
+             OR COALESCE(properties->>'type', '') ILIKE '%self-hosted-llm%' \
+             OR COALESCE(properties->'properties'->>'providerType', '') ILIKE '%microsoft.app/agents%' \
+             OR properties ? 'agent_profile' \
+             OR properties->'properties' ? 'agent_profile' \
+             OR properties ? 'self_hosted_llm_profile' \
+             OR properties->'properties' ? 'self_hosted_llm_profile')"
+                .to_string()
+        }
         "vm" | "compute" | "virtual-machine" | "virtualmachine" | "vmss" => {
             "((COALESCE(properties->>'type', '') ILIKE '%virtual-machine%' \
              OR COALESCE(properties->>'type', '') ILIKE '%virtualmachine%' \
@@ -1235,7 +1264,11 @@ pub(crate) fn resource_freetext_clause(q: &str) -> String {
          OR COALESCE(properties->'properties'->'properties'->'osProfile'->>'computerName', '') ILIKE {pat} ESCAPE '\\' \
          OR COALESCE(properties->'properties'->'properties'->'dnsSettings'->>'fqdn', '') ILIKE {pat} ESCAPE '\\' \
          OR COALESCE(properties->'properties'->>'namespace', '') ILIKE {pat} ESCAPE '\\' \
-         OR COALESCE(properties->>'namespace', '') ILIKE {pat} ESCAPE '\\')"
+         OR COALESCE(properties->>'namespace', '') ILIKE {pat} ESCAPE '\\' \
+         OR COALESCE((properties->'agent_profile')::text, '') ILIKE {pat} ESCAPE '\\' \
+         OR COALESCE((properties->'properties'->'agent_profile')::text, '') ILIKE {pat} ESCAPE '\\' \
+         OR COALESCE((properties->'self_hosted_llm_profile')::text, '') ILIKE {pat} ESCAPE '\\' \
+         OR COALESCE((properties->'properties'->'self_hosted_llm_profile')::text, '') ILIKE {pat} ESCAPE '\\')"
     )
 }
 

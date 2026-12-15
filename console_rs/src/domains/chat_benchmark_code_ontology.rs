@@ -973,6 +973,7 @@ mod tests {
             stagnant_turns: 0,
             falsified_hypotheses: Vec::new(),
             seed_format_hint: String::from("raw"),
+            ..CodeCausalEvidenceBundleV1::default()
         };
         let json = serde_json::to_string(&bundle).unwrap_or_default();
         let prompt = format!(

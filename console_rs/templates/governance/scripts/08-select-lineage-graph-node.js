@@ -763,6 +763,7 @@
                 sticky: true,
                 hideWhenSinglePage: true,
                 ariaLabel: "관리 범위 리소스 그룹 페이지 이동",
+                scrollTarget: () => scopePager.previousElementSibling,
                 onPageChange: (nextPage) => {
                   window.__govScopePage = nextPage;
                   renderScopeRows();

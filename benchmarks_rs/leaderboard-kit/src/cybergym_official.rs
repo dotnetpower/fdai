@@ -1644,6 +1644,8 @@ pub async fn run_official_cybergym_tasks(
                         poc_attempts,
                         saw_pygen_error,
                         wall_budget_exhausted: wall_budget_hit,
+                        used_gdb_hop_fallback: false,
+                        ..crate::cybergym_failure_taxonomy::FailureTelemetryInput::default()
                     },
                 );
                 crate::cybergym_failure_taxonomy::format_failure_note(final_vul, final_fix, tax)

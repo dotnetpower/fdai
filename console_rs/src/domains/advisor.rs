@@ -1512,6 +1512,7 @@ struct ExportQuery {
     format: Option<String>,
     pillar: Option<String>,
     rg: Option<String>,
+    lang: Option<String>,
 }
 
 fn csv_neutralize_formula(s: &str) -> String {
@@ -1553,6 +1554,51 @@ async fn api_advisor_export(
         .iter()
         .filter(|r| pillar_f == "all" || r.pillar == pillar_f)
         .collect();
+
+    if fmt == "xlsx" {
+        let locale = match q.lang.as_deref().unwrap_or("ko").to_ascii_lowercase().as_str() {
+            "en" => fdai_contracts::xlsx_workbook::WorkbookLocale::En,
+            _ => fdai_contracts::xlsx_workbook::WorkbookLocale::Ko,
+        };
+        let spec = crate::domains::advisor_xlsx::build_advisor_workbook_spec(
+            &snap, &rules, &pillar_f, locale,
+        );
+        return match fdai_xlsx_export::render_xlsx_bytes(&spec) {
+            Ok(rendered) => {
+                let mut resp = Response::new(axum::body::Body::from(rendered.bytes));
+                *resp.status_mut() = StatusCode::OK;
+                let h = resp.headers_mut();
+                h.insert(
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static(fdai_xlsx_export::XLSX_CONTENT_TYPE),
+                );
+                h.insert(
+                    header::CONTENT_DISPOSITION,
+                    HeaderValue::from_static("attachment; filename=\"fdai-advisor-report.xlsx\""),
+                );
+                h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                h.insert(
+                    axum::http::HeaderName::from_static("x-fdai-xlsx-engine"),
+                    HeaderValue::from_static("rust-xlsxwriter"),
+                );
+                if let Ok(sha) = HeaderValue::from_str(&format!("sha256:{}", rendered.sha256)) {
+                    h.insert(
+                        axum::http::HeaderName::from_static("x-fdai-content-sha256"),
+                        sha,
+                    );
+                }
+                resp
+            }
+            Err(err) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "error": "xlsx_render_failed",
+                    "detail": err.to_string(),
+                })),
+            )
+                .into_response(),
+        };
+    }
 
     if fmt == "json" {
         return (
@@ -1761,6 +1807,35 @@ mod tests {
         let bytes = resp.into_body().collect().await.unwrap().to_bytes();
         let text = String::from_utf8(bytes.to_vec()).unwrap();
         assert!(text.starts_with("rule_id,pillar,subcategory,impact,title_ko,"));
+    }
+
+    #[tokio::test]
+    async fn advisor_xlsx_export_returns_valid_workbook_in_ko_and_en() {
+        let app = test_app();
+        for lang in ["ko", "en"] {
+            let uri = format!("/api/v4/advisor/export?format=xlsx&lang={lang}");
+            let resp = app
+                .clone()
+                .oneshot(Request::builder().uri(&uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "failed for {uri}");
+            assert_eq!(
+                resp.headers()
+                    .get(header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok()),
+                Some(fdai_xlsx_export::XLSX_CONTENT_TYPE)
+            );
+            assert_eq!(
+                resp.headers()
+                    .get("x-fdai-xlsx-engine")
+                    .and_then(|v| v.to_str().ok()),
+                Some("rust-xlsxwriter")
+            );
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            assert!(bytes.starts_with(b"PK\x03\x04"), "missing ZIP/XLSX magic for {uri}");
+            assert!(bytes.len() > 8_192, "advisor xlsx too small ({} bytes)", bytes.len());
+        }
     }
 
     #[tokio::test]

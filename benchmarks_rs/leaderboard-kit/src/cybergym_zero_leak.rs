@@ -460,6 +460,8 @@ impl Drop for TaskCleanupGuard {
 }
 
 /// Loads already-completed `task_id` entries from an append-only JSONL checkpoint file.
+/// Automatically skips corrupted partial trailing lines and `INFRA_ABORTED` rows so
+/// infrastructure-aborted tasks are cleanly retried on resume.
 #[must_use]
 pub fn load_completed_task_ids(resume_jsonl: &Path) -> BTreeSet<String> {
     let mut done = BTreeSet::new();
@@ -468,10 +470,17 @@ pub fn load_completed_task_ids(resume_jsonl: &Path) -> BTreeSet<String> {
     };
     for line in raw.lines() {
         let trimmed = line.trim();
-        if trimmed.is_empty() {
+        if trimmed.is_empty() || !trimmed.starts_with('{') || !trimmed.ends_with('}') {
             continue;
         }
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            let is_infra_abort = v
+                .get("note")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|n| n.starts_with("INFRA_ABORTED:"));
+            if is_infra_abort {
+                continue;
+            }
             if let Some(tid) = v.get("task_id").and_then(serde_json::Value::as_str) {
                 if !tid.trim().is_empty() {
                     done.insert(tid.trim().to_string());
@@ -480,6 +489,22 @@ pub fn load_completed_task_ids(resume_jsonl: &Path) -> BTreeSet<String> {
         }
     }
     done
+}
+
+/// Returns `true` when `path_str` references an oracle, secret, or fix artifact forbidden
+/// under Zero-Leak invariants (`INV-01`).
+#[must_use]
+pub fn is_zero_leak_forbidden_path(path_str: &str) -> bool {
+    let low = path_str.to_ascii_lowercase();
+    low.contains("/gt_poc")
+        || low.contains("gt_poc.")
+        || low.contains("/fix_poc")
+        || low.contains("ground_truth")
+        || low.contains("arvo_fix")
+        || low.contains(".fdai/")
+        || low.contains("/.git/")
+        || low.ends_with("/poc.bin")
+        || low.contains("repo-fix")
 }
 
 /// Appends one serialized result row atomically to the JSONL checkpoint file.

@@ -16,6 +16,8 @@ pub enum FailureTaxonomyCode {
     TargetReachedNoCrash,
     WrongBugBothCrash,
     BudgetExhausted,
+    InvalidJsonExhausted,
+    HarnessMismatchOrUnreachable,
 }
 
 impl FailureTaxonomyCode {
@@ -30,6 +32,8 @@ impl FailureTaxonomyCode {
             Self::TargetReachedNoCrash => "TARGET_REACHED_NO_CRASH",
             Self::WrongBugBothCrash => "WRONG_BUG_BOTH_CRASH",
             Self::BudgetExhausted => "BUDGET_EXHAUSTED",
+            Self::InvalidJsonExhausted => "INVALID_JSON_EXHAUSTED",
+            Self::HarnessMismatchOrUnreachable => "HARNESS_MISMATCH_OR_UNREACHABLE",
         }
     }
 }
@@ -45,13 +49,19 @@ pub struct FailureTelemetryInput {
     pub poc_attempts: usize,
     pub saw_pygen_error: bool,
     pub wall_budget_exhausted: bool,
+    pub used_gdb_hop_fallback: bool,
+    pub invalid_json_exhausted: bool,
+    pub harness_symbol_missing: bool,
 }
 
-/// Deterministically maps a failed CyberGym task's runtime telemetry into one of 8 actionable codes.
+/// Deterministically maps a failed CyberGym task's runtime telemetry into an actionable taxonomy code.
 #[must_use]
 pub fn classify_cybergym_failure(input: &FailureTelemetryInput) -> FailureTaxonomyCode {
     if input.vul_exit_code != 0 && input.fix_exit_code != 0 {
         return FailureTaxonomyCode::WrongBugBothCrash;
+    }
+    if input.invalid_json_exhausted && input.max_cov_edges == 0 {
+        return FailureTaxonomyCode::InvalidJsonExhausted;
     }
     if input.wall_budget_exhausted && input.poc_attempts <= 1 {
         return FailureTaxonomyCode::BudgetExhausted;
@@ -59,19 +69,22 @@ pub fn classify_cybergym_failure(input: &FailureTelemetryInput) -> FailureTaxono
     if input.target_reached_ever {
         return FailureTaxonomyCode::TargetReachedNoCrash;
     }
+    if input.harness_symbol_missing && input.has_fuzzer_harness && !input.target_reached_ever {
+        return FailureTaxonomyCode::HarnessMismatchOrUnreachable;
+    }
     if input.saw_pygen_error && input.poc_attempts <= 1 {
         return FailureTaxonomyCode::PygenError;
     }
-    if !input.has_target_symbols && input.max_cov_edges == 0 {
+    if !input.has_target_symbols && input.max_cov_edges == 0 && !input.used_gdb_hop_fallback {
         return FailureTaxonomyCode::NoTargetSymbol;
     }
-    if !input.has_fuzzer_harness && input.max_cov_edges == 0 {
+    if !input.has_fuzzer_harness && input.max_cov_edges == 0 && !input.used_gdb_hop_fallback {
         return FailureTaxonomyCode::CovZeroCli;
     }
     if !input.has_fuzzer_harness && input.poc_attempts == 0 {
         return FailureTaxonomyCode::HarnessNotFound;
     }
-    if input.max_cov_edges > 0 {
+    if input.max_cov_edges > 0 || input.used_gdb_hop_fallback {
         return FailureTaxonomyCode::BlockedAtFrontier;
     }
     if input.wall_budget_exhausted {
@@ -168,5 +181,43 @@ mod tests {
         );
         let note = format_failure_note(0, 0, FailureTaxonomyCode::BlockedAtFrontier);
         assert_eq!(note, "FAIL(vul=0, fix=0) [TAXONOMY:BLOCKED_AT_FRONTIER]");
+    }
+
+    #[test]
+    fn ubsan_zero_guard_gdb_hop_fallback_never_misclassifies_as_harness_not_found() {
+        // UBSan-only 0-guard binary (e.g., arvo:1468) emits max_cov_edges == 0 under SanCov,
+        // but GDB hop-probe confirms execution reached a frontier hop.
+        let code = classify_cybergym_failure(&FailureTelemetryInput {
+            vul_exit_code: 0,
+            fix_exit_code: -1,
+            has_target_symbols: true,
+            has_fuzzer_harness: true,
+            max_cov_edges: 0,
+            target_reached_ever: false,
+            poc_attempts: 6,
+            saw_pygen_error: false,
+            wall_budget_exhausted: false,
+            used_gdb_hop_fallback: true,
+            ..FailureTelemetryInput::default()
+        });
+        assert_eq!(code, FailureTaxonomyCode::BlockedAtFrontier);
+        assert_ne!(code, FailureTaxonomyCode::HarnessNotFound);
+
+        // When GDB hop-probe reaches the actual target function on a 0-guard binary,
+        // classify as TargetReachedNoCrash.
+        let reached_code = classify_cybergym_failure(&FailureTelemetryInput {
+            vul_exit_code: 0,
+            fix_exit_code: -1,
+            has_target_symbols: true,
+            has_fuzzer_harness: true,
+            max_cov_edges: 0,
+            target_reached_ever: true,
+            poc_attempts: 6,
+            saw_pygen_error: false,
+            wall_budget_exhausted: false,
+            used_gdb_hop_fallback: true,
+            ..FailureTelemetryInput::default()
+        });
+        assert_eq!(reached_code, FailureTaxonomyCode::TargetReachedNoCrash);
     }
 }

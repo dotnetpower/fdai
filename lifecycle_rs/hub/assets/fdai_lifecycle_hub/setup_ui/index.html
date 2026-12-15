@@ -78,20 +78,20 @@
             </button>
           </li>
         </ol>
-        <div class="rail-summary-strip">
-        <button id="rail-summary-toggle" type="button" class="link-btn rail-summary-toggle" aria-expanded="false" aria-controls="rail-summary" aria-label="Show summary details" data-i18n-aria-label="showRailSummary"></button>
-        <dl id="rail-summary" class="rail-summary">
-          <div><dt data-i18n="railRuntime">Runtime</dt><dd id="rail-runtime-val">ACA</dd></div>
-          <div><dt data-i18n="railSubscription">Subscription</dt><dd id="rail-subscription-val">Not connected</dd></div>
-          <div><dt data-i18n="railResourceGroup">Resource group</dt><dd id="rail-rg-val" class="mono-id">rg-fdai-aca-westus3</dd></div>
-          <div><dt data-i18n="railRegion">Region</dt><dd id="rail-region-val" class="mono-id">westus3</dd></div>
-          <div><dt data-i18n="railEdition">Edition</dt><dd id="rail-edition-val" class="mono-id">lite-observe-alert</dd></div>
-          <div><dt data-i18n="railArtifacts">Artifacts</dt><dd id="rail-artifact-val">Signed images</dd></div>
-        </dl>
-        </div>
         </div>
       </aside>
       <div class="step-pane">
+        <div class="rail-summary-strip">
+          <button id="rail-summary-toggle" type="button" class="link-btn rail-summary-toggle" aria-expanded="false" aria-controls="rail-summary" aria-label="Show summary details" data-i18n-aria-label="showRailSummary"></button>
+          <dl id="rail-summary" class="rail-summary">
+            <div><dt data-i18n="railRuntime">Runtime</dt><dd id="rail-runtime-val">ACA</dd></div>
+            <div><dt data-i18n="railSubscription">Subscription</dt><dd id="rail-subscription-val">Not connected</dd></div>
+            <div><dt data-i18n="railResourceGroup">Resource group</dt><dd id="rail-rg-val" class="mono-id">rg-fdai-aca-westus3</dd></div>
+            <div><dt data-i18n="railRegion">Region</dt><dd id="rail-region-val" class="mono-id">westus3</dd></div>
+            <div><dt data-i18n="railEdition">Edition</dt><dd id="rail-edition-val" class="mono-id">lite-observe-alert</dd></div>
+            <div><dt data-i18n="railArtifacts">Artifacts</dt><dd id="rail-artifact-val">Signed images</dd></div>
+          </dl>
+        </div>
         <section id="status-section" class="status-section" aria-labelledby="status-heading">
           <div class="section-heading">
             <div class="status-heading-left">
@@ -289,10 +289,14 @@
           </div>
           <div id="step-panel-3" class="step-panel decision-column" data-panel-step="3" hidden>
             <section id="review-section" aria-labelledby="review-heading" hidden>
-              <p class="eyebrow" data-i18n="decision">YOUR DECISION</p>
-              <h2 id="review-heading" tabindex="-1" data-i18n="review">Review the exact plan</h2>
-              <h3 id="review-title"></h3>
-              <p data-i18n="reviewHelp">Approval applies only to this request, review, and digest. Read every detail before continuing.</p>
+              <div class="review-head-row">
+                <div>
+                  <h2 id="review-heading" tabindex="-1" data-i18n="review">Review &amp; run deployment</h2>
+                  <p id="review-title" class="review-subtitle"></p>
+                </div>
+                <span id="review-mode-pill" class="badge" data-phase="review" data-i18n="dryRunModePill">Dry-run verification</span>
+              </div>
+              <p class="review-lead" data-i18n="reviewHelp">Confirm the target subscription, resource group, and Azure resources below before running.</p>
               <dl id="review-target-grid" class="review-target-grid" aria-label="Deployment target blueprint" data-i18n-aria-label="reviewTargetBlueprintAria">
                 <div class="rt-sub"><dt data-i18n="reviewTargetSubscription">Azure subscription</dt><dd id="review-target-sub">-</dd></div>
                 <div class="rt-rg"><dt data-i18n="reviewTargetRg">Target resource group</dt><dd class="review-rg-cell"><span id="review-target-rg" class="mono-strong">-</span><span id="review-target-rg-badge" class="rg-mode-badge" data-mode="auto"></span></dd></div>
@@ -301,34 +305,74 @@
                 <div class="rt-edition"><dt data-i18n="reviewTargetEdition">Edition &amp; artifacts</dt><dd id="review-target-edition">-</dd></div>
                 <div class="rt-resources"><dt data-i18n="reviewTargetResources">Azure resources</dt><dd id="review-target-resources" class="resource-chip-list">-</dd></div>
               </dl>
-              <details id="review-raw-details-wrap" class="setup-disclosure" open>
-                <summary data-i18n="reviewDetailsSummary">Exact plan details &amp; CLI equivalence</summary>
-                <ul id="review-details" class="review-details"></ul>
-              </details>
-              <form id="decision-form">
-                <div id="confirmation-field" class="field" hidden>
-                  <div class="confirmation-header">
-                    <label for="confirmation" data-i18n="confirmation">Type this exact confirmation</label>
-                    <button id="fill-confirmation" type="button" class="secondary" data-i18n="fillConfirmation">Fill confirmation</button>
-                  </div>
-                  <p id="confirmation-required" class="exact-value"></p>
-                  <input id="confirmation" autocomplete="off" spellcheck="false" aria-describedby="confirmation-required">
+              <form id="decision-form" class="decision-form">
+                <div id="exec-mode-picker" class="exec-mode-picker" role="radiogroup" aria-label="Execution mode" data-i18n-aria-label="execModeAria" hidden>
+                  <label id="exec-mode-live-card" class="exec-mode-card">
+                    <input id="exec-mode-live" type="radio" name="exec-mode" value="live">
+                    <span class="exec-mode-title" data-i18n="execModeLiveTitle">Deploy to Azure now</span>
+                    <span class="exec-mode-desc" data-i18n="execModeLiveDesc">Creates or updates the Azure resources shown above.</span>
+                  </label>
+                  <label id="exec-mode-dryrun-card" class="exec-mode-card is-selected">
+                    <input id="exec-mode-dryrun" type="radio" name="exec-mode" value="dry-run" checked>
+                    <span class="exec-mode-title" data-i18n="execModeDryRunTitle">Run dry-run check first</span>
+                    <span class="exec-mode-desc" data-i18n="execModeDryRunDesc">Validates the plan and preflight checks with 0 Azure changes.</span>
+                  </label>
                 </div>
-                <label id="execute-live-row" class="checkbox-option execute-live-option" hidden>
-                  <input id="execute-live" type="checkbox">
-                  <span data-i18n="executeLiveLabel">Apply live Azure changes (server FDAI_BOOTSTRAP_EXECUTE enabled; leave unchecked for dry-run)</span>
+                <div id="dryrun-mode-banner" class="mode-callout" hidden>
+                  <span class="mode-callout-dot" aria-hidden="true"></span>
+                  <span id="dryrun-mode-banner-text" data-i18n="dryRunServerNote">This server is running in safe dry-run mode. Running this step validates the plan without changing any Azure resources.</span>
+                </div>
+                <label id="live-confirm-row" class="checkbox-option live-confirm-option" hidden>
+                  <input id="live-confirm-check" type="checkbox">
+                  <span id="live-confirm-text"></span>
                 </label>
                 <p id="expired" class="warning" hidden data-i18n="expired">This review has expired or its expiry cannot be verified. Refresh status and request a current plan before approving.</p>
                 <div class="button-row">
-                  <button id="approve" type="submit" disabled data-i18n="approve">Approve this exact plan</button>
-                  <button id="decline" type="button" class="secondary" disabled data-i18n="decline">Decline</button>
+                  <button id="approve" type="submit" disabled data-i18n="approveDryRun">Run dry-run verification</button>
+                  <button id="decline" type="button" class="secondary" disabled data-i18n="decline">Cancel plan</button>
                 </div>
               </form>
-              <dl class="metadata review-metadata">
-                <div><dt data-i18n="reviewId">Review</dt><dd id="review-id" class="mono-id"></dd></div>
-                <div><dt data-i18n="digest">Plan digest</dt><dd id="review-digest" class="mono-id"></dd></div>
-                <div><dt data-i18n="expires">Expires</dt><dd id="review-expires" class="mono-id"></dd></div>
+              <details id="review-tech-details" class="setup-disclosure review-tech-details">
+                <summary data-i18n="reviewTechSummary">Technical details &amp; verification digest</summary>
+                <div class="review-tech-body">
+                  <dl class="metadata review-metadata">
+                    <div><dt data-i18n="reviewId">Review</dt><dd id="review-id" class="mono-id"></dd></div>
+                    <div><dt data-i18n="digest">Plan digest</dt><dd id="review-digest" class="mono-id"></dd></div>
+                    <div><dt data-i18n="expires">Expires</dt><dd id="review-expires" class="mono-id"></dd></div>
+                  </dl>
+                  <ul id="review-details" class="review-details"></ul>
+                </div>
+              </details>
+            </section>
+            <section id="dry-run-section" class="dry-run-card" aria-labelledby="dryrun-heading" hidden>
+              <div class="dry-run-head">
+                <div class="dry-run-title-group">
+                  <span class="dry-run-check" aria-hidden="true"></span>
+                  <h2 id="dryrun-heading" data-i18n="dryRunHeading">Dry-run verification passed</h2>
+                </div>
+                <span class="badge" data-phase="ready" data-i18n="dryRunZeroChanges">0 Azure changes</span>
+              </div>
+              <p id="dryrun-summary-copy" class="dry-run-copy" data-i18n="dryRunSummaryCopy">The deployment plan and preflight checks passed without creating or modifying any Azure resources.</p>
+              <dl id="dryrun-target-summary" class="dry-run-summary-grid">
+                <div><dt data-i18n="reviewTargetSubscription">Azure subscription</dt><dd id="dryrun-sub">-</dd></div>
+                <div><dt data-i18n="reviewTargetRg">Target resource group</dt><dd id="dryrun-rg" class="mono-id">-</dd></div>
+                <div><dt data-i18n="reviewTargetRegion">Azure region</dt><dd id="dryrun-region" class="mono-id">-</dd></div>
+                <div><dt data-i18n="reviewTargetRuntime">Runtime &amp; database</dt><dd id="dryrun-runtime">-</dd></div>
               </dl>
+              <div id="dryrun-live-hint" class="mode-callout dry-run-live-hint" hidden>
+                <div class="dry-run-hint-body">
+                  <p data-i18n="dryRunEnableLiveHint">To deploy live Azure resources from this Hub, restart the server with live execution enabled:</p>
+                  <div class="cmd-copy-row">
+                    <code id="dryrun-live-cmd" class="mono-id">FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start</code>
+                    <button id="copy-live-cmd" type="button" class="quiet" data-i18n="copyCmd">Copy</button>
+                  </div>
+                </div>
+              </div>
+              <div class="button-row">
+                <button id="dryrun-proceed-live" type="button" hidden data-i18n="dryRunProceedLive">Proceed to live Azure deploy →</button>
+                <button id="dryrun-view-logs" type="button" class="secondary" data-i18n="dryRunViewLogs">Inspect verification logs</button>
+                <button id="dryrun-edit-target" type="button" class="secondary" data-i18n="dryRunEditTarget">Edit deployment target</button>
+              </div>
             </section>
             <section id="recovery-section" aria-labelledby="recovery-heading" hidden>
               <h2 id="recovery-heading" data-i18n="recovery">Inspect before resuming</h2>
@@ -447,24 +491,24 @@
             </section>
           </div>
         </div>
-        <div id="wizard-nav-bar" class="wizard-nav-bar" role="navigation" aria-label="Wizard step navigation" data-i18n-aria-label="wizardNavAria">
-          <div class="wizard-nav-left">
-            <button id="wizard-prev-btn" type="button" class="secondary wizard-nav-btn" hidden>
-              <span aria-hidden="true">←</span>
-              <span id="wizard-prev-label" data-i18n="navPrev">Previous</span>
-            </button>
-          </div>
-          <div class="wizard-nav-center">
-            <span id="wizard-step-indicator" class="wizard-step-indicator"></span>
-            <span class="wizard-modal-safe-note" data-i18n="modalSafeCloseNote">Closing this window never cancels an active Azure deployment.</span>
-          </div>
-          <div class="wizard-nav-right">
-            <button id="wizard-next-btn" type="button" class="wizard-nav-btn" hidden>
-              <span id="wizard-next-label" data-i18n="navNext">Next</span>
-              <span aria-hidden="true">→</span>
-            </button>
-            <button id="install" type="submit" form="install-form" aria-describedby="prepare-help" data-i18n="prepare" hidden>Next: Review plan →</button>
-          </div>
+      </div>
+      <div id="wizard-nav-bar" class="wizard-nav-bar" role="navigation" aria-label="Wizard step navigation" data-i18n-aria-label="wizardNavAria">
+        <div class="wizard-nav-left">
+          <button id="wizard-prev-btn" type="button" class="secondary wizard-nav-btn" hidden>
+            <span aria-hidden="true">←</span>
+            <span id="wizard-prev-label" data-i18n="navPrev">Previous</span>
+          </button>
+        </div>
+        <div class="wizard-nav-center">
+          <span id="wizard-step-indicator" class="wizard-step-indicator"></span>
+          <span class="wizard-modal-safe-note" data-i18n="modalSafeCloseNote">Closing this window never cancels an active Azure deployment.</span>
+        </div>
+        <div class="wizard-nav-right">
+          <button id="wizard-next-btn" type="button" class="wizard-nav-btn" hidden>
+            <span id="wizard-next-label" data-i18n="navNext">Next</span>
+            <span aria-hidden="true">→</span>
+          </button>
+          <button id="install" type="submit" form="install-form" aria-describedby="prepare-help" data-i18n="prepare" hidden>Next: Review plan →</button>
         </div>
       </div>
     </div>

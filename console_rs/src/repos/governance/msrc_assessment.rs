@@ -146,33 +146,34 @@ pub(super) fn infer_canonical_azure_resource_types(
     let rules: &[(&[&str], &str)] = &[
         (&["azure api management", "apimanagement"], "api-gateway"),
         (&["azure kubernetes service"], "kubernetes-cluster"),
-        (&["azure container apps"], "container-app"),
+        (&["azure container apps"], "compute.container-app"),
         (&["azure container registry"], "container-registry"),
-        (&["azure app service", "azure functions"], "app-service"),
+        (&["azure app service"], "compute.web-app"),
+        (&["azure functions"], "compute.function"),
         (&["azure key vault"], "secret-store"),
         (&["azure storage", "azure blob storage"], "object-storage"),
         (&["azure cache for redis"], "cache"),
-        (
-            &[
-                "azure sql",
-                "azure database for postgresql",
-                "azure database for mysql",
-                "azure cosmos db",
-            ],
-            "sql",
-        ),
-        (
-            &[
-                "azure front door",
-                "azure application gateway",
-                "azure firewall",
-                "azure load balancer",
-            ],
-            "network.load-balancer",
-        ),
-        (&["azure service bus"], "service-bus"),
+        (&["azure sql managed instance"], "sql-managed-instance"),
+        (&["azure sql"], "sql-server"),
+        (&["azure arc-enabled sql", "azure arc sql"], "arc-sql-server"),
+        (&["azure database for postgresql"], "postgresql-server"),
+        (&["azure database for mysql"], "mysql-server"),
+        (&["azure cosmos db"], "nosql-database"),
+        (&["azure data explorer"], "data-explorer-cluster"),
+        (&["azure application gateway"], "network.application-gateway"),
+        (&["azure firewall"], "network.firewall"),
+        (&["azure front door"], "network.cdn-profile"),
+        (&["azure load balancer"], "network.load-balancer"),
+        (&["azure service bus"], "service-bus-namespace"),
         (&["azure event hubs"], "event-hub"),
-        (&["azure bastion"], "bastion"),
+        (&["azure event grid"], "event-grid-namespace"),
+        (&["azure bastion"], "network.bastion-host"),
+        (&["azure openai", "azure ai services", "cognitive services"], "llm-endpoint"),
+        (&["azure machine learning"], "ml-workspace"),
+        (&["azure iot hub"], "iot-hub"),
+        (&["azure automation"], "automation-account"),
+        (&["microsoft purview", "azure purview"], "data-governance-account"),
+        (&["azure backup"], "backup-vault"),
         (&["azure virtual machine", "azure linux"], "compute.vm"),
     ];
     let mut out = Vec::new();
@@ -1585,7 +1586,7 @@ mod tests {
         assert!(infer_canonical_azure_resource_types(".NET Framework", &[]).is_empty());
         assert_eq!(
             infer_canonical_azure_resource_types("Azure Service Bus", &[]),
-            vec!["service-bus".to_string()]
+            vec!["service-bus-namespace".to_string()]
         );
     }
 

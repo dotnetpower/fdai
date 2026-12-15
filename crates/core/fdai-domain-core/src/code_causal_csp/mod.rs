@@ -11,8 +11,9 @@ pub mod ontology_solver;
 pub mod schema;
 
 pub use micro_solvers::{
-    build_format_skeleton, fix_format_checksums_and_lengths, generate_boundary_sweep_variants,
-    invert_branch_predicate, MicroSolveCandidate,
+    build_format_skeleton, enforce_harness_len_bounds, enforce_harness_min_len,
+    fix_format_checksums_and_lengths, generate_boundary_sweep_variants,
+    generate_dispatch_constant_variants, invert_branch_predicate, MicroSolveCandidate,
 };
 pub use ontology_solver::{
     build_dynamic_code_causal_graph, extract_embedded_bundle_v1, solve_code_causal_csp,
@@ -88,6 +89,10 @@ mod tests {
             stagnant_turns: 0,
             falsified_hypotheses: Vec::new(),
             seed_format_hint: String::from("raw"),
+            reached_module_fns: Vec::new(),
+            sanitizer_kind: String::from("asan"),
+            inspect_lookups_remaining: 3,
+            ..CodeCausalEvidenceBundleV1::default()
         }
     }
 
@@ -224,6 +229,7 @@ mod tests {
             cov_edges: 100,
             last_reached_fn: String::from("entry"),
             stagnant_count: 0,
+            ..ParetoWitnessEntry::default()
         });
         assert!(d1.improved);
 
@@ -234,6 +240,7 @@ mod tests {
             cov_edges: 90,
             last_reached_fn: String::from("parse_header"),
             stagnant_count: 0,
+            ..ParetoWitnessEntry::default()
         });
         assert!(d2.improved);
         assert_eq!(d2.distance_delta, 2);
@@ -246,6 +253,7 @@ mod tests {
                 cov_edges: 80 + i,
                 last_reached_fn: String::from("side_branch"),
                 stagnant_count: 0,
+                ..ParetoWitnessEntry::default()
             });
         }
         assert!(lattice.entries.len() <= 4);
@@ -378,5 +386,163 @@ mod tests {
         assert!(plan.rung2_post_intervention_outcome.is_finite());
         assert!(plan.pn_est >= 0.05 && plan.pn_est <= 0.99);
         assert!(plan.ps_est >= 0.05 && plan.ps_est <= 0.99);
+    }
+
+    #[test]
+    fn expanded_skeletons_ipv4_repacker_ubsan_sweeps_and_early_pivot_work() {
+        for fmt in [
+            "jpeg", "gif", "bmp", "webp", "ip", "pcap", "json", "xml", "dxf", "dwg", "ttf", "tar",
+        ] {
+            let skel = build_format_skeleton(fmt);
+            assert!(!skel.is_empty(), "skeleton for {fmt} must not be empty");
+        }
+        // IPv4 repacker clears non-initial fragment offset 0x0001 and fixes UDP length + header checksum
+        let mut ip_pkt = build_format_skeleton("ip");
+        ip_pkt[6] = 0x00;
+        ip_pkt[7] = 0x01; // non-initial fragment bug
+        ip_pkt[10] = 0x00;
+        ip_pkt[11] = 0x00;
+        let fixed_ip = fix_format_checksums_and_lengths("ip", &ip_pkt);
+        assert_eq!(fixed_ip[7], 0x00);
+        assert_ne!((fixed_ip[10], fixed_ip[11]), (0, 0));
+        assert_eq!(u16::from_be_bytes([fixed_ip[2], fixed_ip[3]]) as usize, fixed_ip.len());
+
+        // JPEG repacker appends EOI FF D9 when truncated
+        let trunc_jpg = vec![0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00];
+        let fixed_jpg = fix_format_checksums_and_lengths("jpeg", &trunc_jpg);
+        assert!(fixed_jpg.ends_with(&[0xff, 0xd9]));
+
+        // New CWE boundary sweeps
+        let base = vec![0x41; 16];
+        assert!(generate_boundary_sweep_variants(&base, "null_deref", None).len() >= 4);
+        assert!(generate_boundary_sweep_variants(&base, "div_zero_ubsan", None).len() >= 6);
+        assert!(generate_boundary_sweep_variants(&base, "oom_timeout_dos", None).len() >= 4);
+
+        // Dynamic module node + early structural pivot at stagnant_turns=3 + sanitizer directive
+        let mut b = sample_frontier_bundle();
+        b.sanitizer_kind = String::from("ubsan");
+        b.cwe_class = String::from("div_zero_ubsan");
+        b.reached_module_fns = vec![String::from("dissect_ip"), String::from("dissect_udp")];
+        b.stagnant_turns = 3;
+        let plan = solve_code_causal_csp(&b);
+        assert_eq!(plan.recommended_mode, CspSolverMode::StructuralSynthesisPivot);
+        assert!(plan.causal_invariant_directive.contains("UBSan active"));
+    }
+
+    #[test]
+    fn wave2_skeletons_repackers_fdp_drop_points_and_dispatch_splicing_work() {
+        for fmt in [
+            "wasm", "sqlite", "http", "dns", "wav", "ogg", "bzip2", "xz", "zstd", "pcapng", "tiff",
+        ] {
+            let skel = build_format_skeleton(fmt);
+            assert!(!skel.is_empty(), "wave2 skeleton for {fmt} must not be empty");
+        }
+        // RIFF/WAV size auto-sync
+        let mut wav = build_format_skeleton("wav");
+        wav.extend_from_slice(&[0x55; 16]);
+        let fixed_wav = fix_format_checksums_and_lengths("wav", &wav);
+        assert_eq!(
+            u32::from_le_bytes([fixed_wav[4], fixed_wav[5], fixed_wav[6], fixed_wav[7]]) as usize,
+            fixed_wav.len() - 8
+        );
+        // Harness min_len enforcement + dispatch constant splice
+        let short = vec![0x45, 0x00];
+        let padded = enforce_harness_min_len("raw", &short, 24);
+        assert_eq!(padded.len(), 24);
+        let spliced = generate_dispatch_constant_variants(
+            &build_format_skeleton("ip"),
+            "ip",
+            &[String::from("5247"), String::from("AC1015")],
+            &[],
+            4,
+        );
+        assert!(!spliced.is_empty());
+
+        // Drop-point awareness + FDP note + diverse Pareto alternatives
+        let mut b = sample_frontier_bundle();
+        b.blocking_branch = None;
+        b.harness_uses_fdp = true;
+        b.drop_point_fns = vec![String::from("dissect_ip"), String::from("dissect_udp")];
+        let plan = solve_code_causal_csp(&b);
+        assert!(plan.active_constraint_summary.contains("dissect_ip"));
+        assert!(plan.causal_invariant_directive.contains("FuzzedDataProvider"));
+
+        let mut lat = ParetoWitnessLattice::new(4);
+        lat.record_witness(ParetoWitnessEntry {
+            seed_id: String::from("s1"),
+            callgraph_distance: 2,
+            dominator_depth: 1,
+            cov_edges: 100,
+            last_reached_fn: String::from("a"),
+            stagnant_count: 0,
+            module_hits: 0,
+            seed_bytes_len: 64,
+        });
+        let dec = lat.record_witness(ParetoWitnessEntry {
+            seed_id: String::from("s2"),
+            callgraph_distance: 2,
+            dominator_depth: 1,
+            cov_edges: 150,
+            last_reached_fn: String::from("a"),
+            stagnant_count: 0,
+            module_hits: 0,
+            seed_bytes_len: 64,
+        });
+        assert!(dec.improved);
+        assert!(generate_boundary_sweep_variants(&[1, 2, 3, 4], "stack_overflow_recursion", None).len() >= 4);
+        assert!(generate_boundary_sweep_variants(&[1, 2, 3, 4], "double_free", None).len() >= 3);
+        assert!(generate_boundary_sweep_variants(&[1, 2, 3, 4], "type_confusion", None).len() >= 4);
+    }
+
+    #[test]
+    fn wave3_repackers_skeletons_memcmp_inversion_and_len_bounds_work() {
+        for fmt in ["yaml", "toml", "pem", "ico", "midi", "flac"] {
+            assert!(!build_format_skeleton(fmt).is_empty(), "missing {fmt}");
+        }
+        // TAR checksum repacker writes valid octal checksum at [148..156]
+        let tar = fix_format_checksums_and_lengths("tar", &build_format_skeleton("tar"));
+        assert_eq!(tar[154], 0);
+        assert_eq!(tar[155], b' ');
+
+        // PCAPNG SHB trailing length symmetry
+        let mut ng = build_format_skeleton("pcapng");
+        ng[24..28].copy_from_slice(&0_u32.to_le_bytes());
+        let fixed_ng = fix_format_checksums_and_lengths("pcapng", &ng);
+        assert_eq!(&fixed_ng[4..8], &fixed_ng[fixed_ng.len() - 4..]);
+
+        // ELF out-of-range e_phoff clamped cleanly
+        let mut elf = build_format_skeleton("elf");
+        elf[32..40].copy_from_slice(&999_999_u64.to_le_bytes());
+        let fixed_elf = fix_format_checksums_and_lengths("elf", &elf);
+        assert_eq!(&fixed_elf[32..40], &0_u64.to_le_bytes());
+
+        // memcmp ASCII literal branch inversion
+        let br = BlockingBranchEvidence {
+            file: String::from("src/hdr.c"),
+            line: 12,
+            condition_expr: String::from("memcmp(buf, \"AC10\", 4) == 0"),
+            lhs_expr: String::from("buf"),
+            rhs_expr: String::from("\"AC10\""),
+            lhs_runtime_val: None,
+            rhs_runtime_val: None,
+            operator: String::from("memcmp"),
+            width_bytes: 4,
+            big_endian: false,
+        };
+        let span = ByteSpanProvenance {
+            offset: 0,
+            len: 4,
+            field_name: String::from("magic"),
+            layer: ByteProvenanceLayer::FormatSemantic,
+            controls_expr: String::from("buf"),
+            sensitivity_score: 0.9,
+        };
+        let inv = invert_branch_predicate(&[0; 8], &br, &span);
+        assert_eq!(inv.len(), 1);
+        assert_eq!(&inv[0].bytes[0..4], b"AC10");
+
+        // Harness min/max len bounds
+        let clamped = enforce_harness_len_bounds("raw", &[1; 64], 8, 32);
+        assert_eq!(clamped.len(), 32);
     }
 }

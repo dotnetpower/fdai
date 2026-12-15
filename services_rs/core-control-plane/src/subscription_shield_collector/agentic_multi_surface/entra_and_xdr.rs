@@ -11,6 +11,9 @@ use fdai_http_runtime::serde_json::Value;
 use super::time_and_decode::{
     contains_ascii_token, normalize_telemetry_rows, str_field, ts_ms_field, u64_field,
 };
+use fdai_domain_core::identity_containment_engine::{
+    evaluate_oauth_permission_grant, OAuthGrantObservation,
+};
 use fdai_domain_core::subscription_security_shield::{
     evaluate_entra_signin_csv, evaluate_entra_signin_records, evaluate_m365_audit_csv,
     evaluate_threat_text, parse_entra_signin_record_from_json, EntraSignInRecord, ThreatSurface,
@@ -37,16 +40,210 @@ pub fn parse_m365_audit_csv_logs(csv_text: &str, default_ts_ms: i64) -> Vec<Secu
     signals
 }
 
-/// Parses Entra ID `signInLogs`, `directoryAudits`, `riskDetections`, and Microsoft Graph activity
-/// logs (including nested `initiatedBy`/`targetResources`/`additionalDetails`, JSON Array
-/// `riskEventTypes_v2`, dot-notation flattened keys, and Log Analytics summary aggregates).
+/// Deterministically parses the 5 Wave-1 Microsoft Graph posture/identity surfaces
+/// (`oauth2PermissionGrants`, `conditionalAccessPolicies`, `authenticationMethodsPolicy`,
+/// `authorizationPolicy`, `riskyUsers`) so live collected payloads never silently drop.
 #[must_use]
+pub fn parse_wave1_entra_posture_payload(
+    payload: &Value,
+    default_ts_ms: i64,
+) -> Vec<SecurityActivitySignal> {
+    let mut out = Vec::new();
+
+    if let Some(grants) = payload
+        .get("oauth2PermissionGrants")
+        .and_then(Value::as_array)
+    {
+        for (idx, g) in grants.iter().enumerate() {
+            let grant_id = str_field(g, &["id", "grantId"]);
+            let client_id = str_field(g, &["clientId", "appId"]);
+            let principal_id = str_field(g, &["principalId"]);
+            let consent = str_field(g, &["consentType"]);
+            let scope_raw = str_field(g, &["scope"]);
+            let scopes: Vec<String> = scope_raw
+                .split_whitespace()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect();
+            let obs = OAuthGrantObservation {
+                grant_id: if grant_id.is_empty() {
+                    format!("grant-{idx}")
+                } else {
+                    grant_id.to_string()
+                },
+                client_id: if client_id.is_empty() {
+                    String::from("unknown-oauth-app")
+                } else {
+                    client_id.to_string()
+                },
+                principal_id: principal_id.to_string(),
+                consent_type: if consent.is_empty() {
+                    String::from("Principal")
+                } else {
+                    consent.to_string()
+                },
+                scopes,
+                app_verified_publisher: g
+                    .get("publisherVerified")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                admin_approved_in_catalog: g
+                    .get("inApprovedAppCatalog")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            };
+            if let Some(proposal) = evaluate_oauth_permission_grant(&obs) {
+                out.push(SecurityActivitySignal {
+                    signal_id: format!("wave1-oauth-grant-{idx}-{default_ts_ms}"),
+                    event_time_ms: default_ts_ms,
+                    actor_id: obs.client_id,
+                    target_node_id: format!("entra:oauth2PermissionGrant:{}", obs.grant_id),
+                    kind: ActivitySignalKind::StealthPersistenceMutated,
+                    anomaly_score_x100: 580,
+                    detail: format!(
+                        "High-risk Entra oauth2PermissionGrant (trend={}; action={}; signals={}; scopes={scope_raw})",
+                        proposal.trend_id,
+                        proposal.action_type,
+                        proposal.matched_signals.join(",")
+                    ),
+                });
+            }
+        }
+    }
+
+    if let Some(policies) = payload
+        .get("conditionalAccessPolicies")
+        .and_then(Value::as_array)
+    {
+        for (idx, pol) in policies.iter().enumerate() {
+            let name = str_field(pol, &["displayName", "id"]);
+            let state = str_field(pol, &["state"]).to_ascii_lowercase();
+            let excluded_users = pol
+                .pointer("/conditions/users/excludeUsers")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            let excluded_groups = pol
+                .pointer("/conditions/users/excludeGroups")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            if state == "disabled"
+                || state == "enabledforreportingbutnotenforced"
+                || excluded_users > 0
+                || excluded_groups > 0
+            {
+                out.push(SecurityActivitySignal {
+                    signal_id: format!("wave1-ca-drift-{idx}-{default_ts_ms}"),
+                    event_time_ms: default_ts_ms,
+                    actor_id: String::from("entra-ca-posture"),
+                    target_node_id: format!(
+                        "entra:conditionalAccessPolicy:{}",
+                        if name.is_empty() { "unnamed" } else { name }
+                    ),
+                    kind: ActivitySignalKind::PolicyAssignmentDeleted,
+                    anomaly_score_x100: if state == "disabled" { 610 } else { 490 },
+                    detail: format!(
+                        "Conditional Access posture drift on `{name}` (state={state}, exclude_users={excluded_users}, exclude_groups={excluded_groups})"
+                    ),
+                });
+            }
+        }
+    }
+
+    if let Some(auth_pol) = payload.get("authenticationMethodsPolicy") {
+        if let Some(cfgs) = auth_pol
+            .get("authenticationMethodConfigurations")
+            .and_then(Value::as_array)
+        {
+            for (idx, cfg) in cfgs.iter().enumerate() {
+                let id_low = str_field(cfg, &["id"]).to_ascii_lowercase();
+                let state_low = str_field(cfg, &["state"]).to_ascii_lowercase();
+                let weak_enabled =
+                    (id_low == "sms" || id_low == "voice") && state_low == "enabled";
+                let fido_disabled = id_low == "fido2" && state_low == "disabled";
+                if weak_enabled || fido_disabled {
+                    out.push(SecurityActivitySignal {
+                        signal_id: format!("wave1-auth-method-{id_low}-{idx}-{default_ts_ms}"),
+                        event_time_ms: default_ts_ms,
+                        actor_id: String::from("entra-auth-methods-policy"),
+                        target_node_id: format!("entra:authenticationMethod:{id_low}"),
+                        kind: ActivitySignalKind::PolicyAssignmentDeleted,
+                        anomaly_score_x100: 540,
+                        detail: format!(
+                            "Authentication methods posture drift (`{id_low}` state=`{state_low}`)"
+                        ),
+                    });
+                }
+            }
+        }
+    }
+
+    if let Some(authz) = payload.get("authorizationPolicy") {
+        let allow_apps = authz
+            .pointer("/defaultUserRolePermissions/allowedToCreateApps")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let legacy_consent = authz
+            .pointer("/defaultUserRolePermissions/permissionGrantPoliciesAssigned")
+            .and_then(Value::as_array)
+            .is_some_and(|arr| {
+                arr.iter().filter_map(Value::as_str).any(|s| {
+                    let low = s.to_ascii_lowercase();
+                    low.contains("legacy") || low.contains("microsoft-user-default-recommended")
+                })
+            });
+        if allow_apps || legacy_consent {
+            out.push(SecurityActivitySignal {
+                signal_id: format!("wave1-authz-policy-{default_ts_ms}"),
+                event_time_ms: default_ts_ms,
+                actor_id: String::from("entra-authorization-policy"),
+                target_node_id: String::from("entra:authorizationPolicy"),
+                kind: ActivitySignalKind::RbacEscalation,
+                anomaly_score_x100: 530,
+                detail: format!(
+                    "Tenant authorizationPolicy permits risky self-service consent/app creation (allowedToCreateApps={allow_apps}, legacyConsent={legacy_consent})"
+                ),
+            });
+        }
+    }
+
+    if let Some(risky_users) = payload.get("riskyUsers").and_then(Value::as_array) {
+        for (idx, ru) in risky_users.iter().enumerate() {
+            let upn = str_field(ru, &["userPrincipalName", "userDisplayName", "id"]);
+            let level = str_field(ru, &["riskLevel"]).to_ascii_lowercase();
+            let state = str_field(ru, &["riskState"]).to_ascii_lowercase();
+            if (level == "high" || level == "medium")
+                && (state == "atrisk" || state == "confirmedcompromised")
+            {
+                out.push(SecurityActivitySignal {
+                    signal_id: format!("wave1-risky-user-{idx}-{default_ts_ms}"),
+                    event_time_ms: default_ts_ms,
+                    actor_id: if upn.is_empty() {
+                        format!("risky-user-{idx}")
+                    } else {
+                        upn.to_string()
+                    },
+                    target_node_id: String::from("entra:identityProtection:riskyUsers"),
+                    kind: ActivitySignalKind::RbacEscalation,
+                    anomaly_score_x100: if level == "high" { 650 } else { 520 },
+                    detail: format!(
+                        "Entra Identity Protection active risky user `{upn}` (riskLevel={level}, riskState={state})"
+                    ),
+                });
+            }
+        }
+    }
+
+    out
+}
+
 pub fn parse_entra_and_graph_agentic_logs(
     payload: &Value,
     default_ts_ms: i64,
 ) -> Vec<SecurityActivitySignal> {
     let mut signals =
         crate::subscription_shield_collector::parse_entra_signin_and_audit_logs(payload, default_ts_ms);
+    signals.extend(parse_wave1_entra_posture_payload(payload, default_ts_ms));
     let rows = normalize_telemetry_rows(payload);
 
     let mut graph_recon_by_app: BTreeMap<String, usize> = BTreeMap::new();
@@ -754,4 +951,445 @@ pub fn extract_dataplane_pii_harvest_signals(
         }
     }
     out
+}
+
+/// Zero-Content L1 Positive Projection parser for tenant AI Agent discovery KQL queries:
+/// - `AI_AGENT_APP_DEPENDENCIES_LOOP_KQL` (`AppDependencies` loop/throttle aggregates)
+/// - `AI_AGENT_MI_COGNITIVE_SIGNIN_KQL` (`AADManagedIdentitySignInLogs` cognitive token activity)
+/// - `AI_AGENT_GPU_VNET_FLOW_AGGREGATE_KQL` (`NTANetAnalytics` flows toward open-weight GPU LLM ports)
+#[must_use]
+pub fn parse_ai_agent_discovery_telemetry_logs(
+    payload: &Value,
+    default_ts_ms: i64,
+) -> Vec<SecurityActivitySignal> {
+    let rows = normalize_telemetry_rows(payload);
+    let mut signals = Vec::new();
+    for (idx, row) in rows.iter().enumerate() {
+        let ts = ts_ms_field(row, default_ts_ms);
+        let resource_id = str_field(row, &["_ResourceId", "ResourceId", "resourceId"]);
+
+        let call_count = u64_field(row, &["call_count", "callCount"]);
+        let throttle_errors = u64_field(row, &["throttle_errors", "throttleErrors"]);
+        if call_count >= 2 {
+            let app_role = str_field(row, &["AppRoleName", "appRoleName"]);
+            let op_id = str_field(row, &["OperationId", "operationId"]);
+            let actor = if !app_role.is_empty() {
+                app_role
+            } else if !resource_id.is_empty() {
+                resource_id
+            } else {
+                "workload-agent"
+            };
+            let target = if !resource_id.is_empty() {
+                resource_id
+            } else {
+                actor
+            };
+            let is_runaway = call_count >= 8 || throttle_errors >= 15;
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("ai-agent-loop-{idx}-{ts}"),
+                event_time_ms: ts,
+                actor_id: actor.to_string(),
+                target_node_id: target.to_string(),
+                kind: if is_runaway {
+                    ActivitySignalKind::AutonomousAgentRecursionBurst
+                } else {
+                    ActivitySignalKind::AiEndpointUsageSpike
+                },
+                anomaly_score_x100: if is_runaway { 520 } else { 260 },
+                detail: format!(
+                    "Zero-Content AI agent AppDependencies loop observed (op={op_id}, calls={call_count}, throttle_429_503={throttle_errors})"
+                ),
+            });
+            if signals.len() >= MAX_MULTI_SURFACE_SIGNALS {
+                break;
+            }
+            continue;
+        }
+
+        let token_requests = u64_field(row, &["token_requests", "tokenRequests"]);
+        if token_requests > 0 {
+            let spn = str_field(row, &["ServicePrincipalId", "servicePrincipalId"]);
+            let res_disp = str_field(row, &["ResourceDisplayName", "resourceDisplayName"]);
+            let actor = if !spn.is_empty() { spn } else { "managed-identity" };
+            let target = if !resource_id.is_empty() {
+                resource_id
+            } else if !res_disp.is_empty() {
+                res_disp
+            } else {
+                "azure-ai-cognitive"
+            };
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("ai-agent-mi-{idx}-{ts}"),
+                event_time_ms: ts,
+                actor_id: actor.to_string(),
+                target_node_id: target.to_string(),
+                kind: ActivitySignalKind::AiEndpointUsageSpike,
+                anomaly_score_x100: if token_requests >= 500 { 410 } else { 210 },
+                detail: format!(
+                    "Managed Identity cognitive/AI Foundry token acquisition observed (target={res_disp}, requests={token_requests})"
+                ),
+            });
+            if signals.len() >= MAX_MULTI_SURFACE_SIGNALS {
+                break;
+            }
+            continue;
+        }
+
+        let total_flows = u64_field(row, &["total_flows", "totalFlows", "AllowedOutFlows"]);
+        let dest_port = u64_field(row, &["DestPort", "destPort"]);
+        if total_flows > 0
+            && matches!(
+                dest_port,
+                8000 | 8001 | 11434 | 30000 | 8080 | 4000 | 1234 | 9000 | 8081
+            )
+        {
+            let vm = str_field(row, &["VM_s", "vm", "Subnet_s"]);
+            let actor = if !vm.is_empty() { vm } else { "vnet-workload" };
+            let target = if !resource_id.is_empty() {
+                resource_id
+            } else {
+                "self-hosted-gpu-llm"
+            };
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("ai-agent-gpu-flow-{idx}-{ts}"),
+                event_time_ms: ts,
+                actor_id: actor.to_string(),
+                target_node_id: target.to_string(),
+                kind: ActivitySignalKind::AiEndpointUsageSpike,
+                anomaly_score_x100: if total_flows >= 1_000 { 430 } else { 240 },
+                detail: format!(
+                    "VNet flow aggregate toward open-weight GPU LLM serving port {dest_port} (flows={total_flows})"
+                ),
+            });
+            if signals.len() >= MAX_MULTI_SURFACE_SIGNALS {
+                break;
+            }
+            continue;
+        }
+
+        let prompt_tokens = u64_field(row, &["promptTokens_d", "promptTokens"]);
+        let completion_tokens = u64_field(row, &["completionTokens_d", "completionTokens"]);
+        let auth_type = str_field(row, &["authType_s", "authType", "AuthType"]);
+        if prompt_tokens > 0 || completion_tokens > 0 || !auth_type.is_empty() {
+            let auth_low = auth_type.to_ascii_lowercase();
+            let is_api_key = auth_low.contains("key") || auth_low.contains("subscription");
+            let target = if !resource_id.is_empty() {
+                resource_id
+            } else {
+                "azure-openai-diagnostics"
+            };
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("ai-agent-diag-{idx}-{ts}"),
+                event_time_ms: ts,
+                actor_id: target.to_string(),
+                target_node_id: target.to_string(),
+                kind: if is_api_key {
+                    ActivitySignalKind::UnapprovedAiResourceCreated
+                } else {
+                    ActivitySignalKind::AiEndpointUsageSpike
+                },
+                anomaly_score_x100: if is_api_key { 390 } else { 220 },
+                detail: format!(
+                    "Zero-Content AzureDiagnostics LLM token/auth observation (prompt_tokens={prompt_tokens}, completion_tokens={completion_tokens}, auth={auth_type})"
+                ),
+            });
+            if signals.len() >= MAX_MULTI_SURFACE_SIGNALS {
+                break;
+            }
+        }
+    }
+    signals
+}
+
+/// Extracts structured Zero-Content `WorkloadTelemetryDeltaRecord` entries from any of the four
+/// approved L1 AI agent discovery KQL query responses (`AppDependencies`, `AADManagedIdentitySignInLogs`,
+/// `NTANetAnalytics`, `AzureDiagnostics`) for persistence into `state_kv` and inventory enrichment.
+#[must_use]
+pub fn extract_ai_agent_telemetry_deltas(
+    payload: &Value,
+    default_ts_ms: i64,
+) -> Vec<fdai_contracts::ai_agent_discovery::WorkloadTelemetryDeltaRecord> {
+    use fdai_contracts::ai_agent_discovery::{LlmEndpointAuthMode, WorkloadTelemetryDeltaRecord};
+
+    let rows = normalize_telemetry_rows(payload);
+    let mut out = Vec::new();
+    for row in rows.iter().take(500) {
+        let ts = ts_ms_field(row, default_ts_ms);
+        let resource_id = str_field(row, &["_ResourceId", "ResourceId", "resourceId"]).to_string();
+        let app_role_name = str_field(row, &["AppRoleName", "appRoleName"]).to_string();
+        let call_count = u64_field(row, &["call_count", "callCount"]);
+        if call_count >= 2 {
+            let throttle_errors = u64_field(row, &["throttle_errors", "throttleErrors"]);
+            let p95_duration_ms = u64_field(row, &["p95_duration_ms", "DurationMs"]);
+            let distinct_targets = u64_field(row, &["distinct_targets", "distinctTargets"]);
+            let mut targets = Vec::new();
+            if let Some(arr) = row.get("targets").and_then(Value::as_array) {
+                for t in arr.iter().take(16) {
+                    if let Some(s) = t.as_str() {
+                        if !s.trim().is_empty() {
+                            targets.push(s.trim().to_string());
+                        }
+                    }
+                }
+            }
+            if targets.is_empty() {
+                let single = str_field(row, &["Target", "target"]);
+                if !single.is_empty() {
+                    targets.push(single.to_string());
+                }
+            }
+            let loop_depth = u32::try_from(call_count.min(64)).unwrap_or(64);
+            out.push(WorkloadTelemetryDeltaRecord {
+                resource_id,
+                app_role_name,
+                dependency_targets: targets,
+                operation_loop_depths: vec![loop_depth],
+                tool_target_count: u32::try_from(distinct_targets.saturating_sub(1)).unwrap_or(0),
+                call_count_24h: call_count,
+                error_429_503_count_24h: throttle_errors,
+                p95_duration_ms,
+                event_time_ms: ts,
+                observed_surfaces: vec![String::from("app_dependencies")],
+                ..Default::default()
+            });
+            continue;
+        }
+
+        let token_requests = u64_field(row, &["token_requests", "tokenRequests"]);
+        if token_requests > 0 {
+            let principal_id =
+                str_field(row, &["ServicePrincipalId", "servicePrincipalId"]).to_string();
+            let caller_arm_id = str_field(row, &["_ResourceId"]).to_string();
+            let res_disp = str_field(row, &["ResourceDisplayName", "resourceDisplayName"]);
+            let audience = if !res_disp.is_empty() {
+                res_disp.to_string()
+            } else {
+                String::from("Cognitive Services")
+            };
+            out.push(WorkloadTelemetryDeltaRecord {
+                resource_id: if !caller_arm_id.is_empty() {
+                    caller_arm_id
+                } else if principal_id.is_empty() {
+                    resource_id
+                } else {
+                    String::new()
+                },
+                app_role_name,
+                principal_id,
+                mi_cognitive_audiences: vec![audience],
+                auth_mode: LlmEndpointAuthMode::ManagedIdentity,
+                event_time_ms: ts,
+                observed_surfaces: vec![String::from("mi_signin")],
+                ..Default::default()
+            });
+            continue;
+        }
+
+        let total_flows = u64_field(row, &["total_flows", "totalFlows", "AllowedOutFlows"]);
+        let dest_port = u64_field(row, &["DestPort", "destPort"]);
+        if total_flows > 0
+            && matches!(
+                dest_port,
+                8000 | 8001 | 11434 | 30000 | 8080 | 4000 | 1234 | 9000 | 8081
+            )
+        {
+            let vm = str_field(row, &["VM_s", "vm"]).to_string();
+            let src_subnet = str_field(row, &["Subnet_s", "subnet"]).to_string();
+            let dest_ip = str_field(row, &["DestIP", "destIp", "DestIp"]).to_string();
+            let dest_subnet = str_field(row, &["DestSubnet_s", "destSubnet"]).to_string();
+            let caller_ref = if !vm.is_empty() { vm } else { src_subnet };
+            let dest_ref = if !dest_ip.is_empty() {
+                dest_ip
+            } else if !dest_subnet.is_empty() {
+                dest_subnet
+            } else {
+                String::new()
+            };
+            let vnet_dests = if dest_ref.is_empty() {
+                Vec::new()
+            } else {
+                vec![(
+                    dest_ref,
+                    u16::try_from(dest_port).unwrap_or(8000),
+                    total_flows,
+                )]
+            };
+            out.push(WorkloadTelemetryDeltaRecord {
+                resource_id: if !resource_id.is_empty() {
+                    resource_id
+                } else {
+                    caller_ref.clone()
+                },
+                app_role_name: if !app_role_name.is_empty() {
+                    app_role_name
+                } else {
+                    caller_ref
+                },
+                vnet_flow_destinations: vnet_dests,
+                event_time_ms: ts,
+                observed_surfaces: vec![String::from("vnet_flow")],
+                ..Default::default()
+            });
+            continue;
+        }
+
+        let prompt_tokens = u64_field(row, &["promptTokens_d", "promptTokens"]);
+        let completion_tokens = u64_field(row, &["completionTokens_d", "completionTokens"]);
+        let auth_type = str_field(row, &["authType_s", "authType", "AuthType"]);
+        if prompt_tokens > 0 || completion_tokens > 0 || !auth_type.is_empty() {
+            let auth_low = auth_type.to_ascii_lowercase();
+            let auth_mode = if auth_low.contains("aad")
+                || auth_low.contains("entra")
+                || auth_low.contains("managed")
+                || auth_low.contains("oauth")
+            {
+                LlmEndpointAuthMode::ManagedIdentity
+            } else if auth_low.contains("key") || auth_low.contains("subscription") {
+                LlmEndpointAuthMode::ApiKey
+            } else {
+                LlmEndpointAuthMode::Unknown
+            };
+            let p95_duration_ms = u64_field(row, &["DurationMs", "durationMs"]);
+            let status_code = str_field(row, &["ResultSignature", "ResultType"]);
+            let is_throttle = status_code == "429" || status_code == "503";
+            out.push(WorkloadTelemetryDeltaRecord {
+                resource_id,
+                app_role_name,
+                prompt_token_series: if prompt_tokens > 0 {
+                    vec![prompt_tokens]
+                } else {
+                    Vec::new()
+                },
+                call_count_24h: 1,
+                est_prompt_tokens_24h: prompt_tokens,
+                est_completion_tokens_24h: completion_tokens,
+                error_429_503_count_24h: if is_throttle { 1 } else { 0 },
+                p95_duration_ms,
+                auth_mode,
+                event_time_ms: ts,
+                observed_surfaces: vec![String::from("azure_diagnostics")],
+                ..Default::default()
+            });
+        }
+    }
+    out
+}
+
+/// Maximum retention window (24 hours) for persisted AI agent telemetry deltas.
+pub const AI_AGENT_TELEMETRY_DELTA_TTL_MS: i64 = 86_400_000;
+/// Bounded per-tenant workload delta cap sized for 50+ subscription fleets.
+pub const MAX_TRACKED_AI_AGENT_DELTAS: usize = 2_048;
+
+/// Deterministically merges raw per-row telemetry deltas into bounded per-workload aggregates,
+/// optionally pruning records older than `AI_AGENT_TELEMETRY_DELTA_TTL_MS` when `now_ms > 0`
+/// and aggregating duplicate `(dest, port)` VNet flow counters.
+#[must_use]
+pub fn merge_and_prune_ai_agent_telemetry_deltas(
+    deltas: Vec<fdai_contracts::ai_agent_discovery::WorkloadTelemetryDeltaRecord>,
+    now_ms: i64,
+) -> Vec<fdai_contracts::ai_agent_discovery::WorkloadTelemetryDeltaRecord> {
+    use fdai_contracts::ai_agent_discovery::{LlmEndpointAuthMode, WorkloadTelemetryDeltaRecord};
+
+    let mut by_key: BTreeMap<String, WorkloadTelemetryDeltaRecord> = BTreeMap::new();
+    for d in deltas {
+        if now_ms > 0
+            && d.event_time_ms > 0
+            && now_ms.saturating_sub(d.event_time_ms) > AI_AGENT_TELEMETRY_DELTA_TTL_MS
+        {
+            continue;
+        }
+        let key = if !d.resource_id.trim().is_empty() {
+            d.resource_id.trim().to_ascii_lowercase()
+        } else if !d.principal_id.trim().is_empty() {
+            format!("mi:{}", d.principal_id.trim().to_ascii_lowercase())
+        } else if !d.app_role_name.trim().is_empty() {
+            format!("role:{}", d.app_role_name.trim().to_ascii_lowercase())
+        } else {
+            continue;
+        };
+        if by_key.len() >= MAX_TRACKED_AI_AGENT_DELTAS && !by_key.contains_key(&key) {
+            continue;
+        }
+        let entry = by_key.entry(key).or_insert_with(|| WorkloadTelemetryDeltaRecord {
+            resource_id: d.resource_id.clone(),
+            app_role_name: d.app_role_name.clone(),
+            principal_id: d.principal_id.clone(),
+            ..Default::default()
+        });
+        if entry.resource_id.is_empty() && !d.resource_id.is_empty() {
+            entry.resource_id = d.resource_id;
+        }
+        if entry.app_role_name.is_empty() && !d.app_role_name.is_empty() {
+            entry.app_role_name = d.app_role_name;
+        }
+        if entry.principal_id.is_empty() && !d.principal_id.is_empty() {
+            entry.principal_id = d.principal_id;
+        }
+        for a in d.mi_cognitive_audiences {
+            if entry.mi_cognitive_audiences.len() < 16 && !entry.mi_cognitive_audiences.contains(&a)
+            {
+                entry.mi_cognitive_audiences.push(a);
+            }
+        }
+        for t in d.dependency_targets {
+            if entry.dependency_targets.len() < 32 && !entry.dependency_targets.contains(&t) {
+                entry.dependency_targets.push(t);
+            }
+        }
+        for ld in d.operation_loop_depths {
+            if entry.operation_loop_depths.len() < 64 {
+                entry.operation_loop_depths.push(ld);
+            }
+        }
+        entry.tool_target_count = entry.tool_target_count.max(d.tool_target_count);
+        for (dest, port, cnt) in d.vnet_flow_destinations {
+            if let Some(existing) = entry
+                .vnet_flow_destinations
+                .iter_mut()
+                .find(|(ed, ep, _)| ed.eq_ignore_ascii_case(&dest) && *ep == port)
+            {
+                existing.2 = existing.2.saturating_add(cnt);
+            } else if entry.vnet_flow_destinations.len() < 32 {
+                entry.vnet_flow_destinations.push((dest, port, cnt));
+            }
+        }
+        for pt in d.prompt_token_series {
+            if entry.prompt_token_series.len() < 64 {
+                entry.prompt_token_series.push(pt);
+            }
+        }
+        entry.call_count_24h = entry.call_count_24h.saturating_add(d.call_count_24h);
+        entry.est_prompt_tokens_24h = entry
+            .est_prompt_tokens_24h
+            .saturating_add(d.est_prompt_tokens_24h);
+        entry.est_completion_tokens_24h = entry
+            .est_completion_tokens_24h
+            .saturating_add(d.est_completion_tokens_24h);
+        entry.error_429_503_count_24h = entry
+            .error_429_503_count_24h
+            .saturating_add(d.error_429_503_count_24h);
+        entry.p95_duration_ms = entry.p95_duration_ms.max(d.p95_duration_ms);
+        if d.auth_mode == LlmEndpointAuthMode::ApiKey
+            || (entry.auth_mode == LlmEndpointAuthMode::Unknown
+                && d.auth_mode != LlmEndpointAuthMode::Unknown)
+        {
+            entry.auth_mode = d.auth_mode;
+        }
+        entry.event_time_ms = entry.event_time_ms.max(d.event_time_ms);
+        for surf in d.observed_surfaces {
+            if !entry.observed_surfaces.contains(&surf) {
+                entry.observed_surfaces.push(surf);
+            }
+        }
+    }
+    by_key.into_values().collect()
+}
+
+/// Deterministically merges raw per-row telemetry deltas into bounded per-workload aggregates.
+#[must_use]
+pub fn merge_ai_agent_telemetry_deltas(
+    deltas: Vec<fdai_contracts::ai_agent_discovery::WorkloadTelemetryDeltaRecord>,
+) -> Vec<fdai_contracts::ai_agent_discovery::WorkloadTelemetryDeltaRecord> {
+    merge_and_prune_ai_agent_telemetry_deltas(deltas, 0)
 }

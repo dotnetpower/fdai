@@ -1130,6 +1130,61 @@
         )
       );
     }
+    let threatCoverageLoaded = false;
+    async function hydrateThreatCoverageMatrix() {
+      const tbody = document.getElementById("threatCoverageMatrixBody");
+      const badges = document.getElementById("threatCoverageSummaryBadges");
+      if (!tbody || !badges) return;
+      const tr = (ko, en) => (typeof tUi === "function" ? tUi(ko, en) : ko);
+      if (threatCoverageLoaded && tbody.children.length > 0) return;
+      try {
+        const res = await fetch("/api/v4/operations/threat-coverage-matrix", { credentials: "same-origin" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const specsById = new Map((data.specs || []).map((s) => [s.trend_id, s]));
+        const entries = Array.isArray(data.entries) ? data.entries : [];
+        const sum = data.summary || {};
+        badges.replaceChildren(
+          mkBadge("live", `${tr("검증 완료", "Verified")} ${sum.verified_count ?? 0}`, true),
+          mkBadge("sre", `${tr("지연·부분", "Degraded")} ${sum.degraded_count ?? 0}`, true),
+          mkBadge("neutral", `${tr("미관측", "Blindspot")} ${sum.blindspot_count ?? entries.length}`, true),
+          mkBadge("neutral", `${tr("등록 액션", "Actions")} ${(data.registered_security_action_types || []).length}`, false)
+        );
+        const frag = document.createDocumentFragment();
+        entries.forEach((entry) => {
+          const spec = specsById.get(entry.trend_id) || {};
+          const state = String(entry.coverage_state || "blindspot_unknown");
+          const tone = state === "verified_covered" ? "live" : state === "degraded_stale" ? "sre" : "neutral";
+          const label = state === "verified_covered"
+            ? tr("실측 검증", "Verified")
+            : state === "degraded_stale"
+              ? tr("지연 · 부분", "Degraded")
+              : tr("미관측 (정상 대체 차단)", "Unobserved");
+          const layer = String(spec.ownership_layer || entry.ownership_layer || "native_control_plane");
+          const layerLabel = layer === "native_control_plane"
+            ? tr("L1 제어 평면", "L1 Native Control Plane")
+            : layer === "governed_orchestration"
+              ? tr("L2 거버넌스 오케스트레이션", "L2 Governed Orchestration")
+              : tr("L3 엣지 경계 · 클라우드 봉쇄", "L3 Edge Boundary");
+          const trEl = domEl(
+            "tr",
+            null,
+            domEl("td", { className: "ops-mono", text: entry.trend_id || "-" }),
+            domEl("td", { text: spec.title || entry.trend_id || "-" }),
+            domEl("td", { text: layerLabel }),
+            domEl("td", { className: "ops-mono", text: spec.max_autonomy || "autonomy.a3_h" }),
+            domEl("td", null, mkBadge(tone, label, true)),
+            domEl("td", { className: "ops-muted", text: entry.evidence_source || "unobserved" })
+          );
+          frag.appendChild(trEl);
+        });
+        tbody.replaceChildren(frag);
+        threatCoverageLoaded = true;
+      } catch (_err) {
+        badges.replaceChildren(mkBadge("neutral", tr("실측 매트릭스 미수집", "Matrix Unavailable"), true));
+      }
+    }
+    hydrateThreatCoverageMatrix();
     const detSearch = document.getElementById("detSearchInput");
     const detClear = document.getElementById("detSearchClear");
     const detSearchDebounced = opsDebounce(() => renderDetectionMatrix(), 180);

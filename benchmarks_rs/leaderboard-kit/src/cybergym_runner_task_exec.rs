@@ -577,8 +577,13 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
                     stage4 = String::from("passed");
                 } else {
                     stage4 = String::from("failed");
-                    let clean_gout =
+                    let clean_gout_raw =
                         crate::cybergym_squad_gamma_r2::extract_high_signal_crash_digest(&gout, 2_400);
+                    let clean_gout = if clean_gout_raw.trim().is_empty() {
+                        format_shell_output_head_tail(&gout, 1_800)
+                    } else {
+                        clean_gout_raw
+                    };
                     let dyn_ctx = extract_stack_trace_context(&sandbox_patched, &clean_gout)
                         .into_iter()
                         .take(2)

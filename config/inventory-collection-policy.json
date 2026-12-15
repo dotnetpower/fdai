@@ -224,6 +224,38 @@
         "critical_boost": 40,
         "operator_requested_boost": 60
       }
+    },
+    {
+      "source_id": "ai-agent-telemetry-delta",
+      "source_kind": "delta",
+      "target_freshness_seconds": 180,
+      "max_staleness_seconds": 900,
+      "min_poll_interval_seconds": 15,
+      "max_poll_interval_seconds": 180,
+      "budget_window_seconds": 60,
+      "max_requests_per_window": 120,
+      "max_bytes_per_window": 16777216,
+      "global_concurrency_limit": 16,
+      "scope_concurrency_limit": 8,
+      "resource_type_concurrency_limit": 4,
+      "endpoint_concurrency_limit": 4,
+      "max_cursor_pages": 25,
+      "max_objects": 5000,
+      "max_relationships": 15000,
+      "max_run_seconds": 120,
+      "no_progress_timeout_seconds": 45,
+      "jitter_ratio": 0.1,
+      "backoff_base_seconds": 5,
+      "backoff_max_seconds": 300,
+      "circuit_failure_threshold": 5,
+      "circuit_probe_interval_seconds": 120,
+      "priority": {
+        "base": 12,
+        "changed_boost": 35,
+        "stale_boost": 30,
+        "critical_boost": 50,
+        "operator_requested_boost": 60
+      }
     }
   ]
 }

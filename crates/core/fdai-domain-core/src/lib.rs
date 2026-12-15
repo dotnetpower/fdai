@@ -37,6 +37,7 @@ pub mod vm_oob_deployment;
 pub mod telemetry_governance;
 pub mod anomaly_detection;
 pub mod scoped_duty_planning;
+pub mod ai_agent_discovery_engine;
 pub mod subscription_security_shield;
 pub mod migrated;
 pub mod anti_hallucination;
@@ -47,6 +48,12 @@ pub mod ontology_catalog;
 pub mod ontology_storage_tier;
 pub mod self_knowledge_distiller;
 pub mod temporal_causal;
+pub mod threat_coverage_control_plane;
+pub mod identity_containment_engine;
+pub mod visibility_kev_edr_engine;
+pub mod egress_updater_dlp_engine;
+pub mod dr_cleanroom_ai_governance;
+pub mod edge_devpc_living_rules;
 pub use fdai_contracts::ServiceKind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

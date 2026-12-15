@@ -954,10 +954,15 @@ pub(super) async fn fetch_msrc_projection_and_runtime_cves_with_ops_sec(
         FROM state_kv sk \
         WHERE sk.key LIKE 'runtime:code-security-issues:%:artifacts%' \
         ORDER BY updated_at DESC LIMIT 10";
-    let (proj_res, rt_res, art_res, ops_sec_val) = tokio::join!(
+    let cloud_cve_sql = "SELECT COALESCE((sk.value->'cves')::text, '[]') \
+        FROM state_kv sk \
+        WHERE sk.key = 'runtime:cloud-defender-cves:v1' \
+        LIMIT 1";
+    let (proj_res, rt_res, art_res, cloud_cve_res, ops_sec_val) = tokio::join!(
         db.query_single_readonly(proj_sql),
         db.query_single_readonly(runtime_cve_sql),
         db.query_single_readonly(art_cve_sql),
+        db.query_single_readonly(cloud_cve_sql),
         crate::repos::operations::fetch_security(db),
     );
     let ops_sec_ok = ops_sec_val
@@ -1015,6 +1020,23 @@ pub(super) async fn fetch_msrc_projection_and_runtime_cves_with_ops_sec(
                                     if rt_set.len() >= 5000 {
                                         break 'collect_rt;
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Ok(cq) = cloud_cve_res {
+            for row in &cq.rows {
+                if let Ok(Value::Array(cves)) = serde_json::from_str::<Value>(&cell_str(row, 0)) {
+                    for c in cves {
+                        if let Some(raw) = c.as_str() {
+                            let cid = raw.trim().to_ascii_uppercase();
+                            if cid.starts_with("CVE-") {
+                                rt_set.insert(cid);
+                                if rt_set.len() >= 5000 {
+                                    break 'collect_rt;
                                 }
                             }
                         }

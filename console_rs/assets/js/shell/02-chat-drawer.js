@@ -42,7 +42,7 @@
                 <button type="button" class="cmd-row" data-slash-pick="/trace 최신 실행 추적 요약"><span><strong>/trace</strong> · 실행 추적 워터폴 및 감사 기록 요약</span><span class="cs-badge tone-neutral">감사</span></button>
               </div>
               <div class="chat-pill-box">
-                <input type="file" id="chatFileInput" accept=".csv,.xlsx,.json,.jsonl" hidden>
+                <input type="file" id="chatFileInput" accept=".csv,.tsv,.xlsx,.json,.jsonl,.gz,.gzip,.zip,.tar,.tgz,.zst,.bz2,.xz" hidden>
                 <span class="cs-badge tone-live chat-pill-attach-chip" id="chatAttachmentChip" hidden><span id="chatAttachmentName"></span><button type="button" id="chatAttachmentRemove" aria-label="첨부 제거" style="border:0;background:transparent;color:inherit;cursor:pointer;padding:0 2px;font-weight:700">×</button></span>
                 <textarea class="chat-pill-textarea" id="chatInput" rows="1" aria-label="AI 에이전트에게 질문 입력" placeholder="운영 상태, 인시던트, 온톨로지 리소스를 질문하세요... (/ 명령어)"></textarea>
                 <div class="chat-pill-bar">
@@ -135,9 +135,29 @@
         if (chip) chip.hidden = false;
       }
     });
-    chatFileInput?.addEventListener("change", () => {
-      const f = chatFileInput.files && chatFileInput.files[0];
+    const handleDrawerFilePick = async (f) => {
       if (!f) return;
+      if (window.fdaiChatEngine && typeof window.fdaiChatEngine.inspectAttachmentPreflight === "function") {
+        const pre = await window.fdaiChatEngine.inspectAttachmentPreflight(f);
+        if (pre && pre.offloadToCli && typeof window.fdaiChatEngine.buildCliOffloadGuidanceCard === "function") {
+          stagedFile = null;
+          stagedFileObj = null;
+          const chip = document.getElementById("chatAttachmentChip");
+          if (chip) chip.hidden = true;
+          const transcriptInner = document.getElementById("chatTranscriptInner");
+          if (transcriptInner) {
+            const card = window.fdaiChatEngine.buildCliOffloadGuidanceCard(pre, (node) => node.remove());
+            transcriptInner.appendChild(card);
+            const scroller = document.getElementById("chatTranscript");
+            if (scroller) scroller.scrollTop = scroller.scrollHeight;
+          }
+          const isEn = String(document.documentElement.lang || "").toLowerCase().startsWith("en");
+          showToast(isEn
+            ? `Large/compressed log detected (${pre.sizeLabel}) — showing local fdai-log CLI instructions.`
+            : `대용량/압축 로그 감지 (${pre.sizeLabel}) — 로컬 fdai-log CLI 안내를 표시했습니다.`);
+          return;
+        }
+      }
       stagedFileObj = f;
       const safeName = String(f.name || "attachment").replace(/\\/g, "/").split("/").pop().slice(0, 120);
       stagedFile = safeName;
@@ -146,9 +166,36 @@
       const nm = document.getElementById("chatAttachmentName");
       if (nm) nm.textContent = `${safeName} (${sizeKb.toLocaleString()} KB)`;
       if (chip) chip.hidden = false;
+      const isEnAttach = String(document.documentElement.lang || "").toLowerCase().startsWith("en");
+      showToast(isEnAttach
+        ? `Attached (in-memory analysis only): ${safeName}`
+        : `파일 첨부됨 (메모리 전용 분석): ${safeName}`);
+    };
+    chatFileInput?.addEventListener("change", () => {
+      const f = chatFileInput.files && chatFileInput.files[0];
       chatFileInput.value = "";
-      showToast(`파일 첨부됨 (메모리 전용 분석): ${safeName}`);
+      void handleDrawerFilePick(f);
     });
+    const drawerComposer = document.getElementById("chatForm");
+    if (drawerComposer) {
+      drawerComposer.addEventListener("dragover", (ev) => {
+        if (ev.dataTransfer && Array.from(ev.dataTransfer.types || []).includes("Files")) {
+          ev.preventDefault();
+        }
+      });
+      drawerComposer.addEventListener("drop", (ev) => {
+        const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+        if (!f) return;
+        ev.preventDefault();
+        void handleDrawerFilePick(f);
+      });
+      drawerComposer.addEventListener("paste", (ev) => {
+        const f = ev.clipboardData && ev.clipboardData.files && ev.clipboardData.files[0];
+        if (!f) return;
+        ev.preventDefault();
+        void handleDrawerFilePick(f);
+      });
+    }
     document.getElementById("chatAttachmentRemove")?.addEventListener("click", () => {
       stagedFile = null;
       stagedFileObj = null;

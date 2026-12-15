@@ -24,17 +24,151 @@ use fdai_http_runtime::axum::{
     routing::{get, post},
     Json, Router,
 };
-use fdai_http_runtime::pg_adapter::{PgConnectionConfig, PgWireClient};
+use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
 use fdai_http_runtime::serde::{Deserialize, Serialize};
 use fdai_http_runtime::serde_json::{json, Value};
-use fdai_http_runtime::{format_utc_rfc3339_now, AuthError, OperatorAuthenticator, OperatorRole};
+use fdai_http_runtime::{
+    format_utc_rfc3339_now, AuthError, OperatorAuthenticator, OperatorRole,
+    VerifiedOperatorIdentity,
+};
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 
-const MAX_INGRESS_EVENTS_PER_BATCH: usize = 64;
-const MAX_INGRESS_METRICS_PER_BATCH: usize = 128;
-const MAX_DEDUP_RING: usize = 1_024;
+const MAX_INGRESS_EVENTS_PER_BATCH: usize = 256;
+const MAX_INGRESS_METRICS_PER_BATCH: usize = 512;
+const MAX_DEDUP_RING: usize = 32_768;
+const MICROSOFT_EVENTGRID_FIRST_PARTY_APP_ID: &str = "4962773b-9cdb-44cf-a8bf-237846a00ab7";
+
+#[must_use]
+fn is_authorized_eventgrid_aad_identity(
+    identity: &VerifiedOperatorIdentity,
+    configured_app_id: Option<&str>,
+    configured_object_id: Option<&str>,
+) -> bool {
+    if identity.principal.roles.iter().any(|r| {
+        matches!(
+            r,
+            OperatorRole::Contributor | OperatorRole::Approver | OperatorRole::Owner
+        )
+    }) {
+        return true;
+    }
+    let app_cfg = configured_app_id.map(str::trim).filter(|s| !s.is_empty());
+    let obj_cfg = configured_object_id.map(str::trim).filter(|s| !s.is_empty());
+    if app_cfg.is_none() && obj_cfg.is_none() {
+        return false;
+    }
+    let azp_match = identity.authorized_party.as_deref().is_some_and(|azp| {
+        let a = azp.trim();
+        a.eq_ignore_ascii_case(MICROSOFT_EVENTGRID_FIRST_PARTY_APP_ID)
+            || app_cfg.is_some_and(|cfg| a.eq_ignore_ascii_case(cfg))
+    });
+    let obj_match = obj_cfg.is_some_and(|cfg| {
+        identity.principal.subject_id.trim().eq_ignore_ascii_case(cfg)
+    });
+    azp_match || obj_match
+}
+
+#[must_use]
+fn build_ingress_change_node_sql(
+    ev: &IngressPushEvent,
+    neutral_rid: &str,
+    ts: &str,
+    sev_str: &str,
+) -> (String, String) {
+    let clean_eid: String = ev
+        .event_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .take(96)
+        .collect();
+    let change_id = format!("chg-ingress:{clean_eid}");
+    let props = json!({
+        "kind": "Change",
+        "name": format!("{} {}", ev.source_kind, ev.event_kind),
+        "change_type": ev.event_kind,
+        "source_kind": ev.source_kind,
+        "severity": sev_str,
+        "target_resource_id": neutral_rid,
+        "subscription_id": ev.subscription_id,
+        "summary": ev.summary,
+        "occurred_at": ts,
+        "execution_authority": false,
+    });
+    let node_sql = format!(
+        "INSERT INTO ontology_resource (id, object_type, properties, updated_at) \
+         VALUES ({}, 'Change', {}::jsonb, {}::timestamptz) \
+         ON CONFLICT (id) DO UPDATE SET properties = EXCLUDED.properties, updated_at = EXCLUDED.updated_at",
+        pg_quote_literal(&change_id),
+        pg_quote_literal(&props.to_string()),
+        pg_quote_literal(ts),
+    );
+    let link_sql = format!(
+        "INSERT INTO ontology_link (from_id, link_type, to_id, properties, updated_at) \
+         SELECT {}, 'change_targets_resource', id, {}::jsonb, {}::timestamptz \
+         FROM ontology_resource WHERE id = {} \
+         ON CONFLICT (from_id, link_type, to_id) DO UPDATE SET updated_at = EXCLUDED.updated_at",
+        pg_quote_literal(&change_id),
+        pg_quote_literal(&json!({ "source": ev.source_kind, "severity": sev_str }).to_string()),
+        pg_quote_literal(ts),
+        pg_quote_literal(neutral_rid),
+    );
+    (node_sql, link_sql)
+}
+
+fn classify_eventgrid_severity(event_type: &str, subject: &str, operation_name: &str) -> &'static str {
+    let et_low = event_type.to_ascii_lowercase();
+    let subj_low = subject.to_ascii_lowercase();
+    let op_low = operation_name.to_ascii_lowercase();
+    if et_low.contains("securityalert") || et_low.contains("servicehealth") {
+        return "critical";
+    }
+    let is_ephemeral_leaf = subj_low.contains("/microsoft.compute/disks/")
+        || subj_low.contains("/microsoft.network/networkinterfaces/")
+        || subj_low.contains("/microsoft.compute/restorepointcollections/")
+        || subj_low.contains("/microsoft.resources/deployments/");
+    let is_security_critical = subj_low.contains("roleassignments")
+        || subj_low.contains("roledefinitions")
+        || subj_low.contains("networksecuritygroups")
+        || subj_low.contains("azurefirewalls")
+        || subj_low.contains("firewallpolicies")
+        || subj_low.contains("webapplicationfirewallpolicies")
+        || subj_low.contains("keyvault")
+        || subj_low.contains("storageaccounts")
+        || subj_low.contains("sql/servers")
+        || subj_low.contains("dbforpostgresql")
+        || subj_low.contains("dbformysql")
+        || subj_low.contains("awsconnector/s3")
+        || subj_low.contains("codesigning")
+        || subj_low.contains("purview")
+        || op_low.contains("listkeys")
+        || op_low.contains("runcommand")
+        || op_low.contains("roleassignments");
+    if et_low.contains("delete") {
+        if is_ephemeral_leaf && !is_security_critical {
+            "medium"
+        } else {
+            "critical"
+        }
+    } else if et_low.contains("policy") || is_security_critical {
+        "high"
+    } else if et_low.contains("write") || et_low.contains("action") {
+        if is_ephemeral_leaf {
+            "low"
+        } else {
+            "medium"
+        }
+    } else {
+        "low"
+    }
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct IngressPushEvent {
@@ -152,6 +286,42 @@ async fn require_ingress_operator(headers: &HeaderMap) -> Result<(), (StatusCode
     })
 }
 
+async fn require_eventgrid_webhook_auth(
+    headers: &HeaderMap,
+) -> Result<(), (StatusCode, Json<Value>)> {
+    let auth = OperatorAuthenticator::from_env().map_err(|err| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"status": "auth_unavailable", "execution_authority": false, "error": err})),
+        )
+    })?;
+    let hdr = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let identity = auth.authenticate(hdr).await.map_err(|err| {
+        let code = match err {
+            AuthError::Unauthenticated(_) => StatusCode::UNAUTHORIZED,
+            AuthError::Forbidden(_) => StatusCode::FORBIDDEN,
+        };
+        (
+            code,
+            Json(json!({"status": "denied", "execution_authority": false, "error": err.message()})),
+        )
+    })?;
+    let app_id = std::env::var("FDAI_EVENTGRID_AAD_APP_ID").ok();
+    let obj_id = std::env::var("FDAI_EVENTGRID_AAD_OBJECT_ID").ok();
+    if is_authorized_eventgrid_aad_identity(&identity, app_id.as_deref(), obj_id.as_deref()) {
+        Ok(())
+    } else {
+        Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "status": "denied",
+                "execution_authority": false,
+                "error": "eventgrid webhook principal is not authorized (configure FDAI_EVENTGRID_AAD_APP_ID or operator role)"
+            })),
+        ))
+    }
+}
+
 async fn handle_ingress_events(
     State(st): State<RealtimeIngressState>,
     headers: HeaderMap,
@@ -160,6 +330,13 @@ async fn handle_ingress_events(
     if let Err(resp) = require_ingress_operator(&headers).await {
         return resp.into_response();
     }
+    ingest_verified_events(&st, events).await.into_response()
+}
+
+async fn ingest_verified_events(
+    st: &RealtimeIngressState,
+    events: Vec<IngressPushEvent>,
+) -> impl IntoResponse {
     let now_iso = format_utc_rfc3339_now();
     let mut accepted = 0usize;
     let mut deduped = 0usize;
@@ -211,6 +388,9 @@ async fn handle_ingress_events(
                 Some(&ev.event_id),
             )
             .await;
+            let (chg_sql, lnk_sql) = build_ingress_change_node_sql(&ev, &neutral_rid, ts, sev.as_str());
+            let _ = c.simple_query(&chg_sql).await;
+            let _ = c.simple_query(&lnk_sql).await;
         }
         if let Some(ref tx) = st.relay_tx {
             let _ = tx.try_send(RelayChangeNotification {
@@ -412,14 +592,11 @@ pub fn parse_azure_eventgrid_payload(body: &Value) -> (Option<String>, Vec<Ingre
             .nth(1)
             .unwrap_or("scope-eventgrid")
             .to_string();
-        let et_low = etype.to_ascii_lowercase();
-        let sev = if et_low.contains("delete") || et_low.contains("securityalert") || et_low.contains("servicehealth") {
-            "critical"
-        } else if et_low.contains("write") || et_low.contains("policy") || et_low.contains("action") {
-            "high"
-        } else {
-            "medium"
-        };
+        let op_name = ev
+            .pointer("/data/operationName")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let sev = classify_eventgrid_severity(etype, subject, op_name);
         out.push(IngressPushEvent {
             event_id: id.to_string(),
             source_kind: String::from("azure_eventgrid"),
@@ -488,14 +665,14 @@ async fn handle_azure_eventgrid_push(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
-    if let Err(resp) = require_ingress_operator(&headers).await {
+    if let Err(resp) = require_eventgrid_webhook_auth(&headers).await {
         return resp.into_response();
     }
     let (validation_code, events) = parse_azure_eventgrid_payload(&body);
     if let Some(code) = validation_code {
         return (StatusCode::OK, Json(json!({ "validationResponse": code }))).into_response();
     }
-    handle_ingress_events(State(st), headers, Json(events)).await.into_response()
+    ingest_verified_events(&st, events).await.into_response()
 }
 
 async fn handle_azure_monitor_common_alert(
@@ -503,7 +680,7 @@ async fn handle_azure_monitor_common_alert(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
-    if let Err(resp) = require_ingress_operator(&headers).await {
+    if let Err(resp) = require_eventgrid_webhook_auth(&headers).await {
         return resp.into_response();
     }
     let Some(ev) = parse_azure_monitor_common_alert_payload(&body) else {
@@ -513,7 +690,7 @@ async fn handle_azure_monitor_common_alert(
         )
             .into_response();
     };
-    handle_ingress_events(State(st), headers, Json(vec![ev])).await.into_response()
+    ingest_verified_events(&st, vec![ev]).await.into_response()
 }
 
 #[cfg(test)]
@@ -551,6 +728,28 @@ mod tests {
         assert_eq!(evs2.len(), 1);
         assert_eq!(evs2[0].severity, "critical");
         assert_eq!(evs2[0].subscription_id, "00000000-0000-0000-0000-000000000001");
+
+        // Ephemeral disk writes stay low while Key Vault writes remain high (reduces churn noise).
+        let mixed = json!([
+            {
+                "id": "eg-101",
+                "eventType": "Microsoft.Resources.ResourceWriteSuccess",
+                "subject": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-prod/providers/Microsoft.Compute/disks/d-ephemeral",
+                "eventTime": "2026-12-15T02:00:00Z",
+                "data": { "resourceProvider": "Microsoft.Compute" }
+            },
+            {
+                "id": "eg-102",
+                "eventType": "Microsoft.Resources.ResourceWriteSuccess",
+                "subject": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-sec/providers/Microsoft.KeyVault/vaults/kv-prod",
+                "eventTime": "2026-12-15T02:00:01Z",
+                "data": { "resourceProvider": "Microsoft.KeyVault" }
+            }
+        ]);
+        let (_, evs3) = parse_azure_eventgrid_payload(&mixed);
+        assert_eq!(evs3.len(), 2);
+        assert_eq!(evs3[0].severity, "low");
+        assert_eq!(evs3[1].severity, "high");
     }
 
     #[test]
@@ -574,5 +773,50 @@ mod tests {
         assert_eq!(ev.source_kind, "azure_monitor");
         assert_eq!(ev.event_kind, "monitor_alert_fired");
         assert_eq!(AlertSeverity::parse_lossy(&ev.severity), AlertSeverity::Critical);
+    }
+
+    #[test]
+    fn eventgrid_aad_auth_is_fail_closed_and_change_node_sql_prevents_dangling_links() {
+        let eg_identity = VerifiedOperatorIdentity {
+            principal: fdai_http_runtime::OperatorPrincipal {
+                subject_id: String::from("00000000-0000-0000-0000-000000000099"),
+                roles: std::collections::BTreeSet::new(),
+                principal_kind: fdai_http_runtime::OperatorPrincipalKind::Workload,
+                groups: std::collections::BTreeSet::new(),
+            },
+            username: None,
+            authorized_party: Some(String::from(MICROSOFT_EVENTGRID_FIRST_PARTY_APP_ID)),
+            authenticated_via_credential: true,
+        };
+        assert!(!is_authorized_eventgrid_aad_identity(&eg_identity, None, None));
+        assert!(is_authorized_eventgrid_aad_identity(
+            &eg_identity,
+            Some("11111111-1111-1111-1111-111111111111"),
+            None,
+        ));
+        let rogue_identity = VerifiedOperatorIdentity {
+            authorized_party: Some(String::from("22222222-2222-2222-2222-222222222222")),
+            ..eg_identity
+        };
+        assert!(!is_authorized_eventgrid_aad_identity(
+            &rogue_identity,
+            Some("11111111-1111-1111-1111-111111111111"),
+            None,
+        ));
+
+        let ev = IngressPushEvent {
+            event_id: String::from("eg-900"),
+            source_kind: String::from("azure_eventgrid"),
+            subscription_id: String::from("sub-1"),
+            resource_id: String::from("scope-abc/rg/kv-1"),
+            resource_type: String::from("secret-store"),
+            event_kind: String::from("Microsoft.Resources.ResourceWriteSuccess"),
+            severity: String::from("high"),
+            summary: String::from("Key Vault modified"),
+            occurred_at: String::from("2026-12-15T10:00:00Z"),
+        };
+        let (node_sql, link_sql) = build_ingress_change_node_sql(&ev, "scope-abc/rg/kv-1", "2026-12-15T10:00:00Z", "high");
+        assert!(node_sql.contains("'Change'"));
+        assert!(link_sql.contains("FROM ontology_resource WHERE id ="));
     }
 }

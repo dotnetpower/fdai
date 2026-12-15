@@ -739,6 +739,50 @@ fn multi_subscription_filter_bridges_uuid_and_neutralized_scope_hash() {
 }
 
 #[test]
+fn overview_repo_ai_agent_resource_type_filter_labels_and_aliases() {
+    let agent_filter = overview_repo::ResourceFilter {
+        subscription: "all",
+        resource_group: None,
+        resource_type: "agent",
+        status: "all",
+        env: None,
+        tag: None,
+        search: Some("에이전트"),
+        lens: "resource",
+        limit: Some(50),
+        offset: Some(0),
+    };
+    let sql = overview_repo::build_resource_where_sql(&agent_filter);
+    assert!(sql.contains("ai-agent"), "{sql}");
+    assert!(sql.contains("agent_profile"), "{sql}");
+    assert!(sql.contains("self_hosted_llm_profile"), "{sql}");
+    let gpu_filter = overview_repo::ResourceFilter {
+        resource_type: "self-hosted-llm-endpoint",
+        ..agent_filter
+    };
+    let gpu_sql = overview_repo::build_resource_where_sql(&gpu_filter);
+    assert!(gpu_sql.contains("self_hosted_llm_profile"), "{gpu_sql}");
+    assert_eq!(overview_repo::resource_type_label_ko("ai-agent"), "AI 에이전트");
+    assert_eq!(
+        overview_repo::resource_type_label_ko("self-hosted-llm-endpoint"),
+        "자체 호스팅 LLM (GPU)"
+    );
+    assert_eq!(
+        overview_repo::resource_icon_for("ai-agent", "", "Resource"),
+        "/azure-icons/ai-foundry.svg"
+    );
+    let ow_filter = overview_repo::ResourceFilter {
+        resource_type: "all",
+        search: Some("오픈웨이트"),
+        ..agent_filter
+    };
+    let ow_sql = overview_repo::build_resource_where_sql(&ow_filter);
+    assert!(ow_sql.contains("self-hosted-llm-endpoint"), "{ow_sql}");
+    assert!(ow_sql.contains("agent_profile"), "{ow_sql}");
+    assert!(ow_sql.contains("self_hosted_llm_profile"), "{ow_sql}");
+}
+
+#[test]
 fn overview_repo_effective_resource_state_stateless_and_failed_stopped_filters() {
     let failed_filter = overview_repo::ResourceFilter {
         subscription: "all",

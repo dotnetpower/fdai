@@ -1217,6 +1217,28 @@ pub fn router() -> Router<AppState> {
                 MAX_CHAT_ATTACHMENT_BYTES,
             )),
         )
+        .route(
+            "/api/v4/chat/attachments/{token}/export.xlsx",
+            get(api_chat_attachment_export_xlsx),
+        )
+        .route(
+            "/api/v4/chat/attachments/{token}/easm.html",
+            get(api_chat_attachment_export_easm_html),
+        )
+        .route(
+            "/api/v4/chat/attachments/{token}/easm.pdf",
+            get(api_chat_attachment_export_easm_pdf),
+        )
+        .route(
+            "/api/v4/chat/attachments/{token}/easm.xlsx",
+            get(api_chat_attachment_export_easm_xlsx),
+        )
+        .route(
+            "/api/v4/chat/cli-summary/export.xlsx",
+            post(api_chat_cli_summary_post_export_xlsx).layer(
+                axum::extract::DefaultBodyLimit::max(MAX_CHAT_ATTACHMENT_BYTES),
+            ),
+        )
         .route("/api/v4/chat/stream", post(api_chat_stream))
         .route("/api/v4/chat/messages", post(api_chat_messages))
         .route(

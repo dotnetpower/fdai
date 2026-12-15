@@ -1,8 +1,13 @@
 pub mod aks_observer_provisioning;
 pub mod azure_provision;
 pub mod azure_verify_ops;
+pub mod copilot_bridge;
+pub mod copilot_bridge_guard;
+pub mod entitlement;
+pub mod log_cmd;
 pub mod migrated;
 pub mod ops;
+pub mod report_xlsx;
 pub use fdai_contracts::sse_guard;
 pub mod supply_chain_ops;
 pub use fdai_domain_core::GateVerdict;
@@ -43,7 +48,7 @@ pub async fn run_cli_main() {
     let router = build_service_http_router();
     let args: Vec<String> = std::env::args().skip(1).collect();
 
-    if args.iter().any(|a| a == "--check" || a == "status") {
+    if matches!(args.first().map(String::as_str), Some("--check" | "status")) {
         println!(
             "CLI_CHECK_OK service={} health_bytes={} routes={}",
             desc.service_id,
@@ -53,23 +58,17 @@ pub async fn run_cli_main() {
         return;
     }
 
-    if args.iter().any(|a| a == "verify-assets") {
-        let base = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/trust");
-        let required = [
-            "capabilities.json",
-            "deployment-bundle-root.pub",
-            "deployment-release-root.pub",
-            "upstream-signing-key.pub",
-        ];
-        for f in required {
-            let p = base.join(f);
-            if !p.is_file() {
-                eprintln!("missing deployment trust asset: {}", p.display());
+    if matches!(args.first().map(String::as_str), Some("verify-assets")) {
+        match entitlement::verify_embedded_trust_assets() {
+            Ok((count, bytes)) => {
+                println!("DEPLOY_ASSETS_OK count={count} embedded_bytes={bytes}");
+                return;
+            }
+            Err(err) => {
+                eprintln!("deployment trust asset verification failed: {err}");
                 std::process::exit(1);
             }
         }
-        println!("DEPLOY_ASSETS_OK count={} dir={}", required.len(), base.display());
-        return;
     }
 
     if args.len() >= 2 && args[0] == "provision" && args[1] == "aks-observer" {
@@ -103,6 +102,11 @@ pub async fn run_cli_main() {
     if let Some(subcmd) = args.first().map(String::as_str) {
         let rest = &args[1..];
         let cli_result = match subcmd {
+            "log" => Some(log_cmd::run_log_cli(rest)),
+            "entitlement" => Some(entitlement::run_entitlement_cli(rest)),
+            "copilot" => Some(copilot_bridge::run_copilot_cli(rest)),
+            "report" => Some(report_xlsx::run_report_cli(rest)),
+            "analyze" => Some(report_xlsx::run_analyze_cli(rest)),
             "select-changed-images" => {
                 Some(supply_chain_ops::run_select_changed_images_cli(rest))
             }

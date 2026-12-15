@@ -50,6 +50,25 @@ pub fn mutate_ast_grammar_seed(lang_or_format: &str) -> Vec<Vec<u8>> {
             // Valid WASM header + type section with oversized LEB128 count
             vec![0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00, 0x01, 0x07, 0xFF, 0xFF, 0xFF, 0x7F, 0x60, 0x00, 0x00],
         ],
+        "http" | "h2" => vec![
+            b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\nContent-Length: 2147483648\r\n\r\nffffffff\r\nA\r\n0\r\n\r\n".to_vec(),
+            b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x06\x04\x00\x00\x00\x00\x00\x00\x01\x7f\xff\xff\xff".to_vec(),
+        ],
+        "dns" => vec![
+            vec![0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0c, 0x00, 0x01, 0x00, 0x01],
+        ],
+        "yaml" | "yml" => vec![
+            b"a: &a [*a, *a, *a, *a]\nb: &b [*a, *a, *a, *a]\nc: &c [*b, *b, *b, *b]\n".to_vec(),
+        ],
+        "toml" => vec![
+            format!("{}a = 1{}\n", "[".repeat(128), "]".repeat(128)).into_bytes(),
+        ],
+        "dxf" => vec![
+            b"0\nSECTION\n2\nENTITIES\n0\nPOLYLINE\n8\n0\n66\n1\n70\n128\n71\n65535\n72\n65535\n0\nVERTEX\n10\n1e308\n20\n-1e308\n0\nSEQEND\n0\nENDSEC\n0\nEOF\n".to_vec(),
+        ],
+        "css" => vec![
+            format!("a{{{}}}", "calc(".repeat(192) + "1px" + &")".repeat(192)).into_bytes(),
+        ],
         _ => Vec::new(),
     }
 }
@@ -267,6 +286,21 @@ pub fn synthesize_boundary_crash_amplifiers(base_seed: &[u8]) -> Vec<Vec<u8>> {
         num_ovf.extend_from_slice(&base_seed[dend..]);
         out.push(num_ovf);
     }
+
+    // 13. Zero-divisor injection (UBSan div-by-zero / zero-stride / null-count trigger)
+    if base_seed.len() >= 8 {
+        let mut zero_mid = base_seed.to_vec();
+        let mid = (zero_mid.len() / 2).min(zero_mid.len() - 4);
+        zero_mid[mid..mid + 4].copy_from_slice(&0_u32.to_le_bytes());
+        out.push(zero_mid);
+    }
+
+    // 14. Big-endian 32-bit length inflation at quarter-offset (network/container protocols)
+    if base_seed.len() >= q_off + 4 {
+        let mut be_big = base_seed.to_vec();
+        be_big[q_off..q_off + 4].copy_from_slice(&0x7FFF_FFFF_u32.to_be_bytes());
+        out.push(be_big);
+    }
     out
 }
 
@@ -321,8 +355,10 @@ mod tests {
         assert!(amps.iter().take(7).all(|v| v.starts_with(b"\x89PNG")));
         assert!(amps.iter().any(|v| v.len() >= 1_024));
         let num_amps = synthesize_boundary_crash_amplifiers(b"width=16 height=16");
-        assert_eq!(num_amps.len(), 12);
+        assert_eq!(num_amps.len(), 14);
         assert!(num_amps.iter().any(|v| v.windows(10).any(|w| w == b"2147483648")));
+        assert!(num_amps.iter().any(|v| v.windows(4).any(|w| w == [0, 0, 0, 0])));
+        assert!(num_amps.iter().any(|v| v.windows(4).any(|w| w == 0x7FFF_FFFF_u32.to_be_bytes())));
 
         let mut bl = BTreeSet::new();
         bl.insert(String::from("usage_error|main"));

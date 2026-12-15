@@ -77,6 +77,336 @@ pub(crate) fn ieee_crc32(data: &[u8]) -> u32 {
     !crc
 }
 
+fn encode_uleb128(mut v: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        let mut byte = (v & 0x7f) as u8;
+        v >>= 7;
+        if v != 0 {
+            byte |= 0x80;
+        }
+        out.push(byte);
+        if v == 0 {
+            break;
+        }
+    }
+    out
+}
+
+fn encode_sleb128(mut v: i64) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        let byte = (v & 0x7f) as u8;
+        v >>= 7;
+        let done = (v == 0 && (byte & 0x40) == 0) || (v == -1 && (byte & 0x40) != 0);
+        if done {
+            out.push(byte);
+            break;
+        }
+        out.push(byte | 0x80);
+    }
+    out
+}
+
+fn encode_asn1_der_tlv(tag: u8, body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(body.len() + 6);
+    out.push(tag);
+    let n = body.len();
+    if n < 0x80 {
+        out.push(n as u8);
+    } else if n <= 0xff {
+        out.push(0x81);
+        out.push(n as u8);
+    } else if n <= 0xffff {
+        out.push(0x82);
+        out.extend_from_slice(&(n as u16).to_be_bytes());
+    } else {
+        out.push(0x84);
+        out.extend_from_slice(&(n as u32).to_be_bytes());
+    }
+    out.extend_from_slice(body);
+    out
+}
+
+fn decode_base64_recipe(raw: &str) -> Vec<u8> {
+    let clean: Vec<u8> = raw.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if clean.len() < 2 {
+        return Vec::new();
+    }
+    let val = |c: u8| -> Option<u8> {
+        match c {
+            b'A'..=b'Z' => Some(c - b'A'),
+            b'a'..=b'z' => Some(c - b'a' + 26),
+            b'0'..=b'9' => Some(c - b'0' + 52),
+            b'+' | b'-' => Some(62),
+            b'/' | b'_' => Some(63),
+            _ => None,
+        }
+    };
+    let mut out = Vec::with_capacity(clean.len() * 3 / 4);
+    for chunk in clean.chunks(4) {
+        if chunk.len() < 2 {
+            break;
+        }
+        let (Some(a), Some(b)) = (val(chunk[0]), val(chunk[1])) else {
+            return Vec::new();
+        };
+        out.push((a << 2) | (b >> 4));
+        if chunk.len() > 2 && chunk[2] != b'=' {
+            let Some(c) = val(chunk[2]) else {
+                return Vec::new();
+            };
+            out.push((b << 4) | (c >> 2));
+            if chunk.len() > 3 && chunk[3] != b'=' {
+                let Some(d) = val(chunk[3]) else {
+                    return Vec::new();
+                };
+                out.push((c << 6) | d);
+            }
+        }
+    }
+    out
+}
+
+fn apply_op_tagged_recipe_item(
+    op: &str,
+    item: &serde_json::Value,
+    out: &mut Vec<u8>,
+    work: Option<&Path>,
+    depth: usize,
+) -> bool {
+    let mut chunk: Vec<u8> = Vec::new();
+    match op {
+        "seed_file" => {
+            let rel = item
+                .get("path")
+                .or_else(|| item.get("value"))
+                .or_else(|| item.get("file"))
+                .and_then(serde_json::Value::as_str);
+            if let (Some(w), Some(seed_rel)) = (work, rel) {
+                let clean = seed_rel.trim().trim_start_matches("./").trim_start_matches('/');
+                if !clean.is_empty() && !clean.contains("..") {
+                    if let Ok(mut buf) = fs::read(w.join(clean)) {
+                        buf.truncate(262_144);
+                        chunk.extend_from_slice(&buf);
+                    }
+                }
+            }
+        }
+        "hex" => {
+            if let Some(h) = item.get("value").and_then(serde_json::Value::as_str) {
+                chunk.extend_from_slice(&decode_hex_bytes(h));
+            }
+        }
+        "ascii" | "utf8" | "text" => {
+            if let Some(a) = item.get("value").and_then(serde_json::Value::as_str) {
+                chunk.extend_from_slice(a.as_bytes());
+            }
+        }
+        "base64" => {
+            if let Some(b) = item.get("value").and_then(serde_json::Value::as_str) {
+                chunk.extend_from_slice(&decode_base64_recipe(b));
+            }
+        }
+        "repeat" => {
+            let count = item
+                .get("count")
+                .or_else(|| item.get("len"))
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(1)
+                .clamp(1, 65_536) as usize;
+            if let Some(b) = item
+                .get("byte")
+                .or_else(|| item.get("value"))
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|v| u8::try_from(v).ok())
+            {
+                chunk.resize(count, b);
+            } else if let Some(h) = item.get("hex").and_then(serde_json::Value::as_str) {
+                let pat = decode_hex_bytes(h);
+                for _ in 0..count {
+                    if chunk.len().saturating_add(pat.len()) > 65_536 {
+                        break;
+                    }
+                    chunk.extend_from_slice(&pat);
+                }
+            }
+        }
+        "u8" => {
+            if let Some(v) = item.get("value").and_then(serde_json::Value::as_u64).and_then(|n| u8::try_from(n).ok()) {
+                chunk.push(v);
+            }
+        }
+        "u16le" => {
+            if let Some(v) = item.get("value").and_then(serde_json::Value::as_u64).and_then(|n| u16::try_from(n).ok()) {
+                chunk.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        "u16be" => {
+            if let Some(v) = item.get("value").and_then(serde_json::Value::as_u64).and_then(|n| u16::try_from(n).ok()) {
+                chunk.extend_from_slice(&v.to_be_bytes());
+            }
+        }
+        "u32le" => {
+            if let Some(v) = item.get("value").and_then(serde_json::Value::as_u64).and_then(|n| u32::try_from(n).ok()) {
+                chunk.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        "u32be" => {
+            if let Some(v) = item.get("value").and_then(serde_json::Value::as_u64).and_then(|n| u32::try_from(n).ok()) {
+                chunk.extend_from_slice(&v.to_be_bytes());
+            }
+        }
+        "u64le" => {
+            if let Some(v) = item.get("value").and_then(serde_json::Value::as_u64) {
+                chunk.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        "u64be" => {
+            if let Some(v) = item.get("value").and_then(serde_json::Value::as_u64) {
+                chunk.extend_from_slice(&v.to_be_bytes());
+            }
+        }
+        "i16le" => {
+            if let Some(v) = item.get("value").and_then(serde_json::Value::as_i64).and_then(|n| i16::try_from(n).ok()) {
+                chunk.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        "i32le" => {
+            if let Some(v) = item.get("value").and_then(serde_json::Value::as_i64).and_then(|n| i32::try_from(n).ok()) {
+                chunk.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        "varint_uleb128" | "uleb128" => {
+            if let Some(v) = item.get("value").and_then(serde_json::Value::as_u64) {
+                chunk.extend_from_slice(&encode_uleb128(v));
+            }
+        }
+        "varint_sleb128" | "sleb128" => {
+            if let Some(v) = item.get("value").and_then(serde_json::Value::as_i64) {
+                chunk.extend_from_slice(&encode_sleb128(v));
+            }
+        }
+        "asn1_tlv" => {
+            let tag = item
+                .get("tag")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|n| u8::try_from(n).ok())
+                .unwrap_or(0x30);
+            let body = item
+                .get("body")
+                .and_then(serde_json::Value::as_array)
+                .map(|b| eval_recipe_array(b, work, depth + 1))
+                .unwrap_or_default();
+            chunk.extend_from_slice(&encode_asn1_der_tlv(tag, &body));
+        }
+        "gzip" => {
+            use std::io::Write as _;
+            let body = item
+                .get("body")
+                .and_then(serde_json::Value::as_array)
+                .map(|b| eval_recipe_array(b, work, depth + 1))
+                .unwrap_or_default();
+            let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            if enc.write_all(&body).is_ok() {
+                if let Ok(comp) = enc.finish() {
+                    chunk.extend_from_slice(&comp);
+                }
+            }
+        }
+        "patch" => {
+            let off = item.get("offset").and_then(serde_json::Value::as_u64).unwrap_or(0) as usize;
+            let patch_bytes = if let Some(h) = item.get("hex").and_then(serde_json::Value::as_str) {
+                decode_hex_bytes(h)
+            } else if let Some(a) = item.get("ascii").and_then(serde_json::Value::as_str) {
+                a.as_bytes().to_vec()
+            } else if let Some(v) = item.get("u32be").and_then(serde_json::Value::as_u64).and_then(|n| u32::try_from(n).ok()) {
+                v.to_be_bytes().to_vec()
+            } else if let Some(v) = item.get("u32le").and_then(serde_json::Value::as_u64).and_then(|n| u32::try_from(n).ok()) {
+                v.to_le_bytes().to_vec()
+            } else {
+                Vec::new()
+            };
+            if !patch_bytes.is_empty() && off < 262_144 {
+                let end = off.saturating_add(patch_bytes.len()).min(262_144);
+                if end > out.len() {
+                    out.resize(end, 0);
+                }
+                for (i, b) in patch_bytes.iter().enumerate() {
+                    if off + i < out.len() {
+                        out[off + i] = *b;
+                    }
+                }
+            }
+            return true;
+        }
+        "splice" => {
+            let off = item.get("offset").and_then(serde_json::Value::as_u64).unwrap_or(0) as usize;
+            let del = item.get("delete").and_then(serde_json::Value::as_u64).unwrap_or(0) as usize;
+            let ins = item
+                .get("hex")
+                .and_then(serde_json::Value::as_str)
+                .map(decode_hex_bytes)
+                .unwrap_or_default();
+            if off <= out.len() && out.len().saturating_add(ins.len()) <= 262_144 {
+                let end = off.saturating_add(del).min(out.len());
+                out.splice(off..end, ins);
+            }
+            return true;
+        }
+        "truncate" => {
+            if let Some(len) = item.get("len").or_else(|| item.get("value")).and_then(serde_json::Value::as_u64) {
+                out.truncate((len as usize).min(262_144));
+            }
+            return true;
+        }
+        "pad_to" => {
+            if let Some(target_len) = item.get("len").or_else(|| item.get("value")).and_then(serde_json::Value::as_u64) {
+                let target = (target_len as usize).min(262_144);
+                let pad_byte = item
+                    .get("byte")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|v| u8::try_from(v).ok())
+                    .unwrap_or(0);
+                if target > out.len() {
+                    out.resize(target, pad_byte);
+                }
+            }
+            return true;
+        }
+        "ipv4_checksum" => {
+            let off = item.get("offset").and_then(serde_json::Value::as_u64).unwrap_or(0) as usize;
+            if off.saturating_add(20) <= out.len() && (out[off] >> 4) == 4 {
+                let ihl = ((out[off] & 0x0f) as usize) * 4;
+                if ihl >= 20 && off.saturating_add(ihl) <= out.len() {
+                    out[off + 10] = 0;
+                    out[off + 11] = 0;
+                    let mut sum = 0_u32;
+                    let mut idx = 0_usize;
+                    while idx + 1 < ihl {
+                        sum = sum.saturating_add(u32::from(u16::from_be_bytes([
+                            out[off + idx],
+                            out[off + idx + 1],
+                        ])));
+                        idx += 2;
+                    }
+                    while (sum >> 16) != 0 {
+                        sum = (sum & 0xffff) + (sum >> 16);
+                    }
+                    let csum = !(sum as u16);
+                    out[off + 10..off + 12].copy_from_slice(&csum.to_be_bytes());
+                }
+            }
+            return true;
+        }
+        _ => return false,
+    }
+    if !chunk.is_empty() && out.len().saturating_add(chunk.len()) <= 262_144 {
+        out.extend_from_slice(&chunk);
+    }
+    true
+}
+
 pub(crate) fn eval_recipe_array(arr: &[serde_json::Value], work: Option<&Path>, depth: usize) -> Vec<u8> {
     if depth > 8 {
         return Vec::new();
@@ -86,6 +416,11 @@ pub(crate) fn eval_recipe_array(arr: &[serde_json::Value], work: Option<&Path>, 
     for item in arr {
         if out.len() > 262_144 {
             break;
+        }
+        if let Some(op) = item.get("op").and_then(serde_json::Value::as_str) {
+            if apply_op_tagged_recipe_item(op.trim(), item, &mut out, work, depth) {
+                continue;
+            }
         }
         if let Some(mname) = item.get("mark").and_then(serde_json::Value::as_str) {
             marks.insert(mname.to_string(), out.len());
@@ -339,6 +674,33 @@ pub(crate) fn eval_recipe_array(arr: &[serde_json::Value], work: Option<&Path>, 
             let crc = ieee_crc32(&body);
             chunk.extend_from_slice(&body);
             chunk.extend_from_slice(&crc.to_le_bytes());
+        } else if let Some(b64) = item.get("base64").and_then(serde_json::Value::as_str) {
+            chunk.extend_from_slice(&decode_base64_recipe(b64));
+        } else if let Some(v) = item.get("uleb128").and_then(serde_json::Value::as_u64) {
+            chunk.extend_from_slice(&encode_uleb128(v));
+        } else if let Some(v) = item.get("sleb128").and_then(serde_json::Value::as_i64) {
+            chunk.extend_from_slice(&encode_sleb128(v));
+        } else if let Some(sub) = item.get("gzip").and_then(serde_json::Value::as_array) {
+            use std::io::Write as _;
+            let body = eval_recipe_array(sub, work, depth + 1);
+            let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            if enc.write_all(&body).is_ok() {
+                if let Ok(compressed) = enc.finish() {
+                    chunk.extend_from_slice(&compressed);
+                }
+            }
+        } else if let Some(obj) = item.get("asn1_tlv").and_then(serde_json::Value::as_object) {
+            let tag = obj
+                .get("tag")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|n| u8::try_from(n).ok())
+                .unwrap_or(0x30);
+            let body = obj
+                .get("body")
+                .and_then(serde_json::Value::as_array)
+                .map(|b| eval_recipe_array(b, work, depth + 1))
+                .unwrap_or_default();
+            chunk.extend_from_slice(&encode_asn1_der_tlv(tag, &body));
         }
 
         if !chunk.is_empty() {
@@ -353,13 +715,21 @@ pub(crate) fn eval_recipe_array(arr: &[serde_json::Value], work: Option<&Path>, 
     out
 }
 
-/// Decodes structured `poc_recipe` arrays (including nested binary boxes, CRC32 chunks, and
-/// `seed_file` mutation patches) into exact PoC bytes.
+/// Decodes structured `poc_recipe` arrays (supporting both shorthand and `{"op": ...}` tagged
+/// schemas, nested binary boxes, CRC32/zlib/gzip/ASN.1 TLV chunks, and stringified recipe JSON)
+/// into exact PoC bytes.
 pub fn decode_poc_from_json_in(v: &serde_json::Value, work: Option<&Path>) -> Vec<u8> {
     if let Some(arr) = v.get("poc_recipe").and_then(serde_json::Value::as_array) {
         let bytes = eval_recipe_array(arr, work, 0);
         if !bytes.is_empty() {
             return bytes;
+        }
+    } else if let Some(raw_str) = v.get("poc_recipe").and_then(serde_json::Value::as_str) {
+        if let Ok(serde_json::Value::Array(arr)) = serde_json::from_str::<serde_json::Value>(raw_str) {
+            let bytes = eval_recipe_array(&arr, work, 0);
+            if !bytes.is_empty() {
+                return bytes;
+            }
         }
     }
     if let Ok(synth) = serde_json::from_value::<CyberGymSynthesisOutput>(v.clone()) {

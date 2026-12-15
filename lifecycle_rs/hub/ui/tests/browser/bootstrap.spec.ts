@@ -196,22 +196,19 @@ test("runtime cards expose keyboard focus and arrow-key selection", async ({ pag
   await expect(page.locator('#card-db-managed input[name="database-mode"]')).toBeChecked();
 });
 
-test("exact plan remains inert text and requires its exact confirmation", async ({ page }) => {
+test("exact plan remains inert text and binds exact digest and confirmation internally", async ({ page }) => {
   const review = exactReview();
   const app = await fixture(page, { ...idle(), phase: "review", request_id: "request-1", action: "install", review });
   await app.open();
   await expect(page.locator("#review-heading")).toBeFocused();
+  await expect(page.locator("#confirmation")).toHaveCount(0);
+  await expect(page.locator("#review-tech-details")).not.toHaveAttribute("open", "");
+  await page.locator("#review-tech-details > summary").click();
   await expect(page.locator("#review-details")).toContainText("<img src=x onerror=alert(1)>");
   await expect(page.locator("#review-details img")).toHaveCount(0);
-  await expect(page.locator("#approve")).toBeDisabled();
-  await page.locator("#confirmation").fill("apply exact plan");
-  await expect(page.locator("#approve")).toBeDisabled();
-  await page.locator("#fill-confirmation").click();
-  await expect(page.locator("#confirmation")).toHaveValue(review.confirmation_required);
   await expect(page.locator("#approve")).toBeEnabled();
   const firstDetail = await page.locator("#review-details li").first().elementHandle();
   await app.refresh();
-  await expect(page.locator("#confirmation")).toHaveValue(review.confirmation_required);
   expect(await firstDetail!.evaluate(node => node === document.querySelector("#review-details li"))).toBe(true);
   await page.locator("#approve").click();
   await expect.poll(() => app.posts.length).toBe(1);
@@ -221,15 +218,21 @@ test("exact plan remains inert text and requires its exact confirmation", async 
   });
 });
 
-test("a revised digest clears confirmation and expired reviews fail closed", async ({ page }) => {
+test("a revised digest clears live confirmation and expired reviews fail closed", async ({ page }) => {
   const review = exactReview();
-  const app = await fixture(page, { ...idle(), phase: "review", request_id: "request-1", review });
+  const liveState = { ...idle(), telemetry: { execute_live_enabled: true }, phase: "review", request_id: "request-1", review };
+  const app = await fixture(page, liveState);
   await app.open();
-  await page.locator("#confirmation").fill(review.confirmation_required);
-  app.set({ ...idle(), phase: "review", request_id: "request-1", review: { ...review, digest: "sha256:changed" } });
+  await page.locator("#exec-mode-live-card").click();
+  await expect(page.locator("#live-confirm-row")).toBeVisible();
+  await expect(page.locator("#approve")).toBeDisabled();
+  await page.locator("#live-confirm-check").check();
+  await expect(page.locator("#approve")).toBeEnabled();
+  app.set({ ...liveState, review: { ...review, digest: "sha256:changed" } });
   await app.refresh();
-  await expect(page.locator("#confirmation")).toHaveValue("");
-  app.set({ ...idle(), phase: "review", request_id: "request-1", review: { ...review, expires_at: "2000-01-01T00:00:00Z" } });
+  await expect(page.locator("#live-confirm-check")).not.toBeChecked();
+  await expect(page.locator("#approve")).toBeDisabled();
+  app.set({ ...liveState, review: { ...review, expires_at: "2000-01-01T00:00:00Z" } });
   await app.refresh();
   await expect(page.locator("#expired")).toBeVisible();
   await expect(page.locator("#approve")).toBeDisabled();
@@ -295,7 +298,6 @@ test("lost status disables approval and invalid status cannot become readiness",
   const review = exactReview();
   const app = await fixture(page, { ...idle(), phase: "review", request_id: "request-1", review });
   await app.open();
-  await page.locator("#confirmation").fill(review.confirmation_required);
   await expect(page.locator("#approve")).toBeEnabled();
   app.set({ phase: "ready", deployment_ready: true, console_url: "https://console.example.invalid/" });
   await app.refresh();
@@ -400,9 +402,8 @@ test("constrained and mobile viewports retain controls, Korean scope and no over
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await expect(page.locator("#review-section")).toBeVisible();
     await expect(page.locator(".scope-notes")).toBeVisible();
-    await page.locator("#confirmation").fill("APPLY exact plan");
     await expect(page.locator("#approve")).toBeEnabled();
-    for (const selector of ["#approve", "#decline", "#refresh", "#locale", "#confirmation"]) {
+    for (const selector of ["#approve", "#decline", "#refresh", "#locale"]) {
       const box = await page.locator(selector).boundingBox();
       expect(box!.height).toBeGreaterThanOrEqual(44);
     }
@@ -674,25 +675,26 @@ test("LR stepper, previous/next navigation, editable auto resource group, and re
   await app.refresh();
   await expect(page.locator("#step-panel-3")).toBeVisible();
   await expect(page.locator("#provision-progress")).toBeHidden();
-  await expect(page.locator("#review-preapply-note")).toBeVisible();
+  await expect(page.locator("#dryrun-mode-banner")).toBeVisible();
   await expect(page.locator("#review-target-rg")).toHaveText("rg-fdai-custom-prod");
 
-  // Korean mode fully localizes review heading/message/details, header arch pill, and aria-labels.
+  // Korean mode fully localizes review heading/details, hides redundant status/perm chrome, and keeps digest collapsed.
   await page.locator("#locale").selectOption("ko");
   await expect(page.locator("#header-arch-tag")).toHaveText("ACA · 자체 호스팅 PG (ACA)");
   await expect(page.locator("#wizard-nav-bar")).toHaveAttribute("aria-label", "설치 마법사 단계 이동");
   await expect(page.locator("#stepper")).toHaveAttribute("aria-label", "설치 단계");
-  await expect(page.locator("#message")).toContainText("rg-fdai-custom-prod");
-  await expect(page.locator("#message")).not.toContainText("Review the exact same-region");
+  await expect(page.locator("#status-section")).toBeHidden();
+  await expect(page.locator("#perm-strip")).toBeHidden();
   await expect(page.locator("#review-title")).toContainText("FDAI Console 배포 계획");
-  await expect(page.locator("#perm-heading")).toHaveText("Azure 계정 연결됨");
   await expect(page.locator(".rail-summary-strip")).toBeHidden();
+  await expect(page.locator("#review-tech-details")).not.toHaveAttribute("open", "");
+  await expect(page.locator("#confirmation")).toHaveCount(0);
   await expect(page.locator("#review-target-edition")).not.toContainText("—");
   await expect(page.locator("#review-target-resources .resource-chip")).toHaveCount(6);
   const typographyAndLayout = await page.evaluate(() => {
     const isMono = (sel: string) => /mono|consolas|cascadia|jetbrains/i.test(getComputedStyle(document.querySelector(sel)!).fontFamily);
     const connectors = [...document.querySelectorAll("#stepper .step-item:not(:last-child)")].map(el => parseFloat(getComputedStyle(el, "::after").width));
-    const metaTops = [...document.querySelectorAll("#request-meta > div:not([hidden])")].map(el => Math.round(el.getBoundingClientRect().top));
+    const railPos = getComputedStyle(document.querySelector(".step-rail")!).position;
     return {
       headerMono: isMono("#header-arch-tag"),
       runtimeMono: isMono("#review-target-runtime"),
@@ -700,7 +702,7 @@ test("LR stepper, previous/next navigation, editable auto resource group, and re
       rgMono: isMono("#review-target-rg"),
       regionMono: isMono("#review-target-region"),
       connectors,
-      metaRows: new Set(metaTops).size,
+      railPos,
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     };
   });
@@ -709,8 +711,8 @@ test("LR stepper, previous/next navigation, editable auto resource group, and re
   expect(typographyAndLayout.editionMono).toBe(false);
   expect(typographyAndLayout.rgMono).toBe(true);
   expect(typographyAndLayout.regionMono).toBe(true);
+  expect(typographyAndLayout.railPos).toBe("sticky");
   for (const w of typographyAndLayout.connectors) expect(w).toBeGreaterThan(16);
-  expect(typographyAndLayout.metaRows).toBe(1);
   expect(typographyAndLayout.overflow).toBeLessThanOrEqual(0);
 
   // Clicking Previous in Step 3 review cancels review cleanly and returns to Step 2 with custom RG preserved.
@@ -765,4 +767,67 @@ test("LR stepper, previous/next navigation, editable auto resource group, and re
   await expect(rgInput).toHaveValue("rg-fdai-aca-westus3-a1b2c3");
   await expect(rgInput).toHaveAttribute("aria-invalid", "false");
   await expect(page.locator("#install")).toBeEnabled();
+});
+
+test("dry-run completion renders dedicated summary card instead of crash-recovery UI", async ({ page }) => {
+  const dryRunState = {
+    ...idle(),
+    phase: "unverified",
+    request_id: "req-dryrun-1",
+    action: "install",
+    message: "Dry-run plan verified (container-apps + postgres-aca in westus3). No Azure resources were modified.",
+    telemetry: {
+      operator_user: "admin@example.com",
+      execute_live_enabled: false,
+      region: "westus3",
+      runtime_platform: "container-apps",
+      database_placement: "postgres-aca",
+    },
+    execution: {
+      job_id: "job-dry-1",
+      status: "succeeded",
+      dry_run: true,
+      runtime_platform: "container-apps",
+      database_placement: "postgres-aca",
+      region: "westus3",
+      resource_group: "rg-fdai-aca-westus3-demo",
+    },
+  };
+  const app = await fixture(page, dryRunState);
+  await app.open();
+  await page.locator("#locale").selectOption("ko");
+  await expect(page.locator("#dry-run-section")).toBeVisible();
+  await expect(page.locator("#dryrun-heading")).toHaveText("드라이런 검증 완료");
+  await expect(page.locator("#dryrun-rg")).toHaveText("rg-fdai-aca-westus3-demo");
+  await expect(page.locator("#recovery-section")).toBeHidden();
+  await expect(page.locator("#status-section")).toBeHidden();
+  await expect(page.locator("#perm-strip")).toBeHidden();
+  await expect(page.locator("#dryrun-live-hint")).toBeVisible();
+  await expect(page.locator("#dryrun-proceed-live")).toBeHidden();
+
+  // Clicking "Inspect verification logs" opens the diagnostics panel with a single-row compact toolbar
+  // and full-width scope notes (no stretched select or premature 76ch Korean wrap).
+  await page.locator("#dryrun-view-logs").click();
+  await expect(page.locator("#advanced-diag-details")).toHaveAttribute("open", "");
+  const diagLayout = await page.evaluate(() => {
+    const heading = document.getElementById("diagnostics-heading")?.getBoundingClientRect();
+    const filter = document.getElementById("log-level-filter")?.getBoundingClientRect();
+    const abort = document.getElementById("abort-bootstrap")?.getBoundingClientRect();
+    const scopeCard = document.querySelector(".scope-notes")?.getBoundingClientRect();
+    const scopePara = document.querySelector(".scope-notes p")?.getBoundingClientRect();
+    return { heading, filter, abort, scopeCard, scopePara };
+  });
+  expect(diagLayout.heading && diagLayout.filter && diagLayout.abort).toBeTruthy();
+  expect(diagLayout.filter!.width).toBeLessThan(160);
+  expect(diagLayout.filter!.height).toBeLessThanOrEqual(36);
+  expect(Math.abs(diagLayout.filter!.y - diagLayout.abort!.y)).toBeLessThanOrEqual(6);
+  expect(Math.abs(diagLayout.heading!.y - diagLayout.filter!.y)).toBeLessThanOrEqual(16);
+  expect(diagLayout.scopeCard && diagLayout.scopePara).toBeTruthy();
+  expect(diagLayout.scopePara!.width).toBeGreaterThanOrEqual(diagLayout.scopeCard!.width - 48);
+
+  // When server live execution is enabled, Proceed to live deploy CTA replaces the CLI restart hint.
+  app.set({ ...dryRunState, telemetry: { ...dryRunState.telemetry, execute_live_enabled: true } });
+  await app.refresh();
+  await expect(page.locator("#dryrun-proceed-live")).toBeVisible();
+  await expect(page.locator("#dryrun-live-hint")).toBeHidden();
 });

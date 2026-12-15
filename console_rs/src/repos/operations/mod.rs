@@ -27,6 +27,7 @@ pub use background_tasks::fetch_background_tasks;
 mod baselines;
 pub use baselines::fetch_baselines;
 mod part2_derive_package_from_code_con;
+pub mod easm_live_poller;
 mod vulnerability_risk;
 pub use part2_derive_package_from_code_con::{
     fetch_alert_quality, fetch_conversation_delivery, fetch_detection_readiness, fetch_onboarding,

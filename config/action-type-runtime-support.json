@@ -285,9 +285,124 @@
         "symbol": "SEGMENTATION_ACTION_TYPE",
         "value": "remediate.kubernetes-network-policy"
       }
+    },
+    "isolated-security-orchestration-tools": {
+      "runtime_surface": "isolated_executor",
+      "route_status": "conditional",
+      "mode_support": {
+        "shadow": "conditional",
+        "enforce": "conditional"
+      },
+      "activation_conditions": [
+        "The isolated Executor commit fence, distinct human approver or verified A3-E standing envelope, dry-run receipt, two-phase audit, and target SIEM/EDR/DLP/CI-CD connector credentials must be configured."
+      ],
+      "source_assertion": {
+        "kind": "catalog_execution_path",
+        "path": "rule-catalog/action-types",
+        "value": "tool_call"
+      }
     }
   },
   "support_profiles": {
+    "isolated-gateway-security-containment": {
+      "delivery_status": "executable",
+      "effect_observation": {
+        "status": "conditional",
+        "refs": [
+          {
+            "path": "services_rs/isolated-executor/src/executor_persistence.rs",
+            "symbol": "dispatch_effect_observation_request"
+          },
+          {
+            "path": "crates/core/fdai-domain-core/src/identity_containment_engine.rs",
+            "symbol": "verify_identity_containment_effect"
+          }
+        ]
+      },
+      "recovery": {
+        "status": "wired",
+        "refs": [
+          {
+            "path": "services_rs/isolated-executor/src/executor_gateway.rs",
+            "symbol": "DIRECT_API_SECURITY_ACTIONS"
+          }
+        ]
+      },
+      "evidence": {
+        "level": "focused_tests",
+        "refs": [
+          {
+            "path": "services_rs/isolated-executor/src/executor_gateway.rs"
+          },
+          {
+            "path": "crates/core/fdai-domain-core/src/threat_coverage_control_plane.rs"
+          }
+        ]
+      }
+    },
+    "isolated-k8s-network-policy": {
+      "delivery_status": "executable",
+      "effect_observation": {
+        "status": "conditional",
+        "refs": [
+          {
+            "path": "services_rs/isolated-executor/src/executor_persistence.rs",
+            "symbol": "dispatch_effect_observation_request"
+          }
+        ]
+      },
+      "recovery": {
+        "status": "wired",
+        "refs": [
+          {
+            "path": "services_rs/isolated-executor/src/executor_gateway.rs",
+            "symbol": "DIRECT_API_SECURITY_ACTIONS"
+          }
+        ]
+      },
+      "evidence": {
+        "level": "focused_tests",
+        "refs": [
+          {
+            "path": "services_rs/isolated-executor/src/executor_gateway.rs"
+          },
+          {
+            "path": "crates/core/fdai-domain-core/src/egress_updater_dlp_engine.rs"
+          }
+        ]
+      }
+    },
+    "governed-security-orchestration-tool": {
+      "delivery_status": "executable",
+      "effect_observation": {
+        "status": "conditional",
+        "refs": [
+          {
+            "path": "services_rs/isolated-executor/src/executor_persistence.rs",
+            "symbol": "dispatch_effect_observation_request"
+          }
+        ]
+      },
+      "recovery": {
+        "status": "declared_only",
+        "refs": [
+          {
+            "path": "docs/roadmap/decisioning/execution-model.md"
+          }
+        ]
+      },
+      "evidence": {
+        "level": "focused_tests",
+        "refs": [
+          {
+            "path": "services_rs/isolated-executor/src/executor_gateway.rs"
+          },
+          {
+            "path": "crates/core/fdai-domain-core/src/edge_devpc_living_rules.rs"
+          }
+        ]
+      }
+    },
     "core-kubernetes": {
       "delivery_status": "executable",
       "effect_observation": {
@@ -1166,9 +1281,10 @@
     },
     "remediate.block-ca-named-location@1.0.0": {
       "bindings": {
-        "core-pr-native": "pr-native-shadow"
+        "core-pr-native": "pr-native-shadow",
+        "isolated-azure-gateway": "isolated-gateway-security-containment"
       },
-      "note": "Governed Entra Conditional Access blocked named-location shadow path; requires distinct human approver and executor, dry-run, rollback, and two-phase audit."
+      "note": "Governed Entra Conditional Access blocked named-location path (Shadow-First -> A3-E/A3-H Direct-API); requires distinct human approver and executor, dry-run, rollback, and two-phase audit."
     },
     "remediate.disable-public-access@1.0.0": {
       "bindings": {
@@ -1178,9 +1294,10 @@
     },
     "remediate.enable-backup-protection@1.0.0": {
       "bindings": {
-        "core-pr-native": "pr-native-shadow"
+        "core-pr-native": "pr-native-shadow",
+        "isolated-azure-gateway": "isolated-gateway-security-containment"
       },
-      "note": "Generic PR-native shadow path only."
+      "note": "Governed backup immutability/MUA hardening path; irreversible vault locks require A3-H distinct human quorum."
     },
     "remediate.enable-diagnostic-settings@1.0.0": {
       "bindings": {
@@ -1226,27 +1343,37 @@
     },
     "remediate.remove-rogue-app-credential@1.0.0": {
       "bindings": {
-        "core-pr-native": "pr-native-shadow"
+        "core-pr-native": "pr-native-shadow",
+        "isolated-azure-gateway": "isolated-gateway-security-containment"
       },
-      "note": "Governed Entra application/service-principal rogue credential removal shadow path; requires distinct human approver and executor, dry-run, rollback, and two-phase audit."
+      "note": "Governed Entra application/service-principal rogue credential removal path (Shadow-First -> A3-E/A3-H Direct-API); requires distinct human approver and executor, dry-run, rollback, and two-phase audit."
     },
     "remediate.revoke-entra-sessions@1.0.0": {
       "bindings": {
-        "core-pr-native": "pr-native-shadow"
+        "core-pr-native": "pr-native-shadow",
+        "isolated-azure-gateway": "isolated-gateway-security-containment"
       },
-      "note": "Governed Entra user session revocation shadow path; requires distinct human approver and executor, dry-run, rollback, and two-phase audit."
+      "note": "Governed Entra user session revocation path (Shadow-First -> A3-E/A3-H Direct-API); requires distinct human approver and executor, dry-run, rollback, and independent reader verification."
+    },
+    "remediate.revoke-oauth-consent@1.0.0": {
+      "bindings": {
+        "isolated-azure-gateway": "isolated-gateway-security-containment"
+      },
+      "note": "Governed Entra oauth2PermissionGrant revocation path (Shadow-First -> A3-E/A3-H Direct-API); requires distinct human approver and executor, dry-run, rollback, and independent reader verification."
     },
     "remediate.kubernetes-network-policy@1.0.0": {
       "bindings": {
-        "core-kubernetes-segmentation-shadow": "kubernetes-segmentation-shadow"
+        "core-kubernetes-segmentation-shadow": "kubernetes-segmentation-shadow",
+        "isolated-kubernetes-direct-api": "isolated-k8s-network-policy"
       },
-      "note": "Shadow-only namespace NetworkPolicy action. Rejects clusters without an active policy engine, preserves observer DNS/API/gateway egress dependencies, renders a namespace-scoped Executor without Secret access, and requires independent positive/negative probe agreement and a rollback plan."
+      "note": "Namespace NetworkPolicy containment path. Rejects clusters without an active policy engine, preserves observer DNS/API/gateway egress dependencies, renders a namespace-scoped Executor without Secret access, and requires Assurance Twin blast-radius check, independent verification, and rollback."
     },
     "remediate.restrict-network-access@1.0.0": {
       "bindings": {
-        "core-pr-native": "pr-native-shadow"
+        "core-pr-native": "pr-native-shadow",
+        "isolated-azure-gateway": "isolated-gateway-security-containment"
       },
-      "note": "Generic PR-native shadow path only."
+      "note": "Governed network containment path (Shadow-First -> A3-E/A3-H Direct-API) with Assurance Twin blast-radius pre-flight check."
     },
     "remediate.right-size-role@1.0.0": {
       "bindings": {
@@ -1262,9 +1389,10 @@
     },
     "remediate.rotate-secret@1.0.0": {
       "bindings": {
-        "core-pr-native": "pr-native-shadow"
+        "core-pr-native": "pr-native-shadow",
+        "isolated-azure-gateway": "isolated-gateway-security-containment"
       },
-      "note": "Generic PR-native shadow path only."
+      "note": "Governed post-patch/compromise secret rotation path (Shadow-First -> A3-E/A3-H Direct-API) with independent rotation receipt verification."
     },
     "remediate.set-retention-policy@1.0.0": {
       "bindings": {
@@ -1339,6 +1467,66 @@
         "core-investigation-tool": "investigation-tool"
       },
       "note": "The route is available only when a metric provider is bound."
+    },
+    "remediate.deploy-security-sensor@1.0.0": {
+      "bindings": {
+        "isolated-azure-gateway": "isolated-gateway-security-containment"
+      },
+      "note": "Governed security sensor deployment path (Shadow-First -> A3-E/A3-H Direct-API) for unmonitored cloud workloads with independent telemetry readback."
+    },
+    "remediate.enforce-ca-mfa-policy@1.0.0": {
+      "bindings": {
+        "isolated-azure-gateway": "isolated-gateway-security-containment"
+      },
+      "note": "Governed Entra Conditional Access and MFA drift remediation path (Shadow-First -> A3-E/A3-H Direct-API) with independent Graph readback verification."
+    },
+    "remediate.emergency-patch-workload@1.0.0": {
+      "bindings": {
+        "isolated-azure-gateway": "isolated-gateway-security-containment"
+      },
+      "note": "Governed KEV/CVE emergency workload patch orchestration path with Assurance Twin blast-radius check, rollback snapshot, and independent verification."
+    },
+    "remediate.enforce-edr-hardening-policy@1.0.0": {
+      "bindings": {
+        "isolated-azure-gateway": "isolated-gateway-security-containment"
+      },
+      "note": "Governed EDR tamper protection, HVCI, and BYOVD blocklist policy enforcement path with independent compliance readback."
+    },
+    "remediate.enforce-ai-mcp-guardrail@1.0.0": {
+      "bindings": {
+        "isolated-azure-gateway": "isolated-gateway-security-containment"
+      },
+      "note": "Governed customer AI gateway and MCP tool-boundary guardrail enforcement path requiring human approval and independent readback."
+    },
+    "tool.sync-siem-incident@1.0.0": {
+      "bindings": {
+        "isolated-security-orchestration-tools": "governed-security-orchestration-tool"
+      },
+      "note": "Governed tool_call SIEM/SOAR incident synchronization boundary."
+    },
+    "tool.mde-isolate-machine@1.0.0": {
+      "bindings": {
+        "isolated-security-orchestration-tools": "governed-security-orchestration-tool"
+      },
+      "note": "Governed tool_call Microsoft Defender for Endpoint machine isolation boundary requiring distinct human or A3-E standing authorization."
+    },
+    "tool.purview-dlp-alert@1.0.0": {
+      "bindings": {
+        "isolated-security-orchestration-tools": "governed-security-orchestration-tool"
+      },
+      "note": "Governed tool_call Microsoft Purview DLP data-exfiltration escalation boundary."
+    },
+    "tool.block-cicd-deployment-and-rotate-token@1.0.0": {
+      "bindings": {
+        "isolated-security-orchestration-tools": "governed-security-orchestration-tool"
+      },
+      "note": "Governed tool_call CI/CD pipeline block and deploy token rotation boundary."
+    },
+    "tool.revoke-developer-deploy-token@1.0.0": {
+      "bindings": {
+        "isolated-security-orchestration-tools": "governed-security-orchestration-tool"
+      },
+      "note": "Governed tool_call developer cloud deployment token revocation boundary."
     },
     "tool.run-python-on-vm@1.0.0": {
       "bindings": {

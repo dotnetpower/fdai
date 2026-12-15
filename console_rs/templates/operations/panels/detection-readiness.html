@@ -43,4 +43,31 @@
 
               <aside class="surface-card" id="detDetailPane" aria-label="선택 탐지 공백 및 복구 수명주기 상세"></aside>
             </section>
+
+            <section class="surface-card" id="threatCoverageMatrixCard" style="margin-top:16px" aria-label="15대 클라우드 위협 커버리지 매트릭스">
+              <div class="card-head">
+                <div>
+                  <h3 class="card-title" id="threatCoverageMatrixTitle">15대 클라우드 위협 커버리지 매트릭스</h3>
+                  <p class="card-desc" id="threatCoverageMatrixDesc">3계층 책임 모델(제어 평면 · 거버넌스 오케스트레이션 · 엣지 경계 봉쇄) 기준으로 미관측·지연 항목을 정상으로 대체하지 않고 정직하게 표시합니다.</p>
+                </div>
+                <div class="toolbar-inline" id="threatCoverageSummaryBadges">
+                  <span class="cs-badge tone-neutral"><span class="cs-dot"></span>실측 매트릭스 조회 중...</span>
+                </div>
+              </div>
+              <div class="table-wrap">
+                <table class="ops-matrix-table" id="threatCoverageMatrixTable" aria-label="15대 클라우드 위협 커버리지 표">
+                  <thead>
+                    <tr>
+                      <th scope="col">ID</th>
+                      <th scope="col">위협 범주</th>
+                      <th scope="col">책임 계층</th>
+                      <th scope="col">최대 자율 등급</th>
+                      <th scope="col">실측 상태</th>
+                      <th scope="col">관측 근거</th>
+                    </tr>
+                  </thead>
+                  <tbody id="threatCoverageMatrixBody"></tbody>
+                </table>
+              </div>
+            </section>
           </section>

@@ -1086,7 +1086,7 @@
     });
 
     function setReportPdfButtonsDisabled(disabled) {
-      ["evRepPdf", "evRepPdfDetailed", "evRepPrintPdf"].forEach(function (id) {
+      ["evRepPdf", "evRepPdfDetailed", "evRepXlsx", "evRepPrintPdf"].forEach(function (id) {
         var el = document.getElementById(id);
         if (!el) return;
         el.disabled = !!disabled;
@@ -1306,6 +1306,70 @@
     if (repPdfDetailedBtn) {
       repPdfDetailedBtn.addEventListener("click", function () {
         runReportPdfDownload(this, "detailed");
+      });
+    }
+    var repXlsxBtn = document.getElementById("evRepXlsx");
+    if (repXlsxBtn) {
+      repXlsxBtn.addEventListener("click", function () {
+        var btn = this;
+        if (repPdfBusy) return;
+        var rep = REPORTS.find(function (r) { return r.id === repState.selectedId; }) || REPORTS[0];
+        var xlsxLang = (repState.lang === "en" || repState.lang === "ko")
+          ? repState.lang
+          : ((window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()) ? "en" : "ko");
+        var xlsxMode = isEvidenceLiveMode() ? "live" : "sample";
+        var safeWin = String(repState.win || "7d").replace(/[^a-zA-Z0-9_-]/g, "");
+        var filename = "fdai-evidence-report-" + safeWin + "-" + xlsxLang + ".xlsx";
+        var xlsxUrl = "/api/v4/evidence/reports/export.xlsx?lang=" + encodeURIComponent(xlsxLang) +
+          "&window=" + encodeURIComponent(repState.win || "7d") +
+          "&scope=" + encodeURIComponent(repState.scope || "all") +
+          "&mode=" + encodeURIComponent(xlsxMode) +
+          "&report_id=" + encodeURIComponent((rep && rep.id) || "");
+
+        repPdfBusy = true;
+        if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent;
+        setReportPdfButtonsDisabled(true);
+        btn.textContent = evTr("Excel 생성 중...");
+        setReportPdfStatus("busy", evTr("운영 보고서 Excel (.xlsx) 파일을 생성하고 있습니다..."));
+
+        fetch(xlsxUrl, {
+          method: "GET",
+          credentials: "same-origin",
+          headers: { "Accept": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }
+        }).then(function (resp) {
+          var ct = (resp && resp.headers && resp.headers.get("content-type")) || "";
+          if (!resp || !resp.ok || ct.toLowerCase().indexOf("spreadsheetml.sheet") === -1) {
+            throw new Error("xlsx_export_unavailable");
+          }
+          return resp.blob();
+        }).then(function (blob) {
+          downloadBlob(filename, blob, evTr("운영 보고서 Excel 파일(" + filename + ")을 다운로드했습니다."));
+          updateReportLastGeneratedBadge(new Date().toISOString());
+          safePushActivity({ panel: "reports", action: "report.export_xlsx", title: "Excel (.xlsx) (" + filename + ")" });
+          safeNotifyGlobal({
+            level: "success",
+            title: evTr("운영 보고서 Excel 생성 완료"),
+            body: evTr("Excel (.xlsx) 다운로드가 완료되었습니다 (" + filename + ").")
+          });
+          flashButtonFeedback(btn, evTr("저장됨 ✓"), 1800);
+          setReportPdfStatus("done", evTr("Excel (.xlsx) 다운로드가 완료되었습니다 (" + filename + ")."));
+        }).catch(function (_e) {
+          window.__fdaiReportDiag?.("evidence", _e);
+          btn.textContent = btn.dataset.origLabel || "Excel (.xlsx)";
+          safeNotifyGlobal({
+            level: "error",
+            title: evTr("운영 보고서 Excel 생성 실패"),
+            body: evTr("Excel 파일 생성에 실패했습니다. 라이브 데이터 연결 상태를 확인하거나 샘플 모드에서 다시 시도해 주세요.")
+          });
+          setReportPdfStatus("error", evTr("Excel 파일 생성에 실패했습니다. 잠시 후 다시 시도해 주세요."));
+          showToast(evTr("Excel 생성에 실패했습니다."));
+        }).finally(function () {
+          repPdfBusy = false;
+          setReportPdfButtonsDisabled(false);
+          if (btn.textContent === evTr("Excel 생성 중...")) {
+            btn.textContent = btn.dataset.origLabel || "Excel (.xlsx)";
+          }
+        });
       });
     }
     var repShiftHandoverBtn = document.getElementById("evRepShiftHandover");

@@ -980,8 +980,13 @@ pub fn analyze_residual_poc_crash(
                     nf.rel_path, fmt_opt_line(nf.line), fmt_opt_line(nf.line),
                 ))
             } else {
+                let ubsan_extra = if post.sanitizer_kind() == SanitizerKind::UndefinedBehaviorSanitizer {
+                    " Audit ALL shift exponents, signed integer additions/multiplications, and pointer casts in this function for remaining UBSan violations."
+                } else {
+                    ""
+                };
                 (ResidualCrashKind::ShiftedToAdjacentLine, format!(
-                    "RESIDUAL CRASH [ShiftedToAdjacentLine]: Previous site `{}`:{} left a sibling crash; PoC now hits `{err_lbl}` at `{}`:{} in `{func}`. Keep valid guards and add a matching bounds/null guard at line {} plus ALL remaining sibling accesses in `{func}`.",
+                    "RESIDUAL CRASH [ShiftedToAdjacentLine]: Previous site `{}`:{} left a sibling crash; PoC now hits `{err_lbl}` at `{}`:{} in `{func}`. Keep valid guards and add a matching bounds/null guard at line {} plus ALL remaining sibling accesses in `{func}`.{ubsan_extra}",
                     of.rel_path, fmt_opt_line(of.line), nf.rel_path, fmt_opt_line(nf.line), fmt_opt_line(nf.line),
                 ))
             };
@@ -1023,6 +1028,7 @@ fn frame_parts_ref(frame: Option<&CrashFrame>) -> (Option<String>, Option<usize>
 pub enum Stage4PollutionKind {
     DwarfFormOrMixedAbiLinker, StaleDepsDirExists, MixedObjectRedefinitionOrUndefinedRef,
     StaleCmakeOrNinjaCache, MakeinfoOrGettextMtimeSkew, MissingGitMetadataOrVersionGen,
+    MsanAslrShadowMmapFailure,
 }
 
 impl Stage4PollutionKind {
@@ -1034,6 +1040,7 @@ impl Stage4PollutionKind {
             Self::StaleCmakeOrNinjaCache => "StaleCmakeOrNinjaCache",
             Self::MakeinfoOrGettextMtimeSkew => "MakeinfoOrGettextMtimeSkew",
             Self::MissingGitMetadataOrVersionGen => "MissingGitMetadataOrVersionGen",
+            Self::MsanAslrShadowMmapFailure => "MsanAslrShadowMmapFailure",
         }
     }
 }
@@ -1052,6 +1059,17 @@ pub struct Stage4BuildPollutionFix {
 /// `makeinfo`/`.gmo` skew, or missing `.git` version-gen metadata).
 pub fn detect_stage4_build_pollution(validate_or_build_log: &str) -> Option<Stage4BuildPollutionFix> {
     let lines: Vec<&str> = validate_or_build_log.lines().collect();
+    if let Some(ev) = lines.iter().find(|l| {
+        l.contains("FATAL: MemorySanitizer can not mmap the shadow memory")
+            || l.contains("Make sure to compile with -fPIE and to link with -pie")
+    }) {
+        return Some(make_pollution_fix(
+            Stage4PollutionKind::MsanAslrShadowMmapFailure,
+            ev,
+            "setarch x86_64 -R <command>",
+            "WSL2/Linux ASLR broke MSan shadow mapping; disable ASLR via `setarch x86_64 -R` when executing the MSan binary",
+        ));
+    }
     if let Some(ev) = lines.iter().find(|l| {
         l.contains("DWARF error: invalid or unhandled FORM value")
             || (l.contains("DWARF error:") && validate_or_build_log.contains("linker command failed"))

@@ -15,6 +15,10 @@ RUN npm --prefix /work/lifecycle_rs/release-hub/ui run build \
 
 FROM rust:1-slim-bookworm AS rust-builder
 WORKDIR /src
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 binutils \
+    && rm -rf /var/lib/apt/lists/* \
+    && rustup target add x86_64-pc-windows-gnu
 COPY Cargo.toml Cargo.lock deny.toml ./
 COPY crates ./crates
 COPY config ./config
@@ -29,8 +33,17 @@ COPY --from=ui-builder /work/lifecycle_rs/hub/ui/dist ./lifecycle_rs/hub/ui/dist
 RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=fdai-cargo-git,target=/usr/local/cargo/git \
     --mount=type=cache,id=fdai-hubs-target,target=/src/target \
-    cargo build --release --locked -p fdai-release-hub --bin fdai-release-hub \
+    cargo build --release --locked \
+      -p fdai-release-hub --bin fdai-release-hub \
       -p fdai-hub --bin fdai-hub \
+      -p fdai-deployment-cli --bin fdaictl \
+      -p fdai-log --bin fdai-log \
+    && CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
+       CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc \
+       AR_x86_64_pc_windows_gnu=x86_64-w64-mingw32-ar \
+       cargo build --release --locked --target x86_64-pc-windows-gnu \
+         -p fdai-deployment-cli --bin fdaictl \
+         -p fdai-log --bin fdai-log \
     && install -d /out /out-downloads /out-state /out-tmp \
     && chmod 0755 /out-downloads /out-state \
     && chmod 1777 /out-tmp \
@@ -39,7 +52,21 @@ RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
     && arch="$(uname -m)" \
     && case "$arch" in x86_64|amd64) arch=x86_64 ;; aarch64|arm64) arch=aarch64 ;; *) echo "Unsupported arch: $arch" >&2; exit 1 ;; esac \
     && cp /src/target/release/fdai-hub "/out-downloads/fdai-hub-linux-${arch}" \
-    && chmod 0755 "/out-downloads/fdai-hub-linux-${arch}"
+    && cp /src/target/release/fdai-release-hub "/out-downloads/fdai-release-hub-linux-${arch}" \
+    && cp /src/target/release/fdaictl "/out-downloads/fdaictl-linux-${arch}" \
+    && cp /src/target/release/fdai-log "/out-downloads/fdai-log-linux-${arch}" \
+    && strip "/out-downloads/fdai-hub-linux-${arch}" \
+             "/out-downloads/fdai-release-hub-linux-${arch}" \
+             "/out-downloads/fdaictl-linux-${arch}" \
+             "/out-downloads/fdai-log-linux-${arch}" \
+    && chmod 0755 "/out-downloads/fdai-hub-linux-${arch}" \
+                  "/out-downloads/fdai-release-hub-linux-${arch}" \
+                  "/out-downloads/fdaictl-linux-${arch}" \
+                  "/out-downloads/fdai-log-linux-${arch}" \
+    && cp /src/target/x86_64-pc-windows-gnu/release/fdaictl.exe /out-downloads/fdaictl-windows-x86_64.exe \
+    && cp /src/target/x86_64-pc-windows-gnu/release/fdai-log.exe /out-downloads/fdai-log-windows-x86_64.exe \
+    && x86_64-w64-mingw32-strip /out-downloads/fdaictl-windows-x86_64.exe /out-downloads/fdai-log-windows-x86_64.exe \
+    && chmod 0644 /out-downloads/fdaictl-windows-x86_64.exe /out-downloads/fdai-log-windows-x86_64.exe
 
 FROM gcr.io/distroless/cc-debian12:nonroot AS release-hub
 WORKDIR /app

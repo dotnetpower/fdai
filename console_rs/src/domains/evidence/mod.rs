@@ -55,6 +55,8 @@ use part2_evidence_reports_export_pdf::{
     source_status_json, upstream_unavailable_reason, validate_enum_param, validate_limit_param,
     validate_optional_identifier, validate_search_query, validate_u64_param, ValidationError,
 };
+mod part3_evidence_reports_export_xlsx;
+use part3_evidence_reports_export_xlsx::api_evidence_reports_export_xlsx;
 
 pub(crate) mod wef_vector_pdf;
 

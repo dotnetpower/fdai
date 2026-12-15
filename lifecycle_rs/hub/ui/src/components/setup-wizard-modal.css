@@ -285,15 +285,18 @@ dialog.lc-setup-modal.is-closing::backdrop {
 .lc-setup-modal-body {
   flex: 1 1 auto;
   min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
   background: var(--setup-surface, #ffffff);
 }
 
 .lc-setup-modal-host {
-  min-height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 dialog.lc-setup-modal[open] .lc-setup-modal-host {

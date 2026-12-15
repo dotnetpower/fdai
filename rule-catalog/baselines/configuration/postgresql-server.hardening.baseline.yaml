@@ -1,0 +1,21 @@
+schema_version: 1.0.0
+kind: config-baseline
+id: postgresql-server.hardening.baseline
+version: 1.0.0
+source: azure-postgresql-security-baseline
+resource_type: postgresql-server
+title: PostgreSQL server hardening baseline (SSL, encryption, HA, PITR, and diagnostics)
+controls:
+  - postgresql-server.diagnostic-settings-required
+  - postgresql-server.direct-query-tool-access
+  - postgresql-server.encryption-at-rest
+  - postgresql-server.high-availability
+  - postgresql-server.point-in-time-restore
+  - postgresql-server.ssl-enforcement
+provenance:
+  source_url: https://learn.microsoft.com/azure/postgresql/flexible-server/security-baseline
+  resolved_ref: "0000000000000000000000000000000000000000"
+  content_hash: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  license: LicenseRef-reference-only
+  retrieved_at: "2026-12-15T00:00:00Z"
+  mapped_by: catalog-team
