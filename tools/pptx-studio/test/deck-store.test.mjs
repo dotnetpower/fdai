@@ -80,7 +80,7 @@ test("deck-store enforces ID validation, symlink confinement, sample read-only, 
     // Duplicate sample deck
     const clonedSample = await duplicateDeck(SAMPLE_DECK_ID, { title: "My FDAI Copy" });
     assert.equal(clonedSample.isSample, false);
-    assert.equal(clonedSample.ir.slides.length, 13);
+    assert.equal(clonedSample.ir.slides.length, 15);
 
     // Symlink attack inside decks dir is blocked
     const evilTarget = join(tmpdir(), `fdai-evil-${Date.now()}.json`);
@@ -113,7 +113,7 @@ test("deck-store safely imports compiled .pptx into editable IR and rejects OLE2
 
     const imported = await importDeckFromPptxBuffer(compiled.buffer, { fileName: "Imported Keynote.pptx" });
     assert.equal(imported.deck.isSample, false);
-    assert.equal(imported.importReport.slidesImported, 13);
+    assert.equal(imported.importReport.slidesImported, 15);
     assert.ok(imported.importReport.warnings.length >= 1);
     assert.equal(imported.deck.ir.slides[0].archetype, "cover");
 

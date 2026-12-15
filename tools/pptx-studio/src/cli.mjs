@@ -21,7 +21,7 @@ import { compilePptx } from "./ooxml/compiler.mjs";
 import { compilePptxFromTemplate } from "./ooxml/template-compiler.mjs";
 import { renderHtmlPreview } from "./html/canvas-renderer.mjs";
 import { renderChartSvg } from "./assets/chart-renderer.mjs";
-import { sanitizeSvg } from "./assets/svg-sanitizer.mjs";
+import { normalizeSvgForPowerPoint, sanitizeSvg } from "./assets/svg-sanitizer.mjs";
 import { buildFallbackConsoleSvg, rasterizeAssets } from "./assets/svg-rasterizer.mjs";
 
 const STUDIO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -150,7 +150,7 @@ export async function compileDeckInMemory({
     for (const el of slide.customElements ?? []) {
       if (!el || !el.id) continue;
       if (el.kind === "chart") {
-        const svgText = renderChartSvg(el.spec ?? {}, theme);
+        const svgText = normalizeSvgForPowerPoint(renderChartSvg(el.spec ?? {}, theme));
         mediaRegistry.set(`custom-svg-${el.id}`, { ext: "svg", data: Buffer.from(svgText, "utf8") });
         svgsToRasterize.push({
           pngKey: `custom-png-${el.id}`,
@@ -161,10 +161,11 @@ export async function compileDeckInMemory({
       } else if (el.kind === "svg" && el.svg) {
         const safeSvg = sanitizeSvg(el.svg);
         if (safeSvg) {
-          mediaRegistry.set(`custom-svg-${el.id}`, { ext: "svg", data: Buffer.from(safeSvg, "utf8") });
+          const pptSvg = normalizeSvgForPowerPoint(safeSvg);
+          mediaRegistry.set(`custom-svg-${el.id}`, { ext: "svg", data: Buffer.from(pptSvg, "utf8") });
           svgsToRasterize.push({
             pngKey: `custom-png-${el.id}`,
-            svgText: safeSvg,
+            svgText: pptSvg,
             widthPx: Math.max(480, Math.round((Number(el.w) || 6.2) * 144)),
             heightPx: Math.max(270, Math.round((Number(el.h) || 4.2) * 144)),
           });
@@ -195,7 +196,8 @@ export async function compileDeckInMemory({
     }
     const absFile = resolveAssetPath(asset.path, irDir);
     if (asset.kind === "svg") {
-      const svgText = await readFile(absFile, "utf8");
+      const rawSvg = await readFile(absFile, "utf8");
+      const svgText = normalizeSvgForPowerPoint(rawSvg);
       mediaRegistry.set(asset.svgKey, { ext: "svg", data: Buffer.from(svgText, "utf8") });
       svgsToRasterize.push({
         pngKey: asset.pngKey,

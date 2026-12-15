@@ -115,6 +115,30 @@
       "value": "5분",
       "aliases": ["300"],
       "source": "crates/core/fdai-domain-core/src/subscription_security_shield/external_attack_surface/containment_and_correlation.rs (SUB5M_CONTAINMENT_SLA_SECONDS=300)"
+    },
+    {
+      "id": "aca-scheduled-jobs",
+      "value": "14",
+      "aliases": ["14종"],
+      "source": "infra/modules/compute/container-apps/*.tf (14 Azure Container Apps Jobs for inventory, rule-watcher, slo-burn, analyzer/forecast, scheduler, blueprint, canary, dr-drill, wara, oob, ohl-evidence, observation-campaign, evidence-cleanup, migrations)"
+    },
+    {
+      "id": "aks-independent-workloads",
+      "value": "7",
+      "aliases": ["7개", "7대"],
+      "source": "infra/runtimes/aks/workloads/*.tf (operator-service, core-control-plane, isolated-executor, doc-ingestion/worker, system-knowledge, code-security-worker, optional lifecycle-agent)"
+    },
+    {
+      "id": "entra-rbac-groups",
+      "value": "5",
+      "aliases": ["5대"],
+      "source": "infra/main.tf (5 Microsoft Entra RBAC groups: Readers, Contributors, Approvers, Owners, Break-Glass)"
+    },
+    {
+      "id": "private-dns-zones",
+      "value": "6",
+      "aliases": ["6종"],
+      "source": "infra/main.tf & infra/modules/private-endpoint (Private DNS zones across Key Vault, ACR, Event Hubs, Storage Blob/DFS, OpenAI/Foundry, PostgreSQL)"
     }
   ]
 }

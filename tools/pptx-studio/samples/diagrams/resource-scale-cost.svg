@@ -20,9 +20,7 @@
       <stop offset="0%" stop-color="#FBBF24"/>
       <stop offset="100%" stop-color="#D97706"/>
     </linearGradient>
-    <filter id="cardLightShadow" x="-6%" y="-6%" width="112%" height="116%">
-      <feDropShadow dx="0" dy="3" stdDeviation="4.5" flood-color="#0F172A" flood-opacity="0.06"/>
-    </filter>
+    
   </defs>
 
   <rect x="0" y="0" width="1180" height="468" rx="16" fill="#FFFFFF"/>
@@ -35,7 +33,7 @@
   <text x="46" y="36" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0369A1">규모별 스펙 · 감지 · 보안 · 비용</text>
   <text x="258" y="36" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="10.6" fill="#475569">관리 대상이 커질수록 스펙 · 변경 감지 용량 · 보안 감시 범위가 함께 확장</text>
 
-<g filter="url(#cardLightShadow)">
+<g>
   <rect x="22" y="54" width="236" height="334" rx="13" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
   <circle cx="38" cy="73" r="4.5" fill="#10B981"/>
   <text x="50" y="77" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12.6" font-weight="700" fill="#0F172A">1단계 · PoC / 경량</text>
@@ -68,7 +66,7 @@
   <text x="40" y="374" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="8.9" fill="#475569">제어면 변경 · 공식 CVE · 기본 노출 경보</text>
 </g>
 
-<g filter="url(#cardLightShadow)">
+<g>
   <rect x="270" y="54" width="236" height="334" rx="13" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
   <circle cx="286" cy="73" r="4.5" fill="#0EA5E9"/>
   <text x="298" y="77" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12.6" font-weight="700" fill="#0F172A">2단계 · 표준 운영</text>
@@ -101,7 +99,7 @@
   <text x="288" y="374" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="8.9" fill="#475569">신원·30개 공격경로 교차 · 5분 내 격리안</text>
 </g>
 
-<g filter="url(#cardLightShadow)">
+<g>
   <rect x="518" y="54" width="236" height="334" rx="13" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
   <circle cx="534" cy="73" r="4.5" fill="#6366F1"/>
   <text x="546" y="77" font-family="Pretendard, Malgun Gothic, Segoe UI, sans-serif" font-size="12.6" font-weight="700" fill="#0F172A">3단계 · 전사 멀티구독</text>

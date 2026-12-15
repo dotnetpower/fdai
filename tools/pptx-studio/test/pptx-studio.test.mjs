@@ -27,6 +27,7 @@ import {
   toWindowsPath,
 } from "../src/com-bridge.mjs";
 import { buildZip } from "../src/zip-writer.mjs";
+import { normalizeSvgForPowerPoint } from "../src/assets/svg-sanitizer.mjs";
 import { buildDeckFromFiles, compileDeckInMemory, DEFAULT_POLICY_PATH } from "../src/cli.mjs";
 import { createStudioServer } from "../src/server.mjs";
 
@@ -57,7 +58,7 @@ test("fact-check passes grounded sample deck and rejects ungrounded numbers", as
 
   const okReport = runFactCheck(ir, facts);
   assert.equal(okReport.passed, true, JSON.stringify(okReport.findings));
-  assert.equal(okReport.slides.length, 13);
+  assert.equal(okReport.slides.length, 15);
 
   // Inject an ungrounded hallucinated figure and verify deterministic rejection
   const tampered = structuredClone(ir);
@@ -81,10 +82,10 @@ test("compiles Keynote OOXML .pptx with valid ZIP, XML, Morph, SVG blip, groups,
       captureConsoleUrl: null, // deterministic offline test path
     });
 
-    assert.equal(res.stats.slides, 13);
+    assert.equal(res.stats.slides, 15);
     assert.ok(res.stats.totalGroups >= 23, `expected grouped cards/tiles, got ${res.stats.totalGroups}`);
-    assert.ok(res.stats.totalSvgs >= 4, `expected vector svgBlips, got ${res.stats.totalSvgs}`);
-    assert.ok(res.stats.animatedSlides >= 12);
+    assert.ok(res.stats.totalSvgs >= 6, `expected vector svgBlips, got ${res.stats.totalSvgs}`);
+    assert.ok(res.stats.animatedSlides >= 14);
 
     // Independent Python zipfile + ElementTree OOXML verification (validates CRC, XML well-formedness, and rels)
     const verifyPy = `
@@ -155,7 +156,19 @@ with zipfile.ZipFile(path) as z:
     assert "FDAI" not in s13 and "관찰 모드" not in s13, "Slide 13 should omit extra closing description text"
     assert "<p:pic>" not in s13, "Slide 13 should omit closing brand logo image"
     assert 'typeface="Georgia"' not in s13, "Slide 13 title should not mix serif Georgia font"
-    for i in range(1, 14):
+    s14 = z.read("ppt/slides/slide14.xml").decode("utf-8")
+    assert "Azure Container Apps 기준" in s14, "Slide 14 missing ACA Appendix headline"
+    assert "Arch Strip 1" not in s14, "Slide 14 should use expanded full-stage layout"
+    assert "svgBlip" in s14, "Slide 14 missing ACA architecture svgBlip"
+    s15 = z.read("ppt/slides/slide15.xml").decode("utf-8")
+    assert "Azure Kubernetes Service 기준" in s15, "Slide 15 missing AKS Appendix headline"
+    assert "Arch Strip 1" not in s15, "Slide 15 should use expanded full-stage layout"
+    assert "svgBlip" in s15, "Slide 15 missing AKS architecture svgBlip"
+    for name in names:
+        if name.startswith("ppt/media/") and name.endswith(".svg"):
+            svg_body = z.read(name).decode("utf-8")
+            assert "<feDropShadow" not in svg_body, f"{name} contains PowerPoint-incompatible <feDropShadow>"
+    for i in range(1, 16):
         np = f"ppt/notesSlides/notesSlide{i}.xml"
         assert np in names, f"Missing speaker notes on slide {i}"
         assert len(z.read(np)) > 400, f"Empty speaker notes on slide {i}"
@@ -181,7 +194,7 @@ print("OOXML_STRICT_OK")
     const extracted = extractStylePackFromPptxBuffer(pptxBuf, { name: "Extracted Keynote" });
     assert.ok(extracted.id.startsWith("imported-"));
     assert.ok(extracted.palette.accent1.length === 6);
-    assert.equal(extracted.sourceMeta.sampledSlides, 13);
+    assert.equal(extracted.sourceMeta.sampledSlides, 15);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
@@ -203,7 +216,7 @@ test("local PPTX Studio SPA server serves UI, bootstrap, fast preview, and style
     const boot = await bootResp.json();
     assert.equal(boot.ok, true);
     assert.ok(boot.themes.length >= 5);
-    assert.equal(boot.ir.slides.length, 13);
+    assert.equal(boot.ir.slides.length, 15);
 
     const prevResp = await fetch(`${base}/api/preview`, {
       method: "POST",
@@ -261,13 +274,13 @@ test("Reference PPTX scanner, DesignProfile v2 extraction, packet import, and Mo
     assert.equal(scan.protectedCount, 1);
     const readyItem = scan.items.find((i) => i.fileName === "reference-keynote.pptx");
     assert.equal(readyItem.status, "ready");
-    assert.equal(readyItem.slideCount, 13);
+    assert.equal(readyItem.slideCount, 15);
     assert.ok(readyItem.swatches.length >= 4);
 
     // 3. Random-Access DesignProfile v2 extraction from disk
     const profile = await extractDesignProfileFromFile(refPptx, { name: "Reference Keynote" });
     assert.equal(profile.profileVersion, 2);
-    assert.equal(profile.sourceMeta.totalSlides, 13);
+    assert.equal(profile.sourceMeta.totalSlides, 15);
     assert.ok(profile.sourceMeta.masters.length >= 1);
     assert.equal(typeof profile.layout.marginXIn, "number");
     assert.equal(typeof profile.layout.cardBorderWidthPt, "number");
@@ -287,7 +300,7 @@ test("Reference PPTX scanner, DesignProfile v2 extraction, packet import, and Mo
         captureConsoleUrl: null,
       });
       assert.equal(modeBRes.stats.mode, "template-master");
-      assert.equal(modeBRes.stats.slides, 13);
+      assert.equal(modeBRes.stats.slides, 15);
 
       const verifyModeBPy = `
 import sys, zipfile, xml.etree.ElementTree as ET
@@ -654,8 +667,10 @@ test("Cover slide blipFill background extraction, multi-master coverDark detecti
     assert.equal(compiled.htmlContent.includes('data-name="Closing Brand Logo"'), false);
     assert.equal(compiled.htmlContent.includes('data-name="Closing Brand Subtitle"'), false);
     assert.equal(compiled.htmlContent.includes('data-name="Closing Subtitle"'), false);
-    assert.equal(compiled.scenes[compiled.scenes.length - 1].background?.type, "image");
-    assert.equal(compiled.scenes[compiled.scenes.length - 1].background?.mediaKey, "closing-bg-image");
+    const closingIdx = ir.slides.findIndex((s) => s.archetype === "closing");
+    assert.ok(closingIdx >= 0);
+    assert.equal(compiled.scenes[closingIdx].background?.type, "image");
+    assert.equal(compiled.scenes[closingIdx].background?.mediaKey, "closing-bg-image");
     assert.ok(compiled.htmlContent.includes("Microsoft Korea CSU"));
     assert.equal(
       compiled.scenes[0].primitives.some((p) => p.name === "Cover Hairline"),
@@ -853,4 +868,21 @@ print("MOTION_OVERRIDE_OK")
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
+});
+
+test("normalizeSvgForPowerPoint strips feDropShadow filters while preserving GaussianBlur", () => {
+  const input = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+    <defs>
+      <filter id="drop"><feDropShadow dx="0" dy="2" stdDeviation="3"/></filter>
+      <filter id="glow"><feGaussianBlur stdDeviation="4"/></filter>
+    </defs>
+    <g filter="url(#drop)"><rect width="40" height="40"/></g>
+    <circle cx="50" cy="50" r="20" filter="url(#glow)"/>
+  </svg>`;
+  const out = normalizeSvgForPowerPoint(input);
+  assert.ok(!out.includes("<feDropShadow"));
+  assert.ok(!out.includes('filter="url(#drop)"'));
+  assert.ok(out.includes("<feGaussianBlur"));
+  assert.ok(out.includes('filter="url(#glow)"'));
+  assert.ok(out.includes('<rect width="40" height="40"/>'));
 });

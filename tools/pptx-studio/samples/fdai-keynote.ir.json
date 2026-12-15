@@ -39,6 +39,22 @@
       "rasterWidthPx": 2360,
       "rasterHeightPx": 936
     },
+    {
+      "kind": "svg",
+      "svgKey": "viz-appendix-aca-svg",
+      "pngKey": "viz-appendix-aca-png",
+      "path": "./diagrams/appendix-arch-aca.svg",
+      "rasterWidthPx": 2360,
+      "rasterHeightPx": 936
+    },
+    {
+      "kind": "svg",
+      "svgKey": "viz-appendix-aks-svg",
+      "pngKey": "viz-appendix-aks-png",
+      "path": "./diagrams/appendix-arch-aks.svg",
+      "rasterWidthPx": 2360,
+      "rasterHeightPx": 936
+    },
     { "kind": "png", "key": "microsoft-logo", "path": "@repo/tools/manual-studio/assets/microsoft-logo.png" },
     {
       "kind": "live-capture",
@@ -66,8 +82,8 @@
       "key": "console-rules-security-advisory",
       "label": "운영 규칙 · 보안 권고",
       "path": "/governance/rules",
-      "openDetails": ["[data-gov-nav-group='frameworks']"],
-      "clickSelectors": ["[data-rule-rail='fw-msrc']"],
+      "openDetails": [],
+      "clickSelectors": ["#govRulesTabSecurity"],
       "waitMs": 2200
     },
     {
@@ -520,6 +536,73 @@
       "transition": "fade",
       "title": "Thank you",
       "speakerNotes": "지금까지 실제 운영 데이터와 온톨로지를 기반으로 클라우드 환경을 실시간 감지하고 안전하게 대응하는 자율 운영 플랫폼 FDAI를 소개해 드렸습니다. 운영 환경을 변경하지 않는 읽기 전용(Shadow) 관찰 모드에서 부담 없이 PoC를 시작해 보실 수 있으며, Microsoft Korea CSA 팀이 착수부터 확대 판정까지 전 단계를 밀착 지원합니다. 경청해 주셔서 감사합니다."
+    },
+    {
+      "id": "appendix-architecture-aca",
+      "archetype": "architecture-svg",
+      "stageTone": "light",
+      "transition": "fade",
+      "eyebrow": "APPENDIX A · ACA ARCHITECTURE",
+      "title": [
+        { "text": "전체 배포 아키텍처 — " },
+        { "text": "Azure Container Apps 기준", "accent": true }
+      ],
+      "diagramSvgKey": "viz-appendix-aca-svg",
+      "diagramPngKey": "viz-appendix-aca-png",
+      "diagramAlt": "FDAI Complete Reference Architecture on Azure Container Apps including VNet Subnets, Container Apps, 14 Scheduled Jobs, UAMI, Private Endpoints, Event Hubs, PostgreSQL, Azure OpenAI, Key Vault, ACR, Monitor, and Managed Subscriptions",
+      "factRefs": [
+        "pantheon-agents",
+        "safety-safeguards",
+        "target-subscriptions",
+        "independent-runtime-workloads",
+        "t2-escalation-band",
+        "log-retention-days",
+        "prod-backup-retention-days",
+        "monthly-budget-alert-thresholds",
+        "basic-logs-savings",
+        "arg-delta-interval-seconds",
+        "arg-uami-pool-max",
+        "security-detection-rules-total",
+        "aca-scheduled-jobs",
+        "entra-rbac-groups",
+        "private-dns-zones"
+      ],
+      "strips": [],
+      "footer": "Appendix A | FDAI Complete Reference Architecture on Azure Container Apps (Customer VNet & Private Endpoints)",
+      "speakerNotes": "Appendix A는 Azure Container Apps(ACA) 프로파일 기준의 FDAI 전체 참조 아키텍처입니다. 고객 구독 전용 VNet 내부에 컨테이너 앱 위임 서브넷, PostgreSQL 위임 서브넷, Private Endpoint 전용 서브넷과 6종 Private DNS Zone을 배치합니다. 진입 계층은 Microsoft Entra ID 5대 RBAC 그룹 인증을 거친 운영자가 선택적 Front Door WAF와 정적 자산 전용 Static Web Apps 콘솔, HTTPS Ingress 또는 선택적 APIM을 통해 Operator API로 접속하며, Teams·Slack 승인 봇과 Azure Communication Services 이메일 알림, ITSM·GitOps Webhook과 연계합니다. 컴퓨트 계층은 Operator API, 15개 에이전트와 434개 보안 기준을 구동하는 Core Control Plane, 승인된 변경만 격리 수행하는 Isolated Executor, 선택적 문서 수집·ClamAV 스캔 서비스, 지식·알림 서비스와 14종 Container Apps Jobs로 구성되며 유휴 작업은 자동 중지됩니다. 모든 서비스와 작업은 독립된 User-Assigned Managed Identity와 최대 20개 읽기 전용 병렬 ID 풀을 사용해 5초 주기로 대상 구독의 Resource Graph, Event Grid, Monitor 진단 로그를 수집하고, Event Hubs, pgvector 내장 PostgreSQL, ADLS Gen2·증거 스토리지, Azure OpenAI·AI Foundry·Document Intelligence, Key Vault, ACR, Azure Monitor와 Private Endpoint로 안전하게 통신합니다."
+    },
+    {
+      "id": "appendix-architecture-aks",
+      "archetype": "architecture-svg",
+      "stageTone": "light",
+      "transition": "fade",
+      "eyebrow": "APPENDIX B · AKS ARCHITECTURE",
+      "title": [
+        { "text": "전체 배포 아키텍처 — " },
+        { "text": "Azure Kubernetes Service 기준", "accent": true }
+      ],
+      "diagramSvgKey": "viz-appendix-aks-svg",
+      "diagramPngKey": "viz-appendix-aks-png",
+      "diagramAlt": "FDAI Complete Reference Architecture on Azure Kubernetes Service including API Server VNet Integration, Azure CNI Overlay with Cilium eBPF, NAT Gateway, System and Runtime Node Pools, 7 Independent Workloads, CronJobs, OIDC Workload Identity, Key Vault CSI Driver, APIM Browser Gateway, Private Endpoints, and Managed Subscriptions",
+      "factRefs": [
+        "pantheon-agents",
+        "safety-safeguards",
+        "target-subscriptions",
+        "t2-escalation-band",
+        "log-retention-days",
+        "prod-backup-retention-days",
+        "monthly-budget-alert-thresholds",
+        "basic-logs-savings",
+        "arg-delta-interval-seconds",
+        "arg-uami-pool-max",
+        "security-detection-rules-total",
+        "aks-independent-workloads",
+        "entra-rbac-groups",
+        "private-dns-zones"
+      ],
+      "strips": [],
+      "footer": "Appendix B | FDAI Complete Reference Architecture on Azure Kubernetes Service (CNI Overlay, Cilium & Workload Identity)",
+      "speakerNotes": "Appendix B는 신규 표준 프로파일인 Azure Kubernetes Service(AKS) 기준의 FDAI 전체 참조 아키텍처입니다. 고객 VNet 내부에 NSG와 NAT Gateway 고정 아웃바운드가 연결된 AKS 노드 서브넷, API Server VNet Integration 위임 서브넷, PostgreSQL 위임 서브넷, Private Endpoint와 6종 Private DNS Zone을 배치합니다. 외부 콘솔 요청은 Entra ID 5대 RBAC 그룹 인증과 Static Web Apps를 거쳐 APIM Browser Gateway가 JWT를 검증하고 NSG로 보호된 LoadBalancer를 통해 operator-service와 document-ingestion-api로 전달합니다. AKS Standard 클러스터는 Entra RBAC, 로컬 계정 비활성화, Azure Policy, Azure CNI Overlay와 Cilium eBPF NetworkPolicy, Pod Security Restricted를 강제하며 AzureLinux 기반 System 노드 풀과 오토스케일·호스트 암호화가 적용된 Runtime 노드 풀로 분리됩니다. 내부에는 operator-service, 15개 에이전트와 434개 보안 기준의 core-control-plane, isolated-executor, 선택적 문서 수집·ClamAV 워커, system-knowledge, Deny-All 격리 네임스페이스의 code-security-worker, 그리고 AKS 전용 선택 lifecycle-agent까지 7대 독립 워크로드와 Kubernetes CronJobs가 HPA·PDB 보호 아래 실행됩니다. 각 Pod는 ServiceAccount와 OIDC Workload Identity, Key Vault CSI 자동 로테이션, 최대 20개 읽기 전용 병렬 ID 풀로 5초 주기 50+ 대상 구독 감지와 모든 PaaS 사설 연동을 완결합니다."
     }
   ]
 }
