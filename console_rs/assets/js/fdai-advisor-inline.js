@@ -976,8 +976,23 @@
         </span>
       </summary>
       <div class="adv-inline-body">
-        <div class="adv-inline-bar" style="justify-content:space-between;">
-          <span style="font-size:12.5px;color:var(--cs-text-soft);">${esc(data.history_notice || "")} · 산식 <code>${esc(data.formula_version)}</code> (High 3 / Med 2 / Low 1 · 제외 ${ft.excluded_resources_count ?? 0}개)</span>
+        <div class="adv-inline-bar" style="justify-content:space-between;align-items:center;">
+          <div class="cs-meta-strip is-compact" aria-label="점수 산식 및 범위 요약">
+            <span class="cs-meta-item tone-live"><span class="cs-dot" aria-hidden="true"></span><span class="cs-meta-item-v">실측 가중 점수</span></span>
+            <span class="cs-meta-item"><span class="cs-meta-item-k">제외 리소스</span><span class="cs-meta-item-v">${ft.excluded_resources_count ?? 0}개</span></span>
+            <details class="cs-meta-details">
+              <summary>산식 상세 ▾</summary>
+              <div class="cs-meta-popover" role="region" aria-label="Advisor 점수 산식 상세">
+                <div class="cs-meta-popover-title">Advisor 점수 산식 · 범위 상세</div>
+                <dl class="cs-meta-kv">
+                  <dt>산식 버전</dt><dd class="is-mono">${esc(data.formula_version || "-")}</dd>
+                  <dt>심각도 가중치</dt><dd>High 3 · Medium 2 · Low 1</dd>
+                  <dt>제외 리소스</dt><dd>${ft.excluded_resources_count ?? 0}개</dd>
+                  ${data.history_notice ? `<dt>이력 안내</dt><dd>${esc(data.history_notice)}</dd>` : ""}
+                </dl>
+              </div>
+            </details>
+          </div>
           <strong id="advVertWhatIfOut" style="font-size:13px;color:var(--sig-live-text);">체크박스로 목표 점수 시뮬레이션 (실측 ${measuredPillarsCount}필러)</strong>
         </div>
         <div class="adv-inline-table-wrap">

@@ -1,0 +1,214 @@
+/* Shared Compact Metadata Summary Strip & Provenance Popover (.cs-meta-strip)
+ * Calm Slate UI primitive for presenting dense catalog/feed/revision metadata
+ * cleanly as scannable chips with an expandable technical provenance disclosure.
+ * Invariants:
+ *  - neutral 1px hairlines only (zero colored left/top accent rails)
+ *  - font-size >= 12px, tabular-nums for numeric values
+ *  - zero information loss: full raw revisions/sources stay in the popover
+ */
+
+.cs-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 6px;
+  min-width: 0;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--cs-text-soft);
+}
+
+.cs-meta-strip.is-compact {
+  margin-top: 0;
+  gap: 4px 5px;
+}
+
+.cs-meta-lead {
+  color: var(--cs-text-soft);
+  font-size: 12px;
+  line-height: 1.45;
+  margin-right: 4px;
+}
+
+.cs-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid var(--cs-hairline-soft);
+  border-radius: 6px;
+  background: var(--cs-bg);
+  color: var(--cs-text-soft);
+  font-size: 12px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cs-meta-strip.is-compact .cs-meta-item {
+  padding: 1px 7px;
+  background: var(--cs-card);
+}
+
+.cs-meta-item-k {
+  color: var(--cs-text-soft);
+  font-weight: 500;
+}
+
+.cs-meta-item-v {
+  color: var(--cs-text);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cs-meta-item-v.is-mono {
+  font-family: var(--cs-font-mono);
+  font-weight: 500;
+}
+
+.cs-meta-item.tone-live .cs-dot { background: var(--sig-live); }
+.cs-meta-item.tone-sre .cs-dot { background: var(--sig-sre); }
+.cs-meta-item.tone-sec .cs-dot { background: var(--sig-sec); }
+.cs-meta-item.tone-human .cs-dot { background: var(--sig-human); }
+.cs-meta-item.tone-neutral .cs-dot { background: var(--cs-text-soft); }
+
+.cs-meta-item.tone-live .cs-meta-item-v { color: var(--sig-live-text); }
+.cs-meta-item.tone-sre .cs-meta-item-v { color: var(--sig-sre-text); }
+.cs-meta-item.tone-sec .cs-meta-item-v { color: var(--sig-sec-text); }
+.cs-meta-item.tone-human .cs-meta-item-v { color: var(--sig-human-text); }
+
+button.cs-meta-item,
+a.cs-meta-item {
+  appearance: none;
+  font-family: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  color: var(--cs-text);
+  border-color: var(--cs-hairline);
+  background: var(--cs-card);
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+button.cs-meta-item:hover,
+a.cs-meta-item:hover {
+  background: var(--cs-shade);
+  border-color: var(--cs-text-soft);
+}
+
+button.cs-meta-item:focus-visible,
+a.cs-meta-item:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--cs-focus-ring);
+}
+
+.cs-meta-details {
+  position: relative;
+  display: inline-block;
+  margin: 0;
+}
+
+.cs-meta-details > summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: 6px;
+  background: var(--cs-card);
+  color: var(--cs-text-soft);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.cs-meta-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.cs-meta-details > summary:hover,
+.cs-meta-details[open] > summary {
+  background: var(--cs-shade);
+  color: var(--cs-text);
+  border-color: var(--cs-text-soft);
+}
+
+.cs-meta-details > summary:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--cs-focus-ring);
+}
+
+.cs-meta-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 48;
+  width: max-content;
+  min-width: 280px;
+  max-width: min(440px, 86vw);
+  padding: 10px 12px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: 8px;
+  background: var(--cs-card);
+  color: var(--cs-text);
+  box-shadow: var(--cs-shadow-lg);
+  display: grid;
+  gap: 6px;
+}
+
+.cs-meta-popover-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--cs-text);
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--cs-hairline-soft);
+}
+
+.cs-meta-kv {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px 12px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.cs-meta-kv dt {
+  margin: 0;
+  color: var(--cs-text-soft);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.cs-meta-kv dd {
+  margin: 0;
+  color: var(--cs-text);
+  font-weight: 500;
+  text-align: right;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.cs-meta-kv dd.is-mono {
+  font-family: var(--cs-font-mono);
+  font-size: 12px;
+}
+
+@media (max-width: 680px) {
+  .cs-meta-popover {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    top: auto;
+    bottom: 16px;
+    width: auto;
+    max-width: none;
+  }
+}

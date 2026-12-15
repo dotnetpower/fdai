@@ -1338,6 +1338,115 @@
       }
     };
 
+    // Shared Metadata Summary Strip & Provenance Popover (.cs-meta-strip)
+    window.fdaiFormatRevisionDate = function fdaiFormatRevisionDate(rawRev) {
+      const s = String(rawRev || "").trim();
+      if (!s) return "";
+      const liveDate = s.match(/live\((\d{4}-\d{2}-\d{2})\)/i);
+      if (liveDate) return liveDate[1];
+      const isoDates = s.match(/\d{4}-\d{2}-\d{2}/g);
+      if (isoDates && isoDates.length) return isoDates[isoDates.length - 1];
+      const ym = s.match(/\b(\d{4}-\d{2})\b/);
+      if (ym) return ym[1];
+      return s.length > 24 ? `${s.slice(0, 22)}…` : s;
+    };
+
+    if (!document.documentElement.dataset.fdaiMetaStripEvents) {
+      document.documentElement.dataset.fdaiMetaStripEvents = "1";
+      document.addEventListener("click", (ev) => {
+        const target = ev.target;
+        document.querySelectorAll("details.cs-meta-details[open]").forEach((det) => {
+          if (!(target instanceof Node) || !det.contains(target)) det.open = false;
+        });
+      });
+      document.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Escape") return;
+        document.querySelectorAll("details.cs-meta-details[open]").forEach((det) => { det.open = false; });
+      });
+    }
+
+    window.fdaiRenderMetaStrip = function fdaiRenderMetaStrip(hostEl, cfg) {
+      if (!hostEl) return null;
+      const opt = cfg && typeof cfg === "object" ? cfg : {};
+      hostEl.textContent = "";
+      const strip = document.createElement("div");
+      strip.className = `cs-meta-strip${opt.compact ? " is-compact" : ""}`;
+      if (opt.ariaLabel) strip.setAttribute("aria-label", String(opt.ariaLabel));
+      if (opt.lead) {
+        const leadEl = document.createElement("span");
+        leadEl.className = "cs-meta-lead";
+        leadEl.textContent = String(opt.lead);
+        strip.appendChild(leadEl);
+      }
+      const items = Array.isArray(opt.items) ? opt.items : [];
+      items.forEach((it) => {
+        if (!it || (!it.label && !it.value)) return;
+        const isLink = Boolean(it.href);
+        const isBtn = !isLink && typeof it.onClick === "function";
+        const el = document.createElement(isLink ? "a" : (isBtn ? "button" : "span"));
+        if (isBtn) el.type = "button";
+        if (isLink) {
+          el.href = String(it.href);
+          el.setAttribute("data-action-surface", "navigate");
+        }
+        el.className = `cs-meta-item${it.tone ? ` tone-${it.tone}` : ""}`;
+        if (it.title) el.setAttribute("data-ut-tip", String(it.title));
+        if (it.dot) {
+          const dot = document.createElement("span");
+          dot.className = "cs-dot";
+          dot.setAttribute("aria-hidden", "true");
+          el.appendChild(dot);
+        }
+        if (it.label) {
+          const k = document.createElement("span");
+          k.className = "cs-meta-item-k";
+          k.textContent = String(it.label);
+          el.appendChild(k);
+        }
+        if (it.value !== undefined && it.value !== null && String(it.value) !== "") {
+          const v = document.createElement("span");
+          v.className = `cs-meta-item-v${it.mono ? " is-mono" : ""}`;
+          v.textContent = String(it.value);
+          el.appendChild(v);
+        }
+        if (isBtn) el.addEventListener("click", it.onClick);
+        strip.appendChild(el);
+      });
+      const detailRows = Array.isArray(opt.details)
+        ? opt.details.filter((row) => Array.isArray(row) && row.length >= 2 && row[1] !== undefined && row[1] !== null && String(row[1]).trim() !== "")
+        : [];
+      if (detailRows.length) {
+        const det = document.createElement("details");
+        det.className = "cs-meta-details";
+        const sum = document.createElement("summary");
+        sum.textContent = `${opt.detailsLabel || tUi("세부 출처", "Source details")} ▾`;
+        det.appendChild(sum);
+        const pop = document.createElement("div");
+        pop.className = "cs-meta-popover";
+        pop.setAttribute("role", "region");
+        pop.setAttribute("aria-label", opt.detailsTitle || tUi("데이터 출처 · 버전 상세", "Data Source & Version Details"));
+        const pTitle = document.createElement("div");
+        pTitle.className = "cs-meta-popover-title";
+        pTitle.textContent = opt.detailsTitle || tUi("데이터 출처 · 버전 상세", "Data Source & Version Details");
+        pop.appendChild(pTitle);
+        const dl = document.createElement("dl");
+        dl.className = "cs-meta-kv";
+        detailRows.forEach((row) => {
+          const dt = document.createElement("dt");
+          dt.textContent = String(row[0]);
+          const dd = document.createElement("dd");
+          if (row[2] === true) dd.className = "is-mono";
+          dd.textContent = String(row[1]);
+          dl.append(dt, dd);
+        });
+        pop.appendChild(dl);
+        det.appendChild(pop);
+        strip.appendChild(det);
+      }
+      hostEl.appendChild(strip);
+      return strip;
+    };
+
     // W4-008: Executive Brief Markdown Export for current view
     window.fdaiExportExecutiveBrief = function fdaiExportExecutiveBrief() {
       try {

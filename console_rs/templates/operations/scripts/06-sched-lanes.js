@@ -155,7 +155,7 @@
             "CISA KEV 카탈로그",
             `${Number(cd.cisa_kev_count || 0).toLocaleString("ko-KR")}건${cd.cisa_kev_catalog_version ? ` (v${cd.cisa_kev_catalog_version})` : ""}`,
           ],
-          ["통합 기준 리비전", cd.source_revision || "-"],
+          ["기준 동기화 일자", (window.fdaiFormatRevisionDate && cd.source_revision) ? window.fdaiFormatRevisionDate(cd.source_revision) : (cd.source_revision || "-")],
           ["피드별 상태", feedStatusText],
           ["동기화 소스 · 저장소", "MSRC SUG v2.0 + CISA KEV · 로컬 캐시 + PostgreSQL"],
         ];

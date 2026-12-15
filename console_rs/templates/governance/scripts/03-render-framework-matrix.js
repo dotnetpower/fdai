@@ -18,9 +18,20 @@
       const fw = FRAMEWORKS[fwKey];
       if (!fw) return;
       set("govFwTitle", fw.title);
-      set("govFwDesc", fw.desc);
+      const fwDescEl = document.getElementById("govFwDesc");
+      if (fwDescEl) {
+        if (fw.metaStrip && typeof window.fdaiRenderMetaStrip === "function") {
+          window.fdaiRenderMetaStrip(fwDescEl, fw.metaStrip);
+        } else {
+          fwDescEl.textContent = fw.desc || "";
+        }
+      }
       if (sumEl) {
-        sumEl.textContent = fw.summaryText || String(fw.summary || "").replace(/<[^>]*>/g, "");
+        if (Array.isArray(fw.summaryItems) && fw.summaryItems.length && typeof window.fdaiRenderMetaStrip === "function") {
+          window.fdaiRenderMetaStrip(sumEl, { compact: true, items: fw.summaryItems });
+        } else {
+          sumEl.textContent = fw.summaryText || String(fw.summary || "").replace(/<[^>]*>/g, "");
+        }
       }
 
       const isEn = isGovEnglishLocale();
