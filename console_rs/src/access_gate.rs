@@ -34,6 +34,7 @@ use crate::repos;
 use crate::AppState;
 
 const ACCESS_REQUIRED_HTML: &str = include_str!("../templates/access_required.html");
+const ACCESS_REQUIRED_CSS: &str = include_str!("../templates/access_required.css");
 const SIGN_IN_URL: &str = "/.auth/login/aad?post_login_redirect_uri=/";
 const SIGN_OUT_URL: &str = "/.auth/logout?post_logout_redirect_uri=/";
 const DEFAULT_SELF_REQUEST_REASON: &str =
@@ -433,7 +434,9 @@ async fn page_access_required(State(state): State<AppState>, headers: HeaderMap)
         .replace("</", "<\\/")
         .replace("<!--", "<\\!--");
     let bootstrap_tag = format!("<script>window.__FDAI_ACCESS_SELF__={safe_json};</script>");
-    let html = ACCESS_REQUIRED_HTML.replace("<!--FDAI_ACCESS_BOOTSTRAP-->", &bootstrap_tag);
+    let html = ACCESS_REQUIRED_HTML
+        .replace("/*FDAI_ACCESS_STYLE*/", ACCESS_REQUIRED_CSS)
+        .replace("<!--FDAI_ACCESS_BOOTSTRAP-->", &bootstrap_tag);
 
     let mut resp = Html(html).into_response();
     resp.headers_mut()
