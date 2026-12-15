@@ -96,7 +96,7 @@ function buildSeriesXml(categories, sers, palette, chartType) {
 
     if (chartType === "scatter") {
       const xPts = cats.map((_, ri) => `<c:pt idx="${ri}"><c:v>${Number(s.xValues?.[ri] ?? ri + 1)}</c:v></c:pt>`).join("");
-      return `<c:ser><c:idx val="${si}"/><c:order val="${si}"/>${txXml}${spPr}<c:xVal><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="${cats.length}"/>${xPts}</c:numCache></c:xVal><c:yVal><c:numRef><c:f>Sheet1!$${col}$2:$${col}$${cats.length + 1}</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="${cats.length}"/>${vals}</c:numCache></c:numRef></c:yVal></c:ser>`;
+      return `<c:ser><c:idx val="${si}"/><c:order val="${si}"/>${txXml}${spPr}<c:xVal><c:numLit><c:formatCode>General</c:formatCode><c:ptCount val="${cats.length}"/>${xPts}</c:numLit></c:xVal><c:yVal><c:numRef><c:f>Sheet1!$${col}$2:$${col}$${cats.length + 1}</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="${cats.length}"/>${vals}</c:numCache></c:numRef></c:yVal></c:ser>`;
     }
 
     return `<c:ser><c:idx val="${si}"/><c:order val="${si}"/>${txXml}${spPr}${catRef}<c:val><c:numRef><c:f>Sheet1!$${col}$2:$${col}$${cats.length + 1}</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="${cats.length}"/>${vals}</c:numCache></c:numRef></c:val></c:ser>`;
@@ -117,31 +117,38 @@ export function buildChartXml(chartSpec, theme, embedRelId = "rId1") {
     ? `<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="ko-KR" sz="1300" b="1"><a:solidFill><a:srgbClr val="${normHex(dark ? "F8FAFC" : "0F172A")}"/></a:solidFill></a:rPr><a:t>${escXml(chartSpec.title)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>`
     : `<c:autoTitleDeleted val="1"/>`;
 
-  const catAxXml = `<c:catAx><c:axId val="1111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="nextTo"/><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="950"><a:solidFill><a:srgbClr val="${textColor}"/></a:solidFill></a:defRPr></a:pPr><a:endParaRPr lang="ko-KR"/></a:p></c:txPr><c:crossAx val="2222"/><c:crosses val="autoZero"/></c:catAx>`;
-  const valAxXml = `<c:valAx><c:axId val="2222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines><c:spPr><a:ln w="6350"><a:solidFill><a:srgbClr val="${gridColor}"/></a:solidFill></a:ln></c:spPr></c:majorGridlines><c:tickLblPos val="nextTo"/><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="950"><a:solidFill><a:srgbClr val="${textColor}"/></a:solidFill></a:defRPr></a:pPr><a:endParaRPr lang="ko-KR"/></a:p></c:txPr><c:crossAx val="1111"/><c:crosses val="autoZero"/></c:valAx>`;
+  const isHbar = type === "hbar";
+  const catPos = isHbar ? "l" : "b";
+  const valPos = isHbar ? "b" : "l";
+  const catAxXml = `<c:catAx><c:axId val="1111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="${catPos}"/><c:tickLblPos val="nextTo"/><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="950"><a:solidFill><a:srgbClr val="${textColor}"/></a:solidFill></a:defRPr></a:pPr><a:endParaRPr lang="ko-KR"/></a:p></c:txPr><c:crossAx val="2222"/><c:crosses val="autoZero"/></c:catAx>`;
+  const valAxXml = `<c:valAx><c:axId val="2222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="${valPos}"/><c:majorGridlines><c:spPr><a:ln w="6350"><a:solidFill><a:srgbClr val="${gridColor}"/></a:solidFill></a:ln></c:spPr></c:majorGridlines><c:tickLblPos val="nextTo"/><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="950"><a:solidFill><a:srgbClr val="${textColor}"/></a:solidFill></a:defRPr></a:pPr><a:endParaRPr lang="ko-KR"/></a:p></c:txPr><c:crossAx val="1111"/><c:crosses val="autoZero"/></c:valAx>`;
+  const dLblsXml = chartSpec.showDataLabels === true
+    ? `<c:dLbls><c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="${type === "pie" || type === "doughnut" ? 1 : 0}"/></c:dLbls>`
+    : "";
 
   let plotXml = "";
   if (type === "line") {
-    plotXml = `<c:lineChart><c:grouping val="standard"/>${serXml}<c:axId val="1111"/><c:axId val="2222"/></c:lineChart>${catAxXml}${valAxXml}`;
+    plotXml = `<c:lineChart><c:grouping val="standard"/>${serXml}${dLblsXml}<c:axId val="1111"/><c:axId val="2222"/></c:lineChart>${catAxXml}${valAxXml}`;
   } else if (type === "area") {
-    plotXml = `<c:areaChart><c:grouping val="standard"/>${serXml}<c:axId val="1111"/><c:axId val="2222"/></c:areaChart>${catAxXml}${valAxXml}`;
+    plotXml = `<c:areaChart><c:grouping val="standard"/>${serXml}${dLblsXml}<c:axId val="1111"/><c:axId val="2222"/></c:areaChart>${catAxXml}${valAxXml}`;
   } else if (type === "doughnut" || type === "gauge") {
-    plotXml = `<c:doughnutChart><c:varyColors val="1"/>${serXml}<c:holeSize val="${type === "gauge" ? 68 : 55}"/></c:doughnutChart>`;
+    plotXml = `<c:doughnutChart><c:varyColors val="1"/>${serXml}${dLblsXml}<c:holeSize val="${type === "gauge" ? 68 : 55}"/></c:doughnutChart>`;
   } else if (type === "pie") {
-    plotXml = `<c:pieChart><c:varyColors val="1"/>${serXml}</c:pieChart>`;
+    plotXml = `<c:pieChart><c:varyColors val="1"/>${serXml}${dLblsXml}</c:pieChart>`;
   } else if (type === "scatter") {
-    const xAx = `<c:valAx><c:axId val="1111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2222"/><c:crosses val="autoZero"/></c:valAx>`;
-    plotXml = `<c:scatterChart><c:scatterStyle val="lineMarker"/>${serXml}<c:axId val="1111"/><c:axId val="2222"/></c:scatterChart>${xAx}${valAxXml}`;
+    const xAx = `<c:valAx><c:axId val="1111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:majorGridlines><c:spPr><a:ln w="6350"><a:solidFill><a:srgbClr val="${gridColor}"/></a:solidFill></a:ln></c:spPr></c:majorGridlines><c:tickLblPos val="nextTo"/><c:crossAx val="2222"/><c:crosses val="autoZero"/></c:valAx>`;
+    plotXml = `<c:scatterChart><c:scatterStyle val="lineMarker"/>${serXml}${dLblsXml}<c:axId val="1111"/><c:axId val="2222"/></c:scatterChart>${xAx}${valAxXml}`;
   } else if (type === "radar") {
-    plotXml = `<c:radarChart><c:radarStyle val="marker"/>${serXml}<c:axId val="1111"/><c:axId val="2222"/></c:radarChart>${catAxXml}${valAxXml}`;
+    plotXml = `<c:radarChart><c:radarStyle val="marker"/>${serXml}${dLblsXml}<c:axId val="1111"/><c:axId val="2222"/></c:radarChart>${catAxXml}${valAxXml}`;
   } else if (type === "combo" && series.length >= 2) {
     const barSer = buildSeriesXml(categories, [series[0]], palette, "bar");
     const lineSer = buildSeriesXml(categories, series.slice(1), palette.slice(1), "line");
-    plotXml = `<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>${barSer}<c:axId val="1111"/><c:axId val="2222"/></c:barChart><c:lineChart><c:grouping val="standard"/>${lineSer}<c:axId val="1111"/><c:axId val="2222"/></c:lineChart>${catAxXml}${valAxXml}`;
+    plotXml = `<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>${barSer}${dLblsXml}<c:axId val="1111"/><c:axId val="2222"/></c:barChart><c:lineChart><c:grouping val="standard"/>${lineSer}<c:axId val="1111"/><c:axId val="2222"/></c:lineChart>${catAxXml}${valAxXml}`;
   } else {
-    const barDir = type === "hbar" ? "bar" : "col";
+    const barDir = isHbar ? "bar" : "col";
     const grouping = type === "stacked-bar-100" ? "percentStacked" : (type === "stacked-bar" ? "stacked" : "clustered");
-    plotXml = `<c:barChart><c:barDir val="${barDir}"/><c:grouping val="${grouping}"/>${serXml}<c:axId val="1111"/><c:axId val="2222"/></c:barChart>${catAxXml}${valAxXml}`;
+    const overlapXml = grouping === "stacked" || grouping === "percentStacked" ? `<c:overlap val="100"/>` : "";
+    plotXml = `<c:barChart><c:barDir val="${barDir}"/><c:grouping val="${grouping}"/>${serXml}${dLblsXml}${overlapXml}<c:axId val="1111"/><c:axId val="2222"/></c:barChart>${catAxXml}${valAxXml}`;
   }
 
   const legendXml = chartSpec.showLegend === false

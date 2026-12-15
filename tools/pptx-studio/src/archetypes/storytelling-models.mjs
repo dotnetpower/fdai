@@ -126,7 +126,7 @@ export function renderCaseStudySpotlight(slide, idx, total, theme) {
   });
 
   prims.push(...makeFooter(idx + 1, total, slide.footer, c.dark, theme));
-  return { background: c.bg, primitives: prims, transition: slide.transition ?? "fade", speakerNotes: slide.speakerNotes ?? "", notesMeta: slide.notesMeta ?? null, hidden: slide.hidden === true };
+  return { id: slide.id ?? `slide-${idx + 1}`, archetype: slide.archetype ?? "storytelling", background: c.bg, primitives: prims, transition: slide.transition ?? "fade", speakerNotes: slide.speakerNotes ?? "", notesMeta: slide.notesMeta ?? null, hidden: slide.hidden === true };
 }
 
 /** 8. quote-editorial */
@@ -138,9 +138,9 @@ export function renderQuoteEditorial(slide, idx, total, theme) {
     kind: "text",
     name: "Quote Mark",
     x: c.marginX,
-    y: 1.3,
-    w: 1.2,
-    h: 0.9,
+    y: 1.05,
+    w: 1.3,
+    h: 1.28,
     runs: [{ text: "\u201C", fontRole: "serif", sizePt: 72, bold: true, color: c.accent }],
   });
   prims.push({
@@ -180,7 +180,7 @@ export function renderQuoteEditorial(slide, idx, total, theme) {
     },
   });
   prims.push(...makeFooter(idx + 1, total, slide.footer, c.dark, theme));
-  return { background: c.bg, primitives: prims, transition: slide.transition ?? "fade", speakerNotes: slide.speakerNotes ?? "", notesMeta: slide.notesMeta ?? null, hidden: slide.hidden === true };
+  return { id: slide.id ?? `slide-${idx + 1}`, archetype: slide.archetype ?? "storytelling", background: c.bg, primitives: prims, transition: slide.transition ?? "fade", speakerNotes: slide.speakerNotes ?? "", notesMeta: slide.notesMeta ?? null, hidden: slide.hidden === true };
 }
 
 /** 9. hero-metric-focus */
@@ -237,7 +237,7 @@ export function renderHeroMetricFocus(slide, idx, total, theme) {
   });
 
   prims.push(...makeFooter(idx + 1, total, slide.footer, c.dark, theme));
-  return { background: c.bg, primitives: prims, transition: slide.transition ?? "fade", speakerNotes: slide.speakerNotes ?? "", notesMeta: slide.notesMeta ?? null, hidden: slide.hidden === true };
+  return { id: slide.id ?? `slide-${idx + 1}`, archetype: slide.archetype ?? "storytelling", background: c.bg, primitives: prims, transition: slide.transition ?? "fade", speakerNotes: slide.speakerNotes ?? "", notesMeta: slide.notesMeta ?? null, hidden: slide.hidden === true };
 }
 
 /** 10. funnel-conversion */
@@ -292,7 +292,7 @@ export function renderFunnelConversion(slide, idx, total, theme) {
   });
 
   prims.push(...makeFooter(idx + 1, total, slide.footer, c.dark, theme));
-  return { background: c.bg, primitives: prims, transition: slide.transition ?? "fade", speakerNotes: slide.speakerNotes ?? "", notesMeta: slide.notesMeta ?? null, hidden: slide.hidden === true };
+  return { id: slide.id ?? `slide-${idx + 1}`, archetype: slide.archetype ?? "storytelling", background: c.bg, primitives: prims, transition: slide.transition ?? "fade", speakerNotes: slide.speakerNotes ?? "", notesMeta: slide.notesMeta ?? null, hidden: slide.hidden === true };
 }
 
 /** 11. layered-pyramid */
@@ -340,7 +340,7 @@ export function renderLayeredPyramid(slide, idx, total, theme) {
   });
 
   prims.push(...makeFooter(idx + 1, total, slide.footer, c.dark, theme));
-  return { background: c.bg, primitives: prims, transition: slide.transition ?? "fade", speakerNotes: slide.speakerNotes ?? "", notesMeta: slide.notesMeta ?? null, hidden: slide.hidden === true };
+  return { id: slide.id ?? `slide-${idx + 1}`, archetype: slide.archetype ?? "storytelling", background: c.bg, primitives: prims, transition: slide.transition ?? "fade", speakerNotes: slide.speakerNotes ?? "", notesMeta: slide.notesMeta ?? null, hidden: slide.hidden === true };
 }
 
 /** 12. venn-intersection */
@@ -395,5 +395,5 @@ export function renderVennIntersection(slide, idx, total, theme) {
   }
 
   prims.push(...makeFooter(idx + 1, total, slide.footer, c.dark, theme));
-  return { background: c.bg, primitives: prims, transition: slide.transition ?? "fade", speakerNotes: slide.speakerNotes ?? "", notesMeta: slide.notesMeta ?? null, hidden: slide.hidden === true };
+  return { id: slide.id ?? `slide-${idx + 1}`, archetype: slide.archetype ?? "storytelling", background: c.bg, primitives: prims, transition: slide.transition ?? "fade", speakerNotes: slide.speakerNotes ?? "", notesMeta: slide.notesMeta ?? null, hidden: slide.hidden === true };
 }

@@ -22,7 +22,7 @@ export async function handleQaIoRoutes(req, res, pathname) {
     const body = await readJsonBody(req);
     sendJson(res, 200, {
       ok: true,
-      layoutDefects: detectLayoutDefects(body.scene ?? {}),
+      layoutDefects: detectLayoutDefects(body.scene ?? {}, { aspectRatio: body.aspectRatio }),
       accessibility: auditAccessibilityAndReadability(body.scene ?? {}, body.bgHex ?? "FFFFFF"),
     });
     return true;
@@ -65,12 +65,12 @@ export async function handleQaIoRoutes(req, res, pathname) {
   }
   if (req.method === "POST" && pathname === "/api/qa/auto-fit") {
     const body = await readJsonBody(req);
-    sendJson(res, 200, { ok: true, scene: autoFitScene(body.scene ?? {}) });
+    sendJson(res, 200, { ok: true, scene: autoFitScene(body.scene ?? {}, { aspectRatio: body.aspectRatio, minFontPt: body.minFontPt }) });
     return true;
   }
   if (req.method === "POST" && pathname === "/api/io/export-zip") {
     const body = await readJsonBody(req, 8 * 1024 * 1024);
-    const zipBuf = buildSlideExportZip(body.ir ?? {}, { resolution: body.resolution ?? "1080p" });
+    const zipBuf = buildSlideExportZip(body.ir ?? {}, { resolution: body.resolution ?? "1080p", aspectRatio: body.aspectRatio });
     res.writeHead(200, {
       "Content-Type": "application/zip",
       "Content-Disposition": "attachment; filename=\"slides-export.zip\"",

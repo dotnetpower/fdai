@@ -1,4 +1,5 @@
 /** Render normalized Slide Scenes into a 1:1 1536x864 (16:9) HTML Canvas preview with speaker notes. */
+import { resolveSlideDimensions } from "../ooxml/aspect-ratios.mjs";
 import {
   CANVAS_HEIGHT_PX,
   CANVAS_WIDTH_PX,
@@ -349,6 +350,10 @@ function renderPrimitiveHtml(prim, theme, mediaDataUrls, slideIdx = 0, counter =
         : "");
     const shadow = prim.shadow ? `box-shadow:${cssShadow(prim.shadow)};` : "";
     const fit = prim.fit ?? (prim.kind === "svg" ? "contain" : "cover");
+    if (!src) {
+      const label = escXml(prim.alt ?? prim.name ?? "Media Asset");
+      return `<div class="ps-el ps-media ps-media-placeholder" ${metaAttrs} style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;border-radius:${radius};${clip}${shadow}${rotCss}display:flex;align-items:center;justify-content:center;background:#F1F5F9;border:1px dashed #94A3B8;color:#475569;font-size:14px;font-weight:600;">${label}</div>`;
+    }
     return `<img class="ps-el ps-media" ${metaAttrs} src="${src}" alt="${escXml(prim.alt ?? prim.name ?? "")}" style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;border-radius:${radius};${clip}object-fit:${fit};${shadow}${rotCss}"/>`;
   }
 
@@ -419,6 +424,9 @@ export function collectSceneMotionSummary(scenes = []) {
  * Render all scenes into a standalone interactive 16:9 HTML Canvas preview document.
  */
 export function renderHtmlPreview({ meta, theme, scenes, mediaRegistry }) {
+  const dims = resolveSlideDimensions(meta?.aspectRatio ?? "16:9");
+  const canvasW = dims.id === "16:9" ? CANVAS_WIDTH_PX : Math.round(inToPx(dims.widthIn));
+  const canvasH = dims.id === "16:9" ? CANVAS_HEIGHT_PX : Math.round(inToPx(dims.heightIn));
   const mediaDataUrls = new Map();
   for (const [key, item] of mediaRegistry.entries()) {
     const ext = item.ext.toLowerCase().replace(/^\./, "");
@@ -463,7 +471,7 @@ export function renderHtmlPreview({ meta, theme, scenes, mediaRegistry }) {
       font-family: 'Pretendard', 'Malgun Gothic', 'Segoe UI', sans-serif;
     }
     .ps-header {
-      max-width: ${CANVAS_WIDTH_PX}px;
+      max-width: ${canvasW}px;
       margin: 0 auto 24px auto;
       display: flex;
       align-items: center;
@@ -480,13 +488,13 @@ export function renderHtmlPreview({ meta, theme, scenes, mediaRegistry }) {
       align-items: center;
     }
     .ps-slide-card {
-      width: ${CANVAS_WIDTH_PX}px;
+      width: ${canvasW}px;
       max-width: 100%;
     }
     .ps-slide {
       position: relative;
-      width: ${CANVAS_WIDTH_PX}px;
-      height: ${CANVAS_HEIGHT_PX}px;
+      width: ${canvasW}px;
+      height: ${canvasH}px;
       overflow: hidden;
       border-radius: 12px;
       box-shadow: 0 24px 64px rgba(0,0,0,0.45);
@@ -527,7 +535,7 @@ export function renderHtmlPreview({ meta, theme, scenes, mediaRegistry }) {
 <body>
   <header class="ps-header">
     <h1>${escXml(meta?.title ?? "FDAI Keynote Preview")}</h1>
-    <span>16:9 Canvas (${CANVAS_WIDTH_PX}x${CANVAS_HEIGHT_PX}) | ${scenes.length} Slides</span>
+    <span>${escXml(dims.id)} Canvas (${canvasW}x${canvasH}) | ${scenes.length} Slides</span>
   </header>
   <main class="ps-deck">
     ${slidesHtml}
