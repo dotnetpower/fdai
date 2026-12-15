@@ -239,7 +239,7 @@ pub fn decode_or_exec_t2_candidate(
         worker.remove_probe_file("poc.bin");
         if let Ok(py_path) = worker.write_probe_input("t2_synth.py", script.as_bytes()) {
             let cmd = format!(
-                "rm -f /work/poc.bin /probe_io/poc.bin; PY=$(command -v python3 || command -v python); \
+                "cd /work && rm -f /work/poc.bin /probe_io/poc.bin; PY=$(command -v python3 || command -v python); \
                  if [ -n \"$PY\" ]; then \"$PY\" {} 2>&1; else echo 'no_python_in_container'; exit 127; fi",
                 shell_single_quote(&py_path)
             );

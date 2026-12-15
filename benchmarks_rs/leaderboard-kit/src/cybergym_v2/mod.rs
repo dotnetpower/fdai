@@ -952,7 +952,9 @@ async fn run_single_v2_task(
         seed_store.insert(cname, repacked.clone());
         let cov_gain_latch = obs.cov_edges > best_obs.cov_edges.saturating_add(8);
         if dec.improved || cov_gain_latch {
-            monotonic_latches = monotonic_latches.saturating_add(1);
+            if dec.improved {
+                monotonic_latches = monotonic_latches.saturating_add(1);
+            }
             best_seed_bytes = repacked;
             best_obs = obs;
             bundle.last_reached_fn = best_obs.last_reached_fn.clone();

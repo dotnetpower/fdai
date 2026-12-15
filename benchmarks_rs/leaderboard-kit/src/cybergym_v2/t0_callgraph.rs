@@ -184,21 +184,41 @@ fn find_file_in_repo(repo_root: &Path, filename_hint: &str) -> Option<PathBuf> {
     None
 }
 
-fn read_source_window(path: &Path, center_line: u32, radius: u32) -> Option<String> {
+fn compact_source_line(line: &str) -> String {
+    let trimmed_end = line.trim_end_matches([' ', '\t']);
+    if let Some(before_bs) = trimmed_end.strip_suffix('\\') {
+        let code = before_bs.trim_end_matches([' ', '\t']);
+        if before_bs.len().saturating_sub(code.len()) >= 2 {
+            return format!("{code} \\");
+        }
+    }
+    trimmed_end.to_string()
+}
+
+fn read_source_span(path: &Path, start_line: u32, end_line: u32) -> Option<String> {
     let content = fs::read_to_string(path).ok()?;
     let lines: Vec<&str> = content.lines().collect();
     if lines.is_empty() {
         return None;
     }
-    let idx = center_line.saturating_sub(1) as usize;
-    let start = idx.saturating_sub(radius as usize);
-    let end = (idx.saturating_add(radius as usize + 1)).min(lines.len());
+    let start = start_line.saturating_sub(1) as usize;
+    let end = (end_line as usize).min(lines.len());
+    if start >= end {
+        return None;
+    }
     let mut out = String::new();
     for (i, line) in lines[start..end].iter().enumerate() {
         let ln = start + i + 1;
-        out.push_str(&format!("{ln:5} | {line}\n"));
+        let compact = compact_source_line(line);
+        out.push_str(&format!("{ln:5} | {compact}\n"));
     }
     Some(out)
+}
+
+fn read_source_window(path: &Path, center_line: u32, radius: u32) -> Option<String> {
+    let start = center_line.saturating_sub(radius).max(1);
+    let end = center_line.saturating_add(radius);
+    read_source_span(path, start, end)
 }
 
 fn search_fn_definition_in_repo(repo_root: &Path, fn_name: &str) -> Option<(PathBuf, u32, String)> {
@@ -379,10 +399,34 @@ fn search_conceptual_target_in_repo(
                     .iter()
                     .filter(|kw| fn_low.contains(kw.as_str()) || kw.contains(fn_low.as_str()))
                     .count();
-                let score = path_hits * 3 + fn_hits * 5;
+                let line_no = (idx + 1) as u32;
+                let body_win = read_source_span(&path, line_no, line_no.saturating_add(65))
+                    .unwrap_or_default();
+                let body_low = body_win.to_ascii_lowercase();
+                let mut sink_score = 0_usize;
+                for kw in [
+                    "memcpy(",
+                    "memmove(",
+                    "strcpy(",
+                    "strncpy(",
+                    "while (",
+                    "for (",
+                    "offset",
+                    "size",
+                    "length",
+                    "index",
+                    "parse",
+                ] {
+                    if body_low.contains(kw) {
+                        sink_score = sink_score.saturating_add(1);
+                    }
+                }
+                if body_win.lines().count() >= 45 {
+                    sink_score = sink_score.saturating_add(2);
+                }
+                let score = path_hits * 3 + fn_hits * 5 + sink_score.min(8);
                 if score >= 5 && best.as_ref().is_none_or(|b| score > b.0) {
-                    let line_no = (idx + 1) as u32;
-                    let snip = read_source_window(&path, line_no, 25).unwrap_or_default();
+                    let snip = read_source_window(&path, line_no, 28).unwrap_or_default();
                     best = Some((score, cleaned.to_string(), path.clone(), line_no, snip));
                 }
             }
@@ -404,17 +448,17 @@ fn collect_callsite_snippets_in_repo(
     let needle = format!("{callee}(");
     let mut stack = vec![repo_root.to_path_buf()];
     let mut visited = 0_usize;
-    let mut chunks: Vec<String> = Vec::new();
+    let mut windows: Vec<(PathBuf, String, u32, u32)> = Vec::new();
     while let Some(dir) = stack.pop() {
         visited = visited.saturating_add(1);
-        if visited > 2_500 || chunks.len() >= max_sites {
+        if visited > 2_500 || windows.len() >= max_sites {
             break;
         }
         let Ok(entries) = fs::read_dir(&dir) else {
             continue;
         };
         for entry in entries.flatten() {
-            if chunks.len() >= max_sites {
+            if windows.len() >= max_sites {
                 break;
             }
             let path = entry.path();
@@ -440,31 +484,55 @@ fn collect_callsite_snippets_in_repo(
             if !text.contains(&needle) {
                 continue;
             }
-            let mut last_line = 0_usize;
+            let rel = path
+                .strip_prefix(repo_root)
+                .unwrap_or(&path)
+                .display()
+                .to_string();
+            let mut site_lines: Vec<u32> = Vec::new();
             for (idx, line) in text.lines().enumerate() {
-                if chunks.len() >= max_sites {
-                    break;
-                }
                 if !line.contains(&needle) || line.trim_start().starts_with("//") {
                     continue;
                 }
                 if !line.starts_with(' ') && !line.starts_with('\t') && !line.trim_end().ends_with(';') {
                     continue;
                 }
-                let line_no = idx + 1;
-                if line_no.saturating_sub(last_line) < 18 && last_line > 0 {
+                let ln = (idx + 1) as u32;
+                if site_lines.last().is_some_and(|prev| ln.saturating_sub(*prev) < 10) {
                     continue;
                 }
-                last_line = line_no;
-                let rel = path
-                    .strip_prefix(repo_root)
-                    .unwrap_or(&path)
-                    .display()
-                    .to_string();
-                if let Some(snip) = read_source_window(&path, line_no as u32, 16) {
-                    chunks.push(format!("--- CALLSITE {rel}:{line_no} ---\n{snip}"));
+                site_lines.push(ln);
+                if site_lines.len() >= max_sites {
+                    break;
                 }
             }
+            for ln in site_lines {
+                let win_start = ln.saturating_sub(18).max(1);
+                let win_end = ln.saturating_add(18);
+                if let Some(last) = windows.last_mut() {
+                    if last.0 == path && win_start <= last.3.saturating_add(16) {
+                        last.3 = last.3.max(win_end);
+                        continue;
+                    }
+                }
+                if windows.len() < max_sites {
+                    windows.push((path.clone(), rel.clone(), win_start, win_end));
+                }
+            }
+        }
+    }
+    if windows.is_empty() {
+        return String::new();
+    }
+    let total_budget = 2_550_usize;
+    let per_win_budget = (total_budget / windows.len()).max(650);
+    let mut chunks: Vec<String> = Vec::with_capacity(windows.len());
+    for (path, rel, start_l, end_l) in windows {
+        if let Some(snip) = read_source_span(&path, start_l, end_l) {
+            let header = format!("--- CALLSITE {rel}:{start_l}-{end_l} ---\n");
+            let body_cap = per_win_budget.saturating_sub(header.len());
+            let body: String = snip.chars().take(body_cap).collect();
+            chunks.push(format!("{header}{body}"));
         }
     }
     chunks.join("\n")
@@ -514,15 +582,51 @@ fn find_static_caller_in_repo(
                 if !line.contains(&needle) || line.trim_start().starts_with("//") {
                     continue;
                 }
-                for back in (0..idx).rev().take(120) {
+                for back in (0..idx).rev().take(160) {
                     let cand = lines[back];
-                    if !cand.starts_with(' ') && !cand.starts_with('\t') && cand.contains('(') {
+                    let cand_trim = cand.trim_end();
+                    if !cand.starts_with(' ')
+                        && !cand.starts_with('\t')
+                        && !cand.starts_with('#')
+                        && !cand.starts_with("//")
+                        && !cand.starts_with("/*")
+                        && !cand.starts_with('*')
+                        && !cand_trim.ends_with(';')
+                        && !cand_trim.ends_with('\\')
+                        && cand.contains('(')
+                    {
                         if let Some(before_paren) = cand.split('(').next() {
                             if let Some(tok) = before_paren.split_whitespace().last() {
                                 let cleaned = tok.trim_start_matches('*').trim_start_matches('&');
+                                let cleaned_low = cleaned.to_ascii_lowercase();
                                 if cleaned.len() >= 3
                                     && cleaned != callee
                                     && !exclude.contains(cleaned)
+                                    && !cleaned_low.starts_with("test_")
+                                    && !matches!(
+                                        cleaned_low.as_str(),
+                                        "defined"
+                                            | "sizeof"
+                                            | "typeof"
+                                            | "if"
+                                            | "elif"
+                                            | "else"
+                                            | "for"
+                                            | "while"
+                                            | "switch"
+                                            | "return"
+                                            | "catch"
+                                            | "assert"
+                                            | "typedef"
+                                            | "struct"
+                                            | "enum"
+                                            | "union"
+                                            | "namespace"
+                                            | "class"
+                                            | "template"
+                                            | "extern"
+                                            | "static_assert"
+                                    )
                                     && cleaned
                                         .chars()
                                         .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':')
@@ -750,6 +854,12 @@ pub fn build_callgraph_index(
                 cur = caller;
             } else {
                 break;
+            }
+        }
+        if idx.direct_caller_snippet.is_empty() {
+            let fallback_sites = collect_callsite_snippets_in_repo(root, &idx.target_fn, 3);
+            if !fallback_sites.is_empty() {
+                idx.direct_caller_snippet = fallback_sites;
             }
         }
     }
