@@ -69,6 +69,14 @@ async fn console_operations_exposes_15_threat_coverage_specs_without_new_top_lev
     );
     assert_eq!(mat_json["summary"]["blindspot_count"], 15);
     assert_eq!(mat_json["summary"]["all_15_trends_verified"], false);
+    assert_eq!(
+        mat_json["fleet_summary"]["conservative_worst_case_enforced"],
+        true
+    );
+    assert_eq!(
+        mat_json["fleet_summary"]["telemetry_mode"],
+        "unobserved_empty_fleet"
+    );
 
     let app3 = build_router(AppState::from_repo_root(
         PathBuf::from("."),
@@ -116,4 +124,7 @@ async fn console_operations_exposes_15_threat_coverage_specs_without_new_top_lev
         .to_bytes();
     let js = String::from_utf8_lossy(&js_bytes);
     assert!(js.contains("/api/v4/operations/threat-coverage-matrix"));
+    assert!(js.contains("fleet_summary"));
+    assert!(js.contains("default_autonomy"));
+    assert!(!js.contains("spec.max_autonomy"));
 }

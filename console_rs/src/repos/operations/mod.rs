@@ -37,6 +37,8 @@ pub use part2_derive_package_from_code_con::{
 };
 pub(crate) mod threat_map;
 pub use threat_map::fetch_threat_map;
+mod threat_coverage;
+pub use threat_coverage::fetch_live_threat_coverage_matrix;
 mod observability_closed_loop;
 pub use observability_closed_loop::{
     acknowledge_operational_alert, fetch_closed_loop_live_counts, fetch_observability_closed_loop,

@@ -553,6 +553,7 @@ fn build_rule_list_projection(repo_root: &Path) -> (Value, usize, usize) {
                 "version": version,
                 "category": category,
                 "severity": severity,
+                "resource_type": resource_type,
                 "provenance": provenance,
                 "remediates": remediates,
                 "check_logic": check_logic,
@@ -1148,8 +1149,8 @@ pub async fn materialize_authoritative_catalogs_to_postgres(
     ) = built;
 
     let mut keys_written = 0_usize;
-    for (key, val) in entries {
-        upsert_state_kv(cfg, key, &val).await?;
+    for (key, val) in &entries {
+        upsert_state_kv(cfg, key, val).await?;
         keys_written += 1;
     }
 
@@ -1167,6 +1168,9 @@ pub async fn materialize_authoritative_catalogs_to_postgres(
             }
         };
 
+    if let Some((_, rule_doc)) = entries.iter().find(|(k, _)| *k == RULE_LIST_KEY) {
+        let _ = seed_curated_rego_rules_in_ontology_resource(cfg, rule_doc).await;
+    }
     let _ = seed_initial_azure_scope_if_absent(cfg).await;
 
     Ok(CatalogMaterializeReceipt {
@@ -1189,6 +1193,52 @@ pub async fn materialize_authoritative_catalogs_to_postgres(
 }
 
 const AZURE_SCOPE_KV_KEY: &str = "settings:onboarding:azure-scope:v1";
+
+async fn seed_curated_rego_rules_in_ontology_resource(
+    cfg: &PgConnectionConfig,
+    rule_doc: &Value,
+) -> Result<usize, String> {
+    let Some(rules) = rule_doc.get("rules").and_then(Value::as_array) else {
+        return Ok(0);
+    };
+    let mut values_sql: Vec<String> = Vec::new();
+    for r in rules {
+        let is_rego = r.pointer("/check_logic/kind").and_then(Value::as_str) == Some("rego");
+        if !is_rego {
+            continue;
+        }
+        let id = r.get("id").and_then(Value::as_str).unwrap_or("").trim();
+        let rt = r.get("resource_type").and_then(Value::as_str).unwrap_or("").trim();
+        if id.is_empty() || rt.is_empty() {
+            continue;
+        }
+        let props = json!({
+            "id": id,
+            "version": r.get("version").and_then(Value::as_str).unwrap_or("1.0.0"),
+            "severity": r.get("severity").and_then(Value::as_str).unwrap_or("medium"),
+            "remediates": r.get("remediates").and_then(Value::as_str).unwrap_or(""),
+            "resource_type": rt,
+        });
+        values_sql.push(format!(
+            "({}, 'Rule', {}::jsonb, NOW())",
+            pg_quote_literal(id),
+            pg_quote_literal(&props.to_string()),
+        ));
+    }
+    if values_sql.is_empty() {
+        return Ok(0);
+    }
+    let count = values_sql.len();
+    let sql = format!(
+        "INSERT INTO ontology_resource (id, object_type, properties, updated_at) VALUES {} \
+         ON CONFLICT (id) DO UPDATE SET properties = EXCLUDED.properties, updated_at = NOW()",
+        values_sql.join(", ")
+    );
+    PgWireClient::query_once(cfg, &sql)
+        .await
+        .map_err(|e| format!("failed to seed curated Rule ontology_resource rows: {e}"))?;
+    Ok(count)
+}
 
 async fn seed_initial_azure_scope_if_absent(cfg: &PgConnectionConfig) -> Result<bool, String> {
     let mut sub_ids: Vec<String> = Vec::new();
@@ -1281,6 +1331,32 @@ pub fn spawn_startup_catalog_bootstrap() {
         };
         if already_populated {
             let _ = seed_initial_azure_scope_if_absent(&cfg).await;
+            let rego_rules_have_rt = PgWireClient::query_once(
+                &cfg,
+                "SELECT count(*) FROM state_kv, jsonb_array_elements(value->'rules') AS elem \
+                 WHERE key = 'operator-projection:workflow:rule.list' \
+                   AND elem->'check_logic'->>'kind' = 'rego' \
+                   AND COALESCE(elem->>'resource_type', '') <> ''",
+            )
+            .await
+            .ok()
+            .and_then(|r| r.rows.first().and_then(|row| row.first()).cloned().flatten())
+            .and_then(|s| s.parse::<usize>().ok())
+            .is_some_and(|c| c >= 40);
+            if !rego_rules_have_rt {
+                let root = resolve_repo_root();
+                let (rule_doc, curated, collected) = build_rule_list_projection(&root);
+                match upsert_state_kv(&cfg, RULE_LIST_KEY, &rule_doc).await {
+                    Ok(()) => {
+                        eprintln!(
+                            "CATALOG_BOOTSTRAP_RULES_HEAL_OK curated={curated} collected={collected}"
+                        );
+                    }
+                    Err(err) => {
+                        eprintln!("CATALOG_BOOTSTRAP_RULES_HEAL_WARN: {err}");
+                    }
+                }
+            }
             let ontology_synced = PgWireClient::query_once(
                 &cfg,
                 "SELECT (SELECT count(*) FROM ontology_object_type) \
@@ -1301,6 +1377,27 @@ pub fn spawn_startup_catalog_bootstrap() {
                     }
                     Err(err) => {
                         eprintln!("CATALOG_BOOTSTRAP_ONTOLOGY_HEAL_WARN: {err}");
+                    }
+                }
+            }
+            let rule_nodes_seeded = PgWireClient::query_once(
+                &cfg,
+                "SELECT count(*) FROM ontology_resource WHERE object_type = 'Rule'",
+            )
+            .await
+            .ok()
+            .and_then(|r| r.rows.first().and_then(|row| row.first()).cloned().flatten())
+            .and_then(|s| s.parse::<usize>().ok())
+            .is_some_and(|c| c >= 40);
+            if !rule_nodes_seeded {
+                let root = resolve_repo_root();
+                let (rule_doc, _, _) = build_rule_list_projection(&root);
+                match seed_curated_rego_rules_in_ontology_resource(&cfg, &rule_doc).await {
+                    Ok(cnt) => {
+                        eprintln!("CATALOG_BOOTSTRAP_RULE_NODES_HEAL_OK count={cnt}");
+                    }
+                    Err(err) => {
+                        eprintln!("CATALOG_BOOTSTRAP_RULE_NODES_HEAL_WARN: {err}");
                     }
                 }
             }
@@ -1345,6 +1442,22 @@ mod tests {
         assert!(collected >= 8000, "expected >= 8000 collected rules, got {collected}");
         let arr = rule_doc.get("rules").and_then(Value::as_array).expect("rules array");
         assert_eq!(arr.len(), curated + collected);
+        let rego_with_rt = arr
+            .iter()
+            .filter(|r| {
+                r.pointer("/check_logic/kind").and_then(Value::as_str) == Some("rego")
+                    && !r
+                        .get("resource_type")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .is_empty()
+            })
+            .count();
+        assert!(
+            rego_with_rt >= 50,
+            "expected >= 50 rego rules with non-empty resource_type in brief rules[], got {rego_with_rt}"
+        );
 
         let (_bp, bp_cnt) = build_best_practice_projection(&root);
         assert!(bp_cnt >= 50, "expected >= 50 best practices, got {bp_cnt}");

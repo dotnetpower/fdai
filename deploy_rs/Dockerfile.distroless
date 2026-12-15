@@ -10,10 +10,15 @@ ENV CC_x86_64_unknown_linux_musl=musl-gcc \
     CARGO_PROFILE_RELEASE_LTO=${CARGO_PROFILE_RELEASE_LTO} \
     CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${CARGO_PROFILE_RELEASE_CODEGEN_UNITS} \
     CARGO_PROFILE_RELEASE_OPT_LEVEL=${CARGO_PROFILE_RELEASE_OPT_LEVEL}
+ARG OPA_VERSION=0.68.0
+ARG OPA_SHA256=dfd5081fc6f930dfeaf2a225e31e616fc227dc0c7b43019b73d6f8fb8a1de1aa
 RUN apt-get update \
     && apt-get install -y --no-install-recommends musl-tools ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && rustup target add x86_64-unknown-linux-musl \
+    && curl -fsSL "https://github.com/open-policy-agent/opa/releases/download/v${OPA_VERSION}/opa_linux_amd64_static" -o /usr/local/bin/opa \
+    && echo "${OPA_SHA256}  /usr/local/bin/opa" | sha256sum -c - \
+    && chmod 0755 /usr/local/bin/opa \
     && printf 'nonroot:x:65532:65532:nonroot:/nonexistent:/sbin/nologin\n' > /tmp/passwd \
     && printf 'nonroot:x:65532:\n' > /tmp/group
 COPY Cargo.toml Cargo.lock deny.toml ./
@@ -158,6 +163,7 @@ ENTRYPOINT ["/app/fdai-operator-service", "--host", "0.0.0.0", "--port", "8010"]
 
 FROM runtime-base AS core
 COPY --from=builder /out/fdai-core-control-plane /app/fdai-core-control-plane
+COPY --from=deps /usr/local/bin/opa /usr/local/bin/opa
 ENV FDAI_CORE_CONTROL_PLANE_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_CORE_CONTROL_PLANE_PORT=8014
 EXPOSE 8014
 ENTRYPOINT ["/app/fdai-core-control-plane", "--host", "0.0.0.0", "--port", "8014"]

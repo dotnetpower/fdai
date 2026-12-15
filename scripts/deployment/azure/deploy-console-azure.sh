@@ -536,6 +536,16 @@ if [[ "$SKIP_BUILD" != "1" ]]; then
   cp "$ROOT/target/release/fdai-console-v4" "$WORK/fdai-console-v4"
   cp "$ROOT/target/release/fdai-operator-service" "$WORK/fdai-operator-service"
   cp "$ROOT/target/release/fdai-core-control-plane" "$WORK/fdai-core-control-plane"
+  OPA_BIN_SRC="$(command -v opa || true)"
+  if [[ -n "$OPA_BIN_SRC" && -x "$OPA_BIN_SRC" ]] && ! ldd "$OPA_BIN_SRC" 2>&1 | grep -q '=>'; then
+    cp "$OPA_BIN_SRC" "$WORK/opa"
+  else
+    OPA_VERSION="0.68.0"
+    OPA_SHA256="dfd5081fc6f930dfeaf2a225e31e616fc227dc0c7b43019b73d6f8fb8a1de1aa"
+    curl -fsSL "https://github.com/open-policy-agent/opa/releases/download/v${OPA_VERSION}/opa_linux_amd64_static" -o "$WORK/opa"
+    echo "${OPA_SHA256}  $WORK/opa" | sha256sum -c -
+  fi
+  chmod 0755 "$WORK/opa"
   cp -a "$ROOT/console_rs/assets" "$WORK/console_rs/assets"
   cp -a "$ROOT/tools/architecture-diagrams/assets/azure" "$WORK/tools/architecture-diagrams/assets/azure"
   cp -a "$ROOT/rule-catalog" "$WORK/rule-catalog"
@@ -572,6 +582,7 @@ ENTRYPOINT ["/app/fdai-operator-service", "--host", "0.0.0.0", "--port", "8010"]
 
 FROM base AS core
 COPY fdai-core-control-plane /app/fdai-core-control-plane
+COPY opa /usr/local/bin/opa
 ENV FDAI_CORE_CONTROL_PLANE_HOST=0.0.0.0
 ENV HOST=0.0.0.0
 ENV FDAI_CORE_CONTROL_PLANE_PORT=8014

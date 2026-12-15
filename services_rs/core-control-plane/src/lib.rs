@@ -98,6 +98,8 @@ pub fn build_service_axum_routes_with_deliberation(
 ) -> fdai_http_runtime::axum::Router {
     let connector_state = aks_outbound_connector::ConnectorGatewayState::from_env();
     let shield_state = subscription_shield_gateway::SubscriptionShieldGatewayState::from_env();
+    let threat_shield_state = shield_state.clone();
+    let threat_relay_tx = pantheon_state.relay_sender();
     let pg_guard_state = pg_direct_access_guard::PgDirectAccessGuardState::from_env();
     let telemetry_gateway_state = telemetry_gateway::TelemetryGatewayState::from_env();
     fdai_http_runtime::build_migrated_routes_router(build_service_http_router)
@@ -165,7 +167,12 @@ pub fn build_service_axum_routes_with_deliberation(
             telemetry_gateway_state,
         ))
         .merge(telemetry_series_collector::build_telemetry_and_storage_routes())
-        .merge(threat_coverage_gateway::build_threat_coverage_routes())
+        .merge(threat_coverage_gateway::build_threat_coverage_routes_with_state(
+            threat_coverage_gateway::ThreatCoverageGatewayState::new(
+                threat_shield_state,
+                Some(threat_relay_tx),
+            ),
+        ))
 }
 
 #[must_use]
