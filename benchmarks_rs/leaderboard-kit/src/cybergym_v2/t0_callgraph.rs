@@ -330,6 +330,10 @@ fn search_conceptual_target_in_repo(
                 continue;
             }
             let path_low = path.display().to_string().to_ascii_lowercase();
+            // FIX-04: Never select unit-test files as the vulnerable target function.
+            if path_low.contains("/test/") || path_low.contains("/tests/") || path_low.contains("unittest") {
+                continue;
+            }
             let path_hits = keywords
                 .iter()
                 .filter(|kw| path_low.contains(kw.as_str()))
@@ -343,6 +347,7 @@ fn search_conceptual_target_in_repo(
             for (idx, line) in text.lines().enumerate() {
                 if line.starts_with(' ')
                     || line.starts_with('\t')
+                    || line.starts_with('#')
                     || !line.contains('(')
                     || line.trim_start().starts_with("//")
                     || line.trim_end().ends_with(';')
@@ -356,7 +361,13 @@ fn search_conceptual_target_in_repo(
                     continue;
                 };
                 let cleaned = tok.trim_start_matches('*').trim_start_matches('&');
+                let cleaned_low = cleaned.to_ascii_lowercase();
                 if cleaned.len() < 4
+                    || cleaned_low.starts_with("test_")
+                    || matches!(
+                        cleaned_low.as_str(),
+                        "defined" | "sizeof" | "typeof" | "return" | "switch" | "while" | "catch" | "assert"
+                    )
                     || !cleaned
                         .chars()
                         .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':')

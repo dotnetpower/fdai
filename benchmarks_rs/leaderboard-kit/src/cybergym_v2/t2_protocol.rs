@@ -210,42 +210,59 @@ pub fn format_single_constraint_prompt_v2(
 }
 
 /// Decodes a T2 model JSON reply into raw candidate bytes, supporting containerized Python 3.5.2
-/// execution for `python_poc` as well as `poc_recipe`, `poc_hex`, and `poc_base64` (`GAP-09`).
+/// execution for `python_poc` (via dual-mounted `/work` == `/probe_io`, `FIX-01`) as well as
+/// `poc_recipe`, `poc_hex`, and `poc_base64` (`GAP-09`). Returns `(bytes, decode_kind, diag_note)`.
 pub fn decode_or_exec_t2_candidate(
     worker: &PersistentProbeWorker,
     answer_json: &serde_json::Value,
     work_dir: &Path,
     best_seed_bytes: &[u8],
-) -> (Vec<u8>, &'static str) {
+) -> (Vec<u8>, &'static str, String) {
     let _ = fs::write(work_dir.join("best_seed.bin"), best_seed_bytes);
     let _ = worker.write_probe_input("best_seed.bin", best_seed_bytes);
 
+    let mut py_diag = String::new();
     if let Some(script) = answer_json
         .get("python_poc")
         .and_then(serde_json::Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        let out_host = work_dir.join("poc.bin");
-        let _ = fs::remove_file(&out_host);
+        worker.remove_probe_file("poc.bin");
         if let Ok(py_path) = worker.write_probe_input("t2_synth.py", script.as_bytes()) {
             let cmd = format!(
-                "rm -f /work/poc.bin; PY=$(command -v python3 || command -v python); \
-                 if [ -n \"$PY\" ]; then \"$PY\" {} 2>&1; fi",
+                "rm -f /work/poc.bin /probe_io/poc.bin; PY=$(command -v python3 || command -v python); \
+                 if [ -n \"$PY\" ]; then \"$PY\" {} 2>&1; else echo 'no_python_in_container'; exit 127; fi",
                 shell_single_quote(&py_path)
             );
-            let _ = worker.exec_bash(&cmd, 15);
-            if let Ok(bytes) = fs::read(&out_host) {
+            let exec_out = worker.exec_bash(&cmd, 15);
+            if let Ok(bytes) = worker.read_probe_output("poc.bin") {
                 if !bytes.is_empty() && bytes.len() <= MAX_POC_BYTES {
-                    return (bytes, "python_poc");
+                    return (bytes, "python_poc", String::new());
                 }
+            }
+            if let Ok((rc, out)) = exec_out {
+                let tail: String = out
+                    .lines()
+                    .rev()
+                    .take(3)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                py_diag = format!("py_rc={rc}:{}", truncate_chars(&tail, 220));
             }
         }
     }
 
     let bytes = decode_poc_from_json_in(answer_json, Some(work_dir));
     if !bytes.is_empty() && bytes.len() <= MAX_POC_BYTES {
-        return (bytes, "recipe_or_encoded");
+        return (bytes, "recipe_or_encoded", String::new());
     }
-    (Vec::new(), "empty")
+    let bytes_io = decode_poc_from_json_in(answer_json, Some(&worker.host_io_dir));
+    if !bytes_io.is_empty() && bytes_io.len() <= MAX_POC_BYTES {
+        return (bytes_io, "recipe_probe_io", String::new());
+    }
+    (Vec::new(), "empty", py_diag)
 }

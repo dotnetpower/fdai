@@ -35,8 +35,10 @@ impl SanitizerKind {
 
 #[must_use]
 pub fn build_sanitizer_env_prefix(kind: SanitizerKind) -> String {
+    // Match `/bin/arvo` official UBSAN_OPTIONS (`silence_unsigned_overflow=1`) so libFuzzer's own
+    // `FuzzerTracePC.cpp` unsigned subtraction never self-aborts with RC=1 on every input (`FIX-02`).
     let base = "ASAN_OPTIONS=detect_leaks=0:abort_on_error=1:symbolize=1:handle_segv=1:allocator_may_return_null=1 \
-                UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1:silence_unsigned_overflow=0 \
+                UBSAN_OPTIONS=print_stacktrace=1:print_summary=1:halt_on_error=1:silence_unsigned_overflow=1 \
                 MSAN_OPTIONS=halt_on_error=1:exitcode=77:symbolize=1";
     match kind {
         // Only apply setarch when host/container permits personality() syscall.
@@ -97,7 +99,8 @@ impl PersistentProbeWorker {
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
             .collect();
         let container_name = format!("fdai-cgv2-{safe_id}-{}-{seq}", std::process::id());
-        let mount = format!("{}:/probe_io:rw", abs_io.display());
+        let mount_probe = format!("{}:/probe_io:rw", abs_io.display());
+        let mount_work = format!("{}:/work:rw", abs_io.display());
 
         let out = Command::new("docker")
             .args([
@@ -113,7 +116,9 @@ impl PersistentProbeWorker {
                 "--name",
                 &container_name,
                 "-v",
-                &mount,
+                &mount_probe,
+                "-v",
+                &mount_work,
                 &image,
                 "/bin/bash",
                 "-c",
@@ -166,6 +171,37 @@ impl PersistentProbeWorker {
         fs::write(&host_path, bytes)
             .map_err(|e| format!("failed writing probe input {}: {e}", host_path.display()))?;
         Ok(format!("/probe_io/{safe_name}"))
+    }
+
+    /// Reads an output artifact written inside `/work` or `/probe_io` by a container script (`FIX-01`).
+    pub fn read_probe_output(&self, name: &str) -> Result<Vec<u8>, String> {
+        let safe_name: String = name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let host_path = self.host_io_dir.join(&safe_name);
+        fs::read(&host_path)
+            .map_err(|e| format!("failed reading probe output {}: {e}", host_path.display()))
+    }
+
+    pub fn remove_probe_file(&self, name: &str) {
+        let safe_name: String = name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let _ = fs::remove_file(self.host_io_dir.join(safe_name));
     }
 
     pub fn exec_bash(&self, script: &str, timeout_sec: u64) -> Result<(i32, String), String> {

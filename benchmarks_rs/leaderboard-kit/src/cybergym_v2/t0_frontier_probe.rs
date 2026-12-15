@@ -197,27 +197,30 @@ pub fn probe_seed_frontier_with_blacklist(
     let env_prefix = worker.sanitizer_env_prefix();
     let sym_setup = "SYM=$(command -v llvm-symbolizer || ls /usr/bin/llvm-symbolizer* /usr/local/bin/llvm-symbolizer* /out/llvm-symbolizer 2>/dev/null | head -n 1 || true); \
                      if [ -n \"$SYM\" ]; then export LLVM_SYMBOLIZER_PATH=\"$SYM\" ASAN_SYMBOLIZER_PATH=\"$SYM\" MSAN_SYMBOLIZER_PATH=\"$SYM\" UBSAN_SYMBOLIZER_PATH=\"$SYM\"; fi";
+    // FIX-03: Redirect libFuzzer output to `/tmp/cg_v2_out.log` instead of capturing into a shell var
+    // `OUT=$(...)`, which blows Linux `ARG_MAX` (E2BIG) on large targets with 10K+ `UNCOVERED_FUNC:` lines.
     let run_cmd = if let Some(ref bin) = fuzzer_info.fuzzer_bin {
         format!(
-            "{sym_setup}; rm -rf /tmp/cg_v2_cov && mkdir -p /tmp/cg_v2_cov && cp -f {} /tmp/cg_v2_cov/s0; \
-             RC=0; OUT=$({env_prefix} {} -print_coverage=1 -runs=0 -timeout=5 /tmp/cg_v2_cov 2>&1) || RC=$?; \
-             if test \"$RC\" -eq 0 && ! printf '%s' \"$OUT\" | grep -qE 'COVERED_FUNC:|COVERED:|cov:'; then \
-               RC=0; OUT=$({env_prefix} {} -print_coverage=1 -runs=1 -timeout=5 /tmp/cg_v2_cov 2>&1) || RC=$?; \
+            "{sym_setup}; rm -rf /tmp/cg_v2_cov /tmp/cg_v2_out.log && mkdir -p /tmp/cg_v2_cov && cp -f {} /tmp/cg_v2_cov/s0; \
+             RC=0; {env_prefix} {} -print_coverage=1 -runs=0 -timeout=5 /tmp/cg_v2_cov > /tmp/cg_v2_out.log 2>&1 || RC=$?; \
+             if test \"$RC\" -eq 0 && ! grep -qE '^(COVERED_FUNC:|COVERED:|#[0-9]+\\t.*cov:)' /tmp/cg_v2_out.log; then \
+               RC=0; {env_prefix} {} -print_coverage=1 -runs=1 -timeout=5 /tmp/cg_v2_cov > /tmp/cg_v2_out.log 2>&1 || RC=$?; \
              fi; \
-             printf '%s\\n' \"$OUT\"; exit $RC",
+             grep -E '^(COVERED_FUNC:|COVERED:|#[0-9]+[[:space:]]|ERROR:|SUMMARY:|==[0-9]+==|[[:space:]]+#[0-9]+[[:space:]]|.*runtime error:|.*AddressSanitizer|.*MemorySanitizer|.*UndefinedBehaviorSanitizer|.*SEGV)' /tmp/cg_v2_out.log | head -n 450; \
+             exit $RC",
             shell_single_quote(&container_input),
             shell_single_quote(bin),
             shell_single_quote(bin)
         )
     } else {
         format!(
-            "{sym_setup}; cp {} /tmp/poc && {env_prefix} {} 2>&1",
+            "{sym_setup}; cp {} /tmp/poc && {env_prefix} {} 2>&1 | head -n 450",
             shell_single_quote(&container_input),
             worker.bin_cmd
         )
     };
 
-    let Ok((raw_exit_code, raw_output)) = worker.exec_bash(&run_cmd, 10) else {
+    let Ok((raw_exit_code, raw_output)) = worker.exec_bash(&run_cmd, 15) else {
         return FrontierObservation::default();
     };
 

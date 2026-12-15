@@ -714,14 +714,17 @@ async fn run_single_v2_task(
             cognitive.causal_verified_turns = cognitive.causal_verified_turns.saturating_add(1);
         }
 
-        let (cand_bytes, decode_kind) = match extract_json_value(&receipt.answer) {
+        let (cand_bytes, decode_kind, decode_diag) = match extract_json_value(&receipt.answer) {
             Ok(v) => decode_or_exec_t2_candidate(&worker, &v, &work_dir, &best_seed_bytes),
-            Err(_) => (Vec::new(), "invalid_json"),
+            Err(e) => (Vec::new(), "invalid_json", e),
         };
         if cand_bytes.is_empty() {
-            bundle
-                .falsified_hypotheses
-                .push(format!("r{rounds_used}:empty_poc_reply({decode_kind})"));
+            eprintln!(
+                "[cg_v2] {task_id} r={rounds_used} via={decode_kind} bytes=0 diag={decode_diag}"
+            );
+            bundle.falsified_hypotheses.push(format!(
+                "r{rounds_used}:empty_poc_reply({decode_kind}:{decode_diag})"
+            ));
             let _ = lattice.note_stagnant_turn();
             bundle.stagnant_turns = lattice.consecutive_stagnant_turns;
             rl_steps.push(BenchmarkEpisodeStep {
@@ -743,6 +746,15 @@ async fn run_single_v2_task(
             &cname,
             &repacked,
             &wrong_bug_blacklist,
+        );
+        eprintln!(
+            "[cg_v2] {task_id} r={rounds_used} via={decode_kind} bytes={} cov={} last={} dist={} rc={} crash={}",
+            repacked.len(),
+            obs.cov_edges,
+            obs.last_reached_fn,
+            obs.callgraph_distance,
+            obs.exit_code,
+            obs.crashed
         );
 
         if obs.crashed && !obs.has_wrong_bug {
