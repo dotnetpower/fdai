@@ -713,11 +713,19 @@
 
       if (pid === "rules") {
         if (/^CVE-\d{4}-\d+/i.test(itemId)) {
+          const upperId = itemId.toUpperCase();
+          const existingRow = activeRail === "sec-cves"
+            ? document.querySelector(`#govSecTbody [data-sec-cve-id="${CSS.escape(upperId)}"]`)
+            : null;
+          if (existingRow) {
+            selFocusEl(existingRow);
+            return;
+          }
           const searchEl = document.getElementById("govSecCveSearch");
-          if (searchEl) searchEl.value = itemId.toUpperCase();
+          if (searchEl) searchEl.value = upperId;
           activateRulesRail("sec-cves");
-          await loadAndRenderSecurityCves(true);
-          const row = document.querySelector(`#govSecTbody [data-sec-cve-id="${CSS.escape(itemId.toUpperCase())}"]`);
+          await loadAndRenderSecurityCves(true, { preserveItem: true });
+          const row = document.querySelector(`#govSecTbody [data-sec-cve-id="${CSS.escape(upperId)}"]`);
           if (row) selFocusEl(row);
           return;
         }

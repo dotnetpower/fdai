@@ -405,7 +405,7 @@
       if (!isAdv && window.fdaiAdvisor && typeof window.fdaiAdvisor.closeDrawer === "function") window.fdaiAdvisor.closeDrawer();
       const railUrlPatch = { framework: isOverview ? null : (isFw ? railKey.replace(/^fw-/, "") : (railKey === "rules-all" ? "rules-all" : railKey)) };
       if (!isAdv || resetFilters) Object.assign(railUrlPatch, { adv_pillar: null, adv_rule: null, adv_viewing: null, adv_sort: null, advisor_view: null });
-      if (!isSec || resetFilters) Object.assign(railUrlPatch, { sec_q: null, sec_sev: null, sec_exp: null, sec_pri: null, sec_rt: null });
+      if (!isSec || resetFilters) Object.assign(railUrlPatch, { sec_q: null, sec_sev: null, sec_exp: null, sec_pri: null, sec_rt: null, sec_page: null });
       if (!isFw || resetFilters) Object.assign(railUrlPatch, { fw_q: null, fw_domain: null, fw_tier: null });
       if (isOverview || isFw || isSec || isAdv || resetFilters) {
         Object.assign(railUrlPatch, { q: null, cat: null, sev: null, src: null, mode: null, act: null, shield_family: null });
@@ -431,7 +431,10 @@
         }
       } else if (isSec) {
         if (typeof renderSecurityGovernanceView === "function") {
-          renderSecurityGovernanceView(railKey);
+          renderSecurityGovernanceView(railKey, {
+            preserveOffset: Boolean(applyingGovernanceUrlState) && !resetFilters,
+            preserveItem: Boolean(applyingGovernanceUrlState)
+          });
         }
       } else if (isAdv) {
         if (loadAdvisor && window.fdaiAdvisor && typeof window.fdaiAdvisor.loadRulesPane === "function" && advPane) {
@@ -686,7 +689,7 @@
         window.FdaiUrlState.set({
           q: null, cat: null, sev: null, src: null, mode: null, act: null,
           framework: null, fw_q: null, fw_domain: null, fw_tier: null,
-          shield_family: null, sec_q: null, sec_sev: null, sec_exp: null, sec_pri: null, sec_rt: null
+          shield_family: null, sec_q: null, sec_sev: null, sec_exp: null, sec_pri: null, sec_rt: null, sec_page: null
         });
       }
       if (typeof activeRail === "string" && activeRail !== "rules-all" && typeof activateRulesRail === "function") {
