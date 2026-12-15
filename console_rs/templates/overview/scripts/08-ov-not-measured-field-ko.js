@@ -370,22 +370,32 @@
               "부분 실측",
               "cs-badge tone-sre"
             );
+            ovAuthBlocked = false;
             syncStreamingContainers(isLiveModeActive() && !dashPulsePaused);
             if (!silent && !fromPulse) triggerActivePanelLiveShimmer(panelId, false);
           }
         } else if (env.auth_required === true) {
-          const st = env.upstream_status ? `HTTP ${env.upstream_status}` : "401/403";
-          applyLivePanelEmptyState(panelId, `인증 필요 (${st}) · 실측 데이터 미측정`);
-          setBadgeWithDot(badge, "cs-badge tone-human", "Live 인증 필요");
+          ovAuthBlocked = true;
+          if (env.upstream_status === 403 || env.code === "no_fdai_app_role") {
+            if (typeof env.access_request_url === "string" && env.access_request_url.startsWith("/")) {
+              window.location.replace(env.access_request_url);
+              return;
+            }
+            window.location.replace("/access-required");
+            return;
+          }
+          const st = env.upstream_status ? `HTTP ${env.upstream_status}` : "401";
+          applyLivePanelEmptyState(panelId, `로그인 필요 (${st}) · 실측 데이터 보호됨`);
+          setBadgeWithDot(badge, "cs-badge tone-human", "로그인 필요");
           showOvErrorCallout(
-            `운영 서비스 인증이 필요합니다 (${st})`,
-            "인증 필요",
+            `Microsoft Entra ID 다시 로그인이 필요합니다 (${st})`,
+            "로그인 필요",
             "human",
-            "권한 확인 전까지 예제 값이나 0으로 대체하지 않고 미측정 상태로 보호합니다."
+            "인증이 복구될 때까지 운영 지표를 미측정 상태로 보호합니다."
           );
           setBottomTickerMessage(
-            `운영 서비스 인증이 필요합니다(${st}). 미인증 수치를 0이나 예제 데이터로 대체하지 않고 미측정 상태로 표시합니다.`,
-            "인증 필요",
+            `다시 로그인이 필요합니다(${st}). 인증 확인 전까지 운영 수치를 표시하지 않습니다.`,
+            "로그인 필요",
             "cs-badge tone-human"
           );
         } else {
@@ -806,9 +816,10 @@
         }
       }
 
+      let ovAuthBlocked = false;
       let lastPulseDashSig = "";
       function applyLivePulseToDashboard(payload) {
-        if (!payload || payload.measurement_status !== "measured") return;
+        if (ovAuthBlocked || !payload || payload.measurement_status !== "measured") return;
         const dAuditCheck = Number(payload.delta_audit || 0);
         const dWmCheck = Number(payload.delta_watermark || 0);
         const dashSig = `${payload.ontology_resources_total}:${payload.azure_resources_total}:${payload.hil_pending}:${payload.open_incidents}:${payload.audit_latest_seq}:${payload.journal_watermark}:${dAuditCheck}:${dWmCheck}:${dashTimelineMode}`;

@@ -738,7 +738,13 @@
             st.textContent = `${slHumanize.role(reqRole)} (${reqRole}) 권한 요청 · ${reqId}`;
             const sub = document.createElement("div");
             sub.className = "wb-item-sub";
-            sub.textContent = `대상: ${slHumanize.actor(req.target_subject_id)} · 요청자: ${slHumanize.actor(req.requester_subject_id)} · 범위: ${slHumanize.scopeLabel(req.scope || "subscription")} · 사유: ${req.reason || "-"}`;
+            const targetDisplay = req.target_username
+              ? `${req.target_username} (${slHumanize.actor(req.target_subject_id)})`
+              : slHumanize.actor(req.target_subject_id);
+            const requesterDisplay = req.requester_username
+              ? `${req.requester_username} (${slHumanize.actor(req.requester_subject_id)})`
+              : slHumanize.actor(req.requester_subject_id);
+            sub.textContent = `대상: ${targetDisplay} · 요청자: ${requesterDisplay} · 범위: ${slHumanize.scopeLabel(req.scope || "subscription")} · 사유: ${req.reason || "-"}`;
             info.append(st, sub);
             const b = document.createElement("span");
             b.className = isSelfOwned ? "cs-badge tone-sec" : "cs-badge tone-human";

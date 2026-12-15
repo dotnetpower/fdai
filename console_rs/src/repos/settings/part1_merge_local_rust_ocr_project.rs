@@ -104,7 +104,7 @@ pub(super) async fn fetch_kv_prefix_latest(
     Ok(Some((key, val, updated_at)))
 }
 
-pub(super) async fn fetch_kv_prefix_list(
+pub async fn fetch_kv_prefix_list(
     db: &DbHandle,
     prefix: &str,
     limit: usize,
@@ -1350,10 +1350,13 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
         let item = json!({
             "request_id": req_id,
             "requester_subject_id": v.get("requester_subject_id").and_then(Value::as_str).unwrap_or(""),
+            "requester_username": v.get("requester_username").and_then(Value::as_str).unwrap_or(""),
             "target_subject_id": v.get("target_subject_id").and_then(Value::as_str).unwrap_or(""),
+            "target_username": v.get("target_username").and_then(Value::as_str).unwrap_or(""),
             "requested_role": v.get("requested_role").and_then(Value::as_str).unwrap_or("Reader"),
             "scope": v.get("scope").and_then(Value::as_str).unwrap_or("subscription"),
             "reason": v.get("reason").and_then(Value::as_str).unwrap_or(""),
+            "source": v.get("source").and_then(Value::as_str).unwrap_or("settings-iam"),
             "status": status,
             "decided_by": decided_by,
             "decided_at": decided_at,

@@ -15,13 +15,13 @@ use std::path::{Path, PathBuf};
 mod part1_merge_local_rust_ocr_project;
 #[allow(unused_imports)]
 use part1_merge_local_rust_ocr_project::{
-    build_available_scopes, cell_bool, fetch_kv_prefix_latest, fetch_kv_prefix_list,
-    fetch_retention_policies, humanize_scope_segment, is_opaque_scope_hash,
-    merge_local_rust_ocr_projection, parse_json_cell, short_ontology_label,
+    build_available_scopes, cell_bool, fetch_kv_prefix_latest, fetch_retention_policies,
+    humanize_scope_segment, is_opaque_scope_hash, merge_local_rust_ocr_projection,
+    parse_json_cell, short_ontology_label,
 };
 pub use part1_merge_local_rust_ocr_project::{
-    fetch_kv_exact, fetch_settings_environment, fetch_settings_general, fetch_settings_iam,
-    fetch_settings_integrations, fetch_settings_models, fetch_settings_overlay,
+    fetch_kv_exact, fetch_kv_prefix_list, fetch_settings_environment, fetch_settings_general,
+    fetch_settings_iam, fetch_settings_integrations, fetch_settings_models, fetch_settings_overlay,
     fetch_settings_runtime, fetch_settings_summary, load_local_resolved_models,
 };
 mod part2_settings_diagnostics_db;
