@@ -1278,6 +1278,69 @@
                 : "Teams 탭에서 Workflows 웹훅 URL 1줄로 바로 연결할 수 있습니다."))
         };
 
+        const easm = res.data.easm_connectors || null;
+        if (easm && typeof easm === "object") {
+          const byokCfg = Number(easm.configured_byok_count || 0);
+          const byokTot = Number(easm.total_byok_providers || 0);
+          const domCnt = Number(easm.tier1_passive_osint?.monitored_domains_count || 0);
+          const cachedCnt = Number(easm.cached_live_observations || 0);
+          const easmBadge = document.getElementById("slEasmConnectorBadge");
+          if (easmBadge) {
+            setBadgeElement(
+              easmBadge,
+              byokCfg > 0 || domCnt > 0 ? "live" : "neutral",
+              byokCfg > 0
+                ? `BYOK ${byokCfg}/${byokTot} 연결됨`
+                : (domCnt > 0 ? `Tier 1 도메인 ${domCnt}개 감시` : "읽기 전용 대기")
+            );
+          }
+          const t1El = document.getElementById("slEasmTier1State");
+          if (t1El) {
+            t1El.textContent = domCnt > 0
+              ? `${domCnt}개 도메인 활성 (${easm.tier1_passive_osint?.monitored_domains_env_ref || "FDAI_EASM_MONITORED_DOMAINS"})`
+              : `미지정 (${easm.tier1_passive_osint?.monitored_domains_env_ref || "FDAI_EASM_MONITORED_DOMAINS"})`;
+          }
+          const byokEl = document.getElementById("slEasmByokCount");
+          if (byokEl) byokEl.textContent = `${byokCfg} / ${byokTot}`;
+          const cacheEl = document.getElementById("slEasmCachedCount");
+          if (cacheEl) cacheEl.textContent = `${cachedCnt}건`;
+          const secEl = document.getElementById("slEasmSecretGuard");
+          if (secEl) {
+            secEl.textContent = easm.secrets_exposed === false
+              ? "환경변수 전용 · 미노출"
+              : "보안 경계 점검 필요";
+          }
+          const provList = document.getElementById("slEasmProviderList");
+          if (provList && Array.isArray(easm.providers)) {
+            const frag = document.createDocumentFragment();
+            easm.providers.forEach((p) => {
+              const row = document.createElement("div");
+              row.className = "settings-row";
+              const left = document.createElement("div");
+              const title = document.createElement("strong");
+              title.textContent = String(p.display_name || p.provider_id || "EASM");
+              const sub = document.createElement("div");
+              sub.className = "wb-item-sub";
+              sub.textContent = `${String(p.tier || "tier2_byok")} · 환경변수: ${String(p.secret_env_ref || "-")} · 읽기 전용`;
+              left.appendChild(title);
+              left.appendChild(sub);
+              const pill = document.createElement("span");
+              pill.className = `cs-status-inline ${p.configured ? "tone-live" : "tone-neutral"}`;
+              const dot = document.createElement("span");
+              dot.className = "cs-dot";
+              pill.appendChild(dot);
+              pill.appendChild(document.createTextNode(p.configured ? "환경변수 감지됨" : "미설정"));
+              row.appendChild(left);
+              row.appendChild(pill);
+              frag.appendChild(row);
+            });
+            provList.replaceChildren(frag);
+          }
+        }
+
+        const easmConfiguredCount = Number(easm?.configured_byok_count || 0);
+        const easmTotalCount = Number(easm?.total_byok_providers || 5);
+        const easmDomainCount = Number(easm?.tier1_passive_osint?.monitored_domains_count || 0);
         const rows = [
           teamsRow,
           slackRow,
@@ -1299,6 +1362,14 @@
             meta: ocr?.available
               ? `${ocr.engine_version || "로컬 Rust 엔진"}${ocr.probe_latency_ms != null ? ` · ${ocr.probe_latency_ms}ms` : ""} · Azure ${ocr.azure_available ? "사용 가능" : "미생성"}`
               : "OCR 엔진 상태 수집 대기 중"
+          },
+          {
+            name: "외부 공격표면 (EASM)",
+            tone: easmConfiguredCount > 0 || easmDomainCount > 0 ? "live" : "neutral",
+            status: easmConfiguredCount > 0
+              ? `BYOK ${easmConfiguredCount}/${easmTotalCount}`
+              : (easmDomainCount > 0 ? `Tier 1 (${easmDomainCount})` : "패시브 대기"),
+            meta: `캐시 ${Number(easm?.cached_live_observations || 0)}건 · 읽기 전용 · 시크릿 미노출`
           }
         ];
 

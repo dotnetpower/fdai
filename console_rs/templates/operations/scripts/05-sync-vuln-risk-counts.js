@@ -39,10 +39,26 @@
             mkBadge("neutral", "사전 점검 신호 미측정", true)
           );
         } else {
+          const easmProj = VR_BACKEND_SUMMARY?.easm_outside_in_projection && typeof VR_BACKEND_SUMMARY.easm_outside_in_projection === "object"
+            ? VR_BACKEND_SUMMARY.easm_outside_in_projection
+            : null;
+          const easmTotal = Number(easmProj?.tier_counts?.total || 0);
+          const easmShadow = Number(easmProj?.reconciliation_counts?.unmanaged_shadow_it || 0);
+          const _easmEn = String(document.documentElement.lang || "").toLowerCase().startsWith("en");
+          const easmBadge = easmTotal > 0
+            ? mkBadge(
+                easmShadow > 0 ? "sec" : "sre",
+                _easmEn
+                  ? `External Exposure · EASM ${opsFormatNumber(easmTotal)}${easmShadow > 0 ? ` (Shadow IT ${opsFormatNumber(easmShadow)})` : ""}`
+                  : `외부 노출 · EASM ${opsFormatNumber(easmTotal)}건${easmShadow > 0 ? ` (Shadow IT ${opsFormatNumber(easmShadow)})` : ""}`,
+                true
+              )
+            : mkBadge("neutral", _easmEn ? "External Exposure · EASM not collected (0)" : "외부 노출 · EASM 미수집 (0건)", true);
           covEl.replaceChildren(
             mkBadge("sec", `확인된 취약점 ${opsFormatNumber(confCnt)}건 (${isLiveDataMode() ? "실측" : "CVE·KEV"})`, true),
             mkBadge("sre", `노출 · 연계 위험 ${opsFormatNumber(latCnt)}건 (의존성·경로)`, true),
-            mkBadge("human", `사전 점검 신호 ${opsFormatNumber(predCnt)}건 (취약점 미합산)`, true)
+            mkBadge("human", `사전 점검 신호 ${opsFormatNumber(predCnt)}건 (취약점 미합산)`, true),
+            easmBadge
           );
         }
       }

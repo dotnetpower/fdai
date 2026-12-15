@@ -497,6 +497,22 @@ Action boundary: Notification only (approval required in Console)</pre>
                     </fieldset>
                   </div>
                 </div>
+                <div class="settings-group" id="slEasmConnectorsGroup" data-sl-item-id="integration:easm-byok">
+                  <div class="card-head">
+                    <div>
+                      <div class="insp-title">외부 공격표면 (EASM) 패시브 감지 · BYOK 커넥터</div>
+                      <p class="card-desc">Tier 1 패시브 OSINT(CT 로그 · DNS/TLS)와 읽기 전용 Tier 2 BYOK 외부 스캔 커넥터의 환경변수 바인딩 상태를 표시합니다. API 키는 브라우저나 DB에 저장되지 않습니다.</p>
+                    </div>
+                    <span class="cs-status-inline tone-neutral" id="slEasmConnectorBadge"><span class="cs-dot"></span>확인 중</span>
+                  </div>
+                  <div class="sl-venue-strip" id="slEasmSummaryStrip" role="status" aria-live="polite">
+                    <div class="sl-venue-item"><span>Tier 1 패시브 도메인</span><strong id="slEasmTier1State">확인 중</strong></div>
+                    <div class="sl-venue-item"><span>BYOK 연결 수</span><strong class="cell-num" id="slEasmByokCount">0 / 5</strong></div>
+                    <div class="sl-venue-item"><span>실시간 캐시 관측</span><strong class="cell-num" id="slEasmCachedCount">0건</strong></div>
+                    <div class="sl-venue-item"><span>시크릿 격리</span><strong id="slEasmSecretGuard">환경변수 전용 · 미노출</strong></div>
+                  </div>
+                  <div id="slEasmProviderList" style="display:grid;gap:8px"></div>
+                </div>
                 </div>
                 <aside class="insp-card cs-sticky-aside sl-int-status-aside" id="slIntLiveSidebar" aria-label="외부 연동 채널 실측 연결 현황">
                   <div class="card-head">
