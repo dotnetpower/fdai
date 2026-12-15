@@ -75,12 +75,19 @@
         syncDocStudioInspector(doc);
       }
     }
-    let docVisibleLimit = 15;
+    let docVisibleLimit = 25;
+    let docPage = 1;
+    let docLastFilterSig = "";
     function renderDocsTable() {
       const tbody = document.getElementById("govDocTbody");
       if (!tbody) return;
       const q = (document.getElementById("govDocSearch")?.value || "").trim().toLowerCase();
       const stFilter = typeof activeDocStatusFilter === "string" ? activeDocStatusFilter : "all";
+      const filterSig = `${activeDocCol}|${stFilter}|${q}`;
+      if (docLastFilterSig !== filterSig) {
+        docLastFilterSig = filterSig;
+        docPage = 1;
+      }
       const rows = DOCS.filter((d) => {
         if (activeDocCol !== "all" && d.collection !== activeDocCol) return false;
         if (stFilter === "user" && d.origin !== "user") return false;
@@ -91,10 +98,10 @@
       });
       const chips = [];
       if (activeDocCol !== "all") chips.push({ label: `컬렉션: ${hCollection(activeDocCol)}`, onRemove: () => { document.querySelector('#govDocWorkbench [data-doc-col="all"]')?.click(); } });
-      if (q) chips.push({ label: `검색: ${q}`, onRemove: () => { const i = document.getElementById("govDocSearch"); if (i) i.value = ""; docVisibleLimit = 25; renderDocsTable(); } });
+      if (q) chips.push({ label: `검색: ${q}`, onRemove: () => { const i = document.getElementById("govDocSearch"); if (i) i.value = ""; docPage = 1; renderDocsTable(); } });
       renderActiveFilterBar("govDocActiveFilters", chips, () => {
         const i = document.getElementById("govDocSearch"); if (i) i.value = "";
-        docVisibleLimit = 25;
+        docPage = 1;
         document.querySelector('#govDocWorkbench [data-doc-col="all"]')?.click();
       });
       clearEl(tbody);
@@ -106,7 +113,7 @@
         const tr = mkEl("tr");
         const resetDocs = isEmptyDataset ? null : () => {
           const i = document.getElementById("govDocSearch"); if (i) i.value = "";
-          docVisibleLimit = 25;
+          docPage = 1;
           if (window.FdaiUrlState && activeGovernancePanelId() === "documents") {
             window.FdaiUrlState.set({ q: null, col: null });
           }
@@ -120,8 +127,11 @@
         if (isEmptyDataset) clearDocPreview("선택된 문서 없음", msg);
         return;
       }
-      if (!rows.some((d) => d.id === selectedDocId)) selectedDocId = rows[0].id;
-      const pageSlice = rows.slice(0, docVisibleLimit);
+      const docTotalPages = Math.max(1, Math.ceil(rows.length / docVisibleLimit));
+      docPage = Math.max(1, Math.min(docTotalPages, docPage));
+      const docStart = (docPage - 1) * docVisibleLimit;
+      const pageSlice = rows.slice(docStart, docStart + docVisibleLimit);
+      if (!pageSlice.some((d) => d.id === selectedDocId) && pageSlice.length) selectedDocId = pageSlice[0].id;
       const frag = document.createDocumentFragment();
       pageSlice.forEach((d) => {
         const tr = mkEl("tr", {
@@ -159,20 +169,25 @@
       });
       tbody.appendChild(frag);
       const pager = document.getElementById("govDocPager");
-      if (pager) {
-        clearEl(pager);
-        if (rows.length > pageSlice.length) {
-          pager.appendChild(mkEl("span", null, `표시 ${pageSlice.length} / ${rows.length}건`));
-          const moreBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm" }, `+25건 더 보기 (남은 ${rows.length - pageSlice.length}건)`);
-          moreBtn.addEventListener("click", () => {
-            docVisibleLimit += 25;
+      if (pager && typeof window.fdaiRenderTablePager === "function") {
+        window.fdaiRenderTablePager(pager, {
+          total: rows.length,
+          page: docPage,
+          pageSize: docVisibleLimit,
+          pageSizes: [25, 50, 100],
+          sticky: true,
+          hideWhenSinglePage: true,
+          ariaLabel: "운영 문서 목록 페이지 이동",
+          onPageChange: (nextPage) => {
+            docPage = nextPage;
             renderDocsTable();
-          });
-          pager.appendChild(moreBtn);
-          pager.hidden = false;
-        } else {
-          pager.hidden = true;
-        }
+          },
+          onPageSizeChange: (nextSize) => {
+            docVisibleLimit = nextSize;
+            docPage = 1;
+            renderDocsTable();
+          }
+        });
       }
       renderDocPreview(rows.find((d) => d.id === selectedDocId) || rows[0]);
     }

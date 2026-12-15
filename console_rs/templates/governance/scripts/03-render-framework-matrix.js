@@ -119,9 +119,12 @@
       if (!tbody) return;
       if (window.__govFwLastKey !== `${domCacheKey}|${domVal}|${tierVal}|${q}`) {
         window.__govFwLastKey = `${domCacheKey}|${domVal}|${tierVal}|${q}`;
-        window.__govFwLimit = 15;
+        window.__govFwPage = 1;
       }
-      const fwLim = window.__govFwLimit || 15;
+      const fwPageSize = Number(window.__govFwPageSize || 25);
+      const fwTotalPages = Math.max(1, Math.ceil(rows.length / fwPageSize));
+      const fwPage = Math.max(1, Math.min(fwTotalPages, Number(window.__govFwPage || 1)));
+      window.__govFwPage = fwPage;
       clearEl(tbody);
       if (!rows.length) {
         const tr = mkEl("tr");
@@ -132,7 +135,8 @@
         if (fw.notMeasured) clearRuleInspector("프레임워크 기준 미측정", fw.emptyMessage || "프레임워크 원장에 연결할 수 없습니다.");
         return;
       }
-      const fwSlice = rows.slice(0, fwLim);
+      const fwStart = (fwPage - 1) * fwPageSize;
+      const fwSlice = rows.slice(fwStart, fwStart + fwPageSize);
       const frag = document.createDocumentFragment();
       fwSlice.forEach((it, idx) => {
         const dispTitle = fwDisplayTitle(it);
@@ -167,20 +171,27 @@
       });
       tbody.appendChild(frag);
       const fwPager = document.getElementById("govFwPager");
-      if (fwPager) {
-        clearEl(fwPager);
-        if (rows.length > fwSlice.length) {
-          fwPager.appendChild(mkEl("span", null, `표시 ${fwSlice.length} / ${rows.length}개 기준`));
-          const moreBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm" }, `+20건 더 보기 (남은 ${rows.length - fwSlice.length}건)`);
-          moreBtn.addEventListener("click", () => {
-            window.__govFwLimit = (window.__govFwLimit || 15) + 20;
+      if (fwPager && typeof window.fdaiRenderTablePager === "function") {
+        window.fdaiRenderTablePager(fwPager, {
+          total: rows.length,
+          page: fwPage,
+          pageSize: fwPageSize,
+          pageSizes: [25, 50, 100],
+          itemUnit: "개 기준",
+          sticky: true,
+          hideWhenSinglePage: true,
+          ariaLabel: "표준 기준 평가 목록 페이지 이동",
+          onPageChange: (nextPage) => {
+            window.__govFwPage = nextPage;
             renderFrameworkMatrix(fwKey);
-          });
-          fwPager.appendChild(moreBtn);
-          fwPager.hidden = false;
-        } else {
-          fwPager.hidden = true;
-        }
+            document.getElementById("govFwToolbar")?.scrollIntoView({ behavior: "smooth", block: "start" });
+          },
+          onPageSizeChange: (nextSize) => {
+            window.__govFwPageSize = nextSize;
+            window.__govFwPage = 1;
+            renderFrameworkMatrix(fwKey);
+          }
+        });
       }
       renderInspectorControl(fwKey, fwSlice[0]);
     }
@@ -405,7 +416,8 @@
       if (!isAdv && window.fdaiAdvisor && typeof window.fdaiAdvisor.closeDrawer === "function") window.fdaiAdvisor.closeDrawer();
       const railUrlPatch = { framework: isOverview ? null : (isFw ? railKey.replace(/^fw-/, "") : (railKey === "rules-all" ? "rules-all" : railKey)) };
       if (!isAdv || resetFilters) Object.assign(railUrlPatch, { adv_pillar: null, adv_rule: null, adv_viewing: null, adv_sort: null, advisor_view: null });
-      if (!isSec || resetFilters) Object.assign(railUrlPatch, { sec_q: null, sec_sev: null, sec_exp: null, sec_pri: null, sec_rt: null, sec_page: null });
+      if (!isSec || resetFilters) Object.assign(railUrlPatch, { sec_q: null, sec_sev: null, sec_exp: null, sec_pri: null, sec_rt: null, sec_page: null, sec_limit: null });
+      else if (railKey !== "sec-cves") Object.assign(railUrlPatch, { sec_page: null, sec_limit: null });
       if (!isFw || resetFilters) Object.assign(railUrlPatch, { fw_q: null, fw_domain: null, fw_tier: null });
       if (isOverview || isFw || isSec || isAdv || resetFilters) {
         Object.assign(railUrlPatch, { q: null, cat: null, sev: null, src: null, mode: null, act: null, shield_family: null });
@@ -689,7 +701,7 @@
         window.FdaiUrlState.set({
           q: null, cat: null, sev: null, src: null, mode: null, act: null,
           framework: null, fw_q: null, fw_domain: null, fw_tier: null,
-          shield_family: null, sec_q: null, sec_sev: null, sec_exp: null, sec_pri: null, sec_rt: null, sec_page: null
+          shield_family: null, sec_q: null, sec_sev: null, sec_exp: null, sec_pri: null, sec_rt: null, sec_page: null, sec_limit: null
         });
       }
       if (typeof activeRail === "string" && activeRail !== "rules-all" && typeof activateRulesRail === "function") {

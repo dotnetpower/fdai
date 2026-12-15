@@ -1121,21 +1121,78 @@
         });
       });
       var pager = $("demoPager");
-      var pagerPage = 1;
+      var pagerPage = 3;
+      var pagerSize = 50;
+      var pagerTotal = 13904;
+      function buildDemoPagerTokens(cur, maxP) {
+        if (maxP <= 7) {
+          var a = [];
+          for (var i = 1; i <= maxP; i += 1) a.push(i);
+          return a;
+        }
+        if (cur <= 4) return [1, 2, 3, 4, 5, "…", maxP];
+        if (cur >= maxP - 3) return [1, "…", maxP - 4, maxP - 3, maxP - 2, maxP - 1, maxP];
+        return [1, "…", cur - 1, cur, cur + 1, "…", maxP];
+      }
       function syncPager() {
-        var total = 271;
-        var size = 25;
-        var pages = Math.ceil(total / size);
-        setText($("demoPagerRange"), "표시 " + ((pagerPage - 1) * size + 1) + "\u2013" + Math.min(total, pagerPage * size) + " / " + total + "건 (.cs-table-pager)");
-        setText($("demoPagerPage"), pagerPage + " / " + pages);
+        var pages = Math.max(1, Math.ceil(pagerTotal / pagerSize));
+        pagerPage = Math.max(1, Math.min(pages, pagerPage));
+        var start = (pagerPage - 1) * pagerSize + 1;
+        var end = Math.min(pagerTotal, pagerPage * pagerSize);
+        var rangeEl = $("demoPagerRange");
+        if (rangeEl) {
+          rangeEl.textContent = "표시 " + start.toLocaleString("ko-KR") + "\u2013" + end.toLocaleString("ko-KR") + " / 전체 " + pagerTotal.toLocaleString("ko-KR") + "건 (.cs-table-pager · window.fdaiRenderTablePager)";
+        }
+        setText($("demoPagerPage"), "/ " + pages.toLocaleString("ko-KR"));
+        var jumpInp = $("demoPagerJumpInput");
+        if (jumpInp) {
+          jumpInp.max = String(pages);
+          jumpInp.value = String(pagerPage);
+        }
+        var first = $("demoPagerFirst");
         var prev = $("demoPagerPrev");
         var next = $("demoPagerNext");
+        var last = $("demoPagerLast");
+        if (first) first.disabled = pagerPage <= 1;
         if (prev) prev.disabled = pagerPage <= 1;
         if (next) next.disabled = pagerPage >= pages;
+        if (last) last.disabled = pagerPage >= pages;
+        var nums = $("demoPagerNums");
+        if (nums) {
+          nums.textContent = "";
+          buildDemoPagerTokens(pagerPage, pages).forEach(function (tok) {
+            if (tok === "…") {
+              var sp = doc.createElement("span");
+              sp.className = "cs-pager-ellipsis";
+              sp.textContent = "…";
+              nums.appendChild(sp);
+            } else {
+              var b = doc.createElement("button");
+              b.type = "button";
+              b.className = "cs-pager-btn" + (tok === pagerPage ? " is-active" : "");
+              if (tok === pagerPage) b.setAttribute("aria-current", "page");
+              b.textContent = String(tok);
+              on(b, "click", function () { pagerPage = tok; syncPager(); });
+              nums.appendChild(b);
+            }
+          });
+        }
       }
       if (pager) {
+        on($("demoPagerFirst"), "click", function () { pagerPage = 1; syncPager(); });
         on($("demoPagerPrev"), "click", function () { pagerPage = Math.max(1, pagerPage - 1); syncPager(); });
-        on($("demoPagerNext"), "click", function () { pagerPage = Math.min(11, pagerPage + 1); syncPager(); });
+        on($("demoPagerNext"), "click", function () { pagerPage = Math.min(Math.ceil(pagerTotal / pagerSize), pagerPage + 1); syncPager(); });
+        on($("demoPagerLast"), "click", function () { pagerPage = Math.ceil(pagerTotal / pagerSize); syncPager(); });
+        on($("demoPagerSize"), "change", function () {
+          var v = Number($("demoPagerSize").value);
+          if (v > 0) { pagerSize = v; pagerPage = 1; syncPager(); }
+        });
+        on($("demoPagerJumpForm"), "submit", function (ev) {
+          ev.preventDefault();
+          var v = Math.floor(Number($("demoPagerJumpInput").value));
+          if (Number.isFinite(v)) { pagerPage = v; syncPager(); }
+        });
+        syncPager();
       }
       var optionBtns = $$("#demoOptions .cs-option-col");
       optionBtns.forEach(function (btn) { on(btn, "click", function () { pressOnly(optionBtns, btn); }); });

@@ -756,9 +756,13 @@
           if (spri) spri.value = params.sec_pri || "ALL";
           const srt = document.getElementById("govSecCveRuntimeOnly");
           if (srt) srt.checked = params.sec_rt === "1" || params.sec_rt === "true";
+          const slim = Number(params.sec_limit || "");
+          if (SEC_CVE_LIMIT_OPTIONS.includes(slim)) {
+            secCveLimit = slim;
+          }
           const spg = Number(params.sec_page || "1");
           secCveOffset = Number.isFinite(spg) && spg > 1
-            ? (Math.floor(spg) - 1) * SEC_CVE_LIMIT
+            ? (Math.floor(spg) - 1) * secCveLimit
             : 0;
           const advisorLink = params.framework === "adv-waf" || params.adv_pillar || params.adv_rule || params.adv_viewing || params.adv_sort || params.advisor_view;
           if (!advisorLink && window.fdaiAdvisor && typeof window.fdaiAdvisor.resetRulesFilters === "function") {

@@ -1047,9 +1047,23 @@
       return s;
     }
 
-    function buildTablePager(totalRows, pageSize, currentPage, onPageChange) {
+    function buildTablePager(totalRows, pageSize, currentPage, onPageChange, opts) {
       const totalPages = Math.max(1, Math.ceil(totalRows / pageSize));
       const safePage = Math.max(1, Math.min(totalPages, currentPage));
+      if (typeof window.fdaiRenderTablePager === "function") {
+        const host = document.createElement("div");
+        window.fdaiRenderTablePager(host, {
+          total: totalRows,
+          page: safePage,
+          pageSize,
+          pageSizes: opts?.pageSizes,
+          sticky: Boolean(opts?.sticky),
+          ariaLabel: opts?.ariaLabel || "테이블 페이지 이동",
+          onPageChange,
+          onPageSizeChange: opts?.onPageSizeChange
+        });
+        return host;
+      }
       const startIdx = totalRows ? (safePage - 1) * pageSize + 1 : 0;
       const endIdx = Math.min(totalRows, safePage * pageSize);
       const prevBtn = domEl("button", {

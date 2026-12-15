@@ -1447,6 +1447,238 @@
       return strip;
     };
 
+    function buildTablePagerTokens(currentPage, totalPages) {
+      if (totalPages <= 7) {
+        const all = [];
+        for (let i = 1; i <= totalPages; i += 1) all.push(i);
+        return all;
+      }
+      if (currentPage <= 4) {
+        return [1, 2, 3, 4, 5, "…", totalPages];
+      }
+      if (currentPage >= totalPages - 3) {
+        return [1, "…", totalPages - 4, totalPages - 3, totalPages - 2, totalPages - 1, totalPages];
+      }
+      return [1, "…", currentPage - 1, currentPage, currentPage + 1, "…", totalPages];
+    }
+
+    function ensureTablePagerKeyboardListener() {
+      if (window.__fdaiTablePagerKbdWired) return;
+      window.__fdaiTablePagerKbdWired = true;
+      document.addEventListener("keydown", (ev) => {
+        if (!ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+        if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+        const active = document.activeElement;
+        if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT" || active.isContentEditable)) {
+          return;
+        }
+        const candidates = Array.from(document.querySelectorAll('.cs-table-pager[data-pager-kbd="1"]'));
+        const host = candidates.find((el) => !el.hidden && el.offsetParent !== null && el.getAttribute("aria-busy") !== "true");
+        if (!host || typeof host.__fdaiPagerStep !== "function") return;
+        const delta = ev.key === "ArrowLeft" ? -1 : 1;
+        if (host.__fdaiPagerStep(delta)) {
+          ev.preventDefault();
+        }
+      });
+    }
+
+    window.fdaiRenderTablePager = function fdaiRenderTablePager(hostEl, cfg) {
+      if (!hostEl) return null;
+      const opt = cfg && typeof cfg === "object" ? cfg : {};
+      const total = Math.max(0, Number(opt.total || 0));
+      const pageSize = Math.max(1, Number(opt.pageSize || 25));
+      const totalPages = total > 0 ? Math.max(1, Math.ceil(total / pageSize)) : 1;
+      const currentPage = total > 0 ? Math.max(1, Math.min(totalPages, Math.floor(Number(opt.page || 1)))) : 1;
+      const pageSizes = Array.isArray(opt.pageSizes) && opt.pageSizes.length > 1
+        ? opt.pageSizes.map((n) => Math.max(1, Number(n))).filter((n, idx, arr) => Number.isFinite(n) && arr.indexOf(n) === idx)
+        : null;
+      const loading = Boolean(opt.loading);
+      const onPageChange = typeof opt.onPageChange === "function" ? opt.onPageChange : null;
+      const onPageSizeChange = typeof opt.onPageSizeChange === "function" ? opt.onPageSizeChange : null;
+      const minSelectableSize = pageSizes ? Math.min.apply(null, pageSizes) : pageSize;
+
+      hostEl.classList.add("cs-table-pager");
+      hostEl.classList.toggle("is-sticky", Boolean(opt.sticky));
+      hostEl.setAttribute("role", "navigation");
+      hostEl.setAttribute("aria-label", String(opt.ariaLabel || tUi("테이블 페이지 이동", "Table pagination")));
+      hostEl.setAttribute("aria-busy", loading ? "true" : "false");
+
+      if (opt.hideWhenSinglePage && total <= minSelectableSize && totalPages <= 1) {
+        hostEl.textContent = "";
+        hostEl.hidden = true;
+        hostEl.removeAttribute("data-pager-kbd");
+        hostEl.__fdaiPagerStep = null;
+        return hostEl;
+      }
+
+      hostEl.hidden = false;
+      hostEl.textContent = "";
+
+      const fmtN = (n) => Number(n || 0).toLocaleString(document.documentElement.lang === "en" ? "en-US" : "ko-KR");
+      const unitKo = opt.itemUnit != null ? String(opt.itemUnit) : tUi("건", " items");
+      const startIdx = total > 0 ? ((currentPage - 1) * pageSize) + 1 : 0;
+      const endIdx = total > 0 ? Math.min(total, currentPage * pageSize) : 0;
+
+      const meta = document.createElement("div");
+      meta.className = "cs-table-pager-meta";
+
+      const summary = document.createElement("span");
+      summary.className = "cs-table-pager-summary";
+      summary.setAttribute("aria-live", "polite");
+      if (total > 0) {
+        const prefix = document.createTextNode(tUi("표시 ", "Showing "));
+        const rangeStrong = document.createElement("strong");
+        rangeStrong.textContent = `${fmtN(startIdx)}–${fmtN(endIdx)}`;
+        const mid = document.createTextNode(` / ${tUi("전체 ", "of ")}${fmtN(total)}${unitKo}`);
+        summary.append(prefix, rangeStrong, mid);
+        if (opt.contextLabel) {
+          summary.appendChild(document.createTextNode(` (${String(opt.contextLabel)})`));
+        }
+      } else {
+        summary.textContent = tUi(`표시 0 / 전체 0${unitKo}`, `Showing 0 / 0${unitKo}`);
+      }
+      meta.appendChild(summary);
+
+      if (pageSizes && onPageSizeChange) {
+        const sizeWrap = document.createElement("label");
+        sizeWrap.className = "cs-table-pager-size";
+        const sel = document.createElement("select");
+        sel.setAttribute("aria-label", tUi("페이지당 표시 건수", "Items per page"));
+        sel.disabled = loading;
+        const sizesWithCur = pageSizes.includes(pageSize) ? pageSizes : [...pageSizes, pageSize].sort((a, b) => a - b);
+        sizesWithCur.forEach((sz) => {
+          const o = document.createElement("option");
+          o.value = String(sz);
+          o.textContent = `${sz}${tUi("건씩", " / page")}`;
+          if (sz === pageSize) o.selected = true;
+          sel.appendChild(o);
+        });
+        sel.addEventListener("change", () => {
+          const nextSz = Number(sel.value);
+          if (Number.isFinite(nextSz) && nextSz > 0 && nextSz !== pageSize) {
+            onPageSizeChange(nextSz);
+          }
+        });
+        sizeWrap.appendChild(sel);
+        meta.appendChild(sizeWrap);
+      }
+
+      hostEl.appendChild(meta);
+
+      const controls = document.createElement("div");
+      controls.className = "cs-table-pager-controls";
+
+      const goTo = (targetPage) => {
+        if (!onPageChange || loading) return;
+        const clamped = Math.max(1, Math.min(totalPages, Math.floor(Number(targetPage) || 1)));
+        if (clamped === currentPage) return;
+        onPageChange(clamped);
+      };
+
+      const mkBtn = (label, ariaLabel, target, disabled, isActive) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = `cs-pager-btn${isActive ? " is-active" : ""}`;
+        b.setAttribute("data-action-surface", "none");
+        b.textContent = label;
+        if (ariaLabel) b.setAttribute("aria-label", ariaLabel);
+        if (isActive) b.setAttribute("aria-current", "page");
+        b.disabled = Boolean(disabled || loading || !onPageChange);
+        if (!b.disabled && target != null) {
+          b.addEventListener("click", () => goTo(target));
+        }
+        return b;
+      };
+
+      if (totalPages > 5) {
+        controls.appendChild(mkBtn("«", tUi("첫 페이지", "First page"), 1, currentPage <= 1, false));
+      }
+      controls.appendChild(mkBtn("‹", tUi("이전 페이지", "Previous page"), currentPage - 1, currentPage <= 1, false));
+
+      const tokens = buildTablePagerTokens(currentPage, totalPages);
+      tokens.forEach((tok) => {
+        if (tok === "…") {
+          const sp = document.createElement("span");
+          sp.className = "cs-pager-ellipsis";
+          sp.setAttribute("aria-hidden", "true");
+          sp.textContent = "…";
+          controls.appendChild(sp);
+        } else {
+          controls.appendChild(
+            mkBtn(
+              String(tok),
+              tUi(`${tok}페이지로 이동`, `Go to page ${tok}`),
+              tok,
+              false,
+              tok === currentPage
+            )
+          );
+        }
+      });
+
+      controls.appendChild(mkBtn("›", tUi("다음 페이지", "Next page"), currentPage + 1, currentPage >= totalPages, false));
+      if (totalPages > 5) {
+        controls.appendChild(mkBtn("»", tUi("마지막 페이지", "Last page"), totalPages, currentPage >= totalPages, false));
+      }
+
+      const showJump = opt.showJump !== undefined ? Boolean(opt.showJump) : totalPages >= 6;
+      if (showJump && onPageChange) {
+        const jumpWrap = document.createElement("form");
+        jumpWrap.className = "cs-pager-jump";
+        jumpWrap.setAttribute("aria-label", tUi("페이지 직접 이동", "Jump to page"));
+        const inp = document.createElement("input");
+        inp.type = "number";
+        inp.className = "cs-pager-jump-input";
+        inp.min = "1";
+        inp.max = String(totalPages);
+        inp.step = "1";
+        inp.value = String(currentPage);
+        inp.disabled = loading;
+        inp.setAttribute("aria-label", tUi(`페이지 번호 입력 (1~${fmtN(totalPages)})`, `Enter page number (1 to ${fmtN(totalPages)})`));
+        const totalSpan = document.createElement("span");
+        totalSpan.className = "cs-pager-jump-total";
+        totalSpan.textContent = `/ ${fmtN(totalPages)}`;
+        const submitJump = (ev) => {
+          if (ev) ev.preventDefault();
+          const parsed = Math.floor(Number(inp.value));
+          if (!Number.isFinite(parsed)) {
+            inp.value = String(currentPage);
+            return;
+          }
+          const clamped = Math.max(1, Math.min(totalPages, parsed));
+          inp.value = String(clamped);
+          if (clamped !== currentPage) goTo(clamped);
+        };
+        jumpWrap.addEventListener("submit", submitJump);
+        const goBtn = document.createElement("button");
+        goBtn.type = "submit";
+        goBtn.className = "cs-pager-btn";
+        goBtn.setAttribute("data-action-surface", "none");
+        goBtn.textContent = tUi("이동", "Go");
+        goBtn.disabled = loading;
+        jumpWrap.append(inp, totalSpan, goBtn);
+        controls.appendChild(jumpWrap);
+      }
+
+      hostEl.appendChild(controls);
+
+      if (opt.keyboardNav !== false && onPageChange && totalPages > 1) {
+        ensureTablePagerKeyboardListener();
+        hostEl.setAttribute("data-pager-kbd", "1");
+        hostEl.__fdaiPagerStep = (delta) => {
+          const next = currentPage + delta;
+          if (next < 1 || next > totalPages) return false;
+          goTo(next);
+          return true;
+        };
+      } else {
+        hostEl.removeAttribute("data-pager-kbd");
+        hostEl.__fdaiPagerStep = null;
+      }
+
+      return hostEl;
+    };
+
     // W4-008: Executive Brief Markdown Export for current view
     window.fdaiExportExecutiveBrief = function fdaiExportExecutiveBrief() {
       try {

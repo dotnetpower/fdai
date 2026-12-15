@@ -424,12 +424,20 @@ az network nic show --name nic-prod-vm-01 \
                   </div>
                 </div>
               </div>
-              <div class="cs-table-pager" style="border:1px solid var(--cs-hairline);border-radius:8px;">
-                <span>표시 1–25 / 271건 (.cs-table-pager)</span>
+              <div class="cs-table-pager" style="border:1px solid var(--cs-hairline);border-radius:8px;" role="navigation" aria-label="테이블 페이지 이동 예시">
+                <span>표시 <strong>101–150</strong> / 전체 13,904건 · 50건씩 (.cs-table-pager)</span>
                 <div class="cs-table-pager-controls">
-                  <button type="button" class="cs-btn cs-btn-sm" disabled title="첫 페이지입니다" data-ut-tip="첫 페이지입니다">이전</button>
-                  <span>1 / 11</span>
-                  <button type="button" class="cs-btn cs-btn-sm">다음</button>
+                  <button type="button" class="cs-pager-btn" aria-label="첫 페이지">«</button>
+                  <button type="button" class="cs-pager-btn" aria-label="이전 페이지">‹</button>
+                  <button type="button" class="cs-pager-btn">1</button>
+                  <button type="button" class="cs-pager-btn">2</button>
+                  <button type="button" class="cs-pager-btn is-active" aria-current="page">3</button>
+                  <button type="button" class="cs-pager-btn">4</button>
+                  <button type="button" class="cs-pager-btn">5</button>
+                  <span style="padding:0 4px">…</span>
+                  <button type="button" class="cs-pager-btn">279</button>
+                  <button type="button" class="cs-pager-btn" aria-label="다음 페이지">›</button>
+                  <button type="button" class="cs-pager-btn" aria-label="마지막 페이지">»</button>
                 </div>
               </div>
               <div style="display:grid;gap:10px;padding:12px 14px;border:1px solid var(--cs-hairline);border-radius:8px;background:var(--cs-card);">

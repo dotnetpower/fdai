@@ -28,7 +28,16 @@
     let secUnknownCache = null;
     let secCveOffset = 0;
     let secCveReqSeq = 0;
-    const SEC_CVE_LIMIT = 40;
+    const SEC_CVE_LIMIT_OPTIONS = [25, 50, 100];
+    const SEC_CVE_DEFAULT_LIMIT = 50;
+    let secCveLimit = (() => {
+      try {
+        const saved = Number(localStorage.getItem("fdai.gov.secCveLimit") || "");
+        return SEC_CVE_LIMIT_OPTIONS.includes(saved) ? saved : SEC_CVE_DEFAULT_LIMIT;
+      } catch (_e) {
+        return SEC_CVE_DEFAULT_LIMIT;
+      }
+    })();
     let pendingSecPostureReq = null;
 
     let liveOntologyItems = [];
