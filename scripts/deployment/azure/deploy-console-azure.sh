@@ -89,6 +89,14 @@ validate_safe_slug() {
   fi
 }
 
+validate_azure_resource_group() {
+  local label="$1" val="$2"
+  if [[ ! "$val" =~ ^[A-Za-z0-9][A-Za-z0-9._()-]{0,89}$ || "$val" == *. || "$val" == *..* ]]; then
+    echo "ERROR: invalid ${label} '${val}' (must start with [A-Za-z0-9], 1..90 chars of [A-Za-z0-9._()-], no trailing '.' or '..')" >&2
+    exit 2
+  fi
+}
+
 validate_azure_region() {
   local val="$1"
   if [[ ! "$val" =~ ^[a-z0-9]{3,40}$ ]]; then
@@ -202,7 +210,7 @@ if [[ "$DATABASE_MODE" == "self-hosted" && -n "$EXISTING_PG_SERVER" ]]; then
 fi
 
 [[ -n "$REGION" ]] && validate_azure_region "$REGION"
-[[ -n "$RG" ]] && validate_safe_slug "--resource-group" "$RG"
+[[ -n "$RG" ]] && validate_azure_resource_group "--resource-group" "$RG"
 [[ -n "$ACR_NAME" ]] && validate_safe_slug "--acr-name" "$ACR_NAME"
 [[ -n "$ENTRA_APP_NAME" ]] && validate_safe_slug "--entra-app-name" "$ENTRA_APP_NAME"
 [[ -n "$CUSTOM_DOMAIN" ]] && validate_safe_slug "--custom-domain" "$CUSTOM_DOMAIN"

@@ -825,19 +825,46 @@ pub fn build_inspect_summary(
 
 #[must_use]
 pub fn build_rollback_plan_payload(runtime: &str, db: &str, region: &str, edition: &str) -> Value {
+    build_rollback_plan_payload_with_target(runtime, db, region, edition, None)
+}
+
+#[must_use]
+pub fn build_rollback_plan_payload_with_target(
+    runtime: &str,
+    db: &str,
+    region: &str,
+    edition: &str,
+    resource_group: Option<&str>,
+) -> Value {
+    let rg_opt = resource_group.map(str::trim).filter(|s| !s.is_empty());
+    let inspect_rg_cmd = match rg_opt {
+        Some(rg) => format!("az group show -n {rg} -o table"),
+        None => format!(
+            "az group list --query \"[?location=='{region}' && starts_with(name, 'rg-fdai')]\" -o table"
+        ),
+    };
+    let rollback_cmd = if runtime == "container-apps" {
+        match rg_opt {
+            Some(rg) => format!("az containerapp revision list -g {rg} -n ca-fdai-console-v4 -o table"),
+            None => String::from("az containerapp revision list -g <rg> -n ca-fdai-console-v4 -o table"),
+        }
+    } else {
+        String::from("kubectl -n fdai rollout history deployment/fdai-console-v4")
+    };
     json!({
         "schema_version": "fdai.bootstrap-rollback-plan.v1",
         "destructive_auto_delete": false,
         "runtime_platform": runtime,
         "database_placement": db,
         "region": region,
+        "resource_group": rg_opt,
         "edition": edition,
         "steps": [
             {
                 "step": 1,
                 "title": "Inspect retained Azure resource group state",
                 "title_ko": "보존된 Azure 리소스 그룹 상태 점검",
-                "command": format!("az group list --query \"[?location=='{region}' && starts_with(name, 'rg-fdai')]\" -o table"),
+                "command": inspect_rg_cmd,
             },
             {
                 "step": 2,
@@ -849,11 +876,7 @@ pub fn build_rollback_plan_payload(runtime: &str, db: &str, region: &str, editio
                 "step": 3,
                 "title": "Roll back Container App / AKS revision without deleting PostgreSQL data",
                 "title_ko": "PostgreSQL 데이터를 유지한 채 이전 정상 리비전으로 안전 복구",
-                "command": if runtime == "container-apps" {
-                    "az containerapp revision list -g <rg> -n <app> -o table"
-                } else {
-                    "kubectl -n fdai rollout history deployment/fdai-console-v4"
-                },
+                "command": rollback_cmd,
             },
         ],
     })

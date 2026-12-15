@@ -8,7 +8,7 @@
 //! - Strict boolean `approved` + `request_id` + `review_id` + constant-time `digest` & `confirmation` verification.
 
 use crate::hub_bootstrap_exec::{
-    build_bootstrap_telemetry, build_inspect_summary, build_rollback_plan_payload,
+    build_bootstrap_telemetry, build_inspect_summary, build_rollback_plan_payload_with_target,
     classify_bootstrap_failure, extract_verified_console_url, prepare_exec_spec_with_target,
     probe_active_azure_accounts_with_preference, probe_local_toolchain,
     probe_workstation_azure_accounts, run_az_login_interactive, run_exec_spec,
@@ -110,13 +110,17 @@ pub fn validate_azure_resource_group(raw: &str) -> Result<String, &'static str> 
     if trimmed.is_empty() {
         return Ok(String::new());
     }
-    if trimmed.len() > 90 || trimmed.ends_with('.') {
+    if trimmed.len() > 90
+        || !trimmed.as_bytes()[0].is_ascii_alphanumeric()
+        || trimmed.ends_with('.')
+        || trimmed.contains("..")
+    {
         return Err("invalid_resource_group");
     }
     let valid_chars = trimmed.bytes().all(|b| {
         b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'(' | b')')
     });
-    if !valid_chars || trimmed.contains("..") {
+    if !valid_chars {
         return Err("invalid_resource_group");
     }
     Ok(trimmed.to_string())
@@ -1041,6 +1045,23 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
                 .or(active_sub_id);
+            let effective_sub_name = effective_sub_id
+                .as_deref()
+                .and_then(|sid| {
+                    guard.accounts.iter().find_map(|a| {
+                        let id = a.get("id").and_then(Value::as_str).map(str::trim)?;
+                        if id == sid {
+                            a.get("name")
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string)
+                        } else {
+                            None
+                        }
+                    })
+                })
+                .or(active_sub_name);
             let (effective_rg, rg_mode, default_rg) = guard.effective_resource_group_for(
                 &sel.runtime_platform,
                 &sel.region,
@@ -1059,7 +1080,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     &sel,
                     &effective_rg,
                     rg_mode,
-                    active_sub_name.as_deref(),
+                    effective_sub_name.as_deref(),
                     &guard.release_hub_url,
                 );
                 let stencil_hash = guard
@@ -1105,7 +1126,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     "details": details,
                     "target": {
                         "subscription_id": effective_sub_id,
-                        "subscription_name": active_sub_name,
+                        "subscription_name": effective_sub_name,
                         "resource_group": effective_rg,
                         "default_resource_group": default_rg,
                         "resource_group_mode": rg_mode,
@@ -1482,6 +1503,13 @@ async fn handle_setup_api_preflight(
     .is_ok();
     let hub_url_ok = validate_release_hub_url(&guard.release_hub_url).is_ok();
     let edition_ok = validate_bootstrap_edition(&guard.edition).is_ok();
+    let (active_sub_id, _) = guard.active_subscription();
+    let (effective_rg, rg_mode, _) = guard.effective_resource_group_for(
+        &guard.runtime_platform,
+        &guard.region,
+        active_sub_id.as_deref(),
+    );
+    let rg_ok = validate_azure_resource_group(&effective_rg).is_ok();
     let has_account = !guard.accounts.is_empty();
     let is_lite_free = guard.edition == "lite-observe-alert"
         || guard
@@ -1510,6 +1538,21 @@ async fn handle_setup_api_preflight(
             "detail": format!("{} + {} in {}", guard.runtime_platform, guard.database_placement, guard.region),
         }),
         json!({
+            "id": "target-resource-group",
+            "label": "Target Azure resource group",
+            "label_ko": "대상 Azure 리소스 그룹",
+            "status": if rg_ok { "pass" } else { "fail" },
+            "detail": format!(
+                "{} ({})",
+                effective_rg,
+                if rg_mode == "custom" {
+                    "custom · created automatically if absent"
+                } else {
+                    "auto-created if absent"
+                }
+            ),
+        }),
+        json!({
             "id": "release-hub-trust",
             "label": "Release Hub HTTPS endpoint & key trust",
             "label_ko": "Release Hub HTTPS 엔드포인트 및 신뢰 키",
@@ -1536,7 +1579,7 @@ async fn handle_setup_api_preflight(
         }),
     ];
     let toolchain = probe_local_toolchain();
-    let ready_for_plan = matrix_ok && hub_url_ok && edition_ok;
+    let ready_for_plan = matrix_ok && rg_ok && hub_url_ok && edition_ok;
     json_resp(
         StatusCode::OK,
         &json!({
@@ -1663,7 +1706,19 @@ async fn handle_setup_api_abort(
 }
 
 fn build_rollback_plan_json(guard: &BootstrapSessionState) -> Value {
-    build_rollback_plan_payload(&guard.runtime_platform, &guard.database_placement, &guard.region, &guard.edition)
+    let (active_sub_id, _) = guard.active_subscription();
+    let (effective_rg, _, _) = guard.effective_resource_group_for(
+        &guard.runtime_platform,
+        &guard.region,
+        active_sub_id.as_deref(),
+    );
+    build_rollback_plan_payload_with_target(
+        &guard.runtime_platform,
+        &guard.database_placement,
+        &guard.region,
+        &guard.edition,
+        Some(&effective_rg),
+    )
 }
 
 async fn handle_setup_api_rollback_plan(

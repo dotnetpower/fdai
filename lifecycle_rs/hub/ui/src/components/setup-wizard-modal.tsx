@@ -236,6 +236,37 @@ export function SetupWizardModal({
       aria-labelledby="lc-setup-modal-title"
       onCancel={(event) => {
         event.preventDefault();
+        const host = hostRef.current;
+        if (host) {
+          const consumedAt = Number(host.dataset.fdaiEscConsumedAt || "0");
+          if (consumedAt > 0 && Date.now() - consumedAt < 120) {
+            delete host.dataset.fdaiEscConsumedAt;
+            return;
+          }
+          const openPerm = host.querySelector<HTMLElement>("#perm-drawer:not([hidden])");
+          const openRollback = host.querySelector<HTMLElement>("#rollback-plan-drawer:not([hidden])");
+          const openAbort = host.querySelector<HTMLElement>("#abort-confirm-panel:not([hidden])");
+          if (openPerm || openRollback || openAbort) {
+            if (openRollback) openRollback.hidden = true;
+            if (openPerm) {
+              openPerm.hidden = true;
+              const btn = host.querySelector<HTMLButtonElement>("#toggle-perm-btn");
+              if (btn) {
+                btn.setAttribute("aria-expanded", "false");
+                btn.dataset.i18n = "showPermDetails";
+                btn.textContent = tr(locale, "Permission details", "권한 상세 보기");
+              }
+            }
+            if (openAbort) {
+              openAbort.hidden = true;
+              const inp = host.querySelector<HTMLInputElement>("#abort-confirm-input");
+              const sub = host.querySelector<HTMLButtonElement>("#abort-confirm-submit");
+              if (inp) inp.value = "";
+              if (sub) sub.disabled = true;
+            }
+            return;
+          }
+        }
         requestClose();
       }}
       onClick={(event) => {

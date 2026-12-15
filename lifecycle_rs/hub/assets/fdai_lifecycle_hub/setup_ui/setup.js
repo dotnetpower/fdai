@@ -69,7 +69,7 @@
     rgModeAuto: "Auto-created if absent",
     rgModeCustom: "Custom · created if absent",
     rgResetAuto: "Reset default",
-    invalidResourceGroup: "Use 1-90 letters, digits, '.', '_', '-', '(', ')', without ending in '.' or containing '..'.",
+    invalidResourceGroup: "Start with a letter or digit; use 1-90 chars of A-Z, 0-9, '.', '_', '-', '(', ')', without ending in '.' or containing '..'.",
     navPrev: "Previous",
     navNext: "Next",
     navPrevConnect: "Previous: Connect Azure",
@@ -270,7 +270,7 @@
     rgModeAuto: "기본 자동 생성",
     rgModeCustom: "사용자 지정 · 없으면 자동 생성",
     rgResetAuto: "기본값 복원",
-    invalidResourceGroup: "리소스 그룹 이름은 1~90자의 영문, 숫자, '.', '_', '-', '(', ')'만 사용할 수 있으며 마침표로 끝나거나 '..'를 포함할 수 없습니다.",
+    invalidResourceGroup: "영문 또는 숫자로 시작해야 하며, 1~90자의 영문·숫자·'.'·'_'·'-'·'('·')'만 사용할 수 있습니다 (마침표 종료 및 '..' 불가).",
     navPrev: "이전 단계",
     navNext: "다음 단계",
     navPrevConnect: "이전: Azure 연결",
@@ -543,6 +543,22 @@
     if (value === "Deployment plan declined. No Azure changes were applied.") {
       return "배포 계획 검토를 취소하고 이전 단계로 돌아왔습니다. Azure 리소스는 변경되지 않았습니다.";
     }
+    if (value.startsWith("Bootstrap execution aborted by operator confirmation.")) {
+      return "운영자 확인으로 설치 실행이 중단되었습니다. 보존된 상태와 롤백 체크리스트를 점검한 뒤 계속 진행하세요.";
+    }
+    if (value.startsWith("Starting Azure CLI device-code sign-in.")) {
+      return "Azure CLI 디바이스 코드 로그인을 시작합니다. 브라우저에서 안내된 코드를 입력해 인증을 완료하세요.";
+    }
+    if (value.startsWith("Opening Azure CLI sign-in on this workstation")) {
+      return "이 PC에서 Azure CLI 로그인 창을 여는 중입니다...";
+    }
+    if (value === "Failed to stage uploaded Stencil profile JSON.") {
+      return "업로드한 Stencil 프로필 JSON을 준비하는 데 실패했습니다. 파일 형식을 확인해 주세요.";
+    }
+    const updatedProfileMatch = value.match(/^Updated guided profile:\s*([^\s]+)\s*\+\s*([^\s]+)\s*\(([^)]+)\)\s*in\s*([^.]+)\.$/);
+    if (updatedProfileMatch) {
+      return `설치 대상 구성을 업데이트했습니다 (${formatRuntimeShort(updatedProfileMatch[1])} · ${formatDbShort(updatedProfileMatch[2], "ko")} · ${updatedProfileMatch[4]}).`;
+    }
     const reviewRgMatch = value.match(/^Review the exact same-region deployment plan \(([^+\s]+)\s*\+\s*([^\s]+)\s+in\s+([^/\s]+)\s*\/\s*([^)]+)\)\s+before approval\.$/);
     if (reviewRgMatch) {
       return `승인 전에 배포 계획(${formatRuntimeShort(reviewRgMatch[1])} · ${formatDbShort(reviewRgMatch[2], "ko")} · 리전 ${reviewRgMatch[3]} · 리소스 그룹 ${reviewRgMatch[4]})을 검토하세요.`;
@@ -704,11 +720,12 @@
     return { currentIdx, completedCount, activeCount, queuedCount, elapsed, states };
   }
   let rgManuallyEdited = false;
+  let rgInputFocused = false;
   function isValidResourceGroup(raw) {
     const trimmed = String(raw || "").trim();
     if (!trimmed) return true;
     if (trimmed.length > 90 || trimmed.endsWith(".") || trimmed.includes("..")) return false;
-    return /^[A-Za-z0-9._()-]+$/.test(trimmed);
+    return /^[A-Za-z0-9][A-Za-z0-9._()-]{0,89}$/.test(trimmed);
   }
   function computeDefaultResourceGroup(runtimeVal, regionVal) {
     const rtSlug = runtimeVal === "container-apps" ? "aca" : "aks";
@@ -732,7 +749,7 @@
     if (rgManuallyEdited && raw && raw !== autoDefault) {
       return { value: raw, mode: "custom", autoDefault };
     }
-    if (!rgManuallyEdited && status?.guided_profile?.resource_group_mode === "custom" && status?.guided_profile?.resource_group) {
+    if (!rgManuallyEdited && !rgInputFocused && status?.guided_profile?.resource_group_mode === "custom" && status?.guided_profile?.resource_group) {
       return { value: status.guided_profile.resource_group, mode: "custom", autoDefault };
     }
     return { value: autoDefault, mode: "auto", autoDefault };
@@ -745,12 +762,14 @@
     const autoDefault = computeDefaultResourceGroup(runtimeVal, regionVal);
     if (input) {
       input.placeholder = autoDefault;
-      if (!rgManuallyEdited) {
+      if (!rgManuallyEdited && !rgInputFocused && document.activeElement !== input) {
         const srvCustom = status?.guided_profile?.resource_group_mode === "custom" && status?.guided_profile?.resource_group;
         input.value = srvCustom ? status.guided_profile.resource_group : autoDefault;
       }
       const currentVal = input.value.trim();
       const valid = isValidResourceGroup(currentVal);
+      input.setAttribute("aria-invalid", valid ? "false" : "true");
+      input.setAttribute("aria-describedby", valid ? "rg-help" : "rg-help rg-error");
       if (errEl) {
         errEl.hidden = valid;
         errEl.textContent = valid ? "" : text("invalidResourceGroup");
@@ -1268,6 +1287,7 @@
         activeStep = pendingBackTarget;
         pendingBackTarget = null;
       } else {
+        pendingBackTarget = null;
         userNavStep = null;
         activeStep = naturalStep;
       }
@@ -1488,7 +1508,10 @@
       }
     }
     try { await request(path, body); }
-    catch (error) { notice("uncertain", error instanceof TypeError || error.name === "TimeoutError" ? text("uncertain") : error.message); }
+    catch (error) {
+      pendingBackTarget = null;
+      notice("uncertain", error instanceof TypeError || error.name === "TimeoutError" ? text("uncertain") : error.message);
+    }
     finally { pending = false; await loadStatus(false); controls(); }
   }
   const action = (name, payload = {}) => mutate("actions", { action: name, payload });
@@ -1709,6 +1732,7 @@
       const ap = $("abort-confirm-panel");
       if (ap && !ap.hidden) { closeAbortPanel(); handled = true; }
       if (handled && embedded) {
+        if (root instanceof HTMLElement) root.dataset.fdaiEscConsumedAt = String(Date.now());
         ev.preventDefault();
         ev.stopPropagation();
       }
@@ -1744,6 +1768,9 @@
     }, listenerOpts);
   }
   if ($("resource-group")) {
+    $("resource-group").addEventListener("focus", () => {
+      rgInputFocused = true;
+    }, listenerOpts);
     $("resource-group").addEventListener("input", () => {
       const rt = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
       const reg = status?.telemetry?.region || status?.guided_profile?.region || "westus3";
@@ -1753,12 +1780,25 @@
       syncResourceGroupField(rt, reg);
       controls();
     }, listenerOpts);
+    $("resource-group").addEventListener("blur", () => {
+      rgInputFocused = false;
+      const rt = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
+      const reg = status?.telemetry?.region || status?.guided_profile?.region || "westus3";
+      const input = $("resource-group");
+      if (input && !input.value.trim()) {
+        rgManuallyEdited = false;
+        input.value = computeDefaultResourceGroup(rt, reg);
+      }
+      syncResourceGroupField(rt, reg);
+      controls();
+    }, listenerOpts);
   }
   if ($("rg-reset-btn")) {
     $("rg-reset-btn").addEventListener("click", () => {
       const rt = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
       const reg = status?.telemetry?.region || status?.guided_profile?.region || "westus3";
       rgManuallyEdited = false;
+      rgInputFocused = false;
       if ($("resource-group")) $("resource-group").value = computeDefaultResourceGroup(rt, reg);
       syncResourceGroupField(rt, reg);
       controls();

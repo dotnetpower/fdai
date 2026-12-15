@@ -377,3 +377,98 @@ fn redact_bootstrap_log_line_scrubs_secrets_tokens_and_private_keys() {
         "[REDACTED_PRIVATE_KEY_MATERIAL]"
     );
 }
+
+#[tokio::test]
+async fn resource_group_validation_preflight_and_rollback_stay_aligned_with_deploy_script() {
+    // Leading hyphen (CLI option injection) must fail in both Rust and Bash.
+    assert!(validate_azure_resource_group("-leading-hyphen").is_err());
+    assert!(validate_azure_resource_group("rg-fdai(prod)").is_ok());
+
+    let script = crate::hub_bootstrap_exec::resolve_deploy_script_path().expect("deploy script");
+    let ok_out = tokio::process::Command::new("bash")
+        .arg(&script)
+        .args(["--runtime", "aca", "--database", "self-hosted", "--region", "westus3", "--resource-group", "rg-fdai(prod)", "--dry-run"])
+        .output()
+        .await
+        .expect("run dry-run with parens rg");
+    assert!(ok_out.status.success(), "stderr: {}", String::from_utf8_lossy(&ok_out.stderr));
+    let ok_stdout = String::from_utf8_lossy(&ok_out.stdout);
+    assert!(ok_stdout.contains("resource_group   : rg-fdai(prod)"), "stdout: {ok_stdout}");
+
+    let bad_out = tokio::process::Command::new("bash")
+        .arg(&script)
+        .args(["--runtime", "aca", "--database", "self-hosted", "--region", "westus3", "--resource-group", "-leading-hyphen", "--dry-run"])
+        .output()
+        .await
+        .expect("run dry-run with leading hyphen rg");
+    assert!(!bad_out.status.success(), "leading hyphen RG must be rejected by deploy script");
+
+    // Preflight and rollback-plan must surface the configured custom resource group.
+    let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+    let app = build_lifecycle_hub_router_with_state(hub);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, app).await;
+    });
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+
+    let send = |method: &'static str, path: &'static str, extra: Vec<(&'static str, String)>, body: Option<String>| {
+        let c = client.clone();
+        async move {
+            let mut b = HyperRequest::builder()
+                .method(method)
+                .uri(format!("http://127.0.0.1:{port}{path}"));
+            if body.is_some() {
+                b = b.header("content-type", "application/json");
+            }
+            for (k, v) in extra {
+                b = b.header(k, v);
+            }
+            let req = b.body(Full::new(Bytes::from(body.unwrap_or_default()))).unwrap();
+            let resp = c.request(req).await.unwrap();
+            let status = resp.status();
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            (status, bytes)
+        }
+    };
+
+    let (_, st_bytes) = send("GET", "/setup/api/status", vec![], None).await;
+    let st: Value = serde_json::from_slice(&st_bytes).unwrap();
+    let csrf = st["csrf_token"].as_str().unwrap().to_string();
+
+    let (cfg_status, _) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", format!("http://127.0.0.1:{port}")), ("x-fdai-csrf", csrf)],
+        Some(json!({
+            "action": "install",
+            "payload": {
+                "runtime_platform": "container-apps",
+                "database_placement": "postgres-aca",
+                "region": "westus3",
+                "resource_group": "rg-fdai(prod)"
+            }
+        }).to_string()),
+    )
+    .await;
+    assert_eq!(cfg_status, StatusCode::OK);
+
+    let (pf_status, pf_bytes) = send("GET", "/setup/api/preflight", vec![], None).await;
+    assert_eq!(pf_status, StatusCode::OK);
+    let pf: Value = serde_json::from_slice(&pf_bytes).unwrap();
+    let checks = pf["checks"].as_array().expect("checks");
+    let rg_check = checks.iter().find(|c| c["id"] == "target-resource-group").expect("rg preflight check");
+    assert_eq!(rg_check["status"], "pass");
+    assert!(rg_check["detail"].as_str().unwrap_or("").contains("rg-fdai(prod)"));
+
+    let (rb_status, rb_bytes) = send("GET", "/setup/api/rollback-plan", vec![], None).await;
+    assert_eq!(rb_status, StatusCode::OK);
+    let rb: Value = serde_json::from_slice(&rb_bytes).unwrap();
+    assert_eq!(rb["resource_group"], "rg-fdai(prod)");
+    let steps = rb["steps"].as_array().expect("steps");
+    assert!(steps[0]["command"].as_str().unwrap_or("").contains("rg-fdai(prod)"));
+    assert!(steps[2]["command"].as_str().unwrap_or("").contains("rg-fdai(prod)"));
+
+    srv.abort();
+}

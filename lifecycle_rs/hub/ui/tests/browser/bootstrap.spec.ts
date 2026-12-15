@@ -697,4 +697,20 @@ test("LR stepper, previous/next navigation, editable auto resource group, and re
     confirmation: "",
   });
   await expect(page.locator("#step-panel-2")).toBeVisible();
+
+  // Clearing the resource group field while focused must not snap back mid-typing;
+  // leading hyphens fail validation with aria-invalid, and blurring empty restores default.
+  const rgInput = page.locator("#resource-group");
+  await rgInput.focus();
+  await rgInput.fill("");
+  await expect(rgInput).toHaveValue("");
+  await rgInput.fill("-bad-rg");
+  await expect(rgInput).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator("#rg-error")).toBeVisible();
+  await expect(page.locator("#install")).toBeDisabled();
+  await rgInput.fill("");
+  await rgInput.blur();
+  await expect(rgInput).toHaveValue("rg-fdai-aca-westus3");
+  await expect(rgInput).toHaveAttribute("aria-invalid", "false");
+  await expect(page.locator("#install")).toBeEnabled();
 });
