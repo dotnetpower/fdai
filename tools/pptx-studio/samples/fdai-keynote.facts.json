@@ -77,20 +77,44 @@
     {
       "id": "stage1-monthly-usd",
       "value": "$100~$250",
-      "aliases": ["100", "250"],
-      "source": "docs/roadmap/interfaces/cost-model-ko.md & Korea Central PAYG reference estimate (Stage 1 PoC/Lite: Container Apps Core 1 replica + Burstable PostgreSQL + Event Hubs 1 TU + bounded AI usage)"
+      "aliases": ["100", "250", "87", "150", "15"],
+      "source": "config/cost-model-sku-reconciliation.json & docs/roadmap/interfaces/cost-model-ko.md (Stage 1 PoC/Lite: Infra $87-$150 + AI cap $15-$100, Korea Central PAYG)"
     },
     {
       "id": "stage2-monthly-usd",
       "value": "$550~$1,400",
-      "aliases": ["550", "1400", "1.4"],
-      "source": "docs/roadmap/interfaces/cost-model-ko.md & Korea Central PAYG reference estimate (Stage 2 Standard: ACA multi-replica / AKS base + GP PostgreSQL D2ds-D4ads_v5 + 2-shard Event Hubs + Private Link + bounded AI usage)"
+      "aliases": ["550", "1400", "1.4", "445", "1040", "350"],
+      "source": "docs/roadmap/interfaces/cost-model-ko.md (Stage 2 Standard: Infra $445-$1,040 + AI cap $100-$350, GP PostgreSQL 2 vCore + compressed 30-120 GB logs, Korea Central PAYG)"
     },
     {
       "id": "stage3-monthly-usd",
       "value": "$2,000~$4,500",
-      "aliases": ["2000", "4500", "2.0", "4.5"],
-      "source": "docs/roadmap/interfaces/cost-model-ko.md & Korea Central PAYG reference estimate (Stage 3 Enterprise 50+ subs: AKS multi-node 5-service autoscaling + Zone-Redundant HA PostgreSQL D4ads_v5+ + multi-TU Event Hubs + bounded AI usage)"
+      "aliases": ["2000", "4500", "2.0", "4.5", "1650", "3500", "1000"],
+      "source": "docs/roadmap/interfaces/cost-model-ko.md & hyperscale-cell-architecture-ko.md (Stage 3 Enterprise 50+ subs: Infra $1,650-$3,500 + AI cap $350-$1,000, Container Apps HA or optional AKS + Zone-Redundant PG HA + Basic Logs tiering, Korea Central PAYG)"
+    },
+    {
+      "id": "arg-delta-interval-seconds",
+      "value": "5초",
+      "aliases": ["5"],
+      "source": "services_rs/core-control-plane/src/subscription_shield_collector/arg_uami_pool.rs (5-second ResourceChanges delta queries with 14 req/5s safe cap and 1,000 rows/req)"
+    },
+    {
+      "id": "arg-uami-pool-max",
+      "value": "20",
+      "aliases": ["20개", "16.8만", "84만", "336만", "1~2만", "5~10만", "15~30만"],
+      "source": "crates/contracts/fdai-contracts/src/subscription_security.rs (MAX_ARG_UAMI_POOL_SIZE=20, SAFE_ARG_REQUESTS_PER_5S_PER_UAMI=14, MAX_ARG_RESOURCES_PER_REQUEST=1000; UNNEST batch 50k changes <= 60s)"
+    },
+    {
+      "id": "security-detection-rules-total",
+      "value": "434",
+      "aliases": ["434개", "200", "380", "241", "148", "30", "14", "15"],
+      "source": "crates/core/fdai-domain-core/src/subscription_security_shield (241 threat signature rules + 148 extended detectors across 14 domains + 30 attack paths + 15 security invariants)"
+    },
+    {
+      "id": "containment-sla-minutes",
+      "value": "5분",
+      "aliases": ["300"],
+      "source": "crates/core/fdai-domain-core/src/subscription_security_shield/external_attack_surface/containment_and_correlation.rs (SUB5M_CONTAINMENT_SLA_SECONDS=300)"
     }
   ]
 }

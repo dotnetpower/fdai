@@ -140,8 +140,10 @@ with zipfile.ZipFile(path) as z:
     assert "svgBlip" in s10, "Slide 10 missing vector deployment topology svgBlip"
     s11 = z.read("ppt/slides/slide11.xml").decode("utf-8")
     assert "예상 비용을 투명하게 통제" in s11, "Slide 11 missing resource scale and cost headline"
-    assert "리소스 수 연동 스펙 · 비용 확장" in s11 and "규칙 우선 처리 · AI 예산 상한" in s11, "Slide 11 missing scale/cost summary strips"
+    assert "Arch Strip 1" not in s11, "Slide 11 should use expanded full-stage layout without bottom 3 strip boxes"
     assert "svgBlip" in s11, "Slide 11 missing vector scale-cost svgBlip"
+    s11_notes = z.read("ppt/notesSlides/notesSlide11.xml").decode("utf-8")
+    assert "434개" in s11_notes and "20개" in s11_notes, "Slide 11 speaker notes missing grounded detection/pool metrics"
     s12 = z.read("ppt/slides/slide12.xml").decode("utf-8")
     assert "합의된 기준으로 확대" in s12, "Slide 12 missing PoC roadmap headline"
     assert "실데이터 검증" in s12 and "전환 · 확대" in s12, "Slide 12 missing highlighted PoC phases"

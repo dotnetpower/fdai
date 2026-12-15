@@ -37,7 +37,7 @@
       "pngKey": "viz-scale-cost-png",
       "path": "./diagrams/resource-scale-cost.svg",
       "rasterWidthPx": 2360,
-      "rasterHeightPx": 700
+      "rasterHeightPx": 936
     },
     { "kind": "png", "key": "microsoft-logo", "path": "@repo/tools/manual-studio/assets/microsoft-logo.png" },
     {
@@ -426,7 +426,7 @@
       ],
       "diagramSvgKey": "viz-scale-cost-svg",
       "diagramPngKey": "viz-scale-cost-png",
-      "diagramAlt": "FDAI Resource Scale Spec Elevation and Estimated Monthly USD Cost Chart",
+      "diagramAlt": "FDAI Resource Scale Spec Elevation, Real-Time Change Detection, Security Coverage, and Estimated Monthly USD Cost",
       "factRefs": [
         "target-subscriptions",
         "t2-escalation-band",
@@ -436,24 +436,15 @@
         "ri-savings-band",
         "stage1-monthly-usd",
         "stage2-monthly-usd",
-        "stage3-monthly-usd"
+        "stage3-monthly-usd",
+        "arg-delta-interval-seconds",
+        "arg-uami-pool-max",
+        "security-detection-rules-total",
+        "containment-sla-minutes"
       ],
-      "strips": [
-        {
-          "title": "리소스 수 연동 스펙 · 비용 확장",
-          "detail": "PoC($100~$250)에서 50+ 구독 전사 운영($2,000~$4,500)까지 DB 이중화(35일)·자동 확장 상향"
-        },
-        {
-          "title": "규칙 우선 처리 · AI 예산 상한",
-          "detail": "고급 AI 분석은 복합 이슈(약 5~10%)만 호출, 예산 상한 초과 시 담당자 승인으로 전환"
-        },
-        {
-          "title": "유휴 절감 · 구독 예산 알림 내장",
-          "detail": "유휴 작업 중지, 저비용 로그(~74%), 예약 할인(30~55%) 및 월간 90%/100% 알림 내장"
-        }
-      ],
+      "strips": [],
       "footer": "FDAI Scale & Cost Governance | Estimated Monthly USD Reference (Korea Central PAYG)",
-      "speakerNotes": "FDAI의 인프라 스펙과 월간 예상 비용은 관리 대상 Azure 리소스 수와 구독 규모에 비례해 단계적으로 확장됩니다. 수백 개 리소스 규모의 초기 PoC는 Container Apps와 기본형 PostgreSQL로 월 약 100에서 250달러 수준에서 가볍게 시작할 수 있으며, 수천 리소스 표준 운영은 월 약 550에서 1,400달러, 50개 이상 구독의 전사 멀티구독 환경은 AKS 자동 확장과 PostgreSQL 영역 중복 이중화 및 35일 백업을 포함해 월 약 2,000에서 4,500달러 수준으로 산정됩니다. 반복 이벤트는 사전 정의된 자동 규칙으로 먼저 처리해 고급 AI 정밀 분석 호출을 전체의 약 5에서 10퍼센트로 제한하고, AI 예산 상한을 넘으면 무제한 과금 대신 담당자 승인으로 자동 전환합니다. 여기에 유휴 작업 자동 중지, 저비용 보관 로그(최대 약 74퍼센트 절감), 데이터베이스 예약 할인(30에서 55퍼센트), 월간 구독 예산 90 및 100퍼센트 알림이 기본 내장되며, 실제 금액은 고객의 리전과 할인 계약 조건에 맞춰 PoC 착수 시 정밀 산정합니다."
+      "speakerNotes": "FDAI는 관리 대상 Azure 구독과 리소스 규모에 맞춰 인프라 스펙, 실시간 변경 감지 용량, 보안 탐지 범위, 그리고 월 예상 비용이 투명하게 확장됩니다. 1단계 PoC 경량 구성(1~5개 구독, 약 500 리소스)은 월 약 100에서 250달러(인프라 87~150달러 + AI 상한 15~100달러)로 시작해 5초 실시간 변경 감지와 분당 1~2만 건 처리, 434개 내장 규칙 중 제어면·공식 CVE·기본 노출 중심 약 200개 기준을 가동합니다. 2단계 표준 운영(10~25개 구독, 2~5천 리소스)은 월 약 550에서 1,400달러(인프라 445~1,040달러 + AI 상한 100~350달러)로 4~6개 읽기 ID 병렬 샤딩을 통해 분당 5~10만 건 변경을 처리하고, 신원·30개 공격경로 교차 탐지 및 5분 내 격리 조치안을 포함한 약 380개 복합 보안 기준을 가동합니다. 3단계 전사 멀티구독(50개 이상 구독, 1~5만 이상 리소스)은 월 약 2,000에서 4,500달러(인프라 1,650~3,500달러 + AI 상한 350~1,000달러, AKS 선택 가능)로 최대 20개 ID 병렬 풀로 분당 15~30만 건 이상 변경 폭주를 수용하며 14개 위협 도메인 434개 보안 기준을 전 계층 풀 가동합니다. 원시 로그 전수 적재 대신 실시간 1차 압축과 저비용 보관 로그(약 74% 절감)를 적용하고, AI 정밀 분석은 전체의 5~10% 선별 호출과 예산 상한선으로 통제해 대규모 구독에서도 예측 가능한 비용을 유지합니다."
     },
     {
       "id": "poc-roadmap",

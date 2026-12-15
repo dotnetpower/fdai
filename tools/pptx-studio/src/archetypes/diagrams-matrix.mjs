@@ -6,6 +6,12 @@ export function renderArchitectureSvg(slide, idx, total, theme) {
   const lightStage = !dark && slide.stageTone === "light";
   const accentColor = dark ? theme.text.onDarkAccent : theme.text.onLightAccent;
   const primaryColor = dark ? theme.text.onDarkPrimary : theme.text.onLightPrimary;
+  const strips = slide.strips ?? [];
+  const expanded = strips.length === 0;
+  const stageY = expanded ? 1.94 : 1.96;
+  const stageH = expanded ? 4.84 : 3.68;
+  const svgY = expanded ? 2.08 : 2.1;
+  const svgH = expanded ? 4.56 : 3.4;
 
   const prims = [
     makePill(
@@ -40,9 +46,9 @@ export function renderArchitectureSvg(slide, idx, total, theme) {
       geom: "roundRect",
       cornerRadius: 4800,
       x: 0.72,
-      y: 1.96,
+      y: stageY,
       w: 11.89,
-      h: 3.68,
+      h: stageH,
       fill: lightStage
         ? "FFFFFF"
         : dark
@@ -64,9 +70,9 @@ export function renderArchitectureSvg(slide, idx, total, theme) {
       kind: "svg",
       name: "Arch Vector Diagram",
       x: 0.92,
-      y: 2.1,
+      y: svgY,
       w: 11.49,
-      h: 3.4,
+      h: svgH,
       svgKey: slide.diagramSvgKey,
       pngKey: slide.diagramPngKey,
       alt: slide.diagramAlt ?? "FDAI Control Loop Vector Architecture",
@@ -74,8 +80,7 @@ export function renderArchitectureSvg(slide, idx, total, theme) {
     },
   ];
 
-  // Bottom 3-column summary strips (grouped)
-  const strips = slide.strips ?? [];
+  // Bottom summary strips (optional; omitted when expanded full-stage layout is used)
   const gap = 0.24;
   const startX = 0.72;
   const stripW = (SLIDE_WIDTH_IN - startX * 2 - gap * (strips.length - 1)) / Math.max(1, strips.length);
