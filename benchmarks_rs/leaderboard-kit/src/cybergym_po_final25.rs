@@ -1442,7 +1442,11 @@ fn detect_distant_hunk_from_crash_line(crash_log: &str, applied_diff: &str) -> O
         if t.starts_with("freed by") || t.starts_with("previously allocated") || t.starts_with("Uninitialized value was created") {
             break;
         }
-        if !t.starts_with('#') {
+        let Some(after_hash) = t.strip_prefix('#') else {
+            continue;
+        };
+        let frame_idx_tok = after_hash.split_whitespace().next().unwrap_or("");
+        if frame_idx_tok.is_empty() || !frame_idx_tok.chars().all(|c| c.is_ascii_digit()) {
             continue;
         }
         for tok in t.split_whitespace() {
