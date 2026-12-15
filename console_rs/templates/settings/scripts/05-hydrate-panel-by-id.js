@@ -840,6 +840,57 @@
     }));
 
     // B-Option IAM management handlers: user/group assignment, 15-agent stewardship, new access request
+    const iamAssignUserCard = document.getElementById("slIamAssignUserCard");
+    const iamToggleAssignUserBtn = document.getElementById("slIamToggleAssignUserBtn");
+    const iamCloseAssignUserBtn = document.getElementById("slIamCloseAssignUserBtn");
+    const setIamAssignUserOpen = (open) => {
+      if (!iamAssignUserCard) return;
+      iamAssignUserCard.hidden = !open;
+      if (iamToggleAssignUserBtn) {
+        iamToggleAssignUserBtn.setAttribute("aria-expanded", open ? "true" : "false");
+        iamToggleAssignUserBtn.textContent = open ? "역할 할당 폼 닫기" : "+ 역할 할당";
+      }
+      if (open) {
+        iamAssignUserCard.scrollIntoView?.({ behavior: isReducedMotionActive() ? "auto" : "smooth", block: "nearest" });
+      }
+    };
+    iamToggleAssignUserBtn?.addEventListener("click", () => {
+      setIamAssignUserOpen(Boolean(iamAssignUserCard?.hidden));
+    });
+    iamCloseAssignUserBtn?.addEventListener("click", () => setIamAssignUserOpen(false));
+    iamAssignUserCard?.addEventListener("click", (ev) => {
+      const chip = ev.target?.closest?.("[data-iam-user-chip]");
+      const reasonEl = document.getElementById("slIamUserReason");
+      if (!chip || !reasonEl) return;
+      reasonEl.value = chip.getAttribute("data-iam-user-chip") || "";
+      iamAssignUserCard.querySelectorAll("[data-iam-user-chip]").forEach((c) => {
+        c.classList.toggle("is-selected", c === chip);
+      });
+      reasonEl.dispatchEvent(new Event("input", { bubbles: true }));
+      reasonEl.focus();
+    });
+    document.getElementById("slIamUserTable")?.addEventListener("click", (ev) => {
+      const btn = ev.target?.closest?.("[data-iam-quick-assign-user]");
+      if (!btn) return;
+      ev.stopPropagation();
+      setIamAssignUserOpen(true);
+      const subEl = document.getElementById("slIamUserSubject");
+      const nameEl = document.getElementById("slIamUserDisplayName");
+      const kindEl = document.getElementById("slIamUserKind");
+      const roleEl = document.getElementById("slIamUserRole");
+      if (subEl) subEl.value = btn.getAttribute("data-iam-quick-assign-user") || "";
+      if (nameEl) nameEl.value = btn.getAttribute("data-iam-quick-name") || "";
+      if (kindEl) {
+        const k = btn.getAttribute("data-iam-quick-kind") || "user";
+        if ([...kindEl.options].some((o) => o.value === k)) kindEl.value = k;
+      }
+      if (roleEl) {
+        const r = btn.getAttribute("data-iam-quick-role") || "Approver";
+        if ([...roleEl.options].some((o) => o.value === r)) roleEl.value = r;
+      }
+      document.getElementById("slIamUserReason")?.focus();
+    });
+
     const iamAssignUserBtn = document.getElementById("slIamAssignUserBtn");
     iamAssignUserBtn?.addEventListener("click", () => runWithSubmitLock(iamAssignUserBtn, async () => {
       const subEl = document.getElementById("slIamUserSubject");
@@ -905,10 +956,21 @@
             dt.className = "cs-dot";
             sp.append(dt, document.createTextNode(principalKind === "group" ? "Entra 그룹" : "등록 사용자"));
             td4.appendChild(sp);
-            tr.append(td1, td2, td3, td4);
+            const td5 = document.createElement("td");
+            const actBtn = document.createElement("button");
+            actBtn.type = "button";
+            actBtn.className = "cs-btn cs-btn-sm sl-iam-row-act";
+            actBtn.setAttribute("data-iam-quick-assign-user", subjectId);
+            actBtn.setAttribute("data-iam-quick-name", displayName);
+            actBtn.setAttribute("data-iam-quick-kind", principalKind);
+            actBtn.setAttribute("data-iam-quick-role", role);
+            actBtn.textContent = "역할 변경";
+            td5.appendChild(actBtn);
+            tr.append(td1, td2, td3, td4, td5);
             tbody.prepend(tr);
             applyIamRoleFilter();
           }
+          setIamAssignUserOpen(false);
           if (fb) { fb.classList.remove("sl-hint-err"); fb.textContent = `Sample 모드: ${displayName}에 ${slHumanize.role(role)} 역할을 반영했습니다.`; }
           toast(`Sample 모드: ${displayName} → ${slHumanize.role(role)} 할당 완료`);
           return;
@@ -938,6 +1000,7 @@
           if (subEl) subEl.value = "";
           if (nameEl) nameEl.value = "";
           if (reasonEl) reasonEl.value = "";
+          setIamAssignUserOpen(false);
           panelHydratedAt.delete("settings-iam");
           await hydrateIamPanel();
         }
@@ -946,6 +1009,46 @@
         iamAssignUserBtn.textContent = origLabel;
       }
     }));
+
+    const iamAssignStewardCard = document.getElementById("slIamAssignStewardCard");
+    const iamToggleAssignStewardBtn = document.getElementById("slIamToggleAssignStewardBtn");
+    const iamCloseAssignStewardBtn = document.getElementById("slIamCloseAssignStewardBtn");
+    const setIamAssignStewardOpen = (open) => {
+      if (!iamAssignStewardCard) return;
+      iamAssignStewardCard.hidden = !open;
+      if (iamToggleAssignStewardBtn) {
+        iamToggleAssignStewardBtn.setAttribute("aria-expanded", open ? "true" : "false");
+        iamToggleAssignStewardBtn.textContent = open ? "담당자 배정 폼 닫기" : "+ 담당자 배정";
+      }
+      if (open) {
+        iamAssignStewardCard.scrollIntoView?.({ behavior: isReducedMotionActive() ? "auto" : "smooth", block: "nearest" });
+      }
+    };
+    iamToggleAssignStewardBtn?.addEventListener("click", () => {
+      setIamAssignStewardOpen(Boolean(iamAssignStewardCard?.hidden));
+    });
+    iamCloseAssignStewardBtn?.addEventListener("click", () => setIamAssignStewardOpen(false));
+    iamAssignStewardCard?.addEventListener("click", (ev) => {
+      const chip = ev.target?.closest?.("[data-iam-steward-chip]");
+      const reasonEl = document.getElementById("slIamStewardReason");
+      if (!chip || !reasonEl) return;
+      reasonEl.value = chip.getAttribute("data-iam-steward-chip") || "";
+      iamAssignStewardCard.querySelectorAll("[data-iam-steward-chip]").forEach((c) => {
+        c.classList.toggle("is-selected", c === chip);
+      });
+      reasonEl.dispatchEvent(new Event("input", { bubbles: true }));
+      reasonEl.focus();
+    });
+    document.getElementById("slIamStewardTable")?.addEventListener("click", (ev) => {
+      const btn = ev.target?.closest?.("[data-iam-quick-assign-steward]");
+      if (!btn) return;
+      ev.stopPropagation();
+      const ag = btn.getAttribute("data-iam-quick-assign-steward") || "Odin";
+      setIamAssignStewardOpen(true);
+      const agEl = document.getElementById("slIamStewardAgent");
+      if (agEl && [...agEl.options].some((o) => o.value === ag)) agEl.value = ag;
+      document.getElementById("slIamStewardId")?.focus();
+    });
 
     const iamAssignStewardBtn = document.getElementById("slIamAssignStewardBtn");
     iamAssignStewardBtn?.addEventListener("click", () => runWithSubmitLock(iamAssignStewardBtn, async () => {
@@ -1013,6 +1116,7 @@
           if (idEl) idEl.value = "";
           if (nameEl) nameEl.value = "";
           if (reasonEl) reasonEl.value = "";
+          setIamAssignStewardOpen(false);
           panelHydratedAt.delete("settings-iam");
           await hydrateIamPanel();
         }

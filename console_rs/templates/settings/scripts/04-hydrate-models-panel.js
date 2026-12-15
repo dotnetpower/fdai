@@ -16,7 +16,7 @@
       setBadgeElement(
         badge,
         "live",
-        `실측 연결됨 · 리전 ${regionTxt} · LLM 호출 ${d.total_invocations ?? 0}건`
+        `운영 데이터 연결 · 리전 ${regionTxt} · LLM 호출 ${d.total_invocations ?? 0}건`
       );
       const savedModelPrefs = d.saved_preferences?.values || null;
       if (!isFormPanelDirty("settings-models") && savedModelPrefs && typeof savedModelPrefs.deterministic_first === "boolean") {
@@ -306,7 +306,7 @@
       setBadgeElement(
         badge,
         "live",
-        `실측 연결됨 · ${revLabel} · 정책 항목 ${d.settings_entries_count ?? 0}건 · 보존 ${d.retention_policy_count ?? 0}건`
+        `운영 데이터 연결 · ${revLabel} · 정책 항목 ${d.settings_entries_count ?? 0}건 · 보존 ${d.retention_policy_count ?? 0}건`
       );
       if (isFormPanelDirty("settings-runtime")) return res.data;
       if (d.autonomy_profile) setControlInitial(document.getElementById("slAutonomyProfile"), d.autonomy_profile);
@@ -449,12 +449,23 @@
         syncReadonlyPills(res.data.db_writes_allowed);
       }
       const d = res.data.data;
+      const dbDegraded = Boolean(res.data.db_degraded)
+        || (res.data.db_connected === false && res.data.source === "operator-service");
       const badge = document.getElementById("slIamBadge");
-      setBadgeElement(
-        badge,
-        "live",
-        `운영 데이터 연결 · 감사 기록 ${d.audit_log_total ?? 0}건 · 자가 승인 차단`
-      );
+      const auditCountFmt = Number(d.audit_log_total ?? 0).toLocaleString("ko-KR");
+      if (dbDegraded) {
+        setBadgeElement(
+          badge,
+          "sec",
+          "권한 저장소(PostgreSQL) 미연결 · 대기 요청 미수집"
+        );
+      } else {
+        setBadgeElement(
+          badge,
+          "live",
+          `운영 데이터 연결 · 감사 기록 ${auditCountFmt}건 · 자가 승인 차단`
+        );
+      }
       const managedUsers = Array.isArray(d.managed_users) ? d.managed_users : [];
       const actors = Array.isArray(d.observed_actors) ? d.observed_actors : [];
       const pendingReqs = Array.isArray(d.pending_requests) ? d.pending_requests : [];
@@ -512,9 +523,35 @@
         if (d.self?.principal?.subject_id) selfEl.title = String(d.self.principal.subject_id);
       }
       setTxt("slIamHumanAccess", humanLabel);
-      setTxt("slIamManagedCount", `등록 ${managedUsers.length} · 관측 ${actors.length}`);
-      setTxt("slIamPendingSummary", `대기 ${pendingReqs.length}건`);
-      setTxt("slIamAuditTotal", `${Number(d.audit_log_total ?? 0).toLocaleString()}건`);
+      setTxt(
+        "slIamManagedCount",
+        dbDegraded ? "미수집 (저장소 미연결)" : `등록 ${managedUsers.length} · 관측 ${actors.length}`
+      );
+      setTxt(
+        "slIamPendingSummary",
+        dbDegraded ? "미수집" : `대기 ${pendingReqs.length}건`
+      );
+      setTxt(
+        "slIamAuditTotal",
+        dbDegraded ? "미수집" : `${auditCountFmt}건`
+      );
+
+      const reqTabBadge = document.getElementById("slIamReqTabCount");
+      if (reqTabBadge) {
+        if (dbDegraded) {
+          reqTabBadge.textContent = "!";
+          reqTabBadge.classList.add("is-warn");
+          reqTabBadge.hidden = false;
+        } else if (pendingReqs.length > 0) {
+          reqTabBadge.textContent = String(pendingReqs.length);
+          reqTabBadge.classList.remove("is-warn");
+          reqTabBadge.hidden = false;
+        } else {
+          reqTabBadge.textContent = "0";
+          reqTabBadge.classList.remove("is-warn");
+          reqTabBadge.hidden = true;
+        }
+      }
 
       const titleEl = document.getElementById("slIamUsersTitle");
       if (titleEl) {
@@ -559,7 +596,17 @@
             stDot.className = "cs-dot";
             stBadge.append(stDot, document.createTextNode(kindLabel));
             tdSt.appendChild(stBadge);
-            tr.append(tdUser, tdRole, tdScope, tdSt);
+            const tdAct = document.createElement("td");
+            const actBtn = document.createElement("button");
+            actBtn.type = "button";
+            actBtn.className = "cs-btn cs-btn-sm sl-iam-row-act";
+            actBtn.setAttribute("data-iam-quick-assign-user", subId);
+            actBtn.setAttribute("data-iam-quick-name", dispName);
+            actBtn.setAttribute("data-iam-quick-kind", u.principal_kind === "group" ? "group" : "user");
+            actBtn.setAttribute("data-iam-quick-role", role);
+            actBtn.textContent = "역할 변경";
+            tdAct.appendChild(actBtn);
+            tr.append(tdUser, tdRole, tdScope, tdSt, tdAct);
             frag.appendChild(tr);
 
             slItemRegistry.set(itemId, {
@@ -601,7 +648,7 @@
             tdRole.textContent = roleKo;
             const tdEv = document.createElement("td");
             tdEv.className = "cell-muted";
-            tdEv.textContent = `감사 ${a.events ?? 0}건`;
+            tdEv.textContent = `감사 ${Number(a.events ?? 0).toLocaleString("ko-KR")}건`;
             const tdSt = document.createElement("td");
             const stBadge = document.createElement("span");
             stBadge.className = "cs-status-inline tone-neutral";
@@ -609,7 +656,17 @@
             stDot.className = "cs-dot";
             stBadge.append(stDot, document.createTextNode("감사 관측"));
             tdSt.appendChild(stBadge);
-            tr.append(tdActor, tdRole, tdEv, tdSt);
+            const tdAct = document.createElement("td");
+            const actBtn = document.createElement("button");
+            actBtn.type = "button";
+            actBtn.className = "cs-btn cs-btn-sm sl-iam-row-act";
+            actBtn.setAttribute("data-iam-quick-assign-user", rawActor);
+            actBtn.setAttribute("data-iam-quick-name", actorKo);
+            actBtn.setAttribute("data-iam-quick-kind", "user");
+            actBtn.setAttribute("data-iam-quick-role", role === "Owner" ? "Owner" : "Approver");
+            actBtn.textContent = "역할 부여";
+            tdAct.appendChild(actBtn);
+            tr.append(tdActor, tdRole, tdEv, tdSt, tdAct);
             frag.appendChild(tr);
 
             const lastSeenKo = a.last_seen ? slHumanize.ts(a.last_seen) : "활동 기록 대기";
@@ -633,7 +690,7 @@
           });
           tbody.replaceChildren(frag);
         } else {
-          tbody.replaceChildren(createEmptyTableRow(4, "등록된 사용자 또는 감사 관측 주체가 없습니다. 상단 폼에서 첫 사용자를 배정하세요."));
+          tbody.replaceChildren(createEmptyTableRow(5, dbDegraded ? "권한 저장소(PostgreSQL)에 연결할 수 없어 사용자 목록을 조회하지 못했습니다." : "등록된 사용자 또는 감사 관측 주체가 없습니다. 우측 상단 '+ 역할 할당' 버튼으로 첫 사용자를 배정하세요."));
         }
         applyIamRoleFilter();
       }
@@ -676,13 +733,20 @@
           const tdCov = document.createElement("td");
           const covBadge = document.createElement("span");
           const tone = cov === "covered" ? "live" : (cov === "single-point" ? "sre" : "neutral");
-          const lbl = cov === "covered" ? "✓ 충분" : (cov === "single-point" ? "! 단일 담당" : "- 미배정");
+          const lbl = cov === "covered" ? "충분" : (cov === "single-point" ? "단일 담당" : "미배정");
           covBadge.className = `cs-status-inline tone-${tone}`;
           const dot = document.createElement("span");
           dot.className = "cs-dot";
           covBadge.append(dot, document.createTextNode(lbl));
           tdCov.appendChild(covBadge);
-          tr.append(tdAg, tdP, tdB, tdE, tdCov);
+          const tdAct = document.createElement("td");
+          const actBtn = document.createElement("button");
+          actBtn.type = "button";
+          actBtn.className = "cs-btn cs-btn-sm sl-iam-row-act";
+          actBtn.setAttribute("data-iam-quick-assign-steward", ag);
+          actBtn.textContent = "배정";
+          tdAct.appendChild(actBtn);
+          tr.append(tdAg, tdP, tdB, tdE, tdCov, tdAct);
           frag.appendChild(tr);
 
           const missingRoles = [];
@@ -721,13 +785,33 @@
       }
       setBadgeElement(
         document.getElementById("slIamPendingCount"),
-        pendingReqs.length > 0 ? "human" : "neutral",
-        `대기 ${pendingReqs.length}건`
+        dbDegraded ? "sec" : (pendingReqs.length > 0 ? "human" : "neutral"),
+        dbDegraded ? "저장소 미연결 · 미수집" : `대기 ${pendingReqs.length}건`
       );
       const inboxList = document.getElementById("slIamInboxList");
       if (inboxList) {
         const frag = document.createDocumentFragment();
-        if (pendingReqs.length === 0) {
+        if (dbDegraded) {
+          const warn = document.createElement("div");
+          warn.className = "sl-iam-db-degraded";
+          warn.setAttribute("role", "alert");
+          const wHead = document.createElement("div");
+          wHead.className = "sl-iam-db-degraded-head";
+          const wTitle = document.createElement("strong");
+          wTitle.className = "sl-iam-db-degraded-title";
+          wTitle.textContent = "권한 요청 저장소(PostgreSQL)에 연결할 수 없습니다";
+          const wBadge = document.createElement("span");
+          wBadge.className = "cs-status-inline tone-sec";
+          const wDot = document.createElement("span");
+          wDot.className = "cs-dot";
+          wBadge.append(wDot, document.createTextNode("미수집 · DB 확인 필요"));
+          wHead.append(wTitle, wBadge);
+          const wBody = document.createElement("p");
+          wBody.className = "sl-iam-db-degraded-body";
+          wBody.textContent = "권한 요청과 승인 이력을 보관하는 PostgreSQL 응답이 실패하여 대기 요청을 불러오지 못했습니다. 실제 요청이 0건인 것이 아니므로 시스템 상태 진단에서 DB 연결 상태를 확인한 뒤 다시 조회하세요.";
+          warn.append(wHead, wBody);
+          frag.appendChild(warn);
+        } else if (pendingReqs.length === 0) {
           frag.appendChild(
             createEmptyNoticeBox(
               "승인 대기 중인 권한 요청이 없습니다",
@@ -1011,13 +1095,18 @@
       }
       setBadgeElement(
         document.getElementById("slIamHistoryCount"),
-        recDecisions.length > 0 ? "live" : "neutral",
-        `기록 ${recDecisions.length}건`
+        dbDegraded ? "sec" : (recDecisions.length > 0 ? "live" : "neutral"),
+        dbDegraded ? "저장소 미연결 · 미수집" : `기록 ${recDecisions.length}건`
       );
       const histList = document.getElementById("slIamHistoryList");
       if (histList) {
         const hFrag = document.createDocumentFragment();
-        if (recDecisions.length === 0) {
+        if (dbDegraded) {
+          const degP = document.createElement("div");
+          degP.className = "wb-item-sub";
+          degP.textContent = "PostgreSQL 연결이 복구되면 처리 완료 이력을 표시합니다.";
+          hFrag.appendChild(degP);
+        } else if (recDecisions.length === 0) {
           const emptyP = document.createElement("div");
           emptyP.className = "wb-item-sub";
           emptyP.textContent = "아직 처리된 권한 요청 이력이 없습니다.";
@@ -1134,7 +1223,7 @@
       const badge = document.getElementById("slIntegrationsBadge");
       const mcpRev = d.mcp_catalog?.revision;
       const mcpRevTxt = mcpRev != null ? `리비전 ${mcpRev}` : "미측정";
-      setBadgeElement(badge, "live", `실측 연결됨 · MCP 카탈로그 ${mcpRevTxt} · 시크릿 미노출`);
+      setBadgeElement(badge, "live", `운영 데이터 연결 · MCP 카탈로그 ${mcpRevTxt} · 시크릿 미노출`);
       const elRev = document.getElementById("slIntMcpRev");
       if (elRev) elRev.textContent = `${mcpRevTxt} (서버 ${d.mcp_catalog?.mcp_server_count ?? 0}개)`;
       const elLinks = document.getElementById("slIntChannelLinks");
@@ -1356,7 +1445,7 @@
           const b1Dot = document.createElement("span");
           b1Dot.className = "cs-dot";
           b1.appendChild(b1Dot);
-          b1.appendChild(document.createTextNode("실측 연결됨"));
+          b1.appendChild(document.createTextNode("운영 데이터 연결"));
           const b2 = document.createElement("span");
           b2.className = "sl-scope-meta";
           b2.textContent = "조회 전용 알림";
@@ -1777,11 +1866,11 @@
       }
 
       const retBadge = document.getElementById("slRetentionPolicyCountBadge");
-      setBadgeElement(retBadge, "live", `실측 연결됨 · 보존 정책 ${policies.length}건`);
+      setBadgeElement(retBadge, "live", `운영 데이터 연결 · 보존 정책 ${policies.length}건`);
       const modalRet = document.getElementById("slMemModalRetCount");
       if (modalRet) modalRet.textContent = `${policies.length}건 활성`;
       const statusBadge = document.getElementById("slMemoryStatusBadge");
-      setBadgeElement(statusBadge, "live", `실측 연결됨 · 메모 ${items.length}건 · 보존 ${policies.length}건`);
+      setBadgeElement(statusBadge, "live", `운영 데이터 연결 · 메모 ${items.length}건 · 보존 ${policies.length}건`);
 
       const tbody = document.getElementById("slRetentionPolicyBody");
       if (tbody) {

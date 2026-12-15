@@ -1270,7 +1270,7 @@
       const envName = slHumanize.env(d.environment);
       const briefCnt = typeof d.briefing_subscription_count === "number" ? d.briefing_subscription_count : 0;
       const storedLabel = d.has_persisted_preference ? "계정 선호 저장됨" : "저장 행 0건 · 기본값";
-      setBadgeElement(badge, "live", `실측 연결됨 · ${envName} · ${storedLabel} · 브리핑 ${briefCnt}건`);
+      setBadgeElement(badge, "live", `운영 데이터 연결 · ${envName} · ${storedLabel} · 브리핑 ${briefCnt}건`);
       if (isFormPanelDirty("settings-general")) return res.data;
       const localPrefs = window.fdaiV4Prefs?.get?.() || {};
       if (!localPrefs.lang && (d.locale === "ko" || d.locale === "en")) {

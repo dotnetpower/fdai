@@ -191,28 +191,47 @@ pub(super) async fn api_settings_iam(
         "direct_infra_mutation_blocked": true,
         "pim_required": false
     });
+    let db_configured = state.db.is_configured();
     if iam_up.reachable && iam_up.status == 200 {
         let mut data = json!({
             "iam": iam_up.payload.unwrap_or(Value::Null),
             "self": if self_up.reachable && self_up.status == 200 { self_up.payload.unwrap_or(Value::Null) } else { Value::Null }
         });
-        let mut db_enriched = false;
-        if state.db.is_configured() {
+        let mut db_connected = false;
+        if db_configured {
             if let Some(db_data) = repos::settings::fetch_settings_iam(&state.db).await {
-                db_enriched = enrich_json_value(&mut data, &db_data);
+                db_connected = true;
+                let _ = enrich_json_value(&mut data, &db_data);
+                if let Some(obj) = data.as_object_mut() {
+                    for key in [
+                        "pending_requests",
+                        "access_requests",
+                        "recorded_decisions",
+                        "managed_users",
+                    ] {
+                        if !obj.contains_key(key) {
+                            if let Some(val) = db_data.get(key) {
+                                obj.insert(key.to_string(), val.clone());
+                            }
+                        }
+                    }
+                }
             }
         }
+        let db_degraded = db_configured && !db_connected;
         let mut resp = json!({
-            "source": if db_enriched { "operator-service+postgres" } else { "operator-service" },
+            "source": if db_connected { "operator-service+postgres" } else { "operator-service" },
             "domain": "settings",
             "panel": "settings-iam",
             "measurement_status": "measured",
             "measurement_state": "measured",
+            "db_connected": db_connected,
+            "db_degraded": db_degraded,
             "invariants": invariants,
             "azure_iam_groups": azure_iam_groups,
             "data": data
         });
-        if state.db.is_configured() {
+        if db_configured {
             if let Some(obj) = resp.as_object_mut() {
                 obj.insert(
                     "db_writes_allowed".to_string(),
@@ -223,7 +242,7 @@ pub(super) async fn api_settings_iam(
         return settings_json_response(StatusCode::OK, resp);
     }
 
-    if state.db.is_configured() {
+    if db_configured {
         if let Some(db_data) = repos::settings::fetch_settings_iam(&state.db).await {
             return settings_json_response(
                 StatusCode::OK,
@@ -233,6 +252,8 @@ pub(super) async fn api_settings_iam(
                     "panel": "settings-iam",
                     "measurement_status": "measured",
                     "measurement_state": "measured",
+                    "db_connected": true,
+                    "db_degraded": false,
                     "invariants": invariants,
                     "azure_iam_groups": azure_iam_groups,
                     "db_writes_allowed": state.db.settings_mutations_allowed(),

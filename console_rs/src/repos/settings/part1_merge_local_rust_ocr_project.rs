@@ -1190,16 +1190,16 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
                       ORDER BY rg ASC LIMIT 100";
 
     let (
-        Ok(rt_kv),
+        rt_kv_res,
         Ok(decisions_kv),
         Ok(users_kv),
         Ok(requests_kv),
         Ok(assignments_kv),
-        Ok(stewardship_kv),
-        Ok(readiness_kv),
-        Ok(actors_res),
-        Ok(total_res),
-        Ok(lic_res),
+        stewardship_kv_res,
+        readiness_kv_res,
+        actors_res,
+        total_res,
+        lic_res,
         scopes_res,
     ) = tokio::join!(
         fetch_kv_exact(db, "operator-projection:iam:runtime-settings"),
@@ -1217,6 +1217,12 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
     else {
         return None;
     };
+    let rt_kv = rt_kv_res.ok().flatten();
+    let stewardship_kv = stewardship_kv_res.ok().flatten();
+    let readiness_kv = readiness_kv_res.ok().flatten();
+    let actors_res = actors_res.unwrap_or_default();
+    let total_res = total_res.unwrap_or_default();
+    let lic_res = lic_res.unwrap_or_default();
     let available_scopes = build_available_scopes(scopes_res.ok().as_ref());
 
     let settings_arr = rt_kv

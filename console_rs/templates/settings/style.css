@@ -1062,8 +1062,8 @@
       font-size: 12px;
     }
     body[data-domain="settings_labs"] .settings-body .cs-btn.cs-btn-sm:not(.cs-btn-accent) {
-      border-color: transparent;
-      background: transparent;
+      border-color: var(--cs-edge);
+      background: var(--cs-card);
       color: var(--cs-text-soft);
       box-shadow: none;
       font-size: 12px;
@@ -1073,8 +1073,8 @@
     body[data-domain="settings_labs"] .settings-body .settings-row:hover .cs-btn.cs-btn-sm:not(.cs-btn-accent),
     body[data-domain="settings_labs"] .settings-body .sl-flat-item:hover .cs-btn.cs-btn-sm:not(.cs-btn-accent),
     body[data-domain="settings_labs"] .settings-body .cs-table tbody tr:hover .cs-btn.cs-btn-sm:not(.cs-btn-accent) {
-      border-color: var(--cs-edge);
-      background: var(--cs-card);
+      border-color: var(--cs-edge-strong, var(--cs-edge));
+      background: var(--cs-hover-tint);
       color: var(--cs-text);
       box-shadow: var(--cs-ctl-shadow);
     }
