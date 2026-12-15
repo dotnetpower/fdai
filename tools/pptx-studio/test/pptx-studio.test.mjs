@@ -139,11 +139,14 @@ with zipfile.ZipFile(path) as z:
     s9 = z.read("ppt/slides/slide9.xml").decode("utf-8")
     assert "AI 운영 어시스턴트" in s9, "Slide 9 missing fullscreen AI assistant headline"
     s10 = z.read("ppt/slides/slide10.xml").decode("utf-8")
-    assert "요구에 맞춰 단계적으로 확장" in s10, "Slide 10 missing native deployment topology headline"
+    assert "요구에 맞춰 단계적으로 확장" in s10, "Slide 10 missing executive deployment architecture headline"
+    assert "03 DEPLOYMENT ARCHITECTURE" in s10 and "10 / 15" in s10 and 'name="Slide Counter S10"' in s10, "Slide 10 missing consistent section eyebrow and footer page numbering"
+    assert "FDAI 운영 코어" in s10 and "Appendix A · B" in s10, "Slide 10 must render abstract executive overview distinct from Appendix A/B"
     assert "<p:cxnSp>" in s10 and "svgBlip" in s10, "Slide 10 must contain native connectors and individual Azure icon svgBlips"
     assert "Arch Vector Diagram" not in s10, "Slide 10 must not use monolithic SVG"
     s11 = z.read("ppt/slides/slide11.xml").decode("utf-8")
     assert "예상 비용을 투명하게 통제" in s11, "Slide 11 missing resource scale and cost headline"
+    assert "04 SCALE &amp; COST MODEL" in s11 and "11 / 15" in s11 and 'name="Slide Counter S11"' in s11, "Slide 11 missing consistent section eyebrow and footer page numbering"
     assert "약 $100 ~ $250 / 월" in s11 and "약 $2,000 ~ $4,500 / 월" in s11, "Slide 11 missing native editable USD cost boxes"
     assert "<p:cxnSp>" in s11 and "svgBlip" in s11, "Slide 11 must contain native connectors/gridlines and official Azure icons"
     assert "Arch Vector Diagram" not in s11, "Slide 11 must not use monolithic SVG"
@@ -162,10 +165,12 @@ with zipfile.ZipFile(path) as z:
     assert 'typeface="Georgia"' not in s13, "Slide 13 title should not mix serif Georgia font"
     s14 = z.read("ppt/slides/slide14.xml").decode("utf-8")
     assert "15 에이전트·14개 예약 작업" in s14, "Slide 14 missing native ACA Appendix headline"
+    assert "14 / 15" in s14 and 'name="Slide Counter S14"' in s14, "Slide 14 missing unified footer counter"
     assert "<p:cxnSp>" in s14 and "svgBlip" in s14, "Slide 14 must contain native connectors and individual Azure icons"
     assert "Arch Vector Diagram" not in s14, "Slide 14 must not use monolithic SVG"
     s15 = z.read("ppt/slides/slide15.xml").decode("utf-8")
     assert "7개 독립 워크로드·Pod별 OIDC 신원" in s15, "Slide 15 missing native AKS Appendix headline"
+    assert "15 / 15" in s15 and 'name="Slide Counter S15"' in s15, "Slide 15 missing unified footer counter"
     assert "<p:cxnSp>" in s15 and "svgBlip" in s15, "Slide 15 must contain native connectors and individual Azure/K8s icons"
     assert "Arch Vector Diagram" not in s15, "Slide 15 must not use monolithic SVG"
     for name in names:

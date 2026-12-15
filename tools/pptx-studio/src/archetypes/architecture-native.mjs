@@ -5,38 +5,40 @@
  */
 import { SLIDE_WIDTH_IN } from "../xml-utils.mjs";
 import { makeIconPrimitive } from "../assets/icon-registry.mjs";
-import { buildTitleRuns } from "./editorial-helpers.mjs";
+import { buildTitleRuns, makeCustomPill } from "./editorial-helpers.mjs";
 
 const TIGHT_PAD = { l: 0.02, t: 0.01, r: 0.02, b: 0.01 };
 
 function buildHeader(slide, prims) {
   const eyebrowColor = slide.eyebrowColor ?? "9A6B16";
   if (slide.eyebrow) {
-    prims.push({
-      kind: "text",
-      name: "Arch Native Eyebrow",
-      x: 0.36,
-      y: 0.22,
-      w: 8.6,
-      h: 0.24,
-      text: slide.eyebrow,
-      fontRole: "display",
-      sizePt: 10.5,
-      bold: true,
-      color: eyebrowColor,
-      align: "left",
-      valign: "middle",
-      paddingIn: TIGHT_PAD,
-    });
+    const isAppendix = /^APPENDIX\b/i.test(slide.eyebrow);
+    const approxW = Math.min(5.6, Math.max(2.6, slide.eyebrow.length * 0.11 + 0.55));
+    prims.push(
+      makeCustomPill({
+        name: "Arch Native Eyebrow",
+        x: 0.36,
+        y: 0.17,
+        w: slide.eyebrowW ?? Number(approxW.toFixed(2)),
+        h: 0.27,
+        text: slide.eyebrow,
+        fill: isAppendix ? { hex: "FEF3C7", alpha: 0.94 } : { hex: "E0F2FE", alpha: 0.92 },
+        border: isAppendix
+          ? { hex: "FCD34D", alpha: 0.9, widthPt: 0.75 }
+          : { hex: "7DD3FC", alpha: 0.85, widthPt: 0.75 },
+        textColor: isAppendix ? "92400E" : eyebrowColor,
+        sizePt: 8.8,
+      }),
+    );
   }
 
   prims.push({
     kind: "text",
     name: "Arch Native Headline",
     x: 0.36,
-    y: 0.46,
+    y: 0.47,
     w: SLIDE_WIDTH_IN - 0.72,
-    h: 0.48,
+    h: 0.47,
     runs: buildTitleRuns(slide.title, {
       sizePt: 21.5,
       bold: true,
@@ -463,7 +465,7 @@ function buildConnectors(connectors, prims) {
   }
 }
 
-export function renderArchitectureNative(slide, idx, total) {
+export function renderArchitectureNative(slide, idx, total, theme) {
   const prims = [];
   const diagram = slide.diagram ?? {};
 
@@ -474,20 +476,22 @@ export function renderArchitectureNative(slide, idx, total) {
   buildBridgeBars(diagram.bridgeBars, prims);
   buildConnectors(diagram.connectors, prims);
 
-  // Compact grounded source footnote + slide number
+  // Compact grounded source footnote + unified 2-digit slide counter
   const footText = slide.sourceNote ?? slide.footer ?? "";
+  const captionPt = theme?.typography?.captionPt ?? 9.5;
+  const mutedColor = theme?.text?.onLightMuted ?? "64748B";
   if (footText) {
     prims.push({
       kind: "text",
-      name: "Footer Left",
+      name: `Footer Left S${idx + 1}`,
       x: 0.36,
       y: 7.06,
-      w: 11.6,
-      h: 0.26,
+      w: 11.2,
+      h: 0.28,
       text: footText,
       fontRole: "body",
-      sizePt: 7.8,
-      color: "64748B",
+      sizePt: 8.0,
+      color: mutedColor,
       align: "left",
       valign: "middle",
       paddingIn: TIGHT_PAD,
@@ -495,19 +499,20 @@ export function renderArchitectureNative(slide, idx, total) {
   }
   prims.push({
     kind: "text",
-    name: "Slide Counter",
-    x: SLIDE_WIDTH_IN - 1.15,
+    name: `Slide Counter S${idx + 1}`,
+    x: SLIDE_WIDTH_IN - 0.36 - 1.21,
     y: 7.06,
-    w: 0.80,
-    h: 0.26,
-    text: `${idx + 1} / ${total}`,
-    fontRole: "body",
-    sizePt: 8.2,
-    bold: true,
-    color: "64748B",
+    w: 1.21,
+    h: 0.28,
+    runs: [{
+      text: `${String(idx + 1).padStart(2, "0")} / ${String(total).padStart(2, "0")}`,
+      sizePt: captionPt,
+      bold: true,
+      color: mutedColor,
+    }],
     align: "right",
     valign: "middle",
-    paddingIn: TIGHT_PAD,
+    lineHeight: 1.0,
   });
 
   return {

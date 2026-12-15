@@ -7,7 +7,11 @@
     "subject": "Deterministic-First Cloud Resilience, Change Safety, and Cost Governance"
   },
   "assets": [
-    { "kind": "png", "key": "microsoft-logo", "path": "@repo/tools/manual-studio/assets/microsoft-logo.png" },
+    {
+      "kind": "png",
+      "key": "microsoft-logo",
+      "path": "@repo/tools/manual-studio/assets/microsoft-logo.png"
+    },
     {
       "kind": "live-capture",
       "key": "console-dashboard",
@@ -35,7 +39,9 @@
       "label": "운영 규칙 · 보안 권고",
       "path": "/governance/rules",
       "openDetails": [],
-      "clickSelectors": ["#govRulesTabSecurity"],
+      "clickSelectors": [
+        "#govRulesTabSecurity"
+      ],
       "waitMs": 2200
     },
     {
@@ -43,7 +49,9 @@
       "key": "console-ontology-lineage",
       "label": "온톨로지 · 데이터 계통",
       "path": "/governance/ontology",
-      "clickSelectors": [".panel-view[data-panel-id='ontology'] [data-graph-view-btn='lineage']"],
+      "clickSelectors": [
+        ".panel-view[data-panel-id='ontology'] [data-graph-view-btn='lineage']"
+      ],
       "waitMs": 2600
     },
     {
@@ -74,7 +82,12 @@
       "title": "클라우드 현황이 한눈에 보일 때, AI 자동화의 가치가 완성됩니다",
       "cardTitle": "개별 관리에서 통합 운영으로",
       "cardBody": "리소스 변화, 보안 신호, 운영 기준이 각기 관리되던 방식을 넘어\n하나의 흐름으로 이어질 때, 사후 대응에서 선제적 운영으로 나아갈 수 있습니다",
-      "pillars": ["리소스 변경", "위험 분석", "운영 조치", "보안 · 정책"],
+      "pillars": [
+        "리소스 변경",
+        "위험 분석",
+        "운영 조치",
+        "보안 · 정책"
+      ],
       "pillText": "현황을 이해하는 AI 운영",
       "footer": "FDAI Vision | Unified Cloud Operations",
       "speakerNotes": "많은 조직이 클라우드 운영에 AI를 도입하고 있지만, 리소스 변경 이력, 위험 분석, 실제 운영 조치, 보안·운영 정책이 각기 다른 도구와 화면에서 관리되면 AI 역시 사후 요약이나 단편적인 안내에 머물기 쉽습니다. AI 자동화가 진정한 가치를 발휘하려면 이 네 가지 운영 영역이 하나의 실시간 현황으로 연결되어야 합니다. FDAI는 바로 이 출발점에서 설계되었습니다. 이어서 범용 LLM과 단순 RAG를 넘어, 클라우드 운영 특화 AI와 온톨로지 추론이 왜 필요한지 살펴보겠습니다."
@@ -85,9 +98,16 @@
       "transition": "fade",
       "eyebrow": "01 INTELLIGENCE ARCHITECTURE",
       "title": [
-        { "text": "범용 LLM과 RAG를 넘어, " },
-        { "text": "운영 특화 AI와 온톨로지", "accent": true },
-        { "text": "로" }
+        {
+          "text": "범용 LLM과 RAG를 넘어, "
+        },
+        {
+          "text": "운영 특화 AI와 온톨로지",
+          "accent": true
+        },
+        {
+          "text": "로"
+        }
       ],
       "cards": [
         {
@@ -116,9 +136,16 @@
       "transition": "fade",
       "eyebrow": "02 LIVE CONSOLE · DASHBOARD",
       "title": [
-        { "text": "운영자의 판단을 돕는\n" },
-        { "text": "데이터 기반", "accent": true },
-        { "text": " 대시보드" }
+        {
+          "text": "운영자의 판단을 돕는\n"
+        },
+        {
+          "text": "데이터 기반",
+          "accent": true
+        },
+        {
+          "text": " 대시보드"
+        }
       ],
       "subtitle": "모니터링 중인 리소스, 감지·예측 리스크, 승인 대기, 개선 권장을 한 화면에서 즉시 파악합니다.",
       "imageKey": "console-dashboard",
@@ -147,7 +174,9 @@
           "value": "담당자 승인 없이는 상태 변경 불가"
         }
       ],
-      "factRefs": ["target-subscriptions"],
+      "factRefs": [
+        "target-subscriptions"
+      ],
       "footer": "FDAI Console | Overview Dashboard Live Capture",
       "speakerNotes": "첫 번째 라이브 화면은 FDAI 운영 콘솔의 통합 대시보드입니다. 운영자가 여러 포털과 로그 도구를 오가지 않고도 멀티 구독 환경의 리소스 현황, 감지된 리스크, 승인 대기 항목, 거버넌스 유지 상태를 한눈에 확인할 수 있습니다. 중앙의 에이전트 운영 흐름 차트는 실시간 이벤트와 이상 예측 추이를 시간축으로 보여주며, 우측에서는 주요 점검 항목과 Well-Architected 개선 권장을 즉시 탐색할 수 있습니다."
     },
@@ -157,8 +186,13 @@
       "transition": "fade",
       "eyebrow": "02 LIVE CONSOLE · REAL-TIME",
       "title": [
-        { "text": "상태 변화와 수집기를\n" },
-        { "text": "실시간 모니터링", "accent": true }
+        {
+          "text": "상태 변화와 수집기를\n"
+        },
+        {
+          "text": "실시간 모니터링",
+          "accent": true
+        }
       ],
       "subtitle": "시간대별 운영 활동 밀도와 각 에이전트 수집기의 연결 품질을 끊김 없이 확인합니다.",
       "imageKey": "console-live-monitor",
@@ -196,9 +230,16 @@
       "transition": "fade",
       "eyebrow": "02 LIVE CONSOLE · RULES",
       "title": [
-        { "text": "반복 탐지와 보안 기준\n" },
-        { "text": "운영 규칙", "accent": true },
-        { "text": " 표준화" }
+        {
+          "text": "반복 탐지와 보안 기준\n"
+        },
+        {
+          "text": "운영 규칙",
+          "accent": true
+        },
+        {
+          "text": " 표준화"
+        }
       ],
       "subtitle": "규칙 기반 탐지와 보안 프레임워크 평가를 관찰 전용에서 자동 적용까지 단계적으로 제어합니다.",
       "imageKey": "console-rules",
@@ -236,9 +277,16 @@
       "transition": "fade",
       "eyebrow": "02 LIVE CONSOLE · ADVISORY",
       "title": [
-        { "text": "공식 CVE·런타임 연계\n" },
-        { "text": "보안 권고", "accent": true },
-        { "text": " 우선 대응" }
+        {
+          "text": "공식 CVE·런타임 연계\n"
+        },
+        {
+          "text": "보안 권고",
+          "accent": true
+        },
+        {
+          "text": " 우선 대응"
+        }
       ],
       "subtitle": "실제 악용 확인(KEV)과 MSRC 긴급 권고를 실제 운영 자산과 대조해 우선 조치를 안내합니다.",
       "imageKey": "console-rules-security-advisory",
@@ -276,9 +324,16 @@
       "transition": "fade",
       "eyebrow": "02 LIVE CONSOLE · LINEAGE",
       "title": [
-        { "text": "수집부터 자율 제어까지\n" },
-        { "text": "온톨로지", "accent": true },
-        { "text": " 데이터 계통" }
+        {
+          "text": "수집부터 자율 제어까지\n"
+        },
+        {
+          "text": "온톨로지",
+          "accent": true
+        },
+        {
+          "text": " 데이터 계통"
+        }
       ],
       "subtitle": "원천 수집기, 스냅샷, 클라우드 리소스, 운영 이력 간의 흐름을 그래프로 추적해 판단 근거를 검증합니다.",
       "imageKey": "console-ontology-lineage",
@@ -316,8 +371,13 @@
       "transition": "fade",
       "eyebrow": "02 LIVE CONSOLE · AI ASSISTANT",
       "title": [
-        { "text": "실시간 현황에 답하는\n" },
-        { "text": "AI 운영 어시스턴트", "accent": true }
+        {
+          "text": "실시간 현황에 답하는\n"
+        },
+        {
+          "text": "AI 운영 어시스턴트",
+          "accent": true
+        }
       ],
       "subtitle": "자연어 질문만으로 진행 중인 장애, 리스크, 리소스 상태를 실제 데이터 출처와 함께 확인합니다.",
       "imageKey": "console-chat-fullscreen",
@@ -351,128 +411,168 @@
     },
     {
       "id": "deployment-topology",
-      "archetype": "architecture-native",
+      "archetype": "architecture-overview-native",
       "transition": "fade",
-      "eyebrow": "03 AZURE DEPLOYMENT ARCHITECTURE",
-      "eyebrowColor": "0369A1",
+      "eyebrow": "03 DEPLOYMENT ARCHITECTURE",
       "title": [
-        { "text": "고객 구독 내 최소 세트로 배포하고, " },
-        { "text": "요구에 맞춰 단계적으로 확장", "accent": true }
+        {
+          "text": "고객 구독 내 최소 세트로 배포하고, "
+        },
+        {
+          "text": "요구에 맞춰 단계적으로 확장",
+          "accent": true
+        }
       ],
-      "factRefs": ["independent-runtime-workloads", "log-retention-days", "target-subscriptions", "pantheon-agents", "safety-safeguards"],
-      "diagram": {
-        "sectionHeaders": [
-          { "x": 0.36, "y": 1.00, "w": 2.90, "icon": "azure:subscriptions", "label": "플랫폼 · 진입 · 관측 (공통)", "color": "0369A1" },
-          { "x": 3.52, "y": 1.00, "w": 4.90, "icon": "azure:virtual-network", "label": "고객 전용 Azure 구독 · FDAI 운영 경계", "color": "0369A1" }
-        ],
-        "legend": [
-          { "kind": "line", "x": 8.68, "y": 1.00, "w": 1.02, "color": "334155", "dash": "solid", "label": "데이터 · 요청" },
-          { "kind": "line", "x": 10.06, "y": 1.00, "w": 1.02, "color": "0284C7", "dash": "sysDash", "label": "보안 · 감사" },
-          { "kind": "box", "x": 11.46, "y": 1.00, "w": 1.50, "fill": "FFFBEB", "borderHex": "D97706", "label": "선택 활성화 패키지" }
-        ],
-        "zones": [
-          {
-            "id": "dep-ingress",
-            "x": 0.36, "y": 1.28, "w": 2.88, "h": 1.84,
-            "title": "운영자 진입 · 웹 콘솔", "headerFill": "F1F5F9", "borderHex": "CBD5E1"
-          },
-          {
-            "id": "dep-identity",
-            "x": 0.36, "y": 3.22, "w": 2.88, "h": 1.72,
-            "title": "신원 · 비밀 분리", "headerFill": "F1F5F9", "borderHex": "CBD5E1"
-          },
-          {
-            "id": "dep-mgmt",
-            "x": 0.36, "y": 5.04, "w": 2.88, "h": 1.90,
-            "title": "통합 관측 · 승인 채널", "headerFill": "F1F5F9", "borderHex": "CBD5E1"
-          },
-          {
-            "id": "dep-cp",
-            "x": 3.52, "y": 1.28, "w": 9.45, "h": 3.14,
-            "title": "FDAI 컨트롤 플레인 구독", "subtitle": "데이터 외부 반출 0건 · 고객 주권",
-            "metaRight": "Private Endpoint 확장 지원", "metaW": 2.6,
-            "headerFill": "EFF6FF", "fill": "F8FAFC", "borderHex": "93C5FD"
-          },
-          {
-            "id": "dep-compute",
-            "x": 3.64, "y": 1.66, "w": 4.62, "h": 2.64,
-            "icon": "azure:container-apps", "title": "컴퓨트 계층", "subtitle": "ACA 경량 기본 · 전사 AKS 선택",
-            "headerFill": "FFFFFF", "fill": "FFFFFF", "borderHex": "CBD5E1"
-          },
-          {
-            "id": "dep-targets",
-            "x": 3.52, "y": 4.96, "w": 4.34, "h": 1.98,
-            "icon": "azure:subscriptions", "title": "관리 대상 Azure 구독군 (1~50+)",
-            "metaRight": "읽기 전용 기본", "metaW": 1.3,
-            "headerFill": "ECFDF5", "fill": "FFFFFF", "borderHex": "A7F3D0"
-          },
-          {
-            "id": "dep-adoption",
-            "x": 8.64, "y": 4.96, "w": 4.33, "h": 1.98,
-            "icon": "azure:azure-devops", "title": "단계적 도입 · 거버넌스 확장",
-            "metaRight": "필요 기능만 선택", "metaW": 1.35,
-            "headerFill": "FEFCE8", "fill": "FFFFFF", "borderHex": "FCD34D"
-          }
-        ],
-        "nodes": [
-          { "id": "n-user", "style": "row", "x": 0.44, "y": 1.62, "w": 2.72, "h": 0.46, "icon": "azure:users", "title": "운영자 · 보안 담당자", "detail": "Entra ID SSO · 역할 기반 접근 통제" },
-          { "id": "n-swa", "style": "row", "x": 0.44, "y": 2.12, "w": 2.72, "h": 0.46, "icon": "azure:static-web-app", "title": "Static Web Apps 콘솔", "detail": "읽기 전용 UI · 실행 권한 분리" },
-          { "id": "n-waf", "style": "row", "x": 0.44, "y": 2.62, "w": 2.72, "h": 0.46, "icon": "azure:application-gateway", "title": "WAF · Browser Gateway", "detail": "HTTPS 경계 보호 (선택 활성화)" },
-
-          { "id": "n-uami", "style": "row", "x": 0.44, "y": 3.58, "w": 2.72, "h": 0.60, "icon": "azure:managed-identity", "title": "역할별 관리 신원 (UAMI/OIDC)", "detail": "조회·판단·실행 신원을 완전히 분리" },
-          { "id": "n-kv-l", "style": "row", "x": 0.44, "y": 4.24, "w": 2.72, "h": 0.60, "icon": "azure:key-vault", "title": "Azure Key Vault", "detail": "비밀 중앙 보관 · 코드 내 키 0건" },
-
-          { "id": "n-mon", "style": "row", "x": 0.44, "y": 5.42, "w": 2.72, "h": 0.66, "icon": "azure:monitor", "title": "Azure Monitor · Log Analytics", "detail": "기본 30일 보관 · 저비용 로그 계층화" },
-          { "id": "n-teams-l", "style": "row", "x": 0.44, "y": 6.14, "w": 2.72, "h": 0.66, "icon": "azure:communication-services", "title": "승인 · 알림 채널 (선택)", "detail": "Teams · Slack · Git PR 변경 전달" },
-
-          { "id": "n-op", "style": "card", "x": 3.74, "y": 2.00, "w": 2.08, "h": 0.64, "icon": "azure:container-apps", "title": "Operator API", "detail": "Entra JWT · 조회·승인 중계" },
-          { "id": "n-core", "style": "card", "x": 6.08, "y": 2.00, "w": 2.08, "h": 0.64, "icon": "azure:container-apps", "title": "Core Control Plane", "detail": "15 에이전트 · 판단·위험 게이트" },
-          { "id": "n-jobs", "style": "card", "x": 3.74, "y": 2.74, "w": 2.08, "h": 0.64, "icon": "azure:function-apps", "title": "실시간 수집 · 예약 Jobs", "detail": "인벤토리 · 보안 · SLO 감시" },
-          { "id": "n-exec", "style": "card", "x": 6.08, "y": 2.74, "w": 2.08, "h": 0.64, "icon": "azure:firewall", "title": "격리 실행기 (Executor)", "detail": "승인·7대 안전장치 검증 후 실행" },
-          { "id": "n-opt-worker", "style": "card", "highlight": true, "x": 3.74, "y": 3.48, "w": 4.42, "h": 0.70, "icon": "azure:storage-account", "title": "문서 수집 · 코드 보안 워커 (선택 패키지)", "detail": "런북·PDF 인덱싱 · 코드/IaC 취약점 사전 점검 (필요 시 활성화)" },
-
-          { "id": "p-eh", "style": "card", "x": 8.62, "y": 1.68, "w": 2.06, "h": 0.80, "icon": "azure:event-hubs", "title": "Event Hubs · Grid", "detail": "실시간 신호 · 감사 이벤트 버스" },
-          { "id": "p-pg", "style": "card", "x": 10.80, "y": 1.68, "w": 2.06, "h": 0.80, "icon": "azure:postgresql", "title": "PostgreSQL (pgvector)", "detail": "상태·온톨로지·벡터 단일 통합 DB" },
-          { "id": "p-aoai", "style": "card", "x": 8.62, "y": 2.58, "w": 2.06, "h": 0.80, "icon": "azure:azure-openai", "title": "Azure OpenAI / Foundry", "detail": "핵심 5~10% 정밀 분석 · 예산 상한" },
-          { "id": "p-adls", "style": "card", "x": 10.80, "y": 2.58, "w": 2.06, "h": 0.80, "icon": "azure:storage-account", "title": "ADLS · Blob WORM", "detail": "불변 감사 증적 · 리포트 보관" },
-          { "id": "p-acr", "style": "card", "x": 8.62, "y": 3.48, "w": 2.06, "h": 0.80, "icon": "azure:container-registry", "title": "Container Registry", "detail": "서명된 다이제스트 고정 이미지" },
-          { "id": "p-pe", "style": "card", "highlight": true, "x": 10.80, "y": 3.48, "w": 2.06, "h": 0.80, "icon": "azure:private-endpoint", "title": "Private Endpoint · DNS", "detail": "선택 활성화 · 사설망 데이터 격리" },
-
-          { "id": "t-arg", "style": "card", "x": 3.64, "y": 5.34, "w": 2.02, "h": 0.68, "icon": "azure:resource-graph", "title": "Azure Resource Graph", "detail": "5초 증분 상태 변경 실시간 탐지" },
-          { "id": "t-act", "style": "card", "x": 5.74, "y": 5.34, "w": 2.00, "h": 0.68, "icon": "azure:monitor", "title": "Activity · Metrics", "detail": "장애 징후 · 보안 경보 수집" },
-          { "id": "t-res", "style": "card", "x": 3.64, "y": 6.12, "w": 4.10, "h": 0.70, "icon": "azure:resource-groups", "title": "고객 운영 워크로드 (VNet · AKS · DB · Storage)", "detail": "기본 읽기 전용 관찰 · 승인 완료 건만 통제된 변경 실행" },
-
-          { "id": "prohibit-dep", "style": "prohibition", "x": 7.90, "y": 5.42, "w": 0.70, "h": 1.15, "title": "비인가\n직접 변경\n권한 제한" },
-
-          { "id": "a-light", "style": "card", "x": 8.76, "y": 5.34, "w": 2.00, "h": 0.68, "icon": "azure:container-apps", "title": "1단계 경량 시작", "detail": "최소 리소스 세트 · 관찰·알림" },
-          { "id": "a-aks", "style": "card", "highlight": true, "x": 10.84, "y": 5.34, "w": 2.01, "h": 0.68, "icon": "azure:kubernetes-services", "title": "전사 AKS 확장", "detail": "5개 독립 서비스 · 고가용성" },
-          { "id": "a-gov", "style": "card", "x": 8.76, "y": 6.12, "w": 4.09, "h": 0.70, "icon": "azure:azure-devops", "title": "담당자 승인 · GitOps 형상 관리 연계", "detail": "고위험 변경은 Teams 승인·PR 검토 후 반영, 전 과정 감사 보존" }
-        ],
-        "bridgeBars": [
-          {
-            "id": "dep-bridge",
-            "x": 3.52, "y": 4.52, "w": 9.45, "h": 0.34,
-            "boldPrefix": "권한 · 데이터 주권 경계  |  ",
-            "text": "고객 구독 외부 반출 0건 · 읽기 전용 실시간 수집(ARG) · 고위험 작업은 담당자 승인 후 격리 실행기만 수행"
-          }
-        ],
-        "connectors": [
-          { "id": "c-in-op", "points": [[3.24, 2.32], [3.74, 2.32]], "color": "334155", "label": "HTTPS", "labelX": 3.22, "labelY": 2.08, "labelW": 0.50, "labelH": 0.20, "labelBg": "FFFFFF" },
-          { "id": "c-op-core", "points": [[5.82, 2.32], [6.08, 2.32]], "color": "334155", "headEnd": "triangle", "tailEnd": "triangle" },
-          { "id": "c-core-exec", "points": [[7.12, 2.64], [7.12, 2.74]], "color": "0284C7", "dash": "sysDash" },
-          { "id": "c-core-eh", "points": [[8.16, 2.16], [8.62, 2.16]], "color": "334155", "label": "이벤트", "labelX": 8.16, "labelY": 1.94, "labelW": 0.46, "labelH": 0.20 },
-          { "id": "c-core-aoai", "points": [[8.16, 2.98], [8.62, 2.98]], "color": "0284C7", "dash": "sysDash", "label": "분석", "labelX": 8.18, "labelY": 2.76, "labelW": 0.42, "labelH": 0.20 },
-          { "id": "c-id-cp", "points": [[3.24, 3.92], [3.64, 3.92]], "color": "0284C7", "dash": "sysDash" },
-          { "id": "c-tgt-br", "points": [[4.80, 4.96], [4.80, 4.86]], "color": "334155" },
-          { "id": "c-br-jobs", "points": [[4.80, 4.52], [4.80, 4.30]], "color": "334155" },
-          { "id": "c-exec-br", "points": [[7.12, 4.30], [7.12, 4.52]], "color": "0284C7", "dash": "sysDash" },
-          { "id": "c-br-tgt", "points": [[7.12, 4.86], [7.12, 4.96]], "color": "0284C7", "dash": "sysDash" },
-          { "id": "c-br-adp", "points": [[10.75, 4.86], [10.75, 4.96]], "color": "B45309", "dash": "sysDash", "headEnd": "triangle", "tailEnd": "triangle" }
-        ]
-      },
-      "sourceNote": "근거: infra/main.tf · docs/diagrams/fdai-azure-deployment-topology.diagram.yaml · 고객 구독 전용 배포 모델",
+      "factRefs": [
+        "independent-runtime-workloads",
+        "log-retention-days",
+        "target-subscriptions",
+        "pantheon-agents",
+        "safety-safeguards"
+      ],
       "footer": "FDAI Deployment Architecture | Customer-Owned Azure Subscription Boundary",
-      "speakerNotes": "FDAI는 외부 서비스로 고객 데이터를 반출하지 않고, 고객의 Azure 구독 내부에 전용 리소스로 배포됩니다. 필수 최소 세트는 운영자 웹 콘솔(Static Web Apps, Operator API), 컴퓨트 계층(PoC용 Container Apps 또는 전사 확장용 AKS 5개 분리 서비스), 단일 통합 데이터베이스(벡터 검색을 내장한 PostgreSQL)와 실시간 이벤트 버스(Event Hubs, Event Grid), 그리고 고급 AI 정밀 분석(Azure OpenAI), 비밀 관리(Key Vault), 통합 관측(Azure Monitor)으로 구성됩니다. 읽기 전용 콘솔과 실제 변경을 수행하는 격리 실행기의 관리 신원을 완전히 분리해 안전성을 확보하며, 문서·런북 수집, 비공개 네트워크(Private Endpoint), 방화벽(WAF), Teams·Slack 승인 채널은 필요할 때만 선택해 활성화할 수 있습니다."
+      "speakerNotes": "FDAI는 외부 서비스로 고객 데이터를 반출하지 않고, 고객의 Azure 구독 내부에 전용 리소스로 배포됩니다. 필수 최소 세트는 운영자 웹 콘솔(Static Web Apps, Operator API), 컴퓨트 계층(PoC용 Container Apps 또는 전사 확장용 AKS 5개 분리 서비스), 단일 통합 데이터베이스(벡터 검색을 내장한 PostgreSQL)와 실시간 이벤트 버스(Event Hubs, Event Grid), 그리고 고급 AI 정밀 분석(Azure OpenAI), 비밀 관리(Key Vault), 통합 관측(Azure Monitor)으로 구성됩니다. 읽기 전용 콘솔과 실제 변경을 수행하는 격리 실행기의 관리 신원을 완전히 분리해 안전성을 확보하며, 문서·런북 수집, 비공개 네트워크(Private Endpoint), 방화벽(WAF), Teams·Slack 승인 채널은 필요할 때만 선택해 활성화할 수 있습니다.",
+      "overview": {
+        "left": {
+          "number": "01",
+          "title": "진입 · 통제",
+          "subtitle": "Access & Governance",
+          "badgeFill": "E0F2FE",
+          "badgeBorder": "7DD3FC",
+          "badgeText": "0369A1",
+          "items": [
+            {
+              "icon": "azure:users",
+              "title": "운영자 · 보안 담당자",
+              "detail": "Entra ID SSO · RBAC 권한"
+            },
+            {
+              "icon": "azure:static-web-app",
+              "title": "읽기 전용 웹 콘솔",
+              "detail": "현황 조회 · 실행 권한 분리"
+            },
+            {
+              "icon": "azure:communication-services",
+              "title": "승인 · 알림 채널",
+              "detail": "Teams · Slack · 사람 승인"
+            }
+          ]
+        },
+        "core": {
+          "number": "02",
+          "title": "FDAI 운영 코어",
+          "boundaryBadge": "고객 전용 Azure 구독 · 외부 반출 0건",
+          "boundaryBadgeW": 2.52,
+          "blocks": [
+            {
+              "icon": "azure:container-apps",
+              "title": "자율 운영 런타임",
+              "tech": "Container Apps / AKS 선택",
+              "detail": "15 에이전트 · 격리 실행기 분리 운영"
+            },
+            {
+              "icon": "azure:azure-openai",
+              "title": "운영 AI · 정밀 분석",
+              "tech": "Azure OpenAI 선별 분석",
+              "detail": "규칙 우선 처리 · 복합 판단 보조"
+            },
+            {
+              "icon": "azure:event-hubs",
+              "title": "실시간 이벤트 파이프",
+              "tech": "Event Hubs · Event Grid",
+              "detail": "변경 · 보안 신호 5초 실시간 수집"
+            },
+            {
+              "icon": "azure:postgresql",
+              "title": "통합 온톨로지 DB",
+              "tech": "PostgreSQL (pgvector)",
+              "detail": "상태 · 관계 · 벡터를 단일 DB로 통합"
+            }
+          ],
+          "foundation": [
+            {
+              "icon": "azure:key-vault",
+              "title": "Key Vault",
+              "detail": "비밀 중앙 격리 · 키 0건"
+            },
+            {
+              "icon": "azure:monitor",
+              "title": "Azure Monitor",
+              "detail": "90일 감사 · 관측"
+            }
+          ]
+        },
+        "right": {
+          "number": "03",
+          "title": "관리 대상 환경",
+          "subtitle": "Managed Subscriptions",
+          "badgeFill": "ECFDF5",
+          "badgeBorder": "6EE7B7",
+          "badgeText": "047857",
+          "items": [
+            {
+              "icon": "azure:subscriptions",
+              "title": "고객 Azure 구독군",
+              "detail": "1 ~ 50+ 구독 단일 뷰 관리"
+            },
+            {
+              "icon": "azure:resource-graph",
+              "title": "실시간 상태 · 보안",
+              "detail": "변경 · 공식 CVE · 드리프트"
+            },
+            {
+              "icon": "azure:managed-identity",
+              "title": "읽기 기본 · 최소 권한",
+              "detail": "읽기 전용 · 7대 안전장치"
+            }
+          ]
+        },
+        "leftFlows": [
+          {
+            "label": "SSO · 조회",
+            "direction": "right",
+            "color": "0284C7",
+            "dash": "solid"
+          },
+          {
+            "label": "승인 · 감사",
+            "direction": "left",
+            "color": "64748B",
+            "dash": "sysDash"
+          }
+        ],
+        "rightFlows": [
+          {
+            "label": "실시간 수집",
+            "direction": "left",
+            "color": "059669",
+            "dash": "solid"
+          },
+          {
+            "label": "승인 실행",
+            "direction": "right",
+            "color": "B45309",
+            "dash": "sysDash"
+          }
+        ],
+        "pillars": [
+          {
+            "badge": "01",
+            "title": "유연한 런타임 선택",
+            "detail": "소규모 PoC는 경량 Container Apps, 전사 표준은 AKS로 동일 구조 배포 (상세 토폴로지: Appendix A · B)"
+          },
+          {
+            "badge": "02",
+            "title": "데이터 주권 · 신원 분리",
+            "detail": "고객 구독 내부 전용 배포로 외부 반출 0건을 유지하며 읽기 콘솔과 격리 실행기의 권한을 별도 분리"
+          },
+          {
+            "badge": "03",
+            "title": "필요 기능만 선택 확장",
+            "detail": "Private Link 사설망 · WAF · 문서/런북 연동은 도입 단계와 보안 기준에 맞춰 필요 시 점진 활성화"
+          }
+        ]
+      }
     },
     {
       "id": "resource-scale-cost",
@@ -480,8 +580,13 @@
       "transition": "fade",
       "eyebrow": "04 SCALE & COST MODEL",
       "title": [
-        { "text": "관리 리소스 규모에 맞춰 확장하고, " },
-        { "text": "예상 비용을 투명하게 통제", "accent": true }
+        {
+          "text": "관리 리소스 규모에 맞춰 확장하고, "
+        },
+        {
+          "text": "예상 비용을 투명하게 통제",
+          "accent": true
+        }
       ],
       "factRefs": [
         "target-subscriptions",
@@ -500,7 +605,7 @@
       ],
       "stages": [
         {
-          "title": "1단계 · PoC / 경량",
+          "title": "파일럿 (PoC)",
           "scope": "1~5 구독 · ~500 리소스",
           "monthlyUsd": "약 $100 ~ $250 / 월",
           "costBreakdown": "인프라 $87~$150 + AI 상한 $15~$100",
@@ -511,9 +616,21 @@
           "costBorder": "6EE7B7",
           "costText": "065F46",
           "specs": [
-            { "icon": "azure:container-apps", "title": "Container Apps (경량)", "detail": "코어 1복제본 · 유휴 작업 자동 중지" },
-            { "icon": "azure:postgresql", "title": "PostgreSQL 기본형", "detail": "1 vCore · 32 GB · 7일 백업" },
-            { "icon": "azure:event-hubs", "title": "Event Hubs 1 TU · 로그", "detail": "월 3~9 GB 분석 로그 · 기본 관측" }
+            {
+              "icon": "azure:container-apps",
+              "title": "Container Apps (경량)",
+              "detail": "코어 1복제본 · 유휴 작업 자동 중지"
+            },
+            {
+              "icon": "azure:postgresql",
+              "title": "PostgreSQL 기본형",
+              "detail": "1 vCore · 32 GB · 7일 백업"
+            },
+            {
+              "icon": "azure:event-hubs",
+              "title": "Event Hubs 1 TU · 로그",
+              "detail": "월 3~9 GB 분석 로그 · 기본 관측"
+            }
           ],
           "detection": {
             "label": "실시간 변경 감지",
@@ -524,10 +641,11 @@
             "label": "보안 탐지 수준",
             "headline": "~200개 핵심 기준 활성 (434 내장)",
             "detail": "제어면 변경 · 공식 CVE · 기본 노출 경보"
-          }
+          },
+          "badge": "01"
         },
         {
-          "title": "2단계 · 표준 운영",
+          "title": "표준 운영",
           "scope": "10~25 구독 · 2~5천 리소스",
           "monthlyUsd": "약 $550 ~ $1,400 / 월",
           "costBreakdown": "인프라 $445~$1,040 + AI 상한 $100~$350",
@@ -539,9 +657,21 @@
           "costBorder": "93C5FD",
           "costText": "0369A1",
           "specs": [
-            { "icon": "azure:container-apps", "title": "Container Apps 자동 확장", "detail": "코어 2~4복제본 · 격리 실행기 분리" },
-            { "icon": "azure:postgresql", "title": "PostgreSQL 범용 (GP)", "detail": "2 vCore · 128 GB · 14~35일 백업" },
-            { "icon": "azure:event-hubs", "title": "Event Hubs 2~4 TU · 사설망", "detail": "압축 후 월 30~120 GB · 비공개 연결" }
+            {
+              "icon": "azure:container-apps",
+              "title": "Container Apps 자동 확장",
+              "detail": "코어 2~4복제본 · 격리 실행기 분리"
+            },
+            {
+              "icon": "azure:postgresql",
+              "title": "PostgreSQL 범용 (GP)",
+              "detail": "2 vCore · 128 GB · 14~35일 백업"
+            },
+            {
+              "icon": "azure:event-hubs",
+              "title": "Event Hubs 2~4 TU · 사설망",
+              "detail": "압축 후 월 30~120 GB · 비공개 연결"
+            }
           ],
           "detection": {
             "label": "실시간 변경 감지",
@@ -552,10 +682,11 @@
             "label": "보안 탐지 수준",
             "headline": "~380개 복합 기준 활성 (434 내장)",
             "detail": "신원·30개 공격경로 교차 · 5분 내 격리안"
-          }
+          },
+          "badge": "02"
         },
         {
-          "title": "3단계 · 전사 멀티구독",
+          "title": "전사 다중 구독",
           "scope": "50+ 구독 · 1~5만+ 리소스",
           "monthlyUsd": "약 $2,000 ~ $4,500 / 월",
           "costBreakdown": "인프라 $1,650~$3,500 + AI 상한 $350~$1,000",
@@ -566,9 +697,21 @@
           "costBorder": "A5B4FC",
           "costText": "3730A3",
           "specs": [
-            { "icon": "azure:kubernetes-services", "title": "Container Apps HA / AKS", "detail": "다중 복제본 고가용성 · AKS 선택 가능" },
-            { "icon": "azure:postgresql", "title": "PostgreSQL 영역 중복 HA", "detail": "4 vCore · 35일 지리적 백업 · 이중화" },
-            { "icon": "azure:event-hubs", "title": "Event Hubs 4~8 TU · WAF", "detail": "저비용 로그 혼용 150~600 GB · 사설망" }
+            {
+              "icon": "azure:kubernetes-services",
+              "title": "Container Apps HA / AKS",
+              "detail": "다중 복제본 고가용성 · AKS 선택 가능"
+            },
+            {
+              "icon": "azure:postgresql",
+              "title": "PostgreSQL 영역 중복 HA",
+              "detail": "4 vCore · 35일 지리적 백업 · 이중화"
+            },
+            {
+              "icon": "azure:event-hubs",
+              "title": "Event Hubs 4~8 TU · WAF",
+              "detail": "저비용 로그 혼용 150~600 GB · 사설망"
+            }
           ],
           "detection": {
             "label": "실시간 변경 감지",
@@ -579,7 +722,8 @@
             "label": "보안 탐지 수준",
             "headline": "434개 전 계층 기준 풀 가동",
             "detail": "14개 위협 도메인 · 50+ 구독 횡단 감시"
-          }
+          },
+          "badge": "03"
         }
       ],
       "costChart": {
@@ -588,19 +732,61 @@
         "maxUsd": 4500,
         "capNote": "AI 예산 상한선 · 초과 시 자동 과금 중단 및 담당자 승인 전환",
         "bars": [
-          { "label": "1단계 (PoC)", "sublabel": "1~5 구독", "totalLabel": "$100~$250", "values": { "compute": 60, "db": 45, "network": 45, "ai": 60 } },
-          { "label": "2단계 (표준)", "sublabel": "10~25 구독", "totalLabel": "$550~$1.4k", "values": { "compute": 320, "db": 260, "network": 340, "ai": 260 } },
-          { "label": "3단계 (전사)", "sublabel": "50+ 구독", "totalLabel": "$2.0k~$4.5k", "values": { "compute": 1050, "db": 850, "network": 1250, "ai": 850 } }
+          {
+            "label": "1단계 (PoC)",
+            "sublabel": "1~5 구독",
+            "totalLabel": "$100~$250",
+            "values": {
+              "compute": 60,
+              "db": 45,
+              "network": 45,
+              "ai": 60
+            }
+          },
+          {
+            "label": "2단계 (표준)",
+            "sublabel": "10~25 구독",
+            "totalLabel": "$550~$1.4k",
+            "values": {
+              "compute": 320,
+              "db": 260,
+              "network": 340,
+              "ai": 260
+            }
+          },
+          {
+            "label": "3단계 (전사)",
+            "sublabel": "50+ 구독",
+            "totalLabel": "$2.0k~$4.5k",
+            "values": {
+              "compute": 1050,
+              "db": 850,
+              "network": 1250,
+              "ai": 850
+            }
+          }
         ]
       },
       "costGovernance": {
         "title": "실시간 1차 압축 · 저비용 로그 계층화 (~74% 절감)",
         "body": "원시 로그를 전수 적재하지 않고 규칙 엔진이 실시간 선별·압축 후 핵심 경보·감사만 분석 보관해 대규모 구독에서도 로그 비용 폭주를 방지합니다.",
         "levers": [
-          { "title": "유휴 작업 자동 중지", "detail": "대기 시 0복제본 · 사용량 과금" },
-          { "title": "AI 호출 5~10% 선별", "detail": "예산 초과 시 승인 모드 전환" },
-          { "title": "예약 할인 30~55%", "detail": "컴퓨트·DB 1~3년 약정 절감" },
-          { "title": "월 예산 90% · 100% 알림", "detail": "구독 비용 통제 내장 적용" }
+          {
+            "title": "유휴 작업 자동 중지",
+            "detail": "대기 시 0복제본 · 사용량 과금"
+          },
+          {
+            "title": "AI 호출 5~10% 선별",
+            "detail": "예산 초과 시 승인 모드 전환"
+          },
+          {
+            "title": "예약 할인 30~55%",
+            "detail": "컴퓨트·DB 1~3년 약정 절감"
+          },
+          {
+            "title": "월 예산 90% · 100% 알림",
+            "detail": "구독 비용 통제 내장 적용"
+          }
         ]
       },
       "sourceNote": "* Korea Central PAYG 기준 추정치(실시간 1차 압축 · 저비용 로그 계층화 적용). EA/예약 할인 시 30~55% 추가 절감 · 300+ 구독 초대규모는 별도 산정.",
@@ -613,9 +799,16 @@
       "transition": "fade",
       "eyebrow": "05 POC ROADMAP · SAFE ADOPTION",
       "title": [
-        { "text": "실제 운영 데이터로 검증하고, " },
-        { "text": "합의된 기준으로 확대", "accent": true },
-        { "text": "하는 FDAI PoC" }
+        {
+          "text": "실제 운영 데이터로 검증하고, "
+        },
+        {
+          "text": "합의된 기준으로 확대",
+          "accent": true
+        },
+        {
+          "text": "하는 FDAI PoC"
+        }
       ],
       "subtitle": "운영 변경 없는 읽기 전용(Shadow) 검증으로 시작해, 효과가 확인된 시나리오부터 단계적으로 전환합니다.",
       "lanes": [
@@ -689,9 +882,16 @@
       "eyebrow": "APPENDIX A · ACA 전체 아키텍처 (CONTAINER APPS 기준)",
       "eyebrowColor": "9A6B16",
       "title": [
-        { "text": "VNet 격리 Container Apps에서 " },
-        { "text": "15 에이전트·14개 예약 작업", "accent": true },
-        { "text": "을 단일 구독으로 운영" }
+        {
+          "text": "VNet 격리 Container Apps에서 "
+        },
+        {
+          "text": "15 에이전트·14개 예약 작업",
+          "accent": true
+        },
+        {
+          "text": "을 단일 구독으로 운영"
+        }
       ],
       "factRefs": [
         "pantheon-agents",
@@ -712,113 +912,621 @@
       ],
       "diagram": {
         "sectionHeaders": [
-          { "x": 0.36, "y": 1.00, "w": 2.90, "icon": "azure:subscriptions", "label": "플랫폼 · 진입 · 관측 계층", "color": "9A6B16" },
-          { "x": 3.52, "y": 1.00, "w": 4.90, "icon": "azure:virtual-network", "label": "FDAI 운영 구독 · Private VNet (Korea Central)", "color": "9A6B16" }
+          {
+            "x": 0.36,
+            "y": 1,
+            "w": 2.9,
+            "icon": "azure:subscriptions",
+            "label": "플랫폼 · 진입 · 관측 계층",
+            "color": "9A6B16"
+          },
+          {
+            "x": 3.52,
+            "y": 1,
+            "w": 4.9,
+            "icon": "azure:virtual-network",
+            "label": "FDAI 운영 구독 · Private VNet (Korea Central)",
+            "color": "9A6B16"
+          }
         ],
         "legend": [
-          { "kind": "line", "x": 8.68, "y": 1.00, "w": 1.05, "color": "334155", "dash": "solid", "label": "데이터 · 이벤트" },
-          { "kind": "line", "x": 10.10, "y": 1.00, "w": 1.15, "color": "0284C7", "dash": "sysDash", "label": "보안 · ID · 감사" },
-          { "kind": "box", "x": 11.62, "y": 1.00, "w": 1.35, "fill": "FFFBEB", "borderHex": "D97706", "label": "선택 활성화" }
+          {
+            "kind": "line",
+            "x": 8.68,
+            "y": 1,
+            "w": 1.05,
+            "color": "334155",
+            "dash": "solid",
+            "label": "데이터 · 이벤트"
+          },
+          {
+            "kind": "line",
+            "x": 10.1,
+            "y": 1,
+            "w": 1.15,
+            "color": "0284C7",
+            "dash": "sysDash",
+            "label": "보안 · ID · 감사"
+          },
+          {
+            "kind": "box",
+            "x": 11.62,
+            "y": 1,
+            "w": 1.35,
+            "fill": "FFFBEB",
+            "borderHex": "D97706",
+            "label": "선택 활성화"
+          }
         ],
         "zones": [
           {
             "id": "aca-ingress",
-            "x": 0.36, "y": 1.28, "w": 2.88, "h": 1.98,
-            "title": "진입 · 경계 보호 (Ingress)", "headerFill": "F1F5F9", "borderHex": "CBD5E1"
+            "x": 0.36,
+            "y": 1.28,
+            "w": 2.88,
+            "h": 1.98,
+            "title": "진입 · 경계 보호 (Ingress)",
+            "headerFill": "F1F5F9",
+            "borderHex": "CBD5E1"
           },
           {
             "id": "aca-identity",
-            "x": 0.36, "y": 3.34, "w": 2.88, "h": 1.72,
-            "title": "ID · 권한 (Entra & UAMI)", "headerFill": "F1F5F9", "borderHex": "CBD5E1"
+            "x": 0.36,
+            "y": 3.34,
+            "w": 2.88,
+            "h": 1.72,
+            "title": "ID · 권한 (Entra & UAMI)",
+            "headerFill": "F1F5F9",
+            "borderHex": "CBD5E1"
           },
           {
             "id": "aca-mgmt",
-            "x": 0.36, "y": 5.14, "w": 2.88, "h": 1.80,
-            "title": "관측 · 비용 통제 (Management)", "headerFill": "F1F5F9", "borderHex": "CBD5E1"
+            "x": 0.36,
+            "y": 5.14,
+            "w": 2.88,
+            "h": 1.8,
+            "title": "관측 · 비용 통제 (Management)",
+            "headerFill": "F1F5F9",
+            "borderHex": "CBD5E1"
           },
           {
             "id": "aca-vnet",
-            "x": 3.52, "y": 1.28, "w": 9.45, "h": 3.14,
-            "title": "FDAI Control Plane 구독 · Private VNet", "subtitle": "ACA Infra · PostgreSQL · PE 서브넷 분리",
-            "metaRight": "Private Endpoint · 6종 DNS Zone", "metaW": 2.55,
-            "headerFill": "EFF6FF", "fill": "F8FAFC", "borderHex": "93C5FD"
+            "x": 3.52,
+            "y": 1.28,
+            "w": 9.45,
+            "h": 3.14,
+            "title": "FDAI Control Plane 구독 · Private VNet",
+            "subtitle": "ACA Infra · PostgreSQL · PE 서브넷 분리",
+            "metaRight": "Private Endpoint · 6종 DNS Zone",
+            "metaW": 2.55,
+            "headerFill": "EFF6FF",
+            "fill": "F8FAFC",
+            "borderHex": "93C5FD"
           },
           {
             "id": "aca-env",
-            "x": 3.64, "y": 1.66, "w": 4.62, "h": 2.64,
-            "icon": "azure:container-apps", "title": "Container Apps 환경", "subtitle": "VNet 위임 서브넷 · 유휴 작업 0복제본",
-            "headerFill": "FFFFFF", "fill": "FFFFFF", "borderHex": "CBD5E1"
+            "x": 3.64,
+            "y": 1.66,
+            "w": 4.62,
+            "h": 2.64,
+            "icon": "azure:container-apps",
+            "title": "Container Apps 환경",
+            "subtitle": "VNet 위임 서브넷 · 유휴 작업 0복제본",
+            "headerFill": "FFFFFF",
+            "fill": "FFFFFF",
+            "borderHex": "CBD5E1"
           },
           {
             "id": "aca-targets",
-            "x": 3.52, "y": 4.96, "w": 4.34, "h": 1.98,
-            "icon": "azure:subscriptions", "title": "관리 대상 Azure 구독군 (1~50+ 구독)",
-            "metaRight": "병렬 UAMI 풀 (최대 20)", "metaW": 1.65,
-            "headerFill": "ECFDF5", "fill": "FFFFFF", "borderHex": "A7F3D0"
+            "x": 3.52,
+            "y": 4.96,
+            "w": 4.34,
+            "h": 1.98,
+            "icon": "azure:subscriptions",
+            "title": "관리 대상 Azure 구독군 (1~50+ 구독)",
+            "metaRight": "병렬 UAMI 풀 (최대 20)",
+            "metaW": 1.65,
+            "headerFill": "ECFDF5",
+            "fill": "FFFFFF",
+            "borderHex": "A7F3D0"
           },
           {
             "id": "aca-channels",
-            "x": 8.64, "y": 4.96, "w": 4.33, "h": 1.98,
-            "icon": "azure:communication-services", "title": "승인 · 알림 · 사설망 DNS 계층",
-            "metaRight": "Private Link 격리", "metaW": 1.35,
-            "headerFill": "FEFCE8", "fill": "FFFFFF", "borderHex": "FCD34D"
+            "x": 8.64,
+            "y": 4.96,
+            "w": 4.33,
+            "h": 1.98,
+            "icon": "azure:communication-services",
+            "title": "승인 · 알림 · 사설망 DNS 계층",
+            "metaRight": "Private Link 격리",
+            "metaW": 1.35,
+            "headerFill": "FEFCE8",
+            "fill": "FFFFFF",
+            "borderHex": "FCD34D"
           }
         ],
         "nodes": [
-          { "id": "aca-u", "style": "row", "x": 0.44, "y": 1.60, "w": 2.72, "h": 0.40, "icon": "azure:users", "title": "운영자 · 승인자", "detail": "Entra ID SSO · JWT 권한 인증" },
-          { "id": "aca-fd", "style": "row", "x": 0.44, "y": 2.02, "w": 2.72, "h": 0.40, "icon": "azure:application-gateway", "title": "Front Door · WAF (선택)", "detail": "DDoS · OWASP · HTTPS 경계" },
-          { "id": "aca-swa", "style": "row", "x": 0.44, "y": 2.44, "w": 2.72, "h": 0.40, "icon": "azure:static-web-app", "title": "Static Web Apps (Console)", "detail": "읽기 전용 SPA · 실행 ID 없음" },
-          { "id": "aca-bgw", "style": "row", "x": 0.44, "y": 2.86, "w": 2.72, "h": 0.38, "icon": "azure:firewall", "title": "Browser GW / APIM (선택)", "detail": "CORS · 세션 · API 경계 프록시" },
-
-          { "id": "aca-rbac", "style": "row", "x": 0.44, "y": 3.70, "w": 2.72, "h": 0.62, "icon": "azure:managed-identity", "title": "Entra ID · 5대 RBAC 그룹", "detail": "Reader·Contrib·Approver·Owner·BG" },
-          { "id": "aca-uami", "style": "row", "x": 0.44, "y": 4.38, "w": 2.72, "h": 0.62, "icon": "azure:managed-identity", "title": "역할별 UAMI + ARG 풀 (최대 20)", "detail": "읽기·조정·실행·수집 신원 완전 분리" },
-
-          { "id": "aca-la", "style": "row", "x": 0.44, "y": 5.50, "w": 2.72, "h": 0.64, "icon": "azure:monitor", "title": "Log Analytics · App Insights", "detail": "OTel · 기본 30일 / Basic Logs 74% 절감" },
-          { "id": "aca-bud", "style": "row", "x": 0.44, "y": 6.20, "w": 2.72, "h": 0.64, "icon": "azure:alerts", "title": "Azure Monitor · 예산 알림", "detail": "월 예산 90%/100% 경보 · 감사 추적" },
-
-          { "id": "aca-op", "style": "card", "x": 3.74, "y": 1.98, "w": 2.08, "h": 0.56, "icon": "azure:container-apps", "title": "Operator API", "detail": "JWT 검증 · 조회·승인 API" },
-          { "id": "aca-core", "style": "card", "x": 6.08, "y": 1.98, "w": 2.08, "h": 0.56, "icon": "azure:container-apps", "title": "Core Control Plane", "detail": "15 에이전트 · 434 보안 기준" },
-          { "id": "aca-doc", "style": "card", "highlight": true, "x": 3.74, "y": 2.62, "w": 2.08, "h": 0.56, "icon": "azure:container-apps", "title": "Doc Ingestion · Worker", "detail": "런북 인덱싱 · ClamAV 스캔 (선택)" },
-          { "id": "aca-exec", "style": "card", "x": 6.08, "y": 2.62, "w": 2.08, "h": 0.56, "icon": "azure:firewall", "title": "Isolated Executor", "detail": "7대 안전장치 검증 후 변경 실행" },
-          { "id": "aca-jobs", "style": "card", "x": 3.74, "y": 3.26, "w": 4.42, "h": 0.94, "fill": "F8FAFC", "icon": "azure:function-apps", "title": "Container Apps Jobs — 14종 예약 · 수동 작업", "detail": "인벤토리 · 규칙감시 · SLO · 예측 · 스케줄러 · 블루프린트 · 카나리 · DR훈련\nWARA · OOB · OHL증적 · 관측캠페인 · 증적정리 · DB 마이그레이션" },
-
-          { "id": "aca-eh", "style": "card", "x": 8.62, "y": 1.68, "w": 2.06, "h": 0.80, "icon": "azure:event-hubs", "title": "Event Hubs · Event Grid", "detail": "Kafka :9093 · 제어/DLQ 스트림" },
-          { "id": "aca-pg", "style": "card", "x": 10.80, "y": 1.68, "w": 2.06, "h": 0.80, "icon": "azure:postgresql", "title": "PostgreSQL Flexible", "detail": "pgvector · 35일 백업 (위임 서브넷)" },
-          { "id": "aca-st", "style": "card", "x": 8.62, "y": 2.58, "w": 2.06, "h": 0.80, "icon": "azure:storage-account", "title": "ADLS Gen2 · Blob WORM", "detail": "불변 감사 증적 · 문서·리포트" },
-          { "id": "aca-ai", "style": "card", "x": 10.80, "y": 2.58, "w": 2.06, "h": 0.80, "icon": "azure:azure-openai", "title": "Azure OpenAI · Foundry", "detail": "핵심 5~10% 추론 · Doc Intelligence" },
-          { "id": "aca-kv", "style": "card", "x": 8.62, "y": 3.48, "w": 2.06, "h": 0.80, "icon": "azure:key-vault", "title": "Azure Key Vault", "detail": "ACA 네이티브 Secret 참조 연동" },
-          { "id": "aca-acr", "style": "card", "x": 10.80, "y": 3.48, "w": 2.06, "h": 0.80, "icon": "azure:container-registry", "title": "Container Registry (ACR)", "detail": "서명·다이제스트 고정 이미지 공급" },
-
-          { "id": "aca-arg", "style": "card", "x": 3.64, "y": 5.34, "w": 2.02, "h": 0.68, "icon": "azure:resource-graph", "title": "ARG · Policy · Activity", "detail": "5초 증분 수집 (병렬 UAMI 풀)" },
-          { "id": "aca-def", "style": "card", "x": 5.74, "y": 5.34, "w": 2.00, "h": 0.68, "icon": "azure:monitor", "title": "Metrics · Defender", "detail": "장애·CVE·노출 신호 실시간 유입" },
-          { "id": "aca-res", "style": "card", "x": 3.64, "y": 6.12, "w": 4.10, "h": 0.70, "icon": "azure:resource-groups", "title": "고객 운영 워크로드 (VNet · VM · AKS · PaaS)", "detail": "기본 읽기 전용 감시 · 승인 완료 건만 Isolated Executor 경유 실행" },
-
-          { "id": "prohibit-aca", "style": "prohibition", "x": 7.90, "y": 5.42, "w": 0.70, "h": 1.15, "title": "Core·콘솔\n직접 변경\n권한 없음" },
-
-          { "id": "aca-teams", "style": "card", "highlight": true, "x": 8.76, "y": 5.34, "w": 2.00, "h": 0.68, "icon": "azure:communication-services", "title": "Teams · ACS · Email", "detail": "고위험 작업 담당자 승인·알림" },
-          { "id": "aca-git", "style": "card", "highlight": true, "x": 10.84, "y": 5.34, "w": 2.01, "h": 0.68, "icon": "azure:azure-devops", "title": "GitHub · ADO · ITSM", "detail": "PR 기반 변경 전달 · Webhook" },
-          { "id": "aca-pe", "style": "card", "x": 8.76, "y": 6.12, "w": 4.09, "h": 0.70, "icon": "azure:private-endpoint", "title": "Private Endpoint · 6종 Private DNS Zone", "detail": "Key Vault · ACR · Event Hubs · Storage(Blob/DFS) · OpenAI · PostgreSQL" }
+          {
+            "id": "aca-u",
+            "style": "row",
+            "x": 0.44,
+            "y": 1.6,
+            "w": 2.72,
+            "h": 0.4,
+            "icon": "azure:users",
+            "title": "운영자 · 승인자",
+            "detail": "Entra ID SSO · JWT 권한 인증"
+          },
+          {
+            "id": "aca-fd",
+            "style": "row",
+            "x": 0.44,
+            "y": 2.02,
+            "w": 2.72,
+            "h": 0.4,
+            "icon": "azure:application-gateway",
+            "title": "Front Door · WAF (선택)",
+            "detail": "DDoS · OWASP · HTTPS 경계"
+          },
+          {
+            "id": "aca-swa",
+            "style": "row",
+            "x": 0.44,
+            "y": 2.44,
+            "w": 2.72,
+            "h": 0.4,
+            "icon": "azure:static-web-app",
+            "title": "Static Web Apps (Console)",
+            "detail": "읽기 전용 SPA · 실행 ID 없음"
+          },
+          {
+            "id": "aca-bgw",
+            "style": "row",
+            "x": 0.44,
+            "y": 2.86,
+            "w": 2.72,
+            "h": 0.38,
+            "icon": "azure:firewall",
+            "title": "Browser GW / APIM (선택)",
+            "detail": "CORS · 세션 · API 경계 프록시"
+          },
+          {
+            "id": "aca-rbac",
+            "style": "row",
+            "x": 0.44,
+            "y": 3.7,
+            "w": 2.72,
+            "h": 0.62,
+            "icon": "azure:managed-identity",
+            "title": "Entra ID · 5대 RBAC 그룹",
+            "detail": "Reader·Contrib·Approver·Owner·BG"
+          },
+          {
+            "id": "aca-uami",
+            "style": "row",
+            "x": 0.44,
+            "y": 4.38,
+            "w": 2.72,
+            "h": 0.62,
+            "icon": "azure:managed-identity",
+            "title": "역할별 UAMI + ARG 풀 (최대 20)",
+            "detail": "읽기·조정·실행·수집 신원 완전 분리"
+          },
+          {
+            "id": "aca-la",
+            "style": "row",
+            "x": 0.44,
+            "y": 5.5,
+            "w": 2.72,
+            "h": 0.64,
+            "icon": "azure:monitor",
+            "title": "Log Analytics · App Insights",
+            "detail": "OTel · 기본 30일 / Basic Logs 74% 절감"
+          },
+          {
+            "id": "aca-bud",
+            "style": "row",
+            "x": 0.44,
+            "y": 6.2,
+            "w": 2.72,
+            "h": 0.64,
+            "icon": "azure:alerts",
+            "title": "Azure Monitor · 예산 알림",
+            "detail": "월 예산 90%/100% 경보 · 감사 추적"
+          },
+          {
+            "id": "aca-op",
+            "style": "card",
+            "x": 3.74,
+            "y": 1.98,
+            "w": 2.08,
+            "h": 0.56,
+            "icon": "azure:container-apps",
+            "title": "Operator API",
+            "detail": "JWT 검증 · 조회·승인 API"
+          },
+          {
+            "id": "aca-core",
+            "style": "card",
+            "x": 6.08,
+            "y": 1.98,
+            "w": 2.08,
+            "h": 0.56,
+            "icon": "azure:container-apps",
+            "title": "Core Control Plane",
+            "detail": "15 에이전트 · 434 보안 기준"
+          },
+          {
+            "id": "aca-doc",
+            "style": "card",
+            "highlight": true,
+            "x": 3.74,
+            "y": 2.62,
+            "w": 2.08,
+            "h": 0.56,
+            "icon": "azure:container-apps",
+            "title": "Doc Ingestion · Worker",
+            "detail": "런북 인덱싱 · ClamAV 스캔 (선택)"
+          },
+          {
+            "id": "aca-exec",
+            "style": "card",
+            "x": 6.08,
+            "y": 2.62,
+            "w": 2.08,
+            "h": 0.56,
+            "icon": "azure:firewall",
+            "title": "Isolated Executor",
+            "detail": "7대 안전장치 검증 후 변경 실행"
+          },
+          {
+            "id": "aca-jobs",
+            "style": "card",
+            "x": 3.74,
+            "y": 3.26,
+            "w": 4.42,
+            "h": 0.94,
+            "fill": "F8FAFC",
+            "icon": "azure:function-apps",
+            "title": "Container Apps Jobs — 14종 예약 · 수동 작업",
+            "detail": "인벤토리 · 규칙감시 · SLO · 예측 · 스케줄러 · 블루프린트 · 카나리 · DR훈련\nWARA · OOB · OHL증적 · 관측캠페인 · 증적정리 · DB 마이그레이션"
+          },
+          {
+            "id": "aca-eh",
+            "style": "card",
+            "x": 8.62,
+            "y": 1.68,
+            "w": 2.06,
+            "h": 0.8,
+            "icon": "azure:event-hubs",
+            "title": "Event Hubs · Event Grid",
+            "detail": "Kafka :9093 · 제어/DLQ 스트림"
+          },
+          {
+            "id": "aca-pg",
+            "style": "card",
+            "x": 10.8,
+            "y": 1.68,
+            "w": 2.06,
+            "h": 0.8,
+            "icon": "azure:postgresql",
+            "title": "PostgreSQL Flexible",
+            "detail": "pgvector · 35일 백업 (위임 서브넷)"
+          },
+          {
+            "id": "aca-st",
+            "style": "card",
+            "x": 8.62,
+            "y": 2.58,
+            "w": 2.06,
+            "h": 0.8,
+            "icon": "azure:storage-account",
+            "title": "ADLS Gen2 · Blob WORM",
+            "detail": "불변 감사 증적 · 문서·리포트"
+          },
+          {
+            "id": "aca-ai",
+            "style": "card",
+            "x": 10.8,
+            "y": 2.58,
+            "w": 2.06,
+            "h": 0.8,
+            "icon": "azure:azure-openai",
+            "title": "Azure OpenAI · Foundry",
+            "detail": "핵심 5~10% 추론 · Doc Intelligence"
+          },
+          {
+            "id": "aca-kv",
+            "style": "card",
+            "x": 8.62,
+            "y": 3.48,
+            "w": 2.06,
+            "h": 0.8,
+            "icon": "azure:key-vault",
+            "title": "Azure Key Vault",
+            "detail": "ACA 네이티브 Secret 참조 연동"
+          },
+          {
+            "id": "aca-acr",
+            "style": "card",
+            "x": 10.8,
+            "y": 3.48,
+            "w": 2.06,
+            "h": 0.8,
+            "icon": "azure:container-registry",
+            "title": "Container Registry (ACR)",
+            "detail": "서명·다이제스트 고정 이미지 공급"
+          },
+          {
+            "id": "aca-arg",
+            "style": "card",
+            "x": 3.64,
+            "y": 5.34,
+            "w": 2.02,
+            "h": 0.68,
+            "icon": "azure:resource-graph",
+            "title": "ARG · Policy · Activity",
+            "detail": "5초 증분 수집 (병렬 UAMI 풀)"
+          },
+          {
+            "id": "aca-def",
+            "style": "card",
+            "x": 5.74,
+            "y": 5.34,
+            "w": 2,
+            "h": 0.68,
+            "icon": "azure:monitor",
+            "title": "Metrics · Defender",
+            "detail": "장애·CVE·노출 신호 실시간 유입"
+          },
+          {
+            "id": "aca-res",
+            "style": "card",
+            "x": 3.64,
+            "y": 6.12,
+            "w": 4.1,
+            "h": 0.7,
+            "icon": "azure:resource-groups",
+            "title": "고객 운영 워크로드 (VNet · VM · AKS · PaaS)",
+            "detail": "기본 읽기 전용 감시 · 승인 완료 건만 Isolated Executor 경유 실행"
+          },
+          {
+            "id": "prohibit-aca",
+            "style": "prohibition",
+            "x": 7.9,
+            "y": 5.42,
+            "w": 0.7,
+            "h": 1.15,
+            "title": "Core·콘솔\n직접 변경\n권한 없음"
+          },
+          {
+            "id": "aca-teams",
+            "style": "card",
+            "highlight": true,
+            "x": 8.76,
+            "y": 5.34,
+            "w": 2,
+            "h": 0.68,
+            "icon": "azure:communication-services",
+            "title": "Teams · ACS · Email",
+            "detail": "고위험 작업 담당자 승인·알림"
+          },
+          {
+            "id": "aca-git",
+            "style": "card",
+            "highlight": true,
+            "x": 10.84,
+            "y": 5.34,
+            "w": 2.01,
+            "h": 0.68,
+            "icon": "azure:azure-devops",
+            "title": "GitHub · ADO · ITSM",
+            "detail": "PR 기반 변경 전달 · Webhook"
+          },
+          {
+            "id": "aca-pe",
+            "style": "card",
+            "x": 8.76,
+            "y": 6.12,
+            "w": 4.09,
+            "h": 0.7,
+            "icon": "azure:private-endpoint",
+            "title": "Private Endpoint · 6종 Private DNS Zone",
+            "detail": "Key Vault · ACR · Event Hubs · Storage(Blob/DFS) · OpenAI · PostgreSQL"
+          }
         ],
         "bridgeBars": [
           {
             "id": "aca-bridge",
-            "x": 3.52, "y": 4.52, "w": 9.45, "h": 0.34,
+            "x": 3.52,
+            "y": 4.52,
+            "w": 9.45,
+            "h": 0.34,
             "boldPrefix": "ACA 네트워크 · 권한 경계  |  ",
             "text": "모든 PaaS는 Private Endpoint(6종 DNS) 통신 · Core는 변경 권한 없음 · 승인 완료 건만 Isolated Executor 수행"
           }
         ],
         "connectors": [
-          { "id": "a-in-op", "points": [[3.24, 2.26], [3.74, 2.26]], "color": "334155", "label": "HTTPS", "labelX": 3.22, "labelY": 2.02, "labelW": 0.50, "labelH": 0.20, "labelBg": "FFFFFF" },
-          { "id": "a-op-core", "points": [[5.82, 2.26], [6.08, 2.26]], "color": "334155", "headEnd": "triangle", "tailEnd": "triangle" },
-          { "id": "a-core-exec", "points": [[7.12, 2.54], [7.12, 2.62]], "color": "0284C7", "dash": "sysDash" },
-          { "id": "a-core-eh", "points": [[8.16, 2.12], [8.62, 2.12]], "color": "334155", "label": "Kafka", "labelX": 8.18, "labelY": 1.90, "labelW": 0.44, "labelH": 0.20 },
-          { "id": "a-core-ai", "points": [[8.16, 2.98], [8.62, 2.98]], "color": "0284C7", "dash": "sysDash", "label": "PE", "labelX": 8.20, "labelY": 2.76, "labelW": 0.38, "labelH": 0.20 },
-          { "id": "a-id-env", "points": [[3.24, 4.02], [3.64, 4.02]], "color": "0284C7", "dash": "sysDash" },
-          { "id": "a-tgt-br", "points": [[4.80, 4.96], [4.80, 4.86]], "color": "334155" },
-          { "id": "a-br-jobs", "points": [[4.80, 4.52], [4.80, 4.30]], "color": "334155" },
-          { "id": "a-exec-br", "points": [[7.12, 4.30], [7.12, 4.52]], "color": "0284C7", "dash": "sysDash" },
-          { "id": "a-br-tgt", "points": [[7.12, 4.86], [7.12, 4.96]], "color": "0284C7", "dash": "sysDash" },
-          { "id": "a-br-ch", "points": [[10.75, 4.86], [10.75, 4.96]], "color": "B45309", "dash": "sysDash", "headEnd": "triangle", "tailEnd": "triangle" }
+          {
+            "id": "a-in-op",
+            "points": [
+              [
+                3.24,
+                2.26
+              ],
+              [
+                3.74,
+                2.26
+              ]
+            ],
+            "color": "334155",
+            "label": "HTTPS",
+            "labelX": 3.22,
+            "labelY": 2.02,
+            "labelW": 0.5,
+            "labelH": 0.2,
+            "labelBg": "FFFFFF"
+          },
+          {
+            "id": "a-op-core",
+            "points": [
+              [
+                5.82,
+                2.26
+              ],
+              [
+                6.08,
+                2.26
+              ]
+            ],
+            "color": "334155",
+            "headEnd": "triangle",
+            "tailEnd": "triangle"
+          },
+          {
+            "id": "a-core-exec",
+            "points": [
+              [
+                7.12,
+                2.54
+              ],
+              [
+                7.12,
+                2.62
+              ]
+            ],
+            "color": "0284C7",
+            "dash": "sysDash"
+          },
+          {
+            "id": "a-core-eh",
+            "points": [
+              [
+                8.16,
+                2.12
+              ],
+              [
+                8.62,
+                2.12
+              ]
+            ],
+            "color": "334155",
+            "label": "Kafka",
+            "labelX": 8.18,
+            "labelY": 1.9,
+            "labelW": 0.44,
+            "labelH": 0.2
+          },
+          {
+            "id": "a-core-ai",
+            "points": [
+              [
+                8.16,
+                2.98
+              ],
+              [
+                8.62,
+                2.98
+              ]
+            ],
+            "color": "0284C7",
+            "dash": "sysDash",
+            "label": "PE",
+            "labelX": 8.2,
+            "labelY": 2.76,
+            "labelW": 0.38,
+            "labelH": 0.2
+          },
+          {
+            "id": "a-id-env",
+            "points": [
+              [
+                3.24,
+                4.02
+              ],
+              [
+                3.64,
+                4.02
+              ]
+            ],
+            "color": "0284C7",
+            "dash": "sysDash"
+          },
+          {
+            "id": "a-tgt-br",
+            "points": [
+              [
+                4.8,
+                4.96
+              ],
+              [
+                4.8,
+                4.86
+              ]
+            ],
+            "color": "334155"
+          },
+          {
+            "id": "a-br-jobs",
+            "points": [
+              [
+                4.8,
+                4.52
+              ],
+              [
+                4.8,
+                4.3
+              ]
+            ],
+            "color": "334155"
+          },
+          {
+            "id": "a-exec-br",
+            "points": [
+              [
+                7.12,
+                4.3
+              ],
+              [
+                7.12,
+                4.52
+              ]
+            ],
+            "color": "0284C7",
+            "dash": "sysDash"
+          },
+          {
+            "id": "a-br-tgt",
+            "points": [
+              [
+                7.12,
+                4.86
+              ],
+              [
+                7.12,
+                4.96
+              ]
+            ],
+            "color": "0284C7",
+            "dash": "sysDash"
+          },
+          {
+            "id": "a-br-ch",
+            "points": [
+              [
+                10.75,
+                4.86
+              ],
+              [
+                10.75,
+                4.96
+              ]
+            ],
+            "color": "B45309",
+            "dash": "sysDash",
+            "headEnd": "triangle",
+            "tailEnd": "triangle"
+          }
         ]
       },
       "sourceNote": "근거: infra/main.tf · infra/modules/compute/container-apps/ (14 Jobs) · docs/diagrams/fdai-azure-deployment-topology.diagram.yaml",
@@ -832,121 +1540,673 @@
       "eyebrow": "APPENDIX B · AKS 전체 아키텍처 (KUBERNETES 전사 확장 기준)",
       "eyebrowColor": "9A6B16",
       "title": [
-        { "text": "API Server VNet 통합 AKS에서 " },
-        { "text": "7개 독립 워크로드·Pod별 OIDC 신원", "accent": true },
-        { "text": "을 격리" }
+        {
+          "text": "API Server VNet 통합 AKS에서 "
+        },
+        {
+          "text": "7개 독립 워크로드·Pod별 OIDC 신원",
+          "accent": true
+        },
+        {
+          "text": "을 격리"
+        }
       ],
       "diagram": {
         "sectionHeaders": [
-          { "x": 0.36, "y": 1.00, "w": 2.90, "icon": "azure:subscriptions", "label": "진입 · OIDC · 관측 계층", "color": "9A6B16" },
-          { "x": 3.52, "y": 1.00, "w": 4.90, "icon": "azure:kubernetes-services", "label": "Azure Kubernetes Service · Application VNet", "color": "9A6B16" }
+          {
+            "x": 0.36,
+            "y": 1,
+            "w": 2.9,
+            "icon": "azure:subscriptions",
+            "label": "진입 · OIDC · 관측 계층",
+            "color": "9A6B16"
+          },
+          {
+            "x": 3.52,
+            "y": 1,
+            "w": 4.9,
+            "icon": "azure:kubernetes-services",
+            "label": "Azure Kubernetes Service · Application VNet",
+            "color": "9A6B16"
+          }
         ],
         "legend": [
-          { "kind": "line", "x": 8.68, "y": 1.00, "w": 1.05, "color": "334155", "dash": "solid", "label": "서비스 · 이벤트" },
-          { "kind": "line", "x": 10.10, "y": 1.00, "w": 1.15, "color": "0284C7", "dash": "sysDash", "label": "OIDC · 정책 · 감사" },
-          { "kind": "box", "x": 11.62, "y": 1.00, "w": 1.35, "fill": "FFFBEB", "borderHex": "D97706", "label": "선택 워크로드" }
+          {
+            "kind": "line",
+            "x": 8.68,
+            "y": 1,
+            "w": 1.05,
+            "color": "334155",
+            "dash": "solid",
+            "label": "서비스 · 이벤트"
+          },
+          {
+            "kind": "line",
+            "x": 10.1,
+            "y": 1,
+            "w": 1.15,
+            "color": "0284C7",
+            "dash": "sysDash",
+            "label": "OIDC · 정책 · 감사"
+          },
+          {
+            "kind": "box",
+            "x": 11.62,
+            "y": 1,
+            "w": 1.35,
+            "fill": "FFFBEB",
+            "borderHex": "D97706",
+            "label": "선택 워크로드"
+          }
         ],
         "zones": [
           {
             "id": "aks-ingress",
-            "x": 0.36, "y": 1.28, "w": 2.88, "h": 1.98,
-            "title": "진입 · API 게이트웨이", "headerFill": "F1F5F9", "borderHex": "CBD5E1"
+            "x": 0.36,
+            "y": 1.28,
+            "w": 2.88,
+            "h": 1.98,
+            "title": "진입 · API 게이트웨이",
+            "headerFill": "F1F5F9",
+            "borderHex": "CBD5E1"
           },
           {
             "id": "aks-identity",
-            "x": 0.36, "y": 3.34, "w": 2.88, "h": 1.72,
-            "title": "OIDC Workload ID · CSI", "headerFill": "F1F5F9", "borderHex": "CBD5E1"
+            "x": 0.36,
+            "y": 3.34,
+            "w": 2.88,
+            "h": 1.72,
+            "title": "OIDC Workload ID · CSI",
+            "headerFill": "F1F5F9",
+            "borderHex": "CBD5E1"
           },
           {
             "id": "aks-mgmt",
-            "x": 0.36, "y": 5.14, "w": 2.88, "h": 1.80,
-            "title": "클러스터 관측 · 비용 통제", "headerFill": "F1F5F9", "borderHex": "CBD5E1"
+            "x": 0.36,
+            "y": 5.14,
+            "w": 2.88,
+            "h": 1.8,
+            "title": "클러스터 관측 · 비용 통제",
+            "headerFill": "F1F5F9",
+            "borderHex": "CBD5E1"
           },
           {
             "id": "aks-vnet",
-            "x": 3.52, "y": 1.28, "w": 9.45, "h": 3.14,
-            "title": "AKS 클러스터 · Application VNet", "subtitle": "API Server VNet 통합 · CNI Overlay + Cilium",
-            "metaRight": "NetworkPolicy · NAT Gateway", "metaW": 2.35,
-            "headerFill": "EFF6FF", "fill": "F8FAFC", "borderHex": "93C5FD"
+            "x": 3.52,
+            "y": 1.28,
+            "w": 9.45,
+            "h": 3.14,
+            "title": "AKS 클러스터 · Application VNet",
+            "subtitle": "API Server VNet 통합 · CNI Overlay + Cilium",
+            "metaRight": "NetworkPolicy · NAT Gateway",
+            "metaW": 2.35,
+            "headerFill": "EFF6FF",
+            "fill": "F8FAFC",
+            "borderHex": "93C5FD"
           },
           {
             "id": "aks-cluster",
-            "x": 3.64, "y": 1.66, "w": 4.62, "h": 2.64,
-            "icon": "azure:kubernetes-services", "title": "독립 워크로드 7개 · CronJobs", "subtitle": "System / User 노드풀 분리",
-            "headerFill": "FFFFFF", "fill": "FFFFFF", "borderHex": "CBD5E1"
+            "x": 3.64,
+            "y": 1.66,
+            "w": 4.62,
+            "h": 2.64,
+            "icon": "azure:kubernetes-services",
+            "title": "독립 워크로드 7개 · CronJobs",
+            "subtitle": "System / User 노드풀 분리",
+            "headerFill": "FFFFFF",
+            "fill": "FFFFFF",
+            "borderHex": "CBD5E1"
           },
           {
             "id": "aks-targets",
-            "x": 3.52, "y": 4.96, "w": 4.34, "h": 1.98,
-            "icon": "azure:subscriptions", "title": "관리 대상 Azure 구독군 (1~50+ 구독)",
-            "metaRight": "병렬 UAMI 풀 (최대 20)", "metaW": 1.65,
-            "headerFill": "ECFDF5", "fill": "FFFFFF", "borderHex": "A7F3D0"
+            "x": 3.52,
+            "y": 4.96,
+            "w": 4.34,
+            "h": 1.98,
+            "icon": "azure:subscriptions",
+            "title": "관리 대상 Azure 구독군 (1~50+ 구독)",
+            "metaRight": "병렬 UAMI 풀 (최대 20)",
+            "metaW": 1.65,
+            "headerFill": "ECFDF5",
+            "fill": "FFFFFF",
+            "borderHex": "A7F3D0"
           },
           {
             "id": "aks-channels",
-            "x": 8.64, "y": 4.96, "w": 4.33, "h": 1.98,
-            "icon": "azure:communication-services", "title": "승인 · PR 전달 · 외부 PaaS 사설망",
-            "metaRight": "6종 Private DNS Zone", "metaW": 1.55,
-            "headerFill": "FEFCE8", "fill": "FFFFFF", "borderHex": "FCD34D"
+            "x": 8.64,
+            "y": 4.96,
+            "w": 4.33,
+            "h": 1.98,
+            "icon": "azure:communication-services",
+            "title": "승인 · PR 전달 · 외부 PaaS 사설망",
+            "metaRight": "6종 Private DNS Zone",
+            "metaW": 1.55,
+            "headerFill": "FEFCE8",
+            "fill": "FFFFFF",
+            "borderHex": "FCD34D"
           }
         ],
         "nodes": [
-          { "id": "k-u", "style": "row", "x": 0.44, "y": 1.60, "w": 2.72, "h": 0.40, "icon": "azure:users", "title": "운영자 · 보안 승인자", "detail": "Entra ID 5대 RBAC · JWT 검증" },
-          { "id": "k-fd", "style": "row", "x": 0.44, "y": 2.02, "w": 2.72, "h": 0.40, "icon": "azure:application-gateway", "title": "Front Door · WAF", "detail": "TLS 종단 · OWASP 경계 방어" },
-          { "id": "k-swa", "style": "row", "x": 0.44, "y": 2.44, "w": 2.72, "h": 0.40, "icon": "azure:static-web-app", "title": "Static Web Apps (Console)", "detail": "인증 콘솔 · 실행기 ID 없음" },
-          { "id": "k-apim", "style": "row", "x": 0.44, "y": 2.86, "w": 2.72, "h": 0.38, "icon": "azure:api-management-services", "title": "API Management (APIM)", "detail": "HTTPS 브라우저 GW · CORS 정책" },
-
-          { "id": "k-oidc", "style": "row", "x": 0.44, "y": 3.70, "w": 2.72, "h": 0.62, "icon": "azure:managed-identity", "title": "OIDC Workload Identity", "detail": "K8s SA ↔ Pod별 최소 권한 UAMI" },
-          { "id": "k-csi", "style": "row", "x": 0.44, "y": 4.38, "w": 2.72, "h": 0.62, "icon": "azure:key-vault", "title": "Key Vault CSI Driver", "detail": "Secret Provider Class 자동 마운트" },
-
-          { "id": "k-dcr", "style": "row", "x": 0.44, "y": 5.50, "w": 2.72, "h": 0.64, "icon": "azure:data-collection-rules", "title": "Container Insights · DCR", "detail": "Pod·노드 메트릭 · Basic Logs 74% 절감" },
-          { "id": "k-mon", "style": "row", "x": 0.44, "y": 6.20, "w": 2.72, "h": 0.64, "icon": "azure:monitor", "title": "Log Analytics · 예산 경보", "detail": "30일 보관 · 90%/100% 비용 통제" },
-
-          { "id": "k-node", "style": "card", "x": 3.74, "y": 1.96, "w": 2.08, "h": 0.44, "fill": "F8FAFC", "icon": "k8s:node", "title": "System / User 노드풀", "detail": "자동 확장 · 워크로드 격리" },
-          { "id": "k-nat", "style": "card", "x": 6.08, "y": 1.96, "w": 2.08, "h": 0.44, "fill": "F8FAFC", "icon": "azure:nat", "title": "NAT Gateway · Cilium", "detail": "고정 아웃바운드 · eBPF 정책" },
-          { "id": "k-api", "style": "card", "x": 3.74, "y": 2.46, "w": 2.08, "h": 0.54, "icon": "k8s:deploy", "title": "Operator · Ingestion (2)", "detail": "Entra JWT · 인증 문서 수신" },
-          { "id": "k-core", "style": "card", "x": 6.08, "y": 2.46, "w": 2.08, "h": 0.54, "icon": "k8s:deploy", "title": "Core · Knowledge (2)", "detail": "15 에이전트 · 온톨로지 추론" },
-          { "id": "k-wk", "style": "card", "x": 3.74, "y": 3.06, "w": 2.08, "h": 0.54, "icon": "k8s:deploy", "title": "Doc Worker · Code Sec (2)", "detail": "ClamAV 사이드카 · 코드 보안" },
-          { "id": "k-exec", "style": "card", "x": 6.08, "y": 3.06, "w": 2.08, "h": 0.54, "icon": "azure:firewall", "title": "Isolated Executor (1)", "detail": "7대 안전장치 검증 변경 Pod" },
-          { "id": "k-cron", "style": "card", "highlight": true, "x": 3.74, "y": 3.66, "w": 4.42, "h": 0.54, "icon": "k8s:cronjob", "title": "K8s CronJobs (인벤토리·탐지·카나리·WARA) + Lifecycle Agent", "detail": "예약 작업 분리 실행 · 선택 Lifecycle Agent 포함 총 7개 독립 워크로드" },
-
-          { "id": "k-eh", "style": "card", "x": 8.62, "y": 1.68, "w": 2.06, "h": 0.80, "icon": "azure:event-hubs", "title": "Event Hubs · Event Grid", "detail": "서비스 간 스키마 검증 이벤트" },
-          { "id": "k-pg", "style": "card", "x": 10.80, "y": 1.68, "w": 2.06, "h": 0.80, "icon": "azure:postgresql", "title": "PostgreSQL Flexible HA", "detail": "클러스터 외부 · pgvector · 35일 백업" },
-          { "id": "k-st", "style": "card", "x": 8.62, "y": 2.58, "w": 2.06, "h": 0.80, "icon": "azure:storage-account", "title": "ADLS Gen2 · Blob WORM", "detail": "외부 문서·감사 증적 불변 저장" },
-          { "id": "k-ai", "style": "card", "x": 10.80, "y": 2.58, "w": 2.06, "h": 0.80, "icon": "azure:azure-openai", "title": "Azure OpenAI · Foundry", "detail": "핵심 5~10% 추론 · 예산 상한" },
-          { "id": "k-kv", "style": "card", "x": 8.62, "y": 3.48, "w": 2.06, "h": 0.80, "icon": "azure:key-vault", "title": "Azure Key Vault", "detail": "CSI 드라이버 비밀 마운트 공급" },
-          { "id": "k-acr", "style": "card", "x": 10.80, "y": 3.48, "w": 2.06, "h": 0.80, "icon": "azure:container-registry", "title": "Container Registry (ACR)", "detail": "서명·다이제스트 고정 이미지" },
-
-          { "id": "k-arg", "style": "card", "x": 3.64, "y": 5.34, "w": 2.02, "h": 0.68, "icon": "azure:resource-graph", "title": "ARG · Policy · Activity", "detail": "5초 병렬 증분 수집 (최대 20 ID)" },
-          { "id": "k-def", "style": "card", "x": 5.74, "y": 5.34, "w": 2.00, "h": 0.68, "icon": "azure:monitor", "title": "Metrics · Canary · Sec", "detail": "434 보안 기준 · 카나리 관측" },
-          { "id": "k-res", "style": "card", "x": 3.64, "y": 6.12, "w": 4.10, "h": 0.70, "icon": "azure:resource-groups", "title": "고객 운영 리소스 (멀티 구독 · VNet · AKS · PaaS)", "detail": "기본 읽기 전용 감시 · 승인 완료 건만 Executor Pod 경유 변경" },
-
-          { "id": "prohibit-aks", "style": "prohibition", "x": 7.90, "y": 5.42, "w": 0.70, "h": 1.15, "title": "비인가 Pod\n직접 변경\n권한 없음" },
-
-          { "id": "k-teams", "style": "card", "highlight": true, "x": 8.76, "y": 5.34, "w": 2.00, "h": 0.68, "icon": "azure:communication-services", "title": "Teams · ACS 승인", "detail": "고위험 작업 담당자 승인·알림" },
-          { "id": "k-git", "style": "card", "highlight": true, "x": 10.84, "y": 5.34, "w": 2.01, "h": 0.68, "icon": "azure:azure-devops", "title": "GitHub · ADO PR", "detail": "코드·IaC 변경 PR 자동 생성" },
-          { "id": "k-pe", "style": "card", "x": 8.76, "y": 6.12, "w": 4.09, "h": 0.70, "icon": "azure:private-endpoint", "title": "Private Endpoint · 6종 Private DNS Zone", "detail": "클러스터 외부 PaaS 데이터 플레인 전체 사설망 격리 유지" }
+          {
+            "id": "k-u",
+            "style": "row",
+            "x": 0.44,
+            "y": 1.6,
+            "w": 2.72,
+            "h": 0.4,
+            "icon": "azure:users",
+            "title": "운영자 · 보안 승인자",
+            "detail": "Entra ID 5대 RBAC · JWT 검증"
+          },
+          {
+            "id": "k-fd",
+            "style": "row",
+            "x": 0.44,
+            "y": 2.02,
+            "w": 2.72,
+            "h": 0.4,
+            "icon": "azure:application-gateway",
+            "title": "Front Door · WAF",
+            "detail": "TLS 종단 · OWASP 경계 방어"
+          },
+          {
+            "id": "k-swa",
+            "style": "row",
+            "x": 0.44,
+            "y": 2.44,
+            "w": 2.72,
+            "h": 0.4,
+            "icon": "azure:static-web-app",
+            "title": "Static Web Apps (Console)",
+            "detail": "인증 콘솔 · 실행기 ID 없음"
+          },
+          {
+            "id": "k-apim",
+            "style": "row",
+            "x": 0.44,
+            "y": 2.86,
+            "w": 2.72,
+            "h": 0.38,
+            "icon": "azure:api-management-services",
+            "title": "API Management (APIM)",
+            "detail": "HTTPS 브라우저 GW · CORS 정책"
+          },
+          {
+            "id": "k-oidc",
+            "style": "row",
+            "x": 0.44,
+            "y": 3.7,
+            "w": 2.72,
+            "h": 0.62,
+            "icon": "azure:managed-identity",
+            "title": "OIDC Workload Identity",
+            "detail": "K8s SA ↔ Pod별 최소 권한 UAMI"
+          },
+          {
+            "id": "k-csi",
+            "style": "row",
+            "x": 0.44,
+            "y": 4.38,
+            "w": 2.72,
+            "h": 0.62,
+            "icon": "azure:key-vault",
+            "title": "Key Vault CSI Driver",
+            "detail": "Secret Provider Class 자동 마운트"
+          },
+          {
+            "id": "k-dcr",
+            "style": "row",
+            "x": 0.44,
+            "y": 5.5,
+            "w": 2.72,
+            "h": 0.64,
+            "icon": "azure:data-collection-rules",
+            "title": "Container Insights · DCR",
+            "detail": "Pod·노드 메트릭 · Basic Logs 74% 절감"
+          },
+          {
+            "id": "k-mon",
+            "style": "row",
+            "x": 0.44,
+            "y": 6.2,
+            "w": 2.72,
+            "h": 0.64,
+            "icon": "azure:monitor",
+            "title": "Log Analytics · 예산 경보",
+            "detail": "30일 보관 · 90%/100% 비용 통제"
+          },
+          {
+            "id": "k-node",
+            "style": "card",
+            "x": 3.74,
+            "y": 1.96,
+            "w": 2.08,
+            "h": 0.44,
+            "fill": "F8FAFC",
+            "icon": "k8s:node",
+            "title": "System / User 노드풀",
+            "detail": "자동 확장 · 워크로드 격리"
+          },
+          {
+            "id": "k-nat",
+            "style": "card",
+            "x": 6.08,
+            "y": 1.96,
+            "w": 2.08,
+            "h": 0.44,
+            "fill": "F8FAFC",
+            "icon": "azure:nat",
+            "title": "NAT Gateway · Cilium",
+            "detail": "고정 아웃바운드 · eBPF 정책"
+          },
+          {
+            "id": "k-api",
+            "style": "card",
+            "x": 3.74,
+            "y": 2.46,
+            "w": 2.08,
+            "h": 0.54,
+            "icon": "k8s:deploy",
+            "title": "Operator · Ingestion (2)",
+            "detail": "Entra JWT · 인증 문서 수신"
+          },
+          {
+            "id": "k-core",
+            "style": "card",
+            "x": 6.08,
+            "y": 2.46,
+            "w": 2.08,
+            "h": 0.54,
+            "icon": "k8s:deploy",
+            "title": "Core · Knowledge (2)",
+            "detail": "15 에이전트 · 온톨로지 추론"
+          },
+          {
+            "id": "k-wk",
+            "style": "card",
+            "x": 3.74,
+            "y": 3.06,
+            "w": 2.08,
+            "h": 0.54,
+            "icon": "k8s:deploy",
+            "title": "Doc Worker · Code Sec (2)",
+            "detail": "ClamAV 사이드카 · 코드 보안"
+          },
+          {
+            "id": "k-exec",
+            "style": "card",
+            "x": 6.08,
+            "y": 3.06,
+            "w": 2.08,
+            "h": 0.54,
+            "icon": "azure:firewall",
+            "title": "Isolated Executor (1)",
+            "detail": "7대 안전장치 검증 변경 Pod"
+          },
+          {
+            "id": "k-cron",
+            "style": "card",
+            "highlight": true,
+            "x": 3.74,
+            "y": 3.66,
+            "w": 4.42,
+            "h": 0.54,
+            "icon": "k8s:cronjob",
+            "title": "K8s CronJobs (인벤토리·탐지·카나리·WARA) + Lifecycle Agent",
+            "detail": "예약 작업 분리 실행 · 선택 Lifecycle Agent 포함 총 7개 독립 워크로드"
+          },
+          {
+            "id": "k-eh",
+            "style": "card",
+            "x": 8.62,
+            "y": 1.68,
+            "w": 2.06,
+            "h": 0.8,
+            "icon": "azure:event-hubs",
+            "title": "Event Hubs · Event Grid",
+            "detail": "서비스 간 스키마 검증 이벤트"
+          },
+          {
+            "id": "k-pg",
+            "style": "card",
+            "x": 10.8,
+            "y": 1.68,
+            "w": 2.06,
+            "h": 0.8,
+            "icon": "azure:postgresql",
+            "title": "PostgreSQL Flexible HA",
+            "detail": "클러스터 외부 · pgvector · 35일 백업"
+          },
+          {
+            "id": "k-st",
+            "style": "card",
+            "x": 8.62,
+            "y": 2.58,
+            "w": 2.06,
+            "h": 0.8,
+            "icon": "azure:storage-account",
+            "title": "ADLS Gen2 · Blob WORM",
+            "detail": "외부 문서·감사 증적 불변 저장"
+          },
+          {
+            "id": "k-ai",
+            "style": "card",
+            "x": 10.8,
+            "y": 2.58,
+            "w": 2.06,
+            "h": 0.8,
+            "icon": "azure:azure-openai",
+            "title": "Azure OpenAI · Foundry",
+            "detail": "핵심 5~10% 추론 · 예산 상한"
+          },
+          {
+            "id": "k-kv",
+            "style": "card",
+            "x": 8.62,
+            "y": 3.48,
+            "w": 2.06,
+            "h": 0.8,
+            "icon": "azure:key-vault",
+            "title": "Azure Key Vault",
+            "detail": "CSI 드라이버 비밀 마운트 공급"
+          },
+          {
+            "id": "k-acr",
+            "style": "card",
+            "x": 10.8,
+            "y": 3.48,
+            "w": 2.06,
+            "h": 0.8,
+            "icon": "azure:container-registry",
+            "title": "Container Registry (ACR)",
+            "detail": "서명·다이제스트 고정 이미지"
+          },
+          {
+            "id": "k-arg",
+            "style": "card",
+            "x": 3.64,
+            "y": 5.34,
+            "w": 2.02,
+            "h": 0.68,
+            "icon": "azure:resource-graph",
+            "title": "ARG · Policy · Activity",
+            "detail": "5초 병렬 증분 수집 (최대 20 ID)"
+          },
+          {
+            "id": "k-def",
+            "style": "card",
+            "x": 5.74,
+            "y": 5.34,
+            "w": 2,
+            "h": 0.68,
+            "icon": "azure:monitor",
+            "title": "Metrics · Canary · Sec",
+            "detail": "434 보안 기준 · 카나리 관측"
+          },
+          {
+            "id": "k-res",
+            "style": "card",
+            "x": 3.64,
+            "y": 6.12,
+            "w": 4.1,
+            "h": 0.7,
+            "icon": "azure:resource-groups",
+            "title": "고객 운영 리소스 (멀티 구독 · VNet · AKS · PaaS)",
+            "detail": "기본 읽기 전용 감시 · 승인 완료 건만 Executor Pod 경유 변경"
+          },
+          {
+            "id": "prohibit-aks",
+            "style": "prohibition",
+            "x": 7.9,
+            "y": 5.42,
+            "w": 0.7,
+            "h": 1.15,
+            "title": "비인가 Pod\n직접 변경\n권한 없음"
+          },
+          {
+            "id": "k-teams",
+            "style": "card",
+            "highlight": true,
+            "x": 8.76,
+            "y": 5.34,
+            "w": 2,
+            "h": 0.68,
+            "icon": "azure:communication-services",
+            "title": "Teams · ACS 승인",
+            "detail": "고위험 작업 담당자 승인·알림"
+          },
+          {
+            "id": "k-git",
+            "style": "card",
+            "highlight": true,
+            "x": 10.84,
+            "y": 5.34,
+            "w": 2.01,
+            "h": 0.68,
+            "icon": "azure:azure-devops",
+            "title": "GitHub · ADO PR",
+            "detail": "코드·IaC 변경 PR 자동 생성"
+          },
+          {
+            "id": "k-pe",
+            "style": "card",
+            "x": 8.76,
+            "y": 6.12,
+            "w": 4.09,
+            "h": 0.7,
+            "icon": "azure:private-endpoint",
+            "title": "Private Endpoint · 6종 Private DNS Zone",
+            "detail": "클러스터 외부 PaaS 데이터 플레인 전체 사설망 격리 유지"
+          }
         ],
         "bridgeBars": [
           {
             "id": "aks-bridge",
-            "x": 3.52, "y": 4.52, "w": 9.45, "h": 0.34,
+            "x": 3.52,
+            "y": 4.52,
+            "w": 9.45,
+            "h": 0.34,
             "boldPrefix": "AKS 격리 · 보안 경계  |  ",
             "text": "상태 저장소(DB·Storage)는 클러스터 외부 격리 · Pod별 OIDC 최소 권한 · Executor Pod만 승인된 리소스 변경 허용"
           }
         ],
         "connectors": [
-          { "id": "k-in-api", "points": [[3.24, 2.72], [3.74, 2.72]], "color": "334155", "label": "APIM", "labelX": 3.22, "labelY": 2.48, "labelW": 0.50, "labelH": 0.20, "labelBg": "FFFFFF" },
-          { "id": "k-api-core", "points": [[5.82, 2.72], [6.08, 2.72]], "color": "334155", "headEnd": "triangle", "tailEnd": "triangle" },
-          { "id": "k-core-exec", "points": [[7.12, 3.00], [7.12, 3.06]], "color": "0284C7", "dash": "sysDash" },
-          { "id": "k-core-eh", "points": [[8.16, 2.66], [8.38, 2.66], [8.38, 2.08], [8.62, 2.08]], "color": "334155", "label": "이벤트", "labelX": 8.16, "labelY": 1.86, "labelW": 0.46, "labelH": 0.20 },
-          { "id": "k-core-ai", "points": [[8.16, 2.86], [8.42, 2.86], [8.42, 2.98], [8.62, 2.98]], "color": "0284C7", "dash": "sysDash", "label": "PE", "labelX": 8.20, "labelY": 3.02, "labelW": 0.38, "labelH": 0.20 },
-          { "id": "k-id-cl", "points": [[3.24, 4.02], [3.64, 4.02]], "color": "0284C7", "dash": "sysDash" },
-          { "id": "k-tgt-br", "points": [[4.80, 4.96], [4.80, 4.86]], "color": "334155" },
-          { "id": "k-br-cron", "points": [[4.80, 4.52], [4.80, 4.30]], "color": "334155" },
-          { "id": "k-exec-br", "points": [[7.12, 4.30], [7.12, 4.52]], "color": "0284C7", "dash": "sysDash" },
-          { "id": "k-br-tgt", "points": [[7.12, 4.86], [7.12, 4.96]], "color": "0284C7", "dash": "sysDash" },
-          { "id": "k-br-ch", "points": [[10.75, 4.86], [10.75, 4.96]], "color": "B45309", "dash": "sysDash", "headEnd": "triangle", "tailEnd": "triangle" }
+          {
+            "id": "k-in-api",
+            "points": [
+              [
+                3.24,
+                2.72
+              ],
+              [
+                3.74,
+                2.72
+              ]
+            ],
+            "color": "334155",
+            "label": "APIM",
+            "labelX": 3.22,
+            "labelY": 2.48,
+            "labelW": 0.5,
+            "labelH": 0.2,
+            "labelBg": "FFFFFF"
+          },
+          {
+            "id": "k-api-core",
+            "points": [
+              [
+                5.82,
+                2.72
+              ],
+              [
+                6.08,
+                2.72
+              ]
+            ],
+            "color": "334155",
+            "headEnd": "triangle",
+            "tailEnd": "triangle"
+          },
+          {
+            "id": "k-core-exec",
+            "points": [
+              [
+                7.12,
+                3
+              ],
+              [
+                7.12,
+                3.06
+              ]
+            ],
+            "color": "0284C7",
+            "dash": "sysDash"
+          },
+          {
+            "id": "k-core-eh",
+            "points": [
+              [
+                8.16,
+                2.66
+              ],
+              [
+                8.38,
+                2.66
+              ],
+              [
+                8.38,
+                2.08
+              ],
+              [
+                8.62,
+                2.08
+              ]
+            ],
+            "color": "334155",
+            "label": "이벤트",
+            "labelX": 8.16,
+            "labelY": 1.86,
+            "labelW": 0.46,
+            "labelH": 0.2
+          },
+          {
+            "id": "k-core-ai",
+            "points": [
+              [
+                8.16,
+                2.86
+              ],
+              [
+                8.42,
+                2.86
+              ],
+              [
+                8.42,
+                2.98
+              ],
+              [
+                8.62,
+                2.98
+              ]
+            ],
+            "color": "0284C7",
+            "dash": "sysDash",
+            "label": "PE",
+            "labelX": 8.2,
+            "labelY": 3.02,
+            "labelW": 0.38,
+            "labelH": 0.2
+          },
+          {
+            "id": "k-id-cl",
+            "points": [
+              [
+                3.24,
+                4.02
+              ],
+              [
+                3.64,
+                4.02
+              ]
+            ],
+            "color": "0284C7",
+            "dash": "sysDash"
+          },
+          {
+            "id": "k-tgt-br",
+            "points": [
+              [
+                4.8,
+                4.96
+              ],
+              [
+                4.8,
+                4.86
+              ]
+            ],
+            "color": "334155"
+          },
+          {
+            "id": "k-br-cron",
+            "points": [
+              [
+                4.8,
+                4.52
+              ],
+              [
+                4.8,
+                4.3
+              ]
+            ],
+            "color": "334155"
+          },
+          {
+            "id": "k-exec-br",
+            "points": [
+              [
+                7.12,
+                4.3
+              ],
+              [
+                7.12,
+                4.52
+              ]
+            ],
+            "color": "0284C7",
+            "dash": "sysDash"
+          },
+          {
+            "id": "k-br-tgt",
+            "points": [
+              [
+                7.12,
+                4.86
+              ],
+              [
+                7.12,
+                4.96
+              ]
+            ],
+            "color": "0284C7",
+            "dash": "sysDash"
+          },
+          {
+            "id": "k-br-ch",
+            "points": [
+              [
+                10.75,
+                4.86
+              ],
+              [
+                10.75,
+                4.96
+              ]
+            ],
+            "color": "B45309",
+            "dash": "sysDash",
+            "headEnd": "triangle",
+            "tailEnd": "triangle"
+          }
         ]
       },
       "sourceNote": "근거: infra/runtimes/aks/ (cluster·workloads·database·browser_gateway) · docs/diagrams/fdai-azure-aks-deployment.diagram.yaml",

@@ -1,6 +1,7 @@
 /** Keynote slide archetype renderers: single layout source shared by OOXML compiler and HTML Canvas. */
 import { applyBlueprintToScene } from "./blueprint.mjs";
 import { renderArchitectureNative } from "./architecture-native.mjs";
+import { renderArchitectureOverviewNative } from "./architecture-overview-native.mjs";
 import { renderChapterMorph, renderCover } from "./cover-chapter.mjs";
 import { buildCustomElementPrimitives } from "./custom-elements.mjs";
 import { renderArchitectureSvg, renderIconMatrix } from "./diagrams-matrix.mjs";
@@ -31,7 +32,8 @@ const ARCHETYPE_MAP = {
   "ui-showcase": renderUiShowcase,
   "architecture-svg": renderArchitectureSvg,
   "architecture-native": renderArchitectureNative,
-  "scale-cost-native": renderScaleCostNative,
+  "architecture-overview-native": (slide, idx, total, theme) => renderArchitectureOverviewNative(slide, idx, total, theme, EDITORIAL_HELPERS),
+  "scale-cost-native": (slide, idx, total, theme) => renderScaleCostNative(slide, idx, total, theme, EDITORIAL_HELPERS),
   "icon-matrix": renderIconMatrix,
 };
 
