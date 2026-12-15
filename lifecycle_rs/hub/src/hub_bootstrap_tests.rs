@@ -472,3 +472,101 @@ async fn resource_group_validation_preflight_and_rollback_stay_aligned_with_depl
 
     srv.abort();
 }
+
+#[tokio::test]
+async fn exec_target_and_api_validate_subscription_and_forward_release_hub() {
+    use crate::hub_bootstrap::validate_azure_subscription_id;
+    use crate::hub_bootstrap_exec::{prepare_exec_spec_with_target, BootstrapExecTarget};
+
+    assert!(validate_azure_subscription_id("00000000-1111-2222-3333-444444444444").is_ok());
+    assert!(validate_azure_subscription_id("-leading-dash").is_err());
+    assert!(validate_azure_subscription_id("sub;rm -rf /").is_err());
+    assert!(validate_azure_subscription_id("sub..dot").is_err());
+
+    let spec = prepare_exec_spec_with_target(&BootstrapExecTarget {
+        runtime_platform: "container-apps",
+        database_placement: "postgres-aca",
+        region: "westus3",
+        subscription_id: Some("00000000-1111-2222-3333-444444444444"),
+        resource_group: Some("rg-fdai(prod)"),
+        release_hub_url: Some("https://hub.msfdai.com"),
+        edition: Some("lite-observe-alert"),
+        default_lang: Some("ko"),
+        stencil_profile_path: None,
+        live_apply_requested: false,
+    })
+    .expect("exec spec should build");
+
+    assert!(spec.argv.windows(2).any(|w| w == ["--subscription", "00000000-1111-2222-3333-444444444444"]));
+    assert!(spec.argv.windows(2).any(|w| w == ["--resource-group", "rg-fdai(prod)"]));
+    assert!(spec.argv.windows(2).any(|w| w == ["--release-hub-url", "https://hub.msfdai.com"]));
+
+    let out = std::process::Command::new(&spec.script_path)
+        .args(&spec.argv)
+        .output()
+        .expect("deploy-console-azure.sh dry-run with full target flags");
+    assert!(
+        out.status.success(),
+        "dry-run failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("subscription     : 00000000-1111-2222-3333-444444444444"));
+    assert!(stdout.contains("resource_group   : rg-fdai(prod)"));
+    assert!(stdout.contains("release_hub_url  : https://hub.msfdai.com"));
+
+    // Verify POST /setup/api/actions rejects malformed subscription_id with 422.
+    let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+    let app = build_lifecycle_hub_router_with_state(hub);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, app).await;
+    });
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+
+    let send = |method: &'static str, path: &'static str, extra: Vec<(&'static str, String)>, body: Option<String>| {
+        let c = client.clone();
+        async move {
+            let mut b = HyperRequest::builder()
+                .method(method)
+                .uri(format!("http://127.0.0.1:{port}{path}"));
+            if body.is_some() {
+                b = b.header("content-type", "application/json");
+            }
+            for (k, v) in extra {
+                b = b.header(k, v);
+            }
+            let req = b.body(Full::new(Bytes::from(body.unwrap_or_default()))).unwrap();
+            let resp = c.request(req).await.unwrap();
+            let status = resp.status();
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            (status, bytes)
+        }
+    };
+
+    let (_, st_bytes) = send("GET", "/setup/api/status", vec![], None).await;
+    let st: Value = serde_json::from_slice(&st_bytes).unwrap();
+    let csrf = st["csrf_token"].as_str().unwrap().to_string();
+
+    let (bad_status, bad_bytes) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", format!("http://127.0.0.1:{port}")), ("x-fdai-csrf", csrf)],
+        Some(json!({
+            "action": "install",
+            "payload": {
+                "runtime_platform": "container-apps",
+                "database_placement": "postgres-aca",
+                "region": "westus3",
+                "subscription_id": "--evil-flag"
+            }
+        }).to_string()),
+    )
+    .await;
+    assert_eq!(bad_status, StatusCode::UNPROCESSABLE_ENTITY);
+    let bad_body: Value = serde_json::from_slice(&bad_bytes).unwrap();
+    assert_eq!(bad_body["error"], "invalid_subscription_id");
+
+    srv.abort();
+}

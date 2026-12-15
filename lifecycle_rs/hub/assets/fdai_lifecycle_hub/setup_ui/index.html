@@ -50,9 +50,9 @@
     </div>
     <p id="notice" role="alert" hidden></p>
     <div class="wizard-layout" id="wizard-layout" data-active-step="1" data-step-dir="forward">
-      <aside class="step-rail" aria-label="Setup steps">
+      <aside class="step-rail" aria-label="Setup steps" data-i18n-aria-label="setupStepsAria">
         <div class="step-rail-inner">
-        <ol id="stepper" class="stepper" aria-label="Setup steps">
+        <ol id="stepper" class="stepper" aria-label="Setup steps" data-i18n-aria-label="setupStepsAria">
           <li id="step-1" class="step-item" data-state="active" data-step="1">
             <button type="button" class="step-trigger" data-target-step="1">
               <span class="step-badge">1</span>
@@ -293,7 +293,7 @@
               <h2 id="review-heading" tabindex="-1" data-i18n="review">Review the exact plan</h2>
               <h3 id="review-title"></h3>
               <p data-i18n="reviewHelp">Approval applies only to this request, review, and digest. Read every detail before continuing.</p>
-              <dl id="review-target-grid" class="review-target-grid" aria-label="Deployment target blueprint">
+              <dl id="review-target-grid" class="review-target-grid" aria-label="Deployment target blueprint" data-i18n-aria-label="reviewTargetBlueprintAria">
                 <div><dt data-i18n="reviewTargetSubscription">Azure subscription</dt><dd id="review-target-sub">-</dd></div>
                 <div><dt data-i18n="reviewTargetRg">Target resource group</dt><dd class="review-rg-cell"><span id="review-target-rg" class="mono-strong">-</span><span id="review-target-rg-badge" class="rg-mode-badge" data-mode="auto"></span></dd></div>
                 <div><dt data-i18n="reviewTargetRegion">Azure region</dt><dd id="review-target-region">-</dd></div>
@@ -353,7 +353,7 @@
                   <p id="stages-summary" class="muted"></p>
                 </div>
               </div>
-              <ol id="phase-overview" class="phase-overview" aria-label="4-phase setup overview"></ol>
+              <ol id="phase-overview" class="phase-overview" aria-label="4-phase setup overview" data-i18n-aria-label="phaseOverviewAria"></ol>
               <details id="stages-details" class="setup-disclosure">
                 <summary data-i18n="detailedStagesToggle">View all 15 detailed stages</summary>
                 <div class="stages-details-body">
@@ -388,14 +388,14 @@
                     <h2 id="preflight-heading" data-i18n="preflightTitle">Preflight checklist</h2>
                     <button id="refresh-preflight" type="button" class="quiet" data-i18n="preflightRefresh">Re-check</button>
                   </div>
-                  <div id="toolchain-chips" class="toolchain-chips" aria-label="Local CLI toolchain"></div>
+                  <div id="toolchain-chips" class="toolchain-chips" aria-label="Local CLI toolchain" data-i18n-aria-label="toolchainAria"></div>
                   <ul id="preflight-list" class="preflight-list" aria-live="polite"></ul>
                 </section>
                 <section id="diagnostics-section" class="diagnostics-card" aria-labelledby="diagnostics-heading">
                   <div class="section-heading">
                     <h2 id="diagnostics-heading" data-i18n="diagnosticsTitle">Live diagnostics &amp; rollback guard</h2>
                     <div class="diag-toolbar">
-                      <select id="log-level-filter" aria-label="Log level filter">
+                      <select id="log-level-filter" aria-label="Log level filter" data-i18n-aria-label="logLevelFilterAria">
                         <option value="all" data-i18n="logAll">All</option>
                         <option value="warn" data-i18n="logWarn">Warn</option>
                         <option value="error" data-i18n="logError">Error</option>
@@ -447,7 +447,7 @@
             </section>
           </div>
         </div>
-        <div id="wizard-nav-bar" class="wizard-nav-bar" role="navigation" aria-label="Wizard step navigation">
+        <div id="wizard-nav-bar" class="wizard-nav-bar" role="navigation" aria-label="Wizard step navigation" data-i18n-aria-label="wizardNavAria">
           <div class="wizard-nav-left">
             <button id="wizard-prev-btn" type="button" class="secondary wizard-nav-btn" hidden>
               <span aria-hidden="true">←</span>

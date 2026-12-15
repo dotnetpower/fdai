@@ -126,6 +126,26 @@ pub fn validate_azure_resource_group(raw: &str) -> Result<String, &'static str> 
     Ok(trimmed.to_string())
 }
 
+pub fn validate_azure_subscription_id(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.len() > 128
+        || !trimmed.as_bytes()[0].is_ascii_alphanumeric()
+        || trimmed.contains("..")
+    {
+        return Err("invalid_subscription_id");
+    }
+    let valid_chars = trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+    if !valid_chars {
+        return Err("invalid_subscription_id");
+    }
+    Ok(trimmed.to_string())
+}
+
 #[must_use]
 pub fn default_resource_group_name(
     runtime_platform: &str,
@@ -684,6 +704,22 @@ fn sync_accounts_with_hub_entra(s: &mut BootstrapSessionState, hub: &LifecycleHu
     }
 }
 
+fn resolve_effective_release_hub_url(s: &BootstrapSessionState, st: &LifecycleHubState) -> String {
+    st.data
+        .read()
+        .ok()
+        .and_then(|guard| {
+            if s.release_hub_url == DEFAULT_RELEASE_HUB_ENDPOINT
+                && !guard.release_connection.endpoint.trim().is_empty()
+            {
+                Some(guard.release_connection.endpoint.clone())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| s.release_hub_url.clone())
+}
+
 fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> Value {
     let active_entra = st.entra_session.read().ok().and_then(|g| g.clone());
     let (active_sub_id, _active_sub_name) = s.active_subscription();
@@ -693,18 +729,12 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
         active_sub_id.as_deref(),
     );
     let telemetry = build_bootstrap_telemetry(active_entra.as_ref().map(|e| e.principal.as_str()), active_entra.as_ref().map(|e| e.auth_method.as_str()), &s.accounts, &s.runtime_platform, &s.region);
-    let (effective_release_hub_url, available_releases) = st
+    let effective_release_hub_url = resolve_effective_release_hub_url(s, st);
+    let available_releases: Vec<Value> = st
         .data
         .read()
         .map(|guard| {
-            let url = if s.release_hub_url == DEFAULT_RELEASE_HUB_ENDPOINT
-                && !guard.release_connection.endpoint.trim().is_empty()
-            {
-                guard.release_connection.endpoint.clone()
-            } else {
-                s.release_hub_url.clone()
-            };
-            let rels: Vec<Value> = guard
+            guard
                 .accepted_catalog
                 .as_ref()
                 .map(|c| {
@@ -732,10 +762,9 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
                         })
                         .collect()
                 })
-                .unwrap_or_default();
-            (url, rels)
+                .unwrap_or_default()
         })
-        .unwrap_or_else(|_| (s.release_hub_url.clone(), Vec::new()));
+        .unwrap_or_default();
     json!({
         "phase": s.phase,
         "csrf_token": s.csrf_token,
@@ -858,11 +887,37 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
     if action == "accounts" || action == "login" {
         let req_tenant = payload.get("tenant_id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
         let use_dc = payload.get("use_device_code").and_then(Value::as_bool).unwrap_or(false);
+        let (already_signed_in, exec_running) = ctx
+            .session
+            .read()
+            .map(|g| {
+                (
+                    !g.accounts.is_empty(),
+                    g.execution.as_ref().is_some_and(|e| e.status == "running"),
+                )
+            })
+            .unwrap_or((false, false));
+        if action == "login" && exec_running {
+            return json_resp(
+                StatusCode::CONFLICT,
+                &json!({"error": "execution_already_running"}),
+            );
+        }
         let active_entra = ctx.hub.entra_session.read().ok().and_then(|g| g.clone());
         let pref_user = active_entra.as_ref().map(|e| e.principal.as_str());
         let pref_tid = req_tenant.as_deref().or_else(|| active_entra.as_ref().map(|e| e.tenant_id.as_str()));
-        let probed = if action == "login" && use_dc { Vec::new() } else { probe_active_azure_accounts_with_preference(pref_user, pref_tid).await };
-        if action == "login" && probed.is_empty() {
+        let force_interactive = action == "login" && (use_dc || req_tenant.is_some() || already_signed_in);
+        let probed = if force_interactive {
+            Vec::new()
+        } else {
+            probe_active_azure_accounts_with_preference(pref_user, pref_tid).await
+        };
+        if action == "login" && (force_interactive || probed.is_empty()) {
+            if let Ok(mut tg) = ctx.active_task.lock() {
+                if let Some(prev) = tg.take() {
+                    prev.abort();
+                }
+            }
             let Ok(mut guard) = ctx.session.write() else { return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"})); };
             guard.phase = String::from("working");
             guard.action = Some(String::from("login"));
@@ -1038,13 +1093,29 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             guard.region = sel.region.clone();
             guard.action = Some(action.to_string());
             let (active_sub_id, active_sub_name) = guard.active_subscription();
-            let effective_sub_id = payload
-                .get("subscription_id")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .or(active_sub_id);
+            let requested_sub_id = match payload.get("subscription_id") {
+                Some(val) if val.is_null() => None,
+                Some(val) => {
+                    let Some(raw_sub) = val.as_str() else {
+                        return json_resp(
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            &json!({"error": "invalid_subscription_id"}),
+                        );
+                    };
+                    match validate_azure_subscription_id(raw_sub) {
+                        Ok(valid) if !valid.is_empty() => Some(valid),
+                        Ok(_) => None,
+                        Err(code) => {
+                            return json_resp(
+                                StatusCode::UNPROCESSABLE_ENTITY,
+                                &json!({"error": code}),
+                            );
+                        }
+                    }
+                }
+                None => None,
+            };
+            let effective_sub_id = requested_sub_id.or(active_sub_id);
             let effective_sub_name = effective_sub_id
                 .as_deref()
                 .and_then(|sid| {
@@ -1076,12 +1147,13 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             if action == "install" {
                 let created_unix = now_unix_secs();
                 let nonce = generate_hex_random(16);
+                let effective_release_hub_url = resolve_effective_release_hub_url(&guard, &ctx.hub);
                 let details = build_bootstrap_plan_details_with_target(
                     &sel,
                     &effective_rg,
                     rg_mode,
                     effective_sub_name.as_deref(),
-                    &guard.release_hub_url,
+                    &effective_release_hub_url,
                 );
                 let stencil_hash = guard
                     .stencil_profile_json
@@ -1089,13 +1161,14 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     .map(|s| sha256_hex(s.as_bytes()))
                     .unwrap_or_else(|| String::from("none"));
                 let digest_input = format!(
-                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
                     sel.runtime_platform,
                     sel.database_placement,
                     sel.deployment_mode,
                     sel.region,
+                    effective_sub_id.as_deref().unwrap_or(""),
                     effective_rg,
-                    guard.release_hub_url,
+                    effective_release_hub_url,
                     guard.edition,
                     guard.default_lang,
                     stencil_hash,
@@ -1135,7 +1208,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         "database_placement": sel.database_placement,
                         "deployment_mode": sel.deployment_mode,
                         "edition": guard.edition,
-                        "release_hub_url": guard.release_hub_url,
+                        "release_hub_url": effective_release_hub_url,
                     },
                 }));
             } else {
@@ -1274,6 +1347,14 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
     let decision_db = guard.database_placement.clone();
     let decision_region = guard.region.clone();
     let (active_sub_id, _) = guard.active_subscription();
+    let decision_sub_id = review
+        .get("target")
+        .and_then(|t| t.get("subscription_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or(active_sub_id);
     let decision_rg = review
         .get("target")
         .and_then(|t| t.get("resource_group"))
@@ -1283,9 +1364,17 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         .map(str::to_string)
         .unwrap_or_else(|| {
             guard
-                .effective_resource_group_for(&decision_runtime, &decision_region, active_sub_id.as_deref())
+                .effective_resource_group_for(&decision_runtime, &decision_region, decision_sub_id.as_deref())
                 .0
         });
+    let decision_release_hub_url = review
+        .get("target")
+        .and_then(|t| t.get("release_hub_url"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| resolve_effective_release_hub_url(&guard, &ctx.hub));
 
     guard.last_decision = Some(json!({
         "approved": approved,
@@ -1295,7 +1384,9 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         "runtime_platform": decision_runtime,
         "database_placement": decision_db,
         "region": decision_region,
+        "subscription_id": decision_sub_id,
         "resource_group": decision_rg,
+        "release_hub_url": decision_release_hub_url,
     }));
     guard.review = None;
     guard.review_id = None;
@@ -1331,7 +1422,9 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         runtime_platform: &decision_runtime,
         database_placement: &decision_db,
         region: &decision_region,
+        subscription_id: decision_sub_id.as_deref(),
         resource_group: Some(&decision_rg),
+        release_hub_url: Some(&decision_release_hub_url),
         edition: Some(&decision_edition),
         default_lang: Some(&decision_lang),
         stencil_profile_path: ephemeral_stencil_path.as_deref(),

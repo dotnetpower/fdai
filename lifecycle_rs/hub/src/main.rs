@@ -1,6 +1,6 @@
 use fdai_hub::hub_bootstrap::{
-    validate_bootstrap_edition, validate_bootstrap_lang, validate_bootstrap_matrix,
-    validate_release_hub_url, BootstrapDefaults,
+    validate_azure_resource_group, validate_bootstrap_edition, validate_bootstrap_lang,
+    validate_bootstrap_matrix, validate_release_hub_url, BootstrapDefaults,
 };
 use std::path::PathBuf;
 
@@ -74,7 +74,7 @@ fn print_bootstrap_banner(host: &str, port: u16, defaults: &BootstrapDefaults) {
 
 fn print_hub_help() {
     println!(
-        "fdai-hub {}\n\nUsage:\n  fdai-hub [start] [--runtime aks|aca] [--database managed|self-hosted] [--region <azure-region>] [--edition <lite|standard|enterprise|role-*>] [--lang en|ko]\n           [--mode production|test] [--release-hub <url>] [--host <ip>] [--port <port>] [--check]",
+        "fdai-hub {}\n\nUsage:\n  fdai-hub [start] [--runtime aks|aca] [--database managed|self-hosted] [--region <azure-region>] [--resource-group <name>] [--edition <lite|standard|enterprise|role-*>] [--lang en|ko]\n           [--mode production|test] [--release-hub <url>] [--host <ip>] [--port <port>] [--check]",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -116,6 +116,7 @@ async fn main() {
     let mut db_arg = defaults.database_placement.clone();
     let mut mode_arg = defaults.deployment_mode.clone();
     let mut region_arg = defaults.region.clone();
+    let mut resource_group_arg = defaults.resource_group.clone();
     let mut release_hub_arg = if is_bootstrap_start && std::env::var("FDAI_RELEASE_HUB_URL").is_err()
     {
         String::from(PUBLIC_RELEASE_HUB_URL)
@@ -157,11 +158,15 @@ async fn main() {
                 lang_arg = raw_args[idx + 1].clone();
                 idx += 2;
             }
+            "--resource-group" if idx + 1 < raw_args.len() => {
+                resource_group_arg = Some(raw_args[idx + 1].clone());
+                idx += 2;
+            }
             "--print-launch-url" => {
                 print_launch_url = true;
                 idx += 1;
             }
-            "--region" | "--database" | "--runtime" | "--mode" | "--release-hub" | "--edition" | "--lang" => {
+            "--region" | "--database" | "--runtime" | "--mode" | "--release-hub" | "--edition" | "--lang" | "--resource-group" => {
                 eprintln!("fdai-hub: missing value for option '{}'", raw_args[idx]);
                 std::process::exit(2);
             }
@@ -203,6 +208,17 @@ async fn main() {
         Err(code) => {
             eprintln!("fdai-hub: invalid --lang value ({code}, expected en|ko)");
             std::process::exit(2);
+        }
+    }
+    if let Some(raw_rg) = resource_group_arg {
+        match validate_azure_resource_group(&raw_rg) {
+            Ok(valid) => {
+                defaults.resource_group = if valid.is_empty() { None } else { Some(valid) };
+            }
+            Err(code) => {
+                eprintln!("fdai-hub: invalid --resource-group value ({code})");
+                std::process::exit(2);
+            }
         }
     }
 

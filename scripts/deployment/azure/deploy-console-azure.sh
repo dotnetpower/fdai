@@ -12,6 +12,7 @@
 #   scripts/deployment/azure/deploy-console-azure.sh \
 #     [--runtime aca|aks] \
 #     [--database managed|self-hosted] \
+#     [--subscription <subscription-id>] \
 #     [--resource-group <rg-name>] \
 #     [--region <azure-region>] \
 #     [--acr-name <acr-name>] \
@@ -31,6 +32,7 @@ umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 RUNTIME="aca"
 DATABASE_MODE="managed"
+SUBSCRIPTION_ID=""
 RG=""
 REGION=""
 ACR_NAME=""
@@ -141,6 +143,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --runtime|-r) RUNTIME="$2"; shift 2 ;;
     --database|--db-mode|-d) DATABASE_MODE="$2"; shift 2 ;;
+    --subscription|-s) SUBSCRIPTION_ID="$2"; shift 2 ;;
     --resource-group|-g) RG="$2"; shift 2 ;;
     --region|-l) REGION="$2"; shift 2 ;;
     --acr-name) ACR_NAME="$2"; shift 2 ;;
@@ -210,6 +213,7 @@ if [[ "$DATABASE_MODE" == "self-hosted" && -n "$EXISTING_PG_SERVER" ]]; then
 fi
 
 [[ -n "$REGION" ]] && validate_azure_region "$REGION"
+[[ -n "$SUBSCRIPTION_ID" ]] && validate_safe_slug "--subscription" "$SUBSCRIPTION_ID"
 [[ -n "$RG" ]] && validate_azure_resource_group "--resource-group" "$RG"
 [[ -n "$ACR_NAME" ]] && validate_safe_slug "--acr-name" "$ACR_NAME"
 [[ -n "$ENTRA_APP_NAME" ]] && validate_safe_slug "--entra-app-name" "$ENTRA_APP_NAME"
@@ -308,7 +312,11 @@ if [[ "$DRY_RUN" == "1" ]]; then
   if [[ -n "$RG" ]]; then
     RG_DISPLAY="$RG"
   else
-    DRY_SUB_ID="$(az account show --query id -o tsv 2>/dev/null || true)"
+    if [[ -n "$SUBSCRIPTION_ID" ]]; then
+      DRY_SUB_ID="$SUBSCRIPTION_ID"
+    else
+      DRY_SUB_ID="$(az account show --query id -o tsv 2>/dev/null || true)"
+    fi
     if [[ -n "$DRY_SUB_ID" ]]; then
       DRY_SUB_HASH="$(printf '%s' "$DRY_SUB_ID" | sha256sum | cut -c1-6)"
       RG_DISPLAY="rg-fdai-${RUNTIME}-${REGION_DISPLAY}-${DRY_SUB_HASH}"
@@ -317,6 +325,7 @@ if [[ "$DRY_RUN" == "1" ]]; then
     fi
   fi
   echo "[deploy-console-azure] DRY-RUN plan (no Azure changes applied):"
+  [[ -n "$SUBSCRIPTION_ID" ]] && echo "  subscription     : ${SUBSCRIPTION_ID}"
   echo "  runtime          : ${RUNTIME} (same-region co-located)"
   echo "  database_mode    : ${DATABASE_MODE} (${DB_PROFILE_LABEL})"
   echo "  region           : ${REGION_DISPLAY}"
@@ -353,6 +362,9 @@ for req_bin in az jq openssl sha1sum sha256sum awk; do
   fi
 done
 
+if [[ -n "$SUBSCRIPTION_ID" ]]; then
+  az account set --subscription "$SUBSCRIPTION_ID"
+fi
 SUB_ID="$(az account show --query id -o tsv)"
 TENANT_ID="$(az account show --query tenantId -o tsv)"
 DEPLOYER_OID="$(az ad signed-in-user show --query id -o tsv)"

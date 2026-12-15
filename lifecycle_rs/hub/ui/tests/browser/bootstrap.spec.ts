@@ -677,15 +677,30 @@ test("LR stepper, previous/next navigation, editable auto resource group, and re
   await expect(page.locator("#review-preapply-note")).toBeVisible();
   await expect(page.locator("#review-target-rg")).toHaveText("rg-fdai-custom-prod");
 
-  // Korean mode fully localizes review heading/message/details and reassuring account copy.
+  // Korean mode fully localizes review heading/message/details, header arch pill, and aria-labels.
   await page.locator("#locale").selectOption("ko");
+  await expect(page.locator("#header-arch-tag")).toHaveText("ACA · 자체 호스팅 PG (ACA)");
+  await expect(page.locator("#wizard-nav-bar")).toHaveAttribute("aria-label", "설치 마법사 단계 이동");
+  await expect(page.locator("#stepper")).toHaveAttribute("aria-label", "설치 단계");
   await expect(page.locator("#message")).toContainText("rg-fdai-custom-prod");
   await expect(page.locator("#message")).not.toContainText("Review the exact same-region");
   await expect(page.locator("#review-title")).toContainText("FDAI Console 배포 계획");
   await expect(page.locator("#perm-heading")).toHaveText("Azure 계정 연결됨");
 
-  // Clicking Previous in Step 3 review cancels review cleanly and returns to Step 2.
-  app.set({ ...idle(), phase: "idle", request_id: null, action: null, review: null });
+  // Clicking Previous in Step 3 review cancels review cleanly and returns to Step 2 with custom RG preserved.
+  app.set({
+    ...idle(),
+    phase: "idle",
+    request_id: null,
+    action: null,
+    review: null,
+    guided_profile: {
+      ...idle().guided_profile,
+      resource_group: "rg-fdai-custom-prod",
+      default_resource_group: "rg-fdai-aca-westus3-a1b2c3",
+      resource_group_mode: "custom",
+    },
+  });
   await page.locator("#wizard-prev-btn").click();
   await expect.poll(() => app.posts.length).toBe(2);
   expect(app.posts[1].path).toBe("/setup/api/decisions");
@@ -698,9 +713,20 @@ test("LR stepper, previous/next navigation, editable auto resource group, and re
   });
   await expect(page.locator("#step-panel-2")).toBeVisible();
 
+  // Clicking "Restore auto default" when server still holds a custom RG must NOT snap back,
+  // and submitting sends resource_group: "" to clear the server override.
+  const rgInput = page.locator("#resource-group");
+  await expect(rgInput).toHaveValue("rg-fdai-custom-prod");
+  await expect(page.locator("#rg-reset-btn")).toBeVisible();
+  await page.locator("#rg-reset-btn").click();
+  await expect(rgInput).toHaveValue("rg-fdai-aca-westus3-a1b2c3");
+  await expect(page.locator("#rg-mode-badge")).toHaveAttribute("data-mode", "auto");
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(3);
+  expect(app.posts[2].body.payload.resource_group).toBe("");
+
   // Clearing the resource group field while focused must not snap back mid-typing;
   // leading hyphens fail validation with aria-invalid, and blurring empty restores default.
-  const rgInput = page.locator("#resource-group");
   await rgInput.focus();
   await rgInput.fill("");
   await expect(rgInput).toHaveValue("");
@@ -710,7 +736,7 @@ test("LR stepper, previous/next navigation, editable auto resource group, and re
   await expect(page.locator("#install")).toBeDisabled();
   await rgInput.fill("");
   await rgInput.blur();
-  await expect(rgInput).toHaveValue("rg-fdai-aca-westus3");
+  await expect(rgInput).toHaveValue("rg-fdai-aca-westus3-a1b2c3");
   await expect(rgInput).toHaveAttribute("aria-invalid", "false");
   await expect(page.locator("#install")).toBeEnabled();
 });

@@ -312,7 +312,9 @@ pub struct BootstrapExecTarget<'a> {
     pub runtime_platform: &'a str,
     pub database_placement: &'a str,
     pub region: &'a str,
+    pub subscription_id: Option<&'a str>,
     pub resource_group: Option<&'a str>,
+    pub release_hub_url: Option<&'a str>,
     pub edition: Option<&'a str>,
     pub default_lang: Option<&'a str>,
     pub stencil_profile_path: Option<&'a Path>,
@@ -332,7 +334,9 @@ pub fn prepare_exec_spec_with_options(
         runtime_platform,
         database_placement,
         region,
+        subscription_id: None,
         resource_group: None,
+        release_hub_url: None,
         edition,
         default_lang,
         stencil_profile_path,
@@ -354,6 +358,13 @@ pub fn prepare_exec_spec_with_target(
         target.edition,
         dry_run,
     )?;
+    if let Some(raw_sub) = target.subscription_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let valid_sub = crate::hub_bootstrap::validate_azure_subscription_id(raw_sub)?;
+        if !valid_sub.is_empty() {
+            argv.push(String::from("--subscription"));
+            argv.push(valid_sub);
+        }
+    }
     if let Some(raw_rg) = target.resource_group.map(str::trim).filter(|s| !s.is_empty()) {
         let valid_rg = crate::hub_bootstrap::validate_azure_resource_group(raw_rg)?;
         if !valid_rg.is_empty() {
@@ -374,11 +385,21 @@ pub fn prepare_exec_spec_with_target(
         argv.push(String::from("--stencil-profile"));
         argv.push(sp.display().to_string());
     }
-    if let Ok(rh_url) = std::env::var("FDAI_RELEASE_HUB_URL") {
-        let trimmed = rh_url.trim();
-        if !trimmed.is_empty() && crate::hub_bootstrap::validate_release_hub_url(trimmed).is_ok() {
+    let effective_rh = target
+        .release_hub_url
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            std::env::var("FDAI_RELEASE_HUB_URL")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        });
+    if let Some(rh_url) = effective_rh {
+        if let Ok(valid_rh) = crate::hub_bootstrap::validate_release_hub_url(&rh_url) {
             argv.push(String::from("--release-hub-url"));
-            argv.push(trimmed.to_string());
+            argv.push(valid_rh);
         }
     }
     let script_path = resolve_deploy_script_path()?;
