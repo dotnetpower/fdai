@@ -1450,11 +1450,9 @@ fn detect_distant_hunk_from_crash_line(crash_log: &str, applied_diff: &str) -> O
             continue;
         }
         for tok in t.split_whitespace() {
-            if tok.contains("/src/")
-                && !tok.contains("/llvm-project/")
-                && !tok.contains("compiler-rt")
-                && !tok.contains("/aflplusplus/")
-            {
+            let tl = tok.to_ascii_lowercase();
+            let skip = ["/llvm-project/", "compiler-rt", "/aflplusplus/", "/fuzz/", "fuzzer", "fuzz-", "fuzz_"];
+            if tok.contains("/src/") && !skip.iter().any(|p| tl.contains(p)) {
                 let parts: Vec<&str> = tok.split(':').collect();
                 let path = parts[0].trim_matches(|c: char| c == '(' || c == ')' || c == ',');
                 let base = path.rsplit('/').next().unwrap_or("");
