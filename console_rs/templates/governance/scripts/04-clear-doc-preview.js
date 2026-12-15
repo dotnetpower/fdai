@@ -1258,8 +1258,40 @@
           srcRow.hidden = true;
         }
       }
+      const staleTech = document.getElementById("inspRuleTechDetails");
+      if (staleTech) staleTech.remove();
+      const citEl = document.getElementById("inspRuleCitations");
+      if (citEl) clearEl(citEl);
+      const actBlock = document.getElementById("inspActivationBlock");
+      if (actBlock) actBlock.hidden = true;
+      const guideCard = document.getElementById("inspRuleGuidanceCard");
+      if (guideCard) guideCard.hidden = false;
+      set("inspRuleGuidanceTitle", item.guidanceTitle || "2. 위반 사유 · 수정 방향 (Before → After)");
+      set("inspRuleCurrentStateLabel", item.currentStateLabel || "현재 상태 (위반 조건 · 운영 평가)");
+      set("inspRuleRecommendedLabel", item.recommendedLabel || "권장 설정 (목표 구성 · 교정 템플릿)");
       set("inspRuleCurrentState", item.currentState || "-");
       set("inspRuleRecommended", item.recommended || "-");
+      const remRefEl = document.getElementById("inspRuleRemediationRef");
+      if (remRefEl) {
+        const refText = String(item.remediationRef || "").trim();
+        remRefEl.textContent = refText;
+        remRefEl.hidden = !refText;
+      }
+      const evalPropsEl = document.getElementById("inspRuleEvalProps");
+      if (evalPropsEl) {
+        const evalText = String(item.evalProps || "").trim();
+        evalPropsEl.textContent = evalText;
+        evalPropsEl.hidden = !evalText;
+      }
+      const benCard = document.getElementById("inspRuleBenefitCard");
+      if (benCard) {
+        const hasBenefit = Boolean(String(item.benefit || "").trim() || String(item.verify || "").trim());
+        benCard.hidden = !hasBenefit;
+        if (hasBenefit) {
+          set("inspRuleBenefit", item.benefit || "-");
+          set("inspRuleVerify", item.verify || "-");
+        }
+      }
       const baseBadge = document.getElementById("inspRuleBaselineBadge");
       if (baseBadge) setBadgeEl(baseBadge, item.baseTone || "neutral", item.baseLabel || "기준 평가", false);
       const remBadge = document.getElementById("inspRuleRemBadge");
@@ -1869,8 +1901,15 @@
           tr.appendChild(mkEl("td", { className: "cell-muted" }, c.primary_product_name || "MSRC CSAF 제품"));
 
           const td5 = mkEl("td");
+          const cveObs = c.observation_evidence || null;
+          const cveNotInScope = c.assessment_state === "not_in_scope" || cveObs?.observability_tier === "not_in_scope";
+          const cveCandCount = Number(cveObs?.summary?.matched_total || 0);
           if (c.runtime_detected) {
             td5.appendChild(mkStatusInline("sec", "실측 탐지됨"));
+          } else if (cveNotInScope) {
+            td5.appendChild(mkStatusInline("live", "구독 해당 없음"));
+          } else if (cveCandCount > 0) {
+            td5.appendChild(mkStatusInline("human", `확인 후보 ${cveCandCount}건`));
           } else {
             td5.appendChild(mkEl("span", { className: "cell-muted" }, "카탈로그 기준"));
           }

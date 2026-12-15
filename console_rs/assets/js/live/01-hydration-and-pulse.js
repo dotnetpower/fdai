@@ -1376,6 +1376,12 @@
     "remediate.restart": "워크로드 재시작",
     "remediate.revoke-access": "임시 접근 권한 회수",
     "remediate.restrict-network": "네트워크 접근 제한",
+    "remediate.apply-patch": "보안 패치 적용",
+    "remediate.upgrade-package": "패키지 버전 업그레이드",
+    "ops.restart-service": "서비스 재시작 (패치 적용 후 반영)",
+    "ops.apply-patch": "보안 패치 적용",
+    "ops.upgrade-version": "고정 버전 업그레이드",
+    "ops.isolate-workload": "워크로드 네트워크 격리",
   };
 
   function humanizeRuleId(raw) {

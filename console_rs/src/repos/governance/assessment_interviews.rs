@@ -1630,6 +1630,7 @@ pub struct MsrcCveEntry {
     pub primary_product_name: String,
     pub canonical_resource_types: Vec<String>,
     pub remediation_summary: String,
+    pub kb_articles: Vec<String>,
     pub recommended_actions: Vec<String>,
     pub search_blob: String,
 }

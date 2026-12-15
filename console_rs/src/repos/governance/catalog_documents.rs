@@ -1186,10 +1186,45 @@ const CANON_TYPE_HINT_BUCKETS: &[(&[&str], &[&str])] = &[
     (&["workflow.logic-app", "logic-app", "logicapp"], &["logic/workflows", "workflow.logic-app"]),
 ];
 
+pub(super) fn is_vm_auxiliary_resource_type(rt_low: &str) -> bool {
+    rt_low.contains("vm-run-command")
+        || rt_low.contains("vm-extension")
+        || rt_low.contains("vm-shutdown-schedule")
+        || rt_low.contains("vm-scale-set")
+        || rt_low.contains("virtualmachinescaleset")
+        || rt_low.contains("virtualmachines/extensions")
+        || rt_low.contains("virtualmachines/runcommands")
+}
+
+pub(super) fn is_compute_vm_resource_type(rt_low: &str) -> bool {
+    if is_vm_auxiliary_resource_type(rt_low) {
+        return false;
+    }
+    rt_low == "compute.vm"
+        || rt_low.starts_with("compute.vm/")
+        || rt_low == "virtual-machine"
+        || rt_low.ends_with("/virtual-machine")
+        || rt_low == "virtualmachines"
+        || rt_low.ends_with("/virtualmachines")
+}
+
+pub(super) fn resource_type_matches_token(rt_low: &str, token: &str) -> bool {
+    if rt_low == token {
+        return true;
+    }
+    if matches!(token, "compute.vm" | "virtualmachines" | "virtual-machine") {
+        return is_compute_vm_resource_type(rt_low);
+    }
+    rt_low.contains(token)
+}
+
 pub(super) fn compute_resource_canon_mask(rt_low: &str) -> u64 {
     let mut mask = 0u64;
     for (i, (_, rt_keys)) in CANON_TYPE_HINT_BUCKETS.iter().enumerate() {
-        if rt_keys.iter().any(|rk| rt_low.contains(rk)) {
+        if rt_keys
+            .iter()
+            .any(|rk| resource_type_matches_token(rt_low, rk))
+        {
             mask |= 1u64 << i;
         }
     }
@@ -1218,7 +1253,7 @@ pub(super) fn resource_matches_type_hint(res: &ObservedOntologyResource, raw_hin
         return false;
     }
     let rt = res.resource_type_low.as_str();
-    if rt == hint || rt.contains(&hint) {
+    if resource_type_matches_token(rt, &hint) {
         return true;
     }
     (compute_hint_canon_mask(&hint) & compute_resource_canon_mask(rt)) != 0
@@ -1347,9 +1382,9 @@ pub(super) fn build_observation_evidence_json(
                     compute_resource_canon_mask(&res.resource_type_low)
                 };
                 let is_match = (res_mask & hint_canon_mask) != 0
-                    || norm_hints.iter().any(|h| {
-                        res.resource_type_low == *h || res.resource_type_low.contains(h.as_str())
-                    });
+                    || norm_hints
+                        .iter()
+                        .any(|h| resource_type_matches_token(&res.resource_type_low, h.as_str()));
                 if is_match {
                     if !seen_ids.insert(res.id.clone()) {
                         continue;

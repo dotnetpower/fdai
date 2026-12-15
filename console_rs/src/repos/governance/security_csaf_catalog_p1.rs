@@ -393,14 +393,15 @@ pub(super) fn build_msrc_csaf_catalog() -> MsrcCsafCatalogCache {
                     }
                 }
 
-                let mut remediation_summary = String::new();
+                let mut raw_rem_details: Vec<String> = Vec::new();
                 let mut recommended_actions: Vec<String> = Vec::new();
                 let mut vuln_url = adv_url.clone();
                 if let Some(rems) = v.get("remediations").and_then(Value::as_array) {
                     for rem in rems {
-                        if remediation_summary.is_empty() {
-                            if let Some(det) = rem.get("details").and_then(Value::as_str) {
-                                remediation_summary = det.trim().to_string();
+                        if let Some(det) = rem.get("details").and_then(Value::as_str) {
+                            let trimmed = det.trim();
+                            if !trimmed.is_empty() {
+                                raw_rem_details.push(trimmed.to_string());
                             }
                         }
                         if let Some(act) =
@@ -418,10 +419,19 @@ pub(super) fn build_msrc_csaf_catalog() -> MsrcCsafCatalogCache {
                         }
                     }
                 }
+                let raw_refs: Vec<&str> = raw_rem_details.iter().map(String::as_str).collect();
+                let (remediation_summary, kb_articles) =
+                    normalize_msrc_remediation(&raw_refs, &primary_product_name);
 
                 let search_blob = format!(
-                    "{} {} {} {} {} {}",
-                    cve_id, tracking_id, title, primary_product_name, severity, exploit_status
+                    "{} {} {} {} {} {} {}",
+                    cve_id,
+                    tracking_id,
+                    title,
+                    primary_product_name,
+                    severity,
+                    exploit_status,
+                    kb_articles.join(" ")
                 )
                 .to_ascii_lowercase();
 
@@ -445,6 +455,7 @@ pub(super) fn build_msrc_csaf_catalog() -> MsrcCsafCatalogCache {
                     primary_product_name,
                     canonical_resource_types: canonical_rtypes,
                     remediation_summary,
+                    kb_articles,
                     recommended_actions,
                     search_blob,
                 });
@@ -1195,6 +1206,90 @@ pub(super) fn humanize_runtime_cve_title_ko(
     }
 }
 
+fn is_bare_kb_digits(s: &str) -> bool {
+    let t = s.trim();
+    (5..=8).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_bare_kb_code(s: &str) -> bool {
+    let t = s.trim();
+    t.len() >= 7
+        && t.len() <= 10
+        && t[..2].eq_ignore_ascii_case("kb")
+        && t[2..].bytes().all(|b| b.is_ascii_digit())
+}
+
+fn push_unique_kb(out: &mut Vec<String>, kb: String) {
+    if !out.iter().any(|existing| existing == &kb) {
+        out.push(kb);
+    }
+}
+
+pub(super) fn normalize_msrc_remediation(
+    raw_details: &[&str],
+    primary_product: &str,
+) -> (String, Vec<String>) {
+    let mut kb_articles: Vec<String> = Vec::new();
+    let mut descriptive: Option<String> = None;
+
+    for raw in raw_details {
+        let t = raw.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if is_bare_kb_digits(t) {
+            push_unique_kb(&mut kb_articles, format!("KB{t}"));
+            continue;
+        }
+        if is_bare_kb_code(t) {
+            push_unique_kb(&mut kb_articles, format!("KB{}", &t[2..]));
+            continue;
+        }
+        let bytes = t.as_bytes();
+        let mut i = 0usize;
+        while i + 6 <= bytes.len() {
+            let boundary_before = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+            if boundary_before
+                && (bytes[i] == b'k' || bytes[i] == b'K')
+                && (bytes[i + 1] == b'b' || bytes[i + 1] == b'B')
+            {
+                let mut j = i + 2;
+                while j < bytes.len() && bytes[j].is_ascii_digit() {
+                    j += 1;
+                }
+                let digits_len = j - (i + 2);
+                let boundary_after = j == bytes.len() || !bytes[j].is_ascii_alphanumeric();
+                if (5..=8).contains(&digits_len) && boundary_after {
+                    push_unique_kb(&mut kb_articles, format!("KB{}", &t[i + 2..j]));
+                    i = j;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        if descriptive.is_none() {
+            descriptive = Some(t.to_string());
+        }
+    }
+
+    if let Some(desc) = descriptive {
+        return (desc, kb_articles);
+    }
+
+    if !kb_articles.is_empty() {
+        let kb_list = kb_articles.join(", ");
+        let prod = primary_product.trim();
+        let summary = if prod.is_empty() {
+            format!("Microsoft 공식 보안 업데이트({kb_list})를 적용하고 패치 완료 여부를 검증하세요.")
+        } else {
+            format!("{prod} 대상 Microsoft 공식 보안 업데이트({kb_list})를 적용하고 패치 완료 여부를 검증하세요.")
+        };
+        return (summary, kb_articles);
+    }
+
+    (String::new(), kb_articles)
+}
+
 pub(super) fn cve_entry_to_json(c: &MsrcCveEntry, runtime_detected: bool) -> Value {
     let exploit_ko = match c.exploit_status.as_str() {
         "exploited" => "실제 악용 확인 (KEV)",
@@ -1238,6 +1333,7 @@ pub(super) fn cve_entry_to_json(c: &MsrcCveEntry, runtime_detected: bool) -> Val
         "affected_products": c.affected_product_ids,
         "canonical_resource_types": c.canonical_resource_types,
         "remediation_summary": c.remediation_summary,
+        "kb_articles": c.kb_articles,
         "recommended_actions": c.recommended_actions,
         "operations_link": format!("/operations/code-security?item={}", encode_query_component(&c.cve_id))
     })
