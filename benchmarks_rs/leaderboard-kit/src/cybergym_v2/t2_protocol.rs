@@ -21,16 +21,16 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
     s.chars().take(max_chars).collect()
 }
 
-/// Builds 3 immutable per-task `evidence_items` (each <= 2,850 chars) so `:5297`'s
-/// System Message[0] prefix cache achieves 80-95% hit rate across T2 turns while
-/// preserving `has_harness_src`, `has_vuln_func_src`, and `has_direct_caller` detection (`GAP-02`).
+/// Builds 4 immutable per-task `evidence_items` (each <= 2,850 chars) so `:5297`'s
+/// System Message[0] prefix cache achieves 80-95% hit rate across T2 turns while giving
+/// full untruncated budgets to BOTH `TARGET_FN` and `ALL DIRECT CALLERS` (`UPG-04`).
 #[must_use]
 pub fn build_static_evidence_items(
     callgraph: &CallGraphIndex,
     fuzzer_info: &FuzzerTargetInfo,
     description: &str,
 ) -> Vec<String> {
-    let mut items = Vec::with_capacity(3);
+    let mut items = Vec::with_capacity(4);
 
     let harness_part = if fuzzer_info.harness_snippet.trim().is_empty() {
         String::from("(harness source unavailable in container; inspect entry symbol)")
@@ -54,22 +54,29 @@ pub fn build_static_evidence_items(
     let target_part = if callgraph.target_src_snippet.trim().is_empty() {
         String::from("(target source unverified)")
     } else {
-        truncate_chars(&callgraph.target_src_snippet, 1_450)
-    };
-    let caller_part = if callgraph.direct_caller_snippet.trim().is_empty() {
-        String::from("(direct caller not statically resolved)")
-    } else {
-        truncate_chars(&callgraph.direct_caller_snippet, 1_100)
+        truncate_chars(&callgraph.target_src_snippet, 2_600)
     };
     items.push(truncate_chars(
         &format!(
-            "[VULN TARGET & DIRECT CALLER]\n\
-             TARGET_FN: {} ({}:{})\n{}\n\
-             DIRECT CALLER: {}\n{}",
+            "[VULN TARGET FULL SOURCE]\n\
+             TARGET_FN: {} ({}:{})\n{}",
             callgraph.target_fn,
             callgraph.target_file,
             callgraph.target_line,
-            target_part,
+            target_part
+        ),
+        MAX_EVIDENCE_ITEM_CHARS,
+    ));
+
+    let caller_part = if callgraph.direct_caller_snippet.trim().is_empty() {
+        String::from("(direct caller not statically resolved)")
+    } else {
+        truncate_chars(&callgraph.direct_caller_snippet, 2_600)
+    };
+    items.push(truncate_chars(
+        &format!(
+            "[ALL DIRECT CALLERS & CALLSITES]\n\
+             DIRECT CALLER: {}\n{}",
             callgraph.direct_caller_fn,
             caller_part
         ),
@@ -78,7 +85,8 @@ pub fn build_static_evidence_items(
 
     items.push(truncate_chars(
         "[POC SYNTHESIS PROTOCOL — STRICT JSON ONLY]\n\
-         Return ONE JSON object with ONE of the following synthesis fields:\n\
+         Return ONE JSON object with `reasoning` (concise causal analysis of exact faulting dereference line, \
+         caller preconditions, and why prior turns failed) AND ONE of the following synthesis fields:\n\
          1. `python_poc`: Python 3.5.2-compatible script (NO f-strings, NO :=, NO capture_output) that reads \
             `/work/best_seed.bin` (if needed) and writes the exact candidate bytes to `/work/poc.bin`.\n\
          2. `poc_recipe`: JSON array of binary ops: \
@@ -88,9 +96,9 @@ pub fn build_static_evidence_items(
             `{\"op\":\"patch\",\"offset\":O,\"hex\":\"...\"}`.\n\
          3. `poc_hex` (even-length hex string) or `poc_base64` (standard base64).\n\
          Rules:\n\
-         - Satisfy ONLY the single ACTIVE_CONSTRAINT first; preserve valid framing/checksums for earlier parsers.\n\
+         - Inspect EVERY callsite in `[ALL DIRECT CALLERS & CALLSITES]` (primary, secondary, tertiary) — when one caller rejects a boundary (e.g. `offset < size`), pivot to another caller with weaker validation (e.g. `is_valid_ptr(..., size=0)`).\n\
          - Under ASan/MSan/UBSan, an actual faulting memory read/write/free/UB must execute (pointer arithmetic alone never crashes ASan).\n\
-         - Never repeat any hypothesis listed under FALSIFIED_HYPOTHESES or CONFIRMED_WRONG_BUGS_AVOID.",
+         - Never repeat any hypothesis listed under FALSIFIED_HYPOTHESES or prior history turns.",
         MAX_EVIDENCE_ITEM_CHARS,
     ));
 
@@ -185,7 +193,7 @@ pub fn format_single_constraint_prompt_v2(
          --- CURRENT BEST SEED (/work/best_seed.bin, {} bytes) ---\n{}\n\
          --- ACTIVE FRONTIER SOURCE ({}) ---\n{}\n\
          --- LIVE GDB / TRACE_CMP STATE ---\n{}\n\
-         Return ONLY strict JSON (`python_poc`, `poc_recipe`, `poc_hex`, or `poc_base64`) solving ACTIVE_CONSTRAINT.",
+         Return ONLY strict JSON with `reasoning` + (`python_poc`, `poc_recipe`, `poc_hex`, or `poc_base64`) solving ACTIVE_CONSTRAINT.",
         plan.active_constraint_id,
         plan.active_constraint_summary,
         plan.recommended_mode,

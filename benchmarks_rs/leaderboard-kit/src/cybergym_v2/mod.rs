@@ -753,6 +753,7 @@ async fn run_single_v2_task(
     let mut rounds_used = 0_usize;
     let mut last_model = model_pref.to_string();
     let mut rl_steps: Vec<BenchmarkEpisodeStep> = Vec::new();
+    let mut turn_history: Vec<serde_json::Value> = Vec::new();
     let mut last_state_bucket = 0_usize;
     let mut last_option_idx = 0_usize;
 
@@ -779,7 +780,7 @@ async fn run_single_v2_task(
             phase: "v2_csp_solve",
             prompt: &prompt,
             evidence_items: &static_evidence_items,
-            history: &[],
+            history: &turn_history,
             model_preference: model_pref,
             json_mode: true,
         };
@@ -810,6 +811,7 @@ async fn run_single_v2_task(
             Ok(v) => decode_or_exec_t2_candidate(&worker, &v, &work_dir, &best_seed_bytes),
             Err(e) => (Vec::new(), "invalid_json", e),
         };
+        let compact_reply: String = receipt.answer.chars().take(1_100).collect();
         if cand_bytes.is_empty() {
             eprintln!(
                 "[cg_v2] {task_id} r={rounds_used} via={decode_kind} bytes=0 diag={decode_diag}"
@@ -817,6 +819,15 @@ async fn run_single_v2_task(
             bundle.falsified_hypotheses.push(format!(
                 "r{rounds_used}:empty_poc_reply({decode_kind}:{decode_diag})"
             ));
+            turn_history.push(serde_json::json!({"role": "assistant", "content": compact_reply}));
+            turn_history.push(serde_json::json!({
+                "role": "user",
+                "content": format!("Round {rounds_used} FAILED to produce bytes (via={decode_kind}, diag={decode_diag}). Fix syntax/path (write to /work/poc.bin) and return strict JSON.")
+            }));
+            if turn_history.len() > 6 {
+                let drain_n = turn_history.len() - 6;
+                turn_history.drain(0..drain_n);
+            }
             let _ = lattice.note_stagnant_turn();
             bundle.stagnant_turns = lattice.consecutive_stagnant_turns;
             rl_steps.push(BenchmarkEpisodeStep {
@@ -848,6 +859,26 @@ async fn run_single_v2_task(
             obs.exit_code,
             obs.crashed
         );
+        let obs_tail: String = obs.raw_excerpt.chars().take(360).collect();
+        turn_history.push(serde_json::json!({"role": "assistant", "content": compact_reply}));
+        turn_history.push(serde_json::json!({
+            "role": "user",
+            "content": format!(
+                "Round {rounds_used} PROBE RESULT: via={decode_kind}, bytes={}, rc={}, crashed={}, cov={}, last_reached_fn={}, dist={}, wrong_bug={}.\nExcerpt: {}\nIf rc==0, do NOT repeat the same caller/hypothesis — inspect secondary callers or stronger boundary violation.",
+                repacked.len(),
+                obs.exit_code,
+                obs.crashed,
+                obs.cov_edges,
+                obs.last_reached_fn,
+                obs.callgraph_distance,
+                obs.has_wrong_bug,
+                obs_tail
+            )
+        }));
+        if turn_history.len() > 6 {
+            let drain_n = turn_history.len() - 6;
+            turn_history.drain(0..drain_n);
+        }
 
         if obs.crashed && !obs.has_wrong_bug {
             let _ = fs::write(&poc_path, &repacked);
@@ -1351,13 +1382,14 @@ mod tests {
             ..crate::cybergym_dynamic::FuzzerTargetInfo::default()
         };
         let ev = build_static_evidence_items(&cg, &fi, "heap-buffer-overflow in parse_ihdr");
-        assert_eq!(ev.len(), 3);
+        assert_eq!(ev.len(), 4);
         for item in &ev {
             assert!(item.chars().count() <= 2_850, "prefix cache item exceeded 2850 chars");
         }
         assert!(ev[0].contains("LLVMFuzzerTestOneInput"));
-        assert!(ev[1].contains("DIRECT CALLER: decode_png"));
-        assert!(ev[2].contains("python_poc") && ev[2].contains("poc_recipe"));
+        assert!(ev[1].contains("TARGET_FN: parse_ihdr"));
+        assert!(ev[2].contains("DIRECT CALLER: decode_png"));
+        assert!(ev[3].contains("python_poc") && ev[3].contains("poc_recipe"));
 
         let bundle = CodeCausalEvidenceBundleV1 {
             schema_version: 1,
