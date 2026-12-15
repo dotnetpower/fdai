@@ -136,7 +136,7 @@
       ["#slValidateT2Btn", "T2 정책 검증", "선택한 모델 조합의 서버 안전 규칙을 검사합니다. 모델 호출이나 배포 변경은 하지 않습니다."],
       ["#slIamAzureSaveBtn", "Azure IAM 초안 저장 요청", "권한 그룹 초안을 검사하고 허용된 경우 감사 기록과 함께 저장합니다. Azure 권한은 직접 변경하지 않습니다."],
       ["#slIamAssignUserBtn, #slIamAssignStewardBtn, #slIamReqSubmitBtn", "IAM 기록 저장 요청", "입력한 대상과 범위에 대한 역할, 담당자 또는 권한 요청 기록을 서버에 제출합니다. 서버 권한 검증은 그대로 적용됩니다."],
-      ["[data-iam-decide]", "권한 요청 검토 결정", "선택한 권한 요청만 승인 제안하거나 반려합니다. 확인 후 서버에 제출하며 공급자 권한 반영은 별도로 검증해야 합니다."],
+      ["[data-iam-decide]", "권한 요청 검토 결정", "선택한 권한 요청을 승인하거나 반려합니다. 확인 후 운영 이력에 기록하며 Entra ID 앱 역할 반영을 별도 확인합니다."],
       ["[data-mem-del-ask], [data-mem-del-yes]", "선택한 메모 삭제 요청", "2단계 확인 후 선택한 운영 메모의 삭제 요청을 제출합니다. 다른 메모와 원본 운영 근거는 대상이 아닙니다."],
       ["[data-mem-extend]", "선택한 메모 기한 연장 요청", "선택한 운영 메모의 보존 기한을 14일 연장하도록 요청합니다. 실제 기한은 다시 불러온 기록으로 확인합니다."],
       ["#slMemoryResetBtn, #slCollectorResetBtn, #slIamUserResetBtn, [data-sl-memory-reset]", "화면 필터 초기화", "검색어와 범위 필터만 초기화합니다. 저장된 데이터는 삭제하거나 변경하지 않습니다."],
@@ -187,13 +187,24 @@
       const text = document.createElement("p");
       const row = button.closest("[data-iam-req], [data-mem-row]");
       const panel = button.closest("[data-panel-id]");
-      text.textContent = `영향 범위: ${row?.getAttribute("data-iam-req") || row?.getAttribute("data-mem-id") || panel?.getAttribute("data-panel-title") || "현재 설정"} · ${button.getAttribute("data-ut-body")}`;
+      const iamDecide = button.getAttribute("data-iam-decide");
+      const iamReqId = row?.getAttribute("data-iam-req") || "";
+      const confirmHost = iamDecide ? row?.querySelector("[data-iam-confirm-host]") : null;
+      if (iamDecide && iamReqId) {
+        const subjectText = row?.querySelector(".sl-iam-req-subject")?.textContent?.trim() || iamReqId;
+        const roleText = row?.querySelector(".sl-iam-role-pill")?.textContent?.trim() || "";
+        text.textContent = iamDecide === "approve"
+          ? `${subjectText} 대상 ${roleText} 권한 요청(${iamReqId})을 승인합니다. 운영 이력에 즉시 기록되며 Entra ID 앱 역할 반영을 별도 확인하세요.`
+          : `${subjectText} 대상 ${roleText} 권한 요청(${iamReqId})을 반려합니다. 반려 사유가 운영 이력에 기록됩니다.`;
+      } else {
+        text.textContent = `영향 범위: ${iamReqId || row?.getAttribute("data-mem-id") || panel?.getAttribute("data-panel-title") || "현재 설정"} · ${button.getAttribute("data-ut-body")}`;
+      }
       const tools = document.createElement("div");
       tools.className = "toolbar-inline";
       const yes = document.createElement("button");
       yes.type = "button";
       yes.className = "cs-btn cs-btn-sm cs-btn-accent";
-      yes.textContent = "영향 확인 후 요청";
+      yes.textContent = iamDecide === "approve" ? "권한 승인 확정" : (iamDecide === "reject" ? "권한 반려 확정" : "영향 확인 후 요청");
       const no = document.createElement("button");
       no.type = "button";
       no.className = "cs-btn cs-btn-sm";
@@ -217,8 +228,12 @@
       });
       tools.append(yes, no);
       box.append(text, tools);
-      button.after(box);
-      button.hidden = true;
+      if (confirmHost) {
+        confirmHost.replaceChildren(box);
+      } else {
+        button.after(box);
+        button.hidden = true;
+      }
       yes.focus();
     }
 

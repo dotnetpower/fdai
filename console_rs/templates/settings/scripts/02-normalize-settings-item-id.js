@@ -1674,19 +1674,85 @@
       applyIamRoleFilter();
     });
     const iamInboxListEl = document.getElementById("slIamInboxList");
-    iamInboxListEl?.addEventListener("input", (ev) => {
-      const input = ev.target?.closest?.("[data-iam-reason]");
+    const syncIamReasonState = (input) => {
       if (!input) return;
       const reqId = input.getAttribute("data-iam-reason") || "";
       const len = input.value.trim().length;
       const box = input.closest("[data-iam-req]");
       const cnt = box?.querySelector("[data-iam-char]");
-      if (cnt) cnt.textContent = `${len} / 20자 이상`;
+      const ready = len >= 20;
+      if (cnt) {
+        cnt.classList.toggle("is-ready", ready);
+        cnt.textContent = ready
+          ? `✓ 검토 사유 충족 (${len}자 · 승인·반려 가능)`
+          : `${len} / 20자 · 빠른 사유 선택 또는 직접 입력`;
+      }
       box?.querySelectorAll(`[data-iam-id="${reqId}"]`).forEach((btn) => {
-        btn.disabled = len < 20 || btn.hasAttribute("data-sl-action-complete");
+        btn.disabled = !ready || btn.hasAttribute("data-sl-action-complete");
       });
+    };
+    iamInboxListEl?.addEventListener("input", (ev) => {
+      const input = ev.target?.closest?.("[data-iam-reason]");
+      if (!input) return;
+      const box = input.closest("[data-iam-req]");
+      box?.querySelectorAll("[data-iam-quick-reason].is-selected").forEach((chip) => {
+        if ((chip.getAttribute("data-iam-quick-text") || "") !== input.value.trim()) {
+          chip.classList.remove("is-selected");
+        }
+      });
+      syncIamReasonState(input);
+    });
+    const handleIamUtilityClick = (ev) => {
+      const copyBtn = ev.target?.closest?.("[data-iam-copy-oid]");
+      if (copyBtn) {
+        ev.stopPropagation();
+        const oid = copyBtn.getAttribute("data-iam-copy-oid") || "";
+        if (!oid) return;
+        const orig = copyBtn.textContent || "OID 복사";
+        const done = () => {
+          copyBtn.textContent = "복사됨 ✓";
+          toast("대상 계정 OID를 클립보드에 복사했습니다.");
+          window.setTimeout(() => { copyBtn.textContent = orig; }, 1600);
+        };
+        if (navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(oid).then(done).catch(() => toast("클립보드 복사에 실패했습니다."));
+        } else {
+          toast(`OID: ${oid}`);
+        }
+        return true;
+      }
+      const azureBtn = ev.target?.closest?.("[data-iam-goto-azure]");
+      if (azureBtn) {
+        ev.stopPropagation();
+        if (typeof activateIamSubtab === "function") activateIamSubtab("iam-azure");
+        return true;
+      }
+      return false;
+    };
+    document.getElementById("slIamHistoryList")?.addEventListener("click", (ev) => {
+      handleIamUtilityClick(ev);
     });
     iamInboxListEl?.addEventListener("click", (ev) => {
+      if (handleIamUtilityClick(ev)) return;
+      const quickChip = ev.target?.closest?.("[data-iam-quick-reason]");
+      if (quickChip) {
+        ev.stopPropagation();
+        const reqId = quickChip.getAttribute("data-iam-quick-reason") || "";
+        const quickText = quickChip.getAttribute("data-iam-quick-text") || "";
+        const quickKind = quickChip.getAttribute("data-iam-quick-kind") || "approve";
+        const box = quickChip.closest("[data-iam-req]");
+        const reasonInput = box?.querySelector(`[data-iam-reason="${reqId}"]`);
+        if (reasonInput && quickText) {
+          reasonInput.value = quickText;
+          box.querySelectorAll("[data-iam-quick-reason]").forEach((c) => {
+            c.classList.toggle("is-selected", c === quickChip);
+          });
+          syncIamReasonState(reasonInput);
+          const targetBtn = box.querySelector(`[data-iam-decide="${quickKind}"][data-iam-id="${reqId}"]`);
+          if (targetBtn && !targetBtn.disabled) targetBtn.focus();
+        }
+        return;
+      }
       const btn = ev.target?.closest?.("[data-iam-decide]");
       if (!btn || btn.disabled) return;
       runWithSubmitLock(btn, async () => {
@@ -1713,7 +1779,7 @@
           const badge = box?.querySelector("[data-iam-req-badge]");
           if (badge) {
             badge.className = decision === "approve" ? "cs-badge tone-live" : "cs-badge tone-sec";
-            badge.textContent = decision === "approve" ? "승인 제안 기록 (공급자 반영 별도 확인)" : "반려 결정 기록";
+            badge.textContent = decision === "approve" ? "승인 완료 (Entra 반영 확인)" : "반려됨";
           }
           box?.querySelectorAll("[data-iam-decide]").forEach((b) => {
             b.setAttribute("data-sl-action-complete", "true");
@@ -1724,7 +1790,7 @@
           if (pend) pend.textContent = `대기 ${remaining}건`;
           const pendSum = document.getElementById("slIamPendingSummary");
           if (pendSum) pendSum.textContent = `대기 ${remaining}건`;
-          toast(`Sample 모드: ${reqId} ${decision === "approve" ? "승인 제안이 기록" : "반려 처리"}되었습니다.`);
+          toast(`Sample 모드: ${reqId} ${decision === "approve" ? "권한 승인이 기록" : "반려 처리"}되었습니다.`);
           return;
         }
         const res = await callSettingsApi("/api/v4/settings/iam/decisions", "POST", {
@@ -1747,7 +1813,7 @@
         const badge = box?.querySelector("[data-iam-req-badge]");
         if (badge) {
           badge.className = decision === "approve" ? "cs-badge tone-live" : "cs-badge tone-sec";
-          badge.textContent = decision === "approve" ? "승인 제안 기록 (공급자 반영 별도 확인)" : "반려 결정 기록";
+          badge.textContent = decision === "approve" ? "승인 완료 (Entra 반영 확인)" : "반려됨";
         }
         box?.querySelectorAll("[data-iam-decide]").forEach((b) => {
           b.setAttribute("data-sl-action-complete", "true");
@@ -1760,7 +1826,7 @@
           const pend = document.getElementById("slIamPendingCount");
           if (pend) pend.textContent = "대기 1건";
         }
-        toast(`${reqId} ${decision === "approve" ? "승인 제안이 기록" : "반려 처리"}되었습니다.`);
+        toast(`${reqId} ${decision === "approve" ? "권한 승인이 기록" : "반려 처리"}되었습니다.`);
       });
     });
 

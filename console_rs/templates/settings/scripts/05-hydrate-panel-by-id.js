@@ -1022,15 +1022,52 @@
       }
     }));
 
+    const iamNewReqCard = document.getElementById("slIamNewReqCard");
+    const iamToggleNewReqBtn = document.getElementById("slIamToggleNewReqBtn");
+    const iamCloseNewReqBtn = document.getElementById("slIamCloseNewReqBtn");
+    const setIamNewReqOpen = (open) => {
+      if (!iamNewReqCard) return;
+      iamNewReqCard.hidden = !open;
+      if (iamToggleNewReqBtn) {
+        iamToggleNewReqBtn.setAttribute("aria-expanded", open ? "true" : "false");
+        iamToggleNewReqBtn.textContent = open ? "신규 요청 폼 닫기" : "+ 신규 권한 요청";
+      }
+      if (open) {
+        const reqEl = document.getElementById("slIamReqRequester");
+        if (reqEl && !reqEl.value.trim() && currentIamActorId && currentIamActorId !== "console-v4-operator") {
+          reqEl.value = currentIamActorId;
+        }
+        iamNewReqCard.scrollIntoView?.({ behavior: isReducedMotionActive() ? "auto" : "smooth", block: "nearest" });
+      }
+    };
+    iamToggleNewReqBtn?.addEventListener("click", () => {
+      setIamNewReqOpen(Boolean(iamNewReqCard?.hidden));
+    });
+    iamCloseNewReqBtn?.addEventListener("click", () => setIamNewReqOpen(false));
+
     const iamReqReasonEl = document.getElementById("slIamReqReason");
     const iamReqCharEl = document.getElementById("slIamReqChar");
     const iamReqSubmitBtn = document.getElementById("slIamReqSubmitBtn");
     const syncNewIamReqBtn = () => {
       const len = (iamReqReasonEl?.value || "").trim().length;
-      if (iamReqCharEl) iamReqCharEl.textContent = `${len} / 20자 이상`;
-      if (iamReqSubmitBtn) iamReqSubmitBtn.disabled = len < 20;
+      const ready = len >= 20;
+      if (iamReqCharEl) {
+        iamReqCharEl.classList.toggle("is-ready", ready);
+        iamReqCharEl.textContent = ready ? `✓ 요청 사유 충족 (${len}자)` : `${len} / 20자 이상`;
+      }
+      if (iamReqSubmitBtn) iamReqSubmitBtn.disabled = !ready;
     };
     iamReqReasonEl?.addEventListener("input", syncNewIamReqBtn);
+    iamNewReqCard?.addEventListener("click", (ev) => {
+      const chip = ev.target?.closest?.("[data-iam-newreq-chip]");
+      if (!chip || !iamReqReasonEl) return;
+      iamReqReasonEl.value = chip.getAttribute("data-iam-newreq-chip") || "";
+      iamNewReqCard.querySelectorAll("[data-iam-newreq-chip]").forEach((c) => {
+        c.classList.toggle("is-selected", c === chip);
+      });
+      syncNewIamReqBtn();
+      iamReqReasonEl.focus();
+    });
     iamReqSubmitBtn?.addEventListener("click", () => runWithSubmitLock(iamReqSubmitBtn, async () => {
       const reqEl = document.getElementById("slIamReqRequester");
       const tgtEl = document.getElementById("slIamReqTarget");
@@ -1079,6 +1116,7 @@
           if (tgtEl) tgtEl.value = "";
           if (iamReqReasonEl) iamReqReasonEl.value = "";
           syncNewIamReqBtn();
+          setIamNewReqOpen(false);
           panelHydratedAt.delete("settings-iam");
           await hydrateIamPanel();
         }

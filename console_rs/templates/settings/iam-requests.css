@@ -1,0 +1,460 @@
+/* Settings IAM Access Requests (settings-iam / iam-requests):
+   Quiet Calm Slate approval queue with clear hierarchy, structured metadata,
+   one-click quick review rationale chips, and high-clarity approve/reject controls. */
+
+[data-panel-id="settings-iam"] #slIamPanel-requests {
+  display: grid;
+  gap: 16px;
+}
+
+/* Header bar for Pending Queue & History sections */
+[data-panel-id="settings-iam"] .sl-iam-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--cs-hairline-soft);
+}
+
+[data-panel-id="settings-iam"] .sl-iam-section-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+[data-panel-id="settings-iam"] .sl-iam-section-title-wrap .insp-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--cs-text);
+  letter-spacing: 0;
+  text-transform: none;
+  margin: 0;
+}
+
+[data-panel-id="settings-iam"] .sl-iam-section-sub {
+  font-size: 12.5px;
+  color: var(--cs-text-soft);
+  margin: 2px 0 0;
+  line-height: 1.45;
+}
+
+/* Structured pending request card (neutral hairline only; zero colored top/left rails) */
+[data-panel-id="settings-iam"] .sl-iam-req-card {
+  display: grid;
+  gap: 14px;
+  padding: 16px 18px;
+  border: 1px solid var(--cs-edge);
+  border-radius: var(--cs-radius);
+  background: var(--cs-card);
+  box-shadow: var(--cs-card-lift);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+[data-panel-id="settings-iam"] .sl-iam-req-card:hover {
+  border-color: var(--cs-edge-strong, var(--cs-edge));
+}
+
+[data-panel-id="settings-iam"] .sl-iam-req-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+[data-panel-id="settings-iam"] .sl-iam-req-title-group {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+[data-panel-id="settings-iam"] .sl-iam-req-headline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+[data-panel-id="settings-iam"] .sl-iam-role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--cs-edge);
+  background: var(--cs-bg);
+  color: var(--cs-text);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+[data-panel-id="settings-iam"] .sl-iam-req-subject {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--cs-text);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+[data-panel-id="settings-iam"] .sl-iam-req-id-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--cs-text-soft);
+}
+
+[data-panel-id="settings-iam"] .sl-iam-req-id-code {
+  font-family: var(--cs-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  color: var(--cs-text-soft);
+  background: var(--cs-bg);
+  border: 1px solid var(--cs-hairline-soft);
+  border-radius: 5px;
+  padding: 1px 6px;
+}
+
+/* 4-column compact metadata strip */
+[data-panel-id="settings-iam"] .sl-iam-req-meta {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px 14px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--cs-hairline-soft);
+  background: var(--cs-bg);
+}
+
+[data-panel-id="settings-iam"] .sl-iam-meta-cell {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  align-content: start;
+}
+
+[data-panel-id="settings-iam"] .sl-iam-meta-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--cs-text-soft);
+  line-height: 1.3;
+}
+
+[data-panel-id="settings-iam"] .sl-iam-meta-val {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--cs-text);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+[data-panel-id="settings-iam"] .sl-iam-oid-text {
+  font-family: var(--cs-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--cs-text-soft);
+}
+
+body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .sl-iam-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  min-height: 24px;
+  border-radius: 5px;
+  border: 1px solid var(--cs-edge);
+  background: var(--cs-card);
+  color: var(--cs-text-soft);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  line-height: 1.2;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .sl-iam-copy-btn:hover,
+body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .sl-iam-copy-btn:focus-visible {
+  border-color: var(--cs-accent-edge, var(--cs-edge));
+  color: var(--cs-text);
+  background: var(--cs-hover-tint);
+}
+
+/* Request rationale box */
+[data-panel-id="settings-iam"] .sl-iam-req-reason {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--cs-hairline-soft);
+  background: var(--cs-bg);
+}
+
+[data-panel-id="settings-iam"] .sl-iam-req-reason-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cs-text-soft);
+}
+
+[data-panel-id="settings-iam"] .sl-iam-req-reason-body {
+  font-size: 13px;
+  color: var(--cs-text);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* Review & decision zone */
+[data-panel-id="settings-iam"] .sl-iam-review-zone {
+  display: grid;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--cs-hairline-soft);
+}
+
+[data-panel-id="settings-iam"] .sl-iam-quick-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+[data-panel-id="settings-iam"] .sl-iam-quick-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cs-text-soft);
+  margin-right: 2px;
+  white-space: nowrap;
+}
+
+body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .sl-iam-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  min-height: 30px;
+  border-radius: 999px;
+  border: 1px solid var(--cs-edge);
+  background: var(--cs-card);
+  color: var(--cs-text-soft);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .sl-iam-chip:hover,
+body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .sl-iam-chip:focus-visible {
+  border-color: var(--cs-accent-edge, var(--cs-accent));
+  background: var(--cs-hover-tint);
+  color: var(--cs-text);
+}
+
+body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .sl-iam-chip.is-selected {
+  border-color: var(--cs-accent);
+  background: var(--cs-accent-soft);
+  color: var(--cs-text);
+  font-weight: 650;
+}
+
+[data-panel-id="settings-iam"] .sl-iam-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+[data-panel-id="settings-iam"] .sl-iam-char-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--cs-text-soft);
+  line-height: 1.35;
+}
+
+[data-panel-id="settings-iam"] .sl-iam-char-status.is-ready {
+  color: var(--sig-live, var(--cs-accent));
+  font-weight: 600;
+}
+
+/* Always-visible, unmistakable Reject & Approve action buttons (overrides ghost hover-only rule) */
+body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .settings-body .cs-btn.cs-btn-sm.sl-iam-btn-reject,
+body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .settings-body .cs-btn.cs-btn-sm.sl-iam-btn-toggle {
+  border: 1px solid var(--cs-edge);
+  background: var(--cs-card);
+  color: var(--cs-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  min-height: 34px;
+  padding: 6px 14px;
+  box-shadow: var(--cs-ctl-shadow);
+}
+
+body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .settings-body .cs-btn.cs-btn-sm.sl-iam-btn-reject:not(:disabled):hover,
+body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .settings-body .cs-btn.cs-btn-sm.sl-iam-btn-reject:not(:disabled):focus-visible {
+  border-color: var(--sig-sec, #b91c1c);
+  color: var(--sig-sec, #b91c1c);
+  background: var(--cs-hover-tint);
+}
+
+body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .settings-body .cs-btn.cs-btn-sm.sl-iam-btn-toggle:hover,
+body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .settings-body .cs-btn.cs-btn-sm.sl-iam-btn-toggle:focus-visible {
+  border-color: var(--cs-accent-edge, var(--cs-accent));
+  background: var(--cs-hover-tint);
+  color: var(--cs-text);
+}
+
+body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .settings-body .cs-btn.cs-btn-sm.sl-iam-btn-approve {
+  min-height: 34px;
+  padding: 6px 16px;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .settings-body .cs-btn.cs-btn-sm.sl-iam-btn-reject:disabled,
+body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .settings-body .cs-btn.cs-btn-sm.sl-iam-btn-approve:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+/* Full-width inline confirmation bar inside request cards */
+[data-panel-id="settings-iam"] .sl-iam-confirm-host {
+  display: grid;
+}
+
+[data-panel-id="settings-iam"] .sl-iam-confirm-host .sl-inline-confirm.sl-action-confirm {
+  margin-top: 4px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--cs-edge);
+  background: var(--cs-bg);
+}
+
+[data-panel-id="settings-iam"] .sl-iam-confirm-host .sl-inline-confirm p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--cs-text);
+  line-height: 1.45;
+  flex: 1 1 240px;
+}
+
+/* Self-owned blocked banner */
+[data-panel-id="settings-iam"] .sl-iam-blocked-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--cs-hairline-soft);
+  background: var(--cs-bg);
+  font-size: 12.5px;
+  color: var(--cs-text-soft);
+}
+
+/* Completed decisions history rows */
+[data-panel-id="settings-iam"] .sl-iam-history-item {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--cs-hairline-soft);
+  background: var(--cs-bg);
+}
+
+[data-panel-id="settings-iam"] .sl-iam-history-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+[data-panel-id="settings-iam"] .sl-iam-history-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--cs-text-soft);
+}
+
+[data-panel-id="settings-iam"] .sl-iam-history-reason {
+  font-size: 12.5px;
+  color: var(--cs-text);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+[data-panel-id="settings-iam"] .sl-iam-entra-next {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--cs-hairline-soft);
+  font-size: 12px;
+  color: var(--cs-text-soft);
+}
+
+/* Collapsible new request form */
+[data-panel-id="settings-iam"] #slIamNewReqCard[hidden] {
+  display: none;
+}
+
+/* Responsive adjustments */
+@media (max-width: 1080px) {
+  [data-panel-id="settings-iam"] .sl-iam-req-meta {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  [data-panel-id="settings-iam"] .sl-iam-req-card {
+    padding: 14px;
+  }
+  [data-panel-id="settings-iam"] .sl-iam-req-meta {
+    grid-template-columns: 1fr;
+  }
+  body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .sl-iam-chip,
+  body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .sl-iam-btn-reject,
+  body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .sl-iam-btn-approve,
+  body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .sl-iam-btn-toggle {
+    min-height: 44px;
+  }
+  [data-panel-id="settings-iam"] .sl-iam-action-bar {
+    align-items: stretch;
+  }
+  [data-panel-id="settings-iam"] .sl-iam-action-bar .toolbar-inline {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-panel-id="settings-iam"] .sl-iam-req-card,
+  body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .sl-iam-chip,
+  body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .sl-iam-copy-btn {
+    transition: none;
+  }
+}
