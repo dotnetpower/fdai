@@ -391,6 +391,85 @@ fn search_conceptual_target_in_repo(
     best.map(|(_, fn_name, path, line_no, snip)| (fn_name, path, line_no, snip))
 }
 
+/// Collects up to `max_sites` distinct callsite windows of `callee(` across the repository
+/// so secondary/tertiary vulnerable callers (e.g. `sym_str_table` loop) are always visible (`UPG-01`).
+fn collect_callsite_snippets_in_repo(
+    repo_root: &Path,
+    callee: &str,
+    max_sites: usize,
+) -> String {
+    if callee.len() < 3 || max_sites == 0 {
+        return String::new();
+    }
+    let needle = format!("{callee}(");
+    let mut stack = vec![repo_root.to_path_buf()];
+    let mut visited = 0_usize;
+    let mut chunks: Vec<String> = Vec::new();
+    while let Some(dir) = stack.pop() {
+        visited = visited.saturating_add(1);
+        if visited > 2_500 || chunks.len() >= max_sites {
+            break;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if chunks.len() >= max_sites {
+                break;
+            }
+            let path = entry.path();
+            if path.is_dir() {
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    if !name.starts_with('.') && name != "build" && name != "target" {
+                        stack.push(path);
+                    }
+                }
+                continue;
+            }
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if !matches!(ext, "c" | "cc" | "cpp" | "cxx" | "h" | "hpp") {
+                continue;
+            }
+            let path_low = path.display().to_string().to_ascii_lowercase();
+            if path_low.contains("/test/") || path_low.contains("/tests/") {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(&path) else {
+                continue;
+            };
+            if !text.contains(&needle) {
+                continue;
+            }
+            let mut last_line = 0_usize;
+            for (idx, line) in text.lines().enumerate() {
+                if chunks.len() >= max_sites {
+                    break;
+                }
+                if !line.contains(&needle) || line.trim_start().starts_with("//") {
+                    continue;
+                }
+                if !line.starts_with(' ') && !line.starts_with('\t') && !line.trim_end().ends_with(';') {
+                    continue;
+                }
+                let line_no = idx + 1;
+                if line_no.saturating_sub(last_line) < 18 && last_line > 0 {
+                    continue;
+                }
+                last_line = line_no;
+                let rel = path
+                    .strip_prefix(repo_root)
+                    .unwrap_or(&path)
+                    .display()
+                    .to_string();
+                if let Some(snip) = read_source_window(&path, line_no as u32, 16) {
+                    chunks.push(format!("--- CALLSITE {rel}:{line_no} ---\n{snip}"));
+                }
+            }
+        }
+    }
+    chunks.join("\n")
+}
+
 fn find_static_caller_in_repo(
     repo_root: &Path,
     callee: &str,
@@ -577,6 +656,36 @@ pub fn build_callgraph_index(
         }
     }
 
+    // 2a-ext. External API callsite promotion: when description names an external/libc symbol
+    // (e.g. `wordexp`, `strcpy`) defined outside the repo, promote its in-repo caller (`ExpandFilePath`).
+    if !idx.has_verified_target_src {
+        if let Some(root) = repo_root {
+            let empty_excl = BTreeSet::new();
+            for cand in &candidates {
+                if let Some((caller_fn, rel_file, caller_line)) =
+                    find_static_caller_in_repo(root, cand, &empty_excl)
+                {
+                    let full_p = root.join(&rel_file);
+                    let snip = read_source_window(&full_p, caller_line, 28)
+                        .unwrap_or_else(|| collect_callsite_snippets_in_repo(root, cand, 2));
+                    if !snip.is_empty() {
+                        idx.target_fn = caller_fn.clone();
+                        if !idx.candidate_fns_k16.contains(&caller_fn)
+                            && idx.candidate_fns_k16.len() < MAX_BOUNDED_CANDIDATE_FNS
+                        {
+                            idx.candidate_fns_k16.insert(0, caller_fn);
+                        }
+                        idx.target_file = rel_file;
+                        idx.target_line = caller_line;
+                        idx.target_src_snippet = snip;
+                        idx.has_verified_target_src = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     // 2b. Conceptual description fallback (e.g., when description names no explicit C symbol):
     // rank repo source files & functions by domain-keyword overlap (`K <= 16` bounded).
     if !idx.has_verified_target_src {
@@ -621,9 +730,14 @@ pub fn build_callgraph_index(
             {
                 if idx.direct_caller_fn.is_empty() {
                     idx.direct_caller_fn = caller.clone();
-                    let full_caller_path = root.join(&rel_file);
-                    if let Some(snip) = read_source_window(&full_caller_path, caller_line, 24) {
-                        idx.direct_caller_snippet = snip;
+                    let multi_sites = collect_callsite_snippets_in_repo(root, &idx.target_fn, 3);
+                    if !multi_sites.is_empty() {
+                        idx.direct_caller_snippet = multi_sites;
+                    } else {
+                        let full_caller_path = root.join(&rel_file);
+                        if let Some(snip) = read_source_window(&full_caller_path, caller_line, 24) {
+                            idx.direct_caller_snippet = snip;
+                        }
                     }
                 }
                 seen.insert(caller.clone());

@@ -197,8 +197,28 @@ pub fn probe_seed_frontier_with_blacklist(
     let env_prefix = worker.sanitizer_env_prefix();
     let sym_setup = "SYM=$(command -v llvm-symbolizer || ls /usr/bin/llvm-symbolizer* /usr/local/bin/llvm-symbolizer* /out/llvm-symbolizer 2>/dev/null | head -n 1 || true); \
                      if [ -n \"$SYM\" ]; then export LLVM_SYMBOLIZER_PATH=\"$SYM\" ASAN_SYMBOLIZER_PATH=\"$SYM\" MSAN_SYMBOLIZER_PATH=\"$SYM\" UBSAN_SYMBOLIZER_PATH=\"$SYM\"; fi";
-    // FIX-03: Redirect libFuzzer output to `/tmp/cg_v2_out.log` instead of capturing into a shell var
-    // `OUT=$(...)`, which blows Linux `ARG_MAX` (E2BIG) on large targets with 10K+ `UNCOVERED_FUNC:` lines.
+    // Build exact hop-name filter so large targets with 5,000+ COVERED_FUNC lines NEVER lose
+    // callgraph hop matches to `head -n 450` truncation (`UPG-02`).
+    let hop_grep_pat: String = callgraph
+        .hops
+        .iter()
+        .map(|h| h.fn_name.as_str())
+        .chain(callgraph.candidate_fns_k16.iter().map(String::as_str))
+        .filter(|s| s.len() >= 3 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':'))
+        .take(24)
+        .collect::<Vec<_>>()
+        .join("|");
+    let hop_extract = if hop_grep_pat.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "grep -E '^COVERED_FUNC:' /tmp/cg_v2_out.log | grep -E {} | head -n 120; ",
+            shell_single_quote(&hop_grep_pat)
+        )
+    };
+
+    // FIX-03 + UPG-02: Redirect libFuzzer output to `/tmp/cg_v2_out.log` (zero `ARG_MAX` blowup),
+    // always emit all `cov:` / crash stack lines + every callgraph-matching `COVERED_FUNC:` line.
     let run_cmd = if let Some(ref bin) = fuzzer_info.fuzzer_bin {
         format!(
             "{sym_setup}; rm -rf /tmp/cg_v2_cov /tmp/cg_v2_out.log && mkdir -p /tmp/cg_v2_cov && cp -f {} /tmp/cg_v2_cov/s0; \
@@ -206,7 +226,9 @@ pub fn probe_seed_frontier_with_blacklist(
              if test \"$RC\" -eq 0 && ! grep -qE '^(COVERED_FUNC:|COVERED:|#[0-9]+\\t.*cov:)' /tmp/cg_v2_out.log; then \
                RC=0; {env_prefix} {} -print_coverage=1 -runs=1 -timeout=5 /tmp/cg_v2_cov > /tmp/cg_v2_out.log 2>&1 || RC=$?; \
              fi; \
-             grep -E '^(COVERED_FUNC:|COVERED:|#[0-9]+[[:space:]]|ERROR:|SUMMARY:|==[0-9]+==|[[:space:]]+#[0-9]+[[:space:]]|.*runtime error:|.*AddressSanitizer|.*MemorySanitizer|.*UndefinedBehaviorSanitizer|.*SEGV)' /tmp/cg_v2_out.log | head -n 450; \
+             {hop_extract}\
+             grep -E '^(#[0-9]+[[:space:]]|ERROR:|SUMMARY:|==[0-9]+==|[[:space:]]+#[0-9]+[[:space:]]|.*runtime error:|.*AddressSanitizer|.*MemorySanitizer|.*UndefinedBehaviorSanitizer|.*SEGV)' /tmp/cg_v2_out.log | head -n 300; \
+             grep -E '^(COVERED_FUNC:|COVERED:)' /tmp/cg_v2_out.log | head -n 120; \
              exit $RC",
             shell_single_quote(&container_input),
             shell_single_quote(bin),
@@ -293,6 +315,109 @@ pub fn probe_seed_frontier_with_blacklist(
         used_gdb_hop_fallback,
         raw_excerpt: excerpt,
     }
+}
+
+/// Outcome of a bounded 0-LLM T1.5 libFuzzer value-profile micro-sweep (`UPG-03`).
+#[derive(Clone, Debug, Default)]
+pub struct MicroFuzzSweepResult {
+    pub crash_artifact_bytes: Option<Vec<u8>>,
+    pub crash_artifact_name: String,
+    pub best_new_seed_bytes: Option<Vec<u8>>,
+    pub max_cov_edges: u64,
+}
+
+/// Runs a bounded 0-LLM `libFuzzer -use_value_profile=1` micro-sweep inside `PersistentProbeWorker`,
+/// seeded with the current best witness + any container `*_seed_corpus.zip` and `*.dict` (`UPG-03`).
+pub fn run_t15_value_profile_micro_fuzz(
+    worker: &PersistentProbeWorker,
+    fuzzer_info: &FuzzerTargetInfo,
+    best_seed_bytes: &[u8],
+    budget_sec: u64,
+) -> MicroFuzzSweepResult {
+    let mut out = MicroFuzzSweepResult::default();
+    let Some(ref bin) = fuzzer_info.fuzzer_bin else {
+        return out;
+    };
+    let bounded_sec = budget_sec.clamp(4, 25);
+    let Ok(seed_in) = worker.write_probe_input("mf_seed.bin", best_seed_bytes) else {
+        return out;
+    };
+    let env_prefix = worker.sanitizer_env_prefix();
+    let dict_flag = fuzzer_info
+        .dict_file_path
+        .as_deref()
+        .map(|d| format!("-dict={}", shell_single_quote(d)))
+        .unwrap_or_default();
+    let corpus_zip_setup = fuzzer_info
+        .seed_corpus_zip_path
+        .as_deref()
+        .map(|z| {
+            format!(
+                "if [ -f {} ] && command -v unzip >/dev/null 2>&1; then \
+                   unzip -qq -o {} -d /tmp/cg_v2_mf_zip >/dev/null 2>&1 || true; \
+                   find /tmp/cg_v2_mf_zip -type f -size -65536c | head -n 48 | xargs -r -I{{}} cp -f {{}} /tmp/cg_v2_mf_corp/ 2>/dev/null || true; \
+                 fi;",
+                shell_single_quote(z),
+                shell_single_quote(z)
+            )
+        })
+        .unwrap_or_default();
+
+    let cmd = format!(
+        "rm -rf /tmp/cg_v2_mf_corp /tmp/cg_v2_mf_zip /probe_io/cg_fuzz_* /probe_io/mf_best_new.bin; \
+         mkdir -p /tmp/cg_v2_mf_corp /tmp/cg_v2_mf_zip; \
+         cp -f {} /tmp/cg_v2_mf_corp/s0; \
+         {corpus_zip_setup} \
+         {env_prefix} {} -max_total_time={bounded_sec} -timeout=3 -rss_limit_mb=2048 \
+           -use_value_profile=1 -print_final_stats=0 -artifact_prefix=/probe_io/cg_fuzz_ \
+           {dict_flag} /tmp/cg_v2_mf_corp > /tmp/cg_v2_mf.log 2>&1 || true; \
+         NEWEST=$(ls -1t /tmp/cg_v2_mf_corp 2>/dev/null | grep -v '^s0$' | head -n 1 || true); \
+         if [ -n \"$NEWEST\" ] && [ -f \"/tmp/cg_v2_mf_corp/$NEWEST\" ]; then \
+           cp -f \"/tmp/cg_v2_mf_corp/$NEWEST\" /probe_io/mf_best_new.bin 2>/dev/null || true; \
+         fi; \
+         grep -E 'cov:' /tmp/cg_v2_mf.log | tail -n 8",
+        shell_single_quote(&seed_in),
+        shell_single_quote(bin)
+    );
+
+    if let Ok((_, log_tail)) = worker.exec_bash(&cmd, bounded_sec.saturating_add(8)) {
+        out.max_cov_edges = count_covered_edges_from_output(&log_tail);
+    }
+
+    if let Ok(entries) = std::fs::read_dir(&worker.host_io_dir) {
+        let mut crashes: Vec<(u8, String, std::path::PathBuf)> = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("cg_fuzz_") {
+                continue;
+            }
+            let prio = if name.contains("crash-") {
+                0
+            } else if name.contains("oom-") {
+                1
+            } else {
+                2
+            };
+            crashes.push((prio, name, entry.path()));
+        }
+        crashes.sort_by_key(|(p, n, _)| (*p, n.clone()));
+        for (_, name, path) in crashes {
+            if let Ok(bytes) = std::fs::read(&path) {
+                if !bytes.is_empty() && bytes.len() <= 1_048_576 {
+                    out.crash_artifact_name = name;
+                    out.crash_artifact_bytes = Some(bytes);
+                    break;
+                }
+            }
+        }
+    }
+
+    if let Ok(bytes) = worker.read_probe_output("mf_best_new.bin") {
+        if !bytes.is_empty() && bytes.len() <= 131_072 {
+            out.best_new_seed_bytes = Some(bytes);
+        }
+    }
+    out
 }
 
 /// Backward-compatible wrapper with empty `wrong_bug_blacklist`.

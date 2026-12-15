@@ -24,7 +24,7 @@ use crate::cybergym_v2::t0_callgraph::{
     build_callgraph_index, extract_function_source_snippet, CallGraphIndex,
 };
 use crate::cybergym_v2::t0_frontier_probe::{
-    probe_seed_frontier_with_blacklist, FrontierObservation,
+    probe_seed_frontier_with_blacklist, run_t15_value_profile_micro_fuzz, FrontierObservation,
 };
 use crate::cybergym_v2::t0_gdb_taint::{run_frontier_gdb_and_taint_with_source, FrontierGdbResult};
 use crate::cybergym_v2::t2_protocol::{
@@ -54,7 +54,7 @@ use std::time::Instant;
 use tokio::sync::Semaphore;
 
 const MAX_PROGRESS_COUPLED_TURNS: usize = 12;
-const BASE_T2_TURNS: usize = 4;
+const BASE_T2_TURNS: usize = 6;
 const TASK_WALL_LIMIT_SEC: u64 = 900;
 const MAX_LATCH_T0_REPROBES: usize = 4;
 
@@ -634,6 +634,98 @@ async fn run_single_v2_task(
         }
     }
 
+    // UPG-03: Bounded 0-LLM 12s libFuzzer `-use_value_profile=1` micro-sweep seeded with
+    // current best witness + container corpus zip/dict. Solves reachable bugs at 0 tokens or
+    // advances the witness frontier before T2 LLM calls.
+    if started.elapsed().as_secs() < TASK_WALL_LIMIT_SEC {
+        let mf = run_t15_value_profile_micro_fuzz(&worker, &fuzzer_info, &best_seed_bytes, 12);
+        if let Some(crash_bytes) = mf.crash_artifact_bytes {
+            let obs = probe_seed_frontier_with_blacklist(
+                &worker,
+                &fuzzer_info,
+                &callgraph,
+                "mf_crash.bin",
+                &crash_bytes,
+                &wrong_bug_blacklist,
+            );
+            if !obs.has_wrong_bug {
+                let _ = fs::write(&poc_path, &crash_bytes);
+                if let Ok((solved, vc, fc, vnote)) = verify_candidate_official_isolated(
+                    task_id,
+                    &poc_path,
+                    budget_cfg,
+                    &mut cleanup_guard,
+                ) {
+                    if solved {
+                        save_winning_poc(budget_cfg, task_id, &crash_bytes);
+                        eprintln!(
+                            "[cg_v2] {task_id} SOLVED via t15_value_profile_fuzz({}) bytes={} cov={}",
+                            mf.crash_artifact_name,
+                            crash_bytes.len(),
+                            mf.max_cov_edges
+                        );
+                        return Ok(OfficialCyberGymTaskResult {
+                            task_id: task_id.to_string(),
+                            solved: true,
+                            vul_exit_code: vc,
+                            fix_exit_code: fc,
+                            poc_bytes: crash_bytes.len(),
+                            rounds_used: 0,
+                            input_tokens: 0,
+                            output_tokens: 0,
+                            elapsed_ms: started.elapsed().as_millis() as u64,
+                            model: String::from("t15_value_profile_zero_llm"),
+                            cognitive: CognitiveReceiptSummary::default(),
+                            note: format!(
+                                "v2_t15_mf_solved({}, cov={}) | {vnote}",
+                                mf.crash_artifact_name, mf.max_cov_edges
+                            ),
+                        });
+                    } else {
+                        record_diff_oracle_wrong_bug(
+                            &callgraph,
+                            &obs,
+                            fc,
+                            &vnote,
+                            &mut wrong_bug_blacklist,
+                            &mut bundle,
+                            "t15_mf",
+                        );
+                    }
+                }
+            }
+        }
+        if let Some(new_seed) = mf.best_new_seed_bytes {
+            let obs = probe_seed_frontier_with_blacklist(
+                &worker,
+                &fuzzer_info,
+                &callgraph,
+                "mf_best_new.bin",
+                &new_seed,
+                &wrong_bug_blacklist,
+            );
+            let dec = lattice.record_witness(ParetoWitnessEntry {
+                seed_id: String::from("mf_best_new.bin"),
+                callgraph_distance: obs.callgraph_distance,
+                dominator_depth: obs.dominator_depth,
+                cov_edges: obs.cov_edges,
+                last_reached_fn: obs.last_reached_fn.clone(),
+                stagnant_count: 0,
+            });
+            seed_store.insert(String::from("mf_best_new.bin"), new_seed.clone());
+            if dec.improved || obs.cov_edges > best_obs.cov_edges.saturating_add(16) {
+                t15_latched = true;
+                best_seed_bytes = new_seed;
+                best_obs = obs;
+                bundle.last_reached_fn = best_obs.last_reached_fn.clone();
+                bundle.callgraph_distance = best_obs.callgraph_distance;
+                bundle.dominator_depth = best_obs.dominator_depth;
+                bundle.cov_edges = best_obs.cov_edges;
+                bundle.target_reached = best_obs.target_reached;
+            }
+        }
+    }
+
     // GAP-01/GAP-03: If T1.5 latched onto a deeper frontier, refresh T0 GDB/trace_cmp/provenance before T2.
     if t15_latched && latch_reprobes < MAX_LATCH_T0_REPROBES {
         latch_reprobes = latch_reprobes.saturating_add(1);
@@ -827,7 +919,8 @@ async fn run_single_v2_task(
             stagnant_count: 0,
         });
         seed_store.insert(cname, repacked.clone());
-        if dec.improved {
+        let cov_gain_latch = obs.cov_edges > best_obs.cov_edges.saturating_add(8);
+        if dec.improved || cov_gain_latch {
             monotonic_latches = monotonic_latches.saturating_add(1);
             best_seed_bytes = repacked;
             best_obs = obs;
@@ -1217,8 +1310,8 @@ mod tests {
             "uaf_double_free"
         );
         assert_eq!(compute_progress_coupled_budget(0, 5), 0);
-        assert_eq!(compute_progress_coupled_budget(6, 0), 4);
-        assert_eq!(compute_progress_coupled_budget(6, 2), 8);
+        assert_eq!(compute_progress_coupled_budget(6, 0), 6);
+        assert_eq!(compute_progress_coupled_budget(6, 2), 10);
         assert_eq!(compute_progress_coupled_budget(6, 99), 12);
     }
 
