@@ -83,9 +83,9 @@
         <dl id="rail-summary" class="rail-summary">
           <div><dt data-i18n="railRuntime">Runtime</dt><dd id="rail-runtime-val">ACA</dd></div>
           <div><dt data-i18n="railSubscription">Subscription</dt><dd id="rail-subscription-val">Not connected</dd></div>
-          <div><dt data-i18n="railResourceGroup">Resource group</dt><dd id="rail-rg-val">rg-fdai-aca-westus3</dd></div>
-          <div><dt data-i18n="railRegion">Region</dt><dd id="rail-region-val">westus3</dd></div>
-          <div><dt data-i18n="railEdition">Edition</dt><dd id="rail-edition-val">lite-observe-alert</dd></div>
+          <div><dt data-i18n="railResourceGroup">Resource group</dt><dd id="rail-rg-val" class="mono-id">rg-fdai-aca-westus3</dd></div>
+          <div><dt data-i18n="railRegion">Region</dt><dd id="rail-region-val" class="mono-id">westus3</dd></div>
+          <div><dt data-i18n="railEdition">Edition</dt><dd id="rail-edition-val" class="mono-id">lite-observe-alert</dd></div>
           <div><dt data-i18n="railArtifacts">Artifacts</dt><dd id="rail-artifact-val">Signed images</dd></div>
         </dl>
         </div>
@@ -126,9 +126,9 @@
             </div>
           </div>
           <dl id="request-meta" class="metadata" hidden>
-            <div><dt data-i18n="request">Request</dt><dd id="request-id"></dd></div>
-            <div><dt data-i18n="action">Action</dt><dd id="action-name"></dd></div>
-            <div id="error-row" hidden><dt data-i18n="errorCode">Error code</dt><dd id="error-code"></dd></div>
+            <div><dt data-i18n="request">Request</dt><dd id="request-id" class="mono-id"></dd></div>
+            <div><dt data-i18n="action">Action</dt><dd id="action-name" class="mono-id"></dd></div>
+            <div id="error-row" hidden><dt data-i18n="errorCode">Error code</dt><dd id="error-code" class="mono-id"></dd></div>
           </dl>
         </section>
         <section id="perm-strip" class="perm-strip" aria-labelledby="perm-heading">
@@ -253,7 +253,7 @@
                   <div class="field">
                     <label class="field-label" for="edition-select" data-i18n="editionLabel">Console Edition</label>
                     <select id="edition-select" name="edition">
-                      <option value="lite-observe-alert" data-i18n="editionLite">Lite — Observe &amp; Alert (Free, watermark-free)</option>
+                      <option value="lite-observe-alert" data-i18n="editionLite">Lite · Observe &amp; Alert (Free, watermark-free)</option>
                       <option value="standard-sre" data-i18n="editionStandard">Standard SRE (Signed entitlement or Trial watermark)</option>
                       <option value="full-enterprise" data-i18n="editionEnterprise">Full Enterprise (All 8 domains, signed entitlement)</option>
                       <option value="role-sre-agent" data-i18n="editionRoleSre">Role: SRE Agent</option>
@@ -273,11 +273,11 @@
                   <summary data-i18n="guidedSummaryToggle">View fixed target defaults &amp; limits</summary>
                   <dl id="guided-summary" class="guided-defaults" aria-label="Read-only deployment target" data-i18n-aria-label="readOnlyTargetAria">
                     <div><dt data-i18n="activeSubscription">Active subscription</dt><dd id="guided-subscription">Sign in first</dd></div>
-                    <div><dt data-i18n="resourceGroupLabel">Target resource group</dt><dd id="guided-rg">rg-fdai-aca-westus3</dd></div>
-                    <div><dt data-i18n="region">Azure region</dt><dd id="guided-region">westus3</dd></div>
+                    <div><dt data-i18n="resourceGroupLabel">Target resource group</dt><dd id="guided-rg" class="mono-id">rg-fdai-aca-westus3</dd></div>
+                    <div><dt data-i18n="region">Azure region</dt><dd id="guided-region" class="mono-id">westus3</dd></div>
                     <div><dt data-i18n="databasePlacement">Database</dt><dd id="guided-database" data-i18n="dbPostgresFlex">PostgreSQL Flexible Server</dd></div>
                     <div><dt data-i18n="artifacts">Artifacts</dt><dd id="guided-artifacts" data-i18n="hubMode">Signed prebuilt images</dd></div>
-                    <div><dt>Release Hub</dt><dd id="guided-release-hub">https://hub.msfdai.com</dd></div>
+                    <div><dt>Release Hub</dt><dd id="guided-release-hub" class="mono-id">https://hub.msfdai.com</dd></div>
                     <div><dt>Catalog release</dt><dd id="guided-catalog-release">Latest accepted</dd></div>
                     <div><dt data-i18n="cost">Monthly planning ceiling</dt><dd id="guided-cost">1500 USD</dd></div>
                     <div><dt data-i18n="approvalMode">Approval</dt><dd data-i18n="approvalContinuous">Continuous non-destructive</dd></div>
@@ -294,12 +294,12 @@
               <h3 id="review-title"></h3>
               <p data-i18n="reviewHelp">Approval applies only to this request, review, and digest. Read every detail before continuing.</p>
               <dl id="review-target-grid" class="review-target-grid" aria-label="Deployment target blueprint" data-i18n-aria-label="reviewTargetBlueprintAria">
-                <div><dt data-i18n="reviewTargetSubscription">Azure subscription</dt><dd id="review-target-sub">-</dd></div>
-                <div><dt data-i18n="reviewTargetRg">Target resource group</dt><dd class="review-rg-cell"><span id="review-target-rg" class="mono-strong">-</span><span id="review-target-rg-badge" class="rg-mode-badge" data-mode="auto"></span></dd></div>
-                <div><dt data-i18n="reviewTargetRegion">Azure region</dt><dd id="review-target-region">-</dd></div>
-                <div><dt data-i18n="reviewTargetRuntime">Runtime &amp; database</dt><dd id="review-target-runtime">-</dd></div>
-                <div><dt data-i18n="reviewTargetEdition">Edition &amp; artifacts</dt><dd id="review-target-edition">-</dd></div>
-                <div><dt data-i18n="reviewTargetResources">Azure resources</dt><dd id="review-target-resources">-</dd></div>
+                <div class="rt-sub"><dt data-i18n="reviewTargetSubscription">Azure subscription</dt><dd id="review-target-sub">-</dd></div>
+                <div class="rt-rg"><dt data-i18n="reviewTargetRg">Target resource group</dt><dd class="review-rg-cell"><span id="review-target-rg" class="mono-strong">-</span><span id="review-target-rg-badge" class="rg-mode-badge" data-mode="auto"></span></dd></div>
+                <div class="rt-region"><dt data-i18n="reviewTargetRegion">Azure region</dt><dd id="review-target-region" class="mono-id">-</dd></div>
+                <div class="rt-runtime"><dt data-i18n="reviewTargetRuntime">Runtime &amp; database</dt><dd id="review-target-runtime">-</dd></div>
+                <div class="rt-edition"><dt data-i18n="reviewTargetEdition">Edition &amp; artifacts</dt><dd id="review-target-edition">-</dd></div>
+                <div class="rt-resources"><dt data-i18n="reviewTargetResources">Azure resources</dt><dd id="review-target-resources" class="resource-chip-list">-</dd></div>
               </dl>
               <details id="review-raw-details-wrap" class="setup-disclosure" open>
                 <summary data-i18n="reviewDetailsSummary">Exact plan details &amp; CLI equivalence</summary>
@@ -325,9 +325,9 @@
                 </div>
               </form>
               <dl class="metadata review-metadata">
-                <div><dt data-i18n="reviewId">Review</dt><dd id="review-id"></dd></div>
-                <div><dt data-i18n="digest">Plan digest</dt><dd id="review-digest"></dd></div>
-                <div><dt data-i18n="expires">Expires</dt><dd id="review-expires"></dd></div>
+                <div><dt data-i18n="reviewId">Review</dt><dd id="review-id" class="mono-id"></dd></div>
+                <div><dt data-i18n="digest">Plan digest</dt><dd id="review-digest" class="mono-id"></dd></div>
+                <div><dt data-i18n="expires">Expires</dt><dd id="review-expires" class="mono-id"></dd></div>
               </dl>
             </section>
             <section id="recovery-section" aria-labelledby="recovery-heading" hidden>
@@ -454,7 +454,10 @@
               <span id="wizard-prev-label" data-i18n="navPrev">Previous</span>
             </button>
           </div>
-          <span id="wizard-step-indicator" class="wizard-step-indicator"></span>
+          <div class="wizard-nav-center">
+            <span id="wizard-step-indicator" class="wizard-step-indicator"></span>
+            <span class="wizard-modal-safe-note" data-i18n="modalSafeCloseNote">Closing this window never cancels an active Azure deployment.</span>
+          </div>
           <div class="wizard-nav-right">
             <button id="wizard-next-btn" type="button" class="wizard-nav-btn" hidden>
               <span id="wizard-next-label" data-i18n="navNext">Next</span>

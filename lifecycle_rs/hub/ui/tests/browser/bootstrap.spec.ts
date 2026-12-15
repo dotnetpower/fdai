@@ -686,6 +686,32 @@ test("LR stepper, previous/next navigation, editable auto resource group, and re
   await expect(page.locator("#message")).not.toContainText("Review the exact same-region");
   await expect(page.locator("#review-title")).toContainText("FDAI Console 배포 계획");
   await expect(page.locator("#perm-heading")).toHaveText("Azure 계정 연결됨");
+  await expect(page.locator(".rail-summary-strip")).toBeHidden();
+  await expect(page.locator("#review-target-edition")).not.toContainText("—");
+  await expect(page.locator("#review-target-resources .resource-chip")).toHaveCount(6);
+  const typographyAndLayout = await page.evaluate(() => {
+    const isMono = (sel: string) => /mono|consolas|cascadia|jetbrains/i.test(getComputedStyle(document.querySelector(sel)!).fontFamily);
+    const connectors = [...document.querySelectorAll("#stepper .step-item:not(:last-child)")].map(el => parseFloat(getComputedStyle(el, "::after").width));
+    const metaTops = [...document.querySelectorAll("#request-meta > div:not([hidden])")].map(el => Math.round(el.getBoundingClientRect().top));
+    return {
+      headerMono: isMono("#header-arch-tag"),
+      runtimeMono: isMono("#review-target-runtime"),
+      editionMono: isMono("#review-target-edition"),
+      rgMono: isMono("#review-target-rg"),
+      regionMono: isMono("#review-target-region"),
+      connectors,
+      metaRows: new Set(metaTops).size,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    };
+  });
+  expect(typographyAndLayout.headerMono).toBe(false);
+  expect(typographyAndLayout.runtimeMono).toBe(false);
+  expect(typographyAndLayout.editionMono).toBe(false);
+  expect(typographyAndLayout.rgMono).toBe(true);
+  expect(typographyAndLayout.regionMono).toBe(true);
+  for (const w of typographyAndLayout.connectors) expect(w).toBeGreaterThan(16);
+  expect(typographyAndLayout.metaRows).toBe(1);
+  expect(typographyAndLayout.overflow).toBeLessThanOrEqual(0);
 
   // Clicking Previous in Step 3 review cancels review cleanly and returns to Step 2 with custom RG preserved.
   app.set({

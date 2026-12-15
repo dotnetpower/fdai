@@ -71,7 +71,7 @@
     approve: "Approve this exact plan", decline: "Decline", recovery: "Inspect before resuming",
     recoveryHelp: "The job is not verified ready. Inspect retained state and explicitly resume after resolving the blocker. To change the target or region, reset setup, stop Bootstrap, and restart with reviewed launcher options. Requests are never automatically replayed.",
     inspect: "Inspect retained state", resume: "Resume explicitly", reset: "Reset setup", readyTitle: "Installation verified ready",
-    readyHelp: "Your FDAI Console is now running 24x7 in Azure. You can safely close this local Hub window and turn off your local PC — open FDAI Console anytime via the verified HTTPS destination below.",
+    readyHelp: "Your FDAI Console is now running 24x7 in Azure. You can safely close this local Hub window and turn off your local PC. Open FDAI Console anytime via the verified HTTPS destination below.",
     openConsole: "Open FDAI Console",
     copyConsoleUrl: "Copy Console URL",
     copiedConsoleUrl: "Copied!",
@@ -98,7 +98,7 @@
     requestFailed: "The Hub rejected the request. Refresh status and inspect the reported problem.",
     railEdition: "Edition",
     editionLabel: "Console Edition",
-    editionLite: "Lite — Observe & Alert (Free, watermark-free)",
+    editionLite: "Lite · Observe & Alert (Free, watermark-free)",
     editionStandard: "Standard SRE (Signed entitlement or Trial watermark)",
     editionEnterprise: "Full Enterprise (All 8 domains, signed entitlement)",
     editionRoleSre: "Role: SRE Agent",
@@ -164,7 +164,7 @@
     guidedSummaryToggle: "View fixed target defaults & limits", detailedStagesToggle: "View all 15 detailed stages",
     advancedDiagToggle: "Preflight checks, live logs & scope details",
     setupStepsAria: "Setup steps", reviewTargetBlueprintAria: "Deployment target blueprint", phaseOverviewAria: "4-phase setup overview",
-    toolchainAria: "Local CLI toolchain", logLevelFilterAria: "Log level filter", wizardNavAria: "Wizard step navigation",
+    toolchainAria: "Local CLI toolchain", logLevelFilterAria: "Log level filter", wizardNavAria: "Wizard step navigation", modalSafeCloseNote: "Closing this window never cancels an active Azure deployment.",
   };
   const ko = {
     skip: "설정으로 이동", backToHub: "← 설치 환경", local: "로컬 설치 설정", language: "언어", eyebrow: "설치",
@@ -174,7 +174,7 @@
     stepConnect: "Azure 연결", stepTarget: "설치 대상 선택", stepReview: "계획 검토 및 실행", stepReady: "설치 완료",
     railEdition: "에디션",
     editionLabel: "Console 에디션",
-    editionLite: "경량(Lite) — 관측·알림 (무료 · 무워터마크)",
+    editionLite: "경량(Lite) · 관측·알림 (무료 · 무워터마크)",
     editionStandard: "표준 SRE (서명된 Entitlement 또는 트라이얼 워터마크)",
     editionEnterprise: "풀 엔터프라이즈 (전체 8도메인 · 서명 필요)",
     editionRoleSre: "역할 템플릿: SRE 에이전트",
@@ -323,7 +323,7 @@
     guidedSummaryToggle: "고정 배포 세부 설정 · 비용 한도 보기", detailedStagesToggle: "15개 세부 인프라 단계 모두 보기",
     advancedDiagToggle: "사전 점검 · 실시간 로그 · 상세 안내",
     setupStepsAria: "설치 단계", reviewTargetBlueprintAria: "배포 대상 요약", phaseOverviewAria: "4단계 설치 개요",
-    toolchainAria: "로컬 CLI 도구", logLevelFilterAria: "로그 수준 필터", wizardNavAria: "설치 마법사 단계 이동",
+    toolchainAria: "로컬 CLI 도구", logLevelFilterAria: "로그 수준 필터", wizardNavAria: "설치 마법사 단계 이동", modalSafeCloseNote: "창을 닫아도 진행 중인 Azure 배포는 유지됩니다.",
   };
   const $ = id => (root === document ? document.getElementById(id) : root.querySelector(`[id="${id}"]`));
   const qs = sel => root.querySelector(sel);
@@ -452,7 +452,7 @@
   }
   function formatEditionShort(ed, loc = locale) {
     const map = {
-      "lite-observe-alert": loc === "ko" ? "경량(Lite) — 관측·알림 (무료)" : "Lite — Observe & Alert (Free)",
+      "lite-observe-alert": loc === "ko" ? "경량(Lite) · 관측·알림 (무료)" : "Lite · Observe & Alert (Free)",
       "standard-sre": loc === "ko" ? "표준 SRE" : "Standard SRE",
       "full-enterprise": loc === "ko" ? "풀 엔터프라이즈" : "Full Enterprise",
       "role-sre-agent": loc === "ko" ? "역할: SRE 에이전트" : "Role: SRE Agent",
@@ -1181,22 +1181,15 @@
     setText("review-target-region", regionVal);
     setText("review-target-runtime", `${formatRuntimeShort(runtimeVal)} · ${formatDbShort(dbVal, locale)}`);
     setText("review-target-edition", `${formatEditionShort(editionVal, locale)} · ${text("signedImages")}`);
-    const resourcesSummary = runtimeVal === "container-apps"
+    const resourceItems = runtimeVal === "container-apps"
       ? (dbVal === "postgres-flex"
-        ? (locale === "ko"
-          ? "리소스 그룹 · ACA 환경 · Console/Operator/Core 앱 · ACR · 관리 ID 2종 · PostgreSQL Flexible Server"
-          : "Resource group · ACA Environment · Console/Operator/Core apps · ACR · 2 UAMIs · PostgreSQL Flexible Server")
-        : (locale === "ko"
-          ? "리소스 그룹 · ACA 환경 · Console/Operator/Core/PG 내부 앱 · ACR · 관리 ID 2종 · Log Analytics"
-          : "Resource group · ACA Environment · Console/Operator/Core/PG internal app · ACR · 2 UAMIs · Log Analytics"))
+        ? (locale === "ko" ? ["리소스 그룹", "ACA 환경", "Console/Operator/Core 앱", "ACR", "관리 ID 2종", "PostgreSQL Flexible Server"] : ["Resource group", "ACA Environment", "Console/Operator/Core apps", "ACR", "2 UAMIs", "PostgreSQL Flexible Server"])
+        : (locale === "ko" ? ["리소스 그룹", "ACA 환경", "Console/Operator/Core/PG 내부 앱", "ACR", "관리 ID 2종", "Log Analytics"] : ["Resource group", "ACA Environment", "Console/Operator/Core/PG internal app", "ACR", "2 UAMIs", "Log Analytics"]))
       : (dbVal === "postgres-flex"
-        ? (locale === "ko"
-          ? "리소스 그룹 · AKS 클러스터 · ACR · 관리 ID 2종 · PostgreSQL Flexible Server · 워크로드 배포"
-          : "Resource group · AKS Cluster · ACR · 2 UAMIs · PostgreSQL Flexible Server · Workloads")
-        : (locale === "ko"
-          ? "리소스 그룹 · AKS 클러스터 · ACR · 관리 ID 2종 · PostgreSQL StatefulSet(PVC) · 워크로드 배포"
-          : "Resource group · AKS Cluster · ACR · 2 UAMIs · PostgreSQL StatefulSet (PVC) · Workloads"));
-    setText("review-target-resources", resourcesSummary);
+        ? (locale === "ko" ? ["리소스 그룹", "AKS 클러스터", "ACR", "관리 ID 2종", "PostgreSQL Flexible Server", "워크로드 배포"] : ["Resource group", "AKS Cluster", "ACR", "2 UAMIs", "PostgreSQL Flexible Server", "Workloads"])
+        : (locale === "ko" ? ["리소스 그룹", "AKS 클러스터", "ACR", "관리 ID 2종", "PostgreSQL StatefulSet(PVC)", "워크로드 배포"] : ["Resource group", "AKS Cluster", "ACR", "2 UAMIs", "PostgreSQL StatefulSet (PVC)", "Workloads"]));
+    const resEl = $("review-target-resources");
+    if (resEl) { resEl.replaceChildren(...resourceItems.map(item => { const chip = document.createElement("span"); chip.className = "resource-chip"; chip.textContent = item; return chip; })); }
   }
   function updateNavBar(phase, hasAccounts, ready) {
     const prevBtn = $("wizard-prev-btn");
@@ -1270,7 +1263,7 @@
       activeStep = naturalStep;
     }
     const layout = $("wizard-layout");
-    if (layout) layout.dataset.activeStep = String(activeStep);
+    if (layout) { layout.dataset.activeStep = String(activeStep); layout.dataset.phase = phase || "idle"; }
     const workspace = $("wizard-workspace");
     if (workspace) workspace.dataset.stepView = String(activeStep);
     for (let s = 1; s <= 4; s += 1) {

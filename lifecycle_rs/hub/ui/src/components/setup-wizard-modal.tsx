@@ -340,16 +340,6 @@ export function SetupWizardModal({
           data-theme={theme}
         />
       </div>
-      <div class="lc-setup-modal-footer-hint">
-        <span>
-          {tr(
-            locale,
-            "Closing this window never cancels an active Azure deployment — reopen anytime to resume observing.",
-            "이 창을 닫아도 진행 중인 Azure 배포는 취소되지 않습니다. 언제든 다시 열어 상태를 확인할 수 있습니다.",
-          )}
-        </span>
-        <span class="mono">/setup</span>
-      </div>
     </dialog>
   );
 }
