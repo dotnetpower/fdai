@@ -1474,7 +1474,7 @@ pub(super) async fn api_operations_create_incident(
         );
     }
 
-    if !up.reachable && state.db.mutations_allowed() {
+    if (!up.reachable || matches!(up.status, 404 | 405 | 501)) && state.db.mutations_allowed() {
         let actor = match validated_bearer_actor(&headers, state.db.is_configured(), false).await {
             Ok(a) => a,
             Err((status, code)) => {

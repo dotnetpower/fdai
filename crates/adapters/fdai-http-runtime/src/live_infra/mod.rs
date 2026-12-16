@@ -25,6 +25,7 @@ mod part1_caller_role_rank;
 pub use part1_caller_role_rank::{caller_role_rank, access_scope_for_rank, LiveInfraHandle};
 #[allow(unused_imports)]
 use part1_caller_role_rank::{MAX_ONTOLOGY_FILTER_LEN, MAX_CONCURRENT_LIVE_PG_QUERIES, LIVE_PG_QUERY_TIMEOUT, clamp_filter_query, effective_rule_enabled, quote_like_contains, RULE_ACTIVATIONS_KV_KEY, KAFKA_POLL_INTERVAL, KAFKA_MAX_FETCH_BYTES, RulesSummaryCache, RulesCatalogSnapshot, top_n_counts, build_rules_catalog_snapshot, rule_matches_query_filters, InfraStatusState};
+mod incidents_query;
 mod part2;
 mod part3_map_action_kind_to_stage;
 #[allow(unused_imports)]
