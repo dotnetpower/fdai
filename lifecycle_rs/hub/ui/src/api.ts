@@ -165,6 +165,8 @@ export interface PlanDetail {
   sequence: number;
   plan_type: string;
   target_release_id: string;
+  target_release_digest?: string;
+  target_images?: Record<string, string>;
   source_state_digest: string;
   configuration_digest: string;
   hub_key_id: string;

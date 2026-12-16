@@ -1,11 +1,18 @@
-import { hubApi } from "../api";
+import { useEffect, useState } from "preact/hooks";
+import { hubApi, type InstallationDetail } from "../api";
 import { AsyncBoundary } from "../components/async-boundary";
-import { OutcomeBadge } from "../components/badge";
+import { Badge, OutcomeBadge } from "../components/badge";
 import { Link } from "../components/link";
 import { ConstraintResults } from "../components/constraint-results";
 import { formatTimestamp } from "../format";
 import { useAsync } from "../hooks/use-async";
 import { tr, useHubLocale } from "../locale";
+import {
+  derivePlanProgress,
+  orderedTargetComponents,
+  reportOutcomeLabel,
+  type StepState,
+} from "../plan-progress";
 import { planDispatchEligibility, planDisplayStatus } from "../plan-status";
 import { reportSeverity, reportSeverityClass, reportSeverityIcon } from "../report-status";
 import { installationPath, installationsPath } from "../router";
@@ -14,6 +21,15 @@ import { installationPath, installationsPath } from "../router";
 // are procedural - they don't by themselves say whether the outcome was good, so they stay
 // neutral; a report's own severity is already shown in the Reports list below.
 const EVENT_CLASS: Partial<Record<string, string>> = { issued: "ok" };
+
+const AUTO_POLL_MS = 5_000;
+
+function stepMarker(state: StepState, index: number): string {
+  if (state === "done") return "✓";
+  if (state === "failed") return "✕";
+  if (state === "skipped") return "–";
+  return String(index + 1);
+}
 
 export function PlanPage({
   installationId,
@@ -24,12 +40,58 @@ export function PlanPage({
 }) {
   const [locale] = useHubLocale();
   const plan = useAsync(() => hubApi.getPlan(installationId, planId), [installationId, planId]);
+  const [installation, setInstallation] = useState<InstallationDetail | null>(null);
+  const [autoPoll, setAutoPoll] = useState(true);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+
+  const shouldPoll =
+    autoPoll &&
+    plan.status === "ready" &&
+    derivePlanProgress(plan.data, nowMs, locale).shouldAutoPoll;
+
+  useEffect(() => {
+    if (plan.status === "ready") {
+      setLastSyncedAt(new Date().toISOString());
+    }
+  }, [plan.status, plan.data, plan.refreshing]);
+
+  useEffect(() => {
+    let active = true;
+    void hubApi
+      .getInstallation(installationId)
+      .then((detail) => {
+        if (active) setInstallation(detail);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [installationId, lastSyncedAt]);
+
+  useEffect(() => {
+    if (!shouldPoll) return;
+    const pollId = window.setInterval(() => {
+      plan.reload();
+    }, AUTO_POLL_MS);
+    const tickId = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1_000);
+    return () => {
+      window.clearInterval(pollId);
+      window.clearInterval(tickId);
+    };
+  }, [shouldPoll, plan.reload]);
 
   return (
     <AsyncBoundary state={plan}>
       {(record) => {
-        const status = planDisplayStatus(record, Date.now(), locale);
-        const eligibility = planDispatchEligibility(record, Date.now(), locale);
+        const status = planDisplayStatus(record, nowMs, locale);
+        const eligibility = planDispatchEligibility(record, nowMs, locale);
+        const progress = derivePlanProgress(record, nowMs, locale);
+        const targetComponents = orderedTargetComponents(record.target_images);
+        const consoleUrl = installation?.console_url?.trim() || null;
+
         return (
           <>
             <div class="crumb">
@@ -47,19 +109,113 @@ export function PlanPage({
                 </div>
               </div>
               <div class="acts">
-                <span class={`badge ${status.variant}`}>
-                  {status.label}
-                </span>
-                <button type="button" class="btn" onClick={plan.reload}>
-                  {tr(locale, "Refresh", "새로 고침")}
+                <span class={`badge ${status.variant}`}>{status.label}</span>
+                {progress.shouldAutoPoll && (
+                  <button
+                    type="button"
+                    class={`btn lc-poll-toggle${autoPoll ? " is-live" : ""}`}
+                    aria-pressed={autoPoll}
+                    onClick={() => setAutoPoll((v) => !v)}
+                  >
+                    <span class={`lc-live-dot${autoPoll ? " is-pulsing" : ""}`} aria-hidden="true" />
+                    {autoPoll
+                      ? tr(locale, "Auto-refresh 5s", "자동 갱신 5초")
+                      : tr(locale, "Auto-refresh paused", "자동 갱신 일시정지")}
+                  </button>
+                )}
+                {consoleUrl && (
+                  <a
+                    href={consoleUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="btn"
+                  >
+                    {tr(locale, "Open Console ↗", "콘솔 열기 ↗")}
+                  </a>
+                )}
+                <button
+                  type="button"
+                  class="btn"
+                  disabled={plan.refreshing}
+                  onClick={() => {
+                    setNowMs(Date.now());
+                    plan.reload();
+                  }}
+                >
+                  {plan.refreshing
+                    ? tr(locale, "Refreshing...", "갱신 중...")
+                    : tr(locale, "Refresh", "새로 고침")}
                 </button>
               </div>
             </div>
 
+            <section
+              class="lc-plan-progress-card"
+              aria-label={tr(locale, "Rollout progress", "업데이트 진행 현황")}
+              aria-live="polite"
+            >
+              <div class="lc-plan-progress-head">
+                <div class="lc-plan-progress-title">
+                  <Badge variant={progress.variant}>
+                    {progress.phase === "applying"
+                      ? tr(locale, "Applying now", "적용 진행 중")
+                      : progress.phase === "waiting_agent"
+                        ? tr(locale, "Waiting for agent", "에이전트 대기 중")
+                        : progress.phase === "applied"
+                          ? tr(locale, "Applied", "적용 완료")
+                          : progress.phase === "rolled_back"
+                            ? tr(locale, "Rolled back", "자동 롤백")
+                            : status.label}
+                  </Badge>
+                  <h2>{progress.headline}</h2>
+                </div>
+                <div class="lc-plan-progress-meta">
+                  {progress.elapsedLabel && (
+                    <span class="mono">
+                      {progress.finishedAt
+                        ? tr(locale, `Duration ${progress.elapsedLabel}`, `소요 시간 ${progress.elapsedLabel}`)
+                        : tr(locale, `Elapsed ${progress.elapsedLabel}`, `경과 ${progress.elapsedLabel}`)}
+                    </span>
+                  )}
+                  {installation?.current_release && (
+                    <span class="mono">
+                      {tr(locale, "Installed", "현재 운영")}: v{installation.current_release}
+                    </span>
+                  )}
+                  {lastSyncedAt && (
+                    <span class="soft">
+                      {tr(locale, "Checked", "확인")} {formatTimestamp(lastSyncedAt, undefined, locale)}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <ol class="lc-plan-stepper">
+                {progress.steps.map((step, index) => (
+                  <li key={step.id} class={`lc-plan-step is-${step.state}`}>
+                    <span class="lc-plan-step-marker" aria-hidden="true">
+                      {stepMarker(step.state, index)}
+                    </span>
+                    <div class="lc-plan-step-body">
+                      <div class="lc-plan-step-title">{step.title}</div>
+                      <div class="lc-plan-step-detail">{step.detail}</div>
+                      {step.timestamp && (
+                        <div class="lc-plan-step-time">
+                          {formatTimestamp(step.timestamp, undefined, locale)}
+                        </div>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ol>
+
+              <p class="lc-plan-guidance">{progress.guidance}</p>
+            </section>
+
             <div class="kv">
               <div>
                 <div class="k">{tr(locale, "Target release", "대상 릴리스")}</div>
-                <div class="v">{record.target_release_id}</div>
+                <div class="v">v{record.target_release_id}</div>
               </div>
               <div>
                 <div class="k">{tr(locale, "Plan type", "계획 유형")}</div>
@@ -74,6 +230,37 @@ export function PlanPage({
                 <div class="v small">{formatTimestamp(record.expires_at, undefined, locale)}</div>
               </div>
             </div>
+
+            {targetComponents.length > 0 && (
+              <section
+                aria-label={tr(locale, "Target workload images", "대상 워크로드 이미지")}
+                class="lc-plan-workloads"
+              >
+                <div class="lc-plan-workloads-head">
+                  <h2 class="panel-title">
+                    {tr(locale, "Target workloads (rollout order)", "대상 워크로드 (적용 순서)")}
+                  </h2>
+                  <span class="hint">
+                    {tr(
+                      locale,
+                      "Pinned immutable SHA-256 digests applied sequentially by the Installation Agent",
+                      "설치 에이전트가 아래 순서대로 불변 SHA-256 다이제스트 이미지를 적용하고 헬스를 검증합니다",
+                    )}
+                  </span>
+                </div>
+                <ol class="lc-plan-workload-list">
+                  {targetComponents.map((entry) => (
+                    <li key={entry.component} class="lc-plan-workload-item">
+                      <span class="lc-plan-workload-order">{entry.order}</span>
+                      <span class="mono lc-plan-workload-name">{entry.component}</span>
+                      <code class="mono lc-plan-workload-digest" title={entry.digest}>
+                        {entry.digest}
+                      </code>
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            )}
 
             <section aria-label={tr(locale, "Constraint evaluations", "제약 조건 평가")} class="constraint-section">
               <h2 class="panel-title">{tr(locale, "Constraint evaluations", "제약 조건 평가")}</h2>
@@ -108,7 +295,7 @@ export function PlanPage({
                 </h2>
                 <ol class="timeline">
                   {record.events.map((event, index) => (
-                    <li key={index} class={EVENT_CLASS[event.kind] ?? ""}>
+                    <li key={index} class={EVENT_CLASS[event.kind.toLowerCase()] ?? ""}>
                       <div class="when">{formatTimestamp(event.recorded_at, undefined, locale)}</div>
                       {event.kind}
                     </li>
@@ -127,7 +314,10 @@ export function PlanPage({
                           {reportSeverityIcon(report.outcome)}
                         </span>
                         <span>
-                          {tr(locale, "attempt", "시도")} {report.attempt}: {report.outcome} ({report.reason_code})
+                          <strong>
+                            {tr(locale, "Attempt", "시도")} {report.attempt}: {reportOutcomeLabel(report.outcome, locale)}
+                          </strong>{" "}
+                          <span class="soft mono">({report.reason_code})</span>
                           <div class="soft">{report.summary}</div>
                         </span>
                         <span class="soft">{formatTimestamp(report.received_at, undefined, locale)}</span>
