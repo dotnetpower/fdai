@@ -18,6 +18,7 @@ pub struct HubRemotePolicy {
     pub service_id: String,
     pub remote_origin: Option<String>,
     pub tenant_id: Option<String>,
+    pub audience: Option<String>,
     pub spa_client_id: Option<String>,
     pub operator_scope: Option<String>,
     pub operator_ids: BTreeSet<String>,
@@ -93,6 +94,17 @@ impl HubRemotePolicy {
             })
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+        let audience = std::env::var("FDAI_API_AUDIENCE")
+            .ok()
+            .or_else(|| {
+                remote_cfg_auth
+                    .as_ref()
+                    .and_then(|a| a.get("audience"))
+                    .and_then(Value::as_str)
+                    .map(String::from)
+            })
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         let spa_client_id = std::env::var("FDAI_HUB_SPA_CLIENT_ID")
             .ok()
             .or_else(|| {
@@ -102,7 +114,7 @@ impl HubRemotePolicy {
                     .and_then(Value::as_str)
                     .map(String::from)
             })
-            .or_else(|| std::env::var("FDAI_API_AUDIENCE").ok())
+            .or_else(|| audience.clone())
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
         let operator_scope = std::env::var("FDAI_HUB_OPERATOR_SCOPE")
@@ -260,6 +272,7 @@ impl HubRemotePolicy {
             service_id: service_id.to_string(),
             remote_origin: origin_env,
             tenant_id: eff_tenant_id,
+            audience,
             spa_client_id: eff_spa_client_id,
             operator_scope,
             operator_ids,
@@ -282,11 +295,47 @@ impl HubRemotePolicy {
     #[must_use]
     pub fn auth_config_json(&self, entra_extra: Option<Value>) -> Value {
         if self.is_remote_mode() {
+            let authority = self
+                .tenant_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|t| format!("https://login.microsoftonline.com/{t}"));
+            let scope = match (
+                self.audience.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                self.operator_scope.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            ) {
+                (_, Some(sc)) if sc.starts_with("api://") || sc.starts_with("https://") || sc.contains('/') => {
+                    Some(sc.to_string())
+                }
+                (Some(aud), Some(sc)) => {
+                    let base = aud.trim_end_matches('/');
+                    if base.starts_with("api://") || base.starts_with("https://") {
+                        Some(format!("{base}/{sc}"))
+                    } else {
+                        Some(format!("api://{base}/{sc}"))
+                    }
+                }
+                (Some(aud), None) => {
+                    let base = aud.trim_end_matches('/');
+                    if base.starts_with("api://") || base.starts_with("https://") {
+                        Some(format!("{base}/.default"))
+                    } else {
+                        Some(format!("api://{base}/.default"))
+                    }
+                }
+                (None, Some(sc)) => Some(sc.to_string()),
+                (None, None) => None,
+            };
             let mut doc = json!({
                 "profile": "remote-development",
                 "tenant_id": self.tenant_id,
+                "audience": self.audience,
+                "authority": authority,
+                "clientId": self.spa_client_id,
                 "spa_client_id": self.spa_client_id,
                 "operator_scope": self.operator_scope,
+                "scope": scope,
                 "origin": self.remote_origin,
                 "public_catalog_export": self.public_catalog_export,
             });
@@ -665,6 +714,7 @@ mod tests {
             service_id: String::from("release-hub"),
             remote_origin: remote_origin.map(String::from),
             tenant_id: None,
+            audience: None,
             spa_client_id: None,
             operator_scope: None,
             operator_ids: BTreeSet::new(),
@@ -788,6 +838,29 @@ mod tests {
         assert!(is_release_hub_service_read_route(&Method::GET, "/v1/catalog/export"));
         assert!(is_release_hub_service_read_route(&Method::GET, "/v2/fdai/console-v4/manifests/0.5.3"));
         assert!(!is_release_hub_service_read_route(&Method::POST, "/v1/releases/0.5.3/publish"));
+    }
+
+    #[test]
+    fn remote_auth_config_json_includes_msal_client_authority_and_scope() {
+        let mut p = sample_policy(&["hub.example.com"], Some("https://hub.example.com"));
+        p.tenant_id = Some(String::from("00000000-0000-4000-8000-000000000010"));
+        p.audience = Some(String::from("00000000-0000-4000-8000-000000000020"));
+        p.spa_client_id = Some(String::from("00000000-0000-4000-8000-000000000030"));
+        p.operator_scope = Some(String::from("Hub.Access"));
+
+        let cfg = p.auth_config_json(None);
+        assert_eq!(cfg["profile"], "remote-development");
+        assert_eq!(cfg["clientId"], "00000000-0000-4000-8000-000000000030");
+        assert_eq!(
+            cfg["authority"],
+            "https://login.microsoftonline.com/00000000-0000-4000-8000-000000000010"
+        );
+        assert_eq!(
+            cfg["scope"],
+            "api://00000000-0000-4000-8000-000000000020/Hub.Access"
+        );
+        assert_eq!(cfg["audience"], "00000000-0000-4000-8000-000000000020");
+        assert_eq!(cfg["origin"], "https://hub.example.com");
     }
 }
 

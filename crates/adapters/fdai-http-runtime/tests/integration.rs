@@ -10,6 +10,7 @@ fn remote_policy(service_id: &str, public_catalog_export: bool) -> HubRemotePoli
         service_id: service_id.to_string(),
         remote_origin: Some(String::from("https://hub.example.com")),
         tenant_id: Some(String::from("00000000-0000-0000-0000-000000000000")),
+        audience: Some(String::from("00000000-0000-4000-8000-000000000001")),
         spa_client_id: None,
         operator_scope: None,
         operator_ids: BTreeSet::new(),
