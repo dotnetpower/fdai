@@ -573,6 +573,63 @@ fn build_baseline_stewardship_projection() -> Value {
     })
 }
 
+fn normalize_stewardship_map(parsed: &Value) -> Value {
+    const PANTHEON_ORDER: [&str; 15] = [
+        "Odin", "Thor", "Forseti", "Huginn", "Heimdall", "Vidar", "Var", "Bragi", "Saga", "Mimir",
+        "Muninn", "Norns", "Njord", "Freyr", "Loki",
+    ];
+    let Some(map_obj) = parsed.get("map").and_then(Value::as_object) else {
+        return parsed.get("map").cloned().unwrap_or(Value::Null);
+    };
+    if map_obj.get("agents").is_some_and(Value::is_array) {
+        return Value::Object(map_obj.clone());
+    }
+    let Some(agent_map) = map_obj.get("agents").and_then(Value::as_object) else {
+        return Value::Object(map_obj.clone());
+    };
+    let mut normalized_agents = Vec::with_capacity(PANTHEON_ORDER.len());
+    for canon_name in PANTHEON_ORDER {
+        let lower = canon_name.to_ascii_lowercase();
+        let entry = agent_map
+            .get(canon_name)
+            .or_else(|| agent_map.get(&lower))
+            .and_then(Value::as_object);
+        let stewards: Vec<Value> = entry
+            .and_then(|e| e.get("stewards"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let valid_cnt = stewards
+            .iter()
+            .filter_map(|s| s.get("id").and_then(Value::as_str))
+            .filter(|id| !is_zero_placeholder_id(id))
+            .count();
+        let autonomous = entry
+            .and_then(|e| e.get("autonomous").and_then(Value::as_bool))
+            .unwrap_or(canon_name == "Loki");
+        let sla = entry
+            .and_then(|e| e.get("escalation_sla").and_then(Value::as_str))
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("15m");
+        normalized_agents.push(json!({
+            "name": canon_name,
+            "autonomous": autonomous,
+            "stewards": stewards,
+            "bus_factor": valid_cnt,
+            "escalation_sla": sla,
+            "persisted_override": entry
+                .and_then(|e| e.get("persisted_override").and_then(Value::as_bool))
+                .unwrap_or(false),
+        }));
+    }
+    let mut out_map = map_obj.clone();
+    out_map.insert(String::from("agents"), Value::Array(normalized_agents));
+    out_map
+        .entry(String::from("hop_timeout_seconds"))
+        .or_insert_with(|| json!(900));
+    Value::Object(out_map)
+}
+
 pub async fn fetch_handover_stewardship(db: &DbHandle) -> Value {
     let key = pg_quote_literal("operator-projection:operations:stewardship.coverage");
     let kv_sql = format!(
@@ -649,7 +706,7 @@ pub async fn fetch_handover_stewardship(db: &DbHandle) -> Value {
         "projection_key": "operator-projection:operations:stewardship.coverage",
         "updated_at": updated_at,
         "revision": parsed.get("_revision").cloned().unwrap_or(Value::Null),
-        "map": parsed.get("map").cloned().unwrap_or(Value::Null),
+        "map": normalize_stewardship_map(&parsed),
         "coverage": parsed.get("coverage").cloned().unwrap_or(Value::Null),
         "identity_health": parsed.get("identity_health").cloned().unwrap_or(Value::Null),
         "readiness_observation_count": obs_count,

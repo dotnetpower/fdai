@@ -1336,7 +1336,7 @@
       host.dataset.govColPickerWired = "1";
       if (typeof window.fdaiAttachColumnPicker === "function") {
         try {
-          window.fdaiAttachColumnPicker(tbl, host, storageKey);
+          window.fdaiAttachColumnPicker(tbl, storageKey, host);
           return;
         } catch (_e) {
           window.__fdaiReportDiag?.("governance", _e);
