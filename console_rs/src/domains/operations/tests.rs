@@ -128,13 +128,13 @@ async fn operations_get_endpoints_return_not_measured_when_offline() -> Result<(
         "/api/v4/operations/onboarding",
     ];
 
+    let app = build_router(offline_state());
     for path in endpoints {
-        let app = build_router(offline_state());
         let req = Request::builder()
             .uri(path)
             .body(Body::empty())
             .map_err(|e| e.to_string())?;
-        let resp = send_oneshot(app, req).await;
+        let resp = send_oneshot(app.clone(), req).await;
         assert_eq!(resp.status(), StatusCode::OK, "path {path} failed");
         let body = read_json(resp).await?;
         assert_eq!(

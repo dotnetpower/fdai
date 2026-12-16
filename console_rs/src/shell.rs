@@ -278,19 +278,21 @@ pub fn finalize_v4_html_with_stencil(
     extra_bootstrap: Value,
     stencil_script: Option<&str>,
 ) -> String {
-    let extracted = crate::domain_inline_assets::extract_domain_inline_assets(raw_html);
-    let effective_html = extracted.html.as_str();
     let owned_fallback;
     let embedded = crate::template_loader::embedded_domain_html(domain);
-    let parts = if let Some(cached) = cached_normalized_template(domain) {
-        if raw_html.len() == embedded.len() && std::ptr::eq(raw_html.as_ptr(), embedded.as_ptr()) {
+    let parts = if raw_html.len() == embedded.len()
+        && std::ptr::eq(raw_html.as_ptr(), embedded.as_ptr())
+    {
+        if let Some(cached) = cached_normalized_template(domain) {
             cached
         } else {
-            owned_fallback = normalize_and_split_template(effective_html);
+            let extracted = crate::domain_inline_assets::extract_domain_inline_assets(raw_html);
+            owned_fallback = normalize_and_split_template(extracted.html.as_str());
             &owned_fallback
         }
     } else {
-        owned_fallback = normalize_and_split_template(effective_html);
+        let extracted = crate::domain_inline_assets::extract_domain_inline_assets(raw_html);
+        owned_fallback = normalize_and_split_template(extracted.html.as_str());
         &owned_fallback
     };
 

@@ -377,7 +377,7 @@ impl AcaWorkloadExecutor {
         }
 
         // Wait until provisioning succeeds and latestReadyRevisionName converges.
-        let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(15));
+        let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
         let poll_interval = Duration::from_millis(self.config.poll_ready_interval_ms.max(10));
         loop {
             let live = self.fetch_app(&target.app_name).await?;
@@ -632,7 +632,7 @@ impl WorkloadExecutor for AcaWorkloadExecutor {
     ) -> BoxFuture<'a, Result<ObservedWorkloadHealth, String>> {
         let images = target_images.clone();
         Box::pin(async move {
-            let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(15));
+            let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
             let poll_interval = Duration::from_millis(self.config.poll_ready_interval_ms.max(10));
             let ordered = ordered_components(images.keys().cloned(), false);
 

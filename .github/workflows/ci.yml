@@ -149,25 +149,46 @@ jobs:
             echo "No workspace Rust crates or global config affected by PR diff; xtask pre-push gate is sufficient."
             echo "full_build=false" >> "$GITHUB_OUTPUT"
           else
-            # Verify compile & test-target integrity across the full workspace, then test affected crates.
-            cargo check --workspace --all-targets --locked
+            # Build & test affected crates first (single codegen pass), then check only unaffected
+            # workspace crates to avoid compiling affected targets twice under `check` + `test`.
             pkg_args=()
+            exclude_args=()
+            bin_args=()
+            tested_count=0
             run_console_check=false
             run_deploy_check=false
             while IFS= read -r crate; do
               [ -n "$crate" ] || continue
               pkg_args+=(-p "$crate")
-              [ "$crate" = "fdai-console-v4" ] && run_console_check=true
-              [ "$crate" = "fdai-deployment-cli" ] && run_deploy_check=true
+              exclude_args+=(--exclude "$crate")
+              tested_count=$((tested_count + 1))
+              if [ "$crate" = "fdai-console-v4" ]; then
+                run_console_check=true
+                bin_args+=(--bin fdai-console-v4)
+              fi
+              if [ "$crate" = "fdai-deployment-cli" ]; then
+                run_deploy_check=true
+                bin_args+=(--bin fdai-deployment-cli)
+              fi
             done <<<"$run_scope"
             echo "Running affected crate tests: ${pkg_args[*]}"
             cargo test --locked --lib --bins --tests "${pkg_args[@]}"
+            if [ "${#bin_args[@]}" -gt 0 ]; then
+              # Keep the exact same `-p` feature-unification set as `cargo test` above so Cargo
+              # reuses compiled dependencies instead of rebuilding crates under a narrow `-p` set.
+              cargo build --locked "${pkg_args[@]}" "${bin_args[@]}"
+            fi
             if [ "$run_console_check" = "true" ]; then
-              cargo run --locked -p fdai-console-v4 -- --check
+              ./target/debug/fdai-console-v4 --check
             fi
             if [ "$run_deploy_check" = "true" ]; then
-              cargo run --locked -p fdai-deployment-cli -- --check
-              cargo run --locked -p fdai-deployment-cli -- verify-assets
+              ./target/debug/fdai-deployment-cli --check
+              ./target/debug/fdai-deployment-cli verify-assets
+            fi
+            total_ws_crates="$(cargo metadata --no-deps --format-version 1 | jq '.packages | length')"
+            if [ "$tested_count" -lt "$total_ws_crates" ]; then
+              echo "Checking unaffected workspace crates (${tested_count}/${total_ws_crates} already tested)..."
+              cargo check --workspace --all-targets --locked "${exclude_args[@]}"
             fi
             echo "full_build=false" >> "$GITHUB_OUTPUT"
           fi
