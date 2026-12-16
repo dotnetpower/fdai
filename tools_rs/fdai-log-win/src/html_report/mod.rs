@@ -1344,7 +1344,7 @@ pub fn render_onprem_html_report(report: &OnPremAnalysisReport, opts: &HtmlRepor
     // Colophon + Singleton Instant Tooltip Element + Vanilla JS (zero external scripts)
     html.push_str(&format!(
         r##"  <footer class="colophon">
-    <span>FDAI On-Premises Security Log Analyzer (`fdai-log-win` v{}) · Offline Single-File Report</span>
+    <span>FDAI On-Premises Security Log Analyzer (<code class="ic">fdai-log-win</code> v{}) · Offline Single-File Report</span>
     <span>{}</span>
   </footer>
 </div>
