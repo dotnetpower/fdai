@@ -29,9 +29,10 @@ use tokio::time::timeout;
 
 pub const SITE_LOGIN_CAPTURES_KV_KEY: &str = "runtime:evidence:site-login-captures:v1";
 const MAX_HTTP_BODY_BYTES: usize = 256 * 1024;
-const HTTP_PROBE_TIMEOUT_SECS: u64 = 8;
-const CHROMIUM_CAPTURE_TIMEOUT_SECS: u64 = 15;
-const MAX_ONTOLOGY_SITES: usize = 3;
+const HTTP_PROBE_TIMEOUT_SECS: u64 = 10;
+const CHROMIUM_CAPTURE_TIMEOUT_SECS: u64 = 20;
+const MAX_ONTOLOGY_SITES: usize = 6;
+const MAX_HTTP_REDIRECTS: usize = 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SiteSecurityHeaders {
@@ -277,6 +278,7 @@ pub fn is_allowed_probe_url(url: &str, self_base_url: &str) -> bool {
         || host == "0.0.0.0"
         || host == "::1"
         || host.ends_with(".internal")
+        || host.contains(".internal.")
         || host.ends_with(".local")
     {
         return false;
@@ -285,14 +287,41 @@ pub fn is_allowed_probe_url(url: &str, self_base_url: &str) -> bool {
 }
 
 async fn discover_ontology_sites(db: &DbHandle, self_base_url: &str) -> Vec<CandidateSite> {
-    let sql = "SELECT name, resource_type, \
-               COALESCE(properties->>'defaultHostName', properties->'configuration'->'ingress'->>'fqdn', properties->>'defaultHostname', '') AS host \
+    let sql = "SELECT \
+               COALESCE(NULLIF(trim(properties->>'name'), ''), id) AS name, \
+               COALESCE( \
+                   NULLIF(trim(properties->'properties'->>'providerType'), ''), \
+                   NULLIF(trim(properties->>'type'), ''), \
+                   'microsoft.web/sites' \
+               ) AS resource_type, \
+               COALESCE( \
+                   NULLIF(trim(properties->'properties'->'properties'->>'defaultHostName'), ''), \
+                   NULLIF(trim(properties->'properties'->'properties'->>'defaultHostname'), ''), \
+                   NULLIF(trim(properties->'properties'->'properties'->'configuration'->'ingress'->>'fqdn'), ''), \
+                   NULLIF(trim(properties->>'defaultHostName'), ''), \
+                   NULLIF(trim(properties->'configuration'->'ingress'->>'fqdn'), ''), \
+                   '' \
+               ) AS host, \
+               LOWER(COALESCE(properties->'properties'->>'kind', '')) AS kind, \
+               LOWER(COALESCE(properties->'properties'->'properties'->'configuration'->'ingress'->>'external', '')) AS ingress_external, \
+               LOWER(COALESCE(properties->'properties'->'tags'->>'purpose', '')) AS purpose_tag, \
+               LOWER(COALESCE(properties->'properties'->'tags'->>'scenario', '')) AS scenario_tag \
                FROM ontology_resource \
-               WHERE LOWER(resource_type) LIKE '%web/sites%' \
-                  OR LOWER(resource_type) LIKE '%containerapps%' \
-                  OR LOWER(resource_type) LIKE '%staticsites%' \
-                  OR LOWER(resource_type) LIKE '%frontdoor%' \
-               ORDER BY name ASC LIMIT 10";
+               WHERE object_type = 'Resource' \
+                 AND ( \
+                     LOWER(COALESCE(properties->'properties'->>'providerType', '')) LIKE '%web/sites%' \
+                     OR LOWER(COALESCE(properties->'properties'->>'providerType', '')) LIKE '%containerapps%' \
+                     OR LOWER(COALESCE(properties->'properties'->>'providerType', '')) LIKE '%staticsites%' \
+                     OR LOWER(COALESCE(properties->'properties'->>'providerType', '')) LIKE '%frontdoor%' \
+                     OR LOWER(COALESCE(properties->>'type', '')) IN ( \
+                         'compute.container-app', 'app-service', 'web-app', 'static-web-app', 'front-door' \
+                     ) \
+                 ) \
+               ORDER BY \
+                 CASE WHEN LOWER(COALESCE(properties->'properties'->'tags'->>'purpose', '')) = 'fdai-site-login-audit-demo' THEN 0 ELSE 1 END, \
+                 CASE WHEN LOWER(COALESCE(properties->'properties'->>'providerType', '')) LIKE '%web/sites%' THEN 0 ELSE 1 END, \
+                 COALESCE(properties->>'name', id) ASC \
+               LIMIT 24";
     let Ok(qr) = db.query_single_readonly(sql).await else {
         return Vec::new();
     };
@@ -301,7 +330,16 @@ async fn discover_ontology_sites(db: &DbHandle, self_base_url: &str) -> Vec<Cand
         let name = cell_str(&row, 0);
         let rtype = cell_str(&row, 1);
         let host = cell_str(&row, 2).trim().to_string();
-        if host.is_empty() {
+        let kind = cell_str(&row, 3).trim().to_ascii_lowercase();
+        let ingress_external = cell_str(&row, 4).trim().to_ascii_lowercase();
+        let purpose_tag = cell_str(&row, 5).trim().to_ascii_lowercase();
+        let scenario_tag = cell_str(&row, 6).trim().to_ascii_lowercase();
+
+        if host.is_empty()
+            || kind.contains("functionapp")
+            || ingress_external == "false"
+            || host.to_ascii_lowercase().contains(".internal.")
+        {
             continue;
         }
         let target_url = if host.starts_with("https://") {
@@ -321,10 +359,35 @@ async fn discover_ontology_sites(db: &DbHandle, self_base_url: &str) -> Vec<Cand
         if !is_safe_site_id(&site_id) {
             continue;
         }
+        let (display_name_ko, display_name_en) = if purpose_tag == "fdai-site-login-audit-demo" {
+            match scenario_tag.as_str() {
+                "healthy" => (
+                    format!("{name} · 기업 통합 포털 로그인 (Azure 배포)"),
+                    format!("{name} · Enterprise SSO Portal Login (Azure Live)"),
+                ),
+                "security-issue" => (
+                    format!("{name} · 레거시 운영 관리자 콘솔 (Azure 배포)"),
+                    format!("{name} · Legacy Admin Console Login (Azure Live)"),
+                ),
+                "sso-outage-503" => (
+                    format!("{name} · 파트너 SSO 인증 게이트웨이 (Azure 배포)"),
+                    format!("{name} · Partner SSO Auth Gateway (Azure Live)"),
+                ),
+                _ => (
+                    format!("{name} (Azure 식별 사이트)"),
+                    format!("{name} (Azure Discovered Site)"),
+                ),
+            }
+        } else {
+            (
+                format!("{name} (Azure 식별 사이트)"),
+                format!("{name} (Azure Discovered Site)"),
+            )
+        };
         out.push(CandidateSite {
             site_id,
-            display_name_ko: format!("{name} (식별 사이트)"),
-            display_name_en: format!("{name} (Discovered Site)"),
+            display_name_ko,
+            display_name_en,
             target_url,
             display_host: host,
             resource_type: rtype,
@@ -353,7 +416,24 @@ fn build_demo_candidates(self_base_url: &str) -> Vec<CandidateSite> {
         .collect()
 }
 
-pub async fn fetch_http_snapshot(url: &str) -> HttpProbeOutput {
+fn resolve_redirect_url(current_url: &str, location: &str) -> Option<String> {
+    let loc = location.trim();
+    if loc.is_empty() {
+        return None;
+    }
+    if loc.starts_with("https://") || loc.starts_with("http://") {
+        return Some(loc.to_string());
+    }
+    if loc.starts_with('/') {
+        let scheme_end = current_url.find("://")? + 3;
+        let rest = &current_url[scheme_end..];
+        let origin_end = rest.find('/').map(|i| scheme_end + i).unwrap_or(current_url.len());
+        return Some(format!("{}{}", &current_url[..origin_end], loc));
+    }
+    None
+}
+
+pub async fn fetch_http_snapshot(url: &str, self_base_url: &str) -> HttpProbeOutput {
     let start = Instant::now();
     let https = HttpsConnectorBuilder::new()
         .with_webpki_roots()
@@ -362,70 +442,93 @@ pub async fn fetch_http_snapshot(url: &str) -> HttpProbeOutput {
         .build();
     let client: HrClient<_, HrEmpty<HrBytes>> = HrClient::builder(HrTokioExecutor::new()).build(https);
 
-    let req = match HrRequest::builder()
-        .method(HrMethod::GET)
-        .uri(url)
-        .header("user-agent", "FDAI-SiteLoginProbe/1.0 (Read-Only Security Audit)")
-        .header("accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
-        .body(HrEmpty::<HrBytes>::new())
-    {
-        Ok(r) => r,
-        Err(e) => {
-            return HttpProbeOutput {
-                http_status: 0,
-                latency_ms: start.elapsed().as_millis() as u64,
-                headers: HashMap::new(),
-                body_text: String::new(),
-                transport_error: Some(format!("request_build_error: {e}")),
-            };
-        }
-    };
+    let mut current_url = url.to_string();
+    for hop in 0..=MAX_HTTP_REDIRECTS {
+        let req = match HrRequest::builder()
+            .method(HrMethod::GET)
+            .uri(&current_url)
+            .header("user-agent", "FDAI-SiteLoginProbe/1.0 (Read-Only Security Audit)")
+            .header("accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
+            .body(HrEmpty::<HrBytes>::new())
+        {
+            Ok(r) => r,
+            Err(e) => {
+                return HttpProbeOutput {
+                    http_status: 0,
+                    latency_ms: start.elapsed().as_millis() as u64,
+                    headers: HashMap::new(),
+                    body_text: String::new(),
+                    transport_error: Some(format!("request_build_error: {e}")),
+                };
+            }
+        };
 
-    let resp = match timeout(Duration::from_secs(HTTP_PROBE_TIMEOUT_SECS), client.request(req)).await {
-        Ok(Ok(r)) => r,
-        Ok(Err(e)) => {
-            return HttpProbeOutput {
-                http_status: 0,
-                latency_ms: start.elapsed().as_millis() as u64,
-                headers: HashMap::new(),
-                body_text: String::new(),
-                transport_error: Some(format!("http_transport_error: {e}")),
-            };
-        }
-        Err(_) => {
-            return HttpProbeOutput {
-                http_status: 0,
-                latency_ms: start.elapsed().as_millis() as u64,
-                headers: HashMap::new(),
-                body_text: String::new(),
-                transport_error: Some(String::from("http_timeout")),
-            };
-        }
-    };
+        let resp = match timeout(Duration::from_secs(HTTP_PROBE_TIMEOUT_SECS), client.request(req)).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => {
+                return HttpProbeOutput {
+                    http_status: 0,
+                    latency_ms: start.elapsed().as_millis() as u64,
+                    headers: HashMap::new(),
+                    body_text: String::new(),
+                    transport_error: Some(format!("http_transport_error: {e}")),
+                };
+            }
+            Err(_) => {
+                return HttpProbeOutput {
+                    http_status: 0,
+                    latency_ms: start.elapsed().as_millis() as u64,
+                    headers: HashMap::new(),
+                    body_text: String::new(),
+                    transport_error: Some(String::from("http_timeout")),
+                };
+            }
+        };
 
-    let status = resp.status().as_u16();
-    let mut headers = HashMap::new();
-    for (k, v) in resp.headers() {
-        if let Ok(val) = v.to_str() {
-            headers.insert(k.as_str().to_ascii_lowercase(), val.to_string());
+        let status = resp.status().as_u16();
+        let mut headers = HashMap::new();
+        for (k, v) in resp.headers() {
+            if let Ok(val) = v.to_str() {
+                headers.insert(k.as_str().to_ascii_lowercase(), val.to_string());
+            }
         }
+
+        if matches!(status, 301 | 302 | 303 | 307 | 308) && hop < MAX_HTTP_REDIRECTS {
+            if let Some(loc) = headers.get("location") {
+                if let Some(next_url) = resolve_redirect_url(&current_url, loc) {
+                    if is_allowed_probe_url(&next_url, self_base_url) {
+                        current_url = next_url;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        let body_bytes = match timeout(
+            Duration::from_secs(HTTP_PROBE_TIMEOUT_SECS),
+            HrLimited::new(resp.into_body(), MAX_HTTP_BODY_BYTES).collect(),
+        )
+        .await
+        {
+            Ok(Ok(c)) => c.to_bytes(),
+            _ => HrBytes::new(),
+        };
+
+        return HttpProbeOutput {
+            http_status: status,
+            latency_ms: start.elapsed().as_millis() as u64,
+            headers,
+            body_text: String::from_utf8_lossy(&body_bytes).into_owned(),
+            transport_error: None,
+        };
     }
-    let body_bytes = match timeout(
-        Duration::from_secs(HTTP_PROBE_TIMEOUT_SECS),
-        HrLimited::new(resp.into_body(), MAX_HTTP_BODY_BYTES).collect(),
-    )
-    .await
-    {
-        Ok(Ok(c)) => c.to_bytes(),
-        _ => HrBytes::new(),
-    };
 
     HttpProbeOutput {
-        http_status: status,
+        http_status: 0,
         latency_ms: start.elapsed().as_millis() as u64,
-        headers,
-        body_text: String::from_utf8_lossy(&body_bytes).into_owned(),
-        transport_error: None,
+        headers: HashMap::new(),
+        body_text: String::new(),
+        transport_error: Some(String::from("too_many_redirects")),
     }
 }
 
@@ -730,7 +833,8 @@ pub async fn run_site_login_capture_scan(
         .unwrap_or_else(|| String::from("unavailable"));
 
     let mut candidates = discover_ontology_sites(db, self_base_url).await;
-    if include_demo || candidates.is_empty() {
+    let demo_examples_included = include_demo || candidates.is_empty();
+    if demo_examples_included {
         candidates.extend(build_demo_candidates(self_base_url));
     }
 
@@ -739,7 +843,7 @@ pub async fn run_site_login_capture_scan(
         if !is_allowed_probe_url(&cand.target_url, self_base_url) {
             continue;
         }
-        let http = fetch_http_snapshot(&cand.target_url).await;
+        let http = fetch_http_snapshot(&cand.target_url, self_base_url).await;
         let (
             status,
             status_label_ko,
@@ -822,7 +926,7 @@ pub async fn run_site_login_capture_scan(
         healthy_count,
         warning_count,
         issue_count,
-        demo_examples_included: include_demo,
+        demo_examples_included,
         items,
     };
 
@@ -929,7 +1033,19 @@ mod tests {
         assert!(!is_allowed_probe_url("http://169.254.169.254/metadata/instance", base));
         assert!(!is_allowed_probe_url("https://169.254.169.254/metadata/instance", base));
         assert!(!is_allowed_probe_url("https://localhost/login", base));
+        assert!(!is_allowed_probe_url(
+            "https://ca-fdai-core.internal.salmonmeadow.koreacentral.azurecontainerapps.io",
+            base
+        ));
+        assert!(is_allowed_probe_url(
+            "https://fdai-demo-portal-healthy.azurewebsites.net",
+            base
+        ));
         assert!(is_allowed_probe_url("https://portal.example.com/login", base));
+        assert_eq!(
+            resolve_redirect_url("https://portal.example.com/", "/login").as_deref(),
+            Some("https://portal.example.com/login")
+        );
     }
 
     #[test]

@@ -1306,7 +1306,7 @@ fn write_site_login_captures_section(src: &mut String, model: &SecurityPdfModel,
   radius: 3pt,
   [
     #grid(
-      columns: (44%, 56%),
+      columns: (43%, 1fr),
       gutter: 10pt,
       align: (left + top, left + top),
       {left_cell},

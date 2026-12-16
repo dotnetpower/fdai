@@ -53,12 +53,12 @@ pub(super) async fn api_evidence_site_login_captures_scan(
     body: axum::body::Bytes,
 ) -> Response {
     let include_demo = if body.is_empty() {
-        true
+        false
     } else {
         serde_json::from_slice::<Value>(&body)
             .ok()
             .and_then(|v| v.get("include_demo").and_then(Value::as_bool))
-            .unwrap_or(true)
+            .unwrap_or(false)
     };
     let base_url = resolve_loopback_base_url(&headers);
     let capture_dir = default_capture_dir(&state.workspace_root);

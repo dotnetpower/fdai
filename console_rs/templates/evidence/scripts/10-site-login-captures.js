@@ -173,6 +173,11 @@
       if (item.sso_detected) {
         chips.appendChild(el("span", { "class": "cs-badge tone-ok" }, "Entra SSO"));
       }
+      chips.appendChild(el("span", {
+        "class": "cs-badge " + (item.source_kind === "ontology_discovered" ? "tone-ok" : "tone-neutral")
+      }, item.source_kind === "ontology_discovered"
+        ? tSite("Azure 온톨로지 식별", "Azure Ontology")
+        : tSite("로컬 예제", "Local Demo")));
       card.appendChild(chips);
 
       card.appendChild(el("p", { style: "margin:0;font-size:12.5px;line-height:1.5" },
@@ -222,12 +227,12 @@
       btn.disabled = true;
       btn.textContent = tSite("Chromium 캡처 · 점검 중", "Scanning & Capturing");
     }
-    setStatusBar(bar, tSite("식별된 사이트 및 예제 로그인 페이지 3종을 헤드리스 브라우저로 캡처·진단하고 있습니다.", "Capturing and evaluating login screens via headless Chromium."), false);
+    setStatusBar(bar, tSite("온톨로지 식별 Azure 사이트의 로그인 화면을 헤드리스 브라우저로 캡처·진단하고 있습니다.", "Capturing and evaluating ontology-discovered Azure login screens via headless Chromium."), false);
     fetch("/api/v4/evidence/site-login-captures/scan", {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ include_demo: true })
+      body: JSON.stringify({})
     })
       .then(function (r) { return r.json(); })
       .then(function (data) {
