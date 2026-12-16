@@ -12,8 +12,8 @@ use crate::domains::evidence::wef_vector_pdf::{
     compose_wef_report_typst, sample_report_payload, sha256_hex, CreditItem, PdfLang, PdfVariant,
 };
 use crate::repos::evidence::email_attachment_sender::{
-    inspect_mail_transport_status, send_email_with_attachments, EmailAttachment, EmailDeliveryOutcome,
-    EmailMessage,
+    hydrate_acs_config_from_db, inspect_mail_transport_status, send_email_with_attachments,
+    EmailAttachment, EmailDeliveryOutcome, EmailMessage,
 };
 use crate::repos::operations::entra_log_monitor::load_latest_entra_snapshot_value;
 use fdai_adapter_postgres::pg_quote_literal;
@@ -99,6 +99,7 @@ pub struct ReportScheduleRunReceipt {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct CreateReportScheduleInput {
+    #[serde(default)]
     pub name: String,
     #[serde(default = "default_true")]
     pub enabled: bool,
@@ -400,15 +401,78 @@ fn validate_and_normalize_recipients(raw: &[String]) -> Result<Vec<String>, Stri
     Ok(out)
 }
 
+pub struct AutoScheduleNameParams<'a> {
+    pub report_id: &'a str,
+    pub window: &'a str,
+    pub lang: &'a str,
+    pub cadence: &'a str,
+    pub weekday: u8,
+    pub day_of_month: u8,
+    pub hour: u8,
+    pub minute: u8,
+    pub attachments: &'a [String],
+}
+
+#[must_use]
+pub fn build_auto_schedule_name(p: &AutoScheduleNameParams<'_>) -> String {
+    let is_en = p.lang.eq_ignore_ascii_case("en");
+    let title = report_title_for_locale(p.report_id, is_en);
+    let cadence_tag = match p.cadence {
+        "daily" => {
+            if is_en {
+                format!("Daily {:02}:{:02}", p.hour, p.minute)
+            } else {
+                format!("매일 {:02}:{:02}", p.hour, p.minute)
+            }
+        }
+        "monthly" => {
+            let dom = p.day_of_month.clamp(1, 28);
+            if is_en {
+                format!("Monthly D{dom} {:02}:{:02}", p.hour, p.minute)
+            } else {
+                format!("매월 {dom}일 {:02}:{:02}", p.hour, p.minute)
+            }
+        }
+        _ => {
+            let wd_ko = ["일", "월", "화", "수", "목", "금", "토"];
+            let wd_en = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+            let idx = usize::from(p.weekday % 7);
+            if is_en {
+                format!("Weekly {} {:02}:{:02}", wd_en[idx], p.hour, p.minute)
+            } else {
+                format!("매주 {} {:02}:{:02}", wd_ko[idx], p.hour, p.minute)
+            }
+        }
+    };
+    let win_label = if is_en {
+        p.window.to_string()
+    } else {
+        match p.window {
+            "24h" => String::from("24시간"),
+            "7d" => String::from("7일"),
+            "30d" => String::from("30일"),
+            "90d" => String::from("90일"),
+            other => other.to_string(),
+        }
+    };
+    let att_label = match (
+        p.attachments.iter().any(|a| a == "xlsx"),
+        p.attachments.iter().any(|a| a == "pdf"),
+    ) {
+        (true, true) => "Excel+PDF",
+        (true, false) => "Excel",
+        (false, true) => "PDF",
+        (false, false) => "Report",
+    };
+    let full = format!("[{cadence_tag}] {title} ({win_label} · {att_label})");
+    full.chars().take(120).collect()
+}
+
 pub fn validate_create_input(
     input: &CreateReportScheduleInput,
     actor: &str,
     now_s: i64,
 ) -> Result<ReportEmailSchedule, String> {
-    let name = input.name.trim();
-    if name.is_empty() || name.chars().count() > 120 || name.chars().any(char::is_control) {
-        return Err(String::from("invalid_schedule_name"));
-    }
     let report_id = input.report_id.trim();
     if !ALLOWED_REPORT_IDS.contains(&report_id) {
         return Err(String::from("invalid_report_id"));
@@ -449,6 +513,26 @@ pub fn validate_create_input(
         return Err(String::from("invalid_timezone"));
     }
 
+    let raw_name = input.name.trim();
+    let name = if raw_name.is_empty() {
+        build_auto_schedule_name(&AutoScheduleNameParams {
+            report_id,
+            window: &window,
+            lang: &lang,
+            cadence: &cadence,
+            weekday: input.weekday,
+            day_of_month: input.day_of_month,
+            hour: input.hour,
+            minute: input.minute,
+            attachments: &attachments,
+        })
+    } else {
+        if raw_name.chars().count() > 120 || raw_name.chars().any(char::is_control) {
+            return Err(String::from("invalid_schedule_name"));
+        }
+        raw_name.to_string()
+    };
+
     let id_seed = format!("{now_s}:{actor}:{name}:{report_id}:{}", recipients.len());
     let digest = sha256_hex(id_seed.as_bytes());
     let short = digest.get(..12).unwrap_or("sched0000001");
@@ -466,7 +550,7 @@ pub fn validate_create_input(
 
     Ok(ReportEmailSchedule {
         id,
-        name: name.to_string(),
+        name,
         enabled: input.enabled,
         report_id: report_id.to_string(),
         window,
@@ -734,6 +818,7 @@ pub async fn execute_schedule_delivery(
     trigger: &str,
     triggered_by: &str,
 ) -> Result<(ReportScheduleRunReceipt, EmailDeliveryOutcome), String> {
+    hydrate_acs_config_from_db(db).await;
     let is_en = schedule.lang.eq_ignore_ascii_case("en");
     let locale = if is_en {
         WorkbookLocale::En
@@ -1102,6 +1187,7 @@ pub fn spawn_report_schedule_worker(db: DbHandle) {
 }
 
 pub async fn build_schedules_overview_payload(db: &DbHandle) -> Value {
+    hydrate_acs_config_from_db(db).await;
     let (schedules, storage) = load_schedules(db).await;
     let runs = load_run_history(db).await;
     let transport = inspect_mail_transport_status();
@@ -1179,6 +1265,21 @@ mod tests {
         assert_eq!(created.attachments, vec!["xlsx", "pdf"]);
         assert_eq!(created.recipients, vec!["secops@example.com", "ciso@example.com"]);
         assert!(created.id.starts_with("rep-sched-"));
+
+        let mut auto_named = valid.clone();
+        auto_named.name = String::new();
+        auto_named.cadence = String::from("daily");
+        let auto_created = validate_create_input(&auto_named, "operator-1", 1_797_379_200)?;
+        assert!(auto_created.name.starts_with("[매일 09:00]"));
+        assert!(auto_created.name.contains("Excel+PDF"));
+
+        let mut auto_en = valid.clone();
+        auto_en.name = String::new();
+        auto_en.lang = String::from("en");
+        auto_en.cadence = String::from("monthly");
+        auto_en.day_of_month = 15;
+        let auto_en_created = validate_create_input(&auto_en, "operator-1", 1_797_379_200)?;
+        assert!(auto_en_created.name.starts_with("[Monthly D15 09:00]"));
 
         let mut bad = valid;
         bad.attachments = vec![];

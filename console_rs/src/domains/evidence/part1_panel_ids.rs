@@ -128,6 +128,10 @@ pub fn router() -> Router<AppState> {
             get(api_evidence_report_schedules_list).post(api_evidence_report_schedules_create),
         )
         .route(
+            "/api/v4/evidence/reports/schedules/acs-activate",
+            post(api_evidence_report_schedules_acs_activate),
+        )
+        .route(
             "/api/v4/evidence/reports/schedules/{schedule_id}",
             patch(api_evidence_report_schedules_patch)
                 .delete(api_evidence_report_schedules_delete),

@@ -60,9 +60,9 @@ use part3_evidence_reports_export_xlsx::api_evidence_reports_export_xlsx;
 pub(crate) mod security_report_export_xlsx;
 mod report_schedules;
 use report_schedules::{
-    api_evidence_report_schedules_create, api_evidence_report_schedules_delete,
-    api_evidence_report_schedules_list, api_evidence_report_schedules_patch,
-    api_evidence_report_schedules_run_now,
+    api_evidence_report_schedules_acs_activate, api_evidence_report_schedules_create,
+    api_evidence_report_schedules_delete, api_evidence_report_schedules_list,
+    api_evidence_report_schedules_patch, api_evidence_report_schedules_run_now,
 };
 mod site_login_probe_api;
 use site_login_probe_api::{

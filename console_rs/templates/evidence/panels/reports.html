@@ -190,101 +190,115 @@
               <button type="button" class="cs-btn cs-btn-sm" id="evRepSchedRefreshBtn" data-action-surface="none">새로고침</button>
             </div>
           </div>
-          <p class="ops-muted" id="evRepSchedTransportHint" style="margin:6px 0 12px;font-size:13px">메일 발송 채널 연결 상태를 확인하고 있습니다.</p>
+          <div class="ev-sched-acs-banner" id="evRepSchedAcsBanner" role="region" aria-label="ACS 이메일 활성화 안내" hidden>
+            <div class="ev-sched-acs-copy">
+              <span class="ev-sched-acs-title" id="evRepSchedAcsTitle">Azure Communication Services (ACS) 이메일이 비활성화되어 있습니다.</span>
+              <span class="ev-sched-acs-sub" id="evRepSchedAcsSub">보고서 정기 이메일 발송을 사용하려면 ACS를 활성화하세요. 버튼을 누르면 연결된 Azure 구독에 ACS 이메일 서비스와 관리형 발신 도메인을 자동으로 구성합니다.</span>
+            </div>
+            <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="evRepSchedAcsActivateBtn" data-action-surface="none">ACS 활성화</button>
+          </div>
+          <p class="ops-muted" id="evRepSchedTransportHint" style="margin:6px 0 12px;font-size:13px" hidden>메일 발송 채널 연결 상태를 확인하고 있습니다.</p>
           <div class="ev-pdf-status-bar" id="evRepSchedFeedback" role="status" aria-live="polite" hidden></div>
 
-          <form id="evRepSchedForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;padding:12px;border:1px solid var(--border-subtle,var(--line,#e2e8f0));border-radius:8px;margin-bottom:14px">
-            <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px">
-              <span>일정 이름</span>
-              <input type="text" class="cs-input" id="evRepSchedName" maxlength="120" placeholder="예: 주간 보안 · Entra 포렌식 보고서" required>
-            </label>
-            <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px">
-              <span>대상 보고서</span>
-              <select class="cs-select" id="evRepSchedReportId">
-                <option value="security-posture-live">보안 · Entra 로그인·감사 종합 분석 보고서</option>
-                <option value="executive-brief-live">FDAI 자율 운영 현황 보고서</option>
-                <option value="audit-governance-live">운영 이력 · 위변조 점검 보고서</option>
-                <option value="retention-policy-live">운영 데이터 보관 정책 보고서</option>
-                <option value="ontology-scope-inventory-live">연결 구독 · 리소스 그룹 범위 보고서</option>
-              </select>
-            </label>
-            <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px">
-              <span>집계 기간</span>
-              <select class="cs-select" id="evRepSchedWindow">
-                <option value="24h">최근 24시간</option>
-                <option value="7d" selected>최근 7일</option>
-                <option value="30d">최근 30일</option>
-                <option value="90d">최근 90일</option>
-              </select>
-            </label>
-            <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px">
-              <span>보고서 언어 · PDF 형식</span>
-              <div style="display:flex;gap:6px">
-                <select class="cs-select" id="evRepSchedLang" style="flex:1">
-                  <option value="ko" selected>한국어 (KO)</option>
-                  <option value="en">English (EN)</option>
+          <form id="evRepSchedForm" class="ev-sched-form">
+            <div class="ev-sched-row ev-sched-row-report">
+              <label class="ev-sched-field">
+                <span>대상 보고서</span>
+                <select class="cs-select" id="evRepSchedReportId">
+                  <option value="security-posture-live">보안 · Entra 로그인·감사 종합 분석 보고서</option>
+                  <option value="executive-brief-live">FDAI 자율 운영 현황 보고서</option>
+                  <option value="audit-governance-live">운영 이력 · 위변조 점검 보고서</option>
+                  <option value="retention-policy-live">운영 데이터 보관 정책 보고서</option>
+                  <option value="ontology-scope-inventory-live">연결 구독 · 리소스 그룹 범위 보고서</option>
                 </select>
-                <select class="cs-select" id="evRepSchedPdfVariant" style="flex:1">
-                  <option value="detailed" selected>상세 PDF</option>
-                  <option value="executive">요약 PDF</option>
+              </label>
+              <label class="ev-sched-field">
+                <span>집계 기간</span>
+                <select class="cs-select" id="evRepSchedWindow">
+                  <option value="24h">최근 24시간</option>
+                  <option value="7d" selected>최근 7일</option>
+                  <option value="30d">최근 30일</option>
+                  <option value="90d">최근 90일</option>
                 </select>
+              </label>
+              <div class="ev-sched-field">
+                <span>보고서 언어 · PDF 형식</span>
+                <div class="ev-sched-pair">
+                  <select class="cs-select" id="evRepSchedLang" aria-label="보고서 언어">
+                    <option value="ko" selected>한국어 (KO)</option>
+                    <option value="en">English (EN)</option>
+                  </select>
+                  <select class="cs-select" id="evRepSchedPdfVariant" aria-label="PDF 형식">
+                    <option value="detailed" selected>상세 PDF</option>
+                    <option value="executive">요약 PDF</option>
+                  </select>
+                </div>
               </div>
-            </label>
-            <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px">
-              <span>발송 주기</span>
-              <select class="cs-select" id="evRepSchedCadence">
-                <option value="daily">매일</option>
-                <option value="weekly" selected>매주</option>
-                <option value="monthly">매월</option>
-              </select>
-            </label>
-            <label id="evRepSchedWeekdayWrap" style="display:flex;flex-direction:column;gap:4px;font-size:12.5px">
-              <span>발송 요일</span>
-              <select class="cs-select" id="evRepSchedWeekday">
-                <option value="1" selected>월요일</option>
-                <option value="2">화요일</option>
-                <option value="3">수요일</option>
-                <option value="4">목요일</option>
-                <option value="5">금요일</option>
-                <option value="6">토요일</option>
-                <option value="0">일요일</option>
-              </select>
-            </label>
-            <label id="evRepSchedDomWrap" style="display:flex;flex-direction:column;gap:4px;font-size:12.5px" hidden>
-              <span>발송 일자 (1~28일)</span>
-              <input type="number" class="cs-input" id="evRepSchedDom" min="1" max="28" value="1">
-            </label>
-            <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px">
-              <span>발송 시각 · 시간대</span>
-              <div style="display:flex;gap:6px">
-                <input type="time" class="cs-input" id="evRepSchedTime" value="09:00" style="flex:1">
-                <select class="cs-select" id="evRepSchedTz" style="flex:1">
+            </div>
+
+            <div class="ev-sched-row ev-sched-row-cadence">
+              <label class="ev-sched-field">
+                <span>발송 주기</span>
+                <select class="cs-select" id="evRepSchedCadence">
+                  <option value="daily">매일</option>
+                  <option value="weekly" selected>매주</option>
+                  <option value="monthly">매월</option>
+                </select>
+              </label>
+              <label class="ev-sched-field" id="evRepSchedWeekdayWrap">
+                <span>발송 요일</span>
+                <select class="cs-select" id="evRepSchedWeekday">
+                  <option value="1" selected>월요일</option>
+                  <option value="2">화요일</option>
+                  <option value="3">수요일</option>
+                  <option value="4">목요일</option>
+                  <option value="5">금요일</option>
+                  <option value="6">토요일</option>
+                  <option value="0">일요일</option>
+                </select>
+              </label>
+              <label class="ev-sched-field" id="evRepSchedDomWrap" hidden>
+                <span>발송 일자 (1~28일)</span>
+                <input type="number" class="cs-input" id="evRepSchedDom" min="1" max="28" value="1">
+              </label>
+              <label class="ev-sched-field">
+                <span>발송 시각</span>
+                <input type="time" class="cs-input" id="evRepSchedTime" value="09:00">
+              </label>
+              <label class="ev-sched-field">
+                <span>시간대</span>
+                <select class="cs-select" id="evRepSchedTz">
                   <option value="Asia/Seoul" selected>Asia/Seoul (KST)</option>
                   <option value="UTC">UTC</option>
                   <option value="Asia/Tokyo">Asia/Tokyo (JST)</option>
                   <option value="America/New_York">America/New_York</option>
                 </select>
-              </div>
-            </label>
-            <div style="display:flex;flex-direction:column;gap:6px;font-size:12.5px">
-              <span>첨부 파일 형식 (복수 선택)</span>
-              <div style="display:flex;align-items:center;gap:14px;min-height:34px">
-                <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
-                  <input type="checkbox" id="evRepSchedAttXlsx" checked>
-                  <span>Excel (.xlsx)</span>
-                </label>
-                <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
-                  <input type="checkbox" id="evRepSchedAttPdf" checked>
-                  <span>벡터 PDF (.pdf)</span>
-                </label>
+              </label>
+              <div class="ev-sched-field">
+                <span>첨부 파일 형식 (복수 선택)</span>
+                <div class="ev-sched-checks">
+                  <label class="ev-sched-check-item">
+                    <input type="checkbox" id="evRepSchedAttXlsx" checked>
+                    <span>Excel (.xlsx)</span>
+                  </label>
+                  <label class="ev-sched-check-item">
+                    <input type="checkbox" id="evRepSchedAttPdf" checked>
+                    <span>벡터 PDF (.pdf)</span>
+                  </label>
+                </div>
               </div>
             </div>
-            <label style="grid-column:1 / -1;display:flex;flex-direction:column;gap:4px;font-size:12.5px">
+
+            <label class="ev-sched-field">
               <span>수신자 이메일 (쉼표 또는 줄바꿈 구분, 최대 20명)</span>
               <input type="text" class="cs-input" id="evRepSchedRecipients" placeholder="secops@example.com, cloud-lead@example.com" required>
             </label>
-            <div style="grid-column:1 / -1;display:flex;justify-content:flex-end;gap:8px;align-items:center">
-              <span class="ops-muted" style="font-size:12px;margin-right:auto">Zero-PII 가명화 기준이 적용되며, 저장 즉시 백그라운드 스케줄러에 등록됩니다.</span>
+
+            <div class="ev-sched-footer">
+              <div class="ev-sched-meta-col">
+                <span class="ev-sched-auto-name">자동 생성 일정명: <strong id="evRepSchedAutoNameVal">[매주 월 09:00] 보안 · Entra 로그인·감사 종합 분석 보고서 (7일 · Excel+PDF)</strong></span>
+                <span class="ops-muted" style="font-size:12px">일정 이름은 선택한 보고서·주기에 따라 자동으로 지정되며, Zero-PII 가명화 기준이 적용됩니다.</span>
+              </div>
               <button type="submit" class="cs-btn cs-btn-sm cs-btn-accent" id="evRepSchedSubmitBtn">정기 발송 일정 등록</button>
             </div>
           </form>

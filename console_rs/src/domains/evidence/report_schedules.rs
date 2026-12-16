@@ -12,6 +12,9 @@ use serde_json::json;
 
 use super::*;
 use crate::mutation_auth::{verify_mutation_auth, MutationAuthPolicy};
+use crate::repos::evidence::acs_email_activator::{
+    activate_acs_email_one_click, AcsActivateRequest,
+};
 use crate::repos::evidence::report_schedules::{
     apply_patch_input, build_schedules_overview_payload, compute_next_run_epoch_s,
     execute_schedule_delivery, format_utc_rfc3339, load_schedules, now_epoch_s, save_schedules,
@@ -358,5 +361,77 @@ pub(super) async fn api_evidence_report_schedules_run_now(
                 "detail": err,
             }),
         ),
+    }
+}
+
+pub(super) async fn api_evidence_report_schedules_acs_activate(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Option<Json<AcsActivateRequest>>,
+) -> Response {
+    let actor = match verify_schedule_write_actor(&headers, state.db.is_configured()).await {
+        Ok(a) => a,
+        Err(resp) => return *resp,
+    };
+
+    let req = body.map(|Json(v)| v).unwrap_or_default();
+    if req.confirmed == Some(false) {
+        return json_api_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "schema_version": SCHEMA_VERSION,
+                "domain": "evidence",
+                "panel": "reports",
+                "ok": false,
+                "error": "activation_not_confirmed",
+                "detail": "Operator confirmation is required to activate Azure Communication Services Email.",
+            }),
+        );
+    }
+
+    match activate_acs_email_one_click(&state.db, state.workspace_root.as_path(), &actor, &req)
+        .await
+    {
+        Ok(outcome) => json_api_response(
+            StatusCode::OK,
+            json!({
+                "schema_version": SCHEMA_VERSION,
+                "domain": "evidence",
+                "panel": "reports",
+                "ok": true,
+                "status": "activated",
+                "reused_existing": outcome.reused_existing,
+                "storage": outcome.storage,
+                "local_env_updated": outcome.local_env_updated,
+                "acs": {
+                    "resource_group": outcome.resource_group,
+                    "acs_name": outcome.acs_name,
+                    "email_service_name": outcome.email_service_name,
+                    "domain_name": outcome.domain_name,
+                    "endpoint": outcome.endpoint,
+                    "sender_masked": outcome.sender_masked,
+                    "subscription_name": outcome.subscription_name,
+                },
+                "mail_transport": outcome.mail_transport,
+            }),
+        ),
+        Err((code, detail)) => {
+            let status = if code == "az_not_logged_in" || code == "invalid_azure_subscription" {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
+            json_api_response(
+                status,
+                json!({
+                    "schema_version": SCHEMA_VERSION,
+                    "domain": "evidence",
+                    "panel": "reports",
+                    "ok": false,
+                    "error": code,
+                    "detail": detail,
+                }),
+            )
+        }
     }
 }

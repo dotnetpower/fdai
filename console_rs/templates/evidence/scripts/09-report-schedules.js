@@ -7,6 +7,11 @@
       var form = document.getElementById("evRepSchedForm");
       var transportBadge = document.getElementById("evRepSchedTransportBadge");
       var transportHint = document.getElementById("evRepSchedTransportHint");
+      var acsBanner = document.getElementById("evRepSchedAcsBanner");
+      var acsTitle = document.getElementById("evRepSchedAcsTitle");
+      var acsSub = document.getElementById("evRepSchedAcsSub");
+      var acsActivateBtn = document.getElementById("evRepSchedAcsActivateBtn");
+      var autoNameValEl = document.getElementById("evRepSchedAutoNameVal");
       var listBody = document.getElementById("evRepSchedTableBody");
       var runsBody = document.getElementById("evRepSchedRunsBody");
       var feedbackEl = document.getElementById("evRepSchedFeedback");
@@ -18,6 +23,7 @@
       var refreshBtn = document.getElementById("evRepSchedRefreshBtn");
 
       var schedBusy = false;
+      var acsBusy = false;
 
       function tr(ko, en) {
         if (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function") {
@@ -33,10 +39,58 @@
         feedbackEl.textContent = msg || "";
       }
 
+      function computeAutoScheduleName() {
+        var repId = (reportSel && reportSel.value) || "security-posture-live";
+        var winVal = (document.getElementById("evRepSchedWindow") || {}).value || "7d";
+        var langVal = (document.getElementById("evRepSchedLang") || {}).value || "ko";
+        var cadVal = (cadenceSel && cadenceSel.value) || "weekly";
+        var wdVal = Number((document.getElementById("evRepSchedWeekday") || {}).value || 1) % 7;
+        var domVal = Math.max(1, Math.min(28, Number((document.getElementById("evRepSchedDom") || {}).value || 1)));
+        var timeVal = String((document.getElementById("evRepSchedTime") || {}).value || "09:00");
+        var tp = timeVal.split(":");
+        var hh = String(Number(tp[0] || 9)).padStart(2, "0");
+        var mm = String(Number(tp[1] || 0)).padStart(2, "0");
+        var hasXlsx = Boolean((document.getElementById("evRepSchedAttXlsx") || {}).checked);
+        var hasPdf = Boolean((document.getElementById("evRepSchedAttPdf") || {}).checked);
+        var isEn = String(langVal).toLowerCase() === "en";
+        var titleMapKo = {
+          "security-posture-live": "보안 · Entra 로그인·감사 종합 분석 보고서",
+          "audit-governance-live": "운영 이력 · 위변조 점검 보고서",
+          "retention-policy-live": "운영 데이터 보관 정책 보고서",
+          "ontology-scope-inventory-live": "연결 구독 · 리소스 그룹 범위 보고서",
+          "executive-brief-live": "FDAI 자율 운영 현황 보고서"
+        };
+        var titleMapEn = {
+          "security-posture-live": "Security & Entra Log Forensics Report",
+          "audit-governance-live": "Operations History & Integrity Report",
+          "retention-policy-live": "Operational Data Retention Policy Report",
+          "ontology-scope-inventory-live": "Connected Subscription & Scope Report",
+          "executive-brief-live": "FDAI Autonomous Operations Executive Report"
+        };
+        var title = (isEn ? titleMapEn[repId] : titleMapKo[repId]) || reportLabel(repId);
+        var wdKo = ["일", "월", "화", "수", "목", "금", "토"];
+        var wdEn = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        var cadTag = cadVal === "daily"
+          ? (isEn ? "Daily " + hh + ":" + mm : "매일 " + hh + ":" + mm)
+          : cadVal === "monthly"
+            ? (isEn ? "Monthly D" + domVal + " " + hh + ":" + mm : "매월 " + domVal + "일 " + hh + ":" + mm)
+            : (isEn ? "Weekly " + wdEn[wdVal] + " " + hh + ":" + mm : "매주 " + wdKo[wdVal] + " " + hh + ":" + mm);
+        var winKoMap = { "24h": "24시간", "7d": "7일", "30d": "30일", "90d": "90일" };
+        var winLabel = isEn ? winVal : (winKoMap[winVal] || winVal);
+        var attLabel = hasXlsx && hasPdf ? "Excel+PDF" : hasXlsx ? "Excel" : hasPdf ? "PDF" : "Report";
+        return "[" + cadTag + "] " + title + " (" + winLabel + " · " + attLabel + ")";
+      }
+
+      function updateAutoNamePreview() {
+        if (!autoNameValEl) return;
+        autoNameValEl.textContent = computeAutoScheduleName();
+      }
+
       function syncCadenceFields() {
         var cad = cadenceSel ? cadenceSel.value : "weekly";
         if (weekdayWrap) weekdayWrap.hidden = cad !== "weekly";
         if (domWrap) domWrap.hidden = cad !== "monthly";
+        updateAutoNamePreview();
       }
 
       function reportLabel(id) {
@@ -81,7 +135,7 @@
           case "sent":
             return { tone: "tone-live", text: tr("발송 완료", "Sent") };
           case "dry_run_unconfigured":
-            return { tone: "tone-human", text: tr("첨부 생성 완료 (메일 채널 미설정)", "Rendered (Mail Unconfigured)") };
+            return { tone: "tone-human", text: tr("첨부 검증 완료 (ACS 비활성)", "Verified (ACS Inactive)") };
           case "failed":
             return { tone: "tone-sec", text: tr("발송 실패", "Failed") };
           default:
@@ -107,28 +161,113 @@
       }
 
       function renderTransport(t) {
-        if (!transportBadge || !transportHint) return;
+        if (!transportBadge) return;
         var active = (t && t.active_transport) || "unconfigured";
         var configured = Boolean(t && t.configured);
         transportBadge.className = "cs-badge " + (configured ? "tone-live" : "tone-human");
         transportBadge.textContent = "";
         transportBadge.appendChild(mkEl("span", { className: "cs-dot" }));
         var labelMap = {
-          acs_email: tr("Azure Communication Services 연동됨", "Azure Communication Services Ready"),
+          acs_email: tr("ACS 이메일 활성화됨", "ACS Email Active"),
           graph_mail: tr("Microsoft Graph Mail 연동됨", "Microsoft Graph Mail Ready"),
           smtp: tr("SMTP 메일 서버 연동됨", "SMTP Relay Ready"),
-          unconfigured: tr("메일 발송 채널 미설정 (첨부 사전 생성 가능)", "Mail Transport Unconfigured (Dry-Run Ready)")
+          unconfigured: tr("ACS 이메일 비활성화", "ACS Email Inactive")
         };
         transportBadge.appendChild(document.createTextNode(labelMap[active] || active));
-        transportHint.textContent = configured
-          ? tr(
-              "발신 주소: " + ((t && t.sender_masked) || "-") + " · 첨부파일(Excel/PDF)을 실측 생성해 자동 발송합니다.",
-              "Sender: " + ((t && t.sender_masked) || "-") + " · Generates and emails real Excel/PDF attachments."
-            )
-          : tr(
-              "실제 이메일 발송을 활성화하려면 환경변수(FDAI_ACS_EMAIL_ENDPOINT + FDAI_ACS_EMAIL_SENDER, FDAI_GRAPH_MAIL_SENDER, 또는 FDAI_SMTP_HOST + FDAI_SMTP_FROM)를 설정하세요. 설정 전에도 '지금 발송'으로 Excel·PDF 첨부 생성 및 SHA-256 무결성을 점검할 수 있습니다.",
-              "Configure FDAI_ACS_EMAIL_ENDPOINT + FDAI_ACS_EMAIL_SENDER, FDAI_GRAPH_MAIL_SENDER, or FDAI_SMTP_HOST + FDAI_SMTP_FROM to enable live delivery. You can still test real Excel/PDF generation and SHA-256 receipts via 'Send Now'."
+        if (acsBanner) {
+          acsBanner.hidden = configured;
+        }
+        if (acsTitle) {
+          acsTitle.textContent = tr(
+            "Azure Communication Services (ACS) 이메일이 비활성화되어 있습니다.",
+            "Azure Communication Services (ACS) Email is currently disabled."
+          );
+        }
+        if (acsSub) {
+          acsSub.textContent = tr(
+            "보고서 정기 이메일 발송을 사용하려면 ACS를 활성화하세요. 버튼을 누르면 연결된 Azure 구독에 ACS 이메일 서비스와 관리형 발신 도메인을 자동으로 구성합니다.",
+            "Activate ACS to enable scheduled report emails. Clicking Activate automatically provisions and links an ACS Email service with an Azure-managed sender domain in your active Azure subscription."
+          );
+        }
+        if (acsActivateBtn && !acsBusy) {
+          acsActivateBtn.textContent = tr("ACS 활성화", "Activate ACS");
+        }
+        if (transportHint) {
+          transportHint.hidden = !configured;
+          if (configured) {
+            var acsRes = t && t.acs_resource && t.acs_resource.acs_name
+              ? " · " + t.acs_resource.acs_name
+              : "";
+            transportHint.textContent = tr(
+              "발신 주소: " + ((t && t.sender_masked) || "-") + acsRes + " · Excel·PDF 첨부 보고서를 자동 발송합니다.",
+              "Sender: " + ((t && t.sender_masked) || "-") + acsRes + " · Automatically delivers Excel & PDF report attachments."
             );
+          }
+        }
+      }
+
+      function activateAcsEmail() {
+        if (acsBusy) return;
+        acsBusy = true;
+        if (acsActivateBtn) {
+          acsActivateBtn.disabled = true;
+          acsActivateBtn.textContent = tr("ACS 활성화 중...", "Activating ACS...");
+        }
+        setFeedback(
+          "busy",
+          tr(
+            "연결된 Azure 구독에서 ACS 이메일 서비스와 관리형 발신 도메인을 자동으로 구성·연결하고 있습니다 (약 30~60초 소요)...",
+            "Automatically configuring and linking ACS Email Service and Azure-managed sender domain in your Azure subscription (30–60s)..."
+          )
+        );
+        fetch("/api/v4/evidence/reports/schedules/acs-activate", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ confirmed: true })
+        })
+          .then(function (resp) {
+            return resp.json().then(function (body) {
+              return { ok: resp.ok, body: body };
+            });
+          })
+          .then(function (res) {
+            if (!res.ok || !res.body || !res.body.ok) {
+              var errCode = (res.body && res.body.error) || "acs_activate_failed";
+              var detail = (res.body && res.body.detail) || errCode;
+              var friendly = errCode === "az_not_logged_in"
+                ? tr("Azure CLI 로그인이 필요합니다. 터미널에서 `az login` 후 다시 'ACS 활성화'를 눌러 주세요.", "Azure CLI login is required. Run `az login` and click Activate ACS again.")
+                : tr("ACS 활성화에 실패했습니다: ", "ACS activation failed: ") + detail;
+              setFeedback("error", friendly);
+            } else {
+              var acs = res.body.acs || {};
+              if (res.body.mail_transport) {
+                renderTransport(res.body.mail_transport);
+              }
+              var msg = res.body.reused_existing
+                ? tr(
+                    "기존 ACS 이메일 서비스(" + (acs.acs_name || "ACS") + " · " + (acs.sender_masked || "-") + ")를 자동 연결해 활성화했습니다.",
+                    "Connected and activated existing ACS Email (" + (acs.acs_name || "ACS") + " · " + (acs.sender_masked || "-") + ")."
+                  )
+                : tr(
+                    "ACS 이메일 활성화가 완료되었습니다 (" + (acs.acs_name || "ACS") + " · " + (acs.sender_masked || "-") + "). 이제 보고서 이메일을 발송할 수 있습니다.",
+                    "ACS Email activated (" + (acs.acs_name || "ACS") + " · " + (acs.sender_masked || "-") + "). Live email delivery is now ready."
+                  );
+              setFeedback("done", msg);
+              loadSchedules();
+            }
+          })
+          .catch(function (err) {
+            window.__fdaiReportDiag?.("evidence-schedules-acs", err);
+            setFeedback("error", tr("네트워크 오류로 ACS 활성화 요청을 완료하지 못했습니다.", "Network error while activating ACS Email."));
+          })
+          .finally(function () {
+            acsBusy = false;
+            if (acsActivateBtn) {
+              acsActivateBtn.disabled = false;
+              acsActivateBtn.textContent = tr("ACS 활성화", "Activate ACS");
+            }
+          });
       }
 
       function renderSchedules(items) {
@@ -315,7 +454,12 @@
               var rec = res.body.receipt || {};
               var msg = rec.status === "sent"
                 ? tr("이메일 첨부 발송이 완료되었습니다 (" + (rec.attachments || []).length + "개 파일).", "Email with " + (rec.attachments || []).length + " attachment(s) sent.")
-                : tr("첨부 파일 생성 및 SHA-256 검증 완료: ", "Attachments generated & verified: ") + (rec.detail || rec.status);
+                : rec.status === "dry_run_unconfigured"
+                  ? tr(
+                      "ACS 이메일이 비활성화되어 있어 첨부 파일(" + (rec.attachments || []).length + "개) 생성 및 SHA-256 무결성 검증만 완료했습니다. 상단의 'ACS 활성화' 버튼을 눌러 실제 발송을 활성화하세요.",
+                      "ACS Email is disabled, so " + (rec.attachments || []).length + " attachment(s) were generated and SHA-256 verified only. Click 'Activate ACS' above to enable delivery."
+                    )
+                  : tr("첨부 파일 생성 및 검증 완료: ", "Attachments generated & verified: ") + (rec.detail || rec.status);
               setFeedback("done", msg);
               loadSchedules();
             }
@@ -370,6 +514,27 @@
         cadenceSel.addEventListener("change", syncCadenceFields);
         syncCadenceFields();
       }
+      [
+        "evRepSchedReportId",
+        "evRepSchedWindow",
+        "evRepSchedLang",
+        "evRepSchedWeekday",
+        "evRepSchedDom",
+        "evRepSchedTime",
+        "evRepSchedAttXlsx",
+        "evRepSchedAttPdf"
+      ].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) {
+          el.addEventListener("change", updateAutoNamePreview);
+          el.addEventListener("input", updateAutoNamePreview);
+        }
+      });
+      updateAutoNamePreview();
+
+      if (acsActivateBtn) {
+        acsActivateBtn.addEventListener("click", activateAcsEmail);
+      }
 
       if (toggleBtn) {
         toggleBtn.addEventListener("click", function () {
@@ -378,6 +543,7 @@
             var opt = reportSel.querySelector('option[value="' + repState.selectedId + '"]');
             if (opt) reportSel.value = repState.selectedId;
           }
+          updateAutoNamePreview();
           section.scrollIntoView({ behavior: "smooth", block: "start" });
           loadSchedules();
         });
@@ -393,7 +559,6 @@
         form.addEventListener("submit", function (ev) {
           ev.preventDefault();
           if (schedBusy) return;
-          var nameVal = (document.getElementById("evRepSchedName") || {}).value || "";
           var repIdVal = (reportSel && reportSel.value) || "security-posture-live";
           var winVal = (document.getElementById("evRepSchedWindow") || {}).value || "7d";
           var langVal = (document.getElementById("evRepSchedLang") || {}).value || "ko";
@@ -436,7 +601,6 @@
             credentials: "same-origin",
             headers: { "Content-Type": "application/json", Accept: "application/json" },
             body: JSON.stringify({
-              name: nameVal.trim() || reportLabel(repIdVal),
               enabled: true,
               report_id: repIdVal,
               window: winVal,
@@ -463,9 +627,8 @@
                 var code = (res.body && res.body.error) || "create_failed";
                 setFeedback("error", tr("일정 등록에 실패했습니다: ", "Failed to save schedule: ") + code);
               } else {
-                setFeedback("done", tr("정기 이메일 발송 일정이 등록되었습니다.", "Scheduled report email saved."));
-                var nameInput = document.getElementById("evRepSchedName");
-                if (nameInput) nameInput.value = "";
+                var createdName = (res.body.schedule && res.body.schedule.name) || computeAutoScheduleName();
+                setFeedback("done", tr("정기 발송 일정이 자동 명명되어 등록되었습니다: ", "Scheduled report registered automatically: ") + createdName);
                 loadSchedules();
               }
             })

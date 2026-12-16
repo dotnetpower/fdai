@@ -70,7 +70,6 @@ async fn security_posture_report_exports_xlsx_and_vector_pdf_and_entra_api_works
     assert!(entra_json["recent_signals"].as_array().is_some_and(|a| !a.is_empty()));
 
     let create_body = serde_json::json!({
-        "name": "주간 보안 · Entra 보고서 테스트",
         "enabled": true,
         "report_id": "security-posture-live",
         "window": "7d",
@@ -101,10 +100,32 @@ async fn security_posture_report_exports_xlsx_and_vector_pdf_and_entra_api_works
     assert_eq!(create_resp.status(), StatusCode::CREATED);
     let created_json: Value =
         serde_json::from_slice(&create_resp.into_body().collect().await?.to_bytes())?;
+    let sched_name = created_json["schedule"]["name"]
+        .as_str()
+        .ok_or("missing auto-generated schedule name")?;
+    assert!(
+        sched_name.starts_with("[매주 월 09:00]"),
+        "unexpected auto-generated schedule name: {sched_name}"
+    );
     let sched_id = created_json["schedule"]["id"]
         .as_str()
         .ok_or("missing created schedule id")?
         .to_string();
+
+    // Verify ACS activation endpoint rejects unconfirmed requests and enforces auth cleanly.
+    let acs_reject = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v4/evidence/reports/schedules/acs-activate")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::HOST, "127.0.0.1:5290")
+                .header(header::ORIGIN, "http://127.0.0.1:5290")
+                .body(Body::from(serde_json::json!({ "confirmed": false }).to_string()))?,
+        )
+        .await?;
+    assert_eq!(acs_reject.status(), StatusCode::BAD_REQUEST);
 
     let run_resp = app
         .clone()

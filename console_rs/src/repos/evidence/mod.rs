@@ -41,6 +41,7 @@ pub use part3_browser_evidence::{
 };
 mod part4_reports_detailed;
 pub use part4_reports_detailed::fetch_reports_detailed;
+pub mod acs_email_activator;
 pub mod email_attachment_sender;
 pub mod report_schedules;
 pub mod site_login_probe;

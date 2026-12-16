@@ -12,6 +12,8 @@
 //! - Rejects CR/LF/NUL header injection in sender, recipients, subject, attachment filename, and content type.
 //! - Enforces `https://` for ACS Email endpoints and blocks redirects on outbound API calls.
 
+use crate::db::{cell_str, DbHandle};
+use fdai_adapter_postgres::pg_quote_literal;
 use fdai_http_runtime::base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use fdai_http_runtime::http_body_util::{BodyExt as _, Full as HrFull, Limited as HrLimited};
 use fdai_http_runtime::hyper::{body::Bytes as HrBytes, Method as HrMethod, Request as HrRequest};
@@ -25,6 +27,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::env;
 use std::fmt::Write as _;
+use std::path::Path;
+use std::sync::{OnceLock, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::TcpStream;
@@ -32,6 +36,196 @@ use tokio::time::timeout;
 
 const MAIL_IO_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_HTTP_RESPONSE_BYTES: usize = 256 * 1024;
+pub const ACS_MAIL_CONFIG_KV_KEY: &str = "settings:evidence:acs-mail-config:v1";
+
+/// Non-secret Azure Communication Services Email configuration persisted in PostgreSQL `state_kv`
+/// and cached in memory so one-click activation takes effect immediately without server restart.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PersistedAcsMailConfig {
+    pub endpoint: String,
+    pub sender: String,
+    #[serde(default)]
+    pub resource_group: String,
+    #[serde(default)]
+    pub acs_name: String,
+    #[serde(default)]
+    pub email_service_name: String,
+    #[serde(default)]
+    pub domain_name: String,
+    #[serde(default)]
+    pub subscription_id: String,
+    #[serde(default)]
+    pub activated_at_utc: String,
+    #[serde(default)]
+    pub activated_by: String,
+}
+
+static RUNTIME_ACS_CONFIG: OnceLock<RwLock<Option<PersistedAcsMailConfig>>> = OnceLock::new();
+
+fn runtime_acs_store() -> &'static RwLock<Option<PersistedAcsMailConfig>> {
+    RUNTIME_ACS_CONFIG.get_or_init(|| RwLock::new(None))
+}
+
+pub fn set_runtime_acs_config(cfg: Option<PersistedAcsMailConfig>) {
+    if let Ok(mut guard) = runtime_acs_store().write() {
+        *guard = cfg;
+    }
+}
+
+#[must_use]
+pub fn get_runtime_acs_config() -> Option<PersistedAcsMailConfig> {
+    runtime_acs_store()
+        .read()
+        .ok()
+        .and_then(|g| g.clone())
+}
+
+#[must_use]
+pub fn is_valid_acs_endpoint(ep: &str) -> bool {
+    let t = ep.trim();
+    t.starts_with("https://")
+        && t.len() <= 256
+        && !has_header_control_chars(t)
+        && !t.contains('?')
+        && !t.contains('#')
+}
+
+#[must_use]
+pub fn mask_sender_address(sender: &str) -> String {
+    let trimmed = sender.trim();
+    let Some((local, domain)) = trimmed.split_once('@') else {
+        return String::from("***");
+    };
+    if let Some(sub) = domain.strip_suffix(".azurecomm.net") {
+        let tail: String = sub
+            .chars()
+            .rev()
+            .take(4)
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect();
+        return format!("{local}@***{tail}.azurecomm.net");
+    }
+    let local_prefix: String = local.chars().take(2).collect();
+    format!("{local_prefix}***@{domain}")
+}
+
+fn parse_env_file_value(path: &Path, key: &str) -> Option<String> {
+    let content = std::fs::read_to_string(path).ok()?;
+    for raw_line in content.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let candidate = trimmed.strip_prefix("export ").map_or(trimmed, str::trim);
+        if let Some((k, v)) = candidate.split_once('=') {
+            if k.trim() == key {
+                let unquoted = v.trim().trim_matches('"').trim_matches('\'').trim();
+                if !unquoted.is_empty() {
+                    return Some(unquoted.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn read_local_runtime_env_pair() -> Option<(String, String)> {
+    if cfg!(test) {
+        return None;
+    }
+    let candidates = [
+        Path::new(".fdai/local-runtime.env").to_path_buf(),
+        Path::new("../.fdai/local-runtime.env").to_path_buf(),
+    ];
+    for p in candidates {
+        if let (Some(ep), Some(sender)) = (
+            parse_env_file_value(&p, "FDAI_ACS_EMAIL_ENDPOINT"),
+            parse_env_file_value(&p, "FDAI_ACS_EMAIL_SENDER"),
+        ) {
+            if is_valid_acs_endpoint(&ep) && is_valid_email_addr(&sender) {
+                return Some((ep, sender));
+            }
+        }
+    }
+    None
+}
+
+#[must_use]
+fn resolve_effective_acs_config() -> Option<(String, String, Option<PersistedAcsMailConfig>)> {
+    if let (Some(ep), Some(sender)) = (
+        read_trimmed_env("FDAI_ACS_EMAIL_ENDPOINT"),
+        read_trimmed_env("FDAI_ACS_EMAIL_SENDER"),
+    ) {
+        if is_valid_acs_endpoint(&ep) && is_valid_email_addr(&sender) {
+            return Some((ep, sender, get_runtime_acs_config()));
+        }
+    }
+    if let Some(cfg) = get_runtime_acs_config() {
+        if is_valid_acs_endpoint(&cfg.endpoint) && is_valid_email_addr(&cfg.sender) {
+            return Some((cfg.endpoint.clone(), cfg.sender.clone(), Some(cfg)));
+        }
+    }
+    if let Some((ep, sender)) = read_local_runtime_env_pair() {
+        return Some((ep, sender, None));
+    }
+    None
+}
+
+/// Hydrates persisted ACS Email configuration from PostgreSQL `state_kv` into runtime memory.
+pub async fn hydrate_acs_config_from_db(db: &DbHandle) {
+    if !db.is_configured() {
+        return;
+    }
+    if get_runtime_acs_config().is_some() {
+        return;
+    }
+    let q_key = pg_quote_literal(ACS_MAIL_CONFIG_KV_KEY);
+    let sql = format!("SELECT value::text FROM state_kv WHERE key = {q_key} LIMIT 1");
+    let Ok(res) = db.query_single_readonly(&sql).await else {
+        return;
+    };
+    let Some(row) = res.rows.first() else {
+        return;
+    };
+    let text = cell_str(row, 0);
+    if let Ok(cfg) = serde_json::from_str::<PersistedAcsMailConfig>(&text) {
+        if is_valid_acs_endpoint(&cfg.endpoint) && is_valid_email_addr(&cfg.sender) {
+            set_runtime_acs_config(Some(cfg));
+        }
+    }
+}
+
+/// Persists non-secret ACS Email configuration to runtime memory and PostgreSQL `state_kv`.
+pub async fn persist_acs_config_to_db(
+    db: &DbHandle,
+    cfg: &PersistedAcsMailConfig,
+    actor: &str,
+    idem_key: &str,
+) -> Result<&'static str, String> {
+    if !is_valid_acs_endpoint(&cfg.endpoint) {
+        return Err(String::from("invalid_acs_endpoint"));
+    }
+    if !is_valid_email_addr(&cfg.sender) {
+        return Err(String::from("invalid_acs_sender"));
+    }
+    set_runtime_acs_config(Some(cfg.clone()));
+    if db.settings_mutations_allowed() {
+        let serialized = serde_json::to_string(cfg).map_err(|e| format!("acs_serialize_failed: {e}"))?;
+        db.execute_audited_kv_mutation(
+            ACS_MAIL_CONFIG_KV_KEY,
+            &serialized,
+            actor,
+            "evidence.acs_email.activate",
+            idem_key,
+        )
+        .await?;
+        Ok("postgres-audited")
+    } else {
+        Ok("memory-ephemeral")
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct EmailAttachment {
@@ -58,16 +252,14 @@ pub struct EmailDeliveryOutcome {
     pub attachments_summary: Vec<Value>,
 }
 
-/// Inspects mail transport environment configuration without ever exposing secret values.
+/// Inspects mail transport configuration without ever exposing secret values.
 pub fn inspect_mail_transport_status() -> Value {
-    let acs_endpoint = read_trimmed_env("FDAI_ACS_EMAIL_ENDPOINT");
-    let acs_sender = read_trimmed_env("FDAI_ACS_EMAIL_SENDER");
-    let acs_ready = acs_endpoint
-        .as_deref()
-        .is_some_and(|ep| ep.starts_with("https://") && !has_header_control_chars(ep))
-        && acs_sender
-            .as_deref()
-            .is_some_and(is_valid_email_addr);
+    let resolved_acs = resolve_effective_acs_config();
+    let acs_ready = resolved_acs.is_some();
+    let acs_sender_masked = resolved_acs
+        .as_ref()
+        .map(|(_, sender, _)| mask_sender_address(sender));
+    let acs_meta = resolved_acs.as_ref().and_then(|(_, _, meta)| meta.as_ref());
 
     let graph_sender = read_trimmed_env("FDAI_GRAPH_MAIL_SENDER");
     let graph_ready = graph_sender
@@ -95,32 +287,44 @@ pub fn inspect_mail_transport_status() -> Value {
         .is_some_and(|h| !has_header_control_chars(h))
         && smtp_from.as_deref().is_some_and(is_valid_email_addr);
 
-    let active_transport = if acs_ready {
-        "acs_email"
+    let (active_transport, sender_masked) = if acs_ready {
+        ("acs_email", acs_sender_masked.clone())
     } else if graph_ready {
-        "graph_mail"
+        (
+            "graph_mail",
+            graph_sender.as_deref().map(mask_sender_address),
+        )
     } else if smtp_ready {
-        "smtp"
+        ("smtp", smtp_from.as_deref().map(mask_sender_address))
     } else {
-        "unconfigured"
+        ("unconfigured", None)
     };
 
     json!({
         "active_transport": active_transport,
         "configured": active_transport != "unconfigured",
+        "sender_masked": sender_masked,
+        "acs_enabled": acs_ready,
+        "acs_activation_supported": true,
+        "acs_resource": acs_meta.map(|m| json!({
+            "resource_group": m.resource_group,
+            "acs_name": m.acs_name,
+            "email_service_name": m.email_service_name,
+            "domain_name": m.domain_name,
+            "activated_at_utc": m.activated_at_utc,
+        })),
         "transports": {
             "acs_email": {
                 "configured": acs_ready,
                 "auth": "keyless_managed_identity",
-                "endpoint_configured": acs_endpoint.is_some(),
-                "sender_configured": acs_sender.is_some(),
-                "required_env": ["FDAI_ACS_EMAIL_ENDPOINT", "FDAI_ACS_EMAIL_SENDER"]
+                "endpoint_configured": acs_ready,
+                "sender_configured": acs_ready,
+                "sender_masked": acs_sender_masked,
             },
             "graph_mail": {
                 "configured": graph_ready,
                 "auth": "keyless_managed_identity",
                 "sender_configured": graph_sender.is_some(),
-                "required_env": ["FDAI_GRAPH_MAIL_SENDER"]
             },
             "smtp": {
                 "configured": smtp_ready,
@@ -128,8 +332,6 @@ pub fn inspect_mail_transport_status() -> Value {
                 "port": smtp_port,
                 "tls_mode": smtp_tls_mode,
                 "auth_credentials_present": smtp_auth_configured,
-                "required_env": ["FDAI_SMTP_HOST", "FDAI_SMTP_FROM"],
-                "optional_env": ["FDAI_SMTP_PORT", "FDAI_SMTP_TLS_MODE", "FDAI_SMTP_USERNAME", "FDAI_SMTP_PASSWORD"]
             }
         }
     })
@@ -265,10 +467,7 @@ pub async fn send_email_with_attachments(msg: &EmailMessage) -> EmailDeliveryOut
     }
 
     // Priority 1: Azure Communication Services Email (Keyless Managed Identity + HTTPS TLS 1.2+)
-    if let (Some(endpoint), Some(sender)) = (
-        read_trimmed_env("FDAI_ACS_EMAIL_ENDPOINT"),
-        read_trimmed_env("FDAI_ACS_EMAIL_SENDER"),
-    ) {
+    if let Some((endpoint, sender, _)) = resolve_effective_acs_config() {
         return match send_via_acs_email(&endpoint, &sender, msg).await {
             Ok(message_id) => EmailDeliveryOutcome {
                 status: String::from("sent"),
@@ -371,7 +570,7 @@ pub async fn send_email_with_attachments(msg: &EmailMessage) -> EmailDeliveryOut
         transport: String::from("unconfigured"),
         message_id: None,
         detail: String::from(
-            "메일 전송 채널이 구성되지 않아 실제 발송 대신 첨부 파일 무결성(바이트 크기 · SHA-256)만 검증했습니다. 발송을 활성화하려면 (1) FDAI_ACS_EMAIL_ENDPOINT + FDAI_ACS_EMAIL_SENDER, (2) FDAI_GRAPH_MAIL_SENDER, 또는 (3) FDAI_SMTP_HOST + FDAI_SMTP_FROM 환경 변수를 설정하세요. / No mail transport configured; configure ACS Email, Graph Mail, or SMTP env vars to enable delivery.",
+            "Azure Communication Services (ACS) Email is disabled. Attachments were generated and SHA-256 verified; activate ACS in Operational Reports to enable email delivery.",
         ),
         attachments_summary,
     }
