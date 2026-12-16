@@ -831,16 +831,12 @@
         if (!sec) return;
         const cards = sec.querySelectorAll(".kpi-grid > .kpi-card");
 
-        if (typeof payload.ontology_resources_total === "number" && cards[0]) {
+        if (typeof payload.azure_resources_total === "number" && cards[0]) {
           const valEl = cards[0].querySelector('[data-ov-kpi="resources"]');
-          const nextTxt = `${payload.ontology_resources_total.toLocaleString()}개`;
+          const nextTxt = `${payload.azure_resources_total.toLocaleString()}개`;
           if (valEl && valEl.textContent !== nextTxt) {
             valEl.textContent = nextTxt;
             ovShimmer.pulse(cards[0], 1150);
-          }
-          const foots = cards[0].querySelectorAll(".kpi-foot span");
-          if (foots[0] && typeof payload.azure_resources_total === "number") {
-            foots[0].textContent = `Azure 리소스 ${payload.azure_resources_total.toLocaleString()}개`;
           }
         }
         if (typeof payload.open_incidents === "number" && cards[1]) {

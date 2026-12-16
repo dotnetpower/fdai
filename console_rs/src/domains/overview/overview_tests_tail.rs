@@ -856,6 +856,31 @@ fn dashboard_v2_search_list_hex_and_inspector_regressions_are_sealed() {
 }
 
 #[test]
+fn observed_azure_resources_kpi_binds_azure_count_not_total_ontology_rows() {
+    assert!(
+        TEMPLATE.contains("if (valEl) valEl.textContent = azRes !== null ? `${azRes.toLocaleString()}개` : \"미측정\";"),
+        "Observed Azure Resources KPI card must render azure_resources as its primary value"
+    );
+    assert!(
+        !TEMPLATE.contains("if (valEl) valEl.textContent = obsRes !== null ? `${obsRes.toLocaleString()}개` : \"미측정\";"),
+        "Observed Azure Resources KPI card must not render total ontology rows (observed_resources) as the Azure resource count"
+    );
+    assert!(
+        TEMPLATE.contains("if (typeof payload.azure_resources_total === \"number\" && cards[0])"),
+        "Live pulse updates for the Observed Azure Resources KPI card must use azure_resources_total"
+    );
+    assert!(
+        !TEMPLATE.contains("const nextTxt = `${payload.ontology_resources_total.toLocaleString()}개`;"),
+        "Live pulse must not overwrite the Azure resource KPI with ontology_resources_total"
+    );
+    assert!(
+        TEMPLATE.contains("Azure 리소스 ${fmtNum(azRes)}개 · 온톨로지 객체 ${fmtNum(obsRes)}개")
+            && TEMPLATE.contains("Azure 리소스 ${fmtNum(azTot)}개 · 온톨로지 객체 ${fmtNum(obsTot)}개"),
+        "Drawer metadata must clearly distinguish Azure resources from total ontology objects"
+    );
+}
+
+#[test]
 fn clean_resource_subpath_encoding_preserves_slashes_and_rejects_traversal() {
     let raw = "scope-ddcc51d93c16973d/resource-group/rg-fdai-sre-lab-wus3/providers/microsoft.containerservice/managedclusters/aks-store-demo";
     assert_eq!(

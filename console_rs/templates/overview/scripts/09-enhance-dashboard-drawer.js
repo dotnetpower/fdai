@@ -677,7 +677,7 @@
             if (bdg) {
               setBadgeWithDot(bdg, "cs-badge tone-live", `수집률 ${cov.toFixed(1)}%`);
             }
-            const restText = `Azure ${fmtNum(azTot)}개 · 전체 관측 ${fmtNum(obsTot)}개`;
+            const restText = `Azure 리소스 ${fmtNum(azTot)}개 · 온톨로지 객체 ${fmtNum(obsTot)}개`;
             const spans = Array.from(metaHost.children).filter((ch) => !ch.classList.contains("cs-badge"));
             if (spans.length) {
               spans[0].textContent = restText;

@@ -776,7 +776,7 @@
         title: "관측 중인 Azure 리소스 현황",
         badgeTone: "tone-live",
         badgeText: `수집률 ${cov.toFixed(1)}%`,
-        metaText: `Azure ${fmtNum(azTot)}개 · 전체 관측 ${fmtNum(obsTot)}개`,
+        metaText: `Azure 리소스 ${fmtNum(azTot)}개 · 온톨로지 객체 ${fmtNum(obsTot)}개`,
         chatPrompt: `수집률 ${cov.toFixed(1)}% · Azure 리소스 ${fmtNum(azTot)}개 · 정상 ${fmtNum(healthyCnt)}개 · 실패 ${fmtNum(failedCnt)}건 · 중지 ${fmtNum(stoppedCnt)}건의 우선 점검 대상을 요약해줘.`,
         kpis: [
           { label: "정상 가동", value: fmtNum(healthyCnt), dot: "var(--sig-live)", href: "/overview/resources" },
@@ -935,7 +935,7 @@
       title: "관측 중인 Azure 리소스 현황",
       badgeTone: "tone-live",
       badgeText: "수집률 100.0%",
-      metaText: "Azure 735개 · 전체 관측 4,208개",
+      metaText: "Azure 리소스 735개 · 온톨로지 객체 4,208개",
       chatPrompt: "관측 중인 Azure 리소스 현황의 실패 원인과 우선 점검 대상을 요약해줘.",
       kpis: [
         { label: "정상 가동", value: "724", dot: "var(--sig-live)", href: "/overview/resources" },
