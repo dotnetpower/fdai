@@ -8,6 +8,7 @@
 
 #![deny(clippy::all)]
 
+use fdai_contracts::digest::{sha256_hex_raw, sha256_prefixed_hex};
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
 use fdai_http_runtime::serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -51,6 +52,7 @@ pub struct CatalogMaterializeReceipt {
     pub stewardship_agents_count: usize,
     pub ontology_object_types: usize,
     pub ontology_link_types: usize,
+    pub catalog_documents_seeded: usize,
     pub keys_written: usize,
 }
 
@@ -134,7 +136,10 @@ fn parse_yaml_scalar(raw: &str) -> Value {
         if inner.trim().is_empty() {
             return Value::Array(Vec::new());
         }
-        let items: Vec<Value> = split_flow_items(inner).into_iter().map(|s| parse_yaml_scalar(&s)).collect();
+        let items: Vec<Value> = split_flow_items(inner)
+            .into_iter()
+            .map(|s| parse_yaml_scalar(&s))
+            .collect();
         return Value::Array(items);
     }
     if t == "{}" {
@@ -237,7 +242,12 @@ fn skip_blanks(lines: &[&str], idx: &mut usize) {
     }
 }
 
-fn parse_block_scalar(lines: &[&str], idx: &mut usize, parent_indent: usize, folded: bool) -> Value {
+fn parse_block_scalar(
+    lines: &[&str],
+    idx: &mut usize,
+    parent_indent: usize,
+    folded: bool,
+) -> Value {
     let mut chunks: Vec<String> = Vec::new();
     let mut block_indent: Option<usize> = None;
     while *idx < lines.len() {
@@ -252,7 +262,11 @@ fn parse_block_scalar(lines: &[&str], idx: &mut usize, parent_indent: usize, fol
             break;
         }
         let bi = *block_indent.get_or_insert(ind);
-        let slice = if raw.len() >= bi { &raw[bi..] } else { raw.trim_start() };
+        let slice = if raw.len() >= bi {
+            &raw[bi..]
+        } else {
+            raw.trim_start()
+        };
         chunks.push(slice.to_string());
         *idx += 1;
     }
@@ -469,18 +483,25 @@ fn build_rule_list_projection(repo_root: &Path) -> (Value, usize, usize) {
 
     let mut collected_files = Vec::new();
     for sub in ["azure-builtin", "kube-bench", "azure-monitor", "azure-arg"] {
-        collect_yaml_files_recursive(&catalog_root.join("collected").join(sub), &mut collected_files);
+        collect_yaml_files_recursive(
+            &catalog_root.join("collected").join(sub),
+            &mut collected_files,
+        );
     }
 
     let mut by_id: BTreeMap<String, (Value, Value, bool)> = BTreeMap::new();
     for (is_curated, files) in [(true, curated_files), (false, collected_files)] {
         let origin = if is_curated { "active" } else { "collected" };
         for path in files {
-            let Ok(meta) = fs::metadata(&path) else { continue };
+            let Ok(meta) = fs::metadata(&path) else {
+                continue;
+            };
             if meta.len() > MAX_YAML_BYTES {
                 continue;
             }
-            let Ok(raw) = fs::read_to_string(&path) else { continue };
+            let Ok(raw) = fs::read_to_string(&path) else {
+                continue;
+            };
             let doc = parse_yaml_to_value(&raw);
             let id = str_field(&doc, "id");
             if id.is_empty() {
@@ -488,19 +509,35 @@ fn build_rule_list_projection(repo_root: &Path) -> (Value, usize, usize) {
             }
             let version = {
                 let v = str_field(&doc, "version");
-                if v.is_empty() { String::from("1.0.0") } else { v }
+                if v.is_empty() {
+                    String::from("1.0.0")
+                } else {
+                    v
+                }
             };
             let source = {
                 let s = str_field(&doc, "source");
-                if s.is_empty() { String::from("fdai") } else { s }
+                if s.is_empty() {
+                    String::from("fdai")
+                } else {
+                    s
+                }
             };
             let severity = {
                 let s = str_field(&doc, "severity");
-                if s.is_empty() { String::from("medium") } else { s }
+                if s.is_empty() {
+                    String::from("medium")
+                } else {
+                    s
+                }
             };
             let category = {
                 let c = str_field(&doc, "category");
-                if c.is_empty() { String::from("security") } else { c }
+                if c.is_empty() {
+                    String::from("security")
+                } else {
+                    c
+                }
             };
             let resource_type = str_field(&doc, "resource_type");
             let remediates = str_field(&doc, "remediates");
@@ -513,7 +550,11 @@ fn build_rule_list_projection(repo_root: &Path) -> (Value, usize, usize) {
             let title = doc
                 .pointer("/explanation/title")
                 .and_then(Value::as_str)
-                .or_else(|| params.get("azure_policy_display_name").and_then(Value::as_str))
+                .or_else(|| {
+                    params
+                        .get("azure_policy_display_name")
+                        .and_then(Value::as_str)
+                })
                 .or_else(|| params.get("display_name").and_then(Value::as_str))
                 .or_else(|| params.get("title").and_then(Value::as_str))
                 .map(str::trim)
@@ -523,7 +564,11 @@ fn build_rule_list_projection(repo_root: &Path) -> (Value, usize, usize) {
             let description = doc
                 .pointer("/explanation/description")
                 .and_then(Value::as_str)
-                .or_else(|| params.get("azure_policy_description").and_then(Value::as_str))
+                .or_else(|| {
+                    params
+                        .get("azure_policy_description")
+                        .and_then(Value::as_str)
+                })
                 .or_else(|| params.get("kube_bench_audit").and_then(Value::as_str))
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
@@ -540,11 +585,12 @@ fn build_rule_list_projection(repo_root: &Path) -> (Value, usize, usize) {
                 .get("reference")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            let check_logic_body = if check_ref.starts_with("policies/") && check_ref.ends_with(".rego") {
-                fs::read_to_string(repo_root.join(check_ref)).unwrap_or_default()
-            } else {
-                String::new()
-            };
+            let check_logic_body =
+                if check_ref.starts_with("policies/") && check_ref.ends_with(".rego") {
+                    fs::read_to_string(repo_root.join(check_ref)).unwrap_or_default()
+                } else {
+                    String::new()
+                };
 
             let brief = json!({
                 "id": id,
@@ -616,7 +662,9 @@ fn build_best_practice_projection(repo_root: &Path) -> (Value, usize) {
     collect_yaml_files_recursive(&repo_root.join("rule-catalog/best-practices"), &mut files);
     let mut controls = Vec::new();
     for path in files {
-        let Ok(raw) = fs::read_to_string(&path) else { continue };
+        let Ok(raw) = fs::read_to_string(&path) else {
+            continue;
+        };
         let doc = parse_yaml_to_value(&raw);
         let id = str_field(&doc, "id");
         if id.is_empty() {
@@ -625,7 +673,11 @@ fn build_best_practice_projection(repo_root: &Path) -> (Value, usize) {
         let pillar = id.split('.').nth(1).unwrap_or("operational-excellence");
         let framework = {
             let f = str_field(&doc, "framework");
-            if f.is_empty() { String::from("azure-waf") } else { f }
+            if f.is_empty() {
+                String::from("azure-waf")
+            } else {
+                f
+            }
         };
         controls.push(json!({
             "id": id,
@@ -673,7 +725,8 @@ fn build_wara_projection(repo_root: &Path) -> (Value, usize) {
                     if let Some(areas) = doc.get("areas").and_then(Value::as_array) {
                         for area in areas {
                             let area_id = area.get("id").and_then(Value::as_str).unwrap_or("");
-                            let area_url = area.get("source_url").and_then(Value::as_str).unwrap_or("");
+                            let area_url =
+                                area.get("source_url").and_then(Value::as_str).unwrap_or("");
                             if let Some(arr) = area.get("controls").and_then(Value::as_array) {
                                 for c in arr {
                                     let mut obj = c.as_object().cloned().unwrap_or_default();
@@ -706,7 +759,9 @@ fn build_mcsb_projections(repo_root: &Path) -> (Value, Value, usize) {
     let mut assess_controls = Vec::new();
     for ver in ["v1", "v2-preview"] {
         let p = repo_root.join(format!("rule-catalog/compliance/mcsb/{ver}/controls.yaml"));
-        let Ok(raw) = fs::read_to_string(&p) else { continue };
+        let Ok(raw) = fs::read_to_string(&p) else {
+            continue;
+        };
         let doc = parse_yaml_to_value(&raw);
         let controls = doc
             .get("controls")
@@ -781,7 +836,9 @@ fn build_action_types_and_gates(repo_root: &Path) -> (Value, Value, usize) {
     let mut action_types = Vec::new();
     let mut gate_rows = Vec::new();
     for path in files {
-        let Ok(raw) = fs::read_to_string(&path) else { continue };
+        let Ok(raw) = fs::read_to_string(&path) else {
+            continue;
+        };
         let doc = parse_yaml_to_value(&raw);
         let name = str_field(&doc, "name");
         if name.is_empty() {
@@ -789,7 +846,11 @@ fn build_action_types_and_gates(repo_root: &Path) -> (Value, Value, usize) {
         }
         let default_mode = {
             let m = str_field(&doc, "default_mode");
-            if m.is_empty() { String::from("shadow") } else { m }
+            if m.is_empty() {
+                String::from("shadow")
+            } else {
+                m
+            }
         };
         action_types.push(json!({
             "name": name,
@@ -834,13 +895,19 @@ fn build_workflow_catalog(repo_root: &Path) -> (Value, usize) {
     collect_yaml_files_recursive(&repo_root.join("rule-catalog/workflows"), &mut files);
     let mut workflows = Vec::new();
     for path in files {
-        let Ok(raw) = fs::read_to_string(&path) else { continue };
+        let Ok(raw) = fs::read_to_string(&path) else {
+            continue;
+        };
         let doc = parse_yaml_to_value(&raw);
         let name = str_field(&doc, "name");
         if name.is_empty() {
             continue;
         }
-        let steps = doc.get("steps").and_then(Value::as_array).cloned().unwrap_or_default();
+        let steps = doc
+            .get("steps")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         workflows.push(json!({
             "name": name,
             "version": str_field(&doc, "version"),
@@ -994,7 +1061,11 @@ async fn seed_builtin_workflow_definitions(
     for wf in workflows {
         let Some(obj) = wf.as_object() else { continue };
         let name = obj.get("name").and_then(Value::as_str).unwrap_or("").trim();
-        let version = obj.get("version").and_then(Value::as_str).unwrap_or("1.0.0").trim();
+        let version = obj
+            .get("version")
+            .and_then(Value::as_str)
+            .unwrap_or("1.0.0")
+            .trim();
         if name.is_empty() {
             continue;
         }
@@ -1021,16 +1092,17 @@ async fn seed_builtin_workflow_definitions(
             for s in steps {
                 if let Some(aref) = s.get("action_type_ref").and_then(Value::as_str) {
                     if !aref.trim().is_empty() {
-                        action_versions
-                            .insert(aref.trim().to_string(), Value::String(String::from("1.0.0")));
+                        action_versions.insert(
+                            aref.trim().to_string(),
+                            Value::String(String::from("1.0.0")),
+                        );
                     }
                 }
             }
         }
-        let action_versions_json = fdai_http_runtime::serde_json::to_string(&Value::Object(
-            action_versions,
-        ))
-        .unwrap_or_else(|_| String::from("{}"));
+        let action_versions_json =
+            fdai_http_runtime::serde_json::to_string(&Value::Object(action_versions))
+                .unwrap_or_else(|_| String::from("{}"));
 
         let sql = format!(
             "INSERT INTO workflow_definition (\
@@ -1154,10 +1226,9 @@ pub async fn materialize_authoritative_catalogs_to_postgres(
         keys_written += 1;
     }
 
-    let workflow_definitions_seeded =
-        seed_builtin_workflow_definitions(cfg, &wf_doc, &at_digest)
-            .await
-            .unwrap_or(0);
+    let workflow_definitions_seeded = seed_builtin_workflow_definitions(cfg, &wf_doc, &at_digest)
+        .await
+        .unwrap_or(0);
 
     let (ontology_object_types, ontology_link_types) =
         match crate::ontology_catalog_sync::sync_catalog_to_postgres_from_env().await {
@@ -1168,8 +1239,13 @@ pub async fn materialize_authoritative_catalogs_to_postgres(
             }
         };
 
+    let mut catalog_documents_seeded = 0_usize;
     if let Some((_, rule_doc)) = entries.iter().find(|(k, _)| *k == RULE_LIST_KEY) {
         let _ = seed_curated_rego_rules_in_ontology_resource(cfg, rule_doc).await;
+        match seed_catalog_search_generation_if_absent(cfg, rule_doc).await {
+            Ok(cnt) => catalog_documents_seeded = cnt,
+            Err(err) => eprintln!("CATALOG_BOOTSTRAP_SEARCH_DOCS_WARN: {err}"),
+        }
     }
     let _ = seed_initial_azure_scope_if_absent(cfg).await;
 
@@ -1188,6 +1264,7 @@ pub async fn materialize_authoritative_catalogs_to_postgres(
         stewardship_agents_count,
         ontology_object_types,
         ontology_link_types,
+        catalog_documents_seeded,
         keys_written,
     })
 }
@@ -1208,7 +1285,11 @@ async fn seed_curated_rego_rules_in_ontology_resource(
             continue;
         }
         let id = r.get("id").and_then(Value::as_str).unwrap_or("").trim();
-        let rt = r.get("resource_type").and_then(Value::as_str).unwrap_or("").trim();
+        let rt = r
+            .get("resource_type")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
         if id.is_empty() || rt.is_empty() {
             continue;
         }
@@ -1238,6 +1319,309 @@ async fn seed_curated_rego_rules_in_ontology_resource(
         .await
         .map_err(|e| format!("failed to seed curated Rule ontology_resource rows: {e}"))?;
     Ok(count)
+}
+
+#[derive(Clone, Debug)]
+struct CatalogSearchDoc {
+    ordinal: usize,
+    rule_id: String,
+    text: String,
+    neighbor_ids: Vec<String>,
+    content_hash: String,
+    surface_digest: String,
+    manifest_digest: String,
+    embedding_literal: String,
+}
+
+fn deterministic_384_embedding_literal(text: &str) -> String {
+    const DIM: usize = 384;
+    let mut vec = [0.0_f64; DIM];
+    let mut tokens: Vec<String> = text
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+        .map(str::to_ascii_lowercase)
+        .filter(|t| t.len() >= 2)
+        .collect();
+    if tokens.is_empty() {
+        tokens.push(String::from("rule"));
+    }
+    for tok in &tokens {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for &b in tok.as_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        let idx = (h as usize) % DIM;
+        let sign = if (h >> 63) == 0 { 1.0_f64 } else { -1.0_f64 };
+        vec[idx] += sign;
+    }
+    let norm = vec.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let scale = if norm > 1e-12 { 1.0 / norm } else { 1.0 };
+    let mut out = String::with_capacity(DIM * 10 + 2);
+    out.push('[');
+    for (i, v) in vec.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let val = if norm > 1e-12 {
+            v * scale
+        } else if i == 0 {
+            1.0
+        } else {
+            0.0
+        };
+        out.push_str(&format!("{val:.6}"));
+    }
+    out.push(']');
+    out
+}
+
+fn build_catalog_search_documents(rule_doc: &Value) -> Vec<CatalogSearchDoc> {
+    let Some(rules) = rule_doc.get("rules").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let details = rule_doc.get("details").and_then(Value::as_object);
+
+    let mut curated: Vec<(
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+    )> = Vec::new();
+    for r in rules {
+        let origin = r.get("origin").and_then(Value::as_str).unwrap_or("");
+        if origin != "active" {
+            continue;
+        }
+        let id = r.get("id").and_then(Value::as_str).unwrap_or("").trim();
+        if id.is_empty() {
+            continue;
+        }
+        let rt = r
+            .get("resource_type")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("azure-resource");
+        let cat = r
+            .get("category")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("general");
+        let sev = r
+            .get("severity")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("medium");
+        let detail = details.and_then(|m| m.get(id));
+        let title = detail
+            .and_then(|d| d.pointer("/explanation/title"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| humanize_rule_id(id));
+        let desc = detail
+            .and_then(|d| d.pointer("/explanation/description"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        let remediates = r
+            .get("remediates")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        let rem_summary = r
+            .pointer("/remediation/summary")
+            .or_else(|| r.pointer("/remediation/description"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        curated.push((
+            id.to_string(),
+            rt.to_string(),
+            cat.to_string(),
+            sev.to_string(),
+            title,
+            desc.to_string(),
+            remediates.to_string(),
+            rem_summary.to_string(),
+        ));
+    }
+    curated.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut out = Vec::with_capacity(curated.len());
+    for (ordinal, (id, rt, cat, sev, title, desc, remediates, rem_summary)) in
+        curated.iter().enumerate()
+    {
+        let mut lines = vec![
+            id.as_str(),
+            rt.as_str(),
+            cat.as_str(),
+            sev.as_str(),
+            title.as_str(),
+        ];
+        if !desc.is_empty() {
+            lines.push(desc.as_str());
+        }
+        if !remediates.is_empty() {
+            lines.push(remediates.as_str());
+        }
+        if !rem_summary.is_empty() {
+            lines.push(rem_summary.as_str());
+        }
+        let text = lines.join("\n");
+        let neighbor_ids: Vec<String> = curated
+            .iter()
+            .filter(|other| other.0 != *id && (other.1 == *rt || other.2 == *cat))
+            .take(6)
+            .map(|other| other.0.clone())
+            .collect();
+        let content_hash = sha256_hex_raw(text.as_bytes());
+        let surface_digest = sha256_prefixed_hex(format!("surface:{id}:{content_hash}").as_bytes());
+        let manifest_digest =
+            sha256_prefixed_hex(format!("manifest:{id}:{ordinal}:{content_hash}").as_bytes());
+        let embedding_literal = deterministic_384_embedding_literal(&text);
+        out.push(CatalogSearchDoc {
+            ordinal,
+            rule_id: id.clone(),
+            text,
+            neighbor_ids,
+            content_hash,
+            surface_digest,
+            manifest_digest,
+            embedding_literal,
+        });
+    }
+    out
+}
+
+fn pg_text_array_literal(items: &[String]) -> String {
+    if items.is_empty() {
+        return String::from("ARRAY[]::text[]");
+    }
+    let inner: Vec<String> = items.iter().map(|s| pg_quote_literal(s)).collect();
+    format!("ARRAY[{}]::text[]", inner.join(","))
+}
+
+async fn seed_catalog_search_generation_if_absent(
+    cfg: &PgConnectionConfig,
+    rule_doc: &Value,
+) -> Result<usize, String> {
+    let existing = PgWireClient::query_once(
+        cfg,
+        "SELECT count(*) FROM catalog_search_generation_document",
+    )
+    .await
+    .map_err(|e| format!("failed to inspect catalog_search_generation_document: {e}"))?;
+    let existing_cnt = existing
+        .rows
+        .first()
+        .and_then(|r| r.first())
+        .and_then(Option::as_deref)
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .unwrap_or(0);
+    if existing_cnt > 0 {
+        return Ok(0);
+    }
+
+    let docs = build_catalog_search_documents(rule_doc);
+    if docs.is_empty() || docs.len() > 20_000 {
+        return Ok(0);
+    }
+
+    let doc_count = docs.len();
+    let mut chunk_digests: Vec<String> = Vec::new();
+    for chunk in docs.chunks(256) {
+        let joined: Vec<&str> = chunk.iter().map(|d| d.content_hash.as_str()).collect();
+        chunk_digests.push(sha256_prefixed_hex(joined.join(":").as_bytes()));
+    }
+    let document_digest_root = sha256_prefixed_hex(chunk_digests.join("|").as_bytes());
+    let inline_digests: Vec<String> = if doc_count <= 256 {
+        docs.iter()
+            .map(|d| format!("sha256:{}", d.content_hash))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let catalog_digest = sha256_prefixed_hex(
+        format!("catalog:active:{doc_count}:{document_digest_root}").as_bytes(),
+    );
+    let generation_digest = sha256_prefixed_hex(
+        format!("generation:active:{catalog_digest}:rust-feature-hash-384:v1").as_bytes(),
+    );
+    let semantic_schema_digest = sha256_prefixed_hex(b"fdai.semantic_schema.v1");
+    let ontology_release_digest = sha256_prefixed_hex(b"fdai.ontology_release.v1");
+    let validation_receipt_digest = sha256_prefixed_hex(
+        format!("receipt:active:{generation_digest}:{document_digest_root}").as_bytes(),
+    );
+    let generation_id = format!("rule-search:active:{}", &catalog_digest[7..31]);
+
+    let chunks_json =
+        Value::Array(chunk_digests.into_iter().map(Value::String).collect()).to_string();
+    let inline_json =
+        Value::Array(inline_digests.into_iter().map(Value::String).collect()).to_string();
+
+    let mut doc_values: Vec<String> = Vec::with_capacity(doc_count);
+    for d in &docs {
+        doc_values.push(format!(
+            "({}, {}, {}, {}, to_tsvector('english', {}), {}::vector(384), {}, {}, {}, {}, 'rule')",
+            pg_quote_literal(&generation_id),
+            pg_quote_literal(&d.rule_id),
+            pg_quote_literal(&d.text),
+            pg_text_array_literal(&d.neighbor_ids),
+            pg_quote_literal(&d.text),
+            pg_quote_literal(&d.embedding_literal),
+            pg_quote_literal(&d.manifest_digest),
+            pg_quote_literal(&d.surface_digest),
+            pg_quote_literal(&d.content_hash),
+            d.ordinal,
+        ));
+    }
+
+    let gen_sql = format!(
+        "INSERT INTO catalog_search_generation (\
+           generation_id, generation_digest, corpus, catalog_digest, \
+           semantic_schema_digest, ontology_release_digest, embedding_space_id, \
+           embedding_model_version, embedding_dimension, state, \
+           validation_receipt_digest, document_count, activated_at, \
+           document_digest_root, document_digest_chunks, inline_document_digests\
+         ) VALUES (\
+           {}, {}, 'active', {}, {}, {}, \
+           'fdai-lexical-hash-384', 'rust-feature-hash-v1', 384, 'active', \
+           {}, {}, NOW(), {}, {}::jsonb, {}::jsonb\
+         ) ON CONFLICT DO NOTHING",
+        pg_quote_literal(&generation_id),
+        pg_quote_literal(&generation_digest),
+        pg_quote_literal(&catalog_digest),
+        pg_quote_literal(&semantic_schema_digest),
+        pg_quote_literal(&ontology_release_digest),
+        pg_quote_literal(&validation_receipt_digest),
+        doc_count,
+        pg_quote_literal(&document_digest_root),
+        pg_quote_literal(&chunks_json),
+        pg_quote_literal(&inline_json),
+    );
+    PgWireClient::query_once(cfg, &gen_sql)
+        .await
+        .map_err(|e| format!("failed to seed catalog_search_generation row: {e}"))?;
+
+    let docs_sql = format!(
+        "INSERT INTO catalog_search_generation_document (\
+           generation_id, rule_id, text, neighbor_ids, search_vector, embedding, \
+           manifest_digest, surface_digest, content_hash, ordinal, document_kind\
+         ) VALUES {} ON CONFLICT (generation_id, rule_id) DO NOTHING",
+        doc_values.join(", "),
+    );
+    PgWireClient::query_once(cfg, &docs_sql)
+        .await
+        .map_err(|e| format!("failed to seed catalog_search_generation_document rows: {e}"))?;
+    Ok(doc_count)
 }
 
 async fn seed_initial_azure_scope_if_absent(cfg: &PgConnectionConfig) -> Result<bool, String> {
@@ -1325,7 +1709,13 @@ pub fn spawn_startup_catalog_bootstrap() {
             PgWireClient::query_once(&cfg, &check_sql)
                 .await
                 .ok()
-                .and_then(|r| r.rows.first().and_then(|row| row.first()).cloned().flatten())
+                .and_then(|r| {
+                    r.rows
+                        .first()
+                        .and_then(|row| row.first())
+                        .cloned()
+                        .flatten()
+                })
                 .and_then(|s| s.parse::<usize>().ok())
                 .is_some_and(|c| c >= 4)
         };
@@ -1340,7 +1730,13 @@ pub fn spawn_startup_catalog_bootstrap() {
             )
             .await
             .ok()
-            .and_then(|r| r.rows.first().and_then(|row| row.first()).cloned().flatten())
+            .and_then(|r| {
+                r.rows
+                    .first()
+                    .and_then(|row| row.first())
+                    .cloned()
+                    .flatten()
+            })
             .and_then(|s| s.parse::<usize>().ok())
             .is_some_and(|c| c >= 40);
             if !rego_rules_have_rt {
@@ -1386,7 +1782,13 @@ pub fn spawn_startup_catalog_bootstrap() {
             )
             .await
             .ok()
-            .and_then(|r| r.rows.first().and_then(|row| row.first()).cloned().flatten())
+            .and_then(|r| {
+                r.rows
+                    .first()
+                    .and_then(|row| row.first())
+                    .cloned()
+                    .flatten()
+            })
             .and_then(|s| s.parse::<usize>().ok())
             .is_some_and(|c| c >= 40);
             if !rule_nodes_seeded {
@@ -1401,13 +1803,40 @@ pub fn spawn_startup_catalog_bootstrap() {
                     }
                 }
             }
+            let search_docs_seeded = PgWireClient::query_once(
+                &cfg,
+                "SELECT count(*) FROM catalog_search_generation_document",
+            )
+            .await
+            .ok()
+            .and_then(|r| {
+                r.rows
+                    .first()
+                    .and_then(|row| row.first())
+                    .cloned()
+                    .flatten()
+            })
+            .and_then(|s| s.parse::<usize>().ok())
+            .is_some_and(|c| c >= 40);
+            if !search_docs_seeded {
+                let root = resolve_repo_root();
+                let (rule_doc, _, _) = build_rule_list_projection(&root);
+                match seed_catalog_search_generation_if_absent(&cfg, &rule_doc).await {
+                    Ok(cnt) => {
+                        eprintln!("CATALOG_BOOTSTRAP_SEARCH_DOCS_HEAL_OK count={cnt}");
+                    }
+                    Err(err) => {
+                        eprintln!("CATALOG_BOOTSTRAP_SEARCH_DOCS_HEAL_WARN: {err}");
+                    }
+                }
+            }
             return;
         }
         let root = resolve_repo_root();
         match materialize_authoritative_catalogs_to_postgres(&root, &cfg).await {
             Ok(rcpt) => {
                 eprintln!(
-                    "CATALOG_BOOTSTRAP_OK rules={} (curated={}, collected={}) bp={} wara={} mcsb={} caf={} action_types={} workflows={} stewardship={} ontology_types={}/{} keys={}",
+                    "CATALOG_BOOTSTRAP_OK rules={} (curated={}, collected={}) bp={} wara={} mcsb={} caf={} action_types={} workflows={} stewardship={} ontology_types={}/{} search_docs={} keys={}",
                     rcpt.rules_count,
                     rcpt.curated_rules_count,
                     rcpt.collected_rules_count,
@@ -1420,6 +1849,7 @@ pub fn spawn_startup_catalog_bootstrap() {
                     rcpt.stewardship_agents_count,
                     rcpt.ontology_object_types,
                     rcpt.ontology_link_types,
+                    rcpt.catalog_documents_seeded,
                     rcpt.keys_written
                 );
             }
@@ -1439,8 +1869,14 @@ mod tests {
         let root = resolve_repo_root();
         let (rule_doc, curated, collected) = build_rule_list_projection(&root);
         assert!(curated >= 50, "expected >= 50 curated rules, got {curated}");
-        assert!(collected >= 8000, "expected >= 8000 collected rules, got {collected}");
-        let arr = rule_doc.get("rules").and_then(Value::as_array).expect("rules array");
+        assert!(
+            collected >= 8000,
+            "expected >= 8000 collected rules, got {collected}"
+        );
+        let arr = rule_doc
+            .get("rules")
+            .and_then(Value::as_array)
+            .expect("rules array");
         assert_eq!(arr.len(), curated + collected);
         let rego_with_rt = arr
             .iter()
@@ -1463,10 +1899,16 @@ mod tests {
         assert!(bp_cnt >= 50, "expected >= 50 best practices, got {bp_cnt}");
 
         let (_wara, wara_cnt) = build_wara_projection(&root);
-        assert!(wara_cnt >= 400, "expected >= 400 WARA controls, got {wara_cnt}");
+        assert!(
+            wara_cnt >= 400,
+            "expected >= 400 WARA controls, got {wara_cnt}"
+        );
 
         let (_mcsb, _assess, mcsb_cnt) = build_mcsb_projections(&root);
-        assert!(mcsb_cnt >= 70, "expected >= 70 MCSB controls, got {mcsb_cnt}");
+        assert!(
+            mcsb_cnt >= 70,
+            "expected >= 70 MCSB controls, got {mcsb_cnt}"
+        );
 
         let (_at, _gates, at_cnt) = build_action_types_and_gates(&root);
         assert!(at_cnt >= 50, "expected >= 50 action types, got {at_cnt}");
@@ -1479,5 +1921,38 @@ mod tests {
 
         let (_caps, cap_cnt) = build_capabilities_projection(&root);
         assert!(cap_cnt >= 50, "expected >= 50 capabilities, got {cap_cnt}");
+    }
+
+    #[test]
+    fn catalog_search_documents_builder_satisfies_schema_and_contract() {
+        let root = resolve_repo_root();
+        let (rule_doc, curated, _collected) = build_rule_list_projection(&root);
+        let docs = build_catalog_search_documents(&rule_doc);
+        assert_eq!(docs.len(), curated);
+        assert!(
+            docs.len() >= 50,
+            "expected >= 50 curated catalog docs, got {}",
+            docs.len()
+        );
+        assert!(docs.iter().any(|d| d.rule_id == "cache.zone-redundant"));
+        for (idx, doc) in docs.iter().enumerate() {
+            assert_eq!(doc.ordinal, idx);
+            let lines: Vec<&str> = doc.text.lines().collect();
+            assert!(
+                lines.len() >= 5,
+                "catalog_documents.rs expects >= 5 header lines for {}",
+                doc.rule_id
+            );
+            assert_eq!(lines[0], doc.rule_id);
+            assert_eq!(doc.content_hash.len(), 64);
+            assert_eq!(doc.manifest_digest.len(), 71);
+            assert!(doc.manifest_digest.starts_with("sha256:"));
+            let dims = doc
+                .embedding_literal
+                .trim_matches(['[', ']'])
+                .split(',')
+                .count();
+            assert_eq!(dims, 384);
+        }
     }
 }

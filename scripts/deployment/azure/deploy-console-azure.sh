@@ -20,7 +20,8 @@
 #     [--skip-build] \
 #     [--pg-server <existing-pg-name> --pg-rg <rg>] \
 #     [--no-allow-azure-services] \
-#     [--storage-account <sa> --storage-share <share>] \
+#     [--storage-account <sa> --storage-share <share> --storage-type NfsAzureFile|AzureFile] \
+#     [--ephemeral-db] \
 #     [--aks-cluster <name> --aks-node-count <n> --aks-vm-size <sku> --aks-service-type ClusterIP|LoadBalancer --k8s-namespace <ns>] \
 #     [--custom-domain <fqdn> --dns-rg <rg> --dns-zone <zone>] \
 #     [--dry-run]
@@ -45,6 +46,8 @@ EXISTING_PG_RG=""
 ALLOW_AZURE_SERVICES_FIREWALL=1
 STORAGE_ACCOUNT=""
 STORAGE_SHARE=""
+STORAGE_TYPE="NfsAzureFile"
+EPHEMERAL_DB=0
 AKS_CLUSTER=""
 AKS_NODE_COUNT="2"
 AKS_VM_SIZE=""
@@ -160,6 +163,8 @@ while [[ $# -gt 0 ]]; do
     --no-allow-azure-services) ALLOW_AZURE_SERVICES_FIREWALL=0; shift ;;
     --storage-account) STORAGE_ACCOUNT="$2"; shift 2 ;;
     --storage-share) STORAGE_SHARE="$2"; shift 2 ;;
+    --storage-type) STORAGE_TYPE="$2"; shift 2 ;;
+    --ephemeral-db) EPHEMERAL_DB=1; shift ;;
     --aks-cluster) AKS_CLUSTER="$2"; shift 2 ;;
     --aks-node-count) AKS_NODE_COUNT="$2"; shift 2 ;;
     --aks-vm-size) AKS_VM_SIZE="$2"; shift 2 ;;
@@ -200,6 +205,13 @@ case "$DATABASE_MODE" in
   self-hosted|postgres-aks|postgres-aca) DATABASE_MODE="self-hosted" ;;
   *)
     echo "ERROR: --database must be 'managed' (or 'postgres-flex') or 'self-hosted' (or 'postgres-aks'/'postgres-aca'), got '${DATABASE_MODE}'" >&2
+    exit 2
+    ;;
+esac
+case "$STORAGE_TYPE" in
+  NfsAzureFile|AzureFile) ;;
+  *)
+    echo "ERROR: --storage-type must be 'NfsAzureFile' or 'AzureFile', got '${STORAGE_TYPE}'" >&2
     exit 2
     ;;
 esac
@@ -345,7 +357,11 @@ if [[ "$DRY_RUN" == "1" ]]; then
   if [[ "$RUNTIME" == "aca" ]]; then
     echo "  compute_topology : ACA Environment + ca-fdai-core (internal:8014) + ca-fdai-operator (internal:8010) + ca-fdai-console-v4 (external:5290 + Easy Auth v2)"
     if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
-      echo "  database_target  : ACA internal TCP app ca-fdai-postgres:5432 (pinned pgvector:pg16@sha256; mount=${STORAGE_ACCOUNT:-ephemeral-dev})"
+      if [[ "$EPHEMERAL_DB" == "1" ]]; then
+        echo "  database_target  : ACA internal TCP app ca-fdai-postgres:5432 (pinned pgvector:pg16@sha256; mount=ephemeral-dev)"
+      else
+        echo "  database_target  : ACA internal TCP app ca-fdai-postgres:5432 (pinned pgvector:pg16@sha256; persistent=${STORAGE_TYPE}, sa=${STORAGE_ACCOUNT:-auto-provision}, share=${STORAGE_SHARE:-fdai-pgdata})"
+      fi
     else
       echo "  database_target  : Co-located Azure PostgreSQL Flexible Server (PG 16, SSL required, allow_azure_services=${ALLOW_AZURE_SERVICES_FIREWALL})"
     fi
@@ -410,6 +426,9 @@ echo "[deploy-console-azure] subscription=${SUB_ID} runtime=${RUNTIME} database=
 PROVIDERS=(Microsoft.ContainerRegistry Microsoft.ManagedIdentity Microsoft.OperationalInsights)
 if [[ "$RUNTIME" == "aca" ]]; then
   PROVIDERS+=(Microsoft.App)
+  if [[ "$DATABASE_MODE" == "self-hosted" && "$EPHEMERAL_DB" == "0" ]]; then
+    PROVIDERS+=(Microsoft.Storage Microsoft.Network)
+  fi
 else
   PROVIDERS+=(Microsoft.ContainerService Microsoft.Network)
 fi
@@ -675,8 +694,8 @@ UAMI_CORE_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_CORE" --query clientI
 ensure_role_assignment_with_readback "$UAMI_CONSOLE_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_CONSOLE"
 ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_CORE"
 ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Reader" "/subscriptions/${SUB_ID}" "$UAMI_CORE"
-# Strictly read-only FinOps & Monitor roles so Cost Management and Azure Monitor telemetry populate on fresh subscriptions.
-for ro_role in "Cost Management Reader" "Monitoring Reader"; do
+# Strictly read-only FinOps, Monitor, Security, and Log Analytics roles so Cost Management, Azure Monitor, Defender, and KQL telemetry populate on fresh subscriptions.
+for ro_role in "Cost Management Reader" "Monitoring Reader" "Security Reader" "Log Analytics Reader"; do
   az role assignment create \
     --assignee-object-id "$UAMI_CORE_PRINCIPAL" \
     --assignee-principal-type ServicePrincipal \
@@ -953,9 +972,75 @@ if [[ "$RUNTIME" == "aca" ]]; then
     )
   fi
 
-  if ! az containerapp env show -g "$RG" -n "$ENV_NAME" >/dev/null 2>&1; then
-    az containerapp env create -g "$RG" -n "$ENV_NAME" -l "$REGION" -o none
+  USE_PERSISTENT_PG=0
+  if [[ "$DATABASE_MODE" == "self-hosted" && "$EPHEMERAL_DB" == "0" ]]; then
+    USE_PERSISTENT_PG=1
   fi
+
+  SUBNET_ACA_ID=""
+  if [[ "$USE_PERSISTENT_PG" == "1" && "$STORAGE_TYPE" == "NfsAzureFile" ]]; then
+    STORAGE_ACCOUNT="${STORAGE_ACCOUNT:-stfdaipgnfs${SUB_HASH}}"
+    STORAGE_SHARE="${STORAGE_SHARE:-fdai-pgdata}"
+    VNET_NAME="vnet-fdai-aca-${REGION}"
+    SUBNET_ACA="snet-aca-infra"
+    SUBNET_PE="snet-private-endpoints"
+    echo "[deploy-console-azure] Provisioning VNet + Private Endpoint + Azure Files NFSv4.1 (${STORAGE_ACCOUNT}/${STORAGE_SHARE}) for persistent PostgreSQL..."
+    if ! az network vnet show -g "$RG" -n "$VNET_NAME" >/dev/null 2>&1; then
+      az network vnet create -g "$RG" -n "$VNET_NAME" -l "$REGION" \
+        --address-prefixes 10.42.0.0/16 \
+        --subnet-name "$SUBNET_ACA" --subnet-prefixes 10.42.0.0/23 -o none
+    fi
+    az network vnet subnet update -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" \
+      --delegations Microsoft.App/environments -o none
+    if ! az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_PE" >/dev/null 2>&1; then
+      az network vnet subnet create -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_PE" \
+        --address-prefixes 10.42.2.0/24 -o none
+    fi
+    SUBNET_ACA_ID="$(az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" --query id -o tsv)"
+    if ! az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" >/dev/null 2>&1; then
+      az storage account create -g "$RG" -n "$STORAGE_ACCOUNT" -l "$REGION" \
+        --sku Premium_LRS --kind FileStorage \
+        --https-only false --allow-blob-public-access false -o none
+    fi
+    if ! az storage share-rm show -g "$RG" --storage-account "$STORAGE_ACCOUNT" -n "$STORAGE_SHARE" >/dev/null 2>&1; then
+      az storage share-rm create -g "$RG" --storage-account "$STORAGE_ACCOUNT" -n "$STORAGE_SHARE" \
+        --quota 100 --enabled-protocols NFS --root-squash NoRootSquash -o none
+    fi
+    if ! az network private-dns zone show -g "$RG" -n privatelink.file.core.windows.net >/dev/null 2>&1; then
+      az network private-dns zone create -g "$RG" -n privatelink.file.core.windows.net -o none
+    fi
+    if ! az network private-dns link vnet show -g "$RG" -z privatelink.file.core.windows.net -n "link-${VNET_NAME}" >/dev/null 2>&1; then
+      az network private-dns link vnet create -g "$RG" -z privatelink.file.core.windows.net \
+        -n "link-${VNET_NAME}" --virtual-network "$VNET_NAME" --registration-enabled false -o none
+    fi
+    SA_ID="$(az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" --query id -o tsv)"
+    if ! az network private-endpoint show -g "$RG" -n "pe-${STORAGE_ACCOUNT}-file" >/dev/null 2>&1; then
+      az network private-endpoint create -g "$RG" -n "pe-${STORAGE_ACCOUNT}-file" -l "$REGION" \
+        --vnet-name "$VNET_NAME" --subnet "$SUBNET_PE" \
+        --private-connection-resource-id "$SA_ID" \
+        --group-id file --connection-name "conn-${STORAGE_ACCOUNT}-file" -o none
+    fi
+    DNS_ZONE_ID="$(az network private-dns zone show -g "$RG" -n privatelink.file.core.windows.net --query id -o tsv)"
+    if ! az network private-endpoint dns-zone-group show -g "$RG" --endpoint-name "pe-${STORAGE_ACCOUNT}-file" -n default >/dev/null 2>&1; then
+      az network private-endpoint dns-zone-group create -g "$RG" --endpoint-name "pe-${STORAGE_ACCOUNT}-file" \
+        -n default --private-dns-zone "$DNS_ZONE_ID" --zone-name file -o none
+    fi
+    PE_IP="$(az network private-endpoint show -g "$RG" -n "pe-${STORAGE_ACCOUNT}-file" --query 'customDnsConfigs[0].ipAddresses[0]' -o tsv)"
+    if [[ -n "$PE_IP" ]] && ! az network private-dns record-set a show -g "$RG" -z privatelink.file.core.windows.net -n "$STORAGE_ACCOUNT" >/dev/null 2>&1; then
+      az network private-dns record-set a add-record -g "$RG" -z privatelink.file.core.windows.net \
+        -n "$STORAGE_ACCOUNT" -a "$PE_IP" -o none
+    fi
+  fi
+
+  if ! az containerapp env show -g "$RG" -n "$ENV_NAME" >/dev/null 2>&1; then
+    if [[ -n "$SUBNET_ACA_ID" ]]; then
+      az containerapp env create -g "$RG" -n "$ENV_NAME" -l "$REGION" \
+        --enable-workload-profiles --infrastructure-subnet-resource-id "$SUBNET_ACA_ID" -o none
+    else
+      az containerapp env create -g "$RG" -n "$ENV_NAME" -l "$REGION" -o none
+    fi
+  fi
+  ENV_ID="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query id -o tsv)"
   ENV_DEFAULT_DOMAIN="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.defaultDomain -o tsv 2>/dev/null || true)"
   OPERATOR_INTERNAL_TLS_URL="http://ca-fdai-operator"
   if [[ -n "$ENV_DEFAULT_DOMAIN" ]]; then
@@ -972,72 +1057,130 @@ if [[ "$RUNTIME" == "aca" ]]; then
       PG_PW="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)"
     fi
     STORAGE_MOUNTED=0
+    MOUNT_TYPE=""
+    MOUNT_OPTIONS=""
     echo "[deploy-console-azure] Deploying self-hosted PostgreSQL 16 (pgvector) inside ACA environment ${ENV_NAME}..."
-    if [[ -n "$STORAGE_ACCOUNT" && -n "$STORAGE_SHARE" ]]; then
-      SA_KEY="$(az storage account keys list -g "$RG" -n "$STORAGE_ACCOUNT" --query '[0].value' -o tsv 2>/dev/null || true)"
-      if [[ -n "$SA_KEY" ]]; then
+    if [[ "$USE_PERSISTENT_PG" == "1" && "$STORAGE_TYPE" == "NfsAzureFile" ]]; then
+      az containerapp env storage set -g "$RG" -n "$ENV_NAME" \
+        --storage-name pgdata --storage-type NfsAzureFile \
+        --server "${STORAGE_ACCOUNT}.file.core.windows.net" \
+        --file-share "/${STORAGE_ACCOUNT}/${STORAGE_SHARE}" \
+        --access-mode ReadWrite -o none
+      STORAGE_MOUNTED=1
+      MOUNT_TYPE="NfsAzureFile"
+    elif [[ "$USE_PERSISTENT_PG" == "1" && "$STORAGE_TYPE" == "AzureFile" ]]; then
+      STORAGE_ACCOUNT="${STORAGE_ACCOUNT:-stfdaipg${SUB_HASH}}"
+      STORAGE_SHARE="${STORAGE_SHARE:-fdai-pgdata}"
+      if ! az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" >/dev/null 2>&1; then
+        az storage account create -g "$RG" -n "$STORAGE_ACCOUNT" -l "$REGION" \
+          --sku Standard_LRS --kind StorageV2 --min-tls-version TLS1_2 \
+          --https-only true --allow-blob-public-access false -o none
+      fi
+      if ! az storage share-rm show -g "$RG" --storage-account "$STORAGE_ACCOUNT" -n "$STORAGE_SHARE" >/dev/null 2>&1; then
+        az storage share-rm create -g "$RG" --storage-account "$STORAGE_ACCOUNT" -n "$STORAGE_SHARE" \
+          --quota 32 --enabled-protocols SMB -o none
+      fi
+      ALLOW_KEYS="$(az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" --query allowSharedKeyAccess -o tsv 2>/dev/null || echo true)"
+      if [[ "$ALLOW_KEYS" == "false" ]]; then
+        SA_ID="$(az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" --query id -o tsv)"
+        az storage account update -g "$RG" -n "$STORAGE_ACCOUNT" --enable-smb-oauth true -o none
+        az containerapp env identity assign -g "$RG" -n "$ENV_NAME" --user-assigned "$UAMI_CONSOLE_ID" -o none
+        az role assignment create --assignee-object-id "$UAMI_CONSOLE_PID" --assignee-principal-type ServicePrincipal \
+          --role "a235d3ee-5935-4cfb-8cc5-a3303ad5995e" --scope "$SA_ID" -o none 2>/dev/null || true
+        az containerapp env storage set -g "$RG" -n "$ENV_NAME" \
+          --storage-name pgdata --azure-file-account-name "$STORAGE_ACCOUNT" \
+          --azure-file-share-name "$STORAGE_SHARE" --azure-file-identity "$UAMI_CONSOLE_ID" \
+          --access-mode ReadWrite -o none
+      else
+        SA_KEY="$(az storage account keys list -g "$RG" -n "$STORAGE_ACCOUNT" --query '[0].value' -o tsv 2>/dev/null || true)"
         az containerapp env storage set -g "$RG" -n "$ENV_NAME" \
           --storage-name pgdata --azure-file-account-name "$STORAGE_ACCOUNT" \
           --azure-file-account-key "$SA_KEY" --azure-file-share-name "$STORAGE_SHARE" \
           --access-mode ReadWrite -o none
-        STORAGE_MOUNTED=1
         unset SA_KEY
       fi
+      STORAGE_MOUNTED=1
+      MOUNT_TYPE="AzureFile"
+      MOUNT_OPTIONS="uid=999,gid=999,dir_mode=0700,file_mode=0700,nobrl,mfsymlinks,cache=none"
     else
-      echo "[deploy-console-azure] NOTE: ACA self-hosted PostgreSQL without --storage-account/--storage-share uses ephemeral storage (dev/test only; use --database managed or AKS StatefulSet PVC for durable production data)."
+      echo "[deploy-console-azure] NOTE: --ephemeral-db enabled; ca-fdai-postgres uses ephemeral storage (dev/test only)."
     fi
 
     PG_ACA_IMAGE="$PGVECTOR_PINNED_IMAGE"
-    PG_REGISTRY_ARGS=()
+    PG_USE_ACR=0
     if [[ "$PREBUILT_PGVECTOR_AVAILABLE" == "1" ]]; then
       PG_ACA_IMAGE="${ACR_LOGIN}/fdai-pgvector:pg16"
-      PG_REGISTRY_ARGS=(--user-assigned "$UAMI_CONSOLE_ID" --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CONSOLE_ID")
+      PG_USE_ACR=1
     elif az acr repository show-tags -n "$ACR_NAME" --repository fdai-pgvector --query "[?@=='pg16'] | [0]" -o tsv 2>/dev/null | grep -q '^pg16$'; then
       PG_ACA_IMAGE="${ACR_LOGIN}/fdai-pgvector:pg16"
-      PG_REGISTRY_ARGS=(--user-assigned "$UAMI_CONSOLE_ID" --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CONSOLE_ID")
+      PG_USE_ACR=1
     fi
 
-    az containerapp create -g "$RG" -n ca-fdai-postgres \
-      --environment "$ENV_NAME" \
-      --image "$PG_ACA_IMAGE" \
-      "${PG_REGISTRY_ARGS[@]}" \
-      --ingress internal --transport tcp --target-port 5432 --exposed-port 5432 \
-      --min-replicas 1 --max-replicas 1 --cpu 1.0 --memory 2.0Gi \
-      --secrets "pg-password=${PG_PW}" \
-      --env-vars \
-        POSTGRES_USER="${PG_USER}" \
-        POSTGRES_PASSWORD=secretref:pg-password \
-        POSTGRES_DB="${PG_DB}" \
-        PGDATA=/var/lib/postgresql/data/pgdata \
-      -o none
-
-    if [[ "$STORAGE_MOUNTED" == "1" ]]; then
-      PG_YAML="$(mktemp /tmp/.fdai-aca-pg-XXXXXX.yaml)"
-      PG_YAML_NEW="$(mktemp /tmp/.fdai-aca-pg-new-XXXXXX.yaml)"
-      TEMP_FILES+=("$PG_YAML" "$PG_YAML_NEW")
-      az containerapp show -g "$RG" -n ca-fdai-postgres -o yaml > "$PG_YAML"
-      if ! grep -q "storageName: pgdata" "$PG_YAML"; then
-        awk '
-          !vol_done && /^      containers:$/ {
-            print "      volumes:"
-            print "      - name: pgdata-vol"
-            print "        storageName: pgdata"
-            print "        storageType: AzureFile"
-            vol_done=1
+    PG_PUT_JSON="$(mktemp /tmp/.fdai-aca-pg-put-XXXXXX.json)"
+    TEMP_FILES+=("$PG_PUT_JSON")
+    jq -n \
+      --arg loc "$REGION" \
+      --arg envId "$ENV_ID" \
+      --arg uamiId "$UAMI_CONSOLE_ID" \
+      --arg acr "$ACR_LOGIN" \
+      --arg img "$PG_ACA_IMAGE" \
+      --arg pgUser "$PG_USER" \
+      --arg pgDb "$PG_DB" \
+      --arg pgPw "$PG_PW" \
+      --arg useAcr "$PG_USE_ACR" \
+      --arg mounted "$STORAGE_MOUNTED" \
+      --arg mountType "$MOUNT_TYPE" \
+      --arg mountOpts "$MOUNT_OPTIONS" \
+      '{
+        location: $loc,
+        identity: (if $useAcr == "1" then { type: "UserAssigned", userAssignedIdentities: { ($uamiId): {} } } else { type: "None" } end),
+        properties: {
+          managedEnvironmentId: $envId,
+          configuration: {
+            activeRevisionsMode: "Single",
+            ingress: { external: false, targetPort: 5432, exposedPort: 5432, transport: "tcp" },
+            registries: (if $useAcr == "1" then [{ server: $acr, identity: $uamiId }] else [] end),
+            secrets: [{ name: "pg-password", value: $pgPw }]
+          },
+          template: {
+            scale: { minReplicas: 1, maxReplicas: 1 },
+            volumes: (
+              if $mounted == "1" then [
+                ({ name: "pgdata-vol", storageName: "pgdata", storageType: $mountType }
+                 + (if $mountOpts != "" then { mountOptions: $mountOpts } else {} end))
+              ] else [] end
+            ),
+            containers: [{
+              name: "ca-fdai-postgres",
+              image: $img,
+              resources: { cpu: 1.0, memory: "2Gi" },
+              args: ["postgres", "-c", "log_connections=on", "-c", "log_line_prefix=%m [%p] %q%u@%d/%a/%h "],
+              env: [
+                { name: "POSTGRES_USER", value: $pgUser },
+                { name: "POSTGRES_PASSWORD", secretRef: "pg-password" },
+                { name: "POSTGRES_DB", value: $pgDb },
+                { name: "PGDATA", value: "/var/lib/postgresql/data/pgdata" }
+              ],
+              volumeMounts: (
+                if $mounted == "1" then [{ volumeName: "pgdata-vol", mountPath: "/var/lib/postgresql/data" }] else [] end
+              )
+            }]
           }
-          !mnt_done && /^      - env:$/ {
-            print "      - volumeMounts:"
-            print "        - volumeName: pgdata-vol"
-            print "          mountPath: /var/lib/postgresql/data"
-            print "        env:"
-            mnt_done=1
-            next
-          }
-          { print }
-        ' "$PG_YAML" > "$PG_YAML_NEW"
-        az containerapp update -g "$RG" -n ca-fdai-postgres --yaml "$PG_YAML_NEW" -o none
+        }
+      }' > "$PG_PUT_JSON"
+    az rest --method PUT \
+      --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/ca-fdai-postgres?api-version=2024-03-01" \
+      --headers "Content-Type=application/json" --body "@${PG_PUT_JSON}" -o none
+    rm -f "$PG_PUT_JSON"
+    for _ in $(seq 1 30); do
+      PG_PROV="$(az containerapp show -g "$RG" -n ca-fdai-postgres --query properties.provisioningState -o tsv 2>/dev/null || echo InProgress)"
+      PG_READY="$(az containerapp show -g "$RG" -n ca-fdai-postgres --query properties.latestReadyRevisionName -o tsv 2>/dev/null || true)"
+      PG_LATEST="$(az containerapp show -g "$RG" -n ca-fdai-postgres --query properties.latestRevisionName -o tsv 2>/dev/null || true)"
+      if [[ "$PG_PROV" == "Succeeded" && -n "$PG_READY" && "$PG_READY" == "$PG_LATEST" ]]; then
+        break
       fi
-    fi
+      sleep 4
+    done
 
     if [[ "$PREBUILT_MIGRATOR_AVAILABLE" == "1" ]]; then
       echo "[deploy-console-azure] Reusing prebuilt ACA PostgreSQL migrator image ${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG} (zero local Docker required)..."
@@ -1136,6 +1279,7 @@ MIG_DOCKER_EOF
       FDAI_ALERT_OPERATOR_URL=http://ca-fdai-operator \
       FDAI_AZURE_INVENTORY_OBSERVER_ENABLED=1 \
       FDAI_EXTENDED_OBSERVERS_ENABLED=1 \
+      FDAI_KUBERNETES_SUBSCRIPTION_DISCOVERY=1 \
       AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
       FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
       FDAI_AZURE_SUBSCRIPTION_IDS="${SUB_ID}" \
@@ -1200,6 +1344,7 @@ MIG_DOCKER_EOF
       FDAI_API_AUDIENCE="api://${APP_ID}" \
       FDAI_CONSOLE_V4_TRUST_EASY_AUTH=1 \
       FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1 \
+      FDAI_ALLOW_RUNTIME_5432_MUTATION=1 \
       FDAI_DATABASE_URL=secretref:fdai-database-url \
       FDAI_STATE_STORE_DSN=secretref:fdai-database-url \
       FDAI_EASY_AUTH_ASSERTION_KEY=secretref:easy-auth-assertion-key \
@@ -1263,8 +1408,11 @@ AUTH_EOF
     SUB_LABEL="${CUSTOM_DOMAIN%.${DNS_ZONE}}"
     VERIF_ID="$(az containerapp show -g "$RG" -n ca-fdai-console-v4 --query properties.customDomainVerificationId -o tsv)"
     az network dns record-set txt delete -g "$DNS_RG" -z "$DNS_ZONE" -n "asuid.${SUB_LABEL}" --yes 2>/dev/null || true
-    az network dns record-set txt add-record -g "$DNS_RG" -z "$DNS_ZONE" -n "asuid.${SUB_LABEL}" -v "$VERIF_ID" --ttl 60 -o none
-    az network dns record-set cname set-record -g "$DNS_RG" -z "$DNS_ZONE" -n "$SUB_LABEL" -c "$CONSOLE_FQDN" --ttl 60 -o none
+    az network dns record-set txt create -g "$DNS_RG" -z "$DNS_ZONE" -n "asuid.${SUB_LABEL}" --ttl 60 -o none
+    az network dns record-set txt add-record -g "$DNS_RG" -z "$DNS_ZONE" -n "asuid.${SUB_LABEL}" -v "$VERIF_ID" -o none
+    az network dns record-set cname delete -g "$DNS_RG" -z "$DNS_ZONE" -n "$SUB_LABEL" --yes 2>/dev/null || true
+    az network dns record-set cname create -g "$DNS_RG" -z "$DNS_ZONE" -n "$SUB_LABEL" --ttl 60 -o none
+    az network dns record-set cname set-record -g "$DNS_RG" -z "$DNS_ZONE" -n "$SUB_LABEL" -c "$CONSOLE_FQDN" -o none
     az containerapp hostname add -g "$RG" -n ca-fdai-console-v4 --hostname "$CUSTOM_DOMAIN" -o none
     az containerapp hostname bind -g "$RG" -n ca-fdai-console-v4 --hostname "$CUSTOM_DOMAIN" --environment "$ENV_NAME" --validation-method CNAME -o none
   fi
