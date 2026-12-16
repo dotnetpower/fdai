@@ -430,5 +430,27 @@ mod tests {
         assert_ne!(compute_hint_canon_mask("ml-workspace") & ml_mask, 0);
         // Exact canonical short rule resource types still work:
         assert_ne!(compute_hint_canon_mask("cache") & redis_mask, 0);
+
+        // Plural Azure ARM resource type hints still match canonical resource buckets:
+        let aks_pool_mask = compute_resource_canon_mask("kubernetes-node-pool");
+        let storage_mask = compute_resource_canon_mask("object-storage");
+        let vm_mask = compute_resource_canon_mask("compute.vm");
+        let nsg_mask = compute_resource_canon_mask("network.nsg");
+        assert_ne!(
+            compute_hint_canon_mask("microsoft.containerservice/managedclusters") & aks_pool_mask,
+            0
+        );
+        assert_ne!(
+            compute_hint_canon_mask("microsoft.storage/storageaccounts") & storage_mask,
+            0
+        );
+        assert_ne!(
+            compute_hint_canon_mask("microsoft.compute/virtualmachines") & vm_mask,
+            0
+        );
+        assert_ne!(
+            compute_hint_canon_mask("microsoft.network/networksecuritygroups") & nsg_mask,
+            0
+        );
     }
 }

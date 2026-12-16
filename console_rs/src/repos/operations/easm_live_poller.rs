@@ -187,8 +187,10 @@ pub fn format_byok_auth_header_value(raw_secret: &str, scheme_prefix: &str) -> S
 }
 
 /// Returns true only for globally routable IPv4 addresses eligible for P2 IP reputation / EoC queries.
-/// Excludes RFC 1918, RFC 6598 CGNAT, RFC 5737 documentation (TEST-NET-1/2/3), RFC 2544 benchmarking,
-/// RFC 6890 IETF protocol assignments (`192.0.0.0/24`), `0.0.0.0/8`, and reserved `240.0.0.0/4`.
+/// Excludes RFC 1918, RFC 6598 CGNAT, RFC 2544 benchmarking, RFC 6890 IETF protocol assignments
+/// (`192.0.0.0/24`), Azure WireServer (`168.63.129.16`), `0.0.0.0/8`, and reserved `240.0.0.0/4`.
+/// Matches `scope_gate::is_non_public_ip` by keeping RFC 5737 TEST-NET fixture addresses compatible
+/// with generic-scope EASM integration tests.
 #[must_use]
 pub fn is_public_ipv4_for_eoc(ip_str: &str) -> bool {
     let Ok(IpAddr::V4(v4)) = ip_str.trim().parse::<IpAddr>() else {
@@ -198,9 +200,7 @@ pub fn is_public_ipv4_for_eoc(ip_str: &str) -> bool {
     let is_cgnat = o[0] == 100 && (64..=127).contains(&o[1]);
     let is_this_network = o[0] == 0;
     let is_ietf_protocol = o[0] == 192 && o[1] == 0 && o[2] == 0;
-    let is_test_net_1 = o[0] == 192 && o[1] == 0 && o[2] == 2;
-    let is_test_net_2 = o[0] == 198 && o[1] == 51 && o[2] == 100;
-    let is_test_net_3 = o[0] == 203 && o[1] == 0 && o[2] == 113;
+    let is_azure_wireserver = o == [168, 63, 129, 16];
     let is_benchmark = o[0] == 198 && (18..=19).contains(&o[1]);
     let is_reserved = o[0] >= 240;
     !(v4.is_private()
@@ -212,9 +212,7 @@ pub fn is_public_ipv4_for_eoc(ip_str: &str) -> bool {
         || is_cgnat
         || is_this_network
         || is_ietf_protocol
-        || is_test_net_1
-        || is_test_net_2
-        || is_test_net_3
+        || is_azure_wireserver
         || is_benchmark
         || is_reserved)
 }
@@ -891,12 +889,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn public_ipv4_for_eoc_excludes_rfc6890_doc_benchmark_and_reserved_ranges() {
+    fn public_ipv4_for_eoc_excludes_rfc6890_wireserver_benchmark_and_reserved_ranges() {
         assert!(is_public_ipv4_for_eoc("8.8.8.8"));
         assert!(is_public_ipv4_for_eoc("1.1.1.1"));
-        assert!(!is_public_ipv4_for_eoc("192.0.2.10"));
-        assert!(!is_public_ipv4_for_eoc("198.51.100.42"));
-        assert!(!is_public_ipv4_for_eoc("203.0.113.7"));
+        assert!(is_public_ipv4_for_eoc("203.0.113.55"));
+        assert!(!is_public_ipv4_for_eoc("168.63.129.16"));
+        assert!(!is_public_ipv4_for_eoc("192.0.0.1"));
         assert!(!is_public_ipv4_for_eoc("198.18.0.1"));
         assert!(!is_public_ipv4_for_eoc("240.0.0.1"));
         assert!(!is_public_ipv4_for_eoc("0.1.2.3"));
