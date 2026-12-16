@@ -46,6 +46,7 @@ COPY lifecycle_rs/manager/Cargo.toml lifecycle_rs/manager/Cargo.toml
 COPY lifecycle_rs/release-hub/Cargo.toml lifecycle_rs/release-hub/Cargo.toml
 COPY tools_rs/fdai-deployment-cli/Cargo.toml tools_rs/fdai-deployment-cli/Cargo.toml
 COPY tools_rs/fdai-log/Cargo.toml tools_rs/fdai-log/Cargo.toml
+COPY tools_rs/fdai-log-win/Cargo.toml tools_rs/fdai-log-win/Cargo.toml
 COPY services_rs/core-control-plane/Cargo.toml services_rs/core-control-plane/Cargo.toml
 COPY services_rs/document-ingestion-api/Cargo.toml services_rs/document-ingestion-api/Cargo.toml
 COPY services_rs/document-processing-worker/Cargo.toml services_rs/document-processing-worker/Cargo.toml
