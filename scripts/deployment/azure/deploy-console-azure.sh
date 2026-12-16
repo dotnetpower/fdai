@@ -675,8 +675,8 @@ UAMI_CORE_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_CORE" --query clientI
 ensure_role_assignment_with_readback "$UAMI_CONSOLE_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_CONSOLE"
 ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_CORE"
 ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Reader" "/subscriptions/${SUB_ID}" "$UAMI_CORE"
-# Strictly read-only FinOps & Monitor roles so Cost Management and Azure Monitor telemetry populate on fresh subscriptions.
-for ro_role in "Cost Management Reader" "Monitoring Reader"; do
+# Strictly read-only FinOps, Monitor, Security, and Log Analytics roles so Cost Management, Azure Monitor, Defender, and KQL telemetry populate on fresh subscriptions.
+for ro_role in "Cost Management Reader" "Monitoring Reader" "Security Reader" "Log Analytics Reader"; do
   az role assignment create \
     --assignee-object-id "$UAMI_CORE_PRINCIPAL" \
     --assignee-principal-type ServicePrincipal \
@@ -1136,6 +1136,7 @@ MIG_DOCKER_EOF
       FDAI_ALERT_OPERATOR_URL=http://ca-fdai-operator \
       FDAI_AZURE_INVENTORY_OBSERVER_ENABLED=1 \
       FDAI_EXTENDED_OBSERVERS_ENABLED=1 \
+      FDAI_KUBERNETES_SUBSCRIPTION_DISCOVERY=1 \
       AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
       FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
       FDAI_AZURE_SUBSCRIPTION_IDS="${SUB_ID}" \
@@ -1200,6 +1201,7 @@ MIG_DOCKER_EOF
       FDAI_API_AUDIENCE="api://${APP_ID}" \
       FDAI_CONSOLE_V4_TRUST_EASY_AUTH=1 \
       FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1 \
+      FDAI_ALLOW_RUNTIME_5432_MUTATION=1 \
       FDAI_DATABASE_URL=secretref:fdai-database-url \
       FDAI_STATE_STORE_DSN=secretref:fdai-database-url \
       FDAI_EASY_AUTH_ASSERTION_KEY=secretref:easy-auth-assertion-key \

@@ -678,7 +678,7 @@ pub(super) async fn api_agents_deliberation_one(
     if let Some((status, mut payload)) =
         core_json_request(&state.operator_url, "GET", &path, None, 4).await
     {
-        if status < 500 {
+        if status < 500 && status != 401 && status != 403 {
             if status == 200 {
                 normalize_deliberation_artifact_routes(&mut payload);
             }

@@ -649,7 +649,9 @@ pub fn load_local_resolved_models(workspace_root: &Path) -> Option<Value> {
     candidates.push(workspace_root.join("resolved-models-local.json"));
     candidates.push(workspace_root.join("resolved-models.json"));
 
-    let chosen_path = candidates.into_iter().find(|path| path.is_file())?;
+    let Some(chosen_path) = candidates.into_iter().find(|path| path.is_file()) else {
+        return build_runtime_env_models_projection();
+    };
     let meta = std::fs::metadata(&chosen_path).ok()?;
     let file_len = meta.len();
     let mtime_ns = meta
@@ -878,6 +880,101 @@ pub fn load_local_resolved_models(workspace_root: &Path) -> Option<Value> {
         });
     }
     Some(projection)
+}
+
+/// Synthesize a runtime-measured model projection from non-secret environment bindings
+/// (`AZURE_OPENAI_ENDPOINT` / `FDAI_LLM_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT_NAME`, `AZURE_REGION`,
+/// `LLM_MODE`) when no local `resolved-models*.json` manifest exists (for example in ACA/AKS).
+fn build_runtime_env_models_projection() -> Option<Value> {
+    let endpoint = std::env::var("AZURE_OPENAI_ENDPOINT")
+        .or_else(|_| std::env::var("FDAI_LLM_ENDPOINT"))
+        .ok()
+        .map(|v| v.trim().trim_end_matches('/').to_string())
+        .filter(|v| v.starts_with("https://") || v.starts_with("http://"))?;
+    let deployment = std::env::var("AZURE_OPENAI_DEPLOYMENT_NAME")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())?;
+    let region = std::env::var("AZURE_REGION")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| String::from("koreacentral"));
+    let llm_mode = std::env::var("LLM_MODE")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| String::from("azure"));
+    let host = endpoint
+        .split("://")
+        .nth(1)
+        .unwrap_or(&endpoint)
+        .split('/')
+        .next()
+        .unwrap_or(&endpoint)
+        .to_string();
+    let lower_dep = deployment.to_ascii_lowercase();
+    let tier = if lower_dep.contains("t1") || lower_dep.contains("narrator") || lower_dep.contains("mini") || lower_dep.contains("nano") || lower_dep.contains("luna") {
+        "T1"
+    } else {
+        "T2"
+    };
+    let cap_name = if tier == "T1" {
+        "t1.narrator"
+    } else {
+        "t2.reasoner.primary"
+    };
+    let capability = json!({
+        "name": cap_name,
+        "family": deployment,
+        "deployment_name": deployment,
+        "publisher": "OpenAI",
+        "tier": tier,
+        "sku": "GlobalStandard",
+        "capacity_tpm": 0,
+        "selection_mode": "runtime-env-keyless",
+        "invocation": if tier == "T1" { "always" } else { "on_residual_ambiguity" },
+        "status": "resolved",
+        "endpoint_host": host
+    });
+    let endpoint_entry = json!({
+        "id": format!("runtime:{host}:{deployment}"),
+        "account_name": host.split('.').next().unwrap_or(&host),
+        "endpoint_host": host,
+        "deployment_name": deployment,
+        "family": deployment,
+        "tier": tier,
+        "region": region,
+        "auth_mode": "managed-identity-keyless",
+        "status": "resolved"
+    });
+    let route_entry = json!({
+        "capability": cap_name,
+        "tier": tier,
+        "deployment_name": deployment,
+        "endpoint_host": host,
+        "mode": llm_mode,
+        "status": "active"
+    });
+    Some(json!({
+        "has_model_settings": true,
+        "region": region,
+        "mixed_model_mode": llm_mode,
+        "resolved_models_source": "runtime-env-azure-openai",
+        "capabilities": [capability],
+        "endpoint_inventory": [endpoint_entry],
+        "model_routing": [route_entry],
+        "narrator": {
+            "active_deployment": deployment,
+            "mode": "azure-openai-keyless",
+            "candidates": [{
+                "deployment": deployment,
+                "family": deployment,
+                "status": "resolved"
+            }]
+        },
+        "t2_model_policy": Value::Null
+    }))
 }
 
 pub async fn fetch_settings_models(db: &DbHandle) -> Option<Value> {

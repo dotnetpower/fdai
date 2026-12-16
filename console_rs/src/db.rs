@@ -362,6 +362,7 @@ impl DbHandle {
                 .as_deref()
                 != Some("0");
         if cfg.port == 5432
+            && is_loopback_host(&cfg.host)
             && !allow_loopback_settings_5432
             && std::env::var("FDAI_ALLOW_RUNTIME_5432_MUTATION")
                 .ok()
