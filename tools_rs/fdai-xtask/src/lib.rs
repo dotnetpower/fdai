@@ -228,6 +228,30 @@ fn check_azure_identity_manifest_catalog(
             ));
         }
     }
+    let main_tf = workspace_root.join("infra/main.tf");
+    if main_tf.is_file() {
+        let tf_src = fs::read_to_string(&main_tf).map_err(|e| e.to_string())?;
+        let needle = "\"id-${var.workload}${local.full_suffix}-";
+        for line in tf_src.lines() {
+            if let Some(pos) = line.find(needle) {
+                let rest = &line[pos + needle.len()..];
+                if let Some(end) = rest.find('"') {
+                    let suffix = format!("-{}", &rest[..end]);
+                    let covered = manifest.identities.iter().any(|entry| {
+                        entry.all_match_suffixes().iter().any(|s| {
+                            s.trim_end_matches('-')
+                                .eq_ignore_ascii_case(suffix.trim_end_matches('-'))
+                        })
+                    });
+                    if !covered {
+                        return Err(format!(
+                            "Terraform MI suffix '{suffix}' in infra/main.tf is missing from config/azure-identity-manifest.json"
+                        ));
+                    }
+                }
+            }
+        }
+    }
     *checked += 1;
     Ok(())
 }

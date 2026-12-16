@@ -44,6 +44,8 @@ pub struct AzureIdentityEntry {
     #[serde(default)]
     pub match_suffix: String,
     #[serde(default)]
+    pub additional_match_suffixes: Vec<String>,
+    #[serde(default)]
     pub match_tags: Vec<String>,
     pub category: String,
     pub identity_kind: String,
@@ -63,6 +65,23 @@ pub struct AzureIdentityEntry {
     pub forbidden_roles: Vec<String>,
     pub separation_rationale_ko: String,
     pub separation_rationale_en: String,
+}
+
+impl AzureIdentityEntry {
+    #[must_use]
+    pub fn all_match_suffixes(&self) -> Vec<&str> {
+        let mut out = Vec::new();
+        if !self.match_suffix.trim().is_empty() {
+            out.push(self.match_suffix.trim());
+        }
+        for s in &self.additional_match_suffixes {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() && !out.contains(&trimmed) {
+                out.push(trimmed);
+            }
+        }
+        out
+    }
 }
 
 pub fn parse_azure_identity_manifest_json(raw_json: &str) -> Result<AzureIdentityManifest, String> {
@@ -105,6 +124,7 @@ pub fn validate_azure_identity_manifest(manifest: &AzureIdentityManifest) -> Res
     }
 
     let mut seen_ids = BTreeSet::new();
+    let mut seen_tags: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
     let mut saw_console_swa = false;
     let mut saw_inventory = false;
     let mut saw_deploy_runner = false;
@@ -116,6 +136,38 @@ pub fn validate_azure_identity_manifest(manifest: &AzureIdentityManifest) -> Res
         }
         if !seen_ids.insert(entry.id.as_str()) {
             errors.push(format!("duplicate identity id: {}", entry.id));
+        }
+        if entry.display_name_ko.trim().is_empty()
+            || entry.display_name_en.trim().is_empty()
+            || entry.summary_ko.trim().is_empty()
+            || entry.summary_en.trim().is_empty()
+            || entry.separation_rationale_ko.trim().is_empty()
+            || entry.separation_rationale_en.trim().is_empty()
+        {
+            errors.push(format!(
+                "identity '{}' must provide non-empty bilingual ko/en display, summary, and rationale",
+                entry.id
+            ));
+        }
+        if entry.identity_kind != "none" && entry.all_match_suffixes().is_empty() {
+            errors.push(format!(
+                "identity '{}' must declare at least one match_suffix",
+                entry.id
+            ));
+        }
+        for tag in &entry.match_tags {
+            let tag_lc = tag.trim().to_ascii_lowercase();
+            if tag_lc.is_empty() {
+                continue;
+            }
+            if let Some(prev_id) = seen_tags.insert(tag_lc.clone(), entry.id.clone()) {
+                if prev_id != entry.id {
+                    errors.push(format!(
+                        "ambiguous match_tag '{}' shared by '{}' and '{}'",
+                        tag_lc, prev_id, entry.id
+                    ));
+                }
+            }
         }
         if !category_ids.contains(entry.category.as_str()) {
             errors.push(format!(
@@ -210,36 +262,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn embedded_identity_manifest_is_valid_and_enforces_least_privilege() {
-        let Ok(manifest) = load_embedded_azure_identity_manifest() else {
-            panic!("embedded manifest must parse");
-        };
+    fn embedded_identity_manifest_is_valid_and_enforces_least_privilege() -> Result<(), String> {
+        let manifest = load_embedded_azure_identity_manifest()?;
         assert!(validate_azure_identity_manifest(&manifest).is_ok());
-        assert!(manifest.identities.len() >= 18);
-        let Some(swa) = manifest
+        assert!(manifest.identities.len() >= 24);
+        let swa = manifest
             .identities
             .iter()
             .find(|i| i.id == "console-static-web-app")
-        else {
-            panic!("swa entry missing");
-        };
+            .ok_or_else(|| "swa entry missing".to_string())?;
         assert_eq!(swa.identity_kind, "none");
         assert!(!swa.allows_target_write);
         assert!(swa.expected_roles.is_empty());
+        Ok(())
     }
 
     #[test]
-    fn validator_rejects_standing_owner_or_readonly_write() {
-        let Ok(mut manifest) = load_embedded_azure_identity_manifest() else {
-            panic!("embedded manifest must parse");
-        };
-        let Some(inv) = manifest
+    fn validator_rejects_standing_owner_or_readonly_write() -> Result<(), String> {
+        let mut manifest = load_embedded_azure_identity_manifest()?;
+        let inv = manifest
             .identities
             .iter_mut()
             .find(|i| i.id == "inventory-observer")
-        else {
-            panic!("inventory entry missing");
-        };
+            .ok_or_else(|| "inventory entry missing".to_string())?;
         inv.allows_target_write = true;
         inv.expected_roles.push(ExpectedRoleBinding {
             role_name: "Owner".to_string(),
@@ -249,10 +294,24 @@ mod tests {
             purpose_en: "bad".to_string(),
             abac_constrained: false,
         });
-        let Err(errs) = validate_azure_identity_manifest(&manifest) else {
-            panic!("validator must reject violations");
-        };
+        let errs = validate_azure_identity_manifest(&manifest)
+            .err()
+            .ok_or_else(|| "validator must reject violations".to_string())?;
         assert!(errs.iter().any(|e| e.contains("must not allow target write")));
         assert!(errs.iter().any(|e| e.contains("standing Owner")));
+        Ok(())
+    }
+
+    #[test]
+    fn validator_rejects_duplicate_match_tags_across_entries() -> Result<(), String> {
+        let mut manifest = load_embedded_azure_identity_manifest()?;
+        if let Some(entry) = manifest.identities.iter_mut().find(|i| i.id == "devgw-executor") {
+            entry.match_tags.push("devgw-reader".to_string());
+        }
+        let errs = validate_azure_identity_manifest(&manifest)
+            .err()
+            .ok_or_else(|| "duplicate match_tag must be rejected".to_string())?;
+        assert!(errs.iter().any(|e| e.contains("ambiguous match_tag")));
+        Ok(())
     }
 }

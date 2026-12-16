@@ -8,7 +8,7 @@
     query: "",
     payload: null,
     selectedId: null,
-    loading: false,
+    abortController: null,
   };
 
   function isEn() {
@@ -72,6 +72,7 @@
       case_history_storage: t("히스토리 Blob", "History Blob"),
       state_storage_account: t("TF State 스토리지", "TF State Storage"),
       source_postgres_server: t("원본 DB", "Source DB"),
+      virtual_machine: t("단일 VM", "Single VM"),
     };
     return map[scopeKind] || scopeKind;
   }
@@ -114,11 +115,16 @@
     );
     const alerts = (sum.missing_roles_count ?? 0) + (sum.over_privileged_count ?? 0);
     setText("slIamIdAlertCount", data.db_measured ? `${alerts}${t("건", "")}` : t("미측정", "Unmeasured"));
-    if (data.db_measured && sum.total_subscription_role_assignments != null) {
+    const maxRa =
+      sum.max_subscription_role_assignments != null
+        ? sum.max_subscription_role_assignments
+        : sum.total_subscription_role_assignments;
+    if (data.db_measured && maxRa != null) {
       const pct = sum.role_assignment_utilization_pct != null ? ` (${sum.role_assignment_utilization_pct}%)` : "";
+      const truncNote = sum.role_assignments_truncated ? t(" · 상한 절단 주의", " · truncated") : "";
       setText(
         "slIamIdRaUtil",
-        `${sum.total_subscription_role_assignments} / ${sum.role_assignment_limit ?? 4000}${pct}`
+        `${maxRa} / ${sum.role_assignment_limit ?? 4000}${pct}${truncNote}`
       );
     } else {
       setText("slIamIdRaUtil", t("미측정 (한도 4,000)", "Unmeasured (4,000 limit)"));
@@ -227,8 +233,10 @@
     }
 
     filtered.forEach((item) => {
-      const tr = el("tr", "sl-selectable" + (state.selectedId === item.id ? " is-selected" : ""));
+      const isSelected = state.selectedId === item.id;
+      const tr = el("tr", "sl-selectable" + (isSelected ? " is-selected" : ""));
       tr.setAttribute("data-iam-identity-id", item.id);
+      tr.setAttribute("aria-selected", isSelected ? "true" : "false");
       tr.tabIndex = 0;
       tr.style.cursor = "pointer";
 
@@ -421,18 +429,82 @@
     renderTable();
   }
 
+  function renderError(statusInfo) {
+    const banner = document.getElementById("slIamIdStatusBanner");
+    if (banner) {
+      banner.textContent = t(
+        `배포 계정 실권한 대조 데이터를 불러오지 못했습니다 (${statusInfo}). [다시 조회]를 눌러 재시도하세요.`,
+        `Failed to load deployment identity reconciliation (${statusInfo}). Click Refresh to retry.`
+      );
+    }
+    const tbody = document.getElementById("slIamIdentitiesTbody");
+    if (tbody && !state.payload) {
+      const tr = el("tr");
+      const td = el(
+        "td",
+        "cell-muted",
+        t(
+          "서버 응답 오류로 배포 계정 목록을 표시할 수 없습니다.",
+          "Unable to display deployment identities due to a server error."
+        )
+      );
+      td.colSpan = 6;
+      tr.appendChild(td);
+      tbody.replaceChildren(tr);
+    }
+  }
+
+  function syncStaticLocale() {
+    const search = document.getElementById("slIamIdSearch");
+    if (search) {
+      search.placeholder = t("계정명 · 역할 · 에이전트 검색...", "Search accounts, roles, agents...");
+      search.setAttribute("aria-label", t("배포 계정 검색", "Search deployment identities"));
+    }
+    const scopeLink = document.getElementById("slAzScopeIdentitiesLink");
+    if (scopeLink) {
+      scopeLink.textContent = t("배포 계정 · 실권한 확인", "Deployment Identities & RBAC");
+    }
+    const panel = document.getElementById("slIamPanel-identities");
+    if (panel) {
+      panel.querySelectorAll("[data-i18n-en]").forEach((node) => {
+        if (!node.getAttribute("data-i18n-ko")) {
+          node.setAttribute("data-i18n-ko", node.textContent || "");
+        }
+        node.textContent = isEn()
+          ? node.getAttribute("data-i18n-en") || ""
+          : node.getAttribute("data-i18n-ko") || "";
+      });
+    }
+  }
+
   async function hydrate(opts) {
-    if (state.loading) return null;
-    state.loading = true;
+    if (state.abortController) {
+      try {
+        state.abortController.abort();
+      } catch (_ignore) {}
+    }
+    const controller = new AbortController();
+    state.abortController = controller;
+    if (opts?.signal) {
+      if (opts.signal.aborted) {
+        controller.abort();
+        return null;
+      }
+      opts.signal.addEventListener("abort", () => controller.abort(), { once: true });
+    }
     try {
       const qs = buildQueryParams();
       const res = await fetch(`/api/v4/settings/iam/identities?${qs}`, {
         method: "GET",
         headers: { Accept: "application/json" },
-        signal: opts?.signal,
+        signal: controller.signal,
       });
-      if (!res.ok) return null;
+      if (!res.ok) {
+        renderError(`HTTP ${res.status}`);
+        return null;
+      }
       const json = await res.json();
+      if (state.abortController !== controller) return null;
       if (json && json.deployment_identities) {
         state.payload = json.deployment_identities;
         renderSummary();
@@ -440,10 +512,14 @@
         if (state.selectedId) renderDetail(state.selectedId);
       }
       return json;
-    } catch (_err) {
+    } catch (err) {
+      if (err && err.name === "AbortError") return null;
+      renderError(t("네트워크 오류", "network error"));
       return null;
     } finally {
-      state.loading = false;
+      if (state.abortController === controller) {
+        state.abortController = null;
+      }
     }
   }
 
@@ -459,14 +535,14 @@
     });
 
     document.getElementById("slIamIdExportCsvBtn")?.addEventListener("click", () => {
-      const qs = new URLSearchParams({ format: "csv" });
+      const qs = new URLSearchParams({ format: "csv", mode: state.mode });
       if (state.category !== "all") qs.set("category", state.category);
       if (state.subscriptionId !== "all") qs.set("subscription_id", state.subscriptionId);
       window.location.assign(`/api/v4/settings/iam/identities/export?${qs.toString()}`);
     });
 
     document.getElementById("slIamIdExportJsonBtn")?.addEventListener("click", () => {
-      const qs = new URLSearchParams({ format: "json" });
+      const qs = new URLSearchParams({ format: "json", mode: state.mode });
       if (state.category !== "all") qs.set("category", state.category);
       if (state.subscriptionId !== "all") qs.set("subscription_id", state.subscriptionId);
       window.location.assign(`/api/v4/settings/iam/identities/export?${qs.toString()}`);
@@ -478,7 +554,9 @@
       if (!btn) return;
       state.category = btn.getAttribute("data-iam-id-cat") || "all";
       filterBar.querySelectorAll("[data-iam-id-cat]").forEach((b) => {
-        b.classList.toggle("cs-btn-accent", b === btn);
+        const active = b === btn;
+        b.classList.toggle("cs-btn-accent", active);
+        b.setAttribute("aria-pressed", active ? "true" : "false");
       });
       hydrate();
     });
@@ -516,17 +594,37 @@
       renderTable();
     });
 
-    document.getElementById("slIamIdCopyCliBtn")?.addEventListener("click", () => {
+    document.getElementById("slIamIdCopyCliBtn")?.addEventListener("click", async () => {
       const pre = document.getElementById("slIamIdVerifyCliPre");
       const text = (pre?.textContent || "").trim();
       if (!text) return;
+      let copied = false;
       if (navigator.clipboard?.writeText) {
-        navigator.clipboard.writeText(text).catch(() => {});
+        try {
+          await navigator.clipboard.writeText(text);
+          copied = true;
+        } catch (_err) {
+          copied = false;
+        }
+      }
+      if (!copied) {
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          copied = document.execCommand("copy");
+          document.body.removeChild(ta);
+        } catch (_err) {
+          copied = false;
+        }
       }
       const btn = document.getElementById("slIamIdCopyCliBtn");
       if (btn) {
-        const orig = btn.textContent;
-        btn.textContent = t("복사됨 ✓", "Copied ✓");
+        const orig = t("검증 CLI 복사", "Copy Verify CLI");
+        btn.textContent = copied ? t("복사됨 ✓", "Copied ✓") : t("복사 실패", "Copy Failed");
         window.setTimeout(() => {
           btn.textContent = orig;
         }, 1600);
@@ -538,6 +636,19 @@
       ?.addEventListener("click", () => {
         if (!state.payload) hydrate();
       });
+
+    syncStaticLocale();
+    if (typeof MutationObserver !== "undefined" && document.documentElement) {
+      const mo = new MutationObserver(() => {
+        syncStaticLocale();
+        if (state.payload) {
+          renderSummary();
+          renderTable();
+          if (state.selectedId) renderDetail(state.selectedId);
+        }
+      });
+      mo.observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
+    }
   }
 
   window.fdaiSettingsDeploymentIdentities = {

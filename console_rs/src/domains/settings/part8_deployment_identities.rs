@@ -24,6 +24,8 @@ pub(super) struct DeploymentIdentitiesQuery {
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct DeploymentIdentitiesExportQuery {
     #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
     pub format: Option<String>,
     #[serde(default)]
     pub category: Option<String>,
@@ -59,6 +61,8 @@ pub(super) struct LiveRbacSnapshot {
     pub identities: Vec<ObservedManagedIdentity>,
     pub role_assignments: Vec<ObservedRoleAssignment>,
     pub total_subscription_role_assignments: usize,
+    pub per_subscription_role_counts: BTreeMap<String, usize>,
+    pub role_assignments_truncated: bool,
     pub distinct_subscriptions: Vec<String>,
 }
 
@@ -66,6 +70,9 @@ pub(super) fn resolve_azure_role_name(role_def_id: &str, explicit_name: &str) ->
     let trimmed_explicit = explicit_name.trim();
     if !trimmed_explicit.is_empty() && !trimmed_explicit.starts_with('/') {
         return trimmed_explicit.to_string();
+    }
+    if let Some(builtin) = super::part7_azure_scope::builtin_azure_role_name(role_def_id) {
+        return builtin.to_string();
     }
     let guid = role_def_id
         .rsplit('/')
@@ -149,7 +156,33 @@ fn match_identity_to_manifest<'a>(
     let comp_lc = mi.component_tag.to_ascii_lowercase();
     let vert_lc = mi.vertical_tag.to_ascii_lowercase();
 
-    // 1. Exact component/vertical tag match
+    // 1. Longest-suffix / pool-prefix match FIRST across primary + additional suffixes
+    //    so `-executor-shadow` beats `-executor` and `-devgw-executor` never collides with shared tags.
+    let mut best: Option<(&str, usize)> = None;
+    for entry in entries {
+        if entry.identity_kind == "none" {
+            continue;
+        }
+        for raw_suf in entry.all_match_suffixes() {
+            let suf = raw_suf.to_ascii_lowercase();
+            let matched = if suf.ends_with('-') {
+                name_lc.contains(&suf)
+            } else {
+                name_lc.ends_with(&suf)
+            };
+            if matched {
+                let score = suf.len();
+                if best.map(|(_, prev)| score > prev).unwrap_or(true) {
+                    best = Some((entry.id.as_str(), score));
+                }
+            }
+        }
+    }
+    if let Some((id, _)) = best {
+        return Some(id);
+    }
+
+    // 2. Exact unique component/vertical tag match fallback
     for entry in entries {
         if entry.identity_kind == "none" {
             continue;
@@ -160,29 +193,6 @@ fn match_identity_to_manifest<'a>(
         }) {
             return Some(entry.id.as_str());
         }
-    }
-
-    // 2. Longest-suffix / pool-prefix match so `-executor-shadow` wins over `-executor`
-    let mut best: Option<(&str, usize)> = None;
-    for entry in entries {
-        if entry.identity_kind == "none" || entry.match_suffix.is_empty() {
-            continue;
-        }
-        let suf = entry.match_suffix.to_ascii_lowercase();
-        let matched = if suf.ends_with('-') {
-            name_lc.contains(&suf)
-        } else {
-            name_lc.ends_with(&suf)
-        };
-        if matched {
-            let score = suf.len();
-            if best.map(|(_, prev)| score > prev).unwrap_or(true) {
-                best = Some((entry.id.as_str(), score));
-            }
-        }
-    }
-    if let Some((id, _)) = best {
-        return Some(id);
     }
 
     // 3. Regional ACA deployment naming patterns (e.g. id-fdai-console-<region>, id-fdai-core-observer-<region>)
@@ -196,9 +206,9 @@ fn match_identity_to_manifest<'a>(
 }
 
 fn role_satisfies_expected(actual_role: &str, expected_role: &str) -> bool {
-    let act = actual_role.to_ascii_lowercase();
-    let exp = expected_role.to_ascii_lowercase();
-    if act == exp || act.starts_with(&exp) {
+    let act = actual_role.trim().to_ascii_lowercase();
+    let exp = expected_role.trim().to_ascii_lowercase();
+    if act == exp {
         return true;
     }
     if act.starts_with("fdai reader")
@@ -219,6 +229,14 @@ fn role_satisfies_expected(actual_role: &str, expected_role: &str) -> bool {
     if act.starts_with("fdai contributor")
         && matches!(exp.as_str(), "fdai contributor v1" | "fdai operator v1")
     {
+        return true;
+    }
+    if act.starts_with("fdai vm forensic snapshot reader")
+        && exp == "fdai vm forensic snapshot reader"
+    {
+        return true;
+    }
+    if act.starts_with("fdai vm task runner") && exp == "fdai vm task runner" {
         return true;
     }
     false
@@ -269,7 +287,7 @@ pub(super) async fn fetch_live_rbac_snapshot(state: &AppState) -> LiveRbacSnapsh
         FROM ontology_resource \
         WHERE properties->>'type' = 'managed-identity' \
         ORDER BY 2 \
-        LIMIT 500";
+        LIMIT 2000";
 
     let ra_sql = "SELECT \
         COALESCE(NULLIF(trim(properties->'properties'->'properties'->>'principalId'), ''), \
@@ -284,15 +302,26 @@ pub(super) async fn fetch_live_rbac_snapshot(state: &AppState) -> LiveRbacSnapsh
                  NULLIF(trim(properties->'properties'->>'scope'), ''), '') \
         FROM ontology_resource \
         WHERE properties->>'type' = 'authorization.role-assignment' \
-        LIMIT 5000";
+          AND lower(COALESCE(NULLIF(trim(properties->'properties'->'properties'->>'principalId'), ''), \
+                             NULLIF(trim(properties->'properties'->>'principalId'), ''), '')) IN ( \
+              SELECT lower(COALESCE(NULLIF(trim(properties->'properties'->'properties'->>'principalId'), ''), \
+                                    NULLIF(trim(properties->'properties'->>'principalId'), ''), '')) \
+              FROM ontology_resource \
+              WHERE properties->>'type' = 'managed-identity' \
+          ) \
+        LIMIT 10000";
 
-    let count_sql = "SELECT count(*)::text FROM ontology_resource \
-        WHERE properties->>'type' = 'authorization.role-assignment'";
+    let sub_count_sql = "SELECT \
+        lower(COALESCE(NULLIF(substring(COALESCE(properties->'properties'->'properties'->>'scope', properties->'properties'->>'scope', '') from '(?i)/subscriptions/([^/]+)'), ''), '')), \
+        count(*)::text \
+        FROM ontology_resource \
+        WHERE properties->>'type' = 'authorization.role-assignment' \
+        GROUP BY 1";
 
     let (mi_res, ra_res, cnt_res) = tokio::join!(
         state.db.query_single_readonly(mi_sql),
         state.db.query_single_readonly(ra_sql),
-        state.db.query_single_readonly(count_sql),
+        state.db.query_single_readonly(sub_count_sql),
     );
 
     let (mi_tbl, ra_tbl) = match (mi_res, ra_res) {
@@ -365,11 +394,22 @@ pub(super) async fn fetch_live_rbac_snapshot(state: &AppState) -> LiveRbacSnapsh
         });
     }
 
-    let total_ra = cnt_res
-        .ok()
-        .and_then(|t| t.rows.first().and_then(|r| r.first()).cloned().flatten())
-        .and_then(|s| s.trim().parse::<usize>().ok())
-        .unwrap_or(role_assignments.len());
+    let mut per_sub_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut total_ra = 0usize;
+    if let Ok(tbl) = cnt_res {
+        for row in tbl.rows {
+            let sub = cell(&row, 0);
+            let cnt = cell(&row, 1).parse::<usize>().unwrap_or(0);
+            total_ra += cnt;
+            if !sub.is_empty() {
+                subs.insert(sub.clone());
+                *per_sub_counts.entry(sub).or_default() += cnt;
+            }
+        }
+    } else {
+        total_ra = role_assignments.len();
+    }
+    let truncated = role_assignments.len() >= 10_000;
 
     LiveRbacSnapshot {
         db_measured: true,
@@ -377,6 +417,8 @@ pub(super) async fn fetch_live_rbac_snapshot(state: &AppState) -> LiveRbacSnapsh
         identities,
         role_assignments,
         total_subscription_role_assignments: total_ra,
+        per_subscription_role_counts: per_sub_counts,
+        role_assignments_truncated: truncated,
         distinct_subscriptions: subs.into_iter().collect(),
     }
 }
@@ -466,12 +508,6 @@ pub(super) fn build_deployment_identities_payload(
     let mut rows: Vec<Value> = Vec::new();
 
     for entry in &manifest.identities {
-        if let Some(ref cf) = cat_filter_lc {
-            if cf != "alerts_only" && entry.category.to_ascii_lowercase() != *cf {
-                continue;
-            }
-        }
-
         let matched = matched_by_entry
             .get(entry.id.as_str())
             .cloned()
@@ -558,28 +594,46 @@ pub(super) fn build_deployment_identities_payload(
             "verified"
         };
 
-        if cat_filter_lc.as_deref() == Some("alerts_only")
-            && !matches!(verification_status, "missing_roles" | "over_privileged")
-        {
-            continue;
+        if let Some(ref cf) = cat_filter_lc {
+            let include = if cf == "alerts_only" {
+                matches!(verification_status, "missing_roles" | "over_privileged")
+            } else {
+                entry.category.to_ascii_lowercase() == *cf
+            };
+            if !include {
+                continue;
+            }
         }
 
-        let verify_cli = observed_instances
-            .first()
-            .and_then(|o| o.get("principal_id"))
-            .and_then(Value::as_str)
+        let unique_pids: Vec<String> = observed_instances
+            .iter()
+            .filter_map(|o| o.get("principal_id").and_then(Value::as_str))
+            .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(|pid| format!("az role assignment list --assignee {pid} --all -o table"))
-            .unwrap_or_else(|| {
-                if entry.identity_kind == "none" {
-                    "# No Managed Identity attached to Console Static Web App".to_string()
-                } else {
-                    format!(
-                        "az identity list --query \"[?contains(name, '{}')].{{name:name,principalId:principalId,rg:resourceGroup}}\" -o table",
-                        entry.match_suffix.trim_start_matches('-')
-                    )
-                }
-            });
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(ToOwned::to_owned)
+            .collect();
+        let verify_cli = if !unique_pids.is_empty() {
+            let cmds: Vec<String> = unique_pids
+                .iter()
+                .take(3)
+                .map(|pid| format!("az role assignment list --assignee {pid} --all -o table"))
+                .collect();
+            if unique_pids.len() > 3 {
+                format!("{}\n# (+{} more observed Managed Identities)", cmds.join("\n"), unique_pids.len() - 3)
+            } else {
+                cmds.join("\n")
+            }
+        } else if entry.identity_kind == "none" {
+            "# No Managed Identity attached to Console Static Web App".to_string()
+        } else {
+            let token = entry.match_suffix.trim_start_matches('-');
+            let filter_tok = if token.is_empty() { entry.id.as_str() } else { token };
+            format!(
+                "az identity list --query \"[?contains(name, '{filter_tok}')].{{name:name,principalId:principalId,rg:resourceGroup}}\" -o table"
+            )
+        };
 
         rows.push(json!({
             "id": entry.id,
@@ -609,9 +663,41 @@ pub(super) fn build_deployment_identities_payload(
         }));
     }
 
-    let limit = manifest.azure_subscription_role_assignment_limit.max(1) as f64;
+    let limit_u32 = manifest.azure_subscription_role_assignment_limit.max(1);
+    let limit = limit_u32 as f64;
+    let mut per_sub_rows: Vec<Value> = Vec::new();
+    let mut scoped_total_ra: usize = 0;
+    let mut max_sub_ra: usize = 0;
+    let mut max_sub_id: Option<String> = None;
+
+    if snapshot.db_measured {
+        if !snapshot.per_subscription_role_counts.is_empty() {
+            for (sub_id, &cnt) in &snapshot.per_subscription_role_counts {
+                if let Some(ref sf) = sub_filter_lc {
+                    if sub_id.to_ascii_lowercase() != *sf {
+                        continue;
+                    }
+                }
+                scoped_total_ra += cnt;
+                if cnt >= max_sub_ra {
+                    max_sub_ra = cnt;
+                    max_sub_id = Some(sub_id.clone());
+                }
+                let sub_pct = ((cnt as f64 / limit) * 1000.0).round() / 10.0;
+                per_sub_rows.push(json!({
+                    "subscription_id": sub_id,
+                    "count": cnt,
+                    "limit": limit_u32,
+                    "utilization_pct": sub_pct,
+                }));
+            }
+        } else {
+            scoped_total_ra = snapshot.total_subscription_role_assignments;
+            max_sub_ra = scoped_total_ra;
+        }
+    }
     let util_pct = if snapshot.db_measured {
-        Some(((snapshot.total_subscription_role_assignments as f64 / limit) * 1000.0).round() / 10.0)
+        Some(((max_sub_ra as f64 / limit) * 1000.0).round() / 10.0)
     } else {
         None
     };
@@ -637,8 +723,12 @@ pub(super) fn build_deployment_identities_payload(
             "no_identity_count": no_identity_count,
             "unmatched_fdai_count": unmatched_fdai.len(),
             "distinct_subscriptions": snapshot.distinct_subscriptions,
-            "total_subscription_role_assignments": if snapshot.db_measured { json!(snapshot.total_subscription_role_assignments) } else { Value::Null },
-            "role_assignment_limit": manifest.azure_subscription_role_assignment_limit,
+            "total_subscription_role_assignments": if snapshot.db_measured { json!(scoped_total_ra) } else { Value::Null },
+            "max_subscription_role_assignments": if snapshot.db_measured { json!(max_sub_ra) } else { Value::Null },
+            "max_subscription_id": if snapshot.db_measured { json!(max_sub_id) } else { Value::Null },
+            "per_subscription_role_counts": per_sub_rows,
+            "role_assignments_truncated": snapshot.role_assignments_truncated,
+            "role_assignment_limit": limit_u32,
             "role_assignment_utilization_pct": util_pct,
         },
         "identities": rows,
@@ -665,7 +755,7 @@ fn csv_escape_safe(raw: &str) -> String {
 
 pub(super) fn render_identities_csv(payload: &Value) -> String {
     let mut lines = vec![
-        "id,display_name_ko,display_name_en,name_pattern,category,identity_kind,allows_target_write,enable_flag,terraform_module,verification_status,expected_roles,observed_roles,missing_required_roles,forbidden_hits".to_string()
+        "id,display_name_ko,display_name_en,name_pattern,category,identity_kind,allows_target_write,enable_flag,terraform_module,verification_status,observed_principal_ids,expected_roles,observed_roles,missing_required_roles,forbidden_hits".to_string()
     ];
     if let Some(items) = payload.get("identities").and_then(Value::as_array) {
         for item in items {
@@ -674,6 +764,19 @@ pub(super) fn render_identities_csv(payload: &Value) -> String {
                 .get("allows_target_write")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            let obs_pids = item
+                .get("observed_instances")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|i| i.get("principal_id").and_then(Value::as_str))
+                        .filter(|p| !p.is_empty())
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                })
+                .unwrap_or_default();
             let exp_roles = item
                 .get("expected_roles")
                 .and_then(Value::as_array)
@@ -733,6 +836,7 @@ pub(super) fn render_identities_csv(payload: &Value) -> String {
                     csv_escape_safe(s("enable_flag")),
                     csv_escape_safe(s("terraform_module")),
                     csv_escape_safe(s("verification_status")),
+                    csv_escape_safe(&obs_pids),
                     csv_escape_safe(&exp_roles),
                     csv_escape_safe(&obs_roles),
                     csv_escape_safe(&missing),
@@ -742,7 +846,43 @@ pub(super) fn render_identities_csv(payload: &Value) -> String {
             );
         }
     }
-    lines.join("\n")
+    if let Some(unmatched) = payload.get("unmatched_fdai_identities").and_then(Value::as_array) {
+        for u in unmatched {
+            let name = u.get("name").and_then(Value::as_str).unwrap_or("");
+            let pid = u.get("principal_id").and_then(Value::as_str).unwrap_or("");
+            let roles = u
+                .get("observed_roles")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                })
+                .unwrap_or_default();
+            lines.push(
+                [
+                    csv_escape_safe(&format!("unmatched:{name}")),
+                    csv_escape_safe("매니페스트 외 FDAI 관리 ID"),
+                    csv_escape_safe("Unmatched FDAI Managed Identity"),
+                    csv_escape_safe(name),
+                    csv_escape_safe("unmatched_drift"),
+                    csv_escape_safe("user_assigned_mi"),
+                    csv_escape_safe("false"),
+                    csv_escape_safe("untracked"),
+                    csv_escape_safe("untracked"),
+                    csv_escape_safe("unmatched_drift"),
+                    csv_escape_safe(pid),
+                    csv_escape_safe(""),
+                    csv_escape_safe(&roles),
+                    csv_escape_safe(""),
+                    csv_escape_safe(""),
+                ]
+                .join(","),
+            );
+        }
+    }
+    format!("\u{FEFF}{}", lines.join("\n"))
 }
 
 pub(super) async fn api_settings_iam_identities_get(
@@ -807,7 +947,18 @@ pub(super) async fn api_settings_iam_identities_export(
     Query(query): Query<DeploymentIdentitiesExportQuery>,
 ) -> Response {
     let manifest = match load_embedded_azure_identity_manifest() {
-        Ok(m) => m,
+        Ok(m) => {
+            if let Err(errs) = validate_azure_identity_manifest(&m) {
+                return settings_json_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({
+                        "measured": false,
+                        "reason": format!("Azure identity manifest validation failed: {}", errs.join("; ")),
+                    }),
+                );
+            }
+            m
+        }
         Err(err) => {
             return settings_json_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -815,11 +966,20 @@ pub(super) async fn api_settings_iam_identities_export(
             );
         }
     };
-    let snapshot = fetch_live_rbac_snapshot(&state).await;
+    let mode = query.mode.as_deref().unwrap_or("live");
+    let snapshot = if mode.eq_ignore_ascii_case("blueprint") {
+        LiveRbacSnapshot {
+            db_measured: false,
+            db_reason: Some("Blueprint pre-deploy specification mode selected.".to_string()),
+            ..Default::default()
+        }
+    } else {
+        fetch_live_rbac_snapshot(&state).await
+    };
     let payload = build_deployment_identities_payload(
         &manifest,
         &snapshot,
-        "live",
+        mode,
         query.category.as_deref(),
         query.subscription_id.as_deref(),
     );
@@ -962,6 +1122,8 @@ mod deployment_identities_tests {
                 },
             ],
             total_subscription_role_assignments: 5,
+            per_subscription_role_counts: BTreeMap::from([("sub-1".to_string(), 5)]),
+            role_assignments_truncated: false,
             distinct_subscriptions: vec!["sub-1".to_string()],
         };
 
@@ -1037,7 +1199,7 @@ mod deployment_identities_tests {
             true
         );
 
-        let csv_resp = app
+        let csv_resp = app.clone().clone()
             .oneshot(
                 axum::http::Request::builder()
                     .uri("/api/v4/settings/iam/identities/export?format=csv")
@@ -1061,7 +1223,118 @@ mod deployment_identities_tests {
             .expect("csv body")
             .to_bytes();
         let csv_text = String::from_utf8_lossy(&csv_bytes);
+        assert!(csv_text.starts_with('\u{FEFF}'));
         assert!(csv_text.contains("console-static-web-app"));
         assert!(csv_text.contains("deploy-runner"));
+
+        let bp_json_resp = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/api/v4/settings/iam/identities/export?format=json&mode=blueprint")
+                    .body(Body::empty())
+                    .expect("bp json req"),
+            )
+            .await
+            .expect("bp json resp");
+        assert_eq!(bp_json_resp.status(), StatusCode::OK);
+        let bp_bytes = bp_json_resp
+            .into_body()
+            .collect()
+            .await
+            .expect("bp body")
+            .to_bytes();
+        let bp_v: Value = serde_json::from_slice(&bp_bytes).expect("bp json");
+        assert_eq!(bp_v["mode"], "blueprint");
+        assert_eq!(bp_v["db_measured"], false);
+    }
+
+    #[test]
+    fn deployment_identities_disambiguates_devgw_strict_roles_and_multi_sub_limit() {
+        let manifest = load_embedded_azure_identity_manifest().expect("manifest");
+        // Strict role check: Storage "Reader and Data Access" must NOT satisfy ARM "Reader"
+        assert!(!role_satisfies_expected("Reader and Data Access", "Reader"));
+        assert!(role_satisfies_expected("FDAI Reader v1 prod", "Reader"));
+        assert!(role_satisfies_expected(
+            "FDAI VM Task Runner 1a2b3c4d",
+            "FDAI VM Task Runner"
+        ));
+
+        // Suffix-first disambiguates devgw-executor even with shared component tag
+        // and multi-suffix matches ingestion-worker & scheduler without tags
+        let snapshot = LiveRbacSnapshot {
+            db_measured: true,
+            db_reason: None,
+            identities: vec![
+                ObservedManagedIdentity {
+                    resource_id: "/subscriptions/sub-a/resourceGroups/rg-1/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-fdai-devgw-executor".to_string(),
+                    name: "id-fdai-devgw-executor".to_string(),
+                    subscription_id: "sub-a".to_string(),
+                    resource_group: "rg-1".to_string(),
+                    principal_id: "pid-devgw-exec".to_string(),
+                    client_id: "cid-1".to_string(),
+                    component_tag: "dev-operations-gateway".to_string(),
+                    vertical_tag: String::new(),
+                },
+                ObservedManagedIdentity {
+                    resource_id: "/subscriptions/sub-b/resourceGroups/rg-2/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-fdai-ingestion-worker".to_string(),
+                    name: "id-fdai-ingestion-worker".to_string(),
+                    subscription_id: "sub-b".to_string(),
+                    resource_group: "rg-2".to_string(),
+                    principal_id: "pid-ing-w".to_string(),
+                    client_id: "cid-2".to_string(),
+                    component_tag: String::new(),
+                    vertical_tag: String::new(),
+                },
+                ObservedManagedIdentity {
+                    resource_id: "/subscriptions/sub-b/resourceGroups/rg-2/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-fdai-scheduler".to_string(),
+                    name: "id-fdai-scheduler".to_string(),
+                    subscription_id: "sub-b".to_string(),
+                    resource_group: "rg-2".to_string(),
+                    principal_id: "pid-sched".to_string(),
+                    client_id: "cid-3".to_string(),
+                    component_tag: String::new(),
+                    vertical_tag: String::new(),
+                },
+                ObservedManagedIdentity {
+                    resource_id: "/subscriptions/sub-a/resourceGroups/rg-1/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-fdai-untracked-custom".to_string(),
+                    name: "id-fdai-untracked-custom".to_string(),
+                    subscription_id: "sub-a".to_string(),
+                    resource_group: "rg-1".to_string(),
+                    principal_id: "pid-drift".to_string(),
+                    client_id: "cid-4".to_string(),
+                    component_tag: String::new(),
+                    vertical_tag: String::new(),
+                },
+            ],
+            role_assignments: vec![],
+            total_subscription_role_assignments: 5000,
+            per_subscription_role_counts: BTreeMap::from([
+                ("sub-a".to_string(), 2500),
+                ("sub-b".to_string(), 2500),
+            ]),
+            role_assignments_truncated: false,
+            distinct_subscriptions: vec!["sub-a".to_string(), "sub-b".to_string()],
+        };
+
+        // Category filter must preserve global KPI counts while filtering rows
+        let payload = build_deployment_identities_payload(
+            &manifest,
+            &snapshot,
+            "live",
+            Some("resource_mutation_thor"),
+            None,
+        );
+        assert_eq!(payload["summary"]["observed_fdai_mi_count"], 3);
+        assert_eq!(payload["summary"]["max_subscription_role_assignments"], 2500);
+        assert_eq!(payload["summary"]["role_assignment_utilization_pct"], 62.5);
+        let items = payload["identities"].as_array().expect("items");
+        let exec = items
+            .iter()
+            .find(|x| x["id"] == "devgw-executor")
+            .expect("devgw-executor must match");
+        assert_eq!(exec["observed_count"], 1);
+        let csv = render_identities_csv(&payload);
+        assert!(csv.contains("unmatched:id-fdai-untracked-custom"));
+        assert!(csv.contains("unmatched_drift"));
     }
 }
