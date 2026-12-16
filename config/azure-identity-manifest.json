@@ -1,0 +1,977 @@
+{
+  "schema_version": "1.0.0",
+  "manifest_id": "fdai.azure-identity-manifest.v1",
+  "azure_subscription_role_assignment_limit": 4000,
+  "categories": [
+    {
+      "id": "console_api",
+      "label_ko": "콘솔 · API · 채널",
+      "label_en": "Console, API & Channels",
+      "allows_target_write": false
+    },
+    {
+      "id": "observation_log_read",
+      "label_ko": "관측 · 로그 · 비용 (읽기 전용)",
+      "label_en": "Observation, Logs & Cost (Read-Only)",
+      "allows_target_write": false
+    },
+    {
+      "id": "resource_mutation_thor",
+      "label_ko": "리소스 변경 (Thor 실행기)",
+      "label_en": "Resource Mutation (Thor Executor)",
+      "allows_target_write": true
+    },
+    {
+      "id": "deploy_runner",
+      "label_ko": "인프라 배포기 (Deploy Runner)",
+      "label_en": "Infrastructure Deploy Runner",
+      "allows_target_write": true
+    },
+    {
+      "id": "platform_internal",
+      "label_ko": "플랫폼 내부 보조",
+      "label_en": "Platform Internal Workers",
+      "allows_target_write": false
+    }
+  ],
+  "identities": [
+    {
+      "id": "console-static-web-app",
+      "name_pattern": "stapp-<workload>",
+      "match_suffix": "",
+      "match_tags": ["console"],
+      "category": "console_api",
+      "identity_kind": "none",
+      "display_name_ko": "콘솔 웹 (Static Web App)",
+      "display_name_en": "Operator Console Web (Static Web App)",
+      "summary_ko": "읽기 전용 정적 SPA 호스팅 리소스로 Managed Identity를 부착하지 않으며 직접 Azure 쓰기 엔드포인트가 없습니다.",
+      "summary_en": "Passive read-only static SPA host with no Managed Identity attached and zero direct Azure write endpoints.",
+      "terraform_module": "infra/modules/console/static-web-app/main.tf",
+      "enable_flag": "enable_console",
+      "default_enabled": false,
+      "allows_target_write": false,
+      "assigned_agents": [],
+      "expected_roles": [],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "브라우저 SPA는 Entra JWT 검증을 거치는 APIM Browser Gateway를 통해 백엔드 API만 호출하며 자체 클라우드 권한을 갖지 않습니다.",
+      "separation_rationale_en": "Browser SPA calls backend APIs through APIM Browser Gateway with Entra JWT validation and holds no cloud identity."
+    },
+    {
+      "id": "operator-api",
+      "name_pattern": "id-<workload>-operator-api",
+      "match_suffix": "-operator-api",
+      "match_tags": ["operator-api"],
+      "category": "console_api",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "콘솔 Operator API",
+      "display_name_en": "Console Operator API",
+      "summary_ko": "콘솔 웹이 호출하는 백엔드 API 신원입니다. 이미지 풀, 상태 DB DSN 조회, 앱 RG 조회만 허용되며 리소스 변경 권한이 없습니다.",
+      "summary_en": "Backend API identity backing the Console UI. Limited to image pull, state-store DSN read, and app RG read; no mutation authority.",
+      "terraform_module": "infra/main.tf",
+      "enable_flag": "enable_operator_api",
+      "default_enabled": true,
+      "allows_target_write": false,
+      "assigned_agents": ["Bragi", "Odin"],
+      "expected_roles": [
+        {
+          "role_name": "Reader",
+          "scope_kind": "app_resource_group",
+          "optional_flag": null,
+          "purpose_ko": "FDAI 앱 리소스 그룹 상태 및 구성 조회",
+          "purpose_en": "Read FDAI application resource group posture and configuration",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "AcrPull",
+          "scope_kind": "container_registry",
+          "optional_flag": null,
+          "purpose_ko": "컨테이너 레지스트리에서 Operator API 이미지 풀",
+          "purpose_en": "Pull Operator API container image from ACR",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Key Vault Secrets User",
+          "scope_kind": "key_vault_secret",
+          "optional_flag": null,
+          "purpose_ko": "state-store-dsn 단일 시크릿 읽기 전용 접근",
+          "purpose_en": "Read-only access scoped to the state-store-dsn secret",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Cognitive Services OpenAI User",
+          "scope_kind": "azure_openai",
+          "optional_flag": "enable_azure_openai",
+          "purpose_ko": "승인된 대화/요약 모델 추론 호출 (데이터 평면)",
+          "purpose_en": "Invoke approved Azure OpenAI deployments (data-plane only)",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "콘솔 조회·제안 경계와 실행기 경계를 분리하여 웹 API 침해 시에도 대상 고객 리소스 변경을 원천 차단합니다.",
+      "separation_rationale_en": "Separates console proposal boundary from execution so API compromise cannot mutate target customer resources."
+    },
+    {
+      "id": "command-api",
+      "name_pattern": "id-<workload>-command",
+      "match_suffix": "-command",
+      "match_tags": ["command-transport"],
+      "category": "console_api",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "명령 전송 버스 (Command API)",
+      "display_name_en": "Command Transport API",
+      "summary_ko": "승인된 명령과 파이프라인 단계를 Event Hubs 버스로 송수신하는 전송 전용 신원입니다.",
+      "summary_en": "Transport-only identity for publishing and receiving approved command and pipeline stage events on Event Hubs.",
+      "terraform_module": "infra/main.tf",
+      "enable_flag": "enable_operator_api",
+      "default_enabled": true,
+      "allows_target_write": false,
+      "assigned_agents": [],
+      "expected_roles": [
+        {
+          "role_name": "Azure Event Hubs Data Sender",
+          "scope_kind": "event_hubs_topic",
+          "optional_flag": null,
+          "purpose_ko": "승인된 명령 이벤트 발행",
+          "purpose_en": "Publish approved command events",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Azure Event Hubs Data Receiver",
+          "scope_kind": "event_hubs_topic",
+          "optional_flag": null,
+          "purpose_ko": "파이프라인 단계 결과 수신",
+          "purpose_en": "Receive pipeline stage outcomes",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "이벤트 버스 전달만 담당하며 Azure ARM 제어 평면 권한을 보유하지 않습니다.",
+      "separation_rationale_en": "Restricted to Event Hubs messaging with zero Azure ARM control-plane permissions."
+    },
+    {
+      "id": "operator-channel-edge",
+      "name_pattern": "id-<workload>-channel-edge",
+      "match_suffix": "-channel-edge",
+      "match_tags": ["operator-channel-edge"],
+      "category": "console_api",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "외부 승인 채널 엣지",
+      "display_name_en": "Operator Channel Edge",
+      "summary_ko": "Teams 등 외부 승인 채널 이벤트를 수신·전달하는 엣지 전용 관리 ID입니다.",
+      "summary_en": "Dedicated edge identity receiving and relaying external human approval channel events such as Teams.",
+      "terraform_module": "infra/main.tf",
+      "enable_flag": "enable_operator_channel_edge",
+      "default_enabled": false,
+      "allows_target_write": false,
+      "assigned_agents": [],
+      "expected_roles": [
+        {
+          "role_name": "AcrPull",
+          "scope_kind": "container_registry",
+          "optional_flag": null,
+          "purpose_ko": "채널 엣지 이미지 풀",
+          "purpose_en": "Pull channel-edge container image",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Azure Event Hubs Data Sender",
+          "scope_kind": "event_hubs_topic",
+          "optional_flag": null,
+          "purpose_ko": "채널 승인 응답 발행",
+          "purpose_en": "Publish channel approval responses",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Azure Event Hubs Data Receiver",
+          "scope_kind": "event_hubs_topic",
+          "optional_flag": null,
+          "purpose_ko": "채널 알림 요청 수신",
+          "purpose_en": "Receive outbound channel notifications",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Key Vault Secrets User",
+          "scope_kind": "key_vault_secret",
+          "optional_flag": null,
+          "purpose_ko": "채널 연동 시크릿 읽기",
+          "purpose_en": "Read channel integration secrets",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "외부 웹훅/채널 접점을 실행기 및 핵심 DB 접근에서 완전히 격리합니다.",
+      "separation_rationale_en": "Isolates external webhook and channel surfaces from execution and target subscription access."
+    },
+    {
+      "id": "teams-workflow-binding",
+      "name_pattern": "id-<workload>-teams-binding",
+      "match_suffix": "-teams-binding",
+      "match_tags": ["teams-workflow-binding"],
+      "category": "console_api",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "Teams 워크플로우 바인딩",
+      "display_name_en": "Teams Workflow Binding",
+      "summary_ko": "Teams 승인 카드 및 워크플로우 연동 바인딩 전용 관리 ID입니다.",
+      "summary_en": "Dedicated identity for Teams approval card and workflow integration bindings.",
+      "terraform_module": "infra/main.tf",
+      "enable_flag": "enable_operator_api",
+      "default_enabled": true,
+      "allows_target_write": false,
+      "assigned_agents": [],
+      "expected_roles": [],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "채널 바인딩 신원에 별도 Azure 리소스 관리 권한을 부여하지 않습니다.",
+      "separation_rationale_en": "Channel binding identity carries no Azure resource management roles."
+    },
+    {
+      "id": "inventory-observer",
+      "name_pattern": "id-<workload>-inventory",
+      "match_suffix": "-inventory",
+      "match_tags": ["inventory"],
+      "category": "observation_log_read",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "인벤토리 · 로그 · 비용 관측기",
+      "display_name_en": "Inventory, Log & Cost Observer",
+      "summary_ko": "고객 구독의 토폴로지, 메트릭, Log Analytics KQL 로그, 비용, AKS 상태를 읽기 전용으로 수집하는 핵심 관측 신원입니다.",
+      "summary_en": "Primary read-only observer collecting topology, metrics, Log Analytics KQL logs, cost data, and optional AKS state.",
+      "terraform_module": "infra/main.tf",
+      "enable_flag": "always",
+      "default_enabled": true,
+      "allows_target_write": false,
+      "assigned_agents": ["Huginn", "Heimdall"],
+      "expected_roles": [
+        {
+          "role_name": "Reader",
+          "scope_kind": "subscription",
+          "optional_flag": null,
+          "purpose_ko": "리소스·태그·토폴로지 및 Resource Graph 조회",
+          "purpose_en": "Read resources, tags, topology, and Resource Graph",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Monitoring Reader",
+          "scope_kind": "subscription",
+          "optional_flag": "enable_inventory_monitoring_reader",
+          "purpose_ko": "Azure Monitor 메트릭·경고·Activity Log 읽기",
+          "purpose_en": "Read Azure Monitor metrics, alerts, and Activity Log",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Log Analytics Reader",
+          "scope_kind": "log_analytics_workspace",
+          "optional_flag": "enable_inventory_log_analytics_reader",
+          "purpose_ko": "Log Analytics 워크스페이스 KQL 로그 쿼리 분석",
+          "purpose_en": "Execute read-only KQL log queries on Log Analytics workspace",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Cost Management Reader",
+          "scope_kind": "subscription",
+          "optional_flag": "enable_inventory_cost_management_reader",
+          "purpose_ko": "구독 비용 분석 및 FinOps 수집 잡 공유",
+          "purpose_en": "Read subscription cost data shared with FinOps collectors",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Azure Kubernetes Service RBAC Reader",
+          "scope_kind": "aks_cluster",
+          "optional_flag": "enable_inventory_aks_reader",
+          "purpose_ko": "AKS 워크로드 상태 읽기 전용 조회",
+          "purpose_en": "Read-only inspection of AKS cluster workloads",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "AcrPull",
+          "scope_kind": "container_registry",
+          "optional_flag": null,
+          "purpose_ko": "관측기 컨테이너 이미지 풀",
+          "purpose_en": "Pull observer container image",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Key Vault Secrets User",
+          "scope_kind": "key_vault_secret",
+          "optional_flag": null,
+          "purpose_ko": "state-store-dsn 읽기",
+          "purpose_en": "Read state-store-dsn secret",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "전체 구독 관측과 로그 분석을 담당하므로 리소스 수정·삭제·시크릿 조회 권한을 완전히 배제합니다.",
+      "separation_rationale_en": "Subscription-wide observation and log analysis identity is strictly read-only with zero mutation or secret export."
+    },
+    {
+      "id": "rca-reader",
+      "name_pattern": "id-<workload>-rca-reader",
+      "match_suffix": "-rca-reader",
+      "match_tags": ["rca-reader"],
+      "category": "observation_log_read",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "장애 근본원인(RCA) Activity Log 분석기",
+      "display_name_en": "Incident RCA Activity Log Reader",
+      "summary_ko": "장애 원인 분석을 위해 Activity Log만 읽기 전용으로 조회하는 독립 신원입니다.",
+      "summary_en": "Dedicated non-executor identity reading only Azure Activity Log for incident root-cause analysis.",
+      "terraform_module": "infra/main.tf",
+      "enable_flag": "always",
+      "default_enabled": true,
+      "allows_target_write": false,
+      "assigned_agents": ["Huginn", "Heimdall"],
+      "expected_roles": [
+        {
+          "role_name": "Monitoring Reader",
+          "scope_kind": "subscription",
+          "optional_flag": "enable_inventory_monitoring_reader",
+          "purpose_ko": "구독 Activity Log 및 장애 변경 이력 읽기",
+          "purpose_en": "Read subscription Activity Log and incident change timeline",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "RCA 조회 전용 신원을 실행기와 분리해 조사 과정에서의 의도치 않은 쓰기를 원천 차단합니다.",
+      "separation_rationale_en": "Keeps incident RCA telemetry lookup isolated from any execution principal."
+    },
+    {
+      "id": "arg-uami-pool",
+      "name_pattern": "id-<workload>-arg-reader-00..19",
+      "match_suffix": "-arg-reader-",
+      "match_tags": ["arg-uami-pool"],
+      "category": "observation_log_read",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "다중 구독 ARG 실시간 감지 풀 (최대 20개)",
+      "display_name_en": "Multi-Subscription ARG Sharded Reader Pool",
+      "summary_ko": "50개 이상 고객 구독의 5초 단위 실시간 Resource Graph 변경 감지를 위해 구독을 샤딩 담당하는 읽기 전용 UAMI 풀입니다.",
+      "summary_en": "Sharded pool of up to 20 read-only UAMIs for 5-second Azure Resource Graph change detection across 50+ subscriptions.",
+      "terraform_module": "infra/modules/identity/arg-uami-pool/main.tf",
+      "enable_flag": "enable_arg_uami_pool",
+      "default_enabled": false,
+      "allows_target_write": false,
+      "assigned_agents": ["Huginn"],
+      "expected_roles": [
+        {
+          "role_name": "Reader",
+          "scope_kind": "target_subscriptions",
+          "optional_flag": null,
+          "purpose_ko": "할당된 고객 구독 샤드의 Resource Graph 실시간 조회",
+          "purpose_en": "Read-only Resource Graph polling on assigned customer subscription shards",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "API 스로틀을 분산하면서도 각 UAMI에 대상 구독 Reader 역할 하나만 부여해 최소 권한을 유지합니다.",
+      "separation_rationale_en": "Distributes ARG rate limits while restricting each pooled UAMI strictly to Reader."
+    },
+    {
+      "id": "evidence-verifier",
+      "name_pattern": "id-<workload>-evidence-verifier",
+      "match_suffix": "-evidence-verifier",
+      "match_tags": ["operational-evidence-verifier"],
+      "category": "observation_log_read",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "운영 효과 독립 검증기",
+      "display_name_en": "Operational Evidence Verifier",
+      "summary_ko": "조치 실행 후 실제 클라우드 상태 변화를 독립적으로 검증하는 읽기 전용 신원입니다.",
+      "summary_en": "Independent read-only verifier checking post-action cloud state and operational effect receipts.",
+      "terraform_module": "infra/main.tf",
+      "enable_flag": "enable_operational_evidence_verifier",
+      "default_enabled": false,
+      "allows_target_write": false,
+      "assigned_agents": ["Heimdall"],
+      "expected_roles": [
+        {
+          "role_name": "Monitoring Reader",
+          "scope_kind": "app_resource_group",
+          "optional_flag": null,
+          "purpose_ko": "독립 효과 관측 및 모니터링 검증",
+          "purpose_en": "Independent effect verification via monitoring telemetry",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "AcrPull",
+          "scope_kind": "container_registry",
+          "optional_flag": null,
+          "purpose_ko": "검증기 이미지 풀",
+          "purpose_en": "Pull verifier container image",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Key Vault Secrets User",
+          "scope_kind": "key_vault_secret",
+          "optional_flag": null,
+          "purpose_ko": "state-store-dsn 읽기",
+          "purpose_en": "Read state-store-dsn secret",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "실행기(Thor)와 검증기(Heimdall) 신원을 분리해 자가 검증을 방지합니다.",
+      "separation_rationale_en": "Separates execution identity from verification identity to prevent self-attestation."
+    },
+    {
+      "id": "vm-forensic-scanner",
+      "name_pattern": "opt-in-vm-forensic-scanner",
+      "match_suffix": "-vm-forensic",
+      "match_tags": ["vm-forensic-scanner"],
+      "category": "observation_log_read",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "VM 포렌식 스냅샷 스캐너 (이중 잠금 옵트인)",
+      "display_name_en": "VM Forensic Snapshot Scanner (Dual-Lock Opt-In)",
+      "summary_ko": "기본 비활성(OFF). 비승인 직접 배포 VM에 한해 Agentless OS 디스크 스냅샷만 사설 경로로 검사하며 VM 쓰기·SSH·RunCommand는 영구 차단됩니다.",
+      "summary_en": "Disabled by default. Opt-in role limited to Private DiskAccess OS disk snapshot reads with VM write, SSH, and RunCommand permanently blocked.",
+      "terraform_module": "infra/modules/vm-forensic-snapshot-rbac/main.tf",
+      "enable_flag": "opt_in_vm_forensic_rbac",
+      "default_enabled": false,
+      "allows_target_write": false,
+      "assigned_agents": ["Heimdall"],
+      "expected_roles": [
+        {
+          "role_name": "FDAI VM Forensic Snapshot Reader",
+          "scope_kind": "target_resource_group",
+          "optional_flag": "opt_in_vm_forensic_rbac",
+          "purpose_ko": "사설망 Agentless OS 디스크 임시 스냅샷 읽기 전용 포렌식 검사",
+          "purpose_en": "Private-link agentless temporary OS disk snapshot forensic inspection",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator", "Virtual Machine Contributor"],
+      "separation_rationale_ko": "NotActions로 VM 쓰기/삭제/RunCommand/키 추출 및 공용 SAS(AllowAll)를 영구 차단합니다.",
+      "separation_rationale_en": "NotActions permanently blocks VM writes, deletes, RunCommand, key export, and public SAS access."
+    },
+    {
+      "id": "core-executor",
+      "name_pattern": "id-<workload>-executor",
+      "match_suffix": "-executor",
+      "match_tags": ["executor"],
+      "category": "resource_mutation_thor",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "Core Action Router 실행기",
+      "display_name_en": "Core Action Router Executor",
+      "summary_ko": "제어 루프의 이벤트 버스·Key Vault·OpenAI 데이터 평면 연동과 작업 라우팅을 담당하는 핵심 실행기 신원입니다.",
+      "summary_en": "Core control-plane router identity handling Event Hubs, Key Vault secret reads, and Azure OpenAI inference.",
+      "terraform_module": "infra/main.tf",
+      "enable_flag": "always",
+      "default_enabled": true,
+      "allows_target_write": true,
+      "assigned_agents": ["Thor"],
+      "expected_roles": [
+        {
+          "role_name": "AcrPull",
+          "scope_kind": "container_registry",
+          "optional_flag": null,
+          "purpose_ko": "Core 실행기 이미지 풀",
+          "purpose_en": "Pull Core control-plane container image",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Azure Event Hubs Data Owner",
+          "scope_kind": "event_hubs_topic",
+          "optional_flag": null,
+          "purpose_ko": "제어 루프 토픽 송수신 및 DLQ 처리 (로컬 키 인증 비활성)",
+          "purpose_en": "Send and receive control-loop topics and DLQ without local key auth",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Key Vault Secrets User",
+          "scope_kind": "key_vault",
+          "optional_flag": null,
+          "purpose_ko": "FDAI 내부 Key Vault 시크릿 읽기",
+          "purpose_en": "Read FDAI internal Key Vault secrets",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Cognitive Services OpenAI User",
+          "scope_kind": "azure_openai",
+          "optional_flag": "enable_azure_openai",
+          "purpose_ko": "T2 잔여 모호성 추론 모델 호출",
+          "purpose_en": "Invoke T2 residual-ambiguity reasoning deployments",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "사람 승인 없이 변경을 실행할 수 없으며 실제 대상 리소스 변경은 버티컬별 분리 MI로 위임됩니다.",
+      "separation_rationale_en": "Cannot mutate resources without human approval; target mutations delegate to vertical-scoped MIs."
+    },
+    {
+      "id": "isolated-executor",
+      "name_pattern": "id-<workload>-executor-shadow",
+      "match_suffix": "-executor-shadow",
+      "match_tags": ["isolated-executor-shadow"],
+      "category": "resource_mutation_thor",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "격리 실행기 (Isolated Executor)",
+      "display_name_en": "Isolated Executor Container",
+      "summary_ko": "승인된 명령 토픽만 수신해 버티컬별 MI로 작업을 실행하고 영수증(Receipt)을 발행하는 격리 컨테이너 신원입니다.",
+      "summary_en": "Isolated container identity consuming only approved command topics and emitting execution receipts.",
+      "terraform_module": "infra/main.tf",
+      "enable_flag": "enable_isolated_executor",
+      "default_enabled": false,
+      "allows_target_write": true,
+      "assigned_agents": ["Thor"],
+      "expected_roles": [
+        {
+          "role_name": "AcrPull",
+          "scope_kind": "container_registry",
+          "optional_flag": null,
+          "purpose_ko": "격리 실행기 이미지 풀",
+          "purpose_en": "Pull isolated-executor container image",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Key Vault Secrets User",
+          "scope_kind": "key_vault_secret",
+          "optional_flag": null,
+          "purpose_ko": "state-store-dsn 시크릿 읽기",
+          "purpose_en": "Read state-store-dsn secret",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Azure Event Hubs Data Receiver",
+          "scope_kind": "event_hubs_topic",
+          "optional_flag": null,
+          "purpose_ko": "승인된 실행 명령 토픽 수신",
+          "purpose_en": "Consume approved executor command topic",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Azure Event Hubs Data Sender",
+          "scope_kind": "event_hubs_topic",
+          "optional_flag": null,
+          "purpose_ko": "실행 결과 영수증 및 DLQ 발행",
+          "purpose_en": "Emit execution receipts and DLQ records",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "실행 권한을 제어 평면과 물리적으로 분리된 컨테이너 경계 안에 가둡니다.",
+      "separation_rationale_en": "Confines execution authority inside a physically isolated container boundary."
+    },
+    {
+      "id": "vertical-change",
+      "name_pattern": "id-<workload>-change",
+      "match_suffix": "-change",
+      "match_tags": ["change-safety"],
+      "category": "resource_mutation_thor",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "Thor 버티컬 실행기 · Change Safety",
+      "display_name_en": "Thor Vertical Executor — Change Safety",
+      "summary_ko": "변경 안전(Change Safety) 버티컬의 승인된 조치만 수행하는 전용 관리 ID입니다.",
+      "summary_en": "Vertical-scoped MI for approved Change Safety operational actions only.",
+      "terraform_module": "infra/main.tf",
+      "enable_flag": "enable_governed_execution",
+      "default_enabled": false,
+      "allows_target_write": true,
+      "assigned_agents": ["Thor"],
+      "expected_roles": [
+        {
+          "role_name": "FDAI Operator v1",
+          "scope_kind": "target_resource_group",
+          "optional_flag": "enable_fdai_iam_permission_groups",
+          "purpose_ko": "승인된 변경 안전 조치 실행 (IAM·삭제·시크릿 유출 차단)",
+          "purpose_en": "Execute approved change-safety fixes with IAM, deletion, and secret export blocked",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "Resilience·FinOps 버티컬과 신원을 분리해 장애 반경(Blast Radius)을 영역별로 제한합니다.",
+      "separation_rationale_en": "Bounds blast radius by preventing Change Safety from assuming Resilience or FinOps authority."
+    },
+    {
+      "id": "vertical-resilience",
+      "name_pattern": "id-<workload>-resilience",
+      "match_suffix": "-resilience",
+      "match_tags": ["resilience"],
+      "category": "resource_mutation_thor",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "Thor 버티컬 실행기 · Resilience",
+      "display_name_en": "Thor Vertical Executor — Resilience",
+      "summary_ko": "장애 복구·재시작·스케일·백업 등 가용성(Resilience) 조치만 수행하는 전용 관리 ID입니다.",
+      "summary_en": "Vertical-scoped MI for approved Resilience remediation actions such as restart, scale, and backup.",
+      "terraform_module": "infra/main.tf",
+      "enable_flag": "enable_governed_execution",
+      "default_enabled": false,
+      "allows_target_write": true,
+      "assigned_agents": ["Thor"],
+      "expected_roles": [
+        {
+          "role_name": "FDAI Operator v1",
+          "scope_kind": "target_resource_group",
+          "optional_flag": "enable_fdai_iam_permission_groups",
+          "purpose_ko": "승인된 장애 복구·가용성 조치 실행",
+          "purpose_en": "Execute approved resilience recovery actions",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "Vidar 롤백 명령도 Thor 경계와 Resilience 버티컬 MI를 거쳐 이중 감사 아래 실행됩니다.",
+      "separation_rationale_en": "Even rollback commands route through Thor and the Resilience vertical MI under two-phase audit."
+    },
+    {
+      "id": "vertical-finops",
+      "name_pattern": "id-<workload>-finops",
+      "match_suffix": "-finops",
+      "match_tags": ["cost-governance"],
+      "category": "resource_mutation_thor",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "Thor 버티컬 실행기 · FinOps",
+      "display_name_en": "Thor Vertical Executor — FinOps",
+      "summary_ko": "SKU 적정 크기 조정, 태그 정리, 유휴 리소스 중지 등 비용 거버넌스 조치 전용 관리 ID입니다.",
+      "summary_en": "Vertical-scoped MI for approved FinOps actions such as SKU right-sizing, tagging, and idle deallocation.",
+      "terraform_module": "infra/main.tf",
+      "enable_flag": "enable_governed_execution",
+      "default_enabled": false,
+      "allows_target_write": true,
+      "assigned_agents": ["Thor"],
+      "expected_roles": [
+        {
+          "role_name": "FDAI Operator v1",
+          "scope_kind": "target_resource_group",
+          "optional_flag": "enable_fdai_iam_permission_groups",
+          "purpose_ko": "승인된 비용 최적화(SKU·태그·중지) 조치 실행",
+          "purpose_en": "Execute approved cost right-sizing and tag remediation",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "비용 거버넌스 조치가 네트워크·보안 설정을 임의로 변경하지 못하도록 별도 MI로 분리합니다.",
+      "separation_rationale_en": "Prevents cost-governance workflows from mutating unrelated network or security resources."
+    },
+    {
+      "id": "devgw-reader",
+      "name_pattern": "id-<workload>-devgw-reader",
+      "match_suffix": "-devgw-reader",
+      "match_tags": ["dev-operations-gateway"],
+      "category": "observation_log_read",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "개발 운영 게이트웨이 Reader",
+      "display_name_en": "Dev Operations Gateway Reader",
+      "summary_ko": "개발 게이트웨이의 읽기 전용 리소스 조회 담당 관리 ID입니다.",
+      "summary_en": "Read-only identity for the development operations gateway.",
+      "terraform_module": "infra/main.tf",
+      "enable_flag": "enable_dev_operations_gateway",
+      "default_enabled": false,
+      "allows_target_write": false,
+      "assigned_agents": ["Huginn"],
+      "expected_roles": [
+        {
+          "role_name": "FDAI Reader v1",
+          "scope_kind": "app_resource_group",
+          "optional_flag": "enable_fdai_iam_permission_groups",
+          "purpose_ko": "앱 리소스 그룹 읽기 전용 조회 (레거시 폴백: Reader)",
+          "purpose_en": "Read-only app resource group inspection (legacy fallback: Reader)",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "개발 게이트웨이에서도 조회 신원과 실행 신원을 분리합니다.",
+      "separation_rationale_en": "Maintains reader vs executor identity separation inside the dev gateway."
+    },
+    {
+      "id": "devgw-executor",
+      "name_pattern": "id-<workload>-devgw-executor",
+      "match_suffix": "-devgw-executor",
+      "match_tags": ["dev-operations-gateway"],
+      "category": "resource_mutation_thor",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "개발 운영 게이트웨이 Executor",
+      "display_name_en": "Dev Operations Gateway Executor",
+      "summary_ko": "개발 게이트웨이의 승인된 테스트 실행용 MI입니다. 3단계 IAM 활성화 시 레거시 Contributor 3종을 FDAI Operator/Contributor v1으로 대체합니다.",
+      "summary_en": "Dev gateway execution MI. Replaces 3 legacy built-in Contributor roles with FDAI Operator/Contributor v1 when IAM groups are enabled.",
+      "terraform_module": "infra/main.tf",
+      "enable_flag": "enable_dev_operations_gateway",
+      "default_enabled": false,
+      "allows_target_write": true,
+      "assigned_agents": ["Thor"],
+      "expected_roles": [
+        {
+          "role_name": "FDAI Operator v1",
+          "scope_kind": "app_resource_group",
+          "optional_flag": "enable_fdai_iam_permission_groups",
+          "purpose_ko": "안전한 개발 게이트웨이 조치 (전용 테스트 RG는 FDAI Contributor v1 선택 가능)",
+          "purpose_en": "Safe dev gateway actions (optional FDAI Contributor v1 for dedicated test RG only)",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "운영 환경에서는 FDAI Contributor v1 선택이 자동 차단됩니다.",
+      "separation_rationale_en": "FDAI Contributor v1 is automatically rejected in production environments."
+    },
+    {
+      "id": "db-dr-drill",
+      "name_pattern": "id-<workload>-db-dr",
+      "match_suffix": "-db-dr",
+      "match_tags": ["db-dr-drill"],
+      "category": "resource_mutation_thor",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "DB 재해복구(DR) 리허설 실행기",
+      "display_name_en": "Database DR Drill Executor",
+      "summary_ko": "원본 PostgreSQL 서버는 읽기 전용으로 참조하고, 격리된 전용 DR 리소스 그룹에만 복구 검증을 수행합니다.",
+      "summary_en": "Reads source PostgreSQL metadata and executes restore drills exclusively inside the isolated DR resource group.",
+      "terraform_module": "infra/main.tf",
+      "enable_flag": "dr_drill_enabled",
+      "default_enabled": false,
+      "allows_target_write": true,
+      "assigned_agents": ["Thor"],
+      "expected_roles": [
+        {
+          "role_name": "Reader",
+          "scope_kind": "source_postgres_server",
+          "optional_flag": null,
+          "purpose_ko": "원본 PostgreSQL 백업 메타데이터 읽기",
+          "purpose_en": "Read source PostgreSQL backup metadata",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "PostgreSQL Flexible Management Service Contributor",
+          "scope_kind": "dr_resource_group",
+          "optional_flag": null,
+          "purpose_ko": "전용 DR 리소스 그룹(rg-...-db-dr) 한정 복구 테스트",
+          "purpose_en": "Restore drill scoped strictly to dedicated DR resource group",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "AcrPull",
+          "scope_kind": "container_registry",
+          "optional_flag": null,
+          "purpose_ko": "DR 잡 이미지 풀",
+          "purpose_en": "Pull DR drill job image",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Key Vault Secrets User",
+          "scope_kind": "key_vault_secret",
+          "optional_flag": null,
+          "purpose_ko": "state-store-dsn 읽기",
+          "purpose_en": "Read state-store-dsn secret",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "원본 운영 DB에는 쓰기 권한이 없으며 전용 DR RG 외 리소스에 접근할 수 없습니다.",
+      "separation_rationale_en": "Zero write permission on production PostgreSQL; write scope is isolated to the dedicated DR RG."
+    },
+    {
+      "id": "deploy-runner",
+      "name_pattern": "id-<workload>-deploy-runner",
+      "match_suffix": "-deploy-runner",
+      "match_tags": ["deploy-runner"],
+      "category": "deploy_runner",
+      "identity_kind": "deploy_runner_mi",
+      "display_name_ko": "인프라 프로비저닝 배포기 (Deploy Runner)",
+      "display_name_en": "Infrastructure Deploy Runner",
+      "summary_ko": "Terraform으로 FDAI 스택을 배포·업그레이드하는 전용 Runner VM 신원입니다. 구독 RBAC 위임은 ABAC v2.0 조건으로 허용된 ServicePrincipal/역할에만 제한됩니다.",
+      "summary_en": "Dedicated Terraform runner identity provisioning FDAI infrastructure. Subscription RBAC delegation is ABAC v2.0 constrained to approved ServicePrincipal roles.",
+      "terraform_module": "infra/bootstrap/main.tf",
+      "enable_flag": "enable_deploy_identity_roles",
+      "default_enabled": true,
+      "allows_target_write": true,
+      "assigned_agents": [],
+      "expected_roles": [
+        {
+          "role_name": "Contributor",
+          "scope_kind": "app_resource_group",
+          "optional_flag": null,
+          "purpose_ko": "FDAI 앱 리소스 그룹 내 리소스 프로비저닝 (구독 전체 Contributor 금지)",
+          "purpose_en": "Provision resources inside FDAI app RG only (no subscription Contributor)",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "User Access Administrator",
+          "scope_kind": "app_resource_group",
+          "optional_flag": null,
+          "purpose_ko": "FDAI 앱 RG 내부 MI 역할 바인딩",
+          "purpose_en": "Bind MI roles strictly inside the FDAI app resource group",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Network Contributor",
+          "scope_kind": "ops_resource_group",
+          "optional_flag": null,
+          "purpose_ko": "Ops RG 사설망·프라이빗 엔드포인트 연결",
+          "purpose_en": "Connect private networking inside Ops RG",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Storage Blob Data Contributor",
+          "scope_kind": "state_storage_account",
+          "optional_flag": null,
+          "purpose_ko": "Terraform 상태 파일(tfstate) 저장·잠금",
+          "purpose_en": "Read/write Terraform state blobs exclusively from runner",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Reader",
+          "scope_kind": "subscription",
+          "optional_flag": null,
+          "purpose_ko": "구독 메타데이터 및 리소스 프로바이더 조회",
+          "purpose_en": "Read subscription metadata and resource providers",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "EventGrid Contributor",
+          "scope_kind": "subscription",
+          "optional_flag": null,
+          "purpose_ko": "실시간 변경 감지용 Event Grid 시스템 토픽 등록",
+          "purpose_en": "Configure Event Grid system topic forwarding",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Cognitive Services Contributor",
+          "scope_kind": "subscription",
+          "optional_flag": null,
+          "purpose_ko": "Azure OpenAI / Document Intelligence 배포 관리",
+          "purpose_en": "Manage Azure OpenAI and Document Intelligence deployments",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Role Based Access Control Administrator",
+          "scope_kind": "subscription",
+          "optional_flag": null,
+          "purpose_ko": "ABAC v2.0 조건부: ServicePrincipal에 허용된 관측/FDAI 역할만 할당·회수",
+          "purpose_en": "ABAC v2.0 constrained: assign/delete only approved observation/FDAI roles for ServicePrincipals",
+          "abac_constrained": true
+        }
+      ],
+      "forbidden_roles": ["Owner"],
+      "separation_rationale_ko": "워크로드 런타임 MI와 완전히 분리되며, 구독 Owner 없이 ABAC v2.0 조건부 역할 위임으로 권한 상승을 차단합니다.",
+      "separation_rationale_en": "Separated from runtime workload MIs; uses ABAC v2.0 delegation conditions instead of subscription Owner."
+    },
+    {
+      "id": "document-ingestion",
+      "name_pattern": "id-<workload>-ingestion (+ worker, migration)",
+      "match_suffix": "-ingestion",
+      "match_tags": ["document-ingestion-api", "document-ingestion"],
+      "category": "platform_internal",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "문서 수집 · OCR 파이프라인",
+      "display_name_en": "Document Ingestion & OCR Pipeline",
+      "summary_ko": "운영 런북·문서 업로드, ADLS 저장, OCR 처리 및 스키마 마이그레이션 전용 관리 ID 그룹입니다.",
+      "summary_en": "Internal identities for runbook/document upload, ADLS Gen2 storage, OCR calls, and schema migrations.",
+      "terraform_module": "infra/main.tf",
+      "enable_flag": "enable_document_ingestion",
+      "default_enabled": false,
+      "allows_target_write": false,
+      "assigned_agents": [],
+      "expected_roles": [
+        {
+          "role_name": "AcrPull",
+          "scope_kind": "container_registry",
+          "optional_flag": null,
+          "purpose_ko": "문서 수집 이미지 풀",
+          "purpose_en": "Pull ingestion container image",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Storage Blob Data Contributor",
+          "scope_kind": "document_storage",
+          "optional_flag": null,
+          "purpose_ko": "전용 문서 저장소(ADLS Gen2) 읽기/쓰기",
+          "purpose_en": "Read/write dedicated document storage account",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Cognitive Services User",
+          "scope_kind": "document_intelligence",
+          "optional_flag": "enable_document_intelligence",
+          "purpose_ko": "Document Intelligence OCR 호출",
+          "purpose_en": "Invoke Document Intelligence OCR",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Key Vault Secrets User",
+          "scope_kind": "key_vault_secret",
+          "optional_flag": null,
+          "purpose_ko": "문서 수집 전용 DB DSN 읽기",
+          "purpose_en": "Read ingestion DB DSN secret",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "고객 워크로드 리소스 접근 권한이 없으며 전용 문서 스토리지와 OCR만 사용합니다.",
+      "separation_rationale_en": "No customer workload access; strictly scoped to document storage and OCR."
+    },
+    {
+      "id": "notification-delivery",
+      "name_pattern": "id-<workload>-notification",
+      "match_suffix": "-notification",
+      "match_tags": ["notification-delivery"],
+      "category": "platform_internal",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "이메일 알림 발송기",
+      "display_name_en": "Email Notification Sender",
+      "summary_ko": "Azure Communication Services를 통한 장애·승인 알림 이메일 발송 전용 신원입니다.",
+      "summary_en": "Dedicated identity for sending incident and approval notification emails via Azure Communication Services.",
+      "terraform_module": "infra/main.tf",
+      "enable_flag": "enable_email_notifications",
+      "default_enabled": false,
+      "allows_target_write": false,
+      "assigned_agents": ["Bragi"],
+      "expected_roles": [
+        {
+          "role_name": "Communication and Email Service Owner",
+          "scope_kind": "communication_service",
+          "optional_flag": null,
+          "purpose_ko": "ACS 이메일 발송 (키 없는 Managed Identity 인증)",
+          "purpose_en": "Keyless Managed Identity email dispatch via ACS",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "이메일 전송 리소스 외 어떤 구독·리소스 그룹 권한도 부여하지 않습니다.",
+      "separation_rationale_en": "Scoped strictly to Azure Communication Services with zero subscription permissions."
+    },
+    {
+      "id": "platform-background-jobs",
+      "name_pattern": "id-<workload>-{scheduler,canary,measurement,case-history,ohl-evidence}",
+      "match_suffix": "-canary",
+      "match_tags": ["scheduler", "control-loop-canary", "measurement", "case-history", "ohl-scale-out-evidence"],
+      "category": "platform_internal",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "내부 스케줄러 · 카나리 · 측정 · 히스토리 잡",
+      "display_name_en": "Internal Scheduler, Canary, Measurement & Case-History Jobs",
+      "summary_ko": "내부 타이머 틱, 제어 루프 카나리, 측정 러너, 케이스 히스토리 Blob 보관을 담당하는 플랫폼 보조 MI입니다.",
+      "summary_en": "Platform helper MIs for scheduler ticks, control-loop canary, measurement runners, and case-history blob archives.",
+      "terraform_module": "infra/main.tf",
+      "enable_flag": "always",
+      "default_enabled": true,
+      "allows_target_write": false,
+      "assigned_agents": [],
+      "expected_roles": [
+        {
+          "role_name": "AcrPull",
+          "scope_kind": "container_registry",
+          "optional_flag": null,
+          "purpose_ko": "백그라운드 잡 컨테이너 이미지 풀",
+          "purpose_en": "Pull background job container images",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Azure Event Hubs Data Sender",
+          "scope_kind": "event_hubs_topic",
+          "optional_flag": null,
+          "purpose_ko": "카나리·스케줄러 내부 틱 이벤트 발행",
+          "purpose_en": "Publish internal canary and scheduler tick events",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Key Vault Secrets User",
+          "scope_kind": "key_vault_secret",
+          "optional_flag": null,
+          "purpose_ko": "state-store-dsn 읽기",
+          "purpose_en": "Read state-store-dsn secret",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Storage Blob Data Reader",
+          "scope_kind": "case_history_storage",
+          "optional_flag": "enable_case_history",
+          "purpose_ko": "예측 케이스 히스토리 전용 아카이브 읽기",
+          "purpose_en": "Read dedicated prediction case-history blob archive",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "플랫폼 내부 하우스키핑 잡은 고객 워크로드 리소스에 대한 ARM 권한을 전혀 보유하지 않습니다.",
+      "separation_rationale_en": "Internal housekeeping jobs carry zero ARM permissions on customer workloads."
+    }
+  ]
+}

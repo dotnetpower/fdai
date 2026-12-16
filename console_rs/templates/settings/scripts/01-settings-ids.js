@@ -1776,7 +1776,7 @@
     }
 
     const IAM_SUBTAB_STORAGE_KEY = "fdai-settings-iam-subtab";
-    const VALID_IAM_SUBTABS = ["iam-actors", "iam-assignments", "iam-requests", "iam-azure", "iam-matrix"];
+    const VALID_IAM_SUBTABS = ["iam-actors", "iam-assignments", "iam-requests", "iam-azure", "iam-identities", "iam-matrix"];
     const IAM_SUBTAB_ALIASES = Object.freeze({
       actors: "iam-actors",
       users: "iam-actors",
@@ -1787,6 +1787,9 @@
       inbox: "iam-requests",
       azure: "iam-azure",
       groups: "iam-azure",
+      identities: "iam-identities",
+      mi: "iam-identities",
+      accounts: "iam-identities",
       matrix: "iam-matrix",
       policies: "iam-matrix"
     });

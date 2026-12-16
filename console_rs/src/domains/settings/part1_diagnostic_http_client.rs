@@ -290,6 +290,14 @@ pub fn router() -> Router<AppState> {
             get(api_settings_iam_azure_groups_get).patch(api_settings_iam_azure_groups_patch),
         )
         .route(
+            "/api/v4/settings/iam/identities",
+            get(api_settings_iam_identities_get),
+        )
+        .route(
+            "/api/v4/settings/iam/identities/export",
+            get(api_settings_iam_identities_export),
+        )
+        .route(
             "/api/v4/settings/iam/vm-forensic-danger-zone",
             get(api_settings_iam_vm_forensic_get).patch(api_settings_iam_vm_forensic_patch),
         )

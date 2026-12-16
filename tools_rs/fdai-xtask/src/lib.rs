@@ -153,6 +153,7 @@ fn check_real_infra_adapters_and_ops(workspace_root: &Path, crates_dir: &str, ch
     }
     check_k8s_yaml_indentation(workspace_root, checked)?;
     check_azure_iam_permission_groups_catalog(workspace_root, checked)?;
+    check_azure_identity_manifest_catalog(workspace_root, checked)?;
     check_promoted_rust_assets(workspace_root, checked)?;
     check_hollow_fn_ratchet(workspace_root, checked)?;
     Ok(())
@@ -196,6 +197,37 @@ fn check_azure_iam_permission_groups_catalog(
     let catalog = fdai_contracts::azure_iam_groups::parse_azure_iam_catalog_json(&raw)?;
     fdai_domain_core::azure_iam_catalog::validate_azure_iam_catalog(&catalog)
         .map_err(|errs| format!("Azure IAM catalog validation failed: {}", errs.join("; ")))?;
+    *checked += 1;
+    Ok(())
+}
+
+fn check_azure_identity_manifest_catalog(
+    workspace_root: &Path,
+    checked: &mut usize,
+) -> Result<(), String> {
+    let manifest_path = workspace_root.join("config/azure-identity-manifest.json");
+    if !manifest_path.is_file() {
+        return Err(format!(
+            "Missing canonical Azure identity manifest: {}",
+            manifest_path.display()
+        ));
+    }
+    let raw = fs::read_to_string(&manifest_path).map_err(|e| e.to_string())?;
+    check_no_forbidden_attribution(&manifest_path, raw.as_bytes())?;
+    let manifest =
+        fdai_contracts::azure_identity_manifest::parse_azure_identity_manifest_json(&raw)?;
+    fdai_contracts::azure_identity_manifest::validate_azure_identity_manifest(&manifest)
+        .map_err(|errs| format!("Azure identity manifest validation failed: {}", errs.join("; ")))?;
+    for entry in &manifest.identities {
+        let tf_path = workspace_root.join(&entry.terraform_module);
+        if !tf_path.is_file() {
+            return Err(format!(
+                "Azure identity manifest '{}' references missing Terraform file: {}",
+                entry.id,
+                tf_path.display()
+            ));
+        }
+    }
     *checked += 1;
     Ok(())
 }
