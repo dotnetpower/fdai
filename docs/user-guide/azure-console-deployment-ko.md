@@ -103,7 +103,7 @@ FDAI의 간소화 Azure 설치 스크립트는 컴퓨팅과 PostgreSQL을 항상
 | 런타임 (`--runtime`) | 데이터베이스 (`--database`) | PostgreSQL 구성 방식 | 적합한 상황 |
 |----------------------|-----------------------------|----------------------|-------------|
 | `aca` (동일 리전) | `managed` (`postgres-flex`, 기본값) | Azure Database for PostgreSQL Flexible Server (PG 16, SSL, 자동 백업 및 PITR) | 대상 리전에서 Managed PostgreSQL SKU를 사용할 수 있는 프로덕션 ACA 배포 |
-| `aca` (동일 리전) | `self-hosted` (`postgres-aca`) | 내부 TCP Container App (`ca-fdai-postgres:5432`, `pgvector/pgvector:pg16`, 선택적 Azure Files 마운트) | 빠른 개발/테스트 또는 구독에서 `Microsoft.DBforPostgreSQL` SKU가 제한된 리전 |
+| `aca` (동일 리전) | `self-hosted` (`postgres-aca`) | 내부 TCP Container App (`ca-fdai-postgres:5432`, `pgvector/pgvector:pg16`, 기본으로 VNet + Private Endpoint + Azure Files NFSv4.1 영구 마운트 자동 구성; 임시 테스트만 `--ephemeral-db` 사용) | 구독에서 `Microsoft.DBforPostgreSQL` SKU가 제한된 리전 또는 `publicNetworkAccess: Disabled` 및 `allowSharedKeyAccess: false` 정책을 강제하는 엔터프라이즈 구독 |
 | `aks` (동일 리전) | `managed` (`postgres-flex`, 기본값) | Azure Database for PostgreSQL Flexible Server (PG 16, SSL) + AKS Workload Identity 배포 | Kubernetes 운영 표준을 유지하면서 DB 관리는 관리형 서비스에 위임하려는 프로덕션 팀 |
 | `aks` (동일 리전) | `self-hosted` (`postgres-aks`) | 클러스터 내부 Kubernetes `StatefulSet` ([`deploy_rs/k8s-postgres-statefulset.yaml`](../../deploy_rs/k8s-postgres-statefulset.yaml), `pgvector/pgvector:pg16`, 32 GiB `managed-csi-premium` PVC, `ClusterIP` `fdai-postgres:5432`) | Managed PostgreSQL SKU 제약이 있는 리전을 포함해 어느 Azure 리전에서나 영구 Managed Disk와 `2 ms` 미만 클러스터 내부 DB 지연이 필요한 경우 |
 
