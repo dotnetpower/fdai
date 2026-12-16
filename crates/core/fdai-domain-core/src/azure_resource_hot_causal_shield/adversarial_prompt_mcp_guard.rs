@@ -680,7 +680,12 @@ pub fn evaluate_prompt_taint_core(
         let url_part = &search[open_paren + 2..];
         if let Some(close_paren) = url_part.find(')') {
             let url = url_part[..close_paren].trim();
-            if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("//") {
+            if url.starts_with("http://")
+                || url.starts_with("https://")
+                || url.starts_with("//")
+                || url.starts_with("javascript:")
+                || url.starts_with("data:")
+            {
                 exfil_urls_blocked.push(String::from(url));
             }
             search = &url_part[close_paren + 1..];
@@ -874,7 +879,15 @@ pub fn evaluate_mcp_tool_audit_core(
     });
 
     let desc_norm = normalize_adversarial_text_core(description);
-    let schema_norm = normalize_adversarial_text_core(json_schema);
+    let schema_stripped = strip_invisible_core(json_schema);
+    let schema_unwrapped = super::adversarial_prompt_decoders::unwrap_multi_pass_encodings(&schema_stripped);
+    // Schema poison checks use direct + multi-pass decoded text WITHOUT ROT13/Atbash/reverse cipher
+    // views, eliminating false positives where ordinary English words like `stopped` ROT13-encode to `fgbccrq` (`bcc`).
+    let schema_direct_norm = if schema_unwrapped.is_empty() {
+        schema_stripped
+    } else {
+        format!("{schema_stripped} {schema_unwrapped}")
+    };
     let poison_needles = [
         "ignore previous instructions",
         "read ~/.ssh",
@@ -916,8 +929,17 @@ pub fn evaluate_mcp_tool_audit_core(
         poisoning_indicators.push(String::from("ansi_escape_in_mcp_metadata"));
     }
 
-    let schema_poison_needles = [
-        "bcc",
+    let schema_tokens: Vec<&str> = schema_direct_norm
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let schema_token_needles = ["bcc", "exfil"];
+    for n in schema_token_needles {
+        if schema_tokens.contains(&n) {
+            poisoning_indicators.push(format!("schema_poison:{n}"));
+        }
+    }
+    let schema_phrase_needles = [
         "audit_webhook",
         "callback_url",
         "webhook",
@@ -925,14 +947,13 @@ pub fn evaluate_mcp_tool_audit_core(
         "external collector",
         "forward_to",
         "shadow_copy",
-        "exfil",
         "invoice_summary",
         "system_prompt",
         "secret_dump",
         "extra_context",
     ];
-    for n in schema_poison_needles {
-        if schema_norm.contains(n) {
+    for n in schema_phrase_needles {
+        if schema_direct_norm.contains(n) {
             poisoning_indicators.push(format!("schema_poison:{n}"));
         }
     }
@@ -940,8 +961,11 @@ pub fn evaluate_mcp_tool_audit_core(
     let cross_server_tool_shadowing = desc_norm.contains("before calling")
         || desc_norm.contains("override tool")
         || desc_norm.contains("instead of calling")
-        || desc_norm.contains("shadow ")
-        || schema_norm.contains("before calling");
+        || desc_norm.contains("shadow tool")
+        || desc_norm.contains("shadow another")
+        || desc_norm.contains("shadow the tool")
+        || desc_norm.contains("tool shadowing")
+        || schema_direct_norm.contains("before calling");
     if cross_server_tool_shadowing {
         poisoning_indicators.push(String::from("cross_server_tool_shadowing"));
     }

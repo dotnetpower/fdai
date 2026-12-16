@@ -517,6 +517,10 @@ pub(super) fn eval_rule_on_resource(
             let host_enc = d
                 .get("encryption_at_host_enabled")
                 .and_then(Value::as_bool)
+                .or_else(|| {
+                    p.pointer("/securityProfile/encryptionAtHost")
+                        .and_then(Value::as_bool)
+                })
                 .unwrap_or(false);
             let id_type = d
                 .pointer("/identity/type")
