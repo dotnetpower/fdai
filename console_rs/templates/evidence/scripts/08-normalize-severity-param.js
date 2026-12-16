@@ -1185,7 +1185,7 @@
           renderLiveBridgeBadge();
           if (liveBridgeState.integrity === "not-measured" && targetPanel !== "audit" && !window.__evIntegrityProbeStarted) {
             window.__evIntegrityProbeStarted = true;
-            fetchEvidenceJson("/api/v4/evidence/audit?limit=1", "ev-integrity-probe").then(function (intRes) {
+            liveFetchJson("/api/v4/evidence/audit?limit=1", "ev-integrity-probe").then(function (intRes) {
               var ai = intRes && intRes.ok && intRes.data && intRes.data.audit_integrity;
               if (ai && typeof ai.status === "string" && ai.status) {
                 liveBridgeState.integrity = ai.status;

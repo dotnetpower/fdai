@@ -1279,7 +1279,7 @@
           return true;
         });
         clearEl(tbody);
-        const blastFilterSig = `${qVal}|${hopFilter}|${filtered.length}`;
+        const blastFilterSig = `${qVal}|${curHop}|${hopSub}|${highImpactOnly ? 1 : 0}|${filtered.length}`;
         if (window.__govBlastLastSig !== blastFilterSig) {
           window.__govBlastLastSig = blastFilterSig;
           window.__govBlastPage = 1;
